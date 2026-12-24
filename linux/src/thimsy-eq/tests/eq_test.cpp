@@ -20,6 +20,7 @@
 // watch with a fake watcher.
 
 #include <dirent.h>
+#include <locale.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -355,6 +356,55 @@ TEST(Chain, ReloadingTheSameKeysKeepsTheFilters) {
     twice.load(snapOf(c.props), g.rate);
     twice.process(b.data() + 2 * half, g.frames - half);
     EXPECT_TRUE(a == b);
+}
+
+// Sets LC_NUMERIC to an installed locale with a decimal comma, and puts "C" back at the end.
+struct CommaLocale {
+    CommaLocale() {
+        for (const char* n : {"de_DE.UTF-8", "fr_FR.UTF-8", "es_ES.UTF-8", "it_IT.UTF-8"}) {
+            if (setlocale(LC_NUMERIC, n) != nullptr && strcmp(localeconv()->decimal_point, ",") == 0) {
+                name = n;
+                return;
+            }
+        }
+        setlocale(LC_NUMERIC, "C");
+    }
+    ~CommaLocale() { setlocale(LC_NUMERIC, "C"); }
+    const char* name = nullptr;
+};
+
+TEST(Chain, AGameWithADecimalCommaHearsTheSameSound) {
+    // The menu writes a point in every language; a game that has taken German would read 0.80 as 0.
+    const std::vector<std::map<std::string, std::string>> settings = {
+        {{"persist.sys.spk.peq", "1"}, {"persist.sys.spk.peq.b0", "0.80"}},
+        {{"persist.sys.spk.lbp", "1"}, {"persist.sys.spk.lbp.thr", "0.60"}},
+        {{"persist.sys.spk.mp", "1"}, {"persist.sys.spk.mp.thr", "0.50"}},
+        {{"persist.sys.spk.wide", "1"}, {"persist.sys.spk.wide.mix", "0.35"}, {"persist.sys.spk.wide.pre", "0.90"}},
+        {{"persist.sys.spk.cryst", "1"}, {"persist.sys.spk.cryst.amount", "2.5"}, {"persist.sys.spk.cryst.mix", "0.95"}},
+    };
+    Golden g;
+    std::string err;
+    ASSERT_TRUE(loadGolden(&g, &err)) << err;
+    std::vector<std::vector<int16_t>> want;
+    for (const auto& kv : settings) {
+        EqChain chain;
+        chain.load(snapOf(kv), 48000);
+        want.push_back(runChunked(&chain, g.in));
+    }
+    const CommaLocale comma;
+    if (comma.name == nullptr) {
+        // scripts/ci_host_libraries.sh makes German for GitHub's runners: there the case must run.
+        const char* ci = getenv("GITHUB_ACTIONS");
+        ASSERT_TRUE(ci == nullptr || strcmp(ci, "true") != 0) << "no locale with a decimal comma on a CI runner";
+        GTEST_SKIP() << "no locale with a decimal comma is installed";
+    }
+    ASSERT_EQ(atof("0.80"), 0.0) << comma.name;   // what the stages' loaders would read
+    for (size_t i = 0; i < settings.size(); i++) {
+        EqChain chain;
+        chain.load(snapOf(settings[i]), 48000);
+        EXPECT_TRUE(want[i] == runChunked(&chain, g.in)) << comma.name << ", " << settings[i].begin()->first;
+    }
+    EXPECT_EQ(atof("0.80"), 0.0) << "the game's own locale was changed";
 }
 
 TEST(Chain, NothingOnIsInactive) {
