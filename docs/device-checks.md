@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A USB drive formatted on a Linux PC (R-261).** Linux, ext4, its top folder belonging to root: a game's save works, and on the PC the file belongs to root. With a
+  test image made to stop at an error (`errors=remount-ro`): after a restart of `thimsy-session`, `volumes.json` says `fs_error`.
 - [ ] **The menu opened while a game saves and ends (R-259).** Linux. Save in a Dreamcast game, Close Game, and open the Quick Menu again at once; the same with an
   N64 game (Joey64) after Back held for 3 s, and once with CPU Quick Menu on. The menu opens, Nano's home follows, and the save is there.
 - [ ] **The installer after a crash (R-258).** Windows, device page open, no handheld connected: end the app in Task Manager. `thimsy-installer.exe` is gone within
