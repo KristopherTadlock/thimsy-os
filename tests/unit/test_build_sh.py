@@ -1,10 +1,13 @@
 """scripts/build.sh: its own lines, run by bash with stand-ins for what they call. Each case is a build that
 would end well with a wrong image, under a wrong name or commit, or leave the PC with a mount. No image,
 sudo or Docker is needed."""
+import glob
 import hashlib
 import os
+import re
 import shutil
 import subprocess
+import sys
 import unittest
 
 from tests import util
@@ -34,13 +37,14 @@ class BuildSh(util.TestCase):
 class Commit(BuildSh):
     """The commit the firmware names, and that the image is made from one state of the checkout."""
 
-    COMMIT = lines('git_here() { git -c safe.directory="$ROOT" -C "$ROOT" "$@" 2>/dev/null; }',
+    COMMIT = lines("READS=(mods scripts ':!scripts/aosp' tools/crc16arc.c tools/android-games tools/dolphin-wii",
                    'sources="$(sources_sum)"')
 
     def setUp(self):
         super().setUp()
         for name, data in (("mods/05-a.sh", "a"), ("mods/retroarch-cores.lock", "old"), ("scripts/b.py", "b"),
-                           ("tools/c.c", "c"), ("TODO.md", "t"), (".gitignore", "__pycache__/\n")):
+                           ("tools/crc16arc.c", "c"), ("tools/hakux/build.sh", "h"), ("scripts/aosp/system.sh", "s"),
+                           ("TODO.md", "t"), (".gitignore", "__pycache__/\n")):
             self.write("repo/" + name, data)
         self.git("init", "-q")
         self.git("add", "-A")
@@ -62,6 +66,7 @@ class Commit(BuildSh):
         # Files the build does not read, or git ignores.
         self.write("repo/plan.md", "p")
         self.write("repo/scripts/__pycache__/b.pyc", "p")
+        self.write("repo/tools/hakux/notes", "p")
         self.assertEqual(self.commit(), clean)
         # The cores' lock is rewritten after the commit is recorded.
         self.assertEqual(self.commit(REFRESH_CORES="1"), dirty)
@@ -90,15 +95,40 @@ class Commit(BuildSh):
 
     def test_a_checkout_that_changes_during_the_build(self):
         for during in ("echo x >mods/05-a.sh", "rm mods/05-a.sh", "echo x >mods/06-new.sh", "echo x >scripts/b.py",
-                       "echo x >tools/c.c"):
+                       "echo x >tools/crc16arc.c"):
             with self.subTest(during):
                 self.assertFails(self.changed(during), "changed while the build ran")
                 self.git("checkout", "-q", "--", ".")
                 self.git("clean", "-q", "-f")
         for during in ("echo x >TODO.md", "echo new >mods/retroarch-cores.lock",
-                       "mkdir -p scripts/__pycache__ && echo x >scripts/__pycache__/b.pyc"):
+                       "mkdir -p scripts/__pycache__ && echo x >scripts/__pycache__/b.pyc",
+                       "echo x >tools/hakux/build.sh", "echo x >scripts/aosp/system.sh"):
             with self.subTest(during):
                 self.assertOk(self.changed(during))
+
+    def test_while_the_package_is_packed_only_scripts_count(self):
+        packing = lines("READS=(scripts ':!scripts/aosp')", 'sources="$(sources_sum)"')
+        self.assertOk(self.changed(packing + "echo x >mods/05-a.sh; echo x >tools/crc16arc.c"))
+        self.assertFails(self.changed(packing + "echo x >scripts/b.py"), "changed while the build ran")
+
+    def test_every_tool_the_build_reads_counts(self):
+        """The tools/ paths in build.sh, the mods and the scripts they call are all in READS."""
+        todo = [os.path.join(util.SCRIPTS, "build.sh"), *glob.glob(os.path.join(util.ROOT, "mods", "*.sh"))]
+        seen, tools = set(), set()
+        while todo:
+            path = todo.pop()
+            if path in seen or not os.path.isfile(path):
+                continue
+            seen.add(path)
+            code = re.sub(r"(?m)^\s*#.*$", "", util.slurp(path, text=True))
+            todo += [os.path.join(util.SCRIPTS, name) for name in re.findall(r"/scripts/(\w+\.(?:sh|py))", code)]
+            tools |= set(re.findall(r"(?:\.\.|\$ROOT)/tools/([\w./-]*\w)", code))
+        self.assertIn("android-games", tools)
+        reads = re.search(r"\nREADS=\((mods .*?)\)\n", TEXT, re.S).group(1).split()
+        listed = [r[len("tools/"):] for r in reads if r.startswith("tools/")]
+        self.assertEqual([t for t in sorted(tools) if not any(t == r or t.startswith(r + "/") for r in listed)], [])
+        for r in listed:
+            self.assertTrue(os.path.exists(os.path.join(util.ROOT, "tools", r)), r)
 
     def test_checked_after_the_mods_and_before_the_name(self):
         self.assertIn('"$WORK/cache"\ndone\nsame_sources\n', TEXT)
@@ -140,7 +170,7 @@ class SystemImage(BuildSh):
             self.write("aosp/manifest.txt", manifest)
         fake = "dumpe2fs() { printf 'Reserved block count:     9\\nBlock count:              80\\nBlock size:               100\\n'; }\n"
         proc = self.bash(fake + self.STEP, SYSTEM_IMG=self.folder("aosp/system.img"), system=self.folder("system_a.img"),
-                         size="9000")
+                         size="9000", manifest=self.folder("aosp/manifest.txt"))
         return proc, util.slurp(self.path("system_a.img"))
 
     def test_whole(self):
@@ -161,6 +191,27 @@ class SystemImage(BuildSh):
         proc, _ = self.copy(damaged, "system.img %s\n" % sha)
         self.assertFails(proc, "is not the image", "manifest.txt names")
 
+    def test_compiled_with_another_patch(self):
+        """The checkout moved to a newer patch, and SYSTEM_IMG is still the earlier compile."""
+        step = lines('  manifest="$(dirname "$SYSTEM_IMG")/manifest.txt"', "  fi")
+        self.assertLess(TEXT.index(step), TEXT.index("\nsudo -v\n"))
+        self.write("repo/tools/nano-tree/patch_series.sh",
+                   util.slurp(os.path.join(util.ROOT, "tools/nano-tree/patch_series.sh"), text=True))
+        self.write("repo/patches/thimsy/series", "0001-a.patch\n0002-b.patch\n")
+        self.write("repo/patches/thimsy/0001-a.patch", b"one\n")
+        self.write("repo/patches/thimsy/0002-b.patch", b"two\n")
+        env = {"ROOT": self.folder("repo"), "SYSTEM_IMG": self.folder("aosp/system.img")}
+        self.assertOk(self.bash(step, **env))
+        for manifest, good in (("patch %s\n" % hashlib.sha256(b"one\ntwo\n").hexdigest(), True),
+                               ("system.img %s\n" % ("0" * 64), True), ("patch %s\n" % ("0" * 64), False)):
+            self.write("aosp/manifest.txt", "base 0bc531e2d\n" + manifest)
+            with self.subTest(manifest):
+                proc = self.bash(step, **env)
+                if good:
+                    self.assertOk(proc)
+                else:
+                    self.assertFails(proc, "another version of the Thimsy patch")
+
 
 class Cleanup(BuildSh):
     CLEANUP = lines("cleanup() {", "trap cleanup EXIT")
@@ -169,8 +220,9 @@ class Cleanup(BuildSh):
              "sudo() { echo \"$*\"; tries=$((tries + 1)); ((tries >= FREE_AT)); }\n"
              "sleep() { :; }\nwait_for_loop() { echo waited; }\nkill() { :; }\nkeepalive=0\n")
 
-    def stopped(self, free_at, mounted="1", pac=""):
-        return self.bash(self.FAKES + self.CLEANUP + "exit 7\n", FREE_AT=str(free_at), mnt="M", mounted=mounted, pac=pac)
+    def stopped(self, free_at, mounted="1", partial=""):
+        return self.bash(self.FAKES + self.CLEANUP + "exit 7\n", FREE_AT=str(free_at), mnt="M", mounted=mounted,
+                         partial=partial)
 
     def test_unmounts_when_the_last_program_has_let_go(self):
         proc = self.stopped(3)
@@ -189,32 +241,57 @@ class Cleanup(BuildSh):
     def test_a_failed_builds_package_goes_and_the_last_one_stays(self):
         pac = self.write("out/a.pac", "last")
         self.write("out/a.pac.partial", "half")
-        self.assertEqual(self.stopped(0, mounted="", pac=self.folder("out/a.pac")).returncode, 7)
+        self.assertEqual(self.stopped(0, mounted="", partial=self.folder("out/a.pac.partial")).returncode, 7)
         self.assertEqual(os.listdir(self.path("out")), ["a.pac"])
         self.assertEqual(util.slurp(pac), b"last")
+        self.assertIn('\npartial="$pac.partial"\ncp "$base_pac" "$pac.partial"\n', TEXT)
 
 
 class Finish(BuildSh):
     END = TEXT[TEXT.rindex("\nsame_sources\n") + 1:]
 
-    def finish(self, sync="0", **env):
+    def finish(self, fakes="", same="0", **env):
+        """The last lines, with build.sh's own clean-up; python3 is this one, so the flush is a real one."""
         self.write("out/a.pac", "last")
         self.write("out/a.pac.partial", "new")
-        proc = self.bash("same_sources() { :; }\nsync() { return %s; }\ncommit_note=\"\"\n" % sync + self.END,
-                         pac=self.folder("out/a.pac"), super=self.folder("super"), system=self.folder("system"),
+        before = ('python3() { "$PY" "$@"; }\nkill() { :; }\nkeepalive=0\nmounted=""\ncommit_note=""\n'
+                  'partial="$pac.partial"\nsame_sources() { return %s; }\n' % same)
+        return self.bash(before + Cleanup.CLEANUP + fakes + self.END, pac=self.folder("out/a.pac"),
+                         super=self.folder("super"), system=self.folder("system"), PY=sys.executable.replace(os.sep, "/"),
                          THIMSY_BUILD_VERSION="Thimsy_OS_v1.0a", **env)
-        return proc, util.slurp(self.path("out/a.pac"))
+
+    def out(self):
+        return {name: util.slurp(self.path("out", name)) for name in os.listdir(self.path("out"))}
 
     def test_the_last_line_says_what_was_built(self):
-        proc, pac = self.finish(THIMSY_RELEASE="test 58", THIMSY_COMMIT="373a8f8")
+        proc = self.finish(THIMSY_RELEASE="test 58", THIMSY_COMMIT="373a8f8")
         self.assertTrue(self.assertOk(proc).stdout.endswith("a.pac: Thimsy_OS_v1.0a, release test 58, commit 373a8f8\n"))
-        self.assertEqual(pac, b"new")
-        self.assertIn("release (none), commit (none)", self.finish()[0].stdout)
+        self.assertEqual(self.out(), {"a.pac": b"new"})
+        self.assertIn("release (none), commit (none)", self.finish().stdout)
 
-    def test_a_package_the_disk_did_not_take_gets_no_name(self):
-        proc, pac = self.finish(sync="1")
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertEqual(pac, b"last")
+    def test_a_finished_package_that_gets_no_name_stays(self):
+        """The disk did not take it, or a flash tool still has the last .pac open (Windows)."""
+        for fakes, why in (("python3() { return 1; }\n", "the disk did not confirm it"),
+                           ("mv() { return 1; }\n", "can't be replaced")):
+            with self.subTest(why):
+                proc = self.finish(fakes)
+                self.assertFails(proc, "the package is finished, but", why, "a.pac.partial: rename it to a.pac")
+                self.assertNotIn("built ", proc.stdout)
+                self.assertEqual(self.out(), {"a.pac": b"last", "a.pac.partial": b"new"})
+
+    @unittest.skipUnless(os.name == "nt", "only Windows keeps an open file's name")
+    def test_the_last_package_is_open(self):
+        self.write("out/a.pac", "last")
+        script = lines("unnamed() {", "}") + TEXT[TEXT.index('\nmv "$pac.partial" "$pac"') + 1:]
+        self.write("out/a.pac.partial", "new")
+        with open(self.path("out/a.pac"), "rb"):
+            proc = self.bash(script, pac=self.folder("out/a.pac"))
+        self.assertFails(proc, "can't be replaced (does a program have it open?)")
+        self.assertEqual(self.out(), {"a.pac": b"last", "a.pac.partial": b"new"})
+
+    def test_a_package_of_two_states_goes(self):
+        self.assertNotEqual(self.finish(same="1").returncode, 0)
+        self.assertEqual(self.out(), {"a.pac": b"last"})
 
 
 if __name__ == "__main__":

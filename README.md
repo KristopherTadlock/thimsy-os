@@ -2131,11 +2131,12 @@ The last line names the package, its version, release and commit.
   only the version.
 - The commit the build is made from is stored as `ro.thimsy.commit` (with
   `-dirty` when tracked files have uncommitted changes, `mods/`, `scripts/` or
-  `tools/` has a file git doesn't know, or `REFRESH_CORES=1` is set), shown in
+  one of the `tools/` folders the build uses has a file git doesn't know, or
+  `REFRESH_CORES=1` is set), shown in
   System Information with `SYSTEM_IMG` and only in `build.prop` on the 1.2 base.
   `THIMSY_COMMIT` sets it instead; a checkout without git leaves it out. When
-  those folders change while the build runs (a branch switched, a file edited),
-  the build stops.
+  those folders change while the build still reads them (a branch switched, a
+  file edited), the build stops.
 - The build puts the dock fix (External monitors, below) in the dtbo of both
   slots (`DTBO` and `DTBO_B`); `DOCK_FIX=1` is the default, and `DOCK_FIX=0`
   keeps the stock dtbo. The patched image must be, byte for byte, the one
@@ -2208,7 +2209,11 @@ The last line names the package, its version, release and commit.
   check that.
 - `SYSTEM_IMG` must have the sha256 the `manifest.txt` beside it gives (where
   there is one, as in `out/aosp/`) and be as long as its filesystem: a damaged
-  or cut-off copy stops the build.
+  or cut-off copy stops the build. So does one whose `manifest.txt` names another
+  version of the Thimsy patch than the checkout's.
+- A finished package that can't take its name, because a program still has the
+  last `.pac` open for example, stays in `out/` as `<name>.pac.partial`; the
+  build says so, and it only needs renaming.
 - The RetroArch cores, their info files and the PPSSPP core's
   assets are the libretro buildbot nightlies pinned, by sha256, in
   `mods/retroarch-cores.lock`. `scripts/refresh_cores.sh` (or the build with

@@ -16,7 +16,8 @@
 # Set SYSTEM_IMG=/path/to/system.img to use a GammaOS Next 1.4.4 system image
 # built from source instead of the release's 1.2 system (the RG Cube's vendor,
 # kernel and bootloader stay). That builds ..._v1.0a.pac. A manifest.txt beside it
-# (scripts/aosp/system.sh's) must give its sha256, and an image cut short is refused.
+# (scripts/aosp/system.sh's) must give its sha256 and this checkout's Thimsy patch, and an image cut
+# short is refused.
 #
 # Set ESDE_APK=/path/to/ES-DE.apk to make ES-DE the home app
 # (mods/37-esde.sh, 1.2 base only); that also needs aapt.
@@ -156,26 +157,28 @@ VARIANT=""
 export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
 export THIMSY_VERSION="$VERSION"
 # The commit the build is made from, for Nano's System Information (ro.thimsy.commit, 05-version.sh),
-# with -dirty when tracked files differ from it, when a folder the build runs from has a file git
+# with -dirty when tracked files differ from it, when what the build runs from (READS) has a file git
 # doesn't know (every mods/*.sh runs), or when REFRESH_CORES=1 is about to rewrite the cores' lock.
 # Set THIMSY_COMMIT to override it; a checkout without git leaves it out. safe.directory: in Docker
 # the checkout isn't root's.
+READS=(mods scripts ':!scripts/aosp' tools/crc16arc.c tools/android-games tools/dolphin-wii
+  tools/nano-tree/patch_series.sh tools/panvk-driver)
 git_here() { git -c safe.directory="$ROOT" -C "$ROOT" "$@" 2>/dev/null; }
 head="$(git_here rev-parse HEAD || true)"
 commit_note=""
 if [[ -z "${THIMSY_COMMIT+set}" ]]; then
   THIMSY_COMMIT="${head:0:7}"
   if [[ -n "$head" ]] && { [[ "${REFRESH_CORES:-}" == 1 ]] || ! git_here diff --quiet HEAD -- ||
-      [[ -n "$(git_here ls-files -o --exclude-standard -- mods scripts tools)" ]]; }; then
+      [[ -n "$(git_here ls-files -o --exclude-standard -- "${READS[@]}")" ]]; }; then
     THIMSY_COMMIT+="-dirty"
   fi
 elif [[ -n "$head" && ( -z "$THIMSY_COMMIT" || "$head" != "${THIMSY_COMMIT%-dirty}"* ) ]]; then
   commit_note=" (THIMSY_COMMIT; the checkout is at ${head:0:7})"
 fi
 export THIMSY_COMMIT
-# The contents of what the build runs from. The cores' locks are left out: REFRESH_CORES=1 writes one.
+# The contents of READS. The cores' locks are left out: REFRESH_CORES=1 writes one.
 sources_sum() {
-  (cd "$ROOT" && git_here ls-files -co --exclude-standard -z -- mods scripts tools ':!mods/retroarch-cores*.lock' |
+  (cd "$ROOT" && git_here ls-files -co --exclude-standard -z -- "${READS[@]}" ':!mods/retroarch-cores*.lock' |
     LC_ALL=C sort -zu | xargs -0 -r sha256sum 2>&1 | sha256sum) || true
 }
 # A branch switched or a file edited during the build would put two states of the checkout in one image.
@@ -326,6 +329,15 @@ if [[ -n "${SYSTEM_IMG:-}" ]]; then
   command -v nano-bootlogo >/dev/null || { echo "nano-bootlogo is required (boot picture)" >&2; exit 1; }
   [[ -f "$BOOT_LOGO_SVG" && -f "$BOOT_LOGO_FONT" ]] || {
     echo "BOOT_LOGO_SVG and BOOT_LOGO_FONT are required (boot picture)" >&2; exit 1; }
+  # An image compiled before the patch last changed would go out under this commit with the old Nano.
+  manifest="$(dirname "$SYSTEM_IMG")/manifest.txt"
+  if [[ -f "$manifest" ]] && grep -q '^patch ' "$manifest"; then
+    . "$ROOT/tools/nano-tree/patch_series.sh"
+    want="$(thimsy_patch_sha "$ROOT")"
+    grep -qx "patch $want" "$manifest" || {
+      echo "$SYSTEM_IMG was built from another version of the Thimsy patch than this checkout's; compile it again" >&2
+      exit 1; }
+  fi
   python3 -I "$ROOT/scripts/check_charger_rc.py" "$SYSTEM_IMG"
   python3 -I "$ROOT/scripts/check_charger_binary.py" "$SYSTEM_IMG"
   python3 -I "$ROOT/scripts/check_buttonmap_assets.py" "$SYSTEM_IMG"
@@ -342,7 +354,7 @@ sudo -v
 (exec 9>&-; while sleep 60 && kill -0 $$ 2>/dev/null; do sudo -n -v 2>/dev/null || exit; done) &
 keepalive=$!
 mounted=""
-pac=""
+partial=""
 
 # umount returns once this mount is gone, but a copy of it in another mount
 # namespace keeps the filesystem alive, and the image file can then be packed
@@ -369,7 +381,7 @@ cleanup() {
     fi
   fi
   # A failed build's unfinished package: gigabytes in out/.
-  [[ -z "$pac" ]] || rm -f "$pac.partial"
+  [[ -z "$partial" ]] || rm -f "$partial"
   kill "$keepalive" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -424,7 +436,6 @@ if [[ -n "${SYSTEM_IMG:-}" ]]; then
   cp "$SYSTEM_IMG" "$system"
   # An image that lost its end or was damaged on its way here: the padding below would hide the one, and
   # e2fsck would repair both by dropping the files it can't read.
-  manifest="$(dirname "$SYSTEM_IMG")/manifest.txt"
   want=""
   [[ ! -f "$manifest" ]] || want="$(awk -v f="$(basename "$SYSTEM_IMG")" '$1 == f { print $2 }' "$manifest")"
   if [[ -n "$want" && "$(sha256sum <"$system" | cut -d' ' -f1)" != "$want" ]]; then
@@ -467,6 +478,9 @@ for mod in "$ROOT"/mods/*.sh; do
   bash "$mod" "$mnt/system" "$WORK/cache"
 done
 same_sources
+# The steps from here on run only scripts/, so another file's change no longer matters.
+READS=(scripts ':!scripts/aosp')
+sources="$(sources_sum)"
 df -h "$mnt" | tail -1
 written="$WORK/mnt/written.sha256"
 (cd "$mnt" && sudo find . -xdev -type f -cnewer "$stamp" -print0 | sudo xargs -0 -r sha256sum) >"$written"
@@ -512,6 +526,7 @@ fi
 python3 -I "$ROOT/scripts/odm_sepolicy.py" "$odm" "$system" "$vendor" "$odm.patched"
 python3 -I "$ROOT/scripts/lptool.py" replace "$super" odm_a "$odm.patched"
 rm -f "$odm" "$odm.patched" "$vendor"
+partial="$pac.partial"
 cp "$base_pac" "$pac.partial"
 python3 -I "$ROOT/scripts/pactool.py" replace "$pac.partial" super_full.img "$super"
 vendor_boot="$WORK/images/vendor_boot.img"
@@ -554,8 +569,16 @@ fi
 python3 -I "$ROOT/scripts/pactool.py" fixcrc "$pac.partial"
 python3 -I "$ROOT/scripts/pactool.py" setinfo "$pac.partial" "Thimsy_OS_v$VERSION$VARIANT" RG_Cube_Thimsy_OS
 same_sources
-# On disk before it takes the name: after a crash of the PC a .pac there would hold zeros.
-sync "$pac.partial"
-mv "$pac.partial" "$pac"
+# The package is finished: if it can't take its name now, it stays where it is.
+partial=""
+unnamed() {
+  echo "the package is finished, but $1. It is $pac.partial: rename it to $(basename "$pac")" >&2
+  exit 1
+}
+# On disk before it takes the name: after a crash of the PC a .pac there would hold zeros. Opened for
+# writing, which sync(1) doesn't do: Windows, where out/ can be, flushes no file that is only read.
+python3 -I -c 'import os, sys; f = open(sys.argv[1], "r+b"); os.fsync(f.fileno())' "$pac.partial" ||
+  unnamed "the disk did not confirm it (is it full or failing?)"
+mv "$pac.partial" "$pac" || unnamed "$pac can't be replaced (does a program have it open?)"
 rm -f "$super" "$system"
 echo "built $pac: $THIMSY_BUILD_VERSION, release ${THIMSY_RELEASE:-(none)}, commit ${THIMSY_COMMIT:-(none)}$commit_note"
