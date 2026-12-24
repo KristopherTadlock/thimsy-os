@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..5baef258f9b 100644
+index 858e735ad3e..070624cb8b5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -1032,18 +1032,19 @@ index 858e735ad3e..5baef258f9b 100644
   "Cleaning": "Temizleniyor",
   "Completion": "Tamamlanma",
   "Compression": "Sıkıştırma",
-@@ -1756,7 +1686,9 @@
+@@ -1756,7 +1686,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Bu geçerli bir Cihaz Kimliği değil. 56 harf ve rakamdan oluşur, genellikle 7'li gruplar halinde gösterilir.",
   "That is this device's own ID.": "Bu, bu cihazın kendi kimliği.",
   "The folder on this device. Cannot be changed once created.": "Bu cihazdaki klasör. Oluşturulduktan sonra değiştirilemez.",
 - "The web interface needs a password of at least 4 characters when it is open to the network.": "Web arayüzü ağa açıkken en az 4 karakterlik bir parola gerekir.",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "Web arayüzü ağa açıkken en az 8 karakterlik bir parola gerekir.",
 + "A folder with that ID already exists.": "Bu kimliğe sahip bir klasör zaten var.",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Web arayüzü HTTPS'ye veya tek bir ağ adresine ayarlı; bu menü bunu kullanamaz. Bir tarayıcıda HTTPS'yi kapatın veya adresi 0.0.0.0:8384 olarak ayarlayın.",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Açıkken ağınızdaki herkes oturum açma sayfasını açabilir ve bağlantı şifrelenmez. Yalnızca güvendiğiniz bir ağda kullanın.",
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1752,2119 @@
+@@ -1820,82 +1753,2119 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -3226,7 +3227,7 @@ index 858e735ad3e..5baef258f9b 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..47677b50d9d 100644
+index cfdda019e0b..c9ba23ef9ae 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -4292,18 +4293,19 @@ index cfdda019e0b..47677b50d9d 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "压缩",
-@@ -1772,7 +1686,9 @@
+@@ -1772,7 +1686,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "这不是有效的设备 ID。它由 56 个字母和数字组成，通常每 7 个一组显示。",
   "That is this device's own ID.": "这是本设备自己的 ID。",
   "The folder on this device. Cannot be changed once created.": "此设备上的文件夹。创建后无法更改。",
 - "The web interface needs a password of at least 4 characters when it is open to the network.": "网页界面向网络开放时需要至少 4 个字符的密码。",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "网页界面向网络开放时需要至少 8 个字符的密码。",
 + "A folder with that ID already exists.": "已存在使用该 ID 的文件夹。",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Web 界面设置为 HTTPS 或单个网络地址，此菜单无法使用。请在浏览器中关闭 HTTPS，或将地址设为 0.0.0.0:8384。",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "开启后，网络中的任何人都可以打开登录页面，且连接未加密。请仅在您信任的网络中使用。",
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1752,2119 @@
+@@ -1836,82 +1753,2119 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -6486,7 +6488,7 @@ index cfdda019e0b..47677b50d9d 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "设备未连接。\n请用设备自身的按钮将其打开，然后再次选择“连接”。\n如果设备此后进入过配对模式，请在此处将其删除并重新配对。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..bbe16f86f4f 100644
+index dfca5685285..0bb019c9b8d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -7552,18 +7554,19 @@ index dfca5685285..bbe16f86f4f 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1772,7 +1686,9 @@
+@@ -1772,7 +1686,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "這不是有效的裝置 ID。它由 56 個字母和數字組成，通常每 7 個一組顯示。",
   "That is this device's own ID.": "這是本裝置自己的 ID。",
   "The folder on this device. Cannot be changed once created.": "此裝置上的資料夾。建立後無法變更。",
 - "The web interface needs a password of at least 4 characters when it is open to the network.": "網頁介面對網路開放時需要至少 4 個字元的密碼。",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "網頁介面對網路開放時需要至少 8 個字元的密碼。",
 + "A folder with that ID already exists.": "已有使用該 ID 的資料夾。",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "網頁介面設定為 HTTPS 或單一網路位址，此選單無法使用。請在瀏覽器中關閉 HTTPS，或將位址設為 0.0.0.0:8384。",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "開啟後，網路中的任何人都可以開啟登入頁面，且連線未加密。請僅在您信任的網路中使用。",
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1752,2119 @@
+@@ -1836,82 +1753,2119 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",

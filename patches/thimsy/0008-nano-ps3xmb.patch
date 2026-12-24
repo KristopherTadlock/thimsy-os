@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..be86393f4ce 100644
+index 41460c4134e..98cbb5f4319 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20300,18 +20300,19 @@ index 41460c4134e..be86393f4ce 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1758,7 +1688,9 @@
+@@ -1758,7 +1688,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "هذا ليس معرّف جهاز صالحاً. يتكون من 56 حرفاً ورقماً، وعادة يُعرض في مجموعات من 7.",
   "That is this device's own ID.": "هذا هو معرّف هذا الجهاز نفسه.",
   "The folder on this device. Cannot be changed once created.": "المجلد على هذا الجهاز. لا يمكن تغييره بعد الإنشاء.",
 - "The web interface needs a password of at least 4 characters when it is open to the network.": "تحتاج واجهة الويب إلى كلمة مرور من 4 أحرف على الأقل عندما تكون مفتوحة على الشبكة.",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "تحتاج واجهة الويب إلى كلمة مرور من 8 أحرف على الأقل عندما تكون مفتوحة على الشبكة.",
 + "A folder with that ID already exists.": "يوجد مجلد بهذا المعرّف بالفعل.",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "واجهة الويب مضبوطة على HTTPS أو على عنوان شبكة واحد، ولا يمكن لهذه القائمة استخدام ذلك. أوقف HTTPS من متصفح أو اضبط العنوان على 0.0.0.0:8384.",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "عند تشغيلها، يمكن لأي شخص على شبكتك فتح صفحة تسجيل الدخول، والاتصال غير مشفّر. استخدمها فقط على شبكة تثق بها.",
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1754,2117 @@
+@@ -1822,82 +1755,2117 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -22493,10 +22494,10 @@ index 41460c4134e..be86393f4ce 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..17d4cb43aea
+index 00000000000..451278e33fa
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3870 @@
+@@ -0,0 +1,3871 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -24702,6 +24703,7 @@ index 00000000000..17d4cb43aea
 + "The wallpaper has been set.": "Baggrunden er blevet indstillet.",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "Webgrænsefladen kræver en adgangskode på mindst 8 tegn, når den er åben for netværket.",
 + "A folder with that ID already exists.": "Der findes allerede en mappe med det ID.",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Webgrænsefladen er indstillet til HTTPS eller til én netværksadresse, hvilket denne menu ikke kan bruge. Slå HTTPS fra i en browser, eller sæt adressen til 0.0.0.0:8384.",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Når den er slået til, kan alle på dit netværk åbne loginsiden, og forbindelsen er ikke krypteret. Brug den kun på et netværk, du stoler på.",
 + "TheGamesDB API Key": "TheGamesDB API-nøgle",
 + "TheGamesDB images request failed": "TheGamesDB-billedanmodning mislykkedes",
@@ -26368,7 +26370,7 @@ index 00000000000..17d4cb43aea
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..369388f83ab 100644
+index 807f860d69d..730665dd416 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27401,18 +27403,19 @@ index 807f860d69d..369388f83ab 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1756,7 +1686,9 @@
+@@ -1756,7 +1686,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Das ist keine gültige Geräte-ID. Sie besteht aus 56 Buchstaben und Ziffern, meist in 7er-Gruppen.",
   "That is this device's own ID.": "Das ist die ID dieses Geräts selbst.",
   "The folder on this device. Cannot be changed once created.": "Der Ordner auf diesem Gerät. Kann nach dem Erstellen nicht geändert werden.",
 - "The web interface needs a password of at least 4 characters when it is open to the network.": "Die Weboberfläche braucht ein Passwort mit mindestens 4 Zeichen, wenn sie im Netzwerk erreichbar ist.",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "Die Weboberfläche braucht ein Passwort mit mindestens 8 Zeichen, wenn sie im Netzwerk erreichbar ist.",
 + "A folder with that ID already exists.": "Ein Ordner mit dieser ID existiert bereits.",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Die Weboberfläche ist auf HTTPS oder auf eine einzelne Netzwerkadresse eingestellt, was dieses Menü nicht nutzen kann. Schalten Sie HTTPS in einem Browser aus oder setzen Sie die Adresse auf 0.0.0.0:8384.",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Wenn sie eingeschaltet ist, kann jeder in Ihrem Netzwerk die Anmeldeseite öffnen, und die Verbindung ist nicht verschlüsselt. Nutzen Sie sie nur in einem Netzwerk, dem Sie vertrauen.",
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1752,2119 @@
+@@ -1820,82 +1753,2119 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -29596,10 +29599,10 @@ index 807f860d69d..369388f83ab 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..d3294934b94
+index 00000000000..e936604afae
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3870 @@
+@@ -0,0 +1,3871 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -31805,6 +31808,7 @@ index 00000000000..d3294934b94
 + "The wallpaper has been set.": "Η ταπετσαρία ορίστηκε.",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "Η διεπαφή ιστού χρειάζεται κωδικό τουλάχιστον 8 χαρακτήρων όταν είναι ανοιχτή στο δίκτυο.",
 + "A folder with that ID already exists.": "Υπάρχει ήδη φάκελος με αυτό το αναγνωριστικό.",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Η διεπαφή ιστού έχει ρυθμιστεί σε HTTPS ή σε μία διεύθυνση δικτύου, κάτι που αυτό το μενού δεν μπορεί να χρησιμοποιήσει. Σε ένα πρόγραμμα περιήγησης, απενεργοποιήστε το HTTPS ή ορίστε τη διεύθυνση σε 0.0.0.0:8384.",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Όταν είναι ενεργή, οποιοσδήποτε στο δίκτυό σας μπορεί να ανοίξει τη σελίδα σύνδεσης και η σύνδεση δεν είναι κρυπτογραφημένη. Χρησιμοποιήστε την μόνο σε δίκτυο που εμπιστεύεστε.",
 + "TheGamesDB API Key": "Κλειδί API TheGamesDB",
 + "TheGamesDB images request failed": "Το αίτημα εικόνων προς το TheGamesDB απέτυχε",
@@ -33471,7 +33475,7 @@ index 00000000000..d3294934b94
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..ba391a597bb 100644
+index 8735fdbe40f..f952830a26a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -34535,18 +34539,19 @@ index 8735fdbe40f..ba391a597bb 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1770,7 +1686,9 @@
+@@ -1770,7 +1686,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Ese ID de dispositivo no es válido. Tiene 56 letras y dígitos, normalmente en grupos de 7.",
   "That is this device's own ID.": "Ese es el ID de este mismo dispositivo.",
   "The folder on this device. Cannot be changed once created.": "La carpeta en este dispositivo. No se puede cambiar una vez creada.",
 - "The web interface needs a password of at least 4 characters when it is open to the network.": "La interfaz web necesita una contraseña de al menos 4 caracteres cuando está abierta a la red.",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "La interfaz web necesita una contraseña de al menos 8 caracteres cuando está abierta a la red.",
 + "A folder with that ID already exists.": "Ya existe una carpeta con ese ID.",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "La interfaz web está configurada con HTTPS o con una sola dirección de red, y este menú no puede usarla así. En un navegador, desactiva HTTPS o pon la dirección en 0.0.0.0:8384.",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Cuando está activada, cualquiera en tu red puede abrir la página de inicio de sesión, y la conexión no está cifrada. Úsala solo en una red de confianza.",
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1752,2119 @@
+@@ -1834,82 +1753,2119 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -36730,10 +36735,10 @@ index 8735fdbe40f..ba391a597bb 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..e68eb445662
+index 00000000000..3e083fa8cec
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3870 @@
+@@ -0,0 +1,3871 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -38939,6 +38944,7 @@ index 00000000000..e68eb445662
 + "The wallpaper has been set.": "Taustakuva on asetettu.",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "Verkkokäyttöliittymä tarvitsee vähintään 8 merkin salasanan, kun se on avoinna verkkoon.",
 + "A folder with that ID already exists.": "Kansio, jolla on tämä tunnus, on jo olemassa.",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Verkkokäyttöliittymä käyttää HTTPS:ää tai yhtä verkko-osoitetta, mitä tämä valikko ei tue. Poista HTTPS käytöstä selaimessa tai aseta osoitteeksi 0.0.0.0:8384.",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Kun se on päällä, kuka tahansa verkossasi voi avata kirjautumissivun, eikä yhteyttä ole salattu. Käytä sitä vain verkossa, johon luotat.",
 + "TheGamesDB API Key": "TheGamesDB-API-avain",
 + "TheGamesDB images request failed": "TheGamesDB:n kuvapyyntö epäonnistui",
@@ -40605,7 +40611,7 @@ index 00000000000..e68eb445662
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..b59ce7a762e 100644
+index 0ced4d0cba7..ba752791a45 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -41639,18 +41645,19 @@ index 0ced4d0cba7..b59ce7a762e 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1756,7 +1686,9 @@
+@@ -1756,7 +1686,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Cet ID d'appareil n'est pas valide. Il comporte 56 lettres et chiffres, généralement par groupes de 7.",
   "That is this device's own ID.": "C'est l'ID de cet appareil lui-même.",
   "The folder on this device. Cannot be changed once created.": "Le dossier sur cet appareil. Impossible à modifier une fois créé.",
 - "The web interface needs a password of at least 4 characters when it is open to the network.": "L'interface web exige un mot de passe d'au moins 4 caractères quand elle est ouverte au réseau.",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "L'interface web exige un mot de passe d'au moins 8 caractères quand elle est ouverte au réseau.",
 + "A folder with that ID already exists.": "Un dossier avec cet ID existe déjà.",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "L'interface web est réglée sur HTTPS ou sur une seule adresse réseau, ce que ce menu ne peut pas utiliser. Dans un navigateur, désactivez HTTPS ou réglez l'adresse sur 0.0.0.0:8384.",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Quand elle est activée, toute personne sur votre réseau peut ouvrir la page de connexion, et la connexion n'est pas chiffrée. Utilisez-la seulement sur un réseau de confiance.",
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1752,2119 @@
+@@ -1820,82 +1753,2119 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -43834,10 +43841,10 @@ index 0ced4d0cba7..b59ce7a762e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..d182eb4bbab
+index 00000000000..29f0970de80
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3870 @@
+@@ -0,0 +1,3871 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -46043,6 +46050,7 @@ index 00000000000..d182eb4bbab
 + "The wallpaper has been set.": "הרקע נקבע.",
 + "The web interface needs a password of at least 8 characters when it is open to the network.": "ממשק הווב דורש סיסמה של 8 תווים לפחות כשהוא פתוח לרשת.",
 + "A folder with that ID already exists.": "כבר קיימת תיקייה עם המזהה הזה.",
++ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "ממשק הרשת מוגדר ל-HTTPS או לכתובת רשת אחת, והתפריט הזה לא יכול להשתמש בכך. בדפדפן, כבה את HTTPS או הגדר את הכתובת ל-0.0.0.0:8384.",
 + "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "כשהוא פועל, כל אחד ברשת שלך יכול לפתוח את דף הכניסה, והחיבור אינו מוצפן. יש להשתמש בו רק ברשת מהימנה.",
 + "TheGamesDB API Key": "מפתח API של TheGamesDB",
 + "TheGamesDB images request failed": "בקשת התמונות של TheGamesDB נכשלה",

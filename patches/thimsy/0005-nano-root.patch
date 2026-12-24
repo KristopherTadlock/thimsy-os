@@ -32962,10 +32962,10 @@ index 00000000000..3f3ed3325a9
 +
 +}  // namespace nanostorage
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
-index e3a9c639583..361859f0e61 100644
+index e3a9c639583..687fde75553 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
-@@ -28,28 +28,39 @@
+@@ -28,28 +28,38 @@
  #include <unistd.h>
  #include <utils/Log.h>
  
@@ -32977,11 +32977,12 @@ index e3a9c639583..361859f0e61 100644
  
 -// The home is fixed by syncthing.rc. The GUI address comes from config.xml (a fresh config is
 +// The home is the platform's (platform/seams/SyncthingPaths.h: syncthing.rc's on Android,
-+// thimsy-session's on Linux). The GUI address comes from config.xml (a fresh config is
++// thimsy-session's on Linux). The GUI's port comes from config.xml (a fresh config is
  // 127.0.0.1:8384; the Web Interface toggle switches it to 0.0.0.0:8384, which still serves
- // loopback), so the clients always reach the API here.
+-// loopback), so the clients always reach the API here.
++// loopback); the clients only ever connect to this device.
  static const char* kApiHost  = "127.0.0.1";
- static const int   kApiPort  = 8384;
+-static const int   kApiPort  = 8384;
 -static const char* kConfigXml = "/data/misc/syncthing/config.xml";
  
  // ---- HTTP ---------------------------------------------------------------------
@@ -33013,6 +33014,33 @@ index e3a9c639583..361859f0e61 100644
  }
  
  // Decode a chunked transfer body (the daemon uses it for JSON of unknown length).
+@@ -69,7 +79,7 @@ static bool dechunk(const std::string& in, std::string& out) {
+     return true;
+ }
+ 
+-HttpResult httpRequest(const char* method, const std::string& path, const std::string& apiKey,
++HttpResult httpRequest(int port, const char* method, const std::string& path, const std::string& apiKey,
+                        const std::string& body, int timeoutMs) {
+     HttpResult r;
+     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+@@ -79,14 +89,15 @@ HttpResult httpRequest(const char* method, const std::string& path, const std::s
+     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+     int one = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+     struct sockaddr_in sa; memset(&sa, 0, sizeof(sa));
+-    sa.sin_family = AF_INET; sa.sin_port = htons(kApiPort);
++    sa.sin_family = AF_INET; sa.sin_port = htons((uint16_t)port);
+     inet_pton(AF_INET, kApiHost, &sa.sin_addr);
+     if (connect(fd, (struct sockaddr*)&sa, sizeof(sa)) != 0) {
+         r.error = std::string("connect: ") + strerror(errno);
++        r.refused = true;
+         close(fd); return r;
+     }
+     std::string req = std::string(method) + " " + path + " HTTP/1.1\r\n"
+-                      "Host: 127.0.0.1:" + std::to_string(kApiPort) + "\r\n"
++                      "Host: 127.0.0.1:" + std::to_string(port) + "\r\n"
+                       "X-API-Key: " + apiKey + "\r\n"
+                       "Connection: close\r\n";
+     if (!body.empty()) {
 @@ -96,13 +107,14 @@ HttpResult httpRequest(const char* method, const std::string& path, const std::s
      req += "\r\n"; req += body;
      size_t off = 0;
@@ -33047,7 +33075,7 @@ index e3a9c639583..361859f0e61 100644
      c.raw = f;
      return c;
  }
-@@ -187,14 +194,14 @@ static DeviceCfg parseDevice(const njson::Value& d) {
+@@ -187,35 +194,41 @@ static DeviceCfg parseDevice(const njson::Value& d) {
      c.paused = d.getBool("paused"); c.introducer = d.getBool("introducer");
      c.autoAcceptFolders = d.getBool("autoAcceptFolders");
      c.compression = jsonStr(d, "compression");
@@ -33057,14 +33085,55 @@ index e3a9c639583..361859f0e61 100644
  
  // ---- client -------------------------------------------------------------------
  
- bool Client::loadApiKey() {
+-bool Client::loadApiKey() {
 -    FILE* f = fopen(kConfigXml, "r");
++const char Client::kWebGuiElsewhere[] =
++    "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.";
++
++bool Client::loadAccess() {
 +    const std::string configXml = nanoseam::syncthingpaths::configXml();
 +    FILE* f = fopen(configXml.c_str(), "r");
      if (!f) return false;
      std::string text; char buf[4096]; size_t n;
-     // The key sits in the <gui> block near the top; 64 KB is far more than the whole file.
-@@ -238,7 +245,9 @@ bool Client::post(const std::string& path, std::string& err) {
+-    // The key sits in the <gui> block near the top; 64 KB is far more than the whole file.
+-    while (text.size() < 65536 && (n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
++    // The <gui> block comes after every folder and device, each about 1 KB.
++    while (text.size() < 1048576 && (n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+     fclose(f);
+-    size_t a = text.find("<apikey>");
+-    size_t b = (a == std::string::npos) ? a : text.find("</apikey>", a);
+-    if (a == std::string::npos || b == std::string::npos) return false;
+-    mApiKey = text.substr(a + 8, b - a - 8);
+-    return !mApiKey.empty();
++    const GuiAccess now = guiAccess(text);
++    if (now.apiKey.empty()) return false;
++    mAccess = now;
++    return true;
++}
++
++HttpResult Client::ask(const char* method, const std::string& path, const std::string& body, int timeoutMs) {
++    if (mAccess.reachable) return httpRequest(mAccess.port, method, path, mAccess.apiKey, body, timeoutMs);
++    HttpResult r; r.error = kWebGuiElsewhere; return r;
+ }
+ 
+ HttpResult Client::call(const char* method, const std::string& path, const std::string& body, int timeoutMs) {
+-    if (mApiKey.empty() && !loadApiKey()) {
++    if ((mAccess.apiKey.empty() || !mAccess.reachable) && !loadAccess()) {
+         HttpResult r; r.error = "no API key (daemon has not run yet)"; return r;
+     }
+-    HttpResult r = httpRequest(method, path, mApiKey, body, timeoutMs);
+-    if (r.status == 403) {
+-        // The key rotates if the config is regenerated; reload once and retry.
+-        if (loadApiKey()) r = httpRequest(method, path, mApiKey, body, timeoutMs);
+-    }
++    HttpResult r = ask(method, path, body, timeoutMs);
++    // The key rotates if the config is regenerated (403), and the web interface can move the daemon to
++    // another port (nobody listens) or to HTTPS (307). None of these was acted on: reload once and retry.
++    if ((r.status == 403 || r.status == 307 || r.refused) && loadAccess()) r = ask(method, path, body, timeoutMs);
+     return r;
+ }
+ 
+@@ -238,7 +251,9 @@ bool Client::post(const std::string& path, std::string& err) {
      return true;
  }
  
@@ -33075,7 +33144,7 @@ index e3a9c639583..361859f0e61 100644
      Snapshot s;
      njson::Value st;
      if (!getJson("/rest/system/status", st, s.error, timeoutMs)) { out = s; return false; }
-@@ -277,7 +286,6 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -277,7 +292,6 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
          op.maxRecvKbps           = o->getInt("maxRecvKbps");
          op.limitBandwidthInLan   = o->getBool("limitBandwidthInLan");
          op.maxFolderConcurrency  = o->getInt("maxFolderConcurrency");
@@ -33083,7 +33152,7 @@ index e3a9c639583..361859f0e61 100644
          op.urAccepted            = o->getInt("urAccepted") > 0;
          if (const njson::Value* m = o->find("minHomeDiskFree"); m && m->isObject()) op.minHomeDiskFreePct = m->getInt("value", 1);
      }
-@@ -285,10 +293,16 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -285,10 +299,16 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
          s.gui.address = g->getString("address"); s.gui.user = g->getString("user");
          s.gui.passwordSet = !g->getString("password").empty(); s.gui.useTLS = g->getBool("useTLS");
      }
@@ -33101,7 +33170,7 @@ index e3a9c639583..361859f0e61 100644
          FolderStatus& x = s.folderStatus[f.id];
          x.state = fst.getString("state"); x.error = fst.getString("error");
          x.stateChanged = fst.getString("stateChanged");
-@@ -298,6 +312,7 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -298,6 +318,7 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
          x.pullErrors = fst.getInt("pullErrors");
      }
  
@@ -33109,7 +33178,7 @@ index e3a9c639583..361859f0e61 100644
      njson::Value conns; std::string e3;
      if (getJson("/rest/system/connections", conns, e3, timeoutMs))
          if (const njson::Value* c = conns.find("connections"); c && c->isObject())
-@@ -312,11 +327,13 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -312,11 +333,13 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
      if (getJson("/rest/stats/device", stats, e4, timeoutMs) && stats.isObject())
          for (const auto& kv : stats.obj) s.connections[kv.first].lastSeen = kv.second.getString("lastSeen");
      for (const DeviceCfg& d : s.devices) {
@@ -33125,7 +33194,7 @@ index e3a9c639583..361859f0e61 100644
      njson::Value pd; std::string e5;
      if (getJson("/rest/cluster/pending/devices", pd, e5, timeoutMs) && pd.isObject())
          for (const auto& kv : pd.obj) {
-@@ -340,13 +357,28 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -340,13 +363,28 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
      return true;
  }
  
@@ -33160,7 +33229,7 @@ index e3a9c639583..361859f0e61 100644
      obj.set("id") = njson::Value::makeString(f.id);
      obj.set("label") = njson::Value::makeString(f.label);
      obj.set("path") = njson::Value::makeString(f.path);
-@@ -356,52 +388,58 @@ bool Client::putFolder(const FolderCfg& f, std::string& err) {
+@@ -356,52 +394,58 @@ bool Client::putFolder(const FolderCfg& f, std::string& err) {
      obj.set("fsWatcherEnabled") = njson::Value::makeBool(f.fsWatcherEnabled);
      obj.set("ignorePerms") = njson::Value::makeBool(f.ignorePerms);
      njson::Value devs = njson::Value::makeArray();
@@ -33245,7 +33314,7 @@ index e3a9c639583..361859f0e61 100644
      obj.set("deviceID") = njson::Value::makeString(d.id);
      obj.set("name") = njson::Value::makeString(d.name);
      obj.set("addresses") = strArrayValue(d.addresses.empty() ? std::vector<std::string>{"dynamic"} : d.addresses);
-@@ -409,67 +447,44 @@ bool Client::putDevice(const DeviceCfg& d, std::string& err) {
+@@ -409,67 +453,44 @@ bool Client::putDevice(const DeviceCfg& d, std::string& err) {
      obj.set("introducer") = njson::Value::makeBool(d.introducer);
      obj.set("autoAcceptFolders") = njson::Value::makeBool(d.autoAcceptFolders);
      if (!d.compression.empty()) obj.set("compression") = njson::Value::makeString(d.compression);
@@ -33308,6 +33377,10 @@ index e3a9c639583..361859f0e61 100644
 -    return true;
 +bool Client::patchOptions(const njson::Value& change, std::string& err) {
 +    return sendJson("PATCH", "/rest/config/options", change, err);
++}
++
++bool Client::patchGui(const njson::Value& change, std::string& err) {
++    return sendJson("PATCH", "/rest/config/gui", change, err);
  }
  
 -bool Client::setGui(const GuiCfg& g, const std::string& newPassword, std::string& err) {
@@ -33317,10 +33390,6 @@ index e3a9c639583..361859f0e61 100644
 -    v.set("useTLS")  = njson::Value::makeBool(g.useTLS);
 -    if (!newPassword.empty()) v.set("password") = njson::Value::makeString(newPassword);   // the daemon hashes it
 -    return sendJson("PATCH", "/rest/config/gui", v, err);
-+bool Client::patchGui(const njson::Value& change, std::string& err) {
-+    return sendJson("PATCH", "/rest/config/gui", change, err);
-+}
-+
 +bool Client::patchFolderDefaults(const njson::Value& change, std::string& err) {
 +    return sendJson("PATCH", "/rest/config/defaults/folder", change, err);
  }
@@ -33330,7 +33399,7 @@ index e3a9c639583..361859f0e61 100644
  
  bool Client::fetchLog(std::vector<std::string>& lines, int maxLines, std::string& err) {
      njson::Value v;
-@@ -563,51 +578,20 @@ const char* folderTypeLabel(const std::string& t) {
+@@ -563,51 +584,20 @@ const char* folderTypeLabel(const std::string& t) {
  }
  
  // ---- folder paths ------------------------------------------------------------------------
@@ -33389,10 +33458,19 @@ index e3a9c639583..361859f0e61 100644
  
  const char* folderStateLabel(const std::string& s) {
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
-index 88f85184ead..c07618a1811 100644
+index 88f85184ead..48c8611c8df 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
-@@ -14,13 +14,16 @@
+@@ -7,20 +7,24 @@
+ 
+ // NanoSyncthing - a client for the Syncthing daemon's REST API, for the nano menu.
+ //
+-// The daemon (external/gammaos-syncthing) listens on 127.0.0.1:8384 and authenticates with the
+-// API key it writes into its config.xml. This file is the whole of nano's knowledge of that API:
++// The daemon (external/gammaos-syncthing) listens on 127.0.0.1:8384, or the port the player chose, and
++// authenticates with the API key it writes into its config.xml. This file is the whole of nano's knowledge of that API:
+ // a loopback HTTP/1.1 client (no library dependency, no TLS: loopback only), a typed view of the
+ // parts of the config and status the menu shows, and the mutations the menu offers. Nothing here
  // touches the UI or the nav stack; NanoMenuSyncthing.cpp builds the screens on top of it and
  // calls these from a worker thread so the render thread never waits on a socket.
  //
@@ -33405,27 +33483,32 @@ index 88f85184ead..c07618a1811 100644
  #pragma once
  
  #include "NanoJson.h"
++#include "NanoSyncthingRules.h"
  
  #include <stdint.h>
 +#include <functional>
  #include <map>
  #include <string>
  #include <vector>
-@@ -34,11 +37,12 @@ struct HttpResult {
+@@ -34,12 +38,14 @@ struct HttpResult {
      int status = 0;          // HTTP status, 0 when the request never reached the daemon
      std::string body;
      std::string error;       // transport-level failure (connect / timeout / short read), else empty
 +    bool timedOut = false;   // sent, but not answered in time
++    bool refused = false;    // nothing was sent: no one listens on the port
      bool ok() const { return status >= 200 && status < 300; }
  };
  
- // One request to the loopback API. `path` is the request target ("/rest/system/status?x=1"),
+-// One request to the loopback API. `path` is the request target ("/rest/system/status?x=1"),
 -// `body` is sent as application/json when non-empty. Blocks up to timeoutMs. Never throws.
+-HttpResult httpRequest(const char* method, const std::string& path, const std::string& apiKey,
++// One request to the API on 127.0.0.1:`port`. `path` is the request target ("/rest/system/status?x=1"),
 +// `body` is sent as application/json when non-empty. The whole answer has timeoutMs to arrive. Never throws.
- HttpResult httpRequest(const char* method, const std::string& path, const std::string& apiKey,
++HttpResult httpRequest(int port, const char* method, const std::string& path, const std::string& apiKey,
                         const std::string& body, int timeoutMs);
  
-@@ -56,8 +60,7 @@ struct FolderCfg {
+ // ---- model (the subset of the config and status the menu shows) --------------------
+@@ -56,8 +62,7 @@ struct FolderCfg {
      bool ignorePerms = true;           // Android storage has no meaningful permission bits
      std::string versioningType;        // "" | trashcan | simple | staggered | external
      std::string versioningParam;       // trashcan cleanoutDays / simple keep / staggered maxAge
@@ -33435,7 +33518,7 @@ index 88f85184ead..c07618a1811 100644
  };
  
  struct FolderStatus {
-@@ -78,7 +81,6 @@ struct DeviceCfg {
+@@ -78,7 +83,6 @@ struct DeviceCfg {
      bool introducer = false;
      bool autoAcceptFolders = false;
      std::string compression;           // metadata | always | never
@@ -33443,7 +33526,7 @@ index 88f85184ead..c07618a1811 100644
  };
  
  struct DeviceConn {
-@@ -88,7 +90,7 @@ struct DeviceConn {
+@@ -88,7 +92,7 @@ struct DeviceConn {
      std::string type;                  // tcp-client | tcp-server | quic-* | relay-*
      std::string clientVersion;
      int64_t inBytesTotal = 0, outBytesTotal = 0;
@@ -33452,7 +33535,7 @@ index 88f85184ead..c07618a1811 100644
      std::string lastSeen;              // RFC3339 (from /rest/stats/device)
  };
  
-@@ -107,7 +109,6 @@ struct Options {
+@@ -107,7 +111,6 @@ struct Options {
      int  maxFolderConcurrency = 0;
      int  minHomeDiskFreePct = 1;
      bool urAccepted = false;           // anonymous usage reporting
@@ -33460,7 +33543,7 @@ index 88f85184ead..c07618a1811 100644
  };
  
  struct GuiCfg {
-@@ -118,7 +119,7 @@ struct GuiCfg {
+@@ -118,7 +121,7 @@ struct GuiCfg {
  };
  
  // Everything one refresh of the menu needs, fetched together so a screen never mixes data from
@@ -33469,7 +33552,7 @@ index 88f85184ead..c07618a1811 100644
  struct Snapshot {
      bool apiOk = false;                // the daemon answered
      std::string error;                 // why not, when !apiOk
-@@ -133,29 +134,40 @@ struct Snapshot {
+@@ -133,29 +136,38 @@ struct Snapshot {
      std::vector<PendingFolder> pendingFolders;
      Options options;
      GuiCfg gui;
@@ -33488,10 +33571,11 @@ index 88f85184ead..c07618a1811 100644
  class Client {
  public:
 -    // Reads the API key from the daemon's config.xml (path fixed by syncthing.rc). False when the
-+    // Reads the API key from the daemon's config.xml (SyncthingPaths.h's configXml). False when the
-     // daemon has never run (no config yet) or the file is unreadable.
-     bool loadApiKey();
-     bool hasApiKey() const { return !mApiKey.empty(); }
+-    // daemon has never run (no config yet) or the file is unreadable.
+-    bool loadApiKey();
+-    bool hasApiKey() const { return !mApiKey.empty(); }
++    // The error while the web interface's own settings keep this client out (GuiAccess::reachable).
++    static const char kWebGuiElsewhere[];
  
      // One full refresh. Returns false and fills out.error when the daemon did not answer at all;
      // partial failures of secondary calls (stats, pending) leave those parts empty but succeed.
@@ -33544,15 +33628,26 @@ index 88f85184ead..c07618a1811 100644
  
      // Tail of the daemon log (most recent last), for the Logs screen.
      bool fetchLog(std::vector<std::string>& lines, int maxLines, std::string& err);
-@@ -191,6 +203,7 @@ private:
+@@ -186,12 +198,17 @@ public:
+     static bool normaliseDeviceId(const std::string& in, std::string& out);
+ 
+ private:
++    // Reads the API key and the port from the daemon's config.xml (SyncthingPaths.h's configXml). False
++    // when the daemon has never run (no config yet) or the file is unreadable.
++    bool loadAccess();
++    HttpResult ask(const char* method, const std::string& path, const std::string& body, int timeoutMs);
+     HttpResult call(const char* method, const std::string& path, const std::string& body = std::string(),
+                     int timeoutMs = 4000);
      bool getJson(const std::string& path, njson::Value& out, std::string& err, int timeoutMs = 4000);
      bool sendJson(const char* method, const std::string& path, const njson::Value& v, std::string& err);
      bool post(const std::string& path, std::string& err);
+-    std::string mApiKey;
 +    bool stored(const char* list, const char* idKey, const std::string& id, njson::Value& out, std::string& err);
-     std::string mApiKey;
++    GuiAccess mAccess;
  };
  
-@@ -202,12 +215,14 @@ const char* folderTypeLabel(const std::string& type);
+ // Human formatting shared by every screen (bytes -> "1.2 GB", RFC3339 -> "3 min ago").
+@@ -202,12 +219,14 @@ const char* folderTypeLabel(const std::string& type);
  const char* folderStateLabel(const std::string& state);
  
  // ---- folder paths ------------------------------------------------------------------------
@@ -33575,10 +33670,10 @@ index 88f85184ead..c07618a1811 100644
  bool isRemovableFolderPath(const std::string& path);   // on a removable card (FAT: no permission bits)
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthingRules.h b/frameworks/base/cmds/gammaos-nano/NanoSyncthingRules.h
 new file mode 100644
-index 00000000000..aeff47cff6a
+index 00000000000..3a58be8e9e4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthingRules.h
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,219 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -33635,6 +33730,54 @@ index 00000000000..aeff47cff6a
 +    std::string host = address.substr(0, address.rfind(':'));
 +    if (host.size() > 1 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
 +    return host.rfind("127.", 0) != 0 && host != "localhost" && host != "::1";
++}
++
++// The port of the web interface's address; the daemon's own, 8384, when it names none.
++inline int guiPort(const std::string& address) {
++    const size_t colon = address.rfind(':');
++    const std::string digits = colon == std::string::npos ? std::string() : address.substr(colon + 1);
++    int port = 0;
++    if (digits.size() <= 5) {
++        for (char c : digits) {
++            if (c < '0' || c > '9') return 8384;
++            port = port * 10 + (c - '0');
++        }
++    }
++    return port >= 1 && port <= 65535 ? port : 8384;
++}
++
++// How the client reaches the daemon, from its config.xml. The web interface can move it to another
++// port, which is followed. Set to HTTPS, or to one address of the network, it does not answer plain
++// HTTP on 127.0.0.1, and the client goes nowhere else: its key would go along.
++struct GuiAccess {
++    std::string apiKey;      // "" when the file has none (yet)
++    int port = 8384;
++    bool reachable = true;
++};
++
++// Only the <gui> block counts: a device has an <address> as well.
++inline GuiAccess guiAccess(const std::string& configXml) {
++    GuiAccess out;
++    size_t at = configXml.find("<gui>");
++    if (at == std::string::npos) at = configXml.find("<gui ");
++    const size_t open = at == std::string::npos ? at : configXml.find('>', at);
++    const size_t end = open == std::string::npos ? open : configXml.find("</gui>", open);
++    if (end == std::string::npos) return out;
++    const std::string tag = configXml.substr(at, open - at);
++    const std::string block = configXml.substr(open + 1, end - open - 1);
++    const auto text = [&block](const std::string& name) {
++        const std::string start = "<" + name + ">";
++        const size_t a = block.find(start);
++        const size_t b = a == std::string::npos ? a : block.find("</" + name + ">", a);
++        return b == std::string::npos ? std::string() : block.substr(a + start.size(), b - a - start.size());
++    };
++    out.apiKey = text("apikey");
++    const std::string address = text("address");
++    const std::string host = address.substr(0, address.rfind(':'));
++    out.port = guiPort(address);
++    out.reachable = tag.find(" tls=\"true\"") == std::string::npos &&
++                    (host.empty() || host == "0.0.0.0" || host == "[::]" || host == "127.0.0.1" || host == "localhost");
++    return out;
 +}
 +
 +// Where a new folder goes: base, or "base 2", "base 3" and so on when another folder has it, so two
