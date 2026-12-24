@@ -143,6 +143,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **An emulator the user installs (R-298).** Linux. Install one from the sample in `mods/emulators/README.md` without making its settings folder: its first game starts, and a save and a
+  changed setting are there after a restart. Again with the folder made over SSH first and a file copied in: the save is there after a restart, and `ls -ln` shows 1000:1000.
+- [ ] **AYANEO Pocket Air Mini without Button Remap (R-297).** Once there is an image for it: clear Button Remap; the function button and Back still work (from the code they may not).
 - [ ] **Saves on FTP and WebDAV shares (R-296).** Linux, with copies of saves only. Overwrite a save and cut Wi-Fi during the send: the old save stays whole. Save in RetroArch from a
   share with Wi-Fi off for 5 s as the game closes: the save arrives. Paste a save over one a running game has open: the pasted one is there after the game ends. Copy a game larger
   than the free data space: refused, and the device stays usable. Save on a full share (btrfs or ZFS with snapshots, if there is one): the old save stays. No `.thimsy-part` file
