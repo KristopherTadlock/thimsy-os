@@ -1,6 +1,7 @@
 """check_buttonmap_assets.py: the system image carries the files Nano's button map reads."""
 import json
 import os
+import re
 
 from tests import util
 from tests.unit import test_nano_units as units
@@ -78,6 +79,15 @@ class Missing(util.TestCase):
         self.assertEqual(["LICENSE.fbneo.txt", "fbneo.tsv", "mame.tsv", "mame2003_plus.tsv"], cba.arcade_tables())
         self.assertEqual([], cba.arcade_tables(self.path("none")))
 
+    def test_arcade_tables_are_what_the_mod_installs(self):
+        """By 51-buttonmap-arcade.sh's own patterns: a licence with a hyphen in its core's name is looked for in
+        the image, and a hidden file (which bash's * does not match) is not."""
+        for name in ("a.tsv", ".a.tsv", "LICENSE.my-core.txt", "README.md"):
+            self.write("arcade/" + name, "x")
+        self.assertEqual(["LICENSE.my-core.txt", "a.tsv"], cba.arcade_tables(self.path("arcade")))
+        mod = util.slurp(os.path.join(util.ROOT, "mods", "51-buttonmap-arcade.sh"), text=True)
+        self.assertEqual(list(cba.ARCADE_FILES), re.findall(r'^\w+=\("\$SRC"/(\S+)\)$', mod, re.M))
+
     def test_fbneo_licence_missing_from_the_image(self):
         listings = full()
         listings[AR] = {"fbneo.tsv": 10, "mame.tsv": 10, "mame2003_plus.tsv": 10}
@@ -98,16 +108,35 @@ class Missing(util.TestCase):
         # Without --arcade they are not asked for.
         self.assertEqual([], cba.missing(full(), CATALOG))
 
-    def test_aosp_tree(self):
-        """The files the gammaos-nano prebuilts install (AOSP=<tree>, default ~/gammaos-src)."""
-        src = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb")
-        if not os.path.isdir(src):
-            self.skipTest("no AOSP tree at %s" % util.AOSP)
-        listings = {BM: {n: 1 for n in os.listdir(os.path.join(src, "buttonmap"))},
-                    CT: {n: 1 for n in os.listdir(os.path.join(src, "controllers"))},
-                    CT + "/svg": {n: 1 for n in os.listdir(os.path.join(src, "controllers/svg"))}}
+    def test_arcade_panels_are_nanos(self):
+        """ARCADE_PANELS names every drawing Nano's drawingFor can give a game: a class added there without
+        its drawing would otherwise pass the image check, and its games keep the general arcade panel."""
+        text = units.nano_sources(["NanoButtonMapArcade.cpp"], util.thimsy_patch(text=True))[0]
+        if text is None:
+            self.skipTest("the patch has no NanoButtonMapArcade.cpp")
+        body = re.search(r"^std::string drawingFor\(.*?^}$", text, re.M | re.S).group(0)
+        panels = {drawing for drawing in re.findall(r'\{"\w+", *"(\w*)"\}', body) if drawing}
+        many, last = re.search(r'if \(game\.buttons >= (\d+)\) return "(\w+)";', body).groups()
+        self.assertIn('return "arcade" + std::to_string(std::max(1, game.buttons));', body)
+        panels |= {last} | {"arcade%d" % n for n in range(1, int(many))}
+        self.assertEqual(sorted(panels), sorted(cba.ARCADE_PANELS))
+
+    def test_shipped_files(self):
+        """The files the gammaos-nano prebuilts install, from nano/ (else the AOSP tree): the image check's
+        own lists and the shipped controllers.json, arcade panels included, ask for nothing else."""
+        for src in (os.path.join(util.ROOT, "nano/ps3xmb"),
+                    os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb")):
+            if os.path.isdir(src):
+                break
+        else:
+            self.skipTest("no nano/ and no AOSP tree at %s" % util.AOSP)
+
+        def files(folder):
+            with os.scandir(os.path.join(src, folder)) as entries:
+                return {e.name: e.stat().st_size for e in entries if e.is_file() and e.stat().st_size}
+        listings = {BM: files("buttonmap"), CT: files("controllers"), CT + "/svg": files("controllers/svg")}
         catalog = util.slurp(os.path.join(src, "controllers/controllers.json"), text=True)
-        self.assertEqual([], cba.missing(listings, catalog))
+        self.assertEqual([], cba.missing(listings, catalog, (), cba.ARCADE_PANELS))
 
 
 class Image(util.TestCase):

@@ -12,9 +12,9 @@ and the button map's chord moves to the wrong button; without the rest the map h
 --arcade checks the image the mods made instead (build.sh runs it after them): it must also carry
 the arcade cores' per-game tables in /system/etc/nano_xmb/buttonmap/arcade, each table and licence
 mods/buttonmap-arcade holds (51-buttonmap-arcade.sh installs them), and controllers.json must name the
-arcade panels the tables' classes are drawn on (arcade_controls_plan.md 7.4: arcade1..4, twinstick,
-dial, trackball, lightgun, driving, flight), each SVG present. Without them every arcade game shows
-the generic row, or its class's panel falls back to the table.
+arcade panels the tables' classes are drawn on (ARCADE_PANELS; arcade_controls_plan.md 7.4), each SVG
+present. Without them every arcade game shows the generic row, or its class's panel falls back to the
+table.
 
 SYSTEM_IMG is an ext4 image with the system as root. Needs debugfs on PATH.
 
@@ -31,6 +31,7 @@ chips, and lists the rest as approximate. The layout test (NanoButtonMapLayout_t
 the real font and code, also with "not mapped" chips and eight hotkeys) is the one that decides.
 """
 
+import glob
 import json
 import math
 import os
@@ -45,7 +46,10 @@ BUTTONMAP_FILES = ("pads.json", "retropad.json", "browser.json")
 CATALOG = "controllers.json"
 ARCADE = BUTTONMAP + "/arcade"
 ARCADE_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "buttonmap-arcade")
-# The arcade panels (NanoButtonMapArcade.cpp drawingFor), in controllers.json with their SVGs.
+# What 51-buttonmap-arcade.sh installs of it, by the same patterns (neither takes a hidden file).
+ARCADE_FILES = ("*.tsv", "LICENSE.*.txt")
+# The arcade panels (every drawing NanoButtonMapArcade.cpp's drawingFor names; the unit test holds the two
+# together), in controllers.json with their SVGs.
 ARCADE_PANELS = ("arcade1", "arcade2", "arcade3", "arcade4", "arcade6", "neogeo", "twinstick", "dial", "trackball",
                  "lightgun", "driving", "flight")
 
@@ -53,10 +57,8 @@ ARCADE_PANELS = ("arcade1", "arcade2", "arcade3", "arcade4", "arcade6", "neogeo"
 def arcade_tables(src=ARCADE_SRC):
     """The file names mods/buttonmap-arcade holds (what 51-buttonmap-arcade.sh installs): the tables,
     and the licence texts that must sit beside them (LICENSE.fbneo.txt beside fbneo.tsv, D4)."""
-    try:
-        return sorted(n for n in os.listdir(src) if n.endswith(".tsv") or re.fullmatch(r"LICENSE\.\w+\.txt", n))
-    except OSError:
-        return []
+    return sorted(os.path.basename(p) for pattern in ARCADE_FILES
+                  for p in glob.glob(os.path.join(glob.escape(src), pattern)))
 
 
 def debugfs(image, request):
