@@ -52716,10 +52716,10 @@ index 00000000000..268e9c0d1dc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDiscs.cpp b/frameworks/base/cmds/gammaos-nano/NanoDiscs.cpp
 new file mode 100644
-index 00000000000..c486dcda7b8
+index 00000000000..9a2868131bc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDiscs.cpp
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,634 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52868,6 +52868,17 @@ index 00000000000..c486dcda7b8
 +
 +std::string discLabel(const std::string& path) {
 +    return stem(path);
++}
++
++bool namesAFile(const Disc& disc) {
++    if (disc.line.find('|') != std::string::npos) return false;
++    // A file's name may hold a # ("Game #2.chd"): only one right after an archive's extension splits the
++    // line, as RetroArch reads it.
++    for (size_t at = disc.line.find('#'); at != std::string::npos; at = disc.line.find('#', at + 1)) {
++        const std::string ext = extOf(disc.line.substr(0, at));
++        if (ext == "zip" || ext == "7z" || ext == "apk") return false;
++    }
++    return true;
 +}
 +
 +std::vector<Disc> parsePlaylist(const std::string& text, const std::string& m3uPath) {
@@ -53345,10 +53356,10 @@ index 00000000000..c486dcda7b8
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDiscs.h b/frameworks/base/cmds/gammaos-nano/NanoDiscs.h
 new file mode 100644
-index 00000000000..b5f6fe3a6e4
+index 00000000000..ba0e6322a52
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDiscs.h
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,257 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -53406,6 +53417,11 @@ index 00000000000..b5f6fe3a6e4
 +
 +// A disc's label: its file name without the extension.
 +std::string discLabel(const std::string& path);
++
++// Whether a disc's line is a file's name and no more, so that a file that is not there is a missing disc.
++// Some cores (Amiga, C64) take more in a line, "Game 2.adf|Save disk" or "Game.zip#disk2.adf": whether
++// those are there only the core can tell. Any other # is part of the name ("Game #2.chd").
++bool namesAFile(const Disc& disc);
 +
 +// ---- RetroArch's disc index file (.ldci) ----
 +

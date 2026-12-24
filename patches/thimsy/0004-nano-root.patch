@@ -49003,7 +49003,7 @@ index 0fa4e98c671..59d9bf68df0 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..93f18164b62 100644
+index a0824b29e6e..7535a6dc527 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -52287,18 +52287,23 @@ index a0824b29e6e..93f18164b62 100644
      // Written beside the real file and renamed over it, so a power cut mid-write can never leave
      // a truncated list that brings every hidden game back (or a half path that hides nothing).
      const std::string tmp = std::string(kHiddenGamesFile) + ".tmp";
-@@ -2232,22 +3178,15 @@ void NanoMenu::refreshListsAfterHide() {
-     for (size_t s = 0; s < mXmbSystems.size(); s++) {
-         XmbSystem& sys = mXmbSystems[s];
-         const size_t before = sys.roms.size();
+@@ -2225,39 +3171,279 @@ bool NanoMenu::dropHiddenRecents() {
+     return mXmbRecent.size() != before;
+ }
+ 
+-// Re-filter every system and rebuild whatever list is open, so a hidden game disappears at once.
+-// Rows of the open game lists carry indices into the system lists, which have just shifted, so
+-// every kind of game list on the stack is rebuilt, not only the one the game was hidden from.
+-void NanoMenu::refreshListsAfterHide() {
+-    for (size_t s = 0; s < mXmbSystems.size(); s++) {
+-        XmbSystem& sys = mXmbSystems[s];
+-        const size_t before = sys.roms.size();
 -        applyRomNameOverrides(sys);
 -        if (sys.roms.size() == before) continue;
 -        sys.pathExists = !sys.roms.empty();
 -        rebuildOpenRomLevels((int)s, std::string());
-+        resortGames((int)s);
-+        if (sys.roms.size() != before) sys.pathExists = !sys.roms.empty();
-     }
-     if (dropHiddenRecents()) saveXmbRecent();
+-    }
+-    if (dropHiddenRecents()) saveXmbRecent();
 -    for (auto& lvl : mPs3Stack) {
 -        int keep = lvl.sel;
 -        if (lvl.collectionIdx >= 0) buildCollectionSubmenu(lvl.collectionIdx, lvl);
@@ -52308,19 +52313,34 @@ index a0824b29e6e..93f18164b62 100644
 -        const int n = (int)lvl.items.size();
 -        if (keep >= n) keep = n - 1;
 -        lvl.sel = keep < 0 ? 0 : keep;
--    }
++// Re-filter every system and rebuild whatever list is open, so a hidden game disappears at once.
++// Rows of the open game lists carry indices into the system lists, which have just shifted, so
++// every kind of game list on the stack is rebuilt, not only the one the game was hidden from.
++void NanoMenu::refreshListsAfterHide() {
++    for (size_t s = 0; s < mXmbSystems.size(); s++) {
++        XmbSystem& sys = mXmbSystems[s];
++        const size_t before = sys.roms.size();
++        resortGames((int)s);
++        if (sys.roms.size() != before) sys.pathExists = !sys.roms.empty();
++    }
++    if (dropHiddenRecents()) saveXmbRecent();
 +    for (auto* stack : gameStacks())
 +        for (auto& lvl : *stack) {
 +            const int keep = lvl.sel;
 +            if (rebuildGamesLevel(lvl)) lvl.sel = std::max(0, std::min(keep, (int)lvl.items.size() - 1));
 +        }
-     mPs3CatsStale = true;   // per-system game counts, and a system whose last game was hidden
-     mDisplayDirty = true;
- }
-@@ -2260,6 +3199,253 @@ void NanoMenu::hideGame(const std::string& romPath) {
-     refreshListsAfterHide();
- }
- 
++    mPs3CatsStale = true;   // per-system game counts, and a system whose last game was hidden
++    mDisplayDirty = true;
++}
++
++void NanoMenu::hideGame(const std::string& romPath) {
++    if (romPath.empty()) return;
++    if (!mHiddenGames.emplace(hiddenKey(romPath), romPath).second) return;
++    saveHiddenGames();
++    ALOGI("NanoMenu: hid %s", romPath.c_str());
++    refreshListsAfterHide();
++}
++
 +// The files a game is: its file, and the ones a .cue, .gdi, .ccd or .m3u names in its folder (a
 +// disc's tracks, a multi-disc game's discs and their tracks).
 +static void gameFilesOf(const std::string& path, std::vector<std::string>* out, int depth = 0) {
@@ -52404,7 +52424,9 @@ index a0824b29e6e..93f18164b62 100644
 +                       trDyn("ScummVM's games come from its own game list. Open ScummVM, select the game and "
 +                             "choose Remove Game; its files stay where they are."), 300);
 +        return;
-+    }
+     }
+-    mPs3CatsStale = true;   // per-system game counts, and a system whose last game was hidden
+-    mDisplayDirty = true;
 +    std::vector<std::string> files;
 +    gameFilesOf(romPath, &files);
 +    mGameDeletePath = romPath;
@@ -52430,8 +52452,13 @@ index a0824b29e6e..93f18164b62 100644
 +    mPs3DlgIconTex = 0; mPs3DlgIconNmap = nmapForIcon(25);
 +    mPs3DlgIconR = mPs3DlgIconG = mPs3DlgIconB = 1.0f;
 +    mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgClosing = false; mPs3DlgBlurValid = false;
-+}
-+
+ }
+ 
+-void NanoMenu::hideGame(const std::string& romPath) {
+-    if (romPath.empty()) return;
+-    if (!mHiddenGames.emplace(hiddenKey(romPath), romPath).second) return;
+-    saveHiddenGames();
+-    ALOGI("NanoMenu: hid %s", romPath.c_str());
 +void NanoMenu::gameDelete(bool withMedia) {
 +    const std::string rom = mGameDeletePath;
 +    int sysIdx = mGameDeleteSys;
@@ -52553,7 +52580,7 @@ index a0824b29e6e..93f18164b62 100644
 +        }
 +        gamesMoved((int)s, before);
 +    }
-+    refreshListsAfterHide();
+     refreshListsAfterHide();
 +    if (!mPs3Stack.empty() && isGameOptionsLevel(mPs3Stack.back()) && !gameOptResolve()) mPs3Stack.pop_back();
 +
 +    char msg[300];
@@ -52566,11 +52593,9 @@ index a0824b29e6e..93f18164b62 100644
 +    photoShowBanner(msg);
 +    mPs3CatsStale = true;
 +    mDisplayDirty = true;
-+}
-+
+ }
+ 
  void NanoMenu::unhideGame(const std::string& key) {
-     if (!mHiddenGames.erase(key)) return;
-     saveHiddenGames();
 @@ -2297,7 +3483,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
              }
              if (!mine) continue;
@@ -52885,7 +52910,7 @@ index a0824b29e6e..93f18164b62 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +3862,549 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +3862,559 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -53369,6 +53394,16 @@ index a0824b29e6e..93f18164b62 100644
 +    if (again) *again = DiscIndexWrite();
 +    const std::vector<nanodiscs::Disc> discs = nanodiscs::readPlaylist(m3u);
 +    if (disc < 0 || disc >= (int)discs.size()) return true;
++    // Before anything is written or renamed: with the disc missing, the other disc's resume point would be
++    // put aside for a game that cannot start, and a core that then runs disc 1 would save a new one there,
++    // which later replaces the one put aside. An absolute line can spell its storage as only apps reach it
++    // (/sdcard/...).
++    const std::string& discPath = discs[disc].path;
++    const bool there = romLaunchExists(discPath) || romLaunchExists(discRawPath(discPath));
++    if (!there && (!raM3u || nanodiscs::namesAFile(discs[disc]))) {
++        showRomMissingMsg(discs[disc].label);
++        return false;
++    }
 +    if (!nanodiscs::writeRecord(kDiscRecordFile, m3u, disc)) ALOGW("NanoMenu: cannot record the disc of %s", m3u.c_str());
 +    if (raM3u) {
 +        // The disc as the core names it: its line joined to the folder of the path RetroArch is handed,
@@ -53424,18 +53459,18 @@ index a0824b29e6e..93f18164b62 100644
 +        }
 +        // RetroArch's save folder is not known or cannot be written: the disc on its own.
 +    }
-+    if (!romLaunchExists(discs[disc].path)) {
++    if (!there) {
 +        showRomMissingMsg(discs[disc].label);
 +        return false;
 +    }
-+    *file = discs[disc].path;
++    *file = discPath;
 +    return true;
 +}
 +
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4416,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4426,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -53443,7 +53478,7 @@ index a0824b29e6e..93f18164b62 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4439,8 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4449,8 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -53452,7 +53487,7 @@ index a0824b29e6e..93f18164b62 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,128 +4452,130 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,128 +4462,130 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -53672,7 +53707,7 @@ index a0824b29e6e..93f18164b62 100644
                  property_set("persist.gammaos.nano.qr_prepared", "0");
                  android::base::SetProperty("persist.gammaos.nano.qr_core", "");
              }
-@@ -2776,10 +4584,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4594,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -53685,7 +53720,7 @@ index a0824b29e6e..93f18164b62 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4597,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4607,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -53698,7 +53733,7 @@ index a0824b29e6e..93f18164b62 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4609,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4619,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -53737,7 +53772,7 @@ index a0824b29e6e..93f18164b62 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2822,170 +4645,114 @@ void NanoMenu::launchXmbGame() {
+@@ -2822,170 +4655,114 @@ void NanoMenu::launchXmbGame() {
      // fetched, or an uninstalled standalone app). Warn instead of launching into a black screen.
      if (sys.isStandalone()) {
          if (!packageInstalled(sys.launchPkg)) { showEmuMissingMsg(sys.name, true); return; }
@@ -53974,7 +54009,7 @@ index a0824b29e6e..93f18164b62 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +4762,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +4772,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -53987,7 +54022,7 @@ index a0824b29e6e..93f18164b62 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3010,29 +4777,6 @@ void NanoMenu::launchXmbGame() {
+@@ -3010,29 +4787,6 @@ void NanoMenu::launchXmbGame() {
      mWaitForRelease = true;
  }
  
@@ -54017,7 +54052,7 @@ index a0824b29e6e..93f18164b62 100644
  // ---------------------------------------------------------------------------
  // XMB Rendering
  // ---------------------------------------------------------------------------
-@@ -3110,8 +4854,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +4864,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -54028,7 +54063,7 @@ index a0824b29e6e..93f18164b62 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +4988,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +4998,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -54041,7 +54076,7 @@ index a0824b29e6e..93f18164b62 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5001,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5011,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive

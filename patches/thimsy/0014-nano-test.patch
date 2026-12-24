@@ -49432,10 +49432,10 @@ index 00000000000..b844376cf65
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDiscs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDiscs_test.cpp
 new file mode 100644
-index 00000000000..53d5bb6b39a
+index 00000000000..90ed0bc38c1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDiscs_test.cpp
-@@ -0,0 +1,810 @@
+@@ -0,0 +1,841 @@
 +// NanoDiscs: an .m3u playlist's discs, RetroArch's disc index file (.ldci) and Nano's own record of
 +// the disc each playlist last started on.
 +
@@ -50245,6 +50245,37 @@ index 00000000000..53d5bb6b39a
 +    EXPECT_TRUE(nanodiscs::swapState(a, -1, 0).restored);
 +    EXPECT_EQ(readFile(a), "new state");
 +    EXPECT_FALSE(exists(a + ".png"));
++}
++
++// Two discs of one file name, one of them in a folder below the playlist's: each keeps its own path when the
++// disc index file spells their storage another way.
++TEST(Discs, ADiscInAFolderBelowKeepsItsPath) {
++    const auto discs = nanodiscs::parsePlaylist("G.chd\nsub/G.chd\n", "/sdcard/ROMs/psx/G.m3u");
++    const std::string seen = nanodiscs::ldciText(1, "/storage/emulated/0/ROMs/psx/sub/G.chd");
++    EXPECT_EQ(nanodiscs::ldciImagePath(seen, discs, 0), "/storage/emulated/0/ROMs/psx/G.chd");
++    EXPECT_EQ(nanodiscs::ldciImagePath(seen, discs, 1), "/storage/emulated/0/ROMs/psx/sub/G.chd");
++}
++
++// Only a line that is a file's name says that its disc is missing: a label or an archive's member is the core's.
++TEST(Discs, ALineWithALabelIsForTheCore) {
++    const auto discs = nanodiscs::parsePlaylist("G (Disk 1).adf\nG (Disk 2).adf|Save disk\nG.zip#disk3.adf\n"
++                                                "discs/G (Disc 4).chd\n", "/sdcard/ROMs/amiga/G.m3u");
++    ASSERT_EQ(discs.size(), 4u);
++    EXPECT_TRUE(nanodiscs::namesAFile(discs[0]));
++    EXPECT_FALSE(nanodiscs::namesAFile(discs[1]));
++    EXPECT_FALSE(nanodiscs::namesAFile(discs[2]));
++    EXPECT_TRUE(nanodiscs::namesAFile(discs[3]));
++}
++
++// A # is part of a file's name unless an archive's extension stands right before it: such a disc can be missing.
++TEST(Discs, AHashInADiscsNameIsNotAnArchivesMember) {
++    const auto discs = nanodiscs::parsePlaylist("Game #2.chd\nGame.zip #2.chd\nGame #1.ZIP#disk #2.adf\nGame.7z#a.adf\n",
++                                                "/sdcard/ROMs/psx/G.m3u");
++    ASSERT_EQ(discs.size(), 4u);
++    EXPECT_TRUE(nanodiscs::namesAFile(discs[0]));
++    EXPECT_TRUE(nanodiscs::namesAFile(discs[1]));
++    EXPECT_FALSE(nanodiscs::namesAFile(discs[2]));
++    EXPECT_FALSE(nanodiscs::namesAFile(discs[3]));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayColour_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayColour_test.cpp
 new file mode 100644
