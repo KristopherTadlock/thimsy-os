@@ -103,8 +103,10 @@ struct CopyIo {
 // file it could meet there has; the marker holds that time and the folders. The next try lets an
 // original win only over a file in such a folder that still has exactly that time: whatever a program
 // saved since, on this device or another, has another one and is kept as ever. Before a program is
-// pointed at its folder, once the copies are flushed, that folder is taken out of the marker: from then on
-// the card's files are the program's own. A copy flushed by itself (Pair::flush) is whole and keeps its own
+// pointed at its folder, once the copies are flushed, the marker says so of that folder: cut short from then
+// on, only an emulator's original written since wins there, and the card's copy is kept. Once the program's
+// settings are flushed too, the next change of the marker takes the folder out: the card's files are the
+// program's own. A copy flushed by itself (Pair::flush) is whole and keeps its own
 // time. id: this device's; a marker with another id (the card was in another device) changes nothing but
 // Result::earlierCut.
 struct Mark {
@@ -165,6 +167,8 @@ struct Result {
     // The card had a marker (Hooks::mark) when the job began: a move to it was cut short, by this device
     // or another, so a file of its own that an original clashed with may be torn. The backup is kept.
     bool earlierCut = false;
+    // Copies of such a move that an original written since replaced: they are in the backup (Pair::backup).
+    size_t keptCut = 0;
 };
 
 Result run(std::vector<Pair> pairs, const Hooks& hooks);
@@ -172,6 +176,9 @@ Result run(std::vector<Pair> pairs, const Hooks& hooks);
 // For a move's planning, which looks at the card's files itself: whether one is a copy that a move of this
 // device left when it was cut short, not written since. It may be torn, and an original wins over it.
 std::function<bool(const std::string& path)> cutCopies(const Mark& mark);
+// Whether a move of this device to the card was cut short and is not made good yet: what is in its folders
+// there may be half of it, or torn.
+bool cutShort(const Mark& mark);
 
 std::string sizeText(uint64_t bytes);   // "133.69 GB", "5.0 MB", "12 KB"
 

@@ -2159,8 +2159,8 @@ protected:
     ASSERT_EQ(0, utimensat(AT_FDCWD, p.c_str(), ts, 0)) << p;
   }
   // The device goes off once everything is copied, before it is flushed; atGroup: or later, while that
-  // group's program is being pointed at the card.
-  void cutMove(const std::vector<Pair>& pairs, int atGroup = -1, bool groupsApart = false) const {
+  // group's program is being pointed at the card (failGroup's could not be, before that).
+  void cutMove(const std::vector<Pair>& pairs, int atGroup = -1, bool groupsApart = false, int failGroup = -1) const {
     const pid_t pid = fork();
     ASSERT_GE(pid, 0);
     if (pid == 0) {
@@ -2173,8 +2173,8 @@ protected:
           _exit(0);
         };
       }
-      h.relocate = [atGroup](int g) -> bool {
-        if (g != atGroup) return true;
+      h.relocate = [atGroup, failGroup](int g) -> bool {
+        if (g != atGroup) return g != failGroup;
         _exit(0);
       };
       run(pairs, h);
@@ -2184,6 +2184,16 @@ protected:
     ASSERT_EQ(pid, waitpid(pid, &status, 0));
     ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     ASSERT_TRUE(exists(marker()));
+  }
+  // The move that was cut short began at t, by this device's clock: its marker and these copies say so.
+  void setBegan(int64_t t, const std::vector<std::string>& copies) const {
+    std::string text = get(marker());
+    const std::string was = std::to_string(timeOf(marker())), now = std::to_string(t);
+    ASSERT_NE(std::string::npos, text.find("time " + was + "\n"));
+    for (size_t p = 0; (p = text.find(was, p)) != std::string::npos; p += now.size()) text.replace(p, was.size(), now);
+    put(marker(), text);
+    setTime(marker(), t);
+    for (const auto& c : copies) setTime(c, t);
   }
   // What the card kept of a copy that was not flushed: other contents under the copy's own time.
   static void tear(const std::string& p, const std::string& what = "\x01\x02") {
@@ -2408,6 +2418,7 @@ TEST_F(CutMove, AProgramNotPointedYetKeepsItsNewerSave) {
   EXPECT_EQ("played on", get(two + "/a.sav"));
   EXPECT_EQ("AAAA", get(both[1].backup + "/a.sav"));
   EXPECT_EQ(0u, r.conflicts.size());
+  EXPECT_EQ(1u, r.keptCut);   // said, as nothing asks about it
 }
 
 // An original as it was when the move was cut short: its torn copy is worth no backup.
@@ -2416,11 +2427,192 @@ TEST_F(CutMove, ATornCopyOfAnUnchangedOriginalIsNotKept) {
   const Pair p = emuPair(small, "two", 2);
   cutMove({p}, -1, true);
   tear(p.dst + "/a.sav");
+  // It began just now, so that nothing was written to the originals since (in a test they are a moment old).
+  setBegan((int64_t)time(nullptr), {p.dst + "/a.sav", p.dst + "/sub/b.cfg"});
   Hooks h = markHooks();
   h.groupsApart = true;
-  EXPECT_TRUE(run({p}, h).committed);
+  const Result r = run({p}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(0u, r.keptCut);
   EXPECT_EQ("AAAA", get(p.dst + "/a.sav"));
   EXPECT_FALSE(exists(p.backup));
+}
+
+// A save put back after the cut keeps its old date (the file is new all the same): the card may have the only
+// copy of a later one.
+TEST_F(CutMove, AnOldSavePutBackAfterTheCutKeepsTheCardsCopy) {
+  const Pair p = emuPair(small, "two", 2);
+  cutMove({p}, -1, true);
+  put(small + "/a.sav", "an older save");
+  setTime(small + "/a.sav", 1600000000);
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  const Result r = run({p}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(1u, r.keptCut);
+  EXPECT_EQ("an older save", get(p.dst + "/a.sav"));
+  EXPECT_EQ("AAAA", get(p.backup + "/a.sav"));
+}
+
+// A clock that was not set when the move began (its copies are from 2020), or that is behind that now, tells
+// nothing about which file is newer: the card's copy is kept.
+TEST_F(CutMove, WithAClockThatIsWrongTheCardsCopyIsKept) {
+  const Pair p = emuPair(small, "two", 2);
+  for (const int64_t began : {(int64_t)1577836800, (int64_t)time(nullptr) + 86400}) {
+    put(small + "/a.sav", "AAAA");
+    cutMove({p}, -1, true);
+    tear(p.dst + "/a.sav", "played on");
+    setBegan(began, {p.dst + "/a.sav"});
+    Hooks h = markHooks();
+    h.groupsApart = true;
+    const Result r = run({p}, h);
+    EXPECT_TRUE(r.committed) << began;
+    EXPECT_EQ(1u, r.keptCut) << began;
+    EXPECT_EQ("AAAA", get(p.dst + "/a.sav")) << began;
+    EXPECT_EQ("played on", get(p.backup + "/a.sav")) << began;
+    for (const char* dir : {"/card/emulator_config", "/internal/Nano Backup"}) EXPECT_TRUE(treeRemove(root + dir)) << began;
+  }
+}
+
+// A program could not be pointed at the card, and the power goes before its copies are taken back (or the card
+// takes no more). It still uses its own folder: a save made since wins at the next try.
+TEST_F(CutMove, AProgramThatCouldNotBePointedKeepsItsNewerSave) {
+  const std::vector<Pair> both = {emuPair(src, "one", 1), emuPair(small, "two", 2)};
+  const std::string one = root + "/card/emulator_config/one";
+  cutMove(both, 2, true, 1);
+  ASSERT_EQ("AAAA", get(one + "/a.sav"));
+  put(src + "/a.sav", "played on");
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  const Result r = run(both, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(0u, r.conflicts.size());
+  EXPECT_EQ(1u, r.keptCut);
+  EXPECT_EQ("played on", get(one + "/a.sav"));
+  EXPECT_EQ("AAAA", get(both[0].backup + "/a.sav"));
+  EXPECT_FALSE(exists(marker()));
+}
+
+// The same when the power goes while the program itself is pointed there: its settings may not say so yet.
+TEST_F(CutMove, ACutWhilePointingLeavesTheNewerSaveInUse) {
+  const Pair p = emuPair(small, "two", 2);
+  cutMove({p}, 2, true);
+  put(small + "/a.sav", "played on");
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  const Result r = run({p}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(1u, r.keptCut);
+  EXPECT_EQ("played on", get(p.dst + "/a.sav"));
+  EXPECT_EQ("AAAA", get(p.backup + "/a.sav"));
+}
+
+// Left as it was with the card still working: its copies go, and the marker with them.
+TEST_F(CutMove, AProgramThatCouldNotBePointedLeavesNoMarker) {
+  const std::vector<Pair> both = {emuPair(src, "one", 1), emuPair(small, "two", 2)};
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  h.relocate = [](int g) { return g != 1; };
+  const Result r = run(both, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_FALSE(exists(root + "/card/emulator_config/one/a.sav"));
+  EXPECT_EQ("AAAA", get(src + "/a.sav"));
+  EXPECT_FALSE(exists(marker()));
+}
+
+// A program's settings are on their drive before the marker stops naming its folder.
+TEST_F(CutMove, AProgramsSettingsAreFlushedBeforeTheNextOneIsPointed) {
+  const std::vector<Pair> both = {emuPair(src, "one", 1), emuPair(small, "two", 2)};
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  std::string steps;
+  h.syncAll = [&] { steps += "f"; };
+  h.relocate = [&](int g) {
+    steps += std::to_string(g);
+    const std::string text = get(marker());
+    EXPECT_EQ(g == 1, text.find("emulator_config/one\n") != std::string::npos) << text;
+    EXPECT_NE(std::string::npos, text.find("emulator_config/two\n")) << text;
+    return true;
+  };
+  EXPECT_TRUE(run(both, h).committed);
+  EXPECT_EQ("1f2ff", steps);   // and once at the end, as every move
+}
+
+// A card so full that the marker does not fit: files that are all there already need none.
+TEST_F(CutMove, AFullCardThatHasEveryFileIsStillUsed) {
+  const Pair p = emuPair(small, "two", 2);
+  put(p.dst + "/a.sav", "card's");
+  put(p.dst + "/sub/b.cfg", "card's");
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  int syncs = 0, relocated = 0;
+  h.io.syncfs = [&](int) {   // the marker's own is the first
+    if (syncs++ > 0) return 0;
+    errno = ENOSPC;
+    return -1;
+  };
+  h.relocate = [&](int) { relocated++; return true; };
+  const Result r = run({p}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(1, relocated);
+  EXPECT_EQ(0, r.counters.fail);
+  EXPECT_EQ("card's", get(p.dst + "/a.sav"));
+  EXPECT_EQ("AAAA", get(p.backup + "/a.sav"));
+  EXPECT_FALSE(exists(marker()));
+}
+
+// The same with one file the card does not have: that needs the marker, and nothing is copied.
+TEST_F(CutMove, AFullCardWithoutTheMarkerGetsNoCopy) {
+  const Pair p = emuPair(small, "two", 2);
+  put(p.dst + "/a.sav", "card's");
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  h.io.syncfs = [](int) { errno = ENOSPC; return -1; };
+  int relocated = 0;
+  h.relocate = [&](int) { relocated++; return true; };
+  EXPECT_FALSE(run({p}, h).committed);
+  EXPECT_EQ(0, relocated);
+  EXPECT_FALSE(exists(p.dst + "/sub"));
+  EXPECT_EQ(2, countFiles(small));
+}
+
+// An earlier marker that cannot be changed: the program it names is not pointed at the card, another one is.
+TEST_F(CutMove, AFullCardWithAnEarlierMarkerStopsOnlyWhatItNames) {
+  const std::vector<Pair> both = {emuPair(src, "one", 1), emuPair(small, "two", 2)};
+  cutMove({both[0]}, -1, true);
+  for (const char* f : {"/a.sav", "/sub/b.sav", "/sub/deeper/c.cfg"}) put(both[0].dst + f, "written since");
+  for (const char* f : {"/a.sav", "/sub/b.cfg"}) put(both[1].dst + f, "card's");
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  int syncs = 0;
+  h.io.syncfs = [&](int) {
+    if (syncs++ > 0) return 0;
+    errno = ENOSPC;
+    return -1;
+  };
+  std::vector<int> relocated;
+  h.relocate = [&](int g) { relocated.push_back(g); return true; };
+  const Result r = run(both, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(std::vector<int>{2}, relocated);
+  EXPECT_EQ(std::vector<int>{1}, r.failedGroups);
+  EXPECT_EQ("AAAA", get(src + "/a.sav"));
+  EXPECT_TRUE(exists(marker()));
+}
+
+// What is on the card is half of this device's move until a later one is through.
+TEST_F(CutMove, ACutMoveIsKnownUntilALaterOneIsThrough) {
+  EXPECT_FALSE(cutShort(markHooks().mark));
+  cutMove({movePair()});
+  EXPECT_TRUE(cutShort(markHooks().mark));
+  EXPECT_FALSE(cutShort(markHooks("bbbb").mark));   // another device's
+  Hooks h = markHooks();
+  h.io.write = [](int, const void*, size_t) -> ssize_t { errno = EIO; return -1; };   // the next one fails
+  tear(card + "/a.sav");
+  EXPECT_FALSE(run({movePair()}, h).committed);
+  EXPECT_TRUE(cutShort(markHooks().mark));
+  EXPECT_TRUE(run({movePair()}, markHooks()).committed);
+  EXPECT_FALSE(cutShort(markHooks().mark));
 }
 
 // A card that takes no change of the marker: no program is pointed at it, and every original stays.
