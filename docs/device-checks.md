@@ -143,6 +143,15 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **PS2 games in ARMSX2's folder (R-224).** Android: set ARMSX2's data folder to one that holds a `.bin`/`.cue` game and a memory card, then
+  run Move Emulator Files: the game stays and is listed; the memory card and states work from the card.
+- [ ] **Triggers in the pad rules (R-223).** Linux handheld or Xbox pad: Axis to Button, Right Trigger to A, hide: RT gives only A. Axis Remap
+  swapping Left and Right Trigger swaps L2 and R2. Button Remap A to L2 with Axis to Button Left Trigger to A: A gives L2, L2 gives A, both held
+  give both. Wired Xbox pad, Axis Remap Right Stick to Left Stick: it moves smoothly.
+- [ ] **A player's own `.bak` (R-222).** Linux: a `scummvm.ini.bak` beside `scummvm.ini`, extra path unset, install ScummVM's BIOS files: the `.bak`
+  is still there and `extrapath` is set. Android, settings on the card: `config.yml.bak` beside Vita3K's `config.yml`, change a setting in
+  Vita3K and return to Nano: the card's copy gets the change, the `.bak` stays. Install an Xbox dashboard, then `ls -laZ` in hakuX's
+  `files/native/hdd/Partition2`: every entry has the label of `files`.
 - [ ] **Media Folders (R-221).** Hide "Search for Media Servers" in Photo on an older build, then update: the row stays hidden, and Home
   Categories lists "Media Folders" as Hidden. Open Media Folders in Photo, Music and Video: each shows its own list; add and remove a folder,
   one on a share. PS3, DSi and Minima looks in German and Greek: title and description are not cut.
