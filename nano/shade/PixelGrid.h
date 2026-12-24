@@ -10,7 +10,7 @@
  * native image it rebuilds.
  *
  * A port of Android's ThimsyPixelGrid (frameworks/native/libs/renderengine/skia/filters/
- * ThimsyPixelGrid.cpp and .h in patches/thimsy/0001-thimsy.patch, nano-144 ad08f59d, 2b90598d,
+ * ThimsyPixelGrid.cpp and .h in patches/thimsy's frameworks-native part, nano-144 ad08f59d, 2b90598d,
  * ed72365b, 3ba12d96: grids from 1.1 to 1.5 texels per pixel through the exact fit of raw lines,
  * pixel_grid_plan.md section 16, and builds 49 and 50: sharp grids, fractions of coarse grids, the
  * art-grid check, overlays, snap-back and the verified lock), with the same rules, tuning and arithmetic, step for step, and
@@ -47,7 +47,7 @@ extern "C" {
 #define PG_LINES_LEN (PG_EXACT_LINES * 3 * PG_MAX_LEN) /* floats a profile's raw lines take at most */
 #define PG_MAX_TAPS 6          /* kMaxTaps: Pass B's taps per pixel and axis, from the tap tables */
 #define PG_TAP_ROWS 2          /* kTapRows: rows of an axis's tap table */
-#define PG_TAP_CACHE 8192      /* slots of pg_tap_cache (a power of two, over twice PG_MAX_LEN) */
+#define PG_TAP_CACHE 8192      /* slots of pg_tap_cache (a power of two, twice PG_MAX_LEN) */
 
 /* ---- Tuning ----------------------------------------------------------------------------------- */
 

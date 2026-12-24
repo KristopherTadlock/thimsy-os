@@ -393,7 +393,7 @@ static inline const gs_option* gs_custom_crop_options(int* count) {
 }
 
 /* How the three keys are read, as Android's SurfaceFlinger reads them (ThimsySurfaceScaler.cpp,
- * ThimsySurfaceFilter.h and ThimsyShaderTarget.h in patches/thimsy/0001-thimsy.patch). Linux's
+ * ThimsySurfaceFilter.h and ThimsyShaderTarget.h in patches/thimsy's frameworks-native part). Linux's
  * libthimsy-shade reads them through these (W37-shade); nothing on Android calls them yet. */
 
 /* crop.reconstruct: "on", and the old default "auto", turn Sharpen Pixels on; anything else, unset
