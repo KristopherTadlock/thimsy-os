@@ -20262,7 +20262,14 @@ void NanoMenu::openLanguagePicker() {
 void NanoMenu::closeLanguagePicker(bool apply) {
     if (apply) {
         nanoSetLocale((NanoLocale)mLangSelected);   // commit the previewed locale
-        nanoApplyLocaleToSystem();                  // persist.sys.locale = <code>-<region>
+        if (!nanoApplyLocaleToSystem()) {           // persist.sys.locale = <code>-<region>
+            apply = false;                          // it would be gone after a restart
+            nanoSetLocale((NanoLocale)mLangSelOnOpen);
+            settingNotSaved(std::string());
+        }
+    }
+    if (apply) {
+        esdeLanguageChanged();
         ALOGI("ps3menu: system language set to %s",
               nanoGetLocaleInfo(nanoGetLocale()).englishName);
         // If an App Information level is open, re-fetch it so its facts (Updated /
@@ -20298,6 +20305,15 @@ void NanoMenu::closeLanguagePicker(bool apply) {
     mPs3SubAnimStart  = -1.0f;
     mPs3CatAnimActive = false;
     mPs3AnimItem = (float)ps3CurSel();
+}
+
+// The overlay may have been hidden for hours while the language changed: in Android's own Settings, or
+// on Linux in the home over a game that is kept running.
+void NanoMenu::followSystemLanguage() {
+    if (mPs3LangActive || mSetupWizardActive) return;   // their own choice is on screen
+    if (!nanoFollowSystemLocale()) return;
+    esdeLanguageChanged();
+    mDisplayDirty = true;
 }
 
 void NanoMenu::langPickerNav(int dir) {

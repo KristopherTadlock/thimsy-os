@@ -2277,6 +2277,7 @@
     "nano:NanoEsdeThemeFallback.h",
     "nano:NanoI18n.h",
     "nano:NanoImageCap.h",
+    "nano:NanoLocaleCode.h",
     "nano:NanoManual.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -5972,6 +5973,17 @@
     "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
+  "test/host/headless/tests/menu_locale_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuStrings.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/host/ShellGateHost.h",
+    "nano:test/host/headless/tests/headless_test_util.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
   "test/host/headless/tests/seam_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6309,6 +6321,7 @@
     "gtest:gtest/gtest.h",
     "lib:libziparchive:ziparchive/zip_archive.h",
     "nano:NanoEsdeTheme.h",
+    "nano:NanoLocaleCode.h",
     "nano:test/unit/nano_test_util.h"
    ]
   },

@@ -22,7 +22,9 @@
 #include <gtest/gtest.h>
 
 using android::nanolocale::i18nCodeForLocale;
+using android::nanolocale::namesChoice;
 using android::nanolocale::subtags;
+using android::nanolocale::themeLocale;
 
 TEST(LocaleCode, TheLanguageIsTheFilesName) {
     EXPECT_EQ(i18nCodeForLocale("en-US"), "en");
@@ -74,4 +76,34 @@ TEST(LocaleCode, Subtags) {
     EXPECT_EQ(subtags("es_ES"), (std::vector<std::string>{"es", "es"}));
     EXPECT_EQ(subtags("de--DE-"), (std::vector<std::string>{"de", "de"}));
     EXPECT_TRUE(subtags("").empty());
+}
+
+// System Language picked again: the region the player has stays.
+TEST(LocaleCode, TheSameLanguageKeepsItsRegion) {
+    EXPECT_TRUE(namesChoice("en-GB", "en"));
+    EXPECT_TRUE(namesChoice("es-MX", "es"));
+    EXPECT_TRUE(namesChoice("pt-PT", "pt"));
+    EXPECT_TRUE(namesChoice("zh-HK", "zh-tw"));
+    EXPECT_TRUE(namesChoice("zh-Hans-SG", "zh-cn"));
+    EXPECT_TRUE(namesChoice("iw-IL", "he"));
+    EXPECT_FALSE(namesChoice("en-GB", "es"));      // another language is stored with its own region
+    EXPECT_FALSE(namesChoice("zh-HK", "zh-cn"));   // and so is the other Chinese
+}
+
+// What only falls back to English is not English chosen: it is stored as en-US.
+TEST(LocaleCode, EnglishByFallbackIsNoChoice) {
+    EXPECT_FALSE(namesChoice("", "en"));
+    EXPECT_FALSE(namesChoice("-", "en"));
+    EXPECT_FALSE(namesChoice("e-ES", "en"));
+    EXPECT_FALSE(namesChoice("id-ID", "en"));      // a language Nano has no translation for
+}
+
+// An ES-DE theme knows Chinese as zh_TW and zh_CN only; every other language keeps its region.
+TEST(LocaleCode, TheThemesChineseIsTheMenus) {
+    for (const char* l : {"zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW", "zh-Hant-HK"}) EXPECT_EQ(themeLocale(l), "zh_TW") << l;
+    for (const char* l : {"zh", "zh-CN", "zh-SG", "zh-Hans-CN", "zh-Hans-HK"}) EXPECT_EQ(themeLocale(l), "zh_CN") << l;
+    EXPECT_EQ(themeLocale("en-GB"), "en_GB");
+    EXPECT_EQ(themeLocale("pt_PT"), "pt_PT");
+    EXPECT_EQ(themeLocale("id-ID"), "id_ID");   // a language only the theme has
+    EXPECT_EQ(themeLocale(""), "en_US");
 }

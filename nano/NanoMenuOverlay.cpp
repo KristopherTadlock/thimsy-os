@@ -1466,6 +1466,7 @@ void NanoMenu::overlayShow() {
     // Raising the full XMB/overlay ends any KEY_ALL_APPLICATIONS force-visible CC session: dropping back to
     // the app should not silently re-show the CC over it (the override is per-summon, not sticky).
     mCcForceVisible = false;
+    followSystemLanguage();   // one property read, unless it changed
 
     // We deliberately do NOT mlockall() here on raise. The overlay's pages were released
     // by munlockall() while it was parked behind a running app (see threadLoop) so the game
