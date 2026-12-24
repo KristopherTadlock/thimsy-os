@@ -168,6 +168,10 @@ class Sync(util.TestCase):
         to_app = body[body.index("case emusync::Act::ToApp: {"):body.index("case emusync::Act::ToCard:")]
         to_card = body[body.index("case emusync::Act::ToCard:"):body.index("case emusync::Act::DeleteApp:")]
         self.assertLess(body.index("emusync::cardListBroken(it, cardText, ta)"), body.index("const bool intoApp ="))
+        # Also while WatermelonDS has no list of its own: the card's stays out, and counts as never synced.
+        check = body[:body.index("const bool intoApp =")]
+        self.assertIn("if (it.byId && act == emusync::Act::ToApp) {", check)
+        self.assertRegex(check, r"if \(broken && \(f\.sa < 0 \|\| [^{]*\{[^}]*base\.erase\(f\.key\);\s+continue;")
         bak = to_app.index('if (!sdKeepCopy(f.c, appText)) { ok = false; break; }')
         self.assertLess(to_app.index("if (replaced) {"), bak)
         self.assertLess(bak, to_app.index("nanobios::appFileWrite(f.a, t, run)"))

@@ -99,6 +99,9 @@ inline int64_t fileStamp(int64_t sec, int64_t nsec, int64_t size) {
 // A settings file no emulator leaves empty (XML, JSON, INI, YAML): an empty copy is one a write or a card
 // lost, and never goes into an app.
 bool neverEmpty(const std::string& path);
+// An Android preferences file (shared_prefs/*.xml) without its end, cut short by a write or a card: Android
+// reads it as no settings at all, so it never goes into an app either. rel: below the app's data folder.
+bool prefsCutShort(const std::string& rel, const std::string& text);
 Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_t card, bool preferApp = false);
 
 // What the last sync left, per card, emulator and file ("<card>\x1f<emu>\x1f<rel>"): the app side's
@@ -166,7 +169,8 @@ bool isJsonList(const std::string& t);
 
 // For a file merged by id, a card copy (card) that is not a JSON list (empty, cut short, broken on
 // a PC) never goes into the app over a copy that is one (app): the app's goes to the card instead,
-// and the card's is kept beside it as <file>.bak. Else WatermelonDS would lose every layout.
+// and the card's is kept beside it as <file>.bak. Else WatermelonDS would lose every layout. While the
+// app has no list either, neither copy is touched and the file counts as never synced.
 bool cardListBroken(const Item& it, const std::string& card, const std::string& app);
 
 // The files of a folder an app filled from its own package in one go (RetroArch's controller

@@ -22,6 +22,14 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **First setup, whole (R-20).** Also cancel the move to the card halfway. Setup ends, or says why it did not.
 - [ ] **Move Emulator Files (R-59).** One emulator too big for the card; the card pulled near the end; Vita3K or Azahar
   moved back to internal storage twice. No file is lost, and an original goes only when its copy is whole.
+- [ ] **A move to the card, the power cut, and moved again (R-166).** With saves that can be told apart. (a) Cut while files are
+  copied, then move again: every save is whole, and no `.thimsy-move-*` is left on the card. (b) Cut, play on from internal
+  storage, move again: the newer save is used, and the message names the folder in Nano Backup. (c) Cut while the emulators
+  are being pointed at the card, move again: the card's saves stay. (d) As (a), but play from the card in another device before
+  the second move: the newer save stays. (e) The same cut with Move ES-DE: the game lists and settings are whole afterwards.
+- [ ] **A move in first setup, cancelled (R-166).** During a big file: it ends within seconds. During the last flush of a slow
+  card: no "not answering". With a card that stops answering: the message comes after a minute, and the device can be turned off.
+- [ ] **BIOS files on a full card (R-166).** Install them, make room, restart: they are installed.
 - [ ] **File Explorer (R-59, R-81, R-117).** A big copy to the card; zip and 7z extracted to and compressed on it; delete
   a file with a very long name: its whole question fits on the screen.
 - [ ] **File Explorer and whole drives (R-161).** `..` and a card's row offer no Move, Rename or Delete, and `storage` at `/` no
@@ -42,6 +50,8 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **WatermelonDS's layouts (R-160).** With emulator files on the card, remove a comma inside a layout in
   `emulator_config/watermelonds/app/files/layouts.json` on a PC, then start WatermelonDS: all layouts are there, and the
   broken file is beside it as `.bak`.
+  Again with WatermelonDS's data cleared first: the broken file stays as it is, and becomes the `.bak` once WatermelonDS has
+  made a layout. Then cut the last lines off one of `emulator_config/ppsspp`'s `shared_prefs` files: PPSSPP keeps its settings.
 - [ ] **A card pulled while in use, then put back (R-123).** It comes back. Linux: also with a cloned card beside it.
 - [ ] **Quick Resume (R-131).** With a state, with a battery save only, and with SaveRAM Compression on. The save is as it was.
 - [ ] **System Update from the card (R-125, Android).** It installs; a damaged package is refused before Install.

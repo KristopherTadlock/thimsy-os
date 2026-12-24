@@ -402,7 +402,7 @@ TEST(EmuSync, ABrokenCardCopyNeverEmptiesTheAppsLayouts) {
     for (const char* bad : {"", "  \r\n", "null", "{}", "[{\"id\":\"q\"}", "[{\"id\":\"q\"},]", "\xEF\xBB\xBF"}) {
         EXPECT_FALSE(emusync::isJsonList(bad)) << bad;
         EXPECT_TRUE(emusync::cardListBroken(*layouts, bad, app)) << bad;
-        EXPECT_FALSE(emusync::cardListBroken(*layouts, bad, bad)) << bad;   // nothing to keep: the card's goes in
+        EXPECT_FALSE(emusync::cardListBroken(*layouts, bad, bad)) << bad;   // no list on either side: neither is touched
         EXPECT_FALSE(emusync::cardListBroken(*ini, bad, app)) << bad;       // not merged by id
     }
     for (const std::string& good : {std::string("[]"), std::string("\xEF\xBB\xBF [ ]\r\n"), app}) {
@@ -744,6 +744,20 @@ TEST(EmuSyncStamp, SettingsFilesThatAreNeverEmpty) {
     for (const char* p : {"/a/b.opt", "/a/.ini", "/a/b", ""}) EXPECT_EQ(std::string(p) == "/a/.ini", emusync::neverEmpty(p)) << p;
 }
 
+// A card copy of an app's preferences that lost its end would reset the emulator, as an empty one would.
+TEST(EmuSyncStamp, PreferencesWithoutTheirEndStayOut) {
+    const std::string head = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n";
+    const std::string whole = head + "<map>\n    <boolean name=\"a\" value=\"true\" />\n</map>\n";
+    for (const std::string& t : {whole, whole + "\r\n ", head + "<map />\n", head + "<map/>"})
+        EXPECT_FALSE(emusync::prefsCutShort("shared_prefs/a.xml", t)) << t;
+    for (const std::string& t : {std::string(), std::string("\n"), head, head + "<map>\n", whole.substr(0, whole.size() - 2),
+                                 whole.substr(0, whole.size() - 9), whole + std::string(4, '\0')})
+        EXPECT_TRUE(emusync::prefsCutShort("shared_prefs/a.xml", t)) << t;
+    // Not Android's preferences: a file of the emulator's own ends as it likes.
+    for (const char* rel : {"files/keymap.xml", "shared_prefs/a.json", "shared_prefs", ".xml", ""})
+        EXPECT_FALSE(emusync::prefsCutShort(rel, "<map>")) << rel;
+}
+
 // The record of the last sync, damaged: read as "both sides had this file", a line would have the side
 // that still has it deleted. Its file is copied instead, and the lines around it still count.
 TEST(EmuSync, ADamagedRecordIsNeverSyncedNotDeleted) {
@@ -805,4 +819,20 @@ TEST(EmuSync, ACardCopyBrokenInsideALayoutStaysOut) {
     EXPECT_TRUE(emusync::isJsonList(good));
     EXPECT_FALSE(emusync::cardListBroken(*layouts, good, app));
     EXPECT_EQ(good.substr(0, good.size() - 1) + "," + layout(id, "Thimsy", 480) + "]", emusync::mergeById(good, app));
+}
+
+// The card's layouts are broken and WatermelonDS has none (installed again): left out of the record of the
+// last sync, so once WatermelonDS has a list that goes to the card with the broken one kept as .bak.
+TEST(EmuSync, ABrokenCardCopyIsKeptUntilTheAppHasAList) {
+    const emusync::Item* layouts = nullptr;
+    for (const auto& it : emusync::items())
+        if (std::string(it.rel) == "files/layouts.json") layouts = &it;
+    ASSERT_TRUE(layouts);
+    const std::string bad = "[{\"id\":\"q\" \"name\":\"a\"}]";
+    const std::string app = "[" + layout("0b3f7c1e-6c1a-4a39-9d55-2f5a8e7c4d10", "Thimsy", 480) + "]";
+    EXPECT_EQ(Act::ToApp, emusync::decide(false, -1, -1, -1, 200));   // where the list check stands
+    EXPECT_FALSE(emusync::cardListBroken(*layouts, bad, ""));
+    EXPECT_EQ(Act::ToApp, emusync::decide(false, -1, -1, 150, 200));   // the app has one: checked again
+    EXPECT_TRUE(emusync::cardListBroken(*layouts, bad, app));
+    EXPECT_EQ(Act::ToCard, emusync::decide(true, 100, 200, 150, 200));   // with a record: over it, unchecked
 }

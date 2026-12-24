@@ -319,6 +319,19 @@ bool neverEmpty(const std::string& path) {
     return false;
 }
 
+bool prefsCutShort(const std::string& rel, const std::string& text) {
+    static const std::string dir = "shared_prefs/", ext = ".xml";
+    if (rel.compare(0, dir.size(), dir) != 0 || rel.size() < ext.size() ||
+        rel.compare(rel.size() - ext.size(), ext.size(), ext) != 0)
+        return false;
+    const size_t end = text.find_last_not_of(" \t\r\n") + 1;   // 0 when there is nothing else
+    for (const char* last : {"</map>", "<map />", "<map/>"}) {
+        const size_t n = strlen(last);
+        if (end >= n && text.compare(end - n, n, last) == 0) return false;
+    }
+    return true;
+}
+
 // A line that is not whole (cut short, or damaged) is left out: its file counts as never synced and is
 // copied. Read as some state, it could say a file was there last time, and the other side's be deleted.
 Base baseLoad(const std::string& text) {

@@ -2986,11 +2986,18 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
             // WatermelonDS's layouts: a card copy that is not a JSON list (empty, cut short, broken on a
             // PC) would leave it with none. Its own list goes to the card instead, the card's kept as .bak.
             bool cardBroken = false;
-            if (it.byId && act == emusync::Act::ToApp && f.sa >= 0) {
+            if (it.byId && act == emusync::Act::ToApp) {
                 std::string ta;
                 if (!cardRead) cardRead = sdReadFile(f.c, &cardText);
-                if (cardRead && sdSyncStamp(f.c) == f.sc && nanobios::appFileRead(f.a, &ta) &&
-                    emusync::cardListBroken(it, cardText, ta)) {
+                const bool broken = cardRead && sdSyncStamp(f.c) == f.sc && !emusync::isJsonList(cardText);
+                if (broken && (f.sa < 0 || !nanobios::appFileRead(f.a, &ta) || !emusync::cardListBroken(it, cardText, ta))) {
+                    // WatermelonDS has no list of its own yet (installed again, cleared): the card's stays as
+                    // it is and out of the app. Counted as never synced, it becomes the .bak once there is one.
+                    ALOGW("emusync: %s %s on the card is not a JSON list: left there, not copied", it.emu, it.rel);
+                    base.erase(f.key);
+                    continue;
+                }
+                if (broken) {
                     ALOGW("emusync: %s %s on the card is not a JSON list: the app's copy goes there, the card's kept as .bak",
                           it.emu, it.rel);
                     act = emusync::Act::ToCard;
@@ -3032,9 +3039,9 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 case emusync::Act::None: break;
                 case emusync::Act::ToApp: {
                     if (!cardRead) cardRead = sdReadFile(f.c, &cardText);
-                    // Read as it was (not mid-write), and no empty settings file (one written as the card
-                    // was pulled out would reset the emulator).
-                    const bool emptySettings = cardText.empty() && emusync::neverEmpty(f.c);
+                    // Read as it was (not mid-write), and no empty or cut settings file (one written as the
+                    // card was pulled out would reset the emulator).
+                    const bool emptySettings = (cardText.empty() && emusync::neverEmpty(f.c)) || emusync::prefsCutShort(rel, cardText);
                     if (!cardRead || sdSyncStamp(f.c) != f.sc || emptySettings) { ok = false; break; }
                     // What the app unpacked is its own: a card copy's word for it never comes in, and the
                     // app's own word stays while what it stands for is there (else Dolphin would unpack
