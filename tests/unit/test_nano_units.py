@@ -673,7 +673,8 @@ class HostTests(util.TestCase):
         Dolphin's driver (GFX.ini untouched, a pick of the system driver kept), ARMSX2's folders under their old
         names (so the picks that name them keep working), hakuX's list and the driver in use when it came from that
         package, and the copy in /sdcard/GPU Drivers. A fresh install has nothing to move; a driver the user chose
-        (PanVK, a MaliSX2 release Thimsy never shipped, a zip of the same name with other contents) is left; a
+        (PanVK, a MaliSX2 release Thimsy never shipped, a zip of the same name with other contents, their own build
+        of an earlier release with that release's meta.json) is left; a
         second run changes nothing; a running app (Dolphin, ARMSX2 or hakuX) is left for the next run; a game
         starting stops the run before its next write; a run cut off part way is finished and the temp files it left
         are removed (only appFileWrite's for the driver's files); a write that fails is tried again; hakuX's driver in
@@ -693,7 +694,8 @@ class HostTests(util.TestCase):
                      "MaliSx2Meta.LeftoverTempNames", "MaliSx2Upgrade.LeftoverTempFilesAreRemoved",
                      "MaliSx2Upgrade.Armsx2RunningIsLeftForTheNextRun", "MaliSx2Upgrade.GpuDriversOlderZipIsReplaced",
                      "MaliSx2Upgrade.AGameStartingStopsTheRun",
-                     "MaliSx2Upgrade.HakuxInUseMovesOnlyWithTheNewZipInItsList"):
+                     "MaliSx2Upgrade.HakuxInUseMovesOnlyWithTheNewZipInItsList",
+                     "MaliSx2Upgrade.AUsersOwnBuildOfAnEarlierReleaseStays"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("[  FAILED  ]", proc.stdout)
 
