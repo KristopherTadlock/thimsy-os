@@ -434,6 +434,10 @@ status_t NanoMenu::readyToRunSetup() {
     // home's own_timeout pin likewise (the overlay leaves it to the home).
     publishScreenHold(false);
     publishOwnTimeout(false);
+    // Fixed performance too, which only a shown overlay sets: one that died with its menu up left it
+    // on for the rest of the game.
+    if (property_get_bool("sys.gammaos.nano.fixedperf", false))
+        property_set("sys.gammaos.nano.fixedperf", "0");
 
     // Release any stale "nano_music" kernel wakelock left behind by a previous nano
     // instance that died (LMK / watchdog / crash) while holding it for screen-off
