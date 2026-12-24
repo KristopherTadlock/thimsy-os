@@ -219,6 +219,7 @@ class LinuxEmulators : public nanoplat::Emulators {
         return platformSystemsFor(defs(), facts_, root_);
     }
 
+    bool startsByTemplate() override { return false; }   // the definitions start an app, never an intent
     bool listsBrowsers() override { return true; }   // CU-BROWSER: from the definitions, below
     std::optional<std::vector<nanoplat::BrowserApp>> browsers() override {
         return browsersFor(defs(), facts_, root_);

@@ -4017,6 +4017,7 @@ void NanoMenu::overlayLaunchGame() {
         nanolaunch::LaunchVars lv;
         lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile));
         lv.filePath = nanolaunch::appVisiblePath(gameFile);
+        lv.noTemplateOk = !nanoplat::get().emulators->startsByTemplate();
         if (!launchFileIdFor(launchIntent, launchArgs, gameFile, romName, lv.fileContent)) { mReturnPlaceRom.clear(); mReturnPlaceSys.clear(); return; }   // refused (item searchret)
         std::string direct;
         std::vector<std::string> toks;

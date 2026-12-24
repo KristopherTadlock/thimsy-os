@@ -379,6 +379,7 @@ TEST_F(DefinitionsTest, BrowsersListTheRunnableBrowserDefinitions) {
     install("/usr/bin/ppsspp");
     auto emus = make({"rk3566", 2048});
     EXPECT_TRUE(emus->listsBrowsers());
+    EXPECT_FALSE(emus->startsByTemplate());   // else PortMaster's ports, a system without a template, are refused
     std::optional<std::vector<nanoplat::BrowserApp>> browsers = emus->browsers();
     ASSERT_TRUE(browsers.has_value());
     EXPECT_TRUE(browsers->empty());   // cog-start is not installed: no browser row's target

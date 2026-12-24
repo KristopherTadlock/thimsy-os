@@ -81,6 +81,9 @@ struct LaunchVars {
     std::string filePath;   // {file.path}; also {file.storagepath} / {file.storagedir} (storagePath)
     std::string fileMime = "application/octet-stream";   // {file.mime}
     std::string fileContent;   // {file.content}: the game file's launch ID (see launchFileId)
+    // The platform starts apps without a template (not Emulators::startsByTemplate(): Linux), so an empty
+    // one is no mistake.
+    bool noTemplateOk = false;
 };
 
 // The launch ID a game file holds, as ES-DE's %INJECT% reads it: its first line, trimmed (a UTF-8
@@ -104,7 +107,7 @@ std::string storagePath(const std::string& path);
 // Why buildLaunchIntent refused, for the message the player gets.
 enum class LaunchRefusal : int {
     None,
-    Template,   // the template or the extra launch args are malformed, or need an ID there is none of
+    Template,   // the template or the extra launch args are malformed, both empty, or need an ID there is none of
     Name,       // a value it uses is not tokenSafe: a tab or line break in the file's name
     Quote,      // a value cannot be one argument of a quoted token: a ' in the file's or a folder's name
 };
@@ -123,7 +126,9 @@ enum class LaunchRefusal : int {
 //
 // Returns false (tokens cleared) when the template is malformed (an unclosed '"', text right after
 // one, a misplaced ' in a quoted token), when a value the template actually uses is not tokenSafe
-// or breaks a quoted token's rule, or is an empty {file.content}. *why, when given, says which.
+// or breaks a quoted token's rule, or is an empty {file.content}, and when template and args are both
+// empty (a Custom Package whose Intent Template was never typed: am would start nothing), unless
+// vars.noTemplateOk. *why, when given, says which.
 bool buildLaunchIntent(const std::string& tmpl, const std::string& extraArgs,
                        const LaunchVars& vars, std::vector<std::string>& tokens,
                        LaunchRefusal* why = nullptr);

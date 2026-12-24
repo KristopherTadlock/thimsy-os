@@ -355,6 +355,7 @@ bool buildLaunchIntent(const std::string& tmpl, const std::string& extraArgs,
     if (vars.fileContent.empty() && usesFileContent(tmpl, extraArgs)) return refuse(LaunchRefusal::Template);
     std::vector<TemplateToken> parts;
     if (!splitTemplate(tmpl, parts) || !splitTemplate(extraArgs, parts)) return refuse(LaunchRefusal::Template);
+    if (parts.empty() && !vars.noTemplateOk) return refuse(LaunchRefusal::Template);
     const std::string sPath = storagePath(vars.filePath), sDir = parentDir(sPath);
     const struct { const char* name; const std::string* value; } kVars[] = {
         {"{file.uri}", &vars.fileUri}, {"{file.path}", &vars.filePath}, {"{file.mime}", &vars.fileMime},

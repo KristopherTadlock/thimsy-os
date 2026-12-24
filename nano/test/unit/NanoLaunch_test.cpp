@@ -1038,3 +1038,26 @@ TEST(NanoLaunchQuoted, RefusalSaysWhy) {
         EXPECT_TRUE(why == c.why) << (int)why;
     }
 }
+
+// A Custom Package whose Intent Template was never typed: am would start nothing, and from the Quick Menu
+// the running game was closed for it. Launch Args alone can hold the whole line. On Linux the emulator
+// definitions start the app (PortMaster's ports have no template).
+TEST(NanoLaunchIntent, WithoutATemplateNothingIsStarted) {
+    LaunchVars v;
+    v.filePath = "/sdcard/ROMs/psx/Game.chd";
+    for (const char* blank : {"", "  \t "}) {
+        std::vector<std::string> toks = {"stale"};
+        LaunchRefusal why = LaunchRefusal::None;
+        EXPECT_FALSE(buildLaunchIntent(blank, "", v, toks, &why));
+        EXPECT_TRUE(toks.empty());
+        EXPECT_TRUE(why == LaunchRefusal::Template) << (int)why;
+    }
+    std::vector<std::string> toks;
+    ASSERT_TRUE(buildLaunchIntent("", "-n a.b/.C -d {file.path}", v, toks));
+    EXPECT_EQ(toks, (std::vector<std::string>{"-n", "a.b/.C", "-d", "/sdcard/ROMs/psx/Game.chd"}));
+    v.noTemplateOk = true;
+    LaunchRefusal why = LaunchRefusal::Template;
+    EXPECT_TRUE(buildLaunchIntent("", "", v, toks, &why));
+    EXPECT_TRUE(toks.empty());
+    EXPECT_TRUE(why == LaunchRefusal::None) << (int)why;
+}
