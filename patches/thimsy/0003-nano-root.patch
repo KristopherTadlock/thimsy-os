@@ -45061,7 +45061,7 @@ index 00000000000..8d387af2e0e
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..d806de20348 100644
+index 8c9eff8851b..363ed20b27c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 @@ -1,30 +1,85 @@
@@ -45563,7 +45563,7 @@ index 8c9eff8851b..d806de20348 100644
      if (pid <= 0) return;
      char p[64], v[16];
      snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
-@@ -108,183 +485,1232 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +485,1233 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -46712,11 +46712,12 @@ index 8c9eff8851b..d806de20348 100644
 +    // a slow card's buffer stay too big under a copy. A look is a few small reads; it sleeps between.
 +    setpriority(PRIO_PROCESS, gettid(), 0);
 +    writebuf::Controller ctl;
-+    std::vector<WbufDisk> disks = wbufFindDisks();
 +    // A card inserted, ejected or pulled, a USB drive: /proc/self/mountinfo polls with POLLPRI when
 +    // the mount table changes, and the devices are looked for again then (and when one's stat file
-+    // cannot be read, at most every 5 s).
++    // cannot be read, at most every 5 s). Opened before the first search: it tells of changes since
++    // it was opened, so a card mounted during the search is found at the first look.
 +    const int mounts = open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
++    std::vector<WbufDisk> disks = wbufFindDisks();
 +    ALOGI("write buffer: %lld MB while nothing is written; scaled for %s", (long long)(writebuf::kIdleCap / writebuf::kMiB),
 +          wbufNames(disks).c_str());
 +    bool failTold = false;
