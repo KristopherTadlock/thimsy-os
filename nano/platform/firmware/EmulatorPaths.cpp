@@ -48,7 +48,7 @@
 #include "NanoDsLayoutIo.h"
 #include "NanoRaConfig.h"
 #include "NanoRomSeed.h"        // the writers' packages and file names (romSeedSettingsFile)
-#include "NanoSdMove.h"         // runArgv (the DS layout step's restorecon)
+#include "NanoSdMove.h"         // runArgv (the DS layout step's version question and restorecon)
 #include "NanoMenuUtils.h"      // isPrimaryStorageReady, readSelfMounts (romSeedReady)
 #include "NanoScummvmList.h"
 #include "NanoSystemsHeal.h"    // nanosys::drivesServed (romSeedReady)
@@ -140,6 +140,7 @@ Screens screensNow() {
 }
 
 constexpr const char* kVersionCache = "/data/system/nano_ds_versions.txt";
+constexpr int kVersionAskMs = 3000;
 
 // An app's versionCode (WatermelonDS, SeedlessDS): asked of the package manager only when its APK
 // changed (its path, size and time are kept beside the answer, one line per app), so a launch costs
@@ -181,18 +182,14 @@ long long versionCode(const std::string& pkg) {
             if (line.rfind("/data/app/", 0) == 0 && line.find("/" + pkg + "-") == std::string::npos) others += line + "\n";
         }
     }
+    // The home asks on its render thread, whose watchdog ends Nano after 8 s: runArgv ends a question the
+    // package manager does not answer (the app then keeps its last layout, and the next launch asks again),
+    // and asks at normal priority.
     long long code = -1;
-    const std::string cmd = "cmd package list packages --show-versioncode " + pkg + " 2>/dev/null";
-    if (FILE* p = popen(cmd.c_str(), "r")) {
-        char line[512];
-        while (fgets(line, sizeof line, p)) {
-            const std::string l = line;
-            if (l.find("package:" + pkg + " ") != 0) continue;
-            const size_t at = l.find("versionCode:");
-            if (at != std::string::npos) code = atoll(l.c_str() + at + 12);
-        }
-        pclose(p);
-    }
+    std::string listing;
+    if (runArgv({"/system/bin/cmd", "package", "list", "packages", "--show-versioncode", pkg}, &listing,
+                kVersionAskMs) == 0)
+        code = listedVersionCode(listing, pkg);
     if (code >= 0) {
         const std::string text = others + key + "\t" + std::to_string(code) + "\n";
         // A fresh temp, never through a link planted in /data/system (Nano writes it as root; review54).

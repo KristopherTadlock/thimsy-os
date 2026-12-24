@@ -22,7 +22,8 @@
 // firmware's (platform/host/EmulatorPaths.cpp).
 //
 // Every function may be called from any thread. None blocks for long: the Linux answers read the
-// definitions once per process (at the first call) and a property, never per frame.
+// definitions once per process (at the first call) and a property, never per frame. dsLayoutPlaces alone is
+// for a launch only: the firmware's may ask the package manager for a new APK's version, for 3 s at most.
 #pragma once
 
 #include <string>

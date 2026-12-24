@@ -352,6 +352,21 @@ njson::Value choiceTo(const Choice& c) {
 
 }  // namespace
 
+long long listedVersionCode(const std::string& listing, const std::string& pkg) {
+    const std::string head = "package:" + pkg + " ", key = "versionCode:";
+    for (size_t pos = 0; pos < listing.size();) {
+        const size_t end = std::min(listing.find('\n', pos), listing.size());
+        const std::string line = listing.substr(pos, end - pos);
+        pos = end + 1;
+        if (line.compare(0, head.size(), head) != 0) continue;
+        const size_t at = line.find(key, head.size());
+        if (at == std::string::npos || at + key.size() >= line.size()) continue;
+        if (!std::isdigit((unsigned char)line[at + key.size()])) continue;
+        return strtoll(line.c_str() + at + key.size(), nullptr, 10);
+    }
+    return -1;
+}
+
 bool parseChoices(const std::string& text, Choices* out) {
     *out = Choices();
     njson::Value root;
