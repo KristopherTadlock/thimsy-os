@@ -3759,9 +3759,11 @@
     "nano:NanoDsLayout.h",
     "nano:platform/linux/Emulators.h",
     "nano:platform/linux/Launcher.h",
+    "nano:platform/linux/MonitorModes.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/seams/EmulatorPaths.h",
-    "nano:platform/seams/HotkeyPaths.h"
+    "nano:platform/seams/HotkeyPaths.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/EmulatorPaths.cpp": {
@@ -4021,6 +4023,7 @@
     "nano:NanoOrientToken.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/GamePause.h",
+    "nano:platform/linux/MonitorModes.h",
     "nano:platform/linux/display/Display.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/seams/OverlayLayer.h",
