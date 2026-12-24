@@ -67,6 +67,7 @@ jobs:
           THIMSY_NEED_FONTS: 1    # the text width tests fail, not skip, without the fonts
           THIMSY_NEED_USERNS: 1   # the mod tests fail, not skip, without them or a tool they need
           THIMSY_NEED_JAVA: 1     # the Java checks fail, not skip, without the runner image's JDK
+          THIMSY_NEED_NANO_BASE: 1   # gammapad's checks fail, not skip, without its base files (fetched above)
         run: tests/run.sh quick
 
       # A suite that failed does not hold the next ones back: one run names every fault. The job fails
@@ -78,6 +79,7 @@ jobs:
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
           THIMSY_NEED_JAVA: 1
+          THIMSY_NEED_NANO_BASE: 1
         run: tests/run.sh slow -k padmerge56
 
       - name: Nano tree tests
