@@ -94,6 +94,13 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **RetroArch's folder moved to the card (R-156).** With settings saved for one game, also for one whose name starts with a
   dot (".hack"): both games start with those settings and their saves. To an almost full card: the move is called off and
   RetroArch works as before. On Linux: multitap and controller remaps still work after a game start.
+- [ ] **Sound over a sleep (R-157, Linux).** Sleep and wake several times during a RetroArch game and during PPSSPP: the sound
+  goes on. Plug HDMI in at the home and during a game, with Audio Output on Monitor: the TV has sound within seconds, and
+  unplugged the speaker has it again.
+- [ ] **TV recordings with AC-3 sound (Linux).** One with AC-3 and one with E-AC-3, with a few seeks: clean, and in time with the
+  picture.
+- [ ] **7z archives and memory (R-158).** On the Cube one with a solid block over 512 MiB unpacks. On a 1 GB device one of about
+  400 MiB is refused in words, or unpacks, and Nano goes on running either way.
 - [ ] **Power off and reboot with a game running (R-12).** The game saves, and it takes a few seconds at most.
 - [ ] **Quick Menu, quickly (R-10, R-29).** Open, close and open it again over a game; hide it while the game changes its
   resolution.
@@ -113,6 +120,10 @@ device tests we need and we can do them later"). New ones are added here as the 
 ## 5. Other devices
 
 - [ ] **RG DS:** Control Center, Dual Screen, and the overlay on the second screen (R-26).
+- [ ] **RG DS, the Control Center's switch (R-158).** Settings > Thimsy Toolbox lists Control Centre in the PS3 theme and in the
+  DSi theme, at the home and in the Quick Menu. Turned on and off over a game: the bottom panel, its brightness and the game's
+  buttons and touches come back, also with an app open on the bottom screen. An app opened there, the game quit, the switch
+  turned off: the app closes. A game then started in that same app stays open.
 - [ ] **A 640x480 device:** long descriptions (R-124) and PSP games with the pixel grid.
 - [ ] **A Qualcomm handheld:** a cold boot (R-53).
 
