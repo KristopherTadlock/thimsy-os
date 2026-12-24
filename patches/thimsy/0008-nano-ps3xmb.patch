@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..00fb8569ced 100644
+index 41460c4134e..b140b43f092 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -22276,7 +22276,7 @@ index 41460c4134e..00fb8569ced 100644
 + "Forget Monitor Resolutions": "نسيان دقة الشاشات الخارجية",
 + "Every monitor goes back to Auto. If a monitor shows no picture at the resolution it was given, unplug it, choose this, then plug it in again.": "تعود كل شاشة خارجية إلى الوضع التلقائي. إذا لم تعرض شاشة أي صورة بالدقة المحددة لها، افصلها واختر هذا الخيار ثم وصّلها من جديد.",
 + "%s Hz": "%s هرتز",
-+ "%s at %s": "%s بتردد %s",
++ "%s at %s": "%s، %s",
 + "Auto (%s)": "تلقائي (%s)",
 + "%s (native)": "%s (أصلية)",
 + "Close the game to change the resolution": "أغلق اللعبة لتغيير الدقة",

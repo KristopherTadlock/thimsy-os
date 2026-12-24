@@ -3651,7 +3651,7 @@
  "Forget Monitor Resolutions": "نسيان دقة الشاشات الخارجية",
  "Every monitor goes back to Auto. If a monitor shows no picture at the resolution it was given, unplug it, choose this, then plug it in again.": "تعود كل شاشة خارجية إلى الوضع التلقائي. إذا لم تعرض شاشة أي صورة بالدقة المحددة لها، افصلها واختر هذا الخيار ثم وصّلها من جديد.",
  "%s Hz": "%s هرتز",
- "%s at %s": "%s بتردد %s",
+ "%s at %s": "%s، %s",
  "Auto (%s)": "تلقائي (%s)",
  "%s (native)": "%s (أصلية)",
  "Close the game to change the resolution": "أغلق اللعبة لتغيير الدقة",
