@@ -1120,10 +1120,9 @@ void NanoMenu::fileJobTick() {
 
 using nanora::kRaDefCfgDir;
 using nanora::raCfgDir;
+using nanora::raJoin;
 using nanora::raPart;
-using nanora::raPrefixMap;
 using nanora::raRewriteFile;
-using nanora::raRewriteTree;
 
 std::string NanoMenu::rawStoragePath(const std::string& p) { return nanora::raRawPath(p); }
 
@@ -1209,13 +1208,6 @@ void NanoMenu::retroarchMovePairs(const std::string& to, const std::string& back
 }
 
 namespace {
-
-std::string raJoin(const std::vector<std::string>& v) {
-    std::string out;
-    for (size_t i = 0; i < v.size() && i < 8; i++) out += (i ? ", " : "") + v[i];
-    if (v.size() > 8) out += ", ...";
-    return out;
-}
 
 // RetroArch has a process (running, or still closing): the Android app's, or Linux's program.
 // Read from /proc, no program run.
@@ -1341,53 +1333,18 @@ void NanoMenu::retroarchHealStart(bool force) {
 }
 
 bool NanoMenu::retroarchFolderRewrite() {
-    const std::string& from = mFileJobFrom;
-    const std::string& to = mFileJobTo;
-    const auto map = raPrefixMap(from, to);
-    const auto keys = nanora::raMoveKeys(from, to);
-    const std::string cfg = raCfgDir(to) + "/retroarch.cfg";
-    const std::string def = std::string(kRaDefCfgDir) + "/retroarch.cfg";
     nanora::raRepairOwner(nanora::kRaDefCfgRaw);
-    auto stale = [&](const std::string& f) {
-        std::vector<std::string> keysLeft;
-        const int err = nanora::raStaleKeysIn(f, map, &keys, &keysLeft);
-        if (err) ALOGW("ps3menu: RetroArch folder: reading %s back: %s", f.c_str(), strerror(err));
-        else if (!keysLeft.empty()) ALOGW("ps3menu: RetroArch folder: %s still names the old folders (%s)", f.c_str(), raJoin(keysLeft).c_str());
-        return err || !keysLeft.empty();
-    };
-    // First the copies' own files: per-core and per-game overrides, core options, shader presets, and
-    // playlists of content kept in RetroArch's folder. On a full or failing card some would still name
-    // the old folders, whose files go after this (a game's saves among them): the move is called off
-    // while nothing else has changed. A file that can never be rewritten is only named in the log.
-    int err = 0;
-    for (const char* part : {"/config", "/playlists"}) {
-        std::vector<std::string> left;
-        err = raRewriteTree(raPart(to, "") + part, map, &left);
-        if (!left.empty()) ALOGW("ps3menu: RetroArch folder: not rewritten: %s", raJoin(left).c_str());
-        if (err) return false;
-    }
-    // The new location's config (made from the folder settings when RetroArch never had one), read
-    // back before anything else changes.
-    err = nanora::raRewriteFileEx(cfg, map, &keys, true);
-    if (err) {
-        ALOGW("ps3menu: RetroArch folder: rewriting %s: %s", cfg.c_str(), strerror(err));
-        return false;   // the other configs keep the old folders too
-    }
-    if (stale(cfg)) return false;
-    // The default one, which RetroArch opens when started from its icon and other frontends pass. None
-    // yet is fine: RetroArch makes it on its first start and the heal (retroarchHealStart) points it.
-    if (!to.empty()) {
-        err = nanora::raRewriteFileEx(def, map, &keys);
-        if (err && err != ENOENT) {
-            ALOGW("ps3menu: RetroArch folder: rewriting %s: %s", def.c_str(), strerror(err));
-            return false;
-        }
-        if (!err && stale(def)) {
-            nanora::raRewriteFileEx(def, raPrefixMap(to, from), nullptr);   // the move is called off: back to the old folders
-            return false;
-        }
-    }
-    return true;
+    char cur[PROPERTY_VALUE_MAX] = {};
+    property_get(nanora::kRaDirProp, cur, "");
+    nanora::RaFolderMove m;
+    m.from = mFileJobFrom;
+    m.to = mFileJobTo;
+    m.def = std::string(kRaDefCfgDir) + "/retroarch.cfg";
+    m.inUse = !m.to.empty() && m.to == cur;
+    std::vector<std::string> notes;
+    const bool ok = nanora::raRewriteMoved(m, &notes);
+    for (const std::string& n : notes) ALOGW("ps3menu: RetroArch folder: %s", n.c_str());
+    return ok;
 }
 
 void NanoMenu::retroarchFolderFinish() {
