@@ -164,9 +164,10 @@ bool Value::operator==(const Value& o) const {
 
 class Parser {
  public:
-    explicit Parser(std::string_view text) : s_(text) {}
+    Parser(std::string_view text, const ParseOptions& opts) : s_(text), anyBytes_(opts.anyBytes) {}
 
     bool parseDocument(Value* out, std::string* err) {
+        if (s_.substr(0, 3) == "\xEF\xBB\xBF") pos_ = 3;  // a byte order mark
         skipWs();
         Value v;
         if (!parseValue(&v, 0)) return report(err);
@@ -382,7 +383,7 @@ class Parser {
                 continue;
             }
             const size_t start = pos_;
-            if (decodeUtf8(s_, &pos_) == 0xFFFFFFFF) {
+            if (decodeUtf8(s_, &pos_) == 0xFFFFFFFF && !anyBytes_) {
                 pos_ = start;
                 return fail("invalid UTF-8 in string");
             }
@@ -456,12 +457,13 @@ class Parser {
     }
 
     std::string_view s_;
+    bool anyBytes_;
     size_t pos_ = 0;
     const char* why_ = "";
 };
 
-bool parse(std::string_view text, Value* out, std::string* err) {
-    Parser p(text);
+bool parse(std::string_view text, Value* out, std::string* err, const ParseOptions& opts) {
+    Parser p(text, opts);
     return p.parseDocument(out, err);
 }
 

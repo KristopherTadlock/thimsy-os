@@ -800,6 +800,9 @@ monitor as the main screen (DECISIONS.md CU-REVIEW-35); never `ALSA_CARD`):
 }
 ```
 
+Strings are file names as the drive has them: bytes that are no UTF-8 (a Latin-1 name on an ext4 drive or a
+network share) stand as they are, and the session and the stage keep them.
+
 | Field | Meaning |
 |---|---|
 | `version` | `1`; optional. Another value is refused. |

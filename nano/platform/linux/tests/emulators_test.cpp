@@ -1303,6 +1303,8 @@ TEST_F(DefinitionsTest, AUsersFileTheSessionCannotReadIsRefused) {
     const std::string good = kPpssppDef;
     define(nanolinux::kUserDefinitionsDir, "ppsspp", good.c_str());
     EXPECT_EQ(emudefs::load(lo).defs.size(), 1u);
+    define(nanolinux::kUserDefinitionsDir, "ppsspp", ("\xEF\xBB\xBF" + good).c_str());   // saved by a Windows editor
+    EXPECT_EQ(emudefs::load(lo).defs.size(), 1u);
     const std::string twice = "{\n\"id\": \"ppsspp\"," + good.substr(1);
     const std::string latin1 = "{\n\"notes\": [\"Pok\xe9mon\"]," + good.substr(1);
     const std::string comma = good.substr(0, good.rfind('}')) + ",\n}";

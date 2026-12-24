@@ -49,6 +49,9 @@ bool oneOf(const std::string& v, std::initializer_list<const char*> set) {
     return false;
 }
 
+// launch.json's strings are file names as the drive has them, not always UTF-8.
+constexpr json::ParseOptions kFileNames{true};
+
 bool goodText(const std::string& s) {
     return s.find('\0') == std::string::npos && s.find('\n') == std::string::npos;
 }
@@ -91,7 +94,7 @@ bool validDefinitionId(std::string_view id) {
 bool parseSpec(std::string_view text, Spec* out, std::string* err) {
     json::Value v;
     std::string perr;
-    if (!json::parse(text, &v, &perr)) return fail(err, "not JSON: " + perr);
+    if (!json::parse(text, &v, &perr, kFileNames)) return fail(err, "not JSON: " + perr);
     if (!v.isObject()) return fail(err, "not a JSON object");
     Spec s;
     s.text = std::string(text);
@@ -207,7 +210,7 @@ bool builtInConnector(std::string_view name) {
 void moveSpec(Spec* spec, const std::string& output) {
     json::Value v;
     std::string err;
-    if (json::parse(spec->text, &v, &err) && v.isObject()) {
+    if (json::parse(spec->text, &v, &err, kFileNames) && v.isObject()) {
         v.set("output", output);
         // Thimsy's SDL turns a program only on the screen it was started on: a live turn is the hook's now.
         if (v.find("sdl_program") != nullptr) v.set("sdl_program", "0");

@@ -29,6 +29,17 @@ TEST(LaunchInfo, ReadsTheFieldsItUses) {
     EXPECT_TRUE(l.retroarch());
 }
 
+// The session starts a ROM whose name is no UTF-8 (Latin-1 on an ext4 drive or a share): so does the stage.
+TEST(LaunchInfo, ReadsAFileNameThatIsNoUtf8) {
+    LaunchInfo l;
+    std::string err;
+    ASSERT_TRUE(parseLaunchInfo("{\"definition\":\"retroarch\",\"argv\":[\"/usr/bin/retroarch\",\"/r/Pok\xe9mon.gb\"],"
+                                "\"rom\":\"/r/Pok\xe9mon.gb\"}", &l, &err)) << err;
+    ASSERT_EQ(l.argv.size(), 2u);
+    EXPECT_EQ(l.argv[1], "/r/Pok\xe9mon.gb");
+    EXPECT_EQ(l.rom, "/r/Pok\xe9mon.gb");
+}
+
 TEST(LaunchInfo, Defaults) {
     LaunchInfo l;
     ASSERT_TRUE(parseLaunchInfo(R"({"definition":"ppsspp"})", &l));
