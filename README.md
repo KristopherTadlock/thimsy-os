@@ -1475,7 +1475,8 @@ It also changes Nano:
   `.yml` settings file on the card that is empty stays there and is not used:
   the emulator keeps its own. So does one of Android's preferences files or a
   `.json` file that is cut short or broken by an edit on a PC (a quote or a
-  comma missing). Mend it or delete it, and the two are kept in step again.
+  comma missing, or in the preferences a number or a `true`/`false` that isn't
+  one). Mend it or delete it, and the two are kept in step again.
   Nano can't tell when a part of `scummvm.ini` or `config.yml` is missing, and
   does not check other files: they go in as they are. Layout backgrounds are not kept: an
   image you picked can only be opened by the WatermelonDS that picked it. After

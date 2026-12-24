@@ -104,9 +104,10 @@ bool neverEmpty(const std::string& path);
 bool prefsCutShort(const std::string& rel, const std::string& text);
 // A settings file (rel: below the app's data folder) its emulator could not read: empty (neverEmpty), an
 // Android preferences file without its end (prefsCutShort) or with a slip from an edit on a PC (a quote, a
-// '>' or a '/' missing, a bare '&'), or a .json file that is not one whole object or list (cut short, a ','
-// missing). Android, Joey64, hakuX and WatermelonDS start with the defaults then, and the next save would go
-// over the card's copy too. So a card copy like that stays on the card and out of the app (cardRefused).
+// '>' or a '/' missing, a bare '&', a number or a true/false that is none, an element Android does not
+// write there), or a .json file that is not one whole object or list (cut short, a ',' missing). Android,
+// Joey64, hakuX and WatermelonDS start with the defaults then, and the next save would go over the card's
+// copy too. So a card copy like that stays on the card and out of the app (cardRefused).
 // Of an .ini, .yml or other file only an empty one can be told.
 bool settingsBroken(const std::string& rel, const std::string& text);
 Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_t card, bool preferApp = false);

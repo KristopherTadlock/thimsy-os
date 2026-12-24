@@ -897,6 +897,43 @@ TEST(EmuSync, PreferencesWithASlipStayOut) {
     EXPECT_FALSE(emusync::settingsBroken("files/keymap.xml", slips[0]));   // not Android's: its form is not known
 }
 
+// A value changed on a PC to one Android cannot read: it reads no setting then either.
+TEST(EmuSync, PreferencesWithAValueAndroidCannotReadStayOut) {
+    const std::string rel = "shared_prefs/org.dolphinemu.dolphinemu_preferences.xml";
+    auto prefs = [](const std::string& in) {
+        return "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    " + in + "\n</map>\n";
+    };
+    auto valued = [&](const char* tag, const std::string& v) {
+        return prefs(std::string("<") + tag + " name=\"a\" value=\"" + v + "\" />");
+    };
+    const std::vector<std::pair<const char*, std::vector<std::string>>> good = {
+        {"int", {"0", "-1", "+5", "007", "2147483647", "-2147483648"}},
+        {"long", {"4102444800000", "9223372036854775807", "-9223372036854775808"}},
+        {"float", {"1.0", "-0.5", "1.0E10", "1.4E-45", "3.4028235E38", "NaN", "Infinity", "-Infinity", "2", ".5", "1.",
+                   "1.5f"}},
+        {"boolean", {"true", "false", "True"}},
+    };
+    const std::vector<std::pair<const char*, std::vector<std::string>>> bad = {
+        {"int", {"", "-", "1.5", "1O", "0x10", " 1", "1 ", "true", "2147483648", "-2147483649", "4102444800000"}},
+        {"long", {"", "1.5", "10L", "9223372036854775808", "-9223372036854775809", "10000000000000000000"}},
+        {"float", {"", ".", "0,5", "1.0.0", "1E", "1e+", "nan", "on", "-"}},
+        {"boolean", {"", "1", "0", "yes", "on", "true "}},
+    };
+    for (const auto& g : good)
+        for (const auto& v : g.second) EXPECT_FALSE(emusync::settingsBroken(rel, valued(g.first, v))) << g.first << " " << v;
+    for (const auto& b : bad)
+        for (const auto& v : b.second) EXPECT_TRUE(emusync::settingsBroken(rel, valued(b.first, v))) << b.first << " " << v;
+    for (const char* in : {"<int name=\"a\" value=\"1\"></int>", "<null name=\"a\"></null>", "<string name=\"a\">1O</string>",
+                           "<string name=\"a\">&lt;&apos;&#xE9;</string>", "<set name=\"a\"><null /><string>b</string></set>"})
+        EXPECT_FALSE(emusync::settingsBroken(rel, prefs(in))) << in;
+    for (const char* in : {"<bool name=\"a\" value=\"true\" />", "<Int name=\"a\" value=\"1\" />", "<int name=\"a\" />",
+                           "<boolean name=\"a\"></boolean>", "<int name=\"a\" Value=\"1\" />", "<int name=\"a\">1</int>",
+                           "<int name=\"a\" value=\"1\">1</int>", "<string name=\"a\"><b>c</b></string>",
+                           "<string name=\"a\">&eacute;</string>", "<string name=\"a\">&#;</string>",
+                           "<string name=\"a\">&#xZ;</string>"})
+        EXPECT_TRUE(emusync::settingsBroken(rel, prefs(in))) << in;
+}
+
 // A file in step on both sides (the app's state 100, the card's 200) whose card copy is then broken and
 // refused, and what a later sync does, as emuSettingsSync asks it.
 namespace {

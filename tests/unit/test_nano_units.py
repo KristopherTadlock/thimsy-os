@@ -1266,6 +1266,7 @@ class HostTests(util.TestCase):
                      "EmuSync.MergeByIdReadsTheListAsJson", "EmuSync.OnlyThisDevicesLayoutsAreKept",
                      "EmuSync.ABrokenCardCopyNeverEmptiesTheAppsLayouts",
                      "EmuSync.ABrokenSettingsFileOnTheCardStaysOut", "EmuSync.PreferencesWithASlipStayOut",
+                     "EmuSync.PreferencesWithAValueAndroidCannotReadStayOut",
                      "EmuSync.ARefusedCardCopyDeletedGetsTheApps",
                      "EmuSync.ARefusedCardCopyPutBackKeepsWhatTheEmulatorChanged",
                      "EmuSync.ARefusedCardCopyMendedIsAnEditOnTheCard",
