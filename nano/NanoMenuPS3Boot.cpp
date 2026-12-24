@@ -43,11 +43,31 @@ static bool dsiBootCompleted() {
     return v[0] == '1';
 }
 
+// Android's audio service is up. Once it is, it is not asked for again; until then every 250 ms at most.
+// Render thread only.
+static bool earlyServiceUp() {
+    static bool    sUp = false;
+    static int64_t sNextMs = 0;
+    const int64_t now = uptimeMillis();
+    if (!sUp && now >= sNextMs) {
+        sNextMs = now + 250;
+        sUp = nanoplat::get().boot->soundSystemReady();
+    }
+    return sUp;
+}
+
 // Is the direct-ALSA path the one to use now (earlyaudio::cardIsOurs)? The ES-DE home whose settings are lent
 // to Minima is still the ES-DE home.
 bool NanoMenu::earlyAudioDirect() const {
-    return nanoDirectAudioUsable()
-        && earlyaudio::cardIsOurs(mOverlayMode, mEsdeTheme || mEsdeSettingsMinima, mSetupWizardActive, dsiBootCompleted());
+    if (!nanoDirectAudioUsable()) return false;
+    const bool booted = dsiBootCompleted();
+    const bool esdeHome = mEsdeTheme || mEsdeSettingsMinima;
+    const bool startupSound = bootSoundState() != 2;
+    // The service is asked for only where its answer counts: a few seconds of a boot on the ES-DE home.
+    const bool serviceUp = esdeHome && !startupSound && !mSetupWizardActive && !mOverlayMode && !booted
+        && earlyServiceUp();
+    return earlyaudio::cardIsOurs(mOverlayMode,
+        earlyaudio::esdeNeedsService(esdeHome, mSetupWizardActive, startupSound, serviceUp), booted);
 }
 
 // Final early-audio gain = per-voice web master * the user's saved system music volume (earlyaudio::gain), so the
@@ -394,8 +414,9 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
 // SFX onto the still-blocked AAudio path -> silence until boot_completed. Fix: hold card0 open with
 // SILENCE through the pre-boot-complete window (nav one-shots mix in), then hand it to the HAL at
 // boot_completed so post-boot audio is unaffected. DSi is handled by ndsAmbianceTick; this is the
-// PS3 (!mNdsTheme) equivalent. Not on the ES-DE home: its startup sound plays through the audio HAL before
-// boot_completed, and the hold kept the card from it. Called once per frame from render().
+// PS3 (!mNdsTheme) equivalent. The ES-DE home lets go as soon as the audio service is up, and does not hold
+// at all while its startup sound is awaited: its own sounds play through the audio HAL before
+// boot_completed, and the hold kept the card from them. Called once per frame from render().
 void NanoMenu::ps3EarlyAudioTick() {
     if (mNdsTheme) {
         // A LIVE PS3->DSi theme switch (the Home Theme row flips mNdsTheme in-memory without a
@@ -409,9 +430,9 @@ void NanoMenu::ps3EarlyAudioTick() {
         if (!mPs3DirectHolding) { nanoDirectHoldOpen(true); mPs3DirectHolding = true; }
         return;
     }
-    // Booted (or direct unavailable) while we were holding -> release the hold + the card for the
-    // audio HAL, exactly once. nanoDirectShutdown does a bounded wait so card0 is closed before
-    // AAudio opens (no EBUSY), mirroring the DSi handoff in ndsAmbianceTick.
+    // Booted (or direct unavailable, or the ES-DE home's sounds need the HAL) while we were holding ->
+    // release the hold + the card for the audio HAL, exactly once. nanoDirectShutdown does a bounded
+    // wait so card0 is closed before AAudio opens (no EBUSY), mirroring the DSi handoff in ndsAmbianceTick.
     if (mPs3DirectHolding) {
         nanoDirectHoldOpen(false);
         nanoDirectShutdown();

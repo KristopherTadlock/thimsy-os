@@ -18,12 +18,21 @@ constexpr int kFirstVolumeMax = 15;
 // May this Nano use the card itself now? The card has one stream, so while Nano has it Android's audio
 // service is silent.
 //   overlay      the Quick Menu's process: it starts after a game or app did, and the card is theirs
-//   esdeHome     the ES-DE home: its startup sound and its themes' sounds go through the audio service,
-//                which is up some seconds before the boot is complete
-//   setupWizard  the first setup, which has none of those sounds, whatever home is chosen
+//   serviceNext  the audio service is about to play something of ours (esdeNeedsService)
 //   booted       sys.boot_completed: the card is the audio service's
-inline bool cardIsOurs(bool overlay, bool esdeHome, bool setupWizard, bool booted) {
-    return !overlay && !booted && (!esdeHome || setupWizard);
+inline bool cardIsOurs(bool overlay, bool serviceNext, bool booted) {
+    return !overlay && !booted && !serviceNext;
+}
+
+// The ES-DE home's startup sound and its themes' sounds go through the audio service, which is up some
+// seconds before the boot is complete. Until then nothing else wants the card, and the menu sounds have
+// no other way to be heard.
+//   setupWizard   the first setup, which has none of those sounds, whatever home is chosen
+//   startupSound  the startup sound is being made ready: it plays the moment the service is up, so the
+//                 card has to be free by then (the boot screen covers the menu meanwhile)
+//   serviceUp     the audio service is up
+inline bool esdeNeedsService(bool esdeHome, bool setupWizard, bool startupSound, bool serviceUp) {
+    return esdeHome && !setupWizard && (startupSound || serviceUp);
 }
 
 // A sound's own level times the saved volume, by the curve Android's audio service uses for music on a

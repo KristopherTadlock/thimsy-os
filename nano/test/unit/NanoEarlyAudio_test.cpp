@@ -5,22 +5,34 @@
 using namespace earlyaudio;
 
 TEST(NanoEarlyAudio, TheHomeHasTheCardUntilTheBootIsComplete) {
-    EXPECT_TRUE(cardIsOurs(false, false, false, false));
-    EXPECT_FALSE(cardIsOurs(false, false, false, true));
+    EXPECT_TRUE(cardIsOurs(false, false, false));
+    EXPECT_FALSE(cardIsOurs(false, false, true));
 }
 
 // Its startup sound plays through Android's audio service before the boot is complete: with the card held
 // by Nano it was silent.
 TEST(NanoEarlyAudio, TheEsdeHomeLeavesTheCardToItsStartupSound) {
-    EXPECT_FALSE(cardIsOurs(false, true, false, false));
-    EXPECT_TRUE(cardIsOurs(false, true, true, false));    // the first setup
-    EXPECT_FALSE(cardIsOurs(false, true, true, true));
+    const bool waiting = esdeNeedsService(true, false, true, false);
+    EXPECT_TRUE(waiting);
+    EXPECT_FALSE(cardIsOurs(false, waiting, false));
+}
+
+// Startup Sound off: the menu can be used before the service is up, and its sounds are heard on the card.
+TEST(NanoEarlyAudio, TheEsdeHomeWithoutAStartupSoundHasTheCardUntilTheServiceIsUp) {
+    const bool before = esdeNeedsService(true, false, false, false);
+    const bool after = esdeNeedsService(true, false, false, true);
+    EXPECT_TRUE(cardIsOurs(false, before, false));
+    EXPECT_FALSE(cardIsOurs(false, after, false));   // its theme's sounds
+}
+
+TEST(NanoEarlyAudio, TheFirstSetupAndTheOtherHomesDoNotWaitForTheService) {
+    EXPECT_FALSE(esdeNeedsService(true, true, false, true));
+    EXPECT_FALSE(esdeNeedsService(false, false, false, true));
 }
 
 // Quick Resume can start a game before the boot is complete, and the overlay with it.
 TEST(NanoEarlyAudio, TheOverlayNeverTakesTheCardFromAGame) {
-    EXPECT_FALSE(cardIsOurs(true, false, false, false));
-    EXPECT_FALSE(cardIsOurs(true, true, false, false));
+    EXPECT_FALSE(cardIsOurs(true, false, false));
 }
 
 // It was the loudest there is.
