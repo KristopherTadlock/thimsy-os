@@ -709,6 +709,33 @@ class JailPlan(util.TestCase):
         self.assertEqual(layout.prop("ro.y"), "z")
         self.assertEqual(layout.prop("sys.unset"), "")
 
+    def test_a_running_nano_never_reads_half_written_settings(self):
+        """set_prop while Nano watches persist.props: the file is never there empty (one scenario in a full
+        run lost its Keep Running list that way), and a step without a persist.* key leaves it alone."""
+        layout = JailLayout(self.path("root"))
+        os.makedirs(layout.path("/run/thimsy/props/ro"))
+        os.makedirs(layout.path("/storage/.config/thimsy"))
+        layout.write_props({"persist.a": "1", "sys.x": "1"})
+        path = layout.path("/storage/.config/thimsy/persist.props")
+        seen = []
+        real = os.replace
+
+        def replace(src, dst):
+            if os.path.exists(dst):
+                with open(dst, "r", encoding="utf-8") as f:
+                    seen.append((os.path.basename(dst), f.read()))
+            real(src, dst)
+
+        with open(path, "r", encoding="utf-8") as f:
+            before = f.read()
+        with mock.patch.object(nano_jail.os, "replace", replace):
+            layout.write_props({"sys.x": "2"})
+            self.assertEqual(seen, [("sys.x", "1")])
+            layout.write_props({"persist.b": "2"})
+        self.assertEqual(seen[1:], [("persist.props", before)])   # whole until the new one takes its place
+        self.assertEqual((layout.prop("persist.a"), layout.prop("persist.b"), layout.prop("sys.x")), ("1", "2", "2"))
+        self.assertEqual(sorted(os.listdir(os.path.dirname(path))), ["persist.props"])
+
 
 @unittest.skipUnless(HAVE_NANO and POSIX, "needs POSIX links and FIFOs")
 class JailLayoutTest(util.TestCase):

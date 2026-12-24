@@ -31,12 +31,18 @@ Standard library only; Python 3.8 or later.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import shlex
 import stat
 import subprocess
 import tempfile
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Iterator, List, Optional, Sequence
+
+try:
+    import fcntl
+except ImportError:   # Windows: no Nano runs there
+    fcntl = None   # type: ignore[assignment]
 
 # The links of the Linux image's root that Nano's paths go through (B.5), relative to the root.
 IMAGE_LINKS = {
@@ -196,23 +202,46 @@ class JailLayout:
         """persist.* into persist.props (sorted key=value, values escaped), ro.* into the run dir's ro/,
         the rest one file per key in the run dir."""
         persist: Dict[str, str] = {}
-        if os.path.exists(self.path(PERSIST_FILE)):
-            persist = read_persist(self.path(PERSIST_FILE))
         for key, value in props.items():
             if key.startswith("persist."):
                 persist[key] = value
             else:
                 d = self.path(RUN_DIR + ("/ro" if key.startswith("ro.") else ""))
-                with open(os.path.join(d, key), "w", encoding="utf-8", newline="") as f:
-                    f.write(value)
-        lines = ["# Thimsy persistent settings (persist.*), written by libthimsy. Use thimsy-prop to change them."]
-        for k in sorted(persist):
-            if persist[k]:
-                lines.append("%s=%s" % (k, escape_value(persist[k])))
+                self._replace(os.path.join(d, key), value)
         path = self.path(PERSIST_FILE)
-        with open(path, "w", encoding="utf-8", newline="") as f:
-            f.write("\n".join(lines) + "\n")
-        os.chmod(path, 0o600)
+        if not persist and os.path.exists(path):
+            return   # nothing for that file: a running Nano's own writes to it are left alone
+        with self._persist_lock():
+            stored = read_persist(path) if os.path.exists(path) else {}
+            stored.update(persist)
+            lines = ["# Thimsy persistent settings (persist.*), written by libthimsy. Use thimsy-prop to change them."]
+            for k in sorted(stored):
+                if stored[k]:
+                    lines.append("%s=%s" % (k, escape_value(stored[k])))
+            self._replace(path, "\n".join(lines) + "\n", 0o600)
+
+    @staticmethod
+    def _replace(path: str, text: str, mode: Optional[int] = None) -> None:
+        """The file in one step, as libthimsy's writeFileAtomic: a running Nano watches these files, and
+        one it read while it was emptied to be written again would look like every setting taken away.
+        The new file's name starts with a dot, which is no key's."""
+        tmp = os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".new")
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+
+    @contextlib.contextmanager
+    def _persist_lock(self) -> Iterator[None]:
+        """libthimsy's lock for its read, change and write of persist.props, once a Nano made it."""
+        lock = os.path.join(os.path.dirname(self.path(PERSIST_FILE)), "persist.lock")
+        if fcntl is None or not os.path.exists(lock):
+            yield
+            return
+        with open(lock, "r+b") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
 
     def prop(self, key: str) -> str:
         """A property's value as the store keeps it on disk ("" when unset)."""
