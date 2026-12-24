@@ -1596,6 +1596,9 @@ class AppState extends ChangeNotifier {
   ///
   /// Without its image a build can't be installed any more (the engine
   /// removes its `job.json` too), so then it has to be built again.
+  ///
+  /// [cleanBusy] lasts until the new list is read: before that the old one
+  /// still offers what is gone.
   Future<bool> cleanPaths(List<String> paths) async {
     if (busy || workspace.trim().isEmpty || paths.isEmpty) return false;
     cleanBusy = true;
@@ -1624,29 +1627,37 @@ class AppState extends ChangeNotifier {
 
     var ok = false;
     try {
-      final r = await engine.clean(workspace: workspace.trim(), paths: paths);
-      final freed = r.data['freed'];
-      freedBytes = freed is num ? freed.toInt() : 0;
-      ok = true;
-      if (images.isNotEmpty) dropBuild();
-    } on EngineException catch (e) {
-      cleanError = e.event;
-      cleanRun
-        ..error = e.event
-        ..logPath = e.logPath;
+      try {
+        final r = await engine.clean(workspace: workspace.trim(), paths: paths);
+        final freed = r.data['freed'];
+        freedBytes = freed is num ? freed.toInt() : 0;
+        ok = true;
+        if (images.isNotEmpty) dropBuild();
+      } on EngineException catch (e) {
+        cleanError = e.event;
+        cleanRun
+          ..error = e.event
+          ..logPath = e.logPath;
+      }
+      // What was said about the drive's free space is old now, also after an
+      // error (the rest was removed). Other steps leave it to Build to ask.
+      if (step == WizardStep.build) {
+        checkSpace();
+      } else {
+        _dropSpace();
+      }
+      final listed = await loadCleanItems(keepResult: true);
+      // An item that couldn't be removed doesn't stop the others, so after an
+      // error the image can be gone all the same.
+      if (!ok &&
+          listed &&
+          images.isNotEmpty &&
+          identical(buildRun.result, build) &&
+          !cleanItems!.any((i) => images.contains(i.path))) {
+        dropBuild();
+      }
     } finally {
       cleanBusy = false;
-      notifyListeners();
-    }
-    final listed = await loadCleanItems(keepResult: true);
-    // An item that couldn't be removed doesn't stop the others, so after an
-    // error the image can be gone all the same.
-    if (!ok &&
-        listed &&
-        images.isNotEmpty &&
-        identical(buildRun.result, build) &&
-        !cleanItems!.any((i) => images.contains(i.path))) {
-      dropBuild();
       notifyListeners();
     }
     return ok;
