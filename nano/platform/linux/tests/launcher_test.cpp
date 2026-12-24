@@ -2679,6 +2679,26 @@ TEST(LauncherPlan, AppLaunchWithoutUrlDropsThePlaceholder) {
     EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/libexec/thimsy/cog-start"}));
 }
 
+// A user's browser with an entry of its own for a start with no page, as the shipped standalones have.
+TEST(LauncherPlan, APageGoesToTheEntryThatTakesOne) {
+    compat_test::ScratchDir dir;
+    const std::vector<emudefs::Definition> defs = {parseDef(
+            R"({"schema": 1, "id": "mine", "name": "Mine", "kind": "app", "browser": true, "launch": {"linux": [
+  {"id": "app", "argv": ["/usr/bin/mine", "--restore"]}, {"id": "page", "argv": ["/usr/bin/mine", "{url}"]}]}})")};
+    PlanContext c = context();
+    c.intentFile = dir / "intent.txt";
+    ASSERT_TRUE(writeIntent(c.intentFile, "https://example.com/"));
+    LaunchRequest r = packageRequest("emu:mine", "");
+    r.intent = "file";
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/mine", "https://example.com/"}));
+    EXPECT_EQ(plan.entry, "page");
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:mine", ""), defs, c, &plan, &err)) << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/mine", "--restore"}));   // its own start
+}
+
 TEST(LauncherPlan, UrlLaunchRefusesOtherSchemes) {
     compat_test::ScratchDir dir;
     const std::vector<emudefs::Definition> defs = {parseDef(cogDef())};

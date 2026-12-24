@@ -376,7 +376,8 @@ struct PlanContext {
 // ("-L"). Any other placeholder with no value refuses the launch. False with *error: no definition,
 // not shown here, a core path that names no core, a placeholder with no value. A browser
 // definition with intent "file" reads the intent file's -d URL into {url} (http, https and about
-// only, at most 8 KB, no control characters; anything else refuses the launch), and its env gains
+// only, at most 8 KB, no control characters; anything else refuses the launch) and takes the entry
+// that has {url} when the one above has none, and its env gains
 // THIMSY_SEARCH_URL and THIMSY_HOME_URL (the rotation is the session's THIMSY_PANEL_ROTATION,
 // from launch.json). Reads no keys; reads
 // the ROM's first 4 KB only when the template uses {file.content}.
