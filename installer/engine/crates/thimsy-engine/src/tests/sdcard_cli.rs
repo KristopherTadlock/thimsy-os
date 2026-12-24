@@ -187,6 +187,30 @@ mod with_card_files {
         assert_eq!(l.last().unwrap()["image_sha256"], sha.as_str());
     }
 
+    /// A games drive the player formatted as FAT32 is said to be kept, by
+    /// the check before anything is erased and by the write.
+    #[test]
+    fn a_fat32_library_is_reported_as_adopted() {
+        use std::io::{Seek, SeekFrom, Write};
+        let d = tempfile::tempdir().unwrap();
+        let (img, drive) = (image(d.path()), card(d.path(), 4 * GIB));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&drive)
+            .unwrap();
+        f.seek(SeekFrom::Start(13 * MIB)).unwrap();
+        f.write_all(&crate::sdcard::tests::fat32_boot()).unwrap();
+        drop(f);
+        let games = (4 * GIB / 512 - 34 - 13 * MIB / 512 + 1) * 512;
+        for dry in [true, false] {
+            let (code, l) = run(&global(None), write_cmd(&img, &drive, 4 * GIB, None, dry));
+            assert_eq!(code, 0, "{l:#?}");
+            let r = l.last().unwrap();
+            assert_eq!(r["games_adopted"], true, "{r}");
+            assert_eq!(r["games_bytes"], games, "{r}");
+        }
+    }
+
     /// A drive the write may not open is drive_protected, as on the dry
     /// run, not an internal error; nothing on it changes.
     #[test]

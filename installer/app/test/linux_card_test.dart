@@ -122,6 +122,31 @@ void main() {
     expect(find.text('Thimsy is installed'), findsNothing);
   });
 
+  testWidgets('a games library on the card is said to be kept, never to be '
+      'formatted: at the check, after the write and on Done', (tester) async {
+    final engine = FakeEngine(step: Duration.zero)
+      ..cardResult = {'games_adopted': true, 'bl31_swap_required': false};
+    final state = await toLinuxCard(tester, engine);
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    expect(key('card-adopted'), findsOneWidget);
+    await tap(tester, key('card-erase-confirm'));
+    await tap(tester, key('write-card'));
+    final kept = find.textContaining('It is kept, not erased');
+    expect(
+      find.descendant(of: key('card-written'), matching: kept),
+      findsOneWidget,
+    );
+    expect(find.textContaining('intended to format'), findsNothing);
+    await tap(tester, key('next'));
+    expect(state.step, WizardStep.done);
+    expect(
+      find.descendant(of: key('linux-done'), matching: kept),
+      findsOneWidget,
+    );
+    expect(find.textContaining('intended to format'), findsNothing);
+  });
+
   testWidgets('changing the drive after the check drops the erase '
       'confirmation', (tester) async {
     final engine = FakeEngine(step: Duration.zero);

@@ -39,7 +39,10 @@ class DoneScreen extends StatelessWidget {
                 key: const ValueKey('linux-done'),
                 icon: Icons.celebration,
                 title: l.allDone,
-                body: l.linuxDoneBody,
+                // A kept library is not formatted at the first boot.
+                body: s.cardRun.result?.data['games_adopted'] == true
+                    ? l.linuxAdoptedNote
+                    : l.linuxDoneBody,
                 color: Colors.green,
               )
           else

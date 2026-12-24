@@ -461,11 +461,53 @@ fn is_pinned(g: &[u8; 16]) -> bool {
 }
 
 /// What already sits where the games drive will go, mirroring
-/// D60firstboot's probe_library: `Some(sectors)` for a complete exFAT
-/// (an old library a re-written image must keep), `None` for anything
-/// else. A read error is an error, never "no library": guessing wrong
-/// here formats the user's games.
+/// D60firstboot's create_entry: `Some(sectors)` for an old library a
+/// re-written image must keep, `None` for anything else. A complete exFAT
+/// keeps its own extent; a FAT or ext2/3/4 (the player formatted the drive
+/// on a PC) gets every sector its filesystem can have, because the kernel
+/// does not mount an ext4 that is longer than its partition. A read error
+/// is an error, never "no library".
 pub(crate) fn probe_library(
+    disk: &mut (impl Read + Seek),
+    first: u64,
+    last_usable: u64,
+) -> Result<Option<u64>> {
+    if let Some(sectors) = exfat_library(disk, first, last_usable)? {
+        return Ok(Some(sectors));
+    }
+    let other = other_library(disk, first)?;
+    Ok(other.then_some(last_usable + 1 - first))
+}
+
+/// D60firstboot's other_library: whether a FAT or an ext2/3/4 starts at
+/// sector `first`. The same tests in the same order: what is adopted here
+/// is basic data, which D60firstboot never formats nor looks at again.
+fn other_library(disk: &mut (impl Read + Seek), first: u64) -> Result<bool> {
+    let mut b = [0u8; 2048];
+    disk.seek(SeekFrom::Start(first * SECTOR))?;
+    disk.read_exact(&mut b)
+        .context("reading where the games drive will go")?;
+    let u16le = |at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
+    // ext: the superblock at 1024, its magic at 56. The block group number
+    // at 90 is 0 in the first superblock only: a copy that an older, larger
+    // ext4 left in the middle of the card is no filesystem's start.
+    if u16le(1080) == 0xef53 && u16le(1114) == 0 {
+        return Ok(true);
+    }
+    // FAT: 55 AA, a jump, the sector size, sectors per cluster (a power of
+    // two), reserved sectors and one or two FATs. exFAT and NTFS have zeros
+    // there.
+    Ok(u16le(510) == 0xaa55
+        && matches!(b[0], 0xeb | 0xe9)
+        && matches!(u16le(11), 512 | 1024 | 2048 | 4096)
+        && b[13].is_power_of_two()
+        && u16le(14) != 0
+        && matches!(b[16], 1 | 2))
+}
+
+/// D60firstboot's probe_library: the extent in disk sectors of a complete
+/// exFAT at sector `first`, whatever its label.
+fn exfat_library(
     disk: &mut (impl Read + Seek),
     first: u64,
     last_usable: u64,
@@ -537,8 +579,8 @@ pub(crate) fn kept_library(
 /// random (OA-9; D60firstboot expects an installer-written card to
 /// arrive that way), entry 6 (games at full card size, Linux reserved
 /// for D60firstboot to format -- or Microsoft basic data over an old
-/// library's exFAT, re-adopted and never formatted), and the backup
-/// GPT at the card's end. Returns (first, last, adopted).
+/// library (`probe_library`), re-adopted and never formatted), and the
+/// backup GPT at the card's end. Returns (first, last, adopted).
 pub fn finalize_linux_card(
     disk: &mut (impl Read + Write + Seek),
     card_bytes: u64,
@@ -599,7 +641,8 @@ pub struct CardWritten {
     pub games_first_lba: u64,
     pub games_last_lba: u64,
     pub games_bytes: u64,
-    /// An old library's exFAT was re-adopted as the games drive.
+    /// An old library (exFAT, FAT or ext2/3/4) was re-adopted as the
+    /// games drive.
     pub games_adopted: bool,
 }
 
@@ -1632,6 +1675,119 @@ pub(crate) mod tests {
         f.write_all(&dir).unwrap();
     }
 
+    /// The boot sector Windows' format writes for a FAT32.
+    pub(crate) fn fat32_boot() -> [u8; 512] {
+        let mut b = [0u8; 512];
+        b[..11].copy_from_slice(b"\xeb\x58\x90MSDOS5.0");
+        b[11..13].copy_from_slice(&512u16.to_le_bytes());
+        b[13] = 32; // sectors per cluster
+        b[14..16].copy_from_slice(&32u16.to_le_bytes()); // reserved sectors
+        b[16] = 2; // FATs
+        b[82..90].copy_from_slice(b"FAT32   ");
+        b[510] = 0x55;
+        b[511] = 0xaa;
+        b
+    }
+
+    /// The first 2 KiB of an ext2/3/4: an empty boot block and the
+    /// superblock that block group `group` keeps.
+    fn ext_start(group: u16) -> [u8; 2048] {
+        let mut b = [0u8; 2048];
+        b[1080..1082].copy_from_slice(&0xef53u16.to_le_bytes());
+        b[1114..1116].copy_from_slice(&group.to_le_bytes());
+        b
+    }
+
+    /// A 1 MiB disk with `start` at sector 8, and what is found there with
+    /// sector 2000 the last usable one.
+    fn probe_at_8(start: &[u8]) -> Option<u64> {
+        let mut disk = vec![0u8; MIB as usize];
+        disk[8 * 512..8 * 512 + start.len()].copy_from_slice(start);
+        probe_library(&mut Cursor::new(disk), 8, 2000).unwrap()
+    }
+
+    /// The kinds D60firstboot keeps beside exFAT, to the last usable sector.
+    #[test]
+    fn a_fat_or_ext_library_is_found_to_the_last_usable_sector() {
+        assert_eq!(probe_at_8(&fat32_boot()), Some(1993));
+        // A small FAT16 of another tool: the long jump, one FAT.
+        let mut fat16 = fat32_boot();
+        fat16[0] = 0xe9;
+        fat16[13] = 1;
+        fat16[14] = 1;
+        fat16[16] = 1;
+        fat16[82..90].fill(0);
+        assert_eq!(probe_at_8(&fat16), Some(1993));
+        assert_eq!(probe_at_8(&ext_start(0)), Some(1993));
+    }
+
+    /// What D60firstboot formats is not adopted: as basic data it would
+    /// never be formatted, and never be a games drive.
+    #[test]
+    fn what_is_no_library_is_not_adopted() {
+        assert_eq!(probe_at_8(&[]), None);
+        // A copy of the superblock of an older, larger ext4.
+        assert_eq!(probe_at_8(&ext_start(3)), None);
+        // NTFS: a jump and a sector size, but no reserved sectors or FATs.
+        let mut ntfs = fat32_boot();
+        ntfs[3..11].copy_from_slice(b"NTFS    ");
+        ntfs[14..17].fill(0);
+        assert_eq!(probe_at_8(&ntfs), None);
+        // An exFAT whose format was cut before its root directory.
+        let mut torn = [0u8; 512];
+        torn[..11].copy_from_slice(b"\xeb\x76\x90EXFAT   ");
+        torn[72..80].copy_from_slice(&1000u64.to_le_bytes());
+        torn[88..92].copy_from_slice(&100u32.to_le_bytes());
+        torn[96..100].copy_from_slice(&2u32.to_le_bytes());
+        torn[108] = 9;
+        torn[109] = 3;
+        torn[510] = 0x55;
+        torn[511] = 0xaa;
+        assert_eq!(probe_at_8(&torn), None);
+        // Each field of a FAT's boot sector, wrong by itself.
+        for (what, at, value) in [
+            ("no jump", 0, 0),
+            ("768-byte sectors", 12, 3),
+            ("no sectors per cluster", 13, 0),
+            ("three sectors per cluster", 13, 3),
+            ("no reserved sectors", 14, 0),
+            ("no FAT", 16, 0),
+            ("three FATs", 16, 3),
+            ("no signature", 511, 0),
+        ] {
+            let mut b = fat32_boot();
+            b[at] = value;
+            assert_eq!(probe_at_8(&b), None, "{what}");
+        }
+    }
+
+    /// A complete exFAT is looked for first and keeps its own extent, also
+    /// over what an older ext4 left in its third sector.
+    #[test]
+    fn an_exfat_library_keeps_its_own_extent() {
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let mut disk = card_with(d.path(), &[], 4 * MIB);
+        disk.seek(SeekFrom::Start(8 * SECTOR)).unwrap();
+        disk.write_all(&ext_start(0)).unwrap();
+        old_library(&mut disk, 8 * SECTOR, 2 * MIB);
+        assert_eq!(probe_library(&mut disk, 8, 8000).unwrap(), Some(4096));
+    }
+
+    /// A card that cannot be read past its first sector there is refused,
+    /// never taken for one without a library.
+    #[test]
+    fn an_unreadable_start_is_refused_not_taken_for_empty() {
+        let mut disk = Cursor::new(vec![0u8; 10 * 512]);
+        let err = kept_library(&mut disk, 8, 2000).unwrap_err();
+        assert_eq!(
+            crate::error::code_of(&err).0,
+            Code::DriveProtected,
+            "{err:#}"
+        );
+    }
+
     /// End to end: the synthetic image (whose protective MBR covers the
     /// image, CHS and all, as genimage writes it) onto a larger card
     /// file. The read-back must accept the sector 0 and GPT finalize
@@ -1897,6 +2053,49 @@ pub(crate) mod tests {
         disk.seek(SeekFrom::Start(13 * MIB)).unwrap();
         disk.read_exact(&mut boot).unwrap();
         assert_eq!(&boot[3..11], b"EXFAT   ");
+    }
+
+    /// So does one the player formatted on a PC: every byte of it stays, up
+    /// to the last usable sector, and the card reads back as written.
+    #[test]
+    fn a_write_keeps_a_library_on_fat_or_ext4() {
+        for start in [&fat32_boot()[..], &ext_start(0)[..]] {
+            let d = tempfile::Builder::new()
+                .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+                .unwrap();
+            let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
+            let path = d.path().join("image.img");
+            std::fs::write(&path, &img).unwrap();
+            let mut disk = card_with(d.path(), &[0xa5; MIB as usize], 128 * MIB);
+            let last = 128 * MIB / SECTOR - 34;
+            disk.seek(SeekFrom::Start(13 * MIB)).unwrap();
+            disk.write_all(start).unwrap();
+            disk.seek(SeekFrom::Start(last * SECTOR)).unwrap();
+            disk.write_all(&[0x77; SECTOR as usize]).unwrap();
+            let r = write_linux_card(
+                &mut File::open(&path).unwrap(),
+                &mut disk,
+                128 * MIB,
+                None,
+                &|| Ok(()),
+                &rep(),
+            )
+            .unwrap();
+            assert!(r.games_adopted);
+            assert_eq!((r.games_first_lba, r.games_last_lba), (26624, last));
+            assert_eq!(r.games_bytes, (last - 26624 + 1) * SECTOR);
+            let gpt = read_gpt(&mut disk).unwrap();
+            assert_eq!(gpt.entries[5].type_guid, TYPE_BASIC_DATA);
+            assert_eq!(gpt.entries[5].last_lba, last);
+            let mut kept = vec![0u8; start.len()];
+            disk.seek(SeekFrom::Start(13 * MIB)).unwrap();
+            disk.read_exact(&mut kept).unwrap();
+            assert_eq!(kept, start);
+            let mut end = [0u8; SECTOR as usize];
+            disk.seek(SeekFrom::Start(last * SECTOR)).unwrap();
+            disk.read_exact(&mut end).unwrap();
+            assert_eq!(end, [0x77; SECTOR as usize]);
+        }
     }
 
     /// A drive that changed since the check, or whose handle is of another

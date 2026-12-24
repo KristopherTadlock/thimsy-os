@@ -61,12 +61,14 @@
 # A library on FAT or ext4 is kept too: the player formatted the games drive
 # on a PC (Windows proposes FAT32 up to 32 GB). That is looked at just before
 # the format, whoever made the reserved entry 6, so it also holds for a card
-# the installer wrote, which leaves such a drive under a reserved entry: the
-# entry is only retyped. This script makes nothing but exFAT, so a FAT or
-# ext4 there is never its own unfinished work. Step 1 looks too: over such a
-# library entry 6 reaches the last usable sector, as the installer's does,
-# and not only the last whole MiB, where sfdisk ends an entry without a
-# size: the kernel does not mount an ext4 that is longer than its partition.
+# an older installer wrote, which left such a drive under a reserved entry:
+# the entry is only retyped. The installer makes the same tests now, in its
+# sdcard.rs, and types the entry basic data itself: change both together.
+# This script makes nothing but exFAT, so a FAT or ext4 there is never its
+# own unfinished work. Step 1 looks too: over such a library entry 6 reaches
+# the last usable sector, as the installer's does, and not only the last
+# whole MiB, where sfdisk ends an entry without a size: the kernel does not
+# mount an ext4 that is longer than its partition.
 # Anything else there (no filesystem thimsy-session mounts, or an exFAT whose
 # format was cut) is formatted as on a first boot.
 #

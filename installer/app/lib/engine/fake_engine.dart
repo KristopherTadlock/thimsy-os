@@ -79,6 +79,10 @@ class FakeEngine extends Engine {
   String? cardImageSha =
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
+  /// What the fake check and write say otherwise in their result (e.g.
+  /// `games_adopted` for a card with a library on it).
+  Map<String, Object> cardResult = const {};
+
   /// The identity token the fake storage root reports (`root_id`);
   /// tests change it between preview and Prepare for a swapped card.
   String? storageRootId = 'fake-root-1';
@@ -1119,6 +1123,7 @@ class FakeEngine extends Engine {
             'games_bytes': confirmSize ~/ 2,
             'games_adopted': false,
             'bl31_swap_required': true,
+            ...cardResult,
           })
         else ...[
           const StageEvent('write_card', 'Writing the boot card'),
@@ -1138,6 +1143,7 @@ class FakeEngine extends Engine {
             'games_bytes': confirmSize ~/ 2,
             'games_adopted': false,
             'bl31_swap_required': true,
+            ...cardResult,
           }),
         ],
       ],
