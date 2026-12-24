@@ -379,7 +379,8 @@ fn dispatch(
                     out(json!({"type": "devices", "devices": seen}));
                     last = Some(seen);
                 }
-                if !watch {
+                // An app that died can't stop the watch.
+                if !watch || crate::events::parent_gone() {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(800));

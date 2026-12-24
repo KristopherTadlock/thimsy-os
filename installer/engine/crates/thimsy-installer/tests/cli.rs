@@ -310,3 +310,22 @@ fn build_takes_which_package_to_use() {
     let (ok, l) = build("oldest");
     assert!(!ok && l.is_empty(), "{l:?}");
 }
+
+/// The app died without stopping its device watch: the engine ends too,
+/// rather than asking for USB devices for ever.
+#[cfg(unix)]
+#[test]
+fn a_device_watch_ends_when_its_app_is_gone() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // The shell stands in for the app and is gone after 2 s. `output`
+        // returns once the watch, too, has let go of stdout.
+        let out = Command::new("sh")
+            .args(["-c", "\"$0\" --json detect --watch & sleep 2"])
+            .arg(env!("CARGO_BIN_EXE_thimsy-installer"))
+            .output();
+        let _ = tx.send(out.is_ok());
+    });
+    let ended = rx.recv_timeout(std::time::Duration::from_secs(30));
+    assert_eq!(ended, Ok(true), "the watch is still running");
+}
