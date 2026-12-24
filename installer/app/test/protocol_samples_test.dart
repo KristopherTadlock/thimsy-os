@@ -23,6 +23,7 @@ const expected = [
   'catalog.jsonl',
   'resolve-rg-cube-heavy.jsonl',
   'space.jsonl',
+  'clean-dry-run.jsonl',
   'flash-dry-run.jsonl',
   'prepare.jsonl',
   'flash-full.jsonl',
@@ -234,6 +235,31 @@ void main() {
         'probe_failed',
         'not_enough_space',
       ], contains(info.reason));
+    }
+  });
+
+  test('clean --dry-run: kinds, sizes, jobs and backups', () {
+    final s = sample('clean-dry-run.jsonl');
+    final items = CleanItem.listFrom(s.of<ResultEvent>().single);
+    expect(items.map((i) => i.kind).toSet(), {
+      'downloads',
+      'scratch',
+      'image',
+      'backup',
+    });
+    for (final i in items) {
+      expect(i.path, isNotEmpty, reason: i.kind);
+      expect(i.bytes, greaterThan(0), reason: i.path);
+      // The image of the current selection is kept by this name.
+      expect(
+        i.jobName,
+        i.kind == 'downloads' ? isNull : 'testdev-heavy',
+        reason: i.path,
+      );
+    }
+    for (final b in items.where((i) => i.kind == 'backup')) {
+      expect(b.device, 'Test Device');
+      expect(b.time, isNotNull);
     }
   });
 
