@@ -30,7 +30,9 @@ with a build whose shader has `precision highp int;` (`probe` says where a draw 
 
 Choosing the mode that is running starts it afresh: a finished `probe` runs again, `hog` tunes again.
 A mode begins when the GL thread is free for its next frame; until then the status line says `not begun`
-and which mode still holds it. `stall` takes the buttons away only once its draw is submitted.
+and which mode still holds it. `stall` takes the buttons away only once its draw is submitted. `ui-freeze`
+freezes once the mode before has ended, or after 10 s if a hang still holds the GL thread: a frozen screen
+that says `not begun` is not the baseline.
 
 While it can still draw it shows the mode, the frame counter, the last per-draw time, N, and the
 context count and losses. It logs under the tag `GpuLockTest` (the mode, the tuned N, the per-draw

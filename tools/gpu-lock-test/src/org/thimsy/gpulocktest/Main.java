@@ -43,6 +43,7 @@ public class Main extends Activity implements GpuRenderer.Listener {
     static final String WARNING =
             "Test app: locks up the graphics. Press the function button for the Quick Menu (the CPU Quick Menu when the graphics are stuck) and choose Close App.";
     private static final long REFRESH_MS = 250;
+    private static final int FREEZE_LOOK_MS = 50;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private GLSurfaceView glView;
@@ -310,8 +311,7 @@ public class Main extends Activity implements GpuRenderer.Listener {
                 renderer.request(GpuRenderer.IDLE);
                 glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
                 glView.requestRender();   // the frame in which the GL thread leaves the mode before
-                // Late enough for a frame with this status to reach the screen.
-                afterDrawn(this::freezeForever);
+                freezeOnceBegun(0);
                 break;
         }
         showBlocking();
@@ -368,6 +368,17 @@ public class Main extends Activity implements GpuRenderer.Listener {
         }
     }
 
+    /** UI thread (ui-freeze): freezes when the GL thread has left the mode before, or WAITED too long for it. */
+    private void freezeOnceBegun(int waited) {
+        if (!GlThreadWatch.mayFreeze(renderer.requestWaits(), waited)) {
+            ui.postDelayed(() -> freezeOnceBegun(waited + FREEZE_LOOK_MS), FREEZE_LOOK_MS);
+            return;
+        }
+        showStatus();
+        // Late enough for a frame with this status to reach the screen.
+        afterDrawn(this::freezeForever);
+    }
+
     /** UI thread (ui-freeze). */
     private void freezeForever() {
         Log.i(TAG, "ui-freeze: the UI thread now sleeps forever");
@@ -388,15 +399,16 @@ public class Main extends Activity implements GpuRenderer.Listener {
      */
     @Override
     public void onContextLost() {
-        lookAfterLoss(renderer.contexts, renderer.lastFrameNanos);
+        lookAfterLoss(renderer.contexts);
     }
 
-    private void lookAfterLoss(int contexts, long lostIn) {
+    private void lookAfterLoss(int contexts) {
         ui.postDelayed(() -> {
             int todo = GlThreadWatch.afterLoss(renderer.contexts != contexts,
-                    blocking || isFinishing() || isDestroyed(), paused, lostIn, renderer.lastFrameNanos);
+                    blocking || isFinishing() || isDestroyed(), paused,
+                    System.nanoTime() - renderer.lastFrameNanos);
             if (todo == GlThreadWatch.WAIT) {
-                lookAfterLoss(contexts, lostIn);
+                lookAfterLoss(contexts);
             } else if (todo == GlThreadWatch.FORCE) {
                 Log.w(TAG, "no new context a second after the loss: forcing one");
                 glView.setPreserveEGLContextOnPause(false);

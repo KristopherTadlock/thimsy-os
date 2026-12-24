@@ -151,6 +151,12 @@ class Sources(util.TestCase):
         self.assertLess(submitted.index("blocking = true;"), submitted.index("afterDrawn(this::waitOnGlThread)"))
         freeze = choose[choose.index("default:"):]
         self.assertLess(freeze.index("RENDERMODE_WHEN_DIRTY"), freeze.index("glView.requestRender();"))
+        # The status that stays on a frozen screen is the one from after the GL thread left the mode before.
+        self.assertIn("freezeOnceBegun(0);", freeze)
+        self.assertNotIn("freezeForever", freeze)
+        begun = main[main.index("private void freezeOnceBegun("):main.index("private void freezeForever(")]
+        self.assertLess(begun.index("mayFreeze(renderer.requestWaits(), waited)"), begun.index("showStatus();"))
+        self.assertLess(begun.index("showStatus();"), begun.index("afterDrawn(this::freezeForever);"))
         self.assertIn("glView.setEGLConfigChooser(8, 8, 8, 0, 0, 0);", main)
         button = main[main.index("b.setOnClickListener("):main.index("row.addView(b,")]
         self.assertLess(button.index("hidePending();"), button.index("choose(name);"))
@@ -215,12 +221,19 @@ public class GlThreadWatchCheck {
         for (int s = 0; s < 6; s++) {
             same("no frame", w.tick(true, 0), 0);
         }
-        // After a loss, on (new context, gone, paused, the frame of the loss, the last frame):
-        same("new context", GlThreadWatch.afterLoss(true, false, false, 7, 9), GlThreadWatch.DONE);
-        same("gone", GlThreadWatch.afterLoss(false, true, true, 7, 7), GlThreadWatch.DONE);
-        same("paused", GlThreadWatch.afterLoss(false, false, true, 7, 9), GlThreadWatch.WAIT);
-        same("stuck in the swap", GlThreadWatch.afterLoss(false, false, false, 7, 7), GlThreadWatch.WAIT);
-        same("came round", GlThreadWatch.afterLoss(false, false, false, 7, 9), GlThreadWatch.FORCE);
+        // After a loss, on (new context, gone, paused, how long ago the last frame began):
+        long ms = 1_000_000L;
+        same("new context", GlThreadWatch.afterLoss(true, false, false, 5 * ms), GlThreadWatch.DONE);
+        same("gone", GlThreadWatch.afterLoss(false, true, true, 5 * ms), GlThreadWatch.DONE);
+        same("paused", GlThreadWatch.afterLoss(false, false, true, 5 * ms), GlThreadWatch.WAIT);
+        same("held in the loss's swap", GlThreadWatch.afterLoss(false, false, false, 1000 * ms), GlThreadWatch.WAIT);
+        // Two more frames began after the loss, then the swap held the thread.
+        same("held in a later swap", GlThreadWatch.afterLoss(false, false, false, 960 * ms), GlThreadWatch.WAIT);
+        same("comes round", GlThreadWatch.afterLoss(false, false, false, 16 * ms), GlThreadWatch.FORCE);
+        // ui-freeze, on (the GL thread is still in the mode before, ms waited):
+        same("idle has begun", GlThreadWatch.mayFreeze(false, 0) ? 1 : 0, 1);
+        same("still in hog", GlThreadWatch.mayFreeze(true, 300) ? 1 : 0, 0);
+        same("a hang holds it", GlThreadWatch.mayFreeze(true, 10_000) ? 1 : 0, 1);
     }
 }
 """
