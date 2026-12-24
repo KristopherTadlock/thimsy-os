@@ -85,13 +85,16 @@ struct Banner {
 };
 // The notices that are about the start of the Nano that reads them, so the home finds them already there.
 // thimsy-session writes launch_failed as it starts the home again after a switch whose next game never
-// started, and storage_volatile before the boot's first Nano, when internal storage did not mount.
+// started, storage_volatile before the boot's first Nano, when internal storage did not mount, and
+// wrong_table when a card or drive shows nothing because of its partition table: one that is in at boot is
+// found about when the home first looks.
 // kToastStartProp holds the generation of the last one shown, so a later start does not say it again.
 constexpr const char* kLaunchFailedKey = "launch_failed";
 constexpr const char* kStorageVolatileKey = "storage_volatile";
+constexpr const char* kWrongTableKey = "wrong_table";
 constexpr const char* kToastStartProp = "sys.gammaos.prompt.toast_start";
 inline bool startNotice(const Banner& b) {
-    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey);
+    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey);
 }
 // Whether a banner found at the first look is shown: only those notices, by the home, once. Anything else
 // there is from before.

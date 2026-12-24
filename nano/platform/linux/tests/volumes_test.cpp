@@ -151,12 +151,13 @@ TEST(VolumesJson, TheContractsExample) {
       "read_only": false,
       "size_bytes": 60129542144
     }
-  ]
+  ],
+  "wrong_table": ["mmcblk2"]
 })";
     std::vector<VolumeEntry> v;
     std::string err;
     ASSERT_TRUE(nanolinux::parseVolumesJson(text, &v, &err)) << err;
-    ASSERT_EQ(v.size(), 1u);
+    ASSERT_EQ(v.size(), 1u);   // a card that shows nothing is the session's to say, not a drive
     EXPECT_EQ(v[0].id, "9602-C755");
     EXPECT_EQ(v[0].state, "mounted");
     EXPECT_EQ(v[0].path, "/storage/9602-C755");

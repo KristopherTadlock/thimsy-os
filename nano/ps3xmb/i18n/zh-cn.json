@@ -790,6 +790,7 @@
  "Internal memory card for PS/PS2 saved data.": "用于PS/PS2保存数据的内存卡。",
  "Internal storage": "内部存储",
  "Internal storage failed. Changes made now are lost at restart.": "内部存储出现故障。现在的更改将在重启后丢失。",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "无法使用此存储卡或驱动器：分区表有误。请先将文件复制到电脑，然后重新分区。",
  "Internet Browser": "互联网浏览器",
  "Internet Browser Start Control": "互联网浏览器启动控制",
  "Internet Connection": "互联网连接",

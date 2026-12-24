@@ -1148,6 +1148,7 @@
  "Internal copies kept in Nano Backup": "Sisäiset kopiot säilytetty Nano Backupissa",
  "Internal storage": "Sisäinen tallennustila",
  "Internal storage failed. Changes made now are lost at restart.": "Tallennustilavirhe. Muutokset katoavat uudelleenkäynnistyksessä.",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Korttia tai asemaa ei voi käyttää: väärä osiotaulu. Kopioi tiedostot tietokoneelle ja osioi se sitten uudelleen.",
  "Internet Browser": "Internet-selain",
  "Internet Connection": "Internet-yhteys",
  "Internet Connection Settings": "Internet-yhteyden asetukset",

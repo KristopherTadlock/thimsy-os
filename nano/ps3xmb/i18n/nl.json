@@ -790,6 +790,7 @@
  "Internal memory card for PS/PS2 saved data.": "Interne geheugenkaart voor PS/PS2-opgeslagen gegevens.",
  "Internal storage": "Interne opslag",
  "Internal storage failed. Changes made now are lost at restart.": "Interne opslag defect. Wijzigingen gaan verloren bij opnieuw starten.",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kaart of schijf niet bruikbaar: foute partitietabel. Kopieer de bestanden naar een pc en partitioneer opnieuw.",
  "Internet Browser": "Internetbrowser",
  "Internet Browser Start Control": "Controle voor starten internetbrowser",
  "Internet Connection": "Internetverbinding",

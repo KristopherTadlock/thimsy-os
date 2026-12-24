@@ -790,6 +790,7 @@
  "Internal memory card for PS/PS2 saved data.": "Interne Speicherkarte für PS/PS2-Speicherdaten.",
  "Internal storage": "Interner Speicher",
  "Internal storage failed. Changes made now are lost at restart.": "Interner Speicher ausgefallen. Änderungen gehen beim Neustart verloren.",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Karte/Laufwerk nicht nutzbar: falsche Partitionstabelle. Dateien auf Computer kopieren, dann neu partitionieren.",
  "Internet Browser": "Internetbrowser",
  "Internet Browser Start Control": "Internetbrowser-Startsteuerung",
  "Internet Connection": "Internetverbindung",

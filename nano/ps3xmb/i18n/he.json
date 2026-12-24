@@ -1148,6 +1148,7 @@
  "Internal copies kept in Nano Backup": "העותקים הפנימיים נשמרו ב-Nano Backup",
  "Internal storage": "אחסון פנימי",
  "Internal storage failed. Changes made now are lost at restart.": "האחסון הפנימי נכשל. שינויים יאבדו בהפעלה מחדש.",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "לא ניתן להשתמש בכרטיס או בכונן: טבלת המחיצות שגויה. יש להעתיק את הקבצים למחשב ואז לחלק מחדש למחיצות.",
  "Internet Browser": "דפדפן אינטרנט",
  "Internet Connection": "חיבור לאינטרנט",
  "Internet Connection Settings": "הגדרות חיבור לאינטרנט",

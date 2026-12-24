@@ -1148,6 +1148,7 @@
  "Internal copies kept in Nano Backup": "Interna kopior behölls i Nano Backup",
  "Internal storage": "Internminne",
  "Internal storage failed. Changes made now are lost at restart.": "Fel på internminnet. Ändringar går förlorade vid omstart.",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kortet eller enheten kan inte användas: fel partitionstabell. Kopiera filerna till en dator och partitionera om.",
  "Internet Browser": "Webbläsare",
  "Internet Connection": "Internetanslutning",
  "Internet Connection Settings": "Inställningar för internetanslutning",
