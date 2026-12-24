@@ -58169,10 +58169,10 @@ index 00000000000..01488402329
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeTheme_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeTheme_test.cpp
 new file mode 100644
-index 00000000000..5020188a079
+index 00000000000..f5d71e50f72
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeTheme_test.cpp
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,547 @@
 +// NanoEsdeTheme: resolution of a small theme, the H6 limits (include and variable bombs), and path
 +// confinement. Every bomb has to be refused or defused in well under a second.
 +#include "NanoEsdeTheme.h"
@@ -58189,6 +58189,7 @@ index 00000000000..5020188a079
 +#include <gtest/gtest.h>
 +#include <ziparchive/zip_archive.h>
 +
++#include "NanoLocaleCode.h"
 +#include "nano_test_util.h"
 +
 +using nanoesde::Element;
@@ -58642,6 +58643,31 @@ index 00000000000..5020188a079
 +    EXPECT_EQ(calm.xsGamelistToSystem(), nanoesde::XsAnim::INSTANT);
 +    ASSERT_TRUE(loadTheme(odd, dir, "odd")) << odd.error();
 +    EXPECT_EQ(odd.xsGamelistToSystem(), nanoesde::XsAnim::SLIDE);
++    removeTree(dir);
++}
++
++// A theme that names Simplified Chinese first (Slate does) is still in Traditional for every tag that
++// means it, as Nano's own texts are.
++TEST(EsdeThemeRules, ChineseIsInTheScriptOfTheSystemLanguage) {
++    const std::string dir = tempTheme("chinese");
++    writeFile(dir + "/capabilities.xml",
++              "<themeCapabilities><language>en_US</language><language>zh_CN</language>"
++              "<language>zh_TW</language></themeCapabilities>");
++    std::string theme = "<theme>";
++    for (const char* l : {"en_US", "zh_CN", "zh_TW"})
++        theme += std::string("<language name=\"") + l + "\"><variables><word>" + l + "</word></variables></language>";
++    writeFile(dir + "/theme.xml",
++              theme + "<view name=\"system\"><text name=\"t\"><text>${word}</text></text></view></theme>");
++    auto shown = [&dir](const char* systemLocale) {
++        Theme t;
++        t.setLocale(android::nanolocale::themeLocale(systemLocale));
++        EXPECT_TRUE(loadTheme(t, dir)) << t.error();
++        const Element* e = t.element("system", "text", "t");
++        return e ? e->getS("text", "") : std::string();
++    };
++    for (const char* l : {"zh-TW", "zh-Hant-TW", "zh-Hant-HK", "zh-HK"}) EXPECT_EQ(shown(l), "zh_TW") << l;
++    for (const char* l : {"zh-CN", "zh-Hans-CN", "zh-SG"}) EXPECT_EQ(shown(l), "zh_CN") << l;
++    EXPECT_EQ(shown("en-GB"), "en_US");
 +    removeTree(dir);
 +}
 +
@@ -63392,10 +63418,10 @@ index 00000000000..81cdaa0cfe8
 +}  // namespace
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
 new file mode 100644
-index 00000000000..ea326dab7a1
+index 00000000000..f730ff0f206
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,109 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -63420,7 +63446,9 @@ index 00000000000..ea326dab7a1
 +#include <gtest/gtest.h>
 +
 +using android::nanolocale::i18nCodeForLocale;
++using android::nanolocale::namesChoice;
 +using android::nanolocale::subtags;
++using android::nanolocale::themeLocale;
 +
 +TEST(LocaleCode, TheLanguageIsTheFilesName) {
 +    EXPECT_EQ(i18nCodeForLocale("en-US"), "en");
@@ -63472,6 +63500,36 @@ index 00000000000..ea326dab7a1
 +    EXPECT_EQ(subtags("es_ES"), (std::vector<std::string>{"es", "es"}));
 +    EXPECT_EQ(subtags("de--DE-"), (std::vector<std::string>{"de", "de"}));
 +    EXPECT_TRUE(subtags("").empty());
++}
++
++// System Language picked again: the region the player has stays.
++TEST(LocaleCode, TheSameLanguageKeepsItsRegion) {
++    EXPECT_TRUE(namesChoice("en-GB", "en"));
++    EXPECT_TRUE(namesChoice("es-MX", "es"));
++    EXPECT_TRUE(namesChoice("pt-PT", "pt"));
++    EXPECT_TRUE(namesChoice("zh-HK", "zh-tw"));
++    EXPECT_TRUE(namesChoice("zh-Hans-SG", "zh-cn"));
++    EXPECT_TRUE(namesChoice("iw-IL", "he"));
++    EXPECT_FALSE(namesChoice("en-GB", "es"));      // another language is stored with its own region
++    EXPECT_FALSE(namesChoice("zh-HK", "zh-cn"));   // and so is the other Chinese
++}
++
++// What only falls back to English is not English chosen: it is stored as en-US.
++TEST(LocaleCode, EnglishByFallbackIsNoChoice) {
++    EXPECT_FALSE(namesChoice("", "en"));
++    EXPECT_FALSE(namesChoice("-", "en"));
++    EXPECT_FALSE(namesChoice("e-ES", "en"));
++    EXPECT_FALSE(namesChoice("id-ID", "en"));      // a language Nano has no translation for
++}
++
++// An ES-DE theme knows Chinese as zh_TW and zh_CN only; every other language keeps its region.
++TEST(LocaleCode, TheThemesChineseIsTheMenus) {
++    for (const char* l : {"zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW", "zh-Hant-HK"}) EXPECT_EQ(themeLocale(l), "zh_TW") << l;
++    for (const char* l : {"zh", "zh-CN", "zh-SG", "zh-Hans-CN", "zh-Hans-HK"}) EXPECT_EQ(themeLocale(l), "zh_CN") << l;
++    EXPECT_EQ(themeLocale("en-GB"), "en_GB");
++    EXPECT_EQ(themeLocale("pt_PT"), "pt_PT");
++    EXPECT_EQ(themeLocale("id-ID"), "id_ID");   // a language only the theme has
++    EXPECT_EQ(themeLocale(""), "en_US");
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLogUrl_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLogUrl_test.cpp
 new file mode 100644

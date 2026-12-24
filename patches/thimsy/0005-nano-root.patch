@@ -1,3 +1,172 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.h b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.h
+new file mode 100644
+index 00000000000..28af4ac798a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.h
+@@ -0,0 +1,163 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Holds a monitor's output mode where Nano holds it (MONITOR-MODES; docs/linux/DECISIONS.md
++// CU-W40-D7-2): what nano-144's DisplayManagerService does in system_server for `cmd display
++// gammaos-monitor-mode` (gammaosListMonitorModes, gammaosTryMonitorMode, gammaosKeepMonitorMode,
++// gammaosRevertMonitorMode, gammaosAutoMonitorMode, gammaosForgetMonitorModes), for a monitor's
++// connect and removal (gammaosMonitorConnectedLocked, gammaosDisplayDeviceRemovedLocked), its
++// applying markers (gammaosMarkApplyingLocked, gammaosUpdateApplyingLocked,
++// gammaosSettleApplyingLocked) and sys.gammaos.display.monitor_mode (gammaosPublishMonitorModeLocked),
++// on the rules of NanoMonitorPolicy.h. Its answers are the command's, line for line, so Nano's
++// Output Resolution (NanoMenuMonitorMode.cpp, NanoMonitorMode.h) reads them as it reads Android's.
++//
++// The firmware's framework keeps doing all of this itself; the firmware compiles this file and never
++// makes a Holder. Linux makes one in the home Nano (platform/linux/MonitorModes.cpp), which sets the
++// mode the Holder holds (heldIndex) at each splash and, when the Holder asks (the Platform's apply),
++// splashes again at once.
++//
++// One monitor at a time (the one Nano shows). Threads: command() on a worker thread (try waits for
++// the mode, up to VERIFY_MS and a half second); the rest on the render thread. One lock inside; the
++// Platform's calls are made under it and must not call back.
++#pragma once
++
++#include <stdint.h>
++
++#include <condition_variable>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <vector>
++
++#include "NanoMonitorPolicy.h"
++
++namespace android {
++namespace monhold {
++
++using monpolicy::Mode;
++
++// A monitor as the platform reads it at a connect.
++struct Monitor {
++    std::string uniqueId;       // the same while this monitor stays plugged in (Linux: the connector
++                                // and the EDID's key or bytes); another monitor, another id
++    std::string key;            // monpolicy::monitorKey of its EDID; "" without a maker and product
++    std::vector<Mode> modes;    // its modes (the platform drops those listed() refuses, but the one
++                                // set at connect), in the platform's order
++    int atConnect = -1;         // the index of the mode it ran at when it connected, -1 unknown
++    int nativeWidth = 0;        // the EDID's preferred mode, when the EDID is this monitor's; 0 unknown
++    int nativeHeight = 0;
++};
++
++// What the Holder needs of where it runs.
++class Platform {
++ public:
++    virtual ~Platform() = default;
++    virtual int64_t nowMs() = 0;                       // a monotonic clock
++    virtual std::string readStore() = 0;               // the stored modes' text, "" for none
++    virtual void writeStore(const std::string& text) = 0;   // on disk once it returns (atomic)
++    // sys.gammaos.display.monitor_mode's new value ("WxH@HZ;why", "" with no monitor).
++    virtual void publish(const std::string& value) = 0;
++    // The mode the monitor is held at changed (heldIndex): set it. Asynchronous; the platform says
++    // what the monitor runs at afterwards through activeChanged.
++    virtual void apply() = 0;
++    virtual bool uhd() = 0;      // whether this build lists 3840-wide modes (ro.gammaos.display.uhd)
++    virtual bool dual() = 0;     // whether the monitor is in Dual Screen now
++};
++
++class Holder {
++ public:
++    explicit Holder(Platform* platform);
++
++    // Once, before any connect: the applying markers the run before left
++    // (DisplayManagerService.gammaosSettleApplyingLocked). cleanEnd: it ended cleanly (Linux: the
++    // home Nano exited, or was asked to, not a crash).
++    void start(bool cleanEnd);
++    // A monitor connected (gammaosMonitorConnectedLocked); one connected before is removed first.
++    void connected(const Monitor& monitor);
++    void removed();
++    // The mode the monitor runs at now, an index into its modes (-1: none of them, or unknown).
++    void activeChanged(int index);
++    // Every frame or so: a trial's verify and end, an applying marker's time. Cheap: it compares a
++    // few times unless one is due.
++    void tick();
++
++    // The index of the mode the monitor is held at, -1 with no monitor (or no modes).
++    int heldIndex();
++    // sys.gammaos.display.monitor_mode's value now.
++    std::string propValue();
++    // `gammaos-monitor-mode ARGS` (list, try W H HZ, keep, revert, auto, forget): what the shell
++    // command prints ("Error: ..." on a failure) and its exit status (0 or 1) in *status.
++    std::string command(const std::string& args, int* status);
++
++    // Whether tick() has a time to watch (a trial, an applying marker's check).
++    bool timersPending();
++    // The modes kept until unplugged (keep on a monitor without a key), by uniqueId: Linux keeps them
++    // across its Nano's restarts (a monitor stays plugged in while Nano exits for a game), where
++    // nano-144's system_server keeps them in memory. setSessionModes before the first connect.
++    std::map<std::string, Mode> sessionModes();
++    void setSessionModes(const std::map<std::string, Mode>& modes);
++
++ private:
++    struct Trial {
++        Mode mode;
++        int64_t endsMs = 0;
++        int64_t verifyMs = 0;
++        int generation = 0;
++    };
++
++    const Mode* storedLocked();
++    monpolicy::Choice choiceLocked(const Mode* trial, const Mode* stored);
++    const Mode* heldModeLocked(const monpolicy::Choice& c);
++    std::string heldTextLocked();
++    bool isActiveLocked(const Mode& m);
++    void applyChoiceLocked();
++    void publishLocked();
++    void markApplyingLocked();
++    void updateApplyingLocked();
++    void heldChangedLocked();
++    void saveLocked();
++    void removedLocked();
++    void endTrialLocked(const std::string& why);
++    std::string listLocked();
++    std::string tryMode(const Mode& want);
++    std::string keepLocked();
++    std::string revertLocked();
++    std::string autoLocked();
++    std::string forgetLocked();
++
++    Platform* platform_;
++    std::mutex mu_;
++    std::condition_variable changed_;
++    monpolicy::Store store_;
++    bool started_ = false;
++    bool connected_ = false;
++    Monitor monitor_;
++    int active_ = -1;
++    std::map<std::string, Mode> sessionModes_;   // by uniqueId: kept until unplugged (no key)
++    bool trialOn_ = false;
++    Trial trial_;
++    int trialGeneration_ = 0;
++    std::string trialFailure_;
++    std::string prop_;
++    bool propSet_ = false;
++    std::unique_ptr<monpolicy::Applying> applying_;
++    int64_t applyingDueMs_ = -1;
++    std::string held_;   // heldTextLocked at the last connect or change asked for
++};
++
++}  // namespace monhold
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.cpp b/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.cpp
 new file mode 100644
 index 00000000000..d9fb461349b
@@ -35262,10 +35431,10 @@ index 00000000000..384a4a04fe0
 +}  // namespace textwrap
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp b/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp
-index 857edadb1e6..919bce4dd2a 100644
+index 857edadb1e6..2e237f1a562 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp
-@@ -13,13 +13,23 @@
+@@ -13,13 +13,24 @@
  
  #include "NanoMenu.h"
  #include "NanoEsdeTheme.h"
@@ -35273,6 +35442,7 @@ index 857edadb1e6..919bce4dd2a 100644
 +#include "NanoEsdeSystemName.h"
 +#include "NanoI18n.h"
 +#include "NanoImageCap.h"      // the size limit of every decoded picture
++#include "NanoLocaleCode.h"    // themeLocale
 +#include "NanoUtf8Case.h"
  #include "NanoMenuShaders.h"   // FONT_CHAR_H
 +#include "NanoScraper.h"       // cacheKey (the ES-DE return position)
@@ -35289,7 +35459,7 @@ index 857edadb1e6..919bce4dd2a 100644
  #include <android/bitmap.h>         // ANDROID_BITMAP_FORMAT_RGBA_8888
  #include <fcntl.h>                  // open() for AImageDecoder_createFromFd
  
-@@ -30,31 +40,46 @@
+@@ -30,31 +41,46 @@
  #include <log/log.h>
  #include <cutils/properties.h>
  #include <utils/SystemClock.h>   // uptimeMillis (carousel slide animation clock)
@@ -35342,7 +35512,7 @@ index 857edadb1e6..919bce4dd2a 100644
          if (access((d + "/capabilities.xml").c_str(), F_OK) == 0) return d;
      }
      return "";
-@@ -74,101 +99,42 @@ static std::string esdeAssetPath(const char* sub, const std::string& file) {
+@@ -74,101 +100,42 @@ static std::string esdeAssetPath(const char* sub, const std::string& file) {
      return dataP;
  }
  
@@ -35477,7 +35647,7 @@ index 857edadb1e6..919bce4dd2a 100644
  }
  
  // Build the ${system.*} variables ES-DE themes reference. system.fullName resolves to the ES-DE
-@@ -187,10 +153,7 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
+@@ -187,10 +154,7 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
      // the full display name; use the short theme id (romDir/shortname) to match, consistent with the
      // per-path resolver which already substitutes ${system.name} with the short id.
      v["system.name"] = sysTheme;
@@ -35489,7 +35659,7 @@ index 857edadb1e6..919bce4dd2a 100644
      return v;
  }
  
-@@ -198,18 +161,9 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
+@@ -198,18 +162,9 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
  // (Title Case - lowercase then upper-case the first letter of each whitespace-delimited word,
  // matching Utils::String::toCapitalized). Any other value (incl. "none") leaves the text as-is.
  static void esdeLetterCase(std::string& s, const std::string& lc) {
@@ -35511,7 +35681,7 @@ index 857edadb1e6..919bce4dd2a 100644
  }
  
  // A 1x1 white texture, created once. Lets a solid ES-DE colour band be drawn through the cover FX
-@@ -230,6 +184,14 @@ static GLuint esdeWhiteTex() {
+@@ -230,6 +185,14 @@ static GLuint esdeWhiteTex() {
      return t;
  }
  
@@ -35526,7 +35696,7 @@ index 857edadb1e6..919bce4dd2a 100644
  // ES-DE magnification filter for an image/video element: nearest by default (crisp pixels), so a
  // low-res source (a retro screenshot, a small logo) drawn larger than its native size stays sharp
  // like real ES-DE instead of the blurry linear upscale. interpolation="linear" (or an arbitrarily
-@@ -245,7 +207,7 @@ static GLint esdeImageMagFilter(const nanoesde::Element* e) {
+@@ -245,7 +208,7 @@ static GLint esdeImageMagFilter(const nanoesde::Element* e) {
                                      : e->getS("interpolation", std::string());
      if (interp == "linear")  return GL_LINEAR;
      if (interp == "nearest") return GL_NEAREST;
@@ -35535,7 +35705,7 @@ index 857edadb1e6..919bce4dd2a 100644
      long r = (long)rot;
      bool arbitraryRot = rot != 0.0f && ((float)r != rot || (r % 90) != 0);
      return arbitraryRot ? GL_LINEAR : GL_NEAREST;
-@@ -310,42 +272,444 @@ std::string NanoMenu::esdeEffectiveVariant(const std::string& selectedVariant, i
+@@ -310,42 +273,437 @@ std::string NanoMenu::esdeEffectiveVariant(const std::string& selectedVariant, i
      return selectedVariant;
  }
  
@@ -35545,13 +35715,6 @@ index 857edadb1e6..919bce4dd2a 100644
 +// and its variant-trigger reload, "foc": the first focused-system reload), one record per line with
 +// \x1f between fields. Read at startup so those builds can start before EGL is up.
 +static const char* kEsdePrebuildFile = "/data/system/nano_esde_prebuild";
-+
-+// nanoesde::Theme::setLocale's form, so equal locales give equal keys.
-+static std::string esdeNormLocale(const std::string& in) {
-+    std::string l = in;
-+    for (auto& c : l) if (c == '-') c = '_';
-+    return l.empty() ? std::string("en_US") : l;
-+}
 +
 +// Parses themes on worker threads. Each build parses into its own nanoesde::Theme, and a finished
 +// one is handed over whole by obtain(), so no Theme is ever shared or written by two threads. Every
@@ -35788,7 +35951,7 @@ index 857edadb1e6..919bce4dd2a 100644
 +    if (!loc[0]) property_get("ro.product.locale", loc, "en-US");
 +    const std::string want = ts[0] ? ts : kEsdeDefaultSet;
 +    const std::string dir = esdeSetDir(want);
-+    const std::string locale = esdeNormLocale(loc);
++    const std::string locale = nanolocale::themeLocale(loc);
 +    std::vector<EsdeBuildKey> keys;
 +    for (const auto& r : mEsdePredict) {
 +        const EsdeBuildKey& k = r.second;
@@ -35990,7 +36153,7 @@ index 857edadb1e6..919bce4dd2a 100644
          sysName = mXmbSystems[i].name;
          repIdx = i;
          break;
-@@ -357,22 +721,53 @@ void NanoMenu::ensureEsdeTheme() {
+@@ -357,22 +715,53 @@ void NanoMenu::ensureEsdeTheme() {
      property_get("persist.gammaos.nano.esde.colorscheme", cs, "");
      property_get("persist.gammaos.nano.esde.variant", va, "");
      property_get("persist.gammaos.nano.esde.aspectratio", ar, "automatic");
@@ -36012,7 +36175,7 @@ index 857edadb1e6..919bce4dd2a 100644
 +    mEsdeEverLoaded = true;
 +    EsdeBuildKey key;
 +    key.set = load; key.dir = dir; key.selVariant = va; key.variant = va;
-+    key.colorScheme = cs; key.aspectRatio = ar; key.fontSize = fs; key.locale = esdeNormLocale(loc);
++    key.colorScheme = cs; key.aspectRatio = ar; key.fontSize = fs; key.locale = nanolocale::themeLocale(loc);
 +    key.sysTheme = sysTheme; key.sysName = sysName; key.aspect = aspect;
 +    bool ok = esdeBuildTheme(key, load == want ? "set" : "default (chosen set missing)");
 +    if (load == want) esdePredictRecord("rep", &key);   // a stand-in leaves the chosen set's records for its return
@@ -36052,7 +36215,7 @@ index 857edadb1e6..919bce4dd2a 100644
      }
      if (!ok)
          ALOGW("esde: load '%s' failed: %s", want.c_str(), mEsdeDoc.error().c_str());
-@@ -381,13 +776,39 @@ void NanoMenu::ensureEsdeTheme() {
+@@ -381,13 +770,51 @@ void NanoMenu::ensureEsdeTheme() {
              return a == nanoesde::XsAnim::SLIDE ? "slide" : a == nanoesde::XsAnim::FADE ? "fade" : "instant";
          };
          ALOGI("esde: loaded '%s' set (variant='%s' colorScheme='%s' font='%s' aspect='%s' xsSysToGl=%s xsGlToSys=%s)",
@@ -36064,6 +36227,18 @@ index 857edadb1e6..919bce4dd2a 100644
      mEsdeLoadedSysIdx = -1;   // force a per-focused-system re-resolve on the next render
  }
  
++// System Language changed: a theme with texts in several languages is loaded again in the new one, by
++// the next ensureEsdeTheme. One without them has nothing to change.
++void NanoMenu::esdeLanguageChanged() {
++    if (!mEsdeLoaded || mEsdeDoc.capabilities().languages.empty()) return;
++    char loc[PROPERTY_VALUE_MAX] = {0};
++    property_get("persist.sys.locale", loc, "");
++    if (!loc[0]) property_get("ro.product.locale", loc, "en-US");
++    if (nanolocale::themeLocale(loc) == mEsdeDoc.locale()) return;
++    mEsdeLoaded = false;
++    mDisplayDirty = true;
++}
++
 +// OA-37: look for the chosen theme set again (why: what prompted the look, for the log). While the
 +// default stands in for it, the set is loaded once it is back; while the set itself is up, the
 +// default is brought in once its folder has gone (its card was pulled, or swapped for one without
@@ -36093,7 +36268,7 @@ index 857edadb1e6..919bce4dd2a 100644
  // Watch the user theme folder (/sdcard/ES-DE/themes) so a set dropped in there - or an edit to the
  // ACTIVE set - is picked up live without a restart. Polls a cheap mtime/size signature a few times a
  // second (inotify is unreliable on the sdcard FUSE mount). On a change it re-scans the installed list
-@@ -398,6 +819,7 @@ void NanoMenu::esdeSdcardThemesTick() {
+@@ -398,6 +825,7 @@ void NanoMenu::esdeSdcardThemesTick() {
      int64_t now = (int64_t)uptimeMillis();
      if (now - mEsdeSdcardPollMs < 1500) return;   // a few polls/sec is plenty for a manual file drop
      mEsdeSdcardPollMs = now;
@@ -36101,7 +36276,7 @@ index 857edadb1e6..919bce4dd2a 100644
      struct stat st;
  
      // Two independent signatures so a sibling theme dropped in does NOT needlessly reparse the
-@@ -406,11 +828,12 @@ void NanoMenu::esdeSdcardThemesTick() {
+@@ -406,11 +834,12 @@ void NanoMenu::esdeSdcardThemesTick() {
      // theme.xml/capabilities.xml when it lives on the sdcard, which changes on an in-place edit
      // -> reparse just that set.
      uint64_t dirSig = 1;
@@ -36117,7 +36292,7 @@ index 857edadb1e6..919bce4dd2a 100644
      uint64_t activeSig = 0;
      if (activeOnSdcard) {
          activeSig = 1;
-@@ -426,10 +849,15 @@ void NanoMenu::esdeSdcardThemesTick() {
+@@ -426,10 +855,15 @@ void NanoMenu::esdeSdcardThemesTick() {
      const bool dirChanged = (dirSig != mEsdeSdcardSig);
      const bool activeChanged = (activeSig != mEsdeSdcardActiveSig);
      if (!dirChanged && !activeChanged) return;
@@ -36134,7 +36309,7 @@ index 857edadb1e6..919bce4dd2a 100644
      mDisplayDirty = true;
      ALOGI("esde: user theme folder changed (dir=%d active=%d)", (int)dirChanged, (int)activeChanged);
  }
-@@ -438,12 +866,19 @@ void NanoMenu::esdeSdcardThemesTick() {
+@@ -438,12 +872,19 @@ void NanoMenu::esdeSdcardThemesTick() {
  // info lines, per-system band colours) tracks the carousel. Only the XML model is rebuilt; the GL
  // texture caches and the carousel animation state are untouched, so it is cheap and flicker-free.
  void NanoMenu::esdeReloadForSystem(int sysIdx) {
@@ -36156,7 +36331,7 @@ index 857edadb1e6..919bce4dd2a 100644
      std::string sysName = s.name;
      char fs[PROPERTY_VALUE_MAX] = {0}, cs[PROPERTY_VALUE_MAX] = {0}, va[PROPERTY_VALUE_MAX] = {0};
      char ar[PROPERTY_VALUE_MAX] = {0};
-@@ -455,11 +890,26 @@ void NanoMenu::esdeReloadForSystem(int sysIdx) {
+@@ -455,11 +896,26 @@ void NanoMenu::esdeReloadForSystem(int sysIdx) {
      // Resolve this system's noMedia/noVideos variant trigger up front (capabilities are already
      // parsed from the prior load), so a media-less system reparses straight into its fallback
      // variant instead of the selected one - matching ES-DE's per-system ViewController scan.
@@ -36186,7 +36361,7 @@ index 857edadb1e6..919bce4dd2a 100644
          mEsdeRepSysTheme = sysTheme;
          mEsdeLoadedSysIdx = sysIdx;
      }
-@@ -480,7 +930,7 @@ void NanoMenu::esdeRebuildSysList() {
+@@ -480,7 +936,7 @@ void NanoMenu::esdeRebuildSysList() {
      for (int i = 0; i < (int)mXmbSystems.size(); i++) {
          if (!mXmbSystems[i].enabled || mXmbSystems[i].roms.empty()) continue;
          const auto& s = mXmbSystems[i];
@@ -36195,7 +36370,7 @@ index 857edadb1e6..919bce4dd2a 100644
          if (full.empty()) full = s.name;
          for (auto& ch : full) ch = (char)toupper((unsigned char)ch);
          keyed.emplace_back(std::move(full), i);
-@@ -512,10 +962,11 @@ void NanoMenu::esdeRebuildSysList() {
+@@ -512,10 +968,11 @@ void NanoMenu::esdeRebuildSysList() {
              std::string want = go;
              for (int i = 0; i < (int)mEsdeSysList.size(); i++) {
                  const auto& s = mXmbSystems[mEsdeSysList[i]];
@@ -36208,7 +36383,7 @@ index 857edadb1e6..919bce4dd2a 100644
                      mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
                      break;
                  }
-@@ -523,6 +974,56 @@ void NanoMenu::esdeRebuildSysList() {
+@@ -523,6 +980,56 @@ void NanoMenu::esdeRebuildSysList() {
          }
          mEsdeGotoDone = true;
      }
@@ -36265,7 +36440,7 @@ index 857edadb1e6..919bce4dd2a 100644
  }
  
  // Decode a standard base64 string (RFC 4648) into raw bytes, skipping any whitespace/newlines.
-@@ -535,50 +1036,233 @@ static std::vector<unsigned char> esdeBase64Decode(const char* s, size_t n) {
+@@ -535,50 +1042,233 @@ static std::vector<unsigned char> esdeBase64Decode(const char* s, size_t n) {
      for (int i = 0; i < 64; i++) T[(unsigned char)A[i]] = (int8_t)i;
      std::vector<unsigned char> out;
      out.reserve(n * 3 / 4 + 3);
@@ -36523,7 +36698,7 @@ index 857edadb1e6..919bce4dd2a 100644
              fclose(f);
              size_t dp = txt.find("data:image/");
              size_t bp = dp == std::string::npos ? std::string::npos : txt.find("base64,", dp);
-@@ -587,60 +1271,336 @@ NanoMenu::EsdeSvg NanoMenu::esdeRasterSvg(const std::string& path, int boxW, int
+@@ -587,60 +1277,336 @@ NanoMenu::EsdeSvg NanoMenu::esdeRasterSvg(const std::string& path, int boxW, int
                  size_t ep = txt.find_first_of("\"'", bp);
                  if (ep == std::string::npos) ep = txt.size();
                  std::vector<unsigned char> raw = esdeBase64Decode(txt.c_str() + bp, ep - bp);
@@ -36896,7 +37071,7 @@ index 857edadb1e6..919bce4dd2a 100644
      mEsdeSvgCache[key] = out;   // cache failures (tex 0) too, to avoid re-parsing a bad file
      return out;
  }
-@@ -650,11 +1610,12 @@ std::string NanoMenu::esdeResolveSystemPath(const std::string& raw, int sysIdx)
+@@ -650,11 +1616,12 @@ std::string NanoMenu::esdeResolveSystemPath(const std::string& raw, int sysIdx)
      if (raw.find("${system.") == std::string::npos) return raw;
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return raw;
      const auto& s = mXmbSystems[sysIdx];
@@ -36912,7 +37087,7 @@ index 857edadb1e6..919bce4dd2a 100644
      };
      rep("${system.theme}", theme);
      rep("${system.fullName}", s.name);
-@@ -662,46 +1623,6 @@ std::string NanoMenu::esdeResolveSystemPath(const std::string& raw, int sysIdx)
+@@ -662,46 +1629,6 @@ std::string NanoMenu::esdeResolveSystemPath(const std::string& raw, int sysIdx)
      return out;
  }
  
@@ -36959,7 +37134,7 @@ index 857edadb1e6..919bce4dd2a 100644
  // Universal raster decode via Android's AImageDecoder (libjnigraphics). stb_image and libpng
  // cannot decode WebP/GIF/HEIF/AVIF, yet many modern ES-DE themes (Linear, Canvas, Aura, ...)
  // ship their system art and backgrounds as .webp, so those elements would silently draw nothing
-@@ -804,10 +1725,15 @@ const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
+@@ -804,10 +1731,15 @@ const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
          }
      }
      size_t stride = AImageDecoder_getMinimumStride(dec);
@@ -36976,7 +37151,7 @@ index 857edadb1e6..919bce4dd2a 100644
          if (AImageDecoder_decodeImage(dec, buf.data(), stride, buf.size()) != ANDROID_IMAGE_DECODER_SUCCESS)
              break;
          const unsigned char* up = buf.data();
-@@ -839,42 +1765,49 @@ const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
+@@ -839,42 +1771,49 @@ const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
      return a.frames.empty() ? nullptr : &a;
  }
  
@@ -37055,7 +37230,7 @@ index 857edadb1e6..919bce4dd2a 100644
      }
      if (!tex) return EsdeSvg{};
      int iw, ih;
-@@ -895,6 +1828,12 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
+@@ -895,6 +1834,12 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
      return out;
  }
  
@@ -37068,7 +37243,7 @@ index 857edadb1e6..919bce4dd2a 100644
  // Resolve a game's media for an ES-DE imageType from the shared ES-DE downloaded_media tree
  // (downloaded_media/<system>/<subdir>/<rom-basename>.<ext>), the same files real ES-DE draws, so a
  // gamelist element that asks for a screenshot/marquee/titlescreen shows that instead of nano's single
-@@ -904,6 +1843,199 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
+@@ -904,6 +1849,199 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
  // Resolve the on-disk media file for a rom + ES-DE imageType (or "" if none exists), caching the
  // result per rom+type so the extension probe runs once. Shared by esdeGameMediaTex (to load the
  // texture) and the <gameselector> pick (to prefer a game that actually has the requested media).
@@ -37268,7 +37443,7 @@ index 857edadb1e6..919bce4dd2a 100644
  std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::string& imageType) {
      if (romPath.empty()) return std::string();
      // ES-DE imageType -> downloaded_media subdirectory. "image" defaults to the miximage.
-@@ -913,41 +2045,37 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
+@@ -913,41 +2051,37 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
          {"screenshot", "screenshots"}, {"titlescreen", "titlescreens"},
          {"marquee", "marquees"},       {"3dbox", "3dboxes"},
          {"physicalmedia", "physicalmedia"}, {"fanart", "fanart"},
@@ -37333,7 +37508,7 @@ index 857edadb1e6..919bce4dd2a 100644
      auto tokens = imageType;
      size_t start = 0;
      while (start <= tokens.size() && found.empty()) {
-@@ -958,14 +2086,32 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
+@@ -958,14 +2092,32 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
          while (!tok.empty() && (tok.back() == ' ')) tok.pop_back();
          auto it = kSub.find(tok);
          if (it != kSub.end()) {
@@ -37371,7 +37546,7 @@ index 857edadb1e6..919bce4dd2a 100644
          }
          if (comma == std::string::npos) break;
          start = comma + 1;
-@@ -974,21 +2120,10 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
+@@ -974,21 +2126,10 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
      return found;
  }
  
@@ -37397,7 +37572,7 @@ index 857edadb1e6..919bce4dd2a 100644
  }
  
  GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string& imageType, float* outAR) {
-@@ -1002,6 +2137,23 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
+@@ -1002,6 +2143,23 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
          size_t a = imageType.find_first_not_of(" \t\r\n"), b = imageType.find_last_not_of(" \t\r\n");
          if (a != std::string::npos && imageType.compare(a, b - a + 1, "none") == 0) return 0;
      }
@@ -37421,7 +37596,7 @@ index 857edadb1e6..919bce4dd2a 100644
      std::string found = esdeGameMediaPath(romPath, imageType);
      if (found.empty()) {
          // No ES-DE media of any listed type. nano's own scraper keeps two images per game, the 2D
-@@ -1024,12 +2176,11 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
+@@ -1024,12 +2182,11 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
              p = q + 1;
              if (tok.empty()) continue;
              any = true;
@@ -37436,7 +37611,7 @@ index 857edadb1e6..919bce4dd2a 100644
                      auto fd = mEsdePngDims.find(se->fan);
                      if (fd != mEsdePngDims.end() && fd->second.second > 0 && outAR)
                          *outAR = (float)fd->second.first / (float)fd->second.second;
-@@ -1042,80 +2193,419 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
+@@ -1042,80 +2199,419 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
      }
      EsdeSvg a = esdeArtTex(found, mWidth, mHeight);           // load + cache (decode-budgeted)
      if (!a.tex) return 0;
@@ -37907,7 +38082,7 @@ index 857edadb1e6..919bce4dd2a 100644
  // ES-DE lastplayed: a <datetime metadata="lastplayed"> auto-enables displayRelative, so a set time
  // reads the relative age "N days/hours/minutes/seconds ago" (DateTimeComponent::getDisplayString).
  // The gamelist value is ISO basic YYYYMMDDThhmmss; parse it as UTC (timegm) and compare to now so the
-@@ -1137,12 +2627,14 @@ static std::string esdeLastPlayedString(const std::string& iso) {
+@@ -1137,12 +2633,14 @@ static std::string esdeLastPlayedString(const std::string& iso) {
      long dur = (long)(time(nullptr) - t);
      if (dur < 0) dur = 0;
      auto ago = [](long n, const char* one, const char* many) {
@@ -37927,7 +38102,7 @@ index 857edadb1e6..919bce4dd2a 100644
  }
  
  // ES-DE playtime (FileData::getPlayTimeString): 1..119s -> "1 minute"; 2..119 min -> "N minutes";
-@@ -1151,16 +2643,20 @@ static std::string esdeLastPlayedString(const std::string& iso) {
+@@ -1151,16 +2649,20 @@ static std::string esdeLastPlayedString(const std::string& iso) {
  // element's <defaultValue> first (ES-DE substitutes it for the "unknown" default; TextComponent.cpp:388).
  static std::string esdePlayTimeString(const std::string& secsStr) {
      long secs = 0;
@@ -37954,7 +38129,7 @@ index 857edadb1e6..919bce4dd2a 100644
      return out;
  }
  
-@@ -1168,7 +2664,7 @@ static std::string esdePlayTimeString(const std::string& secsStr) {
+@@ -1168,7 +2670,7 @@ static std::string esdePlayTimeString(const std::string& secsStr) {
  // 0..5 star count rounded to a tenth (round(r / 0.1) / 10 * 5), so 0.8 -> "4", 0.7 -> "3.5". %g emits
  // the value with the shortest form (no trailing zeros), matching ES-DE's default stringstream output.
  static std::string esdeRatingValue(const std::string& rating) {
@@ -37963,7 +38138,7 @@ index 857edadb1e6..919bce4dd2a 100644
      float stars = (std::round(r / 0.1f) / 10.0f) * 5.0f;
      char buf[16]; snprintf(buf, sizeof(buf), "%g", (double)stars);
      return buf;
-@@ -1203,6 +2699,7 @@ std::string NanoMenu::esdeDefaultStarPath(bool filled) {
+@@ -1203,6 +2705,7 @@ std::string NanoMenu::esdeDefaultStarPath(bool filled) {
      static const char* kDir = "/data/system/nano_esde_themes/.defaults";
      std::string path = std::string(kDir) + (filled ? "/star_filled.svg" : "/star_unfilled.svg");
      if (access(path.c_str(), R_OK) != 0) {
@@ -37971,7 +38146,7 @@ index 857edadb1e6..919bce4dd2a 100644
          mkdir(kDir, 0755);
          if (FILE* f = fopen(path.c_str(), "wb")) {
              const char* svg = filled ? kStarFilledSvg : kStarUnfilledSvg;
-@@ -1215,19 +2712,87 @@ std::string NanoMenu::esdeDefaultStarPath(bool filled) {
+@@ -1215,19 +2718,87 @@ std::string NanoMenu::esdeDefaultStarPath(bool filled) {
  
  // ---------------------------------------------------------------- render
  
@@ -38062,7 +38237,7 @@ index 857edadb1e6..919bce4dd2a 100644
  
      // ES-DE draws text flat - no drop shadow or outline (its Font has none). nano's drawText
      // otherwise adds an outline/shadow (mTextOutlineMode), so force flat here and restore on exit,
-@@ -1235,15 +2800,22 @@ void NanoMenu::renderEsde() {
+@@ -1235,15 +2806,22 @@ void NanoMenu::renderEsde() {
      const int esdePrevOutline = mTextOutlineMode;
      mTextOutlineMode = 2;
  
@@ -38090,7 +38265,7 @@ index 857edadb1e6..919bce4dd2a 100644
  
      // mEsdeForceView lets a slide transition render either view (from the stored selection) so both
      // can be composited; 0 = follow the live mEsdeInGamelist.
-@@ -1251,6 +2823,10 @@ void NanoMenu::renderEsde() {
+@@ -1251,6 +2829,10 @@ void NanoMenu::renderEsde() {
      const bool gamelist = inGamelist && !mEsdeSysList.empty();
      const nanoesde::View* view =
          mEsdeDoc.valid() ? mEsdeDoc.view(gamelist ? "gamelist" : "system") : nullptr;
@@ -38101,7 +38276,7 @@ index 857edadb1e6..919bce4dd2a 100644
  
      // In-game overlay scrim: when nano is the overlay layer composited over a still-running app
      // (mOverlayMode && !mOverlayWallpaper), the dispatcher clears the frame to a translucent black
-@@ -1260,40 +2836,34 @@ void NanoMenu::renderEsde() {
+@@ -1260,40 +2842,34 @@ void NanoMenu::renderEsde() {
      // full-screen so it still draws over the scrim; only a screen-covering opaque background element
      // is skipped (esdeCoversScreen below). When the app is exited (mOverlayWallpaper true) this is
      // false and the full opaque home draws as normal.
@@ -38153,7 +38328,7 @@ index 857edadb1e6..919bce4dd2a 100644
      };
      auto colorOf = [&](const nanoesde::Element* e, const char* key,
                         float dr, float dg, float db, float da, float out[4]) {
-@@ -1307,7 +2877,8 @@ void NanoMenu::renderEsde() {
+@@ -1307,7 +2883,8 @@ void NanoMenu::renderEsde() {
      // (H/W)x too large.
      const float fontDim = (float)std::min(mWidth, mHeight);
      auto fontPx = [&](const nanoesde::Element* e, float defNorm) -> float {
@@ -38163,7 +38338,7 @@ index 857edadb1e6..919bce4dd2a 100644
      };
      // True when an element is a screen-covering, effectively-opaque background (a theme wallpaper:
      // full-screen <image>/<video>/<animation> or a full-screen solid colour band). ES-DE has no
-@@ -1531,6 +3102,8 @@ void NanoMenu::renderEsde() {
+@@ -1531,6 +3108,8 @@ void NanoMenu::renderEsde() {
                                 ? (int)mXmbSystems[mEsdeSysList[mEsdeSysSel]].roms.size() : 0)
                          : (int)mEsdeSysList.size();
          int sel = gamelist ? mEsdeGameSel : mEsdeSysSel;
@@ -38172,7 +38347,7 @@ index 857edadb1e6..919bce4dd2a 100644
          auto label = [&](int i) -> std::string {
              if (gamelist) {
                  const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
-@@ -1548,7 +3121,7 @@ void NanoMenu::renderEsde() {
+@@ -1548,7 +3127,7 @@ void NanoMenu::renderEsde() {
                  // shows it (GamelistBase), never the carousel/grid, and never in a favourites
                  // collection (nano has none). The star renders through nano's FA fallback face.
                  if (haveRom && !isCarousel && !isGrid &&
@@ -38181,7 +38356,7 @@ index 857edadb1e6..919bce4dd2a 100644
                      std::string ind = primary->getS("indicators", std::string("symbols"));
                      if (ind == "ascii")     nm = "* " + nm;
                      else if (ind != "none") nm = "\xEF\x80\x85  " + nm;   // U+F005 + two spaces
-@@ -1560,7 +3133,7 @@ void NanoMenu::renderEsde() {
+@@ -1560,7 +3139,7 @@ void NanoMenu::renderEsde() {
              // fall back to nano's own name for a non-standard system.
              if (i < 0 || i >= (int)mEsdeSysList.size()) return std::string();
              const auto& s = mXmbSystems[mEsdeSysList[i]];
@@ -38190,7 +38365,7 @@ index 857edadb1e6..919bce4dd2a 100644
              return full.empty() ? s.name : full;
          };
          // Per-cell rom path for the grid's cover art (reuses the sys.roms indexing).
-@@ -1572,7 +3145,7 @@ void NanoMenu::renderEsde() {
+@@ -1572,7 +3151,7 @@ void NanoMenu::renderEsde() {
  
          if (count <= 0) {
              float sc = h > 0 ? h * 0.2f / FONT_CHAR_H : mHeight * 0.03f / FONT_CHAR_H;
@@ -38199,7 +38374,7 @@ index 857edadb1e6..919bce4dd2a 100644
          } else if (isCarousel) {
              // ES-DE horizontal carousel (CarouselComponent): items sit at fixed positions
              // spaced by itemSpacing = ((size - itemSize*maxItemCount)/maxItemCount) + itemSize;
-@@ -1627,6 +3200,7 @@ void NanoMenu::renderEsde() {
+@@ -1627,6 +3206,7 @@ void NanoMenu::renderEsde() {
                  ? ((h - itemH * maxItemCount) / maxItemCount) + itemH
                  : ((w - itemW * maxItemCount) / maxItemCount) + itemW;
              if (spacing < 1.0f) spacing = isVertical ? itemH : itemW;
@@ -38207,7 +38382,7 @@ index 857edadb1e6..919bce4dd2a 100644
              // ES-DE WHEEL carousels (verticalWheel / horizontalWheel): items are NOT laid out along a
              // straight axis. They sit co-located at the wheel centre (itemSpacing stays {0,0}) and each
              // one is rotated by itemRotation*distance about a pivot itemRotationOrigin*itemSize away, so
-@@ -1860,6 +3434,7 @@ void NanoMenu::renderEsde() {
+@@ -1860,6 +3440,7 @@ void NanoMenu::renderEsde() {
                  if (!isWheel && !isVertical && ss != 1.0f && itemVA == "top")
                      slotCy += itemH * (ss - 1.0f) * 0.5f;
                  int bw = (int)(itemW * ss), bh = (int)(itemH * ss);
@@ -38215,7 +38390,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  float ad = fabsf(distance);
                  float opacity = (distance == 0.0f || unfOpacity == 1.0f) ? 1.0f
                                : (ad >= 1.0f ? unfOpacity
-@@ -1892,8 +3467,9 @@ void NanoMenu::renderEsde() {
+@@ -1892,8 +3473,9 @@ void NanoMenu::renderEsde() {
                  if (!gamelist && !artTmpl.empty()) {
                      int sysIdx = mEsdeSysList[idx];
                      EsdeSvg art = esdeArtTex(esdeResolveSystemPath(artTmpl, sysIdx), bw, bh);
@@ -38226,7 +38401,7 @@ index 857edadb1e6..919bce4dd2a 100644
                      if (art.tex) {
                          // ES-DE tints the focused item with imageSelectedColor when the theme sets
                          // it, and every other item with imageColor.
-@@ -1941,8 +3517,10 @@ void NanoMenu::renderEsde() {
+@@ -1941,8 +3523,10 @@ void NanoMenu::renderEsde() {
                  // skip the art entirely and let the label draw.
                  if (gamelist && primary->getS("imageType", std::string()) != "none") {
                      std::string rom = gameRom(idx);
@@ -38237,7 +38412,7 @@ index 857edadb1e6..919bce4dd2a 100644
                      if (tex && ar > 0.0f && bw > 1 && bh > 1) {
                          float ic[4] = {imgC[0], imgC[1], imgC[2], imgC[3]};
                          if (idx == sel) primary->getColor("imageSelectedColor", ic);
-@@ -2068,7 +3646,7 @@ void NanoMenu::renderEsde() {
+@@ -2068,7 +3652,7 @@ void NanoMenu::renderEsde() {
              // (romBoxartTex self-caps at 96). Saturation is applied via the FX shader per cell
              // (below); brightness/gradients are still no-ops; dimming folds into the RGB tint,
              // opacity into alpha.
@@ -38246,7 +38421,7 @@ index 857edadb1e6..919bce4dd2a 100644
              auto mixf = [](float a, float b, float t) { return a + (b - a) * t; };
              // ES-DE grid imageSaturation / unfocusedItemSaturation (GridComponent): every cover is
              // desaturated toward these, per-cell by focus. Constant for the element; the per-cell
-@@ -2107,6 +3685,7 @@ void NanoMenu::renderEsde() {
+@@ -2107,6 +3691,7 @@ void NanoMenu::renderEsde() {
              float spY = primary->has("itemSpacing")
                          ? clampf(primary->getPair("itemSpacing", 1, 0.0f), 0.0f, 0.1f) * mHeight
                          : (itemScale < 1.0f ? 0.0f : ((itemScale - 1.0f) * itemH) * 0.5f);
@@ -38254,7 +38429,7 @@ index 857edadb1e6..919bce4dd2a 100644
              float hMargin = 0.0f, vMargin = 0.0f;
              if (itemScale >= 1.0f) {
                  hMargin = (itemW * (scaleInwards ? 1.0f : itemScale) - itemW) * 0.5f;
-@@ -2114,7 +3693,8 @@ void NanoMenu::renderEsde() {
+@@ -2114,7 +3699,8 @@ void NanoMenu::renderEsde() {
              }
              int columns = 0;
              { float acc = hMargin * 2.0f;
@@ -38264,7 +38439,7 @@ index 857edadb1e6..919bce4dd2a 100644
              if (columns < 1) columns = 1;
              mEsdeGridColumns = columns;
              int rowsTotal = (count + columns - 1) / columns;
-@@ -2123,7 +3703,8 @@ void NanoMenu::renderEsde() {
+@@ -2123,7 +3709,8 @@ void NanoMenu::renderEsde() {
              visRows -= (vMargin / h) * visRows * 2.0f;
              visRows += (spY / h) * visRows;
              if (!fractionalRows) visRows = floorf(visRows);
@@ -38274,7 +38449,7 @@ index 857edadb1e6..919bce4dd2a 100644
  
              // Scroll toward the cursor's row (clamped, no wrap = LIST_PAUSE_AT_END).
              int cursorRow = sel / columns;
-@@ -2217,6 +3798,7 @@ void NanoMenu::renderEsde() {
+@@ -2217,6 +3804,7 @@ void NanoMenu::renderEsde() {
                  }
                  float cellW = itemW * scale, cellH = itemH * scale;
                  float bx = ccx - cellW * 0.5f, by = ccy - cellH * 0.5f;
@@ -38282,7 +38457,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  // ES-DE grid selector (GridComponent): a selectorImage tinted by selectorColor if the
                  // theme sets one, else a selectorColor rounded rect. selectorLayer chooses the draw
                  // order relative to the cell background box and the cell art (GridComponent.h
-@@ -2303,8 +3885,10 @@ void NanoMenu::renderEsde() {
+@@ -2303,8 +3891,10 @@ void NanoMenu::renderEsde() {
                      EsdeSvg a{};
                      if (cellSys >= 0 && !tmpl.empty())
                          a = esdeArtTex(esdeResolveSystemPath(tmpl, cellSys), bW, bH);
@@ -38295,7 +38470,7 @@ index 857edadb1e6..919bce4dd2a 100644
                          // The focused cell uses imageSelectedColor (adroit tints it dark so the
                          // logo reads against the light selector); others use imageColor.
                          float ic[4] = {1, 1, 1, 1};
-@@ -2335,7 +3919,7 @@ void NanoMenu::renderEsde() {
+@@ -2335,7 +3925,7 @@ void NanoMenu::renderEsde() {
                          std::string s;
                          if (cellSys >= 0 && cellSys < (int)mXmbSystems.size()) {
                              const auto& gsys = mXmbSystems[cellSys];
@@ -38304,7 +38479,7 @@ index 857edadb1e6..919bce4dd2a 100644
                              if (s.empty()) s = gsys.name;
                          }
                          esdeLetterCase(s, glc);
-@@ -2479,14 +4063,16 @@ void NanoMenu::renderEsde() {
+@@ -2479,14 +4069,16 @@ void NanoMenu::renderEsde() {
              // Art Book Next's 4:3 gamelist sets 1.944, so honor the theme value (clamped) rather
              // than a hardcoded 1.5, which was packing the rows too tightly.
              float lineSp = primary->getF("lineSpacing", 1.5f);
@@ -38322,7 +38497,7 @@ index 857edadb1e6..919bce4dd2a 100644
              int first = sel - rows / 2; if (first < 0) first = 0;
              if (first > count - rows) first = count - rows > 0 ? count - rows : 0;
              float primC[4]; colorOf(primary, "primaryColor", 0.85f, 0.85f, 0.85f, 1, primC);
-@@ -2537,6 +4123,7 @@ void NanoMenu::renderEsde() {
+@@ -2537,6 +4129,7 @@ void NanoMenu::renderEsde() {
              for (int r = 0; r < rows && first + r < count; r++) {
                  int i = first + r;
                  float ry = y + r * rowH;
@@ -38330,7 +38505,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  bool cur = (i == sel);
                  std::string lbl = label(i);
                  esdeLetterCase(lbl, tlCase);
-@@ -2666,10 +4253,9 @@ void NanoMenu::renderEsde() {
+@@ -2666,10 +4259,9 @@ void NanoMenu::renderEsde() {
          }
      };
  
@@ -38344,7 +38519,7 @@ index 857edadb1e6..919bce4dd2a 100644
  
      // ES-DE's SystemView/GamelistView keep exactly ONE primary navigation element per view (the
      // first textlist/carousel/grid by name, skipping the rest), so a variant that layers a
-@@ -2691,7 +4277,11 @@ void NanoMenu::renderEsde() {
+@@ -2691,7 +4283,11 @@ void NanoMenu::renderEsde() {
                             ? mEsdeSysList[mEsdeSysSel] : -1;
      // Pull the focused system's ES-DE gamelist.xml metadata (once) so the metadata elements below
      // read the same description/rating/date/etc as real ES-DE rather than nano's own scrape store.
@@ -38357,7 +38532,7 @@ index 857edadb1e6..919bce4dd2a 100644
      auto esdeGsRom = [&](const std::string& selName, const std::string& imageType) -> std::string {
          if (esdeGsSel.empty() || esdeFocSys < 0 || esdeFocSys >= (int)mXmbSystems.size()) return std::string();
          const auto& roms = mXmbSystems[esdeFocSys].roms;
-@@ -2699,19 +4289,36 @@ void NanoMenu::renderEsde() {
+@@ -2699,19 +4295,36 @@ void NanoMenu::renderEsde() {
          // Stable starting pick (hashed so it does not flicker per frame). Prefer a game that actually
          // has the requested media so a background screenshot renders even on a sparsely-scraped
          // library: scan from the pick, returning the first rom whose media exists; else the raw pick.
@@ -38399,7 +38574,7 @@ index 857edadb1e6..919bce4dd2a 100644
          // scope=none hides an element in this view (ABN hides the clock in gamelist);
          // scope=menu elements only show over a menu, which this view path never draws.
          const std::string& scope = e->getS("scope", std::string());
-@@ -2815,6 +4422,7 @@ void NanoMenu::renderEsde() {
+@@ -2815,6 +4428,7 @@ void NanoMenu::renderEsde() {
                                      ? esdeResolveSystemPath(rawPath, focSys) : rawPath;
                  if (boxW >= 1.0f && boxH >= 1.0f && !p.empty()) {
                      EsdeSvg a = esdeArtTex(p, (int)boxW, (int)boxH);   // loads tex + caches native dims
@@ -38407,7 +38582,7 @@ index 857edadb1e6..919bce4dd2a 100644
                      if (a.tex) {
                          int iw = a.w, ih = a.h;                        // fall back to fitted aspect
                          auto dit = mEsdePngDims.find(p);
-@@ -2880,6 +4488,7 @@ void NanoMenu::renderEsde() {
+@@ -2880,6 +4494,7 @@ void NanoMenu::renderEsde() {
                  if (szx == 0.0f && szy > 0.0f) rw = (int)(h * 8.0f);
                  else if (szy == 0.0f && szx > 0.0f) rh = (int)(w * 8.0f);
                  EsdeSvg a = esdeArtTex(p, rw, rh);
@@ -38415,7 +38590,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  if (!a.tex) return false;
                  if (stretch) {
                      drawImg(a.tex, x + xoff, y, w, h, c[0], c[1], c[2], c[3], rotRad);
-@@ -2910,6 +4519,7 @@ void NanoMenu::renderEsde() {
+@@ -2910,6 +4525,7 @@ void NanoMenu::renderEsde() {
              if (!rawPath.empty() && drawSysImage(focSys, 0.0f)) continue;
              // No static art: bind the scraped cover (gamelist imageType), else the default.
              GLuint tex = 0; float coverAr = 1.0f;
@@ -38423,7 +38598,7 @@ index 857edadb1e6..919bce4dd2a 100644
              if (e->has("imageType")) {
                  // The navigated game, or a gameselector-picked game (system-view background art).
                  std::string iRom = curRom;
-@@ -2927,6 +4537,7 @@ void NanoMenu::renderEsde() {
+@@ -2927,6 +4543,7 @@ void NanoMenu::renderEsde() {
                  if (!iRom.empty())
                      tex = esdeGameMediaTex(iRom, imgType, &coverAr);
              }
@@ -38431,7 +38606,7 @@ index 857edadb1e6..919bce4dd2a 100644
              if (!tex) {
                  // ES-DE loads <default> through the SAME setImage/resize path as the resolved media
                  // (ImageComponent::setDefaultImage), so the fallback honors the element's size/maxSize/
-@@ -3110,13 +4721,9 @@ void NanoMenu::renderEsde() {
+@@ -3110,13 +4727,9 @@ void NanoMenu::renderEsde() {
              // entry or search filters here, so the folder/filter string variants are not emitted.
              if (t == "gamelistinfo" && !mEsdeSysList.empty() && mEsdeSysSel < (int)mEsdeSysList.size()) {
                  const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
@@ -38446,7 +38621,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  s = "\xEF\x84\x9B " + std::to_string(total) +      // U+F11B controller
                      "  \xEF\x80\x85 " + std::to_string(favs);      // U+F005 star
              }
-@@ -3171,7 +4778,7 @@ void NanoMenu::renderEsde() {
+@@ -3171,7 +4784,7 @@ void NanoMenu::renderEsde() {
                      if (md == "sourceSystemName" || md == "systemName") s = sys.name;
                      else {
                          std::string full =
@@ -38455,7 +38630,7 @@ index 857edadb1e6..919bce4dd2a 100644
                          s = full.empty() ? sys.name : full;
                      }
                  }
-@@ -3187,7 +4794,7 @@ void NanoMenu::renderEsde() {
+@@ -3187,7 +4800,7 @@ void NanoMenu::renderEsde() {
                  // <systemdata>fullname</systemdata> title (artflix/ps5-menu/xmb-menu/codywheel
                  // system-name) resolved empty and vanished. Map "name" to the internal key and
                  // "fullname" through nano's ES-DE full-name table (the same lookup the carousel uses).
@@ -38464,7 +38639,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  if (sd == "name") s = !sysKey.empty() ? sysKey : sys.name;
                  else if (sd == "fullname") { s = esdeSystemFullName(sysKey); if (s.empty()) s = sys.name; }
                  else if (sd.rfind("gamecount", 0) == 0) {
-@@ -3197,20 +4804,18 @@ void NanoMenu::renderEsde() {
+@@ -3197,20 +4810,18 @@ void NanoMenu::renderEsde() {
                      // emit the raw number. A game counts as a favorite from nano's own store or the
                      // ES-DE <favorite> metadata (the focused system's gamelist is already loaded).
                      int total = (int)sys.roms.size();
@@ -38493,7 +38668,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  }
              }
              // ES-DE: a metadata/systemdata-bound text with no value falls back to <defaultValue>
-@@ -3229,7 +4834,7 @@ void NanoMenu::renderEsde() {
+@@ -3229,7 +4840,7 @@ void NanoMenu::renderEsde() {
                      const std::string& md = e->getS("metadata", std::string());
                      if (md == "genre" || md == "developer" || md == "publisher" ||
                          md == "players" || md == "playtime")
@@ -38502,7 +38677,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  }
              }
              if (!s.empty()) {
-@@ -3418,16 +5023,19 @@ void NanoMenu::renderEsde() {
+@@ -3418,16 +5029,19 @@ void NanoMenu::renderEsde() {
              if (noImageType) {
                  float vsx = e->getPair("size", 0, 0.0f), vsy = e->getPair("size", 1, 0.0f);
                  if (vsx * vsy >= 0.2f) {
@@ -38529,7 +38704,7 @@ index 857edadb1e6..919bce4dd2a 100644
                      }
                  }
              }
-@@ -3476,11 +5084,6 @@ void NanoMenu::renderEsde() {
+@@ -3476,11 +5090,6 @@ void NanoMenu::renderEsde() {
              // than standing in with the scraped cover, matching what the control shows when a game
              // has no video (aura/xmb-menu/ps5-menu game-video regions). A mixed list keeps its
              // cover-family fallback below; only the whole-string "none" is suppressed.
@@ -38541,7 +38716,7 @@ index 857edadb1e6..919bce4dd2a 100644
              std::string vRom = curRom;
              if (vRom.empty()) {
                  std::string gs = e->getS("gameselector", std::string());
-@@ -3491,7 +5094,70 @@ void NanoMenu::renderEsde() {
+@@ -3491,7 +5100,70 @@ void NanoMenu::renderEsde() {
              const bool fullBg = (boxW <= 1.0f || boxH <= 1.0f);
              if (fullBg) { boxW = (float)mWidth; boxH = (float)mHeight; }
              bool drewVideo = false;
@@ -38613,7 +38788,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  float ar = 1.0f;
                  GLuint tex = esdeGameMediaTex(vRom, vImgType, &ar);
                  if (tex && ar > 0.0f) {
-@@ -3582,7 +5248,7 @@ void NanoMenu::renderEsde() {
+@@ -3582,7 +5254,7 @@ void NanoMenu::renderEsde() {
              if (!curRom.empty()) {
                  const ScrapeEntry* se = esdeMetaFor(curRom);
                  if (se && !se->rating.empty()) {
@@ -38622,7 +38797,7 @@ index 857edadb1e6..919bce4dd2a 100644
                      if (frac > 20.0f) frac /= 100.0f;       // 0..100
                      else if (frac > 5.0f) frac /= 20.0f;    // 0..20 (ScreenScraper raw)
                      else if (frac > 1.0f) frac /= 5.0f;     // 0..5
-@@ -3644,21 +5310,15 @@ void NanoMenu::renderEsde() {
+@@ -3644,21 +5316,15 @@ void NanoMenu::renderEsde() {
                  }
              }
  
@@ -38649,7 +38824,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  // datetime: a per-game metadata date, NOT the current time. nano shows the scraped
                  // release date and the ES-DE gamelist lastplayed (playtime is a text element below).
                  const std::string& md = e->getS("metadata", std::string());
-@@ -3713,13 +5373,13 @@ void NanoMenu::renderEsde() {
+@@ -3713,13 +5379,13 @@ void NanoMenu::renderEsde() {
                      // With no <defaultValue>, a relative lastplayed on a never-played game reads
                      // "never" (DateTimeComponent.cpp:96).
                      if (s.empty() && md == "lastplayed" && e->getB("displayRelative", true))
@@ -38665,7 +38840,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  }
              }
              // ES-DE datetime/clock inherit TextComponent's letterCase (uppercase/lowercase/
-@@ -3742,9 +5402,8 @@ void NanoMenu::renderEsde() {
+@@ -3742,9 +5408,8 @@ void NanoMenu::renderEsde() {
                  // the box to one line. A datetime value that sits just below a label (showcase's
                  // RELEASED: over its release year) must therefore centre in its size box, or it rides
                  // up and overlaps the label. Reuse the text branch's centre seating for the sized box;
@@ -38677,7 +38852,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  if (sizedDate) {
                      float emPx = sc * (float)FONT_CHAR_H;
                      int capRpx = (int)lroundf(emPx); if (capRpx < 6) capRpx = 6;
-@@ -3811,12 +5470,12 @@ void NanoMenu::renderEsde() {
+@@ -3811,12 +5476,12 @@ void NanoMenu::renderEsde() {
              std::vector<ActiveBadge> active;
              for (auto& slot : slots) {
                  bool on = false; std::string ctrl;
@@ -38692,7 +38867,7 @@ index 857edadb1e6..919bce4dd2a 100644
                  else if (slot == "controller") { if (meta && !meta->controller.empty()) { on = true; ctrl = meta->controller; } }
                  // folder / collection: nano's ES-DE gamelist has no folder entries or collection
                  // editing, so those slots never activate (matches an empty-metadata game).
-@@ -3892,8 +5551,10 @@ void NanoMenu::renderEsde() {
+@@ -3892,8 +5557,10 @@ void NanoMenu::renderEsde() {
                                         (float)a.w, (float)a.h, bc[0], bc[1], bc[2], bc[3]);
                  // Controller overlay: the specific controller icon, scaled by controllerSize, centred.
                  if (active[i].slot == "controller" && !active[i].controller.empty()) {
@@ -38704,7 +38879,7 @@ index 857edadb1e6..919bce4dd2a 100644
                          cp = esdeAssetPath("controllers", "unknown.svg");
                      int os = (int)roundf(bs * ctrlSize); if (os < 1) os = 1;
                      EsdeSvg ov = esdeArtTex(cp, os, os);
-@@ -3910,7 +5571,7 @@ void NanoMenu::renderEsde() {
+@@ -3910,7 +5577,7 @@ void NanoMenu::renderEsde() {
      // cluster (top-right Bluetooth / Wi-Fi / battery icon + battery %) is gated only by hardware
      // presence and the SystemStatus* settings, all of which default ON, so a theme like SimpleMenu
      // that omits <systemstatus> still shows the status bar on real ES-DE. The default clock is gated
@@ -38713,7 +38888,7 @@ index 857edadb1e6..919bce4dd2a 100644
      // default element and route it through the same draw path so every theme matches the control.
      bool viewHasStatus = false, viewHasClock = false;
      for (const nanoesde::Element* e : view->drawOrder) {
-@@ -3936,10 +5597,10 @@ void NanoMenu::renderEsde() {
+@@ -3936,10 +5603,10 @@ void NanoMenu::renderEsde() {
      if (!viewHasClock && esdeShowClock) {
          // DateTimeComponent clock defaults (DateTimeComponent.cpp:191-204): pos {0.018,0.016},
          // origin {0,0}, FONT_SIZE_SMALL (0.035*min(W,H)), white, format "%H:%M".
@@ -38728,7 +38903,7 @@ index 857edadb1e6..919bce4dd2a 100644
      }
      mTextOutlineMode = esdePrevOutline;
  }
-@@ -3967,10 +5628,23 @@ void NanoMenu::esdeDrawPlate(const nanoesde::Element* e, float cx, float cy, flo
+@@ -3967,10 +5634,23 @@ void NanoMenu::esdeDrawPlate(const nanoesde::Element* e, float cx, float cy, flo
                      rv * mWidth, bg[0], bg[1], bg[2], bg[3]);
  }
  
@@ -38754,7 +38929,7 @@ index 857edadb1e6..919bce4dd2a 100644
      static const std::map<std::string, std::string> m = {
          {"a", "button_a_XBOX"}, {"b", "button_b_XBOX"}, {"x", "button_x_XBOX"},
          {"y", "button_y_XBOX"}, {"start", "button_start_XBOX"}, {"back", "button_back_XBOX"},
-@@ -3984,13 +5658,16 @@ static std::string esdeHelpCustomKey(const std::string& id) {
+@@ -3984,13 +5664,16 @@ static std::string esdeHelpCustomKey(const std::string& id) {
  }
  
  // Absolute path to the ES-DE built-in help button graphic for a prompt id (XBOX/generic set,
@@ -38773,7 +38948,7 @@ index 857edadb1e6..919bce4dd2a 100644
          {"up/down/left/right", "dpad_all.svg"}, {"lr", "button_lr.svg"},
          {"ltrt", "button_ltrt.svg"}, {"l", "button_l.svg"}, {"r", "button_r.svg"},
          {"lt", "button_lt.svg"}, {"rt", "button_rt.svg"}, {"thumbstickclick", "thumbstick.svg"},
-@@ -4030,6 +5707,7 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
+@@ -4030,6 +5713,7 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
      // theme's <entries> list then selects which of these actually show (ABN trims the gamelist
      // bar to back,start,a = OPTIONS MENU SELECT); "all"/absent keeps every prompt.
      std::vector<std::pair<std::string, std::string>> prompts;
@@ -38781,7 +38956,7 @@ index 857edadb1e6..919bce4dd2a 100644
      // When the ES-DE options menu is open its help bar replaces the view's, exactly as ES-DE's
      // HelpComponent shows the top GUI's prompts. Build the menu prompts (per focused row) and render
      // them through this same glyph + helpsystem-style path so the menu legend matches the control.
-@@ -4054,10 +5732,10 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
+@@ -4054,10 +5738,10 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
          prompts.push_back({"a", "select"});
          prompts.push_back({"b", "back"});
          prompts.push_back({"x", "view media"});
@@ -38794,7 +38969,7 @@ index 857edadb1e6..919bce4dd2a 100644
      } else {
          // The "choose" icon tracks the system view's primary: a vertical carousel or a textlist
          // navigates up/down, a horizontal carousel left/right, a grid all four directions.
-@@ -4072,14 +5750,9 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
+@@ -4072,14 +5756,9 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
          }
          prompts.push_back({chooseIcon, "choose"});
          prompts.push_back({"a", "select"});
@@ -38812,7 +38987,7 @@ index 857edadb1e6..919bce4dd2a 100644
      }
  
      // Apply the helpsystem's <entries> allow-list (icon ids, whitespace or comma separated). The
-@@ -4134,6 +5807,19 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
+@@ -4134,6 +5813,19 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
          }
          prompts.swap(dd);
      }
@@ -38832,7 +39007,7 @@ index 857edadb1e6..919bce4dd2a 100644
      if (prompts.empty()) return;
  
      float fs = e->getF("fontSize", 0.035f);
-@@ -4171,14 +5857,15 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
+@@ -4171,14 +5863,15 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
          // A theme's <customButtonIcon> overrides the built-in glyph for this button (Analogue OS
          // Menu replaces the whole set with its own icons); fall back to the built-in otherwise.
          std::string path;
@@ -38851,7 +39026,7 @@ index 857edadb1e6..919bce4dd2a 100644
          esdeLetterCase(en.label, lc);
          en.lw = measureText(en.label.c_str(), sc, face);
          total += (en.tex ? en.iw + iconTextSp : 0.0f) + en.lw;
-@@ -4201,7 +5888,9 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
+@@ -4201,7 +5894,9 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
      esdeDrawPlate(e, x0, yTop, total, rowH);
  
      float cx = x0;
@@ -38862,7 +39037,7 @@ index 857edadb1e6..919bce4dd2a 100644
          if (en.tex) {
              drawIconTex(en.tex, cx, yTop + (rowH - en.ih) * 0.5f, en.iw, en.ih,
                          iconC[0], iconC[1], iconC[2], iconC[3]);
-@@ -4209,13 +5898,91 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
+@@ -4209,13 +5904,91 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
          }
          drawText(en.label.c_str(), cx, yTop + (rowH - glyphH) * 0.5f, sc,
                   textC[0], textC[1], textC[2], textC[3], face);
@@ -38955,7 +39130,7 @@ index 857edadb1e6..919bce4dd2a 100644
  void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
      // ES-DE's SystemStatusComponent default textRelativeScale is 0.9 (applyTheme), not 1.0.
      float rel = e->getF("textRelativeScale", 0.9f);
-@@ -4251,9 +6018,16 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
+@@ -4251,9 +6024,16 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
      };
  
      // Assemble items left-to-right in ES-DE's order: bluetooth, wifi, battery icon, battery percent.
@@ -38973,7 +39148,7 @@ index 857edadb1e6..919bce4dd2a 100644
      auto addIcon = [&](const std::string& path) {
          if (path.empty()) return;
          EsdeSvg a = esdeArtTex(path, (int)iconBox, (int)iconBox);
-@@ -4313,7 +6087,7 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
+@@ -4313,7 +6093,7 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
          } else {
              drawText(it.text.c_str(), cx, yTop + (rowH - glyphH) * 0.5f, sc,
                       col[0], col[1], col[2], col[3], statusFace);
@@ -38982,7 +39157,7 @@ index 857edadb1e6..919bce4dd2a 100644
          }
      }
  }
-@@ -4322,11 +6096,18 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
+@@ -4322,11 +6102,18 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
  // XMB wave. A themed secondary view is a follow-up.
  void NanoMenu::renderEsdeSecondary() {
      // This pass starts with whatever GL state the ES-DE primary pass ended in, which can leave
@@ -39006,7 +39181,7 @@ index 857edadb1e6..919bce4dd2a 100644
      // Over a live app (in-game scrim) leave the dispatcher's app-dim scrim clear untouched instead of
      // repainting an opaque backdrop, so the running app shows through the bottom panel too (mirrors
      // renderMinimaSecondary). The opaque fill returns once back at the launcher (mOverlayWallpaper).
-@@ -4372,6 +6153,7 @@ bool NanoMenu::esdeGamelistIsHorizontal() {
+@@ -4372,6 +6159,7 @@ bool NanoMenu::esdeGamelistIsHorizontal() {
  // dx: system change (system view) / unused in gamelist; dy: row move. Kept simple and
  // self-contained; launching reuses the shared launchXmbGame() path.
  void NanoMenu::esdeNav(int dx, int dy) {
@@ -39014,7 +39189,7 @@ index 857edadb1e6..919bce4dd2a 100644
      if (mEsdeXsActive) return;                 // ignore navigation while a view transition plays
      esdeRebuildSysList();
      if (mEsdeSysList.empty()) return;
-@@ -4448,18 +6230,210 @@ bool NanoMenu::esdeSelect() {
+@@ -4448,18 +6236,210 @@ bool NanoMenu::esdeSelect() {
      if (mEsdeGameSel >= 0 && mEsdeGameSel < (int)sys.roms.size()) {
          mXmbSystemIndex = mEsdeSysList[mEsdeSysSel];
          mXmbGameIndex = mEsdeGameSel;
@@ -39225,7 +39400,7 @@ index 857edadb1e6..919bce4dd2a 100644
  // Apply the actual system<->gamelist state change. On entering a gamelist the grid cursor/scroll
  // are snapped so it does not ease in from the previous system's state.
  void NanoMenu::esdeApplyViewSwap(bool toGamelist) {
-@@ -4541,7 +6515,10 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
+@@ -4541,7 +6521,10 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
      GLint prevFbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
      GLint vp[4]; glGetIntegerv(GL_VIEWPORT, vp);
      GLboolean sciss = glIsEnabled(GL_SCISSOR_TEST);
@@ -39237,7 +39412,7 @@ index 857edadb1e6..919bce4dd2a 100644
      mEsdeTextRotW = fw; mEsdeTextRotH = fh;
      glBindFramebuffer(GL_FRAMEBUFFER, mEsdeTextRotFbo);
      glViewport(0, 0, fw, fh);
-@@ -4566,6 +6543,22 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
+@@ -4566,6 +6549,22 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
  
  // renderEsde() wrapped with the active view transition. No transition -> straight passthrough.
  void NanoMenu::renderEsdeHome() {
