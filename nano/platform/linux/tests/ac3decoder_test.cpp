@@ -86,12 +86,18 @@ struct Block {
     // Delta bit allocation (one channel only): `delta` (0 to 7: -4 to -1, 1 to 4) for one band; -1: none.
     int deltaBand = -1;
     unsigned delta = 0;
+    unsigned sounds = 31;   // dithflag, the first channel's bit lowest: the rest are silent
 };
+
+// One bit for each of n channels, the first channel's first; in `mask` it is the lowest.
+void putChannels(Bits& w, int n, unsigned mask) {
+    for (int c = 0; c < n; c++) w.put((mask >> c) & 1, 1);
+}
 
 void firstBlock(Bits& w, int acmod, const Block& b) {
     const int n = channelsOf(acmod);
     w.put(0, n);               // blksw
-    w.put((1u << n) - 1, n);   // dithflag
+    putChannels(w, n, b.sounds);   // dithflag
     w.put(0, 1);               // dynrnge
     w.put(2, 2);               // cplstre, cplinu: no coupling
     if (acmod == 2) w.put(16, 5);   // rematstr, no band
@@ -131,11 +137,12 @@ void firstBlock(Bits& w, int acmod, const Block& b) {
     w.put(0, 1);               // skiple
 }
 
-// A block that sends nothing and reuses everything.
-void reuseBlock(Bits& w, int acmod) {
+// A block that sends nothing and reuses everything. `sounds` as in Block; `shorts` are the channels
+// with short transforms (blksw): where they differ, liba52 mixes the channels down after the transform.
+void reuseBlock(Bits& w, int acmod, unsigned sounds = 31, unsigned shorts = 0) {
     const int n = channelsOf(acmod);
-    w.put(0, n);
-    w.put((1u << n) - 1, n);
+    putChannels(w, n, shorts);
+    putChannels(w, n, sounds);
     w.put(0, 2);                    // dynrnge, cplstre
     if (acmod == 2) w.put(0, 1);    // rematstr
     w.put(0, 2 * n);                // chexpstr
@@ -166,17 +173,19 @@ Frame finish(const Bits& w) {
 
 // Noise in every block. No coefficient has bits of its own (all SNR offsets are 0), so the decoder's
 // dither at the exponents' level is what sounds, and the blocks' places in the frame are known.
-Frame loudFrame() {
-    Bits w = header(2);
-    firstBlock(w, 2, Block());
-    for (int i = 1; i < 6; i++) reuseBlock(w, 2);
+Frame loudFrame(int acmod = 2, unsigned sounds = 31, unsigned shorts = 0) {
+    Block first;
+    first.sounds = sounds;
+    Bits w = header(acmod);
+    firstBlock(w, acmod, first);
+    for (int i = 1; i < 6; i++) reuseBlock(w, acmod, sounds, shorts);
     return finish(w);
 }
 
 // Every block reuses what no block of this frame sent.
-Frame emptyFrame() {
-    Bits w = header(2);
-    for (int i = 0; i < 6; i++) reuseBlock(w, 2);
+Frame emptyFrame(int acmod = 2, unsigned shorts = 0) {
+    Bits w = header(acmod);
+    for (int i = 0; i < 6; i++) reuseBlock(w, acmod, 31, shorts);
     return finish(w);
 }
 
@@ -191,6 +200,21 @@ int loudest(const std::vector<int16_t>& pcm, size_t from, size_t to) {
     int most = 0;
     for (size_t i = from; i < to && i < pcm.size(); i++) most = std::max(most, abs((int)pcm[i]));
     return most;
+}
+
+// The loudest of one side (0: left, 1: right) of the block that starts at `from`.
+int loudestSide(const std::vector<int16_t>& pcm, size_t from, size_t side) {
+    int most = 0;
+    for (size_t i = from + side; i < from + kBlock && i < pcm.size(); i += 2) most = std::max(most, abs((int)pcm[i]));
+    return most;
+}
+
+// Whether left and right are the same in the samples [from, to).
+bool sidesAlike(const std::vector<int16_t>& pcm, size_t from, size_t to) {
+    for (size_t i = from; i + 1 < to && i + 1 < pcm.size(); i += 2) {
+        if (pcm[i] != pcm[i + 1]) return false;
+    }
+    return true;
 }
 
 struct Decoder {
@@ -340,4 +364,47 @@ TEST(Ac3DecoderTest, BitAllocationStaysInsideItsTable) {
         EXPECT_EQ(d.decode(finish(w)), kBytes);
         EXPECT_EQ(d.pcm.size(), kSamples);
     }
+}
+
+TEST(Ac3DecoderTest, MonoSoundsAlikeOnBothSides) {
+    // After a stereo frame, whose right side must not stay under the mono sound.
+    Decoder d;
+    EXPECT_EQ(d.decode(join({loudFrame(), loudFrame(1), loudFrame(1)})), 3 * kBytes);
+    ASSERT_EQ(d.pcm.size(), 3 * kSamples);
+    EXPECT_FALSE(sidesAlike(d.pcm, 0, kSamples));
+    for (size_t at = kSamples; at < d.pcm.size(); at += kBlock) EXPECT_GT(loudest(d.pcm, at, at + kBlock), 100) << at;
+    EXPECT_TRUE(sidesAlike(d.pcm, kSamples, d.pcm.size()));
+}
+
+// A silent frame with other channels has the end of the frame before it in its first block, on the side
+// where that was. Bits of `sounds` for 5.1's channels: left, centre, right, left and right surround.
+TEST(Ac3DecoderTest, TheEndOfStereoStaysOnItsSideIn51) {
+    // Once with the same transforms in all channels and once with different ones: liba52 mixes the
+    // overlap down in the first and spreads it out again in the second.
+    for (unsigned shorts : {0u, 1u}) {
+        Decoder d;
+        EXPECT_EQ(d.decode(join({loudFrame(2, 2), emptyFrame(7, shorts)})), 2 * kBytes);
+        ASSERT_EQ(d.pcm.size(), 2 * kSamples);
+        EXPECT_EQ(loudestSide(d.pcm, kSamples, 0), 0) << shorts;
+        EXPECT_GT(loudestSide(d.pcm, kSamples, 1), 100) << shorts;
+        EXPECT_EQ(loudest(d.pcm, kSamples + kBlock, 2 * kSamples), 0) << shorts;
+    }
+}
+
+TEST(Ac3DecoderTest, TheEndOf51sCentreStaysInTheMiddleInStereo) {
+    for (unsigned shorts : {0u, 1u}) {
+        Decoder d;
+        EXPECT_EQ(d.decode(join({loudFrame(7, 2, shorts), emptyFrame()})), 2 * kBytes);
+        ASSERT_EQ(d.pcm.size(), 2 * kSamples);
+        EXPECT_GT(loudest(d.pcm, kSamples, kSamples + kBlock), 100) << shorts;
+        EXPECT_TRUE(sidesAlike(d.pcm, kSamples, 2 * kSamples)) << shorts;
+    }
+}
+
+TEST(Ac3DecoderTest, TheEndOfMonoStaysInTheMiddleInStereo) {
+    Decoder d;
+    EXPECT_EQ(d.decode(join({loudFrame(1), emptyFrame()})), 2 * kBytes);
+    ASSERT_EQ(d.pcm.size(), 2 * kSamples);
+    EXPECT_GT(loudest(d.pcm, kSamples, kSamples + kBlock), 100);
+    EXPECT_TRUE(sidesAlike(d.pcm, kSamples, 2 * kSamples));
 }

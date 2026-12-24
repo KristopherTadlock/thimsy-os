@@ -137,6 +137,18 @@ int a52_frame (a52_state_t * state, uint8_t * buf, int * flags,
     int acmod;
 
     /*
+     * Thimsy: the last block may have left the overlap samples in the channels of its own frame. Mix
+     * them down to the output's as a52_block does, while that frame's channels and levels are still
+     * known: this frame may have others.
+     */
+    if (!state->downmixed) {
+	state->downmixed = 1;
+	a52_downmix (state->samples + 1536 + ((state->output & A52_LFE) ? 256 : 0),
+		     state->acmod, state->output, 0,
+		     state->clev, state->slev);
+    }
+
+    /*
      * Thimsy: a frame's first block sends everything the later ones may reuse, so nothing of an
      * earlier frame, whole or damaged, is kept but the overlap samples and the dither.
      */
