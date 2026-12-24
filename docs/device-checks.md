@@ -137,12 +137,16 @@ device tests we need and we can do them later"). New ones are added here as the 
   unplugged the speaker has it again.
 - [ ] **A Cube's card on Linux (R-169).** Edit a game's title on Linux, then on the Cube: ES-DE's emulator labels and the other
   games in that system's list are still there.
-- [ ] **The first card from an image with R-171.** U-Boot prints "thimsy: FIT read" and Linux starts, with no "Image too large".
+- [ ] **The first card from an image with R-171 and R-308.** U-Boot prints "thimsy: FIT read" and Linux starts, with no "Image too large" and no "Unimplemented compression type".
 - [ ] **What the CPU Quick Menu keeps in memory (R-172).** During a game, `grep VmLck /proc/$(pidof thimsy-rescue)/status`: a few
   MB, and `grep -E 'EGL|gallium|avcodec' /proc/$(pidof thimsy-rescue)/maps` prints nothing. The menu opens and closes over a
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A song's title and length on Bluetooth (R-307).** Car or headphones with a display. Next ten times: title and length match each time. Next twice quickly skips two songs, and Next still
+  works. Two songs without tags, of different length: each name with its own length. A radio station: its name, no length. Linux: the first song after a game shows its title.
+- [ ] **Pictures in Photos (R-306).** Linux, with files copied fresh (old thumbnails stay): a 16-bit PNG without gamma information is as bright as on a PC; a WebP with EXIF orientation 6 stands
+  upright, as a tile and full screen.
 - [ ] **ovz-game with the menu, legacy (R-305).** RK3326 or H700 dev image: `ovz-run ovz-game --legacy --inject-menu 500` prints a `menu: plane ...` line and shows and hides the menu.
 - [ ] **Manuals and comics (R-304).** Open a manual, dock, undock, rotate: the page refits sharply. Zoom twice on a large scanned manual on a 1 GB device: no black page. Open and close a large
   `.cb7` quickly several times: the memory returns. Linux: a `.cbz` with an animated GIF page fits the screen; kill `thimsy-pdf-render` while reading and turn the page: it draws.
