@@ -464,6 +464,13 @@ class TriggerWiring(dual.Sections):
         self.assertIn('static final String STICK_CLICKS_PROP = "sys.gammaos.hotkeys.stick_clicks";', keys)
         self.assertIn("if (comboWindow(pair) && !stickClicks) return new int[] {0, 1};", keys)
         self.assertIn('SystemProperties.set(ThimsyDeviceKeys.STICK_CLICKS_PROP, k.stickClicks ? "1" : "0");', pwm)
+        # An unset property reads alike on both sides: else a hotkey's trigger pull reaches the game too.
+        for prop, member, default in (("sys.gammaos.minimal_boot", "mMinimalBootProp", "false"),
+                                      ("persist.gammaos.nano.overlay", "mNanoOverlayProp", "false"),
+                                      ("persist.gammaos.hotkeys.enable", "mHotkeysEnableProp", "true"),
+                                      ("persist.gammaos.nano.mode_quick_settings", "mQuickSettingsProp", "true")):
+            self.assertIn(f"propBool({member}.Get(), {default})", allowed)
+            self.assertIn(f'SystemProperties.getBoolean("{prop}", {default})', pwm)
         self.assertRegex(self.left(self.MANAGER), r"updateBrowserMode\(\);\n\s*refreshHotkeyCombo\(\);")
 
     def test_the_one_time_rewrite_has_a_marker(self):
