@@ -143,6 +143,18 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A broken settings file on the card (R-190).** Android, card in, emulator closed. Remove a comma from
+  `emulator_config/joey64/app/files/controls/all.json` on a PC: Joey64 keeps its controls, and the log says "left there, not copied". Delete the
+  file: Joey64's copy comes back on the card. Remove a quote in a PPSSPP `shared_prefs` file, change a setting in PPSSPP, then put the original
+  file back: the changed setting stays.
+- [ ] **M64Plus FZ after a reinstall (seen with R-190).** Install it again with the card in and start it: `files/mupen64plus.ini` exists.
+- [ ] **System Language (R-191).** Android Settings to English (UK), then confirm English in Nano: `getprop persist.sys.locale` stays `en-GB`.
+  Change the language in Android Settings and raise Nano: the new language without a restart. Pick one in Nano and restart: an Android app
+  follows it (`settings get system system_locales`). Linux: with a game kept in the background, change System Language and go back to the
+  game: the Quick Menu is in the new language. The Linear theme's texts change right after the pick. With Traditional Chinese and a theme
+  that has both Chinese languages, the theme's texts are Traditional.
+- [ ] **A first setup of Joey64 cut short (R-193).** Fresh setup with a card in: Joey64 asks for no ROM or data folder and saves to
+  `emulator_config/joey64`. Cut the power during "Configuring Thimsy..." and set up again: the same, with the controls by position.
 - [ ] **The next game of the same app (R-188).** Android: close a RetroArch game and pick another at once: it starts and stays. The same
   right after closing a heavy PS2 game, and with Flycast after a save (the save is whole). Close one, pick another and hold Back for
   3 s: Nano's menu returns. With the overlay as the home, hold Home 3 s over a PPSSPP game and pick another one at once; then the
