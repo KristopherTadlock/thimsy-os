@@ -1,3 +1,230 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
+new file mode 100644
+index 00000000000..1f008cd916a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
+@@ -0,0 +1,129 @@
++// NanoKeepRule: Keep Running in Background's package list, what is never kept, and what a launch means for
++// the parked apps, read by Nano, thimsy-padd and thimsy-session (CU-GROUP-PARITY-B-1, CU-BATCH-NEXT1-1).
++#include <gtest/gtest.h>
++
++#include <map>
++
++#include "NanoKeepRule.h"
++#include "NanoLaunchGuard.h"
++
++using namespace android::keeprule;
++
++namespace {
++
++struct Store {
++    std::map<std::string, std::string> keys;
++    std::string operator()(const std::string& k) const {
++        auto it = keys.find(k);
++        return it == keys.end() ? std::string() : it->second;
++    }
++};
++
++using List = std::vector<std::string>;
++const std::string kBase = kBackgroundPkgsKey;
++
++}  // namespace
++
++TEST(NanoKeepRule, TheListsKeyIsTheOneAppOptionsWrite) {
++    EXPECT_EQ(kBase, "persist.gammaos.nano.background_pkgs");
++}
++
++TEST(NanoKeepRule, AnEmptyStoreIsAnEmptyList) {
++    const Store s;
++    EXPECT_TRUE(listRead(s, kBase).empty());
++    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp.ppsspp"));
++}
++
++TEST(NanoKeepRule, SpacesAndEmptyItemsAreLeftOut) {
++    Store s;
++    s.keys[kBase] = " org.ppsspp.ppsspp ,,\tcom.flycast.emulator\t, ,";
++    EXPECT_EQ(listRead(s, kBase), (List{"org.ppsspp.ppsspp", "com.flycast.emulator"}));
++}
++
++TEST(NanoKeepRule, ContinuationsAreReadUntilAGap) {
++    Store s;
++    s.keys[kBase] = "a.a";
++    s.keys[kBase + "_1"] = "b.b,c.c";
++    s.keys[kBase + "_2"] = "d.d";
++    s.keys[kBase + "_4"] = "after.the.gap";
++    EXPECT_EQ(listRead(s, kBase), (List{"a.a", "b.b", "c.c", "d.d"}));
++    EXPECT_TRUE(listHas(s, kBase, "d.d"));
++    EXPECT_FALSE(listHas(s, kBase, "after.the.gap"));
++}
++
++// An empty base does not end the list: the one answer for Nano's rows, padd's Back hold and the
++// session's park, which had two.
++TEST(NanoKeepRule, AnEmptyBaseStillReadsItsContinuations) {
++    Store s;
++    s.keys[kBase + "_1"] = "org.ppsspp.ppsspp";
++    EXPECT_EQ(listRead(s, kBase), (List{"org.ppsspp.ppsspp"}));
++}
++
++TEST(NanoKeepRule, OnlyAWholeNameIsOnTheList) {
++    Store s;
++    s.keys[kBase] = "org.ppsspp.ppsspp";
++    EXPECT_TRUE(listHas(s, kBase, "org.ppsspp.ppsspp"));
++    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp"));
++    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp.ppsspp2"));
++    EXPECT_FALSE(listHas(s, kBase, ""));
++}
++
++TEST(NanoKeepRule, AStoreThatAnswersEveryKeyEnds) {
++    const auto always = [](const std::string&) { return std::string("x"); };
++    EXPECT_EQ(listRead(always, kBase).size(), static_cast<size_t>(kMaxParts + 1));
++}
++
++TEST(NanoKeepRule, RetroArchIsNeverKeptInAnyCase) {
++    for (const char* pkg : {"com.retroarch.aarch64", "com.retroarch", "org.RetroArch.dev"}) {
++        EXPECT_TRUE(neverKept(pkg)) << pkg;
++        // The launch guard's ESC apps are the same ones: Nano's way home and its launches ask that name.
++        EXPECT_TRUE(nanolaunchguard::isEscApp(pkg)) << pkg;
++    }
++    for (const char* pkg : {"org.ppsspp.ppsspp", "emu:portmaster-gui", "com.flycast.emulator",
++                            "com.example.dsplayer", ""}) {
++        EXPECT_FALSE(neverKept(pkg)) << pkg;
++        EXPECT_FALSE(nanolaunchguard::isEscApp(pkg)) << pkg;
++    }
++}
++
++namespace {
++
++struct Parked {
++    int n;
++    std::string package;
++    std::string rom;
++    bool closing;
++};
++
++std::string choice(const std::vector<Parked>& parked, const char* pkg, const char* rom, const char* url = "") {
++    const ParkedChoice c = parkedChoice(parked, pkg, rom, url);
++    return std::string(c.use == ParkedUse::Launch ? "launch" : c.use == ParkedUse::Resume ? "resume " : "replace ") +
++           (c.n > 0 ? std::to_string(c.n) : "");
++}
++
++}  // namespace
++
++TEST(NanoKeepRule, TheSameContentComesBackAndOtherContentMakesWay) {
++    const std::vector<Parked> parked = {{3, "a.b", "/x", false}, {5, "emu:cog", "", false}, {6, "a.b", "/y", false}};
++    EXPECT_EQ(choice(parked, "a.b", "/y"), "resume 6");
++    EXPECT_EQ(choice(parked, "a.b", ""), "resume 6");      // Applications: whatever it holds
++    EXPECT_EQ(choice(parked, "a.b", "/x"), "replace 6");   // the newest counts
++    EXPECT_EQ(choice(parked, "emu:cog", ""), "resume 5");
++    EXPECT_EQ(choice(parked, "emu:cog", "", "https://example.org/"), "replace 5");
++    EXPECT_EQ(choice(parked, "c.d", "/x"), "launch");
++    EXPECT_EQ(choice(parked, "", ""), "launch");
++}
++
++// A copy whose ladder runs neither comes back nor is closed again, whoever had it closed; its end is waited
++// for, and an older or newer copy that stays is still the answer.
++TEST(NanoKeepRule, ACopyThatClosesIsWaitedForAndNeverChosen) {
++    const std::vector<Parked> closing = {{3, "a.b", "/x", true}, {4, "c.d", "/x", false}};
++    EXPECT_EQ(choice(closing, "a.b", "/x"), "launch");
++    EXPECT_EQ(choice(closing, "a.b", "/y"), "launch");
++    EXPECT_TRUE(parkedCloses(closing, "a.b"));
++    EXPECT_FALSE(parkedCloses(closing, "c.d"));
++    EXPECT_FALSE(parkedCloses(closing, "e.f"));
++    EXPECT_FALSE(parkedCloses(closing, ""));
++    EXPECT_EQ(choice({{3, "a.b", "/x", true}, {4, "a.b", "/x", false}}, "a.b", "/x"), "resume 4");
++    EXPECT_EQ(choice({{3, "a.b", "/x", false}, {4, "a.b", "/x", true}}, "a.b", "/x"), "resume 3");
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
+new file mode 100644
+index 00000000000..24d1e4060bf
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
+@@ -0,0 +1,86 @@
++/*
++ * Copyright (C) 2026 GammaOS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nanolaunch::volumePrefixLength and diskSpelling (item dolfix): a game's content URI spells its
++// folders as the volume lists them. Apart from NanoLaunch_test, which needs the launch templates
++// and NanoJson, so the repo's host tests can run these without an AOSP tree.
++
++#include "NanoLaunch.h"
++#include "nano_test_fs.h"
++
++#include <sys/stat.h>
++
++#include <cstring>
++#include <fstream>
++#include <string>
++
++#include <gtest/gtest.h>
++
++using namespace nanolaunch;
++
++TEST(NanoLaunchUri, VolumePrefixLength) {
++    EXPECT_EQ(volumePrefixLength("/data/media/0/ROMs/gc/G.rvz"), strlen("/data/media/0/"));
++    EXPECT_EQ(volumePrefixLength("/sdcard/ROMs/gc/G.rvz"), strlen("/sdcard/"));
++    EXPECT_EQ(volumePrefixLength("/storage/emulated/0/ROMs/gc/G.rvz"), strlen("/storage/emulated/0/"));
++    EXPECT_EQ(volumePrefixLength("/storage/1A2B-3C4D/Roms/G.rvz"), strlen("/storage/1A2B-3C4D/"));
++    const std::string cube = "00000000-0000-0000-0000-000000000001";
++    EXPECT_EQ(volumePrefixLength("/mnt/media_rw/" + cube + "/Roms/GameCube/G.rvz"),
++              strlen("/mnt/media_rw/") + cube.size() + 1);
++    for (const char* none : {"/storage/emulated/ROMs/G.rvz", "/storage/self/primary/ROMs/G.rvz", "/storage/",
++                             "/storage//ROMs/G.rvz", "/storage/1A2B-3C4D", "/mnt/smb/x/G.rvz", "G.rvz", ""}) {
++        EXPECT_EQ(volumePrefixLength(none), 0u) << none;
++        EXPECT_EQ(diskSpelling(none), none) << none;
++    }
++}
++
++// The owner's card in test 44: the GameCube scan folder spelled "ROMs/gamecube", the card's own
++// folders "Roms/GameCube". The game's URI must spell them as the card does.
++TEST(NanoLaunchUri, DiskSpellingFollowsTheFolders) {
++    nanotest::TempDir tmp{"diskspelling"};
++    const std::string root = tmp.path() + "/";
++    ASSERT_EQ(0, mkdir((tmp / "Roms").c_str(), 0755));
++    ASSERT_EQ(0, mkdir((tmp / "Roms/GameCube").c_str(), 0755));
++    ASSERT_EQ(0, mkdir((tmp / "Roms/GameCube/Twin Snakes").c_str(), 0755));
++    { std::ofstream o(tmp / "Roms/GameCube/F-Zero GX (USA).rvz"); }
++    EXPECT_EQ(diskSpelling(root + "ROMs/gamecube/F-Zero GX (USA).rvz", root.size()),
++              root + "Roms/GameCube/F-Zero GX (USA).rvz");
++    EXPECT_EQ(diskSpelling(root + "roms/GAMECUBE/twin snakes/Disc 1.rvz", root.size()),
++              root + "Roms/GameCube/Twin Snakes/Disc 1.rvz");
++    // Spelled right already: unchanged. The file name stays as given.
++    EXPECT_EQ(diskSpelling(root + "Roms/GameCube/f-zero gx (usa).rvz", root.size()),
++              root + "Roms/GameCube/f-zero gx (usa).rvz");
++    // From the first folder that is not there, the rest as given.
++    EXPECT_EQ(diskSpelling(root + "ROMS/Wii/sub/G.rvz", root.size()), root + "Roms/Wii/sub/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "Other/gamecube/G.rvz", root.size()), root + "Other/gamecube/G.rvz");
++    // "." and ".." are kept, and so is everything after them.
++    EXPECT_EQ(diskSpelling(root + "roms/../roms/G.rvz", root.size()), root + "Roms/../roms/G.rvz");
++    // Nothing before `keep` is touched, and a `keep` that does not end a folder changes nothing.
++    EXPECT_EQ(diskSpelling(root + "ROMs/gamecube/G.rvz", root.size() - 1), root + "ROMs/gamecube/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "ROMs/G.rvz", 0), root + "ROMs/G.rvz");
++    EXPECT_EQ(diskSpelling("ROMs/G.rvz", 100), "ROMs/G.rvz");
++}
++
++// On a volume that tells case apart (a host's, an ext4 drive), the exact name wins over a
++// look-alike listed before it.
++TEST(NanoLaunchUri, DiskSpellingPrefersTheExactName) {
++    nanotest::TempDir tmp{"diskexact"};
++    const std::string root = tmp.path() + "/";
++    for (const char* d : {"ROMs", "roms", "Roms", "ROMs/gc", "roms/GC"})
++        ASSERT_EQ(0, mkdir((tmp / d).c_str(), 0755)) << d;
++    EXPECT_EQ(diskSpelling(root + "ROMs/gc/G.rvz", root.size()), root + "ROMs/gc/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "roms/GC/G.rvz", root.size()), root + "roms/GC/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "Roms/G.rvz", root.size()), root + "Roms/G.rvz");
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp
 new file mode 100644
 index 00000000000..ccb13b2d661
@@ -20496,10 +20723,10 @@ index 00000000000..d83cb492e23
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSdAdopt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSdAdopt_test.cpp
 new file mode 100644
-index 00000000000..c8b7c2357e1
+index 00000000000..c9bd8abd21c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSdAdopt_test.cpp
-@@ -0,0 +1,434 @@
+@@ -0,0 +1,462 @@
 +#include <gtest/gtest.h>
 +
 +#include <dirent.h>
@@ -20912,6 +21139,34 @@ index 00000000000..c8b7c2357e1
 +    EXPECT_EQ(out.find("\"Other\""), std::string::npos);
 +    EXPECT_NE(out.find("\"arcade:sf2\""), std::string::npos);
 +    EXPECT_TRUE(sdadopt::itemsReadable(out));
++    // The labels left out are said, so that the move keeps a copy of them; none is when nothing was.
++    bool gaveWay = false;
++    ASSERT_EQ(sdadopt::mergeItems(card, mine, "game", &out, &gaveWay), sdadopt::Merge::Merged);
++    EXPECT_TRUE(gaveWay);
++    ASSERT_EQ(sdadopt::mergeItems(card, card, "game", &out, &gaveWay), sdadopt::Merge::Merged);
++    EXPECT_FALSE(gaveWay);
++}
++
++// Two entries with one key field can be two games (every disc.gdi was once "dreamcast:disc"): keyOf tells them
++// apart. Nano's go first, so that the labels' reader, which takes the last, has the card's win.
++TEST(SdAdopt, EntriesOfOneNameAndTwoGamesAreBothKept) {
++    const std::string card = "{\"items\":[{\"game\":\"dreamcast:disc\",\"rom\":\"shenmue\",\"labels\":{\"a\":\"Card\"}}]}";
++    const std::string mine = "{\"items\":[{\"game\":\"dreamcast:disc\",\"rom\":\"crazy taxi\",\"labels\":{\"a\":\"Drive\"}},"
++                             "{\"game\":\"dreamcast:shenmue\",\"rom\":\"shenmue\",\"labels\":{\"a\":\"Mine\"}}]}";
++    std::string out;
++    bool gaveWay = false;
++    ASSERT_EQ(sdadopt::mergeItems(card, mine, "game", &out, &gaveWay,
++                                  [](const njson::Value& it) { return it.getString("rom"); }),
++              sdadopt::Merge::Merged);
++    EXPECT_TRUE(gaveWay);   // the one game both have
++    njson::Value root;
++    ASSERT_TRUE(njson::parse(out, &root));
++    const njson::Value* items = root.find("items");
++    ASSERT_TRUE(items && items->isArray());
++    ASSERT_EQ(items->arr.size(), 2u);
++    EXPECT_EQ(items->arr[0].getString("rom"), "crazy taxi");
++    EXPECT_EQ(items->arr[1].getString("rom"), "shenmue");
++    EXPECT_EQ(out.find("\"Mine\""), std::string::npos);
 +}
 +
 +// The card's ES-DE folder is what a move from this device left there when the power went: half of it, or
@@ -23754,10 +24009,10 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..213e9ed8923
+index 00000000000..f37ad4cbc4f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,1609 @@
+@@ -0,0 +1,1614 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -24079,6 +24334,11 @@ index 00000000000..213e9ed8923
 +    ASSERT_FALSE(a.empty());
 +    EXPECT_EQ(a.front(), "N3DS");
 +    EXPECT_NE(std::find(a.begin(), a.end(), "3ds"), a.end());
++}
++
++TEST(NanoSystemsHeal, SystemFoldersAreWholeNamesOfAGroup) {
++    for (const char* f : {"gbc", "MegaDrive", "n3ds", "wii", "microvsn", "neogeo"}) EXPECT_TRUE(isSystemFolder(f)) << f;
++    for (const char* f : {"", "Hacks", "ROMs", "gb,gameboy", "mega", "drive", "eogeo"}) EXPECT_FALSE(isSystemFolder(f)) << f;
 +}
 +
 +namespace {

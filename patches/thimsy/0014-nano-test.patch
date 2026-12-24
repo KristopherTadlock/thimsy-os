@@ -39285,10 +39285,10 @@ index 00000000000..5c129eb8c1e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp
 new file mode 100644
-index 00000000000..62957f6f88f
+index 00000000000..7bea075db85
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp
-@@ -0,0 +1,478 @@
+@@ -0,0 +1,631 @@
 +// Per-game Button Map labels (wiibmap53, NanoButtonLabels.h): each game's key, a label's cleaning, the
 +// labels file (read, edit, the damaged and newer files left alone, atomic 0600 writes), the order of
 +// the user's and Thimsy's labels, and where the file is.
@@ -39307,6 +39307,7 @@ index 00000000000..62957f6f88f
 +
 +#include "NanoButtonLabels.h"
 +#include "NanoButtonMapReaders.h"
++#include "NanoJson.h"
 +#include "nano_test_fs.h"
 +
 +using namespace android;
@@ -39451,6 +39452,132 @@ index 00000000000..62957f6f88f
 +    Context app = game("", "pc", "", "");
 +    app.package = "com.example.game";
 +    EXPECT_EQ("app:com.example.game", L::gameKey(e, app, nullptr));
++}
++
++// A file name that every game's own folder has names no game: the folder does, so one game's labels never show
++// on another. Straight in the system's folder the name is all there is.
++TEST(ButtonLabels, GenericFileNamesGoByTheirFolder) {
++    nanotest::TempDir t("bmaplabels");
++    ReaderEnv e;
++    e.root = realDir(t);
++    auto dc = [&](const std::string& rest) {
++        return L::gameKey(e, game("flycast", "dreamcast", "", "/storage/ABCD-1234/ROMs/dreamcast/" + rest), nullptr);
++    };
++    EXPECT_EQ("dreamcast:crazy taxi", dc("Crazy Taxi/disc.gdi"));
++    EXPECT_EQ("dreamcast:dr. mario v1.2", dc("Dr. Mario v1.2/disc.gdi"));   // a folder has no extension
++    // Every disc of a game shares its labels, whichever way the discs are kept.
++    for (const char* f : {"Shenmue/Disc 1.chd", "Shenmue/disc2.gdi", "Shenmue/CD 3.cue", "Shenmue (Disc 1)/disc.gdi",
++                          "Shenmue/Disc 2/disc.gdi", "Shenmue.m3u"})
++        EXPECT_EQ("dreamcast:shenmue", dc(f)) << f;
++    EXPECT_EQ("dreamcast:disc", dc("disc.gdi"));
++    EXPECT_EQ("dreamcast:discworld", dc("Games/Discworld.gdi"));
++    // PSP homebrew is always EBOOT.PBP, with the PSP SDK's stock disc id or none.
++    auto psp = [&](const std::string& folder, const std::string& id) {
++        writeFile(e.root + "/data/media/0/ROMs/psp/" + folder + "/EBOOT.PBP", id.empty() ? std::string("x") : pbp(id));
++        return L::gameKey(e, game("ppsspp", "psp", "", "/storage/emulated/0/ROMs/psp/" + folder + "/EBOOT.PBP"), nullptr);
++    };
++    EXPECT_EQ("psp:kleleatoms", psp("KleleAtoms", "UCJS10041"));
++    EXPECT_EQ("psp:other game", psp("Other Game", "UCJS10041"));
++    EXPECT_EQ("psp:third", psp("Third", ""));
++    EXPECT_EQ("psp:NPUG80001", psp("A Store Game", "NPUG80001"));
++}
++
++// RetroArch's history names the file inside an archive; the game list names the archive.
++TEST(ButtonLabels, AnArchivesMemberIsTheArchive) {
++    ReaderEnv e;
++    for (const char* f : {"Game (USA).zip", "Game (USA).zip#Game (USA).sfc", "Game (USA).7z#folder/other.sfc"})
++        EXPECT_EQ("snes:game (usa)",
++                  L::gameKey(e, game("retroarch", "snes", "snes9x", std::string("/sdcard/ROMs/snes/") + f), nullptr)) << f;
++    EXPECT_EQ("bowling #2", L::romStem("/sdcard/ROMs/snes/Bowling #2.zip"));
++}
++
++// Labels saved while "dreamcast:disc" was every disc.gdi's key: the game they were typed for keeps them, the
++// others don't show them, and its next edit puts them under its own key.
++TEST(ButtonLabels, LabelsSavedUnderAGenericNameStayTheirGames) {
++    const std::string old = "{\"version\":1,\"items\":["
++        "{\"game\":\"dreamcast:disc\",\"rom\":\"/storage/ABCD-1234/ROMs/dreamcast/Crazy Taxi/disc.gdi\",\"labels\":{\"btn-a\":\"Drive\"}},"
++        "{\"game\":\"psp:UCJS10041\",\"rom\":\"/sdcard/ROMs/psp/KleleAtoms/EBOOT.PBP\",\"labels\":{\"btn-x\":\"Move\"}}]}";
++    L::LabelMap m;
++    ASSERT_EQ(L::Status::kOk, L::parseLabels(old, "dreamcast:crazy taxi", &m));
++    EXPECT_EQ("Drive", m["btn-a"]);
++    L::parseLabels(old, "psp:kleleatoms", &m);
++    EXPECT_EQ("Move", m["btn-x"]);
++    L::parseLabels(old, "dreamcast:shenmue", &m);
++    EXPECT_TRUE(m.empty());
++    L::Edit e;
++    e.game = "dreamcast:crazy taxi";
++    e.control = "btn-b";
++    e.text = "Brake";
++    std::string out;
++    ASSERT_EQ(L::Status::kOk, L::applyEdit(old, true, e, &out));
++    L::parseLabels(out, "dreamcast:crazy taxi", &m);
++    EXPECT_EQ(L::LabelMap({{"btn-a", "Drive"}, {"btn-b", "Brake"}}), m);
++    EXPECT_EQ(std::string::npos, out.find("\"dreamcast:disc\""));
++    // Another game's edit leaves them alone.
++    e.game = "dreamcast:shenmue";
++    ASSERT_EQ(L::Status::kOk, L::applyEdit(old, true, e, &out));
++    L::parseLabels(out, "dreamcast:crazy taxi", &m);
++    EXPECT_EQ(L::LabelMap({{"btn-a", "Drive"}}), m);
++}
++
++// Labels typed over a running game while its key had the ROM's own folder or the core's first system for a
++// system, or an archive's member for a name: that game still shows them, and an edit or a reset reaches them.
++TEST(ButtonLabels, LabelsSavedUnderAnOldSystemOrMemberStayTheirGames) {
++    struct Case { const char* game; const char* rom; const char* now; };
++    const Case cases[] = {
++        {"hacks:pokemon gold", "/storage/ABCD-1234/ROMs/gbc/Hacks/Pokemon Gold.gbc", "gbc:pokemon gold"},
++        {"gb:pokemon gold", "/storage/ABCD-1234/ROMs/gbc/Hacks/Pokemon Gold.gbc", "gbc:pokemon gold"},
++        {"final fantasy vii:final fantasy vii", "/sdcard/ROMs/psx/Final Fantasy VII/Final Fantasy VII.cue", "psx:final fantasy vii"},
++        {"hacks:sonic", "/sdcard/ROMs/MegaDrive/Hacks/Sonic.md", "genesis:sonic"},   // the catalogue's name of the folder
++        {"snes:game.zip#game", "/sdcard/ROMs/snes/Game.zip#Game.sfc", "snes:game"},
++        {"snes:other", "/sdcard/ROMs/snes/Game.7z#folder/other.sfc", "snes:game"},
++        {"hacks:game.zip#game", "/sdcard/ROMs/snes/Hacks/Game.zip#Game.sfc", "snes:game"},
++        {"crazy taxi:disc", "/sdcard/ROMs/dreamcast/Crazy Taxi/disc.gdi", "dreamcast:crazy taxi"},
++    };
++    for (const Case& c : cases) {
++        const std::string old = std::string("{\"version\":1,\"items\":[{\"game\":\"") + c.game + "\",\"rom\":\"" + c.rom +
++                                "\",\"labels\":{\"btn-a\":\"Jump\"}}]}";
++        L::LabelMap m;
++        ASSERT_EQ(L::Status::kOk, L::parseLabels(old, c.now, &m)) << c.game;
++        EXPECT_EQ(L::LabelMap({{"btn-a", "Jump"}}), m) << c.game;
++        L::Edit e;
++        e.game = c.now;
++        e.resetGame = true;
++        std::string out;
++        ASSERT_EQ(L::Status::kOk, L::applyEdit(old, true, e, &out)) << c.game;
++        EXPECT_EQ(std::string::npos, out.find("Jump")) << c.game;
++    }
++    // Not another system's game of the same name, whose folder merely holds this one's.
++    const std::string other = "{\"items\":["
++        "{\"game\":\"sega32x:doom\",\"rom\":\"/sdcard/ROMs/genesis/sega32x/Doom.32x\",\"labels\":{\"btn-a\":\"Fire\"}},"
++        "{\"game\":\"arcade:sf2\",\"rom\":\"/sdcard/ROMs/mame/sf2.zip\",\"labels\":{\"button1\":\"Jab\"}},"
++        "{\"game\":\"dolphin:RMG\",\"rom\":\"/sdcard/ROMs/wii/RMG.iso\",\"labels\":{\"Shake\":\"Spin\"}}]}";
++    L::LabelMap m;
++    for (const char* key : {"genesis:doom", "mame:sf2", "wii:rmg"}) {
++        L::parseLabels(other, key, &m);
++        EXPECT_TRUE(m.empty()) << key;
++    }
++    // A list made of the subfolder itself keeps the key it has.
++    const std::string own = "{\"items\":[{\"game\":\"hacks:x\",\"rom\":\"/sdcard/ROMs/gbc/Hacks/X.gbc\",\"labels\":{\"btn-a\":\"Jump\"}}]}";
++    L::parseLabels(own, "hacks:x", &m);
++    EXPECT_EQ(L::LabelMap({{"btn-a", "Jump"}}), m);
++}
++
++// The key two label files are merged by (Move ES-DE to microSD): two games' old "dreamcast:disc" are two games.
++TEST(ButtonLabels, ItemKey) {
++    auto key = [](const std::string& game, const std::string& rom) {
++        njson::Value it = njson::Value::makeObject();
++        it.set("game") = njson::Value::makeString(game);
++        if (!rom.empty()) it.set("rom") = njson::Value::makeString(rom);
++        return L::itemKey(it);
++    };
++    EXPECT_EQ("dreamcast:crazy taxi", key("dreamcast:disc", "/sdcard/ROMs/dreamcast/Crazy Taxi/disc.gdi"));
++    EXPECT_EQ("dreamcast:shenmue", key("dreamcast:disc", "/sdcard/ROMs/dreamcast/Shenmue/disc.gdi"));
++    EXPECT_EQ("dreamcast:disc", key("dreamcast:disc", ""));
++    EXPECT_EQ("snes:game", key("snes:game.zip#game", "/sdcard/ROMs/snes/Game.zip#Game.sfc"));
++    EXPECT_EQ("dolphin:RMG", key("dolphin:RMG", "/sdcard/ROMs/wii/Super Mario Galaxy.iso"));
++    EXPECT_EQ("arcade:sf2", key("arcade:sf2", "/sdcard/ROMs/mame/sf2.zip"));
++    EXPECT_EQ("app:com.example.game", key("app:com.example.game", ""));
 +}
 +
 +// A label as stored (case 2).
@@ -39642,6 +39769,32 @@ index 00000000000..62957f6f88f
 +    L::parseLabels(out, "g", &m);
 +    EXPECT_EQ(3u, m.size());
 +    EXPECT_EQ(out.find("\"game\": \"g\""), out.rfind("\"game\": \"g\""));
++}
++
++// A control or a game written twice (the file edited by hand): the editor changes the label the map shows, the
++// last one, and nothing older comes back.
++TEST(ButtonLabels, DoubledControlsAndGamesEditWhatIsShown) {
++    const std::string twice = "{\"items\":[{\"game\":\"g\",\"labels\":{\"a\":\"1\",\"b\":\"x\",\"a\":\"2\"}},"
++                              "{\"game\":\"g\",\"labels\":{\"b\":\"y\",\"a\":\"\"}}]}";
++    L::LabelMap m;
++    L::parseLabels(twice, "g", &m);
++    EXPECT_EQ(L::LabelMap({{"a", "2"}, {"b", "y"}}), m);
++    auto edit = [&](const std::string& control, const std::string& text, const std::vector<std::string>& also) {
++        L::Edit e;
++        e.game = "g";
++        e.control = control;
++        e.text = text;
++        e.alsoRemove = also;
++        std::string out;
++        EXPECT_EQ(L::Status::kOk, L::applyEdit(twice, true, e, &out));
++        L::LabelMap now;
++        L::parseLabels(out, "g", &now);
++        return now;
++    };
++    EXPECT_EQ(L::LabelMap({{"a", "new"}, {"b", "y"}}), edit("a", "new", {}));
++    EXPECT_EQ(L::LabelMap({{"b", "y"}}), edit("a", "", {}));
++    EXPECT_EQ(L::LabelMap({{"c", "z"}, {"b", "y"}}), edit("c", "z", {"a"}));
++    EXPECT_EQ(L::LabelMap({{"a", "2"}, {"b", "y"}, {"c", "z"}}), edit("c", "z", {}));
 +}
 +
 +// An empty or blank file is no file (wiibmap53 review): a write the card lost holds nothing, and it must
@@ -47017,10 +47170,10 @@ index 00000000000..b72ebec40a5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..71dffeb7357
+index 00000000000..3a06b758f27
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1950 @@
+@@ -0,0 +1,1962 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -47952,6 +48105,18 @@ index 00000000000..71dffeb7357
 +    const Context other = resolveContext(in, catalog());
 +    EXPECT_EQ("gamegear", other.keySystem);
 +    EXPECT_EQ("gamegear:sonic", labels::gameKey(env, other, nullptr));
++    // In a subfolder of the list's (Scan ROM Subfolders): the folder that names a system the core plays.
++    in.historyPath = "/storage/ABCD-1234/ROMs/GameGear/Hacks/Sonic.gg";
++    EXPECT_EQ("gamegear", resolveContext(in, catalog()).keySystem);
++    // A Quick Resume boot into such a game records no list; before RetroArch's history is written too.
++    ContextInputs qr = over("com.retroarch.aarch64");
++    qr.launchCore = m.coreSo;
++    qr.launchRom = qr.launchGame = "/storage/emulated/0/ROMs/gbc/Hacks/Pokemon Gold.gbc";
++    EXPECT_EQ("gbc:pokemon gold", labels::gameKey(env, resolveContext(qr, catalog()), &catalog()));
++    qr.historyNewer = true;
++    qr.historyCore = m.coreSo;
++    qr.historyPath = qr.launchRom;
++    EXPECT_EQ("gbc:pokemon gold", labels::gameKey(env, resolveContext(qr, catalog()), &catalog()));
 +    // The same path in its other spellings; an archive member is its archive.
 +    EXPECT_TRUE(sameRomPath("/sdcard/a/b.zip#c.bin", "/storage/emulated/0/a/b.zip"));
 +    EXPECT_TRUE(sameRomPath("/storage/self/primary/a.gb", "/storage/emulated/0/a.gb"));
@@ -64175,231 +64340,4 @@ index 00000000000..6f176009f57
 +    EXPECT_EQ(utf8Text("\xC0\x80"), bad + bad);                  // longer than needed
 +    EXPECT_EQ(utf8Text("\xED\xA0\x80"), bad + bad + bad);        // half a surrogate pair
 +    EXPECT_EQ(utf8Text("\xF4\x90\x80\x80"), bad + bad + bad + bad);   // above U+10FFFF
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
-new file mode 100644
-index 00000000000..1f008cd916a
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
-@@ -0,0 +1,129 @@
-+// NanoKeepRule: Keep Running in Background's package list, what is never kept, and what a launch means for
-+// the parked apps, read by Nano, thimsy-padd and thimsy-session (CU-GROUP-PARITY-B-1, CU-BATCH-NEXT1-1).
-+#include <gtest/gtest.h>
-+
-+#include <map>
-+
-+#include "NanoKeepRule.h"
-+#include "NanoLaunchGuard.h"
-+
-+using namespace android::keeprule;
-+
-+namespace {
-+
-+struct Store {
-+    std::map<std::string, std::string> keys;
-+    std::string operator()(const std::string& k) const {
-+        auto it = keys.find(k);
-+        return it == keys.end() ? std::string() : it->second;
-+    }
-+};
-+
-+using List = std::vector<std::string>;
-+const std::string kBase = kBackgroundPkgsKey;
-+
-+}  // namespace
-+
-+TEST(NanoKeepRule, TheListsKeyIsTheOneAppOptionsWrite) {
-+    EXPECT_EQ(kBase, "persist.gammaos.nano.background_pkgs");
-+}
-+
-+TEST(NanoKeepRule, AnEmptyStoreIsAnEmptyList) {
-+    const Store s;
-+    EXPECT_TRUE(listRead(s, kBase).empty());
-+    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp.ppsspp"));
-+}
-+
-+TEST(NanoKeepRule, SpacesAndEmptyItemsAreLeftOut) {
-+    Store s;
-+    s.keys[kBase] = " org.ppsspp.ppsspp ,,\tcom.flycast.emulator\t, ,";
-+    EXPECT_EQ(listRead(s, kBase), (List{"org.ppsspp.ppsspp", "com.flycast.emulator"}));
-+}
-+
-+TEST(NanoKeepRule, ContinuationsAreReadUntilAGap) {
-+    Store s;
-+    s.keys[kBase] = "a.a";
-+    s.keys[kBase + "_1"] = "b.b,c.c";
-+    s.keys[kBase + "_2"] = "d.d";
-+    s.keys[kBase + "_4"] = "after.the.gap";
-+    EXPECT_EQ(listRead(s, kBase), (List{"a.a", "b.b", "c.c", "d.d"}));
-+    EXPECT_TRUE(listHas(s, kBase, "d.d"));
-+    EXPECT_FALSE(listHas(s, kBase, "after.the.gap"));
-+}
-+
-+// An empty base does not end the list: the one answer for Nano's rows, padd's Back hold and the
-+// session's park, which had two.
-+TEST(NanoKeepRule, AnEmptyBaseStillReadsItsContinuations) {
-+    Store s;
-+    s.keys[kBase + "_1"] = "org.ppsspp.ppsspp";
-+    EXPECT_EQ(listRead(s, kBase), (List{"org.ppsspp.ppsspp"}));
-+}
-+
-+TEST(NanoKeepRule, OnlyAWholeNameIsOnTheList) {
-+    Store s;
-+    s.keys[kBase] = "org.ppsspp.ppsspp";
-+    EXPECT_TRUE(listHas(s, kBase, "org.ppsspp.ppsspp"));
-+    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp"));
-+    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp.ppsspp2"));
-+    EXPECT_FALSE(listHas(s, kBase, ""));
-+}
-+
-+TEST(NanoKeepRule, AStoreThatAnswersEveryKeyEnds) {
-+    const auto always = [](const std::string&) { return std::string("x"); };
-+    EXPECT_EQ(listRead(always, kBase).size(), static_cast<size_t>(kMaxParts + 1));
-+}
-+
-+TEST(NanoKeepRule, RetroArchIsNeverKeptInAnyCase) {
-+    for (const char* pkg : {"com.retroarch.aarch64", "com.retroarch", "org.RetroArch.dev"}) {
-+        EXPECT_TRUE(neverKept(pkg)) << pkg;
-+        // The launch guard's ESC apps are the same ones: Nano's way home and its launches ask that name.
-+        EXPECT_TRUE(nanolaunchguard::isEscApp(pkg)) << pkg;
-+    }
-+    for (const char* pkg : {"org.ppsspp.ppsspp", "emu:portmaster-gui", "com.flycast.emulator",
-+                            "com.example.dsplayer", ""}) {
-+        EXPECT_FALSE(neverKept(pkg)) << pkg;
-+        EXPECT_FALSE(nanolaunchguard::isEscApp(pkg)) << pkg;
-+    }
-+}
-+
-+namespace {
-+
-+struct Parked {
-+    int n;
-+    std::string package;
-+    std::string rom;
-+    bool closing;
-+};
-+
-+std::string choice(const std::vector<Parked>& parked, const char* pkg, const char* rom, const char* url = "") {
-+    const ParkedChoice c = parkedChoice(parked, pkg, rom, url);
-+    return std::string(c.use == ParkedUse::Launch ? "launch" : c.use == ParkedUse::Resume ? "resume " : "replace ") +
-+           (c.n > 0 ? std::to_string(c.n) : "");
-+}
-+
-+}  // namespace
-+
-+TEST(NanoKeepRule, TheSameContentComesBackAndOtherContentMakesWay) {
-+    const std::vector<Parked> parked = {{3, "a.b", "/x", false}, {5, "emu:cog", "", false}, {6, "a.b", "/y", false}};
-+    EXPECT_EQ(choice(parked, "a.b", "/y"), "resume 6");
-+    EXPECT_EQ(choice(parked, "a.b", ""), "resume 6");      // Applications: whatever it holds
-+    EXPECT_EQ(choice(parked, "a.b", "/x"), "replace 6");   // the newest counts
-+    EXPECT_EQ(choice(parked, "emu:cog", ""), "resume 5");
-+    EXPECT_EQ(choice(parked, "emu:cog", "", "https://example.org/"), "replace 5");
-+    EXPECT_EQ(choice(parked, "c.d", "/x"), "launch");
-+    EXPECT_EQ(choice(parked, "", ""), "launch");
-+}
-+
-+// A copy whose ladder runs neither comes back nor is closed again, whoever had it closed; its end is waited
-+// for, and an older or newer copy that stays is still the answer.
-+TEST(NanoKeepRule, ACopyThatClosesIsWaitedForAndNeverChosen) {
-+    const std::vector<Parked> closing = {{3, "a.b", "/x", true}, {4, "c.d", "/x", false}};
-+    EXPECT_EQ(choice(closing, "a.b", "/x"), "launch");
-+    EXPECT_EQ(choice(closing, "a.b", "/y"), "launch");
-+    EXPECT_TRUE(parkedCloses(closing, "a.b"));
-+    EXPECT_FALSE(parkedCloses(closing, "c.d"));
-+    EXPECT_FALSE(parkedCloses(closing, "e.f"));
-+    EXPECT_FALSE(parkedCloses(closing, ""));
-+    EXPECT_EQ(choice({{3, "a.b", "/x", true}, {4, "a.b", "/x", false}}, "a.b", "/x"), "resume 4");
-+    EXPECT_EQ(choice({{3, "a.b", "/x", false}, {4, "a.b", "/x", true}}, "a.b", "/x"), "resume 3");
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
-new file mode 100644
-index 00000000000..24d1e4060bf
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
-@@ -0,0 +1,86 @@
-+/*
-+ * Copyright (C) 2026 GammaOS
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// nanolaunch::volumePrefixLength and diskSpelling (item dolfix): a game's content URI spells its
-+// folders as the volume lists them. Apart from NanoLaunch_test, which needs the launch templates
-+// and NanoJson, so the repo's host tests can run these without an AOSP tree.
-+
-+#include "NanoLaunch.h"
-+#include "nano_test_fs.h"
-+
-+#include <sys/stat.h>
-+
-+#include <cstring>
-+#include <fstream>
-+#include <string>
-+
-+#include <gtest/gtest.h>
-+
-+using namespace nanolaunch;
-+
-+TEST(NanoLaunchUri, VolumePrefixLength) {
-+    EXPECT_EQ(volumePrefixLength("/data/media/0/ROMs/gc/G.rvz"), strlen("/data/media/0/"));
-+    EXPECT_EQ(volumePrefixLength("/sdcard/ROMs/gc/G.rvz"), strlen("/sdcard/"));
-+    EXPECT_EQ(volumePrefixLength("/storage/emulated/0/ROMs/gc/G.rvz"), strlen("/storage/emulated/0/"));
-+    EXPECT_EQ(volumePrefixLength("/storage/1A2B-3C4D/Roms/G.rvz"), strlen("/storage/1A2B-3C4D/"));
-+    const std::string cube = "00000000-0000-0000-0000-000000000001";
-+    EXPECT_EQ(volumePrefixLength("/mnt/media_rw/" + cube + "/Roms/GameCube/G.rvz"),
-+              strlen("/mnt/media_rw/") + cube.size() + 1);
-+    for (const char* none : {"/storage/emulated/ROMs/G.rvz", "/storage/self/primary/ROMs/G.rvz", "/storage/",
-+                             "/storage//ROMs/G.rvz", "/storage/1A2B-3C4D", "/mnt/smb/x/G.rvz", "G.rvz", ""}) {
-+        EXPECT_EQ(volumePrefixLength(none), 0u) << none;
-+        EXPECT_EQ(diskSpelling(none), none) << none;
-+    }
-+}
-+
-+// The owner's card in test 44: the GameCube scan folder spelled "ROMs/gamecube", the card's own
-+// folders "Roms/GameCube". The game's URI must spell them as the card does.
-+TEST(NanoLaunchUri, DiskSpellingFollowsTheFolders) {
-+    nanotest::TempDir tmp{"diskspelling"};
-+    const std::string root = tmp.path() + "/";
-+    ASSERT_EQ(0, mkdir((tmp / "Roms").c_str(), 0755));
-+    ASSERT_EQ(0, mkdir((tmp / "Roms/GameCube").c_str(), 0755));
-+    ASSERT_EQ(0, mkdir((tmp / "Roms/GameCube/Twin Snakes").c_str(), 0755));
-+    { std::ofstream o(tmp / "Roms/GameCube/F-Zero GX (USA).rvz"); }
-+    EXPECT_EQ(diskSpelling(root + "ROMs/gamecube/F-Zero GX (USA).rvz", root.size()),
-+              root + "Roms/GameCube/F-Zero GX (USA).rvz");
-+    EXPECT_EQ(diskSpelling(root + "roms/GAMECUBE/twin snakes/Disc 1.rvz", root.size()),
-+              root + "Roms/GameCube/Twin Snakes/Disc 1.rvz");
-+    // Spelled right already: unchanged. The file name stays as given.
-+    EXPECT_EQ(diskSpelling(root + "Roms/GameCube/f-zero gx (usa).rvz", root.size()),
-+              root + "Roms/GameCube/f-zero gx (usa).rvz");
-+    // From the first folder that is not there, the rest as given.
-+    EXPECT_EQ(diskSpelling(root + "ROMS/Wii/sub/G.rvz", root.size()), root + "Roms/Wii/sub/G.rvz");
-+    EXPECT_EQ(diskSpelling(root + "Other/gamecube/G.rvz", root.size()), root + "Other/gamecube/G.rvz");
-+    // "." and ".." are kept, and so is everything after them.
-+    EXPECT_EQ(diskSpelling(root + "roms/../roms/G.rvz", root.size()), root + "Roms/../roms/G.rvz");
-+    // Nothing before `keep` is touched, and a `keep` that does not end a folder changes nothing.
-+    EXPECT_EQ(diskSpelling(root + "ROMs/gamecube/G.rvz", root.size() - 1), root + "ROMs/gamecube/G.rvz");
-+    EXPECT_EQ(diskSpelling(root + "ROMs/G.rvz", 0), root + "ROMs/G.rvz");
-+    EXPECT_EQ(diskSpelling("ROMs/G.rvz", 100), "ROMs/G.rvz");
-+}
-+
-+// On a volume that tells case apart (a host's, an ext4 drive), the exact name wins over a
-+// look-alike listed before it.
-+TEST(NanoLaunchUri, DiskSpellingPrefersTheExactName) {
-+    nanotest::TempDir tmp{"diskexact"};
-+    const std::string root = tmp.path() + "/";
-+    for (const char* d : {"ROMs", "roms", "Roms", "ROMs/gc", "roms/GC"})
-+        ASSERT_EQ(0, mkdir((tmp / d).c_str(), 0755)) << d;
-+    EXPECT_EQ(diskSpelling(root + "ROMs/gc/G.rvz", root.size()), root + "ROMs/gc/G.rvz");
-+    EXPECT_EQ(diskSpelling(root + "roms/GC/G.rvz", root.size()), root + "roms/GC/G.rvz");
-+    EXPECT_EQ(diskSpelling(root + "Roms/G.rvz", root.size()), root + "Roms/G.rvz");
 +}

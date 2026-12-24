@@ -31549,10 +31549,10 @@ index 00000000000..ec40b141ee0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp
 new file mode 100644
-index 00000000000..38b887409be
+index 00000000000..3f8fbbd4ce7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,167 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31576,8 +31576,9 @@ index 00000000000..38b887409be
 +#include <errno.h>
 +#include <stdio.h>
 +
-+#include <set>
++#include <map>
 +#include <utility>
++#include <vector>
 +
 +namespace android {
 +namespace sdadopt {
@@ -31659,22 +31660,31 @@ index 00000000000..38b887409be
 +    return njson::parse(text, &root) && root.isObject();
 +}
 +
-+Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out) {
++Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
++                 bool* gaveWay, std::string (*keyOf)(const njson::Value&)) {
++    if (gaveWay) *gaveWay = false;
 +    njson::Value cardRoot, mine;
 +    if (!njson::parse(cardText, &cardRoot) || !cardRoot.isObject()) return Merge::CardDamaged;
 +    if (!njson::parse(mineText, &mine)) return Merge::MineBad;
++    auto keyIs = [&](const njson::Value& it) { return keyOf ? keyOf(it) : it.getString(key); };
 +    njson::Value items = njson::Value::makeArray();
-+    std::set<std::string> have;
++    std::vector<njson::Value> added;
++    std::map<std::string, std::string> have;   // the card's keys, with their entries when gaveWay is asked
 +    if (const njson::Value* ci = cardRoot.find("items"))
 +        if (ci->isArray())
 +            for (const auto& it : ci->arr) {
-+                if (it.isObject()) have.insert(it.getString(key));
++                if (it.isObject()) have.emplace(keyIs(it), gaveWay ? njson::serialize(it, false) : std::string());
 +                items.arr.push_back(it);
 +            }
 +    if (const njson::Value* mi = mine.find("items"))
 +        if (mi->isArray())
-+            for (const auto& it : mi->arr)
-+                if (it.isObject() && !have.count(it.getString(key))) items.arr.push_back(it);
++            for (const auto& it : mi->arr) {
++                if (!it.isObject()) continue;
++                const auto card = have.find(keyIs(it));
++                if (card == have.end()) added.push_back(it);
++                else if (gaveWay && card->second != njson::serialize(it, false)) *gaveWay = true;
++            }
++    items.arr.insert(keyOf ? items.arr.begin() : items.arr.end(), added.begin(), added.end());
 +    cardRoot.set("items") = std::move(items);
 +    *out = njson::serialize(cardRoot, true);
 +    return Merge::Merged;
@@ -31712,10 +31722,10 @@ index 00000000000..38b887409be
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h
 new file mode 100644
-index 00000000000..13105de5b3f
+index 00000000000..8a662f687f7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,96 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31743,6 +31753,9 @@ index 00000000000..13105de5b3f
 +#include <string>
 +
 +namespace android {
++namespace njson {
++class Value;
++}  // namespace njson
 +namespace sdadopt {
 +
 +// A file that cannot be read is set aside beside itself, never deleted or written over:
@@ -31762,9 +31775,13 @@ index 00000000000..13105de5b3f
 +
 +// One of Nano's item files (nano/index.json, names.json, emulators.json): a JSON object with "items".
 +bool itemsReadable(const std::string& text);
-+// The card's copy with the entries of Nano's copy it lacks (by key; the card's entries win).
++// The card's copy with the entries of Nano's copy it lacks (by key; the card's entries win). *gaveWay: an
++// entry of Nano's that is not the same as the card's was left out (the caller keeps Nano's copy).
++// keyOf: an entry's key where that is not its key field as it stands (the labels' itemKey). Nano's entries
++// then go before the card's: the labels' reader takes the last where two entries still are one game.
 +enum class Merge { Merged, CardDamaged, MineBad };
-+Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out);
++Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
++                 bool* gaveWay = nullptr, std::string (*keyOf)(const njson::Value&) = nullptr);
 +
 +// A scrape index read from disk that does not parse: whole, it is damaged; ended early twice while
 +// its folder is still there (a file the card cut short), it is damaged too. Else it is only unread,
@@ -31807,10 +31824,10 @@ index 00000000000..13105de5b3f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..f6098b03a31
+index 00000000000..55fd3d561cd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4629 @@
+@@ -0,0 +1,4638 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32868,15 +32885,23 @@ index 00000000000..f6098b03a31
 +    // Nano's own files: one the card has already gets the entries it lacks (by game).
 +    // A damaged card copy does not stop the move: it is set aside, never written over. One that
 +    // cannot be read at all (not shown to be damaged) stops it, and is kept as it is.
-+    auto stageItems = [&](const std::string& rel, const std::string& text, const char* key) {
++    auto stageItems = [&](const std::string& rel, const std::string& text, const char* key,
++                          std::string (*keyOf)(const njson::Value&) = nullptr) {
 +        if (!onCard(rel)) return stage(rel, text);
 +        std::string cardText, merged;
 +        if (!sdReadFileTwice(card + "/" + rel, &cardText)) {
 +            ALOGW("sdmove: %s on the card cannot be opened or read; it is kept, nothing moved", rel.c_str());
 +            return false;
 +        }
-+        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged);
-+        if (m == sdadopt::Merge::Merged) return stage(rel, merged);
++        // What the player typed (labels, names) and the card's own gives way to goes to Nano Backup: the
++        // internal copy is removed after the move. A scrape index fills again.
++        bool gaveWay = false;
++        const bool typed = rel != "nano/index.json";
++        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged, typed ? &gaveWay : nullptr, keyOf);
++        if (m == sdadopt::Merge::Merged) {
++            if (gaveWay && !sdWriteFile(backup + "/" + rel + ".internal", text, atomicfile::Sync::Folder)) return false;
++            return stage(rel, merged);
++        }
 +        if (m == sdadopt::Merge::CardDamaged) {
 +            // Damaged: read whole, but empty, cut short or not JSON (a write the card lost when the
 +            // device went off). It holds nothing Nano can use: set aside beside it, Nano's copy in
@@ -32917,7 +32942,7 @@ index 00000000000..f6098b03a31
 +        // lose the guard that keeps this Thimsy from writing it (wiibmap53 review).
 +        if (sdReadFile(bmap::labels::kInternalPath, &labels) && sdadopt::itemsReadable(labels) &&
 +            bmap::labels::fileMovable(labels))
-+            staged = stageItems(bmap::labels::kEsdeRel, labels, "game") && staged;
++            staged = stageItems(bmap::labels::kEsdeRel, labels, "game", bmap::labels::itemKey) && staged;
 +        else if (access(bmap::labels::kInternalPath, F_OK) == 0)
 +            ALOGW("sdmove: %s does not read or is a newer Thimsy's; left where it is", bmap::labels::kInternalPath);
 +    }
@@ -33091,7 +33116,8 @@ index 00000000000..f6098b03a31
 +    // One Nano process does it (both look); not over a dialog, a scrape or another copy.
 +    bool scraping;
 +    { std::lock_guard<std::mutex> lk(mScrapeMutex); scraping = mScrapeRunning; }
-+    if (mPs3DlgActive || scraping || !mScrapeMoveDst.empty() || mFileJobKind != 0 || !mBgScrapeRun.empty()
++    // Nor under an open Button Map: a label typed while the move runs would go to the file it removes.
++    if (mPs3DlgActive || bmapActive() || scraping || !mScrapeMoveDst.empty() || mFileJobKind != 0 || !mBgScrapeRun.empty()
 +        || !nanoscraper::newestWaitingRun().empty()) {
 +        mEsdeSdCheckMs = 0;
 +        return false;
@@ -40764,10 +40790,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..6d4a2d3cab3
+index 00000000000..171c289fbec
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,764 @@
+@@ -0,0 +1,778 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -40805,8 +40831,8 @@ index 00000000000..6d4a2d3cab3
 +namespace android {
 +namespace nanosys {
 +
-+std::vector<std::string> romFolderAliases(const std::string& romDir) {
-+    static const char* const kGroups[] = {
++// The groups of folder names that are one system each (romFolderAliases), in lowercase.
++static const char* const kGroups[] = {
 +        "nes,famicom",
 +        // Add-ons and enhanced games with catalog platforms of their own (each its own group, never
 +        // merged into the console's): Satellaview, Sufami Turbo, Super Game Boy, 64DD, Sega CD 32X.
@@ -40871,7 +40897,9 @@ index 00000000000..6d4a2d3cab3
 +        "fm7,fm77av", "fmtowns,fmtownsmarty,fmtmarty", "gamate", "gamecom", "gmaster,gamemaster", "oric,orica",
 +        "pv1000", "samcoupe", "supracan,superacan", "ti99,ti994a,ti99_4a", "trs-80,trs80", "vsmile",
 +        "studio2", "advision,adventurevision", "apf,apfm1000", "microvision,microvsn",
-+    };
++};
++
++std::vector<std::string> romFolderAliases(const std::string& romDir) {
 +    auto low = [](const std::string& in) {
 +        std::string o; for (char c : in) o += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c); return o;
 +    };
@@ -40892,6 +40920,18 @@ index 00000000000..6d4a2d3cab3
 +        }
 +    }
 +    return out;
++}
++
++bool isSystemFolder(const std::string& folder) {
++    std::string name;
++    for (char c : folder) name += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
++    if (name.empty() || name.find(',') != std::string::npos) return false;
++    for (const char* g : kGroups)
++        for (const char* p = strstr(g, name.c_str()); p; p = strstr(p + 1, name.c_str())) {
++            const char after = p[name.size()];
++            if ((p == g || p[-1] == ',') && (after == '\0' || after == ',')) return true;
++        }
++    return false;
 +}
 +
 +int platformForFolder(const std::string& folder, const std::vector<std::string>& platformIds) {
@@ -41534,10 +41574,10 @@ index 00000000000..6d4a2d3cab3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..16d0b54c36e
+index 00000000000..386d396f770
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,392 @@
+@@ -0,0 +1,394 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41583,6 +41623,8 @@ index 00000000000..16d0b54c36e
 +// group in lowercase. (Folder list from retrogamecorps/ES-DE-Directories + the libretro/Daijishou
 +// conventions.)
 +std::vector<std::string> romFolderAliases(const std::string& romDir);
++// Whether a folder's name is in one of those groups ("gbc", "MegaDrive"; not "Hacks").
++bool isSystemFolder(const std::string& folder);
 +
 +// The catalog platform the folder auto-add makes of a ROM folder: the platform named like the folder,
 +// else the first (in platformIds order) of its romFolderAliases. platformIds are lowercase; the
