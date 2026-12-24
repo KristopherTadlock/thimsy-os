@@ -143,6 +143,11 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **ovz-game with the menu, legacy (R-305).** RK3326 or H700 dev image: `ovz-run ovz-game --legacy --inject-menu 500` prints a `menu: plane ...` line and shows and hides the menu.
+- [ ] **Manuals and comics (R-304).** Open a manual, dock, undock, rotate: the page refits sharply. Zoom twice on a large scanned manual on a 1 GB device: no black page. Open and close a large
+  `.cb7` quickly several times: the memory returns. Linux: a `.cbz` with an animated GIF page fits the screen; kill `thimsy-pdf-render` while reading and turn the page: it draws.
+- [ ] **A copy that hangs twice (R-303).** RG Cube, File Transfer: if a copy hangs and is reset, start it again; if it hangs again within 2 minutes, File Transfer comes back about 2 minutes
+  after the first reset, without a replug.
 - [ ] **The installer on a Linux PC without libusb (R-302).** With libusb-1.0 not installed (or its file renamed), start an install: spd_dump waits for the device and finds it.
 - [ ] **Unplugging a docked, sleeping handheld (R-300).** Linux, docked to a TV on outside power for more than 20 s, battery below 95 %, asleep. Pull the power, and in a second run the whole
   dock: the screen comes on about 10 s later. With the power back within 10 s it stays dark.
