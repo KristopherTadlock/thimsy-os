@@ -143,6 +143,12 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Cards and drives on Linux (R-197).** Use spare cards with nothing on them that matters.
+  - A card that held Thimsy, with another system's image written over it: no old partition shows up, and the card's files are intact.
+  - A Ventoy stick: one drive.
+  - A USB reader, its card changed while a game has a file open on the first: the new card is not mounted, and `volumes.json` says why.
+  - A card pulled while thimsy-session is stopped, the session started, the card put in again: it is mounted, and saves stay on it.
+  - A card put into an empty reader that is already plugged in: does it appear? (If not: look for cards every 2 s.)
 - [ ] **Syncthing on another port (R-195).** Set port 9000 in Syncthing's web interface: Nano's menu keeps working, and Web Interface off and
   on keeps 9000. Turn on "Use HTTPS for GUI": Status says Unavailable; turn it off and the menu returns.
 - [ ] **Syncthing with the card out (seen with R-195).** Pull a card that holds a synced folder (a copy of it kept elsewhere), then start
