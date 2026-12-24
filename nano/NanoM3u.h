@@ -267,7 +267,7 @@ inline void layOver(std::vector<std::string>* files, const std::vector<Edit>& le
             continue;
         }
         const auto with = std::find(files->begin(), files->end(), e.other);
-        if (at == files->end() || with == files->end() || (e.dir < 0) == (at < with)) continue;
+        if (at == files->end() || with == files->end() || at == with || (e.dir < 0) == (at < with)) continue;
         // On the wrong side: the one the file does not have moves past the other.
         const bool own = Playlist::isAdded(left, e.file);
         const std::string song = own ? e.file : e.other, past = own ? e.other : e.file;
