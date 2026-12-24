@@ -3055,8 +3055,8 @@ replug while asleep all came back right, with no interrupt storm. 4K at 30
 Hz, 4K at 60 Hz, 1080p at 120 Hz and 1440p haven't been run again with fix
 E yet. Fix F hasn't run on an RG Cube yet (TODO.md, Build 43 owner bug
 fixes); `IRQ_LOCK = False` and `DP_GONE = False` in `scripts/sprd_drm.py`,
-with `EDID_1440=0`, build MOD-Y1-E again. EDID1440 hasn't run on an RG Cube yet either (TODO.md,
-1440p from the EDID (build 44 test)).
+with `EDID_1440=0`, build MOD-Y1-E again. EDID1440's 2560x1440 was not stable on the owner's RG Cube
+with the KTC H27S17 (2026-12-16; TODO.md, 1440p timing).
 Build 53 adds fix G to every copy (`3576c5d6...` and recovery's `2af6bc5d...`;
 OWNER_DECISIONS_45.md dock53-3): a dock pulled while the screens sleep left the
 driver's state "connected" (no interrupt could tell it), so the platform kept
