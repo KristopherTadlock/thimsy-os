@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Unplugging a docked, sleeping handheld (R-300).** Linux, docked to a TV on outside power for more than 20 s, battery below 95 %, asleep. Pull the power, and in a second run the whole
+  dock: the screen comes on about 10 s later. With the power back within 10 s it stays dark.
+- [ ] **ovz-sample (R-301).** Dev image. `ovz-sample kmsg display --secs 60`, Ctrl-C after 5 s: the match count, then NOT FINISHED, and no `cat` or `sleep` left running. On the RK3566,
+  `echo 1 >/sys/devices/platform/fde60000.gpu/profiling`, then `ovz-sample engine --comm GAME` during a game: engine lines appear.
 - [ ] **An emulator the user installs (R-298).** Linux. Install one from the sample in `mods/emulators/README.md` without making its settings folder: its first game starts, and a save and a
   changed setting are there after a restart. Again with the folder made over SSH first and a file copied in: the save is there after a restart, and `ls -ln` shows 1000:1000.
 - [ ] **AYANEO Pocket Air Mini without Button Remap (R-297).** Once there is an image for it: clear Button Remap; the function button and Back still work (from the code they may not).
