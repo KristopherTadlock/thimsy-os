@@ -462,17 +462,21 @@ static bool sdHasFiles(const std::string& path, const std::vector<std::string>& 
 }
 
 // The bytes of the regular files under path as a move copies them: not the folders skipDirs names
-// (relative paths), nor files with an extension of skipExts. Counting stops once past cap.
+// (relative paths), nor files with an extension of skipExts, or of skipTopExts in path itself. Counting
+// stops once past cap.
 static uint64_t sdTreeBytes(const std::string& path, const std::vector<std::string>& skipDirs,
-                            const std::vector<std::string>& skipExts, uint64_t cap,
+                            const std::vector<std::string>& skipExts, const std::vector<std::string>& skipTopExts, uint64_t cap,
                             const std::string& rel = std::string(), int depth = 0) {
     struct stat st;
     if ((depth == 0 ? stat(path.c_str(), &st) : lstat(path.c_str(), &st)) != 0) return 0;
     if (S_ISREG(st.st_mode)) {
         const size_t dot = path.find_last_of('.'), sl = path.find_last_of('/');
-        if (dot != std::string::npos && (sl == std::string::npos || dot > sl + 1))
+        if (dot != std::string::npos && (sl == std::string::npos || dot > sl + 1)) {
             for (const auto& x : skipExts)
                 if (strcasecmp(path.c_str() + dot + 1, x.c_str()) == 0) return 0;
+            for (const auto& x : skipTopExts)
+                if (depth == 1 && strcasecmp(path.c_str() + dot + 1, x.c_str()) == 0) return 0;
+        }
         return (uint64_t)st.st_size;
     }
     if (!S_ISDIR(st.st_mode) || depth > 16) return 0;
@@ -485,7 +489,8 @@ static uint64_t sdTreeBytes(const std::string& path, const std::vector<std::stri
         if (!e) break;
         const std::string n = e->d_name;
         if (n == "." || n == "..") continue;
-        total += sdTreeBytes(path + "/" + n, skipDirs, skipExts, cap - total, rel.empty() ? n : rel + "/" + n, depth + 1);
+        total += sdTreeBytes(path + "/" + n, skipDirs, skipExts, skipTopExts, cap - total, rel.empty() ? n : rel + "/" + n,
+                             depth + 1);
     }
     closedir(d);
     return total;
@@ -2061,6 +2066,7 @@ void NanoMenu::emuMoveStart() {
                 FileCopyPair p{rawStoragePath(from), to};
                 p.backup = backup + "/armsx2"; p.group = kGroupArmsx2;
                 p.skipExts = sdGameExts("armsx2");
+                p.skipTopExts = sdTopGameExts("armsx2");   // its folder may be the PS2 games' own
                 if (twin) {
                     // Merged into the card's copy, the newest file of each winning, the one it replaces kept
                     // in Nano Backup; ARMSX2 is pointed at the card's copy and nothing here is deleted.
@@ -2476,7 +2482,7 @@ void NanoMenu::emuMoveStart() {
             const bool there = lstat(p.src.c_str(), &ls) == 0;
             // A bring-back into the -from-microsd folder (the emulator's own folder holds files) is
             // never done without a word: it is offered like a big one, and the menu's move says so.
-            const uint64_t b = sdAskFirst.count(p.group) ? cap + 1 : sdTreeBytes(p.src, p.skipDirs, p.skipExts, cap);
+            const uint64_t b = sdAskFirst.count(p.group) ? cap + 1 : sdTreeBytes(p.src, p.skipDirs, p.skipExts, p.skipTopExts, cap);
             ALOGI("sdmove: after a game: group %d: %s is %s, %s%llu bytes", p.group, p.src.c_str(),
                   !there ? "not there" : S_ISLNK(ls.st_mode) ? "a link" : S_ISDIR(ls.st_mode) ? "a folder" : "a file",
                   b > cap ? "over " : "", (unsigned long long)std::min(b, cap));
@@ -2502,7 +2508,7 @@ void NanoMenu::emuMoveStart() {
                     const int k = sdReturnGroup(g, p.relocate) ? 1 : 0;
                     if (names[k].find(groupName(g)) == std::string::npos)
                         names[k] += (names[k].empty() ? "" : ", ") + std::string(groupName(g));
-                    bytes[k] += sdTreeBytes(p.src, p.skipDirs, p.skipExts, UINT64_MAX / 2);
+                    bytes[k] += sdTreeBytes(p.src, p.skipDirs, p.skipExts, p.skipTopExts, UINT64_MAX / 2);
                 }
             }
             property_set(kEmuSdOfferedProp, offeredList.c_str());

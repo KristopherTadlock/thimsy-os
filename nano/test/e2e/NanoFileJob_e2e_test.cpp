@@ -1363,6 +1363,36 @@ TEST_F(EmuMove, GamesAreLeftOutAndNotCounted) {
   EXPECT_FALSE(exists(small + "/a.sav"));
 }
 
+// ARMSX2 given the PS2 games' folder as its data folder: the games stay where Nano lists them, and its memory
+// cards move, one named .bin and a save file of that name in a card kept as a folder among them.
+TEST_F(EmuMove, Ps2GamesStayAndMemoryCardsMove) {
+  const std::string from = root + "/internal/ROMs/ps2", to = root + "/card/emulator_config/armsx2";
+  for (const char* game : {"/Disc Game.iso", "/CD Game.BIN", "/CD Game.cue", "/Old.mdf", "/Packed.gz"}) put(from + game, "GAME");
+  put(from + "/PCSX2-Android.ini", "[Folders]\n");
+  put(from + "/memcards/Mcd001.ps2", "CARD1");
+  put(from + "/memcards/Mcd002.bin", "CARD2");
+  put(from + "/memcards/Folder.ps2/BASLUS-20000/data.bin", "SAVE");
+  put(from + "/sstates/game.p2s", "STATE");
+  Pair p = emuPair(from, "armsx2", 7);
+  p.skipExts = android::sdGameExts("armsx2");
+  p.skipTopExts = android::sdTopGameExts("armsx2");
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  const Result r = run({p}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.problems.empty());
+  EXPECT_EQ(5, r.counters.total);
+  EXPECT_EQ("CARD1", get(to + "/memcards/Mcd001.ps2"));
+  EXPECT_EQ("CARD2", get(to + "/memcards/Mcd002.bin"));
+  EXPECT_EQ("SAVE", get(to + "/memcards/Folder.ps2/BASLUS-20000/data.bin"));
+  EXPECT_EQ("STATE", get(to + "/sstates/game.p2s"));
+  EXPECT_FALSE(exists(from + "/memcards"));
+  for (const char* game : {"/Disc Game.iso", "/CD Game.BIN", "/CD Game.cue", "/Old.mdf", "/Packed.gz"}) {
+    EXPECT_TRUE(exists(from + game)) << game;
+    EXPECT_FALSE(exists(to + game)) << game;
+  }
+}
+
 // The owner's card (test 42): Azahar's user folder is the card's 3DS games folder, 134 GB of games,
 // on a card with 68 GB free. Nothing of it is copied: it is on the card already. Azahar on internal
 // storage with its games in its folder: only its own folders move, and only they are counted.
