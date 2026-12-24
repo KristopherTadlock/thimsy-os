@@ -3667,8 +3667,7 @@ void NanoMenu::buildGamepadSubmenu(Ps3Level& out) {
 
 void NanoMenu::buildGpControllers(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Controllers"; out.screenKind = 0;
-    gpLeaf(out, "Controller Enable", nullptr, 5);
-    out.items.back().desc = kControllerEnableDesc;
+    if (gpLeaf(out, "Controller Enable", nullptr, 5)) out.items.back().desc = kControllerEnableDesc;
     gpLeaf(out, "Merge Controllers", nullptr, 5);
     // The same screen as Quick Menu > Controller > External Controllers (section 10.1): the list
     // with each controller's player. The virtual controller's identity is fixed, so there is no
