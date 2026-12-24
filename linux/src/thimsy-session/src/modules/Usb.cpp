@@ -299,6 +299,10 @@ void UsbModule::startResponder(Context& ctx) {
     const std::string model = ctx.device()["model"].asString();
     if (!io_->prepare(gadget_, confString(model), serialFor(io_->unitSerial()), debug_, &why))
         ctx.log("gadget prepare: " + why);
+    // USB Debugging's restart stops the old responder and starts this one in one go, so the old
+    // connection's binds are still there. A second bind over one would leave the first in place when
+    // the slot is let go: an ejected card would stay mounted.
+    detachAll();
     std::array<bool, kSlotCount> filled{};
     std::array<bool, kSlotCount> readOnly{};
     for (size_t s = 0; s < kSlotCount; ++s) {

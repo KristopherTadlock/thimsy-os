@@ -792,6 +792,20 @@ TEST(UsbModule, TogglingUsbDebuggingWhileConnectedStartsAFreshConnection) {
     EXPECT_EQ(r.key(usb::kDebugStateKey), "up");
 }
 
+// The restart is one step on a unit with extcon: the old connection's binds go before the new ones are
+// made. A bind over a bind left the first one after an eject, and the card stayed mounted.
+TEST(UsbModule, TogglingUsbDebuggingBindsEachDriveOnce) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("AAAA-0001", "usb", false));
+    r.connect();
+    const pid_t first = r.svc.pids[0];
+    r.io->calls.clear();
+    r.setKey(usb::kDebugKey, "1");
+    EXPECT_EQ(r.io->calls, (std::vector<std::string>{"unbind", "stop " + std::to_string(first), "unbindslot 5",
+                                                     "bindslot 5 /storage/AAAA-0001", "start"}));
+}
+
 // A session that starts again takes over the debug link with the connection: no second udhcpd while
 // USB Debugging is on, and the link goes when it was turned off meanwhile.
 TEST(UsbModule, TheDebugLinkIsAdoptedWithItsConnection) {
