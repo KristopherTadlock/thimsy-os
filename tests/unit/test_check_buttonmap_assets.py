@@ -1,5 +1,6 @@
 """check_buttonmap_assets.py: the system image carries the files Nano's button map reads."""
 import json
+import math
 import os
 import re
 
@@ -347,6 +348,64 @@ class Callouts(util.TestCase):
         cba.place(labs, d, 1.0, 3, True)
         self.assertLessEqual(max(l.y + l.ch for l in labs), 500)
         self.assertEqual(sorted(labs, key=lambda l: l.a["y"]), sorted(labs, key=lambda l: l.y))
+
+    def settled(self, d, tops, origin=(0.0, 0.0), labelled=False, band=(-100, 0, 1300, 500)):
+        """The tops settle gives the 60x30 chips of drawing D's first controls, east of it with their tops at
+        TOPS."""
+        labs = [cba.Lab(a, a["id"], 60, 30, 2) for a, _ in zip(d["anchors"], tops)]
+        chips = [(1040, t, 60, 30) for t in tops]
+        box = [math.floor(v + 0.5) for v in origin]
+        return [c[1] for c in cba.settle(labs, chips, d, 1.0, origin, box, band, 3, labelled)]
+
+    def beside(self, gap, kind="button", over=()):
+        """A control whose line runs level at 200 from a chip at 185, another whose circle ends GAP px under
+        that line (1 px is the line's own), and the controls OVER."""
+        return drawing([("own", 600, 200, 30, "e", (1040, 200), kind),
+                        ("other", 800, 200 + 30 + gap, 30, "e", (1040, 260), kind)] + list(over))
+
+    def test_settle_moves_a_chip_off_a_control(self):
+        """A line half a pixel too near a control: its chip moves the pixel or two that clears it; one that
+        passes it stays where it is."""
+        self.assertEqual([185], self.settled(self.beside(1.2), [185]))
+        self.assertEqual([184], self.settled(self.beside(0.7), [185]))
+        self.assertEqual([183], self.settled(self.beside(0.2), [185]))
+        self.assertEqual([185], self.settled(self.beside(-5), [185]))   # two pixels do not mend it: left alone
+
+    def test_settle_sees_the_rounding(self):
+        """The line passes the control where the layout has it, and runs over it where the drawing stands."""
+        d = self.beside(1.2)
+        # The drawing half a pixel up by the rounding, the chip and its line not.
+        self.assertEqual([184], self.settled(d, [185], origin=(0.0, 0.49)))
+
+    def test_settle_takes_the_neighbours_along(self):
+        """The chips in the way move with it and keep their gap; those with room stay."""
+        far = ("far", 950, 60, 5, "e", (1040, 60), "button")
+        near = ("near", 950, 160, 5, "e", (1040, 160), "button")
+        d = self.beside(0.7)
+        d["anchors"] = [d["anchors"][0]] + drawing([near, far])["anchors"] + [d["anchors"][1]]
+        self.assertEqual([184, 151, 45], self.settled(d, [185, 152, 45]))
+        self.assertEqual([184, 150, 45], self.settled(d, [185, 150, 45]))
+
+    def test_settle_keeps_to_the_room(self):
+        """A chip at the end of the drawing's room is not moved out of it."""
+        self.assertEqual([185], self.settled(self.beside(0.7), [185], band=(-100, 185, 1300, 300)))
+
+    def test_settle_counts_as_the_rules_do(self):
+        """With labels only a control's middle half counts; a keypad key's line may pass one other key."""
+        self.assertEqual([185], self.settled(self.beside(0.7), [185], labelled=True))
+        self.assertEqual([185], self.settled(self.beside(0.7, "key"), [185]))
+        third = ("third", 700, 200 + 30 + 0.7, 30, "e", (1040, 320), "key")
+        self.assertEqual([184], self.settled(self.beside(0.7, "key", [third]), [185]))
+
+    def test_settle_does_not_trade_one_fault_for_another(self):
+        """Off one control and onto another, or across another chip's line: the chip stays."""
+        above = ("above", 800, 200 - 30 - 1.05, 30, "e", (1040, 100), "button")
+        self.assertEqual([185], self.settled(self.beside(0.7, over=[above]), [185]))
+
+    def test_settle_parts_chips_the_rounding_laid_on_each_other(self):
+        d = drawing([("btn-a", 900, 60, 5, "e", (1040, 60), "button"), ("btn-b", 900, 90, 5, "e", (1040, 90), "button")])
+        tops = self.settled(d, [45, 74])
+        self.assertGreaterEqual(tops[1] - tops[0], 30)
 
     def test_chip_label_shortened_to_fit(self):
         self.assertEqual("B", cba.chip_text("B", "", 24, 100, 10))
