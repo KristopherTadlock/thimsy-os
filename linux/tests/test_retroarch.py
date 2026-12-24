@@ -430,6 +430,12 @@ class Recipe(unittest.TestCase):
             self.assertTrue((PRESETS / name).is_file(), name)
         # mods/retroarch-shaders keeps only Thimsy's two presets (RA-PATCH's brief).
         self.assertEqual(names, {p.name for p in PRESETS.iterdir()})
+        # A define nobody calls installs nothing, and the build says nothing about it.
+        install = re.search(r"(?ms)^define RETROARCH_INSTALL_TARGET_CMDS\n(.*?)^endef", self.mk).group(1)
+        for shader_set, presets in (("GLSL", "THIMSY_PRESETS"), ("SLANG", "THIMSY_SLANG_PRESETS")):
+            # After the shader set, which empties its folder first.
+            self.assertLess(install.index("RETROARCH_INSTALL_SHADER_SET,$(RETROARCH_%s_SHADERS)" % shader_set),
+                            install.index("\t$(RETROARCH_INSTALL_%s)\n" % presets))
 
 
 class ThimsyShaders(unittest.TestCase):
@@ -622,6 +628,20 @@ class GlslPortMatchesSlang(unittest.TestCase):
                          "vec2 f = clamp((c - i - 0.5) * scale + 0.5, 0.0, 1.0);"):
                 self.assertIn(line, glsl)
                 self.assertIn(line, slang)
+
+    def test_both_files_crop_alike(self):
+        # Android runs the .slang file and Linux the .glsl port: the shape and the size of the picture, and
+        # where the black begins, are the same lines in both, so neither is changed without the other.
+        def crop(path):
+            text = read(PRESETS / path)
+            size = re.search(r"vec2 outSize = (?:params\.OutputSize\.xy|OutputSize);\n", text)
+            shape = text[size.end():text.index("\n\n", size.end())]
+            return shape, re.search(r"if \(any\(lessThan\(t, .*\n   \{\n.*\n", text).group(0)
+
+        for kind in ("4_3", "8_7"):
+            slang = crop("rg_cube_%s_cropped.slang" % kind)
+            self.assertIn("vec2 proj = ", slang[0])
+            self.assertEqual(slang, crop("thimsy_%s_cropped.glsl" % kind), kind)
 
 
 if __name__ == "__main__":
