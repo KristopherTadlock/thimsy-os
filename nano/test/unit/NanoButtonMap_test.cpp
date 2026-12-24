@@ -1869,6 +1869,9 @@ TEST(ButtonMapPadRules, AxisToButton) {
         m = pspWith(true, specBehind(true), {{"axis_btn", rule}});
         EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
     }
+    // The bottom button and the left trigger changed over: the button is L2 now, and the rule leaves it alone.
+    m = pspWith(true, specBehind(true), {{"remap_btn", "304:312"}, {"axis_btn", "10:304:80:60:h"}});
+    EXPECT_TRUE(m.phys["btn-cross"] == std::vector<Phys>{Phys::L2});
 }
 
 // L1 pushes the left stick right; the fourth field keeps the button too.

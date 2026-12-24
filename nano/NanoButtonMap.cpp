@@ -1290,6 +1290,9 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
         for (auto& r : c.axisButtons) r.axis = gammapadRuleAxis(r.axis);
     }
     if (c.identity()) return pad;
+    // A button that Button Remap made L2 or R2 is no trigger to the rules: it goes in as a stand-in for the key
+    // (the code below 0) and becomes the key in the rules' own Button Remap step.
+    c.remapButtons = {{-BTN_TL2, BTN_TL2}, {-BTN_TR2, BTN_TR2}};
     // The buttons by gammapad's codes, which are Generic.kl's for the keycodes apps get on both builds.
     padxform::Caps caps;
     for (int code = BTN_A; code <= BTN_THUMBR; code++)
@@ -1316,7 +1319,8 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
             if (s.second != p) continue;
             axis = axis || isAxisSend(s);
             for (int code : caps.keys)
-                if (s.first == Input::key(genericKl(code))) in.keys.insert(code);
+                if (s.first == Input::key(genericKl(code)))
+                    in.keys.insert((code == BTN_TL2 && p != Phys::L2) || (code == BTN_TR2 && p != Phys::R2) ? -code : code);
         }
         if (axis)
             for (const RuleAxis& a : kRuleAxes)
@@ -1331,7 +1335,7 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
         rules.setConfig(c);
         const padxform::State out = rules.apply(in, 0, caps);
         for (int code : out.keys) {
-            const bool own = in.keys.count(code) > 0;
+            const bool own = in.keys.count(code) || in.keys.count(-code);
             const Input key = Input::key(genericKl(code));
             const std::vector<Phys> from = own ? std::vector<Phys>{p} : pad.physFor(key);
             const Input ev = from.empty() ? Input() : pad.input(from[0], Input::kEvKey);

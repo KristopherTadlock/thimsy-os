@@ -189,6 +189,23 @@
        {"t": 0, "keys": [313], "axes": [], "want_keys": [304, 313], "want_axes": []},
        {"t": 10, "keys": [], "axes": [], "want_keys": [], "want_axes": []}
      ]},
+    {"name": "Axis to Button on a trigger that is a key leaves the button remapped to L2 alone",
+     "settings": {"persist.gammaos.gamepad.remap_btn": "304:312", "persist.gammaos.gamepad.axis_btn": "10:304:80:60:h"},
+     "caps": {"keys": [304, 312], "axes": [0, 1]},
+     "steps": [
+       {"t": 0, "keys": [304], "axes": [], "want_keys": [312], "want_axes": []},
+       {"t": 10, "keys": [304, 312], "axes": [], "want_keys": [304, 312], "want_axes": []},
+       {"t": 20, "keys": [312], "axes": [], "want_keys": [304], "want_axes": []},
+       {"t": 30, "keys": [], "axes": [], "want_keys": [], "want_axes": []}
+     ]},
+    {"name": "Axis Remap makes a stick the trigger, Axis to Button names it by the other name, on a pad with neither axis",
+     "settings": {"persist.gammaos.gamepad.remap_axis": "3:10,4:5", "persist.gammaos.gamepad.axis_btn": "2:304:80:60:h,9:305:80:60:h"},
+     "caps": {"keys": [304, 305, 312, 313], "axes": [0, 1, 3, 4]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[3, 32767]], "want_keys": [304], "want_axes": []},
+       {"t": 10, "keys": [], "axes": [[4, 32767]], "want_keys": [305], "want_axes": []},
+       {"t": 20, "keys": [], "axes": [], "want_keys": [], "want_axes": []}
+     ]},
     {"name": "Button Combo Map: within the window, and the button left held",
      "settings": {"persist.gammaos.gamepad.combo_map": "314+315=316"},
      "caps": {"keys": [314, 315, 316], "axes": []},

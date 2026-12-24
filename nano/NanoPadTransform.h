@@ -45,7 +45,8 @@
  *      else nowhere. Every axis the device has and nothing drives rests.
  * A trigger a rule of steps 4 to 6 names is the device's the same way: by either name, and where the
  * device has no trigger axis its L2 or R2 key is the axis (held: full travel), so "Right Trigger" in
- * Axis to Button means R2 on a handheld whose triggers are keys.
+ * Axis to Button means R2 on a handheld whose triggers are keys. A button that Button Remap makes L2 or
+ * R2 is that button, not the trigger: no trigger rule reads or hides it.
  * User calibration (cal_axis<N>, the Calibrate Analog Sticks wizard) is not part of the pipeline: it
  * rescales the built-in sticks before it (applyUserCal), and the platform skips it while the wizard
  * runs (kCalibratingKey).
@@ -371,6 +372,10 @@ class Pipeline {
             }
             s.axes = std::move(axes);
         }
+        // For step 6: the pad's own L2 and R2 keys, and the ones a button is remapped to (with that button).
+        const bool ownL2 = s.keys.count(kBtnTL2) && !c.remapButtons.count(kBtnTL2);
+        const bool ownR2 = s.keys.count(kBtnTR2) && !c.remapButtons.count(kBtnTR2);
+        std::map<int, int> remapped;
         if (!c.remapButtons.empty()) {
             std::set<int> keys;
             std::map<int, int> o;
@@ -379,6 +384,7 @@ class Pipeline {
                 const int to = r == c.remapButtons.end() ? k : r->second;
                 keys.insert(to);
                 if (!o.count(to)) o[to] = org.count(k) ? org[k] : k;
+                if (to != k && (to == kBtnTL2 || to == kBtnTR2)) remapped.emplace(to, k);
             }
             s.keys = std::move(keys);
             org = std::move(o);
@@ -400,14 +406,19 @@ class Pipeline {
         if (!c.axisButtons.empty()) {
             if (axisDown_.size() != c.axisButtons.size()) axisDown_.assign(c.axisButtons.size(), false);
             const std::map<int, int32_t> before = s.axes;
-            const bool l2 = s.keys.count(kBtnTL2) > 0, r2 = s.keys.count(kBtnTR2) > 0;
+            const bool l2 = ownL2 && s.keys.count(kBtnTL2), r2 = ownR2 && s.keys.count(kBtnTR2);
             // What the rules hide goes first, so that no rule's button is taken back with it.
             for (const padremap::AxisButton& r : c.axisButtons) {
                 if (r.keepAxis) continue;
                 auto it = s.axes.find(deviceAxis(r.axis, caps));
                 if (it != s.axes.end()) it->second = 0;
                 const int key = triggerKeyOf(r.axis, caps);
-                if (key < 0) continue;
+                if (key < 0 || !s.keys.count(key)) continue;
+                const auto button = remapped.find(key);
+                if (button != remapped.end()) {  // still held by that button
+                    org[key] = button->second;
+                    continue;
+                }
                 s.keys.erase(key);
                 org.erase(key);
             }
@@ -460,10 +471,13 @@ class Pipeline {
         bool left = false, right = false, up = false, down = false;
     };
 
-    // The axis a rule's code names on this device: a trigger under the name the device has it by.
+    // The axis a rule's code names on this device: a trigger under the name the device has it by, and
+    // under one name (ABS_Z, ABS_RZ) where it has neither, so that two rules mean the same one.
     static int deviceAxis(int code, const Caps& caps) {
         const int alias = triggerAlias(code);
-        return alias >= 0 && !caps.axes.count(code) && caps.axes.count(alias) ? alias : code;
+        if (alias < 0 || caps.axes.count(code)) return code;
+        if (caps.axes.count(alias)) return alias;
+        return isLeftTrigger(code) ? kAbsZ : kAbsRZ;
     }
     // The key that is this trigger on a device with neither of the trigger's axes; -1 for any other.
     static int triggerKeyOf(int code, const Caps& caps) {
