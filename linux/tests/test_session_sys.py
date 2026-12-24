@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -288,6 +289,31 @@ class TestFactoryReset(WorldCase):
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
         self.assertIn("wifi", self.w.read("storage/.config/thimsy/persist.props"))
+
+
+class TestRestoreDefaultsNamesTheSavesItErases(unittest.TestCase):
+    """The confirm says that saves beside games are kept. A standalone emulator that keeps its saves in its own
+    folder on the data partition loses them with it, so the confirm names it."""
+
+    # Saves on the games drive: beside the game (_SaveLocation 0), and in emulator_config/joey64.
+    ON_THE_GAMES_DRIVE = {"seedlessds", "joey64"}
+
+    def test_each_is_named(self) -> None:
+        header = (LINUX.parent / "nano/NanoMenuSysRules.h").read_text(encoding="utf-8")
+        body = header[header.index("inline const char* restoreDefaultsText("):]
+        said = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', body[:body.index("\n}\n")]))
+        emulators = {}
+        for f in sorted((LINUX.parent / "mods/emulators").glob("*.json")):
+            d = json.loads(f.read_text(encoding="utf-8"))
+            if d.get("kind") == "standalone" and str(d.get("config", {}).get("home", "")).startswith("/storage/."):
+                emulators[d["id"]] = d["name"]
+        self.assertIn("flycast", emulators)
+        for i, name in emulators.items():
+            with self.subTest(emulator=i):
+                if i in self.ON_THE_GAMES_DRIVE:
+                    self.assertNotIn(name, said)
+                else:
+                    self.assertIn(name, said)
 
 
 # --- D15swap ----------------------------------------------------------------------------------------

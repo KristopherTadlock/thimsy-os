@@ -1313,7 +1313,9 @@ again at its next look). S00base writes the 32 MiB idle size at boot; the module
 **Restore Default Settings (FactoryReset).** At the next boot `S00base`, after mounting `/storage`
 and before any service or Nano reads a setting, erases everything on the data partition but the
 card's `thimsy/` folder (`install.json`) and `lost+found`: `/storage/.config` (settings, Wi-Fi,
-pairings, SSH, Nano's state, the swap file, RetroArch's configuration) and `/storage/emulated/0`.
+pairings, SSH, Nano's state, the swap file, RetroArch's configuration, and the settings and saves of the
+standalone emulators that keep them there: PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, which
+the confirm names) and `/storage/emulated/0`.
 The games drive is kept, as Android keeps the microSD card (owner question OQ-RESET, answered with
 its recommendation by OA-83). The first-boot tree and the default settings are made again; the flag
 goes last, so a power cut erases again, and after one full pass even when a name stayed (logged). The
