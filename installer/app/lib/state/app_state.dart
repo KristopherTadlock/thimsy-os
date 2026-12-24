@@ -468,6 +468,7 @@ class AppState extends ChangeNotifier {
 
   /// Boot-card inputs. [cardConfirmSize] is the exact drive size in
   /// bytes the user typed/confirmed; the engine refuses any other size.
+  /// [cardImage] is built for one device, so another device clears it.
   String cardImage = '';
   String cardDrive = '';
   String cardConfirmSize = '';
@@ -499,8 +500,20 @@ class AppState extends ChangeNotifier {
   /// refused before anything is erased.
   String? _checkedImageSha;
 
+  /// Digits in groups, as GNOME Disks shows a drive's size and people paste
+  /// it: `31,914,983,424`, with a point, space or apostrophe in other
+  /// languages, and in twos in India.
+  static final _groupedDigits = RegExp(
+    r"^\d{1,3}(?:[.,'’\s]\d{2,3})*[.,'’\s]\d{3}$",
+  );
+
+  /// [cardConfirmSize] as a number; null when it isn't one. A size read
+  /// wrongly erases nothing: the engine compares it with the drive's.
   int? get cardConfirmBytes {
-    final text = cardConfirmSize.trim();
+    var text = cardConfirmSize.trim();
+    if (_groupedDigits.hasMatch(text)) {
+      text = text.replaceAll(RegExp(r'\D'), '');
+    }
     if (!RegExp(r'^\d+$').hasMatch(text)) return null;
     final v = int.tryParse(text);
     return (v != null && v > 0) ? v : null;
@@ -557,6 +570,14 @@ class AppState extends ChangeNotifier {
       storageRoot.trim().isNotEmpty && _previewedStorageKey == _storageKey;
 
   bool get canPrepareStorage => storagePreviewed && !busy;
+
+  /// How many files the last real Prepare could not copy: the card is not
+  /// complete, though the job ran to its end.
+  int get storageNotCopied {
+    if (storageRunDry) return 0;
+    final failed = storageRun.result?.data['failed'];
+    return failed is List ? failed.length : 0;
+  }
 
   /// Whether the preview reported a root identity. When it did not,
   /// preparing binds only to "still no identity", so a different card
@@ -676,6 +697,7 @@ class AppState extends ChangeNotifier {
     driverBusy = false;
     _driverGen++;
     linuxProfileId = device?.linuxProfiles.firstOrNull;
+    cardImage = '';
     final done = _resetFrom(WizardStep.linuxCard);
     notifyListeners();
     await done;
@@ -1263,11 +1285,16 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  void _cardInputsChanged() {
+  /// The check and the erase tick are spent: writing needs both again.
+  void _dropCardApproval() {
     _checkedCardKey = null;
     _checkedCardSerial = null;
     _checkedImageSha = null;
     cardEraseConfirmed = false;
+  }
+
+  void _cardInputsChanged() {
+    _dropCardApproval();
     if (!cardRun.running) cardRun.reset();
     _linuxJobInvalidated();
   }
@@ -1332,10 +1359,7 @@ class AppState extends ChangeNotifier {
     // Every run spends the approval: a failed/cancelled re-check or a
     // finished write leaves nothing writable until a fresh check passes
     // and the erase is ticked again.
-    _checkedCardKey = null;
-    _checkedCardSerial = null;
-    _checkedImageSha = null;
-    cardEraseConfirmed = false;
+    _dropCardApproval();
     cardRun.reset();
     _linuxJobInvalidated();
     cardRun.running = true;
@@ -1436,6 +1460,9 @@ class AppState extends ChangeNotifier {
     // again needs a fresh preview of what is there now.
     _previewedStorageKey = null;
     _previewedStorageRootId = null;
+    // It may be the same card, which now gets the user's files: an erase
+    // ticked before that did not mean them.
+    if (!dryRun) _dropCardApproval();
     String? orNull(String v) => v.trim().isEmpty ? null : v.trim();
     storageRun.reset();
     _linuxJobInvalidated();
@@ -1902,10 +1929,7 @@ class AppState extends ChangeNotifier {
       storageRun.reset();
       _previewedStorageKey = null;
       _previewedStorageRootId = null;
-      _checkedCardKey = null;
-      _checkedCardSerial = null;
-      _checkedImageSha = null;
-      cardEraseConfirmed = false;
+      _dropCardApproval();
       preseedResult = null;
       preseedError = null;
       preseedLogPath = null;

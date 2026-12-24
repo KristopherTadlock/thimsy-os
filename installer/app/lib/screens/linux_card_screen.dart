@@ -6,8 +6,8 @@ import '../state/app_state.dart';
 import '../widgets/common.dart';
 
 /// The Thimsy Linux boot-card job: write the card (Linux host only),
-/// prepare its storage on a mounted folder, and preselect the
-/// first-boot profile. Nothing here formats a drive or deletes a file:
+/// prepare its storage on a mounted folder, and save the first-boot
+/// profile. Nothing here formats a drive or deletes a file:
 /// the games drive's exFAT format and the pack-in copy stay with the
 /// device's first boot, and the BL31 swap is not in the installer yet.
 class LinuxCardScreen extends StatefulWidget {
@@ -18,6 +18,10 @@ class LinuxCardScreen extends StatefulWidget {
 }
 
 class _LinuxCardScreenState extends State<LinuxCardScreen> {
+  /// Lines a field's help may take. Without a number Flutter cuts it after
+  /// one, and these say which drives are refused and what isn't checked.
+  static const _helpLines = 10;
+
   // One controller per text field, kept in step with AppState the same
   // way the build step keeps its workspace field.
   final Map<String, TextEditingController> _fields = {};
@@ -88,7 +92,11 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
             key: ValueKey(key),
             controller: _field(key, value),
             enabled: enabled,
-            decoration: InputDecoration(labelText: label, helperText: help),
+            decoration: InputDecoration(
+              labelText: label,
+              helperText: help,
+              helperMaxLines: _helpLines,
+            ),
             onChanged: onChanged,
           ),
         ),
@@ -140,7 +148,7 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
     final failed = _reportList(s, 'failed');
     // Files that did not land are never a success, though the job ran to
     // its end (a full or fake-capacity card).
-    final incomplete = failed.isNotEmpty && !s.storageRunDry;
+    final incomplete = s.storageNotCopied > 0;
     return StepPage(
       title: l.linuxCardTitle,
       subtitle: l.linuxCardSubtitle,
@@ -164,33 +172,6 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
           ),
           const SizedBox(height: 16),
         ],
-
-        // ------------------------------------------------------ profile
-        Text(
-          l.linuxProfileTitle,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 4),
-        Text(l.linuxProfileHelp),
-        RadioGroup<String>(
-          groupValue: s.linuxProfileId ?? '',
-          onChanged: (v) {
-            if (v != null) s.selectLinuxProfile(v);
-          },
-          child: Column(
-            children: [
-              for (final profile in device?.linuxProfiles ?? const <String>[])
-                RadioListTile<String>(
-                  key: ValueKey('linux-profile-$profile'),
-                  contentPadding: EdgeInsets.zero,
-                  value: profile,
-                  enabled: !busy,
-                  title: Text(profile),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
 
         // --------------------------------------------------- boot card
         Text(
@@ -222,6 +203,7 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
                 decoration: InputDecoration(
                   labelText: l.linuxImageLabel,
                   helperText: l.linuxImageHelp,
+                  helperMaxLines: _helpLines,
                 ),
                 onChanged: s.setCardImage,
               ),
@@ -262,11 +244,15 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
           decoration: InputDecoration(
             labelText: l.linuxConfirmSizeLabel,
             helperText: l.linuxConfirmSizeHelp,
+            helperMaxLines: _helpLines,
           ),
           onChanged: s.setCardConfirmSize,
         ),
         const SizedBox(height: 12),
-        Row(
+        // Wraps: in a narrow window Stop must not be cut off.
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
           children: [
             OutlinedButton.icon(
               key: const ValueKey('check-card'),
@@ -274,7 +260,6 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
               icon: const Icon(Icons.fact_check_outlined),
               label: Text(l.linuxCheckCard),
             ),
-            const SizedBox(width: 12),
             if (card.running)
               OutlinedButton(
                 key: const ValueKey('stop-card'),
@@ -428,7 +413,9 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
           ),
         ],
         const SizedBox(height: 12),
-        Row(
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
           children: [
             OutlinedButton.icon(
               key: const ValueKey('preview-storage'),
@@ -438,7 +425,6 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
               icon: const Icon(Icons.preview_outlined),
               label: Text(l.linuxPreviewStorage),
             ),
-            const SizedBox(width: 12),
             FilledButton.icon(
               key: const ValueKey('prepare-storage'),
               onPressed: s.canPrepareStorage
@@ -447,7 +433,6 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
               icon: const Icon(Icons.folder_copy_outlined),
               label: Text(l.linuxPrepareStorage),
             ),
-            const SizedBox(width: 12),
             if (storage.running)
               OutlinedButton(
                 key: const ValueKey('stop-storage'),
@@ -459,8 +444,10 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
         const SizedBox(height: 12),
         RunView(
           storage,
-          errorExtra: (e) =>
-              e.code == 'cancelled' ? l.linuxStorageCancelled : null,
+          // A stopped preview copied nothing.
+          errorExtra: (e) => e.code == 'cancelled' && !s.storageRunDry
+              ? l.linuxStorageCancelled
+              : null,
         ),
         if (storage.ok) ...[
           const SizedBox(height: 12),
@@ -486,7 +473,11 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
                 : Colors.green,
           ),
           ..._pathList(l, l.linuxStorageFailed, failed),
-          ..._pathList(l, l.linuxStorageCopied, _reportList(s, 'copied')),
+          ..._pathList(
+            l,
+            s.storageRunDry ? l.linuxStorageWouldCopy : l.linuxStorageCopied,
+            _reportList(s, 'copied'),
+          ),
           ..._pathList(l, l.linuxStorageKeptChanged, keptChanged),
           ..._pathList(l, l.linuxStorageUnplaced, unplaced),
         ],
@@ -506,6 +497,33 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
           label: l.linuxPreseedRootLabel,
           enabled: !busy,
           onChanged: s.setPreseedRoot,
+        ),
+        const SizedBox(height: 16),
+        // Beside its only use: neither the card write nor Prepare storage
+        // saves the profile.
+        Text(
+          l.linuxProfileTitle,
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: 4),
+        Text(l.linuxProfileHelp),
+        RadioGroup<String>(
+          groupValue: s.linuxProfileId ?? '',
+          onChanged: (v) {
+            if (v != null) s.selectLinuxProfile(v);
+          },
+          child: Column(
+            children: [
+              for (final profile in device?.linuxProfiles ?? const <String>[])
+                RadioListTile<String>(
+                  key: ValueKey('linux-profile-$profile'),
+                  contentPadding: EdgeInsets.zero,
+                  value: profile,
+                  enabled: !busy,
+                  title: Text(profile),
+                ),
+            ],
+          ),
         ),
         // Replacing is offered only after the engine kept an existing
         // choice, never as a pre-ticked override, nor for a refusal that

@@ -64,6 +64,15 @@ class DoneScreen extends StatelessWidget {
             body: l.allDoneBody,
             color: Colors.green,
           ),
+        if (s.device?.linux == true && s.storageNotCopied > 0) ...[
+          const SizedBox(height: 12),
+          Notice(
+            key: const ValueKey('linux-done-incomplete'),
+            icon: Icons.warning_amber_outlined,
+            title: l.linuxStorageIncomplete('${s.storageNotCopied}'),
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ],
         const SizedBox(height: 16),
         if (job != null) SelectableText(job, textDirection: TextDirection.ltr),
         const SizedBox(height: 12),
