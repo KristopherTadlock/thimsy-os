@@ -1421,6 +1421,13 @@ class BluetoothCardFollows(SessionCase):
         self.set_prop("sys.thimsy.audio.a2dp", "1")
         self.card_becomes("7", "the Bluetooth card once a sink is connected")
         self.logs("AudioCard: card 7 (a Bluetooth sink is connected), after sys.thimsy.audio.a2dp changed")
+        # A second pair of headphones takes the sound: the forwarder writes the same "1" again, the card
+        # stays, and the level is set once more, on the control of the sink connected last.
+        level = "amixer -q -D bluealsa:DEV=00:00:00:00:00:00 sset A2DP 60%"
+        wait_for(lambda: self.ran("amixer") == [level], what="the level on the first sink")
+        self.set_prop("sys.thimsy.audio.a2dp", "1")
+        wait_for(lambda: self.ran("amixer") == [level, level], what="the level on the second sink")
+        self.assertEqual(self.prop("sys.thimsy.audio.card"), "7")
         # The forwarder dies; its key stays "1". The 5 s check's phase is wherever the
         # last publish armed it, so no lower bound on the wait can be asserted (the
         # death may land just before a check); the timeout is only a failure bound.

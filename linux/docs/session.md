@@ -406,7 +406,9 @@ else `speaker` (`core/AudioRoute.h`, `volumeOutputFor`).
 - At each change of output (the card or the jack key changes) the old output keeps a level not yet
   saved, the new output's level is taken, and it is set on the new output's mixer when the mixer or
   the level differs (`volume: output <a> -> <b>` in the log). So a Bluetooth sink never plays at
-  bluealsa's starting level, and nothing runs when only the jack changes with Multi-Volume off.
+  bluealsa's starting level, and nothing runs when only the jack changes with Multi-Volume off. A
+  second Bluetooth sink taking over changes no card: `thimsy-btaudio` writes
+  `sys.thimsy.audio.a2dp` again, and the level is set on the new sink's control then.
 - The mixers: the built-in card's control (`ro.thimsy.audio.volume_control`, `Master`) for the
   speaker, the headphones and HDMI; `amixer -D bluealsa:DEV=00:00:00:00:00:00 sset A2DP` for a
   Bluetooth sink.
