@@ -47,7 +47,8 @@ namespace {
 
 // padd's TapRecord (linux/src/thimsy-padd/src/io/Control.h): 8 bytes on the wire, host order.
 constexpr size_t kRecordSize = 8;
-// The largest batch read at once: a whole pad's worth of changes and its SYN_REPORT fit many times.
+// The largest batch read at once. padd's largest are every button and axis of Thimsy Gamepad (under 50
+// records, padd's Merger::emitTo) and the keys held on one keyboard let go together (HeldKeys::letGo).
 constexpr size_t kMaxPacket = 512 * kRecordSize;
 
 std::string prop(const char* key) {

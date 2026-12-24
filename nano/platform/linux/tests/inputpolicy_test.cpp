@@ -514,6 +514,31 @@ TEST_F(InputPolicyTest, PadRecordsCarryEachPadsCodeFamily) {
     EXPECT_EQ(evs[7].code, BTN_WEST);
 }
 
+// padd could not send everything while Nano stood still, and says so as the kernel does (padd's
+// TapServer::tellMissed). pollInput must get it as it came, to let go what the feed held; a button still
+// down through it is let go later as the one it was pressed as.
+TEST_F(InputPolicyTest, WhatPaddCouldNotSendIsToldToTheMenu) {
+    property_set("persist.gammaos.gamepad.abxy_swap", "0");
+    nanoabxy::forget(nanoabxy::tapKey(1));
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->silenceGamePad(true);
+    ASSERT_TRUE(tap.accept());
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_MSC, MSC_SERIAL, 1}, {EV_KEY, BTN_EAST, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 0, 0}, {EV_SYN, SYN_DROPPED, 0}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_MSC, MSC_SERIAL, 1}, {EV_KEY, BTN_EAST, 0}, {EV_SYN, SYN_REPORT, 0}}));
+    std::vector<struct input_event> evs;
+    ASSERT_EQ(nanoseam::readMenuFeed(&evs), 8u);
+    EXPECT_EQ(evs[1].code, BTN_A);
+    EXPECT_EQ(evs[3].type, EV_SYN);
+    EXPECT_EQ(evs[3].code, SYN_DROPPED);
+    EXPECT_EQ(evs[4].type, EV_SYN);
+    EXPECT_EQ(evs[4].code, SYN_REPORT);
+    EXPECT_EQ(evs[6].code, BTN_A);
+    EXPECT_EQ(evs[6].value, 0);
+}
+
 // The menu's feed while silenced (nanoseam::readMenuFeed): the tap's events, a
 // keyboard's keys as read (player 0, no pad state) and padd's summons as kMenuSummonEvent records.
 TEST_F(InputPolicyTest, TheMenuFeedCarriesKeyboardsAndSummons) {
@@ -659,6 +684,24 @@ TEST_F(InputPolicyTest, AHeldSummonLeaseWaitsForAReadWithNoNewSummon) {
     EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
     p->standby(false);
     EXPECT_EQ(p->tapFd(), -1);
+    EXPECT_EQ(tap.recv(), "<eof>");
+}
+
+// The home asks for no standby at every input poll (NanoMenu::menuFeedPoll), also while it holds the pad:
+// that must not close the lease's connection under it.
+TEST_F(InputPolicyTest, NoStandbyLeavesAHeldLeaseAlone) {
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->silenceGamePad(true);
+    ASSERT_TRUE(tap.accept());
+    EXPECT_EQ(tap.recv(), kTapLeaseOn);
+    nanoseam::menuFeedStandby(false);
+    EXPECT_TRUE(p->silenced());
+    EXPECT_GE(p->tapFd(), 0);
+    EXPECT_EQ(tap.recv(), "");  // open, and nothing given back
+    p->silenceGamePad(false);
+    EXPECT_EQ(tap.recv(), kTapLeaseOff);
     EXPECT_EQ(tap.recv(), "<eof>");
 }
 
