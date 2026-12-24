@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A partition named like the card's own (R-311).** Linux, a card without anything to lose. On a PC add an ext4 partition numbered 10 and named `data`, then start the device: the settings
+  are unchanged, the new partition is still empty, and the kernel log says "2 partitions named data on ...; using ...p4".
+- [ ] **Pairing on Linux (R-309).** Register a keyboard through Receive Registration Request, typing its code slowly after Yes. Back during a registration: nothing is registered. Sleep and wake
+  twice quickly with a pad on: it reconnects. Accept a phone, delete it, connect from the phone: refused.
 - [ ] **Speaker Only follows a running game.** Linux, EQ on, Speaker Only on, Preamp -12: during one game dock to a TV, undock, connect Bluetooth headphones, disconnect, plug in wired
   headphones, unplug. Only the handheld's own speaker is quieter.
 - [ ] **A song's title and length on Bluetooth (R-307).** Car or headphones with a display. Next ten times: title and length match each time. Next twice quickly skips two songs, and Next still
