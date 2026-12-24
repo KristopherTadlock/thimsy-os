@@ -444,6 +444,9 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void acceptTap();
     void tapClient(int fd, uint32_t events);
     void reapTap();
+    // Wakes the loop for a client's requests and its close and, while it is behind (it missed packets),
+    // once its connection has room again.
+    void watchTap(int fd, bool behind);
     // Keyboards grabbed while intercept is on (EvdevSource's isKeyboardNode): every one not taken
     // yet, its held keys let go for the game first; and all let go again.
     void grabKeyboards();
@@ -1162,7 +1165,11 @@ void Daemon::tapClient(int fd, uint32_t events) {
     for (const std::string& r : requests) {
         if (!router_.tapRequest(fd, r, nowNs()) && opt_.verbose) say("tap client %d: refused \"%s\"", fd, r.c_str());
     }
-    if (open) return;
+    if (open) {
+        // Room again for a client that missed packets: it is told so now, whether or not more follow.
+        if ((events & EPOLLOUT) && tap_->tellMissed(fd)) watchTap(fd, false);
+        return;
+    }
     // Closed (the overlay quit, crashed or was killed): its lease goes at once (guard 3).
     epoll_ctl(ep_, EPOLL_CTL_DEL, fd, nullptr);
     tap_->dropClient(fd);
@@ -1172,6 +1179,16 @@ void Daemon::tapClient(int fd, uint32_t events) {
 void Daemon::reapTap() {
     if (!tap_) return;
     for (int fd : tap_->takeGone()) router_.tapGone(fd, nowNs());  // closed by takeGone (out of epoll)
+    for (int fd : tap_->takeBehind()) watchTap(fd, true);
+}
+
+void Daemon::watchTap(int fd, bool behind) {
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.events = EPOLLIN | EPOLLRDHUP;
+    if (behind) ev.events |= EPOLLOUT;
+    ev.data.u64 = tag(kTapClient, static_cast<uint32_t>(fd));
+    epoll_ctl(ep_, EPOLL_CTL_MOD, fd, &ev);  // fails for one that closed meanwhile: nothing to watch
 }
 
 void Daemon::grabKeyboards() {
@@ -1516,7 +1533,7 @@ int Daemon::run() {
                 }
             }
         }
-        // Tap clients a send found gone: their leases go too.
+        // Tap clients a send found gone: their leases go too. Those that missed packets: watched.
         reapTap();
         // A node went: its number may be another device's by now (core/ScanPlan.h).
         if (scans_.due() && !failed_) scan();

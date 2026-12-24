@@ -139,6 +139,7 @@ bool TapServer::readRequests(int client, std::vector<std::string>* out) {
 }
 
 void TapServer::dropClient(int client) {
+    behind_.erase(client);
     for (std::vector<int>* list : {&clients_, &gone_}) {
         for (size_t i = 0; i < list->size(); ++i) {
             if ((*list)[i] != client) continue;
@@ -160,16 +161,41 @@ std::vector<int> TapServer::takeGone() {
 
 void TapServer::sendPacket(const std::vector<TapRecord>& batch) {
     for (size_t i = 0; i < clients_.size();) {
-        ssize_t n = ::send(clients_[i], batch.data(), batch.size() * sizeof(TapRecord), MSG_DONTWAIT | MSG_NOSIGNAL);
+        const int client = clients_[i];
+        // What it missed is told before anything newer; with no room for that, it misses this one too.
+        if (!tellMissed(client)) {
+            ++i;
+            continue;
+        }
+        ssize_t n = ::send(client, batch.data(), batch.size() * sizeof(TapRecord), MSG_DONTWAIT | MSG_NOSIGNAL);
         if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             // Gone: no longer sent to; takeGone tells the daemon, which gives its lease back
             // (core/Router.h's tapGone), and closes it then.
-            gone_.push_back(clients_[i]);
+            gone_.push_back(client);
             clients_.erase(clients_.begin() + static_cast<long>(i));
             continue;
         }
+        if (n < 0) {
+            behind_.insert(client);
+            newlyBehind_.push_back(client);
+        }
         ++i;
     }
+}
+
+bool TapServer::tellMissed(int client) {
+    if (behind_.count(client) == 0) return true;
+    const TapRecord missed[] = {{kTapPadRecord, kTapKeyboardPlayer, 0}, {EV_SYN, SYN_DROPPED, 0}, {EV_SYN, SYN_REPORT, 0}};
+    const ssize_t n = ::send(client, missed, sizeof missed, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return false;
+    behind_.erase(client);  // told, or gone: the next packet for it finds that out
+    return true;
+}
+
+std::vector<int> TapServer::takeBehind() {
+    std::vector<int> b;
+    b.swap(newlyBehind_);
+    return b;
 }
 
 void TapServer::send(const std::vector<OutEvent>& events, int player, int codes) {

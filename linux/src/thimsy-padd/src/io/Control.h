@@ -36,6 +36,7 @@
 #include <sys/types.h>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -143,10 +144,20 @@ class TapServer {
     std::vector<int> takeGone();
     // Sends the Dev::Tap events as packets, one per SYN_REPORT-ended batch, each starting with
     // the pad record for player, with codes (the device's PadCodes number) as its value. A client
-    // that is too slow misses the packet; a client that is gone is dropped.
+    // that is too slow misses the packet (padd never waits for one) and is told so before anything
+    // else it gets (tellMissed); a client that is gone is dropped.
     void send(const std::vector<OutEvent>& events, int player = 1, int codes = 0);
     // A summon batch (see above).
     void sendSummon(int player, int which, int32_t seq);
+    // Tells a client that missed packets so, as the kernel tells a reader whose queue overflowed: a batch
+    // of player kTapKeyboardPlayer (no pad) with SYN_DROPPED, then SYN_REPORT. The menu then lets go
+    // what it held, as the release may be among what was missed. False while its connection has no room
+    // even for that; true, sending nothing, for a client that missed nothing.
+    bool tellMissed(int client);
+    // The clients that began to miss packets since the last call. The daemon calls tellMissed when their
+    // connection has room again: nothing else may follow that would tell them (a stick let go is the last
+    // event for a while).
+    std::vector<int> takeBehind();
     size_t clients() const { return clients_.size(); }
 
  private:
@@ -157,6 +168,8 @@ class TapServer {
     int spareFd_ = -1;  // given up to turn a client away when there is no other descriptor
     std::vector<int> clients_;
     std::vector<int> gone_;
+    std::set<int> behind_;          // missed a packet and not told yet
+    std::vector<int> newlyBehind_;  // takeBehind's
 };
 
 }  // namespace padd
