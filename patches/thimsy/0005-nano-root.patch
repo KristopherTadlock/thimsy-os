@@ -5157,10 +5157,10 @@ index 00000000000..68f69305099
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.cpp
 new file mode 100644
-index 00000000000..3ac74c480ac
+index 00000000000..5f9e06c1787
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.cpp
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,488 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5225,12 +5225,18 @@ index 00000000000..3ac74c480ac
 +    return it == sessionModes_.end() ? nullptr : &it->second;
 +}
 +
-+// gammaosChoiceLocked (LocalDisplayAdapter.gammaosChoice with gammaosMonitorAutoNativeLocked)
++// gammaosChoiceLocked (LocalDisplayAdapter.gammaosChoice with gammaosMonitorAutoNativeLocked), and Auto
++// takes a 1366 x 768 panel's own mode (roundedNativeMode).
 +Choice Holder::choiceLocked(const Mode* trial, const Mode* stored) {
 +    const bool noNative = !monitor_.key.empty() && store_.noNative.count(monitor_.key) > 0;
-+    return monpolicy::monitorMode(monitor_.modes, monitor_.atConnect, trial, stored, platform_->dual(),
-+                                  platform_->uhd(), noNative ? 0 : monitor_.nativeWidth,
-+                                  noNative ? 0 : monitor_.nativeHeight);
++    const int width = noNative ? 0 : monitor_.nativeWidth, height = noNative ? 0 : monitor_.nativeHeight;
++    const bool dual = platform_->dual(), uhd = platform_->uhd();
++    Choice c = monpolicy::monitorMode(monitor_.modes, monitor_.atConnect, trial, stored, dual, uhd, width, height);
++    if (c.why == monpolicy::kWhyAuto) {
++        const int own = monpolicy::roundedNativeMode(monitor_.modes, dual, uhd, width, height);
++        if (own >= 0) c.index = own;
++    }
++    return c;
 +}
 +
 +// gammaosHeldMode
@@ -5456,7 +5462,9 @@ index 00000000000..3ac74c480ac
 +    if (const Mode* m = heldModeLocked(choiceLocked(nullptr, nullptr))) f.autoMode = *m;
 +    int nw = 0, nh = 0;
 +    if (monpolicy::nativeSize(monitor_.nativeWidth, monitor_.nativeHeight, &nw, &nh)) {
-+        f.nativeWidth = nw;
++        const bool rounded = monpolicy::roundedNativeMode(monitor_.modes, platform_->dual(), platform_->uhd(),
++                                                          monitor_.nativeWidth, monitor_.nativeHeight) >= 0;
++        f.nativeWidth = rounded ? monitor_.nativeWidth : nw;
 +        f.nativeHeight = nh;
 +    }
 +    f.nativeAuto = !(!monitor_.key.empty() && store_.noNative.count(monitor_.key) > 0);
@@ -5643,10 +5651,10 @@ index 00000000000..3ac74c480ac
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.h b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.h
 new file mode 100644
-index 00000000000..835f68d4cd4
+index 00000000000..d6e33ad5c34
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.h
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,168 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5674,6 +5682,8 @@ index 00000000000..835f68d4cd4
 +// Output Resolution (NanoMenuMonitorMode.cpp, NanoMonitorMode.h) reads them as it reads Android's.
 +// One answer is this file's own: keep, auto and forget say "error" when the store cannot be written
 +// (a full card), where system_server, which outlives a game, goes on with what it has in memory.
++// And one pick: Auto runs a 1366 x 768 panel at its own size (monpolicy::roundedNativeMode), which list
++// gives as its native size.
 +//
 +// The firmware's framework keeps doing all of this itself; the firmware compiles this file and never
 +// makes a Holder. Linux makes one in the home Nano (platform/linux/MonitorModes.cpp), which sets the
@@ -5815,10 +5825,10 @@ index 00000000000..835f68d4cd4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.cpp b/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.cpp
 new file mode 100644
-index 00000000000..d9fb461349b
+index 00000000000..b7bd5adf087
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.cpp
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,266 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5944,6 +5954,8 @@ index 00000000000..d9fb461349b
 +                l.nativeWidth = nw;
 +                l.nativeHeight = nh;
 +            }
++        } else if (w[0] == "nativeauto") {
++            l.nativeAuto = w[1] != "off";
 +        } else if (w[0] == "stored" && isMode) {
 +            l.stored = m;
 +        } else if (w[0] == "mode" && isMode) {
@@ -6015,7 +6027,7 @@ index 00000000000..d9fb461349b
 +    return std::string();
 +}
 +
-+std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& current) {
++std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& current, const Mode& native) {
 +    const Mode* kept = nullptr;   // current, when modes has it
 +    for (const Mode& m : modes)
 +        if (sameMode(m, current) && (!kept || std::fabs(m.hz() - current.hz()) < std::fabs(kept->hz() - current.hz())))
@@ -6033,12 +6045,20 @@ index 00000000000..d9fb461349b
 +        }
 +        if (pick) out.push_back(*pick);
 +    }
-+    if (kept && !keptIsEntry) {
++    auto insert = [&out](const Mode& m) {
 +        size_t at = 0;
-+        while (at < out.size() && higher(out[at], *kept)) at++;
-+        out.insert(out.begin() + at, *kept);
-+    }
++        while (at < out.size() && higher(out[at], m)) at++;
++        out.insert(out.begin() + at, m);
++    };
++    if (kept && !keptIsEntry) insert(*kept);
++    if (native.valid() && indexOf(out, native, false) < 0) insert(native);
 +    return out;
++}
++
++Mode skippedNative(const std::vector<Mode>& modes, const List& list) {
++    if (list.nativeAuto) return Mode();
++    const int i = nativeIndex(modes, list.nativeWidth, list.nativeHeight);
++    return i >= 0 && modes[(size_t)i].hz() >= kDualMinHz - 0.5f ? modes[(size_t)i] : Mode();
 +}
 +
 +int indexOf(const std::vector<Mode>& choices, const Mode& current, bool sizesOnly) {
@@ -6077,10 +6097,10 @@ index 00000000000..d9fb461349b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.h b/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.h
 new file mode 100644
-index 00000000000..386bebd3b1d
+index 00000000000..c522ae468e8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.h
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,125 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6145,6 +6165,7 @@ index 00000000000..386bebd3b1d
 +    Mode autoMode;              // what Auto runs the monitor at
 +    int nativeWidth = 0;        // the monitor's native size from its EDID, cropped to 16:9 as Auto
 +    int nativeHeight = 0;       // uses it ("native WxH"); 0 when unknown ("native none")
++    bool nativeAuto = true;     // false: Auto skips the native size since a crash ("nativeauto off")
 +    Mode stored;                // invalid when none is stored
 +    std::vector<Mode> modes;    // the modes offered, largest first, then higher rate
 +};
@@ -6176,8 +6197,15 @@ index 00000000000..386bebd3b1d
 +// modes of two as near); an entry without one is left out. current (invalid for none) is the mode
 +// the user kept: when modes has it, it is its entry's choice, or, when it is no entry's (1080p at
 +// 50 Hz, kept with an earlier build's Refresh Rate), a choice of its own in its place, so the
-+// cursor can start on it. No other mode that is no entry's is a choice.
-+std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& current);
++// cursor can start on it. native (skippedNative's; invalid for none) is a choice in its place in the
++// same way. No other mode that is no entry's is a choice.
++std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& current, const Mode& native = Mode());
++
++// The mode of modes Auto ran list's monitor at until a crash made it skip the native size: at that
++// size, the rate nearest 60 Hz, 50 Hz or more. Invalid while Auto takes the native size, and without
++// such a mode. Choosing it by hand is the only way back to it (OWNER_DECISIONS_43.md autores-8), and a
++// 1366 x 768 or 1680 x 1050 monitor's own mode is no entry's.
++Mode skippedNative(const std::vector<Mode>& modes, const List& list);
 +
 +// The index in choices of the mode matching current (sameMode, or with sizesOnly sameSize), -1 when
 +// none does.
@@ -6200,10 +6228,10 @@ index 00000000000..386bebd3b1d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.cpp b/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.cpp
 new file mode 100644
-index 00000000000..21b1b1d1be7
+index 00000000000..740e9c92526
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.cpp
-@@ -0,0 +1,525 @@
+@@ -0,0 +1,539 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6438,22 +6466,36 @@ index 00000000000..21b1b1d1be7
 +    }
 +}
 +
++// The native step's pick at w x h: the offered mode nearest 60 Hz of 49 Hz or more, -1 for none.
++static int nativeStep(const std::vector<Mode>& modes, int w, int h, bool dual, bool uhd) {
++    int best = -1;
++    for (size_t i = 0; i < modes.size(); i++) {
++        const Mode& m = modes[i];
++        if (m.width != w || m.height != h) continue;
++        if (m.hz < 50.0f - kNominalHz) continue;
++        if (!offered(m.width, m.height, m.hz, dual, uhd)) continue;
++        if (best < 0 || nearest(m.hz, 60.0f) < nearest(modes[(size_t)best].hz, 60.0f)) best = (int)i;
++    }
++    return best;
++}
++
 +int autoMode(const std::vector<Mode>& modes, int atConnect, bool dual, bool uhd, int nativeWidth,
 +             int nativeHeight) {
 +    int w = 0, h = 0;
 +    if (nativeSize(nativeWidth, nativeHeight, &w, &h)) {
 +        autoSize(&w, &h);
-+        int best = -1;
-+        for (size_t i = 0; i < modes.size(); i++) {
-+            const Mode& m = modes[i];
-+            if (m.width != w || m.height != h) continue;
-+            if (m.hz < 50.0f - kNominalHz) continue;
-+            if (!offered(m.width, m.height, m.hz, dual, uhd)) continue;
-+            if (best < 0 || nearest(m.hz, 60.0f) < nearest(modes[(size_t)best].hz, 60.0f)) best = (int)i;
-+        }
++        const int best = nativeStep(modes, w, h, dual, uhd);
 +        if (best >= 0) return best;
 +    }
 +    return autoMode(modes, atConnect, dual, uhd);
++}
++
++int roundedNativeMode(const std::vector<Mode>& modes, bool dual, bool uhd, int nativeWidth, int nativeHeight) {
++    constexpr int kRounding = 8;   // a timing's width is often a multiple of 8 (1368 x 768)
++    int w = 0, h = 0;
++    if (!nativeSize(nativeWidth, nativeHeight, &w, &h)) return -1;
++    if (nativeWidth == w || nativeWidth - w >= kRounding) return -1;
++    return nativeStep(modes, nativeWidth, nativeHeight, dual, uhd);
 +}
 +
 +Choice monitorMode(const std::vector<Mode>& modes, int atConnect, const Mode* trial, const Mode* stored,
@@ -6731,10 +6773,10 @@ index 00000000000..21b1b1d1be7
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.h b/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.h
 new file mode 100644
-index 00000000000..07240ca79fb
+index 00000000000..7d7cfc4f0c7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.h
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,231 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6847,6 +6889,13 @@ index 00000000000..07240ca79fb
 +// 60 Hz among rates of 49 Hz or more; without one (or native 0), autoMode above.
 +int autoMode(const std::vector<Mode>& modes, int atConnect, bool dual, bool uhd, int nativeWidth,
 +             int nativeHeight);
++
++// Linux's own, not in the Java (the fixture holds the functions above to it): the offered mode at a
++// native size that nativeSize crops by a rounding only, chosen as autoMode's native step does; -1 for
++// none. A 1366 x 768 or 854 x 480 panel is 16:9 with its width rounded up; cropped to 1365 or 853 it
++// matches no mode, and Auto would send it 1080p. The RG Cube's driver lists no such mode, a KMS
++// connector lists the monitor's own.
++int roundedNativeMode(const std::vector<Mode>& modes, bool dual, bool uhd, int nativeWidth, int nativeHeight);
 +
 +// The mode a monitor is held at, as an index into its modes, and why (kWhy*).
 +struct Choice {

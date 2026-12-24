@@ -4612,10 +4612,10 @@ index 00000000000..da9a2ffc7ae
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorHolder_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorHolder_test.cpp
 new file mode 100644
-index 00000000000..9eed275e7fb
+index 00000000000..8c6e49f1da1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorHolder_test.cpp
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,392 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4942,6 +4942,43 @@ index 00000000000..9eed275e7fb
 +    EXPECT_NE(std::string::npos, run(next, "list", &status).find("\nnativeauto off\n"));
 +}
 +
++// A 1366 x 768 TV that takes 1080p too: Auto runs it at its own size, under the applying marker as every
++// native pick; a kept mode wins.
++TEST(NanoMonitorHolder, A768pPanelRunsAtItsOwnSize) {
++    FakePlatform p;
++    Holder h(&p);
++    h.start(true);
++    Monitor m = monitor(kKey);
++    m.modes = {mode(1920, 1080, 60), mode(1366, 768, 59.79f), mode(1280, 720, 60)};
++    m.atConnect = 1;
++    m.nativeWidth = 1366;
++    m.nativeHeight = 768;
++    h.connected(m);
++    EXPECT_EQ(1, h.heldIndex());
++    EXPECT_EQ("1366x768@59.79;auto", h.propValue());
++    EXPECT_EQ("applying " + kKey + "\n", p.stored());
++
++    // A crash before it got through: 1080p from then on.
++    Holder next(&p);
++    next.start(false);
++    next.connected(m);
++    EXPECT_EQ(0, next.heldIndex());
++    next.activeChanged(next.heldIndex());
++    int status = -1;
++    // The list names the TV's own size, for Output Resolution to offer it; tried and kept, it is back.
++    EXPECT_NE(std::string::npos, run(next, "list", &status).find("\nnative 1366x768\nnativeauto off\n"));
++    EXPECT_EQ("trial 1366x768@59.79 15 1920x1080@60\n", tryOn(next, p, "1366 768 59.79", true, &status));
++    EXPECT_EQ("kept 1366x768@59.79\n", run(next, "keep", &status));
++    EXPECT_EQ("1366x768@59.79;user", next.propValue());
++
++    FakePlatform kept;
++    kept.store = "mode " + kKey + " 1280x720@60\n";
++    Holder user(&kept);
++    user.start(true);
++    user.connected(m);
++    EXPECT_EQ("1280x720@60;user", user.propValue());
++}
++
 +// The store cannot be written (a full card): the verbs that change a stored mode say so and change nothing,
 +// as the next Nano reads the old store.
 +TEST(NanoMonitorHolder, AStoreThatCannotBeWritten) {
@@ -4973,10 +5010,10 @@ index 00000000000..9eed275e7fb
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorMode_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorMode_test.cpp
 new file mode 100644
-index 00000000000..b4cc721dcf2
+index 00000000000..19d2a120190
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorMode_test.cpp
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,331 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoMonitorMode.h"
@@ -5182,6 +5219,37 @@ index 00000000000..b4cc721dcf2
 +              texts(monmode::entryChoices(l.modes, monmode::Mode())));
 +}
 +
++// After a crash within 20 s of a connect Auto skips the monitor's own size: the list offers it then, or
++// nothing would bring it back.
++TEST(MonitorMode, OffersTheNativeModeAutoSkips) {
++    const std::string tv = "held 1920x1080@60 auto\nauto 1920x1080@60\nnative 1366x768\n";
++    const std::string modes = "mode 1920x1080@60\nmode 1366x768@75\nmode 1366x768@59.79\nmode 1280x720@60\n";
++    const monmode::Mode none;
++    monmode::List l;
++    ASSERT_TRUE(monmode::parseList(tv + "nativeauto off\n" + modes, &l));
++    const auto all = monmode::entryChoices(l.modes, none, monmode::skippedNative(l.modes, l));
++    EXPECT_EQ(texts(all), (std::vector<std::string>{"1920x1080@60", "1366x768@59.79", "1280x720@60"}));
++    EXPECT_EQ(monmode::nativeIndex(all, l.nativeWidth, l.nativeHeight), 1);
++    // Kept, it is listed once.
++    const monmode::Mode own = mode("1366x768@59.79");
++    EXPECT_EQ(texts(monmode::entryChoices(l.modes, own, monmode::skippedNative(l.modes, l))), texts(all));
++    // While Auto takes it, or from a framework that doesn't say: the entries only.
++    for (const char* line : {"nativeauto on\n", ""}) {
++        ASSERT_TRUE(monmode::parseList(tv + line + modes, &l)) << line;
++        EXPECT_FALSE(monmode::skippedNative(l.modes, l).valid()) << line;
++    }
++    // An entry's size is that entry; a size with only a film rate, or none known, was never Auto's.
++    ASSERT_TRUE(monmode::parseList("held 1920x1080@60 auto\nnative 2560x1440\nnativeauto off\n"
++                                   "mode 2560x1440@60\nmode 1920x1080@60\n", &l));
++    EXPECT_EQ(texts(monmode::entryChoices(l.modes, none, monmode::skippedNative(l.modes, l))),
++              (std::vector<std::string>{"2560x1440@60", "1920x1080@60"}));
++    ASSERT_TRUE(monmode::parseList("held 1920x1080@60 auto\nnative 1366x768\nnativeauto off\n"
++                                   "mode 1920x1080@60\nmode 1366x768@24\n", &l));
++    EXPECT_FALSE(monmode::skippedNative(l.modes, l).valid());
++    ASSERT_TRUE(monmode::parseList("held 1920x1080@60 auto\nnative none\nnativeauto off\nmode 1920x1080@60\n", &l));
++    EXPECT_FALSE(monmode::skippedNative(l.modes, l).valid());
++}
++
 +TEST(MonitorMode, LabelsTheEntries) {
 +    EXPECT_EQ(monmode::entryLabel(mode("3840x2160@60")), "4K60 (4:2:0)");
 +    EXPECT_EQ(monmode::entryLabel(mode("3840x2160@59.94")), "4K60 (4:2:0)");
@@ -5279,10 +5347,10 @@ index 00000000000..b4cc721dcf2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorPolicy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorPolicy_test.cpp
 new file mode 100644
-index 00000000000..6e47da13673
+index 00000000000..b91063a1e99
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorPolicy_test.cpp
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,343 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5550,6 +5618,21 @@ index 00000000000..6e47da13673
 +    ASSERT_TRUE(monpolicy::nativeSize(3440, 1440, &w, &h));
 +    EXPECT_EQ("2560x1440", sizeText(true, w, h));
 +    EXPECT_FALSE(monpolicy::nativeSize(0, 1080, &w, &h));
++}
++
++// Linux's own step (the Java crops 1366 x 768 to 1365 x 768, which no monitor lists).
++TEST(NanoMonitorPolicy, RoundedNativeMode) {
++    const std::vector<Mode> m = {{1920, 1080, 60}, {1366, 768, 75}, {1366, 768, 59.79f}, {1360, 768, 60},
++                                 {854, 480, 60}, {3440, 1440, 60}};
++    EXPECT_EQ(2, monpolicy::roundedNativeMode(m, false, false, 1366, 768));
++    EXPECT_EQ(4, monpolicy::roundedNativeMode(m, false, false, 854, 480));
++    // An ultrawide is cropped, not rounded; a size that isn't cropped is autoMode's.
++    EXPECT_EQ(-1, monpolicy::roundedNativeMode(m, false, false, 3440, 1440));
++    EXPECT_EQ(-1, monpolicy::roundedNativeMode(m, false, false, 1360, 768));
++    EXPECT_EQ(3, monpolicy::autoMode(m, -1, false, false, 1360, 768));
++    EXPECT_EQ(-1, monpolicy::roundedNativeMode(m, false, false, 0, 0));
++    // Not listed, or only at a film rate: Auto's own steps.
++    EXPECT_EQ(-1, monpolicy::roundedNativeMode({{1920, 1080, 60}, {1366, 768, 24}}, false, false, 1366, 768));
 +}
 +
 +TEST(NanoMonitorPolicy, Sha256KnownVectors) {
