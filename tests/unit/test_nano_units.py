@@ -2226,7 +2226,7 @@ class ScrapeSkipWiring(util.TestCase):
 
     def test_the_scrape_service_stays_awake(self):
         """Item scrapewait (build 44): the scrape service holds the timed nano_scrape wakelock from its
-        start, armed again by the progress reporter and let go at both exits; init gives it
+        start, armed again by the progress reporter and let go at every exit; init gives it
         BLOCK_SUSPEND. Every wait is kScrapeRecheckSecs (24 hours), the missing extra media's too."""
         patch = util.thimsy_patch(text=True)
         worker, home, plan = (nano_side(patch, rel) for rel in (
@@ -2243,9 +2243,14 @@ class ScrapeSkipWiring(util.TestCase):
         self.assertIn('    writeWakeNode("/sys/power/wake_unlock", kScrapeWakeLock);\n', worker)
         main = worker[worker.index("int main() {"):]
         self.assertTrue(main.startswith("int main() {\n    Run run;\n    stayAwake(&run.awakeMs);"))
-        self.assertEqual(main.count("sleepAllowed();"), 2)
-        self.assertLess(main.index("writeProgress(run.p);\n                sleepAllowed();\n                return 1;"),
-                        main.index("return 1;"))
+        self.assertEqual(main.count("sleepAllowed();"), 3)
+        # Nothing to scrape: the last run's results and progress, which a home may still have to read, stay.
+        early = main[:main.index("return 1;")]
+        self.assertIn("claimed = claimRequest(run.token);", early)
+        self.assertTrue(early.rstrip().endswith("sleepAllowed();"))
+        for writes in ("O_TRUNC", "writeProgress("):
+            self.assertNotIn(writes, early)
+        self.assertIn("            writeProgress(run.p);\n            sleepAllowed();\n            return 1;\n", main)
         self.assertLess(main.rindex("writeProgress(run.p);"), main.rindex("sleepAllowed();"))
         self.assertLess(main.rindex("sleepAllowed();"), main.rindex("return 0;"))
         reporter = worker[worker.index("    void reporter() {"):worker.index("    void go();")]

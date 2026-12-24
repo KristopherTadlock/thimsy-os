@@ -434,11 +434,21 @@ int main() {
     char token[PROPERTY_VALUE_MAX] = {};
     property_get(kRunProp, token, "");
     run.token = token[0] && validRunToken(token) ? token : "none";
+    std::string claimed;
     {
         // Said to run from the start, under the lock: a home starting a scrape while the first
         // request is read adds to this run rather than clearing its queue. The results go first:
         // a home reads them only once the progress names this run.
         QueueLock lock;
+        claimed = claimRequest(run.token);
+        if (claimed.empty()) {
+            // Started once more for a run that is over (two homes can both start one that waits). The results
+            // and the progress stay as they are: a home may still have to read them. A home whose own start
+            // this was says so itself when no progress names its run.
+            ALOGE("no queue to scrape");
+            sleepAllowed();
+            return 1;
+        }
         run.resultsFd = open(kResultsPath, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0600);
         if (run.resultsFd < 0) ALOGE("cannot write %s: %s", kResultsPath, strerror(errno));
         run.p.run = run.token;
@@ -447,24 +457,20 @@ int main() {
         writeProgress(run.p);
     }
     for (;;) {
-        std::string claimed;
-        {
-            QueueLock lock;
-            claimed = claimRequest(run.token);
-            if (claimed.empty()) {
-                ALOGE("no queue to scrape");
-                if (run.resultsFd >= 0) close(run.resultsFd);
-                run.p.running = false;
-                run.p.error = "The scrape could not be started.";
-                writeProgress(run.p);
-                sleepAllowed();
-                return 1;
-            }
-        }
         const bool read = readClaimed(claimed, &run.q);
         unlink(claimed.c_str());   // before the total counts the waiting requests
         if (read) break;
         run.p.error = "A scrape request could not be read.";
+        QueueLock lock;
+        claimed = claimRequest(run.token);
+        if (claimed.empty()) {
+            if (run.resultsFd >= 0) close(run.resultsFd);
+            run.p.running = false;
+            run.p.error = "The scrape could not be started.";
+            writeProgress(run.p);
+            sleepAllowed();
+            return 1;
+        }
     }
     run.prepare();
     cancelRequested(run);   // a cancel while it started
@@ -477,7 +483,6 @@ int main() {
         // The next request, or the end. The end is written before the lock is let go: a home
         // adding a request after that sees the run ended and starts a new one.
         for (;;) {
-            std::string claimed;
             {
                 QueueLock lock;
                 // Under m too: the reporter's count never sees a request between its two names.
