@@ -1834,23 +1834,38 @@ std::vector<std::pair<int, std::string>> takeButton(const std::vector<ButtonRow>
     std::vector<std::pair<int, std::string>> out;
     if (row < 0 || row >= (int)rows.size() || value == "NONE") return out;
     const std::string old = rows[row].value;
-    for (int i = 0; i < (int)rows.size(); i++) {
-        if (i == row || !sameButton(rows[i].value, value, m)) continue;
-        std::string give = inRowWords(old, rows[i].buttonMap, m);
-        if (give.empty() || (give != "NONE" && sameButton(give, value, m))) give = "NONE";
-        if (give == "NONE" && rows[i].buttonMap) {
-            // The first face button no other row holds once the change is made.
-            for (const auto& f : kFaceSettings) {
-                if (!m.has(f.first)) continue;
-                bool held = false;
-                for (int j = 0; j < (int)rows.size() && !held; j++) {
-                    if (j == i) continue;
-                    held = settingButton(j == row ? value : rows[j].value, m) == f.first;
+    std::vector<ButtonRow> now = rows;   // the rows as they are once the change is made
+    now[row].value = value;
+    // The hotkeys first: ABXY Swap moves them (keycodes) and not the rows by position, so a hotkey and a
+    // position row may have come to share a button. As at start (migrateButtonMap), the hotkey keeps it.
+    for (const bool byPosition : {false, true}) {
+        for (int i = 0; i < (int)rows.size(); i++) {
+            if (i == row || rows[i].buttonMap != byPosition) continue;
+            // Another row has v's button. A hotkey asks the hotkeys and the changed row only.
+            auto held = [&](const std::string& v) {
+                for (int j = 0; j < (int)now.size(); j++) {
+                    if (j == i || (!byPosition && j != row && now[j].buttonMap)) continue;
+                    if (sameButton(now[j].value, v, m)) return true;
                 }
-                if (!held) { give = f.second; break; }
+                return false;
+            };
+            const bool taken = sameButton(rows[i].value, value, m);
+            // The changed row shared its old button with this one, and a hotkey was given it above.
+            const bool left = byPosition && sameButton(rows[i].value, old, m) && held(rows[i].value);
+            if (!taken && !left) continue;
+            std::string give = inRowWords(old, byPosition, m);
+            if (give.empty() || held(give)) give = "NONE";
+            if (give == "NONE" && byPosition) {
+                // The first face button no other row holds.
+                for (const auto& f : kFaceSettings) {
+                    if (!m.has(f.first) || held(f.second)) continue;
+                    give = f.second;
+                    break;
+                }
             }
+            now[i].value = give;
+            out.push_back({i, give});
         }
-        out.push_back({i, give});
     }
     return out;
 }

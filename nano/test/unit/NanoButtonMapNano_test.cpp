@@ -257,6 +257,23 @@ TEST(ButtonMapTake, HotkeysAmongThemselvesAndTheMapsOnlyButtons) {
     EXPECT_TRUE(takeButton(hotkeyRows("FACE_SOUTH"), 9, "BUTTON_A", m).empty());
 }
 
+// ABXY Swap moves the hotkeys, which are keycodes, and not the rows by position: Save set to the right
+// button is on the bottom one, the Button Map's, once the swap is on.
+TEST(ButtonMapTake, RowsTheSwapPutOnOneButtonPartWays) {
+    const PadModel m = builtin(true, true);
+    const auto rows = hotkeyRows("FACE_SOUTH", "BUTTON_B");
+    ASSERT_TRUE(sameButton(rows[0].value, rows[5].value, m));
+    using Takes = std::vector<std::pair<int, std::string>>;
+    // Load takes that button: Save gets Load's L1, and the map a free face button, not L1 too.
+    EXPECT_EQ((Takes{{0, "BUTTON_L1"}, {5, "FACE_EAST"}}), takeButton(rows, 1, "BUTTON_B", m));
+    // Save leaves it for Load's L1: Load gets it, and the map moves off it.
+    EXPECT_EQ((Takes{{1, "BUTTON_B"}, {5, "FACE_EAST"}}), takeButton(rows, 0, "BUTTON_L1", m));
+    // The map leaves it for Load's L1: Save has it still, so Load is off.
+    EXPECT_EQ((Takes{{1, "NONE"}}), takeButton(rows, 5, "BUTTON_L1", m));
+    // Neither for a button nothing holds.
+    EXPECT_TRUE(takeButton(rows, 0, "BUTTON_THUMBL", m).empty());
+}
+
 TEST(ButtonMapTake, MigrationAtStart) {
     // A Save hotkey already on the bottom button keeps it; the map moves to the right button.
     std::string log;
