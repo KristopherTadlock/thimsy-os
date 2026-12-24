@@ -1587,7 +1587,9 @@ class HostTests(util.TestCase):
                      "ScrapePlan.AHandPickedCoverStaysManual", "ScrapePlan.MissingExtraMediaWaits24Hours",
                      "ScrapePlan.TheScrapeServiceStaysAwake", "ScrapePlan.ACoverThatDidNotArriveIsAskedForAgain",
                      "ScrapePlan.WhatAGameLacksIsAskedForUnderTheNameItWasFoundBy",
-                     "ScrapePlan.ACoverFetchedLaterKeepsTheWaitForExtraMedia"):
+                     "ScrapePlan.ACoverFetchedLaterKeepsTheWaitForExtraMedia",
+                     "ScrapePlan.ATitleTypedOrACoverResetTakesTheSearchNameBack",
+                     "ScrapePlan.MissingExtraMediaWaitsOnlyForTheSameGame"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
 
@@ -2225,6 +2227,18 @@ class ScrapeSkipWiring(util.TestCase):
                       home)
         self.assertIn("                query = nanoscraper::searchName(", home)
         self.assertIn("            j.queryName = query;\n", home)
+        # Edit Title and Reset Boxart take that name back; the wait for extra media is the same game's only.
+        menu = nano_side(patch, "NanoMenuPS3Menu.cpp")
+        title = menu[menu.index('openOskForPassword("Edit Title"'):]
+        title = title[:title.index("mPs3CatsStale = true;")]
+        self.assertIn("nanoscraper::forgetSearch(!e.box.empty() || !e.fan.empty(), &e.search, &e.artLater);\n"
+                      "                saveScrapeIndex();\n", title)
+        reset = home[home.index("void NanoMenu::resetBoxart("):home.index("bool NanoMenu::scraperBoxartEnabled()")]
+        self.assertLess(reset.index("e.box.clear();"), reset.index("nanoscraper::forgetSearch(!e.fan.empty(), "))
+        self.assertIn("nanoscraper::sameGameAsked(it->second.search, it->second.notFound, e.search)) {\n"
+                      "                missing = it->second.extrasMissing;\n", home)
+        self.assertIn("            scrapeJobAddExtras(sysIdx, j, extraTypes, overwrite,\n"
+                      "                               it != mScrapeIndex.end() && it->second.notFound.at > 0);\n", home)
         # Only the full scrape checks it: Scrape This Game builds its job without it.
         self.assertEqual(home.count("notFoundWaits("), 1)
         # Only a real answer is "not found".

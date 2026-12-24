@@ -342,12 +342,29 @@ TEST(ScrapePlan, WhatAGameLacksIsAskedForUnderTheNameItWasFoundBy) {
     EXPECT_EQ("Right Name", searchName(true, 1, "Right Name", ""));
     EXPECT_EQ("Right Name", searchName(true, 0, "Right Name", "My Title"));   // extra media turned on since
     EXPECT_EQ("Right Name", searchName(false, 3, "Right Name", ""));          // no picture arrived
+    EXPECT_EQ("Right Name", searchName(false, 3, "Right Name", "My Title"));  // nor for a game renamed before
     EXPECT_EQ("", searchName(true, 1, "", "My Title"));                       // found by its file, renamed since
-    // The title the user typed: for a game not found yet, a wrong one without art, an older build's entry.
+    // The title the user typed: for a game not found yet, and an older build's entry.
     EXPECT_EQ("My Title", searchName(false, 0, "", "My Title"));
-    EXPECT_EQ("My Title", searchName(false, 3, "Wrong Name", "My Title"));
     EXPECT_EQ("My Title", searchName(true, 0, "", "My Title"));
     EXPECT_EQ("", searchName(true, 0, "", ""));
+}
+
+// The name found the wrong game and no picture of it is there: Edit Title or Reset Boxart takes it back.
+TEST(ScrapePlan, ATitleTypedOrACoverResetTakesTheSearchNameBack) {
+    std::string search = "Wrong Name";
+    int later = 3;
+    forgetSearch(false, &search, &later);
+    EXPECT_EQ("", search);
+    EXPECT_EQ(0, later);
+    EXPECT_EQ("My Title", searchName(false, later, search, "My Title"));   // typed
+    EXPECT_EQ("", searchName(false, later, search, ""));                   // emptied: the file name
+    // A game with art renamed: its missing cover is still asked for under the name that found it.
+    search = "Right Name";
+    later = 1;
+    forgetSearch(true, &search, &later);
+    EXPECT_EQ("Right Name", searchName(true, later, search, "My Title"));
+    EXPECT_EQ(1, later);
 }
 
 // Titles the user typed are dropped only for a game that is surely gone, never for a card that is out.
@@ -383,6 +400,16 @@ TEST(ScrapePlan, ACoverFetchedLaterKeepsTheWaitForExtraMedia) {
     EXPECT_EQ(kNow + 900, at);
     noteExtras(&missing, &at, 6, 4, kNow + kDay);   // the video is there now
     EXPECT_EQ(4, missing);
+}
+
+// What another game lacked, or a game the service did not know, says nothing about the one found now.
+TEST(ScrapePlan, MissingExtraMediaWaitsOnlyForTheSameGame) {
+    EXPECT_TRUE(sameGameAsked("", NotFoundNote(), ""));                      // its cover came later
+    EXPECT_TRUE(sameGameAsked("Right Name", NotFoundNote(), "Right Name"));
+    EXPECT_FALSE(sameGameAsked("", NotFoundNote(), "My Title"));             // the file name found another game
+    EXPECT_FALSE(sameGameAsked("Wrong Name", NotFoundNote(), ""));
+    EXPECT_FALSE(sameGameAsked("", note(kNow), "My Title"));                 // not found, renamed, found
+    EXPECT_FALSE(sameGameAsked("", note(kNow), ""));                         // not found, platform set, found
 }
 
 TEST(ScrapePlan, OnlyPicturesAreDeletedAsArt) {

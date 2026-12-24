@@ -786,6 +786,7 @@ void NanoMenu::resetBoxart(const std::string& romPath) {
         if (!(e.artKept & 1)) gone.insert(e.box);   // a picture the ES-DE folder had stays
         e.artKept &= ~1;
         e.box.clear();
+        nanoscraper::forgetSearch(!e.fan.empty(), &e.search, &e.artLater);   // its name may have found the wrong game
         // Nothing else worth keeping (no fanart, no metadata) -> drop the entry entirely.
         if (e.fan.empty() && e.synopsis.empty() && e.genre.empty() && e.players.empty()
             && e.rating.empty() && e.releaseDate.empty() && e.developer.empty()
@@ -1480,8 +1481,8 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
             // waits 24 hours (Overwrite and Scrape This Game ask again).
             const std::string* ov = romNameOverrideFor(rom);
             auto it = mScrapeIndex.find(rom);
-            // The search name: the title the user typed, so a corrected one can match, else the file
-            // name; what is missing of a game that has art is asked for as the rest of it was.
+            // The search name: what the game was found under, else the title the user typed, so a
+            // corrected one can match, else the file name (searchName).
             std::string query = ov ? *ov : std::string();
             if (!overwrite && it != mScrapeIndex.end())
                 query = nanoscraper::searchName(!it->second.box.empty() || !it->second.fan.empty(),
@@ -1497,7 +1498,9 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
             ScrapeJob j;
             j.romPath = rom;
             j.engine = (int)eng;
-            scrapeJobAddExtras(sysIdx, j, extraTypes, overwrite, false);
+            // A game the service did not know is asked about another way now: its extra media too.
+            scrapeJobAddExtras(sysIdx, j, extraTypes, overwrite,
+                               it != mScrapeIndex.end() && it->second.notFound.at > 0);
             // The game's metadata wherever it is: Nano's index entry, or its ES-DE gamelist entry
             // (scrape44-9). Missing, the service looks it up even with all its art there.
             const ScrapeEntry* se = it != mScrapeIndex.end() ? &it->second : nullptr;
@@ -1562,8 +1565,8 @@ std::vector<int> NanoMenu::scrapeEnabledExtras() const {
 
 // The extra media of types the job's service offers, each with the folders a copy may already be in
 // (checked by the worker, so no file access here). Overwrite fetches them again. Media the service
-// did not have last time is not asked for again for 24 hours, unless recheck (one game, on request)
-// or Overwrite (extrasMissingWaits).
+// did not have last time is not asked for again for 24 hours, unless recheck (one game on request, or
+// one the service did not know) or Overwrite (extrasMissingWaits).
 void NanoMenu::scrapeJobAddExtras(int sysIdx, ScrapeJob& j, const std::vector<int>& types, bool overwrite,
                                   bool recheck) {
     if (types.empty()) return;
@@ -1819,7 +1822,9 @@ void NanoMenu::scraperDrainResults() {
             e.extrasOnly = false;
             int missing = 0;
             long long checkedAt = 0;
-            if (it != mScrapeIndex.end() && !e.metaForce) {   // Overwrite or one game on request starts anew
+            // Overwrite, one game on request, or a name that may have found another game starts anew.
+            if (it != mScrapeIndex.end() && !e.metaForce &&
+                nanoscraper::sameGameAsked(it->second.search, it->second.notFound, e.search)) {
                 missing = it->second.extrasMissing;
                 checkedAt = it->second.extrasCheckedAt;
             }
