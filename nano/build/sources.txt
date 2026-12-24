@@ -399,7 +399,7 @@ NanoScummvmList.cpp
 
 # nano-rescue's shared files that [core] does not hold, for thimsy-rescue (RESCUE, CU-W40-D13-1):
 # the CPU Quick Menu's core, its text and its CPU raster (its binder suspend client is [firmware]'s). Its Linux files (platform/linux/rescue/) are in
-# [linux] through sources.d/rescue.txt; NanoDeviceKeys.cpp, NanoJson.cpp, NanoI18n.cpp and NanoBidi.cpp come from [core].
+# [linux] through sources.d/rescue.txt; NanoDeviceKeys.cpp, NanoJson.cpp, NanoI18n.cpp, NanoBidi.cpp and NanoTextWrap.cpp come from [core].
 [rescue]
 NanoRescueCore.cpp
 NanoRescueText.cpp

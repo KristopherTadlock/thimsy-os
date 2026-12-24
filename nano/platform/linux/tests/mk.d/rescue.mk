@@ -9,4 +9,4 @@
 # built by CMake's thimsy-rescue target only.
 PLAT_TESTS += rescue_test
 PLAT_SRCS_rescue_test := rescue/RescueLinux.cpp rescue/RescueSocket.cpp GamePause.cpp ControlKeys.cpp InputPolicy.cpp
-PLAT_NANO_SRCS_rescue_test := NanoRescueCore.cpp NanoCpuRaster.cpp NanoJson.cpp
+PLAT_NANO_SRCS_rescue_test := NanoRescueCore.cpp NanoCpuRaster.cpp NanoTextWrap.cpp NanoJson.cpp

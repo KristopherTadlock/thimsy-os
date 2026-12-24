@@ -118,9 +118,10 @@ public:
     static int scaleFor(int pxHeight) { return pxHeight < 16 ? 1 : pxHeight < 512 ? pxHeight / 16 : 32; }
 };
 
-// Breaks text into lines no wider than maxW at pxHeight, at spaces; a word wider than maxW gets a line
-// of its own (it is clipped when drawn). At most maxLines lines; the last one ends with "..." when
-// text was left out.
+// Breaks text into lines no wider than maxW at pxHeight, by the rules of Nano's other wrapped text
+// (NanoTextWrap.h): at spaces, between Chinese and Japanese characters, and inside a word or a Thai
+// phrase wider than a line on its own. A '\n' counts as a space. At most maxLines lines (0: all); the
+// last one ends with "..." when text was left out.
 std::vector<std::string> wrap(TextRasterizer& tr, const std::string& text, int maxW, int pxHeight, int maxLines);
 
 // ---- Layout -------------------------------------------------------------------------------------

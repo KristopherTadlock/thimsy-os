@@ -192,12 +192,28 @@ TEST(CpuRaster, LongTextWraps) {
     ASSERT_EQ(lines.size(), 2u);
     EXPECT_EQ(lines[1].substr(lines[1].size() - 3), "...");
     EXPECT_LE(bt.measure(lines[1], px), 10 * 8);
-    // A single word wider than the line gets a line of its own.
-    lines = wrap(bt, "a Supercalifragilistic b", 8 * 8, px, 0);
-    ASSERT_EQ(lines.size(), 3u);
-    EXPECT_EQ(lines[1], "Supercalifragilistic");
+    // A single word wider than the line goes on over the next lines: nothing is cut off at the edge.
+    EXPECT_EQ(wrap(bt, "a Supercalifragilistic b", 8 * 8, px, 0),
+              (std::vector<std::string>{"a", "Supercal", "ifragili", "stic b"}));
+    // A line break in the text is a space.
+    EXPECT_EQ(wrap(bt, "a\nb", 8 * 8, px, 0), std::vector<std::string>{"a b"});
     // Empty text: no lines.
     EXPECT_TRUE(wrap(bt, "", 100, px, 2).empty());
+}
+
+// Japanese, Chinese and Thai have no spaces between words: broken only at spaces, the Power Off
+// dialog's one long line ran past its box, and "will be lost" with it.
+TEST(CpuRaster, TextWithoutSpacesWraps) {
+    BitmapText bt;
+    const int px = 16;   // 8 pixels a character
+    EXPECT_EQ(wrap(bt, "システムの電源をオフにします。保存していない内容は失われます。", 21 * 8, px, 3),
+              (std::vector<std::string>{"システムの電源をオフにします。保存していな", "い内容は失われます。"}));
+    // No line starts with the closing full stop.
+    EXPECT_EQ(wrap(bt, "系统将关闭电源。所有未保存的内容都将丢失。", 20 * 8, px, 3),
+              (std::vector<std::string>{"系统将关闭电源。所有未保存的内容都将丢", "失。"}));
+    // Thai breaks at its spaces first, and never between a letter and its mark.
+    EXPECT_EQ(wrap(bt, "ระบบจะปิดเครื่อง สิ่งที่คุณยังไม่ได้บันทึกจะหายไป", 16 * 8, px, 3),
+              (std::vector<std::string>{"ระบบจะปิดเครื่อง", "สิ่งที่คุณยังไม่", "ได้บันทึกจะหายไป"}));
 }
 
 TEST(CpuRaster, FillsAndFramesStayInsideTheirRectangle) {
@@ -414,5 +430,8 @@ TEST(CpuRaster, AVeryLongNameStaysSmall) {
     EXPECT_EQ(img.h, 64);
     EXPECT_EQ(bt.measure(name, 64), 100000 * 8 * 4);
     EXPECT_EQ(bt.render("A", 1 << 20).h, 512);
-    EXPECT_EQ(wrap(bt, name, 40 * 8, 16, 3).size(), 1u);
+    const std::vector<std::string> lines = wrap(bt, name, 40 * 8, 16, 3);
+    ASSERT_EQ(lines.size(), 3u);
+    EXPECT_EQ(lines[0], std::string(40, 'a'));
+    EXPECT_EQ(lines[2], std::string(37, 'a') + "...");
 }

@@ -21,6 +21,7 @@
 #include <algorithm>
 
 #include "NanoBitmapFont.h"
+#include "NanoTextWrap.h"
 
 namespace android {
 namespace nanoraster {
@@ -171,60 +172,14 @@ int BitmapText::measure(const std::string& utf8, int pxHeight) {
 }
 
 std::vector<std::string> wrap(TextRasterizer& tr, const std::string& text, int maxW, int pxHeight, int maxLines) {
-    std::vector<std::string> words;
-    {
-        std::string cur;
-        // A message is a few lines; the rest of a text of megabytes would be measured word by word.
-        size_t end = std::min<size_t>(text.size(), 8192);
-        while (end < text.size() && end > 0 && ((unsigned char)text[end] & 0xC0) == 0x80) end--;
-        for (size_t c = 0; c < end; c++) {
-            const char ch = text[c];
-            if (ch == ' ' || ch == '\n') {
-                if (!cur.empty()) words.push_back(cur);
-                cur.clear();
-            } else {
-                cur.push_back(ch);
-            }
-        }
-        if (!cur.empty()) words.push_back(cur);
-    }
-    std::vector<std::string> lines;
-    std::string line;
-    size_t used = 0;
-    for (size_t i = 0; i < words.size(); i++) {
-        const std::string cand = line.empty() ? words[i] : line + " " + words[i];
-        if (line.empty() || tr.measure(cand, pxHeight) <= maxW) {
-            line = cand;
-            used = i + 1;
-            continue;
-        }
-        lines.push_back(line);
-        if (maxLines > 0 && (int)lines.size() >= maxLines) break;
-        line = words[i];
-        used = i + 1;
-    }
-    if (!line.empty() && (maxLines <= 0 || (int)lines.size() < maxLines)) {
-        lines.push_back(line);
-    }
-    if (used < words.size() && !lines.empty()) {
-        // Something was left out: end the last line with "..." and make it fit.
-        std::string& last = lines.back();
-        std::string trial = last + "...";
-        while (tr.measure(trial, pxHeight) > maxW && !last.empty()) {
-            const size_t sp = last.find_last_of(' ');
-            if (sp == std::string::npos) {
-                // One long word: drop whole code points from its end.
-                size_t cut = last.size() - 1;
-                while (cut > 0 && ((unsigned char)last[cut] & 0xC0) == 0x80) cut--;
-                last.erase(cut);
-            } else {
-                last.erase(sp);
-            }
-            trial = last + "...";
-        }
-        last = trial;
-    }
-    return lines;
+    // A message is a few lines; the rest of a text of megabytes would be measured word by word.
+    size_t end = std::min<size_t>(text.size(), 8192);
+    while (end < text.size() && end > 0 && ((unsigned char)text[end] & 0xC0) == 0x80) end--;
+    std::string flat = text.substr(0, end);
+    std::replace(flat.begin(), flat.end(), '\n', ' ');
+    const textwrap::Measure meas = [&tr, pxHeight](const std::string& s) { return (float)tr.measure(s, pxHeight); };
+    const std::vector<std::string> lines = textwrap::wrap(flat, (float)maxW, meas);
+    return maxLines > 0 ? textwrap::clip(lines, (size_t)maxLines, (float)maxW, meas) : lines;
 }
 
 int scaleFor(int lw, int lh) {

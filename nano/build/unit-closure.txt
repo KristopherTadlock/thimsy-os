@@ -21,7 +21,7 @@ NanoCanvasTurn_test	-	-
 NanoCatalog_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoLaunch.cpp NanoSystemsHeal.cpp platform/firmware/StorageNames.cpp	@ps3xmb
 NanoCloseLabel_test	-	-
 NanoConfirm_test	-	-
-NanoCpuRaster_test	NanoCpuRaster.cpp	-
+NanoCpuRaster_test	NanoTextWrap.cpp NanoCpuRaster.cpp	-
 NanoDebugGate_test	-	-
 NanoDeviceKeys_test	NanoJson.cpp NanoDeviceKeys.cpp	-
 NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	zlib.h
@@ -74,7 +74,7 @@ NanoRescueInput_test	-	-
 NanoRescueMenu_test	-	-
 NanoRescueProcs_test	-	-
 NanoRescueShm_test	-	-
-NanoRescueText_test	NanoBidi.cpp NanoJson.cpp NanoI18n.cpp NanoCpuRaster.cpp NanoRescueText.cpp	ft2build.h
+NanoRescueText_test	NanoBidi.cpp NanoJson.cpp NanoI18n.cpp NanoTextWrap.cpp NanoCpuRaster.cpp NanoRescueText.cpp	ft2build.h
 NanoRetroArchCmd_test	-	-
 NanoReturnPlace_test	-	-
 NanoRomSeed_test	NanoRomSeed.cpp platform/firmware/StorageNames.cpp	-

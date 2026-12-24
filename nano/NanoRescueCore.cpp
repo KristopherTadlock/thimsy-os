@@ -40,6 +40,19 @@ std::string format1(const std::string& fmt, const std::string& arg) {
     return fmt.substr(0, p) + arg + fmt.substr(p + len);
 }
 
+std::vector<std::string> dialogBody(nanoraster::TextRasterizer& text, const std::string& fmt,
+                                    const std::string& name, int maxW, int pxHeight) {
+    std::string shown = name;
+    for (int quarters = 4;; quarters--) {
+        const std::vector<std::string> lines =
+                nanoraster::wrap(text, format1(fmt, shown), maxW, pxHeight, quarters > 0 ? 0 : kDialogBodyLines);
+        if (lines.size() <= (size_t)kDialogBodyLines) return lines;
+        // The name cut to one line, then to three, two and one quarters of it.
+        const std::vector<std::string> cut = nanoraster::wrap(text, name, maxW * quarters / 4, pxHeight, 1);
+        if (!cut.empty()) shown = cut.front();
+    }
+}
+
 static const char* verdictName(Verdict v) {
     switch (v) {
         case Verdict::None: return "none";
@@ -278,11 +291,11 @@ void Core::paint(bool full, int prevSel) {
 
 void Core::paintDialog() {
     const std::string title = mMenu.confirmTitle();
-    const std::string body = format1(t(mMenu.confirmBodyFormat()),
-                                     nanoclose::translatedName(mMenu.context().targetName,
-                                                               [this](const char* k) { return t(k); }));
+    const std::string name =
+            nanoclose::translatedName(mMenu.context().targetName, [this](const char* k) { return t(k); });
     const int bodyMaxW = std::max(mLayout.panel.w - 2 * mLayout.margin, 16 * 8 * mLayout.s) - 2 * mLayout.margin;
-    const std::vector<std::string> lines = nanoraster::wrap(mText, body, bodyMaxW, mLayout.textH, 3);
+    const std::vector<std::string> lines =
+            dialogBody(mText, t(mMenu.confirmBodyFormat()), name, bodyMaxW, mLayout.textH);
     mDialog = nanoraster::layoutDialog(mLayout, (int)lines.size());
     mDialogTexts = nanoraster::DialogTexts();
     mDialogTexts.title = mText.render(t(title.c_str()), mLayout.textH);
