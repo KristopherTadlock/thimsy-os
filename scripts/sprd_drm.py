@@ -29,7 +29,9 @@ sprd_dp_connector_get_modes and _mode_valid (MODES_PATCHES, all_modes only):
     one only when the monitor lists something like it:
       CEA 720p60 (74.25 MHz), always;
       CEA 1080p60 (148.5 MHz), the only preferred mode, when the EDID lists a
-        mode at least 1920x1080 at 24 Hz or more, or there is no EDID;
+        mode at least 1920x1080 at 24 Hz or more, or there is no EDID (an
+        interlaced mode counts, at its frame rate: a TV that lists 1080i and no
+        1080p gets it too, and may show no picture);
       CEA 1080p120 (297 MHz), when it lists exactly 1920x1080 at 119 Hz or more;
       2560x1440 at 59.93 Hz (297 MHz, through bypass; with WIDE only), when it
         lists exactly 2560x1440 at 59 Hz or more; with EDID1440 (on), the
