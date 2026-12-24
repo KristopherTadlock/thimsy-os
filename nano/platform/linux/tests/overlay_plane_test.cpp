@@ -670,6 +670,45 @@ TEST(OverlayPlaneSize, ThePanelOrTheDockedOutput) {
     EXPECT_EQ(s.h, 480);
 }
 
+// The home runs a 1440p monitor at 1440p (Auto) or at the player's Output Resolution, and a game that keeps
+// the mode it finds has that size. Laid out at another, the overlay would start again after its first menu.
+TEST(OverlayPlaneSize, TheMonitorsHeldMode) {
+    compat_test::ScratchDir d;
+    connector(d, "card0-DSI-1", "connected", "480x640\n");
+    connector(d, "card0-HDMI-A-1", "connected", "2560x1440\n2560x1440\n1920x1080\n1280x720\n720x480i\n");
+    const auto docked = [&](const char* held) { return sizeText(predictSize(d.path(), "HDMI-A-1", held)); };
+    EXPECT_EQ(docked("2560x1440@59.95;auto"), "2560x1440");
+    EXPECT_EQ(docked("1280x720@60;user"), "1280x720");
+    // None held, or not this monitor's (a size it does not list, no size at all): the home's own fallback.
+    for (const char* other : {"", "3840x2160@30;user", "2560x1440", "@60;auto", "none"})
+        EXPECT_EQ(docked(other), "1920x1080") << other;
+    // The panel's size is never the monitor's, nor is it once the monitor is unplugged.
+    EXPECT_EQ(sizeText(predictSize(d.path(), "panel", "2560x1440@59.95;auto")), "480x640");
+    connector(d, "card0-DP-2", "disconnected", "");
+    EXPECT_EQ(sizeText(predictSize(d.path(), "DP-2", "2560x1440@59.95;auto")), "480x640");
+}
+
+// RetroArch sets the connector's first mode, whatever the home holds: a 1080p TV held at 720p, and a 4K one
+// held at 1080p.
+TEST(OverlayPlaneSize, RetroArchTakesTheFirstMode) {
+    compat_test::ScratchDir d;
+    writeFile(d / "retroarch.json", "{\"definition\": \"retroarch\", \"kind\": \"retroarch\", \"argv\": []}");
+    writeFile(d / "ppsspp.json", "{\"definition\": \"ppsspp\", \"kind\": \"standalone\", \"argv\": []}");
+    EXPECT_TRUE(launchTakesFirstMode(d / "retroarch.json"));
+    EXPECT_FALSE(launchTakesFirstMode(d / "ppsspp.json"));
+    EXPECT_FALSE(launchTakesFirstMode(d / "missing.json"));
+
+    compat_test::ScratchDir drm;
+    connector(drm, "card0-DSI-1", "connected", "480x640\n");
+    connector(drm, "card0-HDMI-A-1", "connected", "1920x1080\n1920x1080\n1280x720\n");
+    EXPECT_EQ(sizeText(predictSize(drm.path(), "HDMI-A-1", "1280x720@60;user", true)), "1920x1080");
+    EXPECT_EQ(sizeText(predictSize(drm.path(), "HDMI-A-1", "1280x720@60;user", false)), "1280x720");
+    connector(drm, "card0-HDMI-A-2", "connected", "3840x2160\n1920x1080\n");
+    EXPECT_EQ(sizeText(predictSize(drm.path(), "HDMI-A-2", "1920x1080@60;auto", true)), "3840x2160");
+    // On the handheld's own screen it is the panel's mode, as for every game.
+    EXPECT_EQ(sizeText(predictSize(drm.path(), "panel", "", true)), "480x640");
+}
+
 TEST(OverlayPlaneSize, TheCarriedSizesText) {
     EXPECT_EQ(sizeText(Size{1280, 720}), "1280x720");
     const Size s = parseSize("1280x720");
