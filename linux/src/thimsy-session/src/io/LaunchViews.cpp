@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "io/LaunchViews.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -54,6 +55,7 @@ constexpr unsigned long kEmptyFlags = MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEX
 constexpr const char* kEmptyOptions = "size=4k,nr_inodes=4,mode=0555";
 // The config folder's cover: a few folders and links, all root's.
 constexpr const char* kCoverOptions = "size=64k,nr_inodes=32,mode=0755";
+constexpr int kMaxGiveDepth = 32;   // folders in folders that giveFolder enters; each holds descriptors
 
 bool fail(std::string* err, const std::string& why) {
     if (err) *err = why;
@@ -105,6 +107,22 @@ class RealViewSys : public ViewSys {
         }
         close(parent);
         if (fchown(f, uid, gid) != 0 || fchmod(f, mode) != 0) e = errno;
+        close(f);
+        return e;
+    }
+
+    int giveFolder(const std::string& path, unsigned uid, unsigned gid) override {
+        std::string last;
+        int parent = -1;
+        int e = openParent(path, &parent, &last);
+        if (e != 0) return e;
+        const int f = openat(parent, last.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        e = f < 0 ? errno : 0;
+        close(parent);
+        if (e != 0) return e;
+        struct stat st;
+        e = fstat(f, &st) != 0 ? errno : giveContents(f, st.st_dev, uid, gid, kMaxGiveDepth);
+        if (e == 0 && fchown(f, uid, gid) != 0) e = errno;
         close(f);
         return e;
     }
@@ -193,6 +211,48 @@ class RealViewSys : public ViewSys {
     static constexpr int kWalk = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 
     static std::string fdPath(int fd) { return "/proc/self/fd/" + std::to_string(fd); }
+
+    // What is in the folder, for giveFolder; the folder stays the caller's to give and to close. Each
+    // name is opened first and given by its descriptor, so a name swapped meanwhile changes nothing.
+    // The rest is given when one fails; the first error comes back.
+    static int giveContents(int folder, dev_t dev, unsigned uid, unsigned gid, int depth) {
+        if (depth <= 0) return ELOOP;
+        const int again = openat(folder, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);   // closedir closes it
+        if (again < 0) return errno;
+        DIR* d = fdopendir(again);
+        if (!d) {
+            const int e = errno;
+            close(again);
+            return e;
+        }
+        int first = 0;
+        for (;;) {
+            errno = 0;
+            const struct dirent* n = readdir(d);
+            if (!n) {
+                if (first == 0) first = errno;
+                break;
+            }
+            if (strcmp(n->d_name, ".") == 0 || strcmp(n->d_name, "..") == 0) continue;
+            const int e = giveName(folder, n->d_name, dev, uid, gid, depth);
+            if (first == 0 && e != ENOENT) first = e;   // ENOENT: deleted meanwhile
+        }
+        closedir(d);
+        return first;
+    }
+
+    static int giveName(int folder, const char* name, dev_t dev, unsigned uid, unsigned gid, int depth) {
+        const int f = openat(folder, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+        if (f < 0) return errno;
+        struct stat st;
+        int e = fstat(f, &st) != 0 ? errno : 0;
+        if (e == 0 && st.st_dev == dev && (S_ISDIR(st.st_mode) || st.st_nlink == 1)) {
+            if (S_ISDIR(st.st_mode)) e = giveContents(f, dev, uid, gid, depth - 1);
+            if (e == 0 && fchownat(f, "", uid, gid, AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW) != 0) e = errno;
+        }
+        close(f);
+        return e;
+    }
 
     // The folder that holds path's last part, and that part ("" for "/").
     static int openParent(const std::string& path, int* parent, std::string* last) {
@@ -355,7 +415,25 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
         } else if (e != 0) {
             return refuse(dir + ": " + strerror(e));
         } else {
-            out->views.push_back(t);
+            // Made over SSH it is root's, and may have been opened to the game since (chown, chmod). The
+            // view maps nano's ids alone, and the kernel lets nobody write a file whose owner is not mapped.
+            unsigned uid = 0, gid = 0;
+            e = ctx.mounts.ownerOf(dir, &uid, &gid);
+            if (e == 0 && (uid != kNanoUid || gid != kNanoGid)) {
+                e = ctx.sys.giveFolder(dir, kNanoUid, kNanoGid);
+                if (e == 0) {
+                    ctx.log(dir + " was " + std::to_string(uid) + ":" + std::to_string(gid) +
+                            "'s: given to nano with what is in it, so the program can write there");
+                }
+            }
+            if (e == 0) {
+                out->views.push_back(t);
+            } else {
+                // The plain mount lets the program do there what the folder's own mode does.
+                ctx.sys.closeFd(t.fd);
+                ctx.log(dir + " could not be given to nano (" + strerror(e) +
+                        "): the program may not be able to save there; run chown -R nano:nano " + dir);
+            }
         }
     }
 

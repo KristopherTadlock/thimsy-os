@@ -76,6 +76,7 @@ bool planLaunchViews(const std::string& kind, const std::string& definition, boo
 // The settings folder a launch of the user's own definition may write, from the definition's config.home:
 // a folder directly in /storage/.config that is not Nano's, not hidden and not in emulatorConfigFolders().
 // /storage/.config is root's, so without it such a program could keep neither settings nor saves there.
+// One that is there and is not nano's is given to nano first (io/LaunchViews.cpp).
 // "" for any other path: those in .local, in ports or on a drive are a launch's already.
 std::string userEmulatorHome(const std::string& configHome);
 

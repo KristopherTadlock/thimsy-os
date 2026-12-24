@@ -94,8 +94,11 @@ its settings and saves under its own `config.home`: a folder directly in
 `/storage/.config`, which is made at the first launch, or one in
 `/storage/.local/share`. It can write those, its program folder,
 `/storage/.cache` and the games' storage; anywhere else in `/storage` it cannot
-make a file. Files you copy there yourself over SSH belong to root: it can read
-them but not change them until you run `chown -R nano:nano` on the folder.
+make a file. Over SSH you are root. A settings folder in `/storage/.config` that
+you made yourself is given to `nano` at the next launch, with what is in it, so
+the program can write there. Files you copy into it later, and those in the
+program folder, stay root's: the program can read them but not change them until
+you run `chown -R nano:nano` on the folder.
 BIOS files an emulator needs are yours to put in its folder: Install Your Own
 BIOS Files knows the shipped emulators' folders only.
 
