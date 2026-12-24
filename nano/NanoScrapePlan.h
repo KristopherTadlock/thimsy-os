@@ -98,6 +98,23 @@ inline int artStillToGet(int later, bool hasBox, bool hasFan) {
     return (hasBox ? 0 : later & 1) | (hasFan ? 0 : later & 2);
 }
 
+// The search name a scrape with Overwrite off asks for a game under ("" = its file name). title: the one the
+// user typed (Rename / Edit Title). search: what the lookup that wrote the game's entry was asked under, which
+// may be a name typed for that scrape only (Scrape with Custom Name). An entry with art is only added to, so
+// its missing pictures and media are asked for as it was: another name may be another game. One without art may
+// have been the wrong game: the typed title is tried.
+inline std::string searchName(bool hasArt, int later, const std::string& search, const std::string& title) {
+    const bool asked = hasArt && (later || !search.empty());   // an entry of an older build does not say
+    return asked || title.empty() ? search : title;
+}
+
+// Joins what a lookup said about extra media (tried: those it asked for, gotMissing: those the service did not
+// have) to the entry's note: media it did not ask for keep waiting.
+inline void noteExtras(int* missing, long long* checkedAt, int tried, int gotMissing, long long when) {
+    *missing = (*missing & ~tried) | gotMissing;
+    if (tried) *checkedAt = when;
+}
+
 struct ScrapePlan {
     bool box = false;      // fetch the cover
     bool fan = false;      // fetch the fan art

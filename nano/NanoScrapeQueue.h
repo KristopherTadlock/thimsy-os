@@ -179,9 +179,9 @@ struct Result {
     bool artOnly = false;
     bool matched = false;    // the service knew the game (ScrapeOutcome::matched), title or not
     bool notFound = false;   // the service (scraper) said it does not know the game (rememberNotFound)
-    // With notFound, what the lookup was asked with (LookupAsk): the search name ("" = the file
-    // name), the platform id, and the ROM file's romStamp.
-    std::string query;
+    std::string query;       // the search name the lookup was asked with ("" = the file name)
+    // With notFound, the rest of what it was asked with (LookupAsk): the platform id, and the ROM
+    // file's romStamp.
     int plat = 0;
     std::string file;
 };

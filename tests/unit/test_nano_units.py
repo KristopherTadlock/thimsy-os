@@ -1585,7 +1585,9 @@ class HostTests(util.TestCase):
                      "ScrapePlan.OverwriteIgnoresMissingMetadata", "ScrapePlan.WhatCountsAsMetadata",
                      "ScrapePlan.MetadataCountsWhereverItIs", "ScrapePlan.KeptArtJoinsAfterAFailedMetadataLookup",
                      "ScrapePlan.AHandPickedCoverStaysManual", "ScrapePlan.MissingExtraMediaWaits24Hours",
-                     "ScrapePlan.TheScrapeServiceStaysAwake", "ScrapePlan.ACoverThatDidNotArriveIsAskedForAgain"):
+                     "ScrapePlan.TheScrapeServiceStaysAwake", "ScrapePlan.ACoverThatDidNotArriveIsAskedForAgain",
+                     "ScrapePlan.WhatAGameLacksIsAskedForUnderTheNameItWasFoundBy",
+                     "ScrapePlan.ACoverFetchedLaterKeepsTheWaitForExtraMedia"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
 
@@ -2213,6 +2215,16 @@ class ScrapeSkipWiring(util.TestCase):
         self.assertIn("                nanoscraper::noteLookup(&o.notFound, e.notFound, e.matched);\n", home)
         self.assertIn("            e.artOnly = r.artOnly;\n", home)
         self.assertIn("            e.matched = r.matched;\n", home)
+        # The name a game was found under goes from the job to its entry, and into the next job for it.
+        self.assertIn("        e.query = jobs[i].queryName;\n", worker)
+        self.assertIn('    put("query", r.query);\n    if (r.notFound) {\n', queue)
+        self.assertIn('    r->query = o.getString("query");\n', queue)
+        self.assertIn("            e.search = r.query;\n", home)
+        self.assertIn('        e.search = it.getString("search");\n', home)
+        self.assertIn('        if (!kv.second.search.empty()) o.set("search") = njson::Value::makeString(kv.second.search);\n',
+                      home)
+        self.assertIn("                query = nanoscraper::searchName(", home)
+        self.assertIn("            j.queryName = query;\n", home)
         # Only the full scrape checks it: Scrape This Game builds its job without it.
         self.assertEqual(home.count("notFoundWaits("), 1)
         # Only a real answer is "not found".

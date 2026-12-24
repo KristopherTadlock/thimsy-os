@@ -286,6 +286,7 @@ void NanoMenu::loadScrapeIndex(bool again) {
         e.notFound.ask.file = it.getString("nffile");
         e.artKept = it.getInt("kept", 0);
         e.artLater = it.getInt("later", 0);
+        e.search = it.getString("search");
         mScrapeIndex[rom] = std::move(e);
     }
     ALOGD("scraper: loaded %zu manifest entries", mScrapeIndex.size());
@@ -348,6 +349,7 @@ std::string NanoMenu::scrapeIndexText(const std::unordered_map<std::string, Scra
         o.set("when")    = njson::Value::makeNumber((double)kv.second.when);
         if (kv.second.artKept) o.set("kept") = njson::Value::makeNumber((double)kv.second.artKept);
         if (kv.second.artLater) o.set("later") = njson::Value::makeNumber((double)kv.second.artLater);
+        if (!kv.second.search.empty()) o.set("search") = njson::Value::makeString(kv.second.search);
         if (kv.second.extrasMissing) {
             o.set("xmiss") = njson::Value::makeNumber((double)kv.second.extrasMissing);
             o.set("xwhen") = njson::Value::makeNumber((double)kv.second.extrasCheckedAt);
@@ -1478,10 +1480,16 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
             // waits 24 hours (Overwrite and Scrape This Game ask again).
             const std::string* ov = romNameOverrideFor(rom);
             auto it = mScrapeIndex.find(rom);
+            // The search name: the title the user typed, so a corrected one can match, else the file
+            // name; what is missing of a game that has art is asked for as the rest of it was.
+            std::string query = ov ? *ov : std::string();
+            if (!overwrite && it != mScrapeIndex.end())
+                query = nanoscraper::searchName(!it->second.box.empty() || !it->second.fan.empty(),
+                                                it->second.artLater, it->second.search, query);
             if (it != mScrapeIndex.end() && it->second.notFound.at > 0) {
                 nanoscraper::LookupAsk ask;
                 ask.by = engName;
-                if (ov) ask.query = *ov;
+                ask.query = query;
                 ask.plat = engPlat;
                 ask.file = nanoscraper::romStamp(rom);
                 if (nanoscraper::notFoundWaits(overwrite, false, it->second.notFound, ask, now)) continue;
@@ -1509,9 +1517,7 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
             j.art.keep = !overwrite;   // ES-DE's own cover and fan art of a game stay
             j.displayName = (i < s.displayNames.size()) ? s.displayNames[i] : rom;
             j.sysName = s.name;
-            // A user title override drives the scraper search query so a corrected
-            // title can match; empty = query by filename as before.
-            if (ov) j.queryName = *ov;
+            j.queryName = query;
             j.engine = (int)eng;
             j.ssUser = s.scrapeUser; j.ssPass = s.scrapePass; j.tgdbKey = s.scrapeKey;
             j.plat = plat;
@@ -1792,8 +1798,7 @@ void NanoMenu::scraperDrainResults() {
             // What a lookup said beside the art: the extra media the service did not have, and
             // whether it knew the game (one it did not know waits 24 hours: notFoundWaits).
             auto note = [&e](ScrapeEntry& o) {
-                o.extrasMissing = (o.extrasMissing & ~e.extrasTried) | e.extrasMissing;
-                if (e.extrasTried) o.extrasCheckedAt = e.when;
+                nanoscraper::noteExtras(&o.extrasMissing, &o.extrasCheckedAt, e.extrasTried, e.extrasMissing, e.when);
                 nanoscraper::noteLookup(&o.notFound, e.notFound, e.matched);
             };
             if (e.artOnly) {
@@ -1812,7 +1817,15 @@ void NanoMenu::scraperDrainResults() {
                 continue;
             }
             e.extrasOnly = false;
-            e.extrasCheckedAt = e.extrasTried ? e.when : 0;
+            int missing = 0;
+            long long checkedAt = 0;
+            if (it != mScrapeIndex.end() && !e.metaForce) {   // Overwrite or one game on request starts anew
+                missing = it->second.extrasMissing;
+                checkedAt = it->second.extrasCheckedAt;
+            }
+            nanoscraper::noteExtras(&missing, &checkedAt, e.extrasTried, e.extrasMissing, e.when);
+            e.extrasMissing = missing;
+            e.extrasCheckedAt = checkedAt;
             const bool newCover = !e.box.empty() && !(e.artKept & 1);
             if (it != mScrapeIndex.end()) {   // a cover or fan art that failed this time keeps the old one
                 e.scraper = nanoscraper::resultScraper(it->second.scraper, !it->second.box.empty(), !e.box.empty(),
@@ -2289,6 +2302,7 @@ void NanoMenu::scraperApplyResults() {
             e.metaForce = r.force;
             e.artOnly = r.artOnly;
             e.matched = r.matched;
+            e.search = r.query;
             if (r.notFound) {
                 e.notFound.at = r.when > 0 ? r.when : 1;
                 e.notFound.ask.by = r.scraper;

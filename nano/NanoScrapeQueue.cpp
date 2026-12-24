@@ -449,9 +449,9 @@ std::string resultLine(const Result& r) {
     if (!r.extrasWritten.empty()) o.set("xwritten") = stringArray(r.extrasWritten);
     if (r.artOnly) o.set("artonly") = njson::Value::makeBool(true);
     if (r.matched) o.set("matched") = njson::Value::makeBool(true);
+    put("query", r.query);
     if (r.notFound) {
         o.set("nf") = njson::Value::makeBool(true);
-        put("nfq", r.query);
         if (r.plat) o.set("nfplat") = njson::Value::makeNumber(r.plat);
         put("nffile", r.file);
     }
@@ -485,7 +485,7 @@ bool parseResultLine(const std::string& line, Result* r) {
     r->artOnly = o.getBool("artonly");
     r->matched = o.getBool("matched");
     r->notFound = o.getBool("nf");
-    r->query = o.getString("nfq");
+    r->query = o.getString("query");
     r->plat = o.getInt("nfplat");
     r->file = o.getString("nffile");
     return !r->rom.empty();

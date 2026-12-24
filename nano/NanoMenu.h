@@ -5076,6 +5076,7 @@ private:
         // When the service said it does not know the game, and how it was asked (at 0 = not so): it
         // waits 24 hours unless asked another way (notFoundWaits).
         nanoscraper::NotFoundNote notFound;
+        std::string search;  // the name the lookup that wrote this was asked under ("" = the file name; searchName)
         // Scrape results only, not saved: the job fetched only extra media, and the extras it asked for.
         int artKept = 0;     // 1 cover, 2 fan art: a picture the ES-DE folder had, used and never deleted by Nano
         int artLater = 0;    // 1 cover, 2 fan art: the service has it, but it did not arrive (artStillToGet)

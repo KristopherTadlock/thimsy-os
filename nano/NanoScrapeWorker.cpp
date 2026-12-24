@@ -246,11 +246,11 @@ void Run::go() {
         e.later = w.r.later;
         e.force = !jobs[i].art.keep;
         e.matched = w.r.matched;
+        e.query = jobs[i].queryName;
         // A game the service did not know waits before it is asked about again, until it would be
         // asked another way (notFoundWaits, LookupAsk).
         e.notFound = rememberNotFound(w.r.notFound, w.r.networkFail, cancelled());
         if (e.notFound) {
-            e.query = jobs[i].queryName;
             e.plat = jobs[i].engine == (int)ENGINE_THEGAMESDB ? jobs[i].plat.tgdb : jobs[i].plat.ss;
             e.file = romStamp(jobs[i].romPath);
         }

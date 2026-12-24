@@ -28,6 +28,7 @@
           "when": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "Unix seconds; clamped to a 32-bit int on load."},
           "kept": {"type": "integer", "minimum": 0},
           "later": {"type": "integer", "minimum": 0},
+          "search": {"type": "string", "description": "The search name the game was found under; absent for the file's own name."},
           "xmiss": {"type": "integer", "minimum": 0},
           "xwhen": {"type": "integer", "minimum": 0},
           "nfwhen": {"type": "integer", "minimum": 0, "description": "When the service last said it does not know the game (scrape44-4): the game waits 24 hours unless how it would be asked changes."},

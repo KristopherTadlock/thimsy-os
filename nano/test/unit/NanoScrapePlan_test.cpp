@@ -337,6 +337,19 @@ TEST(ScrapePlan, ACoverThatDidNotArriveIsAskedForAgain) {
     EXPECT_EQ(0, artStillToGet(0, true, false));   // the service has no fan art: not asked for each time
 }
 
+// "Scrape with Custom Name" found the game, and its cover did not arrive.
+TEST(ScrapePlan, WhatAGameLacksIsAskedForUnderTheNameItWasFoundBy) {
+    EXPECT_EQ("Right Name", searchName(true, 1, "Right Name", ""));
+    EXPECT_EQ("Right Name", searchName(true, 0, "Right Name", "My Title"));   // extra media turned on since
+    EXPECT_EQ("Right Name", searchName(false, 3, "Right Name", ""));          // no picture arrived
+    EXPECT_EQ("", searchName(true, 1, "", "My Title"));                       // found by its file, renamed since
+    // The title the user typed: for a game not found yet, a wrong one without art, an older build's entry.
+    EXPECT_EQ("My Title", searchName(false, 0, "", "My Title"));
+    EXPECT_EQ("My Title", searchName(false, 3, "Wrong Name", "My Title"));
+    EXPECT_EQ("My Title", searchName(true, 0, "", "My Title"));
+    EXPECT_EQ("", searchName(true, 0, "", ""));
+}
+
 // Titles the user typed are dropped only for a game that is surely gone, never for a card that is out.
 TEST(ScrapePlan, AGameIsGoneOnlyWhileItsFolderIsThere) {
     const std::string dir = nanotest::makeTempDir("scrapeplan");
@@ -356,6 +369,20 @@ TEST(ScrapePlan, AGameIsGoneOnlyWhileItsFolderIsThere) {
     EXPECT_FALSE(romGone("game.zip.gone", noRoot));
     unlink(rom.c_str());
     rmdir(dir.c_str());
+}
+
+// The service had no video (bit 2); ten minutes later only the cover is asked for, or another medium.
+TEST(ScrapePlan, ACoverFetchedLaterKeepsTheWaitForExtraMedia) {
+    int missing = 2;
+    long long at = kNow;
+    noteExtras(&missing, &at, 0, 0, kNow + 600);
+    EXPECT_EQ(2, missing);
+    EXPECT_EQ(kNow, at);
+    noteExtras(&missing, &at, 4, 4, kNow + 900);
+    EXPECT_EQ(6, missing);
+    EXPECT_EQ(kNow + 900, at);
+    noteExtras(&missing, &at, 6, 4, kNow + kDay);   // the video is there now
+    EXPECT_EQ(4, missing);
 }
 
 TEST(ScrapePlan, OnlyPicturesAreDeletedAsArt) {
