@@ -125,11 +125,11 @@ std::string iniPlainSet(const std::string& ini, const char* key, const std::stri
 int appOwnerUid(const std::string& path, const std::string& root = std::string());
 // Reads it: no link followed anywhere on the path, a regular file, the app's folder a real one. Up to 64 MB.
 bool appFileRead(const std::string& path, std::string* out, const std::string& root = std::string());
-// A SharedPreferences file as the app would load it: its backup when there is one.
+// A settings file as the app would load it: in shared_prefs its backup when there is one, any other as it is.
 bool appPrefsRead(const std::string& path, std::string* out, const std::string& root = std::string());
 // Replaces it: a temp file renamed over it in its folder, the folder reached without following a link.
-// Owned like its folder, the old file's mode; the .bak SharedPreferences would
-// restore removed; restorecon through run (when set).
+// Owned like its folder, the old file's mode; in shared_prefs the .bak SharedPreferences would
+// restore removed (beside any other file a .bak is kept); restorecon through run (when set).
 bool appFileWrite(const std::string& path, const std::string& text, const RunFn& run, const std::string& root = std::string());
 // romseed53-7: makes it as appFileWrite does, only where neither it nor its .bak is there; the temp file is moved
 // into place only while the name is still free (moveIntoPlaceIfFree), so a file the app saves meanwhile is kept.

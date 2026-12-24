@@ -559,8 +559,12 @@ bool appFileRead(const std::string& path, std::string* out, const std::string& r
     return ok;
 }
 
+// Whether Android would restore path's .bak over it, as SharedPreferences does in its own folder. Beside any
+// other file (scummvm.ini, config.yml, Joey64's DataStore) a .bak is a copy somebody made: not read, and kept.
+static bool restoresBackup(const std::string& path) { return baseName(dirName(path)) == "shared_prefs"; }
+
 bool appPrefsRead(const std::string& path, std::string* out, const std::string& root) {
-    return pathExists(path + ".bak") ? appFileRead(path + ".bak", out, root) : appFileRead(path, out, root);
+    return appFileRead(restoresBackup(path) && pathExists(path + ".bak") ? path + ".bak" : path, out, root);
 }
 
 #ifndef RENAME_NOREPLACE
@@ -643,7 +647,7 @@ static bool appFileWriteAs(const std::string& path, const std::string& text, con
         close(dfd);
         return false;
     }
-    if (!create) unlinkat(dfd, (name + ".bak").c_str(), 0);   // SharedPreferences would restore its backup over it
+    if (!create && restoresBackup(path)) unlinkat(dfd, (name + ".bak").c_str(), 0);
     close(dfd);
     if (run && run({"/system/bin/restorecon", path}, nullptr, 60000) != 0) ALOGW("appfile: restorecon %s failed", path.c_str());
     return true;
