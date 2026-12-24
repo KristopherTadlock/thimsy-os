@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Scraping (R-276).** Pull the card in the middle of a scrape: it ends quickly and names the box art folder. Scrape to a card with less than 8 MB free: it says that there is
+  not enough space. A wrong ScreenScraper password: it stops after about three games with the login message. Cut the Wi-Fi between a cover and its fan art and scrape again: only
+  the missing picture is fetched. A device with 1 GB of RAM, more than 1000 games, videos and manuals on: it finishes. A game without pictures scraped under a wrong title: empty
+  Edit Title and scrape the system: it is searched by its file name.
 - [ ] **Sounds during the boot (R-275).** RG DS, TrimUI Brick or RG Vita Pro, cold boot. ES-DE theme: the startup sound is heard as the boot screen goes. ES-DE theme with
   Startup Sound off: open the menu at once and keep moving the cursor: heard from the start, with a short gap at most, and the theme's own sounds afterwards. XMB theme: every
   move is heard, and a game has sound afterwards. After a data wipe: early sounds are no louder than later ones. Cube: `cat /proc/asound/card0/id` contains "sprd".
