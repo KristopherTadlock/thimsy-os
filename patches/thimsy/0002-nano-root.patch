@@ -30925,10 +30925,10 @@ index 00000000000..e45134459ba
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp
 new file mode 100644
-index 00000000000..88afcc11d61
+index 00000000000..e0cf1452def
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp
-@@ -0,0 +1,661 @@
+@@ -0,0 +1,670 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31136,6 +31136,9 @@ index 00000000000..88afcc11d61
 +            if (stat((root + "/data/data/" + o.pkg).c_str(), &ast) != 0) return false;
 +            if (fchown(fd, ast.st_uid, ast.st_gid) != 0) ALOGW("bios: chown failed: %s", strerror(errno));
 +            fchmod(fd, dir ? 0771 : 0660);
++            // restorecon -R of the topmost path made labels only that one: it does not go into an app's data
++            // folders. Without the app's label, an app on a device that enforces SELinux cannot open the rest.
++            label();
 +            break;
 +        }
 +        case OWN_SHARED:
@@ -31490,8 +31493,14 @@ index 00000000000..88afcc11d61
 +    return ok;
 +}
 +
++// Whether Android would restore path's .bak over it, as SharedPreferences does in its own folder. Beside any
++// other file (scummvm.ini, config.yml, Joey64's DataStore) a .bak is a copy somebody made: not read, and kept.
++static bool restoresBackup(const std::string& path) { return baseName(dirName(path)) == "shared_prefs"; }
++
++bool prefsBackupThere(const std::string& path) { return restoresBackup(path) && pathExists(path + ".bak"); }
++
 +bool appPrefsRead(const std::string& path, std::string* out, const std::string& root) {
-+    return pathExists(path + ".bak") ? appFileRead(path + ".bak", out, root) : appFileRead(path, out, root);
++    return appFileRead(prefsBackupThere(path) ? path + ".bak" : path, out, root);
 +}
 +
 +#ifndef RENAME_NOREPLACE
@@ -31574,7 +31583,7 @@ index 00000000000..88afcc11d61
 +        close(dfd);
 +        return false;
 +    }
-+    if (!create) unlinkat(dfd, (name + ".bak").c_str(), 0);   // SharedPreferences would restore its backup over it
++    if (!create && restoresBackup(path)) unlinkat(dfd, (name + ".bak").c_str(), 0);
 +    close(dfd);
 +    if (run && run({"/system/bin/restorecon", path}, nullptr, 60000) != 0) ALOGW("appfile: restorecon %s failed", path.c_str());
 +    return true;
@@ -31592,10 +31601,10 @@ index 00000000000..88afcc11d61
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h
 new file mode 100644
-index 00000000000..6c7762dba0b
+index 00000000000..b8c271e0088
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,146 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31655,7 +31664,8 @@ index 00000000000..6c7762dba0b
 +
 +// ---- ownership ----
 +// Android/data/<pkg> (the slot's own app only): the app, group ext_data_rw. /data/data/<pkg> (the
-+// slot's own app only): as that folder, then restorecon. Other shared storage: as the parent folder.
++// slot's own app only): as that folder, with the parent's SELinux label. Other shared storage: as the parent
++// folder.
 +// A card (/mnt/media_rw): nothing.
 +// Anything in another app's folders, and anywhere else: refused.
 +enum { OWN_NONE = 0, OWN_APPEXT, OWN_APPDATA, OWN_SHARED, OWN_REFUSED };
@@ -31723,11 +31733,14 @@ index 00000000000..6c7762dba0b
 +int appOwnerUid(const std::string& path, const std::string& root = std::string());
 +// Reads it: no link followed anywhere on the path, a regular file, the app's folder a real one. Up to 64 MB.
 +bool appFileRead(const std::string& path, std::string* out, const std::string& root = std::string());
-+// A SharedPreferences file as the app would load it: its backup when there is one.
++// Whether path is a SharedPreferences file with its backup beside it: the app is writing it, or stopped while it
++// did, and Android puts the backup back over it. False for any other file with a .bak: that is somebody's copy.
++bool prefsBackupThere(const std::string& path);
++// A settings file as the app would load it: in shared_prefs its backup when there is one, any other as it is.
 +bool appPrefsRead(const std::string& path, std::string* out, const std::string& root = std::string());
 +// Replaces it: a temp file renamed over it in its folder, the folder reached without following a link.
-+// Owned like its folder, the old file's mode; the .bak SharedPreferences would
-+// restore removed; restorecon through run (when set).
++// Owned like its folder, the old file's mode; in shared_prefs the .bak SharedPreferences would
++// restore removed (beside any other file a .bak is kept); restorecon through run (when set).
 +bool appFileWrite(const std::string& path, const std::string& text, const RunFn& run, const std::string& root = std::string());
 +// romseed53-7: makes it as appFileWrite does, only where neither it nor its .bak is there; the temp file is moved
 +// into place only while the name is still free (moveIntoPlaceIfFree), so a file the app saves meanwhile is kept.

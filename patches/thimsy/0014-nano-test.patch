@@ -37245,10 +37245,10 @@ index 00000000000..796d4cb1a1f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp
 new file mode 100644
-index 00000000000..7aa032f1453
+index 00000000000..edcf3b8223d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,400 @@
 +// The BIOS installer's path, ownership and space helpers, and root's reads and writes of an app's
 +// settings files (never through a link the app controls).
 +
@@ -37453,6 +37453,36 @@ index 00000000000..7aa032f1453
 +  ASSERT_EQ(0, stat(prefs.c_str(), &st));
 +  EXPECT_EQ(0640u, st.st_mode & 0777);   // the old file's mode
 +  EXPECT_EQ(1, runCount);                // restorecon
++}
++
++TEST_F(AppFiles, ABackupThatIsNotPreferencesIsKept) {
++  // A copy somebody made before editing: no emulator restores it, so it is not Nano's to remove.
++  const std::string dir = root + "/storage/.config/scummvm", ini = dir + "/scummvm.ini";
++  mkdirs(dir);
++  put(ini, "[scummvm]\n");
++  put(ini + ".bak", "[scummvm]\n[monkey]\n");
++  std::string text;
++  ASSERT_TRUE(appPrefsRead(ini, &text, root));
++  EXPECT_EQ("[scummvm]\n", text);   // the file itself: an old copy never stands for it
++  ASSERT_TRUE(appFileWrite(ini, iniMainSet(text, "extrapath", "/e"), fakeRun, root));
++  EXPECT_EQ("[scummvm]\nextrapath=/e\n", get(ini));
++  EXPECT_EQ("[scummvm]\n[monkey]\n", get(ini + ".bak"));
++}
++
++TEST_F(AppFiles, OnlyPreferencesWaitForTheirBackup) {
++  // The settings sync sends no file to the card while this says so. A player's copy of Vita3K's settings stays
++  // there for good: taken for a write in progress, it would keep config.yml from the card for good too.
++  const std::string dir = root + "/data/media/0/Android/data/org.vita3k.emulator/files", yml = dir + "/config.yml";
++  mkdirs(dir);
++  put(yml, "a: 1\n");
++  put(yml + ".bak", "a: 0\n");
++  EXPECT_FALSE(prefsBackupThere(yml));
++  put(prefs, "<map />\n");
++  EXPECT_FALSE(prefsBackupThere(prefs));
++  put(prefs + ".bak", "<map />\n");
++  EXPECT_TRUE(prefsBackupThere(prefs));
++  ASSERT_EQ(0, unlink(prefs.c_str()));   // set aside, the new one not written yet
++  EXPECT_TRUE(prefsBackupThere(prefs));
 +}
 +
 +TEST_F(AppFiles, MakesTheFolderAnAppNeverMade) {
