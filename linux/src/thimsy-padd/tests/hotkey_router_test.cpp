@@ -232,8 +232,10 @@ TEST(HotkeyRouter, ProfilesLoadFromTheFoldersInOrder) {
     EXPECT_EQ(set.forDefinition("retroarch").actions.size(), 0u);  // the user's file replaced the image's
     ASSERT_EQ(warnings.size(), 1u);
     EXPECT_NE(warnings[0].find("broken.json"), std::string::npos);
-    EXPECT_EQ(hotkeyProfileDirs(false), (std::vector<std::string>{kUserHotkeyDir, kShippedHotkeyDir}));
-    EXPECT_EQ(hotkeyProfileDirs(true), (std::vector<std::string>{kShippedHotkeyDir}));  // safe mode
+    // Written out, as in Nano's hotkeypaths_test: the two programs must read the same folders.
+    const std::string user = "/storage/.config/thimsy/hotkeys", image = "/usr/share/thimsy/hotkeys";
+    EXPECT_EQ(hotkeyProfileDirs(false), (std::vector<std::string>{user, image}));
+    EXPECT_EQ(hotkeyProfileDirs(true), (std::vector<std::string>{image}));  // safe mode
     int rc = system(("rm -rf '" + d + "'").c_str());
     (void)rc;
 }
