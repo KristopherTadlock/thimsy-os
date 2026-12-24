@@ -3176,6 +3176,7 @@
  "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "لا توجد مساحة كافية: المطلوب %.1f ميغابايت، والمتاح %.1f ميغابايت. لم يُنقل أي شيء.",
  "Some files did not reach the microSD card. Their internal copies are in %s.": "لم تصل بعض الملفات إلى بطاقة microSD. نسخها الداخلية موجودة في %s.",
  "The microSD card was removed.": "تمت إزالة بطاقة microSD.",
+ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "بطاقة microSD لا تستجيب. يمكنك إيقاف تشغيل الجهاز بأمان: لن تفقد ملفاتك.",
  "Close the game first: installing BIOS files restarts emulators.": "أغلق اللعبة أولاً: تثبيت ملفات BIOS يعيد تشغيل المحاكيات.",
  "Close the game first.": "أغلق اللعبة أولاً.",
  "Finishing an earlier BIOS install...": "جارٍ إنهاء تثبيت BIOS سابق...",

@@ -3174,6 +3174,7 @@
  "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Δεν υπάρχει αρκετός χώρος: χρειάζονται %.1f MB, ελεύθερα %.1f MB. Δεν μετακινήθηκε τίποτα.",
  "Some files did not reach the microSD card. Their internal copies are in %s.": "Ορισμένα αρχεία δεν έφτασαν στην κάρτα microSD. Τα εσωτερικά αντίγραφά τους βρίσκονται στο %s.",
  "The microSD card was removed.": "Η κάρτα microSD αφαιρέθηκε.",
+ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "Η κάρτα microSD δεν αποκρίνεται. Μπορείτε να απενεργοποιήσετε τη συσκευή με ασφάλεια: τα αρχεία σας δεν θα χαθούν.",
  "Close the game first: installing BIOS files restarts emulators.": "Κλείστε πρώτα το παιχνίδι: η εγκατάσταση αρχείων BIOS επανεκκινεί τους εξομοιωτές.",
  "Close the game first.": "Κλείστε πρώτα το παιχνίδι.",
  "Finishing an earlier BIOS install...": "Ολοκληρώνεται μια προηγούμενη εγκατάσταση BIOS...",

@@ -3174,6 +3174,7 @@
  "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "พื้นที่ไม่พอ: ต้องการ %.1f MB ว่าง %.1f MB ไม่ได้ย้ายสิ่งใด",
  "Some files did not reach the microSD card. Their internal copies are in %s.": "บางไฟล์ไม่ได้ไปถึงการ์ด microSD สำเนาภายในอยู่ที่ %s",
  "The microSD card was removed.": "การ์ด microSD ถูกถอดออก",
+ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "การ์ด microSD ไม่ตอบสนอง คุณปิดเครื่องได้อย่างปลอดภัย ไฟล์ของคุณจะไม่สูญหาย",
  "Close the game first: installing BIOS files restarts emulators.": "ปิดเกมก่อน: การติดตั้งไฟล์ BIOS จะรีสตาร์ทอีมูเลเตอร์",
  "Close the game first.": "ปิดเกมก่อน",
  "Finishing an earlier BIOS install...": "กำลังเสร็จสิ้นการติดตั้ง BIOS ก่อนหน้า...",

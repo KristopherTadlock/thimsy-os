@@ -3174,6 +3174,7 @@
  "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Tila ei riitä: tarvitaan %.1f Mt, vapaana %.1f Mt. Mitään ei siirretty.",
  "Some files did not reach the microSD card. Their internal copies are in %s.": "Osa tiedostoista ei päätynyt microSD-kortille. Niiden sisäiset kopiot ovat kansiossa %s.",
  "The microSD card was removed.": "microSD-kortti poistettiin.",
+ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "microSD-kortti ei vastaa. Voit sammuttaa laitteen turvallisesti: tiedostosi eivät katoa.",
  "Close the game first: installing BIOS files restarts emulators.": "Sulje peli ensin: BIOS-tiedostojen asennus käynnistää emulaattorit uudelleen.",
  "Close the game first.": "Sulje peli ensin.",
  "Finishing an earlier BIOS install...": "Viimeistellään aiempaa BIOS-asennusta...",

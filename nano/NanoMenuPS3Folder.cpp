@@ -44,6 +44,7 @@
 #include <set>
 #include <thread>
 #include <utils/Log.h>
+#include <utils/SystemClock.h>
 #include <cutils/properties.h>   // property_get / property_set
 
 namespace android {
@@ -996,7 +997,9 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     nanofilejob::Hooks h;
     h.cancelled = [this]() { std::lock_guard<std::mutex> lk(mScrapeMutex); return (bool)mScrapeCancel; };
     h.progress = [this](const nanofilejob::Counters& c) {
+        const int64_t now = elapsedRealtime();
         std::lock_guard<std::mutex> lk(mScrapeMutex);
+        mFileJobBeatMs = now;
         mScrapeTotal = c.total; mScrapeDone = c.done; mScrapeHits = c.hits; mScrapeSkip = c.skip; mScrapeFail = c.fail;
         mScrapeBytesTotal = c.bytesTotal; mScrapeBytesDone = c.bytesDone;
         mScrapeError = c.error;

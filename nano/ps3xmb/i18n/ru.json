@@ -3174,6 +3174,7 @@
  "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Недостаточно места: нужно %.1f МБ, свободно %.1f МБ. Ничего не перемещено.",
  "Some files did not reach the microSD card. Their internal copies are in %s.": "Некоторые файлы не попали на карту microSD. Их внутренние копии находятся в %s.",
  "The microSD card was removed.": "Карта microSD извлечена.",
+ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "Карта microSD не отвечает. Устройство можно безопасно выключить: ваши файлы не будут потеряны.",
  "Close the game first: installing BIOS files restarts emulators.": "Сначала закройте игру: установка файлов BIOS перезапускает эмуляторы.",
  "Close the game first.": "Сначала закройте игру.",
  "Finishing an earlier BIOS install...": "Завершается предыдущая установка BIOS...",

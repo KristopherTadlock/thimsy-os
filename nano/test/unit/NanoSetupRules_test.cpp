@@ -154,6 +154,22 @@ TEST(NanoSetupRules, APageThatHasNotStartedOrIsDoneHasNothingToCancel) {
     EXPECT_FALSE(setuprules::mayCancelMove(setuprules::kMoveDone, false, false));
 }
 
+// A cancelled move that has stood still for a minute: the card is not answering.
+TEST(NanoSetupRules, ACancelledMoveThatStandsStillSaysTheCardIsNotAnswering) {
+    for (int step : {setuprules::kMoveEsde, setuprules::kMoveEmulators, setuprules::kMoveSettings}) {
+        EXPECT_TRUE(setuprules::cardNotAnswering(step, false, true, setuprules::kCardQuietMs)) << step;
+        EXPECT_FALSE(setuprules::cardNotAnswering(step, false, true, setuprules::kCardQuietMs - 1)) << step;
+        EXPECT_FALSE(setuprules::cardNotAnswering(step, false, false, setuprules::kCardQuietMs)) << step;   // not cancelled
+    }
+}
+
+TEST(NanoSetupRules, NothingSaysTheDeviceCanBeTurnedOffWhileOriginalsAreDeleted) {
+    for (int step : {setuprules::kMoveEsde, setuprules::kMoveEmulators})
+        EXPECT_FALSE(setuprules::cardNotAnswering(step, true, true, setuprules::kCardQuietMs)) << step;
+    EXPECT_TRUE(setuprules::cardNotAnswering(setuprules::kMoveSettings, true, true, setuprules::kCardQuietMs));   // ES-DE's, done
+    EXPECT_FALSE(setuprules::cardNotAnswering(setuprules::kMoveDone, false, true, setuprules::kCardQuietMs));
+}
+
 // The setup's pages as NanoMenu::SetupWizardStep orders them: language, Wi-Fi, date and time, zone.
 TEST(NanoSetupRules, WithoutWifiGoingOnSkipsItsPageToTheZone) {
     constexpr int kLanguage = 1, kWifi = 2, kDateTime = 3, kZone = 4;

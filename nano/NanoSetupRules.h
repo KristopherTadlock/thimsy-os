@@ -78,6 +78,17 @@ inline bool mayCancelMove(int step, bool committed, bool asked) {
     return !committed || (step != kMoveEsde && step != kMoveEmulators);
 }
 
+// A cancelled move that has not got on for this long waits on the card, not on its files.
+constexpr int64_t kCardQuietMs = 60 * 1000;
+// The page then says that the card is not answering and that the device can be turned off. Only while
+// that is so: before a move is committed every original is in its place and the marker on the card
+// (nanofilejob::Mark) tells the next try which copies may be torn; the settings sync replaces one whole
+// file at a time. quietMs: since the cancel, or since the move last got on if that was later.
+inline bool cardNotAnswering(int step, bool committed, bool asked, int64_t quietMs) {
+    if (!asked || quietMs < kCardQuietMs) return false;
+    return step == kMoveSettings || ((step == kMoveEsde || step == kMoveEmulators) && !committed);
+}
+
 // The install log's bytes as lines: a line is given out once its end is there, so one read while it is
 // being written is not shown in two halves. Empty lines are left out.
 class LogLines {

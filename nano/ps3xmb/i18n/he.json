@@ -3174,6 +3174,7 @@
  "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "אין מספיק מקום: נדרשים %.1f MB, פנויים %.1f MB. דבר לא הועבר.",
  "Some files did not reach the microSD card. Their internal copies are in %s.": "חלק מהקבצים לא הגיעו לכרטיס ה-microSD. העותקים הפנימיים שלהם נמצאים ב-%s.",
  "The microSD card was removed.": "כרטיס ה-microSD הוסר.",
+ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "כרטיס ה-microSD אינו מגיב. אפשר לכבות את המכשיר בבטחה: הקבצים שלך לא יאבדו.",
  "Close the game first: installing BIOS files restarts emulators.": "סגור קודם את המשחק: התקנת קובצי BIOS מפעילה מחדש את האמולטורים.",
  "Close the game first.": "סגור קודם את המשחק.",
  "Finishing an earlier BIOS install...": "מסיים התקנת BIOS קודמת...",

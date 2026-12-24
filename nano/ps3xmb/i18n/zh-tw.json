@@ -3174,6 +3174,7 @@
  "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "空間不足：需要 %.1f MB，可用 %.1f MB。未移動任何內容。",
  "Some files did not reach the microSD card. Their internal copies are in %s.": "部分檔案沒有送到 microSD 卡。它們的內部副本位於 %s。",
  "The microSD card was removed.": "microSD 卡已被移除。",
+ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "microSD 卡沒有回應。您可以安全地關閉裝置：檔案不會遺失。",
  "Close the game first: installing BIOS files restarts emulators.": "請先關閉遊戲：安裝 BIOS 檔案會重新啟動模擬器。",
  "Close the game first.": "請先關閉遊戲。",
  "Finishing an earlier BIOS install...": "正在完成先前的 BIOS 安裝...",

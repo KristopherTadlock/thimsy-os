@@ -3174,6 +3174,7 @@
  "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Niet genoeg ruimte: %.1f MB nodig, %.1f MB vrij. Er is niets verplaatst.",
  "Some files did not reach the microSD card. Their internal copies are in %s.": "Sommige bestanden zijn niet op de microSD-kaart aangekomen. De interne kopieën staan in %s.",
  "The microSD card was removed.": "De microSD-kaart is verwijderd.",
+ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "De microSD-kaart reageert niet. Je kunt het apparaat veilig uitzetten: je bestanden gaan niet verloren.",
  "Close the game first: installing BIOS files restarts emulators.": "Sluit eerst het spel: het installeren van BIOS-bestanden herstart emulators.",
  "Close the game first.": "Sluit eerst het spel.",
  "Finishing an earlier BIOS install...": "Een eerdere BIOS-installatie wordt afgerond...",

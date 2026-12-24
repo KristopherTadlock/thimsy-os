@@ -3174,6 +3174,7 @@
  "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "공간이 부족합니다: 필요 %.1f MB, 여유 %.1f MB. 아무것도 이동되지 않았습니다.",
  "Some files did not reach the microSD card. Their internal copies are in %s.": "일부 파일이 microSD 카드에 옮겨지지 않았습니다. 내부 사본은 %s에 있습니다.",
  "The microSD card was removed.": "microSD 카드가 제거되었습니다.",
+ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "microSD 카드가 응답하지 않습니다. 기기를 안전하게 꺼도 됩니다. 파일은 손실되지 않습니다.",
  "Close the game first: installing BIOS files restarts emulators.": "먼저 게임을 종료하세요. BIOS 파일을 설치하면 에뮬레이터가 다시 시작됩니다.",
  "Close the game first.": "먼저 게임을 종료하세요.",
  "Finishing an earlier BIOS install...": "이전 BIOS 설치를 마무리하는 중...",
