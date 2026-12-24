@@ -372,10 +372,11 @@ Final:
   official firmware; and every file it lists is in the tar. Then every
   file's size and sha256 are checked (`Checking {file}`) before the
   official firmware is fetched: a mismatch is `hash_mismatch` ("the package
-  is damaged" for a picked file; "the download is damaged" for a download,
-  which is deleted so the next try downloads it again). After the steps run,
-  the image's sha256 must be the manifest's `reference_sha256`
-  (`hash_mismatch` otherwise).
+  is damaged" for a picked file; "the download is damaged" for a download).
+  A download refused for any of this is deleted, so the next try downloads
+  it again; only one that needs a newer installer stays, for that installer
+  to use. After the steps run, the image's sha256 must be the manifest's
+  `reference_sha256` (`hash_mismatch` otherwise).
 - Downloads resume after an interruption or a stall (60 s without data)
   only when `<file>.partial.json` shows the same file from the same server
   (and the server confirms it with `If-Range`); otherwise they start over. A

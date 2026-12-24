@@ -96,6 +96,8 @@ pub struct EngineError {
     /// A placeholder in the hint (`{partition}`), and what goes there once
     /// the hint is translated.
     pub fill: Option<(&'static str, String)>,
+    /// Nothing is wrong with the package: this installer is too old for it.
+    pub newer_installer: bool,
 }
 
 impl EngineError {
@@ -105,6 +107,7 @@ impl EngineError {
             message: message.into(),
             hint: None,
             fill: None,
+            newer_installer: false,
         }
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
