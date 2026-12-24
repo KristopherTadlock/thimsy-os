@@ -2,9 +2,11 @@
  * Copyright (c) 2026 Thimsy OS contributors
  *
  * libthimsy-audioroute's core tests (make check): the key's card, the slave's name, the mirrored
- * hardware pointer, the boundary and the rate limit. No alsa-lib.
+ * hardware pointer, the boundary, the rate limit, the retries and the poll's events. No alsa-lib.
  */
+#include <errno.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -95,6 +97,40 @@ static void test_due(void) {
     CHECK(tr_due(1100, &next, TR_CHECK_MS) && next == 1200, "due again");
 }
 
+static void test_retry(void) {
+    static const long long after[] = {1000, 2000, 4000, 8000, 16000};
+    tr_retry t = {0, 0, 0};
+    long long now = 5000;
+    size_t i;
+    CHECK(!tr_retry_due(&t, now) && tr_retry_may(&t, 0, now), "nothing failed");
+    for (i = 0; i < sizeof(after) / sizeof(after[0]); i++) {
+        tr_retry_failed(&t, 1, now);
+        CHECK(!tr_retry_due(&t, now + after[i] - 1) && !tr_retry_may(&t, 1, now + after[i] - 1), "wait %zu", i);
+        CHECK(tr_retry_may(&t, 2, now), "another card is tried at once (%zu)", i);
+        now += after[i];
+        CHECK(tr_retry_due(&t, now) && tr_retry_may(&t, 1, now), "tried again (%zu)", i);
+    }
+    /* A card that never opens is not tried for ever, however often the application prepares. */
+    tr_retry_failed(&t, 1, now);
+    CHECK(!tr_retry_due(&t, now + 3600000) && !tr_retry_may(&t, 1, now + 3600000), "given up");
+    tr_retry_failed(&t, 1, now);
+    CHECK(!tr_retry_due(&t, now + 3600000), "still given up");
+    tr_retry_failed(&t, 2, now);
+    CHECK(tr_retry_due(&t, now + 1000), "another card starts from 1 s");
+}
+
+static void test_poll_events(void) {
+    CHECK(tr_poll_events(1, 0, POLLOUT) == POLLOUT, "room");
+    CHECK(tr_poll_events(1, 0, 0) == 0, "no room yet: the wait goes on");
+    /* A sleep suspended the card while the game waited to write. */
+    CHECK(tr_poll_events(1, 0, POLLERR) == POLLOUT, "suspended");
+    CHECK(tr_poll_events(1, 0, POLLOUT | POLLERR) == POLLOUT, "suspended, with room");
+    CHECK(tr_poll_events(1, 0, POLLNVAL) == POLLOUT && tr_poll_events(1, 0, POLLHUP) == POLLOUT, "gone");
+    CHECK(tr_poll_events(1, -ENODEV, 0) == POLLOUT, "a slave that cannot say");
+    /* Stopped or paused: a write would not help, so the error stays one. */
+    CHECK(tr_poll_events(0, 0, POLLERR) == POLLERR, "not playing");
+}
+
 int main(void) {
     test_card_parse();
     test_slave_name();
@@ -102,6 +138,8 @@ int main(void) {
     test_hw_pointer();
     test_boundary();
     test_due();
+    test_retry();
+    test_poll_events();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }
