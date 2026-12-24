@@ -629,3 +629,131 @@ TEST(ButtonLabels, Path) {
     EXPECT_EQ("/data/system/nano_button_labels.json", L::labelsPath("relative"));
     EXPECT_EQ("/storage/ABCD-1234/ES-DE/nano/button_labels.json", L::labelsPath("/storage/ABCD-1234/ES-DE/"));
 }
+
+// A game in a list the player made, or in a list's folder whose name is no system: Game Options has the list's
+// key, a Quick Resume boot the folder's. The labels typed on one side show, change and reset on the other.
+TEST(ButtonLabels, OneFileFromItsListAndFromAQuickResumeBoot) {
+    struct Case { const char* list; const char* listRom; const char* boot; const char* bootRom; };
+    const Case cases[] = {
+        {"gbc_hacks:x", "/data/media/0/ROMs/gbc/Hacks/X.gbc", "gbc:x", "/storage/emulated/0/ROMs/gbc/Hacks/X.gbc"},
+        {"gba:foo", "/mnt/media_rw/ABCD-1234/Homebrew/Foo.gba", "homebrew:foo", "/storage/ABCD-1234/Homebrew/Foo.gba"},
+        {"snes_2:game", "/sdcard/Mine/Game.zip", "mine:game", "/storage/emulated/0/Mine/Game.zip#Game.sfc"},
+    };
+    for (const Case& c : cases) {
+        for (const bool bootFirst : {false, true}) {
+            const std::string from = bootFirst ? c.boot : c.list, fromRom = bootFirst ? c.bootRom : c.listRom;
+            const std::string to = bootFirst ? c.list : c.boot, toRom = bootFirst ? c.listRom : c.bootRom;
+            L::Edit e;
+            e.game = from;
+            e.rom = fromRom;
+            e.control = "btn-a";
+            e.text = "Jump";
+            std::string one, two;
+            ASSERT_EQ(L::Status::kOk, L::applyEdit("", false, e, &one)) << from;
+            L::LabelMap m;
+            L::parseLabels(one, to, &m, toRom);
+            EXPECT_EQ(L::LabelMap({{"btn-a", "Jump"}}), m) << to;
+            // Changed there, both sides show both labels.
+            e.game = to;
+            e.rom = toRom;
+            e.control = "btn-b";
+            e.text = "Run";
+            ASSERT_EQ(L::Status::kOk, L::applyEdit(one, true, e, &two)) << to;
+            const L::LabelMap both = {{"btn-a", "Jump"}, {"btn-b", "Run"}};
+            L::parseLabels(two, to, &m, toRom);
+            EXPECT_EQ(both, m) << to;
+            L::parseLabels(two, from, &m, fromRom);
+            EXPECT_EQ(both, m) << from;
+            // Reset where they were typed first.
+            e.game = from;
+            e.rom = fromRom;
+            e.resetGame = true;
+            ASSERT_EQ(L::Status::kOk, L::applyEdit(two, true, e, &one)) << from;
+            EXPECT_EQ(std::string::npos, one.find("Jump")) << from;
+        }
+    }
+    // Not another file of that name, nor an arcade set's map for an app playing the same file.
+    L::LabelMap m;
+    const std::string items = "{\"items\":["
+        "{\"game\":\"gba:foo\",\"rom\":\"/sdcard/Homebrew/Foo.gba\",\"labels\":{\"btn-a\":\"Jump\"}},"
+        "{\"game\":\"arcade:sf2\",\"rom\":\"/sdcard/Sets/sf2.zip\",\"labels\":{\"button1\":\"Jab\"}}]}";
+    L::parseLabels(items, "homebrew:foo", &m, "/storage/ABCD-1234/Homebrew/Foo.gba");
+    EXPECT_TRUE(m.empty());
+    L::parseLabels(items, "sets:sf2", &m, "/sdcard/Sets/sf2.zip");
+    EXPECT_TRUE(m.empty());
+}
+
+// An edit over a Quick Resume boot leaves the item its list's key, and one from the list gives it that key: the
+// labels are still the game's after a move, and those of its other disc.
+TEST(ButtonLabels, AnItemHasItsListsKeyWhereverItIsEdited) {
+    struct Case { const char* list; const char* boot; const char* rom; const char* later; };
+    const Case cases[] = {
+        {"gba:foo", "homebrew:foo", "/data/media/0/Homebrew/Foo.gba", "/mnt/media_rw/ABCD-1234/ROMs/gba/Foo.gba"},
+        {"psx:foo", "homebrew:foo", "/data/media/0/Homebrew/Foo (Disc 1).chd", "/data/media/0/Homebrew/Foo (Disc 2).chd"},
+        {"gbc_hacks:x", "gbc:x", "/data/media/0/ROMs/gbc/Hacks/X.gbc", "/mnt/media_rw/ABCD-1234/Hacks/X.gbc"},
+        {"gbc_hacks:x", "best:x", "/data/media/0/gbc_hacks/Best/X.gbc", "/mnt/media_rw/ABCD-1234/gbc_hacks/X.gbc"},
+    };
+    const L::LabelMap both = {{"btn-a", "Jump"}, {"btn-b", "Run"}};
+    for (const Case& c : cases) {
+        for (const bool bootFirst : {false, true}) {
+            L::Edit e;
+            e.rom = c.rom;
+            e.game = bootFirst ? c.boot : c.list;
+            e.control = "btn-a";
+            e.text = "Jump";
+            std::string one, two;
+            ASSERT_EQ(L::Status::kOk, L::applyEdit("", false, e, &one)) << c.rom;
+            e.game = bootFirst ? c.list : c.boot;
+            e.control = "btn-b";
+            e.text = "Run";
+            ASSERT_EQ(L::Status::kOk, L::applyEdit(one, true, e, &two)) << c.rom;
+            L::LabelMap m;
+            L::parseLabels(two, c.list, &m, c.later);
+            EXPECT_EQ(both, m) << c.rom << " boot first: " << bootFirst;
+            L::parseLabels(two, c.boot, &m, c.rom);
+            EXPECT_EQ(both, m) << c.rom << " boot first: " << bootFirst;
+        }
+    }
+    // Saved on both sides by an older build: one item, the list's.
+    L::Edit e;
+    e.game = "homebrew:foo";
+    e.rom = "/storage/emulated/0/Homebrew/Foo.gba";
+    e.control = "btn-x";
+    e.text = "Map";
+    std::string out;
+    ASSERT_EQ(L::Status::kOk, L::applyEdit("{\"items\":["
+        "{\"game\":\"homebrew:foo\",\"rom\":\"/storage/emulated/0/Homebrew/Foo.gba\",\"labels\":{\"btn-a\":\"Jump\"}},"
+        "{\"game\":\"gba:foo\",\"rom\":\"/data/media/0/Homebrew/Foo.gba\",\"labels\":{\"btn-b\":\"Run\"}}]}", true, e, &out));
+    L::LabelMap m;
+    L::parseLabels(out, "gba:foo", &m);
+    EXPECT_EQ(L::LabelMap({{"btn-a", "Jump"}, {"btn-b", "Run"}, {"btn-x", "Map"}}), m);
+    // A system an older build named wrongly still goes: the labels would show on a Game Boy game of that name.
+    e.game = "gbc:x";
+    e.rom = "/storage/emulated/0/ROMs/gbc/Hacks/X.gbc";
+    ASSERT_EQ(L::Status::kOk, L::applyEdit("{\"items\":[{\"game\":\"gb:x\","
+        "\"rom\":\"/storage/emulated/0/ROMs/gbc/Hacks/X.gbc\",\"labels\":{\"btn-a\":\"Jump\"}}]}", true, e, &out));
+    L::parseLabels(out, "gb:x", &m);
+    EXPECT_TRUE(m.empty());
+    L::parseLabels(out, "gbc:x", &m);
+    EXPECT_EQ(L::LabelMap({{"btn-a", "Jump"}, {"btn-x", "Map"}}), m);
+}
+
+// A save the card refuses says so and leaves the file as it was. (A folder in the new file's place stands for a
+// full or read-only card: it stops root too.)
+TEST(ButtonLabels, ASaveThatFailsKeepsTheFile) {
+    nanotest::TempDir t("bmaplabels");
+    const std::string dir = realDir(t), path = dir + "/labels.json";
+    const std::string old = "{\"version\":1,\"items\":[{\"game\":\"snes:game\",\"labels\":{\"btn-a\":\"Jump\"}}]}";
+    writeFile(path, old);
+    ASSERT_EQ(0, mkdir((path + ".tmp").c_str(), 0755));
+    L::Edit e;
+    e.game = "snes:game";
+    e.control = "btn-a";
+    e.text = "Run";
+    EXPECT_EQ(L::Status::kIoError, L::writeEdit(path, e));
+    EXPECT_EQ(old, slurp(path));
+    EXPECT_EQ(std::string("The labels could not be saved"), L::statusText(L::Status::kIoError));
+    // The card is out: its ES-DE folder is not made in its place.
+    EXPECT_EQ(L::Status::kIoError, L::writeEdit(dir + "/out/ES-DE/nano/button_labels.json", e));
+    EXPECT_NE(0, access((dir + "/out").c_str(), F_OK));
+}

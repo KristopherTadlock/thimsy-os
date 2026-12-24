@@ -35,7 +35,8 @@
     "Lowered by the PR #160 follow-ups in NanoMenuPS3Menu.cpp: the notifications list runs its command through nanoCaptureCmd and the launch intent file is written in one place, so spawners[popen] 13 to 12 and android_paths[/data] 340 to 339.",
     "Raised once at the SYNC57 merge of padmerge56 (1db06f9f to 9b9f5ade) into linux-next (CU-SYNC57-4): padmerge56's own new shared code added android_paths[/config] 12 to 13 and [/storage] 170 to 171 (NanoSlots.h's RetroArch config folder for the per-game multitap files), [/data] 351 to 354 (NanoHotkeys.cpp's ${ra_autoconfig}, NanoRaConfig.h kMultitapLock, NanoSlots.h kSlotsFile) and [/system] 80 to 82 (NanoRaConfig.h kMultitapTable, NanoSlots.h kPlayersFile). gammapad's slots file is read by platform/firmware/ExternalPads.cpp, the Button Map and the launch session (NanoMenuInput.cpp), all without an answer on Linux, and the multitap table is Android's only until CU-SYNC57-6; that work lowers them behind the ExternalPads and HotkeyPaths seams.",
     "Lowered by CU-DRASTIC-REMOVE: the DS player and its handling left the shared code, so android_tool_literals[total] 76 to 75, android_includes[total] 105 to 99, android_paths[/data] 347 to 330, [/mnt] to 57, [/sdcard] to 25, [/storage] to 153 and [/system] to 80 (with #166's lowerings, merged in).",
-    "The merge of linux-next (b9d9665c) into refactoring keeps SYNC57's raise of android_paths[/config] to 13 (NanoSlots.h's RetroArch config folder, see its note above); every other ceiling is the merged tree's own count."
+    "The merge of linux-next (b9d9665c) into refactoring keeps SYNC57's raise of android_paths[/config] to 13 (NanoSlots.h's RetroArch config folder, see its note above); every other ceiling is the merged tree's own count.",
+    "Lowered by the PR #160 follow-ups in NanoButtonMap.cpp: sameRomPath uses the button map readers' rawPath, so android_paths[/sdcard] 23 to 22 and [/storage] 147 to 145."
   ],
   "spawners": {
     "execv": 1,
@@ -53,8 +54,8 @@
     "/config": 13,
     "/data": 315,
     "/mnt": 56,
-    "/sdcard": 23,
-    "/storage": 147,
+    "/sdcard": 22,
+    "/storage": 145,
     "/system": 80
   },
   "device_literals": {

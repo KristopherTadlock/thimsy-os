@@ -944,6 +944,9 @@ TEST(ButtonMapContext, LabelsKeyHasTheRomsOwnSystem) {
     // The same path in its other spellings; an archive member is its archive.
     EXPECT_TRUE(sameRomPath("/sdcard/a/b.zip#c.bin", "/storage/emulated/0/a/b.zip"));
     EXPECT_TRUE(sameRomPath("/storage/self/primary/a.gb", "/storage/emulated/0/a.gb"));
+    EXPECT_TRUE(sameRomPath("/data/media/0/ROMs/a.gb", "/sdcard/ROMs/a.gb"));   // as the lists have it
+    EXPECT_TRUE(sameRomPath("/mnt/media_rw/ABCD-1234/a.gb", "/storage/ABCD-1234/a.gb"));
+    EXPECT_FALSE(sameRomPath("/sdcard/Game #2.gb", "/sdcard/Game #3.gb"));   // no archive member
     EXPECT_FALSE(sameRomPath("/storage/ABCD-1234/a.gb", "/storage/emulated/0/a.gb"));
     EXPECT_FALSE(sameRomPath("", ""));
 }

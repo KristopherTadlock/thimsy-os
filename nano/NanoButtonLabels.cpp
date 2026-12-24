@@ -216,10 +216,6 @@ const std::string* lookup(const LabelMap& m, const std::string& control, const s
     return nullptr;
 }
 
-namespace {
-
-// A ROM path without the archive member RetroArch's history writes after it ("x.zip#x.sfc" is "x.zip").
-// Only after an archive's extension: a '#' is also part of file names ("Game #2.sfc").
 std::string withoutMember(const std::string& path) {
     const std::string low = lowerAscii(path);
     for (const char* ext : {".zip#", ".7z#"}) {
@@ -228,6 +224,8 @@ std::string withoutMember(const std::string& path) {
     }
     return path;
 }
+
+namespace {
 
 // The file name without folder, extension and disc number, in lowercase (romStem of a path that names no
 // archive member; of one that does, the member's name, as labels were keyed once).
@@ -296,8 +294,10 @@ namespace {
 // Whether an item of the file is of the game with this key: by its own key, or, when it is keyed by its
 // file's name, by the system its ROM lies under. Over a running game the system was once the ROM's own
 // folder ("hacks:x" for gbc/Hacks/x.gbc) or the core's first one ("gb:x"). The key's own system counts
-// too: a list may be of any folder, and an app started without one has its default system.
-bool itemIsOf(const njson::Value& it, const std::string& game) {
+// too: a list may be of any folder, and an app started without one has its default system. romNow: the
+// game's file ("" not known); an item of that very file is its own whatever list each was typed from: the
+// player's own list ("gbc_hacks:x") is not known over a Quick Resume boot, which names the folder.
+bool itemIsOf(const njson::Value& it, const std::string& game, const std::string& romNow) {
     if (itemKey(it) == game) return true;
     const std::string own = it.getString("game"), rom = it.getString("rom");
     const size_t colon = game.find(':'), ownColon = own.find(':');
@@ -305,13 +305,35 @@ bool itemIsOf(const njson::Value& it, const std::string& game) {
     const std::string sys = game.substr(0, colon), id = game.substr(colon + 1);
     // The arcade cores' sets have a map of their own, not the one of an app playing the same file.
     if (sys == "arcade" || own.compare(0, ownColon, "arcade") == 0) return false;
-    if (own.substr(ownColon + 1) != fileStem(rom)) return false;
+    const std::string ownId = own.substr(ownColon + 1);
+    if (ownId != fileStem(rom) && ownId != gameStem(rom, own.substr(0, ownColon))) return false;
     const std::string stem = romStem(rom);
     if (stem != id && !genericName(stem)) return false;   // most items: no look at the folders
+    if (sameRomPath(rom, romNow)) return true;
     const std::string under = nearestFolder(withoutMember(rom), nanosys::isSystemFolder);
     if (under.empty() || gameStem(rom, under) != id) return false;
     const std::vector<std::string> names = nanosys::romFolderAliases(under);
     return std::find(names.begin(), names.end(), sys) != names.end();
+}
+
+// Whether a key's system is only what the file's folders say, as over a Quick Resume boot (resolveContext):
+// the nearest system's folder, or the file's own.
+bool isFoldersKey(const std::string& key, const std::string& rom) {
+    const std::string path = withoutMember(rom);
+    const std::vector<std::string> names = nanosys::romFolderAliases(key.substr(0, key.find(':')));
+    const std::string system = nearestFolder(path, nanosys::isSystemFolder);
+    const std::string own = nearestFolder(path, [](const std::string& f) { return !f.empty(); });
+    return std::any_of(names.begin(), names.end(),
+                       [&](const std::string& n) { return !n.empty() && (n == system || n == own); });
+}
+
+// Whether an edited item keeps its own key: the edit's is only the folders', the item's is its list's, which
+// also finds the game after a move and its other discs. A system an older build named wrongly ("gb:x" for
+// gbc/Hacks/x.gbc) goes.
+bool keepsKey(const njson::Value& it, const Edit& e) {
+    const std::string own = itemKey(it);
+    if (own == e.game || !isFoldersKey(e.game, e.rom) || isFoldersKey(own, it.getString("rom"))) return false;
+    return !nanosys::isSystemFolder(own.substr(0, own.find(':'))) || !itemIsOf(it, e.game, std::string());
 }
 
 }  // namespace
@@ -375,7 +397,7 @@ bool parseRoot(const std::string& text, njson::Value* root, int* version) {
 
 }  // namespace
 
-Status parseLabels(const std::string& text, const std::string& game, LabelMap* out) {
+Status parseLabels(const std::string& text, const std::string& game, LabelMap* out, const std::string& rom) {
     out->clear();
     if (game.empty()) return Status::kNoGame;
     njson::Value root;
@@ -383,7 +405,7 @@ Status parseLabels(const std::string& text, const std::string& game, LabelMap* o
     if (!parseRoot(text, &root, &version)) return Status::kDamaged;
     if (const njson::Value* items = root.find("items"))
         for (const auto& it : items->arr) {
-            if (!it.isObject() || !itemIsOf(it, game)) continue;
+            if (!it.isObject() || !itemIsOf(it, game, rom)) continue;
             if (const njson::Value* l = it.find("labels"); l && l->isObject())
                 for (const auto& kv : l->obj) {
                     const std::string v = cleanLabel(kv.second.asString());
@@ -412,6 +434,7 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
     // card froze the menu for minutes); the copies are dropped together afterwards.
     njson::Value* item = nullptr;
     size_t first = 0;
+    std::string key = e.game;
     std::vector<bool> drop;
     std::vector<std::pair<std::string, njson::Value>> folded;
     std::map<std::string, size_t> at;
@@ -426,7 +449,8 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
     };
     for (size_t i = 0; i < items.arr.size(); i++) {
         njson::Value& it = items.arr[i];
-        if (!it.isObject() || !itemIsOf(it, e.game)) continue;
+        if (!it.isObject() || !itemIsOf(it, e.game, e.rom)) continue;
+        if (key == e.game && keepsKey(it, e)) key = itemKey(it);
         fold(it);
         if (!item) { item = &it; first = i; continue; }
         if (drop.empty()) drop.assign(items.arr.size(), false);
@@ -453,7 +477,7 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
         items.arr.push_back(std::move(o));
         item = &items.arr.back();
     }
-    item->set("game") = njson::Value::makeString(e.game);   // (itemIsOf: it may have been saved under another)
+    item->set("game") = njson::Value::makeString(key);   // (itemIsOf: it may have been saved under another)
     if (!e.title.empty()) item->set("title") = njson::Value::makeString(e.title);
     if (!e.rom.empty()) item->set("rom") = njson::Value::makeString(e.rom);
     item->set("updated") = njson::Value::makeNumber((double)e.now);
@@ -489,14 +513,14 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
     return Status::kOk;
 }
 
-Status readLabels(const std::string& path, const std::string& game, LabelMap* out) {
+Status readLabels(const std::string& path, const std::string& game, LabelMap* out, const std::string& rom) {
     out->clear();
     if (game.empty()) return Status::kNoGame;
     std::string text;
     bool exists = false;
     if (!readBounded(path, &text, &exists)) return exists ? Status::kDamaged : Status::kMissing;
     if (blank(text)) return Status::kMissing;   // an empty file: a write the card lost, nothing in it
-    return parseLabels(text, game, out);
+    return parseLabels(text, game, out, rom);
 }
 
 Status writeEdit(const std::string& path, const Edit& e) {

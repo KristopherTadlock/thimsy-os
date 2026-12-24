@@ -924,13 +924,9 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
 }
 
 bool sameRomPath(const std::string& a, const std::string& b) {
-    auto norm = [](std::string p) {
-        p = p.substr(0, p.find('#'));
-        for (const char* alias : {"/sdcard/", "/storage/self/primary/"}) {
-            const size_t n = strlen(alias);
-            if (p.compare(0, n, alias) == 0) { p = "/storage/emulated/0/" + p.substr(n); break; }
-        }
-        return p;
+    auto norm = [](const std::string& path) {
+        const std::string p = labels::withoutMember(path), raw = rawPath(p);
+        return raw.empty() ? p : raw;   // a /storage folder that is no card's: as it is written
     };
     return !a.empty() && !b.empty() && norm(a) == norm(b);
 }

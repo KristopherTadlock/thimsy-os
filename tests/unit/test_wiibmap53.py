@@ -216,7 +216,7 @@ class Wiring(dual.Sections):
             self.assertNotIn("Suspend", body, fn)
         # The labels file is read when the map is built, once.
         build = dual.function(bmap, "static bool bmapBuild(")
-        self.assertIn("env.labelsFor = [path](const std::string& key) {", build)
+        self.assertRegex(build, r"env\.labelsFor = \[path(, rom)?\]\(const std::string& key\) \{")
         self.assertIn('ALOGI("buttonmap: ready in %lld ms"', build)
 
     def test_saves_note_the_write_for_the_esde_sweep(self):
