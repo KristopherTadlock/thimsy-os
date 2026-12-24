@@ -161,6 +161,14 @@ TEST(ButtonMapPads, ModelPerDevice) {
     EXPECT_EQ(97, southKeycode(m));
     EXPECT_EQ("generic", padModelFor(dev(0x1234, 0x5678), specs(), gamepad(false)).id);
     EXPECT_EQ("generic", padModelFor(dev(0x1234, 0x5678), {}, gamepad(false)).id);
+    // A Bluetooth pad that tells no id is 0000:0000 with a name. It was taken for the built-in pad: the RG
+    // Cube's letters, and the chord's bottom button wanted at the Cube's code, which is this pad's right one.
+    m = padModelFor(dev(0, 0, "Bluetooth Gamepad"), specs(), gamepad(false));
+    EXPECT_EQ("generic", m.id);
+    EXPECT_EQ("Bluetooth Gamepad", m.name);
+    EXPECT_EQ("Bottom", m.labelOf(Phys::South));
+    EXPECT_EQ(304, buttonMapEvdev("FACE_SOUTH", m));
+    EXPECT_EQ(96, buttonMapKeycode("FACE_SOUTH", m));
 }
 
 // PhoneWindowManager's ThimsyDeviceKeys.buttonMapKeycode runs the same cases (tests/unit/

@@ -538,6 +538,14 @@ TEST(ButtonMapPad, PaddsDeviceIsNamedByItsMember) {
     EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", ext));
     // No member line (padd is starting): the device's own.
     EXPECT_EQ(plain.id, padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1).id);
+    // A Bluetooth pad that tells no id (0000:0000): its own name and the names by position, not the RG
+    // Cube's letters, the first of the handhelds' own pads.
+    slots.members[1].vid = slots.members[1].pid = 0;
+    slots.members[1].name = "Bluetooth Gamepad";
+    const PadModel noId = padModelForPadd(dev, slots, {cubeSpec()}, gp, slotMemberByTag(slots, 1, 2));
+    EXPECT_EQ("generic", noId.id);
+    EXPECT_EQ("Bluetooth Gamepad", noId.name);
+    EXPECT_EQ("Bottom", noId.labelOf(Phys::South));
 }
 
 TEST(ButtonMapPad, SouthResolution) {
