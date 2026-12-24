@@ -71,6 +71,16 @@ TEST(ListMove, TheRowOfARebuiltList) {
     EXPECT_FALSE(found);
 }
 
+// Rows that look the same (the parts of a list of radio stations that all have one name).
+TEST(ListMove, TheHighlightStaysOnItsOwnOfSeveralSameRows) {
+    const auto self = [](const std::string& row) { return row; };
+    bool found = false;
+    EXPECT_EQ(2, highlightedRow(List{"a", "a", "a"}, self, "a", 2, &found));
+    EXPECT_TRUE(found);
+    EXPECT_EQ(1, highlightedRow(List{"b", "a", "a"}, self, "a", 0, &found));   // another row is there now
+    EXPECT_TRUE(found);
+}
+
 // A system's folders with games after a scan: one more is news, the same or fewer (a card taken out) are not.
 TEST(ListMove, OneMoreFolder) {
     const std::string in = "/storage/emulated/0/ROMs/ps2", card = "/storage/1A2B-3C4D/ROMs/ps2";

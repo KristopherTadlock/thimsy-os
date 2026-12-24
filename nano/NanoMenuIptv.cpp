@@ -29,15 +29,14 @@
 #include "NanoMenu.h"
 #include "NanoMenuPS3.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoListMove.h"  // the highlight stays on its row when a new list comes
 #include "NanoMediaFetch.h" // the list fetch through the Http seam (CU-MEDIA-APPS)
+#include "NanoStreamList.h" // reading, grouping and refreshing the list
 
-#include <algorithm>
-#include <cctype>
-#include <map>
-#include <fcntl.h>
+#include <functional>
+#include <mutex>
 #include <stdio.h>
-#include <string.h>
-#include <sys/stat.h>
+#include <string>
 #include <thread>
 #include <time.h>
 #include <unistd.h>
@@ -50,92 +49,6 @@
 namespace android {
 
 static const char* kIptvDefaultUrl = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8";
-static const char* kIptvCache     = "/data/system/nano_iptv_ftv.m3u8";
-static const char* kIptvCacheTmp  = "/data/system/nano_iptv_ftv.m3u8.tmp";
-static const char* kIptvUrlMarker = "/data/system/nano_iptv_ftv.url";   // URL the cache was fetched from
-static const char* kIptvCacheOld  = "/data/system/nano_iptv.m3u";   // legacy iptv-org cache (removed on first run)
-
-// The playlist URL: a user override from Settings > Video Settings if set + valid, else the
-// default Free-TV list. (persist.gammaos.nano.iptv.url, OSK-entered.)
-static std::string iptvResolveUrl() {
-    char buf[PROPERTY_VALUE_MAX] = {0};
-    property_get("persist.gammaos.nano.iptv.url", buf, "");
-    std::string u = buf;
-    size_t a = u.find_first_not_of(" \t\r\n");
-    size_t b = u.find_last_not_of(" \t\r\n");
-    u = (a == std::string::npos) ? std::string() : u.substr(a, b - a + 1);
-    if (u.compare(0, 7, "http://") == 0 || u.compare(0, 8, "https://") == 0) return u;
-    return kIptvDefaultUrl;
-}
-static std::string iptvReadMarker() {
-    int fd = open(kIptvUrlMarker, O_RDONLY);
-    if (fd < 0) return std::string();
-    char buf[4096] = {0};
-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
-    close(fd);
-    std::string s = (n > 0) ? std::string(buf, n) : std::string();
-    size_t e = s.find_last_not_of(" \t\r\n");
-    return (e == std::string::npos) ? std::string() : s.substr(0, e + 1);
-}
-static void iptvWriteMarker(const std::string& url) {
-    int fd = open(kIptvUrlMarker, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) return;
-    (void)!write(fd, url.c_str(), url.size());
-    close(fd);
-    (void)chmod(kIptvUrlMarker, 0644);
-}
-static const long  kIptvMaxAgeSec = 24 * 60 * 60;   // refresh cadence
-static const size_t kIptvMaxChannels = 60000;       // sanity bound
-static const int   kIptvFlatMax = 150;              // groups up to this size list channels directly
-static const int   kIptvChunk = 110;               // larger groups split into alpha buckets of ~this size
-
-// True if the cache is absent or older than the 24h refresh window.
-static bool iptvCacheStale() {
-    struct stat st;
-    if (stat(kIptvCache, &st) != 0) return true;
-    return (time(nullptr) - st.st_mtime) >= kIptvMaxAgeSec;
-}
-static bool iptvCacheExists() {
-    struct stat st;
-    return stat(kIptvCache, &st) == 0 && st.st_size > 0;
-}
-
-// The playlist into `dst`, through the Http seam (Android: the same "curl -s -L --max-time 30 -A
-// gammaos-nano-iptv -o DST URL"; Linux: libcurl). True only if a file of more than 64 bytes that
-// looks like an #EXTM3U/#EXTINF playlist arrived (NanoMediaFetch.h).
-bool NanoMenu::iptvDownloadIndex(const std::string& dst) {
-    return mediafetch::fetchList(iptvResolveUrl(), dst, mediafetch::kIptvUserAgent, 64, false);
-}
-
-static std::string iptvAttr(const std::string& line, const char* attr) {
-    std::string key = std::string(attr) + "=\"";
-    size_t p = line.find(key);
-    if (p == std::string::npos) return std::string();
-    size_t s = p + key.size();
-    size_t e = line.find('"', s);
-    return (e == std::string::npos) ? std::string() : line.substr(s, e - s);
-}
-
-static bool ciLess(const std::string& a, const std::string& b) {
-    size_t n = std::min(a.size(), b.size());
-    for (size_t i = 0; i < n; i++) {
-        char ca = (char)tolower((unsigned char)a[i]);
-        char cb = (char)tolower((unsigned char)b[i]);
-        if (ca != cb) return ca < cb;
-    }
-    return a.size() < b.size();
-}
-
-// Leading display character of a name (uppercased; non-ASCII kept as-is for the label).
-static std::string iptvLeadChar(const std::string& s) {
-    if (s.empty()) return "#";
-    unsigned char c = (unsigned char)s[0];
-    if (c < 0x80) { char u = (char)toupper(c); return std::string(1, u); }
-    // multi-byte (CJK/Cyrillic/...): keep the whole first UTF-8 code point
-    int n = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
-    if ((int)s.size() < n) n = (int)s.size();
-    return s.substr(0, n);
-}
 
 // Streams this device cannot play: YouTube / Twitch are web pages, not direct HLS.
 static bool iptvUnplayable(const std::string& url) {
@@ -143,103 +56,15 @@ static bool iptvUnplayable(const std::string& url) {
         || url.find("youtu.be")    != std::string::npos
         || url.find("twitch.tv")   != std::string::npos;
 }
+// A group of up to 150 lists its channels directly, a larger one in buckets of 110.
+static const streamlist::Rules kIptvRules = {false, "Other", 60000, 150, 110, iptvUnplayable};
 
-// Parse the cached playlist into a flat channel list + a group/sub tree. The group-title is
-// the top-level group (country or content group); a large group is split into alphabetical
-// sub-buckets so its channel list stays navigable. Channel display name = text after the
-// first comma following the last quoted attribute (names may contain commas).
-bool NanoMenu::iptvParseM3u(const std::string& path,
-                            std::vector<IptvChannel>& outCh,
-                            std::vector<IptvCat>& outCat) {
-    int fd = open(path.c_str(), O_RDONLY);
-    if (fd < 0) return false;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 64 * 1024 * 1024) { close(fd); return false; }
-    std::string text;
-    text.resize(st.st_size);
-    ssize_t rd = read(fd, &text[0], st.st_size);
-    close(fd);
-    if (rd <= 0) return false;
-    text.resize(rd);
-
-    outCh.clear();
-    outCat.clear();
-    std::map<std::string, std::vector<int>> groups;   // group-title -> channel indices
-
-    std::string pName, pGroup;
-    bool havePending = false;
-    size_t pos = 0, len = text.size();
-    while (pos < len && outCh.size() < kIptvMaxChannels) {
-        size_t eol = text.find('\n', pos);
-        if (eol == std::string::npos) eol = len;
-        std::string line = text.substr(pos, eol - pos);
-        pos = eol + 1;
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
-        size_t b = line.find_first_not_of(" \t");
-        if (b == std::string::npos) continue;
-        if (b > 0) line = line.substr(b);
-        if (line.empty()) continue;
-
-        if (line[0] == '#') {
-            if (line.compare(0, 8, "#EXTINF:") == 0) {
-                std::string group = iptvAttr(line, "group-title");
-                if (group.empty()) group = "Other";
-                std::string name;
-                size_t lastQuote = line.rfind('"');
-                size_t comma = (lastQuote != std::string::npos) ? line.find(',', lastQuote) : line.find(',');
-                if (comma != std::string::npos) name = line.substr(comma + 1);
-                size_t ns = name.find_first_not_of(" \t");
-                size_t ne = name.find_last_not_of(" \t");
-                name = (ns == std::string::npos) ? std::string() : name.substr(ns, ne - ns + 1);
-                pName = name; pGroup = group; havePending = true;
-            }
-            continue;
-        }
-        if (!havePending) continue;
-        havePending = false;
-        if (pName.empty()) continue;
-        if (line.compare(0, 7, "http://") != 0 && line.compare(0, 8, "https://") != 0) continue;
-        if (iptvUnplayable(line)) continue;   // skip YouTube/Twitch page links
-
-        int ci = (int)outCh.size();
-        IptvChannel ch; ch.name = pName; ch.url = line; ch.group = pGroup;
-        outCh.push_back(std::move(ch));
-        groups[pGroup].push_back(ci);
-    }
-
-    if (outCh.empty()) return false;
-
-    for (auto& gKv : groups) {
-        IptvCat c; c.title = gKv.first; c.total = (int)gKv.second.size();
-        std::vector<int>& chans = gKv.second;
-        std::sort(chans.begin(), chans.end(),
-                  [&](int a, int d) { return ciLess(outCh[a].name, outCh[d].name); });
-        if ((int)chans.size() <= kIptvFlatMax) {
-            IptvCountry sub; sub.name = ""; sub.channels = std::move(chans);
-            c.countries.push_back(std::move(sub));
-        } else {
-            for (size_t i = 0; i < chans.size(); i += kIptvChunk) {
-                size_t end = std::min(chans.size(), i + (size_t)kIptvChunk);
-                IptvCountry sub;
-                std::string fa = iptvLeadChar(outCh[chans[i]].name);
-                std::string fb = iptvLeadChar(outCh[chans[end - 1]].name);
-                sub.name = (fa == fb) ? fa : (fa + " - " + fb);
-                sub.channels.assign(chans.begin() + i, chans.begin() + end);
-                c.countries.push_back(std::move(sub));
-            }
-        }
-        outCat.push_back(std::move(c));
-    }
-    std::sort(outCat.begin(), outCat.end(),
-              [](const IptvCat& a, const IptvCat& b) { return ciLess(a.title, b.title); });
-    return true;
-}
-
-void NanoMenu::iptvPublish(std::vector<IptvChannel>& ch, std::vector<IptvCat>& cat) {
+// The list goes on the screen.
+void NanoMenu::iptvPublish(streamlist::List& list) {
     {
         std::lock_guard<std::mutex> lk(mIptvMutex);
-        mIptvChannels = std::move(ch);
-        mIptvCats = std::move(cat);
+        mIptvChannels = std::move(list.entries);
+        mIptvCats = std::move(list.groups);
         mIptvStatus.clear();
     }
     mIptvReady.store(true);
@@ -248,68 +73,50 @@ void NanoMenu::iptvPublish(std::vector<IptvChannel>& ch, std::vector<IptvCat>& c
     requestFrame();
 }
 
-void NanoMenu::iptvFetchThreadFunc() {
-    unlink(kIptvCacheOld);   // drop the legacy iptv-org cache, if present (one-time)
-    // Refresh when the cache is missing/old OR the user changed the playlist URL (override).
-    bool urlChanged = (iptvResolveUrl() != iptvReadMarker());
-    bool stale = urlChanged || iptvCacheStale();
-    bool downloaded = false;
-    // The list from before is there at once: its refresh can take long, or fail.
-    if (stale && !urlChanged && !mIptvReady.load() && iptvCacheExists()) {
-        std::vector<IptvChannel> ch;
-        std::vector<IptvCat> cat;
-        if (iptvParseM3u(kIptvCache, ch, cat)) iptvPublish(ch, cat);
+// Runs on its own thread, and a download can outlast the menu (the home leaves for a game): nothing of the
+// menu's is used once quit() says so.
+void NanoMenu::iptvFetchThreadFunc(const std::function<bool()>& quit) {
+    unlink("/data/system/nano_iptv.m3u");   // the iptv-org list of early versions
+    char typed[PROPERTY_VALUE_MAX] = {0};
+    property_get("persist.gammaos.nano.iptv.url", typed, "");
+    const streamlist::Files files = {"/data/system/nano_iptv_ftv.m3u8", "/data/system/nano_iptv_ftv.m3u8.tmp",
+                                     "/data/system/nano_iptv_ftv.url"};
+    // Android: "curl -s -L --max-time 30 -A gammaos-nano-iptv -o DST URL"; Linux: libcurl.
+    const auto fetch = [&quit](const std::string& url, const std::string& dst, bool* answered) {
+        return mediafetch::fetchList(url, dst, mediafetch::kIptvUserAgent, 64, false, quit, answered);
+    };
+    const streamlist::Result r = streamlist::refresh(files, kIptvRules, streamlist::address(typed, kIptvDefaultUrl),
+            time(nullptr), mIptvReady.load(), fetch, [this](streamlist::List& list) { iptvPublish(list); }, quit);
+    if (quit()) return;
+    if (r.refreshed) {
+        ILOGI("NanoMenu: IPTV playlist refreshed%s", r.changed ? " (URL changed)" : "");
+    } else if (r.failed) {
+        ILOGW("NanoMenu: IPTV refresh failed (keeping the saved list)");
     }
-    if (stale) {
-        if (iptvDownloadIndex(kIptvCacheTmp)) {
-            if (rename(kIptvCacheTmp, kIptvCache) == 0) {
-                (void)chown(kIptvCache, 0, 0);
-                (void)chmod(kIptvCache, 0644);
-                iptvWriteMarker(iptvResolveUrl());   // record which URL this cache came from
-                downloaded = true;
-                ILOGI("NanoMenu: IPTV playlist refreshed%s", urlChanged ? " (URL changed)" : "");
-            } else {
-                unlink(kIptvCacheTmp);
-            }
-        } else {
-            unlink(kIptvCacheTmp);   // keep the existing cache on a failed refresh
-            ILOGW("NanoMenu: IPTV refresh failed (keeping cached list)");
-        }
-    }
-
-    if (!mIptvReady.load() || downloaded) {
-        if (iptvCacheExists()) {
-            std::vector<IptvChannel> ch;
-            std::vector<IptvCat> cat;
-            if (iptvParseM3u(kIptvCache, ch, cat)) {
-                ILOGI("NanoMenu: IPTV loaded %zu channels in %zu groups", ch.size(), cat.size());
-                iptvPublish(ch, cat);
-            } else if (!mIptvReady.load()) {
-                std::lock_guard<std::mutex> lk(mIptvMutex);
-                mIptvStatus = "Could not read the channel list.";
-                mIptvDirty.store(true);
-            }
-        } else if (!mIptvReady.load()) {
-            std::lock_guard<std::mutex> lk(mIptvMutex);
-            mIptvStatus = "No network connection. Connect to the Internet and try again.";
-            mIptvDirty.store(true);
-        }
+    if (!r.shown) {
+        std::lock_guard<std::mutex> lk(mIptvMutex);
+        mIptvStatus = r.answered ? "Could not read the channel list."
+                                : "No network connection. Connect to the Internet and try again.";
+        mIptvDirty.store(true);
+    } else if (r.failed && r.changed) {
+        mIptvRefused.store(true);
+        mIptvDirty.store(true);
     }
     mIptvScanRunning.store(false);
+    requestFrame();
 }
 
 void NanoMenu::iptvFetchAsync() {
     bool expected = false;
     if (!mIptvScanRunning.compare_exchange_strong(expected, true)) return;
-    std::thread(&NanoMenu::iptvFetchThreadFunc, this).detach();
-}
-
-void NanoMenu::iptvEnsureLoaded() {
-    iptvFetchAsync();   // (re)parses the cache + re-checks the 24h window
-    if (!mIptvReady.load()) {
+    mIptvRefused.store(false);
+    if (!mIptvReady.load()) {   // before the worker runs: what it finds stays, and an old error goes
         std::lock_guard<std::mutex> lk(mIptvMutex);
-        if (mIptvStatus.empty()) mIptvStatus = "Loading channel list...";
+        mIptvStatus = "Loading channel list...";
     }
+    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker()] {
+        iptvFetchThreadFunc(quit);
+    }).detach();
 }
 
 // Render thread: live toggle-hide for the Video column + rebuild the open groups screen.
@@ -323,14 +130,48 @@ void NanoMenu::iptvDrain() {
     Ps3Level& top = mPs3Stack.back();
     if (top.screenKind != IPTV_GROUPS) return;   // keep the flag set until the screen is on top
     mIptvDirty.store(false);
-    int keep = top.sel;
+    // The highlight stays on its group: a new list has others before it.
+    const auto what = [](const Ps3Item& it) { return it.payloadStr + "\n" + it.label; };
+    const int was = top.sel;
+    const std::string keep = was >= 0 && was < (int)top.items.size() ? what(top.items[was]) : std::string();
     buildIptvCategoriesScreen(top);
-    if (keep >= 0 && keep < (int)top.items.size()) top.sel = keep;
+    top.sel = listmove::highlightedRow(top.items, what, keep, was);
+    if (mIptvRefused.exchange(false)) showXmbMessage(trDyn("IPTV"), trDyn("Could not read the channel list."));
 }
 
+static std::string iptvCount(int n) {
+    char v[64];
+    snprintf(v, sizeof(v), "%d %s", n, trDyn(n == 1 ? "Channel" : "Channels"));
+    return v;
+}
+
+// A group's rows: its buckets, or the channels of one of them. mIptvMutex is held.
+void NanoMenu::iptvRows(const streamlist::Group& g, int bucket, Ps3Level& out) {
+    const GLuint tex = iconTexForIcon(4), nm = nmapForIcon(4);
+    if (bucket < 0) {
+        for (size_t k = 0; k < g.buckets.size(); k++) {
+            const streamlist::Bucket& b = g.buckets[k];
+            Ps3Item it; it.label = b.name; it.kind = PS3_IPTV_COUNTRY; it.b = (int)k;
+            it.payloadStr = g.title + "\n" + b.name;
+            it.value = iptvCount((int)b.entries.size());
+            it.iconTex = tex; it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
+            out.items.push_back(std::move(it));
+        }
+        return;
+    }
+    for (int si : g.buckets[bucket].entries) {
+        const streamlist::Entry& s = mIptvChannels[si];
+        Ps3Item it; it.label = s.name; it.kind = PS3_IPTV_CHANNEL; it.a = si;
+        it.payloadStr = s.url; it.desc = g.title;   // the group: carried into the stream queue / playlist entry
+        it.value = "Live";
+        it.iconTex = tex; it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
+        out.items.push_back(std::move(it));
+    }
+}
+
+// IPTV root screen: the groups. (screenKind IPTV_GROUPS so iptvDrain rebuilds it as the worker publishes.)
 void NanoMenu::buildIptvCategoriesScreen(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "IPTV"; out.screenKind = IPTV_GROUPS;
-    GLuint nm = nmapForIcon(4);
     std::lock_guard<std::mutex> lk(mIptvMutex);
     if (mIptvCats.empty()) {
         Ps3Item it; it.label = mIptvStatus.empty() ? "Loading channel list..." : mIptvStatus;
@@ -339,61 +180,38 @@ void NanoMenu::buildIptvCategoriesScreen(Ps3Level& out) {
         out.items.push_back(it);
         return;
     }
-    for (size_t c = 0; c < mIptvCats.size(); c++) {
-        Ps3Item it; it.label = mIptvCats[c].title; it.kind = PS3_IPTV_GROUP; it.a = (int)c;
-        int n = mIptvCats[c].total;
-        char v[64]; snprintf(v, sizeof(v), "%d %s", n, trDyn(n == 1 ? "Channel" : "Channels")); it.value = v;
-        it.iconTex = iconTexForIcon(4); it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
+    const GLuint tex = iconTexForIcon(4), nm = nmapForIcon(4);
+    for (const streamlist::Group& g : mIptvCats) {
+        Ps3Item it; it.label = g.title; it.kind = PS3_IPTV_GROUP;
+        it.value = iptvCount(g.total);
+        it.iconTex = tex; it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(std::move(it));
     }
 }
 
-void NanoMenu::buildIptvCountrySubmenu(int catIdx, Ps3Level& out) {
-    out.items.clear(); out.sel = 0; out.screenKind = GS_NONE;
-    GLuint nm = nmapForIcon(4);
+// The menu a group's or a bucket's row opens. The row is looked up by its names: a new list may have come
+// since its menu was made, and its place there is another group's now.
+void NanoMenu::buildIptvSubmenu(const Ps3Item& row, Ps3Level& out) {
+    const bool part = row.kind == PS3_IPTV_COUNTRY;
+    const std::string title = part ? row.payloadStr.substr(0, row.payloadStr.find('\n')) : row.label;
+    out.items.clear(); out.sel = 0; out.screenKind = GS_NONE; out.title = title;
     std::lock_guard<std::mutex> lk(mIptvMutex);
-    if (catIdx < 0 || catIdx >= (int)mIptvCats.size()) { out.title = "IPTV"; return; }
-    const IptvCat& c = mIptvCats[catIdx];
-    out.title = c.title;
-    for (size_t k = 0; k < c.countries.size(); k++) {
-        Ps3Item it; it.label = c.countries[k].name.empty() ? "All" : c.countries[k].name;
-        it.kind = PS3_IPTV_COUNTRY; it.a = catIdx; it.b = (int)k;
-        int n = (int)c.countries[k].channels.size();
-        char v[64]; snprintf(v, sizeof(v), "%d %s", n, trDyn(n == 1 ? "Channel" : "Channels")); it.value = v;
-        it.iconTex = iconTexForIcon(4); it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
-        out.items.push_back(std::move(it));
-    }
-}
-
-void NanoMenu::buildIptvChannelSubmenu(int catIdx, int countryIdx, Ps3Level& out) {
-    out.items.clear(); out.sel = 0; out.screenKind = GS_NONE;
-    GLuint nm = nmapForIcon(4);
-    std::lock_guard<std::mutex> lk(mIptvMutex);
-    if (catIdx < 0 || catIdx >= (int)mIptvCats.size()) { out.title = "IPTV"; return; }
-    const IptvCat& c = mIptvCats[catIdx];
-    if (countryIdx < 0 || countryIdx >= (int)c.countries.size()) { out.title = c.title; return; }
-    const IptvCountry& cy = c.countries[countryIdx];
-    out.title = cy.name.empty() ? c.title : (c.title + " - " + cy.name);
-    for (int ci : cy.channels) {
-        if (ci < 0 || ci >= (int)mIptvChannels.size()) continue;
-        const IptvChannel& ch = mIptvChannels[ci];
-        Ps3Item it; it.label = ch.name; it.kind = PS3_IPTV_CHANNEL; it.a = ci;
-        it.payloadStr = ch.url;
-        it.desc = c.title;        // carried into the stream queue / playlist entry
-        it.value = "Live";
-        it.iconTex = iconTexForIcon(4); it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
-        out.items.push_back(std::move(it));
-    }
-    if (out.items.empty()) {
+    const streamlist::Place at = streamlist::placeOf(mIptvCats, title, part ? row.label : std::string(), row.b);
+    if (at.group < 0) {   // gone from the new list
         Ps3Item it; it.label = "No channels"; it.kind = PS3_GS_FIELD; it.a = -1;
         it.iconR = it.iconG = it.iconB = 0.6f;
         out.items.push_back(it);
+        return;
     }
+    const streamlist::Group& g = mIptvCats[at.group];
+    if (!part && g.buckets.size() > 1) { iptvRows(g, -1, out); return; }
+    if (!g.buckets[at.bucket].name.empty()) out.title += " - " + g.buckets[at.bucket].name;
+    iptvRows(g, at.bucket, out);
 }
 
-// Disclaimer-passed entry: ensure the list is loading/loaded and slide in the groups screen.
+// Disclaimer-passed entry: have the list looked at and slide in the groups screen.
 void NanoMenu::iptvOpen() {
-    iptvEnsureLoaded();
+    iptvFetchAsync();
     std::vector<Ps3Item> ps = ps3CurItems();
     int pSel = ps3CurSel();
     Ps3Level lvl; buildIptvCategoriesScreen(lvl); mPs3Stack.push_back(lvl);

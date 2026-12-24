@@ -356,14 +356,25 @@ inline std::string fetchText(const std::string& url, const nanoseam::http::Cance
 // so a stale file from an earlier run is never taken for this download. A download cut short (the
 // timeout, a dropped connection, the cap) or an error the build can see (Linux: an answer of 400 or
 // more) is refused and its file removed, so the caller keeps the list it had (CU-MEDIA-APPS-3).
+// `cancel` stops it (the menu goes). `answered` (may be null): whether it failed for another reason than
+// the network, so that the player is not told to connect: an error, a page that is no list, an address
+// that cannot be asked, a full card.
 inline bool fetchList(const std::string& url, const std::string& dst, const char* userAgent,
-                      int64_t moreThanBytes, bool bareUrls) {
+                      int64_t moreThanBytes, bool bareUrls,
+                      const nanoseam::http::CancelFn& cancel = nanoseam::http::CancelFn(),
+                      bool* answered = nullptr) {
+    using nanoseam::http::Status;
+    if (answered) *answered = true;
     if (!nanoseam::http::urlAllowed(url)) return false;
     unlink(dst.c_str());
     const nanoseam::http::Response r =
             nanoseam::http::download(request(url, userAgent, kListTimeoutSec), dst, nanoseam::http::ProgressFn(),
-                                     nanoseam::http::CancelFn(), kListCapBytes);
-    if (r.status != nanoseam::http::Status::Ok) {
+                                     cancel, kListCapBytes);
+    if (answered) {
+        *answered = r.status != Status::Network && r.status != Status::Timeout && r.status != Status::Tls &&
+                    r.status != Status::Cancelled;
+    }
+    if (r.status != Status::Ok) {
         unlink(dst.c_str());
         return false;
     }

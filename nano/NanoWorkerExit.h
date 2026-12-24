@@ -29,6 +29,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 
@@ -55,6 +56,14 @@ class NanoWorkerExit {
 
     bool quitting() const { return mQuit.load(std::memory_order_acquire); }
     const std::atomic<bool>& quitFlag() const { return mQuit; }   // quitting(), for a long read that is given a flag
+    // quitting() for a worker that can outlive this object (a download ends when the network lets it): asked
+    // before it uses anything of the menu's.
+    std::function<bool()> quitAsker() const {
+        return [s = mState] {
+            std::lock_guard<std::mutex> lk(s->mu);
+            return s->quit;
+        };
+    }
     void quit() {
         mQuit.store(true, std::memory_order_release);
         {
