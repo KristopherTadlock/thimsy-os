@@ -8,6 +8,7 @@
 // declared solid block) and trunc.7z (cut short).
 
 #include "NanoArchive.h"
+#include "NanoArchiveMem.h"
 #include "NanoManual.h"
 
 #include <dirent.h>
@@ -139,7 +140,11 @@ protected:
         tmp = nanotest::makeTempDir("arc");
         ASSERT_FALSE(tmp.empty());
     }
-    void TearDown() override { removeTree(tmp); }
+    void TearDown() override {
+        nanoarc::testMemAvailableKb() = -1;
+        nanoarc::testMemTotalKb() = -1;
+        removeTree(tmp);
+    }
     std::string zip(const std::string& name, const std::vector<ZEntry>& entries) {
         const std::string p = tmp + "/" + name;
         writeFile(p, buildZip(entries));
@@ -479,10 +484,30 @@ TEST_F(ArchiveTest, SevenZipEncrypted) {
 }
 
 TEST_F(ArchiveTest, SevenZipOversizedBlockIsRefusedUpFront) {
+    nanoarc::testMemAvailableKb() = 1 << 20;   // 1 GiB free: a block of 448 MiB at most
     ExtractResult r = extractAll(nanotest::fixture("archive/huge.7z"), tmp + "/huge");
     EXPECT_EQ(r.err, Err::BlockTooBig);
-    EXPECT_GT(r.needBytes, nanoarc::k7zBlockCap);
+    EXPECT_EQ(r.freeBytes, 448ull << 20);
+    EXPECT_GT(r.needBytes, r.freeBytes);
     EXPECT_FALSE(exists(tmp + "/huge"));
+}
+
+// Closing games is advised only where it can help: the 600 MiB block needs about 1230 MiB free.
+TEST_F(ArchiveTest, SevenZipRefusalKnowsWhatTheDeviceCanReach) {
+    nanoarc::testMemAvailableKb() = 500 << 10;
+    nanoarc::testMemTotalKb() = 1000 << 10;   // a 1 GB device never has that
+    ExtractResult r = extractAll(nanotest::fixture("archive/huge.7z"), tmp + "/huge");
+    EXPECT_EQ(r.err, Err::BlockTooBig);
+    EXPECT_FALSE(r.fitsWhenFree);
+    nanoarc::testMemTotalKb() = 3000 << 10;
+    r = extractAll(nanotest::fixture("archive/huge.7z"), tmp + "/huge");
+    EXPECT_EQ(r.err, Err::BlockTooBig);
+    EXPECT_TRUE(r.fitsWhenFree);
+}
+
+TEST_F(ArchiveTest, SevenZipOpensWithLittleMemoryFree) {
+    nanoarc::testMemAvailableKb() = 1024;   // 1 MiB: a small archive is unpacked all the same
+    EXPECT_EQ(extractAll(nanotest::fixture("archive/good.7z"), tmp + "/small").err, Err::None);
 }
 
 // ---- comic book manuals: one entry read into memory ---------------------------------------------
@@ -579,13 +604,86 @@ TEST_F(ArchiveTest, ReadEntryFromSevenZipRefusals) {
     ASSERT_FALSE(secret.empty());
     EXPECT_EQ(nanoarc::readEntry(aes, Format::SevenZip, secret, kMiB, kMiB).err, Err::Encrypted);
 
-    // A solid block over the caller's cap, or over k7zBlockCap whatever the caller allows, is refused
-    // before anything is decoded.
+    // A solid block over the caller's cap, or over what the free memory allows whatever the caller says,
+    // is refused before anything is decoded.
+    nanoarc::testMemAvailableKb() = 1 << 20;
     const std::string huge = nanotest::fixture("archive/huge.7z");
     const std::string big = firstFile(huge, Format::SevenZip);
     ASSERT_FALSE(big.empty());
     EXPECT_EQ(nanoarc::readEntry(huge, Format::SevenZip, big, UINT64_MAX, kMiB).err, Err::BlockTooBig);
     EXPECT_EQ(nanoarc::readEntry(huge, Format::SevenZip, big, UINT64_MAX, UINT64_MAX).err, Err::BlockTooBig);
+}
+
+void putNumber(std::string& s, uint32_t v) {   // a 7z number
+    if (v < 0x80) { s.push_back((char)v); return; }
+    s.push_back((char)0xF0);
+    put32(s, v);
+}
+
+// A 7z of two pages in one solid block of blockSize bytes, stored (method Copy): p1.jpg holds `page`, and
+// p2.jpg is the zeros after it, a hole in the file on the drive.
+bool writeSolidComic(const std::string& path, const std::string& page, uint32_t blockSize) {
+    const std::string zeros(1 << 20, '\0');
+    uLong rest = crc32(0, nullptr, 0);
+    for (uint32_t left = blockSize - (uint32_t)page.size(); left > 0;) {
+        const uint32_t n = std::min<uint32_t>(left, (uint32_t)zeros.size());
+        rest = crc32(rest, (const Bytef*)zeros.data(), n);
+        left -= n;
+    }
+    std::string h("\x01\x04\x06\x00\x01\x09", 6);   // Header, MainStreamsInfo, PackInfo: one stream at 0
+    putNumber(h, blockSize);
+    h += std::string("\x00\x07\x0b\x01\x00\x01\x01\x00\x0c", 9);   // UnpackInfo: one folder, one coder, Copy
+    putNumber(h, blockSize);
+    h += std::string("\x00\x08\x0d\x02\x09", 5);   // SubStreamsInfo: two files; the first one's size
+    putNumber(h, (uint32_t)page.size());
+    h += std::string("\x0a\x01", 2);   // both checksums
+    put32(h, (uint32_t)crc32(0, (const Bytef*)page.data(), (uInt)page.size()));
+    put32(h, (uint32_t)rest);
+    h += std::string("\x00\x00\x05\x02\x11\x1d\x00", 7);   // FilesInfo: two names, 29 bytes
+    for (const char* n : {"p1.jpg", "p2.jpg"}) {
+        for (const char* c = n; *c; c++) put16(h, (uint16_t)*c);
+        put16(h, 0);
+    }
+    h += std::string("\x00\x00", 2);
+
+    std::string start;   // where the header is
+    put32(start, blockSize);
+    put32(start, 0);
+    put32(start, (uint32_t)h.size());
+    put32(start, 0);
+    put32(start, (uint32_t)crc32(0, (const Bytef*)h.data(), (uInt)h.size()));
+    std::string head("7z\xBC\xAF\x27\x1C\x00\x04", 8);
+    put32(head, (uint32_t)crc32(0, (const Bytef*)start.data(), (uInt)start.size()));
+    head += start + page;
+
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = fwrite(head.data(), 1, head.size(), f) == head.size() &&
+                    fseek(f, 32 + (long)blockSize, SEEK_SET) == 0 && fwrite(h.data(), 1, h.size(), f) == h.size();
+    return fclose(f) == 0 && ok;
+}
+
+// A .cb7 manual whose pages share a 100 MiB block, by the memory free when it is opened.
+TEST_F(ArchiveTest, SolidComicWithLittleMemoryFree) {
+    const std::string cb7 = tmp + "/Game.cb7", page = "the first page";
+    ASSERT_TRUE(writeSolidComic(cb7, page, 100u << 20));
+    auto read = [&](long freeMiB, uint64_t maxBlock) {
+        nanoarc::testMemAvailableKb() = freeMiB << 10;
+        return nanoarc::readEntry(cb7, Format::SevenZip, "p1.jpg", nanomanual::kMaxPageBytes, maxBlock);
+    };
+    EntryData d = read(450, nanomanual::kMaxBlockBytes);   // a game behind the menu on a 1 GB device
+    ASSERT_EQ(d.err, Err::None);
+    EXPECT_EQ(bytes(d), page);
+    EXPECT_FALSE(d.lowMemory);
+
+    d = read(190, nanomanual::kMaxBlockBytes);   // refused, and the reason is the memory
+    EXPECT_EQ(d.err, Err::BlockTooBig);
+    EXPECT_TRUE(d.lowMemory);
+    EXPECT_TRUE(d.data.empty());
+
+    d = read(450, 64 * kMiB);   // over the caller's own limit: closing games would not help
+    EXPECT_EQ(d.err, Err::BlockTooBig);
+    EXPECT_FALSE(d.lowMemory);
 }
 
 // Refused as an unsupported format without a RAR reader; read, and found to hold nothing, with one.

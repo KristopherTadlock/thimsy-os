@@ -121,8 +121,10 @@ static std::string feExtractMessage(const nanoarc::ExtractResult& r) {
             return feFmt(trDyn("Not enough space: %s needed, %s free. Nothing was extracted."),
                          feSize(r.needBytes).c_str(), feSize(r.freeBytes).c_str());
         case Err::BlockTooBig:
-            return feFmt(trDyn("This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted."),
-                         feSize(r.needBytes).c_str(), feSize(nanoarc::k7zBlockCap).c_str());
+            return feFmt(r.fitsWhenFree
+                             ? trDyn("This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.")
+                             : trDyn("This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted."),
+                         feSize(r.needBytes).c_str(), feSize(r.freeBytes).c_str());
         case Err::Encrypted:  return trDyn("This archive is password-protected, which isn't supported.");
         case Err::Method:     return trDyn("This archive uses a compression method that isn't supported.");
         case Err::NoMemory:   msg = trDyn("This 7z archive needs more memory to unpack than can be used safely."); break;

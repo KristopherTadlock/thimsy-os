@@ -48,11 +48,13 @@ static_assert(nanoseam::kPdfMaxDim == nanomanual::kMaxPageDim, "a PDF page and a
 
 // One page of a comic book manual: its image read from the open archive and decoded, opaque on white
 // like a PDF page, at the size the view's zoom asks for (nanomanual::pageSize). False when the page
-// can't be read or decoded; the viewer then shows it as a page that can't be shown.
+// can't be read or decoded; the viewer then shows it as a page that can't be shown, or with *lowMemory
+// as one that more free memory would show.
 bool comicPage(nanoarc::Archive* arc, const std::string& entry, int zoom, int boxW, int boxH, int* outW,
-               int* outH, std::vector<uint8_t>* out) {
+               int* outH, std::vector<uint8_t>* out, bool* lowMemory) {
     const nanoarc::EntryData bytes =
         nanoarc::readEntry(arc, entry, nanomanual::kMaxPageBytes, nanomanual::kMaxBlockBytes);
+    *lowMemory = bytes.lowMemory;
     if (bytes.err != nanoarc::Err::None || bytes.data.empty()) return false;
     AImageDecoder* dec = nullptr;   // reads from bytes, which outlives it
     if (AImageDecoder_createFromBuffer(bytes.data.data(), bytes.data.size(), &dec) != ANDROID_IMAGE_DECODER_SUCCESS
@@ -103,7 +105,7 @@ bool comicPage(nanoarc::Archive* arc, const std::string& entry, int zoom, int bo
 
 struct NanoMenu::PdfShared {
     struct Req { int page, zoom, w, h; };
-    struct Res { int page, zoom, w, h; std::vector<uint8_t> px; };
+    struct Res { int page, zoom, w, h; std::vector<uint8_t> px; bool lowMemory; };
     std::mutex mu;
     std::condition_variable cv;
     bool quit = false;
@@ -165,9 +167,10 @@ void NanoMenu::pdfOpen(const std::string& path) {
                     s->reqs.erase(s->reqs.begin());
                     s->busyPage = r.page; s->busyZoom = r.zoom;
                 }
-                PdfShared::Res out{r.page, r.zoom, 0, 0, {}};
+                PdfShared::Res out{r.page, r.zoom, 0, 0, {}, false};
                 if (r.page >= 0 && r.page < count)
-                    comicPage(arc.get(), pages[(size_t)r.page], r.zoom, r.w, r.h, &out.w, &out.h, &out.px);
+                    comicPage(arc.get(), pages[(size_t)r.page], r.zoom, r.w, r.h, &out.w, &out.h, &out.px,
+                              &out.lowMemory);
                 std::lock_guard<std::mutex> lk(s->mu);
                 s->busyPage = s->busyZoom = -1;
                 if (!s->quit) s->results.push_back(std::move(out));
@@ -201,7 +204,7 @@ void NanoMenu::pdfOpen(const std::string& path) {
                 s->reqs.erase(s->reqs.begin());
                 s->busyPage = r.page; s->busyZoom = r.zoom;
             }
-            PdfShared::Res out{r.page, r.zoom, 0, 0, {}};
+            PdfShared::Res out{r.page, r.zoom, 0, 0, {}, false};
             if (r.page >= 0 && r.page < count)
                 nanoseam::pdfDocRender(doc, r.page, r.zoom, r.w, r.h, &out.w, &out.h, &out.px);
             std::lock_guard<std::mutex> lk(s->mu);
@@ -266,7 +269,7 @@ void NanoMenu::renderPdf() {
     }
     for (auto& r : done) {
         PdfTex t;
-        t.page = r.page; t.zoom = r.zoom; t.w = r.w; t.h = r.h; t.used = mPdfClock;
+        t.page = r.page; t.zoom = r.zoom; t.w = r.w; t.h = r.h; t.used = mPdfClock; t.lowMemory = r.lowMemory;
         if (r.px.empty()) { mPdfTex.push_back(t); continue; }   // a page that can't be drawn (tex 0): not asked again
         glGenTextures(1, &t.tex);
         glBindTexture(GL_TEXTURE_2D, t.tex);
@@ -320,7 +323,9 @@ void NanoMenu::renderPdf() {
     }
     const PdfTex* t = pdfCurrentTex();
     if (t && !t->tex) {
-        error = trDyn("THIS PAGE CAN'T BE SHOWN");
+        error = t->lowMemory
+                ? trDyn("THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.")
+                : trDyn("THIS PAGE CAN'T BE SHOWN");
         t = nullptr;
     }
     if (t) {
@@ -340,9 +345,13 @@ void NanoMenu::renderPdf() {
     } else {
         mPdfShownW = mPdfShownH = 0.0f;
         if (!error.empty()) {
-            const float msc = (unit * 0.033f) / (float)FONT_CHAR_H;
-            drawText(error.c_str(), (W - measureText(error.c_str(), msc)) * 0.5f, (boxH - unit * 0.033f) * 0.5f,
-                     msc, 0.6f, 0.6f, 0.6f, 1.0f);
+            const float px = unit * 0.033f, msc = px / (float)FONT_CHAR_H;
+            const std::vector<std::string> lines = wrapTextToWidth(error, msc, W * 0.92f);
+            float y = (boxH - px * (1.0f + 1.4f * (float)(lines.size() - 1))) * 0.5f;
+            for (const std::string& l : lines) {
+                drawText(l.c_str(), (W - measureText(l.c_str(), msc)) * 0.5f, y, msc, 0.6f, 0.6f, 0.6f, 1.0f);
+                y += px * 1.4f;
+            }
         } else {
             drawLoadingSpinner(W * 0.5f, boxH * 0.5f, unit * 0.08f, 1.0f);
         }

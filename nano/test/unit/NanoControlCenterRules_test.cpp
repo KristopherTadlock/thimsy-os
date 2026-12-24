@@ -53,3 +53,11 @@ TEST(NanoControlCenterRules, ATapGoesThroughEveryTimeout) {
     EXPECT_EQ(nanocc::nextTimeout(0), 15000);
     EXPECT_EQ(nanocc::nextTimeout(45000), 0);
 }
+
+// The app opened on the bottom screen, closed when the Control Center ends.
+TEST(NanoControlCenterRules, AGameStartedInTheBottomAppIsNotStopped) {
+    EXPECT_TRUE(nanocc::stopsBottomApp("org.ppsspp.ppsspp", "com.retroarch.aarch64", true));   // over another game
+    EXPECT_FALSE(nanocc::stopsBottomApp("org.ppsspp.ppsspp", "org.ppsspp.ppsspp", true));      // it is the game now
+    EXPECT_TRUE(nanocc::stopsBottomApp("org.ppsspp.ppsspp", "org.ppsspp.ppsspp", false));      // a game that was left
+    EXPECT_TRUE(nanocc::stopsBottomApp("org.ppsspp.ppsspp", "", true));
+}

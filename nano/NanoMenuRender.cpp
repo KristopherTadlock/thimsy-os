@@ -5638,7 +5638,7 @@ static bool nanoInternalDisplay(const PhysicalDisplayId& id) {
            !nanodisplay::isGhostMonitor(external, connected, hasInfo, two);
 }
 
-bool NanoMenu::hasSecondaryDisplay() {
+bool NanoMenu::hasSecondaryDisplay() const {
     // A platform that knows its built-in panels says so (Linux: device.json's panels.count, whose
     // compositor stubs list no displays); the firmware answers -1 and SurfaceFlinger decides as before
     // (DUAL-PANEL, CU-DUAL-PANEL-2).

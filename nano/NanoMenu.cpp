@@ -1532,10 +1532,6 @@ bool NanoMenu::threadLoop() {
     mPs3HalfResWave  = android::base::GetBoolProperty("persist.gammaos.nano.ps3xmb.halfres.wave",  false);
     mPs3HalfResIcons = android::base::GetBoolProperty("persist.gammaos.nano.ps3xmb.halfres.icons", false);
     mPs3HalfResClock = android::base::GetBoolProperty("persist.gammaos.nano.ps3xmb.halfres.clock", false);
-    // Bottom-screen Control Center: live dashboard on the bottom panel while a single-screen
-    // (non-dual-stack) app runs on top. Dual-screen XMB only; the render gate re-checks context.
-    mControlCenterEnabled = android::base::GetBoolProperty(
-            "persist.gammaos.nano.ps3xmb.controlcenter", false);
     ALOGI("NanoMenu: persist read quick_resume=%d xmb_mode=%d ps3xmb=%d nds=%d",
           mQuickResumeEnabled ? 1 : 0, mXmbMode ? 1 : 0, mPs3Xmb ? 1 : 0, mNdsTheme ? 1 : 0);
     bootScreenArm();   // a cold boot: the boot screen until the home can draw
@@ -2560,7 +2556,7 @@ bool NanoMenu::threadLoop() {
             // !mOverlayShown block below, so the CC teardown inside it is skipped. If the CC had slept the
             // bottom panel, restore its backlight here so the raised overlay is not left on a dark panel;
             // idempotent (ccRestoreBacklightIfSlept early-returns once settled), and re-arm the idle timer.
-            if (mOverlayShown) { ccRestoreBacklightIfSlept(); mCcActiveSeeded = false; }
+            if (mOverlayShown) { ccRestoreBacklightIfSlept(); mCcActiveSeeded = false; ccSwitchedOffTick(); }
             if (!mOverlayShown) {
                 // Parked, this branch never reaches pollInput, where the menu feed is polled: the
                 // game's pad, silenced while the menu was up, is let go here (Linux: padd's lease
@@ -2903,7 +2899,15 @@ bool NanoMenu::threadLoop() {
                 // restore drop_input=1. Otherwise it would run orphaned with input isolation stuck off,
                 // and the next CC session would immediately hide behind the stale package. Force-stop here
                 // is off-thread and idempotent.
-                ccEndBottomApp(true);
+                // The menu being raised this very moment is no such end: the app stays. And where the
+                // game runs on (the Control Centre was switched off in the Quick Menu, or another game
+                // took its place), it keeps its buttons and touches, which ccEndBottomApp took from it,
+                // and it is not stopped when it is that same app (ccCloseBottomApp).
+                if (!mCcBottomApp.empty() && !property_get_bool("sys.gammaos.nano.show_overlay", false)) {
+                    ccCloseBottomApp();
+                    if (property_get_bool("sys.gammaos.nano.app_launched", false))
+                        property_set("sys.gammaos.nano.drop_input", "0");
+                }
                 ccSetFocusDisplay(-1);        // CC not active: release the focus pin, normal focus resumes
                 if (property_get_int32("sys.gammaos.nano.cc.active", 0) != 0)
                     property_set("sys.gammaos.nano.cc.active", "0");   // release the display-0 rotation pin

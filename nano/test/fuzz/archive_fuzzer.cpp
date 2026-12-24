@@ -8,6 +8,7 @@
 #include <string>
 
 #include "NanoArchive.h"
+#include "NanoArchiveMem.h"
 #include "fuzz_util.h"
 
 static void removeTree(const std::string& p) {
@@ -30,6 +31,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const std::string dir = nanofuzz::scratchDir();
     const std::string arc = dir + (sevenZip ? "/in.7z" : "/in.zip");
     if (!nanofuzz::writeFile(arc, data, size)) return 0;
+    nanoarc::testMemAvailableKb() = 1 << 20;   // 1 GiB, whatever this computer has: blocks to 448 MiB
     nanoarc::Index idx = nanoarc::readIndex(arc);
     if (idx.err == nanoarc::Err::None) {
         const std::string out = dir + "/out";

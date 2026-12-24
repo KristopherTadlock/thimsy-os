@@ -95,6 +95,7 @@ constexpr const char* kNanoPreferences[] = {
     "persist.gammaos.nano.ndstheme.stack",
     "persist.gammaos.nano.ps3xmb.bottomclock",
     "persist.gammaos.nano.ps3xmb.bottomclock.fps",
+    "persist.gammaos.nano.ps3xmb.controlcenter",
     "persist.gammaos.nano.ps3xmb.halfres.clock",
     "persist.gammaos.nano.ps3xmb.halfres.wave",
     "persist.gammaos.nano.ps3xmb.wave",

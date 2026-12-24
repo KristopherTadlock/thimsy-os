@@ -18,6 +18,7 @@
 #pragma once
 
 #include <algorithm>
+#include <string>
 
 namespace android {
 namespace nanocc {
@@ -53,6 +54,13 @@ inline int nextTimeout(int ms) {
     for (int i = 0; i < kTimeouts; i++)
         if (kTimeoutMs[i] == ms) return kTimeoutMs[(i + 1) % kTimeouts];
     return kTimeoutMs[0];
+}
+
+// Whether the app opened on the bottom screen is stopped when the Control Center ends: not when it is the
+// main app by now (sys.gammaos.nano.launch_app, while app_launched), as a game started in the same
+// emulator from the home is.
+inline bool stopsBottomApp(const std::string& bottomApp, const std::string& mainApp, bool appLaunched) {
+    return !(appLaunched && bottomApp == mainApp);
 }
 
 }  // namespace nanocc

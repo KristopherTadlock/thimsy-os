@@ -22,8 +22,8 @@
 # carries libziparchive's headers and the folder of the three libbase and GoogleTest stand-ins they
 # include (thimsy-ziparchive); lzma-sdk.pc names liblzmasdk, so xz's liblzma, a different library
 # with a different API, is never taken for the SDK. Without pkg-config the stand-ins' folder is
-# looked for beside the headers. The 7z memory caps are NanoArchive's own (k7zBlockCap, the
-# decoder's cap above it), the same on both builds.
+# looked for beside the headers. The 7z memory caps are NanoArchive's own (NanoArchiveMem.h,
+# by the free memory), the same on both builds.
 if(NANO_FEATURES_PHASE STREQUAL "declare")
     list(APPEND NANO_FEATURES ARCHIVE)
     set(NANO_FEATURE_FILES_ARCHIVE NanoArchive.cpp)

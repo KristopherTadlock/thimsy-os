@@ -1,6 +1,8 @@
 #define LOG_TAG "NanoArchive"
 
 #include "NanoArchive.h"
+#include "NanoArchiveMem.h"
+#include "NanoLowMem.h"
 #include "NanoSharedFiles.h"
 
 #include <dirent.h>
@@ -228,6 +230,9 @@ class Source {
     virtual Err open(const std::string& path, Progress* prog) = 0;
     // Bytes held in memory at once to produce this entry (7z: its whole solid block).
     virtual uint64_t blockSize(const RawEntry&) const { return 0; }
+    // The largest of them this archive may use, set when it was opened.
+    virtual uint64_t blockCap() const { return UINT64_MAX; }
+    virtual uint64_t readCap() const { return UINT64_MAX; }   // the same for readEntry
     // Writes the entry to fd; never more than e.size bytes. Method = skip this one, carry on.
     virtual Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) = 0;
     // The entry into memory, never more than e.size bytes (readEntry).
@@ -353,11 +358,10 @@ class ZipSource final : public Source {
 
 // Every allocation the 7z decoder makes goes through here, and the live total is capped, so a header
 // that declares absurd sizes (or a BCJ2 folder's extra buffers on top of a big block) gets a clean
-// SZ_ERROR_MEM instead of an out-of-memory kill. The cap sits above k7zBlockCap so a block that
-// passes the up-front check still has room for the file list and the decoder state. While the list is
-// read there is no block yet, and the cap is far lower: the list is packed too, so a small file can
-// declare a huge one.
-constexpr uint64_t kSzMemCap = k7zBlockCap + (64ull << 20);
+// SZ_ERROR_MEM instead of an out-of-memory kill. The cap sits above the block's (solidBlockCap) so
+// a block that passes the up-front check still has room for the file list and the decoder state. While
+// the list is read there is no block yet, and the cap is far lower: the list is packed too, so a small
+// file can declare a huge one.
 constexpr uint64_t kSzOpenCap = 128ull << 20;
 constexpr size_t kSzHeader = 16;   // keeps malloc's 16-byte alignment for the caller
 struct SzMem {
@@ -381,6 +385,25 @@ void szFree(ISzAllocPtr p, void* addr) {
     memcpy(&size, b, sizeof(size));
     reinterpret_cast<const SzMem*>(p)->live -= size;
     free(b);
+}
+
+// The start of /proc/meminfo (MemTotal is its first line, MemAvailable the third), "" when unreadable.
+std::string meminfo() {
+    FILE* f = fopen("/proc/meminfo", "re");
+    if (!f) return std::string();
+    char buf[1024];
+    const size_t n = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    return std::string(buf, n);
+}
+// In kB, -1 when not known.
+long memAvailableNow() {
+    const long test = testMemAvailableKb().load(std::memory_order_relaxed);
+    return test >= 0 ? test : android::lowmem::memAvailableKb(meminfo());
+}
+long memTotalNow() {
+    const long test = testMemTotalKb().load(std::memory_order_relaxed);
+    return test >= 0 ? test : android::lowmem::memTotalKb(meminfo());
 }
 
 // Sits under the look-ahead buffer so Cancel also stops a solid block mid-decode, which for a
@@ -464,7 +487,10 @@ class SevenZSource final : public Source {
                                              : Err::Corrupt;
         }
         mDbOpen = true;
-        mMem.cap = kSzMemCap;
+        const long freeKb = memAvailableNow();
+        mBlockCap = solidBlockCap(freeKb);
+        mReadCap = readBlockCap(freeKb);
+        mMem.cap = mBlockCap + k7zBesideBlock;
         mFolderState.assign(mDb.db.NumFolders, -1);
         std::vector<UInt16> name;
         for (UInt32 i = 0; i < mDb.NumFiles; i++) {
@@ -496,6 +522,8 @@ class SevenZSource final : public Source {
         const UInt32 fo = mDb.FileToFolder[e.ref];
         return fo == k7zNoFolder ? 0 : SzAr_GetFolderUnpackSize(&mDb.db, fo);
     }
+    uint64_t blockCap() const override { return mBlockCap; }
+    uint64_t readCap() const override { return mReadCap; }
 
     Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) override {
         // An empty file has no folder to decode, and asking for one would drop the cached block.
@@ -516,6 +544,7 @@ class SevenZSource final : public Source {
     Err load(const RawEntry& e, std::vector<uint8_t>* out) override {
         out->clear();
         if (e.size == 0) return Err::None;   // as write: no folder to decode
+        mMem.cap = mReadCap + k7zBesideBlock;
         const uint8_t* p = nullptr;
         const Err d = decode(e, &p);
         if (d != Err::None) return d;
@@ -586,6 +615,7 @@ class SevenZSource final : public Source {
     std::vector<Byte> mLookBuf;
     bool mFileOpen = false, mDbOpen = false;
     std::vector<int8_t> mFolderState;
+    uint64_t mBlockCap = 0, mReadCap = 0;
     UInt32 mBlockIndex = k7zNoFolder;
     Byte* mBlock = nullptr;
     size_t mBlockSize = 0;
@@ -792,8 +822,9 @@ EntryData readEntry(Archive* a, const std::string& inner, uint64_t maxBytes, uin
         else if (e.encrypted) res.err = Err::Encrypted;
         else if (e.unsupported) res.err = Err::Method;
         else if (e.size > maxBytes) res.err = Err::TooBig;
-        else if (src.blockSize(e) > std::min(maxBlock, k7zBlockCap)) res.err = Err::BlockTooBig;
+        else if (src.blockSize(e) > std::min(maxBlock, src.readCap())) res.err = Err::BlockTooBig;
         else if ((res.err = src.load(e, &res.data)) != Err::None) res.data.clear();
+        res.lowMemory = res.err == Err::NoMemory || (res.err == Err::BlockTooBig && src.blockSize(e) <= maxBlock);
         return res;
     }
     res.err = Err::Open;
@@ -848,7 +879,12 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
     }
     if (files.empty() && dirs.empty()) { res.err = Err::Nothing; return res; }
     for (const Item& it : files) res.needBytes = std::max(res.needBytes, src->blockSize(*it.e));
-    if (res.needBytes > k7zBlockCap) { res.err = Err::BlockTooBig; return res; }
+    if (res.needBytes > src->blockCap()) {
+        res.err = Err::BlockTooBig;
+        res.freeBytes = src->blockCap();
+        res.fitsWhenFree = res.needBytes <= solidBlockCap(memTotalNow());
+        return res;
+    }
     res.needBytes = 0;
 
     // The folder extracted into, or the one the new folder goes in: looked up once, so that a link put in
