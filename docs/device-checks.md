@@ -143,6 +143,12 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Add Systems from Folder (R-216).** A game at `ROMs/psx/USA/<game>/<game>.cue` and nothing else in `psx`: PlayStation is added and lists the
+  game. Android: only `ROMs/ports/<port>/data/x.bin`: no Ports system appears.
+- [ ] **A Custom Package without a template (R-214).** Android: a system with only Package filled in: a game started from the home, and from the
+  Quick Menu over a running game, opens the app's own screen both times.
+- [ ] **A missing disc (R-213).** Rename disc 2 of a 3-disc `.m3u` that has a resume point on disc 1, then pick disc 2, from the home and over a
+  running game: "not found", no `.nano-disc1` file appears, and disc 1 still resumes. An Amiga `.m3u` with `|label` lines still starts.
 - [ ] **Questions and banners (R-212).** Linux, in a game: switch Cursor mode on, off and on within 2 seconds: "Cursor mode ON" stays about
   2 seconds and "OFF" does not follow. Wireless Debugging question: press Up and A at once as it appears: the box stays unticked. Leave the
   question until "0 s left" and press Allow: it is dimmed, nothing is allowed, and the question closes as a deny.
