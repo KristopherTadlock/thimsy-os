@@ -25,12 +25,16 @@
 //   key_hold         down when toggled on, up when toggled off. Another hold starting, the menu
 //                    opening (a summon), quit, another app or the game ending, and the device going
 //                    to sleep let it go.
-//   key_sequence     taps each of "keys" in turn, "gap_ms" apart (press to press, default 150). A
-//                    key name not known sends nothing at all. Another action pressed while it runs
-//                    waits for it to end (quit and the menu action never wait). The menu, quit or
-//                    sleep holds back the keys still to come; they go kThawNs after the menu closes
-//                    or the device wakes (the stage resumes the game first), and a press of the same
-//                    action before then sends them at once. Another app or launch drops them.
+//   key_sequence     taps each of "keys" in turn, "gap_ms" apart (press to press, default 150), never
+//                    closer, however late the timer. It ends a gap after its last key, and never at
+//                    the instant a late timer lets that key go: the next sequence may start with the
+//                    same one. A key name not known sends nothing at all. Another action pressed while
+//                    it runs waits for it to end (quit and the menu action never wait). The menu, quit
+//                    or sleep holds back the keys still to come; they go kThawNs after the menu closes
+//                    or the device wakes (the stage resumes the game first), or after a quit that only
+//                    pressed the emulator's own key, and a press of the same action before then sends
+//                    them at once. Once the game is told to close they wait; another app or launch
+//                    drops them.
 //   retroarch_cmd    "command" to RetroArch through the stage, which writes it to RetroArch's stdin
 //                    (stage.sock "ra <COMMAND>"); never the UDP port, which listens on every
 //                    interface. Without a stage: not sent, noted.
@@ -40,7 +44,9 @@
 //                    session's quit-game.
 //   intent, none     nothing (an intent is Android's); noted.
 //   "then": "<driver>" with "timeout_ms": that driver runs once the time is up, if the same launch
-//                    still runs (Android: the app still in front).
+//                    still runs (Android: the app still in front) and the action sent something.
+// A quit that can send nothing (a key or driver name not known, no stage for its command) closes the
+// game as "exit" does; "none" is taken at its word.
 //
 // Linux has no foreground app list: "the app in front" is the launch (sys.thimsy.stage.pid, else
 // sys.thimsy.game.pid) and its definition; the menu over it is intercept; the screen off is the
@@ -110,7 +116,9 @@ bool parseHotkeyProfile(std::string_view text, HotkeyProfile* out, std::string* 
 
 class HotkeyProfiles {
  public:
-    // Adds a profile; one whose id is already there is left out (the folder read first wins).
+    // Adds a profile; one whose id is already there is left out (the folder read first wins). When the
+    // one there names no "definitions", it takes the other's: a user's retroarch.json in HOTKEYS.md's
+    // format, which has none, still serves the cores the image's serves.
     bool add(HotkeyProfile p);
     size_t size() const { return profiles_.size(); }
     // By id; nullptr when none.
@@ -134,9 +142,11 @@ constexpr const char* kShippedHotkeyDir = "/usr/share/thimsy/hotkeys";
 // Nano reads the same folders (nano/platform/linux/HotkeyPaths.h), the later one winning there.
 std::vector<std::string> hotkeyProfileDirs(bool safeMode);
 // Every *.json in each folder, in name order; a file that cannot be read or parsed is left out with
-// a warning. The user's folder is not root's, and padd reads it on the loop that serves every button:
-// only regular files count (a pipe would hold the loop for ever, a link is not followed), none larger
-// than kMaxHotkeyProfileBytes, and at most kMaxHotkeyProfileFiles from a folder.
+// a warning, and so is one whose id a later name in the same folder has too (a copy kept beside it), as
+// Nano's loader has it (nano/NanoHotkeys.cpp loadProfilesFrom). The user's folder is not root's, and
+// padd reads it on the loop that serves every button: only regular files count (a pipe would hold the
+// loop for ever, a link is not followed), none larger than kMaxHotkeyProfileBytes, and at most
+// kMaxHotkeyProfileFiles from a folder.
 constexpr size_t kMaxHotkeyProfileBytes = 256 * 1024;
 constexpr size_t kMaxHotkeyProfileFiles = 256;
 HotkeyProfiles loadHotkeyProfiles(const std::vector<std::string>& dirs, std::vector<std::string>* warnings);
@@ -215,7 +225,7 @@ class HotkeyRouter {
         std::vector<uint16_t> keys;
         std::vector<uint16_t> mods;
         int64_t gapNs = 0;
-        size_t next = 0;
+        size_t next = 0;        // past the last key: the gap after it
         int64_t nextAt = 0;
         bool deferred = false;  // waiting while the game cannot take keys
         bool heldBack = false;  // held back since its last key, the thaw wait included
@@ -232,7 +242,8 @@ class HotkeyRouter {
     };
 
     bool held() const { return menu_ || asleep_ || quitting_; }
-    void runAction(const std::string& action, const HotkeyAction& a, int64_t now, std::vector<HotkeyOut>* out);
+    // False when it could send nothing (noted); "none" is true.
+    bool runAction(const std::string& action, const HotkeyAction& a, int64_t now, std::vector<HotkeyOut>* out);
     // A driver with no arguments (exit, force_stop, none, intent; "then"'s).
     void runPlain(const std::string& action, HotkeyAction::Driver d, std::vector<HotkeyOut>* out);
     void note(const std::string& text, std::vector<HotkeyOut>* out);
@@ -253,7 +264,7 @@ class HotkeyRouter {
     bool stage_ = false;
     bool menu_ = false;
     bool asleep_ = false;
-    bool quitting_ = false;  // quit ran: a sequence waits until another launch (or the same action)
+    bool quitting_ = false;  // told to close: a sequence waits until another launch (or the same action)
 
     std::map<uint16_t, int> down_;  // Thimsy Keys' keys the router holds down, with how many hold each
     std::vector<Tap> taps_;

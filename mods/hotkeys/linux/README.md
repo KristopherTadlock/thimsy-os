@@ -52,5 +52,9 @@ An emulator that plays with player 1 alone, or reads the player from the device
 A user's own profile goes in `/storage/.config/thimsy/hotkeys/`, as a whole
 profile; inside an action, a `"linux"` object replaces the action on Linux.
 thimsy-padd reads regular files there, no links, up to 256 KB each and 256 in all.
+One with a shipped `id` replaces that profile, and without `definitions` of its
+own serves the games the shipped one does. Of two files with one `id` the later
+name counts (`retroarch.json`, not `retroarch-old.json`); padd's log names the
+other.
 
 Licensed under the Apache License, Version 2.0, as the rest of `mods/`.

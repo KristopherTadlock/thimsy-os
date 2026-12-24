@@ -238,6 +238,40 @@ TEST(HotkeyRouter, ProfilesLoadFromTheFoldersInOrder) {
     (void)rc;
 }
 
+TEST(HotkeyRouter, AUsersProfileInAndroidsFormatServesTheSameGames) {
+    // HOTKEYS.md's format has no "definitions": a user's copy of the profile still serves the emulator
+    // whose definition has another name, instead of leaving it to the fallback, where only quit works.
+    HotkeyProfiles set;
+    set.add(parsed(R"({"id": "mupen64plus-fz", "actions": {"save_state": {"driver": "key", "key": "F9"}}})"));
+    set.add(parsed(R"({"id": "retroarch", "definitions": ["bsnes"], "actions": {}})"));
+    set.add(parsed(R"({"id": "mupen64plus-fz", "definitions": ["mupen64plus"], "actions": {}})"));
+    set.add(parsed(R"({"id": "retroarch", "definitions": ["bsnes", "gpsp"], "actions": {}})"));
+    EXPECT_EQ(set.size(), 2u);
+    EXPECT_EQ(set.forDefinition("mupen64plus").actions.count("save_state"), 1u);
+    EXPECT_EQ(set.forDefinition("bsnes").id, "retroarch");
+    EXPECT_EQ(set.forDefinition("gpsp").id, "fallback");  // the user's own list is the user's
+}
+
+TEST(HotkeyRouter, ACopyKeptBesideAProfileDoesNotReplaceIt) {
+    // "retroarch-old.json" sorts before "retroarch.json": the later name counts, as in Nano, and the
+    // log names the other.
+    std::string tmpl = ::testing::TempDir() + "padd-profiles-XXXXXX";
+    std::vector<char> buf(tmpl.begin(), tmpl.end());
+    buf.push_back('\0');
+    ASSERT_NE(mkdtemp(buf.data()), nullptr);
+    const std::string d = buf.data();
+    ASSERT_TRUE(thimsy::writeFileAtomic(d + "/retroarch-old.json", R"({"id": "retroarch", "name": "old"})"));
+    ASSERT_TRUE(thimsy::writeFileAtomic(d + "/retroarch.json", R"({"id": "retroarch", "name": "new"})"));
+    std::vector<std::string> warnings;
+    HotkeyProfiles set = loadHotkeyProfiles({d}, &warnings);
+    EXPECT_EQ(set.size(), 1u);
+    EXPECT_EQ(set.forDefinition("retroarch").name, "new");
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0].find(d + "/retroarch-old.json: left out"), 0u);
+    int rc = system(("rm -rf '" + d + "'").c_str());
+    (void)rc;
+}
+
 TEST(HotkeyRouter, TheUsersFolderCannotHoldTheLoop) {
     // The folder is the user's and padd is root on the loop of every button: a pipe is not waited on, a
     // link not followed, a huge file not read; what is right beside them still counts.
@@ -374,7 +408,80 @@ TEST(HotkeyRouter, ASequenceTapsEachKeyGapMsApart) {
     EXPECT_EQ(f.tick(1250), (Strings{"keys KEY_PAGEDOWN 0"}));
     EXPECT_EQ(f.tick(1300), (Strings{"keys KEY_PAGEUP 1"}));
     EXPECT_EQ(f.tick(1400), (Strings{"keys KEY_PAGEUP 0"}));
+    EXPECT_EQ(f.r.nextDeadlineNs(), 1450 * kMs);  // it ends a gap after its last key
+    EXPECT_EQ(f.tick(1450), Strings{});
     EXPECT_EQ(f.r.nextDeadlineNs(), -1);
+}
+
+TEST(HotkeyRouter, ALateTimerKeepsTheGap) {
+    // padd stood still for a second: Disc Next and the tray's closing still come a gap apart, or
+    // RetroArch would read both in one frame.
+    Fixture f;
+    f.run("disc_next", 1000);
+    EXPECT_EQ(f.tick(2000), (Strings{"keys KEY_PAGEUP 0", "keys KEY_PAGEDOWN 1"}));
+    EXPECT_EQ(f.tick(2100), (Strings{"keys KEY_PAGEDOWN 0"}));
+    EXPECT_EQ(f.tick(2149), Strings{});
+    EXPECT_EQ(f.tick(2150), (Strings{"keys KEY_PAGEUP 1"}));
+}
+
+TEST(HotkeyRouter, TwoDiscSwapsAreTwoWholeSequences) {
+    // The left button pressed twice, two discs on: the second swap's Page Up comes after the first's
+    // was let go, a press of its own. Let go and pressed at one instant it is no press to RetroArch,
+    // the tray's state turns over and it stays open at the end.
+    for (int64_t second : {1200, 1350, 1420}) {  // while it runs, its last key down, just let go
+        Fixture f;
+        f.run("disc_next", 1000);
+        Strings all;
+        for (int64_t ms = 1010; ms <= 2000; ms += 10) {
+            if (ms == second) {
+                EXPECT_EQ(f.run("disc_next", ms), Strings{});
+            }
+            for (const std::string& l : f.tick(ms)) all.push_back(std::to_string(ms) + " " + l);
+        }
+        EXPECT_EQ(all, (Strings{"1100 keys KEY_PAGEUP 0", "1150 keys KEY_PAGEDOWN 1", "1250 keys KEY_PAGEDOWN 0",
+                                "1300 keys KEY_PAGEUP 1", "1400 keys KEY_PAGEUP 0", "1450 keys KEY_PAGEUP 1",
+                                "1550 keys KEY_PAGEUP 0", "1600 keys KEY_PAGEDOWN 1", "1700 keys KEY_PAGEDOWN 0",
+                                "1750 keys KEY_PAGEUP 1", "1850 keys KEY_PAGEUP 0"}))
+            << second;
+    }
+}
+
+TEST(HotkeyRouter, ALateTimerKeepsTwoDiscSwapsApart) {
+    // padd stood still from before the last Page Up's release (due 1400) until after the swap's end (due
+    // 1450). The second swap's Page Up still comes 50 ms after the release, not in the same instant.
+    for (bool pressedBefore : {true, false}) {  // the second press before the stall, or read after it
+        Fixture f;
+        f.run("disc_next", 1000);
+        f.tick(1100);
+        f.tick(1150);
+        f.tick(1250);
+        f.tick(1300);
+        if (pressedBefore) {
+            EXPECT_EQ(f.run("disc_next", 1350), Strings{});
+        }
+        EXPECT_EQ(f.tick(1500), (Strings{"keys KEY_PAGEUP 0"})) << pressedBefore;
+        if (!pressedBefore) {
+            EXPECT_EQ(f.run("disc_next", 1500), Strings{});
+        }
+        EXPECT_EQ(f.r.nextDeadlineNs(), 1550 * kMs) << pressedBefore;
+        EXPECT_EQ(f.tick(1549), Strings{}) << pressedBefore;
+        EXPECT_EQ(f.tick(1550), (Strings{"keys KEY_PAGEUP 1"})) << pressedBefore;
+    }
+}
+
+TEST(HotkeyRouter, ASwapAskedAsTheMenuOpensAfterTheLastKeyIsNotLost) {
+    // Every key of the first has gone when the menu opens: the next press is a swap of its own, not
+    // "the waiting keys now".
+    Fixture f;
+    f.run("disc_next", 1000);
+    f.tick(1150);
+    f.tick(1300);
+    f.tick(1400);
+    f.r.setHeld(true, false, 1420 * kMs, &f.out);
+    f.r.setHeld(false, false, 3000 * kMs, &f.out);
+    EXPECT_EQ(f.run("disc_next", 3100), Strings{});
+    EXPECT_EQ(f.r.queued(), 1u);
+    EXPECT_EQ(f.tick(3500), (Strings{"keys KEY_PAGEUP 1"}));
 }
 
 TEST(HotkeyRouter, AnotherActionWaitsForTheSequence) {
@@ -385,8 +492,10 @@ TEST(HotkeyRouter, AnotherActionWaitsForTheSequence) {
     f.tick(1100);
     f.tick(1150);
     f.tick(1250);
-    // The last key of the sequence, then what waited.
-    EXPECT_EQ(f.tick(1300), (Strings{"keys KEY_PAGEUP 1", "keys KEY_F2 1"}));
+    EXPECT_EQ(f.tick(1300), (Strings{"keys KEY_PAGEUP 1"}));
+    EXPECT_EQ(f.tick(1400), (Strings{"keys KEY_PAGEUP 0"}));
+    // A gap after the last key of the sequence, what waited.
+    EXPECT_EQ(f.tick(1450), (Strings{"keys KEY_F2 1"}));
     EXPECT_EQ(f.r.queued(), 0u);
 }
 
@@ -490,6 +599,58 @@ TEST(HotkeyRouter, QuitAlwaysCloses) {
     r.setGame("x", "stage 1", 0, &out);
     r.run("quit", 0, &out);
     EXPECT_EQ(lines(out), (Strings{"stage close"}));
+}
+
+TEST(HotkeyRouter, AQuitThatCannotBeSentCloses) {
+    // A slip in a user's profile (a key or driver name not known, Android's intent, no command) must
+    // not leave a game the quit hotkey cannot end; nor does its "then" come on top.
+    for (const char* quit : {R"({"driver": "key", "key": "ESC", "then": "exit", "timeout_ms": 3000})",
+                             R"({"driver": "keys", "key": "F8", "then": "exit"})", R"({"driver": "intent"})",
+                             R"({"driver": "retroarch_cmd", "command": "quit"})"}) {
+        HotkeyProfiles set;
+        set.add(parsed(std::string(R"({"id": "x", "actions": {"quit": )") + quit + "}}"));
+        HotkeyRouter r;
+        r.setProfiles(set);
+        r.setStage(true);
+        std::vector<HotkeyOut> out;
+        r.setGame("x", "stage 1", 0, &out);
+        r.run("quit", 0, &out);
+        EXPECT_EQ(lines(out), (Strings{"stage close"})) << quit;
+        EXPECT_EQ(r.nextDeadlineNs(), -1) << quit;
+    }
+}
+
+TEST(HotkeyRouter, AQuitTheEmulatorAsksAboutLeavesTheHotkeysWorking) {
+    // The profile's quit is the emulator's own key, twice, with no "then"; the player answers no. The
+    // quit's own keys go, and the disc swap and the save after it do not wait for another launch.
+    HotkeyProfiles set;
+    set.add(parsed(R"({"id": "x", "actions": {
+        "quit": {"driver": "key_sequence", "keys": ["ESCAPE", "ENTER"], "gap_ms": 200},
+        "save_state": {"driver": "key", "key": "F2"},
+        "disc_next": {"driver": "key_sequence", "keys": ["PAGE_UP", "PAGE_DOWN"], "gap_ms": 150}}})"));
+    Fixture f;
+    f.r.setProfiles(set);
+    f.r.setGame("x", "stage 1", 0, &f.out);
+    EXPECT_EQ(f.run("quit", 1000), (Strings{"keys KEY_ESC 1"}));
+    EXPECT_EQ(f.tick(1100), (Strings{"keys KEY_ESC 0"}));
+    EXPECT_EQ(f.tick(1200), (Strings{"keys KEY_ENTER 1"}));
+    EXPECT_EQ(f.tick(1300), (Strings{"keys KEY_ENTER 0"}));
+    f.tick(1400);
+    EXPECT_EQ(f.run("disc_next", 5000), (Strings{"keys KEY_PAGEUP 1"}));
+    EXPECT_EQ(f.run("save_state", 5010), Strings{});
+    EXPECT_EQ(f.tick(5150), (Strings{"keys KEY_PAGEUP 0", "keys KEY_PAGEDOWN 1"}));
+    EXPECT_EQ(f.tick(5250), (Strings{"keys KEY_PAGEDOWN 0"}));
+    EXPECT_EQ(f.tick(5300), (Strings{"keys KEY_F2 1"}));
+}
+
+TEST(HotkeyRouter, ASequenceWaitsWhileTheGameCloses) {
+    // RetroArch's quit is the stage's close: the tray's keys still to come are not sent into it.
+    Fixture f;
+    f.run("disc_next", 1000);
+    EXPECT_EQ(f.run("quit", 1050), (Strings{"keys KEY_PAGEUP 0", "stage close"}));
+    EXPECT_TRUE(f.r.sequenceWaiting());
+    EXPECT_EQ(f.tick(5000), Strings{});
+    EXPECT_EQ(f.r.nextDeadlineNs(), -1);
 }
 
 TEST(HotkeyRouter, TheOverlaysKeyRequestIsATap) {

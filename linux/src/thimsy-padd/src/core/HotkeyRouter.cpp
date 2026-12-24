@@ -211,7 +211,11 @@ bool parseHotkeyProfile(std::string_view text, HotkeyProfile* out, std::string* 
 }
 
 bool HotkeyProfiles::add(HotkeyProfile p) {
-    if (find(p.id)) return false;
+    for (HotkeyProfile& had : profiles_) {
+        if (had.id != p.id) continue;
+        if (had.definitions.empty()) had.definitions = std::move(p.definitions);
+        return false;
+    }
     profiles_.push_back(std::move(p));
     return true;
 }
@@ -282,6 +286,7 @@ HotkeyProfiles loadHotkeyProfiles(const std::vector<std::string>& dirs, std::vec
         }
         closedir(d);
         std::sort(names.begin(), names.end());
+        std::vector<HotkeyProfile> own;  // this folder's
         for (const std::string& n : names) {
             const std::string path = dir + "/" + n;
             std::string text, err;
@@ -296,8 +301,15 @@ HotkeyProfiles loadHotkeyProfiles(const std::vector<std::string>& dirs, std::vec
                 continue;
             }
             p.file = path;
-            set.add(std::move(p));  // a user file with a shipped id came first and wins
+            auto same = std::find_if(own.begin(), own.end(), [&p](const HotkeyProfile& o) { return o.id == p.id; });
+            if (same == own.end()) {
+                own.push_back(std::move(p));
+                continue;
+            }
+            if (warnings) warnings->push_back(same->file + ": left out, " + path + " has the same id");
+            *same = std::move(p);
         }
+        for (HotkeyProfile& p : own) set.add(std::move(p));  // a user file with a shipped id came first and wins
     }
     return set;
 }
@@ -433,15 +445,20 @@ void HotkeyRouter::menuOpened(int64_t nowNs, std::vector<HotkeyOut>* out) {
 
 void HotkeyRouter::run(const std::string& action, int64_t nowNs, std::vector<HotkeyOut>* out) {
     const HotkeyProfile& p = profile();
-    if (action == "quit") {
+    const bool quit = action == "quit";
+    if (quit) {
         // Quit lets every tap and hold go at once and holds back a sequence's rest; it never waits.
+        // The rest goes on after the thaw's wait if the game is still there: an emulator's own quit key
+        // may ask first, and the player say no. Once the game is told to close it waits (runPlain).
         releaseTaps(0, /*all=*/true, out);
         releaseHolds(out);
         queued_.clear();
-        quitting_ = true;
-        if (seq_.active) seq_.deferred = seq_.heldBack = true;
+        if (seq_.active) {
+            seq_.heldBack = true;
+            seq_.nextAt = nowNs + kThawNs;
+        }
     } else if (seq_.active) {
-        if (seq_.action == action && seq_.heldBack) {
+        if (seq_.action == action && seq_.heldBack && seq_.next < seq_.keys.size()) {
             // The same action while its keys wait: they go now, instead of a second sequence.
             seq_.deferred = false;
             seq_.nextAt = nowNs;
@@ -457,10 +474,13 @@ void HotkeyRouter::run(const std::string& action, int64_t nowNs, std::vector<Hot
     if (it == p.actions.end()) {
         note(action + " " + p.id + ": not available", out);
         // Quit always has somewhere to go: the stage's close (fallback.json's exit).
-        if (action == "quit") runPlain(action, HotkeyAction::Driver::Exit, out);
+        if (quit) runPlain(action, HotkeyAction::Driver::Exit, out);
         return;
     }
-    runAction(action, it->second, nowNs, out);
+    if (!runAction(action, it->second, nowNs, out) && quit) {
+        note(action + " " + p.id + ": closing the game instead", out);
+        runPlain(action, HotkeyAction::Driver::Exit, out);
+    }
 }
 
 void HotkeyRouter::runPlain(const std::string& action, HotkeyAction::Driver d, std::vector<HotkeyOut>* out) {
@@ -468,6 +488,8 @@ void HotkeyRouter::runPlain(const std::string& action, HotkeyAction::Driver d, s
     switch (d) {
         case HotkeyAction::Driver::Exit:
         case HotkeyAction::Driver::ForceStop:
+            quitting_ = true;
+            if (seq_.active) seq_.deferred = seq_.heldBack = true;
             if (stage_) {
                 o.kind = HotkeyOut::Kind::Stage;
                 o.text = d == HotkeyAction::Driver::Exit ? "close" : "close now";
@@ -487,13 +509,13 @@ void HotkeyRouter::runPlain(const std::string& action, HotkeyAction::Driver d, s
     }
 }
 
-void HotkeyRouter::runAction(const std::string& action, const HotkeyAction& a, int64_t now,
+bool HotkeyRouter::runAction(const std::string& action, const HotkeyAction& a, int64_t now,
                              std::vector<HotkeyOut>* out) {
     const std::string where = action + " " + profile().id + ": ";
     note(where + a.driverName, out);
     if (a.badKey) {
         note(where + "a key name is not known, nothing sent", out);
-        return;
+        return false;
     }
     switch (a.driver) {
         case HotkeyAction::Driver::Key:
@@ -535,24 +557,30 @@ void HotkeyRouter::runAction(const std::string& action, const HotkeyAction& a, i
         case HotkeyAction::Driver::RetroarchCmd:
             if (!plainCommand(a.command)) {
                 note(where + "no command, or one that is not plain text", out);
-            } else if (!stage_) {
+                return false;
+            }
+            if (!stage_) {
                 note(where + "no stage, " + a.command + " not sent", out);
-            } else {
+                return false;
+            }
+            {
                 HotkeyOut o;
                 o.kind = HotkeyOut::Kind::Stage;
                 o.text = "ra " + a.command;
                 out->push_back(o);
             }
             break;
+        case HotkeyAction::Driver::Intent:
+            runPlain(action, a.driver, out);
+            return false;
         case HotkeyAction::Driver::Exit:
         case HotkeyAction::Driver::ForceStop:
-        case HotkeyAction::Driver::Intent:
         case HotkeyAction::Driver::None:
             runPlain(action, a.driver, out);
             break;
         case HotkeyAction::Driver::Unknown:
             note(where + "no such driver", out);
-            break;
+            return false;
     }
     if (a.hasThen) {
         Then t;
@@ -562,6 +590,7 @@ void HotkeyRouter::runAction(const std::string& action, const HotkeyAction& a, i
         t.at = now + static_cast<int64_t>(a.timeoutMs) * kMs;
         thens_.push_back(t);
     }
+    return true;
 }
 
 void HotkeyRouter::stepSequence(int64_t now, std::vector<HotkeyOut>* out) {
@@ -573,12 +602,10 @@ void HotkeyRouter::stepSequence(int64_t now, std::vector<HotkeyOut>* out) {
         tap(seq_.keys[seq_.next], seq_.mods, now, out);
         seq_.heldBack = false;
         ++seq_.next;
-        if (seq_.next >= seq_.keys.size()) {
-            endSequence(now, out);
-            return;
-        }
-        seq_.nextAt += seq_.gapNs;
-        if (seq_.nextAt < now) seq_.nextAt = now;  // after a long wait: the next one now, then the gap
+        // From this press, not from when it was due: after a stall the next key still comes a gap later.
+        // After the last key too: a game that reads its keys once a frame would not see the same key let
+        // go and pressed again at once, and a second disc swap would leave RetroArch's tray open.
+        seq_.nextAt = now + seq_.gapNs;
     }
 }
 
@@ -615,7 +642,13 @@ bool HotkeyRouter::tapKey(uint16_t code, int64_t nowNs, std::vector<HotkeyOut>* 
 }
 
 void HotkeyRouter::tick(int64_t nowNs, std::vector<HotkeyOut>* out) {
+    const size_t down = taps_.size();
     releaseTaps(nowNs, /*all=*/false, out);
+    if (seq_.active && seq_.next >= seq_.keys.size() && taps_.size() < down) {
+        // The sequence's last key goes up now, perhaps late: what waits for its end (another disc swap
+        // starts with the same key) still comes as long after the release as when the timer is on time.
+        seq_.nextAt = std::max(seq_.nextAt, nowNs + std::max<int64_t>(0, seq_.gapNs - kTapNs));
+    }
     if (!thaw_.action.empty() && thaw_.at >= 0 && thaw_.at <= nowNs) {
         const std::string action = thaw_.action;
         thaw_ = Thaw();
