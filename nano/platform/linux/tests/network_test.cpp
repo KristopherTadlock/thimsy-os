@@ -758,8 +758,8 @@ TEST_F(BtLinkTest, ALinkThatDropsIsNotAConnection) {
     bt["connect " + mac] = out(kConnected);
     up = [this] { return connectAt >= 0 && ms() < 1500; };
     EXPECT_FALSE(make()->btWizConnect(mac));
-    EXPECT_GE(ms(), 32000);
-    EXPECT_LE(ms(), 32500);
+    EXPECT_GE(ms(), 36000);
+    EXPECT_LE(ms(), 36500);
     // It drops and comes back: the looks are counted from the start again.
     now = 1000;
     connectAt = -1;
@@ -770,20 +770,20 @@ TEST_F(BtLinkTest, ALinkThatDropsIsNotAConnection) {
 }
 
 // Nothing there: the wizard's "could not connect", and nothing of it is left running or undone.
-TEST_F(BtLinkTest, NoPadIsAFailureAfter32Seconds) {
+TEST_F(BtLinkTest, NoPadIsAFailureAfter36Seconds) {
     bt["connect " + mac] = out(kFailed, 1);
     EXPECT_FALSE(make()->btWizConnect(mac));
-    EXPECT_GE(ms(), 32000);
-    EXPECT_LE(ms(), 32500);
+    EXPECT_GE(ms(), 36000);
+    EXPECT_LE(ms(), 36500);
     EXPECT_EQ(ran("connect " + mac), 1);
     for (const std::string& r : runs) EXPECT_TRUE(r == "connect " + mac || r == "info " + mac) << r;
-    // BlueZ's attempt itself may take most of that time: the whole wait stays 32 s.
+    // BlueZ's attempt itself may take most of that time: the whole wait stays 36 s.
     now = 1000;
     connectTakes = 20000;
     bt["connect " + mac] = RunResult{128 + 9, true, "Attempting to connect to 11:22:33:44:55:66\n"};
     EXPECT_FALSE(make()->btWizConnect(mac));
-    EXPECT_GE(ms(), 32000);
-    EXPECT_LE(ms(), 32500);
+    EXPECT_GE(ms(), 36000);
+    EXPECT_LE(ms(), 36500);
 }
 
 // Connect pressed, then the pad switched on: BlueZ's attempt has failed by then, and the pad connects itself.
@@ -796,6 +796,21 @@ TEST_F(BtLinkTest, APadSwitchedOnDuringTheWaitConnects) {
         EXPECT_GE(ms(), 25000 + 2 * 500);
         EXPECT_LE(ms(), 25000 + 3 * 500 + 200);
     }
+}
+
+// Switched on at the very end of the 30 s the wait is for (review58-4): the link still has time to hold, also
+// when each look takes a moment.
+TEST_F(BtLinkTest, APadSwitchedOnAfter30SecondsStillHasTimeToHold) {
+    bt["connect " + mac] = out(kFailed, 1);
+    up = [this] { return ms() >= 31000; };
+    const auto quick = o.run;
+    o.run = [this, quick](const std::vector<std::string>& argv, int timeoutMs) {
+        if (argv.size() > 1 && argv[1] == "info") now += 300;
+        return quick(argv, timeoutMs);
+    };
+    EXPECT_TRUE(make()->btWizConnect(mac));
+    EXPECT_GT(ms(), 32000);   // the wait this had before would have said it did not connect
+    EXPECT_LT(ms(), 36000);
 }
 
 // Out of range, a link is still shown for some seconds: one that was up before has to hold for longer.

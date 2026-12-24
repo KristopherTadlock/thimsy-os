@@ -10,7 +10,8 @@
 // Pass B's tap tables (exactTaps, exactTapCount, axisTaps, tapCount, packTaps, floatToHalf) on the
 // same inputs. nano-144 3ba12d96 (grids from 1.1 to 1.5 texels per pixel) brought the fine cases;
 // builds 49 and 50 the sharp grids, fractions, grids inside a wider union, overlays and snap-back,
-// and the verified lock (its overlay and suspect flags are compared after every frame too).
+// and the verified lock (its overlay and suspect flags are compared after every frame too); test 58
+// (gridpsp57) the grid of 4/3 that looks like one of 2, and the lock made under a menu.
 //
 // The Makefile (make check) extracts ThimsyPixelGrid.h, ThimsyPixelGrid.cpp and
 // ThimsyPixelGrid_test.cpp from the Thimsy patch series (patches/thimsy/series), turns the Android tests into unused
@@ -680,6 +681,59 @@ TEST(PixelGridParity, ToastsAndSnapBack) {
     Pair two;
     now = 0;
     run(two, half, 2200, 34, 1, &now, "nearest at 2.5");
+}
+
+// Test 58 (Android's PspOnA640ScreenLocksItsOwnGrid): 480x272 across 640 columns, 4/3 texels per pixel,
+// alternates between columns like a grid of exactly 2 and used to lock as 320 columns. With the raw
+// lines on every frame, and only on the frames that asked for them, as the hook reads them.
+TEST(PixelGridParity, APspPictureOn640Columns) {
+    const double rows = 272 * 640.0 / 480;
+    for (Scale m : {Scale::Bilinear, Scale::Nearest, Scale::Sharp, Scale::SharpSmooth}) {
+        for (bool asked : {false, true}) {
+            const std::string label = std::string("PSP on 640 ") + name(m) + (asked ? " asked" : "");
+            Game g = game(480, 272, m, 640, rows);
+            g.fw = 640;
+            g.fh = 480;
+            g.vx = 0;
+            g.vy = (480 - rows) / 2;
+            Pair pair;
+            pair.onlyAsked = asked;
+            int64_t now = 0;
+            run(pair, g, 9600, 12, 1, &now, label);
+            const pg_axis_lock& x = pair.c->x.lock;
+            const pg_axis_lock& y = pair.c->y.lock;
+            EXPECT_TRUE(x.locked && x.grid.n == 480) << label << ": x " << describe(x);
+            EXPECT_TRUE(y.locked && y.grid.n == 272) << label << ": y " << describe(y);
+            EXPECT_NEAR(x.grid.s, 640.0 / 480, 1e-3) << label;
+            EXPECT_NEAR(y.grid.s, 640.0 / 480, 1e-3) << label;
+        }
+    }
+}
+
+// Test 58 (Android's MenuDuringTheLockLeavesNoWrongGrid): a menu in the picture (an emulator's own, a
+// game's window) hides the 2.25 of a 320-column game, whose alias 1.8 locks. When the menu closes the
+// lock is checked again and the game's own grid replaces it; a game of 1.8 keeps its own.
+TEST(PixelGridParity, AMenuOverAGameThatLocks) {
+    for (int nw : {320, 400}) {
+        const int nh = nw * 3 / 4;
+        const std::string label = "menu over " + std::to_string(nw);
+        const Game g = game(nw, nh, Scale::Bilinear);
+        Pair pair;
+        int64_t now = 0;
+        bool alias = false;
+        runFrames(pair, [&](int i) {
+            alias |= pair.c->x.lock.locked && std::abs(pair.c->x.lock.grid.s - 1.8) < 0.01;
+            Frame f = i < 4 ? blank(720, 720) : g.frame(i < 16 ? 9866 + i : 9904 + i);
+            if (i < 4) drawMenu(f, 9860 + i, 0, 0, 720, 720);
+            if (i >= 4 && i < 16) drawMenu(f, 9886 + i, 200, 300, 240, 96);
+            return f;
+        }, 19, &now, label);
+        EXPECT_TRUE(alias) << label << ": the grid of 1.8 never locked, so nothing was checked";
+        const pg_axis_lock& x = pair.c->x.lock;
+        const pg_axis_lock& y = pair.c->y.lock;
+        EXPECT_TRUE(x.locked && x.grid.n == nw) << label << ": x " << describe(x);
+        EXPECT_TRUE(y.locked && y.grid.n == nh) << label << ": y " << describe(y);
+    }
 }
 
 // SYNC54 slice 8 (nano-144 96912f2c): the shared C lock's reach past its ends is

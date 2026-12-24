@@ -647,12 +647,24 @@ struct Run {
     // knows Thimsy's files by their shipped hashes and records them again. Files about to be deleted
     // have no such second look, so they are recorded first (disableFirst).
     std::map<std::string, nanoowned::FileRecord> pending;
+    // This root's folders moved by Move Emulator Files: (folder now, folder before), Root::configBefore.
+    std::vector<std::pair<std::string, std::string>> moved;
+    // What the profiles are in this root, by name: player 1's copy, and the worst of players 2-4's
+    // (a game names its profile's first and its others' (or its profile's) P2-P4, Game::playerProfile).
+    struct Hads {
+        std::map<std::string, Had> first, rest;
+    };
 
     void load() {
         for (auto& f : nanoowned::fileRecords(p.sidecar, kOwner)) recs[f.file] = f;
     }
     bool own(const std::string& path, nanoowned::FileRecord* out) const {
         auto it = recs.find(path);
+        for (size_t i = 0; it == recs.end() && i < moved.size(); i++) {   // recorded before a move
+            const std::string& now = moved[i].first;
+            if (path.size() > now.size() && path.compare(0, now.size(), now) == 0 && path[now.size()] == '/')
+                it = recs.find(moved[i].second + path.substr(now.size()));
+        }
         if (it == recs.end()) return false;
         *out = it->second;
         return true;
@@ -661,12 +673,13 @@ struct Run {
         recs[f.file] = f;
         pending[f.file] = f;
     }
-    void flush() {
+    bool flush() {
         std::vector<nanoowned::FileRecord> all;
         for (const auto& kv : pending) all.push_back(kv.second);
         pending.clear();
-        if (!nanoowned::recordFiles(p.sidecar, all))
-            r.notes.push_back(p.sidecar + ": " + std::to_string(all.size()) + " file(s) not recorded");
+        if (all.empty() || nanoowned::recordFiles(p.sidecar, all)) return true;
+        r.notes.push_back(p.sidecar + ": " + std::to_string(all.size()) + " file(s) not recorded");
+        return false;
     }
     void record(const std::string& path, const std::string& state, const std::string& sha) {
         nanoowned::FileRecord f;
@@ -740,14 +753,15 @@ struct Run {
 
     // The switch is off: every game file of Thimsy's here is recorded as such, on disk, before any is
     // deleted. Cut short in between, a file that is gone and still recorded as written would be the
-    // user's deletion to the next run, and never come back.
-    void disableFirst(const std::string& dir) {
+    // user's deletion to the next run, and never come back. False: not recorded (a full /data), so
+    // nothing may be deleted in this run (review58-6).
+    bool disableFirst(const std::string& dir) {
         for (const auto& g : p.data.games) {
             const std::string path = dir + "/" + g.id3 + ".ini";
             nanoowned::FileRecord rec;
             if (own(path, &rec) && stateOf(rec) == "written") record(path, "disabled", rec.sha256);
         }
-        flush();
+        return flush();
     }
 
     // A game's 3-letter file, by what its profile is in this root.
@@ -803,14 +817,16 @@ struct Run {
         r.written.push_back(path);
     }
 
-    // What a game's profiles are in this root: the worse of player 1's and players 2-4's (a file may
-    // name them only while all are there).
-    static Had gameHad(const std::map<std::string, Had>& had, const Game& g) {
+    // What a game's profiles are in this root: the worse of the copies it names, its profile's player 1
+    // and its others' (or its profile's) players 2-4 (a file may name them only while all are there). A
+    // copy no game names (Co-Star's player 1) counts for none (review58-7).
+    static Had gameHad(const Hads& had, const Game& g) {
         Had worst = Had::kThere;
-        for (const std::string& name : {g.profile, g.others}) {
-            if (name.empty()) continue;
-            auto it = had.find(name);
-            const Had h = it == had.end() ? Had::kUnknown : it->second;
+        const std::pair<const std::map<std::string, Had>*, std::string> named[] = {
+            {&had.first, g.profile}, {&had.rest, g.others.empty() ? g.profile : g.others}};
+        for (const auto& [map, name] : named) {
+            auto it = map->find(name);
+            const Had h = it == map->end() ? Had::kUnknown : it->second;
             if (h == Had::kGone) return h;
             if (h == Had::kUnknown) worst = h;
         }
@@ -820,7 +836,7 @@ struct Run {
     // Thimsy's lines Dolphin copied into a game's <ID6>.ini or <ID6>r<rev>.ini (its per-game settings
     // saved), taken out when the switch is off or the profile they name is gone. Dolphin writes these
     // files: never while it has a process.
-    void copies(const std::string& dir, const std::map<std::string, Had>& had) {
+    void copies(const std::string& dir, const Hads& had) {
         DIR* d = opendir(dir.c_str());
         if (!d) return;
         std::vector<std::string> names;
@@ -1125,7 +1141,7 @@ Result run(const Places& p) {
     // profiles and the 3-letter game files.
     const bool running = p.running.count(kPackage) > 0;
     if (running) r.ran = Ran::kRunning;
-    Run run{p, r, p.padName, {}, {}, {}};
+    Run run{p, r, p.padName, {}, {}, {}, {}};
     run.load();
     for (const auto& pr : p.data.profiles)
         for (int n = 1; n <= 4; n++)
@@ -1139,25 +1155,31 @@ Result run(const Places& p) {
         const int kind = kindOf(root.config);
         if (kind == 3) r.notes.push_back(root.config + ": a link, not a folder; left alone");   // never silent
         if (kind != 2) continue;
+        run.moved.clear();
+        if (!root.configBefore.empty() && root.configBefore != root.config)
+            run.moved.push_back({root.config, root.configBefore});
+        if (!root.gameSettings.empty() && !root.gameSettingsBefore.empty() && root.gameSettingsBefore != root.gameSettings)
+            run.moved.push_back({root.gameSettings, root.gameSettingsBefore});
         run.pad = run.padFor(root);
         const std::string profiles = root.config + "/Profiles/Wiimote";
         const bool fresh = kindOf(profiles) == 0;
         int err = makeDirLike(root.config + "/Profiles");
         if (!err) err = makeDirLike(profiles);
-        std::map<std::string, Had> had;   // none when the folder could not be made: every game file stays
+        Run::Hads had;   // none when the folder could not be made: every game file stays
         if (err) {
             r.notes.push_back(profiles + ": could not be made (" + std::to_string(err) + ")");
         } else {
             for (const auto& pr : p.data.profiles) {
-                // Profiles before game files, all four players: a game file may name the profile
-                // only while every copy is there (worst of the four).
+                // Profiles before game files, all four players: a game file may name a copy only
+                // while it is there (player 1's, and the worst of players 2-4's).
+                had.first[pr.name] = run.profile(profiles, pr, fresh, 1);
                 Had worst = Had::kThere;
-                for (int n = 1; n <= 4; n++) {
+                for (int n = 2; n <= 4; n++) {
                     const Had h = run.profile(profiles, pr, fresh, n);
                     if (h == Had::kGone) worst = Had::kGone;
                     else if (h == Had::kUnknown && worst == Had::kThere) worst = Had::kUnknown;
                 }
-                had[pr.name] = worst;
+                had.rest[pr.name] = worst;
             }
             run.flush();
         }
@@ -1169,13 +1191,16 @@ Result run(const Places& p) {
             if (gerr) {
                 r.notes.push_back(root.gameSettings + ": could not be made (" + std::to_string(gerr) + ")");
             } else if (gsThere || p.gameLayouts) {
-                if (!p.gameLayouts) run.disableFirst(root.gameSettings);
-                for (const auto& g : p.data.games) {
-                    if (g.profile == "default") continue;
-                    run.game(root.gameSettings, g, Run::gameHad(had, g), fresh);
+                if (!p.gameLayouts && !run.disableFirst(root.gameSettings)) {
+                    r.notes.push_back(root.gameSettings + ": switched off, but not recorded; nothing deleted");
+                } else {
+                    for (const auto& g : p.data.games) {
+                        if (g.profile == "default") continue;
+                        run.game(root.gameSettings, g, Run::gameHad(had, g), fresh);
+                    }
+                    run.flush();
+                    if (!running) run.copies(root.gameSettings, had);
                 }
-                run.flush();
-                if (!running) run.copies(root.gameSettings, had);
             }
         }
         if (!running) run.slots56(root);

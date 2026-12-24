@@ -218,6 +218,82 @@ index 59d39cb..f69d99e 100644
  #define BTIF_HH_MAX_ADDED_DEV 32
  
  #define BTIF_HH_MAX_KEYSTATES 3
+diff --git a/packages/modules/Bluetooth/system/gd/hci/acl_manager/le_impl.h b/packages/modules/Bluetooth/system/gd/hci/acl_manager/le_impl.h
+index 6169286fb91..82e7864f2ac 100644
+--- a/packages/modules/Bluetooth/system/gd/hci/acl_manager/le_impl.h
++++ b/packages/modules/Bluetooth/system/gd/hci/acl_manager/le_impl.h
+@@ -32,6 +32,7 @@
+ #include "hci/acl_manager/le_connection_callbacks.h"
+ #include "hci/acl_manager/le_connection_management_callbacks.h"
+ #include "hci/acl_manager/round_robin_scheduler.h"
++#include "hci/acl_manager/thimsy_game_link.h"  // Thimsy
+ #include "hci/controller.h"
+ #include "hci/hci_layer.h"
+ #include "hci/hci_packets.h"
+@@ -607,6 +608,14 @@ struct le_impl : public bluetooth::hci::LeAddressManagerCallback {
+     }
+ 
+     auto handle = request_view.GetConnectionHandle();
++    if (ThimsyIsGameLinkHandle(handle)) {
++      // Thimsy: a game controller keeps the timing L2CA_SetGameLink gave it (thimsy_game_link.h)
++      le_acl_connection_interface_->EnqueueCommand(
++          LeRemoteConnectionParameterRequestNegativeReplyBuilder::Create(
++              handle, ErrorCode::UNACCEPTABLE_CONNECTION_PARAMETERS),
++          handler_->BindOnce([](CommandCompleteView /* status */) {}));
++      return;
++    }
+     connections.execute(handle, [=](LeConnectionManagementCallbacks* /* callbacks */) {
+       // TODO: this is blindly accepting any parameters, just so we don't hang connection
+       // have proper parameter negotiation
+diff --git a/packages/modules/Bluetooth/system/gd/hci/acl_manager/thimsy_game_link.h b/packages/modules/Bluetooth/system/gd/hci/acl_manager/thimsy_game_link.h
+new file mode 100644
+index 00000000000..11b48f6930f
+--- /dev/null
++++ b/packages/modules/Bluetooth/system/gd/hci/acl_manager/thimsy_game_link.h
+@@ -0,0 +1,43 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Thimsy: the LE connection handles that are game links (L2CA_SetGameLink, stack/l2cap/l2c_game_link.h).
++// The legacy L2CAP code marks them (main thread); gd's le_impl reads them (its handler thread) and refuses
++// such a pad's own link layer timing request (LE Remote Connection Parameter Request), which it otherwise
++// accepts without asking the legacy code. Atomics: the two run on different threads.
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++
++namespace bluetooth {
++namespace hci {
++namespace acl_manager {
++
++inline constexpr uint16_t kThimsyHandleCount = 0x0F00;  // HCI connection handles are 0x0000-0x0EFF
++inline std::atomic<bool> thimsy_game_link_handles[kThimsyHandleCount];
++
++inline void ThimsySetGameLinkHandle(uint16_t handle, bool game_link) {
++  if (handle < kThimsyHandleCount) thimsy_game_link_handles[handle].store(game_link, std::memory_order_relaxed);
++}
++
++inline bool ThimsyIsGameLinkHandle(uint16_t handle) {
++  return handle < kThimsyHandleCount && thimsy_game_link_handles[handle].load(std::memory_order_relaxed);
++}
++
++}  // namespace acl_manager
++}  // namespace hci
++}  // namespace bluetooth
 diff --git a/packages/modules/Bluetooth/system/internal_include/bt_target.h b/packages/modules/Bluetooth/system/internal_include/bt_target.h
 index be8ddc3..cd5b6d1 100644
 --- a/packages/modules/Bluetooth/system/internal_include/bt_target.h
@@ -273,32 +349,52 @@ index bc1ad23..3619f48 100644
   * fastest value, and we won't accept request to change it from remote. When
   * called with lock=false, parameters are relaxed.
 diff --git a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc
-index 54789c8..3f41c04 100644
+index 54789c83145..99b423add97 100644
 --- a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc
 +++ b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc
-@@ -177,6 +177,9 @@ bool l2cble_conn_comp(uint16_t handle, uint8_t role, const RawAddress& bda,
+@@ -36,6 +36,7 @@
+ #include "btif/include/core_callbacks.h"
+ #include "btif/include/stack_manager_t.h"
+ #include "device/include/controller.h"
++#include "hci/acl_manager/thimsy_game_link.h"  // Thimsy
+ #include "internal_include/bt_target.h"
+ #include "internal_include/stack_config.h"
+ #include "main/shim/acl_api.h"
+@@ -177,6 +178,10 @@ bool l2cble_conn_comp(uint16_t handle, uint8_t role, const RawAddress& bda,
    p_lcb->min_interval = p_lcb->max_interval = conn_interval;
    p_lcb->timeout = conn_timeout;
    p_lcb->latency = conn_latency;
 +  p_lcb->min_ce_len = p_lcb->max_ce_len = 0;
 +  p_lcb->game_link = false;
 +  p_lcb->game_link_restores = 0;
++  bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(handle, false);
    p_lcb->conn_update_mask = L2C_BLE_NOT_DEFAULT_PARAM;
    p_lcb->conn_update_blocked_by_profile_connection = false;
    p_lcb->conn_update_blocked_by_service_discovery = false;
-@@ -323,6 +326,7 @@ void l2cble_process_sig_cmd(tL2C_LCB* p_lcb, uint8_t* p, uint16_t pkt_len) {
+@@ -321,6 +326,10 @@ void l2cble_process_sig_cmd(tL2C_LCB* p_lcb, uint8_t* p, uint16_t pkt_len) {
+             timeout > BTM_BLE_CONN_SUP_TOUT_MAX ||
+             max_interval < min_interval) {
            l2cu_send_peer_ble_par_rsp(p_lcb, L2CAP_CFG_UNACCEPTABLE_PARAMS, id);
++        } else if (p_lcb->game_link) {
++          /* Thimsy: it keeps its timing. Refused, not accepted and left: an
++           * accepted request tells the pad an update is coming */
++          l2cu_send_peer_ble_par_rsp(p_lcb, L2CAP_CFG_UNACCEPTABLE_PARAMS, id);
          } else {
            l2cu_send_peer_ble_par_rsp(p_lcb, L2CAP_CFG_OK, id);
-+          if (p_lcb->game_link) break; /* Thimsy: it keeps its timing */
  
-           p_lcb->min_interval = min_interval;
-           p_lcb->max_interval = max_interval;
 diff --git a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc
-index 2db0deb..ed4f62a 100644
+index 2db0debba13..b55545bb00a 100644
 --- a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc
 +++ b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc
-@@ -36,6 +36,7 @@
+@@ -29,6 +29,7 @@
+ #include <bluetooth/log.h>
+ #include <log/log.h>
+ 
++#include "hci/acl_manager/thimsy_game_link.h"  // Thimsy
+ #include "internal_include/stack_config.h"
+ #include "main/shim/acl_api.h"
+ #include "os/log.h"
+@@ -36,6 +37,7 @@
  #include "stack/include/acl_api.h"
  #include "stack/include/btm_ble_api_types.h"
  #include "stack/include/l2c_api.h"
@@ -306,7 +402,7 @@ index 2db0deb..ed4f62a 100644
  #include "stack/l2cap/l2c_int.h"
  #include "types/raw_address.h"
  
-@@ -93,6 +94,30 @@ bool L2CA_UpdateBleConnParams(const RawAddress& rem_bda, uint16_t min_int,
+@@ -93,6 +95,33 @@ bool L2CA_UpdateBleConnParams(const RawAddress& rem_bda, uint16_t min_int,
    return (true);
  }
  
@@ -332,29 +428,39 @@ index 2db0deb..ed4f62a 100644
 +  p_lcb->game_link =
 +      L2CA_UpdateBleConnParams(rem_bda, interval, interval, 0, kGameLinkTimeout,
 +                               kGameLinkEvent, kGameLinkEvent);
++  /* gd refuses the pad's own link layer timing requests from now on */
++  bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(p_lcb->Handle(),
++                                                       p_lcb->game_link);
 +}
 +
  static bool l2c_enable_update_ble_conn_params(tL2C_LCB* p_lcb, bool enable);
  
  /* When called with lock=true, LE connection parameters will be locked on
-@@ -306,6 +331,16 @@ void l2cble_process_conn_update_evt(uint16_t handle, uint8_t status,
+@@ -306,6 +335,23 @@ void l2cble_process_conn_update_evt(uint16_t handle, uint8_t status,
  
    if (status != HCI_SUCCESS) {
      log::warn("Error status: {}", status);
++    if (p_lcb->game_link) {
++      /* Thimsy: the game timing is not in place (the pad refused it): the link
++       * is an ordinary one again, and its interval is free for the next pad */
++      p_lcb->game_link = false;
++      bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(handle, false);
++    }
 +  } else if (p_lcb->game_link && p_lcb->game_link_restores < 3 &&
 +             !(p_lcb->conn_update_mask &
 +               (L2C_BLE_NEW_CONN_PARAM | L2C_BLE_CONN_UPDATE_DISABLE)) &&
 +             (interval < p_lcb->min_interval ||
 +              interval > p_lcb->max_interval || latency != p_lcb->latency)) {
-+    /* Thimsy: gd accepts the pad's own link layer request without asking here
-+     * (le_impl.h, on_remote_connection_parameter_request): put the timing back,
-+     * a few times only, so a pad that insists cannot keep this going */
++    /* Thimsy: gd refuses the pad's own link layer request for a game link
++     * (le_impl.h, on_remote_connection_parameter_request, thimsy_game_link.h);
++     * a change that comes another way anyway is put back, a few times only, so
++     * a pad that insists cannot keep this going */
 +    p_lcb->game_link_restores++;
 +    p_lcb->conn_update_mask |= L2C_BLE_NEW_CONN_PARAM;
    }
  
    l2cble_start_conn_update(p_lcb);
-@@ -331,6 +366,13 @@ void l2cble_process_rc_param_request_evt(uint16_t handle, uint16_t int_min,
+@@ -331,6 +377,13 @@ void l2cble_process_rc_param_request_evt(uint16_t handle, uint16_t int_min,
    tL2C_LCB* p_lcb = l2cu_find_lcb_by_handle(handle);
  
    if (p_lcb != NULL) {
@@ -425,6 +531,29 @@ index 6221ff1..d62513d 100644
  
  #define L2C_BLE_SUBRATE_REQ_DISABLE 0x1  // disable subrate req
  #define L2C_BLE_NEW_SUBRATE_PARAM 0x2    // new subrate req parameter to be set
+diff --git a/packages/modules/Bluetooth/system/stack/l2cap/l2c_utils.cc b/packages/modules/Bluetooth/system/stack/l2cap/l2c_utils.cc
+index e7b9f962575..5552bc93bf8 100644
+--- a/packages/modules/Bluetooth/system/stack/l2cap/l2c_utils.cc
++++ b/packages/modules/Bluetooth/system/stack/l2cap/l2c_utils.cc
+@@ -31,6 +31,7 @@
+ #include "device/include/controller.h"
+ #include "hal/snoop_logger.h"
+ #include "hci/controller_interface.h"
++#include "hci/acl_manager/thimsy_game_link.h"  // Thimsy
+ #include "internal_include/bt_target.h"
+ #include "main/shim/entry.h"
+ #include "os/log.h"
+@@ -154,6 +155,10 @@ void l2cu_update_lcb_4_bonding(const RawAddress& p_bd_addr, bool is_bonding) {
+ void l2cu_release_lcb(tL2C_LCB* p_lcb) {
+   tL2C_CCB* p_ccb;
+ 
++  if (p_lcb->game_link) { /* Thimsy: the handle may go to another link */
++    bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(p_lcb->Handle(), false);
++    p_lcb->game_link = false;
++  }
+   p_lcb->in_use = false;
+   p_lcb->ResetBonding();
+ 
 diff --git a/packages/modules/Bluetooth/system/test/mock/mock_stack_l2cap_ble.cc b/packages/modules/Bluetooth/system/test/mock/mock_stack_l2cap_ble.cc
 index de4a831..71c6e32 100644
 --- a/packages/modules/Bluetooth/system/test/mock/mock_stack_l2cap_ble.cc

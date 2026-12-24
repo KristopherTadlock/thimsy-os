@@ -81,15 +81,35 @@ class GameLink(Patched):
         self.assertIn("&other != p_lcb && other.in_use && other.game_link &&\n"
                       "              other.min_interval == value", link)
         self.assertRegex(link, r"interval, interval, 0, kGameLinkTimeout,\s+kGameLinkEvent, kGameLinkEvent\);")
-        # The pad's own requests are answered, and change nothing.
-        self.assertIn("if (p_lcb->game_link) { /* Thimsy: it keeps its timing */", params)
+        # The pad's own requests are refused (review58-1, 2): gd answers the link layer's itself and accepted
+        # every one, so gd refuses a game link's; an l2cap request is refused, not accepted and left.
+        self.assertIn("bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(p_lcb->Handle(),\n"
+                      "                                                       p_lcb->game_link);", link)
+        gd = self.side(f"{BT}/gd/hci/acl_manager/le_impl.h")
+        rc = gd[gd.index("    auto handle = request_view.GetConnectionHandle();\n    if (ThimsyIsGameLinkHandle(handle)) {"):]
+        self.assertLess(rc.index("if (ThimsyIsGameLinkHandle(handle)) {"), rc.index("connections.execute(handle"))
+        self.assertIn("LeRemoteConnectionParameterRequestNegativeReplyBuilder::Create(\n"
+                      "              handle, ErrorCode::UNACCEPTABLE_CONNECTION_PARAMETERS)", rc)
+        handles = self.side(f"{BT}/gd/hci/acl_manager/thimsy_game_link.h")
+        self.assertIn("inline std::atomic<bool> thimsy_game_link_handles[kThimsyHandleCount];", handles)
         ble = self.side(f"{BT}/stack/l2cap/l2c_ble.cc")
-        self.assertIn("l2cu_send_peer_ble_par_rsp(p_lcb, L2CAP_CFG_OK, id);\n"
-                      "          if (p_lcb->game_link) break;", ble)
-        # One accepted below l2cap is put back, a few times at most.
+        self.assertIn("} else if (p_lcb->game_link) {", ble)
+        self.assertLess(ble.index("} else if (p_lcb->game_link) {"),
+                        ble.index("l2cu_send_peer_ble_par_rsp(p_lcb, L2CAP_CFG_UNACCEPTABLE_PARAMS, id);\n        } else {"))
+        # One that comes another way is put back, a few times at most; a refused update ends the game link
+        # and frees its interval (review58-3).
         self.assertIn("p_lcb->game_link && p_lcb->game_link_restores < 3 &&", params)
-        # A new connection starts without it.
+        upd = params[params.index('  if (status != HCI_SUCCESS) {\n    log::warn("Error status: {}", status);'):]
+        failed = upd[:upd.index("  } else if (p_lcb->game_link")]
+        self.assertIn("    if (p_lcb->game_link) {\n", failed)
+        self.assertIn("      p_lcb->game_link = false;\n"
+                      "      bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(handle, false);", failed)
+        # A new connection starts without it, and a released one gives its handle back.
         self.assertIn("p_lcb->min_ce_len = p_lcb->max_ce_len = 0;\n  p_lcb->game_link = false;", ble)
+        self.assertIn("  bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(handle, false);\n", ble)
+        utils = self.side(f"{BT}/stack/l2cap/l2c_utils.cc")
+        rel = utils[utils.index("void l2cu_release_lcb(tL2C_LCB* p_lcb) {"):]
+        self.assertLess(rel.index("ThimsySetGameLinkHandle(p_lcb->Handle(), false);"), rel.index("p_lcb->in_use = false;"))
 
 
 class SeventhPad(Patched):
@@ -117,6 +137,17 @@ class Connect(Patched):
         con = java[java.index("need = Boolean.TRUE.equals(isConnected.invoke(dev)) ? 12 : 3;"):]
         self.assertLess(con.index("if (up >= need) {"), con.index('System.out.println("OK");'))
         self.assertIn('System.err.println("gammaos-net bt: no connection");\n            return 6;', con)
+        # The LE attempt's 30 s and the link holding after it, within Nano's 50 s (review58-4).
+        self.assertIn("for (int i = 0; i < 72; i++) {\n                Thread.sleep(500);", con)
+
+    def test_linux_waits_as_long(self):
+        """The same player, the same page: Linux's wait is the helper's (CU-REVIEW58-3)."""
+        java = self.side(NET)
+        looks, step = re.search(r"for \(int i = 0; i < (\d+); i\+\+\) \{\n                Thread\.sleep\((\d+)\);\n"
+                                r"                up = ", java).groups()
+        linux = util.slurp(os.path.join(util.ROOT, "nano", "platform", "linux", "actions", "Network.cpp"), text=True)
+        self.assertEqual(int(looks) * int(step), int(re.search(r"kBtConnectWaitMs = (\d+);", linux)[1]))
+        self.assertEqual(int(step), int(re.search(r"kPollStepMs = (\d+);", linux)[1]))
 
     def test_the_waits_never_hold_the_helper_lock(self):
         # The firmware's side of the net seam (CU-SYNC58-2); the wizard itself is shared.

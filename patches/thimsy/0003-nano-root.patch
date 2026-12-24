@@ -8167,10 +8167,10 @@ index 00000000000..72dfc19aea6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..5ad871e2bec
+index 00000000000..5e88de6acc6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1012 @@
+@@ -0,0 +1,1015 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -8587,7 +8587,10 @@ index 00000000000..5ad871e2bec
 +        const std::string config = folderThroughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
 +        const std::string games = folderThroughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
 +        if (config.empty()) continue;
-+        p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games)});
++        // With the folders before Move Emulator Files' links: the records of the files written there (review58-5).
++        p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games),
++                           nanora::raRawPath(std::string(base) + "/Config"),
++                           nanora::raRawPath(std::string(base) + "/GameSettings")});
 +    }
 +    char pad[PROPERTY_VALUE_MAX] = {};
 +    property_get("persist.gammaos.gamepad.device_name", pad, "Xbox Wireless Controller");   // gammapad's pad
