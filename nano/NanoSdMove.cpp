@@ -2956,13 +2956,13 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 break;
             }
             auto b = base.find(f.key);
-            bool haveBase = b != base.end() && !reset;
+            bool haveBase = b != base.end() && !reset && emusync::recordCounts(b->second, f.sc);
             std::string cardText;
             bool cardRead = false;
             // A card copy whose time alone moved (its contents as synced: a FAT card's times are local) is unchanged.
             if (haveBase && f.sc >= 0 && f.sc != b->second.card && b->second.hash != 0) {
                 cardRead = sdReadFile(f.c, &cardText);
-                if (cardRead && emusync::hash(cardText) == b->second.hash) b->second.card = f.sc;
+                if (cardRead) emusync::cardContents(&b->second, f.sc, cardText);
             }
             const std::string rel = f.rel.empty() ? it.rel : std::string(it.rel) + "/" + f.rel;
             const std::string ownerKey = emusync::baseKey(std::string(), it.emu, rel);
@@ -3005,15 +3005,16 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 }
             }
             // An empty, cut or broken settings file (the card pulled out while a PC wrote it, a slip in an edit)
-            // would reset the emulator: it stays on the card, out of the app. Counted as never synced: deleted
-            // there later, the app's copy goes to the card instead of being deleted too. The app folder is not
+            // would reset the emulator: it stays on the card, out of the app, and its record says so
+            // (cardRefused): deleted there later, the app's copy goes to the card instead of being deleted too,
+            // and the good file put back does not undo what the emulator changed since. The app folder is not
             // held for it: held, one made again would take every other file from the card at each sync, over
             // what was changed in the emulator since, for as long as this file is broken.
             if (act == emusync::Act::ToApp) {
                 if (!cardRead) cardRead = sdReadFile(f.c, &cardText);
                 if (cardRead && sdSyncStamp(f.c) == f.sc && emusync::settingsBroken(rel, cardText)) {
                     ALOGW("emusync: %s %s on the card is empty or broken: left there, not copied", it.emu, rel.c_str());
-                    base.erase(f.key);
+                    emusync::cardRefused(&base, f.key, haveBase);
                     skipped = true;
                     continue;
                 }

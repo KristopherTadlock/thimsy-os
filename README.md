@@ -1471,10 +1471,13 @@ It also changes Nano:
   as `layouts.json.bak` (an older `.bak` is never written over: a later copy
   gets a dated name beside it, `layouts.json.bak-<date>`). A card copy WatermelonDS can't read (empty, cut
   short) never goes over its layouts: WatermelonDS's copy goes to the card,
-  and the card's is kept as the `.bak`. Any other settings file on the card
-  that is empty, cut short or broken (a comma missing after an edit on a PC)
-  stays there and is not used: the emulator keeps its own. Mend it or delete
-  it, and the two are kept in step again. Layout backgrounds are not kept: an
+  and the card's is kept as the `.bak`. Any other `.xml`, `.json`, `.ini` or
+  `.yml` settings file on the card that is empty stays there and is not used:
+  the emulator keeps its own. So does one of Android's preferences files or a
+  `.json` file that is cut short or broken by an edit on a PC (a quote or a
+  comma missing). Mend it or delete it, and the two are kept in step again.
+  Nano can't tell when a part of `scummvm.ini` or `config.yml` is missing, and
+  does not check other files: they go in as they are. Layout backgrounds are not kept: an
   image you picked can only be opened by the WatermelonDS that picked it. After
   a reinstall, or on another device, add each background again and pick it in
   its layout. Dolphin's note of which version unpacked its Sys folder (its

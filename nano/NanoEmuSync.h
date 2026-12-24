@@ -103,10 +103,11 @@ bool neverEmpty(const std::string& path);
 // reads it as no settings at all, so it never goes into an app either. rel: below the app's data folder.
 bool prefsCutShort(const std::string& rel, const std::string& text);
 // A settings file (rel: below the app's data folder) its emulator could not read: empty (neverEmpty), an
-// Android preferences file without its end (prefsCutShort), or a .json file that is not one whole object or
-// list (cut short, a ',' missing after an edit on a PC). Joey64, hakuX and WatermelonDS start with their
-// defaults then, and their next save would go over the card's copy too. So a card copy like that stays on
-// the card and out of the app, and counts as never synced.
+// Android preferences file without its end (prefsCutShort) or with a slip from an edit on a PC (a quote, a
+// '>' or a '/' missing, a bare '&'), or a .json file that is not one whole object or list (cut short, a ','
+// missing). Android, Joey64, hakuX and WatermelonDS start with the defaults then, and the next save would go
+// over the card's copy too. So a card copy like that stays on the card and out of the app (cardRefused).
+// Of an .ini, .yml or other file only an empty one can be told.
 bool settingsBroken(const std::string& rel, const std::string& text);
 Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_t card, bool preferApp = false);
 
@@ -124,6 +125,17 @@ std::string baseKey(const std::string& cardId, const std::string& emu, const std
 std::string baseSave(const Base& b);
 Base baseLoad(const std::string& text);   // without the lines that are not whole: those files count as never synced
 uint64_t hash(const std::string& data);   // never 0
+
+// The card's copy, read: with the contents last synced it is unchanged, whatever its time says.
+void cardContents(State* s, int64_t card, const std::string& text);
+// The card's copy was refused (settingsBroken). Its record keeps the app's state and the hash of what was
+// last synced, and says the card has no copy (card -1; no other record of a file has a hash then). So the
+// contents last synced, put back, are unchanged and do not go over what the emulator changed since, and
+// a mended file is an edit on the card. Without a record that counts (haveBase) none is left.
+void cardRefused(Base* b, const std::string& key, bool haveBase);
+// Whether a file's record counts with the card's copy as it is now (card: its state). Not when the refused
+// copy was deleted: the app's then goes to the card, rather than being deleted too.
+bool recordCounts(const State& s, int64_t card);
 
 // A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the
 // Cube names its card: 00000000-0000-0000-0000-000000000001).

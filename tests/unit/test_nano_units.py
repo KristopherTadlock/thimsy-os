@@ -1265,7 +1265,11 @@ class HostTests(util.TestCase):
                      "EmuSync.ACardOlderThanTheAppKeepsTheAppsLayouts",
                      "EmuSync.MergeByIdReadsTheListAsJson", "EmuSync.OnlyThisDevicesLayoutsAreKept",
                      "EmuSync.ABrokenCardCopyNeverEmptiesTheAppsLayouts",
-                     "EmuSync.ABrokenSettingsFileOnTheCardStaysOut", "EmuSync.DeletingTheBrokenCardCopyKeepsTheApps",
+                     "EmuSync.ABrokenSettingsFileOnTheCardStaysOut", "EmuSync.PreferencesWithASlipStayOut",
+                     "EmuSync.ARefusedCardCopyDeletedGetsTheApps",
+                     "EmuSync.ARefusedCardCopyPutBackKeepsWhatTheEmulatorChanged",
+                     "EmuSync.ARefusedCardCopyMendedIsAnEditOnTheCard",
+                     "EmuSync.ARefusedCardCopyOfANewInstallLeavesNoRecord",
                      "EmuSync.DolphinsSysVersionNeverComesFromTheCard", "EmuSync.DolphinKeepsItsOwnSysVersionThroughASync",
                      "EmuSync.ASysVersionWithNoSysFolderIsStale",
                      "EmuSyncInternalOnly.HakuxHardDiskStaysInternalAndStatesFollowTheCard",
@@ -1776,13 +1780,15 @@ class EmuSyncLocalKeys(util.TestCase):
 
     def test_a_broken_card_copy_holds_nothing_else_up(self):
         """A settings file on the card that is empty, cut or broken is refused before the emulator is
-        stopped or written, and its record goes. Its app folder is not held: held, an emulator installed
-        again would take every other file from the card at each sync, over the player's later changes."""
+        stopped or written, and its record says so (NanoEmuSync_test has what follows from that). Its app
+        folder is not held: held, an emulator installed again would take every other file from the card at
+        each sync, over the player's later changes."""
         move, = nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))
         at = move.index("emusync::settingsBroken(rel, cardText)) {")
         refused = move[at:move.index("continue;", at)]
-        self.assertIn("base.erase(f.key);", refused)
+        self.assertIn("emusync::cardRefused(&base, f.key, haveBase);", refused)
         self.assertNotIn("held", refused)
+        self.assertIn("&& emusync::recordCounts(b->second, f.sc);", move[:at])
         self.assertLess(at, move.index("nanoseam::apps::forceStopWithin(it.pkg, 15000);", at))
 
 

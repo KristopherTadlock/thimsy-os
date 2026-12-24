@@ -867,16 +867,89 @@ TEST(EmuSync, ABrokenSettingsFileOnTheCardStaysOut) {
     EXPECT_FALSE(emusync::settingsBroken("files/controls/seen.txt", "pad"));
 }
 
-// The player deletes the broken file on the card to be rid of it. Its record went when it was refused, so
-// the emulator's own copy goes to the card; with the record, that would be deleted as well.
-TEST(EmuSync, DeletingTheBrokenCardCopyKeepsTheApps) {
-    const std::string key = emusync::baseKey("1234-ABCD", "joey64", "files/controls/all.json");
-    emusync::Base b;
-    b[key] = {100, 200, 9};
-    EXPECT_EQ(Act::ToApp, emusync::decide(true, b[key].app, b[key].card, 100, 300));   // broken on a PC: refused
-    EXPECT_EQ(Act::DeleteApp, emusync::decide(true, b[key].app, b[key].card, 100, -1));
-    b.erase(key);
-    EXPECT_EQ(0u, b.count(key));
-    EXPECT_EQ(Act::ToCard, emusync::decide(b.count(key) != 0, -1, -1, 100, -1));
-    EXPECT_EQ(Act::ToApp, emusync::decide(b.count(key) != 0, -1, -1, 100, 400));   // mended instead: it goes in
+// A slip in an edit of an emulator's Android preferences on a PC: one of them, and Android reads no setting.
+TEST(EmuSync, PreferencesWithASlipStayOut) {
+    const std::string rel = "shared_prefs/org.dolphinemu.dolphinemu_preferences.xml";
+    const std::string head = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n";
+    const std::string whole = head +
+        "<map>\n    <string name=\"path\">/storage/1234-ABCD/Tom &amp; Co&#10;&quot;x&quot;</string>\n"
+        "    <boolean name=\"on\" value=\"true\" />\n    <set name=\"dirs\">\n        <string>a &gt; b</string>\n"
+        "    </set>\n    <set name=\"none\" />\n    <null name=\"n\" />\n    <string name=\"e\"></string>\n</map>\n";
+    for (const std::string& good : {whole, "\xEF\xBB\xBF" + whole, head + "<map />\n", std::string("<map></map>"),
+                                    head + "<!-- <mine> & -->\n<map>\n  <!-- a -->\n  <int name = 'a' value='1'/>\n</map>"})
+        EXPECT_FALSE(emusync::settingsBroken(rel, good)) << good;
+    auto edited = [&](const std::string& from, const std::string& to) {
+        std::string t = whole;
+        const size_t at = t.find(from);
+        EXPECT_NE(std::string::npos, at) << from;
+        return t.replace(at, from.size(), to);
+    };
+    const std::vector<std::string> slips = {
+        edited("\"path\">", "\"path>"), edited("\"path\"", "path\""), edited("\"true\"", "\"true"),   // a quote missing
+        edited("\"true\"", "true"), edited("=\"true\"", "\"true\""),
+        edited("\"on\" value=\"true\" />", "\"on\" value=\"true\" >"),   // the '/', the '>'
+        edited("\"true\" />", "\"true\" /"), edited("</string>", "</string"), edited("</string>", "<string>"),
+        edited("</set>", ""), edited("</set>", "</sett>"), edited("<map>", ""), edited("<map>", "<map"),
+        edited("&amp;", "&"), edited("&amp;", "&amp"), edited("a &gt; b", "a < b"),   // written bare
+        edited("<map>", "<maps>"), edited("<map>", "x<map>"), whole + "<map />", edited("?>", ">"),
+    };
+    for (const auto& bad : slips) EXPECT_TRUE(emusync::settingsBroken(rel, bad)) << bad;
+    EXPECT_FALSE(emusync::settingsBroken("files/keymap.xml", slips[0]));   // not Android's: its form is not known
+}
+
+// A file in step on both sides (the app's state 100, the card's 200) whose card copy is then broken and
+// refused, and what a later sync does, as emuSettingsSync asks it.
+namespace {
+struct Refused {
+    const std::string key = emusync::baseKey("1234-ABCD", "scummvm", "files/scummvm.ini");
+    const std::string synced = "[scummvm]\n[a]\n[b]\n";
+    emusync::Base base;
+    explicit Refused(bool haveBase = true) {
+        base[key] = {100, 200, emusync::hash(synced)};
+        EXPECT_EQ(Act::ToApp, look(100, 300, ""));   // refused where this stands
+        for (int i = 0; i < 2; i++) emusync::cardRefused(&base, key, haveBase);   // at every sync
+        base = emusync::baseLoad(emusync::baseSave(base));
+    }
+    bool have = false;
+    Act look(int64_t app, int64_t card, const std::string& text) {
+        auto b = base.find(key);
+        have = b != base.end() && emusync::recordCounts(b->second, card);
+        if (have && card >= 0) emusync::cardContents(&b->second, card, text);
+        return emusync::decide(have, have ? b->second.app : -1, have ? b->second.card : -1, app, card);
+    }
+};
+}  // namespace
+
+TEST(EmuSync, ARefusedCardCopyDeletedGetsTheApps) {
+    EXPECT_EQ(Act::ToCard, Refused().look(100, -1, ""));   // not DeleteApp, and not None
+    EXPECT_EQ(Act::ToCard, Refused().look(150, -1, ""));
+    EXPECT_EQ(Act::None, Refused().look(-1, -1, ""));
+}
+
+TEST(EmuSync, ARefusedCardCopyPutBackKeepsWhatTheEmulatorChanged) {
+    Refused r;
+    EXPECT_EQ(Act::ToCard, r.look(150, 400, r.synced));   // the player went on using the emulator
+    EXPECT_EQ(Act::None, Refused().look(100, 400, r.synced));
+    EXPECT_EQ(Act::ToCard, Refused().look(150, 200, r.synced));   // with its old time
+}
+
+TEST(EmuSync, ARefusedCardCopyMendedIsAnEditOnTheCard) {
+    const emusync::Item* ini = nullptr;
+    for (const auto& it : emusync::items())
+        if (it.games) ini = &it;
+    ASSERT_TRUE(ini);
+    Refused r;
+    EXPECT_EQ(Act::ToApp, r.look(100, 400, "[scummvm]\n[a]\n"));   // game b taken out on the PC
+    EXPECT_FALSE(emusync::keepsAppGames(*ini, r.have, r.base[r.key].app, 100, false));   // and not put back
+    EXPECT_EQ(Act::ToApp, r.look(150, 400, "[scummvm]\n[a]\n"));
+    EXPECT_TRUE(emusync::keepsAppGames(*ini, r.have, r.base[r.key].app, 150, false));   // ScummVM changed too
+}
+
+// The emulator was installed again (or its copy is another card's): what was synced before is not its copy,
+// so the good file put back is not "unchanged" and goes in, rather than the new install's defaults over it.
+TEST(EmuSync, ARefusedCardCopyOfANewInstallLeavesNoRecord) {
+    Refused r(false);
+    EXPECT_TRUE(r.base.empty());
+    EXPECT_EQ(Act::ToApp, r.look(150, 400, r.synced));
+    EXPECT_EQ(Act::ToCard, r.look(150, -1, ""));
 }
