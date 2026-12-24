@@ -143,6 +143,13 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Gamepad Settings on Linux (R-286).** Settings > Gamepad Settings opens, and Controllers lists its rows (it ended Nano before). Put the Disc Swap Button on Top and restart: it is
+  still Top.
+- [ ] **Captured devices in the lists (R-286).** Android and Linux. Tick a USB keyboard in Devices to Capture, leave, open the list again: it is there, ticked. Untick it: the row stays under
+  the cursor, and the keyboard types again. With an Xbox pad as player 1 (Merge Controllers on), Vibration Device lists it, and choosing it sends the rumble there; a player 2 pad
+  is not listed.
+- [ ] **System Update started after a game (R-285).** Android, with a full backup of what matters. Play a game, return home, start System Update: only the update's own screens show, and their
+  buttons work. If the update ends without a restart, the home returns within about 5 s and no CPU Quick Menu opens over it.
 - [ ] **The equalizer in German (R-283).** Linux, System Language German, EQ and Parametric EQ 1 on, PEQ1 Band 0 at 0.80: games of several emulators sound as they do with English, not
   silent or thin. While there, compare the EQ with Android by ear, at a low and a high volume.
 - [ ] **A copy over USB, then the card pulled (R-281).** Linux, exFAT card with nothing on it that matters. Copy 200 MB from a computer, unplug at "done", pull the card within 5 s
