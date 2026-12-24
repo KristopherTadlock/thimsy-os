@@ -983,7 +983,8 @@ class HostTests(util.TestCase):
                      "Discs.SwapStateMovesAStateOfAnotherDiscOutOfThePlaceItTakes",
                      "Discs.RecordKeepsTheStateDiscAcrossDiscWrites", "Discs.PickerRowsAreAFingertipTall",
                      "Discs.PickerWindowFollowsTheSelection", "Discs.AMovedGamesDiscIndexFileNamesItsNewPlace",
-                     "Discs.AReplacedStatesThumbnailGoesWithIt"):
+                     "Discs.AReplacedStatesThumbnailGoesWithIt", "Discs.ADiscInAFolderBelowKeepsItsPath",
+                     "Discs.ALineWithALabelIsForTheCore", "Discs.AHashInADiscsNameIsNotAnArchivesMember"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_app_settings_files_have_one_limit(self):
@@ -2332,6 +2333,17 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertNotIn("swapState", menu)
         input_ = nano_side(patch, "NanoMenuInput.cpp")
         self.assertNotIn("swapState", input_)  # the text Recently Played
+
+    def test_a_missing_disc_is_refused_before_anything_is_written(self):
+        """Review of NanoDiscs.cpp: a disc whose file is gone was found missing by RetroArch only, after the
+        record, the disc index file and the other disc's resume point had been changed for it. A line that
+        holds more than a file's name goes to the core as before."""
+        xmb = nano_side(util.thimsy_patch(text=True), "NanoMenuXmb.cpp")
+        launch = SdAdoptWiring.body(xmb, "bool NanoMenu::discLaunchFile(")
+        refusal = launch.index("if (!there && (!raM3u || nanodiscs::namesAFile(discs[disc]))) {")
+        self.assertLess(launch.index("romLaunchExists(discPath)"), refusal)
+        for change in ("nanodiscs::writeRecord(", "discWriteIndex(", "discSettle("):
+            self.assertLess(refusal, launch.index(change), change)
 
     def test_the_disc_record_follows_nanos_own_writes(self):
         """Review 49: the overlay's early write of the disc index file records its time with the

@@ -4342,6 +4342,16 @@ bool NanoMenu::discLaunchFile(const std::string& m3u, int disc, bool raM3u, cons
     if (again) *again = DiscIndexWrite();
     const std::vector<nanodiscs::Disc> discs = nanodiscs::readPlaylist(m3u);
     if (disc < 0 || disc >= (int)discs.size()) return true;
+    // Before anything is written or renamed: with the disc missing, the other disc's resume point would be
+    // put aside for a game that cannot start, and a core that then runs disc 1 would save a new one there,
+    // which later replaces the one put aside. An absolute line can spell its storage as only apps reach it
+    // (/sdcard/...).
+    const std::string& discPath = discs[disc].path;
+    const bool there = romLaunchExists(discPath) || romLaunchExists(discRawPath(discPath));
+    if (!there && (!raM3u || nanodiscs::namesAFile(discs[disc]))) {
+        showRomMissingMsg(discs[disc].label);
+        return false;
+    }
     if (!nanodiscs::writeRecord(kDiscRecordFile, m3u, disc)) ALOGW("NanoMenu: cannot record the disc of %s", m3u.c_str());
     if (raM3u) {
         // The disc as the core names it: its line joined to the folder of the path RetroArch is handed,
@@ -4397,11 +4407,11 @@ bool NanoMenu::discLaunchFile(const std::string& m3u, int disc, bool raM3u, cons
         }
         // RetroArch's save folder is not known or cannot be written: the disc on its own.
     }
-    if (!romLaunchExists(discs[disc].path)) {
+    if (!there) {
         showRomMissingMsg(discs[disc].label);
         return false;
     }
-    *file = discs[disc].path;
+    *file = discPath;
     return true;
 }
 

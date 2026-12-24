@@ -148,6 +148,17 @@ std::string discLabel(const std::string& path) {
     return stem(path);
 }
 
+bool namesAFile(const Disc& disc) {
+    if (disc.line.find('|') != std::string::npos) return false;
+    // A file's name may hold a # ("Game #2.chd"): only one right after an archive's extension splits the
+    // line, as RetroArch reads it.
+    for (size_t at = disc.line.find('#'); at != std::string::npos; at = disc.line.find('#', at + 1)) {
+        const std::string ext = extOf(disc.line.substr(0, at));
+        if (ext == "zip" || ext == "7z" || ext == "apk") return false;
+    }
+    return true;
+}
+
 std::vector<Disc> parsePlaylist(const std::string& text, const std::string& m3uPath) {
     std::vector<Disc> out;
     const std::string folder = folderOf(m3uPath);

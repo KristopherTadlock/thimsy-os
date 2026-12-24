@@ -56,6 +56,11 @@ std::vector<Disc> readPlaylist(const std::string& m3uPath, const std::string& re
 // A disc's label: its file name without the extension.
 std::string discLabel(const std::string& path);
 
+// Whether a disc's line is a file's name and no more, so that a file that is not there is a missing disc.
+// Some cores (Amiga, C64) take more in a line, "Game 2.adf|Save disk" or "Game.zip#disk2.adf": whether
+// those are there only the core can tell. Any other # is part of the name ("Game #2.chd").
+bool namesAFile(const Disc& disc);
+
 // ---- RetroArch's disc index file (.ldci) ----
 
 // The folder RetroArch saves a content's files in, which holds its disc index file too
