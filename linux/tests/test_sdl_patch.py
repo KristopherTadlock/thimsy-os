@@ -98,12 +98,32 @@ def parse_patch(path: Path) -> dict:
 
 
 def new_file(name: str, rel: str) -> str:
+    """Thimsy's own file rel as the whole series leaves it: the file a patch adds, then every later
+    patch's hunks on it, each at its line (an offset allowed) with its old lines matching exactly,
+    as git apply and GNU patch would need them with no fuzz."""
+    text = None
     for p in series_files(name):
         f = parse_patch(p).get(rel)
-        if f and f["new"]:
-            assert len(f["hunks"]) == 1
-            return "\n".join(b[1:] for b in f["hunks"][0][4]) + "\n"
-    raise AssertionError("%s adds no %s" % (name, rel))
+        if not f:
+            continue
+        if f["new"]:
+            assert text is None and len(f["hunks"]) == 1, (p.name, rel)
+            text = [b[1:] for b in f["hunks"][0][4]]
+            continue
+        assert text is not None, (p.name, rel)
+        shift = 0
+        for old_start, old_len, _new_start, _new_len, body in f["hunks"]:
+            old = [b[1:] for b in body if b[:1] in " -"]
+            new = [b[1:] for b in body if b[:1] in " +"]
+            at = old_start - 1 + shift
+            if text[at:at + old_len] != old:
+                found = [i for i in range(len(text)) if text[i:i + old_len] == old]
+                assert len(found) == 1, (p.name, rel, old_start, len(found))
+                at = found[0]
+            text[at:at + old_len] = new
+            shift = at + len(new) - (old_start - 1 + old_len)
+    assert text is not None, (name, rel)
+    return "\n".join(text) + "\n"
 
 
 # A plane and its CRTC as the kernel keeps them. Plane 50 (the one that turns), its primary 51, CRTC 40,
@@ -281,6 +301,10 @@ class SeriesTest(unittest.TestCase):
             self.assertEqual(list((PATCHES / name).glob("*.patch")), [], name)
 
     def test_shared_files_identical(self):
+        # As the whole series leaves them: a later patch that mends one series only is seen too.
+        for name in SERIES:
+            added = [rel for p in series_files(name) for rel, f in parse_patch(p).items() if f["new"]]
+            self.assertEqual(sorted(added), sorted(KMS + f for f in SHARED + SPLIT), name)
         for f in SHARED:
             self.assertEqual(new_file("sdl2", KMS + f), new_file("sdl3", KMS + f), f)
         marker = "/* ---- Common to Thimsy's SDL2 and SDL3 series"
@@ -1057,34 +1081,6 @@ class FragmentTest(unittest.TestCase):
         self.assertGreater(seen, 0)
 
 
-def patched_file(name: str, rel: str) -> str:
-    """Thimsy's own file rel as the whole series leaves it: the file a patch adds, then every later
-    patch's hunks on it, each at its line (an offset allowed) with its old lines matching exactly,
-    as git apply and GNU patch would need them with no fuzz."""
-    text = None
-    for p in series_files(name):
-        f = parse_patch(p).get(rel)
-        if not f:
-            continue
-        if f["new"]:
-            text = [b[1:] for b in f["hunks"][0][4]]
-            continue
-        assert text is not None, (p.name, rel)
-        shift = 0
-        for old_start, old_len, _new_start, _new_len, body in f["hunks"]:
-            old = [b[1:] for b in body if b[:1] in " -"]
-            new = [b[1:] for b in body if b[:1] in " +"]
-            at = old_start - 1 + shift
-            if text[at:at + old_len] != old:
-                found = [i for i in range(len(text)) if text[i:i + old_len] == old]
-                assert len(found) == 1, (p.name, rel, old_start, len(found))
-                at = found[0]
-            text[at:at + old_len] = new
-            shift = at + len(new) - (old_start - 1 + old_len)
-    assert text is not None, (name, rel)
-    return "\n".join(text) + "\n"
-
-
 def c_function(text: str, signature: str) -> str:
     """The body of the C function that starts at the line `signature` (to its closing brace at
     column 0)."""
@@ -1100,7 +1096,7 @@ class LiveRotationTest(unittest.TestCase):
     EVENTS = {"sdl2": "SDL_WINDOWEVENT_RESIZED", "sdl3": "SDL_EVENT_WINDOW_RESIZED"}
 
     def glue(self, name):
-        return patched_file(name, KMS + "SDL_kmsdrm_thimsy.c")
+        return new_file(name, KMS + "SDL_kmsdrm_thimsy.c")
 
     def test_its_place_in_the_series(self):
         # After the lease; the Vulkan surface and a window's end (CU-GPU-LINUX) come after it.
