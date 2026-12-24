@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Playlist addresses are hidden (R-227).** Linux: set an IPTV Playlist URL, then `thimsy-prop list` over SSH: the address shows as
+  `<redacted>`, and the channels still load.
+- [ ] **A Bluetooth pad without an id (R-226).** If one turns up (`0000:0000` in its Information): Button Map shows its own name and Bottom, Right,
+  Top, Left; on Android with gammapad off the Button Map chord works with the bottom button.
 - [ ] **PS2 games in ARMSX2's folder (R-224).** Android: set ARMSX2's data folder to one that holds a `.bin`/`.cue` game and a memory card, then
   run Move Emulator Files: the game stays and is listed; the memory card and states work from the card.
 - [ ] **Triggers in the pad rules (R-223).** Linux handheld or Xbox pad: Axis to Button, Right Trigger to A, hide: RT gives only A. Axis Remap
