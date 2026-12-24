@@ -330,7 +330,8 @@ class Module {
 
     // What it wants (above). Called once, before start.
     virtual void declare(Declarations&) {}
-    // Reads its state, starts what it runs. False: the module is left out (logged).
+    // Reads its state, starts what it runs. False: the module is left out (logged). The host then takes
+    // back its timers and nothing else, so it fails before it watches a descriptor or holds Nano.
     virtual bool start(Context&) { return true; }
     // The session is stopping (SIGTERM): stop what it started. Called in reverse name order.
     virtual void stop(Context&) {}
@@ -352,9 +353,10 @@ class Module {
     // the card is free and before it starts any child. The module keeps them open until
     // onLaunchEnded. At most one per child kind across the modules: a second is not passed on.
     virtual void launchFds(Context&, const GameInfo&, LaunchFds&) {}
-    // The launch that held Nano has ended (Context::launchEnded, Context::launchFollows, or its module
-    // stopped while it held Nano), on every running module, before Nano or the next launch starts: what a module took for
-    // the launch goes back (DUAL-1: the leases are revoked and the card's master dropped).
+    // The launch that held Nano has ended (Context::launchEnded, Context::launchFollows), on every
+    // running module, before Nano or the next launch starts: what a module took for the launch goes
+    // back (DUAL-1: the leases are revoked and the card's master dropped). Not when the session stops
+    // during a launch: a module gives it back in its stop() then.
     virtual void onLaunchEnded(Context&) {}
     // The session closes the running game before a power-off or reboot (Session::power, OA-17). When
     // this module takes the close over, it returns how long the session should wait for the game to
