@@ -14,7 +14,9 @@
  *
  * ts_grid_create builds Pass C's resampling alone. Pass A, Pass B (both forms) and the place pass are
  * built at their first use, so 4:3 and 8:7 Cropped with Sharpen Pixels off never build them; one
- * that does not build turns detection off and Pass C still draws (CU-GRID-3, CU-GRID-6).
+ * that does not build turns detection off and Pass C still draws (CU-GRID-3, CU-GRID-6). The line pass,
+ * which copies the rows and columns the border ring's reader asks for (ThimsyGridBorder.h), is built at
+ * its own first use; when it does not build, only that reader is off (CU-BORDER59-6).
  *
  * Every pass sets the state it needs: the hook's frame context has no other user, the runner sets its
  * own state before each of its passes, and on path S2 the hook saves the game's state around them.
@@ -30,15 +32,28 @@
 #include <string.h>
 
 #define TS_GRID_READBACKS 3
+#define TS_LINE_FAILURES 3 /* line readbacks failed in a row: the reader is off until the size changes */
 
 typedef struct {
     GLuint pbo;
     GLsync fence;
     int w, h; /* the profiled region */
     int rows; /* 4, or PG_PASS_A_ROWS with the raw lines */
-    uint32_t tag;
+    uint64_t tag;
     uint64_t seq; /* 0: free */
 } readback;
+
+/* The line pass's: one plan's lines, a slot a row. */
+typedef struct {
+    GLuint pbo;
+    GLsync fence;
+    int w, h;       /* the buffer */
+    int len, lines; /* the readback's row, and its rows */
+    int custom;
+    tgb_plan plan;
+    uint64_t tag;
+    uint64_t seq; /* 0: free */
+} line_readback;
 
 /* One axis's tap table (Android's tapTable): kept while the axis is the same. */
 typedef struct {
@@ -55,6 +70,7 @@ struct ts_grid {
     GLuint prog_a, prog_b, prog_taps, prog_resample, prog_place;
     int built;      /* Pass A, Pass B and the place pass: 0 not yet, 1 built, -1 did not build */
     char err[256];  /* why detection went off (ts_grid_error) */
+    char lines_err[256]; /* why the border's reader did (ts_grid_lines_error) */
     /* Pass A */
     GLint a_image, a_region;
     GLuint profile_tex, profile_fbo;
@@ -62,6 +78,15 @@ struct ts_grid {
     GLenum read_type; /* GL_HALF_FLOAT or GL_FLOAT; 0 until the first readback */
     readback rb[TS_GRID_READBACKS];
     uint64_t next_seq;
+    /* The line pass */
+    GLuint prog_lines;
+    int lines_built;  /* 0 not yet, 1 built, -1 did not build */
+    int lines_failed; /* readbacks failed in a row, on buffers of failed_w x failed_h */
+    int failed_w, failed_h;
+    GLint l_image, l_run, l_max;
+    GLuint line_tex, line_fbo;
+    int line_w;
+    line_readback lb[BG_MAX_LINES_IN_FLIGHT];
     /* Pass B */
     GLint b_image, b_axis_x, b_axis_y, b_range, b_upright_to_native;
     GLint t_image, t_taps_x, t_taps_y, t_count, t_image_max, t_upright_to_native;
@@ -148,6 +173,25 @@ static const char* kPassA =
     "    vec3 spread = mx - mn;\n"
     "    float w = max(max(spread.r, spread.g), spread.b);\n"
     "    oColor = low ? vec4(mx, 1.0) : vec4(e / float(TS_LINES), f / float(TS_LINES), w, 1.0);\n"
+    "}\n";
+
+/* The line pass (Android's kLinesSkSL): a run's lines, texel for texel, into an RGBA8 target, line k of
+ * the run in row slot + k. uRun: 1 for columns, the first line, the step, the run's first slot. A buffer
+ * of more than 8 bits a channel is rounded to the byte its value stands for, so a ring drawn into it
+ * reads as it was written. The texels of a line shorter than the target repeat its last one. */
+static const char* kLines =
+    "precision highp float;\n"
+    "precision highp int;\n"
+    "uniform highp sampler2D uImage;\n"
+    "uniform ivec4 uRun;\n"
+    "uniform ivec2 uImageMax;\n" /* the image's last texel on each axis */
+    "out vec4 oColor;\n"
+    "void main() {\n"
+    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "    int q = uRun.y + (p.y - uRun.w) * uRun.z;\n"
+    "    ivec2 at = uRun.x != 0 ? ivec2(q, p.x) : ivec2(p.x, q);\n"
+    "    vec3 v = texelFetch(uImage, clamp(at, ivec2(0), uImageMax), 0).rgb;\n"
+    "    oColor = vec4(floor(v * 255.0 + 0.5) / 255.0, 1.0);\n"
     "}\n";
 
 /* Pass B (pg_native_taps): pixel (k, l) of the native image from at most two texel taps per axis.
@@ -517,10 +561,20 @@ static void free_readback(readback* r) {
     memset(r, 0, sizeof(*r));
 }
 
+static void free_line_readback(line_readback* r) {
+    if (r->fence) glDeleteSync(r->fence);
+    if (r->pbo) glDeleteBuffers(1, &r->pbo);
+    memset(r, 0, sizeof(*r));
+}
+
 void ts_grid_destroy(ts_grid* g) {
     int i;
     if (g == NULL) return;
     for (i = 0; i < TS_GRID_READBACKS; i++) free_readback(&g->rb[i]);
+    for (i = 0; i < BG_MAX_LINES_IN_FLIGHT; i++) free_line_readback(&g->lb[i]);
+    if (g->line_fbo) glDeleteFramebuffers(1, &g->line_fbo);
+    if (g->line_tex) glDeleteTextures(1, &g->line_tex);
+    if (g->prog_lines) glDeleteProgram(g->prog_lines);
     if (g->profile_fbo) glDeleteFramebuffers(1, &g->profile_fbo);
     if (g->profile_tex) glDeleteTextures(1, &g->profile_tex);
     if (g->recon_fbo) glDeleteFramebuffers(1, &g->recon_fbo);
@@ -623,7 +677,7 @@ static void drain_errors(void) {
 
 /* ---- Pass A and its readback ------------------------------------------------------------------ */
 
-int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int source_h, int want_lines, uint32_t tag) {
+int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int source_h, int want_lines, uint64_t tag) {
     const int len = source_w > source_h ? source_w : source_h;
     /* The raw lines' rows only when the tracker wants them: most frames draw and read 4 rows. */
     const int rows = want_lines ? PG_PASS_A_ROWS : 4;
@@ -692,7 +746,7 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
     return 1;
 }
 
-int ts_grid_collect(ts_grid* g, pg_profile* horizontal, pg_profile* vertical, uint32_t* tag) {
+int ts_grid_collect(ts_grid* g, pg_profile* horizontal, pg_profile* vertical, uint64_t* tag) {
     readback* r = NULL;
     GLenum st;
     const void* data;
@@ -730,6 +784,162 @@ int ts_grid_collect(ts_grid* g, pg_profile* horizontal, pg_profile* vertical, ui
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     *tag = r->tag;
     return ok;
+}
+
+/* ---- The line pass and its readback (the border ring's reader) -------------------------------- */
+
+static int ensure_lines_built(ts_grid* g) {
+    char err[256] = "";
+    if (g->lines_built != 0) return g->lines_built > 0;
+    g->prog_lines = link_program("#version 300 es\n", kLines, err, sizeof(err));
+    if (g->prog_lines == 0) {
+        g->lines_built = -1;
+        snprintf(g->lines_err, sizeof(g->lines_err), "%s", err);
+        return 0;
+    }
+    g->l_image = glGetUniformLocation(g->prog_lines, "uImage");
+    g->l_run = glGetUniformLocation(g->prog_lines, "uRun");
+    g->l_max = glGetUniformLocation(g->prog_lines, "uImageMax");
+    g->lines_built = 1;
+    return 1;
+}
+
+static void lines_failed(ts_grid* g, int w, int h) {
+    if (g->failed_w != w || g->failed_h != h) g->lines_failed = 0;
+    g->failed_w = w;
+    g->failed_h = h;
+    if (++g->lines_failed == TS_LINE_FAILURES)
+        snprintf(g->lines_err, sizeof(g->lines_err), "%d line readbacks in a row failed at %d x %d", TS_LINE_FAILURES, w, h);
+}
+
+int ts_grid_reads_lines(const ts_grid* g, int w, int h) {
+    const int len = w > h ? w : h;
+    if (g == NULL || !g->detect || g->lines_built < 0 || w <= 0 || h <= 0 || len > TGB_MAX_SIDE ||
+        len > g->max_texture_size)
+        return 0;
+    return g->lines_failed < TS_LINE_FAILURES || g->failed_w != w || g->failed_h != h;
+}
+
+const char* ts_grid_lines_error(const ts_grid* g) { return g == NULL ? "" : g->lines_err; }
+
+int ts_grid_lines_in_flight(const ts_grid* g) {
+    int i, n = 0;
+    for (i = 0; g != NULL && i < BG_MAX_LINES_IN_FLIGHT; i++) n += g->lb[i].seq != 0;
+    return n;
+}
+
+int ts_grid_lines(ts_grid* g, unsigned int source_tex, int source_w, int source_h, const tgb_plan* plan, int custom,
+                  uint64_t tag) {
+    const int len = source_w > source_h ? source_w : source_h;
+    line_readback* r = NULL;
+    int i, slot = 0, lines = 0, unused_h = 0;
+    if (!ts_grid_reads_lines(g, source_w, source_h)) return 0;
+    if (plan->run_count <= 0 || plan->run_count > TGB_MAX_RUNS) return 0;
+    for (i = 0; i < plan->run_count; i++) {
+        if (plan->run[i].count < 0 || plan->run[i].count > TGB_MAX_LINES) return 0;
+        lines += plan->run[i].count;
+    }
+    if (lines <= 0 || lines > TGB_MAX_LINES) return 0;
+    for (i = 0; i < BG_MAX_LINES_IN_FLIGHT; i++)
+        if (g->lb[i].seq == 0) r = &g->lb[i];
+    if (r == NULL || !ensure_lines_built(g)) return 0;
+    drain_errors();
+    if (g->line_w != len) {
+        int cur_w = g->line_w;
+        g->line_w = 0;
+        if (!make_target(&g->line_tex, &g->line_fbo, &cur_w, &unused_h, len, TGB_MAX_LINES, GL_RGBA8, GL_RGBA,
+                         GL_UNSIGNED_BYTE)) {
+            drain_errors();
+            lines_failed(g, source_w, source_h);
+            return 0;
+        }
+        g->line_w = len;
+    }
+    draw_state(g, g->line_fbo, len, TGB_MAX_LINES, g->prog_lines);
+    /* Nothing of the last plan's lines is wanted: a tiled GPU then loads none of them. */
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    bind_texture(0, source_tex, GL_NEAREST);
+    glUniform1i(g->l_image, 0);
+    glUniform2i(g->l_max, source_w - 1, source_h - 1);
+    for (i = 0; i < plan->run_count; i++) {
+        const tgb_run* run = &plan->run[i];
+        if (run->count == 0) continue;
+        glViewport(0, slot, len, run->count);
+        glUniform4i(g->l_run, run->columns ? 1 : 0, run->first, run->step, slot);
+        draw_triangle();
+        slot += run->count;
+    }
+    if (r->pbo == 0) glGenBuffers(1, &r->pbo);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, r->pbo);
+    glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)len * 4 * lines, NULL, GL_STREAM_READ);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glReadPixels(0, 0, len, lines, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (glGetError() != GL_NO_ERROR) {
+        drain_errors();
+        lines_failed(g, source_w, source_h);
+        return 0;
+    }
+    r->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (r->fence == 0) {
+        drain_errors();
+        lines_failed(g, source_w, source_h);
+        return 0;
+    }
+    r->len = len;
+    r->lines = lines;
+    r->w = source_w;
+    r->h = source_h;
+    r->custom = custom != 0;
+    r->plan = *plan;
+    r->tag = tag;
+    r->seq = ++g->next_seq;
+    return 1;
+}
+
+ts_lines_result ts_grid_collect_lines(ts_grid* g, uint8_t* rgba, size_t cap, ts_grid_lines_info* info) {
+    line_readback* r = NULL;
+    GLenum st;
+    const void* data = NULL;
+    size_t bytes;
+    int i;
+    if (g == NULL) return TS_LINES_NONE;
+    for (i = 0; i < BG_MAX_LINES_IN_FLIGHT; i++)
+        if (g->lb[i].seq != 0 && (r == NULL || g->lb[i].seq < r->seq)) r = &g->lb[i];
+    if (r == NULL) return TS_LINES_NONE;
+    st = glClientWaitSync(r->fence, 0, 0);
+    if (st == GL_TIMEOUT_EXPIRED) return TS_LINES_NONE;
+    glDeleteSync(r->fence);
+    r->fence = 0;
+    r->seq = 0;
+    info->plan = r->plan;
+    info->custom = r->custom;
+    info->tag = r->tag;
+    info->row_bytes = (size_t)r->len * 4;
+    bytes = info->row_bytes * (size_t)r->lines;
+    if (st != GL_WAIT_FAILED && bytes <= cap) {
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, r->pbo);
+        data = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)bytes, GL_MAP_READ_BIT);
+        if (data != NULL) {
+            memcpy(rgba, data, bytes);
+            /* GL_FALSE: the buffer was lost while mapped, and what was copied is anything. */
+            if (!glUnmapBuffer(GL_PIXEL_PACK_BUFFER)) data = NULL;
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    }
+    if (data == NULL) {
+        drain_errors();
+        lines_failed(g, r->w, r->h);
+        return TS_LINES_LOST;
+    }
+    g->lines_failed = 0;
+    return TS_LINES_GOT;
 }
 
 /* ---- Pass B ----------------------------------------------------------------------------------- */

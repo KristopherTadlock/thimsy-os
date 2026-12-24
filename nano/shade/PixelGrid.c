@@ -2338,6 +2338,7 @@ void pg_axis_lock_init(pg_axis_lock* l) {
     l->locked = 0;
     l->grid = grid_default();
     l->bob = 0;
+    l->tap_lo = l->tap_hi = 0;
 }
 
 int pg_axis_lock_equal(const pg_axis_lock* a, const pg_axis_lock* b) {
@@ -2345,7 +2346,7 @@ int pg_axis_lock_equal(const pg_axis_lock* a, const pg_axis_lock* b) {
     if (!a->locked) return 1;
     return a->grid.n == b->grid.n && a->grid.type == b->grid.type && a->grid.s == b->grid.s &&
            a->grid.origin == b->grid.origin && a->grid.ramp == b->grid.ramp &&
-           (a->grid.smooth != 0) == (b->grid.smooth != 0);
+           (a->grid.smooth != 0) == (b->grid.smooth != 0) && a->tap_lo == b->tap_lo && a->tap_hi == b->tap_hi;
 }
 
 void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tuning) {
@@ -3189,10 +3190,18 @@ pg_recon_axis pg_recon_axis_of(const pg_axis_lock* lock, int lo, int hi) {
         r.type = g->type;
         r.ramp = g->ramp;
         r.smooth = g->smooth;
+        if (lock->tap_hi > lock->tap_lo) {
+            r.lo = lo + lock->tap_lo;
+            r.hi = lo + lock->tap_hi;
+        }
     } else {
         r.size = hi - lo;
     }
     return r;
+}
+
+int pg_screen_pixels(const pg_axis_lock* lock) {
+    return lock->locked && lock->tap_hi > lock->tap_lo && lock->grid.type == PG_PLATEAU && lock->grid.s == 1.0;
 }
 
 /* ---- Pass B's tap tables (bilinear grids under exact_below) ----------------------------------- */
@@ -3301,11 +3310,15 @@ static double window_taps(const pg_grid* g, int k, int lo, int hi, int j0, int c
 }
 
 static const double kExactTaps = 1e-6;
+/* Weights whose sizes add up to more than this turn a rounding step into as many: a pixel at a
+ * border's edge, which the ring left out of the texels all but hides, would become noise. The
+ * tracker's locks stay under 4.1. */
+static const double kMaxTapGain = 6.0;
 
 pg_tap_run pg_exact_taps(const pg_grid* g, int k, int lo, int hi, int count, int* exact_out) {
     pg_tap_run run = tap_run_single(pg_clampi((int)floor(grid_centre(g, k)), lo, hi - 1), 1.0);
     double w[PG_MAX_TAPS];
-    double best_off = 1e9, best_norm = 1e9, sum = 0.0;
+    double best_off = 1e9, best_norm = 1e9, sum = 0.0, gain = 0.0;
     int c, j0, i;
     if (exact_out) *exact_out = 0;
     if (g->n <= 0 || !(g->s > 0.0) || hi <= lo) return run;
@@ -3331,7 +3344,11 @@ pg_tap_run pg_exact_taps(const pg_grid* g, int k, int lo, int hi, int count, int
     /* The taps sum to 1 when exact; the ends' near-exact ones are made to, so flat areas stay flat. */
     for (i = 0; i < run.count; i++) sum += run.weight[i];
     if (fabs(sum) < 1e-6) return tap_run_single(pg_clampi(c, lo, hi - 1), 1.0);
-    for (i = 0; i < run.count; i++) run.weight[i] /= sum;
+    for (i = 0; i < run.count; i++) {
+        run.weight[i] /= sum;
+        gain += fabs(run.weight[i]);
+    }
+    if (gain > kMaxTapGain) return tap_run_single(pg_clampi(c, lo, hi - 1), 1.0);
     if (exact_out) *exact_out = best_off <= kExactTaps;
     return run;
 }
@@ -3500,8 +3517,13 @@ static void plan_axis(const pg_axis_lock* lock, double per_px, double enlarge, i
     }
 }
 
-static void recon_clamp(pg_resample_axis* a, const pg_recon_axis* r, int lo, int hi, int reconstruct) {
-    if (a->locked) {
+static void recon_clamp(pg_resample_axis* a, const pg_recon_axis* r, int lo, int hi, int direct, int reconstruct) {
+    if (direct) {
+        /* From position within the grid back to the buffer's own texels. */
+        a->recon_offset = a->origin;
+        a->recon_lo = r->lo + 0.5;
+        a->recon_hi = r->hi - 0.5;
+    } else if (a->locked) {
         a->recon_lo = 0.5;
         a->recon_hi = r->size - 0.5;
     } else if (reconstruct) {
@@ -3544,6 +3566,7 @@ int pg_plan_resample(const pg_affine* layer_to_texel, const pg_affine* layer_to_
     recon_axis_init(&p.recon_x);
     recon_axis_init(&p.recon_y);
     p.reconstruct = 0;
+    p.direct = 0;
     p.per_px_x = p.per_px_y = 1;
     {
         const pg_affine a = pg_affine_then(&frame_from_display, &display_to_layer);
@@ -3577,9 +3600,10 @@ int pg_plan_resample(const pg_affine* layer_to_texel, const pg_affine* layer_to_
 
     plan_axis(lock_x, per_px_x, enlarge_x, p.region.left, p.region.right, analyse, sharpen, &p.x, &p.recon_x);
     plan_axis(lock_y, per_px_y, enlarge_y, p.region.top, p.region.bottom, analyse, sharpen, &p.y, &p.recon_y);
-    p.reconstruct = p.x.locked || p.y.locked;
-    recon_clamp(&p.x, &p.recon_x, p.region.left, p.region.right, p.reconstruct);
-    recon_clamp(&p.y, &p.recon_y, p.region.top, p.region.bottom, p.reconstruct);
+    p.direct = p.x.locked && p.y.locked && pg_screen_pixels(lock_x) && pg_screen_pixels(lock_y);
+    p.reconstruct = !p.direct && (p.x.locked || p.y.locked);
+    recon_clamp(&p.x, &p.recon_x, p.region.left, p.region.right, p.direct, p.reconstruct);
+    recon_clamp(&p.y, &p.recon_y, p.region.top, p.region.bottom, p.direct, p.reconstruct);
     *plan = p;
     return 1;
 }

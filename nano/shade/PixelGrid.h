@@ -331,6 +331,10 @@ typedef struct {
     int locked;
     pg_grid grid;
     int bob; /* vertical axis forced unlocked by bob deinterlacing */
+    /* The texels that may be sampled, relative to the region, when tap_hi > tap_lo: a grid read from an
+     * emulator's border ring leaves the ring's own lines out (BorderGrid.h). Never set by the tracker,
+     * whose grids are sampled over the whole region. */
+    int tap_lo, tap_hi;
 } pg_axis_lock;
 
 void pg_axis_lock_init(pg_axis_lock* l);
@@ -547,8 +551,14 @@ typedef struct {
     int smooth;
 } pg_recon_axis;
 
-/* Pass B's uniforms for one axis of lock (origin relative to the region [lo, hi)). */
+/* Pass B's uniforms for one axis of lock (origin relative to the region [lo, hi)); the texels it may
+ * read are the lock's own where it has them. */
 pg_recon_axis pg_recon_axis_of(const pg_axis_lock* lock, int lo, int hi);
+
+/* A border's axis whose grid is the buffer's own pixels (the frame is larger than its viewport, or
+ * nearly its size). With both axes so there is nothing to rebuild: Pass C samples the buffer itself
+ * (screenPixels). */
+int pg_screen_pixels(const pg_axis_lock* lock);
 
 /* Every pixel of one Pass B axis (r->size of them, into out, which holds cap): texel lo + k (mode 0),
  * the native centre's texel (1, plateau, or sharp with a flat texel in every pixel), pg_native_taps
@@ -574,6 +584,9 @@ typedef struct {
     pg_resample_axis x, y;
     pg_recon_axis recon_x, recon_y;
     int reconstruct;   /* Pass C samples Pass B's image */
+    /* Both axes are the buffer's own pixels (pg_screen_pixels): Pass C samples the buffer with sharp
+     * bilinear, clamped inside the ring, and Pass B isn't drawn (a custom preset still needs it). */
+    int direct;
     double per_px_x, per_px_y; /* texels per display pixel along each texel axis */
 } pg_resample_plan;
 

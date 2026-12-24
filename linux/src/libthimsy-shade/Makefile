@@ -10,9 +10,10 @@
 #                   the same frames (pixel_grid_parity, OA-79 Q16)
 #   make check-border the border ring's reader (nano/shade/ThimsyGridBorder.c, the copy of Android's that
 #                   tools/nano-tree/tests/test_grid_border_copy.py holds to it byte for byte) under
-#                   AddressSanitizer and UBSan, with Android's own tests from the patch series; then
-#                   Android's tests of what joins it to the tracker (ThimsyBorderGrid), over this same
-#                   reader (CU-BORDER59-2, -4)
+#                   AddressSanitizer and UBSan, with Android's own tests from the patch series; then what
+#                   joins it to the tracker (nano/shade/BorderGrid.c) under Android's tests of its
+#                   ThimsyBorderGrid, in step with Android's C++ and required to be the same after every
+#                   readback and frame (tests/border/, CU-BORDER59-2, -4, -5)
 #   make check-core   the core's tests with AddressSanitizer and UBSan (since SHADE-CHAIN also the
 #                   manifest through the shared nano/shade/ShadeBundle.h, the published bundle value,
 #                   the effective target and the shared planner nano/shade/ShadeChainPlan.h), and the
@@ -71,7 +72,7 @@ CORE_NAMES := core/text core/settings core/store core/geometry core/manifest cor
 IO_NAMES := io/bundle_io io/store_io
 GL_NAMES := gl/runner gl/grid_gl
 # From nano/shade, built into the library with the core.
-NANO_NAMES := PixelGrid ThimsyGridBorder
+NANO_NAMES := PixelGrid ThimsyGridBorder BorderGrid
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
@@ -140,7 +141,7 @@ check: check-grid check-border check-core check-crop
 check-grid: guard $(O)/test/PixelGrid_cxx.o $(O)/test/pixel_grid_parity
 	$(TEST_RUN) $(O)/test/pixel_grid_parity
 
-check-border: guard $(O)/test/ThimsyGridBorder_cxx.o $(O)/test/grid_border_test $(O)/test/border_grid_test
+check-border: guard $(O)/test/ThimsyGridBorder_cxx.o $(O)/test/BorderGrid_cxx.o $(O)/test/grid_border_test $(O)/test/border_grid_test
 	$(BORDER_ENV) $(TEST_RUN) $(O)/test/grid_border_test
 	$(BORDER_ENV) $(TEST_RUN) $(O)/test/border_grid_test
 
@@ -171,7 +172,7 @@ $(O)/test/PixelGrid_cxx.o: $(NANO_SHADE)/PixelGrid.c $(NANO_SHADE)/PixelGrid.h |
 # Android's detector and its tests' frame generator, new files in the patch, as the AOSP tree has
 # them. Its tests become unused functions (as tests/unit/test_thimsy_pixel_grid.py does for its
 # reference dump): only the generator is used. The border ring's files are read the same way, but for
-# the reader itself, which is nano/shade's.
+# the reader itself, which is nano/shade's (the same bytes).
 GRID_ANDROID := frameworks\/native\/libs\/renderengine\/skia\/filters
 GRID_FILES := ThimsyPixelGrid.h ThimsyPixelGrid.cpp ThimsyPixelGrid_test.cpp ThimsyGridBorder_test.cpp \
 	ThimsyBorderGrid.h ThimsyBorderGrid.cpp ThimsyBorderGrid_test.cpp ThimsyGridRecord.h
@@ -194,7 +195,7 @@ $(O)/test/PixelGrid_c.o: $(NANO_SHADE)/PixelGrid.c $(NANO_SHADE)/PixelGrid.h | g
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(GRID_FLAGS) -I$(NANO_SHADE) -c $< -o $@
 
-$(O)/test/pixel_grid_parity: $(SRC)/tests/pixel_grid_parity.cpp $(O)/test/PixelGrid_c.o \
+$(O)/test/pixel_grid_parity: $(SRC)/tests/pixel_grid_parity.cpp $(SRC)/tests/pixel_grid_convert.h $(O)/test/PixelGrid_c.o \
 		$(O)/android/pixelgrid/ThimsyPixelGrid.h $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
 		$(O)/android/pixelgrid/pixel_grid_body.cpp | guard
 	@mkdir -p $(@D)
@@ -215,13 +216,33 @@ $(O)/test/grid_border_test: $(O)/android/pixelgrid/ThimsyGridBorder_test.cpp $(O
 	$(CC_RUN) $(CXX) -std=c++17 -Wall -Wextra -Werror $(ASAN_FLAGS) -O1 -I$(GTEST_DIR) -I$(NANO_SHADE) \
 		$< $(O)/asan/nano/ThimsyGridBorder.o -o $@
 
-$(O)/test/border_grid_test: $(O)/android/pixelgrid/ThimsyBorderGrid_test.cpp $(O)/android/pixelgrid/ThimsyBorderGrid.cpp \
-		$(O)/android/pixelgrid/ThimsyBorderGrid.h $(O)/android/pixelgrid/ThimsyGridRecord.h \
-		$(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/android/pixelgrid/ThimsyPixelGrid.h \
-		$(O)/rel/nano/ThimsyGridBorder.o $(NANO_SHADE)/ThimsyGridBorder.h | guard
+# What joins the reader to the tracker (nano/shade/BorderGrid.c) held to Android's ThimsyBorderGrid.cpp:
+# Android's tests, unchanged, include tests/border/ThimsyBorderGrid.h, which runs both in step, compares
+# them after every step and gives the tests the C port's answers. The test file is copied, or its
+# include would find Android's header beside it.
+$(O)/test/border/ThimsyBorderGrid_test.cpp: $(O)/android/pixelgrid/ThimsyBorderGrid_test.cpp
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(GTEST_DIR) -I$(O)/android/pixelgrid -I$(NANO_SHADE) \
-		$(filter %.cpp %.o,$^) -o $@
+	cp $< $@.new && mv -f $@.new $@
+
+$(O)/test/BorderGrid_cxx.o: $(NANO_SHADE)/BorderGrid.c $(NANO_SHADE)/BorderGrid.h $(NANO_SHADE)/PixelGrid.h \
+		$(NANO_SHADE)/ThimsyGridBorder.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -x c++ -std=c++17 $(CXX_WARN) -O2 -I$(NANO_SHADE) -c $< -o $@
+
+$(O)/test/BorderGrid_c.o: $(NANO_SHADE)/BorderGrid.c $(NANO_SHADE)/BorderGrid.h $(NANO_SHADE)/PixelGrid.h \
+		$(NANO_SHADE)/ThimsyGridBorder.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(GRID_FLAGS) -I$(NANO_SHADE) -c $< -o $@
+
+$(O)/test/border_grid_test: $(O)/test/border/ThimsyBorderGrid_test.cpp $(SRC)/tests/border/android_border_grid.cpp \
+		$(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/test/PixelGrid_c.o $(O)/test/BorderGrid_c.o \
+		$(O)/rel/nano/ThimsyGridBorder.o $(SRC)/tests/border/ThimsyBorderGrid.h \
+		$(SRC)/tests/border/android_border_names.h $(SRC)/tests/pixel_grid_convert.h \
+		$(O)/android/pixelgrid/ThimsyBorderGrid.cpp $(O)/android/pixelgrid/ThimsyBorderGrid.h \
+		$(O)/android/pixelgrid/ThimsyGridRecord.h $(O)/android/pixelgrid/ThimsyPixelGrid.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(SRC)/tests/border -I$(GTEST_DIR) -I$(SRC)/tests -I$(O)/android \
+		-I$(O)/android/pixelgrid -I$(NANO_SHADE) $(wordlist 1,6,$^) -o $@
 
 # Android's ThimsySurfaceFilter.h and the ThimsyShaderTarget.h it includes, new files in the patch, as
 # the AOSP tree has them.

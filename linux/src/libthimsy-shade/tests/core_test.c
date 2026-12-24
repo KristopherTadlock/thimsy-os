@@ -20,6 +20,7 @@
 #include "thimsy/shade_core.h"
 #include "thimsy/shade_gl.h"
 #include "thimsy/shade_grid.h"
+#include "border_frame.h"
 #include "core/text.h"
 #include "io/bundle_internal.h"
 
@@ -362,6 +363,17 @@ static void test_pixel_grid(void) {
     ts_store_set(&st, "persist.gammaos.shader.custom.target", "both");
     ts_settings_read(&st, &s);
     CHECK(s.custom_target == GS_TARGET_PRESET, "an unknown target is the preset's own");
+    /* The border ring's reader: on unless it is turned off, as Android reads the property. */
+    CHECK(s.crop_border, "unset: an emulator's border is read");
+    ts_store_set(&st, "persist.gammaos.shader.crop.border", "off");
+    ts_settings_read(&st, &s);
+    CHECK(!s.crop_border, "crop.border off");
+    ts_store_set(&st, "persist.gammaos.shader.crop.border", "on");
+    ts_settings_read(&st, &s);
+    CHECK(s.crop_border, "crop.border on");
+    ts_store_set(&st, "persist.gammaos.shader.crop.border", "0");
+    ts_settings_read(&st, &s);
+    CHECK(s.crop_border, "anything but off is on");
 
     /* Which detection: only when needed. */
     ts_store_clear(&st);
@@ -492,6 +504,134 @@ static void test_pixel_grid(void) {
           "the same 10/9 crop as on S1");
     CHECK(ts_grid_plan_make_ex(TS_GRID_PLAIN, &s, 0, 720, 720, 0, &x, &y, &plan) && !plan.y_up,
           "ts_grid_plan_make_ex with y_up 0 is S1's plan");
+}
+
+/* ---- The grid from an emulator's border ring (BorderGrid.h) as the hook uses it ---------------- */
+
+/* One frame of the hook without a GPU: the last frame's lines come back, then this frame's plan. */
+typedef struct {
+    bg_layer layer;
+    bg_buffer buffer;
+    tgb_pace pace;
+    int custom;
+    uint32_t frame;
+    int in_flight;
+    tgb_plan plan;
+    unsigned char lines[720 * 4 * TGB_MAX_LINES];
+    int line_frames, detector_frames; /* counted */
+} border_hook;
+
+static void hook_new(border_hook* h, uint32_t generation) {
+    h->buffer.generation = generation;
+    h->buffer.image_w = h->buffer.image_h = h->buffer.region.right = h->buffer.region.bottom = 720;
+    h->buffer.region.left = h->buffer.region.top = h->buffer.turned = 0;
+    memset(&h->pace, 0, sizeof(h->pace));
+    h->frame = 0;
+    h->in_flight = 0;
+}
+
+static bg_frame_plan hook_frame(border_hook* h, const unsigned char* picture) {
+    bg_frame_plan todo;
+    if (h->in_flight) {
+        bg_push_lines(&h->layer, &h->buffer, h->frame, h->custom, &h->plan, h->lines, (size_t)720 * 4);
+        h->in_flight = 0;
+    }
+    h->frame++;
+    bg_plan_frame(&h->layer.view, &h->buffer, h->custom, 1, 1, 0, 0, &h->pace, &todo);
+    if (todo.lines) {
+        h->plan = todo.plan;
+        bf_lines(h->lines, picture, 720, 720, &h->plan);
+        h->in_flight = 1;
+        h->line_frames++;
+    }
+    h->detector_frames += todo.detector;
+    return todo;
+}
+
+static void test_border_grid(void) {
+    static border_hook h;
+    static unsigned char shot[2][720 * 720 * 4], bare[720 * 720 * 4], black[720 * 720 * 4];
+    const bf_place snes = {256, 224, 0, 90, 720, 540, 0, 0};
+    const bf_place upscaled = {1280, 960, 0, 90, 720, 540, 0, 0};
+    unsigned char* art[2];
+    char state[128];
+    bg_frame_plan f;
+    ts_store st;
+    ts_settings s;
+    ts_grid_plan plan;
+    bf_place p;
+    int i;
+    ts_store_clear(&st);
+    ts_store_set(&st, "persist.gammaos.shader.type", "8x7-cropped");
+    ts_store_set(&st, "persist.gammaos.shader.crop.reconstruct", "on");
+    ts_settings_read(&st, &s);
+    for (i = 0; i < 2; i++) {
+        art[i] = bf_art(256, 224, 5u + (unsigned)i);
+        if (art[i] == NULL) return;
+        bf_draw(shot[i], 720, 720, art[i], &snes, 0);
+    }
+    p = snes;
+    p.no_ring = 1;
+    bf_draw(bare, 720, 720, art[0], &p, 0);
+    memset(black, 0, sizeof(black));
+
+    bg_layer_init(&h.layer, NULL);
+    hook_new(&h, 1);
+    f = hook_frame(&h, shot[0]);
+    CHECK(f.lines && f.detector && !f.x.locked && !f.y.locked, "the first frame: the detector, and a look for a ring");
+    for (i = 1; i < 60; i++) f = hook_frame(&h, shot[i & 1]);
+    bg_format_state(&h.layer.view, 0, 0, 0, state, sizeof(state));
+    CHECK(f.x.locked && f.x.grid.n == 256 && f.y.locked && f.y.grid.n == 224 && f.y.grid.origin == 90.0,
+          "SNES from its ring: %s", state);
+    CHECK(strstr(state, " border=held") != NULL, "and the state says so: '%s'", state);
+    CHECK(!f.detector, "the detector is off");
+    h.line_frames = h.detector_frames = 0;
+    for (i = 0; i < 64; i++) f = hook_frame(&h, shot[i & 1]);
+    CHECK(h.line_frames <= 64 && h.detector_frames == 0, "held: at most one line pass a frame and no Pass A (%d, %d)",
+          h.line_frames, h.detector_frames);
+
+    /* The locks keep the ring's pixels out of what the picture is rebuilt from. */
+    CHECK(f.x.tap_lo == 1 && f.x.tap_hi == 719 && f.y.tap_lo == 91 && f.y.tap_hi == 629, "the texels that may be read");
+    CHECK(ts_grid_plan_make(TS_GRID_SHARPEN, &s, 0, 720, 720, &f.x, &f.y, &plan) && plan.plan.reconstruct &&
+              !plan.plan.direct && plan.plan.recon_x.size == 256 && plan.plan.recon_y.size == 224 &&
+              plan.plan.recon_y.lo == 91 && plan.plan.recon_y.hi == 629,
+          "8:7 Cropped rebuilds 256 x 224 from inside the ring");
+
+    /* A menu over everything: no grid is drawn from a ring that isn't there, and it is back at once. */
+    for (i = 0; i < 40; i++) f = hook_frame(&h, black);
+    CHECK(!f.x.locked && !f.y.locked && h.layer.view.border.valid == 0, "a black screen has no grid");
+    for (i = 0; i < 40 && !f.x.locked; i++) f = hook_frame(&h, shot[i & 1]);
+    CHECK(f.x.locked && f.x.grid.n == 256 && i <= 34, "back %d frames after the picture", i);
+
+    /* Another buffer: the old grid is never drawn on it. */
+    hook_new(&h, 2);
+    f = hook_frame(&h, bare);
+    CHECK(!f.x.locked && !f.y.locked && f.detector, "a new buffer starts with nothing");
+    for (i = 0; i < 128; i++) f = hook_frame(&h, bare); /* looked at more often at first */
+    h.line_frames = h.detector_frames = 0;
+    for (i = 0; i < 128; i++) f = hook_frame(&h, bare);
+    CHECK(!f.x.locked && h.detector_frames == 128 && h.line_frames == 4,
+          "without a ring the detector runs on every frame, with a look for one every 32nd (%d)", h.line_frames);
+
+    /* A frame larger than its viewport: the screen's own pixels, and no Pass B. */
+    free(art[0]);
+    art[0] = bf_art(1280, 960, 9);
+    if (art[0] != NULL) {
+        bf_draw(shot[0], 720, 720, art[0], &upscaled, 0);
+        hook_new(&h, 3);
+        for (i = 0; i < 40; i++) f = hook_frame(&h, shot[0]);
+        CHECK(f.x.locked && f.y.locked && f.x.grid.n == 720 && f.y.grid.n == 540 && f.x.grid.s == 1.0, "3D at 2x");
+        CHECK(ts_grid_plan_make(TS_GRID_SHARPEN, &s, 0, 720, 720, &f.x, &f.y, &plan) && plan.plan.direct &&
+                  !plan.plan.reconstruct,
+              "drawn from the buffer itself");
+        ts_store_set(&st, "persist.gammaos.shader.type", "custom-gl");
+        ts_settings_read(&st, &s);
+        CHECK(ts_grid_plan_make(TS_GRID_NATIVE, &s, 0, 720, 720, &f.x, &f.y, &plan) &&
+                  plan.view.native_w == 720 && plan.view.native_h == 540 && plan.view.out_w == 720 && plan.view.out_h == 540,
+              "a custom preset gets the picture without its bars");
+    }
+    free(art[0]);
+    free(art[1]);
 }
 
 static void test_text(void) {
@@ -1051,6 +1191,7 @@ int main(void) {
     test_blur_fill_sizes();
     test_status();
     test_pixel_grid();
+    test_border_grid();
     test_format2_manifest();
     test_published_bundle();
     test_target_effective();

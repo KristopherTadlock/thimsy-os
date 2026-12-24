@@ -12,7 +12,8 @@
 #   make check-shell  the hook itself against the fake libdrm, GBM, EGL and GLES of tests/fake/
 #                   (needs only their headers): the menu's paths, the gate, the watchdog, the video
 #                   reinit with a shader on, and the display extras (the output filter, the colour,
-#                   Refresh Rate Lock, the docked menu plane, the target line). UBSan only:
+#                   Refresh Rate Lock, the docked menu plane, the target line), and the pixel grid from an
+#                   emulator's border ring. UBSan only:
 #                   AddressSanitizer would itself call the hook's dlsym before the process is set up.
 #                   Skipped, and said so, where pkg-config finds no libdrm, gbm, egl or glesv2
 #   make check-vkms  the library itself on vkms, the kernel's virtual display: the turned panels' picture
@@ -37,7 +38,8 @@ PKG_CONFIG ?= pkg-config
 STD := -std=c11
 WARN := -Wall -Wextra -Werror -Wshadow
 # nano/shade: the global shaders' model shared with Nano (GlobalShaderModel.h, through shade_core.h)
-# and the shared pixel-grid detector (PixelGrid.h and PixelGrid.c, through shade_grid.h).
+# and the shared pixel grid (PixelGrid's detector, ThimsyGridBorder's reader of an emulator's border ring
+# and BorderGrid, which joins them, through shade_grid.h).
 NANO_SHADE := $(abspath $(SRC)/../../../nano/shade)
 INC := -I$(SRC)/include -I$(SRC)/src -I$(SHADE)/include -I$(SHADE)/src -I$(NANO_SHADE)
 REL_FLAGS := -O2 -g -fPIC -fvisibility=hidden
@@ -51,7 +53,7 @@ SHELL_NAMES := shell/bfi_kms shell/real shell/hook shell/interpose shell/shade_p
 MENU_CORE := core/menu core/menu_proto core/menu_plane
 FAKE_NAMES := fake_kms fake_gbm fake_egl fake_gl
 SHADE_NAMES := core/text core/settings core/store core/geometry core/manifest core/grid io/bundle_io io/store_io gl/runner gl/grid_gl
-NANO_NAMES := PixelGrid
+NANO_NAMES := PixelGrid ThimsyGridBorder BorderGrid
 SHADE_CORE := core/text core/settings core/store core/geometry core/manifest
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
@@ -145,11 +147,14 @@ $(SHELL_DIR)/libthimsy-plane-test.so: $(CORE_NAMES:%=$(SHELL_DIR)/hook/%.o) $(SH
 $(SHELL_DIR)/libtp-fakes.so: $(FAKE_NAMES:%=$(SHELL_DIR)/fake/%.o) | guard
 	$(CC_RUN) $(CC) -shared -fsanitize=undefined -Wl,-soname,libtp-fakes.so $^ -lpthread -o $@
 
-# The test plays the overlay, so it builds its own copy of overlay.sock's lines and the shared samples' reader.
-$(SHELL_DIR)/shell_test: $(SRC)/tests/shell_test.c $(SRC)/src/core/menu_proto.c $(SHELL_DIR)/libthimsy-plane-test.so \
+# The test plays the overlay, so it builds its own copy of overlay.sock's lines and the shared samples' reader;
+# and an emulator with a border ring, so of the ring's format too (tests/border_frame.h of libthimsy-shade).
+SHELL_TEST_SRC := $(SRC)/src/core/menu_proto.c $(NANO_SHADE)/ThimsyGridBorder.c
+$(SHELL_DIR)/shell_test: $(SRC)/tests/shell_test.c $(SHELL_TEST_SRC) $(SHADE)/tests/border_frame.h $(SHELL_DIR)/libthimsy-plane-test.so \
 		$(SHELL_DIR)/libtp-fakes.so | guard
-	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -I$(SRC)/tests -I$(SRC)/src $(SYS_CFLAGS) $< $(SRC)/src/core/menu_proto.c -L$(SHELL_DIR) \
-		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -lpthread -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -I$(SRC)/tests -I$(SRC)/src -I$(SHADE)/tests -I$(NANO_SHADE) \
+		$(SYS_CFLAGS) $< $(SHELL_TEST_SRC) -L$(SHELL_DIR) \
+		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -lpthread -lm -o $@
 
 ifeq ($(HAVE_SYS),yes)
 check-shell: guard $(SHELL_DIR)/shell_test

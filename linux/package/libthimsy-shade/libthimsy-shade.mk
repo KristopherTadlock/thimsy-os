@@ -19,7 +19,8 @@ LIBTHIMSY_SHADE_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/src/libthimsy-shade
 LIBTHIMSY_SHADE_SITE_METHOD = local
 # nano/shade's files (the shared model GlobalShaderModel.h with
 # GlobalShaderParams.inc, the pixel-grid detector PixelGrid.h and .c, the border
-# ring's reader ThimsyGridBorder.h and .c, the bundle
+# ring's reader ThimsyGridBorder.h and .c, BorderGrid.h and .c that join the two,
+# the bundle
 # reader ShadeBundle.h, the chain planner ShadeChainPlan.h and the GL runner
 # gl/ShadeGlRunner.c) are dual-licensed Apache-2.0 OR MIT, so the MIT runner may
 # compile them (I5);
@@ -68,8 +69,10 @@ endef
 
 # The headers go into thimsy/, with nano/shade's beside them: shade_core.h
 # includes "GlobalShaderModel.h", "ShadeBundle.h" and "ShadeChainPlan.h", and
-# shade_grid.h "PixelGrid.h", by their names (SHADE-CHAIN added the two).
-LIBTHIMSY_SHADE_NANO_HEADERS = GlobalShaderModel.h GlobalShaderParams.inc PixelGrid.h ShadeBundle.h ShadeChainPlan.h
+# shade_grid.h "BorderGrid.h", which includes "PixelGrid.h" and
+# "ThimsyGridBorder.h", by their names.
+LIBTHIMSY_SHADE_NANO_HEADERS = BorderGrid.h GlobalShaderModel.h GlobalShaderParams.inc PixelGrid.h \
+	ShadeBundle.h ShadeChainPlan.h ThimsyGridBorder.h
 define LIBTHIMSY_SHADE_INSTALL_STAGING_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/build/rel/libthimsy-shade.a $(STAGING_DIR)/usr/lib/libthimsy-shade.a
 	$(INSTALL) -d -m 0755 $(STAGING_DIR)/usr/include/thimsy
