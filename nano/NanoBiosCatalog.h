@@ -208,10 +208,11 @@ inline constexpr uint32_t kGcIplSize = 2097152;
 bool gcIplCheck(const std::string& path, bool* pal);
 bool gcIplHeaderOk(const unsigned char* head, size_t n, bool* pal);   // the header part, for tests
 
-// An Xbox dashboard in a zip: the folder of its shallowest xboxdash.xbe (any case; "" = the zip's
-// top, else ending in '/'), when that folder also holds an xboxdashdata.* folder (hakuX's own install,
-// Dashboard.kt, needs only the xboxdash.xbe; Nano asks for the data as it does of a folder). False for
-// anything else; *xbeOnly: there is an xboxdash.xbe, with no data folder beside it.
+// An Xbox dashboard in a zip: the shallowest folder (any case; "" = the zip's top, else ending in '/')
+// that holds both an xboxdash.xbe and an xboxdashdata.* folder (hakuX's own install, Dashboard.kt, needs
+// only the xboxdash.xbe; Nano asks for the data as it does of a folder). An xboxdash.xbe alone, a
+// replacement kept beside a copy of the C: drive, does not hide a whole dashboard deeper in the zip.
+// False for anything else; *xbeOnly: there is an xboxdash.xbe, and none has its data folder beside it.
 bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix, bool* xbeOnly = nullptr);
 // A name of a dashboard's data folder ("xboxdashdata.185ead00", any case).
 bool isDashDataName(const std::string& name);
