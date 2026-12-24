@@ -176,8 +176,44 @@ fn where_each_command_logs() {
         let u = t(changes).unwrap();
         assert_eq!((u.dir, u.command), (Some(user.clone()), "drivers"));
     }
+    // Nor on the card that is written or filled.
+    let card = base.join("card");
+    let write = |dry_run| Command::SdcardWrite {
+        device: "anbernic-rg-arc-d".into(),
+        image: base.join("linux.img"),
+        drive: card.clone(),
+        confirm_size: 1,
+        expect_sha256: None,
+        dry_run,
+        confirm_serial: None,
+    };
+    let storage = |dry_run| Command::Storage {
+        root: card.clone(),
+        packins: None,
+        roms: None,
+        bios: None,
+        dry_run,
+        confirm_root_id: None,
+    };
+    let preseed = Command::Preseed {
+        device: "anbernic-rg-arc-d".into(),
+        profile: "medium".into(),
+        root: card.clone(),
+        force: false,
+    };
+    for (cmd, name, detail) in [
+        (write(false), "sdcard-write", Some("anbernic-rg-arc-d")),
+        (storage(false), "storage", None),
+        (preseed, "preseed", Some("anbernic-rg-arc-d")),
+    ] {
+        let u = t(cmd).unwrap();
+        assert_eq!(u.dir, Some(user.clone()));
+        assert_eq!((u.command, u.detail.as_deref()), (name, detail));
+    }
 
     // Not logged.
+    assert_eq!(t(write(true)), None);
+    assert_eq!(t(storage(true)), None);
     assert_eq!(t(d(false, false)), None);
     assert_eq!(t(Command::Catalog), None);
     assert_eq!(t(Command::Detect { watch: false }), None);
@@ -588,6 +624,40 @@ fn a_log_that_cant_be_made_never_fails_the_run() {
         .unwrap()
         .starts_with("Couldn't save a log of this run"));
     assert_eq!(l.last().unwrap()["ok"], true);
+}
+
+/// Each run removes what is over the folder's newest 30 logs, its own
+/// counted, and nothing else.
+#[test]
+fn a_run_leaves_the_newest_30_logs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    let logs = ws.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    for i in 0..32 {
+        let name = format!("20200101-0000{i:02}Z-build.log");
+        std::fs::write(logs.join(name), "x").unwrap();
+    }
+    std::fs::write(logs.join("mine.log"), "x").unwrap();
+    let (code, l) = run(
+        &global(None),
+        Command::Clean {
+            workspace: ws.clone(),
+            downloads: true,
+            image: false,
+            scratch: false,
+            backup: false,
+            paths: vec![],
+            dry_run: false,
+        },
+    );
+    assert_eq!(code, 0, "{l:#?}");
+    let (path, _) = log_of(&l);
+    assert_eq!(path.parent().unwrap(), logs);
+    let has = |name: &str| logs.join(name).exists();
+    assert!(!has("20200101-000002Z-build.log"));
+    assert!(has("20200101-000003Z-build.log"));
+    assert!(has("mine.log"));
 }
 
 #[test]
