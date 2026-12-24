@@ -141,10 +141,6 @@ Credentials jobCredentials(const QueueJob& j, const Credentials& base) {
     return c;
 }
 
-size_t jobKey(const Queue& q, const QueueJob& j, const Credentials& c) {
-    return std::hash<std::string>{}(jobKeyText(q, j, c));   // a large library keeps 8 bytes a game
-}
-
 bool validRunToken(const std::string& run) {
     if (run == "none") return true;
     if (run.empty() || run.size() > 20) return false;
@@ -188,12 +184,14 @@ bool addRequest(Queue& q) {
         }
     }
     const Credentials base = globalCredentials();
+    q.region = base.region;   // the service scrapes them with it, and so names them by the same keys
     std::string added;
     std::vector<QueueJob> fresh;
     for (auto& j : q.jobs) {
-        const size_t key = jobKey(q, j, jobCredentials(j, base));
+        const Credentials c = jobCredentials(j, base);
+        const size_t key = jobKey(q, j, c, j.art.keep);
         // Only against what the run had before: one game in two systems (one folder) is a job for each.
-        if (q.jobs.size() > 1 && have.count(key)) continue;
+        if (q.jobs.size() > 1 && runHasJob(have, key, q, j, c)) continue;
         added += std::to_string(key) + "\n";
         fresh.push_back(std::move(j));
     }
@@ -288,6 +286,7 @@ static std::string serializeQueue(const Queue& q) {
     njson::Value root = njson::Value::makeObject();
     root.set("run") = njson::Value::makeString(q.run);
     root.set("dir") = njson::Value::makeString(q.cacheDir);
+    root.set("region") = njson::Value::makeString(q.region);
     root.set("box") = njson::Value::makeBool(q.wantBox);
     root.set("fan") = njson::Value::makeBool(q.wantFan);
     njson::Value jobs = njson::Value::makeArray();
@@ -330,6 +329,7 @@ static bool parseQueue(const std::string& text, Queue* q) {
     if (!njson::parse(text, &root) || !root.isObject()) return false;
     q->run = root.getString("run");
     q->cacheDir = root.getString("dir");
+    q->region = root.getString("region");
     q->wantBox = root.getBool("box", true);
     q->wantFan = root.getBool("fan", true);
     q->jobs.clear();

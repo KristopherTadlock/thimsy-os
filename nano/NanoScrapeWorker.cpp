@@ -80,7 +80,7 @@ struct Run {
     std::string token;                // the run: the first request's
     Queue q;                          // the request scraping now
     std::vector<Credentials> creds;   // per job
-    std::unordered_set<size_t> seen; // the jobs the run had and did not fail (scrapeKey)
+    std::unordered_set<size_t> seen; // the jobs the run had and did not fail (jobKey)
     std::vector<size_t> keys;         // per job
     int before = 0;                   // the games of the earlier requests
 
@@ -109,21 +109,18 @@ struct Run {
         changed = true;
     }
 
-    // A game asked for the same way again (the same system queued twice) is scraped once; one
-    // that failed, or is asked for another way (jobKeyText), is scraped again.
-    size_t scrapeKey(const QueueJob& j, const Credentials& c) const { return jobKey(q, j, c); }
-
     // Takes the request's games (under m), without the ones the run already had, and works out
-    // each game's account.
+    // each game's account. A game asked for the same way again (the same system queued twice) is
+    // scraped once; one that failed, or is asked for another way (runHasJob), is scraped again.
     void prepare() {
-        const Credentials base = globalCredentials();
+        const Credentials base = requestCredentials(q, globalCredentials());
         std::vector<QueueJob> jobs;
         creds.clear();
         keys.clear();
         for (auto& j : q.jobs) {
             Credentials c = jobCredentials(j, base);   // the system's own account, else the shared one
-            const size_t key = scrapeKey(j, c);
-            if (q.jobs.size() > 1 && seen.count(key)) continue;   // one game is asked for on purpose
+            const size_t key = jobKey(q, j, c, j.art.keep);
+            if (q.jobs.size() > 1 && runHasJob(seen, key, q, j, c)) continue;   // one game is asked for on purpose
             jobs.push_back(std::move(j));
             creds.push_back(std::move(c));
             keys.push_back(key);
