@@ -18628,10 +18628,10 @@ index 00000000000..ff54f6a51b1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapeFetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapeFetch_test.cpp
 new file mode 100644
-index 00000000000..4d9871a86b3
+index 00000000000..a60e241c3ad
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapeFetch_test.cpp
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,140 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -18736,6 +18736,41 @@ index 00000000000..4d9871a86b3
 +    EXPECT_FALSE(head("RIFF....WAVE"));
 +    EXPECT_FALSE(head("RIFF....WEB"));
 +    EXPECT_FALSE(head("BM"));
++}
++
++TEST(ScrapeFetch, WhereNothingCanBeSavedNoGameIsLookedUp) {
++    const std::string dir = nanotest::makeTempDir("scrapeplace");
++    ASSERT_FALSE(dir.empty());
++    const auto noRoot = [](const std::string&) { return false; };
++    const auto everyRoot = [](const std::string&) { return true; };
++    const std::string cover = dir + "/covers/game.png";   // its folder is made with the first cover
++    EXPECT_EQ(Place::Ok, placeFor(cover, 1, noRoot));
++    EXPECT_EQ(Place::Full, placeFor(cover, UINT64_MAX, noRoot));
++    EXPECT_EQ(Place::Away, placeFor(cover, 1, everyRoot));             // the card's own folder is gone
++    EXPECT_EQ(Place::Ok, placeFor(dir + "/game.png", 1, everyRoot));   // it is there
++    rmdir(dir.c_str());
++}
++
++TEST(ScrapeFetch, AShareThatTellsNoSizeIsNotFull) {
++    struct statvfs v;
++    memset(&v, 0, sizeof(v));
++    EXPECT_FALSE(tooFull(v, kPictureRoom));
++    v.f_blocks = 1000;
++    v.f_frsize = 4096;
++    EXPECT_TRUE(tooFull(v, kPictureRoom));
++    v.f_bavail = kPictureRoom / 4096;
++    EXPECT_FALSE(tooFull(v, kPictureRoom));
++}
++
++TEST(ScrapeFetch, WhichAnswersRefuseTheAccount) {
++    for (const char* a : {"Votre quota de scrape est d\xC3\xA9pass\xC3\xA9 pour aujourd'hui !",
++                          "Faite du tri dans vos fichiers roms et repassez demain !",
++                          "Erreur de login : V\xC3\xA9rifier vos identifiants d\xC3\xA9veloppeur !"})
++        EXPECT_TRUE(accountRefused(a)) << a;
++    // One game's request, or something that passes by itself: the next game is asked for.
++    for (const char* a : {"", "Erreur : Rom/Iso/Dossier non trouv\xC3\xA9""e !", "API ferm\xC3\xA9",
++                          "Le nombre de threads autoris\xC3\xA9 est atteint", "<html>502 Bad Gateway</html>"})
++        EXPECT_FALSE(accountRefused(a)) << a;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapeMatch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapeMatch_test.cpp
 new file mode 100644
@@ -18918,10 +18953,10 @@ index 00000000000..38b774cd4f0
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644
-index 00000000000..b2ebbbb4b67
+index 00000000000..07160fca841
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,419 @@
 +// What a scrape asks the service for, and which games wait (NanoScrapePlan.h): no request for art
 +// already there when the game's metadata is there too, a lookup for the metadata alone when it is
 +// missing, and a game the service did not know, or extra media it did not have, waits 24 hours
@@ -19254,6 +19289,43 @@ index 00000000000..b2ebbbb4b67
 +    EXPECT_EQ(resultScraper("thegamesdb", true, false, "screenscraper"), std::string("screenscraper"));
 +}
 +
++TEST(ScrapePlan, ACoverThatDidNotArriveIsAskedForAgain) {
++    EXPECT_EQ(1, artStillToGet(1, false, true));   // the network failed for the cover, the fan art was saved
++    EXPECT_EQ(0, artStillToGet(1, true, true));    // a cover picked by hand since
++    EXPECT_EQ(2, artStillToGet(2, true, false));
++    EXPECT_EQ(0, artStillToGet(0, true, false));   // the service has no fan art: not asked for each time
++}
++
++// "Scrape with Custom Name" found the game, and its cover did not arrive.
++TEST(ScrapePlan, WhatAGameLacksIsAskedForUnderTheNameItWasFoundBy) {
++    EXPECT_EQ("Right Name", searchName(true, 1, "Right Name", ""));
++    EXPECT_EQ("Right Name", searchName(true, 0, "Right Name", "My Title"));   // extra media turned on since
++    EXPECT_EQ("Right Name", searchName(false, 3, "Right Name", ""));          // no picture arrived
++    EXPECT_EQ("Right Name", searchName(false, 3, "Right Name", "My Title"));  // nor for a game renamed before
++    EXPECT_EQ("", searchName(true, 1, "", "My Title"));                       // found by its file, renamed since
++    // The title the user typed: for a game not found yet, and an older build's entry.
++    EXPECT_EQ("My Title", searchName(false, 0, "", "My Title"));
++    EXPECT_EQ("My Title", searchName(true, 0, "", "My Title"));
++    EXPECT_EQ("", searchName(true, 0, "", ""));
++}
++
++// The name found the wrong game and no picture of it is there: Edit Title or Reset Boxart takes it back.
++TEST(ScrapePlan, ATitleTypedOrACoverResetTakesTheSearchNameBack) {
++    std::string search = "Wrong Name";
++    int later = 3;
++    forgetSearch(false, &search, &later);
++    EXPECT_EQ("", search);
++    EXPECT_EQ(0, later);
++    EXPECT_EQ("My Title", searchName(false, later, search, "My Title"));   // typed
++    EXPECT_EQ("", searchName(false, later, search, ""));                   // emptied: the file name
++    // A game with art renamed: its missing cover is still asked for under the name that found it.
++    search = "Right Name";
++    later = 1;
++    forgetSearch(true, &search, &later);
++    EXPECT_EQ("Right Name", searchName(true, later, search, "My Title"));
++    EXPECT_EQ(1, later);
++}
++
 +// Titles the user typed are dropped only for a game that is surely gone, never for a card that is out.
 +TEST(ScrapePlan, AGameIsGoneOnlyWhileItsFolderIsThere) {
 +    const std::string dir = nanotest::makeTempDir("scrapeplan");
@@ -19273,6 +19345,30 @@ index 00000000000..b2ebbbb4b67
 +    EXPECT_FALSE(romGone("game.zip.gone", noRoot));
 +    unlink(rom.c_str());
 +    rmdir(dir.c_str());
++}
++
++// The service had no video (bit 2); ten minutes later only the cover is asked for, or another medium.
++TEST(ScrapePlan, ACoverFetchedLaterKeepsTheWaitForExtraMedia) {
++    int missing = 2;
++    long long at = kNow;
++    noteExtras(&missing, &at, 0, 0, kNow + 600);
++    EXPECT_EQ(2, missing);
++    EXPECT_EQ(kNow, at);
++    noteExtras(&missing, &at, 4, 4, kNow + 900);
++    EXPECT_EQ(6, missing);
++    EXPECT_EQ(kNow + 900, at);
++    noteExtras(&missing, &at, 6, 4, kNow + kDay);   // the video is there now
++    EXPECT_EQ(4, missing);
++}
++
++// What another game lacked, or a game the service did not know, says nothing about the one found now.
++TEST(ScrapePlan, MissingExtraMediaWaitsOnlyForTheSameGame) {
++    EXPECT_TRUE(sameGameAsked("", NotFoundNote(), ""));                      // its cover came later
++    EXPECT_TRUE(sameGameAsked("Right Name", NotFoundNote(), "Right Name"));
++    EXPECT_FALSE(sameGameAsked("", NotFoundNote(), "My Title"));             // the file name found another game
++    EXPECT_FALSE(sameGameAsked("Wrong Name", NotFoundNote(), ""));
++    EXPECT_FALSE(sameGameAsked("", note(kNow), "My Title"));                 // not found, renamed, found
++    EXPECT_FALSE(sameGameAsked("", note(kNow), ""));                         // not found, platform set, found
 +}
 +
 +TEST(ScrapePlan, OnlyPicturesAreDeletedAsArt) {

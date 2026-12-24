@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..f5ba48ac0dc 100644
+index 41460c4134e..00fb8569ced 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20315,7 +20315,7 @@ index 41460c4134e..f5ba48ac0dc 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1756,2140 @@
+@@ -1822,82 +1756,2141 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -21447,6 +21447,7 @@ index 41460c4134e..f5ba48ac0dc 100644
 + "The scrape could not be started.": "تعذّر بدء الاستخراج.",
 + "The scrape is being cancelled. Try again when it stops.": "جاري إلغاء الاستخراج. حاول مرة أخرى بعد أن يتوقف.",
 + "The scrape stopped before it finished.": "توقف الاستخراج قبل اكتماله.",
++ "There is not enough free space for more box art.": "لا توجد مساحة خالية كافية لمزيد من صور الأغلفة.",
 + "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "تعذّر إعداد الاتصال الآمن. تحقق من أن الخادم يوفر FTP عبر TLS على هذا المنفذ.",
 + "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "تعذّر إعداد الاتصال الآمن. تحقق من أن الخادم يوفر HTTPS على هذا المنفذ.",
 + "The server did not accept the user name or password.": "لم يقبل الخادم اسم المستخدم أو كلمة المرور.",
@@ -22520,10 +22521,10 @@ index 41460c4134e..f5ba48ac0dc 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..7e54cd2d89d
+index 00000000000..f89ad1d7aa3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3895 @@
+@@ -0,0 +1,3896 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -24710,6 +24711,7 @@ index 00000000000..7e54cd2d89d
 + "The scrape could not be started.": "Scrapingen kunne ikke startes.",
 + "The scrape is being cancelled. Try again when it stops.": "Scrapingen annulleres. Prøv igen, når den stopper.",
 + "The scrape stopped before it finished.": "Scrapingen stoppede, før den blev færdig.",
++ "There is not enough free space for more box art.": "Der er ikke nok ledig plads til flere covere.",
 + "The screen will never sleep while charging.": "Skærmen går aldrig i dvale under opladning.",
 + "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "Den sikre forbindelse kunne ikke oprettes. Tjek, at serveren tilbyder FTP over TLS på denne port.",
 + "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "Den sikre forbindelse kunne ikke oprettes. Tjek, at serveren tilbyder HTTPS på denne port.",
@@ -26420,7 +26422,7 @@ index 00000000000..7e54cd2d89d
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..5b37290e96b 100644
+index 807f860d69d..7d0f6cafbaa 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27468,7 +27470,7 @@ index 807f860d69d..5b37290e96b 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1754,2142 @@
+@@ -1820,82 +1754,2143 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -28600,6 +28602,7 @@ index 807f860d69d..5b37290e96b 100644
 + "The scrape could not be started.": "Der Scrape konnte nicht gestartet werden.",
 + "The scrape is being cancelled. Try again when it stops.": "Der Scrape wird abgebrochen. Versuchen Sie es erneut, wenn er beendet ist.",
 + "The scrape stopped before it finished.": "Der Scrape wurde vor dem Abschluss beendet.",
++ "There is not enough free space for more box art.": "Es ist nicht genug freier Speicher für weitere Cover vorhanden.",
 + "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "Die sichere Verbindung konnte nicht hergestellt werden. Prüfen Sie, ob der Server FTP über TLS an diesem Port anbietet.",
 + "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "Die sichere Verbindung konnte nicht hergestellt werden. Prüfen Sie, ob der Server HTTPS an diesem Port anbietet.",
 + "The server did not accept the user name or password.": "Der Server hat Benutzername oder Passwort nicht akzeptiert.",
@@ -29675,10 +29678,10 @@ index 807f860d69d..5b37290e96b 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..4697836070d
+index 00000000000..c5c0f292f94
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3895 @@
+@@ -0,0 +1,3896 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -31865,6 +31868,7 @@ index 00000000000..4697836070d
 + "The scrape could not be started.": "Δεν ήταν δυνατή η έναρξη της λήψης.",
 + "The scrape is being cancelled. Try again when it stops.": "Η λήψη ακυρώνεται. Δοκιμάστε ξανά όταν σταματήσει.",
 + "The scrape stopped before it finished.": "Η λήψη σταμάτησε πριν ολοκληρωθεί.",
++ "There is not enough free space for more box art.": "Δεν υπάρχει αρκετός ελεύθερος χώρος για περισσότερα εξώφυλλα.",
 + "The screen will never sleep while charging.": "Η οθόνη δεν θα κοιμάται ποτέ κατά τη φόρτιση.",
 + "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "Δεν ήταν δυνατή η ρύθμιση της ασφαλούς σύνδεσης. Ελέγξτε ότι ο διακομιστής προσφέρει FTP μέσω TLS σε αυτή τη θύρα.",
 + "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "Δεν ήταν δυνατή η ρύθμιση της ασφαλούς σύνδεσης. Ελέγξτε ότι ο διακομιστής προσφέρει HTTPS σε αυτή τη θύρα.",
@@ -33575,7 +33579,7 @@ index 00000000000..4697836070d
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..31c6a43e8aa 100644
+index 8735fdbe40f..fdb29dedc1d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -34654,7 +34658,7 @@ index 8735fdbe40f..31c6a43e8aa 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1754,2142 @@
+@@ -1834,82 +1754,2143 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -35786,6 +35790,7 @@ index 8735fdbe40f..31c6a43e8aa 100644
 + "The scrape could not be started.": "No se pudo iniciar el rastreo.",
 + "The scrape is being cancelled. Try again when it stops.": "Se está cancelando el rastreo. Inténtalo de nuevo cuando se detenga.",
 + "The scrape stopped before it finished.": "El rastreo se detuvo antes de terminar.",
++ "There is not enough free space for more box art.": "No hay suficiente espacio libre para más carátulas.",
 + "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "No se pudo establecer la conexión segura. Comprueba que el servidor ofrezca FTP sobre TLS en este puerto.",
 + "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "No se pudo establecer la conexión segura. Comprueba que el servidor ofrezca HTTPS en este puerto.",
 + "The server did not accept the user name or password.": "El servidor no aceptó el nombre de usuario o la contraseña.",
@@ -36861,10 +36866,10 @@ index 8735fdbe40f..31c6a43e8aa 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..85a741f6431
+index 00000000000..79ea139c672
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3895 @@
+@@ -0,0 +1,3896 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -39051,6 +39056,7 @@ index 00000000000..85a741f6431
 + "The scrape could not be started.": "Hakua ei voitu aloittaa.",
 + "The scrape is being cancelled. Try again when it stops.": "Hakua peruutetaan. Yritä uudelleen, kun se on pysähtynyt.",
 + "The scrape stopped before it finished.": "Haku pysähtyi ennen valmistumista.",
++ "There is not enough free space for more box art.": "Vapaata tilaa ei ole tarpeeksi uusille kansikuville.",
 + "The screen will never sleep while charging.": "Näyttö ei koskaan siirry lepotilaan latauksen aikana.",
 + "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "Suojattua yhteyttä ei voitu muodostaa. Tarkista, että palvelin tarjoaa FTP:tä TLS:n yli tässä portissa.",
 + "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "Suojattua yhteyttä ei voitu muodostaa. Tarkista, että palvelin tarjoaa HTTPS:ää tässä portissa.",
@@ -40761,7 +40767,7 @@ index 00000000000..85a741f6431
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..71b44d595d0 100644
+index 0ced4d0cba7..5247c7fab3f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -41810,7 +41816,7 @@ index 0ced4d0cba7..71b44d595d0 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1754,2142 @@
+@@ -1820,82 +1754,2143 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -42942,6 +42948,7 @@ index 0ced4d0cba7..71b44d595d0 100644
 + "The scrape could not be started.": "La récupération n'a pas pu démarrer.",
 + "The scrape is being cancelled. Try again when it stops.": "La récupération est en cours d'annulation. Réessayez quand elle sera arrêtée.",
 + "The scrape stopped before it finished.": "La récupération s'est arrêtée avant la fin.",
++ "There is not enough free space for more box art.": "Il n'y a pas assez d'espace libre pour d'autres jaquettes.",
 + "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "La connexion sécurisée n'a pas pu être établie. Vérifiez que le serveur propose FTP sur TLS sur ce port.",
 + "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "La connexion sécurisée n'a pas pu être établie. Vérifiez que le serveur propose HTTPS sur ce port.",
 + "The server did not accept the user name or password.": "Le serveur n'a pas accepté le nom d'utilisateur ou le mot de passe.",
@@ -44017,10 +44024,10 @@ index 0ced4d0cba7..71b44d595d0 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..5e71e61d7f7
+index 00000000000..31b9777cdb4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3895 @@
+@@ -0,0 +1,3896 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -46207,6 +46214,7 @@ index 00000000000..5e71e61d7f7
 + "The scrape could not be started.": "לא ניתן היה להתחיל את הסקרייפ.",
 + "The scrape is being cancelled. Try again when it stops.": "הסקרייפ מבוטל. נסה שוב כשייעצר.",
 + "The scrape stopped before it finished.": "הסקרייפ נעצר לפני שהסתיים.",
++ "There is not enough free space for more box art.": "אין מספיק מקום פנוי לעטיפות נוספות.",
 + "The screen will never sleep while charging.": "המסך לעולם לא יעבור למצב שינה בזמן טעינה.",
 + "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "לא ניתן היה ליצור את החיבור המאובטח. ודא שהשרת מציע FTP דרך TLS ביציאה הזו.",
 + "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "לא ניתן היה ליצור את החיבור המאובטח. ודא שהשרת מציע HTTPS ביציאה הזו.",
