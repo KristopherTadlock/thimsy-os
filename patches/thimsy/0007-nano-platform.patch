@@ -3385,10 +3385,10 @@ index 00000000000..96575e26573
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
 new file mode 100644
-index 00000000000..76aef61905a
+index 00000000000..9400126a5a1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
-@@ -0,0 +1,661 @@
+@@ -0,0 +1,672 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3487,6 +3487,7 @@ index 00000000000..76aef61905a
 +namespace {
 +
 +using overlaypause::Choice;
++using overlaypause::ClosesUnderWay;
 +using overlaypause::Driver;
 +using overlaypause::Kind;
 +using overlaypause::Outcome;
@@ -3720,10 +3721,19 @@ index 00000000000..76aef61905a
 +        r.target = target(package);
 +        if (!r.target.valid()) return;
 +        const int64_t madeNs = r.madeNs;
++        closing_.begin(package);   // a launch of the same app waits for it (waitClosed)
 +        postAndWait(std::move(r), kCloseWaitMs, "closeGame");
 +        // An app that saves as it ends takes up to kCleanCloseMs: waited for here, on the caller's
 +        // thread, so the pause of a game started meanwhile is not held up behind it on the worker.
 +        if (nanoappctl::closesCleanly(package)) terminate(package, madeNs);
++        closing_.end(package);
++    }
++    void closeBegins(const std::string& package) override { closing_.begin(package); }
++    void closeEnds(const std::string& package) override { closing_.end(package); }
++    bool waitClosed(const std::string& package, int timeoutMs) override {
++        if (closing_.waitEnded(package, timeoutMs)) return true;
++        ALOGW("pause: the close of %s is still under way after %d ms", package.c_str(), timeoutMs);
++        return false;
 +    }
 +    void recover() override { post(request(Kind::kRecover)); }
 +
@@ -4038,6 +4048,7 @@ index 00000000000..76aef61905a
 +    Target heldMenu_;             // guarded by mu_: publishHeld's snapshot, for held()
 +    Target heldClock_;            // guarded by mu_
 +    Target pending_;              // guarded by mu_: a suspend scheduled to be tried again
++    ClosesUnderWay closing_;      // has its own lock
 +    // The worker thread's alone (it reads core_.remembers() under mu_ for queue_.take).
 +    PauseWorker core_;
 +    bool toggled_ = false;        // retroarch_cmd: Nano sent PAUSE_TOGGLE

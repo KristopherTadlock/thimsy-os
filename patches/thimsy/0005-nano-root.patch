@@ -5772,10 +5772,10 @@ index 00000000000..e7953199211
 +}  // namespace nanogate
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
 new file mode 100644
-index 00000000000..127d175ba6f
+index 00000000000..08ac5fb4233
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
-@@ -0,0 +1,1211 @@
+@@ -0,0 +1,1246 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5818,9 +5818,12 @@ index 00000000000..127d175ba6f
 +
 +#include <stdint.h>
 +
++#include <chrono>
++#include <condition_variable>
 +#include <deque>
 +#include <set>
 +#include <functional>
++#include <mutex>
 +#include <string>
 +#include <utility>
 +#include <vector>
@@ -6634,6 +6637,38 @@ index 00000000000..127d175ba6f
 +    std::set<uint64_t> mSettledAhead;   // settled out of order (a cancelled retry ahead of its resume)
 +    uint64_t mPosted = 0;
 +    uint64_t mDoneWatermark = 0;
++};
++
++// How long the launch of an app waits for a close of the same app that is still under way. Longer than the
++// two waits a quit to the launcher can hold: 10 s for RetroArch's save (kEscWaitMs), and dumpsys' own 10 s.
++constexpr int kCloseBeforeLaunchMs = 12000;
++
++// The apps being ended now, off the render thread, while the home is up already: by Close Game
++// (GamePause::closeGame) or a quit to the overlay launcher (overlayQuitToHome). The next game picked there
++// is often one of the same app (RetroArch): started before the close is through, it would be ended by it,
++// so its launch waits (GamePause::waitClosed). Any thread.
++class ClosesUnderWay {
++ public:
++    void begin(const std::string& pkg) {
++        std::lock_guard<std::mutex> lk(mMutex);
++        mPkgs.insert(pkg);
++    }
++    void end(const std::string& pkg) {
++        std::lock_guard<std::mutex> lk(mMutex);
++        const auto it = mPkgs.find(pkg);
++        if (it != mPkgs.end()) mPkgs.erase(it);   // one of them: a second close of pkg still counts
++        mEnded.notify_all();
++    }
++    // True once no close of pkg is under way, at once when there is none; false after timeoutMs.
++    bool waitEnded(const std::string& pkg, int timeoutMs) {
++        std::unique_lock<std::mutex> lk(mMutex);
++        return mEnded.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] { return mPkgs.count(pkg) == 0; });
++    }
++
++ private:
++    std::mutex mMutex;
++    std::condition_variable mEnded;
++    std::multiset<std::string> mPkgs;   // guarded by mMutex
 +};
 +
 +// What the worker does to the game, one driver at a time: the firmware's binder calls, am start,
@@ -10398,10 +10433,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..27a232d1bd5
+index 00000000000..e5d96776790
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1187 @@
+@@ -0,0 +1,1196 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11476,6 +11511,15 @@ index 00000000000..27a232d1bd5
 +    // game's cgroup; no QUIT, Esc or SIGTERM, so no save; not the ladder the other exits use). Blocks
 +    // until it is sent (the firmware: a few seconds at most), so call it off the render thread.
 +    virtual void closeGame(const std::string& package) = 0;
++    // A close of `package` that does not go through closeGame, around all of it: the overlay's quit to
++    // its launcher (overlayQuitToHome). waitClosed waits for it too. Linux: nothing.
++    virtual void closeBegins(const std::string& /*package*/) {}
++    virtual void closeEnds(const std::string& /*package*/) {}
++    // Before `package` is started: blocks, at most timeoutMs, while a close of it is still under way
++    // (the home is up before the close is through), or that close would end the game just started. True
++    // when none is, at once as a rule. Off the render thread. Linux: always true, its switch joins the
++    // stage's close (nanoseam::overlaylaunch::closeForSwitch).
++    virtual bool waitClosed(const std::string& /*package*/, int /*timeoutMs*/) { return true; }
 +
 +    // Keep Running in Background (KEEPRUN, parity item 19): freeze the kept app behind the home
 +    // instead of leaving it running. True once the stage says it is frozen (Linux: the stage's `park`,
