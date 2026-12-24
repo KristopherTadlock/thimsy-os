@@ -450,14 +450,15 @@ TEST(Syncthing, TheLogIsLookedAtWhileItRuns) {
     StRig rig;
     rig.svc.store().set(st::kEnabledKey, "1");
     rig.startModule();
-    rig.advance(SyncthingModule::kLogCheckMs);
-    EXPECT_EQ(rig.io->trims, 1);
+    EXPECT_EQ(rig.io->trims, 1);   // before the start
     rig.advance(SyncthingModule::kLogCheckMs);
     EXPECT_EQ(rig.io->trims, 2);
+    rig.advance(SyncthingModule::kLogCheckMs);
+    EXPECT_EQ(rig.io->trims, 3);
     rig.setKey(st::kEnabledKey, "0");
     ASSERT_TRUE(rig.svc.finish(0, 0));
     rig.advance(SyncthingModule::kLogCheckMs);
-    EXPECT_EQ(rig.io->trims, 2);
+    EXPECT_EQ(rig.io->trims, 3);
     EXPECT_EQ(rig.host->nextDeadline(), kNever);
 }
 

@@ -1688,6 +1688,7 @@
  "The folder on this device. Cannot be changed once created.": "De map op dit apparaat. Kan na het aanmaken niet worden gewijzigd.",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "De webinterface heeft een wachtwoord van minstens 8 tekens nodig als die open staat voor het netwerk.",
  "A folder with that ID already exists.": "Er bestaat al een map met die ID.",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "De webinterface is ingesteld op HTTPS of op één netwerkadres, wat dit menu niet kan gebruiken. Schakel HTTPS uit in een browser of stel het adres in op 0.0.0.0:8384.",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Als die aan staat, kan iedereen op je netwerk de aanmeldpagina openen, en de verbinding is niet versleuteld. Gebruik die alleen op een netwerk dat je vertrouwt.",
  "This Device": "Dit apparaat",
  "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",

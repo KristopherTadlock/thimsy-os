@@ -1688,6 +1688,7 @@
  "The folder on this device. Cannot be changed once created.": "Bu cihazdaki klasör. Oluşturulduktan sonra değiştirilemez.",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "Web arayüzü ağa açıkken en az 8 karakterlik bir parola gerekir.",
  "A folder with that ID already exists.": "Bu kimliğe sahip bir klasör zaten var.",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Web arayüzü HTTPS'ye veya tek bir ağ adresine ayarlı; bu menü bunu kullanamaz. Bir tarayıcıda HTTPS'yi kapatın veya adresi 0.0.0.0:8384 olarak ayarlayın.",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Açıkken ağınızdaki herkes oturum açma sayfasını açabilir ve bağlantı şifrelenmez. Yalnızca güvendiğiniz bir ağda kullanın.",
  "This Device": "Bu Cihaz",
  "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",

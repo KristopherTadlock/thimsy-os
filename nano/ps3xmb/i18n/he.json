@@ -2203,6 +2203,7 @@
  "The wallpaper has been set.": "הרקע נקבע.",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "ממשק הווב דורש סיסמה של 8 תווים לפחות כשהוא פתוח לרשת.",
  "A folder with that ID already exists.": "כבר קיימת תיקייה עם המזהה הזה.",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "ממשק הרשת מוגדר ל-HTTPS או לכתובת רשת אחת, והתפריט הזה לא יכול להשתמש בכך. בדפדפן, כבה את HTTPS או הגדר את הכתובת ל-0.0.0.0:8384.",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "כשהוא פועל, כל אחד ברשת שלך יכול לפתוח את דף הכניסה, והחיבור אינו מוצפן. יש להשתמש בו רק ברשת מהימנה.",
  "TheGamesDB API Key": "מפתח API של TheGamesDB",
  "TheGamesDB images request failed": "בקשת התמונות של TheGamesDB נכשלה",

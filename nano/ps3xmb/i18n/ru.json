@@ -1688,6 +1688,7 @@
  "The folder on this device. Cannot be changed once created.": "Папка на этом устройстве. Нельзя изменить после создания.",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "Веб-интерфейсу нужен пароль не короче 8 символов, если он открыт для сети.",
  "A folder with that ID already exists.": "Папка с таким ID уже есть.",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Веб-интерфейс настроен на HTTPS или на один сетевой адрес, и это меню не может его использовать. В браузере отключите HTTPS или задайте адрес 0.0.0.0:8384.",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Когда он включён, любой в вашей сети может открыть страницу входа, а соединение не зашифровано. Используйте его только в сети, которой доверяете.",
  "This Device": "Это устройство",
  "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",

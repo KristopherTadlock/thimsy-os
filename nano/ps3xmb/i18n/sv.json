@@ -2203,6 +2203,7 @@
  "The wallpaper has been set.": "Bakgrunden har ställts in.",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "Webbgränssnittet behöver ett lösenord på minst 8 tecken när det är öppet mot nätverket.",
  "A folder with that ID already exists.": "Det finns redan en mapp med det ID:t.",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Webbgränssnittet är inställt på HTTPS eller på en enda nätverksadress, vilket den här menyn inte kan använda. Stäng av HTTPS i en webbläsare eller ställ in adressen på 0.0.0.0:8384.",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "När det är på kan alla i ditt nätverk öppna inloggningssidan, och anslutningen är inte krypterad. Använd det bara i ett nätverk du litar på.",
  "TheGamesDB API Key": "TheGamesDB API-nyckel",
  "TheGamesDB images request failed": "TheGamesDB-bildbegäran misslyckades",

@@ -2246,7 +2246,8 @@
   },
   "NanoSyncthing.h": {
    "includes": [
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "nano:NanoSyncthingRules.h"
    ]
   },
   "NanoSyncthingRules.h": {

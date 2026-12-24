@@ -1688,6 +1688,7 @@
  "The folder on this device. Cannot be changed once created.": "此设备上的文件夹。创建后无法更改。",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "网页界面向网络开放时需要至少 8 个字符的密码。",
  "A folder with that ID already exists.": "已存在使用该 ID 的文件夹。",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Web 界面设置为 HTTPS 或单个网络地址，此菜单无法使用。请在浏览器中关闭 HTTPS，或将地址设为 0.0.0.0:8384。",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "开启后，网络中的任何人都可以打开登录页面，且连接未加密。请仅在您信任的网络中使用。",
  "This Device": "本设备",
  "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",

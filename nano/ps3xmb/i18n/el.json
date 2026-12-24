@@ -2203,6 +2203,7 @@
  "The wallpaper has been set.": "Η ταπετσαρία ορίστηκε.",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "Η διεπαφή ιστού χρειάζεται κωδικό τουλάχιστον 8 χαρακτήρων όταν είναι ανοιχτή στο δίκτυο.",
  "A folder with that ID already exists.": "Υπάρχει ήδη φάκελος με αυτό το αναγνωριστικό.",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Η διεπαφή ιστού έχει ρυθμιστεί σε HTTPS ή σε μία διεύθυνση δικτύου, κάτι που αυτό το μενού δεν μπορεί να χρησιμοποιήσει. Σε ένα πρόγραμμα περιήγησης, απενεργοποιήστε το HTTPS ή ορίστε τη διεύθυνση σε 0.0.0.0:8384.",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Όταν είναι ενεργή, οποιοσδήποτε στο δίκτυό σας μπορεί να ανοίξει τη σελίδα σύνδεσης και η σύνδεση δεν είναι κρυπτογραφημένη. Χρησιμοποιήστε την μόνο σε δίκτυο που εμπιστεύεστε.",
  "TheGamesDB API Key": "Κλειδί API TheGamesDB",
  "TheGamesDB images request failed": "Το αίτημα εικόνων προς το TheGamesDB απέτυχε",

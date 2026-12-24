@@ -35,11 +35,10 @@ namespace android {
 namespace nanost {
 
 // The home is the platform's (platform/seams/SyncthingPaths.h: syncthing.rc's on Android,
-// thimsy-session's on Linux). The GUI address comes from config.xml (a fresh config is
+// thimsy-session's on Linux). The GUI's port comes from config.xml (a fresh config is
 // 127.0.0.1:8384; the Web Interface toggle switches it to 0.0.0.0:8384, which still serves
-// loopback), so the clients always reach the API here.
+// loopback); the clients only ever connect to this device.
 static const char* kApiHost  = "127.0.0.1";
-static const int   kApiPort  = 8384;
 
 // ---- HTTP ---------------------------------------------------------------------
 
@@ -80,7 +79,7 @@ static bool dechunk(const std::string& in, std::string& out) {
     return true;
 }
 
-HttpResult httpRequest(const char* method, const std::string& path, const std::string& apiKey,
+HttpResult httpRequest(int port, const char* method, const std::string& path, const std::string& apiKey,
                        const std::string& body, int timeoutMs) {
     HttpResult r;
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -90,14 +89,15 @@ HttpResult httpRequest(const char* method, const std::string& path, const std::s
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     int one = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     struct sockaddr_in sa; memset(&sa, 0, sizeof(sa));
-    sa.sin_family = AF_INET; sa.sin_port = htons(kApiPort);
+    sa.sin_family = AF_INET; sa.sin_port = htons((uint16_t)port);
     inet_pton(AF_INET, kApiHost, &sa.sin_addr);
     if (connect(fd, (struct sockaddr*)&sa, sizeof(sa)) != 0) {
         r.error = std::string("connect: ") + strerror(errno);
+        r.refused = true;
         close(fd); return r;
     }
     std::string req = std::string(method) + " " + path + " HTTP/1.1\r\n"
-                      "Host: 127.0.0.1:" + std::to_string(kApiPort) + "\r\n"
+                      "Host: 127.0.0.1:" + std::to_string(port) + "\r\n"
                       "X-API-Key: " + apiKey + "\r\n"
                       "Connection: close\r\n";
     if (!body.empty()) {
@@ -199,30 +199,36 @@ static DeviceCfg parseDevice(const njson::Value& d) {
 
 // ---- client -------------------------------------------------------------------
 
-bool Client::loadApiKey() {
+const char Client::kWebGuiElsewhere[] =
+    "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.";
+
+bool Client::loadAccess() {
     const std::string configXml = nanoseam::syncthingpaths::configXml();
     FILE* f = fopen(configXml.c_str(), "r");
     if (!f) return false;
     std::string text; char buf[4096]; size_t n;
-    // The key sits in the <gui> block near the top; 64 KB is far more than the whole file.
-    while (text.size() < 65536 && (n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+    // The <gui> block comes after every folder and device, each about 1 KB.
+    while (text.size() < 1048576 && (n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
     fclose(f);
-    size_t a = text.find("<apikey>");
-    size_t b = (a == std::string::npos) ? a : text.find("</apikey>", a);
-    if (a == std::string::npos || b == std::string::npos) return false;
-    mApiKey = text.substr(a + 8, b - a - 8);
-    return !mApiKey.empty();
+    const GuiAccess now = guiAccess(text);
+    if (now.apiKey.empty()) return false;
+    mAccess = now;
+    return true;
+}
+
+HttpResult Client::ask(const char* method, const std::string& path, const std::string& body, int timeoutMs) {
+    if (mAccess.reachable) return httpRequest(mAccess.port, method, path, mAccess.apiKey, body, timeoutMs);
+    HttpResult r; r.error = kWebGuiElsewhere; return r;
 }
 
 HttpResult Client::call(const char* method, const std::string& path, const std::string& body, int timeoutMs) {
-    if (mApiKey.empty() && !loadApiKey()) {
+    if ((mAccess.apiKey.empty() || !mAccess.reachable) && !loadAccess()) {
         HttpResult r; r.error = "no API key (daemon has not run yet)"; return r;
     }
-    HttpResult r = httpRequest(method, path, mApiKey, body, timeoutMs);
-    if (r.status == 403) {
-        // The key rotates if the config is regenerated; reload once and retry.
-        if (loadApiKey()) r = httpRequest(method, path, mApiKey, body, timeoutMs);
-    }
+    HttpResult r = ask(method, path, body, timeoutMs);
+    // The key rotates if the config is regenerated (403), and the web interface can move the daemon to
+    // another port (nobody listens) or to HTTPS (307). None of these was acted on: reload once and retry.
+    if ((r.status == 403 || r.status == 307 || r.refused) && loadAccess()) r = ask(method, path, body, timeoutMs);
     return r;
 }
 

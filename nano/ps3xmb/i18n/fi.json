@@ -2203,6 +2203,7 @@
  "The wallpaper has been set.": "Taustakuva on asetettu.",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "Verkkokäyttöliittymä tarvitsee vähintään 8 merkin salasanan, kun se on avoinna verkkoon.",
  "A folder with that ID already exists.": "Kansio, jolla on tämä tunnus, on jo olemassa.",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Verkkokäyttöliittymä käyttää HTTPS:ää tai yhtä verkko-osoitetta, mitä tämä valikko ei tue. Poista HTTPS käytöstä selaimessa tai aseta osoitteeksi 0.0.0.0:8384.",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Kun se on päällä, kuka tahansa verkossasi voi avata kirjautumissivun, eikä yhteyttä ole salattu. Käytä sitä vain verkossa, johon luotat.",
  "TheGamesDB API Key": "TheGamesDB-API-avain",
  "TheGamesDB images request failed": "TheGamesDB:n kuvapyyntö epäonnistui",

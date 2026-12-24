@@ -1506,8 +1506,8 @@ the documented paths and keys and shares no code with Nano (I5).
   process group, one process (`--no-restart`: no Syncthing monitor; a restart from its GUI exits 3
   and the module starts it again after 1 s, as init does on Android), nice
   10, best-effort I/O at the lowest level, `oom_score_adj` 300. Output to
-  `/run/thimsy/log/syncthing.log`, cut back to nothing when it passes 1 MiB (looked at every 10
-  minutes while it runs). The home is made mode 0700 and nano's before each start, on the
+  `/run/thimsy/log/syncthing.log`, cut back to nothing when it passes 1 MiB (looked at before
+  each start and every 10 minutes while it runs). The home is made mode 0700 and nano's before each start, on the
   folder's own descriptor: `/storage/.config/thimsy` lets nano replace a name it owns, so a link
   where the home was is refused and the daemon is not started (the problem is published). Nothing
   below the home is changed by the session; a home that root's daemon of an earlier image filled is

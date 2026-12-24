@@ -7,8 +7,8 @@
 
 // NanoSyncthing - a client for the Syncthing daemon's REST API, for the nano menu.
 //
-// The daemon (external/gammaos-syncthing) listens on 127.0.0.1:8384 and authenticates with the
-// API key it writes into its config.xml. This file is the whole of nano's knowledge of that API:
+// The daemon (external/gammaos-syncthing) listens on 127.0.0.1:8384, or the port the player chose, and
+// authenticates with the API key it writes into its config.xml. This file is the whole of nano's knowledge of that API:
 // a loopback HTTP/1.1 client (no library dependency, no TLS: loopback only), a typed view of the
 // parts of the config and status the menu shows, and the mutations the menu offers. Nothing here
 // touches the UI or the nav stack; NanoMenuSyncthing.cpp builds the screens on top of it and
@@ -21,6 +21,7 @@
 #pragma once
 
 #include "NanoJson.h"
+#include "NanoSyncthingRules.h"
 
 #include <stdint.h>
 #include <functional>
@@ -38,12 +39,13 @@ struct HttpResult {
     std::string body;
     std::string error;       // transport-level failure (connect / timeout / short read), else empty
     bool timedOut = false;   // sent, but not answered in time
+    bool refused = false;    // nothing was sent: no one listens on the port
     bool ok() const { return status >= 200 && status < 300; }
 };
 
-// One request to the loopback API. `path` is the request target ("/rest/system/status?x=1"),
+// One request to the API on 127.0.0.1:`port`. `path` is the request target ("/rest/system/status?x=1"),
 // `body` is sent as application/json when non-empty. The whole answer has timeoutMs to arrive. Never throws.
-HttpResult httpRequest(const char* method, const std::string& path, const std::string& apiKey,
+HttpResult httpRequest(int port, const char* method, const std::string& path, const std::string& apiKey,
                        const std::string& body, int timeoutMs);
 
 // ---- model (the subset of the config and status the menu shows) --------------------
@@ -147,10 +149,8 @@ struct Snapshot {
 
 class Client {
 public:
-    // Reads the API key from the daemon's config.xml (SyncthingPaths.h's configXml). False when the
-    // daemon has never run (no config yet) or the file is unreadable.
-    bool loadApiKey();
-    bool hasApiKey() const { return !mApiKey.empty(); }
+    // The error while the web interface's own settings keep this client out (GuiAccess::reachable).
+    static const char kWebGuiElsewhere[];
 
     // One full refresh. Returns false and fills out.error when the daemon did not answer at all;
     // partial failures of secondary calls (stats, pending) leave those parts empty but succeed.
@@ -198,13 +198,17 @@ public:
     static bool normaliseDeviceId(const std::string& in, std::string& out);
 
 private:
+    // Reads the API key and the port from the daemon's config.xml (SyncthingPaths.h's configXml). False
+    // when the daemon has never run (no config yet) or the file is unreadable.
+    bool loadAccess();
+    HttpResult ask(const char* method, const std::string& path, const std::string& body, int timeoutMs);
     HttpResult call(const char* method, const std::string& path, const std::string& body = std::string(),
                     int timeoutMs = 4000);
     bool getJson(const std::string& path, njson::Value& out, std::string& err, int timeoutMs = 4000);
     bool sendJson(const char* method, const std::string& path, const njson::Value& v, std::string& err);
     bool post(const std::string& path, std::string& err);
     bool stored(const char* list, const char* idKey, const std::string& id, njson::Value& out, std::string& err);
-    std::string mApiKey;
+    GuiAccess mAccess;
 };
 
 // Human formatting shared by every screen (bytes -> "1.2 GB", RFC3339 -> "3 min ago").

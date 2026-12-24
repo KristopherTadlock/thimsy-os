@@ -1690,6 +1690,7 @@
  "The folder on this device. Cannot be changed once created.": "المجلد على هذا الجهاز. لا يمكن تغييره بعد الإنشاء.",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "تحتاج واجهة الويب إلى كلمة مرور من 8 أحرف على الأقل عندما تكون مفتوحة على الشبكة.",
  "A folder with that ID already exists.": "يوجد مجلد بهذا المعرّف بالفعل.",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "واجهة الويب مضبوطة على HTTPS أو على عنوان شبكة واحد، ولا يمكن لهذه القائمة استخدام ذلك. أوقف HTTPS من متصفح أو اضبط العنوان على 0.0.0.0:8384.",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "عند تشغيلها، يمكن لأي شخص على شبكتك فتح صفحة تسجيل الدخول، والاتصال غير مشفّر. استخدمها فقط على شبكة تثق بها.",
  "This Device": "هذا الجهاز",
  "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
