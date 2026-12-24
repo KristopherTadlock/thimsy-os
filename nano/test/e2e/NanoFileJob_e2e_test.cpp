@@ -2158,13 +2158,25 @@ protected:
     ts[0].tv_sec = ts[1].tv_sec = (time_t)t;
     ASSERT_EQ(0, utimensat(AT_FDCWD, p.c_str(), ts, 0)) << p;
   }
-  // The device goes off once everything is copied, before the first original is deleted.
-  void cutMove(const std::vector<Pair>& pairs) const {
+  // The device goes off once everything is copied, before it is flushed; atGroup: or later, while that
+  // group's program is being pointed at the card.
+  void cutMove(const std::vector<Pair>& pairs, int atGroup = -1, bool groupsApart = false) const {
     const pid_t pid = fork();
     ASSERT_GE(pid, 0);
     if (pid == 0) {
       Hooks h = markHooks();
-      h.relocate = [](int) -> bool { _exit(0); };
+      h.groupsApart = groupsApart;
+      int syncs = 0;
+      if (atGroup < 0) {
+        h.io.syncfs = [&syncs](int) -> int {
+          if (syncs++ == 0) return 0;   // the marker's own
+          _exit(0);
+        };
+      }
+      h.relocate = [atGroup](int g) -> bool {
+        if (g != atGroup) return true;
+        _exit(0);
+      };
       run(pairs, h);
       _exit(1);
     }
@@ -2348,6 +2360,139 @@ TEST_F(CutMove, TheMarkerKeepsWhatALaterMoveLeavesOut) {
   ASSERT_EQ(1u, r.conflicts.size());
   EXPECT_EQ("fresh default", get(r.conflicts[0].backup));
   EXPECT_FALSE(exists(marker()));
+}
+
+// The power goes while a program is pointed at its folder, whose copies are flushed. It uses the card then,
+// and no later move has a file of its for the marker: a new file (the program was installed again) must
+// not take the place of a save nobody has written since.
+TEST_F(CutMove, OnceAProgramIsPointedAtTheCardNoNewFileWinsThere) {
+  const std::vector<Pair> both = {emuPair(src, "one", 1), emuPair(small, "two", 2)};
+  const std::string one = root + "/card/emulator_config/one", two = root + "/card/emulator_config/two";
+  cutMove(both, 2, true);
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  put(root + "/internal/other/x", "x");
+  EXPECT_TRUE(run({emuPair(root + "/internal/other", "three", 3)}, h).committed);   // "one" has no pair: it uses the card
+  put(src + "/a.sav", "blank");
+  const Result r = run({both[0]}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ("AAAA", get(one + "/a.sav"));
+  ASSERT_EQ(1u, r.conflicts.size());
+  EXPECT_EQ("blank", get(r.conflicts[0].backup));
+  EXPECT_EQ("AAAA", get(two + "/a.sav"));
+}
+
+// The same power cut, tried again at once: what clashes is kept, as the marker is still there.
+TEST_F(CutMove, AClashAfterACutWhilePointingIsKnownAsOne) {
+  cutMove({movePair()}, 7);
+  ASSERT_TRUE(exists(marker()));
+  put(src + "/a.sav", "played on");
+  const Result r = run({movePair()}, markHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.earlierCut);
+  EXPECT_EQ("AAAA", get(card + "/a.sav"));
+  EXPECT_EQ("played on", get(backup + "/a.sav"));
+  EXPECT_FALSE(exists(marker()));
+}
+
+// The program not reached yet still uses its own folder: its newer save wins, and the copy is kept too.
+TEST_F(CutMove, AProgramNotPointedYetKeepsItsNewerSave) {
+  const std::vector<Pair> both = {emuPair(src, "one", 1), emuPair(small, "two", 2)};
+  const std::string two = root + "/card/emulator_config/two";
+  cutMove(both, 1, true);
+  put(small + "/a.sav", "played on");
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  const Result r = run({both[1]}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ("played on", get(two + "/a.sav"));
+  EXPECT_EQ("AAAA", get(both[1].backup + "/a.sav"));
+  EXPECT_EQ(0u, r.conflicts.size());
+}
+
+// An original as it was when the move was cut short: its torn copy is worth no backup.
+TEST_F(CutMove, ATornCopyOfAnUnchangedOriginalIsNotKept) {
+  for (const char* f : {"/a.sav", "/sub/b.cfg"}) setTime(small + f, 1600000000);
+  const Pair p = emuPair(small, "two", 2);
+  cutMove({p}, -1, true);
+  tear(p.dst + "/a.sav");
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  EXPECT_TRUE(run({p}, h).committed);
+  EXPECT_EQ("AAAA", get(p.dst + "/a.sav"));
+  EXPECT_FALSE(exists(p.backup));
+}
+
+// A card that takes no change of the marker: no program is pointed at it, and every original stays.
+TEST_F(CutMove, AMarkerThatCannotBeChangedPointsNoProgramAtTheCard) {
+  for (const bool apart : {false, true}) {
+    Hooks h = markHooks();
+    h.groupsApart = apart;
+    int syncs = 0;
+    h.io.syncfs = [&](int) {   // the marker and the copies go on, nothing after them
+      if (syncs++ < 2) return 0;
+      errno = EROFS;
+      return -1;
+    };
+    int relocated = 0;
+    h.relocate = [&](int) { relocated++; return true; };
+    const Result r = run({movePair()}, h);
+    EXPECT_FALSE(r.committed) << apart;
+    EXPECT_EQ(0, relocated) << apart;
+    EXPECT_EQ(3, countFiles(src)) << apart;
+    EXPECT_FALSE(exists(card + "/a.sav")) << apart;
+  }
+}
+
+// Two names that look alike to the job (not ASCII, of one length) are still two files.
+TEST_F(CutMove, ATornCopyAmongNamesOfOneLengthIsReplaced) {
+  const std::string zelda = "/\xE3\x82\xBC\xE3\x83\xAB\xE3\x83\x80.srm", mario = "/\xE3\x83\x9E\xE3\x83\xAA\xE3\x82\xAA.srm";
+  put(src + zelda, "zelda");
+  put(src + mario, "mario");
+  cutMove({movePair()});
+  tear(card + zelda);
+  tear(card + mario, "");
+  const Result r = run({movePair()}, markHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(0u, r.conflicts.size());
+  EXPECT_EQ("zelda", get(card + zelda));
+  EXPECT_EQ("mario", get(card + mario));
+  EXPECT_FALSE(exists(src));
+}
+
+// Two files of the move for one place: after a cut the first one's copy is not the second one's to replace.
+TEST_F(CutMove, TwoFilesForOnePlaceKeepTheFirst) {
+  put(small + "/a.sav", "BBBB");
+  Pair second{small, card};
+  second.move = true;
+  second.backup = root + "/internal/Nano Backup/small";
+  second.group = 7;
+  cutMove({movePair(), second});
+  const Result r = run({movePair(), second}, markHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ("AAAA", get(card + "/a.sav"));
+  EXPECT_EQ("BBBB", get(second.backup + "/a.sav"));
+}
+
+// What a move's planning may take for the card's own files (cutCopies): neither a copy of the move that was
+// cut short, but the ones written since, and those flushed one by one over the card's.
+TEST_F(CutMove, ThePlanningKnowsTheCopiesOfACutMove) {
+  const std::string stage = root + "/internal/stage";
+  put(card + "/merged.xml", "card's");
+  put(stage + "/merged.xml", "card's and mine");
+  Pair over{stage, card};
+  over.move = over.overwrite = over.flush = true;
+  over.group = 7;
+  cutMove({movePair(), over});
+  put(card + "/sub/b.sav", "written since");
+  const auto cut = cutCopies(markHooks().mark);
+  EXPECT_TRUE(cut(card + "/a.sav"));
+  EXPECT_FALSE(cut(card + "/sub/b.sav"));
+  EXPECT_FALSE(cut(card + "/merged.xml"));
+  EXPECT_FALSE(cut(card + "/none"));
+  EXPECT_FALSE(cut(src + "/a.sav"));
+  EXPECT_FALSE(cutCopies(markHooks("bbbb").mark)(card + "/a.sav"));
+  EXPECT_FALSE(cutCopies(Mark())(card + "/a.sav"));
 }
 
 TEST_F(CutMove, TheCopiesTimeIsNoOtherFilesTime) {

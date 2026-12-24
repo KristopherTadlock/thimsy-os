@@ -1056,9 +1056,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     };
     h.rawPath = [](const std::string& p) { return rawStoragePath(p); };
     h.groupsApart = mFileJobKind == 4;   // Move Emulator Files: one emulator that cannot move stops no other
-    // The moves to the card, one marker each (the other Nano may run the other one meanwhile).
-    if (mFileJobKind == 3 || mFileJobKind == 4)
-        h.mark = {mSdMoveRoot, mFileJobKind == 3 ? ".thimsy-move-es-de" : ".thimsy-move-emulators", sdMoveDeviceId()};
+    if (mFileJobKind == 3 || mFileJobKind == 4) h.mark = sdMoveMark(mSdMoveRoot, mFileJobKind == 3);
     nanofilejob::Result r = nanofilejob::run(std::move(pairs), h);
     std::lock_guard<std::mutex> lk(mScrapeMutex);
     const nanofilejob::Counters& c = r.counters;

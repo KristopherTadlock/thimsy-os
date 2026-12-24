@@ -97,13 +97,16 @@ struct CopyIo {
     int64_t stamp = 0;
 };
 
-// A move's marker: a file on its card from before the first copy until the last one is flushed, so the
+// A move's marker: a file on its card from before the first copy until the programs use them, so the
 // next try knows that a power cut (or a card pulled out) ended this one, and which of the card's files
 // are its copies, perhaps torn. Every copy it writes to the card gets one modification time, which no
 // file it could meet there has; the marker holds that time and the folders. The next try lets an
 // original win only over a file in such a folder that still has exactly that time: whatever a program
-// saved since, on this device or another, has another one and is kept as ever. id: this device's; a
-// marker with another id (the card was in another device) changes nothing but Result::earlierCut.
+// saved since, on this device or another, has another one and is kept as ever. Before a program is
+// pointed at its folder, once the copies are flushed, that folder is taken out of the marker: from then on
+// the card's files are the program's own. A copy flushed by itself (Pair::flush) is whole and keeps its own
+// time. id: this device's; a marker with another id (the card was in another device) changes nothing but
+// Result::earlierCut.
 struct Mark {
     std::string root;   // the card; "" (or no id): no marker
     std::string name;   // the file's, without the id; one per kind of move
@@ -165,6 +168,10 @@ struct Result {
 };
 
 Result run(std::vector<Pair> pairs, const Hooks& hooks);
+
+// For a move's planning, which looks at the card's files itself: whether one is a copy that a move of this
+// device left when it was cut short, not written since. It may be torn, and an original wins over it.
+std::function<bool(const std::string& path)> cutCopies(const Mark& mark);
 
 std::string sizeText(uint64_t bytes);   // "133.69 GB", "5.0 MB", "12 KB"
 

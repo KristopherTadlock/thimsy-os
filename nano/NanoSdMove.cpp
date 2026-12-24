@@ -637,9 +637,16 @@ void NanoMenu::esdeMoveStart() {
     sdMkdirs(kEsdeStage);
     std::vector<std::string> merged;   // under the internal ES-DE folder: their data is in the staged files
     mSdMoveUnmapped.clear();
+    // A file the card has. A copy that an earlier try of this move left when it was cut short is none: it
+    // may be torn, or older than what is here, so it is made again from this device's own.
+    const auto cutCopy = nanofilejob::cutCopies(sdMoveMark(sd, true));
+    auto onCard = [&](const std::string& rel) {
+        return access((card + "/" + rel).c_str(), F_OK) == 0 && !cutCopy(card + "/" + rel);
+    };
     // ES-DE's ROM folder once the card is the store: games are filed under its folders' names as they
     // will be then (esdeRootFolder), a folder ES-DE has no system for (md) under its own.
-    std::string romDir = esdeSettingsGetIn(card + "/settings/es_settings.xml", "ROMDirectory");
+    std::string romDir;
+    if (onCard("settings/es_settings.xml")) romDir = esdeSettingsGetIn(card + "/settings/es_settings.xml", "ROMDirectory");
     if (romDir.empty()) romDir = esdeSettingsGetIn(internal + "/settings/es_settings.xml", "ROMDirectory");
     if (romDir.empty() || access(romDir.c_str(), F_OK) != 0) {
         romDir = sd + "/ROMs";
@@ -653,7 +660,6 @@ void NanoMenu::esdeMoveStart() {
     mEsdeRootsCache.clear();
     // A file the card has already is merged with it, entry by entry (the card's entries win), and
     // replaces it (kEsdeStageMerged); another goes beside what is there (kEsdeStage).
-    auto onCard = [&](const std::string& rel) { return access((card + "/" + rel).c_str(), F_OK) == 0; };
     auto stage = [&](const std::string& rel, const std::string& text) {
         return sdWriteFile(std::string(onCard(rel) ? kEsdeStageMerged : kEsdeStage) + "/" + rel, text);
     };
@@ -736,7 +742,7 @@ void NanoMenu::esdeMoveStart() {
     for (const auto& file : games) {
         const std::string from = internal + "/" + file.first, there = card + "/" + file.first;
         const bool exists = access(from.c_str(), F_OK) == 0;
-        bool cardHas = access(there.c_str(), F_OK) == 0;
+        bool cardHas = onCard(file.first);
         tinyxml2::XMLDocument doc, other;
         if (cardHas && !sdLoadXmlTwice(doc, there)) {   // not read, so not shown to be damaged: kept
             fail("An ES-DE gamelist could not be read. Nothing was moved.");
@@ -889,12 +895,13 @@ void NanoMenu::esdeMoveStart() {
             }
         };
         std::string old;
-        if (sdReadFileTwice(card + "/" + rel, &old)) {
+        if (onCard(rel)) {
+            if (!sdReadFileTwice(card + "/" + rel, &old)) {   // not read (any lines are a list): kept as it is, nothing moved
+                ALOGW("sdmove: %s on the card cannot be opened or read", rel.c_str());
+                fail("Nano's game data could not be prepared. Nothing was moved.");
+                return;
+            }
             addLines(old);
-        } else if (onCard(rel)) {   // not read (any lines are a list): kept as it is, nothing moved
-            ALOGW("sdmove: %s on the card cannot be opened or read", rel.c_str());
-            fail("Nano's game data could not be prepared. Nothing was moved.");
-            return;
         }
         if (sdReadFile(internal + "/" + rel, &old)) {
             merged.push_back(rel);
@@ -3818,7 +3825,7 @@ static bool sdArmsx2IniFollow(const std::map<std::string, std::string>& dirs) {
 // This device's part of its moves' markers' names (nanofilejob::Mark): random, made once and kept, so a
 // card that comes from another device (or from this one before a reset) is known by it. "" when it can
 // not be kept.
-std::string sdMoveDeviceId() {
+static std::string sdMoveDeviceId() {
     const std::string path = std::string(kEmuMoveLock) + ".id";   // beside the moves' lock, on internal storage
     auto valid = [](const std::string& s) { return s.size() == 16 && s.find_first_not_of("0123456789abcdef") == std::string::npos; };
     std::string id;
@@ -3844,6 +3851,11 @@ std::string sdMoveDeviceId() {
     if (got && atomicfile::writeFile(path, id, 0600, atomicfile::Sync::Folder)) return id;
     ALOGW("sdmove: no device id could be kept: %s", strerror(errno));
     return std::string();
+}
+
+// One each: the other Nano may run the other move meanwhile.
+nanofilejob::Mark sdMoveMark(const std::string& card, bool esde) {
+    return {card, esde ? ".thimsy-move-es-de" : ".thimsy-move-emulators", sdMoveDeviceId()};
 }
 
 // The files on the card that fileJobRelocate changes, by the names it changes them under.
