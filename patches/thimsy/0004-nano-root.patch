@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..5ddfcaf4346 100644
+index afbd4bb49c5..65e5b0994c3 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -26,7 +26,9 @@
@@ -4451,7 +4451,7 @@ index afbd4bb49c5..5ddfcaf4346 100644
 +        mDisplayToken = token;
 +        displayMoved();
 +    }
-+    if (state.layerStack.id != mAppliedLayerStack) {
++    if (nanodisplay::followStack(mAppliedLayerStack, state.layerStack.id)) {   // never a blanked one
 +        displayMoved();
 +        SurfaceComposerClient::Transaction t;
 +        t.setLayerStack(mFlingerSurfaceControl, state.layerStack);

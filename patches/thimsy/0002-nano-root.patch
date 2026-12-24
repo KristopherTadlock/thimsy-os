@@ -54342,10 +54342,10 @@ index 00000000000..16f7be720ef
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp
 new file mode 100644
-index 00000000000..3aaa9f9fc44
+index 00000000000..35d5caf9770
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,198 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -54489,6 +54489,10 @@ index 00000000000..3aaa9f9fc44
 +    return p;
 +}
 +
++bool followStack(uint32_t applied, uint32_t shown) {
++    return shown != applied && shown != kBlankLayerStack;
++}
++
 +bool secondSurfaceStale(int createdW, int createdH, int shownW, int shownH, int seenW, int seenH) {
 +    if (createdW <= 0 || createdH <= 0 || shownW <= 0 || shownH <= 0) return false;
 +    if (shownW == createdW && shownH == createdH) return false;
@@ -54542,10 +54546,10 @@ index 00000000000..3aaa9f9fc44
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h
 new file mode 100644
-index 00000000000..1d6c32d0084
+index 00000000000..c7609388cf1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,191 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -54562,7 +54566,7 @@ index 00000000000..1d6c32d0084
 + * limitations under the License.
 + */
 +
-+// The display Nano draw on. Docked (the default): while a monitor is plugged in it
++// The display Nano draws on. Docked (the default): while a monitor is plugged in it
 +// is Android's display 0 (layer stack 0) and the panel is switched off; unplugged, the panel is
 +// display 0 again (LogicalDisplayMapper.gammaosArrangeLocked). So the target is the display showing
 +// layer stack 0, except on a device with two panels, where persist.gammaos.nano.primary_display
@@ -54623,6 +54627,12 @@ index 00000000000..1d6c32d0084
 +    bool monitor = false;
 +};
 +SecondScreen secondScreen(const Choice& c, bool panelIsMain);
++
++// Whether Nano's layer moves from the layer stack it is on (applied) to the one its display has now
++// (shown). Not to a blanked one: on a device with two panels (the RG DS) the other panel can show layer
++// stack 0 while Nano's is still blanked, for a moment around sleep. A layer that stays where it is shows
++// as soon as its panel does; one on kBlankLayerStack is on no screen until Nano's next look.
++bool followStack(uint32_t applied, uint32_t shown);
 +
 +// The second screen's surface is made at the size its display has when it is made (WindowManager's
 +// layer stack size). When the screens exchange roles the display's id passes to the other device, and
