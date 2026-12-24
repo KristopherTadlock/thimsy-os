@@ -191,12 +191,12 @@ class Platforms(util.TestCase):
     def test_linux_closes_through_the_stage_and_opens_the_gate_after_it_took_the_close(self):
         s = read("nano", "platform", "linux", "OverlayLaunch.cpp")
         close = body(s, "Closed closeForSwitch(std::string* why) {")
-        keep = close.index('requestStageVerb(path, "close keep", kStageAnswerMs, &reply)')
+        keep = close.index('requestStageVerb(path, "close keep", kStageAnswerMs, &reply, &late) && !late)')
         refused = close.index('if (reply.compare(0, 5, "error") == 0) {')
-        stopping = close.index("nanoplat::get().pause->stopping();")
+        stopping = close.index("if (!late) nanoplat::get().pause->stopping();")
         self.assertLess(keep, refused)
         self.assertLess(refused, stopping)   # a refused switch leaves the gate closed
-        self.assertLess(stopping, close.index('requestStageVerb(path, "status", kStageAnswerMs, &status)'))
+        self.assertLess(stopping, close.index('requestStageVerb(path, "status", kStageAnswerMs, &status, &slow)'))
         self.assertNotIn("socket(", s)   # GamePause.cpp has the one client of stage.sock
         self.assertIn('"state=between"', close)
         self.assertIn('"state=gone"', close)

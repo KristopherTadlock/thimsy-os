@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -98,12 +99,18 @@ class FakeStage {
     std::string closeReply = "ok";
     std::string statusReply = "status state=between game=0";
     std::atomic<bool> dieAfterClose{false};
+    // A stage that is held up (a slow card, no memory) before it reads the next `close keep` or `status`:
+    // once each. Verbs sent meanwhile wait in its queue and are read in order.
+    std::atomic<int> closeBusyMs{0};
+    std::atomic<int> statusBusyMs{0};
 
  private:
     void run() {
         while (!stop_) {
             const int c = accept(listen_, nullptr, nullptr);
             if (c < 0) break;
+            const int busyMs = closeBusyMs.exchange(0);
+            if (busyMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(busyMs));
             char buf[256];
             const ssize_t n = recv(c, buf, sizeof buf, 0);
             if (n > 0) {
@@ -113,6 +120,10 @@ class FakeStage {
                     verbs_.push_back(verb);
                 }
                 note("stage " + verb);
+                if (verb == "status") {
+                    const int slowMs = statusBusyMs.exchange(0);
+                    if (slowMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slowMs));
+                }
                 const std::string reply = verb == "status" ? statusReply : closeReply;
                 ::send(c, reply.data(), reply.size(), MSG_NOSIGNAL);
                 if (verb == "close keep" && dieAfterClose) {
@@ -308,6 +319,54 @@ TEST_F(OverlayLaunchTest, CloseKeepEndedWhenTheStageSaysGone) {
     ASSERT_TRUE(stage.ok());
     std::string why;
     EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Ended);
+}
+
+// The stage was held up for longer than the wait for its answer, and takes the close all the same. Taken for
+// a refusal, the game would stay at the hook's gate, read neither QUIT nor SIGTERM, and be killed unsaved.
+TEST_F(OverlayLaunchTest, ACloseKeepTakenLateStillLetsTheGameSave) {
+    FakeStage stage(path_);
+    stage.closeBusyMs = 1400;
+    ASSERT_TRUE(stage.ok());
+    std::string why;
+    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Gone);
+    const std::vector<std::string> log = logged();
+    ASSERT_GE(indexIn(log, "stage close keep"), 0);
+    EXPECT_LT(indexIn(log, "stage close keep"), indexIn(log, "stopping"));
+    EXPECT_EQ(indexIn(log, "stage close"), -1);   // the switch goes on
+}
+
+TEST_F(OverlayLaunchTest, ACloseKeepRefusedLateLeavesTheGameHeld) {
+    FakeStage stage(path_);
+    stage.closeBusyMs = 1400;
+    stage.closeReply = "error no game";
+    stage.statusReply = "status state=running game=1234 reasons=menu ra=1 toggled=1 ladder=idle close_ms=6000";
+    ASSERT_TRUE(stage.ok());
+    std::string why;
+    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Refused);
+    EXPECT_EQ(why, "the stage did not take the close");
+    EXPECT_EQ(indexIn(logged(), "stopping"), -1);
+    EXPECT_EQ(indexIn(logged(), "stage close"), -1);
+}
+
+// Three answers missed in a row are no stage that has gone: the game is still saving and the switch goes on.
+TEST_F(OverlayLaunchTest, AStageThatIsSlowWhileTheGameSavesIsWaitedFor) {
+    FakeStage stage(path_);
+    stage.statusBusyMs = 3800;
+    ASSERT_TRUE(stage.ok());
+    std::string why;
+    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Gone);
+}
+
+// The old game outlives the ladder's time (its last write hangs on the card). The launch is given up, and the
+// stage told so: it would keep the menu for 20 s after the game, waiting for a next one.
+TEST_F(OverlayLaunchTest, AGameThatDoesNotGoInTimeEndsTheLaunchWithIt) {
+    FakeStage stage(path_);
+    stage.statusReply = "status state=running game=1234 reasons=none ra=0 toggled=0 ladder=killed close_ms=6000";
+    ASSERT_TRUE(stage.ok());
+    std::string why;
+    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Ended);
+    EXPECT_EQ(why, "the game did not close in 8 s");
+    EXPECT_TRUE(compat_test::eventually([&] { return stage.verbs().back() == "close"; }));
 }
 
 // ---- start and giveUp ----

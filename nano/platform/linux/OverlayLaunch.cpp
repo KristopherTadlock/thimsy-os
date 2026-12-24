@@ -71,7 +71,8 @@ Closed closeForSwitch(std::string* why) {
     setStartedDefinition("");
     const std::string path = nanolinux::gamepause::stagePath("");
     std::string reply;
-    if (!nanolinux::gamepause::requestStageVerb(path, "close keep", kStageAnswerMs, &reply)) {
+    bool late = false;   // sent, and not answered in time: the stage still reads it when it gets to it
+    if (!nanolinux::gamepause::requestStageVerb(path, "close keep", kStageAnswerMs, &reply, &late) && !late) {
         if (why) *why = "no stage";
         ALOGW("overlay launch: close keep not sent to %s", path.c_str());
         return Closed::Refused;   // nothing was sent to the game: it stays held (the gate closed)
@@ -85,24 +86,42 @@ Closed closeForSwitch(std::string* why) {
     // no save. Open the gate now, with no `resume` (GamePause.h's stopping: RetroArch quits paused),
     // as Android's overlayCloseRunningApp lets the game through before its stop. The menu's hold
     // record was already let go (overlayGameRelease); the Gone branch's abandon(false) finds nothing.
-    nanoplat::get().pause->stopping();
+    // Not yet after a late answer: the next `status` says whether the stage took the close, as it reads
+    // its connections in order. Called a refusal, the game would stay at the gate through the ladder.
+    if (!late) nanoplat::get().pause->stopping();
     // The wait follows the stage's own ladder: a program with a longer grace (Joey64's 15 s) is still
     // writing its saves after 8 s, and giving up then would drop the launch the user picked.
-    const long long start = nowMs();
+    long long start = nowMs();
     int waitMs = nanolinux::gamepause::closeKeepWaitMs(std::string());
     int failures = 0;
     while (nowMs() - start < waitMs) {
         std::string status;
-        if (nanolinux::gamepause::requestStageVerb(path, "status", kStageAnswerMs, &status)) {
+        bool slow = false;
+        if (nanolinux::gamepause::requestStageVerb(path, "status", kStageAnswerMs, &status, &slow)) {
             failures = 0;
+            if (late) {
+                if (status.find("state=running") != std::string::npos &&
+                    status.find(" ladder=idle") != std::string::npos) {
+                    if (why) *why = "the stage did not take the close";
+                    return Closed::Refused;   // no close is under way: the game stays held
+                }
+                late = false;
+                nanoplat::get().pause->stopping();
+                start = nowMs();   // the ladder began only now
+            }
             waitMs = std::max(waitMs, nanolinux::gamepause::closeKeepWaitMs(status));
             if (status.find("state=between") != std::string::npos) return Closed::Gone;
             if (status.find("state=gone") != std::string::npos) return Closed::Ended;
-        } else if (++failures >= 3) {
-            return Closed::Ended;  // the stage finished instead
+        } else if (!slow && ++failures >= 3) {
+            return Closed::Ended;  // the stage finished instead (one that is only slow is waited for)
         }
         usleep(100000);
     }
+    // The launch is dropped. A `close keep` the stage reads after all must find a game that can save, and
+    // the `close` (it never shortens a ladder under way) ends the launch with the old game: left to
+    // `close keep`, the stage would wait 20 s for a next game, with a menu that can start nothing.
+    if (late) nanoplat::get().pause->stopping();
+    nanolinux::gamepause::sendStageVerb(path, "close");
     if (why) *why = "the game did not close in " + std::to_string(waitMs / 1000) + " s";
     return Closed::Ended;
 }
