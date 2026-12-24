@@ -660,6 +660,44 @@ TEST(NanoSystemsSplitHeal, FolderHasRom) {
     EXPECT_FALSE(folderHasRom(t / "missing", ".bs"));
 }
 
+// Only the first 12 subfolders were looked in, in the file system's order.
+TEST(NanoSystemsSplitHeal, FolderHasRomLooksInEverySubfolder) {
+    nanotest::TempDir t("splitheal");
+    for (int i = 10; i < 50; i++) {
+        const std::string dir = t / ("psx/Game " + std::to_string(i));
+        mkdirs(dir);
+        touch(dir + "/readme.txt");
+    }
+    EXPECT_FALSE(folderHasRom(t / "psx", ".cue"));
+    touch(t / "psx/Game 49/Game.cue");
+    EXPECT_TRUE(folderHasRom(t / "psx", ".cue"));
+}
+
+// Disc games sorted by region or letter, each in a folder of its own.
+TEST(NanoSystemsSplitHeal, FolderHasRomTwoFoldersDown) {
+    nanotest::TempDir t("splitheal");
+    mkdirs(t / "psx/Europe");
+    mkdirs(t / "psx/USA/Game");
+    touch(t / "psx/USA/Game/Game.cue");
+    EXPECT_TRUE(folderHasRom(t / "psx", ".cue"));
+    mkdirs(t / "saturn/USA/Game/Extras");
+    touch(t / "saturn/USA/Game/Extras/Demo.cue");
+    EXPECT_FALSE(folderHasRom(t / "saturn", ".cue"));
+}
+
+// What the ROM scan would not list makes no system.
+TEST(NanoSystemsSplitHeal, FolderHasRomCountsWhatTheScanLists) {
+    nanotest::TempDir t("splitheal");
+    mkdirs(t / "psx/Game.cue");             // a folder named like a game
+    touch(t / "psx/Game.cue/readme.txt");
+    mkdirs(t / "psx/.hidden");
+    touch(t / "psx/.hidden/Game.cue");
+    touch(t / "real.cue");
+    ASSERT_EQ(symlink((t / "real.cue").c_str(), (t / "psx/Link.cue").c_str()), 0);
+    ASSERT_EQ(symlink(t.path().c_str(), (t / "psx/Loop").c_str()), 0);
+    EXPECT_FALSE(folderHasRom(t / "psx", ".cue"));
+}
+
 TEST(NanoSystemsSplitHeal, FindsSplitOffFoldersWithGames) {
     nanotest::TempDir internal("splitint"), card("splitcard");
     mkdirs(internal / "satellaview");

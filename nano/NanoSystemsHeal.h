@@ -61,10 +61,10 @@ int autoAddPlatform(const std::string& folder, const std::vector<std::string>& p
 // its own (its own catalog platform's), with the names of those groups.
 const std::vector<std::string>& splitOffFolders();
 
-// True when the folder holds, directly or one folder down, a file with one of acceptExts
-// (comma-separated, dotted: ".sfc,.bs", any case) or a common ROM archive (.zip, .7z, .chd). Bounded,
-// so a large or networked folder cannot stall: ES-DE's rule that a folder is a system only when it
-// holds games.
+// True when the folder holds, directly or up to two folders down (psx/USA/Game/Game.cue), a file with one
+// of acceptExts (comma-separated, dotted: ".sfc,.bs", any case) or a common ROM archive (.zip, .7z,
+// .chd): ES-DE's rule that a folder is a system only when it holds games. Bounded (200 folders, 8800
+// names), as the folder can be large or on a network; run on a worker.
 bool folderHasRom(const std::string& path, const std::string& acceptExts);
 
 // Two comma-separated lists of file types as one: a's, then those of b it does not have.
