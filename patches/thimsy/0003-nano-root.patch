@@ -3572,10 +3572,10 @@ index 00000000000..2614d8f6d3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..92e70abaf9c
+index 00000000000..13e391fcb3f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,886 @@
+@@ -0,0 +1,896 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -3588,6 +3588,9 @@ index 00000000000..92e70abaf9c
 +// other side (a file deleted on one side is deleted on the other); changed on both, or never synced
 +// on this card (a reinstall, another card), the card's copy wins. So the card is the master: a file
 +// edited on it is what the emulator gets, and a reinstalled Thimsy gets its settings back from it.
++// But a file deleted on the card whose copy in the emulator changed since the last sync is kept, and
++// goes back to the card (owner decision 2026-12-24): changed by its contents (appContents), not only
++// written again as it was. What Nano itself wrote there since counts as a change too, but for a local key.
 +// ScummVM's scummvm.ini holds your games too: when the card's copy wins over a ScummVM copy that
 +// changed as well (or was never synced on this card, and is not another card's), the games only
 +// ScummVM's copy has are kept. WatermelonDS's layouts likewise keep the ones only its copy has;
@@ -3598,7 +3601,8 @@ index 00000000000..92e70abaf9c
 +// next copy gets a dated name beside it (.bak-<YYYYMMDD-HHMMSS>, sdadopt::keepName).
 +// What looks like a mass deletion (an emulator installed again, a card folder deleted or unreadable)
 +// is taken as never synced, so what is left is copied back rather than deleted; an app copy another
-+// card's sync wrote, unchanged since, gives way to this card's.
++// card's sync wrote, unchanged since, gives way to this card's. An item that is one file (scummvm.ini,
++// layouts.json), or a folder with one file in it, is such a case too: deleted, it always comes back.
 +// Settings that name the emulator_config folder of a card that is out (a copy of the card with
 +// another id, the card this one replaced) are pointed at this card when they come in.
 +// Nano syncs when a card is adopted, every few seconds at the home screen, and for an emulator just
@@ -3870,7 +3874,8 @@ index 00000000000..92e70abaf9c
 +    const bool appChanged = app != baseApp, cardChanged = card != baseCard;
 +    if (cardChanged) {
 +        if (card >= 0) return Act::ToApp;   // also when both changed: the card wins
-+        return app >= 0 ? Act::DeleteApp : Act::None;
++        if (app < 0) return Act::None;
++        return appChanged ? Act::ToCard : Act::DeleteApp;   // deleted there: what the emulator changed is kept
 +    }
 +    if (appChanged) return app >= 0 ? Act::ToCard : (card >= 0 ? Act::DeleteCard : Act::None);
 +    return Act::None;
@@ -3947,6 +3952,10 @@ index 00000000000..92e70abaf9c
 +    if (s->hash != 0 && hash(text) == s->hash) s->card = card;
 +}
 +
++void appContents(State* s, int64_t app, const std::string& text) {
++    if (s->hash != 0 && hash(text) == s->hash) s->app = app;
++}
++
 +void cardRefused(Base* b, const std::string& key, bool haveBase) {
 +    auto it = b->find(key);
 +    if (it == b->end()) return;
@@ -3955,6 +3964,7 @@ index 00000000000..92e70abaf9c
 +}
 +
 +bool recordCounts(const State& s, int64_t card) {
++    if (s == State{}) return false;
 +    return card >= 0 || s.card >= 0 || s.hash == 0;
 +}
 +
@@ -4464,10 +4474,10 @@ index 00000000000..92e70abaf9c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 new file mode 100644
-index 00000000000..531e1dcb8ef
+index 00000000000..16a53c758c3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,288 @@
 +// The emulator settings that live in an app's private folder (Android preferences, button maps,
 +// ScummVM's scummvm.ini, Vita3K's config.yml, WatermelonDS's layouts, RetroArch's controller
 +// profiles), kept in step with a copy on the microSD card (NanoEmuSync.cpp has why and how). No
@@ -4558,7 +4568,8 @@ index 00000000000..531e1dcb8ef
 +
 +// A file's state on one side: -1 when it is not there, else its modification time and size in one number.
 +// haveBase: both sides as the last sync left them (none: never synced on this card, when the card's
-+// copy wins, or with preferApp this device's).
++// copy wins, or with preferApp this device's). A file deleted on the card is deleted in the app
++// (DeleteApp) only while the app's copy is as synced; one changed since goes back to the card (ToCard).
 +enum class Act { None, ToApp, ToCard, DeleteApp, DeleteCard };
 +// That number, never negative (only a file that is not there is): the sum in 64 bits without its top bit.
 +// Builds before kept the top bit, which a time from February 2017 to July 2026 sets (a clock that was
@@ -4584,7 +4595,8 @@ index 00000000000..531e1dcb8ef
 +
 +// What the last sync left, per card, emulator and file ("<card>\x1f<emu>\x1f<rel>"): the app side's
 +// state, the card side's, and the card copy's contents hash (0: not known), which tells a card file
-+// whose time alone moved (a FAT card's times are local time) from one that was edited.
++// whose time alone moved (a FAT card's times are local time) from one that was edited. The hash is of the
++// text without its local keys (dropLocalKeys); builds before took it with them.
 +struct State {
 +    int64_t app = -1, card = -1;
 +    uint64_t hash = 0;
@@ -4599,13 +4611,19 @@ index 00000000000..531e1dcb8ef
 +
 +// The card's copy, read: with the contents last synced it is unchanged, whatever its time says.
 +void cardContents(State* s, int64_t card, const std::string& text);
++// The app's copy, read: with the contents last synced it is unchanged, whatever its time says (an emulator
++// that saves its settings as they were). Asked before decide when the card's copy was deleted. Where the
++// app's copy was never the card's word for word (this card's id in it, a folder setting of the app's own),
++// one saved again reads as changed: it is kept, the safe side.
++void appContents(State* s, int64_t app, const std::string& text);
 +// The card's copy was refused (settingsBroken). Its record keeps the app's state and the hash of what was
 +// last synced, and says the card has no copy (card -1; no other record of a file has a hash then). So the
 +// contents last synced, put back, are unchanged and do not go over what the emulator changed since, and
 +// a mended file is an edit on the card. Without a record that counts (haveBase) none is left.
 +void cardRefused(Base* b, const std::string& key, bool haveBase);
 +// Whether a file's record counts with the card's copy as it is now (card: its state). Not when the refused
-+// copy was deleted: the app's then goes to the card, rather than being deleted too.
++// copy was deleted: the app's then goes to the card, rather than being deleted too. Nor a blank one (State{}):
++// a file still to be filled again on a side that was found empty, as never synced, but known to be the user's.
 +bool recordCounts(const State& s, int64_t card);
 +
 +// A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the

@@ -56905,10 +56905,10 @@ index 00000000000..e1824607779
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..64c4fee7891
+index 00000000000..433a850dbec
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
-@@ -0,0 +1,992 @@
+@@ -0,0 +1,1076 @@
 +#include <gtest/gtest.h>
 +
 +#include <algorithm>
@@ -56943,7 +56943,7 @@ index 00000000000..64c4fee7891
 +TEST(EmuSync, DeletionsGoAcross) {
 +    EXPECT_EQ(emusync::decide(true, 100, 200, 100, -1), Act::DeleteApp);    // deleted on the card
 +    EXPECT_EQ(emusync::decide(true, 100, 200, -1, 200), Act::DeleteCard);   // deleted by the emulator
-+    EXPECT_EQ(emusync::decide(true, 100, 200, 150, -1), Act::DeleteApp);    // deleted on the card, changed here: the card wins
++    EXPECT_EQ(emusync::decide(true, 100, 200, 150, -1), Act::ToCard);       // deleted on the card, changed here: kept, back there
 +    EXPECT_EQ(emusync::decide(true, 100, 200, -1, 300), Act::ToApp);        // deleted here, edited on the card
 +    EXPECT_EQ(emusync::decide(true, 100, 200, -1, -1), Act::None);          // gone from both
 +}
@@ -57900,6 +57900,90 @@ index 00000000000..64c4fee7891
 +    EXPECT_TRUE(r.base.empty());
 +    EXPECT_EQ(Act::ToApp, r.look(150, 400, r.synced));
 +    EXPECT_EQ(Act::ToCard, r.look(150, -1, ""));
++}
++
++// A file in step on both sides (the app's state 100, the card's 200) that is then deleted on the card, and
++// what the sync does with the app's copy, as emuSettingsSync asks it.
++namespace {
++struct Deleted {
++    std::string pkg = "org.dolphinemu.dolphinemu", rel = "shared_prefs/org.dolphinemu.dolphinemu_preferences.xml";
++    emusync::State s;
++    explicit Deleted(const std::string& synced) : s{100, 200, emusync::hash(emusync::dropLocalKeys(pkg, rel, synced))} {}
++    Act look(int64_t app, const std::string& text) {
++        emusync::appContents(&s, app, text);
++        emusync::appContents(&s, app, emusync::dropLocalKeys(pkg, rel, text));
++        return emusync::decide(emusync::recordCounts(s, -1), s.app, s.card, app, -1);
++    }
++};
++std::string dolphinPrefs(const std::string& volume, const std::string& sys) {
++    return "<map>\n    <int name=\"volume\" value=\"" + volume + "\" />\n" +
++           (sys.empty() ? "" : "    <string name=\"sysDirectoryVersion\">" + sys + "</string>\n") + "</map>\n";
++}
++}  // namespace
++
++TEST(EmuSync, DeletedOnTheCardButChangedInTheEmulatorGoesBack) {
++    Deleted d(dolphinPrefs("50", "a1"));
++    const std::string now = dolphinPrefs("80", "a1");
++    EXPECT_EQ(Act::ToCard, d.look(150, now));
++    // The record that leaves (the card's new state 300): the next sync does nothing, and deleted again there
++    // it goes in the emulator too.
++    d.s = {150, 300, emusync::hash(emusync::dropLocalKeys(d.pkg, d.rel, now))};
++    EXPECT_EQ(Act::None, emusync::decide(true, d.s.app, d.s.card, 150, 300));
++    EXPECT_EQ(Act::DeleteApp, d.look(150, now));
++}
++
++TEST(EmuSync, DeletedOnTheCardAndOnlySavedAgainIsDeleted) {
++    const std::string synced = dolphinPrefs("50", "a1");
++    Deleted d(synced);
++    EXPECT_EQ(Act::DeleteApp, d.look(150, synced));   // the same contents, a new time
++    EXPECT_EQ(150, d.s.app);                          // so while it must wait (the emulator runs) it stays so
++    EXPECT_EQ(Act::DeleteApp, emusync::decide(true, d.s.app, d.s.card, 150, -1));
++    EXPECT_EQ(Act::ToCard, d.look(160, dolphinPrefs("80", "a1")));   // but changed by then: kept
++}
++
++TEST(EmuSync, DeletedOnTheCardWithOnlyALocalKeyChangedIsDeleted) {
++    EXPECT_EQ(Act::DeleteApp, Deleted(dolphinPrefs("50", "a1")).look(150, dolphinPrefs("50", "")));     // Nano dropped it
++    EXPECT_EQ(Act::DeleteApp, Deleted(dolphinPrefs("50", "a1")).look(150, dolphinPrefs("50", "b2")));   // Dolphin updated
++    EXPECT_EQ(Act::ToCard, Deleted(dolphinPrefs("50", "a1")).look(150, dolphinPrefs("80", "b2")));
++}
++
++// Records of earlier builds: the hash of the text with its local keys, or none (then only the time is known).
++TEST(EmuSync, DeletedOnTheCardWithAnEarlierBuildsRecord) {
++    const std::string synced = dolphinPrefs("50", "a1");
++    Deleted d(synced);
++    d.s = {100, 200, emusync::hash(synced)};
++    EXPECT_EQ(Act::DeleteApp, d.look(150, synced));
++    d.s = {100, 200, 0};
++    EXPECT_EQ(Act::ToCard, d.look(150, synced));
++    d.s = {100, 200, 0};
++    EXPECT_EQ(Act::DeleteApp, d.look(100, synced));
++}
++
++// Nano pointed the app's copy at this card: not what was synced, so it is kept.
++TEST(EmuSync, DeletedOnTheCardAndPointedAtThisCardIsKept) {
++    const std::string synced = "<map>\n    <string name=\"dir\">/storage/1111-2222/emulator_config/m64plus</string>\n</map>\n";
++    const std::string now = emusync::repoint(synced, "AAAA-BBBB", [](const std::string&) { return true; });
++    ASSERT_NE(synced, now);
++    EXPECT_EQ(Act::ToCard, Deleted(synced).look(150, now));
++}
++
++// RetroArch's profiles deleted on the card and their refill cut off: a file not sent back yet has a blank
++// record. It is kept in the saved base (its key says it is the player's) and counts as never synced.
++TEST(EmuSync, AFileStillToBeFilledAgainIsKnownButNeverSynced) {
++    const std::string key = emusync::baseKey("1234-ABCD", "retroarch", "autoconfig/android/My Pad.cfg");
++    emusync::Base base;
++    base[key] = emusync::State{};
++    base = emusync::baseLoad(emusync::baseSave(base));
++    ASSERT_EQ(1u, base.count(key));
++    const emusync::State s = base[key];
++    auto look = [&s](int64_t app, int64_t card, bool preferApp) {
++        return emusync::decide(emusync::recordCounts(s, card), s.app, s.card, app, card, preferApp);
++    };
++    EXPECT_EQ(Act::ToCard, look(100, -1, false));   // sent back by the next sync
++    EXPECT_EQ(Act::ToApp, look(100, 200, false));   // put back on the card meanwhile: the card's wins
++    EXPECT_EQ(Act::ToCard, look(100, 200, true));   // but not with Keep This Device's
++    EXPECT_EQ(Act::None, look(-1, -1, false));      // gone from both
++    EXPECT_TRUE(emusync::recordCounts({100, 200, 0}, -1));   // an earlier build's record without a hash does count
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp
 new file mode 100644
