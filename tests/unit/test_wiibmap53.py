@@ -228,7 +228,7 @@ class Wiring(dual.Sections):
 
     def test_moves_with_esde_to_the_card(self):
         sd = self.left(REL_SDMOVE)
-        self.assertIn("staged = stageItems(bmap::labels::kEsdeRel, labels, \"game\") && staged;", sd)
+        self.assertIn("staged = stageItems(bmap::labels::kEsdeRel, labels, \"game\", bmap::labels::itemKey) && staged;", sd)
         self.assertLess(sd.index("stageItems(bmap::labels::kEsdeRel"), sd.index("if (!staged) {"))
         self.assertIn("unlink(bmap::labels::kInternalPath);", sd)
         # A newer Thimsy's file is neither moved nor removed (bmap::labels::fileMovable, ButtonLabels.FileMovable).

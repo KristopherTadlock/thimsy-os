@@ -410,6 +410,34 @@ TEST(SdAdopt, ButtonLabelsMergeByGame) {
     EXPECT_EQ(out.find("\"Other\""), std::string::npos);
     EXPECT_NE(out.find("\"arcade:sf2\""), std::string::npos);
     EXPECT_TRUE(sdadopt::itemsReadable(out));
+    // The labels left out are said, so that the move keeps a copy of them; none is when nothing was.
+    bool gaveWay = false;
+    ASSERT_EQ(sdadopt::mergeItems(card, mine, "game", &out, &gaveWay), sdadopt::Merge::Merged);
+    EXPECT_TRUE(gaveWay);
+    ASSERT_EQ(sdadopt::mergeItems(card, card, "game", &out, &gaveWay), sdadopt::Merge::Merged);
+    EXPECT_FALSE(gaveWay);
+}
+
+// Two entries with one key field can be two games (every disc.gdi was once "dreamcast:disc"): keyOf tells them
+// apart. Nano's go first, so that the labels' reader, which takes the last, has the card's win.
+TEST(SdAdopt, EntriesOfOneNameAndTwoGamesAreBothKept) {
+    const std::string card = "{\"items\":[{\"game\":\"dreamcast:disc\",\"rom\":\"shenmue\",\"labels\":{\"a\":\"Card\"}}]}";
+    const std::string mine = "{\"items\":[{\"game\":\"dreamcast:disc\",\"rom\":\"crazy taxi\",\"labels\":{\"a\":\"Drive\"}},"
+                             "{\"game\":\"dreamcast:shenmue\",\"rom\":\"shenmue\",\"labels\":{\"a\":\"Mine\"}}]}";
+    std::string out;
+    bool gaveWay = false;
+    ASSERT_EQ(sdadopt::mergeItems(card, mine, "game", &out, &gaveWay,
+                                  [](const njson::Value& it) { return it.getString("rom"); }),
+              sdadopt::Merge::Merged);
+    EXPECT_TRUE(gaveWay);   // the one game both have
+    njson::Value root;
+    ASSERT_TRUE(njson::parse(out, &root));
+    const njson::Value* items = root.find("items");
+    ASSERT_TRUE(items && items->isArray());
+    ASSERT_EQ(items->arr.size(), 2u);
+    EXPECT_EQ(items->arr[0].getString("rom"), "crazy taxi");
+    EXPECT_EQ(items->arr[1].getString("rom"), "shenmue");
+    EXPECT_EQ(out.find("\"Mine\""), std::string::npos);
 }
 
 // The card's ES-DE folder is what a move from this device left there when the power went: half of it, or

@@ -403,6 +403,8 @@ bool quickMenuMapRow(bool focusIsGame, const std::string& fgPkg, const std::vect
 std::string knownSystem(const Catalog& cat, const std::string& systemId);
 // The core's own id for a system (one of cm.systems, by the same aliases); "" when it plays none.
 std::string coreSystem(const CoreMap& cm, const std::string& systemId);
+// The nearest folder above the file at path that is(name) takes, its name in lowercase; "" for none.
+std::string nearestFolder(const std::string& path, const std::function<bool(const std::string&)>& is);
 std::string coreFromSo(const std::string& soPath);   // ".../snes9x_libretro_android.so" -> "snes9x"
 bool packageMatches(const std::string& entry, const std::string& pkg);   // gammapad's rule (NanoPackageMatch.h)
 bool isBrowserPackage(const std::string& list, const std::string& pkg,

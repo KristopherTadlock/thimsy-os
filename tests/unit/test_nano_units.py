@@ -582,7 +582,12 @@ class HostTests(util.TestCase):
                      # the wiibmap53 review: an empty file is no file, no file made for nothing, one row's
                      # edit clears what would still show over it, a newer file not moved to the card
                      "ButtonLabels.EmptyFileIsNoFile", "ButtonLabels.NoFileMadeForNothing",
-                     "ButtonLabels.RowEditsClearWhatWouldShow", "ButtonLabels.FileMovable"):
+                     "ButtonLabels.RowEditsClearWhatWouldShow", "ButtonLabels.FileMovable",
+                     # a label never on another game, nor an older one back after an edit
+                     "ButtonLabels.GenericFileNamesGoByTheirFolder", "ButtonLabels.AnArchivesMemberIsTheArchive",
+                     "ButtonLabels.LabelsSavedUnderAGenericNameStayTheirGames",
+                     "ButtonLabels.LabelsSavedUnderAnOldSystemOrMemberStayTheirGames", "ButtonLabels.ItemKey",
+                     "ButtonLabels.DoubledControlsAndGamesEditWhatIsShown"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_plain("labeledit")
         for name in ("ButtonLabelEdit.SelectStopsAtTheEnds", "ButtonLabelEdit.RowCommands",
@@ -870,6 +875,7 @@ class HostTests(util.TestCase):
         layouts.json.bak) never goes over an earlier one that holds something else."""
         proc = self.build_and_run_plain("sdadopt")
         for name in ("SdAdopt.ButtonLabelsMergeByGame",   # wiibmap53
+                     "SdAdopt.EntriesOfOneNameAndTwoGamesAreBothKept",
                      "SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
                      "SdAdopt.SetAsideLeavesWhatIsNotAFile", "SdAdopt.SetAsideIfSameLeavesAFileWrittenSince",
                      "SdAdopt.MergeKeepsTheCardsEntries", "SdAdopt.ADamagedCardCopyIsNotMerged", "SdAdopt.IndexVerdict",

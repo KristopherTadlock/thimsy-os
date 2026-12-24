@@ -1055,15 +1055,23 @@ void NanoMenu::esdeMoveStart() {
     // Nano's own files: one the card has already gets the entries it lacks (by game).
     // A damaged card copy does not stop the move: it is set aside, never written over. One that
     // cannot be read at all (not shown to be damaged) stops it, and is kept as it is.
-    auto stageItems = [&](const std::string& rel, const std::string& text, const char* key) {
+    auto stageItems = [&](const std::string& rel, const std::string& text, const char* key,
+                          std::string (*keyOf)(const njson::Value&) = nullptr) {
         if (!onCard(rel)) return stage(rel, text);
         std::string cardText, merged;
         if (!sdReadFileTwice(card + "/" + rel, &cardText)) {
             ALOGW("sdmove: %s on the card cannot be opened or read; it is kept, nothing moved", rel.c_str());
             return false;
         }
-        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged);
-        if (m == sdadopt::Merge::Merged) return stage(rel, merged);
+        // What the player typed (labels, names) and the card's own gives way to goes to Nano Backup: the
+        // internal copy is removed after the move. A scrape index fills again.
+        bool gaveWay = false;
+        const bool typed = rel != "nano/index.json";
+        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged, typed ? &gaveWay : nullptr, keyOf);
+        if (m == sdadopt::Merge::Merged) {
+            if (gaveWay && !sdWriteFile(backup + "/" + rel + ".internal", text, atomicfile::Sync::Folder)) return false;
+            return stage(rel, merged);
+        }
         if (m == sdadopt::Merge::CardDamaged) {
             // Damaged: read whole, but empty, cut short or not JSON (a write the card lost when the
             // device went off). It holds nothing Nano can use: set aside beside it, Nano's copy in
@@ -1104,7 +1112,7 @@ void NanoMenu::esdeMoveStart() {
         // lose the guard that keeps this Thimsy from writing it (wiibmap53 review).
         if (sdReadFile(bmap::labels::kInternalPath, &labels) && sdadopt::itemsReadable(labels) &&
             bmap::labels::fileMovable(labels))
-            staged = stageItems(bmap::labels::kEsdeRel, labels, "game") && staged;
+            staged = stageItems(bmap::labels::kEsdeRel, labels, "game", bmap::labels::itemKey) && staged;
         else if (access(bmap::labels::kInternalPath, F_OK) == 0)
             ALOGW("sdmove: %s does not read or is a newer Thimsy's; left where it is", bmap::labels::kInternalPath);
     }
@@ -1278,7 +1286,8 @@ bool NanoMenu::esdeSdTick() {
     // One Nano process does it (both look); not over a dialog, a scrape or another copy.
     bool scraping;
     { std::lock_guard<std::mutex> lk(mScrapeMutex); scraping = mScrapeRunning; }
-    if (mPs3DlgActive || scraping || !mScrapeMoveDst.empty() || mFileJobKind != 0 || !mBgScrapeRun.empty()
+    // Nor under an open Button Map: a label typed while the move runs would go to the file it removes.
+    if (mPs3DlgActive || bmapActive() || scraping || !mScrapeMoveDst.empty() || mFileJobKind != 0 || !mBgScrapeRun.empty()
         || !nanoscraper::newestWaitingRun().empty()) {
         mEsdeSdCheckMs = 0;
         return false;

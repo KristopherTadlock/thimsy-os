@@ -278,7 +278,8 @@
     "nano:NanoButtonLabels.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoButtonMapReaders.h",
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "nano:NanoSystemsHeal.h"
    ]
   },
   "NanoButtonLabels.h": {
@@ -6165,6 +6166,7 @@
     "gtest:gtest/gtest.h",
     "nano:NanoButtonLabels.h",
     "nano:NanoButtonMapReaders.h",
+    "nano:NanoJson.h",
     "nano:test/unit/nano_test_fs.h"
    ]
   },

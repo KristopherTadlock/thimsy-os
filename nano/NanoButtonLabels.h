@@ -37,6 +37,9 @@
 #include "NanoButtonMap.h"
 
 namespace android {
+namespace njson {
+class Value;
+}  // namespace njson
 namespace bmap {
 namespace labels {
 
@@ -68,19 +71,26 @@ const std::string* lookup(const LabelMap& m, const std::string& control,
 
 // One game's key in the labels file, "" when the game is not known (nothing to edit):
 //   "dolphin:<id3>"  a Wii or GameCube disc with an id (every region shares it, as games.json does)
-//   "psp:<disc id>"  a PSP game with a disc id
+//   "psp:<disc id>"  a PSP game with a disc id (not a homebrew's stock one, which many share)
 //   "arcade:<set>"   a game under an arcade core (fbneo, mamearcade, mame2003_plus)
 //   "<system>:<stem>" any other ROM: the file name without folder and last extension, ASCII letters
 //                    lower-cased, spaces collapsed, disc tokens ("(Disc 2)", "(Disk 2)", "(CD 2)",
 //                    "(Disc 1 of 2)", "(Disc A)", "(Side B)") removed, so moving a file or any disc of a
 //                    game keeps its labels. The system is the ROM's own (Context.keySystem: the game
 //                    list's folder, the same from Game Options and over the running game), else the
-//                    context's
+//                    context's. A file name every game's folder has ("EBOOT.PBP", "disc.gdi",
+//                    "Disc 1.chd") says nothing: the game's folder then names it. An item saved under
+//                    such a name before that is read as the game's its "rom" names (the
+//                    last one edited: the file kept no more)
 //   "app:<package>"  an app with no ROM
 // cat may be nullptr (the system id is then the context's, lower-cased).
 std::string gameKey(const ReaderEnv& env, const Context& ctx, const Catalog* cat);
-// The file part of rule 5 ("Final Fantasy VII (Disc 2).chd" -> "final fantasy vii").
+// The file part of rule 5 ("Final Fantasy VII (Disc 2).chd" -> "final fantasy vii"); an archive's member
+// ("Game.zip#Game.sfc", RetroArch's history) is the archive.
 std::string romStem(const std::string& romPath);
+// The key of an item of the file: its "game", with the file part as gameKey makes it now ("dreamcast:disc"
+// is "dreamcast:crazy taxi" by the item's "rom", "snes:game.zip#game" is "snes:game").
+std::string itemKey(const njson::Value& item);
 
 // Where the labels file is: <esdeDir>/nano/button_labels.json when esdeDir (the property) is set,
 // else kInternalPath.

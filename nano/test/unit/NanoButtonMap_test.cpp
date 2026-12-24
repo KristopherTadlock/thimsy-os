@@ -929,6 +929,18 @@ TEST(ButtonMapContext, LabelsKeyHasTheRomsOwnSystem) {
     const Context other = resolveContext(in, catalog());
     EXPECT_EQ("gamegear", other.keySystem);
     EXPECT_EQ("gamegear:sonic", labels::gameKey(env, other, nullptr));
+    // In a subfolder of the list's (Scan ROM Subfolders): the folder that names a system the core plays.
+    in.historyPath = "/storage/ABCD-1234/ROMs/GameGear/Hacks/Sonic.gg";
+    EXPECT_EQ("gamegear", resolveContext(in, catalog()).keySystem);
+    // A Quick Resume boot into such a game records no list; before RetroArch's history is written too.
+    ContextInputs qr = over("com.retroarch.aarch64");
+    qr.launchCore = m.coreSo;
+    qr.launchRom = qr.launchGame = "/storage/emulated/0/ROMs/gbc/Hacks/Pokemon Gold.gbc";
+    EXPECT_EQ("gbc:pokemon gold", labels::gameKey(env, resolveContext(qr, catalog()), &catalog()));
+    qr.historyNewer = true;
+    qr.historyCore = m.coreSo;
+    qr.historyPath = qr.launchRom;
+    EXPECT_EQ("gbc:pokemon gold", labels::gameKey(env, resolveContext(qr, catalog()), &catalog()));
     // The same path in its other spellings; an archive member is its archive.
     EXPECT_TRUE(sameRomPath("/sdcard/a/b.zip#c.bin", "/storage/emulated/0/a/b.zip"));
     EXPECT_TRUE(sameRomPath("/storage/self/primary/a.gb", "/storage/emulated/0/a.gb"));
