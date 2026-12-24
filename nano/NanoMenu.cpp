@@ -4093,10 +4093,11 @@ bool NanoMenu::threadLoop() {
                             }
                         }
                         // An emulator installed while the home is in front (a store finishing in the background):
-                        // it gets its ROM folders now, so it lists the games the first time it is opened. Not at
-                        // the list's first load (the home's start did it), nor with a game or app open or during
-                        // setup: closing it, and setup's end, do it.
-                        if (!newPkg.empty() && !prevPkgs.empty() && !mSetupWizardActive
+                        // it gets its ROM folders now, so it lists the games the first time it is opened. At any
+                        // change, not only a new name: one removed and installed again in a store is in both lists.
+                        // Not at the list's first load (the home's start did it), nor with a game or app open or
+                        // during setup: closing it, and setup's end, do it.
+                        if (!prevPkgs.empty() && !mSetupWizardActive
                                 && !property_get_bool("sys.gammaos.nano.app_launched", false)) {
                             hakuxFoldersFollow();
                             romSeedFollow();

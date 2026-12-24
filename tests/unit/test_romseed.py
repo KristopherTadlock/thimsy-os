@@ -97,14 +97,27 @@ class RomSeedTriggers(util.TestCase):
 
     def test_an_emulator_installed_with_the_home_in_front_is_seeded(self):
         """The same for one a store installs in the background after the user went back to the home. Not at the
-        app list's first load, during setup, or with a game or app open (closing it runs the follower)."""
+        app list's first load, during setup, or with a game or app open (closing it runs the follower). At any
+        change: an app removed and installed again in the store is in the list before and after."""
         (menu,) = shipped(self, "NanoMenu.cpp")
         start = menu.index("apps_generation bumped, refreshing Applications")
         handler = menu[start:menu.index("// GammaOS: Late-display re-probe.", start)]
-        self.assertIn("if (!newPkg.empty() && !prevPkgs.empty() && !mSetupWizardActive\n"
+        self.assertIn("if (!prevPkgs.empty() && !mSetupWizardActive\n"
                       "                                && !property_get_bool(\"sys.gammaos.nano.app_launched\", false)) {\n"
                       "                            hakuxFoldersFollow();\n"
                       "                            romSeedFollow();\n", handler)
+
+    def test_an_emulator_installed_again_is_not_taken_for_done(self):
+        """hakuX, or YabaSanshiro 2 (no grants), removed and installed again with no run between: systems and mounts
+        are as at the last finished run, so its key stopped the new one and the emulator had no folders until a
+        restart. The count of app changes is in both keys, before they are compared."""
+        for name, signature in (("NanoMenuHakux.cpp", "void NanoMenu::hakuxFoldersFollow() {"),
+                                ("NanoMenuRomSeed.cpp", "void NanoMenu::romSeedFollow() {")):
+            (text,) = shipped(self, name)
+            body = function_body(text, signature)
+            self.assertLess(
+                body.index('req.key += "\\n" + std::to_string(property_get_int32("sys.gammaos.nano.apps_generation", 0));'),
+                body.index("if (req.key == sDoneKey"), name)
 
 
 class RomSeedGlue(util.TestCase):

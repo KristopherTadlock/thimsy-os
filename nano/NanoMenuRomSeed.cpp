@@ -21,7 +21,7 @@
 //  - the home started, a game or app closed (an emulator that was running is tried again), the
 //    systems were saved (hakuxFoldersFollow's three places);
 //  - the background scan found a system's games in a folder that had none (copied in over USB, a card put in);
-//  - the first setup finished (it installs the emulators), an app was installed with the home in front.
+//  - the first setup finished (it installs the emulators), an app was installed or removed with the home in front.
 // Nothing runs per frame: the key of the last finished run stops a repeat before any thread starts.
 
 #define LOG_TAG "NanoMenu"
@@ -500,6 +500,9 @@ void NanoMenu::romSeedFollow() {
     struct stat ug;
     if (stat(kUriGrantsFile, &ug) == 0)
         req.key += "\n" + std::to_string((long long)ug.st_mtim.tv_sec) + "." + std::to_string((long long)ug.st_mtim.tv_nsec);
+    // An app installed or removed since: an emulator installed again has lost its settings, and one that holds
+    // no grants (YabaSanshiro 2, Flycast) changes nothing else here when no run came between.
+    req.key += "\n" + std::to_string(property_get_int32("sys.gammaos.nano.apps_generation", 0));
     bool again = false;   // the same key, but a settings file the last run did without is there now
     {
         std::vector<std::pair<std::string, std::string>> await;
