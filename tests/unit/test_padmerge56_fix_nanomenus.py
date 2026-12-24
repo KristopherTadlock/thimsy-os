@@ -595,8 +595,8 @@ class ExtPadsPass(unittest.TestCase):
                 "controllers in the order they see them.")
         self.assertIn(f'kControllerEnableDesc =\n    "{text}";', ps3)
         leaf = function_text(ps3, "void NanoMenu::buildGpControllers(Ps3Level& out) {")
-        self.assertIn('gpLeaf(out, "Controller Enable", nullptr, 5);\n'
-                      '    out.items.back().desc = kControllerEnableDesc;', leaf)
+        self.assertIn('if (gpLeaf(out, "Controller Enable", nullptr, 5)) '
+                      'out.items.back().desc = kControllerEnableDesc;', leaf)
         header = new_file(self.patch, f"{NANO}/NanoExtPads.h")
         self.assertIn(f'"{text}",', header.split("kStrings[] = {", 1)[1])
 
