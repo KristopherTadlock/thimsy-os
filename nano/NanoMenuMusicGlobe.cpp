@@ -79,9 +79,13 @@ static const char* SCENE_FS =
     "uniform vec3 uSun;\n"
     "uniform sampler2D uDay, uNight, uClouds;\n"
     "uniform float uStars, uNightBri, uRim, uHalo, uSunBri, uSunHalo, uNightLift, uHaloFall, uDayK, uGlint;\n"
+    "uniform vec2 uCut;\n"
     "const float PI = 3.14159265;\n"
+    // atan() jumps by a whole turn along one meridian. The maps repeat, but the GPU takes the jump for a
+    // picture shrunk to a dot and draws a line in the map's average colour there. uCut.x = -1 puts that
+    // meridian on the other side of the earth; uCut.y keeps the map where it is.
     "vec2 erUV(vec3 n){\n"
-    "  float u = atan(n.z, n.x) * (0.1591549) + 0.5;\n"
+    "  float u = atan(n.z * uCut.x, n.x * uCut.x) * (0.1591549) + uCut.y;\n"
     "  float v = acos(clamp(n.y, -1.0, 1.0)) * (0.3183099);\n"
     "  return vec2(u, v);\n"
     "}\n"
@@ -115,7 +119,7 @@ static const char* SCENE_FS =
     "      vec3 termGlow = vec3(0.11,0.06,0.035) *\n"
     "         (fallstep(0.32,-0.02,ndl) * (1.0 - fallstep(-0.02,-0.42,ndl)));\n"  // wider twilight band
     "      col = mix(nightC, dayC, day) + termGlow * 0.7 * uNightLift;\n"
-    "      vec3 V = normalize(uEye - p);\n"
+    "      vec3 V = -rd;\n"                // p lies on the ray from the eye
     "      vec3 H = normalize(V + uSun);\n"
     "      float lum = dot(alb, vec3(0.299,0.587,0.114));\n"
     "      float wmask = clamp((alb.b - lum) * 4.0 + (0.22 - lum) * 2.5, 0.0, 1.0);\n"  // rough ocean
@@ -217,7 +221,7 @@ static const char* COMP_FS =
 // ---------------------------------------------------------------------------
 static bool sReady = false, sTried = false;
 static GLuint sSceneProg = 0, sBrightProg = 0, sBlurProg = 0, sCompProg = 0;
-static GLint scAPos, scEye, scFwd, scRight, scUp, scTanHF, scAspect, scSun,
+static GLint scAPos, scEye, scFwd, scRight, scUp, scTanHF, scAspect, scSun, scCut,
              scDay, scNight, scClouds, scStars, scNightBri, scRim, scHalo, scSunBri, scSunHalo, scNightLift, scHaloFall, scDayK, scGlint;
 static GLint brAPos, brTex, brThresh;
 static GLint blAPos, blTex, blStep;
@@ -376,6 +380,7 @@ bool init() {
     scTanHF   = glGetUniformLocation(sSceneProg, "uTanHF");
     scAspect  = glGetUniformLocation(sSceneProg, "uAspect");
     scSun     = glGetUniformLocation(sSceneProg, "uSun");
+    scCut     = glGetUniformLocation(sSceneProg, "uCut");
     scDay     = glGetUniformLocation(sSceneProg, "uDay");
     scNight   = glGetUniformLocation(sSceneProg, "uNight");
     scClouds  = glGetUniformLocation(sSceneProg, "uClouds");
@@ -518,7 +523,7 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     float aspect = (float)fw / (float)fh;
     float starsOn = 1.0f;   // stars in every scene (user request; was off on scene 0)
 
-    // ---- pass 1: ray-march the scene -> sScene (full-res, display-toned) ----
+    // ---- pass 1: ray-march the scene -> sScene (half-res, display-toned) ----
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glBindFramebuffer(GL_FRAMEBUFFER, sScene.fb);
@@ -532,6 +537,9 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     glUniform1f(scAspect, aspect);
     const float* sun = kGlobeSceneSun[sScn];   // the real per-scene sun/light direction
     glUniform3f(scSun, sun[0], sun[1], sun[2]);
+    // The meridian where atan() jumps goes to the side of the earth away from the eye (see erUV).
+    const bool flip = eye[0] < 0.0f;
+    glUniform2f(scCut, flip ? -1.0f : 1.0f, flip ? 0.0f : 0.5f);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, sTexDay);    glUniform1i(scDay, 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, sTexNight);  glUniform1i(scNight, 1);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, sTexClouds); glUniform1i(scClouds, 2);
@@ -551,7 +559,7 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     glUniform1f(scSunHalo, TUNE_SUNHALO * (1.0f + bass * 0.30f));
     fullQuad(scAPos);
 
-    // ---- pass 2: bright-pass -> sHalfA (half-res) ----
+    // ---- pass 2: bright-pass -> sHalfA (half the scene, a quarter of the frame) ----
     glBindFramebuffer(GL_FRAMEBUFFER, sHalfA.fb);
     glViewport(0, 0, sHalfA.w, sHalfA.h);
     glUseProgram(sBrightProg);

@@ -52,17 +52,20 @@ static const char* VS_GLOBE =
     "attribute vec2 p;\n"
     "void main(){ gl_Position = vec4(p, 0.0, 1.0); }\n";
 
-// Ray-marched Earth. VERBATIM translation of the web fragment shader
+// Ray-marched Earth. Translation of the web fragment shader
 // (index.html 10303-10337): per-pixel unit-sphere intersection from uCenter/uR/
 // uRes, normal rotated by rotY(uLon)*rotX(-uLat), day/night/clouds equirect
 // sampling, day-night terminator, fresnel atmosphere rim, and the space +
-// atmosphere halo outside the disc.
+// atmosphere halo outside the disc. One difference: rotY(uLon) is an addition to
+// the longitude. atan() jumps by a whole turn along one meridian, where the GPU
+// takes the smallest mipmap (the web has none) and draws a line in the map's
+// average colour; so that meridian lies opposite the middle of the picture, and
+// not on the date line, which is in view for the zones around the Pacific.
 static const char* FS_GLOBE =
     "precision highp float;\n"
     "uniform vec2 uRes; uniform vec2 uCenter; uniform float uR; uniform float uLon; uniform float uLat;\n"
     "uniform sampler2D uDay, uNight, uClouds;\n"
     "const float PI=3.14159265;\n"
-    "mat3 rotY(float a){ float s=sin(a),c=cos(a); return mat3(c,0.,-s, 0.,1.,0., s,0.,c); }\n"
     "mat3 rotX(float a){ float s=sin(a),c=cos(a); return mat3(1.,0.,0., 0.,c,s, 0.,-s,c); }\n"
     // smoothstep(hi, lo, x) by its own formula: GLSL ES leaves it undefined with the higher edge first.
     "float fallstep(float hi, float lo, float x){ float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);\n"
@@ -80,9 +83,9 @@ static const char* FS_GLOBE =
     "  }\n"
     "  float z=sqrt(max(0.,1.0-r2));\n"
     "  vec3 N=vec3(d.x,-d.y,z);\n"
-    "  vec3 G=rotY(uLon)*rotX(-uLat)*N;\n"
+    "  vec3 G=rotX(-uLat)*N;\n"
     "  float lat=asin(clamp(G.y,-1.,1.));\n"
-    "  float lon=atan(G.x,G.z);\n"
+    "  float lon=atan(G.x,G.z)+uLon;\n"
     "  vec2 tuv=vec2(lon/(2.0*PI)+0.5, 0.5 - lat/PI);\n"
     "  vec3 day=texture2D(uDay,tuv).rgb;\n"
     "  vec3 night=texture2D(uNight,tuv).rgb;\n"
