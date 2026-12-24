@@ -46,9 +46,15 @@ pub fn sub_spans(spans: &[Span], start: u64, len: u64) -> Vec<Span> {
     out
 }
 
+/// A read error that says which file it was: the user may have a package on
+/// a USB stick, and "Input/output error" alone names neither.
+fn reading(path: &Path, e: io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("reading {}: {e}", path.display()))
+}
+
 /// Read + Seek over several files, or ranges of files, laid end to end.
 pub struct MultiVolume {
-    parts: Vec<(File, u64, u64)>, // file, offset in it, length
+    parts: Vec<(PathBuf, File, u64, u64)>, // path, file, offset in it, length
     starts: Vec<u64>,
     len: u64,
     pos: u64,
@@ -70,7 +76,7 @@ impl MultiVolume {
             let f = File::open(&s.path).with_context(|| format!("opening {}", s.path.display()))?;
             starts.push(len);
             len = crate::util::add(len, s.len)?;
-            parts.push((f, s.offset, s.len));
+            parts.push((s.path.clone(), f, s.offset, s.len));
         }
         if parts.is_empty() {
             bail!("no archive volumes given");
@@ -97,11 +103,12 @@ impl Read for MultiVolume {
         }
         // The last part starting at or before pos (skipping empty ones).
         let i = self.starts.partition_point(|&s| s <= self.pos) - 1;
-        let (f, off, l) = &mut self.parts[i];
+        let (path, f, off, l) = &mut self.parts[i];
         let within = self.pos - self.starts[i];
         let n = ((*l - within) as usize).min(buf.len());
-        f.seek(SeekFrom::Start(*off + within))?;
-        let got = f.read(&mut buf[..n])?;
+        f.seek(SeekFrom::Start(*off + within))
+            .map_err(|e| reading(path, e))?;
+        let got = f.read(&mut buf[..n]).map_err(|e| reading(path, e))?;
         self.pos += got as u64;
         Ok(got)
     }
@@ -205,6 +212,31 @@ mod tests {
         let mut b = [0u8; 20];
         mv.read_exact(&mut b).unwrap();
         assert_eq!(&b[..], &data[2990..3010]);
+    }
+
+    /// A folder stands for a file that can't be read: Windows refuses to open
+    /// it, the others to read it.
+    #[test]
+    fn a_file_that_cannot_be_read_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("x.tar.001");
+        std::fs::write(&good, [7u8; 100]).unwrap();
+        let bad = dir.path().join("x.tar.002");
+        std::fs::create_dir(&bad).unwrap();
+        let spans = [
+            Span::whole(&good).unwrap(),
+            Span {
+                path: bad.clone(),
+                offset: 0,
+                len: 100,
+            },
+        ];
+        let err: anyhow::Error = match MultiVolume::open_spans(&spans) {
+            Ok(mut mv) => mv.read_to_end(&mut Vec::new()).unwrap_err().into(),
+            Err(e) => e,
+        };
+        let msg = format!("{err:#}");
+        assert!(msg.contains(&bad.display().to_string()), "{msg}");
     }
 
     #[test]
