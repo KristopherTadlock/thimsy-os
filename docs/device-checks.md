@@ -79,6 +79,10 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **Waves over a game, then closed; the DSi theme with the XMB Wave background on two screens (R-33).** Smooth, no
   flicker.
 - [ ] **Button Map (R-27, R-49).** With two pads, one unplugged while open; the Classic Controller's map with labels.
+- [ ] **MAME's own button settings in the Button Map (R-168).** In MAME's input menu set Street Fighter II's P1 Button 1 by
+  pressing L, then R, quickly, and quit: the map shows Weak Punch on no pad button and names `sf2.cfg`. Then set it to R2 and
+  to D-pad Up, and Ehrgeiz's Button 1 to R2, and keep `sf2.cfg` and `ehrgeiz.cfg` from `saves/MAME/mame/cfg`: they show how
+  MAME writes a trigger, which the map cannot read yet.
 - [ ] **Dual Screen (R-56).** Change the main screen under PPSSPP or Dolphin.
 - [ ] **Dolphin (R-94, R-116).** The changed Wii layouts, Metroid Prime 3 and Super Paper Mario included; a rumble setting
   you made yourself in Wii Remote 1 is kept.
@@ -128,6 +132,12 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **Sound over a sleep (R-157, Linux).** Sleep and wake several times during a RetroArch game and during PPSSPP: the sound
   goes on. Plug HDMI in at the home and during a game, with Audio Output on Monitor: the TV has sound within seconds, and
   unplugged the speaker has it again.
+- [ ] **Sound in Dual Screen (R-167, RG ARC-D with a TV).** Audio Output on Monitor, start a RetroArch game. Main Screen on the
+  monitor: the TV has the sound, Built-in Speakers moves it to the handheld, and so does unplugging. Main Screen on the
+  built-in screen: the handheld has it.
+- [ ] **Power on with a USB headset plugged in (R-167).** `cat /proc/asound/cards` shows HDMI as 0, rk817 as 1 and USB as 2 or
+  higher, and the speaker plays.
+- [ ] **The Bluetooth sound helper dies (R-167).** Headphones playing, `kill -9` thimsy-btaudio: the speaker plays in about 5 s.
 - [ ] **TV recordings with AC-3 sound (Linux).** One with AC-3 and one with E-AC-3, with a few seeks: clean, and in time with the
   picture.
 - [ ] **7z archives and memory (R-158).** On the Cube one with a solid block over 512 MiB unpacks. On a 1 GB device one of about
