@@ -24,6 +24,16 @@ device tests we need and we can do them later"). New ones are added here as the 
   moved back to internal storage twice. No file is lost, and an original goes only when its copy is whole.
 - [ ] **File Explorer (R-59, R-81, R-117).** A big copy to the card; zip and 7z extracted to and compressed on it; delete
   a file with a very long name: its whole question fits on the screen.
+- [ ] **File Explorer and whole drives (R-161).** `..` and a card's row offer no Move, Rename or Delete, and `storage` at `/` no
+  Copy. The delete question shows the full path in the XMB, DSi and Minima themes. A folder on a share pasted into itself by
+  way of `/storage/<share>` is refused; so is a Move into the folder the file is in, and it can still be pasted elsewhere.
+- [ ] **Deletes on a network share (R-161).** With the server off, Information, Rename and deleting a video keep the menu
+  moving. Delete a large photo folder and start a game at once: refused, then it works. Server unplugged during that:
+  "Delete failed." after about 30 s, then games start. On a read-only share, delete the song that plays: "Delete failed.",
+  and the playlists still have it.
+- [ ] **WatermelonDS's layouts (R-160).** With emulator files on the card, remove a comma inside a layout in
+  `emulator_config/watermelonds/app/files/layouts.json` on a PC, then start WatermelonDS: all layouts are there, and the
+  broken file is beside it as `.bak`.
 - [ ] **A card pulled while in use, then put back (R-123).** It comes back. Linux: also with a cloned card beside it.
 - [ ] **Quick Resume (R-131).** With a state, with a battery save only, and with SaveRAM Compression on. The save is as it was.
 - [ ] **System Update from the card (R-125, Android).** It installs; a damaged package is refused before Install.
@@ -101,6 +111,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   picture.
 - [ ] **7z archives and memory (R-158).** On the Cube one with a solid block over 512 MiB unpacks. On a 1 GB device one of about
   400 MiB is refused in words, or unpacks, and Nano goes on running either way.
+- [ ] **USB Debugging switched on with a PC connected (R-159).** ARC with a card in slot 2, then unplug the cable:
+  `/proc/mounts` lists no drive under `/run/thimsy/mtp/` (that folder itself stays).
 - [ ] **Power off and reboot with a game running (R-12).** The game saves, and it takes a few seconds at most.
 - [ ] **Quick Menu, quickly (R-10, R-29).** Open, close and open it again over a game; hide it while the game changes its
   resolution.
