@@ -217,6 +217,7 @@ struct StallLook {
                                    // in its process too: only the ones written lately are watched)
     bool filesUnread = false;      // some of them could not be looked at (lookFailed): one that is not
                                    // in files may still be open
+    bool canReset = true;          // the caller can set the USB functions up again at this look
 };
 
 // A transfer to the Cube that stopped and never ends. On the RG Cube the MTP host sometimes stops
@@ -230,7 +231,8 @@ struct StallLook {
 // progress). A quiet host with no file open while the card is busy (a create waiting behind its
 // writeback) is no ended transfer: the watchdog stays armed for the next file. Any byte of progress
 // starts the count again. Then one reset, and none until files move
-// again (and at most one per kStallRetryMs).
+// again. A copy stuck again within kStallRetryMs of a reset, or while the functions cannot be set up
+// (StallLook::canReset), stays watched and is reset once that is over, if it is still stuck then.
 //
 // Several files may be watched, as the host's process does other work too and nothing says which file
 // is MTP's. One that closes is no longer watched, and the others still are; one opened meanwhile is

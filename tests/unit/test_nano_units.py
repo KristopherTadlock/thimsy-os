@@ -1911,7 +1911,9 @@ class UsbDockWiring(util.TestCase):
                                                                        "NanoMenuInput.cpp"))
         self.assertIn("    if (mMtpStall.update(look, now)) {\n", mtp)
         stuck = mtp[mtp.index("    if (mMtpStall.update(look, now)) {\n"):mtp.index("    } else if (mMtpStall.takeStopNotice()) {\n")]
-        self.assertIn("            usbApplyAsync(usbModeProp());\n", stuck)
+        self.assertIn("        usbApplyAsync(usbModeProp());\n", stuck)
+        # The watchdog is told whether that can be done now, so a reset is put off and not lost.
+        self.assertIn("    look.canReset = mUsbOnline && mUsbRoleOk && !mUsbApplying;\n", mtp)
         self.assertIn("        look.files = mtpHostWriteFiles(pid, &look.filesUnread);\n", mtp)
         # Test 48: "stopped" is logged once per stop, after kStallNoticeMs with no progress, not at
         # every pause of a copy the card throttles.
