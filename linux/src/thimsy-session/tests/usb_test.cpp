@@ -833,6 +833,41 @@ TEST(UsbModule, TheDebugLinkIsAdoptedWithItsConnection) {
     EXPECT_TRUE(none.io->count("debuglink up"));
 }
 
+// Nano's keys are written when they change, not at each look at the UDC (once a second while a
+// connection is up): each write wakes the session itself and every program that watches the folder.
+TEST(UsbModule, AConnectionThatStaysAsItIsWritesNoKey) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    for (const char* k : {usb::kStateKey, usb::kResponderKey, usb::kDebugStateKey}) {
+        const std::string file = r.svc.root() + "/run/thimsy/props/" + k;
+        struct stat before, after;
+        ASSERT_EQ(stat(file.c_str(), &before), 0);
+        r.advance(usb::kPollMs);
+        ASSERT_EQ(stat(file.c_str(), &after), 0);
+        EXPECT_EQ(before.st_ino, after.st_ino);   // a write is a new file renamed over the old one
+    }
+}
+
+// umtprd cannot be started (no memory for a child, /run full): nothing runs, so the drives are let go
+// and an eject meets no bind, and it is tried again after the back-off.
+TEST(UsbModule, AResponderThatCannotStartLetsTheDrivesGoAndIsTriedAgain) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("AAAA-0001", "usb", false));
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.svc.failSpawn = true;
+    r.cable("SDP=1\n");
+    EXPECT_EQ(r.key(usb::kStateKey), "failed:start");
+    EXPECT_EQ(r.key(usb::kResponderKey), "");
+    ASSERT_FALSE(r.io->calls.empty());
+    EXPECT_EQ(r.io->calls.back(), "unbindslot 5");
+    r.svc.failSpawn = false;
+    r.advance(usb::retryDelay(1));
+    EXPECT_EQ(r.svc.spawned.size(), 1u);
+    EXPECT_EQ(r.key(usb::kStateKey), "connecting");
+}
+
 // The slot's bind is as strict as the drive's own mount: its remount drops what it does not name, and a
 // link on an ext4 card was followed off the card through File Transfer.
 TEST(UsbSlotMount, IsAsStrictAsTheDrivesOwnMount) {

@@ -16,6 +16,16 @@ namespace session {
 
 using namespace usb;
 
+namespace {
+
+// Written only on a change: a write of the same value still wakes every reader of the folder, and a
+// connection is looked at once a second.
+void putKey(Context& ctx, const char* key, const std::string& value) {
+    if (ctx.store().get(key) != value) ctx.store().set(key, value);
+}
+
+}  // namespace
+
 void UsbModule::declare(Declarations& d) {
     d.verb(kVerbPrefix)
         .uevents("extcon")
@@ -62,17 +72,13 @@ bool UsbModule::ensureSupported(Context& ctx, bool event) {
             retryable_ = true;
         }
     }
-    // Written only on a change: a write of the same value still wakes every reader of the folder.
-    const auto put = [&ctx](const char* key, const std::string& value) {
-        if (ctx.store().get(key) != value) ctx.store().set(key, value);
-    };
-    put(kSupportedKey, supported ? "1" : "0");
+    putKey(ctx, kSupportedKey, supported ? "1" : "0");
     conn_ = Connection(supported, gadget_.cable == "udc");
     if (!supported) {
         if (why != unsupportedWhy_) ctx.log("no file transfer: " + why);
         unsupportedWhy_ = why;
-        put(kStateKey, "");
-        put(kResponderKey, "");
+        putKey(ctx, kStateKey, "");
+        putKey(ctx, kResponderKey, "");
         if (retryable_ && retriesLeft_ > 0) {
             --retriesLeft_;
             ctx.setTimerIn(kTick, kSupportedRetryMs);
@@ -404,16 +410,16 @@ void UsbModule::run(Context& ctx) {
 
 void UsbModule::publish(Context& ctx) {
     if (!conn_.supported()) {
-        ctx.store().set(kStateKey, "");
-        ctx.store().set(kResponderKey, "");
-        ctx.store().set(kDebugStateKey, "off");
+        putKey(ctx, kStateKey, "");
+        putKey(ctx, kResponderKey, "");
+        putKey(ctx, kDebugStateKey, "off");
         return;
     }
     // The responder first: whoever sees the state change then reads the pid that goes with it
     // (Nano's transfer counters; a reader that saw "unplugged" must not find the old pid).
-    ctx.store().set(kResponderKey, conn_.responder() > 0 ? std::to_string(conn_.responder()) : "");
-    ctx.store().set(kStateKey, conn_.state());
-    ctx.store().set(kDebugStateKey, debugState(debug_, conn_.configured()));
+    putKey(ctx, kResponderKey, conn_.responder() > 0 ? std::to_string(conn_.responder()) : "");
+    putKey(ctx, kStateKey, conn_.state());
+    putKey(ctx, kDebugStateKey, debugState(debug_, conn_.configured()));
 }
 
 std::unique_ptr<Module> makeUsbModule() { return std::unique_ptr<Module>(new UsbModule()); }
