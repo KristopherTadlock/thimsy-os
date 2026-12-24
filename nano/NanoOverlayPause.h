@@ -861,12 +861,14 @@ class PauseQueue {
     uint64_t mDoneWatermark = 0;
 };
 
-// How long the launch of an app waits for a Close Game of the same app that is still under way.
-constexpr int kCloseBeforeLaunchMs = 8000;
+// How long the launch of an app waits for a close of the same app that is still under way. Longer than the
+// two waits a quit to the launcher can hold: 10 s for RetroArch's save (kEscWaitMs), and dumpsys' own 10 s.
+constexpr int kCloseBeforeLaunchMs = 12000;
 
-// The apps Close Game is ending now (GamePause::closeGame, off the render thread, while the home is up
-// already). The next game picked there is often one of the same app (RetroArch): started before the close
-// is through, it would be ended by it, so its launch waits (GamePause::waitClosed). Any thread.
+// The apps being ended now, off the render thread, while the home is up already: by Close Game
+// (GamePause::closeGame) or a quit to the overlay launcher (overlayQuitToHome). The next game picked there
+// is often one of the same app (RetroArch): started before the close is through, it would be ended by it,
+// so its launch waits (GamePause::waitClosed). Any thread.
 class ClosesUnderWay {
  public:
     void begin(const std::string& pkg) {

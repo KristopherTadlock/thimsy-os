@@ -2399,7 +2399,14 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
             std::string p = pkg;
             const overlaypause::Target heldTarget = overlayHoldTarget();
             const uint32_t launchGen = mLaunchGen.load();
+            // The launcher is up already: a game of the same app picked there waits for this close, or it
+            // would start in the app that ends, or be ended by the force-stop (GamePause::waitClosed).
+            nanoplat::get().pause->closeBegins(p);
             std::thread([this, p, isGame, held, heldTarget, launchGen]() {
+                struct CloseEnds {   // on every way out
+                    const std::string& pkg;
+                    ~CloseEnds() { nanoplat::get().pause->closeEnds(pkg); }
+                } closeEnds{p};
                 if (isGame) {
                     const std::set<int> pids = overlayGetPids(p.c_str());   // before the ESC, as overlayCloseRunningApp
                     // The pause lets the ESC through first (lifecycle: the game has its focus back;
@@ -2409,13 +2416,14 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
                     // The ESC RetroArch answers is PhoneWindowManager's (overlay_esc), and the input gate
                     // drops even that one while it is shut: opened for the wait, re-sent early as in
                     // overlayCloseRunningApp, then shut again for the launcher. A launch the user made
-                    // from the launcher meanwhile owns the gate and the screen: this ends there.
+                    // from the launcher meanwhile owns the gate and the screen: no more ESC then, only the
+                    // wait, as the next RetroArch game starts once this one has saved and gone.
                     property_set("sys.gammaos.nano.drop_input", "0");
                     property_set("sys.gammaos.nano.overlay_esc", "1");
-                    for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && overlayAnyAlive(pids) &&
-                                    mLaunchGen.load() == launchGen; i++) {
+                    for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && overlayAnyAlive(pids); i++) {
                         usleep(100000);
-                        if (i == 15 || i == 35) property_set("sys.gammaos.nano.overlay_esc", "1");
+                        if ((i == 15 || i == 35) && mLaunchGen.load() == launchGen)
+                            property_set("sys.gammaos.nano.overlay_esc", "1");
                     }
                     if (mLaunchGen.load() != launchGen) return;
                     if (property_get_bool("sys.gammaos.nano.show_overlay", false))
@@ -3108,8 +3116,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                     return;
             }
         }
-        // Close Game brings the home up before the close is through. A game of the same app picked there
-        // meanwhile (the next RetroArch game) starts after it, or the close would end the new game.
+        // Close Game and Home held bring the home up before the close is through. A game of the same app
+        // picked there meanwhile (the next RetroArch game) starts after it, or the close would end the new game.
         if (startsApp) nanoplat::get().pause->waitClosed(pkg, overlaypause::kCloseBeforeLaunchMs);
         const int cleanCloseMs = startsApp ? nanoseam::overlaylaunch::cleanCloseMs(pkg) : 0;
         if (cleanCloseMs > 0 && !backgroundHas(pkg)) overlayWaitCleanClose(pkg, cleanCloseMs);

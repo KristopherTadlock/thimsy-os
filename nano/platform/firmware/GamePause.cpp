@@ -337,6 +337,8 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         if (nanoappctl::closesCleanly(package)) terminate(package, madeNs);
         closing_.end(package);
     }
+    void closeBegins(const std::string& package) override { closing_.begin(package); }
+    void closeEnds(const std::string& package) override { closing_.end(package); }
     bool waitClosed(const std::string& package, int timeoutMs) override {
         if (closing_.waitEnded(package, timeoutMs)) return true;
         ALOGW("pause: the close of %s is still under way after %d ms", package.c_str(), timeoutMs);
