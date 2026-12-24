@@ -83,17 +83,24 @@ own. Put its aarch64 program (executable: `chmod +x`) in a folder of its own und
 A user definition runs a program under its own folder
 (`/storage/.config/thimsy/emulators/<id>/`); it may not set `LD_PRELOAD`
 (the session preloads the hook itself, `hook: preload`). `cwd` is the folder
-the program starts in, for one that reads and writes beside itself; Nano makes
-it at the launch when it is the definition's own `config.home`. Its
+the program starts in, for one that reads and writes beside itself. Its
 `defaults` are never read (one in a shipped definition's place keeps the
 shipped `defaults`), so pick the emulator in Game Systems once. `packages` is
 the Android name it stands for in the library's files, and Game Systems offers
 it in that app's place: name an app its list has for the system (melonDS's
 `me.magnum.melonds` for `nds`), as the list has no row for any other name. A name a
 shipped emulator already stands for stays that one's. The program keeps
-its settings and saves under its own config home. BIOS files an emulator
-needs are yours to put in its folder: Install Your Own BIOS Files knows the
-shipped emulators' folders only.
+its settings and saves under its own `config.home`: a folder directly in
+`/storage/.config`, which is made at the first launch, or one in
+`/storage/.local/share`. It can write those, its program folder,
+`/storage/.cache` and the games' storage; anywhere else in `/storage` it cannot
+make a file. Over SSH you are root. A settings folder in `/storage/.config` that
+you made yourself is given to `nano` at the next launch, with what is in it, so
+the program can write there. Files you copy into it later, and those in the
+program folder, stay root's: the program can read them but not change them until
+you run `chown -R nano:nano` on the folder.
+BIOS files an emulator needs are yours to put in its folder: Install Your Own
+BIOS Files knows the shipped emulators' folders only.
 
 A web browser of your own has `"kind": "app"` and `"browser": true`, and an
 entry whose `argv` has the item `"{url}"`: Internet Browser and Internet Search

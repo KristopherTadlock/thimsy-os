@@ -5,9 +5,13 @@
 // each kind, the id maps, every kind of drive, what each failing step does, and the order the child
 // mounts in. The system calls are fakes that record what they are asked.
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <map>
 #include <memory>
@@ -121,7 +125,12 @@ class FakeViews : public ViewSys {
     int makeFolder(const std::string& path, unsigned uid, unsigned gid, mode_t mode) override {
         char m[8];
         snprintf(m, sizeof m, "%o", static_cast<unsigned>(mode));
-        return t.record("folder " + path + " " + std::to_string(uid) + ":" + std::to_string(gid) + " " + m);
+        const int e = t.record("folder " + path + " " + std::to_string(uid) + ":" + std::to_string(gid) + " " + m);
+        if (e == 0) missing.erase(path);
+        return e;
+    }
+    int giveFolder(const std::string& path, unsigned uid, unsigned gid) override {
+        return t.record("give " + path + " " + std::to_string(uid) + ":" + std::to_string(gid));
     }
     int cloneTree(int folder, int* tree) override {
         if (int e = t.record("clone " + names[folder])) return e;
@@ -259,6 +268,18 @@ TEST(LaunchViewPlan, AParentComesBeforeItsChildrenAndTheConfigFolderIsNoView) {
 TEST(LaunchViewPlan, OnlyTheUsersOwnDefinitionOpensItsFolder) {
     EXPECT_EQ(Bench::plan("standalone", "mine", true).emulatorId, "mine");
     EXPECT_EQ(Bench::plan("standalone", "mine", false).emulatorId, "");
+}
+
+TEST(LaunchViewPlan, TheSettingsFolderAUsersDefinitionNames) {
+    EXPECT_EQ(userEmulatorHome("/storage/.config/exampleds"), "/storage/.config/exampleds");   // the README's
+    EXPECT_EQ(userEmulatorHome("/storage/.config/Example DS/"), "/storage/.config/Example DS");
+    for (const char* other : {"", "/storage/.config", "/storage/.config/", "/storage/.config/thimsy",
+                              "/storage/.config/thimsy/", "/storage/.config/thimsy/ssh", "/storage/.config/a/b",
+                              "/storage/.config/.a", "/storage/.config/..", "/storage/.configs",
+                              "/storage/.config/ppsspp",   // every launch has it
+                              "/storage/.local/share/exampleds", "/storage/exampleds", "/etc"}) {
+        EXPECT_EQ(userEmulatorHome(other), "") << other;
+    }
 }
 
 TEST(LaunchViewPlan, SyncthingHasItsHomeAndRunsNothing) {
@@ -406,6 +427,130 @@ TEST(LaunchViewPrepare, TheUsersDefinitionGetsItsFolderAndNoOther) {
     Bench link;
     link.t.failures = {{"open /storage/.config/thimsy/emulators/mine", ENOTDIR}};
     EXPECT_EQ(link.prepare(Bench::plan("standalone", "mine", true)), nullptr);
+}
+
+// mods/emulators/README.md's sample keeps its settings and saves in /storage/.config/exampleds, which only
+// root can make.
+TEST(LaunchViewPrepare, AUsersEmulatorCanWriteItsSettingsFolder) {
+    const std::string home = "/storage/.config/exampleds";
+    LaunchViewPlan plan = Bench::plan("standalone", "exampleds", true);
+    plan.emulatorHome = home;
+
+    Bench first;   // before its first game there is none
+    first.views.missing.insert(home);
+    auto v = first.prepare(plan);
+    ASSERT_NE(v, nullptr) << first.err;
+    EXPECT_EQ(first.t.count("folder " + home + " 1000:1000 755"), 1);
+    EXPECT_GE(first.t.at("set " + home + " ns=10 nosuid nodev"), 0);
+    ASSERT_TRUE(first.apply(*v)) << first.err;
+    EXPECT_GE(first.t.at("attach " + home + " " + home), 0);
+
+    Bench later;
+    ASSERT_NE(later.prepare(plan), nullptr) << later.err;
+    EXPECT_EQ(later.t.count("folder " + home), 0);
+    EXPECT_EQ(later.t.count("set " + home + " ns=10"), 1);
+    EXPECT_EQ(later.t.count("give "), 0);   // nano's already: nothing is walked at every game
+    EXPECT_TRUE(later.log.empty());
+
+    Bench full;   // nowhere to save: said before the game, not after it
+    full.views.missing.insert(home);
+    full.t.failures = {{"folder " + home, ENOSPC}};
+    EXPECT_EQ(full.prepare(plan), nullptr);
+    EXPECT_NE(full.err.find(home), std::string::npos) << full.err;
+}
+
+// Made over SSH it is root's; the user may have tried chown game:game or chown nano (which leaves the group) since:
+// the view would let nobody write there.
+TEST(LaunchViewPrepare, ASettingsFolderThatIsNotNanosIsGivenToNano) {
+    const std::string home = "/storage/.config/exampleds";
+    LaunchViewPlan plan = Bench::plan("standalone", "exampleds", true);
+    plan.emulatorHome = home;
+    for (const auto& owner : std::vector<std::pair<unsigned, unsigned>>{{0u, 0u}, {1001u, 1001u}, {1000u, 0u}}) {
+        Bench b;
+        b.mounts.owners[home] = owner;
+        auto v = b.prepare(plan);
+        ASSERT_NE(v, nullptr) << b.err;
+        EXPECT_EQ(b.t.count("give " + home + " 1000:1000"), 1) << owner.first << ":" << owner.second;
+        ASSERT_EQ(b.log.size(), 1u);
+        EXPECT_NE(b.log[0].find(home), std::string::npos) << b.log[0];
+        ASSERT_TRUE(b.apply(*v)) << b.err;
+        EXPECT_EQ(b.t.count("attach " + home), 1);
+    }
+
+    Bench bad;   // it keeps the plain mount, where a folder open to all can still be written, and is named
+    bad.mounts.owners[home] = {0u, 0u};
+    bad.t.failures = {{"give " + home, EIO}};
+    auto v = bad.prepare(plan);
+    ASSERT_NE(v, nullptr) << bad.err;
+    ASSERT_EQ(bad.log.size(), 1u);
+    EXPECT_NE(bad.log[0].find("chown -R nano:nano " + home), std::string::npos) << bad.log[0];
+    ASSERT_TRUE(bad.apply(*v)) << bad.err;
+    EXPECT_EQ(bad.t.count("attach " + home), 0);
+    v.reset();
+    EXPECT_EQ(bad.t.open.size(), 1u);   // the kept namespace
+}
+
+// The real walk. Only root can give files away, so the owners are looked at only then; the rest holds for
+// anybody, who may give a file to themselves.
+TEST(LaunchViewFolders, GivingAFolderFollowsNoLink) {
+    char dir[] = "/tmp/launch_views_XXXXXX";
+    ASSERT_NE(mkdtemp(dir), nullptr);
+    const std::string top = dir;
+    const std::string home = top + "/home";
+    const std::string outside = top + "/outside";
+    auto touch = [](const std::string& path) {
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+        ASSERT_GE(fd, 0) << path;
+        close(fd);
+    };
+    ASSERT_EQ(mkdir(home.c_str(), 0755), 0);
+    ASSERT_EQ(mkdir((home + "/saves").c_str(), 0755), 0);
+    touch(home + "/saves/a.sav");
+    touch(outside);
+    ASSERT_EQ(symlink(outside.c_str(), (home + "/link").c_str()), 0);
+    ASSERT_EQ(symlink("/nowhere/at/all", (home + "/dangling").c_str()), 0);
+    ASSERT_EQ(symlink(home.c_str(), (top + "/other").c_str()), 0);
+    ASSERT_EQ(link(outside.c_str(), (home + "/second-name").c_str()), 0);
+
+    const bool root = geteuid() == 0;
+    const unsigned uid = root ? 1000u : static_cast<unsigned>(geteuid());
+    const unsigned gid = root ? 1000u : static_cast<unsigned>(getegid());
+    EXPECT_EQ(realViewSys().giveFolder(home, uid, gid), 0);
+    EXPECT_NE(realViewSys().giveFolder(top + "/other", uid, gid), 0);   // a link in the folder's place
+    EXPECT_EQ(realViewSys().giveFolder(top + "/none", uid, gid), ENOENT);
+    if (root) {
+        for (const char* name : {"", "/saves", "/saves/a.sav", "/link", "/dangling"}) {
+            struct stat st;
+            ASSERT_EQ(lstat((home + name).c_str(), &st), 0) << name;
+            EXPECT_EQ(st.st_uid, 1000u) << name;
+            EXPECT_EQ(st.st_gid, 1000u) << name;
+        }
+        struct stat st;
+        ASSERT_EQ(stat(outside.c_str(), &st), 0);
+        EXPECT_EQ(st.st_uid, 0u);
+    }
+
+    for (const char* name : {"/home/saves/a.sav", "/home/link", "/home/dangling", "/home/second-name", "/outside",
+                             "/other"}) {
+        EXPECT_EQ(unlink((top + name).c_str()), 0) << name;
+    }
+    for (const char* name : {"/home/saves", "/home", ""}) EXPECT_EQ(rmdir((top + name).c_str()), 0) << name;
+}
+
+TEST(LaunchViewPrepare, AUsersLinkForItsSettingsFolderStays) {
+    const std::string home = "/storage/.config/exampleds";
+    LaunchViewPlan plan = Bench::plan("standalone", "exampleds", true);
+    plan.emulatorHome = home;
+    for (int e : {ENOTDIR, ELOOP}) {
+        Bench b;
+        b.t.failures = {{"open " + home, e}};
+        auto v = b.prepare(plan);
+        ASSERT_NE(v, nullptr) << b.err;
+        EXPECT_EQ(b.t.count("folder " + home), 0);   // which would remove the link
+        EXPECT_EQ(b.log.size(), 1u);
+        ASSERT_TRUE(b.apply(*v)) << b.err;
+        EXPECT_EQ(b.t.count("attach " + home), 0);
+    }
 }
 
 TEST(LaunchViewPrepare, NoTimeZoneLinkIsUtc) {

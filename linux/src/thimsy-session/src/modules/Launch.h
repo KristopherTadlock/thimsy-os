@@ -217,6 +217,7 @@ struct Spec {
     std::string url;   // the page a browser launch opens; "" for a plain start of the browser
     bool browser = false;   // the definition says so (CU-BROWSER); launch.json alone never does
     bool userDefinition = false;   // the definition is the user's own, from kUserDefinitions
+    std::string userHome;          // its settings folder, when that is one to open to it (userEmulatorHome)
     std::map<std::string, std::string> extra;   // every top-level string field
     std::string text;                           // launch.json itself (writeSpecBack)
 };

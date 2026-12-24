@@ -736,6 +736,7 @@ reads, writes, renames and deletes everything there, and what it makes is `nano`
 | Path | A game | An app |
 |---|---|---|
 | The emulators' config folders of `first_boot_tree`, `/storage/.local`, `/storage/.cache`, `/storage/ports`, `/storage/emulated/0` | read and write | read and write |
+| For a definition of the user's own, its `config.home` when that is a folder directly in `/storage/.config`; the session makes it when it is missing, gives one that is not `nano`'s (made over SSH) to `nano` with what is in it, and a link there stays a link | read and write | read and write |
 | `/storage/<id>`, FAT, exFAT and ext drives | read and write | read and write |
 | `/mnt/shares/<name>` | read and write through group `library` | the same |
 | `/storage/.cache/thimsy` (compiled shaders) | read | read |
