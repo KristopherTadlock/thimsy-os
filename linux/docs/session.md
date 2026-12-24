@@ -1663,7 +1663,9 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   computer when `volumes.json` says `read_only` (the device) or its `ownership` is `needs_decision`,
   `declined` or `fs_error` (an ext2/3/4 drive mounted read-only for `nano`, OA-29): its slot's bind
   is remounted read-only, and its `storage` line says `ro,removable` instead of `rw,removable`. The
-  bind takes its flags from this, not from the mount it binds, so the flag has to be asked for.
+  bind takes its flags from this, not from the mount it binds, so the flag has to be asked for. So do
+  `nosuid`, `nodev`, `noexec` and `nosymfollow` (`slotMountFlags`), so a link on a card leads the
+  computer nowhere off it.
   `take-ownership` during a connection is a new filling: the slot is bound again writable. `umtprd`
   reads its config once, so the access the computer is told for a slot (filled later, or changed)
   is the one of its line until the next connection; the bind is what refuses a write meanwhile.

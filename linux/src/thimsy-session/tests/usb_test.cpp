@@ -7,6 +7,7 @@
 // told to the responder, a full queue is tried again; unplug, the responder's end, sleep and
 // usb:transfer:on; an eject that lets the slot go first, or finds it busy; a connection a session
 // before left, adopted; a gadget that is not there yet, looked for a while and at each event.
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -15,7 +16,9 @@
 #include <utility>
 #include <vector>
 
+#include "core/VolumePolicy.h"
 #include "gtest/gtest.h"
+#include "io/Mounter.h"
 #include "modules/Usb.h"
 #include "session_sys_fake.h"
 
@@ -828,4 +831,54 @@ TEST(UsbModule, TheDebugLinkIsAdoptedWithItsConnection) {
     none.svc.store().set(usb::kDebugKey, "1");
     none.startAdopting("", "configured", "USB=1\nSDP=1\n");
     EXPECT_TRUE(none.io->count("debuglink up"));
+}
+
+// Nano's keys are written when they change, not at each look at the UDC (once a second while a
+// connection is up): each write wakes the session itself and every program that watches the folder.
+TEST(UsbModule, AConnectionThatStaysAsItIsWritesNoKey) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    for (const char* k : {usb::kStateKey, usb::kResponderKey, usb::kDebugStateKey}) {
+        const std::string file = r.svc.root() + "/run/thimsy/props/" + k;
+        struct stat before, after;
+        ASSERT_EQ(stat(file.c_str(), &before), 0);
+        r.advance(usb::kPollMs);
+        ASSERT_EQ(stat(file.c_str(), &after), 0);
+        EXPECT_EQ(before.st_ino, after.st_ino);   // a write is a new file renamed over the old one
+    }
+}
+
+// umtprd cannot be started (no memory for a child, /run full): nothing runs, so the drives are let go
+// and an eject meets no bind, and it is tried again after the back-off.
+TEST(UsbModule, AResponderThatCannotStartLetsTheDrivesGoAndIsTriedAgain) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("AAAA-0001", "usb", false));
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.svc.failSpawn = true;
+    r.cable("SDP=1\n");
+    EXPECT_EQ(r.key(usb::kStateKey), "failed:start");
+    EXPECT_EQ(r.key(usb::kResponderKey), "");
+    ASSERT_FALSE(r.io->calls.empty());
+    EXPECT_EQ(r.io->calls.back(), "unbindslot 5");
+    r.svc.failSpawn = false;
+    r.advance(usb::retryDelay(1));
+    EXPECT_EQ(r.svc.spawned.size(), 1u);
+    EXPECT_EQ(r.key(usb::kStateKey), "connecting");
+}
+
+// The slot's bind is as strict as the drive's own mount: its remount drops what it does not name, and a
+// link on an ext4 card was followed off the card through File Transfer.
+TEST(UsbSlotMount, IsAsStrictAsTheDrivesOwnMount) {
+    const unsigned long strict = MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC | kNoSymFollow;
+    for (const char* fs : {"vfat", "exfat", "ext4"}) {
+        for (const bool readOnly : {false, true}) {
+            unsigned long flags = 0;
+            std::string data;
+            splitMountOptions(mountOptions(fs, readOnly), &flags, &data);
+            EXPECT_EQ(flags & strict & ~usb::slotMountFlags(readOnly), 0ul) << fs;
+        }
+    }
+    EXPECT_EQ(usb::slotMountFlags(false) & MS_RDONLY, 0ul);
 }
