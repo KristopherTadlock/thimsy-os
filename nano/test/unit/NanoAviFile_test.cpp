@@ -464,6 +464,25 @@ TEST_F(NanoAviFileTest, AWrongSoundHeaderGivesWayToTheBitRate) {
     EXPECT_NEAR(avi.sample(5).ptsSec, 0.08, 1e-9);
 }
 
+// Neither a rate nor bytes a second: one time for all of it would put the start at the last piece.
+TEST_F(NanoAviFileTest, SoundWithoutAnyRateStillHasPlaces) {
+    Movi m;
+    for (int n = 0; n < 4; n++) {
+        m.add("00dc", key(), true);
+        m.add("01wb", Bytes(640, 1), true);
+    }
+    ASSERT_TRUE(open(film({picture25(), sound({kMp3, 44100, 0, 1, 0}, {0, 0, 0, 0})}, m)));
+    ASSERT_EQ(tracks(), "v0v0v0v0");
+    EXPECT_EQ(avi.audioPlace(0, 0.0, 0), 1);
+    EXPECT_NEAR(avi.sample(5).ptsSec, 0.08, 1e-9);               // spread over the pictures
+    EXPECT_EQ(avi.audioPlace(0, 0.09, 0), 5);
+
+    ASSERT_TRUE(open(film({picture25(), sound({kPcm, 8000, 0, 4, 16}, {0, 0, 0, 0})}, m)));
+    ASSERT_EQ(tracks(), "v0v0v0v0");
+    EXPECT_NEAR(avi.sample(3).ptsSec, 0.02, 1e-9);               // PCM has its own: 32000 bytes a second
+    EXPECT_EQ(avi.audioPlace(0, 0.0, 0), 1);
+}
+
 TEST_F(NanoAviFileTest, SoundThatStartsLater) {
     Movi m;
     m.add("00dc", key(), true);

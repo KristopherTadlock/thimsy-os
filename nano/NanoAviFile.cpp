@@ -425,10 +425,18 @@ void NanoAviFile::setTimes() {
         Timing t;
         t.unit = sized ? tick / st.sampleSize : tick;
         t.start = st.start * tick <= kMaxStartSec ? st.start * tick : 0.0;
-        const double perByte = st.avgBytesPerSec > 0 ? 1.0 / st.avgBytesPerSec : 0.0;
+        double perByte = st.avgBytesPerSec > 0 ? 1.0 / st.avgBytesPerSec : 0.0;
         const double byHeader = (double)(sized ? st.bytes : st.units) * t.unit;
-        const double byRate = (double)st.bytes * perByte;
         const double off = fabs(byHeader - videoLen);
+        // Neither says anything: PCM's own rate, else the pieces are spread over the pictures' length. With
+        // one time for all of them no place in the film could be found.
+        if (t.unit <= 0.0 && perByte <= 0.0) {
+            if (a.formatTag == 0x0001 && a.sampleRate > 0 && a.blockAlign > 0)
+                perByte = 1.0 / ((double)a.sampleRate * a.blockAlign);
+            else if (st.bytes > 0)
+                perByte = videoLen / (double)st.bytes;
+        }
+        const double byRate = (double)st.bytes * perByte;
         if (perByte > 0.0 && (t.unit <= 0.0 ||
                               (videoLen > 0.0 && off > videoLen * 0.05 && fabs(byRate - videoLen) < off)))
             t.perByte = perByte;
