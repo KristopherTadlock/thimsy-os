@@ -88,6 +88,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   for each part of a file gets looked at.
 - [ ] **An emulator you add yourself (R-153, Linux).** Follow the sample in `mods/emulators/README.md` without making its
   settings folder: its first game starts.
+- [ ] **TV recordings with subtitles (R-155).** A `.ts` with picture subtitles in two or more languages, on Android and on Linux:
+  Subtitle Options has a row for each, and switching shows the chosen language in time with the picture. One with a single
+  language works as before.
 - [ ] **Power off and reboot with a game running (R-12).** The game saves, and it takes a few seconds at most.
 - [ ] **Quick Menu, quickly (R-10, R-29).** Open, close and open it again over a game; hide it while the game changes its
   resolution.
