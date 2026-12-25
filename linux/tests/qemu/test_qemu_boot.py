@@ -87,6 +87,8 @@ NANO_LOG = "/run/thimsy/log/nano/nano.log"
 WIZARD_STARTED = "NanoMenu: setup wizard started"
 FIRST_FLIP = "NanoMenu AHB flip #0 "
 LANGUAGE_CHOSEN = "NanoMenu: applied system locale "
+# Settings > Display > Screen Timeout; its "Never" is INT_MAX.
+SCREEN_TIMEOUT = "persist.thimsy.system.screen_off_timeout"
 E9_APPEND = "root=/dev/vda3 rootfstype=erofs ro gpt init=/init console=ttyAMA0"
 
 
@@ -464,6 +466,9 @@ class QemuBootTest(unittest.TestCase):
         root = RootShell(self.console)
         root.login("thimsy")   # a dev image's own (D50ssh)
         type(self).root = root
+        # Never sleep: the home would after a minute without input, and nothing wakes this machine
+        # again (its power button is no wake source), so the console would be gone too.
+        self.assertEqual(root.run("thimsy-prop set %s 2147483647" % SCREEN_TIMEOUT)[0], 0)
         root.follow_nano_log()
 
     def test_03_nano_starts_the_wizard(self) -> None:
@@ -736,6 +741,7 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn(WIZARD_STARTED, text("nano/NanoMenuSetupWizard.cpp"))
         self.assertIn("NanoMenu AHB flip #%d ", text("nano/NanoMenuDrm.cpp"))
         self.assertIn(LANGUAGE_CHOSEN, text("nano/NanoMenuStrings.cpp"))
+        self.assertIn('"%s"' % SCREEN_TIMEOUT, text("nano/platform/linux/Settings.cpp"))
 
 
 class ProbeTest(unittest.TestCase):
