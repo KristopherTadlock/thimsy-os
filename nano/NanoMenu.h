@@ -624,6 +624,9 @@ private:
     void androidGameToggle(const std::string& pkg, const std::string& label);   // Applications options
     // The PNG is a game's icon the Android Games helper saved as its art (it marks what it writes).
     static bool androidGamesIcon(const std::string& path);
+    // The game's app icon the helper keeps in its own folder, where a theme element asking for imageTypes
+    // shows it: when the game has no picture of its own. "" = none.
+    std::string androidGameIcon(const std::string& romPath, const std::string& imageTypes);
     void loadXmbRecent();
     void saveXmbRecent();
     void addXmbRecent(int sysIdx, int gameIdx);
@@ -2326,6 +2329,8 @@ private:
     std::unordered_map<std::string, std::string> mEsdeMediaPath;  // "rom\x1ftype" -> resolved file ("" = none)
     int64_t mEsdeMediaMissFlushMs = 0;            // when esdeGameMediaPath last checked the media folders
     uint32_t mEsdeMediaRootsPresent = 0;          // which media folders were readable then (bit per root)
+    int64_t mEsdeAppIconsCheckMs = 0;             // when renderEsde last checked the Android Games icons' folder
+    int64_t mEsdeAppIconsStamp = 0;               // and when that folder had last changed (0 = not there)
     void esdeForgetMediaMisses();
     void esdeReloadForSystem(int sysIdx);         // re-parse per-system data (systeminfo/colours) on
                                                   // a settled system change (XML only, no GL reload)

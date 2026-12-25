@@ -1443,7 +1443,8 @@ class HostTests(util.TestCase):
         search name, platform or ROM file changed; a match clears the note; kept art joins an entry
         without wiping it, also after a failed lookup for the metadata alone; a hand-picked cover
         stays manual; Overwrite asks for everything as before. Item scrapewait: extra media the service
-        did not have waits 24 hours too, and the scrape service's wakelock is timed and armed again."""
+        did not have waits 24 hours too, and the scrape service's wakelock is timed and armed again. An
+        Android game's app icon shows only where box art would, after Nano's own cover and fan art."""
         proc = self.build_and_run("scrapeplan")
         for name in ("ScrapePlan.ADeviceWithNoConnectionIsToldApart",
                      "ScrapePlan.WiFiLostWithTheAddressKeptIsNoConnection",
@@ -1467,7 +1468,8 @@ class HostTests(util.TestCase):
                      "ScrapePlan.OverwriteIgnoresMissingMetadata", "ScrapePlan.WhatCountsAsMetadata",
                      "ScrapePlan.MetadataCountsWhereverItIs", "ScrapePlan.KeptArtJoinsAfterAFailedMetadataLookup",
                      "ScrapePlan.AHandPickedCoverStaysManual", "ScrapePlan.MissingExtraMediaWaits24Hours",
-                     "ScrapePlan.TheScrapeServiceStaysAwake"):
+                     "ScrapePlan.TheScrapeServiceStaysAwake", "ScrapePlan.AnAppIconBelongsToAnAndroidGame",
+                     "ScrapePlan.AnAppFileIsAnAndroidGame", "ScrapePlan.AnAppIconShowsWhereBoxArtWould", "ScrapePlan.NanosOwnArtBeforeAnAppIcon"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
 

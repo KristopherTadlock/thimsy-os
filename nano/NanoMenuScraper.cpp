@@ -937,10 +937,11 @@ GLuint NanoMenu::romBoxartTex(const std::string& romPath, float* outAR) {
         const ScrapeEntry* e = scrapeEntryFor(romPath);
         std::string box = e ? e->box : std::string();
         if (box.empty() && romPath.size() > 4 && romPath.compare(romPath.size() - 4, 4, ".app") == 0) {
-            // An Android game with no cover of its own: the icon the Android Games helper saved,
-            // which may have arrived since the last look.
+            // An Android game with no cover of Nano's: ES-DE's, else the icon the Android Games helper
+            // saved. Either may have arrived since the last look.
             esdeForgetGameMedia(romPath);
             box = esdeGameMediaPath(romPath, "cover");
+            if (box.empty()) box = androidGameIcon(romPath, "cover");
         }
         if (!box.empty()) saRequestArt(box, esde ? std::min(720, std::min(mWidth, mHeight)) : 256, SA_BOX, romPath);
     }

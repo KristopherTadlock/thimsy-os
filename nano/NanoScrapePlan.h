@@ -56,6 +56,49 @@ constexpr const char* kScrapeWakeLock = "nano_scrape";
 constexpr long long kScrapeWakeLockMs = 60000;
 constexpr long long kScrapeWakeRearmMs = 15000;
 
+// An ES-DE imageType token Nano's single cover stands in for.
+inline bool boxLikeType(const std::string& t) {
+    return t == "cover" || t == "boxart" || t == "box" || t == "2dbox" || t == "box2d" || t == "image" ||
+           t == "miximage";
+}
+
+// A game of the Android Games system: a ".app" file with the package of an installed app.
+inline bool appFile(const std::string& rom) {
+    return rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0;
+}
+
+// The Android Games helper (tools/android-games) keeps the app icon of each game it lists in a folder of
+// its own (dir; "" on a platform without the helper): "<name>.png" for ".../androidgames/<name>.app".
+// "" for any other game. The icon is no picture of the game's: it is shown only by androidGamesIconTurn.
+inline std::string androidGamesIconFile(const std::string& dir, const std::string& rom) {
+    static const std::string kFolder = "/androidgames", kExt = ".app";
+    const size_t name = rom.find_last_of('/');
+    if (dir.empty() || name == std::string::npos || name < kFolder.size() || rom.size() <= name + 1 + kExt.size() ||
+        rom.compare(name - kFolder.size(), kFolder.size(), kFolder) != 0 ||
+        rom.compare(rom.size() - kExt.size(), kExt.size(), kExt) != 0)
+        return std::string();
+    return dir + rom.substr(name, rom.size() - kExt.size() - name) + ".png";
+}
+
+// Whether a game for which none of these ES-DE image types (separated by commas or spaces; none = the
+// cover) has a file shows its app icon: only where box art would show, and only when Nano has neither a
+// cover of it nor, where the list names it, fan art.
+inline bool androidGamesIconTurn(const std::string& imageTypes, bool haveBox, bool haveFanart) {
+    if (haveBox) return false;
+    bool any = false, box = false;
+    for (size_t p = 0; p <= imageTypes.size();) {
+        size_t q = imageTypes.find_first_of(", \t\r\n", p);
+        if (q == std::string::npos) q = imageTypes.size();
+        const std::string type = imageTypes.substr(p, q - p);
+        p = q + 1;
+        if (type.empty()) continue;
+        any = true;
+        if (type == "fanart" && haveFanart) return false;
+        box = box || boxLikeType(type);
+    }
+    return box || !any;
+}
+
 // What the service writes to /sys/power/wake_lock: the name and the timeout in nanoseconds.
 inline std::string scrapeWakeLockLine() {
     return std::string(kScrapeWakeLock) + " " + std::to_string(kScrapeWakeLockMs * 1000000LL);

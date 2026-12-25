@@ -48,5 +48,7 @@ void refreshImageApps() {}
 
 void waitWhileAppRefreshes(const std::string& /*package*/) {}
 
+const char* androidGamesIconDir() { return ""; }
+
 }  // namespace apps
 }  // namespace nanoseam
