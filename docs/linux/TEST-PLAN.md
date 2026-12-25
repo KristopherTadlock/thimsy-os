@@ -661,6 +661,19 @@ A system of the image's list cannot be deleted in Game Systems, so the checks ne
 - [ ] Shader on: shader once per shown frame, black replaces shaded copy.
 - [ ] Shader off, a fast-moving game at 60 fps on the 59.96 Hz panel: no torn or half-drawn shown frames (each shown frame is the hook's copy).
 
+## The wired network (CU-FIRST-BOOT-9 to 12)
+
+- [x] Tests written: thimsy-session's `wired_test.cpp`, `test_net_scripts.py` `TestWired`, `network_test.cpp` `AWiredNetworkGoesBeforeWifi`, `test_defconfig.py` (the drivers).
+- [ ] 1. QEMU: `eth0` has an address some seconds after Nano's first screen (`ip addr`, `ip route`: metric 100; `/etc/resolv.conf`); `set_link` off in the QEMU monitor takes it away, on brings it back.
+- [ ] 2. A handheld with a USB Ethernet adapter (an RTL8153 and an AX88179 if there are both): in at the start, plugged in later, the cable out and in, the adapter pulled. `/run/thimsy/log/boot.log` has "cable in", "cable out" and the lease.
+- [ ] 3. With Wi-Fi on the same home network: the download, and a copy from a share in the house, go over the cable (`/sys/class/net/eth0/statistics`; `ip route get` of another device in the house says `dev eth0`), Wi-Fi stays connected, and pulling the cable leaves the network usable at once, with the Wi-Fi network's own proxy and DNS.
+- [ ] 4. Wi-Fi off, and airplane mode on: the cable's network stays. Sleep and wake: it is back within some seconds.
+- [ ] 5. USB Debugging on, connected to a computer: `usb0` keeps 10.73.0.1, no `udhcpc` runs on it.
+- [ ] 6. The setup wizard with a cable and no Wi-Fi: Date and Time finds the zone. Network status says "Wired Connection", Connected, with the addresses.
+- [ ] 7. An adapter that resets its link when its MTU is set (DHCP option 26): one more start at most, not a loop.
+- [ ] 8. A new card's first start with the cable in: the wizard has the network before the games drive is ready.
+- [ ] 9. Android (the Cube with an adapter): what Nano's pages say today, for `wiredAddresses`.
+
 ## Keep Running in Background (parity item 19, KEEPRUN): host-tested, no device yet; the marker ships off
 
 Host tests are in `tests/run.sh cxx` and `linux` (capabilities, gamepause, launcher, emulators, run_state,
@@ -840,16 +853,3 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] 13. Docked, pull the cable during a game: no state is written.
 - [ ] 14. Start a game from Nano, load another one from RetroArch's own menu, power off: the log says `THIMSY_STATE none`, the next start is the home, and the first game's older `<name>.state.auto`, if there is one, is unchanged.
 - [ ] 15. Auto Load State on for one game by a game override alone, power off in it, let it resume, leave it, start it again: it begins at the title.
-
-## The wired network (CU-FIRST-BOOT-9 to 12)
-
-- [x] Tests written: thimsy-session's `wired_test.cpp`, `test_net_scripts.py` `TestWired`, `network_test.cpp` `AWiredNetworkGoesBeforeWifi`, `test_defconfig.py` (the drivers).
-- [ ] 1. QEMU: `eth0` has an address some seconds after Nano's first screen (`ip addr`, `ip route`: metric 100; `/etc/resolv.conf`); `set_link` off in the QEMU monitor takes it away, on brings it back.
-- [ ] 2. A handheld with a USB Ethernet adapter (an RTL8153 and an AX88179 if there are both): in at the start, plugged in later, the cable out and in, the adapter pulled. `/run/thimsy/log/boot.log` has "cable in", "cable out" and the lease.
-- [ ] 3. With Wi-Fi on the same home network: the download, and a copy from a share in the house, go over the cable (`/sys/class/net/eth0/statistics`; `ip route get` of another device in the house says `dev eth0`), Wi-Fi stays connected, and pulling the cable leaves the network usable at once, with the Wi-Fi network's own proxy and DNS.
-- [ ] 4. Wi-Fi off, and airplane mode on: the cable's network stays. Sleep and wake: it is back within some seconds.
-- [ ] 5. USB Debugging on, connected to a computer: `usb0` keeps 10.73.0.1, no `udhcpc` runs on it.
-- [ ] 6. The setup wizard with a cable and no Wi-Fi: Date and Time finds the zone. Network status says "Wired Connection", Connected, with the addresses.
-- [ ] 7. An adapter that resets its link when its MTU is set (DHCP option 26): one more start at most, not a loop.
-- [ ] 8. A new card's first start with the cable in: the wizard has the network before the games drive is ready.
-- [ ] 9. Android (the Cube with an adapter): what Nano's pages say today, for `wiredAddresses`.
