@@ -119,8 +119,12 @@ def shell_output(lines: List[str], tag: str) -> Optional[Tuple[int, List[str]]]:
 
 def egl_faults(lines: List[str]) -> List[str]:
     """The lines of Nano's log that say the display could not be set up: Mesa's ("virtio_gpu: driver
-    missing", "DRI2: failed to create screen") and Nano's EGL setup."""
-    bad = re.compile(r"driver missing|failed to create (?:\w+ )?screen|\begl\w*\b.*\bfail", re.I)
+    missing", "DRI2: failed to create screen"), Nano's EGL setup, and a buffer the card did not take.
+    A refused AB24 is none: DrmBuffersGbm.cpp asks virtio-gpu for it once, then goes on to XR24
+    (CU-FIRST-BOOT-2)."""
+    bad = re.compile(r"driver missing|failed to create (?:\w+ )?screen|\begl\w*\b.*\bfail"
+                     r"|\bADDFB2 (?!of AB24 ).*\bfail|\bgbm_\w+\((?!.* AB24 ).*\bfail"
+                     r"|DRM zero-copy \(.*(?:missing|no DRM fd|dma-buf image failed)", re.I)
     return [line for line in lines if bad.search(line)]
 
 
@@ -667,10 +671,19 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(RootShell(console).nano_log(), ["NanoMenu: setup wizard started"])
 
     def test_egl_faults(self) -> None:
-        """The three ways the first image's Nano had no display, and lines that say it has one."""
+        """The ways the first image's Nano had no display, a card that takes no format, and lines that
+        say there is a display."""
         bad = ["virtio_gpu: driver missing", "libEGL warning: DRI2: failed to create screen",
-               "NanoMenu: DRM-direct pbuffer EGL setup failed on this device (config=(nil) surface=(nil))"]
-        good = ["NanoMenu AHB flip #0 slot=0 sync=glFinish: wait=2us", "NanoMenu: setup wizard started",
+               "NanoMenu: DRM-direct pbuffer EGL setup failed on this device (config=(nil) surface=(nil))",
+               "ThimsyDrmGbm: DRM zero-copy (primary[0]): ADDFB2 failed: No such file or directory",
+               "ThimsyDrmGbm: DRM zero-copy (primary[0]): ADDFB2 of XR24 failed: No such file or directory",
+               "ThimsyDrmGbm: DRM zero-copy (primary[1]): ADDFB2 of AR24 failed: Invalid argument",
+               "ThimsyDrmGbm: gbm_bo_create(primary[0], 640x480 AR24 linear scanout) failed: Out of memory",
+               "ThimsyDrmGbm: DRM zero-copy (primary[0]): EGL_EXT_image_dma_buf_import missing",
+               "ThimsyDrmGbm: DRM zero-copy (primary[0]): texture from the dma-buf image failed (gl 0x0, fbo 0x0)"]
+        good = ["ThimsyDrmGbm: DRM zero-copy (primary[0]): ADDFB2 of AB24 failed: No such file or directory",
+                "ThimsyDrmGbm: DRM zero-copy (primary[0]): gbm 640x480 XR24 stride 2560 mod 0x0 -> fb 42, fbo 1",
+                "NanoMenu AHB flip #0 slot=0 sync=glFinish: wait=2us", "NanoMenu: setup wizard started",
                 "netlink: failed to open the socket", "EGL: 1.5, softpipe"]
         self.assertEqual(egl_faults(good + bad), bad)
 
