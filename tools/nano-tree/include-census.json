@@ -2143,6 +2143,7 @@
     "nano:NanoUtf8Case.h",
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h",
+    "nano:platform/seams/Apps.h",
     "nano:stb_image.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",

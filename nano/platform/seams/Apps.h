@@ -112,5 +112,12 @@ void refreshImageApps();
 // installed. Linux: returns at once. The host: records "waitWhileAppRefreshes <package>". UI thread.
 void waitWhileAppRefreshes(const std::string& package);
 
+// The folder the Android Games helper (tools/android-games) keeps the app icons of the installed games
+// in, "<game file's name>.png" each, shown for a game without a picture (NanoMenu::androidGameIcon).
+// Android: the helper's own files on internal storage, by the path root reads without the app storage
+// layer (as NanoEmuSync.cpp's appPath). Linux "": no helper, no Android games. The host: Android's. Any
+// thread; reads nothing.
+const char* androidGamesIconDir();
+
 }  // namespace apps
 }  // namespace nanoseam

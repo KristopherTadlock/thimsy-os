@@ -314,6 +314,36 @@ TEST(ScrapePlan, KeptArtJoinsAfterAFailedMetadataLookup) {
     EXPECT_EQ(keptArtAfterFailure(false, false, 7), 3);
 }
 
+// The Android Games helper's icons (NanoMenu::androidGameIcon asks these only for a game without a file).
+TEST(ScrapePlan, AnAppIconBelongsToAnAndroidGame) {
+    const std::string dir = "/icons";
+    EXPECT_EQ(androidGamesIconFile(dir, "/storage/emulated/0/ROMs/androidgames/Game.app"), "/icons/Game.png");
+    EXPECT_EQ(androidGamesIconFile(dir, "/roms/androidgames/A & B v1.5 (2).app"), "/icons/A & B v1.5 (2).png");
+    EXPECT_EQ(androidGamesIconFile(dir, "/roms/androidgames/a.app.app"), "/icons/a.app.png");
+    EXPECT_EQ(androidGamesIconFile("", "/roms/androidgames/Game.app"), "");   // no helper (Linux)
+    for (const char* rom : {"/roms/ports/Game.app", "/roms/myandroidgames/Game.app", "/roms/androidgames/x/Game.app",
+                            "/roms/androidgames/Game.zip", "/roms/androidgames/.app", "/roms/androidgames/",
+                            "androidgames/Game.app", "/Game.app", "Game.app", "/", ""})
+        EXPECT_EQ(androidGamesIconFile(dir, rom), "") << rom;
+}
+
+TEST(ScrapePlan, AnAppIconShowsWhereBoxArtWould) {
+    for (const char* types : {"cover", "image", "miximage", "marquee, cover", "screenshot,miximage", "fanart, cover", ""})
+        EXPECT_TRUE(androidGamesIconTurn(types, false, false)) << types;
+    for (const char* types : {"screenshot", "marquee", "fanart", "video", "none", "titlescreen, screenshot"})
+        EXPECT_FALSE(androidGamesIconTurn(types, false, false)) << types;
+}
+
+TEST(ScrapePlan, NanosOwnArtBeforeAnAppIcon) {
+    // A scraped or set box, whatever is asked for.
+    for (const char* types : {"cover", "miximage", "fanart, cover", ""})
+        EXPECT_FALSE(androidGamesIconTurn(types, true, false)) << types;
+    // Scraped fan art where the list names it, before or after the box; elsewhere it does not show.
+    EXPECT_FALSE(androidGamesIconTurn("fanart, cover", false, true));
+    EXPECT_FALSE(androidGamesIconTurn("cover fanart", false, true));
+    EXPECT_TRUE(androidGamesIconTurn("cover", false, true));
+}
+
 TEST(ScrapePlan, AHandPickedCoverStaysManual) {
     // A lookup for the metadata of a game whose cover was picked by hand: the cover stays manual.
     EXPECT_EQ(resultScraper("manual", true, false, "screenscraper"), std::string("manual"));
