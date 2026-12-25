@@ -15176,10 +15176,10 @@ index 00000000000..ff54f6a51b1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644
-index 00000000000..b1d52b7fef3
+index 00000000000..88cf78854b8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,452 @@
 +// What a scrape asks the service for, and which games wait (NanoScrapePlan.h): no request for art
 +// already there when the game's metadata is there too, a lookup for the metadata alone when it is
 +// missing, and a game the service did not know, or extra media it did not have, waits 24 hours
@@ -15315,6 +15315,17 @@ index 00000000000..b1d52b7fef3
 +    EXPECT_EQ(r.shown(3), "ScreenScraper request failed");
 +    r.failed("ScreenScraper request failed", true, true);   // and it goes again
 +    EXPECT_EQ(r.shown(0), kNoConnectionText);
++}
++
++TEST(ScrapeReason, OneAnswerAfterManyGamesWithoutOne) {
++    // Wi-Fi comes back for the last game, or one of two services is down: most games were never asked
++    // for, so the counts alone ("not found") would be wrong.
++    ScrapeReason r;
++    for (int i = 0; i < 5; i++) r.failed("TheGamesDB request failed", true, i == 0);
++    r.reached();
++    EXPECT_EQ(r.shown(0), "TheGamesDB request failed");
++    for (int i = 0; i < 4; i++) r.reached();             // as many answers as requests without one
++    EXPECT_EQ(r.shown(0), "");
 +}
 +
 +TEST(ScrapeReason, TheServiceGoesDownAfterGamesItDidNotKnow) {

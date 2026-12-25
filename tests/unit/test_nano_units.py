@@ -2058,8 +2058,14 @@ class ScrapeSkipWiring(util.TestCase):
         # Every lookup's end joins the reason, and the progress shows what stands after each game.
         self.assertIn("            if (w.r.networkFail || (w.r.offline && !w.r.ok)) reason.failed(w.r.error, "
                       "w.r.unanswered, w.r.offline);\n"
-                      "            else if ((w.r.matched || w.r.notFound) && !w.r.unanswered) reason.reached();\n", worker)
+                      "            // The lookup was answered, also when a picture then failed at its own host.\n"
+                      "            else if ((w.r.matched || w.r.notFound) && !w.r.offline) reason.reached();\n", worker)
         self.assertIn("        p.error = reason.shown(p.hits);\n", worker)
+        # The last progress too: a cancel can come before the last game's finish().
+        self.assertIn("                    run.p.error = run.reason.shown(run.p.hits);\n"
+                      "                    run.p.what.clear();\n", worker)
+        # The notice holds the longest reason (Thai takes over 200 bytes).
+        self.assertIn("        char msg[512];", home)
         self.assertIn("        mScrapeError = p.error.empty() ? std::string() : scrapeErrorText(p.error);", home)
         # After a failure the name is looked up again: with Wi-Fi gone, curl's own copy would hide it.
         self.assertIn("    if (tLookupAgain) curl_easy_setopt(h, CURLOPT_DNS_CACHE_TIMEOUT, 0L);\n", scraper)

@@ -17700,7 +17700,7 @@ index 00000000000..4808882ae1f
 +}  // namespace menurows
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..efd7292a931 100644
+index bc837715d76..9c7d832ff55 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 @@ -18,20 +18,30 @@
@@ -19338,7 +19338,7 @@ index bc837715d76..efd7292a931 100644
 +    mScrapeDoneFlag = true; FrameFlag::wake();
 +    mScrapeBusyNote = false;
 +    if (!mScrapeProgActive) {   // carried on in the background: say how it ended
-+        char msg[200];
++        char msg[512];   // a reason in Thai takes over 200 bytes
 +        if (died) snprintf(msg, sizeof(msg), trDyn("Scrape stopped: %d with art, %d not found"), p.hits, p.fail);
 +        else if (p.cancelled) snprintf(msg, sizeof(msg), trDyn("Scrape cancelled: %d with art"), p.hits);
 +        // Nothing came and the service says why (no connection, a used-up quota): the games are not
@@ -50420,10 +50420,10 @@ index 00000000000..0cedfac6281
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
 new file mode 100644
-index 00000000000..7949bdd5c0e
+index 00000000000..95fbe67e482
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,278 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50597,6 +50597,8 @@ index 00000000000..7949bdd5c0e
 +    bool service = false;    // text is what the service itself said: a bad login, a used-up quota
 +    bool offline = false;    // the device had no connection when last seen
 +    bool answered = false;   // the service has answered since the last request that got no answer
++    int lost = 0;            // requests that got no answer
++    int got = 0;             // requests that were answered
 +    std::string text;
 +
 +    // A game failed. A lookup gives its own words (why); a cover or extra medium that did not download
@@ -50614,6 +50616,7 @@ index 00000000000..7949bdd5c0e
 +        }
 +        offline = offline || missing;
 +        answered = false;
++        lost++;
 +        if (text.empty()) text = why;
 +    }
 +
@@ -50621,13 +50624,15 @@ index 00000000000..7949bdd5c0e
 +    void reached() {
 +        offline = false;
 +        answered = true;
++        got++;
 +    }
 +
-+    // What to show ("" = nothing). Once the service answered again, one request that got no answer
-+    // does not hide that the other games were not found (hits: games that got art).
++    // What to show ("" = nothing). Once the service answered again, a few requests that got no answer
++    // do not hide that the other games were not found (hits: games that got art). Where most got none,
++    // as with one of two services down, the games are not "not found" and the reason stays.
 +    std::string shown(int hits) const {
 +        if (offline) return kNoConnectionText;
-+        return !service && answered && hits == 0 ? std::string() : text;
++        return !service && answered && got >= lost && hits == 0 ? std::string() : text;
 +    }
 +};
 +
@@ -51461,10 +51466,10 @@ index 00000000000..32b3d9dda4c
 +#endif // GAMMAOS_NANO_SCRAPE_QUEUE_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
 new file mode 100644
-index 00000000000..798a1f7f206
+index 00000000000..f39ae74106b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,542 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -51825,7 +51830,8 @@ index 00000000000..798a1f7f206
 +        if (!cancelled()) {   // a request the cancel cut short is no failure
 +            std::lock_guard<std::mutex> lk(m);
 +            if (w.r.networkFail || (w.r.offline && !w.r.ok)) reason.failed(w.r.error, w.r.unanswered, w.r.offline);
-+            else if ((w.r.matched || w.r.notFound) && !w.r.unanswered) reason.reached();
++            // The lookup was answered, also when a picture then failed at its own host.
++            else if ((w.r.matched || w.r.notFound) && !w.r.offline) reason.reached();
 +        }
 +        // What the service did not have, to not ask again for a while (a quota or server error
 +        // page tells nothing, nor does a cancelled lookup).
@@ -51969,6 +51975,8 @@ index 00000000000..798a1f7f206
 +                    run.updateTotal();
 +                    run.finished = true;
 +                    run.p.running = false;
++                    // A cancel can come before the last game's finish(): what stands now.
++                    run.p.error = run.reason.shown(run.p.hits);
 +                    run.p.what.clear();
 +                    run.p.bps = 0.0;
 +                    lk.unlock();

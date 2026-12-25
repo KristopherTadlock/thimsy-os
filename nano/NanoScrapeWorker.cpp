@@ -358,7 +358,8 @@ void Run::go() {
         if (!cancelled()) {   // a request the cancel cut short is no failure
             std::lock_guard<std::mutex> lk(m);
             if (w.r.networkFail || (w.r.offline && !w.r.ok)) reason.failed(w.r.error, w.r.unanswered, w.r.offline);
-            else if ((w.r.matched || w.r.notFound) && !w.r.unanswered) reason.reached();
+            // The lookup was answered, also when a picture then failed at its own host.
+            else if ((w.r.matched || w.r.notFound) && !w.r.offline) reason.reached();
         }
         // What the service did not have, to not ask again for a while (a quota or server error
         // page tells nothing, nor does a cancelled lookup).
@@ -502,6 +503,8 @@ int main() {
                     run.updateTotal();
                     run.finished = true;
                     run.p.running = false;
+                    // A cancel can come before the last game's finish(): what stands now.
+                    run.p.error = run.reason.shown(run.p.hits);
                     run.p.what.clear();
                     run.p.bps = 0.0;
                     lk.unlock();

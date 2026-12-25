@@ -2025,7 +2025,7 @@ void NanoMenu::scraperBgPoll(bool now) {
     mScrapeDoneFlag = true; FrameFlag::wake();
     mScrapeBusyNote = false;
     if (!mScrapeProgActive) {   // carried on in the background: say how it ended
-        char msg[200];
+        char msg[512];   // a reason in Thai takes over 200 bytes
         if (died) snprintf(msg, sizeof(msg), trDyn("Scrape stopped: %d with art, %d not found"), p.hits, p.fail);
         else if (p.cancelled) snprintf(msg, sizeof(msg), trDyn("Scrape cancelled: %d with art"), p.hits);
         // Nothing came and the service says why (no connection, a used-up quota): the games are not

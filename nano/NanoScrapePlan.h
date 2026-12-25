@@ -171,6 +171,8 @@ struct ScrapeReason {
     bool service = false;    // text is what the service itself said: a bad login, a used-up quota
     bool offline = false;    // the device had no connection when last seen
     bool answered = false;   // the service has answered since the last request that got no answer
+    int lost = 0;            // requests that got no answer
+    int got = 0;             // requests that were answered
     std::string text;
 
     // A game failed. A lookup gives its own words (why); a cover or extra medium that did not download
@@ -188,6 +190,7 @@ struct ScrapeReason {
         }
         offline = offline || missing;
         answered = false;
+        lost++;
         if (text.empty()) text = why;
     }
 
@@ -195,13 +198,15 @@ struct ScrapeReason {
     void reached() {
         offline = false;
         answered = true;
+        got++;
     }
 
-    // What to show ("" = nothing). Once the service answered again, one request that got no answer
-    // does not hide that the other games were not found (hits: games that got art).
+    // What to show ("" = nothing). Once the service answered again, a few requests that got no answer
+    // do not hide that the other games were not found (hits: games that got art). Where most got none,
+    // as with one of two services down, the games are not "not found" and the reason stays.
     std::string shown(int hits) const {
         if (offline) return kNoConnectionText;
-        return !service && answered && hits == 0 ? std::string() : text;
+        return !service && answered && got >= lost && hits == 0 ? std::string() : text;
     }
 };
 

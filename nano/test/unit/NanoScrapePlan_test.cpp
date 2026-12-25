@@ -135,6 +135,17 @@ TEST(ScrapeReason, OneGameWithoutAConnectionAndTheRestNotFound) {
     EXPECT_EQ(r.shown(0), kNoConnectionText);
 }
 
+TEST(ScrapeReason, OneAnswerAfterManyGamesWithoutOne) {
+    // Wi-Fi comes back for the last game, or one of two services is down: most games were never asked
+    // for, so the counts alone ("not found") would be wrong.
+    ScrapeReason r;
+    for (int i = 0; i < 5; i++) r.failed("TheGamesDB request failed", true, i == 0);
+    r.reached();
+    EXPECT_EQ(r.shown(0), "TheGamesDB request failed");
+    for (int i = 0; i < 4; i++) r.reached();             // as many answers as requests without one
+    EXPECT_EQ(r.shown(0), "");
+}
+
 TEST(ScrapeReason, TheServiceGoesDownAfterGamesItDidNotKnow) {
     ScrapeReason r;
     r.reached();
