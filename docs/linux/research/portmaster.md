@@ -138,6 +138,12 @@ pm_finish          # kills gptokeyb, closes messages; runtime ports also $ESUDO 
 - **Bundled Python libraries.** `PortMaster/licenses/` lists requests, urllib3, certifi, idna, loguru, ansimarkup, colorama, fastjsonschema, pypng, qrcode and typing_extensions [S26]. The system needs only an interpreter with the standard library: `ctypes`, `ssl`, `zlib`, and `lzma` for the `.tar.xz` fonts *(guess from the imports and the files)*.
 - **SDL.** The GUI uses PySDL2 (`import sdl2`, `sdl2.ext`) and also touches `sdl2.sdlttf`, `sdl2.sdlimage` and `sdl2.sdlmixer` [S28]. `pm_launch.txt` sets `PYSDL2_DLL_PATH=/usr/lib` [S18], so the system needs libSDL2, SDL2_ttf, SDL2_image and probably SDL2_mixer in `/usr/lib` *(mixer: guess)*.
 - **System libraries.** PortMaster's aim is not to change the OS's libraries: ports bundle what they need [S11]. They still expect glibc (`CFW_GLIBC`, `min_glibc`) [S4][S23], a system SDL2, and GLES/EGL/GBM/DRM, with gl4es for desktop GL (`libgl_default.txt` sets `LIBGL_ES=2`, `LIBGL_GL=21`, `LIBGL_FB=4` (GBM)) [S19].
+- **What the runtimes take from the OS** *(read 2026-12-25 with `linux/tools/elf_deps.py`'s parser from the release 2026.06.23-0015 and 15 runtimes of `runtimes.all.aarch64.zip`, 2026-11-24, against the first image; libraries opened with `dlopen` do not show)*:
+  - LÖVE 11.5 (in the release; PortMaster's splash screen runs on it): OpenAL, libvorbisfile, `libtheoradec.so.1`, mpg123, FreeType, SDL2. Added.
+  - Weston (the 93 ports with X11 programs): its Xwayland needs `libbz2.so.1.0`. Solarus: OpenAL, Vorbis, libmodplug, PhysicsFS. rlvm: libsndfile, Vorbis, `libbz2.so.1.0`. Added.
+  - FRT 2.1.6, 3.5.2 and 4.1.3, Godot 4.6.3, AGS, Ren'Py 8.3.4, pmjs: nothing missing. .NET 8 lacks only LTTng's tracing, which it runs without *(guess)*.
+  - Not added: Python 3.11 (2 ports; the Pyxel runtimes are their own) wants OpenSSL 1.1, no longer maintained, for `ssl` and `hashlib`'s OpenSSL half, and ncurses' wide library for `curses`; the Java runtimes want X11 for AWT windows; Qt 6 wants Kerberos for its network module; the desktop-GL Mesa package wants X11's client libraries. Look at each when a port shows it.
+  - Not read: gmtoolkit, Mono, the other Godot, FRT, .NET, Pyxel and Java versions.
 - **ROCKNIX's extras.** ROCKNIX also installs a "compat" library set in `/usr/lib/compat` for ports. Its `control.txt` puts that set on `LD_LIBRARY_PATH` [S14][S16]. The set's contents were not read.
 - **32-bit ports** (`PORT_32BIT=Y`) need an armhf userland in `/usr/lib32` [S8][S29].
 
@@ -279,7 +285,7 @@ OA-55 Q22 decides the rest, replacing OA-50: PortMaster is on the card with the 
    - no `/usr/lib/compat` set [S14];
    - a newer or older SDL2 than ports expect.
 
-   Each needs a test port. Missing libraries are added to the image one by one, never by copying ROCKNIX's compat archive, whose contents and licences were not read.
+   Each needs a test port. Missing libraries are added to the image one by one, never by copying ROCKNIX's compat archive, whose contents and licences were not read. *(2026-12-25, CU-IMAGE-MEDIA-1: what the release and 15 of its runtimes need was read from their ELF files; section 2.5.)*
 4. **The privilege broker** is new root code that takes input from scripts downloaded off the internet. It must stay as narrow as section 3.5 says, and be tested like the session's other verbs. Its pass-through path runs the PortMaster GUI itself, so a mistake there either breaks the GUI (a lost variable) or runs it with more rights than `nano` has.
 5. **uinput access** (OA-45): a port can make a virtual keyboard and mouse, which can type into whatever reads input while it runs. Only processes the session starts as ports hold the group; Nano, emulators and other games do not, and OA-27's group list is unchanged. The session must drop the group from everything else it starts, and a test checks it.
 6. **Self-updates.** PortMaster updates itself and its ports from the network [S25][S6]. A new release can change the glue's contract, for example `funcs.txt`'s version or the device_info cache format [S4][S5]. Thimsy pins the version it installs and tests, and the launcher re-copies Thimsy's glue on every start. Whether to block self-update is open (Q3).

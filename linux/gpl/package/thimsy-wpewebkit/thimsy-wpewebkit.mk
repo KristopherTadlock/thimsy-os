@@ -92,4 +92,25 @@ THIMSY_WPEWEBKIT_CONF_OPTS += \
 	-DENABLE_WEBASSEMBLY=OFF
 endif
 
+# The plugins Config.in selects for WebKit's elements, by file name (libgst<name>.so).
+# WebKit only logs an element it cannot make, and Kconfig drops a select of a name
+# Buildroot renamed without an error, so the image's final tree is checked: a
+# missing plugin stops the build. A finalize hook, as gst1-plugins-good and -bad are
+# used at run time only: as build dependencies, WebKit's per-package folder would
+# keep copies of them, which win over a rebuilt plugin when the folders are merged.
+THIMSY_WPEWEBKIT_GST_PLUGINS = \
+	alsa app audioconvert audiofx audioparsers audioresample autodetect \
+	coreelements debugutilsbad gio id3demux interleave isomp4 libav matroska \
+	mpegtsdemux ogg opengl opus opusparse playback subenc typefindfunctions \
+	videoconvertscale videoparsersbad volume vorbis vpx
+define THIMSY_WPEWEBKIT_CHECK_GST_PLUGINS
+	missing=; \
+	for p in $(THIMSY_WPEWEBKIT_GST_PLUGINS); do \
+		test -e $(TARGET_DIR)/usr/lib/gstreamer-1.0/libgst$$p.so || missing="$$missing $$p"; \
+	done; \
+	test -z "$$missing" || { \
+		echo "thimsy-wpewebkit: GStreamer plugins missing from the image:$$missing"; exit 1; }
+endef
+THIMSY_WPEWEBKIT_TARGET_FINALIZE_HOOKS += THIMSY_WPEWEBKIT_CHECK_GST_PLUGINS
+
 $(eval $(cmake-package))

@@ -6,18 +6,20 @@ Usage:
   elf_deps.py --tree DIR --target DIR [--libc PATH] [-q]
 
 A tree Buildroot did not build (package joey64: the fork's release tarball, with its JRE, Skia/Skiko and
-its mupen64plus core) can need what the image lacks, and nothing at build time would say so: the program
-then fails at its first start on the device. For every ELF file under --tree this reads its dynamic
-section and fails when
+its mupen64plus core; package thimsy-portmaster: the release's programs and its LÖVE runtime) can need
+what the image lacks, and nothing at build time would say so: the program then fails at its first start
+on the device. For every ELF file under --tree this reads its dynamic section and fails when
 - a DT_NEEDED library is neither a file in the tree nor in the target's library folders (lib, usr/lib,
   lib64, usr/lib64), the rule of the fork's own check-linux-deps.py;
 - a GLIBC_x.y symbol version it needs (DT_VERNEED) is newer than the newest the target's C library
   defines (DT_VERDEF of --libc, default <target>/lib/libc.so.6): a tarball built against a newer glibc
-  than the image's.
+  than the image's;
+- another library in the tree or the target defines symbol versions, but not the one needed (the dynamic
+  linker's "version `X' not found"). A library that defines none is accepted, as the linker does.
 The instruction set (the armv8-a baseline every Thimsy tier runs, RK3566 included) cannot be read off an
 ELF's headers; the recipe states it as a requirement of the tarball.
 
-Exit status: 0 every file passes, 1 a missing library or a too-new version (each named), 2 usage or an
+Exit status: 0 every file passes, 1 a missing library or version (each named), 2 usage or an
 unreadable C library.
 Standard library only; Python 3.8 and later.
 """
@@ -32,6 +34,7 @@ from typing import Dict, List, Optional, Tuple
 DT_NULL, DT_NEEDED, DT_STRTAB = 0, 1, 5
 DT_VERDEF, DT_VERDEFNUM = 0x6FFFFFFC, 0x6FFFFFFD
 DT_VERNEED, DT_VERNEEDNUM = 0x6FFFFFFE, 0x6FFFFFFF
+VER_FLG_WEAK = 2
 LIB_DIRS = ("lib", "usr/lib", "lib64", "usr/lib64")
 
 
@@ -115,8 +118,9 @@ def parse(path: str) -> Optional[Elf]:
                 lib = string(file_)
                 a = at + aux
                 for _ in range(cnt):
-                    _hash, _flags, _other, name, anext = struct.unpack_from(e + "IHHII", data, a)
-                    out.version_needs.append((lib, string(name)))
+                    _hash, flags, _other, name, anext = struct.unpack_from(e + "IHHII", data, a)
+                    if not flags & VER_FLG_WEAK:   # the linker only warns about a weak one
+                        out.version_needs.append((lib, string(name)))
                     if anext == 0:
                         break
                     a += anext
@@ -172,13 +176,24 @@ def check(tree: str, target: str, libc: Optional[str] = None) -> Tuple[List[str]
     newest = newest_glibc(libc)
     if newest is None:
         raise ValueError("%s defines no GLIBC_ version (not the target's C library?)" % libc)
-    have = set()
+    have: Dict[str, List[str]] = {}   # file name -> where it is
     for top, _dirs, names in os.walk(tree):
-        have.update(names)
+        for n in names:
+            have.setdefault(n, []).append(os.path.join(top, n))
     for d in LIB_DIRS:
         p = os.path.join(target, d)
         if os.path.isdir(p) and _inside(p, target):
-            have.update(os.listdir(p))
+            for n in os.listdir(p):
+                have.setdefault(n, []).append(os.path.join(p, n))
+    defined: Dict[str, List[List[str]]] = {}
+
+    def versions(lib: str) -> List[List[str]]:
+        """The version names each file called LIB defines."""
+        if lib not in defined:
+            elves = [parse(p) for p in have.get(lib, []) if _inside(p, target) or _inside(p, tree)]
+            defined[lib] = [elf.version_defs for elf in elves if elf is not None]
+        return defined[lib]
+
     problems: List[str] = []
     checked = 0
     for top, dirs, names in os.walk(tree):
@@ -197,9 +212,12 @@ def check(tree: str, target: str, libc: Optional[str] = None) -> Tuple[List[str]
                     problems.append("%s needs %s, which is neither in the tree nor in the target" % (rel, lib))
             for lib, ver in elf.version_needs:
                 v = glibc_version(ver)
-                if v is not None and v > newest:
-                    problems.append("%s needs %s (from %s), newer than the target's C library (GLIBC_%s)"
-                                    % (rel, ver, lib, ".".join(str(x) for x in newest)))
+                if v is not None:
+                    if v > newest:
+                        problems.append("%s needs %s (from %s), newer than the target's C library (GLIBC_%s)"
+                                        % (rel, ver, lib, ".".join(str(x) for x in newest)))
+                elif ver != "GLIBC_PRIVATE" and versions(lib) and all(d and ver not in d for d in versions(lib)):
+                    problems.append("%s needs version %s of %s, which defines other versions only" % (rel, ver, lib))
     return problems, checked
 
 

@@ -72,7 +72,12 @@ config BR2_PACKAGE_THIMSY_WPEWEBKIT
 	select BR2_PACKAGE_WOFF2
 	select BR2_PACKAGE_WPEBACKEND_FDO
 	# Multimedia (CU-BROWSER): GStreamer core/base/good/bad subsets and
-	# thimsy-gst1-libav on thimsy-ffmpeg, never Buildroot's ffmpeg.
+	# thimsy-gst1-libav on thimsy-ffmpeg, never Buildroot's ffmpeg. WebKit
+	# makes its elements by name at run time and only logs a missing one, so
+	# this list is what 2.50.5's sources ask for with the options above
+	# (docs/linux/design/parity-18-web-browser.md); the recipe checks that the
+	# plugins are in the image. Buildroot's own wpewebkit lacks gio and
+	# interleave, without which WebAudio's decodeAudioData never answers.
 	select BR2_PACKAGE_GSTREAMER1
 	select BR2_PACKAGE_GST1_PLUGINS_BASE
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_LIB_OPENGL # USE_GSTREAMER_GL
@@ -80,16 +85,28 @@ config BR2_PACKAGE_THIMSY_WPEWEBKIT
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_APP
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIOCONVERT
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIORESAMPLE
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_GIO # giostreamsrc: decodeAudioData
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_OGG # oggdemux, oggparse
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_OPUS # opusdec, opusenc
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_PLAYBACK
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOCONVERTSCALE
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VOLUME
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VORBIS # vorbisparse: Vorbis in Media Source
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_AUDIOFX # scaletempo: pitch kept at other speeds
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_AUDIOPARSERS # aacparse, flacparse, mpegaudioparse
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_AUTODETECT
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_ID3DEMUX # MP3 files with a tag
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_INTERLEAVE # deinterleave: decodeAudioData
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_ISOMP4
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_MATROSKA
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_VPX
 	select BR2_PACKAGE_GST1_PLUGINS_BAD
+	select BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_DEBUGUTILS # fakevideosink: pages' <audio>
 	select BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_MPEGTSDEMUX
+	select BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_OPUS # opusparse: Opus in Media Source
+	select BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_SUBENC # webvttenc: a video's own subtitles
+	select BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_VIDEOPARSERS # h264parse, h265parse, vp9parse
 	select BR2_PACKAGE_THIMSY_GST1_LIBAV
 	help
 	  WPE (Web Platform for Embedded) port of the WebKit engine,
