@@ -1106,6 +1106,7 @@ void NanoMenu::esdeViewerOpen(int sysIdx, int romIdx) {
         {"fanart", "fan art"},        {"miximage", "miximage"},
     };
     const ScrapeEntry* se = scrapeEntryFor(rom);
+    if (nanoscraper::appFile(rom)) esdeForgetGameMedia(rom);   // the helper may have cleared an icon found before
     for (const auto& t : kTypes) {
         std::string f = esdeGameMediaPath(rom, t.type);
         if (f.empty() && se && !strcmp(t.type, "cover"))  f = se->box;

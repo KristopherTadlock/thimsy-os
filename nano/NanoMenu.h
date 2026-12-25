@@ -2329,7 +2329,8 @@ private:
     std::unordered_map<std::string, std::string> mEsdeMediaPath;  // "rom\x1ftype" -> resolved file ("" = none)
     int64_t mEsdeMediaMissFlushMs = 0;            // when esdeGameMediaPath last checked the media folders
     uint32_t mEsdeMediaRootsPresent = 0;          // which media folders were readable then (bit per root)
-    int64_t mEsdeAppIconsStamp = 0;               // and when the Android Games icons' folder last changed (0 = not there)
+    int64_t mEsdeAppIconsCheckMs = 0;             // when renderEsde last checked the Android Games icons' folder
+    int64_t mEsdeAppIconsStamp = 0;               // and when that folder had last changed (0 = not there)
     void esdeForgetMediaMisses();
     void esdeReloadForSystem(int sysIdx);         // re-parse per-system data (systeminfo/colours) on
                                                   // a settled system change (XML only, no GL reload)

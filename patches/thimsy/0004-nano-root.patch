@@ -50419,10 +50419,10 @@ index 00000000000..0cedfac6281
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
 new file mode 100644
-index 00000000000..96204e2a9ca
+index 00000000000..0593913475b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,251 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50484,6 +50484,11 @@ index 00000000000..96204e2a9ca
 +inline bool boxLikeType(const std::string& t) {
 +    return t == "cover" || t == "boxart" || t == "box" || t == "2dbox" || t == "box2d" || t == "image" ||
 +           t == "miximage";
++}
++
++// A game of the Android Games system: a ".app" file with the package of an installed app.
++inline bool appFile(const std::string& rom) {
++    return rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0;
 +}
 +
 +// The Android Games helper (tools/android-games) keeps the app icon of each game it lists in a folder of

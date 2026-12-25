@@ -327,6 +327,12 @@ TEST(ScrapePlan, AnAppIconBelongsToAnAndroidGame) {
         EXPECT_EQ(androidGamesIconFile(dir, rom), "") << rom;
 }
 
+TEST(ScrapePlan, AnAppFileIsAnAndroidGame) {
+    EXPECT_TRUE(appFile("/roms/androidgames/Game.app"));
+    for (const char* rom : {"/roms/snes/Game.zip", "/roms/snes/Game.app.zip", "/roms/snes/app", ".app", ""})
+        EXPECT_FALSE(appFile(rom)) << rom;
+}
+
 TEST(ScrapePlan, AnAppIconShowsWhereBoxArtWould) {
     for (const char* types : {"cover", "image", "miximage", "marquee, cover", "screenshot,miximage", "fanart, cover", ""})
         EXPECT_TRUE(androidGamesIconTurn(types, false, false)) << types;

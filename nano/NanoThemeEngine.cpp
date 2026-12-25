@@ -2031,19 +2031,13 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
     // Forget cached misses when a media folder appears or disappears (an SD card folder mounts
     // after boot), checked every few seconds. A full flush every time would rescan whole systems
     // (gameselector, noMedia triggers) on the render thread; esdeReloadForSystem also forgets them.
-    // The app icons' folder counts too: it is on internal storage, which may be unlocked after the card
-    // with the media is in, and the helper writes to it after the boot.
     const int64_t nowMs = (int64_t)uptimeMillis();
     if (nowMs - mEsdeMediaMissFlushMs > 5000) {
         mEsdeMediaMissFlushMs = nowMs;
         uint32_t present = 0, bit = 1;
         for (const auto& root : esdeMediaRoots()) { if (access(root.c_str(), R_OK) == 0) present |= bit; bit <<= 1; }
-        struct stat st;
-        const int64_t icons = stat(nanoseam::apps::androidGamesIconDir(), &st) == 0
-                                  ? (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec : 0;
-        if (present != mEsdeMediaRootsPresent || icons != mEsdeAppIconsStamp) {
+        if (present != mEsdeMediaRootsPresent) {
             mEsdeMediaRootsPresent = present;
-            mEsdeAppIconsStamp = icons;
             esdeForgetMediaMisses();
         }
     }
@@ -2188,11 +2182,12 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
         return 0;                                                   // let the caller draw text
     }
     EsdeSvg a = esdeArtTex(found, mWidth, mHeight);           // load + cache (decode-budgeted)
-    if (!a.tex && !a.pending) {
-        // The file can't be loaded: gone since it was found, as the icons older versions of the Android
-        // Games helper saved in ES-DE's folder are once it has cleared them.
-        const std::string icon = androidGameIcon(romPath, imageType);
-        if (!icon.empty()) a = esdeArtTex(found = icon, mWidth, mHeight);
+    if (!a.tex && !a.pending && nanoscraper::appFile(romPath) && access(found.c_str(), F_OK) != 0) {
+        // Gone since it was found, as the icons older versions of the Android Games helper saved in
+        // ES-DE's folder are once it has cleared them: look again, for the game's own pictures first.
+        mEsdeTexCache.erase(found);
+        esdeForgetGameMedia(romPath);
+        return esdeGameMediaTex(romPath, imageType, outAR);
     }
     if (!a.tex) return 0;
     esdeMediaTouch(found);
@@ -2767,6 +2762,21 @@ void NanoMenu::renderEsde() {
             if (mEsdeMediaSig >= 0) mEsdeLoadedSysIdx = -1;
             mEsdeMediaSig = mediaSig;
             esdeMissingSetRecheck("storage changed");   // OA-37: a set on the card that came back or went
+        }
+    }
+    if (mEsdeLoadedSysIdx >= 0 && mEsdeLoadedSysIdx < (int)mXmbSystems.size() &&
+        mXmbSystems[mEsdeLoadedSysIdx].romDir == "androidgames") {
+        // Android Games is focused: when the folder of its app icons changes (the helper saved or removed
+        // one, or internal storage was unlocked after the card), the system's art and variant are chosen
+        // again. Checked every 5 s, and only here: opening Android Games from another system looks anyway.
+        const int64_t now = (int64_t)uptimeMillis();
+        if (now - mEsdeAppIconsCheckMs > 5000) {
+            mEsdeAppIconsCheckMs = now;
+            struct stat st;
+            const int64_t stamp = stat(nanoseam::apps::androidGamesIconDir(), &st) == 0
+                                      ? (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec : 0;
+            if (stamp != mEsdeAppIconsStamp) mEsdeLoadedSysIdx = -1;
+            mEsdeAppIconsStamp = stamp;
         }
     }
     esdeRebuildSysList();

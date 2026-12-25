@@ -62,6 +62,37 @@ class AndroidGamesIcons(util.TestCase):
             self.assertNotIn("androidGameIcon(", text)
             self.assertNotIn("androidGamesIconDir", text)
 
+    def test_an_icon_counts_for_the_no_media_variant(self):
+        """A theme keeps its layout with pictures for Android games that have only their icons."""
+        theme, = nano_sources(["NanoThemeEngine.cpp"])
+        self.assertIn("if (!esdeGameMediaPath(rom, t).empty() || !androidGameIcon(rom, t).empty()) return true;",
+                      body(theme, "bool NanoMenu::esdeSystemHasMedia("))
+
+    def test_icons_that_arrive_later_show(self):
+        """When the icon folder changes, the focused Android Games system is resolved again, its variant too.
+        Another system's misses stay, so no large system is searched again for an app update."""
+        theme, = nano_sources(["NanoThemeEngine.cpp"])
+        render = body(theme, "void NanoMenu::renderEsde(")
+        focused = render.index('mXmbSystems[mEsdeLoadedSysIdx].romDir == "androidgames"')
+        waited = render.index("now - mEsdeAppIconsCheckMs > 5000", focused)
+        looked = render.index("stat(nanoseam::apps::androidGamesIconDir(), &st)", waited)
+        again = render.index("if (stamp != mEsdeAppIconsStamp) mEsdeLoadedSysIdx = -1;", looked)
+        self.assertLess(again, render.index("if (foc != mEsdeLoadedSysIdx) esdeReloadForSystem(foc);"))
+        self.assertEqual(theme.count("mEsdeAppIconsStamp"), 2)
+        self.assertIn("esdeForgetMediaMisses();", body(theme, "void NanoMenu::esdeReloadForSystem("))
+
+    def test_a_picture_that_went_is_looked_for_again(self):
+        """An old icon the helper cleared after Nano had found it: the game's own pictures come first again,
+        in the theme and in the media viewer, and the icon only after them."""
+        theme, viewer = nano_sources(["NanoThemeEngine.cpp", "NanoMenuEsdeMenu.cpp"])
+        self.assertIn("    if (!a.tex && !a.pending && nanoscraper::appFile(romPath) && access(found.c_str(), F_OK) != 0) {",
+                      body(theme, "GLuint NanoMenu::esdeGameMediaTex("))
+        self.assertIn("        mEsdeTexCache.erase(found);\n        esdeForgetGameMedia(romPath);\n"
+                      "        return esdeGameMediaTex(romPath, imageType, outAR);\n", theme)
+        opened = body(viewer, "void NanoMenu::esdeViewerOpen(")
+        self.assertLess(opened.index("if (nanoscraper::appFile(rom)) esdeForgetGameMedia(rom);"),
+                        opened.index("esdeGameMediaPath("))
+
     def test_the_helper_is_asked_at_normal_priority(self):
         """`am` would inherit the render thread's SCHED_FIFO."""
         toggle = body(nano_sources(["NanoMenuXmb.cpp"])[0], "void NanoMenu::androidGameToggle(")

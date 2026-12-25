@@ -61,6 +61,11 @@ inline bool boxLikeType(const std::string& t) {
            t == "miximage";
 }
 
+// A game of the Android Games system: a ".app" file with the package of an installed app.
+inline bool appFile(const std::string& rom) {
+    return rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0;
+}
+
 // The Android Games helper (tools/android-games) keeps the app icon of each game it lists in a folder of
 // its own (dir; "" on a platform without the helper): "<name>.png" for ".../androidgames/<name>.app".
 // "" for any other game. The icon is no picture of the game's: it is shown only by androidGamesIconTurn.
