@@ -4220,6 +4220,7 @@
     "lib:egl:EGL/egl.h",
     "lib:egl:EGL/eglext.h",
     "lib:libdrm:drm.h",
+    "nano:platform/linux/GamePause.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "shim:compat/include/log/log.h"
    ]
@@ -4625,6 +4626,7 @@
     "lib:egl:EGL/egl.h",
     "lib:egl:EGL/eglext.h",
     "lib:libdrm:drm.h",
+    "missing:GamePause.h",
     "missing:display/DisplayOverlayPlane.h"
    ]
   },

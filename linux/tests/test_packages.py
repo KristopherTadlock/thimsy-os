@@ -2865,7 +2865,8 @@ class Fragments(unittest.TestCase):
 
     def test_userland_tools(self):
         text = self.read("userland")
-        for sym in ("BR2_PACKAGE_UTIL_LINUX_BINARIES=y", "BR2_PACKAGE_EXFATPROGS=y", "BR2_PACKAGE_E2FSPROGS=y",
+        for sym in ("BR2_PACKAGE_UTIL_LINUX_BINARIES=y", "BR2_PACKAGE_UTIL_LINUX_PARTX=y",
+                    "BR2_PACKAGE_EXFATPROGS=y", "BR2_PACKAGE_E2FSPROGS=y",
                     'BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THIMSY_PATH)/board/common/'
                     'busybox.fragment"'):
             self.assertIn(sym, text)
