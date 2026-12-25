@@ -106,6 +106,23 @@ TEST(Wired, TheCablePluggedLaterAndPulled) {
     EXPECT_EQ(settle(rig).back(), "eth0 up");
 }
 
+TEST(Wired, ACableIsSeenByTheKernelsLinkMessages) {
+    Rig rig;
+    rig.svc.realHw = true;
+    startUp(rig);
+    ASSERT_EQ(rig.svc.watched.size(), 1u);
+    adapter(rig, "eth0", 5, "0", 1);
+    const int fd = *rig.svc.watched.begin();
+    rig.host->fdReady(fd);
+    rig.advance(wired::kSettleMs - 100);
+    rig.host->fdReady(fd);   // a second message does not put the look off
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    rig.advance(100);
+    EXPECT_EQ(rig.svc.spawnedArgs(2), (Runs{"eth0 link"}));
+    rig.host->stop();
+    EXPECT_TRUE(rig.svc.watched.empty());
+}
+
 TEST(Wired, TheAdapterPulled) {
     Rig rig;
     adapter(rig, "eth0", 5, "1", 2);
