@@ -252,9 +252,9 @@ class CommittedTree(unittest.TestCase):
 
     def test_qemu_kernel_has_the_launch_audio_shares_and_pads_options(self):
         # W40-D16a (DECISIONS.md CU-W40-D16-1): the test disk states the same options as RK3566
-        # for the launch cgroups, the Bluetooth loopback card, the share clients and the pads,
-        # and the critical ones are every family's.
-        for name in ("cgroup", "bt-audio", "shares", "pads"):
+        # for the launch cgroups, the Bluetooth loopback card, the share clients, the pads and
+        # the USB Ethernet adapters, and the critical ones are every family's.
+        for name in ("cgroup", "bt-audio", "shares", "pads", "wired"):
             with self.subTest(fragment=name):
                 rk = kconfig_values(LINUX / "board" / "rk3566" / "linux.d" / (name + ".fragment"))
                 qemu = kconfig_values(LINUX / "board" / "qemu-aarch64-virt" / "linux.d" / (name + ".fragment"))
@@ -280,6 +280,14 @@ class CommittedTree(unittest.TestCase):
         for k, v in want.items():
             with self.subTest(option=k):
                 self.assertEqual(have.get(k), v)
+
+    def test_usb_ethernet_adapters_are_built_in(self):
+        # CU-FIRST-BOOT-12: nothing loads a module when an adapter is plugged in.
+        for board in ("rk3566", "qemu-aarch64-virt"):
+            have = kconfig_values(LINUX / "board" / board / "linux.d")
+            for opt in ("CONFIG_USB_RTL8152", "CONFIG_USB_NET_AX8817X", "CONFIG_USB_NET_AX88179_178A",
+                        "CONFIG_USB_NET_CDCETHER", "CONFIG_USB_NET_CDC_NCM"):
+                self.assertEqual(have.get(opt), "y", (board, opt))
 
     def test_rk3566_portmaster_fragment_names_the_squashfs_choice_entry(self):
         # fs/squashfs/Kconfig since the threads= mount option: the user-settable name of the

@@ -37,7 +37,9 @@ linux/board/common/rootfs-overlay/
   usr/libexec/thimsy/ssh-gate      D50ssh's local-network check, per connection
   usr/sbin/thimsy-ssh-passwd       sets root's SSH password (its hash)
   usr/share/thimsy/net/wpa-action  wpa_cli's action script: a network's settings at each connection
+  usr/share/thimsy/net/wired-action  thimsy-session's: a USB Ethernet adapter's link and DHCP
   usr/share/thimsy/net/udhcpc.script  udhcpc's script: address, route, DNS (manual DNS kept), MTU
+  usr/share/thimsy/net/net.sh      what these three share: the network in use, its DNS and proxy
 linux/board/rk3566/common/
   rootfs-overlay/usr/share/thimsy/family/rk3566/hook
   README.md                        governors, sleep, ALSA notes
@@ -87,10 +89,11 @@ anyone may write (`/tmp`, `/dev/shm`). So the rule for root's scripts is: a
 name root writes through after Nano runs is made as root's before anything
 runs as nano, or is in a folder only root may write, and is used only while it
 is root's own and no link. S00base makes `/run/thimsy/net` (D30net's and
-wpa-action's lock, `active` and `mtu.<if>`), `/run/thimsy/ssh` (0700: D50ssh's
+wpa-action's lock, `active` and `mtu.<if>`; each network's name servers,
+`resolv.wifi` and `resolv.ethN`, and `publish.lock`), `/run/thimsy/ssh` (0700: D50ssh's
 shadow file, which it binds over `/etc/shadow`), `/tmp/dbus` (D35bluetooth's
 bus), D15swap's and D50ssh's lock files, and the file `/etc/resolv.conf` links
-to (wpa-action and udhcpc.script write the name servers through the link).
+to (net.sh writes the name servers of the network in use through the link).
 `/etc/resolv.conf` links to `/run/resolv.conf`, not into `/tmp` as Buildroot has it: a launched game or
 app has a `/tmp` of its own (ROOT-ORDERS-2). `/run/thimsy/game` (0755) is root's, the settings a game
 reads (ROOT-ORDERS-3), and `/run/thimsy/osk` is `nano:library` 2770 (ROOT-ORDERS-4).

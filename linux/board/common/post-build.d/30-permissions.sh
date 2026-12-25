@@ -4,8 +4,8 @@
 # SPDX-License-Identifier: MIT
 #
 # - the init scripts, D50ssh's helpers (ssh-gate, thimsy-ssh-passwd) and
-#   D30net's (wpa-action, udhcpc.script; NET-WIFI) executable (a checkout
-#   that lost its modes still works);
+#   the network's (wpa-action, udhcpc.script, wired-action) executable (a
+#   checkout that lost its modes still works);
 # - /init -> sbin/init, the program every kernel command line starts
 #   (init=/init: tools/fit.py, run-qemu.sh; a disk root never tries /init by
 #   itself). BusyBox takes its applet from the name it was started by, "init"
@@ -65,10 +65,12 @@ for f in "$target"/etc/init.d/rcS "$target"/etc/init.d/rcK "$target"/etc/init.d/
 	"$target"/etc/init.d/S[0-9][0-9]* "$target"/etc/init.d/deferred/D[0-9][0-9]* \
 	"$target"/usr/share/thimsy/family/*/hook \
 	"$target"/usr/libexec/thimsy/ssh-gate "$target"/usr/sbin/thimsy-ssh-passwd \
-	"$target"/usr/share/thimsy/net/wpa-action "$target"/usr/share/thimsy/net/udhcpc.script; do
+	"$target"/usr/share/thimsy/net/wpa-action "$target"/usr/share/thimsy/net/udhcpc.script \
+	"$target"/usr/share/thimsy/net/wired-action; do
 	[ -f "$f" ] && chmod 0755 "$f"
 done
-for f in "$target"/usr/share/thimsy/init/lib.sh "$target"/etc/thimsy/init.conf; do
+for f in "$target"/usr/share/thimsy/init/lib.sh "$target"/usr/share/thimsy/net/net.sh \
+	"$target"/etc/thimsy/init.conf; do
 	[ -f "$f" ] && chmod 0644 "$f"
 done
 
