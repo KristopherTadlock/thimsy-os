@@ -86,6 +86,7 @@ struct Run {
 
     std::mutex m;
     Progress p;                       // under m
+    bool unanswered = false;          // p.error is a request's that got no answer, under m
     bool changed = true;              // p changed since it was last written
     std::vector<std::pair<std::string, double>> slots;   // each thread's download and speed
     int resultsFd = -1;
@@ -304,7 +305,10 @@ void Run::go() {
                 append(a);
             }
         }
-        if (!ok && r.networkFail && !stopped && p.error.empty()) p.error = r.error;
+        if (!ok && r.networkFail && !stopped && showsReason(!p.error.empty(), unanswered, r.offline)) {
+            p.error = r.error;
+            unanswered = r.unanswered && !r.offline;
+        }
         if (p.fail != failedBefore) {   // queued again, it is tried again
             seen.erase(keys[i]);
             ledgerForget(token, keys[i]);

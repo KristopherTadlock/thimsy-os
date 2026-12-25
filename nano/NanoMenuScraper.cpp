@@ -2028,7 +2028,10 @@ void NanoMenu::scraperBgPoll(bool now) {
         char msg[200];
         if (died) snprintf(msg, sizeof(msg), trDyn("Scrape stopped: %d with art, %d not found"), p.hits, p.fail);
         else if (p.cancelled) snprintf(msg, sizeof(msg), trDyn("Scrape cancelled: %d with art"), p.hits);
-        else if (p.total == 0) snprintf(msg, sizeof(msg), "%s", p.error.empty() ? trDyn("Scrape finished") : scrapeErrorText(p.error).c_str());
+        // Nothing came and the service says why (no connection, a used-up quota): the games are not
+        // "not found". As the scraper's own window shows it (renderScrapeProgress).
+        else if (p.hits == 0 && !p.error.empty()) snprintf(msg, sizeof(msg), "%s", scrapeErrorText(p.error).c_str());
+        else if (p.total == 0) snprintf(msg, sizeof(msg), "%s", trDyn("Scrape finished"));
         else snprintf(msg, sizeof(msg), trDyn("Scrape finished: %d with art, %d not found"), p.hits, p.fail);
         photoShowBanner(msg);
     }

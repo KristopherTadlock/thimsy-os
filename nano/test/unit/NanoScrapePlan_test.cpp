@@ -28,6 +28,47 @@ NotFoundNote note(long long at, const LookupAsk& a = ask()) {
 }
 }  // namespace
 
+// scrapenet59: a Cube with no Wi-Fi said "ScreenScraper request failed" for every game. The codes and
+// errnos are curl's in each case; Linux's were measured in a network namespace (CU-SCRAPENET59-2).
+TEST(ScrapePlan, ADeviceWithNoConnectionIsToldApart) {
+    EXPECT_TRUE(noConnection(6, 0, false));              // Wi-Fi not connected: no name can be looked up
+    EXPECT_TRUE(noConnection(7, ENETUNREACH, true));     // no route
+    EXPECT_TRUE(noConnection(7, ENETDOWN, true));
+}
+
+TEST(ScrapePlan, WiFiLostWithTheAddressKeptIsNoConnection) {
+    EXPECT_TRUE(noConnection(7, EHOSTUNREACH, true));    // the router no longer answers
+    EXPECT_TRUE(noConnection(28, 0, false));             // several name servers, asked until the time was up
+}
+
+TEST(ScrapePlan, AProxyThatCannotBeFoundIsNoConnection) {
+    EXPECT_TRUE(noConnection(5, 0, false));              // the Wi-Fi network's proxy, by name, with Wi-Fi off
+    EXPECT_FALSE(noConnection(7, ECONNREFUSED, true));   // it is there and refuses
+}
+
+TEST(ScrapePlan, AServiceThatFailsIsNotAMissingConnection) {
+    EXPECT_FALSE(noConnection(0, 0, true));              // it worked
+    EXPECT_FALSE(noConnection(0, ENETUNREACH, true));    // an errno left from an address curl then got past
+    EXPECT_FALSE(noConnection(7, ECONNREFUSED, true));   // the server is down
+    EXPECT_FALSE(noConnection(7, 0, true));
+    EXPECT_FALSE(noConnection(28, 0, true));             // it did not answer in time
+    EXPECT_FALSE(noConnection(35, 0, true));             // TLS (a clock that is far off)
+    EXPECT_FALSE(noConnection(42, 0, false));            // the user cancelled
+}
+
+TEST(ScrapePlan, TheFirstReasonStays) {
+    EXPECT_TRUE(showsReason(false, false, false));       // nothing shown yet: any reason
+    EXPECT_TRUE(showsReason(false, false, true));
+    EXPECT_FALSE(showsReason(true, false, true));        // a used-up quota or a bad login, then Wi-Fi goes
+    EXPECT_FALSE(showsReason(true, false, false));
+    EXPECT_FALSE(showsReason(true, true, false));        // the service answers again, with an error
+}
+
+TEST(ScrapePlan, WiFiLostHalfwaySaysSo) {
+    // The request under way got no answer; the next one finds no way out.
+    EXPECT_TRUE(showsReason(true, true, true));
+}
+
 TEST(ScrapePlan, ArtAlreadyThereIsNotAskedFor) {
     // Cover and fan art both at their ES-DE names, no extra media asked for: no request.
     ScrapePlan p = planScrape(true, true, true, true, true, false, 0, false);

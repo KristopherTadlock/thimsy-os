@@ -2003,6 +2003,7 @@
     "lib:zlib:zlib.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
     "nano:NanoScummvmList.h",

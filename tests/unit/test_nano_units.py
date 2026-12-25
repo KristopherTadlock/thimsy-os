@@ -1445,7 +1445,12 @@ class HostTests(util.TestCase):
         stays manual; Overwrite asks for everything as before. Item scrapewait: extra media the service
         did not have waits 24 hours too, and the scrape service's wakelock is timed and armed again."""
         proc = self.build_and_run("scrapeplan")
-        for name in ("ScrapePlan.ArtAlreadyThereIsNotAskedFor", "ScrapePlan.OnlyThePartsTheScrapeWantsCount",
+        for name in ("ScrapePlan.ADeviceWithNoConnectionIsToldApart",
+                     "ScrapePlan.WiFiLostWithTheAddressKeptIsNoConnection",
+                     "ScrapePlan.AProxyThatCannotBeFoundIsNoConnection",
+                     "ScrapePlan.AServiceThatFailsIsNotAMissingConnection",
+                     "ScrapePlan.TheFirstReasonStays", "ScrapePlan.WiFiLostHalfwaySaysSo",
+                     "ScrapePlan.ArtAlreadyThereIsNotAskedFor", "ScrapePlan.OnlyThePartsTheScrapeWantsCount",
                      "ScrapePlan.ExtraMediaStillMissingNeedsTheLookup", "ScrapePlan.OverwriteAsksForEverythingAsBefore",
                      "ScrapePlan.AJobAskingForNothingGoesOnAsBefore", "ScrapePlan.OnlyARealNotFoundIsRemembered",
                      "ScrapePlan.ANotFoundGameWaits24Hours", "ScrapePlan.OverwriteAndScrapeThisGameAskAgain",
@@ -2023,6 +2028,19 @@ class ScrapeSkipWiring(util.TestCase):
         self.assertIn("            e.matched = r.matched;\n", home)
         # Only the full scrape checks it: Scrape This Game builds its job without it.
         self.assertEqual(home.count("notFoundWaits("), 1)
+        # scrapenet59: with no connection every request says so, in words every language file has, and
+        # the notice of a background scrape shows that in place of "0 with art, 36 not found".
+        self.assertEqual(scraper.count("        requestFailed(r, trDyn("), 3)
+        for service in ("ScreenScraper", "TheGamesDB", "TheGamesDB images"):
+            self.assertIn('        requestFailed(r, trDyn("%s request failed")); return r;\n' % service, scraper)
+        self.assertIn("        tNoConnection = noConnection(rc, osErrno, lookupUs > 0 || sent > 0);\n", scraper)
+        self.assertLess(scraper.index("    tNoConnection = false;\n"), scraper.index("curl_easy_perform(h)"))
+        offline = "No network connection. Connect to the Internet and try again."
+        self.assertIn('    r.error = r.offline ? trDyn("%s") : text;\n' % offline, scraper)
+        self.assertEqual(patch.count('+ "%s": "' % offline), 21)
+        self.assertIn("showsReason(!p.error.empty(), unanswered, r.offline)) {\n", worker)
+        self.assertLess(home.index("else if (p.hits == 0 && !p.error.empty())"),
+                        home.index('trDyn("Scrape finished: %d with art, %d not found")'))
         # Only a real answer is "not found".
         self.assertIn('        if (code != 200) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad response"); return r; }\n',
                       scraper)

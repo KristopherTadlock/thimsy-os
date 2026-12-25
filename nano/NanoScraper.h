@@ -98,6 +98,8 @@ struct ScrapeOutcome {
     bool matched = false;       // the service identified the game (its media list was read)
     bool notFound = false;      // the service answered that it does not know the game
     bool networkFail = false;   // could not reach / authenticate the API
+    bool unanswered = false;    // networkFail: the request itself failed, the service said nothing
+    bool offline = false;       // unanswered: because the device has no connection (noConnection)
     bool credMissing = false;   // required credentials are not configured
     std::string title;          // matched game title (best effort)
     std::string boxFile;        // written cover path, or empty

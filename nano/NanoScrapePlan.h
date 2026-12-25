@@ -21,6 +21,7 @@
 // awake while it runs (kScrapeWakeLock).
 #pragma once
 
+#include <cerrno>
 #include <cstddef>
 #include <string>
 
@@ -138,6 +139,33 @@ inline bool metadataMissing(bool overwrite, bool asksSomething, bool indexLooked
 // server error, and not a lookup a cancel cut short.
 inline bool rememberNotFound(bool notFound, bool networkFail, bool cancelled) {
     return notFound && !networkFail && !cancelled;
+}
+
+// curl's codes noConnection reads. NanoScraper.cpp checks them against curl's own header; this one
+// needs no curl.
+constexpr int kCurlNoProxyHost = 5;   // CURLE_COULDNT_RESOLVE_PROXY
+constexpr int kCurlNoHost = 6;        // CURLE_COULDNT_RESOLVE_HOST
+constexpr int kCurlNoConnect = 7;     // CURLE_COULDNT_CONNECT
+constexpr int kCurlTimedOut = 28;     // CURLE_OPERATION_TIMEDOUT
+
+// A request that failed because the device has no way out (Wi-Fi off or not connected), so the user
+// is told that and not that the service failed: no name could be looked up (the service's, or the
+// proxy's that Linux takes from the Wi-Fi network), or the kernel had no route (osErrno:
+// CURLINFO_OS_ERRNO). nameFound: the lookup came to an end; a time-out before that is no name too.
+// EHOSTUNREACH is Linux's answer after Wi-Fi was lost, where the interface keeps its address. A
+// server that refuses or does not answer is not that.
+inline bool noConnection(int curlCode, long osErrno, bool nameFound) {
+    if (curlCode == kCurlNoHost || curlCode == kCurlNoProxyHost) return true;
+    if (curlCode == kCurlTimedOut) return !nameFound;
+    return curlCode == kCurlNoConnect &&
+           (osErrno == ENETUNREACH || osErrno == ENETDOWN || osErrno == EHOSTUNREACH);
+}
+
+// Whether a failed game's reason takes the place of the one the scrape shows: the first one stays,
+// but for a request that merely got no answer (shownUnanswered) once the device proves offline.
+// The request under way when Wi-Fi goes ends so: only the next ones find no way out.
+inline bool showsReason(bool shown, bool shownUnanswered, bool offline) {
+    return !shown || (shownUnanswered && offline);
 }
 
 // What a lookup was asked with. A game the service did not know is asked again once any of it

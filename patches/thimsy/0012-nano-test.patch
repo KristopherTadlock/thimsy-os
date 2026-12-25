@@ -15176,10 +15176,10 @@ index 00000000000..ff54f6a51b1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644
-index 00000000000..41e856d258a
+index 00000000000..192a0372363
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,368 @@
 +// What a scrape asks the service for, and which games wait (NanoScrapePlan.h): no request for art
 +// already there when the game's metadata is there too, a lookup for the metadata alone when it is
 +// missing, and a game the service did not know, or extra media it did not have, waits 24 hours
@@ -15209,6 +15209,47 @@ index 00000000000..41e856d258a
 +    return n;
 +}
 +}  // namespace
++
++// scrapenet59: a Cube with no Wi-Fi said "ScreenScraper request failed" for every game. The codes and
++// errnos are curl's in each case; Linux's were measured in a network namespace (CU-SCRAPENET59-2).
++TEST(ScrapePlan, ADeviceWithNoConnectionIsToldApart) {
++    EXPECT_TRUE(noConnection(6, 0, false));              // Wi-Fi not connected: no name can be looked up
++    EXPECT_TRUE(noConnection(7, ENETUNREACH, true));     // no route
++    EXPECT_TRUE(noConnection(7, ENETDOWN, true));
++}
++
++TEST(ScrapePlan, WiFiLostWithTheAddressKeptIsNoConnection) {
++    EXPECT_TRUE(noConnection(7, EHOSTUNREACH, true));    // the router no longer answers
++    EXPECT_TRUE(noConnection(28, 0, false));             // several name servers, asked until the time was up
++}
++
++TEST(ScrapePlan, AProxyThatCannotBeFoundIsNoConnection) {
++    EXPECT_TRUE(noConnection(5, 0, false));              // the Wi-Fi network's proxy, by name, with Wi-Fi off
++    EXPECT_FALSE(noConnection(7, ECONNREFUSED, true));   // it is there and refuses
++}
++
++TEST(ScrapePlan, AServiceThatFailsIsNotAMissingConnection) {
++    EXPECT_FALSE(noConnection(0, 0, true));              // it worked
++    EXPECT_FALSE(noConnection(0, ENETUNREACH, true));    // an errno left from an address curl then got past
++    EXPECT_FALSE(noConnection(7, ECONNREFUSED, true));   // the server is down
++    EXPECT_FALSE(noConnection(7, 0, true));
++    EXPECT_FALSE(noConnection(28, 0, true));             // it did not answer in time
++    EXPECT_FALSE(noConnection(35, 0, true));             // TLS (a clock that is far off)
++    EXPECT_FALSE(noConnection(42, 0, false));            // the user cancelled
++}
++
++TEST(ScrapePlan, TheFirstReasonStays) {
++    EXPECT_TRUE(showsReason(false, false, false));       // nothing shown yet: any reason
++    EXPECT_TRUE(showsReason(false, false, true));
++    EXPECT_FALSE(showsReason(true, false, true));        // a used-up quota or a bad login, then Wi-Fi goes
++    EXPECT_FALSE(showsReason(true, false, false));
++    EXPECT_FALSE(showsReason(true, true, false));        // the service answers again, with an error
++}
++
++TEST(ScrapePlan, WiFiLostHalfwaySaysSo) {
++    // The request under way got no answer; the next one finds no way out.
++    EXPECT_TRUE(showsReason(true, true, true));
++}
 +
 +TEST(ScrapePlan, ArtAlreadyThereIsNotAskedFor) {
 +    // Cover and fan art both at their ES-DE names, no extra media asked for: no request.
