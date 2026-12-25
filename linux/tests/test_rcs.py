@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -656,6 +657,15 @@ class TestS00Base(WorldCase):
         for d in ("run/thimsy/props/ro", "run/thimsy/log", "run/thimsy/boot"):
             self.assertTrue((self.w.root / d).is_dir(), d)
         self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
+
+    @needs_links
+    def test_dev_fd_and_the_standard_streams(self) -> None:
+        """devtmpfs has none of the four links, and bash's <(...) and >(...) open /dev/fd/N."""
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        for name, to in (("fd", "/proc/self/fd"), ("stdin", "/proc/self/fd/0"),
+                         ("stdout", "/proc/self/fd/1"), ("stderr", "/proc/self/fd/2")):
+            self.assertEqual(os.readlink(str(self.w.root / "dev" / name)), to)
 
     # Review fix for #58 to #60. Root's scripts write through these names after Nano runs, and
     # nano may write /run/thimsy (1775) and /tmp: they are made here, as root's, so the sticky bit
@@ -2543,6 +2553,12 @@ class TestD50Ssh(WorldCase):
                               self.w.boot_log())
         d50 = (self.w.root / self.D50).read_text(encoding="utf-8")
         self.assertIn('THIMSY_SSH_REACH=$reach "$TCPSVD"', d50)
+        # The sftp server ends a session at a file name its locale cannot write, and dropbear hands on
+        # LANG alone: a UTF-8 locale the image has.
+        lang = re.search(r'LANG=(\S+) THIMSY_SSH_REACH=', d50).group(1)
+        locales = (LINUX / "configs/fragments/features/locales.fragment").read_text(encoding="utf-8")
+        self.assertRegex(locales, r'(?m)^BR2_GENERATE_LOCALE="([^"]* )?%s[ "]' % re.escape(lang))
+        self.assertTrue(lang.endswith(".UTF-8"))
 
     def test_usb_debugging_alone_starts_ssh(self) -> None:
         """Parity-14: persist.thimsy.usb.debug=1 starts SSH on a release build with Wireless
@@ -3659,7 +3675,8 @@ class TestD35Bluetooth(WorldCase):
 
 
 class TestStateLinks(unittest.TestCase):
-    """post-build.d/15-state-links.sh: /var/lib/bluetooth links to the data partition."""
+    """post-build.d/15-state-links.sh: /var/lib/bluetooth links to the data partition, and
+    /var/lib/dbus to the folder S00base makes for the bus's machine id."""
 
     SCRIPT = LINUX / "board/common/post-build.d/15-state-links.sh"
     LINK = "/storage/.config/thimsy/bluetooth"
@@ -3680,12 +3697,16 @@ class TestStateLinks(unittest.TestCase):
     @needs_links
     def test_link_made_kept_and_replacing_an_empty_dir(self) -> None:
         (self.target / "var/lib/bluetooth").mkdir(parents=True)  # BlueZ's install makes one
+        (self.target / "var/lib/dbus").mkdir()  # and D-Bus's
         for _ in range(2):  # re-runnable
             r = self.run_part()
             self.assertEqual(r.returncode, 0, r.stderr)
-            p = self.target / "var/lib/bluetooth"
-            self.assertTrue(os.path.islink(str(p)))
-            self.assertEqual(os.readlink(str(p)), self.LINK)
+            for name, to in (("bluetooth", self.LINK), ("dbus", "/tmp/dbus")):
+                p = self.target / "var/lib" / name
+                self.assertTrue(os.path.islink(str(p)), name)
+                self.assertEqual(os.readlink(str(p)), to)
+        base = (LINUX / "board/common/rootfs-overlay" / INITD / "S00base").read_text(encoding="utf-8")
+        self.assertIn('"$R/tmp/dbus"', base)
 
     def test_files_in_the_way_fail(self) -> None:
         d = self.target / "var/lib/bluetooth"
@@ -4719,6 +4740,26 @@ class TestPostBuild(unittest.TestCase):
         for k, v in rel.items():
             self.assertLessEqual(len(v), 91, k)
 
+    def test_build_date_is_the_commits(self) -> None:
+        """Buildroot sets SOURCE_DATE_EPOCH to its own release's date, so every build had that
+        Build Date: build.sh passes HEAD's commit time beside it."""
+        props = self.build_props("", {"THIMSY_BUILD_EPOCH": "1764028800",
+                                      "SOURCE_DATE_EPOCH": "1794940300"})
+        self.assertEqual(props["ro.thimsy.build.date.utc"], "1764028800")
+        self.assertEqual(props["ro.thimsy.build.date"], "2025-11-25T00:00:00Z")
+        props = self.build_props("", {"THIMSY_BUILD_EPOCH": "", "SOURCE_DATE_EPOCH": "1764028800"})
+        self.assertEqual(props["ro.thimsy.build.date.utc"], "1764028800")
+        target = self.tmp / "bad-epoch"
+        target.mkdir()
+        r = self.sh(posix(LINUX / "board/common/post-build.d/20-build-props.sh"), posix(target),
+                    env={"BR2_CONFIG": "", "BR2_EXTERNAL_THIMSY_PATH": "", "THIMSY_BUILD_EPOCH": "today"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(b"THIMSY_BUILD_EPOCH", r.stderr)
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        self.assertIn('BUILD_EPOCH="$(git -C "$REPO" log -1 --format=%ct HEAD', build)
+        self.assertIn('-e THIMSY_BUILD_EPOCH="$BUILD_EPOCH"', build)
+        self.assertRegex(build, r"(?m)^  export THIMSY_BUILD_TARGET .* THIMSY_BUILD_EPOCH$")
+
     def test_build_props_in_build_shs_container(self) -> None:
         """build-integration-2: in build.sh's container the external tree is linux/ alone (no
         .git), so the version and the commit come from what build.sh passes."""
@@ -4857,10 +4898,89 @@ class TestPostBuild(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertFalse((target / "usr/lib/os-release").exists())
 
+    def busybox_root(self, target: Path) -> None:
+        """Buildroot's merged /usr with BusyBox's links, as its install makes them."""
+        for d in ("etc", "usr/bin", "usr/sbin"):
+            (target / d).mkdir(parents=True, exist_ok=True)
+        os.symlink("usr/bin", str(target / "bin"))
+        os.symlink("usr/sbin", str(target / "sbin"))
+        write_lf(target / "usr/bin/busybox", "#!/bin/sh\n")
+        os.chmod(str(target / "usr/bin/busybox"), 0o755)
+        os.symlink("../bin/busybox", str(target / "usr/sbin/init"))
+
+    @needs_links
+    def test_init_is_made_and_must_run(self) -> None:
+        """Every command line has init=/init, and the kernel panics when that program fails."""
+        script = posix(LINUX / "board/common/post-build.d/30-permissions.sh")
+        target = self.tmp / "target"
+        self.busybox_root(target)
+        for _ in range(2):  # re-runnable
+            r = self.sh(script, posix(target), env={"BR2_CONFIG": ""})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(os.readlink(str(target / "init")), "sbin/init")
+        # Our own program, later: kept.
+        (target / "init").unlink()
+        write_lf(target / "init", "#!/bin/sh\n")
+        os.chmod(str(target / "init"), 0o755)
+        r = self.sh(script, posix(target), env={"BR2_CONFIG": ""})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((target / "init").is_symlink())
+
+        def fails(why: str) -> None:
+            r = self.sh(script, posix(target), env={"BR2_CONFIG": ""})
+            self.assertNotEqual(r.returncode, 0, why)
+            self.assertIn(b"/init", r.stderr, why)
+
+        os.chmod(str(target / "init"), 0o644)
+        fails("a file that is not executable")
+        (target / "init").unlink()
+        os.chmod(str(target / "usr/bin/busybox"), 0o644)
+        fails("a BusyBox that is not executable")
+        os.chmod(str(target / "usr/bin/busybox"), 0o755)
+        (target / "usr/sbin/init").unlink()
+        fails("no init applet")
+        os.symlink("/bin/sh", str(target / "usr/sbin/init"))
+        fails("a link out of the root, to the build host's own program")
+
+    def test_every_command_line_starts_init(self) -> None:
+        """30-permissions.sh's /init is the one the FIT's and QEMU's command lines name."""
+        for rel in ("tools/fit.py", "board/qemu-aarch64-virt/run-qemu.sh"):
+            text = (LINUX / rel).read_text(encoding="utf-8")
+            self.assertRegex(text, r"[ \"]init=/init ", rel)
+            self.assertEqual(set(re.findall(r"\binit=(/[a-z/]*)", text)), {"/init"}, rel)
+
+    def test_no_build_files_in_the_root(self) -> None:
+        script = posix(LINUX / "board/common/post-build.d/35-no-build-files.sh")
+        target = self.tmp / "target"
+        # Names that are the image's own: PortMaster's, a keymap, Nano's.
+        for f in ("usr/share/x/.gitkeep", "usr/share/x/.thimsy-pin", "usr/share/keymaps/us.map",
+                  "usr/share/x/files-list.txt"):
+            (target / f).parent.mkdir(parents=True, exist_ok=True)
+            write_lf(target / f, "x\n")
+        r = self.sh(script, posix(target))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for f in ("usr/lib/joey64/.stamp_built", "usr/lib/joey64/.applied_patches_list",
+                  "usr/share/thimsy/system/etc/.files-list-host.before", "usr/share/a b/.files-list.txt",
+                  "usr/share/ppsspp/assets/debugger/.git", "usr/share/y/.git/config",
+                  "usr/share/ppsspp/assets/debugger/static/js/main.fe87e942.js.map",
+                  "usr/share/ppsspp/assets/debugger/static/css/main.3eab8a01.css.map",
+                  ".br2-external.mk"):
+            (target / f).parent.mkdir(parents=True, exist_ok=True)
+            write_lf(target / f, "x\n")
+            r = self.sh(script, posix(target))
+            self.assertNotEqual(r.returncode, 0, f)
+            self.assertIn(b"  /" + f.replace("/config", "").encode(), r.stderr)
+            (target / f).unlink()
+            if f.endswith("/.git/config"):
+                (target / f).parent.rmdir()
+        r = self.sh(script, posix(target))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     @needs_links
     def test_permissions_and_getty(self) -> None:
         target = self.tmp / "target"
         shutil.copytree(str(OVERLAYS[0]), str(target))
+        self.busybox_root(target)
         (target / "root").mkdir()
         for f in ("etc/init.d/rcS", "etc/init.d/S00base"):
             os.chmod(target / f, 0o644)

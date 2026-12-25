@@ -229,6 +229,10 @@ fi
 # ro.thimsy.build.version (post-build.d/20-build-props.sh: the container has
 # linux/ only, not the repository's .git).
 VERSION="${TAG:-$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)}"
+# ro.thimsy.build.date, System Information's Build Date: the commit's time
+# (empty without git: 20-build-props.sh then takes SOURCE_DATE_EPOCH, which
+# Buildroot sets to its own release's date).
+BUILD_EPOCH="$(git -C "$REPO" log -1 --format=%ct HEAD 2>/dev/null || true)"
 # ro.thimsy.release and ro.thimsy.commit, as Android's scripts/build.sh and
 # mods/05-version.sh make them (S-7): the release name the builder gives, and
 # the commit with -dirty when tracked files differ from it.
@@ -568,6 +572,7 @@ docker run --rm --platform "$PLATFORM" \
   -e THIMSY_GIT_SHA="$SHA" -e THIMSY_BUILD_TARGET="$TARGET" -e THIMSY_DEVICES="$DEVICES" \
   -e THIMSY_VERSION="$VERSION" -e THIMSY_DIRTY="$DIRTY" -e PUBLISH="$publish" -e STAMP_NAME="$STAMP_NAME" \
   -e THIMSY_COMMIT="$COMMIT" -e THIMSY_RELEASE="$RELEASE" -e THIMSY_OS_VERSION="$OS_VERSION" \
+  -e THIMSY_BUILD_EPOCH="$BUILD_EPOCH" \
   -e DEFCONFIG_NAME="$DEFCONFIG_NAME" -e FETCH="$fetch" -e OUT_NAME="$OUT_NAME" -e LOG_NAME="$LOG_NAME" \
   -e SS_CREDS_H="$SS_CREDS_H" -e SS_HEADER="$SS_HEADER" \
   "$DOCKER_IMAGE" sh -euc '
@@ -585,7 +590,7 @@ docker run --rm --platform "$PLATFORM" \
   O="/build/$OUT_NAME"
   [ "$CLEAN" = 0 ] || rm -rf "$O"
   # Seen by the post-build and post-image scripts (20-build-props.sh, card.sh).
-  export THIMSY_BUILD_TARGET THIMSY_GIT_SHA THIMSY_VERSION THIMSY_COMMIT THIMSY_RELEASE THIMSY_OS_VERSION
+  export THIMSY_BUILD_TARGET THIMSY_GIT_SHA THIMSY_VERSION THIMSY_COMMIT THIMSY_RELEASE THIMSY_OS_VERSION THIMSY_BUILD_EPOCH
   if [ -n "$THIMSY_DEVICES" ]; then
     export THIMSY_DEVICES
     [ -f "$O/.config" ] || { echo "card: $O is not built: run linux/build.sh $TARGET first" >&2; exit 1; }

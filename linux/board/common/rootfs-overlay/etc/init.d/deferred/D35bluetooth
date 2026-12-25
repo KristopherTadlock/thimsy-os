@@ -82,8 +82,8 @@ TAG=D35bluetooth
 DBUS_PID=$R/run/dbus-daemon.pid
 BTD_PID=$R/run/bluetoothd.pid
 # Buildroot's dbus: the system bus socket under /var/run/dbus (/run/dbus),
-# and /var/lib/dbus a link to /tmp/dbus for the machine id (guess at the
-# recipe's paths).
+# and /var/lib/dbus a link to /tmp/dbus for the machine id
+# (post-build.d/15-state-links.sh).
 DBUS_SOCKET=$R/run/dbus/system_bus_socket
 STATE_DIR=$THIMSY_CONFIG/bluetooth
 LOCK=$R/run/thimsy-bluetooth.lock

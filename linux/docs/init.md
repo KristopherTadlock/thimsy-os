@@ -44,7 +44,8 @@ linux/board/rk3566/common/
 linux/board/common/post-build.sh   runner: post-build.d/* by name (common and --family=)
 linux/board/common/post-image.sh   runner: post-image.d/* likewise (parts are G8's)
 linux/board/common/post-build.d/20-build-props.sh  /usr/share/thimsy/build.props, /etc/os-release
-linux/board/common/post-build.d/30-permissions.sh  modes, mount points, links, dev getty
+linux/board/common/post-build.d/30-permissions.sh  /init, modes, mount points, links, dev getty
+linux/board/common/post-build.d/35-no-build-files.sh  fails when files of the build are in the root
 linux/tools/check_rcs.py           static checks
 linux/tests/test_rcs.py            static and fake-root tests (rcs_fake_tool.py: the fakes)
 ```
@@ -52,7 +53,7 @@ linux/tests/test_rcs.py            static and fake-root tests (rcs_fake_tool.py:
 ## Boot sequence
 
 ```
-kernel -> /init (FlipBase's: proc, sys, devtmpfs, splash) -> busybox init
+kernel (mounts devtmpfs) -> /init, a link to busybox init
   ::sysinit:   rcS -> S00base, S01props, S02padd, S03modules, S04board  (synchronous)
   ::respawn:   /usr/libexec/thimsy/session  (thimsy-session: starts Nano at once, or first the
                charge screen when a charger switched the device on)
@@ -489,7 +490,9 @@ non-zero exit it logs as "failed" with the code. The seeding is C++
 `build.props` comes from `post-build.d/20-build-props.sh`:
 `ro.thimsy.build.{version,commit,target,type,date,date.utc,arch}`. `type` is
 `release` when the defconfig has no root login and no serial getty (the
-release fragment, I37), else `dev`. The date is `SOURCE_DATE_EPOCH`'s.
+release fragment, I37), else `dev`. The date is HEAD's
+commit time (`THIMSY_BUILD_EPOCH`, from `build.sh`), else `SOURCE_DATE_EPOCH`'s,
+which Buildroot sets to its own release's date.
 It also writes Android's three version properties, which Nano's System
 Information reads on both builds (S-7, CU-REG-BUILD-10): `ro.thimsy.version`
 (`THIMSY_OS_VERSION`, else the tag's version without its `v`, else
@@ -646,6 +649,12 @@ D50ssh starts, stops and changes the password one at a time, under
 `tcpsvd`. A start while tcpsvd runs does nothing. A tcpsvd that cannot
 listen (port 22 taken) exits at once with an error: start then warns,
 unbinds the shadow and exits 1.
+
+**SFTP.** `scp` from OpenSSH 9 on, WinSCP and FileZilla use it: dropbear
+starts `/usr/libexec/sftp-server` (gesftpserver) inside a session that is
+logged in, so it is on and off with SSH. D50ssh gives tcpsvd
+`LANG=en_US.UTF-8`, which dropbear hands on: in the C locale the server ends
+the session at the first file name that is not ASCII.
 
 The residual risk OA-3 accepts, in dev images only: while SSH is on with the
 default password, anyone on the same local network can log in as root.

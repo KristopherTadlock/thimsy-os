@@ -4,8 +4,14 @@
 # /etc/os-release naming Thimsy (below).
 # SPDX-License-Identifier: MIT
 #
-# Reproducible: the date is SOURCE_DATE_EPOCH's when set (Buildroot sets it
-# with BR2_REPRODUCIBLE), and nothing depends on the build host.
+# Reproducible: nothing depends on the build host. The date (System
+# Information's Build Date) is the commit's:
+#   THIMSY_BUILD_EPOCH   seconds since 1970 (build.sh: HEAD's commit time),
+#                        else SOURCE_DATE_EPOCH, else now. Not
+#                        SOURCE_DATE_EPOCH first: Buildroot sets that itself
+#                        with BR2_REPRODUCIBLE, to its own release's date, the
+#                        same for every build of ours; and setting it to the
+#                        commit's would change what every package embeds
 #   THIMSY_VERSION       the version (build.sh passes the tag with --publish,
 #                        else "git describe"), else "git describe" of the
 #                        external tree, else 0.0.0-dev
@@ -131,7 +137,14 @@ else
 	build_type=release
 fi
 
-epoch=${SOURCE_DATE_EPOCH:-}
+epoch=${THIMSY_BUILD_EPOCH:-}
+case $epoch in
+*[!0-9]*)
+	echo "20-build-props.sh: THIMSY_BUILD_EPOCH must be seconds since 1970: \"$epoch\"" >&2
+	exit 1
+	;;
+esac
+[ -n "$epoch" ] || epoch=${SOURCE_DATE_EPOCH:-}
 if [ -z "$epoch" ]; then
 	epoch=$(date -u +%s)
 fi
