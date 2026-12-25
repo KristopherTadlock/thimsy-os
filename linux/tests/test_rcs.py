@@ -155,7 +155,7 @@ GAMES_START = IMAGE_END + 2 * MIB
 class World:
     """A fake root: /proc, /sys, /dev with fake disks, the overlay, fake tools."""
 
-    PY_TOOLS = ["sfdisk", "mkfs.exfat", "thimsy-readfile"]
+    PY_TOOLS = ["sfdisk", "partx", "mkfs.exfat", "thimsy-readfile"]
     SH_TOOLS = ["mount", "umount", "e2fsck", "sync", "fsync", "modprobe", "thimsy-prop",
                 "thimsy-padd", "amixer", "alsactl", "dd", "chown", "chattr", "dropbear",
                 "dropbearkey", "tcpsvd", "dbus-daemon", "dbus-uuidgen", "bluetoothd", "flock",
@@ -3759,9 +3759,17 @@ class D60Case(WorldCase):
         self.others = {n: self.w.disk_bytes(n) for n in ("mmcblk0", "mmcblk2")}
 
     def writes(self) -> List[List[str]]:
-        return [c["args"] for c in self.w.calls()
-                if c["tool"] in ("sfdisk", "mkfs.exfat") and c["args"][:1] != ["--dump"]
-                and c.get("note") != "no power"]
+        """The GPT and mkfs writes. Each sfdisk one is told not to have the kernel read the
+        table again (CU-FIRST-BOOT-5), which is left out here."""
+        out = []
+        for c in self.w.calls():
+            if c["tool"] not in ("sfdisk", "mkfs.exfat") or c["args"][:1] == ["--dump"] or c.get("note") == "no power":
+                continue
+            args = list(c["args"])
+            if c["tool"] == "sfdisk":
+                self.assertEqual(args.pop(0), "--no-tell-kernel", c)
+            out.append(args)
+        return out
 
     def steps(self) -> List[str]:
         """The writes by kind: guid, relocate, create, mkfs, retype (games), retire (info)."""
@@ -3825,6 +3833,60 @@ class TestD60FirstBoot(D60Case):
         self.assertEqual(self.writes()[4], ["--part-type", "/dev/mmcblk1", "5", RESERVED.lower()])
         self.assertEqual(self.w.read("sys/class/block/mmcblk1p6/uevent"), "change\n")
         self.assertIn("games partition mmcblk1p6 ready", self.w.read("dev/kmsg"))
+
+    def test_the_kernel_is_given_entry_6_alone(self) -> None:
+        """CU-FIRST-BOOT-5: with root and /storage mounted the kernel does not read the table
+        again, so the drive is made at the first boot only because partx adds entry 6."""
+        before = {n: self.w.read("sys/class/block/mmcblk1p%d/uevent" % n) for n in range(1, 6)}
+        self.assertFalse((self.w.root / "dev/mmcblk1p6").exists())
+        self.w.run(self.D60, "start")
+        partx = [c["args"] for c in self.w.calls() if c["tool"] == "partx"]
+        self.assertEqual(partx, [["--add", "--nr", "6", "/dev/mmcblk1"]])
+        tools = [c["tool"] for c in self.w.calls()]
+        self.assertLess(tools.index("partx"), tools.index("mkfs.exfat"))
+        self.assertEqual(self.w.read("sys/class/block/mmcblk1p6/start"), "%d\n" % GAMES_START)
+        for n, text in before.items():
+            self.assertEqual(self.w.read("sys/class/block/mmcblk1p%d/uevent" % n), text)
+
+    def test_a_kernel_that_refuses_entry_6_finishes_at_the_next_boot(self) -> None:
+        self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "partx"})
+        self.assertEqual(self.steps(), ["relocate", "create"])
+        p6 = self.w.disk("mmcblk1")["parts"]["6"]
+        self.assertEqual((p6["type"], p6["name"], p6["fs"]), (RESERVED, "games", None))
+        self.assertIn("finishing at the next boot", self.w.read("dev/kmsg"))
+        self.assertEqual(self.w.read("run/thimsy/boot/setup.log"),
+                         "The games drive will be ready after a restart.\n")
+        self.assert_invariant()
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.steps(), ["mkfs", "retype", "retire"])
+        self.assertNotIn("partx", [c["tool"] for c in self.w.calls()])   # the kernel read it at the boot
+        self.assert_done()
+
+    def test_a_partition_6_the_kernel_has_elsewhere_is_not_formatted(self) -> None:
+        """A node left from another table is another part of the card."""
+        self.w.write("dev/mmcblk1p6", json.dumps({"kind": "part", "disk": "mmcblk1", "n": 6}))
+        self.w.write("sys/class/block/mmcblk1p6/start", "%d\n" % DATA_END)
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.steps(), ["relocate", "create"])
+        self.assertIn("finishing at the next boot", self.w.read("dev/kmsg"))
+        self.w.clear_calls()
+        shutil.rmtree(str(self.w.root / "sys/class/block/mmcblk1p6"))
+        self.w.reboot()
+        self.w.run(self.D60, "start")
+        self.assert_done()
+
+    def test_an_nvme_disk(self) -> None:
+        """Entry 6 of a disk whose name ends in a digit has a p before its number."""
+        parts = image_parts("33333333")
+        self.w.add_disk("nvme0n1", 64, None, parts, 16 * 1024 * MIB, last_lba=IMAGE_SECTORS - 34)
+        self.w.mounted_root("179:67")
+        self.w.run(self.D60, "start")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "partx"],
+                         [["--add", "--nr", "6", "/dev/nvme0n1"]])
+        self.assertIn(["-L", "THIMSY", "/dev/nvme0n1p6"], self.writes())
+        self.assertEqual(self.w.disk("nvme0n1")["parts"]["6"]["type"], BASICDATA)
 
     # CU-REVIEW-48: the lock, probe and seed names are in boot/, root's own folder, not in
     # /run/thimsy, which nano may write. Names planted at the old place (a lock folder that would
@@ -4045,6 +4107,23 @@ class TestD60Readopt(D60Case):
         self.w.reboot()
         self.w.run(self.D60, "start")
         self.assertEqual(self.writes(), [])
+
+    def test_a_kernel_that_refuses_an_adopted_library(self) -> None:
+        """The library is kept, and the next boot's kernel has it (CU-FIRST-BOOT-5)."""
+        lib = self.library()
+        self.rewrite_image()
+        self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "partx"})
+        self.assertEqual(self.steps(), ["relocate", "create", "retire"])
+        self.assert_kept(lib)
+        self.assertEqual(self.w.read("run/thimsy/boot/setup.log"),
+                         "The games drive will be ready after a restart.\n")
+        self.assertIn("finishing at the next boot", self.w.read("dev/kmsg"))
+        self.w.clear_calls()
+        self.w.reboot()
+        self.assertTrue((self.w.root / "dev/mmcblk1p6").exists())
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.w.read("run/thimsy/boot/setup.log"), "The games drive is ready.\n")
 
     def test_rewritten_twice(self) -> None:
         lib = self.library()
