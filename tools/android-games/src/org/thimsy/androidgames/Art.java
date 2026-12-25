@@ -7,8 +7,11 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.zip.CRC32;
 
@@ -24,11 +27,19 @@ final class Art {
     static final String[] FOLDERS = {"covers", "miximages"};
     // The image types Nano looks for, best first (esdeMediaExts, NanoThemeEngine.cpp).
     static final String[] TYPES = {".png", ".jpg", ".jpeg", ".webp"};
+    // The image types the ES-DE app shows for a game, best first. An icon in miximages would hide a
+    // picture in any of the others; one in covers, the last, hides none.
+    static final String[] ESDE_ORDER = {"miximages", "screenshots", "titlescreens", "covers"};
+    private static final String TEMP = ".png.tmp";   // .<name>.png.tmp: an icon being written
 
-    /** The media folder icons are written to: the first one Nano reads. */
+    /**
+     * The media folder icons are written to: the ES-DE folder's when Nano uses one, else the default
+     * one. Never the one the user chose, which may be on a card that is out, or not for apps to
+     * write: Nano reads the default one after it.
+     */
     final File media;
-    // The folder that must be there before anything is written, or null: the ES-DE folder on a card
-    // or the media folder the user chose. It is never made here, since a card may be out.
+    // The folder that must be there before anything is written, or null: the ES-DE folder Nano uses.
+    // It is never made here, since a card may be out.
     private final File mustExist;
     private final File[] read;    // the media folders Nano reads
     private final File[] known;   // and the default one, where older versions always wrote
@@ -36,7 +47,7 @@ final class Art {
     /**
      * Nano's own order (esdeMediaRoots, NanoThemeEngine.cpp): the ES-DE folder's media when Nano
      * uses one (persist.gammaos.nano.esde.dir), and nothing else; else the chosen media folder
-     * (persist.gammaos.nano.esde.mediadir), then the default one.
+     * (persist.gammaos.nano.esde.mediadir), then the default one, which the icons go to.
      */
     Art(String esdeDir, String mediaDir) {
         this(esdeDir, mediaDir, new File(DEFAULT_MEDIA));
@@ -49,14 +60,10 @@ final class Art {
             mustExist = new File(store);
             media = new File(store, "downloaded_media");
             read = new File[] {media};
-        } else if (chosen != null) {
-            mustExist = new File(chosen);
-            media = mustExist;
-            read = new File[] {media, defaultMedia};
         } else {
             mustExist = null;
             media = defaultMedia;
-            read = new File[] {media};
+            read = chosen != null ? new File[] {new File(chosen), media} : new File[] {media};
         }
         Set<File> all = new LinkedHashSet<>(Arrays.asList(read));
         all.add(defaultMedia);
@@ -87,8 +94,9 @@ final class Art {
     /**
      * Gives a game its icon as its art in each folder where Nano finds no picture for it, or finds
      * this app's own from before the installed version of the game (an update can change the icon).
-     * A picture from anywhere else, of any type, is kept, and an icon beside it goes, since Nano
-     * could show the icon first. False if an icon could not be written.
+     * A picture from anywhere else, of any type, is kept, also one that comes while the icon is
+     * drawn, and an icon beside it goes, since it could be shown first. False if an icon could not
+     * be written.
      */
     boolean update(String name, long updated, Supplier<byte[]> icon) {
         if (!ready()) return true;
@@ -102,12 +110,18 @@ final class Art {
             File art = file(media, folder, name, ".png");
             if (!art.exists() || art.lastModified() < updated) {
                 if (png == null && (png = icon.get()) == null) return ok;
-                if (!publish(art, mark(png))) {
+                // Drawing it took a while, and Nano's scraper saves its covers under this name.
+                Published done = publish(art, mark(png), () -> !hasPicture(folder, name));
+                if (done == Published.FAILED) {
                     ok = false;
                     continue;
                 }
+                if (done == Published.UNWANTED) {
+                    deleteIcons(folder, name, null);
+                    continue;
+                }
             }
-            deleteIcons(folder, name, art);   // the copy an older version wrote to the default folder
+            deleteIcons(folder, name, art);   // the copy an older version wrote to another folder
         }
         return ok;
     }
@@ -115,6 +129,37 @@ final class Art {
     /** Deletes the game's icons that this app wrote. */
     void delete(String name) {
         for (String folder : FOLDERS) deleteIcons(folder, name, null);
+    }
+
+    /**
+     * Deletes the icons of games that are not among names (the game files' names without .app): a
+     * game removed or renamed while the card with its icon was out. Temporary files go too when they
+     * carry the mark. Nothing while the card is out. The number of files deleted.
+     */
+    int sweep(Collection<String> names) {
+        if (!ready()) return 0;
+        // A card's file system may take two spellings for one name.
+        Set<String> games = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        games.addAll(names);
+        int deleted = 0;
+        for (File root : known) {
+            for (String folder : FOLDERS) {
+                File[] files = new File(new File(root, SYSTEM), folder).listFiles();
+                if (files == null) continue;
+                for (File f : files) {
+                    String name = f.getName();
+                    if (name.startsWith(".") && name.endsWith(TEMP)) {
+                        name = name.substring(1, name.length() - TEMP.length());
+                    } else if (name.endsWith(".png")) {
+                        name = name.substring(0, name.length() - ".png".length());
+                    } else {
+                        continue;
+                    }
+                    if (!games.contains(name) && isOurs(f) && f.delete()) deleted++;
+                }
+            }
+        }
+        return deleted;
     }
 
     /**
@@ -128,12 +173,12 @@ final class Art {
             for (String folder : FOLDERS) {
                 File art = file(root, folder, name, ".png");
                 try {
-                    if (art.isFile() && art.length() == png.length
-                            && Arrays.equals(readAll(art, png.length), png)) {
+                    if (sameFile(art, png)) {
                         long modified = art.lastModified();
-                        if (publish(art, mark(png))) {
+                        Published marked = publish(art, mark(png), () -> isImage(art, png));
+                        if (marked == Published.DONE) {
                             art.setLastModified(modified);   // still as old as the icon it shows
-                        } else {
+                        } else if (marked == Published.FAILED) {
                             done = false;
                         }
                     }
@@ -145,21 +190,41 @@ final class Art {
         return done;
     }
 
-    /** Nano finds a picture for the game that this app did not make. */
+    private static boolean sameFile(File f, byte[] data) throws IOException {
+        return f.isFile() && f.length() == data.length && Arrays.equals(readAll(f, data.length), data);
+    }
+
+    /** sameFile, and no for a file that can't be read. */
+    private static boolean isImage(File f, byte[] data) {
+        try {
+            return sameFile(f, data);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * The game has a picture this app did not make, which an icon in folder could hide: one in that
+     * folder, and for miximages one of any type the ES-DE app shows after it.
+     */
     private boolean hasPicture(String folder, String name) {
-        for (File root : read) {
-            for (String type : TYPES) {
-                File art = file(root, folder, name, type);
-                if (art.exists() && !isOurs(art)) return true;
+        for (String shown : "miximages".equals(folder) ? ESDE_ORDER : new String[] {folder}) {
+            for (File root : read) {
+                for (String type : TYPES) {
+                    File art = file(root, shown, name, type);
+                    if (art.exists() && !isOurs(art)) return true;
+                }
             }
         }
         return false;
     }
 
+    /** Deletes this app's icons of the game in folder but keep, and what an interrupted write left. */
     private void deleteIcons(String folder, String name, File keep) {
         for (File root : known) {
             File art = file(root, folder, name, ".png");
             if (!art.equals(keep) && isOurs(art)) art.delete();
+            temp(art).delete();
         }
     }
 
@@ -167,14 +232,21 @@ final class Art {
         return new File(new File(new File(root, SYSTEM), folder), name + type);
     }
 
+    private static File temp(File art) {
+        return new File(art.getParentFile(), "." + art.getName() + ".tmp");
+    }
+
+    private enum Published { DONE, UNWANTED, FAILED }
+
     /**
-     * Writes data to f through a temporary file, so a failed write never leaves
-     * a broken PNG in its place. False if f was not written.
+     * Writes data to f through a temporary file, so a failed write never leaves a broken PNG in its
+     * place. wanted is asked last, right before f is replaced: UNWANTED, and f as it is, when it says
+     * no. FAILED, and f as it is, when f could not be written.
      */
-    private static boolean publish(File f, byte[] data) {
+    private static Published publish(File f, byte[] data, BooleanSupplier wanted) {
         File folder = f.getParentFile();
-        if (!folder.isDirectory() && !folder.mkdirs()) return false;
-        File tmp = new File(folder, "." + f.getName() + ".tmp");
+        if (!folder.isDirectory() && !folder.mkdirs()) return Published.FAILED;
+        File tmp = temp(f);
         boolean ok;
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(data);
@@ -183,11 +255,10 @@ final class Art {
         } catch (IOException e) {
             ok = false;
         }
-        if (!ok || !tmp.renameTo(f)) {
-            tmp.delete();
-            return false;
-        }
-        return true;
+        boolean write = ok && wanted.getAsBoolean();
+        if (write && tmp.renameTo(f)) return Published.DONE;
+        tmp.delete();
+        return ok && !write ? Published.UNWANTED : Published.FAILED;
     }
 
     // A tEXt chunk ("Software" = this package) right after the PNG signature (8

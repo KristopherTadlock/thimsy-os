@@ -73,6 +73,60 @@ inline bool androidGamesMark(const char* head, size_t n) {
     return false;
 }
 
+// A game's picture as NanoMenu::esdeGameMediaPath remembers it: the file ("" = none), and whether it is
+// a helper's icon, which stands in only until the game has a picture.
+struct GameMediaHit {
+    std::string path;
+    bool icon = false;
+
+    // Art that came since (a card mounted, a picture the user added) may take this one's place, so it
+    // is looked up again when the misses are.
+    bool provisional() const { return path.empty() || icon; }
+};
+
+// The files found for a game, offered in the order they are tried: the first picture wins, and the
+// first icon only when no picture is offered, in any folder and of any type.
+class GameMediaPick {
+public:
+    // skipIcons: an icon counts for nothing (androidGamesIconSkipped).
+    explicit GameMediaPick(bool skipIcons = false) : mSkipIcons(skipIcons) {}
+    // True when the file was a picture: the search is over.
+    bool offer(const std::string& path, bool icon) {
+        if (!mPicture.empty()) return true;
+        if (!icon) mPicture = path;
+        else if (!mSkipIcons && mIcon.empty()) mIcon = path;
+        return !icon;
+    }
+    GameMediaHit result() const {
+        GameMediaHit h;
+        h.icon = mPicture.empty() && !mIcon.empty();
+        h.path = h.icon ? mIcon : mPicture;
+        return h;
+    }
+
+private:
+    bool mSkipIcons;
+    std::string mPicture, mIcon;
+};
+
+// Whether a list of ES-DE image types (separated by commas or spaces) names this one.
+inline bool imageTypesName(const std::string& types, const std::string& type) {
+    size_t p = 0;
+    while (p <= types.size()) {
+        size_t q = types.find_first_of(", \t\r\n", p);
+        if (q == std::string::npos) q = types.size();
+        if (q > p && types.compare(p, q - p, type) == 0) return true;
+        p = q + 1;
+    }
+    return false;
+}
+
+// Nano's own art of a game shows before a helper's icon: its cover whatever is asked for, and its fan
+// art where the theme's image types list it (esdeGameMediaTex draws them when no file is found).
+inline bool androidGamesIconSkipped(const std::string& imageTypes, bool haveCover, bool haveFanart) {
+    return haveCover || (haveFanart && imageTypesName(imageTypes, "fanart"));
+}
+
 // What the service writes to /sys/power/wake_lock: the name and the timeout in nanoseconds.
 inline std::string scrapeWakeLockLine() {
     return std::string(kScrapeWakeLock) + " " + std::to_string(kScrapeWakeLockMs * 1000000LL);

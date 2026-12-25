@@ -48,6 +48,7 @@
 #include "NanoPlatform.h"
 #include "NanoSharedFiles.h"
 #include "NanoSystemsHeal.h"
+#include "platform/seams/Apps.h"         // syncAndroidGames
 #include "platform/seams/StorePaths.h"
 #include "NanoLaunch.h"
 
@@ -1489,6 +1490,10 @@ void NanoMenu::esdeStoreReload(bool rescan) {
     const EsdePlaces places = esdePlacesTake();
     if (ok) esdeMkdirs(esdeDataDir() + "/downloaded_media");   // where the media lookups and downloads go
     else esdeGamelistDropPending();
+    if (ok && esdeDataDir() != mAndroidGamesDir) {   // the Android games' icons go where the media is read now
+        mAndroidGamesDir = esdeDataDir();
+        nanoseam::apps::syncAndroidGames();
+    }
     mEsdeStoreWasOk = ok;
     mEsdeStoreSeen = true;
     mEsdeStoreId = ok ? esdeStoreIdentity() : std::string();

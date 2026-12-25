@@ -27982,7 +27982,7 @@ index 0fa4e98c671..03d6f311940 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..e23857f8ca4 100644
+index a0824b29e6e..6527f085f49 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -31224,7 +31224,7 @@ index a0824b29e6e..e23857f8ca4 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +4033,543 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +4033,539 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -31366,11 +31366,7 @@ index a0824b29e6e..e23857f8ca4 100644
 +        mPs3CatsStale = true;
 +        mDisplayDirty = true;
 +    }
-+    // The helper saves the game's icon as its art.
-+    std::thread([] {
-+        system("am broadcast -a org.thimsy.androidgames.SYNC "
-+               "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1");
-+    }).detach();
++    nanoseam::apps::syncAndroidGames();   // the helper saves the game's icon as its art
 +    showXmbMessage(xmbFmt(trDyn("%s is in Android Games"), shown.c_str()), "", 200);
 +}
 +
@@ -31768,7 +31764,7 @@ index a0824b29e6e..e23857f8ca4 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4581,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4577,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -31776,7 +31772,7 @@ index a0824b29e6e..e23857f8ca4 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4604,14 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4600,14 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -31791,7 +31787,7 @@ index a0824b29e6e..e23857f8ca4 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,6 +4623,25 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,6 +4619,25 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -31817,7 +31813,7 @@ index a0824b29e6e..e23857f8ca4 100644
          // The emulator that opens this game may not be on the device (a core was never installed, or
          // the standalone app was uninstalled). Warn instead of black-screening on launch.
          if (re.standalone) {
-@@ -2654,120 +4650,105 @@ void NanoMenu::launchXmbGame() {
+@@ -2654,120 +4646,105 @@ void NanoMenu::launchXmbGame() {
              showEmuMissingMsg(re.displayName, false); return;
          }
  
@@ -32008,7 +32004,7 @@ index a0824b29e6e..e23857f8ca4 100644
                  property_set("persist.gammaos.nano.qr_prepared", "0");
                  android::base::SetProperty("persist.gammaos.nano.qr_core", "");
              }
-@@ -2776,10 +4757,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4753,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -32021,7 +32017,7 @@ index a0824b29e6e..e23857f8ca4 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4770,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4766,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -32034,7 +32030,7 @@ index a0824b29e6e..e23857f8ca4 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4782,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4778,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -32073,7 +32069,7 @@ index a0824b29e6e..e23857f8ca4 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2826,50 +4822,49 @@ void NanoMenu::launchXmbGame() {
+@@ -2826,50 +4818,49 @@ void NanoMenu::launchXmbGame() {
          showEmuMissingMsg(sys.name, false); return;
      }
  
@@ -32156,7 +32152,7 @@ index a0824b29e6e..e23857f8ca4 100644
          {
              const char* intentFile = "/data/system/nano_launch_intent.txt";
              int ifd = open(intentFile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-@@ -2877,115 +4872,72 @@ void NanoMenu::launchXmbGame() {
+@@ -2877,115 +4868,72 @@ void NanoMenu::launchXmbGame() {
                  write(ifd, tabIntent.c_str(), tabIntent.size());
                  close(ifd);
                  chmod(intentFile, 0644);
@@ -32306,7 +32302,7 @@ index a0824b29e6e..e23857f8ca4 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +4947,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +4943,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -32319,7 +32315,7 @@ index a0824b29e6e..e23857f8ca4 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3110,8 +5062,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +5058,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -32330,7 +32326,7 @@ index a0824b29e6e..e23857f8ca4 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5196,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5192,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -32343,7 +32339,7 @@ index a0824b29e6e..e23857f8ca4 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5209,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5205,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -50417,10 +50413,10 @@ index 00000000000..0cedfac6281
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
 new file mode 100644
-index 00000000000..32364404a54
+index 00000000000..3c15dede9b2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,280 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50494,6 +50490,60 @@ index 00000000000..32364404a54
 +            return true;
 +    }
 +    return false;
++}
++
++// A game's picture as NanoMenu::esdeGameMediaPath remembers it: the file ("" = none), and whether it is
++// a helper's icon, which stands in only until the game has a picture.
++struct GameMediaHit {
++    std::string path;
++    bool icon = false;
++
++    // Art that came since (a card mounted, a picture the user added) may take this one's place, so it
++    // is looked up again when the misses are.
++    bool provisional() const { return path.empty() || icon; }
++};
++
++// The files found for a game, offered in the order they are tried: the first picture wins, and the
++// first icon only when no picture is offered, in any folder and of any type.
++class GameMediaPick {
++public:
++    // skipIcons: an icon counts for nothing (androidGamesIconSkipped).
++    explicit GameMediaPick(bool skipIcons = false) : mSkipIcons(skipIcons) {}
++    // True when the file was a picture: the search is over.
++    bool offer(const std::string& path, bool icon) {
++        if (!mPicture.empty()) return true;
++        if (!icon) mPicture = path;
++        else if (!mSkipIcons && mIcon.empty()) mIcon = path;
++        return !icon;
++    }
++    GameMediaHit result() const {
++        GameMediaHit h;
++        h.icon = mPicture.empty() && !mIcon.empty();
++        h.path = h.icon ? mIcon : mPicture;
++        return h;
++    }
++
++private:
++    bool mSkipIcons;
++    std::string mPicture, mIcon;
++};
++
++// Whether a list of ES-DE image types (separated by commas or spaces) names this one.
++inline bool imageTypesName(const std::string& types, const std::string& type) {
++    size_t p = 0;
++    while (p <= types.size()) {
++        size_t q = types.find_first_of(", \t\r\n", p);
++        if (q == std::string::npos) q = types.size();
++        if (q > p && types.compare(p, q - p, type) == 0) return true;
++        p = q + 1;
++    }
++    return false;
++}
++
++// Nano's own art of a game shows before a helper's icon: its cover whatever is asked for, and its fan
++// art where the theme's image types list it (esdeGameMediaTex draws them when no file is found).
++inline bool androidGamesIconSkipped(const std::string& imageTypes, bool haveCover, bool haveFanart) {
++    return haveCover || (haveFanart && imageTypesName(imageTypes, "fanart"));
 +}
 +
 +// What the service writes to /sys/power/wake_lock: the name and the timeout in nanoseconds.
@@ -53780,10 +53830,10 @@ index 00000000000..ec40b141ee0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp
 new file mode 100644
-index 00000000000..57955d543a0
+index 00000000000..85204a19044
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,169 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -53806,6 +53856,7 @@ index 00000000000..57955d543a0
 +
 +#include <errno.h>
 +#include <stdio.h>
++#include <unistd.h>
 +
 +#include <set>
 +#include <utility>
@@ -53917,6 +53968,18 @@ index 00000000000..57955d543a0
 +    return Index::Damaged;
 +}
 +
++std::string keptArt(const std::vector<std::string>& mediaDirs, const std::string& stem,
++                    bool (*isIcon)(const std::string&)) {
++    for (const auto& dir : mediaDirs)
++        for (const char* type : {".png", ".jpg", ".jpeg", ".webp"}) {
++            const std::string path = dir + stem + type;
++            if (access(path.c_str(), F_OK) != 0) continue;
++            if (isIcon(path) && unlink(path.c_str()) == 0) continue;
++            return stem + type;
++        }
++    return std::string();
++}
++
 +Act esdeDecide(const EsdeCard& s) {
 +    if (s.want == "-") return Act::None;
 +    if (s.storeMode) return s.want.empty() ? Act::None : Act::Forget;   // done
@@ -53942,10 +54005,10 @@ index 00000000000..57955d543a0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h
 new file mode 100644
-index 00000000000..a57e0a10a3d
+index 00000000000..379af3000de
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,97 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -53971,6 +54034,7 @@ index 00000000000..a57e0a10a3d
 +#include <time.h>
 +
 +#include <string>
++#include <vector>
 +
 +namespace android {
 +namespace sdadopt {
@@ -54002,6 +54066,15 @@ index 00000000000..a57e0a10a3d
 +// that is slow or being pulled, its folder still answering).
 +enum class Index { Ok, Damaged, Unread };
 +Index indexVerdict(bool whole, bool parsed, bool folderThere, bool readError);
++
++// Move ES-DE to microSD: the picture the folders on the move have at the name a game's Nano cover (or fan
++// art) is to get, which is kept there while Nano's goes to the backup folder. stem: that name under a
++// media folder without its type ("/<system>/covers/<name>"); the answer is it with the type found, "" for
++// none. A file isIcon knows is no picture of the game (the Android Games helper's icon,
++// nanoscraper::isAndroidGamesIcon): it is deleted, so the cover takes the name. A move that is then
++// cancelled has lost nothing: Nano shows the cover, and the helper makes its icons again.
++std::string keptArt(const std::vector<std::string>& mediaDirs, const std::string& stem,
++                    bool (*isIcon)(const std::string&));
 +
 +// Keep ES-DE on the microSD card, at the home screen (NanoMenu::esdeSdTick).
 +struct EsdeCard {

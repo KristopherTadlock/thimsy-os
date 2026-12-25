@@ -11205,16 +11205,20 @@ index 00000000000..ff54f6a51b1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644
-index 00000000000..60c9a734a8b
+index 00000000000..b52be07169c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,411 @@
 +// What a scrape asks the service for, and which games wait (NanoScrapePlan.h): no request for art
 +// already there when the game's metadata is there too, a lookup for the metadata alone when it is
 +// missing, and a game the service did not know, or extra media it did not have, waits 24 hours
 +// unless Overwrite or Scrape This Game asks. And the scrape service's wakelock.
 +
 +#include <gtest/gtest.h>
++
++#include <string>
++#include <utility>
++#include <vector>
 +
 +#include "NanoScrapePlan.h"
 +
@@ -11555,6 +11559,66 @@ index 00000000000..60c9a734a8b
 +    EXPECT_FALSE(androidGamesMark(plain.data(), plain.size()));
 +    EXPECT_FALSE(androidGamesMark(now.data(), now.size() - 41));
 +    EXPECT_FALSE(androidGamesMark(now.data(), 0));
++}
++
++// The files a lookup finds for a game whose theme lists "miximage, cover", in its order: miximages, then
++// covers, and in each the chosen media folder, then the default one.
++static GameMediaHit lookUp(const std::vector<std::pair<std::string, bool>>& files, bool skipIcons = false) {
++    GameMediaPick pick(skipIcons);
++    for (const auto& f : files)
++        if (pick.offer(f.first, f.second)) break;
++    return pick.result();
++}
++
++TEST(ScrapePlan, AnIconShowsOnlyWithoutAPicture) {
++    // The icon in miximages, a cover in covers: the cover, though its type is listed after.
++    GameMediaHit h = lookUp({{"miximages/G.png", true}, {"covers/G.jpg", false}});
++    EXPECT_EQ(h.path, "covers/G.jpg");
++    EXPECT_FALSE(h.icon);
++    // The icon alone, in both folders: the icon, the first one.
++    h = lookUp({{"miximages/G.png", true}, {"covers/G.png", true}});
++    EXPECT_EQ(h.path, "miximages/G.png");
++    EXPECT_TRUE(h.icon);
++    // Two pictures: the first, and the search ends there.
++    GameMediaPick pick;
++    EXPECT_FALSE(pick.offer("miximages/G.png", true));
++    EXPECT_TRUE(pick.offer("covers/G.png", false));
++    EXPECT_TRUE(pick.offer("covers/G.jpg", false));
++    EXPECT_EQ(pick.result().path, "covers/G.png");
++    // Nothing.
++    h = lookUp({});
++    EXPECT_EQ(h.path, "");
++    EXPECT_FALSE(h.icon);
++}
++
++TEST(ScrapePlan, AnIconIsLookedUpAgain) {
++    // The card is out: the icon in the default folder is what there is, and is kept only until the
++    // media folders are looked at again.
++    GameMediaHit h = lookUp({{"/storage/emulated/0/covers/G.png", true}});
++    EXPECT_TRUE(h.icon);
++    EXPECT_TRUE(h.provisional());
++    // The card is in, with the user's cover: that one, for good.
++    h = lookUp({{"/storage/1234-ABCD/covers/G.jpg", false}, {"/storage/emulated/0/covers/G.png", true}});
++    EXPECT_EQ(h.path, "/storage/1234-ABCD/covers/G.jpg");
++    EXPECT_FALSE(h.provisional());
++    EXPECT_TRUE(lookUp({}).provisional());   // a miss, as before
++}
++
++TEST(ScrapePlan, NanosOwnArtBeforeAnIcon) {
++    // Nano's cover stands in for any type it is asked for.
++    EXPECT_TRUE(androidGamesIconSkipped("miximage", true, false));
++    // Its fan art only where the theme lists fanart, as a whole word.
++    EXPECT_TRUE(androidGamesIconSkipped("fanart", false, true));
++    EXPECT_TRUE(androidGamesIconSkipped("cover, fanart", false, true));
++    EXPECT_TRUE(androidGamesIconSkipped("fanart cover", false, true));
++    EXPECT_FALSE(androidGamesIconSkipped("cover, miximage", false, true));
++    EXPECT_FALSE(androidGamesIconSkipped("cover, myfanart", false, true));
++    EXPECT_FALSE(androidGamesIconSkipped("fanarts", false, true));
++    EXPECT_FALSE(androidGamesIconSkipped("", false, true));
++    EXPECT_FALSE(androidGamesIconSkipped("cover, fanart", false, false));   // no fan art
++    // With the icon skipped the lookup finds nothing, and Nano's own art is drawn.
++    EXPECT_EQ(lookUp({{"covers/G.png", true}}, true).path, "");
++    EXPECT_EQ(lookUp({{"covers/G.png", true}, {"covers/G.jpg", false}}, true).path, "covers/G.jpg");
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenChoice_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenChoice_test.cpp
 new file mode 100644
@@ -12259,10 +12323,10 @@ index 00000000000..d83cb492e23
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSdAdopt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSdAdopt_test.cpp
 new file mode 100644
-index 00000000000..2b2a80e34ed
+index 00000000000..8383ad47691
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSdAdopt_test.cpp
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,441 @@
 +#include <gtest/gtest.h>
 +
 +#include <dirent.h>
@@ -12661,6 +12725,34 @@ index 00000000000..2b2a80e34ed
 +    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
 +    s.cardId = "1234-ABCD";    // back in, or the next start
 +    EXPECT_EQ(sdadopt::esdeDecide(s), Act::Move);
++}
++
++// Move ES-DE to microSD, a game with a cover Nano scraped: what is at the cover's ES-DE name.
++TEST(SdAdopt, AnIconGivesItsNameToTheScrapedCover) {
++    nanotest::TempDir dir("sdadopt-icon");
++    const std::string internal = dir / "ES-DE/downloaded_media", card = dir / "card/ES-DE/downloaded_media";
++    const std::string stem = "/androidgames/covers/Dungeons & Dragons";
++    ASSERT_EQ(system(("mkdir -p '" + internal + "/androidgames/covers' '" + card + "/androidgames/covers'").c_str()), 0);
++    auto isIcon = [](const std::string& p) { return readFile(p) == "icon"; };
++    EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), "");   // nothing there
++
++    // The helper's icon, internal and on the card: not a picture to keep, and out of the cover's way.
++    ASSERT_TRUE(writeFile(internal + stem + ".png", "icon"));
++    ASSERT_TRUE(writeFile(card + stem + ".png", "icon"));
++    ASSERT_TRUE(writeFile(card + "/androidgames/covers/Other.png", "icon"));
++    EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), "");
++    EXPECT_FALSE(exists(internal + stem + ".png"));
++    EXPECT_FALSE(exists(card + stem + ".png"));
++    EXPECT_TRUE(exists(card + "/androidgames/covers/Other.png"));   // another game's
++
++    // The user's picture is kept, of any type and in any of the folders, also behind an icon.
++    ASSERT_TRUE(writeFile(internal + stem + ".png", "icon"));
++    ASSERT_TRUE(writeFile(card + stem + ".webp", "cover"));
++    EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), stem + ".webp");
++    EXPECT_EQ(readFile(card + stem + ".webp"), "cover");
++    ASSERT_TRUE(writeFile(internal + stem + ".png", "cover"));
++    EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), stem + ".png");   // the first folder's
++    EXPECT_EQ(readFile(internal + stem + ".png"), "cover");
 +}
 +
 +// wiibmap53: the Button Map labels file (nano/button_labels.json) merges by "game" like the others: the

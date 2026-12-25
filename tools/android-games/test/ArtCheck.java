@@ -27,14 +27,20 @@ public final class ArtCheck {
         followsNanosOrder();
         mapsTheFoldersNanoOpensDirectly();
         keepsAPictureOfEveryType();
-        aPictureInTheSecondFolderCounts();
+        aPictureInEitherFolderCounts();
+        writesToTheDefaultFolderWithAChosenOne();
         writesOnlyTheFolderWithoutAPicture();
+        noMiximageBeforeAPictureEsDeShowsAfterIt();
+        aCoverSavedWhileTheIconIsDrawnStays();
+        aFailedWriteLeavesWhatWasThere();
         anUpdatedGameGetsItsNewIcon();
         knowsAnOlderBuildsIcon();
         clearsTheOldFolder();
         aCardThatIsOutIsLeftAlone();
         deletesOnlyItsOwn();
         marksTheFirstTestBuildsArt();
+        sweepsTheIconsOfGamesThatAreGone();
+        clearsWhatAnInterruptedWriteLeft();
         System.out.println("ArtCheck: all passed");
     }
 
@@ -56,7 +62,7 @@ public final class ArtCheck {
         File chosen = new File(work, "chosen");
         mkdirs(chosen);
         check(media(card + "/ES-DE//", chosen.getPath()).equals(storeMedia()), "the ES-DE folder before the chosen one");
-        check(media("", chosen + "/").equals(chosen), "the chosen folder without an ES-DE folder");
+        check(media("", chosen + "/").equals(internal), "the default folder with a chosen one, which Nano reads too");
         check(media("", "").equals(internal), "the default folder");
         check(media("-", "/").equals(internal), "a value that is no folder is not used");
         check(new Art("", "").media.getPath().replace('\\', '/').equals("/storage/emulated/0/ES-DE/downloaded_media"),
@@ -66,10 +72,10 @@ public final class ArtCheck {
     }
 
     private static void mapsTheFoldersNanoOpensDirectly() {
-        String[][] paths = {{"/mnt/media_rw/12AB-34CD/media", "/storage/12AB-34CD/media"},
-                {"/data/media/0/media", "/storage/emulated/0/media"}, {"/sdcard/media/", "/storage/emulated/0/media"}};
+        String[][] paths = {{"/mnt/media_rw/12AB-34CD/ES-DE", "/storage/12AB-34CD/ES-DE"},
+                {"/data/media/0/ES-DE", "/storage/emulated/0/ES-DE"}, {"/sdcard/ES-DE/", "/storage/emulated/0/ES-DE"}};
         for (String[] p : paths) {
-            check(new Art("", p[0]).media.equals(new File(p[1])), p[0] + " is " + p[1] + " to an app");
+            check(new Art(p[0], "").media.equals(new File(p[1], "downloaded_media")), p[0] + " is " + p[1] + " to an app");
         }
     }
 
@@ -92,27 +98,117 @@ public final class ArtCheck {
         check(in(storeMedia(), "covers", ".jpg").exists(), "the picture it hid stays");
     }
 
-    private static void aPictureInTheSecondFolderCounts() throws IOException {
-        // Nano reads the default folder after the chosen one, so an icon in the chosen one would win.
-        reset();
-        File chosen = new File(work, "chosen");
-        mkdirs(chosen);
-        write(in(internal, "covers", ".jpg"), picture());
-        new Art("", chosen.getPath(), internal).update(GAME, now(), ArtCheck::draw);
-        check(!in(chosen, "covers", ".png").exists(), "no icon before the default folder's picture");
-        check(in(chosen, "miximages", ".png").exists(), "an icon where neither folder has a picture");
+    private static void aPictureInEitherFolderCounts() throws IOException {
+        for (boolean inChosen : new boolean[] {true, false}) {
+            reset();
+            File chosen = new File(work, "chosen");
+            mkdirs(chosen);
+            write(in(inChosen ? chosen : internal, "miximages", ".jpg"), picture());
+            new Art("", chosen.getPath(), internal).update(GAME, now(), ArtCheck::draw);
+            check(!in(internal, "miximages", ".png").exists(), "no icon for a game with a picture in either folder");
+            check(Art.isOurs(in(internal, "covers", ".png")), "an icon where neither folder has a picture");
+        }
         // With an ES-DE folder on the card Nano does not read the internal one: its picture is not shown.
         store().update(GAME, now(), ArtCheck::draw);
-        check(in(storeMedia(), "covers", ".png").exists(), "an icon on the card for a picture Nano does not read");
-        check(in(internal, "covers", ".jpg").exists(), "which stays");
+        check(in(storeMedia(), "miximages", ".png").exists(), "an icon on the card for a picture Nano does not read");
+        check(in(internal, "miximages", ".jpg").exists(), "which stays");
+    }
+
+    private static void writesToTheDefaultFolderWithAChosenOne() throws IOException {
+        // The chosen folder may be on a card that is out, or not for an app to write.
+        reset();
+        File chosen = new File(card, "media");
+        Art art = new Art("", chosen.getPath(), internal);
+        check(art.ready() && art.update(GAME, now(), ArtCheck::draw), "written with the chosen folder missing");
+        check(!chosen.exists(), "which is not made");
+        for (String folder : Art.FOLDERS) {
+            check(Art.isOurs(in(internal, folder, ".png")), "the icon is in the default " + folder);
+        }
+        // An older version wrote the icon to the chosen folder, which Nano reads first.
+        write(in(chosen, "covers", ".png"), Art.mark(icon()));
+        write(in(chosen, "miximages", ".png"), Art.mark(icon()));
+        art.update(GAME, now() - HOUR, ArtCheck::draw);
+        for (String folder : Art.FOLDERS) {
+            check(!in(chosen, folder, ".png").exists(), "the icon in the chosen " + folder + " goes");
+            check(in(internal, folder, ".png").exists(), "the one in the default folder stays");
+        }
+        // The card is back, with the user's cover: the icons go.
+        write(in(chosen, "covers", ".jpg"), picture());
+        art.update(GAME, now() - HOUR, ArtCheck::draw);
+        for (String folder : Art.FOLDERS) {
+            check(!in(internal, folder, ".png").exists(), "no icon in " + folder + " beside the chosen folder's cover");
+        }
+        check(Arrays.equals(read(in(chosen, "covers", ".jpg")), picture()), "the cover as it was");
     }
 
     private static void writesOnlyTheFolderWithoutAPicture() throws IOException {
         reset();
-        write(in(storeMedia(), "covers", ".webp"), picture());
+        write(in(storeMedia(), "miximages", ".webp"), picture());
         store().update(GAME, now(), ArtCheck::draw);
-        check(!in(storeMedia(), "covers", ".png").exists(), "no icon in the folder with a picture");
-        check(Art.isOurs(in(storeMedia(), "miximages", ".png")), "one in the folder without");
+        check(!in(storeMedia(), "miximages", ".png").exists(), "no icon in the folder with a picture");
+        check(Art.isOurs(in(storeMedia(), "covers", ".png")), "one in the folder without: ES-DE shows it last");
+    }
+
+    private static void noMiximageBeforeAPictureEsDeShowsAfterIt() throws IOException {
+        for (String shown : new String[] {"covers", "screenshots", "titlescreens"}) {
+            reset();
+            write(in(storeMedia(), shown, ".jpg"), picture());
+            store().update(GAME, now(), ArtCheck::draw);
+            check(!in(storeMedia(), "miximages", ".png").exists(), "no icon that hides the picture in " + shown);
+            check(in(storeMedia(), "covers", ".png").exists() == !"covers".equals(shown),
+                    "an icon in covers hides nothing, and is not beside a cover");
+            // One an older version wrote goes; a miximage of the user's stays.
+            write(in(storeMedia(), "miximages", ".png"), Art.mark(icon()));
+            store().update(GAME, 0, ArtCheck::draw);
+            check(!in(storeMedia(), "miximages", ".png").exists(), "the icon that hid the picture in " + shown + " goes");
+            write(in(storeMedia(), "miximages", ".png"), picture());
+            store().update(GAME, now() + HOUR, ArtCheck::draw);
+            check(Arrays.equals(read(in(storeMedia(), "miximages", ".png")), picture()), "the user's miximage stays");
+            check(Arrays.equals(read(in(storeMedia(), shown, ".jpg")), picture()), "and the picture in " + shown);
+        }
+        // Other pictures (a marquee) are not a game's image in ES-DE.
+        reset();
+        write(in(storeMedia(), "marquees", ".png"), picture());
+        store().update(GAME, now(), ArtCheck::draw);
+        check(in(storeMedia(), "miximages", ".png").exists(), "an icon for a game with only a marquee");
+    }
+
+    private static void aCoverSavedWhileTheIconIsDrawnStays() throws IOException {
+        // Nano's scraper saves <name>.png, the icon's own name; the user may add any type.
+        for (String type : new String[] {".png", ".jpg"}) {
+            for (boolean replaces : new boolean[] {false, true}) {   // an older icon was there
+                reset();
+                File cover = in(storeMedia(), "covers", type);
+                if (replaces) {
+                    write(in(storeMedia(), "covers", ".png"), Art.mark(icon()));
+                    check(in(storeMedia(), "covers", ".png").setLastModified(now() - HOUR), "an icon from an hour ago");
+                }
+                check(store().update(GAME, now(), () -> {
+                    try {
+                        write(cover, picture());
+                    } catch (IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                    return draw();
+                }), "a cover that came is no failure");
+                check(Arrays.equals(read(cover), picture()), "the " + type + " cover saved meanwhile stays");
+                check(only(cover), "with no icon or half-written file beside it");
+                check(!in(storeMedia(), "miximages", ".png").exists(), "nor one in miximages, which would hide it");
+            }
+        }
+    }
+
+    private static void aFailedWriteLeavesWhatWasThere() throws IOException {
+        reset();
+        File cover = in(storeMedia(), "covers", ".png");
+        byte[] old = Art.mark(picture());
+        write(cover, old);
+        check(cover.setLastModified(now() - HOUR), "an icon from an hour ago");
+        // A folder where the temporary file goes: it can't be written, nor deleted.
+        write(new File(temp(cover), "x"), picture());
+        check(!store().update(GAME, now(), ArtCheck::draw), "a failed write is reported");
+        check(Arrays.equals(read(cover), old), "the icon that was there stays");
+        check(Art.isOurs(in(storeMedia(), "miximages", ".png")), "the other folder has its icon");
     }
 
     private static void anUpdatedGameGetsItsNewIcon() throws IOException {
@@ -163,10 +259,6 @@ public final class ArtCheck {
         mkdirs(card);
         art.update(GAME, now(), ArtCheck::draw);
         check(card.list().length == 0, "nothing on a card without the ES-DE folder");
-        // The chosen media folder likewise.
-        File chosen = new File(card, "media");
-        new Art("", chosen.getPath(), internal).update(GAME, now(), ArtCheck::draw);
-        check(!chosen.exists(), "a chosen folder that is not there is not made");
     }
 
     private static void deletesOnlyItsOwn() throws IOException {
@@ -196,6 +288,62 @@ public final class ArtCheck {
         check(Arrays.equals(read(mix), picture()), "any other picture stays the user's");
     }
 
+    private static void sweepsTheIconsOfGamesThatAreGone() throws IOException {
+        reset();
+        Art art = store();
+        File[] kept = {in(storeMedia(), "covers", ".png"), Art.file(storeMedia(), "covers", "Removed", ".png"),
+                Art.file(storeMedia(), "miximages", "Removed", ".jpg"), Art.file(storeMedia(), "covers", "tetris", ".png"),
+                Art.file(storeMedia(), "screenshots", "Removed", ".png"), new File(storeMedia(), "psx/covers/Removed.png")};
+        write(kept[0], Art.mark(icon()));
+        write(kept[1], picture());
+        write(kept[2], picture());
+        write(kept[3], Art.mark(icon()));
+        write(kept[4], Art.mark(icon()));
+        write(kept[5], Art.mark(icon()));
+        File[] gone = {Art.file(storeMedia(), "miximages", "Removed", ".png"), Art.file(internal, "covers", "Removed", ".png"),
+                Art.file(internal, "miximages", "Old Name", ".png"), temp(Art.file(storeMedia(), "covers", "Removed", ".png"))};
+        for (File f : gone) write(f, Art.mark(icon()));
+        File usersTemp = temp(Art.file(storeMedia(), "covers", "Other", ".png"));
+        write(usersTemp, picture());
+        java.util.List<String> games = Arrays.asList(GAME, "Tetris");
+        // The card out: nothing is known of its games' art, and nothing is touched.
+        File away = new File(work, "away");
+        check(card.renameTo(away), "the card is out");
+        check(art.sweep(games) == 0 && gone[1].exists(), "nothing deleted while the card is out");
+        check(away.renameTo(card), "the card is in");
+        check(art.sweep(games) == gone.length, "the number deleted");
+        for (File f : gone) check(!f.exists(), "gone: " + f);
+        for (File f : kept) check(f.exists(), "kept: " + f);
+        check(Arrays.equals(read(kept[1]), picture()), "the user's cover of a removed game as it was");
+        check(usersTemp.exists(), "a half-written file that is not ours stays");
+        check(art.sweep(games) == 0, "nothing more to delete");
+        // The chosen media folder too.
+        File chosen = new File(work, "chosen");
+        File old = Art.file(chosen, "covers", "Removed", ".png");
+        write(old, Art.mark(icon()));
+        check(new Art("", chosen.getPath(), internal).sweep(games) == 1 && !old.exists(), "one in the chosen folder");
+    }
+
+    private static void clearsWhatAnInterruptedWriteLeft() throws IOException {
+        // The device went off while an icon was written: with the icon there, with a picture, and
+        // for a game that is removed. Empty or cut short, so without the mark.
+        for (byte[] left : new byte[][] {new byte[0], Arrays.copyOf(icon(), 20)}) {
+            reset();
+            File cover = in(storeMedia(), "covers", ".png");
+            store().update(GAME, now(), ArtCheck::draw);
+            write(temp(cover), left);
+            store().update(GAME, now() - HOUR, ArtCheck::draw);
+            check(only(cover) && Art.isOurs(cover), "gone beside the icon");
+            write(cover, picture());
+            write(temp(cover), left);
+            store().update(GAME, now() - HOUR, ArtCheck::draw);
+            check(only(cover) && Arrays.equals(read(cover), picture()), "gone beside a picture, which stays");
+            write(temp(cover), left);
+            store().delete(GAME);
+            check(only(cover), "gone with the game");
+        }
+    }
+
     // ---- the folders and pictures ----
 
     private static void reset() throws IOException {
@@ -216,6 +364,16 @@ public final class ArtCheck {
 
     private static File media(String esdeDir, String mediaDir) {
         return new Art(esdeDir, mediaDir, internal).media;
+    }
+
+    /** The temporary file of an icon being written. */
+    private static File temp(File art) {
+        return new File(art.getParentFile(), "." + art.getName() + ".tmp");
+    }
+
+    /** f is the only file in its folder. */
+    private static boolean only(File f) {
+        return Arrays.equals(f.getParentFile().list(), new String[] {f.getName()});
     }
 
     private static File in(File media, String folder, String type) {

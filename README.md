@@ -1767,9 +1767,12 @@ tools setup installs. A small helper app built into the image
 removed and when a card comes in, and starts the game when Nano opens its
 file. A game without art gets its app icon as its box image: the helper saves
 it in `downloaded_media/androidgames` of the ES-DE folder Nano uses (on the
-card once ES-DE is there), else of the ES-DE Media Folder, else of
-`/sdcard/ES-DE`. It never writes over or beside a picture of yours, and a
-scraped cover takes an icon's place.
+card once ES-DE is there), else of `/sdcard/ES-DE`, never in an ES-DE Media
+Folder you chose. It never writes over or beside a picture of yours, a game
+with a cover, screenshot or title screen gets no icon in `miximages` (ES-DE
+would show it first), and a scraped cover takes an icon's place. The icons of
+games that are gone are deleted. When Nano starts to use another ES-DE or
+media folder, it runs the helper again.
 Nano shows new games after its next scan (at boot, or **Rescan Games**).
 Building it needs a JDK 17 (`javac`, `keytool`), the Android build tools
 `aapt2`, `d8`, `zipalign` and `apksigner`, and `ANDROID_JAR` set to an API 34

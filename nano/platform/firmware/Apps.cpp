@@ -32,6 +32,7 @@
 #include <stdlib.h>
 
 #include <string>
+#include <thread>
 
 #include "NanoAppRefresh.h"   // owner54-7: refreshImageApps, waitWhileAppRefreshes (CU-SYNC56-5)
 #include "NanoLaunch.h"   // shellQuote, plainAppActCommand
@@ -93,6 +94,13 @@ const char* plainAppIntentFile() { return "/data/system/nano_launch_intent.txt";
 void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }
 
 void waitWhileAppRefreshes(const std::string& package) { android::nanoapprefresh::waitWhileInstalling(package); }
+
+void syncAndroidGames() {
+    std::thread([] {
+        (void)system("am broadcast -a org.thimsy.androidgames.SYNC "
+                     "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1");
+    }).detach();
+}
 
 }  // namespace apps
 }  // namespace nanoseam

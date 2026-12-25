@@ -968,16 +968,10 @@ void NanoMenu::esdeMoveStart() {
             if (path.empty()) return;
             if (path.compare(0, internal.size() + 1, internal + "/") == 0) { path = card + path.substr(internal.size()); return; }
             if (path.compare(0, cache.size(), cache) != 0) return;
-            std::string relDst = "/downloaded_media/" + sys + "/" + sub + "/" + names[0] + ext;
-            bool have = false;
-            for (const auto& r : artRoots) {
-                for (const char* e : {".png", ".jpg", ".jpeg", ".webp"}) {
-                    const std::string rel = "/" + sys + "/" + sub + "/" + names[0] + e;
-                    if (access((r + rel).c_str(), F_OK) == 0) { relDst = "/downloaded_media" + rel; have = true; break; }
-                }
-                if (have) break;
-            }
-            if (have) kv.second.artKept |= bit;   // ES-DE's picture: Nano's own copy clashes and goes to the backup
+            const std::string stem = "/" + sys + "/" + sub + "/" + names[0];
+            const std::string kept = sdadopt::keptArt(artRoots, stem, nanoscraper::isAndroidGamesIcon);
+            const std::string relDst = "/downloaded_media" + (kept.empty() ? stem + ext : kept);
+            if (!kept.empty()) kv.second.artKept |= bit;   // ES-DE's picture: Nano's own copy clashes and goes to the backup
             if (artDst.insert(relDst).second) {
                 FileCopyPair p{path, card + relDst};
                 p.move = true;

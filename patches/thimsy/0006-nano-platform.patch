@@ -11034,10 +11034,10 @@ index 14cafd5eed7..797a3e8ce0f 100644
 +`liba52_nano` vendoring pattern.
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
 new file mode 100644
-index 00000000000..1799bf6929c
+index 00000000000..94003cd525e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,106 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11072,6 +11072,7 @@ index 00000000000..1799bf6929c
 +#include <stdlib.h>
 +
 +#include <string>
++#include <thread>
 +
 +#include "NanoAppRefresh.h"   // owner54-7: refreshImageApps, waitWhileAppRefreshes (CU-SYNC56-5)
 +#include "NanoLaunch.h"   // shellQuote, plainAppActCommand
@@ -11133,6 +11134,13 @@ index 00000000000..1799bf6929c
 +void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }
 +
 +void waitWhileAppRefreshes(const std::string& package) { android::nanoapprefresh::waitWhileInstalling(package); }
++
++void syncAndroidGames() {
++    std::thread([] {
++        (void)system("am broadcast -a org.thimsy.androidgames.SYNC "
++                     "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1");
++    }).detach();
++}
 +
 +}  // namespace apps
 +}  // namespace nanoseam
@@ -18592,10 +18600,10 @@ index 00000000000..43b4d40c609
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
 new file mode 100644
-index 00000000000..06d5f47d5c3
+index 00000000000..23418519b7a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,124 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18709,6 +18717,14 @@ index 00000000000..06d5f47d5c3
 +// nanoapprefresh::waitWhileInstalling(package), at most 60 s, returning at once when nothing is being
 +// installed. Linux: returns at once. The host: records "waitWhileAppRefreshes <package>". UI thread.
 +void waitWhileAppRefreshes(const std::string& package);
++
++// Runs the Android Games helper (tools/android-games), which lists the installed Android games and saves
++// each one's icon as its art where the game has none: a game was added in Nano, or the ES-DE or media
++// folder changed (the helper otherwise runs at boot, when an app or a card comes or goes). Android: `am
++// broadcast -a org.thimsy.androidgames.SYNC -n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1` on
++// a thread of its own. Linux: nothing (no Android apps; a port brings its own art). The host: records
++// "syncAndroidGames". Any thread; never blocks.
++void syncAndroidGames();
 +
 +}  // namespace apps
 +}  // namespace nanoseam

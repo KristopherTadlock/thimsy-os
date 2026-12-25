@@ -23,6 +23,7 @@
 #include <time.h>
 
 #include <string>
+#include <vector>
 
 namespace android {
 namespace sdadopt {
@@ -54,6 +55,15 @@ Merge mergeItems(const std::string& cardText, const std::string& mineText, const
 // that is slow or being pulled, its folder still answering).
 enum class Index { Ok, Damaged, Unread };
 Index indexVerdict(bool whole, bool parsed, bool folderThere, bool readError);
+
+// Move ES-DE to microSD: the picture the folders on the move have at the name a game's Nano cover (or fan
+// art) is to get, which is kept there while Nano's goes to the backup folder. stem: that name under a
+// media folder without its type ("/<system>/covers/<name>"); the answer is it with the type found, "" for
+// none. A file isIcon knows is no picture of the game (the Android Games helper's icon,
+// nanoscraper::isAndroidGamesIcon): it is deleted, so the cover takes the name. A move that is then
+// cancelled has lost nothing: Nano shows the cover, and the helper makes its icons again.
+std::string keptArt(const std::vector<std::string>& mediaDirs, const std::string& stem,
+                    bool (*isIcon)(const std::string&));
 
 // Keep ES-DE on the microSD card, at the home screen (NanoMenu::esdeSdTick).
 struct EsdeCard {

@@ -481,6 +481,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoSharedFiles.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/Apps.h",
     "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",

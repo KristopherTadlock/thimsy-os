@@ -48,4 +48,5 @@
 {"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/names.json", "contains": "Gex (USA).chd"}, "within_ms": 5000, "note": "names.json was saved"}
 {"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/names.json", "contains": "/storage/1234-ABCD/ROMs/psx/Crash Bandicoot (USA).chd"}, "note": "the Cube entry was found on the card (not pruned) and is written as the card is named here"}
 {"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/names.json", "contains": "Crash Bandicoot\""}}
+{"expect_no_event": {"ev": "sys", "call": "syncAndroidGames"}, "note": "the same ES-DE folder from the start: the Android Games helper is not asked again"}
 {"quit": true, "within_ms": 10000}

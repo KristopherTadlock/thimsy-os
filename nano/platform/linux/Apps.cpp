@@ -48,5 +48,8 @@ void refreshImageApps() {}
 
 void waitWhileAppRefreshes(const std::string& /*package*/) {}
 
+// The Android Games helper is an Android app: no Android games to list here (PARITY PA-227).
+void syncAndroidGames() {}
+
 }  // namespace apps
 }  // namespace nanoseam

@@ -1,0 +1,12 @@
+# The Android Games helper (tools/android-games) saves the games' icons in the ES-DE folder Nano uses,
+# and runs at boot. When Nano starts to use another ES-DE folder (setup or Move ES-DE to microSD, here
+# written by the other Nano process), Nano asks for it again, once (platform/seams/Apps.h
+# syncAndroidGames; the host records the call, Android sends the helper's broadcast, Linux does nothing).
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1"}, "volumes": [{"id": "1234-ABCD", "kind": "sd", "state": "mounted", "boot_disk": true}], "files": {"/storage/1234-ABCD/ES-DE/settings/es_settings.xml": "<?xml version=\"1.0\"?>\n<string name=\"MediaDirectory\" value=\"\" />\n"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 2000}
+{"expect_no_event": {"ev": "sys", "call": "syncAndroidGames"}, "note": "the helper ran at boot, for the folder Nano started with"}
+{"set_prop": {"persist.gammaos.nano.esde.dir": "/storage/1234-ABCD/ES-DE"}, "note": "the card's ES-DE folder is the store now"}
+{"press": "DPAD_DOWN", "note": "a frame, so the change is seen"}
+{"expect": {"event": {"ev": "sys", "call": "syncAndroidGames"}}, "within_ms": 10000}
+{"quit": true, "within_ms": 10000}

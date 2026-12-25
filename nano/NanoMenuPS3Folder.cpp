@@ -851,6 +851,7 @@ void NanoMenu::esdeMediaFolderSelect(const std::string& path) {
 
 void NanoMenu::esdeMediaFolderApply(const std::string& p) {
     property_set("persist.gammaos.nano.esde.mediadir", p.c_str());
+    nanoseam::apps::syncAndroidGames();   // no icon beside a picture in the new folder
     mEsdeMediaPath.clear();   // re-resolve every game's media from the new folder
     mEsdeLoadedSysIdx = -1;   // and the focused system's noMedia/noVideos variant with it
     photoShowBanner(p.empty() ? trDyn("ES-DE media folder: Default") : trDyn("ES-DE media folder set"));

@@ -21,7 +21,9 @@
 // and records its arguments, and so are NanoMenuAppRefresh.cpp's appRefreshFollow and
 // waitWhileInstalling (owner54-7), which the two refresh calls go to. Nothing runs.
 
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -101,6 +103,14 @@ TEST_F(FirmwareAppsKbTest, TheImageAppsAreNanosOwnRefresh) {
     nanoseam::apps::waitWhileAppRefreshes("org.devmiyax.yabasanshioro2");
     EXPECT_EQ(gRefresh, (std::vector<std::string>{"follow", "wait org.devmiyax.yabasanshioro2 60000"}));
     EXPECT_EQ(log().find("\"ev\":\"shell\""), std::string::npos);
+}
+
+TEST_F(FirmwareAppsKbTest, TheAndroidGamesHelperIsAskedByBroadcast) {
+    nanoseam::apps::syncAndroidGames();   // on a thread of its own: the caller does not wait
+    const std::string cmd = "am broadcast -a org.thimsy.androidgames.SYNC "
+                            "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1";
+    for (int i = 0; i < 500 && !ran(cmd); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    EXPECT_TRUE(ran(cmd)) << log();
 }
 
 TEST_F(FirmwareAppsKbTest, AllFilesAccessIsAppops) {

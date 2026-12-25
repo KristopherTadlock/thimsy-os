@@ -13,9 +13,11 @@ SRC = os.path.join(GAMES, "src", "org", "thimsy", "androidgames")
 
 class AndroidGamesArt(util.TestCase):
     def test_art_check(self):
-        """The icon goes to the ES-DE folder Nano uses, else the chosen media folder, else the default
-        one; not over or beside a picture of any type Nano reads; not to a card that is out; the old
-        folder's icons go; older builds' marks count; a name with & works."""
+        """The icon goes to the ES-DE folder Nano uses, else the default one, never the chosen media
+        folder; not over or beside a picture of any type Nano reads, also one saved while the icon is
+        drawn; not to miximages when the game has a picture ES-DE shows after it; not to a card that is
+        out; the old folder's icons go, and those of games that are gone; an interrupted write's file
+        goes; older builds' marks count; a name with & works."""
         javac, java = util.java_tools()
         if not (javac and java):
             self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")

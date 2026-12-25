@@ -25,7 +25,7 @@ import java.util.Set;
 /**
  * Keeps /sdcard/ROMs/androidgames in step with the installed games: one
  * "<game name>.app" file per game, holding its package name, and its icon as
- * the art of a game without any, in the ES-DE media folder Nano reads. A game's
+ * the art of a game without any, in an ES-DE media folder Nano reads. A game's
  * file keeps its name once made, since Nano keys favourites, recents and
  * collections by it. Nano also writes a file for an app added by hand, which
  * is kept, with its icon, while the app is installed and has a launcher
@@ -126,7 +126,19 @@ final class Games {
                 added++;
             }
         }
-        Log.i(TAG, games.size() + " games, " + added + " added");
+        int swept = sweepArt(art);
+        Log.i(TAG, games.size() + " games, " + added + " added, " + swept + " old icons deleted");
+    }
+
+    /** Deletes the icons of games that have no file any more (Art.sweep). Only once every file was read. */
+    private static int sweepArt(Art art) {
+        File[] files = ROMS.listFiles();
+        if (files == null) return 0;
+        Set<String> names = new HashSet<>();
+        for (File f : files) {
+            if (f.getName().endsWith(EXT)) names.add(baseName(f));
+        }
+        return art.sweep(names);
     }
 
     /** A system property, "" when it is not set. Apps may read persist.gammaos.* (sepolicy: appdomain). */

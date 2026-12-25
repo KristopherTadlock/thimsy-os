@@ -112,5 +112,13 @@ void refreshImageApps();
 // installed. Linux: returns at once. The host: records "waitWhileAppRefreshes <package>". UI thread.
 void waitWhileAppRefreshes(const std::string& package);
 
+// Runs the Android Games helper (tools/android-games), which lists the installed Android games and saves
+// each one's icon as its art where the game has none: a game was added in Nano, or the ES-DE or media
+// folder changed (the helper otherwise runs at boot, when an app or a card comes or goes). Android: `am
+// broadcast -a org.thimsy.androidgames.SYNC -n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1` on
+// a thread of its own. Linux: nothing (no Android apps; a port brings its own art). The host: records
+// "syncAndroidGames". Any thread; never blocks.
+void syncAndroidGames();
+
 }  // namespace apps
 }  // namespace nanoseam

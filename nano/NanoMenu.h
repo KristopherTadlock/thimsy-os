@@ -2323,10 +2323,11 @@ private:
     bool esdeMediaStems(const std::string& romPath, int sysIdx, std::string* writeDir,
                         std::vector<std::string>* names, std::vector<std::string>* haveDirs);
     std::string esdeDefaultStarPath(bool filled);   // materialise ES-DE's built-in rating star svg, return its path
-    std::unordered_map<std::string, std::string> mEsdeMediaPath;  // "rom\x1ftype" -> resolved file ("" = none)
+    std::unordered_map<std::string, nanoscraper::GameMediaHit> mEsdeMediaPath;  // "rom\x1ftype" -> resolved file ("" = none)
+    std::unordered_set<std::string> mEsdeIconFiles;   // files that were an Android Games icon when resolved
     int64_t mEsdeMediaMissFlushMs = 0;            // when esdeGameMediaPath last checked the media folders
     uint32_t mEsdeMediaRootsPresent = 0;          // which media folders were readable then (bit per root)
-    void esdeForgetMediaMisses();
+    void esdeForgetMediaMisses();                 // and the Android Games icons that stand in for art
     void esdeReloadForSystem(int sysIdx);         // re-parse per-system data (systeminfo/colours) on
                                                   // a settled system change (XML only, no GL reload)
     int  mEsdeSysSel = 0;                         // selected system (system view)
@@ -5024,6 +5025,8 @@ private:
     void esdeStorePlayedTick();
     int64_t mEsdePlayedCheckMs = 0;
     void esdeStoreReload(bool rescan);
+    // The ES-DE folder the Android Games helper last ran for: at the start the one it finds at boot.
+    std::string mAndroidGamesDir = esdeDataDir();
     bool esdeStoreFollowCard();                // the configured card is out: the same ES-DE folder on the one in
     std::string esdeStoreIdentity();           // which card and folder the store is (a swap changes it)
     // What a gamelist holds for Nano, by <path> (relative to its system folders): read again when it changes.

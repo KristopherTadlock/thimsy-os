@@ -767,7 +767,8 @@ class HostTests(util.TestCase):
         cancel is never tried again. A device set up before build 43 takes its card's folder as it is.
         The owner's card of test 42 (damaged index, empty names, the Roms systems): build 43 takes it
         by itself, nothing moved, and nothing on it is written over. A safety copy (WatermelonDS's
-        layouts.json.bak) never goes over an earlier one that holds something else."""
+        layouts.json.bak) never goes over an earlier one that holds something else. An Android Games icon
+        at the name of a cover that moves is no picture to keep."""
         proc = self.build_and_run_plain("sdadopt")
         for name in ("SdAdopt.ButtonLabelsMergeByGame",   # wiibmap53
                      "SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
@@ -777,7 +778,7 @@ class HostTests(util.TestCase):
                      "SdAdopt.ADeviceSetUpBeforeTakesOnlyACardOfNanosStore",
                      "SdAdopt.AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder", "SdAdopt.OwnersCardOfTest42",
                      "SdAdopt.AMoveThatFailsIsTriedAgainWhenTheCardComesBack",
-                     "SdAdopt.KeepNameNeverWritesOverAnEarlierCopy"):
+                     "SdAdopt.KeepNameNeverWritesOverAnEarlierCopy", "SdAdopt.AnIconGivesItsNameToTheScrapedCover"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_prompt(self):
@@ -1455,7 +1456,9 @@ class HostTests(util.TestCase):
                      "ScrapePlan.OverwriteIgnoresMissingMetadata", "ScrapePlan.WhatCountsAsMetadata",
                      "ScrapePlan.MetadataCountsWhereverItIs", "ScrapePlan.KeptArtJoinsAfterAFailedMetadataLookup",
                      "ScrapePlan.AHandPickedCoverStaysManual", "ScrapePlan.MissingExtraMediaWaits24Hours",
-                     "ScrapePlan.TheScrapeServiceStaysAwake", "ScrapePlan.AnAndroidGamesIconIsKnownByItsMark"):
+                     "ScrapePlan.TheScrapeServiceStaysAwake", "ScrapePlan.AnAndroidGamesIconIsKnownByItsMark",
+                     "ScrapePlan.AnIconShowsOnlyWithoutAPicture", "ScrapePlan.AnIconIsLookedUpAgain",
+                     "ScrapePlan.NanosOwnArtBeforeAnIcon"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
 

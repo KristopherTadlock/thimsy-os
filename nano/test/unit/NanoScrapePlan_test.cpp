@@ -5,6 +5,10 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "NanoScrapePlan.h"
 
 using namespace android::nanoscraper;
@@ -344,4 +348,64 @@ TEST(ScrapePlan, AnAndroidGamesIconIsKnownByItsMark) {
     EXPECT_FALSE(androidGamesMark(plain.data(), plain.size()));
     EXPECT_FALSE(androidGamesMark(now.data(), now.size() - 41));
     EXPECT_FALSE(androidGamesMark(now.data(), 0));
+}
+
+// The files a lookup finds for a game whose theme lists "miximage, cover", in its order: miximages, then
+// covers, and in each the chosen media folder, then the default one.
+static GameMediaHit lookUp(const std::vector<std::pair<std::string, bool>>& files, bool skipIcons = false) {
+    GameMediaPick pick(skipIcons);
+    for (const auto& f : files)
+        if (pick.offer(f.first, f.second)) break;
+    return pick.result();
+}
+
+TEST(ScrapePlan, AnIconShowsOnlyWithoutAPicture) {
+    // The icon in miximages, a cover in covers: the cover, though its type is listed after.
+    GameMediaHit h = lookUp({{"miximages/G.png", true}, {"covers/G.jpg", false}});
+    EXPECT_EQ(h.path, "covers/G.jpg");
+    EXPECT_FALSE(h.icon);
+    // The icon alone, in both folders: the icon, the first one.
+    h = lookUp({{"miximages/G.png", true}, {"covers/G.png", true}});
+    EXPECT_EQ(h.path, "miximages/G.png");
+    EXPECT_TRUE(h.icon);
+    // Two pictures: the first, and the search ends there.
+    GameMediaPick pick;
+    EXPECT_FALSE(pick.offer("miximages/G.png", true));
+    EXPECT_TRUE(pick.offer("covers/G.png", false));
+    EXPECT_TRUE(pick.offer("covers/G.jpg", false));
+    EXPECT_EQ(pick.result().path, "covers/G.png");
+    // Nothing.
+    h = lookUp({});
+    EXPECT_EQ(h.path, "");
+    EXPECT_FALSE(h.icon);
+}
+
+TEST(ScrapePlan, AnIconIsLookedUpAgain) {
+    // The card is out: the icon in the default folder is what there is, and is kept only until the
+    // media folders are looked at again.
+    GameMediaHit h = lookUp({{"/storage/emulated/0/covers/G.png", true}});
+    EXPECT_TRUE(h.icon);
+    EXPECT_TRUE(h.provisional());
+    // The card is in, with the user's cover: that one, for good.
+    h = lookUp({{"/storage/1234-ABCD/covers/G.jpg", false}, {"/storage/emulated/0/covers/G.png", true}});
+    EXPECT_EQ(h.path, "/storage/1234-ABCD/covers/G.jpg");
+    EXPECT_FALSE(h.provisional());
+    EXPECT_TRUE(lookUp({}).provisional());   // a miss, as before
+}
+
+TEST(ScrapePlan, NanosOwnArtBeforeAnIcon) {
+    // Nano's cover stands in for any type it is asked for.
+    EXPECT_TRUE(androidGamesIconSkipped("miximage", true, false));
+    // Its fan art only where the theme lists fanart, as a whole word.
+    EXPECT_TRUE(androidGamesIconSkipped("fanart", false, true));
+    EXPECT_TRUE(androidGamesIconSkipped("cover, fanart", false, true));
+    EXPECT_TRUE(androidGamesIconSkipped("fanart cover", false, true));
+    EXPECT_FALSE(androidGamesIconSkipped("cover, miximage", false, true));
+    EXPECT_FALSE(androidGamesIconSkipped("cover, myfanart", false, true));
+    EXPECT_FALSE(androidGamesIconSkipped("fanarts", false, true));
+    EXPECT_FALSE(androidGamesIconSkipped("", false, true));
+    EXPECT_FALSE(androidGamesIconSkipped("cover, fanart", false, false));   // no fan art
+    // With the icon skipped the lookup finds nothing, and Nano's own art is drawn.
+    EXPECT_EQ(lookUp({{"covers/G.png", true}}, true).path, "");
+    EXPECT_EQ(lookUp({{"covers/G.png", true}, {"covers/G.jpg", false}}, true).path, "covers/G.jpg");
 }

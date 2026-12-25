@@ -20,6 +20,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <unistd.h>
 
 #include <set>
 #include <utility>
@@ -129,6 +130,18 @@ Index indexVerdict(bool whole, bool parsed, bool folderThere, bool readError) {
     if (whole && parsed) return Index::Ok;
     if (!folderThere || (!whole && readError)) return Index::Unread;
     return Index::Damaged;
+}
+
+std::string keptArt(const std::vector<std::string>& mediaDirs, const std::string& stem,
+                    bool (*isIcon)(const std::string&)) {
+    for (const auto& dir : mediaDirs)
+        for (const char* type : {".png", ".jpg", ".jpeg", ".webp"}) {
+            const std::string path = dir + stem + type;
+            if (access(path.c_str(), F_OK) != 0) continue;
+            if (isIcon(path) && unlink(path.c_str()) == 0) continue;
+            return stem + type;
+        }
+    return std::string();
 }
 
 Act esdeDecide(const EsdeCard& s) {

@@ -5,8 +5,9 @@ import android.content.Context;
 import android.content.Intent;
 
 /**
- * Re-lists the games after boot, whenever an app is installed or removed, and when a card or drive
- * comes in, which may be the one the games' art is on (Art).
+ * Re-lists the games after boot, whenever an app is installed or removed, when a card or drive comes
+ * in, which may be the one the games' art is on (Art), and when Nano asks: a game was added there, or
+ * its ES-DE or media folder changed (syncAndroidGames, nano/platform/seams/Apps.h).
  */
 public class SyncReceiver extends BroadcastReceiver {
     @Override

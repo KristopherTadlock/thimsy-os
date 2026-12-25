@@ -398,6 +398,34 @@ TEST(SdAdopt, AMoveThatFailsIsTriedAgainWhenTheCardComesBack) {
     EXPECT_EQ(sdadopt::esdeDecide(s), Act::Move);
 }
 
+// Move ES-DE to microSD, a game with a cover Nano scraped: what is at the cover's ES-DE name.
+TEST(SdAdopt, AnIconGivesItsNameToTheScrapedCover) {
+    nanotest::TempDir dir("sdadopt-icon");
+    const std::string internal = dir / "ES-DE/downloaded_media", card = dir / "card/ES-DE/downloaded_media";
+    const std::string stem = "/androidgames/covers/Dungeons & Dragons";
+    ASSERT_EQ(system(("mkdir -p '" + internal + "/androidgames/covers' '" + card + "/androidgames/covers'").c_str()), 0);
+    auto isIcon = [](const std::string& p) { return readFile(p) == "icon"; };
+    EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), "");   // nothing there
+
+    // The helper's icon, internal and on the card: not a picture to keep, and out of the cover's way.
+    ASSERT_TRUE(writeFile(internal + stem + ".png", "icon"));
+    ASSERT_TRUE(writeFile(card + stem + ".png", "icon"));
+    ASSERT_TRUE(writeFile(card + "/androidgames/covers/Other.png", "icon"));
+    EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), "");
+    EXPECT_FALSE(exists(internal + stem + ".png"));
+    EXPECT_FALSE(exists(card + stem + ".png"));
+    EXPECT_TRUE(exists(card + "/androidgames/covers/Other.png"));   // another game's
+
+    // The user's picture is kept, of any type and in any of the folders, also behind an icon.
+    ASSERT_TRUE(writeFile(internal + stem + ".png", "icon"));
+    ASSERT_TRUE(writeFile(card + stem + ".webp", "cover"));
+    EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), stem + ".webp");
+    EXPECT_EQ(readFile(card + stem + ".webp"), "cover");
+    ASSERT_TRUE(writeFile(internal + stem + ".png", "cover"));
+    EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), stem + ".png");   // the first folder's
+    EXPECT_EQ(readFile(internal + stem + ".png"), "cover");
+}
+
 // wiibmap53: the Button Map labels file (nano/button_labels.json) merges by "game" like the others: the
 // card's games as they are, Nano's other games added, the card's own fields kept.
 TEST(SdAdopt, ButtonLabelsMergeByGame) {

@@ -33,16 +33,17 @@
     "Lowered by #138's DS layout places (parity-17, CU-SEEDLESS-LINUX) over SYNC56: the device half of the DS layout step, owner54-2's azaharDriverListed with it, is [firmware] (EmulatorPaths.cpp dsLayoutPlaces), so android_tool_literals[total] 78 to 76, android_paths[/data] 361 to 353 and [/system] 91 to 89.",
     "Lowered by the follow-ups for PR #109: the rescue text's font folders are passed in by the two programs that show it (nano/rescue, platform/linux/rescue; NanoRescueText's FontDirs), and the shader preset's canonical path takes internal storage's names from the Storage seam (nanolaunch::internalRawPath), so android_paths[/system] 89 to 80, [/data] 352 to 351, [/sdcard] 34 to 33 and [/storage] 171 to 170.",
     "Raised once at the SYNC57 merge of padmerge56 (1db06f9f to 9b9f5ade) into linux-next (CU-SYNC57-4): padmerge56's own new shared code added android_paths[/config] 12 to 13 and [/storage] 170 to 171 (NanoSlots.h's RetroArch config folder for the per-game multitap files), [/data] 351 to 354 (NanoHotkeys.cpp's ${ra_autoconfig}, NanoRaConfig.h kMultitapLock, NanoSlots.h kSlotsFile) and [/system] 80 to 82 (NanoRaConfig.h kMultitapTable, NanoSlots.h kPlayersFile). gammapad's slots file is read by platform/firmware/ExternalPads.cpp, the Button Map and the launch session (NanoMenuInput.cpp), all without an answer on Linux, and the multitap table is Android's only until CU-SYNC57-6; that work lowers them behind the ExternalPads and HotkeyPaths seams.",
-    "Lowered by CU-DRASTIC-REMOVE: the DS player and its handling left the shared code, so android_tool_literals[total] 76 to 75, android_includes[total] 105 to 99, android_paths[/data] 347 to 330, [/mnt] to 57, [/sdcard] to 25, [/storage] to 153 and [/system] to 80 (with #166's lowerings, merged in)."
+    "Lowered by CU-DRASTIC-REMOVE: the DS player and its handling left the shared code, so android_tool_literals[total] 76 to 75, android_includes[total] 105 to 99, android_paths[/data] 347 to 330, [/mnt] to 57, [/sdcard] to 25, [/storage] to 153 and [/system] to 80 (with #166's lowerings, merged in).",
+    "Lowered by the Android Games icons (2026-12-24): the helper's `am broadcast` in NanoMenuXmb.cpp moved behind platform/seams/Apps.h (syncAndroidGames), so spawners[system] 24 to 23 and android_tool_literals[total] 75 to 74."
   ],
   "spawners": {
     "execv": 1,
     "fork": 1,
     "popen": 13,
-    "system": 24
+    "system": 23
   },
   "android_tool_literals": {
-    "total": 75
+    "total": 74
   },
   "android_includes": {
     "total": 99

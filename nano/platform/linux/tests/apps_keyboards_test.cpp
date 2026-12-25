@@ -48,6 +48,13 @@ TEST(LinuxApps, ImageAppsAreNotRefreshedAndLaunchesNeverWait) {
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(500));
 }
 
+// The Android Games helper is Android's: asking for it runs no command and returns at once.
+TEST(LinuxApps, NoAndroidGamesHelper) {
+    const auto t0 = std::chrono::steady_clock::now();
+    nanoseam::apps::syncAndroidGames();
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(500));
+}
+
 TEST(LinuxKeyboards, NoAndroidInputMethods) {
     EXPECT_TRUE(nanoseam::keyboards::select("com.example/.Ime"));
     EXPECT_EQ(nanoseam::keyboards::currentLine(), "");

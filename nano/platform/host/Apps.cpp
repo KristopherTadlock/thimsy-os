@@ -57,5 +57,7 @@ void refreshImageApps() { nanohost::recordSys("refreshImageApps"); }
 
 void waitWhileAppRefreshes(const std::string& package) { nanohost::recordSys("waitWhileAppRefreshes " + package); }
 
+void syncAndroidGames() { nanohost::recordSys("syncAndroidGames"); }
+
 }  // namespace apps
 }  // namespace nanoseam

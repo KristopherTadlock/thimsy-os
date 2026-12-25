@@ -74,5 +74,8 @@ TEST(FakeAppsKeyboards, RecordsTheImageAppRefresh) {
     EXPECT_EQ(sysRecord(), (std::vector<std::string>{"refreshImageApps",
                                                      "waitWhileAppRefreshes org.devmiyax.yabasanshioro2"}));
     clearSysRecord();
+    nanoseam::apps::syncAndroidGames();
+    EXPECT_EQ(sysRecord(), (std::vector<std::string>{"syncAndroidGames"}));
+    clearSysRecord();
     resetForTest();
 }

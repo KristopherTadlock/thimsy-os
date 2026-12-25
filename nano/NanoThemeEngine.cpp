@@ -1809,7 +1809,7 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
 
 void NanoMenu::esdeForgetMediaMisses() {
     for (auto it = mEsdeMediaPath.begin(); it != mEsdeMediaPath.end();)
-        it = it->second.empty() ? mEsdeMediaPath.erase(it) : std::next(it);
+        it = it->second.provisional() ? mEsdeMediaPath.erase(it) : std::next(it);
 }
 
 // Resolve a game's media for an ES-DE imageType from the shared ES-DE downloaded_media tree
@@ -1956,6 +1956,11 @@ bool NanoMenu::esdeMediaStems(const std::string& romPath, int sysIdx, std::strin
     return true;
 }
 
+// A file of tools/android-games, whose app icon can be its picture.
+static bool isAndroidGame(const std::string& romPath) {
+    return romPath.size() > 4 && romPath.compare(romPath.size() - 4, 4, ".app") == 0;
+}
+
 // tools/android-games marks its icons (androidGamesMark, NanoScrapePlan.h).
 bool NanoMenu::androidGamesIcon(const std::string& path) {
     return nanoscraper::isAndroidGamesIcon(path);
@@ -2034,20 +2039,22 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
     }
     std::string cacheKey = romPath + "\x1f" + imageType;
     auto ci = mEsdeMediaPath.find(cacheKey);
-    if (ci != mEsdeMediaPath.end()) return ci->second;
+    if (ci != mEsdeMediaPath.end()) return ci->second.path;
 
     std::vector<std::string> sysDirs, names;
     if (!esdeMediaLayout(romPath, -1, &sysDirs, &names, nullptr)) {
-        mEsdeMediaPath[cacheKey] = std::string();
+        mEsdeMediaPath[cacheKey] = nanoscraper::GameMediaHit();
         return std::string();
     }
-    // An Android game's icon gives way to a cover scraped or picked in Nano, and to a picture of any
-    // other type listed, file type or media folder: it is shown only when the game has none of them.
-    const bool androidGame = romPath.size() > 4 && romPath.compare(romPath.size() - 4, 4, ".app") == 0;
+    // An Android game's icon gives way to a cover scraped or picked in Nano, to its fan art where the
+    // theme lists that, and to a picture of any other type listed, file type or media folder: it is
+    // shown only when the game has none of them (GameMediaPick).
+    const bool androidGame = isAndroidGame(romPath);
     const ScrapeEntry* se = androidGame ? scrapeEntryFor(romPath) : nullptr;
-    const bool skipIcons = se && !se->box.empty();
+    nanoscraper::GameMediaPick pick(
+        se && nanoscraper::androidGamesIconSkipped(imageType, !se->box.empty(), !se->fan.empty()));
     // Try each imageType token in order (ES-DE tries the list left-to-right); first present file wins.
-    std::string found, icon;
+    std::string found;
     const std::vector<std::string>& roots = esdeMediaRoots();
     auto tokens = imageType;
     size_t start = 0;
@@ -2072,7 +2079,7 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
                             std::string p = stem + *ext;
                             if (access(p.c_str(), R_OK) != 0) continue;
                             if (androidGame && androidGamesIcon(p)) {
-                                if (!skipIcons && icon.empty()) icon = p;
+                                pick.offer(p, true);
                                 continue;
                             }
                             if (manuals && !esdeManualOpens(p)) {
@@ -2093,9 +2100,19 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
         if (comma == std::string::npos) break;
         start = comma + 1;
     }
-    if (found.empty()) found = icon;
-    mEsdeMediaPath[cacheKey] = found;   // cache the hit or the miss
-    return found;
+    if (!found.empty()) pick.offer(found, false);
+    const nanoscraper::GameMediaHit hit = pick.result();
+    if (hit.icon) {
+        mEsdeIconFiles.insert(hit.path);
+    } else if (androidGame && mEsdeIconFiles.erase(hit.path)) {
+        // A picture at the name an icon had: decoded anew, the icon drawn until then (esdeArtPump
+        // swaps them between frames).
+        mEsdeArtPending.erase(hit.path);
+        if (mEsdeTexCache.count(hit.path))
+            esdeArtSubmit(hit.path, hit.path, /*svg=*/false, mWidth, mHeight, /*upgrade=*/true);
+    }
+    mEsdeMediaPath[cacheKey] = hit;   // cache the hit or the miss
+    return hit.path;
 }
 
 // An ES-DE imageType token Nano's single cover stands in for.
@@ -2133,6 +2150,14 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
         if (!any) return romBoxartTex(romPath, outAR);
     }
     std::string found = esdeGameMediaPath(romPath, imageType);
+    // An Android game's icon about to be decoded that is gone: the helper moved it to another media
+    // folder, or deleted it for a picture. Looked up once more. No file is touched once it is loaded.
+    if (isAndroidGame(romPath) && !found.empty() && !mEsdeTexCache.count(found) && !mEsdeArtPending.count(found) &&
+        mEsdeIconFiles.count(found) && access(found.c_str(), R_OK) != 0) {
+        mEsdeIconFiles.erase(found);
+        esdeForgetGameMedia(romPath);
+        found = esdeGameMediaPath(romPath, imageType);
+    }
     if (found.empty()) {
         // No ES-DE media of any listed type. nano's own scraper keeps two images per game, the 2D
         // box and a fanart, so they stand in where ES-DE would show the same kind of image: the box
