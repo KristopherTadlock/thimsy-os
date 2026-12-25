@@ -27,6 +27,9 @@ TEST(Protocol, EveryStageSockVerbParses) {
     EXPECT_EQ(parseVerb("heartbeat").kind, VerbKind::Heartbeat);
     EXPECT_EQ(parseVerb("heartbeat off").kind, VerbKind::HeartbeatOff);
     EXPECT_EQ(parseVerb("overlay-reset").kind, VerbKind::OverlayReset);
+    EXPECT_EQ(parseVerb("card-free").kind, VerbKind::CardFree);
+    EXPECT_EQ(parseVerb("card-free now").kind, VerbKind::Invalid);
+    EXPECT_NE(parseChannel("card-free").kind, ChanKind::Verb);
     EXPECT_EQ(parseVerb("rescue-active 1").kind, VerbKind::RescueActive);
     EXPECT_EQ(parseVerb("rescue-active 1").arg, "1");
     EXPECT_EQ(parseVerb("rescue-active 0\n").arg, "0");

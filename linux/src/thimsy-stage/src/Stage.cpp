@@ -324,6 +324,9 @@ bool Stage::setUp() {
     setup.haveCgroup = haveCgroup;
     setup.overlay = opts_.overlayCmd != "none" && !opts_.overlayCmd.empty();
     setup.rescue = opts_.rescueCmd != "none" && !opts_.rescueCmd.empty();
+    // The GPU pack's environment, which the session gives this process for the overlay.
+    const char* software = getenv("LIBGL_ALWAYS_SOFTWARE");
+    setup.overlayOpensCard = software && strcmp(software, "1") == 0;
     setup.watchOutput = ueventFd_ >= 0;
     setup.display = opts_.display;
     setup.bootMs = bootMs();

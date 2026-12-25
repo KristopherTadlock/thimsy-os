@@ -88,8 +88,19 @@ Acts StageCore::start(Ms now) {
         out.push_back(Act::setKey(kKeyRescueActive, "0"));
         append(&out, startRescue(now));
     }
+    if (setup_.overlay && setup_.overlayOpensCard) {
+        gameHeldUntil_ = now + config_.cardFreeMs;
+        out.push_back(Act::log("software driver: the game waits until the overlay has given up the card"));
+        return out;
+    }
     out.push_back(Act::spawnGame());
     return out;
+}
+
+Acts StageCore::startHeldGame(const std::string& why) {
+    if (gameHeldUntil_ == kNever) return {};
+    gameHeldUntil_ = kNever;
+    return {Act::log(why + ": the game starts"), Act::spawnGame()};
 }
 
 Acts StageCore::startOverlay(Ms now) {
@@ -140,6 +151,7 @@ Acts StageCore::overlayStarted(Ms now, int pid) {
                                "the emulator's own menu"));
         out.push_back(Act::setKey(kKeyOverlayPath, "none"));
         path_ = "none";
+        append(&out, startHeldGame("no overlay"));
     }
     if (stopping_ && childrenGone()) append(&out, exitNow());
     return out;
@@ -176,6 +188,7 @@ Acts StageCore::overlayExited(Ms now) {
                                "the emulator's own menu"));
         out.push_back(Act::setKey(kKeyOverlayPath, "none"));
         path_ = "none";
+        append(&out, startHeldGame("no overlay"));
     }
     return out;
 }
@@ -392,6 +405,7 @@ Acts StageCore::close(Ms now, bool own, bool save) {
     keepOverlay_ = false;
     switch (state_) {
         case GameState::Starting:
+            if (gameHeldUntil_ != kNever) return finish(now, kExitDone);
             if (pending_ == Pending::None || (save && pending_ == Pending::Close))
                 pending_ = save ? Pending::CloseSave : Pending::Close;
             return {Act::log("close before the game started: done once it has")};
@@ -418,6 +432,7 @@ Acts StageCore::closeNow(Ms now, bool own) {
     keepOverlay_ = false;
     switch (state_) {
         case GameState::Starting:
+            if (gameHeldUntil_ != kNever) return finish(now, kExitDone);
             pending_ = Pending::CloseNow;
             return {Act::log("close now before the game started: done once it has")};
         case GameState::Running:
@@ -457,6 +472,7 @@ Acts StageCore::finish(Ms now, int status) {
     if (stopping_ || done_) return {};
     exitStatus_ = status;
     betweenUntil_ = kNever;
+    gameHeldUntil_ = kNever;
     keepOverlay_ = false;
     state_ = GameState::Gone;
     stopping_ = true;
@@ -571,6 +587,9 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
         case VerbKind::HeartbeatOff:
             if (watchdog_.armed()) a.acts.push_back(Act::log("heartbeat off: the menu is hidden"));
             watchdog_.disarm();
+            break;
+        case VerbKind::CardFree:
+            a.acts = startHeldGame("the overlay has given up the card");
             break;
         case VerbKind::OverlayReset:
             if (state_ == GameState::Between || (switched_ && state_ == GameState::Starting)) {
@@ -788,6 +807,8 @@ Acts StageCore::onTick(Ms now) {
         return out;
     }
     append(&out, runState_.onTick(now));
+    if (now >= gameHeldUntil_)
+        append(&out, startHeldGame("no card-free in " + std::to_string(config_.cardFreeMs / 1000) + " s"));
     if (state_ == GameState::Between && now >= betweenUntil_) {
         out.push_back(Act::log("between games for 20 s: the switch failed"));
         append(&out, finish(now, kExitSwitchFailed));
@@ -830,6 +851,7 @@ Ms StageCore::nextDeadline() const {
     if (done_) return kNever;
     if (stopping_) return earliest(overlayStopAt_, exitAt_);
     Ms d = earliest(ladder_.nextDeadline(), betweenUntil_);
+    d = earliest(d, gameHeldUntil_);
     d = earliest(d, runState_.nextDeadline());
     d = earliest(d, watchdog_.nextDeadline());
     d = earliest(d, overlay_.nextDeadline());

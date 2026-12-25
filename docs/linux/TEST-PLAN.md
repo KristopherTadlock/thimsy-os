@@ -845,5 +845,5 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 
 - [x] `eglwraps_test` and `drmbuffers_test` (`nano/platform/linux/tests/mk.d/first-boot.mk`).
 - [ ] QEMU, the next image: `run-qemu.sh` with no other option; `/run/thimsy/log/nano/nano.log` says `ThimsyDrmGbm: ... gbm 640x480 XR24` after one refused `AB24`, and the wizard shows in the right colours (`screendump` through `--qmp`: red and blue not swapped).
-- [ ] QEMU, a game with the Quick Menu: the overlay's log says its DRM master is given up, the game starts, and the menu shows over it.
+- [ ] QEMU, a game with the Quick Menu: the overlay's log says its DRM master is given up, the stage's then that the game starts, the game shows its picture at each of ten launches, and the menu shows over it.
 - [ ] A device with a Mali: `nano.log` says `AB24` and nothing was refused; `ls -l /proc/$(cat /run/thimsy/nano.pid)/fd` shows EGL on a `renderD` node; Follow Screen's light has the picture's colour.

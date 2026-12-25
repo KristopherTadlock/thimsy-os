@@ -38,6 +38,7 @@
 #include <drm.h>
 #include <gtest/gtest.h>
 
+#include "GamePause.h"
 #include "display/DisplayOverlayPlane.h"
 
 namespace android {
@@ -80,6 +81,9 @@ int gDefaultDisplay, gSurfacelessDisplay;
 std::map<int, std::string> gLinks;
 std::vector<int> gDropped;
 
+// What the stage was told, with the masters given up by then.
+std::vector<std::string> gStage;
+
 EGLDisplay getPlatformDisplay(EGLenum platform, void* native, const EGLint*) {
     return platform == EGL_PLATFORM_SURFACELESS_MESA && native == nullptr ? &gSurfacelessDisplay : EGL_NO_DISPLAY;
 }
@@ -90,6 +94,13 @@ namespace nanolinux {
 namespace overlayplane {
 bool overlayProcess() { return gOverlay; }
 }  // namespace overlayplane
+namespace gamepause {
+std::string stagePath(const std::string&) { return "stage"; }
+bool sendStageVerb(const std::string& path, const char* verb, bool) {
+    gStage.push_back(path + " " + verb + " " + std::to_string(gDropped.size()));
+    return true;
+}
+}  // namespace gamepause
 }  // namespace nanolinux
 
 // ------------------------------------------------------------------ EGL, as EglWraps.cpp's __real_* reach it
@@ -180,6 +191,8 @@ protected:
         gOverlay = false;
         gLinks.clear();
         gDropped.clear();
+        gStage.clear();
+        unsetenv("LIBGL_ALWAYS_SOFTWARE");
     }
 };
 
@@ -250,6 +263,28 @@ TEST_F(EglWraps, TheOverlayGivesUpTheMasterOfACardEglOpened) {
     EXPECT_TRUE(__wrap_eglInitialize(&gSurfacelessDisplay, nullptr, nullptr));
     EXPECT_TRUE(gDropped.empty());
     close(lease);
+    close(card);
+}
+
+TEST_F(EglWraps, TheStageHearsThatASoftwareOverlayHasLeftTheCard) {
+    const int card = open("/dev/null", O_RDONLY);
+    ASSERT_GE(card, 0);
+    gEgl.opens = {card};
+    gOverlay = true;
+    EXPECT_TRUE(__wrap_eglInitialize(&gSurfacelessDisplay, nullptr, nullptr));
+    EXPECT_TRUE(gStage.empty());   // a GPU's driver: the stage does not wait
+
+    gLinks.clear();
+    gDropped.clear();
+    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+    EXPECT_TRUE(__wrap_eglInitialize(&gSurfacelessDisplay, nullptr, nullptr));
+    EXPECT_EQ(gStage, std::vector<std::string>{"stage card-free 1"});   // after the master was given up
+
+    gStage.clear();
+    gOverlay = false;
+    EXPECT_TRUE(__wrap_eglInitialize(&gSurfacelessDisplay, nullptr, nullptr));
+    EXPECT_TRUE(gStage.empty());
+    unsetenv("LIBGL_ALWAYS_SOFTWARE");
     close(card);
 }
 

@@ -141,7 +141,7 @@ def write_in_place(path: str, text: str) -> None:
 class Stage:
     def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True,
                  ra_modes=(), rescue=True, lease=False, close_grace_ms=None, clean=False,
-                 on_term="obey"):
+                 on_term="obey", software=False):
         self.test = test
         self.retroarch = retroarch
         self.ra_modes = ra_modes
@@ -189,6 +189,9 @@ class Stage:
         env = dict(os.environ)
         env["THIMSY_RUN_DIR"] = self.run_dir
         env["THIMSY_PERSIST_FILE"] = os.path.join(d, "persist.props")
+        env.pop("LIBGL_ALWAYS_SOFTWARE", None)
+        if software:
+            env["LIBGL_ALWAYS_SOFTWARE"] = "1"
         args = [BIN, "--display", "kms", "--def", launch["definition"], "--output", "DSI-1",
                 "--channel-fd", str(child.fileno()), "--cgroup", self.cg, "--launch", self.launch,
                 "--overlay", overlay_script if overlay else "none",
@@ -341,6 +344,18 @@ class StageE2E(unittest.TestCase):
         wait_for(lambda: s.overlay_pid_list(), what="the overlay")
         s.spawn()
         self.assertEqual(read_text(os.path.join(s.run_dir, "sys.thimsy.stage.display")).strip(), "kms")
+
+    def test_with_a_software_driver_the_game_waits_for_the_overlay(self):
+        # The overlay's EGL opens the card there (CU-FIRST-BOOT-3): the first to open it is its master.
+        s = self.start(software=True)
+        wait_for(lambda: s.overlay_pid_list(), what="the overlay")
+        self.assertEqual(s.recv(), ("hello 1", []))
+        s.chan.settimeout(0.5)
+        with self.assertRaises(socket.timeout):
+            s.recv()
+        s.chan.settimeout(5)
+        self.assertEqual(s.verb("card-free"), "ok")
+        s.spawn(hello=False)
 
     def test_close_now_kills_with_no_sigterm_and_the_stage_exits(self):
         s = self.start()

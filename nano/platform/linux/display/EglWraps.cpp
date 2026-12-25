@@ -45,7 +45,9 @@
 // - eglInitialize in the overlay process gives up the DRM master its card opens took. The game is the
 //   card's master (docs/linux/overlay.md 2A.6) and the overlay starts before it. Only Mesa's software
 //   driver opens the card (kms_swrast, which has no render node to use: QEMU's virtio-gpu,
-//   CU-FIRST-BOOT-3); on a GPU no such descriptor is found.
+//   CU-FIRST-BOOT-3); on a GPU no such descriptor is found. With that driver it then tells the stage
+//   `card-free`, which holds the game back until then: a game that opened the card in between would
+//   not be its master, and could never become it.
 //
 // tests/eglwraps_test.cpp runs it over a stand-in EGL and, where it is installed, over Mesa.
 
@@ -71,6 +73,7 @@
 #include <log/log.h>
 
 #include "DisplayOverlayPlane.h"
+#include "platform/linux/GamePause.h"
 
 #ifndef EGL_PLATFORM_SURFACELESS_MESA
 #define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
@@ -154,6 +157,9 @@ extern "C" EGLBoolean __wrap_eglInitialize(EGLDisplay dpy, EGLint* major, EGLint
         const bool dropped = ioctl(fd, DRM_IOCTL_DROP_MASTER, 0) == 0;   // refused when it is not the master
         ALOGI("overlay: EGL opened the card (fd %d)%s", fd, dropped ? "; its DRM master is given up" : "");
     }
+    const char* software = getenv("LIBGL_ALWAYS_SOFTWARE");
+    if (software && strcmp(software, "1") == 0)
+        nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(), "card-free");
     return ok;
 }
 

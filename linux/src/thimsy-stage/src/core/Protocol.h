@@ -18,6 +18,8 @@
 //   ra <COMMAND>              one RetroArch command on its stdin (RetroArch games only)
 //   heartbeat                 the overlay's, every 500 ms while the menu is shown (guard 2)
 //   heartbeat off             the menu is hidden: the watchdog stops
+//   card-free                 the overlay's EGL is up and holds no DRM master (CU-FIRST-BOOT-3): with
+//                             Mesa's software driver the game is started only then
 //   overlay-reset             padd's 10 s emergency: as the watchdog firing; the game keeps running
 //   rescue-active <0|1>       thimsy-rescue's CPU Quick Menu is up (1) or down (0), as it sets
 //                             sys.gammaos.nano.rescue_active: the overlay's restart waits while it is up
@@ -104,6 +106,7 @@ enum class VerbKind {
     Ra,
     Heartbeat,
     HeartbeatOff,
+    CardFree,
     OverlayReset,
     RescueActive,  // arg: "0" or "1"
     Path,
