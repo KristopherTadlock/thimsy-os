@@ -664,6 +664,72 @@ class CommittedRecipes(unittest.TestCase):
         for sym in ("GST1_PLUGINS_BASE_LIB_OPENGL", "LIBSOUP3_SSL"):
             self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_" + sym + r"\b")
 
+    # What WebKit 2.50.5 makes by name with the recipe's options, that GStreamer's core does not have: the
+    # Kconfig symbol that builds it and the plugin's file (CU-IMAGE-MEDIA-2; the table in parity-18's design).
+    WEBKIT_ELEMENTS = {
+        "giostreamsrc": ("BASE_PLUGIN_GIO", "gio"),
+        "deinterleave": ("GOOD_PLUGIN_INTERLEAVE", "interleave"),
+        "decodebin": ("BASE_PLUGIN_PLAYBACK", "playback"),
+        "appsink": ("BASE_PLUGIN_APP", "app"),
+        "audioconvert": ("BASE_PLUGIN_AUDIOCONVERT", "audioconvert"),
+        "audioresample": ("BASE_PLUGIN_AUDIORESAMPLE", "audioresample"),
+        "volume": ("BASE_PLUGIN_VOLUME", "volume"),
+        "videoconvertscale": ("BASE_PLUGIN_VIDEOCONVERTSCALE", "videoconvertscale"),
+        "glupload": ("BASE_LIB_OPENGL", "opengl"),
+        "oggparse": ("BASE_PLUGIN_OGG", "ogg"),
+        "vorbisparse": ("BASE_PLUGIN_VORBIS", "vorbis"),
+        "opusenc": ("BASE_PLUGIN_OPUS", "opus"),
+        "opusparse": ("BAD_PLUGIN_OPUS", "opusparse"),
+        "autoaudiosink": ("GOOD_PLUGIN_AUTODETECT", "autodetect"),
+        "alsasink": ("BASE_PLUGIN_ALSA", "alsa"),
+        "scaletempo": ("GOOD_PLUGIN_AUDIOFX", "audiofx"),
+        "aacparse": ("GOOD_PLUGIN_AUDIOPARSERS", "audioparsers"),
+        "id3demux": ("GOOD_PLUGIN_ID3DEMUX", "id3demux"),
+        "qtdemux": ("GOOD_PLUGIN_ISOMP4", "isomp4"),
+        "matroskademux": ("GOOD_PLUGIN_MATROSKA", "matroska"),
+        "vp9enc": ("GOOD_PLUGIN_VPX", "vpx"),
+        "fakevideosink": ("BAD_PLUGIN_DEBUGUTILS", "debugutilsbad"),
+        "webvttenc": ("BAD_PLUGIN_SUBENC", "subenc"),
+        "h264parse": ("BAD_PLUGIN_VIDEOPARSERS", "videoparsersbad"),
+        "tsdemux": ("BAD_PLUGIN_MPEGTSDEMUX", "mpegtsdemux"),
+    }
+
+    def test_the_browser_has_the_gstreamer_elements_webkit_asks_for(self):
+        # WebKit only logs a missing element: decodeAudioData then never answers, Opus is reported unsupported.
+        pkg = LINUX / "gpl/package/thimsy-wpewebkit"
+        cfg = (pkg / "Config.in").read_text(encoding="utf-8")
+        checked = lp.Recipe(pkg / "thimsy-wpewebkit.mk").vars["THIMSY_WPEWEBKIT_GST_PLUGINS"].split()
+        self.assertEqual(checked, sorted(set(checked)))
+        for element, (sym, plugin) in self.WEBKIT_ELEMENTS.items():
+            with self.subTest(element=element):
+                self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_GST1_PLUGINS_" + sym + r"(?: #.*)?$")
+                self.assertIn(plugin, checked)
+        # Every plugin the recipe selects is checked: the plugins, and those that come with the rest.
+        selected = re.findall(r"(?m)^\tselect BR2_PACKAGE_GST1_PLUGINS_((?:BASE|GOOD|BAD)_PLUGIN_\w+)", cfg)
+        self.assertEqual(set(selected) - {s for s, _ in self.WEBKIT_ELEMENTS.values()}, set())
+        self.assertEqual(set(checked) - {p for _, p in self.WEBKIT_ELEMENTS.values()},
+                         {"coreelements", "libav", "typefindfunctions"})
+
+    @unittest.skipUnless(shutil.which("sh"), "needs sh")
+    def test_a_missing_gstreamer_plugin_stops_the_build(self):
+        mk = (LINUX / "gpl/package/thimsy-wpewebkit/thimsy-wpewebkit.mk").read_text(encoding="utf-8")
+        self.assertIn("THIMSY_WPEWEBKIT_TARGET_FINALIZE_HOOKS += THIMSY_WPEWEBKIT_CHECK_GST_PLUGINS\n", mk)
+        body = mk.split("define THIMSY_WPEWEBKIT_CHECK_GST_PLUGINS\n", 1)[1].split("\nendef", 1)[0]
+        with tempfile.TemporaryDirectory(prefix="thimsy-gst-") as d:
+            plugins = Path(d) / "usr/lib/gstreamer-1.0"
+            plugins.mkdir(parents=True)
+            script = body.replace("$(THIMSY_WPEWEBKIT_GST_PLUGINS)", "gio ogg opus").replace("$(TARGET_DIR)", ".")
+            script = script.replace("$$", "$")
+            self.assertNotIn("$(", script)
+            for name in ("gio", "ogg", "opusparse"):
+                (plugins / ("libgst%s.so" % name)).write_bytes(b"")
+            r = subprocess.run([shutil.which("sh"), "-c", script], cwd=d, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertEqual(r.stdout, "thimsy-wpewebkit: GStreamer plugins missing from the image: opus\n")
+            (plugins / "libgstopus.so").write_bytes(b"")
+            r = subprocess.run([shutil.which("sh"), "-c", script], cwd=d, capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+
     def test_no_core_or_emulator_needs_its_own_parts_as_libraries(self):
         """CU-FIRST-IMAGE-9: Buildroot's cmake-package builds shared libraries. SwanStation's first
         build needed libcore.so and five more that nothing installs, so it could never load."""
@@ -2144,6 +2210,76 @@ def elf64v(needed, needs=(), defs=()):
     return bytes(out)
 
 
+class PortMasterLibraries(unittest.TestCase):
+    """thimsy-portmaster: what the release's own binaries take from the image (CU-IMAGE-MEDIA-1)."""
+
+    PKG = LINUX / "package/thimsy-portmaster"
+    # liblove-11.5.so's DT_NEEDED at 2026.06.23-0015, less the C library's and the runtime's own three.
+    LOVE = ["libSDL2-2.0.so.0", "libfreetype.so.6", "libopenal.so.1", "libz.so.1", "libvorbisfile.so.3",
+            "libtheoradec.so.1", "libmpg123.so.0"]
+
+    def test_the_love_runtimes_libraries_are_selected_and_seen_by_the_check(self):
+        cfg = (self.PKG / "Config.in").read_text(encoding="utf-8")
+        deps = lp.Recipe(self.PKG / "thimsy-portmaster.mk").vars["THIMSY_PORTMASTER_DEPENDENCIES"].split()
+        for sym, pkg in (("FREETYPE", "freetype"), ("OPENAL", "openal"), ("ZLIB", "zlib"), ("LIBVORBIS", "libvorbis"),
+                         ("LIBTHEORA", "libtheora"), ("MPG123", "mpg123"), ("ALSA_LIB", "alsa-lib"),
+                         ("THIMSY_SDL2_IMAGE", "thimsy-sdl2-image"), ("THIMSY_SDL2_TTF", "thimsy-sdl2-ttf")):
+            self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_" + sym + r"(?: #.*)?$")
+            self.assertIn(pkg, deps)
+        self.assertIn("thimsy-sdl2", deps)
+        self.assertIn("host-python3", deps)
+        # The downloaded runtimes' (Weston's Xwayland, rlvm, Solarus): selected, and their file names checked.
+        libs = lp.Recipe(self.PKG / "thimsy-portmaster.mk").vars["THIMSY_PORTMASTER_RUNTIME_LIBS"].split()
+        for pkg, lib in (("bzip2", "libbz2.so.1.0"), ("libmodplug", "libmodplug.so.1"), ("openal", "libopenal.so.1"),
+                         ("physfs", "libphysfs.so.1"), ("libsndfile", "libsndfile.so.1"),
+                         ("libvorbis", "libvorbis.so.0"), ("libvorbis", "libvorbisfile.so.3")):
+            self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_" + pkg.upper() + r"(?: #.*)?$")
+            self.assertIn(pkg, deps)
+            self.assertIn(lib, libs)
+        for dep in ("BR2_TOOLCHAIN_USES_GLIBC", "BR2_PACKAGE_OPENAL_ARCH_SUPPORTS"):
+            self.assertIn("\tdepends on " + dep, cfg)
+
+    def test_the_install_checks_the_release_after_leaving_things_out(self):
+        mk = (self.PKG / "thimsy-portmaster.mk").read_text(encoding="utf-8")
+        install = mk.split("define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS", 1)[1].split("\nendef", 1)[0]
+        link = install.index("ln -sfn libtheoradec.so.2 $(TARGET_DIR)/usr/lib/libtheoradec.so.1")
+        check = install.index("tools/elf_deps.py")
+        self.assertLess(install.index("THIMSY_PORTMASTER_LEAVE_OUT"), check)
+        self.assertLess(install.index("test -e $(TARGET_DIR)/usr/lib/libtheoradec.so.2 ||"), link)
+        self.assertLess(link, check)
+        self.assertIn("--tree $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster --target $(TARGET_DIR)",
+                      install[check:])
+
+    def test_a_library_the_love_runtime_needs_and_the_image_lacks_fails(self):
+        ed = load(LINUX / "tools" / "elf_deps.py", "elf_deps_for_portmaster_test")
+        with tempfile.TemporaryDirectory(prefix="thimsy-love-") as d:
+            target = Path(d)
+            tree = target / "usr/share/thimsy/portmaster/PortMaster"
+            love = tree / "runtimes/love_11.5/libs.aarch64"
+            love.mkdir(parents=True)
+            (target / "lib").mkdir()
+            (target / "usr/lib").mkdir(parents=True)
+            (target / "lib/libc.so.6").write_bytes(elf64v([], defs=["libc.so.6", "GLIBC_2.17", "GLIBC_2.44"]))
+            (love / "liblove-11.5.so").write_bytes(
+                elf64v(self.LOVE + ["libogg.so.0", "libc.so.6"], [("libtheoradec.so.1", "libtheoradec_1.0")]))
+            (love / "libogg.so.0").write_bytes(elf64v(["libc.so.6"]))
+            for lib in self.LOVE:
+                defs = ["libtheoradec.so.2", "libtheoradec_1.0"] if "theora" in lib else []
+                (target / "usr/lib" / lib).write_bytes(elf64v(["libc.so.6"], defs=defs))
+            args = ["--tree", str(tree), "--target", str(target)]
+            code, out, err = quiet(ed.main, args)
+            self.assertEqual(code, 0, err)
+            for lib in self.LOVE:
+                with self.subTest(lib=lib):
+                    path = target / "usr/lib" / lib
+                    data = path.read_bytes()
+                    path.unlink()
+                    code, _, err = quiet(ed.main, args)
+                    path.write_bytes(data)
+                    self.assertEqual(code, 1)
+                    self.assertIn("liblove-11.5.so needs %s, which is neither" % lib, err)
+
+
 class Joey64Package(unittest.TestCase):
     """linux/package/joey64 (CU-JOEY64-LINUX-1, -8) and tools/elf_deps.py, its install's ELF check."""
 
@@ -2198,6 +2334,18 @@ class Joey64Package(unittest.TestCase):
         code, _, err = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("lib/native/libvosk.so needs libatomic.so.1, which is neither in the tree nor in the target", err)
+
+    def test_a_library_without_the_needed_version_fails(self):
+        # The loader's "version `X' not found". A library that defines no versions is accepted, as the loader does.
+        self.put(self.tree / "lib/native/libvideo.so",
+                 elf64v(["libtheoradec.so.1", "libc.so.6"], [("libtheoradec.so.1", "libtheoradec_1.0")]))
+        self.put(self.target / "usr/lib/libtheoradec.so.1", elf64v([], defs=["libtheoradec.so.2", "libtheoradec_2.0"]))
+        code, _, err = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("lib/native/libvideo.so needs version libtheoradec_1.0 of libtheoradec.so.1", err)
+        for defs in (["libtheoradec.so.2", "libtheoradec_1.0"], []):
+            self.put(self.target / "usr/lib/libtheoradec.so.1", elf64v(["libc.so.6"], defs=defs))
+            self.assertEqual(self.run_check()[0], 0, defs)
 
     def test_no_c_library_is_a_usage_error(self):
         (self.target / "lib/libc.so.6").unlink()
