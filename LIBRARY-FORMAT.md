@@ -380,7 +380,7 @@ Every file an emulator keeps is one of the kinds below, and the emulator's defin
 
 | Path | Class | How RetroArch is pointed at it |
 |---|---|---|
-| `retroarch/system/` | shared BIOS | `system_directory`, naming the shared root's folder: on Android in RetroArch's live `retroarch.cfg` on device storage, on Linux in the per-launch append config |
+| `retroarch/system/` | shared BIOS | `system_directory`, naming the shared root's folder: on Android in RetroArch's live `retroarch.cfg` on device storage, on Linux in the per-launch append config. Linux's launcher puts the image's own files for a core there where they are missing, never over one that is there: C-BIOS, in `Machines/MSX - C-BIOS/`, `MSX2 - C-BIOS/` and `MSX2+ - C-BIOS/`, when an MSX game starts |
 | `retroarch/cheats/` | shared | `cheat_database_path`, the same way |
 | `ROMs/<system>/[<folders>/]<game>.srm`, `.rtc`, `.state*`, a core's other per-game save files, and the files and folders a core keeps itself in its save folder | shared: RetroArch's in-game saves and states | RetroArch's own `savefiles_in_content_dir` and `savestates_in_content_dir`, `true` as shipped; no Nano launch sets a save or state key |
 | `retroarch/saves/`, `retroarch/states/` | shared | used only when RetroArch's own settings in a device's set send saves or states there (`savefile_directory`, `savestate_directory` naming the shared root's folders, the content-dir keys `false`), in whatever layout RetroArch's own sort keys give |

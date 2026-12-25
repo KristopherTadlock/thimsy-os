@@ -1,0 +1,9 @@
+config BR2_PACKAGE_POPPLER_DATA
+	bool "poppler-data"
+	help
+	  Poppler's encoding files, in /usr/share/poppler: without
+	  them a PDF whose text uses a predefined Japanese, Chinese or
+	  Korean encoding (90ms-RKSJ-H and its like) shows none of it.
+	  Poppler reads them when it runs, not when it is built.
+
+	  https://poppler.freedesktop.org/
