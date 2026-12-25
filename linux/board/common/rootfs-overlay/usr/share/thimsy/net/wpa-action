@@ -122,7 +122,7 @@ apply_mtu() {
 apply_static() {
 	stop_dhcp "$DHCP_PID"
 	"$IP" -4 addr flush dev "$IFACE" 2>/dev/null || :
-	"$IP" addr add "$C_ADDRESS/$C_PREFIX" broadcast + dev "$IFACE" 2>/dev/null ||
+	net_address "$IFACE" "$C_ADDRESS" "$C_PREFIX" ||
 		thimsy_warn $TAG "address $C_ADDRESS/$C_PREFIX not set on $IFACE"
 	if [ -n "$C_GATEWAY" ]; then
 		net_metric "$IFACE"

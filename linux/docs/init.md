@@ -90,7 +90,8 @@ name root writes through after Nano runs is made as root's before anything
 runs as nano, or is in a folder only root may write, and is used only while it
 is root's own and no link. S00base makes `/run/thimsy/net` (D30net's and
 wpa-action's lock, `active` and `mtu.<if>`; each network's name servers,
-`resolv.wifi` and `resolv.ethN`, and `publish.lock`), `/run/thimsy/ssh` (0700: D50ssh's
+`resolv.wifi` and `resolv.ethN`; `nolease.<if>` while no DHCP server answers; and
+`publish.lock`), `/run/thimsy/ssh` (0700: D50ssh's
 shadow file, which it binds over `/etc/shadow`), `/tmp/dbus` (D35bluetooth's
 bus), D15swap's and D50ssh's lock files, and the file `/etc/resolv.conf` links
 to (net.sh writes the name servers of the network in use through the link).

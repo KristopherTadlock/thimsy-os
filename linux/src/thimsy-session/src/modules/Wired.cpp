@@ -30,6 +30,7 @@ namespace {
 constexpr const char* kToolsLog = "/run/thimsy/log/session-tools.log";
 constexpr int kLookTimer = 1;
 constexpr int kScriptTimer = 2;
+constexpr int kRetryTimer = 3;
 
 class WiredModule : public Module {
  public:
@@ -41,6 +42,7 @@ class WiredModule : public Module {
         // The netlink socket tells of adapters too; the uevents are for a socket that could not be
         // opened, and for fake hardware, which has none.
         d.uevents("net")
+            .watch(wired::kFirstFrameKey)
             .watch(bootmarks::kDeferredDoneKey)
             .sleepStep(SleepPhase::PostWake, sleeprank::kWakeWifi, "wired network");
     }
@@ -51,7 +53,8 @@ class WiredModule : public Module {
             const std::string name = f.compare(0, 7, "resolv.") == 0 ? f.substr(7) : "";
             if (wired::wiredName(name)) adapters_[name].up = true;
         }
-        if (ctx.store().get(bootmarks::kDeferredDoneKey) == "1") begin(ctx);
+        if (ctx.store().get(wired::kFirstFrameKey) == "1" || ctx.store().get(bootmarks::kDeferredDoneKey) == "1")
+            begin(ctx);
         return true;
     }
 
@@ -90,6 +93,10 @@ class WiredModule : public Module {
             if (!ctx.fakeHw() && pid_ > 1) ::kill(-pid_, SIGKILL);
             running_ = false;
             ++gen_;
+            failed(ctx);
+            look(ctx);
+        } else if (id == kRetryTimer) {
+            for (auto& a : adapters_) a.second.waits = false;
             look(ctx);
         }
     }
@@ -106,6 +113,8 @@ class WiredModule : public Module {
         std::string changes;   // carrier_changes when DHCP was started
         bool up = false;
         bool renew = false;    // ask for the address anew (a wake)
+        int failures = 0;      // of its scripts, one after the other
+        bool waits = false;    // for kRetryTimer
     };
 
     void begin(Context& ctx) {
@@ -153,6 +162,10 @@ class WiredModule : public Module {
         for (auto it = adapters_.begin(); it != adapters_.end();) {
             const std::string name = it->first;
             Adapter& a = it->second;
+            if (a.waits) {
+                ++it;
+                continue;
+            }
             const std::string ifindex = line(ctx, name, "ifindex");
             const bool cable = line(ctx, name, "carrier") == "1";
             // Before the script: a change during it is a change after it.
@@ -180,10 +193,26 @@ class WiredModule : public Module {
         }
     }
 
+    // The script did not do its work: the adapter is as it was before, and tried again later.
+    void failed(Context& ctx) {
+        Adapter& a = adapters_[name_];
+        if (++a.failures > wired::kRetries) {
+            a.failures = 0;
+            ctx.log(job_ + ": given up until something changes");
+            return;
+        }
+        if (what_ == "link") a.ifindex.clear();
+        else a.up = what_ == "down";
+        a.waits = true;
+        if (!ctx.timerSet(kRetryTimer)) ctx.setTimerIn(kRetryTimer, wired::kRetryMs);
+    }
+
     void run(Context& ctx, const std::string& name, const char* what) {
         SpawnSpec s;
         s.argv = {"/bin/sh", ctx.path(wired::kAction), name, what};
         s.logFile = ctx.path(kToolsLog);
+        name_ = name;
+        what_ = what;
         job_ = name + " " + what;
         running_ = true;
         const unsigned gen = ++gen_;
@@ -193,18 +222,21 @@ class WiredModule : public Module {
             running_ = false;
             const int code = exitCodeOf(status);
             ctx.log(job_ + (code == 0 ? "" : ": exit " + std::to_string(code)));
+            if (code == 0) adapters_[name_].failures = 0;
+            else failed(ctx);
             look(ctx);
         });
         if (pid_ < 0) {
             running_ = false;
             ctx.log(job_ + ": could not start the script");
-            return;
+            failed(ctx);
+            return look(ctx);
         }
         ctx.setTimerIn(kScriptTimer, wired::kScriptMs);
     }
 
     std::map<std::string, Adapter> adapters_;
-    std::string job_;
+    std::string name_, what_, job_;   // the script that runs, or ran last
     bool begun_ = false;
     bool running_ = false;
     pid_t pid_ = -1;

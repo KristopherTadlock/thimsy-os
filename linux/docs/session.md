@@ -1561,15 +1561,18 @@ directory's `thimsy-shaderc` as the session's user, without joining the cgroup o
 `src/modules/Wired.{h,cpp}`: a USB Ethernet adapter or a dock (`eth0` to `eth9`; QEMU's card) gets an
 address by itself while its cable is in, as on Android. No verb, no setting.
 
-- **When.** From `sys.thimsy.boot.deferred_done=1` on, so after Nano's first frame. A session started
-  again in the same boot starts at once, and first takes down what the earlier one left up.
+- **When.** From Nano's first frame on (`sys.thimsy.nano.first_frame=1`), or from
+  `sys.thimsy.boot.deferred_done=1` when none came. A session started again in the same
+  boot starts at once, and first takes down what the earlier one left up.
 - **How it sees a cable.** A route netlink socket (`RTMGRP_LINK`): the kernel sends no uevent for a
   cable. A message, or a `net` uevent, gives one look at `/sys/class/net/eth*` 300 ms later: `ifindex`
   (another adapter), `carrier`, `carrier_changes` (out and in again since the last look). An interface
   with a `DEVTYPE` in its `uevent` file is left alone. Nothing polls.
-- **What it runs,** as root, one at a time, output to `/run/thimsy/log/session-tools.log`, ended after
-  30 s: `/usr/share/thimsy/net/wired-action ethN link` for a new adapter, `up` when the cable is in
-  (`udhcpc`, its pid in `/run/udhcpc.ethN.pid`), `down` when the cable or the adapter is out.
+- **What it runs,** as root, one at a time: `/usr/share/thimsy/net/wired-action ethN link` for a new
+  adapter, `up` when the cable is in (`udhcpc`, its pid in `/run/udhcpc.ethN.pid`), `down` when the
+  cable or the adapter is out. They log to `/run/thimsy/log/boot.log` (stray output goes to
+  `session-tools.log`). One still running after 30 s is ended. One that failed is tried again after
+  5 s, three times, then at the next change.
 - **Sleep.** A `PostWake` step at Wi-Fi's rank asks for every address anew. Airplane mode does nothing.
 - **Which network is in use** is `net.sh`'s and the route metrics' (100+N before Wi-Fi's 600).
 

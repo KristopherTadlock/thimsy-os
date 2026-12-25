@@ -16,6 +16,7 @@ using namespace sessionsys_test;
 namespace {
 
 constexpr const char* kDone = "sys.thimsy.boot.deferred_done";
+constexpr const char* kFrame = wired::kFirstFrameKey;
 using Runs = std::vector<std::string>;
 
 void adapter(Rig& rig, const std::string& name, int ifindex, const char* carrier, int changes,
@@ -45,7 +46,7 @@ Runs settle(Rig& rig) {
 void startUp(Rig& rig) {
     rig.start(makeWiredModule());
     ASSERT_TRUE(rig.running("Wired"));
-    rig.setKey(kDone, "1");
+    rig.setKey(kFrame, "1");
 }
 
 }  // namespace
@@ -57,20 +58,32 @@ TEST(Wired, NamesAsAndroids) {
         EXPECT_FALSE(wired::wiredName(n)) << n;
 }
 
-TEST(Wired, ACableAtStartAsksForAnAddressOnceTheDeferredServicesRan) {
+TEST(Wired, ACableAtStartAsksForAnAddressAtNanosFirstFrame) {
     Rig rig;
     adapter(rig, "eth0", 2, "1", 2);
     rig.start(makeWiredModule());
     changed(rig);
     EXPECT_TRUE(rig.svc.spawned.empty());   // before Nano's first frame nothing runs
-    rig.setKey(kDone, "0");
+    rig.setKey(kFrame, "0");
     EXPECT_TRUE(rig.svc.spawned.empty());
-    rig.setKey(kDone, "1");
+    rig.setKey(kFrame, "1");   // rcD, which starts now too, is not waited for
     ASSERT_EQ(rig.svc.spawned.size(), 1u);
     EXPECT_EQ(rig.svc.spawned[0].argv[1], rig.svc.root() + "/usr/share/thimsy/net/wired-action");
     EXPECT_EQ(settle(rig), (Runs{"eth0 link", "eth0 up"}));
     changed(rig);   // nothing is different
     EXPECT_EQ(settle(rig).size(), 2u);
+    rig.setKey(kDone, "1");
+    rig.setKey(kFrame, "0");   // Nano starts again
+    rig.setKey(kFrame, "1");
+    EXPECT_EQ(settle(rig).size(), 2u);
+}
+
+TEST(Wired, WithNoFirstFrameItStartsAtRcDsEnd) {
+    Rig rig;
+    adapter(rig, "eth0", 2, "1", 2);
+    rig.start(makeWiredModule());
+    rig.setKey(kDone, "1");
+    EXPECT_EQ(settle(rig), (Runs{"eth0 link", "eth0 up"}));
 }
 
 TEST(Wired, ARespawnedSessionStartsAtOnceAndTakesDownWhatIsLeft) {
@@ -189,20 +202,69 @@ TEST(Wired, OneScriptAtATimeAndAStuckOneIsEnded) {
     EXPECT_EQ(rig.svc.spawnedArgs(2), (Runs{"eth0 link"}));
     rig.advance(wired::kScriptMs);
     EXPECT_TRUE(rig.svc.logged("eth0 link: still running after 30 s; ended"));
-    EXPECT_EQ(rig.svc.spawnedArgs(2), (Runs{"eth0 link", "eth0 up"}));
-    rig.svc.finish(0, 0);   // the first one's late end changes nothing
-    EXPECT_EQ(rig.svc.spawned.size(), 2u);
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);
+    rig.svc.finish(0, 0);   // its late end changes nothing
+    rig.advance(wired::kRetryMs);
+    EXPECT_EQ(settle(rig), (Runs{"eth0 link", "eth0 link", "eth0 up"}));
 }
 
-TEST(Wired, AFailedScriptIsLoggedAndNotRepeatedByItself) {
+TEST(Wired, AFailedLinkIsTriedAgain) {
+    // A USB driver that refuses to open just after the adapter was plugged in: without its link up the
+    // kernel never sees the cable.
     Rig rig;
-    adapter(rig, "eth0", 5, "0", 1);
+    adapter(rig, "eth0", 5, "", 0);
     startUp(rig);
     rig.svc.finish(0, 1);
     EXPECT_TRUE(rig.svc.logged("eth0 link: exit 1"));
+    changed(rig);   // other news in between does not hurry it
     EXPECT_EQ(rig.svc.spawned.size(), 1u);
-    rig.svc.failSpawn = true;
+    rig.advance(wired::kRetryMs);
+    ASSERT_EQ(rig.svc.spawned.size(), 2u);
+    adapter(rig, "eth0", 5, "1", 1);
+    EXPECT_EQ(settle(rig), (Runs{"eth0 link", "eth0 link", "eth0 up"}));
+}
+
+TEST(Wired, AfterThreeMoreTriesAFailingScriptWaitsForAChange) {
+    Rig rig;
+    adapter(rig, "eth0", 5, "0", 1);
+    startUp(rig);
+    for (int i = 0; i < 10; ++i) {
+        if (rig.svc.spawned.size() > static_cast<size_t>(i)) rig.svc.finish(i, 1);
+        rig.advance(wired::kRetryMs);
+    }
+    EXPECT_EQ(rig.svc.spawned.size(), 1u + wired::kRetries);
+    EXPECT_TRUE(rig.svc.logged("eth0 link: given up until something changes"));
+    adapter(rig, "eth0", 6, "1", 1);   // plugged in again
+    changed(rig);
+    rig.svc.finish(rig.svc.spawned.size() - 1, 0);
+    EXPECT_EQ(rig.svc.spawnedArgs(2).back(), "eth0 up");
+}
+
+TEST(Wired, AScriptThatCouldNotStartIsTriedAgainAndHoldsNoOtherAdapterUp) {
+    Rig rig;
+    adapter(rig, "eth0", 5, "0", 1);
+    startUp(rig);
+    settle(rig);
     adapter(rig, "eth0", 5, "1", 2);
+    rig.svc.failSpawn = true;
     changed(rig);
     EXPECT_TRUE(rig.svc.logged("eth0 up: could not start the script"));
+    rig.svc.failSpawn = false;
+    adapter(rig, "eth1", 6, "1", 1);
+    changed(rig);
+    EXPECT_EQ(settle(rig), (Runs{"eth0 link", "eth1 link", "eth1 up"}));
+    rig.advance(wired::kRetryMs);
+    EXPECT_EQ(settle(rig).back(), "eth0 up");
+}
+
+TEST(Wired, AFailedDownIsTriedAgain) {
+    Rig rig;
+    adapter(rig, "eth0", 5, "1", 2);
+    startUp(rig);
+    settle(rig);
+    adapter(rig, "eth0", 5, "0", 3);
+    changed(rig);
+    rig.svc.finish(2, 1);
+    rig.advance(wired::kRetryMs);
+    EXPECT_EQ(settle(rig), (Runs{"eth0 link", "eth0 up", "eth0 down", "eth0 down"}));
 }

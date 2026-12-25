@@ -51,7 +51,8 @@ link)
 	;;
 up)
 	stop_dhcp "$DHCP_PID"
-	"$UDHCPC" -i "$IFACE" -f -S -T 1 -A 2 -O mtu -p "$DHCP_PID" \
+	# -A 10: a cable to a computer that shares nothing may stay in for days.
+	"$UDHCPC" -i "$IFACE" -f -S -T 1 -A 10 -O mtu -p "$DHCP_PID" \
 		-s "$R/usr/share/thimsy/net/udhcpc.script" > /dev/null 2>&1 &
 	thimsy_log $TAG "$IFACE: cable in"
 	;;

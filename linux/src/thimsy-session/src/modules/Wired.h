@@ -15,15 +15,17 @@
 // The kernel names usbN what is a link to one computer or phone: this device's own gadget (USB
 // Debugging's NCM), a tethering phone.
 //
-//   - It starts with rcD's end (sys.thimsy.boot.deferred_done), as Wi-Fi does with D30net, so
-//     nothing of it runs before Nano's first frame; and never on a charge-screen boot.
+//   - It starts at Nano's first frame (sys.thimsy.nano.first_frame), beside rcD, whose later scripts
+//     are slow on a new card; or at rcD's end when no first frame came. Never before that, and never
+//     on a charge-screen boot.
 //   - A cable that went out and in again since the last look (carrier_changes), an adapter with a
 //     new ifindex, and a wake from sleep each ask for the address anew: it may be another network.
 //   - Airplane mode does not touch it: on Android it turns radios off, not Ethernet.
 //   - Nothing polls. A burst of messages gives one look, kSettleMs after the first. A script still
 //     running after 30 s is ended.
-//   - Root alone steers it: the names come from the kernel and no request or key is read but
-//     deferred_done, which only decides when it starts.
+//   - A script that failed is tried again after 5 s, three times; then the next change is waited for.
+//   - Root alone steers it: the names come from the kernel and no request or key is read but those
+//     two, which only decide when it starts.
 #pragma once
 
 #include <memory>
@@ -39,6 +41,9 @@ constexpr const char kAction[] = "/usr/share/thimsy/net/wired-action";
 constexpr const char kNetRun[] = "/run/thimsy/net";
 constexpr Ms kSettleMs = 300;
 constexpr Ms kScriptMs = 30000;
+constexpr Ms kRetryMs = 5000;
+constexpr int kRetries = 3;
+constexpr const char kFirstFrameKey[] = "sys.thimsy.nano.first_frame";
 
 // "eth0" to "eth9".
 bool wiredName(const std::string& name);

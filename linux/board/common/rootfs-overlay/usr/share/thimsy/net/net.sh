@@ -8,7 +8,8 @@
 #
 # As on Android the wired network is the one in use while it has a way out,
 # with Wi-Fi left connected behind it: its default route has the smaller
-# metric, and the name servers and the proxy are its own. Each network's name
+# metric, and so has the route to its own subnet, for when both are the same
+# home network. The name servers and the proxy are its own too. Each network's name
 # servers are kept in $NET_RUN (resolv.wifi, resolv.ethN), so Wi-Fi's come
 # back when the cable goes. A wired network without a router keeps none:
 # Wi-Fi stays the one in use.
@@ -28,6 +29,47 @@ net_metric() {
 	METRIC_OUT=600
 	net_wired "$1" && METRIC_OUT=10${1#eth}
 	return 0
+}
+
+# net_subnet IP PREFIX: SUBNET_OUT, "NETWORK/PREFIX" of the address. False for
+# one with no subnet (/32), and for what is no plain A.B.C.D (a hand edit).
+net_subnet() {
+	SUBNET_OUT=
+	[ "$2" -ge 1 ] 2>/dev/null && [ "$2" -le 31 ] || return 1
+	_rest=$1. _bits=$2 _net=
+	for _i in 1 2 3 4; do
+		_o=${_rest%%.*}
+		_rest=${_rest#*.}
+		case $_o in
+		0 | [1-9] | [1-9][0-9] | [1-9][0-9][0-9]) ;;
+		*) return 1 ;;
+		esac
+		if [ "$_bits" -ge 8 ]; then
+			_m=255
+		elif [ "$_bits" -le 0 ]; then
+			_m=0
+		else
+			_m=$((256 - (1 << (8 - _bits))))
+		fi
+		_net=$_net${_net:+.}$((_o & _m))
+		_bits=$((_bits - 8))
+	done
+	[ -z "$_rest" ] || return 1
+	SUBNET_OUT=$_net/$2
+}
+
+# net_address IFACE IP PREFIX: the address, and the route to its subnet with
+# the interface's metric. The kernel's own has none, and the first one made
+# would win: Wi-Fi's, usually, with the cable in the same network.
+net_address() {
+	if net_subnet "$2" "$3"; then
+		net_metric "$1"
+		"$IP" addr replace "$2/$3" broadcast + dev "$1" noprefixroute 2>/dev/null &&
+			"$IP" route replace "$SUBNET_OUT" dev "$1" scope link src "$2" \
+				metric "$METRIC_OUT" 2>/dev/null
+	else
+		"$IP" addr replace "$2/$3" broadcast + dev "$1" 2>/dev/null
+	fi
 }
 
 # net_run_dir: true while $NET_RUN is a folder root owns and no link (D30net's

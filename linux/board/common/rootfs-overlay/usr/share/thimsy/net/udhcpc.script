@@ -18,6 +18,7 @@
 TAG=udhcpc
 ACTIVE=$NET_RUN/active
 SLOT=$NET_RUN/resolv.wifi
+NOLEASE=$NET_RUN/nolease.$interface
 net_wired "$interface" && SLOT=$NET_RUN/resolv.$interface
 
 A_DNS1=
@@ -37,6 +38,7 @@ case ${1:-} in
 deconfig)
 	"$IP" -4 addr flush dev "$interface" 2>/dev/null || :
 	"$IP" link set dev "$interface" up 2>/dev/null || :
+	net_run_dir && rm -f "$NOLEASE"
 	# A wired lease that ended: Wi-Fi is the network in use again.
 	if net_wired "$interface" && [ -e "$SLOT" ] && net_run_dir; then
 		rm -f "$SLOT"
@@ -47,7 +49,7 @@ bound | renew)
 	if [ "$1" = bound ]; then
 		"$IP" -4 addr flush dev "$interface" 2>/dev/null || :
 	fi
-	"$IP" addr replace "$ip/${mask:-24}" broadcast + dev "$interface" 2>/dev/null ||
+	net_address "$interface" "$ip" "${mask:-24}" ||
 		thimsy_log $TAG "address $ip not set on $interface"
 	if [ -z "$A_MTU" ] && [ -n "${mtu:-}" ]; then
 		"$IP" link set dev "$interface" mtu "$mtu" 2>/dev/null || :
@@ -71,6 +73,7 @@ bound | renew)
 	fi
 	if ! net_run_dir; then
 		thimsy_warn $TAG "${NET_RUN#"$R"} is not root's own folder: no name servers for $interface"
+		NOLEASE=
 	elif net_wired "$interface" && [ -z "${router:-}" ]; then
 		rm -f "$SLOT"
 		net_publish
@@ -86,9 +89,18 @@ bound | renew)
 		} > "$SLOT"
 		net_publish
 	fi
+	[ -z "$NOLEASE" ] || rm -f "$NOLEASE"
 	thimsy_log $TAG "$1 $ip on $interface"
 	;;
-leasefail | nak)
+leasefail)
+	# Said once: with no DHCP server on the network it comes every few seconds.
+	if net_run_dir; then
+		[ -e "$NOLEASE" ] && exit 0
+		: > "$NOLEASE"
+	fi
+	thimsy_log $TAG "no DHCP server answers on ${interface:-?}; trying on"
+	;;
+nak)
 	thimsy_log $TAG "$1 on ${interface:-?}"
 	;;
 esac
