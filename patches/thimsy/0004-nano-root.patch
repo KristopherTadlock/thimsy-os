@@ -17700,7 +17700,7 @@ index 00000000000..4808882ae1f
 +}  // namespace menurows
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..dffcd82c6d4 100644
+index bc837715d76..b1aaa221edf 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 @@ -18,20 +18,30 @@
@@ -18982,7 +18982,7 @@ index bc837715d76..dffcd82c6d4 100644
      if (done) {
          // Worker finished: keep the summary on screen, the modal closes on B/enter.
          mDisplayDirty = true;
-@@ -1354,10 +1673,439 @@ void NanoMenu::scraperDrainResults() {
+@@ -1354,10 +1673,442 @@ void NanoMenu::scraperDrainResults() {
  }
  
  void NanoMenu::scraperCancel() {
@@ -19319,7 +19319,7 @@ index bc837715d76..dffcd82c6d4 100644
 +        mScrapeWhat = ended ? std::string() : p.what;
 +        mScrapeBps = ended ? 0.0 : p.bps;
 +        if (!p.status.empty() && mScrapeStatus != trDyn("Cancelling...")) mScrapeStatus = p.status;
-+        if (!p.error.empty()) mScrapeError = scrapeErrorText(p.error);
++        mScrapeError = p.error.empty() ? std::string() : scrapeErrorText(p.error);   // it can go again: ScrapeReason
 +        if (died) mScrapeError = trDyn("The scrape stopped before it finished.");
 +    }
 +    mScrapeWasCancelled = p.cancelled;
@@ -19339,10 +19339,13 @@ index bc837715d76..dffcd82c6d4 100644
 +    mScrapeDoneFlag = true; FrameFlag::wake();
 +    mScrapeBusyNote = false;
 +    if (!mScrapeProgActive) {   // carried on in the background: say how it ended
-+        char msg[200];
++        char msg[512];   // a reason in Thai takes over 200 bytes
 +        if (died) snprintf(msg, sizeof(msg), trDyn("Scrape stopped: %d with art, %d not found"), p.hits, p.fail);
 +        else if (p.cancelled) snprintf(msg, sizeof(msg), trDyn("Scrape cancelled: %d with art"), p.hits);
-+        else if (p.total == 0) snprintf(msg, sizeof(msg), "%s", p.error.empty() ? trDyn("Scrape finished") : scrapeErrorText(p.error).c_str());
++        // Nothing came and the service says why (no connection, a used-up quota): the games are not
++        // "not found". As the scraper's own window shows it (renderScrapeProgress).
++        else if (p.hits == 0 && !p.error.empty()) snprintf(msg, sizeof(msg), "%s", scrapeErrorText(p.error).c_str());
++        else if (p.total == 0) snprintf(msg, sizeof(msg), "%s", trDyn("Scrape finished"));
 +        else snprintf(msg, sizeof(msg), trDyn("Scrape finished: %d with art, %d not found"), p.hits, p.fail);
 +        photoShowBanner(msg);
 +    }
@@ -19422,7 +19425,7 @@ index bc837715d76..dffcd82c6d4 100644
  // ---------------------------------------------------------------------------
  // Progress / result modal. Centered panel over a dim backdrop. While running it
  // shows the live count + current game; when done a summary. Dismissed by the
-@@ -1368,11 +2116,14 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1368,11 +2119,14 @@ void NanoMenu::renderScrapeProgress() {
      const float W = (float)mWidth, H = (float)mHeight;
      float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
  
@@ -19439,7 +19442,7 @@ index bc837715d76..dffcd82c6d4 100644
      }
  
      // Theme the modal chrome to match the active home instead of always showing the XMB-style
-@@ -1420,19 +2171,36 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1420,19 +2174,36 @@ void NanoMenu::renderScrapeProgress() {
          float w = measureText(s, scale);
          drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
      };
@@ -19478,7 +19481,7 @@ index bc837715d76..dffcd82c6d4 100644
          } else {
              snprintf(line, sizeof(line),
                       hits == 1 ? trDyn("Done. %d game with art, %d not found.")
-@@ -1440,24 +2208,52 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1440,24 +2211,52 @@ void NanoMenu::renderScrapeProgress() {
                       hits, fail);
              centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
          }
@@ -50419,10 +50422,10 @@ index 00000000000..0cedfac6281
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
 new file mode 100644
-index 00000000000..0593913475b
+index 00000000000..f148a516192
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,321 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50446,6 +50449,7 @@ index 00000000000..0593913475b
 +// awake while it runs (kScrapeWakeLock).
 +#pragma once
 +
++#include <cerrno>
 +#include <cstddef>
 +#include <string>
 +
@@ -50607,6 +50611,75 @@ index 00000000000..0593913475b
 +inline bool rememberNotFound(bool notFound, bool networkFail, bool cancelled) {
 +    return notFound && !networkFail && !cancelled;
 +}
++
++// curl's codes noConnection reads. NanoScraper.cpp checks them against curl's own header; this one
++// needs no curl.
++constexpr int kCurlNoProxyHost = 5;   // CURLE_COULDNT_RESOLVE_PROXY
++constexpr int kCurlNoHost = 6;        // CURLE_COULDNT_RESOLVE_HOST
++constexpr int kCurlNoConnect = 7;     // CURLE_COULDNT_CONNECT
++constexpr int kCurlTimedOut = 28;     // CURLE_OPERATION_TIMEDOUT
++
++// A request that failed because the device has no way out (Wi-Fi off or not connected), so the user
++// is told that and not that the service failed: no name could be looked up (the service's, or the
++// proxy's that Linux takes from the Wi-Fi network), or the kernel had no route (osErrno:
++// CURLINFO_OS_ERRNO). nameFound: the lookup came to an end; a time-out before that is no name too.
++// A server that refuses or does not answer is not that, nor is EHOSTUNREACH: it is also what a router
++// says of a service that is switched off or behind a firewall. Where Wi-Fi was lost and the interface
++// kept its address (Linux), the lookup itself fails (NanoScraper.cpp looks the name up again after a
++// failure).
++inline bool noConnection(int curlCode, long osErrno, bool nameFound) {
++    if (curlCode == kCurlNoHost || curlCode == kCurlNoProxyHost) return true;
++    if (curlCode == kCurlTimedOut) return !nameFound;
++    return curlCode == kCurlNoConnect && (osErrno == ENETUNREACH || osErrno == ENETDOWN);
++}
++
++// The scrape's words for it, in English: the home translates them.
++constexpr const char* kNoConnectionText = "No network connection. Connect to the Internet and try again.";
++
++// Why games of a scrape failed, as its window and its notice say it. With no game that got art they
++// show the reason in place of the counts.
++struct ScrapeReason {
++    bool service = false;    // text is what the service itself said: a bad login, a used-up quota
++    bool offline = false;    // the device had no connection when last seen
++    bool answered = false;   // the service has answered since the last request that got no answer
++    int lost = 0;            // requests that got no answer
++    int got = 0;             // requests that were answered
++    std::string text;
++
++    // A game failed. A lookup gives its own words (why); a cover or extra medium that did not download
++    // has none. unanswered: the request got no answer; missing: as noConnection says. The first thing
++    // the service itself said stays for good, and takes the place of a request that got no answer.
++    // Else a missing connection counts before one: the request under way when Wi-Fi goes only times
++    // out, the next ones find no way out.
++    void failed(const std::string& why, bool unanswered, bool missing) {
++        if (service) return;
++        if (!unanswered && !missing) {
++            service = true;
++            offline = false;
++            text = why;
++            return;
++        }
++        offline = offline || missing;
++        answered = false;
++        lost++;
++        if (text.empty()) text = why;
++    }
++
++    // The service knew a game or said it does not, or a download came: the connection is there.
++    void reached() {
++        offline = false;
++        answered = true;
++        got++;
++    }
++
++    // What to show ("" = nothing). Once the service answered again, a few requests that got no answer
++    // do not hide that the other games were not found (hits: games that got art). Where most got none,
++    // as with one of two services down, the games are not "not found" and the reason stays.
++    std::string shown(int hits) const {
++        if (offline) return kNoConnectionText;
++        return !service && answered && got >= lost && hits == 0 ? std::string() : text;
++    }
++};
 +
 +// What a lookup was asked with. A game the service did not know is asked again once any of it
 +// changes: another service, a search name typed since (Rename / Edit Title), the system's platform
@@ -51438,10 +51511,10 @@ index 00000000000..32b3d9dda4c
 +#endif // GAMMAOS_NANO_SCRAPE_QUEUE_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
 new file mode 100644
-index 00000000000..043c4391e43
+index 00000000000..f39ae74106b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,542 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -51530,6 +51603,7 @@ index 00000000000..043c4391e43
 +
 +    std::mutex m;
 +    Progress p;                       // under m
++    ScrapeReason reason;              // why games failed, under m; p.error is what it shows
 +    bool changed = true;              // p changed since it was last written
 +    std::vector<std::pair<std::string, double>> slots;   // each thread's download and speed
 +    int resultsFd = -1;
@@ -51748,7 +51822,7 @@ index 00000000000..043c4391e43
 +                append(a);
 +            }
 +        }
-+        if (!ok && r.networkFail && !stopped && p.error.empty()) p.error = r.error;
++        p.error = reason.shown(p.hits);
 +        if (p.fail != failedBefore) {   // queued again, it is tried again
 +            seen.erase(keys[i]);
 +            ledgerForget(token, keys[i]);
@@ -51798,6 +51872,12 @@ index 00000000000..043c4391e43
 +        if (!haveFan.empty()) { w.r.fanFile = haveFan; w.r.kept |= 2; }
 +        // A lookup for the metadata alone is done once the service knew the game.
 +        if (w.r.matched) w.r.ok = !w.r.boxFile.empty() || !w.r.fanFile.empty() || plan.meta;
++        if (!cancelled()) {   // a request the cancel cut short is no failure
++            std::lock_guard<std::mutex> lk(m);
++            if (w.r.networkFail || (w.r.offline && !w.r.ok)) reason.failed(w.r.error, w.r.unanswered, w.r.offline);
++            // The lookup was answered, also when a picture then failed at its own host.
++            else if ((w.r.matched || w.r.notFound) && !w.r.offline) reason.reached();
++        }
 +        // What the service did not have, to not ask again for a while (a quota or server error
 +        // page tells nothing, nor does a cancelled lookup).
 +        if ((w.r.matched || w.r.notFound) && !w.r.networkFail && !cancelled())
@@ -51853,10 +51933,12 @@ index 00000000000..043c4391e43
 +            const size_t i = items[k].first;
 +            ExtraMediaJob& x = work[i].extras[items[k].second];
 +            setStatus(jobs[i]);
-+            fetchExtraMedia(x, std::to_string(i) + "-" + std::to_string(x.type), cancelled);
++            const bool got = fetchExtraMedia(x, std::to_string(i) + "-" + std::to_string(x.type), cancelled);
 +            bool last;
 +            {
 +                std::lock_guard<std::mutex> lk(m);
++                if (got) reason.reached();
++                else if (x.offline && !cancelled()) reason.failed("", true, true);
 +                last = --work[i].downloads == 0;
 +            }
 +            if (last) finish(i);
@@ -51911,7 +51993,8 @@ index 00000000000..043c4391e43
 +        const bool read = readClaimed(claimed, &run.q);
 +        unlink(claimed.c_str());   // before the total counts the waiting requests
 +        if (read) break;
-+        run.p.error = "A scrape request could not be read.";
++        run.reason.failed("A scrape request could not be read.", false, false);
++        run.p.error = run.reason.shown(0);
 +    }
 +    run.prepare();
 +    cancelRequested(run);   // a cancel while it started
@@ -51937,6 +52020,8 @@ index 00000000000..043c4391e43
 +                    run.updateTotal();
 +                    run.finished = true;
 +                    run.p.running = false;
++                    // A cancel can come before the last game's finish(): what stands now.
++                    run.p.error = run.reason.shown(run.p.hits);
 +                    run.p.what.clear();
 +                    run.p.bps = 0.0;
 +                    lk.unlock();
@@ -51952,7 +52037,9 @@ index 00000000000..043c4391e43
 +            if (!readClaimed(claimed, &next)) {
 +                std::lock_guard<std::mutex> lk(run.m);
 +                unlink(claimed.c_str());
-+                run.p.error = "A scrape request could not be read.";
++                run.reason = ScrapeReason();
++                run.reason.failed("A scrape request could not be read.", false, false);
++                run.p.error = run.reason.shown(run.p.hits);
 +                run.changed = true;
 +                continue;
 +            }
@@ -51971,13 +52058,14 @@ index 00000000000..043c4391e43
 +    return 0;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-index f80b74c26f9..08cd9758627 100644
+index f80b74c26f9..5b09194c6c0 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-@@ -13,8 +13,11 @@
+@@ -13,8 +13,12 @@
   */
  
  #include "NanoScraper.h"
++#include "NanoScrapePlan.h"    // noConnection
 +#include "NanoScrapeQueue.h"   // isAndroidGamesIcon
 +#include "NanoSharedFiles.h"
  #include "NanoJson.h"
@@ -51986,7 +52074,7 @@ index f80b74c26f9..08cd9758627 100644
  
  #include <cctype>
  #include <cstdint>
-@@ -25,10 +28,16 @@
+@@ -25,10 +29,16 @@
  #include <vector>
  
  #include <fcntl.h>
@@ -52003,7 +52091,7 @@ index f80b74c26f9..08cd9758627 100644
  
  #include <log/log.h>
  
-@@ -39,6 +48,14 @@
+@@ -39,6 +49,14 @@
  namespace android {
  namespace nanoscraper {
  
@@ -52018,7 +52106,7 @@ index f80b74c26f9..08cd9758627 100644
  // ---------------------------------------------------------------------------
  // Small utilities
  // ---------------------------------------------------------------------------
-@@ -52,17 +69,6 @@ std::string cacheKey(const std::string& romPath) {
+@@ -52,17 +70,6 @@ std::string cacheKey(const std::string& romPath) {
      return std::string(buf);
  }
  
@@ -52036,7 +52124,7 @@ index f80b74c26f9..08cd9758627 100644
  
  static bool fileExistsNonEmpty(const std::string& path, off_t* sizeOut = nullptr) {
      struct stat st;
-@@ -105,28 +111,172 @@ static bool looksLikeImage(const std::string& path) {
+@@ -105,28 +112,208 @@ static bool looksLikeImage(const std::string& path) {
      return false;
  }
  
@@ -52161,6 +52249,25 @@ index f80b74c26f9..08cd9758627 100644
 +    return 0;
 +}
 +
++static_assert(kCurlNoProxyHost == CURLE_COULDNT_RESOLVE_PROXY && kCurlNoHost == CURLE_COULDNT_RESOLVE_HOST &&
++              kCurlNoConnect == CURLE_COULDNT_CONNECT && kCurlTimedOut == CURLE_OPERATION_TIMEDOUT,
++              "NanoScrapePlan.h's codes are curl's");
++thread_local bool tNoConnection = false;   // this thread's last curlToFile failed with no connection
++thread_local bool tLookupAgain = false;    // this thread's last curlToFile failed: see curlToFile
++
++// The curlToFile just before failed: a picture's download, or (requestFailed) the lookup. Offline, the
++// scrape says that in place of `text` (ScrapeReason).
++static void gotNoAnswer(ScrapeOutcome& r) {
++    r.unanswered = true;
++    r.offline = r.offline || tNoConnection;
++}
++
++static void requestFailed(ScrapeOutcome& r, const char* text) {
++    gotNoAnswer(r);
++    r.networkFail = true;
++    r.error = text;
++}
++
 +static bool curlToFile(const std::string& url,
                         const std::vector<std::pair<std::string, std::string>>& getParams,
 -                       const std::string& outPath, int timeoutSec) {
@@ -52183,6 +52290,7 @@ index f80b74c26f9..08cd9758627 100644
 -    char drain[256];
 -    while (fread(drain, 1, sizeof(drain), f) > 0) { /* curl writes to -o; drain stdout */ }
 -    pclose(f);
++    tNoConnection = false;
 +    // Media URLs come from the scraping service's answer: never file://, ftp:// or the like.
 +    if (strncasecmp(url.c_str(), "https://", 8) != 0 && strncasecmp(url.c_str(), "http://", 7) != 0) {
 +        ALOGW("scraper: refusing to download a non-http URL");
@@ -52210,6 +52318,9 @@ index f80b74c26f9..08cd9758627 100644
 +    curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
 +    curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, writeToFile);
 +    curl_easy_setopt(h, CURLOPT_WRITEDATA, &t);
++    // After a failure the name is looked up again and not taken from curl's memory (it keeps one for a
++    // minute): with Wi-Fi gone that lookup fails, which tells it from a service that is down.
++    if (tLookupAgain) curl_easy_setopt(h, CURLOPT_DNS_CACHE_TIMEOUT, 0L);
 +    if (cancelled || t.report) {
 +        curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
 +        curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, onProgress);
@@ -52225,11 +52336,24 @@ index f80b74c26f9..08cd9758627 100644
 +    }
 +    const CURLcode rc = curl_easy_perform(h);
 +    close(fd);
-+    if (rc != CURLE_OK) { unlink(outPath.c_str()); return false; }
++    tLookupAgain = rc != CURLE_OK;
++    if (rc != CURLE_OK) {
++        long osErrno = 0;
++        // 0 until the name was found, and in newer versions of curl on a connection kept open from the
++        // request before: there the request was sent.
++        curl_off_t lookupUs = 0;
++        long sent = 0;
++        curl_easy_getinfo(h, CURLINFO_OS_ERRNO, &osErrno);
++        curl_easy_getinfo(h, CURLINFO_NAMELOOKUP_TIME_T, &lookupUs);
++        curl_easy_getinfo(h, CURLINFO_REQUEST_SIZE, &sent);
++        tNoConnection = noConnection(rc, osErrno, lookupUs > 0 || sent > 0);
++        unlink(outPath.c_str());
++        return false;
++    }
      return fileExistsNonEmpty(outPath);
  }
  
-@@ -282,9 +432,17 @@ static const PlatRow kPlatforms[] = {
+@@ -282,9 +469,17 @@ static const PlatRow kPlatforms[] = {
      {"odyssey2",104,4927}, {"o2em",104,4927},
      {"channelf",80,-1},   // es-de has no TheGamesDB platform id for Channel F
      {"pico8",234,-1}, {"openbor",214,-1},   // game engines: ScreenScraper only
@@ -52248,7 +52372,7 @@ index f80b74c26f9..08cd9758627 100644
  };
  
  PlatformIds platformForSystem(const std::string& romDir,
-@@ -315,6 +473,61 @@ PlatformIds platformForSystem(const std::string& romDir,
+@@ -315,6 +510,62 @@ PlatformIds platformForSystem(const std::string& romDir,
      return out;
  }
  
@@ -52296,6 +52420,7 @@ index f80b74c26f9..08cd9758627 100644
 +    Downloading what(kExtraMedia[x.type].one);
 +    const curl_off_t cap = kind == EXTRA_VIDEO ? kMaxVideoBytes : kind == EXTRA_PDF ? kMaxManualBytes : kMaxApiBytes;
 +    bool ok = curlToFile(x.url, none, tmp, 60, kind != EXTRA_IMAGE, cancelled, cap);
++    x.offline = tNoConnection;
 +    if (ok && !(kind == EXTRA_PDF ? looksLikePdf(tmp) : kind == EXTRA_VIDEO ? looksLikeVideo(tmp) : looksLikeImage(tmp))) {
 +        x.offered = false;   // what the service has is not a usable file: treat it as not offered
 +        ok = false;
@@ -52310,7 +52435,7 @@ index f80b74c26f9..08cd9758627 100644
  // ---------------------------------------------------------------------------
  // Region preference + media selection
  // ---------------------------------------------------------------------------
-@@ -338,6 +551,33 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
+@@ -338,6 +589,33 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
  // ---------------------------------------------------------------------------
  // ScreenScraper.fr
  // ---------------------------------------------------------------------------
@@ -52344,7 +52469,7 @@ index f80b74c26f9..08cd9758627 100644
  static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                                           const std::string& romPath,
                                           const std::string& displayName,
-@@ -346,7 +586,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -346,7 +624,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                                           const std::string& cacheDir,
                                           const std::string& tmpTag,
                                           const std::string& queryName,
@@ -52355,7 +52480,7 @@ index f80b74c26f9..08cd9758627 100644
      ScrapeOutcome r;
      if (cred.ssDevId.empty() || cred.ssDevPw.empty()) {
          r.credMissing = true;
-@@ -354,44 +596,96 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -354,44 +634,96 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
          return r;
      }
      const std::string key   = cacheKey(romPath);
@@ -52399,10 +52524,11 @@ index f80b74c26f9..08cd9758627 100644
 +    }
  
 -    if (!curlToFile(curl, "https://api.screenscraper.fr/api2/jeuInfos.php", q, resp, 30)) {
+-        r.networkFail = true; r.error = trDyn("ScreenScraper request failed"); return r;
 +    const char* api = byName ? "https://api.screenscraper.fr/api2/jeuRecherche.php"
 +                             : "https://api.screenscraper.fr/api2/jeuInfos.php";
 +    if (!curlToFile(api, q, resp, 30, false, cancelled)) {
-         r.networkFail = true; r.error = trDyn("ScreenScraper request failed"); return r;
++        requestFailed(r, trDyn("ScreenScraper request failed")); return r;
      }
      std::string body = readFile(resp, 2 * 1024 * 1024);
      unlink(resp.c_str());
@@ -52469,7 +52595,7 @@ index f80b74c26f9..08cd9758627 100644
  
      std::vector<std::string> regs = regionOrder(cred.region);
  
-@@ -477,35 +771,39 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -477,35 +809,39 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
      htmlUnescape(r.synopsis); htmlUnescape(r.genre); htmlUnescape(r.players);
      htmlUnescape(r.developer); htmlUnescape(r.publisher); htmlUnescape(r.releaseDate);
  
@@ -52514,11 +52640,11 @@ index f80b74c26f9..08cd9758627 100644
          std::vector<std::pair<std::string, std::string>> none;
 -        if (!curlToFile(curl, url, none, tmp, 60)) return false;
 +        Downloading d(what);
-+        if (!curlToFile(url, none, tmp, 60, false, cancelled)) return false;
++        if (!curlToFile(url, none, tmp, 60, false, cancelled)) { gotNoAnswer(r); return false; }
          if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
          if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
          return true;
-@@ -514,16 +812,40 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -514,16 +850,40 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
      if (wantBox) {
          // Cover = box-2D (es-de media_cover); 3D box is the fallback.
          std::string u = pick({"box-2D", "box-3D"});
@@ -52562,7 +52688,7 @@ index f80b74c26f9..08cd9758627 100644
      return r;
  }
  
-@@ -532,7 +854,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -532,7 +892,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
  // records reference these by numeric id; the names live in three separate static
  // lists. We fetch them ONCE per scrape (the first TheGamesDB game), cache them in
  // a file-static, and free them when the worker finishes (freeTgdbResources, called
@@ -52571,7 +52697,7 @@ index f80b74c26f9..08cd9758627 100644
  // runs at a time, so no locking is needed. Nothing is held at idle.
  // ---------------------------------------------------------------------------
  namespace {
-@@ -544,12 +866,12 @@ TgdbResMaps gTgdbRes;
+@@ -544,12 +904,12 @@ TgdbResMaps gTgdbRes;
  
  // Fetch one resource endpoint (Genres/Developers/Publishers) and fold its
  // {idstr:{id,name}} object into id->name.
@@ -52587,7 +52713,7 @@ index f80b74c26f9..08cd9758627 100644
      std::string body = readFile(resp, 4 * 1024 * 1024);
      unlink(resp.c_str());
      njson::Value root;
-@@ -564,12 +886,12 @@ void loadTgdbResMap(const char* curl, const std::string& key, const char* endpoi
+@@ -564,12 +924,12 @@ void loadTgdbResMap(const char* curl, const std::string& key, const char* endpoi
      }
  }
  
@@ -52604,7 +52730,7 @@ index f80b74c26f9..08cd9758627 100644
  }
  
  // Map the first known id in a game's int-array field to its resource name.
-@@ -606,7 +928,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -606,7 +966,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
                                        const std::string& cacheDir,
                                        const std::string& tmpTag,
                                        const std::string& queryName,
@@ -52615,7 +52741,7 @@ index f80b74c26f9..08cd9758627 100644
      ScrapeOutcome r;
      if (cred.tgdbKey.empty()) {
          r.credMissing = true;
-@@ -614,7 +938,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -614,7 +976,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          return r;
      }
      const std::string key   = cacheKey(romPath);
@@ -52624,16 +52750,18 @@ index f80b74c26f9..08cd9758627 100644
      // A user title override drives the name query (still cleaned of region/version
      // tags); otherwise the filename stem as before.
      const std::string qname = queryName.empty()
-@@ -629,7 +953,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -629,8 +991,8 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          {"name", qname},
      };
      if (plat.tgdb > 0) q.push_back({"filter[platform]", std::to_string(plat.tgdb)});
 -    if (!curlToFile(curl, "https://api.thegamesdb.net/v1/Games/ByGameName", q, resp, 30)) {
+-        r.networkFail = true; r.error = trDyn("TheGamesDB request failed"); return r;
 +    if (!curlToFile("https://api.thegamesdb.net/v1/Games/ByGameName", q, resp, 30, false, cancelled)) {
-         r.networkFail = true; r.error = trDyn("TheGamesDB request failed"); return r;
++        requestFailed(r, trDyn("TheGamesDB request failed")); return r;
      }
      std::string body = readFile(resp, 2 * 1024 * 1024);
-@@ -641,7 +965,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+     unlink(resp.c_str());
+@@ -641,7 +1003,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
  
      const njson::Value* data = root.find("data");
      const njson::Value* games = data ? data->find("games") : nullptr;
@@ -52647,7 +52775,7 @@ index f80b74c26f9..08cd9758627 100644
  
      int gameId = -1;
      // Prefer a game on the requested platform; otherwise the first result.
-@@ -662,12 +991,14 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -662,12 +1029,14 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      r.rating = gsel->getString("rating");
      r.releaseDate = gsel->getString("release_date");
      if (r.releaseDate.size() > 10) r.releaseDate = r.releaseDate.substr(0, 10);
@@ -52663,16 +52791,18 @@ index f80b74c26f9..08cd9758627 100644
  
      // 2) Images -> boxart + fanart filenames. es-de fetches all image types and
      // filters client-side (no filter[type]) so screenshot/titlescreen remain as
-@@ -675,7 +1006,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -675,8 +1044,8 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      std::vector<std::pair<std::string, std::string>> q2 = {
          {"apikey", cred.tgdbKey}, {"games_id", std::to_string(gameId)},
      };
 -    if (!curlToFile(curl, "https://api.thegamesdb.net/v1/Games/Images", q2, resp, 30)) {
+-        r.networkFail = true; r.error = trDyn("TheGamesDB images request failed"); return r;
 +    if (!curlToFile("https://api.thegamesdb.net/v1/Games/Images", q2, resp, 30, false, cancelled)) {
-         r.networkFail = true; r.error = trDyn("TheGamesDB images request failed"); return r;
++        requestFailed(r, trDyn("TheGamesDB images request failed")); return r;
      }
      std::string body2 = readFile(resp, 2 * 1024 * 1024);
-@@ -698,6 +1029,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+     unlink(resp.c_str());
+@@ -698,6 +1067,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          if (byId && byId->isArray()) arr = byId;
          else if (!images->obj.empty() && images->obj[0].second.isArray()) arr = &images->obj[0].second;
      }
@@ -52680,7 +52810,7 @@ index f80b74c26f9..08cd9758627 100644
      if (base.empty() || !arr) { r.error = "No media"; return r; }
  
      auto findImg = [&](const char* type, const char* sidePref) -> std::string {
-@@ -712,11 +1044,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -712,11 +1082,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          return anyType;
      };
  
@@ -52691,11 +52821,11 @@ index f80b74c26f9..08cd9758627 100644
          std::vector<std::pair<std::string, std::string>> none;
 -        if (!curlToFile(curl, url, none, tmp, 60)) return false;
 +        Downloading d(what);
-+        if (!curlToFile(url, none, tmp, 60, false, cancelled)) return false;
++        if (!curlToFile(url, none, tmp, 60, false, cancelled)) { gotNoAnswer(r); return false; }
          if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
          if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
          return true;
-@@ -724,30 +1057,91 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -724,30 +1095,91 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
  
      if (wantBox) {
          std::string u = findImg("boxart", "front");
@@ -52795,7 +52925,7 @@ index f80b74c26f9..08cd9758627 100644
  
  } // namespace nanoscraper
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraper.h b/frameworks/base/cmds/gammaos-nano/NanoScraper.h
-index 7b4e9412c26..717fa4fec1f 100644
+index 7b4e9412c26..f53f60fa48c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScraper.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScraper.h
 @@ -13,18 +13,20 @@
@@ -52823,7 +52953,7 @@ index 7b4e9412c26..717fa4fec1f 100644
  
  namespace android {
  namespace nanoscraper {
-@@ -64,8 +66,37 @@ PlatformIds platformForSystem(const std::string& romDir,
+@@ -64,9 +66,41 @@ PlatformIds platformForSystem(const std::string& romDir,
                                const std::string& name,
                                const std::string& manualSsId);
  
@@ -52851,6 +52981,7 @@ index 7b4e9412c26..717fa4fec1f 100644
 +    bool offered = false;
 +    std::string url, ext;
 +    std::string written;
++    bool offline = false;       // its download failed because the device has no connection
 +};
 +
  struct ScrapeOutcome {
@@ -52860,9 +52991,12 @@ index 7b4e9412c26..717fa4fec1f 100644
 +    bool matched = false;       // the service identified the game (its media list was read)
 +    bool notFound = false;      // the service answered that it does not know the game
      bool networkFail = false;   // could not reach / authenticate the API
++    bool unanswered = false;    // the lookup (networkFail too) or a picture's download got no answer
++    bool offline = false;       // unanswered: because the device has no connection (noConnection)
      bool credMissing = false;   // required credentials are not configured
      std::string title;          // matched game title (best effort)
-@@ -83,16 +114,55 @@ struct ScrapeOutcome {
+     std::string boxFile;        // written cover path, or empty
+@@ -83,16 +117,55 @@ struct ScrapeOutcome {
  };
  
  // Scrape one ROM. Writes "<key>.box.png" / "<key>.fan.jpg" into cacheDir (key =
@@ -52921,7 +53055,7 @@ index 7b4e9412c26..717fa4fec1f 100644
  
  // Stable 64-bit FNV-1a hex key for a rom path (cache filename stem).
  std::string cacheKey(const std::string& romPath);
-@@ -102,6 +172,11 @@ std::string cacheKey(const std::string& romPath);
+@@ -102,6 +175,11 @@ std::string cacheKey(const std::string& romPath);
  // calls this when it finishes so nothing is held at idle. Idempotent.
  void freeTgdbResources();
  

@@ -3227,3 +3227,21 @@ SurfaceFlinger reads the ring Thimsy's shader draws in the emulators and takes t
 - [ ] 13. Record a session (`sys.gammaos.shader.crop.record`) with step 6 in it, pull it with `tools/pixel_grid/grid_pull.sh`: the `--border` replay reports `0 differ`.
 - [ ] 14. Owner: a 2D game at an internal resolution above the screen (a PSP game at 2x) is drawn on the screen's own pixels, as decided 2026-12-15, where build 58's detector finds the game's; say if that should change. Dolphin's Output Resampling, the probe's cost without a ring, and fine grids (pixel_grid_plan.md section 19, the end).
 - [x] 15. Linux: carry `ThimsyGridBorder.{h,c}` byte for byte and join it to its own detector. Written and host-tested 2026-12-24 (docs/linux/DECISIONS.md CU-BORDER59-5 to -11); its device checks are in docs/linux/TEST-PLAN.md, "The border ring".
+
+## The scraper says when there is no connection (owner 2026-12-24, branch `scrapenet59`): host-tested only, not tried on a device
+
+With no network every game failed at once, the window said "ScreenScraper request failed" and a background scrape ended with "0 with art, 36 not found". Both now say "No network connection. Connect to the Internet and try again." (in every language), on Android and Linux (docs/linux/DECISIONS.md CU-SCRAPENET59). The owner did not want an automatic Wi-Fi reset.
+
+Android:
+
+- [ ] 1. Wi-Fi off, scrape one game (Scrape This Game), then a system, then all systems: the window ends with that message. With Circle (keep scraping in the background) the notice says it too.
+- [ ] 2. Wi-Fi on again: the same games are looked up at once (no 24 hour wait) and get their art.
+- [ ] 3. TheGamesDB as the scraper, Wi-Fi off: the same message.
+- [ ] 4. Wi-Fi goes off halfway through a scrape, once while the games are looked up and once, with Videos on, while the videos download: the window shows the count and the message under it.
+- [ ] 5. A wrong ScreenScraper password with Wi-Fi on: the message about the login, not this one. The same when the scrape starts with Wi-Fi off and it comes back after a few games.
+
+Linux:
+
+- [ ] 6. Steps 1 to 5 there. In step 4 the game under way may take 30 seconds to fail, then the rest fail quickly.
+- [ ] 7. The router switched off while Wi-Fi stays on, then a scrape of one game: the same message, after up to 30 seconds.
+- [ ] 8. A network with a proxy given by name (Internet Connection > the network's proxy), Wi-Fi off: the same message.

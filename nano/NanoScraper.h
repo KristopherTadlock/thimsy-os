@@ -90,6 +90,7 @@ struct ExtraMediaJob {
     bool offered = false;
     std::string url, ext;
     std::string written;
+    bool offline = false;       // its download failed because the device has no connection
 };
 
 struct ScrapeOutcome {
@@ -98,6 +99,8 @@ struct ScrapeOutcome {
     bool matched = false;       // the service identified the game (its media list was read)
     bool notFound = false;      // the service answered that it does not know the game
     bool networkFail = false;   // could not reach / authenticate the API
+    bool unanswered = false;    // the lookup (networkFail too) or a picture's download got no answer
+    bool offline = false;       // unanswered: because the device has no connection (noConnection)
     bool credMissing = false;   // required credentials are not configured
     std::string title;          // matched game title (best effort)
     std::string boxFile;        // written cover path, or empty

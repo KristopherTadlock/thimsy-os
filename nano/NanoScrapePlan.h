@@ -21,6 +21,7 @@
 // awake while it runs (kScrapeWakeLock).
 #pragma once
 
+#include <cerrno>
 #include <cstddef>
 #include <string>
 
@@ -182,6 +183,75 @@ inline bool metadataMissing(bool overwrite, bool asksSomething, bool indexLooked
 inline bool rememberNotFound(bool notFound, bool networkFail, bool cancelled) {
     return notFound && !networkFail && !cancelled;
 }
+
+// curl's codes noConnection reads. NanoScraper.cpp checks them against curl's own header; this one
+// needs no curl.
+constexpr int kCurlNoProxyHost = 5;   // CURLE_COULDNT_RESOLVE_PROXY
+constexpr int kCurlNoHost = 6;        // CURLE_COULDNT_RESOLVE_HOST
+constexpr int kCurlNoConnect = 7;     // CURLE_COULDNT_CONNECT
+constexpr int kCurlTimedOut = 28;     // CURLE_OPERATION_TIMEDOUT
+
+// A request that failed because the device has no way out (Wi-Fi off or not connected), so the user
+// is told that and not that the service failed: no name could be looked up (the service's, or the
+// proxy's that Linux takes from the Wi-Fi network), or the kernel had no route (osErrno:
+// CURLINFO_OS_ERRNO). nameFound: the lookup came to an end; a time-out before that is no name too.
+// A server that refuses or does not answer is not that, nor is EHOSTUNREACH: it is also what a router
+// says of a service that is switched off or behind a firewall. Where Wi-Fi was lost and the interface
+// kept its address (Linux), the lookup itself fails (NanoScraper.cpp looks the name up again after a
+// failure).
+inline bool noConnection(int curlCode, long osErrno, bool nameFound) {
+    if (curlCode == kCurlNoHost || curlCode == kCurlNoProxyHost) return true;
+    if (curlCode == kCurlTimedOut) return !nameFound;
+    return curlCode == kCurlNoConnect && (osErrno == ENETUNREACH || osErrno == ENETDOWN);
+}
+
+// The scrape's words for it, in English: the home translates them.
+constexpr const char* kNoConnectionText = "No network connection. Connect to the Internet and try again.";
+
+// Why games of a scrape failed, as its window and its notice say it. With no game that got art they
+// show the reason in place of the counts.
+struct ScrapeReason {
+    bool service = false;    // text is what the service itself said: a bad login, a used-up quota
+    bool offline = false;    // the device had no connection when last seen
+    bool answered = false;   // the service has answered since the last request that got no answer
+    int lost = 0;            // requests that got no answer
+    int got = 0;             // requests that were answered
+    std::string text;
+
+    // A game failed. A lookup gives its own words (why); a cover or extra medium that did not download
+    // has none. unanswered: the request got no answer; missing: as noConnection says. The first thing
+    // the service itself said stays for good, and takes the place of a request that got no answer.
+    // Else a missing connection counts before one: the request under way when Wi-Fi goes only times
+    // out, the next ones find no way out.
+    void failed(const std::string& why, bool unanswered, bool missing) {
+        if (service) return;
+        if (!unanswered && !missing) {
+            service = true;
+            offline = false;
+            text = why;
+            return;
+        }
+        offline = offline || missing;
+        answered = false;
+        lost++;
+        if (text.empty()) text = why;
+    }
+
+    // The service knew a game or said it does not, or a download came: the connection is there.
+    void reached() {
+        offline = false;
+        answered = true;
+        got++;
+    }
+
+    // What to show ("" = nothing). Once the service answered again, a few requests that got no answer
+    // do not hide that the other games were not found (hits: games that got art). Where most got none,
+    // as with one of two services down, the games are not "not found" and the reason stays.
+    std::string shown(int hits) const {
+        if (offline) return kNoConnectionText;
+        return !service && answered && got >= lost && hits == 0 ? std::string() : text;
+    }
+};
 
 // What a lookup was asked with. A game the service did not know is asked again once any of it
 // changes: another service, a search name typed since (Rename / Edit Title), the system's platform
