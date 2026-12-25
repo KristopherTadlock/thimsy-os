@@ -397,7 +397,8 @@ class TestWpaAction(NetCase):
         # A change is applied.
         self.conf(HOME_HEX, ip="static", address="10.0.0.10", prefix="8")
         self.action("wlan0", "APPLY", HOME_HEX)
-        self.assertIn(["addr", "add", "10.0.0.10/8", "broadcast", "+", "dev", "wlan0"], self.ip_calls())
+        self.assertIn(["addr", "replace", "10.0.0.10/8", "broadcast", "+", "dev", "wlan0", "noprefixroute"],
+                      self.ip_calls())
         # CONNECTED always applies (a new association needs its address again).
         n = len(self.ip_calls())
         self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": HOME_HEX})
@@ -471,7 +472,8 @@ class TestWpaAction(NetCase):
         self.assertEqual(old.wait(timeout=10), -9)
         self.assertIn("did not end; killed", self.w.boot_log())
         self.assertFalse((self.w.root / "run/udhcpc.pid").exists())
-        self.assertIn(["addr", "add", "10.0.0.9/8", "broadcast", "+", "dev", "wlan0"], self.ip_calls())
+        self.assertIn(["addr", "replace", "10.0.0.9/8", "broadcast", "+", "dev", "wlan0", "noprefixroute"],
+                      self.ip_calls())
 
     def test_disconnected_changes_nothing(self) -> None:
         self.action("wlan0", "DISCONNECTED")
