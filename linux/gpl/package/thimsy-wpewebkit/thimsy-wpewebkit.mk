@@ -100,8 +100,8 @@ endif
 # keep copies of them, which win over a rebuilt plugin when the folders are merged.
 THIMSY_WPEWEBKIT_GST_PLUGINS = \
 	alsa app audioconvert audiofx audioparsers audioresample autodetect \
-	coreelements debugutilsbad gio id3demux interleave isomp4 libav matroska \
-	mpegtsdemux ogg opengl opus opusparse playback subenc typefindfunctions \
+	coreelements debugutilsbad gio icydemux id3demux interleave isomp4 libav \
+	matroska mpegtsdemux ogg opengl opus opusparse playback subenc typefindfunctions \
 	videoconvertscale videoparsersbad volume vorbis vpx
 define THIMSY_WPEWEBKIT_CHECK_GST_PLUGINS
 	missing=; \

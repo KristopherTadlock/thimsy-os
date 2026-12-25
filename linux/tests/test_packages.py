@@ -699,6 +699,7 @@ class CommittedRecipes(unittest.TestCase):
         "alsasink": ("BASE_PLUGIN_ALSA", "alsa"),
         "scaletempo": ("GOOD_PLUGIN_AUDIOFX", "audiofx"),
         "aacparse": ("GOOD_PLUGIN_AUDIOPARSERS", "audioparsers"),
+        "icydemux": ("GOOD_PLUGIN_ICYDEMUX", "icydemux"),   # by type: WebKitWebSrc names it application/x-icy
         "id3demux": ("GOOD_PLUGIN_ID3DEMUX", "id3demux"),
         "qtdemux": ("GOOD_PLUGIN_ISOMP4", "isomp4"),
         "matroskademux": ("GOOD_PLUGIN_MATROSKA", "matroska"),

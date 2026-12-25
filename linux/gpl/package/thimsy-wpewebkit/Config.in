@@ -74,7 +74,8 @@ config BR2_PACKAGE_THIMSY_WPEWEBKIT
 	# Multimedia (CU-BROWSER): GStreamer core/base/good/bad subsets and
 	# thimsy-gst1-libav on thimsy-ffmpeg, never Buildroot's ffmpeg. WebKit
 	# makes its elements by name at run time and only logs a missing one, so
-	# this list is what 2.50.5's sources ask for with the options above
+	# this list is what 2.50.5's sources ask for, by name or by the type they
+	# give a stream (application/x-icy), with the options above
 	# (docs/linux/design/parity-18-web-browser.md); the recipe checks that the
 	# plugins are in the image. Buildroot's own wpewebkit lacks gio and
 	# interleave, without which WebAudio's decodeAudioData never answers.
@@ -96,6 +97,7 @@ config BR2_PACKAGE_THIMSY_WPEWEBKIT
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_AUDIOFX # scaletempo: pitch kept at other speeds
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_AUDIOPARSERS # aacparse, flacparse, mpegaudioparse
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_AUTODETECT
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_ICYDEMUX # internet radio: WebKit asks for the titles in the stream
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_ID3DEMUX # MP3 files with a tag
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_INTERLEAVE # deinterleave: decodeAudioData
 	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_ISOMP4

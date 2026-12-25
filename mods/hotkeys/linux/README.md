@@ -35,7 +35,8 @@ an Android emulator's and is not installed on Linux.
 A Linux rule may carry `"always"` (applied with Universal Hotkeys off too) or
 `"requires"` only when it is set once (`"mode": "once"` or `"onceIfDefault"`,
 or `"onceFile": true`): the sharp bilinear defaults (owner54-6,
-docs/linux/DECISIONS.md CU-SYNC56-7) and the players' bindings (OA-86).
+docs/linux/DECISIONS.md CU-SYNC56-7), PPSSPP's own update check turned off
+(CU-IMAGE-APPS-4) and the players' bindings (OA-86).
 Its `requires` names a file the image installs under `/usr/share/`, Thimsy's
 shaders in `/usr/share/retroarch/shaders/shaders_glsl/thimsy/` (the retroarch
 package's copy of `mods/shaders/thimsy`), never a user's file;
