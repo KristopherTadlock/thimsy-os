@@ -225,6 +225,7 @@ class LauncherTest : public compat_test::StoreTest {
         options.runDir = dir_ / "thimsy-run";
         options.inputDir = dir_ / "input";
         options.shippedAutoconfigDir = dir_ / "shipped";
+        options.shippedSystemDir = dir_ / "shipped-system";
         options.cardRoot = [] { return std::string(); };
         options.sessionRequest = [this](const std::string& verb) { requests.push_back(verb); };
         options.quickResumeCap = [this] { return quickResumeCap; };
@@ -2060,6 +2061,76 @@ TEST(LauncherPads, TheAutoconfigFolder) {
     // No shipped set (a tier without the package): only padd's.
     ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra2", d / "none", padd, &err)) << err;
     EXPECT_EQ(lstat((d / "ra2/udev/Thimsy Gamepad.cfg").c_str(), &st), 0);
+}
+
+// CU-IMAGE-APPS-2: C-BIOS for bluemsx, as linux/package/cbios installs it.
+TEST(LauncherPads, SystemFilesAreCopiedWhereTheyAreMissing) {
+    using nanolinux::launcher::copySystemFiles;
+    compat_test::ScratchDir d;
+    ASSERT_FALSE(d.path().empty());
+    const std::string rom("\0\1C-BIOS\n\r\0\xff", 12), big(32768, '\xc9');
+    for (const char* n : {"from", "from/Machines", "from/Machines/MSX - C-BIOS", "from/Machines/MSX2+ - C-BIOS"})
+        ASSERT_EQ(mkdir((d / n).c_str(), 0755), 0);
+    const std::string msx = "/Machines/MSX - C-BIOS/", msx2p = "/Machines/MSX2+ - C-BIOS/";
+    putFile(d / "from" + msx + "config.ini", "shipped");
+    putFile(d / "from" + msx + "cbios_main_msx1.rom", big);
+    putFile(d / "from" + msx2p + "config.ini", "shipped");
+    putFile(d / "from" + msx2p + "cbios_sub.rom", rom);
+
+    // Nothing there, the system folder itself included: all of it, byte for byte.
+    std::string err;
+    ASSERT_TRUE(copySystemFiles(d / "from", d / "card/system", &err)) << err;
+    EXPECT_EQ(compat_test::readFile(d / "card/system" + msx + "config.ini"), "shipped");
+    EXPECT_EQ(compat_test::readFile(d / "card/system" + msx + "cbios_main_msx1.rom"), big);
+    EXPECT_EQ(compat_test::readFile(d / "card/system" + msx2p + "cbios_sub.rom"), rom);
+
+    // The user's own config.ini, a file of theirs beside it and an entry of any other kind stay; the
+    // missing one comes back.
+    putFile(d / "card/system" + msx + "config.ini", "mine");
+    putFile(d / "card/system" + msx + "MSX.rom", "mine too");
+    ASSERT_EQ(unlink((d / "card/system" + msx + "cbios_main_msx1.rom").c_str()), 0);
+    ASSERT_EQ(unlink((d / "card/system" + msx2p + "cbios_sub.rom").c_str()), 0);
+    ASSERT_EQ(symlink("/nowhere/sub.rom", (d / "card/system" + msx2p + "cbios_sub.rom").c_str()), 0);
+    ASSERT_TRUE(copySystemFiles(d / "from", d / "card/system", &err)) << err;
+    EXPECT_EQ(compat_test::readFile(d / "card/system" + msx + "config.ini"), "mine");
+    EXPECT_EQ(compat_test::readFile(d / "card/system" + msx + "MSX.rom"), "mine too");
+    EXPECT_EQ(compat_test::readFile(d / "card/system" + msx + "cbios_main_msx1.rom"), big);
+    struct stat st;
+    ASSERT_EQ(lstat((d / "card/system" + msx2p + "cbios_sub.rom").c_str(), &st), 0);
+    EXPECT_TRUE(S_ISLNK(st.st_mode));
+
+    // The image has nothing for the core: no error, and no folder made.
+    EXPECT_TRUE(copySystemFiles(d / "none", d / "card2/system", &err));
+    EXPECT_NE(access((d / "card2").c_str(), F_OK), 0);
+
+    // One folder that cannot be made is reported; the rest is still copied.
+    ASSERT_EQ(mkdir((d / "card3").c_str(), 0755), 0);
+    ASSERT_EQ(mkdir((d / "card3/Machines").c_str(), 0755), 0);
+    putFile(d / "card3/Machines/MSX - C-BIOS", "a file");
+    err.clear();
+    EXPECT_FALSE(copySystemFiles(d / "from", d / "card3", &err));
+    EXPECT_NE(err.find("MSX - C-BIOS"), std::string::npos) << err;
+    EXPECT_EQ(compat_test::readFile(d / "card3" + msx2p + "cbios_sub.rom"), rom);
+}
+
+TEST_F(LauncherTest, ACoresSystemFilesArePutInItsFolderAtItsLaunch) {
+    script("exit 0\n");
+    for (const char* n : {"shipped-system", "shipped-system/bluemsx", "shipped-system/bluemsx/Machines"})
+        ASSERT_EQ(mkdir((dir_ / n).c_str(), 0755), 0);
+    putFile(dir_ / "shipped-system/bluemsx/Machines/config.ini", "shipped");
+    ASSERT_TRUE(writeExecutable(dir_ / "bluemsx_libretro.so", "", 0644));
+    const std::string copied = dir_ / "system/Machines/config.ini";   // the definition's no_card_dir
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    ASSERT_TRUE(launchNow(*l, core(), &err)) << err;   // snes9x
+    ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    EXPECT_NE(access((dir_ / "system").c_str(), F_OK), 0);
+
+    LaunchRequest r = core("/storage/1234-ABCD/ROMs/msx/a.rom");
+    r.core = "/data/data/com.retroarch.aarch64/cores/bluemsx_libretro_android.so";
+    ASSERT_TRUE(launchNow(*l, r, &err)) << err;
+    ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    EXPECT_EQ(compat_test::readFile(copied), "shipped");
 }
 
 // launch.json as linux/docs/session.md "Launches" reads it.

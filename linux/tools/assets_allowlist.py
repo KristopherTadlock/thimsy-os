@@ -579,6 +579,10 @@ def overlaps(entries: Sequence[Entry]) -> List[str]:
 
 LEFT_OUT = ".thimsy-left-out.txt"
 LICENCES = ".thimsy-licences"
+# Files at the top of the source that are not the export's: this tool's, and those Buildroot keeps in
+# a package's build directory (.files-list*.before and .txt, .stamp_*: package/pkg-generic.mk;
+# .applied_patches_list: support/scripts/apply-patches.sh).
+NOT_ASSETS = (".thimsy-", ".stamp_", ".files-list", ".applied_patches_list")
 
 
 def install(list_path: Path, src: Path, dest: Path, report: Optional[Path],
@@ -598,7 +602,7 @@ def install(list_path: Path, src: Path, dest: Path, report: Optional[Path],
         for name in sorted(files) + [d for d in dirs if os.path.islink(os.path.join(dirpath, d))]:
             p = Path(dirpath) / name
             rel = p.relative_to(src).as_posix()
-            if rel.startswith(".thimsy-") or rel.startswith(".stamp_") or rel in (".files-list.txt",):
+            if rel.startswith(NOT_ASSETS):
                 continue  # Buildroot's and this tool's own files in the build dir
             if p.is_symlink():
                 print("assets_allowlist: refusing the symlink %s" % rel, file=sys.stderr)

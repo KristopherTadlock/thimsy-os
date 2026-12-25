@@ -1048,7 +1048,7 @@ Buildroot reads one defconfig per tree. Thimsy keeps fragments as the source and
 
 ### E.5 Init and the 3 s boot
 
-FlipBase's `/init` mounts `proc`, `sys` and `devtmpfs` and execs BusyBox `init`.
+`/init` (every command line's `init=/init`) is a link to BusyBox `init`, made and checked by `post-build.d/30-permissions.sh`. The kernel mounts `devtmpfs` (`CONFIG_DEVTMPFS_MOUNT`); `S00base` mounts `proc`, `sys` and the rest. FlipBase's early splash program is not in the image.
 
 ```
 /etc/inittab

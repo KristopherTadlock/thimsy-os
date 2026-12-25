@@ -161,6 +161,9 @@ struct Options {
     // padd's mappings (thimsy/padd_protocol.h): the SDL file and the players' autoconfig profiles.
     std::string inputDir = thimsy::padd::kInputDir;
     std::string shippedAutoconfigDir = kShippedAutoconfigDir;
+    // What the image has for RetroArch's system folder: <core>/ holds that core's files (C-BIOS for
+    // bluemsx, linux/package/cbios), copied where they are missing (copySystemFiles).
+    std::string shippedSystemDir = "/usr/share/thimsy/retroarch-system";
     // The emulator definitions; nullptr: the process's own (Emulators.h emulatorDefinitions()). Must
     // outlive the launcher.
     const std::vector<android::nanoemudefs::Definition>* definitions = nullptr;
@@ -418,6 +421,14 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 // folder cannot be made; a missing shipped set is no error (a tier without the package).
 bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddDir,
                        std::string* error);
+
+// Copies the files under `from` that `to` lacks, folders included (CU-IMAGE-APPS-2). A core reads one
+// system folder, which is the user's, so what the image ships for it (Options::shippedSystemDir) goes in
+// there; Android's image does the same as it provisions the emulators. Nothing that is there is changed,
+// by any kind of entry of that name. Copies, not links: a card's FAT or exFAT holds none. A `from` that
+// is not there is no error (nearly every core). False with *error at the first file that failed, the
+// others still copied.
+bool copySystemFiles(const std::string& from, const std::string& to, std::string* error);
 
 // Keep Running in Background (KEEPRUN, parity item 19): the session's list of the launches parked behind
 // the home (linux/docs/session.md "Parked launches"), under Options::runDir: an array of {n, definition,

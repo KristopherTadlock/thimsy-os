@@ -2,8 +2,9 @@ config BR2_PACKAGE_LIBRETRO_BLUEMSX
 	bool "libretro-bluemsx"
 	depends on BR2_PACKAGE_RETROARCH
 	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_CBIOS # runtime: no machine starts without a BIOS
 	help
-	  The bluemsx core for RetroArch: MSX.
+	  The bluemsx core for RetroArch: MSX, with C-BIOS.
 
 	  Set: v1 (IMPLEMENTATION.md E.3). Licence: GPL-2.0.
 

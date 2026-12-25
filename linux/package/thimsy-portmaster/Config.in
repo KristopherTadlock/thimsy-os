@@ -7,6 +7,10 @@ config BR2_PACKAGE_THIMSY_PORTMASTER
 	depends on BR2_TOOLCHAIN_HAS_THREADS
 	depends on BR2_TOOLCHAIN_HAS_SYNC_4 # p7zip
 	depends on BR2_USE_WCHAR # p7zip
+	depends on BR2_TOOLCHAIN_USES_GLIBC # the release's own binaries
+	depends on BR2_TOOLCHAIN_HAS_THREADS_NPTL # openal
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_7 # openal
+	depends on BR2_PACKAGE_OPENAL_ARCH_SUPPORTS # openal
 	select BR2_PACKAGE_BUSYBOX_SHOW_OTHERS # bash
 	select BR2_PACKAGE_BASH
 	select BR2_PACKAGE_PYTHON3
@@ -21,6 +25,20 @@ config BR2_PACKAGE_THIMSY_PORTMASTER
 	select BR2_PACKAGE_THIMSY_SDL2_TTF
 	select BR2_PACKAGE_THIMSY_SDL2_IMAGE
 	select BR2_PACKAGE_THIMSY_SDL2_MIXER
+	# What the release's LOVE runtime (runtimes/love_11.5) takes from the
+	# system; the recipe checks it at install.
+	select BR2_PACKAGE_ALSA_LIB # openal's sound output
+	select BR2_PACKAGE_FREETYPE
+	select BR2_PACKAGE_LIBTHEORA
+	select BR2_PACKAGE_LIBVORBIS
+	select BR2_PACKAGE_MPG123
+	select BR2_PACKAGE_OPENAL
+	select BR2_PACKAGE_ZLIB
+	# What the runtimes PortMaster downloads take from it besides those.
+	select BR2_PACKAGE_BZIP2 # the Weston runtime's Xwayland, rlvm
+	select BR2_PACKAGE_LIBMODPLUG # Solarus
+	select BR2_PACKAGE_LIBSNDFILE # rlvm
+	select BR2_PACKAGE_PHYSFS # Solarus
 	help
 	  PortMaster, the browser and installer of game ports, at a
 	  pinned release (2026.06.23-0015), with its copyleft tools
@@ -31,7 +49,9 @@ config BR2_PACKAGE_THIMSY_PORTMASTER
 
 	  https://portmaster.games/
 
-comment "thimsy-portmaster needs an aarch64 target with C++, threads, wchar and thimsy-sdl2"
+comment "thimsy-portmaster needs an aarch64 glibc target with C++, NPTL, wchar, gcc >= 7 and thimsy-sdl2"
 	depends on !BR2_aarch64 || !BR2_USE_MMU || !BR2_INSTALL_LIBSTDCPP || \
 		!BR2_TOOLCHAIN_HAS_THREADS || !BR2_TOOLCHAIN_HAS_SYNC_4 || \
-		!BR2_USE_WCHAR || !BR2_PACKAGE_THIMSY_SDL2
+		!BR2_USE_WCHAR || !BR2_PACKAGE_THIMSY_SDL2 || \
+		!BR2_TOOLCHAIN_USES_GLIBC || !BR2_TOOLCHAIN_HAS_THREADS_NPTL || \
+		!BR2_TOOLCHAIN_GCC_AT_LEAST_7 || !BR2_PACKAGE_OPENAL_ARCH_SUPPORTS

@@ -22,6 +22,9 @@ BR2_TOOLCHAIN_EXTERNAL_GCC_14=y
 BR2_TOOLCHAIN_EXTERNAL_HEADERS_6_12=y
 BR2_TOOLCHAIN_EXTERNAL_CUSTOM_GLIBC=y
 BR2_TOOLCHAIN_EXTERNAL_CXX=y
+# glibc has had no RPC (rpc/rpc.h) since 2.32, and Buildroot takes it for granted
+# in an external glibc toolchain and stops (the first hardware pack build).
+# BR2_TOOLCHAIN_EXTERNAL_INET_RPC is not set
 
 # The kernel: each family pins its own version (decision D22: ROCKNIX's for
 # the family, from the generated fragment) and config source. The FIT is

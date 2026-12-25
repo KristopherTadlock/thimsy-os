@@ -6,6 +6,15 @@
 # - the init scripts, D50ssh's helpers (ssh-gate, thimsy-ssh-passwd) and
 #   D30net's (wpa-action, udhcpc.script; NET-WIFI) executable (a checkout
 #   that lost its modes still works);
+# - /init -> sbin/init, the program every kernel command line starts
+#   (init=/init: tools/fit.py, run-qemu.sh; a disk root never tries /init by
+#   itself). BusyBox takes its applet from the name it was started by, "init"
+#   either way, and is PID 1 as the kernel execs it; the kernel has mounted
+#   devtmpfs (CONFIG_DEVTMPFS_MOUNT) and S00base mounts the rest. A /init that
+#   is a file (a splash of our own, later) is kept. The build stops unless
+#   /init ends at an executable file of this root: the kernel does not fall
+#   back from an init= that fails, it panics. BusyBox's /linuxrc is only for
+#   an initrd, which Thimsy has none of: nothing needs it;
 # - mount points: /storage (the data partition, S00base);
 # - /etc/localtime -> /storage/.config/thimsy/localtime (Nano rewrites the
 #   target; plan 5.2, "Time");
@@ -34,6 +43,22 @@ cfg() {
 	[ -n "$config" ] && [ -r "$config" ] || return 0
 	sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$config" | tail -n 1
 }
+
+# /init, and what it ends at. readlink -f follows the links on the build host,
+# where an absolute one would leave the root, so the result must be under it.
+if [ -L "$target/init" ] || [ ! -e "$target/init" ]; then
+	ln -sfn sbin/init "$target/init"
+fi
+top=$(cd "$target" && pwd -P)
+init=$(readlink -f "$target/init" 2> /dev/null) || init=
+case $init in
+"$top"/*) ;;
+*) init= ;;
+esac
+if [ -z "$init" ] || [ ! -f "$init" ] || [ ! -x "$init" ]; then
+	echo "30-permissions: /init (the command line's init=/init) is no executable file in the root: the kernel would panic (is BusyBox's init applet on?)" >&2
+	exit 1
+fi
 
 # Executable scripts.
 for f in "$target"/etc/init.d/rcS "$target"/etc/init.d/rcK "$target"/etc/init.d/rcD \

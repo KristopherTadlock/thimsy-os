@@ -99,7 +99,8 @@ JOEY64_DEPENDENCIES = host-python3 thimsy-sdl2 alsa-lib zlib mesa3d
 # (mods/joey64/seed.sh), which linux/build.sh packs from HEAD as joey64-seed-<sha>.tar.gz.
 JOEY64_SEED_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/joey64-seed-$(THIMSY_GIT_SHA).tar.gz
 
-# /usr/lib/joey64/                       the tarball as it is (bin/joey64, jre/, lib/, share/joey64/)
+# /usr/lib/joey64/                       the tarball as it is (bin/joey64, jre/, lib/, share/joey64/), without
+#                                        what Buildroot and the lines below keep in its build directory
 # /usr/bin/joey64                        a link to its supervisor, bin/joey64
 # /usr/share/thimsy/joey64/joey64-run    the definitions' argv[0]
 # /usr/share/thimsy/joey64/first-run.sh  Linux's first-run answers (MIT), sourced by joey64-run
@@ -114,6 +115,7 @@ define JOEY64_INSTALL_TARGET_CMDS
 	rm -rf $(TARGET_DIR)/usr/lib/joey64
 	mkdir -p $(TARGET_DIR)/usr/lib/joey64
 	cp -a $(@D)/. $(TARGET_DIR)/usr/lib/joey64/
+	rm -rf $(addprefix $(TARGET_DIR)/usr/lib/joey64/,.stamp_* .files-list* .applied_patches_list thimsy-seed)
 	ln -sfn ../lib/joey64/bin/joey64 $(TARGET_DIR)/usr/bin/joey64
 	rm -rf $(@D)/thimsy-seed
 	mkdir -p $(@D)/thimsy-seed

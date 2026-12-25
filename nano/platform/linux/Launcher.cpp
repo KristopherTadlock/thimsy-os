@@ -210,6 +210,8 @@ bool readSmallFile(const std::string& path, std::string* out, size_t maxBytes = 
 
 // RetroArch's main config is read whole (nanoprovision's limit is 16 MB too; a real one is ~100 KB).
 constexpr size_t kMaxRetroarchConfig = 16u << 20;
+// A file the image ships for a core's system folder (copySystemFiles); C-BIOS's largest is 32 KB.
+constexpr size_t kMaxSystemFile = 16u << 20;
 // nanoautostate::kMaxStates lines of a path each.
 constexpr size_t kMaxAutoStatesFile = 4u << 20;
 
@@ -780,8 +782,11 @@ class LinuxLauncherImpl : public LinuxLauncher {
         std::string cfg;
         facts->userAutoState = keepUserAutoState(q.plan, &cfg);
         settleQuickResumeState(q.plan, facts->userAutoState, cfg);
-        const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         std::string why;
+        if (!q.plan.core.empty() && !q.plan.systemDirectory.empty() &&
+            !copySystemFiles(options_.shippedSystemDir + "/" + q.plan.core, q.plan.systemDirectory, &why))
+            ALOGW("%s's own system files: %s; the game may not start", q.plan.core.c_str(), why.c_str());
+        const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         if (!prepareAutoconfig(autoconfig, options_.shippedAutoconfigDir,
                                options_.inputDir + "/" + thimsy::padd::kRetroarchAutoconfigDir, &why))
             ALOGW("RetroArch's autoconfig folder: %s; pads use RetroArch's defaults", why.c_str());
@@ -1567,6 +1572,38 @@ bool applyRotationSettings(const LaunchPlan& plan, int rotation, const std::stri
     }
     ALOGI("rotation %d: %s's settings in %s", rotation, plan.definition.c_str(), plan.rotationFile.c_str());
     return true;
+}
+
+bool copySystemFiles(const std::string& from, const std::string& to, std::string* error) {
+    DIR* d = opendir(from.c_str());
+    if (d == nullptr) return errno == ENOENT || fail(error, from + ": " + strerror(errno));
+    std::vector<std::string> names;
+    while (dirent* e = readdir(d)) {
+        const std::string n = e->d_name;
+        if (n != "." && n != "..") names.push_back(n);
+    }
+    closedir(d);
+    bool ok = true;
+    for (const std::string& n : names) {
+        const std::string src = from + "/" + n, dst = to + "/" + n;
+        struct stat st, there;
+        std::string why, bytes;
+        bool copied = true;
+        if (stat(src.c_str(), &st) != 0) {
+            copied = fail(&why, src + ": " + strerror(errno));
+        } else if (S_ISDIR(st.st_mode)) {
+            copied = copySystemFiles(src, dst, &why);
+        } else if (lstat(dst.c_str(), &there) != 0) {
+            if (errno != ENOENT)
+                copied = fail(&why, dst + ": " + strerror(errno));
+            else if (!readSmallFile(src, &bytes, kMaxSystemFile) || bytes.size() != (size_t)st.st_size)
+                copied = fail(&why, src + ": could not be read whole");
+            else if ((copied = writeFileAtomic(dst, bytes, &why)))
+                ALOGI("system files: %s copied", dst.c_str());
+        }
+        if (!copied && ok) ok = fail(error, why);
+    }
+    return ok;
 }
 
 bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddDir,

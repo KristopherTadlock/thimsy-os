@@ -324,7 +324,11 @@ start)
 	[ "$PERSIST_OUT" = 1 ] && reach=any
 	listen_addr
 	mkdir -p "$RUN_DIR"
-	THIMSY_SSH_REACH=$reach "$TCPSVD" -c 10 "$ADDR_OUT" 22 "$GATE" "$DROPBEAR" -i -r "$KEY" \
+	# LANG is the one variable dropbear hands on to a session. gesftpserver
+	# (sftp) ends the session at a file name its locale cannot write, with a
+	# client that speaks SFTP 4 or later (WinSCP), so not the C locale: a
+	# game's name may be in any script. (features/locales.fragment has it.)
+	LANG=en_US.UTF-8 THIMSY_SSH_REACH=$reach "$TCPSVD" -c 10 "$ADDR_OUT" 22 "$GATE" "$DROPBEAR" -i -r "$KEY" \
 		> /dev/null 2>&1 9>&- &
 	svd=$!
 	printf '%s\n' "$svd" > "$PIDFILE"
