@@ -37,6 +37,7 @@
 #include "NanoAppRefresh.h"   // owner54-7: refreshImageApps, waitWhileAppRefreshes (CU-SYNC56-5)
 #include "NanoLaunch.h"   // shellQuote, plainAppActCommand
 #include "NanoSdMove.h"   // runArgv
+#include "NanoThreadPriority.h"
 
 namespace nanoseam {
 namespace apps {
@@ -97,6 +98,8 @@ void waitWhileAppRefreshes(const std::string& package) { android::nanoapprefresh
 
 void syncAndroidGames() {
     std::thread([] {
+        // Started from the render thread (SCHED_FIFO): not the policy for `am` (an app_process).
+        android::nanoThreadNormalPriority();
         (void)system("am broadcast -a org.thimsy.androidgames.SYNC "
                      "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1");
     }).detach();

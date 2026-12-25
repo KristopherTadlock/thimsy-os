@@ -1094,10 +1094,16 @@ void NanoMenu::esdeMoveStart() {
     mSdMoveCard = card;
     mSdMoveOldScrapeDir = mScrapeCacheDir;
     mFileJobStopPkgs.clear();
+    // An Android game's icon would be copied before a picture of the user's with its name in another of
+    // these folders, or is on the card already: that picture would go to the backup. None is copied; the
+    // helper runs again once the card's folder is read (esdeStoreReload) or the move ends without it.
+    sdadopt::dropIcons(artRoots, nanoscraper::isAndroidGamesIcon);
+    mAndroidGamesDir.clear();
     if (!fileCopyStart(3, "Move ES-DE to microSD", std::move(all))) {
         sdRemoveTree(kEsdeStage);
         sdRemoveTree(kEsdeStageMerged);
         sdRemoveTree(kEsdeCardOrig);
+        androidGamesSync();
     }
     else if (mSdMoveAuto) mScrapeProgActive = false;   // setup draws the progress itself
 }
@@ -4034,6 +4040,7 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
         }
     };
     if (cancelled || !committed) {   // the card got back what it had; nothing else changed
+        if (kind == 3) androidGamesSync();   // esdeMoveStart deleted the Android games' icons
         // Why first (setup: e.g. no room on the card), then which emulators were left and why.
         std::string why;
         if (mSdMoveAuto) { std::lock_guard<std::mutex> lk(mScrapeMutex); why = mScrapeError; }

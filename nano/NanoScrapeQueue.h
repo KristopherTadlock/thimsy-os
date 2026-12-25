@@ -161,6 +161,9 @@ bool extraMediaPresent(const QueueJob& j, int type);
 
 // tools/android-games marks its icons, which are not scraped media.
 bool isAndroidGamesIcon(const std::string& path);
+// After a picture of a game was stored at art: the helper's miximage of that game goes, as the ES-DE app
+// would show it first (androidGamesMiximage). A miximage of the user's stays.
+void dropAndroidGamesMiximage(const std::string& art);
 
 // A ROM file's size and change time ("<bytes>-<mtime>"; "" = not readable): another file at the
 // same name asks a service again about a game it did not know (LookupAsk::file).

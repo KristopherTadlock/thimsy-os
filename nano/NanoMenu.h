@@ -624,6 +624,11 @@ private:
     void androidGameToggle(const std::string& pkg, const std::string& label);   // Applications options
     // The PNG is a game's icon the Android Games helper saved as its art (it marks what it writes).
     static bool androidGamesIcon(const std::string& path);
+    // Runs the Android Games helper, and shows the icons it saves in the next minute without the list
+    // being opened again: androidGamesLookAgain at each of mAndroidGamesLooks' times.
+    void androidGamesSync();
+    void androidGamesLookAgain();
+    nanoscraper::AndroidGamesLooks mAndroidGamesLooks;
     void loadXmbRecent();
     void saveXmbRecent();
     void addXmbRecent(int sysIdx, int gameIdx);
@@ -2316,6 +2321,7 @@ private:
     GLuint esdeGameMediaTex(const std::string& romPath, const std::string& imageType, float* outAR);
     std::string esdeGameMediaPath(const std::string& romPath, const std::string& imageType);  // resolved file ("" = none)
     void esdeForgetGameMedia(const std::string& romPath);   // re-resolve the game's media on next use
+    void esdeForgetFile(const std::string& path);   // a media file replaced or deleted: its texture and size go
     // Every medium of the game (gone: its other files, also deleted); the number of files deleted.
     int esdeDeleteGameMedia(const std::string& romPath, int sysIdx, const std::vector<std::string>& gone);
     bool esdeMediaLayout(const std::string& romPath, int sysIdx, std::vector<std::string>* sysDirs,

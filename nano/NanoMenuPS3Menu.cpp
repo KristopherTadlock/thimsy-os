@@ -58,6 +58,7 @@
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
 #include "NanoOtaCheck.h"  // nano::kOnlineOtaEnabled for the System Update dialog
 #include "NanoPlatform.h" // nanoplat::Cap: the Power submenu's reboot modes (W6-caps), the Global Shaders rows (W26-shaders)
+#include "NanoSdAdopt.h"   // sdadopt::dropIcons: the ES-DE Media Folder copy
 #include "NanoSearchEngines.h"  // nanosearch: the Internet Search engines (CU-BROWSER)
 #include "stb_image.h"     // stbi_load for the cinfo hover background JPEG (impl lives in NanoMenuPS3Icons.cpp)
 #include <utils/SystemClock.h>  // android::uptimeMillis() for touch-gesture timing (long-press, tap, velocity)
@@ -13577,7 +13578,12 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             if (sel == 1) {
                 mFileJobFrom = cur; mFileJobTo = to;
                 // A chosen folder being moved from must be there (not a card that is out).
-                fileCopyStart(1, "ES-DE Media Folder", {{from, to.empty() ? kDef : to, false, cur[0] != 0}});   // switches when done
+                const std::string dst = to.empty() ? kDef : to;
+                // An Android game's icon there would keep out a picture of the user's with its name. The
+                // helper runs again when the folder is switched, or here when the copy does not start.
+                sdadopt::dropIcons({dst}, nanoscraper::isAndroidGamesIcon);
+                if (!fileCopyStart(1, "ES-DE Media Folder", {{from, dst, false, cur[0] != 0}}))   // switches when done
+                    androidGamesSync();
                 break;
             }
             esdeMediaFolderApply(to);

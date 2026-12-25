@@ -409,3 +409,44 @@ TEST(ScrapePlan, NanosOwnArtBeforeAnIcon) {
     EXPECT_EQ(lookUp({{"covers/G.png", true}}, true).path, "");
     EXPECT_EQ(lookUp({{"covers/G.png", true}, {"covers/G.jpg", false}}, true).path, "covers/G.jpg");
 }
+
+TEST(ScrapePlan, AStoredPictureNamesTheIconInFrontOfIt) {
+    // A cover, screenshot or title screen of any file type: the helper's miximage of that game.
+    const std::string media = "/storage/1234-ABCD/ES-DE/downloaded_media";
+    const std::string icon = media + "/androidgames/miximages/Dr. Mario & Co.png";
+    EXPECT_EQ(androidGamesMiximage(media + "/androidgames/covers/Dr. Mario & Co.png"), icon);
+    EXPECT_EQ(androidGamesMiximage(media + "/androidgames/covers/Dr. Mario & Co.jpg"), icon);
+    EXPECT_EQ(androidGamesMiximage(media + "/androidgames/screenshots/Dr. Mario & Co.webp"), icon);
+    EXPECT_EQ(androidGamesMiximage(media + "/androidgames/titlescreens/Dr. Mario & Co.jpeg"), icon);
+    // What the ES-DE app does not show in a miximage's place, or shows before it.
+    EXPECT_EQ(androidGamesMiximage(media + "/androidgames/fanart/G.jpg"), "");
+    EXPECT_EQ(androidGamesMiximage(media + "/androidgames/marquees/G.png"), "");
+    EXPECT_EQ(androidGamesMiximage(media + "/androidgames/videos/G.mp4"), "");
+    EXPECT_EQ(androidGamesMiximage(media + "/androidgames/miximages/G.png"), "");
+    // Another system's cover, Nano's own cover cache, a name without a type, nothing.
+    EXPECT_EQ(androidGamesMiximage(media + "/psx/covers/G.png"), "");
+    EXPECT_EQ(androidGamesMiximage("/data/system/nano_scrape/0123abcd.box.png"), "");
+    EXPECT_EQ(androidGamesMiximage(media + "/androidgames/covers/G"), "");
+    EXPECT_EQ(androidGamesMiximage(media + "/androidgames/covers/"), "");
+    EXPECT_EQ(androidGamesMiximage(""), "");
+}
+
+TEST(ScrapePlan, TheHelpersIconsAreLookedForAfterItWasAsked) {
+    AndroidGamesLooks looks;
+    EXPECT_FALSE(looks.waiting());   // nothing to do until the helper is asked
+    EXPECT_FALSE(looks.due(1000000));
+    looks.start(1000000);
+    EXPECT_TRUE(looks.waiting());
+    EXPECT_FALSE(looks.due(1000000));
+    EXPECT_FALSE(looks.due(1001999));
+    EXPECT_TRUE(looks.due(1002000));    // 2 s: once
+    EXPECT_FALSE(looks.due(1002001));
+    EXPECT_TRUE(looks.due(1021000));    // 5, 10 and 20 s passed together (a game ran): one look
+    EXPECT_FALSE(looks.due(1021001));
+    looks.start(1030000);               // asked again: from the start
+    EXPECT_FALSE(looks.due(1031000));
+    EXPECT_TRUE(looks.due(1032000));
+    EXPECT_TRUE(looks.due(1200000));    // over a minute later: the last one
+    EXPECT_FALSE(looks.waiting());
+    EXPECT_FALSE(looks.due(1300000));
+}

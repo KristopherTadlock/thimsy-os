@@ -60,10 +60,15 @@ Index indexVerdict(bool whole, bool parsed, bool folderThere, bool readError);
 // art) is to get, which is kept there while Nano's goes to the backup folder. stem: that name under a
 // media folder without its type ("/<system>/covers/<name>"); the answer is it with the type found, "" for
 // none. A file isIcon knows is no picture of the game (the Android Games helper's icon,
-// nanoscraper::isAndroidGamesIcon): it is deleted, so the cover takes the name. A move that is then
-// cancelled has lost nothing: Nano shows the cover, and the helper makes its icons again.
+// nanoscraper::isAndroidGamesIcon) and is passed over; dropIcons deletes it before the move.
 std::string keptArt(const std::vector<std::string>& mediaDirs, const std::string& stem,
                     bool (*isIcon)(const std::string&));
+
+// Before media folders are copied into one another: deletes the Android Games helper's icons in them
+// (covers and miximages of androidgames, the files isIcon knows), so that none has the name a picture of
+// the user's comes to. The helper draws the ones still needed when it is asked to run after the copy.
+// The number of files deleted.
+int dropIcons(const std::vector<std::string>& mediaDirs, bool (*isIcon)(const std::string&));
 
 // Keep ES-DE on the microSD card, at the home screen (NanoMenu::esdeSdTick).
 struct EsdeCard {

@@ -24,6 +24,7 @@
 #include <tinyxml2.h>          // parse ES-DE gamelist.xml for per-game metadata (matches the control)
 #include "nanosvg.h"           // vendored SVG parser (declarations; impl in libnanosvg_nano)
 #include "nanosvgrast.h"       // vendored SVG rasterizer
+#include "platform/seams/Apps.h"   // syncAndroidGames
 #include "stb_image.h"         // stbi_info for raster art dimensions (impl in NanoMenuPS3Icons.cpp)
 
 #include <android/imagedecoder.h>   // universal raster decode (webp/gif/heif/avif) - many ES-DE themes ship webp
@@ -1996,12 +1997,7 @@ int NanoMenu::esdeDeleteGameMedia(const std::string& romPath, int sysIdx, const 
                         const std::string p = root + sd + "/" + sub + "/" + nm + *ext;
                         if (unlink(p.c_str()) != 0) continue;
                         deleted++;
-                        esdeArtForget(p);
-                        auto t = mEsdeTexCache.find(p);
-                        if (t != mEsdeTexCache.end()) {
-                            if (t->second) glDeleteTextures(1, &t->second);
-                            mEsdeTexCache.erase(t);
-                        }
+                        esdeForgetFile(p);
                     }
     esdeForgetGameMedia(romPath);
     return deleted;
@@ -2011,6 +2007,33 @@ void NanoMenu::esdeForgetGameMedia(const std::string& romPath) {
     const std::string prefix = romPath + "\x1f";
     for (auto it = mEsdeMediaPath.begin(); it != mEsdeMediaPath.end();)
         it = it->first.compare(0, prefix.size(), prefix) == 0 ? mEsdeMediaPath.erase(it) : std::next(it);
+}
+
+void NanoMenu::esdeForgetFile(const std::string& path) {
+    auto t = mEsdeTexCache.find(path);
+    if (t != mEsdeTexCache.end()) {
+        if (t->second) glDeleteTextures(1, &t->second);
+        mEsdeTexCache.erase(t);
+    }
+    mEsdePngDims.erase(path);
+    mEsdeMediaUse.erase(path);
+    esdeArtForget(path);
+}
+
+void NanoMenu::androidGamesSync() {
+    nanoseam::apps::syncAndroidGames();
+    mAndroidGamesLooks.start((int64_t)uptimeMillis());
+}
+
+// What Nano remembers of Android games without a picture of their own (no file, or an icon) goes, and
+// the empty places romBoxartTex keeps for them, so the ones on the screen are looked up again.
+void NanoMenu::androidGamesLookAgain() {
+    for (auto it = mEsdeMediaPath.begin(); it != mEsdeMediaPath.end();)
+        it = it->second.provisional() && isAndroidGame(it->first.substr(0, it->first.find('\x1f')))
+                 ? mEsdeMediaPath.erase(it) : std::next(it);
+    for (auto it = mRomBoxartCache.begin(); it != mRomBoxartCache.end();)
+        it = !it->second.tex && isAndroidGame(it->first) ? mRomBoxartCache.erase(it) : std::next(it);
+    mDisplayDirty = true;
 }
 
 std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::string& imageType) {

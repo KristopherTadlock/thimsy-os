@@ -11034,10 +11034,10 @@ index 14cafd5eed7..797a3e8ce0f 100644
 +`liba52_nano` vendoring pattern.
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
 new file mode 100644
-index 00000000000..94003cd525e
+index 00000000000..5ab25c375f9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,109 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11077,6 +11077,7 @@ index 00000000000..94003cd525e
 +#include "NanoAppRefresh.h"   // owner54-7: refreshImageApps, waitWhileAppRefreshes (CU-SYNC56-5)
 +#include "NanoLaunch.h"   // shellQuote, plainAppActCommand
 +#include "NanoSdMove.h"   // runArgv
++#include "NanoThreadPriority.h"
 +
 +namespace nanoseam {
 +namespace apps {
@@ -11137,6 +11138,8 @@ index 00000000000..94003cd525e
 +
 +void syncAndroidGames() {
 +    std::thread([] {
++        // Started from the render thread (SCHED_FIFO): not the policy for `am` (an app_process).
++        android::nanoThreadNormalPriority();
 +        (void)system("am broadcast -a org.thimsy.androidgames.SYNC "
 +                     "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1");
 +    }).detach();
@@ -18600,10 +18603,10 @@ index 00000000000..43b4d40c609
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
 new file mode 100644
-index 00000000000..23418519b7a
+index 00000000000..3bf17fc3632
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,125 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18719,10 +18722,11 @@ index 00000000000..23418519b7a
 +void waitWhileAppRefreshes(const std::string& package);
 +
 +// Runs the Android Games helper (tools/android-games), which lists the installed Android games and saves
-+// each one's icon as its art where the game has none: a game was added in Nano, or the ES-DE or media
-+// folder changed (the helper otherwise runs at boot, when an app or a card comes or goes). Android: `am
++// each one's icon as its art where the game has none: a game was added in Nano, the ES-DE or media folder
++// changed, or an icon is missing since Nano removed it or the picture in its place (the helper otherwise
++// runs at boot, when an app or a card comes or goes). NanoMenu::androidGamesSync calls it. Android: `am
 +// broadcast -a org.thimsy.androidgames.SYNC -n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1` on
-+// a thread of its own. Linux: nothing (no Android apps; a port brings its own art). The host: records
++// a thread of its own, at the normal priority. Linux: nothing (no Android apps; a port brings its own art). The host: records
 +// "syncAndroidGames". Any thread; never blocks.
 +void syncAndroidGames();
 +

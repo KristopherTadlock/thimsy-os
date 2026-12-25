@@ -407,23 +407,60 @@ TEST(SdAdopt, AnIconGivesItsNameToTheScrapedCover) {
     auto isIcon = [](const std::string& p) { return readFile(p) == "icon"; };
     EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), "");   // nothing there
 
-    // The helper's icon, internal and on the card: not a picture to keep, and out of the cover's way.
+    // The helper's icon, internal and on the card: not a picture to keep (dropIcons deletes it).
     ASSERT_TRUE(writeFile(internal + stem + ".png", "icon"));
     ASSERT_TRUE(writeFile(card + stem + ".png", "icon"));
-    ASSERT_TRUE(writeFile(card + "/androidgames/covers/Other.png", "icon"));
     EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), "");
-    EXPECT_FALSE(exists(internal + stem + ".png"));
-    EXPECT_FALSE(exists(card + stem + ".png"));
-    EXPECT_TRUE(exists(card + "/androidgames/covers/Other.png"));   // another game's
 
     // The user's picture is kept, of any type and in any of the folders, also behind an icon.
-    ASSERT_TRUE(writeFile(internal + stem + ".png", "icon"));
     ASSERT_TRUE(writeFile(card + stem + ".webp", "cover"));
     EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), stem + ".webp");
     EXPECT_EQ(readFile(card + stem + ".webp"), "cover");
     ASSERT_TRUE(writeFile(internal + stem + ".png", "cover"));
     EXPECT_EQ(sdadopt::keptArt({internal, card}, stem, isIcon), stem + ".png");   // the first folder's
     EXPECT_EQ(readFile(internal + stem + ".png"), "cover");
+}
+
+// An Android game's icon in one media folder and the user's own picture of its name in another that is
+// copied after it, or in one copied to where the icon is: no icon is left, and every picture is.
+TEST(SdAdopt, NoIconIsInTheWayOfAUsersPicture) {
+    nanotest::TempDir dir("sdadopt-dropicons");
+    const std::string internal = dir / "ES-DE/downloaded_media", card = dir / "card/ES-DE/downloaded_media";
+    const std::string chosen = dir / "MyMedia", none = dir / "none";
+    for (const auto& media : {internal, card, chosen})
+        for (const char* folder : {"covers", "miximages", "screenshots"})
+            ASSERT_EQ(system(("mkdir -p '" + media + "/androidgames/" + folder + "' '" + media + "/psx/covers'").c_str()), 0);
+    auto isIcon = [](const std::string& p) { return readFile(p) == "icon"; };
+
+    // Move ES-DE to microSD: the icon in the default folder, the user's cover in the chosen one.
+    ASSERT_TRUE(writeFile(internal + "/androidgames/covers/G.png", "icon"));
+    ASSERT_TRUE(writeFile(internal + "/androidgames/miximages/G.png", "icon"));
+    ASSERT_TRUE(writeFile(chosen + "/androidgames/covers/G.png", "cover"));
+    // The other way round: the icon on the card, the user's cover in the internal folder.
+    ASSERT_TRUE(writeFile(card + "/androidgames/covers/H.png", "icon"));
+    ASSERT_TRUE(writeFile(internal + "/androidgames/covers/H.png", "cover"));
+    // The user's own miximage, and a file elsewhere, whatever it is.
+    ASSERT_TRUE(writeFile(card + "/androidgames/miximages/H.png", "miximage"));
+    ASSERT_TRUE(writeFile(card + "/psx/covers/G.png", "icon"));
+    ASSERT_TRUE(writeFile(card + "/androidgames/screenshots/G.png", "icon"));
+    EXPECT_EQ(sdadopt::dropIcons({internal, card, chosen, none}, isIcon), 3);
+    EXPECT_FALSE(exists(internal + "/androidgames/covers/G.png"));
+    EXPECT_FALSE(exists(internal + "/androidgames/miximages/G.png"));
+    EXPECT_FALSE(exists(card + "/androidgames/covers/H.png"));
+    EXPECT_EQ(readFile(chosen + "/androidgames/covers/G.png"), "cover");
+    EXPECT_EQ(readFile(internal + "/androidgames/covers/H.png"), "cover");
+    EXPECT_EQ(readFile(card + "/androidgames/miximages/H.png"), "miximage");
+    EXPECT_TRUE(exists(card + "/psx/covers/G.png"));
+    EXPECT_TRUE(exists(card + "/androidgames/screenshots/G.png"));
+
+    // Copy Media back to the default folder: only the destination's icons.
+    ASSERT_TRUE(writeFile(internal + "/androidgames/covers/G.png", "icon"));
+    ASSERT_TRUE(writeFile(chosen + "/androidgames/covers/K.png", "icon"));
+    EXPECT_EQ(sdadopt::dropIcons({internal}, isIcon), 1);
+    EXPECT_FALSE(exists(internal + "/androidgames/covers/G.png"));
+    EXPECT_TRUE(exists(chosen + "/androidgames/covers/K.png"));
+    EXPECT_FALSE(exists(none));   // a folder that is not there is not made
+    EXPECT_EQ(sdadopt::dropIcons({internal}, isIcon), 0);
 }
 
 // wiibmap53: the Button Map labels file (nano/button_labels.json) merges by "game" like the others: the

@@ -481,7 +481,6 @@
     "nano:NanoPlatform.h",
     "nano:NanoSharedFiles.h",
     "nano:NanoSystemsHeal.h",
-    "nano:platform/seams/Apps.h",
     "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -1361,6 +1360,7 @@
     "nano:NanoRowFit.h",
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
+    "nano:NanoSdAdopt.h",
     "nano:NanoSearchEngines.h",
     "nano:NanoSettingRows.h",
     "nano:NanoShadeCompile.h",
@@ -2145,6 +2145,7 @@
     "nano:NanoUtf8Case.h",
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h",
+    "nano:platform/seams/Apps.h",
     "nano:stb_image.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",
@@ -2434,6 +2435,7 @@
     "nano:NanoAppRefresh.h",
     "nano:NanoLaunch.h",
     "nano:NanoSdMove.h",
+    "nano:NanoThreadPriority.h",
     "nano:platform/seams/Apps.h"
    ]
   },

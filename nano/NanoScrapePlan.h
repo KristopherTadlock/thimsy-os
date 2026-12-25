@@ -22,6 +22,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace android {
@@ -72,6 +73,43 @@ inline bool androidGamesMark(const char* head, size_t n) {
     }
     return false;
 }
+
+// The pictures of a game the ES-DE app shows only when it has no miximage (Art.java's ESDE_ORDER).
+inline constexpr const char* kEsdeAfterMiximages[] = {"screenshots", "titlescreens", "covers"};
+
+// The name of the helper's miximage of a game that has the picture art, which the ES-DE app would show
+// before it: ".../androidgames/covers/G.jpg" gives ".../androidgames/miximages/G.png". "" for a file that
+// is no such picture of an Android game in a media folder.
+inline std::string androidGamesMiximage(const std::string& art) {
+    const size_t name = art.find_last_of('/'), dot = art.find_last_of('.');
+    if (name == std::string::npos || dot == std::string::npos || dot <= name + 1) return std::string();
+    for (const char* folder : kEsdeAfterMiximages) {
+        const std::string dir = std::string("/androidgames/") + folder;
+        if (name < dir.size() || art.compare(name - dir.size(), dir.size(), dir) != 0) continue;
+        return art.substr(0, name - dir.size()) + "/androidgames/miximages" + art.substr(name, dot - name) + ".png";
+    }
+    return std::string();
+}
+
+// When Nano looks for the helper's icons again after it asked the helper to run (NanoMenu::androidGamesSync):
+// the helper works on its own and does not say when it is done, so a few times over the next minute.
+class AndroidGamesLooks {
+public:
+    void start(int64_t nowMs) { mStartMs = nowMs; mNext = 0; }
+    bool waiting() const { return mNext < kCount; }
+    // True once for each time that has come (once for several that passed together).
+    bool due(int64_t nowMs) {
+        const int before = mNext;
+        while (mNext < kCount && nowMs - mStartMs >= kAfterMs[mNext]) mNext++;
+        return mNext > before;
+    }
+
+private:
+    static constexpr int kCount = 6;
+    static constexpr int64_t kAfterMs[kCount] = {2000, 5000, 10000, 20000, 40000, 60000};
+    int64_t mStartMs = 0;
+    int mNext = kCount;
+};
 
 // A game's picture as NanoMenu::esdeGameMediaPath remembers it: the file ("" = none), and whether it is
 // a helper's icon, which stands in only until the game has a picture.

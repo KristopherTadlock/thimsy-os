@@ -4171,7 +4171,7 @@ void NanoMenu::androidGameToggle(const std::string& pkg, const std::string& labe
         mPs3CatsStale = true;
         mDisplayDirty = true;
     }
-    nanoseam::apps::syncAndroidGames();   // the helper saves the game's icon as its art
+    androidGamesSync();   // the helper saves the game's icon as its art
     showXmbMessage(xmbFmt(trDyn("%s is in Android Games"), shown.c_str()), "", 200);
 }
 

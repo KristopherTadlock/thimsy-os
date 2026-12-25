@@ -21,6 +21,10 @@
 // and records its arguments, and so are NanoMenuAppRefresh.cpp's appRefreshFollow and
 // waitWhileInstalling (owner54-7), which the two refresh calls go to. Nothing runs.
 
+#include <pthread.h>
+#include <sched.h>
+
+#include <atomic>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -39,7 +43,14 @@ namespace {
 std::vector<std::string> gArgv;
 int gArgvTimeout = 0;
 std::vector<std::string> gRefresh;   // the app refresh's calls, in order
+std::atomic<int> gPolicy{-1};        // the last policy a thread gave itself (nanoThreadNormalPriority)
 }  // namespace
+
+// In front of the C library's: records, changes nothing.
+extern "C" int pthread_setschedparam(pthread_t, int policy, const sched_param* p) noexcept {
+    gPolicy = p->sched_priority == 0 ? policy : -2;
+    return 0;
+}
 
 namespace android {
 int runArgv(const std::vector<std::string>& args, std::string* out, int timeoutMs) {
@@ -106,11 +117,13 @@ TEST_F(FirmwareAppsKbTest, TheImageAppsAreNanosOwnRefresh) {
 }
 
 TEST_F(FirmwareAppsKbTest, TheAndroidGamesHelperIsAskedByBroadcast) {
+    gPolicy = -1;
     nanoseam::apps::syncAndroidGames();   // on a thread of its own: the caller does not wait
     const std::string cmd = "am broadcast -a org.thimsy.androidgames.SYNC "
                             "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1";
     for (int i = 0; i < 500 && !ran(cmd); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     EXPECT_TRUE(ran(cmd)) << log();
+    EXPECT_EQ(gPolicy.load(), SCHED_OTHER);   // not the render thread's SCHED_FIFO, which `am` would inherit
 }
 
 TEST_F(FirmwareAppsKbTest, AllFilesAccessIsAppops) {

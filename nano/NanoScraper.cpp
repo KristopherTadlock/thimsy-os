@@ -13,7 +13,7 @@
  */
 
 #include "NanoScraper.h"
-#include "NanoScrapeQueue.h"   // isAndroidGamesIcon
+#include "NanoScrapeQueue.h"   // isAndroidGamesIcon, dropAndroidGamesMiximage
 #include "NanoSharedFiles.h"
 #include "NanoJson.h"
 #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
@@ -151,9 +151,10 @@ std::string existingArt(const std::string& to, bool keep) {
 }
 
 // After a download to an ArtDest name: the same picture under another image type goes (ES-DE and
-// Nano would show that one first).
+// Nano would show that one first), and so does an Android game's icon in miximages.
 static void dropOtherArt(const std::string& to) {
     if (to.empty()) return;
+    dropAndroidGamesMiximage(to);
     const size_t sl = to.find_last_of('/'), dot = to.find_last_of('.');
     if (dot == std::string::npos || (sl != std::string::npos && dot < sl)) return;
     const std::string stem = to.substr(0, dot);
@@ -524,6 +525,7 @@ bool fetchExtraMedia(ExtraMediaJob& x, const std::string& tmpTag, const std::fun
     if (!ok || rename(tmp.c_str(), dest.c_str()) != 0) { unlink(tmp.c_str()); return false; }
     for (const char** e = known; *e; e++)
         if (ext != *e) unlink((x.stem + "." + *e).c_str());
+    dropAndroidGamesMiximage(dest);
     x.written = dest;
     return true;
 }

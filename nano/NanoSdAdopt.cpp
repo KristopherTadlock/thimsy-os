@@ -18,6 +18,7 @@
 
 #include "NanoJson.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -138,10 +139,27 @@ std::string keptArt(const std::vector<std::string>& mediaDirs, const std::string
         for (const char* type : {".png", ".jpg", ".jpeg", ".webp"}) {
             const std::string path = dir + stem + type;
             if (access(path.c_str(), F_OK) != 0) continue;
-            if (isIcon(path) && unlink(path.c_str()) == 0) continue;
+            if (isIcon(path)) continue;
             return stem + type;
         }
     return std::string();
+}
+
+int dropIcons(const std::vector<std::string>& mediaDirs, bool (*isIcon)(const std::string&)) {
+    int deleted = 0;
+    for (const auto& media : mediaDirs)
+        for (const char* folder : {"/androidgames/covers/", "/androidgames/miximages/"}) {
+            const std::string dir = media + folder;
+            std::vector<std::string> icons;
+            if (DIR* d = opendir(dir.c_str())) {
+                while (dirent* e = readdir(d))
+                    if (e->d_name[0] != '.' && isIcon(dir + e->d_name)) icons.push_back(dir + e->d_name);
+                closedir(d);
+            }
+            for (const auto& icon : icons)
+                if (unlink(icon.c_str()) == 0) deleted++;
+        }
+    return deleted;
 }
 
 Act esdeDecide(const EsdeCard& s) {

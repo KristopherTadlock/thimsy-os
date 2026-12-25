@@ -550,6 +550,11 @@ bool isAndroidGamesIcon(const std::string& path) {
     return n > 0 && androidGamesMark(head, (size_t)n);
 }
 
+void dropAndroidGamesMiximage(const std::string& art) {
+    const std::string icon = androidGamesMiximage(art);
+    if (!icon.empty() && isAndroidGamesIcon(icon)) unlink(icon.c_str());
+}
+
 std::string romStamp(const std::string& path) {
     struct stat st;
     if (path.empty() || stat(path.c_str(), &st) != 0) return std::string();

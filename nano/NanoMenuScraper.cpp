@@ -623,6 +623,7 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
         mBoxartPickRom.clear(); mBoxartPickName.clear();
         return;
     }
+    nanoscraper::dropAndroidGamesMiximage(dest);   // the ES-DE app would show it before the cover
 
     // Merge the manifest: set/overwrite only the cover fields, leaving any scraped
     // fanart + metadata untouched. A box-only entry is valid (saveScrapeIndex serializes
@@ -649,14 +650,7 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
         if (it->second.tex) glDeleteTextures(1, &it->second.tex);
         it = mRomBoxartCache.erase(it);
     }
-    auto t = mEsdeTexCache.find(dest);
-    if (t != mEsdeTexCache.end()) {
-        if (t->second) glDeleteTextures(1, &t->second);
-        mEsdeTexCache.erase(t);
-    }
-    mEsdePngDims.erase(dest);
-    mEsdeMediaUse.erase(dest);
-    esdeArtForget(dest);
+    esdeForgetFile(dest);
     mDisplayDirty = true;
     mBoxartPickRom.clear();
     mBoxartPickName.clear();
@@ -676,12 +670,17 @@ void NanoMenu::resetBoxart(const std::string& romPath) {
         if (it->second.tex) glDeleteTextures(1, &it->second.tex);
         it = mRomBoxartCache.erase(it);
     }
+    bool icon = false;   // the cover had taken the place of an Android game's icon
     auto mi = mScrapeIndex.end();
     for (auto i = mScrapeIndex.begin(); old && i != mScrapeIndex.end(); ++i)
         if (&i->second == old) { mi = i; break; }
     if (mi != mScrapeIndex.end()) {
         ScrapeEntry& e = mi->second;
-        if (!e.box.empty() && !(e.artKept & 1)) unlink(e.box.c_str());   // a picture the ES-DE folder had stays
+        if (!e.box.empty() && !(e.artKept & 1)) {   // a picture the ES-DE folder had stays
+            unlink(e.box.c_str());
+            esdeForgetFile(e.box);   // the icon may come back under this name
+            icon = !nanoscraper::androidGamesMiximage(e.box).empty();
+        }
         e.artKept &= ~1;
         e.box.clear();
         // Nothing else worth keeping (no fanart, no metadata) -> drop the entry entirely.
@@ -691,7 +690,8 @@ void NanoMenu::resetBoxart(const std::string& romPath) {
             mScrapeIndex.erase(mi);
         saveScrapeIndex();
     }
-    esdeForgetGameMedia(romPath);   // an Android game's icon shows again
+    esdeForgetGameMedia(romPath);
+    if (icon) androidGamesSync();   // the helper draws it again
     mDisplayDirty = true;
 }
 
@@ -1212,11 +1212,18 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
     static const char* const kAliases[] = {
         "/storage/emulated/0", "/data/media/0", "/sdcard", "/storage/self/primary" };
     int cleared = 0;
+    bool icons = false;   // covers that had taken the place of Android games' icons went
     auto dropEntry = [&](const std::string& key) {
         auto it = mScrapeIndex.find(key);
         if (it == mScrapeIndex.end()) return;
         // A picture the ES-DE folder already had stays (only the entry goes).
-        if (!it->second.box.empty() && !(it->second.artKept & 1)) unlink(it->second.box.c_str());
+        if (!it->second.box.empty() && !(it->second.artKept & 1)) {
+            unlink(it->second.box.c_str());
+            if (!nanoscraper::androidGamesMiximage(it->second.box).empty()) {
+                icons = true;
+                esdeForgetFile(it->second.box);
+            }
+        }
         if (!it->second.fan.empty() && !(it->second.artKept & 2)) unlink(it->second.fan.c_str());
         mScrapeIndex.erase(it);
         cleared++;
@@ -1233,6 +1240,10 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
         // A cover file may exist without a manifest entry (interrupted scrape); remove it too.
         unlink((mScrapeCacheDir + "/" + nanoscraper::cacheKey(rom) + ".box.png").c_str());
         unlink((mScrapeCacheDir + "/" + nanoscraper::cacheKey(rom) + ".fan.jpg").c_str());
+    }
+    if (icons) {   // the helper draws them again
+        mEsdeMediaPath.clear();
+        androidGamesSync();
     }
     saveScrapeIndex();
     scraperFreeBoxart();
@@ -1547,6 +1558,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
 // frame from the main loop; cheap when idle.
 // ---------------------------------------------------------------------------
 void NanoMenu::scraperDrainResults() {
+    if (mAndroidGamesLooks.waiting() && mAndroidGamesLooks.due((int64_t)uptimeMillis())) androidGamesLookAgain();
     fileJobTick();
     biosStartupTick();
     esdeGamelistTick();
@@ -1598,16 +1610,7 @@ void NanoMenu::scraperDrainResults() {
             std::vector<std::string> replaced = e.extrasWritten;
             if (!e.box.empty()) replaced.push_back(e.box);
             if (!e.fan.empty()) replaced.push_back(e.fan);
-            for (const auto& f : replaced) {   // a replaced file must not keep showing its old texture
-                auto t = mEsdeTexCache.find(f);
-                if (t != mEsdeTexCache.end()) {
-                    if (t->second) glDeleteTextures(1, &t->second);
-                    mEsdeTexCache.erase(t);
-                }
-                mEsdePngDims.erase(f);
-                mEsdeMediaUse.erase(f);
-                esdeArtForget(f);
-            }
+            for (const auto& f : replaced) esdeForgetFile(f);   // it must not keep showing its old texture
             e.extrasWritten.clear();
             auto it = mScrapeIndex.find(p.first);
             // What a lookup said beside the art: the extra media the service did not have, and

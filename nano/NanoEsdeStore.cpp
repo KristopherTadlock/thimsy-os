@@ -48,7 +48,6 @@
 #include "NanoPlatform.h"
 #include "NanoSharedFiles.h"
 #include "NanoSystemsHeal.h"
-#include "platform/seams/Apps.h"         // syncAndroidGames
 #include "platform/seams/StorePaths.h"
 #include "NanoLaunch.h"
 
@@ -1492,7 +1491,7 @@ void NanoMenu::esdeStoreReload(bool rescan) {
     else esdeGamelistDropPending();
     if (ok && esdeDataDir() != mAndroidGamesDir) {   // the Android games' icons go where the media is read now
         mAndroidGamesDir = esdeDataDir();
-        nanoseam::apps::syncAndroidGames();
+        androidGamesSync();
     }
     mEsdeStoreWasOk = ok;
     mEsdeStoreSeen = true;

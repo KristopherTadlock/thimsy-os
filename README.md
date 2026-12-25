@@ -1771,8 +1771,11 @@ card once ES-DE is there), else of `/sdcard/ES-DE`, never in an ES-DE Media
 Folder you chose. It never writes over or beside a picture of yours, a game
 with a cover, screenshot or title screen gets no icon in `miximages` (ES-DE
 would show it first), and a scraped cover takes an icon's place. The icons of
-games that are gone are deleted. When Nano starts to use another ES-DE or
-media folder, it runs the helper again.
+games that are gone are deleted. When Nano stores a picture of a game, the
+game's icon in `miximages` goes at once. Nano runs the helper again when it
+starts to use another ES-DE or media folder, and after **Reset Boxart** or
+**Clear Boxart**, so the icon comes back. No icon takes part when ES-DE is
+moved to the card or its media is copied: your pictures keep their names.
 Nano shows new games after its next scan (at boot, or **Rescan Games**).
 Building it needs a JDK 17 (`javac`, `keytool`), the Android build tools
 `aapt2`, `d8`, `zipalign` and `apksigner`, and `ANDROID_JAR` set to an API 34
