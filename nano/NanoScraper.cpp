@@ -233,13 +233,19 @@ static_assert(kCurlNoProxyHost == CURLE_COULDNT_RESOLVE_PROXY && kCurlNoHost == 
               kCurlNoConnect == CURLE_COULDNT_CONNECT && kCurlTimedOut == CURLE_OPERATION_TIMEDOUT,
               "NanoScrapePlan.h's codes are curl's");
 thread_local bool tNoConnection = false;   // this thread's last curlToFile failed with no connection
+thread_local bool tLookupAgain = false;    // this thread's last curlToFile failed: see curlToFile
 
-// A lookup whose request failed (the curlToFile just before): its reason is that the device is
-// offline when it is, else `text`.
+// The curlToFile just before failed: a picture's download, or (requestFailed) the lookup. Offline, the
+// scrape says that in place of `text` (ScrapeReason).
+static void gotNoAnswer(ScrapeOutcome& r) {
+    r.unanswered = true;
+    r.offline = r.offline || tNoConnection;
+}
+
 static void requestFailed(ScrapeOutcome& r, const char* text) {
-    r.networkFail = r.unanswered = true;
-    r.offline = tNoConnection;
-    r.error = r.offline ? trDyn("No network connection. Connect to the Internet and try again.") : text;
+    gotNoAnswer(r);
+    r.networkFail = true;
+    r.error = text;
 }
 
 static bool curlToFile(const std::string& url,
@@ -276,6 +282,9 @@ static bool curlToFile(const std::string& url,
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, writeToFile);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &t);
+    // After a failure the name is looked up again and not taken from curl's memory (it keeps one for a
+    // minute): with Wi-Fi gone that lookup fails, which tells it from a service that is down.
+    if (tLookupAgain) curl_easy_setopt(h, CURLOPT_DNS_CACHE_TIMEOUT, 0L);
     if (cancelled || t.report) {
         curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, onProgress);
@@ -291,6 +300,7 @@ static bool curlToFile(const std::string& url,
     }
     const CURLcode rc = curl_easy_perform(h);
     close(fd);
+    tLookupAgain = rc != CURLE_OK;
     if (rc != CURLE_OK) {
         long osErrno = 0;
         // 0 until the name was found, and in newer versions of curl on a connection kept open from the
@@ -544,6 +554,7 @@ bool fetchExtraMedia(ExtraMediaJob& x, const std::string& tmpTag, const std::fun
     Downloading what(kExtraMedia[x.type].one);
     const curl_off_t cap = kind == EXTRA_VIDEO ? kMaxVideoBytes : kind == EXTRA_PDF ? kMaxManualBytes : kMaxApiBytes;
     bool ok = curlToFile(x.url, none, tmp, 60, kind != EXTRA_IMAGE, cancelled, cap);
+    x.offline = tNoConnection;
     if (ok && !(kind == EXTRA_PDF ? looksLikePdf(tmp) : kind == EXTRA_VIDEO ? looksLikeVideo(tmp) : looksLikeImage(tmp))) {
         x.offered = false;   // what the service has is not a usable file: treat it as not offered
         ok = false;
@@ -830,7 +841,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
         std::string tmp = destFinal + ".tmp-" + tmpTag;
         std::vector<std::pair<std::string, std::string>> none;
         Downloading d(what);
-        if (!curlToFile(url, none, tmp, 60, false, cancelled)) return false;
+        if (!curlToFile(url, none, tmp, 60, false, cancelled)) { gotNoAnswer(r); return false; }
         if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
         if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
         return true;
@@ -1076,7 +1087,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
         std::string tmp = destFinal + ".tmp-" + tmpTag;
         std::vector<std::pair<std::string, std::string>> none;
         Downloading d(what);
-        if (!curlToFile(url, none, tmp, 60, false, cancelled)) return false;
+        if (!curlToFile(url, none, tmp, 60, false, cancelled)) { gotNoAnswer(r); return false; }
         if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
         if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
         return true;

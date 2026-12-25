@@ -37,8 +37,13 @@ TEST(ScrapePlan, ADeviceWithNoConnectionIsToldApart) {
 }
 
 TEST(ScrapePlan, WiFiLostWithTheAddressKeptIsNoConnection) {
-    EXPECT_TRUE(noConnection(7, EHOSTUNREACH, true));    // the router no longer answers
+    EXPECT_TRUE(noConnection(6, 0, false));              // the name server is not reached
     EXPECT_TRUE(noConnection(28, 0, false));             // several name servers, asked until the time was up
+}
+
+TEST(ScrapePlan, AServiceItsRouterCallsUnreachableIsNotAMissingConnection) {
+    // Switched off, or behind a firewall that says "host prohibited": the name was found.
+    EXPECT_FALSE(noConnection(7, EHOSTUNREACH, true));
 }
 
 TEST(ScrapePlan, AProxyThatCannotBeFoundIsNoConnection) {
@@ -56,17 +61,85 @@ TEST(ScrapePlan, AServiceThatFailsIsNotAMissingConnection) {
     EXPECT_FALSE(noConnection(42, 0, false));            // the user cancelled
 }
 
-TEST(ScrapePlan, TheFirstReasonStays) {
-    EXPECT_TRUE(showsReason(false, false, false));       // nothing shown yet: any reason
-    EXPECT_TRUE(showsReason(false, false, true));
-    EXPECT_FALSE(showsReason(true, false, true));        // a used-up quota or a bad login, then Wi-Fi goes
-    EXPECT_FALSE(showsReason(true, false, false));
-    EXPECT_FALSE(showsReason(true, true, false));        // the service answers again, with an error
+TEST(ScrapeReason, WiFiOffFromTheStart) {
+    ScrapeReason r;
+    EXPECT_EQ(r.shown(0), "");
+    r.failed("ScreenScraper request failed", true, true);
+    EXPECT_EQ(r.shown(0), kNoConnectionText);
 }
 
-TEST(ScrapePlan, WiFiLostHalfwaySaysSo) {
-    // The request under way got no answer; the next one finds no way out.
-    EXPECT_TRUE(showsReason(true, true, true));
+TEST(ScrapeReason, AServiceThatDoesNotAnswerKeepsItsOwnWords) {
+    ScrapeReason r;
+    r.failed("ScreenScraper request failed", true, false);
+    r.failed("another", true, false);
+    EXPECT_EQ(r.shown(0), "ScreenScraper request failed");
+}
+
+TEST(ScrapeReason, WiFiLostHalfway) {
+    // The request under way got no answer; the next one finds no way out. The other way round (two
+    // threads) says the same.
+    ScrapeReason r;
+    r.reached();
+    r.failed("ScreenScraper request failed", true, false);
+    r.failed("ScreenScraper request failed", true, true);
+    EXPECT_EQ(r.shown(12), kNoConnectionText);
+    r.failed("ScreenScraper request failed", true, false);
+    EXPECT_EQ(r.shown(12), kNoConnectionText);
+}
+
+TEST(ScrapeReason, WiFiLostDuringTheVideos) {
+    // Every lookup is done by then: a download has no words of its own.
+    ScrapeReason r;
+    r.reached();
+    r.failed("", true, true);
+    EXPECT_EQ(r.shown(0), kNoConnectionText);            // only extra media were asked for
+    EXPECT_EQ(r.shown(5), kNoConnectionText);
+    r.reached();                                         // it came back and the next video downloads
+    EXPECT_EQ(r.shown(5), "");
+}
+
+TEST(ScrapeReason, AWrongLoginAfterWiFiCameBack) {
+    ScrapeReason r;
+    r.failed("ScreenScraper request failed", true, true);
+    r.failed("bad login", false, false);
+    EXPECT_EQ(r.shown(0), "bad login");
+    r.failed("quota", false, false);                     // the first one stays
+    EXPECT_EQ(r.shown(0), "bad login");
+}
+
+TEST(ScrapeReason, AWrongLoginAfterARequestWithNoAnswer) {
+    ScrapeReason r;
+    r.failed("ScreenScraper request failed", true, false);
+    r.failed("bad login", false, false);
+    EXPECT_EQ(r.shown(0), "bad login");
+}
+
+TEST(ScrapeReason, AUsedUpQuotaStaysWhenWiFiGoes) {
+    ScrapeReason r;
+    r.failed("quota", false, false);
+    r.failed("ScreenScraper request failed", true, true);
+    EXPECT_EQ(r.shown(0), "quota");
+    r.reached();
+    EXPECT_EQ(r.shown(0), "quota");
+}
+
+TEST(ScrapeReason, OneGameWithoutAConnectionAndTheRestNotFound) {
+    // The counts are shown, not a connection that is there again.
+    ScrapeReason r;
+    r.failed("ScreenScraper request failed", true, true);
+    r.reached();
+    EXPECT_EQ(r.shown(0), "");
+    // Under the count of games that got art, why another did not.
+    EXPECT_EQ(r.shown(3), "ScreenScraper request failed");
+    r.failed("ScreenScraper request failed", true, true);   // and it goes again
+    EXPECT_EQ(r.shown(0), kNoConnectionText);
+}
+
+TEST(ScrapeReason, TheServiceGoesDownAfterGamesItDidNotKnow) {
+    ScrapeReason r;
+    r.reached();
+    r.failed("ScreenScraper request failed", true, false);
+    EXPECT_EQ(r.shown(0), "ScreenScraper request failed");
 }
 
 TEST(ScrapePlan, ArtAlreadyThereIsNotAskedFor) {

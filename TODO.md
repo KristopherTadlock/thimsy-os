@@ -3229,8 +3229,8 @@ Android:
 - [ ] 1. Wi-Fi off, scrape one game (Scrape This Game), then a system, then all systems: the window ends with that message. With Circle (keep scraping in the background) the notice says it too.
 - [ ] 2. Wi-Fi on again: the same games are looked up at once (no 24 hour wait) and get their art.
 - [ ] 3. TheGamesDB as the scraper, Wi-Fi off: the same message.
-- [ ] 4. Wi-Fi goes off halfway through a scrape: the window shows the count and the message under it.
-- [ ] 5. A wrong ScreenScraper password with Wi-Fi on: the message about the login, not this one.
+- [ ] 4. Wi-Fi goes off halfway through a scrape, once while the games are looked up and once, with Videos on, while the videos download: the window shows the count and the message under it.
+- [ ] 5. A wrong ScreenScraper password with Wi-Fi on: the message about the login, not this one. The same when the scrape starts with Wi-Fi off and it comes back after a few games.
 
 Linux:
 

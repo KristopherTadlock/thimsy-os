@@ -152,21 +152,58 @@ constexpr int kCurlTimedOut = 28;     // CURLE_OPERATION_TIMEDOUT
 // is told that and not that the service failed: no name could be looked up (the service's, or the
 // proxy's that Linux takes from the Wi-Fi network), or the kernel had no route (osErrno:
 // CURLINFO_OS_ERRNO). nameFound: the lookup came to an end; a time-out before that is no name too.
-// EHOSTUNREACH is Linux's answer after Wi-Fi was lost, where the interface keeps its address. A
-// server that refuses or does not answer is not that.
+// A server that refuses or does not answer is not that, nor is EHOSTUNREACH: it is also what a router
+// says of a service that is switched off or behind a firewall. Where Wi-Fi was lost and the interface
+// kept its address (Linux), the lookup itself fails (NanoScraper.cpp looks the name up again after a
+// failure).
 inline bool noConnection(int curlCode, long osErrno, bool nameFound) {
     if (curlCode == kCurlNoHost || curlCode == kCurlNoProxyHost) return true;
     if (curlCode == kCurlTimedOut) return !nameFound;
-    return curlCode == kCurlNoConnect &&
-           (osErrno == ENETUNREACH || osErrno == ENETDOWN || osErrno == EHOSTUNREACH);
+    return curlCode == kCurlNoConnect && (osErrno == ENETUNREACH || osErrno == ENETDOWN);
 }
 
-// Whether a failed game's reason takes the place of the one the scrape shows: the first one stays,
-// but for a request that merely got no answer (shownUnanswered) once the device proves offline.
-// The request under way when Wi-Fi goes ends so: only the next ones find no way out.
-inline bool showsReason(bool shown, bool shownUnanswered, bool offline) {
-    return !shown || (shownUnanswered && offline);
-}
+// The scrape's words for it, in English: the home translates them.
+constexpr const char* kNoConnectionText = "No network connection. Connect to the Internet and try again.";
+
+// Why games of a scrape failed, as its window and its notice say it. With no game that got art they
+// show the reason in place of the counts.
+struct ScrapeReason {
+    bool service = false;    // text is what the service itself said: a bad login, a used-up quota
+    bool offline = false;    // the device had no connection when last seen
+    bool answered = false;   // the service has answered since the last request that got no answer
+    std::string text;
+
+    // A game failed. A lookup gives its own words (why); a cover or extra medium that did not download
+    // has none. unanswered: the request got no answer; missing: as noConnection says. The first thing
+    // the service itself said stays for good, and takes the place of a request that got no answer.
+    // Else a missing connection counts before one: the request under way when Wi-Fi goes only times
+    // out, the next ones find no way out.
+    void failed(const std::string& why, bool unanswered, bool missing) {
+        if (service) return;
+        if (!unanswered && !missing) {
+            service = true;
+            offline = false;
+            text = why;
+            return;
+        }
+        offline = offline || missing;
+        answered = false;
+        if (text.empty()) text = why;
+    }
+
+    // The service knew a game or said it does not, or a download came: the connection is there.
+    void reached() {
+        offline = false;
+        answered = true;
+    }
+
+    // What to show ("" = nothing). Once the service answered again, one request that got no answer
+    // does not hide that the other games were not found (hits: games that got art).
+    std::string shown(int hits) const {
+        if (offline) return kNoConnectionText;
+        return !service && answered && hits == 0 ? std::string() : text;
+    }
+};
 
 // What a lookup was asked with. A game the service did not know is asked again once any of it
 // changes: another service, a search name typed since (Rename / Edit Title), the system's platform

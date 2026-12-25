@@ -2005,7 +2005,7 @@ void NanoMenu::scraperBgPoll(bool now) {
         mScrapeWhat = ended ? std::string() : p.what;
         mScrapeBps = ended ? 0.0 : p.bps;
         if (!p.status.empty() && mScrapeStatus != trDyn("Cancelling...")) mScrapeStatus = p.status;
-        if (!p.error.empty()) mScrapeError = scrapeErrorText(p.error);
+        mScrapeError = p.error.empty() ? std::string() : scrapeErrorText(p.error);   // it can go again: ScrapeReason
         if (died) mScrapeError = trDyn("The scrape stopped before it finished.");
     }
     mScrapeWasCancelled = p.cancelled;
