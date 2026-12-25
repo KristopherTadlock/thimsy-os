@@ -109,6 +109,7 @@ typedef struct {
     gs_target_choice custom_target; /* custom.target: Apply To (GS_TARGET_PRESET when unset) */
     gs_shape custom_crop;         /* custom.crop: Shape, for a custom preset on the native pixels */
     int crop_debug;               /* crop.debug: log each lock change */
+    int crop_border;              /* crop.border: read an emulator's border ring (on unless "off") */
 } ts_settings;
 
 /* Reads every shader key from st. Never fails: what is missing takes its default. */

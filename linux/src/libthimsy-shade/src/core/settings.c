@@ -77,6 +77,7 @@ void ts_settings_read(const ts_store* st, ts_settings* out) {
     out->custom_target = gs_custom_target_parse(get_shader_key(st, "custom.target"));
     out->custom_crop = gs_custom_crop_parse(get_shader_key(st, "custom.crop"));
     out->crop_debug = gs_parse_bool(get_shader_key(st, "crop.debug"), 0);
+    out->crop_border = gs_border_parse(get_shader_key(st, "crop.border"));
 
     /* 4:3 and 8:7 Cropped act only on a launched app, as Android's thimsySurfaceFilterTarget
      * requires sys.gammaos.nano.app_launched (the Linux launcher sets it at a launch and the

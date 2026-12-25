@@ -68,7 +68,9 @@
  *                                                  sys.gammaos.shader.status and
  *                                                  sys.thimsy.shader.reason
  *   grid <state...>                                the pixel grid's locks, pg_format_state's text,
- *                                                  e.g. "grid x=320/2.250/bilinear y=unlocked(bob)";
+ *                                                  e.g. "grid x=320/2.250/bilinear y=unlocked(bob)",
+ *                                                  with " border=held", "detail" or "same-size"
+ *                                                  after it while an emulator's ring is known;
  *                                                  sent on each lock change while
  *                                                  persist.gammaos.shader.crop.debug is on;
  *                                                  mirrored in sys.gammaos.shader.crop.state

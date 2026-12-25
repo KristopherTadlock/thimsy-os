@@ -6,6 +6,10 @@ Builds on: `pixel_grid_plan.md` (§6 detection, §6.4 tracker) and the build 49 
 Cube (wide spans, pause-icon islands, sharp-bilinear grids, PSP 1x), which are verified on the host but not yet in the
 repo.
 
+**An emulator that runs Thimsy's own shader says its frame itself**, in the ring that shader draws round
+its picture, and no table or detection is needed there: pixel_grid_plan.md section 19 (built 2026-12-24).
+What follows is for every other game.
+
 ## 1. Why
 
 Today each axis's grid is estimated from the picture alone: a continuous search for the spacing, then the origin. The

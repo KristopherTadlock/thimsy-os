@@ -1,4 +1,4 @@
-"""Runs ThimsySurfaceScaler's SkSL (Passes A, B and C) on Skia's CPU backend (skia-python) and
+"""Runs ThimsySurfaceScaler's SkSL (Passes A, B and C, and the line pass) on Skia's CPU backend (skia-python) and
 compares the results with ThimsyPixelGrid's C++ reference, as dump_reference.cpp wrote it
 (tests/unit/test_thimsy_pixel_grid.py). Needs skia-python and numpy.
 
@@ -75,6 +75,7 @@ def main():
     profile_sksl = tmpl % (EXACT_LINES, EXACT_LINES, EXACT_LINES, SAMPLE_LINES, SAMPLE_LINES,
                            DEAD_ZONE2, DEAD_ZONE1, SAMPLE_LINES, SAMPLE_LINES)
     fx_profile = effect(profile_sksl, "profile")
+    fx_lines = effect(raw_string(src, "kLinesSkSL"), "lines")
     fx_recon = effect(raw_string(src, "kReconSkSL"), "reconstruct")
     fx_taps = effect(raw_string(src, "kReconTapsSkSL"), "reconstruct taps")
     # The custom preset's Pass B, upright: reconUprightSkSL's own replacement, read from it.
@@ -101,6 +102,19 @@ def main():
                                  skia.SamplingOptions(skia.FilterMode.kNearest))
         linear = img.makeShader(skia.TileMode.kClamp, skia.TileMode.kClamp,
                                 skia.SamplingOptions(skia.FilterMode.kLinear))
+
+        # The line pass: rows and columns of the frame, byte for byte, each run at its first slot.
+        for columns, first, step, slot, count in ((0, 90, 0, 0, 1), (0, 629, 1, 3, 2), (1, 0, 0, 5, 1),
+                                                  (1, 7, 100, 6, 7), (1, 719, 1, 13, 2)):
+            out = run(fx_lines, 720, slot + count, {"run": [columns, first, step, slot]},
+                      {"image": nearest}, skia.kRGBA_8888_ColorType)
+            for i in range(count):
+                q = min(first + i * step, 719)
+                want = frame[:, q, :3] if columns else frame[q, :, :3]
+                got = np.rint(out[slot + i, :, :3] * 255).astype(np.uint8)
+                if not np.array_equal(got, want):
+                    print(f"{case} line pass: {'column' if columns else 'row'} {q} differs")
+                    failed = True
 
         # Pass A, through F16 as on the device.
         out = run(fx_profile, 720, PASS_A_ROWS, {"region": [0, 0, 720, 720]}, {"image": nearest},

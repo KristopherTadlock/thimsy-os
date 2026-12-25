@@ -13,7 +13,7 @@
 #           thimsy-session, thimsy-update (its unit tests and tools/mkupdate.py's), thimsy-eq,
 #           thimsy-btagent (and its program, where pkg-config finds dbus-1; skipped and said so
 #           elsewhere), thimsy-pdf-render, thimsy-charge, thimsy-sharefs, thimsy-stage,
-#           libthimsy-shade (check: the grid, the core and the crop; not check-gl), libthimsy-plane
+#           libthimsy-shade (check: the grid, the border ring, the core and the crop; not check-gl), libthimsy-plane
 #           (check, and check-shell, the hook over its fake libdrm, GBM, EGL and GLES, which its
 #           Makefile skips where pkg-config finds none of their headers) and overlay-z (check: the
 #           core's tests, no libdrm, GL or SDL; MEM_FLOOR_KB=0, as the guard replaces its own
