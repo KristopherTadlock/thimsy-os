@@ -39,7 +39,7 @@ Thimsy OS looks through the whole folder, copies everything it recognises to the
 
 ## Bundled
 
-- **C-BIOS 0.29a** for MSX (free, 2-clause BSD licence; the licence is in each machine folder and in NOTICE) is shipped in RetroArch's `system/Machines` (`MSX - C-BIOS`, `MSX2 - C-BIOS`, `MSX2+ - C-BIOS`). It runs MSX cartridge games. The real blueMSX `Machines` and `Databases` folders add disk support; installing them keeps the C-BIOS machines as they are.
+- **C-BIOS 0.29a** for MSX (free, 2-clause BSD licence; the licence is in each machine folder and in NOTICE) is shipped in RetroArch's `system/Machines` (`MSX - C-BIOS`, `MSX2 - C-BIOS`, `MSX2+ - C-BIOS`). It runs MSX cartridge games. The real blueMSX `Machines` and `Databases` folders add disk support; installing them keeps the C-BIOS machines as they are. On the Linux builds they are in the image, and Thimsy OS copies the files that are missing into that folder when an MSX game starts; a file you put there yourself is never replaced.
 
 ## Never installed
 

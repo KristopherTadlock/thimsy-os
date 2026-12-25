@@ -18,7 +18,21 @@ SCUMMVM_LICENSE = GPL-3.0+
 SCUMMVM_LICENSE_FILES = COPYING
 # SDL through sdl2-config / pkg-config, as for ppsspp: Thimsy's SDL2 or
 # sdl2-compat (thimsy-sdl2's choice, decision I43, SDL-PATCH).
-SCUMMVM_DEPENDENCIES = host-pkgconf thimsy-sdl2 libgles zlib libpng freetype
+SCUMMVM_DEPENDENCIES = host-pkgconf thimsy-sdl2 libgles zlib libpng freetype \
+	faad2 flac fluidsynth giflib jpeg libcurl libfribidi libmad libmpeg2 \
+	libogg libopenmpt libtheora libvorbis libvpx
+
+# What ScummVM's configure must find (CU-IMAGE-APPS-1), by the names its
+# config.mk gives them. It leaves a library it does not find out without
+# stopping, and with it every engine that needs one: the first image had no
+# Adventure Game Studio, Myst III, The Longest Journey, Wintermute and 13 more,
+# and no sound where a game's files are MP3, Ogg or FLAC. FluidSynth plays
+# General MIDI with the sound font ScummVM installs beside it. Not here, as
+# Buildroot has no package: liba52, libmpcdec, Sonivox and speech-dispatcher;
+# and SDL_net (its local web server), whose package needs Buildroot's own SDL2.
+SCUMMVM_LIBRARIES = \
+	CLOUD FAAD FLAC FLUIDSYNTH FREETYPE2 FRIBIDI GIF JPEG LIBCURL MAD MPEG2 \
+	OGG OPENGL_SHADERS OPENMPT PNG THEORADEC VORBIS VPX ZLIB
 
 # ScummVM's configure is its own, not autoconf, and stops at an option it does
 # not know (read at v2026.3.0). The SDL back end with OpenGL ES 2.
@@ -30,13 +44,28 @@ SCUMMVM_CONF_OPTS = \
 	--disable-debug \
 	--opengl-mode=gles2 \
 	--with-sdl-prefix=$(STAGING_DIR)/usr \
+	--with-libcurl-prefix=$(STAGING_DIR)/usr \
 	--disable-sparkle \
 	--disable-updates \
 	--disable-eventrecorder
 
+# Its output is kept for the check below.
 define SCUMMVM_CONFIGURE_CMDS
-	cd $(@D) && $(TARGET_CONFIGURE_OPTS) ./configure $(SCUMMVM_CONF_OPTS)
+	cd $(@D) && $(TARGET_CONFIGURE_OPTS) ./configure $(SCUMMVM_CONF_OPTS) \
+		> thimsy-configure.log 2>&1 || { cat thimsy-configure.log; exit 1; }
+	cat $(@D)/thimsy-configure.log
 endef
+
+# Every engine that is on by default stays on, with every library above.
+define SCUMMVM_CHECK_CONFIG
+	if grep 'Disabling engine' $(@D)/thimsy-configure.log; then \
+		echo "scummvm: configure left out the engines above (CU-IMAGE-APPS-1)"; exit 1; fi
+	for v in $(SCUMMVM_LIBRARIES); do \
+		grep -Eq "^USE_$$v *= *1" $(@D)/config.mk || { \
+			echo "scummvm: configure left USE_$$v off (CU-IMAGE-APPS-1)"; exit 1; }; \
+	done
+endef
+SCUMMVM_POST_CONFIGURE_HOOKS += SCUMMVM_CHECK_CONFIG
 
 define SCUMMVM_BUILD_CMDS
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D)

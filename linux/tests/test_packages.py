@@ -700,6 +700,92 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("-DUSING_FBDEV=ON", opts)
         self.assertIn("-DUSING_GLES2=ON", opts)
 
+    # ---- The first image's apps (CU-IMAGE-APPS) ----
+
+    def selects(self, pkg):
+        text = (LINUX / "package" / pkg / "Config.in").read_text(encoding="utf-8")
+        return set(re.findall(r"(?m)^\tselect BR2_PACKAGE_(\w+)", text))
+
+    def recipe(self, pkg):
+        mk = LINUX / "package" / pkg / (pkg + ".mk")
+        r = lp.Recipe(mk).vars
+        return r, set(r.get(lp.prefix_of(pkg) + "_DEPENDENCIES", "").split()), mk.read_text(encoding="utf-8")
+
+    def hook(self, text, name, point):
+        """The body of define `name`, which must hang on `point` and be able to stop the build."""
+        self.assertRegex(text, r"(?m)^\w+_" + point + r"_HOOKS \+= " + name + "$")
+        body = re.search(r"(?ms)^define " + name + r"\n(.*?)^endef", text).group(1)
+        self.assertIn("exit 1", body)
+        return body
+
+    def test_scummvm_keeps_every_default_engine(self):
+        """CU-IMAGE-APPS-1: 17 engines were left out for want of libraries, and configure said so and went on."""
+        libs = {"faad2", "flac", "fluidsynth", "giflib", "jpeg", "libcurl", "libfribidi", "libmad", "libmpeg2",
+                "libogg", "libopenmpt", "libtheora", "libvorbis", "libvpx"}
+        variables, deps, mk = self.recipe("scummvm")
+        self.assertLessEqual(libs, deps)
+        self.assertLessEqual({x.upper() for x in libs}, self.selects("scummvm"))
+        body = self.hook(mk, "SCUMMVM_CHECK_CONFIG", "POST_CONFIGURE")
+        self.assertIn("grep 'Disabling engine' $(@D)/thimsy-configure.log", body)
+        self.assertIn("$(SCUMMVM_LIBRARIES)", body)
+        self.assertIn("> thimsy-configure.log 2>&1", mk)
+        # Every library's name in config.mk, and what the engines need beside them.
+        self.assertEqual(set(variables["SCUMMVM_LIBRARIES"].split()), {
+            "CLOUD", "FAAD", "FLAC", "FLUIDSYNTH", "FREETYPE2", "FRIBIDI", "GIF", "JPEG", "LIBCURL", "MAD", "MPEG2",
+            "OGG", "OPENGL_SHADERS", "OPENMPT", "PNG", "THEORADEC", "VORBIS", "VPX", "ZLIB"})
+        # An --enable of a library would skip configure's own test of it; no engine is turned off.
+        self.assertNotRegex(variables["SCUMMVM_CONF_OPTS"], r"--enable-(?!release)|--disable-(engine|all)")
+
+    def test_cbios_is_androids_and_the_msx_core_brings_it(self):
+        """CU-IMAGE-APPS-2: without a BIOS in the image no MSX cartridge started."""
+        variables, _deps, mk = self.recipe("cbios")
+        upd = REPO / "mods" / "10-update-emulators.sh"
+        if upd.is_file():
+            text = upd.read_text(encoding="utf-8")
+            self.assertIn("/cbios-" + variables["CBIOS_VERSION"] + '.zip"', text)
+            sha = re.search(r'(?m)^CBIOS_SHA256="([0-9a-f]{64})"', text).group(1)
+            self.assertIn("sha256  " + sha + "  cbios-" + variables["CBIOS_VERSION"] + ".zip",
+                          (LINUX / "package/cbios/cbios.hash").read_text(encoding="utf-8"))
+        self.assertIn("CBIOS", self.selects("libretro-bluemsx"))
+        self.assertIn("cbios", self.recipe("libretro-bluemsx")[1])
+        # Nano copies <shippedSystemDir>/<core>/ into RetroArch's system folder.
+        header = (REPO / "nano/platform/linux/Launcher.h").read_text(encoding="utf-8")
+        shipped = re.search(r'shippedSystemDir = "([^"]+)"', header).group(1)
+        self.assertEqual(variables["CBIOS_MACHINES_DIR"], shipped + "/bluemsx/Machines")
+        for machine, roms in (("MSX", "main_msx1 logo_msx1"), ("MSX2", "main_msx2 logo_msx2 sub"),
+                              ("MSX2+", "main_msx2+ logo_msx2+ sub music")):
+            self.assertIn("$(call CBIOS_INSTALL_MACHINE," + machine + "," + roms + ")", mk)
+
+    def test_ppsspp_finds_fonts_for_what_its_own_lack(self):
+        """CU-IMAGE-APPS-3: its CMake looks for both quietly and builds without them."""
+        _vars, deps, mk = self.recipe("ppsspp")
+        self.assertLessEqual({"fontconfig", "libfribidi"}, deps)
+        self.assertLessEqual({"FONTCONFIG", "LIBFRIBIDI"}, self.selects("ppsspp"))
+        body = self.hook(mk, "PPSSPP_CHECK_TEXT_LIBRARIES", "POST_CONFIGURE")
+        for entry in ("Fontconfig_INCLUDE_DIR:PATH=/", "Fontconfig_LIBRARY:FILEPATH=/", "FRIBIDI_FOUND:INTERNAL=1"):
+            self.assertIn(entry, body)
+
+    def test_ppsspp_and_flycast_know_their_versions(self):
+        """CU-IMAGE-APPS-4: both ask git, and a tarball has none. The tag moves with the commit's pin."""
+        variables, _deps, mk = self.recipe("ppsspp")
+        self.assertEqual(variables["PPSSPP_GIT_TAG"], "v2.0")
+        self.assertIn(variables["PPSSPP_GIT_TAG"] + " tag's peeled commit", mk)
+        self.assertRegex(mk, r"(?m)^PPSSPP_PRE_CONFIGURE_HOOKS \+= PPSSPP_SET_VERSION$")
+        self.assertIn("#define PPSSPP_GIT_VERSION_NO_UPDATE 1", mk)
+        self.assertIn("$(PPSSPP_GIT_TAG)", self.hook(mk, "PPSSPP_CHECK_VERSION", "POST_BUILD"))
+        variables, _deps, mk = self.recipe("flycast")
+        self.assertEqual((variables["FLYCAST_GIT_TAG"], variables["FLYCAST_VERSION"]),
+                         ("v2.7", "5aa091fde632fb332c8d8c34e280d62dc951954c"))
+        self.assertRegex(mk, r"(?m)^FLYCAST_POST_PATCH_HOOKS \+= FLYCAST_SET_VERSION$")
+        self.assertIn("$(FLYCAST_GIT_TAG)", self.hook(mk, "FLYCAST_CHECK_VERSION", "POST_CONFIGURE"))
+
+    def test_the_pdf_viewer_has_popplers_encodings(self):
+        """CU-IMAGE-APPS-5: Buildroot's poppler comes without them."""
+        self.assertIn("POPPLER_DATA", self.selects("thimsy-pdf-render"))
+        self.assertIn("poppler-data", self.recipe("thimsy-pdf-render")[1])
+        body = self.hook(self.recipe("poppler-data")[2], "POPPLER_DATA_CHECK_INSTALL", "POST_INSTALL_TARGET")
+        self.assertIn("cMap/Adobe-Japan1/90ms-RKSJ-H", body)
+
     def test_melondsds_fetches_nothing_while_it_configures(self):
         """CU-FIRST-IMAGE-9: every source its CMake would clone is a hashed download at a full commit."""
         r = lp.Recipe(LINUX / "package/libretro-melondsds/libretro-melondsds.mk").vars

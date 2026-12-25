@@ -2,19 +2,41 @@ config BR2_PACKAGE_SCUMMVM
 	bool "scummvm"
 	depends on BR2_INSTALL_LIBSTDCPP
 	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_TOOLCHAIN_HAS_THREADS_NPTL # libvpx
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_7 # libopenmpt
+	depends on BR2_USE_MMU # fluidsynth
+	depends on BR2_USE_WCHAR # flac, fluidsynth
+	depends on !BR2_STATIC_LIBS # fluidsynth
 	depends on BR2_PACKAGE_HAS_LIBGLES
 	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 or sdl2-compat (SDL-PATCH, I43)
 	select BR2_PACKAGE_ZLIB
 	select BR2_PACKAGE_LIBPNG
 	select BR2_PACKAGE_FREETYPE
+	select BR2_PACKAGE_FAAD2
+	select BR2_PACKAGE_FLAC
+	select BR2_PACKAGE_FLUIDSYNTH
+	select BR2_PACKAGE_GIFLIB
+	select BR2_PACKAGE_JPEG
+	select BR2_PACKAGE_LIBCURL
+	select BR2_PACKAGE_LIBFRIBIDI
+	select BR2_PACKAGE_LIBMAD
+	select BR2_PACKAGE_LIBMPEG2
+	select BR2_PACKAGE_LIBOGG
+	select BR2_PACKAGE_LIBOPENMPT
+	select BR2_PACKAGE_LIBTHEORA
+	select BR2_PACKAGE_LIBVORBIS
+	select BR2_PACKAGE_LIBVPX
 	help
 	  ScummVM with its SDL back end and OpenGL ES 2, as the
-	  Android app's version. GPL-3.0+.
+	  Android app's version, and the libraries its default
+	  engines and the games' compressed sound need. GPL-3.0+.
 
 	  https://www.scummvm.org/
 
-comment "scummvm needs a toolchain w/ C++, threads"
-	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS
+comment "scummvm needs a toolchain w/ C++, NPTL, wchar, dynamic library, gcc >= 7"
+	depends on BR2_USE_MMU
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS_NPTL || \
+		!BR2_USE_WCHAR || BR2_STATIC_LIBS || !BR2_TOOLCHAIN_GCC_AT_LEAST_7
 
 comment "scummvm needs OpenGL ES"
 	depends on !BR2_PACKAGE_HAS_LIBGLES

@@ -15,5 +15,7 @@ LIBRETRO_BLUEMSX_SITE = $(call github,libretro,blueMSX-libretro,$(LIBRETRO_BLUEM
 LIBRETRO_BLUEMSX_LICENSE = GPL-2.0
 LIBRETRO_BLUEMSX_LICENSE_FILES = license.txt
 LIBRETRO_BLUEMSX_MAKEFILE = Makefile.libretro
+# Read at run time only (CU-IMAGE-APPS-2): with no machine the core starts nothing.
+LIBRETRO_BLUEMSX_DEPENDENCIES = cbios
 
 $(eval $(libretro-core-package))

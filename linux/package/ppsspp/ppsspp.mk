@@ -13,6 +13,8 @@
 # A git site, because the release tarballs GitHub makes leave out PPSSPP's submodules (FFmpeg, glslang,
 # SPIRV-Cross and others).
 PPSSPP_VERSION = 30ac244e064748164c2ea4a135a597761aa1ab63
+# The tag of that commit, which PPSSPP calls itself by (PPSSPP_SET_VERSION).
+PPSSPP_GIT_TAG = v2.0
 PPSSPP_SITE = https://github.com/hrydgard/ppsspp.git
 PPSSPP_SITE_METHOD = git
 PPSSPP_GIT_SUBMODULES = YES
@@ -21,8 +23,11 @@ PPSSPP_LICENSE_FILES = LICENSE.TXT
 # PPSSPP 2.0 left SDL2 for SDL3 and SDL3_ttf, and does not configure without
 # them: Thimsy's SDL3, with the same hook and rotation patches as its SDL2
 # (CU-FIRST-IMAGE-10). libcurl is for its HTTPS (the store, achievements): the
-# headers here, the library opened at run time.
-PPSSPP_DEPENDENCIES = host-pkgconf thimsy-sdl3 thimsy-sdl3-ttf libegl libgles zlib libpng libcurl
+# headers here, the library opened at run time. fontconfig finds the fonts for
+# what its own two lack (Japanese, Chinese, Korean, Thai, Hebrew, emoji), and
+# FriBidi orders text that mixes both directions (CU-IMAGE-APPS-3).
+PPSSPP_DEPENDENCIES = host-pkgconf thimsy-sdl3 thimsy-sdl3-ttf libegl libgles zlib libpng libcurl \
+	fontconfig libfribidi
 # GLES, no Vulkan on Mali (decision D11), the bundled FFmpeg, no X11 or
 # Wayland, its own parts linked in (Buildroot turns BUILD_SHARED_LIBS on).
 # USING_EGL off: PPSSPP's own EGL display, surface and swap know X11 and Wayland
@@ -46,6 +51,32 @@ PPSSPP_CONF_OPTS = \
 	-DHEADLESS=OFF \
 	-DUNITTEST=OFF \
 	-DSIMULATOR=OFF
+
+# PPSSPP takes its version from git, and the tarball has no .git: it called
+# itself "unknown" on its screens, in saved states and to RetroAchievements
+# ("PPSSPP/unknown"). git-version.cmake leaves a git-version.cpp alone that says
+# NO_UPDATE 1 (CU-IMAGE-APPS-4).
+define PPSSPP_SET_VERSION
+	printf '%s\n' '// Written by ppsspp.mk (CU-IMAGE-APPS-4).' \
+		'const char *PPSSPP_GIT_VERSION = "$(PPSSPP_GIT_TAG)";' \
+		'#define PPSSPP_GIT_VERSION_NO_UPDATE 1' > $(PPSSPP_BUILDDIR)/git-version.cpp
+endef
+PPSSPP_PRE_CONFIGURE_HOOKS += PPSSPP_SET_VERSION
+
+define PPSSPP_CHECK_VERSION
+	grep -qF 'PPSSPP_GIT_VERSION = "$(PPSSPP_GIT_TAG)"' $(PPSSPP_BUILDDIR)/git-version.cpp || { \
+		echo "ppsspp: the build wrote another version than $(PPSSPP_GIT_TAG) (CU-IMAGE-APPS-4)"; exit 1; }
+endef
+PPSSPP_POST_BUILD_HOOKS += PPSSPP_CHECK_VERSION
+
+# Its CMake only warns when either library is not found (CU-IMAGE-APPS-3).
+define PPSSPP_CHECK_TEXT_LIBRARIES
+	for v in Fontconfig_INCLUDE_DIR:PATH=/ Fontconfig_LIBRARY:FILEPATH=/ FRIBIDI_FOUND:INTERNAL=1; do \
+		grep -q "^$$v" $(PPSSPP_BUILDDIR)/CMakeCache.txt || { \
+			echo "ppsspp: configure did not find $${v%%[_:]*} (CU-IMAGE-APPS-3)"; exit 1; }; \
+	done
+endef
+PPSSPP_POST_CONFIGURE_HOOKS += PPSSPP_CHECK_TEXT_LIBRARIES
 
 # PPSSPP's CMake has no install rule for the SDL build: the binary and its
 # assets go to /usr/share/ppsspp, where it looks for assets/ beside itself.
