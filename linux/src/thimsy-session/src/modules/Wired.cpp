@@ -67,7 +67,10 @@ class WiredModule : public Module {
         if (value == "1" && !begun_) begin(ctx);
     }
 
-    void onUevent(Context& ctx, const Uevent&) override { lookSoon(ctx); }
+    void onUevent(Context& ctx, const Uevent&) override {
+        linkAgain();
+        lookSoon(ctx);
+    }
 
     void onFdReady(Context& ctx, int fd, int) override {
         char buf[8192];
@@ -103,6 +106,7 @@ class WiredModule : public Module {
 
     void onSleepStep(Context& ctx, SleepPhase, const std::string&) override {
         for (auto& a : adapters_) a.second.renew = true;
+        linkAgain();
         lookSoon(ctx);
     }
 
@@ -113,9 +117,18 @@ class WiredModule : public Module {
         std::string changes;   // carrier_changes when DHCP was started
         bool up = false;
         bool renew = false;    // ask for the address anew (a wake)
+        bool noLink = false;   // "link" was given up
         int failures = 0;      // of its scripts, one after the other
         bool waits = false;    // for kRetryTimer
     };
+
+    // The adapters whose "link" was given up are new again.
+    void linkAgain() {
+        for (auto& a : adapters_) {
+            if (a.second.noLink) a.second.ifindex.clear();
+            a.second.noLink = false;
+        }
+    }
 
     void begin(Context& ctx) {
         begun_ = true;
@@ -180,6 +193,7 @@ class WiredModule : public Module {
             }
             if (ifindex != a.ifindex) {
                 a.ifindex = ifindex;
+                a.noLink = false;
                 return run(ctx, name, "link");
             }
             if (cable && (!a.up || a.renew || changes != a.changes)) {
@@ -198,6 +212,7 @@ class WiredModule : public Module {
         Adapter& a = adapters_[name_];
         if (++a.failures > wired::kRetries) {
             a.failures = 0;
+            a.noLink = what_ == "link";
             ctx.log(job_ + ": given up until something changes");
             return;
         }

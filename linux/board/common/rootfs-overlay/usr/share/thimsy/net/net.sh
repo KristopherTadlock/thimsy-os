@@ -11,8 +11,9 @@
 # metric, and so has the route to its own subnet, for when both are the same
 # home network. The name servers and the proxy are its own too. Each network's name
 # servers are kept in $NET_RUN (resolv.wifi, resolv.ethN), so Wi-Fi's come
-# back when the cable goes. A wired network without a router keeps none:
-# Wi-Fi stays the one in use.
+# back when the cable goes. A wired network without a default route (no
+# router, or one the kernel refuses) keeps none: Wi-Fi stays the one in use,
+# in its own subnet too, whose addresses the cable's may be the same as.
 
 NET_RUN=$R/run/thimsy/net
 RESOLV=$R/etc/resolv.conf
@@ -24,10 +25,15 @@ net_wired() {
 	return 1
 }
 
-# net_metric IFACE: METRIC_OUT, its default route's metric.
+# net_metric IFACE: METRIC_OUT, the metric of its routes, and METRIC_BEHIND,
+# its subnet's while it has no default route: behind Wi-Fi's.
 net_metric() {
 	METRIC_OUT=600
-	net_wired "$1" && METRIC_OUT=10${1#eth}
+	METRIC_BEHIND=600
+	if net_wired "$1"; then
+		METRIC_OUT=10${1#eth}
+		METRIC_BEHIND=70${1#eth}
+	fi
 	return 0
 }
 
@@ -58,18 +64,60 @@ net_subnet() {
 	SUBNET_OUT=$_net/$2
 }
 
-# net_address IFACE IP PREFIX: the address, and the route to its subnet with
-# the interface's metric. The kernel's own has none, and the first one made
-# would win: Wi-Fi's, usually, with the cable in the same network.
-net_address() {
-	if net_subnet "$2" "$3"; then
-		net_metric "$1"
-		"$IP" addr replace "$2/$3" broadcast + dev "$1" noprefixroute 2>/dev/null &&
-			"$IP" route replace "$SUBNET_OUT" dev "$1" scope link src "$2" \
-				metric "$METRIC_OUT" 2>/dev/null
-	else
-		"$IP" addr replace "$2/$3" broadcast + dev "$1" 2>/dev/null
+# net_route ACTION NET IFACE METRIC [IP]: the route to NET, on the link itself.
+net_route() {
+	"$IP" route "$1" "$2" dev "$3" scope link ${5:+src "$5"} metric "$4" 2>/dev/null
+}
+
+# net_default IFACE IP ROUTER SUBNET PREFIX: the default route. The kernel takes
+# only a router it has a route to: one outside the subnet (a /32 lease's always
+# is) gets a route of its own first, as on Android. 0.0.0.0 and the address
+# itself, which it takes too, are no router.
+net_default() {
+	case $3 in
+	'' | 0.0.0.0 | "$2") return 1 ;;
+	esac
+	_host=
+	if ! net_subnet "$3" "$5" || [ "$SUBNET_OUT" != "$4" ]; then
+		_host=$3/32
+		net_route replace "$_host" "$1" "$METRIC_OUT" "$2" || :
 	fi
+	"$IP" route replace default via "$3" dev "$1" metric "$METRIC_OUT" 2>/dev/null && return 0
+	thimsy_log $TAG "no default route through $3"
+	[ -z "$_host" ] || net_route del "$_host" "$1" "$METRIC_OUT" || :
+	return 1
+}
+
+# net_address IFACE IP PREFIX ROUTER: the address, the route to its subnet and
+# the default route ("" for no router), with the interface's metric. False when
+# the address was not set. DEFAULT_OUT is 1 when the default route was. The
+# kernel's own subnet route has no metric, and the first one made would win:
+# Wi-Fi's, usually, with the cable in the same network. A wired subnet's route
+# starts behind Wi-Fi's and goes before it once there is a default route.
+net_address() {
+	DEFAULT_OUT=0
+	net_metric "$1"
+	_subnet=
+	if net_subnet "$2" "$3"; then
+		_subnet=$SUBNET_OUT
+		"$IP" addr replace "$2/$3" broadcast + dev "$1" noprefixroute 2>/dev/null &&
+			net_route replace "$_subnet" "$1" "$METRIC_BEHIND" "$2" || return 1
+	else
+		"$IP" addr replace "$2/$3" broadcast + dev "$1" 2>/dev/null || return 1
+	fi
+	net_default "$1" "$2" "$4" "$_subnet" "$3" && DEFAULT_OUT=1
+	[ "$METRIC_BEHIND" != "$METRIC_OUT" ] || return 0
+	# What a lease before this one set with the other metric goes.
+	if [ $DEFAULT_OUT = 1 ]; then
+		[ -z "$_subnet" ] || {
+			net_route replace "$_subnet" "$1" "$METRIC_OUT" "$2" &&
+				net_route del "$_subnet" "$1" "$METRIC_BEHIND"
+		}
+	else
+		[ -z "$_subnet" ] || net_route del "$_subnet" "$1" "$METRIC_OUT"
+		"$IP" route del default dev "$1" metric "$METRIC_OUT" 2>/dev/null
+	fi
+	return 0
 }
 
 # net_run_dir: true while $NET_RUN is a folder root owns and no link (D30net's

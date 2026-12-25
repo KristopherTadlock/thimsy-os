@@ -14,7 +14,8 @@
 # A network without them (no id_str, no file) is automatic. At CONNECTED:
 #   - the MTU: the network's, else the interface's own (D30net kept it);
 #   - static: udhcpc stopped (and waited for until it has ended), the
-#     address set (flush, then add), the default route through the gateway,
+#     address set (flush, then add), the default route through the gateway
+#     (one outside the network's subnet too, net.sh),
 #     the name servers from dns1 and dns2;
 #   - automatic: udhcpc started again on the interface with udhcpc.script,
 #     which keeps dns1 and dns2 instead of the lease's when they are given;
@@ -122,13 +123,8 @@ apply_mtu() {
 apply_static() {
 	stop_dhcp "$DHCP_PID"
 	"$IP" -4 addr flush dev "$IFACE" 2>/dev/null || :
-	net_address "$IFACE" "$C_ADDRESS" "$C_PREFIX" ||
+	net_address "$IFACE" "$C_ADDRESS" "$C_PREFIX" "$C_GATEWAY" ||
 		thimsy_warn $TAG "address $C_ADDRESS/$C_PREFIX not set on $IFACE"
-	if [ -n "$C_GATEWAY" ]; then
-		net_metric "$IFACE"
-		"$IP" route replace default via "$C_GATEWAY" dev "$IFACE" metric "$METRIC_OUT" 2>/dev/null ||
-			thimsy_log $TAG "no default route through $C_GATEWAY"
-	fi
 	{
 		printf '# %s: static on %s\n' "$TAG" "$IFACE"
 		for _n in $C_DNS1 $C_DNS2; do

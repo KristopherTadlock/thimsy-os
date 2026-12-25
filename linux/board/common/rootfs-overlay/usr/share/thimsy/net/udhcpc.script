@@ -8,10 +8,11 @@
 # router, dns, domain, mtu). As Buildroot's default.script: deconfig flushes
 # the interface's IPv4 addresses; bound and renew set the address, the default
 # route through the first router and the name servers (net.sh publishes those
-# of the network in use). Unlike it, a Wi-Fi network's manual DNS servers
-# (dns1, dns2 in wpa-action's /run/thimsy/net/active) are written instead of
-# the lease's, and the lease's MTU is set when the network names none, as
-# Android takes it (docs/linux/DECISIONS.md CU-NET-WIFI-3).
+# of the network in use; a wired one is in use only once it has that route).
+# Unlike it, a Wi-Fi network's manual DNS servers (dns1, dns2 in wpa-action's
+# /run/thimsy/net/active) are written instead of the lease's, and the lease's
+# MTU is set when the network names none, as Android takes it
+# (docs/linux/DECISIONS.md CU-NET-WIFI-3).
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 . "$R/usr/share/thimsy/net/net.sh"
 
@@ -49,8 +50,6 @@ bound | renew)
 	if [ "$1" = bound ]; then
 		"$IP" -4 addr flush dev "$interface" 2>/dev/null || :
 	fi
-	net_address "$interface" "$ip" "${mask:-24}" ||
-		thimsy_log $TAG "address $ip not set on $interface"
 	if [ -z "$A_MTU" ] && [ -n "${mtu:-}" ]; then
 		"$IP" link set dev "$interface" mtu "$mtu" 2>/dev/null || :
 	fi
@@ -60,12 +59,9 @@ bound | renew)
 	if net_wired "$interface" && [ -z "${mtu:-}" ]; then
 		"$IP" link set dev "$interface" mtu 1500 2>/dev/null || :
 	fi
-	net_metric "$interface"
-	for _r in ${router:-}; do
-		"$IP" route replace default via "$_r" dev "$interface" metric "$METRIC_OUT" 2>/dev/null ||
-			thimsy_log $TAG "no default route through $_r"
-		break
-	done
+	_r=${router:-}
+	net_address "$interface" "$ip" "${mask:-24}" "${_r%% *}" ||
+		thimsy_log $TAG "address $ip not set on $interface"
 	if [ -n "$A_DNS1$A_DNS2" ]; then
 		_ns="$A_DNS1 $A_DNS2"
 	else
@@ -74,7 +70,7 @@ bound | renew)
 	if ! net_run_dir; then
 		thimsy_warn $TAG "${NET_RUN#"$R"} is not root's own folder: no name servers for $interface"
 		NOLEASE=
-	elif net_wired "$interface" && [ -z "${router:-}" ]; then
+	elif net_wired "$interface" && [ "$DEFAULT_OUT" = 0 ]; then
 		rm -f "$SLOT"
 		net_publish
 	else

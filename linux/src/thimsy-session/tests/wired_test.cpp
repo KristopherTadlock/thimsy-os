@@ -240,6 +240,83 @@ TEST(Wired, AfterThreeMoreTriesAFailingScriptWaitsForAChange) {
     EXPECT_EQ(rig.svc.spawnedArgs(2).back(), "eth0 up");
 }
 
+namespace {
+
+// eth0's link fails until it is given up.
+void giveUpTheLink(Rig& rig) {
+    for (int i = 0; i <= wired::kRetries; ++i) {
+        ASSERT_EQ(rig.svc.spawnedArgs(2).back(), "eth0 link");
+        rig.svc.finish(rig.svc.spawned.size() - 1, 1);
+        rig.advance(wired::kRetryMs);
+    }
+    ASSERT_EQ(rig.svc.spawned.size(), 1u + wired::kRetries);
+    ASSERT_TRUE(rig.svc.logged("eth0 link: given up until something changes"));
+}
+
+}  // namespace
+
+TEST(Wired, ALinkGivenUpIsTriedAgainAtAWake) {
+    Rig rig;
+    adapter(rig, "eth0", 5, "", 0);
+    startUp(rig);
+    giveUpTheLink(rig);
+    const size_t n = rig.svc.spawned.size();
+    rig.wake();
+    rig.advance(wired::kSettleMs);
+    ASSERT_EQ(rig.svc.spawned.size(), n + 1);
+    adapter(rig, "eth0", 5, "1", 1);   // the same adapter, its link up now
+    rig.svc.finish(n, 0);
+    rig.svc.finish(n + 1, 0);
+    const Runs runs = rig.svc.spawnedArgs(2);
+    EXPECT_EQ(Runs(runs.begin() + n, runs.end()), (Runs{"eth0 link", "eth0 up"}));
+    changed(rig);   // it is no longer one that was given up
+    EXPECT_EQ(rig.svc.spawned.size(), n + 2);
+}
+
+TEST(Wired, ALinkGivenUpIsTriedAgainWhenAnInterfaceComesAndMayBeGivenUpAgain) {
+    Rig rig;
+    adapter(rig, "eth0", 5, "", 0);
+    startUp(rig);
+    giveUpTheLink(rig);
+    const size_t n = rig.svc.spawned.size();
+    changed(rig);
+    for (size_t i = n; i < rig.svc.spawned.size(); ++i) {
+        rig.svc.finish(i, 1);
+        rig.advance(wired::kRetryMs);
+    }
+    EXPECT_EQ(rig.svc.spawned.size(), 2 * n);
+    EXPECT_EQ(rig.svc.spawnedArgs(2).back(), "eth0 link");
+}
+
+TEST(Wired, ALinkGivenUpIsNotTriedAtEveryNetlinkMessage) {
+    // A Wi-Fi scan gives them too: it would never end.
+    Rig rig;
+    rig.svc.realHw = true;
+    adapter(rig, "eth0", 5, "", 0);
+    startUp(rig);
+    giveUpTheLink(rig);
+    const size_t n = rig.svc.spawned.size();
+    ASSERT_EQ(rig.svc.watched.size(), 1u);
+    rig.host->fdReady(*rig.svc.watched.begin());
+    rig.advance(wired::kSettleMs);
+    EXPECT_EQ(rig.svc.spawned.size(), n);
+}
+
+TEST(Wired, ALinkGivenUpAndPluggedInAgainIsAnAdapterLikeAnyOther) {
+    Rig rig;
+    adapter(rig, "eth0", 5, "", 0);
+    startUp(rig);
+    giveUpTheLink(rig);
+    const size_t n = rig.svc.spawned.size();
+    adapter(rig, "eth0", 6, "1", 1);
+    changed(rig);
+    rig.svc.finish(n, 0);
+    rig.svc.finish(n + 1, 0);
+    changed(rig);
+    const Runs runs = rig.svc.spawnedArgs(2);
+    EXPECT_EQ(Runs(runs.begin() + n, runs.end()), (Runs{"eth0 link", "eth0 up"}));
+}
+
 TEST(Wired, AScriptThatCouldNotStartIsTriedAgainAndHoldsNoOtherAdapterUp) {
     Rig rig;
     adapter(rig, "eth0", 5, "0", 1);

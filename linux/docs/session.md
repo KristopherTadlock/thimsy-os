@@ -1572,9 +1572,11 @@ address by itself while its cable is in, as on Android. No verb, no setting.
   adapter, `up` when the cable is in (`udhcpc`, its pid in `/run/udhcpc.ethN.pid`), `down` when the
   cable or the adapter is out. They log to `/run/thimsy/log/boot.log` (stray output goes to
   `session-tools.log`). One still running after 30 s is ended. One that failed is tried again after
-  5 s, three times, then at the next change.
+  5 s, three times, then at the next change: for a `link`, whose adapter shows no cable, a `net` uevent
+  or a wake.
 - **Sleep.** A `PostWake` step at Wi-Fi's rank asks for every address anew. Airplane mode does nothing.
-- **Which network is in use** is `net.sh`'s and the route metrics' (100+N before Wi-Fi's 600).
+- **Which network is in use** is `net.sh`'s and the route metrics' (100+N before Wi-Fi's 600;
+  the subnet of a cable without a default route 700+N, behind it).
 
 Tests: `tests/wired_test.cpp`, and the scripts' in `linux/tests/test_net_scripts.py`.
 

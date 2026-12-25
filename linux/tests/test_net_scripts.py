@@ -14,7 +14,8 @@ test_rcs.py's fake root and fake tools:
   * udhcpc.script: the lease's address, route and DNS, a network's manual DNS kept, the lease's MTU
     only when the network names none;
   * the wired network (CU-FIRST-BOOT-9 to 11): wired-action's link, up and down, its lease before
-    Wi-Fi's (metric, name servers, no proxy) and Wi-Fi's back when the cable goes.
+    Wi-Fi's (metric, name servers, no proxy) and Wi-Fi's back when the cable goes, or has no default
+    route; a router outside the subnet.
 
 And the wpa_cli fragment.
 
@@ -386,6 +387,22 @@ class TestWpaAction(NetCase):
         self.assertIn("ip=dhcp\n", active)
         self.assertIn("dns1=8.8.8.8\n", active)
 
+    def test_static_gateway_outside_the_subnet(self) -> None:
+        self.conf(HOME_HEX, ip="static", address="10.0.0.7", prefix="24", gateway="10.0.9.1")
+        self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": HOME_HEX})
+        self.assertEqual([a for a in self.ip_calls() if a[0] == "route"],
+                         [["route", "replace", "10.0.0.0/24", "dev", "wlan0", "scope", "link", "src", "10.0.0.7",
+                           "metric", "600"],
+                          ["route", "replace", "10.0.9.1/32", "dev", "wlan0", "scope", "link", "src", "10.0.0.7",
+                           "metric", "600"],
+                          ["route", "replace", "default", "via", "10.0.9.1", "dev", "wlan0", "metric", "600"]])
+
+    def test_static_without_a_gateway(self) -> None:
+        self.conf(HOME_HEX, ip="static", address="10.0.0.7", prefix="24")
+        self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": HOME_HEX})
+        self.assertEqual([a[2] for a in self.ip_calls() if a[0] == "route"], ["10.0.0.0/24"])
+        self.assertNotIn("no default route", self.w.boot_log())
+
     def test_apply_does_nothing_when_already_applied(self) -> None:
         self.conf(HOME_HEX, ip="static", address="10.0.0.9", prefix="8")
         self.action("wlan0", "APPLY", HOME_HEX)
@@ -512,6 +529,18 @@ class TestUdhcpcScript(NetCase):
         self.assertIn("search lan", lines)
         self.assertEqual([l for l in lines if l.startswith("nameserver")],
                          ["nameserver 192.168.1.1", "nameserver 9.9.9.9"])
+
+    def test_a_router_outside_the_subnet_gets_a_route_first(self) -> None:
+        for mask in ("32", "24"):
+            with self.subTest(mask=mask):
+                before = len(self.args_of("ip"))
+                self.script("bound", mask=mask, router="192.168.9.1")
+                routes = [a for a in self.args_of("ip")[before:] if a[0] == "route"]
+                self.assertEqual(routes[-2:],
+                                 [["route", "replace", "192.168.9.1/32", "dev", "wlan0", "scope", "link",
+                                   "src", "192.168.1.20", "metric", "600"],
+                                  ["route", "replace", "default", "via", "192.168.9.1", "dev", "wlan0",
+                                   "metric", "600"]])
 
     def test_manual_dns_and_mtu_kept(self) -> None:
         self.w.write("run/thimsy/net/active", "iface=wlan0\nip=dhcp\ndns1=8.8.8.8\ndns2=\nmtu=1400\n")
@@ -646,11 +675,76 @@ class TestWired(NetCase):
         self.assertEqual([a for a in self.args_of("ip") if a[:3] == ["route", "replace", "default"] and "eth0" in a],
                          [])
 
+    def routes(self) -> List[List[str]]:
+        """The IPv4 routes the scripts' ip calls leave: [NET, DEV, METRIC], the first in use first."""
+        out: List[List[str]] = []
+        for a in self.args_of("ip"):
+            if a[0] == "route":
+                r = [a[2], a[a.index("dev") + 1], a[a.index("metric") + 1]]
+                if r in out:
+                    out.remove(r)
+                if a[1] == "replace":
+                    out.append(r)
+            elif a[:3] == ["-4", "addr", "flush"]:
+                out = [r for r in out if r[1] != a[4]]
+        return sorted(out, key=lambda r: (r[0], int(r[2])))
+
+    HOME = {"interface": "eth0", "ip": "192.168.1.77", "mask": "24", "router": "192.168.1.1",
+            "dns": "192.168.1.1", "domain": "", "mtu": ""}   # the cable in the range WLAN has
+
+    def test_a_cable_without_a_router_leaves_wifi_its_own_subnet(self) -> None:
+        for router in ("", "0.0.0.0", "192.168.1.77"):
+            with self.subTest(router=router):
+                self.lease("bound", self.WLAN)
+                self.lease("bound", self.HOME, router=router, dns="")
+                self.assertEqual(self.routes(), [["192.168.1.0/24", "wlan0", "600"], ["192.168.1.0/24", "eth0", "700"],
+                                                 ["default", "wlan0", "600"]])
+                self.assertEqual(self.servers(), ["192.168.1.1"])
+
+    def test_a_renewal_that_brings_or_loses_the_router(self) -> None:
+        self.lease("bound", self.WLAN)
+        self.lease("bound", self.HOME, router="")
+        behind = self.routes()
+        self.lease("renew", self.HOME, dns="192.168.1.9")
+        self.assertEqual(self.routes(), [["192.168.1.0/24", "eth0", "100"], ["192.168.1.0/24", "wlan0", "600"],
+                                         ["default", "eth0", "100"], ["default", "wlan0", "600"]])
+        self.assertEqual(self.servers(), ["192.168.1.9"])
+        self.lease("renew", self.HOME, router="")
+        self.assertEqual(self.routes(), behind)
+        self.assertEqual(self.servers(), ["192.168.1.1"])
+
+    def test_a_wired_router_outside_the_subnet(self) -> None:
+        self.lease("bound", self.WLAN)
+        for mask, router, subnet in (("32", "10.0.0.1", []), ("24", "10.0.9.1", [["10.0.0.0/24", "eth0", "100"]])):
+            with self.subTest(mask=mask):
+                self.lease("bound", self.ETH, mask=mask, router=router)
+                self.assertEqual([r for r in self.routes() if r[1] == "eth0"],
+                                 subnet + [[router + "/32", "eth0", "100"], ["default", "eth0", "100"]])
+                self.assertEqual(self.servers(), ["10.0.0.1"])
+
+    def test_a_default_route_the_kernel_refuses_leaves_wifi_in_use(self) -> None:
+        self.lease("bound", self.WLAN)
+        fake_tool(self.w, "ip", 'case "$*" in "route replace default "*eth0*) exit 2 ;; esac\nexit 0\n')
+        self.props(**{"persist.thimsy.net.proxy": ""})
+        for lease in (dict(self.HOME), dict(self.HOME, mask="32")):
+            with self.subTest(mask=lease["mask"]):
+                before = len(self.args_of("ip"))
+                self.lease("bound", lease, dns="192.168.1.9")
+                ran = [a for a in self.args_of("ip")[before:] if a[0] == "route"]
+                self.assertIn(["route", "del", "default", "dev", "eth0", "metric", "100"], ran)
+                if lease["mask"] == "24":
+                    self.assertEqual([a[-1] for a in ran if a[:3] == ["route", "replace", "192.168.1.0/24"]], ["700"])
+                else:
+                    self.assertIn(["route", "del", "192.168.1.1/32", "dev", "eth0", "scope", "link",
+                                   "metric", "100"], ran)
+                self.assertEqual(self.servers(), ["192.168.1.1"])
+                self.assertFalse((self.w.root / "run/thimsy/net/resolv.eth0").exists())
+        self.assertIn("no default route through 192.168.1.1", self.w.boot_log())
+
     def test_the_cable_goes_before_wifi_inside_one_home_network_too(self) -> None:
         self.lease("bound", self.WLAN)
         self.lease("bound", self.WLAN, interface="eth0", ip="192.168.1.30")
-        subnet = [a for a in self.args_of("ip") if a[:3] == ["route", "replace", "192.168.1.0/24"]]
-        self.assertEqual([(a[a.index("dev") + 1], a[-1]) for a in subnet], [("wlan0", "600"), ("eth0", "100")])
+        self.assertEqual(self.routes()[:2], [["192.168.1.0/24", "eth0", "100"], ["192.168.1.0/24", "wlan0", "600"]])
         # The kernel makes none itself: its route has metric 0.
         self.assertEqual([a[-1] for a in self.args_of("ip") if a[:2] == ["addr", "replace"]], ["noprefixroute"] * 2)
 
@@ -684,9 +778,9 @@ class TestWired(NetCase):
 
     def test_two_adapters_have_routes_of_their_own(self) -> None:
         self.lease("bound", self.ETH)
-        self.lease("bound", self.ETH, interface="eth1", router="10.0.1.1", dns="10.0.1.1")
-        metrics = [a[-1] for a in self.args_of("ip") if a[:2] == ["route", "replace"]]
-        self.assertEqual(metrics, ["100", "100", "101", "101"])   # its subnet's, and the default one
+        self.lease("bound", self.ETH, interface="eth1", ip="10.0.1.20", router="10.0.1.1", dns="10.0.1.1")
+        self.assertEqual(self.routes(), [["10.0.0.0/24", "eth0", "100"], ["10.0.1.0/24", "eth1", "101"],
+                                         ["default", "eth0", "100"], ["default", "eth1", "101"]])
         self.assertEqual(self.servers(), ["10.0.0.1"])
 
     def test_only_a_wired_name(self) -> None:

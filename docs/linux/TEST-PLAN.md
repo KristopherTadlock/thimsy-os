@@ -673,6 +673,8 @@ A system of the image's list cannot be deleted in Game Systems, so the checks ne
 - [ ] 7. An adapter that resets its link when its MTU is set (DHCP option 26): one more start at most, not a loop.
 - [ ] 8. A new card's first start with the cable in: the wizard has the network before the games drive is ready.
 - [ ] 9. Android (the Cube with an adapter): what Nano's pages say today, for `wiredAddresses`.
+- [ ] 10. With Wi-Fi on, the cable to a computer whose DHCP server gives no router, in the range Wi-Fi has (192.168.1.x): the Internet and the house stay Wi-Fi's (`ip route get` of Wi-Fi's router says `dev wlan0`; the cable's subnet has metric 700).
+- [ ] 11. A DHCP server that gives a /32, or a router outside the subnet, on the cable and on Wi-Fi: `ip route` has the router's own route and the default one, and the Internet Connection Test passes.
 
 ## Keep Running in Background (parity item 19, KEEPRUN): host-tested, no device yet; the marker ships off
 

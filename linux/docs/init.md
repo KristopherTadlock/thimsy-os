@@ -39,7 +39,8 @@ linux/board/common/rootfs-overlay/
   usr/share/thimsy/net/wpa-action  wpa_cli's action script: a network's settings at each connection
   usr/share/thimsy/net/wired-action  thimsy-session's: a USB Ethernet adapter's link and DHCP
   usr/share/thimsy/net/udhcpc.script  udhcpc's script: address, route, DNS (manual DNS kept), MTU
-  usr/share/thimsy/net/net.sh      what these three share: the network in use, its DNS and proxy
+  usr/share/thimsy/net/net.sh      what these three share: addresses and routes, the network in use,
+                                   its DNS and proxy
 linux/board/rk3566/common/
   rootfs-overlay/usr/share/thimsy/family/rk3566/hook
   README.md                        governors, sleep, ALSA notes

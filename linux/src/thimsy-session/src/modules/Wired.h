@@ -24,6 +24,8 @@
 //   - Nothing polls. A burst of messages gives one look, kSettleMs after the first. A script still
 //     running after 30 s is ended.
 //   - A script that failed is tried again after 5 s, three times; then the next change is waited for.
+//     A link that could not be set up shows no cable, so for it that is an interface coming or going
+//     (a "net" uevent) or a wake; not a netlink message, which every Wi-Fi scan gives too.
 //   - Root alone steers it: the names come from the kernel and no request or key is read but those
 //     two, which only decide when it starts.
 #pragma once
