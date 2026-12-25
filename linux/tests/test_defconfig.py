@@ -504,6 +504,9 @@ class CommittedTree(unittest.TestCase):
             self.assertEqual(defconfig.y_symbol(hw, r"^BR2_TOOLCHAIN_EXTERNAL_HEADERS_(\d+_\d+)$"),
                              defconfig.y_symbol(tier, r"^BR2_KERNEL_HEADERS_(\d+_\d+)$"))
             self.assertFalse(hw.is_y("BR2_TOOLCHAIN_BUILDROOT_GLIBC"))
+            # Buildroot takes RPC for granted in an external glibc; the SDK's has none.
+            self.assertIn("# BR2_TOOLCHAIN_EXTERNAL_INET_RPC is not set",
+                          (LINUX / "configs" / (t.name + "_defconfig")).read_text(encoding="utf-8"))
 
     def test_info_and_list(self):
         code, out, _ = run_main("--info", "thimsy_rk3566_hw")
