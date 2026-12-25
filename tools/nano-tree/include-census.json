@@ -5159,6 +5159,17 @@
     "stub:compat/stubs/include/ui/DisplayState.h"
    ]
   },
+  "shade/BorderGrid.c": {
+   "includes": [
+    "nano:shade/BorderGrid.h"
+   ]
+  },
+  "shade/BorderGrid.h": {
+   "includes": [
+    "nano:shade/PixelGrid.h",
+    "nano:shade/ThimsyGridBorder.h"
+   ]
+  },
   "shade/GlobalShaderModel.h": {
    "includes": [
     "nano:shade/GlobalShaderParams.inc"
@@ -5190,6 +5201,11 @@
    "includes": [
     "nano:shade/ShadeCompile.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "shade/ThimsyGridBorder.c": {
+   "includes": [
+    "nano:shade/ThimsyGridBorder.h"
    ]
   },
   "shade/gl/ShadeGlRunner.c": {

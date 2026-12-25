@@ -1,3 +1,3974 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
+new file mode 100644
+index 00000000000..90a960634b4
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
+@@ -0,0 +1,960 @@
++/*
++ * Copyright (C) 2026 GammaOS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoLaunch.h"
++#include "NanoJson.h"
++#include "nano_test_fs.h"
++
++#include <dirent.h>
++#include <stdio.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cctype>
++#include <cstring>
++#include <fstream>
++#include <set>
++#include <sstream>
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++using namespace nanolaunch;
++namespace njson = android::njson;
++
++namespace {
++
++// ---------------------------------------------------------------------------------------------
++// Frozen copies of the launch builders as they were before NanoLaunch (test 22), used to prove
++// that ordinary ROM paths still produce byte-identical intents.
++// ---------------------------------------------------------------------------------------------
++
++std::string oldEncodeSeg(const std::string& in) {
++    std::string o;
++    for (char c : in) {
++        if (c == ' ') o += "%20";
++        else if (c == '(') o += "%28";
++        else if (c == ')') o += "%29";
++        else if (c == '&') o += "%26";
++        else if (c == '+') o += "%2B";
++        else if (c == '!') o += "%21";
++        else if (c == '\'') o += "%27";
++        else o += c;
++    }
++    return o;
++}
++
++// NanoMenuXmb.cpp buildSafTree (known prefixes; the overlay copy is identical for those).
++std::string oldSafUri(const std::string& fullRomPath) {
++    std::string filename = fullRomPath;
++    { size_t ls = filename.rfind('/'); if (ls != std::string::npos) filename = filename.substr(ls + 1); }
++    std::string outFilename = oldEncodeSeg(filename);
++    std::string volumeId = "primary", relPath, work;
++    bool external = false;
++    if (fullRomPath.rfind("/data/media/0/", 0) == 0) relPath = fullRomPath.substr(14);
++    else if (fullRomPath.rfind("/sdcard/", 0) == 0) relPath = fullRomPath.substr(8);
++    else if (fullRomPath.rfind("/storage/emulated/0/", 0) == 0) relPath = fullRomPath.substr(20);
++    else if (fullRomPath.rfind("/mnt/media_rw/", 0) == 0) { work = fullRomPath.substr(14); external = true; }
++    else if (fullRomPath.rfind("/storage/", 0) == 0) { work = fullRomPath.substr(9); external = true; }
++    if (external) {
++        size_t sl1 = work.find('/');
++        if (sl1 != std::string::npos) {
++            volumeId = work.substr(0, sl1);
++            size_t lastSl = work.rfind('/');
++            relPath = (lastSl > sl1) ? work.substr(sl1 + 1, lastSl - sl1 - 1) : "";
++        }
++    } else {
++        size_t lastSl = relPath.rfind('/');
++        relPath = (lastSl != std::string::npos) ? relPath.substr(0, lastSl) : "";
++    }
++    std::string relDir;
++    size_t pos = 0;
++    while (pos <= relPath.size()) {
++        size_t sl = relPath.find('/', pos);
++        std::string seg = relPath.substr(pos, (sl == std::string::npos ? relPath.size() : sl) - pos);
++        if (!seg.empty()) { if (!relDir.empty()) relDir += "%2F"; relDir += oldEncodeSeg(seg); }
++        if (sl == std::string::npos) break;
++        pos = sl + 1;
++    }
++    std::string treeRoot = volumeId + "%3A" + relDir;
++    return "content://com.android.externalstorage.documents/tree/" + treeRoot + "/document/" +
++           treeRoot + "%2F" + outFilename;
++}
++
++std::string oldSpaceSplitTabbed(const std::string& intent) {
++    std::string tab;
++    const char* p = intent.c_str();
++    while (*p) {
++        while (*p == ' ') p++;
++        if (!*p) break;
++        if (!tab.empty()) tab += '\t';
++        const char* s = p;
++        while (*p && *p != ' ') p++;
++        tab.append(s, p - s);
++    }
++    return tab;
++}
++
++// launchXmbGame, system list.
++std::string oldHomeIntent(const std::string& tmpl, const std::string& args, const std::string& uri,
++                          const std::string& path) {
++    std::string intent = tmpl;
++    if (!args.empty()) intent += " " + args;
++    auto subst = [&](const char* token, const std::string& val) {
++        size_t p, tl = strlen(token);
++        while ((p = intent.find(token)) != std::string::npos) intent.replace(p, tl, val);
++    };
++    subst("{file.uri}", uri);
++    subst("{file.path}", path);
++    subst("{file.mime}", "application/octet-stream");
++    return oldSpaceSplitTabbed(intent);
++}
++
++// launchXmbGame, Recently Played: first {file.uri} only.
++std::string oldRecentsIntent(const std::string& tmpl, const std::string& uri) {
++    std::string intent = tmpl;
++    size_t pos = intent.find("{file.uri}");
++    if (pos != std::string::npos) intent.replace(pos, 10, uri);
++    return oldSpaceSplitTabbed(intent);
++}
++
++// overlayLaunchGame: the `am start` argument string (first {file.uri} only, shell-quoted).
++std::string oldOverlayArgs(const std::string& tmpl, const std::string& uri) {
++    std::string intent = tmpl;
++    size_t pos = intent.find("{file.uri}");
++    if (pos != std::string::npos) intent.replace(pos, 10, shellQuote(uri));
++    return intent;
++}
++
++// mupenDirectIntent's join.
++std::string oldMupenJoin(const std::vector<std::string>& tok, bool tabbed) {
++    std::string out;
++    for (size_t i = 0; i < tok.size(); i++) {
++        if (tabbed) {
++            if (i) out += '\t';
++            out += tok[i];
++        } else {
++            if (i) out += ' ';
++            if (tok[i] == "-es") { out += "--es"; continue; }
++            out += (tok[i].compare(0, 1, "-") == 0) ? tok[i] : shellQuote(tok[i]);
++        }
++    }
++    return out;
++}
++
++// NanoMenuPS3EmuCatalog.cpp normalizeWs: how a Daijishou template becomes launchIntent.
++std::string normalizeWs(const std::string& in) {
++    std::string s;
++    bool sp = false;
++    for (char c : in) {
++        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') sp = true;
++        else { if (sp && !s.empty()) s += ' '; sp = false; s += c; }
++    }
++    return s;
++}
++
++// ---------------------------------------------------------------------------------------------
++
++// The argv /bin/sh makes of an argument string (each arg terminated by \x1f).
++std::string shellArgv(const std::string& args) {
++    std::string cmd = "printf '%s\\037' " + args;
++    std::string out;
++    FILE* f = popen(cmd.c_str(), "r");
++    if (!f) return "<popen failed>";
++    char buf[4096];
++    size_t n;
++    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
++    pclose(f);
++    return out;
++}
++
++std::string argvOf(const std::vector<std::string>& toks) {
++    std::string out;
++    for (const auto& t : toks) out += t + '\x1f';
++    return out;
++}
++
++std::string exeDir() {
++    char buf[4096];
++    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
++    if (n <= 0) return ".";
++    buf[n] = 0;
++    std::string p = buf;
++    size_t sl = p.rfind('/');
++    return sl == std::string::npos ? "." : p.substr(0, sl);
++}
++
++std::string daijishouDir() {
++    if (const char* e = getenv("NANO_DAIJISHOU_DIR")) return e;
++    return exeDir() + "/ps3xmb/daijishou";
++}
++
++struct Template {
++    std::string where;
++    std::string tmpl;
++};
++
++// Standalone (non-RetroArch-core) templates: the ones a system's launchIntent carries.
++std::vector<Template> bundledTemplates() {
++    std::vector<Template> out = {
++        {"kXmbSystemDefs N64", "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
++        {"kXmbSystemDefs NDS", "-a me.magnum.melonds.dev.LAUNCH_ROM -n me.magnum.melondualds/me.magnum.melonds.ui.emulator.EmulatorActivity -e uri {file.uri}"},
++        {"kXmbSystemDefs PSP", "-n org.ppsspp.ppsspp/.PpssppActivity -a android.intent.action.VIEW -d {file.uri} -t application/octet-stream --activity-clear-task --activity-clear-top"},
++        {"kXmbSystemDefs DC", "-n com.flycast.emulator/com.flycast.emulator.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
++    };
++    const std::string dir = daijishouDir();
++    DIR* d = opendir(dir.c_str());
++    if (!d) return out;
++    std::vector<std::string> files;
++    for (dirent* e = readdir(d); e; e = readdir(d)) {
++        std::string n = e->d_name;
++        if (n.size() > 5 && n.compare(n.size() - 5, 5, ".json") == 0) files.push_back(n);
++    }
++    closedir(d);
++    std::sort(files.begin(), files.end());
++    for (const auto& n : files) {
++        std::ifstream f(dir + "/" + n);
++        std::stringstream ss;
++        ss << f.rdbuf();
++        njson::Value root;
++        if (!njson::parse(ss.str(), &root) || !root.isObject()) continue;
++        const njson::Value* pl = root.find("playerList");
++        if (!pl || !pl->isArray()) continue;
++        for (const njson::Value& p : pl->arr) {
++            if (!p.isObject()) continue;
++            std::string am = normalizeWs(p.getString("amStartArguments"));
++            // {file.content} and quoted tokens are newer than the old builders these compare against
++            // (see NanoLaunchFileId, NanoLaunchQuoted).
++            if (am.empty() || usesFileContent(am, "") || am.find('"') != std::string::npos) continue;
++            out.push_back({n + ": " + p.getString("name"), am});
++        }
++    }
++    return out;
++}
++
++int count(const std::string& s, const std::string& sub) {
++    int c = 0;
++    for (size_t p = s.find(sub); p != std::string::npos; p = s.find(sub, p + sub.size())) c++;
++    return c;
++}
++
++std::vector<std::string> tokensOf(const std::string& tmpl, const std::string& args,
++                                  const std::string& uri, const std::string& path) {
++    LaunchVars v;
++    v.fileUri = uri;
++    v.filePath = path;
++    std::vector<std::string> t;
++    EXPECT_TRUE(buildLaunchIntent(tmpl, args, v, t));
++    return t;
++}
++
++}  // namespace
++
++// ---------------------------------------------------------------------------------------------
++// Equivalence: every bundled template, ordinary ROM paths.
++// ---------------------------------------------------------------------------------------------
++
++TEST(NanoLaunchEquivalence, BundledTemplatesFound) {
++    // 4 built-in + the Daijishou catalogue (several hundred players).
++    EXPECT_GT(bundledTemplates().size(), 400u) << "Daijishou dir: " << daijishouDir();
++}
++
++TEST(NanoLaunchEquivalence, SafUriUnchangedForOrdinaryNames) {
++    for (const char* p : {"/storage/emulated/0/ROMs/psx/Game.chd", "/data/media/0/ROMs/psx/Game.chd",
++                          "/sdcard/ROMs/nes/Super Mario Bros. (World).nes",
++                          "/sdcard/ROMs/gba/sub dir/Pokemon - Emerald (USA).gba",
++                          "/mnt/media_rw/1234-ABCD/ROMs/psx/Game.chd",
++                          "/storage/1234-ABCD/Roms/n64/Mario Kart 64 (USA).z64",
++                          "/sdcard/ROMs/snes/Tom & Jerry + Friends! 'Rev 1'.sfc",
++                          "/sdcard/ROMs/psx/Game.chd" /* top level of ROMs/<dir> */}) {
++        EXPECT_EQ(oldSafUri(p), safContentUri(p, "")) << p;
++        EXPECT_EQ(oldSafUri(p), safContentUri(p, "psx")) << p;
++    }
++}
++
++// The old encoder left everything outside " ()&+!'" raw; the provider decodes either form to the
++// same document id, but the URI text changes for these.
++TEST(NanoLaunchEquivalence, SafUriNowEncodesReservedChars) {
++    const std::string p = "/sdcard/ROMs/gba/Pokemon - Emerald (USA, Europe) [!] #1 100%.gba";
++    EXPECT_NE(oldSafUri(p), safContentUri(p, ""));
++    EXPECT_EQ(safContentUri(p, ""),
++              "content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fgba/document/"
++              "primary%3AROMs%2Fgba%2FPokemon%20-%20Emerald%20%28USA%2C%20Europe%29%20%5B%21%5D%20%231%20100%25.gba");
++}
++
++TEST(NanoLaunchEquivalence, HomeSystemListPath) {
++    const std::string full = "/data/media/0/ROMs/psx/Game.chd";   // sys.roms[] form
++    const std::string path = appVisiblePath(full);                  // /sdcard/ROMs/psx/Game.chd
++    const std::string ext = "/mnt/media_rw/1234-ABCD/ROMs/psx/Game.chd";
++    int n = 0;
++    for (const auto& t : bundledTemplates()) {
++        for (const std::string& rom : {full, ext}) {
++            const std::string uri = safContentUri(rom, "");
++            ASSERT_EQ(oldSafUri(rom), uri);
++            const std::string p = appVisiblePath(rom);
++            EXPECT_EQ(oldHomeIntent(t.tmpl, "", uri, p), joinTabbed(tokensOf(t.tmpl, "", uri, p))) << t.where;
++            EXPECT_EQ(oldHomeIntent(t.tmpl, "--ez nano true -e X y", uri, p),
++                      joinTabbed(tokensOf(t.tmpl, "--ez nano true -e X y", uri, p))) << t.where;
++        }
++        n++;
++    }
++    EXPECT_EQ(path, "/sdcard/ROMs/psx/Game.chd");
++    EXPECT_GT(n, 0);
++}
++
++// Recently Played used to substitute only the first {file.uri}; templates without {file.path} /
++// {file.mime} must not change. The others used to hand the emulator the literal placeholder.
++TEST(NanoLaunchEquivalence, HomeRecentsPath) {
++    const std::string rom = "/sdcard/ROMs/psx/Game.chd";   // recents store the app-visible path
++    const std::string uri = safContentUri(rom, "");
++    int same = 0, fixed = 0;
++    for (const auto& t : bundledTemplates()) {
++        const std::string now = joinTabbed(tokensOf(t.tmpl, "", uri, rom));
++        const std::string before = oldRecentsIntent(t.tmpl, uri);
++        if (t.tmpl.find("{file.path}") == std::string::npos &&
++            t.tmpl.find("{file.mime}") == std::string::npos && count(t.tmpl, "{file.uri}") <= 1) {
++            EXPECT_EQ(before, now) << t.where;
++            same++;
++        } else {
++            EXPECT_TRUE(before.find("{file.") != std::string::npos) << t.where;
++            EXPECT_EQ(now.find("{file."), std::string::npos) << t.where;
++            EXPECT_EQ(oldHomeIntent(t.tmpl, "", uri, rom), now) << t.where;   // now matches the system list
++            fixed++;
++        }
++    }
++    printf("[ recents ] %d templates unchanged, %d now substitute {file.path}/{file.mime}\n", same, fixed);
++}
++
++// The overlay ran `am start <template>` through /bin/sh; compare the argv am receives.
++TEST(NanoLaunchEquivalence, OverlayPath) {
++    const std::string rom = "/storage/emulated/0/ROMs/psx/Game.chd";
++    const std::string uri = safContentUri(rom, "psx");
++    int same = 0, fixed = 0;
++    for (const auto& t : bundledTemplates()) {
++        const auto toks = tokensOf(t.tmpl, "", uri, appVisiblePath(rom));
++        const std::string now = shellArgv(joinShell(toks));
++        EXPECT_EQ(argvOf(toks), now) << t.where;
++        const std::string before = shellArgv(oldOverlayArgs(t.tmpl, uri));
++        if (t.tmpl.find("{file.path}") == std::string::npos &&
++            t.tmpl.find("{file.mime}") == std::string::npos) {
++            EXPECT_EQ(before, now) << t.where;
++            same++;
++        } else {
++            EXPECT_TRUE(before.find("{file.") != std::string::npos) << t.where;
++            fixed++;
++        }
++    }
++    printf("[ overlay ] %d templates unchanged, %d now substitute {file.path}/{file.mime}\n", same, fixed);
++}
++
++TEST(NanoLaunchEquivalence, MupenJoinOrdinaryValues) {
++    const std::string K = "paulscode.android.mupen64plusae.ActivityHelper.Keys.";
++    const std::string fu = fileUri("/storage/emulated/0/ROMs/n64/Mario Kart 64 (USA).z64");
++    const std::vector<std::string> flat = {
++        "-n", "org.mupen64plusae.v3.fzurita/paulscode.android.mupen64plusae.game.GameActivity",
++        "-a", "android.intent.action.MAIN", "-d", fu,
++        "-es", K + "ROM_PATH", fu, "-es", K + "ROM_MD5", "0123456789ABCDEF0123456789ABCDEF",
++        "-es", K + "ROM_CRC", "3E5055B6 2E92DA52", "-es", K + "ROM_HEADER_NAME", "MARIOKART64",
++        "-es", K + "ROM_GOOD_NAME", "Mario Kart 64 (U) [!]", "-es", K + "ROM_DISPLAY_NAME",
++        "Mario Kart 64 (USA)", "-es", K + "ROM_ART_PATH", ""};
++    std::vector<AmArg> args = {
++        {"-n", {flat[1]}}, {"-a", {flat[3]}}, {"-d", {fu}},
++        {"-es", {K + "ROM_PATH", fu}}, {"-es", {K + "ROM_MD5", flat[11]}},
++        {"-es", {K + "ROM_CRC", flat[14]}}, {"-es", {K + "ROM_HEADER_NAME", flat[17]}},
++        {"-es", {K + "ROM_GOOD_NAME", flat[20]}}, {"-es", {K + "ROM_DISPLAY_NAME", flat[23]}},
++        {"-es", {K + "ROM_ART_PATH", ""}}};
++    std::string tab, sh;
++    ASSERT_TRUE(joinAmArgs(args, true, tab));
++    ASSERT_TRUE(joinAmArgs(args, false, sh));
++    EXPECT_EQ(oldMupenJoin(flat, true), tab);
++    EXPECT_EQ(shellArgv(oldMupenJoin(flat, false)), shellArgv(sh));
++    // The old file URI encoder.
++    std::string old = "file://";
++    for (unsigned char c : std::string("/storage/emulated/0/ROMs/n64/Mario Kart 64 (USA).z64")) {
++        if (isalnum(c) || c == '/' || c == '.' || c == '-' || c == '_' || c == '~') old += (char)c;
++        else { char e[4]; snprintf(e, sizeof e, "%%%02X", c); old += e; }
++    }
++    EXPECT_EQ(old, fu);
++}
++
++// ---------------------------------------------------------------------------------------------
++// The findings.
++// ---------------------------------------------------------------------------------------------
++
++const char* kRaTmpl =
++    "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture -e ROM {file.path} -e LIBRETRO cap32";
++
++TEST(NanoLaunchIntent, SpaceInNameStaysOneToken) {
++    auto t = tokensOf(kRaTmpl, "", "", "/storage/1234-ABCD/Roms/amstradcpc/Chase H.Q. (UK).dsk");
++    ASSERT_EQ(t.size(), 8u);
++    EXPECT_EQ(t[4], "/storage/1234-ABCD/Roms/amstradcpc/Chase H.Q. (UK).dsk");
++    EXPECT_EQ(t[7], "cap32");
++}
++
++TEST(NanoLaunchIntent, NameCannotInjectComponent) {
++    auto t = tokensOf(kRaTmpl, "", "",
++                      "/storage/1234-ABCD/Roms/amstradcpc/x -n com.android.settings/.DevelopmentSettings .dsk");
++    ASSERT_EQ(t.size(), 8u);
++    EXPECT_EQ(t[1], "com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture");
++    EXPECT_EQ(std::count(t.begin(), t.end(), std::string("-n")), 1);
++}
++
++TEST(NanoLaunchIntent, HashPercentKeptInPathEncodedInUri) {
++    const std::string rom = "/sdcard/ROMs/psx/Game #1 100%.chd";
++    const std::string uri = safContentUri(rom, "");
++    EXPECT_EQ(uri, "content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fpsx/document/"
++                   "primary%3AROMs%2Fpsx%2FGame%20%231%20100%25.chd");
++    auto t = tokensOf("-d {file.uri} -e P {file.path}", "", uri, rom);
++    ASSERT_EQ(t.size(), 5u);
++    EXPECT_EQ(t[1], uri);
++    EXPECT_EQ(t[4], rom);
++}
++
++TEST(NanoLaunchIntent, TabOrNewlineRejected) {
++    LaunchVars v;
++    std::vector<std::string> t;
++    for (const char* bad : {"/sdcard/a\tb.nes", "/sdcard/a\nb.nes", "/sdcard/a\rb.nes"}) {
++        v.filePath = bad;
++        EXPECT_FALSE(buildLaunchIntent(kRaTmpl, "", v, t)) << bad;
++        EXPECT_TRUE(t.empty());
++    }
++    v.filePath = "/sdcard/ok.nes";
++    v.fileUri = "content://x/a\nb";
++    EXPECT_FALSE(buildLaunchIntent("-d {file.uri}", "", v, t));
++}
++
++// Only the values a template uses matter: the content URI is percent-encoded, so a tab in the
++// file name is harmless to a {file.uri}-only template and refused for a {file.path} one.
++TEST(NanoLaunchIntent, TabOnlyRefusedWhereUsed) {
++    const std::string rom = "/sdcard/ROMs/psp/Tab\there.iso";
++    LaunchVars v;
++    v.fileUri = safContentUri(rom, "");
++    v.filePath = rom;
++    EXPECT_NE(v.fileUri.find("Tab%09here.iso"), std::string::npos);
++    std::vector<std::string> t;
++    ASSERT_TRUE(buildLaunchIntent(
++        "-n org.ppsspp.ppsspp/.PpssppActivity -a android.intent.action.VIEW -d {file.uri}", "", v, t));
++    EXPECT_EQ(t.back(), v.fileUri);
++    EXPECT_FALSE(buildLaunchIntent(kRaTmpl, "", v, t));
++    EXPECT_TRUE(t.empty());
++    EXPECT_FALSE(buildLaunchIntent("-d {file.uri}", "-e ROM {file.path}", v, t));   // via launch args
++}
++
++TEST(NanoLaunchIntent, PlaceholderInNameIsNotExpanded) {
++    const std::string rom = "/sdcard/ROMs/x/{file.path}{file.uri}.iso";
++    auto t = tokensOf("-d {file.uri} -e ROM {file.path}", "", "content://u", rom);
++    ASSERT_EQ(t.size(), 5u);
++    EXPECT_EQ(t[1], "content://u");
++    EXPECT_EQ(t[4], rom);
++}
++
++TEST(NanoLaunchIntent, ReplaceAllAdvances) {
++    EXPECT_EQ(replaceAll("a{x}b{x}", "{x}", "{x}{x}"), "a{x}{x}b{x}{x}");
++    EXPECT_EQ(replaceAll("aaa", "a", "aa"), "aaaaaa");
++    EXPECT_EQ(replaceAll("abc", "", "z"), "abc");
++}
++
++TEST(NanoLaunchIntent, EveryPlaceholderEveryToken) {
++    auto t = tokensOf("-d {file.uri} -t {file.mime} --es A {file.uri}|{file.path}", "-e B {file.path}",
++                      "content://u", "/p q");
++    std::vector<std::string> want = {"-d", "content://u", "-t", "application/octet-stream", "--es", "A",
++                                     "content://u|/p q", "-e", "B", "/p q"};
++    EXPECT_EQ(t, want);
++}
++
++TEST(NanoLaunchIntent, ShellJoinQuotesValues) {
++    std::vector<std::string> t = {"-n", "a.b/.C", "-e", "ROM", "/x/it's $(id) `id`;.nes", "--activity-clear-task"};
++    const std::string s = joinShell(t);
++    EXPECT_EQ(s.compare(0, 3, "-n "), 0);
++    EXPECT_NE(s.find("--activity-clear-task"), std::string::npos);
++    EXPECT_EQ(shellArgv(s), argvOf(t));
++}
++
++TEST(NanoLaunchMupen, DashLeadingValuesQuoted) {
++    std::vector<AmArg> args = {{"-n", {"org.mupen64plusae.v3.fzurita/x"}},
++                               {"-es", {"k.ROM_HEADER_NAME", "-;touch PWNED;"}},
++                               {"-es", {"k.ROM_DISPLAY_NAME", "-$(echo injected)"}},
++                               {"-es", {"k.ROM_ART_PATH", ""}}};
++    std::string sh;
++    ASSERT_TRUE(joinAmArgs(args, false, sh));
++    EXPECT_NE(sh.find("'-;touch PWNED;'"), std::string::npos) << sh;
++    EXPECT_NE(sh.find("'-$(echo injected)'"), std::string::npos) << sh;
++    EXPECT_EQ(shellArgv(sh), argvOf({"-n", "org.mupen64plusae.v3.fzurita/x", "--es", "k.ROM_HEADER_NAME",
++                                     "-;touch PWNED;", "--es", "k.ROM_DISPLAY_NAME", "-$(echo injected)",
++                                     "--es", "k.ROM_ART_PATH", ""}));
++    std::string tab;
++    ASSERT_TRUE(joinAmArgs(args, true, tab));
++    EXPECT_EQ(tab, "-n\torg.mupen64plusae.v3.fzurita/x\t-es\tk.ROM_HEADER_NAME\t-;touch PWNED;\t-es\t"
++                   "k.ROM_DISPLAY_NAME\t-$(echo injected)\t-es\tk.ROM_ART_PATH\t");
++}
++
++TEST(NanoLaunchMupen, TabInValueRejected) {
++    std::string out = "stale";
++    EXPECT_FALSE(joinAmArgs({{"-es", {"k", "a\tb"}}}, true, out));
++    EXPECT_TRUE(out.empty());
++    EXPECT_FALSE(joinAmArgs({{"-es", {"k", "a\nb"}}}, false, out));
++}
++
++TEST(NanoLaunchUri, UrlEncodeUnreservedOnly) {
++    EXPECT_EQ(urlEncode("AZaz09-._~"), "AZaz09-._~");
++    EXPECT_EQ(urlEncode(" #%&+!'()[],;=@$/?:"), "%20%23%25%26%2B%21%27%28%29%5B%5D%2C%3B%3D%40%24%2F%3F%3A");
++    EXPECT_EQ(urlEncode("\xC3\xA9"), "%C3%A9");
++    EXPECT_EQ(fileUri("/a b/c#.z64"), "file:///a%20b/c%23.z64");
++}
++
++TEST(NanoLaunchUri, SafSubfoldersAndVolumes) {
++    EXPECT_EQ(safContentUri("/storage/ABCD-1234/Roms/n64/sub/G.z64", ""),
++              "content://com.android.externalstorage.documents/tree/ABCD-1234%3ARoms%2Fn64%2Fsub/document/"
++              "ABCD-1234%3ARoms%2Fn64%2Fsub%2FG.z64");
++    EXPECT_EQ(safContentUri("/sdcard/G.z64", ""),
++              "content://com.android.externalstorage.documents/tree/primary%3A/document/primary%3A%2FG.z64");
++    // Unknown prefix: ROMs/<romDir> (overlay) or the path's own dirs (home).
++    EXPECT_EQ(safContentUri("/mnt/smb/x/G.z64", "n64"),
++              "content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fn64/document/"
++              "primary%3AROMs%2Fn64%2FG.z64");
++    EXPECT_EQ(safContentUri("/mnt/smb/x/G.z64", ""),
++              "content://com.android.externalstorage.documents/tree/primary%3Amnt%2Fsmb%2Fx/document/"
++              "primary%3Amnt%2Fsmb%2Fx%2FG.z64");
++}
++
++TEST(NanoLaunchUri, AppVisiblePath) {
++    EXPECT_EQ(appVisiblePath("/data/media/0/ROMs/a.nes"), "/sdcard/ROMs/a.nes");
++    EXPECT_EQ(appVisiblePath("/mnt/media_rw/AB-CD/a.nes"), "/storage/AB-CD/a.nes");
++    EXPECT_EQ(appVisiblePath("/storage/emulated/0/a.nes"), "/storage/emulated/0/a.nes");
++}
++
++// The shader preset's canonical path starts here (NanoMenuPS3Menu.cpp shaderCanonicalPreset).
++TEST(NanoLaunchUri, InternalRawPath) {
++    EXPECT_EQ(internalRawPath("/sdcard/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
++    EXPECT_EQ(internalRawPath("/storage/emulated/0/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
++    EXPECT_EQ(internalRawPath("/data/media/0/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
++    EXPECT_EQ(internalRawPath("/sdcard"), "/data/media/0");   // the folder itself
++    EXPECT_EQ(internalRawPath("/storage/emulated/0"), "/data/media/0");
++    // Not internal storage: a longer name, a card, another tree.
++    EXPECT_EQ(internalRawPath("/sdcard2/a.slangp"), "/sdcard2/a.slangp");
++    EXPECT_EQ(internalRawPath("/storage/emulated/01/a"), "/storage/emulated/01/a");
++    EXPECT_EQ(internalRawPath("/storage/AB-CD/a.slangp"), "/storage/AB-CD/a.slangp");
++    EXPECT_EQ(internalRawPath("/system/etc/nano_shaders/a"), "/system/etc/nano_shaders/a");
++    EXPECT_EQ(internalRawPath(""), "");
++}
++
++// SeedlessDS's LaunchGame alias reads the ROM from the rom_path extra (a file path, not a URI).
++TEST(NanoLaunchSeedlessDs, TemplateBuildsLaunchGameIntent) {
++    std::vector<Template> found;
++    for (const auto& t : bundledTemplates())
++        if (t.where == "NintendoDS.json: nds - SeedlessDS" || t.where == "NintendoDSi.json: ndsi - SeedlessDS")
++            found.push_back(t);
++    ASSERT_EQ(found.size(), 2u);
++    for (const auto& t : found) {
++        for (const std::string& rom : {std::string("/data/media/0/ROMs/nds/Mario Kart DS (USA) [!].nds"),
++                                       std::string("/mnt/media_rw/1234-ABCD/ROMs/nds/Game #1.zip")}) {
++            const std::string path = appVisiblePath(rom);
++            const auto toks = tokensOf(t.tmpl, "", safContentUri(rom, ""), path);
++            const std::vector<std::string> want = {"-n", "com.seedlessds.app/com.seedlessds.app.LaunchGame",
++                                                   "-e", "rom_path", path, "--activity-clear-task"};
++            EXPECT_EQ(toks, want) << t.where;
++            EXPECT_TRUE(isValidComponent(toks[1]));
++            EXPECT_EQ(joinTabbed(toks), "-n\tcom.seedlessds.app/com.seedlessds.app.LaunchGame\t-e\trom_path\t" + path +
++                                            "\t--activity-clear-task") << t.where;
++            EXPECT_EQ(shellArgv(joinShell(toks)), argvOf(want)) << t.where;
++        }
++    }
++}
++
++TEST(NanoLaunchValidate, PackageNames) {
++    for (const char* ok : {"com.retroarch.aarch64", "org.ppsspp.ppsspp", "a", "com.foo_bar.Baz9"})
++        EXPECT_TRUE(isValidPackageName(ok)) << ok;
++    for (const char* bad : {"", "a.b';touch PWNED_PKG;'", "a b", "a.b/c", "a.b\n", "$(id)", "a-b",
++                            "a;b", "com.foo`id`"})
++        EXPECT_FALSE(isValidPackageName(bad)) << bad;
++    EXPECT_FALSE(isValidPackageName(std::string(256, 'a')));
++    EXPECT_TRUE(isValidComponent("org.example.ds/.GameActivity"));
++    EXPECT_TRUE(isValidComponent("a.b/a.b.Outer$Inner"));
++    for (const char* bad : {"a.b", "a.b/", "/C", "a.b/C D", "a.b/C;id", "a b/C", "a.b/C/D"})
++        EXPECT_FALSE(isValidComponent(bad)) << bad;
++}
++
++TEST(NanoLaunchValidate, RepoNames) {
++    for (const char* ok : {"art-book-next-es-de", "slate-es-de", "Theme_2.0", "a"})
++        EXPECT_TRUE(isValidRepoName(ok)) << ok;
++    for (const char* bad : {"", ".", "..", ".dl_stage", "../x", "a/b", "a b", "a;b", "a\nb", "$(id)",
++                            "a\\b"})
++        EXPECT_FALSE(isValidRepoName(bad)) << bad;
++    EXPECT_TRUE(isValidRepoName(std::string(64, 'a')));
++    EXPECT_FALSE(isValidRepoName(std::string(65, 'a')));
++}
++
++TEST(NanoLaunchValidate, ResumableCoreIsACoresFile) {
++    EXPECT_TRUE(resumableCore("/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so"));
++    EXPECT_TRUE(resumableCore("/data/data/com.retroarch.aarch64/cores/not_there_libretro_android.so"));
++    // A name an older image's own player armed, no core at all, and a path that names no file.
++    for (const char* c : {"nds", "", "snes9x_libretro_android.so", "/data/cores/", "/data/cores/.so", ".so"})
++        EXPECT_FALSE(resumableCore(c)) << c;
++}
++
++TEST(NanoLaunchShell, QuoteRoundTrip) {
++    for (const char* s : {"", "plain", "it's", "'", "$(id)", "a\nb", "-x", "`id`;|&<>"})
++        EXPECT_EQ(shellArgv(shellQuote(s)), std::string(s) + '\x1f') << s;
++}
++
++// ---------------------------------------------------------------------------------------------
++// Recently Played storage.
++// ---------------------------------------------------------------------------------------------
++
++static bool sameRecord(const RecentRecord& a, const RecentRecord& b) {
++    return a.romPath == b.romPath && a.coreSo == b.coreSo && a.launchPkg == b.launchPkg &&
++           a.launchIntent == b.launchIntent && a.displayName == b.displayName &&
++           a.systemName == b.systemName && a.romDir == b.romDir;
++}
++
++TEST(NanoLaunchRecents, RoundTripOddNames) {
++    std::vector<RecentRecord> in = {
++        {"/data/media/0/ROMs/gba/a\nx\ncom.retroarch.aarch64\n-n x/.y; touch /data/pwned_as_root #.gba",
++         "mgba_libretro_android.so", "", "", "a\n", "gba", "gba"},
++        {"/sdcard/ROMs/n64/Tab\there\\back\\nslash\r.z64", "", "org.mupen64plusae.v3.fzurita",
++         "-n org.mupen64plusae.v3.fzurita/paulscode.android.mupen64plusae.SplashActivity -d {file.uri}",
++         "Tab\there", "N64", "n64"},
++        {"/sdcard/ROMs/x/#nano-recent v2", "", "", "", "", "", ""},
++        {"/sdcard/ROMs/psx/Game.chd", "", "", "", "", "", ""},
++    };
++    const std::string data = serializeRecents(in);
++    EXPECT_EQ(data.compare(0, 16, "#nano-recent v2\n"), 0);
++    EXPECT_EQ((size_t)std::count(data.begin(), data.end(), '\n'), in.size() + 1);
++    auto out = parseRecents(data, 100);
++    ASSERT_EQ(out.size(), in.size());
++    for (size_t i = 0; i < in.size(); i++) EXPECT_TRUE(sameRecord(in[i], out[i])) << i;
++    EXPECT_TRUE(out[0].launchPkg.empty());   // the newline trick no longer makes it standalone
++    EXPECT_TRUE(out[0].launchIntent.empty());
++    EXPECT_EQ(parseRecents(data, 2).size(), 2u);
++    EXPECT_TRUE(parseRecents(serializeRecents({}), 10).empty());
++}
++
++TEST(NanoLaunchRecents, MigratesLegacyFormat) {
++    const std::string legacy =
++        "/sdcard/ROMs/nes/Mario.nes\nnestopia_libretro_android.so\n\n\nMario\nNES\nnes\n\n"
++        "/sdcard/ROMs/psp/Game.iso\n\norg.ppsspp.ppsspp\n-n org.ppsspp.ppsspp/.PpssppActivity -d {file.uri}\n"
++        "Game\nPSP\npsp\n\n";
++    auto out = parseRecents(legacy, 100);
++    ASSERT_EQ(out.size(), 2u);
++    EXPECT_EQ(out[0].romPath, "/sdcard/ROMs/nes/Mario.nes");
++    EXPECT_EQ(out[0].coreSo, "nestopia_libretro_android.so");
++    EXPECT_EQ(out[0].romDir, "nes");
++    EXPECT_EQ(out[1].launchPkg, "org.ppsspp.ppsspp");
++    EXPECT_EQ(out[1].launchIntent, "-n org.ppsspp.ppsspp/.PpssppActivity -d {file.uri}");
++    EXPECT_EQ(out[1].systemName, "PSP");
++    // Re-saved in the new format, nothing lost.
++    auto again = parseRecents(serializeRecents(out), 100);
++    ASSERT_EQ(again.size(), 2u);
++    for (size_t i = 0; i < 2; i++) EXPECT_TRUE(sameRecord(out[i], again[i]));
++}
++
++TEST(NanoLaunchRecents, LegacyBlankLineDoesNotEatNextEntry) {
++    // An extra blank line before an entry used to skip the next character as well ("/sdcard..."
++    // became "sdcard...").
++    const std::string legacy = "\n/sdcard/ROMs/nes/A.nes\na.so\n\n\nA\nNES\nnes\n\n\n"
++                               "/sdcard/ROMs/nes/B.nes\nb.so\n\n\nB\nNES\nnes\n\n";
++    auto out = parseRecents(legacy, 100);
++    ASSERT_EQ(out.size(), 2u);
++    EXPECT_EQ(out[0].romPath, "/sdcard/ROMs/nes/A.nes");
++    EXPECT_EQ(out[1].romPath, "/sdcard/ROMs/nes/B.nes");
++}
++
++TEST(NanoLaunchRecents, LegacyMaxAndTruncated) {
++    const std::string legacy = "/a\nc\n\n\nA\nS\nd\n\n/b\nc\n\n\nB\nS\nd\n\n/c\nc";
++    EXPECT_EQ(parseRecents(legacy, 1).size(), 1u);
++    auto all = parseRecents(legacy, 10);
++    ASSERT_EQ(all.size(), 3u);
++    EXPECT_EQ(all[2].romPath, "/c");
++    EXPECT_EQ(all[2].coreSo, "c");
++    EXPECT_TRUE(all[2].romDir.empty());
++}
++
++// ---------------------------------------------------------------------------------------------
++// {file.content}: the game ID a launch file holds (ScummVM's <name>.scummvm files).
++// ---------------------------------------------------------------------------------------------
++
++TEST(NanoLaunchFileId, FirstLineTrimmed) {
++    EXPECT_EQ(launchFileId("sky"), "sky");
++    EXPECT_EQ(launchFileId("sky\n"), "sky");
++    EXPECT_EQ(launchFileId("  sky \r\nsecond line"), "sky");
++    EXPECT_EQ(launchFileId("monkey2-vga_en\n"), "monkey2-vga_en");
++    EXPECT_EQ(launchFileId(std::string(64, 'a')), std::string(64, 'a'));
++}
++
++TEST(NanoLaunchFileId, RejectsWhatIsNotAnId) {
++    const std::vector<std::string> bads = {"", "\n", "   \n", "\nsky", "sky tower", "-n evil/.Activity", "-n", "--help",
++                                  "file:///sdcard/x", "content://x", "sky;reboot", "sky\tx",
++                                  "../sky", std::string(65, 'a'), std::string("sk\0y", 4)};
++    for (const std::string& bad : bads) {
++        EXPECT_EQ(launchFileId(bad), "") << bad;
++    }
++}
++
++TEST(NanoLaunchFileId, ReadsFileAndRefusesMissing) {
++    nanotest::TempDir tmp{"launchid"};
++    const std::string f = tmp / "Beneath a Steel Sky.scummvm";
++    {
++        std::ofstream o(f);
++        o << "sky\n";
++    }
++    EXPECT_EQ(readLaunchFileId(f), "sky");
++    EXPECT_EQ(readLaunchFileId(tmp / "missing.scummvm"), "");
++    EXPECT_EQ(readLaunchFileId(tmp.path()), "");   // a folder
++    const std::string big = tmp / "big.scummvm";
++    {
++        std::ofstream o(big);
++        o << "sky\n" << std::string(10000, 'x');
++    }
++    EXPECT_EQ(readLaunchFileId(big), "sky");
++}
++
++TEST(NanoLaunchFileId, ToleratesAByteOrderMark) {
++    EXPECT_EQ(launchFileId("\xEF\xBB\xBFsky\r\n"), "sky");
++    EXPECT_EQ(launchFileId("\xEF\xBB\xBF"), "");
++    EXPECT_EQ(launchFileId("\xEF\xBBsky"), "");
++}
++
++TEST(NanoLaunchFileId, NeverWaitsOnAFifo) {
++    nanotest::TempDir tmp{"launchfifo"};
++    const std::string fifo = tmp / "game.scummvm";
++    ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0);
++    EXPECT_EQ(readLaunchFileId(fifo), "");
++}
++
++TEST(NanoLaunchFileId, ScummvmTemplatePassesTheId) {
++    const std::string dir = daijishouDir();
++    std::ifstream f(dir + "/ScummVM.json");
++    std::stringstream ss;
++    ss << f.rdbuf();
++    njson::Value root;
++    ASSERT_TRUE(njson::parse(ss.str(), &root)) << dir;
++    std::string tmpl;
++    for (const njson::Value& p : root.find("playerList")->arr)
++        if (p.getString("uniqueId") == "scummvm.org.scummvm.scummvm") tmpl = normalizeWs(p.getString("amStartArguments"));
++    ASSERT_FALSE(tmpl.empty());
++    EXPECT_TRUE(usesFileContent(tmpl, ""));
++
++    LaunchVars v;
++    v.filePath = "/sdcard/ROMs/scummvm/Beneath a Steel Sky.scummvm";
++    v.fileUri = safContentUri("/data/media/0/ROMs/scummvm/Beneath a Steel Sky.scummvm", "");
++    v.fileContent = "sky";
++    std::vector<std::string> toks;
++    ASSERT_TRUE(buildLaunchIntent(tmpl, "", v, toks));
++    const std::vector<std::string> want = {"-n", "org.scummvm.scummvm/org.scummvm.scummvm.SplashActivity",
++                                           "-a", "android.intent.action.MAIN",
++                                           "-c", "android.intent.category.LAUNCHER", "-d", "sky"};
++    EXPECT_EQ(toks, want);
++    EXPECT_TRUE(isValidComponent(toks[1]));
++    EXPECT_EQ(shellArgv(joinShell(toks)), argvOf(want));
++
++    // No ID: refused, rather than starting ScummVM with "-d" swallowing nothing.
++    v.fileContent.clear();
++    EXPECT_FALSE(buildLaunchIntent(tmpl, "", v, toks));
++    EXPECT_TRUE(toks.empty());
++}
++
++TEST(NanoLaunchFileId, OnlyWhereUsed) {
++    EXPECT_FALSE(usesFileContent(kRaTmpl, ""));
++    EXPECT_TRUE(usesFileContent("-n a/.B", "-e GAME {file.content}"));
++    // A template without {file.content} never needs it.
++    LaunchVars v;
++    v.filePath = "/sdcard/ROMs/x/a.bin";
++    std::vector<std::string> toks;
++    EXPECT_TRUE(buildLaunchIntent(kRaTmpl, "", v, toks));
++    // An ID in the file name is never expanded from the name itself.
++    v.filePath = "/sdcard/ROMs/x/{file.content}.bin";
++    v.fileContent = "sky";
++    ASSERT_TRUE(buildLaunchIntent(kRaTmpl, "", v, toks));
++    EXPECT_EQ(toks[4], "/sdcard/ROMs/x/{file.content}.bin");
++}
++
++// ---------------------------------------------------------------------------------------------
++// Quoted tokens: an argument string the app splits again (MAME4droid's cli_params).
++// ---------------------------------------------------------------------------------------------
++
++namespace {
++
++// MAME4droid's split_in_args (src/osd/myosd/droid/myosd_droid.cpp, MAME4droid-current), verbatim
++// but for the types: how the cli_params extra becomes MAME's arguments.
++std::vector<std::string> mame4droidSplit(const std::string& command) {
++    std::vector<std::string> qargs;
++    int len = (int)command.length();
++    bool sqot = false;
++    int arglen;
++    for (int i = 0; i < len; i++) {
++        int start = i;
++        if (command[i] == '\'') sqot = true;
++        if (sqot) {
++            i++;
++            start++;
++            while (i < len && command[i] != '\'') i++;
++            if (i < len) sqot = false;
++            arglen = i - start;
++            i++;
++        } else {
++            while (i < len && command[i] != ' ') i++;
++            arglen = i - start;
++        }
++        qargs.push_back(command.substr(start, arglen));
++    }
++    return qargs;
++}
++
++const char kMameTmpl[] =
++    "-n com.seleuco.mame4d2024/com.seleuco.mame4droid.MAME4droid -a android.intent.action.VIEW -d apple2gs "
++    "-e cli_params \"-rompath '{file.storagedir};/storage/emulated/0/Android/data/com.seleuco.mame4d2024/files/roms' "
++    "-gameio joy -flop3 '{file.storagepath}'\" --activity-clear-task --activity-clear-top";
++
++bool mameTokens(const std::string& path, std::vector<std::string>& toks) {
++    LaunchVars v;
++    v.filePath = path;
++    v.fileUri = safContentUri(path, "");
++    return buildLaunchIntent(kMameTmpl, "", v, toks);
++}
++
++std::vector<std::string> mameArgs(const std::string& storageFile) {
++    const size_t sl = storageFile.rfind('/');
++    return {"-rompath", storageFile.substr(0, sl) + ";/storage/emulated/0/Android/data/com.seleuco.mame4d2024/files/roms",
++            "-gameio", "joy", "-flop3", storageFile};
++}
++
++}  // namespace
++
++TEST(NanoLaunchQuoted, StoragePath) {
++    EXPECT_EQ(storagePath("/sdcard/ROMs/coco/a.ccc"), "/storage/emulated/0/ROMs/coco/a.ccc");
++    EXPECT_EQ(storagePath("/data/media/0/ROMs/coco/a.ccc"), "/storage/emulated/0/ROMs/coco/a.ccc");
++    EXPECT_EQ(storagePath("/mnt/media_rw/1234-ABCD/ROMs/coco/a.ccc"), "/storage/1234-ABCD/ROMs/coco/a.ccc");
++    EXPECT_EQ(storagePath("/storage/emulated/0/ROMs/a.ccc"), "/storage/emulated/0/ROMs/a.ccc");
++    EXPECT_EQ(storagePath("/storage/1234-ABCD/a.ccc"), "/storage/1234-ABCD/a.ccc");
++    EXPECT_EQ(storagePath("/mnt/shares/nas/a.ccc"), "/mnt/shares/nas/a.ccc");
++}
++
++TEST(NanoLaunchQuoted, OneTokenThatSplitsIntoMameArguments) {
++    std::vector<std::string> toks;
++    ASSERT_TRUE(mameTokens("/sdcard/ROMs/apple2gs/Space Quest (USA).2mg", toks));
++    ASSERT_EQ(toks.size(), 11u);
++    EXPECT_EQ(toks[5], "apple2gs");
++    EXPECT_EQ(toks[6], "-e");
++    EXPECT_EQ(toks[7], "cli_params");
++    EXPECT_EQ(mame4droidSplit(toks[8]), mameArgs("/storage/emulated/0/ROMs/apple2gs/Space Quest (USA).2mg"));
++    EXPECT_EQ(toks[9], "--activity-clear-task");
++    // Through the intent file (tab separated) and through /bin/sh, the same arguments.
++    std::vector<std::string> tabbed;
++    { std::stringstream ss(joinTabbed(toks)); std::string f; while (std::getline(ss, f, '\t')) tabbed.push_back(f); }
++    EXPECT_EQ(tabbed, toks);
++    EXPECT_EQ(shellArgv(joinShell(toks)), argvOf(toks));
++    // A card's game.
++    ASSERT_TRUE(mameTokens("/storage/1234-ABCD/ROMs/apple2gs/Game.2mg", toks));
++    EXPECT_EQ(mame4droidSplit(toks[8]), mameArgs("/storage/1234-ABCD/ROMs/apple2gs/Game.2mg"));
++}
++
++// Hostile file names: each either stays one MAME argument, one intent token and one shell word, or the
++// launch is refused.
++TEST(NanoLaunchQuoted, InjectionSafe) {
++    const std::string dir = "/sdcard/ROMs/apple2gs/";
++    const char* kept[] = {
++        "a b  c.2mg", "$(echo injected).2mg", "`echo injected`.2mg", "a;echo injected;b.2mg", "a && echo injected.2mg", "a|b>c<d.2mg",
++        "-flop1 x.2mg", "--x.2mg", "\"q\".2mg", "a\"b.2mg", "a\\\\b.2mg", "{file.storagepath}.2mg",
++        "{file.path} -cart x.2mg", "a*?[b].2mg", "ünïcödé ゲーム.2mg", "$HOME.2mg", "~.2mg", "#x.2mg", "%s%n.2mg",
++    };
++    for (const char* n : kept) {
++        SCOPED_TRACE(n);
++        const std::string path = dir + n;
++        std::vector<std::string> toks;
++        ASSERT_TRUE(mameTokens(path, toks));
++        ASSERT_EQ(toks.size(), 11u);
++        EXPECT_EQ(mame4droidSplit(toks[8]), mameArgs("/storage/emulated/0/ROMs/apple2gs/" + std::string(n)));
++        EXPECT_EQ(shellArgv(joinShell(toks)), argvOf(toks));
++        const std::string tabbed = joinTabbed(toks);
++        EXPECT_EQ(std::count(tabbed.begin(), tabbed.end(), '\t'), 10);
++    }
++    const char* refused[] = {
++        "it's.2mg",                                            // ends the '...' argument
++        "x' -autoboot_script '/sdcard/evil.lua",               // would add MAME options
++        "x'",
++        "a\nb.2mg", "a\rb.2mg", "a\tb.2mg",                    // not one intent token / line
++    };
++    for (const char* n : refused) {
++        SCOPED_TRACE(n);
++        std::vector<std::string> toks = {"stale"};
++        EXPECT_FALSE(mameTokens(dir + n, toks));
++        EXPECT_TRUE(toks.empty());
++    }
++    // A folder name can end the argument too.
++    std::vector<std::string> toks;
++    EXPECT_FALSE(mameTokens("/sdcard/ROMs/it's/Game.2mg", toks));
++    EXPECT_FALSE(mameTokens(std::string("/sdcard/ROMs/a\nb/Game.2mg"), toks));
++    // A value that would start the argument with '-' (not an absolute path) is refused in a quoted
++    // token; the same value outside one is an ordinary token, as before.
++    LaunchVars v;
++    v.filePath = "-autoboot_script";
++    EXPECT_FALSE(buildLaunchIntent("-n a/.B -e cli_params \"-cart '{file.path}'\"", "", v, toks));
++    ASSERT_TRUE(buildLaunchIntent("-n a/.B -e ROM {file.path}", "", v, toks));
++    EXPECT_EQ(toks.back(), "-autoboot_script");
++    v.filePath.clear();   // empty: no argument at all
++    EXPECT_FALSE(buildLaunchIntent("-n a/.B -e cli_params \"-cart '{file.path}'\"", "", v, toks));
++}
++
++TEST(NanoLaunchQuoted, MalformedTemplatesAreRefused) {
++    LaunchVars v;
++    v.filePath = "/sdcard/ROMs/coco/a.ccc";
++    std::vector<std::string> toks;
++    for (const char* t : {
++             "-n a/.B -e cli_params \"-cart '{file.storagepath}'",          // unclosed
++             "-n a/.B -e cli_params \"-cart '{file.storagepath}'\"x",       // text after the closing quote
++             "-n a/.B -e cli_params \"-cart {file.storagepath}\"",          // placeholder outside '...'
++             "-n a/.B -e cli_params \"-cart x'{file.storagepath}'\"",       // span not at an argument's start
++             "-n a/.B -e cli_params \"-cart '{file.storagepath}'x\"",       // text after a span
++             "-n a/.B -e cli_params \"-cart '{file.storagepath}\"",         // unclosed span
++             "-n a/.B -e cli_params \"-cart  '{file.storagepath}'\"",       // two spaces: an empty argument
++             "-n a/.B -e cli_params \" -cart '{file.storagepath}'\"",       // leading space
++             "-n a/.B -e cli_params \"-cart '{file.storagepath}' \"",       // trailing space
++             "-n a/.B -e cli_params \"-cart\t'{file.storagepath}'\"",       // a tab between arguments
++             "-n a/.B -e cli_params \"\"",                                  // empty
++         }) {
++        SCOPED_TRACE(t);
++        toks = {"stale"};
++        EXPECT_FALSE(buildLaunchIntent(t, "", v, toks));
++        EXPECT_TRUE(toks.empty());
++    }
++    // The extra launch args follow the same rules.
++    EXPECT_FALSE(buildLaunchIntent("-n a/.B", "-e cli_params \"-cart {file.path}\"", v, toks));
++    ASSERT_TRUE(buildLaunchIntent("-n a/.B", "-e cli_params \"-cart '{file.path}'\"", v, toks));
++    EXPECT_EQ(mame4droidSplit(toks.back()), (std::vector<std::string>{"-cart", "/sdcard/ROMs/coco/a.ccc"}));
++}
++
++TEST(NanoLaunchQuoted, EscapedQuoteAndLiteralText) {
++    LaunchVars v;
++    v.filePath = "/sdcard/ROMs/oric/Zorgons Revenge.tap";
++    std::vector<std::string> toks;
++    ASSERT_TRUE(buildLaunchIntent(
++        "-n a/.B -e cli_params \"-autoboot_delay '4' -autoboot_command 'cload\\\"\\\"\\n' -cass '{file.storagepath}'\" -d oric1",
++        "", v, toks));
++    ASSERT_EQ(toks.size(), 7u);
++    EXPECT_EQ(toks[4], "-autoboot_delay '4' -autoboot_command 'cload\"\"\\n' -cass '/storage/emulated/0/ROMs/oric/Zorgons Revenge.tap'");
++    EXPECT_EQ(mame4droidSplit(toks[4]),
++              (std::vector<std::string>{"-autoboot_delay", "4", "-autoboot_command", "cload\"\"\\n", "-cass",
++                                        "/storage/emulated/0/ROMs/oric/Zorgons Revenge.tap"}));
++    EXPECT_EQ(toks[6], "oric1");
++    // A '"' inside an unquoted token is still a literal character, as before.
++    ASSERT_TRUE(buildLaunchIntent("-n a/.B -e X a\"b", "", v, toks));
++    EXPECT_EQ(toks.back(), "a\"b");
++    // Text with no placeholder in a quoted token needs no span.
++    ASSERT_TRUE(buildLaunchIntent("-n a/.B -e cli_params \"-ui simple\"", "", v, toks));
++    EXPECT_EQ(toks.back(), "-ui simple");
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
+new file mode 100644
+index 00000000000..ea326dab7a1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
+@@ -0,0 +1,77 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoLocaleCode.h: persist.sys.locale to the code of Nano's translation file, for the menu, the
++// CPU Quick Menu and a game's LANG on Linux.
++
++#include "NanoLocaleCode.h"
++
++#include <gtest/gtest.h>
++
++using android::nanolocale::i18nCodeForLocale;
++using android::nanolocale::subtags;
++
++TEST(LocaleCode, TheLanguageIsTheFilesName) {
++    EXPECT_EQ(i18nCodeForLocale("en-US"), "en");
++    EXPECT_EQ(i18nCodeForLocale(""), "en");
++    EXPECT_EQ(i18nCodeForLocale("es-ES"), "es");
++    EXPECT_EQ(i18nCodeForLocale("es"), "es");
++    EXPECT_EQ(i18nCodeForLocale("pt-BR"), "pt");
++    EXPECT_EQ(i18nCodeForLocale("JA-JP"), "ja");
++    EXPECT_EQ(i18nCodeForLocale("es_ES"), "es");        // the POSIX spelling too
++    EXPECT_EQ(i18nCodeForLocale("id-ID"), "id");        // no translation: the caller shows English
++    EXPECT_EQ(i18nCodeForLocale("sr-Latn-RS"), "sr");
++}
++
++TEST(LocaleCode, AndroidsOlderSpellings) {
++    EXPECT_EQ(i18nCodeForLocale("iw-IL"), "he");
++    EXPECT_EQ(i18nCodeForLocale("he-IL"), "he");
++    EXPECT_EQ(i18nCodeForLocale("no-NO"), "nb");
++    EXPECT_EQ(i18nCodeForLocale("nb-NO"), "nb");
++}
++
++// Chinese: the script where one is written, else the region.
++TEST(LocaleCode, ChineseIsSplitByScriptThenRegion) {
++    EXPECT_EQ(i18nCodeForLocale("zh"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-CN"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-SG"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-TW"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-HK"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-MO"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-TW"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-HK"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-CN"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-CN"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-HK"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-MO"), "zh-cn");
++}
++
++// The code names a translation file: no path, no empty language.
++TEST(LocaleCode, OnlyAPlainLanguageComesThrough) {
++    EXPECT_EQ(i18nCodeForLocale("../../etc/passwd"), "en");
++    EXPECT_EQ(i18nCodeForLocale("-ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("_ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("e-ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("english-US"), "en");
++}
++
++TEST(LocaleCode, Subtags) {
++    EXPECT_EQ(subtags("zh-Hant-TW"), (std::vector<std::string>{"zh", "hant", "tw"}));
++    EXPECT_EQ(subtags("es_ES"), (std::vector<std::string>{"es", "es"}));
++    EXPECT_EQ(subtags("de--DE-"), (std::vector<std::string>{"de", "de"}));
++    EXPECT_TRUE(subtags("").empty());
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp
+new file mode 100644
+index 00000000000..30ad197bcea
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp
+@@ -0,0 +1,33 @@
++// NanoLowMem: the low-memory rule (parity item 18, CU-BROWSER): MemTotal parsing and the cutoff.
++#include <gtest/gtest.h>
++
++#include "NanoLowMem.h"
++
++using namespace android::lowmem;
++
++TEST(NanoLowMem, ParsesMemTotal) {
++    EXPECT_EQ(memTotalKb("MemTotal:        1913408 kB\nMemFree: 1 kB\n"), 1913408);
++    EXPECT_EQ(memTotalKb("MemFree: 1 kB\nMemTotal:\t1300000 kB"), 1300000);
++    EXPECT_EQ(memAvailableKb("MemTotal: 1 kB\nMemAvailable: 204800 kB\n"), 204800);
++}
++
++TEST(NanoLowMem, MissingOrBadLine) {
++    EXPECT_EQ(memTotalKb(""), -1);
++    EXPECT_EQ(memTotalKb("MemFree: 1 kB\n"), -1);
++    EXPECT_EQ(memTotalKb("MemTotal: lots kB\n"), -1);
++    EXPECT_EQ(memTotalKb("MemTotal: 1300000\n"), -1);          // no unit
++    EXPECT_EQ(memTotalKb("MemTotal: 1300000 MB\n"), -1);
++    EXPECT_EQ(memTotalKb("MemTotal: -5 kB\n"), -1);
++    EXPECT_EQ(memTotalKb(" MemTotal: 1300000 kB\n"), -1);      // not at a line's start
++    EXPECT_EQ(memTotalKb("MemTotalExtra: 5 kB\n"), -1);
++    EXPECT_EQ(memAvailableKb("MemTotal: 5 kB\n"), -1);
++}
++
++TEST(NanoLowMem, Cutoff) {
++    EXPECT_EQ(kLowMemKb, 1300000);
++    EXPECT_TRUE(lowMemory(1300000));    // Android's cutoff itself is low (Fulguris there)
++    EXPECT_FALSE(lowMemory(1300001));
++    EXPECT_TRUE(lowMemory(1024000));    // the ARC-S
++    EXPECT_FALSE(lowMemory(1913408));   // the ARC-D
++    EXPECT_TRUE(lowMemory(-1));         // unreadable: the safe side
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
+new file mode 100644
+index 00000000000..ec7590b97e6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
+@@ -0,0 +1,1084 @@
++// M64Plus FZ's game library written by Nano (NanoM64Library, romseed53-3 option (b)): the ROM header and MD5
++// as the app computes them in each byte order, zipped ROMs, Nano's cache, romInfoCache.cfg as the app reads
++// it (fixtures from the owner's own file, build 52), the merge rules and the whole run on a scratch folder.
++
++#include <gtest/gtest.h>
++
++#include <ctype.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <sys/time.h>
++#include <unistd.h>
++
++#include <map>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "NanoM64Library.h"
++#include "nano_test_fs.h"
++#include "nano_test_zip.h"
++
++using namespace android;
++using namespace android::nanom64;
++using android::nanoromseed::Folder;
++using android::nanoromseed::Outcome;
++
++namespace {
++
++// The owner's files/romInfoCache.cfg (M64Plus FZ 3.0.335 on the Cube, pulled 2026-12-16): two homebrew
++// games its own scan found in primary:ROMs/n64, both played. No headerName or zipPathUri: written by an
++// older version.
++const char kOwnerCfg[] =
++    "[03AF8F67EE32C964EEEAFE75647A85D2]\n"
++    "goodName=Telocation Gemini\n"
++    "baseName=Telocation Gemini\n"
++    "romPathUri=content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fn64/document/primary%3AROMs%2Fn64%2FTelocation%20Gemini.n64\n"
++    "artPath=/data/user/0/org.mupen64plusae.v3.fzurita/files/CoverArt/dummy\n"
++    "crc=E4928616 B520CB65\n"
++    "countryCode=0\n"
++    "lastPlayed=1733585389\n"
++    "[EB0B4D1541E40103C48C05F7BAA78C41]\n"
++    "goodName=The Swoop 64\n"
++    "baseName=The Swoop 64\n"
++    "romPathUri=content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fn64/document/primary%3AROMs%2Fn64%2FThe%20Swoop%2064.n64\n"
++    "artPath=/data/user/0/org.mupen64plusae.v3.fzurita/files/CoverArt/dummy\n"
++    "crc=83455ED5 961B8D79\n"
++    "countryCode=0\n"
++    "lastPlayed=1733585333\n";
++
++// A cartridge in big-endian (.z64) order: the header the app checks, a name, a country, and filler.
++std::string z64Rom(const std::string& name, uint8_t country, size_t size, uint32_t crc1 = 0x12345678,
++                   uint32_t crc2 = 0x9ABCDEF0) {
++    std::string r(size, '\0');
++    const uint8_t head[4] = {0x80, 0x37, 0x12, 0x40};
++    memcpy(&r[0], head, 4);
++    for (int i = 0; i < 4; i++) {
++        r[0x10 + i] = (char)(crc1 >> (24 - 8 * i));
++        r[0x14 + i] = (char)(crc2 >> (24 - 8 * i));
++    }
++    for (size_t i = 0; i < 20; i++) r[0x20 + i] = i < name.size() ? name[i] : ' ';
++    r[0x3E] = (char)country;
++    for (size_t i = 0x1000; i < size; i++) r[i] = (char)((i * 2654435761u) >> 13);
++    return r;
++}
++std::string toV64(std::string r) {
++    for (size_t i = 0; i + 1 < r.size(); i += 2) std::swap(r[i], r[i + 1]);
++    return r;
++}
++std::string toN64(std::string r) {
++    for (size_t i = 0; i + 3 < r.size(); i += 4) { std::swap(r[i], r[i + 3]); std::swap(r[i + 1], r[i + 2]); }
++    return r;
++}
++std::string upper(std::string s) {
++    for (auto& c : s) c = (char)toupper((unsigned char)c);
++    return s;
++}
++std::string md5Of(const std::string& z64) { return upper(RomMd5::plain(z64)); }
++
++bool put(const std::string& path, const std::string& bytes) { return nanotest::writeFile(path, bytes.data(), bytes.size()); }
++std::string get(const std::string& path) {
++    std::string s;
++    FILE* f = fopen(path.c_str(), "rb");
++    if (!f) return s;
++    char b[65536];
++    size_t n;
++    while ((n = fread(b, 1, sizeof(b), f)) > 0) s.append(b, n);
++    fclose(f);
++    return s;
++}
++std::string zipOf(const std::vector<nanotest::ZipMember>& m) {
++    const std::vector<uint8_t> z = nanotest::makeZip(m);
++    return std::string(z.begin(), z.end());
++}
++nanotest::ZipMember member(const std::string& name, const std::string& data, int method) {
++    nanotest::ZipMember m;
++    m.name = name;
++    m.data.assign(data.begin(), data.end());
++    m.method = method;
++    return m;
++}
++Scan scanOf(const std::string& path) {
++    Scan s;
++    EXPECT_TRUE(scanFile(path, nullptr, &s)) << path;
++    return s;
++}
++
++}  // namespace
++
++// ---- the header and the MD5 ----
++
++TEST(M64Header, TheSameGameInEveryByteOrder) {
++    const std::string z = z64Rom("SUPER MARIO 64", 0x45, 3 * (1u << 20) + 4096);
++    for (const std::string& bytes : {z, toV64(z), toN64(z)}) {
++        const Header h = parseHeader((const uint8_t*)bytes.data(), bytes.size());
++        EXPECT_TRUE(h.valid);
++        EXPECT_FALSE(h.ndd);
++        EXPECT_EQ("12345678 9ABCDEF0", h.crc);
++        EXPECT_EQ("SUPER MARIO 64", h.name);   // the spaces after it trimmed
++        EXPECT_EQ(69, h.country);              // 'E' USA, Byte.toString
++        // The MD5 the app keys the game by: of the .z64 bytes whatever the file's order, upper-case.
++        RomMd5 m;
++        m.update((const uint8_t*)bytes.data(), bytes.size());
++        EXPECT_EQ(md5Of(z), m.finish());
++    }
++    // Fed in any pieces: the same.
++    RomMd5 m;
++    const std::string v = toV64(z);
++    for (size_t at = 0; at < v.size(); at += 777777) m.update((const uint8_t*)v.data() + at, std::min<size_t>(777777, v.size() - at));
++    EXPECT_EQ(md5Of(z), m.finish());
++    EXPECT_EQ("d41d8cd98f00b204e9800998ecf8427e", RomMd5::plain(""));
++    EXPECT_EQ("900150983cd24fb0d6963f7d28e17f72", RomMd5::plain("abc"));
++}
++
++// MD5s worked out apart from RomMd5: FileUtil.computeMd5's loop (1 MiB reads into one reused array, swapped
++// in place) re-done in Python with hashlib (scratchpad m64fx/md5ref.py, review53 m64seed53). A .v64 of odd
++// length and an .n64 not a whole number of words: the app's swap takes a byte left in its array from the
++// read before (or a 0 on the first), so the MD5 is not the .z64's.
++TEST(M64Header, Md5sAnIndependentReferenceWorkedOut) {
++    auto fileMd5 = [](const std::string& bytes) {
++        nanotest::TempDir t("m64md5");
++        const std::string p = t / "rom";
++        EXPECT_TRUE(put(p, bytes));
++        Scan s;
++        EXPECT_TRUE(scanFile(p, nullptr, &s));
++        return s.items.size() == 1 ? s.items[0].md5 : std::string();
++    };
++    const std::string even = z64Rom("SUPER MARIO 64", 0x45, 3 * (1u << 20) + 4096);
++    for (const std::string& b : {even, toV64(even), toN64(even)}) EXPECT_EQ("CA4BB9852C473864C2E1AAAE5D758F42", fileMd5(b));
++    const std::string odd = z64Rom("ODD V64", 0x45, 2 * (1u << 20) + 0x1000 + 3);
++    EXPECT_EQ("D41002F7AA8C4230D3F22139817F84E7", fileMd5(toV64(odd)));
++    EXPECT_EQ("316BF32FA5520C82F1D614357E2FEBBF", fileMd5(odd));
++    const std::string n2 = z64Rom("SHORT N64", 0x50, (1u << 20) + 0x1000 + 2);
++    EXPECT_EQ("F938B272B966C996B08FE5836109691B", fileMd5(toN64(n2)));
++    EXPECT_EQ("9D3B6FE071957EFBCD35C112B5BDEF3B", fileMd5(n2));
++    EXPECT_EQ("B2F4BEF28D3C809947A958EF6D686D3C", fileMd5(toV64(z64Rom("SMALL V64", 0x4a, 0x2001))));
++}
++
++TEST(M64Header, CountryCodesAsTheAppWritesThem) {
++    struct { uint8_t b; int code; } cases[] = {{0x45, 69}, {0x4a, 74}, {0x50, 80}, {0x58, 88}, {0x00, 0}, {0x07, 7},
++                                               {0xFF, -1}, {0x70, 112}, {0x37, -1}, {0x99, -1}, {0x55, 85}};
++    for (const auto& c : cases) {
++        const std::string z = z64Rom("X", c.b, 0x1000);
++        EXPECT_EQ(c.code, parseHeader((const uint8_t*)z.data(), z.size()).country) << (int)c.b;
++    }
++}
++
++TEST(M64Header, NamesAsJavaReadsThem) {
++    // ASCII: the spaces and NULs at the ends go, inside they stay.
++    const uint8_t a[20] = {' ', 'Z', 'E', 'L', 'D', 'A', ' ', ' ', 'M', 'A', 'J', 'O', 'R', 'A', 0, 0, 0, 0, 0, 0};
++    EXPECT_EQ("ZELDA  MAJORA", javaString(a, 20));
++    // Shift-JIS half-width katakana (a Japanese cartridge): each byte one U+FFFD.
++    const uint8_t sj[6] = {0xC4, 0xDE, 0xD7, 'A', 0xB4, 0x20};
++    EXPECT_EQ("\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD" "A\xEF\xBF\xBD", javaString(sj, 6));
++    // Valid UTF-8 stays; a sequence cut short is one U+FFFD; an overlong form is two.
++    const uint8_t u[] = {0xC3, 0xA9, 'x', 0xE3, 0x81, 'y', 0xC0, 0xAF};
++    EXPECT_EQ("\xC3\xA9x\xEF\xBF\xBDy\xEF\xBF\xBD\xEF\xBF\xBD", javaString(u, sizeof(u)));
++    EXPECT_EQ("", javaString((const uint8_t*)"\0\0  ", 4));
++}
++
++TEST(M64Header, DisksShortFilesAndOthers) {
++    // A 64DD disk (Japan): no name, country from its first bytes.
++    std::string d(0x1000, '\0');
++    const uint8_t id[4] = {0xe8, 0x48, 0xd3, 0x16};
++    memcpy(&d[0], id, 4);
++    d[4] = 0x10;
++    for (int i : {0x18, 0x19, 0x1a, 0x1b, 0xe6, 0xe7}) d[i] = (char)0xff;
++    const Header h = parseHeader((const uint8_t*)d.data(), d.size());
++    EXPECT_TRUE(h.ndd);
++    EXPECT_FALSE(h.valid);
++    EXPECT_EQ(74, h.country);
++    EXPECT_EQ("", h.name);
++    // The disk pattern with an ID the app does not know: no disk, region unknown, and no name either
++    // (RomHeader sets tempName = "" for the pattern whatever the ID; review53 m64seed53).
++    std::string u = d;
++    for (int i = 0; i < 4; i++) u[i] = (char)(0x11 * (i + 1));
++    for (size_t i = 0; i < 20; i++) u[0x20 + i] = 'N';
++    const Header hu = parseHeader((const uint8_t*)u.data(), u.size());
++    EXPECT_FALSE(hu.ndd);
++    EXPECT_EQ(-1, hu.country);
++    EXPECT_EQ("", hu.name);
++    // Shorter than the header the app reads: no ROM.
++    const std::string z = z64Rom("TINY", 0x45, 0x1000);
++    EXPECT_FALSE(parseHeader((const uint8_t*)z.data(), kHeaderSize - 1).valid);
++    const std::string junk(0x1000, 'x');
++    EXPECT_FALSE(parseHeader((const uint8_t*)junk.data(), junk.size()).valid);
++}
++
++// ---- files ----
++
++TEST(M64Scan, RomFilesZipsAndTheRest) {
++    nanotest::TempDir t("m64scan");
++    const std::string z = z64Rom("ROM ONE", 0x45, 2 * (1u << 20));
++    ASSERT_TRUE(put(t / "a.z64", z));
++    ASSERT_TRUE(put(t / "b.v64", toV64(z)));
++    ASSERT_TRUE(put(t / "c.n64", toN64(z)));
++    for (const char* n : {"a.z64", "b.v64", "c.n64"}) {
++        const Scan s = scanOf(t / n);
++        EXPECT_EQ('R', s.kind) << n;
++        ASSERT_EQ(1u, s.items.size());
++        EXPECT_EQ(md5Of(z), s.items[0].md5) << n;
++        EXPECT_EQ("", s.items[0].entry);
++    }
++    ASSERT_TRUE(put(t / "readme.txt", std::string(500, 'r')));
++    EXPECT_EQ('N', scanOf(t / "readme.txt").kind);
++    ASSERT_TRUE(put(t / "short.z64", z.substr(0, 100)));
++    EXPECT_EQ('N', scanOf(t / "short.z64").kind);
++    std::string sevenZ(300, '\0');
++    const uint8_t m7[4] = {0x7a, 0x37, 0xaf, 0xbc};
++    memcpy(&sevenZ[0], m7, 4);
++    ASSERT_TRUE(put(t / "game.7z", sevenZ));
++    EXPECT_EQ('U', scanOf(t / "game.7z").kind);   // left to the app's own scan
++    // A link is not followed.
++    ASSERT_EQ(0, symlink((t / "a.z64").c_str(), (t / "link.z64").c_str()));
++    Scan s;
++    EXPECT_FALSE(scanFile(t / "link.z64", nullptr, &s));
++}
++
++TEST(M64Scan, ZippedRoms) {
++    nanotest::TempDir t("m64zip");
++    const std::string one = z64Rom("ZIPPED ONE", 0x50, (1u << 20) + 8);
++    const std::string two = z64Rom("ZIPPED TWO", 0x4a, 300000);
++    // Stored and deflated, a v64 inside, a folder in the name, a text file first.
++    ASSERT_TRUE(put(t / "set.zip", zipOf({member("readme.txt", "hello", 8), member("roms/One (Europe).z64", one, 8),
++                                          member("Two (Japan).v64", toV64(two), 0)})));
++    const Scan s = scanOf(t / "set.zip");
++    EXPECT_EQ('Z', s.kind);
++    ASSERT_EQ(2u, s.items.size());
++    EXPECT_EQ("One (Europe).z64", s.items[0].entry);   // the entry's file name, as new File(name).getName()
++    EXPECT_EQ(md5Of(one), s.items[0].md5);
++    EXPECT_EQ(80, s.items[0].header.country);
++    EXPECT_EQ("Two (Japan).v64", s.items[1].entry);
++    EXPECT_EQ(md5Of(two), s.items[1].md5);
++    EXPECT_EQ("ZIPPED TWO", s.items[1].header.name);
++    // Ten entries in a row that are no ROM end the look (cacheZipFast's chances).
++    std::vector<nanotest::ZipMember> many;
++    for (int i = 0; i < 10; i++) many.push_back(member("note" + std::to_string(i) + ".txt", "x", 0));
++    many.push_back(member("late.z64", one, 0));
++    ASSERT_TRUE(put(t / "late.zip", zipOf(many)));
++    const Scan late = scanOf(t / "late.zip");
++    EXPECT_EQ('Z', late.kind);
++    EXPECT_TRUE(late.items.empty());
++    many.erase(many.begin());   // nine: found
++    ASSERT_TRUE(put(t / "nine.zip", zipOf(many)));
++    EXPECT_EQ(1u, scanOf(t / "nine.zip").items.size());
++    // An encrypted entry: the app's reader gives up; Nano leaves the zip to it.
++    std::string enc = zipOf({member("a.z64", one, 0)});
++    const size_t eocd = enc.size() - 22;
++    const uint32_t cdOff = (uint8_t)enc[eocd + 16] | (uint8_t)enc[eocd + 17] << 8 | (uint8_t)enc[eocd + 18] << 16 |
++                           (uint32_t)(uint8_t)enc[eocd + 19] << 24;
++    enc[cdOff + 8] |= 1;
++    ASSERT_TRUE(put(t / "enc.zip", enc));
++    EXPECT_EQ('U', scanOf(t / "enc.zip").kind);
++    // Not a zip after all (a cut file): left to the app.
++    const std::string cut = zipOf({member("a.z64", one, 0)});
++    ASSERT_TRUE(put(t / "cut.zip", cut.substr(0, cut.size() - 30)));
++    EXPECT_EQ('U', scanOf(t / "cut.zip").kind);
++}
++
++TEST(M64Scan, StopsWhenAGameComesToTheFront) {
++    nanotest::TempDir t("m64stop");
++    ASSERT_TRUE(put(t / "big.z64", z64Rom("BIG", 0x45, 4u << 20)));
++    int calls = 0;
++    Scan s;
++    EXPECT_FALSE(scanFile(t / "big.z64", [&] { return ++calls > 2; }, &s));
++    EXPECT_TRUE(s.items.empty());
++}
++
++TEST(M64Cache, ReadBackAsWritten) {
++    Cache c;
++    CacheEntry rom;
++    rom.size = 8388608;
++    rom.mtime = 1765900000123456789ll;
++    rom.scan.kind = 'R';
++    Item it;
++    it.md5 = "03AF8F67EE32C964EEEAFE75647A85D2";
++    it.header.crc = "E4928616 B520CB65";
++    it.header.country = -1;
++    it.header.valid = true;
++    it.header.name = "TELOCATION\tGEMINI \xEF\xBF\xBD";
++    rom.scan.items.push_back(it);
++    c["/storage/emulated/0/ROMs/n64/Telocation Gemini.n64"] = rom;
++    CacheEntry zip = rom;
++    zip.scan.kind = 'Z';
++    zip.scan.items[0].entry = "Game (USA).z64";
++    zip.scan.items.push_back(zip.scan.items[0]);
++    zip.scan.items[1].header.ndd = true;
++    zip.scan.items[1].header.valid = false;
++    c["/storage/1A2B-3C4D/ROMs/n64/Set.zip"] = zip;
++    CacheEntry none;
++    none.size = 3;
++    c["/storage/emulated/0/ROMs/n64/notes.txt"] = none;
++    const Cache back = parseCache(cacheText(c));
++    ASSERT_EQ(3u, back.size());
++    EXPECT_EQ(cacheText(c), cacheText(back));
++    const auto& b = back.at("/storage/1A2B-3C4D/ROMs/n64/Set.zip");
++    EXPECT_EQ(rom.mtime, b.mtime);
++    EXPECT_EQ("Game (USA).z64", b.scan.items[1].entry);
++    EXPECT_TRUE(b.scan.items[1].header.ndd);
++    EXPECT_EQ(it.header.name, b.scan.items[0].header.name);
++    // A damaged line is dropped, the rest kept.
++    EXPECT_EQ(3u, parseCache(cacheText(c) + "garbage\tline\n").size());
++}
++
++// ---- romInfoCache.cfg ----
++
++TEST(M64Cfg, TheOwnersFileAsTheAppReadsIt) {
++    std::vector<Section> s;
++    std::string why;
++    ASSERT_TRUE(parseCfg(kOwnerCfg, &s, &why)) << why;
++    ASSERT_EQ(3u, s.size());   // the part before the first section, then two games
++    EXPECT_EQ("03AF8F67EE32C964EEEAFE75647A85D2", s[1].name);
++    EXPECT_EQ("Telocation Gemini", cfgValue(s[1], "goodName"));
++    EXPECT_EQ("1733585389", cfgValue(s[1], "lastPlayed"));
++    EXPECT_EQ("0", cfgValue(s[2], "countryCode"));
++    EXPECT_EQ("", cfgValue(s[2], "headerName"));
++    EXPECT_EQ(kOwnerCfg, cfgText(s));
++    // The URI the app wrote is the one Nano writes for the same file.
++    EXPECT_EQ(cfgValue(s[1], "romPathUri"), documentUri(Folder{"primary", "ROMs/n64"}, "Telocation Gemini.n64"));
++    Folder f;
++    ASSERT_TRUE(documentOf(cfgValue(s[2], "romPathUri"), &f));
++    EXPECT_EQ("primary", f.volume);
++    EXPECT_EQ("ROMs/n64/The Swoop 64.n64", f.rel);
++    EXPECT_EQ(gameKey("/storage/emulated/0/ROMs/n64/The Swoop 64.n64"), gameKey(f));
++    EXPECT_EQ(gameKey("/sdcard/roms/N64/the swoop 64.n64"), gameKey(f));
++}
++
++// One game, whichever of storage's names its path is under (platform/seams/StorageNames.h).
++TEST(M64GameKey, EveryNameOfAFolderIsOneKey) {
++    const std::string internal = gameKey("/storage/emulated/0/ROMs/n64/A.z64");
++    EXPECT_EQ("primary:roms/n64/a.z64", internal);
++    for (const char* p : {"/data/media/0/ROMs/n64/A.z64", "/sdcard/ROMs/n64/A.z64",
++                          "/storage/self/primary/ROMs/n64/A.z64"})
++        EXPECT_EQ(internal, gameKey(p)) << p;
++    const std::string card = gameKey("/storage/1A2B-3C4D/ROMs/n64/A.z64");
++    EXPECT_EQ("1a2b-3c4d:roms/n64/a.z64", card);
++    EXPECT_EQ(card, gameKey("/mnt/media_rw/1A2B-3C4D/ROMs/n64/A.z64"));
++    EXPECT_EQ("", gameKey("/mnt/media_rw/1A2B-3C4D"));   // a volume's root is no game
++    EXPECT_EQ("", gameKey("/sdcard"));
++}
++
++TEST(M64Cfg, ValuesAndLinesTheReaderStopsAt) {
++    std::vector<Section> s;
++    std::string why;
++    // The last of a key counts; spaces around are trimmed; an empty value is none; comments are kept.
++    ASSERT_TRUE(parseCfg("# made by hand\n[A]\n crc = 1 \ncrc=2\nbaseName=\n; x\n\n[ B ]\nk=v=w\n", &s, &why)) << why;
++    ASSERT_EQ(3u, s.size());
++    EXPECT_EQ("2", cfgValue(s[1], "crc"));
++    EXPECT_EQ("", cfgValue(s[1], "baseName"));
++    EXPECT_EQ("B", s[2].name);
++    EXPECT_EQ("v=w", cfgValue(s[2], "k"));
++    for (const char* bad : {"[A]\ngoodName\n", "[A]\n=v\n", "[A]\n [\n", "[]\n", "[ ]\n", "[A\n", "[A]\nx\rcrc=1\n"}) {
++        EXPECT_FALSE(parseCfg(bad, &s, &why)) << bad;
++        EXPECT_FALSE(why.empty());
++    }
++    // CRLF line ends are read as the app's reader does.
++    ASSERT_TRUE(parseCfg("[A]\r\ncrc=1\r\n", &s, &why));
++    EXPECT_EQ("1", cfgValue(s[1], "crc"));
++}
++
++TEST(M64Names, FromEsdeOrTheFileName) {
++    std::string g, b;
++    namesFor("Super Mario 64", "Super Mario 64 (USA).z64", &g, &b);
++    EXPECT_EQ("Super Mario 64", g);
++    EXPECT_EQ("Super Mario 64", b);
++    namesFor("", "Legend of Zelda, The - Ocarina of Time (USA) (Rev 2) [!].z64", &g, &b);
++    EXPECT_EQ("Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)", g);
++    EXPECT_EQ("Legend of Zelda, The - Ocarina of Time", b);
++    namesFor("Wave Race 64 (Shindou Edition)", "x.z64", &g, &b);
++    EXPECT_EQ("Wave Race 64 (Shindou Edition)", g);
++    EXPECT_EQ("Wave Race 64", b);
++    namesFor(" Line\none ", "x.z64", &g, &b);
++    EXPECT_EQ("Line one", g);   // one line, trimmed
++    namesFor("", "(Proto).n64", &g, &b);
++    EXPECT_EQ("(Proto)", g);
++    EXPECT_EQ("(Proto)", b);
++    namesFor("", "noext", &g, &b);
++    EXPECT_EQ("noext", g);
++}
++
++// ---- the merge ----
++
++namespace {
++
++Want want(const std::string& z64, const std::string& file, const std::string& title = std::string()) {
++    Want w;
++    w.md5 = md5Of(z64);
++    namesFor(title, file, &w.goodName, &w.baseName);
++    w.romPathUri = documentUri(Folder{"primary", "ROMs/n64"}, file);
++    const Header h = parseHeader((const uint8_t*)z64.data(), z64.size());
++    w.crc = h.crc;
++    w.headerName = h.name;
++    w.countryCode = std::to_string(h.country);
++    w.artName = "thimsy_" + w.md5 + ".png";
++    return w;
++}
++
++const std::string kArt = kAppArtDir;
++
++Section section(const std::string& text, const std::string& md5) {
++    std::vector<Section> s;
++    std::string why;
++    EXPECT_TRUE(parseCfg(text, &s, &why)) << why;
++    for (const auto& x : s)
++        if (x.name == md5) return x;
++    return Section();
++}
++
++}  // namespace
++
++TEST(M64Merge, NewGamesJoinTheOwnersAndTheirsAreKept) {
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x2000);
++    const Want w = want(mario, "Super Mario 64 (USA).z64", "Super Mario 64");
++    auto never = [](const Section&) { return false; };
++    MergeOut m = merge(kOwnerCfg, false, {w}, Record(), never, kArt);
++    EXPECT_EQ(1, m.added);
++    // The owner's two games, byte for byte, then Nano's.
++    ASSERT_EQ(0u, m.text.find(kOwnerCfg));
++    const std::string added = m.text.substr(strlen(kOwnerCfg));
++    EXPECT_EQ("[" + w.md5 + "]\n"
++              "goodName=Super Mario 64\n"
++              "baseName=Super Mario 64\n"
++              "romPathUri=content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fn64/document/"
++              "primary%3AROMs%2Fn64%2FSuper%20Mario%2064%20(USA).z64\n"
++              "artPath=/data/user/0/org.mupen64plusae.v3.fzurita/files/CoverArt/thimsy_" + w.md5 + ".png\n"
++              "crc=12345678 9ABCDEF0\n"
++              "headerName=SUPER MARIO 64\n"
++              "countryCode=69\n",
++              added);
++    ASSERT_EQ(1u, m.record.size());
++    EXPECT_EQ('W', m.record.at(w.md5).state);
++    // Again: nothing changes.
++    MergeOut again = merge(m.text, false, {w}, m.record, never, kArt);
++    EXPECT_EQ(m.text, again.text);
++    EXPECT_EQ(0, again.added + again.updated + again.removed);
++    // A game of the app's own (its MD5) is never written over, even when Nano knows a better name.
++    Want theirs = w;
++    theirs.md5 = "03AF8F67EE32C964EEEAFE75647A85D2";
++    theirs.romPathUri = documentUri(Folder{"primary", "ROMs/n64"}, "Telocation Gemini.n64");
++    theirs.goodName = "Better Name";
++    MergeOut kept = merge(kOwnerCfg, false, {theirs}, Record(), never, kArt);
++    EXPECT_EQ(kOwnerCfg, kept.text);
++    EXPECT_TRUE(kept.record.empty());
++    // Nor added twice under another MD5 when the app lists the same file (a zipped .v64's MD5 may differ).
++    theirs.md5 = "11111111111111111111111111111111";
++    kept = merge(kOwnerCfg, false, {theirs}, Record(), never, kArt);
++    EXPECT_EQ(kOwnerCfg, kept.text);
++}
++
++TEST(M64Merge, NanosSectionsFollowTheFileAndKeepWhatTheAppAdded) {
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x2000);
++    auto never = [](const Section&) { return false; };
++    Want w = want(mario, "Super Mario 64 (USA).z64");
++    MergeOut m = merge("", true, {w}, Record(), never, kArt);
++    // The app plays it: lastPlayed added (its save rewrites the file in its own order).
++    std::string played = m.text + "lastPlayed=1765900000\n";
++    Record rec = m.record;
++    // ES-DE's name arrives, and the file moved to a subfolder: Nano's section follows, lastPlayed stays.
++    w.goodName = w.baseName = "Super Mario 64";
++    w.romPathUri = documentUri(Folder{"primary", "ROMs/n64"}, "Nintendo/Super Mario 64 (USA).z64");
++    MergeOut u = merge(played, false, {w}, rec, never, kArt);
++    EXPECT_EQ(1, u.updated);
++    const Section s = section(u.text, w.md5);
++    EXPECT_EQ("Super Mario 64", cfgValue(s, "goodName"));
++    EXPECT_EQ(w.romPathUri, cfgValue(s, "romPathUri"));
++    EXPECT_EQ("1765900000", cfgValue(s, "lastPlayed"));
++    EXPECT_EQ(fingerprint(s), u.record.at(w.md5).fp);
++    // The user picks a cover in the app (artPath changed): the section is theirs from now on.
++    std::string picked = u.text;
++    const std::string art = "artPath=" + kArt + "/thimsy_" + w.md5 + ".png";
++    picked.replace(picked.find(art), art.size(), "artPath=" + kArt + "/my cover.jpg");
++    w.goodName = "Another Name";
++    MergeOut mine = merge(picked, false, {w}, u.record, never, kArt);
++    EXPECT_EQ(picked, mine.text);
++    EXPECT_EQ(0u, mine.record.count(w.md5));
++    // And never removed by Nano, even when its file is gone.
++    MergeOut gone = merge(picked, false, {}, mine.record, [](const Section&) { return true; }, kArt);
++    EXPECT_EQ(picked, gone.text);
++}
++
++TEST(M64Merge, WhatTheAppRemovedStaysRemovedAndGoneFilesGo) {
++    const std::string a = z64Rom("GAME A", 0x45, 0x2000), b = z64Rom("GAME B", 0x50, 0x2000, 1, 2);
++    const Want wa = want(a, "A.z64"), wb = want(b, "B.z64");
++    auto never = [](const Section&) { return false; };
++    MergeOut m = merge(kOwnerCfg, false, {wa, wb}, Record(), never, kArt);
++    ASSERT_EQ(2, m.added);
++    m.record[wa.md5].artSig = "/sdcard/ES-DE/downloaded_media/n64/covers/A.png|1|2";   // Nano copied A's cover
++    // "Remove from library" on A in the app.
++    std::vector<Section> s;
++    std::string why;
++    ASSERT_TRUE(parseCfg(m.text, &s, &why));
++    std::vector<Section> left;
++    for (const auto& x : s)
++        if (x.name != wa.md5) left.push_back(x);
++    const std::string removed = cfgText(left);
++    MergeOut r = merge(removed, false, {wa, wb}, m.record, never, kArt);
++    EXPECT_EQ(removed, r.text);   // not added back
++    EXPECT_EQ('X', r.record.at(wa.md5).state);
++    EXPECT_EQ((std::vector<std::string>{wa.artName}), r.artGone);   // Nano's copy of its cover goes too
++    MergeOut r2 = merge(removed, false, {wa, wb}, r.record, never, kArt);
++    EXPECT_EQ(removed, r2.text);
++    // B's file is gone: Nano's section goes; the owner's games stay whatever the check says.
++    MergeOut g = merge(removed, false, {}, r2.record, [](const Section&) { return true; }, kArt);
++    EXPECT_EQ(1, g.removed);
++    EXPECT_EQ(std::string(kOwnerCfg), g.text);
++    EXPECT_EQ(0u, g.record.count(wb.md5));
++    // Not gone (a card that is out): kept.
++    MergeOut k = merge(removed, false, {}, r2.record, never, kArt);
++    EXPECT_EQ(removed, k.text);
++    // The app's data cleared (no file): everything is added again, the record forgotten.
++    MergeOut fresh = merge("", true, {wa, wb}, r2.record, never, kArt);
++    EXPECT_EQ(2, fresh.added);
++    EXPECT_EQ('W', fresh.record.at(wa.md5).state);
++}
++
++TEST(M64Merge, SeveralOfNanosGamesGoneAtOnceAreAddedAgain) {
++    // Not the user's "Remove from library" (one game at a time): a stale save by the app, its "clear gallery",
++    // its own scan without the grant, a save cut short. One gone stays gone; two or more come back.
++    const std::string a = z64Rom("GAME A", 0x45, 0x2000), b = z64Rom("GAME B", 0x50, 0x2000, 1, 2),
++                      c = z64Rom("GAME C", 0x4a, 0x2000, 3, 4);
++    const Want wa = want(a, "A.z64"), wb = want(b, "B.z64"), wc = want(c, "C.z64");
++    auto never = [](const Section&) { return false; };
++    MergeOut m = merge(kOwnerCfg, false, {wa, wb, wc}, Record(), never, kArt);
++    ASSERT_EQ(3, m.added);
++    m.record[wb.md5].artSig = "/media/b.png|1|2";   // Nano copied B's cover
++    // The file back to the owner's two games only (all three of Nano's gone).
++    MergeOut r = merge(kOwnerCfg, false, {wa, wb, wc}, m.record, never, kArt);
++    EXPECT_TRUE(r.reset);
++    EXPECT_EQ(3, r.added);
++    EXPECT_EQ(m.text, r.text);
++    EXPECT_EQ('W', r.record.at(wa.md5).state);
++    EXPECT_EQ("/media/b.png|1|2", r.record.at(wb.md5).artSig);   // its cover is still Nano's
++    EXPECT_TRUE(r.artGone.empty());
++    // Two of three gone: the same.
++    std::vector<Section> s;
++    std::string why;
++    ASSERT_TRUE(parseCfg(m.text, &s, &why));
++    std::vector<Section> onlyC;
++    for (const auto& x : s)
++        if (x.name != wa.md5 && x.name != wb.md5) onlyC.push_back(x);
++    MergeOut r2 = merge(cfgText(onlyC), false, {wa, wb, wc}, m.record, never, kArt);
++    EXPECT_TRUE(r2.reset);
++    EXPECT_EQ(2, r2.added);
++    // A game gone for good with no file now: forgotten, Nano's copy of its cover goes.
++    MergeOut r3 = merge(kOwnerCfg, false, {wa, wc}, m.record, never, kArt);
++    EXPECT_EQ(2, r3.added);
++    EXPECT_EQ(0u, r3.record.count(wb.md5));
++    EXPECT_EQ((std::vector<std::string>{wb.artName}), r3.artGone);
++}
++
++TEST(M64Merge, ASectionTheAppTookOverLetsNanosCoverGoOnlyWhenItNamesAnother) {
++    const std::string a = z64Rom("GAME A", 0x45, 0x2000);
++    Want w = want(a, "A.z64");
++    auto never = [](const Section&) { return false; };
++    MergeOut m = merge("", true, {w}, Record(), never, kArt);
++    m.record[w.md5].artSig = "/media/a.png|1|2";
++    // The app's single-file scan rewrote it with its own cover: Nano's copy is not used any more.
++    std::string theirs = m.text;
++    const std::string art = "artPath=" + kArt + "/thimsy_" + w.md5 + ".png";
++    theirs.replace(theirs.find(art), art.size(), "artPath=" + kArt + "/Game A.png");
++    MergeOut t = merge(theirs, false, {w}, m.record, never, kArt);
++    EXPECT_EQ(0u, t.record.count(w.md5));
++    EXPECT_EQ((std::vector<std::string>{w.artName}), t.artGone);
++    // Only the name changed by the user (the cover still Nano's file): the cover stays.
++    std::string renamed = m.text;
++    renamed.replace(renamed.find("goodName=A"), 10, "goodName=My A");
++    MergeOut k = merge(renamed, false, {w}, m.record, never, kArt);
++    EXPECT_EQ(0u, k.record.count(w.md5));
++    EXPECT_TRUE(k.artGone.empty());
++}
++
++TEST(M64Merge, APendingRecordAfterAWriteThatDidOrDidNotHappen) {
++    const std::string a = z64Rom("GAME A", 0x45, 0x2000), b = z64Rom("GAME B", 0x50, 0x2000, 1, 2);
++    Want wa = want(a, "A.z64");
++    const Want wb = want(b, "B.z64");
++    auto never = [](const Section&) { return false; };
++    MergeOut first = merge(kOwnerCfg, false, {wa}, Record(), never, kArt);
++    // Next: B added and A renamed; the record saved pending, then the write lost (Nano stopped).
++    wa.goodName = "Game A";
++    MergeOut next = merge(first.text, false, {wa, wb}, first.record, never, kArt);
++    ASSERT_EQ(1, next.added);
++    ASSERT_EQ(1, next.updated);
++    Record pending = parseRecord(recordText(next.record));
++    for (auto& kv : pending) {
++        kv.second.state = 'P';
++        if (kv.first == wa.md5) kv.second.fp += "," + first.record.at(wa.md5).fp;
++    }
++    // Not written: A is still Nano's (its old fingerprint), B is not 'X' but added now.
++    MergeOut lost = merge(first.text, false, {wa, wb}, pending, never, kArt);
++    EXPECT_EQ(1, lost.added);
++    EXPECT_EQ(1, lost.updated);
++    EXPECT_EQ(next.text, lost.text);
++    EXPECT_EQ('W', lost.record.at(wb.md5).state);
++    // Written (the record's final save lost): both Nano's, nothing to do; B removed when its file goes.
++    MergeOut done = merge(next.text, false, {wa, wb}, pending, never, kArt);
++    EXPECT_EQ(next.text, done.text);
++    EXPECT_EQ(0, done.added + done.updated);
++    EXPECT_EQ(fingerprint(section(next.text, wa.md5)), done.record.at(wa.md5).fp);
++    MergeOut g = merge(next.text, false, {wa}, pending, [](const Section&) { return true; }, kArt);
++    EXPECT_EQ(1, g.removed);
++}
++
++// ---- one save folder from Nano's start and from the app's list ----
++
++TEST(M64SaveFolder, TheSameFolderFromNanoAndFromTheAppsList) {
++    // Nano's direct start: GameActivity reads no region (0, "(Demo)") and gets launchHeaderName. The list:
++    // its section's countryCode and headerName (goodName when there is none).
++    auto listFolder = [](const std::string& cfg, const std::string& md5) {
++        const Section s = section(cfg, md5);
++        const std::string h = cfgValue(s, "headerName");
++        return gameDataName(h.empty() ? cfgValue(s, "goodName") : h, std::stoi(cfgValue(s, "countryCode")), md5);
++    };
++    struct Case { std::string name; std::string rom; };
++    std::string sj = z64Rom("", 0x4a, 0x2000);
++    const uint8_t kana[] = {0xC4, 0xDE, 0xD7, 0xB4, 0xD3, 0xDD};   // a Japanese cartridge's half-width katakana
++    memcpy(&sj[0x20], kana, sizeof(kana));
++    std::string blank = z64Rom("", 0x45, 0x2000);   // homebrew: no header name
++    const Case cases[] = {{"USA", z64Rom("SUPER MARIO 64", 0x45, 0x2000)}, {"Japan", sj}, {"blank", blank},
++                          {"slash", z64Rom("F/A-18: \"HORNET\"", 0x50, 0x2000)}};
++    for (const auto& c : cases) {
++        nanotest::TempDir t("m64folder");
++        const std::string p = t / ("rom.z64");
++        ASSERT_TRUE(put(p, toV64(c.rom)));
++        const Scan s = scanOf(p);
++        ASSERT_EQ(1u, s.items.size());
++        const Item& it = s.items[0];
++        EXPECT_EQ("0", listCountry(it)) << c.name;
++        Want w;
++        w.md5 = it.md5;
++        namesFor("", c.name + " (World).z64", &w.goodName, &w.baseName);
++        w.romPathUri = documentUri(Folder{"primary", "ROMs/n64"}, c.name + ".v64");
++        w.crc = it.header.crc;
++        w.headerName = it.header.name;
++        w.countryCode = listCountry(it);
++        const MergeOut m = merge(kOwnerCfg, false, {w}, Record(), [](const Section&) { return false; }, kArt);
++        const std::string nano = gameDataName(launchHeaderName(m.text, it.md5, it.header.name), 0, it.md5);
++        EXPECT_EQ(listFolder(m.text, it.md5), nano) << c.name;
++        EXPECT_EQ(" (Demo) " + it.md5, nano.substr(nano.size() - 8 - it.md5.size())) << c.name;
++    }
++    // The blank header: the list uses the goodName, and so does Nano's start.
++    // The owner's homebrew (the app's own sections, no headerName): Nano's start uses their goodName as the list.
++    EXPECT_EQ("Telocation Gemini", launchHeaderName(kOwnerCfg, "03AF8F67EE32C964EEEAFE75647A85D2", "TELO"));
++    EXPECT_EQ("Telocation Gemini (Demo) 03AF8F67EE32C964EEEAFE75647A85D2",
++              gameDataName("Telocation Gemini", 0, "03AF8F67EE32C964EEEAFE75647A85D2"));
++    // Not in the library: the header's own name.
++    EXPECT_EQ("ZELDA", launchHeaderName(kOwnerCfg, "0123456789ABCDEF0123456789ABCDEF", "ZELDA"));
++    EXPECT_EQ("FA-18 HORNET (E) X", gameDataName("F/A-18: \"HORNET\"", 0x50, "X"));
++    EXPECT_EQ("A (Unknown) X", gameDataName("A", -1, "X"));
++    // Zips and 64DD disks start through the app's list: their region as the header gives it.
++    Item zipped;
++    zipped.entry = "Game (Europe).z64";
++    zipped.header.valid = true;
++    zipped.header.country = 80;
++    EXPECT_EQ("80", listCountry(zipped));
++    Item disk;
++    disk.header.ndd = true;
++    disk.header.country = 74;
++    EXPECT_EQ("74", listCountry(disk));
++}
++
++TEST(M64Merge, ZippedGamesAndRecords) {
++    const std::string z = z64Rom("ZIPPED", 0x45, 0x2000);
++    Want w = want(z, "x");
++    w.romPathUri = "Zipped (USA).z64";
++    w.zipPathUri = documentUri(Folder{"1A2B-3C4D", "ROMs/n64"}, "Zipped (USA).zip");
++    MergeOut m = merge("", true, {w}, Record(), [](const Section&) { return false; }, kArt);
++    const Section s = section(m.text, w.md5);
++    EXPECT_EQ("Zipped (USA).z64", cfgValue(s, "romPathUri"));
++    EXPECT_EQ(w.zipPathUri, cfgValue(s, "zipPathUri"));
++    Record r = m.record;
++    r["0123456789ABCDEF0123456789ABCDEF"] = Owned{'X', "", "", ""};
++    r[w.md5].artSig = "/a b/c.png|10|20";
++    EXPECT_EQ(recordText(r), recordText(parseRecord(recordText(r))));
++    EXPECT_EQ(2u, parseRecord(recordText(r) + "bad line\n").size());
++}
++
++// ---- the run ----
++
++namespace {
++
++struct Box {
++    nanotest::TempDir t{"m64lib"};
++    std::string data, art, cache, record;
++    std::set<std::string> runningPkgs;
++    bool stopNow = false, failWrite = false, failRead = false, dropFinalRecord = false;
++    std::set<std::string> unreadable;   // files scan cannot read now
++    int writes = 0;
++    std::map<std::string, std::string> backups;
++    std::set<std::string> mountedVols = {"primary", "1A2B-3C4D"};
++
++    Box() {
++        mkdir((t / "primary").c_str(), 0755);
++        mkdir((t / "primary/ROMs").c_str(), 0755);
++        mkdir((t / "primary/ROMs/n64").c_str(), 0755);
++        mkdir((t / "card").c_str(), 0755);
++        mkdir((t / "card/ROMs").c_str(), 0755);
++        mkdir((t / "card/ROMs/n64").c_str(), 0755);
++        mkdir((t / "app").c_str(), 0755);
++        mkdir((t / "media").c_str(), 0755);
++    }
++    std::string n64() { return t / "primary/ROMs/n64"; }
++    std::string cardN64() { return t / "card/ROMs/n64"; }
++    std::string cfgPath() { return t / "app/files/romInfoCache.cfg"; }
++    LibEnv env() {
++        LibEnv e;
++        e.pathOf = [this](const Folder& f) { return t / ((f.volume == "primary" ? "primary/" : "card/") + f.rel); };
++        e.mounted = [this](const std::string& v) { return mountedVols.count(v) > 0; };
++        e.stop = [this] { return stopNow; };
++        e.running = [this](const std::string& p) { return runningPkgs.count(p) > 0; };
++        e.readApp = [this](const std::string& p, std::string* out) {
++            struct stat st;
++            if (failRead || stat(p.c_str(), &st) != 0) return false;
++            *out = get(p);
++            return true;
++        };
++        e.writeApp = [this](const std::string& p, const std::string& original, const std::string& text) {
++            if (failWrite || !stillAsRead(p, original, [this](const std::string& f, std::string* out) {
++                    if (failRead) return false;
++                    *out = get(f);
++                    return true;
++                }))
++                return false;
++            mkdir((t / "app/files").c_str(), 0755);
++            writes++;
++            return put(p, text);
++        };
++        e.writeArt = [this](const std::string& p, const std::string& bytes) {
++            struct stat st;
++            if (stat((t / "app/files").c_str(), &st) != 0) return false;   // the app's files/ comes with the library
++            mkdir((t / "app/files/CoverArt").c_str(), 0755);
++            return put(p, bytes);
++        };
++        e.removeArt = [](const std::string& p) { unlink(p.c_str()); };
++        e.backup = [this](const std::string& pkg, const std::string&, const std::string& text) {
++            if (!backups.count(pkg)) backups[pkg] = text;
++            return true;
++        };
++        e.readCache = [this] { return cache; };
++        e.writeCache = [this](const std::string& s) { cache = s; };
++        e.readRecord = [this] { return record; };
++        e.writeRecord = [this](const std::string& s) {
++            // dropFinalRecord: Nano stops after the library's write, before the record's final save.
++            if (dropFinalRecord && s.find("\tP\t") == std::string::npos) return;
++            record = s;
++        };
++        e.scan = [this](const std::string& p, const std::function<bool()>& stop, Scan* out) {
++            return !unreadable.count(p) && scanFile(p, stop, out);
++        };
++        e.cfgFile = cfgPath();
++        e.artDir = t / "app/files/CoverArt";
++        return e;
++    }
++    std::vector<Folder> folders() { return {Folder{"primary", "ROMs/n64"}, Folder{"1A2B-3C4D", "ROMs/n64"}}; }
++};
++
++std::string png(int seed) {
++    std::string p = "\x89PNG\r\n\x1a\n";
++    p += std::string(64, (char)seed);
++    return p;
++}
++
++void touchLater(const std::string& path) {
++    struct timeval tv[2];
++    gettimeofday(&tv[0], nullptr);
++    tv[0].tv_sec += 100;
++    tv[1] = tv[0];
++    utimes(path.c_str(), tv);
++}
++
++}  // namespace
++
++TEST(M64Run, AFreshInstallGetsEveryGameNamedWithItsCover) {
++    Box b;
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x30000), zelda = z64Rom("ZELDA", 0x4a, 0x20000, 7, 8),
++                      kart = z64Rom("MARIOKART64", 0x50, 0x10000, 9, 10);
++    ASSERT_TRUE(put(b.n64() + "/Super Mario 64 (USA).z64", mario));
++    ASSERT_TRUE(put(b.n64() + "/Zelda (Japan).v64", toV64(zelda)));
++    ASSERT_TRUE(put(b.n64() + "/notes.txt", "hello"));
++    ASSERT_TRUE(put(b.n64() + "/.hidden.z64", mario));
++    mkdir((b.cardN64() + "/Europe").c_str(), 0755);
++    ASSERT_TRUE(put(b.cardN64() + "/Europe/Mario Kart 64 (Europe).zip", zipOf({member("Mario Kart 64 (Europe).n64", toN64(kart), 8)})));
++    ASSERT_TRUE(put(b.t / "media/mario.png", png(1)));
++    ASSERT_TRUE(put(b.t / "media/kart.jpg", std::string("\xFF\xD8\xFF\xE0", 4) + std::string(40, 'j')));
++    ASSERT_TRUE(put(b.t / "media/not-an-image.png", std::string(40, 'n')));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/Super Mario 64 (USA).z64")] =
++        Game{"Super Mario 64", {b.t / "media/missing.png", b.t / "media/mario.png"}};
++    games[gameKey("/storage/1A2B-3C4D/ROMs/n64/Europe/Mario Kart 64 (Europe).zip")] =
++        Game{"", {b.t / "media/not-an-image.png", b.t / "media/kart.jpg"}};
++    auto r = syncLibrary(b.env(), b.folders(), games);
++    ASSERT_EQ((int)Outcome::kSeeded, (int)r.outcome) << r.note;
++    EXPECT_EQ("3 added, 0 updated, 0 removed", r.note);
++    const std::string cfg = get(b.cfgPath());
++    const Section m = section(cfg, md5Of(mario)), z = section(cfg, md5Of(zelda)), k = section(cfg, md5Of(kart));
++    EXPECT_EQ("Super Mario 64", cfgValue(m, "goodName"));
++    EXPECT_EQ("Zelda (Japan)", cfgValue(z, "goodName"));   // no ES-DE name: the file's
++    EXPECT_EQ("Zelda", cfgValue(z, "baseName"));
++    EXPECT_EQ("ZELDA", cfgValue(z, "headerName"));
++    EXPECT_EQ("0", cfgValue(z, "countryCode"));    // Nano starts it directly: the app reads 0 (one save folder)
++    EXPECT_EQ("80", cfgValue(k, "countryCode"));   // zipped: started through the app's list, the header's region
++    EXPECT_EQ("Mario Kart 64 (Europe).n64", cfgValue(k, "romPathUri"));
++    EXPECT_EQ(documentUri(Folder{"1A2B-3C4D", "ROMs/n64"}, "Europe/Mario Kart 64 (Europe).zip"), cfgValue(k, "zipPathUri"));
++    EXPECT_EQ(std::string(kAppArtDir) + "/thimsy_" + md5Of(mario) + ".png", cfgValue(m, "artPath"));
++    EXPECT_EQ(std::string(kAppArtDir) + "/thimsy_" + md5Of(kart) + ".jpg", cfgValue(k, "artPath"));
++    EXPECT_EQ(png(1), get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(mario) + ".png")));
++    EXPECT_EQ("", get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(zelda) + ".png")));   // none on the device: never downloaded
++    EXPECT_TRUE(b.backups.empty());   // there was no file to keep
++    // Again: nothing is read or written.
++    const int writes = b.writes;
++    chmod((b.n64() + "/Super Mario 64 (USA).z64").c_str(), 0);   // cached: not opened again
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_EQ(writes, b.writes);
++    chmod((b.n64() + "/Super Mario 64 (USA).z64").c_str(), 0644);
++}
++
++TEST(M64Run, AGameStartedAmongTheCoversLeavesTheRestForLater) {
++    // Review54: no work during a game, the covers included. Stopped after the first cover: the library
++    // and the record are written, the run says "later" (so it runs again at the home), and that run
++    // copies the cover left.
++    Box b;
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x30000), kart = z64Rom("MARIOKART64", 0x50, 0x10000, 9, 10);
++    ASSERT_TRUE(put(b.n64() + "/Super Mario 64 (USA).z64", mario));
++    ASSERT_TRUE(put(b.n64() + "/Mario Kart 64 (USA).z64", kart));
++    ASSERT_TRUE(put(b.t / "media/mario.png", png(1)));
++    ASSERT_TRUE(put(b.t / "media/kart.png", png(2)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/Super Mario 64 (USA).z64")] = Game{"Super Mario 64", {b.t / "media/mario.png"}};
++    games[gameKey("/storage/emulated/0/ROMs/n64/Mario Kart 64 (USA).z64")] = Game{"Mario Kart 64", {b.t / "media/kart.png"}};
++    int covers = 0;
++    LibEnv e = b.env();
++    const auto writeArt = e.writeArt;
++    e.writeArt = [&](const std::string& p, const std::string& bytes) {
++        const bool ok = writeArt(p, bytes);
++        if (ok) covers++;
++        return ok;
++    };
++    e.stop = [&] { return covers > 0; };   // a game comes to the front once a cover is copied
++    auto r = syncLibrary(e, b.folders(), games);
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome) << r.note;
++    EXPECT_EQ(1, covers);
++    const std::string cfg = get(b.cfgPath());
++    EXPECT_EQ("Super Mario 64", cfgValue(section(cfg, md5Of(mario)), "goodName"));
++    EXPECT_EQ("Mario Kart 64", cfgValue(section(cfg, md5Of(kart)), "goodName"));
++    // At the home again: the cover left is copied, the library stays as it is.
++    e.stop = [] { return false; };
++    r = syncLibrary(e, b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_EQ(2, covers);
++    EXPECT_EQ(png(1), get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(mario) + ".png")));
++    EXPECT_EQ(png(2), get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(kart) + ".png")));
++}
++
++TEST(M64Run, TheOwnersLibraryKeepsItsGamesAndANewRomJoins) {
++    Box b;
++    mkdir((b.t / "app/files").c_str(), 0755);
++    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x30000);
++    ASSERT_TRUE(put(b.n64() + "/Super Mario 64 (USA).z64", mario));
++    auto r = syncLibrary(b.env(), b.folders(), {});
++    ASSERT_EQ((int)Outcome::kSeeded, (int)r.outcome) << r.note;
++    std::string cfg = get(b.cfgPath());
++    EXPECT_EQ(0u, cfg.find(kOwnerCfg));   // their games and lastPlayed as they were
++    EXPECT_EQ(kOwnerCfg, b.backups.at(kPkg));   // the file kept once before the first edit
++    // A new ROM copied in: it joins at the next run; the first one's cached MD5 is used.
++    const std::string kart = z64Rom("MARIOKART64", 0x45, 0x10000, 3, 4);
++    ASSERT_TRUE(put(b.n64() + "/Mario Kart 64 (USA).z64", kart));
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ("1 added, 0 updated, 0 removed", r.note);
++    cfg = get(b.cfgPath());
++    EXPECT_NE(std::string::npos, cfg.find("[" + md5Of(kart) + "]"));
++    // Played in the app (lastPlayed in Nano's section): kept when Nano's name changes.
++    cfg += "lastPlayed=1765900001\n";
++    ASSERT_TRUE(put(b.cfgPath(), cfg));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/Mario Kart 64 (USA).z64")] = Game{"Mario Kart 64", {}};
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ("0 added, 1 updated, 0 removed", r.note);
++    const Section k = section(get(b.cfgPath()), md5Of(kart));
++    EXPECT_EQ("Mario Kart 64", cfgValue(k, "goodName"));
++    EXPECT_EQ("1765900001", cfgValue(k, "lastPlayed"));
++    // The ROM deleted: Nano's section goes, the owner's stay (their files are not here, and not Nano's).
++    unlink((b.n64() + "/Mario Kart 64 (USA).z64").c_str());
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ("0 added, 0 updated, 1 removed", r.note);
++    cfg = get(b.cfgPath());
++    EXPECT_EQ(std::string::npos, cfg.find(md5Of(kart)));
++    EXPECT_EQ(0u, cfg.find(kOwnerCfg));
++    // A ROM changed in place (another dump under the same name): read again, the old section replaced.
++    const std::string mario2 = z64Rom("SUPER MARIO 64", 0x50, 0x30000);
++    ASSERT_TRUE(put(b.n64() + "/Super Mario 64 (USA).z64", mario2));
++    touchLater(b.n64() + "/Super Mario 64 (USA).z64");
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ("1 added, 0 updated, 1 removed", r.note);
++}
++
++TEST(M64Run, NotWhileTheAppRunsOrAGameIsInFront) {
++    Box b;
++    ASSERT_TRUE(put(b.n64() + "/A.z64", z64Rom("A", 0x45, 0x10000)));
++    ASSERT_TRUE(put(b.n64() + "/B.z64", z64Rom("B", 0x45, 0x10000, 5, 6)));
++    b.runningPkgs = {kPkg};
++    auto r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
++    EXPECT_EQ("running", r.note);
++    EXPECT_EQ("", get(b.cfgPath()));
++    b.runningPkgs.clear();
++    b.stopNow = true;
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
++    EXPECT_EQ(kStopped, r.note);
++    EXPECT_EQ("", get(b.cfgPath()));
++    b.stopNow = false;
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ("2 added, 0 updated, 0 removed", r.note);
++    // A write that fails: tried again later, nothing recorded as written.
++    ASSERT_TRUE(put(b.n64() + "/C.z64", z64Rom("C", 0x45, 0x10000, 7, 8)));
++    b.failWrite = true;
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
++    EXPECT_EQ("write failed", r.note);
++    // The record was saved pending: C is not taken as removed by the app, it is added at the next run.
++    b.failWrite = false;
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ("1 added, 0 updated, 0 removed", r.note);
++    EXPECT_EQ('W', parseRecord(b.record).at(md5Of(z64Rom("C", 0x45, 0x10000, 7, 8))).state);
++}
++
++TEST(M64Run, ALibraryThatIsThereButCannotBeReadIsNeverWrittenOver) {
++    Box b;
++    mkdir((b.t / "app/files").c_str(), 0755);
++    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));
++    ASSERT_TRUE(put(b.n64() + "/A.z64", z64Rom("A", 0x45, 0x10000)));
++    b.failRead = true;   // EIO, a short read through FUSE, a file too big for the reader
++    auto r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
++    EXPECT_EQ("romInfoCache.cfg cannot be read", r.note);
++    EXPECT_EQ(kOwnerCfg, get(b.cfgPath()));
++    EXPECT_EQ(0, b.writes);
++    EXPECT_TRUE(b.backups.empty());
++    b.failRead = false;
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ("1 added, 0 updated, 0 removed", r.note);
++    EXPECT_EQ(0u, get(b.cfgPath()).find(kOwnerCfg));
++    EXPECT_EQ(kOwnerCfg, b.backups.at(kPkg));
++}
++
++TEST(M64Run, StillAsReadTellsAbsentFromUnreadable) {
++    nanotest::TempDir t("m64still");
++    const std::string p = t / "romInfoCache.cfg";
++    auto reads = [](const std::string& f, std::string* out) { *out = get(f); return true; };
++    auto fails = [](const std::string&, std::string*) { return false; };
++    EXPECT_TRUE(stillAsRead(p, "", fails));    // absent: a new library may be made
++    EXPECT_FALSE(stillAsRead(p, "x", reads));  // it was there when read
++    ASSERT_TRUE(put(p, kOwnerCfg));
++    EXPECT_FALSE(stillAsRead(p, "", fails));   // there and unreadable: never "absent"
++    EXPECT_FALSE(stillAsRead(p, "", reads));   // made since it was read
++    EXPECT_TRUE(stillAsRead(p, kOwnerCfg, reads));
++    EXPECT_FALSE(stillAsRead(p, kOwnerCfg, fails));
++    ASSERT_TRUE(put(p, ""));
++    EXPECT_TRUE(stillAsRead(p, "", reads));    // there and empty
++}
++
++TEST(M64Run, AFileThatCannotBeReadNowKeepsItsGame) {
++    Box b;
++    const std::string a = z64Rom("A", 0x45, 0x10000);
++    const std::string p = b.n64() + "/A.z64";
++    ASSERT_TRUE(put(p, a));
++    ASSERT_TRUE(put(b.t / "media/a.png", png(4)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
++    auto r = syncLibrary(b.env(), b.folders(), games);
++    ASSERT_EQ("1 added, 0 updated, 0 removed", r.note);
++    const std::string cfg = get(b.cfgPath());
++    // Changed (still being copied) and not readable for a moment: its game, lastPlayed and cover stay.
++    touchLater(p);
++    b.unreadable.insert(p);
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_EQ(cfg, get(b.cfgPath()));
++    EXPECT_EQ(png(4), get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png")));
++    b.unreadable.clear();
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++}
++
++TEST(M64Run, NanoStoppedBetweenTheLibraryAndItsRecordLosesNothing) {
++    Box b;
++    const std::string a = z64Rom("A", 0x45, 0x10000);
++    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
++    ASSERT_TRUE(put(b.t / "media/a.png", png(5)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
++    mkdir((b.t / "app/files").c_str(), 0755);   // the cover is copied before the library is written
++    b.dropFinalRecord = true;
++    auto r = syncLibrary(b.env(), b.folders(), games);
++    ASSERT_EQ("1 added, 0 updated, 0 removed", r.note);
++    EXPECT_NE(std::string::npos, b.record.find("\tP\t"));   // only the pending record got saved
++    b.dropFinalRecord = false;
++    // Next run: the section and the cover are known as Nano's.
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_EQ('W', parseRecord(b.record).at(md5Of(a)).state);
++    const std::string cover = b.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png");
++    EXPECT_EQ(png(5), get(cover));
++    // So when the ROM is deleted, its game and Nano's copy of the cover go.
++    unlink((b.n64() + "/A.z64").c_str());
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ("0 added, 0 updated, 1 removed", r.note);
++    struct stat st;
++    EXPECT_NE(0, stat(cover.c_str(), &st));
++}
++
++TEST(M64Run, ACardThatIsOutKeepsItsGamesAndAFileTheAppCannotReadIsLeftAlone) {
++    Box b;
++    const std::string a = z64Rom("ON CARD", 0x45, 0x10000);
++    ASSERT_TRUE(put(b.cardN64() + "/On Card.z64", a));
++    auto r = syncLibrary(b.env(), b.folders(), {});
++    ASSERT_EQ("1 added, 0 updated, 0 removed", r.note);
++    const std::string cache = b.cache;
++    b.mountedVols = {"primary"};
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_NE(std::string::npos, get(b.cfgPath()).find(md5Of(a)));
++    EXPECT_EQ(cache, b.cache);   // its MD5 kept for when it is back
++    // A library file the app would stop reading part way: left alone.
++    ASSERT_TRUE(put(b.cfgPath(), std::string(kOwnerCfg) + "garbage line\n"));
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kSkipped, (int)r.outcome);
++    EXPECT_EQ(std::string(kOwnerCfg) + "garbage line\n", get(b.cfgPath()));
++}
++
++TEST(M64Run, CoversTheAppDownloadedAreKept) {
++    Box b;
++    const std::string a = z64Rom("A", 0x45, 0x10000);
++    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
++    auto r = syncLibrary(b.env(), b.folders(), {});   // no cover on the device yet
++    ASSERT_EQ((int)Outcome::kSeeded, (int)r.outcome);
++    const std::string dest = b.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png");
++    // The app's own art download (its scan with "download art") fills the place Nano named.
++    mkdir((b.t / "app/files/CoverArt").c_str(), 0755);
++    ASSERT_TRUE(put(dest, png(7)));
++    ASSERT_TRUE(put(b.t / "media/a.png", png(2)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
++    syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ(png(7), get(dest));
++    // Nano's own copy is renewed when its source changes, and goes with its game.
++    Box c;
++    ASSERT_TRUE(put(c.n64() + "/A.z64", a));
++    ASSERT_TRUE(put(c.t / "media/a.png", png(2)));
++    games.clear();
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {c.t / "media/a.png"}};
++    syncLibrary(c.env(), c.folders(), games);
++    const std::string cdest = c.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png");
++    EXPECT_EQ(png(2), get(cdest));
++    ASSERT_TRUE(put(c.t / "media/a.png", png(3) + "x"));
++    touchLater(c.t / "media/a.png");
++    syncLibrary(c.env(), c.folders(), games);
++    EXPECT_EQ(png(3) + "x", get(cdest));
++    unlink((c.n64() + "/A.z64").c_str());
++    syncLibrary(c.env(), c.folders(), games);
++    struct stat st;
++    EXPECT_NE(0, stat(cdest.c_str(), &st));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMaliSx2Upgrade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMaliSx2Upgrade_test.cpp
+new file mode 100644
+index 00000000000..2fbaa4ee4d2
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMaliSx2Upgrade_test.cpp
+@@ -0,0 +1,583 @@
++// An earlier build's MaliSX2 moved to the image's release (NanoMaliSx2Upgrade): which files are
++// Thimsy's earlier release, and the whole run on a scratch root (Dolphin, ARMSX2, hakuX, GPU Drivers).
++
++#include <gtest/gtest.h>
++
++#include <dirent.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <functional>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "NanoMaliSx2Upgrade.h"
++#include "nano_test_fs.h"
++#include "nano_test_zip.h"
++
++using namespace android::malisx2up;
++using nanotest::TempDir;
++
++namespace {
++
++const char kNewVersion[] = "0.7.1+11f03ca291";
++const char kNewZip[] = "malisx2-0.7.1.zip";
++const char kNewLib[] = "\x7f" "ELF malisx2 0.7.1";
++const char kOldLib[] = "\x7f" "ELF malisx2 0.6.1";
++
++std::string metaOf(const std::string& version, const std::string& vendor = "malisx2",
++                   const std::string& lib = "libvulkan_malisx2.so") {
++    return "{\n  \"schemaVersion\": 1,\n  \"name\": \"malisx2 " + version + "\",\n  \"author\": \"malisx2\",\n"
++           "  \"packageVersion\": \"" + version + "\",\n  \"vendor\": \"" + vendor + "\",\n"
++           "  \"driverVersion\": \"44.1.0\",\n  \"minApi\": 29,\n  \"libraryName\": \"" + lib + "\"\n}\n";
++}
++
++void mkdirs(const std::string& p) {
++    for (size_t i = 1; i <= p.size(); i++)
++        if (i == p.size() || p[i] == '/') mkdir(p.substr(0, i).c_str(), 0771);
++}
++
++void put(const std::string& p, const std::string& text, mode_t mode = 0660) {
++    mkdirs(p.substr(0, p.rfind('/')));
++    const int fd = open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, mode);
++    ASSERT_GE(fd, 0) << p;
++    ASSERT_EQ((ssize_t)text.size(), write(fd, text.data(), text.size()));
++    close(fd);
++    chmod(p.c_str(), mode);
++}
++
++std::string get(const std::string& p) {
++    std::string out;
++    const int fd = open(p.c_str(), O_RDONLY);
++    if (fd < 0) return "<none>";
++    char buf[4096];
++    for (ssize_t n; (n = read(fd, buf, sizeof(buf))) > 0;) out.append(buf, (size_t)n);
++    close(fd);
++    return out;
++}
++
++bool exists(const std::string& p) {
++    struct stat st;
++    return lstat(p.c_str(), &st) == 0;
++}
++
++std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
++
++// A driver zip: meta.json and the library (deflated, as MaliSX2's), with real CRC-32s unless given.
++void zipAt(const std::string& path, const std::string& meta, const std::string& lib, const Release* fake = nullptr,
++           bool extra = false) {
++    mkdirs(path.substr(0, path.rfind('/')));
++    nanotest::ZipMember m{"meta.json", bytes(meta), 8, fake != nullptr, fake ? fake->metaCrc : 0};
++    nanotest::ZipMember l{"libvulkan_malisx2.so", bytes(lib), 8, fake != nullptr, fake ? fake->libCrc : 0};
++    std::vector<nanotest::ZipMember> members = {m, l};
++    if (extra) members.push_back({"README.md", bytes("x"), 0});
++    ASSERT_TRUE(nanotest::writeFile(path, nanotest::makeZip(members)));
++}
++
++// Thimsy's earlier zip as its directory has it (the CRC-32s of the real release).
++void oldZipAt(const std::string& path, const char* version = "0.6.1+9fbc7da290") {
++    zipAt(path, metaOf(version), kOldLib, releaseByVersion(version));
++}
++
++std::string newZipBytes(const TempDir& t) { return get(t / "system/etc/malisx2-0.7.1.zip"); }
++
++// A device root: the image with 0.7.1 (and, as on a real image, nothing of the earlier releases), the
++// three apps installed.
++struct Device {
++    TempDir t{"malisx2up"};
++    std::set<std::string> running;
++    std::function<bool()> stop;
++    Device() {
++        zipAt(t / "system/etc/malisx2-0.7.1.zip", metaOf(kNewVersion), kNewLib);
++        put(t / "system/etc/Mesa-PanVK-26.3.1-thimsy8.zip", "panvk");
++        std::string list;
++        for (const char* pkg : {kDolphin, kArmsx2, kHakux}) {
++            mkdirs(t / "data/data/" + pkg);
++            list += std::string(pkg) + " " + std::to_string(getuid()) + " 0 /data/user/0/" + pkg + " default:targetSdkVersion=34 none 0 1\n";
++        }
++        put(t / "data/system/packages.list", list);
++        mkdirs(t / "data/media/0/Android/data");
++    }
++    Result run() {
++        Env env;
++        env.root = t.path();
++        env.running = [this](const std::string& pkg) { return running.count(pkg) > 0; };
++        env.stop = stop;
++        return upgrade(env);
++    }
++    std::string dolphin() const { return t / "data/data/org.dolphinemu.dolphinemu/files/GPUDrivers/Extracted"; }
++    std::string gfx() const { return t / "data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/GFX.ini"; }
++    std::string armsx2(const char* id) const { return t / "data/data/com.armsx2/files/drivers/" + id; }
++    std::string hakuxDrv() const { return t / "data/data/com.rfandango.haku_x/files/gpu_driver"; }
++    std::string hakuxStore() const { return t / "data/media/0/Android/data/com.rfandango.haku_x/files/gpu_drivers"; }
++    std::string gpuDrivers() const { return t / "data/media/0/GPU Drivers"; }
++};
++
++const char kOldId[] = "armsx2libmali-v0.6.1-malisx2-0.6.1-9fbc7da290";
++const char kOlderId[] = "armsx2libmali-v0.4.0-malisx2-0.4.0-63e307e63a";
++
++void unpackOld(const std::string& dir, const char* version = "0.6.1+9fbc7da290") {
++    put(dir + "/meta.json", metaOf(version));
++    put(dir + "/libvulkan_malisx2.so", kOldLib);
++}
++
++void expectNew(const std::string& dir) {
++    EXPECT_EQ(metaOf(kNewVersion), get(dir + "/meta.json")) << dir;
++    EXPECT_EQ(std::string(kNewLib), get(dir + "/libvulkan_malisx2.so")) << dir;
++}
++
++}  // namespace
++
++TEST(MaliSx2Meta, VersionOnlyOfMaliSx2sOwnMeta) {
++    EXPECT_EQ("0.6.1+9fbc7da290", metaVersion(metaOf("0.6.1+9fbc7da290")));
++    EXPECT_EQ(kNewVersion, metaVersion(metaOf(kNewVersion)));
++    EXPECT_EQ("", metaVersion(metaOf("0.6.1+9fbc7da290", "Mesa")));                  // PanVK, Turnip
++    EXPECT_EQ("", metaVersion(metaOf("0.6.1+9fbc7da290", "malisx2", "libvulkan_panfrost.so")));
++    EXPECT_EQ("", metaVersion("{\"vendor\": \"malisx2\""));                           // cut short
++    EXPECT_EQ("", metaVersion(""));
++}
++
++TEST(MaliSx2Meta, EarlierReleasesAreThimsysShippedOnes) {
++    ASSERT_EQ(2u, earlierReleases().size());
++    const Release* r = releaseByVersion("0.6.1+9fbc7da290");
++    ASSERT_TRUE(r != nullptr);
++    EXPECT_EQ(r, releaseByZip("malisx2-0.6.1.zip"));
++    EXPECT_STREQ(kOldId, r->armsx2Id);
++    EXPECT_EQ(0x5237d9a5u, r->metaCrc);
++    EXPECT_EQ(0x4fe7b5fcu, r->libCrc);
++    r = releaseByVersion("0.4.0+63e307e63a");
++    ASSERT_TRUE(r != nullptr);
++    EXPECT_STREQ(kOlderId, r->armsx2Id);
++    EXPECT_TRUE(releaseByVersion(kNewVersion) == nullptr);
++    EXPECT_TRUE(releaseByVersion("0.7.0+7ff78affed") == nullptr);   // never shipped: a user's own
++    EXPECT_TRUE(releaseByZip(kNewZip) == nullptr);
++}
++
++TEST(MaliSx2Package, TheImagesOneNewRelease) {
++    Device d;
++    oldZipAt(d.t / "system/etc/malisx2-0.6.1.zip");   // an earlier release beside it is never the one
++    Package p = findPackage(d.t / "system/etc");
++    ASSERT_TRUE(p.ok);
++    EXPECT_EQ(kNewZip, p.name);
++    EXPECT_EQ(kNewVersion, p.version);
++    EXPECT_EQ(metaOf(kNewVersion), p.meta);
++    EXPECT_TRUE(zipIs(p.path, p.metaCrc, p.libCrc));
++    // Two new ones: which would be a guess.
++    zipAt(d.t / "system/etc/malisx2-0.8.0.zip", metaOf("0.8.0+abc"), kNewLib);
++    EXPECT_FALSE(findPackage(d.t / "system/etc").ok);
++    unlink((d.t / "system/etc/malisx2-0.8.0.zip").c_str());
++    // A zip with more than the driver, or a meta.json that is not MaliSX2's: none.
++    zipAt(d.t / "system/etc/malisx2-0.7.1.zip", metaOf(kNewVersion), kNewLib, nullptr, true);
++    EXPECT_FALSE(findPackage(d.t / "system/etc").ok);
++    zipAt(d.t / "system/etc/malisx2-0.7.1.zip", metaOf(kNewVersion, "Mesa"), kNewLib);
++    EXPECT_FALSE(findPackage(d.t / "system/etc").ok);
++    // An image that ships an earlier release only: nothing to move to, and nothing is touched.
++    unlink((d.t / "system/etc/malisx2-0.7.1.zip").c_str());
++    unpackOld(d.dolphin());
++    const Result r = d.run();
++    EXPECT_EQ(Outcome::kNothing, r.outcome);
++    EXPECT_EQ(std::string(kOldLib), get(d.dolphin() + "/libvulkan_malisx2.so"));
++}
++
++TEST(MaliSx2Upgrade, FreshInstallHasNothingToMove) {
++    Device d;
++    // Setup's own 0.7.1, as a fresh install has it.
++    put(d.dolphin() + "/meta.json", metaOf(kNewVersion));
++    put(d.dolphin() + "/libvulkan_malisx2.so", kNewLib);
++    put(d.armsx2("armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291") + "/meta.json", metaOf(kNewVersion));
++    put(d.hakuxStore() + "/malisx2-0.7.1.zip", newZipBytes(d.t));
++    put(d.gpuDrivers() + "/malisx2-0.7.1.zip", newZipBytes(d.t));
++    const Result r = d.run();
++    EXPECT_EQ(Outcome::kNothing, r.outcome);
++    EXPECT_TRUE(r.changed.empty());
++    // No app data at all: nothing either, and nothing made.
++    Device bare;
++    EXPECT_EQ(Outcome::kNothing, bare.run().outcome);
++    EXPECT_FALSE(exists(bare.dolphin()));
++    EXPECT_FALSE(exists(bare.hakuxStore()));
++    EXPECT_FALSE(exists(bare.gpuDrivers()));
++}
++
++TEST(MaliSx2Upgrade, DolphinsThimsyDriverMovesInPlaceAndStaysPicked) {
++    Device d;
++    unpackOld(d.dolphin());
++    put(d.gfx(), "[Settings]\nDriverLibName = libvulkan_malisx2.so\n");
++    const Result r = d.run();
++    EXPECT_EQ(Outcome::kDone, r.outcome);
++    expectNew(d.dolphin());
++    struct stat st;
++    ASSERT_EQ(0, stat((d.dolphin() + "/libvulkan_malisx2.so").c_str(), &st));
++    EXPECT_EQ(0660u, st.st_mode & 0777);   // the old file's mode
++    EXPECT_EQ("[Settings]\nDriverLibName = libvulkan_malisx2.so\n", get(d.gfx()));   // no settings edit
++    // Nothing else in the folder.
++    int n = 0;
++    if (DIR* dir = opendir(d.dolphin().c_str())) {
++        while (const dirent* e = readdir(dir)) if (e->d_name[0] != '.') n++;
++        closedir(dir);
++    }
++    EXPECT_EQ(2, n);
++}
++
++TEST(MaliSx2Upgrade, DolphinTheUsersChoiceStays) {
++    // The system driver picked over Thimsy's MaliSX2 (an empty DriverLibName): the files move (so
++    // picking MaliSX2 again gets 0.7.1), the choice stays.
++    Device d;
++    unpackOld(d.dolphin());
++    put(d.gfx(), "[Settings]\nDriverLibName = \n");
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    expectNew(d.dolphin());
++    EXPECT_EQ("[Settings]\nDriverLibName = \n", get(d.gfx()));
++    // A driver the user imported (PanVK, or a MaliSX2 release Thimsy never shipped): left as it is.
++    for (const std::string& meta : {metaOf("26.3.1", "Mesa", "vulkan.panfrost.so"), metaOf("0.7.0+7ff78affed")}) {
++        Device u;
++        put(u.dolphin() + "/meta.json", meta);
++        put(u.dolphin() + "/libvulkan_malisx2.so", kOldLib);
++        const Result r = u.run();
++        EXPECT_EQ(Outcome::kNothing, r.outcome);
++        EXPECT_EQ(meta, get(u.dolphin() + "/meta.json"));
++        EXPECT_EQ(std::string(kOldLib), get(u.dolphin() + "/libvulkan_malisx2.so"));
++    }
++}
++
++TEST(MaliSx2Upgrade, Armsx2ThimsyFoldersMoveInPlaceKeepingTheirNames) {
++    Device d;
++    unpackOld(d.armsx2(kOldId));
++    put(d.armsx2(kOldId) + "/cache/pipeline.bin", "cache");        // the driver's own cache folder stays
++    unpackOld(d.armsx2(kOlderId), "0.4.0+63e307e63a");            // an install from before 2026-11-23
++    unpackOld(d.armsx2("armsx2libmali-v0.7.0-malisx2-0.7.0-7ff78affed"), "0.7.0+7ff78affed");   // the user's own
++    put(d.armsx2("armsx2turnip-v25-turnip") + "/meta.json", metaOf("25", "Mesa", "libvulkan_freedreno.so"));
++    const std::string prefs = "<map>\n    <string name=\"customDriverId\">" + std::string(kOldId) + "</string>\n</map>\n";
++    put(d.t / "data/data/com.armsx2/shared_prefs/ARMSX2.xml", prefs);
++    const Result r = d.run();
++    EXPECT_EQ(Outcome::kDone, r.outcome);
++    expectNew(d.armsx2(kOldId));
++    expectNew(d.armsx2(kOlderId));
++    EXPECT_EQ("cache", get(d.armsx2(kOldId) + "/cache/pipeline.bin"));
++    EXPECT_EQ(metaOf("0.7.0+7ff78affed"), get(d.armsx2("armsx2libmali-v0.7.0-malisx2-0.7.0-7ff78affed") + "/meta.json"));
++    EXPECT_EQ(std::string(kOldLib), get(d.armsx2("armsx2libmali-v0.7.0-malisx2-0.7.0-7ff78affed") + "/libvulkan_malisx2.so"));
++    EXPECT_EQ(metaOf("25", "Mesa", "libvulkan_freedreno.so"), get(d.armsx2("armsx2turnip-v25-turnip") + "/meta.json"));
++    EXPECT_FALSE(exists(d.armsx2("armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291")));   // no second entry
++    EXPECT_EQ(prefs, get(d.t / "data/data/com.armsx2/shared_prefs/ARMSX2.xml"));      // the pick names it still
++}
++
++TEST(MaliSx2Upgrade, HakuxListAndTheDriverInUse) {
++    Device d;
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    put(d.hakuxStore() + "/Mesa-PanVK-26.3.1-thimsy8.zip", "panvk");
++    unpackOld(d.hakuxDrv());
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    const Result r = d.run();
++    EXPECT_EQ(Outcome::kDone, r.outcome);
++    expectNew(d.hakuxDrv());
++    EXPECT_EQ(kNewZip, get(d.hakuxDrv() + "/.hakux_package"));   // no newline, as hakuX writes it
++    EXPECT_FALSE(exists(d.hakuxStore() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(newZipBytes(d.t), get(d.hakuxStore() + "/malisx2-0.7.1.zip"));
++    EXPECT_EQ("panvk", get(d.hakuxStore() + "/Mesa-PanVK-26.3.1-thimsy8.zip"));
++    struct stat st;
++    ASSERT_EQ(0, stat((d.hakuxStore() + "/malisx2-0.7.1.zip").c_str(), &st));
++    EXPECT_EQ(0660u, st.st_mode & 0777);   // as vold gives an app's own files there
++}
++
++TEST(MaliSx2Upgrade, HakuxOnAnotherDriverKeepsIt) {
++    // PanVK in use (setup's default) or the system driver: the list moves, the driver in use stays.
++    Device d;
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    put(d.hakuxDrv() + "/meta.json", metaOf("26.3.1", "Mesa", "vulkan.panfrost.so"));
++    put(d.hakuxDrv() + "/.hakux_package", "Mesa-PanVK-26.3.1-thimsy8.zip");
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    EXPECT_EQ("Mesa-PanVK-26.3.1-thimsy8.zip", get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_EQ(metaOf("26.3.1", "Mesa", "vulkan.panfrost.so"), get(d.hakuxDrv() + "/meta.json"));
++    EXPECT_TRUE(exists(d.hakuxStore() + "/malisx2-0.7.1.zip"));
++    // A zip of that name that is not Thimsy's release (the user's own build): left, and so is its driver.
++    Device u;
++    zipAt(u.hakuxStore() + "/malisx2-0.6.1.zip", metaOf("0.6.1+9fbc7da290"), "\x7f" "ELF someone else's build");
++    put(u.hakuxDrv() + "/meta.json", metaOf("0.6.1-custom"));
++    put(u.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    EXPECT_EQ(Outcome::kNothing, u.run().outcome);
++    EXPECT_TRUE(exists(u.hakuxStore() + "/malisx2-0.6.1.zip"));
++    EXPECT_FALSE(exists(u.hakuxStore() + "/malisx2-0.7.1.zip"));
++    EXPECT_EQ("malisx2-0.6.1.zip", get(u.hakuxDrv() + "/.hakux_package"));
++}
++
++TEST(MaliSx2Upgrade, GpuDriversCopyIsReplaced) {
++    Device d;
++    oldZipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip");
++    put(d.gpuDrivers() + "/Mesa-PanVK-26.3.1-thimsy8.zip", "panvk");
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    EXPECT_FALSE(exists(d.gpuDrivers() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(newZipBytes(d.t), get(d.gpuDrivers() + "/malisx2-0.7.1.zip"));
++    EXPECT_EQ("panvk", get(d.gpuDrivers() + "/Mesa-PanVK-26.3.1-thimsy8.zip"));
++}
++
++TEST(MaliSx2Upgrade, ASecondRunChangesNothing) {
++    Device d;
++    unpackOld(d.dolphin());
++    unpackOld(d.armsx2(kOldId));
++    unpackOld(d.hakuxDrv());
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    oldZipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip");
++    const Result first = d.run();
++    EXPECT_EQ(Outcome::kDone, first.outcome);
++    EXPECT_EQ(5u, first.changed.size());
++    struct stat before, after;
++    ASSERT_EQ(0, stat((d.dolphin() + "/libvulkan_malisx2.so").c_str(), &before));
++    const Result second = d.run();
++    EXPECT_EQ(Outcome::kNothing, second.outcome);
++    EXPECT_TRUE(second.changed.empty());
++    ASSERT_EQ(0, stat((d.dolphin() + "/libvulkan_malisx2.so").c_str(), &after));
++    EXPECT_EQ(before.st_ino, after.st_ino);   // not written again
++}
++
++TEST(MaliSx2Upgrade, ARunningAppIsLeftForTheNextRun) {
++    Device d;
++    unpackOld(d.dolphin());
++    unpackOld(d.armsx2(kOldId));
++    unpackOld(d.hakuxDrv());
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    oldZipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip");
++    d.running = {kDolphin, kHakux};
++    Result r = d.run();
++    EXPECT_EQ(Outcome::kWaiting, r.outcome);
++    EXPECT_EQ(std::string(kOldLib), get(d.dolphin() + "/libvulkan_malisx2.so"));
++    EXPECT_EQ("malisx2-0.6.1.zip", get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_TRUE(exists(d.hakuxStore() + "/malisx2-0.6.1.zip"));
++    expectNew(d.armsx2(kOldId));                                    // ARMSX2 was not running
++    EXPECT_TRUE(exists(d.gpuDrivers() + "/malisx2-0.7.1.zip"));       // no app's
++    d.running.clear();
++    r = d.run();
++    EXPECT_EQ(Outcome::kDone, r.outcome);
++    expectNew(d.dolphin());
++    expectNew(d.hakuxDrv());
++    EXPECT_FALSE(exists(d.hakuxStore() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(Outcome::kNothing, d.run().outcome);
++}
++
++TEST(MaliSx2Upgrade, ARunCutOffPartWayIsFinished) {
++    Device d;
++    // hakuX: its meta.json moved, its marker not yet; the list's new zip copied, the old not yet removed.
++    put(d.hakuxDrv() + "/meta.json", metaOf(kNewVersion));
++    put(d.hakuxDrv() + "/libvulkan_malisx2.so", kNewLib);
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    put(d.hakuxStore() + "/malisx2-0.7.1.zip", newZipBytes(d.t));
++    // Dolphin: its library written, its meta.json not yet.
++    put(d.dolphin() + "/meta.json", metaOf("0.6.1+9fbc7da290"));
++    put(d.dolphin() + "/libvulkan_malisx2.so", kNewLib);
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    EXPECT_EQ(kNewZip, get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_FALSE(exists(d.hakuxStore() + "/malisx2-0.6.1.zip"));
++    expectNew(d.dolphin());
++    // A zip of the new name that is something else: the old one stays, and the run says it failed.
++    Device u;
++    oldZipAt(u.gpuDrivers() + "/malisx2-0.6.1.zip");
++    put(u.gpuDrivers() + "/malisx2-0.7.1.zip", "not a zip");
++    EXPECT_EQ(Outcome::kFailed, u.run().outcome);
++    EXPECT_TRUE(exists(u.gpuDrivers() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ("not a zip", get(u.gpuDrivers() + "/malisx2-0.7.1.zip"));
++}
++
++TEST(MaliSx2Upgrade, AWriteThatFailsIsTriedAgain) {
++    Device d;
++    put(d.dolphin() + "/meta.json", metaOf("0.6.1+9fbc7da290"));
++    mkdirs(d.dolphin() + "/libvulkan_malisx2.so");   // a folder in the library's place: never written through
++    unpackOld(d.armsx2(kOldId));
++    EXPECT_EQ(Outcome::kFailed, d.run().outcome);
++    EXPECT_EQ(metaOf("0.6.1+9fbc7da290"), get(d.dolphin() + "/meta.json"));   // meta.json last: still the old
++    expectNew(d.armsx2(kOldId));                                               // the others still move
++    rmdir((d.dolphin() + "/libvulkan_malisx2.so").c_str());
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    expectNew(d.dolphin());
++}
++
++namespace {
++
++uint32_t crc32Of(const std::string& s) {
++    uint32_t c = 0xffffffffu;
++    for (unsigned char b : s) {
++        c ^= b;
++        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
++    }
++    return ~c;
++}
++
++const char kDesc061[] = "Clean-room Vulkan driver for Arm Mali on kbase (malisx2 VER): Mali-G620/G720 (v12), Mali-G615/G715 "
++                        "(v11), Mali-G310/G510/G610/G710 (v10), Mali-G57/G68/G77/G78/G78AE (v9) and Mali-G31/G51/G52/G76 (v7).";
++
++// The meta.json a release zip holds, byte for byte (unzip -p of the published zips).
++std::string realMeta(const std::string& ver, const std::string& hash, const std::string& desc) {
++    std::string d = desc;
++    d.replace(d.find("VER"), 3, ver + "+" + hash);
++    return "{\n  \"schemaVersion\": 1,\n  \"name\": \"malisx2 " + ver + " (" + hash + ")\",\n  \"description\": \"" + d +
++           "\",\n  \"author\": \"malisx2\",\n  \"packageVersion\": \"" + ver + "+" + hash +
++           "\",\n  \"vendor\": \"malisx2\",\n  \"driverVersion\": \"44.1.0\",\n  \"minApi\": 29,\n"
++           "  \"libraryName\": \"libvulkan_malisx2.so\"\n}\n";
++}
++
++}  // namespace
++
++TEST(MaliSx2Meta, RealReleasesMetaText) {
++    // The real meta.json of each release: its version read, and (for the earlier ones) its CRC-32 the table's,
++    // which shows the text here is the zip's own.
++    const std::string m040 = realMeta("0.4.0", "63e307e63a",
++        "Clean-room Vulkan driver for Arm Mali on kbase (malisx2 VER): Mali-G615/G715 (v11), Mali-G57/G68/G77/G78/G78AE "
++        "(v9) and Mali-G52/G76 (v7).");
++    const std::string m061 = realMeta("0.6.1", "9fbc7da290", kDesc061);
++    const std::string m071 = realMeta("0.7.1", "11f03ca291", kDesc061);
++    EXPECT_EQ("0.4.0+63e307e63a", metaVersion(m040));
++    EXPECT_EQ("0.6.1+9fbc7da290", metaVersion(m061));
++    EXPECT_EQ("0.7.1+11f03ca291", metaVersion(m071));
++    EXPECT_EQ(releaseByVersion("0.4.0+63e307e63a")->metaCrc, crc32Of(m040));
++    EXPECT_EQ(releaseByVersion("0.6.1+9fbc7da290")->metaCrc, crc32Of(m061));
++    EXPECT_EQ(0x638ce4edu, crc32Of(m071));   // 0.7.1's zip directory
++    // The image's real 0.7.1 meta.json makes it the release to move to.
++    Device d;
++    zipAt(d.t / "system/etc/malisx2-0.7.1.zip", m071, kNewLib);
++    const Package pkg = findPackage(d.t / "system/etc");
++    ASSERT_TRUE(pkg.ok);
++    EXPECT_EQ("0.7.1+11f03ca291", pkg.version);
++    EXPECT_EQ(0x638ce4edu, pkg.metaCrc);
++}
++
++TEST(MaliSx2Meta, LeftoverTempNames) {
++    EXPECT_TRUE(isLeftoverTemp("libvulkan_malisx2.so.1234-1240.nanotmp"));
++    EXPECT_TRUE(isLeftoverTemp("meta.json.9-9.nanotmp"));
++    EXPECT_TRUE(isLeftoverTemp(".hakux_package.77-78.nanotmp"));
++    EXPECT_FALSE(isLeftoverTemp("libvulkan_malisx2.so"));
++    EXPECT_FALSE(isLeftoverTemp("libvulkan_malisx2.so.nanotmp"));          // no pid-tid
++    EXPECT_FALSE(isLeftoverTemp("libvulkan_malisx2.so.12.nanotmp"));
++    EXPECT_FALSE(isLeftoverTemp("libvulkan_malisx2.so.a-1.nanotmp"));
++    EXPECT_FALSE(isLeftoverTemp("libvulkan_malisx2.so.-1.nanotmp"));
++    EXPECT_FALSE(isLeftoverTemp("other.so.12-13.nanotmp"));                // not one of the driver's files
++    EXPECT_FALSE(isLeftoverTemp("meta.json.12-13.tmp"));
++}
++
++TEST(MaliSx2Upgrade, LeftoverTempFilesAreRemoved) {
++    // A run cut off mid-write (the boot home exiting at the first game, a power loss): its temp files go at the
++    // next run; anything else in the folder stays.
++    Device d;
++    unpackOld(d.dolphin());
++    put(d.dolphin() + "/libvulkan_malisx2.so.812-830.nanotmp", "half a library");
++    put(d.dolphin() + "/notes.nanotmp", "not ours");
++    unpackOld(d.armsx2(kOldId));
++    put(d.armsx2(kOldId) + "/meta.json.812-831.nanotmp", "{");
++    // hakuX: meta.json moved, its marker cut off mid-write.
++    put(d.hakuxDrv() + "/meta.json", metaOf(kNewVersion));
++    put(d.hakuxDrv() + "/libvulkan_malisx2.so", kNewLib);
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    put(d.hakuxDrv() + "/.hakux_package.812-832.nanotmp", "malisx2-0.7");
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    expectNew(d.dolphin());
++    expectNew(d.armsx2(kOldId));
++    EXPECT_EQ(kNewZip, get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_FALSE(exists(d.dolphin() + "/libvulkan_malisx2.so.812-830.nanotmp"));
++    EXPECT_FALSE(exists(d.armsx2(kOldId) + "/meta.json.812-831.nanotmp"));
++    EXPECT_FALSE(exists(d.hakuxDrv() + "/.hakux_package.812-832.nanotmp"));
++    EXPECT_EQ("not ours", get(d.dolphin() + "/notes.nanotmp"));
++}
++
++TEST(MaliSx2Upgrade, Armsx2RunningIsLeftForTheNextRun) {
++    Device d;
++    unpackOld(d.armsx2(kOldId));
++    unpackOld(d.dolphin());
++    d.running = {kArmsx2};
++    EXPECT_EQ(Outcome::kWaiting, d.run().outcome);
++    EXPECT_EQ(std::string(kOldLib), get(d.armsx2(kOldId) + "/libvulkan_malisx2.so"));
++    EXPECT_EQ(metaOf("0.6.1+9fbc7da290"), get(d.armsx2(kOldId) + "/meta.json"));
++    expectNew(d.dolphin());   // Dolphin was not running
++    d.running.clear();
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    expectNew(d.armsx2(kOldId));
++}
++
++TEST(MaliSx2Upgrade, GpuDriversOlderZipIsReplaced) {
++    // Builds before 2026-11-23 put malisx2-0.4.0.zip in /sdcard/GPU Drivers.
++    Device d;
++    oldZipAt(d.gpuDrivers() + "/malisx2-0.4.0.zip", "0.4.0+63e307e63a");
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    EXPECT_FALSE(exists(d.gpuDrivers() + "/malisx2-0.4.0.zip"));
++    EXPECT_EQ(newZipBytes(d.t), get(d.gpuDrivers() + "/malisx2-0.7.1.zip"));
++    // Both earlier zips there: both go, one new zip.
++    Device b;
++    oldZipAt(b.gpuDrivers() + "/malisx2-0.4.0.zip", "0.4.0+63e307e63a");
++    oldZipAt(b.gpuDrivers() + "/malisx2-0.6.1.zip");
++    EXPECT_EQ(Outcome::kDone, b.run().outcome);
++    EXPECT_FALSE(exists(b.gpuDrivers() + "/malisx2-0.4.0.zip"));
++    EXPECT_FALSE(exists(b.gpuDrivers() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(newZipBytes(b.t), get(b.gpuDrivers() + "/malisx2-0.7.1.zip"));
++}
++
++TEST(MaliSx2Upgrade, AGameStartingStopsTheRun) {
++    auto fill = [](Device& d) {
++        unpackOld(d.dolphin());
++        unpackOld(d.armsx2(kOldId));
++        unpackOld(d.hakuxDrv());
++        put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++        oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++        oldZipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip");
++    };
++    // A game already starting: nothing written at all.
++    Device d;
++    fill(d);
++    d.stop = []() { return true; };
++    EXPECT_EQ(Outcome::kWaiting, d.run().outcome);
++    EXPECT_EQ(std::string(kOldLib), get(d.dolphin() + "/libvulkan_malisx2.so"));
++    EXPECT_EQ(std::string(kOldLib), get(d.armsx2(kOldId) + "/libvulkan_malisx2.so"));
++    EXPECT_EQ("malisx2-0.6.1.zip", get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_TRUE(exists(d.hakuxStore() + "/malisx2-0.6.1.zip"));
++    EXPECT_FALSE(exists(d.hakuxStore() + "/malisx2-0.7.1.zip"));
++    EXPECT_FALSE(exists(d.gpuDrivers() + "/malisx2-0.7.1.zip"));
++    // One starting after Dolphin's step: Dolphin moved, the rest not, and once it is back home the rest moves.
++    Device g;
++    fill(g);
++    int asked = 0;
++    g.stop = [&asked]() { return ++asked > 1; };
++    EXPECT_EQ(Outcome::kWaiting, g.run().outcome);
++    expectNew(g.dolphin());
++    EXPECT_EQ(std::string(kOldLib), get(g.armsx2(kOldId) + "/libvulkan_malisx2.so"));
++    EXPECT_TRUE(exists(g.gpuDrivers() + "/malisx2-0.6.1.zip"));
++    g.stop = []() { return false; };
++    EXPECT_EQ(Outcome::kDone, g.run().outcome);
++    expectNew(g.armsx2(kOldId));
++    expectNew(g.hakuxDrv());
++    EXPECT_FALSE(exists(g.gpuDrivers() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(Outcome::kNothing, g.run().outcome);
++}
++
++TEST(MaliSx2Upgrade, HakuxInUseMovesOnlyWithTheNewZipInItsList) {
++    // Thimsy's 0.6.1 in use, its zip gone from the list: the new zip is put in the list, so the marker names a
++    // package hakuX has.
++    Device d;
++    unpackOld(d.hakuxDrv());
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    mkdirs(d.hakuxStore());
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    expectNew(d.hakuxDrv());
++    EXPECT_EQ(kNewZip, get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_EQ(newZipBytes(d.t), get(d.hakuxStore() + "/malisx2-0.7.1.zip"));
++    // The list's malisx2-0.6.1.zip is not Thimsy's: it stays, and the new zip is put beside it.
++    Device f;
++    unpackOld(f.hakuxDrv());
++    put(f.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    zipAt(f.hakuxStore() + "/malisx2-0.6.1.zip", metaOf("0.6.1+9fbc7da290"), "\x7f" "ELF someone else's build");
++    EXPECT_EQ(Outcome::kDone, f.run().outcome);
++    expectNew(f.hakuxDrv());
++    EXPECT_EQ(kNewZip, get(f.hakuxDrv() + "/.hakux_package"));
++    EXPECT_TRUE(exists(f.hakuxStore() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(newZipBytes(f.t), get(f.hakuxStore() + "/malisx2-0.7.1.zip"));
++    // Another file already named malisx2-0.7.1.zip in the list (the user's): their driver in use stays as it is.
++    Device u;
++    unpackOld(u.hakuxDrv());
++    put(u.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    put(u.hakuxStore() + "/malisx2-0.7.1.zip", "the user's own");
++    const Result r = u.run();
++    EXPECT_EQ(Outcome::kNothing, r.outcome);
++    EXPECT_EQ("malisx2-0.6.1.zip", get(u.hakuxDrv() + "/.hakux_package"));
++    EXPECT_EQ(std::string(kOldLib), get(u.hakuxDrv() + "/libvulkan_malisx2.so"));
++    EXPECT_EQ("the user's own", get(u.hakuxStore() + "/malisx2-0.7.1.zip"));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp
+new file mode 100644
+index 00000000000..2792830d72e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp
+@@ -0,0 +1,249 @@
++// D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles turned on once in
++// MAME/MAME.opt (NanoRaConfig migrateMameProfiles), recorded in the ownership sidecar
++// (NanoOwnedFiles), so a player who turns them off afterwards keeps that.
++
++#include <gtest/gtest.h>
++
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <vector>
++
++#include "NanoOwnedFiles.h"
++#include "NanoRaConfig.h"
++#include "nano_test_fs.h"
++
++using namespace android;
++
++namespace {
++
++std::string slurp(const std::string& path) {
++    std::ifstream f(path, std::ios::binary);
++    std::stringstream s;
++    s << f.rdbuf();
++    return s.str();
++}
++
++void put(const std::string& path, const std::string& text) {
++    for (size_t i = 1; i < path.size(); i++)
++        if (path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
++    std::ofstream(path, std::ios::binary) << text;
++}
++
++bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
++
++// A RetroArch default config naming <root>/config, and the migration's settings for it.
++nanora::MameMigration setup(const nanotest::TempDir& t) {
++    put(t / "files/retroarch.cfg", "video_driver = \"vulkan\"\nrgui_config_directory = \"" + (t / "config") + "\"\n");
++    nanora::MameMigration m;
++    m.defaultCfg = t / "files/retroarch.cfg";
++    m.sidecar = t / "owned.json";
++    m.defaultDir = t / "defaultconfig";
++    return m;
++}
++
++}  // namespace
++
++TEST(MameProfiles, TextOnlyDisabledBecomesEnabled) {
++    std::string t = "mame_alternate_renderer = \"disabled\"\nmame_buttons_profiles = \"disabled\"\nmame_mouse_enable = \"disabled\"\n";
++    EXPECT_TRUE(nanora::mameProfilesOn(&t));
++    EXPECT_EQ("mame_alternate_renderer = \"disabled\"\nmame_buttons_profiles = \"enabled\"\nmame_mouse_enable = \"disabled\"\n", t);
++    EXPECT_FALSE(nanora::mameProfilesOn(&t));   // already on: unchanged
++    std::string crlf = "a = \"1\"\r\nmame_buttons_profiles=disabled\r\nb = \"2\"";
++    EXPECT_TRUE(nanora::mameProfilesOn(&crlf));
++    EXPECT_EQ("a = \"1\"\r\nmame_buttons_profiles = \"enabled\"\r\nb = \"2\"", crlf);
++    std::string other = "mame_buttons_profiles_x = \"disabled\"\n# mame_buttons_profiles\n";
++    EXPECT_FALSE(nanora::mameProfilesOn(&other));
++    std::string empty;
++    EXPECT_FALSE(nanora::mameProfilesOn(&empty));
++}
++
++TEST(MameProfiles, OptFileFromTheConfigFolder) {
++    EXPECT_EQ("/x/config/MAME/MAME.opt", nanora::mameOptFor("rgui_config_directory = \"/x/config/\"\n", "/d"));
++    EXPECT_EQ("/d/MAME/MAME.opt", nanora::mameOptFor("rgui_config_directory = \"default\"\n", "/d"));
++    EXPECT_EQ("/d/MAME/MAME.opt", nanora::mameOptFor("video_driver = \"gl\"\n", "/d"));
++    // As root reaches it: shared storage at /data/media/0, a card at /mnt/media_rw.
++    EXPECT_EQ("/data/media/0/RetroArch/config/MAME/MAME.opt",
++              nanora::mameOptFor("rgui_config_directory = \"/storage/emulated/0/RetroArch/config\"\n", "/d"));
++    EXPECT_EQ("/mnt/media_rw/1234-ABCD/RetroArch/config/MAME/MAME.opt",
++              nanora::mameOptFor("rgui_config_directory = \"/storage/1234-ABCD/RetroArch/config\"\n", "/d"));
++    // A platform's own mapping (W37-arcade): Linux leads RetroArch's "~/" to the game's HOME, and
++    // leaves /storage paths as they are (no FUSE there).
++    const auto home = [](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? "/storage" + p.substr(1) : p; };
++    EXPECT_EQ("/storage/.config/retroarch/config/MAME/MAME.opt",
++              nanora::mameOptFor("rgui_config_directory = \"~/.config/retroarch/config\"\n", "/d", home));
++    EXPECT_EQ("/storage/1234-ABCD/RetroArch/config/MAME/MAME.opt",
++              nanora::mameOptFor("rgui_config_directory = \"/storage/1234-ABCD/RetroArch/config\"\n", "/d", home));
++}
++
++// W40-D2d: the options file a core reads: its own .opt under the config folder (the same folder rule
++// as MAME's), or with global_core_options RetroArch's one global file, which sits beside the config
++// file RetroArch was started with (or where core_options_path says), not in the config folder
++// (review fix for #19).
++TEST(CoreOptionsFile, FromTheConfigFolderAndItsGlobalSetting) {
++    const auto home = [](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? "/storage" + p.substr(1) : p; };
++    const std::string cfg = "/storage/.config/retroarch/retroarch.cfg";
++    EXPECT_EQ("/storage/.config/retroarch/config/Beetle PSX HW/Beetle PSX HW.opt",
++              nanora::coreOptFor("rgui_config_directory = \"~/.config/retroarch/config\"\n", cfg, "/d", "Beetle PSX HW",
++                                 home));
++    EXPECT_EQ("/d/Beetle PSX HW/Beetle PSX HW.opt", nanora::coreOptFor("", cfg, "/d", "Beetle PSX HW", home));
++    EXPECT_EQ("/d/Beetle PSX HW/Beetle PSX HW.opt",
++              nanora::coreOptFor("global_core_options = \"false\"\n", cfg, "/d", "Beetle PSX HW", home));
++    // Global: beside the config file, whatever the config folder is.
++    EXPECT_EQ("/storage/.config/retroarch/retroarch-core-options.cfg",
++              nanora::coreOptFor("global_core_options = \"true\"\n", cfg, "/d", "Beetle PSX HW", home));
++    EXPECT_EQ("/storage/.config/retroarch/retroarch-core-options.cfg",
++              nanora::coreOptFor("global_core_options = \"true\"\nrgui_config_directory = \"/elsewhere\"\n"
++                                 "core_options_path = \"\"\n",
++                                 cfg, "/d", "Beetle PSX HW", home));
++    EXPECT_EQ("/run/thimsy/retroarch-core-options.cfg",
++              nanora::coreOptFor("global_core_options = \"true\"\n", "/run/thimsy/launch.cfg", "/d", "Core", home));
++    // core_options_path names the global file when set; a path that is not absolute is never written.
++    EXPECT_EQ("/storage/opts/all.cfg",
++              nanora::coreOptFor("global_core_options = \"true\"\ncore_options_path = \"~/opts/all.cfg\"\n", cfg, "/d",
++                                 "Core", home));
++    EXPECT_EQ("", nanora::coreOptFor("global_core_options = \"true\"\ncore_options_path = \"opts/all.cfg\"\n", cfg,
++                                     "/d", "Core", home));
++    EXPECT_EQ("", nanora::coreOptFor("global_core_options = \"true\"\n", "retroarch.cfg", "/d", "Core", home));
++    // core_options_path is only read with global_core_options on.
++    EXPECT_EQ("/d/Core/Core.opt",
++              nanora::coreOptFor("core_options_path = \"/storage/opts/all.cfg\"\n", cfg, "/d", "Core", home));
++    // A library name that is no file name is never written.
++    for (const char* bad : {"", ".", "..", "a/b", "../x", "a\nb"})
++        EXPECT_EQ("", nanora::coreOptFor("", cfg, "/d", bad, home)) << bad;
++    // mameOptFor keeps its folder rule (it never followed global_core_options).
++    EXPECT_EQ("/d/MAME/MAME.opt", nanora::mameOptFor("global_core_options = \"true\"\n", "/d", home));
++}
++
++TEST(CoreOptionsFile, OncePerFolderFromEachConfig) {
++    nanotest::TempDir t("coreopts");
++    put(t / "a/retroarch.cfg", "rgui_config_directory = \"" + (t / "cfgA") + "\"\n");
++    put(t / "b/retroarch.cfg", "rgui_config_directory = \"" + (t / "cfgA") + "\"\n");
++    const auto same = [](const std::string& p) { return p; };
++    EXPECT_EQ((std::vector<std::string>{t / "cfgA/Core/Core.opt"}),
++              nanora::coreOptFiles({t / "a/retroarch.cfg", t / "b/retroarch.cfg", ""}, t / "d", "Core", same));
++    put(t / "b/retroarch.cfg", "rgui_config_directory = \"default\"\n");
++    EXPECT_EQ((std::vector<std::string>{t / "cfgA/Core/Core.opt", t / "d/Core/Core.opt"}),
++              nanora::coreOptFiles({t / "a/retroarch.cfg", t / "b/retroarch.cfg"}, t / "d", "Core", same));
++    // A config not there yet names the default folder (RetroArch's own default).
++    EXPECT_EQ((std::vector<std::string>{t / "d/Core/Core.opt"}),
++              nanora::coreOptFiles({t / "none/retroarch.cfg"}, t / "d", "Core", same));
++}
++
++// Review fix for #19: with global_core_options each config's global file is beside that config.
++TEST(CoreOptionsFile, TheGlobalFileIsBesideEachConfig) {
++    nanotest::TempDir t("coreoptsglobal");
++    put(t / "a/retroarch.cfg", "global_core_options = \"true\"\nrgui_config_directory = \"" + (t / "cfgA") + "\"\n");
++    put(t / "b/retroarch.cfg", "rgui_config_directory = \"" + (t / "cfgA") + "\"\n");
++    const auto same = [](const std::string& p) { return p; };
++    EXPECT_EQ((std::vector<std::string>{t / "a/retroarch-core-options.cfg", t / "cfgA/Core/Core.opt"}),
++              nanora::coreOptFiles({t / "a/retroarch.cfg", t / "b/retroarch.cfg"}, t / "d", "Core", same));
++}
++
++TEST(MameProfiles, NoFileWritesNothing) {
++    nanotest::TempDir t("mameopt");
++    const nanora::MameMigration m = setup(t);
++    std::vector<std::string> changed;
++    EXPECT_EQ(nanora::MameMigrated::kNoFile, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_TRUE(changed.empty());
++    EXPECT_FALSE(exists(t / "config/MAME/MAME.opt"));   // the payload covers new images
++    EXPECT_FALSE(exists(m.sidecar));                    // tried again once MAME has run
++}
++
++TEST(MameProfiles, DisabledBecomesEnabledOnceAndIsRecorded) {
++    nanotest::TempDir t("mameopt");
++    const nanora::MameMigration m = setup(t);
++    const std::string opt = t / "config/MAME/MAME.opt";
++    put(opt, "mame_alternate_renderer = \"disabled\"\nmame_buttons_profiles = \"disabled\"\nmame_cheats_enable = \"disabled\"\n");
++    put(t / "config/MAME/sf2.opt", "mame_buttons_profiles = \"disabled\"\n");      // a per-game file
++    put(t / "config/MAME/arcade.opt", "mame_buttons_profiles = \"disabled\"\n");   // a folder file
++    std::vector<std::string> changed;
++    ASSERT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(m, &changed));
++    ASSERT_EQ(1u, changed.size());
++    EXPECT_EQ(opt, changed[0]);
++    // Other keys and their order kept; per-game and folder files untouched.
++    EXPECT_EQ("mame_alternate_renderer = \"disabled\"\nmame_buttons_profiles = \"enabled\"\nmame_cheats_enable = \"disabled\"\n",
++              slurp(opt));
++    EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", slurp(t / "config/MAME/sf2.opt"));
++    EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", slurp(t / "config/MAME/arcade.opt"));
++    EXPECT_TRUE(nanoowned::migrationDone(m.sidecar, nanoowned::kMameProfilesD1));
++    EXPECT_NE(std::string::npos, slurp(m.sidecar).find(opt));
++    // The player turns profiles off again: the migration never runs a second time.
++    put(opt, "mame_buttons_profiles = \"disabled\"\n");
++    EXPECT_EQ(nanora::MameMigrated::kAlreadyDone, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", slurp(opt));
++}
++
++TEST(MameProfiles, AlreadyEnabledIsRecordedWithNothingWritten) {
++    nanotest::TempDir t("mameopt");
++    const nanora::MameMigration m = setup(t);
++    put(t / "config/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n");
++    std::vector<std::string> changed;
++    EXPECT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_TRUE(changed.empty());
++    EXPECT_TRUE(nanoowned::migrationDone(m.sidecar, nanoowned::kMameProfilesD1));
++}
++
++TEST(MameProfiles, SkippedWhileRetroArchRuns) {
++    nanotest::TempDir t("mameopt");
++    nanora::MameMigration m = setup(t);
++    const std::string opt = t / "config/MAME/MAME.opt";
++    put(opt, "mame_buttons_profiles = \"disabled\"\n");
++    m.retroarchRunning = true;
++    std::vector<std::string> changed;
++    EXPECT_EQ(nanora::MameMigrated::kRetroArchRuns, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", slurp(opt));
++    EXPECT_FALSE(nanoowned::migrationDone(m.sidecar, nanoowned::kMameProfilesD1));
++    m.retroarchRunning = false;   // the next provision
++    EXPECT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_EQ("mame_buttons_profiles = \"enabled\"\n", slurp(opt));
++}
++
++TEST(MameProfiles, LaunchConfigOnTheCardToo) {
++    nanotest::TempDir t("mameopt");
++    nanora::MameMigration m = setup(t);
++    put(t / "card/RetroArch/retroarch.cfg", "rgui_config_directory = \"" + (t / "card/RetroArch/config") + "\"\n");
++    m.launchCfg = t / "card/RetroArch/retroarch.cfg";
++    put(t / "config/MAME/MAME.opt", "mame_buttons_profiles = \"disabled\"\n");
++    put(t / "card/RetroArch/config/MAME/MAME.opt", "x = \"1\"\nmame_buttons_profiles = \"disabled\"\n");
++    std::vector<std::string> changed;
++    EXPECT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_EQ(2u, changed.size());
++    EXPECT_EQ("mame_buttons_profiles = \"enabled\"\n", slurp(t / "config/MAME/MAME.opt"));
++    EXPECT_EQ("x = \"1\"\nmame_buttons_profiles = \"enabled\"\n", slurp(t / "card/RetroArch/config/MAME/MAME.opt"));
++    // The same folder named by both configs is edited once.
++    nanotest::TempDir u("mameopt");
++    nanora::MameMigration same = setup(u);
++    same.launchCfg = same.defaultCfg;
++    put(u / "config/MAME/MAME.opt", "mame_buttons_profiles = \"disabled\"\n");
++    EXPECT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(same, &changed));
++    EXPECT_EQ(1u, changed.size());
++}
++
++TEST(OwnedFiles, SidecarKeepsWhatItDoesNotKnow) {
++    nanotest::TempDir t("owned");
++    const std::string p = t / "owned.json";
++    put(p, "{\"version\": 1, \"files\": {\"/x.rmp\": {\"hash\": \"ab\"}}}");
++    EXPECT_FALSE(nanoowned::migrationDone(p, "m1"));
++    EXPECT_TRUE(nanoowned::recordMigration(p, "m1", {"/a", "/b"}));
++    EXPECT_TRUE(nanoowned::migrationDone(p, "m1"));
++    EXPECT_FALSE(nanoowned::migrationDone(p, "m2"));
++    const std::string text = slurp(p);
++    EXPECT_NE(std::string::npos, text.find("/x.rmp"));
++    EXPECT_NE(std::string::npos, text.find("\"/b\""));
++    struct stat st;
++    ASSERT_EQ(0, stat(p.c_str(), &st));
++    EXPECT_EQ(0600u, (unsigned)(st.st_mode & 0777));
++    // Missing: no migration recorded. Unparsable: it may hold the record, so a one-time change does
++    // not run again, and it is never replaced (what it holds is not lost to one bad read).
++    EXPECT_FALSE(nanoowned::migrationDone(t / "none.json", "m2"));
++    EXPECT_TRUE(nanoowned::recordMigration(t / "none.json", "m2", {}));
++    EXPECT_TRUE(nanoowned::migrationDone(t / "none.json", "m2"));
++    put(p, "{not json");
++    EXPECT_TRUE(nanoowned::migrationDone(p, "m1"));
++    EXPECT_FALSE(nanoowned::recordMigration(p, "m2", {}));
++    EXPECT_EQ("{not json", slurp(p));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoManual_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoManual_test.cpp
+new file mode 100644
+index 00000000000..777e6d45a69
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoManual_test.cpp
+@@ -0,0 +1,200 @@
++// Game manuals (NanoManual): which file is a manual and how it is read, and the order and choice of a
++// comic book manual's pages (OA-42).
++
++#include <gtest/gtest.h>
++
++#include <string>
++#include <vector>
++
++#include "NanoManual.h"
++
++using nanoarc::Entry;
++using nanoarc::Err;
++using nanoarc::Format;
++using nanomanual::Kind;
++
++namespace {
++
++Entry file(const std::string& path, uint64_t size = 100) {
++    Entry e;
++    e.path = path;
++    e.size = size;
++    return e;
++}
++
++Entry linkEntry(const std::string& path) {
++    Entry e = file(path);
++    e.isLink = true;
++    return e;
++}
++
++Entry folder(const std::string& path) {
++    Entry e;
++    e.path = path;
++    e.isDir = true;
++    return e;
++}
++
++}  // namespace
++
++TEST(Manual, ExtensionsPdfFirstThenComics) {
++    std::vector<std::string> exts;
++    for (const char* const* e = nanomanual::kManualExts; *e; e++) exts.push_back(*e);
++    EXPECT_EQ(exts, (std::vector<std::string>{".pdf", ".cbz", ".cb7", ".cbr"}));
++}
++
++TEST(Manual, KindByExtension) {
++    EXPECT_EQ(nanomanual::kindOf("/m/manuals/Game.pdf"), Kind::Pdf);
++    EXPECT_EQ(nanomanual::kindOf("/m/manuals/Game.PDF"), Kind::Pdf);
++    EXPECT_EQ(nanomanual::kindOf("/m/manuals/Game.cbz"), Kind::Comic);
++    EXPECT_EQ(nanomanual::kindOf("/m/manuals/Game.CB7"), Kind::Comic);
++    EXPECT_EQ(nanomanual::kindOf("/m/manuals/Game.cbr"), Kind::Comic);
++    EXPECT_EQ(nanomanual::kindOf("/m/manuals/Game.zip"), Kind::None);
++    EXPECT_EQ(nanomanual::kindOf("/m/manuals/Game.txt"), Kind::None);
++    EXPECT_EQ(nanomanual::kindOf(".pdf"), Kind::None);   // a name, not only an extension
++    EXPECT_EQ(nanomanual::kindOf(""), Kind::None);
++}
++
++TEST(Manual, ComicFormatByExtension) {
++    EXPECT_EQ(nanomanual::comicFormat("a.cbz"), Format::Zip);
++    EXPECT_EQ(nanomanual::comicFormat("a.CBZ"), Format::Zip);
++    EXPECT_EQ(nanomanual::comicFormat("a.cb7"), Format::SevenZip);
++    EXPECT_EQ(nanomanual::comicFormat("a.cbr"), Format::Rar);
++    EXPECT_EQ(nanomanual::comicFormat("a.pdf"), Format::None);
++    EXPECT_EQ(nanomanual::comicFormat("a.zip"), Format::None);   // only a manual's names
++}
++
++TEST(Manual, ComicFormatByContentFirst) {
++    // What the first bytes announce wins: a .cbz that is really a RAR is read (and refused) as a RAR,
++    // and a .cbr that is really a zip or a 7z opens.
++    EXPECT_EQ(nanomanual::comicFormat("a.cbz", Format::Rar), Format::Rar);
++    EXPECT_EQ(nanomanual::comicFormat("a.cbr", Format::Zip), Format::Zip);
++    EXPECT_EQ(nanomanual::comicFormat("a.CBR", Format::SevenZip), Format::SevenZip);
++    EXPECT_EQ(nanomanual::comicFormat("a.cb7", Format::SevenZip), Format::SevenZip);
++    // Content that announces no format: the extension decides.
++    EXPECT_EQ(nanomanual::comicFormat("a.cbz", Format::None), Format::Zip);
++    EXPECT_EQ(nanomanual::comicFormat("a.cb7", Format::None), Format::SevenZip);
++    EXPECT_EQ(nanomanual::comicFormat("a.cbr", Format::None), Format::Rar);
++    // Not a comic book manual's name: none, whatever the content.
++    EXPECT_EQ(nanomanual::comicFormat("a.zip", Format::Zip), Format::None);
++    EXPECT_EQ(nanomanual::comicFormat("a.pdf", Format::Zip), Format::None);
++    EXPECT_EQ(nanomanual::comicFormat("", Format::Rar), Format::None);
++}
++
++TEST(Manual, UnsupportedFormatIsRarOrAnUndecodableFileList) {
++    EXPECT_TRUE(nanomanual::unsupportedFormat(Err::Rar));
++    EXPECT_TRUE(nanomanual::unsupportedFormat(Err::Unsupported));
++    EXPECT_FALSE(nanomanual::unsupportedFormat(Err::None));
++    EXPECT_FALSE(nanomanual::unsupportedFormat(Err::Corrupt));
++    EXPECT_FALSE(nanomanual::unsupportedFormat(Err::Open));
++}
++
++TEST(Manual, PageNames) {
++    EXPECT_TRUE(nanomanual::isPageName("p1.jpg"));
++    EXPECT_TRUE(nanomanual::isPageName("Scans/P1.JPEG"));
++    EXPECT_TRUE(nanomanual::isPageName("p1.png"));
++    EXPECT_TRUE(nanomanual::isPageName("p1.webp"));
++    EXPECT_TRUE(nanomanual::isPageName("p1.gif"));
++    EXPECT_FALSE(nanomanual::isPageName("ComicInfo.xml"));
++    EXPECT_FALSE(nanomanual::isPageName("notes.txt"));
++    EXPECT_FALSE(nanomanual::isPageName("p1.heic"));
++    EXPECT_FALSE(nanomanual::isPageName("._p1.jpg"));           // macOS's resource fork
++    EXPECT_FALSE(nanomanual::isPageName("scans/.thumb.jpg"));   // hidden
++    EXPECT_FALSE(nanomanual::isPageName("__MACOSX/p1.jpg"));
++    EXPECT_FALSE(nanomanual::isPageName("scans/__MACOSX/p1.jpg"));
++    EXPECT_FALSE(nanomanual::isPageName(".jpg"));
++    EXPECT_FALSE(nanomanual::isPageName("scans/"));
++}
++
++TEST(Manual, NaturalOrderNumbersAsNumbers) {
++    EXPECT_TRUE(nanomanual::naturalLess("p2.jpg", "p10.jpg"));
++    EXPECT_FALSE(nanomanual::naturalLess("p10.jpg", "p2.jpg"));
++    EXPECT_TRUE(nanomanual::naturalLess("p9", "p10"));
++    EXPECT_TRUE(nanomanual::naturalLess("page 1", "page 1a"));
++    // Leading zeros do not change the number; equal names fall back to plain order, so the order
++    // is still strict.
++    EXPECT_TRUE(nanomanual::naturalLess("p007", "p8"));
++    EXPECT_TRUE(nanomanual::naturalLess("p01", "p1"));
++    EXPECT_FALSE(nanomanual::naturalLess("p1", "p01"));
++    EXPECT_FALSE(nanomanual::naturalLess("p1", "p1"));
++    // Numbers longer than any integer type still compare by value.
++    EXPECT_TRUE(nanomanual::naturalLess("p99999999999999999999", "p100000000000000000000"));
++}
++
++TEST(Manual, NaturalOrderIgnoresCaseAndKeepsFoldersTogether) {
++    EXPECT_TRUE(nanomanual::naturalLess("a.jpg", "B.jpg"));
++    EXPECT_TRUE(nanomanual::naturalLess("B.jpg", "c.jpg"));
++    // A folder's pages before a longer name that shares its start.
++    EXPECT_TRUE(nanomanual::naturalLess("ch1/p9.jpg", "ch1 extra.jpg"));
++    EXPECT_TRUE(nanomanual::naturalLess("ch2/p10.jpg", "ch10/p1.jpg"));
++}
++
++TEST(Manual, ComicPagesInNaturalOrderImagesOnly) {
++    const std::vector<Entry> entries = {
++        file("p10.jpg"), file("p2.jpg"), file("P1.png"), file("ComicInfo.xml"), folder("extra"),
++        file("._p3.jpg"), file("__MACOSX/p3.jpg"), file("p3.webp"), file("empty.jpg", 0),
++        file("p2.jpg"),   // a second entry of the same name is one page
++        linkEntry("p4.jpg"),
++    };
++    EXPECT_EQ(nanomanual::comicPages(entries),
++              (std::vector<std::string>{"P1.png", "p2.jpg", "p3.webp", "p10.jpg"}));
++}
++
++TEST(Manual, ComicPagesAcrossFolders) {
++    const std::vector<Entry> entries = {
++        file("Manual/ch10/001.jpg"), file("Manual/ch2/010.jpg"), file("Manual/ch2/002.jpg"),
++        file("Manual/cover.jpg"), file("Manual/ch1/1.jpg"),
++    };
++    EXPECT_EQ(nanomanual::comicPages(entries),
++              (std::vector<std::string>{"Manual/ch1/1.jpg", "Manual/ch2/002.jpg", "Manual/ch2/010.jpg",
++                                        "Manual/ch10/001.jpg", "Manual/cover.jpg"}));
++}
++
++TEST(Manual, NoPages) {
++    EXPECT_TRUE(nanomanual::comicPages({}).empty());
++    EXPECT_TRUE(nanomanual::comicPages({file("readme.txt"), folder("scans")}).empty());
++}
++
++TEST(Manual, PageDecodable) {
++    EXPECT_TRUE(nanomanual::pageDecodable(2000, 3000));
++    EXPECT_TRUE(nanomanual::pageDecodable(4000, 6000));    // 24 Mpx, the cap
++    EXPECT_FALSE(nanomanual::pageDecodable(4001, 6000));
++    EXPECT_FALSE(nanomanual::pageDecodable(0, 100));
++    EXPECT_FALSE(nanomanual::pageDecodable(100, -1));
++    EXPECT_FALSE(nanomanual::pageDecodable(100000, 100000));   // no int overflow
++}
++
++TEST(Manual, PageSizeFitsTheBox) {
++    int w = 0, h = 0;
++    nanomanual::pageSize(2000, 3000, 0, 640, 450, &w, &h);   // tall: fits the height
++    EXPECT_EQ(w, 300);
++    EXPECT_EQ(h, 450);
++    nanomanual::pageSize(3000, 1000, 0, 640, 450, &w, &h);   // wide: fits the width
++    EXPECT_EQ(w, 640);
++    EXPECT_EQ(h, 213);
++    nanomanual::pageSize(320, 480, 0, 640, 450, &w, &h);     // small: scaled up as a PDF page is
++    EXPECT_EQ(w, 300);
++    EXPECT_EQ(h, 450);
++}
++
++TEST(Manual, PageSizeZooms) {
++    int w = 0, h = 0;
++    nanomanual::pageSize(2000, 3000, 1, 640, 450, &w, &h);   // fit width
++    EXPECT_EQ(w, 640);
++    EXPECT_EQ(h, 960);
++    nanomanual::pageSize(2000, 3000, 2, 640, 450, &w, &h);   // twice the width
++    EXPECT_EQ(w, 1280);
++    EXPECT_EQ(h, 1920);
++}
++
++TEST(Manual, PageSizeNeverOverTheCap) {
++    int w = 0, h = 0;
++    nanomanual::pageSize(1000, 10000, 2, 1920, 1080, &w, &h);   // 3840 x 38400 wanted
++    EXPECT_LE(w, nanomanual::kMaxPageDim);
++    EXPECT_LE(h, nanomanual::kMaxPageDim);
++    EXPECT_EQ(h, nanomanual::kMaxPageDim);
++    EXPECT_GE(w, 1);
++    nanomanual::pageSize(1, 1, 0, 0, 0, &w, &h);   // no box yet: still a pixel
++    EXPECT_EQ(w, 1);
++    EXPECT_EQ(h, 1);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuUtils_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuUtils_test.cpp
+new file mode 100644
+index 00000000000..da9a2ffc7ae
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuUtils_test.cpp
+@@ -0,0 +1,103 @@
++// The Quick Resume handoff's wait for RetroArch's config (with RetroArch's folder on a card, a RetroArch
++// launch waits for the card's mount as well as the ROM's volume) and the root-written path files.
++
++#include <gtest/gtest.h>
++
++#include <cstdio>
++#include <string>
++
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include "NanoMenuUtils.h"
++
++using android::raConfigVolumeReady;
++
++namespace {
++
++const std::string kInternalOnly =
++    "/dev/block/dm-5 /data f2fs rw 0 0\n"
++    "/dev/fuse /storage/emulated fuse rw 0 0\n";
++const std::string kWithCard = kInternalOnly +
++    "/dev/block/vold/public:179,1 /mnt/media_rw/1234-ABCD vfat rw 0 0\n"
++    "/dev/fuse /storage/1234-ABCD fuse rw 0 0\n";
++const std::string kRawCardOnly = kInternalOnly +
++    "/dev/block/vold/public:179,1 /mnt/media_rw/1234-ABCD vfat rw 0 0\n";
++
++}  // namespace
++
++TEST(RaConfigVolumeReady, FolderOnTheCardWaitsForItsMount) {
++    const std::string dir = "/storage/1234-ABCD/emulator_config/retroarch";
++    EXPECT_FALSE(raConfigVolumeReady(dir, kInternalOnly));
++    // The raw mount comes first; launches resolve the folder through /storage.
++    EXPECT_FALSE(raConfigVolumeReady(dir, kRawCardOnly));
++    EXPECT_TRUE(raConfigVolumeReady(dir, kWithCard));
++    EXPECT_FALSE(raConfigVolumeReady("/storage/5678-EF01/retroarch", kWithCard));
++    EXPECT_FALSE(raConfigVolumeReady(dir, ""));
++}
++
++TEST(RaConfigVolumeReady, DefaultOrInternalFolderNeedsNoCard) {
++    EXPECT_TRUE(raConfigVolumeReady("", kInternalOnly));
++    EXPECT_TRUE(raConfigVolumeReady("", ""));
++    EXPECT_TRUE(raConfigVolumeReady("/storage/emulated/0/RetroArch", kInternalOnly));
++    EXPECT_TRUE(raConfigVolumeReady("/storage/self/primary/RetroArch", kInternalOnly));
++    EXPECT_FALSE(raConfigVolumeReady("/storage/emulated/0/RetroArch", ""));
++}
++
++namespace {
++
++std::string scratchDir() {
++    char tmpl[] = "/tmp/nano_pathfile_XXXXXX";
++    const char* d = mkdtemp(tmpl);
++    return d ? std::string(d) : std::string();
++}
++
++std::string slurpFile(const std::string& p) {
++    std::string s;
++    FILE* f = fopen(p.c_str(), "rb");
++    if (!f) return s;
++    char b[256];
++    size_t n;
++    while ((n = fread(b, 1, sizeof(b), f)) > 0) s.append(b, n);
++    fclose(f);
++    return s;
++}
++
++}  // namespace
++
++TEST(WritePathFile, PlantedTempLinkIsNotFollowed) {
++    const std::string dir = scratchDir();
++    ASSERT_FALSE(dir.empty());
++    const std::string victim = dir + "/victim", target = dir + "/nano_launch_game.txt";
++    {
++        FILE* f = fopen(victim.c_str(), "w");
++        ASSERT_NE(nullptr, f);
++        fputs("keep", f);
++        fclose(f);
++        chmod(victim.c_str(), 0600);
++    }
++    ASSERT_EQ(0, symlink(victim.c_str(), (target + ".tmp").c_str()));
++    android::writePathFile(target.c_str(), "123\n/storage/1234-ABCD/roms/game.cue");
++    EXPECT_EQ("keep", slurpFile(victim));
++    struct stat st {};
++    ASSERT_EQ(0, stat(victim.c_str(), &st));
++    EXPECT_EQ(0600u, st.st_mode & 0777);
++    EXPECT_EQ("123\n/storage/1234-ABCD/roms/game.cue", android::readPathFile(target.c_str()));
++    ASSERT_EQ(0, lstat(target.c_str(), &st));
++    EXPECT_TRUE(S_ISREG(st.st_mode));
++    android::writePathFile(target.c_str(), "");
++    EXPECT_NE(0, access(target.c_str(), F_OK));
++    unlink((target + ".tmp").c_str());
++    unlink(victim.c_str());
++    rmdir(dir.c_str());
++}
++
++TEST(ReadPathFile, FifoReadsAsEmptyWithoutBlocking) {
++    const std::string dir = scratchDir();
++    ASSERT_FALSE(dir.empty());
++    const std::string fifo = dir + "/nano_launch_game.txt";
++    ASSERT_EQ(0, mkfifo(fifo.c_str(), 0600));
++    EXPECT_EQ("", android::readPathFile(fifo.c_str()));
++    unlink(fifo.c_str());
++    rmdir(dir.c_str());
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorHolder_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorHolder_test.cpp
+new file mode 100644
+index 00000000000..4dcf1ac6b77
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorHolder_test.cpp
+@@ -0,0 +1,322 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoMonitorHolder: nano-144's `cmd display gammaos-monitor-mode` verbs, its applying markers and
++// sys.gammaos.display.monitor_mode, over a fake platform whose monitor switches when the test says.
++
++#include <gtest/gtest.h>
++
++#include <atomic>
++#include <chrono>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include "NanoMonitorHolder.h"
++
++using namespace android;
++using monhold::Holder;
++using monhold::Monitor;
++using monpolicy::Mode;
++
++namespace {
++
++const std::string kKey(64, 'a');
++
++class FakePlatform : public monhold::Platform {
++ public:
++    std::atomic<int64_t> now{100000};
++    std::mutex mu;
++    std::string store;
++    std::vector<std::string> published;
++    std::atomic<int> applies{0};
++    bool uhdOn = false;
++
++    int64_t nowMs() override { return now.load(); }
++    std::string readStore() override {
++        std::lock_guard<std::mutex> lk(mu);
++        return store;
++    }
++    void writeStore(const std::string& text) override {
++        std::lock_guard<std::mutex> lk(mu);
++        store = text;
++    }
++    void publish(const std::string& value) override {
++        std::lock_guard<std::mutex> lk(mu);
++        published.push_back(value);
++    }
++    void apply() override { applies++; }
++    bool uhd() override { return uhdOn; }
++    bool dual() override { return false; }
++
++    std::string stored() {
++        std::lock_guard<std::mutex> lk(mu);
++        return store;
++    }
++};
++
++Mode mode(int w, int h, float hz) {
++    Mode m;
++    m.width = w;
++    m.height = h;
++    m.hz = hz;
++    return m;
++}
++
++// A 1440p monitor that also runs 1080p and 720p; it connected at 1440p 60. Its EDID isn't its own
++// (no native size), so Auto is the plain rule's; NativeStep has the native one.
++Monitor monitor(const std::string& key) {
++    Monitor m;
++    m.uniqueId = "HDMI-A-1:" + (key.empty() ? std::string("edid") : key);
++    m.key = key;
++    m.modes = {mode(2560, 1440, 60), mode(2560, 1440, 144), mode(1920, 1080, 60), mode(1920, 1080, 120),
++               mode(1280, 720, 60)};
++    m.atConnect = 0;
++    return m;
++}
++
++std::string run(Holder& h, const std::string& args, int* status = nullptr) {
++    int s = -1;
++    std::string out = h.command(args, &s);
++    if (status != nullptr) *status = s;
++    return out;
++}
++
++// Runs `try ARGS` on another thread, as Nano's worker does; when the Holder asks for a mode, the
++// monitor switches to the held one if switchTo is true.
++std::string tryOn(Holder& h, FakePlatform& p, const std::string& args, bool switchTo, int* status) {
++    const int before = p.applies.load();
++    std::string out;
++    std::thread t([&] { out = h.command("try " + args, status); });
++    if (switchTo) {
++        while (p.applies.load() == before) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++        h.activeChanged(h.heldIndex());
++    } else {
++        // The monitor stays where it was; the verify is due at VERIFY_MS.
++        while (p.applies.load() == before) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++        p.now += monpolicy::kVerifyMs;
++        h.tick();
++    }
++    t.join();
++    return out;
++}
++
++}  // namespace
++
++TEST(NanoMonitorHolder, NoMonitor) {
++    FakePlatform p;
++    Holder h(&p);
++    h.start(true);
++    int status = -1;
++    EXPECT_EQ("Error: no monitor\n", run(h, "list", &status));
++    EXPECT_EQ(1, status);
++    EXPECT_EQ("Error: no monitor\n", run(h, "auto", &status));
++    EXPECT_EQ("no trial\n", run(h, "revert", &status));
++    EXPECT_EQ(0, status);
++    EXPECT_EQ("Error: no trial is running\n", run(h, "keep", &status));
++    EXPECT_EQ(1, status);
++    EXPECT_EQ("forgot 0 monitors\n", run(h, "forget", &status));
++    EXPECT_EQ(0, status);
++    EXPECT_EQ(-1, h.heldIndex());
++    EXPECT_EQ("", h.propValue());
++}
++
++TEST(NanoMonitorHolder, Usage) {
++    FakePlatform p;
++    Holder h(&p);
++    h.start(true);
++    int status = -1;
++    EXPECT_EQ("Error: try takes a width, a height and a refresh rate, e.g. try 2560 1440 60\n",
++              run(h, "try 2560 1440", &status));
++    EXPECT_EQ(1, status);
++    EXPECT_EQ(
++        "Error: gammaos-monitor-mode takes list, try WIDTH HEIGHT REFRESH-RATE, keep, revert, auto or forget\n",
++        run(h, "", &status));
++    EXPECT_EQ(1, status);
++    EXPECT_EQ(
++        "Error: gammaos-monitor-mode takes list, try WIDTH HEIGHT REFRESH-RATE, keep, revert, auto or forget\n",
++        run(h, "sideways", &status));
++}
++
++TEST(NanoMonitorHolder, ConnectHoldsAuto) {
++    FakePlatform p;
++    Holder h(&p);
++    h.start(true);
++    h.connected(monitor(kKey));
++    EXPECT_EQ(2, h.heldIndex());   // the 1080p cap at 60 Hz
++    EXPECT_EQ("1920x1080@60;auto", h.propValue());
++    h.activeChanged(2);
++    int status = -1;
++    EXPECT_EQ("monitor HDMI-A-1:" + kKey + "\nkey " + kKey +
++                  "\nheld 1920x1080@60 auto\nactive 1920x1080@60\nauto 1920x1080@60\nnative none\n"
++                  "nativeauto on\nstored none\nrevert 1920x1080@60\ntrial none\nmode 2560x1440@144\nmode 2560x1440@60\nmode 1920x1080@120\n"
++                  "mode 1920x1080@60\nmode 1280x720@60\n",
++              run(h, "list", &status));
++    EXPECT_EQ(0, status);
++    h.removed();
++    EXPECT_EQ("", h.propValue());
++    EXPECT_EQ(-1, h.heldIndex());
++}
++
++TEST(NanoMonitorHolder, TryAndKeep) {
++    FakePlatform p;
++    Holder h(&p);
++    h.start(true);
++    h.connected(monitor(kKey));
++    h.activeChanged(h.heldIndex());
++    int status = -1;
++    EXPECT_EQ("trial 1280x720@60 15 1920x1080@60\n", tryOn(h, p, "1280 720 60", true, &status));
++    EXPECT_EQ(0, status);
++    EXPECT_EQ("1280x720@60;trial", h.propValue());
++    EXPECT_EQ("kept 1280x720@60\n", run(h, "keep", &status));
++    EXPECT_EQ(0, status);
++    EXPECT_EQ("1280x720@60;user", h.propValue());
++    EXPECT_EQ("mode " + kKey + " 1280x720@60\n", p.stored());
++
++    // Stored: the next connect holds it, and marks it as applying until it has run APPLYING_MS.
++    Holder again(&p);
++    again.start(true);
++    again.connected(monitor(kKey));
++    EXPECT_EQ(4, again.heldIndex());
++    EXPECT_EQ("mode " + kKey + " 1280x720@60\napplying " + kKey + "\n", p.stored());
++    again.activeChanged(4);
++    p.now += monpolicy::kApplyingMs;
++    again.tick();
++    EXPECT_EQ("mode " + kKey + " 1280x720@60\n", p.stored());
++}
++
++TEST(NanoMonitorHolder, RefusedAndReverted) {
++    FakePlatform p;
++    Holder h(&p);
++    h.start(true);
++    h.connected(monitor(kKey));
++    h.activeChanged(h.heldIndex());
++    int status = -1;
++    const std::string refused = run(h, "try 3840 2160 60", &status);
++    EXPECT_EQ(1, status);
++    EXPECT_EQ(0u, refused.find("Error: 3840x2160@60: ")) << refused;
++    EXPECT_EQ("trial 1920x1080@120 15 1920x1080@60\n", tryOn(h, p, "1920 1080 120", true, &status));
++    EXPECT_EQ("reverted to 1920x1080@60;auto\n", run(h, "revert", &status));
++    EXPECT_EQ(0, status);
++    EXPECT_EQ("", p.stored());
++    EXPECT_EQ("no trial\n", run(h, "revert", &status));
++}
++
++TEST(NanoMonitorHolder, TrialThatNeverSwitches) {
++    FakePlatform p;
++    Holder h(&p);
++    h.start(true);
++    h.connected(monitor(kKey));
++    h.activeChanged(h.heldIndex());
++    int status = -1;
++    EXPECT_EQ("Error: the monitor didn't switch to 1280x720@60 within 3 s; back at 1920x1080@60;auto\n",
++              tryOn(h, p, "1280 720 60", false, &status));
++    EXPECT_EQ(1, status);
++    EXPECT_EQ("1920x1080@60;auto", h.propValue());
++}
++
++TEST(NanoMonitorHolder, TrialTimesOut) {
++    FakePlatform p;
++    Holder h(&p);
++    h.start(true);
++    h.connected(monitor(kKey));
++    h.activeChanged(h.heldIndex());
++    int status = -1;
++    tryOn(h, p, "1280 720 60", true, &status);
++    p.now += monpolicy::kTrialMs;
++    h.tick();
++    EXPECT_EQ("1920x1080@60;auto", h.propValue());
++    EXPECT_EQ("Error: no trial is running\n", run(h, "keep", &status));
++}
++
++TEST(NanoMonitorHolder, KeylessKeepLastsUntilUnplugged) {
++    FakePlatform p;
++    Holder h(&p);
++    h.start(true);
++    h.connected(monitor(""));
++    h.activeChanged(h.heldIndex());
++    int status = -1;
++    tryOn(h, p, "1280 720 60", true, &status);
++    EXPECT_EQ("kept 1280x720@60 until unplugged\n", run(h, "keep", &status));
++    EXPECT_EQ("", p.stored());
++    EXPECT_EQ(4, h.heldIndex());
++    h.removed();
++    h.connected(monitor(""));
++    EXPECT_EQ(2, h.heldIndex());
++}
++
++TEST(NanoMonitorHolder, AutoAndForget) {
++    FakePlatform p;
++    p.store = "mode " + kKey + " 1280x720@60\nmode " + std::string(64, 'b') + " 1920x1080@60\n";
++    Holder h(&p);
++    h.start(true);
++    h.connected(monitor(kKey));
++    h.activeChanged(h.heldIndex());
++    int status = -1;
++    EXPECT_EQ("auto 1920x1080@60;auto\n", run(h, "auto", &status));
++    EXPECT_EQ("mode " + std::string(64, 'b') + " 1920x1080@60\n", p.stored());
++    EXPECT_EQ("forgot 1 monitor\n", run(h, "forget", &status));
++    EXPECT_EQ("", p.stored());
++}
++
++TEST(NanoMonitorHolder, CrashDropsAStoredModeThatWasApplying) {
++    FakePlatform p;
++    p.store = "mode " + kKey + " 1280x720@60\napplying " + kKey + "\n";
++    Holder h(&p);
++    h.start(false);
++    EXPECT_EQ("nonative " + kKey + "\n", p.stored());
++    h.connected(monitor(kKey));
++    // Auto without the native step; stored none.
++    EXPECT_EQ(2, h.heldIndex());
++
++    FakePlatform clean;
++    clean.store = "mode " + kKey + " 1280x720@60\napplying " + kKey + "\n";
++    Holder kept(&clean);
++    kept.start(true);
++    EXPECT_EQ("mode " + kKey + " 1280x720@60\n", clean.stored());
++}
++
++TEST(NanoMonitorHolder, NativeStep) {
++    FakePlatform p;
++    Holder h(&p);
++    h.start(true);
++    Monitor m = monitor(kKey);
++    m.nativeWidth = 2560;
++    m.nativeHeight = 1440;
++    h.connected(m);
++    // Auto takes the EDID's native size, and marks it as applying until it has held APPLYING_MS.
++    EXPECT_EQ(0, h.heldIndex());
++    EXPECT_EQ("2560x1440@60;auto", h.propValue());
++    EXPECT_EQ("applying " + kKey + "\n", p.stored());
++    h.activeChanged(0);
++    p.now += monpolicy::kApplyingMs - 1;
++    h.tick();
++    EXPECT_EQ("applying " + kKey + "\n", p.stored());
++    p.now += 1;
++    h.tick();
++    EXPECT_EQ("", p.stored());
++
++    // A crash before it got through: the next start drops it and Auto skips the native step.
++    h.removed();
++    p.store = "applying " + kKey + "\n";
++    Holder next(&p);
++    next.start(false);
++    next.connected(m);
++    EXPECT_EQ(2, next.heldIndex());
++    int status = -1;
++    EXPECT_NE(std::string::npos, run(next, "list", &status).find("\nnativeauto off\n"));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorMode_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorMode_test.cpp
+new file mode 100644
+index 00000000000..b4cc721dcf2
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorMode_test.cpp
+@@ -0,0 +1,300 @@
++#include <gtest/gtest.h>
++
++#include "NanoMonitorMode.h"
++
++using namespace android;
++
++namespace {
++
++monmode::Mode mode(const char* text) {
++    monmode::Mode m;
++    EXPECT_TRUE(monmode::parseMode(text, &m)) << text;
++    return m;
++}
++
++std::vector<std::string> texts(const std::vector<monmode::Mode>& modes) {
++    std::vector<std::string> out;
++    for (const auto& m : modes) out.push_back(m.text());
++    return out;
++}
++
++// What `cmd display gammaos-monitor-mode list` prints (DisplayManagerService.gammaosListMonitorModes).
++const char* kList =
++    "monitor local:4619827259835644672\n"
++    "key 0123456789abcdef\n"
++    "held 2560x1440@60 user\n"
++    "active 2560x1440@60\n"
++    "auto 1920x1080@60\n"
++    "native 3840x2160\n"
++    "stored 2560x1440@60\n"
++    "revert 2560x1440@60\n"
++    "trial none\n"
++    "mode 3840x2160@30\n"
++    "mode 2560x1440@60\n"
++    "mode 1920x1080@120\n"
++    "mode 1920x1080@60\n"
++    "mode 1920x1080@59.94\n"
++    "mode 1920x1080@50\n"
++    "mode 1920x1080@24\n"
++    "mode 1280x720@60\n";
++
++}  // namespace
++
++TEST(MonitorMode, ParsesModes) {
++    monmode::Mode m;
++    ASSERT_TRUE(monmode::parseMode("2560x1440@60", &m));
++    EXPECT_EQ(m.width, 2560);
++    EXPECT_EQ(m.height, 1440);
++    EXPECT_EQ(m.rate, "60");
++    EXPECT_EQ(m.text(), "2560x1440@60");
++    ASSERT_TRUE(monmode::parseMode("1920x1080@59.94", &m));
++    EXPECT_NEAR(m.hz(), 59.94f, 0.001f);
++    EXPECT_EQ(monmode::sizeText(m), "1920 x 1080");
++    // Anything that could not go on a command line as it is, or is no mode.
++    for (const char* bad : {"", "none", "1920x1080", "1920x1080@", "x1080@60", "1920x@60", "1920x1080@60;rm",
++                            "1920x1080@6 0", "1920x1080@-60", "1920x1080@.5", "1920x1080@60.", "1920x1080@1.2.3",
++                            "123456x1080@60", "0x1080@60", "1920x1080@0", "@60x1080"}) {
++        monmode::Mode keep = m;
++        EXPECT_FALSE(monmode::parseMode(bad, &keep)) << bad;
++        EXPECT_EQ(keep.text(), m.text()) << bad;
++    }
++    EXPECT_EQ(monmode::Mode().text(), "");
++}
++
++TEST(MonitorMode, MatchesRatesWithinHalfAHertz) {
++    EXPECT_TRUE(monmode::sameMode(mode("1920x1080@60"), mode("1920x1080@59.94")));
++    EXPECT_FALSE(monmode::sameMode(mode("1920x1080@60"), mode("1920x1080@50")));
++    EXPECT_FALSE(monmode::sameMode(mode("1920x1080@60"), mode("1920x1200@60")));
++    EXPECT_TRUE(monmode::sameSize(mode("1920x1080@60"), mode("1920x1080@24")));
++    EXPECT_FALSE(monmode::sameSize(monmode::Mode(), monmode::Mode()));
++}
++
++TEST(MonitorMode, ReadsTheProperty) {
++    monmode::Mode held;
++    std::string why;
++    ASSERT_TRUE(monmode::parseProp("2560x1440@60;trial", &held, &why));
++    EXPECT_EQ(held.text(), "2560x1440@60");
++    EXPECT_EQ(why, "trial");
++    ASSERT_TRUE(monmode::parseProp("1920x1080@60;auto", &held, &why));
++    EXPECT_EQ(why, "auto");
++    EXPECT_FALSE(monmode::parseProp("", &held, &why));             // no monitor
++    EXPECT_FALSE(monmode::parseProp("1920x1080@60", &held, &why));
++    EXPECT_FALSE(monmode::parseProp("none;auto", &held, &why));
++    EXPECT_EQ(held.text(), "1920x1080@60");                          // untouched by a failed parse
++}
++
++TEST(MonitorMode, ReadsTheList) {
++    monmode::List l;
++    ASSERT_TRUE(monmode::parseList(kList, &l));
++    EXPECT_EQ(l.held.text(), "2560x1440@60");
++    EXPECT_EQ(l.why, "user");
++    EXPECT_EQ(l.active.text(), "2560x1440@60");
++    EXPECT_EQ(l.autoMode.text(), "1920x1080@60");
++    EXPECT_EQ(l.stored.text(), "2560x1440@60");
++    EXPECT_EQ(l.nativeWidth, 3840);
++    EXPECT_EQ(l.nativeHeight, 2160);
++    ASSERT_EQ(l.modes.size(), 8u);
++    EXPECT_EQ(l.modes.front().text(), "3840x2160@30");
++    EXPECT_EQ(l.modes.back().text(), "1280x720@60");
++
++    ASSERT_TRUE(monmode::parseList("held 1920x1080@60 auto\nactive none\nauto 1920x1080@60\nnative none\n"
++                                   "stored none\ntrial none\nmode 1920x1080@60\n", &l));
++    EXPECT_FALSE(l.active.valid());
++    EXPECT_FALSE(l.stored.valid());
++    EXPECT_EQ(l.nativeWidth, 0);
++    EXPECT_EQ(l.nativeHeight, 0);
++    EXPECT_EQ(l.modes.size(), 1u);
++    // A framework without the native line, or a garbled one: no native size.
++    for (const char* line : {"", "native 2560\n", "native 2560x\n", "native x1440\n", "native 2560x1440@60\n",
++                             "native 0x1440\n", "native -2560x1440\n"}) {
++        ASSERT_TRUE(monmode::parseList(std::string("held 1920x1080@60 auto\n") + line, &l)) << line;
++        EXPECT_EQ(l.nativeWidth, 0) << line;
++        EXPECT_EQ(l.nativeHeight, 0) << line;
++    }
++
++    monmode::List keep = l;
++    EXPECT_FALSE(monmode::parseList("", &l));
++    EXPECT_FALSE(monmode::parseList("Error: no monitor\n", &l));
++    EXPECT_EQ(l.modes.size(), keep.modes.size());
++}
++
++TEST(MonitorMode, ReadsATrial) {
++    monmode::Trial t;
++    ASSERT_TRUE(monmode::parseTrial("trial 2560x1440@60 15 1920x1080@60\n", &t));
++    EXPECT_EQ(t.mode.text(), "2560x1440@60");
++    EXPECT_EQ(t.seconds, 15);
++    EXPECT_EQ(t.revert.text(), "1920x1080@60");
++    EXPECT_FALSE(monmode::parseTrial("Error: the monitor didn't switch to 2560x1440@60\n", &t));
++    EXPECT_FALSE(monmode::parseTrial("trial 2560x1440@60 x 1920x1080@60\n", &t));
++    EXPECT_FALSE(monmode::parseTrial("trial none\n", &t));
++    EXPECT_FALSE(monmode::parseTrial("", &t));
++}
++
++TEST(MonitorMode, HidesSlowModesInDualScreen) {
++    monmode::List l;
++    ASSERT_TRUE(monmode::parseList(kList, &l));
++    EXPECT_EQ(monmode::offered(l.modes, false).size(), 8u);
++    const auto dual = texts(monmode::offered(l.modes, true));
++    EXPECT_EQ(dual, (std::vector<std::string>{"2560x1440@60", "1920x1080@120", "1920x1080@60", "1920x1080@59.94",
++                                              "1920x1080@50", "1280x720@60"}));
++}
++
++TEST(MonitorMode, OffersOneListOfModes) {
++    monmode::List l;
++    ASSERT_TRUE(monmode::parseList(kList, &l));
++    const monmode::Mode none;
++    // Each entry the monitor has, highest first; 1080p at 60 rather than 59.94; never 1080p at 50 or 24.
++    EXPECT_EQ(texts(monmode::entryChoices(l.modes, none)),
++              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1920x1080@60",
++                                        "1280x720@60"}));
++    // The Y420 driver's modes, in list order (largest first, then the higher rate).
++    const std::vector<monmode::Mode> y420 = {mode("3840x2160@60"), mode("3840x2160@30"), mode("2560x1440@59.93"),
++                                             mode("1920x1080@120"), mode("1920x1080@60"), mode("1280x720@60")};
++    const auto all = monmode::entryChoices(y420, none);
++    EXPECT_EQ(texts(all), (std::vector<std::string>{"3840x2160@60", "3840x2160@30", "2560x1440@59.93",
++                                                    "1920x1080@120", "1920x1080@60", "1280x720@60"}));
++    std::vector<std::string> labels;
++    for (const auto& m : all) labels.push_back(monmode::entryLabel(m));
++    EXPECT_EQ(labels, (std::vector<std::string>{"4K60 (4:2:0)", "4K30", "2560 x 1440", "1080p 120Hz", "1920 x 1080",
++                                                "1280 x 720"}));
++    // In the entries' order whatever the list's.
++    EXPECT_EQ(texts(monmode::entryChoices({mode("1280x720@60"), mode("1920x1080@60"), mode("3840x2160@60")}, none)),
++              (std::vector<std::string>{"3840x2160@60", "1920x1080@60", "1280x720@60"}));
++    // Rates within 1 Hz: 29.97, 59.94 and 119.88 count; the nearest of two.
++    EXPECT_EQ(texts(monmode::entryChoices({mode("3840x2160@29.97"), mode("1920x1080@119.88"),
++                                           mode("1920x1080@59.94"), mode("1280x720@59.5"), mode("1280x720@60.2")},
++                                          none)),
++              (std::vector<std::string>{"3840x2160@29.97", "1920x1080@119.88", "1920x1080@59.94", "1280x720@60.2"}));
++    // Modes that are no entry's: none offered.
++    const std::vector<monmode::Mode> others = {mode("1920x1080@50"), mode("1920x1080@24"), mode("1920x1200@60"),
++                                               mode("4096x2160@60"), mode("3840x2160@50"), mode("1280x720@50"),
++                                               mode("2560x1440@75"), mode("640x480@60")};
++    EXPECT_TRUE(monmode::entryChoices(others, none).empty());
++    EXPECT_TRUE(monmode::entryChoices({}, none).empty());
++    EXPECT_TRUE(monmode::entryChoices({}, mode("1920x1080@50")).empty());   // kept, but not offered
++}
++
++TEST(MonitorMode, OffersTheKeptMode) {
++    monmode::List l;
++    ASSERT_TRUE(monmode::parseList(kList, &l));
++    // A kept mode that is no entry's (1080p at 50 Hz from an earlier build's Refresh Rate) is a choice
++    // of its own, in its place: after 1080p at 60 Hz, before 720p.
++    EXPECT_EQ(texts(monmode::entryChoices(l.modes, mode("1920x1080@50"))),
++              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1920x1080@60",
++                                        "1920x1080@50", "1280x720@60"}));
++    EXPECT_EQ(texts(monmode::entryChoices(l.modes, mode("1920x1080@24"))),
++              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1920x1080@60",
++                                        "1920x1080@24", "1280x720@60"}));
++    // Wider at 1080 lines comes before 1920 x 1080; the largest first.
++    EXPECT_EQ(texts(monmode::entryChoices({mode("2560x1080@60"), mode("1920x1080@60")}, mode("2560x1080@60"))),
++              (std::vector<std::string>{"2560x1080@60", "1920x1080@60"}));
++    EXPECT_EQ(texts(monmode::entryChoices({mode("1920x1080@60"), mode("3840x2160@50")}, mode("3840x2160@50"))),
++              (std::vector<std::string>{"3840x2160@50", "1920x1080@60"}));
++    EXPECT_EQ(texts(monmode::entryChoices({mode("640x480@60")}, mode("640x480@60"))),
++              (std::vector<std::string>{"640x480@60"}));
++    // A kept mode that is an entry's is that entry's choice, though another rate is nearer the entry's.
++    EXPECT_EQ(texts(monmode::entryChoices({mode("1920x1080@60"), mode("1920x1080@59.4")}, mode("1920x1080@59.4"))),
++              (std::vector<std::string>{"1920x1080@59.4"}));
++    EXPECT_EQ(texts(monmode::entryChoices(l.modes, mode("1920x1080@59.94"))),
++              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1920x1080@59.94",
++                                        "1280x720@60"}));
++    // An entry kept: the list as without one.
++    EXPECT_EQ(texts(monmode::entryChoices(l.modes, mode("2560x1440@60"))),
++              texts(monmode::entryChoices(l.modes, monmode::Mode())));
++}
++
++TEST(MonitorMode, LabelsTheEntries) {
++    EXPECT_EQ(monmode::entryLabel(mode("3840x2160@60")), "4K60 (4:2:0)");
++    EXPECT_EQ(monmode::entryLabel(mode("3840x2160@59.94")), "4K60 (4:2:0)");
++    EXPECT_EQ(monmode::entryLabel(mode("3840x2160@30")), "4K30");
++    EXPECT_EQ(monmode::entryLabel(mode("2560x1440@59.93")), "2560 x 1440");
++    EXPECT_EQ(monmode::entryLabel(mode("1920x1080@120")), "1080p 120Hz");
++    EXPECT_EQ(monmode::entryLabel(mode("1920x1080@60")), "1920 x 1080");
++    EXPECT_EQ(monmode::entryLabel(mode("1280x720@60")), "1280 x 720");
++    for (const char* none : {"1920x1080@50", "1920x1080@24", "1920x1080@100", "3840x2160@50", "2560x1440@30",
++                             "2560x1080@60", "1280x720@50"})
++        EXPECT_EQ(monmode::entryLabel(mode(none)), "") << none;
++    EXPECT_EQ(monmode::entryLabel(monmode::Mode()), "");
++}
++
++TEST(MonitorMode, FindsTheChoiceTheMonitorRunsAt) {
++    monmode::List l;
++    ASSERT_TRUE(monmode::parseList(kList, &l));
++    const auto choices = monmode::entryChoices(l.modes, monmode::Mode());
++    EXPECT_EQ(monmode::indexOf(choices, mode("2560x1440@60"), false), 1);
++    EXPECT_EQ(monmode::indexOf(choices, mode("1920x1080@120"), false), 2);
++    EXPECT_EQ(monmode::indexOf(choices, mode("1920x1080@59.94"), false), 3);   // as 60, within 0.5 Hz
++    EXPECT_EQ(monmode::indexOf(choices, mode("1920x1080@50"), false), -1);     // no entry, and not kept
++    EXPECT_EQ(monmode::indexOf(choices, mode("1920x1080@24"), true), 2);
++    EXPECT_EQ(monmode::indexOf(choices, monmode::Mode(), false), -1);
++    // Kept, so the cursor starts on it (and X there changes nothing): 1080p at 50 Hz, or 59.4 next to 60.
++    EXPECT_EQ(monmode::indexOf(monmode::entryChoices(l.modes, mode("1920x1080@50")), mode("1920x1080@50"), false), 4);
++    const monmode::Mode odd = mode("1920x1080@59.4");
++    EXPECT_EQ(monmode::indexOf(monmode::entryChoices({mode("1920x1080@60"), odd}, odd), odd, false), 0);
++}
++
++TEST(MonitorMode, MarksTheNativeChoice) {
++    monmode::List l;
++    ASSERT_TRUE(monmode::parseList(kList, &l));
++    const auto choices = monmode::entryChoices(l.modes, monmode::Mode());   // 4K30, 1440p, 1080p120, 1080p, 720p
++    EXPECT_EQ(monmode::nativeIndex(choices, 3840, 2160), 0);
++    EXPECT_EQ(monmode::nativeIndex(choices, 2560, 1440), 1);
++    EXPECT_EQ(monmode::nativeIndex(choices, 1920, 1080), 3);   // 60 Hz, not 120 Hz: one mark only
++    EXPECT_EQ(monmode::nativeIndex(choices, 1280, 720), 4);
++    EXPECT_EQ(monmode::nativeIndex(choices, 1920, 1200), -1);  // no entry at that size
++    EXPECT_EQ(monmode::nativeIndex(choices, 0, 0), -1);        // unknown
++    // A 4K TV with both 4K entries: 4K60 (4:2:0), the one nearest 60 Hz.
++    const auto tv = monmode::entryChoices({mode("3840x2160@60"), mode("3840x2160@30"), mode("1920x1080@60")},
++                                          monmode::Mode());
++    EXPECT_EQ(monmode::nativeIndex(tv, 3840, 2160), 0);
++    EXPECT_EQ(monmode::nativeIndex({mode("3840x2160@30"), mode("3840x2160@60")}, 3840, 2160), 1);
++    EXPECT_EQ(monmode::nativeIndex({mode("1920x1080@60"), mode("1920x1080@59.94")}, 1920, 1080), 0);   // the first
++    EXPECT_EQ(monmode::nativeIndex({}, 1920, 1080), -1);
++}
++
++// res1440row (build 44): Auto's row names the mode Auto runs at, so that entry is not listed again.
++TEST(MonitorMode, ListsAutosModeOnce) {
++    const monmode::Mode none;
++    int native = 99;
++    // A 1440p monitor: "Auto (2560 x 1440)", then 1920 x 1080 and 1280 x 720; the native entry was
++    // Auto's, so no row says "(native)".
++    const auto qhd = monmode::entryChoices({mode("2560x1440@60"), mode("1920x1080@60"), mode("1280x720@60")}, none);
++    ASSERT_EQ(monmode::nativeIndex(qhd, 2560, 1440), 0);
++    EXPECT_EQ(texts(monmode::withoutAuto(qhd, mode("2560x1440@60"), 0, &native)),
++              (std::vector<std::string>{"1920x1080@60", "1280x720@60"}));
++    EXPECT_EQ(native, -1);
++    // Auto within half a hertz of the entry is the same mode.
++    EXPECT_EQ(texts(monmode::withoutAuto(qhd, mode("2560x1440@59.95"), 0, &native)),
++              (std::vector<std::string>{"1920x1080@60", "1280x720@60"}));
++    // A 4K TV: Auto runs 1080p60, so 1920 x 1080 goes; 4K30 keeps "(native)" (this list has no 4K60).
++    monmode::List l;
++    ASSERT_TRUE(monmode::parseList(kList, &l));
++    const auto tv = monmode::entryChoices(l.modes, none);   // 4K30, 1440p, 1080p120, 1080p, 720p
++    EXPECT_EQ(texts(monmode::withoutAuto(tv, l.autoMode, 0, &native)),
++              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1280x720@60"}));
++    EXPECT_EQ(native, 0);
++    // A mark after Auto's entry moves up one.
++    monmode::withoutAuto(tv, mode("2560x1440@60"), 4, &native);
++    EXPECT_EQ(native, 3);
++    // A 1080p 120 Hz monitor: Auto runs 1080p60; the mark does not move to 1080p 120Hz.
++    const auto fast = monmode::entryChoices({mode("1920x1080@120"), mode("1920x1080@60")}, none);
++    ASSERT_EQ(monmode::nativeIndex(fast, 1920, 1080), 1);
++    EXPECT_EQ(texts(monmode::withoutAuto(fast, mode("1920x1080@60"), 1, &native)),
++              (std::vector<std::string>{"1920x1080@120"}));
++    EXPECT_EQ(native, -1);
++    // No Auto mode (an older framework), or one not offered (below 50 Hz in Dual Screen): all stay.
++    EXPECT_EQ(texts(monmode::withoutAuto(tv, none, 2, &native)), texts(tv));
++    EXPECT_EQ(native, 2);
++    EXPECT_EQ(texts(monmode::withoutAuto(tv, mode("1920x1080@24"), -1, &native)), texts(tv));
++    EXPECT_EQ(native, -1);
++    // A kept mode that is Auto's is left out too: the cursor starts on Auto (indexOf finds none).
++    const auto kept = monmode::entryChoices(l.modes, l.held);   // held 2560x1440@60 user
++    const auto rows = monmode::withoutAuto(kept, mode("2560x1440@60"), -1, &native);
++    EXPECT_EQ(monmode::indexOf(rows, l.held, false), -1);
++    // A kept mode that is no entry's and is Auto's (1080p at 50 Hz): listed once, as Auto.
++    const auto odd = monmode::entryChoices(l.modes, mode("1920x1080@50"));
++    EXPECT_EQ(monmode::indexOf(odd, mode("1920x1080@50"), false), 4);
++    EXPECT_EQ(monmode::indexOf(monmode::withoutAuto(odd, mode("1920x1080@50"), -1, &native), mode("1920x1080@50"), false),
++              -1);
++    EXPECT_TRUE(monmode::withoutAuto({}, mode("1920x1080@60"), -1, &native).empty());
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorPolicy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorPolicy_test.cpp
 new file mode 100644
 index 00000000000..6e47da13673

@@ -352,6 +352,10 @@ typedef struct {
     int grid_unavailable;    /* ts_grid_create failed in this context: not retried until a new one */
     uint32_t grid_gen;       /* bumped when the analysed picture changes (grid_worker.c) */
     int grid_w, grid_h, grid_rotation, grid_mode;
+    int grid_border;         /* the border ring's reader runs (crop.border, ts_grid_reads_lines) */
+    uint32_t grid_frame;     /* the generation's new frames, counted */
+    tgb_pace grid_pace;      /* when the reader's lines are due, for the generation */
+    int grid_lines_lost;     /* a line readback of the generation failed since the last frame */
     uint32_t ring_w, ring_h, ring_format;
     uint64_t ring_modifier;
 
@@ -616,21 +620,34 @@ void tp_shade_compile_on_thread(const char* dir);
 
 /* ---- The pixel grid's worker (grid_worker.c) ---------------------------------------------------- */
 
-/* With tp_g.lock held, on the frame path. Never waits: 1 with the worker's input profiles and its
- * lock held (fill them, then call tp_grid_input_end), 0 when the worker cannot start or is taking the
- * previous profiles right now (this readback is then skipped). */
-int tp_grid_input_begin(pg_profile** x, pg_profile** y);
+/* The state text's longest: pg_format_state's two axes and the border's word. */
+#define TP_GRID_STATE_MAX 192
 
-/* Releases the input. posted 1 hands the filled profiles to the worker, made for generation gen, at
- * now_ns, with the buffer turned a quarter or not; debug logs each lock change (crop.debug). */
-void tp_grid_input_end(int posted, uint32_t gen, int turned, int64_t now_ns, int debug);
+/* The worker's input, filled by the frame path: the two profiles, and room for the lines of a border
+ * ring's plan (TS_LINES_BYTES); rgba is NULL while the worker has not taken the last lines. */
+typedef struct {
+    pg_profile* x;
+    pg_profile* y;
+    uint8_t* rgba;
+} tp_grid_input;
 
-/* The latest locks the worker found for generation gen, or unlocked locks. Never waits. */
-void tp_grid_locks(uint32_t gen, pg_axis_lock* x, pg_axis_lock* y);
+/* With tp_g.lock held, on the frame path. Never waits: 1 with the worker's input and its lock held (fill
+ * it, post what was filled, then call tp_grid_input_end), 0 when the worker cannot start or holds the
+ * lock right now (what is read back then stays with the GPU until the next frame). */
+int tp_grid_input_begin(tp_grid_input* in);
 
-/* Whether Pass A should read the raw lines for the next frames (pg_tracker_wants_lines, as the worker
- * last published it; 1 until it has run). Never waits. */
-int tp_grid_wants_lines(void);
+/* The filled profiles, or the filled lines, of the buffer they were read from, whose generation's new
+ * frame `frame` they show. */
+void tp_grid_post_profiles(const bg_buffer* buffer, uint32_t frame, int64_t now_ns);
+void tp_grid_post_lines(const bg_buffer* buffer, uint32_t frame, const ts_grid_lines_info* info);
+
+/* Releases the input, and wakes the worker for what was posted. debug logs each change of the state
+ * (crop.debug), as drawn for a custom preset or not. */
+void tp_grid_input_end(int custom, int debug);
+
+/* What the worker last published, as far as the frame path has seen; bg_plan_frame leaves out an older
+ * generation's. Never waits, and copies only what is new. */
+const bg_view* tp_grid_view(void);
 
 /* ---- overlay.sock (overlay_link.c) ------------------------------------------------------------ */
 

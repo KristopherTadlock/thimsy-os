@@ -31,12 +31,19 @@ Standard library only; Python 3.8 or later.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import shlex
 import shutil
 import stat
 import subprocess
-from typing import Dict, List, Optional, Sequence
+import threading
+from typing import Dict, Iterator, List, Optional, Sequence
+
+try:
+    import fcntl
+except ImportError:   # Windows: no jail runs there, only the layout's own tests
+    fcntl = None
 
 # The links of the Linux image's root that Nano's paths go through (B.5), relative to the root.
 IMAGE_LINKS = {
@@ -62,6 +69,7 @@ TOP_LEVEL = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
 DEVICE_NODES = ("null", "zero", "random", "urandom")
 HEADLESS_DIR = "/run/thimsy/headless"
 PERSIST_FILE = "/storage/.config/thimsy/persist.props"
+PERSIST_LOCK = "/storage/.config/thimsy/persist.lock"
 RUN_DIR = "/run/thimsy/props"
 LOG_FILE = "/run/thimsy/log/nano/nano.log"
 SYSTEM_ETC = "/system/etc/"
@@ -192,25 +200,49 @@ class JailLayout:
     # -- the property store's files, written as libthimsy writes them (thimsy-prop boot's job)
     def write_props(self, props: Dict[str, str]) -> None:
         """persist.* into persist.props (sorted key=value, values escaped), ro.* into the run dir's ro/,
-        the rest one file per key in the run dir."""
-        persist: Dict[str, str] = {}
-        if os.path.exists(self.path(PERSIST_FILE)):
-            persist = read_persist(self.path(PERSIST_FILE))
+        the rest one file per key in the run dir. The program may be running, and reads and writes these
+        files at any moment: each is replaced whole, and persist.props is edited under the store's lock
+        and only for a persist.* key. Emptied and refilled in place, it once read as "every setting is
+        gone" in between."""
         for key, value in props.items():
-            if key.startswith("persist."):
-                persist[key] = value
-            else:
-                d = self.path(RUN_DIR + ("/ro" if key.startswith("ro.") else ""))
-                with open(os.path.join(d, key), "w", encoding="utf-8", newline="") as f:
-                    f.write(value)
-        lines = ["# Thimsy persistent settings (persist.*), written by libthimsy. Use thimsy-prop to change them."]
-        for k in sorted(persist):
-            if persist[k]:
-                lines.append("%s=%s" % (k, escape_value(persist[k])))
-        path = self.path(PERSIST_FILE)
-        with open(path, "w", encoding="utf-8", newline="") as f:
-            f.write("\n".join(lines) + "\n")
-        os.chmod(path, 0o600)
+            if not key.startswith("persist."):
+                self._replace(RUN_DIR + ("/ro/" if key.startswith("ro.") else "/") + key, value)
+        edits = {k: v for k, v in props.items() if k.startswith("persist.")}
+        if not edits:
+            return
+        with self._persist_lock():
+            persist: Dict[str, str] = {}
+            if os.path.exists(self.path(PERSIST_FILE)):
+                persist = read_persist(self.path(PERSIST_FILE))
+            persist.update(edits)
+            lines = ["# Thimsy persistent settings (persist.*), written by libthimsy. Use thimsy-prop to change them."]
+            for k in sorted(persist):
+                if persist[k]:
+                    lines.append("%s=%s" % (k, escape_value(persist[k])))
+            self._replace(PERSIST_FILE, "\n".join(lines) + "\n", mode=0o600)
+
+    def _replace(self, inside: str, text: str, mode: Optional[int] = None) -> None:
+        """The file whole or as it was, never half written (libthimsy's writeFileAtomic)."""
+        path = self.path(inside)
+        d, base = os.path.split(path)
+        # No process id: the jail's are numbered on their own, so one there could have the same.
+        tmp = os.path.join(d, ".%s.tmp.jail%d" % (base, threading.get_ident()))
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+
+    @contextlib.contextmanager
+    def _persist_lock(self) -> Iterator[None]:
+        """The lock libthimsy takes around each edit of persist.props."""
+        fd = os.open(self.path(PERSIST_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            if fcntl:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)   # releases it
 
     def prop(self, key: str) -> str:
         """A property's value as the store keeps it on disk ("" when unset)."""

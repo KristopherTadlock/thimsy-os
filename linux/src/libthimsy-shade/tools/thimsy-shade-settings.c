@@ -12,8 +12,8 @@
  * Without them, the store's roots are THIMSY_PERSIST_FILE and THIMSY_RUN_DIR, else the device's.
  * Output: enabled=0|1, type=off|unknown|<name>, param.<suffix>=<value> for every built-in parameter,
  * switch.<suffix>=0|1, orientation=auto|vertical|horizontal, crop_skipped=0|1, reconstruct=0|1,
- * custom_target=preset|surface|composition, custom_crop=none|4x3|8x7, crop_debug=0|1. Exit 1 when
- * the persist file exists but cannot be read.
+ * custom_target=preset|surface|composition, custom_crop=none|4x3|8x7, crop_debug=0|1, crop_border=0|1.
+ * Exit 1 when the persist file exists but cannot be read.
  */
 #include <stdio.h>
 #include <string.h>
@@ -60,5 +60,6 @@ int main(int argc, char** argv) {
     printf("custom_target=%s\n", kTarget[s.custom_target]);
     printf("custom_crop=%s\n", kShape[s.custom_crop]);
     printf("crop_debug=%d\n", s.crop_debug ? 1 : 0);
+    printf("crop_border=%d\n", s.crop_border ? 1 : 0);
     return 0;
 }

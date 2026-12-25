@@ -4,11 +4,13 @@
  * The fake GLES 3 (fake.h): every GL call libthimsy-plane and libthimsy-shade make, each a no-op
  * that answers as a working driver would (names handed out, shaders compiled, framebuffers
  * complete, fences signalled, no error), so the shader pass and path (c) run their real code paths
- * on the host without a GPU. It checks nothing about the pictures: the llvmpipe tests do that.
+ * on the host without a GPU. It checks nothing about the pictures: the llvmpipe tests do that. The one
+ * pass it does draw is the border ring's line pass (fk_gl_picture), whose readback decides what comes next.
  */
 #define _GNU_SOURCE
 
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <GLES3/gl3.h>
@@ -33,6 +35,82 @@ void fk_gl_draw_view(int out[4]) {
 }
 int fk_gl_reads(void) { return __atomic_load_n(&s_reads, __ATOMIC_RELAXED); }
 
+/* The border ring's line pass (fake.h, fk_gl_picture). The state is the calling thread's, as a context's is. */
+#define RUN_LOCATION 7101 /* the uniform uRun: 1 for columns, the first line, the step, the first row drawn */
+#define LINES_MAX_W 4096
+#define LINES_MAX_H 32
+static pthread_mutex_t s_lines_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned char* s_picture;
+static int s_picture_w, s_picture_h, s_float, s_lose_lines, s_hold_fences;
+static struct {
+    GLuint pbo;
+    unsigned char* px;
+} s_line_buffers[16];
+static __thread unsigned char* t_lines; /* what the pass has drawn since its last readback */
+static __thread GLint t_run[4], t_view[4];
+static __thread int t_run_set, t_lines_w;
+static __thread GLuint t_pack;
+
+void fk_gl_float(int on) { __atomic_store_n(&s_float, on, __ATOMIC_RELAXED); }
+void fk_gl_lose_lines(int count) { __atomic_store_n(&s_lose_lines, count, __ATOMIC_RELAXED); }
+void fk_gl_hold_fences(int on) { __atomic_store_n(&s_hold_fences, on, __ATOMIC_RELAXED); }
+void fk_gl_picture(const unsigned char* rgba, int w, int h) {
+    unsigned char* next = rgba ? (unsigned char*)malloc((size_t)w * (size_t)h * 4) : NULL;
+    unsigned char* old;
+    if (next) memcpy(next, rgba, (size_t)w * (size_t)h * 4);
+    pthread_mutex_lock(&s_lines_lock);
+    old = s_picture;
+    s_picture = next;
+    s_picture_w = w;
+    s_picture_h = h;
+    pthread_mutex_unlock(&s_lines_lock);
+    free(old);
+}
+
+static int clamped(int v, int n) { return v < 0 ? 0 : v >= n ? n - 1 : v; }
+
+/* One run of the pass, into rows y to y + h. */
+static void draw_run(int y, int w, int h) {
+    int i, k;
+    if (t_lines == NULL) t_lines = (unsigned char*)malloc((size_t)LINES_MAX_W * LINES_MAX_H * 4);
+    if (t_lines == NULL || w <= 0 || w > LINES_MAX_W || y < 0 || h < 0 || y + h > LINES_MAX_H || y != t_run[3]) {
+        fk_violation("line pass: a run at row %d in a viewport of %d x %d at %d", (int)t_run[3], w, h, y);
+        return;
+    }
+    t_lines_w = w;
+    pthread_mutex_lock(&s_lines_lock);
+    for (k = 0; k < h; k++)
+        for (i = 0; i < w; i++) {
+            unsigned char* o = t_lines + ((size_t)(y + k) * (size_t)w + (size_t)i) * 4;
+            const int q = t_run[1] + k * t_run[2];
+            memset(o, 0, 4);
+            if (s_picture)
+                memcpy(o, s_picture + ((size_t)clamped(t_run[0] ? i : q, s_picture_h) * (size_t)s_picture_w +
+                                       (size_t)clamped(t_run[0] ? q : i, s_picture_w)) * 4, 4);
+        }
+    pthread_mutex_unlock(&s_lines_lock);
+}
+
+/* The pass's rows into the bound pixel buffer's own store. */
+static void keep_lines(int w, int h) {
+    int i, slot = -1;
+    if (w != t_lines_w || h > LINES_MAX_H) {
+        fk_violation("line pass: read %d x %d of %d wide lines", w, h, t_lines_w);
+        return;
+    }
+    pthread_mutex_lock(&s_lines_lock);
+    for (i = 0; i < 16; i++)
+        if (s_line_buffers[i].px && s_line_buffers[i].pbo == t_pack) slot = i;
+    for (i = 0; slot < 0 && i < 16; i++)
+        if (s_line_buffers[i].px == NULL) slot = i;
+    if (slot >= 0) {
+        if (s_line_buffers[slot].px == NULL) s_line_buffers[slot].px = (unsigned char*)malloc((size_t)LINES_MAX_W * LINES_MAX_H * 4);
+        s_line_buffers[slot].pbo = t_pack;
+        if (s_line_buffers[slot].px) memcpy(s_line_buffers[slot].px, t_lines, (size_t)w * (size_t)h * 4);
+    }
+    pthread_mutex_unlock(&s_lines_lock);
+}
+
 static GLuint name(void) { return __atomic_fetch_add(&s_next_name, 1, __ATOMIC_RELAXED); }
 
 static void gen(GLsizei n, GLuint* out) {
@@ -43,7 +121,9 @@ static void gen(GLsizei n, GLuint* out) {
 void glActiveTexture(GLenum texture) { (void)texture; }
 void glAttachShader(GLuint program, GLuint shader) { (void)program; (void)shader; }
 void glBindAttribLocation(GLuint program, GLuint index, const GLchar* n) { (void)program; (void)index; (void)n; }
-void glBindBuffer(GLenum target, GLuint buffer) { (void)target; (void)buffer; }
+void glBindBuffer(GLenum target, GLuint buffer) {
+    if (target == GL_PIXEL_PACK_BUFFER) t_pack = buffer;
+}
 void glBindFramebuffer(GLenum target, GLuint framebuffer) { (void)target; (void)framebuffer; }
 void glBindRenderbuffer(GLenum target, GLuint renderbuffer) { (void)target; (void)renderbuffer; }
 void glBindSampler(GLuint unit, GLuint sampler) { (void)unit; (void)sampler; }
@@ -90,7 +170,7 @@ GLenum glClientWaitSync(GLsync sync, GLbitfield flags, GLuint64 timeout) {
     (void)sync;
     (void)flags;
     (void)timeout;
-    return GL_ALREADY_SIGNALED;
+    return __atomic_load_n(&s_hold_fences, __ATOMIC_RELAXED) ? GL_TIMEOUT_EXPIRED : GL_ALREADY_SIGNALED;
 }
 void glColorMask(GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha) {
     (void)red;
@@ -115,7 +195,17 @@ GLuint glCreateShader(GLenum type) {
     (void)type;
     return name();
 }
-void glDeleteBuffers(GLsizei n, const GLuint* buffers) { (void)n; (void)buffers; }
+void glDeleteBuffers(GLsizei n, const GLuint* buffers) {
+    int i, k;
+    pthread_mutex_lock(&s_lines_lock);
+    for (i = 0; buffers && i < n; i++)
+        for (k = 0; k < 16; k++)
+            if (s_line_buffers[k].px && s_line_buffers[k].pbo == buffers[i]) {
+                free(s_line_buffers[k].px);
+                s_line_buffers[k].px = NULL;
+            }
+    pthread_mutex_unlock(&s_lines_lock);
+}
 void glDeleteFramebuffers(GLsizei n, const GLuint* framebuffers) { (void)n; (void)framebuffers; }
 void glDeleteProgram(GLuint program) { (void)program; }
 void glDeleteRenderbuffers(GLsizei n, const GLuint* renderbuffers) { (void)n; (void)renderbuffers; }
@@ -131,6 +221,8 @@ void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
     pthread_mutex_lock(&s_view_lock);
     memcpy(s_draw_view, s_view, sizeof(s_draw_view));
     pthread_mutex_unlock(&s_view_lock);
+    if (t_run_set) draw_run(t_view[1], t_view[2], t_view[3]);
+    t_run_set = 0;
     fk_logf("gl-draw");
 }
 void glEnable(GLenum cap) { (void)cap; }
@@ -252,13 +344,13 @@ void glGetShaderiv(GLuint shader, GLenum pname, GLint* params) {
 const GLubyte* glGetString(GLenum n) {
     if (n == GL_VERSION) return (const GLubyte*)"OpenGL ES 3.0 fake";
     if (n == GL_SHADING_LANGUAGE_VERSION) return (const GLubyte*)"OpenGL ES GLSL ES 3.00 fake";
-    if (n == GL_EXTENSIONS) return (const GLubyte*)"";
+    if (n == GL_EXTENSIONS)
+        return (const GLubyte*)(__atomic_load_n(&s_float, __ATOMIC_RELAXED) ? "GL_EXT_color_buffer_float" : "");
     return (const GLubyte*)"fake";
 }
 GLint glGetUniformLocation(GLuint program, const GLchar* n) {
     (void)program;
-    (void)n;
-    return 0;
+    return n && strcmp(n, "uRun") == 0 ? RUN_LOCATION : 0;
 }
 void glGetVertexAttribPointerv(GLuint index, GLenum pname, void** pointer) {
     (void)index;
@@ -276,9 +368,20 @@ GLboolean glIsEnabled(GLenum cap) {
 }
 void glLinkProgram(GLuint program) { (void)program; }
 void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) {
+    unsigned char* lines = NULL;
+    int i, lose;
     (void)target;
     (void)offset;
     (void)access;
+    pthread_mutex_lock(&s_lines_lock);
+    for (i = 0; i < 16; i++)
+        if (s_line_buffers[i].px && s_line_buffers[i].pbo == t_pack) lines = s_line_buffers[i].px;
+    pthread_mutex_unlock(&s_lines_lock);
+    if (lines) {
+        lose = __atomic_load_n(&s_lose_lines, __ATOMIC_RELAXED);
+        if (lose > 0) __atomic_sub_fetch(&s_lose_lines, 1, __ATOMIC_RELAXED);
+        return lose ? NULL : lines;
+    }
     return length >= 0 && (size_t)length <= sizeof(s_mapped) ? s_mapped : NULL;
 }
 void glPixelStorei(GLenum pname, GLint param) { (void)pname; (void)param; }
@@ -287,6 +390,12 @@ void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format
     uint32_t fill = __atomic_load_n(&s_read_fill, __ATOMIC_RELAXED);
     (void)x;
     (void)y;
+    if (pixels == NULL && t_lines_w > 0) {
+        keep_lines((int)width, (int)height);
+        t_lines_w = 0;
+        fk_logf("gl-lines %d", (int)height);
+        return;
+    }
     __atomic_fetch_add(&s_reads, 1, __ATOMIC_RELAXED);
     fk_logf("gl-read %dx%d", (int)width, (int)height); /* where a readback falls among the flips */
     if (fill && pixels && format == GL_RGBA && type == GL_UNSIGNED_BYTE && width > 0 && height > 0) {
@@ -345,11 +454,12 @@ void glUniform4f(GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3)
     (void)v3;
 }
 void glUniform4i(GLint location, GLint v0, GLint v1, GLint v2, GLint v3) {
-    (void)location;
-    (void)v0;
-    (void)v1;
-    (void)v2;
-    (void)v3;
+    if (location != RUN_LOCATION) return;
+    t_run[0] = v0;
+    t_run[1] = v1;
+    t_run[2] = v2;
+    t_run[3] = v3;
+    t_run_set = 1;
 }
 void glUniformMatrix3fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat* value) {
     (void)location;
@@ -386,6 +496,10 @@ void glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean norm
     (void)pointer;
 }
 void glViewport(GLint x, GLint y, GLsizei width, GLsizei height) {
+    t_view[0] = x;
+    t_view[1] = y;
+    t_view[2] = width;
+    t_view[3] = height;
     pthread_mutex_lock(&s_view_lock);
     s_view[0] = x;
     s_view[1] = y;
