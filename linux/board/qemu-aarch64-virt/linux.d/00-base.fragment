@@ -36,6 +36,7 @@ CONFIG_EROFS_FS_ZIP=y
 CONFIG_EXT4_FS=y
 CONFIG_EXFAT_FS=y
 CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
 CONFIG_TMPFS=y
 
 # Idmapped mounts of ext4 drives made on a PC (decision OA-29): the mapping

@@ -1,6 +1,7 @@
 
   Thimsy OS development image.
 
-  Root logs in without a password, on the serial console and over SSH
-  (configs/fragments/dev.fragment). Never publish this image or share the card.
+  Root's password is "thimsy", or the one you set (thimsy-ssh-passwd), over
+  SSH and, while SSH is on, on the serial console too. With SSH off the
+  console asks for no password. Never publish this image or share the card.
 

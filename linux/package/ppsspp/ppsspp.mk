@@ -49,10 +49,14 @@ PPSSPP_CONF_OPTS = \
 
 # PPSSPP's CMake has no install rule for the SDL build: the binary and its
 # assets go to /usr/share/ppsspp, where it looks for assets/ beside itself.
+# The debugger's web page there is a git submodule: its .git and the source
+# maps (2 MB, for whoever works on that page) stay out.
 define PPSSPP_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(PPSSPP_BUILDDIR)/PPSSPPSDL $(TARGET_DIR)/usr/share/ppsspp/PPSSPPSDL
 	mkdir -p $(TARGET_DIR)/usr/share/ppsspp/assets
 	cp -R $(PPSSPP_BUILDDIR)/assets/. $(TARGET_DIR)/usr/share/ppsspp/assets/
+	rm -rf $(TARGET_DIR)/usr/share/ppsspp/assets/debugger/.git
+	find $(TARGET_DIR)/usr/share/ppsspp/assets/ -name '*.map' -type f -delete
 	ln -sf ../share/ppsspp/PPSSPPSDL $(TARGET_DIR)/usr/bin/ppsspp
 endef
 

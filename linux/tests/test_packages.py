@@ -129,6 +129,21 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("v" + pp + " tag's peeled commit", mk)
         self.assertEqual(version("scummvm"), sv)
 
+    def test_recipes_that_copy_a_build_directory_leave_its_bookkeeping_out(self):
+        """The first image had Buildroot's .stamp_* and .files-list* in /usr/lib/joey64, and the
+        PPSSPP debugger's .git and source maps: each goes after the copy that brings it."""
+        for pkg, copy, drops in (
+                ("joey64", "cp -a $(@D)/. $(TARGET_DIR)/usr/lib/joey64/",
+                 ("rm -rf $(addprefix $(TARGET_DIR)/usr/lib/joey64/,"
+                  ".stamp_* .files-list* .applied_patches_list thimsy-seed)",)),
+                ("ppsspp", "cp -R $(PPSSPP_BUILDDIR)/assets/. $(TARGET_DIR)/usr/share/ppsspp/assets/",
+                 ("rm -rf $(TARGET_DIR)/usr/share/ppsspp/assets/debugger/.git",
+                  "find $(TARGET_DIR)/usr/share/ppsspp/assets/ -name '*.map' -type f -delete"))):
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            for drop in drops:
+                self.assertIn("\t" + drop + "\n", mk)
+                self.assertLess(mk.index(copy), mk.index(drop))
+
     def test_ppsspp_holds_the_sharp_bilinear_upscaler(self):
         # SYNC56 (owner54-6, CU-SYNC56-7): the Linux hotkey rule selects PPSSPP's UpscaleSharpBilinear
         # once (mods/hotkeys/linux/ppsspp.json); the recipe fails the build when the installed assets
@@ -1544,7 +1559,10 @@ class AssetAllowlist(unittest.TestCase):
         files = ["nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/fonts/fontawesome-webfont.ttf",
                  "nano_xmb/fonts/akrobat-semibold.ttf", "nano_xmb/icons/xmb_icon_psn.png",
                  "nano_xmb/wave/wave_geo.bin", "gammaos-nano/i18n/de.json", "nano_xmb/nds/nds_tile.png",
-                 "nano_xmb/nds/nds_sb_wifi.png", "nano_xmb/unlisted.bin", ".stamp_extracted"]
+                 "nano_xmb/nds/nds_sb_wifi.png", "nano_xmb/unlisted.bin", ".stamp_extracted",
+                 # What Buildroot keeps in a build directory while it installs (the first image had them).
+                 ".applied_patches_list", ".files-list.txt", ".files-list.before", ".files-list-host.before",
+                 ".files-list-staging.before", ".files-list-images.before"]
         for f in files:
             p = src / f
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -1563,6 +1581,8 @@ class AssetAllowlist(unittest.TestCase):
         self.assertNotIn("left out\tnano_xmb/fonts/ps3-rodin-regular.ttf", text)
         self.assertNotIn("left out\tnano_xmb/unlisted.bin", text)
         self.assertNotIn(".stamp_extracted", text)
+        self.assertNotIn(".files-list", text)
+        self.assertNotIn(".applied_patches_list", text)
 
 
     def fake_export(self, tmp: Path, files) -> Path:
