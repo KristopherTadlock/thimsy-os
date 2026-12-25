@@ -15176,10 +15176,10 @@ index 00000000000..ff54f6a51b1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644
-index 00000000000..41e856d258a
+index 00000000000..0fadd8fbe23
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,363 @@
 +// What a scrape asks the service for, and which games wait (NanoScrapePlan.h): no request for art
 +// already there when the game's metadata is there too, a lookup for the metadata alone when it is
 +// missing, and a game the service did not know, or extra media it did not have, waits 24 hours
@@ -15494,6 +15494,42 @@ index 00000000000..41e856d258a
 +    EXPECT_EQ(keptArtAfterFailure(true, false, 2), 0);
 +    // Only the cover and fan art bits.
 +    EXPECT_EQ(keptArtAfterFailure(false, false, 7), 3);
++}
++
++// The Android Games helper's icons (NanoMenu::androidGameIcon asks these only for a game without a file).
++TEST(ScrapePlan, AnAppIconBelongsToAnAndroidGame) {
++    const std::string dir = "/icons";
++    EXPECT_EQ(androidGamesIconFile(dir, "/storage/emulated/0/ROMs/androidgames/Game.app"), "/icons/Game.png");
++    EXPECT_EQ(androidGamesIconFile(dir, "/roms/androidgames/A & B v1.5 (2).app"), "/icons/A & B v1.5 (2).png");
++    EXPECT_EQ(androidGamesIconFile(dir, "/roms/androidgames/a.app.app"), "/icons/a.app.png");
++    EXPECT_EQ(androidGamesIconFile("", "/roms/androidgames/Game.app"), "");   // no helper (Linux)
++    for (const char* rom : {"/roms/ports/Game.app", "/roms/myandroidgames/Game.app", "/roms/androidgames/x/Game.app",
++                            "/roms/androidgames/Game.zip", "/roms/androidgames/.app", "/roms/androidgames/",
++                            "androidgames/Game.app", "/Game.app", "Game.app", "/", ""})
++        EXPECT_EQ(androidGamesIconFile(dir, rom), "") << rom;
++}
++
++TEST(ScrapePlan, AnAppFileIsAnAndroidGame) {
++    EXPECT_TRUE(appFile("/roms/androidgames/Game.app"));
++    for (const char* rom : {"/roms/snes/Game.zip", "/roms/snes/Game.app.zip", "/roms/snes/app", ".app", ""})
++        EXPECT_FALSE(appFile(rom)) << rom;
++}
++
++TEST(ScrapePlan, AnAppIconShowsWhereBoxArtWould) {
++    for (const char* types : {"cover", "image", "miximage", "marquee, cover", "screenshot,miximage", "fanart, cover", ""})
++        EXPECT_TRUE(androidGamesIconTurn(types, false, false)) << types;
++    for (const char* types : {"screenshot", "marquee", "fanart", "video", "none", "titlescreen, screenshot"})
++        EXPECT_FALSE(androidGamesIconTurn(types, false, false)) << types;
++}
++
++TEST(ScrapePlan, NanosOwnArtBeforeAnAppIcon) {
++    // A scraped or set box, whatever is asked for.
++    for (const char* types : {"cover", "miximage", "fanart, cover", ""})
++        EXPECT_FALSE(androidGamesIconTurn(types, true, false)) << types;
++    // Scraped fan art where the list names it, before or after the box; elsewhere it does not show.
++    EXPECT_FALSE(androidGamesIconTurn("fanart, cover", false, true));
++    EXPECT_FALSE(androidGamesIconTurn("cover fanart", false, true));
++    EXPECT_TRUE(androidGamesIconTurn("cover", false, true));
 +}
 +
 +TEST(ScrapePlan, AHandPickedCoverStaysManual) {

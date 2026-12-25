@@ -17700,7 +17700,7 @@ index 00000000000..4808882ae1f
 +}  // namespace menurows
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..aa6fcef7bc9 100644
+index bc837715d76..dffcd82c6d4 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 @@ -18,20 +18,30 @@
@@ -18240,7 +18240,7 @@ index bc837715d76..aa6fcef7bc9 100644
                  bt.pixel = (r.target == SA_CART_BOX && r.w == kCartLabelPx && r.h == kCartLabelPx);
                  break;
              }
-@@ -721,18 +887,64 @@ void NanoMenu::saDrainArt() {
+@@ -721,18 +887,65 @@ void NanoMenu::saDrainArt() {
  // scraperFreeBoxart().
  GLuint NanoMenu::romBoxartTex(const std::string& romPath, float* outAR) {
      auto it = mRomBoxartCache.find(romPath);
@@ -18297,10 +18297,11 @@ index bc837715d76..aa6fcef7bc9 100644
 -        if (e && !e->box.empty()) saRequestArt(e->box, 256, SA_BOX, romPath);
 +        std::string box = e ? e->box : std::string();
 +        if (box.empty() && romPath.size() > 4 && romPath.compare(romPath.size() - 4, 4, ".app") == 0) {
-+            // An Android game with no cover of its own: the icon the Android Games helper saved,
-+            // which may have arrived since the last look.
++            // An Android game with no cover of Nano's: ES-DE's, else the icon the Android Games helper
++            // saved. Either may have arrived since the last look.
 +            esdeForgetGameMedia(romPath);
 +            box = esdeGameMediaPath(romPath, "cover");
++            if (box.empty()) box = androidGameIcon(romPath, "cover");
 +        }
 +        if (!box.empty()) saRequestArt(box, esde ? std::min(720, std::min(mWidth, mHeight)) : 256, SA_BOX, romPath);
      }
@@ -18309,7 +18310,7 @@ index bc837715d76..aa6fcef7bc9 100644
      if (outAR) *outAR = 1.0f;
      return 0;
  }
-@@ -756,12 +968,18 @@ void NanoMenu::scraperPollReload() {
+@@ -756,12 +969,18 @@ void NanoMenu::scraperPollReload() {
      if (property_get("sys.gammaos.nano.scrape_reload", tok, "") <= 0 || !tok[0]) return;
      if (mScrapeReloadToken == tok) return;         // already handled this token
      mScrapeReloadToken = tok;
@@ -18328,7 +18329,7 @@ index bc837715d76..aa6fcef7bc9 100644
  
      // Drop all live scraper textures so covers/fanart re-decode from the new files.
      scraperFreeBoxart();
-@@ -773,18 +991,19 @@ void NanoMenu::scraperPollReload() {
+@@ -773,18 +992,19 @@ void NanoMenu::scraperPollReload() {
      applyRomNameOverridesToRecents();
      mPs3CatsStale = true;
      mDisplayDirty = true;
@@ -18352,7 +18353,7 @@ index bc837715d76..aa6fcef7bc9 100644
                    (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()
                     && mPs3Cats[mPs3CatIdx].name == "Game");
      if (!inGame && (!mRomBoxartCache.empty() || mFanartTex || mNdsFanTex || mSaDecStarted.load()))
-@@ -849,46 +1068,18 @@ void NanoMenu::scraperStorageTick() {
+@@ -849,46 +1069,18 @@ void NanoMenu::scraperStorageTick() {
      mDisplayDirty = true;
  }
  
@@ -18404,7 +18405,7 @@ index bc837715d76..aa6fcef7bc9 100644
      scraperEnsureLoaded();
      std::string dst = (path.empty() || path == "@default") ? std::string(kScrapeDefaultDir) : path;
      while (dst.size() > 1 && dst.back() == '/') dst.pop_back();
-@@ -927,7 +1118,7 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
+@@ -927,7 +1119,7 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
      for (const auto& e : entries) files += (int)!e.second.box.empty() + (int)!e.second.fan.empty();
      mScrapeMoveSrc = mScrapeCacheDir;
      mScrapeMoveDst = dst;
@@ -18413,7 +18414,7 @@ index bc837715d76..aa6fcef7bc9 100644
      mScrapeProgActive = true;
      mScrapeDoneFlag = false;
      mScrapeCancel = false;
-@@ -943,15 +1134,52 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
+@@ -943,15 +1135,52 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
  void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                      std::string src, std::string dst) {
      const std::string prefix = src + "/";
@@ -18468,7 +18469,7 @@ index bc837715d76..aa6fcef7bc9 100644
          if (ok) { mScrapeHits++; p = np; }
          else { mScrapeFail++; if (mScrapeError.empty()) mScrapeError = trDyn("Some files could not be moved."); }
      };
-@@ -968,7 +1196,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -968,7 +1197,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
      }
      std::lock_guard<std::mutex> lk(mScrapeMutex);
      mScrapeRunning = false;
@@ -18477,7 +18478,7 @@ index bc837715d76..aa6fcef7bc9 100644
  }
  
  // Game Systems editor > Clear Boxart: delete the covers, fanart and manifest entries of every
-@@ -976,7 +1204,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -976,7 +1205,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
  // live textures so the generic icons come back at once. Title overrides are not touched.
  void NanoMenu::gsClearSystemArt(int sysIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -18486,7 +18487,7 @@ index bc837715d76..aa6fcef7bc9 100644
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          photoShowBanner(trDyn("Boxart folder is not available"));
          return;
-@@ -987,8 +1215,9 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -987,8 +1216,9 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
      auto dropEntry = [&](const std::string& key) {
          auto it = mScrapeIndex.find(key);
          if (it == mScrapeIndex.end()) return;
@@ -18498,7 +18499,7 @@ index bc837715d76..aa6fcef7bc9 100644
          mScrapeIndex.erase(it);
          cleared++;
      };
-@@ -1024,35 +1253,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -1024,35 +1254,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
  // Per-system credential / engine resolution (global Settings + per-system
  // override). Empty per-system fields inherit the global value.
  // ---------------------------------------------------------------------------
@@ -18535,7 +18536,7 @@ index bc837715d76..aa6fcef7bc9 100644
      if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) {
          const XmbSystem& s = mXmbSystems[sysIdx];
          if (!s.scrapeUser.empty()) c.ssUser = s.scrapeUser;   // account override
-@@ -1062,6 +1264,17 @@ nanoscraper::Credentials NanoMenu::scraperCredsFor(int sysIdx) {
+@@ -1062,6 +1265,17 @@ nanoscraper::Credentials NanoMenu::scraperCredsFor(int sysIdx) {
      return c;
  }
  
@@ -18553,7 +18554,7 @@ index bc837715d76..aa6fcef7bc9 100644
  nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Credentials& cred) {
      (void)cred;
      std::string eng;
-@@ -1084,16 +1297,27 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
+@@ -1084,16 +1298,27 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
  // launches the worker.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
@@ -18582,7 +18583,7 @@ index bc837715d76..aa6fcef7bc9 100644
      for (int sysIdx : sysIdxs) {
          if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) continue;
          const XmbSystem& s = mXmbSystems[sysIdx];
-@@ -1105,41 +1329,75 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1105,41 +1330,75 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                               ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                               : !cred.tgdbKey.empty();
@@ -18674,7 +18675,7 @@ index bc837715d76..aa6fcef7bc9 100644
  
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          // The boxart folder (SD card) is not mounted, or its index could not be read: downloading
-@@ -1147,22 +1405,51 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1147,22 +1406,51 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          mScrapeError = scraperDirAvailable() ? trDyn("The boxart index could not be read.")
                                               : trDyn("Boxart folder is not available. Insert the SD card or pick another folder.");
          mScrapeTotal = 0;
@@ -18734,7 +18735,7 @@ index bc837715d76..aa6fcef7bc9 100644
  }
  
  void NanoMenu::scrapeAllSystems() {
-@@ -1184,7 +1471,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
+@@ -1184,7 +1472,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
  // existing worker + progress modal.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOverride) {
@@ -18743,7 +18744,7 @@ index bc837715d76..aa6fcef7bc9 100644
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      scraperEnsureLoaded();
      mkdir(mScrapeCacheDir.c_str(), 0700);
-@@ -1197,6 +1484,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1197,6 +1485,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
  
      std::vector<ScrapeJob> jobs;
      bool anyConfigured = false;
@@ -18751,7 +18752,7 @@ index bc837715d76..aa6fcef7bc9 100644
      if (s.enabled) {
          nanoscraper::Credentials cred = scraperCredsFor(sysIdx);
          nanoscraper::Engine eng = scraperEngineFor(sysIdx, cred);
-@@ -1204,6 +1492,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1204,6 +1493,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
              bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                                   ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                                   : !cred.tgdbKey.empty();
@@ -18760,7 +18761,7 @@ index bc837715d76..aa6fcef7bc9 100644
              if (haveCreds) {
                  anyConfigured = true;
                  nanoscraper::PlatformIds plat =
-@@ -1211,6 +1501,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1211,6 +1502,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  const std::string& rom = s.roms[romIdx];
                  ScrapeJob j;
                  j.romPath = rom;
@@ -18771,7 +18772,7 @@ index bc837715d76..aa6fcef7bc9 100644
                  j.displayName = (romIdx < (int)s.displayNames.size()) ? s.displayNames[romIdx] : rom;
                  j.sysName = s.name;
                  // A one-off custom search name (user typed it for this scrape only) wins over the
-@@ -1218,86 +1512,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1218,86 +1513,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  if (!queryOverride.empty()) j.queryName = queryOverride;
                  else if (const std::string* ov = romNameOverrideFor(rom)) j.queryName = *ov;
                  j.engine = (int)eng;
@@ -18868,7 +18869,7 @@ index bc837715d76..aa6fcef7bc9 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1305,14 +1547,25 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
+@@ -1305,14 +1548,25 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
  // frame from the main loop; cheap when idle.
  // ---------------------------------------------------------------------------
  void NanoMenu::scraperDrainResults() {
@@ -18896,7 +18897,7 @@ index bc837715d76..aa6fcef7bc9 100644
          // Relocation worker finished (or was cancelled part-way; every moved file already has its
          // new path in `pending`, unmoved ones keep the old absolute path, so the manifest stays
          // correct either way). Switch the live folder, persist it, write the manifest there and
-@@ -1337,16 +1590,81 @@ void NanoMenu::scraperDrainResults() {
+@@ -1337,16 +1591,81 @@ void NanoMenu::scraperDrainResults() {
          mDisplayDirty = true;
      }
      if (!pending.empty()) {
@@ -18981,7 +18982,7 @@ index bc837715d76..aa6fcef7bc9 100644
      if (done) {
          // Worker finished: keep the summary on screen, the modal closes on B/enter.
          mDisplayDirty = true;
-@@ -1354,10 +1672,439 @@ void NanoMenu::scraperDrainResults() {
+@@ -1354,10 +1673,439 @@ void NanoMenu::scraperDrainResults() {
  }
  
  void NanoMenu::scraperCancel() {
@@ -19421,7 +19422,7 @@ index bc837715d76..aa6fcef7bc9 100644
  // ---------------------------------------------------------------------------
  // Progress / result modal. Centered panel over a dim backdrop. While running it
  // shows the live count + current game; when done a summary. Dismissed by the
-@@ -1368,11 +2115,14 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1368,11 +2116,14 @@ void NanoMenu::renderScrapeProgress() {
      const float W = (float)mWidth, H = (float)mHeight;
      float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
  
@@ -19438,7 +19439,7 @@ index bc837715d76..aa6fcef7bc9 100644
      }
  
      // Theme the modal chrome to match the active home instead of always showing the XMB-style
-@@ -1420,19 +2170,36 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1420,19 +2171,36 @@ void NanoMenu::renderScrapeProgress() {
          float w = measureText(s, scale);
          drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
      };
@@ -19477,7 +19478,7 @@ index bc837715d76..aa6fcef7bc9 100644
          } else {
              snprintf(line, sizeof(line),
                       hits == 1 ? trDyn("Done. %d game with art, %d not found.")
-@@ -1440,24 +2207,52 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1440,24 +2208,52 @@ void NanoMenu::renderScrapeProgress() {
                       hits, fail);
              centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
          }
@@ -27982,7 +27983,7 @@ index 0fa4e98c671..03d6f311940 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..e23857f8ca4 100644
+index a0824b29e6e..8918152cd69 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -31224,7 +31225,7 @@ index a0824b29e6e..e23857f8ca4 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +4033,543 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +4033,544 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -31366,8 +31367,9 @@ index a0824b29e6e..e23857f8ca4 100644
 +        mPs3CatsStale = true;
 +        mDisplayDirty = true;
 +    }
-+    // The helper saves the game's icon as its art.
++    // The helper saves the game's icon.
 +    std::thread([] {
++        nanoThreadNormalPriority();   // not the render thread's SCHED_FIFO, which `am` would inherit
 +        system("am broadcast -a org.thimsy.androidgames.SYNC "
 +               "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1");
 +    }).detach();
@@ -31768,7 +31770,7 @@ index a0824b29e6e..e23857f8ca4 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4581,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4582,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -31776,7 +31778,7 @@ index a0824b29e6e..e23857f8ca4 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4604,14 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4605,14 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -31791,7 +31793,7 @@ index a0824b29e6e..e23857f8ca4 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,6 +4623,25 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,6 +4624,25 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -31817,7 +31819,7 @@ index a0824b29e6e..e23857f8ca4 100644
          // The emulator that opens this game may not be on the device (a core was never installed, or
          // the standalone app was uninstalled). Warn instead of black-screening on launch.
          if (re.standalone) {
-@@ -2654,120 +4650,105 @@ void NanoMenu::launchXmbGame() {
+@@ -2654,120 +4651,105 @@ void NanoMenu::launchXmbGame() {
              showEmuMissingMsg(re.displayName, false); return;
          }
  
@@ -32008,7 +32010,7 @@ index a0824b29e6e..e23857f8ca4 100644
                  property_set("persist.gammaos.nano.qr_prepared", "0");
                  android::base::SetProperty("persist.gammaos.nano.qr_core", "");
              }
-@@ -2776,10 +4757,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4758,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -32021,7 +32023,7 @@ index a0824b29e6e..e23857f8ca4 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4770,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4771,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -32034,7 +32036,7 @@ index a0824b29e6e..e23857f8ca4 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4782,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4783,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -32073,7 +32075,7 @@ index a0824b29e6e..e23857f8ca4 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2826,50 +4822,49 @@ void NanoMenu::launchXmbGame() {
+@@ -2826,50 +4823,49 @@ void NanoMenu::launchXmbGame() {
          showEmuMissingMsg(sys.name, false); return;
      }
  
@@ -32156,7 +32158,7 @@ index a0824b29e6e..e23857f8ca4 100644
          {
              const char* intentFile = "/data/system/nano_launch_intent.txt";
              int ifd = open(intentFile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-@@ -2877,115 +4872,72 @@ void NanoMenu::launchXmbGame() {
+@@ -2877,115 +4873,72 @@ void NanoMenu::launchXmbGame() {
                  write(ifd, tabIntent.c_str(), tabIntent.size());
                  close(ifd);
                  chmod(intentFile, 0644);
@@ -32306,7 +32308,7 @@ index a0824b29e6e..e23857f8ca4 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +4947,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +4948,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -32319,7 +32321,7 @@ index a0824b29e6e..e23857f8ca4 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3110,8 +5062,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +5063,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -32330,7 +32332,7 @@ index a0824b29e6e..e23857f8ca4 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5196,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5197,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -32343,7 +32345,7 @@ index a0824b29e6e..e23857f8ca4 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5209,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5210,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -50417,10 +50419,10 @@ index 00000000000..0cedfac6281
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
 new file mode 100644
-index 00000000000..6c022485067
+index 00000000000..0593913475b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,251 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50477,6 +50479,49 @@ index 00000000000..6c022485067
 +constexpr const char* kScrapeWakeLock = "nano_scrape";
 +constexpr long long kScrapeWakeLockMs = 60000;
 +constexpr long long kScrapeWakeRearmMs = 15000;
++
++// An ES-DE imageType token Nano's single cover stands in for.
++inline bool boxLikeType(const std::string& t) {
++    return t == "cover" || t == "boxart" || t == "box" || t == "2dbox" || t == "box2d" || t == "image" ||
++           t == "miximage";
++}
++
++// A game of the Android Games system: a ".app" file with the package of an installed app.
++inline bool appFile(const std::string& rom) {
++    return rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0;
++}
++
++// The Android Games helper (tools/android-games) keeps the app icon of each game it lists in a folder of
++// its own (dir; "" on a platform without the helper): "<name>.png" for ".../androidgames/<name>.app".
++// "" for any other game. The icon is no picture of the game's: it is shown only by androidGamesIconTurn.
++inline std::string androidGamesIconFile(const std::string& dir, const std::string& rom) {
++    static const std::string kFolder = "/androidgames", kExt = ".app";
++    const size_t name = rom.find_last_of('/');
++    if (dir.empty() || name == std::string::npos || name < kFolder.size() || rom.size() <= name + 1 + kExt.size() ||
++        rom.compare(name - kFolder.size(), kFolder.size(), kFolder) != 0 ||
++        rom.compare(rom.size() - kExt.size(), kExt.size(), kExt) != 0)
++        return std::string();
++    return dir + rom.substr(name, rom.size() - kExt.size() - name) + ".png";
++}
++
++// Whether a game for which none of these ES-DE image types (separated by commas or spaces; none = the
++// cover) has a file shows its app icon: only where box art would show, and only when Nano has neither a
++// cover of it nor, where the list names it, fan art.
++inline bool androidGamesIconTurn(const std::string& imageTypes, bool haveBox, bool haveFanart) {
++    if (haveBox) return false;
++    bool any = false, box = false;
++    for (size_t p = 0; p <= imageTypes.size();) {
++        size_t q = imageTypes.find_first_of(", \t\r\n", p);
++        if (q == std::string::npos) q = imageTypes.size();
++        const std::string type = imageTypes.substr(p, q - p);
++        p = q + 1;
++        if (type.empty()) continue;
++        any = true;
++        if (type == "fanart" && haveFanart) return false;
++        box = box || boxLikeType(type);
++    }
++    return box || !any;
++}
 +
 +// What the service writes to /sys/power/wake_lock: the name and the timeout in nanoseconds.
 +inline std::string scrapeWakeLockLine() {

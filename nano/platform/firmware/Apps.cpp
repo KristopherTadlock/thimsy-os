@@ -94,5 +94,7 @@ void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }
 
 void waitWhileAppRefreshes(const std::string& package) { android::nanoapprefresh::waitWhileInstalling(package); }
 
+const char* androidGamesIconDir() { return "/data/media/0/Android/data/org.thimsy.androidgames/files/icons"; }
+
 }  // namespace apps
 }  // namespace nanoseam
