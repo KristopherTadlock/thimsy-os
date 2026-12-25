@@ -208,7 +208,8 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    Nano's bar, reads the family (`/run/thimsy/family`, else `ro.thimsy.family`, else the only
    family directory) and the boot disk from `/run/thimsy/bootdisk`, which `S00base` wrote. Reads the
    GPU pack's `/usr/share/thimsy/gpu.json` (`thimsy-gpu-pack`): its `"env"` object (for the swrast
-   pack `GALLIUM_DRIVER=softpipe`) is added to Nano's environment, and so to every game Nano starts.
+   pack `GALLIUM_DRIVER=softpipe` and `LIBGL_ALWAYS_SOFTWARE=1`) is added to Nano's environment, to
+   every game's, and to the stage's, which its overlay inherits (CU-FIRST-BOOT-3).
    Entries whose name is not a shell variable name or whose value is not a string are left out and
    logged; no file, or a bad one, means no GPU environment. Nano's environment also gets
    `ALSA_CARD`: the card `/etc/alsa/conf.d/10-thimsy-default.conf`'s `default` (plug over a dmix) and its control use (`/etc/asound.conf` until CU-REG-BUILD), so

@@ -145,6 +145,7 @@ void Context::answer(const Request& r, const std::string& result) { services().a
 int Context::gamePgid() const { return services().gamePgid(); }
 bool Context::nanoRunning() const { return services().nanoRunning(); }
 Env Context::gameEnvironment(const GameInfo& game) { return services().gameEnvironment(game); }
+std::vector<std::string> Context::gpuEnvironment() const { return services().gpuEnvironment(); }
 
 void Context::setTimer(int id, Ms at) {
     if (host_->stopped_) return;

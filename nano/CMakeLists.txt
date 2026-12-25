@@ -434,8 +434,8 @@ if(NANO_BUILD_LINUX)
     if(NOT NANO_LINUX_DRM_BUFFERS IN_LIST NANO_SRC_linux)
         message(FATAL_ERROR "nano: sources.txt's [linux] lacks ${NANO_LINUX_DRM_BUFFERS} (B.8)")
     endif()
-    # linker-wraps.txt wraps eglGetProcAddress and eglQueryString; their __wrap_ definitions are
-    # here, and without them the link fails on __wrap_egl* rather than at configure.
+    # linker-wraps.txt wraps some of EGL's functions; their __wrap_ definitions are here, and
+    # without them the link fails on __wrap_egl* rather than at configure.
     if(NOT NANO_LINUX_EGL_WRAPS IN_LIST NANO_SRC_linux)
         message(FATAL_ERROR "nano: sources.txt's [linux] lacks ${NANO_LINUX_EGL_WRAPS} (B.8)")
     endif()

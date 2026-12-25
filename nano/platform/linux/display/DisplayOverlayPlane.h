@@ -434,13 +434,4 @@ void stopOverlayProcess();
 
 }  // namespace overlayplane
 
-// EglWraps.cpp: the overlay process asks EGL for its default display on Mesa's surfaceless platform
-// (the render node; the card is the game's, overlay.md 2A.6), and a config Nano chooses without a
-// surface type gets EGL_PBUFFER_BIT, the only kind surfaceless has (CU-OVERLAY-NANO-2). main_linux
-// sets it before any EGL call. Off in the home.
-namespace eglwraps {
-void setSurfacelessDefault(bool on);
-bool surfacelessDefault();
-}  // namespace eglwraps
-
 }  // namespace nanolinux

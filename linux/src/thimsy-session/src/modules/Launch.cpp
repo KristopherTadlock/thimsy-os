@@ -1466,6 +1466,8 @@ bool LaunchModule::startStage(Context& ctx, std::string* err) {
     s.env = {"THIMSY_LAUNCH_ID=" + std::to_string(a_.n), "THIMSY_LAUNCH_KIND=" + a_.spec.kind, "THIMSY_LAUNCH_FD=3",
              std::string("THIMSY_LAUNCH_CGROUP=") +
                  (a_.hasCgroup ? std::string(kCgroupMount) + "/thimsy/launch-" + std::to_string(a_.n) : "")};
+    // The overlay's Nano draws with the pack's driver too and has only what the stage passes on.
+    for (const std::string& kv : ctx.gpuEnvironment()) s.env.push_back(kv);
     s.logFile = ctx.path(kStageLog);
     s.newSession = true;
     ChildSetup cs;

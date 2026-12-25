@@ -840,3 +840,10 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] 13. Docked, pull the cable during a game: no state is written.
 - [ ] 14. Start a game from Nano, load another one from RetroArch's own menu, power off: the log says `THIMSY_STATE none`, the next start is the home, and the first game's older `<name>.state.auto`, if there is one, is unchanged.
 - [ ] 15. Auto Load State on for one game by a game override alone, power off in it, let it resume, leave it, start it again: it begins at the title.
+
+### The display after the first boot (CU-FIRST-BOOT-1 to -4): host-tested, image and device checks owed
+
+- [x] `eglwraps_test` and `drmbuffers_test` (`nano/platform/linux/tests/mk.d/first-boot.mk`).
+- [ ] QEMU, the next image: `run-qemu.sh` with no other option; `/run/thimsy/log/nano/nano.log` says `ThimsyDrmGbm: ... gbm 640x480 XR24` after one refused `AB24`, and the wizard shows in the right colours (`screendump` through `--qmp`: red and blue not swapped).
+- [ ] QEMU, a game with the Quick Menu: the overlay's log says its DRM master is given up, the game starts, and the menu shows over it.
+- [ ] A device with a Mali: `nano.log` says `AB24` and nothing was refused; `ls -l /proc/$(cat /run/thimsy/nano.pid)/fd` shows EGL on a `renderD` node; Follow Screen's light has the picture's colour.

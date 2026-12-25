@@ -240,9 +240,12 @@ class FakeServices : public Services {
     int gamePgid() const override { return 0; }
     bool nanoRunning() const override { return nanoUp; }
     void dozeReasonsChanged() override {}
+    std::vector<std::string> gpuEnvironment() const override {
+        return {"GALLIUM_DRIVER=softpipe", "LIBGL_ALWAYS_SOFTWARE=1"};
+    }
     Env gameEnvironment(const GameInfo& game) override {
         Env env;
-        env.set("GALLIUM_DRIVER", "softpipe");
+        for (const std::string& kv : gpuEnvironment()) env.setEntry(kv);
         if (host) host->gameEnvironment(game, env);
         return env;
     }
@@ -920,6 +923,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_EQ(services.givenLogs, (std::vector<std::string>{"game.log"}));
     EXPECT_TRUE(g.logMustExist);
     EXPECT_TRUE(hasEntry(g.env, "GALLIUM_DRIVER=softpipe"));
+    EXPECT_TRUE(hasEntry(g.env, "LIBGL_ALWAYS_SOFTWARE=1"));
     EXPECT_TRUE(hasEntry(g.env, "SDL_VIDEODRIVER=kmsdrm"));
     EXPECT_TRUE(hasEntry(g.env, "LANG=en_US.UTF-8"));
     EXPECT_EQ(envValue(g.env, "THIMSY_OVERLAY_SOCK"), "<unset>");   // no stage, no overlay
@@ -974,6 +978,11 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
                                                  services.root() + "/run/thimsy/launch.json", "--sysfs",
                                                  services.root() + "/sys"}));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_ID=1"));
+    // The GPU pack's, for the overlay the stage starts; nothing else of a game's environment.
+    EXPECT_TRUE(hasEntry(st.env, "GALLIUM_DRIVER=softpipe"));
+    EXPECT_TRUE(hasEntry(st.env, "LIBGL_ALWAYS_SOFTWARE=1"));
+    EXPECT_EQ(envValue(st.env, "LD_PRELOAD"), "<unset>");
+    EXPECT_EQ(envValue(st.env, "SDL_VIDEODRIVER"), "<unset>");
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_KIND=retroarch"));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_CGROUP=/sys/fs/cgroup/thimsy/launch-1"));
     EXPECT_EQ(st.logFile, services.root() + "/run/thimsy/log/stage.log");

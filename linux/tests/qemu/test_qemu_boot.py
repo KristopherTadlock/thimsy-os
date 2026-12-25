@@ -372,7 +372,9 @@ class RunQemuScriptTest(unittest.TestCase):
         for part in ("-smp 4", "-m 1024", "-nographic", "-no-reboot", "-kernel /imgs/Image",
                      "-append '%s'" % E9_APPEND,
                      "-drive file=/imgs/thimsy-qemu-virt.run.img,if=virtio,format=raw",
-                     "-device virtio-gpu-pci", "-device virtio-keyboard-pci",
+                     "-device virtio-gpu-pci,xres=640,yres=480", "-device virtio-keyboard-pci",
+                     # an empty PXE ROM: QEMU 8.2.2 in Ubuntu does not start without the file
+                     "-device virtio-net-pci,netdev=net0,romfile= ",
                      "-qmp unix:/tmp/q.sock,server,nowait"):
             self.assertIn(part, out)
         self.assertRegex(out, r"-accel (tcg -cpu max|kvm -cpu host)")
@@ -387,9 +389,25 @@ class RunQemuScriptTest(unittest.TestCase):
         self.assertTrue(out.endswith(" -s"), out)
         self.assertNotIn("-qmp", out)
 
+    def test_panel(self) -> None:
+        self.assertIn("-device virtio-gpu-pci,xres=1280,yres=800 ", self.dry("--panel", "1280x800"))
+        dev = json.loads((LINUX / "board/qemu-aarch64-virt/devices/qemu-virt.json").read_text(encoding="utf-8"))
+        self.assertIn("-device virtio-gpu-pci,xres=%(width)d,yres=%(height)d " % dev["panel"], self.dry())
+
+    def test_help_is_the_usage_text(self) -> None:
+        assert SH is not None
+        out = subprocess.run(SH + [RUN_QEMU.as_posix(), "--help"], stdout=subprocess.PIPE,
+                             universal_newlines=True, timeout=60).stdout.strip().split("\n")
+        self.assertTrue(out[0].startswith("Usage: "), out[0])
+        self.assertRegex("\n".join(out), r"(?m)^ +--panel WxH ")
+        self.assertIn("romfile=", "\n".join(out))   # to the header's last line, and no further
+        self.assertNotIn("set -eu", out)
+
     def test_bad_arguments(self) -> None:
         assert SH is not None
-        for args in (["--grow", "x"], ["--bogus"], ["--kernel"]):
+        for args in (["--grow", "x"], ["--bogus"], ["--kernel"], ["--panel"], ["--panel", "640"],
+                     ["--panel", "x480"], ["--panel", "640x"], ["--panel", "640x480x2"],
+                     ["--panel", "640x480,edid=off"]):
             r = subprocess.run(SH + [RUN_QEMU.as_posix(), "--dry-run"] + args,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                universal_newlines=True, timeout=60)

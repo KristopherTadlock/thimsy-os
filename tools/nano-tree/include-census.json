@@ -4204,6 +4204,7 @@
     "lib:libdrm:drm_mode.h",
     "nano:NanoMenuDrmBuffers.h",
     "nano:platform/linux/display/DrmBuffersGbm.h",
+    "nano:platform/linux/display/ScanoutFormat.h",
     "shim:compat/include/log/log.h",
     "stub:compat/stubs/include/android/hardware_buffer.h"
    ]
@@ -4218,6 +4219,7 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "lib:egl:EGL/eglext.h",
+    "lib:libdrm:drm.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "shim:compat/include/log/log.h"
    ]
@@ -4250,6 +4252,11 @@
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_mode.h",
     "nano:platform/linux/display/Display.h"
+   ]
+  },
+  "platform/linux/display/ScanoutFormat.h": {
+   "includes": [
+    "lib:libdrm:drm_fourcc.h"
    ]
   },
   "platform/linux/display/SecondScreen.cpp": {
@@ -4593,6 +4600,32 @@
     "missing:compat_test_util.h",
     "nano:platform/seams/Dock.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/drmbuffers_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gbm:gbm.h",
+    "lib:gles:GLES2/gl2.h",
+    "lib:gles:GLES2/gl2ext.h",
+    "lib:libdrm:drm.h",
+    "lib:libdrm:drm_fourcc.h",
+    "lib:libdrm:drm_mode.h",
+    "nano:NanoMenuDrm.h",
+    "nano:platform/linux/display/DrmBuffersGbm.h",
+    "nano:platform/linux/display/ScanoutFormat.h",
+    "stub:compat/stubs/include/android/hardware_buffer.h"
+   ]
+  },
+  "platform/linux/tests/eglwraps_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:libdrm:drm.h",
+    "missing:display/DisplayOverlayPlane.h"
    ]
   },
   "platform/linux/tests/emulators_test.cpp": {

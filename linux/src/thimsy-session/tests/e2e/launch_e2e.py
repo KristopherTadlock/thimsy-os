@@ -47,7 +47,7 @@ exec sleep 1000
 
 # The game: notes its environment, says something on stderr (the stage's pipe), and waits.
 FAKE_GAME = r"""#!/bin/sh
-echo "fake-game $* SDL_VIDEODRIVER=${SDL_VIDEODRIVER-unset} OVERLAY=${THIMSY_OVERLAY_SOCK-unset} GALLIUM=${GALLIUM_DRIVER-unset} LANG=${LANG-unset}" >> "$THIMSY_ROOT/commands.log"
+echo "fake-game $* SDL_VIDEODRIVER=${SDL_VIDEODRIVER-unset} OVERLAY=${THIMSY_OVERLAY_SOCK-unset} GALLIUM=${GALLIUM_DRIVER-unset} LIBGL=${LIBGL_ALWAYS_SOFTWARE-unset} LANG=${LANG-unset}" >> "$THIMSY_ROOT/commands.log"
 echo "game says hello" >&2
 exec sleep 60
 """
