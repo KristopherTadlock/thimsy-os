@@ -642,7 +642,8 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    missing stdout is the stderr pipe, a missing stdin `/dev/null`), `cwd` when the file names one,
    and the game environment (below). It writes `sys.thimsy.game.pid` and answers `spawned <pid>`
    with the game's pidfd. One game at a time: a second `spawn` is answered `spawn-failed` unless a
-   switch (below) asked for it. A stage that asks for no game within 15 s is ended.
+   switch (below) asked for it. A stage that asks for no game within 15 s is ended
+   (35 s with the software GPU driver, whose stage may wait 20 s for the overlay: CU-FIRST-BOOT-3).
 6. When the game exits, the session (its parent) sends `exited <pid> code <n>` or `exited <pid>
    signal <n>` and clears `sys.thimsy.game.pid`. The stage then ends the launch its way and exits.
 7. When the stage exits, the session writes `cgroup.kill` on `launch-<n>` (each process the cgroups

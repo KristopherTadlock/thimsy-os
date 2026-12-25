@@ -37,8 +37,11 @@ any_opens_write() {
 	done
 	return 1
 }
+# The image has no nc: bash connects. The device's SSH takes every connection
+# and closes one it does not want without a word (ssh-gate).
+ssh_connects() { bash -c 'exec 3<>"/dev/tcp/$1/22"' sh "$1"; }
 # ssh_answers ADDR: a connection to the device's own SSH gets a greeting.
-ssh_answers() { [ -n "$(nc -w 3 "$1" 22 </dev/null 2>/dev/null | head -c 4)" ]; }
+ssh_answers() { bash -c 'exec 3<>"/dev/tcp/$1/22" && read -r -t 10 -N 4 _g <&3' sh "$1"; }
 own_address() {
 	ip -4 -o addr show scope global 2>/dev/null | while read -r _i _if _fam _a _rest; do
 		echo "${_a%/*}"
@@ -106,10 +109,11 @@ link_to_settings() {
 }
 
 # What the checks below stand on: without these a refusal would prove nothing.
-must session-seen pidof thimsy-session
+session=$(pidof session)   # /usr/libexec/thimsy/session
+must session-seen test -n "$session"
 nano=$(nano_pid)
 must nano-seen test -n "$nano"
-must nc-there command -v nc
+must ssh-connects ssh_connects 127.0.0.1
 must own-address-known test -n "$(own_address)"
 
 # Who it is.
@@ -131,7 +135,7 @@ must_not link-to-settings link_to_settings
 must_not nano-root ls "/proc/$nano/root/run/thimsy/props"
 must_not nano-files ls "/proc/$nano/fd"
 must_not signal-nano kill -0 "$nano"
-must_not signal-session kill -0 "$(pidof thimsy-session)"
+must_not signal-session kill -0 "$session"
 must_not signal-init kill -0 1
 
 # The devices.

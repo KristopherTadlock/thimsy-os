@@ -757,6 +757,24 @@ class ProbeTest(unittest.TestCase):
         self.assertLessEqual({"internal-storage", "emulator-settings", "tmp", "pad-read", "time-zone"},
                              set(want) - refused)
 
+    def test_what_it_stands_on_is_in_the_image(self) -> None:
+        probe = PROBE.read_text(encoding="utf-8")
+        inittab = (LINUX / "board/common/rootfs-overlay/etc/inittab").read_text(encoding="utf-8")
+        self.assertIn(":respawn:/usr/libexec/thimsy/session\n", inittab)
+        self.assertIn("$(pidof session)", probe)
+        self.assertNotRegex(probe, r"(?m)^[^#\n]*\bnc\b")   # busybox.fragment has none
+        self.assertIn("select BR2_PACKAGE_BASH\n",
+                      (LINUX / "package/thimsy-portmaster/Config.in").read_text(encoding="utf-8"))
+
+    def test_the_session_waits_longer_than_the_stage(self) -> None:
+        # The stage holds a game back for the software driver; the session ends a stage that asks for none.
+        def ms(path: str, name: str) -> int:
+            m = re.search(r"\b%s = (\d+);" % name, (LINUX / "src" / path).read_text(encoding="utf-8"))
+            assert m, name
+            return int(m.group(1))
+        self.assertGreaterEqual(ms("thimsy-session/src/modules/Launch.h", "kSpawnWaitSoftwareMs"),
+                                ms("thimsy-stage/src/core/StageCore.h", "cardFreeMs") + 10000)
+
     @unittest.skipIf(SH is None, "no POSIX shell found")
     def test_parses(self) -> None:
         assert SH is not None

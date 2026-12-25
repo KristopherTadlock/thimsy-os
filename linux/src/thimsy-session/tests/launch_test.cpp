@@ -240,9 +240,8 @@ class FakeServices : public Services {
     int gamePgid() const override { return 0; }
     bool nanoRunning() const override { return nanoUp; }
     void dozeReasonsChanged() override {}
-    std::vector<std::string> gpuEnvironment() const override {
-        return {"GALLIUM_DRIVER=softpipe", "LIBGL_ALWAYS_SOFTWARE=1"};
-    }
+    std::vector<std::string> gpuEnv{"GALLIUM_DRIVER=softpipe", "LIBGL_ALWAYS_SOFTWARE=1"};
+    std::vector<std::string> gpuEnvironment() const override { return gpuEnv; }
     Env gameEnvironment(const GameInfo& game) override {
         Env env;
         for (const std::string& kv : gpuEnvironment()) env.setEntry(kv);
@@ -1212,6 +1211,7 @@ TEST_F(LaunchTest, AThawTheStageDoesNotAnswerIsDoneByTheSession) {
 }
 
 TEST_F(LaunchTest, AStageThatStartsNoGameIsEnded) {
+    services.gpuEnv.clear();
     installStage();
     startHost();
     send("1:launch");
@@ -1219,10 +1219,26 @@ TEST_F(LaunchTest, AStageThatStartsNoGameIsEnded) {
     const pid_t stage = services.spawnedPids[0];
     services.clock += 15000;
     host->tick();
-    EXPECT_TRUE(services.logged("asked for no game within 15 s"));
+    EXPECT_TRUE(services.logged("asked for no game in time"));
     services.reportKilled(stage);
     EXPECT_EQ(services.ended, 1);
     EXPECT_FALSE(isDir(cg("/launch-1")));
+}
+
+// With the software GPU driver the stage may hold the game back for 20 s (its cardFreeMs).
+TEST_F(LaunchTest, AStageThatHoldsTheGameForTheSoftwareDriverIsNotEnded) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    services.clock += 30000;
+    host->tick();
+    EXPECT_FALSE(services.logged("asked for no game in time"));
+    services.clock += 5000;
+    host->tick();
+    EXPECT_TRUE(services.logged("asked for no game in time"));
+    services.reportKilled(services.spawnedPids[0]);
+    EXPECT_EQ(services.ended, 1);
 }
 
 TEST_F(LaunchTest, Refusals) {

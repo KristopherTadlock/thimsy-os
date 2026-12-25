@@ -108,7 +108,8 @@ struct StageConfig {
     Ms heartbeatMs = 2000;
     Ms overlayStopMs = 1000;
     Ms unplugMs = 2000;
-    Ms cardFreeMs = 20000;  // the longest wait for `card-free` (softpipe under TCG is slow to start)
+    Ms cardFreeMs = 20000;  // the longest wait for `card-free` (softpipe under TCG is slow to start);
+                            // the session waits longer (modules/Launch.h, kSpawnWaitSoftwareMs)
     Ms betweenMs = 20000;  // Between: how long a switch may take before the launch ends (status 4)
 };
 

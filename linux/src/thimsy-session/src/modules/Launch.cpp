@@ -1409,7 +1409,9 @@ void LaunchModule::startLaunch(Context& ctx) {
             failStart(ctx, err);
             return;
         }
-        ctx.setTimerIn(kTimerSpawnWait, kSpawnWaitMs);
+        const std::vector<std::string> gpu = ctx.gpuEnvironment();
+        const bool software = std::find(gpu.begin(), gpu.end(), "LIBGL_ALWAYS_SOFTWARE=1") != gpu.end();
+        ctx.setTimerIn(kTimerSpawnWait, software ? kSpawnWaitSoftwareMs : kSpawnWaitMs);
         answer(ctx, "ok");
         return;
     }
@@ -2523,7 +2525,7 @@ void LaunchModule::onTimer(Context& ctx, int id) {
         }
         case kTimerSpawnWait:
             if (phase_ != Phase::Starting) return;
-            ctx.kmsg("thimsy-stage asked for no game within 15 s: ending launch " + std::to_string(a_.n));
+            ctx.kmsg("thimsy-stage asked for no game in time: ending launch " + std::to_string(a_.n));
             endLaunch(ctx, "the stage started no game");
             return;
         case kTimerReap: checkEnded(ctx); return;
