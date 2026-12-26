@@ -127,15 +127,15 @@ The format is chosen by extension, case-insensitively, as RetroArch does (`video
 
 **`#reference`.**
 - References are followed to depth 16, as RetroArch's `SHADER_MAX_REFERENCE_DEPTH` allows; the depth limit also guards against cycles.
-- Only the root file may define `shaders`.
-- Override files apply in post-order, so the file the user picked wins.
+- A file may have several `#reference` lines. The first leads to the root, the preset with the passes; only the root may define `shaders`. The later ones bring parameter values and texture paths only: they may name a file of any extension (often `.params`), and one that is not there is left out with a warning.
+- Override files apply in post-order: a file wins over the files it references, a later `#reference` over an earlier one, and the file the user picked over all.
 - A relative path resolves against the directory of the file that holds the `#reference` line.
 
 **Wildcards (`$...$`)** follow RetroArch's rule: a path is replaced only when it contains `$`, and the replaced path is used only if it exists. v1 substitutes:
 
 | Wildcard | Value in v1 |
 |---|---|
-| `$PRESET-DIR$` | the preset's directory |
+| `$PRESET-DIR$` | the name of the preset's folder |
 | `$PRESET$` | the preset's name |
 | `$VID-DRV$` | `glcore` |
 | `$VID-DRV-SHADER-EXT$` | `slang` |

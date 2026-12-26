@@ -315,3 +315,72 @@ TEST(ShadercPreset, TexturesAndBuiltin) {
     ASSERT_TRUE(ok.ok) << ok.error;
     EXPECT_EQ(GS_TYPE_CRT_SIMPLE, ok.front.builtin);
 }
+
+// Shader packs and people's own presets: a second #reference brings values, not passes.
+TEST(ShadercPreset, LaterReferencesBringValues) {
+    const std::string pass = slangPass("#pragma parameter A \"a\" 0.1 0.0 1.0 0.1\n#pragma parameter B \"b\" 0.1 0.0 1.0 0.1\n"
+                                       "#pragma parameter C \"c\" 0.1 0.0 1.0 0.1\n#pragma parameter D \"d\" 0.1 0.0 1.0 0.1\n");
+    Files f{{"/sh/user.slangp", "#reference \"base.slangp\"\n#reference \"sets/one.params\"\n#reference \"sets/two.params\"\nD = 0.8\n"},
+            {"/sh/base.slangp", std::string(kPreset1) + "textures = mask\nmask = base.png\nA = 0.2\nB = 0.2\nC = 0.2\nD = 0.2\n"},
+            {"/sh/sets/one.params", "#reference \"common.params\"\nB = 0.4\nC = 0.4\nshaders = 9\n"},
+            {"/sh/sets/two.params", "#reference \"common.params\"\nC = 0.6\nD = 0.6\nmask = two.png\n"},
+            {"/sh/sets/common.params", "B = 0.3\n"},
+            {"/sh/a.slang", pass}, {"/sh/base.png", "x"}, {"/sh/sets/two.png", "y"}};
+    const Run r = runFront(f, "/sh/user.slangp");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ("/sh/base.slangp", r.front.preset.rootPath);
+    EXPECT_EQ(1u, r.front.passes.size());
+    ASSERT_EQ(4u, r.front.params.size());
+    EXPECT_FLOAT_EQ(0.2f, r.front.params[0].initial);  // A: the root's
+    EXPECT_FLOAT_EQ(0.3f, r.front.params[1].initial);  // B: common.params, read again for two.params
+    EXPECT_FLOAT_EQ(0.6f, r.front.params[2].initial);  // C: the later #reference
+    EXPECT_FLOAT_EQ(0.8f, r.front.params[3].initial);  // D: the picked file
+    ASSERT_EQ(1u, r.front.preset.luts.size());
+    EXPECT_EQ("/sh/sets/two.png", r.front.preset.luts[0].path);  // beside the file that names it
+    EXPECT_TRUE(anyContains(r.warnings, "sets/one.params:4: shaders is read only from the referenced preset"));
+
+    // A file of values that is not there is left out. The preset with the passes has to be there.
+    f.erase("/sh/sets/one.params");
+    const Run without = runFront(f, "/sh/user.slangp");
+    ASSERT_TRUE(without.ok) << without.error;
+    EXPECT_TRUE(anyContains(without.warnings, "user.slangp:2: #reference: cannot find sets/one.params"));
+    f.erase("/sh/base.slangp");
+    EXPECT_NE(std::string::npos, runFront(f, "/sh/user.slangp").error.find("cannot find base.slangp"));
+}
+
+TEST(ShadercPreset, LaterReferencesEnd) {
+    const Run cycle = runFront(Files{{"/sh/p.slangp", "#reference \"base.slangp\"\n#reference \"x.params\"\n"},
+                                     {"/sh/base.slangp", kPreset1},
+                                     {"/sh/x.params", "#reference \"p.slangp\"\n"},
+                                     {"/sh/a.slang", slangPass()}}, "/sh/p.slangp");
+    EXPECT_NE(std::string::npos, cycle.error.find("x.params:1: #reference cycle"));
+    // Each file names the next one twice: 2^10 reads without the limit on files.
+    Files twice{{"/sh/a.slang", slangPass()}, {"/sh/p0.slangp", kPreset1}};
+    for (int i = 1; i <= 10; i++) {
+        const std::string line = "#reference \"p" + std::to_string(i - 1) + ".slangp\"\n";
+        twice["/sh/p" + std::to_string(i) + ".slangp"] = line + line;
+    }
+    EXPECT_NE(std::string::npos, runFront(twice, "/sh/p10.slangp").error.find("more than 256 files"));
+}
+
+// Presets written by hand on a PC.
+TEST(ShadercPreset, WindowsEditors) {
+    // A byte order mark before the first line, whichever that is.
+    EXPECT_TRUE(runFront(one(slangPass(), std::string("\xEF\xBB\xBF") + kPreset1), "/sh/p.slangp").ok);
+    // Paths with backslashes: #reference, a pass and a texture.
+    const Files f{{"/sh/mine/p.slangp", "\xEF\xBB\xBF#reference \"..\\crt\\base.slangp\"\r\n"},
+                  {"/sh/crt/base.slangp", "shaders = 1\r\nshader0 = \"src\\a.slang\"\r\ntextures = mask\r\nmask = img\\mask.png\r\n"},
+                  {"/sh/crt/src/a.slang", slangPass()},
+                  {"/sh/crt/img/mask.png", "x"}};
+    const Run r = runFront(f, "/sh/mine/p.slangp");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ("/sh/crt/src/a.slang", r.front.preset.passes[0].path);
+    ASSERT_EQ(1u, r.front.preset.luts.size());
+    EXPECT_EQ("/sh/crt/img/mask.png", r.front.preset.luts[0].path);
+}
+
+TEST(ShadercPreset, ReferenceWithANoteAfterIt) {
+    const Files f{{"/sh/p.slangp", "#reference \"my base.slangp\"  # the one I like\n"}, {"/sh/my base.slangp", kPreset1}, {"/sh/a.slang", slangPass()}};
+    const Run r = runFront(f, "/sh/p.slangp");
+    EXPECT_TRUE(r.ok) << r.error;
+}

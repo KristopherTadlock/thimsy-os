@@ -10,7 +10,8 @@ namespace shaderc {
 
 namespace {
 
-const int kMaxReferenceDepth = 16;  // RetroArch's SHADER_MAX_REFERENCE_DEPTH (2.1)
+const int kMaxReferenceDepth = 16;   // RetroArch's SHADER_MAX_REFERENCE_DEPTH (2.1)
+const int kMaxReferenceFiles = 256;  // files that each name several others end somewhere
 
 bool isSpace(char c) { return c == ' ' || c == '\t' || c == '\f' || c == '\v'; }
 
@@ -21,9 +22,11 @@ std::string trim(const std::string& s) {
     return s.substr(b, e - b);
 }
 
+// The text between the quotes, without what follows them (a note); s itself when it is not quoted.
 std::string unquote(const std::string& s) {
-    if (s.size() >= 2 && s[0] == '"' && s[s.size() - 1] == '"') return s.substr(1, s.size() - 2);
-    return s;
+    if (s.empty() || s[0] != '"') return s;
+    const size_t close = s.find('"', 1);
+    return close == std::string::npos ? s.substr(1) : s.substr(1, close - 1);
 }
 
 bool isIdent(const std::string& s) {
@@ -113,7 +116,7 @@ bool parseConfBool(const std::string& v, bool* out) {
 
 ConfFile parseConf(const std::string& text, const std::string& file, const std::string& shown, Diagnostics& diag) {
     ConfFile conf;
-    size_t pos = 0;
+    size_t pos = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;  // the mark some Windows editors put first
     int line = 0;
     while (pos < text.size()) {
         size_t end = text.find('\n', pos);
@@ -128,11 +131,11 @@ ConfFile parseConf(const std::string& text, const std::string& file, const std::
         if (l[i] == '#') {
             const std::string rest = l.substr(i);
             if (rest.compare(0, 10, "#reference") == 0 && (rest.size() == 10 || isSpace(rest[10]))) {
-                const std::string ref = unquote(trim(rest.substr(10)));
-                if (ref.empty()) parseFail(shown + ":" + std::to_string(line) + ": #reference needs a path");
-                if (!conf.reference.empty()) parseFail(shown + ":" + std::to_string(line) + ": a preset has one #reference");
-                conf.reference = ref;
-                conf.referenceLine = line;
+                ConfReference ref;
+                ref.path = unquote(trim(rest.substr(10)));
+                ref.line = line;
+                if (ref.path.empty()) parseFail(shown + ":" + std::to_string(line) + ": #reference needs a path");
+                conf.references.push_back(ref);
             } else if (rest.compare(0, 8, "#include") == 0 && (rest.size() == 8 || isSpace(rest[8]))) {
                 diag.warn(shown + ":" + std::to_string(line) + ": #include in a preset is not read");
             }
@@ -186,6 +189,67 @@ std::string applyWildcards(const Reader& reader, const std::string& fromDir, con
     return path;
 }
 
+namespace {
+
+// The canonical path of a file the preset names in a file of fromDir, "" when nothing is there, and
+// the name messages show for it. A path written with backslashes (a preset made on Windows) is looked
+// for with slashes when nothing has the name as written.
+std::string findFile(const Reader& reader, const std::string& fromDir, const std::string& written, const Preset& p,
+                     const WildcardEnv& env, std::string* shown) {
+    std::string path = applyWildcards(reader, fromDir, written, p.path, env);
+    if (path.find('\\') != std::string::npos && !reader.exists(fromDir, path)) {
+        std::string slashes = written;
+        replaceAll(&slashes, "\\", "/");
+        path = applyWildcards(reader, fromDir, slashes, p.path, env);
+    }
+    *shown = relativeTo(normalizePath(joinPath(fromDir, path)), p.dir);
+    return reader.resolve(fromDir, path, *shown);
+}
+
+struct ReferenceWalk {
+    std::set<std::string> open;  // the file being read and those that led to it
+    int files = 0;               // read so far; one named twice counts twice
+    ConfFile root;
+};
+
+// Reads one file of the preset into p.merged, the files it references before it, in their order.
+// toRoot: only first #reference lines led here from the picked file, so this file or its first
+// reference leads to the root.
+void readReferences(Reader& reader, const std::string& path, bool toRoot, const WildcardEnv& env, ReferenceWalk& walk,
+                    Preset& p, Diagnostics& diag) {
+    const std::string shown = relativeTo(path, p.dir);
+    if (++walk.files > kMaxReferenceFiles) parseFail(shown + ": more than 256 files through #reference");
+    const ConfFile conf = parseConf(reader.read(path, shown).data, path, shown, diag);
+    walk.open.insert(path);
+    for (size_t i = 0; i < conf.references.size(); i++) {
+        const ConfReference& ref = conf.references[i];
+        const std::string at = shown + ":" + std::to_string(ref.line) + ": #reference";
+        const bool leads = toRoot && i == 0;
+        if (static_cast<int>(walk.open.size()) > kMaxReferenceDepth) parseFail(at + " deeper than 16");
+        std::string nextShown;
+        const std::string next = findFile(reader, dirName(path), ref.path, p, env, &nextShown);
+        if (next.empty()) {
+            const std::string missing = at + ": cannot find " + ref.path;
+            if (leads) parseFail(missing);
+            diag.warn(missing + ", its values are not used");
+            continue;
+        }
+        if (walk.open.count(next)) parseFail(at + " cycle");
+        if (leads && extLower(next) != extLower(p.path)) parseFail(at + " names a ." + extLower(next) + " file");
+        readReferences(reader, next, leads, env, walk, p, diag);
+    }
+    walk.open.erase(path);
+    for (const auto& kv : conf.keys) p.merged[kv.first] = kv.second;
+    if (toRoot && conf.references.empty()) {
+        p.rootPath = path;
+        walk.root = conf;
+    } else if (const ConfValue* s = find(conf.keys, "shaders")) {
+        diag.warn(where(*s, p.dir) + ": shaders is read only from the referenced preset, ignored here");
+    }
+}
+
+}  // namespace
+
 Preset readPreset(Reader& reader, const std::string& path, const WildcardEnv& env, Diagnostics& diag) {
     Preset p;
     p.path = path;
@@ -198,37 +262,9 @@ Preset readPreset(Reader& reader, const std::string& path, const WildcardEnv& en
     else parseFail(shownPreset + ": not a .slangp or .glslp preset");
     const std::string presetExt = ext;
 
-    // The #reference chain: the picked file first, the root (no #reference) last.
-    std::vector<ConfFile> chain;
-    std::vector<std::string> chainPaths;
-    std::set<std::string> seen;
-    std::string cur = path;
-    for (;;) {
-        const std::string shown = relativeTo(cur, p.dir);
-        const ReadFile& f = reader.read(cur, shown);
-        chain.push_back(parseConf(f.data, cur, shown, diag));
-        chainPaths.push_back(cur);
-        seen.insert(cur);
-        const ConfFile& c = chain.back();
-        if (c.reference.empty()) break;
-        if (static_cast<int>(chain.size()) > kMaxReferenceDepth)
-            parseFail(shown + ":" + std::to_string(c.referenceLine) + ": #reference deeper than 16");
-        const std::string refPath = applyWildcards(reader, dirName(cur), c.reference, path, env);
-        const std::string next = reader.resolve(dirName(cur), refPath, relativeTo(normalizePath(joinPath(dirName(cur), refPath)), p.dir));
-        if (next.empty()) parseFail(shown + ":" + std::to_string(c.referenceLine) + ": #reference: cannot find " + c.reference);
-        if (seen.count(next)) parseFail(shown + ":" + std::to_string(c.referenceLine) + ": #reference cycle");
-        if (extLower(next) != presetExt)
-            parseFail(shown + ":" + std::to_string(c.referenceLine) + ": #reference names a ." + extLower(next) + " file");
-        cur = next;
-    }
-    p.rootPath = chainPaths.back();
-    const ConfFile& root = chain.back();
-    for (size_t i = chain.size(); i-- > 0;)
-        for (const auto& kv : chain[i].keys) p.merged[kv.first] = kv.second;
-    for (size_t i = 0; i + 1 < chain.size(); i++) {
-        const ConfValue* s = find(chain[i].keys, "shaders");
-        if (s) diag.warn(where(*s, p.dir) + ": shaders is read only from the referenced preset, ignored here");
-    }
+    ReferenceWalk walk;
+    readReferences(reader, path, true, env, walk, p, diag);
+    const ConfFile& root = walk.root;
 
     // The passes, from the root.
     const ConfValue* shaders = find(root.keys, "shaders");
@@ -243,9 +279,7 @@ Preset readPreset(Reader& reader, const std::string& path, const WildcardEnv& en
         PresetPass pass;
         const ConfValue* shader = find(root.keys, "shader" + n);
         if (shader == nullptr) parseFail(relativeTo(p.rootPath, p.dir) + ": shader" + n + " is missing");
-        const std::string sp = applyWildcards(reader, rootDir, shader->value, path, env);
-        pass.shown = relativeTo(normalizePath(joinPath(rootDir, sp)), p.dir);
-        pass.path = reader.resolve(rootDir, sp, pass.shown);
+        pass.path = findFile(reader, rootDir, shader->value, p, env, &pass.shown);
         if (pass.path.empty()) parseFail(where(*shader, p.dir) + ": shader" + n + ": cannot find " + shader->value);
         const std::string pe = extLower(pass.path);
         if (pe == "cg") parseFail(pass.shown + ": Cg presets are not supported");
@@ -333,10 +367,7 @@ Preset readPreset(Reader& reader, const std::string& path, const WildcardEnv& en
             if (v == nullptr) parseFail(where(*tex, p.dir) + ": texture " + id + " has no path");
             PresetLut lut;
             lut.id = id;
-            const std::string from = dirName(v->file);
-            const std::string tp = applyWildcards(reader, from, v->value, path, env);
-            lut.shown = relativeTo(normalizePath(joinPath(from, tp)), p.dir);
-            lut.path = reader.resolve(from, tp, lut.shown);
+            lut.path = findFile(reader, dirName(v->file), v->value, p, env, &lut.shown);
             if (lut.path.empty()) parseFail(where(*v, p.dir) + ": texture " + id + ": cannot find " + v->value);
             lut.linear = getBool(p.merged, id + "_linear", true, p.dir, diag);
             lut.mipmap = getBool(p.merged, id + "_mipmap", false, p.dir, diag);
