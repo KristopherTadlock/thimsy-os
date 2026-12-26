@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Built-in screen as the main one, in safe mode (R-369, Linux, RG ARC-D with a monitor, Dual Screen).** Keep the built-in screen as Main Screen, start in safe mode: a RetroArch game and a port come up on the built-in screen, upright.
+- [ ] **Main Screen with full storage (R-369, same setup).** Fill the storage, try the built-in screen and answer Keep: an error shows and the monitor is the main screen again.
 - [ ] **A copy over USB while the session restarts (review of `Usb.cpp`, Linux, RG ARC-D or ARC-S).** Restart `thimsy-session` during a long copy from a computer: the copy goes on and the file is whole.
 - [ ] **The ScreenScraper key in a later build (R-365, Linux).** Build without the credentials file, then with it on the same tree with ccache kept: ScreenScraper finds a game on the second image.
 - [ ] **N64 for two players in M64Plus FZ (R-363, Android).** With M64Plus FZ already set up by Nano and its player settings untouched: Universal Hotkeys off, delete the "Thimsy" profile in the app and close it, start a 2-player N64 game from Nano with two controllers. `controller.cfg` has `[Thimsy]` again and both play.
