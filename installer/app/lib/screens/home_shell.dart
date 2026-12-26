@@ -47,8 +47,13 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell>
+    with SingleTickerProviderStateMixin {
   bool _dialogOpen = false;
+
+  /// Runs for as long as a double-click takes after Back or Next changed the
+  /// step: its second click must not change the next one too.
+  late final AnimationController _stepChanged;
 
   /// The question about closing is up, or was answered with Stop.
   bool _closeAsked = false;
@@ -58,6 +63,12 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    _stepChanged = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+      // As long when the system has animations turned off.
+      animationBehavior: AnimationBehavior.preserve,
+    );
     final s = context.read<AppState>();
     if (s.catalog == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => s.loadCatalog());
@@ -82,6 +93,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _stepChanged.dispose();
     _state.shutdown();
     super.dispose();
   }
@@ -124,23 +136,32 @@ class _HomeShellState extends State<HomeShell> {
     WizardStep.done => const DoneScreen(),
   };
 
-  Future<void> _needsWindows(AppState s, String message) async {
+  /// One engine dialog at a time: [show] lasts until its answer is carried
+  /// out, the folder chooser included. A problem found meanwhile stays in
+  /// [AppState]; the rebuild at the end shows it.
+  Future<void> _oneDialog(Future<void> Function() show) async {
     if (_dialogOpen) return;
     _dialogOpen = true;
-    await showNeedsWindowsDialog(
+    try {
+      await show();
+    } finally {
+      _dialogOpen = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _needsWindows(AppState s, String message) => _oneDialog(
+    () => showNeedsWindowsDialog(
       context,
       message: message,
       offerExport: s.device?.buildVerified ?? false,
       onExport: s.step == WizardStep.device
           ? s.continueExportOnly
           : s.exportAnyway,
-    );
-    _dialogOpen = false;
-  }
+    ),
+  );
 
   Future<void> _space(AppState s, SpaceProblem p) async {
-    if (_dialogOpen) return;
-    _dialogOpen = true;
     final l = AppLocalizations.of(context);
     // FAT32 or an unreadable drive: freeing space doesn't help there.
     final driveProblem = p.reason == 'fat32' || p.reason == 'probe_failed';
@@ -163,25 +184,32 @@ class _HomeShellState extends State<HomeShell> {
       offerFreeUp: !driveProblem,
     );
     if (choice == SpaceChoice.freeUp && mounted) {
-      // Still "open": the problem stays until the user chooses.
+      // The problem stays until the user chooses.
       choice = await showFreeUpDialog(context)
           ? SpaceChoice.checkAgain
           : SpaceChoice.cancel;
     }
-    _dialogOpen = false;
     switch (choice) {
       case SpaceChoice.checkAgain:
         await s.recheckSpace();
       case SpaceChoice.freeUp:
         s.clearSpaceProblem();
       case SpaceChoice.chooseFolder:
+        s.clearSpaceProblem();
         if (!mounted) return;
         final dir = await tryOrSay(context, l.pickerFailed, pickDirectory);
-        s.clearSpaceProblem();
         if (dir != null) s.setWorkspace(dir);
       case SpaceChoice.cancel:
         s.clearSpaceProblem();
     }
+  }
+
+  /// Back or Next, by [move].
+  void _changeStep(AppState s, void Function(AppState) move) {
+    if (_stepChanged.isAnimating) return;
+    final from = s.step;
+    move(s);
+    if (s.step != from) _stepChanged.forward(from: 0);
   }
 
   void _next(AppState s) {
@@ -214,12 +242,15 @@ class _HomeShellState extends State<HomeShell> {
                 RadioListTile<String>(
                   key: const ValueKey('lang-system'),
                   value: 'system',
+                  // Tapping the current one closes the dialog too.
+                  toggleable: true,
                   title: Text(l.languageSystem),
                 ),
                 for (final lang in languages)
                   RadioListTile<String>(
                     key: ValueKey('lang-${lang.code}'),
                     value: lang.code,
+                    toggleable: true,
                     title: Text(lang.nativeName),
                   ),
               ],
@@ -237,9 +268,9 @@ class _HomeShellState extends State<HomeShell> {
     final l = AppLocalizations.of(context);
     final s = context.watch<AppState>();
     final err = s.hostError;
-    if (err != null) {
+    if (err != null && !_dialogOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted || _dialogOpen || s.hostError != err) return;
         s.clearHostError();
         // The catalog's (translated) text; the engine's message is English.
         _needsWindows(s, needsWindowsText(l, s.device));
@@ -249,7 +280,7 @@ class _HomeShellState extends State<HomeShell> {
     if (space != null && !_dialogOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || s.spaceProblem != space) return;
-        _space(s, space);
+        _oneDialog(() => _space(s, space));
       });
     }
     final scheme = Theme.of(context).colorScheme;
@@ -341,7 +372,9 @@ class _HomeShellState extends State<HomeShell> {
                           s.step != WizardStep.install)
                         TextButton(
                           key: const ValueKey('back'),
-                          onPressed: s.busy ? null : s.back,
+                          onPressed: s.busy
+                              ? null
+                              : () => _changeStep(s, (s) => s.back()),
                           child: Text(l.back),
                         ),
                       const Spacer(),
@@ -349,7 +382,7 @@ class _HomeShellState extends State<HomeShell> {
                         FilledButton(
                           key: const ValueKey('next'),
                           onPressed: !s.busy && s.canProceed(s.step)
-                              ? () => _next(s)
+                              ? () => _changeStep(s, _next)
                               : null,
                           child: Text(l.next),
                         ),

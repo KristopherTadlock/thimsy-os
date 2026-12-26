@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:thimsy_installer/engine/engine.dart';
@@ -188,6 +190,56 @@ void main() {
     expect(find.text('First boot'), findsWidgets);
     await next(tester);
     expect(find.text('Thimsy is installed'), findsOneWidget);
+  });
+
+  testWidgets('a double-click on Next or Back moves one step', (tester) async {
+    final s = await start(tester, FakeEngine(step: Duration.zero));
+    Future<void> doubleClick(String button) async {
+      await tester.tap(key(button));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(key(button));
+      await tester.pumpAndSettle();
+    }
+
+    await tap(tester, key('device-anbernic-rg-cube'));
+    await next(tester);
+    await tap(tester, key('back'));
+    // The package is chosen already: Next is on there at once.
+    expect(s.canProceed(WizardStep.profile), isTrue);
+    await doubleClick('next');
+    expect(s.step, WizardStep.profile);
+
+    await next(tester);
+    expect(s.step, WizardStep.journey);
+    await doubleClick('back');
+    expect(s.step, WizardStep.profile);
+  });
+
+  testWidgets('a problem found while a dialog is up is shown after it', (
+    tester,
+  ) async {
+    final s = await start(tester, FakeEngine(step: Duration.zero));
+    await tap(tester, key('device-anbernic-rg-cube'));
+    const none = ErrorEvent(code: 'unsupported_host', message: 'x');
+    const full = SpaceProblem(SpaceProblemKind.build, need: 2, free: 1);
+
+    s.hostError = none;
+    s.clearSpaceProblem(); // rebuilds the window
+    await tester.pumpAndSettle();
+    expect(key('needs-windows-dialog'), findsOneWidget);
+    s.spaceProblem = full;
+    s.clearHostError();
+    await tester.pumpAndSettle();
+    expect(key('space-dialog'), findsNothing);
+    await tap(tester, key('needs-windows-ok'));
+    expect(key('space-dialog'), findsOneWidget);
+
+    s.hostError = none;
+    await tap(tester, key('space-cancel'));
+    expect(key('space-dialog'), findsNothing);
+    expect(key('needs-windows-dialog'), findsOneWidget);
+    await tap(tester, key('needs-windows-ok'));
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets('profile step shows unpublished profiles disabled', (
@@ -525,9 +577,13 @@ void main() {
       expect(key('space-dialog'), findsNothing);
       expect(engine.calls.any((c) => c.startsWith('build')), isFalse);
 
-      // Check again after freeing space: the build goes ahead.
+      // Check again with still too little: asked again.
       await tap(tester, key('start-build'));
+      await tap(tester, key('space-check-again'));
       expect(key('space-dialog'), findsOneWidget);
+      expect(engine.calls.any((c) => c.startsWith('build')), isFalse);
+
+      // Check again after freeing space: the build goes ahead.
       engine.freeBytes = 50000000000;
       await tap(tester, key('space-check-again'));
       expect(key('space-dialog'), findsNothing);
@@ -554,6 +610,40 @@ void main() {
       await tap(tester, key('space-choose-folder'));
       expect(engine.calls, contains('space /mnt/big'));
       expect(find.text('/mnt/big'), findsOneWidget);
+      expect(engine.calls.any((c) => c.startsWith('build')), isFalse);
+    });
+
+    testWidgets('the space dialog stays away while a folder is chosen', (
+      tester,
+    ) async {
+      final engine = FakeEngine(step: Duration.zero, freeBytes: 1000000000);
+      final chooser = Completer<String?>();
+      pickDirectory = () => chooser.future;
+      addTearDown(() => pickDirectory = () async => null);
+      final s = await start(tester, engine);
+      await tap(tester, key('device-anbernic-rg-cube'));
+      await next(tester);
+      await next(tester);
+      await tap(tester, key('journey-first_time'));
+      await next(tester);
+      await tester.enterText(key('workspace-field'), '/small');
+      await tester.pumpAndSettle();
+      await tap(tester, key('start-build'));
+      await tap(tester, key('space-choose-folder'));
+
+      // The window is drawn again meanwhile. A dialog here would offer to
+      // check, and then build, a folder that is being replaced.
+      s.setDeleteDownloads(true);
+      await tester.pumpAndSettle();
+      expect(key('space-dialog'), findsNothing);
+
+      engine.freeBytes = 90000000000;
+      chooser.complete('/mnt/big');
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 1)); // the field's delay
+      await tester.pumpAndSettle();
+      expect(key('space-dialog'), findsNothing);
+      expect(s.workspace, '/mnt/big');
       expect(engine.calls.any((c) => c.startsWith('build')), isFalse);
     });
 
@@ -678,6 +768,27 @@ void main() {
       // The engine's texts go back too, not only the app's own.
       expect(engine.language, 'en');
       expect(engine.calls.where((c) => c == 'catalog'), hasLength(3));
+    });
+
+    testWidgets('tapping the current language closes the picker', (
+      tester,
+    ) async {
+      final engine = FakeEngine(step: Duration.zero);
+      final store = MemoryStore();
+      await start(tester, engine, store: store);
+      await tap(tester, key('language-button'));
+      await tap(tester, key('lang-system'));
+      expect(key('language-dialog'), findsNothing);
+
+      await tap(tester, key('language-button'));
+      await tap(tester, key('lang-de'));
+      await tap(tester, key('language-button'));
+      await tap(tester, key('lang-de'));
+      expect(key('language-dialog'), findsNothing);
+      expect(store.value, 'de');
+      expect(engine.language, 'de');
+      // Only the real change fetched the engine's texts again.
+      expect(engine.calls.where((c) => c == 'catalog'), hasLength(2));
     });
 
     testWidgets('from a saved language back to the system one', (tester) async {
