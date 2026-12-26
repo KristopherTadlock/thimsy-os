@@ -31768,10 +31768,10 @@ index 00000000000..ec40b141ee0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp
 new file mode 100644
-index 00000000000..3f8fbbd4ce7
+index 00000000000..0d81c7fdbfe
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,192 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31794,6 +31794,7 @@ index 00000000000..3f8fbbd4ce7
 +
 +#include <errno.h>
 +#include <stdio.h>
++#include <stdlib.h>
 +
 +#include <map>
 +#include <utility>
@@ -31874,27 +31875,49 @@ index 00000000000..3f8fbbd4ce7
 +    return setAside(path, when, to);
 +}
 +
++bool itemsRoot(const njson::Value& root) {
++    if (!root.isObject()) return false;
++    const njson::Value* items = root.find("items");
++    return !items || items->isArray();
++}
++
 +bool itemsReadable(const std::string& text) {
 +    njson::Value root;
-+    return njson::parse(text, &root) && root.isObject();
++    return njson::parse(text, &root) && itemsRoot(root);
++}
++
++namespace {
++
++// An index's journal as (scrape number, bytes of its results held): the greater holds more.
++std::pair<long long, long long> journalAt(const std::string& run, long long offset) {
++    return {strtoll(run.c_str(), nullptr, 10), offset};
++}
++std::pair<long long, long long> journalAt(const njson::Value* j) {
++    if (!j || !j->isObject()) return {-1, -1};
++    return journalAt(j->getString("run"), j->getInt("offset"));
++}
++
++}  // namespace
++
++bool journalLater(const std::string& run, long long offset, const std::string& thanRun, long long thanOffset) {
++    return journalAt(run, offset) > journalAt(thanRun, thanOffset);
 +}
 +
 +Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
 +                 bool* gaveWay, std::string (*keyOf)(const njson::Value&)) {
 +    if (gaveWay) *gaveWay = false;
 +    njson::Value cardRoot, mine;
-+    if (!njson::parse(cardText, &cardRoot) || !cardRoot.isObject()) return Merge::CardDamaged;
++    if (!njson::parse(cardText, &cardRoot) || !itemsRoot(cardRoot)) return Merge::CardDamaged;
 +    if (!njson::parse(mineText, &mine)) return Merge::MineBad;
 +    auto keyIs = [&](const njson::Value& it) { return keyOf ? keyOf(it) : it.getString(key); };
 +    njson::Value items = njson::Value::makeArray();
 +    std::vector<njson::Value> added;
 +    std::map<std::string, std::string> have;   // the card's keys, with their entries when gaveWay is asked
 +    if (const njson::Value* ci = cardRoot.find("items"))
-+        if (ci->isArray())
-+            for (const auto& it : ci->arr) {
-+                if (it.isObject()) have.emplace(keyIs(it), gaveWay ? njson::serialize(it, false) : std::string());
-+                items.arr.push_back(it);
-+            }
++        for (const auto& it : ci->arr) {
++            if (it.isObject()) have.emplace(keyIs(it), gaveWay ? njson::serialize(it, false) : std::string());
++            items.arr.push_back(it);
++        }
 +    if (const njson::Value* mi = mine.find("items"))
 +        if (mi->isArray())
 +            for (const auto& it : mi->arr) {
@@ -31905,6 +31928,8 @@ index 00000000000..3f8fbbd4ce7
 +            }
 +    items.arr.insert(keyOf ? items.arr.begin() : items.arr.end(), added.begin(), added.end());
 +    cardRoot.set("items") = std::move(items);
++    if (const njson::Value* j = mine.find("journal"))
++        if (journalAt(j) > journalAt(cardRoot.find("journal"))) cardRoot.set("journal") = *j;
 +    *out = njson::serialize(cardRoot, true);
 +    return Merge::Merged;
 +}
@@ -31941,10 +31966,10 @@ index 00000000000..3f8fbbd4ce7
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h
 new file mode 100644
-index 00000000000..8a662f687f7
+index 00000000000..fde8ad0743b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,102 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31992,15 +32017,21 @@ index 00000000000..8a662f687f7
 +// it aside and written a new one since.
 +bool setAsideIfSame(const std::string& path, const struct stat& seen, time_t when, std::string* to = nullptr);
 +
-+// One of Nano's item files (nano/index.json, names.json, emulators.json): a JSON object with "items".
++// One of Nano's item files (nano/index.json, names.json, emulators.json): a JSON object whose "items", when
++// there, is a list. Anything else is damaged: read as a file without entries, a save would write over it.
++bool itemsRoot(const njson::Value& root);
 +bool itemsReadable(const std::string& text);
 +// The card's copy with the entries of Nano's copy it lacks (by key; the card's entries win). *gaveWay: an
 +// entry of Nano's that is not the same as the card's was left out (the caller keeps Nano's copy).
 +// keyOf: an entry's key where that is not its key field as it stands (the labels' itemKey). Nano's entries
 +// then go before the card's: the labels' reader takes the last where two entries still are one game.
++// A scrape index's "journal" (how much of which scrape it holds) is the later scrape's of the two: a home
++// applies a scrape later than the index's again, over the merged entries.
 +enum class Merge { Merged, CardDamaged, MineBad };
 +Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
 +                 bool* gaveWay = nullptr, std::string (*keyOf)(const njson::Value&) = nullptr);
++// Whether the first of two journals (a scrape's number, how much of its results is held) is the later one.
++bool journalLater(const std::string& run, long long offset, const std::string& thanRun, long long thanOffset);
 +
 +// A scrape index read from disk that does not parse: whole, it is damaged; ended early twice while
 +// its folder is still there (a file the card cut short), it is damaged too. Else it is only unread,
