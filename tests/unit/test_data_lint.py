@@ -109,6 +109,7 @@ class Lists(util.TestCase):
     def test_bundled_roms(self):
         entries = br.parse(f"{M}/bundled-roms.txt")
         self.assertTrue(entries)
+        br.check_names([target.rstrip("/") for _, target, _ in entries])
         for kind, target, fields in entries:
             if kind == "folder":
                 continue
