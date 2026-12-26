@@ -23,14 +23,21 @@
 
 using namespace android;
 
-// SELinux labels on the host: the host's folders have none, so these stand in for libc's getxattr
-// and fsetxattr (this program's own symbols win over libc's). With gLabel set, every folder Nano
-// reads through /proc/self/fd/ has that label; gLabelled records what Nano gave each new file or
-// folder (by its path at the time), and gRefuse makes every labelling fail.
+// SELinux labels on the host: the host's files have none, so these stand in for libc's getxattr and
+// fsetxattr (this program's own symbols win over libc's). With gLabels on (LabelScope), the app's own
+// folders (appsOwn) have the app's label and everything else, a folder or file Nano has just made too,
+// has Nano's until Nano gives it another; gLabelled records what Nano gave (by the path at the time),
+// and gRefuse makes every labelling fail.
 namespace {
-std::string gLabel;
+// The label an app's own data has on the Cube (its category pair), and the one a file Nano makes
+// starts with: without the categories, so the app can't open it where SELinux is enforced.
+const char kAppLabel[] = "u:object_r:app_data_file:s0:c512,c768";
+const char kNanoLabel[] = "u:object_r:app_data_file:s0";
+
+bool gLabels = false;
 bool gRefuse = false;
 int gRefuseWith = EACCES;
+std::map<std::string, std::string> gLabelOf;    // by real path
 std::map<std::string, std::string> gLabelled;
 
 std::string fdPath(int fd) {
@@ -38,49 +45,38 @@ std::string fdPath(int fd) {
     const ssize_t n = readlink(("/proc/self/fd/" + std::to_string(fd)).c_str(), buf, sizeof(buf) - 1);
     return n > 0 ? std::string(buf, (size_t)n) : std::string();
 }
+
+void appsOwn(const std::string& folder) {
+    char real[4096];
+    if (realpath(folder.c_str(), real)) gLabelOf[real] = kAppLabel;
+}
 }  // namespace
 
 extern "C" ssize_t getxattr(const char* path, const char* name, void* value, size_t size) __THROW {
-    if (gLabel.empty() || strcmp(name, "security.selinux") != 0 || strncmp(path, "/proc/self/fd/", 14) != 0) {
+    if (!gLabels || strcmp(name, "security.selinux") != 0 || strncmp(path, "/proc/self/fd/", 14) != 0) {
         errno = ENODATA;
         return -1;
     }
-    if (size < gLabel.size() + 1) { errno = ERANGE; return -1; }
-    memcpy(value, gLabel.c_str(), gLabel.size() + 1);
-    return (ssize_t)gLabel.size() + 1;
-}
-
-// A file's own label (lgetxattr on /proc/self/fd/<folder>/<name>), by its real path: none unless a
-// test puts one in gFileLabels (a label an earlier build left).
-std::map<std::string, std::string> gFileLabels;
-
-extern "C" ssize_t lgetxattr(const char* path, const char* name, void* value, size_t size) __THROW {
-    std::string real;
-    if (strcmp(name, "security.selinux") == 0 && strncmp(path, "/proc/self/fd/", 14) == 0) {
-        const char* slash = strchr(path + 14, '/');
-        if (slash) real = fdPath(atoi(path + 14)) + slash;
-    }
-    const auto it = gFileLabels.find(real);
-    if (real.empty() || it == gFileLabels.end()) { errno = ENODATA; return -1; }
-    if (size < it->second.size() + 1) { errno = ERANGE; return -1; }
-    memcpy(value, it->second.c_str(), it->second.size() + 1);
-    return (ssize_t)it->second.size() + 1;
+    const auto it = gLabelOf.find(fdPath(atoi(path + 14)));
+    const std::string label = it == gLabelOf.end() ? std::string(kNanoLabel) : it->second;
+    if (size < label.size() + 1) { errno = ERANGE; return -1; }
+    memcpy(value, label.c_str(), label.size() + 1);
+    return (ssize_t)label.size() + 1;
 }
 
 extern "C" int fsetxattr(int fd, const char* name, const void* value, size_t size, int) __THROW {
     if (gRefuse || strcmp(name, "security.selinux") != 0) { errno = gRefuseWith; return -1; }
-    gLabelled[fdPath(fd)] = std::string(static_cast<const char*>(value), size ? size - 1 : 0);
+    const std::string path = fdPath(fd);
+    gLabelled[path] = std::string(static_cast<const char*>(value), size ? size - 1 : 0);
+    gLabelOf[path] = gLabelled[path];
     return 0;
 }
 
 namespace {
 
-// The label an app's own data has on the Cube (its category pair), for the label tests.
-const char kAppLabel[] = "u:object_r:app_data_file:s0:c512,c768";
-
 struct LabelScope {
-    explicit LabelScope(bool refuse = false) { gLabel = kAppLabel; gRefuse = refuse; gLabelled.clear(); }
-    ~LabelScope() { gLabel.clear(); gRefuse = false; gRefuseWith = EACCES; gLabelled.clear(); gFileLabels.clear(); }
+    explicit LabelScope(bool refuse = false) { gLabels = true; gRefuse = refuse; }
+    ~LabelScope() { gLabels = gRefuse = false; gRefuseWith = EACCES; gLabelOf.clear(); gLabelled.clear(); }
 };
 
 const char kCfg[] = "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg";
@@ -130,19 +126,23 @@ std::string appFolder(bool withFiles = true) {
     for (const char* sub : {"/files", "/shared_prefs"}) {
         if (!withFiles && std::string(sub) == "/files") continue;
         if (mkdir((app + sub).c_str(), 0771) != 0 || chmod((app + sub).c_str(), 0771) != 0) return "";
+        appsOwn(app + sub);
     }
     return app;
 }
 
-// The profile's rule for `device`, with its "requires" file moved to the stand-in folder `app`.
-bool rule(const std::string& device, const std::string& app, njson::Value* out) {
+// The profile's one rule with `mode` for `device` (the preferences have several), with its "requires"
+// file moved to the stand-in folder `app`. False for none, or more than one.
+bool rule(const std::string& device, const std::string& mode, const std::string& app, njson::Value* out) {
     const char* dir = getenv("THIMSY_HOTKEYS");
     njson::Value profile;
     if (!dir || !njson::parse(slurp(std::string(dir) + "/mupen64plus-fz.json"), &profile)) return false;
     const njson::Value* rules = profile.find("provision");
     if (!rules) return false;
+    int found = 0;
     for (const auto& r : rules->arr) {
-        if (r.getString("file") != device) continue;
+        if (r.getString("file") != device || r.getString("mode") != mode) continue;
+        found++;
         *out = r;
         if (const njson::Value* req = r.find("requires")) {
             njson::Value moved = *req;
@@ -152,20 +152,19 @@ bool rule(const std::string& device, const std::string& app, njson::Value* out) 
                 moved.set("file") = njson::Value::makeString(app + f.substr(prefix.size()));
             out->set("requires") = moved;
         }
-        return true;
     }
-    return false;
+    return found == 1;
 }
 
 void provisionCfg(const std::string& app) {
     njson::Value r;
-    ASSERT_TRUE(rule(kCfg, app, &r));
+    ASSERT_TRUE(rule(kCfg, "add", app, &r));
     nanohotkeys::provisionFile(app + "/files/Profiles/controller.cfg", r);
 }
 
 void provisionPrefs(const std::string& app) {
     njson::Value r;
-    ASSERT_TRUE(rule(kPrefs, app, &r));
+    ASSERT_TRUE(rule(kPrefs, "ifUnset", app, &r));
     nanohotkeys::provisionFile(app + "/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml", r);
 }
 
@@ -227,7 +226,7 @@ TEST(M64Provision, NoAppFolderNothingMade) {
     const std::string app = appFolder(false);
     ASSERT_TRUE(!app.empty());
     njson::Value r;
-    ASSERT_TRUE(rule(kCfg, app, &r));
+    ASSERT_TRUE(rule(kCfg, "add", app, &r));
     nanohotkeys::provisionFile(app + "/gone/files/Profiles/controller.cfg", r);
     EXPECT_FALSE(exists(app + "/gone"));
 }
@@ -236,7 +235,7 @@ TEST(M64Provision, WithoutMkdirNoFolderNoFile) {
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());
     njson::Value r;
-    ASSERT_TRUE(rule(kCfg, app, &r));
+    ASSERT_TRUE(rule(kCfg, "add", app, &r));
     ASSERT_TRUE(r.getBool("mkdir"));
     r.set("mkdir") = njson::Value::makeBool(false);
     nanohotkeys::provisionFile(app + "/files/Profiles/controller.cfg", r);
@@ -364,17 +363,17 @@ TEST(M64Provision, NewFolderAndFileTakeTheAppsLabel) {
 
 TEST(M64Provision, EditedFileTakesTheFoldersLabel) {
     // An existing controller.cfg (the user's profiles): the edit, a new file renamed over it, takes
-    // the folder's label too (review54: Nano's own would lack the app's categories, and a file an
-    // earlier build rewrote with Nano's label gets the app's back).
+    // the folder's label too, whatever label the old file had (review54: Nano's own would lack the
+    // app's categories).
     LabelScope labels;
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());
     ASSERT_EQ(0, mkdir((app + "/files/Profiles").c_str(), 0700));
+    appsOwn(app + "/files/Profiles");
     const std::string file = app + "/files/Profiles/controller.cfg";
     spit(file, "[My Pad]\nmap=0:22,\ndeadzone=0\nsensitivity_x=100\nsensitivity_y=100\n");
     char real[4096];
     ASSERT_TRUE(realpath(file.c_str(), real));
-    gFileLabels[real] = "u:object_r:app_data_file:s0";   // as an earlier build's rewrite left it: no categories
     provisionCfg(app);
     EXPECT_NE(std::string::npos, slurp(file).find("[Thimsy]"));
     EXPECT_EQ(kAppLabel, gLabelled[std::string(real) + ".nanohotkeys"]);
