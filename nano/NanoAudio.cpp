@@ -376,6 +376,11 @@ void NanoAudioPlayer::stopHls() {
     if (mExHls) mExHls->requestStop();
 }
 
+bool NanoAudioPlayer::streamMissed() {
+    std::lock_guard<std::mutex> lk(mHlsMx);
+    return mExHls && mExHls->missed();
+}
+
 void NanoAudioPlayer::dropHls() {
     NanoHls* hls;
     {

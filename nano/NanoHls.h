@@ -40,6 +40,7 @@
 #define GAMMAOS_NANO_HLS_H
 
 #include <atomic>
+#include <chrono>
 #include <string>
 #include <thread>
 
@@ -82,6 +83,9 @@ public:
     int64_t produced() const { return mProduced.load(); }
     // Nothing more will come: the end, or a dead address.
     bool finished() const { return mDone.load(); }
+    // A live channel went on without the reader: the fetcher waited for it (a long pause) until the next
+    // segment had left the server's list. What comes after the bytes at hand is from later on.
+    bool missed() const { return mMissed.load(); }
 
     // The folder of the temp files (default /data/system). For the host tests; set it before start().
     static void setTempDir(const std::string& dir);
@@ -93,8 +97,8 @@ public:
 private:
     void fetchThread();
     // Stream a non-playlist URL straight to the temp file (direct progressive source, one
-    // connection, as long as it lasts). IPTV's direct channels and films.
-    void streamDirect(const std::string& url);
+    // connection, as long as it lasts). IPTV's direct channels and films. head: its first bytes.
+    void streamDirect(const std::string& url, const std::string& head);
     // Stream a continuous progressive source (Internet Radio): one long connection,
     // reconnecting on an unexpected drop (a clean EOF, our long cap or an address that refuses
     // from the start ends it). Disk stays bounded by maybePunch(); the logical offset keeps growing.
@@ -110,8 +114,9 @@ private:
     // A playlist or station pointer as text (empty on failure), stopped by mStop.
     mediafetch::Text fetchText(const std::string& url, bool playlistOnly);
     // Fetch-thread only: wait while there is plenty the reader has not come to yet (a film, a paused
-    // channel), so that the file never holds more than a stretch of the stream.
-    void waitForReader();
+    // channel), so that the file never holds more than a stretch of the stream. goneAt: when the server
+    // will have dropped what is fetched next (missed()).
+    void waitForReader(std::chrono::steady_clock::time_point goneAt = std::chrono::steady_clock::time_point::max());
     int64_t freeBytes() const;   // on the temp file's drive
     // Punch out consumed bytes behind the read frontier so a long radio session does not grow
     // the temp file on disk without bound (no-op unless directHint; fetch-thread only).
@@ -130,7 +135,8 @@ private:
     std::atomic<int64_t> mProduced{0};    // bytes written + visible to readAt
     std::atomic<int64_t> mReadFrontier{0};// highest offset+len served by readAt (for hole-punch)
     std::atomic<int64_t> mWanted{0};      // highest offset+len asked for (waitForReader)
-    int64_t mPunchedTo = 0;               // bytes already hole-punched (fetch-thread only)
+    std::atomic<int64_t> mPunchedTo{0};   // bytes already hole-punched (written by the fetch thread)
+    std::atomic<bool> mMissed{false};     // missed()
     std::atomic<bool> mDone{false};     // no more bytes (VOD end / fatal / cap reached)
     std::atomic<bool> mStop{false};     // teardown requested
     std::thread mThread;

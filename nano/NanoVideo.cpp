@@ -305,6 +305,11 @@ void NanoVideo::requestOpenCancel() {
     if (h) h->requestStop();
 }
 
+bool NanoVideo::streamMissed() const {
+    const android::NanoHls* h = mHls.load(std::memory_order_acquire);
+    return h && h->missed();
+}
+
 // WORKER THREAD: network fetch (NanoHls) + extractor + codec, reusing the GL from openBegin.
 // Publishes mHls (release) AFTER construction but BEFORE start(), so a concurrent
 // requestOpenCancel (acquire load) always sees a fully-constructed object and can unblock the

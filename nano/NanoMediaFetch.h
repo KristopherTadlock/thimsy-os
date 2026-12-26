@@ -457,6 +457,29 @@ inline int64_t resyncLastSeq(int64_t lastSeq, const MediaPlaylist& p) {
     return lastSeq >= 0 && n > 0 && p.mediaSeq + n - 1 < lastSeq - n ? p.mediaSeq - 1 : lastSeq;
 }
 
+// ---- films ---------------------------------------------------------------------------------------
+
+// Where an MP4 film's index (its moov box) stands when it is behind the picture and the sound, as in a file
+// not made for streaming; 0 when it comes before them or when `head`, the film's first bytes, does not say.
+inline int64_t indexBehindFilm(const std::string& head) {
+    const auto number = [&head](size_t at, size_t bytes) {
+        uint64_t n = 0;
+        for (size_t i = 0; i < bytes; i++) n = (n << 8) | static_cast<uint8_t>(head[at + i]);
+        return n;
+    };
+    for (size_t at = 0; at + 16 <= head.size();) {
+        const std::string type = head.substr(at + 4, 4);
+        uint64_t size = number(at, 4);
+        if (size == 1) size = number(at + 8, 8);   // a box of 4 GiB or more
+        if (size < 8 || size > static_cast<uint64_t>(INT64_MAX / 2) || (at == 0 && type != "ftyp")) return 0;
+        if (type == "moov" || type == "moof") return 0;
+        if (type == "mdat") return static_cast<int64_t>(at + size);
+        if (size >= head.size() - at) return 0;
+        at += static_cast<size_t>(size);
+    }
+    return 0;
+}
+
 // ---- Ogg stations --------------------------------------------------------------------------------
 
 // Which pages of an Ogg station are the music's. Icecast begins a new logical stream, with a serial number
@@ -546,9 +569,19 @@ struct Text {
     bool whole = false;   // false: cut short (a time limit, a drop); the line it broke off in is taken out
 };
 
+// Whether a poll's answer takes the place of the live list followed up to lastSeq. One cut short does when
+// it brings something new: some servers end every answer in a way that curl takes for a drop. One that
+// brings nothing new could be taken for a renumbered list (resyncLastSeq).
+inline bool takesOver(const Text& next, int64_t lastSeq) {
+    if (!looksLikePlaylist(next.body)) return false;
+    if (next.whole) return true;
+    const MediaPlaylist p = parseMediaPlaylist(next.body);
+    return p.mediaSeq + static_cast<int64_t>(p.segments.size()) - 1 > lastSeq;
+}
+
 // A playlist or station pointer as text. `cancel` stops it (the player's teardown). playlistOnly: it also
 // stops as soon as the beginning shows that this is none, which a channel's direct address is asked for
-// first: an endless stream would be read for the whole time limit.
+// first: an endless stream would be read for the whole time limit. Its first bytes come back as they are.
 inline Text fetchText(const std::string& url, const nanoseam::http::CancelFn& cancel, bool playlistOnly) {
     Text t;
     t.url = url;
@@ -562,7 +595,8 @@ inline Text fetchText(const std::string& url, const nanoseam::http::CancelFn& ca
     t.whole = r.ok();
     if (!r.finalUrl.empty()) t.url = r.finalUrl;
     const size_t lastLine = t.body.rfind('\n');
-    if (!t.whole && lastLine != std::string::npos) t.body.resize(lastLine + 1);
+    const bool text = !playlistOnly || !cannotBePlaylist(t.body);
+    if (!t.whole && text && lastLine != std::string::npos) t.body.resize(lastLine + 1);
     return t;
 }
 

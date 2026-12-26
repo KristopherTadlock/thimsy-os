@@ -399,3 +399,53 @@ TEST(MediaFetch, RefusedUrlsAreNeverFetched) {
     EXPECT_FALSE(nanoseam::http::urlAllowed("http://a.example/\n"));
     EXPECT_TRUE(nanoseam::http::urlAllowed("https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"));
 }
+
+// A poll's answer that was cut short is followed when it brings something new, and only then.
+TEST(MediaFetch, WhichPollTakesOver) {
+    mf::Text t;
+    t.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n";   // 5 and 6
+    EXPECT_TRUE(mf::takesOver(t, 5));
+    EXPECT_FALSE(mf::takesOver(t, 6));    // nothing new
+    EXPECT_FALSE(mf::takesOver(t, 40));   // would be taken for a renumbered list
+    t.whole = true;
+    EXPECT_TRUE(mf::takesOver(t, 6));
+    EXPECT_TRUE(mf::takesOver(t, 40));    // renumbered
+    t.body = "<html>busy</html>";
+    EXPECT_FALSE(mf::takesOver(t, 5));
+    t.body.clear();
+    EXPECT_FALSE(mf::takesOver(t, 5));
+    // Cut before its first entry.
+    t.whole = false;
+    t.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n";
+    EXPECT_FALSE(mf::takesOver(t, 6));
+}
+
+TEST(MediaFetch, WhereAFilmsIndexStands) {
+    const auto number = [](uint64_t n, int bytes) {
+        std::string out;
+        for (int i = bytes - 1; i >= 0; i--) out += static_cast<char>((n >> (8 * i)) & 0xFF);
+        return out;
+    };
+    const auto box = [&](const char* type, uint32_t size, size_t here) {
+        return number(size, 4) + type + std::string(here, 'x');
+    };
+    const std::string ftyp = box("ftyp", 32, 24);
+    // Behind the picture and the sound, also with a small box between.
+    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("mdat", 1000000, 100)), 1000032);
+    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("free", 16, 8) + box("mdat", 1000000, 100)), 1000048);
+    // A film of more than 4 GiB has the size in eight bytes.
+    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("mdat", 1, 0) + number(5000000000ULL, 8) + "xxxx"), 5000000032LL);
+    // Before them, or in pieces: it plays as it comes in.
+    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("moov", 5000, 100)), 0);
+    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("moof", 5000, 100)), 0);
+    // Not said: up to the end of the file, a box larger than what is here, too few bytes, nonsense sizes.
+    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("mdat", 0, 100)), 0);
+    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("free", 5000, 100)), 0);
+    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("free", 1, 0) + number(1ULL << 32, 8) + "xxxx"), 0);
+    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("mdat", 1, 0) + number(~0ULL, 8) + "xxxx"), 0);
+    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("free", 4, 100)), 0);
+    EXPECT_EQ(mf::indexBehindFilm(ftyp.substr(0, 12)), 0);
+    EXPECT_EQ(mf::indexBehindFilm(""), 0);
+    // No MP4: a channel's transport stream.
+    EXPECT_EQ(mf::indexBehindFilm("G" + std::string(400, 'x')), 0);
+}

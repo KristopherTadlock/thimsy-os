@@ -591,3 +591,156 @@ TEST_F(HlsFetchTest, AListThatFailedSaysWhetherSomethingAnswered) {
     EXPECT_FALSE(mf::fetchList("ftp://a.example/list", dst, mf::kRadioUserAgent, 16, true, stay, &answered));
     EXPECT_TRUE(answered);
 }
+
+// A server that ends every answer in a way curl takes for a drop: its channel is followed all the same.
+TEST_F(HlsFetchTest, AChannelWhoseListsAllEndInADropIsFollowed) {
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/live.m3u8") {
+            const int hit = s.hits("/live.m3u8");
+            r.headers = "Content-Length: 100000\r\n";
+            r.block = "\n";
+            r.streamBytes = 1;
+            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2,\nl0.ts\n";
+            if (hit != 2) r.body += "#EXTINF:2,\nl1.ts\n";   // the second one has nothing new
+            if (hit > 2) r.body += "#EXTINF:2,\nl2.ts\n#EXT-X-ENDLIST\n";
+        } else {
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/live.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/l0.ts/l1.ts/l2.ts");   // each once
+    EXPECT_FALSE(h.missed());   // the reader was there all the time
+}
+
+// A long pause: the player is told that a live channel went on without it. A list with its end does not go on.
+TEST_F(HlsFetchTest, APausedChannelSaysThatItWentOn) {
+    constexpr int64_t kFirst = 40LL * 1024 * 1024;   // more than is fetched ahead
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/live.m3u8" || path == "/film.m3u8") {
+            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1,\nbig.ts\n#EXTINF:1,\nnext.ts\n";
+            if (path == "/film.m3u8") r.body += "#EXT-X-ENDLIST\n";
+        } else if (path == "/big.ts") {
+            r.block = bytes('b', 1024 * 1024);
+            r.streamBytes = kFirst;
+            r.blockDelayMs = 0;
+        } else {
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    {
+        NanoHls live(s.url("/live.m3u8"));
+        ASSERT_TRUE(live.start());
+        EXPECT_TRUE(compat_test::eventually([&] { return live.missed(); }, 20000));
+        EXPECT_EQ(live.produced(), kFirst);
+    }
+    NanoHls film(s.url("/film.m3u8"));
+    ASSERT_TRUE(film.start());
+    ASSERT_TRUE(compat_test::eventually([&] { return film.produced() == kFirst; }, 20000));
+    usleep(3500000);   // longer than both segments play
+    EXPECT_FALSE(film.missed());
+    EXPECT_EQ(s.hits("/next.ts"), 0);
+}
+
+namespace {
+
+// The start of an MP4 film whose picture and sound take `mdat` bytes, its index behind them.
+std::string filmHead(uint32_t mdat) {
+    std::string h = std::string("\0\0\0\x18", 4) + "ftypisom" + bytes('x', 12);
+    for (int shift = 24; shift >= 0; shift -= 8) h += (char)((mdat >> shift) & 0xFF);
+    return h + "mdat" + bytes('x', 24);
+}
+
+// No zeros, and no power of two long: a byte from another place, or from a hole, shows.
+std::string filmBlock() {
+    std::string b(999983, ' ');
+    for (size_t i = 0; i < b.size(); i++) b[i] = (char)(1 + (i * 7 + i / 251) % 255);
+    return b;
+}
+
+}  // namespace
+
+// The extractor reads a film's start, its index at the end, then the film from the start.
+TEST_F(HlsFetchTest, AFilmWithItsIndexCloseBehindKeepsItsBeginning) {
+    constexpr int64_t kMiB = 1024 * 1024;
+    const std::string head = filmHead((uint32_t)(40 * kMiB)), block = filmBlock();
+    RouteServer s([&](const std::string&, const std::string&) {
+        Reply r;
+        r.body = head;
+        r.block = block;
+        r.streamBytes = 42 * kMiB;
+        r.blockDelayMs = 0;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/film.mp4"));
+    ASSERT_TRUE(h.start());
+    char buf[4096];
+    for (const int64_t at : {(int64_t)0, 41 * kMiB, 2 * kMiB, 20 * kMiB}) {
+        ssize_t n = 0;
+        for (int tries = 0; n == 0 && tries < 1000; tries++) {
+            n = h.readAt((off64_t)at, buf, sizeof buf);
+            if (n == 0) usleep(5000);
+        }
+        ASSERT_GT(n, 0) << at;
+        for (ssize_t i = 0; i < n; i++) {
+            const size_t o = (size_t)(at + i);
+            ASSERT_EQ(buf[i], o < head.size() ? head[o] : block[(o - head.size()) % block.size()]) << o;
+        }
+    }
+}
+
+TEST_F(HlsFetchTest, AFilmWithItsIndexFarBehindIsRefusedAtOnce) {
+    const std::string head = filmHead(100u * 1024 * 1024);
+    RouteServer s([&](const std::string&, const std::string&) {
+        Reply r;
+        r.body = head;
+        r.block = bytes('f', 65536);
+        r.streamBytes = -1;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    const auto t0 = std::chrono::steady_clock::now();
+    NanoHls h(s.url("/film.mp4"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "");
+    EXPECT_TRUE(h.finished());
+    EXPECT_EQ(h.produced(), 0);
+    EXPECT_LT(msSince(t0), 10000);
+}
+
+// What was given back to the drive reads as the end, never as zeros.
+TEST_F(HlsFetchTest, WhatIsGivenBackIsNotReadAsZeros) {
+    constexpr int64_t kMiB = 1024 * 1024;
+    RouteServer s([](const std::string&, const std::string&) {
+        Reply r;
+        r.block = bytes('f', 1024 * 1024);
+        r.streamBytes = -1;
+        r.blockDelayMs = 0;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/channel"));
+    ASSERT_TRUE(h.start());
+    std::string buf(65536, '\0');
+    const auto t0 = std::chrono::steady_clock::now();
+    ssize_t n = 0;
+    while ((n = h.readAt((off64_t)(90 * kMiB), &buf[0], buf.size())) == 0 && msSince(t0) < 20000) usleep(5000);
+    ASSERT_GT(n, 0);
+    // The fetcher gives it back with the next bytes that come; a drive that cannot keeps them right.
+    const auto t1 = std::chrono::steady_clock::now();
+    while ((n = h.readAt((off64_t)(2 * kMiB), &buf[0], buf.size())) >= 0 && msSince(t1) < 3000) {
+        ASSERT_EQ(buf.substr(0, (size_t)n), bytes('f', (size_t)n));
+        usleep(5000);
+    }
+    // The beginning stays, up to its edge.
+    n = h.readAt((off64_t)(kMiB - 100), &buf[0], buf.size());
+    ASSERT_GE(n, 100);
+    EXPECT_EQ(buf.substr(0, (size_t)n), bytes('f', (size_t)n));
+}

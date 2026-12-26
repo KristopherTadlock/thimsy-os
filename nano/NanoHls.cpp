@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#include <algorithm>
 #include <mutex>
 #include <vector>
 
@@ -52,6 +53,9 @@ static const int64_t kPunchMargin   = 4LL * 1024 * 1024;
 // forward reader - 64 MB on /data is trivial and removes any risk of reading into a freed hole.
 static const int64_t kPunchMarginIptv = 64LL * 1024 * 1024;
 static const int64_t kPunchStep     = 8LL * 1024 * 1024;
+// A film whose index stands farther behind than this cannot be played as it comes in: its beginning would
+// have to stay on the drive until the index is there, twice (picture and sound).
+static const int64_t kIndexFarthest = kPunchMarginIptv;
 // How far the fetcher runs ahead of the reader: a film comes far faster than it plays, a paused channel
 // goes on, and all of it would land on the drive that holds the settings (256 MiB on Linux).
 static const int64_t kAheadMost  = 32LL * 1024 * 1024;
@@ -147,6 +151,10 @@ ssize_t NanoHls::readAt(off64_t offset, void* buffer, size_t size) {
     size_t avail = (size_t)(prod - offset);
     size_t n = avail < size ? avail : size;
     ssize_t got = pread(mReadFd, buffer, n, (off_t)offset);
+    if (got > 0 && offset < mPunchedTo.load() && offset + got > kPunchKeepHead) {
+        if (offset >= kPunchKeepHead) return -1;   // given back to the drive: the end, not zeros
+        got = (ssize_t)(kPunchKeepHead - offset);
+    }
     if (got > 0) {
         int64_t end = offset + got;
         int64_t cur = mReadFrontier.load();
@@ -162,7 +170,8 @@ void NanoHls::maybePunch() {
     // Both IPTV and radio free the consumed prefix so /data stays bounded (KEEP_SIZE preserves the
     // logical offsets so reads remain valid). Radio uses a tight margin (raw forward reader); IPTV
     // keeps a larger margin behind the read frontier for the TS extractor's look-back, while there is room.
-    int64_t start = (mPunchedTo < kPunchKeepHead) ? kPunchKeepHead : mPunchedTo;
+    const int64_t before = mPunchedTo.load();
+    int64_t start = (before < kPunchKeepHead) ? kPunchKeepHead : before;
     int64_t target = mReadFrontier.load() - kPunchMargin;
     if (target - start < kPunchStep) return;            // punch in steps to limit syscalls
     if (!mDirectHint && freeBytes() >= kRoomShort) {
@@ -170,8 +179,9 @@ void NanoHls::maybePunch() {
         if (target - start < kPunchStep) return;
     }
     int64_t len = target - start;
-    if (fallocate(mWriteFd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, start, len) == 0)
-        mPunchedTo = target;
+    mPunchedTo.store(target);   // first: readAt looks here after its read
+    if (fallocate(mWriteFd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, start, len) != 0)
+        mPunchedTo.store(before);
 }
 
 int64_t NanoHls::freeBytes() const {
@@ -180,10 +190,11 @@ int64_t NanoHls::freeBytes() const {
     return (int64_t)v.f_bavail * (int64_t)v.f_frsize;
 }
 
-void NanoHls::waitForReader() {
+void NanoHls::waitForReader(std::chrono::steady_clock::time_point goneAt) {
     while (!mStop.load()) {
         const int64_t ahead = mProduced.load() - mWanted.load();
         if (ahead <= kAheadLeast || (ahead <= kAheadMost && freeBytes() >= kRoomShort)) return;
+        if (std::chrono::steady_clock::now() > goneAt) mMissed.store(true);
         usleep(20000);
         maybePunch();   // the reader goes on: what it leaves behind makes room
     }
@@ -226,9 +237,14 @@ bool NanoHls::fetchSegment(const std::string& url, const mediafetch::ByteRange& 
     return mProduced.load() > before;
 }
 
-void NanoHls::streamDirect(const std::string& url) {
+void NanoHls::streamDirect(const std::string& url, const std::string& head) {
     // A non-playlist URL: stream the raw media straight through (a channel's .ts, a film's .mp4) on one
     // connection. When it ends the player says so.
+    if (mediafetch::indexBehindFilm(head) > kIndexFarthest) {
+        HLOGW("NanoHls: the film's index is at its end, not playable as a stream: %s", logUrl(url).c_str());
+        setDone();
+        return;
+    }
     appendBytes(mediafetch::request(url, mediafetch::kIptvUserAgent, kDirectMaxTimeSec), /*paced=*/true);
     setDone();
 }
@@ -281,7 +297,7 @@ void NanoHls::fetchThread() {
     if (list.body.empty()) { HLOGW("NanoHls: empty fetch for %s", logUrl(mUrl).c_str()); setDone(); return; }
 
     if (!mediafetch::looksLikePlaylist(list.body)) {
-        if (mDirectHint) streamContinuous(mUrl); else streamDirect(mUrl);   // direct media stream
+        if (mDirectHint) streamContinuous(mUrl); else streamDirect(mUrl, list.body);   // direct media stream
         return;
     }
 
@@ -301,6 +317,7 @@ void NanoHls::fetchThread() {
 
     // Media playlist loop (VOD: fetch all then done; live: re-poll for new segments). Every poll asks
     // playlistUrl again, not the address it was sent on to: that one may be good for a short time only.
+    auto listAt = std::chrono::steady_clock::now();   // when `list` came
     int64_t lastSeq = -1;
     int emptyPolls = 0;
     std::string map;   // the #EXT-X-MAP that is in the file
@@ -325,13 +342,16 @@ void NanoHls::fetchThread() {
         if (lastSeq < 0) lastSeq = pl.mediaSeq + (int64_t)mediafetch::firstSegment(pl) - 1;
 
         bool fetchedAny = false;
+        double upTo = 0.0;   // the list's seconds up to this segment's end: about as long as a server keeps it
         for (size_t i = 0; i < pl.segments.size(); i++) {
             const mediafetch::Segment& seg = pl.segments[i];
+            upTo += seg.seconds;
             int64_t seq = pl.mediaSeq + (int64_t)i;
             if (seq <= lastSeq) continue;
             encrypted = seg.encrypted;
             if (encrypted) break;
-            waitForReader();
+            waitForReader(pl.endList ? std::chrono::steady_clock::time_point::max()
+                                     : listAt + std::chrono::seconds((int64_t)std::min(std::max(upTo, 0.0), 1e6)));
             if (mStop.load()) break;
             if (!seg.mapUri.empty()) {
                 const std::string need = seg.mapUri + "@" + std::to_string(seg.mapRange.first);
@@ -351,7 +371,10 @@ void NanoHls::fetchThread() {
         // pace at ~2s (or one target-duration); short enough for live, light on the server
         for (int s = 0; s < 4 && !mStop.load(); s++) usleep(500000);
         mediafetch::Text next = fetchText(playlistUrl, /*playlistOnly=*/true);
-        if (next.whole && mediafetch::looksLikePlaylist(next.body)) list = std::move(next);
+        if (mediafetch::takesOver(next, lastSeq)) {
+            list = std::move(next);
+            listAt = std::chrono::steady_clock::now();
+        }
     }
     setDone();
 }

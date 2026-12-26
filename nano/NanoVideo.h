@@ -67,6 +67,9 @@ public:
     // worker publishing mHls (atomic acquire/release).
     void requestOpenCancel();
     bool openCanceled() const { return mCancel.load(std::memory_order_relaxed); }
+    // The channel opened by openAsyncRunUrl went on without the picture (NanoHls::missed). Render thread, not
+    // while an open runs.
+    bool streamMissed() const;
 
     // "Fed" mode: the picture is decoded from access units pushed by an external demuxer
     // (NanoTsDemux) instead of NanoVideo's own AMediaExtractor. This is how a .ts plays:
