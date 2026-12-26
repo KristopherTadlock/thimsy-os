@@ -304,17 +304,20 @@ void MouseMode::follow(const std::vector<OutEvent>& evs) {
 }
 
 void MouseMode::comboKeys(const std::vector<KeyEdge>& edges, bool allowed, int64_t nowNs) {
+    bool pressed = false;  // Select or R1, in this report
     for (const KeyEdge& e : edges) {
         if (e.code == BTN_SELECT) selectHeld_ = e.down;
         else if (e.code == BTN_TR) r1Held_ = e.down;
+        else continue;
+        pressed = pressed || e.down;
     }
-    if (selectHeld_ && r1Held_ && allowed) {
-        if (comboSince_ < 0) {
-            comboSince_ = nowNs;
-            comboFired_ = false;
-        }
-    } else {
+    if (!selectHeld_ || !r1Held_ || !allowed) {
         comboSince_ = -1;
+        comboFired_ = false;
+    } else if (pressed) {
+        // Only a press starts the hold: with both held since before it was allowed (in the Quick Menu, at the
+        // home), another button's edge does not.
+        comboSince_ = nowNs;
         comboFired_ = false;
     }
 }

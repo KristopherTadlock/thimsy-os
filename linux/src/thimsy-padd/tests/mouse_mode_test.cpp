@@ -270,6 +270,23 @@ TEST(MouseMode, TheComboHeldTwoSeconds) {
     EXPECT_FALSE(m.takeToggle(7000 * kMs));
 }
 
+// Another button's press or release neither starts the hold again nor ends it.
+TEST(MouseMode, OtherButtonsLeaveTheComboAlone) {
+    MouseMode m;
+    m.configure(twoSticks(), true);
+    m.comboKeys({{BTN_SELECT, true}, {BTN_TR, true}}, false, 0);  // held before it was allowed
+    m.comboKeys({{BTN_SOUTH, true}}, true, 100 * kMs);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    EXPECT_FALSE(m.takeToggle(5000 * kMs));
+    m.comboKeys({{BTN_SELECT, false}}, true, 5100 * kMs);
+    m.comboKeys({{BTN_SELECT, true}}, true, 5200 * kMs);
+    m.comboKeys({{BTN_SOUTH, false}}, true, 6000 * kMs);
+    EXPECT_EQ(m.nextDeadlineNs(), 7200 * kMs);
+    EXPECT_TRUE(m.takeToggle(7200 * kMs));
+    m.comboKeys({{BTN_SOUTH, true}}, true, 7300 * kMs);
+    EXPECT_FALSE(m.takeToggle(9900 * kMs));  // once per hold
+}
+
 // A pad that goes with a button of the combo held lets nobody finish it with the other button.
 TEST(MouseMode, AComboKeyWhosePadWentIsNotHeld) {
     MouseMode m;
@@ -783,9 +800,16 @@ TEST(RouterMouseMode, TheComboDoesNothingInTheQuickMenu) {
     EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
     a.router->tick(2100 * kMs);
     EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
-    // Closed with both still held: nothing; pressed again, it works.
+    // Closed with both still held: nothing, also when the button that closed it is let go only now or another one
+    // is pressed; pressed again, it works.
+    a.key(BTN_EAST, 1, 2900);
     ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 3000 * kMs));
+    a.key(BTN_EAST, 0, 3100);
+    a.key(BTN_SOUTH, 1, 3200);
+    a.key(BTN_SOUTH, 0, 3300);
+    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
     a.router->tick(6000 * kMs);
+    EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
     EXPECT_FALSE(a.router->mouse().active());
     a.key(BTN_TR, 0, 6100);
     a.key(BTN_TR, 1, 6200);
