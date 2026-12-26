@@ -888,6 +888,11 @@ TEST(Cgroup, TheFakeTree) {
     // The child's join writes "0" into the cgroup's cgroup.procs.
     EXPECT_TRUE(CgroupTree::joinSelf((t.gameDir(10) + "/cgroup.procs").c_str()));
     EXPECT_EQ(readAt(t.gameDir(10) + "/cgroup.procs"), "0");
+    // From outside, the pid; a cgroup that is not there says why.
+    EXPECT_TRUE(CgroupTree::moveIn(t.gameDir(10), 4321));
+    EXPECT_EQ(readAt(t.gameDir(10) + "/cgroup.procs"), "4321");
+    EXPECT_FALSE(CgroupTree::moveIn(t.gameDir(11), 4321));
+    EXPECT_EQ(errno, ENOENT);
     removeTree(root);
 }
 
@@ -1009,6 +1014,9 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     EXPECT_TRUE(hasEntry(services.spawned[1].env, "THIMSY_RESCUE_SOCK=/run/thimsy/rescue.sock"));
     bool gotFd = false;
     EXPECT_EQ(stageRecv(&gotFd), "spawned " + std::to_string(game));
+    // The game is in its cgroup by then, put there by the session (this child never joins by itself):
+    // the stage takes an empty one for a game that has ended.
+    EXPECT_EQ(readAt(cg("/launch-1/game/cgroup.procs")), std::to_string(game));
     EXPECT_TRUE(gotFd);   // the pidfd (Linux 5.3+)
     EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(game));
     EXPECT_EQ(services.jailCalls, 2);   // the stage and the game each get Nano's eMMC jail
@@ -1307,7 +1315,19 @@ TEST(LaunchPortDevices, GuardedUntilNoLaunchedProgramIsLeft) {
     EXPECT_FALSE(launch::guardsPortDevices(true, false, false));
 }
 
+TEST_F(LaunchTest, NanoIsGivenTimeToEndASoftwareFrame) {
+    startHost();   // with the software driver's environment
+    EXPECT_EQ(send("1:launch"), "");
+    services.clock += launch::kNanoExitWaitSoftwareMs - 1;
+    host->tick();
+    EXPECT_EQ(services.cancels, 0);
+    services.clock += 1;
+    host->tick();
+    EXPECT_EQ(services.cancels, 1);
+}
+
 TEST_F(LaunchTest, NanoThatDoesNotExitDropsTheLaunch) {
+    services.gpuEnv.clear();   // a hardware driver
     startHost();
     EXPECT_EQ(send("1:launch"), "");
     services.clock += 4999;
@@ -2443,7 +2463,7 @@ TEST_F(KeepRunningTest, ACopyThatDiesAsNanoStaysIsNotListedAgain) {
     parkIt(a);
     EXPECT_EQ(send("2:launch"), "");
     services.endChild(a.game, SIGKILL);
-    services.clock += launch::kNanoExitWaitMs;
+    services.clock += launch::kNanoExitWaitSoftwareMs;
     host->tick();
     EXPECT_EQ(services.answers.back(), "2:error:Nano did not exit");
     EXPECT_EQ(key("sys.thimsy.launch.parked"), "");

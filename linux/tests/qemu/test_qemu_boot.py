@@ -87,6 +87,7 @@ NANO_LOG = "/run/thimsy/log/nano/nano.log"
 WIZARD_STARTED = "NanoMenu: setup wizard started"
 FIRST_FLIP = "NanoMenu AHB flip #0 "
 LANGUAGE_CHOSEN = "NanoMenu: applied system locale "
+GAMES_READ = "NanoMenu: background scan thread complete"
 # Settings > Display > Screen Timeout; its "Never" is INT_MAX.
 SCREEN_TIMEOUT = "persist.thimsy.system.screen_off_timeout"
 E9_APPEND = "root=/dev/vda3 rootfstype=erofs ro gpt init=/init console=ttyAMA0"
@@ -122,12 +123,20 @@ def shell_output(lines: List[str], tag: str) -> Optional[Tuple[int, List[str]]]:
 def egl_faults(lines: List[str]) -> List[str]:
     """The lines of Nano's log that say the display could not be set up: Mesa's ("virtio_gpu: driver
     missing", "DRI2: failed to create screen"), Nano's EGL setup, and a buffer the card did not take.
+    GBM looks for virtio-gpu's own driver too, which the software pack does not have, and then takes
+    the software one: that line is none when Nano's GBM device comes after it.
     A refused AB24 is none: DrmBuffersGbm.cpp asks virtio-gpu for it once, then goes on to XR24
     (CU-FIRST-BOOT-2)."""
     bad = re.compile(r"driver missing|failed to create (?:\w+ )?screen|\begl\w*\b.*\bfail"
                      r"|\bADDFB2 (?!of AB24 ).*\bfail|\bgbm_\w+\((?!.* AB24 ).*\bfail"
                      r"|DRM zero-copy \(.*(?:missing|no DRM fd|dma-buf image failed)", re.I)
-    return [line for line in lines if bad.search(line)]
+    faults: List[str] = []
+    for line in lines:
+        if "ThimsyDrmGbm: gbm device on DRM fd" in line and faults and "driver missing" in faults[-1]:
+            faults.pop()
+        elif bad.search(line):
+            faults.append(line)
+    return faults
 
 
 def mounts_of(mounts: List[str], dev: str) -> List[Tuple[str, str]]:
@@ -538,7 +547,11 @@ class QemuBootTest(unittest.TestCase):
         root.run("thimsy-prop set sys.thimsy.session.request 95:restart-nano")
         self.console.wait(FIRST_FLIP, TIMEOUT, mark)
         self.assertEqual([line for line in root.nano_log(mark) if WIZARD_STARTED in line], [])
-        self.drawn_picture("home", 240)
+        self.drawn_picture("home-first", 240)
+        # Its first frame comes before the games are read.
+        self.console.wait(GAMES_READ, TIMEOUT, mark)
+        time.sleep(30)
+        self.drawn_picture("home", 60)
 
     def test_10_root_orders(self) -> None:
         for kind in ("standalone", "app"):
@@ -689,6 +702,9 @@ class ConsoleTest(unittest.TestCase):
                 "NanoMenu AHB flip #0 slot=0 sync=glFinish: wait=2us", "NanoMenu: setup wizard started",
                 "netlink: failed to open the socket", "EGL: 1.5, softpipe"]
         self.assertEqual(egl_faults(good + bad), bad)
+        gbm = "ThimsyDrmGbm: gbm device on DRM fd 9 (drm)"
+        self.assertEqual(egl_faults([bad[0], "netlink: ready", gbm, bad[0], gbm]), [])
+        self.assertEqual(egl_faults([bad[0], bad[0], gbm, bad[1], gbm]), [bad[0], bad[1]])
 
     def test_mounts(self) -> None:
         mounts = ["/dev/root / erofs ro 0 0", "/dev/vda4 /storage ext4 rw,noatime 0 0",
@@ -741,6 +757,7 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn(WIZARD_STARTED, text("nano/NanoMenuSetupWizard.cpp"))
         self.assertIn("NanoMenu AHB flip #%d ", text("nano/NanoMenuDrm.cpp"))
         self.assertIn(LANGUAGE_CHOSEN, text("nano/NanoMenuStrings.cpp"))
+        self.assertIn(GAMES_READ, "".join(p.read_text(encoding="utf-8") for p in sorted((REPO / "nano").glob("*.cpp"))))
         self.assertIn('"%s"' % SCREEN_TIMEOUT, text("nano/platform/linux/Settings.cpp"))
 
 

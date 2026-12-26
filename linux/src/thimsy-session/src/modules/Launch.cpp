@@ -438,6 +438,12 @@ namespace {
 using namespace launch;
 namespace keeprule = android::keeprule;
 
+// The GPU pack draws in software (gpu.json's env, tools/gpu_pack.py): every wait on a frame is longer.
+bool softwareGpu(const Context& ctx) {
+    const std::vector<std::string> gpu = ctx.gpuEnvironment();
+    return std::find(gpu.begin(), gpu.end(), "LIBGL_ALWAYS_SOFTWARE=1") != gpu.end();
+}
+
 enum TimerId { kTimerNanoExit = 1, kTimerSpawnWait, kTimerReap, kTimerReplace, kTimerParkedReap, kTimerMemPoll, kTimerThen };
 enum FdId { kFdChannel = 1, kFdParkedChannel, kFdPressure };
 
@@ -1242,7 +1248,7 @@ std::string LaunchModule::holdNano(Context& ctx) {
         ctx.log("launch refused: " + why);
         return "error:" + why;
     }
-    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, kNanoExitWaitMs);
+    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, softwareGpu(ctx) ? kNanoExitWaitSoftwareMs : kNanoExitWaitMs);
     return "";
 }
 
@@ -1270,7 +1276,7 @@ std::string LaunchModule::resumeParked(Context& ctx, const Request& r, size_t i)
         ctx.log("resume refused: " + why);
         return "error:" + why;
     }
-    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, kNanoExitWaitMs);
+    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, softwareGpu(ctx) ? kNanoExitWaitSoftwareMs : kNanoExitWaitMs);
     return "";
 }
 
@@ -1409,9 +1415,7 @@ void LaunchModule::startLaunch(Context& ctx) {
             failStart(ctx, err);
             return;
         }
-        const std::vector<std::string> gpu = ctx.gpuEnvironment();
-        const bool software = std::find(gpu.begin(), gpu.end(), "LIBGL_ALWAYS_SOFTWARE=1") != gpu.end();
-        ctx.setTimerIn(kTimerSpawnWait, software ? kSpawnWaitSoftwareMs : kSpawnWaitMs);
+        ctx.setTimerIn(kTimerSpawnWait, softwareGpu(ctx) ? kSpawnWaitSoftwareMs : kSpawnWaitMs);
         answer(ctx, "ok");
         return;
     }
@@ -1555,6 +1559,12 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     if (pid <= 0) {
         fail(err, "cannot start " + a_.spec.argv[0]);
         return -1;
+    }
+    // Before the stage hears of the game: it takes a game whose cgroup is empty for one that has ended,
+    // and the child joins only after its mounts (childSetup). The child's own join stays, for a move
+    // that fails here.
+    if (a_.hasCgroup && !CgroupTree::moveIn(tree_.gameDir(a_.n), pid) && errno != ESRCH) {
+        ctx.log("the game " + std::to_string(pid) + " is not in its cgroup yet: " + strerror(errno));
     }
     a_.gamePid = pid;
     a_.gameSpawned = true;
@@ -2481,7 +2491,7 @@ void LaunchModule::onTimer(Context& ctx, int id) {
         case kTimerNanoExit:
             if (phase_ != Phase::WaitingForNano) return;
             ctx.cancelLaunch();
-            ctx.log("Nano did not exit within 5 s of its launch request: the launch is dropped");
+            ctx.log("Nano did not exit in time after its launch request: the launch is dropped");
             answer(ctx, "error:Nano did not exit");
             {
                 const Active asked = a_;

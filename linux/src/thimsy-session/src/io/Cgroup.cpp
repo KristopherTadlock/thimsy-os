@@ -336,15 +336,29 @@ bool CgroupTree::removeDir(const std::string& dir, std::string* err) const {
     return true;
 }
 
-bool CgroupTree::joinSelf(const char* procsPath) {
-    int fd = open(procsPath, O_WRONLY | O_TRUNC | O_CLOEXEC);
+namespace {
+
+// One write to a cgroup.procs; errno is the write's. Async-signal-safe.
+bool writeProcs(const char* procsPath, const char* text, size_t len) {
+    const int fd = open(procsPath, O_WRONLY | O_TRUNC | O_CLOEXEC);
     if (fd < 0) return false;
     ssize_t n;
     do {
-        n = write(fd, "0", 1);
+        n = write(fd, text, len);
     } while (n < 0 && errno == EINTR);
+    const int e = errno;
     close(fd);
-    return n == 1;
+    errno = e;
+    return n == static_cast<ssize_t>(len);
+}
+
+}  // namespace
+
+bool CgroupTree::joinSelf(const char* procsPath) { return writeProcs(procsPath, "0", 1); }
+
+bool CgroupTree::moveIn(const std::string& dir, pid_t pid) {
+    const std::string text = std::to_string(pid);
+    return writeProcs((dir + "/cgroup.procs").c_str(), text.data(), text.size());
 }
 
 }  // namespace session

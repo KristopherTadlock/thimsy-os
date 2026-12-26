@@ -105,6 +105,9 @@ class CgroupTree {
     // In a forked child before exec, as root: moves the calling process into the cgroup whose
     // cgroup.procs path is given (writes "0"). Async-signal-safe (open, write, close only).
     static bool joinSelf(const char* procsPath);
+    // Moves a process into dir from outside, as root (its pid into cgroup.procs). False with errno:
+    // ESRCH when it has ended.
+    static bool moveIn(const std::string& dir, pid_t pid);
 
  private:
     std::string mount_;

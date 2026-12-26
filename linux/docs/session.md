@@ -696,7 +696,9 @@ The kind is the definition's, never the file's alone (step 1). All have `no_new_
 capability. A launch whose user cannot be taken, or whose views (below) cannot be made, is refused:
 nothing falls back to `nano`. `launch-<n>/game` with its `cgroup.procs`, `cgroup.threads`,
 `cgroup.subtree_control`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` is given to `nano`, for
-the stage. Each process joins its cgroup as root, before it drops.
+the stage. Each process joins its cgroup as root, before it drops. The session also moves the game
+in itself, before it answers `spawned`: the child gets there only after its mounts, and the stage
+takes an empty `game` for a game that has ended (CU-FIRST-BOOT-13).
 
 The stage cannot signal another user's game, so it asks on the launch channel: `signal term`,
 `signal cont` or `signal kill`, and the session signals the process group of that launch's own game.

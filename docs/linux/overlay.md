@@ -430,7 +430,7 @@ Only the game's process commits: its own flips, and the hook's menu-only commits
    - opens no card in `kms` mode;
    - forks `nano --overlay` with `RLIMIT_RTPRIO` 2. The overlay starts parked: no XMB is built, it creates `/run/thimsy/overlay.sock`, and it waits in `poll()` on the tap, `stage.sock`, the overlay socket and the store watch;
    - sends `spawn` on the launch channel (with a software driver, after the overlay's `card-free`: CU-FIRST-BOOT-3), with the RetroArch stdin pipe's read end (RetroArch only) and the write end of a pipe for the game's stderr;
-   - the session forks the game into `launch-<n>/game`, in its own session and process group (`setsid`), as `nano` with `uinput` added only for a port, `RLIMIT_RTPRIO` 0, and the definition's environment plus the variables in 4.2. It writes `sys.thimsy.game.pid` and returns the pid and a pidfd;
+   - the session forks the game into `launch-<n>/game`, in its own session and process group (`setsid`), as `nano` with `uinput` added only for a port, `RLIMIT_RTPRIO` 0, and the definition's environment plus the variables in 4.2. It moves the game into its cgroup itself before it answers (CU-FIRST-BOOT-13), writes `sys.thimsy.game.pid` and returns the pid and a pidfd;
    - the stage writes `sys.thimsy.stage.display` and keeps the stderr pipe (copied to the launch log).
 5. The game opens the card as its first opener and becomes master, as in D4. At its first mode set and flip, the hook records the fd and the CRTC, connects to the overlay socket and exchanges the menu buffers (2A.3). The overlay writes `sys.thimsy.overlay.path`.
 

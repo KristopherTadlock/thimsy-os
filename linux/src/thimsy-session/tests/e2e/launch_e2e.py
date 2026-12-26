@@ -151,8 +151,9 @@ class ALaunchThroughTheStage(LaunchCase):
         self.assertEqual(self.prop("sys.thimsy.game.definition"), "fakeemu")
         # Each joined its own cgroup before exec ("0" into cgroup.procs).
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/stage/cgroup.procs"), "0")
-        wait_for(self.game_line, what="the game's own note")   # the stage may hear of the game before it joined
-        self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
+        # The game is put there by the session too, before the stage hears of it: whichever wrote last.
+        self.assertIn(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), ("0", str(game)))
+        wait_for(self.game_line, what="the game's own note")   # the stage may hear of the game before its exec
         self.assertEqual(self.game_line(),
                          "fake-game /storage/G/a.rom SDL_VIDEODRIVER=kmsdrm OVERLAY=/run/thimsy/overlay.sock "
                          "GALLIUM=softpipe LIBGL=1 LANG=en_US.UTF-8")
@@ -321,7 +322,7 @@ class ALaunchWithNoStage(LaunchCase):
         self.assertIn("SDL_VIDEODRIVER=kmsdrm", self.game_line())
         self.assertEqual(self.ran("thimsy-stage"), [])
         self.assertEqual(self.prop("sys.thimsy.stage.pid"), "")
-        self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
+        self.assertIn(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), ("0", str(game)))
         self.sync()
         self.assertEqual(self.nano_starts(), 1)
         os.killpg(game, signal.SIGTERM)
