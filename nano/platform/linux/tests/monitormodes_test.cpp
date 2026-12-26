@@ -19,11 +19,13 @@
 // modes, and a trial as Nano's worker and render thread run it (the worker waits; the render thread
 // splashes again).
 
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -32,6 +34,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -43,6 +46,30 @@ using nanolinux::monitormodes::DrmMode;
 using nanolinux::monitormodes::Env;
 using nanolinux::monitormodes::Output;
 namespace mm = nanolinux::monitormodes;
+
+namespace {
+
+// The files and folders synced while a test listens (StoredMeansOnTheDisk), in order, and whether the
+// target was in place by then.
+struct Synced {
+    std::string target;
+    std::vector<std::pair<std::string, bool>> paths;
+};
+Synced* gSynced = nullptr;
+
+}  // namespace
+
+// In place of libc's for this program: the same call, noted.
+extern "C" int fsync(int fd) {
+    if (gSynced != nullptr) {
+        char path[PATH_MAX];
+        const ssize_t n = readlink(("/proc/self/fd/" + std::to_string(fd)).c_str(), path, sizeof(path));
+        struct stat sb;
+        gSynced->paths.emplace_back(std::string(path, n > 0 ? (size_t)n : 0),
+                                    stat(gSynced->target.c_str(), &sb) == 0);
+    }
+    return (int)syscall(SYS_fsync, fd);
+}
 
 namespace {
 
@@ -809,4 +836,31 @@ TEST(MonitorModes, MainScreenAsksTheSession) {
     EXPECT_STREQ(nanoscreen::mainRefusalMessage(out), "Wait a moment, then try again");
     EXPECT_FALSE(nanoscreen::displayCallAnswered(false, out));   // the session may still make the swap: Nano reverts it
     EXPECT_FALSE(mm::mainCommand("try panel", nullptr, &out));
+}
+
+// A mode that hangs the device as it is set: the player holds the power button, and the next start must
+// find the applying mark, or the same mode hangs it again. So a write is on the disk when it returns: the
+// file is synced, renamed, and then its folder is synced, which puts the rename there.
+TEST(MonitorModes, StoredMeansOnTheDisk) {
+    char made[] = "/tmp/monitormodes-sync-XXXXXX";
+    ASSERT_NE(nullptr, mkdtemp(made));
+    char real[PATH_MAX];
+    ASSERT_NE(nullptr, realpath(made, real));
+    const std::string dir = real;
+    Synced synced;
+    synced.target = dir + "/monitor-modes";
+    gSynced = &synced;
+    const bool ok = Env::real()->writeFile(synced.target, "applying k\n");
+    gSynced = nullptr;
+    EXPECT_TRUE(ok);
+    ASSERT_EQ(2u, synced.paths.size());
+    EXPECT_NE(dir, synced.paths[0].first);   // the temporary file, before the rename
+    EXPECT_FALSE(synced.paths[0].second);
+    EXPECT_EQ(dir, synced.paths[1].first);
+    EXPECT_TRUE(synced.paths[1].second);
+    std::string text;
+    EXPECT_TRUE(Env::real()->readFile(synced.target, &text));
+    EXPECT_EQ("applying k\n", text);
+    unlink(synced.target.c_str());
+    rmdir(dir.c_str());
 }

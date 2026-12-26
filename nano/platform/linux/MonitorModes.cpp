@@ -108,7 +108,9 @@ class RealEnv : public Env {
     }
     bool writeFile(const std::string& path, const std::string& text) override {
         makeParent(path);
-        if (android::atomicfile::writeFile(path, text)) return true;
+        // The folder too: a mode that hangs the device at once is what the applying mark is for, and ext4
+        // writes a rename up to 5 s later. A few writes for each monitor, none while it just runs.
+        if (android::atomicfile::writeFile(path, text, 0644, android::atomicfile::Sync::Folder)) return true;
         ALOGW("%s: not written: %s", path.c_str(), strerror(errno));
         return false;
     }

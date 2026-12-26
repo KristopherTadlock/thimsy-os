@@ -77,7 +77,8 @@ class Env {
     virtual int64_t nowMs() = 0;
     // A file's bytes; false when it can't be read.
     virtual bool readFile(const std::string& path, std::string* out) = 0;
-    // Written whole (a temporary file renamed over it), its folder made; false on a failure.
+    // Written whole (a temporary file renamed over it), its folder made, and on the disk once this
+    // returns; false on a failure.
     virtual bool writeFile(const std::string& path, const std::string& text) = 0;
     virtual void removeFile(const std::string& path) = 0;
     virtual void setProp(const char* key, const std::string& value) = 0;
