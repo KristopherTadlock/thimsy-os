@@ -6,8 +6,9 @@
 # 1. the game's process group (TERM, 3 s, KILL);
 # 2. the deferred services, in reverse order (rcD stop: sound state saved);
 # 3. every other process (TERM, at most 5 s, KILL), so /storage is not busy;
-# 4. sync; unmount the drives under /storage, then /storage itself; a mount
-#    that will not go is remounted read-only.
+# 4. sync; unmount the drives under /storage (and the new games drive where
+#    D60firstboot fills it, when it is still there), then /storage itself; a
+#    mount that will not go is remounted read-only.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 thimsy_log rcK "shutdown"
@@ -79,7 +80,7 @@ mounts=
 if [ -r "$R/proc/mounts" ]; then
 	while read -r _dev mnt _rest; do
 		case $mnt in
-		/storage/*) mounts="$mnt $mounts" ;;
+		/storage/* | /run/thimsy/boot/firstboot.seed) mounts="$mnt $mounts" ;;
 		esac
 	done < "$R/proc/mounts"
 fi

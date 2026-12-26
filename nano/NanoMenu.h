@@ -42,6 +42,7 @@
 
 #include "NanoFolderLister.h"
 #include "NanoFrameFlag.h"
+#include "NanoLibraryRead.h"
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
 #include "NanoThreadPriority.h"   // nanoThreadNormalPriority
@@ -7132,6 +7133,7 @@ private:
     std::atomic<bool> mBgScanResultReady;     // set by thread, cleared by render loop
     std::atomic<bool> mBgScanThreadRunning;   // true while thread is active
     bool mBgScanAgain = false;                // a rescan was asked for while one was running
+    LibraryRead mLibraryRead;                 // whether "no games" can be said yet (NanoLibraryRead.h)
     int64_t mBgScanLastMs = 0;                // when the last scan's results were taken (elapsedRealtime), 0 = none yet
     void bgScanThreadFunc(std::vector<XmbSystem> systems);   // the thread entry point, on copies of the systems
 

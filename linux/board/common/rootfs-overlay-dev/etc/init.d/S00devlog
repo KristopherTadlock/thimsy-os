@@ -66,7 +66,15 @@ protect_emmc() {
 
 copy_logs() {
 	dmesg > "$OUT/dmesg.new" 2>/dev/null && mv "$OUT/dmesg.new" "$OUT/dmesg.txt"
-	cp -R "$R/run/thimsy/log" "$R/run/thimsy/boot" "$OUT/" 2>/dev/null
+	cp -R "$R/run/thimsy/log" "$OUT/" 2>/dev/null
+	# boot/'s files only: D60firstboot mounts the new games drive on a folder in
+	# it while it copies the pack-in games there. Copying that folder too kept the
+	# drive in use, so it was not unmounted and not used until the next start
+	# (CU-FIRST-BOOT-20), and put the games in the logs.
+	mkdir -p "$OUT/boot"
+	for f in "$R"/run/thimsy/boot/*; do
+		[ -f "$f" ] && cp "$f" "$OUT/boot/"
+	done 2>/dev/null
 	{
 		cat "$R/proc/uptime" "$R/proc/cmdline" "$R/proc/mounts" "$R/proc/partitions" "$R/proc/modules"
 		cat "$R/proc/bus/input/devices" "$R/proc/asound/cards"
