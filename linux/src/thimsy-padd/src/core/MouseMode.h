@@ -12,24 +12,25 @@
 // guard (NanoMenu::mouseModeHomeGuard) turns the switch off there. The speeds are Nano's Mouse Mode
 // rows (persist.gammaos.gamepad.mouse_*, the defaults and lists Nano offers).
 //
-// The controls are nano-144's browser controls' pointer half (README "Browser controls"; gammapad's
-// own MouseMode.cpp is not in this repo):
-//   - the right stick moves the pointer (Stick Speed, px per 16 ms at full tilt, by the square of the tilt);
-//     on a device whose own pad has only a left stick, that one does too (a right stick is then a
-//     controller's). A device with no stick (the RG ARC) has a controller's two, as Android has them;
-//   - the d-pad moves it too (D-Pad Speed), faster the longer it is held, up to Boost (1.5x to 4x)
-//     after 1 s (on a device with no stick also with D-Pad to Analog on: Router::builtInXform);
-//   - the left stick scrolls (Scroll Speed, tenths of a wheel notch per 16 ms at full tilt), where it does
-//     not move the pointer;
-//   - the bottom face button and R2 are the left button, the left face button and L2 the right one
-//     (each held to drag).
-// Those inputs leave Thimsy Gamepad while it is on; every other button still reaches the game. The sticks'
-// dead zones, their curve and Scroll Speed's unit are those of gammapad's MouseMode.cpp.
+// The controls are those of gammapad's MouseMode.cpp, each button by its position (gamepad.rst's codes, after
+// ABXY Swap):
+//   - the left stick moves the pointer (Stick Speed, px per 16 ms at full tilt, by the square of the tilt),
+//     and so does the d-pad (D-Pad Speed), on the RG ARC the only pointer there is;
+//   - the right stick scrolls (Scroll Speed, tenths of a wheel notch per 16 ms at full tilt). Without one
+//     nothing scrolls: Android has no other way either;
+//   - the bottom face button is the left mouse button and the top one the right, each held to drag;
+//   - the right face button is Back: KEY_BACK on Thimsy Keys, held as long as it is, as Browser Mode's;
+//   - the left face button held makes the pointer Boost times as fast (1.5x to 4x), not the wheel.
+// Nothing else of Thimsy Gamepad reaches the game while it is on. What does not come through here as a pad
+// event works on: the function button and every hotkey (the merger's key hook hears them first), volume and the
+// taps on Thimsy Keys, a gamepad button a Custom Button Action taps (Router::tapPad: it is the game's, as on
+// Android), and the menu's tap. The device's own Back button is not one of these controls and
+// still goes to the game (configure).
 //
 // Pure: Thimsy Gamepad's output events in (Router::emitPad), what the game and the mouse get out, and
 // the motion on a 16 ms tick while something moves. A switch in either direction is clean for the
-// game: turning on lets go of what it consumes and centres its axes; turning off gives the game the
-// axes as they are now, and a key held across a switch is dropped until it is let go.
+// game: turning on lets go of what it holds and centres its axes; turning off lets the mouse and Back go
+// and gives the game the axes as they are now, and a key held across a switch is dropped until it is let go.
 #pragma once
 
 #include <cstdint>
@@ -63,28 +64,28 @@ class MouseMode {
  public:
     static constexpr int64_t kTickNs = 16000000;        // the pointer's step
     static constexpr int64_t kComboNs = 2000000000;     // Select + R1 held
-    static constexpr int64_t kBoostRampNs = 1000000000; // the d-pad reaches Boost
     // Dead zones, of each axis' half range (gammapad's).
     static constexpr double kPointerDeadZone = 4096.0 / 32767.0;
     static constexpr double kWheelDeadZone = 6000.0 / 32767.0;
 
-    // Thimsy Gamepad's layout (its axes' ranges). rightStick: the right stick is the pointer and the left
-    // one scrolls; false on a device whose own pad has only a left stick, which is the pointer as well.
-    void configure(const Layout& layout, bool rightStick);
+    // Thimsy Gamepad's layout (its keys and its axes' ranges). back: the code the device's own Back button has
+    // there (PadSpec::back; -1: it has none), which is let through.
+    void configure(const Layout& layout, int back = -1);
     void setConfig(const MouseConfig& c) { cfg_ = c; }
     const MouseConfig& config() const { return cfg_; }
 
     bool active() const { return active_; }
-    // Turns it on or off. Out: on, the game's releases and centred axes (Dev::Pad); off, the mouse's
-    // releases (Dev::Mouse) and the game's axes as they are now. Nothing when it does not change.
+    // Turns it on or off. Out: on, the game's releases and centred axes (Dev::Pad); off, the releases of the
+    // mouse (Dev::Mouse) and Back (Dev::Keys) and the game's axes as they are now. Nothing when it does not change.
     void setActive(bool on, int64_t nowNs, std::vector<OutEvent>* out);
 
     // Thimsy Gamepad's events, about to be written: what it consumes is taken out (with a face
-    // button's source tag and a report left empty), and the clicks it makes are added (Dev::Mouse).
+    // button's source tag and a report left empty), and what its buttons do is added (Dev::Mouse, Dev::Keys).
     // Every other device's events pass. The state of what it consumes is followed on or off.
     void filter(std::vector<OutEvent>* evs, int64_t nowNs);
-    // Thimsy Gamepad's events while Browser Mode takes them before filter() can see them: only what is held
-    // and where the axes are is followed, so Mouse Mode knows the pad as it is when it comes on next.
+    // Thimsy Gamepad's events that are no press for Mouse Mode (Browser Mode takes them before filter() can see
+    // them, or the pad's settings change with the mode): only what is held and where the axes are is followed,
+    // so Mouse Mode knows the pad as it is when it next turns on or off.
     void follow(const std::vector<OutEvent>& evs);
 
     // Player 1's key edges (the key hook's): the combo. allowed: Controller Bindings on and a game in
@@ -101,36 +102,24 @@ class MouseMode {
     // The next step or the combo's time; -1 when nothing moves and no combo is held.
     int64_t nextDeadlineNs() const;
 
-    // Whether Thimsy Gamepad's event is one Mouse Mode takes (layout permitting).
-    bool consumes(uint16_t type, uint16_t code) const;
-
  private:
     struct Axis {
         int32_t min = 0, max = 0, rest = 0;
         int32_t value = 0;
-        bool trigger = false;
     };
     double stickPart(uint16_t code) const;   // -1..1, from rest
-    double triggerPart(uint16_t code) const; // 0..1
     bool pushed(uint16_t x, uint16_t y, double deadZone) const;  // a stick, on either axis
-    void setButton(uint16_t button, uint16_t source, bool down, std::vector<OutEvent>* out);
-    void clickFromKey(uint16_t code, bool down, std::vector<OutEvent>* out);
-    void clickFromTrigger(uint16_t code, std::vector<OutEvent>* out);
+    bool down(uint16_t key) const;           // held, and pressed since the last switch
+    int dpad(uint16_t hat, uint16_t less, uint16_t more) const;  // -1, 0 or 1, from its hat or its keys
     bool moving() const;
-    void dpadChanged(int64_t nowNs);
-    bool dpadHeld() const;
 
     MouseConfig cfg_;
     bool active_ = false;
-    bool rightStick_ = true;
-    std::map<uint16_t, Axis> axes_;    // the consumed axes Thimsy Gamepad has
-    std::set<uint16_t> keys_;          // the consumed keys Thimsy Gamepad has
-    std::set<uint16_t> held_;          // consumed keys held now
+    std::map<uint16_t, Axis> axes_;    // Thimsy Gamepad's axes
+    std::set<uint16_t> keys_;          // its keys, but for the device's own Back
+    std::set<uint16_t> held_;          // keys held now
     std::set<uint16_t> suppressed_;    // held across a switch: dropped until let go
-    std::set<uint16_t> triggerLatched_;// trigger axes pulled across a switch: no click until let go
-    std::map<uint16_t, std::set<uint16_t>> buttons_;  // BTN_LEFT/BTN_RIGHT -> the inputs holding it
-    std::set<uint16_t> triggerDown_;   // trigger axes past the click point
-    int64_t dpadSince_ = -1;           // the d-pad pushed since (-1: not pushed)
+    std::set<uint16_t> pressed_;       // keys holding down a mouse button or Back
     int64_t nextStep_ = -1;
     double fx_ = 0, fy_ = 0, fw_ = 0, fh_ = 0;  // fractions carried between steps
     // The combo.

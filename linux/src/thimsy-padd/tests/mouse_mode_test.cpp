@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // Mouse Mode (core/MouseMode.h; DECISIONS.md CU-PADD-MOUSE-1 to 6): Nano's rows read with their
-// defaults; off, every event passes; turning on lets the game go of what it takes; the clicks, the
-// pointer from the right stick and the d-pad (Boost after 1 s), the wheel from the left stick, the
-// left stick as the pointer on a pad with one stick; turning off lets the mouse go and gives the game
-// its axes; the combo; and in the Router, on the ARC's pad with a fake host: only with a launch in
-// front, the device made and let go, Select + R1, Controller Bindings and padd's start.
+// defaults; off, every event passes; turning on lets the game go of all it holds; Android's controls (the
+// bottom button clicks, the top one right-clicks, the right one is Back, the left one held is Boost, the
+// left stick and the d-pad point, the right stick scrolls) and nothing else for the game; turning off lets
+// the mouse and Back go and gives the game its axes; the combo; and in the Router, on the ARC's pad with a
+// fake host: only with a launch in front, the device made and let go, Select + R1, Controller Bindings and
+// padd's start, the hotkeys, the menu and the keyboard, controllers plugged in, and the pad settings.
 #include "core/MouseMode.h"
 
 #include <linux/input.h>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "core/Router.h"
+#include "NanoPadTransform.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
 #include "thimsy/padd_protocol.h"
@@ -42,7 +44,8 @@ using S = std::vector<std::string>;
 
 Layout twoSticks() {
     Layout l;
-    l.padKeys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START};
+    l.padKeys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START,
+                 BTN_MODE, BTN_THUMBL, BTN_THUMBR};
     for (uint16_t a : {ABS_X, ABS_Y, ABS_RX, ABS_RY}) l.padAbs[a] = AbsInfo{0, kStickMin, kStickMax, 16, 128, 0};
     for (uint16_t a : {ABS_HAT0X, ABS_HAT0Y}) l.padAbs[a] = AbsInfo{0, -1, 1, 0, 0, 0};
     for (uint16_t a : {ABS_Z, ABS_RZ}) l.padAbs[a] = AbsInfo{0, kTriggerMin, kTriggerMax, 0, 0, 0};
@@ -63,9 +66,9 @@ S filtered(MouseMode& m, std::vector<OutEvent> evs, int64_t ms = 0) {
     return show(evs);
 }
 
-MouseMode on(bool rightStick = true) {
+MouseMode on() {
     MouseMode m;
-    m.configure(twoSticks(), rightStick);
+    m.configure(twoSticks());
     std::vector<OutEvent> out;
     m.setActive(true, 0, &out);
     return m;
@@ -111,7 +114,7 @@ TEST(MouseMode, NanosRowsAndTheirDefaults) {
 
 TEST(MouseMode, OffEverythingPasses) {
     MouseMode m;
-    m.configure(twoSticks(), true);
+    m.configure(twoSticks());
     EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 1), abs(ABS_RX, 20000)})),
               (S{"pad BTN_SOUTH 1", "pad ABS_RX 20000", "pad SYN_REPORT 0"}));
     std::vector<OutEvent> out;
@@ -120,144 +123,219 @@ TEST(MouseMode, OffEverythingPasses) {
     EXPECT_EQ(m.nextDeadlineNs(), -1);
 }
 
-TEST(MouseMode, WhatItTakes) {
-    MouseMode m;
-    m.configure(twoSticks(), true);
-    for (uint16_t k : {BTN_SOUTH, BTN_WEST, BTN_TL2, BTN_TR2}) EXPECT_TRUE(m.consumes(EV_KEY, k)) << k;
-    for (uint16_t k : {BTN_EAST, BTN_NORTH, BTN_TL, BTN_TR, BTN_SELECT, BTN_START}) EXPECT_FALSE(m.consumes(EV_KEY, k)) << k;
-    for (uint16_t a : {ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_HAT0X, ABS_HAT0Y, ABS_Z, ABS_RZ}) EXPECT_TRUE(m.consumes(EV_ABS, a));
-    EXPECT_FALSE(m.consumes(EV_KEY, BTN_DPAD_UP));  // this pad's d-pad is a hat
-}
-
 TEST(MouseMode, TurningOnLetsTheGameGo) {
     MouseMode m;
-    m.configure(twoSticks(), true);
-    filtered(m, batch({key(BTN_SOUTH, 1), abs(ABS_RX, 30000), abs(ABS_Z, 200)}));
+    m.configure(twoSticks());
+    filtered(m, batch({key(BTN_SOUTH, 1), key(BTN_TR, 1), key(BTN_SELECT, 1), abs(ABS_X, 30000), abs(ABS_Z, 200)}));
     std::vector<OutEvent> out;
     m.setActive(true, 0, &out);
-    EXPECT_EQ(show(out), (S{"pad BTN_SOUTH 0", "pad ABS_Z 0", "pad ABS_RX 0", "pad SYN_REPORT 0"}));
-    // The bottom button held across the switch never clicks, and its release is the game's no more.
-    EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 0)})), S{});
-    // The trigger pulled across the switch clicks only after it is let go.
-    EXPECT_EQ(filtered(m, batch({abs(ABS_Z, 255)})), S{});
-    EXPECT_EQ(filtered(m, batch({abs(ABS_Z, 0)})), S{});
-    EXPECT_EQ(filtered(m, batch({abs(ABS_Z, 255)})), (S{"mouse BTN_RIGHT 1", "mouse SYN_REPORT 0"}));
+    EXPECT_EQ(show(out), (S{"pad BTN_SOUTH 0", "pad BTN_TR 0", "pad BTN_SELECT 0", "pad ABS_X 0", "pad ABS_Z 0",
+                            "pad SYN_REPORT 0"}));
+    // What was held across the switch does nothing, and its release is the game's no more.
+    EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 0), key(BTN_TR, 0), key(BTN_SELECT, 0), abs(ABS_Z, 0)})), S{});
+    EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 1)})), (S{"mouse BTN_LEFT 1", "mouse SYN_REPORT 0"}));
 }
 
-TEST(MouseMode, ClicksAndTheRestOfThePad) {
+// gammapad's BTN_A, BTN_Y and BTN_B, by their positions.
+TEST(MouseMode, TheBottomButtonClicksAndDrags) {
     MouseMode m = on();
     EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 1)})), (S{"mouse BTN_LEFT 1", "mouse SYN_REPORT 0"}));
-    EXPECT_EQ(filtered(m, batch({key(BTN_TR2, 1)})), S{});  // the left button is already down
-    EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 0)})), S{});
-    EXPECT_EQ(filtered(m, batch({key(BTN_TR2, 0)})), (S{"mouse BTN_LEFT 0", "mouse SYN_REPORT 0"}));
-    EXPECT_EQ(filtered(m, batch({key(BTN_WEST, 1)})), (S{"mouse BTN_RIGHT 1", "mouse SYN_REPORT 0"}));
-    EXPECT_EQ(filtered(m, batch({key(BTN_WEST, 0)})), (S{"mouse BTN_RIGHT 0", "mouse SYN_REPORT 0"}));
-    // R2 as an axis: past half travel, then under 40 %.
-    EXPECT_EQ(filtered(m, batch({abs(ABS_RZ, 100)})), S{});
-    EXPECT_EQ(filtered(m, batch({abs(ABS_RZ, 140)})), (S{"mouse BTN_LEFT 1", "mouse SYN_REPORT 0"}));
-    EXPECT_EQ(filtered(m, batch({abs(ABS_RZ, 110)})), S{});
-    EXPECT_EQ(filtered(m, batch({abs(ABS_RZ, 90)})), (S{"mouse BTN_LEFT 0", "mouse SYN_REPORT 0"}));
-    // Every other button is the game's.
-    EXPECT_EQ(filtered(m, batch({key(BTN_EAST, 1), key(BTN_START, 1)})),
-              (S{"pad BTN_EAST 1", "pad BTN_START 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(filtered(m, batch({abs(ABS_X, kStickMax)})), S{});  // moved with it held: a drag
+    EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 0)})), (S{"mouse BTN_LEFT 0", "mouse SYN_REPORT 0"}));
+}
+
+TEST(MouseMode, TheTopButtonRightClicks) {
+    MouseMode m = on();
+    EXPECT_EQ(filtered(m, batch({key(BTN_NORTH, 1)})), (S{"mouse BTN_RIGHT 1", "mouse SYN_REPORT 0"}));
+    EXPECT_EQ(filtered(m, batch({key(BTN_NORTH, 0)})), (S{"mouse BTN_RIGHT 0", "mouse SYN_REPORT 0"}));
+}
+
+TEST(MouseMode, TheRightButtonIsBack) {
+    MouseMode m = on();
+    EXPECT_EQ(filtered(m, batch({key(BTN_EAST, 1)})), (S{"keys KEY_BACK 1", "keys SYN_REPORT 0"}));
+    EXPECT_EQ(filtered(m, batch({key(BTN_EAST, 0)})), (S{"keys KEY_BACK 0", "keys SYN_REPORT 0"}));
+}
+
+TEST(MouseMode, TheLeftButtonHeldIsBoostForTheStickAndTheDpad) {
+    MouseMode m = on();
+    EXPECT_EQ(filtered(m, batch({key(BTN_WEST, 1)})), S{});
+    EXPECT_EQ(m.nextDeadlineNs(), -1);  // on its own it moves nothing
+    filtered(m, batch({abs(ABS_X, kStickMax)}));
+    EXPECT_EQ(steps(m, 0, 0)[REL_X], 24);  // Stick Speed 12, Boost 2x
+    filtered(m, batch({key(BTN_WEST, 0)}));
+    EXPECT_EQ(steps(m, 16, 16)[REL_X], 12);
+    MouseMode d = on();
+    filtered(d, batch({key(BTN_WEST, 1), abs(ABS_HAT0Y, 1)}));
+    EXPECT_EQ(steps(d, 0, 0)[REL_Y], 12);  // D-Pad Speed 6
+}
+
+TEST(MouseMode, BoostLeavesTheWheelAlone) {
+    MouseMode m = on();
+    filtered(m, batch({key(BTN_WEST, 1), abs(ABS_RY, kStickMin)}));
+    EXPECT_EQ(steps(m, 0, 1000)[REL_WHEEL], 25);  // as without it (TheRightStickScrolls)
+}
+
+TEST(MouseMode, BoostHeldAcrossTheSwitchWaitsForANewPress) {
+    MouseMode m;
+    m.configure(twoSticks());
+    filtered(m, batch({key(BTN_WEST, 1)}));
+    std::vector<OutEvent> out;
+    m.setActive(true, 0, &out);
+    filtered(m, batch({abs(ABS_HAT0X, 1)}));
+    EXPECT_EQ(steps(m, 0, 0)[REL_X], 6);
+    filtered(m, batch({key(BTN_WEST, 0)}));
+    filtered(m, batch({key(BTN_WEST, 1)}));
+    EXPECT_EQ(steps(m, 16, 16)[REL_X], 12);
+}
+
+TEST(MouseMode, NothingElseReachesTheGame) {
+    MouseMode m = on();
+    for (uint16_t k : {BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR}) {
+        EXPECT_EQ(filtered(m, batch({key(k, 1)})), S{}) << k;
+        EXPECT_EQ(filtered(m, batch({key(k, 0)})), S{}) << k;
+    }
+    for (uint16_t a : {ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_HAT0X, ABS_HAT0Y}) {
+        EXPECT_EQ(filtered(m, batch({abs(a, 1)})), S{}) << a;
+        EXPECT_EQ(filtered(m, batch({abs(a, 0)})), S{}) << a;
+    }
+}
+
+TEST(MouseMode, TheTriggersClickNoMore) {
+    MouseMode m = on();
+    for (uint16_t a : {ABS_Z, ABS_RZ}) {
+        EXPECT_EQ(filtered(m, batch({abs(a, kTriggerMax)})), S{}) << a;
+        EXPECT_EQ(filtered(m, batch({abs(a, kTriggerMin)})), S{}) << a;
+    }
 }
 
 TEST(MouseMode, TheSourceTagGoesWithItsButton) {
-    MouseMode m = on();
     const OutEvent tag{Dev::Pad, EV_MSC, MSC_SERIAL, 1};
-    EXPECT_EQ(filtered(m, batch({tag, key(BTN_SOUTH, 1), tag, key(BTN_EAST, 1)})),
-              (S{"pad MSC_SERIAL 1", "pad BTN_EAST 1", "pad SYN_REPORT 0", "mouse BTN_LEFT 1", "mouse SYN_REPORT 0"}));
-    // Other devices' events pass whatever they are.
-    EXPECT_EQ(filtered(m, {OutEvent{Dev::Keys, EV_KEY, KEY_F1, 1}, OutEvent{Dev::Keys, EV_SYN, SYN_REPORT, 0}}),
-              (S{"keys KEY_F1 1", "keys SYN_REPORT 0"}));
+    MouseMode m = on();
+    EXPECT_EQ(filtered(m, batch({tag, key(BTN_SOUTH, 1), tag, key(BTN_WEST, 1)})),
+              (S{"mouse BTN_LEFT 1", "mouse SYN_REPORT 0"}));
+    MouseMode off;
+    off.configure(twoSticks());
+    EXPECT_EQ(filtered(off, batch({tag, key(BTN_SOUTH, 1)})),
+              (S{"pad MSC_SERIAL 1", "pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
 }
 
-TEST(MouseMode, TheRightStickMovesThePointer) {
+// Volume and the hotkeys' and the keyboard's keys (Thimsy Keys), and the menu's tap.
+TEST(MouseMode, OtherDevicesEventsPass) {
+    MouseMode m = on();
+    EXPECT_EQ(filtered(m, {OutEvent{Dev::Keys, EV_KEY, KEY_VOLUMEUP, 1}, OutEvent{Dev::Keys, EV_SYN, SYN_REPORT, 0},
+                           OutEvent{Dev::Tap, EV_KEY, BTN_SOUTH, 1}, OutEvent{Dev::Tap, EV_SYN, SYN_REPORT, 0}}),
+              (S{"keys KEY_VOLUMEUP 1", "keys SYN_REPORT 0", "tap BTN_SOUTH 1", "tap SYN_REPORT 0"}));
+}
+
+// A device's own Back button is none of Mouse Mode's controls: the game still gets it.
+TEST(MouseMode, TheDevicesOwnBackButtonStillReachesTheGame) {
+    Layout l = twoSticks();
+    l.padKeys.insert(KEY_BACK);
+    MouseMode m;
+    m.configure(l, KEY_BACK);
+    std::vector<OutEvent> out;
+    m.setActive(true, 0, &out);
+    EXPECT_EQ(filtered(m, batch({key(KEY_BACK, 1)})), (S{"pad KEY_BACK 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(filtered(m, batch({key(KEY_BACK, 0)})), (S{"pad KEY_BACK 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(filtered(m, batch({key(BTN_EAST, 1)})), (S{"keys KEY_BACK 1", "keys SYN_REPORT 0"}));
+}
+
+TEST(MouseMode, TheLeftStickMovesThePointer) {
     MouseMode m = on();
     EXPECT_EQ(m.nextDeadlineNs(), -1);
-    EXPECT_EQ(filtered(m, batch({abs(ABS_RX, kStickMax)}), 100), S{});
+    EXPECT_EQ(filtered(m, batch({abs(ABS_X, kStickMax)}), 100), S{});
     EXPECT_EQ(m.nextDeadlineNs(), 100 * kMs);  // the first step at once
     std::vector<OutEvent> out;
     m.tick(100 * kMs, &out);
     EXPECT_EQ(show(out), (S{"mouse REL_X 12", "mouse SYN_REPORT 0"}));  // Stick Speed at full tilt
     EXPECT_EQ(m.nextDeadlineNs(), 100 * kMs + MouseMode::kTickNs);
     // Inside the dead zone it stops.
-    filtered(m, batch({abs(ABS_RX, 3000)}), 110);
+    filtered(m, batch({abs(ABS_X, 3000)}), 110);
     out.clear();
     m.tick(116 * kMs, &out);
     EXPECT_TRUE(out.empty());
     EXPECT_EQ(m.nextDeadlineNs(), -1);
     // Half tilt is a quarter of the speed (the square of the tilt), and up is negative Y.
-    filtered(m, batch({abs(ABS_RX, 0), abs(ABS_RY, kStickMin / 2)}), 200);
+    filtered(m, batch({abs(ABS_X, 0), abs(ABS_Y, kStickMin / 2)}), 200);
     std::map<uint16_t, int> t = steps(m, 200, 200 + 15 * 16);
     EXPECT_EQ(t[REL_Y], -16 * 3);
-    EXPECT_EQ(t.count(REL_X), 0u);
+    EXPECT_EQ(t.count(REL_X) + t.count(REL_WHEEL), 0u);
 }
 
-TEST(MouseMode, TheDpadSpeedsUpToBoost) {
+TEST(MouseMode, TheDpadKeepsOneSpeedHoweverLongItIsHeld) {
     MouseMode m = on();
     filtered(m, batch({abs(ABS_HAT0X, 1)}), 0);
     std::vector<OutEvent> out;
     m.tick(0, &out);
     EXPECT_EQ(show(out), (S{"mouse REL_X 6", "mouse SYN_REPORT 0"}));  // D-Pad Speed
     out.clear();
-    m.tick(1000 * kMs, &out);  // held 1 s: Boost 2x
-    EXPECT_EQ(show(out), (S{"mouse REL_X 12", "mouse SYN_REPORT 0"}));
-    filtered(m, batch({abs(ABS_HAT0X, 0)}), 1010);
+    m.tick(3000 * kMs, &out);
+    EXPECT_EQ(show(out), (S{"mouse REL_X 6", "mouse SYN_REPORT 0"}));
+    filtered(m, batch({abs(ABS_HAT0X, 0)}), 3010);
     out.clear();
-    m.tick(1016 * kMs, &out);
+    m.tick(3016 * kMs, &out);
     EXPECT_TRUE(out.empty());
     EXPECT_EQ(m.nextDeadlineNs(), -1);
 }
 
-TEST(MouseMode, TheLeftStickScrolls) {
+TEST(MouseMode, TheRightStickScrolls) {
     MouseMode m = on();
-    filtered(m, batch({abs(ABS_Y, kStickMin)}), 0);  // up
+    filtered(m, batch({abs(ABS_RY, kStickMin)}), 0);  // up
     std::map<uint16_t, int> t = steps(m, 0, 1000);
     EXPECT_EQ(t.count(REL_X) + t.count(REL_Y), 0u);
     EXPECT_EQ(t[REL_WHEEL], 25);  // Scroll Speed 4: 0.4 of a notch in each of 63 steps
+    MouseMode h = on();
+    filtered(h, batch({abs(ABS_RX, kStickMax)}), 0);
+    t = steps(h, 0, 48);
+    EXPECT_EQ(t[REL_HWHEEL], 1);
+    EXPECT_EQ(t.count(REL_X) + t.count(REL_Y), 0u);
 }
 
 // A small push past the dead zone shows at once. With the speed counted from a 20 % dead zone's edge, a stick
 // at 21 % took 8 s to move the pointer one pixel and 20 s to turn the wheel one notch.
 TEST(MouseMode, ASlightTiltIsNotLost) {
     MouseMode m = on();
-    filtered(m, batch({abs(ABS_RX, 4000), abs(ABS_Y, 5900)}), 0);  // inside both dead zones: at rest
+    filtered(m, batch({abs(ABS_X, 4000), abs(ABS_RY, 5900)}), 0);  // inside both dead zones: at rest
     EXPECT_EQ(m.nextDeadlineNs(), -1);
-    filtered(m, batch({abs(ABS_RX, 5000)}), 0);
+    filtered(m, batch({abs(ABS_X, 5000)}), 0);
     std::map<uint16_t, int> t = steps(m, 0, 48);
     EXPECT_EQ(t[REL_X], 1);
     EXPECT_EQ(t.count(REL_WHEEL), 0u);
     MouseMode w = on();
-    filtered(w, batch({abs(ABS_Y, 6100)}), 0);
+    filtered(w, batch({abs(ABS_RY, 6100)}), 0);
     t = steps(w, 0, 208);
     EXPECT_EQ(t[REL_WHEEL], -1);
     EXPECT_EQ(t.count(REL_X) + t.count(REL_Y), 0u);
 }
 
-TEST(MouseMode, OneStickIsThePointer) {
-    MouseMode m = on(/*rightStick=*/false);
-    filtered(m, batch({abs(ABS_X, kStickMax)}), 0);
-    std::map<uint16_t, int> t = steps(m, 0, 0);
-    EXPECT_EQ(t[REL_X], 12);
-    EXPECT_EQ(t.count(REL_WHEEL), 0u);
+// Browser Mode takes the pad's events before filter(), and as it stops drops the release of what was held: the
+// next press is still a press.
+TEST(MouseMode, APressAfterAReleaseItNeverSawIsNotLost) {
+    MouseMode m = on();
+    m.follow(batch({key(BTN_SOUTH, 1)}));
+    std::vector<OutEvent> out;
+    m.setActive(false, 0, &out);
+    m.setActive(true, 0, &out);
+    EXPECT_EQ(show(out), S{});
+    EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 1)})), (S{"mouse BTN_LEFT 1", "mouse SYN_REPORT 0"}));
 }
 
 TEST(MouseMode, TurningOffLetsTheMouseGoAndGivesTheGameItsAxes) {
     MouseMode m = on();
-    filtered(m, batch({key(BTN_SOUTH, 1), abs(ABS_X, 20000)}));
+    filtered(m, batch({key(BTN_SOUTH, 1), key(BTN_EAST, 1), abs(ABS_X, 20000)}));
     std::vector<OutEvent> out;
     m.setActive(false, 0, &out);
-    EXPECT_EQ(show(out), (S{"mouse BTN_LEFT 0", "mouse SYN_REPORT 0", "pad ABS_X 20000", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(show(out), (S{"mouse BTN_LEFT 0", "mouse SYN_REPORT 0", "keys KEY_BACK 0", "keys SYN_REPORT 0",
+                            "pad ABS_X 20000", "pad SYN_REPORT 0"}));
     EXPECT_EQ(m.nextDeadlineNs(), -1);
-    // The game never saw the bottom button pressed: its release is dropped, the next press is the game's.
-    EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 0)})), S{});
+    // The game never saw the two buttons pressed: their releases are dropped, the next press is the game's.
+    EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 0), key(BTN_EAST, 0)})), S{});
     EXPECT_EQ(filtered(m, batch({key(BTN_SOUTH, 1)})), (S{"pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
 }
 
 TEST(MouseMode, TheComboHeldTwoSeconds) {
     MouseMode m;
-    m.configure(twoSticks(), true);
+    m.configure(twoSticks());
     m.comboKeys({{BTN_SELECT, true}, {BTN_TR, true}}, true, 0);
     EXPECT_EQ(m.nextDeadlineNs(), MouseMode::kComboNs);
     EXPECT_FALSE(m.takeToggle(1999 * kMs));
@@ -273,7 +351,7 @@ TEST(MouseMode, TheComboHeldTwoSeconds) {
 // Another button's press or release neither starts the hold again nor ends it.
 TEST(MouseMode, OtherButtonsLeaveTheComboAlone) {
     MouseMode m;
-    m.configure(twoSticks(), true);
+    m.configure(twoSticks());
     m.comboKeys({{BTN_SELECT, true}, {BTN_TR, true}}, false, 0);  // held before it was allowed
     m.comboKeys({{BTN_SOUTH, true}}, true, 100 * kMs);
     EXPECT_EQ(m.nextDeadlineNs(), -1);
@@ -290,7 +368,7 @@ TEST(MouseMode, OtherButtonsLeaveTheComboAlone) {
 // A pad that goes with a button of the combo held lets nobody finish it with the other button.
 TEST(MouseMode, AComboKeyWhosePadWentIsNotHeld) {
     MouseMode m;
-    m.configure(twoSticks(), true);
+    m.configure(twoSticks());
     m.comboKeys({{BTN_SELECT, true}}, true, 0);
     m.keysGone({BTN_SELECT, BTN_SOUTH});
     m.comboKeys({{BTN_TR, true}}, true, 100 * kMs);
@@ -328,6 +406,19 @@ class Host : public RouterHost {
     bool createPlayer(int, const Layout&, std::string*) override { return false; }
     void destroyPlayer(int) override {}
     void mouseDevice(bool on) override { calls.push_back(on ? "mouse made" : "mouse gone"); }
+    void chord(const ChordAction& a, int) override {
+        if (a.kind == ChordAction::Kind::Summon) calls.push_back("summon " + std::to_string(a.summon));
+        if (a.kind == ChordAction::Kind::Hotkey) calls.push_back("hotkey " + a.hotkey);
+        if (a.kind == ChordAction::Kind::Quit) calls.push_back("quit");
+        if (a.kind == ChordAction::Kind::GoHome) calls.push_back("go home");
+    }
+    // Whether the game got a press, or an axis off its rest, from Thimsy Gamepad.
+    bool gameGotAnything() const {
+        for (const std::string& x : calls) {
+            if (x.compare(0, 4, "pad ") == 0 && x.compare(x.size() - 2, 2, " 0") != 0) return true;
+        }
+        return false;
+    }
     bool has(const std::string& c) const {
         for (const std::string& x : calls) {
             if (x == c) return true;
@@ -339,33 +430,49 @@ class Host : public RouterHost {
 struct Arc {
     Host host;
     std::unique_ptr<Router> router;
-    int buttons = -1;
+    int buttons = -1, home = -1;
 
     explicit Arc(const std::string& active = "") {
         if (!active.empty()) host.store[pp::kMouseActiveKey] = active;
+        host.store[pp::kOverlayPathKey] = "a";  // Nano's menu can be shown over the game
         PadSpec s;
         std::string err;
         EXPECT_TRUE(loadPadSpec(padd_test::linuxDir() + "/board/rk3566/devices/anbernic-rg-arc-d.json", &s, &err)) << err;
         router.reset(new Router(s, &host));
         const PadSpec& spec = router->spec();
         buttons = spec.sourceIndex("gpio-keys-control");
+        home = spec.sourceIndex("adc-keys-home");
         std::vector<std::optional<SourceCaps>> caps(spec.sources.size());
         SourceCaps b;
-        b.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_SELECT, BTN_START, BTN_TL, BTN_TR};
+        b.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_SELECT, BTN_START, BTN_TL, BTN_TR,
+                  BTN_TL2, BTN_TR2, BTN_C, BTN_Z};
         caps[buttons] = b;
+        SourceCaps h;
+        h.keys = {BTN_BACK};
+        caps[home] = h;
         router->begin(0);
         router->attachPad(caps);
         router->padReady("event9", 0);
     }
-    void key(uint16_t code, int value, int64_t ms) {
+    void key(uint16_t code, int value, int64_t ms) { send(buttons, code, value, ms); }
+    // The function button, labelled F: the Anbernic button.
+    void fn(int value, int64_t ms) { send(home, BTN_BACK, value, ms); }
+    // In a game with Mouse Mode on.
+    void mouseOn() {
+        set(pp::kStagePidKey, "4242", 1);
+        set(pp::kMouseActiveKey, "1", 2);
+        ASSERT_TRUE(router->mouse().active());
+        host.calls.clear();
+    }
+    void send(int source, uint16_t code, int value, int64_t ms) {
         SourceEvent e;
-        e.source = buttons;
+        e.source = source;
         e.type = EV_KEY;
         e.code = code;
         e.value = value;
         router->padEvent(e, ms * kMs);
         SourceEvent syn;
-        syn.source = buttons;
+        syn.source = source;
         syn.type = EV_SYN;
         syn.code = SYN_REPORT;
         router->padEvent(syn, ms * kMs);
@@ -400,7 +507,8 @@ TEST(RouterMouseMode, OnlyWithALaunchInFront) {
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
     EXPECT_FALSE(a.host.has("pad BTN_SOUTH 1"));
     a.key(BTN_NORTH, 1, 20);
-    EXPECT_TRUE(a.host.has("pad BTN_NORTH 1"));
+    EXPECT_TRUE(a.host.has("mouse BTN_RIGHT 1"));
+    EXPECT_FALSE(a.host.has("pad BTN_NORTH 1"));
     // Its d-pad keys move the pointer.
     a.key(BTN_DPAD_RIGHT, 1, 25);
     EXPECT_FALSE(a.host.has("pad BTN_DPAD_RIGHT 1"));
@@ -515,7 +623,7 @@ void plug(Arc* a, const std::vector<uint16_t>& axes = {ABS_X, ABS_Y}) {
     n.vendor = 0x1234;
     n.product = 1;
     SourceCaps c;
-    c.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START};
+    c.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START};
     for (uint16_t axis : axes) c.abs[axis] = AbsInfo{0, kStickMin, kStickMax, 0, 0, 0};
     a->router->padArrived(0, n, c, 0);
     ASSERT_EQ(a->router->playerOf(0), Players::kBuiltIn);
@@ -594,28 +702,419 @@ TEST(RouterMouseMode, AControllersSticksAreAndroidsInTheBrowserOnAHandheldWithNo
 }
 
 TEST(RouterMouseMode, AControllersSticksPointAndScrollOnAHandheldWithNone) {
-    // The same in Mouse Mode, at the speed of its row: the left stick scrolls and moves no pointer.
+    // In Mouse Mode the other way round, as gammapad's: the left stick points, at the speed of its row, and
+    // the right one scrolls and moves no pointer. The controller's other buttons do nothing.
     Arc a;
     plug(&a, {ABS_X, ABS_Y, ABS_RX, ABS_RY});
-    a.set(pp::kStagePidKey, "4242", 1);
-    a.set(pp::kMouseStickSpeedKey, "30", 2);
-    a.set(pp::kMouseActiveKey, "1", 3);
-    ASSERT_TRUE(a.router->mouse().active());
-    send(&a, EV_ABS, ABS_RX, kStickMax, 10);
+    a.set(pp::kMouseStickSpeedKey, "30", 1);
+    a.mouseOn();
+    send(&a, EV_ABS, ABS_X, kStickMax, 10);
     a.router->tick(10 * kMs);
     EXPECT_TRUE(a.host.has("mouse REL_X 30"));
-    send(&a, EV_ABS, ABS_RX, 0, 20);
+    send(&a, EV_ABS, ABS_X, 0, 20);
+    a.router->tick(26 * kMs);
     a.host.calls.clear();
-    send(&a, EV_ABS, ABS_Y, kStickMax, 30);
+    send(&a, EV_ABS, ABS_RY, kStickMax, 30);
     // Scroll Speed 4: a notch about every third step.
     for (int step = 0; step <= 3; ++step) a.router->tick((30 + 16 * step) * kMs);
     EXPECT_TRUE(a.host.has("mouse REL_WHEEL -1"));
     for (const std::string& c : a.host.calls) EXPECT_NE(c.compare(0, 11, "mouse REL_Y"), 0) << c;
+    send(&a, EV_ABS, ABS_RY, 0, 90);
+    a.host.calls.clear();
+    for (uint16_t k : {BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_START}) {
+        send(&a, EV_KEY, k, 1, 100);
+        send(&a, EV_KEY, k, 0, 110);
+    }
+    EXPECT_FALSE(a.host.gameGotAnything());
+    EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
+    EXPECT_FALSE(a.host.has("mouse BTN_RIGHT 1"));
+    send(&a, EV_KEY, BTN_SOUTH, 1, 120);
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
+}
+
+TEST(RouterMouseMode, AControllerWithOneStickPointsWithItAndDoesNotScroll) {
+    Arc a;
+    plug(&a);  // ABS_X and ABS_Y only
+    a.mouseOn();
+    send(&a, EV_ABS, ABS_Y, kStickMax, 10);
+    for (int step = 0; step <= 3; ++step) a.router->tick((10 + 16 * step) * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_Y 12"));
+    for (const std::string& c : a.host.calls) EXPECT_EQ(c.find("WHEEL"), std::string::npos) << c;
+}
+
+TEST(RouterMouseMode, AControllerThatGoesLetsTheMouseGo) {
+    Arc a;
+    plug(&a);
+    a.mouseOn();
+    send(&a, EV_KEY, BTN_SOUTH, 1, 10);
+    send(&a, EV_KEY, BTN_EAST, 1, 11);
+    send(&a, EV_ABS, ABS_X, kStickMax, 12);
+    a.host.calls.clear();
+    a.router->padLeft(0, 20 * kMs);
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 0"));
+    EXPECT_TRUE(a.host.has("keys KEY_BACK 0"));
+    a.router->tick(28 * kMs);
+    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
+}
+
+// The RG ARC on its own: no sticks, six face buttons. The d-pad points, and as on Android nothing scrolls.
+TEST(RouterMouseMode, TheArcsButtonsByPosition) {
+    Arc a;
+    a.mouseOn();
+    const struct { uint16_t raw; const char* does; } buttons[] = {
+        {BTN_EAST, "mouse BTN_LEFT "},    // labelled B, the bottom one
+        {BTN_SOUTH, "keys KEY_BACK "},    // A, the right one
+        {BTN_NORTH, "mouse BTN_RIGHT "},  // X, the top one
+    };
+    int64_t ms = 10;
+    for (const auto& b : buttons) {
+        a.key(b.raw, 1, ms++);
+        EXPECT_TRUE(a.host.has(std::string(b.does) + "1")) << b.does;
+        a.key(b.raw, 0, ms++);
+        EXPECT_TRUE(a.host.has(std::string(b.does) + "0")) << b.does;
+    }
+    // Y, the left one: Boost.
+    a.key(BTN_WEST, 1, 100);
+    a.key(BTN_DPAD_DOWN, 1, 100);
+    a.router->tick(100 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_Y 12"));
+    a.key(BTN_DPAD_DOWN, 0, 101);
+    a.key(BTN_WEST, 0, 101);
+    EXPECT_FALSE(a.host.gameGotAnything());
+}
+
+TEST(RouterMouseMode, TheArcsOtherButtonsAreNotTheGames) {
+    Arc a;
+    a.mouseOn();
+    for (uint16_t k : {BTN_C, BTN_Z, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START}) {
+        a.key(k, 1, 10);
+        a.key(k, 0, 20);
+    }
+    EXPECT_FALSE(a.host.gameGotAnything());
+    for (const std::string& c : a.host.calls) EXPECT_NE(c.compare(0, 6, "mouse "), 0) << c;
+}
+
+TEST(RouterMouseMode, TheArcsDpadPointsEveryWayAndNothingScrolls) {
+    Arc a;
+    a.mouseOn();
+    int64_t ms = 10;
+    const struct { uint16_t key; const char* moves; } dpad[] = {{BTN_DPAD_UP, "mouse REL_Y -6"},
+                                                               {BTN_DPAD_DOWN, "mouse REL_Y 6"},
+                                                               {BTN_DPAD_LEFT, "mouse REL_X -6"},
+                                                               {BTN_DPAD_RIGHT, "mouse REL_X 6"}};
+    for (const auto& d : dpad) {
+        a.key(d.key, 1, ms);
+        a.router->tick(ms * kMs);
+        EXPECT_TRUE(a.host.has(d.moves)) << d.moves;
+        a.key(d.key, 0, ms + 1);
+        a.router->tick((ms + 16) * kMs);
+        ms += 100;
+    }
+    for (const std::string& c : a.host.calls) EXPECT_EQ(c.find("WHEEL"), std::string::npos) << c;
+    EXPECT_FALSE(a.host.gameGotAnything());
+}
+
+// ABXY Swap trades the buttons of each pair, as on Android.
+TEST(RouterMouseMode, AbxySwapMovesTheControls) {
+    Arc a;
+    a.set(pp::kSwapKey, "1", 1);
+    a.mouseOn();
+    a.key(BTN_EAST, 1, 10);  // the bottom one
+    EXPECT_TRUE(a.host.has("keys KEY_BACK 1"));
+    EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
+    a.key(BTN_SOUTH, 1, 11);  // the right one
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
+    a.key(BTN_WEST, 1, 12);  // the left one
+    EXPECT_TRUE(a.host.has("mouse BTN_RIGHT 1"));
+}
+
+// ---- what still works while it is on ----
+
+TEST(RouterMouseMode, TheAnbernicButtonStillOpensTheQuickMenu) {
+    Arc a;
+    a.mouseOn();
+    a.fn(1, 100);
+    a.fn(0, 200);
+    EXPECT_TRUE(a.host.has("summon 1"));
+    EXPECT_FALSE(a.host.gameGotAnything());
+}
+
+TEST(RouterMouseMode, TheAnbernicButtonsHotkeysStillWork) {
+    Arc a;
+    a.mouseOn();
+    a.fn(1, 100);
+    a.key(BTN_TR, 1, 200);  // R1: Save State
+    a.key(BTN_TR, 0, 300);
+    a.fn(0, 400);
+    EXPECT_TRUE(a.host.has("hotkey save_state"));
+    EXPECT_FALSE(a.host.gameGotAnything());
+}
+
+TEST(RouterMouseMode, TheHotkeyCombosHotkeysStillWork) {
+    Arc a;
+    a.mouseOn();
+    a.key(BTN_START, 1, 100);
+    a.key(BTN_SELECT, 1, 110);
+    a.key(BTN_TL, 1, 200);  // L1: Load State
+    a.key(BTN_TL, 0, 300);
+    EXPECT_TRUE(a.host.has("hotkey load_state"));
+    EXPECT_FALSE(a.host.gameGotAnything());
+}
+
+TEST(RouterMouseMode, TheHotkeyComboHeldStillQuits) {
+    Arc a;
+    a.mouseOn();
+    a.key(BTN_START, 1, 100);
+    a.key(BTN_SELECT, 1, 100);
+    a.router->tick(3100 * kMs);
+    EXPECT_TRUE(a.host.has("quit"));
+}
+
+// A device with a Back button of its own (the ARCs have none): let go it is the game's Back, held 3 s it goes to
+// Nano's menu, as with Mouse Mode off.
+TEST(RouterMouseMode, ADevicesOwnBackButtonStillGoesBackAndHome) {
+    PadSpec s;
+    std::string err;
+    ASSERT_TRUE(padd_test::parseSpec(
+        R"({"pad": {"producer": "padd",
+            "sources": [{"id": "p", "role": "buttons", "match": {"name": "p"}}],
+            "buttons": [{"source": "p", "code": "BTN_SOUTH", "to": "BTN_SOUTH"},
+                        {"source": "p", "code": "BTN_MODE", "to": "BTN_MODE"},
+                        {"source": "p", "code": "KEY_BACK", "to": "KEY_BACK"}],
+            "sticks": [],
+            "hotkey": {"button": "BTN_MODE", "back": "KEY_BACK"}}})",
+        &s, &err)) << err;
+    Host host;
+    Router router(s, &host);
+    SourceCaps c;
+    c.keys = {BTN_SOUTH, BTN_MODE, KEY_BACK};
+    std::vector<std::optional<SourceCaps>> caps(1);
+    caps[0] = c;
+    router.begin(0);
+    router.attachPad(caps);
+    router.padReady("event9", 0);
+    host.store[pp::kStagePidKey] = "4242";
+    host.store[pp::kMouseActiveKey] = "1";
+    router.applySettings(1 * kMs);
+    ASSERT_TRUE(router.mouse().active());
+    const auto back = [&router](int value, int64_t ms) {
+        SourceEvent e;
+        e.source = 0;
+        e.type = EV_KEY;
+        e.code = KEY_BACK;
+        e.value = value;
+        router.padEvent(e, ms * kMs);
+        SourceEvent syn;
+        syn.source = 0;
+        syn.type = EV_SYN;
+        syn.code = SYN_REPORT;
+        router.padEvent(syn, ms * kMs);
+    };
+    back(1, 100);
+    back(0, 200);
+    EXPECT_TRUE(host.has("pad KEY_BACK 1"));
+    EXPECT_TRUE(host.has("pad KEY_BACK 0"));
+    EXPECT_FALSE(host.has("go home"));
+    back(1, 1000);
+    for (int64_t ms = 1000; ms <= 4000; ms += 100) router.tick(ms * kMs);
+    EXPECT_TRUE(host.has("go home"));
+}
+
+// The menu takes the pad: what the mouse held is let go, the menu gets the buttons as they are and moves no
+// pointer, and a button held as it closes does not click.
+TEST(RouterMouseMode, TheQuickMenuHasThePadToItself) {
+    Arc a;
+    a.mouseOn();
+    a.key(BTN_EAST, 1, 10);
+    ASSERT_TRUE(a.host.has("mouse BTN_LEFT 1"));
+    a.key(BTN_DPAD_RIGHT, 1, 11);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 20 * kMs));
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 0"));
+    a.router->tick(27 * kMs);
+    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
+    a.key(BTN_EAST, 0, 30);
+    a.key(BTN_DPAD_RIGHT, 0, 31);
+    a.host.calls.clear();
+    a.key(BTN_EAST, 1, 40);
+    a.key(BTN_DPAD_DOWN, 1, 41);
+    EXPECT_TRUE(a.host.has("tap BTN_SOUTH 1"));
+    EXPECT_TRUE(a.host.has("tap ABS_HAT0Y 1"));
+    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
+    a.key(BTN_DPAD_DOWN, 0, 42);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 50 * kMs));
+    ASSERT_TRUE(a.router->mouse().active());
+    a.key(BTN_EAST, 0, 60);
+    EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
+    EXPECT_FALSE(a.host.gameGotAnything());
+    a.key(BTN_EAST, 1, 70);
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
+}
+
+TEST(RouterMouseMode, TheOnScreenKeyboardsKeysReachTheGame) {
+    Arc a;
+    a.mouseOn();
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 10 * kMs));
+    ASSERT_TRUE(a.router->tapRequest(7, std::string(pp::kTapKeyRequest) + std::to_string(KEY_ESC), 20 * kMs));
+    EXPECT_TRUE(a.host.has("keys KEY_ESC 1"));
+}
+
+// Custom Button Actions: a gamepad button one taps goes past Mouse Mode to the game, as gammapad's executeAction
+// writes it.
+namespace {
+
+// L1's action taps a gamepad button (its code in the rules' space).
+void l1Taps(Arc* a, const std::string& button) {
+    a->host.store["persist.gammaos.gamepad.act_count"] = "1";
+    a->host.store["persist.gammaos.gamepad.act0_code"] = "310";
+    a->host.store["persist.gammaos.gamepad.act0_s"] = "key=" + button;
+}
+
+// The events on Thimsy Gamepad, its reports' ends left out.
+std::vector<std::string> onPad(const Host& host) {
+    std::vector<std::string> out;
+    for (const std::string& c : host.calls) {
+        if (c.compare(0, 4, "pad ") == 0 && c.find("SYN_REPORT") == std::string::npos) out.push_back(c);
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST(RouterMouseMode, AButtonAnActionTapsReachesTheGame) {
+    Arc a;
+    l1Taps(&a, "315");  // Start
+    a.mouseOn();
+    a.key(BTN_TL, 1, 100);
+    EXPECT_EQ(onPad(a.host), std::vector<std::string>{"pad BTN_START 1"});
+    a.key(BTN_TL, 0, 120);
+    a.router->tick(199 * kMs);
+    EXPECT_EQ(onPad(a.host), std::vector<std::string>{"pad BTN_START 1"});
+    a.router->tick(200 * kMs);
+    EXPECT_EQ(onPad(a.host), (std::vector<std::string>{"pad BTN_START 1", "pad BTN_START 0"}));
+}
+
+TEST(RouterMouseMode, ATappedFaceButtonIsNoClickBackOrBoost) {
+    const struct { const char* rule; const char* pad; } buttons[] = {
+        {"304", "pad BTN_SOUTH "}, {"305", "pad BTN_EAST "}, {"307", "pad BTN_WEST "}, {"308", "pad BTN_NORTH "}};
+    for (const auto& b : buttons) {
+        Arc a;
+        l1Taps(&a, b.rule);
+        a.mouseOn();
+        a.key(BTN_TL, 1, 100);
+        a.key(BTN_DPAD_RIGHT, 1, 110);
+        a.router->tick(110 * kMs);
+        EXPECT_TRUE(a.host.has("mouse REL_X 6")) << b.rule;  // no Boost
+        a.key(BTN_DPAD_RIGHT, 0, 120);
+        a.key(BTN_TL, 0, 120);
+        a.router->tick(200 * kMs);
+        EXPECT_EQ(onPad(a.host), (std::vector<std::string>{std::string(b.pad) + "1", std::string(b.pad) + "0"}));
+        for (const char* c : {"mouse BTN_LEFT 1", "mouse BTN_RIGHT 1", "keys KEY_BACK 1"}) {
+            EXPECT_FALSE(a.host.has(c)) << b.rule << " " << c;
+        }
+    }
+}
+
+// The bottom button held as a click while an action taps it: the tap's release goes out (the player's never will),
+// and the click is held on.
+TEST(RouterMouseMode, ATapOfAButtonHeldAsAClickEnds) {
+    Arc a;
+    l1Taps(&a, "304");
+    a.mouseOn();
+    a.key(BTN_EAST, 1, 50);  // the bottom one
+    a.key(BTN_TL, 1, 100);
+    a.router->tick(200 * kMs);
+    EXPECT_EQ(onPad(a.host), (std::vector<std::string>{"pad BTN_SOUTH 1", "pad BTN_SOUTH 0"}));
+    EXPECT_FALSE(a.host.has("mouse BTN_LEFT 0"));
+    a.key(BTN_EAST, 0, 300);
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 0"));
+}
+
+// Mouse Mode turned off or on during a tap ends it there, so the button stays down on neither side.
+TEST(RouterMouseMode, ATapEndsAsTheModeSwitches) {
+    Arc a;
+    l1Taps(&a, "304");
+    a.mouseOn();
+    a.key(BTN_EAST, 1, 50);  // held across the switch: its release is not the game's
+    a.key(BTN_TL, 1, 100);
+    a.set(pp::kMouseActiveKey, "0", 150);
+    ASSERT_FALSE(a.router->mouse().active());
+    const std::vector<std::string> tap = {"pad BTN_SOUTH 1", "pad BTN_SOUTH 0"};
+    EXPECT_EQ(onPad(a.host), tap);
+    a.key(BTN_EAST, 0, 160);
+    a.key(BTN_TL, 0, 160);
+    a.router->tick(300 * kMs);
+    EXPECT_EQ(onPad(a.host), tap);
+
+    a.host.calls.clear();
+    a.key(BTN_TL, 1, 400);  // in the game now
+    a.set(pp::kMouseActiveKey, "1", 450);
+    ASSERT_TRUE(a.router->mouse().active());
+    a.router->tick(600 * kMs);
+    EXPECT_EQ(onPad(a.host), tap);
+    EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
+}
+
+// Off with Select + R1: both were kept from the game, and so are their releases.
+TEST(RouterMouseMode, TheComboThatTurnsItOffNeverReachesTheGame) {
+    Arc a;
+    a.mouseOn();
+    a.key(BTN_SELECT, 1, 100);
+    a.key(BTN_TR, 1, 100);
+    a.router->tick(2100 * kMs);
+    ASSERT_FALSE(a.router->mouse().active());
+    a.key(BTN_TR, 0, 2200);
+    a.key(BTN_SELECT, 0, 2200);
+    for (const std::string& c : a.host.calls) EXPECT_NE(c.compare(0, 4, "pad "), 0) << c;
+    a.key(BTN_TR, 1, 2300);
+    EXPECT_TRUE(a.host.has("pad BTN_TR 1"));
+}
+
+// ---- the pad settings that wait for it, as in gammapad's InputTransformer ----
+
+TEST(RouterMouseMode, GlobalSensitivityLeavesThePointerAlone) {
+    Arc a;
+    plug(&a);
+    a.set(android::padxform::kSensitivityKey, "-3", 1);  // the sticks at half
+    a.mouseOn();
+    send(&a, EV_ABS, ABS_X, kStickMax, 10);
+    a.router->tick(10 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 12"));
+}
+
+TEST(RouterMouseMode, WithAnalogToDpadTheStickIsStillThePointer) {
+    Arc a;
+    plug(&a);
+    a.set(android::padxform::kAnalogToDpadKey, "1", 1);
+    a.mouseOn();
+    send(&a, EV_ABS, ABS_X, kStickMax, 10);
+    a.router->tick(10 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 12"));  // Stick Speed, not the d-pad's 6
+    // Off with it still pushed: the game's d-pad again.
+    a.set(pp::kMouseActiveKey, "0", 20);
+    EXPECT_TRUE(a.host.has("pad ABS_HAT0X 1"));
+    EXPECT_EQ(stickX(a.host), "0");
+}
+
+// The stick pushed right is the bottom button for games. In Mouse Mode it only points, and turning it off with
+// the stick held neither clicks nor presses the button in the game.
+TEST(RouterMouseMode, AxisToButtonDoesNotClick) {
+    Arc a;
+    plug(&a);
+    a.set(android::padxform::kAxisButtonsKey, "0:304:50:40", 1);
+    a.mouseOn();
+    send(&a, EV_ABS, ABS_X, kStickMax, 10);
+    a.router->tick(10 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 12"));
+    a.set(pp::kMouseActiveKey, "0", 20);
+    send(&a, EV_ABS, ABS_X, 0, 30);
+    EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
+    EXPECT_FALSE(a.host.gameGotAnything());
+    send(&a, EV_ABS, ABS_X, kStickMax, 40);
+    EXPECT_TRUE(a.host.has("pad BTN_SOUTH 1"));
 }
 
 TEST(RouterMouseMode, WithDpadToAnalogTheArcsDpadStillMovesThePointer) {
-    // The ARC's d-pad plays the left stick for games. In Mouse Mode that stick is the wheel, and nothing on
-    // the handheld would move the pointer.
+    // The ARC's d-pad plays the left stick for games. In Mouse Mode it is the d-pad, at its own speed.
     Arc a;
     a.set(pp::kStagePidKey, "4242", 1);
     a.set(pp::kDpadToAnalogKey, "1", 2);
