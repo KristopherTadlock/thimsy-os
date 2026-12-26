@@ -113,7 +113,7 @@ MULTI = {
 # Writes in folders games write (ROOT-ORDERS-8), and the places no link may lead them into.
 SHARED_FILES = ("NanoSharedFiles.h", "platform/seams/PrivatePlaces.h")
 # Headers a MULTI program needs beyond ENGINE_HEADERS (the real NanoI18n.h, not the stand-in).
-MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h") + SHARED_FILES,
+MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h", "NanoTextDirection.h") + SHARED_FILES,
                  "filejob": SHARED_FILES, "hakuxsetup": ("NanoHakuxSetup.h",),
                  "malisx2up": ("NanoMaliSx2Upgrade.h", "NanoJson.h")}
 # The button map's per-emulator readers (gammaos_nano_unit_tests' NanoButtonMapReaders_test, run here

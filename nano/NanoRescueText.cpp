@@ -129,9 +129,8 @@ struct Text::Impl {
         lib = nullptr;
     }
 
-    static std::string visual(const std::string& s) {
-        return nanoTextHasRtl(s.c_str()) ? nanoBidiVisual(s) : s;
-    }
+    // Also a text with no Arabic or Hebrew in it: a direction mark has no glyph.
+    static std::string visual(const std::string& s) { return nanoBidiVisual(s); }
 
     FT_Face faceFor(char32_t cp) {
         for (auto& f : faces)

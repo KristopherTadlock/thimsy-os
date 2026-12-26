@@ -7542,8 +7542,8 @@ private:
     // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
     // textForDisplay. Only strings whose bytes can carry RTL or zero-width
     // codepoints land here. Cleared wholesale past a size backstop because
-    // OSK typing feeds it unbounded user text.
-    std::unordered_map<std::string, std::string> mBidiCache;
+    // OSK typing feeds it unbounded user text. [1] is for an Arabic or Hebrew Nano.
+    std::unordered_map<std::string, std::string> mBidiCache[2];
 
     // Text shader (per-vertex color for emoji support)
     GLuint mTextProgram;

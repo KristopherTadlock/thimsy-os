@@ -83,6 +83,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoTextDirection.h"   // textForDisplay's cache per reading direction
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
@@ -5218,15 +5219,17 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
 // (nanoBidiVisual in NanoBidi.cpp) runs once per distinct string, not per
 // frame. Returned pointers stay valid across rehash (values are node-stable);
 // the wholesale clear() only runs between lookups, never while a caller still
-// holds the pointer within one draw call.
+// holds the pointer within one draw call. A text can read differently in an Arabic or Hebrew Nano,
+// so these languages have a cache of their own (the language picker switches between the two).
 const char* NanoMenu::textForDisplay(const char* str) {
     const unsigned char* p = (const unsigned char*)str;
     while (*p && *p < 0xD6) p++;
     if (!*p) return str;
-    auto it = mBidiCache.find(str);
-    if (it == mBidiCache.end()) {
-        if (mBidiCache.size() > 4096) mBidiCache.clear();   // OSK user text backstop
-        it = mBidiCache.emplace(str, nanoBidiVisual(str)).first;
+    auto& cache = mBidiCache[nanoLanguageIsRtl() ? 1 : 0];
+    auto it = cache.find(str);
+    if (it == cache.end()) {
+        if (cache.size() > 4096) cache.clear();   // OSK user text backstop
+        it = cache.emplace(str, nanoBidiVisual(str)).first;
     }
     return it->second.c_str();
 }

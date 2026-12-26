@@ -1412,7 +1412,9 @@ void NanoMenu::renderOsk() {
             // drawText shapes Arabic and lays the string out in visual order itself,
             // so it gets the LOGICAL text in one piece: split at the caret, each half
             // would be reordered on its own.
-            const std::string shown = value.substr((size_t)winStart, (size_t)(winEnd - winStart));
+            // It reads the way the whole value does, also where the window has lost an address's start.
+            std::string shown = value.substr((size_t)winStart, (size_t)(winEnd - winStart));
+            if (mixed) shown = nanoBidiLtr(shown);
             const float vw = measureText(shown.c_str(), ps);
             float vx = b.previewX + lw;
             float caretX;

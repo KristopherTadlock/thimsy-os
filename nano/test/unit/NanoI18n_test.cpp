@@ -1,4 +1,5 @@
 #include "NanoI18n.h"
+#include "NanoTextDirection.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -125,4 +126,24 @@ TEST(NanoI18n, APlantedNameIsNotATranslationFile) {
     const char* key = "Hello";
     i18nLoad("../../etc/passwd");
     EXPECT_EQ(trDyn(key), key);
+}
+
+// The Arabic and Hebrew texts say that Nano reads right to left; any other language, or a file
+// without texts (Nano is in English then), takes it back.
+TEST(NanoI18n, TheTextsSayWhichWayNanoReads) {
+    const std::string texts = "{\"Hello\":\"\xd7\xa9\"}";
+    for (const char* rtl : {"ar", "he"}) {
+        android::i18nLoadFromText(rtl, texts);
+        EXPECT_TRUE(android::nanoLanguageIsRtl()) << rtl;
+        android::i18nLoadFromText("es", texts);
+        EXPECT_FALSE(android::nanoLanguageIsRtl());
+        android::i18nLoadFromText(rtl, texts);
+        i18nLoad("en");
+        EXPECT_FALSE(android::nanoLanguageIsRtl());
+        android::i18nLoadFromText(rtl, texts);
+        i18nLoad("../he");
+        EXPECT_FALSE(android::nanoLanguageIsRtl());
+        android::i18nLoadFromText(rtl, "{}");
+        EXPECT_FALSE(android::nanoLanguageIsRtl()) << rtl;
+    }
 }
