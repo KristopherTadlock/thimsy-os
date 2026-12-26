@@ -43,6 +43,11 @@ namespace {
 std::mutex gWindowsMu;
 std::vector<std::pair<const ANativeWindow*, std::weak_ptr<VideoSink>>> gWindows;
 
+bool isFullRangeFormat(int f) {
+    return f == AV_PIX_FMT_YUVJ420P || f == AV_PIX_FMT_YUVJ422P || f == AV_PIX_FMT_YUVJ444P ||
+           f == AV_PIX_FMT_YUVJ440P || f == AV_PIX_FMT_YUVJ411P;
+}
+
 }  // namespace
 
 void registerWindow(const ANativeWindow* window, const std::shared_ptr<VideoSink>& sink) {
@@ -100,6 +105,8 @@ bool SwsCache::convert(const AVFrame* in, AVFrame* out) {
     if (av_frame_get_buffer(out, 0) < 0) return false;
     sws_scale(ctx_, in->data, in->linesize, 0, in->height, out->data, out->linesize);
     av_frame_copy_props(out, in);
+    // swscale takes the "J" formats (Motion JPEG's 4:2:2, say) as full range and writes limited range.
+    if (isFullRangeFormat(in->format) && !isFullRangeFormat(out->format)) out->color_range = AVCOL_RANGE_MPEG;
     return true;
 }
 

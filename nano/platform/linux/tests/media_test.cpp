@@ -60,6 +60,7 @@ extern "C" {
 #include "media/Ac3Frame.h"
 #include "media/HwDecode.h"
 #include "media/MediaCsd.h"
+#include "media/MediaSink.h"
 
 namespace {
 
@@ -880,4 +881,37 @@ TEST_F(MediaTest, StopLeavesTheInputBuffersMemory) {
     AMediaCodec_delete(c);
     AMediaFormat_delete(f);
     AMediaExtractor_delete(ex);
+}
+
+// A camera's Motion JPEG is full range 4:2:2, which the copy path has no shader for: its conversion writes
+// limited range, and the frame must say so, or black is drawn as grey. Other pictures keep their range.
+TEST_F(MediaTest, AConvertedPictureSaysWhichRangeItHas) {
+    struct Case {
+        enum AVPixelFormat format;
+        enum AVColorRange range;
+        int white, converted;
+    };
+    const Case cases[] = {{AV_PIX_FMT_YUVJ422P, AVCOL_RANGE_JPEG, 255, 235},
+                          {AV_PIX_FMT_YUV422P, AVCOL_RANGE_MPEG, 235, 235}};
+    for (const Case& c : cases) {
+        AVFrame* in = av_frame_alloc();
+        ASSERT_TRUE(in != nullptr);
+        in->format = c.format;
+        in->width = 64;
+        in->height = 48;
+        in->color_range = c.range;
+        ASSERT_GE(av_frame_get_buffer(in, 0), 0);
+        memset(in->data[0], c.white, (size_t)in->linesize[0] * 48);
+        memset(in->data[1], 128, (size_t)in->linesize[1] * 48);
+        memset(in->data[2], 128, (size_t)in->linesize[2] * 48);
+        const enum AVPixelFormat i420 = AV_PIX_FMT_YUV420P;
+        nanolinux::media::SwsCache sws;
+        AVFrame* out = nanolinux::media::memoryFrame(in, &i420, 1, i420, &sws);
+        av_frame_free(&in);
+        ASSERT_TRUE(out != nullptr);
+        EXPECT_EQ(out->format, (int)AV_PIX_FMT_YUV420P);
+        EXPECT_NEAR((double)out->data[0][0], (double)c.converted, 1.0);
+        EXPECT_EQ((int)out->color_range, (int)AVCOL_RANGE_MPEG);
+        av_frame_free(&out);
+    }
 }
