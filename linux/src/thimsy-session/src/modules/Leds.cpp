@@ -287,6 +287,11 @@ class LedsModule : public Module {
             fade_.stop();
         } else {
             const Frame target = leds::steadyFrame(settings_, dev_.layout, follow_);
+            // The next fade starts from where this one stands now, not from the last tick's frame.
+            // Follow Screen's samples can come faster than the tick (Sampling FPS over 25, or over
+            // Fade FPS), and each puts the tick off: the LEDs would stay at the first frame for as
+            // long as the picture moves.
+            if (fade_.started()) base_ = fade_.at(now);
             fade_.start(base_, target, now, mayFade ? leds::fadeLengthMs(settings_) : 0);
         }
         render(ctx);

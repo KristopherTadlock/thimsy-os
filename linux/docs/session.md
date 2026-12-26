@@ -1520,7 +1520,8 @@ it out).
 - **Timers:** one, every 40 ms (or 1000 / Fade FPS when that is longer, for a fade), only while an
   effect runs, a colour fades or the Start+Select flash plays. Otherwise the module wakes only on a
   key change. In Follow Screen with Fade on, each sample fades over one sample period, so the timer
-  runs for as long as the samples keep changing (CU-RGB-LED-6).
+  runs for as long as the samples keep changing (CU-RGB-LED-6). A new sample also shows how far the
+  running fade has come, so samples faster than the timer (Sampling FPS over 25) still reach the LEDs.
 - **Sleep steps:** `leds-off` before the suspend (at the backlight's rank) and `leds-on` after the
   wake (every LED written again, the controller's power node on). A wake kept dark (PlugWake, above)
   leaves the LEDs dark too.

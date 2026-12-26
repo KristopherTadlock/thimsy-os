@@ -432,6 +432,9 @@ TEST(LedEffectsTest, FadesAndTheFlash) {
     EXPECT_EQ(f.at(1150)[0], rgb(100, 50, 25));
     EXPECT_FALSE(f.active(1300));
     EXPECT_EQ(f.at(1300)[0], b[0]);
+    EXPECT_TRUE(f.started());   // over, not stopped: at() is still what the LEDs should show
+    f.stop();
+    EXPECT_FALSE(f.started());
     f.start(b, b, 2000, 300);   // nothing to fade
     EXPECT_FALSE(f.active(2000));
     f.start(a, b, 3000, 0);     // fade off
@@ -629,6 +632,34 @@ TEST_F(LedsModuleTest, FollowScreenShowsTheSamplersColour) {
     setRun(leds::kKeyFollow, "FF0000,0000FF");
     EXPECT_EQ(services->read("/sys/class/leds/l/multi_intensity"), "0 255 0");
     EXPECT_EQ(services->read("/sys/class/leds/r/multi_intensity"), "0 0 255");
+}
+
+// Samples that come faster than the fade's tick, each a new colour (a video, a scrolling game): the
+// LEDs show each one when the next arrives, and the last one after the tick.
+TEST_F(LedsModuleTest, FollowScreenKeepsUpAtAHighSamplingFps) {
+    preset = {{leds::kKeyFollowFps, "60"}};   // 16 ms apart, the tick is 40 ms
+    start(kMulticolorDevice);
+    for (int i = 1; i <= 10; ++i) {
+        setRun(leds::kKeyFollow, leds::toHex(rgb(i * 20, 0, 0)));
+        advance(16);
+    }
+    EXPECT_EQ(services->read("/sys/class/leds/l/multi_intensity"), "0 180 0");
+    advance(leds::kTickMs);
+    EXPECT_EQ(services->read("/sys/class/leds/l/multi_intensity"), "0 200 0");
+    EXPECT_EQ(host->nextDeadline(), kNever);
+}
+
+TEST_F(LedsModuleTest, FollowScreenKeepsUpAtALowFadeFps) {
+    preset = {{leds::kKeyFollowFps, "20"}, {leds::kKeyFadeFps, "10"}};   // 50 ms apart, the tick is 100 ms
+    start(kMulticolorDevice);
+    for (int i = 1; i <= 10; ++i) {
+        setRun(leds::kKeyFollow, leds::toHex(rgb(i * 20, 0, 0)));
+        advance(50);
+    }
+    EXPECT_EQ(services->read("/sys/class/leds/l/multi_intensity"), "0 180 0");
+    advance(100);
+    EXPECT_EQ(services->read("/sys/class/leds/l/multi_intensity"), "0 200 0");
+    EXPECT_EQ(host->nextDeadline(), kNever);
 }
 
 TEST_F(LedsModuleTest, StartSelectFlash) {
