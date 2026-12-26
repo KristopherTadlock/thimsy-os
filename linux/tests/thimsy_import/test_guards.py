@@ -72,6 +72,8 @@ class GuardTest(unittest.TestCase):
                 ('  if [[ "${DEVICE}" =~ RK3326|RK3566|RK3576 ]]; then\n    x\n  fi\n', "pre_make_target:if#1"),
                 ('  if [[ "${DEVICE}" == RK* ]]; then\n    x\n  fi\n', "pre_make_target:if#1"),
                 ('  if [ ${DEVICE} != "RK3326" ]; then\n    x\n  fi\n', "pre_make_target:if#1"),
+                ('  if [ ! "${DEVICE}" = "RK3326" ]; then\n    x\n  fi\n', "pre_make_target:if#1"),
+                ('  if [ "${DEVICE}" = "H700" ]; then\n    x\n  else\n    y\n  fi\n', "pre_make_target:else#1"),
                 ('  case ${DEVICE} in\n    RK3399|RK3566)\n      x\n      ;;\n  esac\n', "pre_make_target:case#1"),
                 ('  [[ "${DEVICE}" == RK* ]] && x\n', "device-lines"),
                 ("  if grep -q '^CONFIG_CFG80211=[ym]' .config; then\n    x\n  fi\n", None)):
@@ -89,6 +91,16 @@ class GuardTest(unittest.TestCase):
                     self.assertIn("added: %s:%s" % (MK, name), err)
                 finally:
                     p.write_bytes(was)
+
+    def test_a_new_one_line_quirk_for_the_family_stops(self):
+        rel = "projects/ROCKNIX/packages/hardware/quirks/package.mk"
+        edit(self.src, rel, "  enable_service led-poweroff.service\n", "  enable_service led-poweroff.service\n"
+             '  [ "${DEVICE}" = "RK3566" ] && enable_service x.service\n')
+        code, _o, err = c.run(self.out, "RK3566", self.src)
+        self.assertEqual(code, 3, err)
+        self.assertIn("added: %s:device-lines" % rel, err)
+        code, _o, err = c.run(self.out, "H700", self.src)
+        self.assertEqual(code, 0, err)
 
     def test_a_new_block_for_other_families_does_not_stop(self):
         edit(self.src, MK, "pre_make_target() {\n",

@@ -29,7 +29,8 @@ _ASSIGN = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)(\+?=)(.*)$")
 # What decides which kernel is built: read from the family's case branch alone.
 _SOURCE_VAR = re.compile(r"(?<![A-Za-z0-9_])(PKG_VERSION|PKG_SHA256|PKG_URL|PKG_GIT_CLONE_BRANCH)\+?=")
 _WORD = re.compile(r"""("[^"\\]*"|'[^'$]*'|[^\s"'\\#]*)(?:\s+\#.*)?$""")
-_DEVICE_TEST = re.compile(r"""\$\{?DEVICE\}?"?\s+(=~|==|=|!=)\s+((?:"[^"]*"|'[^']*'|[^\s"';])*)""")
+_DEVICE_TEST = re.compile(r"""(!\s+)?"?\$\{?DEVICE\}?"?\s+(=~|==|=|!=)\s+((?:"[^"]*"|'[^']*'|[^\s"';])*)""")
+_NOT_BRACKET = re.compile(r"!\s+\[\[?\s[^\]]*$")   # `! [ ...`, up to a test inside
 _DEVICE_CASE = re.compile(r"^\s*case\s+\"?\$\{?DEVICE\}?\"?\s+in\b")
 _CASE_LABEL = re.compile(r"^\s*\(?([A-Za-z0-9_|*?.\" -]+)\)")
 _ONELINER = re.compile(r"^\s*(\[\[?\s.*?\s\]\]?)\s*&&\s*PKG_PATCH_DIRS(\+?=)(.*)$")
@@ -127,10 +128,17 @@ def holds(op: str, rhs: str, value: str, double: bool, where: str) -> bool:
     return same == (op != "!=")
 
 
-def device_test(line: str, family: str, ops: tuple = ("=~", "==", "=", "!=")) -> bool:
-    """Whether one of the line's tests of ${DEVICE} is true for the family."""
-    return any([holds(m.group(1), m.group(2), family, "[[" in line, line.strip())
-                for m in _DEVICE_TEST.finditer(line) if m.group(1) in ops])
+def device_test(line: str, family: str, but_one: bool = True) -> bool:
+    """Whether one of the line's tests of ${DEVICE} is true for the family. Without `but_one`,
+    a test for every device but the named ones (`!=`, `! ... =`) does not count."""
+    found = False
+    for m in _DEVICE_TEST.finditer(line):
+        negated = bool(m.group(1)) != bool(_NOT_BRACKET.search(line[:m.start()]))
+        if not but_one and (m.group(2) == "!=") != negated:
+            continue
+        if holds(m.group(2), m.group(3), family, "[[" in line, line.strip()) != negated:
+            found = True
+    return found
 
 
 def eval_test(cond: str, env: dict) -> bool:
@@ -329,18 +337,31 @@ class LinuxMk:
         return Block(name, self.path, lines, a + 1, kind)
 
     def family_if_blocks(self, family: str) -> list:
-        """The if/elif branches whose tests of ${DEVICE} name or match the family, then the
+        """The if/elif branches whose tests of ${DEVICE} name or match the family, and the else (or
+        elif without such a test) of a chain that tested ${DEVICE} for others only; then the
         `case ${DEVICE}` statements (not the version's) with a label for it."""
         quoted = '"%s"' % family
         counts: dict = {}
         out = []
-        for a, b, _d in self.if_branches():
+        branches = self.if_branches()
+        before = {b: a for a, b, _d in branches}   # a branch's header -> the one before it in its chain
+        for a, b, _d in branches:
             head = self.lines[a]
-            if not device_test(head, family) and quoted not in head:
+            if _DEVICE_TEST.search(head):
+                ours = device_test(head, family) or quoted in head
+            else:
+                earlier = []
+                p = before.get(a)
+                while p is not None:
+                    earlier.append(self.lines[p])
+                    p = before.get(p)
+                ours = (quoted in head or any(_DEVICE_TEST.search(h) for h in earlier)
+                        and not any([device_test(h, family) for h in earlier]))
+            if not ours:
                 continue
             where = self.func_of[a] or "top"
             counts[where] = counts.get(where, 0) + 1
-            kind = "elif" if head.strip().startswith("elif") else "if"
+            kind = re.match(r"\s*(if|elif|else)\b", head).group(1)
             out.append(self._block("%s:%s:%s#%d" % (self.path, where, kind, counts[where]), a, b, "if"))
         n = 0
         for a, line in enumerate(self.lines):
@@ -363,12 +384,21 @@ class LinuxMk:
 
     def device_lines(self, family: str) -> list:
         """Indexes of the other lines that do something for the family alone, such as
-        `[[ "${DEVICE}" == RK* ]] && ...`. A `!=` test there is for every device but one: left out."""
+        `[[ "${DEVICE}" == RK* ]] && ...`. A test there for every device but one is left out."""
         heads = {a for a, _b, _d in self.if_branches()}
         return [i for i, l in enumerate(self.lines)
                 if i not in heads and not l.lstrip().startswith("#")
                 and not (self.func_of[i] is None and "PKG_PATCH_DIRS" in l)
-                and device_test(l, family, ("=~", "==", "="))]
+                and device_test(l, family, but_one=False)]
+
+    def device_blocks(self, family: str) -> list:
+        """Everything the file does for the family by a test of ${DEVICE}, to be guarded."""
+        blocks = self.family_if_blocks(family)
+        dl = self.device_lines(family)
+        if dl:
+            blocks.append(Block("%s:device-lines" % self.path, self.path,
+                                [self.lines[i].rstrip() for i in dl], dl[0] + 1, "device-lines"))
+        return blocks
 
     def extra_firmware_block(self, family: str):
         found = [blk for blk in self.family_if_blocks(family)
@@ -403,11 +433,7 @@ class LinuxMk:
                and not (self.case_span[0] <= i <= self.case_span[1])]
         blocks.append(Block("%s:patch-dirs" % self.path, self.path,
                             [self.lines[i].rstrip() for i in pdl], (pdl[0] + 1) if pdl else 0, "patch-dirs"))
-        blocks.extend(self.family_if_blocks(family))
-        dl = self.device_lines(family)
-        if dl:
-            blocks.append(Block("%s:device-lines" % self.path, self.path,
-                                [self.lines[i].rstrip() for i in dl], dl[0] + 1, "device-lines"))
+        blocks.extend(self.device_blocks(family))
         pp = self.function_block("post_patch")
         if pp is not None:
             blocks.append(pp)
@@ -427,7 +453,7 @@ class LinuxMk:
             elif "PKG_DEPENDS_UNPACK" in t:
                 what = "adds unpack-time dependencies (%s)" % ", ".join(
                     sorted(set(re.findall(r'PKG_DEPENDS_UNPACK\+="\s*([^"]+)"', t))))
-            elif "makeinstall_target" in blk.name:
+            elif "makeinstall_target" in blk.name and "device_trees" in t:
                 what = "installs DTBs under device_trees/"
             else:
                 what = "family-specific shell block"

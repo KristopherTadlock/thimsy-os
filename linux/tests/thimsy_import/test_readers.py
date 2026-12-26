@@ -94,6 +94,37 @@ class LinuxMkTest(unittest.TestCase):
             linuxmk.expand("${V//[0-9]/}", env)
         self.assertEqual(linuxmk.expand("${V/a/\\1}", env), "\\11b2")
 
+    def test_a_test_that_is_turned_round(self):
+        for line, rk3566, h700 in (
+                ('if [ ! "${DEVICE}" = "H700" ]; then', True, False),
+                ('if [ ! "${DEVICE}" != "H700" ]; then', False, True),
+                ('if [ "${ARCH}" = "arm" -a ! "${DEVICE}" = "H700" ]; then', True, False),
+                ('if [[ ! "${DEVICE}" =~ RK3326|H700 ]]; then', True, False),
+                ('if ! [[ "${DEVICE}" == RK* ]]; then', False, True),
+                ('if ! [ "${ARCH}" = "arm" ] && [ "${DEVICE}" = "H700" ]; then', False, True)):
+            with self.subTest(line=line):
+                self.assertEqual((linuxmk.device_test(line, "RK3566"), linuxmk.device_test(line, "H700")),
+                                 (rk3566, h700))
+
+    def test_which_branches_of_a_chain_are_the_familys(self):
+        def names(text, family):
+            mk = linuxmk.LinuxMk("f() {\n%s}\n" % text, "p", require_case=False)
+            return [b.name.split(":")[-1] for b in mk.device_blocks(family)]
+        chain = '  if [ "${DEVICE}" = "H700" ]; then\n    a\n  elif [ "${X}" = "1" ]; then\n    b\n  else\n    c\n  fi\n'
+        self.assertEqual(names(chain, "H700"), ["if#1"])
+        self.assertEqual(names(chain, "RK3566"), ["elif#1", "else#2"])
+        # An else of another question is nobody's, also inside a branch for one device.
+        plain = '  if [ "${X}" = "1" ]; then\n    a\n  else\n    b\n  fi\n'
+        self.assertEqual(names(plain, "RK3566"), [])
+        self.assertEqual(names('  if [ "${DEVICE}" = "H700" ]; then\n%s  fi\n' % plain, "RK3566"), [])
+        # One line for every device but one is left out.
+        self.assertEqual(names('  [ ! "${DEVICE}" = "H700" ] && a\n', "RK3566"), [])
+        self.assertEqual(names('  [ ! "${DEVICE}" != "RK3566" ] && a\n', "RK3566"), ["device-lines"])
+
+    def test_the_other_way_to_install_dtbs_is_named_as_its_own(self):
+        does = {h["block"]: h["does"] for h in self.mk.handport("S922X")}
+        self.assertEqual(does, {"package.mk:makeinstall_target:else#1": "family-specific shell block"})
+
     def test_two_firmware_blocks_stop(self):
         mk = self.edited("pre_make_target() {\n", 'pre_make_target() {\n  if [ "${DEVICE}" = "H700" ]; then\n'
                          "    config CONFIG_EXTRA_FIRMWARE x\n  fi\n")
