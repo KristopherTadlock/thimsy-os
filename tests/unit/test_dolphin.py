@@ -21,18 +21,7 @@ DOLPHIN = os.path.join(util.ROOT, "tools", "dolphin")
 PATCHES = os.path.join(DOLPHIN, "patches")
 
 
-def find_bash():
-    """bash by its path, or None. On Windows only Git's own: the bare name, and the first bash on PATH outside
-    Git Bash (System32's), start WSL. bin/bash.exe puts Git's grep, cp and the rest on PATH itself."""
-    if os.name != "nt":
-        return shutil.which("bash")
-    for path in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
-        if os.path.isfile(path):
-            return path
-    return None
-
-
-BASH = find_bash()
+BASH = util.find_bash()
 needs_bash = unittest.skipUnless(BASH, "needs bash (on Windows, Git's)")
 
 
@@ -92,11 +81,11 @@ def load(name):
 
 class FindBash(util.TestCase):
     def find(self, system, *files):
-        """find_bash() on SYSTEM (os.name) with FILES there, and WSL's bash the first on PATH."""
+        """util.find_bash() on SYSTEM (os.name) with FILES there, and WSL's bash the first on PATH."""
         with mock.patch.object(os, "name", system), \
                 mock.patch.object(os.path, "isfile", lambda path: path in files), \
                 mock.patch.object(shutil, "which", lambda name: r"C:\Windows\system32\bash.EXE"):
-            return find_bash()
+            return util.find_bash()
 
     def test_windows_never_takes_wsls(self):
         """PowerShell's PATH has System32's bash.exe, not Git's: running it would start WSL."""

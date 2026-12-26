@@ -222,6 +222,17 @@ def run(cmd, env=None, cwd=None, input=None, timeout=120, path_prepend=()):
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
+def find_bash():
+    """bash by its path, or None. On Windows only Git's own: the bare name, and the first bash on PATH outside
+    Git Bash (System32's), start WSL. bin/bash.exe puts Git's grep, cp and the rest on PATH itself."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    for path in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def run_script(name, *args, **kw):
     """Runs scripts/NAME.py with ARGS the way build.sh does (python3 -I)."""
     return run([sys.executable, "-I", os.path.join(SCRIPTS, name + ".py"), *map(str, args)], **kw)
