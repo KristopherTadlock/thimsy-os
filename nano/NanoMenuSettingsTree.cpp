@@ -39,6 +39,7 @@
 #include "NanoPlatform.h"   // the settings dispatcher's stores and the capabilities (W6-caps, W26-shaders)
 #include "NanoPadMerge.h"   // Merge Controllers: its two keys and the one reader (padmerge56 section 14)
 #include "NanoSettingRows.h"   // what a row stores and does (CU-W40-C8-1 to 3)
+#include "NanoStreamList.h"    // a playlist address too long for its property
 #include "platform/seams/FactoryReset.h"   // Factory Reset (CU-MENU-A-3)
 #include "platform/seams/Radios.h"         // Reset Wi-Fi & Bluetooth (CU-MENU-A-3), Airplane Mode (CU-W40-C8-2)
 
@@ -1177,11 +1178,21 @@ std::string readSettingValue(SettingSource src, const std::string& key,
             [src](const std::string& k) { return nanoplat::get().settings->read(platformSource(src), k, ""); },
             def);
     }
-    return nanoplat::get().settings->read(platformSource(src), key, def);
+    const std::string value = nanoplat::get().settings->read(platformSource(src), key, def);
+    // A playlist address too long for a property is in a file the value names (NanoStreamList.h).
+    const streamlist::AddressSetting* address =
+            src == SettingSource::kProp ? streamlist::addressSetting(key) : nullptr;
+    return address ? streamlist::addressOf(*address, value) : value;
 }
 
 bool writeSettingValue(SettingSource src, const std::string& key,
                        const std::string& val) {
+    if (const streamlist::AddressSetting* address =
+                src == SettingSource::kProp ? streamlist::addressSetting(key) : nullptr) {
+        nanoplat::Settings& store = *nanoplat::get().settings;
+        return streamlist::saveAddress(*address, store.read(platformSource(src), key, ""), val,
+                [&](const std::string& v) { return store.write(platformSource(src), key, v); });
+    }
     // A write the platform did not take (an unsupported setting, a value too long) changes nothing more.
     if (!nanoplat::get().settings->write(platformSource(src), key, val)) return false;
     // Controller Enable going on: the player-binding rules (Dolphin, Flycast, RetroArch's reservations, ARMSX2's
@@ -1231,12 +1242,12 @@ bool writeSettingValue(SettingSource src, const std::string& key,
 bool NanoMenu::saveSetting(SettingSource source, const std::string& key, const std::string& val) {
     if (writeSettingValue(source, key, val)) return true;
     if (!settingSupported(source, key)) return true;   // nothing to keep here; its row is not shown
-    settingNotSaved(val);
+    settingNotSaved(val, streamlist::textLimit(key));
     return false;
 }
 
-void NanoMenu::settingNotSaved(const std::string& val) {
-    showXmbMessage(trDyn("Cannot Save"), trDyn(val.size() >= PROPERTY_VALUE_MAX
+void NanoMenu::settingNotSaved(const std::string& val, size_t limit) {
+    showXmbMessage(trDyn("Cannot Save"), trDyn(val.size() > limit
                                                    ? "This is too long to be saved."
                                                    : "The setting could not be saved."), 240);
 }

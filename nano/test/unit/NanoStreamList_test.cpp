@@ -2,11 +2,13 @@
 // Copyright (C) 2026 The Thimsy OS Project
 //
 // NanoStreamList.h: the lists of Internet Radio and IPTV. A player keeps the stations they have whatever
-// the network answers, and a new list comes when it is due.
+// the network answers, and a new list comes when it is due. And the address the player gives, of any length.
 
 #include <gtest/gtest.h>
 
+#include <dirent.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -90,7 +92,52 @@ struct Device {
 using Names = std::vector<std::string>;
 const std::vector<Names> kSavedShown(1, Names({"One", "Two"}));   // the screen got kTwo, once
 
+// The player's own address: the setting and, for a long one, its file. The logins are made up.
+struct AddressStore {
+    nanotest::TempDir dir{"stream_address"};
+    const std::string file = dir.path() + "/tv.address";
+    const sl::AddressSetting setting{"test.url", file.c_str()};
+    std::string value;          // the property
+    bool refuses = false;       // the platform does not take a write
+    int writes = 0;
+
+    bool save(const std::string& typed) {
+        return sl::saveAddress(setting, value, typed, [this](const std::string& v) {
+            writes++;
+            if (refuses || v.size() > 91) return false;   // as a property
+            value = v;
+            return true;
+        });
+    }
+    std::string shown() const { return sl::addressOf(setting, value); }
+    std::string asked() const { return sl::addressToAsk(setting, value, kStandard); }
+    bool hasFile() const { return access(file.c_str(), F_OK) == 0; }
+    int files() const {   // in the folder, a temporary one left behind included
+        int n = 0;
+        if (DIR* d = opendir(dir.path().c_str())) {
+            while (const dirent* e = readdir(d)) n += strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0;
+            closedir(d);
+        }
+        return n;
+    }
+};
+
+// An address of exactly SIZE bytes that ends in TAIL.
+std::string sized(size_t size, const std::string& tail = "") {
+    std::string s = "http://tv.example/get.php?username=anna&password=";
+    s.append(size - s.size() - tail.size(), 'x');
+    return s + tail;
+}
+
 }  // namespace
+
+// The names every device already has its lists under.
+TEST(NanoStreamList, TheFilesKeepTheirNames) {
+    const sl::Files f = sl::filesAt("/state/nano_iptv_ftv", ".m3u8");
+    EXPECT_EQ(f.list, "/state/nano_iptv_ftv.m3u8");
+    EXPECT_EQ(f.tmp, "/state/nano_iptv_ftv.m3u8.tmp");
+    EXPECT_EQ(f.marker, "/state/nano_iptv_ftv.url");
+}
 
 TEST(NanoStreamList, AWifiLoginPageNeverReplacesTheSavedStations) {
     Device d;
@@ -316,4 +363,146 @@ TEST(NanoStreamList, EveryPartOpensWhenAllHaveTheSameName) {
     }
     // A shorter list came since: the row past its end opens a part that is there.
     EXPECT_EQ(sl::placeOf(l.groups, "All Stations", "stream.example", 7).bucket, 0);
+}
+
+TEST(NanoStreamAddress, OneThatFitsIsStoredAsBefore) {
+    AddressStore s;
+    for (const std::string& typed : {std::string("tv.example/list.m3u"), sized(91)}) {
+        ASSERT_TRUE(s.save(typed));
+        EXPECT_EQ(s.value, typed);
+        EXPECT_EQ(s.shown(), typed);
+        EXPECT_FALSE(s.hasFile());
+    }
+}
+
+TEST(NanoStreamAddress, WhatADeviceAlreadyHoldsIsReadAsBefore) {
+    AddressStore s;
+    EXPECT_EQ(s.asked(), kStandard);
+    s.value = "tv.example/list.m3u";
+    EXPECT_EQ(s.shown(), s.value);
+    EXPECT_EQ(s.asked(), "http://tv.example/list.m3u");
+    s.value = "/data/other/file";   // no other path is a file to read
+    EXPECT_EQ(s.shown(), s.value);
+}
+
+TEST(NanoStreamAddress, ALongerOneIsInAFileForNanoAlone) {
+    AddressStore s;
+    for (const size_t size : {(size_t)92, (size_t)400, sl::kMaxAddress}) {
+        const std::string typed = sized(size);
+        ASSERT_TRUE(s.save(typed));
+        EXPECT_EQ(s.value, s.file);   // the login is in no property
+        EXPECT_EQ(s.shown(), typed);
+        EXPECT_EQ(s.asked(), typed);
+        struct stat st;
+        ASSERT_EQ(stat(s.file.c_str(), &st), 0);
+        EXPECT_EQ((int)(st.st_mode & 0777), 0600);
+        EXPECT_EQ(s.files(), 1);
+    }
+    EXPECT_EQ(s.writes, 1);   // the setting named the file already
+}
+
+TEST(NanoStreamAddress, AShortOrNoAddressRemovesTheFile) {
+    AddressStore s;
+    ASSERT_TRUE(s.save(sized(300)));
+    ASSERT_TRUE(s.save("http://tv.example/2.m3u"));
+    EXPECT_EQ(s.asked(), "http://tv.example/2.m3u");
+    EXPECT_FALSE(s.hasFile());
+    ASSERT_TRUE(s.save(sized(300)));
+    ASSERT_TRUE(s.save(""));
+    EXPECT_EQ(s.value, "");
+    EXPECT_EQ(s.asked(), kStandard);
+    EXPECT_FALSE(s.hasFile());
+}
+
+TEST(NanoStreamAddress, OneThatIsTooLongOrHasALineBreakChangesNothing) {
+    AddressStore s;
+    const std::string mine = sized(300);
+    ASSERT_TRUE(s.save(mine));
+    EXPECT_FALSE(s.save(sized(sl::kMaxAddress + 1)));
+    EXPECT_FALSE(s.save(sized(300, "\nx")));
+    EXPECT_EQ(s.value, s.file);
+    EXPECT_EQ(s.shown(), mine);
+    EXPECT_EQ(s.files(), 1);
+}
+
+TEST(NanoStreamAddress, AFileThatCannotBeWrittenLeavesTheAddressInUse) {
+    AddressStore s;
+    s.value = "http://tv.example/1.m3u";
+    ASSERT_EQ(mkdir(s.file.c_str(), 0700), 0);   // a folder in its place: no rename over it
+    EXPECT_FALSE(s.save(sized(300)));
+    EXPECT_EQ(s.value, "http://tv.example/1.m3u");
+    EXPECT_EQ(s.writes, 0);
+    EXPECT_EQ(s.files(), 1);   // the folder, and no part of the login beside it
+}
+
+TEST(NanoStreamAddress, ASettingThatCannotBeWrittenLeavesTheAddressInUse) {
+    AddressStore s;
+    s.value = "http://tv.example/1.m3u";
+    s.refuses = true;
+    EXPECT_FALSE(s.save(sized(300)));
+    EXPECT_EQ(s.shown(), "http://tv.example/1.m3u");
+    EXPECT_EQ(s.files(), 0);   // the login is not left behind
+
+    s.refuses = false;
+    const std::string mine = sized(300);
+    ASSERT_TRUE(s.save(mine));
+    s.refuses = true;
+    EXPECT_FALSE(s.save("http://tv.example/2.m3u"));
+    EXPECT_FALSE(s.save(""));
+    EXPECT_EQ(s.shown(), mine);   // its file is still there
+}
+
+TEST(NanoStreamAddress, WithoutItsFileThePlayerIsToldAndTheStandardListDoesNotTakeOver) {
+    AddressStore s;
+    Device d;
+    ASSERT_TRUE(s.save(sized(300)));
+    d.saved(kTwo, s.asked(), 3600);
+    ASSERT_EQ(unlink(s.file.c_str()), 0);
+    EXPECT_EQ(s.shown(), "");        // "-" on the row, and an empty keyboard
+    EXPECT_EQ(s.asked(), s.file);    // no address: the fetch refuses it
+    const sl::Result r = d.open(s.asked());
+    EXPECT_TRUE(r.changed && r.failed && r.shown);
+    EXPECT_EQ(d.screens, kSavedShown);
+    // Cut short, it is no address either: the login would be wrong.
+    Device::write(s.file, sized(200));
+    EXPECT_EQ(s.shown(), "");
+    EXPECT_EQ(s.asked(), s.file);
+}
+
+// Both have the same setting value, and differ only past the length a property holds.
+TEST(NanoStreamAddress, TheSavedListBelongsToTheLongAddressItCameFrom) {
+    AddressStore s;
+    Device d;
+    d.network = kTwo;
+    ASSERT_TRUE(s.save(sized(300, "&list=1")));
+    EXPECT_TRUE(d.open(s.asked()).refreshed);
+    EXPECT_EQ(Device::text(d.files.marker), sized(300, "&list=1"));
+    d.open(s.asked());
+    EXPECT_EQ(d.fetches, 1);
+    ASSERT_TRUE(s.save(sized(300, "&list=2")));
+    EXPECT_TRUE(d.open(s.asked()).refreshed);
+    EXPECT_EQ(d.fetches, 2);
+    EXPECT_EQ(Device::text(d.files.marker), sized(300, "&list=2"));
+}
+
+TEST(NanoStreamAddress, TheRowShowsTheBeginningOfALongOne) {
+    EXPECT_EQ(sl::rowText(""), "");
+    EXPECT_EQ(sl::rowText(sized(91)), sized(91));
+    EXPECT_EQ(sl::rowText(sized(92)), sized(92).substr(0, 88) + "...");
+    // Never half a character: byte 88 is inside the e with an accent, which starts at 87.
+    const std::string accent = std::string(87, 'a') + "\xc3\xa9" + std::string(20, 'b');
+    EXPECT_EQ(sl::rowText(accent), std::string(87, 'a') + "...");
+}
+
+TEST(NanoStreamAddress, OnlyTheTwoPlaylistAddressesHaveAFile) {
+    const sl::AddressSetting* tv = sl::addressSetting("persist.gammaos.nano.iptv.url");
+    const sl::AddressSetting* radio = sl::addressSetting("persist.gammaos.nano.radio.url");
+    ASSERT_TRUE(tv != nullptr && radio != nullptr);
+    EXPECT_STRNE(tv->file, radio->file);
+    EXPECT_LE(std::string(tv->file).size(), sl::kPropertyBytes);
+    EXPECT_LE(std::string(radio->file).size(), sl::kPropertyBytes);
+    EXPECT_EQ(sl::addressSetting("persist.gammaos.nano.iptv"), nullptr);
+    // What "This is too long to be saved." goes by.
+    EXPECT_EQ(sl::textLimit("persist.gammaos.nano.iptv.url"), 2000u);
+    EXPECT_EQ(sl::textLimit("persist.gammaos.nano.system_name"), 91u);
 }

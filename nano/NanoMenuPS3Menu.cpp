@@ -11605,7 +11605,8 @@ void NanoMenu::openBoundChooser(const Ps3SettingBinding* b) {
             prefill = mb;
         }
         SettingSource src = b->source; std::string key = b->key, label = b->label;
-        bool allowBlank = isPassword;   // a password field must be clearable
+        // A password field must be clearable, and a playlist address: blank is the standard list again.
+        bool allowBlank = isPassword || streamlist::addressSetting(key) != nullptr;
         openOskForPassword(label, [this, src, key, label, allowBlank](const std::string& val) {
             if (val.empty() && !allowBlank) return;   // keep the previous value rather than blanking it
             if (!saveSetting(src, key, val)) return;   // the user was told; the stored value stays
@@ -11805,7 +11806,7 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
     if (const Ps3SettingBinding* b = it.binding) {
         std::string cur = ps3BoundValue(b);
         if (!strcmp(b->options, "@text")) {
-            if (!cur.empty()) return cur;
+            if (!cur.empty()) return streamlist::rowText(cur);
             if (!strcmp(b->key, "persist.gammaos.nano.system_name")) {
                 char mb[PROPERTY_VALUE_MAX]; property_get("ro.product.model", mb, "Thimsy");
                 return std::string(mb);

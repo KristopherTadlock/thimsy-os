@@ -1712,6 +1712,7 @@
     "nano:NanoPadMerge.h",
     "nano:NanoPlatform.h",
     "nano:NanoSettingRows.h",
+    "nano:NanoStreamList.h",
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/Radios.h",
     "shim:compat/include/android-base/properties.h",
@@ -2273,6 +2274,11 @@
   "NanoSharedFiles.h": {
    "includes": [
     "nano:platform/seams/PrivatePlaces.h"
+   ]
+  },
+  "NanoStreamList.h": {
+   "includes": [
+    "nano:NanoAtomicFile.h"
    ]
   },
   "NanoSyncthing.cpp": {

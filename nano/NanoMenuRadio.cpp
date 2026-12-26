@@ -72,14 +72,14 @@ void NanoMenu::radioPublish(streamlist::List& list) {
 void NanoMenu::radioFetchThreadFunc(const std::function<bool()>& quit) {
     char typed[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.radio.url", typed, "");
-    const streamlist::Files files = {"/data/system/nano_radio.m3u", "/data/system/nano_radio.m3u.tmp",
-                                     "/data/system/nano_radio.url"};
+    const streamlist::Files files = streamlist::filesAt("/data/system/nano_radio", ".m3u");
     // Android: "curl -s -L --max-time 30 -A gammaos-nano-radio -o DST URL"; Linux: libcurl.
     const auto fetch = [&quit](const std::string& url, const std::string& dst, bool* answered) {
         return mediafetch::fetchList(url, dst, mediafetch::kRadioUserAgent, 16, true, quit, answered);
     };
-    const streamlist::Result r = streamlist::refresh(files, kRadioRules, streamlist::address(typed, kRadioDefaultUrl),
-            time(nullptr), &mRadioFrom, fetch, [this](streamlist::List& list) { radioPublish(list); }, quit);
+    const streamlist::Result r = streamlist::refresh(files, kRadioRules,
+            streamlist::addressToAsk(streamlist::kRadioAddress, typed, kRadioDefaultUrl), time(nullptr), &mRadioFrom,
+            fetch, [this](streamlist::List& list) { radioPublish(list); }, quit);
     if (quit()) return;
     if (r.refreshed) {
         RADLOGI("NanoMenu: radio playlist refreshed%s", r.changed ? " (URL changed)" : "");

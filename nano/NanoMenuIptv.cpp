@@ -73,14 +73,14 @@ void NanoMenu::iptvFetchThreadFunc(const std::function<bool()>& quit) {
     unlink("/data/system/nano_iptv.m3u");   // the iptv-org list of early versions
     char typed[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.iptv.url", typed, "");
-    const streamlist::Files files = {"/data/system/nano_iptv_ftv.m3u8", "/data/system/nano_iptv_ftv.m3u8.tmp",
-                                     "/data/system/nano_iptv_ftv.url"};
+    const streamlist::Files files = streamlist::filesAt("/data/system/nano_iptv_ftv", ".m3u8");
     // Android: "curl -s -L --max-time 30 -A gammaos-nano-iptv -o DST URL"; Linux: libcurl.
     const auto fetch = [&quit](const std::string& url, const std::string& dst, bool* answered) {
         return mediafetch::fetchList(url, dst, mediafetch::kIptvUserAgent, 64, false, quit, answered);
     };
-    const streamlist::Result r = streamlist::refresh(files, kIptvRules, streamlist::address(typed, kIptvDefaultUrl),
-            time(nullptr), &mIptvFrom, fetch, [this](streamlist::List& list) { iptvPublish(list); }, quit);
+    const streamlist::Result r = streamlist::refresh(files, kIptvRules,
+            streamlist::addressToAsk(streamlist::kIptvAddress, typed, kIptvDefaultUrl), time(nullptr), &mIptvFrom,
+            fetch, [this](streamlist::List& list) { iptvPublish(list); }, quit);
     if (quit()) return;
     if (r.refreshed) {
         ILOGI("NanoMenu: IPTV playlist refreshed%s", r.changed ? " (URL changed)" : "");
