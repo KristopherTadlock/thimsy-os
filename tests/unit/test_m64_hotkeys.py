@@ -105,6 +105,18 @@ class M64PlusFz(util.TestCase):
         self.assertEqual(values["inputShareController"], "false")
         self.assertNotIn("inject_device", profile("mupen64plus-fz"))
 
+    def test_the_profile_is_made_whenever_a_player_gets_it(self):
+        """With Universal Hotkeys off only the "always" rules run. A rule that then gives a player the
+        "Thimsy" profile needs it made before, or that player has no controller."""
+        rules = profile("mupen64plus-fz")["provision"]
+        for run in (rules, [r for r in rules if r.get("always")]):
+            made = False
+            for r in run:
+                made = made or (r["file"], r.get("section"), r["mode"]) == (M64_CFG, "Thimsy", "add")
+                named = [k for k, v in r["values"].items() if k.startswith("controllerProfile") and v == "Thimsy"]
+                self.assertTrue(made or not named, named)
+            self.assertTrue(made)
+
     def test_note_names_the_profile(self):
         self.assertIn('"Thimsy"', profile("mupen64plus-fz")["note"])
 
