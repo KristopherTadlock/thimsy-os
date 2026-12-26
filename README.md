@@ -561,7 +561,11 @@ After that Nano keeps hakuX's games folders to the Xbox system's folders in
 Game Settings (in `ROMs` or anywhere else on internal storage or a
 microSD card) each time the systems are saved and when the home starts, while
 hakuX is closed. A card that is out keeps its folder; folders you add in
-hakuX stay, after Nano's.
+hakuX stay, after Nano's. Some places can't be given to hakuX: a whole card,
+anything in `Android`, `DCIM`, `Documents`, `Movies`, `Pictures`, `Recordings` or
+`Nano Backup`, an NTFS drive and a network share. If the Xbox system has only
+such a folder, hakuX asks for a games folder: move the games, for example to
+`ROMs/xbox`.
 
 [Shattered Pixel Dungeon](https://github.com/00-Evan/shattered-pixel-dungeon/tree/v4.0.2)
 4.0.2 (GPL-3.0), the full game, unmodified, is installed too, so Android Games
