@@ -585,7 +585,17 @@ class QemuBootTest(unittest.TestCase):
         rc, out = root.poll(held, lambda rc, out: out == before, 60)
         self.assertEqual(out, before, root.run("tail -n 5 /run/thimsy/log/padd.log")[1])
 
-    def test_12_poweroff(self) -> None:
+    def test_12_the_logs_are_on_the_card(self) -> None:
+        # S00devlog (CU-FIRST-BOOT-17): this start's logs, where Linux and where Windows can read them.
+        root = self.shell()
+        rc, out = root.poll("ls /storage/.bootlog/1 /storage/.bootlog/1/log",
+                            lambda rc, out: {"dmesg.txt", "state.txt", "session.log"} <= set(" ".join(out).split()), 60)
+        self.assertEqual(rc, 0, out)
+        rc, out = root.poll("ls -l /storage/*-*/thimsy-boot-log.tar.gz", lambda rc, out: rc == 0, 360)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(root.run("thimsy-prop get persist.thimsy.usb.debug 0")[1], ["1"])
+
+    def test_13_poweroff(self) -> None:
         root = self.shell()
         print("boot clock:")
         for line in root.run("cd /run/thimsy/boot && grep -H . s0* rcs-done deferred-*")[1]:

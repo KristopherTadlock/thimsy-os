@@ -142,9 +142,9 @@ TODO items). Nothing on the device reads or writes a BL31.
   gives Nano that card while HDMI is connected (`thimsy-session`, W38-audio).
   `audio.hdmi_card` (its id) is left out until the same Phase 0 check reads
   it; set it then, and the session also checks the id. Mainline names
-  the output selector `Playback Path` with values including `OFF`, `SPK`,
-  `HP`, `HP_NO_MIC`, `SPK_HP` *(from ROCKNIX's RK3566 quirks and the driver;
-  check on the unit)*.
+  the output selector `Playback Mux` (`HP` or `SPK`); `Playback Path` is the
+  vendor kernel's. The ARCs use `HP` for both, their speaker amplifier being
+  on the headphone output *(from the driver; check on the unit)*.
 - No ALSA UCM profile is shipped for the alpha: Nano and RetroArch open
   `default` and the path is set once. `default` is the common overlay's
   `/etc/alsa/conf.d/10-thimsy-default.conf` (`/etc/asound.conf` until
@@ -158,7 +158,7 @@ TODO items). Nothing on the device reads or writes a BL31.
   `/storage/.config/thimsy/root/asound.state` and restored after the first frame;
   `sound-defaults` runs only when no state exists.
 - Headphone detection is the codec driver's (jack GPIO in the device tree);
-  `SPK_HP` lets it switch. If a unit plays through both, the fix is the
+  the output stays `HP`. If a unit plays through both, the fix is the
   device tree's jack description, not a script.
 - Volume keys are `thimsy-session`'s (`sys.thimsy.hud.volume`), through
   `amixer` on the `Master` control *(guess: check the control name on the
