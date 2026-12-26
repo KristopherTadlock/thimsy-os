@@ -71,13 +71,21 @@ class TierTest(unittest.TestCase):
         tree = defconfig.Tree(LINUX)
         self.assertIn("gpu-panfrost", tree.targets[tree.targets["thimsy_rk3566_hw"].sdk_from].fragments)
 
-    def test_rk3566_kernel_has_panfrost_built_in(self) -> None:
+    def test_rk3566_kernel_loads_panfrost_after_the_display(self) -> None:
+        # CU-FIRST-BOOT-16: built in, the GPU can take card0, which everything opens as the display.
         frag = read(LINUX / "board" / "rk3566" / "linux.d" / "00-base.fragment").splitlines()
         values = [l for l in frag if re.match(r"(CONFIG_DRM_PANFROST=|# CONFIG_DRM_PANFROST is)", l)]
-        self.assertEqual(values, ["CONFIG_DRM_PANFROST=y"])
+        self.assertEqual(values, ["CONFIG_DRM_PANFROST=m"])
         # And the importer refuses a kernel config that loses it.
         critical = read(LINUX / "tools" / "thimsy-import" / "kernel-critical.conf").splitlines()
-        self.assertIn("CONFIG_DRM_PANFROST=y", critical)
+        rk = critical[critical.index("[RK3566]"):critical.index("[H700]")]
+        self.assertIn("CONFIG_DRM_PANFROST=m", rk)
+        self.assertIn("CONFIG_DRM_ROCKCHIP=y", rk)
+        # Nothing loads modules on hotplug, so every device of the family names it, first.
+        devices = sorted((LINUX / "board" / "rk3566" / "devices").glob("*.json"))
+        self.assertTrue(devices)
+        for p in devices:
+            self.assertEqual(json.loads(read(p)).get("modules", [None])[0], "panfrost", p.name)
 
 
 class MesaVersionTest(unittest.TestCase):

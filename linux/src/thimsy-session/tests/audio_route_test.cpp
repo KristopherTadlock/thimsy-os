@@ -347,7 +347,8 @@ TEST(AudioRoute, EachOutputsMixer) {
     for (VolumeOutput o : {VolumeOutput::Speaker, VolumeOutput::Headphones, VolumeOutput::Hdmi}) {
         // The built-in card's control, also for HDMI (W38-audio-3).
         EXPECT_EQ(amixerArgv("/usr/bin/amixer", volumeMixerFor(o, c, "Master"), 45),
-                  (std::vector<std::string>{"/usr/bin/amixer", "-q", "-c", "1", "sset", "Master", "45%"}));
+                  (std::vector<std::string>{"/usr/bin/amixer", "-q", "-c", "1", "-M", "sset", "Master",
+                                            "playback", "45%"}));
     }
     EXPECT_EQ(amixerArgv("amixer", volumeMixerFor(VolumeOutput::Bluetooth, c, "Master"), 30),
               (std::vector<std::string>{"amixer", "-q", "-D", "bluealsa:DEV=00:00:00:00:00:00", "sset", "A2DP",

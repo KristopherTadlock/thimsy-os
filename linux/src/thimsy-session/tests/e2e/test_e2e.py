@@ -725,7 +725,7 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
         wait_for(lambda: self.prop("sys.thimsy.hud.volume") == "65", what="hud volume")
         wait_for(lambda: self.ran("amixer"), what="amixer")
-        self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 sset Master 65%"])
+        self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 -M sset Master playback 65%"])
         wait_for(lambda: "persist.thimsy.audio.volume=65" in self.r.read("/storage/.config/thimsy/persist.props"),
                  what="persisted volume")
 
@@ -1345,7 +1345,7 @@ class AudioOutput(SessionCase):
         self.assertEqual(self.nano_card(8), "0")
         self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
         wait_for(lambda: self.ran("amixer"), what="amixer")
-        self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 sset Master 65%"])
+        self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 -M sset Master playback 65%"])
 
 
 class AudioCardFollows(SessionCase):
@@ -2607,24 +2607,24 @@ class MultiVolume(PersistKeys, SessionCase):
         wait_for(lambda: self.prop("sys.thimsy.audio.headphones") == "0", what="the jack at start")
         self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
         wait_for(lambda: self.ran("amixer"), what="amixer")
-        self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 sset Master 55%"])
+        self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 -M sset Master playback 55%"])
         wait_for(lambda: self.persist().get("persist.thimsy.audio.volume.speaker") == "55", what="the speaker's level")
         self.assertEqual(self.persist().get("persist.thimsy.audio.volume"), "50")   # left alone
         # Headphones in: their own level, the shared one the first time, on the mixer at once.
         self.plug(True)
         wait_for(lambda: len(self.ran("amixer")) == 2, what="the headphones' level")
-        self.assertEqual(self.ran("amixer")[1], "amixer -q -c 1 sset Master 50%")
+        self.assertEqual(self.ran("amixer")[1], "amixer -q -c 1 -M sset Master playback 50%")
         self.assertIn("volume: output speaker -> headphones, level from persist.thimsy.audio.volume.headphones",
                       self.log())
         self.keys("event1", "KEY_VOLUMEDOWN 1\nKEY_VOLUMEDOWN 0\n")
         wait_for(lambda: len(self.ran("amixer")) == 3, what="a step on the headphones")
-        self.assertEqual(self.ran("amixer")[2], "amixer -q -c 1 sset Master 45%")
+        self.assertEqual(self.ran("amixer")[2], "amixer -q -c 1 -M sset Master playback 45%")
         wait_for(lambda: self.persist().get("persist.thimsy.audio.volume.headphones") == "45",
                  what="the headphones' level kept")
         # Headphones out: the speaker's level again.
         self.plug(False)
         wait_for(lambda: len(self.ran("amixer")) == 4, what="the speaker's level back")
-        self.assertEqual(self.ran("amixer")[3], "amixer -q -c 1 sset Master 55%")
+        self.assertEqual(self.ran("amixer")[3], "amixer -q -c 1 -M sset Master playback 55%")
         self.assertEqual(self.persist().get("persist.thimsy.audio.volume.speaker"), "55")
         self.assertIsNone(self.proc.poll())
 

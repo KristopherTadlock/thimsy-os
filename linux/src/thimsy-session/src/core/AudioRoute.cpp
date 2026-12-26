@@ -261,8 +261,13 @@ VolumeMixer volumeMixerFor(VolumeOutput out, const AudioCards& cards, const std:
 std::vector<std::string> amixerArgv(const std::string& amixer, const VolumeMixer& mixer, int level) {
     std::vector<std::string> argv = {amixer, "-q"};
     argv.insert(argv.end(), mixer.device.begin(), mixer.device.end());
+    // A card's register steps are not loudness: without -M, 60 on the RK817 is about -38 dB, near
+    // silence (CU-FIRST-BOOT-18). bluez-alsa's control has its own loudness curve, so it stays raw.
+    const bool card = !mixer.device.empty() && mixer.device.front() == "-c";
+    if (card) argv.push_back("-M");
     argv.push_back("sset");
     argv.push_back(mixer.control);
+    if (card) argv.push_back("playback");   // "Master" may be a capture control too
     argv.push_back(std::to_string(level < 0 ? 0 : level > 100 ? 100 : level) + "%");
     return argv;
 }

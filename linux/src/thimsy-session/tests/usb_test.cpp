@@ -23,6 +23,7 @@
 #include "io/Mounter.h"
 #include "modules/Usb.h"
 #include "session_sys_fake.h"
+#include "thimsy/boot_marks.h"
 
 using namespace sessionsys_test;
 namespace usb = thimsy::session::usb;
@@ -315,6 +316,19 @@ TEST(UsbModule, ALateUdcBecomesSupportedOnNanosFirstFrame) {
     r.cable("USB=1\nSDP=1\n");
     EXPECT_EQ(r.svc.spawned.size(), 1u);
     EXPECT_TRUE(r.io->count("bindslot 0 /storage/9602-C755"));
+}
+
+// CU-FIRST-BOOT-17: Nano never draws, and the cable still connects once the deferred services ran.
+TEST(UsbModule, TheCableConnectsWithoutAFirstFrame) {
+    UsbRig r;
+    r.startUnsupported();
+    r.io->udcPresent = true;
+    r.cable("USB=1\nSDP=1\n");
+    r.setKey(bootmarks::kDeferredDoneKey, "0");
+    EXPECT_EQ(r.svc.spawned.size(), 0u);
+    r.setKey(bootmarks::kDeferredDoneKey, "1");
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+    EXPECT_EQ(r.svc.spawned.size(), 1u);
 }
 
 TEST(UsbModule, ALateUdcBecomesSupportedOnTheWake) {

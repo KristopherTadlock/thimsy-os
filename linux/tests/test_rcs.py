@@ -3463,6 +3463,86 @@ class TestSshPasswd(WorldCase):
 
 
 @needs_sh
+class DevLogTest(WorldCase):
+    """CU-FIRST-BOOT-17: the development images' S00devlog and first-start settings."""
+
+    SCRIPT = LINUX / "board/common/rootfs-overlay-dev/etc/init.d/S00devlog"
+    DEFAULTS = LINUX / "board/common/post-build.d/25-dev-defaults.sh"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.w.write("etc/init.d/S00devlog", self.SCRIPT.read_text(encoding="utf-8"))
+        os.chmod(str(self.w.root / "etc/init.d/S00devlog"), 0o755)
+        self.w.write("run/thimsy/log/boot.log", "1.0 rcS: done\n")
+        self.w.write("proc/cmdline", "init=/init loglevel=7\n")
+
+    def once(self) -> None:
+        self.w.run("etc/init.d/S00devlog", "once")
+
+    def mounts(self, *more: str) -> None:
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n" + "".join(m + " rw 0 0\n" for m in more))
+
+    def test_the_last_five_starts_are_kept(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        for _ in range(7):
+            self.once()
+        log = self.w.root / "storage/.bootlog"
+        self.assertEqual(sorted(p.name for p in log.iterdir()), ["3", "4", "5", "6", "7", "last"])
+        self.assertIn("rcS: done", (log / "7/log/boot.log").read_text(encoding="utf-8"))
+        self.assertIn("loglevel=7", (log / "7/state.txt").read_text(encoding="utf-8"))
+
+    def test_nothing_is_written_to_a_tmpfs(self) -> None:
+        self.mounts("tmpfs /storage tmpfs")
+        self.once()
+        self.assertFalse((self.w.root / "storage/.bootlog").exists())
+        self.assertIn("not kept", self.w.read("dev/kmsg"))
+
+    def test_windows_gets_a_copy(self) -> None:
+        # The info drive (mounted again read-only afterwards), then the games drive once it is there.
+        (self.w.root / "run/thimsy/info").mkdir(parents=True)
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.once()
+        self.assertTrue((self.w.root / "run/thimsy/info/thimsy-boot-log.tar.gz").is_file())
+        self.assertEqual([c["args"][1] for c in self.w.calls() if c["tool"] == "mount"][-2:],
+                         ["remount,rw", "remount,ro"])
+        (self.w.root / "storage/1234-ABCD").mkdir()
+        self.mounts("/dev/mmcblk1p4 /storage ext4", "/dev/mmcblk1p6 /storage/1234-ABCD exfat")
+        self.w.clear_calls()
+        self.once()
+        self.assertTrue((self.w.root / "storage/1234-ABCD/thimsy-boot-log.tar.gz").is_file())
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "mount"], [])
+
+    def test_the_emmc_is_write_protected_and_the_card_is_not(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        for disk, kind in (("mmcblk0", "MMC"), ("mmcblk1", "SD")):
+            self.w.write("sys/class/block/%s/device/type" % disk, kind + "\n")
+            self.w.write("sys/class/block/%s/force_ro" % disk, "0\n")
+        self.once()
+        self.assertEqual(self.w.read("sys/class/block/mmcblk0/force_ro"), "1\n")
+        self.assertEqual(self.w.read("sys/class/block/mmcblk1/force_ro"), "0\n")
+
+    def test_a_crash_record_is_kept_once(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("sys/fs/pstore/dmesg-ramoops-0", "Kernel panic\n")
+        self.once()
+        self.assertEqual(self.w.read("storage/.bootlog/1/crash/dmesg-ramoops-0"), "Kernel panic\n")
+        self.assertFalse((self.w.root / "sys/fs/pstore/dmesg-ramoops-0").exists())
+
+    def test_the_defaults_are_only_development_images(self) -> None:
+        props = "usr/share/thimsy/persist-defaults.props"
+        theme = "persist.gammaos.nano.nav_sounds=0\n"
+        for kind, want in (("release", theme),
+                           ("dev", theme + "persist.thimsy.usb.debug=1\n"
+                                           "persist.thimsy.system.screen_off_timeout=-1\n")):
+            self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=%s\n" % kind)
+            self.w.write(props, theme)
+            for _ in range(2):   # the target is built again and again
+                assert SH is not None
+                subprocess.run(SH + [posix(self.DEFAULTS), posix(self.w.root)], check=True)
+            self.assertEqual(self.w.read(props), want, kind)
+
+
+@needs_sh
 class TestD20Sound(WorldCase):
     """D20sound waits for device.json's audio.card_index (ro.thimsy.device.audio.card_index), the
     card the session's ALSA_CARD and /etc/alsa/conf.d/10-thimsy-default.conf use, and warns when
@@ -3535,6 +3615,17 @@ class TestD20Sound(WorldCase):
         self.w.run(self.D20, "start")
         self.assertIn("card0 is 'hdmisound', not device.json's audio.card rk817_ext", self.kmsg())
         self.assertIn("rk817_ext is card1: device.json's audio.card_index 0 is wrong", self.kmsg())
+
+    def test_first_boot_sets_the_codecs_output_and_level(self) -> None:
+        # CU-FIRST-BOOT-18: mainline's control names, on device.json's card, on the loudness scale.
+        self.device("1", "rk817_ext")
+        self.cards("hdmisound", "rk817ext")
+        self.w.write("run/thimsy/family", "rk3566\n")
+        self.w.run(self.D20, "start")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "amixer"],
+                         [["-q", "-c", "1", "cset", "name=Playback Mux", "HP"],
+                          ["-q", "-M", "-c", "1", "sset", "Master", "playback", "60%"]])
+        self.assertEqual(self.kmsg(), "")
 
     def test_a_bad_index_falls_back_to_card_zero(self) -> None:
         self.device("one", None)
