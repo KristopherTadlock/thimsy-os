@@ -3,7 +3,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -290,6 +292,7 @@ TEST(CpuRaster, TheSelectedRowStandsOut) {
     // Every row shows text (white pixels).
     for (int i = 0; i < 4; i++) EXPECT_TRUE(anyPixel(c, l.rows[i], th.text)) << "row " << i;
     EXPECT_TRUE(anyPixel(c, l.title, th.text));
+    EXPECT_TRUE(anyPixel(c, l.header[0], th.dimText));   // why the menu is up
 }
 
 TEST(CpuRaster, AMoveRepaintsOnlyTwoRows) {
@@ -340,6 +343,11 @@ TEST(CpuRaster, TheDialogPaintsInsideItsBoxWithTheChoiceHighlighted) {
     EXPECT_TRUE(paintDialog(c, d, dt, 0) == d.box);
     EXPECT_TRUE(anyPixel(c, d.no, th.selected));
     EXPECT_FALSE(anyPixel(c, d.yes, th.selected));
+    // What is asked, what it does and both answers can be read.
+    EXPECT_TRUE(anyPixel(c, d.title, th.text));
+    for (const Rect& r : d.body) EXPECT_TRUE(anyPixel(c, r, th.dimText));
+    EXPECT_TRUE(anyPixel(c, d.no, th.text));
+    EXPECT_TRUE(anyPixel(c, d.yes, th.text));
     for (int y = 0; y < 720; y++)
         for (int x = 0; x < 960; x++) {
             const size_t i = (size_t)y * 960 + x;
@@ -384,18 +392,23 @@ TEST(CpuRaster, AFull1080pFrameIsFast) {
     Canvas c = b.canvas(0);
     const Layout l = layoutMenu(1920, 1080, 2, 4);
     const MenuTexts t = texts(bt, l, 2, 4);
-    const auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < 5; i++) paintMenu(c, l, t, i % 4, -1);
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-    EXPECT_LT(ms / 5, 50);
+    // The fastest of a few frames: a busy host slows some of them, a slow path all.
+    const auto fastest = [](Canvas& cv, const Layout& lay, const MenuTexts& tx) {
+        long long best = 1000000;
+        for (int i = 0; i < 5; i++) {
+            const auto t0 = std::chrono::steady_clock::now();
+            paintMenu(cv, lay, tx, i % 4, -1);
+            const auto took = std::chrono::steady_clock::now() - t0;
+            best = std::min<long long>(best, std::chrono::duration_cast<std::chrono::milliseconds>(took).count());
+        }
+        return best;
+    };
+    EXPECT_LT(fastest(c, l, t), 50);
     // A rotated panel (per-pixel mapping for text) is still well within a frame budget.
     Buffer r(1080, 1920);
     Canvas cr = r.canvas(90);
     const Layout lr = layoutMenu(cr.lw(), cr.lh(), 2, 4);
-    const auto t1 = std::chrono::steady_clock::now();
-    paintMenu(cr, lr, texts(bt, lr, 2, 4), 0, -1);
-    const auto msr = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t1).count();
-    EXPECT_LT(msr, 100);
+    EXPECT_LT(fastest(cr, lr, texts(bt, lr, 2, 4)), 100);
 }
 
 TEST(CpuRaster, TheFallbackFontsAccentsAndControls) {
@@ -434,4 +447,73 @@ TEST(CpuRaster, AVeryLongNameStaysSmall) {
     ASSERT_EQ(lines.size(), 3u);
     EXPECT_EQ(lines[0], std::string(40, 'a'));
     EXPECT_EQ(lines[2], std::string(37, 'a') + "...");
+}
+
+// What the panel is sent, read from the buffer itself and not back through the canvas.
+
+TEST(CpuRaster, APixelIsRedGreenBlueInMemory) {
+    // Android's RGBX_8888 and the plane's XBGR8888 (libthimsy-plane's TP_RESCUE_FORMAT).
+    const Pixel p = rgb(0x11, 0x22, 0x33);
+    const unsigned char want[4] = {0x11, 0x22, 0x33, 0xFF};
+    EXPECT_EQ(std::memcmp(&p, want, 4), 0);
+}
+
+TEST(CpuRaster, EachTurnPutsThePictureTheRightWayUp) {
+    // A 480x640 panel. The ARC-D's is mounted for 90: the picture's top left is the panel's top right, as
+    // libthimsy-plane's tests/fixtures/panel_rotation.txt has it.
+    const int W = 480, H = 640;
+    const struct { int rot, topLeft, topRight; } cases[] = {
+        {0, 0, W - 1},
+        {90, W - 1, W * H - 1},
+        {180, W * H - 1, W * (H - 1)},
+        {270, W * (H - 1), 0},
+    };
+    AlphaImage dot;
+    dot.w = dot.h = 1;
+    dot.a = {255};
+    const Pixel left = rgb(255, 0, 0), right = rgb(0, 255, 0);
+    for (const auto& k : cases) {
+        SCOPED_TRACE(k.rot);
+        Buffer filled(W, H), drawn(W, H);
+        Canvas f = filled.canvas(k.rot), t = drawn.canvas(k.rot);
+        const Rect all{0, 0, f.lw(), f.lh()};
+        fill(f, Rect{0, 0, 1, 1}, left);
+        fill(f, Rect{f.lw() - 1, 0, 1, 1}, right);
+        blit(t, dot, 0, 0, left, all);   // text takes another way to the buffer than the boxes
+        blit(t, dot, t.lw() - 1, 0, right, all);
+        for (const Buffer* b : {&filled, &drawn}) {
+            EXPECT_EQ(b->px[(size_t)k.topLeft], left);
+            EXPECT_EQ(b->px[(size_t)k.topRight], right);
+        }
+    }
+}
+
+TEST(CpuRaster, ABufferWithPaddedRowsHoldsTheSamePicture) {
+    // A display's rows can be longer than the picture (the stride): 720 pixels in rows of 768.
+    BitmapText bt;
+    const int W = 720, H = 480, S = 768;
+    const Pixel untouched = 0x12345678;
+    for (int rot : kRots) {
+        SCOPED_TRACE(rot);
+        Buffer tight(W, H), padded(S, H);
+        std::fill(padded.px.begin(), padded.px.end(), untouched);
+        Canvas a = tight.canvas(rot);
+        Canvas b{padded.px.data(), W, H, S, rot};
+        const Layout l = layoutMenu(a.lw(), a.lh(), 1, 4);
+        const DialogLayout d = layoutDialog(l, 1);
+        DialogTexts dt;
+        dt.title = bt.render("Restart?", l.textH);
+        dt.body = {bt.render("Unsaved is lost.", l.textH)};
+        dt.no = bt.render("No", l.textH);
+        dt.yes = bt.render("Yes", l.textH);
+        for (Canvas* c : {&a, &b}) {
+            paintMenu(*c, l, texts(bt, l, 1, 4), 0, -1);
+            paintDialog(*c, d, dt, 0);
+        }
+        int wrong = 0;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < S; x++)
+                if (padded.px[(size_t)y * S + x] != (x < W ? tight.px[(size_t)y * W + x] : untouched)) wrong++;
+        EXPECT_EQ(wrong, 0);
+    }
 }

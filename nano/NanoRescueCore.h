@@ -179,8 +179,10 @@ std::string format1(const std::string& fmt, const std::string& arg);
 
 // The lines of a dialog's body: fmt with name in it, wrapped to maxW. When that takes more than
 // kDialogBodyLines, the name is shortened with "...", never the sentence: it says that unsaved
-// progress is lost.
+// progress is lost. A sentence too long for that by itself (Power Off at 720x720, 24 characters a line)
+// gets up to kDialogBodyLinesMost: a dialog of that many fits every screen.
 constexpr int kDialogBodyLines = 3;
+constexpr int kDialogBodyLinesMost = 5;
 std::vector<std::string> dialogBody(nanoraster::TextRasterizer& text, const std::string& fmt,
                                     const std::string& name, int maxW, int pxHeight);
 

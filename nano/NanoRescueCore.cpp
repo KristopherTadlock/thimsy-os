@@ -42,15 +42,19 @@ std::string format1(const std::string& fmt, const std::string& arg) {
 
 std::vector<std::string> dialogBody(nanoraster::TextRasterizer& text, const std::string& fmt,
                                     const std::string& name, int maxW, int pxHeight) {
-    std::string shown = name;
-    for (int quarters = 4;; quarters--) {
-        const std::vector<std::string> lines =
-                nanoraster::wrap(text, format1(fmt, shown), maxW, pxHeight, quarters > 0 ? 0 : kDialogBodyLines);
-        if (lines.size() <= (size_t)kDialogBodyLines) return lines;
-        // The name cut to one line, then to three, two and one quarters of it.
-        const std::vector<std::string> cut = nanoraster::wrap(text, name, maxW * quarters / 4, pxHeight, 1);
-        if (!cut.empty()) shown = cut.front();
+    std::string shown;
+    for (const int most : {kDialogBodyLines, kDialogBodyLinesMost}) {
+        shown = name;
+        for (int quarters = 4; quarters >= 0; quarters--) {
+            const std::vector<std::string> lines = nanoraster::wrap(text, format1(fmt, shown), maxW, pxHeight, 0);
+            if (lines.size() <= (size_t)most) return lines;
+            if (quarters == 0) break;
+            // The name cut to one line, then to three, two and one quarters of it.
+            const std::vector<std::string> cut = nanoraster::wrap(text, name, maxW * quarters / 4, pxHeight, 1);
+            if (!cut.empty()) shown = cut.front();
+        }
     }
+    return nanoraster::wrap(text, format1(fmt, shown), maxW, pxHeight, kDialogBodyLinesMost);
 }
 
 static const char* verdictName(Verdict v) {
