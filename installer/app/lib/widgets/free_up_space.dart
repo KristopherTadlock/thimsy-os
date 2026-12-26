@@ -26,12 +26,9 @@ Map<String, List<CleanItem>> _byKind(List<CleanItem> items) => {
 int _bytes(Iterable<CleanItem> items) =>
     items.fold<int>(0, (a, i) => a + i.bytes);
 
-/// The paths of a kind's items, a few at most, for a subtitle.
-String _paths(List<CleanItem> items) {
-  const shown = 3;
-  final list = items.take(shown).map((i) => i.path).join('\n');
-  return items.length > shown ? '$list\n…' : list;
-}
+/// The paths of a kind's items, for a subtitle: every one, as all of them
+/// are removed.
+String _paths(List<CleanItem> items) => items.map((i) => i.path).join('\n');
 
 /// One checkbox per kind, with the paths it would remove.
 class _KindTile extends StatelessWidget {
@@ -92,15 +89,11 @@ class _FreeUpDialogState extends State<_FreeUpDialog> {
   /// Temporary files only by default: downloads may be the ones this build
   /// needs, and other images may still be wanted.
   final Set<String> _chosen = {'scratch'};
-  bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    final s = context.read<AppState>();
-    s.loadCleanItems().whenComplete(() {
-      if (mounted) setState(() => _loading = false);
-    });
+    context.read<AppState>().loadCleanItems();
   }
 
   @override
@@ -113,6 +106,8 @@ class _FreeUpDialogState extends State<_FreeUpDialog> {
         if (_chosen.contains(e.key)) ...e.value,
     ];
     final size = _bytes(chosen);
+    // The list shown may be from the last time until it is read again.
+    final wait = s.cleanBusy || s.cleanLoading;
     return AlertDialog(
       key: const ValueKey('free-up-dialog'),
       icon: const Icon(Icons.cleaning_services),
@@ -126,9 +121,9 @@ class _FreeUpDialogState extends State<_FreeUpDialog> {
             children: [
               Text(l.freeUpSpaceHelp),
               const SizedBox(height: 8),
-              if (_loading)
+              if (s.cleanLoading && !s.cleanBusy)
                 const LinearProgressIndicator()
-              else if (groups.isEmpty)
+              else if (groups.isEmpty && s.cleanError == null)
                 Text(l.nothingToClean, key: const ValueKey('free-up-nothing')),
               for (final e in groups.entries)
                 _KindTile(
@@ -137,7 +132,7 @@ class _FreeUpDialogState extends State<_FreeUpDialog> {
                   value: _chosen.contains(e.key),
                   others: true,
                   keyPrefix: 'free-up-kind',
-                  onChanged: s.cleanBusy
+                  onChanged: wait
                       ? null
                       : (v) => setState(
                           () => v ? _chosen.add(e.key) : _chosen.remove(e.key),
@@ -166,7 +161,7 @@ class _FreeUpDialogState extends State<_FreeUpDialog> {
                   alignment: AlignmentDirectional.centerStart,
                   child: TextButton(
                     key: const ValueKey('delete-backups'),
-                    onPressed: s.cleanBusy
+                    onPressed: wait
                         ? null
                         : () => showDeleteBackupsDialog(context),
                     child: Text(l.deleteBackupsButton),
@@ -184,7 +179,7 @@ class _FreeUpDialogState extends State<_FreeUpDialog> {
         ),
         OutlinedButton(
           key: const ValueKey('free-up-run'),
-          onPressed: s.cleanBusy || size == 0
+          onPressed: wait || size == 0
               ? null
               : () => s.cleanPaths([for (final i in chosen) i.path]),
           child: Text(l.freeUpButton(formatBytes(size))),
@@ -201,7 +196,8 @@ class _FreeUpDialogState extends State<_FreeUpDialog> {
 
 /// Deleting backups: lists every backup run folder (device, time, path),
 /// none chosen; only the folders the user ticks are deleted, after they
-/// press "Delete selected".
+/// press "Delete selected". When one can't be deleted, the window stays with
+/// the reason and what is left.
 Future<void> showDeleteBackupsDialog(BuildContext context) => showDialog<void>(
   context: context,
   barrierDismissible: false,
@@ -218,12 +214,34 @@ class _DeleteBackupsDialog extends StatefulWidget {
 class _DeleteBackupsDialogState extends State<_DeleteBackupsDialog> {
   final Set<String> _chosen = {};
 
+  /// The last Delete here failed: [AppState.cleanError] is about it, not
+  /// about something removed before this window opened.
+  bool _failed = false;
+
+  Future<void> _delete(AppState s, List<String> paths) async {
+    // Pressed twice before the button goes off: only the first press may
+    // close the dialog, or the page below closes too.
+    if (s.cleanBusy) return;
+    final ok = await s.deleteBackups(paths);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() => _failed = true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final s = context.watch<AppState>();
     final scheme = Theme.of(context).colorScheme;
     final backups = s.backupItems;
+    // Not the ones already deleted when another one failed.
+    final chosen = [
+      for (final b in backups)
+        if (_chosen.contains(b.path)) b.path,
+    ];
     return AlertDialog(
       key: const ValueKey('delete-backups-dialog'),
       icon: Icon(Icons.warning_amber, color: scheme.error),
@@ -256,6 +274,15 @@ class _DeleteBackupsDialogState extends State<_DeleteBackupsDialog> {
                   subtitle: Text(b.path, textDirection: TextDirection.ltr),
                 ),
               if (s.cleanBusy) const LinearProgressIndicator(),
+              if (_failed && s.cleanError != null) ...[
+                const SizedBox(height: 8),
+                ErrorNotice(
+                  key: const ValueKey('delete-backups-error'),
+                  title: l.cleanFailed,
+                  error: s.cleanError!,
+                  run: s.cleanRun,
+                ),
+              ],
             ],
           ),
         ),
@@ -272,16 +299,9 @@ class _DeleteBackupsDialogState extends State<_DeleteBackupsDialog> {
             backgroundColor: scheme.error,
             foregroundColor: scheme.onError,
           ),
-          onPressed: s.cleanBusy || _chosen.isEmpty
+          onPressed: s.cleanBusy || chosen.isEmpty
               ? null
-              : () async {
-                  // Pressed twice before the button goes off: only the first
-                  // press may close the dialog, or the page below closes too.
-                  if (s.cleanBusy) return;
-                  final nav = Navigator.of(context);
-                  await s.deleteBackups(_chosen);
-                  nav.pop();
-                },
+              : () => _delete(s, chosen),
           child: Text(l.deleteSelected),
         ),
       ],
@@ -300,6 +320,8 @@ class FreeUpSection extends StatelessWidget {
     final s = context.watch<AppState>();
     final items = s.cleanItems;
     if (items == null) return const SizedBox.shrink();
+    // The list shown may be from the last time until it is read again.
+    final wait = s.cleanBusy || s.cleanLoading;
     final groups = _byKind(s.freeableItems(keepCurrentImage: false));
     final chosen = _bytes([
       for (final e in groups.entries)
@@ -311,7 +333,8 @@ class FreeUpSection extends StatelessWidget {
       children: [
         Text(l.freeUpTitle, style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
-        if (groups.isEmpty && s.backupItems.isEmpty) Text(l.nothingToClean),
+        if (groups.isEmpty && s.backupItems.isEmpty && s.cleanError == null)
+          Text(l.nothingToClean),
         for (final e in groups.entries)
           _KindTile(
             kind: e.key,
@@ -319,7 +342,7 @@ class FreeUpSection extends StatelessWidget {
             value: s.cleanChoice[e.key] ?? false,
             others: false,
             keyPrefix: 'clean',
-            onChanged: s.cleanBusy ? null : (v) => s.setCleanChoice(e.key, v),
+            onChanged: wait ? null : (v) => s.setCleanChoice(e.key, v),
           ),
         Wrap(
           spacing: 12,
@@ -328,16 +351,14 @@ class FreeUpSection extends StatelessWidget {
             if (groups.isNotEmpty)
               OutlinedButton.icon(
                 key: const ValueKey('run-clean'),
-                onPressed: s.cleanBusy || chosen == 0 ? null : s.runClean,
+                onPressed: wait || chosen == 0 ? null : s.runClean,
                 icon: const Icon(Icons.cleaning_services),
                 label: Text(l.freeUpButton(formatBytes(chosen))),
               ),
             if (s.backupItems.isNotEmpty)
               TextButton(
                 key: const ValueKey('delete-backups'),
-                onPressed: s.cleanBusy
-                    ? null
-                    : () => showDeleteBackupsDialog(context),
+                onPressed: wait ? null : () => showDeleteBackupsDialog(context),
                 child: Text(l.deleteBackupsButton),
               ),
           ],

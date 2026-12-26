@@ -631,6 +631,11 @@ class AppState extends ChangeNotifier {
   };
   bool cleanBusy = false;
 
+  /// The workspace is being listed: until then [cleanItems] is an older
+  /// list, or none, and nothing is removed by it.
+  bool cleanLoading = false;
+  int _cleanGen = 0;
+
   /// Bytes the last clean freed; null until one worked.
   int? freedBytes;
 
@@ -820,6 +825,8 @@ class AppState extends ChangeNotifier {
   void setWorkspace(String v) {
     if (v.trim() != workspace.trim()) {
       cleanItems = null;
+      cleanLoading = false;
+      _cleanGen++;
       _dropNewerPackage();
     }
     workspace = v;
@@ -1604,7 +1611,8 @@ class AppState extends ChangeNotifier {
 
   /// Lists what can be removed (`clean --dry-run`). Clears the last
   /// clean's result unless [keepResult]. True when [cleanItems] is what the
-  /// workspace holds now.
+  /// workspace holds now. Says nothing to the listeners before it is read:
+  /// a window calls this while it is built.
   Future<bool> loadCleanItems({bool keepResult = false}) async {
     final w = workspace.trim();
     if (w.isEmpty) return false;
@@ -1613,6 +1621,8 @@ class AppState extends ChangeNotifier {
       cleanError = null;
       cleanRun.reset();
     }
+    final gen = ++_cleanGen;
+    cleanLoading = true;
     var items = const <CleanItem>[];
     ErrorEvent? error;
     try {
@@ -1620,9 +1630,12 @@ class AppState extends ChangeNotifier {
       items = CleanItem.listFrom(r);
     } on EngineException catch (e) {
       error = e.event;
+    } finally {
+      if (gen == _cleanGen) cleanLoading = false;
     }
-    // Another folder was chosen meanwhile: this isn't its list.
-    if (workspace.trim() != w) return false;
+    // Another folder was chosen meanwhile, or a newer list asked for: this
+    // one is old.
+    if (gen != _cleanGen) return false;
     cleanItems = items;
     cleanError ??= error;
     notifyListeners();

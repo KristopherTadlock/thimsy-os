@@ -652,6 +652,100 @@ void main() {
       );
     });
 
+    testWidgets('every file that would go is listed, however many', (
+      tester,
+    ) async {
+      // The RG Cube's downloads: five parts and the Thimsy package.
+      final engine = FakeEngine(step: Duration.zero, freeBytes: 15000000000);
+      const files = [
+        'RG_Cube_GammaOS_Next_Full_v1.2.7z.002',
+        'RG_Cube_GammaOS_Next_Full_v1.2.7z.003',
+        'RG_Cube_GammaOS_Next_Full_v1.2.7z.004',
+        'RG_Cube_GammaOS_Next_Full_v1.2.7z.005',
+        'Thimsy-1.0a-$cube-heavy.tar',
+      ];
+      for (final f in files) {
+        engine.cleanable.add({
+          'kind': 'downloads',
+          'path': 'cache/$f',
+          'bytes': 1000000,
+        });
+      }
+      await start(tester, engine);
+      await toBuildStep(tester);
+      await tap(tester, key('space-notice-free-up'));
+      final all = [
+        '/ws/cache/RG_Cube_GammaOS_Next_Full_v1.2.7z.001',
+        for (final f in files) '/ws/cache/$f',
+      ].join('\n');
+      expect(find.text(all), findsOneWidget);
+    });
+
+    testWidgets('opened again: the old list frees nothing until it is read', (
+      tester,
+    ) async {
+      final engine = _HeldListEngine()..freeBytes = 15000000000;
+      await start(tester, engine);
+      await toBuildStep(tester);
+      await tap(tester, key('space-notice-free-up'));
+      await tap(tester, key('free-up-close'));
+      final gate = engine.listGate = Completer<void>();
+      await tester.tap(key('space-notice-free-up'));
+      // Not pumpAndSettle: the progress bar never settles.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(engine.listHeld, isTrue);
+      bool runs() =>
+          tester.widget<OutlinedButton>(key('free-up-run')).onPressed != null;
+      final scratch = key('free-up-kind-scratch');
+      bool ticks() =>
+          tester.widget<CheckboxListTile>(scratch).onChanged != null;
+      bool deletes() =>
+          tester.widget<TextButton>(key('delete-backups')).onPressed != null;
+      expect([runs(), ticks(), deletes()], [false, false, false]);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect([runs(), ticks(), deletes()], [true, true, true]);
+    });
+
+    testWidgets('a list that could not be read does not say nothing is left', (
+      tester,
+    ) async {
+      final engine = _HeldListEngine()..freeBytes = 15000000000;
+      await start(tester, engine);
+      await toBuildStep(tester);
+      engine.listFailure = const ErrorEvent(code: 'internal', message: 'x');
+      await tap(tester, key('space-notice-free-up'));
+      expect(key('free-up-error'), findsOneWidget);
+      expect(key('free-up-nothing'), findsNothing);
+      // Read the next time: the error goes, the items are back.
+      engine.listFailure = null;
+      await tap(tester, key('free-up-close'));
+      await tap(tester, key('space-notice-free-up'));
+      expect(key('free-up-error'), findsNothing);
+      expect(key('free-up-kind-scratch'), findsOneWidget);
+    });
+
+    test('an older list that arrives last is dropped', () async {
+      final engine = _HeldListEngine();
+      final s = AppState(engine, onAndroid: false, workspace: '/ws');
+      final gate = engine.listGate = Completer<void>();
+      engine.listFailure = const ErrorEvent(code: 'internal', message: 'x');
+      final older = s.loadCleanItems();
+      engine
+        ..listGate = null
+        ..listFailure = null;
+      expect(s.cleanLoading, isTrue);
+      expect(await s.loadCleanItems(), isTrue);
+      expect(s.cleanLoading, isFalse);
+      final items = s.cleanItems;
+      expect(items, isNotEmpty);
+      gate.complete();
+      expect(await older, isFalse);
+      expect(s.cleanItems, same(items));
+      expect(s.cleanError, isNull);
+    });
+
     testWidgets('FAT32: says so, and offers no Free up space', (tester) async {
       final engine = FakeEngine(step: Duration.zero)..spaceReason = 'fat32';
       await start(tester, engine);
@@ -753,9 +847,8 @@ void main() {
       expect(find.textContaining('2026-10-01 19:30:00 UTC'), findsNothing);
     });
 
-    testWidgets('both chosen and one stuck: says so, and lists what is left', (
-      tester,
-    ) async {
+    testWidgets('both chosen and one stuck: the window stays, says so, and '
+        'tries that one again', (tester) async {
       final engine = await toDone(tester);
       const stuck = 'jobs/anbernic-rg-cube-medium/backup/run-20261110-081500';
       // Another program has it open.
@@ -764,17 +857,80 @@ void main() {
       await tap(tester, key('backup-0'));
       await tap(tester, key('backup-1'));
       await tap(tester, key('delete-backups-confirm'));
-      expect(key('delete-backups-dialog'), findsNothing);
-      expect(key('clean-error'), findsOneWidget);
+      expect(key('delete-backups-dialog'), findsOneWidget);
+      final error = key('delete-backups-error');
+      expect(error, findsOneWidget);
+      await tap(
+        tester,
+        find.descendant(of: error, matching: key('error-details')),
+      );
+      expect(
+        find.descendant(of: error, matching: find.textContaining(stuck)),
+        findsOneWidget,
+      );
       expect(key('freed'), findsNothing);
-      await tap(tester, key('delete-backups'));
-      expect(find.text('/ws/$stuck'), findsOneWidget);
+      // Only that one is left, still chosen.
       expect(key('backup-1'), findsNothing);
-      // Not chosen any more: deleting it takes a new choice.
+      expect(tester.widget<CheckboxListTile>(key('backup-0')).value, isTrue);
+      // The other program is closed.
+      engine.cleanStuck = null;
+      await tap(tester, key('delete-backups-confirm'));
+      expect(key('delete-backups-dialog'), findsNothing);
+      expect(key('clean-error'), findsNothing);
+      expect(
+        engine.calls.lastWhere((c) => c.startsWith('clean --path')),
+        'clean --path /ws/$stuck',
+      );
+    });
+
+    testWidgets('nothing deleted: both stay chosen, and Cancel still works', (
+      tester,
+    ) async {
+      final engine = await toDone(tester);
+      engine.cleanFailure = const ErrorEvent(code: 'busy', message: 'x');
+      await tap(tester, key('delete-backups'));
+      expect(key('delete-backups-error'), findsNothing);
+      await tap(tester, key('backup-0'));
+      await tap(tester, key('backup-1'));
+      await tap(tester, key('delete-backups-confirm'));
+      expect(key('delete-backups-error'), findsOneWidget);
+      for (final i in [0, 1]) {
+        expect(tester.widget<CheckboxListTile>(key('backup-$i')).value, isTrue);
+      }
+      await tap(tester, key('delete-backups-cancel'));
+      expect(key('delete-backups-dialog'), findsNothing);
+      // Opened again: nothing chosen, and no old error in it.
+      await tap(tester, key('delete-backups'));
+      expect(key('delete-backups-error'), findsNothing);
       expect(
         tester.widget<FilledButton>(key('delete-backups-confirm')).onPressed,
         isNull,
       );
+    });
+
+    testWidgets('Done opened again: no button works until the list is read', (
+      tester,
+    ) async {
+      final engine = _HeldListEngine();
+      final s = await start(tester, engine);
+      await toReview(tester);
+      await install(tester);
+      await next(tester);
+      await next(tester);
+      s.goTo(WizardStep.firstBoot);
+      await tester.pumpAndSettle();
+      final gate = engine.listGate = Completer<void>();
+      s.goTo(WizardStep.done);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      bool runs() =>
+          tester.widget<OutlinedButton>(key('run-clean')).onPressed != null;
+      bool deletes() =>
+          tester.widget<TextButton>(key('delete-backups')).onPressed != null;
+      expect([runs(), deletes()], [false, false]);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect([runs(), deletes()], [true, true]);
     });
 
     testWidgets('Delete pressed twice at once deletes once and stays on the '
@@ -930,6 +1086,9 @@ class _HeldListEngine extends FakeEngine {
   /// A list is waiting for [listGate].
   bool listHeld = false;
 
+  /// When set, listing fails with this error.
+  ErrorEvent? listFailure;
+
   @override
   Future<ResultEvent> clean({
     required String workspace,
@@ -941,10 +1100,12 @@ class _HeldListEngine extends FakeEngine {
     List<String> paths = const [],
   }) async {
     final gate = listGate;
+    final failure = listFailure;
     if (dryRun && gate != null) {
       listHeld = true;
       await gate.future;
     }
+    if (dryRun && failure != null) throw EngineException(failure);
     return super.clean(
       workspace: workspace,
       dryRun: dryRun,
