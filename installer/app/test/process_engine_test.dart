@@ -87,6 +87,17 @@ case "$1" in
     echo '{"type":"space","need":0,"free":0,"ok":false,"reason":"fat32"}'
     ;;
   unlock)
+    if [ "$3" = late ]; then
+      # Gone at once; its last words on stderr are read after that.
+      (sleep 0.1; echo 'panicked at flash.rs' >&2) > /dev/null &
+      exit 101
+    fi
+    if [ "$3" = unreadable ]; then
+      # A line that can't be read, then a moment until it has stopped.
+      trap 'sleep 0.3; echo > "$(dirname "$0")/stopped"; exit 1' TERM
+      echo '{"type":"progress","stage":"s","label":"l","done":1e999,"total":2}'
+      while :; do sleep 0.1; done
+    fi
     # Bytes that aren't UTF-8, then an exit without a result.
     [ "$3" = garbage ] && printf '\377\376\n' && exit 0
     exit 3
@@ -473,5 +484,52 @@ void main() {
       'args: preseed --device anbernic-rg-arc-s --profile small '
       '--root /media/data --force --lang en --json',
     );
+  });
+
+  test('what the engine says on stderr as it dies is kept', () async {
+    final events = await engine.unlock(device: 'late').events.toList();
+    expect(
+      events.whereType<ErrorEvent>().single.args,
+      containsPair('exit', '101'),
+    );
+    expect(engine.stderrLog.last, 'panicked at flash.rs');
+  });
+
+  test('a run that broke off has only ended when its engine has', () async {
+    final stopped = File('${dir.path}/stopped');
+    final events = <EngineEvent>[];
+    var stoppedFirst = false;
+    final run = engine.unlock(device: 'unreadable');
+    await for (final e in run.events.timeout(const Duration(seconds: 10))) {
+      if (events.isEmpty) stoppedFirst = stopped.existsSync();
+      events.add(e);
+    }
+    expect(stoppedFirst, isTrue, reason: 'the engine was still running');
+    expect(events.whereType<ErrorEvent>().single.code, 'engine_crashed');
+    expect((events.last as ResultEvent).ok, isFalse);
+  });
+
+  test('a folder with spaces stays one argument', () async {
+    final f = File('${dir.path}/one-per-line');
+    await f.writeAsString(r'''#!/bin/sh
+for a in "$@"; do echo "$a" >&2; done
+echo '{"type":"result","ok":true}'
+''');
+    await Process.run('chmod', ['+x', f.path]);
+    final spaced = ProcessEngine(f.path);
+    await spaced
+        .prepare(job: '/my files/jobs/j', mode: FlashMode.update)
+        .events
+        .drain<void>();
+    expect(spaced.stderrLog, [
+      'prepare',
+      '--job',
+      '/my files/jobs/j',
+      '--mode',
+      'update',
+      '--lang',
+      'en',
+      '--json',
+    ]);
   });
 }
