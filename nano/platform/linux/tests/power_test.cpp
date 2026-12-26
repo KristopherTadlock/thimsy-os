@@ -308,14 +308,15 @@ TEST_F(PowerTest, BrightnessLevelIsPublishedForTheDisplay) {
     nanolinux::power::Options o;
     o.root = root();
     std::unique_ptr<nanoplat::Power> p = nanolinux::power::create(o);
-    // Only a change is written: an observer of the key counts the writes.
+    // The same level again is written too: NanoBacklight.h has set the backlight to it, under the floor
+    // the display held it at.
     int writes = 0;
     const int id = nanocompat::addPropertyObserver("sys.thimsy.display.backlight",
                                                    [&](std::string_view, std::string_view) { writes++; });
     EXPECT_FALSE(p->setBrightnessViaHal(502));
     EXPECT_EQ(key(), "502/1000");
     EXPECT_FALSE(p->setBrightnessViaHal(502));
-    EXPECT_EQ(writes, 1);
+    EXPECT_EQ(writes, 2);
     EXPECT_FALSE(p->setBrightnessViaHal(-3));  // never a negative level
     EXPECT_EQ(key(), "0/1000");
     nanocompat::removePropertyObserver(id);

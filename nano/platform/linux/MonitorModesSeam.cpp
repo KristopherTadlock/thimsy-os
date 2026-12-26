@@ -76,7 +76,11 @@ bool renderTick() {
     return true;   // the size may have changed all the same
 }
 
-bool busy() { return nanolinux::monitormodes::output().busy() || nanolinux::display::routePending(); }
+// colourSettling: a colour change is set by a present, which a settled home would not make (Display.h).
+bool busy() {
+    return nanolinux::monitormodes::output().busy() || nanolinux::display::routePending() ||
+           nanolinux::display::colourSettling();
+}
 
 }  // namespace monitormodes
 }  // namespace nanoseam

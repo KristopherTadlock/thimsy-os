@@ -8,7 +8,7 @@
       "match": "secure:night_display_activated",
       "class": "D",
       "linux": "persist.thimsy.night_display.activated (nano/platform/linux/settings.d/colour.inc)",
-      "note": "Night Light: panel colour, with LiveDisplay (plan §1.4). Android: ColorDisplayService. Linux: the display sets the CRTC's gamma LUT or CTM from it (S-2/nightlight), shown where Cap::DisplayColour."
+      "note": "Night Light: panel colour, with LiveDisplay (plan §1.4). Android: ColorDisplayService. Linux: the display sets the CRTC's gamma LUT or CTM from it (S-2/nightlight), shown where Cap::DisplayGains."
     },
     {
       "match": "secure:night_display_color_temperature",
@@ -40,7 +40,7 @@
     {
       "match": "persist.gammaos.nano.display.cal_r",
       "class": "D",
-      "note": "LiveDisplay: this unit's panel (plan §1.4). Colour Calibration's red, percent. Linux: the display's gamma LUT or CTM (settings.d/colour.inc, Cap::DisplayColour)."
+      "note": "LiveDisplay: this unit's panel (plan §1.4). Colour Calibration's red, percent. Linux: the display's gamma LUT or CTM (settings.d/colour.inc, Cap::DisplayGains)."
     },
     {
       "match": "persist.gammaos.nano.display.cal_g",
@@ -60,7 +60,7 @@
     {
       "match": "persist.gammaos.dcdimmingemulation",
       "class": "D",
-      "note": "Android component and device tuning: DC dimming (plan §1.4 and §1.8). Linux: below device.json's panels.pwm_floor the display keeps the backlight at the floor and dims the picture through the CRTC's colour (S-25h; settings.d/colour.inc, Cap::DisplayColour)."
+      "note": "Android component and device tuning: DC dimming (plan §1.4 and §1.8). Linux: below device.json's panels.pwm_floor the display keeps the backlight at the floor and dims the picture through the CRTC's colour (S-25h; settings.d/colour.inc, Cap::DcDimming)."
     },
     {
       "match": "persist.gammaos.refresh.lock",

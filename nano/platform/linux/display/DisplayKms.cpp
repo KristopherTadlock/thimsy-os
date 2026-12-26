@@ -126,6 +126,17 @@ int pickFromModeinfo(const struct drm_mode_modeinfo* modes, int count) {
     return pick;
 }
 
+// The display's stop hook, and the one that was set before it: the second screen has its own
+// (SecondScreenSeam.cpp, which keeps this one in turn).
+void (*sStopHook)() = nullptr;
+void (*sStopBefore)() = nullptr;
+bool sStopChained = false;
+
+void stopChain() {
+    if (sStopHook) sStopHook();
+    if (sStopBefore) sStopBefore();
+}
+
 class DrmKms : public Kms {
  public:
     DrmKms() {
@@ -286,6 +297,14 @@ class DrmKms : public Kms {
     }
 
     void setFrameHook(void (*hook)()) override { android::sDrmPlatformFrameHook = hook; }
+
+    void setStopHook(void (*hook)()) override {
+        sStopHook = hook;
+        if (sStopChained) return;
+        sStopChained = true;
+        sStopBefore = android::sDrmPlatformStopHook;
+        android::sDrmPlatformStopHook = stopChain;
+    }
 
  private:
     std::string output_;    // useOutput's connector name; "" for the panels

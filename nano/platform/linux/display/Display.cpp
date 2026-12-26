@@ -27,15 +27,20 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -54,6 +59,7 @@
 #include "NanoDockState.h"      // the ghost-on-wake rule (SYNC54 slice 6)
 #include "NanoFrameFlag.h"      // FrameFlag::wake: a new output named (followRoute)
 #include "platform/seams/Dock.h"   // the session's DRM facts for that rule
+#include "platform/seams/Hud.h"    // the session's brightness step
 
 namespace nanolinux {
 namespace display {
@@ -97,7 +103,14 @@ void setProp(const char* key, const std::string& value) {
     if (prop(key) != value) property_set(key, value.c_str());
 }
 
-int sysIoctl(int fd, unsigned long request, void* arg) { return ::ioctl(fd, request, arg); }
+// Again when a signal cut it short, as libdrm's drmIoctl.
+int sysIoctl(int fd, unsigned long request, void* arg) {
+    int r;
+    do {
+        r = ::ioctl(fd, request, arg);
+    } while (r == -1 && (errno == EINTR || errno == EAGAIN));
+    return r;
+}
 
 // --- DISPLAY-2's helpers: the backlight nodes, as NanoBacklight.h drives them ---------------------
 
@@ -164,6 +177,9 @@ const char* const kColourKeys[] = {
     kNightKey, kNightTemperatureKey, kCalRKey, kCalGKey, kCalBKey, kSaturationKey, kReadingKey, kDcDimmingKey,
 };
 
+// setHookLinked (Display.h).
+std::atomic<bool (*)()> sHookLinked{nullptr};
+
 class LinuxDisplay;
 // The display whose colour the frame hook applies (one per process; the frame hook is a plain
 // function pointer).
@@ -180,13 +196,21 @@ class LinuxDisplay : public nanoplat::Display {
         // checks; the keys themselves are read when it applies.
         for (const char* key : kColourKeys) {
             observers_.push_back(nanocompat::addPropertyObserver(
-                key, [this](std::string_view, std::string_view) { colourPending_.store(true); }));
+                key, [this](std::string_view, std::string_view) { colourAsked(); }));
         }
         observers_.push_back(nanocompat::addPropertyObserver(
             kBacklightKey, [this](std::string_view, std::string_view value) {
                 if (value.empty()) return;  // cleared at the start: not a level
                 backlightChanged_.store(true);
-                colourPending_.store(true);
+                colourAsked();
+            }));
+        // The session's own step (function + Volume, over a game): it has set the backlight, and Nano's
+        // level key only follows once the keys rest. The count is written after the level.
+        observers_.push_back(nanocompat::addPropertyObserver(
+            nanoseam::hud::kBrightnessStepKey, [this](std::string_view, std::string_view value) {
+                if (value.empty()) return;
+                hudStepped_.store(true);
+                colourAsked();
             }));
         // The live retarget (followRoute): a new output named, or the wake a move waits for.
         observers_.push_back(nanocompat::addPropertyObserver(kOutputKey, [this](std::string_view, std::string_view) {
@@ -204,13 +228,25 @@ class LinuxDisplay : public nanoplat::Display {
             kPowerStateKey, [this](std::string_view, std::string_view value) {
                 asleep_.store(value == "sleeping");
                 if (value != "sleeping" && routePending_.load()) android::FrameFlag::wake();
+                kickOverlay();  // the colour thread stops for the sleep and goes on after it
             }));
     }
 
     ~LinuxDisplay() override {
         for (int id : observers_) nanocompat::removePropertyObserver(id);
+        if (overlayThread_.joinable()) {
+            {
+                std::lock_guard<std::mutex> lock(overlayMu_);
+                overlayStop_ = true;
+            }
+            overlayCv_.notify_one();
+            overlayThread_.join();
+        }
         LinuxDisplay* self = this;
-        if (sColourDisplay.compare_exchange_strong(self, nullptr)) kms_->setFrameHook(nullptr);
+        if (sColourDisplay.compare_exchange_strong(self, nullptr)) {
+            kms_->setFrameHook(nullptr);
+            kms_->setStopHook(nullptr);
+        }
         self = this;
         sProcessDisplay.compare_exchange_strong(self, nullptr);
     }
@@ -222,6 +258,12 @@ class LinuxDisplay : public nanoplat::Display {
     static void frameHook() {
         LinuxDisplay* d = sColourDisplay.load();
         if (d != nullptr) d->colourTick();
+    }
+
+    // drmStop's start (Kms::setStopHook).
+    static void stopHook() {
+        LinuxDisplay* d = sColourDisplay.load();
+        if (d != nullptr) d->undimForTheNext();
     }
 
     int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
@@ -239,6 +281,7 @@ class LinuxDisplay : public nanoplat::Display {
             ALOGI("startScanout: the overlay process leaves the card to the game");
             overlay_ = true;
             sProcessDisplay.store(this);  // homeScreen(): the second screen is drawn on the lease
+            startOverlayColour();
             return -1;
         }
         // No SurfaceFlinger: the home's screen is always Nano's.
@@ -389,6 +432,65 @@ class LinuxDisplay : public nanoplat::Display {
         return true;  // the size may have changed all the same
     }
 
+    // colourSettling (Display.h).
+    bool colourSettling() const {
+        return !overlay_ && way_ == Way::Table && !released_ && kms_->active() &&
+               (dueAt_ != 0 || colourPending_.load());
+    }
+
+    // overlayColourTick (Display.h): the overlay's colour, looked at from its own thread.
+    int overlayTick() {
+        if (!overlay_) return -1;
+        // Asleep the backlight is the session's, which turned it off: everything waits for the wake.
+        if (prop(kPowerStateKey) == "sleeping") {
+            slept_ = true;
+            return -1;
+        }
+        const int64_t now = nowMs();
+        if (slept_) {  // the game and its hook stood still too: what waited for them waits again
+            slept_ = false;
+            if (raiseAt_ != 0) raiseAt_ = now + kHookTableMs;
+            if (dueAt_ != 0) {
+                dueAt_ = now + kTableRestMs;
+                linkUntil_ = now + kOverlayWaitMs;
+            }
+        }
+        if (colourPending_.exchange(false)) {
+            if (takeLevel()) {
+                // Whoever changed the level has just written the backlight itself.
+                raised_ = false;
+                raiseAt_ = 0;
+                if (level_ <= 0) {  // the screen goes dark: the picture waits for the light
+                    dueAt_ = 0;
+                    return -1;
+                }
+                if (tableDim_ < 1.0) {
+                    if (sameLevel(level_, tableLevel_)) raiseAt_ = now;  // the picture is dimmed for it already
+                    else applyFile(false, now);
+                }
+            }
+            dueAt_ = now + kTableRestMs;
+            linkUntil_ = now + kOverlayWaitMs;
+        }
+        if (dueAt_ != 0 && now >= dueAt_) {
+            dueAt_ = 0;
+            applyFile(true, now);
+        }
+        if (raiseAt_ != 0 && now >= raiseAt_) {
+            raiseAt_ = 0;
+            if (tableDim_ < 1.0) raiseBacklight();
+        }
+        if (lookAt_ != 0 && now >= lookAt_) {
+            lookAt_ = now < looksUntil_ ? now + kOverlayLookMs : 0;
+            if (raised_ && belowFloor()) raiseBacklight();
+        }
+        int64_t next = 0;
+        for (int64_t at : {dueAt_, raiseAt_, lookAt_}) {
+            if (at != 0 && (next == 0 || at < next)) next = at;
+        }
+        return next == 0 ? -1 : (int)(next > now ? next - now : 0);
+    }
+
     void askPanelForNotice(bool want) override {
         if (want == panelAskedForNotice()) return;
         setProp(kPanelNoticeKey, want ? "1" : "");
@@ -532,35 +634,293 @@ class LinuxDisplay : public nanoplat::Display {
             ALOGI("colour: CRTC %u has %s%s%s", c.crtcId, p.ctmProp ? "a CTM" : "no CTM",
                   p.gammaProp ? ", a gamma LUT of " : "", p.gammaProp ? std::to_string(p.lutSize).c_str() : "");
         }
-        setProp(kColourCapKey, offered() ? "1" : "0");
+        chooseWay();
+        publishColourCaps();
         LinuxDisplay* none = nullptr;
         if (sColourDisplay.compare_exchange_strong(none, this) || none == this) {
             kms_->setFrameHook(&LinuxDisplay::frameHook);
+            kms_->setStopHook(&LinuxDisplay::stopHook);
         }
         colourPending_.store(true);
     }
 
-    // Cap::DisplayColour: the CRTC Nano shows on (the primary) has a CTM (CU-DISPLAY-2-2).
-    bool offered() const {
+    // How the gains (Night Light, the calibration, the DC dim) reach the screen Nano shows on.
+    enum class Way {
+        None,    // not at all: the rows are hidden, and what an earlier client left is cleared
+        Matrix,  // it has a CTM (CU-DISPLAY-2-2): set at once
+        Table,   // a gamma table alone that device.json lets Nano use: tableTick
+    };
+
+    void chooseWay() {
+        way_ = Way::None;
+        refused_ = noFloor_ = othersCleared_ = false;
+        firstApply_ = true;
+        dueAt_ = 0;
         const std::vector<Kms::LitCrtc> crtcs = kms_->litCrtcs();
-        if (crtcs.empty()) return false;
+        if (crtcs.empty()) return;
         auto it = props_.find(crtcs[0].crtcId);
-        return it != props_.end() && it->second.ctmProp != 0;
+        if (it == props_.end()) return;
+        if (it->second.ctmProp != 0) {
+            way_ = Way::Matrix;
+        } else if (it->second.gammaProp != 0 && readGammaTable(deviceJson())) {
+            way_ = Way::Table;
+            if (it->second.gammaBlob == 0) applied_[crtcs[0].crtcId].lut = kIdentity;
+        }
     }
 
-    // The frame hook's work: nothing unless a key changed or a splash asked for it.
+    // Cap::DisplayColour, Cap::DisplayGains and Cap::DcDimming.
+    void publishColourCaps() {
+        const bool gains = way_ == Way::Matrix || (way_ == Way::Table && !refused_);
+        setProp(kColourCapKey, way_ == Way::Matrix ? "1" : "0");
+        setProp(kGainsCapKey, gains ? "1" : "0");
+        setProp(kDimmingCapKey, gains && !onOutput_ ? "1" : "0");
+    }
+
+    // The card goes to a program that may run without the plane hook (safe mode, a static program), and
+    // only the hook can change what stays on the CRTC: over a dimmed picture no brightness would be right.
+    // So the DC dim goes first, the backlight before it; the rest of the colour stays. The overlay
+    // process dims again once the game's hook is linked.
+    void undimForTheNext() {
+        if (released_ || !(raised_ || tableDim_ < 1.0)) return;
+        if (way_ == Way::Table) {
+            if (takeLevel()) raised_ = false;  // set just before the launch: the backlight shows it already
+            applyTable(false);
+        } else {
+            applyColour(false);
+        }
+    }
+
+    // A colour key or the level changed (any thread).
+    void colourAsked() {
+        colourPending_.store(true);
+        kickOverlay();
+    }
+
+    // Wakes the overlay's colour thread, where there is one (any thread).
+    void kickOverlay() {
+        if (!overlayRuns_.load()) return;
+        {
+            std::lock_guard<std::mutex> lock(overlayMu_);
+            overlayKick_ = true;
+        }
+        overlayCv_.notify_one();
+    }
+
+    // The frame hook's work: nothing unless a key changed, a splash asked for it or a change rests.
     void colourTick() {
-        if (!colourPending_.exchange(false)) return;
-        if (released_ || !kms_->active()) return;  // colourAfterSplash asks again
-        applyColour();
+        if (dueAt_ == 0 && !colourPending_.load()) return;
+        if (released_ || !kms_->active()) {  // colourAfterSplash asks again
+            colourPending_.store(false);
+            dueAt_ = 0;
+            return;
+        }
+        if (way_ == Way::Table) {
+            tableTick();
+        } else if (colourPending_.exchange(false)) {
+            applyColour();
+        }
     }
 
-    void applyColour() {
+    // --- A gamma table alone (Display.h: every change of it can be seen) ---
+
+    void tableTick() {
+        const int64_t now = nowMs();
+        if (!colourPending_.exchange(false)) {
+            if (now < dueAt_) return;
+            dueAt_ = 0;
+            applyTable(true);
+            return;
+        }
+        const bool moved = takeLevel();
+        if (moved) raised_ = false;  // NanoBacklight.h has just written the level itself
+        if (firstApply_) {  // the first present after a splash: nobody holds a slider
+            firstApply_ = false;
+            dueAt_ = 0;
+            applyTable(true);
+            return;
+        }
+        if (moved) {
+            if (level_ <= 0) {  // the screen goes dark: the table waits for the light
+                dueAt_ = 0;
+                return;
+            }
+            if (tableDim_ < 1.0) {
+                // Still dimmed for the old level. The same level again (after a sleep, or set twice):
+                // the floor at once. Another: the picture undimmed over the level itself until it rests.
+                if (sameLevel(level_, tableLevel_)) raiseBacklight();
+                else applyTable(false);
+            }
+        }
+        dueAt_ = now + kTableRestMs;
+    }
+
+    // Sets the table and the backlight for the rows and the level now; `dimming` false leaves the DC
+    // dim out while the level still moves.
+    void applyTable(bool dimming) {
         using namespace android::nanocolour;
         const int fd = kms_->fd();
         const std::vector<Kms::LitCrtc> crtcs = kms_->litCrtcs();
         if (fd < 0 || crtcs.empty()) return;
-        const bool on = offered();
+        const uint32_t crtc = crtcs[0].crtcId;
+        auto it = props_.find(crtc);
+        if (it == props_.end() || it->second.gammaProp == 0) return;
+        if (!othersCleared_) {
+            othersCleared_ = true;
+            clearOtherTables(fd, crtc);
+        }
+        Settings s;  // refused: the rows are hidden, so nothing is applied
+        if (!refused_) s = settingsFrom(prop(kNightKey), prop(kNightTemperatureKey), prop(kCalRKey), prop(kCalGKey),
+                                        prop(kCalBKey), "", "");
+        const DcDim d = wantDim(dimming && !refused_ && !onOutput_ && parseOn(prop(kDcDimmingKey)));
+        s.dim = d.factor;
+        const Plan plan = planFor(s, it->second.colour());
+        const std::string sig = signature(plan.lutGains, plan.lutIdentity);
+        Applied& last = applied_[crtc];
+        // What a game's hook or an earlier Nano left may be right already.
+        if (last.lut.empty() && tableHolds(fd, it->second, plan, ioctl_)) last.lut = sig;
+        if (last.lut != sig) {
+            holdLevel();  // before the dimming table goes, or the picture would flash
+            if (changeTable(fd, crtc, it->second, plan, last.lut != kIdentity)) {
+                last.lut = sig;
+            } else {
+                last = Applied();
+                ALOGW("colour: CRTC %u refused the gamma table", crtc);
+                if (!refused_) {
+                    refused_ = true;
+                    publishColourCaps();
+                    applyTable(false);
+                    return;
+                }
+            }
+        }
+        if (s.dim < 1.0) {
+            if (!raised_ && !raiseBacklight()) {  // no backlight at the floor: no dimming on top of the level
+                noFloor_ = true;
+                applyTable(false);
+                return;
+            }
+        } else {
+            holdLevel();
+        }
+        tableDim_ = s.dim;
+        tableLevel_ = level_;
+        writeColourFile(colourFileText(s));
+    }
+
+    // Two commits from one table to another: the property set returns once the screen shows it, so the
+    // table is off before the new one is written into it.
+    bool changeTable(int fd, uint32_t crtc, const CrtcProps& props, const android::nanocolour::Plan& plan,
+                     bool clearFirst) {
+        if (clearFirst && !plan.lutIdentity) {
+            android::nanocolour::Plan off;
+            off.touchLut = true;
+            if (!writeCrtcColour(fd, crtc, props, off, ioctl_)) return false;
+        }
+        return writeCrtcColour(fd, crtc, props, plan, ioctl_);
+    }
+
+    // One table serves every CRTC of the card: one left on the screen Nano came from (a dock) would keep
+    // it, or come back with that screen.
+    void clearOtherTables(int fd, uint32_t main) {
+        for (uint32_t id : cardCrtcs(fd, ioctl_)) {
+            if (id == main) continue;
+            const CrtcProps p = readCrtcProps(fd, id, ioctl_);
+            if (p.ctmProp != 0 || p.gammaBlob == 0) continue;
+            android::nanocolour::Plan off;
+            off.touchLut = true;
+            if (!writeCrtcColour(fd, id, p, off, ioctl_)) ALOGW("colour: CRTC %u keeps its gamma table", id);
+        }
+    }
+
+    // --- Over a game (the overlay process) ---
+
+    void startOverlayColour() {
+        thimsy::readFile(options_.colourFile, &colourFileText_);
+        const size_t at = colourFileText_.find("\ndim ");
+        tableDim_ = at == std::string::npos ? 1.0 : strtod(colourFileText_.c_str() + at + 5, nullptr);
+        level_ = parseLevel(prop(kBacklightKey));
+        if (level_ < 0) {  // the home ended before it set one: Nano's own record, not the raised backlight
+            const int v = android::nanocolour::parseInt(prop("persist.gammaos.nano.brightness"), -1);
+            if (v >= 1 && v <= 255) level_ = v / 255.0;
+        }
+        tableLevel_ = level_;
+        raised_ = tableDim_ < 1.0;  // left by an overlay that ended during the game; the home leaves no dim
+        const int64_t now = nowMs();
+        // Once in any case: a change made just before the launch may not have rested at the home.
+        dueAt_ = now + kTableRestMs;
+        linkUntil_ = looksUntil_ = now + kOverlayWaitMs;
+        lookAt_ = raised_ || parseOn(prop(kDcDimmingKey)) ? now + kOverlayLookMs : 0;
+        if (!options_.overlayThread) return;
+        overlayRuns_.store(true);
+        overlayThread_ = std::thread([this] { overlayLoop(); });
+    }
+
+    void overlayLoop() {
+        setpriority(PRIO_PROCESS, 0, 0);  // not the menu's own priority: it only waits and writes a file
+        std::unique_lock<std::mutex> lock(overlayMu_);
+        while (!overlayStop_) {
+            overlayKick_ = false;
+            lock.unlock();
+            const int wait = overlayTick();
+            lock.lock();
+            auto woken = [this] { return overlayStop_ || overlayKick_; };
+            if (wait < 0) overlayCv_.wait(lock, woken);
+            else overlayCv_.wait_for(lock, std::chrono::milliseconds(wait), woken);
+        }
+    }
+
+    // The file for the rows and the level now, which the game's hook follows, then (from overlayTick)
+    // the backlight's rise to the floor.
+    void applyFile(bool dimming, int64_t now) {
+        using namespace android::nanocolour;
+        const bool gains = prop(kGainsCapKey) == "1", matrix = prop(kColourCapKey) == "1";
+        const std::string shown = trimmed(prop(kShownKey));
+        const bool panel = shown.empty() || shown == kPanelOutput;
+        Settings s = settingsFrom(gains ? prop(kNightKey) : "", prop(kNightTemperatureKey), gains ? prop(kCalRKey) : "",
+                                  gains ? prop(kCalGKey) : "", gains ? prop(kCalBKey) : "",
+                                  matrix ? prop(kSaturationKey) : "", matrix ? prop(kReadingKey) : "");
+        s.dim = wantDim(dimming && gains && panel && parseOn(prop(kDcDimmingKey))).factor;
+        std::string text = colourFileText(s);
+        if (s.dim < 1.0 && text != colourFileText_ && !hookLinked()) {
+            if (now < linkUntil_) {  // the game is still starting
+                dueAt_ = now + kOverlayLookMs;
+                return;
+            }
+            s.dim = 1.0;  // nothing would dim the picture: the level itself
+            text = colourFileText(s);
+        }
+        if (text != colourFileText_) {
+            holdLevel();
+            if (!writeColourFile(text)) return;
+            if (s.dim < 1.0) raiseAt_ = now + kHookTableMs;
+        } else if (s.dim < 1.0) {
+            if (!raised_ && raiseAt_ == 0) raiseAt_ = now;
+        } else {
+            holdLevel();
+        }
+        tableDim_ = s.dim;
+        tableLevel_ = level_;
+    }
+
+    static bool hookLinked() {
+        bool (*linked)() = sHookLinked.load();
+        return linked == nullptr || linked();
+    }
+
+    // Whether the backlight shows less than the floor it is held at; not while it is off.
+    bool belowFloor() {
+        if (!knowLevel() || nodes_.empty()) return false;
+        const int now = readIntFile(nodes_[0].dir + "/brightness", -1);
+        return now > 0 && now < (int)(pwmFloor() * nodes_[0].max + 0.5);
+    }
+
+    // `dimming` false leaves the DC dim out.
+    void applyColour(bool dimming = true) {
+        using namespace android::nanocolour;
+        const int fd = kms_->fd();
+        const std::vector<Kms::LitCrtc> crtcs = kms_->litCrtcs();
+        if (fd < 0 || crtcs.empty()) return;
+        const bool on = way_ == Way::Matrix;
         Settings s;  // the identity: where the rows are hidden nothing is applied, leftovers cleared
         if (on) {
             s = settingsFrom(prop(kNightKey), prop(kNightTemperatureKey), prop(kCalRKey), prop(kCalGKey),
@@ -571,7 +931,7 @@ class LinuxDisplay : public nanoplat::Display {
         // the panel stays lit, and nothing dims its picture.
         double dim = 1.0;
         if (!onOutput_) {
-            dim = dcDimming(on && parseOn(prop(kDcDimmingKey)));
+            dim = dcDimming(on && dimming && parseOn(prop(kDcDimmingKey)));
         } else if (raised_) {
             dcDimming(false);
         }
@@ -606,19 +966,8 @@ class LinuxDisplay : public nanoplat::Display {
     // showed at the first apply), held at the PWM floor while `on`, and the picture's dim for it.
     double dcDimming(bool on) {
         using namespace android::nanocolour;
-        // Looked for again at the next change while there is none.
-        if (nodes_.empty()) nodes_ = findBacklights(options_.backlightDir, options_.ledBacklightDir);
-        if (backlightChanged_.exchange(false)) {
-            const double v = parseLevel(prop(kBacklightKey));
-            if (v >= 0) level_ = v;
-        }
-        if (level_ < 0) {
-            // NanoMenu set the backlight itself before the first present; nothing raised it yet.
-            if (nodes_.empty()) return 1.0;
-            const int now = readIntFile(nodes_[0].dir + "/brightness", -1);
-            if (now < 0) return 1.0;
-            level_ = (double)now / (double)nodes_[0].max;
-        }
+        takeLevel();
+        if (!knowLevel()) return 1.0;
         DcDim d;
         d.backlight = level_;
         if (on) d = dcDim(level_, pwmFloor());
@@ -632,6 +981,60 @@ class LinuxDisplay : public nanoplat::Display {
             raised_ = false;
         }
         return d.factor;
+    }
+
+    // The level asked for, when one was since the last call (the session's step, then Nano's own key).
+    bool takeLevel() {
+        bool moved = false;
+        if (hudStepped_.exchange(false)) {
+            const int v = android::nanocolour::parseInt(prop(nanoseam::hud::kBrightnessKey), -1);
+            if (v >= 1 && v <= 255) {
+                level_ = v / 255.0;
+                moved = true;
+            }
+        }
+        if (backlightChanged_.exchange(false)) {
+            const double v = parseLevel(prop(kBacklightKey));
+            if (v >= 0) {
+                level_ = v;
+                moved = true;
+            }
+        }
+        return moved;
+    }
+
+    // The backlight nodes, looked for again at the next change while there is none, and the level: what
+    // the backlight shows when nobody asked for one yet (NanoMenu set it itself before the first
+    // present; nothing raised it). False when it is not known.
+    bool knowLevel() {
+        if (nodes_.empty()) nodes_ = findBacklights(options_.backlightDir, options_.ledBacklightDir);
+        if (level_ >= 0) return true;
+        if (nodes_.empty()) return false;
+        const int now = readIntFile(nodes_[0].dir + "/brightness", -1);
+        if (now < 0) return false;
+        level_ = (double)now / (double)nodes_[0].max;
+        return true;
+    }
+
+    // The DC dim for the level now while `on`; none without a backlight to hold at the floor.
+    android::nanocolour::DcDim wantDim(bool on) {
+        android::nanocolour::DcDim d;
+        if (on && !noFloor_ && knowLevel() && !nodes_.empty()) d = android::nanocolour::dcDim(level_, pwmFloor());
+        return d;
+    }
+
+    // The two roundings of one level: the key's and the session's, or what the backlight shows.
+    static bool sameLevel(double a, double b) { return a - b < 0.003 && b - a < 0.003; }
+
+    bool raiseBacklight() {
+        raised_ = writeBacklight(pwmFloor());
+        return raised_;
+    }
+
+    // The backlight back at the level asked for, when it is held at the floor.
+    void holdLevel() {
+        if (raised_) writeBacklight(level_);
+        raised_ = false;
     }
 
     // "<level>/<max>" (kBacklightKey) as a fraction; -1 when it is not one.
@@ -661,14 +1064,15 @@ class LinuxDisplay : public nanoplat::Display {
         return set;
     }
 
+    std::string deviceJson() const {
+        if (!options_.deviceJson.empty()) return options_.deviceJson;
+        const char* env = getenv("THIMSY_DEVICE_JSON");
+        return env != nullptr && *env != '\0' ? env : "/usr/share/thimsy/device.json";
+    }
+
     double pwmFloor() {
         if (floor_ < -1.5) {
-            std::string path = options_.deviceJson;
-            if (path.empty()) {
-                const char* env = getenv("THIMSY_DEVICE_JSON");
-                path = env != nullptr && *env != '\0' ? env : "/usr/share/thimsy/device.json";
-            }
-            floor_ = readPwmFloor(path);
+            floor_ = readPwmFloor(deviceJson());
             if (floor_ < 0) {
                 floor_ = kPwmFloorGuess;
                 ALOGI("colour: device.json gives no panels.pwm_floor; DC dimming keeps %.2f", floor_);
@@ -677,21 +1081,26 @@ class LinuxDisplay : public nanoplat::Display {
         return floor_;
     }
 
-    void writeColourFile(const std::string& text) {
-        if (options_.colourFile.empty() || text == colourFileText_) return;
+    // Whether the file holds `text` now.
+    bool writeColourFile(const std::string& text) {
+        if (options_.colourFile.empty()) return false;
+        if (text == colourFileText_) return true;
         thimsy::AtomicWriteOptions o;
         o.mode = 0644;
         o.durable = false;  // /run is tmpfs
         std::string err;
         if (thimsy::writeFileAtomic(options_.colourFile, text, o, &err)) {
             colourFileText_ = text;
-        } else {
-            ALOGW("colour: could not write %s: %s", options_.colourFile.c_str(), err.c_str());
+            return true;
         }
+        ALOGW("colour: could not write %s: %s", options_.colourFile.c_str(), err.c_str());
+        return false;
     }
 
+    static constexpr const char* kIdentity = "identity";  // a cleared part's signature
+
     static std::string signature(const android::nanocolour::Matrix3& m, bool identity) {
-        if (identity) return "identity";
+        if (identity) return kIdentity;
         uint64_t v[9];
         android::nanocolour::toCtm(m, v);
         std::string out;
@@ -704,7 +1113,7 @@ class LinuxDisplay : public nanoplat::Display {
     }
 
     static std::string signature(const android::nanocolour::Gains& g, bool identity) {
-        if (identity) return "identity";
+        if (identity) return kIdentity;
         char buf[96];
         snprintf(buf, sizeof(buf), "%.6f,%.6f,%.6f", g.r, g.g, g.b);
         return buf;
@@ -727,6 +1136,25 @@ class LinuxDisplay : public nanoplat::Display {
     bool raised_ = false;     // the backlight is held at the floor
     double floor_ = -2;       // the PWM floor; -2 not read yet
     std::string colourFileText_;  // what the colour file holds
+    std::atomic<bool> hudStepped_{false};  // the session stepped the brightness (Hud.h's count)
+    Way way_ = Way::None;
+    bool refused_ = false;        // Way::Table: the kernel would not take the table, until the next splash
+    bool noFloor_ = false;        // the backlight would not go to the floor, until the next splash
+    bool othersCleared_ = false;  // the other CRTCs' tables, since the last splash
+    bool firstApply_ = true;      // nothing applied since the last splash
+    // By nowMs(), 0 for never. The render thread's at the home, the colour thread's in the overlay.
+    int64_t dueAt_ = 0;           // a change has rested then
+    int64_t raiseAt_ = 0;         // the overlay: the hook has set the dimming table by then
+    int64_t linkUntil_ = 0;       // the overlay: how long a change waits for the game's hook
+    int64_t lookAt_ = 0, looksUntil_ = 0;  // the overlay: the looks at the backlight after its start
+    bool slept_ = false;          // the overlay: the device slept since the last tick awake
+    double tableDim_ = 1.0;       // the DC dim in the table on the screen (or the file), and its level
+    double tableLevel_ = -1;
+    std::thread overlayThread_;
+    std::atomic<bool> overlayRuns_{false};
+    std::mutex overlayMu_;        // the two flags below, for the wait
+    std::condition_variable overlayCv_;
+    bool overlayStop_ = false, overlayKick_ = false;
     bool released_ = false;
     bool overlay_ = false;     // startScanout ran in overlay mode: the game holds the card
     bool scannedOut_ = false;  // startScanout found a display (so an inactive one was stopped since)
@@ -962,6 +1390,49 @@ double readPwmFloor(const std::string& path) {
     return f > 0 && f <= 1 ? f : -1;
 }
 
+bool readGammaTable(const std::string& path) {
+    std::string text;
+    if (!thimsy::readFile(path, &text) || text.size() > (1u << 20)) return false;
+    thimsy::json::Value doc;
+    if (!thimsy::json::parse(text, &doc)) return false;
+    return doc["panels"]["gamma_table"].asBool(false);
+}
+
+std::vector<uint32_t> cardCrtcs(int drmFd, IoctlFn ioctlFn) {
+    std::vector<uint32_t> ids;
+    if (drmFd < 0 || ioctlFn == nullptr) return ids;
+    struct drm_mode_card_res res;
+    memset(&res, 0, sizeof(res));
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETRESOURCES, &res) != 0 || res.count_crtcs == 0) return ids;
+    const uint32_t count = res.count_crtcs;
+    ids.resize(count);
+    memset(&res, 0, sizeof(res));
+    res.count_crtcs = count;
+    res.crtc_id_ptr = (uint64_t)(uintptr_t)ids.data();
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETRESOURCES, &res) != 0 || res.count_crtcs != count) ids.clear();
+    return ids;
+}
+
+bool tableHolds(int drmFd, const CrtcProps& props, const android::nanocolour::Plan& plan, IoctlFn ioctlFn) {
+    if (props.gammaBlob == 0 || plan.lutIdentity) return props.gammaBlob == 0 && plan.lutIdentity;
+    if (drmFd < 0 || ioctlFn == nullptr) return false;
+    const std::vector<android::nanocolour::LutEntry> want = android::nanocolour::gainLut(props.lutSize, plan.lutGains);
+    std::vector<struct drm_color_lut> now(want.size());
+    struct drm_mode_get_blob gb;
+    memset(&gb, 0, sizeof(gb));
+    gb.blob_id = props.gammaBlob;
+    gb.length = (uint32_t)(now.size() * sizeof(now[0]));
+    const uint32_t length = gb.length;
+    gb.data = (uint64_t)(uintptr_t)now.data();
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETPROPBLOB, &gb) != 0 || gb.length != length || length == 0) return false;
+    for (size_t i = 0; i < want.size(); i++) {
+        if (abs((int)want[i].red - (int)now[i].red) > 1 || abs((int)want[i].green - (int)now[i].green) > 1 ||
+            abs((int)want[i].blue - (int)now[i].blue) > 1)
+            return false;
+    }
+    return true;
+}
+
 CrtcProps readCrtcProps(int drmFd, uint32_t crtcId, IoctlFn ioctlFn) {
     CrtcProps out;
     if (drmFd < 0 || crtcId == 0 || ioctlFn == nullptr) return out;
@@ -987,6 +1458,7 @@ CrtcProps readCrtcProps(int drmFd, uint32_t crtcId, IoctlFn ioctlFn) {
             out.ctmProp = ids[i];
         } else if (strcmp(gp.name, "GAMMA_LUT") == 0 && (gp.flags & DRM_MODE_PROP_BLOB)) {
             out.gammaProp = ids[i];
+            out.gammaBlob = (uint32_t)values[i];
         } else if (strcmp(gp.name, "GAMMA_LUT_SIZE") == 0) {
             lutSize = values[i] <= 0xffffffffULL ? (uint32_t)values[i] : 0;
         }
@@ -996,6 +1468,7 @@ CrtcProps readCrtcProps(int drmFd, uint32_t crtcId, IoctlFn ioctlFn) {
         out.lutSize = lutSize;
     } else {
         out.gammaProp = 0;
+        out.gammaBlob = 0;
     }
     return out;
 }
@@ -1086,6 +1559,18 @@ bool followRoute() {
 bool routePending() {
     LinuxDisplay* d = sProcessDisplay.load();
     return d != nullptr && d->routePending();
+}
+
+bool colourSettling() {
+    LinuxDisplay* d = sProcessDisplay.load();
+    return d != nullptr && d->colourSettling();
+}
+
+void setHookLinked(bool (*linked)()) { sHookLinked.store(linked); }
+
+int overlayColourTick() {
+    LinuxDisplay* d = sProcessDisplay.load();
+    return d != nullptr ? d->overlayTick() : -1;
 }
 
 HomeScreen homeScreen() {

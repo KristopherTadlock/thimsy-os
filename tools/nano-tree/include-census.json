@@ -4426,6 +4426,7 @@
     "nano:NanoFrameFlag.h",
     "nano:platform/linux/display/Display.h",
     "nano:platform/seams/Dock.h",
+    "nano:platform/seams/Hud.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
@@ -4564,6 +4565,7 @@
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/linux/MonitorModes.h",
+    "nano:platform/linux/display/Display.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/linux/display/OverlayRgbFollow.h",
     "nano:platform/seams/RgbFollow.h",

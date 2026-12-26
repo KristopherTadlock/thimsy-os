@@ -66,10 +66,12 @@ typedef struct {
 } plane_t;
 
 #define MAX_GAMMA 4096
+#define GAMMA_BLOB_BASE 0x40000000u /* + a CRTC's id: the blob that names the table on it */
 
 typedef struct {
     uint32_t id, w, h, vrefresh;
     int colour;          /* has CTM, GAMMA_LUT and GAMMA_LUT_SIZE */
+    int no_ctm;          /* and no CTM after all (fk_crtc_gamma_only) */
     uint32_t gamma_size;
     int has_ctm;
     uint64_t ctm[9];
@@ -753,6 +755,15 @@ void fk_crtc_colour(uint32_t crtc_id, uint32_t gamma_size) {
     pthread_mutex_unlock(&s_lock);
 }
 
+void fk_crtc_gamma_only(uint32_t crtc_id, uint32_t gamma_size) {
+    crtc_t* c;
+    fk_crtc_colour(crtc_id, gamma_size);
+    pthread_mutex_lock(&s_lock);
+    c = crtc_by_id(crtc_id);
+    if (c != NULL) c->no_ctm = 1;
+    pthread_mutex_unlock(&s_lock);
+}
+
 int fk_crtc_ctm(uint32_t crtc_id, uint64_t m[9]) {
     crtc_t* c;
     int set = 0;
@@ -806,7 +817,7 @@ static ublob_t* blob_by_id(uint64_t id) {
 /* With s_lock held: whether a CRTC takes prop = v (flags: the commit's; 0 for a property set). */
 static int crtc_item_ok(const crtc_t* c, uint32_t prop, uint64_t v, uint32_t flags) {
     const ublob_t* b = v != 0 ? blob_by_id(v) : NULL;
-    if (prop == FK_PROP_CTM) return c->colour && (v == 0 || (b != NULL && b->len == sizeof(uint64_t) * 9u));
+    if (prop == FK_PROP_CTM) return c->colour && !c->no_ctm && (v == 0 || (b != NULL && b->len == sizeof(uint64_t) * 9u));
     if (prop == FK_PROP_GAMMA_LUT) {
         if (!c->colour) return 0;
         if (v == 0) return 1;
@@ -1381,10 +1392,12 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
             o->prop_values[o->count_props++] = 1;
         }
         if (c != NULL && c->colour) {
-            o->props[o->count_props] = FK_PROP_CTM;
-            o->prop_values[o->count_props++] = 0;
+            if (!c->no_ctm) {
+                o->props[o->count_props] = FK_PROP_CTM;
+                o->prop_values[o->count_props++] = 0;
+            }
             o->props[o->count_props] = FK_PROP_GAMMA_LUT;
-            o->prop_values[o->count_props++] = 0;
+            o->prop_values[o->count_props++] = c->gamma_n > 0 ? GAMMA_BLOB_BASE + c->id : 0;
             if (c->gamma_size) {
                 o->props[o->count_props] = FK_PROP_GAMMA_LUT_SIZE;
                 o->prop_values[o->count_props++] = c->gamma_size;
@@ -1554,6 +1567,28 @@ drmModePropertyBlobPtr drmModeGetPropertyBlob(int fd, uint32_t blob_id) {
     pthread_mutex_lock(&s_lock);
     {
         const ublob_t* u = blob_by_id(blob_id);
+        const crtc_t* c = blob_id >= GAMMA_BLOB_BASE ? crtc_by_id(blob_id - GAMMA_BLOB_BASE) : NULL;
+        if (c != NULL && c->gamma_n > 0) { /* the CRTC's own reference to its table */
+            struct drm_color_lut* e = (struct drm_color_lut*)calloc((size_t)c->gamma_n, sizeof(*e));
+            uint32_t i;
+            b = (drmModePropertyBlobPtr)calloc(1, sizeof(*b));
+            if (b == NULL || e == NULL) {
+                free(b);
+                free(e);
+                pthread_mutex_unlock(&s_lock);
+                return NULL;
+            }
+            for (i = 0; i < (uint32_t)c->gamma_n; i++) {
+                e[i].red = c->gamma[i * 3u];
+                e[i].green = c->gamma[i * 3u + 1];
+                e[i].blue = c->gamma[i * 3u + 2];
+            }
+            b->id = blob_id;
+            b->length = (uint32_t)(sizeof(*e) * (size_t)c->gamma_n);
+            b->data = e;
+            pthread_mutex_unlock(&s_lock);
+            return b;
+        }
         if (u != NULL) { /* one drmModeCreatePropertyBlob made */
             b = (drmModePropertyBlobPtr)calloc(1, sizeof(*b));
             data = (unsigned char*)malloc(u->len ? u->len : 1);

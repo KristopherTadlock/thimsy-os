@@ -343,11 +343,16 @@ void freeGpu(Screen* s) {
     s->gpu = false;
 }
 
+void (*sStopBefore)() = nullptr;  // the hook that was set before this one (the display's colour)
+bool sStopChained = false;
+
 // drmStop, with the card still open: the screen's buffers go before the splash turns its CRTC off.
 void stopHook() {
-    if (!sScreen.gpu) return;
-    ALOGI("second screen: the home is leaving the screen, freeing %s's buffers", sScreen.plan.connector.c_str());
-    freeGpu(&sScreen);
+    if (sScreen.gpu) {
+        ALOGI("second screen: the home is leaving the screen, freeing %s's buffers", sScreen.plan.connector.c_str());
+        freeGpu(&sScreen);
+    }
+    if (sStopBefore) sStopBefore();
 }
 
 // Whether fbo is one a pass on the second screen draws into.
@@ -516,7 +521,11 @@ bool create(void* eglDisplay, void* eglConfig, void* eglContext, Created* out) {
         return false;
     }
     s.chain.reset(new ss::FlipChain(fd, io(), s.plan, fbIds));
-    if (!overlay) android::sDrmPlatformStopHook = stopHook;
+    if (!overlay && !sStopChained) {
+        sStopChained = true;
+        sStopBefore = android::sDrmPlatformStopHook;
+        android::sDrmPlatformStopHook = stopHook;
+    }
     ALOGI("second screen: %s on CRTC %u at %dx%d%s, turned %d, drawn %dx%d%s", s.plan.connector.c_str(),
           s.plan.crtcId, s.nativeW, s.nativeH, overlay ? " (the overlay's lease)" : "", s.plan.turnDeg, s.canvasW,
           s.canvasH, s.direct ? " into the buffer itself" : "");

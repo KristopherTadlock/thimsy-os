@@ -755,7 +755,9 @@ enum class Cap {
     LedFollow,           // RGB Follow Screen: the LEDs sample the game's picture
     Accelerometer,       // an accelerometer (Auto rotation, the PSP clock's Parallax)
     SlideSwitch,         // a slide or swivel sensor (Slide Behaviour)
-    DisplayColour,       // the panel's colour controls (night light, saturation, calibration)
+    DisplayColour,       // the panel's colour controls that mix the channels (saturation, reading mode)
+    DisplayGains,        // those that scale each channel (night light, calibration)
+    DcDimming,           // DC dimming emulation: a low level drawn in the picture, on the built-in panel
     MonitorModes,        // an external monitor's modes (resolution and refresh choices)
     MirrorMode,          // the same picture on both screens (External Display > Mirror)
     NetworkShares,       // SMB and NFS shares mounted as folders
