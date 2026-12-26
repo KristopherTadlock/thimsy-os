@@ -26,9 +26,10 @@
 //
 // Each platform:
 //   Android (platform/firmware/Http.cpp): the commands Nano ran before, with the same program and
-//     the same arguments: /system/bin/curl for get and stream and for a download, and
-//     /system/bin/gammaos-net download for a download with Request::systemNetwork. The proxy is
-//     the system's (gammaos-net follows the Wi-Fi network's proxy; curl uses none).
+//     the same arguments (and -g, so [] and {} in a URL are sent as they are): /system/bin/curl
+//     for get and stream and for a download, and /system/bin/gammaos-net download for a download
+//     with Request::systemNetwork. The proxy is the system's (gammaos-net follows the Wi-Fi
+//     network's proxy; curl uses none).
 //   Linux (platform/linux/Http.cpp): libcurl, TLS verified against the image's CA bundle, the
 //     proxy from persist.thimsy.net.proxy (read at each fetch's start).
 //   Host (platform/host/Http.cpp): libcurl to loopback addresses only. A URL to any other host is
