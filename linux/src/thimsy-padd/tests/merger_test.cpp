@@ -608,6 +608,21 @@ TEST(MergeRoom, RoutesByEachFamilysPositions) {
               (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
 }
 
+// A HORIPAD S numbers its left button first, so its codes from 308 on are gamepad.rst's for other places,
+// and its Capture button (317, gamepad.rst's left stick click) has no place: it presses nothing.
+TEST(MergeRoom, ADirectInputPadsCaptureButtonIsNoStickClick) {
+    Merger room(spec(), caps(), true);
+    SourceCaps hori;
+    for (uint16_t k = 304; k <= 317; ++k) hori.keys.insert(k);
+    const MergedRoutes r = mergedRoutes(hori, room.layout(), 4, android::bmap::PadCodes::DirectInput);
+    std::map<uint16_t, Target> to(r.buttons.begin(), r.buttons.end());
+    EXPECT_EQ(to[304], (Target{TargetKind::PadKey, BTN_WEST}));
+    EXPECT_EQ(to[307], (Target{TargetKind::PadKey, BTN_NORTH}));
+    EXPECT_EQ(to[308], (Target{TargetKind::PadKey, BTN_TL}));
+    EXPECT_EQ(to[314], (Target{TargetKind::PadKey, BTN_THUMBL}));
+    EXPECT_EQ(to.count(317), 0u);
+}
+
 // A pad merged in with a button held (merge turned on, or a reassignment, made with that pad's
 // buttons): the button is no press on Thimsy Gamepad, to the game or to the hotkey layer, until it
 // is let go and pressed again. Its stick goes on where it is.

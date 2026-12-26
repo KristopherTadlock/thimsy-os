@@ -38,14 +38,44 @@
       "source": "drivers/hid/hid-microsoft.c: the Xbox Bluetooth pads (MODEL_1708, _1708_BLE, 1914, 1797, _1797_BLE, 8BitDo SN30 Pro+) get MS_QUIRK_FF only; ms_input_mapping remaps no gamepad button, so hid-input's usage order decides (button 1 BTN_SOUTH, 2 BTN_EAST, 3 BTN_C, 4 BTN_NORTH, 5 BTN_WEST...), as SDL's line shows (x is b3, 307). AOSP 14 has no 0b20 layout: Generic.kl."
     },
     {
-      "id": "8bitdo-hid-generic",
-      "name": "8BitDo Pro 2",
-      "bus": 5, "vendor": "2dc8", "product": "6006", "driver": "hid-generic", "phys": "a0:b1:c2:d3:e4:f7",
+      "id": "razer-raiju-mobile-bt",
+      "name": "Razer Raiju Mobile",
+      "bus": 5, "vendor": "1532", "product": "0707", "driver": "hid-generic", "phys": "a0:b1:c2:d3:e4:f7",
       "family": "XInput",
-      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
-      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
-      "kl": {"file": "Generic.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "312": "BUTTON_L2", "313": "BUTTON_R2", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
-      "source": "drivers/hid/hid-input.c (Linux 7.3.5), HID_UP_BUTTON on a HID_GD_GAMEPAD: button n is BTN_GAMEPAD + n - 1. A pad with no driver of its own that is made for Android numbers its buttons as Generic.kl names them: 1 bottom, 2 right, 4 left (307), 5 top (308). Which button an 8BitDo pad itself gives which number is not read from a pad yet (controls.md check C-5)."
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 172, "L3": 317, "R3": 318},
+      "keys": [158, 172, 304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 317, 318],
+      "kl": {"file": "Vendor_1532_Product_0707.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "312": "BUTTON_L2", "313": "BUTTON_R2", "314": "BUTTON_SELECT", "315": "BUTTON_START", "172": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
+      "source": "Vendor_1532_Product_0707.kl (AOSP): 0x133 Square, 0x134 Triangle. No driver of its own in Linux 7.3.5: hid-input.c, HID_UP_BUTTON on a HID_GD_GAMEPAD, gives button n the code BTN_GAMEPAD + n - 1. keys: the codes the layout names, not read from a pad."
+    },
+    {
+      "id": "8bitdo-sn30-pro-dinput",
+      "name": "8BitDo SN30 Pro",
+      "bus": 5, "vendor": "2dc8", "product": "6101", "driver": "hid-generic", "phys": "a0:b1:c2:d3:e4:f8",
+      "family": "NintendoPrint",
+      "codes": {"South": 305, "East": 304, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 306, "L3": 317, "R3": 318},
+      "keys": [304, 305, 306, 307, 308, 310, 311, 312, 313, 314, 315, 317, 318],
+      "kl": {"file": "Vendor_2dc8_Product_6101.kl", "keycodes": {"304": "BUTTON_B", "305": "BUTTON_A", "307": "BUTTON_Y", "308": "BUTTON_X", "310": "BUTTON_L1", "311": "BUTTON_R1", "312": "BUTTON_L2", "313": "BUTTON_R2", "306": "BUTTON_MODE", "314": "BUTTON_SELECT", "315": "BUTTON_START", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
+      "source": "Vendor_2dc8_Product_6101.kl (AOSP), the SN30 Pro in Android (D-Input) mode: 'Button labeled as \"X\" but should really produce keycode \"Y\"' (307), and so for A, B and Y. keys: the codes the layout names, not read from a pad."
+    },
+    {
+      "id": "horipad-s",
+      "name": "HORI CO.,LTD. HORIPAD S",
+      "bus": 3, "vendor": "0f0d", "product": "00c1", "driver": "hid-generic", "phys": "usb-xhci-hcd.0.auto-1/input0",
+      "family": "DirectInput",
+      "codes": {"South": 305, "East": 306, "North": 307, "West": 304, "L1": 308, "R1": 309, "L2": 310, "R2": 311, "Select": 312, "Start": 313, "Home": 316, "L3": 314, "R3": 315},
+      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317],
+      "kl": {"file": "Vendor_0f0d_Product_00c1.kl", "keycodes": {"304": "BUTTON_X", "305": "BUTTON_A", "306": "BUTTON_B", "307": "BUTTON_Y", "308": "BUTTON_L1", "309": "BUTTON_R1", "310": "BUTTON_L2", "311": "BUTTON_R2", "312": "BUTTON_SELECT", "313": "BUTTON_START", "314": "BUTTON_THUMBL", "315": "BUTTON_THUMBR", "316": "HOME"}, "skip": {"Home": "the layout makes Home Android's HOME key and the capture button (317) BUTTON_MODE"}},
+      "source": "Vendor_0f0d_Product_00c1.kl (AOSP), the HORIPAD for Nintendo Switch over USB: Y 0x130, B 0x131, A 0x132, X 0x133. keys: the codes the layout names, not read from a pad."
+    },
+    {
+      "id": "razer-raiju-ultimate-bt",
+      "name": "Razer Raiju Ultimate Edition",
+      "bus": 5, "vendor": "1532", "product": "1009", "driver": "hid-generic", "phys": "a0:b1:c2:d3:e4:f9",
+      "family": "DirectInput",
+      "codes": {"South": 305, "East": 306, "North": 307, "West": 304, "L1": 308, "R1": 309, "L2": 310, "R2": 311, "Select": 312, "Start": 313, "Home": 316, "L3": 314, "R3": 315},
+      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317],
+      "kl": {"file": "Vendor_1532_Product_1009.kl", "keycodes": {"304": "BUTTON_X", "305": "BUTTON_A", "306": "BUTTON_B", "307": "BUTTON_Y", "308": "BUTTON_L1", "309": "BUTTON_R1", "310": "BUTTON_L2", "311": "BUTTON_R2", "312": "BUTTON_SELECT", "313": "BUTTON_START", "314": "BUTTON_THUMBL", "315": "BUTTON_THUMBR", "316": "BUTTON_MODE"}},
+      "source": "Vendor_1532_Product_1009.kl (AOSP): Square 0x130, Cross 0x131, Circle 0x132, Triangle 0x133. Its USB id 1007 and the Tournament Edition's (1004, 100a) have the same key lines. keys: the codes the layout names, not read from a pad."
     },
     {
       "id": "xbox-bt-microsoft",

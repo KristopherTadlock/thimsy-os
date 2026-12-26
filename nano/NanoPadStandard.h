@@ -16,8 +16,8 @@
 //     not named below. AOSP's layouts for these pads (Vendor_054c_Product_0ce6.kl,
 //     Vendor_057e_Product_2009.kl) give 307 BUTTON_Y and 308 BUTTON_X.
 //   - XInput: xpad (every Xbox, Xbox 360 and third-party XInput pad over USB), the Xbox pads over
-//     Bluetooth (hid-microsoft, which remaps no button, or hid-generic) and the pads with no driver of
-//     their own (hid-generic: an 8BitDo pad over Bluetooth, most phone pads): BTN_A..BTN_Y by the Xbox
+//     Bluetooth (hid-microsoft, which remaps no button, or hid-generic) and most pads with no driver of
+//     their own (hid-generic: the exceptions are hidGenericCodes'): BTN_A..BTN_Y by the Xbox
 //     print, so the left button (X) is 307 and the top (Y) 308, crossed against gamepad.rst. AOSP's
 //     Generic.kl and Vendor_045e_Product_028e.kl give 307 BUTTON_X and 308 BUTTON_Y; gammapad's virtual
 //     pad (045e:0b13, read through Generic.kl) is the same family. Some Bluetooth firmware sends View
@@ -25,6 +25,12 @@
 //   - XboxBtLegacy: the Xbox One S pad's first Bluetooth firmware (045e:02e0, hid-generic), one code
 //     lower from the left button on: X 306, Y 307, LB 308, RB 309, View 310, Menu 311, the stick
 //     clicks 312 and 313, Xbox KEY_MENU (139) (Vendor_045e_Product_02e0.kl).
+//   - NintendoPrint: 8BitDo's SN30 Pro in Android (D-input) mode (2dc8:6101, hid-generic): BTN_A..BTN_Y by
+//     its Nintendo print, so the right button (A) is 304, the bottom (B) 305, the top (X) 307 and the left
+//     (Y) 308; Home 306 (Vendor_2dc8_Product_6101.kl).
+//   - DirectInput: the buttons numbered from the left one round to the top, then the shoulders (HORIPAD S
+//     0f0d:00c1, Razer Raiju Ultimate and Tournament Edition, hid-generic): left 304, bottom 305, right
+//     306, top 307, L1 308 to R3 315, Home 316 (Vendor_0f0d_Product_00c1.kl, Vendor_1532_Product_1009.kl).
 #pragma once
 
 #include <cstdint>
@@ -92,8 +98,8 @@ inline Phys swappedPhys(Phys p) {
 
 // Which codes a pad sends for its positions. The numbers are stable: thimsy-padd sends them to Nano in
 // the tap's pad record (thimsy/padd_protocol.h), 0 being the gamepad.rst default.
-enum class PadCodes : uint8_t { Standard = 0, XInput = 1, XboxBtLegacy = 2 };
-inline constexpr int kPadCodesCount = 3;
+enum class PadCodes : uint8_t { Standard = 0, XInput = 1, XboxBtLegacy = 2, NintendoPrint = 3, DirectInput = 4 };
+inline constexpr int kPadCodesCount = 5;
 
 struct FamilyButton {
     Phys phys;
@@ -114,10 +120,26 @@ inline constexpr FamilyButton kXboxBtLegacyButtons[] = {
     {Phys::L3, 312, -1},    {Phys::R3, 313, -1},   {Phys::Start, 311, -1}, {Phys::Select, 310, -1},
     {Phys::Home, 139, -1},
 };
+inline constexpr FamilyButton kNintendoPrintButtons[] = {
+    {Phys::South, 305, -1}, {Phys::East, 304, -1}, {Phys::North, 307, -1}, {Phys::West, 308, -1},
+    {Phys::L1, 310, -1},    {Phys::R1, 311, -1},   {Phys::L2, 312, -1},    {Phys::R2, 313, -1},
+    {Phys::L3, 317, -1},    {Phys::R3, 318, -1},   {Phys::Start, 315, -1}, {Phys::Select, 314, -1},
+    {Phys::Home, 306, -1},
+};
+inline constexpr FamilyButton kDirectInputButtons[] = {
+    {Phys::South, 305, -1}, {Phys::East, 306, -1}, {Phys::North, 307, -1}, {Phys::West, 304, -1},
+    {Phys::L1, 308, -1},    {Phys::R1, 309, -1},   {Phys::L2, 310, -1},    {Phys::R2, 311, -1},
+    {Phys::L3, 314, -1},    {Phys::R3, 315, -1},   {Phys::Start, 313, -1}, {Phys::Select, 312, -1},
+    {Phys::Home, 316, -1},
+};
 inline constexpr int kFamilyButtonCount = 13;
 static_assert(sizeof(kStandardButtons) / sizeof(kStandardButtons[0]) == kFamilyButtonCount, "a row a position");
 static_assert(sizeof(kXInputButtons) / sizeof(kXInputButtons[0]) == kFamilyButtonCount, "a row a position");
 static_assert(sizeof(kXboxBtLegacyButtons) / sizeof(kXboxBtLegacyButtons[0]) == kFamilyButtonCount,
+              "a row a position");
+static_assert(sizeof(kNintendoPrintButtons) / sizeof(kNintendoPrintButtons[0]) == kFamilyButtonCount,
+              "a row a position");
+static_assert(sizeof(kDirectInputButtons) / sizeof(kDirectInputButtons[0]) == kFamilyButtonCount,
               "a row a position");
 
 // Row i of a family's table (0 <= i < kFamilyButtonCount); Standard's is kStandardButtons'.
@@ -125,6 +147,8 @@ inline FamilyButton familyButton(PadCodes codes, int i) {
     switch (codes) {
         case PadCodes::XInput: return kXInputButtons[i];
         case PadCodes::XboxBtLegacy: return kXboxBtLegacyButtons[i];
+        case PadCodes::NintendoPrint: return kNintendoPrintButtons[i];
+        case PadCodes::DirectInput: return kDirectInputButtons[i];
         case PadCodes::Standard: break;
     }
     return {kStandardButtons[i].phys, kStandardButtons[i].evdev, -1};
@@ -132,18 +156,18 @@ inline FamilyButton familyButton(PadCodes codes, int i) {
 
 // The family a number names (the tap's pad record); Standard for any other number.
 inline PadCodes padCodesFromNumber(int n) {
-    if (n == (int)PadCodes::XInput) return PadCodes::XInput;
-    if (n == (int)PadCodes::XboxBtLegacy) return PadCodes::XboxBtLegacy;
-    return PadCodes::Standard;
+    return n > 0 && n < kPadCodesCount ? (PadCodes)n : PadCodes::Standard;
 }
 
 // The token a phys "thimsy-padd/p<N>/<token>/..." says a family with; "" for Standard, which carries none.
 // thimsy-padd's players' devices are "thimsy-padd/p<N>" and Standard, whatever pad is behind them; an older
-// padd's copy of a pad kept that pad's codes.
+// padd's copy of a pad kept that pad's codes, and knew only the first three families.
 inline const char* padCodesToken(PadCodes codes) {
     switch (codes) {
         case PadCodes::XInput: return "x";
         case PadCodes::XboxBtLegacy: return "l";
+        case PadCodes::NintendoPrint:
+        case PadCodes::DirectInput:
         case PadCodes::Standard: break;
     }
     return "";
@@ -175,6 +199,30 @@ inline bool padCodesFromPhys(std::string_view phys, PadCodes* out) {
     return true;
 }
 
+// The family of a pad hid-generic drives. hid-input.c gives its button n the code 303 + n, so the maker's
+// numbering decides. Most number them as Android's Generic.kl reads them (bottom 1, right 2, left 4, top 5:
+// 304, 305, 307, 308), which is XInput. The exceptions:
+//   - the pads AOSP has another layout for: 8BitDo's SN30 Pro, the HORIPAD S and four Razer Raiju ids;
+//   - 8BitDo's others, which number by their print, and it prints both Nintendo's letters and Xbox's: the
+//     Ultimate 2C over Bluetooth (301b) has Xbox's, and the Cube reads it through Generic.kl, so it is taken
+//     as XInput; the rest are read as gamepad.rst says until one is read (controls.md check C-5);
+//   - Sony's and Nintendo's, which have drivers of their own and orders of their own without them.
+inline PadCodes hidGenericCodes(int vendor, int product) {
+    switch (vendor) {
+        case 0x2dc8:
+            if (product == 0x6101) return PadCodes::NintendoPrint;
+            return product == 0x301b ? PadCodes::XInput : PadCodes::Standard;
+        case 0x0f0d: return product == 0x00c1 ? PadCodes::DirectInput : PadCodes::XInput;
+        case 0x1532:
+            return product == 0x1004 || product == 0x1007 || product == 0x1009 || product == 0x100a
+                           ? PadCodes::DirectInput
+                           : PadCodes::XInput;
+        case 0x054c:
+        case 0x057e: return PadCodes::Standard;
+        default: return PadCodes::XInput;
+    }
+}
+
 // A pad's family from what its node reports: bus (not used yet; kept so a rule can need it), vendor
 // and product (EVIOCGID), the kernel driver bound to its HID device or USB interface (the basename of
 // <the input device>/device/driver in sysfs; "" when unknown) and its phys (EVIOCGPHYS). In order:
@@ -182,9 +230,7 @@ inline bool padCodesFromPhys(std::string_view phys, PadCodes* out) {
 // xpad (Xbox and third-party XInput pads over USB); 045e:02e0 (the Xbox One S pad's first Bluetooth
 // firmware); any other Microsoft pad (vendor 0x045e: hid-microsoft or hid-generic over Bluetooth, an
 // unknown driver) or a pad hid-microsoft drives (its driver name is "microsoft"); a pad hid-generic
-// drives: hid-input.c gives its button n the code 303 + n, and a pad made for Android numbers the left
-// button 4 and the top 5, so they are 307 and 308, as Generic.kl reads them. Not Sony's and Nintendo's,
-// which number their buttons in orders of their own and need their drivers; those stay as they were.
+// drives, by its ids (hidGenericCodes).
 // Otherwise Standard (hid-playstation, hid-nintendo, hid-sony, a built-in pad, anything unknown, whose
 // codes are then read as gamepad.rst says).
 inline PadCodes padCodesFor(int bus, int vendor, int product, std::string_view driver, std::string_view phys) {
@@ -194,7 +240,7 @@ inline PadCodes padCodesFor(int bus, int vendor, int product, std::string_view d
     if (driver == "xpad") return PadCodes::XInput;
     if (vendor == 0x045e && product == 0x02e0) return PadCodes::XboxBtLegacy;
     if (vendor == 0x045e || driver == "microsoft") return PadCodes::XInput;
-    if (driver == "hid-generic" && vendor != 0x054c && vendor != 0x057e) return PadCodes::XInput;
+    if (driver == "hid-generic") return hidGenericCodes(vendor, product);
     return PadCodes::Standard;
 }
 

@@ -119,6 +119,8 @@ MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int sour
         const int standard = p == bmap::Phys::kCount ? -1 : bmap::standardEvdevOf(p);
         if (standard >= 0) {
             to = static_cast<uint16_t>(standard);
+        } else if (codes != bmap::PadCodes::Standard && bmap::standardPhysOf(k) != bmap::Phys::kCount) {
+            continue;  // gamepad.rst's code for a place this pad has elsewhere: 317 is a HORIPAD S's Capture, not L3
         } else if (joystick && k >= BTN_JOYSTICK && k < BTN_JOYSTICK + std::size(kJoystickOrder)) {
             to = kJoystickOrder[k - BTN_JOYSTICK];
         } else if (k == KEY_BACK) {
