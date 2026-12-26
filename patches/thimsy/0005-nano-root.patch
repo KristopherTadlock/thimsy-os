@@ -22525,10 +22525,10 @@ index 00000000000..b1d74a3b30a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
 new file mode 100644
-index 00000000000..c084a42a56c
+index 00000000000..a4cfa844230
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,466 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22936,7 +22936,8 @@ index 00000000000..c084a42a56c
 +    // menu, or before it opened) and the overlay as Nano's home, the overlay rises as the home: lowered,
 +    // nothing would be in front (test 47's black screen).
 +    const Inputs in = mEnv.read();
-+    const bool home = mOverHome || upAsHome(in, mEnv.heartbeat());
++    const nanorescue::Snapshot hb = mEnv.heartbeat();
++    const bool home = mOverHome || upAsHome(in, hb);
 +    const bool raise = !home && in.overlayHome && !in.focus.coldBootHome && !appToReturnTo(in);
 +    if (raise) {
 +        mActions.log("nano-rescue: no app to go back to: raising Nano's home");
@@ -22950,6 +22951,15 @@ index 00000000000..c084a42a56c
 +    mDetector.release();
 +    mPostedMs = 0;
 +    mLastShow = home || raise;   // a show_overlay left up is no new summon
++    // The overlay crashed as the home and init is starting it again. Until the new process writes the
++    // heartbeat, that is the dead one's, often with the GPU section it died in still open: judged by it,
++    // the menu just closed would open again at once. The new one gets the time a restarted one gets.
++    if (mLastShow && !mEnv.overlayRunning(hb)) {
++        mRecoverPid = hb.pid;
++        mRecoverUntilMs = mClock.nowMs() + kRestartMs;
++        mRestartSent = true;
++        mLetComeBack = true;
++    }
 +    mOverHome = false;
 +    mGone = nanofocus::Focus();
 +}
@@ -22987,7 +22997,7 @@ index 00000000000..c084a42a56c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h
 new file mode 100644
-index 00000000000..56030199360
+index 00000000000..0b5ff4475c2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h
 @@ -0,0 +1,264 @@
@@ -23199,7 +23209,7 @@ index 00000000000..56030199360
 +    const nanoraster::Layout& layout() const { return mLayout; }
 +    const nanoraster::DialogLayout& dialogLayout() const { return mDialog; }
 +    nanostall::Verdict reason() const { return mMenu.context().reason; }
-+    // A Close sent and the overlay not back yet.
++    // A Close sent, or Resume pressed over a home that crashed, and the overlay not back yet.
 +    bool watchingRecovery() const { return mRecoverUntilMs != 0; }
 +
 +private:
@@ -23239,8 +23249,8 @@ index 00000000000..56030199360
 +    int64_t mRecoverUntilMs = 0;
 +    uint64_t mRecoverFrame = 0, mRecoverProgress = 0;
 +    uint32_t mRecoverPid = 0;
-+    bool mRestartSent = false;   // the overlay was restarted, its new process is waited for
-+    bool mLetComeBack = false;   // a Close sent, the overlay not judged until it is back or the user summons
++    bool mRestartSent = false;   // the overlay was restarted (by init too), its new process is waited for
++    bool mLetComeBack = false;   // the overlay is not judged until it is back or the user summons
 +    // Display changes (NanoGpuStall.h): the newest mark, the surface's count seen, the screen's state.
 +    int64_t mDisplayChangeMs = 0;
 +    uint64_t mDisplayChangesSeen = 0;

@@ -10750,10 +10750,10 @@ index 00000000000..8cfcc2a30b8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
 new file mode 100644
-index 00000000000..abf23cb21bd
+index 00000000000..bdeb0dfec95
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
-@@ -0,0 +1,1627 @@
+@@ -0,0 +1,1667 @@
 +// The GPU-lock case end to end (PLAN.md section 7.1): a game wedges the GPU, the overlay's render
 +// thread blocks inside a GL call, the Quick Menu is summoned, and the real nano-rescue logic
 +// (NanoRescueCore, NanoGpuStall, NanoRescueMenu, NanoConfirm, NanoCpuRaster) must notice, draw the
@@ -11737,6 +11737,46 @@ index 00000000000..abf23cb21bd
 +    rig.overlay.drawFrames(3);
 +    rig.run(2000);
 +    EXPECT_FALSE(rig.core.shown());
++}
++
++TEST(RescueE2E, ResumeOverAHomeThatCrashedWaitsForTheNewOverlay) {
++    // The overlay crashes inside a frame while it is up as the home, and init starts it again. The new
++    // process takes seconds to its own heartbeat; until then the dead one's is there, its GPU section
++    // open and old. Resume in that time brings the home, not the same menu again. A new overlay that
++    // never comes up still leaves the menu.
++    for (bool comes : {true, false}) {
++        SCOPED_TRACE(comes ? "the new overlay comes up" : "it never does");
++        Rig rig;
++        rig.env.in.focus = nanofocus::FocusInputs();
++        rig.env.in.overlayHome = true;
++        rig.env.in.fgPublished = true;
++        rig.overlay.showAsHome();
++        rig.summon(0);
++        rig.overlay.drawFrames(3);
++        rig.run(1000);
++        ASSERT_FALSE(rig.core.shown());
++        nanorescue::gpuBegin(rig.overlay.hb, rig.clock.nowNs());
++        rig.overlay.hb->pid.store(deadPid());
++        rig.env.in.overlayAlive = false;
++        rig.run(50);
++        ASSERT_TRUE(rig.core.shown());
++        EXPECT_TRUE(rig.core.reason() == Verdict::OverlayDead);
++        rig.env.in.overlayAlive = true;   // init's service runs again
++        rig.run(1000);
++        rig.core.key(Key::A);   // Resume
++        EXPECT_FALSE(rig.core.shown());
++        EXPECT_EQ(rig.actions.homeRaised, 1);
++        rig.run(3000);
++        EXPECT_FALSE(rig.core.shown());
++        EXPECT_EQ(rig.actions.overlayRestarts, 0);
++        if (comes) {
++            nanorescue::writerInit(rig.overlay.hb, (uint32_t)getpid());
++            rig.overlay.showAsHome();
++            rig.overlay.drawFrames(3);
++        }
++        rig.run(nanorescuecore::kRestartMs);
++        EXPECT_EQ(rig.core.shown(), !comes);
++    }
 +}
 +
 +TEST(RescueE2E, AStaleFgPkgForAnAppThatIsGoneStillRaisesTheHome) {
@@ -62866,10 +62906,10 @@ index 00000000000..4107fb58370
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoGpuStall_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGpuStall_test.cpp
 new file mode 100644
-index 00000000000..6b857c3dd45
+index 00000000000..60b7ccce594
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGpuStall_test.cpp
-@@ -0,0 +1,419 @@
+@@ -0,0 +1,465 @@
 +// When the CPU Quick Menu takes over from the overlay (NanoGpuStall.h, PLAN.md section 4.3): a GPU
 +// wedged by a game must never leave the user without a Quick Menu, and a healthy overlay must never
 +// be replaced.
@@ -63207,6 +63247,11 @@ index 00000000000..6b857c3dd45
 +    d.onSummon(0, kSummonButtonMap, hb, e);
 +    EXPECT_TRUE(d.tick(900, hb, e) == Verdict::Stall);
 +    EXPECT_EQ(d.summonCode(), kSummonButtonMap);
++    // Closed, and later a frame gets stuck at the home, with no summon: not for the controller view.
++    d.release();
++    hb.gpuOpStartNs = 20000 * kMsNs;
++    EXPECT_TRUE(d.tick(20751, hb, e) == Verdict::Stall);
++    EXPECT_EQ(d.summonCode(), 0);
 +}
 +
 +TEST(GpuStall, AFrameThatWaitsOnAMonitorConnectingIsNotAStall) {
@@ -63288,6 +63333,47 @@ index 00000000000..6b857c3dd45
 +    d.onSummon(1200, kSummonQuickMenu, hb, e);
 +    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs, hb, e) == Verdict::None);
 +    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs + 1, hb, e) == Verdict::Stall);
++}
++
++TEST(GpuStall, ARaiseWhoseGpuUploadsNeverReturnIsAStallAt750Ms) {
++    // The game wedged the GPU and the function button is pressed: the raise's first GL call blocks. The
++    // raise cap (3 s) is for work outside the GPU.
++    Detector d;
++    Snapshot hb = hidden();
++    hb.state = OverlayState::Raising;
++    hb.flags = kFlagRaising;
++    Env e = shownEnv();
++    d.onSummon(0, kSummonQuickMenu, hb, e);
++    hb.gpuOpStartNs = 100 * kMsNs;
++    EXPECT_TRUE(d.tick(850, hb, e) == Verdict::None);
++    EXPECT_TRUE(d.tick(851, hb, e) == Verdict::Stall);
++}
++
++TEST(GpuStall, ARaiseDuringADisplayChangeGetsTheLongerOfTheTwoCaps) {
++    // The Quick Menu raised as a monitor connects: past the raise's 3 s, within the change's 5 s.
++    Detector d;
++    Snapshot hb = hidden();
++    hb.state = OverlayState::Raising;
++    hb.flags = kFlagRaising;
++    Env e = shownEnv();
++    e.displayChangeMs = 1000;
++    d.onSummon(1200, kSummonQuickMenu, hb, e);
++    EXPECT_TRUE(d.tick(1200 + kRaiseCapMs + 1, hb, e) == Verdict::None);
++    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs, hb, e) == Verdict::None);
++    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs + 1, hb, e) == Verdict::Stall);
++}
++
++TEST(GpuStall, AnOverlayThatDiesAfterItAnsweredIsTakenOver) {
++    // The menu came up, then the overlay crashed: no summon waits any more, and no GPU section is open.
++    Detector d;
++    Snapshot hb = hidden();
++    Env e = shownEnv();
++    d.onSummon(0, kSummonQuickMenu, hb, e);
++    hb.state = OverlayState::Shown;
++    hb.frameSeq++;
++    EXPECT_TRUE(d.tick(100, hb, e) == Verdict::None);
++    e.overlayAlive = false;
++    EXPECT_TRUE(d.tick(5000, hb, e) == Verdict::OverlayDead);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp
 new file mode 100644
@@ -64086,222 +64172,4 @@ index 00000000000..fd7aa5264ca
 +    EXPECT_FALSE(hkcombo::raComboActive(lr, false));   // Universal Hotkeys off puts RetroArch's back
 +    EXPECT_FALSE(hkcombo::raComboActive(hkcombo::startSelect(), true));
 +    EXPECT_FALSE(hkcombo::raComboActive(hkcombo::Combo(), true));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHudPark_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHudPark_test.cpp
-new file mode 100644
-index 00000000000..6ed756d66b9
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHudPark_test.cpp
-@@ -0,0 +1,212 @@
-+// The volume and brightness bar over a game, drawn by the parked overlay (NanoHudPark.h,
-+// parity-08): one frame per step, at most 30 a second, the bar gone 1500 ms after the last step,
-+// a banner drawn into the bar's frame, and a parked loop that never spins.
-+
-+#include <gtest/gtest.h>
-+
-+#include "NanoHudPark.h"
-+
-+using namespace android::hudpark;
-+
-+namespace {
-+
-+// A tick with no banner on the layer; Draw is followed by the frame, as hudParkedTick does.
-+Action tickDraw(Park& p, int64_t now, bool stepped, bool bannerUp = false, int64_t gen = 0) {
-+    const Action a = p.tick(now, stepped, bannerUp, gen);
-+    if (a == Action::Draw) p.drawn(now, bannerUp, gen);
-+    return a;
-+}
-+
-+}  // namespace
-+
-+// One press over a game with the Quick Menu up is one step on the bar, whichever of the platform's report
-+// and the key reaches Nano first (NanoMenuInput.cpp's volume branch, hudShownTick).
-+TEST(HudPark, OnePressIsOneStepWhicheverComesFirst) {
-+    const auto bar = [](bool overlay, bool shown, bool present, const char* order) {
-+        int level = 10;   // as published before the press; the platform steps it to 11
-+        for (const char* c = order; *c; ++c) {
-+            if (*c == 'k' && !stepsOwnBar(overlay, shown, present)) level += 1;   // adjustVolume
-+            if (*c == 's' && stepsOwnBar(overlay, shown, present)) level = 11;    // hudApplyStep
-+        }
-+        return level;
-+    };
-+    EXPECT_EQ(bar(true, true, true, "sk"), 11);    // the report first: the reported two steps
-+    EXPECT_EQ(bar(true, true, true, "ks"), 11);
-+    EXPECT_EQ(bar(false, false, true, "k"), 11);   // the home: Nano's key
-+    EXPECT_EQ(bar(true, true, false, "k"), 11);    // the firmware: no steps
-+}
-+
-+TEST(HudPark, TheParkedOverlayReadsNoKeyOfItsOwn) {
-+    EXPECT_FALSE(stepsOwnBar(true, false, true));   // parked: hudParkedTick has the steps, no key is read
-+    EXPECT_FALSE(stepsOwnBar(false, true, true));
-+}
-+
-+TEST(HudPark, NothingWithoutAStep) {
-+    Park p;
-+    EXPECT_EQ(p.tick(1000, false, false, 0), Action::None);
-+    EXPECT_EQ(p.tick(1000, false, true, 3), Action::None);   // a banner alone is the banner's
-+    EXPECT_EQ(p.waitMs(1000), kRepollMs);
-+    EXPECT_FALSE(p.liveAt(1000));
-+}
-+
-+TEST(HudPark, OneStepDrawsOnceThenHidesAt1500) {
-+    Park p;
-+    EXPECT_EQ(tickDraw(p, 10000, true), Action::Draw);
-+    EXPECT_TRUE(p.layerShown());
-+    EXPECT_TRUE(p.liveAt(10000));
-+    // The bar is still between steps: no more frames.
-+    for (int64_t t = 10010; t < 11500; t += 10) EXPECT_EQ(tickDraw(p, t, false), Action::None) << t;
-+    EXPECT_EQ(p.tick(11500, false, false, 0), Action::Hide);
-+    EXPECT_FALSE(p.layerShown());
-+    EXPECT_FALSE(p.liveAt(11500));
-+    EXPECT_EQ(p.tick(11600, false, false, 0), Action::None);
-+}
-+
-+TEST(HudPark, TwoStepsApartGiveTwoFramesAndOneHide) {
-+    Park p;
-+    int draws = 0, hides = 0;
-+    for (int64_t t = 20000; t <= 23000; t += 5) {
-+        const Action a = tickDraw(p, t, t == 20000 || t == 20100);
-+        draws += a == Action::Draw;
-+        hides += a == Action::Hide;
-+        if (a == Action::Hide) EXPECT_EQ(t, 21600);   // 1500 ms after the second step
-+    }
-+    EXPECT_EQ(draws, 2);
-+    EXPECT_EQ(hides, 1);
-+}
-+
-+TEST(HudPark, TwoStepsInsideTheCapGiveOneCappedFrame) {
-+    Park p;
-+    EXPECT_EQ(tickDraw(p, 30000, true), Action::Draw);
-+    EXPECT_EQ(tickDraw(p, 30010, true), Action::None);   // held back by the cap
-+    EXPECT_TRUE(p.pending());
-+    EXPECT_EQ(p.waitMs(30010), 23);                      // the loop wakes when the cap lets it draw
-+    EXPECT_EQ(tickDraw(p, 30020, false), Action::None);
-+    EXPECT_EQ(tickDraw(p, 30033, false), Action::Draw);  // the held step's frame
-+    EXPECT_FALSE(p.pending());
-+    EXPECT_EQ(p.tick(31510, false, false, 0), Action::Hide);   // 1500 ms after the second step
-+}
-+
-+TEST(HudPark, AHeldKeyDrawsAtMost30ASecond) {
-+    Park p;
-+    int draws = 0;
-+    // A step every 10 ms for one second (a held key's repeats).
-+    for (int64_t t = 40000; t < 41000; t += 1) {
-+        const Action a = tickDraw(p, t, t % 10 == 0);
-+        draws += a == Action::Draw;
-+    }
-+    EXPECT_GE(draws, 29);
-+    EXPECT_LE(draws, 31);
-+}
-+
-+TEST(HudPark, ABannerComingOrGoingDrawsAgain) {
-+    Park p;
-+    EXPECT_EQ(tickDraw(p, 50000, true), Action::Draw);
-+    EXPECT_EQ(tickDraw(p, 50100, false), Action::None);
-+    // A banner comes: the bar's frame is drawn again with it.
-+    EXPECT_EQ(tickDraw(p, 50200, false, true, 7), Action::Draw);
-+    EXPECT_EQ(tickDraw(p, 50300, false, true, 7), Action::None);
-+    // Another banner (a new generation): again.
-+    EXPECT_EQ(tickDraw(p, 50400, false, true, 8), Action::Draw);
-+    // It goes: again, without it.
-+    EXPECT_EQ(tickDraw(p, 50500, false, false, 0), Action::Draw);
-+    EXPECT_EQ(tickDraw(p, 50600, false, false, 0), Action::None);
-+}
-+
-+TEST(HudPark, ABannerStillUpAtTheDeadlineIsDrawnAlone) {
-+    Park p;
-+    EXPECT_EQ(tickDraw(p, 60000, true, true, 2), Action::Draw);
-+    EXPECT_EQ(p.tick(61500, false, true, 2), Action::RedrawBannerAlone);
-+    EXPECT_FALSE(p.layerShown());
-+    EXPECT_EQ(p.tick(61600, false, true, 2), Action::None);
-+}
-+
-+TEST(HudPark, ABarNeverDrawnExpiresWithoutAHide) {
-+    // A step whose frame could never be drawn (the screens off for its whole time).
-+    Park p;
-+    EXPECT_EQ(p.tick(70000, true, false, 0), Action::Draw);   // not drawn: the caller could not
-+    EXPECT_TRUE(p.pending());
-+    EXPECT_EQ(p.tick(70500, false, false, 0), Action::Draw);
-+    EXPECT_EQ(p.tick(71500, false, false, 0), Action::Expire);
-+    EXPECT_FALSE(p.pending());
-+}
-+
-+TEST(HudPark, ABlockedDrawNeverSpinsTheLoop) {
-+    Park p;
-+    EXPECT_EQ(tickDraw(p, 80000, true), Action::Draw);
-+    // A step whose frame the focus ring (or the screens) holds back past the cap.
-+    EXPECT_EQ(p.tick(80100, true, false, 0), Action::Draw);   // not drawn
-+    EXPECT_TRUE(p.pending());
-+    for (int64_t t = 80100; t < 81600; t += 7) {
-+        const int64_t w = p.waitMs(t);
-+        EXPECT_GE(w, std::min<int64_t>(kRepollMs, 81600 - t)) << t;   // the deadline or the re-poll
-+        EXPECT_GE(w, 1);
-+    }
-+    // Only the cap itself shortens the wait.
-+    Park q;
-+    EXPECT_EQ(tickDraw(q, 90000, true), Action::Draw);
-+    EXPECT_EQ(q.tick(90005, true, false, 0), Action::None);
-+    EXPECT_EQ(q.waitMs(90005), 28);
-+    // Past the deadline: one short wait, and the next tick ends the bar.
-+    EXPECT_EQ(q.waitMs(91600), 1);
-+}
-+
-+TEST(HudPark, TheWaitFollowsTheDeadline) {
-+    Park p;
-+    EXPECT_EQ(tickDraw(p, 100000, true), Action::Draw);
-+    EXPECT_EQ(p.waitMs(100000), kRepollMs);
-+    EXPECT_EQ(p.waitMs(101400), 100);   // 100 ms to the deadline
-+    EXPECT_EQ(p.tick(101500, false, false, 0), Action::Hide);
-+    EXPECT_EQ(p.waitMs(101500), kRepollMs);
-+}
-+
-+TEST(HudPark, ARaiseInBetweenEndsTheParkedBar) {
-+    // Volume, the Quick Menu opened and closed within 1.5 s (its hide took the layer), Volume
-+    // again: the new frame is drawn and shown (hudParkedTick always shows it).
-+    Park p;
-+    EXPECT_EQ(tickDraw(p, 110000, true), Action::Draw);
-+    p.raised();
-+    EXPECT_FALSE(p.layerShown());
-+    EXPECT_FALSE(p.liveAt(110500));
-+    EXPECT_EQ(p.tick(110600, false, false, 0), Action::None);   // parked again: nothing left over
-+    EXPECT_EQ(tickDraw(p, 110700, true), Action::Draw);
-+    EXPECT_EQ(p.tick(112200, false, false, 0), Action::Hide);
-+}
-+
-+TEST(HudPark, TheFocusRingTakingTheLayerDrawsTheBarAgainAfter) {
-+    Park p;
-+    EXPECT_EQ(tickDraw(p, 120000, true), Action::Draw);
-+    p.layerLost();   // the ring drew over the bar
-+    EXPECT_FALSE(p.layerShown());
-+    EXPECT_TRUE(p.pending());
-+    EXPECT_EQ(p.tick(120100, false, false, 0), Action::Draw);   // the ring still up: not drawn
-+    EXPECT_EQ(tickDraw(p, 120400, false), Action::Draw);        // the ring done: the bar again
-+    EXPECT_EQ(tickDraw(p, 120500, false), Action::None);
-+    // Lost after its time: nothing to draw again.
-+    Park q;
-+    q.layerLost();
-+    EXPECT_FALSE(q.pending());
-+}
-+
-+TEST(HudPark, TheTouchDotsGoneRedrawsTheBarAndStillHidesAtItsTime) {
-+    // Show Touches switched off with a bar up: the frame they shared is drawn again without the dots.
-+    Park p;
-+    EXPECT_EQ(tickDraw(p, 125000, true), Action::Draw);
-+    p.redraw();
-+    EXPECT_TRUE(p.layerShown());   // its frame is still on the layer
-+    EXPECT_EQ(tickDraw(p, 125100, false), Action::Draw);
-+    EXPECT_EQ(tickDraw(p, 125200, false), Action::None);
-+    // No tick could draw it before the deadline: the layer is hidden all the same, no dot left on it.
-+    p.redraw();
-+    EXPECT_EQ(p.tick(126500, false, false, 0), Action::Hide);
-+    // Without a bar there is nothing to draw again.
-+    p.redraw();
-+    EXPECT_FALSE(p.pending());
-+    EXPECT_EQ(p.tick(126600, false, false, 0), Action::None);
-+}
-+
-+TEST(HudPark, AClockThatWentBackDoesNotHoldADraw) {
-+    Park p;
-+    EXPECT_EQ(tickDraw(p, 130000, true), Action::Draw);
-+    EXPECT_EQ(tickDraw(p, 129000, true), Action::Draw);
 +}
