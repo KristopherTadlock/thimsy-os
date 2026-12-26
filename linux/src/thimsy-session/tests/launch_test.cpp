@@ -2211,6 +2211,20 @@ TEST(KeepRunning, TheImagesRuleAndTheParkedList) {
     e[1].package = "emu:portmaster-gui";
     EXPECT_EQ(launch::parkedKey(e), "3:org.ppsspp.ppsspp,5:emu:portmaster-gui");
     EXPECT_EQ(launch::parkedKey({}), "");
+    // Four kept emulators pass the store's 91 bytes: a value it refuses would leave the key without the
+    // newest, whose players' devices padd would then take away. The oldest is left out instead.
+    std::vector<launch::ParkedEntry> four(4);
+    const char* const kPackages[] = {"org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
+                                     "me.magnum.melondualds", "com.flycast.emulator"};
+    for (int i = 0; i < 4; ++i) {
+        four[i].n = i + 1;
+        four[i].package = kPackages[i];
+    }
+    EXPECT_EQ(launch::parkedKey(four),
+              "2:org.azahar_emu.azahar,3:me.magnum.melondualds,4:com.flycast.emulator");
+    four[0].package = "org.ppsspp.ppsspp";   // these fit: 90 bytes
+    EXPECT_EQ(launch::parkedKey(four),
+              "1:org.ppsspp.ppsspp,2:org.azahar_emu.azahar,3:me.magnum.melondualds,4:com.flycast.emulator");
     json::Value v;
     ASSERT_TRUE(json::parse(launch::parkedJson(e), &v));   // escaped: a quote in a ROM's name stays one
     ASSERT_EQ(v.size(), 2u);

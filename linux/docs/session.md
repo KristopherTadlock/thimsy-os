@@ -912,7 +912,8 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   lives: then at the launch's end); and when Dual Screen's leases end. The Launch module opens the card
   for it where it does not hold it; a card another program is master of is left alone. session.log names
   each plane. A plane that was not turned gets no commit.
-- **The list.** `sys.thimsy.launch.parked` is `<n>:<package>` comma-separated, oldest first;
+- **The list.** `sys.thimsy.launch.parked` is `<n>:<package>` comma-separated, oldest first, the newest
+  that fit the store's 91 bytes (about three, so padd keeps the players' devices of those);
   `/run/thimsy/parked.json` is a JSON array of `{n, definition, package, rom, parked_at}` (an
   atomic write). A parked launch being closed is left out of the key; in the file it has
   `"closing": true` until its processes have gone, since its program may write its settings until then.
@@ -1133,7 +1134,7 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
 | `sys.thimsy.game.package` | SESSION-LAUNCH's `Launch` module | padd's Back hold (is this app on Keep Running's list); the shader hook in the game (`4x3.exclude`, `4x3.window.<package>`) | The running launch's package, from launch.json; empty with none, and while it is parked. |
 | `sys.thimsy.game.browser` | SESSION-LAUNCH's `Launch` module | thimsy-padd (`BrowserMode`) | `1` while the running launch's definition is a web browser (CU-BROWSER), so the pad drives the page; empty otherwise. |
-| `sys.thimsy.launch.parked` | SESSION-LAUNCH's `Launch` module | nothing yet (a check on the device; Nano reads `parked.json`) | The parked launches that stay (Parked launches, above). |
+| `sys.thimsy.launch.parked` | SESSION-LAUNCH's `Launch` module | thimsy-padd, which keeps a parked app's players' devices (Nano reads `parked.json`) | The parked launches that stay, the newest that fit (Parked launches, above). |
 | `sys.thimsy.bt.resume` | BT-AGENT's `BtSleep` module, after a wake that follows a sleep it powered Bluetooth off for | `thimsy-btagent` (`bluetooth.md`) | A number that changes at each such wake (the session's clock in ms): power the controller on and reconnect the trusted input devices. |
 | `sys.thimsy.btagent.ready` | `thimsy-btagent` (not a module) | `BtSleep`; Nano's Linux Network | `1` while the pairing agent is BlueZ's default agent. |
 | `sys.thimsy.leds.follow` | RGB-FOLLOW's sampler at Sampling FPS: Nano at the home (`NanoMenuRgbFollow.cpp` with the shared `NanoRgbFollow.h`, `#RRGGBB`, W40-D12), and over a game the plane hook (W40-D12b) | RGB-LED's `Leds` module | Follow Screen's colour: `RRGGBB` for every LED, or `RRGGBB,RRGGBB` for the left and the right side (`#` allowed). Shown as it comes (the sampler applied the brightness), with a fade of one sample period. Unset: no sample yet (the LEDs stay dark in Follow Screen). |

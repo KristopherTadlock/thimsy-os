@@ -114,8 +114,8 @@ inline constexpr const char* kPressedKey = "sys.thimsy.padd.pressed";
 // player's device whose pad drops out stays until the session ends, the app's standby players stand from
 // its start, and a runner's row in kPlayersFile applies. kSlotsFile's "session <seq>" line is the answer.
 inline constexpr const char* kSessionKey = "sys.gammaos.gamepad.session";
-// The session's own list of launches parked behind the home, "<n>:<package>" separated by commas: a parked
-// app's players' devices stay.
+// The session's own list of launches parked behind the home, "<n>:<package>" separated by commas, the
+// newest that fit kValueMax: a parked app's players' devices stay.
 inline constexpr const char* kLaunchParkedKey = "sys.thimsy.launch.parked";
 
 struct PadPlace {
