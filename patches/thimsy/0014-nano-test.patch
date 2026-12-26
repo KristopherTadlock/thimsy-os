@@ -55482,10 +55482,10 @@ index 00000000000..fffccd91971
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 new file mode 100644
-index 00000000000..395f5ffb2f6
+index 00000000000..ce0144dde68
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
-@@ -0,0 +1,2345 @@
+@@ -0,0 +1,2452 @@
 +// DS and 3DS screen profiles (NanoDsLayout.h, dslayout53): the geometry on every screen size
 +// GammaOS runs at, the choice file, each app's settings text, and the launch step's ownership rule.
 +#include "NanoDsLayout.h"
@@ -55781,7 +55781,7 @@ index 00000000000..395f5ffb2f6
 +    EXPECT_EQ(gameValue(c, Console::kDs, k, Item::kSwap), "On");
 +    cycleGame(&c, Console::kDs, k, Item::kSwap);
 +    EXPECT_EQ(gameValue(c, Console::kDs, k, Item::kSwap), "System Default");
-+    EXPECT_EQ(c.games.count(k), 0u);   // nothing of its own left
++    EXPECT_FALSE(c.games[k].hasProfile || c.games[k].hasSwap);   // nothing of its own left but the pick
 +    for (int i = 0; i < 7; i++) cycleGame(&c, Console::kDs, k, Item::kLayout);
 +    EXPECT_EQ(gameValue(c, Console::kDs, k, Item::kLayout), "Emulator's Own");
 +    cycleGame(&c, Console::kDs, k, Item::kLayout);
@@ -57830,6 +57830,113 @@ index 00000000000..395f5ffb2f6
 +    EXPECT_EQ(listedVersionCode("cmd: Can't find service: package\n", kMelonPkg), -1);
 +    EXPECT_EQ(listedVersionCode("package:me.magnum.melondualds versionCode:", kMelonPkg), -1);
 +    EXPECT_EQ(listedVersionCode("package:me.magnum.melondualds versionCode:41", kMelonPkg), 41);
++}
++
++// A game set back to System Default is a pick for that game alone: nothing was picked for the system or for
++// another game, also after the file was saved and read again.
++TEST(DsLayoutChoices, AGameBackAtSystemDefaultIsItsOwnPick) {
++    const std::string a = "/sdcard/a.nds", b = "/sdcard/b.nds";
++    Choices c;
++    cycleSystem(&c, Console::kDs, Item::kLayout);                            // Single, pick 1
++    for (int i = 0; i < 3; i++) cycleGame(&c, Console::kDs, a, Item::kSwap);   // Off, On, System Default: pick 4
++    for (int saved = 0; saved < 2; saved++) {
++        SCOPED_TRACE(saved ? "read from the file" : "as picked");
++        EXPECT_EQ(gameValue(c, Console::kDs, a, Item::kLayout), "System Default");
++        EXPECT_EQ(gameValue(c, Console::kDs, a, Item::kSwap), "System Default");
++        const Resolved ra = resolve(c, Console::kDs, a);
++        EXPECT_EQ(ra.profile, Profile::kSingle);   // the system's
++        EXPECT_FALSE(ra.fromGame);
++        EXPECT_EQ(ra.picked, 4);
++        EXPECT_EQ(resolve(c, Console::kDs, b).picked, 1);
++        EXPECT_EQ(resolve(c, Console::kDs, "").picked, 1);
++        Choices back;
++        ASSERT_TRUE(parseChoices(choicesText(c), &back));
++        c = back;
++    }
++}
++
++namespace {
++
++// SeedlessDS with two games, and a screen the user moved in it (its settings hold no other copy of that).
++struct TwoGames : World {
++    const std::string a = "/data/media/0/ROMs/nds/A.nds", b = "/data/media/0/ROMs/nds/B.nds";
++    const std::string ctrl = p.seedlessData + "/shared_prefs/ctrl_layout.xml";
++    TwoGames() : World(kSeedlessPkg) {}
++    Ran launch(const std::string& rom) {
++        p.romPath = rom;
++        return run(p).ran;
++    }
++    void pickFor(const std::string& rom, Item item, int presses) {
++        Choices c = loadChoices(p.choicesFile);
++        for (int i = 0; i < presses; i++) cycleGame(&c, Console::kDs, romKey(rom), item);
++        saveChoices(p.choicesFile, c);
++    }
++    void moveInTheApp() {
++        std::string t = slurp(ctrl);
++        prefSet(&t, {{"top_scale", "float", "1.7"}});
++        spit(ctrl, t);
++    }
++    std::string scale() { return pref(ctrl, "top_scale"); }
++};
++
++}  // namespace
++
++// The user's own layout in the app, then one game's Swap Top and Bottom tried and put back: the next start
++// of another game keeps the user's layout. The game it was picked for gets the system's, as the menu said.
++TEST(DsLayoutRun, AGamePutBackLeavesTheOtherGamesAlone) {
++    TwoGames w;
++    ASSERT_EQ(w.launch(w.b), Ran::kWritten);
++    w.moveInTheApp();
++    EXPECT_EQ(w.launch(w.b), Ran::kKept);
++    w.pickFor(w.a, Item::kSwap, 3);   // Off, On, System Default
++    EXPECT_EQ(w.launch(w.b), Ran::kKept);
++    EXPECT_EQ(w.scale(), "1.7");
++    EXPECT_TRUE(loadChoices(w.p.choicesFile).kept.count(kSeedlessPkg));
++    EXPECT_EQ(w.launch(w.a), Ran::kWritten);
++    EXPECT_NE(w.scale(), "1.7");
++}
++
++// A game with a layout of its own in Nano, written long ago; another game played since; then the user moves
++// a screen in the app. The first game's old pick is no new one: the user's layout stays, until the next pick.
++TEST(DsLayoutRun, AnOldPickOfAGameIsNotANewOne) {
++    TwoGames w;
++    w.pickFor(w.a, Item::kLayout, 2);   // Single
++    ASSERT_EQ(w.launch(w.a), Ran::kWritten);
++    ASSERT_EQ(w.launch(w.b), Ran::kWritten);   // the system's Auto
++    ASSERT_EQ(w.launch(w.a), Ran::kWritten);   // unchanged in the app: each game still gets its own
++    ASSERT_EQ(w.launch(w.b), Ran::kWritten);
++    w.moveInTheApp();
++    EXPECT_EQ(w.launch(w.a), Ran::kKept);
++    EXPECT_EQ(w.scale(), "1.7");
++    EXPECT_EQ(w.launch(w.b), Ran::kKept);
++    EXPECT_EQ(w.scale(), "1.7");
++    w.pickFor(w.a, Item::kLayout, 1);
++    EXPECT_EQ(w.launch(w.a), Ran::kWritten);
++    EXPECT_NE(w.scale(), "1.7");
++}
++
++// A pick for one game that no start has used yet, and another game started first. With nothing changed in the
++// app the first game still starts with its pick; a screen moved in the app after that start is the later
++// choice and stays, until the next pick.
++TEST(DsLayoutRun, AnUnusedPickGivesWayToALaterChangeInTheApp) {
++    for (bool moved : {false, true}) {
++        SCOPED_TRACE(moved ? "a screen moved in the app" : "nothing changed in the app");
++        TwoGames w;
++        const std::string cfg = w.p.seedlessData + "/shared_prefs/seedless_config.xml";
++        w.pickFor(w.a, Item::kLayout, 2);   // Single
++        ASSERT_EQ(w.launch(w.b), Ran::kWritten);   // the system's Auto
++        EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "false");
++        if (moved) {
++            w.moveInTheApp();
++            EXPECT_EQ(w.launch(w.a), Ran::kKept);
++            EXPECT_EQ(w.scale(), "1.7");
++            EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "false");
++            w.pickFor(w.a, Item::kLayout, 8);   // round to Single again: a new pick
++        }
++        EXPECT_EQ(w.launch(w.a), Ran::kWritten);
++        EXPECT_NE(w.scale(), "1.7");
++        EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "true");
++    }
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDvbSub_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDvbSub_test.cpp
 new file mode 100644
@@ -64037,171 +64144,4 @@ index 00000000000..27bd560582f
 +  EXPECT_FALSE(last.covers("k", prefsWith("    <string name=\"gamesFolders\"></string>\n"
 +                                          "    <boolean name=\"setup_complete\" value=\"true\" />\n"
 +                                          "    <string name=\"thimsy_folders\">" + kInternal + "</string>\n")));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
-new file mode 100644
-index 00000000000..fd7aa5264ca
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
-@@ -0,0 +1,161 @@
-+// The hotkey combo (NanoHotkeyCombo.h): what the setting resolves to, the chord over a game and
-+// RetroArch's menu combo, on the cases ThimsyDeviceKeys (PhoneWindowManager) is held to as well
-+// (test/fixtures/devkeys/cases.json). Plain C++ and NanoJson: also built and run on the host.
-+
-+#include <gtest/gtest.h>
-+
-+#include <fstream>
-+#include <sstream>
-+#include <string>
-+#include <vector>
-+
-+#include "NanoHotkeyCombo.h"
-+#include "NanoJson.h"
-+#include "nano_test_util.h"
-+
-+using namespace android;
-+
-+namespace {
-+
-+njson::Value cases() {
-+    std::ifstream f(nanotest::fixture("devkeys/cases.json"), std::ios::binary);
-+    std::ostringstream s;
-+    s << f.rdbuf();
-+    njson::Value doc;
-+    EXPECT_TRUE(njson::parse(s.str(), &doc));
-+    return doc;
-+}
-+
-+// A step's key as a Linux code (what Nano reads).
-+int linuxOf(const std::string& key) {
-+    if (key == "start") return 315;
-+    if (key == "select") return 314;
-+    if (key == "l3") return 317;
-+    if (key == "r3") return 318;
-+    if (key == "a") return 304;
-+    if (key == "r1") return 311;
-+    return -1;
-+}
-+
-+std::vector<std::string> acts(unsigned a) {
-+    std::vector<std::string> out;
-+    if (a & hkcombo::kStopHold) out.push_back("stop_hold");
-+    if (a & hkcombo::kStartHold) out.push_back("start_hold");
-+    if (a & hkcombo::kHotkey) out.push_back("hotkey");
-+    return out;
-+}
-+
-+}  // namespace
-+
-+TEST(HotkeyCombo, ResolveSharedCases) {
-+    const njson::Value doc = cases();
-+    const njson::Value* list = doc.find("hotkey_combo");
-+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
-+    for (const auto& c : list->arr) {
-+        const std::string name = c.getString("name");
-+        const hkcombo::Combo combo =
-+                hkcombo::resolve(c.getString("combo"), c.getString("legacy"), c.getBool("stick_clicks", true));
-+        EXPECT_EQ(combo.value(), c.getString("want")) << name;
-+        EXPECT_EQ(combo.window(), c.getBool("window")) << name;
-+        EXPECT_EQ(combo.label(), c.getString("label")) << name;
-+        EXPECT_EQ(combo.enabled, c.getString("want") != "NONE") << name;
-+    }
-+}
-+
-+TEST(HotkeyCombo, ButtonsAndSlots) {
-+    hkcombo::Combo c;
-+    ASSERT_TRUE(hkcombo::parse("BUTTON_THUMBR+BUTTON_THUMBL", &c));
-+    EXPECT_EQ(c.value(), "BUTTON_THUMBL+BUTTON_THUMBR");
-+    EXPECT_EQ(c.linuxCode(0), 317);
-+    EXPECT_EQ(c.linuxCode(1), 318);
-+    EXPECT_EQ(c.keycode(0), 106);
-+    EXPECT_EQ(c.slotOfLinux(318), 1);
-+    EXPECT_EQ(c.slotOfLinux(315), -1);
-+    EXPECT_EQ(c.slotOfKeycode(106), 0);
-+    EXPECT_EQ(hkcombo::startSelect().value(), hkcombo::kDefault);
-+    EXPECT_EQ(hkcombo::startSelect().slotOfLinux(314), 1);   // BTN_SELECT
-+    EXPECT_EQ(hkcombo::indexOfLinux(317), 2);
-+    EXPECT_EQ(hkcombo::indexOfLinux(304), -1);
-+    const hkcombo::Combo off;
-+    EXPECT_EQ(off.value(), "NONE");
-+    EXPECT_EQ(off.slotOfLinux(315), -1);
-+    EXPECT_EQ(off.linuxCode(0), -1);
-+    EXPECT_FALSE(off.window());
-+}
-+
-+TEST(HotkeyCombo, ChordSharedCases) {
-+    const njson::Value doc = cases();
-+    const njson::Value* list = doc.find("combo_step");
-+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
-+    for (const auto& seq : list->arr) {
-+        const std::string name = seq.getString("name");
-+        hkcombo::ChordState s;
-+        std::string comboValue = seq.getString("combo");
-+        int n = 0;
-+        for (const auto& st : seq.find("steps")->arr) {
-+            if (st.find("combo")) comboValue = st.getString("combo");
-+            hkcombo::Combo combo;
-+            ASSERT_TRUE(hkcombo::parse(comboValue, &combo)) << name;
-+            hkcombo::ChordKey k;
-+            k.slot = combo.slotOfLinux(linuxOf(st.getString("key")));
-+            k.down = st.getBool("down");
-+            k.fresh = st.getBool("fresh", k.down);
-+            k.t = st.getInt("t");
-+            k.dev = st.getInt("dev", 0);
-+            k.canArm = st.getBool("can_arm", true);
-+            k.otherHeld = st.getBool("other_held", false);
-+            k.hotkey = st.getBool("hotkey", false);
-+            const bool same = s.pair == combo.value();
-+            for (int i = 0; i < 2; i++) k.held[i] = i == k.slot ? k.down : same && s.down[i];
-+            if (const njson::Value* held = st.find("held")) {
-+                for (int i = 0; i < 2; i++) k.held[i] = held->arr[i].b;
-+            }
-+            std::vector<std::string> want;
-+            for (const auto& w : st.find("want")->arr) want.push_back(w.str);
-+            const unsigned got = hkcombo::step(s, combo, k);
-+            EXPECT_EQ(acts(got), want) << name << ", step " << n;
-+            EXPECT_EQ(s.armed, st.getBool("armed")) << name << ", step " << n;
-+            n++;
-+        }
-+    }
-+}
-+
-+TEST(HotkeyCombo, ResetKeepsThePair) {
-+    hkcombo::ChordState s;
-+    hkcombo::ChordKey k;
-+    k.slot = 0;
-+    k.down = k.fresh = true;
-+    k.canArm = true;
-+    hkcombo::step(s, hkcombo::startSelect(), k);
-+    k.slot = 1;
-+    k.t = 10;
-+    k.held[0] = k.held[1] = true;
-+    EXPECT_EQ(hkcombo::step(s, hkcombo::startSelect(), k), unsigned(hkcombo::kStopHold | hkcombo::kStartHold));
-+    hkcombo::reset(s);
-+    EXPECT_FALSE(s.armed);
-+    EXPECT_FALSE(s.down[0]);
-+    EXPECT_EQ(s.pair, hkcombo::kDefault);
-+}
-+
-+TEST(HotkeyCombo, RetroArchMenuComboSharedCases) {
-+    const njson::Value doc = cases();
-+    const njson::Value* list = doc.find("ra_combo");
-+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
-+    for (const auto& c : list->arr) {
-+        std::vector<std::string> cur, want;
-+        for (const auto& v : c.find("cur")->arr) cur.push_back(v.str);
-+        for (const auto& v : c.find("write")->arr) want.push_back(v.str);
-+        std::string name = std::string(c.getBool("active") ? "active" : "not active") +
-+                           (c.getBool("marked") ? ", marked:" : ":");
-+        for (const auto& v : cur) name += " [" + v + "]";
-+        const hkcombo::RaComboPass r = hkcombo::raComboPass(c.getBool("active"), c.getBool("marked"), cur);
-+        EXPECT_EQ(r.write, want) << name;
-+        EXPECT_EQ(r.marked, c.getBool("marked_after")) << name;
-+    }
-+    hkcombo::Combo lr;
-+    ASSERT_TRUE(hkcombo::parse("BUTTON_THUMBL+BUTTON_THUMBR", &lr));
-+    EXPECT_TRUE(hkcombo::raComboActive(lr, true));
-+    EXPECT_FALSE(hkcombo::raComboActive(lr, false));   // Universal Hotkeys off puts RetroArch's back
-+    EXPECT_FALSE(hkcombo::raComboActive(hkcombo::startSelect(), true));
-+    EXPECT_FALSE(hkcombo::raComboActive(hkcombo::Combo(), true));
 +}

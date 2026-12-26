@@ -1591,10 +1591,10 @@ index 00000000000..bf4cb5f481f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp
 new file mode 100644
-index 00000000000..d15e55144b3
+index 00000000000..6798cd9c70e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp
-@@ -0,0 +1,2186 @@
+@@ -0,0 +1,2182 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1977,7 +1977,7 @@ index 00000000000..d15e55144b3
 +    if (const njson::Value* g = root.find("games"); g && g->isObject())
 +        for (const auto& kv : g->obj) {
 +            Choice c;
-+            if (choiceFrom(kv.second, true, &c) && (c.hasProfile || c.hasSwap)) out->games[kv.first] = c;
++            if (choiceFrom(kv.second, true, &c) && (c.hasProfile || c.hasSwap || c.picked)) out->games[kv.first] = c;
 +        }
 +    if (const njson::Value* k = root.find("kept"); k && k->isArray())
 +        for (const auto& e : k->arr)
@@ -2001,7 +2001,7 @@ index 00000000000..d15e55144b3
 +    njson::Value& g = root.set("games");
 +    g = njson::Value::makeObject();
 +    for (const auto& kv : c.games)
-+        if (kv.second.hasProfile || kv.second.hasSwap) g.set(kv.first) = choiceTo(kv.second);
++        if (kv.second.hasProfile || kv.second.hasSwap || kv.second.picked) g.set(kv.first) = choiceTo(kv.second);
 +    njson::Value& k = root.set("kept");
 +    k = njson::Value::makeArray();
 +    for (const auto& p : c.kept) k.arr.push_back(njson::Value::makeString(p));
@@ -2086,15 +2086,9 @@ index 00000000000..d15e55144b3
 +        else if (!e.swap) e.swap = true;
 +        else e.hasSwap = false;
 +    }
++    // Back at System Default for both, the entry holds this pick alone: this game's next launch writes the
++    // system's choice, and the other games, for which nothing was picked, keep a layout changed in the app.
 +    picked(c, con, &e);
-+    if (!e.hasProfile && !e.hasSwap) {
-+        // Nothing of its own left: the entry goes, its pick kept on the system so the next launch writes.
-+        Choice& s = c->systems[systemKey(con)];
-+        if (!s.hasProfile) { s.hasProfile = true; s.profile = Profile::kAuto; }
-+        if (!s.hasSwap) { s.hasSwap = true; s.swap = false; }
-+        s.picked = e.picked;
-+        c->games.erase(key);
-+    }
 +}
 +
 +std::string systemValue(const Choices& c, Console con, Item item) {
@@ -3497,7 +3491,7 @@ index 00000000000..d15e55144b3
 +    // ---- the ownership rule (section 8 of the design)
 +    std::vector<nanoowned::FileRecord> records(edits.size());
 +    std::vector<bool> hasRec(edits.size(), false);
-+    long long recordedPick = 0;   // the oldest pick a file holds: one that was not written is still due
++    long long recordedPick = 0;   // the last pick given when a file was written, the older file's: later ones are due
 +    bool any = false;
 +    for (size_t i = 0; i < edits.size(); i++) {
 +        hasRec[i] = nanoowned::fileRecord(p.sidecar, edits[i].path, &records[i]) && records[i].owner == kOwner;
@@ -3571,7 +3565,9 @@ index 00000000000..d15e55144b3
 +
 +    // ---- writing
 +    bool wrote = false, failed = false;
-+    const std::string pickedText = std::to_string(res.picked);
++    // Every pick up to now is older than this write, this game's or not: a change the user makes in the app
++    // from here on is newer than all of them, whichever game is launched next.
++    const std::string pickedText = std::to_string(choices.counter);
 +    for (size_t i = 0; i < edits.size(); i++) {
 +        Edit& e = edits[i];
 +        std::string text;
@@ -3783,10 +3779,10 @@ index 00000000000..d15e55144b3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
 new file mode 100644
-index 00000000000..2487759f868
+index 00000000000..e42332d3a85
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
-@@ -0,0 +1,406 @@
+@@ -0,0 +1,408 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3920,7 +3916,7 @@ index 00000000000..2487759f868
 +};
 +struct Choices {
 +    std::map<std::string, Choice> systems;   // "nds", "3ds"
-+    std::map<std::string, Choice> games;     // romKey()
++    std::map<std::string, Choice> games;     // romKey(); one set back to System Default holds its pick alone
 +    std::set<std::string> kept;              // packages that stood down: the user changed the layout in them
 +    long long counter = 0;                   // the last "picked" given
 +    // Games with their own layout in WatermelonDS (its game settings, or what R3 saved during the game),
@@ -3946,7 +3942,9 @@ index 00000000000..2487759f868
 +Resolved resolve(const Choices& c, Console con, const std::string& romKey);
 +
 +// The menu (Game Options and the system's editor). Each change bumps the counter, records it as the
-+// entry's pick and clears "kept" for the console's apps (a choice in Nano is explicit).
++// entry's pick and clears "kept" for the console's apps (a choice in Nano is explicit). A game's pick,
++// back to System Default too, is that game's alone: another game's launch still keeps a layout the user
++// changed in the app.
 +enum class Item : uint8_t { kLayout, kSwap };
 +void cycleSystem(Choices* c, Console con, Item item);
 +void cycleGame(Choices* c, Console con, const std::string& romKey, Item item);
