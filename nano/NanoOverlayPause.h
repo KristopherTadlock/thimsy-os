@@ -924,7 +924,9 @@ class EscGate {
  private:
     std::mutex mMutex;
     std::function<void(bool shut)> mWrite;
-    int mWaits = 0;   // guarded by mMutex: a quit and the next launch can both wait for the same game
+    // Guarded by mMutex: a quit can wait for the same game as the next launch or as a file move. The last to
+    // end decides, so each says for itself whether the menu keeps the pad.
+    int mWaits = 0;
 };
 
 // What the worker does to the game, one driver at a time: the firmware's binder calls, am start,

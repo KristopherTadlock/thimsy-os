@@ -1046,7 +1046,10 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
                 held = heldNow;
                 usleep(100000);
             }
-            mEscGate.close(false);
+            // Nano's menu, when it is up, gets the pad back, or whatever is behind it is played along with it.
+            // Not under a touch-only menu: the pad stays with the main screen's game.
+            mEscGate.close(property_get_bool("sys.gammaos.nano.show_overlay", false) &&
+                           !property_get_bool("sys.gammaos.nano.touch_only", false));
             if (isRetroArchRunning()) nanoseam::apps::forceStop("com.retroarch.aarch64");
         }
         return !stopPkgs.empty();

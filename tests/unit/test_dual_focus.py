@@ -138,6 +138,13 @@ class DualFocus(dual.Sections):
             self.assertEqual(wait[:esc].rstrip()[-len("mEscGate.open();"):], "mEscGate.open();")
             self.assertGreater(wait.index("mEscGate.close("), wait.rindex('"sys.gammaos.nano.overlay_esc", "1"'))
 
+    def test_a_file_move_that_closes_retroarch_gives_the_pad_back_to_the_menu(self):
+        """It left the input gate open: with the launcher up, the pad also reached the app behind it."""
+        move = dual.function(self.left(NANO + "NanoMenuPS3Folder.cpp"), "void NanoMenu::fileCopyThreadFunc(")
+        end = " ".join(move[move.index("mEscGate.close("):].split(";")[0].split())
+        self.assertEqual(end, 'mEscGate.close(property_get_bool("sys.gammaos.nano.show_overlay", false) && '
+                              '!property_get_bool("sys.gammaos.nano.touch_only", false))')
+
     def test_poll_input_ignores_only_the_pad(self):
         poll = self.left(INPUT)
         gate = "if (mDualTouchOnly && !mKeyReplayTouch && !touchEv && overlaypause::isPadEvent(ev.type, ev.code))\n                continue;"

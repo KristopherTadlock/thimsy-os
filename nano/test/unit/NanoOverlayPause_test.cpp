@@ -1685,6 +1685,19 @@ TEST(EscGate, AQuitThatEndsFirstLeavesItOpenForTheLaunchsWait) {
     EXPECT_EQ(written, (std::vector<bool>{false, false}));   // nothing shut it: the new game has its input
 }
 
+// RetroArch is quit to the launcher, and a move of its files to the microSD card starts while it still saves.
+// Whichever wait ends last, the launcher has the pad.
+TEST(EscGate, AQuitThatEndsBeforeAFileMoveLeavesThePadWithTheLauncher) {
+    std::vector<bool> written;
+    EscGate g([&written](bool shut) { written.push_back(shut); });
+    g.open();
+    g.open();
+    g.close(true);
+    EXPECT_EQ(written, (std::vector<bool>{false, false}));   // the move still waits for the save
+    g.close(true);
+    EXPECT_EQ(written, (std::vector<bool>{false, false, true}));
+}
+
 TEST(ClosesUnderWay, TheNextGameOfTheSameAppWaitsForTheClose) {
     ClosesUnderWay c;
     EXPECT_TRUE(c.waitEnded("com.retroarch", 0));   // nothing closes: no launch is held up
