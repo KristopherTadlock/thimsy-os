@@ -91,7 +91,10 @@ fn resolve_plan_shape() {
     );
     assert_eq!(p["guides"]["unlock"]["route"], "automated");
     assert_eq!(p["guides"]["unlock"]["method"], "spd-t820");
-    assert_eq!(p["guides"]["unlock"]["hosts"], serde_json::json!(["windows"]));
+    assert_eq!(
+        p["guides"]["unlock"]["hosts"],
+        serde_json::json!(["windows"])
+    );
 }
 
 #[test]

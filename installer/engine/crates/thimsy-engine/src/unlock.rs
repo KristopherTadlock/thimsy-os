@@ -322,10 +322,7 @@ fn check_seen(d: &Device, identity: &str, seen: &[detect::Seen]) -> Result<()> {
                 seen.len()
             ),
         )
-        .hint(format!(
-            "Disconnect every device except the {}, then try again.",
-            d.name
-        ))
+        .hint("Disconnect every other device in download mode, then try again.")
         .into());
     }
     if let Some(serial) = seen.first().and_then(|s| s.serial.as_deref()) {
@@ -336,10 +333,7 @@ fn check_seen(d: &Device, identity: &str, seen: &[detect::Seen]) -> Result<()> {
                     "the connected device reports serial {serial}, but the unlock was confirmed for {identity}; nothing was erased"
                 ),
             )
-            .hint(format!(
-                "Connect the {} the unlock was confirmed for, then try again.",
-                d.name
-            ))
+            .hint("Connect the device the unlock was confirmed for, then try again.")
             .into());
         }
     }
@@ -588,10 +582,7 @@ fn spd_unlock(
         // Driver/identity refusals already say nothing was erased.
         if matches!(
             code,
-            Code::UnlockDriverConflict
-                | Code::WrongDevice
-                | Code::DeviceNotFound
-                | Code::Cancelled
+            Code::UnlockDriverConflict | Code::WrongDevice | Code::DeviceNotFound | Code::Cancelled
         ) {
             return Err(e);
         }
