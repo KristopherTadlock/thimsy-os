@@ -349,6 +349,19 @@ TEST_F(SysTest, AirplaneModeTurnsTheRadiosOffAndBack) {
     EXPECT_EQ(actions.calls.size(), 2u);
 }
 
+// Radios that were off before airplane mode are off after it.
+TEST_F(SysTest, AirplaneModeLeavesRadiosThatWereOffAlone) {
+    ASSERT_EQ(property_set("ro.thimsy.device.bluetooth", "true"), 0);
+    ASSERT_EQ(property_set("persist.thimsy.wifi.enabled", "0"), 0);
+    ASSERT_EQ(property_set("persist.thimsy.bluetooth.enabled", "0"), 0);
+    nanoseam::radios::setAirplaneMode(true);
+    nanoseam::radios::setAirplaneMode(false);
+    EXPECT_TRUE(actions.calls.empty());
+    EXPECT_EQ(prop("persist.thimsy.airplane"), "0");
+    EXPECT_EQ(prop("persist.thimsy.wifi.enabled"), "0");
+    EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "0");
+}
+
 // The settings row (or a write before the seam) may have set persist.thimsy.airplane already: the
 // seam still remembers and turns the radios off. A radio turned on while it is on stays on.
 TEST_F(SysTest, AirplaneModeAfterTheRowsWriteAndARadioTurnedOnMeanwhile) {

@@ -6,9 +6,9 @@
 // carry the actions.
 
 // Network & Internet > Airplane Mode, and the Quick Menu's toggle (S-2/airplane, N-4/airplane):
-// Android's global airplane_mode_on. Linux keeps it in persist.thimsy.airplane, which NET-WIFI's
-// D30net will read at boot (TODO.md, SEAM-SYS); today the Wi-Fi switch, which the seam sets to 0, is
-// what keeps Wi-Fi off after a reboot. Turning it on or off is nanoseam::radios::setAirplaneMode
+// Android's global airplane_mode_on. Linux keeps it in persist.thimsy.airplane. The radios'
+// switches, which the seam sets to 0, keep them off after a reboot; D30net applies a mode that was
+// stored without the seam. Turning it on or off is nanoseam::radios::setAirplaneMode
 // (Radios.cpp), which remembers the radios and turns them off and back. Shown where Cap::AirplaneMode (NANO_WITH_AIRPLANE,
 // and a radio to turn off).
 THIMSY_SETTING_IF(AirplaneMode, Global, "airplane_mode_on", "persist.thimsy.airplane", AsIs)

@@ -315,7 +315,7 @@ stamps are removed.
 
 **Restore Default Settings.** Before the tree, `S00base` acts on
 `/storage/.factory-reset`, which `thimsy-session`'s FactoryReset module wrote
-before its reboot: it erases everything on the data partition but the card's
+before its reboot (a file, or a link when the partition is full): it erases everything on the data partition but the card's
 `thimsy/` folder and `lost+found` (`/storage/.config`, `/storage/emulated`,
 `/storage/self`), so the tree and S01props' default settings are made again,
 and removes the flag last (a power cut erases again). The session's mount
