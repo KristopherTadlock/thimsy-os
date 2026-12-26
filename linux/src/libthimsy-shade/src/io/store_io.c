@@ -43,6 +43,8 @@ int ts_store_load(ts_store* st, const char* persist_file, const char* run_dir) {
         if (v) {
             ts_store_set(st, ts_store_sys_keys[i], v);
             free(v);
+        } else if (errno == EMFILE || errno == ENFILE || errno == ENOMEM) {
+            ok = 0; /* it may be there: not the same as a key that is not set */
         }
     }
     return ok;

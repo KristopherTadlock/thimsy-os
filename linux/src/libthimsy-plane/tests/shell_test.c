@@ -280,7 +280,7 @@
  *   shade_free      the shader's buffers go 10 s after it was turned off
  *   settings_unreadable  the settings change while the game has no file descriptor left: the shader stays
  *                   as it is, and the change is on screen once they can be read
- *   shader_folder   GammaShader/ deleted and made again during the game is watched again
+ *   shader_folder   GammaShader/ deleted, or renamed, and made again during the game is watched again
  *   second_gbm      a second GBM device on the game's fd: the first one, which the shader's buffers are
  *                   on, is destroyed, and they go before it
  *
@@ -5329,6 +5329,7 @@ static int gamma_watches(int want) {
 
 static void scenario_shader_folder(void) {
     game g;
+    char old[620];
     snprintf(s_gamma_dir, sizeof(s_gamma_dir), "%s/GammaShader", s_dir);
     CHECK(mkdir(s_gamma_dir, 0700) == 0, "the folder: %s", strerror(errno));
     dev_h700();
@@ -5338,6 +5339,12 @@ static void scenario_shader_folder(void) {
     sleep_ms(200);
     CHECK(mkdir(s_gamma_dir, 0700) == 0, "made again: %s", strerror(errno));
     CHECK(gamma_watches(2) == 2, "and watched again (%d)", gamma_watches(2));
+
+    snprintf(old, sizeof(old), "%s.old", s_gamma_dir);
+    CHECK(rename(s_gamma_dir, old) == 0, "renamed: %s", strerror(errno));
+    sleep_ms(200);
+    CHECK(mkdir(s_gamma_dir, 0700) == 0, "a new one in its place: %s", strerror(errno));
+    CHECK(gamma_watches(3) == 3, "the new one is watched, not the old (%d)", gamma_watches(3));
     no_violations();
 }
 

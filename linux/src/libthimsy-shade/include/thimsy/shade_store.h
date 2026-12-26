@@ -18,7 +18,8 @@ extern const char* const ts_store_sys_keys[];
 
 /* Clears st, then reads persist_file (the shader keys only) and each of ts_store_sys_keys from
  * run_dir. A missing file is no error (its keys are unset). Returns 0 only when persist_file
- * exists but cannot be read. */
+ * exists but cannot be read, or when the process has no file descriptor or memory left to read a
+ * sys.* key: st is then not what the store says. */
 int ts_store_load(ts_store* st, const char* persist_file, const char* run_dir);
 
 /* GammaShader/.shader_params as text (NUL-terminated, at most 64 KiB), or NULL when absent. The

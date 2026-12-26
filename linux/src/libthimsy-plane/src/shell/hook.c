@@ -114,7 +114,7 @@ static void load_settings(const char* persist_file, const char* run_dir) {
     if (ts_store_load(&fresh, persist_file, run_dir)) {
         read_once = 1;
     } else {
-        tp_log("cannot read %s", persist_file);
+        tp_log("cannot read %s, or a key in %s", persist_file, run_dir);
         s_read_again = tp_now_ns() + READ_AGAIN_NS;
         if (read_once) return;
     }
@@ -159,7 +159,7 @@ static int add_watch_dir(int ifd, const char* path_of_file_or_dir, int is_file) 
         *slash = '\0';
     }
     /* The store replaces files by rename, so the folder is watched, not the file. */
-    return inotify_add_watch(ifd, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_ATTRIB);
+    return inotify_add_watch(ifd, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_ATTRIB | IN_MOVE_SELF);
 }
 
 /* The watches and the names under them the runner reads. Every other sys.* key, the store's temp
@@ -185,7 +185,7 @@ static int sys_key_read(const char* name) {
 /* W_SETTINGS, W_COLOUR or both for one event; 0 when it names nothing the hook reads. */
 static int event_matters(watches* w, const struct inotify_event* ev) {
     int what = 0;
-    /* GammaShader/ was deleted, and its watch with it: the thread watches it again once it is back. */
+    /* GammaShader/ was deleted or renamed, and its watch ended: the thread watches it again once it is back. */
     if ((ev->mask & IN_IGNORED) && ev->wd == w->shader) w->shader = -1;
     /* Events lost, or a folder went: read everything again (the colour is applied again only if
      * its text changed). */
@@ -212,6 +212,9 @@ static int drain_events(int ifd, watches* w) {
         ssize_t off = 0;
         while (off + (ssize_t)sizeof(struct inotify_event) <= n) {
             const struct inotify_event* ev = (const struct inotify_event*)(const void*)(buf + off);
+            /* GammaShader/ was renamed, and its watch went with it. Given up here, the watch ends in
+             * IN_IGNORED, read by this same loop, as it does when the folder is deleted. */
+            if ((ev->mask & IN_MOVE_SELF) && ev->wd == w->shader) inotify_rm_watch(ifd, ev->wd);
             matters |= event_matters(w, ev);
             off += (ssize_t)sizeof(struct inotify_event) + (ssize_t)ev->len;
         }
