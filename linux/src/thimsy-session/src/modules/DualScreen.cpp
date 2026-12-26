@@ -143,6 +143,7 @@ class DualScreenModule : public Module {
         const DualArrangement a = evaluate(ctx, false);
         launched_ = held_ = true;    // the game's until onLaunchEnded, whatever is plugged in
         atLaunch_ = a;
+        mainPanel_ = a.mainNow == kMainPanel ? a.mainOutput : std::string();
         // Dual Screen's two screens, else a two-panel device's (CU-DUAL-PANEL-5).
         const bool panels = !a.active && panelsPublished_.active;
         if (!a.active && !panels) return;
@@ -160,10 +161,7 @@ class DualScreenModule : public Module {
         // The same for a launch whose hook will not run: safe mode (no preload, THIMSY_HOOK=none for
         // a linked copy), or no hook copy installed for the game's ABI. ShaderPreload decides that
         // for the game's environment; its rule is asked here, so the two cannot disagree.
-        const Sysfs& fs = ctx.sysfs();
-        const shaderpreload::Plan hook =
-            shaderpreload::plan(game, ctx.store().get(shaderpreload::kKeySafeMode) == "1",
-                                [&fs](const std::string& path) { return fs.exists(path); });
+        const shaderpreload::Plan hook = hookPlan(ctx, game);
         if (!hook.runs) {
             ctx.log("dual: " + game.definition + " runs without the plane hook (" + hook.why +
                     "): no leases, one screen");
@@ -226,7 +224,16 @@ class DualScreenModule : public Module {
     // screen it was leased; "panel" names the built-in panel. A Dual-Stack game's lease holds both
     // panels: THIMSY_OUTPUT names the top one and THIMSY_OUTPUT_BELOW the one under it, which the
     // hook stacks into one tall screen (CU-DUAL-PANEL-8).
-    void gameEnvironment(Context&, const GameInfo&, Env& env) override {
+    //
+    // With no leases the game opens the whole card, where the monitor may come before the panel, and
+    // RetroArch and SDL take the first connected output. Nano's launcher names the monitor when that
+    // is the main screen; the panel is named here, by its connector, for a game without the hook. With
+    // the hook it is not: the hook looks its colour up under "panel".
+    void gameEnvironment(Context& ctx, const GameInfo& game, Env& env) override {
+        if (leases_.empty() && !mainPanel_.empty() && game.display == "kms" && !hookPlan(ctx, game).runs) {
+            env.set("THIMSY_OUTPUT", mainPanel_);
+            return;
+        }
         if (leases_.size() == 1 && !below_.empty()) {
             env.set("THIMSY_OUTPUT", leases_[0].connector);
             env.set(kEnvOutputBelow, below_);
@@ -240,6 +247,7 @@ class DualScreenModule : public Module {
     void onLaunchEnded(Context& ctx) override {
         release(ctx);
         launched_ = false;
+        mainPanel_.clear();
         evaluate(ctx, false);
     }
 
@@ -251,6 +259,13 @@ class DualScreenModule : public Module {
     };
 
     std::string cardPath(Context& ctx) const { return ctx.path(kDualCardPath); }
+
+    // Whether the plane hook will run in this game: ShaderPreload's rule.
+    static shaderpreload::Plan hookPlan(Context& ctx, const GameInfo& game) {
+        const Sysfs& fs = ctx.sysfs();
+        return shaderpreload::plan(game, ctx.store().get(shaderpreload::kKeySafeMode) == "1",
+                                   [&fs](const std::string& path) { return fs.exists(path); });
+    }
 
     static std::string extraField(const GameInfo& game, const char* name) {
         const auto it = game.extra.find(name);
@@ -427,6 +442,7 @@ class DualScreenModule : public Module {
     std::vector<Lease> leases_;
     std::string below_;   // a Dual-Stack game's lower panel (its one lease holds both), else ""
     std::string mainNow_;
+    std::string mainPanel_;   // the panel's connector while a launch has it as Dual Screen's main screen
     bool trialOpen_ = false;   // Main Screen's trial: the built-in screen is main until kept or its end
     bool launched_ = false;    // between launchFds and onLaunchEnded (the game has no pid at first)
     bool held_ = false;        // a game has the screen: atLaunch_ is what it started with
