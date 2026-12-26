@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..ee25529edfc 100644
+index a0824b29e6e..bef5a1b18f9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -3285,39 +3285,14 @@ index a0824b29e6e..ee25529edfc 100644
      // Written beside the real file and renamed over it, so a power cut mid-write can never leave
      // a truncated list that brings every hidden game back (or a half path that hides nothing).
      const std::string tmp = std::string(kHiddenGamesFile) + ".tmp";
-@@ -2225,39 +3173,279 @@ bool NanoMenu::dropHiddenRecents() {
-     return mXmbRecent.size() != before;
- }
- 
--// Re-filter every system and rebuild whatever list is open, so a hidden game disappears at once.
--// Rows of the open game lists carry indices into the system lists, which have just shifted, so
--// every kind of game list on the stack is rebuilt, not only the one the game was hidden from.
--void NanoMenu::refreshListsAfterHide() {
--    for (size_t s = 0; s < mXmbSystems.size(); s++) {
--        XmbSystem& sys = mXmbSystems[s];
--        const size_t before = sys.roms.size();
+@@ -2232,32 +3180,272 @@ void NanoMenu::refreshListsAfterHide() {
+     for (size_t s = 0; s < mXmbSystems.size(); s++) {
+         XmbSystem& sys = mXmbSystems[s];
+         const size_t before = sys.roms.size();
 -        applyRomNameOverrides(sys);
 -        if (sys.roms.size() == before) continue;
 -        sys.pathExists = !sys.roms.empty();
 -        rebuildOpenRomLevels((int)s, std::string());
--    }
--    if (dropHiddenRecents()) saveXmbRecent();
--    for (auto& lvl : mPs3Stack) {
--        int keep = lvl.sel;
--        if (lvl.collectionIdx >= 0) buildCollectionSubmenu(lvl.collectionIdx, lvl);
--        else if (lvl.title == "Favorites") buildFavoritesSubmenu(lvl);
--        else if (!lvl.items.empty() && lvl.items[0].kind == PS3_RECENT) buildRecentSubmenu(lvl);
--        else continue;
--        const int n = (int)lvl.items.size();
--        if (keep >= n) keep = n - 1;
--        lvl.sel = keep < 0 ? 0 : keep;
-+// Re-filter every system and rebuild whatever list is open, so a hidden game disappears at once.
-+// Rows of the open game lists carry indices into the system lists, which have just shifted, so
-+// every kind of game list on the stack is rebuilt, not only the one the game was hidden from.
-+void NanoMenu::refreshListsAfterHide() {
-+    for (size_t s = 0; s < mXmbSystems.size(); s++) {
-+        XmbSystem& sys = mXmbSystems[s];
-+        const size_t before = sys.roms.size();
 +        resortGames((int)s);
 +        if (sys.roms.size() != before) sys.pathExists = !sys.roms.empty();
 +    }
@@ -3412,7 +3387,17 @@ index a0824b29e6e..ee25529edfc 100644
 +            char name[512];
 +            if (sscanf(line.c_str(), "%*d %*d %*d %*d %511s", name) == 1) add(name);
 +        }
-+    }
+     }
+-    if (dropHiddenRecents()) saveXmbRecent();
+-    for (auto& lvl : mPs3Stack) {
+-        int keep = lvl.sel;
+-        if (lvl.collectionIdx >= 0) buildCollectionSubmenu(lvl.collectionIdx, lvl);
+-        else if (lvl.title == "Favorites") buildFavoritesSubmenu(lvl);
+-        else if (!lvl.items.empty() && lvl.items[0].kind == PS3_RECENT) buildRecentSubmenu(lvl);
+-        else continue;
+-        const int n = (int)lvl.items.size();
+-        if (keep >= n) keep = n - 1;
+-        lvl.sel = keep < 0 ? 0 : keep;
 +}
 +
 +void NanoMenu::gameDeleteOffer(int sysIdx, const std::string& romPath, const std::string& name) {
@@ -3908,7 +3893,7 @@ index a0824b29e6e..ee25529edfc 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +3864,560 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +3864,580 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -3953,17 +3938,21 @@ index a0824b29e6e..ee25529edfc 100644
 +    mWaitForRelease = true;
 +}
 +
++// The package the ".app" file names; "" for one that can't be read.
++static std::string readAppFilePackage(const std::string& path) {
++    char buf[256] = {};
++    if (FILE* f = fopen(path.c_str(), "re")) {
++        if (!fgets(buf, sizeof(buf), f)) buf[0] = 0;
++        fclose(f);
++    }
++    return nanoscraper::appFilePackage(buf);
++}
++
 +// A ".app" game file holding the package name of an installed app (the Android Games system):
 +// that package, or "" for any other file.
 +std::string NanoMenu::appShortcutPackage(const std::string& romPath) {
 +    if (romPath.size() <= 4 || romPath.compare(romPath.size() - 4, 4, ".app") != 0) return "";
-+    std::string pkg;
-+    if (FILE* f = fopen(romPath.c_str(), "re")) {
-+        char buf[256] = {};
-+        if (fgets(buf, sizeof(buf), f)) pkg = buf;
-+        fclose(f);
-+    }
-+    while (!pkg.empty() && isspace((unsigned char)pkg.back())) pkg.pop_back();
++    const std::string pkg = readAppFilePackage(romPath);
 +    return (!pkg.empty() && packageInstalled(pkg)) ? pkg : "";
 +}
 +
@@ -3980,14 +3969,7 @@ index a0824b29e6e..ee25529edfc 100644
 +            if (name.empty() || name[0] == '.' || name.size() <= 4 ||
 +                name.compare(name.size() - 4, 4, ".app") != 0) continue;
 +            const std::string path = std::string(kAndroidGamesDir) + "/" + name;
-+            std::string line;
-+            if (FILE* f = fopen(path.c_str(), "re")) {
-+                char buf[256] = {};
-+                if (fgets(buf, sizeof(buf), f)) line = buf;
-+                fclose(f);
-+            }
-+            while (!line.empty() && isspace((unsigned char)line.back())) line.pop_back();
-+            if (line != pkg) continue;
++            if (readAppFilePackage(path) != pkg) continue;
 +            if (!mHiddenGames.count(hiddenKey(path))) { shown = path; break; }
 +            if (hid.empty()) hid = path;
 +        }
@@ -4031,6 +4013,10 @@ index a0824b29e6e..ee25529edfc 100644
 +            file = std::string(kAndroidGamesDir) + "/" + base + (i > 1 ? " (" + std::to_string(i) + ")" : "") + ".app";
 +            fd = open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0664);
 +            if (fd < 0 && errno != EEXIST) break;
++            // An empty file is what a power cut left of one: no list shows it, so its name is free.
++            struct stat st;
++            if (fd < 0 && lstat(file.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 0)
++                fd = open(file.c_str(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
 +        }
 +        const std::string text = pkg + "\n";
 +        const bool ok = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size();
@@ -4051,8 +4037,10 @@ index a0824b29e6e..ee25529edfc 100644
 +        mDisplayDirty = true;
 +    }
 +    // The helper saves the game's icon.
-+    std::thread([] {
++    std::thread([file] {
 +        nanoThreadNormalPriority();   // not the render thread's SCHED_FIFO, which `am` would inherit
++        const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
++        if (fd >= 0) { fsync(fd); close(fd); }   // or a power cut leaves a file just made empty
 +        system("am broadcast -a org.thimsy.androidgames.SYNC "
 +               "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1");
 +    }).detach();
@@ -4063,6 +4051,8 @@ index a0824b29e6e..ee25529edfc 100644
 +// itself rather than a launcher in between, with a game launch's Recently Played entry and return
 +// position. The selection is read the way the caller reads it: launchXmbGame (a Recently Played
 +// entry, a search result or mXmbSystemIndex/mXmbGameIndex) or overlayLaunchGame (no search).
++// A file of the Android Games folder outlives its app (restored from a backup, or the app is disabled):
++// one that can't start says so before anything is recorded or the running game is closed.
 +// False for any other game.
 +bool NanoMenu::launchSelectedAppShortcut() {
 +    const bool search = mSearchActive && !mOverlayMode;
@@ -4080,8 +4070,23 @@ index a0824b29e6e..ee25529edfc 100644
 +            rom = mXmbSystems[s].roms[g];
 +    }
 +    const std::string pkg = appShortcutPackage(rom);
-+    if (pkg.empty()) return false;
++    const std::string name = recent && !rom.empty() ? mXmbRecent[mXmbGameIndex].displayName
++                             : s >= 0 && g >= 0 && !rom.empty() && g < (int)mXmbSystems[s].displayNames.size()
++                                 ? mXmbSystems[s].displayNames[g] : romDisplayName(rom);
++    if (pkg.empty()) {
++        if (!nanoscraper::androidGamesFile(rom)) return false;
++        const std::string missing = readAppFilePackage(rom);
++        if (missing.empty()) return false;   // no file, or an empty one: the caller's own message
++        ALOGW("NanoMenu: refusing to launch %s, %s is not installed", rom.c_str(), missing.c_str());
++        showXmbMessage(xmbFmt(trDyn("%s not installed"), name.c_str()), "", 300);
++        return true;
++    }
 +    if ((!mOverlayMode && !isLaunchReady()) || biosWorkerBusy()) { showLaunchBusyToast(); return true; }
++    if (!(mOverlayMode && pkg == mOverlayPausedPkg) && nanoseam::apps::nothingToOpen(pkg)) {
++        ALOGW("NanoMenu: refusing to launch %s, %s has nothing to open (disabled?)", rom.c_str(), pkg.c_str());
++        showXmbMessage(trDyn("Cannot launch this game"), name, 300);
++        return true;
++    }
 +
 +    if (recent) esdeGamelistPlayed(rom);
 +    if (!recent) {
@@ -4469,7 +4474,7 @@ index a0824b29e6e..ee25529edfc 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4429,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4449,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -4477,7 +4482,7 @@ index a0824b29e6e..ee25529edfc 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4452,8 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4472,8 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -4486,7 +4491,7 @@ index a0824b29e6e..ee25529edfc 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,128 +4465,130 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,128 +4485,130 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -4706,7 +4711,7 @@ index a0824b29e6e..ee25529edfc 100644
                  property_set("persist.gammaos.nano.qr_prepared", "0");
                  android::base::SetProperty("persist.gammaos.nano.qr_core", "");
              }
-@@ -2776,10 +4597,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4617,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -4719,7 +4724,7 @@ index a0824b29e6e..ee25529edfc 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4610,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4630,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -4732,7 +4737,7 @@ index a0824b29e6e..ee25529edfc 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4622,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4642,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -4771,7 +4776,7 @@ index a0824b29e6e..ee25529edfc 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2822,170 +4658,114 @@ void NanoMenu::launchXmbGame() {
+@@ -2822,170 +4678,114 @@ void NanoMenu::launchXmbGame() {
      // fetched, or an uninstalled standalone app). Warn instead of launching into a black screen.
      if (sys.isStandalone()) {
          if (!packageInstalled(sys.launchPkg)) { showEmuMissingMsg(sys.name, true); return; }
@@ -5008,7 +5013,7 @@ index a0824b29e6e..ee25529edfc 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +4775,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +4795,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -5021,7 +5026,7 @@ index a0824b29e6e..ee25529edfc 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3010,29 +4790,6 @@ void NanoMenu::launchXmbGame() {
+@@ -3010,29 +4810,6 @@ void NanoMenu::launchXmbGame() {
      mWaitForRelease = true;
  }
  
@@ -5051,7 +5056,7 @@ index a0824b29e6e..ee25529edfc 100644
  // ---------------------------------------------------------------------------
  // XMB Rendering
  // ---------------------------------------------------------------------------
-@@ -3110,8 +4867,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +4887,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -5062,7 +5067,7 @@ index a0824b29e6e..ee25529edfc 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5001,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5021,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -5075,7 +5080,7 @@ index a0824b29e6e..ee25529edfc 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5014,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5034,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -27561,10 +27566,10 @@ index 00000000000..2b62210f9c6
 +}  // namespace nanoscrapematch
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
 new file mode 100644
-index 00000000000..cda60c173d0
+index 00000000000..9c2b1a66dd0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,409 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -27591,6 +27596,7 @@ index 00000000000..cda60c173d0
 +#include <errno.h>
 +#include <sys/stat.h>
 +
++#include <algorithm>
 +#include <cstddef>
 +#include <string>
 +
@@ -27636,17 +27642,32 @@ index 00000000000..cda60c173d0
 +    return rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0;
 +}
 +
++// The package such a file names on its first line, read as the Android Games helper reads it
++// (GameFiles.packageOf): without the byte order mark a Windows editor puts first, and without the activity
++// that may follow the package after a slash.
++inline std::string appFilePackage(const std::string& line) {
++    size_t from = line.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
++    size_t to = std::min(line.find('/', from), line.size());
++    while (from < to && (unsigned char)line[from] <= ' ') from++;
++    while (to > from && (unsigned char)line[to - 1] <= ' ') to--;
++    return line.substr(from, to - from);
++}
++
++// ".../androidgames/<name>.app": a file of the Android Games folder, on internal storage or a card.
++inline bool androidGamesFile(const std::string& rom) {
++    static const std::string kFolder = "/androidgames";
++    const size_t name = rom.find_last_of('/');
++    return appFile(rom) && name != std::string::npos && name >= kFolder.size() && rom.size() > name + 5 &&
++           rom.compare(name - kFolder.size(), kFolder.size(), kFolder) == 0;
++}
++
 +// The Android Games helper (tools/android-games) keeps the app icon of each game it lists in a folder of
 +// its own (dir; "" on a platform without the helper): "<name>.png" for ".../androidgames/<name>.app".
 +// "" for any other game. The icon is no picture of the game's: it is shown only by androidGamesIconTurn.
 +inline std::string androidGamesIconFile(const std::string& dir, const std::string& rom) {
-+    static const std::string kFolder = "/androidgames", kExt = ".app";
++    if (dir.empty() || !androidGamesFile(rom)) return std::string();
 +    const size_t name = rom.find_last_of('/');
-+    if (dir.empty() || name == std::string::npos || name < kFolder.size() || rom.size() <= name + 1 + kExt.size() ||
-+        rom.compare(name - kFolder.size(), kFolder.size(), kFolder) != 0 ||
-+        rom.compare(rom.size() - kExt.size(), kExt.size(), kExt) != 0)
-+        return std::string();
-+    return dir + rom.substr(name, rom.size() - kExt.size() - name) + ".png";
++    return dir + rom.substr(name, rom.size() - 4 - name) + ".png";
 +}
 +
 +// Whether a game for which none of these ES-DE image types (separated by commas or spaces; none = the

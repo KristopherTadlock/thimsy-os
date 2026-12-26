@@ -930,10 +930,10 @@ index ba512c74e41..c4ca80a35a6 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
 new file mode 100644
-index 00000000000..b13e3c25104
+index 00000000000..f1fcb343ade
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,118 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -968,10 +968,12 @@ index 00000000000..b13e3c25104
 +#include <stdlib.h>
 +
 +#include <string>
++#include <thread>
 +
 +#include "NanoAppRefresh.h"   // owner54-7: refreshImageApps, waitWhileAppRefreshes (CU-SYNC56-5)
 +#include "NanoLaunch.h"   // shellQuote, plainAppActCommand
 +#include "NanoSdMove.h"   // runArgv
++#include "NanoThreadPriority.h"
 +
 +namespace nanoseam {
 +namespace apps {
@@ -1031,6 +1033,22 @@ index 00000000000..b13e3c25104
 +void waitWhileAppRefreshes(const std::string& package) { android::nanoapprefresh::waitWhileInstalling(package); }
 +
 +const char* androidGamesIconDir() { return "/data/media/0/Android/data/org.thimsy.androidgames/files/icons"; }
++
++bool nothingToOpen(const std::string& package) {
++    const std::string cmd = "timeout -s KILL 2 cmd package resolve-activity --brief -a android.intent.action.MAIN "
++                            "-c android.intent.category.LAUNCHER " + nanolaunch::shellQuote(package) + " 2>/dev/null";
++    std::string out;
++    // On a thread of its own: a child of the render thread would inherit its SCHED_FIFO.
++    std::thread([&] {
++        android::nanoThreadNormalPriority();
++        if (FILE* f = popen(cmd.c_str(), "r")) {
++            char buf[256];
++            while (fgets(buf, sizeof(buf), f)) out += buf;
++            pclose(f);
++        }
++    }).join();
++    return out.find("No activity found") != std::string::npos;
++}
 +
 +}  // namespace apps
 +}  // namespace nanoseam
@@ -8539,10 +8557,10 @@ index 00000000000..43b4d40c609
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
 new file mode 100644
-index 00000000000..5c0db69060d
+index 00000000000..72a1c0d05c1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,130 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8663,6 +8681,13 @@ index 00000000000..5c0db69060d
 +// layer (as NanoEmuSync.cpp's appPath). Linux "": no helper, no Android games. The host: Android's. Any
 +// thread; reads nothing.
 +const char* androidGamesIconDir();
++
++// Whether Android says for certain that `package` has no launcher activity to start: an app disabled in
++// Android's Settings, or one on a card that is out, is still in the package list. Asked before a running
++// game is closed for it. Android: `cmd package resolve-activity`, killed after 2 s; no answer or an error
++// is false, so the launch goes on as without the question. Linux: false. The host: records
++// "nothingToOpen <package>" and answers false. Blocks for the answer (a user's pick, never per frame).
++bool nothingToOpen(const std::string& package);
 +
 +}  // namespace apps
 +}  // namespace nanoseam
