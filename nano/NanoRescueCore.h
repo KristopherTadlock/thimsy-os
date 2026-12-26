@@ -206,7 +206,7 @@ public:
     const nanoraster::Layout& layout() const { return mLayout; }
     const nanoraster::DialogLayout& dialogLayout() const { return mDialog; }
     nanostall::Verdict reason() const { return mMenu.context().reason; }
-    // A Close sent and the overlay not back yet.
+    // A Close sent, or Resume pressed over a home that crashed, and the overlay not back yet.
     bool watchingRecovery() const { return mRecoverUntilMs != 0; }
 
 private:
@@ -246,8 +246,8 @@ private:
     int64_t mRecoverUntilMs = 0;
     uint64_t mRecoverFrame = 0, mRecoverProgress = 0;
     uint32_t mRecoverPid = 0;
-    bool mRestartSent = false;   // the overlay was restarted, its new process is waited for
-    bool mLetComeBack = false;   // a Close sent, the overlay not judged until it is back or the user summons
+    bool mRestartSent = false;   // the overlay was restarted (by init too), its new process is waited for
+    bool mLetComeBack = false;   // the overlay is not judged until it is back or the user summons
     // Display changes (NanoGpuStall.h): the newest mark, the surface's count seen, the screen's state.
     int64_t mDisplayChangeMs = 0;
     uint64_t mDisplayChangesSeen = 0;

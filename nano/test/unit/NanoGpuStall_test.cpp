@@ -335,6 +335,11 @@ TEST(GpuStall, TheControllerViewSummonIsRemembered) {
     d.onSummon(0, kSummonButtonMap, hb, e);
     EXPECT_TRUE(d.tick(900, hb, e) == Verdict::Stall);
     EXPECT_EQ(d.summonCode(), kSummonButtonMap);
+    // Closed, and later a frame gets stuck at the home, with no summon: not for the controller view.
+    d.release();
+    hb.gpuOpStartNs = 20000 * kMsNs;
+    EXPECT_TRUE(d.tick(20751, hb, e) == Verdict::Stall);
+    EXPECT_EQ(d.summonCode(), 0);
 }
 
 TEST(GpuStall, AFrameThatWaitsOnAMonitorConnectingIsNotAStall) {
@@ -416,4 +421,45 @@ TEST(GpuStall, ASummonDuringADisplayChangeWithNoFrameStillStalls) {
     d.onSummon(1200, kSummonQuickMenu, hb, e);
     EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs, hb, e) == Verdict::None);
     EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs + 1, hb, e) == Verdict::Stall);
+}
+
+TEST(GpuStall, ARaiseWhoseGpuUploadsNeverReturnIsAStallAt750Ms) {
+    // The game wedged the GPU and the function button is pressed: the raise's first GL call blocks. The
+    // raise cap (3 s) is for work outside the GPU.
+    Detector d;
+    Snapshot hb = hidden();
+    hb.state = OverlayState::Raising;
+    hb.flags = kFlagRaising;
+    Env e = shownEnv();
+    d.onSummon(0, kSummonQuickMenu, hb, e);
+    hb.gpuOpStartNs = 100 * kMsNs;
+    EXPECT_TRUE(d.tick(850, hb, e) == Verdict::None);
+    EXPECT_TRUE(d.tick(851, hb, e) == Verdict::Stall);
+}
+
+TEST(GpuStall, ARaiseDuringADisplayChangeGetsTheLongerOfTheTwoCaps) {
+    // The Quick Menu raised as a monitor connects: past the raise's 3 s, within the change's 5 s.
+    Detector d;
+    Snapshot hb = hidden();
+    hb.state = OverlayState::Raising;
+    hb.flags = kFlagRaising;
+    Env e = shownEnv();
+    e.displayChangeMs = 1000;
+    d.onSummon(1200, kSummonQuickMenu, hb, e);
+    EXPECT_TRUE(d.tick(1200 + kRaiseCapMs + 1, hb, e) == Verdict::None);
+    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs, hb, e) == Verdict::None);
+    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs + 1, hb, e) == Verdict::Stall);
+}
+
+TEST(GpuStall, AnOverlayThatDiesAfterItAnsweredIsTakenOver) {
+    // The menu came up, then the overlay crashed: no summon waits any more, and no GPU section is open.
+    Detector d;
+    Snapshot hb = hidden();
+    Env e = shownEnv();
+    d.onSummon(0, kSummonQuickMenu, hb, e);
+    hb.state = OverlayState::Shown;
+    hb.frameSeq++;
+    EXPECT_TRUE(d.tick(100, hb, e) == Verdict::None);
+    e.overlayAlive = false;
+    EXPECT_TRUE(d.tick(5000, hb, e) == Verdict::OverlayDead);
 }

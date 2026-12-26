@@ -232,7 +232,8 @@ class Programs(util.TestCase):
                            "RescueE2E.AnOverlayThatNeverComesBackLeavesTheMenu",
                            "RescueE2E.ACloseWithSystemServerStuckAndTheOverlayDownRaisesTheHome",
                            "RescueE2E.AfterTheSettingsCloseTheOverlayCanRaiseTheHome",
-                           "RescueE2E.AHomeRaisedDuringTheSleepIsNoStallAtTheWake")
+                           "RescueE2E.AHomeRaisedDuringTheSleepIsNoStallAtTheWake",
+                           "RescueE2E.ResumeOverAHomeThatCrashedWaitsForTheNewOverlay")
 
     def test_a_stuck_display_never_stops_the_recovery_controls(self):
         """SurfaceFlinger stuck inside the menu's buffer call (dequeue or post): only the render thread

@@ -405,7 +405,8 @@ void Core::close(bool resumeApp) {
     // menu, or before it opened) and the overlay as Nano's home, the overlay rises as the home: lowered,
     // nothing would be in front (test 47's black screen).
     const Inputs in = mEnv.read();
-    const bool home = mOverHome || upAsHome(in, mEnv.heartbeat());
+    const nanorescue::Snapshot hb = mEnv.heartbeat();
+    const bool home = mOverHome || upAsHome(in, hb);
     const bool raise = !home && in.overlayHome && !in.focus.coldBootHome && !appToReturnTo(in);
     if (raise) {
         mActions.log("nano-rescue: no app to go back to: raising Nano's home");
@@ -419,6 +420,15 @@ void Core::close(bool resumeApp) {
     mDetector.release();
     mPostedMs = 0;
     mLastShow = home || raise;   // a show_overlay left up is no new summon
+    // The overlay crashed as the home and init is starting it again. Until the new process writes the
+    // heartbeat, that is the dead one's, often with the GPU section it died in still open: judged by it,
+    // the menu just closed would open again at once. The new one gets the time a restarted one gets.
+    if (mLastShow && !mEnv.overlayRunning(hb)) {
+        mRecoverPid = hb.pid;
+        mRecoverUntilMs = mClock.nowMs() + kRestartMs;
+        mRestartSent = true;
+        mLetComeBack = true;
+    }
     mOverHome = false;
     mGone = nanofocus::Focus();
 }
