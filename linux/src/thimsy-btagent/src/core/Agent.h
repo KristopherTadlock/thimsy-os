@@ -128,7 +128,8 @@ class Agent {
     Agent(Bus& bus, Keys& keys, std::function<Ms()> now, std::function<void(const std::string&)> log = nullptr);
 
     // Reads the keys as they are now without acting on them (a pair_cmd left from before the agent
-    // started is not a request), and clears a question or a code a previous agent left on screen.
+    // started is not a request), clears a question or a code a previous agent left on screen, and fails
+    // the pairing it was killed in.
     void start();
     // BlueZ took (true) or dropped (false) this agent as its default: sys.thimsy.btagent.ready.
     void setRegistered(bool registered);
@@ -146,6 +147,9 @@ class Agent {
     void cancel();
     // BlueZ unregistered the agent (Agent1.Release, or bluetoothd went away).
     void released();
+    // The program ends (Bluetooth switched off, or the bus is gone): the answer to a pairing under way
+    // will not come, so it fails now. Nano would wait its 320 s for it and start no other meanwhile.
+    void stop();
 
     // A watched key changed (any of them: the agent compares each with what it last saw).
     void keysChanged();

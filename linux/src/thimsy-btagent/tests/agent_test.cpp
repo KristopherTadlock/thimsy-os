@@ -145,6 +145,7 @@ TEST_F(AgentTest, AskModeSendsEachQuestionToTheWizard) {
     startPairing("ask");
     EXPECT_EQ(bus.calls, (std::vector<std::string>{"pair " + kPad}));
     EXPECT_EQ(bus.pairTimeout, Agent::kPairAskTimeoutMs);
+    EXPECT_LT(bus.pairTimeout, 320000);   // Nano's kBtAskPairMs: the result comes before it gives up
     EXPECT_EQ(key(keys::kPairResult), "1 pairing");
 
     // Numeric comparison: the wizard's WS_BT_PAIR_CONFIRM, answered "<seq> confirm".
@@ -170,6 +171,9 @@ TEST_F(AgentTest, AskModeSendsEachQuestionToTheWizard) {
     agent.displayPasskey(kPad, 77);
     EXPECT_EQ(key(keys::kPasskey), "000077");
     EXPECT_EQ(key(keys::kPkVariant), "4");
+    EXPECT_TRUE(agent.displayPinCode(kPad, "471100"));   // an old keyboard
+    EXPECT_EQ(key(keys::kPasskey), "471100");
+    EXPECT_EQ(key(keys::kPkVariant), "5");
 
     agent.pairDone(kPad, true, "");
     EXPECT_EQ(key(keys::kPairResult), "1 ok");
@@ -244,6 +248,7 @@ TEST_F(AgentTest, PinAndAutoModesAnswerThemselves) {
     agent.start();
     startPairing("pin", "8888");
     EXPECT_EQ(bus.pairTimeout, Agent::kPairTimeoutMs);
+    EXPECT_LT(bus.pairTimeout, 60000);   // Nano's kBtPairMs
     agent.requestPinCode(1, kPad);
     EXPECT_EQ(bus.answer(1), "pin 8888");
     agent.requestPasskey(2, kPad);
@@ -387,6 +392,8 @@ TEST_F(AgentTest, WakeReconnectsTrustedInputDevices) {
     bus.devices["/org/bluez/hci0/dev_11_22_33_44_55_77"] = dev("11:22:33:44:55:77", "Pad 2", true, true, true, false);
     bus.devices["/org/bluez/hci0/dev_11_22_33_44_55_88"] = dev("11:22:33:44:55:88", "Connected", true, true, true, true);
     bus.devices["/org/bluez/hci0/dev_11_22_33_44_55_99"] = dev("11:22:33:44:55:99", "Untrusted", true, false, true);
+    // Accepted in Receive (so trusted), but its pairing did not go through.
+    bus.devices["/org/bluez/hci0/dev_11_22_33_44_55_AA"] = dev("11:22:33:44:55:AA", "Unpaired", false, true, true);
     bus.devices[kPhone] = dev(kPhoneMac, "Speaker", true, true, false);   // not an input device
     nano(keys::kResume, "1");
     EXPECT_EQ(bus.calls, (std::vector<std::string>{"power on"}));
@@ -767,4 +774,64 @@ TEST_F(AgentTest, AnEarlierWakesAnswersDoNotCountForTheNext) {
     EXPECT_NE(agent.nextDeadline(), -1);
     agent.connectDone(kPad, true);
     EXPECT_EQ(agent.nextDeadline(), -1);
+}
+
+// Bluetooth switched off while a pairing still runs (the wizard was closed on it): Nano is told at once.
+// It would wait its 320 s for the result, and Register would start no other pairing until then.
+TEST_F(AgentTest, AnAgentThatStopsEndsThePairing) {
+    agent.start();
+    agent.setRegistered(true);
+    startPairing("ask", "", 3);
+    agent.requestConfirmation(10, kPad, 1);
+    agent.stop();
+    EXPECT_EQ(key(keys::kPairResult), "3 error:Stopped");
+    EXPECT_EQ(key(keys::kPairRequest), "");
+    EXPECT_EQ(key(keys::kReady), "");
+    EXPECT_FALSE(agent.pairing());
+    EXPECT_FALSE(agent.asking());
+}
+
+TEST_F(AgentTest, AnAgentThatStopsKeepsTheLastResult) {
+    agent.start();
+    startPairing("ask");
+    agent.pairDone(kPad, true, "");
+    agent.stop();
+    EXPECT_EQ(key(keys::kPairResult), "1 ok");
+}
+
+// The agent was killed in a pairing: the next one says that it failed. A pairing that ended keeps its result.
+TEST_F(AgentTest, StartFailsThePairingAKilledAgentLeft) {
+    keys.values[keys::kPairCmd] = "4\t" + kPadMac + "\task";
+    keys.values[keys::kPairResult] = "4 pairing";
+    agent.start();
+    agent.keysChanged();
+    EXPECT_EQ(key(keys::kPairResult), "4 error:Stopped");
+    EXPECT_TRUE(bus.calls.empty());
+    keys.values[keys::kPairResult] = "4 ok";
+    agent.start();
+    EXPECT_EQ(key(keys::kPairResult), "4 ok");
+}
+
+// Back right after Register: the agent sees the command and the "cancel" in one look.
+TEST_F(AgentTest, BackSeenTogetherWithTheCommandCancelsIt) {
+    agent.start();
+    keys.values[keys::kPairReply] = "cancel";
+    startPairing("ask");
+    EXPECT_EQ(bus.calls, (std::vector<std::string>{"pair " + kPad, "cancel " + kPad}));
+    agent.requestConfirmation(10, kPad, 1);
+    EXPECT_EQ(bus.answer(10), "canceled");
+}
+
+// No to "Do the codes match?", or Back on a question: "<seq> cancel".
+TEST_F(AgentTest, ANoToAQuestionRefusesThePairing) {
+    agent.start();
+    startPairing("ask");
+    agent.requestConfirmation(10, kPad, 123456);
+    nano(keys::kPairReply, "1 cancel");
+    EXPECT_EQ(bus.answer(10), "rejected");
+    EXPECT_EQ(key(keys::kPairRequest), "");
+    agent.requestAuthorization(11, kPad);
+    EXPECT_EQ(bus.answer(11), "canceled");
+    agent.authorizeService(12, kPad, "x");
+    EXPECT_EQ(bus.answer(12), "rejected");
 }

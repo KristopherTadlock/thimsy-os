@@ -115,3 +115,20 @@ TEST(Protocol, Errors) {
     EXPECT_EQ(rest, "ok");
     EXPECT_FALSE(splitSeq("ok", &seq, &rest));
 }
+
+// The other ends write these names out themselves: Nano's wizard and its Linux Network, and
+// thimsy-session's BtSleep. A name that differs here would end every registration without a word.
+TEST(Protocol, TheKeysNanoAndTheSessionUse) {
+    EXPECT_STREQ(keys::kPairRequest, "sys.gammaos.bt.pair_request");
+    EXPECT_STREQ(keys::kPairReply, "sys.gammaos.bt.pair_reply");
+    EXPECT_STREQ(keys::kInboundOpen, "sys.gammaos.bt.inbound_open");
+    EXPECT_STREQ(keys::kInbound, "sys.gammaos.bt.inbound");
+    EXPECT_STREQ(keys::kPasskey, "sys.gammaos.bt.passkey");
+    EXPECT_STREQ(keys::kPkVariant, "sys.gammaos.bt.pk_variant");
+    EXPECT_STREQ(keys::kReady, "sys.thimsy.btagent.ready");
+    EXPECT_STREQ(keys::kPairCmd, "sys.thimsy.bt.pair_cmd");
+    EXPECT_STREQ(keys::kPairResult, "sys.thimsy.bt.pair_result");
+    EXPECT_STREQ(keys::kInboundReply, "sys.thimsy.bt.inbound_reply");
+    EXPECT_STREQ(keys::kResume, "sys.thimsy.bt.resume");
+    EXPECT_STREQ(keys::kPowerState, "sys.thimsy.power.state");
+}
