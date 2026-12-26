@@ -26,6 +26,7 @@
 #include "NanoCpuRaster.h"
 #include "NanoRescueAsyncSurface.h"
 #include "NanoRescueCore.h"
+#include "NanoRescueProcs.h"
 #include "NanoRescueShm.h"
 
 using namespace android;
@@ -1654,8 +1655,10 @@ TEST(RescueE2E, ASuspendThatFrozeNothingIsAskedAgainWhileTheMenuIsUp) {
 
 TEST(RescueE2E, OverAndroidsSettingsResumeGoesBackToThem) {
     // A system app: system_server neither freezes nor closes it. A close leaves the menu up and kills
-    // nothing another way, and Resume shows Settings again, not Nano's home.
+    // nothing another way, and Resume shows Settings again, not Nano's home. Whether they run is
+    // answered as nano_rescue.cpp's targetAlive answers it: uid 1000, no process of theirs looked for.
     Rig rig;
+    rig.env.alive = nanoprocs::countsAsRunning(1000, false);
     rig.env.in.focus = nanofocus::FocusInputs();
     rig.env.in.focus.fgPkg = "com.android.settings";
     rig.env.in.overlayHome = true;
