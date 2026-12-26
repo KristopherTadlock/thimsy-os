@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks that a system image carries the files Nano's button map reads.
+"""Checks that a system image, Android's or Linux's, carries the files Nano's button map reads.
 
 usage: check_buttonmap_assets.py [--arcade] SYSTEM_IMG
        check_buttonmap_assets.py --callouts CONTROLLERS_JSON
@@ -16,7 +16,8 @@ arcade panels the tables' classes are drawn on (ARCADE_PANELS; arcade_controls_p
 present. Without them every arcade game shows the generic row, or its class's panel falls back to the
 table.
 
-SYSTEM_IMG is an ext4 image with the system as root. Needs debugfs on PATH.
+SYSTEM_IMG is an ext4 image with the system as root (needs debugfs on PATH), or a folder that becomes the
+image's /system/etc: linux/build.sh checks the assets it packs for the Linux image that way.
 
 --callouts checks each drawing's callouts instead (the chips joined to the controls by leader lines,
 NanoButtonMapArt's buildDrawing): laid out the way Nano lays them out, at the screen sizes Thimsy meets
@@ -74,8 +75,20 @@ def debugfs(image, request):
     return proc.stdout
 
 
+def in_tree(tree, path):
+    """Where TREE, a folder laid out as /system/etc, has the image's PATH."""
+    return os.path.join(tree, posixpath.relpath(path, "/system/etc"))
+
+
 def listing(image, folder):
     """{name: size} of the non-empty regular files in FOLDER, None when FOLDER is missing."""
+    if os.path.isdir(image):
+        try:
+            with os.scandir(in_tree(image, folder)) as entries:
+                sizes = {e.name: e.stat().st_size for e in entries if e.is_file(follow_symlinks=False)}
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        return {name: size for name, size in sizes.items() if size}
     out = debugfs(image, "ls -p " + folder).decode("utf-8", "replace")
     files, seen = {}, False
     for line in out.splitlines():
@@ -88,6 +101,16 @@ def listing(image, folder):
         if mode.startswith("100") and size.isdigit() and int(size) > 0:
             files[name] = int(size)
     return files if seen else None
+
+
+def content(image, path):
+    """The text of the image's file PATH."""
+    if os.path.isdir(image):
+        with open(in_tree(image, path), "rb") as f:
+            data = f.read()
+    else:
+        data = debugfs(image, "cat " + path)
+    return data.decode("utf-8", "replace")
 
 
 def drawings(catalog_text):
@@ -145,7 +168,7 @@ def check(image, arcade=()):
         listings[ARCADE] = listing(image, ARCADE)
     catalog = None
     if CATALOG in (listings[CONTROLLERS] or {}):
-        catalog = debugfs(image, "cat " + posixpath.join(CONTROLLERS, CATALOG)).decode("utf-8", "replace")
+        catalog = content(image, posixpath.join(CONTROLLERS, CATALOG))
         for path in drawings(catalog)[0]:
             folder = posixpath.dirname(path)
             if folder not in listings:

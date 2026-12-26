@@ -1964,6 +1964,21 @@ class AssetAllowlist(unittest.TestCase):
         self.assertIn("LICENSE.fbneo.txt", tables)
         self.assertTrue(self.allow.decide("nano_xmb/buttonmap/arcade/fbneo.tsv")[0])
 
+    def test_build_sh_checks_the_button_maps_files(self):
+        """A lost or empty drawing, pad table or arcade table stops the build, as scripts/build.sh does for
+        Android's image: HEAD's checker, on the filtered assets, before they are packed."""
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        call = ('  "$PY" -I "$assets/theme-src/scripts/check_buttonmap_assets.py" --arcade "$assets/nano-assets-$SHA" ||\n'
+                '    die 1 ')
+        self.assertEqual(build.count(call), 1)
+        at = build.index(call)
+        # Its folder is unpacked from HEAD, with the arcade tables the checker compares with.
+        took = re.search(r'archive -o "\$assets/theme-src\.tar" HEAD((?:[^\n\\]|\\\n)*)\n', build).group(1)
+        self.assertIn("scripts/check_buttonmap_assets.py mods/buttonmap-arcade", took)
+        self.assertLess(build.index('assets_allowlist.py" filter'), at)
+        self.assertLess(at, build.index('rm -rf "$assets/export" "$assets/theme-src"'))
+        self.assertLess(at, build.index('gzip -9n >"$SRC/nano-assets-$SHA.tar.gz"'))
+
     def test_source_tarball_carries_the_licence_texts(self):
         """gfix2: thimsy-data's source tarball, which legal-info saves, carries the repository's
         ATTRIBUTION.md, NOTICE and the texts of mods/licenses (at HEAD), and LICENSE_FILES names them there."""

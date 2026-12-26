@@ -3,6 +3,7 @@ import json
 import math
 import os
 import re
+from unittest import mock
 
 from tests import util
 from tests.unit import test_nano_units as units
@@ -140,13 +141,15 @@ class Missing(util.TestCase):
         self.assertEqual([], cba.missing(listings, catalog, (), cba.ARCADE_PANELS))
 
 
-class Image(util.TestCase):
-    def setUp(self):
-        super().setUp()
-        self.bin = util.need(self, "mke2fs", "debugfs")
-        self.env = {"PATH": os.pathsep.join(self.bin + [os.environ["PATH"]])}
+class Folder(util.TestCase):
+    """The check of a folder that becomes the image's /system/etc, as linux/build.sh runs it. Image runs the
+    same cases on an ext4 image."""
+    env = None
 
-    def image(self, skip=(), empty=(), shared_blocks=False, arcade=(), panels=False):
+    def image(self, **what):
+        return os.path.join(self.root(**what), "system", "etc")
+
+    def root(self, skip=(), empty=(), arcade=(), panels=False):
         root = self.path("root")
         util.rmtree(root)
         os.makedirs(os.path.join(root, "system/bin"))
@@ -163,49 +166,39 @@ class Image(util.TestCase):
         for path, text in files.items():
             if path not in skip:
                 self.write("root" + path, "" if path in empty else text)
-        img = self.path("system.img")
-        self.assertOk(util.run(["mke2fs", "-q", "-F", "-t", "ext4", "-O", "^metadata_csum", "-d", root, img, "4M"],
-                               env=self.env))
-        if shared_blocks:
-            # As in test_check_charger_rc: the source build's read-only ext4 with shared blocks.
-            with open(img, "r+b") as f:
-                f.seek(1024 + 0x64)
-                ro_compat = int.from_bytes(f.read(4), "little") | 0x4000
-                f.seek(1024 + 0x64)
-                f.write(ro_compat.to_bytes(4, "little"))
-        return img
+        return root
 
     def check(self, *args):
         return util.run_script("check_buttonmap_assets", *args, env=self.env)
+
+    def lacks(self, proc, *lines):
+        """The check failed and named LINES, nothing else."""
+        self.assertFails(proc, "lacks the button map's files")
+        self.assertEqual(list(lines), [line.strip() for line in proc.stderr.splitlines()[1:]])
 
     def test_good(self):
         proc = self.assertOk(self.check(self.image()))
         self.assertIn("the system image has the button map's files", proc.stdout)
 
-    def test_shared_blocks(self):
-        self.assertOk(self.check(self.image(shared_blocks=True)))
-        self.assertFails(self.check(self.image(skip={BM + "/browser.json"}, shared_blocks=True)),
-                         BM + "/browser.json")
-
     def test_no_pads(self):
         """The RG Cube would be taken for a standard pad."""
-        self.assertFails(self.check(self.image(skip={BM + "/pads.json"})), "lacks the button map's files",
-                         BM + "/pads.json")
+        self.lacks(self.check(self.image(skip={BM + "/pads.json"})), BM + "/pads.json")
 
     def test_empty_file(self):
-        self.assertFails(self.check(self.image(empty={BM + "/retropad.json"})), BM + "/retropad.json")
+        self.lacks(self.check(self.image(empty={BM + "/retropad.json"})), BM + "/retropad.json")
 
     def test_no_drawing(self):
-        self.assertFails(self.check(self.image(skip={CT + "/svg/snes.svg"})), CT + "/svg/snes.svg")
+        self.lacks(self.check(self.image(skip={CT + "/svg/snes.svg"})), CT + "/svg/snes.svg")
 
     def test_no_controllers(self):
         proc = self.check(self.image(skip={CT + "/controllers.json", CT + "/svg/nes.svg", CT + "/svg/snes.svg"}))
-        self.assertFails(proc, CT + "/controllers.json")
+        self.lacks(proc, CT + "/controllers.json")
 
-    def test_not_ext4(self):
-        """A sparse or EROFS image: debugfs exits 0 here too, and the reason is passed on."""
-        img = self.write("system.img", b"\0" * 65536)
-        self.assertFails(self.check(img), "debugfs could not read", "Bad magic number")
+    def test_a_drawing_in_another_folder(self):
+        """The check looks where controllers.json points, not in svg/ only."""
+        catalog = json.dumps({"drawings": {"nes": {"file": "svg/nes.svg"}, "pad": {"file": "more/pad.svg"}}})
+        with mock.patch.dict(globals(), CATALOG=catalog):
+            self.lacks(self.check(self.image()), CT + "/more/pad.svg")
 
     def test_arcade(self):
         """build.sh's check of the image the mods made: the arcade tables 51-buttonmap-arcade.sh installs."""
@@ -223,6 +216,37 @@ class Image(util.TestCase):
     def test_usage(self):
         self.assertFails(self.check(), "check_buttonmap_assets.py [--arcade] SYSTEM_IMG")
         self.assertFails(self.check("--arcade"), "check_buttonmap_assets.py [--arcade] SYSTEM_IMG")
+
+
+class Image(Folder):
+    def setUp(self):
+        super().setUp()
+        self.bin = util.need(self, "mke2fs", "debugfs")
+        self.env = {"PATH": os.pathsep.join(self.bin + [os.environ["PATH"]])}
+
+    def image(self, shared_blocks=False, **what):
+        root = self.root(**what)
+        img = self.path("system.img")
+        self.assertOk(util.run(["mke2fs", "-q", "-F", "-t", "ext4", "-O", "^metadata_csum", "-d", root, img, "4M"],
+                               env=self.env))
+        if shared_blocks:
+            # As in test_check_charger_rc: the source build's read-only ext4 with shared blocks.
+            with open(img, "r+b") as f:
+                f.seek(1024 + 0x64)
+                ro_compat = int.from_bytes(f.read(4), "little") | 0x4000
+                f.seek(1024 + 0x64)
+                f.write(ro_compat.to_bytes(4, "little"))
+        return img
+
+    def test_shared_blocks(self):
+        self.assertOk(self.check(self.image(shared_blocks=True)))
+        self.assertFails(self.check(self.image(skip={BM + "/browser.json"}, shared_blocks=True)),
+                         BM + "/browser.json")
+
+    def test_not_ext4(self):
+        """A sparse or EROFS image: debugfs exits 0 here too, and the reason is passed on."""
+        img = self.write("system.img", b"\0" * 65536)
+        self.assertFails(self.check(img), "debugfs could not read", "Bad magic number")
 
 
 class Build(util.TestCase):
@@ -286,6 +310,16 @@ class Callouts(util.TestCase):
         piled = [chip(a, 1040, 85), chip(b, 1060, 100)]
         self.assertIn("the chips of btn-a and btn-b overlap", cba.placed_problems(d, piled, [], 1.0, False))
         self.assertEqual([], cba.placed_problems(d, [chip(a, 1040, 85), chip(b, 1040, 285)], [], 1.0, False))
+
+    def test_chips_in_the_way(self):
+        """A leader through another control's chip, and a chip on top of a control, are reported."""
+        d = drawing([("btn-a", 600, 200, 20, "e", (1040, 200), "button"),
+                     ("btn-b", 900, 400, 20, "e", (1040, 400), "button")])
+        a, b = d["anchors"]
+        bad = cba.placed_problems(d, [chip(a, 1040, 185), chip(b, 800, 185)], [], 1.0, False)
+        self.assertIn("the leader of btn-a runs through the chip of btn-b", bad)
+        bad = cba.placed_problems(d, [chip(a, 870, 385)], [], 1.0, False)
+        self.assertIn("the chip of btn-a covers btn-b", bad)
 
     def test_leader_over_a_control(self):
         """A line across another button reads as pointing at it: through its middle always, through the
@@ -457,8 +491,7 @@ class Callouts(util.TestCase):
         self.assertIn("every drawing's callouts are readable", proc.stdout)
 
     def test_approximate_findings_do_not_fail(self):
-        """A line over a button (a guess, from guessed text widths) is listed and exits 0; crossing
-        leaders fail."""
+        """A line over a button (a guess, from guessed text widths) is listed and exits 0."""
         over = drawing([("btn-y", 600, 200, 30, "e", (1040, 200), "button"),
                         ("btn-a", 800, 200, 30, "w", (-40, 200), "button")])
         proc = util.run_script("check_buttonmap_assets", "--callouts", self.write("o.json", json.dumps(
@@ -466,3 +499,16 @@ class Callouts(util.TestCase):
         self.assertOk(proc)
         self.assertIn("approximate", proc.stdout)
         self.assertIn("the leader of btn-y runs over btn-a", proc.stdout)
+
+    def test_hard_findings_fail(self):
+        """Crossing leaders and overlapping chips exit 1, naming them and not the approximate ones."""
+        path = self.write("c.json", "{}")
+        soft = "x 720x720 24px: the leader of btn-y runs over btn-a"
+        for bad in ("x 720x720 24px: the leaders of btn-a and btn-b cross",
+                    "x 720x720 24px: the chips of btn-a and btn-b overlap"):
+            with mock.patch.object(cba, "callouts", return_value=[soft, bad]), mock.patch("builtins.print"), \
+                    mock.patch("sys.argv", ["check_buttonmap_assets.py", "--callouts", path]), \
+                    self.assertRaises(SystemExit) as end:
+                cba.main()
+            self.assertIn(bad, end.exception.code)
+            self.assertNotIn(soft, end.exception.code)
