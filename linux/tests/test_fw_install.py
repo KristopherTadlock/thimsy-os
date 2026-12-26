@@ -317,10 +317,10 @@ class ArcDeviceTest(unittest.TestCase):
     def test_the_arc_d_loads_the_chips_drivers(self):
         d = json.loads((LINUX / "board" / "rk3566" / "devices" / "anbernic-rg-arc-d.json").read_text(encoding="utf-8"))
         self.assertTrue(d["bluetooth"])
-        self.assertEqual(d["modules"], ["rtw88_8821cs", "hci_uart"])
+        self.assertEqual(d["modules"], ["panfrost", "rtw88_8821cs", "hci_uart"])
         s = json.loads((LINUX / "board" / "rk3566" / "devices" / "anbernic-rg-arc-s.json").read_text(encoding="utf-8"))
         self.assertFalse(s["bluetooth"])
-        self.assertNotIn("modules", s)
+        self.assertEqual(s["modules"], ["panfrost"])
 
     def test_rtw88_runs_with_deep_lps_off_as_on_rocknix(self):
         # ROCKNIX's RK3566 linux package installs modprobe.d/rtw88.conf: with Wi-Fi power saving

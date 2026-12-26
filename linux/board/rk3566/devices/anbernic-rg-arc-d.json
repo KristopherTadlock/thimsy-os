@@ -217,6 +217,7 @@
   },
   "bluetooth": true,
   "modules": [
+    "panfrost",
     "rtw88_8821cs",
     "hci_uart"
   ],
@@ -269,7 +270,7 @@
     "/pad/hotkey": "guess: the home key (BTN_MODE) as hotkey; the quit combo is a placeholder for Nano's setting",
     "/audio": "card name from the dtsi (simple-audio-card,name); index and paths from ROCKNIX's RK3566 050-audio_path (ALSA_PRIMARY_CARD=1). Index 1, not 0: the dtsi includes rk3566-anbernic-rgxx3.dtsi, which turns on hdmi_sound, and the HDMI card usually registers first (board/rk3566/common/README.md). Phase 0 check: /proc/asound/cards on the unit (D20sound warns when card 1 is not rk817ext); unverified on mainline (plan open question 25). hdmi_card_index 0 is that HDMI card (the README's expected '0 [hdmisound]'), for External Display > Audio Output (W38-audio); hdmi_card is left out until Phase 0 reads its id, so the session checks only that card 0 exists",
     "/bluetooth": "the ARC-D's RTL8821CS (BUILD-14): Wi-Fi on SDIO (sdmmc2) and Bluetooth on uart1, both in mainline's rk3566-anbernic-rgxx3.dtsi at 7.3.5, which the ARC's dtsi includes (the node is \"realtek,rtl8821cs-bt\", taken by hci_uart's H5 driver with btrtl). Its card gets BlueZ, D-Bus and D35bluetooth (decision OA-15); the firmware (rtl_bt/rtl8821cs_fw.bin, rtl_bt/rtl8821cs_config.bin) is thimsy-firmware's. Unverified on a unit: hci0 appearing before D35bluetooth runs",
-    "/modules": "BUILD-14: the RTL8821CS's drivers, modules as ROCKNIX builds them and loaded by S03modules since nothing loads modules on hotplug: rtw88_8821cs (Wi-Fi; brings rtw88_8821c, rtw88_sdio and rtw88_core, and loads rtw88/rtw8821c_fw.bin) and hci_uart (Bluetooth; brings bluetooth and btrtl). The ARC-S lists none: it has neither half",
+    "/modules": "CU-FIRST-BOOT-16: panfrost, a module so that the display is /dev/dri/card0. BUILD-14: the RTL8821CS's drivers, modules as ROCKNIX builds them and loaded by S03modules since nothing loads modules on hotplug: rtw88_8821cs (Wi-Fi; brings rtw88_8821c, rtw88_sdio and rtw88_core, and loads rtw88/rtw8821c_fw.bin) and hci_uart (Bluetooth; brings bluetooth and btrtl). The ARC-S lists neither: it has neither half",
     "/power": "guess: the rk817 power key registers as 'rk805 pwrkey' (rk805-pwrkey driver); the volume keys are the dtsi's gpio-keys-vol node",
     "/usb": "guess, from rk3566-anbernic-rgxx3.dtsi and rk3566-base.dtsi (usb_host0_xhci: dr_mode peripheral, maximum-speed high-speed, extcon usb2phy0): the device port is the first DWC3, whose UDC DWC3 names after its device (ROCKNIX's log line 'dwc3 fcc00000.usb'). There is no Type-C controller, so the role is fixed. Phase 0 checks (mtp_plan.md M0): ls /sys/class/udc; which USB-C socket it is; the extcon cables a computer, a charger and a hub give",
     "/profile_default": "plan 5.4: profiles recommended small",
