@@ -67,6 +67,10 @@ Bytes joinXiph(const std::vector<Bytes>& headers);
 // FFmpeg's Vorbis decoder wants three headers).
 Bytes vorbisEmptyComment();
 
+// The bytes of a Vorbis packet that are FFmpeg's. Android's decoder wants the number of samples left on
+// the packet's page in 4 bytes behind it; NanoIcyDemux gives it -1 (not known) there.
+size_t vorbisPacketSize(const uint8_t* data, size_t size);
+
 // FLAC's csd-0: "fLaC", a last-block STREAMINFO header and the 34-byte STREAMINFO. Empty when
 // streaminfo is not 34 bytes.
 Bytes flacCsd(const uint8_t* streaminfo, size_t size);

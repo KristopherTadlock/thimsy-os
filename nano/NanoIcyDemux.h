@@ -21,7 +21,7 @@
 // FLAC and ADTS HE-AAC icecast streams fed through a custom AMediaDataSource (verified on
 // the Brick: setDataSourceCustom succeeds but getTrackCount()==0; local files are fine, so
 // it is specific to the streaming source). MP3 and HLS work through the extractor and are
-// NOT handled here.
+// NOT handled here, nor is native FLAC (radio sends FLAC in Ogg).
 //
 // This demuxer bypasses the extractor: it fetches the stream with NanoHls (the same Http seam ->
 // temp-file fetcher the IPTV/radio player uses, in directHint continuous mode), parses the
@@ -42,7 +42,7 @@
 #include <thread>
 #include <vector>
 
-#include "NanoMediaFetch.h"   // OggPages
+#include "NanoMediaFetch.h"   // OggPages, Framed
 
 namespace android {
 
@@ -51,10 +51,10 @@ class NanoAudioPlayer;
 
 class NanoIcyDemux {
 public:
-    enum Codec { kUnknown = 0, kOgg, kFlac, kAac };   // detected container/codec
+    enum Codec { kUnknown = 0, kOgg, kAac };   // detected container
 
     // Sniff the first bytes of `url` (a short standalone fetch) to decide whether this stream
-    // is one NanoIcyDemux handles (Ogg/native-FLAC/ADTS-AAC). Returns kUnknown for MP3 / HLS /
+    // is one NanoIcyDemux handles (Ogg/ADTS-AAC). Returns kUnknown for MP3 / HLS /
     // anything else (those stay on the AMediaExtractor path). Cheap: grabs ~a few KB. A station
     // pointer (.pls, .m3u, .asx) is followed: *playUrl is the first of its addresses that answers,
     // else `url`. `cancel` stops it.
@@ -70,8 +70,9 @@ private:
     void workerFunc();
     // Sequential reader over the NanoHls byte stream. Returns false on stop/EOS.
     bool readBytes(uint8_t* dst, size_t n);
-    // Ogg: read one page (resync to "OggS", header + lacing + data) into mPageData/mLace.
-    bool oggReadPage(bool& bos, bool& eos, uint32_t& serial);
+    // The next whole Ogg page or ADTS frame (`find`: mediafetch::nextOggPage, nextAdtsFrame) into `out`.
+    // False on stop/EOS, and after 1 MB with none.
+    bool nextFramed(mediafetch::Framed (*find)(const uint8_t*, size_t), std::vector<uint8_t>& out);
     // Ogg: yield the next reassembled packet (spans pages via the lacing table). False on stop/EOS,
     // and before the next song's first packet (mOggNewSong).
     bool oggNextPacket(std::vector<uint8_t>& out);
@@ -84,10 +85,13 @@ private:
                     const uint8_t* csd0, size_t csd0n,
                     const uint8_t* csd1, size_t csd1n,
                     const uint8_t* csd2, size_t csd2n);
-    // Feed one access unit through the codec and drain any ready PCM to the sink. Returns false
-    // on a fatal codec error. Manages the deferred openFed on the first OUTPUT_FORMAT_CHANGED.
-    bool codecFeed(void* codec, const uint8_t* au, size_t n, int64_t ptsUs, bool eos);
+    // Feed one access unit (eos: the end instead) through the codec and drain any ready PCM to the sink.
+    // Returns false when asked to stop, and when the codec answers with nothing but errors.
+    bool codecFeed(void* codec, const uint8_t* au, size_t n, bool eos);
+    // Manages the deferred openFed on the first OUTPUT_FORMAT_CHANGED.
     void drainCodec(void* codec, bool toEos);
+    // Plays what the codec still holds (playOut), then frees it.
+    void closeCodec(void* codec, bool playOut);
     void pcmToSink(const uint8_t* data, size_t bytes, int pcmEncoding);
 
     std::string mUrl;
@@ -96,14 +100,11 @@ private:
     NanoHls* mHls = nullptr;
     std::thread mThread;
     std::atomic<bool> mStop{false};
-    bool mStarted = false;
 
     int64_t mReadOff = 0;          // sequential read cursor into the NanoHls stream
+    std::vector<uint8_t> mHeld;    // bytes read and not yet part of a page or frame (worker-thread only)
 
-    // Ogg page + packet-reassembly scratch (worker-thread only)
-    std::vector<uint8_t> mPageData;
-    uint8_t mLace[255] = {0};
-    int mNumSeg = 0;
+    // Ogg packet-reassembly scratch (worker-thread only)
     std::deque<std::vector<uint8_t>> mOggPkts;   // completed packets queued from a page
     std::vector<uint8_t> mOggAccum;              // packet carried across page boundaries
     mediafetch::OggPages mOggPages;              // which pages are the music's

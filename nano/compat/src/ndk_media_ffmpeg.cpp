@@ -1521,8 +1521,10 @@ void keepForReplay(AMediaCodec* c, const AVPacket* p) {
 
 bool makePacket(AMediaCodec* c, const AMediaCodec::Queued& q) {
     av_packet_unref(c->packet);
-    if (av_new_packet(c->packet, (int)q.size) < 0) return false;
-    if (q.size) memcpy(c->packet->data, c->in[q.index].data.get() + q.offset, q.size);
+    const uint8_t* data = c->in[q.index].data.get() + q.offset;
+    const size_t size = c->par->codec_id == AV_CODEC_ID_VORBIS ? nm::vorbisPacketSize(data, q.size) : q.size;
+    if (av_new_packet(c->packet, (int)size) < 0) return false;
+    if (size) memcpy(c->packet->data, data, size);
     c->packet->pts = q.ptsUs;
     c->packet->dts = AV_NOPTS_VALUE;
     if (q.flags & kFlagKeyFrame) c->packet->flags |= AV_PKT_FLAG_KEY;
