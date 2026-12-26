@@ -37,7 +37,7 @@
 
 using namespace android;
 
-// SELinux labels on the host, as in m64_provision_test.cpp: with gLabel set every folder Nano reads
+// SELinux labels on the host (m64_provision_test.cpp tells the folders' labels apart): with gLabel set every folder Nano reads
 // through /proc/self/fd/ has that label, and gLabelled records what Nano gave each new file or folder.
 namespace {
 std::string gLabel;
@@ -653,6 +653,60 @@ TEST(FirstGame, LaunchWithHotkeysOffRunsOnlyAlwaysRules) {
     const std::string cfg = slurp(l.root + "/com.seedlessds.app/shared_prefs/seedless_config.xml");
     EXPECT_NE(std::string::npos, cfg.find("_AnalogTriggers"));
     EXPECT_EQ(std::string::npos, cfg.find("_DsKeepRatio"));
+}
+
+TEST(FirstGame, M64PlayersHaveTheirProfileWithHotkeysOff) {
+    // M64Plus FZ's first game on this device: players 2-4 are given the "Thimsy" controller profile with Universal
+    // Hotkeys off too, so the profile has to be made then too, or those players have no controller. Player 1
+    // keeps the app's own default profile then: the choice of "Thimsy" is for the hotkeys.
+    const std::string pkg = "org.mupen64plusae.v3.fzurita";
+    for (const bool on : {true, false}) {
+        Launch l({pkg});
+        ASSERT_TRUE(!l.root.empty());
+        nanohotkeys::ProvisionState st;
+        st.sidecar = l.root + "/owned";
+        l.in.state = [st]() { return st; };
+        l.in.hotkeysOn = on;
+        EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run(pkg));
+        const std::string app = l.root + "/" + pkg;
+        const std::string prefs = slurp(app + "/shared_prefs/" + pkg + "_preferences.xml");
+        for (const char* player : {"2", "3", "4"})
+            EXPECT_NE(std::string::npos,
+                      prefs.find(std::string("name=\"controllerProfile") + player + "\">Thimsy</string>")) << player;
+        EXPECT_EQ(0u, slurp(app + "/files/Profiles/controller.cfg").find("[Thimsy]\nmap=0:22,"));
+        EXPECT_EQ(on, prefs.find("\"controllerProfile1\"") != std::string::npos);
+    }
+}
+
+TEST(FirstGame, M64DeletedProfileComesBackWithHotkeysOff) {
+    // Players 2-4 were given the "Thimsy" profile before and it is gone from controller.cfg: deleted in the
+    // app, or never made by an earlier build with Universal Hotkeys off. The next launch adds it, off too.
+    const std::string pkg = "org.mupen64plusae.v3.fzurita";
+    Launch l({pkg});
+    ASSERT_TRUE(!l.root.empty());
+    nanohotkeys::ProvisionState st;
+    st.sidecar = l.root + "/owned";
+    l.in.state = [st]() { return st; };
+    l.in.hotkeysOn = false;
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run(pkg));
+    const std::string cfg = l.root + "/" + pkg + "/files/Profiles/controller.cfg";
+    const std::string prefs = l.root + "/" + pkg + "/shared_prefs/" + pkg + "_preferences.xml";
+    const std::string players = slurp(prefs);
+    EXPECT_NE(std::string::npos, players.find("name=\"playerMap\""));
+    spit(cfg, "[My Pad]\nmap=0:22,\n");
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run(pkg));
+    const std::string got = slurp(cfg);
+    EXPECT_EQ(0u, got.find("[My Pad]\nmap=0:22,\n"));
+    EXPECT_NE(std::string::npos, got.find("[Thimsy]\nmap=0:22,0:-31,"));
+    EXPECT_EQ(players, slurp(prefs));
+    // A Clear Data: the profile is made again, but the players' settings are set only once on a device
+    // (HOTKEYS.md, "onceIfDefault"), so the app keeps its own: no map, every controller is player 1.
+    ASSERT_EQ(0, unlink(cfg.c_str()));
+    ASSERT_EQ(0, unlink(prefs.c_str()));
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run(pkg));
+    EXPECT_EQ(0u, slurp(cfg).find("[Thimsy]\nmap=0:22,0:-31,"));
+    EXPECT_EQ(std::string::npos, slurp(prefs).find("playerMap"));
+    EXPECT_EQ(std::string::npos, slurp(prefs).find("controllerProfile"));
 }
 
 TEST(FirstGame, LaunchL3R3FollowTheCombo) {
