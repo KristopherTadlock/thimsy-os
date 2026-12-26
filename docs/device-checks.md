@@ -143,6 +143,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Requests during a wake or a mount (R-387, Linux, Wi-Fi on).** Sleep at the home, wake, start a game within a second: `sys.thimsy.perf.mode` is the player's mode. Press Power twice within a second at the home: the screen stays on. Drag the volume while a card mounts, then start a game: the level holds.
 - [ ] **The CPU Quick Menu (R-386, RG Cube and RG ARC-D).** On the Cube in German, Power Off and Restart show the whole warning. On the ARC-D the menu is upright and the selected row is blue, not orange. In Arabic and Thai the tops and tails of the letters are not cut.
 - [ ] **Controllers of parked apps (R-385, Linux, Keep Running on).** Park four emulators, the last one with two controllers, play another game and go back: player 2 still works.
 - [ ] **The RG ARC's colour table (R-383).** `modetest -p` lists `GAMMA_LUT` and no `CTM` for the panel's CRTC. Only if Night Light is offered on the ARCs later: does the picture blink while its warmth is changed, and does it work in Dual Screen, where the table serves one screen?
