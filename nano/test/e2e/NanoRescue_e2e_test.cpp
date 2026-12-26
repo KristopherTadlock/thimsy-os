@@ -983,6 +983,46 @@ TEST(RescueE2E, AnAppThatDiesUnderTheMenuLeavesNanosHomeUp) {
     EXPECT_FALSE(rig.core.shown());
 }
 
+TEST(RescueE2E, ResumeOverAHomeThatCrashedWaitsForTheNewOverlay) {
+    // The overlay crashes inside a frame while it is up as the home, and init starts it again. The new
+    // process takes seconds to its own heartbeat; until then the dead one's is there, its GPU section
+    // open and old. Resume in that time brings the home, not the same menu again. A new overlay that
+    // never comes up still leaves the menu.
+    for (bool comes : {true, false}) {
+        SCOPED_TRACE(comes ? "the new overlay comes up" : "it never does");
+        Rig rig;
+        rig.env.in.focus = nanofocus::FocusInputs();
+        rig.env.in.overlayHome = true;
+        rig.env.in.fgPublished = true;
+        rig.overlay.showAsHome();
+        rig.summon(0);
+        rig.overlay.drawFrames(3);
+        rig.run(1000);
+        ASSERT_FALSE(rig.core.shown());
+        nanorescue::gpuBegin(rig.overlay.hb, rig.clock.nowNs());
+        rig.overlay.hb->pid.store(deadPid());
+        rig.env.in.overlayAlive = false;
+        rig.run(50);
+        ASSERT_TRUE(rig.core.shown());
+        EXPECT_TRUE(rig.core.reason() == Verdict::OverlayDead);
+        rig.env.in.overlayAlive = true;   // init's service runs again
+        rig.run(1000);
+        rig.core.key(Key::A);   // Resume
+        EXPECT_FALSE(rig.core.shown());
+        EXPECT_EQ(rig.actions.homeRaised, 1);
+        rig.run(3000);
+        EXPECT_FALSE(rig.core.shown());
+        EXPECT_EQ(rig.actions.overlayRestarts, 0);
+        if (comes) {
+            nanorescue::writerInit(rig.overlay.hb, (uint32_t)getpid());
+            rig.overlay.showAsHome();
+            rig.overlay.drawFrames(3);
+        }
+        rig.run(nanorescuecore::kRestartMs);
+        EXPECT_EQ(rig.core.shown(), !comes);
+    }
+}
+
 TEST(RescueE2E, AStaleFgPkgForAnAppThatIsGoneStillRaisesTheHome) {
     // Test 47: the app exited before the menu opened and fg_pkg still names it (the framework had not
     // cleared it yet). The overlay is down; a lowered overlay would leave nothing in front.

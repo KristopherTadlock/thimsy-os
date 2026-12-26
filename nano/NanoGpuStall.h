@@ -21,7 +21,8 @@
 //
 //   - the CPU Quick Menu setting is on (persist.gammaos.nano.rescue.always) and a Quick Menu is
 //     summoned: at once;
-//   - the overlay cannot draw at all (GpuUnavailable), or is not running, when a summon comes: at once;
+//   - the overlay cannot draw at all (GpuUnavailable), or is not running, when a summon comes or while it
+//     is meant to be up: at once;
 //   - a summon brings no frame within kSummonNoFrameMs; kRaiseCapMs while the overlay says a raise
 //     is under way (Raising: a healthy raise takes 1 to 1.6 s on the Cube when its GPU working set
 //     was dropped); kBuildCapMs while it says it is building (the first raise's XMB build, the wave
@@ -170,6 +171,7 @@ public:
     void release() {
         mLatched = Verdict::None;
         mSummonPending = false;
+        mSummonCode = 0;   // answered: a later stall with no summon is not for the controller view
     }
 
 private:
