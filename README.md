@@ -2541,9 +2541,10 @@ keeps `keys/`, `key.properties` and keystores out of git. To ship a build:
    certificate's SHA-256 `589739e3c8c0e58cd57d8a27ce18abe781d32cdfc2d3ca05ff289210fe9752a1`):
    `docker compose run --rm -e KEY_PROPERTIES=keys/key.properties hakux`.
    Installed copies update only from an APK signed with the key they were
-   signed with. Back up the keystore and `keys/key.properties` outside the
-   checkout: losing them means the next build can't update installed copies,
-   as happened to the key before this one.
+   signed with, so the build stops when the APK has another certificate. Back
+   up the keystore and `keys/key.properties` outside the checkout: losing them
+   means the next build can't update installed copies, as happened to the key
+   before this one.
 2. Upload the APK, its `-source.tar.xz`, its `-build-manifest.json` and
    hakuX's license (its `LICENSE` and `COPYING` one after the other, as
    `hakuX-LICENSE.txt` in `app-mirror-1`) to a mirror release. The names carry the build, so they don't replace the
