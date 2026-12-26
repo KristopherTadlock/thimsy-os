@@ -4417,10 +4417,9 @@ bool NanoMenu::threadLoop() {
                     // reads the same card, and a slow card's copy stalled under it (owner bug, build
                     // 43). The timer stays due and the scan runs once the copy ends.
                     int64_t now = elapsedRealtime();
-                    if ((mBgScanAgain || (mXmbSystems[0].lastScanTime > 0 &&
-                        (now - mXmbSystems[0].lastScanTime) > 30000)
-                        || (!mBgScanResultReady && mLibraryRead.scanDue(now, nanoseam::romFoldersReady)))
-                        && !mtpWritingNow()) {
+                    const bool drivesCameIn = !mBgScanResultReady && mLibraryRead.scanDue(now, nanoseam::romFoldersReady);
+                    if ((mBgScanAgain || drivesCameIn || (mXmbSystems[0].lastScanTime > 0 &&
+                        (now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {
                         forceRescanAllSystems();
                     }
                 }
