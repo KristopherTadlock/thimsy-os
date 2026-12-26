@@ -678,6 +678,7 @@ class LaunchModule : public Module {
         d.verb("launch");
         d.verb("next");
         d.verb(padd::kBrowserCursorVerb);
+        d.watch(padd::kMouseSaidKey);
         d.sleepStep(SleepPhase::PreSuspend, kFreezeRank, "freeze");
         d.sleepStep(SleepPhase::PostWake, kThawRank, "thaw");
     }
@@ -685,6 +686,7 @@ class LaunchModule : public Module {
     bool start(Context& ctx) override;
     void stop(Context& ctx) override;
     std::string onRequest(Context& ctx, const Request& r) override;
+    void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override;
     void onTimer(Context& ctx, int id) override;
     void onFdReady(Context& ctx, int fd, int id) override;
     void onLaunchReady(Context& ctx) override;
@@ -1242,6 +1244,13 @@ void LaunchModule::startThen(Context& ctx, const Then& then) {
         return;
     }
     startLaunch(ctx);
+}
+
+// padd's Mouse Mode (Select + R1, the Control Center's tile, or its end); the words are gammapad's. No
+// launch need run: it also ends as the home comes up. "" is padd starting.
+void LaunchModule::onKeyChanged(Context& ctx, const std::string&, const std::string& value) {
+    if (value == "on") writeNanoToast(ctx, "Mouse mode ON");
+    else if (value == "off") writeNanoToast(ctx, "Mouse mode OFF");
 }
 
 std::string LaunchModule::onRequest(Context& ctx, const Request& r) {

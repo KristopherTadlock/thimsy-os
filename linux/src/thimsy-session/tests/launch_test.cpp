@@ -3019,6 +3019,36 @@ TEST_F(KeepRunningTest, TheBrowsersCursorModeIsSaidInABanner) {
     services.endChild(a.stage, SIGTERM);
 }
 
+// padd's Mouse Mode turned on or off: gammapad's toast, as Nano's banner. Off comes with no game running too,
+// from the home.
+TEST_F(KeepRunningTest, MouseModeIsSaidInABanner) {
+    const std::string said = "sys.thimsy.padd.mouse_mode";
+    const std::string toast = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    const auto say = [&](const std::string& what) {
+        services.store().set(said, what);
+        host->keyChanged(said);
+    };
+    services.store().set(said, "on");   // from before this session: no news
+    startKeep();
+    host->keyChanged(said);
+    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "");
+    say("");   // padd starts
+    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "");
+    say("on");
+    json::Value v;
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["kind"].asString(), "toast");
+    EXPECT_EQ(v["text"].asString(), "Mouse mode ON");
+    EXPECT_EQ(v["duration_ms"].asInt(), 2000);
+    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "1");
+    say("on");   // written again: the same news
+    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "1");
+    say("off");
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["text"].asString(), "Mouse mode OFF");
+    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "2");
+}
+
 // A page that follows a kept game (next:park), with the browser parked: the same rule.
 TEST_F(KeepRunningTest, APageThatFollowsAGameReplacesTheParkedBrowserToo) {
     const std::string launchJson = services.root() + "/run/thimsy/launch.json";
