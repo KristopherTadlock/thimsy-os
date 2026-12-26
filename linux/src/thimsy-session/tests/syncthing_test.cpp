@@ -262,6 +262,27 @@ TEST(Syncthing, AnEndedDaemonIsStartedAgainWithTheBackOff) {
     EXPECT_EQ(rig.svc.spawned.size(), 4u);
 }
 
+// A device short of memory: the kernel kills the daemon before the game (kOomScoreAdj), and its folders
+// must go on syncing after that.
+TEST(Syncthing, ADaemonKilledForItsMemoryIsStartedAgain) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    ASSERT_EQ(rig.svc.spawned.size(), 1u);
+    const pid_t pid = rig.svc.pids[0];
+    ASSERT_EQ(rig.svc.exits.count(pid), 1u);
+    Services::ExitFn ended = std::move(rig.svc.exits[pid]);
+    rig.svc.exits.erase(pid);
+    ended(pid, SIGKILL);   // the wait status of a process that signal 9 ended
+    EXPECT_EQ(rig.state(), "starting");
+    EXPECT_NE(rig.error().find("a signal"), std::string::npos);
+    EXPECT_EQ(rig.io->pidFile, 0);
+    rig.advance(2000);
+    EXPECT_EQ(rig.svc.spawned.size(), 2u);
+    EXPECT_EQ(rig.state(), "running");
+    EXPECT_EQ(rig.error(), "");
+}
+
 TEST(Syncthing, ItsOwnShutdownOrRestartIsStartedAgainAfterASecond) {
     StRig rig;
     rig.svc.store().set(st::kEnabledKey, "1");
@@ -431,6 +452,27 @@ TEST(Syncthing, AFolderThatCannotBeMadeIsTriedAgain) {
     rig.io->prepareOk = true;
     rig.advance(2000);
     EXPECT_EQ(rig.svc.spawned.size(), 1u);
+    EXPECT_EQ(rig.error(), "");
+}
+
+// Its view of the storage could not be made, or no memory for the child: no daemon comes of that start,
+// and only the module's own timer tries again.
+TEST(Syncthing, AStartThatFailsIsTriedAgain) {
+    StRig rig;
+    rig.startModule();
+    rig.svc.failSpawn = true;
+    rig.setKey(st::kEnabledKey, "1");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    EXPECT_EQ(rig.state(), "starting");
+    EXPECT_EQ(rig.error(), std::string(st::kNoStartProblem));
+    rig.advance(2000);
+    EXPECT_EQ(rig.mod->failures(), 2);
+    rig.svc.failSpawn = false;
+    rig.advance(4999);
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    rig.advance(1);
+    ASSERT_EQ(rig.svc.spawned.size(), 1u);
+    EXPECT_EQ(rig.state(), "running");
     EXPECT_EQ(rig.error(), "");
 }
 
