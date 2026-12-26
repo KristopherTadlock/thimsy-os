@@ -75,6 +75,16 @@ CLEAN = b"""--- linux.orig/a.c\t2026-01-01 00:00:00.000000000 +0000
 """
 
 
+def section(old: bytes, new: bytes, *hunks: bytes) -> bytes:
+    return b"--- " + old + b"\n+++ " + new + b"\n" + b"".join(hunks)
+
+
+SIX = b"@@ -5,3 +5,3 @@\n line 5\n-line 6\n+line SIX\n line 7\n"
+# Line 7 changed by an author who had SIX already, and by one who had not.
+SEVEN_AFTER_SIX = b"@@ -6,3 +6,3 @@\n line SIX\n-line 7\n+line SEVEN\n line 8\n"
+SEVEN_WITHOUT_SIX = b"@@ -6,3 +6,3 @@\n line 6\n-line 7\n+line SEVEN\n line 8\n"
+
+
 def make_tarball(dirpath: Path, version: str = "1.2.3") -> Path:
     path = dirpath / ("linux-%s.tar.xz" % version)
     with tarfile.open(str(path), "w:xz") as tf:
@@ -111,6 +121,14 @@ class SplitTest(unittest.TestCase):
                 self.assertTrue(sections)
             found += 1
         self.assertGreater(found, 0)
+
+    def test_names_that_are_no_plain_path_stop(self):
+        # Each would be read, written or looked for somewhere else than in the scratch tree.
+        for name in (b"a/../x.c", b"a//tmp/x.c", b"a/b/../../../x.c", b"a/C:/x.c", b"a/..\\x.c",
+                     b'"a/sp\\303\\251.c"'):
+            with self.subTest(name=name), self.assertRaisesRegex(refresh.ImportError_, "not a plain path"):
+                refresh.touched_paths(section(name, name, SIX))
+        self.assertEqual(refresh.touched_paths(section(b"/dev/null", b"b/d/x..y.c", SIX)), ["d/x..y.c"])
 
     def test_unified_hunks(self):
         before = b"a\nb\nc\n"
@@ -154,6 +172,59 @@ class RefreshTest(unittest.TestCase):
             tb = make_tarball(tmp)
             self.assertEqual(refresh.refresh_series([("x", CLEAN)], tb), [(CLEAN, [])])
 
+    def check(self, tmp, *patches):
+        """check_series over (name, data) patches: (number failed, output lines)."""
+        files = []
+        for i, (name, data) in enumerate(patches):
+            files.append(tmp / str(i) / name)
+            files[-1].parent.mkdir()
+            files[-1].write_bytes(data)
+        lines = []
+        return refresh.check_series(files, make_tarball(tmp), say=lines.append), lines
+
+    def test_two_sections_for_one_file(self):
+        # A patch file of several mails (0010-msm-resource-cleanup.patch has five sections for
+        # dpu_encoder.c). patch's dry run reads every section against the unpatched file.
+        depends = section(b"a/a.c", b"b/a.c", SIX) + section(b"a/a.c", b"b/a.c", SEVEN_AFTER_SIX)
+        with c.TempDir() as tmp:
+            self.assertEqual(self.check(tmp, ("1.patch", depends))[0], 0)
+            self.assertEqual(refresh.refresh_series([("1", depends)], tmp / "linux-1.2.3.tar.xz"), [(depends, [])])
+        # Buildroot stops at this one, though its dry run passes; with fuzz it applies.
+        drifted = section(b"a/a.c", b"b/a.c", SIX) + section(b"a/a.c", b"b/a.c", SEVEN_WITHOUT_SIX)
+        with c.TempDir() as tmp:
+            failed, lines = self.check(tmp, ("1.patch", drifted), ("2.patch", CLEAN))
+            self.assertEqual(failed, 1, lines)
+            self.assertTrue(lines[0].startswith("FAILED"))
+            self.assertTrue(lines[-1].startswith("ok"))
+            (new, paths), = refresh.refresh_series([("1", drifted)], tmp / "linux-1.2.3.tar.xz")
+            self.assertEqual(paths, ["a.c"])
+            self.assertIn(b"-line 7\n+line SEVEN\n", new)
+        with c.TempDir() as tmp:
+            self.assertEqual(self.check(tmp, ("1.patch", new), ("2.patch", CLEAN))[0], 0)
+
+    def test_a_patch_that_changes_the_file_it_creates(self):
+        data = (section(b"/dev/null", b"b/b.c", b"@@ -0,0 +1,2 @@\n+one\n+two\n")
+                + section(b"a/b.c", b"b/b.c", b"@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n"))
+        with c.TempDir() as tmp:
+            self.assertEqual(self.check(tmp, ("1.patch", data))[0], 0)
+
+    def test_a_patch_with_a_rename(self):
+        # GNU patch does the rename; Buildroot's script refuses the patch before that.
+        rename = b"diff --git a/a.c b/z.c\nsimilarity index 100%\nrename from a.c\nrename to z.c\n"
+        with c.TempDir() as tmp:
+            # The first patch brings a.c into the scratch tree.
+            failed, lines = self.check(tmp, ("1.patch", CLEAN), ("2.patch", rename))
+            self.assertEqual(failed, 1, lines)
+            self.assertIn("renames a file", lines[-1])
+            with self.assertRaisesRegex(refresh.ImportError_, "^2: a git binary, rename or copy patch"):
+                refresh.refresh_series([("2", rename)], tmp / "linux-1.2.3.tar.xz")
+
+    def test_two_patches_of_one_name_in_two_folders(self):
+        with c.TempDir() as tmp:
+            failed, lines = self.check(tmp, ("1.patch", CLEAN), ("1.patch", section(b"a/a.c", b"b/a.c", SIX)))
+            self.assertEqual(failed, 1, lines)
+            self.assertIn("same file name", lines[-1])
+
     def test_a_patch_that_does_not_apply_even_with_fuzz_stops(self):
         bad = CLEAN.replace(b"line 38\n-line 39\n+line 39 changed\n line 40\n",
                             b"line 98\n-line 99\n+line 99 changed\n line 100\n").replace(b"@@ -38,3 +38,3 @@",
@@ -162,6 +233,24 @@ class RefreshTest(unittest.TestCase):
             tb = make_tarball(tmp)
             with self.assertRaises(refresh.ImportError_):
                 refresh.refresh_series([("bad", bad)], tb)
+
+
+class BuildrootTest(unittest.TestCase):
+    def test_the_rules_are_the_pinned_buildroots(self):
+        # On a Buildroot update: read support/scripts/apply-patches.sh again (its options and
+        # what it refuses), correct refresh.py if it changed, then its BUILDROOT.
+        text = (LINUX / "build.sh").read_text(encoding="utf-8")
+        self.assertIn('\nBR_VERSION="%s"\n' % refresh.BUILDROOT, text)
+
+    @unittest.skipUnless(os.environ.get("THIMSY_BUILDROOT"), "THIMSY_BUILDROOT is not set")
+    def test_buildroots_script_says_so(self):
+        text = (Path(os.environ["THIMSY_BUILDROOT"]) / "support" / "scripts" / "apply-patches.sh").read_text(
+            encoding="utf-8")
+        line, = [l for l in text.splitlines() if "-F0" in l]
+        for flag in refresh.APPLY_F0:
+            self.assertIn(flag, line.split())
+        for said in ("^rename from", "^rename to", "duplicate filename"):
+            self.assertIn(said, text)
 
 
 class ImportGuardTest(unittest.TestCase):
