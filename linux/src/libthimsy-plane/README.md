@@ -145,10 +145,12 @@ keyboard on the field's text, as Android's apps prefill it: Cog's fields and add
 `thimsy_plane_osk_poll(text, cap)` and `thimsy_plane_osk_close()`
 (`thimsy/plane.h`) ask Nano's overlay for its keyboard over nano-144's keyboard bridge, unchanged
 (`nano/NanoMenuOverlay.cpp`, "osk bridge"; `DECISIONS.md` CU-KEYBOARD): the field's file in the
-bridge folder (`THIMSY_OSK_DIR`, default `/run/thimsy/osk`, 0700), then `sys.gammaos.nano.osk_dir`,
-`osk_type` (`text` or `password`) and `osk_req` in the config store's run directory
-(`THIMSY_RUN_DIR`, default `/run/thimsy/props`), each written as the store writes a key. Poll
-answers shown, commit (with the text, cut at a whole UTF-8 character), cancel, or none. Ids are
+bridge folder (`THIMSY_OSK_DIR`, default `/run/thimsy/osk`, `nano:library` 2770), then
+`sys.gammaos.nano.osk_type` (`text` or `password`) and `osk_req` as files there, each written as the
+store writes a key (ROOT-ORDERS-4). One request is out at a time: a second open answers 0 until the
+first has ended, and only the caller told 1 polls. The texts are removed when the request ends,
+however it ends, as they may be a password. Poll answers shown, commit (with the text, cut at a
+whole UTF-8 character), cancel, or none. Ids are
 `ime-<CLOCK_MONOTONIC ms>`, so Nano drops one a game left behind; the client gives up when Nano has
 not taken it in 3 s. A keyboard Nano has up has no time limit; if the overlay goes away meanwhile
 (the hook's `overlay.sock` closes: it exited, or the stage killed it to start it again) the next
