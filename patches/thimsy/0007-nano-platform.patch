@@ -9483,10 +9483,10 @@ index 00000000000..461ab9d0c61
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/GameMenu.h b/frameworks/base/cmds/gammaos-nano/platform/seams/GameMenu.h
 new file mode 100644
-index 00000000000..d0cc6bda34f
+index 00000000000..130b78d5271
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/GameMenu.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,51 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9521,7 +9521,8 @@ index 00000000000..d0cc6bda34f
 +//     connection or a new one. padd runs the profile's menu action once intercept is off and the game
 +//     has had kThawNs to thaw (HotkeyRouter::runAfterThaw).
 +//   The host (platform/host/GameMenu.cpp): records "game-menu menu" (FakeSys.h's record and a
-+//     {"ev":"sys"} event) and answers true; gameMenuActionPresent() is true.
++//     {"ev":"sys"} event) and answers true; gameMenuActionPresent() is true. A scenario can have the
++//     function button pressed right then (sys.thimsy.host.game_menu_raise).
 +//
 +// Threads: the main loop (the Quick Menu's row). Neither function blocks: the requests are
 +// non-blocking sends on a local socket.
