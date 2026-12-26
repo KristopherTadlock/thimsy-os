@@ -39245,7 +39245,7 @@ index 6a4a89c92ff..1ff12983be9 100644
 +
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
-index f9a33380b54..863382862ec 100644
+index f9a33380b54..4fefe394dc3 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 @@ -33,6 +33,7 @@
@@ -40017,7 +40017,7 @@ index f9a33380b54..863382862ec 100644
          }
          // Rebuild the list immediately so the connected marker and
          // selection land before the follow-up scan fires. refreshWifiList
-@@ -805,168 +552,160 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -805,168 +552,163 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      }).detach();
  }
  
@@ -40261,14 +40261,17 @@ index f9a33380b54..863382862ec 100644
 -        (void)runCmd(on ? "cmd wifi set-wifi-enabled enabled"
 -                        : "cmd wifi set-wifi-enabled disabled");
 +    if (!on) wifiAttemptCancel(std::string());   // a connect under way must not go on
++    const int turn = nextRun();
++    // First, and in this order: from here on a look of the net poll leaves mWifiRadioOn alone, one that
++    // began before the switch too.
++    mWifiToggling = turn;
++    mWifiSwitches++;
      { std::lock_guard<std::mutex> lk(mNetStateMutex); mWifiRadioOn = on; }
      mWifiStatusMsg = trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi...");
      mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
 +    // On a worker (the platform may take seconds), one switch after another, the last one counting,
 +    // until the radio has followed. A scan waits for it (wifiScanThreadFunc).
-+    const int turn = nextRun();
-+    mWifiToggling = turn;
 +    std::thread([this, on, turn]() {
 +        static std::mutex order;
 +        std::lock_guard<std::mutex> lk(order);
@@ -40294,7 +40297,7 @@ index f9a33380b54..863382862ec 100644
      if (mWifiEntries.empty()) return;
      if (mWifiEntrySelected + 1 < (int)mWifiEntries.size()) mWifiEntrySelected++;
      mDisplayDirty = true;
-@@ -1001,7 +740,7 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1001,7 +743,7 @@ void NanoMenu::handleWifiScreenSelect() {
          // can Connect / Change Password / Forget. This replaces the old "reconnect
          // with the saved key" behaviour, which had no way to correct a wrong saved
          // password -- the framework just silently retried the bad key. See
@@ -40303,7 +40306,7 @@ index f9a33380b54..863382862ec 100644
          openWifiManage(e);
          return;
      }
-@@ -1021,7 +760,9 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1021,7 +763,9 @@ void NanoMenu::handleWifiScreenSelect() {
      // Secure unsaved net: prompt for password.
      mWifiPendingSsid = e.ssid;
      mWifiPendingSecurity = e.security;
@@ -40314,7 +40317,7 @@ index f9a33380b54..863382862ec 100644
      openOskForPassword(prompt,
          [this](const std::string& pw) {
              if (pw.empty()) {
-@@ -1068,54 +809,244 @@ void NanoMenu::handleWifiScreenY() {
+@@ -1068,54 +812,244 @@ void NanoMenu::handleWifiScreenY() {
  // Wi-Fi manage dialog (saved-network Connect / Change Password / Forget)
  // ---------------------------------------------------------------------------
  
@@ -40602,7 +40605,7 @@ index f9a33380b54..863382862ec 100644
  }
  
  void NanoMenu::openWifiManage(const WifiNetEntry& e) {
-@@ -1176,14 +1107,15 @@ void NanoMenu::wifiManageActivate() {
+@@ -1176,14 +1110,15 @@ void NanoMenu::wifiManageActivate() {
      switch (action) {
      case WMA_CONNECT:
          if (netId >= 0) {
@@ -40621,7 +40624,7 @@ index f9a33380b54..863382862ec 100644
          openOskForPassword(prompt, [this](const std::string& pw) {
              if (pw.empty()) {
                  int64_t t = std::chrono::duration_cast<std::chrono::milliseconds>(
-@@ -1212,91 +1144,16 @@ void NanoMenu::wifiManageActivate() {
+@@ -1212,91 +1147,16 @@ void NanoMenu::wifiManageActivate() {
      mDisplayDirty = true;
  }
  
@@ -40721,7 +40724,7 @@ index f9a33380b54..863382862ec 100644
  }
  
  // Themed overlay drawn on top of renderWifiScreen when the manage dialog is up.
-@@ -1313,6 +1170,15 @@ void NanoMenu::renderWifiManage() {
+@@ -1313,6 +1173,15 @@ void NanoMenu::renderWifiManage() {
          return "";
      };
      const int n = (int)mWifiManageActions.size();
@@ -40737,7 +40740,7 @@ index f9a33380b54..863382862ec 100644
  
      if (mNdsTheme) {
          // DSi glossy card, DS-256x192 mapped (mirrors renderNdsNetWizardBody chrome).
-@@ -1343,10 +1209,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1343,10 +1212,12 @@ void NanoMenu::renderWifiManage() {
          // glossy option list, vertically centered in the 56..164 band
          const float LB_X = 34.0f, LB_W = 186.0f, LB_H = 24.0f, pitch = 40.0f;
          float top0 = roundf(0.5f * (56.0f + 164.0f) - (float)(n - 1) * pitch * 0.5f - 12.0f);
@@ -40750,7 +40753,7 @@ index f9a33380b54..863382862ec 100644
              float ic = sel ? 1.0f : 0.157f, fs = fsFor(16.0f);
              std::string lbl = label(mWifiManageActions[i]);
              float tw = measureText(lbl.c_str(), fs), maxW = S(LB_W - 16.0f);
-@@ -1358,6 +1226,10 @@ void NanoMenu::renderWifiManage() {
+@@ -1358,6 +1229,10 @@ void NanoMenu::renderWifiManage() {
          drawText(trDyn("Back"), X(8.0f), Y(173.0f), fsFor(12.0f), 0.90f, 0.90f, 0.90f, 1.0f);
          { std::string ok = trDyn("OK"); float fs = fsFor(12.0f), tw = measureText(ok.c_str(), fs);
            drawText(ok.c_str(), X(248.0f) - tw, Y(173.0f), fs, 0.90f, 0.90f, 0.90f, 1.0f); }
@@ -40761,7 +40764,7 @@ index f9a33380b54..863382862ec 100644
          mTextOutlineMode = ndsPrevOutline; mNdsFontPref = ndsPrevFont;
      } else {
          // XMB dark PS3 panel, centered over the dimmed Wi-Fi list.
-@@ -1367,6 +1239,11 @@ void NanoMenu::renderWifiManage() {
+@@ -1367,6 +1242,11 @@ void NanoMenu::renderWifiManage() {
          float pX = ((float)mWidth - pw) * 0.5f, pY = ((float)mHeight - ph) * 0.5f;
          drawQuad(0, 0, mWidth, mHeight, 0.0f, 0.0f, 0.0f, 0.45f);
          drawRoundedRect(pX, pY, pw, ph, 14.0f * sf, 0.06f, 0.08f, 0.12f, 0.97f);
@@ -40773,7 +40776,7 @@ index f9a33380b54..863382862ec 100644
          drawRoundedRect(pX, pY, pw, 3.0f * sf, 1.5f * sf, 0.40f, 0.60f, 0.90f, 0.55f);   // top accent
          // title = SSID
          { float ts = 2.0f * sf; std::string s = mWifiManageSsid;
-@@ -1385,10 +1262,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1385,10 +1265,12 @@ void NanoMenu::renderWifiManage() {
              float ts = 1.7f * sf, ty = ry + rowH * 0.5f - FONT_CHAR_H * ts * 0.5f;
              float c = sel ? 1.0f : 0.85f;
              drawText(lbl.c_str(), pX + 34.0f * sf, ty, ts, c, c, c, 1.0f);
@@ -40786,7 +40789,7 @@ index f9a33380b54..863382862ec 100644
      }
  }
  
-@@ -1396,71 +1275,6 @@ void NanoMenu::renderWifiManage() {
+@@ -1396,71 +1278,6 @@ void NanoMenu::renderWifiManage() {
  // Network Settings dialogs backed by the live system state
  // ---------------------------------------------------------------------------
  
@@ -40858,7 +40861,7 @@ index f9a33380b54..863382862ec 100644
  std::string NanoMenu::buildNetStatusBody() {
      std::string ssid; bool connected = false;
      {
-@@ -1468,23 +1282,15 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1468,23 +1285,15 @@ std::string NanoMenu::buildNetStatusBody() {
          ssid = mWifiSsid;
          connected = (mWifiLevel == kWifiLevel_Connected);
      }
@@ -40889,7 +40892,7 @@ index f9a33380b54..863382862ec 100644
      body += std::string(trDyn("IP Address")) + "  " + orDash(ip) + "\n";
      body += std::string(trDyn("Default Gateway")) + "  " + orDash(gw) + "\n";
      body += std::string(trDyn("Primary DNS")) + "  " + orDash(dns) + "\n";
-@@ -1494,7 +1300,10 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1494,7 +1303,10 @@ std::string NanoMenu::buildNetStatusBody() {
  }
  
  // System Settings -> System Information: the real device facts (build/version,
@@ -40901,7 +40904,7 @@ index f9a33380b54..863382862ec 100644
  std::string NanoMenu::buildSysInfoBody() {
      char buf[PROPERTY_VALUE_MAX];
      auto prop = [&](const char* key, const char* def) -> std::string {
-@@ -1505,101 +1314,97 @@ std::string NanoMenu::buildSysInfoBody() {
+@@ -1505,101 +1317,97 @@ std::string NanoMenu::buildSysInfoBody() {
  
      std::string model = prop("ro.product.model", "");
      if (model.empty()) model = prop("ro.product.vendor.model", "");
@@ -41066,7 +41069,7 @@ index f9a33380b54..863382862ec 100644
              if (!ip.empty() || validated) break;
              nap(500);
          }
-@@ -1611,8 +1416,7 @@ void NanoMenu::startNetTest() {
+@@ -1611,8 +1419,7 @@ void NanoMenu::startNetTest() {
          bool inet = validated;
          for (int t = 0; t < 16 && haveIp && alive() && !inet; t++) {
              nap(700);
@@ -41076,7 +41079,7 @@ index f9a33380b54..863382862ec 100644
          }
          if (!alive()) return;
          // 3. Name resolution - Android's validation probe resolves a hostname over
-@@ -1626,9 +1430,17 @@ void NanoMenu::startNetTest() {
+@@ -1626,9 +1433,17 @@ void NanoMenu::startNetTest() {
                          + L3 + (dnsOk ? trDyn("Succeeded") : trDyn("Failed")) + "\n"
                          + "\n" + trDyn("IP Address") + "  "
                          + (!ip.empty() ? ip : (haveIp ? std::string("(IPv6)") : std::string("-"))) + "\n";
@@ -41097,7 +41100,7 @@ index f9a33380b54..863382862ec 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1642,21 +1454,14 @@ void NanoMenu::openBtScreen() {
+@@ -1642,21 +1457,14 @@ void NanoMenu::openBtScreen() {
      // `dumpsys bluetooth_manager` is slow (sometimes > 500 ms) so we
      // never run it inline. Show a loading state and let the scan
      // thread populate the list.
@@ -41122,7 +41125,7 @@ index f9a33380b54..863382862ec 100644
      if (!mSettingsNavStack.empty()) {
          mMenuState = MENU_SETTINGS;
      } else {
-@@ -1666,160 +1471,60 @@ void NanoMenu::closeBtScreen() {
+@@ -1666,160 +1474,60 @@ void NanoMenu::closeBtScreen() {
  }
  
  void NanoMenu::refreshBtList() {
@@ -41322,7 +41325,7 @@ index f9a33380b54..863382862ec 100644
      mDisplayDirty = true;
  }
  
-@@ -1827,8 +1532,7 @@ void NanoMenu::discoverBtDevices() {
+@@ -1827,8 +1535,7 @@ void NanoMenu::discoverBtDevices() {
      // `gammaos-net bt scan` blocks until discovery finishes or the
      // timeout elapses (~8 s by default). Must NOT run on the UI thread;
      // callers go through startBtDiscoveryAsync() which spawns a thread.
@@ -41332,7 +41335,7 @@ index f9a33380b54..863382862ec 100644
      // Merge into the live list: update existing entries in place so
      // their connected state isn't clobbered, and append new ones.
      std::lock_guard<std::mutex> lk(mBtListMutex);
-@@ -1849,7 +1553,8 @@ void NanoMenu::discoverBtDevices() {
+@@ -1849,7 +1556,8 @@ void NanoMenu::discoverBtDevices() {
      mDisplayDirty = true;
  }
  
@@ -41342,7 +41345,7 @@ index f9a33380b54..863382862ec 100644
      // Populate the list immediately (runs on this background thread,
      // so the UI stays responsive).
      refreshBtList();
-@@ -1857,70 +1562,64 @@ void NanoMenu::btScanThreadFunc() {
+@@ -1857,70 +1565,64 @@ void NanoMenu::btScanThreadFunc() {
      // that transition from Paired to Connected after a reconnect appear
      // quickly. Real inquiry (ACL discovery) is a separate, heavier
      // path driven by startBtDiscoveryAsync().
@@ -41444,7 +41447,7 @@ index f9a33380b54..863382862ec 100644
  }
  
  void NanoMenu::pairBtDevice(const std::string& mac) {
-@@ -1929,9 +1628,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1929,9 +1631,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
      // variants (the set Settings' BluetoothPairingController handles
      // without user input). Classic gamepads / headsets typically use
      // just-works or 0000, so this works without any extra UI from us.
@@ -41455,7 +41458,7 @@ index f9a33380b54..863382862ec 100644
      mDisplayDirty = true;
      // createBond() blocks for up to ~30 s on the pairing confirmation,
      // so run it on a thread and refresh the list when it resolves so
-@@ -1951,62 +1648,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1951,62 +1651,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
                  for (auto& d : mBtEntries) if (d.address == macCopy && d.bonded) { ok = true; break; }
              }
          } else {
@@ -41532,7 +41535,7 @@ index f9a33380b54..863382862ec 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2019,54 +1684,104 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
+@@ -2019,54 +1687,104 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
  // ---------------------------------------------------------------------------
  void NanoMenu::btWizRefreshBondedAsync() {
      if (mBtWizToggling) return;   // a radio toggle owns the state until it settles
@@ -41665,7 +41668,7 @@ index f9a33380b54..863382862ec 100644
              std::lock_guard<std::mutex> lk(mBtWizMutex);
              for (auto& s : devs) {
                  bool found = false;
-@@ -2085,148 +1800,113 @@ void NanoMenu::btWizScanAsync() {
+@@ -2085,148 +1803,113 @@ void NanoMenu::btWizScanAsync() {
          if (nanoNetBridgeCmd("bt_scan_start", "")) {
              // Bridge runs BluetoothAdapter.startDiscovery() and streams found devices into
              // nano_bt_list.txt; read + merge each second so they appear live over ~15s.
@@ -41874,7 +41877,7 @@ index f9a33380b54..863382862ec 100644
      if (mBtEntries.empty()) return;
      if (mBtEntrySelected + 1 < (int)mBtEntries.size()) mBtEntrySelected++;
      mDisplayDirty = true;
-@@ -2274,8 +1954,7 @@ void NanoMenu::handleBtScreenSelect() {
+@@ -2274,8 +1957,7 @@ void NanoMenu::handleBtScreenSelect() {
          d = mBtEntries[mBtEntrySelected];
      }
      if (d.address == "__TOGGLE__") {
@@ -41884,7 +41887,7 @@ index f9a33380b54..863382862ec 100644
          return;
      }
      if (!d.bonded) {
-@@ -2385,6 +2064,14 @@ void NanoMenu::renderWifiScreen() {
+@@ -2385,6 +2067,14 @@ void NanoMenu::renderWifiScreen() {
      int visibleRows = (int)((mHeight - listTop - 60.0f * sf) / rowH);
      if (visibleRows < 4) visibleRows = 4;
  
@@ -41899,7 +41902,7 @@ index f9a33380b54..863382862ec 100644
      if (entries.empty()) {
          drawText(themeButtonText(trDyn("No Wi-Fi networks. Press Triangle to rescan.")).c_str(),
                   pad, listTop, rowScale, 0.6f, 0.6f, 0.65f, 0.85f);
-@@ -2403,6 +2090,13 @@ void NanoMenu::renderWifiScreen() {
+@@ -2403,6 +2093,13 @@ void NanoMenu::renderWifiScreen() {
              float y = listTop + (i - mWifiScrollTop) * rowH;
              bool sel = (i == mWifiEntrySelected);
              bool isToggle = (e.bssid == "__TOGGLE__");
@@ -41913,7 +41916,7 @@ index f9a33380b54..863382862ec 100644
  
              if (sel) {
                  drawQuad(pad - 6.0f * sf, y - 4.0f * sf,
-@@ -2419,7 +2113,8 @@ void NanoMenu::renderWifiScreen() {
+@@ -2419,7 +2116,8 @@ void NanoMenu::renderWifiScreen() {
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.92f, 1.0f);
@@ -41923,7 +41926,7 @@ index f9a33380b54..863382862ec 100644
                  float pScale = rowScale * 0.9f;
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
-@@ -2431,7 +2126,7 @@ void NanoMenu::renderWifiScreen() {
+@@ -2431,7 +2129,7 @@ void NanoMenu::renderWifiScreen() {
              }
  
              // Signal bars (left side)
@@ -41932,7 +41935,7 @@ index f9a33380b54..863382862ec 100644
              if (e.rssi == -127 && e.savedNetId >= 0) bars = 0; // saved but not in range
              drawWifiIcon(pad + 4.0f * sf, y + rowH * 0.22f, sf * 1.1f, bars,
                           sel ? 0.95f : 0.85f,
-@@ -2474,8 +2169,9 @@ void NanoMenu::renderWifiScreen() {
+@@ -2474,8 +2172,9 @@ void NanoMenu::renderWifiScreen() {
      if (!mSetupWizardActive) {
          // Offer "Y: Forget" only when a saved network is selected.
          bool selSaved = false;
@@ -41944,7 +41947,7 @@ index f9a33380b54..863382862ec 100644
              selSaved = (se.bssid != "__TOGGLE__" && se.savedNetId >= 0);
          }
          std::string footer = themeButtonText(trDyn(selSaved
-@@ -2485,6 +2181,11 @@ void NanoMenu::renderWifiScreen() {
+@@ -2485,6 +2184,11 @@ void NanoMenu::renderWifiScreen() {
          drawText(footer.c_str(), (mWidth - fw) / 2.0f,
                   mHeight - FONT_CHAR_H * footScale - 12.0f * sf,
                   footScale, 0.60f, 0.60f, 0.65f, 0.90f);
@@ -41956,7 +41959,7 @@ index f9a33380b54..863382862ec 100644
      }
  
      // Manage dialog (Connect / Change Password / Forget) for a saved network,
-@@ -2515,16 +2216,20 @@ void NanoMenu::renderBtScreen() {
+@@ -2515,16 +2219,20 @@ void NanoMenu::renderBtScreen() {
          drawText(trDyn("Bluetooth"), pad, pad, titleScale, 0.95f, 0.95f, 1.0f, 1.0f);
  
      std::vector<BtDevEntry> devs;
@@ -41979,7 +41982,7 @@ index f9a33380b54..863382862ec 100644
                   footScale, 0.80f, 0.75f, 0.15f, 0.95f);
      } else if (mBtDiscoveryInProgress) {
          drawText(trDyn("Scanning for devices..."), pad, statusY,
-@@ -2562,14 +2267,15 @@ void NanoMenu::renderBtScreen() {
+@@ -2562,14 +2270,15 @@ void NanoMenu::renderBtScreen() {
                           rowH, 0.15f, 0.35f, 0.70f, 0.65f);
              }
              if (isToggle) {
