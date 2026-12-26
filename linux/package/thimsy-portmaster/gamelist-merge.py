@@ -110,7 +110,8 @@ def gameinfo_index(ports: Path):
     by the scripts its <path>s name, in any case (a folder need not be named
     for its script at all). Unreadable files are indexed by folder only, so
     the merge can still report them against their port."""
-    by_folder = {}
+    by_folder = {}   # squashed folder name -> (gameinfo.xml, its scripts:
+                     # "" for a game without a <path>, None if unreadable)
     by_path = {}   # the name without its case -> [(the name, gameinfo.xml)]
     try:
         children = sorted(ports.iterdir())
@@ -121,32 +122,40 @@ def gameinfo_index(ports: Path):
         # os.path's: False, not an error, for a folder that may not be read.
         if not os.path.isfile(info):
             continue
-        by_folder.setdefault(squashed(folder.name), info)
         try:
-            root = parse_xml(info, MAX_GAMEINFO)
+            names = [script_named(game)
+                     for game in games_in(parse_xml(info, MAX_GAMEINFO))]
         except (ET.ParseError, OSError):
-            continue
-        for game in games_in(root):
-            name = script_named(game)
+            names = None
+        by_folder.setdefault(squashed(folder.name), (info, names))
+        for name in names or ():
             if name:
                 by_path.setdefault(name.casefold(), []).append((name, info))
     return by_folder, by_path
 
 
 def gameinfo_for(ports: Path, script: Path, index):
-    """The port's gameinfo.xml: the one whose <path> names the script, else
-    in the folder named for the script (any case or spacing), else beside
-    the script as <stem>.gameinfo.xml. Of several naming it, one that spells
-    it exactly goes first, then the one in the script's own folder: a port
-    made from another's files can still name that other's script."""
+    """The port's gameinfo.xml: the one whose <path> names the script, or in
+    the folder named for the script (any case or spacing), else beside the
+    script as <stem>.gameinfo.xml. The script's own folder goes before
+    another's claim, as a port made from another's files can still name that
+    other's script; only where the own file is for other scripts alone does
+    another folder that spells this one exactly go first."""
     by_folder, by_path = index
     own = squashed(script.stem)
-    named = by_path.get(script.name.casefold())
-    if named:
-        return min(named, key=lambda n: (n[0] != script.name,
-                                         squashed(n[1].parent.name) != own))[1]
+    found = []   # (rank, gameinfo.xml), the lowest rank wins
+    for name, info in by_path.get(script.name.casefold(), ()):
+        exact = name == script.name
+        if own and squashed(info.parent.name) == own:
+            found.append((0 if exact else 1, info))
+        else:
+            found.append((2 if exact else 4, info))
     if own and own in by_folder:
-        return by_folder[own]
+        info, names = by_folder[own]
+        # Unreadable, it is still the port's: reported, and the port bare.
+        found.append((1 if names is None or "" in names else 3, info))
+    if found:
+        return min(found, key=lambda f: f[0])[1]
     beside = ports / (script.stem + ".gameinfo.xml")
     return beside if beside.is_file() else None
 

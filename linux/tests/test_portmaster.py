@@ -738,6 +738,41 @@ class GamelistMerge(unittest.TestCase):
         self.assertEqual(games["./Celeste.sh"].findtext("name"), "Celeste")
         self.assertEqual(games["./Another World.sh"].findtext("name"), "Another World HD")
 
+    def test_a_ports_own_folder_goes_before_anothers_claim(self) -> None:
+        # The own gameinfo.xml, another folder's <path>, and the name Doom.sh must get.
+        own = "<game>%s<name>Own</name></game>"
+        cases = {
+            "own without a path": (own % "", "./Doom.sh", "Own"),
+            "own without a path, the other in capitals": (own % "", "./DOOM.sh", "Own"),
+            "own in capitals": (own % "<path>./doom.sh</path>", "./Doom.sh", "Own"),
+            "own for another script": (own % "<path>./Quake.sh</path>", "./DOOM.sh", "Own"),
+            "own for another script, the other exact":
+                (own % "<path>./Quake.sh</path>", "./Doom.sh", "Other"),
+            "own without a game": ("<gameList/>", "./Doom.sh", "Other"),
+        }
+        self.port("Doom.sh", "doom", "")
+        (self.ports / "azed").mkdir()   # sorts before doom
+        for case, (gameinfo, claim, name) in cases.items():
+            with self.subTest(case):
+                (self.ports / "gamelist.xml").unlink(missing_ok=True)
+                (self.ports / "doom" / "gameinfo.xml").write_text(gameinfo)
+                (self.ports / "azed" / "gameinfo.xml").write_text(
+                    f"<game><path>{claim}</path><name>Other</name></game>")
+                self.assertEqual(self.merge().returncode, 0)
+                self.assertEqual(self.games()["./Doom.sh"].findtext("name"), name)
+
+    def test_a_port_with_an_unreadable_gameinfo_gets_no_other_ports_name(self) -> None:
+        self.port("Another World.sh", "anotherworld",
+                  "<game><path>./Celeste.sh</path><name>Another World HD</name></game>")
+        (self.ports / "celeste" / "gameinfo.xml").write_bytes(
+            b'<?xml version="1.0" encoding="gbk"?><game><name>\xd6\xd0</name></game>')
+        r = self.merge()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Celeste.sh listed without it", r.stderr)
+        games = self.games()
+        self.assertEqual(games["./Celeste.sh"].findtext("name"), "Celeste")
+        self.assertEqual(games["./Another World.sh"].findtext("name"), "Another World HD")
+
     def test_names_in_another_alphabet_are_not_all_one(self) -> None:
         self.port("\u30b2\u30fc\u30e0.sh", "\u30b2\u30fc\u30e0", "<game><name>One</name></game>")
         self.port("\u30dd\u30fc\u30c8.sh", "\u30dd\u30fc\u30c8", "<game><name>Two</name></game>")
