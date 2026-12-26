@@ -2233,9 +2233,13 @@ void NanoMenu::emuMenuOpenFromQuickMenu() {
         return;
     }
     // The overlay is down (drop_input 0): the platform gives the menu's hold on the pad back and asks
-    // for the action, so the game, not Nano, gets the key. menuFeedPoll's next pass ends the silence as
-    // after any hide (a no-op once the lease went back here; the give-back itself when it could not).
+    // for the action, so the game, not Nano, gets the key.
     const bool asked = nanoseam::runGameMenuAction();
+    // The silence ends here, not at menuFeedPoll's next pass (the give-back itself when the request could
+    // not make it). A summon that came while the menu closed raises the overlay before that pass, which
+    // would then find the pad silenced as far as it knows and never take it: a menu with no controls.
+    nanoplat::get().input->silenceGamePad(false);
+    mGamePadSilenced = false;
     ALOGI("emu menu: Quick Menu closed, the game's menu action %s", asked ? "asked for" : "could not be asked for");
 }
 

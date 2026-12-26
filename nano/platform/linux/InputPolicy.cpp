@@ -292,7 +292,7 @@ bool LinuxInputPolicy::requestGameAction(const char* actionName) {
         if (!request(tap_, req.c_str())) {
             const int e = errno;
             // The action could not be asked: the lease is taken again, so the pad stays where the
-            // menu's own state says (menuFeedPoll's silenceGamePad(false) gives it back after a hide).
+            // menu's own state says (the caller's silenceGamePad(false) gives it back).
             const bool again = request(tap_, kTapLeaseOn);
             ALOGW("game action %s: %s: %s; the lease %s", action, options_.tapPath.c_str(), strerror(e),
                   again ? "taken again" : "lost, the connection closed");
