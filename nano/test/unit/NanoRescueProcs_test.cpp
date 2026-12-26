@@ -17,6 +17,7 @@ const char* const kList =
         "com.example.suite.mail 10200 0 /data/user/0/com.example.suite.mail default 3003\n"
         "com.example.suite.calendar 10200 0 /data/user/0/com.example.suite.calendar default 3003\n"
         "com.android.phone 1001 0 /data/user_de/0/com.android.phone platform 3003\n"
+        "com.android.settings 1000 0 /data/user_de/0/com.android.settings platform:privapp 3003\n"
         "broken-line\n";
 
 }  // namespace
@@ -54,6 +55,18 @@ TEST(RescueProcs, NeverASystemUidOrAnUnknownPackage) {
     EXPECT_FALSE(processOfPackage(0, "init", "com.example", 0, false));
     EXPECT_FALSE(processOfPackage(10123, "x", "com.example", -1, false));
     EXPECT_FALSE(processOfPackage(10123, "x", "", 10123, false));
+}
+
+TEST(RescueProcs, OnlyAnAppsOwnUidSaysThatItIsGone) {
+    PackageList l;
+    l.parse(kList);
+    EXPECT_TRUE(countsAsRunning(l.uidOf("com.retroarch.aarch64"), true));
+    EXPECT_FALSE(countsAsRunning(l.uidOf("com.retroarch.aarch64"), false));
+    // Android's Settings, opened from Nano: a system uid, whose processes are never collected.
+    const int settings = l.uidOf("com.android.settings");
+    EXPECT_FALSE(processOfPackage(settings, "com.android.settings", "com.android.settings", settings, false));
+    EXPECT_TRUE(countsAsRunning(settings, false));
+    EXPECT_TRUE(countsAsRunning(l.uidOf("not.installed"), false));
 }
 
 TEST(RescueProcs, TheProcessNameIsCmdlinesFirstArgument) {

@@ -1652,6 +1652,35 @@ TEST(RescueE2E, ASuspendThatFrozeNothingIsAskedAgainWhileTheMenuIsUp) {
     }
 }
 
+TEST(RescueE2E, OverAndroidsSettingsResumeGoesBackToThem) {
+    // A system app: system_server neither freezes nor closes it. A close leaves the menu up and kills
+    // nothing another way, and Resume shows Settings again, not Nano's home.
+    Rig rig;
+    rig.env.in.focus = nanofocus::FocusInputs();
+    rig.env.in.focus.fgPkg = "com.android.settings";
+    rig.env.in.overlayHome = true;
+    rig.env.in.fgPublished = true;
+    rig.env.in.appLaunched = true;
+    rig.env.in.forced = true;
+    rig.actions.suspendResult = CallResult::Refused;
+    rig.actions.terminateResult = CallResult::Refused;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_TRUE(rig.core.menu().context().focus.kind == nanofocus::FocusKind::App);
+    EXPECT_TRUE(rig.rowShows(0, "Close App", true));
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    ASSERT_EQ(rig.actions.terminated.size(), 1u);
+    EXPECT_TRUE(rig.actions.killedDirect.empty());
+    EXPECT_TRUE(rig.core.shown());
+    rig.core.key(Key::B);   // Resume
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.homeRaised, 0);
+    EXPECT_EQ(rig.actions.overlayLowered, 1);
+    EXPECT_FALSE(rig.actions.dropInput);
+}
+
 TEST(RescuePace, ControllerEventsDoNotMakeTheLoopLookAtTheSystem) {
     nanorescuecore::Pace pace;
     EXPECT_TRUE(pace.due(5000, false, false));   // the first look is at once
