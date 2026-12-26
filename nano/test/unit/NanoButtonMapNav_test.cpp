@@ -209,3 +209,17 @@ TEST(ButtonMapNavTouch, ACancelledDrag) {
     nav.touchCancel();
     EXPECT_EQ(NavAction::kNone, nav.touchUp(60));
 }
+
+// The stick held down and right: a thumb's wobble of a few degrees round the diagonal is not a new push. A
+// real turn is.
+TEST(ButtonMapNavStick, AWobbleOnTheDiagonal) {
+    NavInput in;
+    EXPECT_EQ(NavAction::kLineDown, in.stick(0.68f, 0.70f, 0));
+    EXPECT_EQ(NavAction::kNone, in.stick(0.71f, 0.69f, 10));   // 44 degrees
+    EXPECT_EQ(NavAction::kNone, in.stick(0.73f, 0.66f, 20));   // 42
+    EXPECT_EQ(NavAction::kNone, in.stick(0.69f, 0.71f, 30));
+    EXPECT_EQ(NavAction::kLineDown, in.tick(350));   // the repeat goes on
+    EXPECT_EQ(NavAction::kNextSection, in.stick(0.85f, 0.40f, 400));
+    EXPECT_EQ(NavAction::kNone, in.stick(0.69f, 0.71f, 410));   // back to the diagonal: still across
+    EXPECT_EQ(NavAction::kLineDown, in.stick(0.40f, 0.85f, 420));
+}

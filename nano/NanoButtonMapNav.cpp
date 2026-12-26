@@ -28,6 +28,9 @@ constexpr float kFlingMinVel = 0.3f;       // px per ms at the lift
 constexpr int64_t kFlingStaleMs = 80;      // the finger held still this long before the lift: no flick
 constexpr float kFlingStopVel = 0.05f;
 constexpr float kFriction = 325.0f;        // velocity *= exp(-dt / kFriction)
+// A held stick changes between up-down and across only this far past the diagonal (about 52 degrees): a
+// thumb holding it at 45 would else change at every wobble, each a new push.
+constexpr float kStickTurn = 1.3f;
 }  // namespace
 
 void Nav::setModel(const NavModel& m) {
@@ -348,7 +351,10 @@ NavAction NavInput::stick(float x, float y, int64_t ms) {
     NavAction want = NavAction::kNone;
     const float need = mHeldByStick && mHeld != NavAction::kNone ? mCfg.release : mCfg.deadzone;
     if (std::max(ax, ay) >= need) {
-        if (ay >= ax) want = y < 0 ? NavAction::kLineUp : NavAction::kLineDown;
+        const bool across = mHeld == NavAction::kPrevSection || mHeld == NavAction::kNextSection;
+        const bool upDown = !mHeldByStick || mHeld == NavAction::kNone ? ay >= ax
+                            : across ? ay > ax * kStickTurn : ay * kStickTurn >= ax;
+        if (upDown) want = y < 0 ? NavAction::kLineUp : NavAction::kLineDown;
         else want = x < 0 ? NavAction::kPrevSection : NavAction::kNextSection;
     }
     if (mHeldByStick && want == mHeld) return NavAction::kNone;   // still held: tick repeats it

@@ -702,7 +702,7 @@ Install as `prebuilt_etc` `nano_xmb_buttonmap` → `/system/etc/nano_xmb/buttonm
 | Y (the button sending `BTN_WEST`) | table / drawing |
 
 - **Edge-triggered, with repeat.** A press acts once; held, it repeats after 350 ms every 90 ms. A second direction replaces the held one; releasing it stops the repeat.
-- **Stick.** It counts past a 0.5 deadzone and stops below 0.35 (hysteresis, so a resting stick near the edge doesn't chatter). The larger axis wins. Moving to a new direction acts at once.
+- **Stick.** It counts past a 0.5 deadzone and stops below 0.35 (hysteresis, so a resting stick near the edge doesn't chatter). The larger axis wins; held, it changes between up-down and across only about 7 degrees past the diagonal, so a thumb's wobble there is not a new push. Moving to a new direction acts at once.
 - **No movement past the ends.** Up at the top, down at the bottom, previous in the first section, next in the last do nothing (and report no movement, so the caller needn't redraw).
 - **Pages.** Each page is as many whole items as fit, starting at the first item that didn't fit on the previous one. Down by item stops at item tops; the last stop is the last page start, so the last page is always shown whole. The footer shows the page indicator "2/3" and scroll hints (an up / down arrow when there is more above / below).
 
