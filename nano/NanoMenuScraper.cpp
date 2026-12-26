@@ -508,37 +508,22 @@ void NanoMenu::loadRomNameOverrides() {
         mEsdeNamesNeedLoad = true;
         return;
     }
-    int fd = open(namesPath.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0 && errno != ENOENT) {             // there but not opened (the card failing): kept
-        ALOGW("scraper: names.json cannot be opened (%s); refusing to overwrite (no data loss)", strerror(errno));
-        mRomNamesLoadErr = true;
-        return;
-    }
-    if (fd < 0) return;                          // absent: clean start, safe to save
-    std::string content;
-    struct stat st;
-    bool tooBig = false;
-    if (fstat(fd, &st) != 0) {
-        mRomNamesLoadErr = true;
-    } else if (st.st_size > 0) {
-        if (st.st_size < 64 * 1024 * 1024) {     // 64MB, not 8MB: a large scraped library (thousands of games with synopses) exceeds 8MB and the whole manifest would silently fail to load
-            if (scrapeReadAll(fd, &content, st.st_size) == 0) mRomNamesLoadErr = true;
-        } else {
-            tooBig = true;                       // present but over the ceiling: never let a save clobber it
-        }
-    }
-    close(fd);
-    if (tooBig || mRomNamesLoadErr) {
-        mRomNamesLoadErr = true;
-        ALOGW("scraper: names.json present but unreadable; refusing to overwrite (no data loss)");
-        return;
-    }
-    if (content.empty()) return;
+    // 64 MB: far more than any library's titles; a bigger file is kept and never saved over.
     njson::Value root;
-    if (!njson::parse(content, &root) || !sdadopt::itemsRoot(root)) {
-        mRomNamesLoadErr = true;                 // corrupt/partial: keep the file, do not clobber
-        ALOGW("scraper: names.json parse failed; refusing to overwrite (no data loss)");
-        return;
+    std::string note;
+    switch (sdadopt::loadItems(namesPath, 64 * 1024 * 1024, time(nullptr), &root, &note)) {
+        case sdadopt::Load::Read:
+            break;
+        case sdadopt::Load::None:                // clean start, safe to save
+            return;
+        case sdadopt::Load::SetAside:            // the next title typed starts a new one
+            ALOGW("scraper: names.json is damaged; set aside as %s", note.c_str());
+            esdeNoteWrite(namesPath);            // Nano's own change, not one made elsewhere
+            return;
+        case sdadopt::Load::Unread:              // the card failing, too big: keep the file, do not clobber
+            mRomNamesLoadErr = true;
+            ALOGW("scraper: names.json cannot be read (%s); refusing to overwrite (no data loss)", note.c_str());
+            return;
     }
     const njson::Value* items = root.find("items");
     if (!items || !items->isArray()) return;

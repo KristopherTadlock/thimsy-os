@@ -5596,6 +5596,7 @@ private:
     // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
     // fully read (too big / IO error) or parsed. The matching saver then REFUSES to write, so a
     // failed load never overwrites (destroys) the user's real data. Absent file / clean load = false.
+    // index.json and names.json: one read whole that is damaged is set aside instead (NanoSdAdopt.h).
     bool mScrapeIndexLoadErr = false;    // index.json (scraped covers/fanart/metadata)
     bool mRomNamesLoadErr    = false;    // names.json (per-game title overrides)
     bool mMusicCfgLoadErr    = false;    // nano_music.json (music library + playlists)

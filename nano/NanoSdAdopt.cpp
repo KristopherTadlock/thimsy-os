@@ -19,8 +19,11 @@
 #include "NanoJson.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 #include <map>
 #include <utility>
@@ -164,6 +167,71 @@ Index indexVerdict(bool whole, bool parsed, bool folderThere, bool readError) {
     if (whole && parsed) return Index::Ok;
     if (!folderThere || (!whole && readError)) return Index::Unread;
     return Index::Damaged;
+}
+
+namespace {
+
+bool folderThere(const std::string& path) {
+    struct stat st;
+    return stat(path.substr(0, path.find_last_of('/')).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// size bytes of an open file from its start into *out: whether all were there. *failed: a read failed.
+bool readFromStart(int fd, size_t size, std::string* out, bool* failed) {
+    out->clear();
+    if (lseek(fd, 0, SEEK_SET) != 0) { *failed = true; return false; }
+    out->resize(size);
+    size_t got = 0;
+    while (got < size) {   // a card through /storage (FUSE) may give a file in parts
+        const ssize_t n = read(fd, &(*out)[got], size - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) *failed = true;
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    out->resize(got);
+    return got == size;
+}
+
+}  // namespace
+
+Load loadItems(const std::string& path, size_t maxBytes, time_t when, njson::Value* root, std::string* note) {
+    for (int look = 1; look <= 2; look++) {
+        *root = njson::Value();
+        note->clear();
+        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            // Gone since the first look: set aside by the other process, or with its card.
+            if (errno == ENOENT && (look == 1 || folderThere(path))) return Load::None;
+            *note = strerror(errno);
+            return Load::Unread;
+        }
+        struct stat st = {};
+        if (fstat(fd, &st) != 0 || st.st_size < 0 || (unsigned long long)st.st_size >= maxBytes) {
+            close(fd);
+            *note = "too big, or it cannot be looked at";
+            return Load::Unread;
+        }
+        std::string text;
+        bool failed = false;
+        bool whole = readFromStart(fd, (size_t)st.st_size, &text, &failed);
+        if (!whole) whole = readFromStart(fd, (size_t)st.st_size, &text, &failed);   // once more
+        close(fd);
+        if (whole && text.empty()) return Load::None;
+        const bool parsed = whole && njson::parse(text, root) && itemsRoot(*root);
+        if (parsed) return Load::Read;
+        *root = njson::Value();
+        if (indexVerdict(whole, parsed, folderThere(path), failed) != Index::Damaged) {
+            *note = "a read failed, or its folder is gone";
+            return Load::Unread;
+        }
+        if (setAsideIfSame(path, st, when, note)) return Load::SetAside;
+        *note = "damaged, and it cannot be set aside";
+        struct stat now;
+        if (lstat(path.c_str(), &now) == 0 && sameFile(now, st)) return Load::Unread;
+        // Not the file read any more (the other process was first): what is there now is looked at.
+    }
+    return Load::Unread;
 }
 
 Act esdeDecide(const EsdeCard& s) {

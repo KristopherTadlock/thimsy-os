@@ -1622,7 +1622,9 @@ It also changes Nano:
   renamed `<name>.damaged-<date>` beside itself, and the move goes on. A file
   it cannot read at all is kept as it is, and the move stops. A scrape index
   that is damaged is set aside the same way when Nano loads it, and a new one
-  is started; it fills again as games are scraped.
+  is started; it fills again as games are scraped. A damaged file of the titles
+  you gave games (`names.json`) is set aside too, and your next title starts a
+  new one.
 - **BIOS dialog** (the last setup step with a card in, and **Install Your Own
   BIOS Files** in Game Settings at any time): Thimsy includes no BIOS files,
   and the dialog says so first; it copies files you have dumped from your own

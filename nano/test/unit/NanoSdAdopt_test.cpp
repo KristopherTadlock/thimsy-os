@@ -8,7 +8,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "NanoJson.h"
@@ -528,4 +530,125 @@ TEST(SdAdopt, AUsbDriveChosenInSetupIsUsedLikeACard) {
     EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
     s.internalHasFiles = false;                     // moved by hand meanwhile: nothing left to move
     EXPECT_EQ(sdadopt::esdeDecide(s), Act::UseAsIs);
+}
+
+namespace {
+
+constexpr size_t kNamesMax = 64 * 1024;
+const char kGoodNames[] = "{\"version\": 1, \"items\": [{\"rom\": \"/a.nes\", \"name\": \"A\"}]}";
+
+// names.json holding text, loaded: a damaged one is beside itself with its bytes, and a title typed next
+// is saved and read again.
+void expectSetAside(const std::string& text) {
+    Utc utc;
+    nanotest::TempDir dir("sdadopt");
+    ASSERT_FALSE(dir.path().empty());
+    const std::string path = dir / "names.json";
+    ASSERT_TRUE(writeFile(path, text));
+    njson::Value root;
+    std::string note;
+    ASSERT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::SetAside);
+    EXPECT_EQ(note, path + ".damaged-20261128-101500");
+    EXPECT_EQ(readFile(note), text);
+    EXPECT_FALSE(exists(path));
+    ASSERT_TRUE(writeFile(path, kGoodNames));
+    ASSERT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::Read);
+    EXPECT_EQ(root.find("items")->arr.size(), 1u);
+    EXPECT_EQ(names(dir.path()).size(), 2u);   // the new one and the one set aside
+}
+
+}  // namespace
+
+// The titles typed in Nano: a damaged names.json made every later rename end in "Save failed".
+TEST(SdAdopt, ADamagedNamesFileIsSetAsideAndTitlesCanBeSaved) {
+    expectSetAside(damagedIndex());
+    expectSetAside(std::string(200, '\0'));                       // a write the power cut left as zeros
+    expectSetAside(std::string(kGoodNames).substr(0, 40));        // cut short
+    expectSetAside("{\"version\": 1, \"items\": {}}");            // JSON, but items is no list
+    expectSetAside("[]");
+}
+
+TEST(SdAdopt, ANamesFileThatReadsIsLeftAsItIs) {
+    nanotest::TempDir dir("sdadopt");
+    ASSERT_FALSE(dir.path().empty());
+    const std::string path = dir / "names.json";
+    njson::Value root;
+    std::string note;
+    EXPECT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::None);   // none yet
+    ASSERT_TRUE(writeFile(path, ""));
+    EXPECT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::None);
+    ASSERT_TRUE(writeFile(path, "{\"version\": 1}"));
+    EXPECT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::Read);   // no items yet
+    ASSERT_TRUE(writeFile(path, kGoodNames));
+    ASSERT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::Read);
+    EXPECT_EQ(root.find("items")->arr[0].getString("name"), "A");
+    EXPECT_EQ(readFile(path), kGoodNames);
+    EXPECT_EQ(names(dir.path()).size(), 1u);
+}
+
+// Only unread, whatever it holds: kept under its name, so no title is saved over it.
+TEST(SdAdopt, ANamesFileThatCannotBeReadNowIsKept) {
+    nanotest::TempDir dir("sdadopt");
+    ASSERT_FALSE(dir.path().empty());
+    njson::Value root;
+    std::string note;
+    // Too big to be read.
+    const std::string big = dir / "big.json";
+    ASSERT_TRUE(writeFile(big, damagedIndex()));
+    EXPECT_EQ(sdadopt::loadItems(big, damagedIndex().size(), kWhen, &root, &note), sdadopt::Load::Unread);
+    EXPECT_EQ(readFile(big), damagedIndex());
+    // There, but it does not open (a link to itself: ELOOP, for root too).
+    const std::string shut = dir / "shut.json";
+    ASSERT_EQ(symlink(shut.c_str(), shut.c_str()), 0);
+    EXPECT_EQ(sdadopt::loadItems(shut, kNamesMax, kWhen, &root, &note), sdadopt::Load::Unread);
+    EXPECT_FALSE(note.empty());
+    // It opens, and each read fails (EISDIR here, EIO from a card being pulled).
+    const std::string failing = dir / "failing.json";
+    ASSERT_EQ(mkdir(failing.c_str(), 0700), 0);
+    ASSERT_TRUE(writeFile(failing + "/x", "x"));
+    EXPECT_EQ(sdadopt::loadItems(failing, kNamesMax, kWhen, &root, &note), sdadopt::Load::Unread);
+    EXPECT_EQ(names(dir.path()).size(), 3u);   // nothing renamed
+}
+
+// Damaged, and it cannot be renamed (here it is reached through a link): kept, not started again.
+TEST(SdAdopt, ADamagedNamesFileThatCannotBeSetAsideIsKept) {
+    nanotest::TempDir dir("sdadopt");
+    ASSERT_FALSE(dir.path().empty());
+    const std::string real = dir / "real.json", path = dir / "names.json";
+    ASSERT_TRUE(writeFile(real, damagedIndex()));
+    ASSERT_EQ(symlink(real.c_str(), path.c_str()), 0);
+    njson::Value root;
+    std::string note;
+    EXPECT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::Unread);
+    EXPECT_EQ(readFile(real), damagedIndex());
+    EXPECT_EQ(names(dir.path()).size(), 2u);
+}
+
+// The home and the Quick Menu's Nano load the same damaged file at once: one sets it aside, the other
+// finds none, and neither is left refusing titles.
+TEST(SdAdopt, TwoNanosSetADamagedNamesFileAsideOnce) {
+    for (int round = 0; round < 50; round++) {
+        nanotest::TempDir dir("sdadopt");
+        ASSERT_FALSE(dir.path().empty());
+        const std::string path = dir / "names.json";
+        ASSERT_TRUE(writeFile(path, damagedIndex()));
+        std::atomic<int> ready{0};
+        sdadopt::Load got[2] = {sdadopt::Load::Unread, sdadopt::Load::Unread};
+        auto load = [&](int i) {
+            njson::Value root;
+            std::string note;
+            ready++;
+            while (ready.load() < 2) std::this_thread::yield();
+            got[i] = sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note);
+        };
+        std::thread other(load, 1);
+        load(0);
+        other.join();
+        EXPECT_EQ((got[0] == sdadopt::Load::SetAside) + (got[1] == sdadopt::Load::SetAside), 1);
+        EXPECT_EQ((got[0] == sdadopt::Load::None) + (got[1] == sdadopt::Load::None), 1);
+        EXPECT_FALSE(exists(path));
+        const std::vector<std::string> left = names(dir.path());
+        ASSERT_EQ(left.size(), 1u);
+        EXPECT_EQ(readFile(dir / left[0]), damagedIndex());
+    }
 }

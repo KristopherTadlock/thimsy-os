@@ -25,7 +25,7 @@
 //
 // in /data/system/nano_button_labels.json, or <ES-DE folder>/nano/button_labels.json when the library
 // was moved to the card (persist.gammaos.nano.esde.dir set). Nano is the only writer.
-// A file that is there but does not read or parse is never overwritten (the names.json rule).
+// A file that is there but does not read or parse is never overwritten.
 // Pure (file I/O only on the paths given): host-tested, and shared with the Linux build (OA-4).
 #pragma once
 
@@ -134,7 +134,7 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
 // The same on the file at path: read (bounded), parse, and for a write tmp + fsync + rename (and the
 // folder's fsync), mode 0600. A missing folder is made for the card's nano/ folder only (the caller's
 // ES-DE folder exists). An empty (or blank) file is no file: a write the card lost holds nothing, and
-// the first save starts it again (the names.json rule). An edit that changes nothing writes nothing.
+// the first save starts it again. An edit that changes nothing writes nothing.
 Status readLabels(const std::string& path, const std::string& game, LabelMap* out,
                   const std::string& rom = std::string());
 Status writeEdit(const std::string& path, const Edit& e);
