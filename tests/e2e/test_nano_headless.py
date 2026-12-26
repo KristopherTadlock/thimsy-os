@@ -1247,6 +1247,10 @@ class RunnerChecks(util.TestCase):
         with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
             play(False, [{"ev": "shell", "cmd": "stop some-service", "rule": -1}])
         self.assertIn("stop some-service", str(cm.exception))
+        for lost in ({"ev": "control_error", "line": "feed 1 304"}, {"ev": "unparsed", "line": '{"ev":"she'}):
+            with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+                play(False, [lost])
+            self.assertIn(nano_scenario.json.dumps(lost), str(cm.exception))
 
     def test_child_exit_needs_a_launch(self):
         run = self.run_over([{"ev": "start"}, {"ev": "exit", "code": 0}])

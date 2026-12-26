@@ -1013,6 +1013,14 @@ class HeadlessRun:
         if missing:
             raise ScenarioFailure("captures that were not written: %s" % ", ".join(missing))
 
+    def check_control(self) -> None:
+        """nano-headless took every control line the steps wrote (a refused one did nothing, and a
+        check for what must not happen would pass on that), and every event line could be read."""
+        bad = [e for e in self.events.all if e.get("ev") in ("control_error", "unparsed")]
+        if bad:
+            raise ScenarioFailure("control lines nano-headless refused, or event lines that cannot be read:\n  %s"
+                                  % "\n  ".join(json.dumps(e) for e in bad[:10]))
+
     def abort_stuck(self) -> None:
         """Nano did not end: the names and wait channels of its threads, then SIGABRT, on which the
         sanitizer writes the main thread's stack to the output (handle_abort)."""
@@ -1067,6 +1075,7 @@ class HeadlessRun:
             self.check_alive("", "the scenario's end")
             self.stop()   # a quit; a process that does not end on it is killed, and that fails below
             self.check_exits()
+            self.check_control()
             self.check_captures()
             self.check_shell()   # last: Nano's way out runs commands too
         except ScenarioFailure as e:

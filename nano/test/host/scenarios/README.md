@@ -30,9 +30,9 @@ The same scenarios run before and after each G7 step (the platform interfaces), 
    address-space randomisation off), and plays the steps.
 4. At the end it sends `quit`, waits for Nano to exit, and fails the scenario if Nano ran a shell
    command no rule answers, on its way out included (the host's shell gate never executes anything:
-   it records the command and answers from the rules), or if a `capture` was not written. If Nano does
-   not exit, the runner lists its threads and aborts it, so
-   the failure shows where the main thread waits.
+   it records the command and answers from the rules), if a `capture` was not written, or if
+   nano-headless refused a control line (`control_error`: the step did nothing). If Nano does not
+   exit, the runner lists its threads and aborts it, so the failure shows where the main thread waits.
 
 Nano may end only where the scenario has it end: at a `quit`, before an `expect` with `"exited": true`,
 or after a launch (not with `overlay`, whose Nano stays). Before every step and at the end the runner
