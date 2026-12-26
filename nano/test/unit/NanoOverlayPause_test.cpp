@@ -1659,6 +1659,45 @@ TEST(OverlayPauseWorker, LetRunContinuesAStoppedGame) {
 
 // ---- Close Game, and the next game of the same app ----
 
+// Dual Screen with an app on the second screen: RetroArch is quit to Nano's launcher, and the once a second
+// look that takes the pad back for the menu comes before RetroArch has read its Esc.
+TEST(EscGate, StaysOpenUntilTheGameHasSaved) {
+    std::vector<bool> written;
+    EscGate g([&written](bool shut) { written.push_back(shut); });
+    EXPECT_TRUE(g.take());   // no close under way: Nano has the pad
+    g.open();
+    EXPECT_FALSE(g.take());
+    EXPECT_EQ(written, (std::vector<bool>{true, false}));   // the gate is still open for the Esc sent again
+    g.close(true);
+    EXPECT_EQ(written, (std::vector<bool>{true, false, true}));
+    EXPECT_TRUE(g.take());
+}
+
+// The next game is started while the first still saves: the quit's wait and the launch's are for the same game.
+TEST(EscGate, AQuitThatEndsFirstLeavesItOpenForTheLaunchsWait) {
+    std::vector<bool> written;
+    EscGate g([&written](bool shut) { written.push_back(shut); });
+    g.open();
+    g.open();
+    g.close(true);
+    EXPECT_FALSE(g.take());
+    g.close(false);
+    EXPECT_EQ(written, (std::vector<bool>{false, false}));   // nothing shut it: the new game has its input
+}
+
+// RetroArch is quit to the launcher, and a move of its files to the microSD card starts while it still saves.
+// Whichever wait ends last, the launcher has the pad.
+TEST(EscGate, AQuitThatEndsBeforeAFileMoveLeavesThePadWithTheLauncher) {
+    std::vector<bool> written;
+    EscGate g([&written](bool shut) { written.push_back(shut); });
+    g.open();
+    g.open();
+    g.close(true);
+    EXPECT_EQ(written, (std::vector<bool>{false, false}));   // the move still waits for the save
+    g.close(true);
+    EXPECT_EQ(written, (std::vector<bool>{false, false, true}));
+}
+
 TEST(ClosesUnderWay, TheNextGameOfTheSameAppWaitsForTheClose) {
     ClosesUnderWay c;
     EXPECT_TRUE(c.waitEnded("com.retroarch", 0));   // nothing closes: no launch is held up

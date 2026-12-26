@@ -1424,6 +1424,9 @@ private:
     // is taken again, so the game is paused again while the menu stays (nano-144's re-freeze).
     void overlayGameHoldAgain();
     overlaypause::Hold mGameHold;     // render thread
+    // The app's input while a close waits for the game's save (NanoOverlayPause.h). Any thread.
+    static void writeDropInput(bool drop);
+    overlaypause::EscGate mEscGate{writeDropInput};
     std::string mGameHoldPkg;         // render thread: who the hold pauses (set when it starts)
     bool mGameLetRun = false;         // render thread: letRun was asked during this hold
     // Whether the game Nano holds is RetroArch: written by the render thread with mGameHold, read by

@@ -10,8 +10,6 @@ overlay rises. The decisions run on the host in tests/unit/test_nano_rescue.py (
 DualFocus.*); this file pins the wiring a host build cannot run: every raise path asks the decision,
 the pad is dropped only for a touch-only menu, the chord keys stay Nano's, and a single screen is as before.
 """
-import re
-
 from tests.unit import test_dual_screen as dual
 
 NANO = dual.NANO
@@ -110,7 +108,7 @@ class DualFocus(dual.Sections):
         text = self.left(OVERLAY)
         rec = dual.function(text, "void NanoMenu::overlayTouchOnlyReconcile() {")
         for cond in ("!mDualPanel", "mSecondaryEglSurfaces.empty()", "mOverlayWallpaper", "!mUiOnPanel",
-                     'property_set("sys.gammaos.nano.drop_input", "1");',
+                     "mEscGate.take();",
                      "mOverlayWallpaper, mRaiseKind, mRaiseFocus.kind))"):
             self.assertIn(cond, rec)
         poll = dual.function(text, "void NanoMenu::overlayPoll() {")
@@ -124,8 +122,28 @@ class DualFocus(dual.Sections):
         self.assertIn("mDualTouchOnly = false;", hide)
 
     def test_nano_does_not_take_the_pad_back_while_a_touch_only_menu_is_up(self):
-        self.assertIn("!mDualTouchOnly &&\n        !android::base::GetBoolProperty(\"sys.gammaos.nano.drop_input\", false))",
+        self.assertIn("!mDualTouchOnly &&\n        !android::base::GetBoolProperty(\"sys.gammaos.nano.drop_input\", false))\n        mEscGate.take();",
                       self.left(OVERLAY))
+
+    def test_a_game_being_closed_gets_its_esc_with_an_app_on_the_second_screen(self):
+        """The once a second look that takes the pad back shut the input gate about a second into the wait for
+        RetroArch's save: the Esc sent again was dropped, and RetroArch was force-stopped without its save.
+        EscGate's rules run on the host (NanoOverlayPause_test.cpp); each wait opens and closes it here."""
+        text = self.left(OVERLAY)
+        waits = (dual.function(text, "void NanoMenu::overlayQuitToHome(bool keepApp) {"),
+                 dual.function(text, "void NanoMenu::overlayCloseRunningApp("),
+                 self.left(NANO + "NanoMenuPS3Folder.cpp"))
+        for wait in waits:
+            esc = wait.index('property_set("sys.gammaos.nano.overlay_esc", "1");')
+            self.assertEqual(wait[:esc].rstrip()[-len("mEscGate.open();"):], "mEscGate.open();")
+            self.assertGreater(wait.index("mEscGate.close("), wait.rindex('"sys.gammaos.nano.overlay_esc", "1"'))
+
+    def test_a_file_move_that_closes_retroarch_gives_the_pad_back_to_the_menu(self):
+        """It left the input gate open: with the launcher up, the pad also reached the app behind it."""
+        move = dual.function(self.left(NANO + "NanoMenuPS3Folder.cpp"), "void NanoMenu::fileCopyThreadFunc(")
+        end = " ".join(move[move.index("mEscGate.close("):].split(";")[0].split())
+        self.assertEqual(end, 'mEscGate.close(property_get_bool("sys.gammaos.nano.show_overlay", false) && '
+                              '!property_get_bool("sys.gammaos.nano.touch_only", false))')
 
     def test_poll_input_ignores_only_the_pad(self):
         poll = self.left(INPUT)

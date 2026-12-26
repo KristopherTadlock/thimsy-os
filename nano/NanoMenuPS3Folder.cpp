@@ -1029,7 +1029,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
             // and again on every tick of the wait below.
             bool held = mGameHeldRetroArch.load();
             overlayPauseRelease(overlaypause::releaseCall(held, false, true, false));
-            property_set("sys.gammaos.nano.drop_input", "0");
+            mEscGate.open();
             property_set("sys.gammaos.nano.overlay_esc", "1");
             for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && isRetroArchRunning(); i++) {
                 // The overlay can also be raised over RetroArch while it quits, and its hold pauses it
@@ -1046,6 +1046,10 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
                 held = heldNow;
                 usleep(100000);
             }
+            // Nano's menu, when it is up, gets the pad back, or whatever is behind it is played along with it.
+            // Not under a touch-only menu: the pad stays with the main screen's game.
+            mEscGate.close(property_get_bool("sys.gammaos.nano.show_overlay", false) &&
+                           !property_get_bool("sys.gammaos.nano.touch_only", false));
             if (isRetroArchRunning()) nanoseam::apps::forceStop("com.retroarch.aarch64");
         }
         return !stopPkgs.empty();

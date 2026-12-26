@@ -438,7 +438,7 @@ class Review52b(dual.Sections):
         # ... before anything takes the controller or pauses the game.
         self.assertIn("if (nanoscreen::touchOnlyWaitsForSecond(nowMs, (long)mSecondWaitSinceMs, swapping)) return;", wait)
         self.assertLess(wait.index("touchOnlyWaitsForSecond("), wait.index("mDualTouchOnly = false;"))
-        self.assertLess(wait.index("touchOnlyWaitsForSecond("), wait.index('property_set("sys.gammaos.nano.drop_input", "1");'))
+        self.assertLess(wait.index("touchOnlyWaitsForSecond("), wait.index("mEscGate.take();"))
         self.assertLess(wait.index("touchOnlyWaitsForSecond("), wait.index("overlayGameHold(overlaypause::kReasonMenu, true);"))
         self.assertLess(wait.index("if (mSecondWaitSinceMs == 0 && swapping) {"), wait.index("mSecondWaitSinceMs = nowMs;"))
         self.assertIn("mSecondWaitSinceMs = 0;", rec[:rec.index("if (!mOverlayWallpaper && !inputGone) {")])
