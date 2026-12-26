@@ -15,7 +15,8 @@ never compared with it, so take a newer version by comparing with a52dec 0.7.4 f
   memory, or what an earlier frame, perhaps a damaged one, had left. Before that, `a52_frame` mixes the
   overlap samples down to the output's channels. Upstream took them for the new frame's channels: where a
   stream changed its channels (stereo to 5.1, mono to stereo), the first block had the last sound on the
-  wrong side, or old sound in it.
+  wrong side, or old sound in it. `a52_init` makes the transform's tables once per process, not again for
+  each decoder: they are shared, and one that was playing got noise while they were made again.
 - `liba52/bit_allocate.c`: `baptab` has more padding at both ends. Upstream's limits (-156 to 147) leave
   out the `lowcomp` of the first bands and `dbknee`; made-up frames read from -158 to 163.
 

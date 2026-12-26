@@ -22,7 +22,9 @@
 #include <stdlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <initializer_list>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -407,4 +409,36 @@ TEST(Ac3DecoderTest, TheEndOfMonoStaysInTheMiddleInStereo) {
     ASSERT_EQ(d.pcm.size(), 2 * kSamples);
     EXPECT_GT(loudest(d.pcm, kSamples, kSamples + kBlock), 100);
     EXPECT_TRUE(sidesAlike(d.pcm, kSamples, 2 * kSamples));
+}
+
+TEST(Ac3DecoderTest, AnotherDecodersStartLeavesOneThatPlaysAlone) {
+    // Two game videos in a row in the ES-DE home: the first one's sound may start only when the second's
+    // already plays. The transform's tables are shared by both.
+    constexpr size_t kFrames = 60;
+    const Frame frame = loudFrame();
+    std::vector<std::vector<int16_t>> alone;
+    Decoder first;
+    for (size_t i = 0; i < kFrames; i++) {
+        first.decode(frame);
+        alone.push_back(first.pcm);
+    }
+
+    Decoder d;
+    std::atomic<bool> stop{false};
+    std::atomic<int> starts{0};
+    std::thread others([&stop, &starts] {
+        while (!stop.load()) {
+            android::NanoAc3 other;
+            if (other.init()) starts++;
+        }
+    });
+    while (starts.load() == 0) std::this_thread::yield();
+    size_t changed = 0;
+    for (size_t i = 0; i < kFrames; i++) {
+        d.decode(frame);
+        if (d.pcm != alone[i]) changed++;
+    }
+    stop.store(true);
+    others.join();
+    EXPECT_EQ(changed, 0u);
 }
