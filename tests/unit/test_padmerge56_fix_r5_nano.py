@@ -88,6 +88,11 @@ static ssize_t fakeRead(int fd, void* out, size_t n) {
 namespace android::nanosys {
 std::vector<std::string> romFolderAliases(const std::string&) { return {}; }
 }
+// Nor which file in an archive, or under which of its names, a game is.
+namespace android::bmap {
+std::string rawPath(const std::string& p) { return p; }
+namespace labels { std::string withoutMember(const std::string& path) { return path; } }
+}  // namespace android::bmap
 
 static std::map<std::string, std::string> gProps;
 int32_t property_get_int32(const char* key, int32_t def) {
