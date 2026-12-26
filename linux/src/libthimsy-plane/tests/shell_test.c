@@ -288,6 +288,8 @@
  *   shade_free      the shader's buffers go 10 s after it was turned off
  *   settings_unreadable  the settings change while the game has no file descriptor left: the shader stays
  *                   as it is, and the change is on screen once they can be read
+ *   shader_first_swap  the thread has looked at the first swap's request, before the first flip makes the
+ *                   context it is compiled in: the shader still comes on, GammaShader/ being there
  *   shader_folder   GammaShader/ deleted, or renamed, and made again during the game is watched again
  *   second_gbm      a second GBM device on the game's fd: the first one, which the shader's buffers are
  *                   on, is destroyed, and they go before it
@@ -5206,11 +5208,9 @@ static void scenario_retarget_atomic_no_lease(void) {
     no_violations();
 }
 
-/* The shader alone over a legacy game, until one of its buffers is flipped. */
-static void shaded_game_start(game* g) {
+/* The shader alone over a legacy game, until one of its buffers is flipped. The settings are written already. */
+static void shaded_game_run(game* g) {
     int i, mark;
-    unsetenv("THIMSY_OVERLAY_SOCK");
-    write_settings(kBuiltinOn);
     game_start(g, 640, 480);
     mark = fk_log_lines();
     for (i = 0; i < 100 && !shaded_flip_seen(g, mark); i++) {
@@ -5218,6 +5218,12 @@ static void shaded_game_start(game* g) {
         sleep_ms(20);
     }
     CHECK(shaded_flip_seen(g, mark), "the shader's scanout buffer is flipped:\n%s", fk_log());
+}
+
+static void shaded_game_start(game* g) {
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    write_settings(kBuiltinOn);
+    shaded_game_run(g);
 }
 
 static void scenario_flip_busy(void) {
@@ -5494,6 +5500,22 @@ static int gamma_watches(int want) {
     int i;
     for (i = 0; i < 150 && __atomic_load_n(&s_gamma_watches, __ATOMIC_ACQUIRE) < want; i++) sleep_ms(20);
     return __atomic_load_n(&s_gamma_watches, __ATOMIC_ACQUIRE);
+}
+
+/* The hook's thread has no once-a-second look here: with GammaShader/ watched it sleeps until it is woken. */
+static void scenario_shader_first_swap(void) {
+    game g;
+    snprintf(s_gamma_dir, sizeof(s_gamma_dir), "%s/GammaShader", s_dir);
+    CHECK(mkdir(s_gamma_dir, 0700) == 0, "the folder: %s", strerror(errno));
+    unsetenv("THIMSY_OVERLAY_SOCK"); /* the shader alone */
+    write_settings(kBuiltinOn);
+    dev_h700();
+    fk_egl_make_game_current();
+    eglSwapBuffers(fk_egl_display(), fk_egl_game_surface()); /* asks for the preset */
+    CHECK(gamma_watches(1) == 1, "the folder is watched");
+    sleep_ms(300); /* the thread has looked, and sleeps: nothing else wakes it from here on */
+    shaded_game_run(&g);
+    no_violations();
 }
 
 static void scenario_shader_folder(void) {
@@ -7562,7 +7584,7 @@ static const scenario kScenarios[] = {
     {"compile_paused", scenario_compile_paused}, {"compile_slow", scenario_compile_slow},
     {"shade_idle", scenario_shade_idle},       {"shade_idle_failed", scenario_shade_idle_failed},
     {"shade_free", scenario_shade_free},       {"settings_unreadable", scenario_settings_unreadable},
-    {"shader_folder", scenario_shader_folder},
+    {"shader_folder", scenario_shader_folder}, {"shader_first_swap", scenario_shader_first_swap},
     {"shade_s2", scenario_shade_s2},
     {"retarget_turn_fd", scenario_retarget_turn_fd},
     {"retarget_turn_fd_copy", scenario_retarget_turn_fd_copy},
