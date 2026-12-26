@@ -292,11 +292,11 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
             title: l.linuxAdoptedNote,
           ),
         ],
-        // The write binds to the drive's path and exact size, and to
-        // its serial only as far as that serial is the card's: with no
-        // serial reported, or a USB reader's serial (the usual Linux
-        // path), a same-size card swapped in since the check would be
-        // erased instead. Say so next to the erase confirmation.
+        // With no serial reported, or a USB reader's (the usual Linux
+        // path), only the kernel's sequence number tells a same-size card
+        // swapped in since the check, and an older kernel has none: that
+        // card would be erased instead. Say so next to the erase
+        // confirmation.
         if (s.cardChecked) ...[
           const SizedBox(height: 12),
           Notice(

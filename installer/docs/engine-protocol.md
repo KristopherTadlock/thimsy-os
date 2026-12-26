@@ -812,7 +812,7 @@ A failed `drivers` ends with the current state:
   `min_card_bytes`, than the image, or leaves under 64 MiB for the games
   drive. Nothing was written.
 - `drive_changed` (`sdcard-write`): the drive is not the size the user
-  confirmed, or it changed (size, serial or node) between the check and the
+  confirmed, or it changed (size, serial, sequence number or node) between the check and the
   write. Nothing was written.
 - `write_failed` (`sdcard-write`, `preseed`): writing the card failed part way, or the
   image file changed while it was being written. The card was erased: its
@@ -830,7 +830,7 @@ A failed `drivers` ends with the current state:
   `thimsy/install.json`; it was kept. The one refusal `--force` answers, so
   offer replacing for this code only.
 
-### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--confirm-serial SERIAL] [--dry-run] --json`
+### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--confirm-serial SERIAL] [--confirm-seq SEQ] [--dry-run] --json`
 Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
 streams the disk image onto the whole drive -- the card's old partition
 tables are zeroed first and the image's first MiB (its MBR and GPT) is
@@ -846,11 +846,15 @@ or WWID, or `null` where the host reports none); the write repeats it as
 `--confirm-serial` (empty when the check reported `null`), so a same-size
 card swapped in at the same path between check and write is
 `drive_changed` before anything is erased (looked at once more after the
-image is hashed, right before the first erase). Where no serial is reported
-(some USB readers show only the reader), that swap cannot be told apart;
-the path and size binding still applies. The check always hashes the
-image it checked and reports that hash as `image_sha256`, pinned or
-not; the app repeats it as `--expect-sha256`, so an image file swapped
+image is hashed, right before the first erase). A USB reader reports no
+serial, or its own for every card, so the check also reports `drive_seq`:
+the kernel's `diskseq`, a new number whenever a card is put in, or `null` on
+a kernel without it. The write repeats it as `--confirm-seq` (empty for
+`null`), and a card swapped in the same reader is `drive_changed` too, as is
+the same card taken out and put back: check it again. Without that number
+such a swap cannot be told apart; the path and size binding still applies.
+The check always hashes the image it checked and reports that hash as
+`image_sha256`, pinned or not; the app repeats it as `--expect-sha256`, so an image file swapped
 since the check is refused too. System
 disks, partitions, fixed internal disks (eMMC included) and drives with
 anything mounted, in swap or held by dm/md/LVM are `drive_protected`; a card
@@ -870,7 +874,7 @@ Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_
 (`--dry-run` runs every pre-write check, the hash included, and reports
 `games_bytes` and the checked image's `image_sha256` (always: the hash
 of the image it checked, whether or not one was pinned) with
-`"dry_run":true`, plus `drive_serial`, `games_adopted`
+`"dry_run":true`, plus `drive_serial`, `drive_seq`, `games_adopted`
 and `bl31_swap_required`, so the app can warn about all three before
 anything is erased; `games_bytes` is the size of the adopted library's
 entry when one is kept). Stages: `check_image` (the dry run, and a write with an

@@ -149,6 +149,9 @@ abstract class Engine {
   /// check reported none; null only when not binding, i.e. the check
   /// itself), so a same-size card swapped in at the same path since
   /// the check is refused (`drive_changed`) before anything is erased.
+  /// [confirmSeq] repeats the check's `drive_seq` the same way: it is new
+  /// whenever a card is put in, so it also tells two cards apart in a USB
+  /// reader, which reports its own serial or none.
   /// Likewise the check always hashes the image it checked and
   /// reports that hash as `image_sha256`, pinned or not, and the
   /// write repeats it as [expectSha256], so an image file swapped
@@ -160,6 +163,7 @@ abstract class Engine {
     required int confirmSize,
     bool dryRun = false,
     String? confirmSerial,
+    String? confirmSeq,
     String? expectSha256,
   });
 

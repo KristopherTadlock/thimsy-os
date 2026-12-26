@@ -493,6 +493,11 @@ class AppState extends ChangeNotifier {
   /// drive, not only its path and size.
   String? _checkedCardSerial;
 
+  /// The disk's sequence number (`drive_seq`) that check reported, repeated
+  /// the same way (`--confirm-seq`): a USB reader has one serial, or none,
+  /// for every card, and only this tells that the card was changed.
+  String? _checkedCardSeq;
+
   /// The image hash (`image_sha256`) that check reported: the engine
   /// always hashes the image it checked, pinned or not, so this is
   /// set by every passed check. The write repeats it
@@ -1296,6 +1301,7 @@ class AppState extends ChangeNotifier {
   void _dropCardApproval() {
     _checkedCardKey = null;
     _checkedCardSerial = null;
+    _checkedCardSeq = null;
     _checkedImageSha = null;
     cardEraseConfirmed = false;
   }
@@ -1352,9 +1358,11 @@ class AppState extends ChangeNotifier {
       return;
     }
     final key = _cardKey;
-    // The write repeats the checked drive's serial (empty when the
-    // check reported none); the check itself binds to nothing.
+    // The write repeats the checked drive's serial and sequence number
+    // (empty when the check reported none); the check itself binds to
+    // nothing.
     final confirmSerial = dryRun ? null : (_checkedCardSerial ?? '');
+    final confirmSeq = dryRun ? null : (_checkedCardSeq ?? '');
     // The write is bound to the image the check hashed. A check that
     // reported no hash approves nothing (below), so this is only a
     // guard: never start a write that would omit --expect-sha256 and
@@ -1379,6 +1387,7 @@ class AppState extends ChangeNotifier {
       confirmSize: size,
       dryRun: dryRun,
       confirmSerial: confirmSerial,
+      confirmSeq: confirmSeq,
       expectSha256: expectSha256,
     );
     _cardHandle = run;
@@ -1406,6 +1415,7 @@ class AppState extends ChangeNotifier {
           } else {
             _checkedCardKey = key;
             _checkedCardSerial = cardRun.result?.str('drive_serial');
+            _checkedCardSeq = cardRun.result?.str('drive_seq');
             _checkedImageSha = sha;
           }
         }

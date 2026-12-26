@@ -207,6 +207,7 @@ class ProcessEngine extends Engine {
     required int confirmSize,
     bool dryRun = false,
     String? confirmSerial,
+    String? confirmSeq,
     String? expectSha256,
   }) => _start([
     'sdcard-write',
@@ -221,6 +222,7 @@ class ProcessEngine extends Engine {
     // Empty is a binding too (the check reported no serial), so only
     // null -- the check itself -- leaves the flag out.
     if (confirmSerial != null) ...['--confirm-serial', confirmSerial],
+    if (confirmSeq != null) ...['--confirm-seq', confirmSeq],
     if (expectSha256 != null) ...['--expect-sha256', expectSha256],
     if (dryRun) '--dry-run',
   ]);

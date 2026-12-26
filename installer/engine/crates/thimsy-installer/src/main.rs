@@ -216,6 +216,11 @@ enum Cmd {
         /// since the check. Empty means the check reported none.
         #[arg(long)]
         confirm_serial: Option<String>,
+        /// The disk sequence number a dry run reported (`drive_seq`); a
+        /// write repeating it refuses a card put into the same reader
+        /// since the check. Empty means the check reported none.
+        #[arg(long)]
+        confirm_seq: Option<String>,
     },
     /// Maintainer tools.
     #[command(subcommand)]
@@ -462,6 +467,7 @@ fn main() {
             expect_sha256,
             dry_run,
             confirm_serial,
+            confirm_seq,
         } => cli::Command::SdcardWrite {
             device,
             image,
@@ -470,6 +476,7 @@ fn main() {
             expect_sha256,
             dry_run,
             confirm_serial,
+            confirm_seq,
         },
     };
     let code = cli::run(&g, cmd, &rep, &mut print);
