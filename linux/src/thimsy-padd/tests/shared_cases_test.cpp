@@ -802,7 +802,9 @@ TEST(SharedCases, EveryDriversButtonsByPosition) {
         n.phys = row["phys"].asString();
         static const std::map<std::string, PadCodes> kFamilies = {{"Standard", PadCodes::Standard},
                                                                  {"XInput", PadCodes::XInput},
-                                                                 {"XboxBtLegacy", PadCodes::XboxBtLegacy}};
+                                                                 {"XboxBtLegacy", PadCodes::XboxBtLegacy},
+                                                                 {"NintendoPrint", PadCodes::NintendoPrint},
+                                                                 {"DirectInput", PadCodes::DirectInput}};
         const std::string family = row["family"].asString();
         ASSERT_TRUE(kFamilies.count(family)) << family;
         const PadCodes fam = padCodesOf(n);
