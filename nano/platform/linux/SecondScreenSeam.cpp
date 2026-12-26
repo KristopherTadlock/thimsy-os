@@ -375,6 +375,15 @@ bool layout(Screen* s) {
     return makeCanvas(s, w, h);
 }
 
+// A frame whose flip was refused, when no newer one follows it (FlipChain::settle): poll runs every loop
+// turn, with the overlay parked over a game too, and never inside a pass.
+void settleLastFrame() {
+    Screen& s = sScreen;
+    if (!s.chain || s.chain->waiting() < 0) return;
+    std::string err;
+    if (!s.chain->settle(nowMs(), &err)) ALOGW("second screen: the last frame: %s", err.c_str());
+}
+
 }  // namespace
 
 namespace nanoseam {
@@ -383,6 +392,7 @@ namespace secondscreen {
 bool available() { return true; }
 
 bool poll(State* out) {
+    settleLastFrame();
     if (sObserver < 0) {
         sObserver = nanocompat::addPropertyObserver(ss::kSecondKey,
                                                     [](std::string_view, std::string_view) { sKeyChanged = true; });

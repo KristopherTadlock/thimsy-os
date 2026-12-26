@@ -139,6 +139,17 @@ TEST(SecondScreen, PicksModes) {
     modes[0].preferred = false;
     EXPECT_EQ(ss::pickMode(modes, false), 0);   // none preferred: the first
     EXPECT_EQ(ss::pickMode({}, false), -1);
+    modes[2].preferred = true;
+    EXPECT_EQ(ss::pickMode(modes, false), 2);   // a panel whose preferred mode is not listed first
+}
+
+// A television that prefers 1080i: never an interlaced mode.
+TEST(SecondScreen, ATelevisionThatPrefersAnInterlacedMode) {
+    std::vector<thimsy::kms::Mode> modes(2);
+    modes[0].width = 1920; modes[0].height = 1080; modes[0].refreshHz = 60;
+    modes[0].preferred = true; modes[0].interlaced = true;
+    modes[1].width = 1280; modes[1].height = 720; modes[1].refreshHz = 60;
+    EXPECT_EQ(ss::pickMode(modes, true), 1);
 }
 
 TEST(SecondScreen, PanelTurnFollowsTheContract) {
@@ -283,6 +294,81 @@ TEST(SecondScreen, FlipChain) {
     for (const std::string& c : k.kmsCalls) EXPECT_EQ(c.find("event"), std::string::npos) << c;
 }
 
+// The Control Center leaves the bottom panel with one black frame, a few ms after its last one: refused,
+// and no present follows while the game runs on. It still goes out, not the older picture for good.
+TEST(SecondScreen, TheLastFrameIsShownWhenNoneFollows) {
+    FakeKms k = litHandheld();
+    ss::Plan p;
+    std::string why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "DSI-1", &p, &why)) << why;
+    const uint32_t fbs[3] = {1, 2, 3};
+    ss::FlipChain chain(3, k.fn(), p, fbs);
+    EXPECT_TRUE(chain.settle(0, &why));        // not lit: nothing
+    ASSERT_TRUE(chain.present(&why)) << why;
+    ASSERT_TRUE(chain.present(&why)) << why;   // the dashboard's last frame, queued
+    ASSERT_TRUE(chain.present(&why)) << why;   // the black one, refused
+    ASSERT_EQ(chain.waiting(), 2);
+    EXPECT_TRUE(chain.settle(1000, &why));     // seen: a newer frame may still come
+    EXPECT_TRUE(chain.settle(1099, &why));
+    EXPECT_EQ(k.kmsCalls.size(), 2u);
+    EXPECT_TRUE(chain.settle(1100, &why));     // the one before is still queued: it waits on
+    EXPECT_EQ(chain.waiting(), 2);
+    k.vblank();
+    EXPECT_TRUE(chain.settle(1350, &why));     // seen again
+    EXPECT_TRUE(chain.settle(1600, &why));
+    EXPECT_EQ(chain.waiting(), -1);
+    EXPECT_EQ(chain.queued(), 2);
+    EXPECT_TRUE(chain.settle(5000, &why));     // out: nothing more to send
+    k.vblank();
+    EXPECT_EQ(k.crtcState[85].fb, 3u);
+    EXPECT_EQ(k.kmsCalls, std::vector<std::string>({"setcrtc 85 fb 1 conn 170 480x640", "flip 85 fb 2",
+                                                    "flip 85 fb 3"}));
+}
+
+// A menu in motion: the next frame takes the refused one's place, and settle sends nothing between, or
+// every frame after it would be refused in its turn and shown late.
+TEST(SecondScreen, WhileFramesComeTheLastFrameIsNotSentBetween) {
+    FakeKms k = litHandheld();
+    ss::Plan p;
+    std::string why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "DSI-1", &p, &why)) << why;
+    const uint32_t fbs[3] = {1, 2, 3};
+    ss::FlipChain chain(3, k.fn(), p, fbs);
+    ASSERT_TRUE(chain.present(&why)) << why;
+    ASSERT_TRUE(chain.present(&why)) << why;
+    for (int64_t now = 1000; now < 1400; now += 33) {   // a pass every second turn, no vblank yet
+        ASSERT_TRUE(chain.present(&why)) << why;
+        EXPECT_TRUE(chain.settle(now, &why));
+        EXPECT_TRUE(chain.settle(now + 16, &why));
+        EXPECT_EQ(chain.waiting(), 2);
+    }
+    k.vblank();
+    EXPECT_TRUE(chain.settle(1412, &why));
+    EXPECT_EQ(k.kmsCalls.size(), 2u);
+    ASSERT_TRUE(chain.present(&why)) << why;            // the newest frame, at once
+    EXPECT_EQ(chain.queued(), 2);
+    EXPECT_EQ(k.kmsCalls.size(), 3u);
+}
+
+// The game ended and its lease went with the frame still waiting: told once, not tried for ever.
+TEST(SecondScreen, ALastFrameTheLeaseNoLongerTakesIsGivenUp) {
+    FakeKms k = litHandheld();
+    ss::Plan p;
+    std::string why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "DSI-1", &p, &why)) << why;
+    const uint32_t fbs[3] = {1, 2, 3};
+    ss::FlipChain chain(3, k.fn(), p, fbs);
+    ASSERT_TRUE(chain.present(&why)) << why;
+    ASSERT_TRUE(chain.present(&why)) << why;
+    ASSERT_TRUE(chain.present(&why)) << why;
+    k.crtcState.erase(85);
+    EXPECT_TRUE(chain.settle(1000, &why));
+    EXPECT_FALSE(chain.settle(1200, &why));
+    EXPECT_NE(why.find("PAGE_FLIP 85"), std::string::npos) << why;
+    EXPECT_EQ(chain.waiting(), -1);
+    EXPECT_TRUE(chain.settle(1400, &why));
+}
+
 TEST(SecondScreen, AFailedModesetIsReported) {
     FakeKms k = litHandheld();
     ss::Plan p;
@@ -302,6 +388,8 @@ TEST(SecondScreen, TheHomeWantsTheOtherKindOfScreen) {
     EXPECT_TRUE(panel.mainIsMonitor);
     EXPECT_NE(panel.id, 0u);
     EXPECT_NE(ss::homeWant("DSI-1", true, true, 1).id, panel.id);   // after a splash: made again
+    // Main Screen changed: the other screen is the second one now, and its surface is made anew.
+    EXPECT_NE(ss::homeWant("HDMI-A-1", true, false, 0).id, panel.id);
     EXPECT_TRUE(ss::homeWant("HDMI-A-1", true, false, 0).on);       // the monitor beside the panel
     EXPECT_FALSE(ss::homeWant("HDMI-A-1", true, true, 0).on);       // the same kind as the main screen
     EXPECT_FALSE(ss::homeWant("DSI-1", false, true, 0).on);         // the home is not shown

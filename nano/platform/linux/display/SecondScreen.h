@@ -37,8 +37,9 @@
 //   itself (direct).
 // - FlipChain: the three buffers. The first frame is a modeset (SETCRTC); later ones are flips with no
 //   event (the home reads its own flips' events from the same descriptor, drmDrainPageFlipEvents). A
-//   flip refused with EBUSY means the last one is still queued: the frame waits and goes out with the
-//   next present, so the home never waits on the second screen.
+//   flip refused with EBUSY means the last one is still queued: the frame waits, and the next present's
+//   frame takes its place, so the home never waits on the second screen. When no present follows (the
+//   Control Center's black frame as it leaves, a closed menu's last one), settle() sends it.
 #pragma once
 
 #include <stdint.h>
@@ -182,6 +183,9 @@ class MainTarget {
 class FlipChain {
  public:
     static constexpr int kSlots = 3;
+    // How long a refused frame waits for a newer one before settle() sends it: longer than any gap
+    // between the frames of a menu in motion, whose next frame a flip sent before it would only delay.
+    static constexpr int64_t kSettleMs = 100;
 
     FlipChain(int fd, thimsy::kms::IoctlFn io, const Plan& plan, const uint32_t (&fbIds)[kSlots]);
 
@@ -191,6 +195,10 @@ class FlipChain {
     // Shows target()'s frame: the modeset for the first, else a flip (EBUSY: it waits for the next
     // present). false with *err when the modeset or a flip is refused for another reason.
     bool present(std::string* err);
+    // Once a loop turn, outside a pass: sends the frame that waits once kSettleMs went by with no
+    // present since it was first seen here. Nothing is asked of the kernel otherwise. false with *err
+    // as present()'s.
+    bool settle(int64_t nowMs, std::string* err);
     // The CRTC turned off (the frame on it is never shown again).
     void off();
     bool lit() const { return lit_; }
@@ -206,7 +214,8 @@ class FlipChain {
     bool lit_ = false;
     int shown_ = -1;    // on the screen
     int queued_ = -1;   // flipped, not yet known to be on the screen
-    int waiting_ = -1;  // drawn, its flip refused (EBUSY): goes out at the next present
+    int waiting_ = -1;  // drawn, its flip refused (EBUSY): goes out at the next present or settle
+    int64_t waitSeenMs_ = -1;   // when settle() first saw it wait; -1: not yet
 };
 
 }  // namespace secondscreen
