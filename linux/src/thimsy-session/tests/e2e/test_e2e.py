@@ -1418,6 +1418,10 @@ class BluetoothCardFollows(SessionCase):
 
     def test_a_dead_forwarder_gives_the_sound_back(self):
         self.card_becomes("1", "the built-in card at start")
+        # The session hears its own start's keys (sys.thimsy.display.docked) after it began: one of them
+        # would choose the card in place of the sink's key. An answer comes after what was there before it.
+        self.set_prop("sys.thimsy.session.request", "1:dance")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("1:error:unknown"), what="an answer")
         self.set_prop("sys.thimsy.audio.a2dp", "1")
         self.card_becomes("7", "the Bluetooth card once a sink is connected")
         self.logs("AudioCard: card 7 (a Bluetooth sink is connected), after sys.thimsy.audio.a2dp changed")
