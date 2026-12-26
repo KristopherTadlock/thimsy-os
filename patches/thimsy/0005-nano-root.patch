@@ -11806,10 +11806,10 @@ index 00000000000..e7953199211
 +}  // namespace nanogate
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
 new file mode 100644
-index 00000000000..08ac5fb4233
+index 00000000000..2a7dcaac6f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
-@@ -0,0 +1,1246 @@
+@@ -0,0 +1,1282 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12703,6 +12703,42 @@ index 00000000000..08ac5fb4233
 +    std::mutex mMutex;
 +    std::condition_variable mEnded;
 +    std::multiset<std::string> mPkgs;   // guarded by mMutex
++};
++
++// The app's input (sys.gammaos.nano.drop_input) while a game that is being closed saves on its Esc. The gate
++// drops an injected Esc like any key, so a close opens it and keeps it open until the game has gone: the Esc
++// is sent again at 1.5 s and 3.5 s, and a game that never gets one is force-stopped without its save.
++// Meanwhile Nano's menu is still up, and whatever takes the pad back for it (the once a second look while an
++// app is on the second screen, a touch-only menu that ends) must not shut the gate. The property is written
++// under the mutex, so a take cannot land just after the open. Any thread.
++class EscGate {
++ public:
++    explicit EscGate(std::function<void(bool shut)> write) : mWrite(std::move(write)) {}
++
++    void open() {   // before the first Esc
++        std::lock_guard<std::mutex> lk(mMutex);
++        mWaits++;
++        mWrite(false);
++    }
++    void close(bool shut) {   // the game has gone, or its time is up; shut: Nano's menu keeps the pad
++        std::lock_guard<std::mutex> lk(mMutex);
++        if (mWaits > 0) mWaits--;
++        if (shut && mWaits == 0) mWrite(true);
++    }
++    // Nano takes the pad from the app. False, and nothing written, while a game still saves.
++    bool take() {
++        std::lock_guard<std::mutex> lk(mMutex);
++        if (mWaits > 0) return false;
++        mWrite(true);
++        return true;
++    }
++
++ private:
++    std::mutex mMutex;
++    std::function<void(bool shut)> mWrite;
++    // Guarded by mMutex: a quit can wait for the same game as the next launch or as a file move. The last to
++    // end decides, so each says for itself whether the menu keeps the pad.
++    int mWaits = 0;
 +};
 +
 +// What the worker does to the game, one driver at a time: the firmware's binder calls, am start,
