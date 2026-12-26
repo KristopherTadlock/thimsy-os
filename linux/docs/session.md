@@ -1670,6 +1670,13 @@ published under its own id, which Nano no longer waits for) and the new one star
 A third before that drops the second, published as `not_started`. Nano's launcher sends one at a
 time; this covers a Nano restarted mid-compile.
 
+**A kill that does not take.** A shaderc that reads from a failing drive, or through a link to a share
+that does not answer, waits in the kernel, and SIGKILL ends it only when that wait does. 5 s after the
+kill its job gets its result all the same (`timed_out`, `out_of_memory`, or `signalled 9` for a
+replaced one), and the next job may start, in the cgroup `shaderc-2` while the first is still held, so
+its memory limit stays. With two such processes left a job is `not_started` at once, until one has
+gone. A compile that a crashed session left is killed at the next start, through its cgroup.
+
 **The limits** (4.10):
 
 - Its own cgroup, `/sys/fs/cgroup/thimsy/shaderc`, beside the launches (`io/Cgroup.h`'s

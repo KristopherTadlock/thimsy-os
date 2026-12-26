@@ -85,6 +85,11 @@ class SystemShaderCompileIo : public ShaderCompileIo {
         : ctx_(ctx), fake_(ctx.fakeHw()), tree_(ctx.path(launch::kCgroupMount), ctx.fakeHw()) {}
 
     bool prepare(std::string* err) override {
+        // A compile that a crashed session left has nobody to end it at its time limit.
+        for (const char* name : kCgroupNames) {
+            std::string ignored;   // no such cgroup, nearly always
+            tree_.kill(tree_.helperDir(name), &ignored);
+        }
         const std::string dir = ctx_.path(ls::kRunDir);
         if (!kRunAsNano || fake_) {
             if (makeDirs(dir, 0755)) return true;
@@ -126,9 +131,12 @@ class SystemShaderCompileIo : public ShaderCompileIo {
         dir_.clear();
         *limited = false;
         if (!tree_.ensureMounted(ctx_.path("/proc/self/mounts"), err)) return false;
-        if (!tree_.makeHelper(kCgroupName, memoryMax, limited, err)) return false;
-        dir_ = tree_.helperDir(kCgroupName);
-        return true;
+        for (const char* name : kCgroupNames) {
+            if (!tree_.makeHelper(name, memoryMax, limited, err)) continue;   // a killed one is still in it
+            dir_ = tree_.helperDir(name);
+            return true;
+        }
+        return false;
     }
 
     pid_t start(const CompileJob& job, bool idle, Services::ExitFn onExit) override {
@@ -272,8 +280,7 @@ std::string ShaderCompileModule::onRequest(Context& ctx, const Request& r) {
         haveNext_ = true;
         if (!killSent_) {
             ctx.log("job " + std::to_string(id) + " replaces job " + std::to_string(id_));
-            killSent_ = true;
-            io_->kill(pid_);
+            sendKill(ctx);
         }
         return "ok";
     }
@@ -282,6 +289,14 @@ std::string ShaderCompileModule::onRequest(Context& ctx, const Request& r) {
 }
 
 void ShaderCompileModule::begin(Context& ctx, const CompileJob& job, unsigned long id) {
+    if (stuck_ >= kStuckMax) {
+        ctx.log("job " + std::to_string(id) + " not started: " + std::to_string(stuck_) +
+                " killed shaderc processes have not gone");
+        CompileEnd e;
+        e.how = Ended::NotStarted;
+        publish(ctx, id, e);
+        return;
+    }
     id_ = id;
     killedFor_ = Ended::Exited;
     killSent_ = false;
@@ -310,24 +325,35 @@ void ShaderCompileModule::begin(Context& ctx, const CompileJob& job, unsigned lo
     ctx.setTimerIn(kTick, kTickMs);
 }
 
+void ShaderCompileModule::sendKill(Context& ctx) {
+    killSent_ = true;
+    killedAt_ = ctx.now();
+    io_->kill(pid_);
+}
+
 void ShaderCompileModule::onTimer(Context& ctx, int id) {
     if (id != kTick || pid_ <= 0) return;
     if (!killSent_) {
         if (ctx.now() - startedAt_ >= timeoutMs_) {
             ctx.log("job " + std::to_string(id_) + ": shaderc passed " + std::to_string(timeoutMs_ / 1000) + " s");
             killedFor_ = Ended::TimedOut;
-            killSent_ = true;
-            io_->kill(pid_);
+            sendKill(ctx);
         } else if (!limited_) {
             const long kb = io_->rssKb(pid_);
             if (kb > memoryKb_) {
                 ctx.log("job " + std::to_string(id_) + ": shaderc's RSS " + std::to_string(kb) + " KiB passed " +
                         std::to_string(memoryKb_) + " KiB");
                 killedFor_ = Ended::OutOfMemory;
-                killSent_ = true;
-                io_->kill(pid_);
+                sendKill(ctx);
             }
         }
+    } else if (ctx.now() - killedAt_ >= kKillWaitMs) {
+        // It waits in the kernel, for a failing drive or a share that does not answer. Nothing of
+        // shaderc runs again, so its job ends here and the next one need not wait for the drive.
+        ctx.log("job " + std::to_string(id_) + ": killed shaderc " + std::to_string(pid_) + " has not gone");
+        stuck_++;
+        finish(ctx, endOf(SIGKILL, killedFor_, false));
+        return;
     }
     const bool idle = ctx.gamePgid() > 0;
     if (idle != idle_) {
@@ -338,12 +364,20 @@ void ShaderCompileModule::onTimer(Context& ctx, int id) {
 }
 
 void ShaderCompileModule::ended(Context& ctx, pid_t pid, int waitStatus) {
-    if (pid != pid_) return;
-    ctx.cancelTimer(kTick);
+    if (pid != pid_) {   // one given up on: its job has its result already
+        if (stuck_ > 0) stuck_--;
+        ctx.log("killed shaderc " + std::to_string(pid) + " has gone");
+        return;
+    }
     const long ooms = io_->oomKills();
     const bool oom = oomBase_ >= 0 && ooms > oomBase_;
     // A replaced job reads as signalled: Nano no longer waits for its id.
-    const CompileEnd end = endOf(waitStatus, killedFor_, oom);
+    finish(ctx, endOf(waitStatus, killedFor_, oom));
+}
+
+// The running job has ended: its result, and the job that waited for it.
+void ShaderCompileModule::finish(Context& ctx, const CompileEnd& end) {
+    ctx.cancelTimer(kTick);
     pid_ = -1;
     io_->removeCgroup();
     publish(ctx, id_, end);
