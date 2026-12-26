@@ -274,6 +274,13 @@
  *                   screen once it is compiled, with no frame of the game's
  *   compile_slow    a preset that takes over 2 s to compile, chosen in the Quick Menu over the paused
  *                   game: the overlay's heartbeats wait meanwhile, and the menu and the pause stay
+ *   shade_idle      a shader on, and the hook's thread asleep: not 30 wakes a second for the whole game,
+ *                   nor when the game's SDL draws the shader itself
+ *   shade_idle_failed  the same for a preset that cannot be read, from two seconds after the start
+ *   shade_free      the shader's buffers go 10 s after it was turned off
+ *   settings_unreadable  the settings change while the game has no file descriptor left: the shader stays
+ *                   as it is, and the change is on screen once they can be read
+ *   shader_folder   GammaShader/ deleted, or renamed, and made again during the game is watched again
  *   second_gbm      a second GBM device on the game's fd: the first one, which the shader's buffers are
  *                   on, is destroyed, and they go before it
  *
@@ -292,6 +299,7 @@
  */
 #define _GNU_SOURCE
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -299,10 +307,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -5179,6 +5190,164 @@ static void scenario_compile_slow(void) {
     no_violations();
 }
 
+/* How often every other thread of this process has gone to sleep so far. */
+static long other_threads_sleeps(void) {
+    const long self = (long)syscall(SYS_gettid);
+    DIR* d = opendir("/proc/self/task");
+    struct dirent* e;
+    long total = 0;
+    CHECK(d != NULL, "cannot list the threads: %s", strerror(errno));
+    while (d != NULL && (e = readdir(d)) != NULL) {
+        char path[320], line[256];
+        long n;
+        FILE* f;
+        if (e->d_name[0] == '.' || atol(e->d_name) == self) continue;
+        snprintf(path, sizeof(path), "/proc/self/task/%s/status", e->d_name);
+        f = fopen(path, "r");
+        if (f == NULL) continue;
+        while (fgets(line, sizeof(line), f) != NULL)
+            if (sscanf(line, "voluntary_ctxt_switches: %ld", &n) == 1) total += n;
+        fclose(f);
+    }
+    if (d != NULL) closedir(d);
+    return total;
+}
+
+static const char kOtherBuiltinOn[] = "persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=lcd3x\n";
+
+static void scenario_shade_idle(void) {
+    game g;
+    long before, slept;
+    dev_h700();
+    shaded_game_start(&g);
+    sleep_ms(300);
+    before = other_threads_sleeps();
+    sleep_ms(1000);
+    slept = other_threads_sleeps() - before;
+    CHECK(slept < 15, "a shader on, nothing due: %ld wakes in a second", slept);
+
+    thimsy_plane_shade_owned(1);
+    write_settings(kOtherBuiltinOn);
+    sleep_ms(300);
+    before = other_threads_sleeps();
+    sleep_ms(1000);
+    slept = other_threads_sleeps() - before;
+    CHECK(slept < 15, "SDL draws the shader: %ld wakes in a second", slept);
+    no_violations();
+}
+
+static void scenario_shade_idle_failed(void) {
+    game g;
+    char path[700];
+    long before = 0, slept;
+    int i;
+    unsetenv("THIMSY_OVERLAY_SOCK"); /* the shader alone */
+    write_custom_bundle("surface");
+    snprintf(path, sizeof(path), "%s/cache/%s/manifest", s_dir, BUNDLE_KEY);
+    write_text_file(path, "not a manifest\n");
+    write_settings(kCustomOn);
+    dev_h700();
+    game_start(&g, 640, 480);
+    for (i = 0; i < 240; i++) { /* over 3.8 s, the last of them counted */
+        if (i == 180) before = other_threads_sleeps();
+        game_flip(&g, i, EVENT);
+        sleep_ms(16);
+    }
+    slept = other_threads_sleeps() - before;
+    CHECK(shows_game(&g), "the preset fails, and the game is shown as it is:\n%s", fk_log());
+    CHECK(slept < 15, "%ld wakes in the last second", slept);
+    no_violations();
+}
+
+static void scenario_shade_free(void) {
+    game g;
+    int64_t off, took;
+    int i;
+    dev_h700();
+    shaded_game_start(&g);
+    CHECK(fk_gbm_live_bos() > 0, "the shader has its buffers");
+    write_settings(kShaderOff);
+    off = mono_ns();
+    for (i = 0; fk_gbm_live_bos() > 0 && mono_ns() - off < 14000000000LL; i++) {
+        if (i % 60 == 0) fk_log_clear();
+        game_flip(&g, i, EVENT);
+        sleep_ms(16);
+    }
+    took = (mono_ns() - off) / 1000000;
+    CHECK(fk_gbm_live_bos() == 0 && took > 9000, "freed %lld ms after it went off", (long long)took);
+    CHECK(shows_game(&g), "and the game's own frames are shown");
+    no_violations();
+}
+
+static void scenario_settings_unreadable(void) {
+    struct rlimit was, low;
+    game g;
+    char path[600], tmp[620];
+    int held[64], n = 0, i;
+    dev_h700();
+    shaded_game_start(&g);
+    sleep_ms(100);
+    snprintf(path, sizeof(path), "%s/persist.props", s_dir);
+    snprintf(tmp, sizeof(tmp), "%s.next", path);
+    write_text_file(tmp, kOtherBuiltinOn);
+
+    CHECK(getrlimit(RLIMIT_NOFILE, &was) == 0, "the limit: %s", strerror(errno));
+    low = was;
+    low.rlim_cur = 64;
+    CHECK(setrlimit(RLIMIT_NOFILE, &low) == 0, "a low limit: %s", strerror(errno));
+    while (n < 64 && (held[n] = open("/dev/null", O_RDONLY | O_CLOEXEC)) >= 0) n++;
+    CHECK(n < 64 && errno == EMFILE, "no descriptor is left (%d taken)", n);
+    fk_log_clear();
+    CHECK(rename(tmp, path) == 0, "the settings change: %s", strerror(errno));
+    sleep_ms(400);
+    CHECK(fk_log_count("setcrtc") == 0 && !shows_game(&g), "the shader stays on screen:\n%s", fk_log());
+
+    for (i = 0; i < n; i++) close(held[i]);
+    setrlimit(RLIMIT_NOFILE, &was);
+    for (i = 0; i < 150 && fk_log_count("setcrtc") < 2; i++) sleep_ms(20);
+    CHECK(fk_log_count("setcrtc") == 2 && !shows_game(&g), "read again by itself, and the new shader shown:\n%s", fk_log());
+    no_violations();
+}
+
+/* The hook watches GammaShader/ by its fixed path, which a test may not make: once s_gamma_dir is set, that
+ * watch goes on a folder of the scenario's own. The program's definition comes before the C library's. */
+static char s_gamma_dir[600];
+static int s_gamma_watches;
+
+int inotify_add_watch(int fd, const char* name, uint32_t mask) {
+    const int gamma = s_gamma_dir[0] != '\0' && strcmp(name, "/data/media/0/GammaShader") == 0;
+    const int wd = (int)syscall(SYS_inotify_add_watch, fd, gamma ? s_gamma_dir : name, mask);
+    if (gamma && wd >= 0) __atomic_add_fetch(&s_gamma_watches, 1, __ATOMIC_ACQ_REL);
+    return wd;
+}
+
+static int gamma_watches(int want) {
+    int i;
+    for (i = 0; i < 150 && __atomic_load_n(&s_gamma_watches, __ATOMIC_ACQUIRE) < want; i++) sleep_ms(20);
+    return __atomic_load_n(&s_gamma_watches, __ATOMIC_ACQUIRE);
+}
+
+static void scenario_shader_folder(void) {
+    game g;
+    char old[620];
+    snprintf(s_gamma_dir, sizeof(s_gamma_dir), "%s/GammaShader", s_dir);
+    CHECK(mkdir(s_gamma_dir, 0700) == 0, "the folder: %s", strerror(errno));
+    dev_h700();
+    shaded_game_start(&g);
+    CHECK(gamma_watches(1) == 1, "watched from the start");
+    CHECK(rmdir(s_gamma_dir) == 0, "deleted: %s", strerror(errno));
+    sleep_ms(200);
+    CHECK(mkdir(s_gamma_dir, 0700) == 0, "made again: %s", strerror(errno));
+    CHECK(gamma_watches(2) == 2, "and watched again (%d)", gamma_watches(2));
+
+    snprintf(old, sizeof(old), "%s.old", s_gamma_dir);
+    CHECK(rename(s_gamma_dir, old) == 0, "renamed: %s", strerror(errno));
+    sleep_ms(200);
+    CHECK(mkdir(s_gamma_dir, 0700) == 0, "a new one in its place: %s", strerror(errno));
+    CHECK(gamma_watches(3) == 3, "the new one is watched, not the old (%d)", gamma_watches(3));
+    no_violations();
+}
+
 /* Swaps and flips until a swap was drawn over (path S2: the pass before the real swap). */
 static int s2_drawn(game* g, int tries) {
     int i;
@@ -7219,6 +7388,9 @@ static const scenario kScenarios[] = {
     {"retarget_other_tv", scenario_retarget_other_tv},
     {"mode_refused", scenario_mode_refused},   {"second_gbm", scenario_second_gbm},
     {"compile_paused", scenario_compile_paused}, {"compile_slow", scenario_compile_slow},
+    {"shade_idle", scenario_shade_idle},       {"shade_idle_failed", scenario_shade_idle_failed},
+    {"shade_free", scenario_shade_free},       {"settings_unreadable", scenario_settings_unreadable},
+    {"shader_folder", scenario_shader_folder},
     {"shade_s2", scenario_shade_s2},
     {"retarget_turn_fd", scenario_retarget_turn_fd},
     {"retarget_turn_fd_copy", scenario_retarget_turn_fd_copy},

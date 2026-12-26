@@ -83,6 +83,8 @@ TEST_ENV = THIMSY_SHADE_FIXTURES=$(SRC)/tests/fixtures THIMSY_SHADE_BUILTIN=$(SR
 	ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
 GL_LIBS := -lEGL -lGLESv2
+# The call core_test can make fail (its __wrap_open).
+CORE_WRAP := -Wl,--wrap=open
 # The calls grid_gl_test can make the driver refuse (its __wrap_ functions).
 GRID_GL_WRAP := -Wl,--wrap=glTexImage2D,--wrap=glFenceSync,--wrap=glGetError
 GL_TEST_ENV = THIMSY_SHADE_BUILTIN=$(SRC)/../thimsy-shaders/builtin LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe EGL_PLATFORM=surfaceless ASAN_OPTIONS=detect_leaks=0 \
@@ -138,7 +140,7 @@ $(O)/rel/libthimsy-shade.a: $(CORE_NAMES:%=$(O)/rel/%.o) $(NANO_NAMES:%=$(O)/rel
 $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(NANO_NAMES:%=$(O)/asan/nano/%.o) \
 		$(IO_NAMES:%=$(O)/asan/%.o) | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(LIBS) -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(CORE_WRAP) $(LIBS) -o $@
 
 # Each part has its own target, in this order, so a part that fails to build does not stop the ones
 # before it. make -k check runs every part.

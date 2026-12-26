@@ -11,15 +11,18 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
 #include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "thimsy/shade_core.h"
 #include "thimsy/shade_gl.h"
 #include "thimsy/shade_grid.h"
+#include "thimsy/shade_store.h"
 #include "border_frame.h"
 #include "core/text.h"
 #include "io/bundle_internal.h"
@@ -368,6 +371,78 @@ static void test_store_rules(void) {
     ts_store_set(&st, key, "2");
     got = ts_store_get(&st, key);
     CHECK(got && strcmp(got, "2") == 0 && st.dropped == 2, "a full store still takes a new value for a key it holds");
+}
+
+/* The Makefile sends the library's open() here: a path that ends in s_refused fails with s_refused_errno. */
+static const char* s_refused;
+static int s_refused_errno;
+int __real_open(const char* path, int flags, ...);
+int __wrap_open(const char* path, int flags, ...);
+
+int __wrap_open(const char* path, int flags, ...) {
+    const size_t n = strlen(path);
+    const size_t k = s_refused != NULL ? strlen(s_refused) : 0;
+    if (k != 0 && n >= k && strcmp(path + n - k, s_refused) == 0) {
+        errno = s_refused_errno;
+        return -1;
+    }
+    return __real_open(path, flags); /* the library only reads: no mode */
+}
+
+static void put_file(const char* dir, const char* name, const char* text) {
+    char path[1024];
+    FILE* f;
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    f = fopen(path, "w");
+    CHECK(f != NULL && fputs(text, f) >= 0, "cannot write %s", path);
+    if (f != NULL) fclose(f);
+}
+
+/* A key that cannot be read for a moment is not a key that is not set (the hook then keeps what it has);
+ * a key that is missing, or too long for the store, is, or the hook would read again for ever. */
+static void test_store_load(void) {
+    static const struct {
+        const char* name;
+        int err;
+    } kRefused[] = {{"/persist.props", EMFILE},
+                    {"/sys.thimsy.shader.bundle", EMFILE},
+                    {"/sys.thimsy.game.package", ENFILE},
+                    {"/sys.gammaos.nano.app_launched", ENOMEM}};
+    static ts_store st;
+    static char big[TS_STORE_VALUE_MAX + 1];
+    char dir[] = "/tmp/ts-store-XXXXXX";
+    char persist[1024], path[1024];
+    const char* got;
+    size_t i;
+    if (mkdtemp(dir) == NULL) {
+        CHECK(0, "no folder for the store's files");
+        return;
+    }
+    snprintf(persist, sizeof(persist), "%s/persist.props", dir);
+    put_file(dir, "persist.props", "persist.gammaos.shader.type=custom-gl\n");
+    put_file(dir, "sys.thimsy.shader.bundle", "surface:0123456789abcdef0123456789abcdef");
+    put_file(dir, "sys.thimsy.game.package", "org.ppsspp.ppsspp");
+    CHECK(ts_store_load(&st, persist, dir) && st.count == 3, "read, with a key that is not set (%d keys)", st.count);
+    put_file(dir, "sys.gammaos.nano.app_launched", "1");
+    CHECK(ts_store_load(&st, persist, dir) && st.count == 4, "all of them (%d keys)", st.count);
+    for (i = 0; i < sizeof(kRefused) / sizeof(kRefused[0]); i++) {
+        s_refused = kRefused[i].name;
+        s_refused_errno = kRefused[i].err;
+        CHECK(!ts_store_load(&st, persist, dir), "%s cannot be read now: said so", kRefused[i].name);
+    }
+    s_refused = NULL;
+    memset(big, 'x', sizeof(big) - 1);
+    put_file(dir, "sys.thimsy.shader.bundle", big);
+    CHECK(ts_store_load(&st, persist, dir) && ts_store_get(&st, "sys.thimsy.shader.bundle") == NULL, "a value too long");
+    got = ts_store_get(&st, "sys.gammaos.nano.app_launched");
+    CHECK(got && strcmp(got, "1") == 0, "and the others are read");
+
+    remove(persist);
+    for (i = 0; ts_store_sys_keys[i]; i++) {
+        snprintf(path, sizeof(path), "%s/%s", dir, ts_store_sys_keys[i]);
+        remove(path);
+    }
+    CHECK(rmdir(dir) == 0, "the folder is left behind: %s", dir);
 }
 
 /* Each switch by its own key, and the fields that are copied as they are. */
@@ -1487,6 +1562,7 @@ int main(void) {
     run_fixture("rotation_cases.txt", rotation_line);
     test_store();
     test_store_rules();
+    test_store_load();
     test_settings_fields();
     test_settings_rules();
     test_manifest_rules();
