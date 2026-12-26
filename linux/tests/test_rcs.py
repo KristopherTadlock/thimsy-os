@@ -170,6 +170,18 @@ note=
 { printf '%s\t%s' "$tool" "$note"; for a in "$@"; do printf '\t%s' "$a"; done
   printf '\n'; } >> "$THIMSY_FAKE_LOG"
 [ -n "$note" ] && exit 1
+# A daemon that stays: stay puts it in the fake /proc under its own pid, run_on
+# lasts until TERM (or until the test's folder goes).
+stay() {
+	mkdir -p "$R/proc/$$"
+	printf '%s\n' "$tool" > "$R/proc/$$/comm"
+	trap 'rm -rf "$R/proc/$$"; exit 0' TERM
+}
+run_on() {
+	while [ -d "$R/proc/$$" ]; do
+		sleep 0.1
+	done
+}
 case $tool in
 tcpsvd | umount | fsync)
 	# THIMSY_FAKE_FAIL=tcpsvd: it cannot listen; =umount: the unbind fails; =fsync: a write error.
@@ -249,8 +261,21 @@ dbus-daemon)
 	case " ${THIMSY_FAKE_FAIL:-} " in
 	*" dbus "*) exit 1 ;;
 	esac
+	stay
 	mkdir -p "$R/run/dbus"
 	: > "$R/run/dbus/system_bus_socket"
+	run_on
+	;;
+bluetoothd)
+	# THIMSY_FAKE_FAIL=bluetoothd: it says why and ends at once.
+	case " ${THIMSY_FAKE_FAIL:-} " in
+	*" bluetoothd "*)
+		echo "the fake bluetoothd cannot work" >&2
+		exit 1
+		;;
+	esac
+	stay
+	run_on
 	;;
 dropbearkey)
 	while [ "$#" -gt 1 ]; do
@@ -3682,6 +3707,56 @@ class TestD35Bluetooth(WorldCase):
         self.assertNotIn("bluetoothd", [t for t, _ in self.daemon_calls()])
         self.assertIn("the D-Bus system bus did not start", self.w.read("dev/kmsg"))
         self.assertFalse((self.w.root / "run/dbus-daemon.pid").exists())
+
+    def running(self) -> List[str]:
+        """The daemons in the fake /proc."""
+        return sorted(p.read_text(encoding="utf-8").strip()
+                      for p in (self.w.root / "proc").glob("[0-9]*/comm"))
+
+    def test_a_bluetoothd_that_ends_at_once_is_a_failed_start(self) -> None:
+        # Nano then knows that On did nothing, and On again tries again: nothing is left running,
+        # and what bluetoothd said is kept.
+        self.device("true", "1")
+        r = self.w.run(self.D35, "start", check=False, env={"THIMSY_FAKE_FAIL": "bluetoothd"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("bluetoothd ended at its start (see /run/thimsy/log/bluetoothd.log)",
+                      self.w.read("dev/kmsg"))
+        self.assertNotIn("D-Bus and bluetoothd started", self.w.boot_log())
+        self.assertIn("the fake bluetoothd cannot work", self.w.read("run/thimsy/log/bluetoothd.log"))
+        self.assertEqual(self.running(), [])
+        self.assertEqual(sorted(p.name for p in (self.w.root / "run").glob("*.pid")), [])
+        self.w.run(self.D35, "start")
+        self.assertEqual(self.running(), ["bluetoothd", "dbus-daemon"])
+        self.w.run(self.D35, "stop")
+        self.assertEqual(self.running(), [])
+
+    def test_a_second_start_leaves_the_running_daemons_alone(self) -> None:
+        # rcD's start and Nano's switch at the same boot.
+        self.device("true", "1")
+        self.w.run(self.D35, "start")
+        pids = [self.w.read(p) for p in ("run/dbus-daemon.pid", "run/bluetoothd.pid")]
+        self.w.run(self.D35, "start")
+        self.assertEqual([t for t, _ in self.daemon_calls()], ["dbus-uuidgen", "dbus-daemon", "bluetoothd"])
+        self.assertEqual([self.w.read(p) for p in ("run/dbus-daemon.pid", "run/bluetoothd.pid")], pids)
+        self.w.run(self.D35, "stop")
+
+    def test_a_daemon_that_ended_and_is_not_collected_does_not_run(self) -> None:
+        # A zombie keeps its pid and its name; only its state says so.
+        ended = subprocess.Popen(SH + ["-c", "echo $$; exec sleep 60"], stdout=subprocess.PIPE)
+        try:
+            pid = ended.stdout.readline().decode().strip()   # the shell's own number for it
+            self.device("true", "1")
+            self.w.write("run/bluetoothd.pid", pid + "\n")
+            self.w.write("proc/%s/comm" % pid, "bluetoothd\n")
+            self.w.write("proc/%s/stat" % pid, "%s (bluetoothd) Z 1 1 1 0 -1\n" % pid)
+            self.w.run(self.D35, "start")
+            self.assertIn("bluetoothd", [t for t, _ in self.daemon_calls()])
+            self.assertNotEqual(self.w.read("run/bluetoothd.pid").strip(), pid)
+            self.w.run(self.D35, "stop")
+        finally:
+            ended.kill()
+            ended.wait()
+            ended.stdout.close()
 
     def test_stop_without_a_start(self) -> None:
         self.w.run(self.D35, "stop")
