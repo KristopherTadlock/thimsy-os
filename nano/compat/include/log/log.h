@@ -28,8 +28,8 @@
  * As on Android, LOG_NDEBUG defaults to 1 when NDEBUG is defined and to 0 otherwise, and is read
  * when this header is first included. With LOG_NDEBUG set, ALOGV and SLOGV compile to nothing (the
  * arguments are still type-checked, never evaluated), and the _IF forms of V and LOG_FATAL_IF
- * vanish. LOG_TAG is read where a macro is used, so it may be defined after the include; without
- * one the tag is empty.
+ * vanish. Define LOG_TAG before the first include, as on Android: without one it becomes NULL here, and
+ * the tag is empty.
  */
 #ifndef NANOCOMPAT_LOG_LOG_H
 #define NANOCOMPAT_LOG_LOG_H
