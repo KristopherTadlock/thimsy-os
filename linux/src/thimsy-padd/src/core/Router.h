@@ -425,6 +425,12 @@ class Router {
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
     void updateBrowser();
+    // Player 1's pad settings. On a device with no stick of its own (the RG ARC) D-Pad to Analog waits while
+    // Mouse Mode or Browser Mode has the pad: the left stick is their wheel, and the d-pad would move nothing.
+    android::padxform::Config builtInXform(bool modeOn) const;
+    // The same given to the merger as a mode turns on or off. Called while the mode is active, which takes
+    // what changes, so a d-pad held across it is the mode's d-pad and the game's stick.
+    void modeXform(bool modeOn);
     // Thimsy Gamepad's keys that left with their device (a built-in source, the merged pad): every reader of
     // the built-in controller's keys forgets them, as none was let go.
     void builtInKeysGone(const std::set<uint16_t>& gone);
@@ -531,6 +537,8 @@ class Router {
     android::padslots::PlayersTable table_;
     android::padslots::GateDecision gate_;
     android::padxform::Config xform_;  // players 2 to 16's: no combos, no user calibration
+    android::padxform::Config builtInXform_;  // player 1's, as the settings have it (builtInXform())
+    bool ownLeftStick_ = true;         // the device's own pad has a left stick (device.json)
     bool settling_ = false;            // the first scan: pads wait for settled
     android::padslots::SlotsFile restored_;  // the earlier padd's, until the first plan
     bool restoredValid_ = false;

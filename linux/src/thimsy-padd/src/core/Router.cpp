@@ -92,6 +92,7 @@ void Router::updateMouse() {
     std::vector<OutEvent> out;
     // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
     if (on && !browser_.active()) host_->mouseDevice(true);
+    if (!on && !browser_.active()) modeXform(false);
     mouse_.setActive(on, now_, &out);
     if (!on && browser_.active()) {
         // Browser Mode has just taken the pad and centred it: the sticks Mouse Mode gives back are the
@@ -100,6 +101,7 @@ void Router::updateMouse() {
                   out.end());
     }
     if (!out.empty()) host_->padEvents(out);
+    if (on) modeXform(true);
     if (!on && !browser_.active()) host_->mouseDevice(false);
     host_->route(on ? "mouse mode on" : "mouse mode off");
 }
@@ -112,11 +114,26 @@ void Router::updateBrowser() {
     if (on == browser_.active()) return;
     std::vector<OutEvent> out;
     if (on && !mouse_.active()) host_->mouseDevice(true);
+    if (!on && !mouse_.active()) modeXform(false);
     browser_.setActive(on, now_, &out);
     if (!out.empty()) host_->padEvents(out);
+    if (on) modeXform(true);
     if (!on && !mouse_.active()) host_->mouseDevice(false);
     host_->route(on ? "browser mode on" : "browser mode off");
     if (on) updateMouse();   // Mouse Mode off while Browser Mode runs
+}
+
+android::padxform::Config Router::builtInXform(bool modeOn) const {
+    android::padxform::Config c = builtInXform_;
+    if (modeOn && !ownLeftStick_) c.dpadToAnalog = false;
+    return c;
+}
+
+void Router::modeXform(bool modeOn) {
+    if (!merger_) return;
+    std::vector<OutEvent> out;
+    merger_->setXform(builtInXform(modeOn), &out);
+    if (!out.empty()) emitPad(out);
 }
 
 KeyHook Router::builtInHook() {
@@ -153,15 +170,14 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     merger_->setFaceTag(faceTagFor(spec_));
     merger_->setKeyHook(builtInHook());
     { std::vector<OutEvent> none; merger_->setTriggerChord(triggerChord_, &none); }
-    // Mouse Mode reads Thimsy Gamepad's axes; the left stick is the pointer where the device's own pad
-    // has no right stick.
-    mouse_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0);
-    // Browser Mode's sticks are Android's, right the cursor and left the wheel, but where the device's one
-    // stick is the left. A device with none (the ARC) has a controller's, which has both. device.json says
-    // which it has: every layout declares ABS_X and ABS_Y.
-    const bool ownLeft = std::any_of(spec_.axes.begin(), spec_.axes.end(),
-                                     [](const AxisMap& a) { return a.to == ABS_X; });
-    browser_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0 || !ownLeft, browserLowMemory_);
+    // The sticks of Mouse Mode and Browser Mode: right the pointer and left the wheel, as on Android, but
+    // where the device's one stick is the left. A device with none (the ARC) has a controller's, which has
+    // both. device.json says which it has: every layout declares ABS_X and ABS_Y.
+    ownLeftStick_ = std::any_of(spec_.axes.begin(), spec_.axes.end(),
+                                [](const AxisMap& a) { return a.to == ABS_X; });
+    const bool rightStick = own.padAbs.count(ABS_RX) > 0 || !ownLeftStick_;
+    mouse_.configure(merger_->layout(), rightStick);
+    browser_.configure(merger_->layout(), rightStick, browserLowMemory_);
     return merger_->layout();
 }
 
@@ -955,6 +971,7 @@ void Router::applySettings(int64_t nowNs) {
     const bool swap = storeSwap();
     const StoreGet get = [this](const std::string& k) { return host_->get(k); };
     const android::padxform::Config xform = xformConfigFrom(get);
+    builtInXform_ = xform;
     // The other players': no combos, whose buttons are player 1's, and no calibration of the handheld's sticks.
     xform_ = xform;
     xform_.combos.clear();
@@ -994,7 +1011,7 @@ void Router::applySettings(int64_t nowNs) {
         merger_->setIntercept(on, &out);
         merger_->setSwap(swap, &out);
         merger_->setCalibrating(calibrating, &out);
-        merger_->setXform(xform, &out);
+        merger_->setXform(builtInXform(mouse_.active() || browser_.active()), &out);
         if (!out.empty()) emitPad(out);
     }
     // Merge Controllers (its key may have changed), then what Nano asked for, then the session of the launch in
