@@ -4,30 +4,35 @@
 //! docs/unlock-integration.md for the design and the external-component
 //! contract this implements.
 //!
-//! The T820 unlock tool itself is an external component obtained from its
-//! public upstream; this repo neither bundles it nor reproduces it. The
-//! engine drives it through a fixed contract, the same shape as its own
-//! `spd_dump`:
+//! The T820 unlock tool itself is an external component: the published
+//! UnlockBootloader package (its `spd_dump.exe`, `Channel9.dll` and
+//! payload files), obtained from its public upstream; this repo neither
+//! bundles it nor reproduces it. The contract below is that package as
+//! inspected on the owner's machine on 2026-12-26 — its
+//! `UnlockBootloader.bat` runs one `spd_dump` sequence and nothing else:
 //!
-//! - started with the catalog's args (`--wait N keep_charge 1 unlock`)
-//!   *before* the device is plugged in, so it catches the first BootROM
-//!   appearance (pre-arm + fresh-plug);
-//! - connects through Unisoc's serial driver and says so
-//!   (`connected through Unisoc's driver (COMx, ...)`); a libusb/WinUSB
-//!   connection is refused before anything is answered;
-//! - asks `Answer "yes" to confirm ...` before the irreversible step,
-//!   and does nothing irreversible until answered (the engine re-checks
-//!   the connected device before answering);
-//! - prints the device's lock-flag signal (`INFO: LOCK FLAG IS:
-//!   UNLOCK!!!`) or `already unlocked` when it can see it, and exits
-//!   non-zero on failure. Exit code alone is never taken as success.
+//! - started with the catalog's args (the bat's `--wait N exec_addr ...
+//!   fdl ... exec` sequence, with a longer wait) *before* the device is
+//!   plugged in, so it catches the first BootROM appearance (pre-arm +
+//!   fresh-plug), in the package folder so the payloads and
+//!   `Channel9.dll` (the serial transport, hence sprdvcom) are beside it;
+//! - has **no confirmation prompt**: once it connects it runs the whole
+//!   sequence. So every check that can refuse — consent bound to the
+//!   device, exactly one download-mode device, driver conflict,
+//!   companion files — happens before launch, and a libusb/WinUSB
+//!   connection line can only be reported and stopped after the fact,
+//!   never promised as caught before anything happened;
+//! - prints no lock-flag signal the engine can rely on, so a clean exit
+//!   is `unlocked_unverified`: the user confirms the on-screen flag
+//!   (after the reboot and wipe prompt) before installing. Exit code
+//!   alone is never taken as success.
 
 use crate::catalog::{Catalog, Device, UnlockComponent};
 use crate::detect;
 use crate::drivers;
 use crate::error::{Code, EngineError};
 use crate::events::Reporter;
-use crate::flash::{WaitEffect, WindowsWait, SPD_PROMPT};
+use crate::flash::{WaitEffect, WindowsWait};
 use crate::host::Host;
 use crate::job;
 use crate::tools::{self, Invocation};
@@ -186,6 +191,8 @@ struct Component {
     dir: PathBuf,
     invocation: Invocation,
     sha256: String,
+    /// (name, sha256) of each required companion file, for the run log.
+    companions: Vec<(String, String)>,
     user_supplied: bool,
 }
 
@@ -198,23 +205,15 @@ fn component_invocation(d: &Device, c: &UnlockComponent, dir: &Path, exe_name: &
         .replace("{component_dir}", &dir.display().to_string())
         .replace("{device}", &d.id)
     };
-    let args: Vec<String> = if c.args.is_empty() {
-        [
-            "--wait".to_string(),
-            d.guides.unlock.wait_seconds().to_string(),
-            "keep_charge".into(),
-            "1".into(),
-            "unlock".into(),
-        ]
-        .into()
-    } else {
-        c.args.iter().map(fill).collect()
-    };
+    // Catalog validation requires args: the exact sequence the
+    // published package runs. No stdin answers and no confirmation
+    // prompt — the real tool asks nothing; if a different build ever
+    // did ask, its stdin is already closed and it gives up.
     Invocation {
         tool: exe_name.to_string(),
-        args,
-        stdin: vec!["yes".into()],
-        answer_prompt: Some(SPD_PROMPT.into()),
+        args: c.args.iter().map(fill).collect(),
+        stdin: vec![],
+        answer_prompt: None,
     }
 }
 
@@ -241,7 +240,7 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
                         d.name
                     ),
                 )
-                .hint("Choose the folder holding the unlock tool obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
+                .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
                 .into());
             }
         },
@@ -255,13 +254,32 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
                 dir.display()
             ),
         )
-        .hint("Choose the folder holding the unlock tool obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
+        .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
         .into());
     }
     // Absolute, so running it with its folder as cwd can't resolve a
     // relative --component-dir against itself.
     let exe = std::path::absolute(&exe).unwrap_or(exe);
     let dir = std::path::absolute(&dir).unwrap_or(dir);
+    // The companion files the sequence loads (payloads, Channel9.dll)
+    // must be beside the exe; refuse before any device step, naming
+    // the missing file, rather than failing halfway through.
+    let mut companions = Vec::new();
+    for name in &c.requires {
+        let path = dir.join(name);
+        if !path.is_file() {
+            return Err(EngineError::new(
+                Code::UnlockComponentMissing,
+                format!(
+                    "{name} isn't in {}; the unlock tool needs it beside {exe_name}, and nothing was erased",
+                    dir.display()
+                ),
+            )
+            .hint("Choose the whole UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
+            .into());
+        }
+        companions.push((name.clone(), util::sha256_file(&path, |_, _| {})?));
+    }
     let sha256 = util::sha256_file(&exe, |_, _| {})?;
     match &c.sha256 {
         Some(pin) if pin != &sha256 => {
@@ -283,7 +301,7 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
                     "the bundled {exe_name} isn't pinned in the catalog yet, so it won't be run; nothing was erased"
                 ),
             )
-            .hint("Choose the folder holding the unlock tool obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
+            .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
             .into());
         }
         _ => {}
@@ -293,6 +311,7 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
         exe,
         dir,
         sha256,
+        companions,
         user_supplied,
     })
 }
@@ -449,10 +468,17 @@ fn spd_unlock(
     }
     let component = component.expect("resolved above when not a dry run");
     if component.user_supplied && u.component.as_ref().is_some_and(|c| c.sha256.is_none()) {
+        let companions = component
+            .companions
+            .iter()
+            .map(|(n, h)| format!("{n} sha256 {h}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         rep.warn(format!(
-            "Running the unlock tool you chose ({}), sha256 {}; no version is pinned in the catalog yet",
+            "Running the unlock tool you chose ({}), sha256 {}; companions: {}; no version is pinned in the catalog yet",
             component.exe.display(),
-            component.sha256
+            component.sha256,
+            companions
         ));
     }
 
@@ -489,48 +515,55 @@ fn spd_unlock(
         "unlock_prearm",
         "Turn it off, then plug it in when ready",
         &crate::i18n::tr(
-            "Unlocking erases the {device} and it will show an unlocked warning at every start-up. Back up anything you want to keep first, and charge it to at least 50%. Turn the {device} off and unplug it. The installer is already waiting: hold the Back button and, still holding it, connect the USB cable to this computer. Keep holding until text appears on the screen, and don't unplug it until the unlock finishes.",
+            "Unlocking erases the {device} and it will show an unlocked warning at every start-up. Back up anything you want to keep first, and charge it to at least 50%. Turn the {device} completely off and unplug it. The installer is already waiting: hold the Home/Back button and, still holding it, connect the USB cable to this computer. You can let go once the unlock is running, and don't unplug it until it finishes.",
         )
         .replace("{device}", &d.name),
         None,
     );
     rep.stage("unlock", "Unlocking");
 
-    let connected = Cell::new(false);
+    // The real tool asks nothing: once it connects it runs the whole
+    // sequence, so `started` (connection or payload evidence in its
+    // output) is the staging line for failure wording, and every
+    // refusal that can happen before launch already has.
+    let started = Cell::new(false);
     let lock_flag = Cell::new(false);
     let already = Cell::new(false);
-    let answered = Cell::new(false);
     let wait = RefCell::new(WindowsWait::default());
     let on_line = |line: &str| -> Result<()> {
         let l = line.trim();
+        let lower = l.to_ascii_lowercase();
         if l.contains("LOCK FLAG IS: UNLOCK") {
             lock_flag.set(true);
         }
-        if l.to_ascii_lowercase().contains("already unlocked") {
+        if lower.contains("already unlocked") {
             already.set(true);
         }
         if l.starts_with("connected through Unisoc's driver") {
-            connected.set(true);
+            started.set(true);
             rep.info("Connected through Unisoc's USB driver, the same driver as flashing");
             return Ok(());
         }
-        if (l.starts_with("connected through libusb") || l.contains("connected through WinUSB"))
-            && !answered.get()
-        {
+        if l.starts_with("connected through libusb") || l.contains("connected through WinUSB") {
+            // Stopped as soon as the line is seen, but the tool has no
+            // confirmation step, so this can't promise nothing ran.
             return Err(EngineError::new(
                 Code::UnlockDriverConflict,
-                "the unlock tool connected through WinUSB instead of Unisoc's USB driver (SPRD U2S Diag); it was stopped before anything was confirmed, so nothing was erased".to_string(),
+                "the unlock tool connected through WinUSB instead of Unisoc's USB driver (SPRD U2S Diag), so it was stopped; the tool has no confirmation step, so check the device screen before trying again — it may already be erased but isn't flashed yet".to_string(),
             )
             .hint("Remove the WinUSB driver package for the device so only Unisoc's driver matches download mode, then try again.")
             .into());
+        }
+        if lower.contains("fdl") || lower.contains("exec") {
+            started.set(true);
         }
         // The same wait classification flashing uses (port in use, a
         // driver the tool can't use, connect it again).
         let effects = match wait.borrow_mut().line(line) {
             Ok(effects) => effects,
-            // After the confirmation, stopping the tool is worse than
-            // letting it finish; its result is judged at verify.
-            Err(_) if answered.get() => return Ok(()),
+            // Once the sequence has started, stopping the tool is worse
+            // than letting it finish; its result is judged at verify.
+            Err(_) if started.get() => return Ok(()),
             Err(e) => return Err(e),
         };
         for e in effects {
@@ -548,33 +581,17 @@ fn spd_unlock(
         }
         Ok(())
     };
-    let approve = |n: usize| -> Result<()> {
-        if n > 0 {
-            return Err(EngineError::new(
-                Code::UnlockFailed,
-                "the unlock tool asked for a second confirmation, which the installer doesn't give; it was stopped".to_string(),
-            )
-            .into());
-        }
-        // The irreversible step is next: the connected device must still
-        // be the one the consent names, and the only one in download mode.
-        check_connected(cat, d, identity)?;
-        answered.set(true);
-        // No identity here: it may be a USB serial, and run logs are
-        // shared for support.
-        rep.info(format!(
-            "Confirmed: unlocking the {}; it will be erased",
-            d.name
-        ));
-        Ok(())
-    };
+    rep.info(format!(
+        "Confirmed: unlocking the {}; it will be erased",
+        d.name
+    ));
     let ran = tools::run_exe(
         &component.exe,
         &invocation,
         &component.dir,
         rep,
         on_line,
-        approve,
+        |_| Ok(()),
     );
     if let Err(e) = ran {
         let code = crate::error::code_of(&e).0;
@@ -585,11 +602,11 @@ fn spd_unlock(
         ) {
             return Err(e);
         }
-        if answered.get() {
+        if started.get() {
             return Err(EngineError::new(
                 Code::UnlockFailed,
                 format!(
-                    "unlocking stopped after the erase was confirmed ({e:#}); the {} may already be erased but isn't flashed yet",
+                    "unlocking stopped after the tool connected and started its sequence ({e:#}); the {} may already be erased but isn't flashed yet",
                     d.name
                 ),
             )
@@ -599,12 +616,7 @@ fn spd_unlock(
         return Err(EngineError::new(
             Code::UnlockFailed,
             format!(
-                "unlocking didn't finish ({e:#}); nothing was erased{}",
-                if connected.get() {
-                    ""
-                } else {
-                    " — the device never connected in download mode"
-                }
+                "unlocking didn't finish ({e:#}); nothing was erased — the device never connected in download mode"
             ),
         )
         .hint("Check the cable and USB port, make sure no other program that talks to the device is open, charge the device to at least 50%, then try again.")
@@ -629,7 +641,7 @@ fn spd_unlock(
             "unlock_done",
             "Unlocked",
             &crate::i18n::tr(
-                "The {device} is unlocked and erased. Unplug the cable and make sure it is off (if it restarts, hold Power until it turns off), then continue to Install to write Thimsy.",
+                "The {device} is unlocked and erased. It will reboot — if it shows the charging screen, turn it on; when it asks to wipe, use the volume buttons to choose wipe and Power to confirm. Then unplug the cable, make sure it is off, and continue to Install to write Thimsy.",
             )
             .replace("{device}", &d.name),
             None,
@@ -647,7 +659,7 @@ fn spd_unlock(
         "unlock_verify",
         "Check the screen",
         &crate::i18n::tr(
-            "The unlock tool finished. If the {device} screen shows INFO: LOCK FLAG IS: UNLOCK!!!, it's unlocked: unplug the cable, make sure it is off, and confirm below. If it doesn't show that, don't continue to Install.",
+            "The unlock tool finished. The {device} will reboot — if it shows the charging screen, turn it on; when it asks to wipe, use the volume buttons to choose wipe and Power to confirm. If its screen then shows INFO: LOCK FLAG IS: UNLOCK!!!, it's unlocked: unplug the cable, make sure it is off, and confirm below. If it doesn't show that, don't continue to Install.",
         )
         .replace("{device}", &d.name),
         None,
@@ -683,13 +695,24 @@ mod tests {
         }
     }
 
-    /// A fake external unlock tool with the contract's shape, running
-    /// `body` after connecting through Unisoc's driver.
+    /// A fake UnlockBootloader folder with the real package's shape:
+    /// `spd_dump.exe` plus its companion files, running `body` after
+    /// connecting through Unisoc's driver. No confirmation prompt.
     fn fake_component(dir: &Path, body: &str) {
         let comp = dir.join("component");
         std::fs::create_dir_all(&comp).unwrap();
         std::fs::create_dir_all(dir.join("ws")).unwrap();
-        let exe = comp.join("spd_dump-unlock.exe");
+        for name in [
+            "Channel9.dll",
+            "fdl1-boot.bin",
+            "fdl2-cboot.bin",
+            "trustos_a.bin",
+            "teecfg_a.bin",
+            "sml_a.bin",
+        ] {
+            std::fs::write(comp.join(name), b"payload").unwrap();
+        }
+        let exe = comp.join("spd_dump.exe");
         std::fs::write(
             &exe,
             format!(
@@ -721,7 +744,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fake_component(
             dir.path(),
-            "printf 'Answer \"yes\" to confirm the \"unlock\" command: '\nread a\n[ \"$a\" = yes ] || exit 3\necho 'INFO: LOCK FLAG IS: UNLOCK!!!'",
+            "echo 'fdl fdl1-boot.bin'\necho exec\necho 'INFO: LOCK FLAG IS: UNLOCK!!!'",
         );
         set_driver(Some(drivers::SpdDriver::Sprdvcom));
         set_devices(Some(vec![(0x1782, 0x4d00, None, Some("CUBE123".into()))]));
@@ -732,7 +755,7 @@ mod tests {
         assert!(r.verified);
         assert_eq!(
             r.commands,
-            ["spd_dump-unlock.exe --wait 300 keep_charge 1 unlock"]
+            ["spd_dump.exe --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]
         );
         set_driver(None);
         set_devices(None);
@@ -772,6 +795,13 @@ mod tests {
         o.component_dir = Some(dir.path().join("empty"));
         std::fs::create_dir_all(dir.path().join("empty")).unwrap();
         assert_eq!(code(&o), Code::UnlockComponentMissing);
+        // A folder missing a companion payload: refused, naming it,
+        // before anything runs.
+        std::fs::remove_file(dir.path().join("component/sml_a.bin")).unwrap();
+        let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::UnlockComponentMissing);
+        assert!(e.to_string().contains("sml_a.bin"), "{e}");
+        std::fs::write(dir.path().join("component/sml_a.bin"), b"payload").unwrap();
         // Dry run shows the invocation without consent or a device.
         let mut o = opts(dir.path());
         o.dry_run = true;
@@ -779,7 +809,8 @@ mod tests {
         o.identity = None;
         let r = unlock(&cat, &o, &rep()).unwrap();
         assert_eq!(r.outcome, "dry_run");
-        assert!(r.commands[0].contains("keep_charge 1 unlock"));
+        assert!(r.commands[0].starts_with("spd_dump.exe --wait 300 exec_addr 0x65012f48"));
+        assert!(r.commands[0].ends_with("fdl sml_a.bin 0xbcfffe00 exec"));
         set_driver(None);
         set_devices(None);
     }
@@ -789,26 +820,29 @@ mod tests {
         let cat = Catalog::bundled().unwrap();
         set_driver(Some(drivers::SpdDriver::Sprdvcom));
         set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
-        // Fails before asking: nothing was erased.
+        // Fails before connecting: nothing was erased. (The fake's
+        // connected line is suppressed by failing in a subshell first
+        // is not possible, so use a body that never connects: replace
+        // the exe with one that only fails.)
         let dir = tempfile::tempdir().unwrap();
-        fake_component(dir.path(), "echo 'usb_send failed' >&2\nexit 1");
+        fake_component(dir.path(), "exit 1");
+        std::fs::write(
+            dir.path().join("component/spd_dump.exe"),
+            "#!/bin/sh\necho 'usb_send failed' >&2\nexit 1\n",
+        )
+        .unwrap();
         let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
         assert_eq!(crate::error::code_of(&e).0, Code::UnlockFailed);
         assert!(e.to_string().contains("nothing was erased"), "{e}");
-        // Fails after the confirmation was answered: erased, not flashed.
+        // Fails after connecting and starting the sequence (no
+        // confirmation step exists): may be erased, not flashed.
         let dir = tempfile::tempdir().unwrap();
-        fake_component(
-            dir.path(),
-            "printf 'Answer \"yes\" to confirm: '\nread a\nexit 1",
-        );
+        fake_component(dir.path(), "echo 'fdl fdl1-boot.bin'\nexit 1");
         let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
         assert!(e.to_string().contains("may already be erased"), "{e}");
         // Finishes without the lock flag: not taken as success.
         let dir = tempfile::tempdir().unwrap();
-        fake_component(
-            dir.path(),
-            "printf 'Answer \"yes\" to confirm: '\nread a\necho done",
-        );
+        fake_component(dir.path(), "echo exec\necho done");
         let r = unlock(&cat, &opts(dir.path()), &rep()).unwrap();
         assert_eq!(r.outcome, "unlocked_unverified");
         assert!(!r.verified);
@@ -845,6 +879,17 @@ mod tests {
         o.identity = Some("CUBE123".into());
         let e = unlock(&cat, &o, &rep()).unwrap_err();
         assert_eq!(crate::error::code_of(&e).0, Code::WrongDevice);
+        // A WinUSB connection line stops the tool, but with no
+        // confirmation step the wording can't promise nothing ran.
+        set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
+        std::fs::write(
+            dir.path().join("component/spd_dump.exe"),
+            "#!/bin/sh\necho 'connected through libusb'\nsleep 5\n",
+        )
+        .unwrap();
+        let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::UnlockDriverConflict);
+        assert!(e.to_string().contains("may already be erased"), "{e}");
         set_driver(None);
         set_devices(None);
     }

@@ -159,7 +159,7 @@ fn unlock_routes_are_validated() {
         "",
     );
     let spd = "flash: { method: spd, writes_full: [super] }\n";
-    let comp = "component: { file: spd_dump-unlock, args: ['--wait', '{wait_seconds}', 'unlock'] }";
+    let comp = "component: { file: spd_dump, args: ['--wait', '{wait_seconds}', 'exec'], requires: [Channel9.dll, fdl1-boot.bin] }";
     ok(
         &format!(
             "{{ route: automated, method: spd-t820, hosts: [windows], wait_seconds: 300, {comp} }}"
@@ -205,12 +205,12 @@ fn unlock_routes_are_validated() {
         "needs a component",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: ../x } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: ../x, args: [exec] } }",
         spd,
         "plain name",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: x, sha256: xyz } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: x, args: [exec], sha256: xyz } }",
         spd,
         "64 lowercase hex",
     );
@@ -220,14 +220,52 @@ fn unlock_routes_are_validated() {
         "unknown placeholder",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], wait_seconds: 5, component: { file: x } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], wait_seconds: 5, component: { file: x, args: [exec] } }",
         spd,
         "wait_seconds must be between",
+    );
+    // The component's command line and companion files are catalog data,
+    // validated like the rest: args required, requires plain, once each,
+    // and not the executable itself (case-insensitively, for Windows).
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump } }",
+        spd,
+        "needs args",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: [exec], requires: [../sml_a.bin] } }",
+        spd,
+        "must be a plain name, listed once",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: [exec], requires: [sml_a.bin, SML_A.BIN] } }",
+        spd,
+        "must be a plain name, listed once",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: [exec], requires: [SPD_DUMP] } }",
+        spd,
+        "must be a plain name, listed once",
     );
     // The bundled Cube is the one spd-t820 device; its siblings stay guided.
     let c = Catalog::bundled().unwrap();
     let cube = c.device("anbernic-rg-cube").unwrap();
     assert_eq!(cube.guides.unlock.method.as_deref(), Some("spd-t820"));
+    let comp = cube.guides.unlock.component.as_ref().unwrap();
+    assert_eq!(comp.file, "spd_dump");
+    assert_eq!(
+        comp.requires,
+        [
+            "Channel9.dll",
+            "fdl1-boot.bin",
+            "fdl2-cboot.bin",
+            "trustos_a.bin",
+            "teecfg_a.bin",
+            "sml_a.bin"
+        ]
+    );
+    assert!(comp.args.iter().any(|a| a == "exec_addr"));
+    assert_eq!(comp.args.last().map(String::as_str), Some("exec"));
     assert!(cube.guides.unlock.automated_on(Host::Windows));
     assert!(!cube.guides.unlock.automated_on(Host::Linux));
     for sibling in ["anbernic-rg556", "anbernic-rg406h", "anbernic-rg-slide"] {

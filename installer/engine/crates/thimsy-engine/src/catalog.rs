@@ -240,15 +240,19 @@ pub struct Step {
     pub link: Option<String>,
 }
 
-/// The external tool an `spd-t820` unlock runs: a `spd_dump`-shaped tool
-/// with the unlock command, obtained from its public upstream and never
-/// bundled from this repo (see docs/unlock-integration.md). `file` is the
-/// executable's plain name in the folder the user supplies (or, once a
-/// version is pinned and bundled, in the installer's tools folder).
-/// `sha256` pins that exact file when set; without a pin the engine only
-/// runs a copy from a folder the user explicitly chose, and says so.
-/// `args` is the command line, with `{wait_seconds}`, `{component_dir}`
-/// and `{device}` filled in by the engine.
+/// The external tool an `spd-t820` unlock runs: the published
+/// UnlockBootloader package's `spd_dump`, obtained from its public
+/// upstream and never bundled from this repo (see
+/// docs/unlock-integration.md). `file` is the executable's plain name in
+/// the folder the user supplies (or, once a version is pinned and
+/// bundled, in the installer's tools folder). `requires` names the
+/// companion files that must sit beside it (the payloads its command
+/// line loads, and the serial-transport DLL): the engine refuses,
+/// naming the file, when one is missing. `sha256` pins the executable
+/// when set; without a pin the engine only runs a copy from a folder
+/// the user explicitly chose, and says so. `args` is the command line,
+/// with `{wait_seconds}`, `{component_dir}` and `{device}` filled in by
+/// the engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnlockComponent {
@@ -257,6 +261,9 @@ pub struct UnlockComponent {
     pub sha256: Option<String>,
     #[serde(default)]
     pub args: Vec<String>,
+    /// Companion files that must be in the same folder as `file`.
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -585,6 +592,25 @@ impl Catalog {
                             "device {}: the unlock component file must be a plain name",
                             d.id
                         );
+                    }
+                    if c.args.is_empty() {
+                        bail!(
+                            "device {}: the unlock component needs args (its command line)",
+                            d.id
+                        );
+                    }
+                    let mut seen = std::collections::BTreeSet::new();
+                    for r in &c.requires {
+                        // Windows file names compare without case.
+                        if !plain(r)
+                            || r.eq_ignore_ascii_case(&c.file)
+                            || !seen.insert(r.to_ascii_lowercase())
+                        {
+                            bail!(
+                                "device {}: unlock component requires {r:?} must be a plain name, listed once, and not the component itself",
+                                d.id
+                            );
+                        }
                     }
                     if let Some(h) = &c.sha256 {
                         if h.len() != 64

@@ -97,8 +97,22 @@ guides:
     hosts: [windows]
     wait_seconds: 300
     component:
-      file: spd_dump-unlock
-      args: ["--wait", "{wait_seconds}", "keep_charge", "1", "unlock"]
+      # The published UnlockBootloader package's spd_dump and the exact
+      # sequence its UnlockBootloader.bat runs (inspected 2026-12-26),
+      # except the wait: the bat's 60 s assumes the user is already
+      # holding the device; the installer prompts first, so it waits
+      # the catalog's 300 s. The payloads and Channel9.dll (the serial
+      # transport beside the exe, so it uses sprdvcom like flashing)
+      # must be in the same folder.
+      file: spd_dump
+      args: ["--wait", "{wait_seconds}", "exec_addr", "0x65012f48",
+             "fdl", "fdl1-boot.bin", "0x65000800",
+             "fdl", "fdl2-cboot.bin", "0xb4fffe00",
+             "fdl", "trustos_a.bin", "0xbd05fe00",
+             "fdl", "teecfg_a.bin", "0xbd03fe00",
+             "fdl", "sml_a.bin", "0xbcfffe00", "exec"]
+      requires: ["Channel9.dll", "fdl1-boot.bin", "fdl2-cboot.bin",
+                 "trustos_a.bin", "teecfg_a.bin", "sml_a.bin"]
     steps:
       - title: "Unlock with GammaOS's own steps"
         body: "The manual route: the {device} is unlocked once, on a Windows PC, with the UnlockBootloader tool from GammaOS Next's installation guide (Unisoc T820, Steps 1 and 2). Install the Unisoc USB driver from the guide's UnisocTools first. Then turn the {device} off and unplug it, start UnlockBootloader.bat and, within 30 seconds, hold the Back button and, still holding it, connect the USB cable. Let go when text appears on the screen. Unlocking erases the {device}. Follow the guide, then come back and continue."
