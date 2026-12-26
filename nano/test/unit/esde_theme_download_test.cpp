@@ -324,14 +324,7 @@ TEST(EsdeThemeDownload, ABadNameTouchesNothing) {
 
 // The steps on a real folder: the plain-file helpers, findThemeDir and rename stand in for the seams
 // (FileOps' Linux side is rename and nftw too); "extract" writes what a GitHub zip holds.
-TEST(EsdeThemeDownload, InstallOnARealFolderReplacesTheSet) {
-    nanotest::TempDir tmp("esdedl_real");
-    const std::string root = tmp / "themes";
-    ASSERT_EQ(mkdir(root.c_str(), 0755), 0);
-    // An old copy of the set, which the install replaces.
-    ASSERT_EQ(mkdir((root + "/mini-es-de").c_str(), 0755), 0);
-    ASSERT_TRUE(writeFile(root + "/mini-es-de/old.xml", "old"));
-
+static Ops realOps() {
     Ops o;
     o.download = [](const std::string& url, const std::string& path) {
         if (url != kMain) return 22;   // master: 404, no file (Linux keeps no part file)
@@ -360,8 +353,28 @@ TEST(EsdeThemeDownload, InstallOnARealFolderReplacesTheSet) {
     o.fileSize = fileSizeOf;
     o.readFile = readWhole;
     o.findThemeDir = findThemeDir;
+    return o;
+}
 
-    ASSERT_EQ(install("mini-es-de", kGit, root, o), Failure::None);
+// What Nano leaves when it ends while it unpacks "mini-es-de", beside a set that is installed.
+static void leaveAnInterruptedInstall(const std::string& root) {
+    for (const char* d : {"", "/other-es-de", "/.dl_stage", "/.dl_stage/tree", "/.dl_stage/tree/mini-es-de-main"}) {
+        ASSERT_EQ(mkdir((root + d).c_str(), 0755), 0) << d;
+    }
+    ASSERT_TRUE(writeFile(root + "/other-es-de/capabilities.xml", "<themeCapabilities/>"));
+    ASSERT_TRUE(writeFile(root + "/.dl_stage/theme.zip", std::string(4096, 'z')));
+    ASSERT_TRUE(writeFile(root + "/.dl_stage/tree/mini-es-de-main/half.xml", "half"));
+}
+
+TEST(EsdeThemeDownload, InstallOnARealFolderReplacesTheSet) {
+    nanotest::TempDir tmp("esdedl_real");
+    const std::string root = tmp / "themes";
+    ASSERT_EQ(mkdir(root.c_str(), 0755), 0);
+    // An old copy of the set, which the install replaces.
+    ASSERT_EQ(mkdir((root + "/mini-es-de").c_str(), 0755), 0);
+    ASSERT_TRUE(writeFile(root + "/mini-es-de/old.xml", "old"));
+
+    ASSERT_EQ(install("mini-es-de", kGit, root, realOps()), Failure::None);
     EXPECT_TRUE(exists(root + "/mini-es-de/capabilities.xml"));
     EXPECT_TRUE(exists(root + "/mini-es-de/theme.xml"));
     EXPECT_FALSE(exists(root + "/mini-es-de/old.xml"));
@@ -419,27 +432,24 @@ TEST(EsdeThemeDownload, AnOldSetThatCannotBeRemovedGetsNoSetInsideIt) {
     for (const std::string& c : f.calls) EXPECT_EQ(c.find("moveTo"), std::string::npos) << c;
 }
 
-// The overlay's install goes on after the player is back on the home, which may fetch the list or
-// install too: neither touches the other's working folder.
-TEST(EsdeThemeDownload, TheHomeAndTheOverlayHaveTheirOwnWorkingFolder) {
-    const std::string home = stagingDir("/r"), overlay = stagingDir("/r", true);
-    ASSERT_NE(home, overlay);
-    for (const bool isOverlay : {false, true}) {
-        FakeOps f;
-        f.sizeAfterDownload[kMaster] = 5000;
-        fetchList("https://h/themes.json", "/r", f.ops(), isOverlay);
-        EXPECT_EQ(install("mini-es-de", kGit, "/r", f.ops(), isOverlay), Failure::None);
-        // With a separator after it: the home's name is the start of the overlay's.
-        const std::string own = isOverlay ? overlay : home, other = isOverlay ? home : overlay;
-        bool usedOwn = false;
-        for (const std::string& c : f.calls) {
-            const std::string line = c + " ";
-            usedOwn = usedOwn || line.find(own + "/") != std::string::npos;
-            EXPECT_EQ(line.find(other + "/"), std::string::npos) << c;
-            EXPECT_EQ(line.find(other + " "), std::string::npos) << c;
-        }
-        EXPECT_TRUE(usedOwn);
-    }
-    // A set's folder can never be one of them.
-    EXPECT_FALSE(nanolaunch::isValidRepoName(".dl_stage_overlay"));
+// The home and the overlay never run at once: what one left when a game started (or ended) under its
+// install is the other's to remove, with the list even when there is no Wi-Fi.
+TEST(EsdeThemeDownload, WhatAnInterruptedInstallLeftGoesWithTheListFetch) {
+    nanotest::TempDir tmp("esdedl_left");
+    const std::string root = tmp / "themes";
+    leaveAnInterruptedInstall(root);
+    const ListFetch r = fetchList("https://h/themes.json", root, realOps());
+    EXPECT_NE(r.transportCode, 0);   // realOps' download has no such address
+    EXPECT_FALSE(exists(root + "/.dl_stage"));
+    EXPECT_TRUE(exists(root + "/other-es-de/capabilities.xml"));   // an installed set stays
+}
+
+TEST(EsdeThemeDownload, WhatAnInterruptedInstallLeftIsNotInTheNextSet) {
+    nanotest::TempDir tmp("esdedl_next");
+    const std::string root = tmp / "themes";
+    leaveAnInterruptedInstall(root);
+    ASSERT_EQ(install("mini-es-de", kGit, root, realOps()), Failure::None);
+    EXPECT_TRUE(exists(root + "/mini-es-de/theme.xml"));
+    EXPECT_FALSE(exists(root + "/mini-es-de/half.xml"));
+    EXPECT_FALSE(exists(root + "/.dl_stage"));
 }

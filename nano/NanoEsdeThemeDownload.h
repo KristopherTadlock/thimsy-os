@@ -181,12 +181,9 @@ inline bool installedIn(const std::string& reponame, const std::vector<std::stri
     return false;
 }
 
-// The working folder an install uses under root, and the list's file. The home and the overlay are two
-// processes, and the overlay's install goes on after the player is back on the home: each has its own
-// folder, or one would remove or unpack over what the other is installing.
-inline std::string stagingDir(const std::string& root, bool overlay = false) {
-    return root + (overlay ? "/.dl_stage_overlay" : "/.dl_stage");
-}
+// The working folder an install uses under root, and the list's file. One folder for the home and the
+// overlay: they never run at once (but for a developer's switch), and what one left the next one removes.
+inline std::string stagingDir(const std::string& root) { return root + "/.dl_stage"; }
 inline std::string listFile(const std::string& root) { return root + "/.themes.json"; }
 
 // The plain-file helpers NanoMenuEsdeMenu.cpp gives Ops (no platform difference).
@@ -220,11 +217,11 @@ struct ListFetch {
 // install nothing had made it, and gammaos-net's FileOutputStream(dest.part) failed with ENOENT
 // (rc 5), so the list came back empty with Wi-Fi connected. An old list is removed first, so a failed
 // fetch never shows it. The file is trusted when it parses, whatever the download's code.
-// What an install left in this process's working folder when Nano ended under it (a game started) goes
-// first: it can be hundreds of MB, and only another install removed it.
-inline ListFetch fetchList(const std::string& url, const std::string& root, const Ops& o, bool overlay = false) {
+// What an install left in the working folder when Nano ended under it (a game started) goes first: it
+// can be hundreds of MB, and only another install removed it.
+inline ListFetch fetchList(const std::string& url, const std::string& root, const Ops& o) {
     ListFetch r;
-    o.removeTree(stagingDir(root, overlay));
+    o.removeTree(stagingDir(root));
     o.makeDirs(root);
     const std::string tmp = listFile(root);
     o.removeFile(tmp);
@@ -248,8 +245,8 @@ enum class Failure {
 };
 
 // Installs the set `reponame` from its repository `gitUrl` into root/<reponame>:
-//   1. root/.dl_stage (stagingDir) is removed and root/.dl_stage/tree made. When either fails nothing is
-//      downloaded: extract keeps files that are there, so an old set's files would mix with the new one's;
+//   1. root/.dl_stage is removed and root/.dl_stage/tree made. When either fails nothing is downloaded:
+//      extract keeps files that are there, so an old set's files would mix with the new one's;
 //   2. each zip URL in turn is downloaded to .dl_stage/theme.zip until one is over kMinZipBytes;
 //   3. the zip is unpacked into .dl_stage/tree (beside the zip, never into the folder that holds it,
 //      so a set with capabilities.xml at the zip's top does not carry the zip along);
@@ -259,12 +256,12 @@ enum class Failure {
 // Any failure removes .dl_stage and leaves an installed set as it was, except Failure::Move (step 4),
 // which has removed it, or part of it, already, as before the seams.
 inline Failure install(const std::string& reponame, const std::string& gitUrl, const std::string& root,
-                       const Ops& o, bool overlay = false) {
+                       const Ops& o) {
     if (!nanolaunch::isValidRepoName(reponame)) return Failure::BadName;
     auto report = [&](int p) {
         if (o.progress) o.progress(p);
     };
-    const std::string staging = stagingDir(root, overlay);
+    const std::string staging = stagingDir(root);
     const std::string zip = staging + "/theme.zip";
     const std::string tree = staging + "/tree";
     if (!o.removeTree(staging) || !o.makeDirs(tree)) {

@@ -1050,11 +1050,10 @@ void NanoMenu::esdeDlStartFetch() {
     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
     mEsdeDl->done.store(false);   // the last worker's: esdeDlTick would join this one, and wait for it
     sEsdeDlRun.cancel = false;
-    mEsdeDlThread = std::thread([dl = mEsdeDl, overlay = mOverlayMode] {
+    mEsdeDlThread = std::thread([dl = mEsdeDl] {
         char urlbuf[PROPERTY_VALUE_MAX] = {0};
         property_get(nanoesdedl::kListUrlProp, urlbuf, nanoesdedl::kDefaultListUrl);
-        const nanoesdedl::ListFetch got =
-            nanoesdedl::fetchList(urlbuf, nanoesdedl::kThemeRoot, esdeDlOps(nullptr), overlay);
+        const nanoesdedl::ListFetch got = nanoesdedl::fetchList(urlbuf, nanoesdedl::kThemeRoot, esdeDlOps(nullptr));
         const std::string userThemes = esdeDataDir() + "/themes";
         std::vector<EsdeDlEntry> list;
         list.reserve(got.themes.size());
@@ -1085,9 +1084,8 @@ void NanoMenu::esdeDlStartFetch() {
 }
 
 // The install worker's body: "" or an error for the menu.
-static std::string esdeDlDoInstall(const std::string& reponame, const std::string& url, bool overlay,
-                                   std::atomic<int>* progress) {
-    switch (nanoesdedl::install(reponame, url, nanoesdedl::kThemeRoot, esdeDlOps(progress), overlay)) {
+static std::string esdeDlDoInstall(const std::string& reponame, const std::string& url, std::atomic<int>* progress) {
+    switch (nanoesdedl::install(reponame, url, nanoesdedl::kThemeRoot, esdeDlOps(progress))) {
         case nanoesdedl::Failure::None:     return "";
         case nanoesdedl::Failure::BadName:
         case nanoesdedl::Failure::Download: return trDyn("download failed");
@@ -1106,8 +1104,8 @@ void NanoMenu::esdeDlStartInstall(const EsdeDlEntry& e) {
     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
     mEsdeDl->done.store(false);   // as esdeDlStartFetch
     sEsdeDlRun.cancel = false;
-    mEsdeDlThread = std::thread([dl = mEsdeDl, overlay = mOverlayMode, reponame = e.reponame, url = e.url] {
-        const std::string err = esdeDlDoInstall(reponame, url, overlay, &dl->progress);
+    mEsdeDlThread = std::thread([dl = mEsdeDl, reponame = e.reponame, url = e.url] {
+        const std::string err = esdeDlDoInstall(reponame, url, &dl->progress);
         { std::lock_guard<std::mutex> lk(dl->mu); dl->error = err; }
         dl->installing.store(false);
         dl->done.store(true); FrameFlag::wake();
