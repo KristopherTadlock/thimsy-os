@@ -453,6 +453,7 @@ void main() {
           drive: '/dev/sdb',
           confirmSize: 31914983424,
           confirmSerial: 'ABC123',
+          confirmSeq: '',
           expectSha256: 'abc123',
         )
         .events
@@ -461,7 +462,8 @@ void main() {
       engine.stderrLog.last,
       'args: sdcard-write --device anbernic-rg-arc-d --image /dl/i.img '
       '--drive /dev/sdb --confirm-size 31914983424 '
-      '--confirm-serial ABC123 --expect-sha256 abc123 --lang en --json',
+      '--confirm-serial ABC123 --confirm-seq  --expect-sha256 abc123 '
+      '--lang en --json',
     );
     await engine
         .storage(root: '/media/card', confirmRootId: '')

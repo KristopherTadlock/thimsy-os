@@ -122,6 +122,9 @@ pub enum Command {
         /// The serial the dry-run check reported (`drive_serial`);
         /// the write repeats it. See `sdcard::check_confirm_serial`.
         confirm_serial: Option<String>,
+        /// The disk's sequence number the check reported (`drive_seq`);
+        /// the write repeats it too. See `sdcard::check_confirm_seq`.
+        confirm_seq: Option<String>,
     },
 }
 
@@ -503,6 +506,7 @@ fn dispatch(
             expect_sha256,
             dry_run,
             confirm_serial,
+            confirm_seq,
         } => {
             let d = cat.device(&device)?;
             let linux = d.linux.as_ref().ok_or_else(|| {
@@ -532,6 +536,7 @@ fn dispatch(
             // path and size: a same-size card swapped in since the
             // dry run is refused here, before anything is erased.
             sdcard::check_confirm_serial(&target, confirm_serial.as_deref())?;
+            sdcard::check_confirm_seq(&target, confirm_seq.as_deref())?;
             if target.size < linux.min_card_bytes {
                 return Err(crate::EngineError::new(
                     crate::Code::DriveTooSmall,
@@ -598,6 +603,7 @@ fn dispatch(
                 out(json!({"type": "result", "ok": true, "dry_run": true,
                     "image_sha256": image_sha256,
                     "drive_serial": target.serial,
+                    "drive_seq": target.seq,
                     "games_bytes": (games_last - first + 1) * sdcard::SECTOR,
                     "games_adopted": games_adopted,
                     "bl31_swap_required": linux.bl31_swap}));
@@ -607,7 +613,10 @@ fn dispatch(
                 // the image is hashed, right before the first erase.
                 let unchanged = || -> Result<()> {
                     let again = sdcard::check_target(&drive, confirm_size)?;
-                    if again.size != target.size || again.serial != target.serial {
+                    if again.size != target.size
+                        || again.serial != target.serial
+                        || again.seq != target.seq
+                    {
                         return Err(crate::EngineError::new(
                             crate::Code::DriveChanged,
                             "the drive changed before writing started",

@@ -186,6 +186,7 @@ fn where_each_command_logs() {
         expect_sha256: None,
         dry_run,
         confirm_serial: None,
+        confirm_seq: None,
     };
     let storage = |dry_run| Command::Storage {
         root: card.clone(),

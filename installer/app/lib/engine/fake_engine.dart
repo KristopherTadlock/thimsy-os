@@ -76,6 +76,11 @@ class FakeEngine extends Engine {
   /// same-size card. Null: the host reports none.
   String? cardSerial = 'FAKE-CARD-0001';
 
+  /// The disk's sequence number (`drive_seq`): another one for every card
+  /// put in, also in a reader that reports one serial for all of them.
+  /// Null: a kernel without it.
+  String? cardSeq = '23';
+
   /// The image hash the fake check reports (`image_sha256`); tests
   /// change it between check and write for a swapped image file. The
   /// real check always reports the hash of the image it checked.
@@ -1079,20 +1084,25 @@ class FakeEngine extends Engine {
     required int confirmSize,
     bool dryRun = false,
     String? confirmSerial,
+    String? confirmSeq,
     String? expectSha256,
   }) {
     calls.add(
       'sdcard-write $device $image $drive $confirmSize'
       '${confirmSerial == null ? '' : ' confirm-serial=$confirmSerial'}'
+      '${confirmSeq == null ? '' : ' confirm-seq=$confirmSeq'}'
       '${expectSha256 == null ? '' : ' expect-sha256=$expectSha256'}'
       '${dryRun ? ' dry-run' : ''}',
     );
     final failure = cardFailure;
     cardFailure = null;
     // The identity binding, as the real engine: the write repeats the
-    // check's serial (empty for none), and a different drive at the
-    // same path is refused before anything is erased.
-    final swapped = confirmSerial != null && confirmSerial != (cardSerial ?? '');
+    // check's serial and sequence number (empty for none), and a
+    // different drive at the same path is refused before anything is
+    // erased.
+    final swapped =
+        (confirmSerial != null && confirmSerial != (cardSerial ?? '')) ||
+        (confirmSeq != null && confirmSeq != (cardSeq ?? ''));
     final imageSwapped = expectSha256 != null && expectSha256 != cardImageSha;
     // Real-card writing is a Linux-host job for now.
     final error =
@@ -1124,6 +1134,7 @@ class FakeEngine extends Engine {
             'ok': true,
             'dry_run': true,
             'drive_serial': cardSerial,
+            'drive_seq': cardSeq,
             'image_sha256': cardImageSha,
             'games_bytes': confirmSize ~/ 2,
             'games_adopted': false,

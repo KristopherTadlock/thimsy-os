@@ -470,6 +470,7 @@ fn samples_linux_card() {
             dry_run: true,
             expect_sha256: None,
             confirm_serial: None,
+            confirm_seq: None,
         },
     );
     assert_eq!(code, 1, "{l:#?}");

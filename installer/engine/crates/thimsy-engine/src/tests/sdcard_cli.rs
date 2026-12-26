@@ -58,6 +58,7 @@ fn write_cmd(image: &Path, drive: &Path, size: u64, sha: Option<&str>, dry: bool
         expect_sha256: sha.map(str::to_string),
         dry_run: dry,
         confirm_serial: None,
+        confirm_seq: None,
     }
 }
 
@@ -234,6 +235,33 @@ mod with_card_files {
         }
         // Windows removes no read-only file with the temporary folder.
         std::fs::set_permissions(&drive, writable).unwrap();
+    }
+
+    /// The write repeats what the check reported of the drive. Another
+    /// serial or another sequence number is another card: it stays as it is.
+    #[test]
+    fn a_write_for_another_card_erases_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let (img, drive) = (image(d.path()), card(d.path(), 4 * GIB));
+        for (serial, seq) in [(Some("ABC"), None), (None, Some("23"))] {
+            let mut cmd = write_cmd(&img, &drive, 4 * GIB, None, false);
+            if let Command::SdcardWrite {
+                confirm_serial,
+                confirm_seq,
+                ..
+            } = &mut cmd
+            {
+                *confirm_serial = serial.map(str::to_string);
+                *confirm_seq = seq.map(str::to_string);
+            }
+            let (code, l) = run(&global(None), cmd);
+            assert_eq!(code, 1, "{l:#?}");
+            assert_eq!(error_code(&l), "drive_changed", "{l:#?}");
+            let mut head = vec![0u8; MIB as usize];
+            let mut f = std::fs::File::open(&drive).unwrap();
+            f.read_exact(&mut head).unwrap();
+            assert!(head.iter().all(|&b| b == 0));
+        }
     }
 
     #[test]

@@ -1081,6 +1081,11 @@ pub struct Target {
     /// dry run reports it (`drive_serial`) and the write confirms it
     /// (`--confirm-serial`, [`check_confirm_serial`]).
     pub serial: Option<String>,
+    /// The kernel's sequence number of the disk (Linux, `diskseq`), new
+    /// whenever a card is put in: it tells two cards in one USB reader
+    /// apart, whose serial is the reader's. Reported and confirmed like
+    /// the serial (`drive_seq`, `--confirm-seq`, [`check_confirm_seq`]).
+    pub seq: Option<String>,
 }
 
 /// The identity binding between a dry-run check and the write that
@@ -1089,17 +1094,11 @@ pub struct Target {
 /// check reported no serial, so the drive must still report none;
 /// `Some(s)`: the drive must still report exactly `s`). A mismatch is
 /// `drive_changed`: the card at this path is not the card that was
-/// checked, however equal its size. Where the host reports no serial
-/// at all (some USB readers), a same-size swap stays undetectable;
-/// that is the best identity obtainable there, and the size and path
-/// binding still applies.
+/// checked, however equal its size. Where the host reports no serial, or
+/// the reader's for every card (USB readers), this misses a same-size
+/// swap: [`check_confirm_seq`] is for that.
 pub fn check_confirm_serial(target: &Target, confirm: Option<&str>) -> Result<()> {
-    let ok = match confirm {
-        None => true,
-        Some("") => target.serial.is_none(),
-        Some(s) => target.serial.as_deref() == Some(s),
-    };
-    if ok {
+    if confirmed(target.serial.as_deref(), confirm) {
         Ok(())
     } else {
         Err(EngineError::new(
@@ -1109,6 +1108,29 @@ pub fn check_confirm_serial(target: &Target, confirm: Option<&str>) -> Result<()
         )
         .into())
     }
+}
+
+/// As [`check_confirm_serial`], for the disk's sequence number: a card
+/// taken out since the check is `drive_changed`, whichever card is in the
+/// reader now. The same card put back is refused too; checking it again is
+/// all that costs.
+pub fn check_confirm_seq(target: &Target, confirm: Option<&str>) -> Result<()> {
+    if confirmed(target.seq.as_deref(), confirm) {
+        Ok(())
+    } else {
+        Err(EngineError::new(
+            Code::DriveChanged,
+            "the card was taken out or changed since the check, so check \
+             it again before writing",
+        )
+        .into())
+    }
+}
+
+/// Whether the drive still reports what the check did (`Some("")`: the
+/// check reported nothing; `None`: the caller is not binding).
+fn confirmed(now: Option<&str>, confirm: Option<&str>) -> bool {
+    confirm.is_none_or(|c| now.unwrap_or_default() == c)
 }
 
 /// Disk-safety rules (universal_installer.md 7.3, linux_handheld_plan.md
@@ -1129,6 +1151,7 @@ pub fn check_target(path: &Path, confirm_size: u64) -> Result<Target> {
                 size,
                 is_file: true,
                 serial: None,
+                seq: None,
             });
         }
         return Err(EngineError::new(
@@ -1257,7 +1280,17 @@ mod linux {
             size,
             is_file: false,
             serial,
+            // After block_size opened the drive: that is when the kernel
+            // looks for a changed card and counts it.
+            seq: disk_seq(Path::new("/sys"), &name),
         })
+    }
+
+    /// The disk's sequence number: the kernel gives it a new one when the
+    /// drive appears and when its medium changes. `None` on a kernel that
+    /// has no `diskseq`.
+    pub(super) fn disk_seq(sys: &Path, name: &str) -> Option<String> {
+        fact(sys.join("block").join(name).join("diskseq"))
     }
 
     /// The kernel's dev_t encoding of a device number.
@@ -1387,9 +1420,8 @@ mod linux {
         // The best identity sysfs offers for this drive: an SD card's
         // CID in an MMC slot, a USB drive's serial, or its WWID; an empty
         // one is no identity, so the next is asked. (A card in a USB
-        // reader may only ever show the reader's serial; then a same-size
-        // swap in the same reader is undetectable -- see
-        // check_confirm_serial.)
+        // reader may only ever show the reader's serial; then only
+        // disk_seq tells a same-size swap in the same reader.)
         Ok(["device/cid", "device/serial", "device/wwid"]
             .iter()
             .find_map(|f| fact(disk.join(f))))
@@ -1906,6 +1938,7 @@ pub(crate) mod tests {
             size: 4096,
             is_file: false,
             serial: serial.map(str::to_string),
+            seq: None,
         };
         // Not binding (a first check): anything passes.
         assert!(check_confirm_serial(&target(Some("ABC")), None).is_ok());
@@ -1919,6 +1952,27 @@ pub(crate) mod tests {
         // appearing (a different drive) is refused.
         assert!(check_confirm_serial(&target(None), Some("")).is_ok());
         assert!(check_confirm_serial(&target(Some("ABC")), Some("")).is_err());
+    }
+
+    /// Two cards in one USB reader: the same size and the reader's serial.
+    #[test]
+    fn confirm_seq_refuses_a_card_swapped_in_the_same_reader() {
+        let target = |seq: Option<&str>| Target {
+            size: 4096,
+            is_file: false,
+            serial: Some("READER".to_string()),
+            seq: seq.map(str::to_string),
+        };
+        check_confirm_serial(&target(Some("24")), Some("READER")).unwrap();
+        let err = check_confirm_seq(&target(Some("24")), Some("23")).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged);
+        // The card that was checked, and a first check.
+        assert!(check_confirm_seq(&target(Some("23")), Some("23")).is_ok());
+        assert!(check_confirm_seq(&target(Some("23")), None).is_ok());
+        // A kernel without the number: still none passes.
+        assert!(check_confirm_seq(&target(None), Some("")).is_ok());
+        assert!(check_confirm_seq(&target(Some("23")), Some("")).is_err());
+        assert!(check_confirm_seq(&target(None), Some("23")).is_err());
     }
 
     /// A folder is drive_protected on every host, not
@@ -2386,6 +2440,15 @@ pub(crate) mod tests {
             assert_eq!(host.check().unwrap().as_deref(), Some("naa.5001"));
             host.sys("device/serial", "ABC123\n");
             assert_eq!(host.check().unwrap().as_deref(), Some("ABC123"));
+        }
+
+        #[test]
+        fn the_disks_sequence_number_is_read_where_the_kernel_has_it() {
+            let host = Host::usb_drive();
+            let sys = host.dir.path().join("sys");
+            assert_eq!(linux::disk_seq(&sys, "sdb"), None);
+            host.sys("diskseq", "23\n");
+            assert_eq!(linux::disk_seq(&sys, "sdb").as_deref(), Some("23"));
         }
 
         #[test]
