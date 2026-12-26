@@ -477,11 +477,15 @@ class Router {
     // A button action's tap of a gamepad button (ActionStep::Kind::PadTap) on Thimsy
     // Gamepad: down at once, up HotkeyRouter::kTapNs later, as a key's tap on Thimsy Keys is. A press
     // and its release in one batch is one a game that reads the pad's state once a frame never sees.
-    // releasePadTaps lets go the taps that came due (all: every one, before the menu takes the pad).
+    // releasePadTaps lets go the taps that came due (all: every one, before the menu takes the pad or
+    // Mouse Mode turns on or off).
     // A tap's release (tapUp) is not sent while the player holds that button themselves
     // (the merger shows it down): the device has one state per
     // key, so the release would let the held button go for the game. The button then goes up when
     // the player lets go.
+    // In Mouse Mode a tap goes past it to the game, as gammapad's executeAction writes it (tapPad): the
+    // player asked for that button, so it is no click, and nothing of theirs is held in the game.
+    void tapPad(uint16_t code, int32_t value);
     void tapUp(uint16_t code);
     void padTap(uint16_t code);
     void releasePadTaps(bool all);

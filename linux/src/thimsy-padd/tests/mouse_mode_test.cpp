@@ -958,6 +958,102 @@ TEST(RouterMouseMode, TheOnScreenKeyboardsKeysReachTheGame) {
     EXPECT_TRUE(a.host.has("keys KEY_ESC 1"));
 }
 
+// Custom Button Actions: a gamepad button one taps goes past Mouse Mode to the game, as gammapad's executeAction
+// writes it.
+namespace {
+
+// L1's action taps a gamepad button (its code in the rules' space).
+void l1Taps(Arc* a, const std::string& button) {
+    a->host.store["persist.gammaos.gamepad.act_count"] = "1";
+    a->host.store["persist.gammaos.gamepad.act0_code"] = "310";
+    a->host.store["persist.gammaos.gamepad.act0_s"] = "key=" + button;
+}
+
+// The events on Thimsy Gamepad, its reports' ends left out.
+std::vector<std::string> onPad(const Host& host) {
+    std::vector<std::string> out;
+    for (const std::string& c : host.calls) {
+        if (c.compare(0, 4, "pad ") == 0 && c.find("SYN_REPORT") == std::string::npos) out.push_back(c);
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST(RouterMouseMode, AButtonAnActionTapsReachesTheGame) {
+    Arc a;
+    l1Taps(&a, "315");  // Start
+    a.mouseOn();
+    a.key(BTN_TL, 1, 100);
+    EXPECT_EQ(onPad(a.host), std::vector<std::string>{"pad BTN_START 1"});
+    a.key(BTN_TL, 0, 120);
+    a.router->tick(199 * kMs);
+    EXPECT_EQ(onPad(a.host), std::vector<std::string>{"pad BTN_START 1"});
+    a.router->tick(200 * kMs);
+    EXPECT_EQ(onPad(a.host), (std::vector<std::string>{"pad BTN_START 1", "pad BTN_START 0"}));
+}
+
+TEST(RouterMouseMode, ATappedFaceButtonIsNoClickBackOrBoost) {
+    const struct { const char* rule; const char* pad; } buttons[] = {
+        {"304", "pad BTN_SOUTH "}, {"305", "pad BTN_EAST "}, {"307", "pad BTN_WEST "}, {"308", "pad BTN_NORTH "}};
+    for (const auto& b : buttons) {
+        Arc a;
+        l1Taps(&a, b.rule);
+        a.mouseOn();
+        a.key(BTN_TL, 1, 100);
+        a.key(BTN_DPAD_RIGHT, 1, 110);
+        a.router->tick(110 * kMs);
+        EXPECT_TRUE(a.host.has("mouse REL_X 6")) << b.rule;  // no Boost
+        a.key(BTN_DPAD_RIGHT, 0, 120);
+        a.key(BTN_TL, 0, 120);
+        a.router->tick(200 * kMs);
+        EXPECT_EQ(onPad(a.host), (std::vector<std::string>{std::string(b.pad) + "1", std::string(b.pad) + "0"}));
+        for (const char* c : {"mouse BTN_LEFT 1", "mouse BTN_RIGHT 1", "keys KEY_BACK 1"}) {
+            EXPECT_FALSE(a.host.has(c)) << b.rule << " " << c;
+        }
+    }
+}
+
+// The bottom button held as a click while an action taps it: the tap's release goes out (the player's never will),
+// and the click is held on.
+TEST(RouterMouseMode, ATapOfAButtonHeldAsAClickEnds) {
+    Arc a;
+    l1Taps(&a, "304");
+    a.mouseOn();
+    a.key(BTN_EAST, 1, 50);  // the bottom one
+    a.key(BTN_TL, 1, 100);
+    a.router->tick(200 * kMs);
+    EXPECT_EQ(onPad(a.host), (std::vector<std::string>{"pad BTN_SOUTH 1", "pad BTN_SOUTH 0"}));
+    EXPECT_FALSE(a.host.has("mouse BTN_LEFT 0"));
+    a.key(BTN_EAST, 0, 300);
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 0"));
+}
+
+// Mouse Mode turned off or on during a tap ends it there, so the button stays down on neither side.
+TEST(RouterMouseMode, ATapEndsAsTheModeSwitches) {
+    Arc a;
+    l1Taps(&a, "304");
+    a.mouseOn();
+    a.key(BTN_EAST, 1, 50);  // held across the switch: its release is not the game's
+    a.key(BTN_TL, 1, 100);
+    a.set(pp::kMouseActiveKey, "0", 150);
+    ASSERT_FALSE(a.router->mouse().active());
+    const std::vector<std::string> tap = {"pad BTN_SOUTH 1", "pad BTN_SOUTH 0"};
+    EXPECT_EQ(onPad(a.host), tap);
+    a.key(BTN_EAST, 0, 160);
+    a.key(BTN_TL, 0, 160);
+    a.router->tick(300 * kMs);
+    EXPECT_EQ(onPad(a.host), tap);
+
+    a.host.calls.clear();
+    a.key(BTN_TL, 1, 400);  // in the game now
+    a.set(pp::kMouseActiveKey, "1", 450);
+    ASSERT_TRUE(a.router->mouse().active());
+    a.router->tick(600 * kMs);
+    EXPECT_EQ(onPad(a.host), tap);
+    EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
+}
+
 // Off with Select + R1: both were kept from the game, and so are their releases.
 TEST(RouterMouseMode, TheComboThatTurnsItOffNeverReachesTheGame) {
     Arc a;

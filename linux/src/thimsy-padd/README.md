@@ -41,11 +41,12 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   and the d-pad point, the right stick scrolls (without one nothing does), the bottom face button
   clicks, the top one right-clicks, the right one is Back (`KEY_BACK` on Thimsy Keys, as in Browser
   Mode) and the left one held is Boost. Nothing else reaches the game; the function button, the
-  device's own Back button, the hotkeys, volume, the menu and the keyboard work as ever. The speeds
-  are Nano's Mouse Mode rows (`persist.gammaos.gamepad.mouse_*`), and Global Sensitivity, Analog to
-  D-Pad, D-Pad to Analog and Axis to Button wait meanwhile, as in gammapad. Select +
-  R1 held 2 s toggles it, not while Nano's menu or keyboard has the pad; Controller Bindings off and
-  padd's start turn it off.
+  device's own Back button, the hotkeys, Custom Button Actions (a gamepad button one taps is the
+  game's, not a click), volume, the menu and the keyboard work as ever. The speeds are Nano's Mouse
+  Mode rows (`persist.gammaos.gamepad.mouse_*`), and Global Sensitivity, Analog to D-Pad, D-Pad to
+  Analog and Axis to Button wait meanwhile, as in gammapad. Select + R1 held 2 s toggles
+  it, not while Nano's menu or keyboard has the pad; Controller Bindings off and padd's start turn it
+  off.
 - **The hotkey router** (`overlay.md` 5.2, PADD-ROUTER): Android's ThimsyHotkeyController ported.
   Save, load, fast forward, rewind, quit and the menu action run the running definition's hotkey
   profile (`sys.thimsy.game.definition`; `mods/hotkeys/*.json`'s format, from

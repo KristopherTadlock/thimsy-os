@@ -23,7 +23,8 @@
 //   - the left face button held makes the pointer Boost times as fast (1.5x to 4x), not the wheel.
 // Nothing else of Thimsy Gamepad reaches the game while it is on. What does not come through here as a pad
 // event works on: the function button and every hotkey (the merger's key hook hears them first), volume and the
-// taps on Thimsy Keys, and the menu's tap. The device's own Back button is not one of these controls and
+// taps on Thimsy Keys, a gamepad button a Custom Button Action taps (Router::tapPad: it is the game's, as on
+// Android), and the menu's tap. The device's own Back button is not one of these controls and
 // still goes to the game (configure).
 //
 // Pure: Thimsy Gamepad's output events in (Router::emitPad), what the game and the mouse get out, and

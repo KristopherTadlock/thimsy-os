@@ -92,6 +92,8 @@ void Router::updateMouse() {
     const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty() &&
                     !browser_.active();   // CU-BROWSER: Mouse Mode is off over the browser
     if (on == mouse_.active()) return;
+    // A button action's tap ends on the side it began on (tapPad): the other would not know who has it down.
+    releasePadTaps(/*all=*/true);
     std::vector<OutEvent> out;
     // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
     if (on && !browser_.active()) host_->mouseDevice(true);
@@ -1474,11 +1476,19 @@ void Router::runActions() {
     host_->deadline(nextDeadlineNs());
 }
 
+void Router::tapPad(uint16_t code, int32_t value) {
+    const std::vector<OutEvent> evs = {OutEvent{Dev::Pad, EV_KEY, code, value},
+                                       OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}};
+    if (mouse_.active()) host_->padEvents(evs);
+    else emitPad(evs);
+}
+
 void Router::tapUp(uint16_t code) {
     // The device has one state per key: a release here would let go for the game a button the
-    // player is holding, and the merger, which has it down, would never press it again.
-    if (merger_ && merger_->shown(EV_KEY, code) == 1) return;
-    emitPad({OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+    // player is holding, and the merger, which has it down, would never press it again. In Mouse Mode
+    // the game has none of the player's buttons, only the tap's.
+    if (!mouse_.active() && merger_ && merger_->shown(EV_KEY, code) == 1) return;
+    tapPad(code, 0);
 }
 
 void Router::padTap(uint16_t code) {
@@ -1491,7 +1501,7 @@ void Router::padTap(uint16_t code) {
         tapUp(code);
         it = padTaps_.erase(it);
     }
-    emitPad({OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+    tapPad(code, 1);
     padTaps_.push_back(PadTap{code, now_ + HotkeyRouter::kTapNs});
 }
 
