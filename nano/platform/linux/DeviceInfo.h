@@ -27,14 +27,16 @@
 //   device (by name) whose name ends in ".gpu" or contains "gpu" or "mali"; the first zone (by number)
 //   whose type is one of kGpuZoneTypes, or kSocZoneTypes, in the lists' order. Found once, at the
 //   first call, and kept: the nodes do not change while Nano runs.
-// - The battery: the supply Power's readBattery reads (the first power_supply of type Battery), with
+// - The battery: the supply Power's readBattery reads (the console's own, never a pad's), with
 //   its voltage_now and current_now, else voltage_avg and current_avg (RK817's driver has only those).
 //
 // Device facts not yet checked on a unit (TODO(Phase 0), TODO.md "Catch-up DEVINFO"): whether each
 // family's kernel gives its GPU devfreq node a `load` attribute (Rockchip's BSP kernels add one,
 // mainline devfreq has none, so a mainline kernel shows the clock and no load unless the gpu block's
 // `load` names a file), and the thermal zone types each family's device tree uses (RK3566, read in
-// Linux 7.3.5's rk356x-base.dtsi: cpu-thermal and gpu-thermal; H700: the same two).
+// Linux 7.3.5's rk356x-base.dtsi: cpu-thermal and gpu-thermal; H700: the same two; SM8550, sm8550.dtsi:
+// cpu0-thermal is found, but its GPU has eight zones, gpuss-0-thermal to gpuss-7-thermal, so its
+// device.json must name one in gpu.thermal_zone or the GPU reads 0 degrees).
 #pragma once
 
 #include <stddef.h>
