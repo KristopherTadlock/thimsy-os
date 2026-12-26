@@ -44,8 +44,11 @@ PREFIX = "frameworks/base/cmds/gammaos-nano/"
 # The changes up to this commit are not looked at. Until 2026-12-26 the check compared with nano-144, whose
 # branch GitHub's checkout did not have, so it was skipped there, and about a hundred commits went in
 # without a line it accepts. A pushed commit cannot be given a line later: when this test names one, read
-# what the commit changes on Android, and then move this past it, with a commit that says so. The same
-# after a merge from nano-144, whose commits carry no such line.
+# what the commit changes on Android, and then move this past it, with a commit that says so: to a commit
+# that contains both the named one and the commit that stands here now. For a commit that came in with
+# another branch that is the merge that joined the two, not the commit itself, which would bring back
+# everything older that its branch lacks. The same after a merge from nano-144, whose commits carry no
+# such line.
 CHECKED_FROM = "e63f6416f150631b4d80938769c372c432f4b08f"
 
 FIXTURE_BP = """
