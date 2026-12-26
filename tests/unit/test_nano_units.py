@@ -669,11 +669,16 @@ class HostTests(util.TestCase):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_hakux_setup(self):
-        """hakuX's ROM folders (all of test/unit/NanoHakuxSetup_test.cpp; drives52): a folder below a ROMs
-        folder by any name a user gives one (spaces, its own case: the RG Cube's "Roms/Microsoft Xbox"), never
-        ".", "..", a control character, ':', '|' or '\\'; its URI and back; which folders are given and taken."""
+        """hakuX's ROM folders (all of test/unit/NanoHakuxSetup_test.cpp; drives52): a folder of internal storage
+        or a card by any name a user gives one (spaces, its own case: the RG Cube's "Roms/Microsoft Xbox"), in
+        ROMs or outside it, never ".", "..", a control character, ':', '|' or '\\', nor in a folder system_server
+        never gives; its URI and back; which folders are given and taken; settings hakuX changed while a folder
+        was being given are never written over."""
         proc = self.build_and_run_multi("hakuxsetup")
-        for name in ("HakuxSetup.FolderOf", "HakuxSetup.LongFolderNamesAndTheCubesCardAreGiven", "HakuxSetup.Uris"):
+        for name in ("HakuxSetup.FolderOf", "HakuxSetup.LongFolderNamesAndTheCubesCardAreGiven", "HakuxSetup.Uris",
+                     "HakuxSetup.FolderOfAFolderOutsideRoms", "HakuxSync.AChosenFolderOutsideRomsIsGiven",
+                     "HakuxSync.AFolderOnTheCardsRootIsFollowed",
+                     "HakuxSync.SettingsChangedWhileAFolderIsGivenAreKept"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("[  FAILED  ]", proc.stdout)
 

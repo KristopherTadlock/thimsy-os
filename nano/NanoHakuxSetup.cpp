@@ -25,7 +25,6 @@
 #include <log/log.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -72,6 +71,25 @@ bool isFolderName(const std::string& s) {
         }
         i += n;
     }
+    return true;
+}
+
+// A folder below a volume's root whose every name isFolderName takes, not in one system_server never gives
+// (NanoUriGrant.PROTECTED, as NanoRomSeed's allowedRel): asked for, it is refused every time, and hakuX got none
+// of its folders. A first name ROMs, in any case, becomes "ROMs", as before, so the folders earlier builds gave
+// hakuX keep their grants (drives52 review: another spelling of the same folder would be granted anew and the
+// old one taken back).
+bool givenRel(std::string* rel) {
+    const size_t top = std::min(rel->find('/'), rel->size());
+    for (size_t a = 0; a <= rel->size();) {
+        const size_t b = std::min(rel->find('/', a), rel->size());
+        if (!isFolderName(rel->substr(a, b - a))) return false;
+        a = b + 1;
+    }
+    const std::string first = nanobios::lowerStr(rel->substr(0, top));
+    for (const char* p : {"android", "dcim", "pictures", "movies", "recordings", "documents", "nano backup"})
+        if (first == p) return false;
+    if (first == "roms") rel->replace(0, top, "ROMs");
     return true;
 }
 
@@ -123,14 +141,9 @@ bool folderOf(const std::string& path, Folder* out) {
         }
         if (!isVolumeUuid(volume)) return false;
     }
-    const size_t sl = rest.find('/');
-    if (sl == std::string::npos || strcasecmp(rest.substr(0, sl).c_str(), "roms") != 0) return false;
-    const std::string name = rest.substr(sl + 1);
-    if (!isFolderName(name)) return false;
-    // Any length: a grant too long for the command property goes in a file (sdUriCommand). The parent is
-    // spelled "ROMs/" as before, so the folders earlier builds gave hakuX keep their grants (drives52
-    // review: another spelling of the same folder would be granted anew and the old one taken back).
-    *out = Folder{volume, "ROMs/" + name};
+    // Any length: a grant too long for the command property goes in a file (sdUriCommand).
+    if (!givenRel(&rest)) return false;
+    *out = Folder{volume, rest};
     return true;
 }
 
@@ -143,8 +156,8 @@ bool uriFolder(const std::string& uri, Folder* out) {
     const size_t colon = id.find(':');
     if (colon == std::string::npos) return false;
     const Folder f{id.substr(0, colon), id.substr(colon + 1)};
-    if ((f.volume != "primary" && !isVolumeUuid(f.volume)) || f.rel.compare(0, 5, "ROMs/") != 0
-        || !isFolderName(f.rel.substr(5)) || folderUri(f) != uri)
+    std::string rel = f.rel;
+    if ((f.volume != "primary" && !isVolumeUuid(f.volume)) || !givenRel(&rel) || rel != f.rel || folderUri(f) != uri)
         return false;
     *out = f;
     return true;
@@ -168,8 +181,10 @@ std::vector<Folder> resolveFolders(const Settings& s, const std::vector<Folder>&
         if (folderOf(c, &f) && mounted(f.volume) && (exists(c) || contains(s.makeable, c))) add(f);
     }
     for (const auto& p : previous) {
+        // A card's default folders: ROMs/<alias>, and <alias> beside ROMs.
+        const std::string rel = p.rel.find('/') == std::string::npos ? "ROMs/" + p.rel : p.rel;
         if (named.count(folderKey(p))
-            || (s.defaultScan && !mounted(p.volume) && named.count(folderKey(Folder{"primary", p.rel}))))
+            || (s.defaultScan && !mounted(p.volume) && named.count(folderKey(Folder{"primary", rel}))))
             add(p);
     }
     std::stable_sort(out.begin(), out.end(), [](const Folder& a, const Folder& b) {
