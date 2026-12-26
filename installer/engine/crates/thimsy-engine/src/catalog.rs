@@ -240,12 +240,66 @@ pub struct Step {
     pub link: Option<String>,
 }
 
+/// The external tool an `spd-t820` unlock runs: a `spd_dump`-shaped tool
+/// with the unlock command, obtained from its public upstream and never
+/// bundled from this repo (see docs/unlock-integration.md). `file` is the
+/// executable's plain name in the folder the user supplies (or, once a
+/// version is pinned and bundled, in the installer's tools folder).
+/// `sha256` pins that exact file when set; without a pin the engine only
+/// runs a copy from a folder the user explicitly chose, and says so.
+/// `args` is the command line, with `{wait_seconds}`, `{component_dir}`
+/// and `{device}` filled in by the engine.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnlockComponent {
+    pub file: String,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Unlock {
     pub route: String, // automated | guided | none
+    /// How an automated unlock runs: "fastboot" (vendor-standard
+    /// `fastboot flashing unlock`) or "spd-t820" (the Unisoc T820 unlock
+    /// over the same sprdvcom driver flashing uses). Required when
+    /// `route` is automated, absent otherwise: `automated` alone once
+    /// meant fastboot for every device, which would have sent fastboot
+    /// commands to a Unisoc device.
+    #[serde(default)]
+    pub method: Option<String>,
+    /// Hosts where the automated unlock works. Other hosts fall back to
+    /// `steps`. Required (non-empty) when automated.
+    #[serde(default)]
+    pub hosts: Vec<Host>,
+    /// Seconds the unlock tool waits for the device to appear in
+    /// download mode (spd-t820; the BootROM window is brief, so the tool
+    /// is started first and the user plugs in after).
+    #[serde(default)]
+    pub wait_seconds: Option<u32>,
+    /// The external unlock tool (spd-t820 only).
+    #[serde(default)]
+    pub component: Option<UnlockComponent>,
+    /// Guided steps: the whole route when `route` is guided, and the
+    /// fallback shown on hosts where an automated unlock doesn't run.
     #[serde(default)]
     pub steps: Vec<Step>,
+}
+
+impl Unlock {
+    /// Whether the automated unlock runs on `host` (route automated and
+    /// the host listed). Anywhere else the guided steps are the route.
+    pub fn automated_on(&self, host: Host) -> bool {
+        self.route == "automated" && self.hosts.contains(&host)
+    }
+
+    /// Seconds the spd-t820 tool waits for download mode.
+    pub fn wait_seconds(&self) -> u32 {
+        self.wait_seconds.unwrap_or(300)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -456,6 +510,130 @@ impl Catalog {
                         bail!("device {}: flash recipe has no writes_update", d.id);
                     }
                 }
+            }
+            // The unlock route decides what executes against the device,
+            // so every part of it is checked here, not trusted: an unknown
+            // route or method, or a method that doesn't match how the
+            // device flashes, refuses the catalog itself.
+            let u = &d.guides.unlock;
+            match u.route.as_str() {
+                "automated" => {
+                    let method = u.method.as_deref().unwrap_or("");
+                    if !matches!(method, "fastboot" | "spd-t820") {
+                        bail!(
+                            "device {}: an automated unlock needs method fastboot or spd-t820, not {method:?}",
+                            d.id
+                        );
+                    }
+                    let mut hosts = u.hosts.clone();
+                    hosts.sort();
+                    hosts.dedup();
+                    if hosts.len() != u.hosts.len() || u.hosts.contains(&Host::Android) {
+                        bail!(
+                            "device {}: unlock hosts must list each desktop host once",
+                            d.id
+                        );
+                    }
+                    if u.hosts.is_empty() {
+                        bail!(
+                            "device {}: an automated unlock needs hosts (where it works; other hosts use the guided steps)",
+                            d.id
+                        );
+                    }
+                    let flash_method = d.flash.as_ref().map(|f| f.method.as_str());
+                    if method == "spd-t820" && flash_method != Some("spd") {
+                        bail!(
+                            "device {}: an spd-t820 unlock needs flash method spd, not {flash_method:?}",
+                            d.id
+                        );
+                    }
+                    if method == "fastboot" && flash_method == Some("spd") {
+                        bail!(
+                            "device {}: a fastboot unlock can't be used on a device that flashes with spd",
+                            d.id
+                        );
+                    }
+                }
+                "guided" | "none" => {
+                    if u.method.is_some() || u.component.is_some() {
+                        bail!(
+                            "device {}: a {} unlock has no method or component; those are for an automated unlock",
+                            d.id,
+                            u.route
+                        );
+                    }
+                }
+                other => {
+                    bail!(
+                        "device {}: unlock route must be automated, guided or none, not {other:?}",
+                        d.id
+                    );
+                }
+            }
+            if let Some(w) = u.wait_seconds {
+                if !(30..=1800).contains(&w) {
+                    bail!(
+                        "device {}: unlock wait_seconds must be between 30 and 1800, not {w}",
+                        d.id
+                    );
+                }
+            }
+            match (&u.method, &u.component) {
+                (Some(m), Some(c)) if m == "spd-t820" => {
+                    if !plain(&c.file) {
+                        bail!(
+                            "device {}: the unlock component file must be a plain name",
+                            d.id
+                        );
+                    }
+                    if let Some(h) = &c.sha256 {
+                        if h.len() != 64
+                            || !h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                        {
+                            bail!(
+                                "device {}: the unlock component's sha256 must be 64 lowercase hex digits",
+                                d.id
+                            );
+                        }
+                    }
+                    for a in &c.args {
+                        // Only the placeholders the engine fills in; a
+                        // stray brace would reach the tool literally.
+                        let mut rest = a.as_str();
+                        while let Some(open) = rest.find('{') {
+                            let Some(close) = rest[open..].find('}') else {
+                                bail!(
+                                    "device {}: unlock component arg {a:?} has an unclosed placeholder",
+                                    d.id
+                                );
+                            };
+                            let name = &rest[open + 1..open + close];
+                            if !matches!(name, "wait_seconds" | "component_dir" | "device") {
+                                bail!(
+                                    "device {}: unlock component arg {a:?} uses unknown placeholder {{{name}}}",
+                                    d.id
+                                );
+                            }
+                            rest = &rest[open + close + 1..];
+                        }
+                        if rest.contains('}') {
+                            bail!(
+                                "device {}: unlock component arg {a:?} has a stray closing brace",
+                                d.id
+                            );
+                        }
+                    }
+                }
+                (Some(m), None) if m == "spd-t820" => {
+                    bail!(
+                        "device {}: an spd-t820 unlock needs a component (the external unlock tool)",
+                        d.id
+                    );
+                }
+                (_, Some(_)) => {
+                    bail!("device {}: only an spd-t820 unlock has a component", d.id);
+                }
+                _ => {}
             }
             for (p, pkg) in &d.packages {
                 self.profile(p)

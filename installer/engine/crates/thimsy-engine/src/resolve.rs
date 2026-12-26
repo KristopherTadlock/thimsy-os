@@ -44,6 +44,17 @@ pub struct Setting {
 #[derive(Debug, Clone, Serialize)]
 pub struct UnlockOut {
     pub route: String,
+    /// "fastboot" or "spd-t820" for an automated unlock, else null.
+    pub method: Option<String>,
+    /// Hosts where the automated unlock works (empty unless automated).
+    pub hosts: Vec<Host>,
+    /// The automated unlock runs on this computer. When false for an
+    /// automated device, the guided `steps` are this host's route.
+    pub automated_here: bool,
+    /// An spd-t820 unlock whose external tool is pinned by sha256 in the
+    /// catalog. When false, the app asks the user for the folder holding
+    /// the tool; the engine refuses clearly without one.
+    pub component_pinned: bool,
     pub steps: Vec<Step>,
 }
 
@@ -421,6 +432,15 @@ pub fn resolve(
             backup: trs(&d.guides.backup, &d.name),
             unlock: UnlockOut {
                 route: d.guides.unlock.route.clone(),
+                method: d.guides.unlock.method.clone(),
+                hosts: d.guides.unlock.hosts.clone(),
+                automated_here: d.guides.unlock.automated_on(host),
+                component_pinned: d
+                    .guides
+                    .unlock
+                    .component
+                    .as_ref()
+                    .is_some_and(|c| c.sha256.is_some()),
                 steps: trs(&d.guides.unlock.steps, &d.name),
             },
             download_mode: trs(&d.guides.download_mode, &d.name),

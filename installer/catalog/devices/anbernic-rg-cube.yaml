@@ -86,10 +86,22 @@ guides:
     - title: "Charge the RG Cube"
       body: "Charge it to at least 50% before you start, and keep the cable it came with handy."
   unlock:
-    route: guided
+    # Automated on Windows: the installer prompts through the unlock over
+    # the same Unisoc (sprdvcom) USB driver flashing uses, running the
+    # external unlock tool below (obtained from its public upstream, not
+    # bundled; no version is pinned yet, so the installer asks for the
+    # folder holding it and refuses clearly without one). Everywhere else
+    # the guided steps are the route. See docs/unlock-integration.md.
+    route: automated
+    method: spd-t820
+    hosts: [windows]
+    wait_seconds: 300
+    component:
+      file: spd_dump-unlock
+      args: ["--wait", "{wait_seconds}", "keep_charge", "1", "unlock"]
     steps:
       - title: "Unlock with GammaOS's own steps"
-        body: "The {device} is unlocked once, on a Windows PC: the UnlockBootloader tool from GammaOS Next's installation guide (Unisoc T820, Steps 1 and 2) only runs on Windows. Install the Unisoc USB driver from the guide's UnisocTools first. Then turn the {device} off and unplug it, start UnlockBootloader.bat and, within 30 seconds, hold the Back button and, still holding it, connect the USB cable. Let go when text appears on the screen. Unlocking erases the {device}. The installer doesn't run that tool itself. Follow the guide, then come back and continue."
+        body: "The manual route: the {device} is unlocked once, on a Windows PC, with the UnlockBootloader tool from GammaOS Next's installation guide (Unisoc T820, Steps 1 and 2). Install the Unisoc USB driver from the guide's UnisocTools first. Then turn the {device} off and unplug it, start UnlockBootloader.bat and, within 30 seconds, hold the Back button and, still holding it, connect the USB cable. Let go when text appears on the screen. Unlocking erases the {device}. Follow the guide, then come back and continue."
         link: "https://github.com/TheGammaSqueeze/GammaOSNext/wiki/GammaOS-Next-Installation#anbernic-rg556--rg-cube--rg406h--rg406v--rg476h--rg-slide"
       - title: "Check it's unlocked"
         body: "When the screen shows INFO: LOCK FLAG IS: UNLOCK!!!, it's unlocked. Unplug the cable and make sure the {device} is off (if it restarts, hold Power until it turns off), then continue."

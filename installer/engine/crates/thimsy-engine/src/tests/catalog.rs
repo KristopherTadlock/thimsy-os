@@ -132,6 +132,114 @@ fn rejects_malformed_catalogs() {
 }
 
 #[test]
+fn unlock_routes_are_validated() {
+    // DEV has route none; swap its guides line for each case.
+    let dev = |guides: &str, extra: &str| {
+        format!(
+            "{}{extra}",
+            DEV.replace(
+                "guides: { unlock: { route: none } }",
+                &format!("guides: {{ unlock: {guides} }}")
+            )
+        )
+    };
+    let ok = |guides: &str, extra: &str| {
+        Catalog::from_files(files(&[("devices/d.yaml", &dev(guides, extra))]))
+            .unwrap_or_else(|e| panic!("{guides} {extra}: {e:#}"))
+    };
+    let bad = |guides: &str, extra: &str, why: &str| {
+        let err = Catalog::from_files(files(&[("devices/d.yaml", &dev(guides, extra))]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(why), "{guides}: {err} (wanted {why:?})");
+    };
+    ok("{ route: guided, steps: [] }", "");
+    ok(
+        "{ route: automated, method: fastboot, hosts: [windows, linux] }",
+        "",
+    );
+    let spd = "flash: { method: spd, writes_full: [super] }\n";
+    let comp = "component: { file: spd_dump-unlock, args: ['--wait', '{wait_seconds}', 'unlock'] }";
+    ok(
+        &format!(
+            "{{ route: automated, method: spd-t820, hosts: [windows], wait_seconds: 300, {comp} }}"
+        ),
+        spd,
+    );
+    // Unknown route or method never falls through to something runnable.
+    bad("{ route: magic }", "", "unlock route must be");
+    bad(
+        "{ route: automated, hosts: [windows] }",
+        "",
+        "needs method fastboot or spd-t820",
+    );
+    bad(
+        "{ route: automated, method: magic, hosts: [windows] }",
+        "",
+        "needs method fastboot or spd-t820",
+    );
+    bad("{ route: automated, method: fastboot }", "", "needs hosts");
+    // The route hazard: fastboot unlock on an spd device, and the
+    // reverse, refuse the catalog.
+    bad(
+        "{ route: automated, method: fastboot, hosts: [windows] }",
+        spd,
+        "fastboot unlock can't be used",
+    );
+    bad(
+        &format!("{{ route: automated, method: spd-t820, hosts: [windows], {comp} }}"),
+        "",
+        "needs flash method spd",
+    );
+    // Guided/none carry no executable parts.
+    bad(
+        "{ route: guided, method: spd-t820 }",
+        spd,
+        "has no method or component",
+    );
+    // spd-t820 needs its external component, plainly named, hash pinned
+    // well-formed when pinned, args with only known placeholders.
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows] }",
+        spd,
+        "needs a component",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: ../x } }",
+        spd,
+        "plain name",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: x, sha256: xyz } }",
+        spd,
+        "64 lowercase hex",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: x, args: ['{payload}'] } }",
+        spd,
+        "unknown placeholder",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], wait_seconds: 5, component: { file: x } }",
+        spd,
+        "wait_seconds must be between",
+    );
+    // The bundled Cube is the one spd-t820 device; its siblings stay guided.
+    let c = Catalog::bundled().unwrap();
+    let cube = c.device("anbernic-rg-cube").unwrap();
+    assert_eq!(cube.guides.unlock.method.as_deref(), Some("spd-t820"));
+    assert!(cube.guides.unlock.automated_on(Host::Windows));
+    assert!(!cube.guides.unlock.automated_on(Host::Linux));
+    for sibling in ["anbernic-rg556", "anbernic-rg406h", "anbernic-rg-slide"] {
+        assert_eq!(
+            c.device(sibling).unwrap().guides.unlock.route,
+            "guided",
+            "{sibling} stays guided until validated"
+        );
+    }
+}
+
+#[test]
 fn loads_from_a_directory() {
     let dir = tempfile::tempdir().unwrap();
     for (name, text) in files(&[("devices/d.yaml", DEV)]) {
