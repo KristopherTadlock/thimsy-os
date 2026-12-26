@@ -75,11 +75,14 @@ void Router::emitPad(std::vector<OutEvent> evs) {
 }
 
 bool Router::mouseComboAllowed() const {
-    return chords_.config().bindings && !hot_.launch().empty() && !browserInFront_;
+    // Under Nano's menu or keyboard the buttons are the menu's, as for every other hotkey: the switch would
+    // flip unseen, and the game would have lost its sticks and buttons when the menu closed.
+    return chords_.config().bindings && !hot_.launch().empty() && !browserInFront_ && !intercept_;
 }
 
 void Router::updateMouse() {
-    // Asked again as the hold ends: Controller Bindings, the game or the browser may have changed under it.
+    // Asked again as the hold ends: Controller Bindings, the game, the browser or the menu may have changed
+    // under it.
     if (mouse_.takeToggle(now_) && mouseComboAllowed()) {
         mouseWanted_ = !mouseWanted_;
         host_->set(pp::kMouseActiveKey, mouseWanted_ ? "1" : "0");

@@ -39,7 +39,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   `sys.gammaos.gamepad.mouse_active` is on and a game is in front, `core/MouseMode` takes the sticks,
   the d-pad, R2, L2 and the bottom and left face buttons from player 1 and drives "Thimsy Virtual
   Mouse", made on demand, at Nano's Mouse Mode speeds (`persist.gammaos.gamepad.mouse_*`). Select +
-  R1 held 2 s toggles it; Controller Bindings off and padd's start turn it off.
+  R1 held 2 s toggles it, not while Nano's menu or keyboard has the pad; Controller Bindings off and
+  padd's start turn it off.
 - **The hotkey router** (`overlay.md` 5.2, PADD-ROUTER): Android's ThimsyHotkeyController ported.
   Save, load, fast forward, rewind, quit and the menu action run the running definition's hotkey
   profile (`sys.thimsy.game.definition`; `mods/hotkeys/*.json`'s format, from
