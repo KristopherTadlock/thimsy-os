@@ -59,13 +59,13 @@ void thimsy_plane_turn_copy(int clockwise);
 #define THIMSY_PLANE_OSK_TEXT 0
 #define THIMSY_PLANE_OSK_PASSWORD 1 /* Nano masks what is typed */
 
-/* Asks for the keyboard: 1 when asked (or already asked or up), 0 when the store or the folder
- * could not be written. */
+/* Asks for the keyboard: 1 when asked, 0 when the folder could not be written or a request is still
+ * out (asked or up): its answer goes to the caller that made it, so only a caller told 1 polls and
+ * closes. */
 int thimsy_plane_osk_open(int type);
 /* The same with the field's text for the keyboard to open on (Android's bridge prefills it the same
  * way: nano_osk_in.txt): Cog's text fields and its address prompt (CU-BROWSER). NULL or "" opens
- * it empty; text past 8 KB is cut on a UTF-8 character. A request already asked or up keeps the
- * text it was asked with. */
+ * it empty; text past 8 KB is cut on a UTF-8 character. */
 int thimsy_plane_osk_open_text(int type, const char* text);
 
 #define THIMSY_PLANE_OSK_NONE (-1)  /* nothing asked */

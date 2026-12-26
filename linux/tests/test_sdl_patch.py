@@ -652,17 +652,27 @@ class KeyboardTest(unittest.TestCase):
         request ids are Nano Keyboard's ("ime-", which Nano drops after 2.5 s)."""
         core = (PLANE / "src" / "core" / "osk.h").read_text(encoding="utf-8")
         nano = (LINUX.parent / "nano" / "NanoMenuOverlay.cpp").read_text(encoding="utf-8")
-        names = dict(re.findall(r'#define (TP_OSK_(?:KEY|IN|OUT)_\w+) "([^"]+)"', core))
-        self.assertEqual(len(names), 7)
+        names = dict(re.findall(r'#define (TP_OSK_(?:KEY|IN|OUT|LIVE)_\w+) "([^"]+)"', core))
+        self.assertEqual(len(names), 8)
         # The folder is the platform's: a game does not tell Nano where to read and write (ROOT-ORDERS-4).
         for f in sorted((PLANE / "src").rglob("*.[ch]")):
             self.assertNotIn("nano.osk_dir", f.read_text(encoding="utf-8"), f.name)
         for macro, value in names.items():
-            # Keys and the two files' names, whole (nanoosk opens a name in a folder it is given).
+            # Keys and the three files' names, whole (nanoosk opens a name in a folder it is given).
             self.assertIn('"%s"' % value, nano, macro)
         self.assertIn('strncmp(req, "ime-", 4) == 0', nano)
         osk = (PLANE / "src" / "core" / "osk.c").read_text(encoding="utf-8")
         self.assertIn('"ime-%lld"', osk)
+
+    def test_a_password_is_in_no_file_longer_than_needed(self):
+        """Nano's side, both builds: the field's text is read once and removed, and a masked field is not
+        streamed key by key (osk_test.c holds the client's side)."""
+        nano = (LINUX.parent / "nano" / "NanoMenuOverlay.cpp").read_text(encoding="utf-8")
+        self.assertIn('nanoosk::takeText(mOskAppDir, "nano_osk_in.txt", &pre)', nano)
+        live = nano[nano.index("void NanoMenu::oskPublishLive() {"):]
+        live = live[:live.index("\n}\n")]
+        self.assertLess(live.index("!mOskPlaintext) return;"), live.index("nanoosk::writeText("))
+        self.assertIn("    mOskPlaintext = !masked;", nano)
 
 
 class DestroyWindowTest(unittest.TestCase):
