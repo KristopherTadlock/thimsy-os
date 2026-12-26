@@ -502,6 +502,31 @@ TEST_F(NetworkTest, WrongPasswordIsNotRetried) {
     EXPECT_EQ(n->checkWifiJoin("Other"), Network::JoinCheck::Pending);
 }
 
+// PR 160: Change Password on the connected network. wpa_supplicant leaves the link alone when the network it
+// is on is selected, so the new key was never tried: a wrong one was called connected and saved.
+TEST_F(NetworkTest, ANewPasswordForTheConnectedNetworkIsTried) {
+    std::atomic<bool> connected{true}, rightKey{true};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c.compare(0, 18, "SET_NETWORK 0 psk ") == 0) rightKey = c == "SET_NETWORK 0 psk \"right-key\"";
+        if (c == "DISCONNECT") connected = false;
+        if (c == "SELECT_NETWORK 0" && !connected) connected = rightKey.load();
+        if (c == "STATUS") return connected ? "wpa_state=COMPLETED\nssid=Home\nid=0\n" : "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Home", 2, "wrong-key", true);
+    EXPECT_NE(n->checkWifiJoin("Home"), Network::JoinCheck::Connected);
+    EXPECT_TRUE(n->wifiNetState("Home").everConnected);   // the menu keeps the network and asks again
+    n->joinWifi("Home", 2, "right-key", true);
+    EXPECT_EQ(n->checkWifiJoin("Home"), Network::JoinCheck::Connected);
+    EXPECT_EQ(wpa.count("DISCONNECT"), 1);   // the first time only: then there was no link to end
+    // No key to try: the link stays.
+    n->joinWifi("Home", 0, "", true);
+    EXPECT_EQ(wpa.count("DISCONNECT"), 1);
+}
+
 // nano-144 wifipw-7: the cause of a failed join comes from wpa_supplicant's events, as wifiNetState's
 // reason (the shared watch ends at once on it). "Not found" counts from the third scan in a row.
 TEST_F(NetworkTest, JoinFailureCauseFromEvents) {

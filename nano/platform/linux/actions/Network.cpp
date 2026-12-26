@@ -788,6 +788,13 @@ class LinuxNetwork : public nanoplat::Network {
         }
         if (replaced >= 0 && !w.ok("REMOVE_NETWORK " + std::to_string(replaced)))
             ALOGW("Wi-Fi join: the old network %d was not removed", replaced);
+        // Change Password on the connected network: wpa_supplicant answers a SELECT_NETWORK of the network it is
+        // on by doing nothing, and keeps the link made with the old key. A wrong new one would be called
+        // connected and saved, and fail after the next sleep or start. So the link ends first and the new key
+        // has to bring it up, as Android connects again with a changed key. An open network has none to try.
+        const bool hasKey = security >= nanowifi::kSecWep && security <= nanowifi::kSecWpa3;
+        if (force && hasKey && w.status().ssid() == ssid && !w.ok("DISCONNECT"))
+            ALOGW("Wi-Fi join: DISCONNECT failed; the new key may not be tried now");
         const std::string select = "SELECT_NETWORK " + std::to_string(id);
         startWatch(ssid);
         (void)w.ok(select);
