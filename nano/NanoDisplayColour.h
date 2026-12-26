@@ -331,8 +331,8 @@ struct Plan {
 // gains in the LUT, in the order the CRTC applies them; this keeps the CTM a plain mix of the
 // channels and gives the gains, the DC dim's deep dims included, the LUT's full 16 bits. With a CTM
 // alone: everything in the CTM. With a LUT alone: the gains (crossDropped tells what is lost; the
-// Linux display offers the rows only where the CRTC has a CTM, CU-DISPLAY-2-2). With neither:
-// nothing to set.
+// Linux display offers Saturation and Reading Mode only where the CRTC has a CTM, CU-DISPLAY-2-2).
+// With neither: nothing to set.
 inline Plan planFor(const Settings& s, const CrtcColour& crtc) {
     Plan p;
     const Gains gains = channelGains(s);
