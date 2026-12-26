@@ -7062,6 +7062,7 @@ private:
     // and the first-run setup wizard timezone step.
     void openTimezoneGlobe();              // open the XMB Time Zone view
     void closeTimezoneGlobe(bool apply);   // close it (apply = set persist.sys.timezone)
+    void cancelFullScreenPickers();        // Time Zone and System Language, if open: as Back leaves them
     void tzGlobeNav(int dir);              // move the zone selection + re-aim the globe
     void renderTimezoneGlobe();            // full-screen globe + zone-list chrome (both flows)
     float ps3TzFadeAlpha();                // 0..1 XMB->globe cross-fade (360ms smoothstep)

@@ -32,6 +32,7 @@
 //
 // State (eased lon/lat -> target) lives here; the caller sets the target zone
 // via setTarget()/snapTo() and advances the ease each frame with tick().
+// Everything here runs on the render thread, which also reads the input.
 
 #ifndef GAMMAOS_NANO_PS3_GLOBE_H
 #define GAMMAOS_NANO_PS3_GLOBE_H
@@ -41,13 +42,13 @@
 namespace android {
 namespace ps3globe {
 
-// Compile the globe + composite programs and load the three earth maps. Cheap to
-// call every frame until ready (retries the asset loads). Returns true once the
-// shaders linked (the globe still renders space + atmosphere if a map is
+// Compile the globe + composite programs and load the three earth maps. Done once,
+// in the first call: a later one tries nothing again until shutdown(). Returns true
+// if the shaders linked (the globe still renders space + atmosphere if a map is
 // missing, via the 1x1 fallback texture).
 bool init();
 
-// Free all GL objects.
+// Free all GL objects (also those of an init() that failed); init() then starts afresh.
 void shutdown();
 
 // True once init() has fully succeeded.
