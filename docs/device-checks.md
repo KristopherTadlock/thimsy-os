@@ -143,6 +143,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The RG ARC's buttons and motor (R-379, Linux, first start).** All 17 buttons reach a game, and the home key opens the Quick Menu. A game's rumble works; with PWM Intensity at 128, does a long rumble only get weaker, or does it pulse once a second? If it pulses, the device tree's PWM period of 1 s should become 1 ms, as ROCKNIX has it.
 - [ ] **The installer's backup notice (R-378, RG Cube).** After a normal full install the Done page shows no "The backup can't restore everything" notice.
 - [ ] **A controller's battery (R-377, Linux).** With a DualSense connected by Bluetooth the status bar and the Control Center still show the handheld's own charge (every device; a Snapdragon one matters most).
 - [ ] **Saving on an ext4 card chowned on a PC (R-375, Linux).** `sudo chown 1000:0` the card's top folder on a PC; let Nano or File Transfer make a game's folder on it; a game saves there, and the save is still there after a restart.
