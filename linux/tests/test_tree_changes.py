@@ -349,6 +349,19 @@ done
         self.run_it()
         self.assertEqual((self.dir / "target-before").read_text(), "")
 
+    def test_a_bluetooth_file_no_overlay_has_any_more_leaves_the_pack(self):
+        # bt_pack.py takes a file target/ lacks from its earlier pack: a bus policy the overlay dropped
+        # would come back from there, and an old bluetoothd for one that was not installed.
+        self.built("zlib")
+        self.run_it()
+        old = self.out / "build/thimsy-bt-pack-work/bluetooth/etc/dbus-1/system.d/thimsy-nano.conf"
+        old.parent.mkdir(parents=True)
+        old.write_text("old")
+        self.run_it("seedlessds")            # one package: target/ stays, and so does the pack
+        self.assertTrue(old.is_file())
+        self.run_it()
+        self.assertFalse((self.out / "build/thimsy-bt-pack-work").exists())
+
     def test_only_a_finished_all_leaves_a_stamp(self):
         self.run_it()
         self.assertIn("sha=%s\n" % SHA, self.stamp.read_text())

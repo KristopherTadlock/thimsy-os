@@ -22,7 +22,9 @@ bluetooth.erofs into the roots of the devices with Bluetooth only.
    link from post-build.d/15-state-links.sh, libthimsy-audioroute's
    thimsy-btaudio). A listed file that is no longer in --target (a rebuild
    without per-package directories, where an earlier run moved it) is taken
-   from the earlier pack in --work. Two kinds of listed file are not packed:
+   from the earlier pack in --work. build.sh, which has those directories,
+   removes that pack before each build of the images: there every file comes
+   from --target. Two kinds of listed file are not packed:
    - KEEP stays in the root: Buildroot's permissions table names the D-Bus
      activation helper ("f" type), and makedevs, which runs on the root
      after the post-build parts, fails the build when such a file is gone.
@@ -80,8 +82,8 @@ EXTRA = ("etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth",
 # three, thimsy-btagent and bluealsa, Nano's system actions bluetoothctl).
 REQUIRED = ("dbus-daemon", "dbus-uuidgen", "bluetoothd", "bluetoothctl", "thimsy-btagent", "bluealsa")
 # Listed files that stay in the tier root: dbus.mk's DBUS_PERMISSIONS line
-# ("/usr/libexec/dbus-daemon-launch-helper f 4750 0 dbus"; guess, from
-# Buildroot 2025.02) makes makedevs fail if the file is missing.
+# ("/usr/libexec/dbus-daemon-launch-helper f 4750 0 dbus", Buildroot
+# 2026.08.2) makes makedevs fail if the file is missing.
 KEEP = ("usr/libexec/dbus-daemon-launch-helper",)
 PACK = "bluetooth"
 MANIFEST = "usr/share/thimsy/bluetooth.json"
