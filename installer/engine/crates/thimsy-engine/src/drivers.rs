@@ -16,8 +16,26 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize)]
 pub struct DriverStatus {
-    pub status: &'static str, // ok | missing | not_required
+    pub status: &'static str, // ok | missing | conflict | not_required
     pub detail: String,
+}
+
+/// Which published Windows drivers match a device's download-mode port.
+/// Flashing works through either, but only when exactly one is bound:
+/// with both sprdvcom and WinUSB packages present Windows oscillates
+/// between them on each enumeration (the "USB cycling every second"
+/// failure), and the SPD unlock needs sprdvcom alone, the same driver
+/// flashing uses. See docs/unlock-integration.md section 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpdDriver {
+    /// Only Unisoc's serial driver (sprdvcom) is published for the port.
+    Sprdvcom,
+    /// Only a WinUSB package is published for the port.
+    WinUsb,
+    /// Both are published: Windows may bind either, and flap between them.
+    Conflict,
+    /// Neither is published.
+    Neither,
 }
 
 /// Where udev reads rules from (Linux).
@@ -42,6 +60,13 @@ pub fn status(d: &Device, host: Host) -> DriverStatus {
 }
 
 fn windows_status(d: &Device) -> DriverStatus {
+    if spd_driver_state(d) == SpdDriver::Conflict {
+        return DriverStatus {
+            status: "conflict",
+            detail: tr("Both Unisoc's USB driver and a WinUSB driver are installed for {ids}. Windows can switch between them while the device connects, which breaks unlocking and flashing. Remove the WinUSB driver package for the device (in Device Manager, uninstall \"Unisoc download mode\" and delete its driver), then check again.")
+                .replace("{ids}", &ids(d)),
+        };
+    }
     if !d.identify.usb.is_empty() && covered_all(&usb_ids(d)) {
         return DriverStatus {
             status: "ok",
@@ -296,6 +321,104 @@ pub fn ensure_for_flash(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
         _ => {
             rep.info("No driver needed on this computer");
             Ok(())
+        }
+    }
+}
+
+/// Classifies published .inf texts for `ids`: sprdvcom only, WinUSB
+/// only, both (conflict) or neither. Pure, so the conflict fixtures are
+/// unit-tested without a Windows driver store.
+pub fn classify_spd_infs<'a>(
+    texts: impl Iterator<Item = &'a str>,
+    ids: &[(u16, u16)],
+) -> SpdDriver {
+    let (mut sprd, mut winusb) = (false, false);
+    for t in texts {
+        let flat = inf_flat(t);
+        for &(v, p) in ids {
+            sprd |= inf_flat_is_unisoc_for(&flat, v, p);
+            winusb |= inf_flat_is_winusb_for(&flat, v, p);
+        }
+    }
+    match (sprd, winusb) {
+        (true, true) => SpdDriver::Conflict,
+        (true, false) => SpdDriver::Sprdvcom,
+        (false, true) => SpdDriver::WinUsb,
+        (false, false) => SpdDriver::Neither,
+    }
+}
+
+/// Which published drivers match the device's download-mode port(s) on
+/// this computer. Reads the Windows driver store (no admin needed);
+/// other hosts have no sprdvcom/WinUSB choice to make.
+pub fn spd_driver_state(d: &Device) -> SpdDriver {
+    #[cfg(windows)]
+    {
+        let mut texts = Vec::new();
+        for_each_published(|t| texts.push(t.to_string()));
+        classify_spd_infs(texts.iter().map(String::as_str), &usb_ids(d))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = d;
+        test_spd_driver()
+    }
+}
+
+#[cfg(all(not(test), not(windows)))]
+fn test_spd_driver() -> SpdDriver {
+    SpdDriver::Neither
+}
+
+/// The unlock's driver step (Windows, spd-t820): the unlock runs over
+/// sprdvcom, the same driver flashing uses, so exactly that driver must
+/// be the one published for the port. A conflict (or WinUSB alone) is
+/// detected and explained, never silently removed: deleting another
+/// program's driver package is the user's call, with admin rights, and
+/// affects every Unisoc device on the machine. When neither driver is
+/// there, Unisoc's bundled package is installed as for flashing, then
+/// the state is checked again.
+pub fn ensure_for_unlock(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
+    if host != Host::Windows {
+        return Ok(());
+    }
+    match spd_driver_state(d) {
+        SpdDriver::Sprdvcom => {
+            rep.info("Unisoc's USB driver (SPRD U2S Diag) is the driver for download mode");
+            Ok(())
+        }
+        SpdDriver::Conflict => Err(EngineError::new(
+            Code::UnlockDriverConflict,
+            format!(
+                "both Unisoc's USB driver and a WinUSB driver are installed for {}; Windows can switch between them while the device connects, so unlocking can't start; nothing was erased",
+                ids(d)
+            ),
+        )
+        .hint("Remove the WinUSB driver package for the device: in Device Manager, with the device in download mode, uninstall \"Unisoc download mode\" and tick \"Attempt to remove the driver for this device\" (or delete the libwdi/Zadig package with pnputil), then try again. The installer doesn't remove other programs' drivers itself.")
+        .into()),
+        SpdDriver::WinUsb => Err(EngineError::new(
+            Code::UnlockDriverConflict,
+            format!(
+                "only a WinUSB driver is installed for {}; unlocking uses Unisoc's own USB driver (SPRD U2S Diag), the same driver as flashing, so it can't start; nothing was erased",
+                ids(d)
+            ),
+        )
+        .hint("Install Unisoc's USB driver (the installer offers it before flashing, or use the UnisocTools of GammaOS Next's installation guide), remove the WinUSB driver package for the device, then try again.")
+        .into()),
+        SpdDriver::Neither => {
+            install(d, rep)?;
+            match spd_driver_state(d) {
+                SpdDriver::Sprdvcom => Ok(()),
+                _ => Err(EngineError::new(
+                    Code::UnlockDriverConflict,
+                    format!(
+                        "Unisoc's USB driver still isn't the only driver for {} after installing it; unlocking can't start; nothing was erased",
+                        ids(d)
+                    ),
+                )
+                .hint("Check in Device Manager that Unisoc download mode uses the SPRD U2S Diag driver and that no WinUSB package for it remains, then try again.")
+                .into()),
+            }
         }
     }
 }
@@ -836,6 +959,17 @@ fn test_driver() -> bool {
     test::DRIVER.with(|w| w.get())
 }
 
+#[cfg(all(test, not(windows)))]
+fn test_spd_driver() -> SpdDriver {
+    test::SPD_DRIVER
+        .with(|w| w.get())
+        .unwrap_or(if test_driver() {
+            SpdDriver::Sprdvcom
+        } else {
+            SpdDriver::Neither
+        })
+}
+
 #[cfg(test)]
 pub(crate) mod test {
     use std::cell::Cell;
@@ -844,6 +978,9 @@ pub(crate) mod test {
         pub static ELEVATED_EXIT: Cell<Option<i32>> = const { Cell::new(None) };
         /// What the driver store says (non-Windows test builds).
         pub static DRIVER: Cell<bool> = const { Cell::new(false) };
+        /// Which drivers the store publishes for the port, when a test
+        /// cares about the sprdvcom/WinUSB distinction.
+        pub static SPD_DRIVER: Cell<Option<super::SpdDriver>> = const { Cell::new(None) };
     }
 }
 
@@ -911,6 +1048,68 @@ pub(crate) mod tests {
             utf16.extend_from_slice(&u.to_le_bytes());
         }
         assert!(inf_is_unisoc_for(&decode_inf(&utf16), 0x1782, 0x4d00));
+    }
+
+    #[test]
+    fn two_published_drivers_for_the_port_are_a_conflict() {
+        let ids = [(0x1782, 0x4d00)];
+        let winusb = INF_SAMPLES[0].0;
+        let sprd = INF_SAMPLES[1].0;
+        assert_eq!(
+            classify_spd_infs([sprd].into_iter(), &ids),
+            SpdDriver::Sprdvcom
+        );
+        assert_eq!(
+            classify_spd_infs([winusb].into_iter(), &ids),
+            SpdDriver::WinUsb
+        );
+        // The flapping machine: both packages published for 1782:4d00.
+        assert_eq!(
+            classify_spd_infs([sprd, winusb].into_iter(), &ids),
+            SpdDriver::Conflict
+        );
+        assert_eq!(
+            classify_spd_infs([winusb, sprd].into_iter(), &ids),
+            SpdDriver::Conflict,
+            "order doesn't matter"
+        );
+        assert_eq!(classify_spd_infs([].into_iter(), &ids), SpdDriver::Neither);
+        // Packages for other IDs don't count either way.
+        assert_eq!(
+            classify_spd_infs([INF_SAMPLES[2].0, INF_SAMPLES[5].0].into_iter(), &ids),
+            SpdDriver::Neither
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unlock_driver_step_refuses_conflict_and_winusb_only() {
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let rep = Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
+        for (state, code) in [
+            (SpdDriver::Sprdvcom, None),
+            (SpdDriver::Conflict, Some(Code::UnlockDriverConflict)),
+            (SpdDriver::WinUsb, Some(Code::UnlockDriverConflict)),
+        ] {
+            test::SPD_DRIVER.with(|w| w.set(Some(state)));
+            let r = ensure_for_unlock(d, Host::Windows, &rep);
+            match code {
+                None => r.unwrap(),
+                Some(c) => {
+                    let e = r.unwrap_err();
+                    assert_eq!(crate::error::code_of(&e).0, c, "{state:?}: {e:#}");
+                    assert!(e.to_string().contains("nothing was erased"), "{e}");
+                }
+            }
+            // The status the app shows names the conflict too.
+            if state == SpdDriver::Conflict {
+                assert_eq!(status(d, Host::Windows).status, "conflict");
+            }
+        }
+        test::SPD_DRIVER.with(|w| w.set(None));
+        // Other hosts have no driver choice to make.
+        ensure_for_unlock(d, Host::Linux, &rep).unwrap();
     }
 
     #[test]
