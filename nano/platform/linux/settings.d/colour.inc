@@ -26,8 +26,9 @@ THIMSY_SETTING_IF(DisplayColour, Prop, "persist.gammaos.nano.display.reading", "
 
 // Thimsy Toolbox > DC Dimming Emulation (S-25h): below device.json's panels.pwm_floor the backlight
 // stays at the floor and the rest of the dimming is done in the picture, through the same colour
-// properties, as a gain on every channel (Cap::DisplayGains).
-THIMSY_SETTING_IF(DisplayGains, Prop, "persist.gammaos.dcdimmingemulation", "", AsIs)
+// properties, as a gain on every channel. Shown where those gains work and Nano shows on the built-in panel
+// (Cap::DcDimming: sys.thimsy.display.dcdimming): on a monitor it would do nothing.
+THIMSY_SETTING_IF(DcDimming, Prop, "persist.gammaos.dcdimmingemulation", "", AsIs)
 
 // Thimsy Toolbox > Refresh Rate Lock and Refresh Rate (S-25b): Nano lights the panel, or the
 // monitor, at the locked rate when its connector lists a mode of the same size at that rate, from

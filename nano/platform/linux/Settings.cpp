@@ -62,7 +62,7 @@ constexpr const char kShownPanel[] = "panel";
 // Android; on Linux thimsy-padd's, so it is in kPaddSettings: PADD-CHORDS S-9),
 // display.reading, display.cal_r/g/b (LiveDisplay, through the framework bridge) and
 // display.saturation (Android's colour matrix), which Linux's display applies where the CRTC can, so
-// they are settings.d/colour.inc's rows, behind Cap::DisplayColour and Cap::DisplayGains (DISPLAY-2),
+// they are settings.d/colour.inc's rows, behind Cap::DisplayColour, DisplayGains and DcDimming (DISPLAY-2),
 // screencal.* (the RK356x display controller,
 // baseparameter and the Rockchip composer), emu_sd (moves Android
 // emulators' files) and pspclock.freezeapp and pspclock.liveapp (the app under the clock).

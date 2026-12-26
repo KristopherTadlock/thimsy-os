@@ -60,7 +60,7 @@
     {
       "match": "persist.gammaos.dcdimmingemulation",
       "class": "D",
-      "note": "Android component and device tuning: DC dimming (plan §1.4 and §1.8). Linux: below device.json's panels.pwm_floor the display keeps the backlight at the floor and dims the picture through the CRTC's colour (S-25h; settings.d/colour.inc, Cap::DisplayGains)."
+      "note": "Android component and device tuning: DC dimming (plan §1.4 and §1.8). Linux: below device.json's panels.pwm_floor the display keeps the backlight at the floor and dims the picture through the CRTC's colour (S-25h; settings.d/colour.inc, Cap::DcDimming)."
     },
     {
       "match": "persist.gammaos.refresh.lock",

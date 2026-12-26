@@ -88,6 +88,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::SlideSwitch: return "SlideSwitch";
     case Cap::DisplayColour: return "DisplayColour";
     case Cap::DisplayGains: return "DisplayGains";
+    case Cap::DcDimming: return "DcDimming";
     case Cap::MonitorModes: return "MonitorModes";
     case Cap::MirrorMode: return "MirrorMode";
     case Cap::NetworkShares: return "NetworkShares";

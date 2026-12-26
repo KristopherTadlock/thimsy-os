@@ -74,6 +74,7 @@ class FirmwareCapabilities : public nanoplat::Capabilities {
         case Cap::SlideSwitch:
         case Cap::DisplayColour:
         case Cap::DisplayGains:
+        case Cap::DcDimming:
         case Cap::MonitorModes:
         case Cap::MirrorMode:
         case Cap::NetworkShares:

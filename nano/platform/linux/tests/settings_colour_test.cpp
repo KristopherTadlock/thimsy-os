@@ -18,7 +18,8 @@
 // rows (Night Light in Linux's own keys, the calibration, Saturation and Reading Mode under Nano's)
 // and DC Dimming Emulation are supported only where the CRTC Nano shows on can hold them: Saturation
 // and Reading Mode with a CTM (Cap::DisplayColour, the display's sys.thimsy.display.colour), the others
-// also with a gamma table alone (Cap::DisplayGains, sys.thimsy.display.gains); Refresh Rate Lock and Refresh Rate
+// also with a gamma table alone (Cap::DisplayGains, sys.thimsy.display.gains), DC Dimming Emulation only on
+// the built-in panel (Cap::DcDimming, sys.thimsy.display.dcdimming); Refresh Rate Lock and Refresh Rate
 // only where the image ships the lock (Cap::RefreshLock, the marker refresh-lock).
 
 #include "Capabilities.h"
@@ -87,6 +88,7 @@ class ColourSettingsTest : public ::testing::Test {
         if (colour != nullptr) {
             property_set("sys.thimsy.display.colour", colour);
             property_set("sys.thimsy.display.gains", gains != nullptr ? gains : colour);
+            property_set("sys.thimsy.display.dcdimming", gains != nullptr ? gains : colour);
         }
         return nanolinux::settings::create(nullptr);
     }
@@ -168,8 +170,21 @@ TEST_F(ColourSettingsTest, AGammaTableAloneKeepsTheGains) {
     EXPECT_FALSE(settings->write(SettingSource::kProp, "persist.gammaos.nano.display.saturation", "40"));
     // The kernel refused the table: the rows go while the menu is open.
     property_set("sys.thimsy.display.gains", "0");
+    property_set("sys.thimsy.display.dcdimming", "0");
     for (const std::string& k : kColourProps) EXPECT_FALSE(settings->supports(SettingSource::kProp, k)) << k;
     EXPECT_FALSE(settings->supports(SettingSource::kSecure, "night_display_activated"));
+}
+
+// On a monitor DC Dimming Emulation has no backlight to hold; the other rows stay.
+TEST_F(ColourSettingsTest, NoDcDimmingRowOnAMonitor) {
+    std::unique_ptr<nanoplat::Settings> settings = start("1");
+    ASSERT_TRUE(settings != nullptr);
+    property_set("sys.thimsy.display.dcdimming", "0");
+    for (const std::string& k : kColourProps)
+        EXPECT_EQ(settings->supports(SettingSource::kProp, k), k != "persist.gammaos.dcdimmingemulation") << k;
+    EXPECT_TRUE(settings->supports(SettingSource::kSecure, "night_display_activated"));
+    property_set("sys.thimsy.display.dcdimming", "1");
+    EXPECT_TRUE(settings->supports(SettingSource::kProp, "persist.gammaos.dcdimmingemulation"));
 }
 
 // The runtime key follows the CRTC: a later splash on a CRTC without a CTM hides the rows again.
