@@ -197,7 +197,7 @@ void NanoMenu::loadScrapeIndex(bool again) {
     }
     if (whole && content.empty()) return;
     njson::Value root;
-    const bool parsed = whole && njson::parse(content, &root) && root.isObject();
+    const bool parsed = whole && njson::parse(content, &root) && sdadopt::itemsRoot(root);
     if (!parsed) {
         // Damaged (a write the card lost, a bad block): set aside beside it, never written over, and
         // a new index started that fills again as games are scraped. Only unread (the card going
@@ -533,7 +533,7 @@ void NanoMenu::loadRomNameOverrides() {
     }
     if (content.empty()) return;
     njson::Value root;
-    if (!njson::parse(content, &root) || !root.isObject()) {
+    if (!njson::parse(content, &root) || !sdadopt::itemsRoot(root)) {
         mRomNamesLoadErr = true;                 // corrupt/partial: keep the file, do not clobber
         ALOGW("scraper: names.json parse failed; refusing to overwrite (no data loss)");
         return;

@@ -20,6 +20,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include <map>
 #include <utility>
@@ -100,27 +101,42 @@ bool setAsideIfSame(const std::string& path, const struct stat& seen, time_t whe
     return setAside(path, when, to);
 }
 
+bool itemsRoot(const njson::Value& root) {
+    if (!root.isObject()) return false;
+    const njson::Value* items = root.find("items");
+    return !items || items->isArray();
+}
+
 bool itemsReadable(const std::string& text) {
     njson::Value root;
-    return njson::parse(text, &root) && root.isObject();
+    return njson::parse(text, &root) && itemsRoot(root);
 }
+
+namespace {
+
+// An index's journal as (scrape number, bytes of its results held): the greater holds more.
+std::pair<long long, long long> journalAt(const njson::Value* j) {
+    if (!j || !j->isObject()) return {-1, -1};
+    return {strtoll(j->getString("run").c_str(), nullptr, 10), j->getInt("offset")};
+}
+
+}  // namespace
 
 Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
                  bool* gaveWay, std::string (*keyOf)(const njson::Value&)) {
     if (gaveWay) *gaveWay = false;
     njson::Value cardRoot, mine;
-    if (!njson::parse(cardText, &cardRoot) || !cardRoot.isObject()) return Merge::CardDamaged;
+    if (!njson::parse(cardText, &cardRoot) || !itemsRoot(cardRoot)) return Merge::CardDamaged;
     if (!njson::parse(mineText, &mine)) return Merge::MineBad;
     auto keyIs = [&](const njson::Value& it) { return keyOf ? keyOf(it) : it.getString(key); };
     njson::Value items = njson::Value::makeArray();
     std::vector<njson::Value> added;
     std::map<std::string, std::string> have;   // the card's keys, with their entries when gaveWay is asked
     if (const njson::Value* ci = cardRoot.find("items"))
-        if (ci->isArray())
-            for (const auto& it : ci->arr) {
-                if (it.isObject()) have.emplace(keyIs(it), gaveWay ? njson::serialize(it, false) : std::string());
-                items.arr.push_back(it);
-            }
+        for (const auto& it : ci->arr) {
+            if (it.isObject()) have.emplace(keyIs(it), gaveWay ? njson::serialize(it, false) : std::string());
+            items.arr.push_back(it);
+        }
     if (const njson::Value* mi = mine.find("items"))
         if (mi->isArray())
             for (const auto& it : mi->arr) {
@@ -131,6 +147,8 @@ Merge mergeItems(const std::string& cardText, const std::string& mineText, const
             }
     items.arr.insert(keyOf ? items.arr.begin() : items.arr.end(), added.begin(), added.end());
     cardRoot.set("items") = std::move(items);
+    if (const njson::Value* j = mine.find("journal"))
+        if (journalAt(j) > journalAt(cardRoot.find("journal"))) cardRoot.set("journal") = *j;
     *out = njson::serialize(cardRoot, true);
     return Merge::Merged;
 }

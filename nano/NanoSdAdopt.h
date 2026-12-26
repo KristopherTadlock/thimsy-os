@@ -45,12 +45,16 @@ bool sameFile(const struct stat& a, const struct stat& b);
 // it aside and written a new one since.
 bool setAsideIfSame(const std::string& path, const struct stat& seen, time_t when, std::string* to = nullptr);
 
-// One of Nano's item files (nano/index.json, names.json, emulators.json): a JSON object with "items".
+// One of Nano's item files (nano/index.json, names.json, emulators.json): a JSON object whose "items", when
+// there, is a list. Anything else is damaged: read as a file without entries, a save would write over it.
+bool itemsRoot(const njson::Value& root);
 bool itemsReadable(const std::string& text);
 // The card's copy with the entries of Nano's copy it lacks (by key; the card's entries win). *gaveWay: an
 // entry of Nano's that is not the same as the card's was left out (the caller keeps Nano's copy).
 // keyOf: an entry's key where that is not its key field as it stands (the labels' itemKey). Nano's entries
 // then go before the card's: the labels' reader takes the last where two entries still are one game.
+// A scrape index's "journal" (how much of which scrape it holds) is the later scrape's of the two: a home
+// applies a scrape later than the index's again, over the merged entries.
 enum class Merge { Merged, CardDamaged, MineBad };
 Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
                  bool* gaveWay = nullptr, std::string (*keyOf)(const njson::Value&) = nullptr);

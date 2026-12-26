@@ -460,3 +460,61 @@ TEST(SdAdopt, HalfOfAMoveThatWasCutShortIsNotUsedAsItIs) {
     s.internalHasFiles = true;
     EXPECT_EQ(sdadopt::esdeDecide(s), Act::Move);
 }
+
+// A card's file whose "items" is not a list (edited by hand, or damaged and still JSON): what it holds is not
+// written over, as with one that is not JSON. One without "items" holds no entries and takes Nano's.
+TEST(SdAdopt, ACardFileWhoseItemsAreNoListIsDamaged) {
+    const std::string card = "{\"version\": 1, \"items\": {\"/a.nes\": \"Card A\"}}";
+    const std::string mine = "{\"version\": 1, \"items\": [{\"rom\": \"/b.nes\", \"name\": \"Mine B\"}]}";
+    std::string out = "untouched";
+    EXPECT_EQ(sdadopt::mergeItems(card, mine, "rom", &out), sdadopt::Merge::CardDamaged);
+    EXPECT_EQ(sdadopt::mergeItems("{\"items\": null}", mine, "rom", &out), sdadopt::Merge::CardDamaged);
+    EXPECT_EQ(out, "untouched");
+    EXPECT_FALSE(sdadopt::itemsReadable(card));
+    EXPECT_TRUE(sdadopt::itemsReadable("{\"version\": 1}"));
+    EXPECT_EQ(sdadopt::mergeItems("{\"version\": 1}", mine, "rom", &out), sdadopt::Merge::Merged);
+    EXPECT_NE(out.find("\"Mine B\""), std::string::npos);
+}
+
+// The card's index comes from a device that scraped less often than this one. With the card's journal kept,
+// this device's last scrape counted as not yet in the index and was applied again, over the card's entries
+// and with the covers where they were before the move. Of the two journals the later one stays, so neither
+// device applies a scrape again.
+TEST(SdAdopt, AMergedIndexHoldsTheLaterScrape) {
+    auto index = [](const std::string& run, int offset) {
+        return "{\"version\": 2, \"items\": [], \"journal\": {\"run\": \"" + run + "\", \"offset\": " +
+               std::to_string(offset) + "}}";
+    };
+    const std::string none = "{\"version\": 2, \"items\": []}";
+    auto merged = [](const std::string& card, const std::string& mine) {
+        std::string out;
+        njson::Value root;
+        if (sdadopt::mergeItems(card, mine, "rom", &out) != sdadopt::Merge::Merged || !njson::parse(out, &root))
+            return std::string("not merged");
+        const njson::Value* j = root.find("journal");
+        return j ? j->getString("run") + "@" + std::to_string(j->getInt("offset")) : std::string("none");
+    };
+    EXPECT_EQ(merged(index("9", 500), index("20", 100)), "20@100");    // by number, not as text
+    EXPECT_EQ(merged(index("57", 100), index("20", 500)), "57@100");
+    EXPECT_EQ(merged(index("20", 100), index("20", 500)), "20@500");   // two devices' scrapes of one number
+    EXPECT_EQ(merged(index("20", 500), index("20", 100)), "20@500");
+    EXPECT_EQ(merged(none, index("20", 100)), "20@100");
+    EXPECT_EQ(merged(index("9", 500), none), "9@500");
+    EXPECT_EQ(merged(none, none), "none");
+}
+
+// Setup offers Keep ES-DE on the microSD card for a USB drive too (sdCardRoot: the slot's card first), so a
+// drive that was chosen is used like a card; one that was not is left alone.
+TEST(SdAdopt, AUsbDriveChosenInSetupIsUsedLikeACard) {
+    sdadopt::EsdeCard s;
+    s.cardId = "1234-ABCD";
+    s.slotCard = false;
+    s.cardHasEsde = s.cardHasNanoSystems = s.emuSd = s.internalHasFiles = true;
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);   // never chosen
+    s.want = s.cardId;
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::Move);
+    s.triedThisMount = true;
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
+    s.internalHasFiles = false;                     // moved by hand meanwhile: nothing left to move
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::UseAsIs);
+}
