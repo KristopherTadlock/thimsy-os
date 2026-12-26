@@ -69,6 +69,11 @@ class FlycastAppLaunch(util.TestCase):
         on_display = apps[apps.index("void launchOnDisplay("):]
         on_display = on_display[:on_display.index("\n}\n")]
         self.assertIn("nanolaunch::plainAppActCommand(package)", on_display)
+        # nothingToOpen only asks whether an app has anything to start (a disabled one), and starts nothing.
+        ask = apps[apps.index("bool nothingToOpen("):]
+        ask = ask[:ask.index("\n}\n")]
+        self.assertNotIn("am start", ask)
+        apps = apps.replace(ask, "")
         for rel, text in (("NanoMenuOverlay.cpp", overlay), ("NanoControlCenter.cpp", cc),
                           ("platform/firmware/Apps.cpp", apps)):
             self.assertNotIn("cmd package resolve-activity", text, rel)
