@@ -461,6 +461,15 @@ const DOWNLOADED: &str = "downloaded";
 /// for that.
 const ASK_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// How many attempts in a row may get nothing new before a download that
+/// got nothing yet is given up.
+const TRIES: u32 = 3;
+
+/// The same once it got something: the connection worked, so it's given
+/// about a minute to come back (a laptop that woke up, a router that starts
+/// again).
+const TRIES_UNDER_WAY: u32 = 8;
+
 /// What `<file>.partial.json` records about a download in progress, so a
 /// resume only ever continues the same file from the same server. A finished
 /// package keeps it in its marker, to be compared with what the server has
@@ -901,11 +910,15 @@ impl Cache {
                             furthest = after;
                             fruitless = 0;
                         }
+                        let most = match furthest {
+                            0 => TRIES,
+                            _ => TRIES_UNDER_WAY,
+                        };
                         rep.warn(format!(
-                            "{url}: {e:#} (attempt {tries}; {fruitless} of 3 without progress)"
+                            "{url}: {e:#} (attempt {tries}; {fruitless} of {most} without progress)"
                         ));
                         last_err = Some(e);
-                        if missing || fruitless >= 3 || tries >= 100 {
+                        if missing || fruitless >= most || tries >= 100 {
                             break; // asking again won't help
                         }
                         std::thread::sleep(self.retry_delay * fruitless.max(1));
