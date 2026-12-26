@@ -4530,8 +4530,8 @@ private:
     void   iconGridSelect();                   // assign the highlighted icon to the system
     void   iconGridResetCache();               // drop all thumbnail textures
     void   glassScratchFree();                 // release the half-res glass icon scratch FBO (parked overlay)
-    void   gsOpenIconFilePicker();             // open the file browser to import a custom PNG icon (folder-picker target 6)
-    void   gsIconFileSelect(const std::string& path); // copy the chosen image into nano_user_icons and set a file: iconRef
+    void   gsOpenIconFilePicker();             // open the file browser to import a PNG or JPEG icon (folder-picker target 9)
+    void   gsIconFileSelect(const std::string& path); // save the chosen image in nano_user_icons and set a file: iconRef
 
     // ---- Emulator catalog (Daijishou platform configs, NanoMenuPS3EmuCatalog.cpp) ----
     struct EmuCatEntry {

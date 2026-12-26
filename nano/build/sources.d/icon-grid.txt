@@ -1,0 +1,3 @@
+# The icon picker's grid without a screen, header-only (NanoIconGrid.h).
+[test-unit]
+test/unit/NanoIconGrid_test.cpp
