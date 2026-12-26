@@ -49,6 +49,8 @@ struct Entry {
     uint64_t size = 0;     // files only
     time_t mtime = 0;      // 0: unknown
     bool link = false;     // FTP: a link on the server; the rest is what it points to
+    int error = 0;         // WebDAV: not 0 for one that is there but that the server refuses to describe,
+                           // the negative errno for whoever asks for it
 };
 
 // What an HTTP status means while reaching the share (the probe): 2xx None, 401 SignIn, 403 Denied,

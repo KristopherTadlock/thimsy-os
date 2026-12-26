@@ -42,6 +42,9 @@ namespace thimsysharefs {
 namespace {
 
 constexpr long kMultiStatus = 207;
+// The longest listing read, some 90,000 files: a server that sends without an end must not fill the
+// device's memory. A longer one is cut, which is an error.
+constexpr size_t kLongestListing = 64u << 20;
 
 std::string describe(const Curl::Response& r) {
     if (r.code != CURLE_OK) return r.error;
@@ -57,6 +60,21 @@ int failure(const Curl::Response& r) {
 
 bool success(const Curl::Response& r) {
     return r.code == CURLE_OK && r.status >= 200 && r.status < 300;
+}
+
+// How a DELETE or a MOVE ended, as an errno. A 207 is a success only to HTTP: it lists what of the
+// folder, or that the file itself, was not deleted or moved (RFC 4918, 9.6.1 and 9.9.4).
+int done(const Curl::Response& r) {
+    if (!success(r)) return failure(r);
+    if (r.status != kMultiStatus) return 0;
+    std::vector<DavEntry> entries;
+    if (!parseMultistatus(r.body, &entries, nullptr)) return -EIO;
+    for (const DavEntry& e : entries) {
+        if (e.ok) continue;
+        const int refused = davRefusal(e.status);
+        return refused == -ENOENT ? -EIO : refused;
+    }
+    return 0;
 }
 
 class DavBackend : public Backend, private StoreSteps {
@@ -81,6 +99,10 @@ class DavBackend : public Backend, private StoreSteps {
             *detail = "PROPFIND answered " + describe(r) + " without a WebDAV multistatus";
             return Error::Protocol;
         }
+        if (!entries[0].ok) {
+            *detail = "PROPFIND answered HTTP " + std::to_string(entries[0].status) + " in its multistatus";
+            return classifyHttpStatus(entries[0].status);
+        }
         if (!entries[0].collection) {
             *detail = "the share's path is a file, not a folder";
             return Error::NotFound;
@@ -91,11 +113,11 @@ class DavBackend : public Backend, private StoreSteps {
 
     int stat(const std::string& path, Entry* out) override {
         const Curl::Response r = propfind(path, 0, false);
-        if (!success(r) || r.status != kMultiStatus) return failure(r);
+        if (!success(r) || r.status != kMultiStatus) return notThere(path, failure(r));
         std::vector<DavEntry> entries;
         if (!parseMultistatus(r.body, &entries, nullptr) || entries.empty()) return -EIO;
         const DavEntry& d = entries[0];
-        if (!d.ok) return -ENOENT;
+        if (!d.ok) return davRefusal(d.status);
         Entry e;
         e.name = baseName(path);
         e.dir = d.collection;
@@ -107,11 +129,18 @@ class DavBackend : public Backend, private StoreSteps {
 
     int list(const std::string& dir, std::vector<Entry>* out) override {
         const Curl::Response r = propfind(dir, 1, false);
-        if (!success(r) || r.status != kMultiStatus) return failure(r);
+        if (!success(r) || r.status != kMultiStatus) return notThere(dir, failure(r));
         std::vector<DavEntry> entries;
         if (!parseMultistatus(r.body, &entries, nullptr)) return -EIO;
-        *out = davChildren(entries, serverPathOf(ep_, dir));
-        return 0;
+        bool alone = false;
+        const int e = davChildren(entries, serverPathOf(ep_, dir), out, &alone);
+        if (e != 0 || !alone) return e;
+        // Empty, if the one path the server named is the folder's own.
+        const Curl::Response self = propfind(dir, 0, false);
+        if (!success(self) || self.status != kMultiStatus) return failure(self);
+        std::vector<DavEntry> own;
+        if (!parseMultistatus(self.body, &own, nullptr) || own.empty()) return -EIO;
+        return hrefPath(own[0].href) == hrefPath(entries[0].href) ? 0 : -EIO;
     }
 
     int read(const std::string& path, uint64_t off, size_t len, std::string* out) override {
@@ -142,20 +171,17 @@ class DavBackend : public Backend, private StoreSteps {
     }
 
     int removeFile(const std::string& path) override {
-        const Curl::Response r = simple("DELETE", urlOf(ep_, path, false), {});
-        return success(r) ? 0 : failure(r);
+        return done(simple("DELETE", urlOf(ep_, path, false), {}));
     }
 
     int removeDir(const std::string& path) override {
-        const Curl::Response r = simple("DELETE", urlOf(ep_, path, true), {});
-        return success(r) ? 0 : failure(r);
+        return done(simple("DELETE", urlOf(ep_, path, true), {}));
     }
 
     int rename(const std::string& from, const std::string& to, bool dir, bool replace) override {
         const Curl::Response r = move(from, to, dir, replace);
-        if (success(r)) return 0;
         if (r.code == CURLE_OK && r.status == 412) return -EEXIST;   // Overwrite: F and something is there
-        return failure(r);
+        return done(r);
     }
 
     int space(uint64_t* total, uint64_t* available) override {
@@ -170,6 +196,15 @@ class DavBackend : public Backend, private StoreSteps {
     }
 
  private:
+    // "Not there" is believed only while the share's own folder is: with the server behind it stopped or
+    // still starting, a proxy can answer 404 to everything, and a save that seems gone is made anew.
+    int notThere(const std::string& path, int error) {
+        if (error != -ENOENT) return error;
+        if (path == "/") return -EIO;
+        const Curl::Response r = propfind("/", 0, false);
+        return success(r) && r.status == kMultiStatus ? -ENOENT : -EIO;
+    }
+
     Curl::Response propfind(const std::string& path, int depth, bool quota) {
         const std::string body = propfindBody(quota);
         Curl::Request q;
@@ -177,6 +212,7 @@ class DavBackend : public Backend, private StoreSteps {
         q.method = "PROPFIND";
         q.headers = {"Depth: " + std::to_string(depth), "Content-Type: application/xml; charset=utf-8"};
         q.body = &body;
+        q.limit = kLongestListing;
         return curl_.perform(q);
     }
 
@@ -216,7 +252,7 @@ class DavBackend : public Backend, private StoreSteps {
     int look(const std::string& path, uint64_t* size) override {
         const Curl::Response r = propfind(path, 0, false);
         if (r.code != CURLE_OK) return failure(r);
-        if (r.status == 404 || r.status == 410) return -ENOENT;
+        if (r.status == 404 || r.status == 410) return notThere(path, -ENOENT);
         std::vector<DavEntry> entries;
         if (r.status == kMultiStatus && parseMultistatus(r.body, &entries, nullptr) && !entries.empty() &&
             entries[0].ok) {
@@ -229,6 +265,7 @@ class DavBackend : public Backend, private StoreSteps {
         const std::string name = baseName(path);
         for (const Entry& e : all) {
             if (e.name != name) continue;
+            if (e.error != 0) return e.error;
             *size = e.size;
             return 0;
         }

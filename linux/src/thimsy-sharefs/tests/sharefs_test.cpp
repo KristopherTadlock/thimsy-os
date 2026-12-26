@@ -309,7 +309,10 @@ TEST(SharefsDav, Multistatus) {
     EXPECT_EQ(entries[4].length, 5u);
     EXPECT_FALSE(quota.known);
 
-    const std::vector<Entry> children = davChildren(entries, "/dav/My Games");
+    std::vector<Entry> children;
+    bool alone = true;
+    ASSERT_EQ(davChildren(entries, "/dav/My Games", &children, &alone), 0);
+    EXPECT_FALSE(alone);
     ASSERT_EQ(children.size(), 3u);
     EXPECT_EQ(children[0].name, "Tom & Jerry.zip");
     EXPECT_EQ(children[0].size, 123456789012ULL);
@@ -319,8 +322,10 @@ TEST(SharefsDav, Multistatus) {
     EXPECT_EQ(children[1].size, 0u);
     EXPECT_EQ(children[2].name, "caf\xc3\xa9.txt");
 
-    // A proxy that rewrote the prefix: the first response names the folder.
-    const std::vector<Entry> proxied = davChildren(entries, "/remote.php/webdav/Games");
+    // A proxy that rewrote the prefix: the folder is the one the others are below.
+    std::vector<Entry> proxied;
+    ASSERT_EQ(davChildren(entries, "/remote.php/webdav/Games", &proxied, &alone), 0);
+    EXPECT_FALSE(alone);
     EXPECT_EQ(proxied.size(), 3u);
 
     EXPECT_FALSE(parseMultistatus("<html><body>It works</body></html>", &entries, nullptr));
@@ -329,6 +334,142 @@ TEST(SharefsDav, Multistatus) {
     std::string cut = kListing;
     cut.resize(cut.rfind("</d:multistatus>"));
     EXPECT_FALSE(parseMultistatus(cut, &entries, nullptr));
+}
+
+namespace {
+
+constexpr char kFolder[] = "<propstat><prop><resourcetype><collection/></resourcetype></prop>"
+                           "<status>HTTP/1.1 200 OK</status></propstat>";
+constexpr char kFile[] = "<propstat><prop><resourcetype/><getcontentlength>7</getcontentlength></prop>"
+                         "<status>HTTP/1.1 200 OK</status></propstat>";
+
+std::string response(const std::string& href, const std::string& rest) {
+    return "<response><href>" + href + "</href>" + rest + "</response>";
+}
+
+std::string status(const std::string& line) { return "<status>" + line + "</status>"; }
+
+std::string multistatus(const std::string& inner) {
+    return "<multistatus xmlns=\"DAV:\">" + inner + "</multistatus>";
+}
+
+// What a listing of the folder `asked` gives: the names, or the errno. "alone " in front when all rests
+// on one path that is not the folder's.
+std::string listed(const std::string& responses, const std::string& asked = "/dav/roms") {
+    std::vector<DavEntry> entries;
+    if (!parseMultistatus(multistatus(responses), &entries, nullptr)) return "broken";
+    std::vector<Entry> out;
+    bool alone = false;
+    const int r = davChildren(entries, asked, &out, &alone);
+    if (r != 0) return "errno " + std::to_string(-r);
+    std::string s = alone ? "alone " : "";
+    for (const Entry& e : out) s += e.name + (e.dir ? "/" : "") + (e.error != 0 ? "!" : "") + " ";
+    return s;
+}
+
+std::string failed(int e) { return "errno " + std::to_string(e); }
+
+}  // namespace
+
+TEST(SharefsDav, ABrokenListingIsAnError) {
+    std::vector<DavEntry> entries;
+    const std::string dir = response("/dav/roms/", kFolder);
+    // Cut inside an entry, and ended as if it were whole: b.zip would be missing.
+    EXPECT_FALSE(parseMultistatus(multistatus(dir + "<response><href>/dav/roms/b.zip</href><propstat><prop>"),
+                                  &entries, nullptr));
+    // The same between two entries is not to be told from a whole one, but without its end it is.
+    EXPECT_FALSE(parseMultistatus("<multistatus>" + dir, &entries, nullptr));
+    // A page about an error in the place of the rest.
+    EXPECT_FALSE(parseMultistatus("<multistatus>" + dir + "<html><body><p>502</body></html>", &entries, nullptr));
+    // An entry outside the multistatus is none of the folder's.
+    ASSERT_TRUE(parseMultistatus(response("/dav/roms/x", kFile) + multistatus(dir) + response("/y", kFile),
+                                 &entries, nullptr));
+    EXPECT_EQ(entries.size(), 1u);
+    // A script's warning before the XML, with elements that do not close, does no harm.
+    ASSERT_TRUE(parseMultistatus("<br>\n<b>Warning</b>: old function<br>\n<?xml version=\"1.0\"?>" +
+                                     multistatus(dir), &entries, nullptr));
+    EXPECT_EQ(entries.size(), 1u);
+}
+
+TEST(SharefsDav, AHostileAnswerIsReadInAMoment) {
+    std::vector<DavEntry> entries;
+    std::string nested = "<multistatus>";
+    for (int i = 0; i < 200000; i++) nested += "<a>";
+    for (int i = 0; i < 200000; i++) nested += "</b>";
+    EXPECT_FALSE(parseMultistatus(nested, &entries, nullptr));
+    const std::string ands(1000000, '&');   // took half a minute when each looked for its ";" to the end
+    ASSERT_TRUE(parseMultistatus(multistatus(response("/" + ands, kFile)), &entries, nullptr));
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries[0].href.size(), ands.size() + 1);
+}
+
+TEST(SharefsDav, StatusLinesWithAndWithoutTheVersion) {
+    std::vector<DavEntry> entries;
+    const std::string prop = "<prop><resourcetype><collection/></resourcetype>"
+                             "<getcontentlength>7</getcontentlength></prop>";
+    ASSERT_TRUE(parseMultistatus(
+        multistatus(response("/a", "<propstat>" + prop + status("404 Not Found") + "</propstat>") +
+                    response("/b", "<propstat>" + prop + status("200 OK") + "</propstat>") +
+                    response("/c", status("HTTP/1.1 423 Locked")) + response("/d", status("507"))),
+        &entries, nullptr));
+    ASSERT_EQ(entries.size(), 4u);
+    EXPECT_FALSE(entries[0].collection);
+    EXPECT_FALSE(entries[0].hasLength);
+    EXPECT_TRUE(entries[1].collection);
+    EXPECT_TRUE(entries[1].ok);
+    EXPECT_FALSE(entries[2].ok);
+    EXPECT_EQ(entries[2].status, 423);
+    EXPECT_EQ(entries[3].status, 507);
+}
+
+// rmdir sends a DELETE that takes everything when a folder reads as empty.
+TEST(SharefsDav, OnlyAFolderTheServerNamedIsEmpty) {
+    const std::string dir = response("/dav/roms/", kFolder);
+    EXPECT_EQ(listed(dir), "");
+    EXPECT_EQ(listed(response("https://nas:5006/dav/roms", kFolder)), "");
+    EXPECT_EQ(listed(response("/dav/%72oms/", kFolder)), "");
+    EXPECT_EQ(listed(dir + response("/dav/roms/gone", status("HTTP/1.1 404 Not Found"))), "");
+    EXPECT_EQ(listed(""), failed(EIO));
+    EXPECT_EQ(listed("<response>" + std::string(kFolder) + "</response>"), failed(EIO));
+    EXPECT_EQ(listed(dir + "<response>" + kFile + "</response>"), failed(EIO));
+    // Something is in it, under a name that cannot be shown.
+    EXPECT_EQ(listed(dir + response("/dav/roms/a%2Fb.zip", kFile)), failed(EIO));
+    // Nothing but what is gone, and not a word of the folder.
+    EXPECT_EQ(listed(response("/dav/roms/gone", status("HTTP/1.1 404 Not Found"))), failed(EIO));
+    EXPECT_EQ(listed(response("/dav/roms", kFile)), failed(ENOTDIR));
+}
+
+TEST(SharefsDav, AFolderOrFileTheServerRefuses) {
+    const std::string dir = response("/dav/roms/", kFolder);
+    const std::string a = response("/dav/roms/a.zip", kFile);
+    EXPECT_EQ(listed(dir + a + response("/dav/roms/b.sav", status("HTTP/1.1 423 Locked"))), "a.zip b.sav! ");
+    EXPECT_EQ(listed(dir + response("/dav/roms/private", status("HTTP/1.1 403 Forbidden"))), "private! ");
+    // The server stopped before the end, and says so of the folder: also in another spelling of it.
+    const std::string full = status("HTTP/1.1 507 Insufficient Storage");
+    EXPECT_EQ(listed(dir + a + response("/dav/roms/", full)), failed(EIO));
+    EXPECT_EQ(listed(response("/Dav/Roms/", full) + response("/Dav/Roms/a.zip", kFile)), failed(EIO));
+    EXPECT_EQ(listed(response("/dav/roms/", status("HTTP/1.1 403 Forbidden"))), failed(EACCES));
+    EXPECT_EQ(davRefusal(410), -ENOENT);
+    EXPECT_EQ(davRefusal(423), -EBUSY);
+    EXPECT_EQ(davRefusal(507), -EIO);
+    EXPECT_EQ(davRefusal(0), -EIO);
+}
+
+TEST(SharefsDav, AFolderUnderAnotherPath) {
+    // Without an entry of its own, the files are still the folder's.
+    EXPECT_EQ(listed(response("/dav/roms/a.zip", kFile)), "a.zip ");
+    EXPECT_EQ(listed(response("/dav/roms/a.zip", kFile) + response("/dav/roms/psx/", kFolder)), "a.zip psx/ ");
+    // A server that does not tell capitals apart.
+    EXPECT_EQ(listed(response("/Dav/Roms/", kFolder) + response("/Dav/Roms/a.zip", kFile)), "a.zip ");
+    // Behind a proxy that rewrites the path, in whatever order.
+    EXPECT_EQ(listed(response("/roms/", kFolder) + response("/roms/a.zip", kFile)), "a.zip ");
+    EXPECT_EQ(listed(response("/roms/a.zip", kFile) + response("/roms/", kFolder)), "a.zip ");
+    EXPECT_EQ(listed(response("/srv/", kFolder) + response("/srv/a.zip", kFile), "/"), "a.zip ");
+    // Files of a folder that is not named, and is not the one asked for: they looked like an empty one.
+    EXPECT_EQ(listed(response("/roms/a.zip", kFile) + response("/roms/b.zip", kFile)), failed(EIO));
+    // One path alone may be the empty folder, or the only folder in it: the backend asks.
+    EXPECT_EQ(listed(response("/roms/", kFolder)), "alone ");
+    EXPECT_EQ(listed(response("/Dav/Roms/", kFolder)), "alone ");
 }
 
 TEST(SharefsDav, QuotaEntitiesAndBodies) {
@@ -887,6 +1028,7 @@ class FakeBackend : public Backend {
             if (n.first == "/" || parentPath(n.first) != dir || n.first == unlisted) continue;
             out->push_back(entryOf(n.first, n.second));
             out->back().link = links.count(n.first) != 0;
+            out->back().error = refused.count(n.first) != 0 ? -EACCES : 0;
         }
         if (onList) onList();
         return 0;
@@ -974,6 +1116,7 @@ class FakeBackend : public Backend {
 
     std::map<std::string, Node> nodes;
     std::set<std::string> links;     // the nodes that are links, shown as what they point to
+    std::set<std::string> refused;   // the nodes that are named but not described
     int stats = 0;
     int lists = 0;
     int reads = 0;
@@ -1286,6 +1429,27 @@ TEST_F(SharefsFs, FoldersAndRemovals) {
     struct stat st;
     EXPECT_EQ(fs.getattr("/games", 0, &st), -ENOENT);
     EXPECT_EQ(fs.rmdir("/"), -EBUSY);
+}
+
+// A save the server holds back for now must not read as missing: the emulator would start a new one.
+TEST_F(SharefsFs, AFileTheServerRefusesIsNeitherShownNorMissing) {
+    FsCore fs = make();
+    server.refused = {"/games/a.bin"};
+    struct stat st;
+    std::vector<Entry> l;
+    ASSERT_EQ(fs.readdir("/games", &l), 0);
+    EXPECT_TRUE(l.empty());
+    EXPECT_EQ(fs.getattr("/games/a.bin", 0, &st), -EACCES);   // from the listing kept
+    clock += 10000;
+    EXPECT_EQ(fs.getattr("/games/a.bin", 0, &st), -EACCES);   // asked again
+    EXPECT_EQ(fs.rename("/es_settings.xml", "/games/a.bin", 0), -EACCES);
+    EXPECT_EQ(server.nodes["/es_settings.xml"].data, "old");
+    // The folder looks empty, but is not.
+    EXPECT_EQ(fs.rmdir("/games"), -ENOTEMPTY);
+    ASSERT_EQ(fs.mkdir("/other"), 0);
+    EXPECT_EQ(fs.rename("/other", "/games", 0), -ENOTEMPTY);
+    EXPECT_EQ(server.dirRemovals, 0);
+    EXPECT_EQ(server.nodes.count("/games/a.bin"), 1u);
 }
 
 TEST_F(SharefsFs, RemovingALinkedFolderRemovesOnlyTheLink) {

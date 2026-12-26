@@ -632,6 +632,28 @@ void nothingDeleted(Share& s) {
     EXPECT_EQ(get(s.root() + "/keep/.x.sav.thimsy-part"), "newer");
 }
 
+// A folder goes only when the server says that nothing is in it.
+void foldersGo(Share& s) {
+    fs::create_directories(s.root() + "/full #1/inner");
+    put(s.root() + "/full #1/inner/a.sav", "a save");
+    fs::create_directories(s.root() + "/empty #1");
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    FsOptions fo;
+    fo.spoolDir = s.spool();
+    FsCore core(*c.b, fo, [] { return int64_t{0}; });
+    EXPECT_EQ(core.rmdir("/full #1"), -ENOTEMPTY);
+    EXPECT_EQ(core.rmdir("/full #1/inner"), -ENOTEMPTY);
+    EXPECT_EQ(get(s.root() + "/full #1/inner/a.sav"), "a save");
+    EXPECT_EQ(core.rmdir("/empty #1"), 0);
+    EXPECT_FALSE(there(s.root() + "/empty #1"));
+    EXPECT_EQ(core.rmdir("/none"), -ENOENT);
+    if (s.dav()) {
+        Entry e;
+        EXPECT_EQ(c->stat("/none/a.sav", &e), -ENOENT);
+    }
+}
+
 void bigFolder(Share& s) {
     constexpr int kFiles = 3000;
     fs::create_directories(s.root() + "/roms");
@@ -777,6 +799,7 @@ ON_EVERY_SERVER(Names, names)
 ON_EVERY_SERVER(Reads, reads)
 ON_EVERY_SERVER(Writes, writes)
 ON_EVERY_SERVER(ChangesInAListedFolder, changes)
+ON_EVERY_SERVER(FoldersGoOnlyWhenEmpty, foldersGo)
 ON_EVERY_SERVER(ABigFolder, bigFolder)
 
 TEST(ShareServersDav, AnOldSaveIsKeptUntilTheNewOneIsWhole) { on(Kind::Dav, oldSaves); }
