@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "En el PC con Windows, abre el instalador de Thimsy, elige el mismo dispositivo y perfil, y compila allí. Para no volver a descargar, copia a ese PC los archivos de la carpeta de caché de esta carpeta de trabajo y elígelos con «Usar un archivo que ya descargué…».",
   "allDone": "Todo listo",
   "allDoneBody": "Disfruta de Thimsy. Guarda la carpeta del trabajo: contiene la copia de los datos de calibración del dispositivo y la imagen, por si necesitas restaurar.",
+  "backupBlankTitle": "La copia no puede restaurarlo todo",
+  "backupBlankBody": "Una parte de los datos de calibración del dispositivo ya estaba vacía antes de esta instalación, así que la copia que se acaba de hacer no puede recuperarla. Conserva cualquier copia anterior de este dispositivo.",
   "openJobFolder": "Abrir carpeta del trabajo",
   "freeUpTitle": "Liberar espacio",
   "cleanDownloads": "Archivos descargados",

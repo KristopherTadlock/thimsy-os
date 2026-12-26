@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "Åpne Thimsy-installasjonsprogrammet på Windows-PC-en, velg samme enhet og profil, og bygg der. For å slippe å laste ned på nytt kan du kopiere filene i hurtigbuffermappen i denne arbeidsmappen over til den PC-en og velge dem med «Bruk en fil jeg allerede har lastet ned…».",
   "allDone": "Alt er ferdig",
   "allDoneBody": "Kos deg med Thimsy. Ta vare på jobbmappen: den inneholder sikkerhetskopien av enhetens kalibreringsdata og bildet, i tilfelle du må gjenopprette.",
+  "backupBlankTitle": "Sikkerhetskopien kan ikke gjenopprette alt",
+  "backupBlankBody": "Noen av enhetens kalibreringsdata var allerede tomme før denne installasjonen, så sikkerhetskopien som nettopp ble laget, kan ikke hente dem tilbake. Behold alle eldre sikkerhetskopier av denne enheten.",
   "openJobFolder": "Åpne jobbmappe",
   "freeUpTitle": "Frigjør plass",
   "cleanDownloads": "Nedlastede filer",

@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "Åbn Thimsy Installer på Windows-pc'en, vælg samme enhed og profil, og byg der. Hvis du vil undgå at hente igen, så kopiér filerne i denne arbejdsmappes cachemappe til den pc, og vælg dem med »Brug en fil, jeg allerede har hentet…«.",
   "allDone": "Alt er færdigt",
   "allDoneBody": "God fornøjelse med Thimsy. Behold jobmappen: den indeholder sikkerhedskopien af enhedens kalibreringsdata og billedet, hvis du får brug for at gendanne.",
+  "backupBlankTitle": "Sikkerhedskopien kan ikke gendanne alt",
+  "backupBlankBody": "Nogle af enhedens kalibreringsdata var allerede tomme før denne installation, så den sikkerhedskopi, der lige er lavet, kan ikke bringe dem tilbage. Behold alle ældre sikkerhedskopier af denne enhed.",
   "openJobFolder": "Åbn jobmappe",
   "freeUpTitle": "Frigør plads",
   "cleanDownloads": "Hentede filer",

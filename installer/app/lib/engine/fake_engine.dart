@@ -45,6 +45,9 @@ class FakeEngine extends Engine {
   bool flashRestarts = true;
   bool flashVerified = true;
 
+  /// The backed-up partitions that were blank on the device.
+  List<String> flashBlankBackups = const [];
+
   /// When set, `space` answers `ok: false` with this `reason` (`fat32`,
   /// `probe_failed`).
   String? spaceReason;
@@ -893,6 +896,7 @@ class FakeEngine extends Engine {
             'type': 'result',
             'ok': true,
             'backup': null,
+            'blank_backups': <String>[],
             'commands': [_flashCommand],
             'restarted': null,
             'verified': null,
@@ -944,6 +948,7 @@ class FakeEngine extends Engine {
           'type': 'result',
           'ok': true,
           'backup': '$job/backup/run-20261110-081500',
+          'blank_backups': flashBlankBackups,
           'commands': const [_flashCommand],
           'restarted': flashRestarts,
           'verified': flashVerified,

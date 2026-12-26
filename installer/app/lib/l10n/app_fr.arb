@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "Sur le PC Windows, ouvrez le programme d'installation Thimsy, choisissez le même appareil et le même profil, puis lancez la construction là-bas. Pour éviter de tout retélécharger, copiez sur ce PC les fichiers du dossier de cache situé dans ce dossier de travail et sélectionnez-les avec « Utiliser un fichier déjà téléchargé… ».",
   "allDone": "Tout est terminé",
   "allDoneBody": "Profitez de Thimsy. Conservez le dossier de la tâche : il contient la sauvegarde des données de calibrage de l'appareil et l'image, au cas où il faudrait restaurer.",
+  "backupBlankTitle": "La sauvegarde ne peut pas tout restaurer",
+  "backupBlankBody": "Une partie des données de calibrage de l'appareil était déjà vide avant cette installation : la sauvegarde qui vient d'être faite ne peut donc pas la rétablir. Conservez toute sauvegarde plus ancienne de cet appareil.",
   "openJobFolder": "Ouvrir le dossier de la tâche",
   "freeUpTitle": "Libérer de l'espace",
   "cleanDownloads": "Fichiers téléchargés",

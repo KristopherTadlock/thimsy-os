@@ -60,13 +60,26 @@ class DoneScreen extends StatelessWidget {
             body:
                 '${needsWindowsText(l, s.device)}\n\n${l.finishOnWindowsBody}',
           )
-        else
+        else ...[
           Notice(
             icon: Icons.celebration,
             title: l.allDone,
             body: l.allDoneBody,
             color: Colors.green,
           ),
+          // Before "Delete backups…" below: an older one may be the only
+          // backup that holds anything.
+          if (s.backupBlank) ...[
+            const SizedBox(height: 12),
+            Notice(
+              key: const ValueKey('backup-blank'),
+              icon: Icons.warning_amber_outlined,
+              title: l.backupBlankTitle,
+              body: l.backupBlankBody,
+              color: Theme.of(context).colorScheme.error,
+            ),
+          ],
+        ],
         if (s.device?.linux == true && s.storageNotCopied > 0) ...[
           const SizedBox(height: 12),
           Notice(

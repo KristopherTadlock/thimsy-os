@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "Öffnen Sie auf dem Windows-PC das Thimsy-Installationsprogramm, wählen Sie dasselbe Gerät und Profil und erstellen Sie das Image dort. Um nicht erneut herunterzuladen, kopieren Sie die Dateien aus dem Cache-Ordner in diesem Arbeitsordner auf diesen PC und wählen Sie sie mit „Bereits heruntergeladene Datei verwenden…“ aus.",
   "allDone": "Alles erledigt",
   "allDoneBody": "Viel Spaß mit Thimsy. Behalten Sie den Auftragsordner: Er enthält die Sicherung der Kalibrierungsdaten Ihres Geräts und das Image, falls Sie wiederherstellen müssen.",
+  "backupBlankTitle": "Die Sicherung kann nicht alles wiederherstellen",
+  "backupBlankBody": "Ein Teil der Kalibrierungsdaten Ihres Geräts war schon vor dieser Installation leer. Die eben erstellte Sicherung kann ihn deshalb nicht zurückbringen. Behalten Sie alle älteren Sicherungen dieses Geräts.",
   "openJobFolder": "Auftragsordner öffnen",
   "freeUpTitle": "Speicherplatz freigeben",
   "cleanDownloads": "Heruntergeladene Dateien",

@@ -1742,6 +1742,7 @@ fn boot_partitions_are_read_back_before_the_restart() {
     let (r, text, events) = install(flash::Mode::Full, &[]);
     let r = r.unwrap();
     assert_eq!((r.restarted, r.verified), (Some(true), Some(true)));
+    assert!(r.blank_backups.is_empty());
     let after = text.split_once("erase_part metadata\n").expect(&text).1;
     let mut lines = after.lines().map(|l| l.split(" ../").next().unwrap());
     // The sizes are those of the images, in the order they're written.
@@ -1826,6 +1827,11 @@ fn boot_partitions_are_read_back_before_the_restart() {
         assert!(!stages(&events).contains(&"reboot".to_string()));
         assert!(r.backup.unwrap().join("prodnv.img").exists());
     }
+
+    // Calibration data that is blank on the device: installed, and its
+    // backup is named as one that holds nothing.
+    let (r, _, _) = install(flash::Mode::Full, &[("FAKE_SPD_BLANK", "prodnv")]);
+    assert_eq!(r.unwrap().blank_backups, ["prodnv"]);
 
     // A dry run says nothing about either.
     let dry = flash::FlashOptions {

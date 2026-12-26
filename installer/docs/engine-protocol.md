@@ -442,14 +442,16 @@ with a `prompt` (`enter_download_mode`) for the physical step. `--dry-run` print
 the tool command as a `log` and in `commands`, and touches no device (and
 takes no lock). Final:
 ```json
-{"type":"result","ok":true,"backup":"DIR/backup/run-20261112-171443","commands":["spd_dump --wait 300 …"],"restarted":true,"verified":true}
+{"type":"result","ok":true,"backup":"DIR/backup/run-20261112-171443","blank_backups":[],"commands":["spd_dump --wait 300 …"],"restarted":true,"verified":true}
 ```
-`backup`: this run's backup folder (null on a dry run). `commands`: the tool
-command lines run (or that would run). `restarted`: false when everything
-was written but the device has to be restarted by hand (there's no `reboot`
-stage then). `verified`: false when not everything could be read back to
-check it, null when the recipe reads nothing back. Both are null on a dry
-run. The app says so next to "Thimsy is written".
+`backup`: this run's backup folder (null on a dry run). `blank_backups`: the
+backed-up partitions that were blank on the device (every byte the same), so
+their backup holds nothing; the app says on Done to keep any older backup.
+`commands`: the tool command lines run (or that would run). `restarted`:
+false when everything was written but the device has to be restarted by hand
+(there's no `reboot` stage then). `verified`: false when not everything
+could be read back to check it, null when the recipe reads nothing back.
+Both are null on a dry run. The app says so next to "Thimsy is written".
 
 The plan is made from the recipe and the firmware's own config first (a dry
 run and `prepare` make it too), and refused, with nothing written, when:
@@ -500,8 +502,9 @@ Before anything is written:
 - Every backup must have been read at the partition's full size, and be
   readable again; otherwise nothing is confirmed and the command fails with
   `tool_failed`. Each is flushed to the drive and its sha256 written to
-  `SHA256SUMS` in the run's folder. One whose bytes are all the same is only
-  told in a `warn` log: what's in a backup can't be judged otherwise.
+  `SHA256SUMS` in the run's folder. One whose bytes are all the same doesn't
+  stop the install; it's told in a `warn` log and in `blank_backups`. What's
+  in a backup can't be judged otherwise.
 - The files to write are still the ones that were checked: the device may
   have been waited for since. One whose size or time changed is read again,
   and if its bytes differ the command fails with `hash_mismatch`.
