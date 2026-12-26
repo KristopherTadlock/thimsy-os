@@ -2,7 +2,8 @@
 // docs/linux/DECISIONS.md CU-ESDE-THEMES): the zip URLs, the list's parsing, where a set is found
 // in an unpacked zip, and the install's and the list's steps in their order, with fake Ops (the
 // seams: Http, FileOps, nanoarc) and a scratch folder. The steps are the same on Android and Linux;
-// only the Ops differ. The real seams run in the host scenario esde_theme_download.jsonl.
+// only the Ops differ. The real seams are not run together anywhere yet: the host scenario for them,
+// esde_theme_download.jsonl, waits in pending.json until nano-headless is built with nanoarc.
 
 #include <gtest/gtest.h>
 
@@ -43,6 +44,8 @@ struct FakeOps {
     int downloadCode = 0;
     bool extractOk = true;
     bool moveOk = true;
+    bool makeDirsOk = true;
+    std::string notRemoved;   // removeTree fails for this path
     std::string themeDir = "/r/.dl_stage/tree/mini-es-de-master";
     std::string listText;
     std::vector<int> progress;
@@ -62,11 +65,11 @@ struct FakeOps {
         };
         o.makeDirs = [this](const std::string& d) {
             calls.push_back("makeDirs " + d);
-            return true;
+            return makeDirsOk;
         };
         o.removeTree = [this](const std::string& p) {
             calls.push_back("removeTree " + p);
-            return true;
+            return p != notRemoved;
         };
         o.moveTo = [this](const std::string& a, const std::string& b) {
             calls.push_back("moveTo " + a + " -> " + b);
@@ -188,7 +191,8 @@ TEST(EsdeThemeDownload, InstalledMeansACapabilitiesFileUnderAnyRoot) {
 TEST(EsdeThemeDownload, TheRootsAreAndroidsPaths) {
     // Linux reaches the same paths through the image's /data and /system/etc links (path-roots.json).
     // The folder's name is not spelt out here: a test that names an asset folder in a literal waits
-    // for the assets (G1c-6); the host scenario esde_theme_download.jsonl checks the whole path.
+    // for the assets (G1c-6). The host scenario esde_theme_download.jsonl has the whole path, but is not
+    // played yet (pending.json).
     const std::string data(kThemeRoot), bundled(kSystemThemeRoot);
     EXPECT_EQ(data.compare(0, 13, "/data/system/"), 0) << data;
     EXPECT_EQ(bundled.compare(0, 12, "/system/etc/"), 0) << bundled;
@@ -206,6 +210,7 @@ TEST(EsdeThemeDownload, TheListMakesTheRootThenReplacesTheOldList) {
     f.downloadCode = 0;
     const ListFetch r = fetchList("https://h/themes.json", "/r", f.ops());
     EXPECT_EQ(f.calls, (std::vector<std::string>{
+                           "removeTree /r/.dl_stage",   // what an install left when Nano ended under it
                            "makeDirs /r",   // before the download: gammaos-net could not write into a missing root
                            "removeFile /r/.themes.json",
                            "download https://h/themes.json -> /r/.themes.json",
@@ -363,4 +368,78 @@ TEST(EsdeThemeDownload, InstallOnARealFolderReplacesTheSet) {
     EXPECT_FALSE(exists(root + "/mini-es-de/theme.zip"));   // the zip never travels with the set
     EXPECT_FALSE(exists(stagingDir(root)));
     EXPECT_TRUE(installedIn("mini-es-de", {root}));
+}
+
+// --- what a device can meet ---------------------------------------------------------------------------
+
+TEST(EsdeThemeDownload, ASlashAtTheEndOfTheAddressIsNoPartOfTheName) {
+    for (const char* git : {"https://github.com/someone/mini-es-de/", "https://github.com/someone/mini-es-de.git/",
+                            "https://github.com/someone/mini-es-de//"}) {
+        EXPECT_EQ(zipUrls(git), (std::vector<std::string>{kMaster, kMain})) << git;
+    }
+    // GitLab's address repeats the name, which was empty.
+    EXPECT_EQ(zipUrls("https://gitlab.com/es-de/themes/slate-es-de/"),
+              zipUrls("https://gitlab.com/es-de/themes/slate-es-de.git"));
+    EXPECT_EQ(zipUrls("").size(), 2u);   // no address: two that fail, no crash
+}
+
+// extract keeps the files that are there: over a working folder that was not emptied, the files of the
+// set in it would end up in this one.
+TEST(EsdeThemeDownload, AWorkingFolderThatCannotBeEmptiedStopsTheInstall) {
+    FakeOps f;
+    f.sizeAfterDownload[kMaster] = 5000;
+    f.notRemoved = "/r/.dl_stage";
+    EXPECT_EQ(install("mini-es-de", kGit, "/r", f.ops()), Failure::Download);
+    for (const std::string& c : f.calls) {
+        EXPECT_EQ(c.find("download"), std::string::npos) << c;
+        EXPECT_EQ(c.find("extract"), std::string::npos) << c;
+        EXPECT_EQ(c.find("/r/mini-es-de"), std::string::npos) << c;
+    }
+}
+
+TEST(EsdeThemeDownload, AWorkingFolderThatCannotBeMadeStopsTheInstall) {
+    FakeOps f;
+    f.sizeAfterDownload[kMaster] = 5000;
+    f.makeDirsOk = false;   // no room left
+    EXPECT_EQ(install("mini-es-de", kGit, "/r", f.ops()), Failure::Download);
+    EXPECT_EQ(f.calls, (std::vector<std::string>{
+                           "removeTree /r/.dl_stage",
+                           "makeDirs /r/.dl_stage/tree",
+                           "removeTree /r/.dl_stage",
+                       }));
+}
+
+// Android's mv moves a folder into one that is there, and reports success.
+TEST(EsdeThemeDownload, AnOldSetThatCannotBeRemovedGetsNoSetInsideIt) {
+    FakeOps f;
+    f.sizeAfterDownload[kMaster] = 5000;
+    f.notRemoved = "/r/mini-es-de";
+    EXPECT_EQ(install("mini-es-de", kGit, "/r", f.ops()), Failure::Move);
+    EXPECT_EQ(f.calls.back(), "removeTree /r/.dl_stage");
+    for (const std::string& c : f.calls) EXPECT_EQ(c.find("moveTo"), std::string::npos) << c;
+}
+
+// The overlay's install goes on after the player is back on the home, which may fetch the list or
+// install too: neither touches the other's working folder.
+TEST(EsdeThemeDownload, TheHomeAndTheOverlayHaveTheirOwnWorkingFolder) {
+    const std::string home = stagingDir("/r"), overlay = stagingDir("/r", true);
+    ASSERT_NE(home, overlay);
+    for (const bool isOverlay : {false, true}) {
+        FakeOps f;
+        f.sizeAfterDownload[kMaster] = 5000;
+        fetchList("https://h/themes.json", "/r", f.ops(), isOverlay);
+        EXPECT_EQ(install("mini-es-de", kGit, "/r", f.ops(), isOverlay), Failure::None);
+        // With a separator after it: the home's name is the start of the overlay's.
+        const std::string own = isOverlay ? overlay : home, other = isOverlay ? home : overlay;
+        bool usedOwn = false;
+        for (const std::string& c : f.calls) {
+            const std::string line = c + " ";
+            usedOwn = usedOwn || line.find(own + "/") != std::string::npos;
+            EXPECT_EQ(line.find(other + "/"), std::string::npos) << c;
+            EXPECT_EQ(line.find(other + " "), std::string::npos) << c;
+        }
+        EXPECT_TRUE(usedOwn);
+    }
+    // A set's folder can never be one of them.
+    EXPECT_FALSE(nanolaunch::isValidRepoName(".dl_stage_overlay"));
 }
