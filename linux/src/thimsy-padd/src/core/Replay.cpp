@@ -73,16 +73,6 @@ std::string hex(int v, int width) {
     return buf;
 }
 
-// Whether a change to key wakes padd (thimsy/padd_protocol.h's kWatchedKeys: a key, or a prefix
-// ending in '.'), as the daemon's Control hears it.
-bool watched(const std::string& key) {
-    for (const char* w : thimsy::padd::kWatchedKeys) {
-        const std::string ws = w;
-        if (key == ws || (!ws.empty() && ws.back() == '.' && key.compare(0, ws.size(), ws) == 0)) return true;
-    }
-    return false;
-}
-
 // The trace's side of the daemon: nodes come from the trace, the store is a map, and what the
 // router sends to a device or writes to the store is printed. The router (core/Router.h) is the
 // daemon's own.
@@ -197,7 +187,7 @@ class Replayer : public RouterHost {
 void Replayer::set(const std::string& key, const std::string& value) {
     out_ << stamp() << "set " << key << "=\"" << value << "\"\n";
     store_[key] = value;
-    if (watched(key)) dirty_ = true;
+    if (thimsy::padd::isWatched(key)) dirty_ = true;
 }
 
 std::string Replayer::labelOf(int id) const {

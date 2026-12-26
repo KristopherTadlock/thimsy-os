@@ -152,13 +152,8 @@ TEST_F(LinuxExternalPadsTest, EachAssignIsNew) {
     EXPECT_TRUE(pads->assign(3, 0));
     EXPECT_EQ(prop(pp::kAssignKey), "42 3 0");
     EXPECT_TRUE(pads->assign(41002, 16));
-    // As padd reads it.
-    long seq = 0;
-    int id = 0, player = 0;
-    ASSERT_TRUE(pp::parseAssign(prop(pp::kAssignKey), &seq, &id, &player));
-    EXPECT_EQ(seq, 43);
-    EXPECT_EQ(id, 41002);
-    EXPECT_EQ(player, 16);
+    // The value padd's own tests give its Router.
+    EXPECT_EQ(prop(pp::kAssignKey), pp::assignValue(43, 41002, 16));
 }
 
 TEST_F(LinuxExternalPadsTest, VibrateSaysItsNumber) {

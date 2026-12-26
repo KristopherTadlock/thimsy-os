@@ -362,8 +362,9 @@ struct ParkedEntry {
     Ms parkedAt = 0;
     bool closing = false;   // its ladder runs: in parked.json until it has ended ("closing"), not in the key
 };
-// sys.thimsy.launch.parked's value (those that stay: one that closes is never resumed or replaced) and
-// parked.json's text (a JSON array, oldest first, the closing ones marked).
+// sys.thimsy.launch.parked's value (those that stay: one that closes is never resumed or replaced; the
+// newest that fit the store's 91 bytes, which is about three) and parked.json's text (a JSON array, all of
+// them, oldest first, the closing ones marked).
 std::string parkedKey(const std::vector<ParkedEntry>& entries);
 std::string parkedJson(const std::vector<ParkedEntry>& entries);
 // Whether the devices programs make are kept from Nano and the session: while a port lives, and from

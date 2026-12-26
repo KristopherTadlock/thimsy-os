@@ -422,10 +422,12 @@ bool keepRunningHere(bool marker, const std::string& meminfo) {
 
 std::string parkedKey(const std::vector<ParkedEntry>& entries) {
     std::string out;
-    for (const ParkedEntry& e : entries) {
-        if (e.closing) continue;
-        if (!out.empty()) out += ",";
-        out += std::to_string(e.n) + ":" + e.package;
+    // From the newest back: a value over the store's limit would be refused and the key keep its old one.
+    for (auto e = entries.rbegin(); e != entries.rend(); ++e) {
+        if (e->closing) continue;
+        const std::string one = std::to_string(e->n) + ":" + e->package;
+        if (one.size() + (out.empty() ? 0 : 1 + out.size()) > kMaxValueLength) break;
+        out = out.empty() ? one : one + "," + out;
     }
     return out;
 }
