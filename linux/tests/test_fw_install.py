@@ -14,10 +14,12 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 LINUX = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(LINUX / "tools"))
@@ -26,6 +28,7 @@ sys.path.insert(0, str(LINUX / "tools" / "thimsy-import"))
 import defconfig  # noqa: E402
 import fw_install  # noqa: E402
 import lint_packages as lp  # noqa: E402
+import tree_changes  # noqa: E402
 from thimsy_import import fwinstall  # noqa: E402
 
 GEN = LINUX / "generated" / "rk3566"
@@ -301,6 +304,27 @@ class CommittedTest(unittest.TestCase):
             m = re.match(r"^([A-Za-z0-9_]+)\s*=", line)
             if m:
                 self.assertTrue(m.group(1).startswith("THIMSY_FIRMWARE_"), line)
+
+    def test_a_change_of_the_list_or_the_install_builds_it_again(self):
+        # Buildroot keeps an installed package while its version stays (ROCKNIX's tag and commit):
+        # build.sh cleans those whose inputs tree_changes.py finds changed. Its inputs are the
+        # list and every file of ours the install runs.
+        modules = [m for t in (fw_install, fwinstall) for m in [t] + list(vars(t).values()) if isinstance(m, ModuleType)]
+        files = {Path(m.__file__).resolve() for m in modules if getattr(m, "__file__", None)}
+        inputs = {f.relative_to(LINUX) for f in files if LINUX in f.parents}
+        self.assertIn(Path("tools/thimsy-import/thimsy_import/fwinstall.py"), inputs)
+        inputs |= {Path("generated/rk3566/firmware.json"), Path("generated/rk3566/firmware.mk")}
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in inputs | {Path("package/thimsy-firmware/thimsy-firmware.mk")}:
+                (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(str(LINUX / rel), str(Path(tmp) / rel))
+            for rel in sorted(inputs):
+                with self.subTest(path=rel.as_posix()):
+                    old = tree_changes.state(Path(tmp), {}, None)
+                    with open(str(Path(tmp) / rel), "ab") as f:
+                        f.write(b"\n")
+                    self.assertEqual(tree_changes.changed(old, tree_changes.state(Path(tmp), {}, None)),
+                                     ["thimsy-firmware"])
 
     def test_the_kernel_waits_for_the_firmware(self):
         # linux.mk takes the extension files of BR2_EXTERNAL trees before its own evaluation, so
