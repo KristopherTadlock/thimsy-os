@@ -158,7 +158,7 @@ class DualScreenModule : public Module {
         const shaderpreload::Plan hook =
             shaderpreload::plan(game, ctx.store().get(shaderpreload::kKeySafeMode) == "1",
                                 [&fs](const std::string& path) { return fs.exists(path); });
-        if (!hook.rotation || hook.hookOff) {
+        if (!hook.runs) {
             ctx.log("dual: " + game.definition + " runs without the plane hook (" + hook.why +
                     "): no leases, one screen");
             return;

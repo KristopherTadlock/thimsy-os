@@ -1376,10 +1376,12 @@ global shaders (and later Nano's menu plane) inside each game (`docs/linux/overl
 
 It is the one owner of the hook's entry: modules contribute in name order and it sorts after
 `Launch`, so whatever Launch added, one copy is left (the right ABI's), or none. Other entries keep
-their order, so Thimsy's SDL2 (`sdl: preload`) stays ahead of the hook. With the hook in the game,
-linked or preloaded, it also passes the launch's rotation as `THIMSY_PANEL_ROTATION` when the launch
-names it (`GameInfo::extra["rotation"]`: 0, 90, 180 or 270; Launch's `gameInfoOf` passes it, 0
-when `launch.json` names none). For `hook: none` and in safe mode it sets `THIMSY_HOOK=none`: a
+their order, so Thimsy's SDL2 (`sdl: preload`) stays ahead of the hook. It also passes the launch's
+rotation as `THIMSY_PANEL_ROTATION` when the launch names it (`GameInfo::extra["rotation"]`: 0, 90,
+180 or 270; Launch's `gameInfoOf` passes it, 0 when `launch.json` names none). Thimsy's SDL,
+`cog-start` and `joey64-run` turn the picture by it without the hook, so a game whose hook is left
+out (safe mode, no copy for its ABI) gets it too; with `hook: none` only a definition whose rotation
+mode is `sdl` does, and a Wayland launch never. For `hook: none` and in safe mode it sets `THIMSY_HOOK=none`: a
 program that links the hook (Thimsy's SDL) then leaves it unused, as the hook's
 `thimsy_plane_ready()` reports 0 (SDL-PATCH, DECISIONS.md CU-SDL-PATCH-13).
 Each launch's choice is in the log (`ShaderPreload: <definition> (<abi>): LD_PRELOAD <path>` or

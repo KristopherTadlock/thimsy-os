@@ -17,6 +17,12 @@ constexpr std::string_view kHookName = "libthimsy-plane.so";
 
 const char* const kRotations[] = {"0", "90", "180", "270"};
 
+// The definition asks Thimsy's SDL for the turn (its rotation mode, from launch.json).
+bool sdlTurns(const GameInfo& game) {
+    const auto it = game.extra.find("rotation_mode");
+    return it != game.extra.end() && it->second == "sdl";
+}
+
 }  // namespace
 
 const char* toString(HookMode m) {
@@ -61,14 +67,18 @@ Plan plan(const GameInfo& game, bool safeMode, const std::function<bool(const st
         case HookMode::None:
             p.why = "hook off";
             p.hookOff = true;
+            p.rotation = sdlTurns(game);
             return p;
         case HookMode::Linked:
             p.why = "hook linked into the program";
+            p.runs = !safeMode;
             p.rotation = true;
             return p;
         case HookMode::Preload:
             break;
     }
+    // With the hook or without it: SDL, or the program itself, turns the picture by it.
+    p.rotation = true;
     if (safeMode) {
         p.why = "safe mode";
         return p;
@@ -80,7 +90,7 @@ Plan plan(const GameInfo& game, bool safeMode, const std::function<bool(const st
     }
     p.preload = lib;
     p.why = "preload";
-    p.rotation = true;
+    p.runs = true;
     return p;
 }
 
