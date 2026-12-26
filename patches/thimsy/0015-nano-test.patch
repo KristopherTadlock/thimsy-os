@@ -37225,10 +37225,10 @@ index 00000000000..0cdb64c7460
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp
 new file mode 100644
-index 00000000000..837c9c07f81
+index 00000000000..5f6992b25fe
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp
-@@ -0,0 +1,1732 @@
+@@ -0,0 +1,1747 @@
 +// The shared launch policy of thimsy-shaderc (nano/shade/ShadeCompile.h; slang-global-shaders.md
 +// 4.9 to 4.11): the lookup that reuses a bundle without hashing, the mapping from how shaderc ended
 +// to what Nano and the runners are told, and the moments, one compile at a time. A fake ShadeIo
@@ -37530,6 +37530,21 @@ index 00000000000..837c9c07f81
 +        io.put(deps, io.text(deps) + "12 3", 110 * kSec);
 +        EXPECT_EQ(lookup(io, kCache, kPreset).why, "bad deps");
 +    }
++}
++
++TEST(ShadeCompile, AFileTheCompileMissedIsCompiledInOnceItIsThere) {
++    // The player copied a preset and forgot the file of values it names (shaderc's deps line for it
++    // is three zeros). While it is missing nothing is compiled, at no start either.
++    FakeIo io;
++    cached(io, kKeyA);
++    const std::string deps = std::string(kCache) + "/" + kKeyA + "/deps";
++    io.put(deps, io.text(deps) + "0 0 0 /user/GammaShader/crt/my.params\n", 110 * kSec);
++    EXPECT_EQ(lookup(io, kCache, kPreset).need, Need::Reuse);
++    // Copied over with the date it had on the PC, older than the bundle.
++    io.put("/user/GammaShader/crt/my.params", "CURV = 0.2\n", 50 * kSec);
++    const Lookup l = lookup(io, kCache, kPreset);
++    EXPECT_EQ(l.need, Need::Compile);
++    EXPECT_EQ(l.why, "appeared: /user/GammaShader/crt/my.params");
 +}
 +
 +TEST(ShadeCompile, ABundleTheCardDamagedIsCompiledAgain) {
@@ -43474,10 +43489,10 @@ index 00000000000..aee913f1025
 +TEST(ShadeBundle, CompilesAsC11) { EXPECT_EQ(1, shade_bundle_c11_check()); }
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderCache_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderCache_test.cpp
 new file mode 100644
-index 00000000000..e84498b54b9
+index 00000000000..8aece9ec8da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderCache_test.cpp
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,154 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -43486,6 +43501,7 @@ index 00000000000..e84498b54b9
 +// glslang: the files are made up here, so make check runs it (ShadercTool_test.cpp has the compiler).
 +#include <cstdio>
 +#include <cstdlib>
++#include <deque>
 +#include <string>
 +#include <utility>
 +#include <vector>
@@ -43495,6 +43511,7 @@ index 00000000000..e84498b54b9
 +
 +#include <gtest/gtest.h>
 +
++#include "shade/ShadeBundle.h"
 +#include "shaderc/Cache.h"
 +
 +using namespace thimsy::shaderc;
@@ -43610,6 +43627,25 @@ index 00000000000..e84498b54b9
 +    // The temporary folder is gone either way.
 +    struct stat st;
 +    EXPECT_NE(0, stat((mCache + "/" + kKey + ".tmp-" + std::to_string(static_cast<long>(getpid()))).c_str(), &st));
++}
++
++TEST(ShaderCacheDeps, NamesTheFilesReadThenThePathsThatWereNotThere) {
++    std::deque<ReadFile> files(1);
++    files[0].path = "/sh/my p.slangp";
++    files[0].info.size = 12;
++    files[0].info.mtime_ns = 34;
++    files[0].info.ctime_ns = 56;
++    EXPECT_EQ("12 34 56 /sh/my p.slangp\n", depsText(files, {}));
++    const std::string text = depsText(files, {"/sh/my.params"});
++    EXPECT_EQ("12 34 56 /sh/my p.slangp\n0 0 0 /sh/my.params\n", text);
++    size_t pos = 0;
++    int bad = 0;
++    sb_dep d;
++    ASSERT_EQ(1, sb_dep_next(text.data(), text.size(), &pos, &d, &bad));
++    EXPECT_FALSE(sb_dep_absent(&d));
++    ASSERT_EQ(1, sb_dep_next(text.data(), text.size(), &pos, &d, &bad));
++    EXPECT_TRUE(sb_dep_absent(&d));
++    EXPECT_STREQ("/sh/my.params", d.path);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp
 new file mode 100644
@@ -44224,10 +44260,10 @@ index 00000000000..38fa0b5fd4d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp
 new file mode 100644
-index 00000000000..f10510599da
+index 00000000000..dee577d04e0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,415 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -44544,6 +44580,104 @@ index 00000000000..f10510599da
 +    const Run ok = runFront(b, "/sh/p.slangp", "/sh");
 +    ASSERT_TRUE(ok.ok) << ok.error;
 +    EXPECT_EQ(GS_TYPE_CRT_SIMPLE, ok.front.builtin);
++}
++
++// Shader packs and people's own presets: a second #reference brings values, not passes.
++TEST(ShadercPreset, LaterReferencesBringValues) {
++    const std::string pass = slangPass("#pragma parameter A \"a\" 0.1 0.0 1.0 0.1\n#pragma parameter B \"b\" 0.1 0.0 1.0 0.1\n"
++                                       "#pragma parameter C \"c\" 0.1 0.0 1.0 0.1\n#pragma parameter D \"d\" 0.1 0.0 1.0 0.1\n");
++    Files f{{"/sh/user.slangp", "#reference \"base.slangp\"\n#reference \"sets/one.params\"\n#reference \"sets/two.params\"\nD = 0.8\n"},
++            {"/sh/base.slangp", std::string(kPreset1) + "textures = mask\nmask = base.png\nA = 0.2\nB = 0.2\nC = 0.2\nD = 0.2\n"},
++            {"/sh/sets/one.params", "#reference \"common.params\"\nB = 0.4\nC = 0.4\nshaders = 9\n"},
++            {"/sh/sets/two.params", "#reference \"common.params\"\nC = 0.6\nD = 0.6\nmask = two.png\n"},
++            {"/sh/sets/common.params", "B = 0.3\n"},
++            {"/sh/a.slang", pass}, {"/sh/base.png", "x"}, {"/sh/sets/two.png", "y"}};
++    const Run r = runFront(f, "/sh/user.slangp");
++    ASSERT_TRUE(r.ok) << r.error;
++    EXPECT_EQ("/sh/base.slangp", r.front.preset.rootPath);
++    EXPECT_EQ(1u, r.front.passes.size());
++    ASSERT_EQ(4u, r.front.params.size());
++    EXPECT_FLOAT_EQ(0.2f, r.front.params[0].initial);  // A: the root's
++    EXPECT_FLOAT_EQ(0.3f, r.front.params[1].initial);  // B: common.params, read again for two.params
++    EXPECT_FLOAT_EQ(0.6f, r.front.params[2].initial);  // C: the later #reference
++    EXPECT_FLOAT_EQ(0.8f, r.front.params[3].initial);  // D: the picked file
++    ASSERT_EQ(1u, r.front.preset.luts.size());
++    EXPECT_EQ("/sh/sets/two.png", r.front.preset.luts[0].path);  // beside the file that names it
++    EXPECT_TRUE(anyContains(r.warnings, "sets/one.params:4: shaders is read only from the referenced preset"));
++
++    // A file of values that is not there is left out. The preset with the passes has to be there.
++    f.erase("/sh/sets/one.params");
++    const Run without = runFront(f, "/sh/user.slangp");
++    ASSERT_TRUE(without.ok) << without.error;
++    EXPECT_TRUE(anyContains(without.warnings, "user.slangp:2: #reference: cannot find sets/one.params"));
++    f.erase("/sh/base.slangp");
++    EXPECT_NE(std::string::npos, runFront(f, "/sh/user.slangp").error.find("cannot find base.slangp"));
++}
++
++TEST(ShadercPreset, LaterReferencesEnd) {
++    const Run cycle = runFront(Files{{"/sh/p.slangp", "#reference \"base.slangp\"\n#reference \"x.params\"\n"},
++                                     {"/sh/base.slangp", kPreset1},
++                                     {"/sh/x.params", "#reference \"p.slangp\"\n"},
++                                     {"/sh/a.slang", slangPass()}}, "/sh/p.slangp");
++    EXPECT_NE(std::string::npos, cycle.error.find("x.params:1: #reference cycle"));
++    // Each file names the next one twice: 2^10 reads without the limit on files.
++    Files twice{{"/sh/a.slang", slangPass()}, {"/sh/p0.slangp", kPreset1}};
++    for (int i = 1; i <= 10; i++) {
++        const std::string line = "#reference \"p" + std::to_string(i - 1) + ".slangp\"\n";
++        twice["/sh/p" + std::to_string(i) + ".slangp"] = line + line;
++    }
++    EXPECT_NE(std::string::npos, runFront(twice, "/sh/p10.slangp").error.find("more than 256 files"));
++}
++
++// Presets written by hand on a PC.
++TEST(ShadercPreset, WindowsEditors) {
++    // A byte order mark before the first line, whichever that is.
++    EXPECT_TRUE(runFront(one(slangPass(), std::string("\xEF\xBB\xBF") + kPreset1), "/sh/p.slangp").ok);
++    // Paths with backslashes: #reference, a pass and a texture.
++    const Files f{{"/sh/mine/p.slangp", "\xEF\xBB\xBF#reference \"..\\crt\\base.slangp\"\r\n"},
++                  {"/sh/crt/base.slangp", "shaders = 1\r\nshader0 = \"src\\a.slang\"\r\ntextures = mask\r\nmask = img\\mask.png\r\n"},
++                  {"/sh/crt/src/a.slang", slangPass()},
++                  {"/sh/crt/img/mask.png", "x"}};
++    const Run r = runFront(f, "/sh/mine/p.slangp");
++    ASSERT_TRUE(r.ok) << r.error;
++    EXPECT_EQ("/sh/crt/src/a.slang", r.front.preset.passes[0].path);
++    ASSERT_EQ(1u, r.front.preset.luts.size());
++    EXPECT_EQ("/sh/crt/img/mask.png", r.front.preset.luts[0].path);
++}
++
++TEST(ShadercPreset, ReferenceWithANoteAfterIt) {
++    const Files f{{"/sh/p.slangp", "#reference \"my base.slangp\"  # the one I like\n"}, {"/sh/my base.slangp", kPreset1}, {"/sh/a.slang", slangPass()}};
++    const Run r = runFront(f, "/sh/p.slangp");
++    EXPECT_TRUE(r.ok) << r.error;
++}
++
++// A file that is not there now and changes the outcome once it is: the deps file names its path.
++TEST(ShadercPreset, PathsLookedForInVainAreRecorded) {
++    using Paths = std::set<std::string>;
++    // A file of values the player forgot to copy, and the same once it is there.
++    Files f{{"/sh/my/p.slangp", "#reference \"../base.slangp\"\n#reference \"../sets/my.params\"\n"},
++            {"/sh/base.slangp", kPreset1}, {"/sh/a.slang", slangPass()}};
++    Run r = runFront(f, "/sh/my/p.slangp");
++    ASSERT_TRUE(r.ok) << r.error;
++    EXPECT_EQ(Paths{"/sh/sets/my.params"}, r.missing);
++    f["/sh/sets/my.params"] = "A = 1\n";
++    r = runFront(f, "/sh/my/p.slangp");
++    ASSERT_TRUE(r.ok) << r.error;
++    EXPECT_EQ(Paths{}, r.missing);
++    // Written on Windows: the path with slashes is the one a file can come to.
++    f["/sh/my/p.slangp"] = "#reference \"..\\base.slangp\"\n#reference \"..\\sets\\two.params\"\n";
++    r = runFront(f, "/sh/my/p.slangp");
++    ASSERT_TRUE(r.ok) << r.error;
++    EXPECT_EQ(1u, r.missing.count("/sh/sets/two.params"));
++    // An optional include, beside the pass that names it.
++    r = runFront(one(slangPass("#pragma include_optional \"inc/user.h\"\n")), "/sh/p.slangp");
++    ASSERT_TRUE(r.ok) << r.error;
++    EXPECT_EQ(Paths{"/sh/inc/user.h"}, r.missing);
++    // A wildcard's path, when the path as written is used in its place.
++    r = runFront(Files{{"/sh/p.slangp", "shaders = 1\nshader0 = $VID-DRV$.slang\n"}, {"/sh/$VID-DRV$.slang", slangPass()}},
++                 "/sh/p.slangp");
++    ASSERT_TRUE(r.ok) << r.error;
++    EXPECT_EQ(Paths{"/sh/glcore.slang"}, r.missing);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercSemantics_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercSemantics_test.cpp
 new file mode 100644
@@ -44871,10 +45005,10 @@ index 00000000000..de5fc0268b2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp
 new file mode 100644
-index 00000000000..8299c66ecc0
+index 00000000000..4355a0a14f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,362 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -45111,6 +45245,25 @@ index 00000000000..8299c66ecc0
 +    EXPECT_NE(out.key, edited.key);
 +}
 +
++TEST_F(ShadercTool, AReferencedFileThatComesLaterIsCompiledIn) {
++    put("base.slangp", "shaders = 1\nshader0 = a.slang\n");
++    put("a.slang", slangPass());
++    put("my.slangp", "#reference \"base.slangp\"\n#reference \"my.params\"\n");
++    const CompileOutcome out = compile("my.slangp");
++    ASSERT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
++    const std::string line = "0 0 0 " + fs.canonical(mShaders) + "/my.params\n";
++    const std::string deps = mCache + "/" + out.key + "/deps";
++    EXPECT_NE(std::string::npos, readFile(deps).find(line));
++    // A rerun that finds the bundle there writes the line again.
++    EXPECT_TRUE(compile("my.slangp").reused);
++    EXPECT_NE(std::string::npos, readFile(deps).find(line));
++    put("my.params", "K = 1\n");
++    const CompileOutcome with = compile("my.slangp");
++    ASSERT_EQ(GS_STATUS_OK, with.status) << statusFileText(with);
++    EXPECT_NE(out.key, with.key);
++    EXPECT_EQ(std::string::npos, readFile(mCache + "/" + with.key + "/deps").find("0 0 0 "));
++}
++
 +TEST_F(ShadercTool, Es310RetryForTextureGather) {
 +    // SPIRV-Cross refuses textureGather at ES 3.00 ("textureGather requires ESSL 310."), and the
 +    // pass is retried at 3.10 (4.7).
@@ -45303,10 +45456,10 @@ index 00000000000..97570c71cc8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shaderc_test_util.h b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shaderc_test_util.h
 new file mode 100644
-index 00000000000..48cff0a43bf
+index 00000000000..c4f3ac9b76c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shaderc_test_util.h
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,96 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -45316,6 +45469,7 @@ index 00000000000..48cff0a43bf
 +#define THIMSY_SHADERC_TEST_UTIL_H
 +
 +#include <map>
++#include <set>
 +#include <string>
 +#include <vector>
 +
@@ -45369,6 +45523,7 @@ index 00000000000..48cff0a43bf
 +    thimsy::shaderc::Fail fail = thimsy::shaderc::Fail::Parse;
 +    std::string error;
 +    std::vector<std::string> warnings;
++    std::set<std::string> missing;  // Reader::missing()
 +    thimsy::shaderc::FrontResult front;
 +};
 +
@@ -45388,6 +45543,7 @@ index 00000000000..48cff0a43bf
 +        r.error = e.what();
 +    }
 +    r.warnings = diag.warnings;
++    r.missing = reader.missing();
 +    return r;
 +}
 +

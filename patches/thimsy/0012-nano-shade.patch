@@ -7348,10 +7348,10 @@ index 00000000000..c3b51858c69
 +#endif /* THIMSY_PIXEL_GRID_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/ShadeBundle.h b/frameworks/base/cmds/gammaos-nano/shade/ShadeBundle.h
 new file mode 100644
-index 00000000000..492572c1b7c
+index 00000000000..b9abbb8c759
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/ShadeBundle.h
-@@ -0,0 +1,1438 @@
+@@ -0,0 +1,1441 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8532,7 +8532,7 @@ index 00000000000..492572c1b7c
 +/* ---- The deps file (4.9) ---------------------------------------------------------------------- */
 +
 +/* One line per file the compile read: "<size> <mtime_ns> <ctime_ns> <canonical path>". The path is
-+ * last so it may hold spaces. */
++ * last so it may hold spaces. A path the compile looked for and found nothing at has three zeros. */
 +typedef struct {
 +    long long size;
 +    long long mtime_ns;
@@ -8543,6 +8543,9 @@ index 00000000000..492572c1b7c
 +static inline int sb_dep_format(const sb_dep* d, char* out, size_t out_len) {
 +    return snprintf(out, out_len, "%lld %lld %lld %s\n", d->size, d->mtime_ns, d->ctime_ns, d->path);
 +}
++
++/* Whether the line names a path nothing was at: the bundle stands until something is there. */
++static inline int sb_dep_absent(const sb_dep* d) { return d->size == 0 && d->mtime_ns == 0 && d->ctime_ns == 0; }
 +
 +/* The next line of a deps file from text[*pos..len). 1 with *out set; 0 at the end. A line that
 + * does not parse makes the whole file count as stale: *bad is set and 0 returned. */
@@ -9455,10 +9458,10 @@ index 00000000000..a8bf8749745
 +#endif /* THIMSY_SHADE_CHAIN_PLAN_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h b/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h
 new file mode 100644
-index 00000000000..22c7531c6a6
+index 00000000000..428ba1978e8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h
-@@ -0,0 +1,1275 @@
+@@ -0,0 +1,1283 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -9476,11 +9479,13 @@ index 00000000000..22c7531c6a6
 +//                  not there (its card or drive not in yet) is looked up as at boot once it is
 +//   the lookup     <cache>/index/<sb_path_name(preset)> names the key; the bundle is reused when its
 +//                  manifest is there and every deps line still matches the file's size, mtime and
-+//                  ctime. A file whose mtime is within kCoarseNs of the deps file's own mtime is
-+//                  unproven (FAT keeps mtime to 2 s, as git's index treats racy entries): compiled
-+//                  again, and a rerun whose hash matches only rewrites deps. One dated later than
-+//                  that (copied from a PC whose clock is ahead, or a device that starts with its
-+//                  clock behind) is proven: an edit would give it the time of the edit. A bundle another
++//                  ctime, or still finds nothing where the compile found nothing (a file of values
++//                  the preset names, an optional include). A file whose mtime is within kCoarseNs
++//                  of the deps file's own mtime is unproven (FAT keeps mtime to 2 s, as git's
++//                  index treats racy entries): compiled again, and a rerun whose hash matches only
++//                  rewrites deps. One dated later than that (copied from a PC whose clock is
++//                  ahead, or a device that starts with its clock behind) is proven: an edit would
++//                  give it the time of the edit. A bundle another
 +//                  compiler made (its manifest's compiler line is not the installed one's,
 +//                  ShadeConfig::compiler: a system update changed shaderc, glslang or SPIRV-Cross)
 +//                  is compiled again too: the key holds the compiler, so the rerun makes a new one.
@@ -9770,7 +9775,13 @@ index 00000000000..22c7531c6a6
 +    while (sb_dep_next(deps.data(), deps.size(), &pos, &d, &bad)) {
 +        lines++;
 +        FileStat now;
-+        if (!io.statFile(d.path, &now)) {
++        const bool there = io.statFile(d.path, &now);
++        if (sb_dep_absent(&d)) {
++            if (!there) continue;
++            l.why = std::string("appeared: ") + d.path;
++            return l;
++        }
++        if (!there) {
 +            l.why = std::string("gone: ") + d.path;
 +            return l;
 +        }
