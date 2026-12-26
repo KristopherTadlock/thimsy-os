@@ -105,7 +105,8 @@ namespace display {
 class Kms {
  public:
     virtual ~Kms() = default;
-    virtual void earlySplash(int fd) = 0;        // drmEarlySplash(fd): master, modeset, splash
+    // drmEarlySplash(fd): master, modeset, splash. It owns fd from here; -1: it opens the card itself.
+    virtual void earlySplash(int fd) = 0;
     virtual void finishGpu() = 0;                // glFinish, on Nano's current EGL context
     virtual bool active() const = 0;             // sDrmActive
     virtual void setRotationDeg(int deg) = 0;    // sDrmRotationDeg
@@ -217,7 +218,8 @@ using thimsy::padd::kPowerStateKey;  // the session's: "sleeping", "awake"
 int rotationFromPanelOrientation(const std::string& enumName);  // the kernel's names, e.g. "Right Side Up"
 int rotationFromFbcon(const std::string& text);                  // /sys/class/graphics/fbcon/rotate: 0 to 3
 int rotationFromDegrees(const std::string& text);                // "0", "90", "180" or "270"
-int rotationFromSfOrientation(const std::string& text);          // "ORIENTATION_90" ... (drmEarlySplash's)
+// "ORIENTATION_90" ..., as drmEarlySplash reads it: 0, never -1, for any other text.
+int rotationFromSfOrientation(const std::string& text);
 // The contract's pick: the first source, in the order device.json's rotation_source names (`wanted`,
 // that key's text), that names a rotation, each source's text read only when its turn comes ("" for
 // none). *source names the one used ("no source", and 0, when none does). Display's own panel
@@ -295,16 +297,17 @@ struct OutputMode {
     bool interlaced = false;  // DRM_MODE_FLAG_INTERLACE or DBLSCAN
 };
 
-// The largest output Nano draws its home at until MONITOR-MODES' Auto rule picks the mode: a 4K TV's
-// preferred mode would quadruple the fill of every frame, which neither the H700 nor the RK3566 has
-// to spare (owner rule: no performance regressions). DECISIONS.md CU-DISP-OUT-4.
+// The largest mode pickOutputMode takes: a 4K TV's preferred mode would quadruple the fill of every
+// frame, which neither the H700 nor the RK3566 has to spare (owner rule: no performance regressions).
+// DECISIONS.md CU-DISP-OUT-4.
 constexpr uint32_t kMaxOutputWidth = 1920;
 constexpr uint32_t kMaxOutputHeight = 1080;
 
-// The output's mode from its list (sDrmOutputModePick): the preferred mode when it fits
+// A monitor's mode from its list, where no held mode decides (MonitorModes.h, CU-W40-D7-2): the main
+// output's when none was held, and Dual Screen's second screen's. The preferred mode when it fits
 // kMaxOutputWidth x kMaxOutputHeight; else, of the progressive modes that fit, the one with the most
-// pixels, then the highest refresh up to 60 Hz, then the lowest above it. -1 when none fits (the
-// splash then takes the preferred mode). MONITOR-MODES replaces this with the held mode and Auto.
+// pixels, then the highest refresh up to 60 Hz, then the lowest above it. -1 when none fits: every
+// caller then takes the monitor's preferred mode, so that it still shows a picture.
 int pickOutputMode(const std::vector<OutputMode>& modes);
 
 // --- The refresh lock (DISPLAY-2, S-25b) ----------------------------------------------------------

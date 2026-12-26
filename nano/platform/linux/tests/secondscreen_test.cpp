@@ -152,6 +152,32 @@ TEST(SecondScreen, ATelevisionThatPrefersAnInterlacedMode) {
     EXPECT_EQ(ss::pickMode(modes, true), 1);
 }
 
+// Screens that list nothing up to 1920x1080 are lit at their own size, as when they are the main one.
+TEST(SecondScreen, AMonitorWithNoModeUpTo1080p) {
+    std::vector<thimsy::kms::Mode> modes(1);
+    modes[0].width = 1080; modes[0].height = 1920; modes[0].refreshHz = 60;   // an upright portable screen
+    modes[0].preferred = true;
+    EXPECT_EQ(ss::pickMode(modes, true), 0);
+    modes.resize(2);
+    modes[0].preferred = false;
+    modes[1].width = 2560; modes[1].height = 1600; modes[1].refreshHz = 60;
+    modes[1].preferred = true;
+    EXPECT_EQ(ss::pickMode(modes, true), 1);   // its preferred one, not the first
+    EXPECT_EQ(ss::pickMode({}, true), -1);
+
+    FakeKms k = litHandheld();
+    k.crtcState.clear();
+    k.crtcState[85].fb = 4;   // the panel is the main screen
+    k.probeFinds[172] = {FakeKms::mode(2560, 1600, 60, true)};
+    ss::Plan p;
+    std::string why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "HDMI-A-1", &p, &why)) << why;
+    EXPECT_EQ(p.crtcId, 68u);
+    EXPECT_EQ(p.mode.width, 2560u);
+    EXPECT_EQ(p.mode.height, 1600u);
+    EXPECT_TRUE(p.monitor);
+}
+
 TEST(SecondScreen, PanelTurnFollowsTheContract) {
     EXPECT_EQ(ss::panelTurn("drm-panel-orientation", "Right Side Up", "", "270"), 90);
     EXPECT_EQ(ss::panelTurn("device-json", "Right Side Up", "", "270"), 270);

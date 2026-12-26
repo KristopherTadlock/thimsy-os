@@ -148,7 +148,10 @@ int pickMode(const std::vector<thimsy::kms::Mode>& modes, bool monitor) {
             o.interlaced = m.interlaced;
             list.push_back(o);
         }
-        return nanolinux::display::pickOutputMode(list);
+        const int fits = nanolinux::display::pickOutputMode(list);
+        if (fits >= 0) return fits;
+        // None up to 1920x1080 (a portable 2560x1600 or an upright 1080x1920 screen can list its own size
+        // alone): the monitor's own mode, as the splash lights the main output then (drmOutputMode).
     }
     for (size_t i = 0; i < modes.size(); ++i) {
         if (modes[i].preferred) return static_cast<int>(i);
@@ -193,7 +196,7 @@ bool plan(int fd, const thimsy::kms::IoctlFn& io, const std::string& connector, 
     if (!thimsy::kms::readModes(fd, io, c->id, /*probe=*/monitor, &modes, why)) return false;
     const int pick = pickMode(modes, monitor);
     if (pick < 0) {
-        if (why) *why = connector + (modes.empty() ? " lists no mode" : " lists no mode that fits");
+        if (why) *why = connector + " lists no mode";
         return false;
     }
     Plan p;

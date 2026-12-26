@@ -27,7 +27,7 @@
 // display.
 //
 // - plan(): the connector's CRTC (the first it can use that is not lit), its mode (a monitor's
-//   pickOutputMode, the Auto rule the home's own output uses; a panel's preferred mode) and its turn
+//   pickOutputMode, up to 1920x1080, else its own; a panel's preferred mode) and its turn
 //   (a monitor is never turned; a panel by the rotation contract, its own DRM panel orientation
 //   first, as Display.h's chooseRotation for the main panel).
 // - Nano's home draws each frame with one matrix (sDrmRotMat: the main screen's turn and the y-flip a
@@ -84,8 +84,8 @@ void canvasSize(int logicalW, int logicalH, const Mat& draw, int* w, int* h);
 // panel's (DSI, eDP, LVDS, DPI, SPI).
 bool isMonitor(const std::string& connector);
 
-// The mode a second screen gets: a monitor's by pickOutputMode (Display.h), a panel's preferred one
-// (else its first). -1 when the list is empty or no monitor mode fits.
+// The mode a second screen gets: a monitor's by pickOutputMode (Display.h); a panel's, and that of a
+// monitor with none up to 1920x1080, the preferred one (else the first). -1 when the list is empty.
 int pickMode(const std::vector<thimsy::kms::Mode>& modes, bool monitor);
 
 // Where and how the second screen is lit.
