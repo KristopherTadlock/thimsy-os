@@ -63,7 +63,8 @@ digitizer reaches it as its own evdev device with its own range.
 **Hidden costs nothing new.** With the shader off, the menu hidden and Black Frame Insertion off,
 every interposer is a pass-through: a call, four flag checks (the shader, the gate, the menu's live
 flag, BFI; atomic loads) and the real function; `drmHandleEvent` checks BFI and its event queue. The hook's thread sleeps in `poll()` with no timeout while the overlay is
-connected and the menu hidden.
+connected and the menu hidden, with a shader on too once the screen shows its settings; for 10 s after
+the shader went off, until its buffers are freed, it wakes once a second.
 
 ## overlay.sock
 

@@ -91,20 +91,40 @@ static void publish_target(const ts_settings* st) {
     tp_overlay_send_target(name);
 }
 
-/* Reads the store and the parameter file, and publishes them if anything changed. */
+#define READ_AGAIN_NS 1000000000LL
+/* When the settings are read again after a read that failed; 0: they were read. The watch thread's,
+ * and the start's before that thread runs. */
+static int64_t s_read_again;
+
+/* Reads the store and the parameter file, and publishes them if anything changed. A file that is there
+ * but cannot be read now (the game has used up its file descriptors, or memory is short) changes
+ * nothing: what was read before stays, not the defaults, which would turn the shader and Black Frame
+ * Insertion off in the middle of the game, and it is read again a second later. */
 static void load_settings(const char* persist_file, const char* run_dir) {
     static ts_store fresh; /* the watch thread's only; large, so not on its stack */
     static char params[sizeof(tp_g.param_file)];
+    static int read_once;
     ts_settings st;
     const char* why;
     size_t plen = 0;
     char* p;
     int changed;
     memset(&fresh, 0, sizeof(fresh)); /* the comparison below covers whole items, padding included */
-    if (!ts_store_load(&fresh, persist_file, run_dir)) tp_log("cannot read %s", persist_file);
+    s_read_again = 0;
+    if (ts_store_load(&fresh, persist_file, run_dir)) {
+        read_once = 1;
+    } else {
+        tp_log("cannot read %s", persist_file);
+        s_read_again = tp_now_ns() + READ_AGAIN_NS;
+        if (read_once) return;
+    }
     p = ts_read_param_file(TS_SHADER_DIR, &plen);
     if (p && plen < sizeof(params)) {
         memcpy(params, p, plen);
+    } else if (p == NULL && (errno == EMFILE || errno == ENFILE || errno == ENOMEM)) {
+        s_read_again = tp_now_ns() + READ_AGAIN_NS;
+        plen = tp_g.param_file_len; /* written by this function alone */
+        memcpy(params, tp_g.param_file, plen);
     } else {
         plen = 0;
     }
@@ -163,8 +183,10 @@ static int sys_key_read(const char* name) {
 }
 
 /* W_SETTINGS, W_COLOUR or both for one event; 0 when it names nothing the hook reads. */
-static int event_matters(const watches* w, const struct inotify_event* ev) {
+static int event_matters(watches* w, const struct inotify_event* ev) {
     int what = 0;
+    /* GammaShader/ was deleted, and its watch with it: the thread watches it again once it is back. */
+    if ((ev->mask & IN_IGNORED) && ev->wd == w->shader) w->shader = -1;
     /* Events lost, or a folder went: read everything again (the colour is applied again only if
      * its text changed). */
     if (ev->mask & (IN_Q_OVERFLOW | IN_IGNORED)) return W_SETTINGS | W_COLOUR;
@@ -182,7 +204,7 @@ static int event_matters(const watches* w, const struct inotify_event* ev) {
 }
 
 /* Drains the inotify queue; W_SETTINGS and W_COLOUR for what its events name. */
-static int drain_events(int ifd, const watches* w) {
+static int drain_events(int ifd, watches* w) {
     char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
     ssize_t n;
     int matters = 0;
@@ -206,12 +228,19 @@ static void wake_by(int* timeout_ms, int64_t at, int64_t now) {
     if (*timeout_ms < 0 || ms < *timeout_ms) *timeout_ms = (int)ms;
 }
 
+/* How long the thread ticks at the menu's cap for one settings change. A change the screen never comes
+ * to show (a preset that does not compile, a commit the kernel refuses) is looked at once a second
+ * after that, not 30 times a second for the rest of the game. */
+#define RESHADE_FAST_NS 2000000000LL
+
 static void* thread_main(void* arg) {
     const char* persist_file;
     const char* run_dir;
     const char* slash;
     int ifd;
     int pending_reshade = 0; /* settings not yet on screen that a re-shade may still have to show */
+    int64_t pending_since = 0; /* since when, for the settings generation pending_gen */
+    uint32_t pending_gen = 0;
     int64_t menu_next = 0;   /* when the menu's watchdog or solo commit is next due; 0: never */
     int64_t sample_next = 0; /* when Follow Screen's next sample is due; 0: not sampling */
     int64_t stack_next = 0;  /* when a refused lower-panel flip is sent again (interpose.c); 0: none */
@@ -260,16 +289,20 @@ static void* thread_main(void* arg) {
             pfd[ri].events = POLLIN;
             pfd[ri].revents = 0;
         }
-        /* Tick at the menu's cap while a re-shade or a free may be due. Otherwise sleep until a
-         * file the runner reads changes or the frame path asks for a compile; with no inotify
-         * (or GammaShader/ not made yet), once a second. */
-        if (tp_g.shade.resources_live || pending_reshade)
+        /* Tick at the menu's cap while a re-shade may be due, and once a second while the free is
+         * (the shader is off). Otherwise, a shader that is on included, sleep until a file the
+         * runner reads changes or the frame path asks for a compile; with no inotify (or no
+         * GammaShader/ now), once a second. */
+        now = tp_now_ns();
+        if (pending_reshade && now - pending_since < RESHADE_FAST_NS)
             timeout_ms = (int)(tp_g.shade.reshade_interval_ns / 1000000);
+        else if (pending_reshade || (tp_g.shade.resources_live && tp_g.shade.disabled_since_ns != 0))
+            timeout_ms = 1000;
         else
             timeout_ms = (ifd >= 0 && w.shader >= 0) ? -1 : 1000;
+        wake_by(&timeout_ms, s_read_again, now);
         /* The menu: its watchdog and solo commits, and the overlay's connect once the game has
          * attached. Hidden and connected, neither sets a timeout. */
-        now = tp_now_ns();
         wake_by(&timeout_ms, menu_next, now);
         wake_by(&timeout_ms, sample_next, now);
         wake_by(&timeout_ms, stack_next, now);
@@ -294,10 +327,11 @@ static void* thread_main(void* arg) {
                 pthread_mutex_unlock(&tp_g.lock);
             }
         }
-        if (ifd >= 0 && w.shader < 0) { /* GammaShader/ may be made after the game starts */
+        if (ifd >= 0 && w.shader < 0) { /* GammaShader/ may be made after the game starts, or again */
             w.shader = add_watch_dir(ifd, TS_SHADER_DIR, 0);
             if (w.shader >= 0) load_settings(persist_file, run_dir); /* its .shader_params may be there already */
         }
+        if (s_read_again != 0 && tp_now_ns() >= s_read_again) load_settings(persist_file, run_dir);
         if (n > 0 && (pfd[1].revents & POLLIN)) {
             uint64_t v;
             if (read(tp_g.wake_fd, &v, sizeof(v)) < 0) {
@@ -350,6 +384,7 @@ static void* thread_main(void* arg) {
         now = tp_now_ns();
         {
             uint32_t gen;
+            const int was_pending = pending_reshade;
             int on = tp_shade_on_fast();
             pthread_mutex_lock(&tp_g.settings_lock);
             gen = tp_g.settings_gen;
@@ -392,10 +427,13 @@ static void* thread_main(void* arg) {
             }
             if (!tp_sample_active_locked() && tp_shade_should_free(&tp_g.shade, now)) tp_shade_free_locked();
             /* Only what the re-shade above could act on: a game with neither a kept SetCrtc nor an
-             * atomic cap waits, and ticking for it would wake the thread for nothing. */
-            pending_reshade = tp_g.shade.path == TP_PATH_S1 && tp_g.shade.last_flip_ns != 0 &&
+             * atomic cap waits, and ticking for it would wake the thread for nothing; so does one
+             * whose SDL draws the shader itself. */
+            pending_reshade = tp_g.shade.path == TP_PATH_S1 && !tp_g.shade.owned_by_sdl && tp_g.shade.last_flip_ns != 0 &&
                               tp_g.shade.settings_shown != gen && (on || tp_g.shade.ring_on_screen) &&
                               tp_g.last_game_fb != 0 && (tp_g.have_setcrtc || tp_menu_can_solo_primary());
+            if (!was_pending || gen != pending_gen) pending_since = now;
+            pending_gen = gen;
         }
         menu_next = tp_menu_thread_locked(tp_now_ns());
         /* Follow Screen over the game (sample.c): after the frame's own work, at its own rate. */
