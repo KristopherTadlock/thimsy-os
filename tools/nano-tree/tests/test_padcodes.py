@@ -9,7 +9,7 @@ and padd's shared_cases_test. This file checks what those cannot while builds ar
 
 - every row's codes are its driver's, written here in the drivers' own form (xpad_common_btn and the
   packet bits, hid-playstation's ps_gamepad_buttons, hid-nintendo's procon mappings, hid-sony's
-  sixaxis_keymap), and the keycodes AOSP 14's key layouts give those codes (the layouts' own lines);
+  sixaxis_keymap, hid-input's numbering), and the keycodes AOSP 14's key layouts give those codes (the layouts' own lines);
 - every row's SDL fields resolve, through SDL's Linux button numbering, to the codes the row gives
   (SDL_GameControllerDB's lines for those GUIDs, read 2026-12-01);
 - the header's tables and padCodesFor say what the rows say (the rule written out once more here);
@@ -66,9 +66,13 @@ KERNEL_PLAYSTATION = {"Cross": "BTN_SOUTH", "Circle": "BTN_EAST", "Square": "BTN
 KERNEL_NINTENDO = {"A": "BTN_EAST", "B": "BTN_SOUTH", "X": "BTN_NORTH", "Y": "BTN_WEST"}
 # hid-sony.c: sixaxis_keymap [0x0d] to [0x10].
 KERNEL_SONY = {"Triangle": "BTN_NORTH", "Circle": "BTN_EAST", "Cross": "BTN_SOUTH", "Square": "BTN_WEST"}
+# hid-input.c, for a pad hid-generic drives: button n is BTN_GAMEPAD + n - 1. A pad made for Android numbers
+# A 1, B 2, X 4 and Y 5 (Generic.kl's BUTTON_A, _B, _X, _Y).
+KERNEL_HID_INPUT = {"A": "BTN_A", "B": "BTN_B", "X": "BTN_X", "Y": "BTN_Y"}
 
 DRIVER_FACES = {
     "xpad": (KERNEL_XPAD, XBOX_PRINT),
+    "hid-generic": (KERNEL_HID_INPUT, XBOX_PRINT),
     "playstation": (KERNEL_PLAYSTATION, PLAYSTATION_PRINT),
     "nintendo": (KERNEL_NINTENDO, NINTENDO_PRINT),
     "sony": (KERNEL_SONY, PLAYSTATION_PRINT),
@@ -237,18 +241,18 @@ def header_tables():
 
 def pad_codes_for(vendor, product, driver, phys):
     """padCodesFor, written out once more."""
-    if phys == "gammapad-virtual":
+    if phys == "gammapad-virtual" or phys.startswith("gammapad-virtual:p"):
         return "XInput"
-    m = re.match(r"thimsy-padd/p\d+(/(.*))?$", phys)
+    m = re.match(r"thimsy-padd/p[0-9]+(?:/([^/]*))?", phys)
     if m:
-        rest = m.group(2) or ""
-        tok = rest.split("/", 1)[0]
-        return {"x": "XInput", "l": "XboxBtLegacy"}.get(tok, "Standard")
+        return {"x": "XInput", "l": "XboxBtLegacy"}.get(m.group(1), "Standard")
     if driver == "xpad":
         return "XInput"
     if vendor == 0x045E and product == 0x02E0:
         return "XboxBtLegacy"
     if vendor == 0x045E or driver == "microsoft":
+        return "XInput"
+    if driver == "hid-generic" and vendor not in (0x054C, 0x057E):
         return "XInput"
     return "Standard"
 
@@ -273,7 +277,7 @@ class PadCodesTest(unittest.TestCase):
         checked = 0
         for row in self.rows:
             faces = DRIVER_FACES.get(row["driver"])
-            if not faces:
+            if not faces or row["family"] == "XboxBtLegacy":  # that firmware numbers X 3 and Y 4
                 continue
             kernel, prints = faces
             for letter, code_name in kernel.items():
@@ -326,6 +330,24 @@ class PadCodesTest(unittest.TestCase):
             for pos, code in row["codes"].items():
                 self.assertIn(code, table[pos], (row["id"], pos))
                 self.assertTrue(set(row["codes"].values()) <= set(row["keys"]), row["id"])
+
+    def test_a_pad_with_no_driver_of_its_own(self):
+        # An 8BitDo pad over Bluetooth: its left button is 307, as on an Xbox pad and in Generic.kl.
+        self.assertEqual(pad_codes_for(0x2DC8, 0x6006, "hid-generic", "a0:b1:c2:d3:e4:f7"), "XInput")
+        # Sony's and Nintendo's pads without their drivers, and an unknown driver, stay as they were.
+        self.assertEqual(pad_codes_for(0x054C, 0x0CE6, "hid-generic", ""), "Standard")
+        self.assertEqual(pad_codes_for(0x057E, 0x2009, "hid-generic", ""), "Standard")
+        self.assertEqual(pad_codes_for(0x2DC8, 0x6006, "", ""), "Standard")
+        # The header has the same line (the rule above is this file's own copy).
+        self.assertIn('if (driver == "hid-generic" && vendor != 0x054c && vendor != 0x057e) return PadCodes::XInput;',
+                      read(HEADER))
+
+    def test_the_family_a_phys_names(self):
+        # gammapad's player devices, and padd's: the phys wins over the ids.
+        for phys, want in (("gammapad-virtual:p2", "XInput"), ("thimsy-padd/p2", "Standard"),
+                           ("thimsy-padd/p12/x/usb-1/input0", "XInput"), ("thimsy-padd/p4/l", "XboxBtLegacy"),
+                           ("thimsy-padd/p3/xhci/input0", "Standard")):
+            self.assertEqual(pad_codes_for(0x054C, 0x0CE6, "playstation", phys), want, phys)
 
     def test_the_crossed_pair(self):
         # The cross OA-76 Q10 fixes: the same code is a different position on xpad and gamepad.rst pads.

@@ -140,6 +140,22 @@ TEST(PadStandard, TheFamiliesTopAndLeftButtons) {
     EXPECT_EQ(standardEvdevOf(Phys::West), evdevOf(PadCodes::Standard, Phys::West));
 }
 
+// A pad with no driver of its own (an 8BitDo pad over Bluetooth): its left button is 307 and its top 308, as
+// on an Xbox pad and in Android's Generic.kl. Read as gamepad.rst's, its X and Y were crossed.
+TEST(PadStandard, APadHidGenericDrivesIsReadAsGenericKlReadsIt) {
+    const PadCodes c = padCodesFor(5, 0x2dc8, 0x6006, "hid-generic", "a0:b1:c2:d3:e4:f7");
+    EXPECT_EQ(c, PadCodes::XInput);
+    EXPECT_EQ(toStandard(c, 307), standardEvdevOf(Phys::West));
+    EXPECT_EQ(toStandard(c, 308), standardEvdevOf(Phys::North));
+    // The Xbox One S pad's first firmware keeps its own family.
+    EXPECT_EQ(padCodesFor(5, 0x045e, 0x02e0, "hid-generic", ""), PadCodes::XboxBtLegacy);
+    // Sony's and Nintendo's pads number their buttons their own way: without their drivers, as before.
+    EXPECT_EQ(padCodesFor(5, 0x054c, 0x0ce6, "hid-generic", ""), PadCodes::Standard);
+    EXPECT_EQ(padCodesFor(5, 0x057e, 0x2009, "hid-generic", ""), PadCodes::Standard);
+    // A pad whose driver cannot be read, as before.
+    EXPECT_EQ(padCodesFor(5, 0x2dc8, 0x6006, "", ""), PadCodes::Standard);
+}
+
 TEST(PadStandard, FamiliesByNumberTokenAndPhys) {
     for (PadCodes c : {PadCodes::Standard, PadCodes::XInput, PadCodes::XboxBtLegacy})
         EXPECT_EQ(padCodesFromNumber((int)c), c);

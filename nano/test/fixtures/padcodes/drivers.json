@@ -38,6 +38,16 @@
       "source": "drivers/hid/hid-microsoft.c: the Xbox Bluetooth pads (MODEL_1708, _1708_BLE, 1914, 1797, _1797_BLE, 8BitDo SN30 Pro+) get MS_QUIRK_FF only; ms_input_mapping remaps no gamepad button, so hid-input's usage order decides (button 1 BTN_SOUTH, 2 BTN_EAST, 3 BTN_C, 4 BTN_NORTH, 5 BTN_WEST...), as SDL's line shows (x is b3, 307). AOSP 14 has no 0b20 layout: Generic.kl."
     },
     {
+      "id": "8bitdo-hid-generic",
+      "name": "8BitDo Pro 2",
+      "bus": 5, "vendor": "2dc8", "product": "6006", "driver": "hid-generic", "phys": "a0:b1:c2:d3:e4:f7",
+      "family": "XInput",
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "kl": {"file": "Generic.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "312": "BUTTON_L2", "313": "BUTTON_R2", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
+      "source": "drivers/hid/hid-input.c (Linux 7.3.5), HID_UP_BUTTON on a HID_GD_GAMEPAD: button n is BTN_GAMEPAD + n - 1. A pad with no driver of its own that is made for Android numbers its buttons as Generic.kl names them: 1 bottom, 2 right, 4 left (307), 5 top (308). Which button an 8BitDo pad itself gives which number is not read from a pad yet (controls.md check C-5)."
+    },
+    {
       "id": "xbox-bt-microsoft",
       "name": "Xbox Wireless Controller",
       "bus": 5, "vendor": "045e", "product": "0b13", "driver": "microsoft", "phys": "a0:b1:c2:d3:e4:f5",

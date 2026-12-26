@@ -15,8 +15,9 @@
 //     hid-nintendo (Switch Pro, Joy-Con), hid-sony (DualShock 3), padd's Thimsy Gamepad and every pad
 //     not named below. AOSP's layouts for these pads (Vendor_054c_Product_0ce6.kl,
 //     Vendor_057e_Product_2009.kl) give 307 BUTTON_Y and 308 BUTTON_X.
-//   - XInput: xpad (every Xbox, Xbox 360 and third-party XInput pad over USB) and the Xbox pads over
-//     Bluetooth (hid-microsoft, which remaps no button, or hid-generic): BTN_A..BTN_Y by the Xbox
+//   - XInput: xpad (every Xbox, Xbox 360 and third-party XInput pad over USB), the Xbox pads over
+//     Bluetooth (hid-microsoft, which remaps no button, or hid-generic) and the pads with no driver of
+//     their own (hid-generic: an 8BitDo pad over Bluetooth, most phone pads): BTN_A..BTN_Y by the Xbox
 //     print, so the left button (X) is 307 and the top (Y) 308, crossed against gamepad.rst. AOSP's
 //     Generic.kl and Vendor_045e_Product_028e.kl give 307 BUTTON_X and 308 BUTTON_Y; gammapad's virtual
 //     pad (045e:0b13, read through Generic.kl) is the same family. Some Bluetooth firmware sends View
@@ -180,9 +181,12 @@ inline bool padCodesFromPhys(std::string_view phys, PadCodes* out) {
 // a phys that names a family (padCodesFromPhys: padd's devices, gammapad's virtual pad); the driver
 // xpad (Xbox and third-party XInput pads over USB); 045e:02e0 (the Xbox One S pad's first Bluetooth
 // firmware); any other Microsoft pad (vendor 0x045e: hid-microsoft or hid-generic over Bluetooth, an
-// unknown driver) or a pad hid-microsoft drives (its driver name is "microsoft"); otherwise Standard
-// (hid-playstation, hid-nintendo, hid-sony, a built-in pad, anything unknown, whose codes are then read
-// as gamepad.rst says, as before).
+// unknown driver) or a pad hid-microsoft drives (its driver name is "microsoft"); a pad hid-generic
+// drives: hid-input.c gives its button n the code 303 + n, and a pad made for Android numbers the left
+// button 4 and the top 5, so they are 307 and 308, as Generic.kl reads them. Not Sony's and Nintendo's,
+// which number their buttons in orders of their own and need their drivers; those stay as they were.
+// Otherwise Standard (hid-playstation, hid-nintendo, hid-sony, a built-in pad, anything unknown, whose
+// codes are then read as gamepad.rst says).
 inline PadCodes padCodesFor(int bus, int vendor, int product, std::string_view driver, std::string_view phys) {
     (void)bus;
     PadCodes fromPhys = PadCodes::Standard;
@@ -190,6 +194,7 @@ inline PadCodes padCodesFor(int bus, int vendor, int product, std::string_view d
     if (driver == "xpad") return PadCodes::XInput;
     if (vendor == 0x045e && product == 0x02e0) return PadCodes::XboxBtLegacy;
     if (vendor == 0x045e || driver == "microsoft") return PadCodes::XInput;
+    if (driver == "hid-generic" && vendor != 0x054c && vendor != 0x057e) return PadCodes::XInput;
     return PadCodes::Standard;
 }
 
