@@ -1415,7 +1415,9 @@ class HostTests(util.TestCase):
                      "TriggerPad.EachTriggerHasItsOwnKeyBitAndRange",
                      "TriggerPad.ATriggerHeldThroughALostQueueDoesNotPressAsItIsLetGo",
                      "TriggerPad.ATriggerLetGoInALostQueuePressesAgain",
-                     "TriggerPad.ATriggerHeldAsItsPadOpensDoesNotPressAsItIsLetGo"):
+                     "TriggerPad.ATriggerHeldAsItsPadOpensDoesNotPressAsItIsLetGo",
+                     "TriggerPad.ATriggerHeldAsItsPadOpensIsDownForTheGameAtItsNextMove",
+                     "TriggerPad.APadThatSendsTheKeyLeavesTheButtonToIt"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_overlay_gate(self):
@@ -3476,7 +3478,11 @@ class TriggerKeysWiring(util.TestCase):
         self.assertIn('#include "NanoTriggerKeys.h"', menu)
         self.assertIn("while (nanotrig::readEvent(fd, &ev)) {", menu)
         self.assertIn("nanotrig::gateOf(fd).analog(ev.code, ev.value, &trigSide, &trigPull)", menu)
-        self.assertIn("runner.setAnalogButton(0, trigSide ? RETRO_DEVICE_ID_JOYPAD_R2", menu)
+        self.assertIn("const unsigned trigId = trigSide ? RETRO_DEVICE_ID_JOYPAD_R2", menu)
+        self.assertIn("runner.setAnalogButton(0, trigId, trigPull);", menu)
+        # A trigger held as its pad opened makes no key event: the game's button follows the gate's state.
+        self.assertRegex(menu, r"if \(gate\.makesKey\(trigSide\)\)\s+"
+                               r"runner\.setButton\(0, trigId, gate\.down\(trigSide\)\);")
         runner = self.side(f"{NANO}/LibretroRunner.cpp")
         # padmerge56: the runner answers input_state from nanoslots::RunnerInput, which holds the constant.
         self.assertIn("return sInstance->mInput.state(port, device, index, id);", runner)

@@ -149,6 +149,8 @@ public:
     bool probed() const { return mProbed; }
     const Config& config() const { return mCfg; }
     bool down(int side) const { return mDown[side & 1]; }
+    // Whether SIDE's press is made here from its axis (down() is then its state); else the pad sends the key.
+    bool makesKey(int side) const { return mCfg.side[side & 1].synth; }
 
     // The trigger side (0 L2, 1 R2) whose axis CODE is, or -1.
     int sideOf(int code) const {

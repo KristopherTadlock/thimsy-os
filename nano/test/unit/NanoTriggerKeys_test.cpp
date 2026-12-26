@@ -574,3 +574,28 @@ TEST_F(TriggerPad, ATriggerHeldAsItsPadOpensDoesNotPressAsItIsLetGo) {
               (std::vector<Edge>{{BTN_TL2, 0}}));
     EXPECT_EQ(keysOf({absEv(ABS_GAS, 32767), syn()}), (std::vector<Edge>{{BTN_TR2, 1}}));
 }
+
+// gammapad makes its pad again during the Quick Resume preview, with R2 held in the game. No key event comes,
+// so the preview takes the press from the gate's state at each of the trigger's axis events.
+TEST_F(TriggerPad, ATriggerHeldAsItsPadOpensIsDownForTheGameAtItsNextMove) {
+    virtualPadAt(0, 32767);
+    forget(sPad.fd);
+    resync(sPad.fd);
+    const Gate& g = gateOf(sPad.fd);
+    EXPECT_EQ(keysOf({absEv(ABS_GAS, 30000), syn()}), std::vector<Edge>{});
+    EXPECT_TRUE(g.makesKey(1));
+    EXPECT_TRUE(g.down(1));
+    EXPECT_EQ(keysOf({absEv(ABS_GAS, 12287), syn()}), (std::vector<Edge>{{BTN_TR2, 0}}));
+    EXPECT_FALSE(g.down(1));
+}
+
+// A pad that sends L2 itself: the gate has no state for it, and the preview leaves the button to the key.
+TEST_F(TriggerPad, APadThatSendsTheKeyLeavesTheButtonToIt) {
+    sPad.keys = {BTN_TL2};
+    virtualPadAt(32767, 0);
+    forget(sPad.fd);
+    resync(sPad.fd);
+    EXPECT_FALSE(gateOf(sPad.fd).makesKey(0));
+    EXPECT_FALSE(gateOf(sPad.fd).down(0));
+    EXPECT_TRUE(gateOf(sPad.fd).makesKey(1));
+}

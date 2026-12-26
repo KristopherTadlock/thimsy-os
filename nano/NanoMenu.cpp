@@ -2034,8 +2034,14 @@ bool NanoMenu::threadLoop() {
                                             nanoslots::StickTarget stick;
                                             if (nanotrig::gateOf(fd).analog(ev.code, ev.value, &trigSide, &trigPull)) {
                                                 // The trigger's pull, for the cores that read L2/R2 as analog.
-                                                runner.setAnalogButton(0, trigSide ? RETRO_DEVICE_ID_JOYPAD_R2
-                                                                                   : RETRO_DEVICE_ID_JOYPAD_L2, trigPull);
+                                                const unsigned trigId = trigSide ? RETRO_DEVICE_ID_JOYPAD_R2
+                                                                                 : RETRO_DEVICE_ID_JOYPAD_L2;
+                                                runner.setAnalogButton(0, trigId, trigPull);
+                                                // One held as its pad opened makes no key event (the menus want
+                                                // none), but the game is to have it.
+                                                const nanotrig::Gate& gate = nanotrig::gateOf(fd);
+                                                if (gate.makesKey(trigSide))
+                                                    runner.setButton(0, trigId, gate.down(trigSide));
                                             } else if (ev.code == ABS_HAT0X) {
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_LEFT, ev.value < 0);
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_RIGHT, ev.value > 0);
