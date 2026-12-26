@@ -308,12 +308,12 @@ TEST(NanoStreamList, EveryPartOpensWhenAllHaveTheSameName) {
     for (int i = 1; i <= 6; i++) text += "http://stream.example/" + std::to_string(i) + "\n";
     const sl::List l = sl::parse(text, kRadio);
     ASSERT_EQ(l.groups.size(), 1u);
-    ASSERT_EQ(parts(l.groups[0]), Names({"stream.example", "stream.example", "stream.example"}));
+    ASSERT_EQ(parts(l.groups[0]), Names({"Stream.example", "Stream.example", "Stream.example"}));
     for (int row = 0; row < 3; row++) {
-        const sl::Place at = sl::placeOf(l.groups, "All Stations", "stream.example", row);
+        const sl::Place at = sl::placeOf(l.groups, "All Stations", "Stream.example", row);
         EXPECT_EQ(at.group, 0);
         EXPECT_EQ(at.bucket, row);
     }
     // A shorter list came since: the row past its end opens a part that is there.
-    EXPECT_EQ(sl::placeOf(l.groups, "All Stations", "stream.example", 7).bucket, 0);
+    EXPECT_EQ(sl::placeOf(l.groups, "All Stations", "Stream.example", 7).bucket, 0);
 }
