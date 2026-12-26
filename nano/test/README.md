@@ -110,6 +110,8 @@ resume, a second suspend while frozen keeps the first one's, a close drops them)
 mkdir -p /tmp/suspaudio && javac -d /tmp/suspaudio   services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java   cmds/gammaos-nano/test/java/NanoAppSuspendPolicyAudioCheck.java && java -cp /tmp/suspaudio   com.android.server.gammaos.NanoAppSuspendPolicyAudioCheck
 ```
 
+Thimsy's `tests/unit/test_nano_app_control.py` runs it too.
+
 Wake on plug (`services/core/java/com/android/server/power/GammaosPlugWake.java`: which plug-ins,
 unplugs and plug type changes wake the screen, so a power source that keeps dropping out wakes it
 once) runs the same way, from `frameworks/base`:
