@@ -75,6 +75,14 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   reads, PUT for a whole file, MKCOL, DELETE, and MOVE with `Overwrite: T`. Quota from RFC 4331's
   `quota-available-bytes` when the server gives it. `--tls` is HTTPS. The sign-in method is the
   server's own after the first answer (Basic when offered, else Digest).
+- **A WebDAV listing is whole or an error** (EIO), never a shorter one: not when it is cut or broken
+  XML, longer than 64 MiB, an entry in it has no path, or the server says it could not finish. "Empty"
+  is believed only when the server named the folder itself and nothing else in it. A file that the
+  server names but refuses to describe is not shown; asked for by name it is refused, not "no such
+  file", and its folder counts as not empty. "Not there" is believed only while the share's own folder
+  is there: a proxy whose server is off can answer 404 to everything. Behind a proxy that rewrites the
+  paths, the folder itself is the path that all the others are below. A DELETE or a MOVE that the
+  server did only in part (207) has failed.
 - **FTP**: MLSD listings (LIST, Unix or DOS layout, once the server shows it has no MLSD), RETR from
   an offset for reads, STOR for a whole file, MKD, DELE, RMD, RNFR and RNTO. `--tls` is AUTH TLS on
   the control port (explicit), or TLS from the start on port 990 (implicit). Paths are relative to
@@ -132,7 +140,8 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   under the new name: where it does not tell capitals apart, the file in the way is the one being
   renamed. A file renamed from any other name replaces what is there, under whatever capitals.
 - **Removing a folder** that is not empty is refused (ENOTEMPTY): WebDAV's DELETE would take its
-  contents. A file in it that is still being written counts.
+  contents. A file in it that is still being written counts, and so does one the server does not
+  let be seen.
 - **Ownership**: files are nano's, 0664, folders 0775 (0444 and 0555 on a read-only share).
   chmod, chown and utimens succeed and change nothing.
 - **Free space**: the server's quota, else 1 TiB (never 0, which programs read as "full"). When it
@@ -148,7 +157,8 @@ new content takes a file's place, and the file system over a fake server) with A
 UBSan. Where libcurl's and libfuse3's headers are installed it also builds the program and runs `tests/servers/servers_test.cpp`: the
 requests themselves (`Curl.cpp`, `DavBackend.cpp`, `FtpBackend.cpp`) against Apache's mod_dav and
 ProFTPD, with and without MLSD, which the test starts on 127.0.0.1 and stops (Ubuntu's `apache2-bin`
-and `proftpd-core`; without them it is skipped, on GitHub it fails). The mount itself
+and `proftpd-core`; without them it is skipped, on GitHub it fails), and against a small server of its
+own for what those two never answer (a proxy that rewrites paths, a DELETE done in part). The mount itself
 (`FuseGlue.cpp`, `main.cpp`) needs a device. `tests/run.sh cxx` runs all of it. The session's side is
 tested in `linux/src/thimsy-session/tests/share_mounts_test.cpp` and its E2E (`WebdavShare`,
 `WebdavShareRefused`, `WebdavShareStillReaching`, `WebdavWithoutTheClient`, with a script standing in for this program).

@@ -143,7 +143,7 @@ void FsCore::detach(const std::string& path) {
 int FsCore::lookup(const std::string& path, Entry* out) {
     if (path.empty()) return -ENOENT;   // a file removed while it was open
     switch (cache_.lookup(path, clock_(), out)) {
-        case AttrCache::Lookup::Found: return 0;
+        case AttrCache::Lookup::Found: return out->error;
         case AttrCache::Lookup::Missing: return -ENOENT;
         case AttrCache::Lookup::Unknown: break;
     }
@@ -165,7 +165,7 @@ int FsCore::lookup(const std::string& path, Entry* out) {
     for (const Entry& e : list) {
         if (e.name == name) {
             *out = e;
-            return 0;
+            return e.error;   // refused: not "no such file", which a program would make anew
         }
     }
     return -ENOENT;
@@ -202,6 +202,7 @@ int FsCore::readdir(const std::string& path, std::vector<Entry>* out) {
         if (r != 0) return r;
         cache_.putListing(path, *out, clock_());
     }
+    out->erase(std::remove_if(out->begin(), out->end(), [](const Entry& e) { return e.error != 0; }), out->end());
     // A new file being written is the mount's before it is the server's, and one that is written over
     // is as long as getattr says: the kernel takes a file's size from a listing too, and would let an
     // append start at the old end.

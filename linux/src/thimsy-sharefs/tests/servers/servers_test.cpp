@@ -22,6 +22,9 @@
 //
 // Ubuntu: apache2-bin and proftpd-core (scripts/ci_host_libraries.sh). Without them the cases are
 // skipped; with THIMSY_NEED_SHARE_SERVERS=1, as on GitHub, they fail instead.
+//
+// What these two never answer (a proxy between, a DELETE done in part) comes from a WebDAV server of the
+// test's own that says what the case wrote down for it: ScriptedDav.
 
 #include <arpa/inet.h>
 #include <curl/curl.h>
@@ -29,6 +32,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdint.h>
@@ -38,17 +42,22 @@
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include "Backend.h"
@@ -632,6 +641,28 @@ void nothingDeleted(Share& s) {
     EXPECT_EQ(get(s.root() + "/keep/.x.sav.thimsy-part"), "newer");
 }
 
+// A folder goes only when the server says that nothing is in it.
+void foldersGo(Share& s) {
+    fs::create_directories(s.root() + "/full #1/inner");
+    put(s.root() + "/full #1/inner/a.sav", "a save");
+    fs::create_directories(s.root() + "/empty #1");
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    FsOptions fo;
+    fo.spoolDir = s.spool();
+    FsCore core(*c.b, fo, [] { return int64_t{0}; });
+    EXPECT_EQ(core.rmdir("/full #1"), -ENOTEMPTY);
+    EXPECT_EQ(core.rmdir("/full #1/inner"), -ENOTEMPTY);
+    EXPECT_EQ(get(s.root() + "/full #1/inner/a.sav"), "a save");
+    EXPECT_EQ(core.rmdir("/empty #1"), 0);
+    EXPECT_FALSE(there(s.root() + "/empty #1"));
+    EXPECT_EQ(core.rmdir("/none"), -ENOENT);
+    if (s.dav()) {
+        Entry e;
+        EXPECT_EQ(c->stat("/none/a.sav", &e), -ENOENT);
+    }
+}
+
 void bigFolder(Share& s) {
     constexpr int kFiles = 3000;
     fs::create_directories(s.root() + "/roms");
@@ -765,6 +796,157 @@ void noLinksNoQuestions(Share& s) {
     EXPECT_LE(timesIn(sent, "\"PWD"), timesIn(sent, "\"USER")) << sent;   // curl's own, one a sign-in
 }
 
+// ---- Answers written down -------------------------------------------------------------------------
+
+constexpr char kMulti[] = "207 Multi-Status";
+
+// A WebDAV server on 127.0.0.1 that knows the requests a case gave it, each with its answer, and says 404
+// to every other. A request is its method and path, and a PROPFIND's depth: "PROPFIND /dav/roms/ 1".
+class ScriptedDav {
+ public:
+    ScriptedDav() {
+        fd_ = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof a);
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t len = sizeof a;
+        if (fd_ >= 0 && bind(fd_, reinterpret_cast<struct sockaddr*>(&a), sizeof a) == 0 && listen(fd_, 8) == 0 &&
+            getsockname(fd_, reinterpret_cast<struct sockaddr*>(&a), &len) == 0) {
+            port_ = ntohs(a.sin_port);
+            thread_ = std::thread([this] { serve(); });
+        }
+    }
+    ~ScriptedDav() {
+        stop_ = true;
+        if (thread_.joinable()) thread_.join();
+        if (fd_ >= 0) close(fd_);
+    }
+    ScriptedDav(const ScriptedDav&) = delete;
+    ScriptedDav& operator=(const ScriptedDav&) = delete;
+
+    bool ok() const { return port_ != 0; }
+    Options options() const {
+        Options o;
+        o.host = "127.0.0.1";
+        o.port = port_;
+        o.path = "dav";
+        return o;
+    }
+
+    // An answer to a request; the last one given counts. body: a multistatus's inside.
+    void say(const std::string& request, const std::string& status, const std::string& body = "") {
+        const std::string xml = body.empty() ? body : "<multistatus xmlns=\"DAV:\">" + body + "</multistatus>";
+        set(request, status + "\r\nContent-Type: application/xml", xml);
+    }
+    void redirect(const std::string& request, const std::string& path) {
+        set(request, "301 Moved Permanently\r\nLocation: http://127.0.0.1:" + std::to_string(port_) + path, "");
+    }
+
+    int asked(const std::string& request) {
+        const std::lock_guard<std::mutex> hold(lock_);
+        return static_cast<int>(std::count(asked_.begin(), asked_.end(), request));
+    }
+
+ private:
+    void set(const std::string& request, const std::string& head, const std::string& body) {
+        const std::lock_guard<std::mutex> hold(lock_);
+        answers_[request] = whole(head, body);
+    }
+
+    static std::string whole(const std::string& head, const std::string& body) {
+        return "HTTP/1.1 " + head + "\r\nContent-Length: " + std::to_string(body.size()) +
+               "\r\nConnection: close\r\n\r\n" + body;
+    }
+
+    static std::string header(const std::string& in, const std::string& name) {
+        const std::string before = "\r\n" + name + ": ";
+        const size_t at = in.find(before);
+        if (at == std::string::npos) return "";
+        const size_t from = at + before.size();
+        return in.substr(from, in.find("\r\n", from) - from);
+    }
+
+    // Reads one request to its end, body and all: a connection closed on unread bytes is reset.
+    static std::string requestOn(int c) {
+        std::string in;
+        size_t need = std::string::npos;
+        char buf[4096];
+        while (in.size() < need) {
+            const ssize_t n = recv(c, buf, sizeof buf, 0);
+            if (n <= 0) break;
+            in.append(buf, static_cast<size_t>(n));
+            const size_t end = in.find("\r\n\r\n");
+            if (need == std::string::npos && end != std::string::npos) {
+                need = end + 4 + strtoul(header(in, "Content-Length").c_str(), nullptr, 10);
+            }
+        }
+        const size_t path = in.find(' ');
+        if (path == std::string::npos) return "";
+        const std::string depth = header(in, "Depth");
+        return in.substr(0, in.find(' ', path + 1)) + (depth.empty() ? "" : " " + depth);
+    }
+
+    std::string answerTo(const std::string& request) {
+        const std::lock_guard<std::mutex> hold(lock_);
+        asked_.push_back(request);
+        const auto it = answers_.find(request);
+        return it != answers_.end() ? it->second : whole("404 Not Found", "");
+    }
+
+    void serve() {
+        while (!stop_) {
+            struct pollfd p;
+            p.fd = fd_;
+            p.events = POLLIN;
+            p.revents = 0;
+            if (poll(&p, 1, 50) <= 0) continue;
+            const int c = accept(fd_, nullptr, nullptr);
+            if (c < 0) continue;
+            struct timeval patience;
+            patience.tv_sec = 5;
+            patience.tv_usec = 0;
+            setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
+            const std::string out = answerTo(requestOn(c));
+            size_t at = 0;
+            while (at < out.size()) {
+                const ssize_t n = send(c, out.data() + at, out.size() - at, MSG_NOSIGNAL);
+                if (n <= 0) break;
+                at += static_cast<size_t>(n);
+            }
+            close(c);
+        }
+    }
+
+    int fd_ = -1;
+    int port_ = 0;
+    std::atomic<bool> stop_{false};
+    std::mutex lock_;
+    std::map<std::string, std::string> answers_;
+    std::vector<std::string> asked_;
+    std::thread thread_;
+};
+
+std::string folderAt(const std::string& href) {
+    return "<response><href>" + href + "</href><propstat><prop><resourcetype><collection/></resourcetype></prop>"
+           "<status>HTTP/1.1 200 OK</status></propstat></response>";
+}
+
+std::string lockedAt(const std::string& href) {
+    return "<response><href>" + href + "</href><status>HTTP/1.1 423 Locked</status></response>";
+}
+
+// The share is /dav of a proxy that takes "/dav" off the path and leaves the answers as they are: the
+// server behind it speaks of "/" and "/new/", and nothing answers there.
+void behindAProxy(ScriptedDav& s) {
+    s.say("PROPFIND /dav/ 0", kMulti, folderAt("/"));
+    s.say("PROPFIND /dav/ 1", kMulti, folderAt("/") + folderAt("/new/"));
+    s.say("PROPFIND /dav/new/ 0", kMulti, folderAt("/new/"));
+    s.say("PROPFIND /dav/new/ 1", kMulti, folderAt("/new/"));
+    s.redirect("PROPFIND /dav/new 0", "/new/");
+    s.say("DELETE /dav/new/", "200 OK");
+}
+
 }  // namespace
 
 #define ON_EVERY_SERVER(name, check)                      \
@@ -777,6 +959,7 @@ ON_EVERY_SERVER(Names, names)
 ON_EVERY_SERVER(Reads, reads)
 ON_EVERY_SERVER(Writes, writes)
 ON_EVERY_SERVER(ChangesInAListedFolder, changes)
+ON_EVERY_SERVER(FoldersGoOnlyWhenEmpty, foldersGo)
 ON_EVERY_SERVER(ABigFolder, bigFolder)
 
 TEST(ShareServersDav, AnOldSaveIsKeptUntilTheNewOneIsWhole) { on(Kind::Dav, oldSaves); }
@@ -789,6 +972,67 @@ ON_EVERY_FTP_SERVER(LinksShowWhatTheyPointTo, linksShow)
 ON_EVERY_FTP_SERVER(ChangesToALinkLeaveItsTarget, linksChange)
 ON_EVERY_FTP_SERVER(NoLinksNoQuestions, noLinksNoQuestions)
 ON_EVERY_FTP_SERVER(WhereNothingIsDeletedOnePartStays, nothingDeleted)
+
+TEST(ShareServersScripted, AnEmptyFolderBehindAProxyOpensAndGoes) {
+    ScriptedDav s;
+    ASSERT_TRUE(s.ok());
+    behindAProxy(s);
+    Client c(s.options());
+    ASSERT_EQ(c.probe(), "");
+    FsCore core(*c.b, FsOptions(), [] { return int64_t{0}; });
+    std::vector<Entry> l;
+    EXPECT_EQ(core.readdir("/new", &l), 0);
+    EXPECT_TRUE(l.empty());
+    EXPECT_EQ(core.rmdir("/new"), 0);
+    EXPECT_EQ(s.asked("DELETE /dav/new/"), 1);
+}
+
+// One path in the listing, and it is not the folder's own: something may be in it.
+TEST(ShareServersScripted, AFolderThatMayHoldSomethingStays) {
+    ScriptedDav s;
+    ASSERT_TRUE(s.ok());
+    behindAProxy(s);
+    Client c(s.options());
+    ASSERT_EQ(c.probe(), "");
+    FsCore core(*c.b, FsOptions(), [] { return int64_t{0}; });
+    s.say("PROPFIND /dav/new/ 1", kMulti, folderAt("/new/psx/"));
+    EXPECT_EQ(core.rmdir("/new"), -EIO);
+    // The server lists the folder, then says that it is not there: not "gone", which a program would
+    // answer with a new one.
+    s.say("PROPFIND /dav/new/ 1", kMulti, folderAt("/new/"));
+    s.say("PROPFIND /dav/new/ 0", "404 Not Found");
+    EXPECT_EQ(core.rmdir("/new"), -EIO);
+    EXPECT_EQ(s.asked("PROPFIND /dav/new/ 0"), 2);
+    EXPECT_EQ(s.asked("DELETE /dav/new/"), 0);
+}
+
+// A 207 to a DELETE or a MOVE lists what was not done.
+TEST(ShareServersScripted, WhatIsDoneInPartHasFailed) {
+    ScriptedDav s;
+    ASSERT_TRUE(s.ok());
+    s.say("DELETE /dav/new/", kMulti, lockedAt("/new/a.sav"));
+    s.say("DELETE /dav/a.sav", kMulti, lockedAt("/a.sav"));
+    s.say("MOVE /dav/a.tmp", kMulti, lockedAt("/a.sav"));
+    Client c(s.options());
+    EXPECT_EQ(c->removeDir("/new"), -EBUSY);
+    EXPECT_EQ(c->removeFile("/a.sav"), -EBUSY);
+    EXPECT_EQ(c->rename("/a.tmp", "/a.sav", false, true), -EBUSY);
+}
+
+// A proxy whose server is off says 404 to everything: no save is missing for that.
+TEST(ShareServersScripted, NothingIsMissingWhileTheShareIs) {
+    ScriptedDav s;
+    ASSERT_TRUE(s.ok());
+    Client c(s.options());
+    Entry e;
+    std::vector<Entry> l;
+    EXPECT_EQ(c->stat("/a.sav", &e), -EIO);
+    EXPECT_EQ(c->list("/new", &l), -EIO);
+    EXPECT_EQ(c->list("/", &l), -EIO);
+    s.say("PROPFIND /dav/ 0", kMulti, folderAt("/"));
+    EXPECT_EQ(c->stat("/a.sav", &e), -ENOENT);
+    EXPECT_EQ(c->list("/new", &l), -ENOENT);
+}
 
 TEST(ShareServersOldFtp, ListsWithList) {
     on(Kind::OldFtp, [](Share& s) {
