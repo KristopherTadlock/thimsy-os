@@ -44,8 +44,8 @@
 // Menu hidden (a game in front):
 //   function tapped (devkeys::functionRelease: let go within 3 s, 10 s with Universal Hotkeys off,
 //     no key between): summon 1. With no Nano menu over this game (sys.thimsy.overlay.path unset or
-//     "none", overlay.md 4.5) the tap asks for the game's own menu instead (a Menu action, which the
-//     daemon writes as a request), and function + Start and the button map open nothing.
+//     "none", overlay.md 4.5) the tap asks for the game's own menu instead (a Menu action: the router
+//     runs the profile's "menu"), and function + Start and the button map open nothing.
 //   function + Start: summon 2 (Applications); function + the Button Map Button (by position, before
 //     the swap): summon 3 with the controller. These work with Universal Hotkeys off.
 //   function + Select: the global shader on or off (a Shader action; the daemon flips
@@ -54,8 +54,9 @@
 //     physical state for this one chord (global-shaders.md 8).
 //   function + a hotkey button (Universal Hotkeys on): its action (save_state, load_state,
 //     fast_forward, rewind), matched by the position games see (after ABXY Swap, as Android matches
-//     the keycode gammapad gives); the Quit Game Button held 1 s: quit, or at once with Hold to
-//     Quit off, which is that button's setting alone.
+//     the keycode gammapad gives); the Disc Swap Button: disc_next, matched before the swap and ahead
+//     of the others; the Quit Game Button held 1 s: quit, or at once with Hold to Quit off, which
+//     is that button's setting alone.
 //   function held 3 s on its own (devkeys::functionHold): quit. Any other key pressed during the hold
 //     cancels it until the function button is let go; one already held when it went down does not.
 //   function held 10 s with no hold to quit (Universal Hotkeys off): the emergency.
@@ -90,14 +91,19 @@
 //   it, as does the function button held when Back went down (a chord, not where Back is that
 //   button). Its release then sends nothing. The 10 s emergency stays the last resort.
 // Menu shown (intercept on):
-//   function tapped: summon 1 (the overlay closes); held 10 s: the emergency; no hold to quit and
-//   no hotkeys: a key pressed with the function button goes to the menu as a normal press, except
-//   Select (the shader). The function button never reaches the menu itself. With the Toolbox switch
-//   off the tap closes nothing, as Nano's own menu does not arm the button then.
+//   function tapped: summon 1 (Nano opens or closes the Quick Menu); function + Start: summon 2;
+//   function + the Button Map Button: summon 3; function + Select: the shader. Those keys are kept
+//   from the menu. Any other goes to it as a normal press: no hotkeys run, and nothing quits.
+//   Pressed with the menu shown and held 10 s: the emergency. The function button never reaches the
+//   menu itself. With the Toolbox switch off the tap closes nothing, as Nano's own menu does not arm
+//   the button then.
 //   Back goes to the menu as a normal press (Nano acts on its release), and held 10 s it is the
 //   emergency, as the function button is.
-// A hold timer is cancelled whenever the menu opens or closes, and every chord is forgotten when a
-// game starts or ends.
+// The menu opening or closing cancels the holds that quit (the function button's, the combo's, the
+// Quit Game Button's, Back's long press), and opening under a held function button also a shared
+// Back's 4.5 s guarantee. It neither starts nor stops a 10 s emergency: a hold to quit the menu opened
+// under has none, so the button is let go and held again. Plain Back's 3 s guarantee goes on. Every
+// chord is forgotten when a game starts or ends.
 //
 // The function button's state goes out too (a Function action on each change, C-9b): down while a
 // function button is physically held and padd acts. The session reads it to turn Volume into
@@ -249,7 +255,8 @@ class Chords {
     void setGameRunning(bool on);
     // A game runs: the stage's, or one with no stage (ChordConfig::gameWithoutStage).
     bool gameRunning() const { return game_; }
-    // The menu is shown (intercept on). A change cancels the hold timers.
+    // The menu is shown (intercept on). A change cancels the holds that quit, not the 10 s emergency
+    // nor plain Back's 3 s guarantee.
     void setMenuShown(bool shown);
 
     // One batch of key edges from one controller (KeyHook's edges). Returns the codes among the
