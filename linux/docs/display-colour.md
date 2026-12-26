@@ -46,6 +46,12 @@ GAMMA_LUT, which comes after its CTM, can carry them:
 | a GAMMA_LUT alone | - | the gains; the rows are hidden (no CTM), so nothing but leftovers to clear |
 | neither | - | - |
 
+The RK3566 has a GAMMA_LUT alone: Linux 7.3.5's `rockchip_drm_vop2.c` calls
+`drm_crtc_enable_color_mgmt(&vp->crtc, 0, false, ...)`, whose `false` is the CTM, and no kernel patch
+of ours changes it. So every colour row and DC Dimming Emulation are hidden on the RG ARC-D and
+ARC-S, on the panel and on HDMI. Its LUT serves one CRTC at a time, and a change turns it off for a
+moment.
+
 A part at the identity is set to blob 0, so a game's or an earlier client's matrix never stays.
 
 ## When it is applied

@@ -9,7 +9,8 @@ same file. This test checks, without a compiler, that:
   - every nano/platform/linux/tests/*_test.cpp is registered once, in platform.mk or a mk.d fragment,
     and the mk.d fragments only add to the test list;
   - every capability of nano/NanoPlatform.h has the firmware's answer, a Linux rule and a host name,
-    and every device key a rule reads has a producer in IMPLEMENTATION.md B.9's "Device keys" table;
+    every device key a rule reads has a producer in IMPLEMENTATION.md B.9's "Device keys" table, and
+    every marker and runtime key has a writer in the tree, or is one of NOT_WRITTEN's;
   - the fragment folders of tools/nano-tree (prefs.d, control-keys.d, split_decisions.d) hold JSON in
     the form their loaders read, and nano/build/sources.d's text files add to hand sections only;
   - nano/Android.bp compiles the firmware platform by glob, so a new seam adds no line there.
@@ -217,6 +218,46 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(sorted(users), callers, "PLAT_STORAGE_NAMES_USERS: the nano/*.cpp that call storage::names()")
 
 
+# The markers no image installs and the runtime keys nothing writes, so their capability is false on
+# every device: why. Whoever builds the feature takes its line out.
+NOT_WRITTEN = {
+    "cpu-quick-menu": "no row reads the cap: CPU Quick Menu is a preference thimsy-rescue reads",
+    "lock-sounds": "Android's Nano mode plays no lock sounds (parity-12)",
+    "pad-transforms": "no row reads the cap: the rows are padd's settings (xform.inc)",
+    "screen-map": "not built (FEATURE-GAPS C-6)",
+    "screen-saver": "not built, after the Cube check (OQ-IDLE)",
+    "sys.thimsy.display.mirror": "not built (OQ-MIRROR)",
+    "sys.thimsy.usb.role_switch": "no device's port can switch (CU-PARITY-14-4)",
+    "sys.thimsy.usb.typec": "no device has a Type-C controller (CU-PARITY-14-4)",
+}
+
+
+def installed_markers() -> set:
+    """The features/<name> markers a rootfs overlay holds or a recipe's command makes."""
+    out = set()
+    for folder, dirs, files in os.walk(os.path.join(ROOT, "linux")):
+        dirs[:] = [d for d in dirs if d not in ("tests", "docs", "configs")]
+        if folder.replace(os.sep, "/").endswith("rootfs-overlay/usr/share/thimsy/features"):
+            out.update(files)
+        for name in files:
+            if name.endswith(".mk"):
+                out.update(re.findall(r"^\t[^#\n]*\$\(TARGET_DIR\)/usr/share/thimsy/features/([\w-]+)$",
+                                      _read(os.path.join(folder, name)), re.M))
+    return out
+
+
+def named_runtime_keys() -> set:
+    """The sys.thimsy.* keys named by the session's and Nano's Linux sources, the rule table aside."""
+    out = set()
+    for top in (os.path.join(ROOT, "linux", "src"), LINUX):
+        for folder, dirs, files in os.walk(top):
+            dirs[:] = [d for d in dirs if d != "tests"]
+            for name in files:
+                if name.endswith((".h", ".cpp")) and name != "Capabilities.cpp":
+                    out.update(re.findall(r'^[^/\n]*"(sys\.thimsy\.[\w.]+)"', _read(os.path.join(folder, name)), re.M))
+    return out
+
+
 @unittest.skipUnless(HAVE, "no nano/ here")
 class Capabilities(unittest.TestCase):
     def test_every_cap_has_every_platforms_answer(self):
@@ -278,6 +319,19 @@ class Capabilities(unittest.TestCase):
         self.assertTrue(keys)
         documented = set(re.findall(r"^\| `ro\.thimsy\.device\.([\w.]+)` \|", _read(impl), re.M))
         self.assertEqual(keys - documented, set(), "a device key with no row in B.9's Device keys table")
+
+    @unittest.skipUnless(os.path.isdir(os.path.join(ROOT, "linux", "package")), "no linux/ here")
+    def test_every_marker_and_runtime_key_has_a_writer(self):
+        # A marker or key nobody writes hides its rows on every device, and nothing else says so.
+        linux = _read(os.path.join(LINUX, "Capabilities.cpp"))
+        table = linux[linux.index("constexpr Rule kRules[]"):linux.index("constexpr size_t kRuleCount")]
+        read = set(re.findall(r'marker\("([^"]+)"\)', table))
+        read |= set(re.findall(r'(?:runtimeKey|runtimeKeyNotOff|anyRadio)\("([^"]+)"\)', table))
+        self.assertIn("quick-resume", read)
+        self.assertIn("sys.thimsy.net.wifi", read)
+        written = installed_markers() | named_runtime_keys()
+        self.assertEqual(sorted(read - written), sorted(NOT_WRITTEN),
+                         "nothing writes it, or NOT_WRITTEN is out of date")
 
 
 @unittest.skipUnless(os.path.isdir(TOOL_DIR), "no tools/nano-tree here")
