@@ -91,9 +91,15 @@ TEST(NanoNetPoll, BluetoothThatDoesNotAnswerLeavesTheChoice) {
 
 // Wi-Fi turned on, the radio follows after 4 s: the look at 2 s said "Wi-Fi is off. Press X to turn it on."
 TEST(NanoNetPoll, ALookDuringAWifiSwitchDoesNotTellTheRadio) {
-    EXPECT_FALSE(tellsWifiRadio(true, true, true));
-    EXPECT_FALSE(tellsWifiRadio(true, false, true));
-    EXPECT_FALSE(tellsWifiRadio(true, true, false));   // it looked before the radio had followed
-    EXPECT_FALSE(tellsWifiRadio(false, false, false));
-    EXPECT_TRUE(tellsWifiRadio(true, false, false));
+    EXPECT_FALSE(tellsWifiRadio(true, true, 1, 1));   // under way as it began, done by its end or not
+    EXPECT_FALSE(tellsWifiRadio(false, false, 1, 1));
+    EXPECT_TRUE(tellsWifiRadio(true, false, 0, 0));
+    EXPECT_TRUE(tellsWifiRadio(true, false, 1, 1));   // an earlier switch, long done
+}
+
+// The look reads "off", then waits seconds for bluetoothctl. Meanwhile the player turns Wi-Fi on and the radio
+// follows: no switch is under way at either end of the look.
+TEST(NanoNetPoll, AWifiSwitchWithinOneLookDoesNotLetItTell) {
+    EXPECT_FALSE(tellsWifiRadio(true, false, 0, 1));
+    EXPECT_FALSE(tellsWifiRadio(true, false, 4, 6));   // on and off again
 }

@@ -74,6 +74,7 @@ void NanoMenu::netPollThreadFunc() {
             usleep(100 * 1000);
             continue;
         }
+        const int wifiSwitches = mWifiSwitches;   // read first: toggleWifiRadio sets it last
         const bool wifiSwitching = mWifiToggling != 0;
 
         // --- Network state --------------------------------------------
@@ -192,7 +193,7 @@ void NanoMenu::netPollThreadFunc() {
                 btChanged = true;
             }
             mWifiLevel = wifiLevel;
-            if (nanonetpoll::tellsWifiRadio(wifiAnswered, wifiSwitching, mWifiToggling != 0))
+            if (nanonetpoll::tellsWifiRadio(wifiAnswered, wifiSwitching, wifiSwitches, mWifiSwitches))
                 mWifiRadioOn = (wifiLevel != kWifiLevel_Off);
             mWifiBars = wifiBars;
             mWifiSsid = wifiSsid;

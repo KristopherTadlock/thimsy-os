@@ -576,8 +576,11 @@ class LinuxNetwork : public nanoplat::Network {
             btLevel = kBtLevel_Off;
             return;
         }
+        bool answered = true;
+        const std::vector<nanoplat::BtDevEntry> devices = paired(&answered);
+        if (!answered) return;   // which devices are connected is not known: unknown, not "none"
         btLevel = kBtLevel_On;
-        for (const auto& d : paired())
+        for (const auto& d : devices)
             if (d.connected) btConnected++;
         if (btConnected > 0) btLevel = kBtLevel_Connected;
     }
@@ -1421,18 +1424,25 @@ class LinuxNetwork : public nanoplat::Network {
         return link;
     }
 
-    // Every paired device, each checked by info (an older bluetoothctl lists every device).
-    std::vector<nanoplat::BtDevEntry> paired() {
+    // Every paired device, each checked by info (an older bluetoothctl lists every device). *answered: false
+    // when the list or a device's info got no answer.
+    std::vector<nanoplat::BtDevEntry> paired(bool* answered = nullptr) {
+        auto unanswered = [answered] { if (answered != nullptr) *answered = false; };
         RunResult r = bt({"bluetoothctl", "devices", "Paired"}, kBtQuickMs);
-        if (r.status == 127 || r.timedOut) return {};
+        if (r.status == 127 || r.timedOut) {
+            unanswered();
+            return {};
+        }
         const std::string t = plainText(r.out);
         const bool filtered = r.status == 0 && t.find("Too many arguments") == std::string::npos &&
                               t.find("Invalid") == std::string::npos;
         if (!filtered)
             r = bt({"bluetoothctl", "paired-devices"}, kBtQuickMs);   // BlueZ before 5.65
+        if (r.status == 127 || r.timedOut) unanswered();
         std::vector<nanoplat::BtDevEntry> out;
         for (nanoplat::BtDevEntry& d : deviceLines(r.out)) {
             const int known = look(d);
+            if (known < 0) unanswered();
             // Paired by the filter, but info did not answer in time: its row stays, as not connected.
             if (known < 0 && filtered) d.bonded = true;
             else if (known != 1 || !d.bonded) continue;

@@ -7139,6 +7139,7 @@ private:
     int64_t mWifiLastScanMs;
     std::atomic<int> mWifiScanInProgress;   // the running scan's number, 0 = none
     std::atomic<int> mWifiToggling{0};      // the radio switch under way, 0 = none
+    std::atomic<int> mWifiSwitches{0};      // switches begun so far, for the net poll
     bool mWifiListDirty;            // bg thread produced a fresh list; render should re-read
     std::mutex mWifiListMutex;
     std::string mWifiStatusMsg;

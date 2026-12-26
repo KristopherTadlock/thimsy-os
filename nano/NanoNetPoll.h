@@ -72,10 +72,11 @@ inline BtChoice btChoice(bool waiting, bool wantOn, bool answered, bool seenOn) 
     return answered && seenOn == wantOn ? BtChoice::Reached : BtChoice::Stands;
 }
 
-// Whether a look may say if the Wi-Fi radio is on. Not while the player's switch is under way, at its start
-// or its end: the radio takes seconds to follow, and the screens said "Wi-Fi is off" again meanwhile.
-inline bool tellsWifiRadio(bool answered, bool switchingBefore, bool switchingAfter) {
-    return answered && !switchingBefore && !switchingAfter;
+// Whether a look may say if the Wi-Fi radio is on. Not when the player's switch was under way as it began, nor
+// when one began during it (the count of switches went on), even one that is done by its end: it may have read
+// the radio before that followed, and the screens said "Wi-Fi is off" again.
+inline bool tellsWifiRadio(bool answered, bool switchingBefore, int switchesBefore, int switchesAfter) {
+    return answered && !switchingBefore && switchesBefore == switchesAfter;
 }
 
 }  // namespace nanonetpoll

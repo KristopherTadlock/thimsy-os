@@ -2192,3 +2192,47 @@ TEST_F(NetworkTest, ASelectWithoutAnAnswerStillEnablesTheOthers) {
     EXPECT_FALSE(make()->connectSavedWifi(2));
     EXPECT_EQ(slept, 0);
 }
+
+// PR 160: `show` answers, but the list or a device's info is late: which devices are connected is not known. The
+// poll said "on, none connected" then, and the icon of a connected pad changed for one look.
+TEST_F(NetworkTest, APollWithoutTheDevicesAnswerIsUnknown) {
+    const std::string pad = "11:22:33:44:55:66", phones = "11:22:33:44:55:77";
+    const RunResult late{128 + 9, true, ""};
+    const RunResult connected = out("\tPaired: yes\n\tConnected: yes\n");
+    const RunResult list = out("Device " + pad + " Pad\nDevice " + phones + " Phones\n");
+    auto ask = [this](int* count) {
+        Network::WifiLevel w = Network::kWifiLevel_Unknown;
+        Network::BtLevel b = Network::kBtLevel_Unknown;
+        int bars = 0;
+        std::string ssid;
+        *count = 0;
+        make()->pollState(w, bars, ssid, b, *count);
+        return b;
+    };
+    bt["show"] = out("Controller 00:1A:7D:DA:71:13 (public)\n\tPowered: yes\n");
+    bt["devices Paired"] = list;
+    bt["info " + pad] = connected;
+    bt["info " + phones] = connected;
+    int count = 0;
+    EXPECT_EQ(ask(&count), Network::kBtLevel_Connected);
+    EXPECT_EQ(count, 2);
+
+    bt["info " + pad] = late;   // nor "one connected"
+    EXPECT_EQ(ask(&count), Network::kBtLevel_Unknown);
+    EXPECT_EQ(count, 0);
+    bt["info " + pad] = connected;
+
+    bt["devices Paired"] = late;
+    EXPECT_EQ(ask(&count), Network::kBtLevel_Unknown);
+    bt["devices Paired"] = out("Too many arguments: 1 > 0\n", 1);   // BlueZ before 5.65
+    bt["paired-devices"] = late;
+    EXPECT_EQ(ask(&count), Network::kBtLevel_Unknown);
+
+    // Answers all: no device paired, and one BlueZ no longer knows.
+    bt["devices Paired"] = out("");
+    EXPECT_EQ(ask(&count), Network::kBtLevel_On);
+    bt["devices Paired"] = list;
+    bt["info " + pad] = out("Device " + pad + " not available\n", 1);
+    EXPECT_EQ(ask(&count), Network::kBtLevel_Connected);
+    EXPECT_EQ(count, 1);
+}
