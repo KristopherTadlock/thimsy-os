@@ -36,6 +36,7 @@ section G. Nothing here has been built yet.
 | `thimsy_v8_2` | tier userland, Cortex-A55 | common, tier-v8_2, userland, gpu-panfrost, apps-alpha, dev | no |
 | `thimsy_v8_0_release`, `thimsy_v8_2_release` | the same, as releases | ... release instead of dev | yes |
 | `thimsy_rk3566_hw` | hardware pack, RK3566 | common, hw-common, hw-rk3566, `generated/rk3566/defconfig.fragment` | yes |
+| `thimsy_rk3566_hw_dev` | the same pack for test cards, on the development tier `thimsy_v8_0` (SSH and a serial console) | the same | no |
 | `thimsy_qemu_aarch64_hw` | hardware pack, QEMU virt (tests) | common, hw-common, hw-qemu-aarch64 | no |
 
 A tier is a CPU tier's userland, built with its GPU packs; a hardware pack is a
