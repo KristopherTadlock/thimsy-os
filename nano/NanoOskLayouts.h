@@ -270,7 +270,8 @@ static const OskKey kPopupKeys_shift_aa[] = {
 };
 
 // The Greek vowels with their accents, and the letters of the Thai (Kedmanee) number row, which has the
-// digits here: NanoOskLayoutsExtra.h's keyboards name these by their place in kOskPopups.
+// digits here: NanoOskLayoutsExtra.h's keyboards name these by their place in kOskPopups. A Thai digit's
+// first letter is also what Shift types on it (kOskThaiNumberRow).
 static const OskKey kPopupKeys_greek_alpha[] = {
     {  940, "\xce" "\xac" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, true  },
 };
@@ -304,16 +305,19 @@ static const OskKey kPopupKeys_greek_omega[] = {
 };
 
 static const OskKey kPopupKeys_thai_1[] = {
-    { 3653, "\xe0" "\xb9" "\x85" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
-    { 3665, "\xe0" "\xb9" "\x91" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
+    { 3641, "\xe0" "\xb8" "\xb9" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
+    { 3653, "\xe0" "\xb9" "\x85" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
+    { 3665, "\xe0" "\xb9" "\x91" , GLYPH_NONE      , 0.186916f, 0.065421f, false, false,  -1, false },
 };
 
 static const OskKey kPopupKeys_thai_2[] = {
-    { 3666, "\xe0" "\xb9" "\x92" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
+    { 3586, "\xe0" "\xb8" "\x82" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
+    { 3666, "\xe0" "\xb9" "\x92" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
 };
 
 static const OskKey kPopupKeys_thai_3[] = {
-    { 3667, "\xe0" "\xb9" "\x93" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
+    { 3594, "\xe0" "\xb8" "\x8a" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
+    { 3667, "\xe0" "\xb9" "\x93" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
 };
 
 static const OskKey kPopupKeys_thai_4[] = {
@@ -328,8 +332,7 @@ static const OskKey kPopupKeys_thai_5[] = {
 
 static const OskKey kPopupKeys_thai_6[] = {
     { 3640, "\xe0" "\xb8" "\xb8" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
-    { 3641, "\xe0" "\xb8" "\xb9" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
-    { 3670, "\xe0" "\xb9" "\x96" , GLYPH_NONE      , 0.186916f, 0.065421f, false, false,  -1, false },
+    { 3670, "\xe0" "\xb9" "\x96" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
 };
 
 static const OskKey kPopupKeys_thai_7[] = {
@@ -350,9 +353,7 @@ static const OskKey kPopupKeys_thai_9[] = {
 
 static const OskKey kPopupKeys_thai_0[] = {
     { 3592, "\xe0" "\xb8" "\x88" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
-    { 3586, "\xe0" "\xb8" "\x82" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
-    { 3594, "\xe0" "\xb8" "\x8a" , GLYPH_NONE      , 0.186916f, 0.065421f, false, false,  -1, false },
-    { 3664, "\xe0" "\xb9" "\x90" , GLYPH_NONE      , 0.280374f, 0.065421f, false, false,  -1, false },
+    { 3664, "\xe0" "\xb9" "\x90" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
 };
 
 static const OskPopup kOskPopups[] = {
@@ -412,16 +413,16 @@ static const OskPopup kOskPopups[] = {
     { kPopupKeys_greek_omicron, 1 }, // [53] greek_omicron
     { kPopupKeys_greek_upsilon, 3 }, // [54] greek_upsilon
     { kPopupKeys_greek_omega, 1 }, // [55] greek_omega
-    { kPopupKeys_thai_1, 2 }, // [56] thai_1
-    { kPopupKeys_thai_2, 1 }, // [57] thai_2
-    { kPopupKeys_thai_3, 1 }, // [58] thai_3
+    { kPopupKeys_thai_1, 3 }, // [56] thai_1
+    { kPopupKeys_thai_2, 2 }, // [57] thai_2
+    { kPopupKeys_thai_3, 2 }, // [58] thai_3
     { kPopupKeys_thai_4, 2 }, // [59] thai_4
     { kPopupKeys_thai_5, 2 }, // [60] thai_5
-    { kPopupKeys_thai_6, 3 }, // [61] thai_6
+    { kPopupKeys_thai_6, 2 }, // [61] thai_6
     { kPopupKeys_thai_7, 3 }, // [62] thai_7
     { kPopupKeys_thai_8, 2 }, // [63] thai_8
     { kPopupKeys_thai_9, 2 }, // [64] thai_9
-    { kPopupKeys_thai_0, 4 }, // [65] thai_0
+    { kPopupKeys_thai_0, 2 }, // [65] thai_0
 };
 static const int kOskPopupCount = (int)(sizeof(kOskPopups) / sizeof(kOskPopups[0]));
 
