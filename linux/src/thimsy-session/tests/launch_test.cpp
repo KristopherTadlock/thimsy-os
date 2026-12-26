@@ -44,6 +44,7 @@
 #include "gtest/gtest.h"
 #include "io/Cgroup.h"
 #include "io/Sysfs.h"
+#include "modules/Battery.h"
 #include "modules/Launch.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/config.h"
@@ -1594,6 +1595,67 @@ TEST_F(LaunchTest, Status4StartsTheHomeWithTheLaunchFailedNotice) {
     EXPECT_NE(toast.find("\"key\":\"launch_failed\""), std::string::npos) << toast;
     EXPECT_NE(toast.find("\"arg\":\"\""), std::string::npos) << toast;   // nothing named: a game
     EXPECT_NE(key("sys.gammaos.prompt.toast"), "");
+}
+
+// Mouse Mode was on in the game before the switch: the home ends it as it shows the notice. "Mouse mode OFF"
+// waits for the notice's 4 s, and is not said over a game that starts meanwhile.
+TEST_F(LaunchTest, MouseModeOffWaitsForTheLaunchFailedNotice) {
+    const std::string said = "sys.thimsy.padd.mouse_mode";
+    const auto say = [&](const std::string& what) {
+        services.store().set(said, what);
+        host->keyChanged(said);
+    };
+    installStage();
+    startHost();
+    // A switch from a game with Mouse Mode on to one that never starts.
+    const auto failedSwitch = [&](const std::string& seq) {
+        const size_t at = services.spawnedPids.size();
+        EXPECT_EQ(send(seq + ":launch"), "");
+        host->launchReady();
+        const int chan = sessionEnd();
+        stageSend("spawn");
+        host->fdReady(chan);
+        ASSERT_EQ(services.spawnedPids.size(), at + 2);
+        stageRecv();
+        say("on");
+        EXPECT_NE(toast().find("Mouse mode ON"), std::string::npos) << toast();
+        services.endChild(services.spawnedPids[at + 1], SIGTERM);
+        stageRecv();
+        services.endChildCode(services.spawnedPids[at], 4);
+        ASSERT_NE(toast().find("launch_failed"), std::string::npos) << toast();
+    };
+
+    failedSwitch("1");
+    say("off");   // the home
+    services.clock += kNoticeMs - 1;
+    host->tick();
+    EXPECT_NE(toast().find("launch_failed"), std::string::npos) << toast();
+    services.clock += 1;
+    host->tick();
+    EXPECT_NE(toast().find("Mouse mode OFF"), std::string::npos) << toast();
+
+    failedSwitch("2");
+    say("off");
+    EXPECT_EQ(send("3:launch"), "");
+    services.clock += kNoticeMs;
+    host->tick();
+    EXPECT_NE(toast().find("launch_failed"), std::string::npos) << toast();
+}
+
+// Only the "off" right after the notice waits: once Mouse Mode has come on again, each change is said at once.
+TEST_F(LaunchTest, MouseModeIsSaidAtOnceAgainAfterAFailedLaunch) {
+    const std::string said = "sys.thimsy.padd.mouse_mode";
+    const auto say = [&](const std::string& what) {
+        services.store().set(said, what);
+        host->keyChanged(said);
+    };
+    startHost();
+    EXPECT_EQ(send("1:launch:failed"), "ok");   // from the home, where Mouse Mode is off
+    ASSERT_NE(toast().find("launch_failed"), std::string::npos) << toast();
+    say("on");
+    EXPECT_NE(toast().find("Mouse mode ON"), std::string::npos) << toast();
+    say("off");
+    EXPECT_NE(toast().find("Mouse mode OFF"), std::string::npos) << toast();
 }
 
 // The notice's argument is what Nano's switch said it was starting (sys.thimsy.launch.next_kind), and

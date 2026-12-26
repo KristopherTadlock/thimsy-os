@@ -472,7 +472,8 @@ bool softwareGpu(const Context& ctx) {
     return std::find(gpu.begin(), gpu.end(), "LIBGL_ALWAYS_SOFTWARE=1") != gpu.end();
 }
 
-enum TimerId { kTimerNanoExit = 1, kTimerSpawnWait, kTimerReap, kTimerReplace, kTimerParkedReap, kTimerMemPoll, kTimerThen, kTimerStage };
+enum TimerId { kTimerNanoExit = 1, kTimerSpawnWait, kTimerReap, kTimerReplace, kTimerParkedReap, kTimerMemPoll, kTimerThen, kTimerStage,
+               kTimerMouseOff };
 enum FdId { kFdChannel = 1, kFdParkedChannel, kFdPressure };
 
 // What a launched child does between fork and exec, as root (io/Proc.h's preExec). Everything is
@@ -877,6 +878,7 @@ class LaunchModule : public Module {
     int card_ = -1;                // the card while this module is its master (a kept launch's lease is out)
     int psiFd_ = -1;               // the PSI trigger on /proc/pressure/memory; -1 without one
     Ms lastEvict_ = -kEvictGapMs;
+    bool failedSaid_ = false;      // launch_failed was written, and padd has said nothing of Mouse Mode since
 };
 
 bool LaunchModule::start(Context& ctx) {
@@ -1248,8 +1250,14 @@ void LaunchModule::startThen(Context& ctx, const Then& then) {
 
 // padd's Mouse Mode (Select + R1, the Control Center's tile, or its end); the words are gammapad's. No
 // launch need run: it also ends as the home comes up. "" is padd starting.
+// After a switch whose next game did not start, the home ends the mode just as it shows launch_failed, and a
+// new banner replaces one that shows after 2 s: "OFF" waits until that notice has had its time.
 void LaunchModule::onKeyChanged(Context& ctx, const std::string&, const std::string& value) {
+    ctx.cancelTimer(kTimerMouseOff);
+    const bool afterNotice = failedSaid_;
+    failedSaid_ = false;
     if (value == "on") writeNanoToast(ctx, "Mouse mode ON");
+    else if (value == "off" && afterNotice) ctx.setTimerIn(kTimerMouseOff, kNoticeMs);
     else if (value == "off") writeNanoToast(ctx, "Mouse mode OFF");
 }
 
@@ -1422,6 +1430,7 @@ std::string LaunchModule::closeForLaunch(Context& ctx, int n) {
 void LaunchModule::launchFailedNotice(Context& ctx, const std::string& kind) {
     const std::string named = ctx.store().get(kKeyLaunchNextKind);
     writeNanoNotice(ctx, "launch_failed", (named.empty() ? kind : named) == "app" ? "app" : "");
+    failedSaid_ = true;
 }
 
 // A launch from the home refused before it began: Nano's menu has ended by then and nobody there reads the
@@ -2669,6 +2678,9 @@ void LaunchModule::onTimer(Context& ctx, int id) {
             endLaunch(ctx, "the stage hangs");
             return;
         case kTimerReap: checkEnded(ctx); return;
+        case kTimerMouseOff:
+            if (phase_ == Phase::Idle) writeNanoToast(ctx, "Mouse mode OFF");   // no late word over the next game
+            return;
         default: return;
     }
 }
