@@ -115,12 +115,19 @@ bool itemsReadable(const std::string& text) {
 namespace {
 
 // An index's journal as (scrape number, bytes of its results held): the greater holds more.
+std::pair<long long, long long> journalAt(const std::string& run, long long offset) {
+    return {strtoll(run.c_str(), nullptr, 10), offset};
+}
 std::pair<long long, long long> journalAt(const njson::Value* j) {
     if (!j || !j->isObject()) return {-1, -1};
-    return {strtoll(j->getString("run").c_str(), nullptr, 10), j->getInt("offset")};
+    return journalAt(j->getString("run"), j->getInt("offset"));
 }
 
 }  // namespace
+
+bool journalLater(const std::string& run, long long offset, const std::string& thanRun, long long thanOffset) {
+    return journalAt(run, offset) > journalAt(thanRun, thanOffset);
+}
 
 Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
                  bool* gaveWay, std::string (*keyOf)(const njson::Value&)) {

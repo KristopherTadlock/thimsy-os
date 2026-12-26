@@ -5551,6 +5551,7 @@ private:
     // How much of the service's results file the manifest holds (saved with it in index.json).
     std::string mScrapeJournalRun;
     long long mScrapeJournalOffset = 0;
+    bool mScrapeJournalRead = false;       // the index loaded said so itself (not scraperJournalAtEnd)
     // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
     // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
     // SD card. names.json (title overrides) always stays in the default internal dir.

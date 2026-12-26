@@ -58,6 +58,8 @@ bool itemsReadable(const std::string& text);
 enum class Merge { Merged, CardDamaged, MineBad };
 Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
                  bool* gaveWay = nullptr, std::string (*keyOf)(const njson::Value&) = nullptr);
+// Whether the first of two journals (a scrape's number, how much of its results is held) is the later one.
+bool journalLater(const std::string& run, long long offset, const std::string& thanRun, long long thanOffset);
 
 // A scrape index read from disk that does not parse: whole, it is damaged; ended early twice while
 // its folder is still there (a file the card cut short), it is damaged too. Else it is only unread,

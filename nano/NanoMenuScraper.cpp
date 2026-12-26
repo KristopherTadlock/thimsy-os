@@ -151,6 +151,7 @@ void NanoMenu::loadScrapeIndex(bool again) {
     mScrapeIndexLoadErr = false;
     mScrapeJournalRun.clear();
     mScrapeJournalOffset = 0;
+    mScrapeJournalRead = false;
     if (!scraperDirAvailable()) {
         // The folder is not mounted: nothing to show, and nothing may be written (a save would
         // create a bare index next to nothing, then be shadowed once the card comes back).
@@ -231,8 +232,9 @@ void NanoMenu::loadScrapeIndex(bool again) {
     if (const njson::Value* j = root.find("journal"); j && j->isObject()) {
         mScrapeJournalRun = j->getString("run");
         mScrapeJournalOffset = j->getInt("offset");
-        // One no scrape wrote (a damaged or edited index): as if it said nothing.
-        if (!nanoscraper::validRunToken(mScrapeJournalRun) || mScrapeJournalRun.size() > 18 || mScrapeJournalOffset < 0) {
+        mScrapeJournalRead = nanoscraper::validRunToken(mScrapeJournalRun) && mScrapeJournalRun.size() <= 18 &&
+                             mScrapeJournalOffset >= 0;
+        if (!mScrapeJournalRead) {   // one no scrape wrote (a damaged or edited index): as if it said nothing
             mScrapeJournalRun.clear();
             mScrapeJournalOffset = 0;
             scraperJournalAtEnd();
@@ -1701,8 +1703,12 @@ bool NanoMenu::scraperAdoptMove(std::vector<std::pair<std::string, ScrapeEntry>>
         }
     }
     for (auto& kv : mine) mScrapeIndex[kv.first] = std::move(kv.second);
-    mScrapeJournalRun = run;
-    mScrapeJournalOffset = offset;
+    // The later scrape of the two, as sdadopt::mergeItems keeps it: with this home's alone, the device the
+    // index came from would apply its own last scrape again, over the merged entries.
+    if (!mScrapeJournalRead || !sdadopt::journalLater(mScrapeJournalRun, mScrapeJournalOffset, run, offset)) {
+        mScrapeJournalRun = run;
+        mScrapeJournalOffset = offset;
+    }
     const bool ok = saveScrapeIndex() &&
                     property_set("persist.gammaos.scraper.dir",
                                  mScrapeCacheDir == kScrapeDefaultDir ? "" : mScrapeCacheDir.c_str()) == 0;

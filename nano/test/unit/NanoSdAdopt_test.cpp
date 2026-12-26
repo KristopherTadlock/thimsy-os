@@ -503,6 +503,17 @@ TEST(SdAdopt, AMergedIndexHoldsTheLaterScrape) {
     EXPECT_EQ(merged(none, none), "none");
 }
 
+// A Boxart Folder on a card that another device has filled is chosen here (scraperAdoptMove): the other
+// device's scrape 57 stays in the index, or that device applies it again when the card is back.
+TEST(SdAdopt, TheLaterOfTwoScrapesIsToldByNumberThenByHowMuchIsHeld) {
+    EXPECT_TRUE(sdadopt::journalLater("57", 100, "20", 500));
+    EXPECT_FALSE(sdadopt::journalLater("20", 500, "57", 100));
+    EXPECT_FALSE(sdadopt::journalLater("9", 500, "20", 100));    // by number, not as text
+    EXPECT_TRUE(sdadopt::journalLater("20", 500, "20", 100));
+    EXPECT_FALSE(sdadopt::journalLater("20", 500, "20", 500));
+    EXPECT_TRUE(sdadopt::journalLater("57", 0, "", 0));          // nothing scraped here yet
+}
+
 // Setup offers Keep ES-DE on the microSD card for a USB drive too (sdCardRoot: the slot's card first), so a
 // drive that was chosen is used like a card; one that was not is left alone.
 TEST(SdAdopt, AUsbDriveChosenInSetupIsUsedLikeACard) {
