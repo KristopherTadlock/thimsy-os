@@ -18,8 +18,9 @@
 // scripted Wi-Fi networks and Bluetooth devices ("network", HostConfig.h), answered the way the
 // screens expect, and changed by what Nano asks: a join saves the network (the next free id) and
 // connects to it when it is in range and the key is the scripted one ("" takes any key); a wrong
-// key makes checkWifiJoin report WrongPassword; a pairing bonds an in-range device; forget is
-// SystemActions' (FakeActions.cpp) and is not seen here. Each operation is recorded (networkRecord())
+// key makes checkWifiJoin report WrongPassword; a pairing bonds an in-range device. Forget, the
+// Wi-Fi switch and the Settings list's Bluetooth switch and connect are SystemActions'
+// (FakeActions.cpp): recorded there and not seen here. Each operation is recorded (networkRecord())
 // and emitted as {"ev":"net","call":...}; a key is never recorded. Any thread.
 #pragma once
 
