@@ -83,7 +83,25 @@ class AndroidGamesFiles(HostCheck):
                                            "                fd = open(file.c_str(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC);"))
         self.assertLess(toggle.index("fsync(fd)"), toggle.index("am broadcast -a org.thimsy.androidgames.SYNC"))
         self.assertEqual(xmb.count("nanoscraper::appFilePackage("), 1)
-        self.assertEqual(xmb.count("readAppFilePackage("), 3)
+        self.assertEqual(xmb.count("readAppFilePackage("), 4)
+
+    def test_a_game_that_cannot_start_closes_nothing(self):
+        """A file whose app is not installed (restored from a backup) or has nothing to open (disabled) is refused
+        with a message before anything is recorded or launched, so a running game stays. The app already
+        running is not asked about; a file that can't be read is the caller's "not found"."""
+        xmb, overlay = nano_sources(["NanoMenuXmb.cpp", "NanoMenuOverlay.cpp"])
+        pick = body(xmb, "bool NanoMenu::launchSelectedAppShortcut() {")
+        missing = pick.index("if (!nanoscraper::androidGamesFile(rom)) return false;")
+        unread = pick.index("if (missing.empty()) return false;", missing)
+        said = pick.index('showXmbMessage(xmbFmt(trDyn("%s not installed"), name.c_str()), "", 300);\n'
+                          "        return true;", unread)
+        off = pick.index("if (!(mOverlayMode && pkg == mOverlayPausedPkg) && nanoseam::apps::nothingToOpen(pkg)) {", said)
+        refused = pick.index('showXmbMessage(trDyn("Cannot launch this game"), name, 300);\n        return true;', off)
+        for after in ("esdeGamelistPlayed(rom)", "addXmbRecent(s, g)", "saveXmbRecent()", "property_set(",
+                      "noteLaunchPlace(", "launchInstalledApp(pkg, false)"):
+            self.assertLess(refused, pick.index(after), after)
+        game = body(overlay, "void NanoMenu::overlayLaunchGame(")
+        self.assertLess(game.index("if (launchSelectedAppShortcut()) return;"), game.index("    overlayLaunchCommand("))
 
 
 class AndroidGamesIcons(HostCheck):

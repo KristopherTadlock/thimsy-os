@@ -81,17 +81,21 @@ inline std::string appFilePackage(const std::string& line) {
     return line.substr(from, to - from);
 }
 
+// ".../androidgames/<name>.app": a file of the Android Games folder, on internal storage or a card.
+inline bool androidGamesFile(const std::string& rom) {
+    static const std::string kFolder = "/androidgames";
+    const size_t name = rom.find_last_of('/');
+    return appFile(rom) && name != std::string::npos && name >= kFolder.size() && rom.size() > name + 5 &&
+           rom.compare(name - kFolder.size(), kFolder.size(), kFolder) == 0;
+}
+
 // The Android Games helper (tools/android-games) keeps the app icon of each game it lists in a folder of
 // its own (dir; "" on a platform without the helper): "<name>.png" for ".../androidgames/<name>.app".
 // "" for any other game. The icon is no picture of the game's: it is shown only by androidGamesIconTurn.
 inline std::string androidGamesIconFile(const std::string& dir, const std::string& rom) {
-    static const std::string kFolder = "/androidgames", kExt = ".app";
+    if (dir.empty() || !androidGamesFile(rom)) return std::string();
     const size_t name = rom.find_last_of('/');
-    if (dir.empty() || name == std::string::npos || name < kFolder.size() || rom.size() <= name + 1 + kExt.size() ||
-        rom.compare(name - kFolder.size(), kFolder.size(), kFolder) != 0 ||
-        rom.compare(rom.size() - kExt.size(), kExt.size(), kExt) != 0)
-        return std::string();
-    return dir + rom.substr(name, rom.size() - kExt.size() - name) + ".png";
+    return dir + rom.substr(name, rom.size() - 4 - name) + ".png";
 }
 
 // Whether a game for which none of these ES-DE image types (separated by commas or spaces; none = the

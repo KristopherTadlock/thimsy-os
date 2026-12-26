@@ -4018,6 +4018,8 @@ void NanoMenu::androidGameToggle(const std::string& pkg, const std::string& labe
 // itself rather than a launcher in between, with a game launch's Recently Played entry and return
 // position. The selection is read the way the caller reads it: launchXmbGame (a Recently Played
 // entry, a search result or mXmbSystemIndex/mXmbGameIndex) or overlayLaunchGame (no search).
+// A file of the Android Games folder outlives its app (restored from a backup, or the app is disabled):
+// one that can't start says so before anything is recorded or the running game is closed.
 // False for any other game.
 bool NanoMenu::launchSelectedAppShortcut() {
     const bool search = mSearchActive && !mOverlayMode;
@@ -4035,8 +4037,23 @@ bool NanoMenu::launchSelectedAppShortcut() {
             rom = mXmbSystems[s].roms[g];
     }
     const std::string pkg = appShortcutPackage(rom);
-    if (pkg.empty()) return false;
+    const std::string name = recent && !rom.empty() ? mXmbRecent[mXmbGameIndex].displayName
+                             : s >= 0 && g >= 0 && !rom.empty() && g < (int)mXmbSystems[s].displayNames.size()
+                                 ? mXmbSystems[s].displayNames[g] : romDisplayName(rom);
+    if (pkg.empty()) {
+        if (!nanoscraper::androidGamesFile(rom)) return false;
+        const std::string missing = readAppFilePackage(rom);
+        if (missing.empty()) return false;   // no file, or an empty one: the caller's own message
+        ALOGW("NanoMenu: refusing to launch %s, %s is not installed", rom.c_str(), missing.c_str());
+        showXmbMessage(xmbFmt(trDyn("%s not installed"), name.c_str()), "", 300);
+        return true;
+    }
     if ((!mOverlayMode && !isLaunchReady()) || biosWorkerBusy()) { showLaunchBusyToast(); return true; }
+    if (!(mOverlayMode && pkg == mOverlayPausedPkg) && nanoseam::apps::nothingToOpen(pkg)) {
+        ALOGW("NanoMenu: refusing to launch %s, %s has nothing to open (disabled?)", rom.c_str(), pkg.c_str());
+        showXmbMessage(trDyn("Cannot launch this game"), name, 300);
+        return true;
+    }
 
     if (recent) esdeGamelistPlayed(rom);
     if (!recent) {

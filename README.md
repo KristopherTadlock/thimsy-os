@@ -1799,7 +1799,8 @@ tools setup installs. A small helper app built into the image
 `/sdcard/ROMs/androidgames`, updated at boot and when an app is installed or
 removed, and starts the game when Nano opens its file. A game's file goes when
 its app is uninstalled; a file for an app that was never installed here, such as
-one from a backup, stays. The helper keeps each game's app
+one from a backup, stays. Picked while its app is not installed or is disabled,
+it says so and a running game stays open. The helper keeps each game's app
 icon in its own files
 (`/sdcard/Android/data/org.thimsy.androidgames/files/icons`), and Nano shows
 that icon where box art goes for a game that has no picture, wherever the ES-DE

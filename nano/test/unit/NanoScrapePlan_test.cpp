@@ -480,8 +480,16 @@ TEST(ScrapePlan, AnAppIconBelongsToAnAndroidGame) {
     EXPECT_EQ(androidGamesIconFile("", "/roms/androidgames/Game.app"), "");   // no helper (Linux)
     for (const char* rom : {"/roms/ports/Game.app", "/roms/myandroidgames/Game.app", "/roms/androidgames/x/Game.app",
                             "/roms/androidgames/Game.zip", "/roms/androidgames/.app", "/roms/androidgames/",
-                            "androidgames/Game.app", "/Game.app", "Game.app", "/", ""})
+                            "androidgames/Game.app", "/Game.app", "Game.app", "/", ""}) {
         EXPECT_EQ(androidGamesIconFile(dir, rom), "") << rom;
+        EXPECT_FALSE(androidGamesFile(rom)) << rom;
+    }
+}
+
+// Picked with its app not installed, such a file is refused with a message (launchSelectedAppShortcut).
+TEST(ScrapePlan, AnAndroidGamesFileIsKnownOnEveryDrive) {
+    for (const char* rom : {"/storage/emulated/0/ROMs/androidgames/Game.app", "/mnt/media_rw/12AB-34CD/roms/androidgames/a.app"})
+        EXPECT_TRUE(androidGamesFile(rom)) << rom;
 }
 
 TEST(ScrapePlan, AnAppFileIsAnAndroidGame) {
