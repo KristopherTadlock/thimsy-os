@@ -21,7 +21,7 @@
 // Allocate: drmAllocAhbTarget(eglDpy, w, h, target, label) is called by drmSetupZeroCopy() for
 //   each of the AHB_RING_DEPTH slots of sAhbRingPrimary (all or none) and, with more than one
 //   display, of sAhbRingSecondary (all or none; the secondary displays mirror the primary
-//   otherwise), at the panel's native size (twice the height in AFBC mode), on the thread that
+//   otherwise), at the panel's native size, on the thread that
 //   owns the EGL context. On success it fills `ahb` (non-null: the flip path reads it as "this
 //   slot exists"), `eglImage`, `glTexture` and `glFbo` (an R8G8B8A8 colour attachment, complete),
 //   `w` and `h`, and `drmFbId`/`drmGemHandle` (0 when the DRM import failed); it leaves `scanFbo`
