@@ -456,3 +456,68 @@ TEST(ButtonMapNavStick, AWobbleOnTheDiagonal) {
     EXPECT_EQ(NavAction::kNone, in.stick(0.69f, 0.71f, 410));   // back to the diagonal: still across
     EXPECT_EQ(NavAction::kLineDown, in.stick(0.40f, 0.85f, 420));
 }
+
+namespace {
+
+// Edit mode with row 4 selected at the bottom edge of a body of 115: the view rests at 35, between two items.
+Nav rowAtTheBottomEdge() {
+    NavModel m = tenRows();
+    m.viewH = 115;
+    Nav nav;
+    nav.setModel(m);
+    nav.scrollTo(35);
+    return nav;
+}
+
+}  // namespace
+
+// A touch that scrolls nothing leaves that view alone. It went on to the item at 30, and the selected row,
+// cut by the body's edge there, was hidden.
+TEST(ButtonMapNavEdit, ATouchThatScrollsNothing) {
+    Nav nav = rowAtTheBottomEdge();
+    nav.touchDown(300, 300, 0);
+    nav.touchMove(300, 288, 100);   // just past the slop, slowly
+    EXPECT_EQ(NavAction::kNone, nav.touchUp(1000));
+    EXPECT_FALSE(nav.moving());
+    EXPECT_EQ(35.0f, nav.scroll());
+    nav.touchDown(300, 300, 2000);
+    nav.touchMove(320, 300, 2100);   // across, short of a swipe
+    EXPECT_EQ(NavAction::kNone, nav.touchUp(3000));
+    EXPECT_FALSE(nav.moving());
+    EXPECT_EQ(35.0f, nav.scroll());
+    nav.touchDown(300, 300, 4000);
+    nav.touchMove(280, 300, 4100);
+    nav.touchMove(250, 300, 4200);   // a swipe, with no section further on
+    EXPECT_EQ(NavAction::kNextSection, nav.touchUp(4300));
+    EXPECT_FALSE(nav.moving());
+    EXPECT_EQ(35.0f, nav.scroll());
+    nav.touchDown(300, 300, 5000);
+    nav.pointers(2);   // a second finger
+    EXPECT_FALSE(nav.moving());
+    EXPECT_EQ(35.0f, nav.scroll());
+}
+
+// A few pixels are a slip and go back; a drag that comes nearer to an item ends there.
+TEST(ButtonMapNavEdit, ASmallDragGoesBack) {
+    Nav nav = rowAtTheBottomEdge();
+    dragUp(&nav, 5);
+    EXPECT_EQ(40.0f, nav.scroll());
+    nav.touchUp(2000);
+    untilItStands(&nav, 2000);
+    EXPECT_EQ(35.0f, nav.scroll());
+    dragUp(&nav, 20);
+    nav.touchUp(2000);
+    untilItStands(&nav, 2000);
+    EXPECT_EQ(60.0f, nav.scroll());
+}
+
+// The D-pad moves the selection, which sets the same layout again, while a finger holds the view between two
+// items: the finger's lift no longer counts then, so the view goes to an item at once.
+TEST(ButtonMapNavEdit, TheSameLayoutUnderADrag) {
+    Nav nav;
+    nav.setModel(drawing());
+    dragUp(&nav, 200);
+    nav.setModel(drawing());
+    EXPECT_FALSE(nav.moving());
+    EXPECT_EQ(30.0f, nav.scroll());
+}

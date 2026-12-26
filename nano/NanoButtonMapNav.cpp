@@ -38,11 +38,11 @@ constexpr float kStickTurn = 1.3f;
 
 void Nav::setModel(const NavModel& m) {
     const bool other = m.itemY != mModel.itemY || m.itemH != mModel.itemH || m.viewH != mModel.viewH;
-    const bool gliding = mFling || mSettle;
+    const bool was = moving();
     stop();   // a drag or a flick was the old layout's
     mModel = m;
     clamp();
-    if (other || gliding) mScroll = restNear(mScroll, 0);
+    if (other || was) mScroll = restNear(mScroll, 0);
 }
 
 // The place nearest to at where the view may rest: an item's top, or anywhere inside an item taller than
@@ -66,14 +66,25 @@ float Nav::stop() {
     return mScroll;
 }
 
-void Nav::settle(int64_t ms) {
-    const float to = restNear(mScroll, 0);
-    if (fabsf(to - mScroll) < 0.5f) return;
+void Nav::settle(float to, int64_t ms) {
+    if (fabsf(to - mScroll) < 0.5f) {
+        mScroll = to;
+        return;
+    }
     mSettle = true;
     mGlideTo = to;
     mGlideTau = kSettleFriction;
     mGlideVel = (to - mScroll) / kSettleFriction;
     mGlideMs = ms;
+}
+
+// The finger is off: on to the nearest item, or back to where the view rested as it landed when that is
+// nearer. Edit mode's view rests between two items while the selected row stands at the body's bottom edge:
+// a touch that scrolls nothing, or a few pixels, would else hide that row.
+void Nav::letGo(int64_t ms) {
+    const float item = restNear(mScroll, 0);
+    const bool back = !mCaught && fabsf(mScroll0 - mScroll) <= fabsf(item - mScroll);
+    settle(back ? mScroll0 : item, ms);
 }
 
 // Pages from the top: each starts at the first item that doesn't wholly fit on the one before.
@@ -191,8 +202,9 @@ bool Nav::pageUp() {
 }
 
 bool Nav::nextSection() {
+    const bool going = moving();
     const float was = stop();
-    mScroll = restNear(was, 0);   // none further on: not left between two items
+    if (going) mScroll = restNear(was, 0);   // none further on: not left where it was stopped
     for (int s : mModel.sections)
         if (s >= 0 && s < (int)mModel.itemY.size() && mModel.itemY[s] > was + 0.5f) {
             mScroll = (float)mModel.itemY[s];
@@ -305,7 +317,7 @@ NavAction Nav::touchUp(int64_t ms) {
     }
     mDown = false;
     if (!mMoved) {
-        if (mCaught) settle(ms);
+        if (mCaught) letGo(ms);
         if (mStoppedFling) return NavAction::kNone;
         mTapped = mModel.panel.contains(mX0, mY0);
         mTapX = mX0;
@@ -315,11 +327,11 @@ NavAction Nav::touchUp(int64_t ms) {
     if (mAxis == 1) {
         const float dx = mX - mX0;
         if (fabsf(dx) < mModel.swipeMin) {
-            settle(ms);
+            letGo(ms);
             return NavAction::kNone;
         }
         const NavAction a = dx < 0 ? NavAction::kNextSection : NavAction::kPrevSection;
-        if (!apply(a)) settle(ms);
+        if (!apply(a)) letGo(ms);
         return a;
     }
     const float v = -mVel;   // the content moves against the finger
@@ -334,14 +346,15 @@ NavAction Nav::touchUp(int64_t ms) {
         mGlideMs = ms;
         return NavAction::kNone;
     }
-    settle(ms);
+    letGo(ms);
     return NavAction::kNone;
 }
 
 void Nav::touchCancel() {
-    const bool cut = mDown || mFling || mSettle;
+    const bool down = mDown, gliding = mFling || mSettle;
     stop();
-    if (cut) settle(-1);
+    if (gliding) settle(restNear(mScroll, 0), -1);
+    else if (down) letGo(-1);
 }
 
 bool Nav::tick(int64_t ms) {

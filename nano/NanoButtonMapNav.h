@@ -109,7 +109,8 @@ private:
     void clamp();
     float restNear(float at, int dir) const;
     float stop();                       // the touch and its glide let go; the position
-    void settle(int64_t ms);            // glide to the nearest item, when between two
+    void settle(float to, int64_t ms);  // glide there
+    void letGo(int64_t ms);             // the end of a touch: where the view comes to rest
     void sampleVel(float y, int64_t ms);
 
     NavModel mModel;
@@ -121,7 +122,8 @@ private:
     bool mTapped = false;
     float mTapX = 0, mTapY = 0;
     int mAxis = 0;                      // 1 across, 2 up-down
-    float mX0 = 0, mY0 = 0, mX = 0, mY = 0, mScroll0 = 0;
+    float mX0 = 0, mY0 = 0, mX = 0, mY = 0;
+    float mScroll0 = 0;                 // the scroll as the finger landed
     float mVel = 0, mLastPos = 0;       // finger along y, px per ms
     int64_t mLastMs = 0;                // of the last speed sample
     int64_t mMoveMs = 0;                // of the last move
