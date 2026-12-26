@@ -153,7 +153,8 @@ class BackHoldPlan(util.TestCase):
 
     def test_timing_is_three_seconds_and_follows_the_function_hold_where_back_is_shared(self):
         self.assertEqual(self.run_check("delay", "0"), "3000")
-        self.assertGreater(int(self.run_check("delay", "1")), 3000)
+        # 1.5 s after the function button's own hold to quit, as Linux's kSharedBackDelayMs.
+        self.assertEqual(self.run_check("delay", "1"), "4500")
         keys = arrangement.shipped_text(util.thimsy_patch(text=True), POLICY_REL + "ThimsyDeviceKeys.java")
         self.assertIn("static final long FUNCTION_HOLD_MS = 3000;", keys)
         self.assertIn("static final long HOLD_MS = 3000;", self.helper)
@@ -405,7 +406,7 @@ class BackHoldSharedHeader(util.TestCase):
 
     def test_steps_keep_android_s_numbers(self):
         for java, cxx in (("STEP_RAISE_NANO", "kRaiseNano"), ("STEP_ESC", "kQuit"), ("STEP_WATCH", "kWatch")):
-            self.assertIn("%s = %d" % (cxx, self.java_const(java)), self.header, java)
+            self.assertRegex(self.header, r"\b%s = %d\b" % (cxx, self.java_const(java)), java)
 
     def test_answer_and_fallback_rules_match(self):
         # nanoUp: the answer reaches the request's number; fallback: once again, then recover.

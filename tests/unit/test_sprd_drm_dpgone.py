@@ -202,6 +202,7 @@ class DpGone(util.TestCase):
         self.assertEqual(sprd_drm.DP_GONE_WORDS, [(0x32a10, 4, 0x17ff583f, 0x17ffc830)])
         for v, kw in (((False,), {}), ((True,), {}), ((True, False, False), {}), ((True, True, False), {}),
                       ((True,), {"edid1440": False}), ((True,), {"refresh": True}),
+                      ((True,), {"refresh": True, "edid1440": False}),   # REFRESH_TABLE1440_SHA256's
                       ((True,), {"irq_mask": False}), ((True,), {"y420_guard": True})):
             for lock in (True, False):
                 kw = dict(kw, irq_lock=lock)
