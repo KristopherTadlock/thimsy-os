@@ -406,6 +406,9 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void scan();
     bool takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std::vector<bool>* taken);
     void openPad(const NodeEntry& n, const EvdevSource::Paths& paths);
+    // A node padd has open and hid may turn up after that (EvdevSource::hide): hidden now, or games count a
+    // controller that never sends anything.
+    void hideAgain(const std::string& event);
     // restore: the pad is still there (a read error, not its removal): its node is put back and it
     // is taken again after ScanPlan::kRetryNs.
     void closePad(size_t i, const char* why, bool restore = false);
@@ -643,7 +646,10 @@ void Daemon::scan() {
     const std::vector<std::string> capture = parseDeviceList(devicesToCapture_);
     std::vector<NodeEntry> found;
     for (const NodeEntry& n : listNodes(opt_.sysDir)) {
-        if (openEvents_.count(n.event) || padEvents_.count(n.event)) continue;
+        if (openEvents_.count(n.event) || padEvents_.count(n.event)) {
+            hideAgain(n.event);
+            continue;
+        }
         // device.json's sources first, by a cheap match on the sysfs name.
         bool candidate = false;
         for (size_t i = 0; i < spec_.sources.size(); ++i) {
@@ -681,6 +687,21 @@ void Daemon::scan() {
         }
         if (all) present(false);
     }
+}
+
+void Daemon::hideAgain(const std::string& event) {
+    if (!opt_.hide) return;
+    // Only while the device padd has open is still there: the number may be a new device's by now.
+    const auto source = openEvents_.find(event);
+    if (source != openEvents_.end()) {
+        EvdevSource* s = open_[source->second].get();
+        if (s && spec_.sources[source->second].hide && s->connected()) s->hide();
+        return;
+    }
+    const auto pad = padEvents_.find(event);
+    if (pad == padEvents_.end()) return;
+    PadSlot& p = *pads_[pad->second];
+    if (p.src->connected() && p.src->hide()) p.hidden = true;
 }
 
 void Daemon::openPad(const NodeEntry& n, const EvdevSource::Paths& paths) {

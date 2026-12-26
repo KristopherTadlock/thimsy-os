@@ -109,7 +109,9 @@ class EvdevSource {
     // itself: the input core passes them to every reader. Call it before grab(). Returns how many,
     // only when every byte was written; -1 (errno set) when the write failed or was short.
     int releaseHeld();
-    // Unlinks the /dev/input node (once). True when it is gone.
+    // Unlinks the /dev/input node. True when it is gone. Asked again when the node is back: a scan sees a
+    // new device in sysfs a moment before the kernel makes its node, so padd may open the device through
+    // a node of its own first.
     bool hide();
 
     enum class Read { Ok, Gone, Error };
@@ -136,7 +138,6 @@ class EvdevSource {
     EvdevSource(int fd, std::string path) : fd_(fd), path_(std::move(path)) {}
     int fd_ = -1;
     std::string path_;
-    bool hidden_ = false;
     NodeInfo info_;
     SourceCaps caps_;
     int ffId_ = -1;    // the games' effect

@@ -19,6 +19,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -310,6 +311,14 @@ def run(padd, made):
           until(lambda: padd.slots().get(first.uniq, (0, 0))[1] == 1, 8), padd.slots())
     event = nodes()["Test Pad 1"]
     check("a controller's own node is hidden", not os.path.exists("/dev/input/" + event), event)
+    # A scan can see a device in sysfs just before the kernel makes its node: padd has it open by then.
+    for name in ("Test Pad 1", "gpio-keys-control"):
+        late = nodes()[name]
+        with open("/sys/class/input/%s/dev" % late, encoding="utf-8") as f:
+            number = os.makedev(*(int(n) for n in f.read().split(":")))
+        os.mknod("/dev/input/" + late, stat.S_IFCHR | 0o600, number)
+        check("%s: a node that turns up late is hidden too" % name,
+              until(lambda: not os.path.exists("/dev/input/" + late)), late)
 
     one = Reader(nodes()["Thimsy Gamepad"])
     made.append(one)
