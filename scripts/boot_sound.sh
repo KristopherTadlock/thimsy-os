@@ -11,8 +11,8 @@
 #
 # Usage: boot_sound.sh fetch CACHE_DIR
 #          downloads the sound into CACHE_DIR (kept between runs: a file
-#          already there is only checked), checks it against the pinned sha256
-#          and prints its path
+#          already there is only checked, and downloaded again when damaged),
+#          checks it against the pinned sha256 and prints its path
 # Sourced (mods/57-boot-sound.sh), it only defines the variables below and the
 # function boot_sound_fetch, which sets BOOT_SOUND_FILE.
 #
@@ -30,8 +30,12 @@ boot_sound_fetch() {
   local cache="$1" cached
   mkdir -p "$cache"
   cached="$cache/$BOOT_SOUND_SHA256.mp3"
+  if [[ -f "$cached" ]] && ! echo "$BOOT_SOUND_SHA256  $cached" | sha256sum -c --status; then
+    echo "checksum mismatch: $cached (deleted from the cache); downloading it again" >&2
+    rm -f "$cached"
+  fi
   if [[ ! -f "$cached" ]]; then
-    if ! curl -fsSL --retry 3 -A "Mozilla/5.0" -e "https://pixabay.com/" -o "$cached.partial" "$BOOT_SOUND_URL"; then
+    if ! curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1000 --speed-time 60 -A "Mozilla/5.0" -e "https://pixabay.com/" -o "$cached.partial" "$BOOT_SOUND_URL"; then
       rm -f "$cached.partial"
       echo "the startup sound could not be downloaded" >&2
       return 1
@@ -43,8 +47,6 @@ boot_sound_fetch() {
     fi
     mv "$cached.partial" "$cached"
   fi
-  echo "$BOOT_SOUND_SHA256  $cached" | sha256sum -c --quiet >/dev/null 2>&1 ||
-    { rm -f "$cached"; echo "checksum mismatch: $cached (deleted from the cache)" >&2; return 1; }
   BOOT_SOUND_FILE="$cached"
 }
 

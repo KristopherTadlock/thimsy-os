@@ -60,8 +60,7 @@ fi
 
 for entry in "${APKS[@]}"; do
   IFS='|' read -r name url sha file old <<<"$entry"
-  [[ -f "$CACHE/$file" ]] || { curl -fsSL --retry 3 -o "$CACHE/$file.partial" "$url" && mv "$CACHE/$file.partial" "$CACHE/$file"; } || { echo "download failed: $url" >&2; exit 1; }
-  echo "$sha  $CACHE/$file" | sha256sum -c --quiet || { rm -f "$CACHE/$file"; echo "checksum mismatch: $CACHE/$file (deleted from the cache)" >&2; exit 1; }
+  fetch_checked "$url" "$sha" "$CACHE/$file"
   matches=("$ETC"/$old)
   [[ ${#matches[@]} == 1 && -f "${matches[0]}" ]] || { echo "no single $old in $ETC" >&2; exit 1; }
   old="${matches[0]##*/}"
@@ -106,8 +105,7 @@ if is_nano_base "$SYSTEM"; then
   # An image built without the source patch would ignore maxmem and install it everywhere.
   sudo grep -qF 'maxmem:*)' "$SETUP" || { echo "setup.sh has no maxmem condition" >&2; exit 1; }
   fulguris="$CACHE/$FULGURIS_FILE"
-  [[ -f "$fulguris" ]] || { curl -fsSL --retry 3 -o "$fulguris.partial" "$FULGURIS_URL" && mv "$fulguris.partial" "$fulguris"; } || { echo "download failed: $FULGURIS_URL" >&2; exit 1; }
-  echo "$FULGURIS_SHA256  $fulguris" | sha256sum -c --quiet || { rm -f "$fulguris"; echo "checksum mismatch: $fulguris (deleted from the cache)" >&2; exit 1; }
+  fetch_checked "$FULGURIS_URL" "$FULGURIS_SHA256" "$fulguris"
   install_system_file "$fulguris" "$ETC/$FULGURIS_FILE"
   if ! sudo grep -qF "|$FULGURIS_PKG|" "$ETC/gammaos/apps.list"; then
     apps_list "$SYSTEM" add Fulguris "$FULGURIS_PKG" "/system/etc/$FULGURIS_FILE" "maxmem:$LOW_MEM_KB"

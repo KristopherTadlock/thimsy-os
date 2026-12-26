@@ -153,7 +153,7 @@ class DolphinPins(util.TestCase):
         """40-added-apps.sh refuses a line still TO FILL AFTER BUILD before it downloads anything."""
         mod = util.slurp(f"{util.MODS}/40-added-apps.sh", text=True)
         guard = mod.index('if [[ "$line" == *TO-FILL-AFTER-BUILD* ]]; then')
-        self.assertLess(guard, mod.index('curl -fsSL'))
+        self.assertLess(guard, mod.index('fetch_checked "${f[url]}"'))
         step = mod[guard:mod.index("fi\n", guard) + 3]
         proc = util.run([BASH, "-c", 'line="$1"; file=x.apk\n' + step + "echo passed", "-",
                          "apk  x.apk  sha256=TO-FILL-AFTER-BUILD"])
