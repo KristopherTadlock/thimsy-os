@@ -2289,7 +2289,7 @@ Owner requests 2026-12-16: "the wii button map should also show what motion cont
 - An empty labels file (a write the card lost) counts as no file: labels start again with the next save. A file that is not JSON is still never written over; edit mode now says so as it opens.
 - To hide one of Thimsy's labels that is wrong, type "-" as the label (a cleared label brings Thimsy's back).
 - Disc names "(Disc 1 of 2)", "(Disc A)" and "(Side B)" now share a game's key, like "(Disc 2)".
-- **(owner)** A labels file that is not JSON blocks every label until it is fixed on a PC (the names.json rule). Should the first save move it aside (button_labels.json.bad, kept) and start a new file, saying so?
+- **(owner)** A labels file that is not JSON blocks every label until it is fixed on a PC (`names.json` did the same until 2026-12-26; a damaged one is now set aside as `names.json.damaged-<date>-<time>` and a new one started). Should the first save move it aside (button_labels.json.bad, kept) and start a new file, saying so?
 - **(owner)** Reset on a direction row that shows its group's label clears the group for all its directions, with no question. Ask first (the Reset all box: "Reset the label for the whole D-pad?")?
 
 ### wiibmap53-15: Linux
