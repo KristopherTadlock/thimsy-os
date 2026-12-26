@@ -143,6 +143,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The ScreenScraper key in a later build (R-365, Linux).** Build without the credentials file, then with it on the same tree with ccache kept: ScreenScraper finds a game on the second image.
 - [ ] **N64 for two players in M64Plus FZ (R-363, Android).** With M64Plus FZ already set up by Nano and its player settings untouched: Universal Hotkeys off, delete the "Thimsy" profile in the app and close it, start a 2-player N64 game from Nano with two controllers. `controller.cfg` has `[Thimsy]` again and both play.
 - [ ] **Saving the first-start profile on a card (R-362, installer).** Linux PC, a fresh ARC card with its data partition mounted, Save profile as a normal user: "Writing the card failed", with "Permission denied" in the details.
 - [ ] **Wireless Debugging and a second network (R-361, Linux).** Turn it on, then join another Wi-Fi network before answering: the question names the new network, and SSH is refused until it is allowed.
