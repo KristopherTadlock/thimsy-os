@@ -17,11 +17,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nanotree.surface import Commit, Repo  # noqa: E402
 
 PREFIX = "frameworks/base/cmds/gammaos-nano/"
-BP = """cc_binary { name: "app", srcs: ["main.cpp", "menu.cpp"] }
+BP = """cc_binary { name: "app", srcs: ["main.cpp", "menu.cpp", "fw/*.cpp"] }
 cc_test_host { name: "t", srcs: ["test/unit/*_test.cpp"] }
 """
 START = {"Android.bp": BP, "main.cpp": "int a;\n", "menu.cpp": "int m;\n", "test/unit/a_test.cpp": "int t;\n",
-         "spare.cpp": "int s;\n"}
+         "spare.cpp": "int s;\n", "fw/Bt.cpp": "int b;\n", "fw/Usb.cpp": "int u;\n"}
 LINE = "\n\nandroid-surface: PR160 %s (review: the same on Android)\n"
 
 
@@ -75,9 +75,12 @@ class Marked(unittest.TestCase):
                 f.write(text)
         self.nano.update(files)
 
-    def commit(self, message, files=None):
-        """A commit of FILES in nano/ alone; the patch stays as it was."""
+    def commit(self, message, files=None, gone=()):
+        """A commit of FILES in nano/ alone, with those of GONE deleted; the patch stays as it was."""
         self.write(files or {})
+        for rel in gone:
+            os.remove(os.path.join(self.top, "nano", *rel.split("/")))
+            del self.nano[rel]
         self.git("add", "-A")
         self.git("commit", "-q", "-m", message)
         return self.git("rev-parse", "HEAD").strip()
@@ -111,6 +114,22 @@ class Marked(unittest.TestCase):
         self.regen("Regenerate" + LINE % "the patch of bounds")
         self.assertEqual(self.wrong(), ["commit %s (The menu too) changed menu.cpp, and it has no android-surface line"
                                         % bare[:10]])
+
+    def test_an_unmarked_deletion_is_named(self):
+        """Android.bp names the file by a glob alone, so nothing else changes when it goes, and it is on no
+        surface after that."""
+        bare = self.commit("Without Bluetooth", gone=["fw/Bt.cpp"])
+        self.commit("Bounds" + LINE % "bounds", {"main.cpp": "int a2;\n"})
+        self.regen("Regenerate" + LINE % "the patch of bounds")
+        self.assertEqual(self.wrong(), ["commit %s (Without Bluetooth) changed fw/Bt.cpp, and it has no "
+                                        "android-surface line" % bare[:10]])
+
+    def test_deletions_that_are_right(self):
+        """A marked one, and one of a file no module names."""
+        self.commit("Without Bluetooth" + LINE % "Bluetooth goes", gone=["fw/Bt.cpp"])
+        self.commit("Without the spare", gone=["spare.cpp"])
+        self.regen("Regenerate" + LINE % "the patch of Bluetooth")
+        self.assertEqual(self.wrong(), [])
 
     def test_a_line_without_its_review_is_named(self):
         self.commit("Bounds" + LINE % "bounds", {"main.cpp": "int a2;\n"})

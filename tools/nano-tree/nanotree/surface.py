@@ -209,12 +209,13 @@ def outside_sections(patch: bytes, prefix: str) -> List[bytes]:
 
 
 class Commit:
-    __slots__ = ("sha", "message", "changed")
+    __slots__ = ("sha", "message", "changed", "parent")
 
-    def __init__(self, sha: str, message: str, changed: Set[str]):
+    def __init__(self, sha: str, message: str, changed: Set[str], parent: Optional[str] = None):
         self.sha = sha
         self.message = message
         self.changed = changed
+        self.parent = parent
 
     @property
     def annotated(self) -> bool:
@@ -263,8 +264,8 @@ def surface_joins(missing: Sequence[str], unannotated: Sequence[Tuple[Commit, Li
     """coverage()'s result, less what was off the surface when it changed (G7-main). A file can reach
     the patch while no module compiles it and no surface file includes it (G5's NanoPlatform.cpp),
     and join the surface later (G7-main adds it to gammaos-nano's srcs). Then:
-    - an unannotated commit that changed it while it was off the surface of that commit's tree is
-      not a violation;
+    - an unannotated commit that changed it while it was off the surface of that commit's tree and
+      of its parent's is not a violation (a file the commit deletes is on the parent's alone);
     - a differing path that no annotated commit changed is covered when the first commit of COMMITS
       (oldest first) after its last change whose tree has it on the surface is annotated: the
       commit that put it there (an Android.bp or include change, so a patch change, so in COMMITS)
@@ -281,7 +282,8 @@ def surface_joins(missing: Sequence[str], unannotated: Sequence[Tuple[Commit, Li
 
     still: List[Tuple[Commit, List[str]]] = []
     for c, paths in unannotated:
-        kept = [p for p in paths if on(c.sha, p) is not False]
+        kept = [p for p in paths if on(c.sha, p) is not False
+                or (c.parent is not None and on(c.parent, p) is not False)]
         if kept:
             still.append((c, kept))
     flagged = {p for _, ps in still for p in ps}
@@ -440,7 +442,7 @@ class Repo:
                 _, names = self.git("diff-tree", "-r", "-z", "--no-renames", "--name-only", parent, sha, "--", "nano")
                 files = {n[len("nano/"):] for n in names.decode("utf-8", "surrogateescape").split("\0") if n}
                 changed |= {p for p in files & paths if not p.startswith("test/")}
-            commits.append(Commit(sha, msg, changed))
+            commits.append(Commit(sha, msg, changed, parent))
         return commits
 
     def unmarked(self, base: str, head: str, prefix: str, surface: Set[str], files: Set[str]) -> List[str]:

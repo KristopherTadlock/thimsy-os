@@ -12,8 +12,9 @@ whose message has a line
   android-surface: <step, pull request or decision> <what changed> (review: <how it was reviewed>)
 
 and no commit without such a line may have changed a differing path, in the patch or in nano/, while it
-was on the surface of that commit's tree; a path that reached the patch off the surface and joined it
-later is covered by the annotated commit that put it there (nanotree/surface.py surface_joins, G7-main).
+was on the surface of that commit's tree or of its parent's (a deleted file); a path that reached the
+patch off the surface and joined it later is covered by the annotated commit that put it there
+(nanotree/surface.py surface_joins, G7-main).
 Skips without nano/, and in a clone without the history back to CHECKED_FROM unless THIMSY_NEED_HISTORY
 is set, as on GitHub.
 The rules themselves are tested on small repositories in test_surface_rules.py. Fork-only; run with
