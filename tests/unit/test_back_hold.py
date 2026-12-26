@@ -8,6 +8,7 @@ before the ESC), the Back that is let go not going Back, Nano's go_home / home_a
 fallback after an unanswered request.
 """
 import os
+import re
 import tempfile
 
 from tests import util
@@ -369,7 +370,7 @@ class BackHoldWiring(util.TestCase):
         # The plan's own ESC counts as sent, so a later stage of the same hold skips its own.
         self.assertIn("triggerVirtualKeypress(KeyEvent.KEYCODE_ESCAPE);\n"
                       "                        // Got through (the gate is open): a later stage of the same hold skips its own.\n"
-                      "                        mNanoEscSentMs = android.os.SystemClock.elapsedRealtime();", pm)
+                      "                        mNanoEscSentMs = android.os.SystemClock.uptimeMillis();", pm)
         self.assertIn("nanoStopPackage(fgApp)", stop)
         self.assertIn("ThimsyBackHold.isNever(fgApp)", stop)   # never the system's package
 
@@ -475,6 +476,19 @@ class BackHoldWiring(util.TestCase):
         guard = util.slurp(os.path.join(util.ROOT, "nano/NanoLaunchGuard.h"), text=True)
         self.assertIn("static final long SAVE_MS = 10000;", helper)
         self.assertIn("constexpr int kEscWaitMs = 10000;", guard)
+
+    def test_time_asleep_does_not_count_against_a_save(self):
+        # Power tapped during the save: elapsedRealtime runs on while the console sleeps, and the first look
+        # after waking would stop the game in the middle of it. The handler's own delays are uptime too.
+        pm = self.pm()
+        up = "android.os.SystemClock.uptimeMillis()"
+        for field, count in (("mNanoEscSentMs", 2), ("mNanoBackHoldDownMs", 1)):
+            self.assertEqual(re.findall(r"(?<!long )\b%s = ([^;]+);" % field, pm), [up] * count, field)
+        # The times they are compared with; launch_start_ms, which Nano writes, stays elapsed realtime.
+        ours = re.findall(r"escOfThisHold\(mNanoEscSentMs, mNanoBackHoldDownMs,\s*([\w.]+\(\))\)", pm)
+        self.assertEqual(ours, [up] * 2)
+        self.assertEqual(pm.count("escOfThisHold("), 2)
+        self.assertIn("coldHome, escMs, %s);" % up, pm)
 
     def test_ten_second_hold_still_ends_a_game_the_recovery_left(self):
         pm = self.pm()
