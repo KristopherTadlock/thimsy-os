@@ -606,9 +606,9 @@ A derived key is written only when the block yields it; a block that is absent w
 | `LedFollow` | device flag `ro.thimsy.device.leds` and marker `led-follow` | RGB-FOLLOW: Follow Screen's sampler (thimsy-nano installs the marker, W40-D12) |
 | `Accelerometer` | device flag `ro.thimsy.device.accelerometer` and runtime key `sys.thimsy.accel.present` | IIO-ACCEL: device.json's `sensors.accel`, and the session's `Accel` module has its sensor (CU-IIO-ACCEL-1) |
 | `SlideSwitch` | device flag `ro.thimsy.device.slide` and marker `pad-actions` | PADD-ACTIONS: device.json's `slide` block, padd acts on it |
-| `DisplayColour` | runtime key `sys.thimsy.display.colour` | DISPLAY-2: Nano's display publishes it after each splash and take-back, `1` while the CRTC it shows on has a CTM (CU-DISPLAY-2-2) |
+| `DisplayColour` | runtime key `sys.thimsy.display.colour` | DISPLAY-2: Nano's display publishes it after each splash and take-back, `1` while the CRTC it shows on has a CTM (CU-DISPLAY-2-2). The RK3566's has a gamma LUT and no CTM (`linux/docs/display-colour.md`), so the rows are hidden on both ARCs |
 | `MonitorModes` | marker `monitor-modes` (installed by thimsy-nano, parity-12) | MONITOR-MODES (the rules: `nano/NanoMonitorPolicy.h`, W40-D7a, CU-W40-D7-1; the verbs: `nano/NanoMonitorHolder.h` behind the `MonitorModes` seam, W40-D7b, CU-W40-D7-2; nothing checks the cap: the rows show wherever the held mode is published) |
-| `MirrorMode` | runtime key `sys.thimsy.display.mirror` | MIRROR: a mirror path on this device |
+| `MirrorMode` | runtime key `sys.thimsy.display.mirror` | MIRROR: not built, so nothing writes the key and the row stays hidden (OQ-MIRROR; FEATURE-GAPS D-2) |
 | `NetworkShares` | marker `network-shares` | SHARES: SMB and NFS mounts |
 | `NetworkSharesFuse` | marker `network-shares-fuse` | WEBDAV: thimsy-sharefs, whose package installs the marker (CU-WEBDAV-8) |
 | `Syncthing` | marker `syncthing` | SYNCTHING: the syncthing package, whose daemon is the pack on the data partition (written, uncompiled) |
@@ -617,9 +617,9 @@ A derived key is written only when the block yields it; a block that is absent w
 | `AirplaneMode` | define `NANO_FEATURE_AIRPLANE` and a radio, as `ResetRadios`: with neither there is nothing to turn off | SEAM-SYS: persist.thimsy.airplane |
 | `WebBrowser` | marker `web-browser` | BROWSER: thimsy-cog installs it (parity item 18, CU-BROWSER) |
 | `BrowserTabs` | marker `web-browser` and MemTotal above 1300000 kB (`memAbove`, `nano/NanoLowMem.h`) | BROWSER: Cog's tabs; at or below Android's cutoff one page |
-| `ScreenMap` | marker `screen-map` | SCREENMAP |
+| `ScreenMap` | marker `screen-map` (not installed) | SCREENMAP: not built (FEATURE-GAPS C-6: Later) |
 | `MouseMode` | marker `mouse-mode` (installed by `thimsy-padd.mk`) | PADD-MOUSE: the Control Center's Mouse tile; padd answers the switch (CU-PADD-MOUSE-1) |
-| `CpuQuickMenu` | marker `cpu-quick-menu` | RESCUE |
+| `CpuQuickMenu` | marker `cpu-quick-menu` (not installed; no row reads the cap) | RESCUE: the CPU Quick Menu row is Nano's preference `persist.gammaos.nano.rescue.always`, which thimsy-rescue reads (W40-D13c) |
 | `ChargingSounds` | marker `charging-sounds` | SESSION-POWER: the common overlay ships `charging.wav` and the marker (parity-12) |
 | `LockSounds` | marker `lock-sounds` | SESSION-POWER: not installed, Android's Nano mode plays no lock sounds (parity-12) |
 | `MultiVolume` | marker `multi-volume` | AUDIO-BT: a volume per output (the common overlay's marker; thimsy-session reads the key; CU-AUDIO-BT-6) |
@@ -629,12 +629,12 @@ A derived key is written only when the block yields it; a block that is absent w
 | `WirelessDebugging` | marker `usb-debugging` and runtime key `sys.thimsy.net.wifi` not `0` | DEBUG: SSH over Wi-Fi on an allowed network (parity-14) |
 | `Wifi` | runtime key `sys.thimsy.net.wifi` not `0`: unset, before the session is sure, shows | the session's Wlan module (`linux/docs/session.md`). Gates the Quick Menu's Wi-Fi switch (and global `wifi_on`), the Control Center's tile, Network Settings > Internet Connection and Internet Connection Settings, the Settings tree's Wi-Fi and the setup's Wi-Fi page. It changes while Nano runs (a USB stick), so it is asked when a menu is built and never kept |
 | `Bluetooth` | device flag `bluetooth` (`ro.thimsy.device.bluetooth`) | the device's description, as the Bluetooth switch (global `bluetooth_on`). Gates Accessory Settings with its Manage Bluetooth Devices, and the Settings tree's Bluetooth |
-| `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | Recorded exception on the ARC (fixed role, no Type-C controller); contract for a later device in linux/docs/session.md (parity-14) |
+| `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | Recorded exception on the ARC (fixed role, no Type-C controller), so nothing writes the key; contract for a later device in linux/docs/session.md (parity-14) |
 | `TouchViz` | device flag `ro.thimsy.device.touch` and marker `touch-viz` (thimsy-nano) | TOUCH-VIZ: Nano draws Show Touches / Pointer Location (parity-13), where device.json's `touch.present` is true |
 | `ExternalDisplay` | runtime key `sys.thimsy.display.external` | DISP-OUT: Nano on the external output |
 | `StayAwake` | marker `stay-awake` (thimsy-nano) | IDLE: Nano's idle timer holds while charging (parity-13) |
-| `ScreenSaver` | marker `screen-saver` | IDLE, after the Cube check (OQ-IDLE) |
-| `PadTransforms` | marker `pad-transforms` | PADD-XFORM |
+| `ScreenSaver` | marker `screen-saver` (not installed) | IDLE: not built, after the Cube check (OQ-IDLE) |
+| `PadTransforms` | marker `pad-transforms` (not installed; no row reads the cap) | PADD-XFORM: the rows are padd's settings (`padd_settings.d/xform.inc`), shown on every device |
 | `PadActions` | marker `pad-actions` | PADD-ACTIONS |
 | `DualScreen` | runtime key `sys.thimsy.display.dual` | DUAL-1: the session's `DualScreen` module, when display leases work here, `device.json` lists an output and Nano draws on two screens (DUAL-1b2 and the overlay's DUAL-1b3, CU-DUAL-6, -13) |
 | `QuickResume` | marker `quick-resume` | QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7) |
