@@ -39262,10 +39262,10 @@ index 00000000000..11f35f2ac49
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
 new file mode 100644
-index 00000000000..20240cc1d1d
+index 00000000000..750c2d910f0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
-@@ -0,0 +1,379 @@
+@@ -0,0 +1,746 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -39287,8 +39287,9 @@ index 00000000000..20240cc1d1d
 +// loopback server whose answers each test chooses (route_server.h). A master playlist's lowest
 +// variant, a VOD list's segments in order, a live list polled again with its window sliding, an
 +// encrypted list refused, a direct stream, a .pls station pointer to a Shoutcast stream, a dropped
-+// radio stream reconnected, a teardown that stops an endless stream at once, and the temp file
-+// removed. Also the radio probe's request (NanoIcyDemux::probe makes exactly this call) and the
++// radio stream reconnected, a teardown that stops an endless stream at once, a temp file without a
++// name, redirects, error pages, fragmented MP4, sound in a list of its own, a long live window and how
++// far ahead a film is fetched. Also the radio probe (NanoIcyDemux::probe is mediafetch::askStation) and the
 +// IPTV and radio list downloads (mediafetch::fetchList).
 +//
 +// NanoHls's AMediaDataSource is the NDK's; this program has no media back end, so the five calls
@@ -39298,6 +39299,7 @@ index 00000000000..20240cc1d1d
 +#include "NanoHls.h"
 +
 +#include <dirent.h>
++#include <stdio.h>
 +#include <string.h>
 +#include <sys/stat.h>
 +#include <unistd.h>
@@ -39539,6 +39541,7 @@ index 00000000000..20240cc1d1d
 +    std::unique_ptr<NanoHls> h(new NanoHls(s.url("/endless"), /*directHint=*/true));
 +    ASSERT_TRUE(h->start());
 +    ASSERT_TRUE(compat_test::eventually([&] { return h->produced() > 16384; }, 10000));
++    EXPECT_EQ(tempFiles(tmp_), 0);   // the file has no name while it plays: a crash or a power cut leaves nothing
 +    const auto t0 = std::chrono::steady_clock::now();
 +    h->requestStop();
 +    char c;
@@ -39561,6 +39564,217 @@ index 00000000000..20240cc1d1d
 +    // An empty error page: an empty text fetch ends the stream (as before: curl printed nothing).
 +    EXPECT_EQ(readAll(h, 5000), "");
 +    EXPECT_EQ(h.produced(), 0);
++}
++
++// A channel list's address often leads to another server: the segments are that one's.
++TEST_F(HlsFetchTest, ARedirectedListsSegmentsAreLookedForWhereItIs) {
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/ch/5") {
++            r.code = 302;
++            r.reason = "Found";
++            r.headers = "Location: /cdn/five/index.m3u8?token=a/b\r\n";
++        } else if (path == "/cdn/five/index.m3u8?token=a/b") {
++            r.body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500\nlow/index.m3u8\n";
++        } else if (path == "/cdn/five/low/index.m3u8") {
++            r.body = "#EXTM3U\n#EXTINF:6,\ns 1.ts\n#EXT-X-ENDLIST\n";
++        } else if (path == "/cdn/five/low/s%201.ts") {
++            r.body = bytes('r', 900);
++        } else {
++            r.code = 404;
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/ch/5"));
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h), bytes('r', 900));
++}
++
++TEST_F(HlsFetchTest, AnErrorPageIsNoPicture) {
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/v.m3u8") {
++            r.body = "#EXTM3U\n#EXTINF:6,\na.ts\n#EXTINF:6,\ngone.ts\n#EXTINF:6,\nb.ts\n#EXT-X-ENDLIST\n";
++        } else if (path == "/gone.ts") {
++            r.code = 404;
++            r.reason = "Not Found";
++            r.body = "<html><body>Not Found</body></html>";
++        } else {
++            r.body = path.substr(1, 1) + bytes('.', 500);
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/v.m3u8"));
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h), "a" + bytes('.', 500) + "b" + bytes('.', 500));
++}
++
++TEST_F(HlsFetchTest, AStationThatIsGoneEndsAtOnce) {
++    RouteServer s([](const std::string&, const std::string&) {
++        Reply r;
++        r.code = 404;
++        r.reason = "Not Found";
++        r.body = "<html><body>Not Found</body></html>";
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    const auto t0 = std::chrono::steady_clock::now();
++    NanoHls h(s.url("/live"), /*directHint=*/true);
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h), "");
++    EXPECT_LT(msSince(t0), 3000);
++    EXPECT_EQ(s.hits("/live"), 1);
++}
++
++// A channel whose address is the stream itself: told from a list by its first bytes, not after 15 s.
++TEST_F(HlsFetchTest, AnEndlessDirectChannelStartsAtOnce) {
++    RouteServer s([](const std::string&, const std::string&) {
++        Reply r;
++        r.block = "\x47" + bytes('t', 187);
++        r.streamBytes = -1;
++        r.blockDelayMs = 5;
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    const auto t0 = std::chrono::steady_clock::now();
++    NanoHls h(s.url("/live/user/77.ts"));
++    ASSERT_TRUE(h.start());
++    ASSERT_TRUE(compat_test::eventually([&] { return h.produced() > 1880; }, 10000));
++    EXPECT_LT(msSince(t0), 5000);
++    EXPECT_EQ(s.hits("/live/user/77.ts"), 2);
++}
++
++// A film comes much faster than it plays: only a stretch of it is kept before it is needed.
++TEST_F(HlsFetchTest, AFilmIsFetchedOnlySoFarAhead) {
++    RouteServer s([](const std::string&, const std::string&) {
++        Reply r;
++        r.block = bytes('f', 256 * 1024);
++        r.streamBytes = 200LL * 1024 * 1024;
++        r.blockDelayMs = 0;
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/film.mp4"));
++    ASSERT_TRUE(h.start());
++    ASSERT_TRUE(compat_test::eventually([&] { return h.produced() > 4 * 1024 * 1024; }, 20000));
++    int64_t held = -1;
++    ASSERT_TRUE(compat_test::eventually([&] {   // it stands still
++        const int64_t before = h.produced();
++        usleep(300000);
++        held = h.produced();
++        return held == before;
++    }, 30000));
++    EXPECT_LE(held, 34LL * 1024 * 1024);
++    char c;
++    EXPECT_EQ(h.readAt((off64_t)held - 1, &c, 1), 1);   // the reader comes near: it goes on
++    EXPECT_TRUE(compat_test::eventually([&] { return h.produced() > held; }, 10000));
++}
++
++// Fragmented MP4 in one file: its header once, then each part.
++TEST_F(HlsFetchTest, PartsOfOneFileAfterItsHeader) {
++    RouteServer s([](const std::string& path, const std::string& head) {
++        Reply r;
++        if (path == "/f.m3u8") {
++            r.body = "#EXTM3U\n#EXT-X-MAP:URI=\"all.mp4\",BYTERANGE=\"4@0\"\n#EXTINF:6,\n#EXT-X-BYTERANGE:3@4\nall.mp4\n"
++                     "#EXTINF:6,\n#EXT-X-BYTERANGE:5\nall.mp4\n#EXT-X-ENDLIST\n";
++            return r;
++        }
++        const std::string file = "INITonethree--rest";
++        const size_t at = head.find("Range: bytes=");
++        int first = 0, last = 0;
++        if (at == std::string::npos || sscanf(head.c_str() + at, "Range: bytes=%d-%d", &first, &last) != 2) {
++            r.code = 400;
++            return r;
++        }
++        r.code = 206;
++        r.reason = "Partial Content";
++        r.body = file.substr((size_t)first, (size_t)(last - first + 1));
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/f.m3u8"));
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h), "INITonethree");
++    EXPECT_EQ(s.hits("/all.mp4"), 3);
++}
++
++TEST_F(HlsFetchTest, SoundInAListOfItsOwnGoesToTheSoundPlayer) {
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/m.m3u8") {
++            r.body = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"x\",DEFAULT=YES,URI=\"a/list.m3u8\"\n"
++                     "#EXT-X-STREAM-INF:BANDWIDTH=9,AUDIO=\"a\"\nv/list.m3u8\n";
++        } else if (path == "/a/list.m3u8" || path == "/v/list.m3u8") {
++            r.body = "#EXTM3U\n#EXTINF:6,\n1.mp4\n#EXT-X-ENDLIST\n";
++        } else {
++            r.body = path;
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls picture(s.url("/m.m3u8"));
++    ASSERT_TRUE(picture.start());
++    EXPECT_EQ(readAll(picture), "/v/1.mp4");
++    NanoHls sound(s.url("/m.m3u8"), /*directHint=*/false, /*sound=*/true);
++    ASSERT_TRUE(sound.start());
++    EXPECT_EQ(readAll(sound), "/a/1.mp4");
++}
++
++TEST_F(HlsFetchTest, AChannelOneCanGoBackInBeginsNow) {
++    RouteServer s([&](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/dvr.m3u8") {
++            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1000\n";
++            for (int i = 1000; i < 1100; i++) r.body += "#EXTINF:6,\nd" + std::to_string(i) + "\n";
++            if (s.hits("/dvr.m3u8") > 1) r.body += "#EXT-X-ENDLIST\n";
++        } else {
++            r.body = path;
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/dvr.m3u8"));
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h), "/d1095/d1096/d1097/d1098/d1099");
++}
++
++TEST_F(HlsFetchTest, AChannelThatBecomesEncryptedEnds) {
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        r.body = path == "/ad.m3u8" ? "#EXTM3U\n#EXTINF:6,\nad.ts\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:6,\nfilm.ts\n"
++                                    : path;
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/ad.m3u8"));
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h), "/ad.ts");   // no noise after it
++    EXPECT_EQ(s.hits("/film.ts"), 0);
++}
++
++// A station with several servers, the first one down; and what it plays is known before it is opened.
++TEST_F(HlsFetchTest, AStationsNextServerIsAsked) {
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/gone") r.code = 404;
++        else r.body = "OggS" + bytes('o', 100);
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    RouteServer pointer([&](const std::string&, const std::string&) {
++        Reply r;
++        r.body = "[playlist]\nFile1=http://127.0.0.1:1/down\nFile2=" + s.url("/gone") + "\nFile3=" + s.url("/live") + "\n";
++        return r;
++    });
++    ASSERT_TRUE(pointer.ok());
++    const nanoseam::http::CancelFn stay = [] { return false; };
++    const mf::Station st = mf::askStation(pointer.url("/listen.pls"), stay);
++    EXPECT_EQ(st.url, s.url("/live"));
++    EXPECT_EQ(st.sniff, mf::IcySniff::kOgg);
++    // Nothing answers: the address itself, for the player to fail on.
++    EXPECT_EQ(mf::askStation(s.url("/gone"), stay).url, s.url("/gone"));
 +}
 +
 +TEST_F(HlsFetchTest, RadioProbeRequest) {
@@ -39644,6 +39858,159 @@ index 00000000000..20240cc1d1d
 +    EXPECT_FALSE(answered);
 +    EXPECT_FALSE(mf::fetchList("ftp://a.example/list", dst, mf::kRadioUserAgent, 16, true, stay, &answered));
 +    EXPECT_TRUE(answered);
++}
++
++// A server that ends every answer in a way curl takes for a drop: its channel is followed all the same.
++TEST_F(HlsFetchTest, AChannelWhoseListsAllEndInADropIsFollowed) {
++    RouteServer s([&](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/live.m3u8") {
++            const int hit = s.hits("/live.m3u8");
++            r.headers = "Content-Length: 100000\r\n";
++            r.block = "\n";
++            r.streamBytes = 1;
++            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2,\nl0.ts\n";
++            if (hit != 2) r.body += "#EXTINF:2,\nl1.ts\n";   // the second one has nothing new
++            if (hit > 2) r.body += "#EXTINF:2,\nl2.ts\n#EXT-X-ENDLIST\n";
++        } else {
++            r.body = path;
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/live.m3u8"));
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h), "/l0.ts/l1.ts/l2.ts");   // each once
++    EXPECT_FALSE(h.missed());   // the reader was there all the time
++}
++
++// A long pause: the player is told that a live channel went on without it. A list with its end does not go on.
++TEST_F(HlsFetchTest, APausedChannelSaysThatItWentOn) {
++    constexpr int64_t kFirst = 40LL * 1024 * 1024;   // more than is fetched ahead
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/live.m3u8" || path == "/film.m3u8") {
++            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1,\nbig.ts\n#EXTINF:1,\nnext.ts\n";
++            if (path == "/film.m3u8") r.body += "#EXT-X-ENDLIST\n";
++        } else if (path == "/big.ts") {
++            r.block = bytes('b', 1024 * 1024);
++            r.streamBytes = kFirst;
++            r.blockDelayMs = 0;
++        } else {
++            r.body = path;
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    {
++        NanoHls live(s.url("/live.m3u8"));
++        ASSERT_TRUE(live.start());
++        EXPECT_TRUE(compat_test::eventually([&] { return live.missed(); }, 20000));
++        EXPECT_EQ(live.produced(), kFirst);
++    }
++    NanoHls film(s.url("/film.m3u8"));
++    ASSERT_TRUE(film.start());
++    ASSERT_TRUE(compat_test::eventually([&] { return film.produced() == kFirst; }, 20000));
++    usleep(3500000);   // longer than both segments play
++    EXPECT_FALSE(film.missed());
++    EXPECT_EQ(s.hits("/next.ts"), 0);
++}
++
++namespace {
++
++// The start of an MP4 film whose picture and sound take `mdat` bytes, its index behind them.
++std::string filmHead(uint32_t mdat) {
++    std::string h = std::string("\0\0\0\x18", 4) + "ftypisom" + bytes('x', 12);
++    for (int shift = 24; shift >= 0; shift -= 8) h += (char)((mdat >> shift) & 0xFF);
++    return h + "mdat" + bytes('x', 24);
++}
++
++// No zeros, and no power of two long: a byte from another place, or from a hole, shows.
++std::string filmBlock() {
++    std::string b(999983, ' ');
++    for (size_t i = 0; i < b.size(); i++) b[i] = (char)(1 + (i * 7 + i / 251) % 255);
++    return b;
++}
++
++}  // namespace
++
++// The extractor reads a film's start, its index at the end, then the film from the start.
++TEST_F(HlsFetchTest, AFilmWithItsIndexCloseBehindKeepsItsBeginning) {
++    constexpr int64_t kMiB = 1024 * 1024;
++    const std::string head = filmHead((uint32_t)(40 * kMiB)), block = filmBlock();
++    RouteServer s([&](const std::string&, const std::string&) {
++        Reply r;
++        r.body = head;
++        r.block = block;
++        r.streamBytes = 42 * kMiB;
++        r.blockDelayMs = 0;
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/film.mp4"));
++    ASSERT_TRUE(h.start());
++    char buf[4096];
++    for (const int64_t at : {(int64_t)0, 41 * kMiB, 2 * kMiB, 20 * kMiB}) {
++        ssize_t n = 0;
++        for (int tries = 0; n == 0 && tries < 1000; tries++) {
++            n = h.readAt((off64_t)at, buf, sizeof buf);
++            if (n == 0) usleep(5000);
++        }
++        ASSERT_GT(n, 0) << at;
++        for (ssize_t i = 0; i < n; i++) {
++            const size_t o = (size_t)(at + i);
++            ASSERT_EQ(buf[i], o < head.size() ? head[o] : block[(o - head.size()) % block.size()]) << o;
++        }
++    }
++}
++
++TEST_F(HlsFetchTest, AFilmWithItsIndexFarBehindIsRefusedAtOnce) {
++    const std::string head = filmHead(100u * 1024 * 1024);
++    RouteServer s([&](const std::string&, const std::string&) {
++        Reply r;
++        r.body = head;
++        r.block = bytes('f', 65536);
++        r.streamBytes = -1;
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    const auto t0 = std::chrono::steady_clock::now();
++    NanoHls h(s.url("/film.mp4"));
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h), "");
++    EXPECT_TRUE(h.finished());
++    EXPECT_EQ(h.produced(), 0);
++    EXPECT_LT(msSince(t0), 10000);
++}
++
++// What was given back to the drive reads as the end, never as zeros.
++TEST_F(HlsFetchTest, WhatIsGivenBackIsNotReadAsZeros) {
++    constexpr int64_t kMiB = 1024 * 1024;
++    RouteServer s([](const std::string&, const std::string&) {
++        Reply r;
++        r.block = bytes('f', 1024 * 1024);
++        r.streamBytes = -1;
++        r.blockDelayMs = 0;
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/channel"));
++    ASSERT_TRUE(h.start());
++    std::string buf(65536, '\0');
++    const auto t0 = std::chrono::steady_clock::now();
++    ssize_t n = 0;
++    while ((n = h.readAt((off64_t)(90 * kMiB), &buf[0], buf.size())) == 0 && msSince(t0) < 20000) usleep(5000);
++    ASSERT_GT(n, 0);
++    // The fetcher gives it back with the next bytes that come; a drive that cannot keeps them right.
++    const auto t1 = std::chrono::steady_clock::now();
++    while ((n = h.readAt((off64_t)(2 * kMiB), &buf[0], buf.size())) >= 0 && msSince(t1) < 3000) {
++        ASSERT_EQ(buf.substr(0, (size_t)n), bytes('f', (size_t)n));
++        usleep(5000);
++    }
++    // The beginning stays, up to its edge.
++    n = h.readAt((off64_t)(kMiB - 100), &buf[0], buf.size());
++    ASSERT_GE(n, 100);
++    EXPECT_EQ(buf.substr(0, (size_t)n), bytes('f', (size_t)n));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk
 new file mode 100644
@@ -40536,10 +40903,10 @@ index 00000000000..595abc449c8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
 new file mode 100644
-index 00000000000..63fdb95b60f
+index 00000000000..ced9170882c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,451 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -40558,8 +40925,9 @@ index 00000000000..63fdb95b60f
 +
 +// NanoMediaFetch.h's pure rules (CU-MEDIA-APPS): the requests IPTV and Internet Radio make (the
 +// words the curl commands had), URL resolution, station pointers, the master playlist's variant,
-+// media playlist parsing and the live sequence reset, the radio probe's sniff, the curl exit codes
-+// the HLS loops read, and the list checks. No network, no Nano: g++ and the GoogleTest stand-in.
++// media playlist parsing and the live sequence reset, an Ogg station's pages, the radio probe's
++// sniff, the curl exit codes the HLS loops read, and the list checks. No network, no Nano: g++ and
++// the GoogleTest stand-in.
 +// Written, not compiled yet (decision OA-36).
 +
 +#include "NanoMediaFetch.h"
@@ -40598,12 +40966,13 @@ index 00000000000..63fdb95b60f
 +}  // namespace
 +
 +TEST(MediaFetch, RequestsAreTheCurlWords) {
-+    // "curl -s -L --max-time 15 -A gammaos-nano-iptv URL" (NanoHls's text fetch).
++    // "curl -s -f -L --max-time 15 -A gammaos-nano-iptv URL" (NanoHls's text fetch).
 +    const nanoseam::http::Request t = mf::request("https://a.example/x.m3u8", mf::kIptvUserAgent, mf::kTextTimeoutSec);
 +    EXPECT_EQ(t.url, "https://a.example/x.m3u8");
 +    EXPECT_EQ(t.userAgent, "gammaos-nano-iptv");
 +    EXPECT_EQ(t.timeoutSec, 15);
 +    EXPECT_TRUE(t.followRedirects);
++    EXPECT_TRUE(t.failOnError);   // an error page is no list and no music
 +    EXPECT_FALSE(t.acceptIcy);
 +    EXPECT_TRUE(t.headers.empty());
 +    EXPECT_EQ(t.rangeFirst, -1);
@@ -40624,8 +40993,8 @@ index 00000000000..63fdb95b60f
 +
 +TEST(MediaFetch, ExitCodes) {
 +    EXPECT_EQ(mf::exitCodeOf(response(Status::Ok, 0)), 0);
-+    // An error page: curl without --fail exits 0 (Android reports Ok, Linux HttpError).
-+    EXPECT_EQ(mf::exitCodeOf(response(Status::HttpError, 0)), 0);
++    // A station that refuses (404, 503) is no clean end, or a dead one would look like one that finished.
++    EXPECT_EQ(mf::exitCodeOf(response(Status::HttpError, 22)), 22);
 +    EXPECT_EQ(mf::exitCodeOf(response(Status::Timeout, 28)), 28);
 +    EXPECT_EQ(mf::exitCodeOf(response(Status::Network, 7)), 7);
 +    EXPECT_EQ(mf::exitCodeOf(response(Status::Network, 18)), 18);   // a dropped stream
@@ -40643,6 +41012,15 @@ index 00000000000..63fdb95b60f
 +    EXPECT_EQ(mf::urlResolve(pl, "seg_001.ts"), "https://cdn.example/live/ch1/seg_001.ts");
 +    EXPECT_EQ(mf::urlResolve(pl, "720p/index.m3u8"), "https://cdn.example/live/ch1/720p/index.m3u8");
 +    EXPECT_EQ(mf::urlResolve("http://h.example", "/x"), "http://h.example/x");
++    EXPECT_EQ(mf::urlResolve("http://h.example", "a.ts"), "http://h.example/a.ts");
++    EXPECT_EQ(mf::urlResolve("http://h.example?id=a/b", "/x.ts"), "http://h.example/x.ts");
++    // A list that is a script names its parts by the query alone.
++    EXPECT_EQ(mf::urlResolve("http://h.example/live.php?ch=1", "?ch=1&seg=7"), "http://h.example/live.php?ch=1&seg=7");
++    // File names with a blank or a quote, an address in capitals, and one that is not the web's.
++    EXPECT_EQ(mf::urlResolve(pl, "seg 1.ts"), "https://cdn.example/live/ch1/seg%201.ts");
++    EXPECT_EQ(mf::urlResolve(pl, "it's.ts"), "https://cdn.example/live/ch1/it%27s.ts");
++    EXPECT_EQ(mf::urlResolve(pl, "HTTP://Other.example/A.ts"), "http://Other.example/A.ts");
++    EXPECT_FALSE(nanoseam::http::urlAllowed(mf::urlResolve(pl, "rtmp://other.example/live")));
 +}
 +
 +TEST(MediaFetch, UrlPathExt) {
@@ -40653,19 +41031,57 @@ index 00000000000..63fdb95b60f
 +    EXPECT_EQ(mf::urlPathExt("http://x.example"), "example");   // the host is the last segment, as before
 +}
 +
++TEST(MediaFetch, WhatIsAPlaylist) {
++    EXPECT_TRUE(mf::looksLikePlaylist("#EXTM3U\n#EXTINF:6,\na.ts\n"));
++    EXPECT_TRUE(mf::looksLikePlaylist("\xEF\xBB\xBF\r\n#EXTM3U\r\n"));   // a Windows editor's mark, a blank line
++    EXPECT_FALSE(mf::looksLikePlaylist("<html>The channel's #EXTM3U list has moved</html>"));   // a login page
++    EXPECT_FALSE(mf::looksLikePlaylist(""));
++    // What an answer's first bytes already say: a channel that is no list is not read on.
++    EXPECT_FALSE(mf::cannotBePlaylist(""));
++    EXPECT_FALSE(mf::cannotBePlaylist("\xEF\xBB\xBF#EXT"));
++    EXPECT_FALSE(mf::cannotBePlaylist("\n\n\n\n\n\n\n\n\n"));
++    EXPECT_FALSE(mf::cannotBePlaylist("#EXTM3U\n"));
++    EXPECT_TRUE(mf::cannotBePlaylist(std::string("\x47\x40\x00\x10\x00\x00\xB0", 7)));   // a transport stream
++    // An .m3u is an HLS list or names a station.
++    EXPECT_TRUE(mf::isHls("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nhttp://s.example/1.aac\n"));
++    EXPECT_FALSE(mf::isHls("#EXTM3U\n#EXTINF:-1,Station\nhttp://s.example/live\n"));
++}
++
 +TEST(MediaFetch, StationPointers) {
 +    const std::string base = "http://dir.example/stations/one.pls";
-+    EXPECT_EQ(mf::resolveStationPointer("[playlist]\r\nNumberOfEntries=1\r\nFile1=http://s.example:8000/live\r\n", base),
-+              "http://s.example:8000/live");
-+    EXPECT_EQ(mf::resolveStationPointer("<asx version=\"3.0\"><entry><ref href=\"https://s.example/a.aac\"/></entry></asx>",
-+                                        base),
-+              "https://s.example/a.aac");
-+    EXPECT_EQ(mf::resolveStationPointer("  <REF HREF='http://s.example/b'/>", base), "http://s.example/b");
-+    EXPECT_EQ(mf::resolveStationPointer("#EXTM3U\n#EXTINF:-1,Station\n\nhttp://s.example/c.mp3\n", base),
-+              "http://s.example/c.mp3");
-+    // Only http(s) entries count; nothing playable gives "".
-+    EXPECT_EQ(mf::resolveStationPointer("File1=mms://s.example/x\n#comment\nftp://s.example/y\n", base), "");
-+    EXPECT_EQ(mf::resolveStationPointer("", base), "");
++    using List = std::vector<std::string>;
++    EXPECT_EQ(mf::stationPointers("[playlist]\r\nNumberOfEntries=1\r\nFile1=http://s.example:8000/live\r\n", base),
++              List({"http://s.example:8000/live"}));
++    // Every server of a station, in order.
++    EXPECT_EQ(mf::stationPointers("[playlist]\nnumberofentries=2\nFile1=http://a.example/s\nTitle1=S\nLength1=-1\n"
++                                  "File2=http://b.example/s\nTitle2=S\nLength2=-1\nVersion=2\n", base),
++              List({"http://a.example/s", "http://b.example/s"}));
++    EXPECT_EQ(mf::stationPointers("<asx version=\"3.0\"><entry><ref href=\"https://s.example/a.aac\"/></entry></asx>",
++                                  base),
++              List({"https://s.example/a.aac"}));
++    EXPECT_EQ(mf::stationPointers("  <REF HREF='http://s.example/b'/>", base), List({"http://s.example/b"}));
++    // The station's web page in an ASX is not what it plays; two entries on a line; &amp; as XML has it.
++    EXPECT_EQ(mf::stationPointers("<asx version=\"3.0\">\n<moreinfo href=\"http://www.s.example/\"/>\n"
++                                  "<entry><ref href=\"http://s.example/x?a=1&amp;b=2\"/><ref href=\"http://t.example/\"/>"
++                                  "</entry></asx>", base),
++              List({"http://s.example/x?a=1&b=2", "http://t.example/"}));
++    EXPECT_EQ(mf::stationPointers("#EXTM3U\n#EXTINF:-1,Station\n\nhttp://s.example/c.mp3\n", base),
++              List({"http://s.example/c.mp3"}));
++    EXPECT_EQ(mf::stationPointers("HTTP://S.example/c.mp3", base), List({"http://S.example/c.mp3"}));
++    // Only http(s) entries count; nothing playable gives none.
++    EXPECT_TRUE(mf::stationPointers("File1=mms://s.example/x\n#comment\nftp://s.example/y\n", base).empty());
++    EXPECT_TRUE(mf::stationPointers("", base).empty());
++}
++
++TEST(MediaFetch, Attributes) {
++    const std::string line = "#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=900,CODECS=\"avc1.4d401f,BANDWIDTH=1\", BANDWIDTH=2000,X=";
++    EXPECT_EQ(mf::attribute(line, "BANDWIDTH"), "2000");   // not the average's, not what stands in quotes
++    EXPECT_EQ(mf::attribute(line, "AVERAGE-BANDWIDTH"), "900");
++    EXPECT_EQ(mf::attribute(line, "CODECS"), "avc1.4d401f,BANDWIDTH=1");
++    EXPECT_EQ(mf::attribute(line, "X"), "");
++    EXPECT_EQ(mf::attribute(line, "AUDIO"), "");
++    EXPECT_EQ(mf::attribute("#EXT-X-KEY:", "METHOD"), "");
++    EXPECT_EQ(mf::attribute("#EXT-X-KEY:URI=\"cut off", "URI"), "cut off");
 +}
 +
 +TEST(MediaFetch, LowestVariant) {
@@ -40679,49 +41095,151 @@ index 00000000000..63fdb95b60f
 +            "#EXT-X-STREAM-INF:BANDWIDTH=1200000\n"
 +            "480p/index.m3u8\n";
 +    EXPECT_TRUE(mf::isMasterPlaylist(master));
-+    EXPECT_EQ(mf::pickLowestVariant(master), "360p/index.m3u8");
++    EXPECT_EQ(mf::pickLowestVariant(master, true).uri, "360p/index.m3u8");
 +    // A variant without BANDWIDTH counts as 1 only when it is the first variant (no later one
 +    // replaces it); after a variant with a bandwidth it is never picked.
 +    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:X=1\nb.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n"
-+                                    "#EXT-X-STREAM-INF:Y=2\nc.m3u8\n"),
++                                    "#EXT-X-STREAM-INF:Y=2\nc.m3u8\n", true).uri,
 +              "b.m3u8");
-+    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n#EXT-X-STREAM-INF:X=1\nb.m3u8\n"),
++    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n#EXT-X-STREAM-INF:X=1\nb.m3u8\n", true).uri,
 +              "a.m3u8");
-+    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=5\n#EXT-X-ENDLIST\n"), "");
++    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=5\n#EXT-X-ENDLIST\n", true).uri, "");
++    // One whose address is missing does not take the next one's.
++    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=5\n#EXT-X-STREAM-INF:BANDWIDTH=900\na.m3u8\n"
++                                    "#EXT-X-STREAM-INF:BANDWIDTH=700\nb.m3u8\n", true).uri,
++              "b.m3u8");
 +    EXPECT_FALSE(mf::isMasterPlaylist("#EXTM3U\n#EXTINF:6,\na.ts\n"));
++}
++
++// Many channels carry a variant with sound only for bad connections: always the lowest one, and television
++// without a picture.
++TEST(MediaFetch, SoundOnlyVariant) {
++    const std::string sound = "#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.5\"\nsound.m3u8\n";
++    const std::string master = "#EXTM3U\n" + sound +
++            "#EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS=\"avc1.4d401f, mp4a.40.2\",RESOLUTION=1280x720\nhigh.m3u8\n"
++            "#EXT-X-STREAM-INF:BANDWIDTH=600000,CODECS=\"mp4a.40.2,avc1.42e01e\",RESOLUTION=640x360\nlow.m3u8\n";
++    EXPECT_EQ(mf::pickLowestVariant(master, true).uri, "low.m3u8");
++    EXPECT_EQ(mf::pickLowestVariant(master, false).uri, "sound.m3u8");       // the radio
++    EXPECT_EQ(mf::pickLowestVariant("#EXTM3U\n" + sound, true).uri, "sound.m3u8");   // there is no other
++}
++
++TEST(MediaFetch, SoundInAListOfItsOwn) {
++    const std::string master =
++            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"lo\",NAME=\"Deutsch\",DEFAULT=NO,URI=\"de.m3u8\"\n"
++            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"lo\",NAME=\"English\",DEFAULT=YES,URI=\"en.m3u8\"\n"
++            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"in\",NAME=\"English\",DEFAULT=YES,URI=\"subs.m3u8\"\n"
++            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"in\",NAME=\"English\",DEFAULT=YES\n"
++            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"in\",NAME=\"Deutsch\",URI=\"de2.m3u8\"\n"
++            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"plain\",NAME=\"One\",URI=\"one.m3u8\"\n"
++            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"plain\",NAME=\"Two\",URI=\"two.m3u8\"\n"
++            "#EXT-X-STREAM-INF:BANDWIDTH=600000,AUDIO=\"lo\"\nlow.m3u8\n";
++    EXPECT_EQ(mf::pickLowestVariant(master, true).audioGroup, "lo");
++    EXPECT_EQ(mf::audioRendition(master, "lo"), "en.m3u8");
++    EXPECT_EQ(mf::audioRendition(master, "in"), "");          // the default one is in the variant itself
++    EXPECT_EQ(mf::audioRendition(master, "plain"), "one.m3u8");
++    EXPECT_EQ(mf::audioRendition(master, "none"), "");
++    EXPECT_EQ(mf::audioRendition(master, ""), "");
 +}
 +
 +TEST(MediaFetch, MediaPlaylist) {
 +    const mf::MediaPlaylist p = mf::parseMediaPlaylist(
 +            "#EXTM3U\r\n#EXT-X-TARGETDURATION:6\r\n#EXT-X-MEDIA-SEQUENCE:1041\r\n#EXT-X-KEY:METHOD=NONE\r\n"
-+            "#EXTINF:6.0,\r\nseg1041.ts\r\n  \r\n#EXTINF:6.0,\r\nseg1042.ts \t\r\n#EXT-X-ENDLIST\r\n");
++            "#EXTINF:6.0,\r\nseg1041.ts\r\n  \r\n#EXTINF:5.5,Title\r\n seg1042.ts \t\r\n#EXT-X-ENDLIST\r\n");
 +    EXPECT_EQ(p.mediaSeq, 1041);
-+    EXPECT_FALSE(p.encrypted);
 +    EXPECT_TRUE(p.endList);
 +    ASSERT_EQ(p.segments.size(), 2u);
-+    EXPECT_EQ(p.segments[0], "seg1041.ts");
-+    EXPECT_EQ(p.segments[1], "seg1042.ts");
++    EXPECT_EQ(p.segments[0].uri, "seg1041.ts");
++    EXPECT_FALSE(p.segments[0].encrypted);
++    EXPECT_EQ(p.segments[0].range.first, -1);
++    EXPECT_EQ(p.segments[1].uri, "seg1042.ts");
++    EXPECT_DOUBLE_EQ(p.segments[1].seconds, 5.5);
 +
-+    const mf::MediaPlaylist aes =
-+            mf::parseMediaPlaylist("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:6,\na.ts\n");
-+    EXPECT_TRUE(aes.encrypted);
++    // The key holds until the next one: advertisements in the clear between encrypted parts.
++    const mf::MediaPlaylist aes = mf::parseMediaPlaylist(
++            "#EXTM3U\n#EXTINF:6,\na.ts\n#EXT-X-KEY:METHOD=AES-128,URI=\"k?METHOD=NONE\"\n#EXTINF:6,\nb.ts\n"
++            "#EXTINF:6,\nc.ts\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:6,\nd.ts\n");
++    ASSERT_EQ(aes.segments.size(), 4u);
++    EXPECT_FALSE(aes.segments[0].encrypted);
++    EXPECT_TRUE(aes.segments[1].encrypted);
++    EXPECT_TRUE(aes.segments[2].encrypted);
++    EXPECT_FALSE(aes.segments[3].encrypted);
 +    EXPECT_FALSE(aes.endList);
 +    EXPECT_EQ(aes.mediaSeq, 0);
 +    // A key line without a METHOD is not taken for encryption (as before).
-+    EXPECT_FALSE(mf::parseMediaPlaylist("#EXT-X-KEY:URI=\"k\"\na.ts\n").encrypted);
++    EXPECT_FALSE(mf::parseMediaPlaylist("#EXT-X-KEY:URI=\"k\"\na.ts\n").segments[0].encrypted);
++    // A number that leaves no room to count on.
++    EXPECT_EQ(mf::parseMediaPlaylist("#EXT-X-MEDIA-SEQUENCE:99999999999999999999\na.ts\n").mediaSeq, INT64_MAX / 2);
++    EXPECT_EQ(mf::parseMediaPlaylist("#EXT-X-MEDIA-SEQUENCE:-5\na.ts\n").mediaSeq, 0);
++}
++
++TEST(MediaFetch, PartsOfFilesAndMaps) {
++    const mf::MediaPlaylist p = mf::parseMediaPlaylist(
++            "#EXTM3U\n#EXT-X-MAP:URI=\"all.mp4\",BYTERANGE=\"800@0\"\n#EXTINF:6,\n#EXT-X-BYTERANGE:1000@800\nall.mp4\n"
++            "#EXTINF:6,\n#EXT-X-BYTERANGE:500\nall.mp4\n#EXT-X-MAP:URI=\"init2.mp4\"\n#EXTINF:6,\n#EXT-X-BYTERANGE:70\n"
++            "b.mp4\n#EXTINF:6,\nc.mp4\n");
++    ASSERT_EQ(p.segments.size(), 4u);
++    EXPECT_EQ(p.segments[0].mapUri, "all.mp4");
++    EXPECT_EQ(p.segments[0].mapRange.first, 0);
++    EXPECT_EQ(p.segments[0].mapRange.last, 799);
++    EXPECT_EQ(p.segments[0].range.first, 800);
++    EXPECT_EQ(p.segments[0].range.last, 1799);
++    EXPECT_EQ(p.segments[1].range.first, 1800);   // goes on where the last part ended
++    EXPECT_EQ(p.segments[1].range.last, 2299);
++    EXPECT_EQ(p.segments[2].mapUri, "init2.mp4");
++    EXPECT_EQ(p.segments[2].mapRange.first, -1);
++    EXPECT_EQ(p.segments[2].range.first, 0);      // another file: from its start
++    EXPECT_EQ(p.segments[2].range.last, 69);
++    EXPECT_EQ(p.segments[3].range.first, -1);     // whole
++    EXPECT_EQ(mf::byteRange("nonsense", 5).first, -1);
++    EXPECT_EQ(mf::byteRange("10@-4", 5).first, -1);
++}
++
++TEST(MediaFetch, WhereALiveListIsEntered) {
++    mf::MediaPlaylist p;
++    p.segments.resize(10);
++    for (mf::Segment& s : p.segments) s.seconds = 6.0;
++    EXPECT_EQ(mf::firstSegment(p), 0u);     // a minute: the segments around now, as before
++    const mf::Segment one = p.segments[0];
++    p.segments.resize(1200, one);
++    EXPECT_EQ(mf::firstSegment(p), 1195u);  // two hours to go back in: half a minute before the end
++    p.endList = true;
++    EXPECT_EQ(mf::firstSegment(p), 0u);     // a film
++    EXPECT_EQ(mf::firstSegment(mf::MediaPlaylist()), 0u);
 +}
 +
 +TEST(MediaFetch, SequenceReset) {
 +    mf::MediaPlaylist p;
 +    p.mediaSeq = 5;
-+    p.segments = {"a", "b", "c"};   // 5..7
++    p.segments.resize(3);   // 5..7
 +    EXPECT_EQ(mf::resyncLastSeq(-1, p), -1);    // nothing fetched yet
 +    EXPECT_EQ(mf::resyncLastSeq(6, p), 6);      // inside the window
 +    EXPECT_EQ(mf::resyncLastSeq(7, p), 7);      // at its end
 +    EXPECT_EQ(mf::resyncLastSeq(3, p), 3);      // the window slid past us (a gap)
 +    EXPECT_EQ(mf::resyncLastSeq(100, p), 4);    // renumbered below us: start the new window
++    // Another server of the channel, a segment or a few behind: what was shown is not shown again.
++    EXPECT_EQ(mf::resyncLastSeq(8, p), 8);
++    EXPECT_EQ(mf::resyncLastSeq(10, p), 10);
++    EXPECT_EQ(mf::resyncLastSeq(11, p), 4);
 +    mf::MediaPlaylist empty;
 +    EXPECT_EQ(mf::resyncLastSeq(100, empty), 100);
++}
++
++// Icecast's Ogg stations begin a new stream at every song.
++TEST(MediaFetch, OggStationGoesOnAtTheNextSong) {
++    using Page = mf::OggPages::Page;
++    mf::OggPages o;
++    EXPECT_EQ(o.next(true, 11), Page::kOurs);
++    EXPECT_EQ(o.next(true, 99), Page::kOther);     // a stream beside the music begins with it
++    EXPECT_EQ(o.next(false, 11), Page::kOurs);
++    EXPECT_EQ(o.next(false, 99), Page::kOther);
++    EXPECT_EQ(o.next(true, 12), Page::kNewSong);
++    EXPECT_EQ(o.next(false, 12), Page::kOurs);
++    EXPECT_EQ(o.next(false, 11), Page::kOther);
++    EXPECT_EQ(o.next(true, 12), Page::kNewSong);   // connected again: the headers of the same song
++    EXPECT_EQ(o.next(false, 12), Page::kOurs);
++    // The next song's first page was lost with the connection: the station ends, and is opened again.
++    for (int i = 0; i < 63; i++) EXPECT_EQ(o.next(false, 13), Page::kOther);
++    EXPECT_EQ(o.next(false, 13), Page::kLost);
 +}
 +
 +TEST(MediaFetch, IcySniff) {
@@ -40789,6 +41307,56 @@ index 00000000000..63fdb95b60f
 +    EXPECT_FALSE(nanoseam::http::urlAllowed("-K/sdcard/x"));
 +    EXPECT_FALSE(nanoseam::http::urlAllowed("http://a.example/\n"));
 +    EXPECT_TRUE(nanoseam::http::urlAllowed("https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"));
++}
++
++// A poll's answer that was cut short is followed when it brings something new, and only then.
++TEST(MediaFetch, WhichPollTakesOver) {
++    mf::Text t;
++    t.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n";   // 5 and 6
++    EXPECT_TRUE(mf::takesOver(t, 5));
++    EXPECT_FALSE(mf::takesOver(t, 6));    // nothing new
++    EXPECT_FALSE(mf::takesOver(t, 40));   // would be taken for a renumbered list
++    t.whole = true;
++    EXPECT_TRUE(mf::takesOver(t, 6));
++    EXPECT_TRUE(mf::takesOver(t, 40));    // renumbered
++    t.body = "<html>busy</html>";
++    EXPECT_FALSE(mf::takesOver(t, 5));
++    t.body.clear();
++    EXPECT_FALSE(mf::takesOver(t, 5));
++    // Cut before its first entry.
++    t.whole = false;
++    t.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n";
++    EXPECT_FALSE(mf::takesOver(t, 6));
++}
++
++TEST(MediaFetch, WhereAFilmsIndexStands) {
++    const auto number = [](uint64_t n, int bytes) {
++        std::string out;
++        for (int i = bytes - 1; i >= 0; i--) out += static_cast<char>((n >> (8 * i)) & 0xFF);
++        return out;
++    };
++    const auto box = [&](const char* type, uint32_t size, size_t here) {
++        return number(size, 4) + type + std::string(here, 'x');
++    };
++    const std::string ftyp = box("ftyp", 32, 24);
++    // Behind the picture and the sound, also with a small box between.
++    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("mdat", 1000000, 100)), 1000032);
++    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("free", 16, 8) + box("mdat", 1000000, 100)), 1000048);
++    // A film of more than 4 GiB has the size in eight bytes.
++    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("mdat", 1, 0) + number(5000000000ULL, 8) + "xxxx"), 5000000032LL);
++    // Before them, or in pieces: it plays as it comes in.
++    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("moov", 5000, 100)), 0);
++    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("moof", 5000, 100)), 0);
++    // Not said: up to the end of the file, a box larger than what is here, too few bytes, nonsense sizes.
++    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("mdat", 0, 100)), 0);
++    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("free", 5000, 100)), 0);
++    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("free", 1, 0) + number(1ULL << 32, 8) + "xxxx"), 0);
++    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("mdat", 1, 0) + number(~0ULL, 8) + "xxxx"), 0);
++    EXPECT_EQ(mf::indexBehindFilm(ftyp + box("free", 4, 100)), 0);
++    EXPECT_EQ(mf::indexBehindFilm(ftyp.substr(0, 12)), 0);
++    EXPECT_EQ(mf::indexBehindFilm(""), 0);
++    // No MP4: a channel's transport stream.
++    EXPECT_EQ(mf::indexBehindFilm("G" + std::string(400, 'x')), 0);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/route_server.h b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/route_server.h
 new file mode 100644
