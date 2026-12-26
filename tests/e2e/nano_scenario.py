@@ -1075,6 +1075,7 @@ class HeadlessRun:
             self.check_alive("", "the scenario's end")
             self.stop()   # a quit; a process that does not end on it is killed, and that fails below
             self.check_exits()
+            self.events.poll()   # what it logged since the last step's look, its way out included
             self.check_control()
             self.check_captures()
             self.check_shell()   # last: Nano's way out runs commands too
