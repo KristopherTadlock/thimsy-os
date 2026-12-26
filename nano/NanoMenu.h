@@ -899,7 +899,8 @@ private:
     // Saves a setting for a menu. False: the store refused it (a value too long, a write that failed)
     // and the user was told, so the caller keeps showing the stored value. Menu thread.
     bool saveSetting(SettingSource source, const std::string& key, const std::string& val);
-    void settingNotSaved(const std::string& val);   // that message, for a write made another way
+    // That message, for a write made another way. LIMIT: the longest value the setting takes.
+    void settingNotSaved(const std::string& val, size_t limit = streamlist::kPropertyBytes);
     void settingsToggleValue(int nodeIdx);
     void darkThemeApply(const std::string& mode);   // the running apps too, after ui_night_mode is stored
     void airplaneModeApply(bool on);   // the radios, latest toggle wins (NanoSettingRows.h)
