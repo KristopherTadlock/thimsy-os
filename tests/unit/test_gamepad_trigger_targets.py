@@ -230,6 +230,38 @@ public class TriggerTargetsCheck {
         check("stop: target list, btn_axis aside", GamepadTriggerTargets.restoreOnStop(false, false, false, false, true), true);
         check("stop: nothing on", GamepadTriggerTargets.restoreOnStop(false, false, false, false, false), false);
 
+        // androidkeep: a property holds 91 bytes, SystemProperties.set throws above it: asked before writing.
+        String b91 = new String(new char[91]).replace('\\0', '1');
+        check("91 bytes", GamepadTriggerTargets.fitsProperty(b91), true);
+        check("92 bytes", GamepadTriggerTargets.fitsProperty(b91 + "1"), false);
+        check("bytes, not chars", GamepadTriggerTargets.fitsProperty(b91.substring(1) + "\\u00e9"), false);
+        check("empty fits", GamepadTriggerTargets.fitsProperty(""), true);
+        check("last comma stays", GamepadTriggerTargets.forProperty("304:305,"), "304:305,");
+        check("last comma goes when only it is too much", GamepadTriggerTargets.forProperty(b91 + ","), b91);
+        check("too long stays too long", GamepadTriggerTargets.forProperty(b91 + "1,").length(), 92);
+        check("none", GamepadTriggerTargets.forProperty("none"), "none");
+        Map<Integer, Integer> many = new LinkedHashMap<>();
+        for (int i = 0; i < 11; i++) many.put(300 + i, 304);
+        check("remap list", GamepadTriggerTargets.remapList(many).startsWith("300:304,301:304,"), true);
+        check("11 remaps fit", GamepadTriggerTargets.rulesFit(many, ""), true);
+        many.put(300, 305);
+        check("a changed target fits", GamepadTriggerTargets.rulesFit(many, ""), true);
+        many.put(311, 304);
+        check("the 12th does not", GamepadTriggerTargets.rulesFit(many, ""), false);
+        many.remove(311);
+        many.put(68, 20);   // 11 * 8 + 6 = 94, 93 without the last comma
+        check("a short 12th over the limit", GamepadTriggerTargets.rulesFit(many, ""), false);
+        many.remove(68);
+        many.put(1, 2);     // 11 * 8 + 4 = 92, 91 without the last comma
+        check("a 12th that just fits", GamepadTriggerTargets.rulesFit(many, ""), true);
+        Map<Integer, Integer> no = new LinkedHashMap<>();
+        String rules = "";
+        for (int i = 0; i < 7; i++) rules = GamepadTriggerTargets.btnAxisForTarget(rules, 300 + i, 9);
+        check("7 trigger axis rules fit", GamepadTriggerTargets.rulesFit(no, rules), true);
+        String eighth = GamepadTriggerTargets.btnAxisForTarget(rules, 307, 10);
+        check("the 8th does not", GamepadTriggerTargets.rulesFit(no, eighth), false);
+        check("nothing set", GamepadTriggerTargets.rulesFit(no, "none"), true);
+
         System.out.println(failures == 0 ? "all passed" : failures + " failed");
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -398,6 +430,54 @@ class Wiring(util.TestCase):
         self.assertIn("mWatchedActivity.unregisterActivityLifecycleCallbacks(mLeaveWatch);", s)
         # restoreRemaps and saveRemaps both end the watch
         self.assertEqual(2, s.count("        mRemapsDisabled = false;\n        unwatchActivity();\n"))
+
+    def body(self, s, head):
+        i = s.index(head)
+        return s[i:s.index("\n    }\n", i)]
+
+    def test_a_remap_with_no_room_changes_nothing(self):
+        """The 12th remap used to throw in SystemProperties.set, over a list the capture had set to none."""
+        s = text(self.patch, REMAP)
+        b = self.body(s, "    private boolean setTarget(Context context, int source, int target) {")
+        no = b.index("if (!GamepadTriggerTargets.rulesFit(remaps, btnAxis)) {")
+        # Worked out on copies; refused: the old lists are written back, the player is told, false.
+        self.assertIn("final Map<Integer, Integer> remaps = new LinkedHashMap<>(mRemaps);", b[:no])
+        for own in ("mRemaps.put", "mRemaps.remove", "mRemaps.clear", "mBtnAxis = "):
+            self.assertNotIn(own, b[:no])
+        refused = b[no:b.index("return false;")]
+        self.assertIn("restoreRemaps();", refused)
+        self.assertIn("Toast.makeText(context, R.string.gamepad_remap_full, Toast.LENGTH_LONG).show();", refused)
+        self.assertLess(b.index("return false;"), b.index("mRemaps.putAll(remaps);"))
+        self.assertLess(b.index("return false;"), b.index("mBtnAxis = btnAxis;"))
+
+    def test_a_refused_remap_is_not_saved_nor_called_saved(self):
+        s = text(self.patch, REMAP)
+        for call in ("if (!setTarget(context, mCapturedEvdevCode, targetCode)) return;",
+                     "if (!setTarget(context, mCapturedEvdevCode, codes.get(which))) return;"):
+            at = s.index(call)
+            self.assertLess(at, s.index("saveRemaps(context, fm);", at))
+            self.assertLess(s.index("saveRemaps(context, fm);", at), s.index("R.string.gamepad_remap_saved", at))
+        self.assertEqual(3, s.count("setTarget(context, ") + s.count("setTarget(Context context, "))
+
+    def test_every_writer_of_the_remap_list_drops_a_comma_too_many(self):
+        s = text(self.patch, REMAP)
+        self.assertEqual(2, s.count("        writeBtnAxis();\n        value = GamepadTriggerTargets.forProperty(value);\n"
+                                    "        SystemProperties.set(getRemapProp(), value);\n"))
+
+    def test_the_no_room_text_in_every_translated_locale(self):
+        import xml.etree.ElementTree as ET
+        from tests.unit import test_padmerge56_fix_outside as outside
+        got = {}
+        for rel, (removed, added) in outside.sections(self.patch, ("packages/apps/LineageParts/res/values",)).items():
+            line = [x for x in added if 'name="gamepad_remap_full"' in x]
+            if not line:
+                continue
+            self.assertEqual(1, len(line), rel)
+            body = ET.fromstring("<resources>%s</resources>" % line[0])[0].text
+            self.assertIsNone(re.search(r"(?<!\\)'", body), rel + ": unescaped apostrophe")
+            got[outside.locale_of(rel)] = body
+        self.assertEqual(set(got), outside.LP_TRANSLATED | {None})
+        self.assertEqual(len(set(got.values())), len(got))
 
     def test_btn_axis_keep_only_where_it_reaches(self):
         s = text(self.patch, SETTINGS)
