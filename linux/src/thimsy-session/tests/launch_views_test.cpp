@@ -301,8 +301,8 @@ TEST(LaunchViewMaps, NanosFilesAreTheLaunchsAndRootsAreNobodys) {
     EXPECT_EQ(idMapText(viewGidMap(Bench::plan("port"), 1000)), "1000 1001 1\n1003 1003 1\n");
     EXPECT_EQ(idMapText(viewUidMap(Bench::plan("app"), 1000)), "1000 1002 1\n");
     EXPECT_EQ(idMapText(viewGidMap(Bench::plan("app"), 1000)), "1000 1002 1\n1003 1003 1\n");
-    // A drive whose group is library's number already: one line, as the kernel refuses two.
-    EXPECT_EQ(idMapText(viewGidMap(Bench::plan("app"), 1003)), "1003 1002 1\n");
+    // A drive whose group is library's number already: one line for it, as the kernel refuses two.
+    EXPECT_EQ(idMapText(viewGidMap(Bench::plan("app"), 1003)), "1003 1002 1\n1000 1000 1\n");
 }
 
 TEST(LaunchViewDrives, TheMountsDirectlyUnderStorage) {
@@ -595,8 +595,20 @@ TEST(LaunchViewDrive, AnExtDriveOfNanosWithAPcsGroupHasThatGroupInItsMap) {
     auto v = b.prepare(Bench::plan("port"));
     ASSERT_NE(v, nullptr);
     EXPECT_EQ(v->drives.size(), 1u);
-    EXPECT_EQ(b.t.count("write gid_map 100 1001 1\n1003 1003 1\n"), 1);
+    // nano's own group too: a save folder Nano or File Transfer made on the drive is 1000:1000.
+    EXPECT_EQ(b.t.count("write gid_map 100 1001 1\n1003 1003 1\n1000 1000 1\n"), 1);
     EXPECT_EQ(b.t.count(std::string("set ") + kDrive + " ns=10"), 0);
+}
+
+// `sudo chown 1000 /media/card` on a PC leaves the group root's.
+TEST(LaunchViewDrive, AnExtDriveChownedToNanoAloneLetsAGameWriteWhatNanoMade) {
+    Bench b;
+    b.info.push_back(mountOf(kDrive, "rw", "ext4", "/dev/sda1"));
+    b.mounts.owners[kDrive] = {1000, 0};
+    auto v = b.prepare(Bench::plan("standalone"));
+    ASSERT_NE(v, nullptr);
+    EXPECT_EQ(v->drives.size(), 1u);
+    EXPECT_EQ(b.t.count("write gid_map 0 1001 1\n1003 1003 1\n1000 1000 1\n"), 1);
 }
 
 TEST(LaunchViewDrive, AnExtDriveMadeElsewhereIsMountedAgainAndMapped) {
@@ -610,7 +622,7 @@ TEST(LaunchViewDrive, AnExtDriveMadeElsewhereIsMountedAgainAndMapped) {
     const std::string at = std::string(kStageRoot) + "/view-sda1";
     EXPECT_GE(b.t.at("mount /dev/sda1 " + at + " ext4 nosuid nodev noexec"), 0);
     EXPECT_EQ(b.t.count("write uid_map 501 1002 1\n"), 1);
-    EXPECT_EQ(b.t.count("write gid_map 20 1002 1\n1003 1003 1\n"), 1);
+    EXPECT_EQ(b.t.count("write gid_map 20 1002 1\n1003 1003 1\n1000 1000 1\n"), 1);
     EXPECT_GT(b.t.at("umount " + at), b.t.at("set " + at));
 }
 

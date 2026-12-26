@@ -91,8 +91,10 @@ struct IdLine {
 };
 // The maps for files whose owner on the disk is ownerUid:ownerGid (nano's 1000:1000 but for an ext
 // drive made elsewhere): that owner is the launch. Group library stays itself, as a FAT drive's files
-// carry it and the kernel lets nobody write a file whose group has no line in the map. Nothing else is
-// mapped, so root's files belong to nobody in the view and cannot be changed.
+// carry it and the kernel lets nobody write a file whose group has no line in the map. For the same
+// reason nano's group stays itself on a drive of another group (a PC user's 1000:100, or 1000:0 after
+// `chown 1000`): what Nano and File Transfer make there is 1000:1000. Nothing else is mapped, so
+// root's files belong to nobody in the view and cannot be changed.
 std::vector<IdLine> viewUidMap(const LaunchViewPlan& plan, unsigned ownerUid);
 std::vector<IdLine> viewGidMap(const LaunchViewPlan& plan, unsigned ownerGid);
 // The map file's text.

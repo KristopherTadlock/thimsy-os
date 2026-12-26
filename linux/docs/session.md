@@ -758,7 +758,10 @@ reads, writes, renames and deletes everything there, and what it makes is `nano`
 | Anything else | as its owner and mode say | the same |
 
 An ext drive made on a PC, which is mounted idmapped for Nano already, is mapped from a second mount of
-the device at the session's private staging point. A drive that cannot be mapped keeps its plain mount
+the device at the session's private staging point. On an ext drive that is uid 1000's but has another
+group (`1000:100`, or `1000:0` after `chown 1000`), that group is the launch's, and `nano`'s own group
+is in the map too: what Nano and File Transfer make there is `1000:1000`, and nobody can write a file
+whose group is not in the map. A drive that cannot be mapped keeps its plain mount
 and a line in the log; any other failure refuses the launch. An ejected drive goes from a running
 launch too.
 
@@ -1025,7 +1028,9 @@ later, and detaches it when it exits. If it cannot be made private, ext2/3/4 dri
   with that namespace (setting `MOUNT_ATTR_NOSUID`, `MOUNT_ATTR_NODEV` and `MOUNT_ATTR_NOEXEC` in the
   same call) and `move_mount` to `/storage/<id>` (`ownership` `idmapped`). The drive's files
   look owned by `nano`, and what Nano writes is stored as the owner's uid, so the PC sees nothing
-  changed. Files of other uids show as `nobody`;
+  changed. Files of other uids show as `nobody`. Root itself has no id in the mapping, so it can read,
+  change and delete files there but make none (`Value too large for defined data type`): a copy over
+  SFTP or `scp`, which log in as root, fails on such a drive. File Transfer over USB works;
 - when any step fails (`EINVAL`, `EPERM`, `ENOSYS` or anything else): the staging mount is made
   read-only (that mount only) and moved to `/storage/<id>` (`ownership` `needs_decision`), and the
   session logs why. A `take-ownership` request mounts the drive again writable at the staging point,
