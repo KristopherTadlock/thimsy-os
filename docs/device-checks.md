@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Time Zone and System Language left open (R-341).** Over a game: open Time Zone, move the highlight, close the menu with a power hold, reopen: the Quick Menu shows and the zone is unchanged. The same with System Language. ES-DE theme: hold Back 3 s on each page: the home shows and nothing changed. First setup: the globe fades out after the time zone step and installing completes.
+- [ ] **Resume over a home that crashed (R-342, Android).** At Nano's home after a game: `kill -SEGV` the overlay, then press Resume in the CPU Quick Menu at once: the home comes within seconds and the menu does not reopen.
 - [ ] **A card that scraped less often (R-338).** Scrape twice on device B and once on device A with ES-DE on its card. Put A's card in B and choose Move ES-DE to microSD: A's titles and covers stay, and B's covers show.
 - [ ] **The Quick Menu right after "SeedlessDS Menu" (R-339, Linux).** Quick Menu > SeedlessDS Menu, press the function button at once: the menu that comes up answers the pad.
 - [ ] **Wi-Fi turned on from the empty list (R-340).** With Bluetooth on, turn Wi-Fi on in the setup wizard or from the empty network list: "Wi-Fi is off" does not come back. Linux: freeze bluetoothd (`kill -STOP`): the icon stays for two looks, then goes grey; starting a game meanwhile takes no longer than usual.
