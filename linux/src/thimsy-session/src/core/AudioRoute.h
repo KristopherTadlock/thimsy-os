@@ -218,7 +218,7 @@ struct VolumeMixer {
     std::string control;
 };
 VolumeMixer volumeMixerFor(VolumeOutput out, const AudioCards& cards, const std::string& builtinControl);
-// amixer -q <device> sset <control> <level>%
+// amixer -q -c <card> -M sset <control> playback <level>%, or -D <ctl device> sset <control> <level>%
 std::vector<std::string> amixerArgv(const std::string& amixer, const VolumeMixer& mixer, int level);
 
 }  // namespace session

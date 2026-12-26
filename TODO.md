@@ -3252,3 +3252,10 @@ Linux:
 
 - [ ] 1. `stage.sock` (`Stage::onListen`), `overlay.sock` (`PlaneLayer::acceptLocked`) and `rescue.sock` (`SockBackend::accept`): take a launched program only when the `launch-<n>` in `/proc/<SO_PEERCRED pid>/cgroup` is the server's own; refuse it before the current connection is touched. One shared helper; no cgroup on either side (host tests) accepts as today.
 - [ ] 2. On a device: app X parked, app B resumed once and on screen, start X's app with other content from the Quick Menu over B. B's picture and menu stay whole while the old X closes.
+
+## Linux: after the ARC-D's first start (CU-FIRST-BOOT-16 to -18)
+
+- [ ] Choose the DRM card by its screens, not as `card0`, in one helper for Nano, the session, the calibration and the lease (`NanoMenuDrm.cpp`, `DisplayKms.cpp`, `NanoScreenCal.cpp`, `kms.h`, `lease.h`).
+- [ ] H700: the same question for its display and Panfrost (`linux.d` comment "To settle before its first device").
+- [ ] `boot.cmd`: a sign for each way it gives up (LED colour or vibration), so a dark screen can be told apart from a card that was never read.
+- [ ] CU-UPDATER-10 says a panic waits for the power key; `PANIC_TIMEOUT` is 1. Check that the trial boot's count still holds.

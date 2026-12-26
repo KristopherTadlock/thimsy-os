@@ -892,6 +892,19 @@ class BootCmdTest(unittest.TestCase):
         sh = (LINUX / "board/rk3566/post-image.d/25-boot-img.sh").read_text(encoding="utf-8")
         self.assertIn('--board-id "$BOARD/devices/$id.board-id"', sh)
 
+    def test_only_test_cards_show_the_kernels_messages(self) -> None:
+        # CU-FIRST-BOOT-17: the words are appended for a *_hw_dev target alone, and fit.py takes them.
+        sh = (LINUX / "board/rk3566/post-image.d/25-boot-img.sh").read_text(encoding="utf-8")
+        words = re.findall(r'(?m)^DEV_BOOTARGS="(.*)"$', sh)[0]
+        self.assertRegex(sh, r'\*_hw_dev\) set -- "\$@" --bootargs-append "\$DEV_BOOTARGS" ;;')
+        self.assertEqual(sh.count("DEV_BOOTARGS"), 2)
+        cfg = fit.resolve("rk3566", "anbernic-rg-arc-d", "x.dtb", None, words)
+        self.assertTrue(cfg["bootargs"].startswith(self.fam["bootargs"] + " "))
+        args = cfg["bootargs"].split()
+        self.assertGreater(args.index("loglevel=7"), args.index("loglevel=3"))
+        # The serial port last, so /dev/console and the login stay there.
+        self.assertEqual([a for a in args if a.startswith("console=")], ["console=tty0", "console=ttyS2,1500000n8"])
+
     def test_lines_join_into_one_bootcmd(self) -> None:
         for line in self.lines:
             words = re.findall(r"[A-Za-z_]+", line)
