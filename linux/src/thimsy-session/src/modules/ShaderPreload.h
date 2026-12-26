@@ -30,10 +30,13 @@
 // RetroArch's linked drm_ctx is RA-PATCH's to match.
 //
 // It also passes THIMSY_PANEL_ROTATION, the launch's rotation in degrees (overlay.md 4.4's
-// --rotation, global-shaders.md 4.2), to every game with the hook, linked or preloaded, when the
-// launch names it (GameInfo::extra "rotation"). The hook turns it into the panel's clockwise turn
-// itself (libthimsy-plane's tp_panel_rotation). Nothing is guessed when the launch does not name it:
-// the hook then reads 0, as it does today (CU-SHADER-PKG-4).
+// --rotation, global-shaders.md 4.2), when the launch names it (GameInfo::extra "rotation"). The hook
+// turns it into the panel's clockwise turn itself (libthimsy-plane's tp_panel_rotation). Nothing is
+// guessed when the launch does not name it: the hook then reads 0, as it does today (CU-SHADER-PKG-4).
+// The hook is not its only reader: Thimsy's SDL, the browser's cog-start and joey64-run turn the
+// picture by it with no hook at all. So a game whose hook is left out (safe mode, no copy for its ABI)
+// gets it too, or it would lie on its side on a panel mounted turned. With "hook: none" only a
+// definition that asks SDL for the turn (rotation mode "sdl") gets it.
 //
 // Cost: everything here runs once per launch, on the session's thread (a stat of the hook file and
 // one store read). Nothing runs per frame, and a game with the shader off pays only the hook's
@@ -91,7 +94,8 @@ bool isHookLib(std::string_view entry);
 struct Plan {
     std::string preload;   // the hook copy that belongs in LD_PRELOAD; "" for none
     std::string why;       // for the log: "preload", "linked", "hook off", "safe mode", ...
-    bool rotation = false; // whether the hook is in the game (pass THIMSY_PANEL_ROTATION)
+    bool runs = false;     // whether the hook runs in the game (DualScreen's leases need it)
+    bool rotation = false; // pass THIMSY_PANEL_ROTATION: something in the game turns the picture by it
     bool hookOff = false;  // THIMSY_HOOK=none: "hook: none" or safe mode (linked copies unused)
 };
 
@@ -109,8 +113,8 @@ std::string withHook(const std::string& ldPreload, const std::string& keep);
 std::string rotationOf(const GameInfo& game);
 
 // Puts the plan into a game's environment: LD_PRELOAD rewritten by withHook (removed when that
-// leaves it empty), THIMSY_PANEL_ROTATION when the hook is in the game and the launch names a
-// rotation, and THIMSY_HOOK=none when the plan turns the hook off.
+// leaves it empty), THIMSY_PANEL_ROTATION when the plan passes it and the launch names a rotation,
+// and THIMSY_HOOK=none when the plan turns the hook off.
 void contribute(const GameInfo& game, const Plan& p, Env* env);
 
 }  // namespace shaderpreload
