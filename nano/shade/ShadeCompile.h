@@ -15,11 +15,13 @@
 //                  not there (its card or drive not in yet) is looked up as at boot once it is
 //   the lookup     <cache>/index/<sb_path_name(preset)> names the key; the bundle is reused when its
 //                  manifest is there and every deps line still matches the file's size, mtime and
-//                  ctime. A file whose mtime is within kCoarseNs of the deps file's own mtime is
-//                  unproven (FAT keeps mtime to 2 s, as git's index treats racy entries): compiled
-//                  again, and a rerun whose hash matches only rewrites deps. One dated later than
-//                  that (copied from a PC whose clock is ahead, or a device that starts with its
-//                  clock behind) is proven: an edit would give it the time of the edit. A bundle another
+//                  ctime, or still finds nothing where the compile found nothing (a file of values
+//                  the preset names, an optional include). A file whose mtime is within kCoarseNs
+//                  of the deps file's own mtime is unproven (FAT keeps mtime to 2 s, as git's
+//                  index treats racy entries): compiled again, and a rerun whose hash matches only
+//                  rewrites deps. One dated later than that (copied from a PC whose clock is
+//                  ahead, or a device that starts with its clock behind) is proven: an edit would
+//                  give it the time of the edit. A bundle another
 //                  compiler made (its manifest's compiler line is not the installed one's,
 //                  ShadeConfig::compiler: a system update changed shaderc, glslang or SPIRV-Cross)
 //                  is compiled again too: the key holds the compiler, so the rerun makes a new one.
@@ -309,7 +311,13 @@ inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string
     while (sb_dep_next(deps.data(), deps.size(), &pos, &d, &bad)) {
         lines++;
         FileStat now;
-        if (!io.statFile(d.path, &now)) {
+        const bool there = io.statFile(d.path, &now);
+        if (sb_dep_absent(&d)) {
+            if (!there) continue;
+            l.why = std::string("appeared: ") + d.path;
+            return l;
+        }
+        if (!there) {
             l.why = std::string("gone: ") + d.path;
             return l;
         }

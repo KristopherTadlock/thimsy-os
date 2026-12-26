@@ -469,7 +469,7 @@ These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, hi
 
 **Finding a bundle without hashing.** Hashing every file on each check is slow on SD cards. So:
 - the cache keeps an **index**, `<cache>/index/<first 32 hex digits of sha256 of the preset's canonical path>`, a one-line file naming the preset's current key. shaderc rewrites it by atomic rename after each publish;
-- a bundle carries `deps`, one line per file read: path, size, mtime in nanoseconds, and ctime in nanoseconds;
+- a bundle carries `deps`, one line per file read: path, size, mtime in nanoseconds, and ctime in nanoseconds. A path that was looked for and not there (a later `#reference`, an optional include, a wildcard's path) has a line with three zeros: the bundle is reused while nothing is there, and shaderc runs again once a file is;
 - the launcher (4.10) looks up the index, then reuses the bundle when every `deps` line still matches. On any change it reruns shaderc, which hashes the contents.
 - **Coarse timestamps.** FAT keeps mtime to 2 s, so an edit within 2 s of the compile could keep the same size and mtime. As git does for its index, a `deps` line whose mtime is within 2 s of the bundle's own creation time counts as unproven, and the launcher reruns shaderc for it (a rerun whose hash matches only rewrites `deps`). *As written (CU-W40-D6-1): the time compared is the `deps` file's own mtime, which that rerun renews, so the next look reuses the bundle.* A file dated later than those 2 s (a PC whose clock is ahead, a device that starts with its clock behind) counts as proven: no rerun could pass its date, and an edit would give it the time of the edit.
 - **A damaged bundle.** A bundle carries `files`, the size and name of every file the compile wrote (all but `deps` and the use stamp, which are written again), the manifest's line last so that a cut list shows. The launcher and shaderc both check it, one `stat` a file, before they reuse a bundle; one with a file missing or cut short, or with no list, is compiled again and replaced. Without the check a bundle the card had damaged was refused by the runner at every start for as long as its sources stayed the same. The runners do not read the list. It holds sizes, not hashes: bytes that changed inside a file of the same size are not noticed.
@@ -523,7 +523,8 @@ The runners keep publishing their own result (`ok`, `passes:<n>[/<max>]`, `compi
 ```
 <key>/
   manifest              the items below, one per line
-  deps                  size mtime_ns ctime_ns path, one line per file read (the path last, CU-SHADERC-5)
+  deps                  size mtime_ns ctime_ns path, one line per file read (the path last, CU-SHADERC-5),
+                        and 0 0 0 path for a path looked for and not there (4.9)
   pass0.es300.glsl      one file per pass and variant, both stages behind VERTEX / FRAGMENT
   pass0.es100.glsl      only when that variant compiled
   pass0.sksl            only with --sksl (4.8)

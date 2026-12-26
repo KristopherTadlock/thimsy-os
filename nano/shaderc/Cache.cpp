@@ -151,19 +151,21 @@ std::string cacheKey(const std::deque<ReadFile>& files, const std::string& flags
     return hex;
 }
 
-std::string depsText(const std::deque<ReadFile>& files) {
+std::string depsText(const std::deque<ReadFile>& files, const std::set<std::string>& missing) {
     std::string out;
-    for (const ReadFile& f : files) {
+    const auto add = [&out](const std::string& path, const FileInfo& info) {
         sb_dep d;
         memset(&d, 0, sizeof(d));
-        d.size = f.info.size;
-        d.mtime_ns = f.info.mtime_ns;
-        d.ctime_ns = f.info.ctime_ns;
-        snprintf(d.path, sizeof(d.path), "%s", f.path.c_str());
+        d.size = info.size;
+        d.mtime_ns = info.mtime_ns;
+        d.ctime_ns = info.ctime_ns;
+        snprintf(d.path, sizeof(d.path), "%s", path.c_str());
         char line[SB_PATH_MAX + 96];
         sb_dep_format(&d, line, sizeof(line));
         out += line;
-    }
+    };
+    for (const ReadFile& f : files) add(f.path, f.info);
+    for (const std::string& path : missing) add(path, FileInfo());  // all 0: sb_dep_absent
     return out;
 }
 

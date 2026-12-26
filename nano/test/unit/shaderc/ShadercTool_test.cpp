@@ -234,6 +234,25 @@ TEST_F(ShadercTool, CompilesAPresetIntoABundle) {
     EXPECT_NE(out.key, edited.key);
 }
 
+TEST_F(ShadercTool, AReferencedFileThatComesLaterIsCompiledIn) {
+    put("base.slangp", "shaders = 1\nshader0 = a.slang\n");
+    put("a.slang", slangPass());
+    put("my.slangp", "#reference \"base.slangp\"\n#reference \"my.params\"\n");
+    const CompileOutcome out = compile("my.slangp");
+    ASSERT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
+    const std::string line = "0 0 0 " + fs.canonical(mShaders) + "/my.params\n";
+    const std::string deps = mCache + "/" + out.key + "/deps";
+    EXPECT_NE(std::string::npos, readFile(deps).find(line));
+    // A rerun that finds the bundle there writes the line again.
+    EXPECT_TRUE(compile("my.slangp").reused);
+    EXPECT_NE(std::string::npos, readFile(deps).find(line));
+    put("my.params", "K = 1\n");
+    const CompileOutcome with = compile("my.slangp");
+    ASSERT_EQ(GS_STATUS_OK, with.status) << statusFileText(with);
+    EXPECT_NE(out.key, with.key);
+    EXPECT_EQ(std::string::npos, readFile(mCache + "/" + with.key + "/deps").find("0 0 0 "));
+}
+
 TEST_F(ShadercTool, Es310RetryForTextureGather) {
     // SPIRV-Cross refuses textureGather at ES 3.00 ("textureGather requires ESSL 310."), and the
     // pass is retried at 3.10 (4.7).

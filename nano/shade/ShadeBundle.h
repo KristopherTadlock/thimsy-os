@@ -1178,7 +1178,7 @@ static inline size_t sb_manifest_write(const sb_manifest* m, char* out, size_t c
 /* ---- The deps file (4.9) ---------------------------------------------------------------------- */
 
 /* One line per file the compile read: "<size> <mtime_ns> <ctime_ns> <canonical path>". The path is
- * last so it may hold spaces. */
+ * last so it may hold spaces. A path the compile looked for and found nothing at has three zeros. */
 typedef struct {
     long long size;
     long long mtime_ns;
@@ -1189,6 +1189,9 @@ typedef struct {
 static inline int sb_dep_format(const sb_dep* d, char* out, size_t out_len) {
     return snprintf(out, out_len, "%lld %lld %lld %s\n", d->size, d->mtime_ns, d->ctime_ns, d->path);
 }
+
+/* Whether the line names a path nothing was at: the bundle stands until something is there. */
+static inline int sb_dep_absent(const sb_dep* d) { return d->size == 0 && d->mtime_ns == 0 && d->ctime_ns == 0; }
 
 /* The next line of a deps file from text[*pos..len). 1 with *out set; 0 at the end. A line that
  * does not parse makes the whole file count as stale: *bad is set and 0 returned. */

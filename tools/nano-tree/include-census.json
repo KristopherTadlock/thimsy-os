@@ -7436,6 +7436,7 @@
   "test/unit/shaderc/ShaderCache_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:shade/ShadeBundle.h",
     "nano:shaderc/Cache.h"
    ]
   },

@@ -27,7 +27,7 @@ Exit status: 0 ok, 1 parse_fail, 2 compile_fail, 64 usage. Who starts it, as whi
 | File | What |
 |---|---|
 | `Diag.h` | parse_fail and compile_fail as one exception class; warnings |
-| `SourceFs.*` | the disk or in-memory files, the allowed roots, the record of files read |
+| `SourceFs.*` | the disk or in-memory files, the allowed roots, the record of files read and of paths looked for in vain |
 | `Preset.*` | RetroArch's config syntax, `#reference`, wildcards, per-pass keys, textures |
 | `Preprocess.*` | the text pass, the stage split, `#pragma thimsy_target`, glslang's log mapped to file names |
 | `Frontend.*` | the whole front end: passes, aliases, formats, parameters, the target, `thimsy_builtin`; the meta text |

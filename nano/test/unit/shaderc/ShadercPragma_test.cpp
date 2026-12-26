@@ -384,3 +384,32 @@ TEST(ShadercPreset, ReferenceWithANoteAfterIt) {
     const Run r = runFront(f, "/sh/p.slangp");
     EXPECT_TRUE(r.ok) << r.error;
 }
+
+// A file that is not there now and changes the outcome once it is: the deps file names its path.
+TEST(ShadercPreset, PathsLookedForInVainAreRecorded) {
+    using Paths = std::set<std::string>;
+    // A file of values the player forgot to copy, and the same once it is there.
+    Files f{{"/sh/my/p.slangp", "#reference \"../base.slangp\"\n#reference \"../sets/my.params\"\n"},
+            {"/sh/base.slangp", kPreset1}, {"/sh/a.slang", slangPass()}};
+    Run r = runFront(f, "/sh/my/p.slangp");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(Paths{"/sh/sets/my.params"}, r.missing);
+    f["/sh/sets/my.params"] = "A = 1\n";
+    r = runFront(f, "/sh/my/p.slangp");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(Paths{}, r.missing);
+    // Written on Windows: the path with slashes is the one a file can come to.
+    f["/sh/my/p.slangp"] = "#reference \"..\\base.slangp\"\n#reference \"..\\sets\\two.params\"\n";
+    r = runFront(f, "/sh/my/p.slangp");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(1u, r.missing.count("/sh/sets/two.params"));
+    // An optional include, beside the pass that names it.
+    r = runFront(one(slangPass("#pragma include_optional \"inc/user.h\"\n")), "/sh/p.slangp");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(Paths{"/sh/inc/user.h"}, r.missing);
+    // A wildcard's path, when the path as written is used in its place.
+    r = runFront(Files{{"/sh/p.slangp", "shaders = 1\nshader0 = $VID-DRV$.slang\n"}, {"/sh/$VID-DRV$.slang", slangPass()}},
+                 "/sh/p.slangp");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(Paths{"/sh/glcore.slang"}, r.missing);
+}
