@@ -145,6 +145,8 @@ int fk_connector_probes(void);
  * CRTC has MODE_ID and ACTIVE for atomic clients. A GAMMA_LUT of another length than gamma_size
  * is refused, as vop2 refuses it; a MODE_ID that changes the mode without ALLOW_MODESET too. */
 void fk_crtc_colour(uint32_t crtc_id, uint32_t gamma_size);
+/* The same without the CTM, as the RK3566's CRTCs. */
+void fk_crtc_gamma_only(uint32_t crtc_id, uint32_t gamma_size);
 int fk_crtc_ctm(uint32_t crtc_id, uint64_t m[9]);           /* 1 when a CTM is set */
 int fk_crtc_gamma(uint32_t crtc_id, uint16_t* rgb, int cap); /* entries set (r, g, b each), 0 none */
 uint32_t fk_crtc_vrefresh(uint32_t crtc_id);

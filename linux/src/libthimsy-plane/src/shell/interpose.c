@@ -1003,19 +1003,24 @@ static uint64_t text_hash(const char* s, size_t n) {
     return h;
 }
 
-/* The CRTC's colour property ids (0 where it has none) and its GAMMA_LUT_SIZE (0 when not given). */
-static void crtc_colour_props(int fd, uint32_t crtc, uint32_t* ctm_prop, uint32_t* gamma_prop, uint64_t* gamma_size) {
+/* The CRTC's colour property ids (0 where it has none), its GAMMA_LUT_SIZE (0 when not given) and,
+ * with gamma_now, the blob on its GAMMA_LUT now (0 for none). */
+static void crtc_colour_props(int fd, uint32_t crtc, uint32_t* ctm_prop, uint32_t* gamma_prop, uint64_t* gamma_size,
+                              uint32_t* gamma_now) {
     drmModeObjectPropertiesPtr props = drmModeObjectGetProperties(fd, crtc, DRM_MODE_OBJECT_CRTC);
     uint32_t i;
     *ctm_prop = *gamma_prop = 0;
     *gamma_size = 0;
+    if (gamma_now != NULL) *gamma_now = 0;
     if (props == NULL) return;
     for (i = 0; i < props->count_props; i++) {
         drmModePropertyPtr p = drmModeGetProperty(fd, props->props[i]);
         if (p == NULL) continue;
         if (strcmp(p->name, "CTM") == 0) *ctm_prop = p->prop_id;
-        else if (strcmp(p->name, "GAMMA_LUT") == 0) *gamma_prop = p->prop_id;
-        else if (strcmp(p->name, "GAMMA_LUT_SIZE") == 0) *gamma_size = props->prop_values[i];
+        else if (strcmp(p->name, "GAMMA_LUT") == 0) {
+            *gamma_prop = p->prop_id;
+            if (gamma_now != NULL) *gamma_now = (uint32_t)props->prop_values[i];
+        } else if (strcmp(p->name, "GAMMA_LUT_SIZE") == 0) *gamma_size = props->prop_values[i];
         drmModeFreeProperty(p);
     }
     drmModeFreeObjectProperties(props);
@@ -1027,6 +1032,8 @@ typedef struct {
     uint32_t ctm_prop, gamma_prop;
     uint32_t ctm_blob, gamma_blob;
     int set_ctm, set_gamma;
+    int table_on;   /* a CRTC with a GAMMA_LUT alone: a table was on it as the plan was made */
+    int table_same; /* and it is this plan's */
     uint64_t hash; /* the file's text; 0 when there is no file */
 } colour_plan;
 
@@ -1048,6 +1055,22 @@ const char* tp_colour_path(void) {
     return p;
 }
 
+/* Whether blob is the n-entry table l, one step of 65535 apart counting as the same (Nano works its
+ * gains out itself, the hook has them from the file with nine places). */
+static int table_is(int fd, uint32_t blob, const struct drm_color_lut* l, int n) {
+    drmModePropertyBlobPtr b = tp_real.drmModeGetPropertyBlob != NULL ? tp_real.drmModeGetPropertyBlob(fd, blob) : NULL;
+    int i, same;
+    if (b == NULL) return 0;
+    same = b->length == sizeof(*l) * (size_t)n;
+    for (i = 0; same && i < n; i++) {
+        const struct drm_color_lut* e = (const struct drm_color_lut*)b->data + i;
+        same = abs((int)e->red - (int)l[i].red) <= 1 && abs((int)e->green - (int)l[i].green) <= 1 &&
+               abs((int)e->blue - (int)l[i].blue) <= 1;
+    }
+    drmModeFreePropertyBlob(b);
+    return same;
+}
+
 /* With tp_g.lock held: reads the colour file and makes the blobs for crtc. Returns 1 when there is
  * something to set; p->hash is filled either way.
  *
@@ -1063,6 +1086,7 @@ static int colour_plan_make_locked(int fd, uint32_t crtc, colour_plan* p) {
     char* text;
     size_t len = 0;
     uint64_t gamma_size;
+    uint32_t gamma_now = 0;
     double g[3];
     int ok, i, lut, matrix_id;
     memset(p, 0, sizeof(*p));
@@ -1080,7 +1104,7 @@ static int colour_plan_make_locked(int fd, uint32_t crtc, colour_plan* p) {
         tp_log("the colour file is for %s, the game is on %s: not applied", cf.output, game_output_locked());
         return 0;
     }
-    crtc_colour_props(fd, crtc, &p->ctm_prop, &p->gamma_prop, &gamma_size);
+    crtc_colour_props(fd, crtc, &p->ctm_prop, &p->gamma_prop, &gamma_size, &gamma_now);
     lut = p->gamma_prop != 0 && gamma_size >= 2 && gamma_size <= TP_GAMMA_OUT_MAX;
     if (!lut) p->gamma_prop = 0; /* a GAMMA_LUT without a usable size is not touched */
     for (i = 0; i < 3; i++) g[i] = clamp01(cf.g[i]) * clamp01(cf.dim);
@@ -1114,6 +1138,8 @@ static int colour_plan_make_locked(int fd, uint32_t crtc, colour_plan* p) {
                     l[i].reserved = 0;
                 }
                 p->set_gamma = tp_real_create_blob(fd, l, sizeof(*l) * (size_t)n, &p->gamma_blob) == 0;
+                p->table_on = p->ctm_prop == 0 && gamma_now != 0;
+                p->table_same = p->table_on && table_is(fd, gamma_now, l, n);
                 free(l);
             }
         }
@@ -1151,6 +1177,19 @@ static int colour_plan_set(int fd, uint32_t crtc, const colour_plan* p) {
     return ok;
 }
 
+/* With tp_g.lock held: colour_plan_set for the colour file's own changes. A GAMMA_LUT alone (the
+ * RK3566's one table) is written into while it may be on the screen, and Linux 7.3.5's driver does not
+ * wait for it to be off: a table that is right already is left alone, as Nano leaves it on the CRTC for
+ * the game, and another one is taken off first, by a commit of its own (display-colour.md). Not for
+ * Black Frame Insertion, whose black is a table too. */
+static int colour_plan_put(int fd, uint32_t crtc, const colour_plan* p) {
+    colour_plan q = *p;
+    if (p->table_same) q.set_gamma = 0;
+    else if (p->table_on && drmModeObjectSetProperty(fd, crtc, DRM_MODE_OBJECT_CRTC, p->gamma_prop, 0) != 0)
+        tp_log("CRTC %u kept its GAMMA_LUT", (unsigned)crtc);
+    return colour_plan_set(fd, crtc, &q);
+}
+
 /* With tp_g.lock held: the game's legacy mode set on crtc succeeded. The first one on this CRTC
  * gets the colour (one blocking property set per property, so the game's first frame or two may
  * show without it); later ones cost one comparison, which a game that shows every frame by
@@ -1162,7 +1201,7 @@ static void colour_after_setcrtc_locked(int fd, uint32_t crtc) {
     s_colour.crtc = crtc;
     s_colour.hash = 0;
     if (!colour_plan_make_locked(fd, crtc, &p)) return;
-    if (colour_plan_set(fd, crtc, &p)) s_colour.hash = p.hash;
+    if (colour_plan_put(fd, crtc, &p)) s_colour.hash = p.hash;
     colour_plan_release(fd, &p);
 }
 
@@ -1174,7 +1213,7 @@ static void colour_stack_below_locked(int fd) {
     colour_plan p;
     if (!s_stack.active || !s_stack.below_lit || s_stack.below_crtc == 0) return;
     if (colour_plan_make_locked(fd, s_stack.below_crtc, &p) && p.hash != s_stack.colour_hash &&
-        colour_plan_set(fd, s_stack.below_crtc, &p))
+        colour_plan_put(fd, s_stack.below_crtc, &p))
         s_stack.colour_hash = p.hash;
     colour_plan_release(fd, &p);
 }
@@ -1213,7 +1252,7 @@ static const colour_plan* bfi_colour_plan_locked(uint32_t crtc) {
             colour_plan_release(tp_g.drm_fd, p); /* a plan with nothing to set holds no blob, but be sure */
             memset(p, 0, sizeof(*p));
         }
-        crtc_colour_props(tp_g.drm_fd, crtc, &ctm_prop, &gamma_prop, &gamma_size);
+        crtc_colour_props(tp_g.drm_fd, crtc, &ctm_prop, &gamma_prop, &gamma_size, NULL);
         if (!p->set_ctm && ctm_prop != 0) {
             p->ctm_prop = ctm_prop;
             p->ctm_blob = 0;
@@ -1250,7 +1289,7 @@ void tp_colour_changed_locked(void) {
         colour_plan_release(s_colour.fd, &p);
         return;
     }
-    if (p.hash != s_colour.hash && colour_plan_set(s_colour.fd, s_colour.crtc, &p)) {
+    if (p.hash != s_colour.hash && colour_plan_put(s_colour.fd, s_colour.crtc, &p)) {
         s_colour.hash = p.hash;
         tp_log("the colour file changed: applied again on CRTC %u", (unsigned)s_colour.crtc);
     }
@@ -1470,6 +1509,7 @@ static void atomic_extras_make_locked(int fd, drmModeAtomicReqPtr req, uint32_t 
         s_colour.crtc = crtc;
         s_colour.hash = 0;
         x->has_colour = colour_plan_make_locked(fd, crtc, &x->colour);
+        if (x->colour.table_same) x->colour.set_gamma = 0; /* as colour_plan_put */
         x->crtc = crtc;
     }
     if (mode_prop != 0 && mode_crtc != 0) ours = mode_blob_for_locked(fd, mode_blob, modeset);

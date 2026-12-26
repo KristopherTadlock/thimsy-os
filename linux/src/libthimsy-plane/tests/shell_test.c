@@ -98,6 +98,8 @@
  *                   the identity cleared; a file for another output, or without the header, left
  *                   alone; the hook's blobs given back
  *   colour_dim      a CRTC with a CTM alone: CTM = diag(gains * dim) x matrix
+ *   colour_table    a CRTC with a GAMMA_LUT alone: the table Nano left there is kept when it is right,
+ *                   another one is taken off before the new one goes on, the identity clears it
  *   colour_atomic   an atomic game's first modeset commit carries the colour and Refresh Rate
  *                   Lock's MODE_ID; a later commit, or a TEST_ONLY one, repeating the game's
  *                   MODE_ID gets the locked one; a refused one keeps the swap and its own error
@@ -2280,6 +2282,62 @@ static void scenario_colour_dim(void) {
           (unsigned long long)m[4], (unsigned long long)m[6], (unsigned long long)m[8], fk_log());
     CHECK(fk_crtc_gamma(CRTC, lut, 8) == 0, "a GAMMA_LUT without a size is not touched");
     CHECK(fk_blobs_live() == 0, "no blob left behind");
+    no_violations();
+}
+
+/* 1 once the CRTC's 4-entry table ends in the green g (0: no table), after sets property sets in all and
+ * with the hook's blobs let go again, within two seconds (the hook's own thread does it). */
+static int table_becomes(int g, int sets) {
+    uint16_t lut[3 * 4];
+    int i;
+    for (i = 0; i < 80; i++) {
+        const int n = fk_crtc_gamma(CRTC, lut, 4);
+        if ((g == 0 ? n == 0 : n == 4 && lut[10] == g) && fk_log_count("setprop") == sets && fk_blobs_live() == 0)
+            return 1;
+        sleep_ms(25);
+    }
+    return 0;
+}
+
+/* The RG ARCs: a GAMMA_LUT and no CTM. Every write to the table may show, so none is made in vain. */
+static void scenario_colour_table(void) {
+    game g;
+    struct drm_color_lut nano[4];
+    uint16_t lut[3 * 4];
+    uint32_t blob = 0;
+    int i;
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 0.6 0.2\ndim 1\n");
+    dev_arc();
+    fk_crtc_gamma_only(CRTC, 4);
+    add_outputs(1);
+    /* The table Nano left on the CRTC, one step off the hook's own rounding in one entry. */
+    memset(nano, 0, sizeof(nano));
+    for (i = 0; i < 4; i++) {
+        nano[i].red = (uint16_t)(21845 * i);
+        nano[i].green = (uint16_t)(13107 * i);
+        nano[i].blue = (uint16_t)(4369 * i + (i == 1));
+    }
+    drmModeCreatePropertyBlob(GAME_FD, nano, sizeof(nano), &blob);
+    CHECK(drmModeObjectSetProperty(GAME_FD, CRTC, DRM_MODE_OBJECT_CRTC, FK_PROP_GAMMA_LUT, blob) == 0, "Nano's table");
+    drmModeDestroyPropertyBlob(GAME_FD, blob);
+    fk_log_clear();
+    game_start(&g, 640, 480);
+    CHECK(fk_log_count("setprop") == 0, "the table is right already and is not touched:\n%s", fk_log());
+    CHECK(fk_crtc_gamma(CRTC, lut, 4) == 4 && lut[5] == 4370 && lut[10] == 39321, "it is still Nano's (%u %u)", lut[5],
+          lut[10]);
+
+    /* The hook's thread has its watch on the file's folder a moment after the mode set. */
+    sleep_ms(300);
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 0.5 0.2\ndim 1\n");
+    CHECK(table_becomes(32768, 2), "another table follows the file, in two sets:\n%s", fk_log());
+    i = log_find("setprop", 0, "GAMMA_LUT=0", NULL);
+    CHECK(i >= 0 && log_find("setprop", i + 1, "GAMMA_LUT=", NULL) > i, "the old table off first:\n%s", fk_log());
+
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 1 1\ndim 1\n");
+    CHECK(table_becomes(0, 3), "the identity takes it off, once:\n%s", fk_log());
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 0.6 0.2\ndim 0.4\n");
+    CHECK(table_becomes(15728, 4), /* 0.24 of 65535 */
+          "with none on, one set is enough:\n%s", fk_log());
     no_violations();
 }
 
@@ -7603,6 +7661,7 @@ static const scenario kScenarios[] = {
     {"stack_busy", scenario_stack_busy},
     {"stack_turned", scenario_stack_turned},   {"stack_colour", scenario_stack_colour},
     {"colour_dim", scenario_colour_dim},       {"colour_atomic", scenario_colour_atomic},
+    {"colour_table", scenario_colour_table},
     {"refresh_lock", scenario_refresh_lock},
     {"refresh_missing", scenario_refresh_missing}, {"refresh_off", scenario_refresh_off},
     {"docked", scenario_docked},               {"docked_busy", scenario_docked_busy},
