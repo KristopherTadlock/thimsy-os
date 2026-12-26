@@ -6,7 +6,10 @@
 // the core answers with actions, and time comes in as "now" (CLOCK_MONOTONIC milliseconds).
 //
 //   start         the overlay is started parked, then `spawn` goes to the session; the stage
-//                 writes sys.thimsy.stage.display.
+//                 writes sys.thimsy.stage.display. With Mesa's software driver (QEMU) the overlay's
+//                 EGL opens the card itself and is its DRM master for a moment, and a game that opens
+//                 it then can never be: `spawn` waits for the overlay's `card-free`, for the overlay
+//                 being given up, or for cardFreeMs (CU-FIRST-BOOT-3).
 //   the game      Starting until the session answers `spawned`, then Running. Its main process
 //                 ending kills what is left of its cgroup (Ladder.h); the cgroup emptying ends the
 //                 launch: the overlay gets SIGTERM, then SIGKILL after overlayStopMs, and the stage
@@ -105,6 +108,8 @@ struct StageConfig {
     Ms heartbeatMs = 2000;
     Ms overlayStopMs = 1000;
     Ms unplugMs = 2000;
+    Ms cardFreeMs = 20000;  // the longest wait for `card-free` (softpipe under TCG is slow to start);
+                            // the session waits longer (modules/Launch.h, kSpawnWaitSoftwareMs)
     Ms betweenMs = 20000;  // Between: how long a switch may take before the launch ends (status 4)
 };
 
@@ -113,6 +118,7 @@ struct StageSetup {
     bool haveCgroup = true;     // the game's cgroup is there (else signals to its group only)
     bool overlay = true;        // start and keep `nano --overlay`
     bool rescue = false;        // start and keep `thimsy-rescue` beside it (only with the overlay)
+    bool overlayOpensCard = false;  // Mesa's software driver: the overlay's EGL opens the card
     bool watchOutput = false;   // the launch's output is an external one (Output.h)
     std::string display = "kms";
     long long bootMs = 0;       // the stage's start on CLOCK_BOOTTIME (kKeyGameStartMs); 0: not written
@@ -188,6 +194,8 @@ class StageCore {
     enum class Pending { None, Close, CloseSave, CloseNow };
 
     Acts startOverlay(Ms now);
+    // The game, when it was waiting for the overlay (gameHeldUntil_).
+    Acts startHeldGame(const std::string& why);
     Acts resetOverlay(Ms now, const std::string& why);
     Acts startRescue(Ms now);
     bool rescueOn() const { return setup_.overlay && setup_.rescue; }
@@ -223,6 +231,7 @@ class StageCore {
     UnplugWatch unplug_;
     GameState state_ = GameState::Starting;
     Pending pending_ = Pending::None;
+    Ms gameHeldUntil_ = kNever;     // the game waits for `card-free`, until then
     int gamePid_ = 0;
     bool mainExited_ = false;
     bool killPending_ = false;      // the stage killed the overlay to restart it

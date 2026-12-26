@@ -15,6 +15,8 @@
 #   --in-place      boot the card itself (no copy, not grown)
 #   --qmp PATH      a QMP socket at PATH (unix, server, nowait)
 #   --append TEXT   more kernel arguments
+#   --panel WxH     the screen, default 640x480 (qemu-virt.json's panel): under TCG
+#                   softpipe draws a 1280x800 frame in about 3 s, this in 0.55 s
 #   --smp N         default 4
 #   --mem MIB       default 1024
 #   --dry-run       print the QEMU command and run nothing
@@ -24,16 +26,18 @@
 # U-Boot; S00base finds the boot disk from the mounted root (G2e-1). Without
 # "quiet", the kernel log (and the init scripts' "thimsy: " lines) reach the
 # serial console. KVM is used when /dev/kvm is usable on an aarch64 host,
-# TCG (-cpu max) otherwise. -no-reboot makes a reboot end QEMU too.
+# TCG (-cpu max) otherwise. -no-reboot makes a reboot end QEMU too. romfile=:
+# without it some QEMU packages refuse to start for want of virtio-net's PXE
+# ROM (efi-virtio.rom), which this boot does not use.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 images=${THIMSY_QEMU_IMAGES:-$repo/work/linux/images/thimsy_qemu_aarch64_hw}
-kernel= card= work= grow=1024 inplace=0 qmp= append= smp=4 mem=1024 dry=0
+kernel= card= work= grow=1024 inplace=0 qmp= append= panel=640x480 smp=4 mem=1024 dry=0
 
 usage() {
-	sed -n '6,27p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '6,31p' "$0" | sed 's/^# \{0,1\}//'
 }
 die() {
 	echo "run-qemu: $*" >&2
@@ -53,6 +57,7 @@ while [ $# -gt 0 ]; do
 	--in-place) inplace=1 ;;
 	--qmp) value "$@"; qmp=$2; shift ;;
 	--append) value "$@"; append=$2; shift ;;
+	--panel) value "$@"; panel=$2; shift ;;
 	--smp) value "$@"; smp=$2; shift ;;
 	--mem) value "$@"; mem=$2; shift ;;
 	--dry-run) dry=1 ;;
@@ -69,7 +74,12 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-for n in "$grow" "$smp" "$mem"; do
+case $panel in
+*x*) ;;
+*) die "not a size like 640x480: '$panel'" ;;
+esac
+xres=${panel%%x*} yres=${panel#*x}
+for n in "$grow" "$smp" "$mem" "$xres" "$yres"; do
 	case $n in
 	'' | *[!0-9]*) die "not a number: '$n'" ;;
 	esac
@@ -100,8 +110,8 @@ fi
 set -- -M virt $accel -smp "$smp" -m "$mem" -nographic -no-reboot \
 	-kernel "$kernel" -append "$cmdline" \
 	-drive "file=$work,if=virtio,format=raw" \
-	-device virtio-gpu-pci -device virtio-keyboard-pci \
-	-netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
+	-device "virtio-gpu-pci,xres=$xres,yres=$yres" -device virtio-keyboard-pci \
+	-netdev user,id=net0 -device virtio-net-pci,netdev=net0,romfile= \
 	${qmp:+-qmp} ${qmp:+"unix:$qmp,server,nowait"} "$@"
 
 if [ "$dry" = 1 ]; then

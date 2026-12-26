@@ -175,7 +175,12 @@ constexpr int kStageLeaseFd = 4;
 constexpr int kFreezeRank = 150;   // before the game's SIGSTOP (sleeprank::kStopGame, 200)
 constexpr int kThawRank = 250;     // after the backlight, before the game's SIGCONT (300)
 constexpr int kNanoExitWaitMs = 5000;    // Nano exits right after its request
+// With the software GPU driver it ends the frame it draws first, seconds under QEMU (CU-FIRST-BOOT-7).
+constexpr int kNanoExitWaitSoftwareMs = 20000;
 constexpr int kSpawnWaitMs = 15000;      // the stage asks for its game soon after it starts
+// With the software GPU driver the stage may hold the game back for its cardFreeMs (20 s; thimsy-stage's
+// core/StageCore.h, CU-FIRST-BOOT-3), so this is longer.
+constexpr int kSpawnWaitSoftwareMs = 35000;
 constexpr int kSleepAnswerMs = 500;      // overlay.md 6: the stage's answer to freeze or thaw
 constexpr int kReapPollMs = 100;         // while a launch's processes die
 constexpr int kReapSlowPollMs = 1000;    // after kReapWarnMs

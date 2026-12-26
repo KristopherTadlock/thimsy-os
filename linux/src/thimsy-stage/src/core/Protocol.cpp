@@ -129,6 +129,10 @@ Verb parseAny(std::string_view packet, bool channel) {
         }
         return invalid("heartbeat takes nothing or \"off\"");
     }
+    if (word == "card-free" && rest.empty()) {
+        v.kind = VerbKind::CardFree;
+        return v;
+    }
     if (word == "overlay-reset" && rest.empty()) {
         v.kind = VerbKind::OverlayReset;
         return v;
@@ -205,6 +209,7 @@ const char* toString(VerbKind k) {
         case VerbKind::Ra: return "ra";
         case VerbKind::Heartbeat: return "heartbeat";
         case VerbKind::HeartbeatOff: return "heartbeat off";
+        case VerbKind::CardFree: return "card-free";
         case VerbKind::OverlayReset: return "overlay-reset";
         case VerbKind::RescueActive: return "rescue-active";
         case VerbKind::Path: return "path";

@@ -48,9 +48,9 @@
 // it parked for each launch, with THIMSY_STAGE_SOCK and THIMSY_OVERLAY_SOCK, its log on
 // /run/thimsy/log/nano/overlay.log and RLIMIT_RTPRIO 2 (the overlay's SCHED_FIFO 2 while shown, which
 // overlayShow sets as on Android). Before any thread: the store; sys.thimsy.overlay.process=1
-// (Cap::OverlayApps; the home writes 0); EGL's default display on the surfaceless platform, so the
-// overlay never opens the card the game holds (EglWraps.cpp); and the plane, which serves
-// overlay.sock from now on so a fast game's hook finds it (display/DisplayOverlayPlane.h). Then the
+// (Cap::OverlayApps; the home writes 0); and the plane, which serves overlay.sock from now on so a
+// fast game's hook finds it (display/DisplayOverlayPlane.h). EGL's default display is Mesa's surfaceless
+// one, as the home's, so the overlay is never the master of the card the game holds (EglWraps.cpp). Then the
 // platform, and NanoMenu in overlay mode, as main.cpp's overlay branch makes it (no drm_active write:
 // that is the home's signal). The parked overlay sleeps in the shared park (overlayGpuPark,
 // overlayPageOutSelf; the 60 MB parked target of overlay.md 7.4 is check S7). A launch request from
@@ -126,10 +126,9 @@ void logRealtimeLimit() {
         ALOGI("--overlay: RLIMIT_RTPRIO %llu", static_cast<unsigned long long>(rl.rlim_cur));
 }
 
-// Before any thread, in the overlay process: the plane serves overlay.sock, and EGL's default display
-// is the render node's. false when overlay.sock cannot be served (the stage starts it again).
+// Before any thread, in the overlay process: the plane serves overlay.sock. false when overlay.sock
+// cannot be served (the stage starts it again).
 bool prepareOverlay() {
-    nanolinux::eglwraps::setSurfacelessDefault(true);
     nanolinux::overlayplane::Options o;   // the sockets from the environment, the timeout from launch.json
     // Follow Screen over the game (W40-D12b): the shared rules, and the Linux seam's keys and colour.
     nanolinux::overlayfollow::Env follow;

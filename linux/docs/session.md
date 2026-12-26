@@ -208,7 +208,8 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    Nano's bar, reads the family (`/run/thimsy/family`, else `ro.thimsy.family`, else the only
    family directory) and the boot disk from `/run/thimsy/bootdisk`, which `S00base` wrote. Reads the
    GPU pack's `/usr/share/thimsy/gpu.json` (`thimsy-gpu-pack`): its `"env"` object (for the swrast
-   pack `GALLIUM_DRIVER=softpipe`) is added to Nano's environment, and so to every game Nano starts.
+   pack `GALLIUM_DRIVER=softpipe` and `LIBGL_ALWAYS_SOFTWARE=1`) is added to Nano's environment, to
+   every game's, and to the stage's, which its overlay inherits (CU-FIRST-BOOT-3).
    Entries whose name is not a shell variable name or whose value is not a string are left out and
    logged; no file, or a bad one, means no GPU environment. Nano's environment also gets
    `ALSA_CARD`: the card `/etc/alsa/conf.d/10-thimsy-default.conf`'s `default` (plug over a dmix) and its control use (`/etc/asound.conf` until CU-REG-BUILD), so
@@ -641,7 +642,8 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    missing stdout is the stderr pipe, a missing stdin `/dev/null`), `cwd` when the file names one,
    and the game environment (below). It writes `sys.thimsy.game.pid` and answers `spawned <pid>`
    with the game's pidfd. One game at a time: a second `spawn` is answered `spawn-failed` unless a
-   switch (below) asked for it. A stage that asks for no game within 15 s is ended.
+   switch (below) asked for it. A stage that asks for no game within 15 s is ended
+   (35 s with the software GPU driver, whose stage may wait 20 s for the overlay: CU-FIRST-BOOT-3).
 6. When the game exits, the session (its parent) sends `exited <pid> code <n>` or `exited <pid>
    signal <n>` and clears `sys.thimsy.game.pid`. The stage then ends the launch its way and exits.
 7. When the stage exits, the session writes `cgroup.kill` on `launch-<n>` (each process the cgroups
@@ -694,7 +696,9 @@ The kind is the definition's, never the file's alone (step 1). All have `no_new_
 capability. A launch whose user cannot be taken, or whose views (below) cannot be made, is refused:
 nothing falls back to `nano`. `launch-<n>/game` with its `cgroup.procs`, `cgroup.threads`,
 `cgroup.subtree_control`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` is given to `nano`, for
-the stage. Each process joins its cgroup as root, before it drops.
+the stage. Each process joins its cgroup as root, before it drops. The session also moves the game
+in itself, before it answers `spawned`: the child gets there only after its mounts, and the stage
+takes an empty `game` for a game that has ended (CU-FIRST-BOOT-13).
 
 The stage cannot signal another user's game, so it asks on the launch channel: `signal term`,
 `signal cont` or `signal kill`, and the session signals the process group of that launch's own game.

@@ -28,6 +28,9 @@ What it does:
   game's main process ends, `cgroup.kill` sweeps up its helpers (gptokeyb, scripts, anything that
   called `setsid`). When the cgroup is empty, the overlay and `thimsy-rescue` get SIGTERM (SIGKILL
   after 1 s) and the stage exits 0.
+- **Lets the overlay leave the card first** (CU-FIRST-BOOT-3). With `LIBGL_ALWAYS_SOFTWARE=1` in its
+  environment (the software GPU pack, QEMU) the overlay's EGL opens the card itself. The game is then
+  asked for only at the overlay's `card-free`, when the overlay is given up, or after 20 s.
 - **Closes the game.** `close` runs the ladder: QUIT on RetroArch's stdin, or SIGTERM to the
   game's process group; 3 s later (launch.json's `close_grace_ms` when it has one: Joey64's 15 s)
   SIGCONT and SIGTERM; 3 s later `cgroup.kill`. RetroArch gets QUIT again after 1 s and 2 s, because
@@ -110,6 +113,7 @@ root or the stage's own uid. When the session passes an already bound listening 
 | `close now` | the overlay (`GamePause::closeGame`), padd, thimsy-rescue | `cgroup.kill` at once; with launch.json's `close_clean` (Flycast, CU-CLOSE58-1) SIGTERM first, then the kill after 1.5 s without work or 6 s in all |
 | `close keep` | the overlay (a switch) | the save ladder, keeping the overlay; `error no game` unless Running; during `close_clean`'s wait it joins that close |
 | `ra <COMMAND>` | padd's router | one RetroArch command on its stdin (RetroArch games only) |
+| `card-free` | the overlay, with a software GPU driver | the game that waited for it is started |
 | `heartbeat`, `heartbeat off` | the overlay | the watchdog |
 | `overlay-reset` | padd (the 10 s hold), `thimsy-rescue` | as the watchdog firing |
 | `rescue-active <0\|1>` | `thimsy-rescue` | the CPU Quick Menu is up (1): the overlay's restart waits; down (0) |

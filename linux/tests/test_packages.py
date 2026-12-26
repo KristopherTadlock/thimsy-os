@@ -2049,7 +2049,7 @@ class GpuPack(unittest.TestCase):
             if self.links:
                 self.assertTrue(os.path.islink(str(tree / "usr/lib/libEGL.so.1")))
         swrast = json.loads((self.dir / "work/gpu-swrast/usr/share/thimsy/gpu.json").read_text(encoding="utf-8"))
-        self.assertEqual(swrast["env"], {"GALLIUM_DRIVER": "softpipe"})
+        self.assertEqual(swrast["env"], {"GALLIUM_DRIVER": "softpipe", "LIBGL_ALWAYS_SOFTWARE": "1"})
         # Gone from the root, with the folders that only held them; the rest stays.
         self.assertFalse((self.target / "usr/lib/dri").exists())
         self.assertFalse((self.target / "usr/lib/libgbm.so.1.0.0").exists())
@@ -2061,6 +2061,17 @@ class GpuPack(unittest.TestCase):
         code, out, err = self.run_pack("--driver", "panfrost")
         self.assertEqual(code, 0, err)
         self.assertIn("reusing", out)
+
+    def test_a_reused_pack_gets_this_scripts_environment(self):
+        code, _, err = self.run_pack("--driver", "swrast")
+        self.assertEqual(code, 0, err)
+        path = self.dir / "work/gpu-swrast/usr/share/thimsy/gpu.json"
+        now = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps(dict(now, env={"GALLIUM_DRIVER": "softpipe"})), encoding="utf-8")
+        code, out, err = self.run_pack("--driver", "swrast")
+        self.assertEqual(code, 0, err)
+        self.assertIn("reusing", out)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), now)
 
     def test_panvk_goes_into_the_pack_and_the_loader_stays(self):
         # D11's amendment (CU-JOEY64-LINUX-9, D25): Mesa's Vulkan driver and its ICD file are the pack's, with no
@@ -2854,7 +2865,8 @@ class Fragments(unittest.TestCase):
 
     def test_userland_tools(self):
         text = self.read("userland")
-        for sym in ("BR2_PACKAGE_UTIL_LINUX_BINARIES=y", "BR2_PACKAGE_EXFATPROGS=y", "BR2_PACKAGE_E2FSPROGS=y",
+        for sym in ("BR2_PACKAGE_UTIL_LINUX_BINARIES=y", "BR2_PACKAGE_UTIL_LINUX_PARTX=y",
+                    "BR2_PACKAGE_EXFATPROGS=y", "BR2_PACKAGE_E2FSPROGS=y",
                     'BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THIMSY_PATH)/board/common/'
                     'busybox.fragment"'):
             self.assertIn(sym, text)

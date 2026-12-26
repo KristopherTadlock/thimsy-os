@@ -68,6 +68,69 @@ TEST(StageCore, NoOverlayWhenTheLaunchHasNone) {
     EXPECT_EQ(count(a, ActKind::SpawnGame), 1);
 }
 
+namespace {
+
+StageSetup softwareSetup() {
+    StageSetup s = setupFor(false);
+    s.overlayOpensCard = true;
+    return s;
+}
+
+}  // namespace
+
+TEST(StageCore, WithASoftwareDriverTheGameStartsOnceTheOverlayHasLeftTheCard) {
+    StageCore c(StageConfig(), softwareSetup());
+    Acts a = c.start(0);
+    EXPECT_EQ(count(a, ActKind::StartOverlay), 1);
+    EXPECT_EQ(count(a, ActKind::SpawnGame), 0);
+    EXPECT_EQ(count(c.overlayStarted(5, 50), ActKind::SpawnGame), 0);
+    EXPECT_EQ(count(c.onTick(5000), ActKind::SpawnGame), 0);
+    EXPECT_EQ(count(c.verb(5000, parseVerb("card-free"), false).acts, ActKind::SpawnGame), 1);
+    // Each later overlay says it too.
+    EXPECT_EQ(count(c.verb(5001, parseVerb("card-free"), false).acts, ActKind::SpawnGame), 0);
+    c.gameSpawned(5010, 100);
+    EXPECT_EQ(count(c.onTick(30000), ActKind::SpawnGame), 0);
+    EXPECT_EQ(count(c.verb(30001, parseVerb("card-free"), false).acts, ActKind::SpawnGame), 0);
+}
+
+TEST(StageCore, TheGameDoesNotWaitForeverForASoftwareOverlay) {
+    StageCore c(StageConfig(), softwareSetup());
+    c.start(0);
+    c.overlayStarted(0, 50);
+    EXPECT_EQ(c.nextDeadline(), 20000);
+    EXPECT_EQ(count(c.onTick(20000), ActKind::SpawnGame), 1);
+    EXPECT_EQ(count(c.onTick(20001), ActKind::SpawnGame), 0);
+}
+
+TEST(StageCore, AnOverlayThatGivesUpLetsTheHeldGameStart) {
+    StageCore c(StageConfig(), softwareSetup());
+    c.start(0);
+    Ms t = 0;
+    int spawns = 0;
+    for (int i = 0; i < 5; ++i) {
+        c.overlayStarted(t, 50 + i);
+        spawns += count(c.overlayExited(++t), ActKind::SpawnGame);
+        EXPECT_EQ(spawns, i == 4 ? 1 : 0) << i;
+        t += 4000;
+        c.onTick(t);
+    }
+}
+
+TEST(StageCore, ACloseWhileTheGameWaitsStartsNoGame) {
+    for (const char* close : {"close", "close now"}) {
+        StageCore c(StageConfig(), softwareSetup());
+        c.start(0);
+        c.overlayStarted(0, 50);
+        Acts a = c.verb(100, parseVerb(close), false).acts;
+        EXPECT_EQ(count(a, ActKind::SignalOverlay), 1) << close;
+        EXPECT_EQ(count(a, ActKind::SpawnGame), 0) << close;
+        EXPECT_EQ(count(c.verb(150, parseVerb("card-free"), false).acts, ActKind::SpawnGame), 0) << close;
+        a = c.overlayExited(200);
+        ASSERT_GE(indexOf(a, ActKind::Exit), 0) << close;
+        EXPECT_EQ(c.state(), StageCore::GameState::Gone) << close;
+    }
+}
+
 TEST(StageCore, GamePauseMessagesAreAllAnswered) {
     // nano/platform/linux/GamePause.cpp's verbs: pause, resume, close now.
     Running r(true);

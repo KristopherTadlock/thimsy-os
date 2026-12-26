@@ -240,9 +240,11 @@ class FakeServices : public Services {
     int gamePgid() const override { return 0; }
     bool nanoRunning() const override { return nanoUp; }
     void dozeReasonsChanged() override {}
+    std::vector<std::string> gpuEnv{"GALLIUM_DRIVER=softpipe", "LIBGL_ALWAYS_SOFTWARE=1"};
+    std::vector<std::string> gpuEnvironment() const override { return gpuEnv; }
     Env gameEnvironment(const GameInfo& game) override {
         Env env;
-        env.set("GALLIUM_DRIVER", "softpipe");
+        for (const std::string& kv : gpuEnvironment()) env.setEntry(kv);
         if (host) host->gameEnvironment(game, env);
         return env;
     }
@@ -886,6 +888,11 @@ TEST(Cgroup, TheFakeTree) {
     // The child's join writes "0" into the cgroup's cgroup.procs.
     EXPECT_TRUE(CgroupTree::joinSelf((t.gameDir(10) + "/cgroup.procs").c_str()));
     EXPECT_EQ(readAt(t.gameDir(10) + "/cgroup.procs"), "0");
+    // From outside, the pid; a cgroup that is not there says why.
+    EXPECT_TRUE(CgroupTree::moveIn(t.gameDir(10), 4321));
+    EXPECT_EQ(readAt(t.gameDir(10) + "/cgroup.procs"), "4321");
+    EXPECT_FALSE(CgroupTree::moveIn(t.gameDir(11), 4321));
+    EXPECT_EQ(errno, ENOENT);
     removeTree(root);
 }
 
@@ -920,6 +927,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_EQ(services.givenLogs, (std::vector<std::string>{"game.log"}));
     EXPECT_TRUE(g.logMustExist);
     EXPECT_TRUE(hasEntry(g.env, "GALLIUM_DRIVER=softpipe"));
+    EXPECT_TRUE(hasEntry(g.env, "LIBGL_ALWAYS_SOFTWARE=1"));
     EXPECT_TRUE(hasEntry(g.env, "SDL_VIDEODRIVER=kmsdrm"));
     EXPECT_TRUE(hasEntry(g.env, "LANG=en_US.UTF-8"));
     EXPECT_EQ(envValue(g.env, "THIMSY_OVERLAY_SOCK"), "<unset>");   // no stage, no overlay
@@ -974,6 +982,11 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
                                                  services.root() + "/run/thimsy/launch.json", "--sysfs",
                                                  services.root() + "/sys"}));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_ID=1"));
+    // The GPU pack's, for the overlay the stage starts; nothing else of a game's environment.
+    EXPECT_TRUE(hasEntry(st.env, "GALLIUM_DRIVER=softpipe"));
+    EXPECT_TRUE(hasEntry(st.env, "LIBGL_ALWAYS_SOFTWARE=1"));
+    EXPECT_EQ(envValue(st.env, "LD_PRELOAD"), "<unset>");
+    EXPECT_EQ(envValue(st.env, "SDL_VIDEODRIVER"), "<unset>");
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_KIND=retroarch"));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_CGROUP=/sys/fs/cgroup/thimsy/launch-1"));
     EXPECT_EQ(st.logFile, services.root() + "/run/thimsy/log/stage.log");
@@ -1001,6 +1014,9 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     EXPECT_TRUE(hasEntry(services.spawned[1].env, "THIMSY_RESCUE_SOCK=/run/thimsy/rescue.sock"));
     bool gotFd = false;
     EXPECT_EQ(stageRecv(&gotFd), "spawned " + std::to_string(game));
+    // The game is in its cgroup by then, put there by the session (this child never joins by itself):
+    // the stage takes an empty one for a game that has ended.
+    EXPECT_EQ(readAt(cg("/launch-1/game/cgroup.procs")), std::to_string(game));
     EXPECT_TRUE(gotFd);   // the pidfd (Linux 5.3+)
     EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(game));
     EXPECT_EQ(services.jailCalls, 2);   // the stage and the game each get Nano's eMMC jail
@@ -1203,6 +1219,7 @@ TEST_F(LaunchTest, AThawTheStageDoesNotAnswerIsDoneByTheSession) {
 }
 
 TEST_F(LaunchTest, AStageThatStartsNoGameIsEnded) {
+    services.gpuEnv.clear();
     installStage();
     startHost();
     send("1:launch");
@@ -1210,10 +1227,26 @@ TEST_F(LaunchTest, AStageThatStartsNoGameIsEnded) {
     const pid_t stage = services.spawnedPids[0];
     services.clock += 15000;
     host->tick();
-    EXPECT_TRUE(services.logged("asked for no game within 15 s"));
+    EXPECT_TRUE(services.logged("asked for no game in time"));
     services.reportKilled(stage);
     EXPECT_EQ(services.ended, 1);
     EXPECT_FALSE(isDir(cg("/launch-1")));
+}
+
+// With the software GPU driver the stage may hold the game back for 20 s (its cardFreeMs).
+TEST_F(LaunchTest, AStageThatHoldsTheGameForTheSoftwareDriverIsNotEnded) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    services.clock += 30000;
+    host->tick();
+    EXPECT_FALSE(services.logged("asked for no game in time"));
+    services.clock += 5000;
+    host->tick();
+    EXPECT_TRUE(services.logged("asked for no game in time"));
+    services.reportKilled(services.spawnedPids[0]);
+    EXPECT_EQ(services.ended, 1);
 }
 
 TEST_F(LaunchTest, Refusals) {
@@ -1282,7 +1315,19 @@ TEST(LaunchPortDevices, GuardedUntilNoLaunchedProgramIsLeft) {
     EXPECT_FALSE(launch::guardsPortDevices(true, false, false));
 }
 
+TEST_F(LaunchTest, NanoIsGivenTimeToEndASoftwareFrame) {
+    startHost();   // with the software driver's environment
+    EXPECT_EQ(send("1:launch"), "");
+    services.clock += launch::kNanoExitWaitSoftwareMs - 1;
+    host->tick();
+    EXPECT_EQ(services.cancels, 0);
+    services.clock += 1;
+    host->tick();
+    EXPECT_EQ(services.cancels, 1);
+}
+
 TEST_F(LaunchTest, NanoThatDoesNotExitDropsTheLaunch) {
+    services.gpuEnv.clear();   // a hardware driver
     startHost();
     EXPECT_EQ(send("1:launch"), "");
     services.clock += 4999;
@@ -2418,7 +2463,7 @@ TEST_F(KeepRunningTest, ACopyThatDiesAsNanoStaysIsNotListedAgain) {
     parkIt(a);
     EXPECT_EQ(send("2:launch"), "");
     services.endChild(a.game, SIGKILL);
-    services.clock += launch::kNanoExitWaitMs;
+    services.clock += launch::kNanoExitWaitSoftwareMs;
     host->tick();
     EXPECT_EQ(services.answers.back(), "2:error:Nano did not exit");
     EXPECT_EQ(key("sys.thimsy.launch.parked"), "");

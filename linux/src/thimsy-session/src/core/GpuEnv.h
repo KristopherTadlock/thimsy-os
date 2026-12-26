@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // The GPU pack's environment (linux/package/thimsy-gpu-pack): each card's root has
-// /usr/share/thimsy/gpu.json, {"driver": "swrast", "env": {"GALLIUM_DRIVER": "softpipe"}, ...}.
-// The session gives "env" to Nano, and so to the games Nano starts (they inherit it), on top of its
-// own environment (linux/docs/session.md, "Nano").
+// /usr/share/thimsy/gpu.json, {"driver": "swrast", "env": {"GALLIUM_DRIVER": "softpipe", ...}, ...}.
+// The session gives "env" to Nano, to each game and to the stage, whose overlay inherits it, on top
+// of its own environment (linux/docs/session.md, "At start").
 #pragma once
 
 #include <string>
