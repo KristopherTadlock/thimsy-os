@@ -62,23 +62,26 @@ class Tables:
         self.extra = {n: (r, int(c)) for n, r, c in
                       re.findall(r"static const OskKeyboard (kKb_\w+) = \{ (\w+), (\d+) \};", text)}
         self.shift = {int(a, 16): int(b, 16) for a, b in re.findall(r"\{0x(\w{4}), 0x(\w{4})\}", text)}
+        body = re.search(r"kOskThaiNumberRow\[10\] = \{(.*?)\};", text, re.S)[1]
+        self.thai_digits = {ord("0") + i: int(c, 16) for i, c in enumerate(re.findall(r"0x(\w{4})", body))}
 
     def board_keys(self, rows):
         return [k for _, _, name, _ in self.rows[rows] for k in self.keys[name]]
 
-    def typed(self, rows):
-        """Every character the keyboard of these rows can type."""
+    def typed(self, rows, hold=True):
+        """Every character the keyboard of these rows can type; without HOLD, by a tap with or without Shift."""
+        shift = {**self.shift, **(self.thai_digits if rows == self.extra["kKb_thai"][0] else {})}
         out = set()
         for k in self.board_keys(rows):
-            cells = [k] + (self.keys[self.popups[k.popup][0]] if k.popup >= 0 else [])
+            cells = [k] + (self.keys[self.popups[k.popup][0]] if hold and k.popup >= 0 else [])
             for c in cells:
                 if not c.plain:
                     continue
                 out.add(chr(c.code))
                 if c.fold:
                     out.add(chr(c.code).upper())
-            if k.code in self.shift:
-                out.add(chr(self.shift[k.code]))
+            if k.code in shift:
+                out.add(chr(shift[k.code]))
         return out
 
 
@@ -158,6 +161,43 @@ class OskLayoutsTest(unittest.TestCase):
         thai = [chr(c) for c in range(0x0E01, 0x0E2F) if c not in (0x0E03, 0x0E05)]
         marks = [chr(c) for c in (*range(0x0E2F, 0x0E3B), 0x0E3F, *range(0x0E40, 0x0E4E), *range(0x0E50, 0x0E5A))]
         self.assertEqual(self.missing("kKb_thai", thai + marks), "")
+
+    def test_the_thai_letters_need_no_hold(self):
+        # All but the obsolete consonants and lakkhangyao, the Thai digits and the baht sign.
+        letters = [chr(c) for c in (*range(0x0E01, 0x0E3B), *range(0x0E40, 0x0E4E)) if c not in (0x0E03, 0x0E05, 0x0E45)]
+        self.assertEqual(sorted(set(letters) - self.t.typed(self.t.extra["kKb_thai"][0], hold=False)), [])
+
+    def test_a_thai_digit_shows_what_shift_types_on_it(self):
+        # The cap's small letter is the first of the key's popup (NanoOsk.cpp).
+        self.assertEqual(len(self.t.thai_digits), 10)
+        digits = [k for k in self.t.board_keys(self.t.extra["kKb_thai"][0]) if k.label.isdigit()]
+        self.assertEqual(len(digits), 10)
+        for k in digits:
+            held = self.t.keys[self.t.popups[k.popup][0]]
+            self.assertEqual(held[0].code, self.t.thai_digits[k.code], k.label)
+            self.assertEqual(held[-1].code, 0x0E50 + int(k.label))   # and last the Thai digit
+
+    def test_ordinary_words(self):
+        for board, words in (("kKb_thai", "ข้าว ชาติ โทรศัพท์ ผู้เล่น ถึง ต่อ จบ"),
+                             ("kKb_greek", "καλημέρα ευχαριστώ Άγιος προϊόν"),
+                             ("kKb_arabic", "أنا إلى رأس إسلام القرآن رئيس سؤال")):
+            self.assertEqual(self.missing(board, words.replace(" ", "")), "", board)
+
+    def test_the_code_types_what_the_cap_shows(self):
+        osk = read("NanoOsk.cpp")
+        press = osk[osk.index("void NanoMenu::oskActivateKey("):osk.index("void NanoMenu::oskAPress(")]
+        cap = osk[osk.index("auto drawKeyCap = "):]
+        self.assertIn("cp = oskShiftedCp(oskCurrentKb(), cp);", press)
+        self.assertIn("shifted = oskShiftedCp(kb, (uint32_t)key.code);", cap)
+
+    def test_a_key_held_on_the_second_screen_opens_its_popup(self):
+        # As A does: the press is latched, oskTick opens the popup, the lift types the letter.
+        osk = read("NanoOsk.cpp")
+        frame = osk[osk.index("void NanoMenu::oskTouchFrame("):osk.index("void NanoMenu::oskTouchAt(")]
+        at = osk[osk.index("void NanoMenu::oskTouchAt("):osk.index("// Navigation: geometric")]
+        self.assertIn("else if (mTouchWasDown) oskARelease();", frame)
+        self.assertIn("if (tap) oskAPress();", at)
+        self.assertNotIn("oskActivateKey(", at)
 
     def test_every_letter_of_the_menus_latin_languages(self):
         # The board oskPickLayout gives each of Nano's languages; Romanian is typed on the same one.

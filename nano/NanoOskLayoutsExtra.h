@@ -418,7 +418,15 @@ static const OskShiftPair kOskShiftPairs[] = {
     {0x0E37, 0x0E4C}, {0x0E17, 0x003F}, {0x0E21, 0x0E12}, {0x0E43, 0x0E2C}, {0x0E1D, 0x0E26},
 };
 
-static inline uint32_t oskShiftedCp(uint32_t cp) {
+// The Thai number row has the digits; Shift gives the letters a Thai keyboard has there, 0 to 9, each on its
+// usual key. The three whose keys are not here (two beside the 0, one shifted) are on 2, 3 and 1.
+static const uint32_t kOskThaiNumberRow[10] = {
+    0x0E08, 0x0E39, 0x0E02, 0x0E0A, 0x0E20, 0x0E16, 0x0E38, 0x0E36, 0x0E04, 0x0E15,
+};
+
+// What the key that types CP on the keyboard KB types with Shift on.
+static inline uint32_t oskShiftedCp(const OskKeyboard* kb, uint32_t cp) {
+    if (kb == &kKb_thai && cp >= '0' && cp <= '9') return kOskThaiNumberRow[cp - '0'];
     if (cp < 0x80) return cp;
     for (const OskShiftPair& p : kOskShiftPairs) if (p.base == cp) return p.shifted;
     return cp;

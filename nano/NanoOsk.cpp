@@ -787,7 +787,7 @@ void NanoMenu::oskActivateKey(const OskKey& key) {
     if (key.code > 0) {
         uint32_t cp = (uint32_t)key.code;
         if (key.caseFoldable && mOsk.shift != SHIFT_OFF) cp = toUpperCp(cp);
-        else if (mOsk.shift != SHIFT_OFF) cp = oskShiftedCp(cp);   // Korean, Thai and Arabic
+        else if (mOsk.shift != SHIFT_OFF) cp = oskShiftedCp(oskCurrentKb(), cp);   // Korean, Thai and Arabic
         oskInsertCp(cp);
         if (mOsk.shift == SHIFT_ON) mOsk.shift = SHIFT_OFF; // one-shot shift
     }
@@ -904,8 +904,9 @@ void NanoMenu::oskTouchFrame() {
     if (ny < 0.0f) ny = 0.0f; else if (ny > 1.0f) ny = 1.0f;
     float px = nx * (float)mWidth;
     float py = ny * (float)mHeight;
-    bool tap = (mTouchDown && !mTouchWasDown);   // press edge only presses a key
+    bool tap = (mTouchDown && !mTouchWasDown);   // the press edge
     if (mTouchDown) oskTouchAt(px, py, tap);
+    else if (mTouchWasDown) oskARelease();   // a key with a popup types as the finger lifts (oskTouchAt)
     // A key that closed the keyboard: its release must not reach the screen behind.
     if (tap && (mOsk.closing || !mOskActive)) mTouchPressUsed = true;
     mTouchWasDown = mTouchDown;
@@ -958,8 +959,8 @@ void NanoMenu::oskTouchAt(float px, float py, bool tap) {
         if (tap) oskCycleLanguage(1);
         return;
     }
-    // Grid keys: the press edge presses the key under the finger; a slide after it
-    // only moves the focus along.
+    // Grid keys: the press edge presses the key under the finger as A does, so holding one with a popup
+    // opens it (oskTick) and a tap types as the finger lifts; a slide after it only moves the focus along.
     const OskKeyboard* kb = oskCurrentKb();
     for (int r = 0; r < kb->rowCount; r++) {
         const OskRow& rr = kb->rows[r];
@@ -972,7 +973,7 @@ void NanoMenu::oskTouchAt(float px, float py, bool tap) {
                 mOsk.focusRow = r;
                 mOsk.focusCol = c;
                 mDisplayDirty = true;
-                if (tap) oskActivateKey(k);
+                if (tap) oskAPress();
                 return;
             }
         }
@@ -1483,9 +1484,9 @@ void NanoMenu::renderOsk() {
         } else {
             text = key.label ? key.label : "";
             if (mOsk.shift != SHIFT_OFF) {   // what the key types now
+                const uint32_t shifted = oskShiftedCp(kb, (uint32_t)key.code);
                 if (key.caseFoldable) text = utf8Upper(text);
-                else if (oskShiftedCp((uint32_t)key.code) != (uint32_t)key.code)
-                    text = utf8Encode(oskShiftedCp((uint32_t)key.code));
+                else if (shifted != (uint32_t)key.code) text = utf8Encode(shifted);
             }
             scale = (utf8Len(text) >= 2 ? 1.35f : 1.85f) * b.ks;
             if (focused) { tr = kFocTxtR; tg = kFocTxtG; tb = kFocTxtB; }
