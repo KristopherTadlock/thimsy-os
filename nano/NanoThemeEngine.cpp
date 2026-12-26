@@ -2239,6 +2239,7 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
 // One gamelist.xml and the roms its <path> entries can match.
 struct NanoMenu::EsdeGamelistInput {
     std::string path;
+    bool platform = false;   // the platform's own gamelist, read first (gamelistsInReadOrder)
     std::unordered_map<std::string, std::string> byRel, byBase;
     std::unordered_map<std::string, int> baseCount;
 };
@@ -2323,7 +2324,12 @@ struct NanoMenu::EsdeGamelistPool {
             }
             Result r;
             r.id = job.id;
-            for (const auto& in : job.inputs) parse(in, &r.meta);
+            size_t platformGames = 0;
+            for (const auto& in : job.inputs) {
+                parse(in, &r.meta);
+                if (in.platform) platformGames = r.meta.size();
+            }
+            android::esdesys::keepPlatformTexts(&r.meta, platformGames);
             { std::lock_guard<std::mutex> lk(mu); done.push_back(std::move(r)); }
             doneCv.notify_all();
             FrameFlag::wake();   // esdeGamelistAdopt applies it on the next frame
@@ -2417,7 +2423,8 @@ void NanoMenu::esdeEnsureGamelistLoaded(int sysIdx, int mode) {
         if (!sysName.empty()) paths.push_back(esdeDataDir() + "/gamelists/" + sysName + "/gamelist.xml");
     }
     // W40-D10: the platform's own gamelist for this folder (Linux's PortMaster ports, each port's
-    // gameinfo.xml merged in) first, so ES-DE's entries, read after it, win for a game both list.
+    // gameinfo.xml merged in) first, so ES-DE's entries, read after it, win for a game both list
+    // (the texts they lack stay the platform's: keepPlatformTexts).
     // None on Android, where this adds only platformGamelistFor's empty-map check.
     const std::string platformGl = platformGamelistFor(sysIdx);
     if (!platformGl.empty()) paths = android::esdesys::gamelistsInReadOrder(paths, platformGl);
@@ -2467,6 +2474,7 @@ NanoMenu::EsdeGamelistInput NanoMenu::esdeGamelistInput(int sysIdx, const std::s
     // The platform's own gamelist (W40-D10) is for every game of the system, its <path>s relative
     // to its own folder, not to an ES-DE folder.
     if (path == platformGamelistFor(sysIdx)) {
+        in.platform = true;
         for (const auto& r : sys.roms) {
             const std::string rel = android::esdesys::gamelistRelPath(path, r);
             if (!rel.empty()) in.byRel[rel] = r;

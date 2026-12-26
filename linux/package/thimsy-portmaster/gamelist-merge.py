@@ -62,7 +62,9 @@ def parse_xml(path: Path, limit: int):
     checker.EntityDeclHandler = refuse_doctype
     try:
         checker.Parse(data, True)
-    except expat.ExpatError as e:
+    except (expat.ExpatError, ValueError, LookupError) as e:
+        # ValueError and LookupError: an encoding the parser cannot read
+        # (GBK, Shift-JIS). One port's file must not end the whole merge.
         raise ET.ParseError(str(e)) from e
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True,
                                                  insert_pis=True))
@@ -98,49 +100,62 @@ def script_named(game):
 
 def squashed(name):
     """A script or folder name for matching a port to its folder:
-    "Stardew Valley" and "stardewvalley" are the same port."""
-    return re.sub(r"[^a-z0-9]", "", name.lower())
+    "Stardew Valley" and "stardewvalley" are the same port. Letters of every
+    alphabet count, or all Japanese names would be the same one."""
+    return "".join(c for c in name.casefold() if c.isalnum())
 
 
 def gameinfo_index(ports: Path):
     """Every <folder>/gameinfo.xml under ports, by squashed folder name and
-    by the script its <path> names (a folder need not be named for its
-    script at all). Unreadable files are indexed by folder only, so the
-    merge can still report them against their port."""
-    by_folder = {}
-    by_path = {}
+    by the scripts its <path>s name, in any case (a folder need not be named
+    for its script at all). Unreadable files are indexed by folder only, so
+    the merge can still report them against their port."""
+    by_folder = {}   # squashed folder name -> (gameinfo.xml, its scripts:
+                     # "" for a game without a <path>, None if unreadable)
+    by_path = {}   # the name without its case -> [(the name, gameinfo.xml)]
     try:
         children = sorted(ports.iterdir())
     except OSError:
         return by_folder, by_path
     for folder in children:
-        if not folder.is_dir():
-            continue
         info = folder / "gameinfo.xml"
-        if not info.is_file():
+        # os.path's: False, not an error, for a folder that may not be read.
+        if not os.path.isfile(info):
             continue
-        by_folder.setdefault(squashed(folder.name), info)
         try:
-            root = parse_xml(info, MAX_GAMEINFO)
+            names = [script_named(game)
+                     for game in games_in(parse_xml(info, MAX_GAMEINFO))]
         except (ET.ParseError, OSError):
-            continue
-        for game in games_in(root):
-            name = script_named(game)
+            names = None
+        by_folder.setdefault(squashed(folder.name), (info, names))
+        for name in names or ():
             if name:
-                by_path.setdefault(name, info)
+                by_path.setdefault(name.casefold(), []).append((name, info))
     return by_folder, by_path
 
 
 def gameinfo_for(ports: Path, script: Path, index):
-    """The port's gameinfo.xml: the one whose <path> names the script, else
-    in the folder named for the script (any case or spacing), else beside
-    the script as <stem>.gameinfo.xml."""
+    """The port's gameinfo.xml: the one whose <path> names the script, or in
+    the folder named for the script (any case or spacing), else beside the
+    script as <stem>.gameinfo.xml. The script's own folder goes before
+    another's claim, as a port made from another's files can still name that
+    other's script; only where the own file is for other scripts alone does
+    another folder that spells this one exactly go first."""
     by_folder, by_path = index
-    if script.name in by_path:
-        return by_path[script.name]
-    info = by_folder.get(squashed(script.stem))
-    if info is not None:
-        return info
+    own = squashed(script.stem)
+    found = []   # (rank, gameinfo.xml), the lowest rank wins
+    for name, info in by_path.get(script.name.casefold(), ()):
+        exact = name == script.name
+        if own and squashed(info.parent.name) == own:
+            found.append((0 if exact else 1, info))
+        else:
+            found.append((2 if exact else 4, info))
+    if own and own in by_folder:
+        info, names = by_folder[own]
+        # Unreadable, it is still the port's: reported, and the port bare.
+        found.append((1 if names is None or "" in names else 3, info))
+    if found:
+        return min(found, key=lambda f: f[0])[1]
     beside = ports / (script.stem + ".gameinfo.xml")
     return beside if beside.is_file() else None
 
@@ -203,6 +218,8 @@ def fields_from(info: Path, script: Path, ports: Path):
     games = games_in(parse_xml(info, MAX_GAMEINFO))
     if len(games) > 1:
         games = ([g for g in games if script_named(g) == script.name]
+                 or [g for g in games
+                     if script_named(g).casefold() == script.name.casefold()]
                  or [g for g in games if not script_named(g)])
     if not games:
         return {}
