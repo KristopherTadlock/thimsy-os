@@ -16,33 +16,27 @@
 
 // The firmware Http (platform/seams/Http.h; CU-HTTP-SEAM): the fetch commands Nano's shared code ran
 // before the seam, with the same programs and the same arguments in the same order. Today's callers
-// and the command each one ran:
+// and the command each one runs:
 //
-//   NanoHls.cpp fetchText          /system/bin/curl -s -f -L --max-time 15 -A gammaos-nano-iptv
+//   NanoHls.cpp fetchText          /system/bin/curl -s -g -f -L --max-time 15 -A gammaos-nano-iptv
 //                                    -w <kFinalUrlMark>%{url_effective} URL
-//   NanoHls.cpp appendBytes        /system/bin/curl -s -f -L --max-time N [--http0.9 -H Icy-MetaData: 0]
+//   NanoHls.cpp appendBytes        /system/bin/curl -s -g -f -L --max-time N [--http0.9 -H Icy-MetaData: 0]
 //                                    [-r a-b] -A gammaos-nano-iptv URL
-//   NanoIcyDemux.cpp probe         /system/bin/curl -s -f -L --max-time 8 --http0.9 -H Icy-MetaData: 0
+//   NanoIcyDemux.cpp probe         /system/bin/curl -s -g -f -L --max-time 8 --http0.9 -H Icy-MetaData: 0
 //                                    -r 0-8191 -A gammaos-nano-radio URL
-//   NanoMenuIptv/Radio list        /system/bin/curl -s -f -L --max-time 30 -A gammaos-nano-<x> -o DST URL
+//   NanoMenuIptv/Radio list        /system/bin/curl -s -g -f -L --max-time 30 -A gammaos-nano-<x> -o DST URL
 //                                    (NanoMediaFetch.h's fetchList)
+//   NanoSetupTzLookup.h lookup     /system/bin/curl -s -g --max-time 6 URL     (followRedirects false)
+//   NanoMenuEsdeMenu themes        /system/bin/gammaos-net download URL DST    (systemNetwork)
 //
-// The sites had neither -f (Request::failOnError) nor -w (Request::wantFinalUrl): those came later.
-//
-//   NanoMenuEsdeMenu themes        /system/bin/gammaos-net download URL DST   (systemNetwork)
-//
-// The table also keeps the two shapes it was written for whose sites have not moved onto the seam:
-//
-//   NanoMenuSetupWizard lookup     curl -s --max-time 6 URL              (followRedirects false)
-//   NanoMenuPS3Menu clock          curl -sI --max-time 8 URL              (headOnly, followRedirects false)
-//
-// The setup wizard's time-zone lookup still runs curl through popen, and the clock's is the Clock
-// seam's own (platform/firmware/Clock.cpp, platform/seams/Clock.h).
+// The sites had neither -f (Request::failOnError) nor -w (Request::wantFinalUrl) nor -g (curlArgv):
+// those came later. Nobody asks for headOnly (curl -sI) today: the clock's fetch is the Clock seam's
+// own (platform/firmware/Clock.cpp).
 //
 // The sites ran curl through popen with the words shell-quoted ("... 2>/dev/null"); here the same
 // words go to execv without the shell, stdout to a pipe and stderr to /dev/null (or the diagnostics
-// file). The shell only split the words, so curl sees the same argument vector; the setup and clock
-// sites' bare "curl" was /system/bin/curl on Android's PATH.
+// file). The shell only split the words, so curl sees the same argument vector; the setup site's bare
+// "curl" was /system/bin/curl on Android's PATH.
 
 #define LOG_TAG "GammaOSNano"
 
@@ -51,11 +45,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <string>
@@ -71,12 +68,15 @@ namespace {
 constexpr const char* kCurl = "/system/bin/curl";
 constexpr const char* kNetHelper = "/system/bin/gammaos-net";
 constexpr int kPollMs = 100;  // how often a running program is checked for a cancel
+constexpr int64_t kStopMs = 2000;  // how long a stopped program has to end before it is killed
 // Before the final address curl prints behind the body (-w) for Request::wantFinalUrl.
 constexpr const char* kFinalUrlMark = "\nthimsy-final-url:";
 
 // curl's words for `r`, in the order the fetch sites wrote them. `outPath` non-empty adds -o.
+// -g: the URL is one address, as libcurl takes it on Linux. Without it the curl program reads [] and {}
+// as ranges and lists, and refuses a channel whose address has "?device=[DEVICE_ID]" (exit 3).
 std::vector<std::string> curlArgv(const Request& r, const std::string& outPath) {
-    std::vector<std::string> a = {kCurl, r.headOnly ? "-sI" : "-s"};
+    std::vector<std::string> a = {kCurl, r.headOnly ? "-sI" : "-s", "-g"};
     if (r.failOnError) a.push_back("-f");
     if (r.followRedirects) a.push_back("-L");
     if (r.timeoutSec > 0) {
@@ -111,7 +111,10 @@ struct Child {
 
 // Starts argv[0] with argv. pipeOut: its stdout to a pipe (Child::out); otherwise to the
 // diagnostics file (or /dev/null). stderr to the diagnostics file (or /dev/null), as "2>/dev/null"
-// did. Only async-signal-safe calls between fork and exec.
+// did. The program leads its own process group, so a stop reaches what it started too (stopGroup), and
+// runs at the normal priority: a worker started from the render thread has that thread's real-time one
+// (NanoThreadPriority.h), and gammaos-net starts a whole Java runtime. Only async-signal-safe calls
+// between fork and exec.
 bool spawn(const std::vector<std::string>& argv, bool pipeOut, const std::string& diagLog, Child* c) {
     std::vector<char*> cargv;
     cargv.reserve(argv.size() + 1);
@@ -132,6 +135,10 @@ bool spawn(const std::vector<std::string>& argv, bool pipeOut, const std::string
         return false;
     }
     if (pid == 0) {
+        setpgid(0, 0);
+        const sched_param sp = {};
+        sched_setscheduler(0, SCHED_OTHER, &sp);
+        setpriority(PRIO_PROCESS, 0, 0);
         const int err = open(errPath, errFlags, 0644);
         if (pipeOut) {
             dup2(fds[1], STDOUT_FILENO);
@@ -145,10 +152,36 @@ bool spawn(const std::vector<std::string>& argv, bool pipeOut, const std::string
         execv(cargv[0], cargv.data());
         _exit(127);
     }
+    setpgid(pid, pid);  // here too: whichever of the two runs first, the group is there for a stop
     if (pipeOut) close(fds[1]);
     c->pid = pid;
     c->out = pipeOut ? fds[0] : -1;
     return true;
+}
+
+int64_t nowMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+// Whether the program has ended. It stays unreaped, so its pid and its group cannot be another's yet.
+bool hasEnded(pid_t pid) {
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    if (waitid(P_PID, static_cast<id_t>(pid), &si, WEXITED | WNOHANG | WNOWAIT) != 0) return errno != EINTR;
+    return si.si_pid == pid;
+}
+
+// Ends the program and everything it started: SIGTERM, then SIGKILL once it has ended or kStopMs have
+// passed. gammaos-net is a script around app_process, which does not end on SIGTERM while it waits in
+// a binder call (NanoMenuPS3Menu.cpp's nanoCaptureCmd met that); and a part of it left running would
+// rename its file over one fetched later.
+void stopGroup(pid_t pid) {
+    kill(-pid, SIGTERM);
+    const int64_t end = nowMs() + kStopMs;
+    while (!hasEnded(pid) && nowMs() < end) usleep(5000);
+    kill(-pid, SIGKILL);
 }
 
 // Waits for the program and returns its exit status (-1 when it did not exit normally). early: the
@@ -160,7 +193,7 @@ int finish(Child* c, bool early) {
         c->out = -1;
     }
     if (c->pid <= 0) return -1;
-    if (early) kill(c->pid, SIGTERM);
+    if (early) stopGroup(c->pid);
     int status = 0;
     while (waitpid(c->pid, &status, 0) < 0 && errno == EINTR) {
     }

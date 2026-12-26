@@ -481,6 +481,10 @@ hl_bin = $(HL_O)/bin/$(1)
 HL_TESTS += fake_http_test
 hl_extra_fake_http_test := $(HL_O)/obj/platform/host/Http.o $(HL_O)/obj/platform/host/FileOps.o
 $(call hl_bin,fake_http_test): NANOCOMPAT_ASAN_LIBS += -lcurl
+# The firmware's Http, alone: the test's own __wrap_execv runs a shell script in place of curl and
+# gammaos-net, so the shell gate is not linked.
+HL_TESTS += firmware_http_test
+hl_objs_firmware_http_test := $(HL_O)/obj/platform/firmware/Http.o
 # The fake PDF renderer (CU-PDF), linked into its own test only.
 HL_TESTS += fake_pdf_test
 hl_extra_fake_pdf_test := $(HL_O)/obj/platform/host/Pdf.o
