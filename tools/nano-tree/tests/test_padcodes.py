@@ -314,6 +314,7 @@ HID_GENERIC = {
     (0x2DC8, 0x6101): "NintendoPrint", (0x2DC8, 0x301B): "XInput", (0x2DC8, None): "Standard",
     (0x0F0D, 0x00C1): "DirectInput", (0x1532, 0x1004): "DirectInput", (0x1532, 0x1007): "DirectInput",
     (0x1532, 0x1009): "DirectInput", (0x1532, 0x100A): "DirectInput",
+    (0x2E95, 0x7725): "DirectInput",
     (0x054C, None): "Standard", (0x057E, None): "Standard",
 }
 

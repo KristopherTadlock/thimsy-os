@@ -202,7 +202,8 @@ inline bool padCodesFromPhys(std::string_view phys, PadCodes* out) {
 // The family of a pad hid-generic drives. hid-input.c gives its button n the code 303 + n, so the maker's
 // numbering decides. Most number them as Android's Generic.kl reads them (bottom 1, right 2, left 4, top 5:
 // 304, 305, 307, 308), which is XInput. The exceptions:
-//   - the pads AOSP has another layout for: 8BitDo's SN30 Pro, the HORIPAD S and four Razer Raiju ids;
+//   - the pads AOSP has another layout for: 8BitDo's SN30 Pro, the HORIPAD S, the Scuf Vantage and four
+//     Razer Raiju ids;
 //   - 8BitDo's others, which number by their print, and it prints both Nintendo's letters and Xbox's: the
 //     Ultimate 2C over Bluetooth (301b) has Xbox's, and the Cube reads it through Generic.kl, so it is taken
 //     as XInput; the rest are read as gamepad.rst says until one is read (controls.md check C-5);
@@ -217,6 +218,7 @@ inline PadCodes hidGenericCodes(int vendor, int product) {
             return product == 0x1004 || product == 0x1007 || product == 0x1009 || product == 0x100a
                            ? PadCodes::DirectInput
                            : PadCodes::XInput;
+        case 0x2e95: return product == 0x7725 ? PadCodes::DirectInput : PadCodes::XInput;
         case 0x054c:
         case 0x057e: return PadCodes::Standard;
         default: return PadCodes::XInput;

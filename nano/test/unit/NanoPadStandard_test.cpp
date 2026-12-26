@@ -179,7 +179,8 @@ TEST(PadStandard, An8BitDoPadWithANintendoPrint) {
 // The left button first, then the bottom, right and top: L1 is 308, which is a face button elsewhere.
 TEST(PadStandard, APadInDirectInputOrder) {
     static const int kPads[][2] = {
-            {0x0f0d, 0x00c1}, {0x1532, 0x1004}, {0x1532, 0x1007}, {0x1532, 0x1009}, {0x1532, 0x100a}};
+            {0x0f0d, 0x00c1}, {0x1532, 0x1004}, {0x1532, 0x1007}, {0x1532, 0x1009}, {0x1532, 0x100a},
+            {0x2e95, 0x7725}};
     for (const auto& id : kPads) {
         SCOPED_TRACE(id[1]);
         const PadCodes c = padCodesFor(3, id[0], id[1], "hid-generic", "");
