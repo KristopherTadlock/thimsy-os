@@ -103,6 +103,12 @@ class CommittedTree(unittest.TestCase):
         self.assertEqual(t["thimsy_rk3566_hw"].fragments[:3], ["common", "hw-common", "hw-rk3566"])
         self.assertIn("generated/rk3566/defconfig.fragment", t["thimsy_rk3566_hw"].fragments)
 
+    def test_the_dev_hardware_pack_is_the_release_ones_twin(self):
+        # CU-FIRST-BOOT-15: a test card differs from a release card in its tier only.
+        dev, rel = self.tree.targets["thimsy_rk3566_hw_dev"], self.tree.targets["thimsy_rk3566_hw"]
+        self.assertEqual(dev.fragments, rel.fragments)
+        self.assertEqual((dev.sdk_from + "_release", dev.publish), (rel.sdk_from, False))
+
     def board_devices(self):
         """board/<family>/devices/<id>.json, as {family: [(id, document)]}."""
         out = {}
