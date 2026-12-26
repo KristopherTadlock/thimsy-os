@@ -1881,7 +1881,7 @@ private:
     int mBatteryPollTicks;    // frames until next sysfs read
     int mVolumePollTicks = 0;  // frames until next volume-prop resync (DSi status-bar icon)
 
-    // Network state (cached, refreshed from netPollThreadFunc at ~0.5 Hz).
+    // Network state (cached, refreshed from netPollThreadFunc every 2 to 8 s).
     // All fields are guarded by mNetStateMutex; copy into locals before use.
     std::mutex mNetStateMutex;
     WifiLevel mWifiLevel;
@@ -1899,7 +1899,7 @@ private:
     // after mSession is wired up; joined from the dtor.
     std::thread mNetPollThread;
     bool mNetPollThreadRunning;
-    bool mNetPollExitRequested;
+    std::atomic<bool> mNetPollExitRequested;   // set at the start of ~NanoMenu
 
     // Frame timing
     int64_t mLastFrameNs;  // monotonic clock from previous frame
@@ -7142,6 +7142,7 @@ private:
     int64_t mWifiLastScanMs;
     std::atomic<int> mWifiScanInProgress;   // the running scan's number, 0 = none
     std::atomic<int> mWifiToggling{0};      // the radio switch under way, 0 = none
+    std::atomic<int> mWifiSwitches{0};      // switches begun so far, for the net poll
     bool mWifiListDirty;            // bg thread produced a fresh list; render should re-read
     std::mutex mWifiListMutex;
     std::string mWifiStatusMsg;

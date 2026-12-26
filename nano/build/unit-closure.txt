@@ -134,6 +134,7 @@ menu_a_sys_test	-	-
 NanoMenuSounds_test	-	-
 NanoSvg_test	-	-
 NanoNetLists_test	-	-
+NanoNetPoll_test	-	-
 NanoOrientToken_test	NanoJson.cpp	-
 NanoOskText_test	-	-
 OverlayLayer_test	-	-

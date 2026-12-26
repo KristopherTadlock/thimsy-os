@@ -1,17 +1,16 @@
 /*
  * Copyright (C) 2026 GammaOS
  *
- * NanoMenuNet: WiFi + Bluetooth HUD for the XMB top bar. Polls the
- * framework services from a background thread at ~0.5 Hz via `cmd wifi`
- * and `cmd bluetooth_manager`, then renders two small icons next to the
- * battery indicator.
+ * NanoMenuNet: WiFi + Bluetooth HUD for the XMB top bar. A background
+ * thread reads the state every 2 to 8 s, from the file Android's
+ * NanoNetBridge writes or through nanoplat::Network, and two small icons
+ * are drawn next to the battery indicator.
  *
- * We cannot call into Wifi/Bluetooth AIDL from the bootanim SELinux
- * domain (the service managers refuse the lookup), but the binder
- * `cmd` shell-out path is allowed. The calls are slow (100 ms cold,
- * 10 ms steady-state) and blocking, so they have to live off the
- * render thread -- spikes on the render thread cause visible
- * XMB scroll judder.
+ * Without the bridge the reads are `cmd` shell-outs (Android, whose
+ * bootanim SELinux domain is refused the Wifi/Bluetooth AIDL) or
+ * questions to daemons (Linux). They can take seconds, so they have to
+ * live off the render thread -- spikes on the render thread cause
+ * visible XMB scroll judder.
  */
 
 #define LOG_TAG "GammaOSNano"
@@ -30,6 +29,7 @@
 #include <log/log.h>
 
 #include "NanoMenu.h"
+#include "NanoNetPoll.h"
 #include "NanoPlatform.h"
 
 namespace android {
@@ -59,28 +59,23 @@ void NanoMenu::netPollThreadFunc() {
     nanoplat::get().net->autoEnableWifi();
     // First tick happens immediately so the HUD has something other
     // than "Unknown" within a few hundred ms of the XMB drawing.
-    int64_t nextPollMs = 0;
-    int64_t curIntervalMs = 2000;   // adaptive: 2s active, backs off to 8s when idle
+    nanonetpoll::Pace pace;   // 2s active, backs off to 8s when idle
+    nanonetpoll::Unanswered wifiMissed, btMissed;
     while (!mNetPollExitRequested) {
         int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();
-        if (nowMs < nextPollMs) {
-            // While backed off (interval > 2s), still poll right away if the user
-            // just became active or opened a wifi/bt screen, so those never inherit a
-            // stale multi-second gap. Otherwise keep the ~10Hz wait poll.
-            // nowMs (steady_clock ms) shares CLOCK_MONOTONIC with the uptimeMillis()
-            // that stamps mLastInputMs, so the difference is a valid idle duration.
-            bool wantNow = curIntervalMs > 2000 &&
-                (nowMs - mLastInputMs < 60000
-                 || mMenuState == MENU_WIFI || mMenuState == MENU_BT);
-            if (!wantNow) {
-                usleep(100 * 1000);
-                continue;
-            }
+        // While backed off (longer than 2s), still poll right away if the user just
+        // became active or opened a wifi/bt screen, so those never inherit a stale
+        // multi-second gap. Otherwise keep the ~10Hz wait poll.
+        // nowMs (steady_clock ms) shares CLOCK_MONOTONIC with the uptimeMillis()
+        // that stamps mLastInputMs, so the difference is a valid idle duration.
+        if (!pace.due(nowMs, nowMs - mLastInputMs < 60000
+                             || mMenuState == MENU_WIFI || mMenuState == MENU_BT)) {
+            usleep(100 * 1000);
+            continue;
         }
-        // nextPollMs is (re)armed at the END of the tick from curIntervalMs, which
-        // the change-detect block adapts (snappy 2s when active/changed, geometric
-        // backoff to 8s when idle and stable).
+        const int wifiSwitches = mWifiSwitches;   // read first: toggleWifiRadio sets it last
+        const bool wifiSwitching = mWifiToggling != 0;
 
         // --- Network state --------------------------------------------
         WifiLevel wifiLevel = kWifiLevel_Unknown;
@@ -155,26 +150,42 @@ void NanoMenu::netPollThreadFunc() {
             btLevel = static_cast<BtLevel>(b);
         }
 
-        // Bluetooth was just switched from the chooser: the radio takes a moment to follow, so the
-        // chosen state stands until the radio reports it.
-        if (btLevel != kBtLevel_Unknown) {
-            const int64_t t = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch()).count();
-            if (t < mBtWantUntilMs.load()) {
-                const bool wantOn = mBtWant.load() == 1;
-                if ((btLevel != kBtLevel_Off) != wantOn) {
-                    btLevel = wantOn ? kBtLevel_On : kBtLevel_Off;
-                    btConnected = 0;
-                } else {
-                    mBtWantUntilMs = 0;
-                }
-            }
-        }
+        if (mNetPollExitRequested) break;   // ~NanoMenu waits for this thread
 
         bool wifiChanged = false;
         bool btChanged = false;
         {
             std::lock_guard<std::mutex> lock(mNetStateMutex);
+            const bool wifiAnswered = wifiLevel != kWifiLevel_Unknown;
+            const bool btAnswered = btLevel != kBtLevel_Unknown;
+            if (wifiMissed.keepLast(wifiAnswered)) {
+                wifiLevel = mWifiLevel;
+                wifiBars = mWifiBars;
+                wifiSsid = mWifiSsid;
+            }
+            // Bluetooth was just switched from the chooser: the radio takes a moment to follow, so the
+            // chosen state stands until the radio reports it. Asked under the lock: the chooser sets
+            // its choice before it takes it, so a look from before the switch does not undo it.
+            int64_t btWantUntil = mBtWantUntilMs.load();
+            const int64_t t = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+            const bool btWantOn = mBtWant.load() == 1;
+            const bool btKeep = btMissed.keepLast(btAnswered);
+            switch (nanonetpoll::btChoice(t < btWantUntil, btWantOn, btAnswered, btLevel != kBtLevel_Off)) {
+            case nanonetpoll::BtChoice::Stands:
+                btLevel = btWantOn ? kBtLevel_On : kBtLevel_Off;
+                btConnected = 0;
+                break;
+            case nanonetpoll::BtChoice::Reached:
+                mBtWantUntilMs.compare_exchange_strong(btWantUntil, 0);   // not a newer choice's
+                break;
+            case nanonetpoll::BtChoice::None:
+                if (btKeep) {
+                    btLevel = mBtLevel;
+                    btConnected = mBtConnectedCount;
+                }
+                break;
+            }
             if (mWifiSsid != wifiSsid || mWifiLevel != wifiLevel) {
                 wifiChanged = true;
             }
@@ -182,7 +193,8 @@ void NanoMenu::netPollThreadFunc() {
                 btChanged = true;
             }
             mWifiLevel = wifiLevel;
-            if (wifiLevel != kWifiLevel_Unknown) mWifiRadioOn = (wifiLevel != kWifiLevel_Off);
+            if (nanonetpoll::tellsWifiRadio(wifiAnswered, wifiSwitching, wifiSwitches, mWifiSwitches))
+                mWifiRadioOn = (wifiLevel != kWifiLevel_Off);
             mWifiBars = wifiBars;
             mWifiSsid = wifiSsid;
             mBtLevel = btLevel;
@@ -194,15 +206,14 @@ void NanoMenu::netPollThreadFunc() {
         // after a connect-saved, BT device connected/disconnected),
         // refresh the list so the "(Connected)" marker moves in real
         // time instead of waiting for the next user input or the
-        // 3-second post-switch scan tick. We go through the scan thread
-        // for Wi-Fi so its internal mScanInProgress flag is respected
-        // (avoids two concurrent cmd-wifi shell-outs); refreshBtList()
-        // is cheap enough to call directly.
+        // 3-second post-switch scan tick. Both go through their scan
+        // thread, which runs once at a time: reading a list can take
+        // seconds, and ~NanoMenu waits for this thread.
         if (wifiChanged && mMenuState == MENU_WIFI) {
             startWifiScanAsync();
         }
         if (btChanged && mMenuState == MENU_BT) {
-            refreshBtList();
+            startBtScanAsync();
         }
         if (btChanged && mPs3DlgActive && mPs3DlgBtRows) {
             btWizRefreshBondedAsync();
@@ -221,14 +232,9 @@ void NanoMenu::netPollThreadFunc() {
         // cross-thread read here; an aligned 64-bit load does not tear on aarch64).
         bool onNetScreen = (mMenuState == MENU_WIFI || mMenuState == MENU_BT);
         int64_t idleMs = nowMs - mLastInputMs;   // nowMs is CLOCK_MONOTONIC ms, same as mLastInputMs
-        if (wifiChanged || btChanged || onNetScreen || idleMs < 60000) {
-            curIntervalMs = 2000;
-        } else {
-            curIntervalMs = (curIntervalMs < 4000) ? 4000 : 8000;   // 2s -> 4s -> 8s
-        }
-        nextPollMs = nowMs + curIntervalMs;
-        (void)wifiChanged;
-        (void)btChanged;
+        pace.looked(std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count(),
+                    wifiChanged || btChanged || onNetScreen || idleMs < 60000);   // else 2s -> 4s -> 8s
     }
     ALOGI("GammaOS Nano: net poll thread exit");
 }
@@ -312,7 +318,6 @@ float NanoMenu::renderNetworkIndicators(float startX, float rowY, float rowH,
     // never blocks the worker thread.
     WifiLevel wifi;
     int wifiBars;
-    std::string wifiSsid;
     BtLevel bt;
     int btConnected;
     bool ready;
@@ -320,7 +325,6 @@ float NanoMenu::renderNetworkIndicators(float startX, float rowY, float rowH,
         std::lock_guard<std::mutex> lock(mNetStateMutex);
         wifi = mWifiLevel;
         wifiBars = mWifiBars;
-        wifiSsid = mWifiSsid;
         bt = mBtLevel;
         btConnected = mBtConnectedCount;
         ready = mNetPollInitialised;

@@ -1204,6 +1204,7 @@
   "NanoMenuNet.cpp": {
    "includes": [
     "nano:NanoMenu.h",
+    "nano:NanoNetPoll.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -6761,6 +6762,12 @@
     "nano:NanoNetLists.h"
    ]
   },
+  "test/unit/NanoNetPoll_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoNetPoll.h"
+   ]
+  },
   "test/unit/NanoOrientToken_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10938,6 +10945,12 @@
    }
   },
   "test/unit/NanoNetLists_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoNetPoll_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
