@@ -39854,17 +39854,18 @@ index 00000000000..3f3ed3325a9
 +}  // namespace nanostorage
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoStreamList.h b/frameworks/base/cmds/gammaos-nano/NanoStreamList.h
 new file mode 100644
-index 00000000000..e16fea486c5
+index 00000000000..dd0f96f2cbb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoStreamList.h
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,435 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
 +// The list behind Internet Radio and behind IPTV (NanoMenuRadio.cpp, NanoMenuIptv.cpp): an .m3u playlist
 +// from the Internet, kept on the device and fetched again once a day. What the two share: which address is
 +// asked, how the playlist is read and grouped, and when a new one takes the saved one's place: only when it
-+// has something to play, so a Wi-Fi login page or an error page never costs the player their stations.
++// has something to play, so a Wi-Fi login page or an error page never costs the player their stations. And
++// where the player's own address is kept when it is too long for its setting.
 +// Header only and plain C++, for the unit tests (test/unit/NanoStreamList_test.cpp).
 +#pragma once
 +
@@ -39883,6 +39884,8 @@ index 00000000000..e16fea486c5
 +#include <string>
 +#include <utility>
 +#include <vector>
++
++#include "NanoAtomicFile.h"
 +
 +namespace android {
 +namespace streamlist {
@@ -39906,6 +39909,11 @@ index 00000000000..e16fea486c5
 +
 +// The saved list, the name a new one arrives under, and the address the saved one came from.
 +struct Files { std::string list, tmp, marker; };
++
++// The three beside each other: "<base><ext>", that with ".tmp", and "<base>.url".
++inline Files filesAt(const std::string& base, const std::string& ext) {
++    return {base + ext, base + ext + ".tmp", base + ".url"};
++}
 +
 +inline std::string trimmed(const std::string& s) {
 +    const char* blank = " \t\r\n";
@@ -40110,13 +40118,18 @@ index 00000000000..e16fea486c5
 +    return !out->entries.empty();
 +}
 +
-+inline std::string readMarker(const std::string& path) {
++// The text of a file that holds one address.
++inline std::string readSmall(const std::string& path) {
 +    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
 +    if (fd < 0) return std::string();
 +    char buf[4096];
 +    const ssize_t n = read(fd, buf, sizeof(buf));
 +    close(fd);
-+    const std::string s(buf, n > 0 ? (size_t)n : 0);
++    return std::string(buf, n > 0 ? (size_t)n : 0);
++}
++
++inline std::string readMarker(const std::string& path) {
++    const std::string s = readSmall(path);
 +    const size_t e = s.find_last_not_of(" \t\r\n");
 +    return e == std::string::npos ? std::string() : s.substr(0, e + 1);
 +}
@@ -40131,6 +40144,71 @@ index 00000000000..e16fea486c5
 +    if (fd < 0) return;
 +    (void)!write(fd, url.c_str(), url.size());
 +    close(fd);
++}
++
++// ---- The player's own address ----
++//
++// Its setting is a property, which holds 91 bytes, and a provider's address with a login is often longer. A
++// longer one is the one line of a file that only Nano reads, and the setting holds that file's path. Any
++// other value is the address itself, as every value stored before this was.
++
++constexpr size_t kPropertyBytes = 91;   // PROPERTY_VALUE_MAX less its NUL
++constexpr size_t kMaxAddress = 2000;    // the Http seam takes less than 4000, the keyboard 4096
++
++struct AddressSetting { const char* key; const char* file; };
++inline constexpr AddressSetting kIptvAddress = {"persist.gammaos.nano.iptv.url", "/data/system/nano_iptv.address"};
++inline constexpr AddressSetting kRadioAddress = {"persist.gammaos.nano.radio.url", "/data/system/nano_radio.address"};
++
++// The address setting stored under KEY, or null for any other setting.
++inline const AddressSetting* addressSetting(const std::string& key) {
++    if (key == kIptvAddress.key) return &kIptvAddress;
++    if (key == kRadioAddress.key) return &kRadioAddress;
++    return nullptr;
++}
++
++// The longest text the setting KEY takes.
++inline size_t textLimit(const std::string& key) { return addressSetting(key) ? kMaxAddress : kPropertyBytes; }
++
++// The address a stored VALUE stands for. Empty when it names the file and that is gone or cut short.
++inline std::string addressOf(const AddressSetting& s, const std::string& value) {
++    if (value != s.file) return value;
++    std::string text = readSmall(s.file);
++    if (text.empty() || text.back() != '\n') return std::string();
++    text.pop_back();
++    return text;
++}
++
++// The address to ask for a stored VALUE: address()'s rules. Without its file the player's address is lost;
++// the value itself, which is no address, is then asked and refused, so that the player is told and does
++// not get the standard list without a word.
++inline std::string addressToAsk(const AddressSetting& s, const std::string& value, const char* standard) {
++    const std::string typed = addressOf(s, value);
++    return typed.empty() && value == s.file ? value : address(typed, standard);
++}
++
++// Saves the address the player typed (empty: the standard list). OLD is the stored value, STORE(value) puts
++// one in the setting and is false when it could not. The file is written before the setting names it, and
++// goes once the setting no longer does: it holds a login. False: the address in use stays as it is.
++template <class Store>
++bool saveAddress(const AddressSetting& s, const std::string& old, const std::string& typed, Store store) {
++    if (typed.size() <= kPropertyBytes) {
++        if (!store(typed)) return false;
++        unlink(s.file);
++        return true;
++    }
++    if (typed.size() > kMaxAddress || typed.find('\n') != std::string::npos) return false;
++    if (!atomicfile::writeFile(s.file, typed + "\n", kPrivate, atomicfile::Sync::Folder)) return false;
++    if (old == s.file || store(std::string(s.file))) return true;
++    unlink(s.file);
++    return false;
++}
++
++// An address on its settings row: a long one's beginning, so the row is never longer than it could be before.
++inline std::string rowText(const std::string& address) {
++    if (address.size() <= kPropertyBytes) return address;
++    size_t end = kPropertyBytes - 3;
++    while (end > 0 && ((unsigned char)address[end] & 0xC0) == 0x80) end--;   // never inside a character
++    return address.substr(0, end) + "...";
 +}
 +
 +struct Result {
