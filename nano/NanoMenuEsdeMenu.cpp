@@ -537,8 +537,9 @@ void NanoMenu::esdeReturnHome() {
         mOskPasswordMode = false; mOskPlaintext = false;
         mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr; nanoosk::wipe(mOskQuery);
     }
+    cancelFullScreenPickers();
     mPs3DlgActive = mPs3OptActive = mPs3DlgClosing = mPs3OptClosing = false;
-    mPs3WizActive = mPs3TzActive = mPs3LangActive = mPs3BrightSlider = false;
+    mPs3WizActive = mPs3BrightSlider = false;
     if (mGSearchActive) gsearchClose();
     if (mMenuState == MENU_WIFI) closeWifiScreen();
     else if (mMenuState == MENU_BT) closeBtScreen();

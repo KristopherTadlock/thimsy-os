@@ -2075,6 +2075,7 @@ void NanoMenu::overlayGoToLauncher() {
     }
     if (mPs3OptActive) closeXmbOpt();
     if (mPs3DlgActive) closePs3Dialog(false);
+    cancelFullScreenPickers();
     if (mGSearchActive) gsearchClose();
     if (mMpPlChooserActive) mpPlChooserCancel();
     if (mPvPlChooserActive) pvPlChooserCancel();
@@ -2146,6 +2147,9 @@ void NanoMenu::overlayHide() {
     // Hidden from outside (a power-hold, a kill) while an app's keyboard was up: answer it now, or
     // the bridge would wait for a fade that never renders and take no more requests.
     overlayCancelAppOsk();
+    // Hidden from outside (a power hold): the next raise is the Quick Menu, not the page left open, and
+    // the time zone globe's maps are the game's memory.
+    cancelFullScreenPickers();
     esdeBgVideoStop();   // no theme or game video (or its sound) over the app
     mAnbernicArmed = mAnbernicHeld = false;
     mAppsSummoned = false;

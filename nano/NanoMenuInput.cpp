@@ -2445,8 +2445,7 @@ void NanoMenu::functionHomeHeld() {
     if (mPvActive) closePhotoViewer();
     if (mPhotoMultiActive) photoMultiClose();
     if (mPdfActive) pdfClose();
-    if (mPs3TzActive) closeTimezoneGlobe(false);
-    if (mPs3LangActive) closeLanguagePicker(false);
+    cancelFullScreenPickers();
     if (mBiosDlgActive) biosDialogClose();
     if (mWifiManageActive) wifiManageClose();
     // What leaving these levels with Back frees.
@@ -2466,7 +2465,7 @@ void NanoMenu::functionHomeHeld() {
         mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr; nanoosk::wipe(mOskQuery);
     }
     mPs3DlgActive = mPs3OptActive = mPs3DlgClosing = mPs3OptClosing = false;
-    mPs3WizActive = mPs3TzActive = mPs3LangActive = mPs3BrightSlider = false;
+    mPs3WizActive = mPs3BrightSlider = false;
     if (mGSearchActive) gsearchClose();
     if (mMenuState == MENU_WIFI) closeWifiScreen();
     else if (mMenuState == MENU_BT) closeBtScreen();

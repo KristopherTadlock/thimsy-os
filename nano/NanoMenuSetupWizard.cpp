@@ -733,6 +733,9 @@ void NanoMenu::updateSetupTransition() {
 
     if (mSetupTransitionAlpha <= 0.0f) {
         // Switch step at midpoint, then fade in
+        // The globe is not drawn again: its maps and target (about 10 MB) go before the installing step,
+        // which is short of memory on a 1 GB device.
+        if (mSetupStep == SETUP_TIMEZONE) ps3globe::shutdown();
         mSetupStep = mSetupTransitionTarget;
         if (mSetupStep != SETUP_BIOS) mBiosDlgSetup = false;
 

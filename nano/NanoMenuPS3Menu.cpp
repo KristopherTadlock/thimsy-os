@@ -20166,10 +20166,9 @@ bool NanoMenu::setClockFromInternet() {
 }
 
 void NanoMenu::beginTzGlobeFade() {
-    // Warm up first: the globe textures load on the render thread on the first
-    // render (GL has no context here on the input thread), which spikes one frame.
-    // Hold on black through the warm-up so that spike isn't counted against the
-    // fade; renderTimezoneGlobe starts the 360ms fade once the globe is ready.
+    // Warm up first: the globe textures load on the first render, which spikes one
+    // frame. Hold on black through the warm-up so that spike isn't counted against
+    // the fade; renderTimezoneGlobe starts the 360ms fade after it.
     mTzGlobeWarmFrames = 0;
     mTzGlobeFadeStart = -1.0f;
     mTzSelOnOpen = mTzSelected;   // remember the applied zone so cancel can revert
@@ -20214,8 +20213,9 @@ void NanoMenu::closeTimezoneGlobe(bool apply) {
     // picker is closed (the globe only renders while mPs3TzActive, gated at the
     // renderTimezoneGlobe call site, so nothing samples these once it is false).
     // ps3globe re-inits lazily (2-frame warm-up) the next time the picker opens.
-    // Reclaims ~3MB that otherwise stayed resident forever after the first open.
-    if (ps3globe::ready()) ps3globe::shutdown();
+    // Reclaims ~8 MB of maps and a screen-sized target. Also after a start that
+    // failed, or the next open would not try again.
+    ps3globe::shutdown();
     // Snap the menu animation to settled so the item list draws immediately when
     // the globe was open across an mEffectTime wrap (defensive; the wrap guards in
     // renderPs3Xmb already handle the math).
@@ -20223,6 +20223,14 @@ void NanoMenu::closeTimezoneGlobe(bool apply) {
     mPs3SubAnimStart = -1.0f;
     mPs3CatAnimActive = false;
     mPs3AnimItem = (float)ps3CurSel();
+}
+
+// The Time Zone and System Language pages left without an answer: as Back leaves them, so the zone in
+// use is the selected one again (Daylight Saving sets the selected one), the language tried out goes
+// back, and the globe's memory is freed.
+void NanoMenu::cancelFullScreenPickers() {
+    if (mPs3TzActive) closeTimezoneGlobe(false);
+    if (mPs3LangActive) closeLanguagePicker(false);
 }
 
 // Move the zone selection (wrapping) and re-aim the globe at the new city. The
@@ -20421,14 +20429,16 @@ void NanoMenu::renderTimezoneGlobe() {
 
     // Warm-up: on the first open the three earth textures load on this thread on
     // the first render, which spikes one frame. Hold the screen on black (ap=0)
-    // until the globe is loaded AND one further clean frame has passed, then start
+    // until the maps are loaded AND one further clean frame has passed, then start
     // the 360ms fade from there so the load spike isn't charged against it (without
     // this the fade alpha leaps ~0->1 in the spike frame, i.e. it "just appears").
     float ap;
     if (mTzGlobeWarmFrames >= 0) {
         ap = 0.0f;
-        ps3globe::init();                 // load textures here on the render thread
-        if (ps3globe::ready() && ++mTzGlobeWarmFrames >= 2) {
+        ps3globe::init();                 // loads the maps before it returns
+        // Not only when it is ready(): on a GPU whose driver refuses the globe's shader the zone list
+        // still has to show, or this page, a step of the first setup too, would stay black.
+        if (++mTzGlobeWarmFrames >= 2) {
             mTzGlobeFadeStart = mEffectTime;   // begin the smooth fade now (post-spike)
             mTzGlobeWarmFrames = -1;
         }

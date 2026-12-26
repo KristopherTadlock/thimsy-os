@@ -146,5 +146,64 @@ class TimeZoneGlobe(unittest.TestCase):
             self.assertGreater(row[-1], row[0])
 
 
+def code(name: str) -> str:
+    """A source file of Nano's without its // comments."""
+    return re.sub(r"//[^\n]*", "", (NANO / name).read_text(encoding="utf-8"))
+
+
+def function(text: str, signature: str) -> str:
+    start = text.index("\n" + signature)
+    return text[start:text.index("\n}\n", start)]
+
+
+class TimeZonePage(unittest.TestCase):
+    """The page around the globe: Settings > Date and Time > Time Zone, and a step of the first setup."""
+
+    CANCEL = "cancelFullScreenPickers();"
+
+    def test_every_way_out_leaves_the_page_as_back_does(self):
+        """Back held 3 s, the menu hidden from outside, a game that ends under the page: the page stayed
+        open over the menu, or went with a zone selected that was never set and a language never chosen."""
+        menu = code("NanoMenuPS3Menu.cpp")
+        cancel = function(menu, "void NanoMenu::cancelFullScreenPickers() {")
+        self.assertIn("if (mPs3TzActive) closeTimezoneGlobe(false);", cancel)
+        self.assertIn("if (mPs3LangActive) closeLanguagePicker(false);", cancel)
+        for name, signature in (("NanoMenuInput.cpp", "void NanoMenu::functionHomeHeld() {"),
+                                ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeReturnHome() {"),
+                                ("NanoMenuOverlay.cpp", "void NanoMenu::overlayGoToLauncher() {"),
+                                ("NanoMenuOverlay.cpp", "void NanoMenu::overlayHide() {")):
+            with self.subTest(way=signature):
+                self.assertIn(self.CANCEL, function(code(name), signature))
+
+    def test_only_its_own_close_takes_the_page_away(self):
+        """A bare `mPs3TzActive = false` elsewhere skips the revert and keeps the globe's memory."""
+        for flag, close in (("mPs3TzActive", "void NanoMenu::closeTimezoneGlobe(bool apply) {"),
+                            ("mPs3LangActive", "void NanoMenu::closeLanguagePicker(bool apply) {")):
+            found = []
+            for path in sorted(NANO.glob("NanoMenu*.cpp")):
+                text = code(path.name)
+                if path.name == "NanoMenuPS3Menu.cpp":
+                    own = function(text, close)
+                    self.assertIn(flag + " = false;", own)
+                    text = text.replace(own, "")
+                found += [path.name for _ in re.findall(flag + r"\s*=(?!=)[^;]*\bfalse;", text)]
+            with self.subTest(flag=flag):
+                self.assertEqual(found, [])
+
+    def test_the_globes_memory_goes_with_the_page(self):
+        """In the setup it stayed for the installing step and until Nano's end: about 10 MB of 1 GB."""
+        step = function(code("NanoMenuSetupWizard.cpp"), "void NanoMenu::updateSetupTransition() {")
+        self.assertLess(step.index("if (mSetupStep == SETUP_TIMEZONE) ps3globe::shutdown();"),
+                        step.index("mSetupStep = mSetupTransitionTarget;"))
+        close = function(code("NanoMenuPS3Menu.cpp"), "void NanoMenu::closeTimezoneGlobe(bool apply) {")
+        self.assertIn("\n    ps3globe::shutdown();", close)   # whether or not the globe could start
+
+    def test_the_zone_list_shows_without_the_globe(self):
+        """The first setup has this page too: with the globe's shader refused it stayed black for good."""
+        page = function(code("NanoMenuPS3Menu.cpp"), "void NanoMenu::renderTimezoneGlobe() {")
+        self.assertLess(page.index("ps3globe::init();"), page.index("if (++mTzGlobeWarmFrames >= 2) {"))
+        self.assertNotIn("ps3globe::ready()", page)
+
+
 if __name__ == "__main__":
     unittest.main()

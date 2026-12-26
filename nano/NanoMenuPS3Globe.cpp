@@ -305,8 +305,7 @@ bool init() {
             sCAlpha = glGetUniformLocation(sCompProg, "uAlpha");
         }
     }
-    // (Re)try the map loads until they succeed (assets may mount slightly after
-    // first render on a cold boot). Keep the fallback for any that fail.
+    // A map that does not load stays the fallback until shutdown().
     if (!sTexDay)    { GLuint t = loadEarthMap("earth_day.png");    sTexDay    = t ? t : makeFallbackTex(); }
     if (!sTexNight)  { GLuint t = loadEarthMap("earth_night.png");  sTexNight  = t ? t : makeFallbackTex(); }
     if (!sTexClouds) { GLuint t = loadEarthMap("earth_clouds.png"); sTexClouds = t ? t : makeFallbackTex(); }
