@@ -101,9 +101,10 @@ bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, 
 // The wait for `park`'s answer: the stage's own wait for the freeze (500 ms) and a margin.
 constexpr int kParkAnswerMs = 600;
 
-// How long a caller of `close keep` waits for the old game to go: the stage's ladder, from its `status`
-// line (`close_ms=<n>`: the launch's close_grace_ms, then 3 s), and 2 s for the kill; 8 s when the line
-// says none or less (CU-JOEY64-LINUX-13).
+// How long a caller of `close keep` waits for a stage that no longer says the old game is closing: the
+// stage's ladder, from its `status` line (`close_ms=<n>`: the launch's close_grace_ms, then 3 s), and 2 s
+// for the kill; 8 s when the line says none or less (CU-JOEY64-LINUX-13). Answers that show the close at
+// work are waited on for as long as they come (OverlayLaunch.cpp).
 int closeKeepWaitMs(const std::string& status);
 
 // Sends `pause on` (true) or `pause off` (false) to the hook in the game; false when it could not.

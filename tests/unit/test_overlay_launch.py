@@ -200,6 +200,8 @@ class Platforms(util.TestCase):
         self.assertNotIn("socket(", s)   # GamePause.cpp has the one client of stage.sock
         self.assertIn('"state=between"', close)
         self.assertIn('"state=gone"', close)
+        # Given up on a silent stage: a plain `close` would end it with status 0, and the home would say nothing.
+        self.assertNotIn('"close"', close)
 
     def test_linux_never_starts_through_a_shell(self):
         s = read("nano", "platform", "linux", "OverlayLaunch.cpp")

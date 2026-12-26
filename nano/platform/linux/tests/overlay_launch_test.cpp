@@ -103,9 +103,12 @@ class FakeStage {
     // once each. Verbs sent meanwhile wait in its queue and are read in order.
     std::atomic<int> closeBusyMs{0};
     std::atomic<int> statusBusyMs{0};
+    // The old game takes this long to go after `close keep`: `status` says until then that it was killed.
+    std::atomic<int> closingMs{0};
 
  private:
     void run() {
+        auto goneAt = std::chrono::steady_clock::now();
         while (!stop_) {
             const int c = accept(listen_, nullptr, nullptr);
             if (c < 0) break;
@@ -124,7 +127,10 @@ class FakeStage {
                     const int slowMs = statusBusyMs.exchange(0);
                     if (slowMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slowMs));
                 }
-                const std::string reply = verb == "status" ? statusReply : closeReply;
+                if (verb == "close keep")
+                    goneAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(closingMs.load());
+                const bool closing = std::chrono::steady_clock::now() < goneAt;
+                const std::string reply = verb != "status" ? closeReply : closing ? kClosingReply : statusReply;
                 ::send(c, reply.data(), reply.size(), MSG_NOSIGNAL);
                 if (verb == "close keep" && dieAfterClose) {
                     close(c);
@@ -138,6 +144,8 @@ class FakeStage {
             close(c);
         }
     }
+    const std::string kClosingReply =
+        "status state=running game=1234 reasons=none ra=0 toggled=0 ladder=killed close_ms=6000";
     std::string path_;
     int listen_ = -1;
     std::atomic<bool> stop_{false};
@@ -357,16 +365,16 @@ TEST_F(OverlayLaunchTest, AStageThatIsSlowWhileTheGameSavesIsWaitedFor) {
     EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Gone);
 }
 
-// The old game outlives the ladder's time (its last write hangs on the card). The launch is given up, and the
-// stage told so: it would keep the menu for 20 s after the game, waiting for a next one.
-TEST_F(OverlayLaunchTest, AGameThatDoesNotGoInTimeEndsTheLaunchWithIt) {
+// The old game goes only some seconds after its kill (its last write hangs on the card), later than the 8 s
+// Nano waits for a silent stage. The picked game starts all the same, and no `close` ends the launch: the
+// stage would end with status 0, and the home would not say that the game did not start.
+TEST_F(OverlayLaunchTest, AGameThatGoesLateStillMakesRoomForTheNext) {
     FakeStage stage(path_);
-    stage.statusReply = "status state=running game=1234 reasons=none ra=0 toggled=0 ladder=killed close_ms=6000";
+    stage.closingMs = 8600;
     ASSERT_TRUE(stage.ok());
     std::string why;
-    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Ended);
-    EXPECT_EQ(why, "the game did not close in 8 s");
-    EXPECT_TRUE(compat_test::eventually([&] { return stage.verbs().back() == "close"; }));
+    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Gone);
+    EXPECT_EQ(indexIn(logged(), "stage close"), -1);
 }
 
 // ---- start and giveUp ----
