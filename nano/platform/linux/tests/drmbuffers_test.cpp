@@ -77,6 +77,8 @@ std::vector<uint32_t> gImported;     // the fourccs EGL imported
 int gLiveBos = 0, gLiveImages = 0, gLiveTextures = 0, gLiveFbos = 0;
 int gNextFb = 1;
 bool gImportFails = false;
+std::vector<GLenum> gGlErrors;       // what glGetError gives, oldest first
+bool gImageTargetFails = false;
 
 EGLImageKHR createImage(EGLDisplay, EGLContext, EGLenum, EGLClientBuffer, const EGLint* attrs) {
     if (gImportFails) return EGL_NO_IMAGE_KHR;
@@ -89,7 +91,9 @@ EGLBoolean destroyImage(EGLDisplay, EGLImageKHR) {
     gLiveImages--;
     return EGL_TRUE;
 }
-void imageTarget(GLenum, GLeglImageOES) {}
+void imageTarget(GLenum, GLeglImageOES) {
+    if (gImageTargetFails) gGlErrors.push_back(GL_INVALID_OPERATION);
+}
 
 }  // namespace
 
@@ -102,7 +106,12 @@ void glGenTextures(GLsizei, GLuint* t) { *t = 7, gLiveTextures++; }
 void glDeleteTextures(GLsizei, const GLuint*) { gLiveTextures--; }
 void glBindTexture(GLenum, GLuint) {}
 void glTexParameteri(GLenum, GLenum, GLint) {}
-GLenum glGetError(void) { return GL_NO_ERROR; }
+GLenum glGetError(void) {
+    if (gGlErrors.empty()) return GL_NO_ERROR;
+    const GLenum e = gGlErrors.front();
+    gGlErrors.erase(gGlErrors.begin());
+    return e;
+}
 void glGenFramebuffers(GLsizei, GLuint* f) { *f = 9, gLiveFbos++; }
 void glDeleteFramebuffers(GLsizei, const GLuint*) { gLiveFbos--; }
 void glBindFramebuffer(GLenum, GLuint) {}
@@ -185,6 +194,8 @@ protected:
         android::sGlEGLImageTargetTexture2DOES = imageTarget;
         gImported.clear();
         gImportFails = false;
+        gGlErrors.clear();
+        gImageTargetFails = false;
     }
     void TearDown() override {
         for (const int fd : fds_) close(fd);
@@ -290,6 +301,24 @@ TEST_F(DrmBuffers, NothingIsRememberedOrKeptOfAFailure) {
     ASSERT_TRUE(android::drmAllocAhbTargetOn(fd, nullptr, 8, 4, &t, "test"));
     EXPECT_EQ(gCards[fd].asked, (Formats{DRM_FORMAT_ABGR8888}));
     freeTarget(&t);
+}
+
+TEST_F(DrmBuffers, AnEarlierGlErrorIsNotTheTargets) {
+    // The home draws, a monitor is plugged in, and the ring is made again on the same context.
+    const int fd = openCard("/dev/urandom", {DRM_FORMAT_ABGR8888});
+    AhbRenderTarget t = {};
+    gGlErrors = {GL_OUT_OF_MEMORY, GL_INVALID_VALUE};
+    ASSERT_TRUE(android::drmAllocAhbTargetOn(fd, nullptr, 8, 4, &t, "test"));
+    EXPECT_NE(t.glFbo, 0u);
+    freeTarget(&t);
+
+    // Its own still counts: GL did not take the image, so there is nothing to draw into.
+    gCards[fd].asked.clear();
+    gImageTargetFails = true;
+    AhbRenderTarget none = {};
+    EXPECT_FALSE(android::drmAllocAhbTargetOn(fd, nullptr, 8, 4, &none, "test"));
+    EXPECT_TRUE(gCards[fd].asked.empty());
+    EXPECT_EQ(none.ahb, nullptr);
 }
 
 }  // namespace

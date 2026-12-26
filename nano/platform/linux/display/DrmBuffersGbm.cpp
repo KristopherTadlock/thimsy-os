@@ -23,8 +23,7 @@
 //   to a texture and a complete FBO, and adds it as a DRM framebuffer (ADDFB2). A card that refuses
 //   ABGR8888 gets ARGB8888 buffers instead, from then on (ScanoutFormat.h, CU-FIRST-BOOT-2); GL draws
 //   the same colours into both. Every step must work: Linux has no SurfaceFlinger and no CPU-blit
-//   fallback for these targets, so it fails rather than return drmFbId == 0 (B.8, "Scanout"), and in
-//   AFBC mode, which this back end can't allocate, it fails too.
+//   fallback for these targets, so it fails rather than return drmFbId == 0 (B.8, "Scanout").
 // - `ahb` is this file's own AHardwareBuffer (a gbm_bo, its dma-buf fd and its layout), never null
 //   on success: the flip path reads `ahb != nullptr` as "this slot exists".
 // - drmGemHandle stays 0: the GEM handle belongs to the gbm_bo (gbm_bo_get_handle on sDrmFd; a
@@ -263,6 +262,9 @@ Made makeTarget(int drmFd, EGLDisplay eglDpy, uint32_t w, uint32_t h, const nano
         return Made::No;
     }
 
+    // Errors left by what was drawn before are not this target's. The targets are made again while the
+    // home runs (a monitor plugged in, another resolution), and one refused leaves the home black.
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}
     GLuint tex = 0, fbo = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);

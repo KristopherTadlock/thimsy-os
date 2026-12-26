@@ -105,6 +105,8 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
         return false;
     }
 
+    // Errors left by what was drawn before are not this target's (as in DrmBuffersGbm.cpp).
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}
     glGenTextures(1, &target->glTexture);
     glBindTexture(GL_TEXTURE_2D, target->glTexture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
