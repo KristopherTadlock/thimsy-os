@@ -271,8 +271,13 @@ void requestCapture(const std::string& path) {
 }
 
 void setQuitHandler(std::function<void()> handler) {
-    std::lock_guard<std::mutex> lk(gFrameMu);
-    gQuitHandler = std::move(handler);
+    std::function<void()> late;   // for a "quit" that was read before there was a handler
+    {
+        std::lock_guard<std::mutex> lk(gFrameMu);
+        gQuitHandler = std::move(handler);
+        if (gQuitting) late = gQuitHandler;
+    }
+    if (late) late();
 }
 
 void setFeedHandler(std::function<bool(uint16_t, uint16_t, int32_t)> handler) {

@@ -1219,9 +1219,12 @@ class RunnerChecks(util.TestCase):
 
     def test_play_checks_between_the_steps_and_after_the_quit(self):
         def play(leaves, at_quit, last='{"expect": {"present_count_at_least": 1}}'):
-            """A Nano over recorded events that ends at the first step when LEAVES, and writes AT_QUIT's
-            events at the end."""
-            run = self.run_over([{"ev": "start"}, {"ev": "present", "n": 1}])
+            """A Nano over a real event log that ends at the first step when LEAVES, and writes the lines
+            AT_QUIT at the end, after the last step has read the log."""
+            run = self.run_over([])
+            log = self.write("play.jsonl", '{"ev": "start"}\n{"ev": "present", "n": 1}\n')
+            run.events = nano_scenario.Events(log)
+            run.fifos = mock.Mock()
             run.steps = nano_scenario.parse('{"boot": {}}\n{"wait_ms": 1}\n' + last, "p")
             run.prepare = lambda: None
             run.context = lambda: ""
@@ -1234,7 +1237,8 @@ class RunnerChecks(util.TestCase):
 
             def stop():
                 if run.running():
-                    run.events.all += at_quit
+                    with open(log, "a", encoding="utf-8") as f:
+                        f.writelines(ln + "\n" for ln in at_quit)
                     run.proc.returncode = 0
             run.start, run.stop = start, stop
             with mock.patch.object(nano_scenario.time, "sleep", sleep):
@@ -1245,8 +1249,17 @@ class RunnerChecks(util.TestCase):
         self.assertIn("ended by itself (status 0) before p:3", str(cm.exception))
         play(True, [], '{"expect": {"exited": true}}')   # gone before the step that waits for its end
         with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
-            play(False, [{"ev": "shell", "cmd": "stop some-service", "rule": -1}])
+            play(False, ['{"ev": "shell", "cmd": "stop some-service", "rule": -1}'])
         self.assertIn("stop some-service", str(cm.exception))
+        for line, said in (('{"ev": "control_error", "line": "feed 1 304"}', '"line": "feed 1 304"'),
+                           ('{"ev":"she', '"ev": "unparsed"')):
+            with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+                play(False, [line])
+            self.assertIn("control lines nano-headless refused", str(cm.exception))
+            self.assertIn(said, str(cm.exception))
+        # A capture as the last step is written at the next frame, which may be after that step.
+        play(False, ['{"ev": "capture", "path": "%s/a.ppm", "ok": true}' % nano_scenario.HEADLESS_DIR],
+             '{"capture": "a.ppm"}')
 
     def test_child_exit_needs_a_launch(self):
         run = self.run_over([{"ev": "start"}, {"ev": "exit", "code": 0}])

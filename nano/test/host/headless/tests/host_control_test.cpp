@@ -149,6 +149,16 @@ TEST_F(HostControlTest, QuitOpensTheBarrierAndCallsTheHandler) {
     EXPECT_EQ(presentCount(), 2u);
 }
 
+// The runner may quit as soon as the start event is there, before main_headless has set the handler.
+TEST_F(HostControlTest, AQuitBeforeTheHandlerReachesIt) {
+    EXPECT_TRUE(handleControl("quit"));
+    int quits = 0;
+    setQuitHandler([&] { quits++; });
+    EXPECT_EQ(quits, 1);
+    setQuitHandler(nullptr);   // taking it away calls nothing
+    EXPECT_EQ(quits, 1);
+}
+
 TEST_F(HostControlTest, ControlLines) {
     EXPECT_TRUE(handleControl("barrier on"));
     EXPECT_TRUE(handleControl("  grant 3  "));
