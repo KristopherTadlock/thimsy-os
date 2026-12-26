@@ -20671,7 +20671,7 @@ index 00000000000..36b6bcaf8f3
 +}  // namespace icongrid
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.cpp b/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.cpp
-index 0f402a2bb13..170ec6fb75c 100644
+index 0f402a2bb13..afa73c0d8cb 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.cpp
 @@ -17,6 +17,8 @@
@@ -20679,13 +20679,18 @@ index 0f402a2bb13..170ec6fb75c 100644
  #include "NanoHls.h"
  #include "NanoAudio.h"
 +#include "NanoAudioCore.h"    // float samples as 16-bit
-+#include "NanoMediaFetch.h"   // the probe's request and sniff, an Ogg station's pages (CU-MEDIA-APPS)
++#include "NanoMediaFetch.h"   // the probe's request and sniff, a station's pages and frames (CU-MEDIA-APPS)
  
  #include <stdio.h>
  #include <string.h>
-@@ -36,30 +38,15 @@ static inline uint32_t le32(const uint8_t* p) {
- }
+@@ -31,35 +33,16 @@
  
+ namespace android {
+ 
+-static inline uint32_t le32(const uint8_t* p) {
+-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+-}
+-
  // ---- probe -----------------------------------------------------------------
 -NanoIcyDemux::Codec NanoIcyDemux::probe(const std::string& url) {
 -    if (url.empty() || url.find('\'') != std::string::npos || url.size() >= 4000) return kUnknown;
@@ -20722,7 +20727,15 @@ index 0f402a2bb13..170ec6fb75c 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -88,7 +75,9 @@ void NanoIcyDemux::workerFunc() {
+@@ -76,7 +59,6 @@ NanoIcyDemux::~NanoIcyDemux() {
+ bool NanoIcyDemux::start() {
+     mHls = new NanoHls(mUrl, /*directHint=*/true);
+     if (!mHls->start()) { delete mHls; mHls = nullptr; return false; }
+-    mStarted = true;
+     mThread = std::thread(&NanoIcyDemux::workerFunc, this);
+     return true;
+ }
+@@ -88,7 +70,9 @@ void NanoIcyDemux::workerFunc() {
      else if (mCodec == kAac) runAac();
      // Never produced audio (codec unsupported / stream died before the first frame) and not a
      // user teardown: surface the failure so the UI shows "Could not open this station."
@@ -20733,30 +20746,85 @@ index 0f402a2bb13..170ec6fb75c 100644
  }
  
  // ---- byte reader over the NanoHls stream -----------------------------------
-@@ -133,9 +122,11 @@ bool NanoIcyDemux::oggNextPacket(std::vector<uint8_t>& out) {
-         if (mStop.load()) return false;
-         bool bos = false, eos = false; uint32_t serial = 0;
-         if (!oggReadPage(bos, eos, serial)) return false;
+@@ -104,46 +88,35 @@ bool NanoIcyDemux::readBytes(uint8_t* dst, size_t n) {
+     return true;
+ }
+ 
+-// ---- Ogg page + packet reassembly ------------------------------------------
+-bool NanoIcyDemux::oggReadPage(bool& bos, bool& eos, uint32_t& serial) {
+-    uint8_t hdr[27];
+-    if (!readBytes(hdr, 27)) return false;
+-    // Resync to the "OggS" capture pattern (skips any ICY/junk between pages).
+-    int guard = 0;
+-    while (!(hdr[0] == 'O' && hdr[1] == 'g' && hdr[2] == 'g' && hdr[3] == 'S')) {
+-        memmove(hdr, hdr + 1, 26);
+-        if (!readBytes(hdr + 26, 1)) return false;
+-        if (++guard > 1 << 20) return false;   // ~1MB of garbage: give up
++bool NanoIcyDemux::nextFramed(mediafetch::Framed (*find)(const uint8_t*, size_t), std::vector<uint8_t>& out) {
++    size_t skipped = 0;
++    for (;;) {
++        const mediafetch::Framed f = find(mHeld.data(), mHeld.size());
++        if (f.size > 0) out.assign(mHeld.begin() + f.skip, mHeld.begin() + f.skip + f.size);
++        mHeld.erase(mHeld.begin(), mHeld.begin() + f.skip + f.size);
++        if (f.size > 0) return true;
++        skipped += f.skip;
++        if (skipped > 1 << 20) return false;   // ~1MB of garbage: give up
++        const size_t had = mHeld.size();
++        mHeld.resize(f.want);
++        if (!readBytes(mHeld.data() + had, f.want - had)) return false;
+     }
+-    bos = (hdr[5] & 0x02) != 0;
+-    eos = (hdr[5] & 0x04) != 0;
+-    serial = le32(hdr + 14);
+-    mNumSeg = hdr[26];
+-    if (mNumSeg > 0 && !readBytes(mLace, (size_t)mNumSeg)) return false;
+-    size_t dataLen = 0;
+-    for (int i = 0; i < mNumSeg; i++) dataLen += mLace[i];
+-    mPageData.resize(dataLen);
+-    if (dataLen > 0 && !readBytes(mPageData.data(), dataLen)) return false;
+-    return true;
+ }
+ 
++// ---- Ogg packets -----------------------------------------------------------
+ bool NanoIcyDemux::oggNextPacket(std::vector<uint8_t>& out) {
++    using Page = mediafetch::OggPages::Page;
++    std::vector<uint8_t> page;
+     for (;;) {
+         if (!mOggPkts.empty()) { out = std::move(mOggPkts.front()); mOggPkts.pop_front(); return true; }
+-        if (mStop.load()) return false;
+-        bool bos = false, eos = false; uint32_t serial = 0;
+-        if (!oggReadPage(bos, eos, serial)) return false;
 -        // Lock onto the first logical stream; ignore pages from any other serial (chained/multiplexed).
 -        if (!mOggSerialLocked) { mOggSerial = serial; mOggSerialLocked = true; }
 -        else if (serial != mOggSerial) continue;
-+        const mediafetch::OggPages::Page page = mOggPages.next(bos, serial);
-+        if (page == mediafetch::OggPages::Page::kLost) return false;
-+        if (page == mediafetch::OggPages::Page::kOther) continue;
-+        mOggNewSong = page == mediafetch::OggPages::Page::kNewSong;
+-        // Walk the segment table, accumulating packets (a lacing value < 255 ends a packet).
+-        size_t pos = 0;
+-        for (int i = 0; i < mNumSeg; i++) {
+-            int l = mLace[i];
+-            if (l > 0) mOggAccum.insert(mOggAccum.end(), mPageData.begin() + pos, mPageData.begin() + pos + l);
+-            pos += l;
+-            if (l < 255) { mOggPkts.push_back(std::move(mOggAccum)); mOggAccum.clear(); }
+-        }
++        if (mStop.load() || !nextFramed(mediafetch::nextOggPage, page)) return false;
++        const Page of = mOggPages.next((page[5] & 0x02) != 0, mediafetch::le32(&page[14]));
++        if (of == Page::kLost) return false;
++        if (of == Page::kOther) continue;
++        mOggNewSong = of == Page::kNewSong;
 +        if (mOggNewSong) mOggAccum.clear();   // what the last song's last page left open
-         // Walk the segment table, accumulating packets (a lacing value < 255 ends a packet).
-         size_t pos = 0;
-         for (int i = 0; i < mNumSeg; i++) {
-@@ -144,6 +135,7 @@ bool NanoIcyDemux::oggNextPacket(std::vector<uint8_t>& out) {
-             pos += l;
-             if (l < 255) { mOggPkts.push_back(std::move(mOggAccum)); mOggAccum.clear(); }
-         }
++        if (!mediafetch::addOggPackets(page.data(), &mOggAccum, &mOggPkts)) return false;
 +        if (mOggNewSong) return false;   // its first header waits in the queue for runOggSong
      }
  }
  
-@@ -177,11 +169,7 @@ void NanoIcyDemux::pcmToSink(const uint8_t* data, size_t bytes, int pcmEncoding)
+@@ -165,6 +138,7 @@ void* NanoIcyDemux::openCodec(const char* mime, int sampleRate, int channels,
+     AMediaFormat_delete(fmt);
+     if (st != AMEDIA_OK) { DLOGW("NanoIcy: configure %s failed (%d)", mime, (int)st); AMediaCodec_delete(c); return nullptr; }
+     if (AMediaCodec_start(c) != AMEDIA_OK) { DLOGW("NanoIcy: start %s failed", mime); AMediaCodec_delete(c); return nullptr; }
++    mPcmEnc = 2;   // until this decoder says otherwise
+     DLOGI("NanoIcy: codec %s started (%dHz x%d)", mime, sampleRate, channels);
+     return c;
+ }
+@@ -177,11 +151,7 @@ void NanoIcyDemux::pcmToSink(const uint8_t* data, size_t bytes, int pcmEncoding)
          size_t nf = bytes / sizeof(float);
          mConv.resize(nf);
          const float* fp = reinterpret_cast<const float*>(data);
@@ -20769,7 +20837,61 @@ index 0f402a2bb13..170ec6fb75c 100644
          s = mConv.data(); nSamples = nf;
      } else {
          s = reinterpret_cast<const int16_t*>(data); nSamples = bytes / sizeof(int16_t);
-@@ -221,10 +209,13 @@ void NanoIcyDemux::drainCodec(void* codecV, bool toEos) {
+@@ -195,13 +165,53 @@ void NanoIcyDemux::pcmToSink(const uint8_t* data, size_t bytes, int pcmEncoding)
+     if (mOutChans > 0) mFramesFed += (int64_t)(nSamples / (size_t)mOutChans);
+ }
+ 
++bool NanoIcyDemux::codecFeed(void* codecV, const uint8_t* au, size_t n, bool eos) {
++    AMediaCodec* codec = static_cast<AMediaCodec*>(codecV);
++    if (n == 0 && !eos) return true;
++    // Errors in a row. A decoder that has died answers every call with one: the station ends there, and
++    // the player connects again.
++    for (int errors = 0; errors <= 20 && !mStop.load();) {
++        const ssize_t ib = AMediaCodec_dequeueInputBuffer(codec, 5000);
++        if (ib >= 0) {
++            size_t cap = 0;
++            uint8_t* in = AMediaCodec_getInputBuffer(codec, (size_t)ib, &cap);
++            const bool fits = in && n <= cap;
++            if (fits && n > 0) memcpy(in, au, n);
++            // One that is too large is left out: a part of one can stop a decoder for good.
++            if (!fits && !eos) DLOGW("NanoIcy: %zu bytes do not fit the decoder's %zu", n, cap);
++            const int64_t pts = mOutRate > 0 ? (mFramesFed * 1000000LL / mOutRate) : 0;
++            if (AMediaCodec_queueInputBuffer(codec, (size_t)ib, 0, fits ? n : 0, (uint64_t)pts,
++                                             eos ? AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM : 0) == AMEDIA_OK) {
++                drainCodec(codec, false);
++                return !mStop.load();
++            }
++        }
++        if (ib != AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
++            errors++;
++            usleep(5000);
++        }
++        drainCodec(codec, false);
++    }
++    if (!mStop.load()) DLOGW("NanoIcy: the decoder no longer answers");
++    return false;
++}
++
++void NanoIcyDemux::closeCodec(void* codecV, bool playOut) {
++    AMediaCodec* codec = static_cast<AMediaCodec*>(codecV);
++    if (playOut && codecFeed(codec, nullptr, 0, true)) drainCodec(codec, true);
++    AMediaCodec_stop(codec);
++    AMediaCodec_delete(codec);
++}
++
+ void NanoIcyDemux::drainCodec(void* codecV, bool toEos) {
+     AMediaCodec* codec = static_cast<AMediaCodec*>(codecV);
++    int waits = 0;   // in a row
+     for (;;) {
+         if (mStop.load()) return;
+         AMediaCodecBufferInfo info;
+         ssize_t ob = AMediaCodec_dequeueOutputBuffer(codec, &info, toEos ? 5000 : 0);
+         if (ob >= 0) {
++            waits = 0;
+             if (info.size > 0) {
+                 size_t osz = 0;
+                 uint8_t* out = AMediaCodec_getOutputBuffer(codec, (size_t)ob, &osz);
+@@ -221,31 +231,44 @@ void NanoIcyDemux::drainCodec(void* codecV, bool toEos) {
                  if (r > 0 && c > 0 && (r != mOutRate || c != mOutChans || !mFedOpen)) {
                      mOutRate = r; mOutChans = c;
                      DLOGI("NanoIcy: output format %dHz x%d (enc %d)", r, c, mPcmEnc);
@@ -20785,8 +20907,15 @@ index 0f402a2bb13..170ec6fb75c 100644
 +                    mFedOpen = true;   // and it plays, when play() was asked for (not when paused meanwhile)
                  }
              }
-         } else {
-@@ -235,6 +226,13 @@ void NanoIcyDemux::drainCodec(void* codecV, bool toEos) {
+-        } else {
+-            return;   // TRY_AGAIN_LATER / buffers-changed: nothing ready
++        } else if (ob == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
++            continue;
++        } else if (!toEos || ob != AMEDIACODEC_INFO_TRY_AGAIN_LATER || ++waits >= 100) {
++            return;   // nothing ready; at the end: an error, or half a second without the rest
+         }
+     }
+ }
  
  // ---- Ogg pipeline (Vorbis / Opus / FLAC-in-Ogg) ----------------------------
  void NanoIcyDemux::runOgg() {
@@ -20800,32 +20929,189 @@ index 0f402a2bb13..170ec6fb75c 100644
      std::vector<uint8_t> p0;
      if (!oggNextPacket(p0)) return;
  
-@@ -287,7 +285,7 @@ void NanoIcyDemux::runOgg() {
-     bool have = false, inEos = false;
-     while (!mStop.load()) {
-         if (!have && !inEos) {
--            if (!oggNextPacket(pkt)) { inEos = true; }   // stream ended; flush
-+            if (!oggNextPacket(pkt)) { inEos = true; }   // stream or song ended; flush
-             else have = true;
-         }
-         ssize_t ib = AMediaCodec_dequeueInputBuffer(static_cast<AMediaCodec*>(codec), 5000);
-@@ -307,7 +305,8 @@ void NanoIcyDemux::runOgg() {
-             }
-         }
-         drainCodec(codec, false);
--        if (inEos) break;
-+        // The end is queued (or the decoder is gone): the last packets come out below.
-+        if (inEos && ib != AMEDIACODEC_INFO_TRY_AGAIN_LATER) break;
+     const char* mime = nullptr;
+     std::vector<uint8_t> csd0, csd1, csd2;
+     int rate = 48000, ch = 2;
++    bool flac = false;
+ 
+     if (p0.size() >= 16 && p0[0] == 0x01 && memcmp(&p0[1], "vorbis", 6) == 0) {
+         mime = "audio/vorbis"; mCodecLabel = "OGG";
+         ch = p0[11];
+-        rate = (int)le32(&p0[12]);
++        rate = (int)mediafetch::le32(&p0[12]);
+         csd0 = p0;                                   // identification header
+         std::vector<uint8_t> p1, p2;
+         if (!oggNextPacket(p1)) return;              // comment header (skipped)
+@@ -261,57 +284,43 @@ void NanoIcyDemux::runOgg() {
+         int64_t prerollNs = 80000000LL;             // 80 ms
+         csd1.assign((uint8_t*)&delayNs, (uint8_t*)&delayNs + 8);
+         csd2.assign((uint8_t*)&prerollNs, (uint8_t*)&prerollNs + 8);
+-        std::vector<uint8_t> tags; oggNextPacket(tags);   // OpusTags (skipped)
+-    } else if (p0.size() >= 13 && p0[0] == 0x7F && memcmp(&p0[1], "FLAC", 4) == 0) {
++        std::vector<uint8_t> tags;
++        if (!oggNextPacket(tags)) return;            // OpusTags (skipped)
++    } else if (p0.size() >= 51 && p0[0] == 0x7F && memcmp(&p0[1], "FLAC", 4) == 0) {
++        flac = true;
+         mime = "audio/flac"; mCodecLabel = "FLAC";   // device decoder = c2.android.flac.decoder (audio/flac)
+-        int nhdr = ((int)p0[7] << 8) | (int)p0[8];   // number of header packets
+-        csd0.assign(p0.begin() + 9, p0.end());       // "fLaC" + STREAMINFO metadata block
+-        if (csd0.size() >= 8 + 18) {
+-            const uint8_t* si = &csd0[8];            // STREAMINFO payload
+-            rate = ((int)si[10] << 12) | ((int)si[11] << 4) | ((int)si[12] >> 4);
+-            ch = (((int)si[12] >> 1) & 0x7) + 1;
+-        }
+-        for (int i = 1; i < nhdr; i++) { std::vector<uint8_t> mh; if (!oggNextPacket(mh)) break; }
++        csd0.assign(p0.begin() + 9, p0.begin() + 51);   // "fLaC" + STREAMINFO metadata block (4 + 34)
++        csd0[4] |= 0x80;                             // the only block the decoder is given: the last one
++        const uint8_t* si = &csd0[8];                // STREAMINFO payload
++        rate = ((int)si[10] << 12) | ((int)si[11] << 4) | ((int)si[12] >> 4);
++        ch = (((int)si[12] >> 1) & 0x7) + 1;
+     } else {
+         DLOGW("NanoIcy: unrecognized Ogg codec");
+         return;
      }
-     drainCodec(codec, true);
-     AMediaCodec_stop(static_cast<AMediaCodec*>(codec));
+ 
++    // The first sound; FLAC's other headers (comments, a cover) stand before it.
++    std::vector<uint8_t> pkt;
++    do {
++        if (!oggNextPacket(pkt)) return;
++    } while (flac && !mediafetch::isFlacFrame(pkt));
++
+     void* codec = openCodec(mime, rate, ch,
+                             csd0.empty() ? nullptr : csd0.data(), csd0.size(),
+                             csd1.empty() ? nullptr : csd1.data(), csd1.size(),
+                             csd2.empty() ? nullptr : csd2.data(), csd2.size());
+     if (!codec) return;
+ 
+-    std::vector<uint8_t> pkt;
+-    bool have = false, inEos = false;
+-    while (!mStop.load()) {
+-        if (!have && !inEos) {
+-            if (!oggNextPacket(pkt)) { inEos = true; }   // stream ended; flush
+-            else have = true;
+-        }
+-        ssize_t ib = AMediaCodec_dequeueInputBuffer(static_cast<AMediaCodec*>(codec), 5000);
+-        if (ib >= 0) {
+-            if (have) {
+-                size_t cap = 0;
+-                uint8_t* in = AMediaCodec_getInputBuffer(static_cast<AMediaCodec*>(codec), (size_t)ib, &cap);
+-                size_t cn = pkt.size() < cap ? pkt.size() : cap;
+-                if (in && cn) memcpy(in, pkt.data(), cn);
+-                int64_t pts = mOutRate > 0 ? (mFramesFed * 1000000LL / mOutRate) : 0;
+-                AMediaCodec_queueInputBuffer(static_cast<AMediaCodec*>(codec), (size_t)ib, 0, cn,
+-                                             (uint64_t)pts, 0);
+-                have = false;
+-            } else if (inEos) {
+-                AMediaCodec_queueInputBuffer(static_cast<AMediaCodec*>(codec), (size_t)ib, 0, 0, 0,
+-                                             AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+-            }
+-        }
+-        drainCodec(codec, false);
+-        if (inEos) break;
+-    }
+-    drainCodec(codec, true);
+-    AMediaCodec_stop(static_cast<AMediaCodec*>(codec));
+-    AMediaCodec_delete(static_cast<AMediaCodec*>(codec));
++    const bool vorbis = !strcmp(mime, "audio/vorbis");
++    bool alive;
++    do {
++        // Android's Vorbis decoder takes a packet's last 4 bytes for the number of samples left on its page,
++        // which the platform's extractor puts there: -1, not known. Without them it cuts the sound short, and
++        // a packet of silence, smaller than that, stops it.
++        if (vorbis && !pkt.empty()) pkt.insert(pkt.end(), 4, 0xFF);
++        alive = codecFeed(codec, pkt.data(), pkt.size(), false);
++    } while (alive && oggNextPacket(pkt));
++    closeCodec(codec, alive);
+ }
+ 
+ // ---- ADTS AAC pipeline -----------------------------------------------------
+@@ -319,57 +328,28 @@ void NanoIcyDemux::runAac() {
+     static const int kRates[] = {96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000};
+     mCodecLabel = "AAC";
+     void* codec = nullptr;
+-    std::vector<uint8_t> au;
+-    bool have = false;
+-    while (!mStop.load()) {
+-        if (!have) {
+-            uint8_t h[7];
+-            if (!readBytes(h, 2)) break;
+-            int guard = 0;
+-            while (!(h[0] == 0xFF && (h[1] & 0xF6) == 0xF0)) {   // resync to ADTS sync + layer 00
+-                h[0] = h[1];
+-                if (!readBytes(&h[1], 1)) return;
+-                if (++guard > 1 << 20) return;
+-            }
+-            if (!readBytes(&h[2], 5)) break;
+-            bool crc = !(h[1] & 0x01);
+-            int profile = (h[2] >> 6) & 0x3;
+-            int sfi = (h[2] >> 2) & 0xF;
+-            int chan = ((h[2] & 0x1) << 2) | ((h[3] >> 6) & 0x3);
+-            int frameLen = ((h[3] & 0x3) << 11) | ((int)h[4] << 3) | ((h[5] >> 5) & 0x7);
+-            int hdrLen = crc ? 9 : 7;
+-            if (frameLen < hdrLen || sfi > 11) continue;         // bad header: resync
+-            if (crc) { uint8_t skip[2]; if (!readBytes(skip, 2)) break; }
+-            int auLen = frameLen - hdrLen;
+-            au.resize(auLen);
+-            if (auLen > 0 && !readBytes(au.data(), (size_t)auLen)) break;
+-            have = true;
+-            if (!codec) {
+-                int rate = kRates[sfi];
+-                uint8_t asc[2];
+-                asc[0] = (uint8_t)(((profile + 1) << 3) | (sfi >> 1));
+-                asc[1] = (uint8_t)(((sfi & 1) << 7) | ((chan & 0xF) << 3));
+-                codec = openCodec("audio/mp4a-latm", rate, chan ? chan : 2, asc, 2, nullptr, 0, nullptr, 0);
+-                if (!codec) return;
+-            }
++    mediafetch::AdtsFrame opened;   // what the decoder was opened for
++    std::vector<uint8_t> frame;
++    bool alive = true;
++    while (alive && nextFramed(mediafetch::nextAdtsFrame, frame)) {
++        mediafetch::AdtsFrame f;
++        mediafetch::readAdts(frame.data(), &f);
++        if (codec && !mediafetch::sameAdts(f, opened)) {   // another source took the station over
++            closeCodec(codec, true);
++            codec = nullptr;
+         }
+-        ssize_t ib = AMediaCodec_dequeueInputBuffer(static_cast<AMediaCodec*>(codec), 5000);
+-        if (ib >= 0 && have) {
+-            size_t cap = 0;
+-            uint8_t* in = AMediaCodec_getInputBuffer(static_cast<AMediaCodec*>(codec), (size_t)ib, &cap);
+-            size_t cn = au.size() < cap ? au.size() : cap;
+-            if (in && cn) memcpy(in, au.data(), cn);
+-            int64_t pts = mOutRate > 0 ? (mFramesFed * 1000000LL / mOutRate) : 0;
+-            AMediaCodec_queueInputBuffer(static_cast<AMediaCodec*>(codec), (size_t)ib, 0, cn, (uint64_t)pts, 0);
+-            have = false;
++        if (!codec) {
++            uint8_t asc[2];
++            asc[0] = (uint8_t)(((f.profile + 1) << 3) | (f.rateIndex >> 1));
++            asc[1] = (uint8_t)(((f.rateIndex & 1) << 7) | (f.channels << 3));
++            codec = openCodec("audio/mp4a-latm", kRates[f.rateIndex], f.channels ? f.channels : 2, asc, 2,
++                              nullptr, 0, nullptr, 0);
++            if (!codec) return;
++            opened = f;
+         }
+-        drainCodec(codec, false);
+-    }
+-    if (codec) {
+-        drainCodec(codec, true);
+-        AMediaCodec_stop(static_cast<AMediaCodec*>(codec));
+-        AMediaCodec_delete(static_cast<AMediaCodec*>(codec));
++        alive = codecFeed(codec, frame.data() + f.head, frame.size() - f.head, false);
+     }
++    if (codec) closeCodec(codec, alive);
+ }
+ 
+ } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.h b/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.h
-index 3e5649a1b3c..bd28d686130 100644
+index 3e5649a1b3c..cb8c0207121 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.h
-@@ -23,7 +23,7 @@
+@@ -21,9 +21,9 @@
+ // FLAC and ADTS HE-AAC icecast streams fed through a custom AMediaDataSource (verified on
+ // the Brick: setDataSourceCustom succeeds but getTrackCount()==0; local files are fine, so
  // it is specific to the streaming source). MP3 and HLS work through the extractor and are
- // NOT handled here.
+-// NOT handled here.
++// NOT handled here, nor is native FLAC (radio sends FLAC in Ogg).
  //
 -// This demuxer bypasses the extractor: it fetches the stream with NanoHls (the same curl ->
 +// This demuxer bypasses the extractor: it fetches the stream with NanoHls (the same Http seam ->
@@ -20841,17 +21127,23 @@ index 3e5649a1b3c..bd28d686130 100644
  #include <thread>
  #include <vector>
  
-+#include "NanoMediaFetch.h"   // OggPages
++#include "NanoMediaFetch.h"   // OggPages, Framed
 +
  namespace android {
  
  class NanoHls;
-@@ -52,8 +55,10 @@ public:
+@@ -48,12 +51,14 @@ class NanoAudioPlayer;
+ 
+ class NanoIcyDemux {
+ public:
+-    enum Codec { kUnknown = 0, kOgg, kFlac, kAac };   // detected container/codec
++    enum Codec { kUnknown = 0, kOgg, kAac };   // detected container
  
      // Sniff the first bytes of `url` (a short standalone fetch) to decide whether this stream
-     // is one NanoIcyDemux handles (Ogg/native-FLAC/ADTS-AAC). Returns kUnknown for MP3 / HLS /
+-    // is one NanoIcyDemux handles (Ogg/native-FLAC/ADTS-AAC). Returns kUnknown for MP3 / HLS /
 -    // anything else (those stay on the AMediaExtractor path). Cheap: grabs ~a few KB.
 -    static Codec probe(const std::string& url);
++    // is one NanoIcyDemux handles (Ogg/ADTS-AAC). Returns kUnknown for MP3 / HLS /
 +    // anything else (those stay on the AMediaExtractor path). Cheap: grabs ~a few KB. A station
 +    // pointer (.pls, .m3u, .asx) is followed: *playUrl is the first of its addresses that answers,
 +    // else `url`. `cancel` stops it.
@@ -20859,11 +21151,16 @@ index 3e5649a1b3c..bd28d686130 100644
  
      NanoIcyDemux(const std::string& url, NanoAudioPlayer* sink, Codec codec);
      ~NanoIcyDemux();
-@@ -67,10 +72,12 @@ private:
+@@ -65,22 +70,28 @@ private:
+     void workerFunc();
+     // Sequential reader over the NanoHls byte stream. Returns false on stop/EOS.
      bool readBytes(uint8_t* dst, size_t n);
-     // Ogg: read one page (resync to "OggS", header + lacing + data) into mPageData/mLace.
-     bool oggReadPage(bool& bos, bool& eos, uint32_t& serial);
+-    // Ogg: read one page (resync to "OggS", header + lacing + data) into mPageData/mLace.
+-    bool oggReadPage(bool& bos, bool& eos, uint32_t& serial);
 -    // Ogg: yield the next reassembled packet (spans pages via the lacing table). False on stop/EOS.
++    // The next whole Ogg page or ADTS frame (`find`: mediafetch::nextOggPage, nextAdtsFrame) into `out`.
++    // False on stop/EOS, and after 1 MB with none.
++    bool nextFramed(mediafetch::Framed (*find)(const uint8_t*, size_t), std::vector<uint8_t>& out);
 +    // Ogg: yield the next reassembled packet (spans pages via the lacing table). False on stop/EOS,
 +    // and before the next song's first packet (mOggNewSong).
      bool oggNextPacket(std::vector<uint8_t>& out);
@@ -20873,8 +21170,36 @@ index 3e5649a1b3c..bd28d686130 100644
      void runAac();
      // Configure + start AMediaCodec for `mime` with up to three CSD buffers; returns the codec.
      void* openCodec(const char* mime, int sampleRate, int channels,
-@@ -99,8 +106,8 @@ private:
-     int mNumSeg = 0;
+                     const uint8_t* csd0, size_t csd0n,
+                     const uint8_t* csd1, size_t csd1n,
+                     const uint8_t* csd2, size_t csd2n);
+-    // Feed one access unit through the codec and drain any ready PCM to the sink. Returns false
+-    // on a fatal codec error. Manages the deferred openFed on the first OUTPUT_FORMAT_CHANGED.
+-    bool codecFeed(void* codec, const uint8_t* au, size_t n, int64_t ptsUs, bool eos);
++    // Feed one access unit (eos: the end instead) through the codec and drain any ready PCM to the sink.
++    // Returns false when asked to stop, and when the codec answers with nothing but errors.
++    bool codecFeed(void* codec, const uint8_t* au, size_t n, bool eos);
++    // Manages the deferred openFed on the first OUTPUT_FORMAT_CHANGED.
+     void drainCodec(void* codec, bool toEos);
++    // Plays what the codec still holds (playOut), then frees it.
++    void closeCodec(void* codec, bool playOut);
+     void pcmToSink(const uint8_t* data, size_t bytes, int pcmEncoding);
+ 
+     std::string mUrl;
+@@ -89,18 +100,15 @@ private:
+     NanoHls* mHls = nullptr;
+     std::thread mThread;
+     std::atomic<bool> mStop{false};
+-    bool mStarted = false;
+ 
+     int64_t mReadOff = 0;          // sequential read cursor into the NanoHls stream
++    std::vector<uint8_t> mHeld;    // bytes read and not yet part of a page or frame (worker-thread only)
+ 
+-    // Ogg page + packet-reassembly scratch (worker-thread only)
+-    std::vector<uint8_t> mPageData;
+-    uint8_t mLace[255] = {0};
+-    int mNumSeg = 0;
++    // Ogg packet-reassembly scratch (worker-thread only)
      std::deque<std::vector<uint8_t>> mOggPkts;   // completed packets queued from a page
      std::vector<uint8_t> mOggAccum;              // packet carried across page boundaries
 -    uint32_t mOggSerial = 0;                     // first logical stream serial (others ignored)
@@ -26066,10 +26391,10 @@ index 00000000000..3a9c5f991ba
 +}  // namespace nanomanual
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h b/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h
 new file mode 100644
-index 00000000000..3ca4a462ee7
+index 00000000000..c258cf30e6b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h
-@@ -0,0 +1,665 @@
+@@ -0,0 +1,769 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26114,7 +26439,9 @@ index 00000000000..3ca4a462ee7
 +#include <unistd.h>
 +
 +#include <cctype>
++#include <deque>
 +#include <string>
++#include <utility>
 +#include <vector>
 +
 +#include "platform/seams/Http.h"
@@ -26550,6 +26877,108 @@ index 00000000000..3ca4a462ee7
 +        at += static_cast<size_t>(size);
 +    }
 +    return 0;
++}
++
++// ---- a station's bytes, cut into pages and frames -------------------------------------------------
++
++// A connection that comes back goes on behind the bytes of the one that dropped, which can end in the
++// middle of a page or a frame: its length then covers the beginning of what follows. So nothing is taken
++// for a page or a frame before it proves to be a whole one, and what does not is looked through again.
++struct Framed {
++    size_t skip;   // bytes to drop: no page or frame begins in them
++    size_t size;   // a whole one stands behind them; 0: not yet
++    size_t want;   // with size 0: how many bytes are needed behind the dropped ones to say more
++};
++
++inline uint32_t le32(const uint8_t* p) {
++    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
++           (static_cast<uint32_t>(p[3]) << 24);
++}
++
++// The checksum of a whole Ogg page, its own field (bytes 22 to 25) taken as zero.
++inline uint32_t oggCrc(const uint8_t* page, size_t n) {
++    uint32_t crc = 0;
++    for (size_t i = 0; i < n; i++) {
++        crc ^= static_cast<uint32_t>(i >= 22 && i < 26 ? 0 : page[i]) << 24;
++        for (int bit = 0; bit < 8; bit++) crc = (crc << 1) ^ ((crc & 0x80000000u) ? 0x04C11DB7u : 0u);
++    }
++    return crc;
++}
++
++// The first whole Ogg page.
++inline Framed nextOggPage(const uint8_t* b, size_t n) {
++    for (size_t i = 0;; i++) {
++        const uint8_t* p = b + i;
++        const size_t left = n - i;
++        if (left < 27) return {i, 0, 27};
++        if (memcmp(p, "OggS", 4) != 0) continue;
++        const size_t head = 27 + static_cast<size_t>(p[26]);
++        if (left < head) return {i, 0, head};
++        size_t size = head;
++        for (size_t s = 27; s < head; s++) size += p[s];
++        if (left < size) return {i, 0, size};
++        if (oggCrc(p, size) == le32(p + 22)) return {i, size, size};
++    }
++}
++
++// The packets of a whole page: those that end on it to *done, the beginning of one that goes on on the
++// next page into *open. False when that one passes kMaxOggPacket: no sound, no cover picture is that large.
++constexpr size_t kMaxOggPacket = 16u * 1024 * 1024;
++inline bool addOggPackets(const uint8_t* page, std::vector<uint8_t>* open, std::deque<std::vector<uint8_t>>* done) {
++    const uint8_t* data = page + 27 + page[26];
++    for (int s = 0; s < page[26]; s++) {
++        const uint8_t len = page[27 + s];
++        open->insert(open->end(), data, data + len);
++        data += len;
++        if (len == 255) continue;
++        done->push_back(std::move(*open));
++        open->clear();
++    }
++    return open->size() <= kMaxOggPacket;
++}
++
++// Whether a packet of FLAC in Ogg is sound (a frame's sync code) and not one of the headers before it. How
++// many headers there are is not always said.
++inline bool isFlacFrame(const std::vector<uint8_t>& packet) {
++    return packet.size() >= 2 && packet[0] == 0xFF && (packet[1] & 0xFC) == 0xF8;
++}
++
++struct AdtsFrame {
++    int profile = 0;     // the AAC object type, less one
++    int rateIndex = 0;
++    int channels = 0;    // the channel configuration
++    size_t head = 0;     // the header's bytes, and the whole frame's
++    size_t size = 0;
++};
++
++// An ADTS header, from its first 7 bytes.
++inline bool readAdts(const uint8_t* p, AdtsFrame* f) {
++    if (p[0] != 0xFF || (p[1] & 0xF6) != 0xF0) return false;
++    f->profile = p[2] >> 6;
++    f->rateIndex = (p[2] >> 2) & 0xF;
++    f->channels = ((p[2] & 0x1) << 2) | (p[3] >> 6);
++    f->head = (p[1] & 0x1) ? 7 : 9;
++    f->size = (static_cast<size_t>(p[3] & 0x3) << 11) | (static_cast<size_t>(p[4]) << 3) | (p[5] >> 5);
++    return f->rateIndex <= 11 && f->size >= f->head;
++}
++
++// Whether one decoder is for both.
++inline bool sameAdts(const AdtsFrame& a, const AdtsFrame& b) {
++    return a.profile == b.profile && a.rateIndex == b.rateIndex && a.channels == b.channels;
++}
++
++// The first whole ADTS frame. The sync code is short and stands in the sound too (a station is joined in
++// the middle of a frame), so a frame counts when the next one's header, of the same kind, is right behind it.
++inline Framed nextAdtsFrame(const uint8_t* b, size_t n) {
++    for (size_t i = 0;; i++) {
++        const uint8_t* p = b + i;
++        const size_t left = n - i;
++        if (left < 7) return {i, 0, 7};
++        AdtsFrame f, behind;
++        if (!readAdts(p, &f)) continue;
++        if (left < f.size + 7) return {i, 0, f.size + 7};
++        if (readAdts(p + f.size, &behind) && sameAdts(f, behind)) return {i, f.size, f.size};
++    }
 +}
 +
 +// ---- Ogg stations --------------------------------------------------------------------------------
