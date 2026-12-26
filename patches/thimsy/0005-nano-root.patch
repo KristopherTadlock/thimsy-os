@@ -9822,10 +9822,10 @@ index 56ed7cdd9f9..7a1e181c9a3 100644
  #ifndef GAMMAOS_NANO_OSK_ARABIC_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskFiles.h b/frameworks/base/cmds/gammaos-nano/NanoOskFiles.h
 new file mode 100644
-index 00000000000..4805ff42970
+index 00000000000..60861ae4152
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOskFiles.h
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,135 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9948,6 +9948,16 @@ index 00000000000..4805ff42970
 +    if (d < 0) return;
 +    unlinkat(d, name, 0);
 +    close(d);
++}
++
++// The field's text, read once: it may be a password, so the file is gone after this, read or not.
++// errno is readText's.
++inline bool takeText(const std::string& dir, const char* name, std::string* out) {
++    const bool ok = readText(dir, name, out);
++    const int err = errno;
++    removeText(dir, name);
++    errno = err;
++    return ok;
 +}
 +
 +}  // namespace nanoosk
