@@ -567,7 +567,7 @@ Everything but a runtime key is read once, when the object is made: what the ima
 | `ro.thimsy.device.touch` | `touch.present` is true | `1` | (the existing `touch` block) |
 | `ro.thimsy.device.accelerometer` | `sensors.accel` is present | `1` | IIO-ACCEL |
 | `ro.thimsy.device.slide` | the `slide` block is present | `1` | PADD-ACTIONS |
-| `ro.thimsy.device.panels` | `panels.count` | the count | DISPLAY-2, DUAL-PANEL (DISPLAY-2 added `panels.pwm_floor`, which Nano reads from device.json itself, CU-DISPLAY-2-6) |
+| `ro.thimsy.device.panels` | `panels.count` | the count | DISPLAY-2, DUAL-PANEL (DISPLAY-2 added `panels.pwm_floor` and `panels.gamma_table`, which Nano reads from device.json itself, CU-DISPLAY-2-6) |
 | `ro.thimsy.device.panels.main` | `panels.main`, a video port 0 to 3 | the port | DUAL-PANEL (CU-DUAL-PANEL-1: the menu's panel, nano-144's `persist.gammaos.nano.primary_display`; Nano's display reads it, no capability) |
 | `ro.thimsy.device.panels.mount_rotation.<port>` | `panels.mount_rotation`, a port to 0 or 180 | the turn | DUAL-PANEL (CU-DUAL-PANEL-1: nano-144's `persist.gsf.rot.<port>`) |
 | `ro.thimsy.device.panels.backlight.<port>` | `panels.backlight`, a port to a name under `/sys/class/backlight` | the name | DUAL-PANEL-b2 (CU-DUAL-PANEL-6: the Control Center's brightness sliders, the main panel's the top; nano-144's `persist.gammaos.nano.cc.bl_bottom` and `bl_top`) |
@@ -606,7 +606,8 @@ A derived key is written only when the block yields it; a block that is absent w
 | `LedFollow` | device flag `ro.thimsy.device.leds` and marker `led-follow` | RGB-FOLLOW: Follow Screen's sampler (thimsy-nano installs the marker, W40-D12) |
 | `Accelerometer` | device flag `ro.thimsy.device.accelerometer` and runtime key `sys.thimsy.accel.present` | IIO-ACCEL: device.json's `sensors.accel`, and the session's `Accel` module has its sensor (CU-IIO-ACCEL-1) |
 | `SlideSwitch` | device flag `ro.thimsy.device.slide` and marker `pad-actions` | PADD-ACTIONS: device.json's `slide` block, padd acts on it |
-| `DisplayColour` | runtime key `sys.thimsy.display.colour` | DISPLAY-2: Nano's display publishes it after each splash and take-back, `1` while the CRTC it shows on has a CTM (CU-DISPLAY-2-2). The RK3566's has a gamma LUT and no CTM (`linux/docs/display-colour.md`), so the rows are hidden on both ARCs |
+| `DisplayColour` | runtime key `sys.thimsy.display.colour` | DISPLAY-2: Nano's display publishes it after each splash and take-back, `1` while the CRTC it shows on has a CTM (CU-DISPLAY-2-2). The RK3566's has a gamma LUT and no CTM (`linux/docs/display-colour.md`), so Saturation and Reading Mode are hidden on both ARCs |
+| `DisplayGains` | runtime key `sys.thimsy.display.gains` | DISPLAY-2: as `DisplayColour`, and also `1` where that CRTC has a gamma LUT alone, device.json's `panels.gamma_table` is true (both ARCs) and the kernel took the table: Night Light, Colour Calibration and DC Dimming Emulation (`linux/docs/display-colour.md`) |
 | `MonitorModes` | marker `monitor-modes` (installed by thimsy-nano, parity-12) | MONITOR-MODES (the rules: `nano/NanoMonitorPolicy.h`, W40-D7a, CU-W40-D7-1; the verbs: `nano/NanoMonitorHolder.h` behind the `MonitorModes` seam, W40-D7b, CU-W40-D7-2; nothing checks the cap: the rows show wherever the held mode is published) |
 | `MirrorMode` | runtime key `sys.thimsy.display.mirror` | MIRROR: not built, so nothing writes the key and the row stays hidden (OQ-MIRROR; FEATURE-GAPS D-2) |
 | `NetworkShares` | marker `network-shares` | SHARES: SMB and NFS mounts |
