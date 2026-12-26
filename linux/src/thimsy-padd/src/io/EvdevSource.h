@@ -6,7 +6,7 @@
 //
 // Nodes are found through sysfs (<sys>/class/input/eventN: its dev number and device/name), so a
 // node padd unlinked from /dev/input earlier (a restart) can still be opened: when
-// /dev/input/eventN is gone, padd makes a private node in its run directory, opens it and
+// /dev/input/eventN is gone, padd makes a private node in /dev/.thimsy-padd, opens it and
 // removes it again. Hiding is unlinking /dev/input/eventN after opening it, so libudev-zero
 // users never see it (plan 5.3; proved or disproved on the device, open question 4).
 //
@@ -83,9 +83,12 @@ bool queryNode(int fd, NodeInfo* info, SourceCaps* caps);
 
 class EvdevSource {
  public:
+    // On /dev, the image's only writable mount without nodev: a device node on /run or /tmp cannot be
+    // opened, by root either. Root's alone (0700), and not in /dev/input, which programs watch.
+    static constexpr const char* kPrivateDir = "/dev/.thimsy-padd";
     struct Paths {
         std::string devInputDir = "/dev/input";
-        std::string privateDir = "/run/thimsy/padd";  // for nodes recreated with mknod
+        std::string privateDir = kPrivateDir;  // for nodes recreated with mknod
     };
     // Opens the node (read-write when it allows, for force feedback), non-blocking.
     static std::unique_ptr<EvdevSource> open(const NodeEntry& entry, const Paths& paths, std::string* err);

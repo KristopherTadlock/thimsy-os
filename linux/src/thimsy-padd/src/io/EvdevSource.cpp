@@ -223,6 +223,7 @@ std::unique_ptr<EvdevSource> EvdevSource::open(const NodeEntry& entry, const Pat
         fd = ::open(tmp.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
         int saved = errno;
         unlink(tmp.c_str());
+        if (fd < 0) path = tmp;   // the error names the node that did not open
         errno = saved;
         viaPrivate = true;
     }
