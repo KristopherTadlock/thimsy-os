@@ -119,5 +119,12 @@ void waitWhileAppRefreshes(const std::string& package);
 // thread; reads nothing.
 const char* androidGamesIconDir();
 
+// Whether Android says for certain that `package` has no launcher activity to start: an app disabled in
+// Android's Settings, or one on a card that is out, is still in the package list. Asked before a running
+// game is closed for it. Android: `cmd package resolve-activity`, killed after 2 s; no answer or an error
+// is false, so the launch goes on as without the question. Linux: false. The host: records
+// "nothingToOpen <package>" and answers false. Blocks for the answer (a user's pick, never per frame).
+bool nothingToOpen(const std::string& package);
+
 }  // namespace apps
 }  // namespace nanoseam

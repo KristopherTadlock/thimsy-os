@@ -50,5 +50,7 @@ void waitWhileAppRefreshes(const std::string& /*package*/) {}
 
 const char* androidGamesIconDir() { return ""; }
 
+bool nothingToOpen(const std::string& /*package*/) { return false; }
+
 }  // namespace apps
 }  // namespace nanoseam

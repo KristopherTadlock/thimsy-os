@@ -32,10 +32,12 @@
 #include <stdlib.h>
 
 #include <string>
+#include <thread>
 
 #include "NanoAppRefresh.h"   // owner54-7: refreshImageApps, waitWhileAppRefreshes (CU-SYNC56-5)
 #include "NanoLaunch.h"   // shellQuote, plainAppActCommand
 #include "NanoSdMove.h"   // runArgv
+#include "NanoThreadPriority.h"
 
 namespace nanoseam {
 namespace apps {
@@ -95,6 +97,22 @@ void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }
 void waitWhileAppRefreshes(const std::string& package) { android::nanoapprefresh::waitWhileInstalling(package); }
 
 const char* androidGamesIconDir() { return "/data/media/0/Android/data/org.thimsy.androidgames/files/icons"; }
+
+bool nothingToOpen(const std::string& package) {
+    const std::string cmd = "timeout -s KILL 2 cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                            "-c android.intent.category.LAUNCHER " + nanolaunch::shellQuote(package) + " 2>/dev/null";
+    std::string out;
+    // On a thread of its own: a child of the render thread would inherit its SCHED_FIFO.
+    std::thread([&] {
+        android::nanoThreadNormalPriority();
+        if (FILE* f = popen(cmd.c_str(), "r")) {
+            char buf[256];
+            while (fgets(buf, sizeof(buf), f)) out += buf;
+            pclose(f);
+        }
+    }).join();
+    return out.find("No activity found") != std::string::npos;
+}
 
 }  // namespace apps
 }  // namespace nanoseam

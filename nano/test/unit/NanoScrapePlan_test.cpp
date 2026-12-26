@@ -480,14 +480,30 @@ TEST(ScrapePlan, AnAppIconBelongsToAnAndroidGame) {
     EXPECT_EQ(androidGamesIconFile("", "/roms/androidgames/Game.app"), "");   // no helper (Linux)
     for (const char* rom : {"/roms/ports/Game.app", "/roms/myandroidgames/Game.app", "/roms/androidgames/x/Game.app",
                             "/roms/androidgames/Game.zip", "/roms/androidgames/.app", "/roms/androidgames/",
-                            "androidgames/Game.app", "/Game.app", "Game.app", "/", ""})
+                            "androidgames/Game.app", "/Game.app", "Game.app", "/", ""}) {
         EXPECT_EQ(androidGamesIconFile(dir, rom), "") << rom;
+        EXPECT_FALSE(androidGamesFile(rom)) << rom;
+    }
+}
+
+// Picked with its app not installed, such a file is refused with a message (launchSelectedAppShortcut).
+TEST(ScrapePlan, AnAndroidGamesFileIsKnownOnEveryDrive) {
+    for (const char* rom : {"/storage/emulated/0/ROMs/androidgames/Game.app", "/mnt/media_rw/12AB-34CD/roms/androidgames/a.app"})
+        EXPECT_TRUE(androidGamesFile(rom)) << rom;
 }
 
 TEST(ScrapePlan, AnAppFileIsAnAndroidGame) {
     EXPECT_TRUE(appFile("/roms/androidgames/Game.app"));
     for (const char* rom : {"/roms/snes/Game.zip", "/roms/snes/Game.app.zip", "/roms/snes/app", ".app", ""})
         EXPECT_FALSE(appFile(rom)) << rom;
+}
+
+// The same lines as GameFilesCheck.java's readsWhatAPersonWrites.
+TEST(ScrapePlan, AnAppFileNamesItsPackage) {
+    for (const char* line : {"com.a", "com.a\n", " com.a \r\n", "\xEF\xBB\xBF" "com.a\r\n", "com.a/.Main\n"})
+        EXPECT_EQ(appFilePackage(line), "com.a") << line;
+    for (const char* line : {"", "\n", " \r\n", "\xEF\xBB\xBF", "/", "/.Main\n"})
+        EXPECT_EQ(appFilePackage(line), "") << line;
 }
 
 TEST(ScrapePlan, AnAppIconShowsWhereBoxArtWould) {

@@ -3905,17 +3905,21 @@ void NanoMenu::launchInstalledApp(const std::string& pkg, bool returnToApps) {
     mWaitForRelease = true;
 }
 
+// The package the ".app" file names; "" for one that can't be read.
+static std::string readAppFilePackage(const std::string& path) {
+    char buf[256] = {};
+    if (FILE* f = fopen(path.c_str(), "re")) {
+        if (!fgets(buf, sizeof(buf), f)) buf[0] = 0;
+        fclose(f);
+    }
+    return nanoscraper::appFilePackage(buf);
+}
+
 // A ".app" game file holding the package name of an installed app (the Android Games system):
 // that package, or "" for any other file.
 std::string NanoMenu::appShortcutPackage(const std::string& romPath) {
     if (romPath.size() <= 4 || romPath.compare(romPath.size() - 4, 4, ".app") != 0) return "";
-    std::string pkg;
-    if (FILE* f = fopen(romPath.c_str(), "re")) {
-        char buf[256] = {};
-        if (fgets(buf, sizeof(buf), f)) pkg = buf;
-        fclose(f);
-    }
-    while (!pkg.empty() && isspace((unsigned char)pkg.back())) pkg.pop_back();
+    const std::string pkg = readAppFilePackage(romPath);
     return (!pkg.empty() && packageInstalled(pkg)) ? pkg : "";
 }
 
@@ -3932,14 +3936,7 @@ std::string NanoMenu::androidGameFile(const std::string& pkg, bool* hidden) {
             if (name.empty() || name[0] == '.' || name.size() <= 4 ||
                 name.compare(name.size() - 4, 4, ".app") != 0) continue;
             const std::string path = std::string(kAndroidGamesDir) + "/" + name;
-            std::string line;
-            if (FILE* f = fopen(path.c_str(), "re")) {
-                char buf[256] = {};
-                if (fgets(buf, sizeof(buf), f)) line = buf;
-                fclose(f);
-            }
-            while (!line.empty() && isspace((unsigned char)line.back())) line.pop_back();
-            if (line != pkg) continue;
+            if (readAppFilePackage(path) != pkg) continue;
             if (!mHiddenGames.count(hiddenKey(path))) { shown = path; break; }
             if (hid.empty()) hid = path;
         }
@@ -3983,6 +3980,10 @@ void NanoMenu::androidGameToggle(const std::string& pkg, const std::string& labe
             file = std::string(kAndroidGamesDir) + "/" + base + (i > 1 ? " (" + std::to_string(i) + ")" : "") + ".app";
             fd = open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0664);
             if (fd < 0 && errno != EEXIST) break;
+            // An empty file is what a power cut left of one: no list shows it, so its name is free.
+            struct stat st;
+            if (fd < 0 && lstat(file.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 0)
+                fd = open(file.c_str(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
         }
         const std::string text = pkg + "\n";
         const bool ok = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size();
@@ -4003,8 +4004,10 @@ void NanoMenu::androidGameToggle(const std::string& pkg, const std::string& labe
         mDisplayDirty = true;
     }
     // The helper saves the game's icon.
-    std::thread([] {
+    std::thread([file] {
         nanoThreadNormalPriority();   // not the render thread's SCHED_FIFO, which `am` would inherit
+        const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) { fsync(fd); close(fd); }   // or a power cut leaves a file just made empty
         system("am broadcast -a org.thimsy.androidgames.SYNC "
                "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1");
     }).detach();
@@ -4015,6 +4018,8 @@ void NanoMenu::androidGameToggle(const std::string& pkg, const std::string& labe
 // itself rather than a launcher in between, with a game launch's Recently Played entry and return
 // position. The selection is read the way the caller reads it: launchXmbGame (a Recently Played
 // entry, a search result or mXmbSystemIndex/mXmbGameIndex) or overlayLaunchGame (no search).
+// A file of the Android Games folder outlives its app (restored from a backup, or the app is disabled):
+// one that can't start says so before anything is recorded or the running game is closed.
 // False for any other game.
 bool NanoMenu::launchSelectedAppShortcut() {
     const bool search = mSearchActive && !mOverlayMode;
@@ -4032,8 +4037,23 @@ bool NanoMenu::launchSelectedAppShortcut() {
             rom = mXmbSystems[s].roms[g];
     }
     const std::string pkg = appShortcutPackage(rom);
-    if (pkg.empty()) return false;
+    const std::string name = recent && !rom.empty() ? mXmbRecent[mXmbGameIndex].displayName
+                             : s >= 0 && g >= 0 && !rom.empty() && g < (int)mXmbSystems[s].displayNames.size()
+                                 ? mXmbSystems[s].displayNames[g] : romDisplayName(rom);
+    if (pkg.empty()) {
+        if (!nanoscraper::androidGamesFile(rom)) return false;
+        const std::string missing = readAppFilePackage(rom);
+        if (missing.empty()) return false;   // no file, or an empty one: the caller's own message
+        ALOGW("NanoMenu: refusing to launch %s, %s is not installed", rom.c_str(), missing.c_str());
+        showXmbMessage(xmbFmt(trDyn("%s not installed"), name.c_str()), "", 300);
+        return true;
+    }
     if ((!mOverlayMode && !isLaunchReady()) || biosWorkerBusy()) { showLaunchBusyToast(); return true; }
+    if (!(mOverlayMode && pkg == mOverlayPausedPkg) && nanoseam::apps::nothingToOpen(pkg)) {
+        ALOGW("NanoMenu: refusing to launch %s, %s has nothing to open (disabled?)", rom.c_str(), pkg.c_str());
+        showXmbMessage(trDyn("Cannot launch this game"), name, 300);
+        return true;
+    }
 
     if (recent) esdeGamelistPlayed(rom);
     if (!recent) {
