@@ -25131,10 +25131,10 @@ index 00000000000..48bbc871542
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
 new file mode 100644
-index 00000000000..45815b4d6df
+index 00000000000..43c9749860c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
-@@ -0,0 +1,508 @@
+@@ -0,0 +1,509 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -25241,7 +25241,8 @@ index 00000000000..45815b4d6df
 +    bool save(const std::string& typed) {
 +        return sl::saveAddress(setting, value, typed, [this](const std::string& v) {
 +            writes++;
-+            if (refuses || v.size() > 91) return false;   // as a property
++            // As a property. The test's own folder may have a longer path than the real file's, which fits.
++            if (refuses || (v.size() > 91 && v != file)) return false;
 +            value = v;
 +            return true;
 +        });

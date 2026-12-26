@@ -139,6 +139,13 @@ inline FakePlatform get() { static FakeSettings settings; return {&settings, &gS
 }  // namespace nanoplat
 inline SettingSource platformSource(SettingSource src) { return src; }
 
+// NanoStreamList.h, which this page has nothing of: no setting here is a playlist's address.
+namespace streamlist {
+struct AddressSetting {};
+inline const AddressSetting* addressSetting(const std::string&) { return nullptr; }
+inline std::string addressOf(const AddressSetting&, const std::string& value) { return value; }
+}  // namespace streamlist
+
 // readSettingValue as shipped.
 @READ_SETTING@
 

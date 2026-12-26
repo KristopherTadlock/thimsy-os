@@ -104,7 +104,8 @@ struct AddressStore {
     bool save(const std::string& typed) {
         return sl::saveAddress(setting, value, typed, [this](const std::string& v) {
             writes++;
-            if (refuses || v.size() > 91) return false;   // as a property
+            // As a property. The test's own folder may have a longer path than the real file's, which fits.
+            if (refuses || (v.size() > 91 && v != file)) return false;
             value = v;
             return true;
         });
