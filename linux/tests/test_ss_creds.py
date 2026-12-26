@@ -76,8 +76,8 @@ class Prepare(unittest.TestCase):
         self.repo = self.dir / "repo"
         (self.repo / "nano").mkdir(parents=True)
         shutil.copy2(str(GENERATOR), str(self.repo / "nano" / "gen_ss_creds.py"))
-        self.consumer = self.repo / "nano" / "NanoMenuScraper.cpp"
-        self.consumer.write_text("// consumer\n")
+        self.consumer = self.repo / "nano" / "NanoScrapeQueue.cpp"
+        self.consumer.write_text('#include "NanoScraperDevCreds.h"\n')
         old = time.time() - 3600
         os.utime(str(self.consumer), (old, old))
         self.consumer_mtime = self.consumer.stat().st_mtime
@@ -139,14 +139,14 @@ class Prepare(unittest.TestCase):
         self.assertEqual(made, ["build/thimsy-secrets/" + ss_creds.HEADER,
                                 "build/thimsy-secrets/" + ss_creds.HEADER + ".inputs",
                                 "outside/screenscraper_dev.local.txt",
-                                "repo/nano/NanoMenuScraper.cpp",
+                                "repo/nano/NanoScrapeQueue.cpp",
                                 "repo/nano/gen_ss_creds.py"])
 
     def test_generator_writes_nothing_into_nano(self):
         self.write_creds()
         self.prepare(creds=str(self.creds))
         self.assertEqual(sorted(p.name for p in (self.repo / "nano").iterdir()),
-                         ["NanoMenuScraper.cpp", "gen_ss_creds.py"])
+                         ["NanoScrapeQueue.cpp", "gen_ss_creds.py"])
         self.assertEqual(self.consumer.stat().st_mtime, self.consumer_mtime)
 
     def test_no_bytecode_in_nano_without_dash_b(self):
@@ -203,6 +203,31 @@ class Prepare(unittest.TestCase):
         self.assertNotIn(FAKE_ID, str(cm.exception))
         self.assertFalse(self.out.exists())
         self.assertEqual([p.name for p in self.out.parent.iterdir()], [], "no temporary left behind")
+
+    def test_file_saved_with_a_byte_order_mark(self):
+        # Windows PowerShell's "-Encoding utf8" and some editors start the file with one.
+        self.write_creds("\ufeffdevid=%s\ndevpassword=%s\n" % (FAKE_ID, FAKE_PW))
+        self.assertEqual(self.prepare(creds=str(self.creds)), "present")
+        a = arrays(self.out.read_text(encoding="utf-8"))
+        self.assertEqual(deobfuscate(a, "kNanoSsID1", "kNanoSsID2"), FAKE_ID)
+        self.assertEqual(deobfuscate(a, "kNanoSsPW1", "kNanoSsPW2"), FAKE_PW)
+
+    def test_android_run_touches_the_file_that_uses_the_header(self):
+        # Android's build has no hook: the generator, run in nano/ by hand, touches the sources that
+        # include the header, or a tree built before without one keeps its object without credentials.
+        nano = self.repo / "nano"
+        old = time.time() - 3600
+        for name in ("NanoScrapeQueue.cpp", "NanoMenuScraper.cpp"):
+            shutil.copyfile(str(REPO / "nano" / name), str(nano / name))
+            os.utime(str(nano / name), (old, old))
+        self.write_creds(path=nano / "screenscraper_dev.local.txt")
+        r = subprocess.run([sys.executable, "-B", str(nano / "gen_ss_creds.py")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((nano / ss_creds.HEADER).is_file())
+        self.assertGreater((nano / "NanoScrapeQueue.cpp").stat().st_mtime, old + 1)
+        self.assertLess((nano / "NanoMenuScraper.cpp").stat().st_mtime, old + 1, "it does not include it")
+        for v in (FAKE_ID, FAKE_PW):
+            self.assertNotIn(v, r.stdout + r.stderr)
 
     # -- without credentials ---------------------------------------------------
 
@@ -301,7 +326,8 @@ class Hook(unittest.TestCase):
         self.assertNotIn("$(", text)
         return "\n".join(line.strip() for line in text.splitlines() if line.strip())
 
-    @unittest.skipUnless(SHELLS, "needs a POSIX shell")
+    @unittest.skipUnless(SHELLS and (REPO / "nano" / "NanoScraperDevCreds.h").is_file(),
+                         "needs a POSIX shell and nano/")
     def test_recipe_copies_and_removes(self):
         d = Path(tempfile.mkdtemp(prefix="thimsy-ss-hook-"))
         self.addCleanup(shutil.rmtree, str(d), True)
@@ -310,6 +336,9 @@ class Hook(unittest.TestCase):
         consumer = src / "NanoScrapeQueue.cpp"
         consumer.write_text('#include "NanoScraperDevCreds.h"\n')
         (src / "Other.cpp").write_text("// none\n")
+        wrapper = src / "NanoScraperDevCreds.h"
+        shutil.copyfile(str(REPO / "nano" / wrapper.name), str(wrapper))
+        plain = wrapper.read_bytes()
         old = time.time() - 3600
         for p in (consumer, src / "Other.cpp"):
             os.utime(str(p), (old, old))
@@ -326,7 +355,14 @@ class Hook(unittest.TestCase):
         self.assertEqual((src / ss_creds.HEADER).read_bytes(), header.read_bytes())
         self.assertGreater(consumer.stat().st_mtime, old + 1, "the consumer is touched")
         self.assertLess((src / "Other.cpp").stat().st_mtime, old + 1)
+        # ccache answers with an object made without credentials as long as every file that build read
+        # is unchanged, and a header that was missing then is none of them: one it did read must differ.
+        marked = wrapper.read_bytes()
+        self.assertNotEqual(marked, plain, "ccache would give the object without credentials")
+        run(header)
+        self.assertEqual(wrapper.read_bytes(), marked, "the same source each time")
         run(None)
+        self.assertEqual(wrapper.read_bytes(), plain)
         self.assertFalse((src / ss_creds.HEADER).exists(), "a build without credentials removes the copy")
 
 
