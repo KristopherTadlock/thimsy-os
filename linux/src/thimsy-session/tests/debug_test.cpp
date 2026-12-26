@@ -8,7 +8,10 @@
 // shape (Deny turns Wireless Debugging off, Always trusts the BSSID, a question that no longer
 // matters is cancelled); dev images keep D50ssh's default.
 #include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <string>
@@ -28,13 +31,14 @@ constexpr const char kNonce[] = "0123456789abcdef";
 constexpr const char kUserHash[] = "$6$usersalt$Q0mVtH0bd6gHq3HfY6U5O1";
 constexpr const char kKeysFile[] = "/storage/.config/thimsy/home/root/.ssh/authorized_keys";
 constexpr const char kRequestFile[] = "/storage/.config/thimsy/data/system/nano_prompt/current.json";
+constexpr const char kDevProps[] = "ro.thimsy.build.type=dev\n";
 
 struct DebugRig {
     Rig rig;
     std::pair<std::string, std::string> wifi;
     int wifiReads = 0;
 
-    explicit DebugRig(bool userHash = true, bool dev = false) {
+    explicit DebugRig(bool userHash = true, const std::string& props = "") {
         debug::Hooks h;
         h.wifiNow = [this] {
             ++wifiReads;
@@ -43,7 +47,7 @@ struct DebugRig {
         h.nonce = [] { return std::string(kNonce); };
         debug::setHooksForTest(h);
         if (userHash) rig.svc.write(debug::kHashFile, std::string(kUserHash) + "\n");
-        if (dev) rig.svc.write("/usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n");
+        if (!props.empty()) rig.svc.write("/usr/share/thimsy/build.props", props);
         rig.start(thimsy::session::makeDebugModule());
     }
     ~DebugRig() { debug::setHooksForTest(debug::Hooks()); }
@@ -74,6 +78,36 @@ struct DebugRig {
     // The module wrote a persist key itself: the session's watch on the persist file tells the
     // modules, as here.
     void sync() { rig.host->persistChanged(); }
+};
+
+// wpa_supplicant's end of its control socket.
+struct FakeWpa {
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    sockaddr_un from{};
+    socklen_t fromLen = 0;
+
+    ~FakeWpa() {
+        if (fd >= 0) close(fd);
+    }
+    bool serve(const std::string& path) {
+        sockaddr_un a{};
+        a.sun_family = AF_UNIX;
+        if (fd < 0 || path.size() >= sizeof a.sun_path) return false;
+        memcpy(a.sun_path, path.c_str(), path.size() + 1);
+        return bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0;
+    }
+    // The next command waiting, "" when there is none.
+    std::string command() {
+        char buf[64];
+        fromLen = sizeof from;
+        const ssize_t n = recvfrom(fd, buf, sizeof buf, 0, reinterpret_cast<sockaddr*>(&from), &fromLen);
+        return n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
+    }
+    // Answers whoever sent the last command.
+    bool answer(const std::string& text) {
+        return sendto(fd, text.data(), text.size(), 0, reinterpret_cast<sockaddr*>(&from), fromLen) ==
+               static_cast<ssize_t>(text.size());
+    }
 };
 
 }  // namespace
@@ -324,8 +358,11 @@ TEST(DebugModule, NoPollWhileWirelessDebuggingIsOff) {
 TEST(DebugModule, UntrustedNetworkIsAskedOnceDenyTurnsItOff) {
     DebugRig r;
     r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+    r.finish(0, 0);   // the start's own stop
     r.rig.setKey(debug::kSshEnabledKey, "1");
+    r.finish(1, 0);
     EXPECT_EQ(r.wifiReads, 1);   // read at once
+    EXPECT_EQ(r.rig.host->nextDeadline(), r.rig.svc.clock + debug::kWifiPollMs);   // and no sooner again
     const std::string id = r.shown();
     ASSERT_EQ(id.substr(id.size() - 2), ".1");
     const long long n = std::stoll(id.substr(0, id.size() - 2));
@@ -340,6 +377,8 @@ TEST(DebugModule, UntrustedNetworkIsAskedOnceDenyTurnsItOff) {
     EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
     r.rig.advance(debug::kWifiPollMs);   // off: no more reads
     EXPECT_EQ(r.wifiReads, 2);
+    r.sync();
+    EXPECT_EQ(r.ssh(), (std::vector<std::string>{"stop", "start", "stop"}));   // and SSH ends
 }
 
 TEST(DebugModule, AlwaysTrustsTheNetworkAndLeavingTurnsItOff) {
@@ -474,7 +513,7 @@ TEST(DebugModule, ShortWakesWithoutWifiDoNotAddUp) {
 
 // A dev image's default admits any network: a sleep changes nothing there.
 TEST(DebugModule, ASleepLeavesADevImagesDefaultAlone) {
-    DebugRig r(false, true);
+    DebugRig r(false, kDevProps);
     r.sleep();
     EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
 }
@@ -507,7 +546,7 @@ TEST(DebugModule, AQuestionThatNoLongerMattersIsCancelled) {
 // Dev images keep D50ssh's default: an unset switch is on, trusted on any LAN, asked nothing, and
 // the public default password is not refused.
 TEST(DebugModule, DevImagesKeepTheSshDefault) {
-    DebugRig r(false, true);
+    DebugRig r(false, kDevProps);
     EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
     EXPECT_EQ(r.ssh(), std::vector<std::string>{"start"});
     EXPECT_EQ(r.wifiReads, 0);
@@ -518,4 +557,105 @@ TEST(DebugModule, DevImagesKeepTheSshDefault) {
     r.rig.setKey(debug::kSshEnabledKey, "0");
     EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
     EXPECT_EQ(r.ssh(), (std::vector<std::string>{"start", "stop"}));
+}
+
+// Only a dev image starts SSH by itself on the public default password. The last build type line
+// counts, as for D50ssh.
+TEST(DebugModule, OnlyADevImageStartsSshByItself) {
+    for (const char* props : {"", "ro.thimsy.build.type=release\n",
+                              "ro.thimsy.build.type=dev\nro.thimsy.build.type=release\n"}) {
+        DebugRig r(false, props);
+        EXPECT_EQ(r.key(debug::kTrustedNowKey), "0") << props;
+        r.finish(0, 0);
+        r.rig.setKey(debug::kSshEnabledKey, "1");
+        EXPECT_EQ(r.key(debug::kSshEnabledKey), "0") << props;
+        EXPECT_EQ(r.ssh(), std::vector<std::string>{"stop"}) << props;
+    }
+    // Turned on by the user on a dev image: the network is asked about there too.
+    DebugRig r(false, kDevProps);
+    r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+    r.rig.setKey(debug::kSshEnabledKey, "1");
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+    EXPECT_NE(r.shown(), "");
+}
+
+// The device moves to another network before the player has answered: an allow for the first one
+// lets nobody in on the second.
+TEST(DebugModule, AnotherNetworkReplacesTheOpenQuestion) {
+    DebugRig r;
+    r.rig.svc.write(debug::kTrustedFile, "22:33:44:55:66:77\n");
+    r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+    r.rig.setKey(debug::kSshEnabledKey, "1");
+    const std::string first = r.shown();
+    r.wifi = {"Cafe", "11:22:33:44:55:66"};
+    r.looks(1);
+    const std::string second = r.shown();
+    EXPECT_NE(second, first);
+    EXPECT_EQ(second.find("cancel"), std::string::npos);
+    EXPECT_NE(r.rig.svc.read(kRequestFile).find("11:22:33:44:55:66"), std::string::npos);
+    r.rig.setKey(debug::kReplyKey, first + "|" + kNonce + "|answer|10|allow|20|always=1");
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+    EXPECT_EQ(r.rig.svc.read(debug::kTrustedFile), "22:33:44:55:66:77\n");
+    EXPECT_EQ(r.shown(), second);   // still asked
+    // On to a network trusted before: nothing is left to ask.
+    r.wifi = {"Work", "22:33:44:55:66:77"};
+    r.looks(1);
+    EXPECT_EQ(r.shown(), second + "|cancel");
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
+}
+
+// A session that stops: SSH and its switch stay as they are, but nobody new comes in over Wi-Fi,
+// and no question stays on screen that nobody would hear the answer to.
+TEST(DebugModule, AStoppedSessionClosesWifiAndItsQuestion) {
+    for (const bool allowed : {false, true}) {
+        DebugRig r;
+        r.finish(0, 0);
+        r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+        r.rig.setKey(debug::kSshEnabledKey, "1");
+        r.finish(1, 0);
+        const std::string id = r.shown();
+        if (allowed) r.rig.setKey(debug::kReplyKey, id + "|" + kNonce + "|answer|10|allow|20|always=0");
+        ASSERT_EQ(r.key(debug::kTrustedNowKey), allowed ? "1" : "0");
+        r.rig.host->stop();
+        EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+        EXPECT_EQ(r.shown(), id + "|cancel");
+        EXPECT_EQ(r.key(debug::kSshEnabledKey), "1");
+        EXPECT_EQ(r.ssh(), (std::vector<std::string>{"stop", "start"}));
+    }
+}
+
+// The network as the device learns it, from wpa_supplicant's control socket (the other tests put
+// the answer in its place). One that stops answering counts as no network until it answers again.
+TEST(DebugModule, TheJoinedNetworkComesFromWpaSupplicant) {
+    DebugRig r;
+    debug::setHooksForTest(debug::Hooks());
+    ASSERT_TRUE(makeDirs(r.rig.svc.root() + "/run/wpa_supplicant"));
+    FakeWpa wpa;
+    ASSERT_TRUE(wpa.serve(r.rig.svc.root() + "/run/wpa_supplicant/wlan0"));
+    const auto joined = [&] {
+        ASSERT_EQ(wpa.command(), "STATUS");
+        ASSERT_TRUE(wpa.answer("bssid=aa:bb:cc:dd:ee:ff\nfreq=2437\nssid=Home\nwpa_state=COMPLETED\n"));
+        ASSERT_EQ(r.rig.svc.watched.size(), 1u);
+        r.rig.host->fdReady(*r.rig.svc.watched.begin());
+    };
+    r.rig.setKey(debug::kSshEnabledKey, "1");
+    EXPECT_EQ(r.shown(), "");   // not answered yet
+    joined();
+    EXPECT_NE(r.shown(), "");
+    const std::string asked = "\"ssid\":\"Home\",\"bssid\":\"aa:bb:cc:dd:ee:ff\"";
+    EXPECT_NE(r.rig.svc.read(kRequestFile).find(asked), std::string::npos);
+    r.rig.svc.write(debug::kTrustedFile, "aa:bb:cc:dd:ee:ff\n");
+    r.looks(1);
+    joined();
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
+    r.looks(1);
+    EXPECT_EQ(wpa.command(), "STATUS");   // no answer to this one
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
+    r.looks(1);
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+    joined();
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
+    EXPECT_EQ(r.key(debug::kSshEnabledKey), "1");
+    r.rig.setKey(debug::kSshEnabledKey, "0");
+    EXPECT_TRUE(r.rig.svc.watched.empty());   // off: the socket is closed
 }
