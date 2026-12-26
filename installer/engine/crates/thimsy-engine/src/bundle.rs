@@ -57,16 +57,16 @@ fn cstr(field: &[u8]) -> String {
     String::from_utf8_lossy(&field[..end]).into_owned()
 }
 
-/// `path` attribute from a pax extended header, if any.
+/// `path` attribute from a pax extended header, if any. A malformed header
+/// has none: the member keeps the name in its own header.
 fn pax_path(data: &[u8]) -> Option<String> {
     let mut rest = data;
     while !rest.is_empty() {
         let sp = rest.iter().position(|&b| b == b' ')?;
         let len: usize = std::str::from_utf8(&rest[..sp]).ok()?.parse().ok()?;
-        if len == 0 || len > rest.len() {
-            return None;
-        }
-        let rec = &rest[sp + 1..len];
+        // None for a length that ends before the record starts or runs past
+        // the data (a damaged header).
+        let rec = rest.get(sp + 1..len)?;
         let rec = rec.strip_suffix(b"\n").unwrap_or(rec);
         if let Some(v) = rec.strip_prefix(b"path=") {
             return Some(String::from_utf8_lossy(v).into_owned());
@@ -441,5 +441,75 @@ mod tests {
             assert!(Bundle::index(&[Span::whole(&p).unwrap()]).is_err());
             assert!(started.elapsed() < std::time::Duration::from_secs(1));
         }
+    }
+
+    /// A tar of `pack.json` ("abc") after a pax header holding `records`.
+    fn pax_tar(records: &[u8]) -> Vec<u8> {
+        let mut x = header("PaxHeader", records.len() as u64).unwrap();
+        x[156] = b'x';
+        x[148..156].fill(b' ');
+        let sum: u64 = x.iter().map(|&b| b as u64).sum();
+        x[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        let mut t = x.to_vec();
+        t.extend_from_slice(records);
+        t.resize(1024, 0);
+        t.extend_from_slice(&header("pack.json", 3).unwrap());
+        t.extend_from_slice(b"abc");
+        t.resize(2048, 0);
+        t.extend_from_slice(&[0u8; 1024]);
+        t
+    }
+
+    /// A package unpacked and packed again with macOS' tar has pax headers.
+    #[test]
+    fn pax_headers_name_their_member_and_damaged_ones_are_passed_over() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("p.tar");
+        let index = |records: &[u8]| {
+            std::fs::write(&p, pax_tar(records)).unwrap();
+            Bundle::index(&[Span::whole(&p).unwrap()]).unwrap()
+        };
+
+        // Records are read by their length: a value may hold anything.
+        let long = "n".repeat(120);
+        let mut records = b"30 mtime=1766600000.123456789\n".to_vec();
+        records.extend_from_slice(b"29 LIBARCHIVE.xattr.q=a \n1 b\n");
+        let bun = index(&records);
+        assert_eq!(read_member(bun.get("pack.json").unwrap()), b"abc");
+        records.extend_from_slice(format!("130 path={long}\n").as_bytes());
+        let bun = index(&records);
+        assert_eq!(read_member(bun.get(&long).unwrap()), b"abc");
+
+        // Lengths that end before the record, or past the data.
+        for bad in [
+            &b"1 "[..],
+            b"0 path=x\n",
+            b"2 path=x\n",
+            b"99 path=x\n",
+            b"18446744073709551615 path=x\n",
+            b"path=x\n",
+        ] {
+            let bun = index(bad);
+            assert_eq!(read_member(bun.get("pack.json").unwrap()), b"abc");
+        }
+    }
+
+    /// `pack.tar.003` of an older, larger package beside the two parts of a
+    /// newer one: the installer takes it along with them, and never reads it.
+    #[test]
+    fn a_part_left_from_an_older_package_is_not_read() {
+        let d = tempfile::tempdir().unwrap();
+        let a = d.path().join("a.bin");
+        std::fs::write(&a, vec![7u8; 3000]).unwrap();
+        let out = d.path().join("pack.tar");
+        let e = make(&out, &[&a], 4096, 2560, &mut |_, _| {}).unwrap();
+        assert_eq!(e["parts"].as_array().unwrap().len(), 2);
+        std::fs::write(d.path().join("pack.tar.003"), vec![0x55u8; 700]).unwrap();
+        let spans: Vec<Span> = (1..=3)
+            .map(|n| Span::whole(&d.path().join(format!("pack.tar.{n:03}"))).unwrap())
+            .collect();
+        let bun = Bundle::index(&spans).unwrap();
+        assert_eq!(bun.members.len(), 1);
+        assert_eq!(read_member(bun.get("a.bin").unwrap()), vec![7u8; 3000]);
     }
 }
