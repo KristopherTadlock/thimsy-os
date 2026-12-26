@@ -92,8 +92,8 @@ static void publish_target(const ts_settings* st) {
 }
 
 #define READ_AGAIN_NS 1000000000LL
-/* When the settings are read again after a read that failed; 0: they were read. The watch thread's,
- * and the start's before that thread runs. */
+/* When the settings are read again, after a read that failed or once the thread has its watches; 0: they
+ * were read. The watch thread's, and the start's before that thread runs. */
 static int64_t s_read_again;
 
 /* Reads the store and the parameter file, and publishes them if anything changed. A file that is there
@@ -268,6 +268,9 @@ static void* thread_main(void* arg) {
         w.colour = add_watch_dir(ifd, colour_file, 1);
         if (w.colour < 0) tp_log("cannot watch %s: a colour change during the game waits for its next mode set", colour_file);
     }
+    /* The start read the settings before the watches were there, and a change between the two gave no
+     * event: they are read once more, in the first round below. */
+    s_read_again = tp_now_ns();
     for (;;) {
         struct pollfd pfd[4];
         int timeout_ms, n, npfd = 2, ofd, rfd, oi = -1, ri = -1;

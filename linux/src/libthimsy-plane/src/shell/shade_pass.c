@@ -233,6 +233,12 @@ static void own_gbm_free(void) {
     s_own_card = -1;
 }
 
+static void wake_thread(void) {
+    uint64_t one = 1;
+    if (tp_g.wake_fd >= 0 && write(tp_g.wake_fd, &one, sizeof(one)) < 0) {
+    }
+}
+
 static int ensure_context(void) {
     static const EGLint kAttribs3[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     static const EGLint kAttribs2[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
@@ -279,6 +285,9 @@ static int ensure_context(void) {
     ts_gl_caps_query(&tp_g.caps);
     restore_current(&sv);
     tp_g.shade.resources_live = 1;
+    /* The game's first swap asked for the preset before there was a context to compile it in: the thread
+     * found none and went back to sleep, and a frame asks only once. */
+    if (tp_g.wanted_dir[0]) wake_thread();
     tp_log("context: GLES %d.%d", tp_g.caps.gles_major, tp_g.caps.gles_minor);
     return 1;
 }
@@ -430,12 +439,6 @@ static void update_params_locked(void) {
     ts_param_file_apply(m, s_params, s_params_len, tp_g.param_values);
 }
 
-static void wake_thread(void) {
-    uint64_t one = 1;
-    if (tp_g.wake_fd >= 0 && write(tp_g.wake_fd, &one, sizeof(one)) < 0) {
-    }
-}
-
 int tp_shade_refresh_locked(void) {
     const char* why;
     char want[sizeof(tp_g.wanted_dir)];
@@ -467,7 +470,9 @@ int tp_shade_refresh_locked(void) {
             snprintf(tp_g.wanted_dir, sizeof(tp_g.wanted_dir), "%s", want);
             if (want[0]) wake_thread();
         }
-    } else if (strcmp(want, tp_g.chain_dir) == 0) {
+    } else if (!want[0] || strcmp(want, tp_g.chain_dir) == 0) {
+        /* Off as well: "" is also the empty pending_dir and s_failed_dir, and a preset that failed would
+         * be compiled again at every wake of the thread. */
         tp_g.wanted_dir[0] = '\0';
     }
     /* Back from a bundle that failed to the one that still draws. */
