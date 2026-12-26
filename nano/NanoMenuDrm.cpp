@@ -2164,7 +2164,17 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
             crtc.count_connectors = 1;
             crtc.mode = d.mode;
             crtc.mode_valid = 1;
-            ioctl(sDrmFd, DRM_IOCTL_MODE_SETCRTC, &crtc);
+            if (ioctl(sDrmFd, DRM_IOCTL_MODE_SETCRTC, &crtc) != 0) {
+                // Neither the flip nor the mode set was taken: the screen stays as it was, or black.
+                const int err = errno;
+                static int64_t sRefusedLogMs = 0;
+                const int64_t atMs = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
+                if (atMs - sRefusedLogMs >= 1000) {
+                    sRefusedLogMs = atMs;
+                    ALOGW("NanoMenu DRM: display=%zu fb %u refused by the flip and by SETCRTC: %s",
+                          i, targetFbId, strerror(err));
+                }
+            }
         }
         // Track activeBuffer only when we used a dumb buffer; PRIME path
         // doesn't have alternating buffers (the AHB IS the framebuffer).
