@@ -16,11 +16,12 @@
 
 // The Linux platform's nanoplat::Power (docs/linux/IMPLEMENTATION.md B.6, G7-power):
 //
-// - readBattery: /sys/class/power_supply. The first supply (by name) of type "Battery" that is
-//   present and gives a charge: `capacity`, else charge_now/charge_full, else energy_now/energy_full,
-//   clamped to 0-100. Charging when its `status` is "Charging" or "Full"; with no status, or at
-//   100 % whatever the status, when a supply of another type (Mains, USB, ...) is online. Nothing
-//   found: the values stay as they were, as the firmware's do when no health source answers.
+// - readBattery: /sys/class/power_supply. The first supply (by name) of type "Battery" that is not
+//   a controller's own (scope "Device"), is present and gives a charge: `capacity`, else
+//   charge_now/charge_full, else energy_now/energy_full, clamped to 0-100. Charging when its
+//   `status` is "Charging" or "Full"; with no status, or at 100 % whatever the status, when a supply
+//   of another type (Mains, USB, ...) is online. Nothing found: the values stay as they were, as the
+//   firmware's do when no health source answers.
 // - setBrightnessViaHal: false. Linux has no lights HAL; NanoBacklight.h, which Nano calls first,
 //   already drove every /sys/class/backlight node.
 // - mirrorBrightness: nothing. The level's record is persist.gammaos.nano.brightness, which

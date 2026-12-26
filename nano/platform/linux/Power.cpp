@@ -233,6 +233,11 @@ BatteryReading readBattery(const std::string& root) {
             continue;
         }
         if (r.found) continue;
+        // A controller's or keyboard's own battery says scope Device: not the console's, as the session's
+        // Battery module and thimsy-charge read it. A DualSense's "ps-controller-battery-..." comes by name
+        // before a Snapdragon's "qcom-battmgr-bat".
+        std::string scope;
+        if (readAttr(base + "/scope", &scope) && scope == "Device") continue;
         long long present = 1;
         if (readLong(base + "/present", &present) && present == 0) continue;
         int pct = -1;

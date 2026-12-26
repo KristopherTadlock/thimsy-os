@@ -135,6 +135,25 @@ TEST_F(PowerTest, SkipsAbsentAndNonBatterySupplies) {
     EXPECT_EQ(r.percent, 30);
 }
 
+// A DualSense connected to a Snapdragon handheld (names as Linux 7.3.5's hid-playstation and qcom_battmgr
+// give them): the pad's battery comes first by name and is not the console's.
+TEST_F(PowerTest, AControllersOwnBatteryIsNotTheConsoles) {
+    put(supply("ps-controller-battery-aa:bb:cc:dd:ee:ff/type"), "Battery\n");
+    put(supply("ps-controller-battery-aa:bb:cc:dd:ee:ff/scope"), "Device\n");
+    put(supply("ps-controller-battery-aa:bb:cc:dd:ee:ff/present"), "1\n");
+    put(supply("ps-controller-battery-aa:bb:cc:dd:ee:ff/capacity"), "5\n");
+    put(supply("ps-controller-battery-aa:bb:cc:dd:ee:ff/status"), "Charging\n");
+    EXPECT_FALSE(nanolinux::power::readBattery(root()).found);
+    put(supply("qcom-battmgr-bat/type"), "Battery\n");
+    put(supply("qcom-battmgr-bat/capacity"), "80\n");
+    put(supply("qcom-battmgr-bat/status"), "Discharging\n");
+    const BatteryReading r = nanolinux::power::readBattery(root());
+    ASSERT_TRUE(r.found);
+    EXPECT_EQ(r.supply, "qcom-battmgr-bat");
+    EXPECT_EQ(r.percent, 80);
+    EXPECT_FALSE(r.charging);
+}
+
 TEST_F(PowerTest, NoStatusUsesTheExternalSupply) {
     put(supply("battery/type"), "Battery\n");
     put(supply("battery/capacity"), "50\n");
