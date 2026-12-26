@@ -19,6 +19,7 @@ import sys
 
 from tests import util
 from tests.unit import test_nano_units as units
+from tests.unit.test_dolphin import BASH, needs_bash
 
 NANO = units.NANO
 TOOL = os.path.join(util.ROOT, "tools", "dolphin-wii", "wii_layouts.py")
@@ -150,7 +151,9 @@ class NanoStep(util.TestCase):
         # provision() is provisionWith the platform's Host (CU-SYNC54-4); the Android steps are gated on it.
         self.assertIn("void provision(const std::string& skipPkg) { provisionWith(platformHost(), skipPkg); }",
                       shipped("NanoHotkeysRun.cpp"))
-        self.assertLess(prov.find("if (host.androidSteps) {"), prov.find("dolphinWiiLocked(runningNow());"))
+        # In the Android steps' own block, which is there once.
+        android = re.findall(r"\n    if \(host\.androidSteps\) \{\n(.*?)\n    \}\n", prov, re.S)
+        self.assertEqual([("dolphinWiiLocked(runningNow());" in b) for b in android].count(True), 1, android)
         call = prov.find("dolphinWiiLocked(runningNow());")   # running looked at again (review53)
         # Before the trigger pins (padmerge56 review, Xm6): the pin step looks for "Thimsy Player 1" and
         # records itself done, so the slots56 rename of the old pad name has to be done first (the
@@ -222,7 +225,16 @@ class NanoStep(util.TestCase):
         self.assertIn('if (gpLeaf(out, "Wii Layouts", nullptr, 5))', ps3)
         self.assertIn('!strcmp(b->key, "persist.gammaos.dolphin.wii_layouts")', ps3)
         tree = shipped("NanoMenuSettingsTree.cpp")
-        self.assertIn('b.toggle("gp_wii_layouts", "Wii Layouts",', tree)
+        # Both menus, the change's handler and the step are on the one property and its default: a slip in
+        # any of them leaves a switch that does nothing.
+        prop = re.search(r'^inline constexpr const char\* kSwitchProp = "([^"]+)";', shipped("NanoDolphinWii.h"), re.M).group(1)
+        self.assertEqual(prop, "persist.gammaos.dolphin.wii_layouts")
+        self.assertRegex(tree, r'\n *b\.toggle\("gp_wii_layouts", "Wii Layouts",\n *SettingSource::kProp, "%s", "1"\);\n'
+                         % re.escape(prop))
+        self.assertRegex(ps3, r'\n *if \(!strcmp\(b->key, "%s"\)\)\n'
+                              r' *std::thread\(\[\] \{ nanohotkeys::provision\(""\); \}\)\.detach\(\);\n' % re.escape(prop))
+        self.assertRegex(shipped("NanoHotkeys.cpp"),
+                         r"\n *p\.gameLayouts = property_get_bool\(dolwii::kSwitchProp, true\);\n")
 
 
 class Data(util.TestCase):
@@ -321,6 +333,12 @@ class Data(util.TestCase):
         games = json.loads(util.slurp(os.path.join(DATA, "games.json"), text=True))
         names = {(e["name"], e["version"]) for e in games["history"]}
         self.assertEqual(len(names), len(games["history"]))
+        # A version lost in a merge: its file on a device would count as the player's own and never be
+        # updated again. The tool only ever adds, so the number changes with each new text, upwards.
+        self.assertEqual(len(names), 242)
+        for name in {n for n, _ in names}:
+            mine = sorted(v for n, v in names if n == name)
+            self.assertEqual(mine, list(range(1, len(mine) + 1)), name)
         tool = load_tool()
         for name, text in tool.files_of(games).items():
             self.assertIn(tool.sha(text), {e["sha256"] for e in games["history"] if e["name"] == name}, name)
@@ -418,15 +436,67 @@ class Data(util.TestCase):
 
 
 class Image(util.TestCase):
+    # The mod's root commands, done as the user: install without its owner and mode, the labels logged. In
+    # sudo itself, as Git's bash on Windows finds its own install before one on PATH.
+    SHIMS = {
+        "sudo": """#!/bin/sh
+cmd=$1
+shift
+case "$cmd" in
+  setfattr)
+    [ "$1 $2 $3" = "-n security.selinux -v" ] || exit 1
+    echo "$4 $5" >>"$SHIM_LOG" ;;
+  install)
+    dir=
+    while :; do
+      case "$1" in
+        -d) dir=1; shift ;;
+        -m|-o|-g) shift 2 ;;
+        *) break ;;
+      esac
+    done
+    if [ -n "$dir" ]; then mkdir -p "$@"; else cp "$1" "$2"; fi ;;
+  *) echo "sudo $cmd: not expected" >&2; exit 1 ;;
+esac
+""",
+        "python3": '#!/bin/sh\nexec "$THIMSY_TEST_PYTHON" "$@"\n',
+    }
+
+    def install(self, system):
+        """Runs the mod on self.tmp/SYSTEM; returns the labels it set, {path: label}."""
+        for name, text in self.SHIMS.items():
+            self.write("shims/" + name, text.encode(), 0o755)
+        # Relative, as Git's bash on Windows and Python write a full path differently.
+        proc = util.run([BASH, os.path.join(util.MODS, "56-dolphin-wii.sh").replace(os.sep, "/"), system, "cache"],
+                        cwd=self.tmp, path_prepend=[self.path("shims")],
+                        env={"SHIM_LOG": "labels", "THIMSY_TEST_PYTHON": sys.executable.replace(os.sep, "/")})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        if not os.path.exists(self.path("labels")):
+            return {}
+        return {path: label for label, path in
+                (line.split(" ", 1) for line in util.slurp(self.path("labels"), text=True).splitlines())}
+
+    @needs_bash
     def test_mod_installs_the_data(self):
-        """56-dolphin-wii.sh puts games.json and every profile it lists in /system/etc/nano_dolphin_wii
-        (where NanoDolphinWii.h's kDataDir is), keeping their folder."""
-        text = util.slurp(os.path.join(util.MODS, "56-dolphin-wii.sh"), text=True)
-        self.assertIn('DEST="$SYSTEM/etc/nano_dolphin_wii"', text)
-        self.assertIn('install_system_file "$SRC/games.json" "$DEST/games.json"', text)
-        self.assertIn('install_system_file "$f" "$DEST/profiles/$(basename "$f")"', text)
-        self.assertIn('inline constexpr const char* kDataDir = "/system/etc/nano_dolphin_wii";',
-                      shipped("NanoDolphinWii.h"))
+        """56-dolphin-wii.sh, run: games.json and every profile it lists are in /system/etc/nano_dolphin_wii,
+        where Nano reads them, labelled. One file missing and Nano's loadData refuses the whole table, so
+        no Wii game would have a layout."""
+        data_dir = re.search(r'^inline constexpr const char\* kDataDir = "/system/([^"]+)";',
+                             shipped("NanoDolphinWii.h"), re.M).group(1)
+        self.write("system/etc/gammaos/apps.list", "")   # what a GammaOS Nano base has
+        labels = self.install("system")
+        games = json.loads(util.slurp(os.path.join(DATA, "games.json"), text=True))
+        for rel in ["games.json"] + [p["file"] for p in games["profiles"]]:
+            self.assertEqual(util.slurp(self.path("system", data_dir, rel)), util.slurp(os.path.join(DATA, rel)), rel)
+            self.assertEqual(labels.get("system/%s/%s" % (data_dir, rel)), "u:object_r:system_file:s0", rel)
+        for folder in (data_dir, data_dir + "/profiles"):
+            self.assertEqual(labels.get("system/" + folder), "u:object_r:system_file:s0", folder)
+
+    @needs_bash
+    def test_a_base_without_nano_gets_nothing(self):
+        self.write("system/etc/hosts", "")
+        self.assertEqual(self.install("system"), {})
+        self.assertEqual(os.listdir(self.path("system", "etc")), ["hosts"])
 
 
 class Drawings(util.TestCase):
