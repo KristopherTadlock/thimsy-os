@@ -163,7 +163,7 @@ TEST(FirmwareHttp, ACancelLeavesNothingOfTheHelperRunning) {
     const std::string path = dir / "theme.zip";
     ASSERT_TRUE(writeFile(path, "old"));
     ASSERT_TRUE(useScript(dir,
-                          "( trap '' TERM; sleep 1; echo late > \"$4.part\"; mv \"$4.part\" \"$4\" ) &\n"
+                          "( trap '' TERM; sleep 4; echo late > \"$4.part\"; mv \"$4.part\" \"$4\" ) &\n"
                           "echo half > \"$4.part\"\nwait\n"));
     Request req = requestFor("https://h/theme.zip");
     req.systemNetwork = true;
@@ -172,7 +172,7 @@ TEST(FirmwareHttp, ACancelLeavesNothingOfTheHelperRunning) {
     const Response r = nanoseam::http::download(
         req, path, [&begun](int64_t, int64_t) { begun = true; }, [&begun] { return begun; });
     EXPECT_TRUE(r.status == Status::Cancelled);
-    usleep(2000000);
+    usleep(5000000);   // past the late write
     EXPECT_EQ(readFile(path), "old");
     EXPECT_NE(access((path + ".part").c_str(), F_OK), 0);
 }
