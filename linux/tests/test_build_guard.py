@@ -435,11 +435,17 @@ class BuildSh(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn('then make target-post-image (log: images/thimsy_rk3566_hw/build.log; environment '
                       'THIMSY_BUILD_TARGET=thimsy_rk3566_hw THIMSY_DEVICES="anbernic-rg-arc-s anbernic-rg-arc-d")', out)
+        # CU-FIRST-BOOT-15: --dev is the same family's pack on the development tier.
+        code, out, err = self.build("--dry-run", "card", "--dev", "anbernic-rg-arc-d")
+        self.assertEqual(code, 0, err)
+        self.assertIn('environment THIMSY_BUILD_TARGET=thimsy_rk3566_hw_dev THIMSY_DEVICES="anbernic-rg-arc-d")', out)
 
     def test_card_argument_errors(self):
         for args, text in ((("card", "no-such-device"), "no board/*/devices/no-such-device.json"),
                            (("card", "../x"), "bad device id"),
                            (("card", "Qemu-Virt"), "bad device id"),
+                           (("card", "--dev"), "no device given"),
+                           (("card", "--dev", "qemu-virt"), "no *_dev hardware target"),
                            (("card", "qemu-virt", "anbernic-rg-arc-d"), "one family per run"),
                            (("--publish", "card", "qemu-virt"), "--publish"),
                            (("--clean", "card", "qemu-virt"), "--clean")):

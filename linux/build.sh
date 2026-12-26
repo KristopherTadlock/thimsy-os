@@ -3,7 +3,7 @@
 # FlipBase's build.sh is the pattern).
 #
 # Usage: linux/build.sh [options] TARGET [make target ...]
-#        linux/build.sh [options] card DEVICE [DEVICE ...]
+#        linux/build.sh [options] card [--dev] DEVICE [DEVICE ...]
 #   TARGET     a target of configs/targets.json (python3 tools/defconfig.py --list):
 #              a CPU tier's userland with its GPU packs, or a family's hardware pack
 #   card       re-runs the post-image step of an already built hardware pack
@@ -11,7 +11,9 @@
 #              only those devices' cards are put together again; the devices are
 #              board/<family>/devices/<id>.json of one family, and the hardware
 #              target is the one whose BR2_ROOTFS_POST_SCRIPT_ARGS has
-#              --family=<family>. No --publish, --clean or make targets.
+#              --family=<family>; --dev takes the family's *_dev target, whose
+#              cards carry the development tier (CU-FIRST-BOOT-15), and without
+#              it that target is passed over. No --publish, --clean or make targets.
 #   --publish  a public build: only a target marked "publish": true (a release),
 #              from a clean tree at a tagged commit; adds legal-info and a git
 #              archive of the whole repository (decisions D16, I37, I41).
@@ -136,6 +138,8 @@ fi
 if [ "$TARGET" = card ]; then
   # card DEVICE...: the family from the device JSONs, the hardware target from
   # the defconfig whose post-script arguments name that family.
+  dev=0
+  if [ "${1:-}" = --dev ]; then dev=1; shift; fi
   [ $# -ge 1 ] || die 2 "card: no device given (board/<family>/devices/<id>.json)"
   [ "$publish" = 0 ] || die 2 "card: --publish builds whole targets, not single cards"
   [ "$clean" = 0 ] || die 2 "card: --clean would remove the hardware pack card needs"
@@ -159,11 +163,13 @@ if [ "$TARGET" = card ]; then
   for c in "$HERE"/configs/*_defconfig; do
     if grep -q "^BR2_ROOTFS_POST_SCRIPT_ARGS=\".*--family=$family[\" ]" "$c"; then
       t="$(basename "$c" _defconfig)"
+      case "$dev:$t" in 0:*_dev) continue ;; 1:*_dev) ;; 1:*) continue ;; esac
       hw="${hw:+$hw }$t"
     fi
   done
   case "$hw" in
-    "") die 2 "card: no hardware target builds family $family (configs/*_defconfig)" ;;
+    "") [ "$dev" = 0 ] || die 2 "card: --dev: no *_dev hardware target builds family $family"
+      die 2 "card: no hardware target builds family $family (configs/*_defconfig)" ;;
     *" "*) die 2 "card: several hardware targets build family $family: $hw" ;;
   esac
   TARGET="$hw"
