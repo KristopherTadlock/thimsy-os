@@ -56,6 +56,50 @@ class LinuxMkTest(unittest.TestCase):
         with self.assertRaises(ImportError_):
             self.mk.version("S922X")
 
+    def edited(self, old, new):
+        self.assertIn(old, MK)
+        return linuxmk.LinuxMk(MK.replace(old, new, 1), "package.mk")
+
+    def test_a_kernel_source_set_outside_the_case_stops(self):
+        # Once the branch has it bash takes the later line; the import would keep the branch's.
+        for line in ('PKG_VERSION="7.3.6"\n', 'PKG_URL="https://example.org/${PKG_VERSION}.tar.xz"\n',
+                     '[ "${DEVICE}" = "RK3566" ] && PKG_SHA256="00"\n'):
+            with self.subTest(line=line), self.assertRaisesRegex(ImportError_, "outside the case"):
+                self.edited("esac\n\nPKG_KERNEL_CFG_FILE", "esac\n" + line + "\nPKG_KERNEL_CFG_FILE").version("RK3566")
+
+    def test_patch_dirs_under_a_condition_stop(self):
+        for block in ('if [ "${TARGET_ARCH}" = "arm" ]; then\n  PKG_PATCH_DIRS+=" arm"\nfi\n',
+                      'if [ "${TARGET_ARCH}" = "arm" ]; then\nPKG_PATCH_DIRS+=" arm"\nfi\n',
+                      'case ${TARGET_ARCH} in\n  arm)\n    PKG_PATCH_DIRS+=" arm"\n    ;;\nesac\n'):
+            with self.subTest(block=block), self.assertRaisesRegex(ImportError_, "under a condition"):
+                self.edited("case ${DEVICE} in\n", block + "case ${DEVICE} in\n").patch_dirs("RK3566", "")
+
+    def test_a_value_of_more_than_one_word_stops(self):
+        old = '    PKG_PATCH_DIRS+=" 7.3"\n'
+        self.assertEqual(self.edited(old, old[:-1] + "  # note\n").patch_dirs("RK3566", "")[-1], "7.3")
+        for new in ('+=" 7.3 "${DEVICE}"-x"', '+=" 7.3"$(x)', "+=' ${DEVICE}'", '+=" \\${DEVICE}"', '+=" 7.3 \\'):
+            with self.subTest(new=new), self.assertRaisesRegex(ImportError_, "value not understood"):
+                self.edited(old, "    PKG_PATCH_DIRS" + new + "\n").patch_dirs("RK3566", "")
+        with self.assertRaisesRegex(ImportError_, "needs the shell"):
+            self.edited('PKG_VERSION="7.3.5"', 'PKG_VERSION="${KERNEL_VERSION}"').version("RK3566")
+
+    def test_shapes_bash_reads_another_way_stop(self):
+        env = {"DEVICE": "RK3566", "V": "a1b2"}
+        for cond in ('[[ "${DEVICE}" == ${OTHER} ]]', '[[ "${DEVICE}" == "RK"* ]]', '[[ "${DEVICE}" == "${OTHER}" ]]',
+                     '[[ "${DEVICE}" =~ ^[[:alnum:]]+$ ]]', '[[ "${DEVICE}" =~ \\d ]]', '[[ "${DEVICE}" =~ *66 ]]',
+                     '[[ "${DEVICE}" == @(RK3566|H700) ]]', '[ "${DEVICE}" =~ RK3566 ]'):
+            with self.subTest(cond=cond), self.assertRaises(ImportError_):
+                linuxmk.eval_test(cond, env)
+        with self.assertRaises(ImportError_):
+            linuxmk.expand("${V//[0-9]/}", env)
+        self.assertEqual(linuxmk.expand("${V/a/\\1}", env), "\\11b2")
+
+    def test_two_firmware_blocks_stop(self):
+        mk = self.edited("pre_make_target() {\n", 'pre_make_target() {\n  if [ "${DEVICE}" = "H700" ]; then\n'
+                         "    config CONFIG_EXTRA_FIRMWARE x\n  fi\n")
+        with self.assertRaisesRegex(ImportError_, "two blocks"):
+            mk.extra_firmware_block("H700")
+
     def test_extra_firmware_block(self):
         self.assertIsNone(self.mk.extra_firmware_block("RK3566"))
         self.assertIn('"H700"', self.mk.extra_firmware_block("H700").lines[0])

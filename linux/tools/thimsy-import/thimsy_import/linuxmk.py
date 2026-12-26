@@ -20,13 +20,18 @@ import fnmatch
 import re
 from collections import OrderedDict
 
-from .options import _value
 from .rocknix import ImportError_
 
 _FUNC = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{\s*$")
 _CASE = re.compile(r"^case\s+\"?\$\{?DEVICE\}?\"?\s+in\s*$")
 _LABEL = re.compile(r"^\s*([A-Za-z0-9_|*.-]+)\)\s*$")
 _ASSIGN = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)(\+?=)(.*)$")
+# What decides which kernel is built: read from the family's case branch alone.
+_SOURCE_VAR = re.compile(r"(?<![A-Za-z0-9_])(PKG_VERSION|PKG_SHA256|PKG_URL|PKG_GIT_CLONE_BRANCH)\+?=")
+_WORD = re.compile(r"""("[^"\\]*"|'[^'$]*'|[^\s"'\\#]*)(?:\s+\#.*)?$""")
+_DEVICE_TEST = re.compile(r"""\$\{?DEVICE\}?"?\s+(=~|==|=|!=)\s+((?:"[^"]*"|'[^']*'|[^\s"';])*)""")
+_DEVICE_CASE = re.compile(r"^\s*case\s+\"?\$\{?DEVICE\}?\"?\s+in\b")
+_CASE_LABEL = re.compile(r"^\s*\(?([A-Za-z0-9_|*?.\" -]+)\)")
 _ONELINER = re.compile(r"^\s*(\[\[?\s.*?\s\]\]?)\s*&&\s*PKG_PATCH_DIRS(\+?=)(.*)$")
 
 
@@ -45,7 +50,19 @@ class Block:
         return "\n".join(self.lines) + "\n"
 
 
+def word(raw: str, where: str) -> str:
+    """The value right of `=`: one quoted or plain word, then at most a comment. bash would join
+    or unescape anything else, so that stops the import."""
+    m = _WORD.match(raw.strip())
+    if not m:
+        raise ImportError_("%s: value not understood: %s" % (where, raw.strip()))
+    val = m.group(1)
+    return val[1:-1] if val[:1] in ("'", '"') else val
+
+
 def glob_to_regex(pat: str) -> str:
+    if "[" in pat or "\\" in pat:
+        raise ImportError_("pattern %r not supported" % pat)
     out = []
     for ch in pat:
         if ch == "*":
@@ -72,13 +89,48 @@ def expand(s: str, env: dict) -> str:
         val = env[name]
         if m.group(2):
             rx = glob_to_regex(m.group(3))
-            val = re.sub(rx, m.group(4), val, count=0 if m.group(2) == "//" else 1)
+            val = re.sub(rx, lambda _m: m.group(4), val, count=0 if m.group(2) == "//" else 1)
         return val
 
     out = _EXP.sub(sub, s)
     if "${" in out:
         raise ImportError_("unsupported parameter expansion in %r" % s)
     return out
+
+
+def holds(op: str, rhs: str, value: str, double: bool, where: str) -> bool:
+    """Whether bash's `VALUE OP RHS` is true in [[ ]] (double) or [ ]. An operand that is not
+    one plain or one quoted word stops the import."""
+    stop = ImportError_("test operand %s not supported: %s" % (rhs, where))
+    quoted = len(rhs) >= 2 and rhs[0] == rhs[-1] and rhs[0] in "\"'" and rhs[0] not in rhs[1:-1]
+    if quoted:
+        if rhs[0] == '"' and re.search(r"[$`\\]", rhs):
+            raise stop
+        rhs = rhs[1:-1]
+    elif not re.match(r"[A-Za-z0-9_.*?|^()+-]+\$?$", rhs):
+        raise stop
+    if op == "=~":
+        if not double:
+            raise stop
+        if quoted:
+            return rhs in value        # a quoted operand matches literally, anywhere
+        try:
+            return re.search(rhs, value) is not None
+        except re.error:
+            raise stop
+    if double and not quoted:
+        if re.search(r"[|()^$]", rhs):
+            raise stop
+        same = fnmatch.fnmatchcase(value, rhs)
+    else:
+        same = value == rhs
+    return same == (op != "!=")
+
+
+def device_test(line: str, family: str, ops: tuple = ("=~", "==", "=", "!=")) -> bool:
+    """Whether one of the line's tests of ${DEVICE} is true for the family."""
+    return any([holds(m.group(1), m.group(2), family, "[[" in line, line.strip())
+                for m in _DEVICE_TEST.finditer(line) if m.group(1) in ops])
 
 
 def eval_test(cond: str, env: dict) -> bool:
@@ -95,23 +147,7 @@ def eval_test(cond: str, env: dict) -> bool:
     lhs = env.get(m.group(1))
     if lhs is None:
         raise ImportError_("unknown variable in test: %s" % cond)
-    op, rhs = m.group(2), m.group(3).strip()
-    quoted = len(rhs) >= 2 and rhs[0] == rhs[-1] and rhs[0] in "\"'"
-    if quoted:
-        rhs = rhs[1:-1]
-    if op == "=~":
-        if quoted:
-            return rhs in lhs          # a quoted operand matches literally, anywhere
-        return re.search(rhs, lhs) is not None
-    if op in ("==", "="):
-        if double and not quoted:
-            return fnmatch.fnmatchcase(lhs, rhs)
-        return lhs == rhs
-    if op == "!=":
-        if double and not quoted:
-            return not fnmatch.fnmatchcase(lhs, rhs)
-        return lhs != rhs
-    raise ImportError_("operator %s not supported" % op)
+    return holds(m.group(2), m.group(3).strip(), lhs, double, cond)
 
 
 class LinuxMk:
@@ -189,7 +225,7 @@ class LinuxMk:
             m = _ASSIGN.match(self.lines[i])
             if not m:
                 raise ImportError_("%s:%d: case branch line not understood: %s" % (self.path, i + 1, s))
-            val, _dyn = _value(m.group(3))
+            val = word(m.group(3), "%s:%d" % (self.path, i + 1))
             out.append((m.group(1), m.group(2), val, i))
         return out
 
@@ -197,6 +233,10 @@ class LinuxMk:
     def version(self, family: str) -> "OrderedDict[str, str]":
         env = {"PKG_NAME": "linux", "DEVICE": family}
         facts: "OrderedDict[str, str]" = OrderedDict()
+        for i, line in enumerate(self.lines):
+            if (self.func_of[i] is None and not self.case_span[0] <= i <= self.case_span[1]
+                    and not line.lstrip().startswith("#") and _SOURCE_VAR.search(line)):
+                raise ImportError_("%s:%d: set outside the case block: %s" % (self.path, i + 1, line.strip()))
         for key, op, val, _i in self.branch_assignments(family):
             if key == "PKG_PATCH_DIRS":
                 continue
@@ -205,6 +245,9 @@ class LinuxMk:
             facts[key] = val
         if "PKG_VERSION" not in facts:
             raise ImportError_("%s: no PKG_VERSION for %s" % (self.path, family))
+        for key in ("PKG_VERSION", "PKG_SHA256", "PKG_GIT_CLONE_BRANCH"):
+            if "$" in facts.get(key, "") or "`" in facts.get(key, ""):
+                raise ImportError_("%s: %s=%s needs the shell" % (self.path, key, facts[key]))
         env["PKG_VERSION"] = facts["PKG_VERSION"]
         out: "OrderedDict[str, str]" = OrderedDict()
         out["version"] = facts["PKG_VERSION"]
@@ -220,6 +263,7 @@ class LinuxMk:
         env = {"LINUX": linux_var, "DEVICE": family, "PKG_NAME": "linux", "PKG_VERSION": version}
         dirs = None
         ca, cb = self.case_span
+        in_if = {i for a, b, _d in self.if_branches() for i in range(a, b)}
         for i, line in enumerate(self.lines):
             if self.func_of[i] is not None or "PKG_PATCH_DIRS" not in line:
                 continue
@@ -228,17 +272,20 @@ class LinuxMk:
                 continue
             if ca <= i <= cb:
                 continue   # handled with the branch below, at the case's position
+            if line[0].isspace() or i in in_if:
+                raise ImportError_("%s:%d: PKG_PATCH_DIRS set under a condition: %s" % (self.path, i + 1, s))
+            where = "%s:%d" % (self.path, i + 1)
             m = _ONELINER.match(line)
             if m:
                 if dirs is None:
                     raise ImportError_("%s:%d: append before assignment" % (self.path, i + 1))
                 if eval_test(m.group(1), env):
-                    val, _ = _value(m.group(3))
+                    val = word(m.group(3), where)
                     dirs = (dirs + " " if m.group(2) == "+=" else "") + expand(val, env)
                 continue
             m = _ASSIGN.match(line)
             if m and m.group(1) == "PKG_PATCH_DIRS":
-                val, _ = _value(m.group(3))
+                val = word(m.group(3), where)
                 ex = expand(val, env)
                 dirs = ex if m.group(2) == "=" else (dirs or "") + ex
                 continue
@@ -282,30 +329,60 @@ class LinuxMk:
         return Block(name, self.path, lines, a + 1, kind)
 
     def family_if_blocks(self, family: str) -> list:
+        """The if/elif branches whose tests of ${DEVICE} name or match the family, then the
+        `case ${DEVICE}` statements (not the version's) with a label for it."""
         quoted = '"%s"' % family
         counts: dict = {}
         out = []
         for a, b, _d in self.if_branches():
             head = self.lines[a]
-            if quoted not in head:
+            if not device_test(head, family) and quoted not in head:
                 continue
             where = self.func_of[a] or "top"
             counts[where] = counts.get(where, 0) + 1
             kind = "elif" if head.strip().startswith("elif") else "if"
             out.append(self._block("%s:%s:%s#%d" % (self.path, where, kind, counts[where]), a, b, "if"))
+        n = 0
+        for a, line in enumerate(self.lines):
+            if not _DEVICE_CASE.match(line) or (self.require_case and a == self.case_span[0]):
+                continue
+            b, depth = a, 0
+            while b < len(self.lines):
+                s = self.lines[b].strip()
+                depth += bool(re.match(r"case\s.*\sin\b", s)) - bool(re.search(r"(^|\s|;)esac\b", s))
+                b += 1
+                if depth == 0:
+                    break
+            else:
+                raise ImportError_("%s:%d: case without esac" % (self.path, a + 1))
+            labels = [m.group(1) for m in map(_CASE_LABEL.match, self.lines[a + 1:b]) if m]
+            if any(fnmatch.fnmatchcase(family, p.strip(' "')) for l in labels for p in l.split("|")):
+                n += 1
+                out.append(self._block("%s:%s:case#%d" % (self.path, self.func_of[a] or "top", n), a, b, "case"))
         return out
 
+    def device_lines(self, family: str) -> list:
+        """Indexes of the other lines that do something for the family alone, such as
+        `[[ "${DEVICE}" == RK* ]] && ...`. A `!=` test there is for every device but one: left out."""
+        heads = {a for a, _b, _d in self.if_branches()}
+        return [i for i, l in enumerate(self.lines)
+                if i not in heads and not l.lstrip().startswith("#")
+                and not (self.func_of[i] is None and "PKG_PATCH_DIRS" in l)
+                and device_test(l, family, ("=~", "==", "="))]
+
     def extra_firmware_block(self, family: str):
-        for blk in self.family_if_blocks(family):
-            if ":pre_make_target:" in blk.name and "CONFIG_EXTRA_FIRMWARE" in blk.text:
-                return blk
-        return None
+        found = [blk for blk in self.family_if_blocks(family)
+                 if ":pre_make_target:" in blk.name and "CONFIG_EXTRA_FIRMWARE" in blk.text]
+        if len(found) > 1:
+            raise ImportError_("two blocks build firmware into %s's kernel: %s"
+                               % (family, ", ".join(b.name for b in found)))
+        return found[0] if found else None
 
     def cfg80211_blocks(self) -> list:
         out = []
         n = 0
         for a, b, _d in self.if_branches():
-            if "CONFIG_CFG80211=y" in self.lines[a]:
+            if "CONFIG_CFG80211=" in self.lines[a]:
                 n += 1
                 where = self.func_of[a] or "top"
                 out.append(self._block("%s:%s:cfg80211#%d" % (self.path, where, n), a, b, "cfg80211"))
@@ -327,6 +404,10 @@ class LinuxMk:
         blocks.append(Block("%s:patch-dirs" % self.path, self.path,
                             [self.lines[i].rstrip() for i in pdl], (pdl[0] + 1) if pdl else 0, "patch-dirs"))
         blocks.extend(self.family_if_blocks(family))
+        dl = self.device_lines(family)
+        if dl:
+            blocks.append(Block("%s:device-lines" % self.path, self.path,
+                                [self.lines[i].rstrip() for i in dl], dl[0] + 1, "device-lines"))
         pp = self.function_block("post_patch")
         if pp is not None:
             blocks.append(pp)
@@ -355,7 +436,8 @@ class LinuxMk:
 
 
 def unpack_patch_block(text: str | None, path: str):
-    """The patch loop of scripts/unpack that fixes the series order, or None if absent."""
+    """The patch loop of scripts/unpack, to its `done`: the series' order, and how each patch is
+    applied (patches.py and refresh.py do the same). None if the file is absent."""
     if text is None:
         return None
     lines = text.splitlines()
@@ -366,8 +448,11 @@ def unpack_patch_block(text: str | None, path: str):
     b = a
     while b < len(lines) and not lines[b].strip().startswith("for i in ${PKG_DIR}/patches/*.patch"):
         b += 1
-    while b < len(lines) and not lines[b].rstrip().endswith("; do"):
-        b += 1
     if b == len(lines):
         raise ImportError_("%s: patch loop not found" % path)
+    done = lines[b][:len(lines[b]) - len(lines[b].lstrip())] + "done"
+    while b < len(lines) and lines[b].rstrip() != done:
+        b += 1
+    if b == len(lines):
+        raise ImportError_("%s: patch loop not closed" % path)
     return Block("%s:patch-order" % path, path, [l.rstrip() for l in lines[a:b + 1]], a + 1, "unpack")
