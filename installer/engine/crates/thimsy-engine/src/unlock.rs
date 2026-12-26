@@ -329,9 +329,8 @@ fn check_seen(d: &Device, identity: &str, seen: &[detect::Seen]) -> Result<()> {
         if identity != serial && identity != d.name && identity != d.id {
             return Err(EngineError::new(
                 Code::WrongDevice,
-                format!(
-                    "the connected device reports serial {serial}, but the unlock was confirmed for {identity}; nothing was erased"
-                ),
+                // No serials in the message: run logs are shared.
+                "the connected device's serial isn't the one the unlock was confirmed for; nothing was erased".to_string(),
             )
             .hint("Connect the device the unlock was confirmed for, then try again.")
             .into());
@@ -615,7 +614,7 @@ fn spd_unlock(
     rep.stage("unlock_verify", "Checking it's unlocked");
     if already.get() {
         rep.info(format!(
-            "The {} was already unlocked; nothing was erased by this run",
+            "The unlock tool reported the {} was already unlocked",
             d.name
         ));
         return Ok(UnlockResult {
