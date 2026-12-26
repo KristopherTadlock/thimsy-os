@@ -157,7 +157,8 @@ new content takes a file's place, and the file system over a fake server) with A
 UBSan. Where libcurl's and libfuse3's headers are installed it also builds the program and runs `tests/servers/servers_test.cpp`: the
 requests themselves (`Curl.cpp`, `DavBackend.cpp`, `FtpBackend.cpp`) against Apache's mod_dav and
 ProFTPD, with and without MLSD, which the test starts on 127.0.0.1 and stops (Ubuntu's `apache2-bin`
-and `proftpd-core`; without them it is skipped, on GitHub it fails). The mount itself
+and `proftpd-core`; without them it is skipped, on GitHub it fails), and against a small server of its
+own for what those two never answer (a proxy that rewrites paths, a DELETE done in part). The mount itself
 (`FuseGlue.cpp`, `main.cpp`) needs a device. `tests/run.sh cxx` runs all of it. The session's side is
 tested in `linux/src/thimsy-session/tests/share_mounts_test.cpp` and its E2E (`WebdavShare`,
 `WebdavShareRefused`, `WebdavShareStillReaching`, `WebdavWithoutTheClient`, with a script standing in for this program).

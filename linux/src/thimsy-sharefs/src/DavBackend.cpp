@@ -135,9 +135,13 @@ class DavBackend : public Backend, private StoreSteps {
         bool alone = false;
         const int e = davChildren(entries, serverPathOf(ep_, dir), out, &alone);
         if (e != 0 || !alone) return e;
-        // Empty, if the one path the server named is the folder's own.
-        const Curl::Response self = propfind(dir, 0, false);
-        if (!success(self) || self.status != kMultiStatus) return failure(self);
+        // Empty, if the one path the server named is the folder's own. Asked by the listing's URL: without
+        // its "/" a server may redirect to its own path, which leads past a proxy that rewrites paths.
+        const Curl::Response self = propfind(dir, 0, false, true);
+        if (!success(self) || self.status != kMultiStatus) {
+            const int refused = failure(self);
+            return refused == -ENOENT ? -EIO : refused;   // it was there a moment ago
+        }
         std::vector<DavEntry> own;
         if (!parseMultistatus(self.body, &own, nullptr) || own.empty()) return -EIO;
         return hrefPath(own[0].href) == hrefPath(entries[0].href) ? 0 : -EIO;
@@ -205,10 +209,11 @@ class DavBackend : public Backend, private StoreSteps {
         return success(r) && r.status == kMultiStatus ? -ENOENT : -EIO;
     }
 
-    Curl::Response propfind(const std::string& path, int depth, bool quota) {
+    // folder: the path is known to be one, which its URL says with a "/" at the end.
+    Curl::Response propfind(const std::string& path, int depth, bool quota, bool folder = false) {
         const std::string body = propfindBody(quota);
         Curl::Request q;
-        q.url = urlOf(ep_, path, path == "/" || depth > 0);
+        q.url = urlOf(ep_, path, folder || depth > 0);   // the share's own always has the "/"
         q.method = "PROPFIND";
         q.headers = {"Depth: " + std::to_string(depth), "Content-Type: application/xml; charset=utf-8"};
         q.body = &body;
