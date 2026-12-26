@@ -480,7 +480,8 @@ if [ "$dry" = 0 ]; then
   # by the script mods/50-nano.sh runs, at HEAD, with the same pins and console
   # pictures, so both builds ship the same tree; the filter below still applies
   # assets.list to it. Slate is not shipped, as on Android.
-  git -C "$REPO" archive -o "$assets/theme-src.tar" HEAD scripts/colorful_theme.sh mods/console-pictures scripts/boot_sound.sh
+  git -C "$REPO" archive -o "$assets/theme-src.tar" HEAD scripts/colorful_theme.sh mods/console-pictures scripts/boot_sound.sh \
+    scripts/check_buttonmap_assets.py mods/buttonmap-arcade
   mkdir -p "$assets/theme-src"
   tar -xf "$assets/theme-src.tar" -C "$assets/theme-src"
   theme_sh="$assets/theme-src/scripts/colorful_theme.sh"
@@ -542,6 +543,10 @@ if [ "$dry" = 0 ]; then
     --licence "$assets/licences/FontAwesome-OFL.txt" --licence "$assets/licences/RoundedMplus-OFL.txt" \
     --licence "$assets/licences/ES-DE-MIT.txt" --licence "$assets/licences/Daijishou-MIT.txt" \
     "$assets/export" "$assets/nano-assets-$SHA"
+  # As scripts/build.sh does for Android's image: a lost or empty file of the
+  # Button Map (a drawing, a pad table, an arcade table) stops the build.
+  "$PY" -I "$assets/theme-src/scripts/check_buttonmap_assets.py" --arcade "$assets/nano-assets-$SHA" ||
+    die 1 "the Button Map's files are not complete (scripts/check_buttonmap_assets.py)"
   # Nano's theme settings, the lines Android's build.prop gets (OA-1), at HEAD:
   # thimsy-data installs them as /usr/share/thimsy/persist-defaults.props.
   mkdir -p "$assets/nano-assets-$SHA/.thimsy-defaults"
