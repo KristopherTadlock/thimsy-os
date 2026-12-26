@@ -676,14 +676,14 @@ bool NanoMenu::wifiRadioEnabled() {
 
 void NanoMenu::toggleWifiRadio(bool on) {
     if (!on) wifiAttemptCancel(std::string());   // a connect under way must not go on
+    const int turn = nextRun();
+    mWifiToggling = turn;   // first: from here on the net poll leaves mWifiRadioOn alone
     { std::lock_guard<std::mutex> lk(mNetStateMutex); mWifiRadioOn = on; }
     mWifiStatusMsg = trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi...");
     mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
     // On a worker (the platform may take seconds), one switch after another, the last one counting,
     // until the radio has followed. A scan waits for it (wifiScanThreadFunc).
-    const int turn = nextRun();
-    mWifiToggling = turn;
     std::thread([this, on, turn]() {
         static std::mutex order;
         std::lock_guard<std::mutex> lk(order);

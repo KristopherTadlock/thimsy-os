@@ -270,6 +270,8 @@ NanoMenu::~NanoMenu() {
     // codec first so the wedged worker unblocks and the join finishes), so this only turns a
     // spurious abort into a clean, if slightly slow, exit; it is never reset (we are exiting).
     mVidTeardownExempt.store(true, std::memory_order_relaxed);
+    // The network poll ends while the rest is taken down: a look can take seconds, and the game waits.
+    mNetPollExitRequested = true;
     // A BIOS install: stopped, given up to 10 s (it keeps only its shared state after that).
     mBios->closing = true;
     mBios->cancel = true;
@@ -908,8 +910,7 @@ status_t NanoMenu::readyToRunSetup() {
 
     // Kick the network HUD poller. The thread spins even if wifi/bt
     // services aren't up yet -- shell-outs return empty and we keep
-    // the "Unknown" state, so the HUD simply does not draw until a
-    // real reply lands.
+    // the "Unknown" state: the icons are grey until a real reply lands.
     startNetPollThread();
 
     // Initialise Settings column items (WiFi + Bluetooth entries).

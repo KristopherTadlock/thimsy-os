@@ -79,6 +79,16 @@ class TestExitThreads(unittest.TestCase):
         for m in ("mWifiScanThread", "mPs3NetTestThread", "mBtScanThread", "mBtDiscoveryThread"):
             self.assertNotIn(m, self.members)
 
+    def test_the_net_poll_does_not_hold_up_a_game(self) -> None:
+        # Joined, and one look at Wi-Fi and Bluetooth can take seconds: told to end before anything else is
+        # waited for, and the Bluetooth list is read on the scan's thread.
+        end = self.bodies["~NanoMenu"]
+        self.assertLess(end.index("mNetPollExitRequested = true;"), end.index("mBios->closing"))
+        poll = self.bodies["netPollThreadFunc"]
+        self.assertNotIn("refreshBtList(", poll)
+        self.assertIn("startBtScanAsync();", poll)
+        self.assertRegex(poll, r"if \(mNetPollExitRequested\) break;")
+
     def test_the_theme_download_never_touches_the_menu(self) -> None:
         # Let go of, it goes on past ~NanoMenu: its lambdas hold the shared state (EsdeDlShared) and
         # neither the menu nor a member of it.
