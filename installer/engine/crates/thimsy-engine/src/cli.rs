@@ -404,6 +404,7 @@ fn dispatch(
                 "type": "result",
                 "ok": true,
                 "backup": r.backup,
+                "blank_backups": r.blank_backups,
                 "commands": r.commands,
                 "restarted": r.restarted,
                 "verified": r.verified,

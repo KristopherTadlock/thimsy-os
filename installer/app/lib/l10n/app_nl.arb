@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "Open op de Windows-pc het Thimsy-installatieprogramma, kies hetzelfde apparaat en profiel en bouw daar. Om niet opnieuw te hoeven downloaden, kopieert u de bestanden uit de cachemap van deze werkmap naar die pc en kiest u ze met ‘Een bestand gebruiken dat ik al heb gedownload…’.",
   "allDone": "Helemaal klaar",
   "allDoneBody": "Veel plezier met Thimsy. Bewaar de taakmap: die bevat de back-up van de kalibratiegegevens van uw apparaat en de image, voor het geval u moet herstellen.",
+  "backupBlankTitle": "De back-up kan niet alles herstellen",
+  "backupBlankBody": "Een deel van de kalibratiegegevens van uw apparaat was al leeg vóór deze installatie, dus de zojuist gemaakte back-up kan dat deel niet terugbrengen. Bewaar elke oudere back-up van dit apparaat.",
   "openJobFolder": "Taakmap openen",
   "freeUpTitle": "Ruimte vrijmaken",
   "cleanDownloads": "Gedownloade bestanden",

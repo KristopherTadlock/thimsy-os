@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "Avaa Windows-tietokoneella Thimsy-asennusohjelma, valitse sama laite ja profiili ja rakenna siellä. Jotta tiedostoja ei tarvitse ladata uudelleen, kopioi tämän työkansion välimuistikansiossa olevat tiedostot sille tietokoneelle ja valitse ne kohdasta ”Käytä jo lataamaani tiedostoa…”.",
   "allDone": "Kaikki valmista",
   "allDoneBody": "Nauti Thimsystä. Säilytä työkansio: siinä on laitteen kalibrointitietojen varmuuskopio ja levykuva palautusta varten.",
+  "backupBlankTitle": "Varmuuskopio ei voi palauttaa kaikkea",
+  "backupBlankBody": "Osa laitteen kalibrointitiedoista oli tyhjiä jo ennen tätä asennusta, joten juuri tehty varmuuskopio ei voi palauttaa niitä. Säilytä kaikki tämän laitteen vanhemmat varmuuskopiot.",
   "openJobFolder": "Avaa työkansio",
   "freeUpTitle": "Vapauta tilaa",
   "cleanDownloads": "Ladatut tiedostot",

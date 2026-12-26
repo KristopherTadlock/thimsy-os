@@ -30,6 +30,7 @@ FAKE_SPD_NO_PROMPT=1: an old or forked spd_dump that never asks before
   writing or erasing.
 FAKE_SPD_UPDATE_MISMATCH=PART: the device runs another base: reading PART
   returns different bytes.
+FAKE_SPD_BLANK=PART: PART is blank on the device: reading it gives zeros.
 FAKE_SPD_BAD_WRITE=PART[:TIMES]: PART is reported written, but the device
   holds other bytes, the first TIMES times (once by default).
 FAKE_SPD_READ_BACK_SHORT=PART: reading PART after it was written stops
@@ -138,6 +139,8 @@ def read_device(name, size, out):
             with open(image, "rb") as f:
                 f.seek(off); data = f.read(min(esize, size))
             break
+    if os.environ.get("FAKE_SPD_BLANK") == name:
+        data = b""
     base = os.environ.get("FAKE_SPD_UPDATE_MISMATCH", "").lower() == name.lower()
     if data and (base or bad_write(name)):
         data = bytes([data[0] ^ 0xFF]) + data[1:]

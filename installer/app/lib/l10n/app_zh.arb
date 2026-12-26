@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "在 Windows 电脑上打开 Thimsy 安装程序，选择相同的设备和配置，然后在那里构建。若不想重新下载，请将此工作文件夹中缓存文件夹里的文件复制到那台电脑，并通过“使用我已下载的文件…”选择它们。",
   "allDone": "全部完成",
   "allDoneBody": "尽情享受 Thimsy。请保留任务文件夹：其中有设备校准数据的备份和镜像，以备需要恢复时使用。",
+  "backupBlankTitle": "此备份无法恢复全部数据",
+  "backupBlankBody": "在本次安装之前，设备的部分校准数据就已经是空白的，因此刚刚创建的备份无法恢复这部分数据。如果有此设备的旧备份，请保留。",
   "openJobFolder": "打开任务文件夹",
   "freeUpTitle": "释放空间",
   "cleanDownloads": "已下载的文件",

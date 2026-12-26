@@ -671,6 +671,21 @@ void main() {
       return engine;
     }
 
+    testWidgets('Done says so when the new backup holds nothing', (
+      tester,
+    ) async {
+      await toDone(
+        tester,
+        FakeEngine(step: Duration.zero)..flashBlankBackups = ['prodnv'],
+      );
+      expect(key('backup-blank'), findsOneWidget);
+    });
+
+    testWidgets('Done says nothing about a good backup', (tester) async {
+      await toDone(tester);
+      expect(key('backup-blank'), findsNothing);
+    });
+
     testWidgets('lists every backup folder; deletes only the chosen ones, '
         'after confirming', (tester) async {
       final engine = await toDone(tester);

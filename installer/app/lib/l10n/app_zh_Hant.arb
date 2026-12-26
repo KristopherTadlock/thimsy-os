@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "在 Windows 電腦上開啟 Thimsy 安裝程式，選擇相同的裝置和設定檔，然後在那裡建置。若不想重新下載，請將此工作資料夾中快取資料夾裡的檔案複製到那台電腦，並透過「使用我已下載的檔案…」選取它們。",
   "allDone": "全部完成",
   "allDoneBody": "盡情享受 Thimsy。請保留工作資料夾：其中有裝置校準資料的備份和映像檔，以備需要還原時使用。",
+  "backupBlankTitle": "此備份無法還原全部資料",
+  "backupBlankBody": "在這次安裝之前，裝置的部分校準資料就已經是空白的，因此剛剛建立的備份無法還原這部分資料。如果有此裝置的舊備份，請保留。",
   "openJobFolder": "開啟工作資料夾",
   "freeUpTitle": "釋出空間",
   "cleanDownloads": "已下載的檔案",

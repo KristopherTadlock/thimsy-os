@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "Windows bilgisayarda Thimsy Yükleyici'yi açın, aynı cihazı ve profili seçin ve oluşturmayı orada yapın. Yeniden indirmemek için bu çalışma klasörünün önbellek klasöründeki dosyaları o bilgisayara kopyalayın ve “Önceden indirdiğim bir dosyayı kullan…” ile seçin.",
   "allDone": "Her şey tamam",
   "allDoneBody": "Thimsy'nin keyfini çıkarın. İş klasörünü saklayın: geri yükleme gerekirse diye cihazınızın kalibrasyon verilerinin yedeğini ve kalıbı içerir.",
+  "backupBlankTitle": "Yedek her şeyi geri yükleyemez",
+  "backupBlankBody": "Cihazınızın kalibrasyon verilerinin bir bölümü bu kurulumdan önce zaten boştu; bu nedenle az önce alınan yedek o bölümü geri getiremez. Bu cihazın daha eski yedekleri varsa saklayın.",
   "openJobFolder": "İş klasörünü aç",
   "freeUpTitle": "Yer aç",
   "cleanDownloads": "İndirilen dosyalar",

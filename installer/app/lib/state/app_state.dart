@@ -579,6 +579,13 @@ class AppState extends ChangeNotifier {
     return failed is List ? failed.length : 0;
   }
 
+  /// Whether the last install backed up a partition that was blank on the
+  /// device: an older backup may be the only one that holds anything.
+  bool get backupBlank {
+    final blank = flashRun.result?.data['blank_backups'];
+    return blank is List && blank.isNotEmpty;
+  }
+
   /// Whether the preview reported a root identity. When it did not,
   /// preparing binds only to "still no identity", so a different card
   /// mounted at the same path would not be refused; the screen warns

@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "Sul PC Windows apri il programma di installazione Thimsy, scegli lo stesso dispositivo e profilo e crea l'immagine lì. Per non riscaricare tutto, copia su quel PC i file della cartella cache di questa cartella di lavoro e selezionali con «Usa un file che ho già scaricato…».",
   "allDone": "Tutto fatto",
   "allDoneBody": "Goditi Thimsy. Conserva la cartella del lavoro: contiene il backup dei dati di calibrazione del dispositivo e l'immagine, nel caso servisse un ripristino.",
+  "backupBlankTitle": "Il backup non può ripristinare tutto",
+  "backupBlankBody": "Una parte dei dati di calibrazione del dispositivo era già vuota prima di questa installazione, quindi il backup appena creato non può recuperarla. Conserva tutti i backup precedenti di questo dispositivo.",
   "openJobFolder": "Apri la cartella del lavoro",
   "freeUpTitle": "Libera spazio",
   "cleanDownloads": "File scaricati",

@@ -275,6 +275,8 @@
   "finishOnWindowsBody": "On the Windows PC, open Thimsy Installer, choose the same device and profile, and build there. To skip downloading again, copy the files in this workspace's cache folder to that PC and pick them with “Use a file I already downloaded…”.",
   "allDone": "All done",
   "allDoneBody": "Enjoy Thimsy. Keep the job folder: it holds the backup of your device's calibration data and the image, in case you need to restore.",
+  "backupBlankTitle": "The backup can't restore everything",
+  "backupBlankBody": "Some of the calibration data on your device was already blank before this install, so the backup just made can't bring it back. Keep any older backup of this device.",
   "openJobFolder": "Open job folder",
   "freeUpTitle": "Free up space",
   "cleanDownloads": "Downloaded files",

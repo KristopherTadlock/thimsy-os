@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "Na komputerze z Windows otwórz Instalator Thimsy, wybierz to samo urządzenie i profil, a następnie zbuduj tam obraz. Aby nie pobierać wszystkiego ponownie, skopiuj na ten komputer pliki z folderu pamięci podręcznej w tym folderze roboczym i wybierz je opcją „Użyj już pobranego pliku…”.",
   "allDone": "Wszystko gotowe",
   "allDoneBody": "Miłej zabawy z Thimsy. Zachowaj folder zadania: zawiera kopię danych kalibracyjnych urządzenia i obraz na wypadek przywracania.",
+  "backupBlankTitle": "Ta kopia nie przywróci wszystkiego",
+  "backupBlankBody": "Część danych kalibracyjnych urządzenia była pusta już przed tą instalacją, więc utworzona teraz kopia ich nie przywróci. Zachowaj wszystkie starsze kopie danych tego urządzenia.",
   "openJobFolder": "Otwórz folder zadania",
   "freeUpTitle": "Zwolnij miejsce",
   "cleanDownloads": "Pobrane pliki",

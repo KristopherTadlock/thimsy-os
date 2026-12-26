@@ -162,6 +162,8 @@
   "finishOnWindowsBody": "Öppna Thimsy-installationsprogrammet på Windows-datorn, välj samma enhet och profil och bygg där. Om du inte vill hämta allt igen kopierar du filerna i den här arbetsmappens cachemapp till den datorn och väljer dem med ”Använd en fil som jag redan har hämtat…”.",
   "allDone": "Allt klart",
   "allDoneBody": "Mycket nöje med Thimsy. Spara jobbmappen: den innehåller säkerhetskopian av enhetens kalibreringsdata och avbilden, ifall du behöver återställa.",
+  "backupBlankTitle": "Säkerhetskopian kan inte återställa allt",
+  "backupBlankBody": "En del av enhetens kalibreringsdata var redan tom före den här installationen, så säkerhetskopian som just gjordes kan inte återställa den. Behåll alla äldre säkerhetskopior av den här enheten.",
   "openJobFolder": "Öppna jobbmapp",
   "freeUpTitle": "Frigör utrymme",
   "cleanDownloads": "Hämtade filer",

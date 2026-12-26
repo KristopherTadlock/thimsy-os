@@ -1584,6 +1584,9 @@ fn check_reference(rec: &JobRecord) -> Result<()> {
 #[derive(Debug, Serialize)]
 pub struct FlashResult {
     pub backup: Option<PathBuf>,
+    /// The partitions whose backup holds nothing: every byte the device
+    /// gave is the same. An older backup may be the only real one.
+    pub blank_backups: Vec<String>,
     /// Whether the device was restarted: false when everything was written,
     /// but `spd_dump` ended before that, so the user restarts it by hand.
     /// None on a dry run.
@@ -1908,6 +1911,7 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
         rep.info(format!("Dry run: {}", inv.display()));
         return Ok(FlashResult {
             backup: None,
+            blank_backups: Vec::new(),
             restarted: None,
             verified: None,
             commands: vec![inv.display()],
@@ -2001,8 +2005,15 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
         rep.info("The device restarts into Thimsy. The first boot takes a few minutes.");
     }
     let _ = fs::remove_dir_all(&flash_dir);
+    let blank_backups = plan
+        .backups
+        .iter()
+        .filter(|b| is_blank(&run_dir.join(format!("{}.img", b.partition))).unwrap_or(false))
+        .map(|b| b.partition.clone())
+        .collect();
     Ok(FlashResult {
         backup: run_dir.exists().then_some(run_dir),
+        blank_backups,
         restarted: Some(installed.restarted),
         verified: installed.verified,
         commands: vec![inv.display()],
