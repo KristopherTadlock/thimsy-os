@@ -185,6 +185,17 @@ TEST_F(PowerTest, AFullBatteryOnAChargerIsChargingWhateverItsStatus) {
     EXPECT_FALSE(nanolinux::power::readBattery(root()).charging);
 }
 
+// Linux 7.3.5's axp20x_battery (the H700 handhelds) says "Unknown" for a state it does not know: no
+// bolt, although the cable is in, as on Android.
+TEST_F(PowerTest, AnUnknownStatusIsNotCharging) {
+    put(supply("axp20x-battery/type"), "Battery\n");
+    put(supply("axp20x-battery/capacity"), "60\n");
+    put(supply("axp20x-battery/status"), "Unknown\n");
+    put(supply("axp20x-usb/type"), "USB\n");
+    put(supply("axp20x-usb/online"), "1\n");
+    EXPECT_FALSE(nanolinux::power::readBattery(root()).charging);
+}
+
 // NanoMenuMtp.cpp's charger reads (W37-storage): the supplies by type, not by name.
 TEST_F(PowerTest, ChargerKinds) {
     using nanolinux::power::ChargerKind;
@@ -195,6 +206,8 @@ TEST_F(PowerTest, ChargerKinds) {
     EXPECT_EQ(chargerKind("USB", "SDP CDP [DCP]"), ChargerKind::Wall);
     EXPECT_EQ(chargerKind("USB", "C [PD] PD_PPS"), ChargerKind::Wall);
     EXPECT_EQ(chargerKind("USB", "[Unknown] SDP DCP"), ChargerKind::Computer);  // not typed yet
+    // Linux 7.3.5's rk817_charger answers DCP for every cable (the RK3566 handhelds).
+    EXPECT_EQ(chargerKind("USB", "Unknown [DCP]"), ChargerKind::Wall);
     EXPECT_EQ(chargerKind("USB", ""), ChargerKind::Computer);  // a charger that types nothing
     EXPECT_EQ(chargerKind("USB_DCP", ""), ChargerKind::Wall);
     EXPECT_EQ(chargerKind("USB_CDP", ""), ChargerKind::Computer);
@@ -213,37 +226,37 @@ TEST_F(PowerTest, SuppliesAndOutsidePower) {
     EXPECT_FALSE(p->usbOnline());
     EXPECT_FALSE(p->externalPower());
 
-    put(supply("rk817-battery/type"), "Battery\n");
-    put(supply("rk817-battery/capacity"), "96\n");
-    put(supply("rk817-battery/status"), "Discharging\n");
-    put(supply("rk817-charger/type"), "USB\n");
-    put(supply("rk817-charger/online"), "0\n");
+    put(supply("battery/type"), "Battery\n");
+    put(supply("battery/capacity"), "96\n");
+    put(supply("battery/status"), "Discharging\n");
+    put(supply("usb-charger/type"), "USB\n");
+    put(supply("usb-charger/online"), "0\n");
     s = p->supplies();
     EXPECT_TRUE(s.capacityKnown);
     EXPECT_EQ(s.capacity, 96);
     EXPECT_FALSE(s.usbOnline);
     EXPECT_FALSE(p->externalPower());
 
-    put(supply("rk817-charger/online"), "1\n");   // no usb_type: it may be a computer
+    put(supply("usb-charger/online"), "1\n");   // no usb_type: it may be a computer
     s = p->supplies();
     EXPECT_TRUE(s.usbOnline);
     EXPECT_FALSE(s.acOnline);
     EXPECT_TRUE(p->usbOnline());
     EXPECT_TRUE(p->externalPower());
 
-    put(supply("rk817-charger/usb_type"), "Unknown SDP [DCP] CDP\n");
+    put(supply("usb-charger/usb_type"), "Unknown SDP [DCP] CDP\n");
     s = p->supplies();
     EXPECT_FALSE(s.usbOnline);
     EXPECT_TRUE(s.acOnline);
     EXPECT_FALSE(p->usbOnline());
 
     // A full battery held at a charge limit counts as outside power with no charger online.
-    put(supply("rk817-charger/online"), "0\n");
-    put(supply("rk817-battery/status"), "Not charging\n");
+    put(supply("usb-charger/online"), "0\n");
+    put(supply("battery/status"), "Not charging\n");
     EXPECT_TRUE(p->externalPower());
-    put(supply("rk817-battery/status"), "Full\n");
+    put(supply("battery/status"), "Full\n");
     EXPECT_TRUE(p->externalPower());
-    put(supply("rk817-battery/status"), "Discharging\n");
+    put(supply("battery/status"), "Discharging\n");
     EXPECT_FALSE(p->externalPower());
 
     put(supply("ac/type"), "Mains\n");
@@ -255,7 +268,9 @@ TEST_F(PowerTest, SuppliesAndOutsidePower) {
 }
 
 TEST_F(PowerTest, BrightnessIsTheStoresLevel) {
-    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();
+    nanolinux::power::Options o;
+    o.root = root();   // not the test machine's own backlight
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create(o);
     EXPECT_FALSE(p->setBrightnessViaHal(128));
     EXPECT_EQ(p->savedBrightness(), -1);
     ASSERT_EQ(property_set("persist.gammaos.nano.brightness", "77"), 0);

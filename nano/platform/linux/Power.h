@@ -37,8 +37,11 @@
 //   supplies by type, not the firmware's fixed usb, ac and battery nodes. A supply of type "Mains"
 //   that is online is a wall charger. One of type "USB" (or an old kernel's "USB_*" types) that is
 //   online is a computer's port when its usb_type picks SDP, CDP or ACA, or picks nothing (a cable
-//   that may be a computer: a charger such as RK817's that types no cable reads so), and a wall
-//   charger when it picks DCP, a Type-C or PD charger, or Apple's.
+//   that may be a computer), and a wall charger when it picks DCP, a Type-C or PD charger, or
+//   Apple's. RK817's driver (the RK3566 handhelds) cannot tell and always picks DCP, so a computer's
+//   port reads as a wall charger there. Nothing on Linux acts on it: the session looks for
+//   the computer at the USB controller or extcon, and Nano's USB-C watch needs a Type-C port, which
+//   those kernels have none of.
 //   The capacity is readBattery's. Outside power: the battery's status is "Charging", "Full" or "Not
 //   charging", or any supply that is not a battery is online.
 // - setScreenHold, setOwnTimeout: nothing (W37-screen). They tell Android's PowerManagerService
