@@ -144,7 +144,7 @@ def generate(generator, creds, out):
         os.chmod(tmp, 0o700)
         mod.SRC = creds
         mod.OUT = os.path.join(tmp, HEADER)
-        mod.HERE = tmp  # its NanoMenuScraper.cpp touch finds nothing here
+        mod.HERE = tmp  # it touches the sources here that use the header: none
         mod.read_creds = read_creds
         argv = sys.argv
         sys.argv = [generator]
