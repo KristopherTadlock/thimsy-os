@@ -124,7 +124,7 @@ struct Env {
 enum class Outcome {
     kDone,          // hakuX's settings name these folders (now, or already)
     kNotInstalled,
-    kWait,          // hakuX is running or started meanwhile, or its settings are being written: later
+    kWait,          // hakuX is running or ran meanwhile, or its settings are being written: later
     kFailed,        // a folder, a grant or the write failed: later
 };
 Outcome sync(const Env& env, const Settings& settings);

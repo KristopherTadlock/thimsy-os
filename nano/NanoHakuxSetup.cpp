@@ -362,12 +362,14 @@ Outcome sync(const Env& env, const Settings& settings) {
     pk.load(env.root + "/data/system/packages.list");
     if (!pk.readable || !pk.uid.count(kPkg) || nanobios::appOwnerUid(prefsPath, env.root) < 0)
         return Outcome::kNotInstalled;
+    // hakuX's settings; "" when it has none yet, false when they can't be read.
+    auto readPrefs = [&](std::string* out) {
+        return (!nanobios::pathExists(prefsPath) && !nanobios::pathExists(prefsPath + ".bak"))
+               || env.read(prefsPath, out);
+    };
     std::string prefs;
-    if (nanobios::pathExists(prefsPath) || nanobios::pathExists(prefsPath + ".bak")) {
-        // Unreadable, or text that is not a settings file: never replaced by one holding only the folders.
-        if (!env.read(prefsPath, &prefs) || (!prefs.empty() && prefs.find("<map") == std::string::npos))
-            return Outcome::kWait;
-    }
+    // Unreadable, or text that is not a settings file: never replaced by one holding only the folders.
+    if (!readPrefs(&prefs) || (!prefs.empty() && prefs.find("<map") == std::string::npos)) return Outcome::kWait;
     std::vector<Folder> previous;
     for (const auto& u : prefsLines(prefs, kThimsyKey)) {
         Folder f;
@@ -393,31 +395,34 @@ Outcome sync(const Env& env, const Settings& settings) {
     if (env.running(kPkg)) return Outcome::kWait;   // it writes its settings back from memory
 
     // Without the settings written, the folders given so far are taken back: the settings don't list them as
-    // Thimsy's, so nothing would take them back later. Those hakuX had before stay.
+    // Thimsy's, so nothing would take them back later. Those hakuX's settings (text) name stay.
     std::vector<Folder> given;
-    auto takeBack = [&] {
-        const std::vector<std::string> before = prefsLines(prefs, kThimsyKey);
+    auto takeBack = [&](const std::string& text) {
+        const std::vector<std::string> before = prefsLines(text, kThimsyKey), listed = prefsLines(text, "gamesFolders");
         for (const auto& g : given)
-            if (!contains(before, folderUri(g))) env.revoke(g);
+            if (!contains(before, folderUri(g)) && !contains(listed, folderUri(g))) env.revoke(g);
     };
     for (const auto& u : plan.grant) {
         Folder f;
         if (!uriFolder(u, &f) || !env.grant(f)) {
             ALOGW("hakux: %s was not given to hakuX", u.c_str());
-            takeBack();
+            takeBack(prefs);
             return Outcome::kFailed;
         }
         given.push_back(f);
     }
-    // Started while the folders were being given: its settings are its own again, and the ones just
-    // given are taken back, as after a failure.
-    if (env.running(kPkg)) {
-        takeBack();
+    // Giving a folder can take seconds. hakuX started meanwhile, or opened, used and closed again (or its
+    // settings came back from the card): plan.prefs, made from the settings as they were before, would undo what
+    // the player set there. The ones just given are taken back, as after a failure, and it is planned anew later.
+    std::string now;
+    const bool same = readPrefs(&now) && now == prefs;
+    if (env.running(kPkg) || !same) {
+        takeBack(now.empty() ? prefs : now);
         return Outcome::kWait;
     }
     if (!env.write(prefsPath, plan.prefs)) {
         ALOGW("hakux: %s could not be written", kPrefs);
-        takeBack();
+        takeBack(prefs);
         return Outcome::kFailed;
     }
     // Started during the write, it may hold the old settings and write them back: looked at again later.

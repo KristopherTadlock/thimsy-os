@@ -623,3 +623,48 @@ TEST(HakuxSetup, TheUsersChangesInHakuxMakeNoRun) {
                                           "    <boolean name=\"setup_complete\" value=\"true\" />\n"
                                           "    <string name=\"thimsy_folders\">" + kInternal + "</string>\n")));
 }
+
+// hakuX opened, a setting changed and closed again while a folder was being given (seconds): the settings read
+// before went over the player's change.
+TEST_F(HakuxSync, SettingsChangedWhileAFolderIsGivenAreKept) {
+  mkdirs(root + "/data/data/com.rfandango.haku_x/shared_prefs");
+  put(prefs(), prefsWith("    <string name=\"app_theme\">dark</string>\n"));
+  const std::string changed = prefsWith("    <string name=\"app_theme\">light</string>\n");
+  const auto grant = env.grant;
+  env.grant = [this, grant, changed](const Folder& f) {
+    put(prefs(), changed);
+    return grant(f);
+  };
+  EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
+  EXPECT_EQ(changed, get(prefs()));
+  EXPECT_EQ(std::vector<std::string>{kInternal}, revoked);
+  env.grant = grant;
+  ASSERT_EQ(Outcome::kDone, sync(env, defaults(false)));   // the next look
+  EXPECT_NE(std::string::npos, get(prefs()).find("<string name=\"app_theme\">light</string>"));
+  EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(get(prefs()), "gamesFolders"));
+}
+
+// hakuX's first start, over before the folder was given: its new settings are not replaced.
+TEST_F(HakuxSync, SettingsMadeWhileAFolderIsGivenAreKept) {
+  const std::string made = prefsWith("    <string name=\"app_theme\">light</string>\n");
+  mkdirs(root + "/data/data/com.rfandango.haku_x/shared_prefs");
+  env.grant = [this, made](const Folder&) {
+    put(prefs(), made);
+    return true;
+  };
+  EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
+  EXPECT_EQ(made, get(prefs()));
+}
+
+// The settings that came meanwhile (from the card's copy) name the folder just given: it is not taken back, or
+// nothing would give it again.
+TEST_F(HakuxSync, AFolderTheNewSettingsNameIsNotTakenBack) {
+  const std::string restored = planSync("", {kInternal}).prefs;
+  mkdirs(root + "/data/data/com.rfandango.haku_x/shared_prefs");
+  env.grant = [this, restored](const Folder&) {
+    put(prefs(), restored);
+    return true;
+  };
+  EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
+  EXPECT_TRUE(revoked.empty());
+}
