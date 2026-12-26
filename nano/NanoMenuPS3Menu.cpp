@@ -2297,10 +2297,11 @@ void NanoMenu::quickMenuRebuildKeepCursor() {
 }
 
 // The Quick Menu is over an app, not the home: an app with focus for this raise (NanoFocus.h, which
-// also counts an app Nano did not launch), or the app Nano launched.
+// also counts an app Nano did not launch, and its photo picker), or the app Nano launched.
 bool NanoMenu::quickAppBehind() const {
+    const nanofocus::FocusKind shown = mRaiseFocus.shownKind();
     if (mOverlayMode && !mOverlayWallpaper &&
-        (mRaiseFocus.kind == nanofocus::FocusKind::App || mRaiseFocus.kind == nanofocus::FocusKind::Game))
+        (shown == nanofocus::FocusKind::App || shown == nanofocus::FocusKind::Game))
         return true;
     // The overlay is also the home once an app has run, with launched_pkg still naming that app:
     // app_launched says whether one is behind it now.

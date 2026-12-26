@@ -885,7 +885,9 @@ bool NanoMenu::dualGameBehind() const {
     // (mPromptToSecond: not the main screen's app's own request).
     if (((mPromptStandalone || mPromptRaise) && !mPromptToSecond) || mOskOverApp || mPspClockStandalone)
         return false;
-    return gameOnMonitor() || (!mOverlayPausedPkg.empty() && mOverlayPausedPkg != mPanelApp);
+    // The photo picker counts, though it is never mOverlayPausedPkg (NanoFocus.h storageUi).
+    return gameOnMonitor() || mRaiseFocus.storageUi ||
+           (!mOverlayPausedPkg.empty() && mOverlayPausedPkg != mPanelApp);
 }
 
 // The monitor is the second screen and has no mouse: a menu over a game on it with the controller, the game
@@ -985,7 +987,7 @@ void NanoMenu::overlayMenuRaised(overlaypause::RaiseKind kind) {
     mSecondPadRaise = secondPad;
     if (secondPad) mTouchOnlySinceMs = uptimeMillis();   // the pad menu's "UI not there" timeout starts now
     const overlaypause::Treatment treat =
-            overlaypause::raiseTreatment(kind, mRaiseFocus.kind, dualGameOnMain(), true, secondPad);
+            overlaypause::raiseTreatment(kind, mRaiseFocus.shownKind(), dualGameOnMain(), true, secondPad);
     if (!treat.readPad) {
         if (!mDualTouchOnly) mTouchOnlySinceMs = uptimeMillis();
         mDualTouchOnly = true;
@@ -1547,9 +1549,10 @@ void NanoMenu::overlayShow() {
         // overlay_wallpaper hint must NOT force the wave over a running game (that
         // was the "submenus show the wave" bug). The launcher raise sets
         // app_launched=0 before show, so it correctly gets the wallpaper.
-        // Thimsy: or an app that came up outside Nano's launcher has focus (PLAN.md D13): scrim over it.
+        // Thimsy: or an app that came up outside Nano's launcher has focus (PLAN.md D13), or the photo
+        // picker it opened: scrim over it.
         bool appBehind = property_get_bool("sys.gammaos.nano.app_launched", false) ||
-                         (mRaiseFocus.any() && strcmp(wp, "1") != 0);
+                         (mRaiseFocus.shownKind() != nanofocus::FocusKind::None && strcmp(wp, "1") != 0);
         mOverlayWallpaper = !appBehind;
         property_set("sys.gammaos.nano.overlay_wallpaper", "0");   // consume any hint
         if (mOverlayWallpaper) appSessionEndIfNoApp();   // review X1: raised as the launcher: no app left
@@ -1609,7 +1612,7 @@ void NanoMenu::overlayShow() {
         const bool secondPad = secondPadMenu();
         mSecondPadRaise = secondPad;
         const overlaypause::Treatment treat =
-                overlaypause::raiseTreatment(kind, mRaiseFocus.kind, dualGameOnMain(), !mPromptToSecond, secondPad);
+                overlaypause::raiseTreatment(kind, mRaiseFocus.shownKind(), dualGameOnMain(), !mPromptToSecond, secondPad);
         mRaiseKind = kind;
         mDualTouchOnly = !treat.readPad;
         mTouchOnlySinceMs = raiseStartMs;

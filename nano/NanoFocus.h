@@ -58,10 +58,18 @@ struct FocusInputs {
 struct Focus {
     FocusKind kind = FocusKind::None;
     std::string pkg;   // the package to suspend and close (empty for None and NativeGame)
+    // MediaProvider's photo picker is in front (servesStorage): nothing to suspend or close (kind None),
+    // but an app's screen all the same, which the menu goes over and back to.
+    bool storageUi = false;
 
     bool any() const { return kind != FocusKind::None; }
     bool game() const { return kind == FocusKind::Game || kind == FocusKind::NativeGame; }
-    bool operator==(const Focus& o) const { return kind == o.kind && pkg == o.pkg; }
+    // What the overlay is raised over, for how it looks and who has the pad: the photo picker is an app
+    // here. Never for what is suspended or closed (kind, pkg).
+    FocusKind shownKind() const { return storageUi ? FocusKind::App : kind; }
+    bool operator==(const Focus& o) const {
+        return kind == o.kind && pkg == o.pkg && storageUi == o.storageUi;
+    }
 };
 
 // A package that is never "an app with focus": the framework, SystemUI, the Android launcher
@@ -117,9 +125,10 @@ inline bool leftBehind(const std::string& fgPkg, const std::string& leftPkg, boo
 // Rules, in order (PLAN.md section 2.0):
 //   1. the cold-boot home, or the overlay already up as the launcher: Nano's menus have focus;
 //   2. a native session: the native game;
-//   3. no focused package, one of the system's, or the one that serves shared storage: nothing;
+//   3. no focused package, or one of the system's: nothing;
 //   3b. a package that is not really there (task not in front, process gone) or one Nano left behind
 //      its home: nothing;
+//   3c. the package that serves shared storage: nothing to suspend or close, but in front (storageUi);
 //   4. a ROM launch whose own package has focus: the game; any other package: an app (a browser a
 //      game opened, RetroArch opened from its own icon, an app Nano never started).
 inline Focus resolve(const FocusInputs& in) {
@@ -129,8 +138,12 @@ inline Focus resolve(const FocusInputs& in) {
         f.kind = FocusKind::NativeGame;
         return f;
     }
-    if (isSystemPkg(in.fgPkg) || servesStorage(in.fgPkg)) return f;
+    if (isSystemPkg(in.fgPkg)) return f;
     if (in.fgGone || leftBehind(in.fgPkg, in.leftPkg, in.appLaunched)) return f;
+    if (servesStorage(in.fgPkg)) {
+        f.storageUi = true;
+        return f;
+    }
     f.pkg = in.fgPkg;
     f.kind = (in.romLaunch && !in.romHostPkg.empty() && in.fgPkg == in.romHostPkg) ? FocusKind::Game
                                                                                   : FocusKind::App;
