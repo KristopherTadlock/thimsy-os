@@ -1788,6 +1788,12 @@ class SdAdoptWiring(util.TestCase):
         self.assertIn("                saveScrapeIndex();\n", scraper)
         self.assertIn("                loadScrapeIndex(true);\n", scraper)
         self.assertIn("    if (fd < 0 && errno != ENOENT) {\n", scraper)
+        # A Boxart Folder that already holds an index: its journal stays when it is the later one, and only
+        # one it said itself (scraperJournalAtEnd's is this device's own progress).
+        adopt = self.body(scraper, "bool NanoMenu::scraperAdoptMove(")
+        self.assertLess(adopt.index("loadScrapeIndex();"), adopt.index(
+            "if (!mScrapeJournalRead || !sdadopt::journalLater(mScrapeJournalRun, mScrapeJournalOffset, run, offset)) {"))
+        self.assertEqual(adopt.count("mScrapeJournalRun = run;"), 1)
         self.assertEqual(bp.count('"NanoSdAdopt.cpp"'), 2)
 
     @staticmethod
