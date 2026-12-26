@@ -147,6 +147,27 @@ class InstallTest(unittest.TestCase):
             self.assertEqual((s.dest / "rtw88" / "rtw8821c_fw.bin").read_bytes(), b"new")
             self.assertTrue((s.dest / "rtl_bt" / "rtl8821cs_config.bin").is_symlink())
 
+    def test_installs_the_rk3566_document(self):
+        # The committed list, each source file holding its own path: every listed file is there,
+        # with the bytes of the source the document gives it (a link's, those of its target).
+        doc = json.loads((GEN / "firmware.json").read_text(encoding="utf-8"))
+        names = {d["path"]: d["name"] for d in doc["downloads"] if d["kind"] != "linux-firmware"}
+        entries = [e for e in doc["entries"] if e["source"]["kind"] != "upstream"]
+        with Scratch() as s:
+            for e in entries:
+                src = e["source"]
+                f = s.tree / src["path"] if src["kind"] == "linux-firmware" else s.dl / names[src["path"]]
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(src["path"].encode("utf-8"))
+            source = {e["path"]: e["source"]["path"] for e in entries}
+            want = {e["path"]: source.get(e.get("link_to"), source[e["path"]]) for e in entries}
+            code, err = s.run(doc, doc["linux_firmware"]["tag"])
+            self.assertEqual(code, 0, err)
+            got = {p.relative_to(s.dest).as_posix(): p.read_bytes().decode("utf-8")
+                   for p in s.dest.rglob("*") if p.is_file()}
+            self.assertEqual({p: (got.get(p), want.get(p)) for p in sorted(set(got) | set(want))
+                              if got.get(p) != want.get(p)}, {}, "path: (installed, listed)")
+
 
 class RefusalTest(unittest.TestCase):
     def test_a_missing_source_stops_before_anything_is_written(self):
