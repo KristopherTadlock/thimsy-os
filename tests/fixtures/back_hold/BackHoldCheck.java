@@ -11,7 +11,7 @@ import java.util.Set;
  *   esccheck <startAtHold|-> <startNow|->     (plan also takes drawn=<pkg|-> start=<ms> now=<ms>
  *   escsent=<pkg|->)     recover <pkg|-> <saving a,b|-> <keep a,b|->
  *   launchsaving <launched 0|1> <launchApp|-> <saving a,b|->     escofhold <sentMs> <downMs> <nowMs>
- *   record <sameLaunch 0|1> <running 0|1> <menuUp 0|1> <launched 0|1> <look>
+ *   record <newerLaunch 0|1> <running 0|1> <answered 0|1> <coldHome 0|1> <sentMs> <nowMs>
  */
 public final class BackHoldCheck {
     private static String val(String s) {
@@ -63,7 +63,7 @@ public final class BackHoldCheck {
                 break;
             case "record":
                 System.out.println(ThimsyBackHold.recordStep(args[1].equals("1"), args[2].equals("1"),
-                        args[3].equals("1"), args[4].equals("1"), Integer.parseInt(args[5])));
+                        args[3].equals("1"), args[4].equals("1"), Long.parseLong(args[5]), Long.parseLong(args[6])));
                 break;
             case "never": System.out.println(ThimsyBackHold.isNever(val(args[1]))); break;
             case "escapp": System.out.println(ThimsyBackHold.isEscApp(args[1])); break;
