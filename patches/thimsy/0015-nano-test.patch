@@ -24335,10 +24335,10 @@ index 00000000000..48bbc871542
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
 new file mode 100644
-index 00000000000..e28f698dd1d
+index 00000000000..1ec6502a757
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,319 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -24367,10 +24367,8 @@ index 00000000000..e28f698dd1d
 +const char* const kTwo = "#EXTM3U\n#EXTINF:-1,One\nhttp://a.example/1\n#EXTINF:-1,Two\nhttp://a.example/2\n";
 +const char* const kLoginPage = "<!DOCTYPE html>\n<html><a href=\"https://wifi.example/login\">Sign in</a></html>\n";
 +
-+bool skipVideoPages(const std::string& url) { return url.find("youtube.com") != std::string::npos; }
-+
 +const sl::Rules kRadio = {true, "All Stations", 100, 3, 2, nullptr};
-+const sl::Rules kTv = {false, "Other", 100, 3, 2, skipVideoPages};
++const sl::Rules kTv = {false, "Other", 100, 3, 2, sl::videoPage};
 +
 +std::vector<std::string> names(const sl::List& l) {
 +    std::vector<std::string> out;
@@ -24392,6 +24390,7 @@ index 00000000000..e28f698dd1d
 +    int fetches = 0;
 +    bool gone = false;          // the menu went for a game
 +    bool goneInFetch = false;   // ... while the download ran
++    std::string on;             // the address of the list on the screen
 +    std::vector<std::vector<std::string>> screens;
 +
 +    static void write(const std::string& path, const std::string& text) {
@@ -24416,8 +24415,7 @@ index 00000000000..e28f698dd1d
 +        ASSERT_EQ(utime(files.list.c_str(), &t), 0);
 +    }
 +    sl::Result open(const std::string& url = kStandard, const sl::Rules& rules = kRadio) {
-+        const bool shown = !screens.empty();
-+        return sl::refresh(files, rules, url, time(nullptr), shown,
++        return sl::refresh(files, rules, url, time(nullptr), &on,
 +                [this](const std::string&, const std::string& dst, bool* answered) {
 +                    fetches++;
 +                    if (goneInFetch) gone = true;
@@ -24494,6 +24492,44 @@ index 00000000000..e28f698dd1d
 +    EXPECT_EQ(Device::text(d.files.marker), mine);
 +}
 +
++// The menu over a game had shown the standard list; the player then gave their own address at home, and the
++// home has fetched it. The next look over a game takes that one, without asking the network again.
++TEST(NanoStreamList, AListFetchedByTheHomeReplacesTheOneOfTheOldAddress) {
++    Device overlay;
++    overlay.saved(kTwo, kStandard, 3600);
++    overlay.open();
++    EXPECT_EQ(overlay.screens, kSavedShown);
++    const std::string mine = "http://mine.example/list.m3u";
++    overlay.saved("#EXTINF:-1,Mine\nhttp://mine.example/1\n", mine, 60);
++    EXPECT_TRUE(overlay.open(mine).shown);
++    EXPECT_EQ(overlay.screens.back(), Names({"Mine"}));
++    EXPECT_EQ(overlay.on, mine);
++    // It is not read again at each opening.
++    overlay.open(mine);
++    EXPECT_EQ(overlay.screens.size(), 2u);
++    EXPECT_EQ(overlay.fetches, 0);
++}
++
++// A provider's address and its list hold the player's name and password.
++TEST(NanoStreamList, TheSavedListAndItsAddressAreForNanoAlone) {
++    const auto mode = [](const std::string& path) {
++        struct stat st;
++        return stat(path.c_str(), &st) == 0 ? (int)(st.st_mode & 0777) : -1;
++    };
++    Device d;
++    d.network = kTwo;
++    EXPECT_TRUE(d.open().refreshed);
++    EXPECT_EQ(mode(d.files.list), 0600);
++    EXPECT_EQ(mode(d.files.marker), 0600);
++    // Saved by an earlier version: closed at the next opening, without a download.
++    ASSERT_EQ(chmod(d.files.list.c_str(), 0644), 0);
++    ASSERT_EQ(chmod(d.files.marker.c_str(), 0644), 0);
++    d.open();
++    EXPECT_EQ(d.fetches, 1);
++    EXPECT_EQ(mode(d.files.list), 0600);
++    EXPECT_EQ(mode(d.files.marker), 0600);
++}
++
 +TEST(NanoStreamList, AMenuThatWentDuringTheDownloadIsLeftAlone) {
 +    Device d;
 +    d.saved(kTwo, kStandard, 2 * 24 * 3600);
@@ -24548,6 +24584,29 @@ index 00000000000..e28f698dd1d
 +    const sl::List tv = sl::parse(text, kTv);
 +    EXPECT_EQ(names(tv), Names({"Good"}));
 +    EXPECT_EQ(tv.entries[0].url, "https://a.example/good");
++}
++
++TEST(NanoStreamList, PagesOfYouTubeAndTwitchAreNoStreams) {
++    EXPECT_TRUE(sl::videoPage("https://www.youtube.com/@news/live"));
++    EXPECT_TRUE(sl::videoPage("https://www.YouTube.com/watch?v=x"));
++    EXPECT_TRUE(sl::videoPage("https://youtu.be/x"));
++    EXPECT_TRUE(sl::videoPage("https://twitch.tv:443/x"));
++    // A relay at home that plays the page, and servers that only sound alike.
++    EXPECT_FALSE(sl::videoPage("http://192.168.1.5:8088/https://www.youtube.com/@news/live"));
++    EXPECT_FALSE(sl::videoPage("http://relay.example?url=https://twitch.tv/x"));
++    EXPECT_FALSE(sl::videoPage("https://notyoutube.com/live.m3u8"));
++    EXPECT_FALSE(sl::videoPage("https://youtube.com.example/live.m3u8"));
++    EXPECT_FALSE(sl::videoPage("http://twitch.tv:pass@tv.example/live.m3u8"));   // a login, not a server
++}
++
++TEST(NanoStreamList, BlanksAroundAGroupsNameMakeNoOtherGroup) {
++    const sl::List l = sl::parse("#EXTINF:-1 group-title=\"News\",A\nhttp://a.example/1\n"
++                                 "#EXTINF:-1 group-title=\" News \",B\nhttp://a.example/2\n"
++                                 "#EXTINF:-1 group-title=\" \",C\nhttp://a.example/3\n", kTv);
++    ASSERT_EQ(l.groups.size(), 2u);
++    EXPECT_EQ(l.groups[0].title, "News");
++    EXPECT_EQ(l.groups[0].total, 2);
++    EXPECT_EQ(l.groups[1].title, "Other");   // a row without a name otherwise
 +}
 +
 +TEST(NanoStreamList, NeighbouringPartsHaveDifferentNames) {

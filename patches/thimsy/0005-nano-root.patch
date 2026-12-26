@@ -39690,10 +39690,10 @@ index 00000000000..3f3ed3325a9
 +}  // namespace nanostorage
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoStreamList.h b/frameworks/base/cmds/gammaos-nano/NanoStreamList.h
 new file mode 100644
-index 00000000000..8ce7e1b0da6
+index 00000000000..e16fea486c5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoStreamList.h
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,357 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -39743,17 +39743,42 @@ index 00000000000..8ce7e1b0da6
 +// The saved list, the name a new one arrives under, and the address the saved one came from.
 +struct Files { std::string list, tmp, marker; };
 +
++inline std::string trimmed(const std::string& s) {
++    const char* blank = " \t\r\n";
++    const size_t a = s.find_first_not_of(blank);
++    return a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(blank) - a + 1);
++}
++
 +// The address to ask: the player's own from the settings, else STANDARD. One typed without "http://" gets
 +// it, and "HTTP://" is as good. Anything else is asked as typed (and refused), never quietly replaced.
 +inline std::string address(const std::string& typed, const char* standard) {
-+    const char* blank = " \t\r\n";
-+    const size_t a = typed.find_first_not_of(blank);
-+    if (a == std::string::npos) return standard;
-+    std::string u = typed.substr(a, typed.find_last_not_of(blank) - a + 1);
++    std::string u = trimmed(typed);
++    if (u.empty()) return standard;
 +    const size_t scheme = u.find("://");
 +    if (scheme == std::string::npos || u.find_first_of("/?#.") < scheme) return "http://" + u;
 +    for (size_t i = 0; i < scheme; i++) u[i] = (char)tolower((unsigned char)u[i]);
 +    return u;
++}
++
++// Whether URL is on SITE ("twitch.tv") or a part of it ("www.twitch.tv"): its server, in any capitals, not
++// the rest of the address, where a player's own relay has the page it plays
++// ("http://192.168.1.5:8088/https://www.youtube.com/...").
++inline bool onSite(const std::string& url, const std::string& site) {
++    const size_t scheme = url.find("://");
++    if (scheme == std::string::npos) return false;
++    const size_t from = scheme + 3, to = std::min(url.find_first_of("/?#", from), url.size());
++    std::string host = url.substr(from, to - from);
++    const size_t login = host.rfind('@');
++    if (login != std::string::npos) host.erase(0, login + 1);
++    host.erase(std::min(host.find(':'), host.size()));
++    for (char& c : host) c = (char)tolower((unsigned char)c);
++    if (host.size() < site.size() || host.compare(host.size() - site.size(), site.size(), site) != 0) return false;
++    return host.size() == site.size() || host[host.size() - site.size() - 1] == '.';
++}
++
++// A page of YouTube or Twitch, which is no stream the video player can open.
++inline bool videoPage(const std::string& url) {
++    return onSite(url, "youtube.com") || onSite(url, "youtu.be") || onSite(url, "twitch.tv");
 +}
 +
 +// Whether a list saved at MTIME is due. One from the future (the clock was wrong then, or is now) is:
@@ -39793,16 +39818,8 @@ index 00000000000..8ce7e1b0da6
 +    }
 +    const size_t comma = line.find(',', from);
 +    if (comma == std::string::npos) return std::string();
-+    std::string s = line.substr(comma + 1);
-+    const auto trim = [&s] {
-+        const size_t a = s.find_first_not_of(" \t\r");
-+        s = a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(" \t\r") - a + 1);
-+    };
-+    trim();
-+    while (s.compare(0, 2, "- ") == 0) {
-+        s.erase(0, 2);
-+        trim();
-+    }
++    std::string s = trimmed(line.substr(comma + 1));
++    while (s.compare(0, 2, "- ") == 0) s = trimmed(s.substr(2));
 +    if (s.size() >= 2 && s.front() == '"' && s.back() == '"') s = s.substr(1, s.size() - 2);
 +    return s;
 +}
@@ -39861,15 +39878,13 @@ index 00000000000..8ce7e1b0da6
 +    size_t pos = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;   // a list saved by a Windows editor
 +    while (pos < text.size() && out.entries.size() < rules.maxEntries) {
 +        const size_t eol = std::min(text.find('\n', pos), text.size());
-+        std::string line = text.substr(pos, eol - pos);
++        std::string line = trimmed(text.substr(pos, eol - pos));
 +        pos = eol + 1;
-+        const size_t a = line.find_first_not_of(" \t\r");
-+        if (a == std::string::npos) continue;
-+        line = line.substr(a, line.find_last_not_of(" \t\r") - a + 1);
++        if (line.empty()) continue;
 +        if (line[0] == '#') {
 +            if (line.compare(0, 8, "#EXTINF:") == 0) {
 +                name = nameOf(line);
-+                group = attribute(line, "group-title");
++                group = trimmed(attribute(line, "group-title"));   // "News " is no second "News"
 +                named = true;
 +            }
 +            continue;
@@ -39942,13 +39957,16 @@ index 00000000000..8ce7e1b0da6
 +    return e == std::string::npos ? std::string() : s.substr(0, e + 1);
 +}
 +
++// A provider's address holds the player's name and password, and so do the addresses in its list: both
++// files are for Nano alone.
++constexpr mode_t kPrivate = 0600;
++
 +// One that could not be written only means another download.
 +inline void writeMarker(const std::string& path, const std::string& url) {
-+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
++    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, kPrivate);
 +    if (fd < 0) return;
 +    (void)!write(fd, url.c_str(), url.size());
 +    close(fd);
-+    (void)!chmod(path.c_str(), 0644);
 +}
 +
 +struct Result {
@@ -39959,49 +39977,56 @@ index 00000000000..8ce7e1b0da6
 +    bool answered = false;    // ... though something answered, or the address itself is no good
 +};
 +
-+// A look at the list, on a worker thread. SHOWN: a list is on the screen already.
++// A look at the list, on a worker thread. ON: the address of the list that is on the screen already, empty
++// for none; it is kept up to date.
 +//   fetch(url, file, &answered)   downloads; true: a file is there
 +//   show(list)                    puts a list on the screen, and may take it
 +//   quit()                        the menu is going: nothing of it may be used any more
 +// The saved list is shown first (the network can be slow, or away), then a new one is fetched if it is due,
-+// or came from another address, or has nothing to play in it.
++// or came from another address, or has nothing to play in it. The home and the menu over a game are two
++// programs with one saved list: one that still shows the list of an address the player has changed since
++// takes the saved one.
 +template <class Fetch, class Show, class Quit>
-+Result refresh(const Files& f, const Rules& rules, const std::string& url, time_t now, bool shown,
++Result refresh(const Files& f, const Rules& rules, const std::string& url, time_t now, std::string* on,
 +               Fetch fetch, Show show, Quit quit) {
 +    Result r;
-+    r.shown = shown;
-+    r.changed = readMarker(f.marker) != url;
++    const bool current = *on == url;
++    r.shown = !on->empty();
++    for (const std::string* file : {&f.list, &f.marker}) (void)!chmod(file->c_str(), kPrivate);   // 0644 before
++    const std::string saved = readMarker(f.marker);
++    r.changed = saved != url;
 +    struct stat st;
 +    bool ask = r.changed || stat(f.list.c_str(), &st) != 0 || due(st.st_mtime, now);
 +    List list;
-+    const auto put = [&] {
++    const auto put = [&](const std::string& from) {
 +        if (quit()) return;
 +        show(list);
++        *on = from;
 +        r.shown = true;
 +    };
-+    if (!r.changed && !r.shown) {
-+        if (readList(f.list, rules, &list)) put();
++    if (!r.changed && !current) {
++        if (readList(f.list, rules, &list)) put(url);
 +        else ask = true;
 +    }
 +    if (!ask || quit()) return r;
 +
 +    const bool came = fetch(url, f.tmp, &r.answered);
 +    if (came && !quit() && readList(f.tmp, rules, &list)) {
++        (void)!chmod(f.tmp.c_str(), kPrivate);
 +        if (rename(f.tmp.c_str(), f.list.c_str()) == 0) {
 +            (void)!chown(f.list.c_str(), 0, 0);
-+            (void)!chmod(f.list.c_str(), 0644);
 +            writeMarker(f.marker, url);   // the address asked, not the setting's now: it may have changed since
 +        } else {
 +            unlink(f.tmp.c_str());
 +        }
 +        r.refreshed = true;
-+        put();
++        put(url);
 +        return r;
 +    }
 +    unlink(f.tmp.c_str());   // the saved list stays
 +    r.failed = true;
 +    r.answered = r.answered || came;
-+    if (!r.shown && r.changed && readList(f.list, rules, &list)) put();
++    if (!r.shown && r.changed && readList(f.list, rules, &list)) put(saved);
 +    return r;
 +}
 +

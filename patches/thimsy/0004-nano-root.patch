@@ -29580,7 +29580,7 @@ index 00000000000..6ff493272d0
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRadio.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRadio.cpp
-index 92188cbb3b8..a6bf83abec7 100644
+index 92188cbb3b8..cc4cc691791 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRadio.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRadio.cpp
 @@ -18,7 +18,7 @@
@@ -29908,7 +29908,7 @@ index 92188cbb3b8..a6bf83abec7 100644
 +        return mediafetch::fetchList(url, dst, mediafetch::kRadioUserAgent, 16, true, quit, answered);
 +    };
 +    const streamlist::Result r = streamlist::refresh(files, kRadioRules, streamlist::address(typed, kRadioDefaultUrl),
-+            time(nullptr), mRadioReady.load(), fetch, [this](streamlist::List& list) { radioPublish(list); }, quit);
++            time(nullptr), &mRadioFrom, fetch, [this](streamlist::List& list) { radioPublish(list); }, quit);
 +    if (quit()) return;
 +    if (r.refreshed) {
 +        RADLOGI("NanoMenu: radio playlist refreshed%s", r.changed ? " (URL changed)" : "");
