@@ -380,7 +380,7 @@ bool parseChoices(const std::string& text, Choices* out) {
     if (const njson::Value* g = root.find("games"); g && g->isObject())
         for (const auto& kv : g->obj) {
             Choice c;
-            if (choiceFrom(kv.second, true, &c) && (c.hasProfile || c.hasSwap)) out->games[kv.first] = c;
+            if (choiceFrom(kv.second, true, &c) && (c.hasProfile || c.hasSwap || c.picked)) out->games[kv.first] = c;
         }
     if (const njson::Value* k = root.find("kept"); k && k->isArray())
         for (const auto& e : k->arr)
@@ -404,7 +404,7 @@ std::string choicesText(const Choices& c) {
     njson::Value& g = root.set("games");
     g = njson::Value::makeObject();
     for (const auto& kv : c.games)
-        if (kv.second.hasProfile || kv.second.hasSwap) g.set(kv.first) = choiceTo(kv.second);
+        if (kv.second.hasProfile || kv.second.hasSwap || kv.second.picked) g.set(kv.first) = choiceTo(kv.second);
     njson::Value& k = root.set("kept");
     k = njson::Value::makeArray();
     for (const auto& p : c.kept) k.arr.push_back(njson::Value::makeString(p));
@@ -489,15 +489,9 @@ void cycleGame(Choices* c, Console con, const std::string& key, Item item) {
         else if (!e.swap) e.swap = true;
         else e.hasSwap = false;
     }
+    // Back at System Default for both, the entry holds this pick alone: this game's next launch writes the
+    // system's choice, and the other games, for which nothing was picked, keep a layout changed in the app.
     picked(c, con, &e);
-    if (!e.hasProfile && !e.hasSwap) {
-        // Nothing of its own left: the entry goes, its pick kept on the system so the next launch writes.
-        Choice& s = c->systems[systemKey(con)];
-        if (!s.hasProfile) { s.hasProfile = true; s.profile = Profile::kAuto; }
-        if (!s.hasSwap) { s.hasSwap = true; s.swap = false; }
-        s.picked = e.picked;
-        c->games.erase(key);
-    }
 }
 
 std::string systemValue(const Choices& c, Console con, Item item) {
@@ -1900,7 +1894,7 @@ Result run(const Places& p) {
     // ---- the ownership rule (section 8 of the design)
     std::vector<nanoowned::FileRecord> records(edits.size());
     std::vector<bool> hasRec(edits.size(), false);
-    long long recordedPick = 0;   // the oldest pick a file holds: one that was not written is still due
+    long long recordedPick = 0;   // the last pick given when a file was written, the older file's: later ones are due
     bool any = false;
     for (size_t i = 0; i < edits.size(); i++) {
         hasRec[i] = nanoowned::fileRecord(p.sidecar, edits[i].path, &records[i]) && records[i].owner == kOwner;
@@ -1974,7 +1968,9 @@ Result run(const Places& p) {
 
     // ---- writing
     bool wrote = false, failed = false;
-    const std::string pickedText = std::to_string(res.picked);
+    // Every pick up to now is older than this write, this game's or not: a change the user makes in the app
+    // from here on is newer than all of them, whichever game is launched next.
+    const std::string pickedText = std::to_string(choices.counter);
     for (size_t i = 0; i < edits.size(); i++) {
         Edit& e = edits[i];
         std::string text;
