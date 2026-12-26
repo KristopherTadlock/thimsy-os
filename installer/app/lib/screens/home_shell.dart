@@ -33,13 +33,15 @@ class HomeShell extends StatefulWidget {
 
   const HomeShell({super.key, this.guardWindowClose});
 
-  /// Windows and Linux, where the close button goes through the app; on
-  /// macOS the window is gone before the app is asked, so there's nothing
-  /// to show the question in.
+  /// The desktops, where the close button goes through the app before the
+  /// window is gone (on macOS MainFlutterWindow.swift sees to it).
   static bool get defaultGuardWindowClose =>
       !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.windows ||
-          defaultTargetPlatform == TargetPlatform.linux);
+      const {
+        TargetPlatform.windows,
+        TargetPlatform.macOS,
+        TargetPlatform.linux,
+      }.contains(defaultTargetPlatform);
 
   @override
   State<HomeShell> createState() => _HomeShellState();
