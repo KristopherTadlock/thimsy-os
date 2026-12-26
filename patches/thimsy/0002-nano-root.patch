@@ -56379,7 +56379,7 @@ index 00000000000..ba0e6322a52
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h b/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h
 new file mode 100644
-index 00000000000..16f7be720ef
+index 00000000000..794fd059606
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h
 @@ -0,0 +1,357 @@
@@ -56716,8 +56716,8 @@ index 00000000000..16f7be720ef
 +// gains in the LUT, in the order the CRTC applies them; this keeps the CTM a plain mix of the
 +// channels and gives the gains, the DC dim's deep dims included, the LUT's full 16 bits. With a CTM
 +// alone: everything in the CTM. With a LUT alone: the gains (crossDropped tells what is lost; the
-+// Linux display offers the rows only where the CRTC has a CTM, CU-DISPLAY-2-2). With neither:
-+// nothing to set.
++// Linux display offers Saturation and Reading Mode only where the CRTC has a CTM, CU-DISPLAY-2-2).
++// With neither: nothing to set.
 +inline Plan planFor(const Settings& s, const CrtcColour& crtc) {
 +    Plan p;
 +    const Gains gains = channelGains(s);

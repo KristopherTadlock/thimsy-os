@@ -1536,10 +1536,10 @@ index 00000000000..e573eb0b74e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..91ca8049779
+index 00000000000..092f40f873f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,133 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1615,6 +1615,8 @@ index 00000000000..91ca8049779
 +        case Cap::Accelerometer:
 +        case Cap::SlideSwitch:
 +        case Cap::DisplayColour:
++        case Cap::DisplayGains:
++        case Cap::DcDimming:
 +        case Cap::MonitorModes:
 +        case Cap::MirrorMode:
 +        case Cap::NetworkShares:
