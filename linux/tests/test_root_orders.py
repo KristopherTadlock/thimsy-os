@@ -31,6 +31,8 @@ DOORS = {
     ("thimsy-session/src/io/Netlink.cpp", "bind"): (1, "the kernel's uevents"),
     ("thimsy-session/src/io/Netlink.cpp", "mkfifo"): (1, "fake hardware only"),
     ("thimsy-session/src/modules/Debug.cpp", "bind"): (1, "answers of wpa_supplicant, connected to it alone"),
+    ("thimsy-session/src/modules/Wired.cpp", "bind"): (
+        1, "the kernel's network links: only root may send there, and a message only has the adapters read again"),
     ("thimsy-padd/src/io/Control.cpp", "bind"): (1, "the tap, root:nano 0660"),
     ("thimsy-padd/src/io/Control.cpp", "listen"): (1, "the tap, root:nano 0660"),
     ("thimsy-padd/src/io/EvdevSource.cpp", "inotify_add_watch"): (1, "/dev/input, which only root makes nodes in"),

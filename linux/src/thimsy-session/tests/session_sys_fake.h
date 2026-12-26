@@ -77,7 +77,7 @@ class FakeServices : public Services {
     ConfigStore& store() override { return *store_; }
     Ms now() const override { return clock; }
     const Sysfs& sysfs() const override { return sysfs_; }
-    bool fakeHw() const override { return true; }
+    bool fakeHw() const override { return !realHw; }
     const json::Value& device() const override { return device_; }
     const std::string& family() const override { return family_; }
     std::string tool(const std::string& nameOrPath) const override { return "/tools/" + nameOrPath; }
@@ -155,6 +155,7 @@ class FakeServices : public Services {
     std::vector<SpawnSpec> spawned;
     std::vector<pid_t> pids;
     std::set<int> watched;   // the descriptors a module watches
+    bool realHw = false;     // a module may then open its own kernel sockets
     std::map<pid_t, ExitFn> exits;
     std::vector<std::string> logs;
     std::vector<std::string> requests;

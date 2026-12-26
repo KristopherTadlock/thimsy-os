@@ -527,6 +527,10 @@ class Network {
         std::string ip, gw, dns, dns2, mac;
     };
     virtual WifiAddresses wifiAddresses(bool connected) = 0;
+    // The same of the wired network while it is the one in use, all "" otherwise: the status page
+    // shows it, and the first-run setup counts it as online. The firmware does not tell yet
+    // (FEATURE-GAPS N-11), so there it is as if no cable were in.
+    virtual WifiAddresses wiredAddresses() { return {}; }
     // buildSysInfoBody(): the Wi-Fi MAC and IPv4 address ("" when not known).
     struct WifiMacAndIp {
         std::string mac, ip;

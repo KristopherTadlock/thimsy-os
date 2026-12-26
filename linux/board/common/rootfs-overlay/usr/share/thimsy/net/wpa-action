@@ -14,12 +14,15 @@
 # A network without them (no id_str, no file) is automatic. At CONNECTED:
 #   - the MTU: the network's, else the interface's own (D30net kept it);
 #   - static: udhcpc stopped (and waited for until it has ended), the
-#     address set (flush, then add), the default route through the gateway,
-#     resolv.conf from dns1 and dns2;
+#     address set (flush, then add), the default route through the gateway
+#     (one outside the network's subnet too, net.sh),
+#     the name servers from dns1 and dns2;
 #   - automatic: udhcpc started again on the interface with udhcpc.script,
 #     which keeps dns1 and dns2 instead of the lease's when they are given;
 #   - persist.thimsy.net.proxy set to the network's proxy ("" for none),
 #     only when it differs (Nano's Http seam reads it at each fetch).
+# While a wired network is in use its name servers and no proxy stand, and
+# this network's are kept for when the cable goes (net.sh).
 # The settings applied are kept in /run/thimsy/net/active. APPLY does the
 # same unless they are already what is applied. DISCONNECTED keeps the
 # address until the next connection. One run at a time (a lock). Nothing
@@ -30,13 +33,12 @@
 # root owns and no link (S00base makes it before Nano runs; D30net's header).
 # A network's settings file is nano's: each value is checked (conf_load).
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+. "$R/usr/share/thimsy/net/net.sh"
 
 TAG=wpa-action
 NET_DIR=$THIMSY_CONFIG/net
-NET_RUN=$R/run/thimsy/net
 DHCP_PID=$R/run/udhcpc.pid
 DHCP_SCRIPT=$R/usr/share/thimsy/net/udhcpc.script
-RESOLV=$R/etc/resolv.conf
 
 is_num() {
 	case $1 in
@@ -103,45 +105,6 @@ file_text() {
 	done < "$1"
 }
 
-# udhcpc_runs PID: true while PID runs and is udhcpc (/proc/PID/comm: pids
-# are reused).
-udhcpc_runs() {
-	kill -0 "$1" 2>/dev/null || return 1
-	[ -r "$R/proc/$1/comm" ] || return 1
-	_comm=
-	read -r _comm < "$R/proc/$1/comm" || :
-	[ "$_comm" = "${UDHCPC##*/}" ]
-}
-
-# stop_dhcp: TERM the running udhcpc and wait up to 2 s for it to end (then
-# KILL it), and only then remove its pidfile. udhcpc removes its -p file as
-# it exits, so one still running would remove the next one's; and it takes
-# the signal only once its script has returned, so one still in "bound"
-# would set its lease over a static address applied after it.
-stop_dhcp() {
-	[ -r "$DHCP_PID" ] || return 0
-	_pid=
-	read -r _pid < "$DHCP_PID" || :
-	case $_pid in
-	'' | *[!0-9]*) ;;
-	*)
-		if udhcpc_runs "$_pid"; then
-			kill -TERM "$_pid" 2>/dev/null || :
-			_i=0
-			while udhcpc_runs "$_pid" && [ "$_i" -lt 20 ]; do
-				sleep 0.1 2>/dev/null || sleep 1
-				_i=$((_i + 1))
-			done
-			if udhcpc_runs "$_pid"; then
-				thimsy_log $TAG "udhcpc $_pid did not end; killed"
-				kill -KILL "$_pid" 2>/dev/null || :
-			fi
-		fi
-		;;
-	esac
-	rm -f "$DHCP_PID"
-}
-
 start_dhcp() {
 	"$UDHCPC" -i "$IFACE" -f -S -T 1 -A 2 -O mtu -p "$DHCP_PID" \
 		-s "$DHCP_SCRIPT" > /dev/null 2>&1 9>&- &
@@ -158,27 +121,16 @@ apply_mtu() {
 }
 
 apply_static() {
-	stop_dhcp
+	stop_dhcp "$DHCP_PID"
 	"$IP" -4 addr flush dev "$IFACE" 2>/dev/null || :
-	"$IP" addr add "$C_ADDRESS/$C_PREFIX" broadcast + dev "$IFACE" 2>/dev/null ||
+	net_address "$IFACE" "$C_ADDRESS" "$C_PREFIX" "$C_GATEWAY" ||
 		thimsy_warn $TAG "address $C_ADDRESS/$C_PREFIX not set on $IFACE"
-	if [ -n "$C_GATEWAY" ]; then
-		"$IP" route replace default via "$C_GATEWAY" dev "$IFACE" 2>/dev/null ||
-			thimsy_log $TAG "no default route through $C_GATEWAY"
-	fi
 	{
 		printf '# %s: static on %s\n' "$TAG" "$IFACE"
 		for _n in $C_DNS1 $C_DNS2; do
 			printf 'nameserver %s\n' "$_n"
 		done
-	} > "$RESOLV"
-}
-
-apply_proxy() {
-	thimsy_persist persist.thimsy.net.proxy ''
-	[ "$PERSIST_OUT" = "$C_PROXY" ] && return 0
-	"$PROP" set persist.thimsy.net.proxy "$C_PROXY" > /dev/null 2>&1 ||
-		thimsy_log $TAG "could not set the proxy"
+	} > "$NET_RUN/resolv.wifi"
 }
 
 IFACE=${1:-}
@@ -193,8 +145,7 @@ esac
 
 case $EVENT in
 CONNECTED | APPLY)
-	mkdir -p "$NET_RUN" 2>/dev/null
-	if [ ! -d "$NET_RUN" ] || [ -L "$NET_RUN" ] || [ ! -O "$NET_RUN" ]; then
+	if ! net_run_dir; then
 		thimsy_warn $TAG "${NET_RUN#"$R"} is not root's own folder: $EVENT $IFACE not applied"
 		exit 1
 	fi
@@ -215,10 +166,10 @@ CONNECTED | APPLY)
 	if [ "$C_IP" = static ]; then
 		apply_static
 	else
-		stop_dhcp
+		stop_dhcp "$DHCP_PID"
 		start_dhcp
 	fi
-	apply_proxy
+	net_publish
 	thimsy_log $TAG "$EVENT $IFACE: $C_IP${C_MTU:+, MTU $C_MTU}${C_PROXY:+, a proxy}"
 	;;
 DISCONNECTED)

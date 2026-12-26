@@ -1825,7 +1825,8 @@ class TestPersistReader(unittest.TestCase):
         body = body[:body.index("\n}\n")]
         self.assertIn('"$READFILE"', body)
         self.assertNotIn("[ -f", body)
-        for path in sorted((LINUX / check_rcs.INITD).rglob("*")) + [LINUX / check_rcs.OVERLAY / "usr/share/thimsy/net/wpa-action"]:
+        for path in sorted((LINUX / check_rcs.INITD).rglob("*")) + [
+                LINUX / check_rcs.OVERLAY / "usr/share/thimsy/net" / n for n in ("wpa-action", "net.sh")]:
             if not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -2465,7 +2466,8 @@ class TestSshStatic(unittest.TestCase):
 
     def test_helpers_checked_and_made_executable(self) -> None:
         # D30net's network helpers (NET-WIFI) are checked and made executable the same way.
-        net = ("usr/share/thimsy/net/wpa-action", "usr/share/thimsy/net/udhcpc.script")
+        net = ("usr/share/thimsy/net/wpa-action", "usr/share/thimsy/net/udhcpc.script",
+               "usr/share/thimsy/net/wired-action")
         self.assertEqual(sorted(check_rcs.HELPERS),
                          sorted("board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL) + net))
         perms = (LINUX / "board/common/post-build.d/30-permissions.sh").read_text(encoding="utf-8")

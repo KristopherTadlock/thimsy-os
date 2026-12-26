@@ -30,7 +30,11 @@
 // - A wrong password: the network is [TEMP-DISABLED] in LIST_NETWORKS (wpa_supplicant's response to
 //   an authentication failure; it does not say which).
 // - The addresses: STATUS's ip_address and address (else /sys/class/net/<if>/address); the default
-//   gateway from /proc/net/route; the DNS servers from /etc/resolv.conf.
+//   gateway from /proc/net/route; the DNS servers from /etc/resolv.conf (Wi-Fi's own from
+//   /run/thimsy/net/resolv.wifi while a cable is in: net.sh).
+// - The wired network (wiredAddresses; CU-FIRST-BOOT-11): eth0 to eth9 with a default route, which
+//   thimsy-session's Wired module gives and takes away. It goes before Wi-Fi, as its route does: the
+//   Internet Connection Test and System Information's IP address are the wired network's while it is up.
 // - "Validated" (the Internet Connection Test, wifiLink; NET-WIFI, CU-NET-WIFI-6): an address and a
 //   probe that passed, Android's own: the name connectivitycheck.gstatic.com resolved, then a plain
 //   HTTP GET of /generate_204 answered 204 (or 200 with an empty body), straight to the server, not
@@ -104,6 +108,9 @@ struct Options {
     std::string procRoute = "/proc/net/route";
     std::string resolvConf = "/etc/resolv.conf";
     std::string sysNet = "/sys/class/net";
+    std::string wifiResolv = "/run/thimsy/net/resolv.wifi";   // net.sh's
+    // An interface's IPv4 address, "" when it has none; empty: SIOCGIFADDR.
+    std::function<std::string(const std::string& ifname)> ifaceAddress;
     int wpaReplyMs = 3000;                         // each control request's deadline
     // Runs bluetoothctl; empty: actions::runProgram.
     std::function<actions::RunResult(const std::vector<std::string>& argv, int timeoutMs)> run;

@@ -1,25 +1,31 @@
 #!/bin/sh
-# udhcpc.script: BusyBox udhcpc's script for Wi-Fi (NET-WIFI).
+# udhcpc.script: BusyBox udhcpc's script, Wi-Fi's (NET-WIFI) and the wired
+# network's (CU-FIRST-BOOT-9).
 # SPDX-License-Identifier: MIT
 #
-# wpa-action and D30net start "udhcpc -s" with it. udhcpc gives the event as
-# $1 and the lease in the environment (interface, ip, mask, router, dns,
-# domain, mtu). As Buildroot's default.script: deconfig flushes the
-# interface's IPv4 addresses; bound and renew set the address, the default
-# route through the first router and resolv.conf. Unlike it, a network's
-# manual DNS servers (dns1, dns2 in wpa-action's /run/thimsy/net/active) are
-# written instead of the lease's, and the lease's MTU is set when the network
-# names none, as Android takes it (docs/linux/DECISIONS.md CU-NET-WIFI-3).
+# wpa-action, D30net and wired-action start "udhcpc -s" with it. udhcpc gives
+# the event as $1 and the lease in the environment (interface, ip, mask,
+# router, dns, domain, mtu). As Buildroot's default.script: deconfig flushes
+# the interface's IPv4 addresses; bound and renew set the address, the default
+# route through the first router and the name servers (net.sh publishes those
+# of the network in use; a wired one is in use only once it has that route).
+# Unlike it, a Wi-Fi network's manual DNS servers (dns1, dns2 in wpa-action's
+# /run/thimsy/net/active) are written instead of the lease's, and the lease's
+# MTU is set when the network names none, as Android takes it
+# (docs/linux/DECISIONS.md CU-NET-WIFI-3).
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+. "$R/usr/share/thimsy/net/net.sh"
 
 TAG=udhcpc
-ACTIVE=$R/run/thimsy/net/active
-RESOLV=$R/etc/resolv.conf
+ACTIVE=$NET_RUN/active
+SLOT=$NET_RUN/resolv.wifi
+NOLEASE=$NET_RUN/nolease.$interface
+net_wired "$interface" && SLOT=$NET_RUN/resolv.$interface
 
 A_DNS1=
 A_DNS2=
 A_MTU=
-if [ -r "$ACTIVE" ]; then
+if ! net_wired "$interface" && [ -r "$ACTIVE" ]; then
 	while IFS='=' read -r _k _v; do
 		case $_k in
 		dns1) A_DNS1=$_v ;;
@@ -33,38 +39,64 @@ case ${1:-} in
 deconfig)
 	"$IP" -4 addr flush dev "$interface" 2>/dev/null || :
 	"$IP" link set dev "$interface" up 2>/dev/null || :
+	net_run_dir && rm -f "$NOLEASE"
+	# A wired lease that ended: Wi-Fi is the network in use again.
+	if net_wired "$interface" && [ -e "$SLOT" ] && net_run_dir; then
+		rm -f "$SLOT"
+		net_publish
+	fi
 	;;
 bound | renew)
 	if [ "$1" = bound ]; then
 		"$IP" -4 addr flush dev "$interface" 2>/dev/null || :
 	fi
-	"$IP" addr replace "$ip/${mask:-24}" broadcast + dev "$interface" 2>/dev/null ||
-		thimsy_log $TAG "address $ip not set on $interface"
 	if [ -z "$A_MTU" ] && [ -n "${mtu:-}" ]; then
 		"$IP" link set dev "$interface" mtu "$mtu" 2>/dev/null || :
 	fi
-	for _r in ${router:-}; do
-		"$IP" route replace default via "$_r" dev "$interface" 2>/dev/null ||
-			thimsy_log $TAG "no default route through $_r"
-		break
-	done
+	# An earlier network's MTU does not stay. Only here, with the final value:
+	# an adapter that resets its link for a new MTU is asked for once, and
+	# not again by the start that its reset gives (thimsy-session's Wired).
+	if net_wired "$interface" && [ -z "${mtu:-}" ]; then
+		"$IP" link set dev "$interface" mtu 1500 2>/dev/null || :
+	fi
+	_r=${router:-}
+	net_address "$interface" "$ip" "${mask:-24}" "${_r%% *}" ||
+		thimsy_log $TAG "address $ip not set on $interface"
 	if [ -n "$A_DNS1$A_DNS2" ]; then
 		_ns="$A_DNS1 $A_DNS2"
 	else
 		_ns=${dns:-}
 	fi
-	{
-		printf '# %s on %s\n' "$TAG" "$interface"
-		if [ -n "${domain:-}" ]; then
-			printf 'search %s\n' "$domain"
-		fi
-		for _n in $_ns; do
-			printf 'nameserver %s\n' "$_n"
-		done
-	} > "$RESOLV"
+	if ! net_run_dir; then
+		thimsy_warn $TAG "${NET_RUN#"$R"} is not root's own folder: no name servers for $interface"
+		NOLEASE=
+	elif net_wired "$interface" && [ "$DEFAULT_OUT" = 0 ]; then
+		rm -f "$SLOT"
+		net_publish
+	else
+		{
+			printf '# %s on %s\n' "$TAG" "$interface"
+			if [ -n "${domain:-}" ]; then
+				printf 'search %s\n' "$domain"
+			fi
+			for _n in $_ns; do
+				printf 'nameserver %s\n' "$_n"
+			done
+		} > "$SLOT"
+		net_publish
+	fi
+	[ -z "$NOLEASE" ] || rm -f "$NOLEASE"
 	thimsy_log $TAG "$1 $ip on $interface"
 	;;
-leasefail | nak)
+leasefail)
+	# Said once: with no DHCP server on the network it comes every few seconds.
+	if net_run_dir; then
+		[ -e "$NOLEASE" ] && exit 0
+		: > "$NOLEASE"
+	fi
+	thimsy_log $TAG "no DHCP server answers on ${interface:-?}; trying on"
+	;;
+nak)
 	thimsy_log $TAG "$1 on ${interface:-?}"
 	;;
 esac

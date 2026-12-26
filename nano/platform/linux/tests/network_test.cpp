@@ -172,6 +172,7 @@ class NetworkTest : public compat_test::StoreTest {
         o.prop = [this](const char* key) { return props[key]; };
         // The Internet test's probe never looks a name up for real (ProbeTest gives addresses).
         o.resolve = [](const std::string&) { return std::vector<std::string>(); };
+        o.ifaceAddress = [this](const std::string& ifname) { return ifaceAddresses[ifname]; };
         o.run = [this](const std::vector<std::string>& argv, int timeoutMs) {
             std::string key;
             for (size_t i = 1; i < argv.size(); i++) key += (i > 1 ? " " : "") + argv[i];
@@ -207,6 +208,7 @@ class NetworkTest : public compat_test::StoreTest {
     RunResult btDefault{0, false, ""};
     nanolinux::actions::SessionReply askReply{nanolinux::actions::SessionReply::State::Ok, ""};
     std::map<std::string, std::string> props;
+    std::map<std::string, std::string> ifaceAddresses;
 };
 
 RunResult out(const std::string& text, int status = 0) { return RunResult{status, false, text}; }
@@ -616,6 +618,38 @@ TEST_F(NetworkTest, AddressesRouteAndDns) {
     // The Internet test's probe (NET-WIFI) has its own tests below; here its name is not resolved.
     Network::WifiLink l = n->wifiLink();
     EXPECT_EQ(l.ip, "192.168.1.20");
+}
+
+// CU-FIRST-BOOT-11: the wired network is the one in use while it has a default route.
+TEST_F(NetworkTest, AWiredNetworkGoesBeforeWifi) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nip_address=192.168.1.20\naddress=02:11:22:33:44:55\n";
+        return "FAIL\n";
+    });
+    ASSERT_TRUE(wpa.ok());
+    const std::string wifiRoutes = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+                                   "wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n";
+    put(root_ + "/proc/net/route", wifiRoutes + "eth0\t00000000\t0100000A\t0003\t0\t0\t100\t00000000\t0\t0\t0\n");
+    put(root_ + "/etc/resolv.conf", "nameserver 10.0.0.1\n");
+    put(root_ + "/run/thimsy/net/resolv.wifi", "nameserver 192.168.1.1\n");
+    put(root_ + "/sys/class/net/eth0/address", "00:e0:4c:68:00:01\n");
+    ifaceAddresses["eth0"] = "10.0.0.20";
+    auto n = make();
+    const Network::WifiAddresses a = n->wiredAddresses();
+    EXPECT_EQ(a.ip, "10.0.0.20");
+    EXPECT_EQ(a.gw, "10.0.0.1");
+    EXPECT_EQ(a.dns, "10.0.0.1");
+    EXPECT_EQ(a.mac, "00:e0:4c:68:00:01");
+    EXPECT_EQ(n->wifiAddresses(true).dns, "192.168.1.1");   // Wi-Fi's own, not the cable's
+    EXPECT_EQ(n->wifiLink().ip, "10.0.0.20");
+    EXPECT_EQ(n->wifiMacAndIp().ip, "10.0.0.20");
+    EXPECT_EQ(n->wifiMacAndIp().mac, "02:11:22:33:44:55");
+    // The cable is out (or its network has no way out): Wi-Fi's again.
+    put(root_ + "/proc/net/route", wifiRoutes);
+    EXPECT_EQ(n->wiredAddresses().ip, "");
+    EXPECT_EQ(n->wiredAddresses().mac, "");
+    EXPECT_EQ(n->wifiLink().ip, "192.168.1.20");
+    EXPECT_EQ(n->wifiMacAndIp().ip, "192.168.1.20");
 }
 
 // --- Bluetooth -------------------------------------------------------------------------------------
