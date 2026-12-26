@@ -811,11 +811,14 @@ A failed `drivers` ends with the current state:
 - `drive_changed` (`sdcard-write`): the drive is not the size the user
   confirmed, or it changed (size, serial or node) between the check and the
   write. Nothing was written.
-- `write_failed` (`sdcard-write`): writing the card failed part way, or the
+- `write_failed` (`sdcard-write`, `preseed`): writing the card failed part way, or the
   image file changed while it was being written. The card was erased: its
   old partition table is gone and it holds no new one (the image's is
   written last), so it is neither the old card nor a half-bootable one.
   Check and write it again, or try another card.
+  From `preseed`: `thimsy/install.json` could not be saved (this user may
+  not write there, or the data partition is full or read-only; the message
+  says why). Nothing was erased, and a file already there is as it was.
 - `verify_failed` (`sdcard-write`): the card did not read back as written
   (a read error, a lost backup GPT, a sector that differs, or its cache
   could not be dropped first). The card was erased and written; the card
@@ -943,10 +946,12 @@ profile the first-boot wizard is to preselect (A65/D12; the wizard does
 not read it yet, TODO.md D9b), as bare keys
 `{"device":…,"installer":…,"profile":…}` and nothing else: thimsy-prop
 prefixes each key with `ro.thimsy.install.` (G1a-12). The profile must be one the device's `linux.profiles` offers.
-An existing different file is kept unless `--force` (`preseed_exists`; the same device and
+An existing different file (one that is not UTF-8 text too) is kept
+unless `--force` (`preseed_exists`; the same device and
 profile from an older installer is a no-op); `--force` overrides neither
-links nor a `thimsy/device.json` naming another device, or one that does
-not parse or names no device (`bad_input`).
+links nor a `thimsy/device.json` naming another device, or one that
+can't be read, does not parse or names no device (`bad_input`). A save
+that fails is `write_failed`.
 Result: `{"ok":true,"path":…,"profile":…}`; an unoffered profile is
 `profile_unavailable`. Wi-Fi and time zone are not preseeded (no
 decision collects them in the installer).
