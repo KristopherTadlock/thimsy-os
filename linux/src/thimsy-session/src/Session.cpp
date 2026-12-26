@@ -108,6 +108,7 @@ const std::string kDeferredDoneMark = std::string(bootmarks::kDir) + "/" + bootm
 const std::string kDeferredStartMark = std::string(bootmarks::kDir) + "/" + bootmarks::kDeferredStart;
 constexpr const char* kKeyRequest = "sys.thimsy.session.request";
 constexpr const char* kKeyDone = "sys.thimsy.session.done";
+constexpr const char* kKeyTaken = "sys.thimsy.session.taken";
 constexpr const char* kKeyPowerctl = "sys.powerctl";
 constexpr const char* kKeyScrapeRun = "sys.gammaos.nano.scrape_run";
 // Android init's state of the scrape service, which Nano reads (nanoscraper::kServiceProp) to tell a
@@ -320,6 +321,7 @@ class Session : public Services {
     void drainStore();     // every property change waiting now, handled (reap's Nano, asking before it exits)
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
+    void takeRequest(const std::string& v);
     void handleRequest(const Request& r, bool wantsAnswer);
     void reap();
     void onSignal();
@@ -368,6 +370,7 @@ class Session : public Services {
     Supervisor sup_;
     VolumeManager vols_;
     RequestFilter reqFilter_;
+    std::string lastRequest_;   // the last line of the request key as it was read (newRequests)
     Evdev evdev_;
     std::unique_ptr<UeventSource> uevents_;
     // The device-node policy (core/NodePolicy.h): /etc/mdev.d's rules and the root's accounts.
@@ -1138,6 +1141,9 @@ bool Session::init() {
     // A shutdown an earlier session of this boot had begun ended with it: left at "1", Nano and the
     // long Power hold would take this session for one that is powering off.
     if (!store_->get(kKeyShutdownStarted).empty()) store_->set(kKeyShutdownStarted, "");
+    // What the key holds was an earlier session's to carry out: Nano is not to ask for it again.
+    lastRequest_ = lastRequest(store_->get(kKeyRequest));
+    store_->set(kKeyTaken, takenValue(lastRequest_));
 
     epfd_ = epoll_create1(EPOLL_CLOEXEC);
     if (epfd_ < 0 || sigfd_ < 0) {
@@ -2163,6 +2169,13 @@ void Session::runSleep(const SleepPlan& plan) {
     bool suspends = false;
     kmsg("sleep");
     for (const Step& s : plan.sleep) {
+        // The steps before it take seconds (Wi-Fi's stop). Nano's home has woken by then on a second Power
+        // press: suspended all the same, the device would go dark under the player.
+        if (s.kind == StepKind::Suspend && wakeWaits(store_->get(kKeyRequest), lastRequest_)) {
+            log("sleep: Nano woke meanwhile; no suspend");
+            suspends = true;
+            break;
+        }
         log("sleep: " + describe(s));
         execStep(s);
         if (s.kind == StepKind::Suspend) suspends = true;
@@ -2276,32 +2289,40 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
     if (answer) store_->set(kKeyDone, doneValue(r, result));
 }
 
+// One request of the key's.
+void Session::takeRequest(const std::string& v) {
+    Request r;
+    std::string err;
+    // Anything but a numbered request starts Nano's numbers again (core/Requests.h
+    // RequestFilter), a value that is no request included.
+    if (!parseRequest(v, &r, &err, &modules_.verbs())) {
+        reqFilter_.forget();
+        log("bad request '" + v + "': " + err);
+        Request bad;
+        size_t colon = v.find(':');
+        if (colon != std::string::npos && colon > 0 && v.find_first_not_of("0123456789") == colon) {
+            bad.seq = v.substr(0, colon);
+            store_->set(kKeyDone, doneValue(bad, "error:" + err));
+        }
+        return;
+    }
+    if (!reqFilter_.accept(r)) return;
+    handleRequest(r, true);
+}
+
 void Session::onPropChanged(const std::string& key) {
     if (key == kKeyFirstFrame) {
         if (store_->get(key) == "1") runSup(sup_.firstFrame(monoNow()));
     } else if (key == kKeyRequest) {
-        std::string v = store_->get(key);
-        // Anything but a numbered request starts Nano's numbers again (core/Requests.h
-        // RequestFilter), a value that is no request included.
-        if (v.empty()) {
-            reqFilter_.forget();
-            return;
-        }
-        Request r;
-        std::string err;
-        if (!parseRequest(v, &r, &err, &modules_.verbs())) {
-            reqFilter_.forget();
-            log("bad request '" + v + "': " + err);
-            Request bad;
-            size_t colon = v.find(':');
-            if (colon != std::string::npos && colon > 0 && v.find_first_not_of("0123456789") == colon) {
-                bad.seq = v.substr(0, colon);
-                store_->set(kKeyDone, doneValue(bad, "error:" + err));
-            }
-            return;
-        }
-        if (!reqFilter_.accept(r)) return;
-        handleRequest(r, true);
+        const std::string v = store_->get(key);
+        const std::vector<std::string> asked = newRequests(v, lastRequest_);
+        lastRequest_ = lastRequest(v);
+        // Said before they are carried out: a sleep or a mount takes seconds, and what Nano asks
+        // meanwhile is to wait behind nothing that was read.
+        const std::string taken = takenValue(v);
+        if (store_->get(kKeyTaken) != taken) store_->set(kKeyTaken, taken);
+        if (v.empty()) reqFilter_.forget();
+        for (const std::string& one : asked) takeRequest(one);
     } else if (key == kKeyPowerctl) {
         Request r;
         if (parsePowerctl(store_->get(key), &r)) handleRequest(r, false);
@@ -2318,9 +2339,9 @@ void Session::onPropChanged(const std::string& key) {
             applyVolume();
         }
     }
-    // The modules watching it (a value change only; core/Module.h). The request and done keys are
-    // the session's own and are not offered.
-    if (key != kKeyRequest && key != kKeyDone) modules_.keyChanged(key);
+    // The modules watching it (a value change only; core/Module.h). The request, taken and done
+    // keys are the session's own and are not offered.
+    if (key != kKeyRequest && key != kKeyDone && key != kKeyTaken) modules_.keyChanged(key);
 }
 
 void Session::drainUevents() {

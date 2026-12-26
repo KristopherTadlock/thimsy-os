@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 #include <string>
+#include <vector>
 
 #include "core/Requests.h"
 #include "gtest/gtest.h"
@@ -210,4 +211,44 @@ TEST(Requests, TheLaunchModulesNextVerb) {
     ASSERT_TRUE(parseRequest("44:next", &next, nullptr, &modules));
     EXPECT_TRUE(f.accept(launch));
     EXPECT_TRUE(f.accept(next));
+}
+
+// Several requests in the key: Nano wrote them while the session was away from it (a wake, a mount).
+TEST(Requests, SeveralWaitingRequestsAreTakenInOrderAndOnce) {
+    using Lines = std::vector<std::string>;
+    const std::string waking = "14:wake\n15:perf:stock\n16:launch";
+    EXPECT_EQ(newRequests(waking, "13:sleep"), (Lines{"14:wake", "15:perf:stock", "16:launch"}));
+    EXPECT_EQ(takenValue(waking), "16");
+    EXPECT_EQ(newRequests(waking, lastRequest(waking)), Lines());   // the same write seen twice
+    // Nano had not seen yet that 14 and 15 were read.
+    EXPECT_EQ(newRequests(waking, "15:perf:stock"), (Lines{"16:launch"}));
+    // Nor that 15 was, which a newer one has replaced since.
+    EXPECT_EQ(newRequests("14:wake\n16:perf:max", "15:perf:stock"), (Lines{"16:perf:max"}));
+    // After an unnumbered request, read or not, the numbers begin again.
+    EXPECT_EQ(newRequests("1:perf:max\n2:launch", "pad-shell"), (Lines{"1:perf:max", "2:launch"}));
+    EXPECT_EQ(newRequests("1:perf:max\n2:launch", "16:launch"), (Lines{"1:perf:max", "2:launch"}));
+}
+
+// Power pressed again while the session still stops Wi-Fi for the sleep: Nano's home is awake.
+TEST(Requests, AWakeAskedDuringTheSleepsStepsIsSeen) {
+    EXPECT_TRUE(wakeWaits("14:wake", "13:sleep"));
+    EXPECT_TRUE(wakeWaits("14:wake\n15:perf:stock", "13:sleep"));
+    EXPECT_FALSE(wakeWaits("13:sleep", "13:sleep"));
+    EXPECT_FALSE(wakeWaits("14:volume:40", "13:sleep"));
+    // The wake of the last sleep, read then: the Power key's own sleep leaves the key as it is.
+    EXPECT_FALSE(wakeWaits("14:wake", "14:wake"));
+    EXPECT_FALSE(wakeWaits("14:wake\n15:perf:stock", "15:perf:stock"));
+    EXPECT_FALSE(wakeWaits("", ""));
+}
+
+// One request in the key is RequestFilter's to judge, as ever.
+TEST(Requests, ASingleRequestIsGivenAsItIs) {
+    using Lines = std::vector<std::string>;
+    EXPECT_EQ(newRequests("5:sleep", "5:sleep"), (Lines{"5:sleep"}));
+    EXPECT_EQ(newRequests("3:quit-game\n", "5:sleep"), (Lines{"3:quit-game"}));
+    EXPECT_EQ(newRequests("", "5:sleep"), Lines());
+    EXPECT_EQ(takenValue("5:sleep"), "5");
+    EXPECT_EQ(takenValue("quit-game"), "0");
+    EXPECT_EQ(takenValue("brightness:40"), "0");
+    EXPECT_EQ(takenValue(""), "0");
 }

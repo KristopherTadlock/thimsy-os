@@ -78,13 +78,14 @@ with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `d
 | `error` | Present when there is something to say: why a check or mount failed, which drive a duplicate is a clone of, that an eject failed because the drive is busy. |
 | `wrong_table` (beside `volumes`) | Only when there are any: the disks that show nothing because of their partition table (CardNotice, below), by kernel name. |
 
-### Requests: `sys.thimsy.session.request` and `sys.thimsy.session.done`
+### Requests: `sys.thimsy.session.request`, `sys.thimsy.session.taken` and `sys.thimsy.session.done`
 
-Nano writes a request into `sys.thimsy.session.request`; the session answers in
-`sys.thimsy.session.done`.
+Nano writes a request into `sys.thimsy.session.request`; the session says in
+`sys.thimsy.session.taken` that it has read it, and answers in `sys.thimsy.session.done`.
 
 ```
 request   [<seq>:]<verb>[:<arg>]
+taken     <seq>              (0 when the last request read had none)
 done      <seq>:ok
           <seq>:error:<why>
 ```
@@ -98,6 +99,15 @@ else: an unnumbered request (padd's `pad-shell`, `quit-game`, `dock-wake` and `b
 request, or an empty key forgets it, and the `1:` that Nano then writes is acted on. Without a
 `<seq>` the answer starts with the verb instead (`quit-game:error:no game`). Values follow the
 store's limit of 91 bytes.
+
+The session is away from the key for a second or more while it wakes the device or mounts a card, and
+the key holds one value. So Nano keeps the numbered requests that `taken` does not cover yet in front
+of its next one, one a line, oldest first (`14:wake`, `15:perf:stock`, `16:launch`), without those the
+new one replaces (an older volume or performance mode, a sleep before a wake) and, over 91 bytes,
+without the oldest. The session carries the lines out in order, and none twice. A request written
+without a number (padd's) still replaces what waits. A session that starts takes what the key holds
+as read. A `wake` that waits when the steps of a sleep reach the suspend cancels the suspend: Nano's
+home woke on a second Power press meanwhile.
 
 | Verb | Does | Answer |
 |---|---|---|
@@ -156,6 +166,7 @@ listed under System modules.
 | `sys.thimsy.boot.reason` | `S00base`, from the kernel command line's `thimsy.boot_reason=` | `charger` when a charger switched the device on (U-Boot's `boot.cmd`); unset on every other boot. The `Charge` module reads it at its start (Charge screen, below). |
 | `sys.thimsy.charge.state` | the `Charge` module | `charging` while the charge screen runs, then `boot` (Power held, or the screen could not run: Nano started) or `poweroff` (the charger stayed out). A session started again in the same boot does not show the screen again once it is `boot` or `poweroff`. |
 | `sys.thimsy.session.done` | session | Answers to requests, above. |
+| `sys.thimsy.session.taken` | session | The number of the last request read (Requests, above). |
 | `sys.thimsy.hud.volume` | session | The new volume level (0 to 100) after a volume key, for Nano's bar over a game (parity-08; the parked overlay reads it through the Hud seam). The Control Center's volume request writes no HUD key: its slider is its own bar. |
 | `sys.thimsy.hud.brightness` | session | The new brightness level (1 to 255, Nano's scale) after a function + Volume step, for Nano's bar over a game (parity-08). |
 | `sys.thimsy.hud.volume.n`, `sys.thimsy.hud.brightness.n` | session | Each kind's step count, written just after its level at every step (parity-08). A step at a limit (Volume Up at 100) rewrites the same level, which the store does not count as a change in another process; the count does, so Nano's bar shows on every press, as Android's does. It goes on from the key's value when the session starts again in the same boot. |

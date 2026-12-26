@@ -7,6 +7,10 @@
 //
 //   request  [<seq>:]<verb>[:<arg>]     e.g. "17:eject:9602-C755", "sleep"
 //   done     <seq>:ok | <seq>:error:<why>   (the verb instead of <seq> when none was given)
+//   taken    <seq>, the last request read; 0 when that one had no number
+//
+// The key may hold several requests, one a line, oldest first: Nano keeps those the session has not
+// read yet (by sys.thimsy.session.taken) in front of its next one (newRequests).
 //
 // <seq> is a decimal number Nano increments per request. A request is acted on at every write of
 // the key (the session watches the file, not the value), except that a numbered request that
@@ -95,6 +99,19 @@ bool parsePowerctl(std::string_view value, Request* out);
 // the store's 91-byte limit. An unnumbered module request answers with its prefix, without a
 // trailing ':' ("perf:ok").
 std::string doneValue(const Request& r, std::string_view result);
+
+// The lines of the key's value to carry out, oldest first. `last` is the last line of the value read
+// before: in a value of several lines, those up to its number were carried out then, unless the
+// numbers have begun again since. A value of one line is given as it is, for RequestFilter.
+std::vector<std::string> newRequests(std::string_view value, std::string_view last);
+
+// The last line of the key's value, and what sys.thimsy.session.taken says once it is read.
+std::string lastRequest(std::string_view value);
+std::string takenValue(std::string_view value);
+
+// Whether a `wake` waits in the key, not read yet: Nano woke while the session still put the device to
+// sleep.
+bool wakeWaits(std::string_view value, std::string_view last);
 
 // Drops a numbered request that repeats the last one handled: the same number and the same verb
 // and argument, which is one write of the key seen twice. Nano numbers a request from the key's

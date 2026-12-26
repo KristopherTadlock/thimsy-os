@@ -39,6 +39,8 @@
 #include <log/log.h>
 #include <nanocompat/nanocompat.h>
 
+#include "thimsy/padd_protocol.h"   // kDockWakeVerb
+
 extern char** environ;
 
 namespace nanolinux {
@@ -133,6 +135,7 @@ const std::vector<const Row*>& activeRows() {
 namespace {
 
 constexpr const char* kRequestKey = "sys.thimsy.session.request";
+constexpr const char* kTakenKey = "sys.thimsy.session.taken";   // the number of the last one the session read
 constexpr const char* kFirstFrameKey = "sys.thimsy.nano.first_frame";
 constexpr const char* kBootCompletedKey = "sys.boot_completed";
 constexpr long long kLaunchDebounceMs = 3000;
@@ -165,13 +168,41 @@ long long monotonicMs() {
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+// The number of a "<seq>:<verb>" request; 0 without one.
+unsigned long long numberOf(const std::string& request) {
+    unsigned long long seq = 0;
+    size_t i = 0;
+    while (i < request.size() && request[i] >= '0' && request[i] <= '9' && i < 18) {
+        seq = seq * 10 + (unsigned long long)(request[i] - '0');
+        i++;
+    }
+    return i > 0 && i < request.size() && request[i] == ':' ? seq : 0;
+}
+
+// Whether a request makes an older one that still waits pointless: the same again, or a newer value of
+// the same setting. A wake also takes back a sleep the session has not begun.
+bool replaces(const std::string& verb, const std::string& older) {
+    if (verb == older) return true;
+    const auto kind = [](const std::string& v) -> std::string {
+        if (v == "sleep" || v == ::thimsy::padd::kDockWakeVerb) return "sleep";
+        for (const char* setting : {"perf:fixed-", "perf:", "volume:"}) {
+            if (v.compare(0, strlen(setting), setting) == 0) return setting;
+        }
+        return "";
+    };
+    const std::string k = kind(verb);
+    return !k.empty() && k == kind(older);
+}
+
 void defaultSessionRequest(const std::string& verb) {
     std::lock_guard<std::mutex> l(gRequestMu);
-    std::string req = nextRequest(getProp(kRequestKey), verb);
-    if (property_set(kRequestKey, req.c_str()) != 0)
+    const std::string value = requestValue(getProp(kRequestKey), getProp(kTakenKey), verb);
+    const size_t nl = value.rfind('\n');
+    const std::string req = nl == std::string::npos ? value : value.substr(nl + 1);
+    if (property_set(kRequestKey, value.c_str()) != 0)
         ALOGE("could not write %s=%s", kRequestKey, req.c_str());
     else
-        ALOGI("session request %s", req.c_str());
+        ALOGI("session request %s%s", req.c_str(), nl == std::string::npos ? "" : " (behind others not read yet)");
 }
 
 void defaultLaunch(const LaunchRequest& r) {
@@ -323,14 +354,32 @@ void onWrite(std::string_view key, std::string_view value) {
 }  // namespace
 
 std::string nextRequest(const std::string& current, const std::string& verb) {
-    unsigned long long seq = 0;
-    size_t i = 0;
-    while (i < current.size() && current[i] >= '0' && current[i] <= '9' && i < 18) {
-        seq = seq * 10 + (unsigned long long)(current[i] - '0');
-        i++;
+    const size_t nl = current.rfind('\n');   // the newest request is the last line
+    return std::to_string(numberOf(nl == std::string::npos ? current : current.substr(nl + 1)) + 1) + ":" + verb;
+}
+
+std::string requestValue(const std::string& current, const std::string& taken, const std::string& verb) {
+    const std::string next = nextRequest(current, verb);
+    if (taken.empty()) return next;   // no session says what it has read
+    unsigned long long read = numberOf(taken + ":");
+    const unsigned long long newest = numberOf(next) - 1;
+    if (newest == read) return next;
+    if (newest < read) read = 0;   // the numbers began again at 1 (nextRequest), and none of these was read
+    std::vector<std::string> waiting;
+    for (size_t pos = 0; pos < current.size();) {
+        size_t end = current.find('\n', pos);
+        if (end == std::string::npos) end = current.size();
+        const std::string line = current.substr(pos, end - pos);
+        pos = end + 1;
+        // Without a number (0) it is another program's (padd's), and nothing tells whether it was read.
+        if (numberOf(line) > read && !replaces(verb, line.substr(line.find(':') + 1))) waiting.push_back(line);
     }
-    if (i == 0 || i >= current.size() || current[i] != ':') seq = 0;
-    return std::to_string(seq + 1) + ":" + verb;
+    std::string value = next;
+    for (auto it = waiting.rbegin(); it != waiting.rend(); ++it) {
+        if (it->size() + 1 + value.size() > PROPERTY_VALUE_MAX - 1) break;   // no room: the oldest go
+        value = *it + "\n" + value;
+    }
+    return value;
 }
 
 void sessionRequest(const std::string& verb) {
