@@ -242,12 +242,9 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
         return;
     }
 
-    // Drop any cached texture for the old ref (or a prior import at this same path) so the new
-    // image is decoded fresh, then point the system at it.
-    std::string ref = "file:" + dst;
-    auto cached = mPs3IconRefCache.find(ref);
-    if (cached != mPs3IconRefCache.end()) mPs3IconRefCache.erase(cached);
-    s.iconRef = ref;
+    // A picture imported before at this same path is forgotten, so that the new one is decoded.
+    iconRefsRecheck();
+    s.iconRef = "file:" + dst;
     s.iconR = s.iconG = s.iconB = 1.0f;   // a full-colour import is shown untinted by default
     ALOGI("icongrid: imported custom icon %s for system %s", dst.c_str(), s.id.c_str());
     saveSystemsConfig();

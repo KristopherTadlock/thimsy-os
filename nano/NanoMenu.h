@@ -3884,6 +3884,10 @@ private:
     std::map<int, GLuint>    mGpGlassNmaps;      // gamepad-tester button shapes -> bevel nmap (by round<<20|aspect)
     // iconRef string -> (colour silhouette tex, glass bevel nmap) for retroarch:/core:/file: refs.
     std::map<std::string, std::pair<GLuint, GLuint>> mPs3IconRefCache;
+    std::map<std::string, int64_t> mPs3IconFileTime;   // a file: ref -> its file's time when it was read
+    std::vector<GLuint> mPs3IconTexOld;                // textures of replaced pictures, until nothing shows them
+    void iconRefsRecheck();                            // forget the file: refs whose file is another now
+    void iconTexFreeOld();
     // Real per-app icons: package name -> full-colour GL texture, decoded from the
     // DE cache /data/system/nano_app_icons/<pkg>.png written by SystemServer. Loaded
     // lazily when the Applications submenu is built; only successes are cached so a
