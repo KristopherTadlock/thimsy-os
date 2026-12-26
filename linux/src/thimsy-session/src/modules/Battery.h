@@ -9,10 +9,12 @@
 //            the shared banner's battery_low notice ("Battery low: N% left"). Outside power, or the
 //            level climbing back 5 over 20 %, starts again: a level that jitters at 20 % warns once
 //            (Android's BatteryWarner rule, written from its description).
-//   empty    while not on outside power, the level at 0 %, or the voltage under device.json's
-//            power.shutdown_mv: read again 10 s later; still so, the notice, and 3 s after it the
-//            orderly power-off (the session's poweroff verb: the game closed first). Outside power
-//            in between stops it.
+//   empty    the level at 0 %, or the voltage under device.json's power.shutdown_mv, while not on
+//            outside power, or on a charger too weak for the game (the battery still says
+//            "Discharging"; Android's BatteryService powers off at 0 % on one too): read again 10 s
+//            later; still so, the notice, and 3 s after it the orderly power-off (the session's
+//            poweroff verb: the game closed first). A plug-in in between stops it and the 10 s start
+//            again: RK817's driver takes up to 8 s to say that the battery charges.
 //
 // The supplies are read from /sys/class/power_supply on each power_supply uevent and every 60 s
 // (drivers that send no uevent when the level moves), and after each wake. The 60 s timer is no
@@ -72,7 +74,8 @@ class BatteryWarner {
     int warned_ = 1000;   // the lowest threshold warned about since the last re-arm
 };
 
-// The battery is empty: found, not on outside power, and at 0 % or under shutdownMv.
+// The battery is empty: found, going down (not on outside power, or "Discharging" all the same), and
+// at 0 % or under shutdownMv.
 bool batteryEmpty(const SupplyState& s, int shutdownMv);
 
 // ---- Nano's banner notices -------------------------------------------------------------------------
