@@ -38,6 +38,12 @@
       "sdk_from": "thimsy_v8_0_release",
       "fragments": ["common", "hw-common", "hw-rk3566", "generated/rk3566/defconfig.fragment"]
     },
+    "thimsy_rk3566_hw_dev": {
+      "kind": "hw",
+      "publish": false,
+      "sdk_from": "thimsy_v8_0",
+      "fragments": ["common", "hw-common", "hw-rk3566", "generated/rk3566/defconfig.fragment"]
+    },
     "thimsy_qemu_aarch64_hw": {
       "kind": "hw",
       "publish": false,
