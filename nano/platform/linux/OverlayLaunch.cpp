@@ -71,7 +71,8 @@ Closed closeForSwitch(std::string* why) {
     setStartedDefinition("");
     const std::string path = nanolinux::gamepause::stagePath("");
     std::string reply;
-    if (!nanolinux::gamepause::requestStageVerb(path, "close keep", kStageAnswerMs, &reply)) {
+    bool late = false;   // sent, and not answered in time: the stage still reads it when it gets to it
+    if (!nanolinux::gamepause::requestStageVerb(path, "close keep", kStageAnswerMs, &reply, &late) && !late) {
         if (why) *why = "no stage";
         ALOGW("overlay launch: close keep not sent to %s", path.c_str());
         return Closed::Refused;   // nothing was sent to the game: it stays held (the gate closed)
@@ -85,25 +86,44 @@ Closed closeForSwitch(std::string* why) {
     // no save. Open the gate now, with no `resume` (GamePause.h's stopping: RetroArch quits paused),
     // as Android's overlayCloseRunningApp lets the game through before its stop. The menu's hold
     // record was already let go (overlayGameRelease); the Gone branch's abandon(false) finds nothing.
-    nanoplat::get().pause->stopping();
-    // The wait follows the stage's own ladder: a program with a longer grace (Joey64's 15 s) is still
-    // writing its saves after 8 s, and giving up then would drop the launch the user picked.
-    const long long start = nowMs();
+    // Not yet after a late answer: the next `status` says whether the stage took the close, as it reads
+    // its connections in order. Called a refusal, the game would stay at the gate through the ladder.
+    if (!late) nanoplat::get().pause->stopping();
+    // The stage ends the wait: its ladder kills a game that does not go, and 10 s after the kill it gives up
+    // (state=gone). Until then the game may still go (its last write hangs on a slow card) and the picked one
+    // start, so waitMs counts only from the last answer that showed the close at work.
+    long long heard = nowMs();
     int waitMs = nanolinux::gamepause::closeKeepWaitMs(std::string());
     int failures = 0;
-    while (nowMs() - start < waitMs) {
+    while (nowMs() - heard < waitMs) {
         std::string status;
-        if (nanolinux::gamepause::requestStageVerb(path, "status", kStageAnswerMs, &status)) {
+        bool slow = false;
+        if (nanolinux::gamepause::requestStageVerb(path, "status", kStageAnswerMs, &status, &slow)) {
             failures = 0;
+            if (late) {
+                if (status.find("state=running") != std::string::npos &&
+                    status.find(" ladder=idle") != std::string::npos) {
+                    if (why) *why = "the stage did not take the close";
+                    return Closed::Refused;   // no close is under way: the game stays held
+                }
+                late = false;
+                nanoplat::get().pause->stopping();
+            }
             waitMs = std::max(waitMs, nanolinux::gamepause::closeKeepWaitMs(status));
             if (status.find("state=between") != std::string::npos) return Closed::Gone;
             if (status.find("state=gone") != std::string::npos) return Closed::Ended;
-        } else if (++failures >= 3) {
-            return Closed::Ended;  // the stage finished instead
+            if (status.find(" ladder=") != std::string::npos && status.find(" ladder=idle") == std::string::npos)
+                heard = nowMs();
+        } else if (!slow && ++failures >= 3) {
+            return Closed::Ended;  // the stage finished instead (one that is only slow is waited for)
         }
         usleep(100000);
     }
-    if (why) *why = "the game did not close in " + std::to_string(waitMs / 1000) + " s";
+    // The stage says nothing any more: the launch is dropped. A `close keep` it reads after all must find a
+    // game that can save. No `close` is sent: the stage would take it for the player's own (Back held) and
+    // end with status 0, and the home would not say that the picked game did not start.
+    if (late) nanoplat::get().pause->stopping();
+    if (why) *why = "the stage did not answer for " + std::to_string(waitMs / 1000) + " s";
     return Closed::Ended;
 }
 

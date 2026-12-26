@@ -93,15 +93,18 @@ bool sendStageVerb(const std::string& path, const char* verb, bool logFailure = 
 // `park`, answered `ok` once the game's cgroup is frozen, or `error <why>`, and a switch's `close keep`
 // and `status` (OverlayLaunch.cpp). true with *reply when an answer came; false (logged) when the
 // stage is absent or did not answer. timeoutMs covers the whole call: a stage whose backlog is full is
-// tried again until then. Blocks: never on the render thread's per-frame path (a park is a one-off
-// way home; a switch closes the game on its worker thread).
-bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply);
+// tried again until then. *late (when given) tells the two apart: true when the verb was sent and the
+// time ran out, so a stage that was only slow still carries it out. Blocks: never on the render
+// thread's per-frame path (a park is a one-off way home; a switch closes the game on its worker thread).
+bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply,
+                      bool* late = nullptr);
 // The wait for `park`'s answer: the stage's own wait for the freeze (500 ms) and a margin.
 constexpr int kParkAnswerMs = 600;
 
-// How long a caller of `close keep` waits for the old game to go: the stage's ladder, from its `status`
-// line (`close_ms=<n>`: the launch's close_grace_ms, then 3 s), and 2 s for the kill; 8 s when the line
-// says none or less (CU-JOEY64-LINUX-13).
+// How long a caller of `close keep` waits for a stage that no longer says the old game is closing: the
+// stage's ladder, from its `status` line (`close_ms=<n>`: the launch's close_grace_ms, then 3 s), and 2 s
+// for the kill; 8 s when the line says none or less (CU-JOEY64-LINUX-13). Answers that show the close at
+// work are waited on for as long as they come (OverlayLaunch.cpp).
 int closeKeepWaitMs(const std::string& status);
 
 // Sends `pause on` (true) or `pause off` (false) to the hook in the game; false when it could not.

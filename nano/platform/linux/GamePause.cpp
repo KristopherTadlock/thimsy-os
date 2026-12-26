@@ -113,7 +113,9 @@ constexpr size_t kMaxAnswer = 1024;
 
 }  // namespace
 
-bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply) {
+bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply,
+                      bool* late) {
+    if (late) *late = false;
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
@@ -159,6 +161,7 @@ bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, 
     close(fd);
     if (n <= 0) {
         ALOGW("game pause: the stage did not answer `%s` within %d ms", verb, timeoutMs);
+        if (late) *late = r == 0;   // else it closed the connection: refused, or it has gone
         return false;
     }
     if (reply) reply->assign(buf, static_cast<size_t>(n));

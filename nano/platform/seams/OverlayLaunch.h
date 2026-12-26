@@ -28,7 +28,9 @@
 //     the stage took it, the held game is let through to its QUIT or SIGTERM (GamePause::stopping:
 //     the hook's gate opens; a gated game reads neither), then `status` is polled until
 //     state=between (Gone). Refused on an error or no stage (nothing was sent to the game, which
-//     stays held); Ended when the stage finishes instead. start is launcher::switchFromHandshake
+//     stays held); a stage that only answers late is asked for its `status` first, which says whether it
+//     took the close. Ended when the stage finishes instead (10 s after the kill of a game that does
+//     not go) or no longer answers. start is launcher::switchFromHandshake
 //     (amCmd ignored); giveUp sends stage `close now`, so the launch ends and the home starts with
 //     the launch_failed notice. No package is ever drawn or in front on Linux, so the start watch
 //     reads the stage's keys: drawn when sys.thimsy.game.drawn names the running definition with a
