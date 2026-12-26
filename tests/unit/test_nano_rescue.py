@@ -486,6 +486,15 @@ class Wiring(util.TestCase):
         pause = self.shipped(NANO + "/platform/firmware/GamePause.cpp")
         self.assertIn("if (nanoappctl::closeFallbackAllowed(st)) {", pause)
 
+    def test_whether_the_app_still_runs_is_the_rule_the_programs_test(self):
+        """Android's Settings run on a system uid, whose processes are never looked for: taken as gone,
+        Resume would put Nano's home over them. NanoRescueProcs.h's rule decides, not one written here."""
+        src = self.shipped(RESCUE)
+        alive = src[src.index("bool targetAlive("):]
+        alive = alive[:alive.index("\n    }\n")]
+        self.assertEqual(re.findall(r"mAlive = (.*);", alive),
+                         ["nanoprocs::countsAsRunning(mPackages.uidOf(f.pkg), !pidsOfPackage(mPackages, f.pkg).empty())"])
+
     def test_the_unit_tests_build_the_rescue_sources(self):
         bp = self.shipped(BP)
         unit = self.module(bp, "gammaos_nano_unit_tests")

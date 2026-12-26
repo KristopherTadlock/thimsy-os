@@ -5744,6 +5744,7 @@
     "nano:NanoCpuRaster.h",
     "nano:NanoRescueAsyncSurface.h",
     "nano:NanoRescueCore.h",
+    "nano:NanoRescueProcs.h",
     "nano:NanoRescueShm.h"
    ]
   },

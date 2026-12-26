@@ -473,9 +473,7 @@ public:
         if (now - mAliveCheckMs < 500 && f.pkg == mAlivePkg) return mAlive;
         mAliveCheckMs = now;
         mAlivePkg = f.pkg;
-        const int uid = mPackages.uidOf(f.pkg);
-        // An unknown package (a list not readable): taken as running, so the menu keeps its row.
-        mAlive = uid < 0 || !pidsOfPackage(mPackages, f.pkg).empty();
+        mAlive = nanoprocs::countsAsRunning(mPackages.uidOf(f.pkg), !pidsOfPackage(mPackages, f.pkg).empty());
         return mAlive;
     }
 
