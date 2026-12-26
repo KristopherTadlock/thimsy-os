@@ -164,7 +164,8 @@ typedef struct {
     uint32_t w, h, pitch, format;
     uint64_t modifier;
     uint32_t gen;       /* bumped each time the slot is made: path (c)'s textures follow it */
-    EGLImageKHR image;  /* path (c)'s import on the game's display; EGL_NO_IMAGE_KHR for none */
+    EGLImageKHR image;  /* path (c)'s import on image_dpy; EGL_NO_IMAGE_KHR for none */
+    EGLDisplay image_dpy;
 } tp_menu_buf;
 
 /* A plane's property ids (0 where the plane lacks one, or before the atomic cap shows them). */
@@ -904,15 +905,15 @@ int64_t tp_stack_thread_locked(int64_t now);
 /* ---- Path (c) (menu_quad.c) -------------------------------------------------------------------- */
 
 /* At the game's swap, tp_g.lock held, path (c): draws the menu over framebuffer 0 in the game's
- * GLES context, with every piece of GL state it touches put back, after any S2 shader pass. */
+ * GLES context, with every piece of GL state it touches put back, after any S2 shader pass. Left to
+ * the flip while that shows a buffer of the hook's own. */
 void tp_menu_quad_swap_locked(EGLDisplay dpy, EGLSurface surface);
 
-/* Path (c) while S1 shades at the flip: the menu is drawn into the scanout buffer out_fb in the
- * hook's own context after the shader's last pass, so it stays unshaded (2A.7). */
+/* At each of the game's frames shown while the menu is up, before the flip. out_fb: the hook's own
+ * scanout buffer that goes out (S1's, or the turned copy's), into which path (c) draws the menu in the
+ * hook's own context, so it is neither shaded (2A.7) nor turned with the game; 0: the game's own
+ * frame, and the next swap draws the menu. */
 void tp_menu_quad_ring_locked(uint32_t out_fb);
-
-/* 1 when S1 will shade this frame at the flip, so the swap leaves the quad to the flip. */
-int tp_menu_quad_leaves_to_flip(void);
 
 /* The import of menu buffer idx is stale (its slot was freed or made again). */
 void tp_menu_quad_drop_locked(int idx);

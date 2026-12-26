@@ -1601,7 +1601,7 @@ int tp_flip_game_frame_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
     out_fb = shade_for(fd, fb_id);
     if (tp_menu_live()) {
         int handled = 0;
-        if (out_fb != 0) tp_menu_quad_ring_locked(out_fb); /* path (c) under S1: unshaded menu */
+        tp_menu_quad_ring_locked(out_fb); /* path (c): into the hook's own buffer, not shaded or turned */
         tp_menu_page_flip_locked(fd, crtc_id, out_fb ? out_fb : fb_id, flags, user_data, &handled);
         if (handled) { /* turned into an atomic commit carrying the menu (2A.4 a) */
             tp_g.last_shown_fb = out_fb ? out_fb : fb_id;
@@ -1864,6 +1864,7 @@ static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t 
         tp_g.last_game_fb = buffer_id;
         if (!tp_g.attached) tp_menu_attach_locked();
         out_fb = shade_for(fd, buffer_id);
+        if (live && !modeset) tp_menu_quad_ring_locked(out_fb); /* path (c), as at a flip */
     }
     if (out_fb != 0) {
         r = setcrtc_real(fd, crtc_id, out_fb, x, y, connectors, count, mode, game_mode);
@@ -2272,7 +2273,7 @@ int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
             tp_shade_rect_add_locked(rdup, plane, want == RECT_OWN))
             mreq = rdup;
         if (want == RECT_OUT && mreq == use && !tp_g.turn_must) out_fb = 0;
-        if (out_fb != 0) tp_menu_quad_ring_locked(out_fb); /* path (c) under S1: unshaded menu */
+        if (game_fb != 0) tp_menu_quad_ring_locked(out_fb); /* path (c), as at a legacy flip */
         if (!(want == RECT_OUT && mreq == use))
             tp_menu_atomic_locked(fd, mreq, flags, user_data, plane, fb_prop, out_fb, &handled);
         if (rdup) tp_real.drmModeAtomicFree(rdup);
@@ -2551,9 +2552,8 @@ TP_EXPORT EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         else if (tp_g.s2_chain && tp_shade_should_free_s2(&tp_g.shade, tp_now_ns(), tp_shade_on_fast()))
             tp_shade_s2_free_locked(); /* only here: it lives in the game's context */
         /* Path (c): the menu over the game's last pass, after S2's shader, so it stays unshaded;
-         * left to the flip when S1 shades there. */
-        if (tp_menu_live() && tp_g.menu.path == TP_MP_C && !tp_menu_quad_leaves_to_flip())
-            tp_menu_quad_swap_locked(dpy, surface);
+         * left to the flip when a buffer of the hook's own goes out there. */
+        if (tp_menu_live() && tp_g.menu.path == TP_MP_C) tp_menu_quad_swap_locked(dpy, surface);
         pthread_mutex_unlock(&tp_g.lock);
     }
     return tp_real.eglSwapBuffers(dpy, surface);
