@@ -30874,7 +30874,7 @@ index dcd7bbaf475..3a788277979 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..d7d7014a934 100644
+index 88e7cae6699..579574f2717 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -34888,7 +34888,7 @@ index 88e7cae6699..d7d7014a934 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,21 +5566,31 @@ private:
+@@ -3444,26 +5566,37 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -34921,7 +34921,13 @@ index 88e7cae6699..d7d7014a934 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3492,6 +5624,7 @@ private:
+     // fully read (too big / IO error) or parsed. The matching saver then REFUSES to write, so a
+     // failed load never overwrites (destroys) the user's real data. Absent file / clean load = false.
++    // index.json and names.json: one read whole that is damaged is set aside instead (NanoSdAdopt.h).
+     bool mScrapeIndexLoadErr = false;    // index.json (scraped covers/fanart/metadata)
+     bool mRomNamesLoadErr    = false;    // names.json (per-game title overrides)
+     bool mMusicCfgLoadErr    = false;    // nano_music.json (music library + playlists)
+@@ -3492,6 +5625,7 @@ private:
      std::deque<SaDecReq> mSaDecQueue;
      std::vector<SaDecRes> mSaDecDone;
      std::set<std::string> mSaDecInFlight;        // dedup key = target-tagged path
@@ -34929,7 +34935,7 @@ index 88e7cae6699..d7d7014a934 100644
      std::atomic<bool> mSaDecStop{false};
      std::atomic<bool> mSaDecStarted{false};
      std::atomic<uint64_t> mSaDecGen{0};          // bumped on teardown to drop stale results
-@@ -3505,15 +5638,19 @@ private:
+@@ -3505,15 +5639,19 @@ private:
      // persistence + lazy load
      int64_t musicConfigStamp() const;
      bool loadMusicConfig();
@@ -34953,7 +34959,7 @@ index 88e7cae6699..d7d7014a934 100644
      void musicOpenFolders();               // push the music folders screen
      void buildMusicFoldersScreen(Ps3Level& out);
      void musicFolderSelect(const std::string& path);
-@@ -3530,7 +5667,7 @@ private:
+@@ -3530,7 +5668,7 @@ private:
      // stays on-disk by file path, deliberately - user 2026-06-15).
      int  mMusicSortField = 0;               // 0 = name, 1 = date (newest album track mtime), 2 = track count
      int  mMusicSortDir   = 1;               // 0 = desc, 1 = asc (name forced asc)
@@ -34962,7 +34968,7 @@ index 88e7cae6699..d7d7014a934 100644
      std::string musicSortLabelCur() const;
      void musicSortCycleY();                 // Y on the Music column: cycle sort + banner
      // playlists
-@@ -3538,57 +5675,43 @@ private:
+@@ -3538,57 +5676,43 @@ private:
      void musicAddTrackToPlaylist(int plIdx, const std::string& file);
      void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
      void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save
@@ -35034,7 +35040,7 @@ index 88e7cae6699..d7d7014a934 100644
      void ps3NavSound();                      // cursor move (SE02_Cursor); thin wrapper over ps3Sfx
      // Authentic PS3 XMB nav effects (firmware system_plugin: SE02 cursor / SE03 OK / SE04 back /
      // SE05 category / SE08 option / SE09 error). ps3Sfx(PS3_SFX_* id, the namespace-scope Ps3SfxId
-@@ -3624,19 +5747,23 @@ private:
+@@ -3624,19 +5748,23 @@ private:
      };
      std::vector<std::string> mVideoFolders;
      std::vector<VideoItem>   mVideos;
@@ -35063,7 +35069,7 @@ index 88e7cae6699..d7d7014a934 100644
      bool videoStorageReady() const;
      int64_t videoConfigStamp() const;
      bool loadVideoConfig();
-@@ -3644,7 +5771,8 @@ private:
+@@ -3644,7 +5772,8 @@ private:
      void videoEnsureLoaded();               // parse JSON + kick a stale scan (guarded)
      void videoOnCatFocus();                 // lazy-load when the Video category is focused
      void videoScanAsync();
@@ -35073,7 +35079,7 @@ index 88e7cae6699..d7d7014a934 100644
      void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
      void videoRefresh();                    // user-triggered rescan
      void videoOpenFolders();                // push the video folders screen (import)
-@@ -3669,6 +5797,7 @@ private:
+@@ -3669,6 +5798,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -35081,7 +35087,7 @@ index 88e7cae6699..d7d7014a934 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3717,31 +5846,24 @@ private:
+@@ -3717,31 +5847,24 @@ private:
      // Two-level hierarchy: Group (the m3u group-title - a country or content group) ->
      // Sub (an alphabetical bucket, only when a group is large) -> Channels. A group small
      // enough to list directly has a single unnamed sub and skips straight to its channels.
@@ -35121,7 +35127,7 @@ index 88e7cae6699..d7d7014a934 100644
      void openIptvStream(const std::vector<VidStreamRef>& queue, int startIdx);  // play a channel (queue = the group)
      // (vidOpenStream/vidOpenTitle are now the worker-thread vidOpenStreamRun/vidOpenTitleRun above)
  
-@@ -3754,31 +5876,25 @@ private:
+@@ -3754,31 +5877,25 @@ private:
      // group-title; lists with no groups become one "All Stations" group split into alpha buckets.
      // Activating a station streams its URL through the MUSIC player (openRadioStation) so it gets
      // the Now-Playing screen, visualizers, clock-bar indicator and background playback.
@@ -35161,7 +35167,7 @@ index 88e7cae6699..d7d7014a934 100644
      void openRadioStation(const std::vector<Ps3Item>& list, int listSel);    // play a station in the music player (queue = surrounding stations)
  
      // ---- Video player screen (R4 V2) - the full-screen 1:1 player (web drawVideoPlayer)
-@@ -3838,6 +5954,7 @@ private:
+@@ -3838,6 +5955,7 @@ private:
      std::atomic<bool> mVidAudSwitchDone{true};   // false while a switch worker is in flight
      void vidAudioSwitchJoin();                    // wait out an in-flight async audio-track switch (watchdog-exempt)
      float  mVidAudioResyncT = 0.0f;         // last A/V resync time (cooldown so resync never tight-loops)
@@ -35169,7 +35175,7 @@ index 88e7cae6699..d7d7014a934 100644
      // .ts runs through the in-process single-pass demuxer: ONE read pointer feeds both the
      // HW video codec (NanoVideo fed mode) and the audio (liba52 -> mVidAudio fed ring), so
      // A/V stay in lockstep with no system extractor. Everything else uses the normal path.
-@@ -3845,10 +5962,10 @@ private:
+@@ -3845,10 +5963,10 @@ private:
      bool   mVidTsMode = false;              // current title's PICTURE is fed by mVidTsDemux
      bool   mVidTsAudio = false;             // current title's audio is fed by mVidTsDemux
      NanoAviDemux mVidAviDemux;              // RIFF/AVI demuxer (NDK extractor has no AVI support)
@@ -35183,7 +35189,7 @@ index 88e7cae6699..d7d7014a934 100644
      AMediaFormat* mVidTsVideoFmt = nullptr;
      // ---- multiple audio tracks + subtitles (built per opened title; web audioTracks/subList) ----
      // One ASS/SSA [V4+ Styles] entry (parsed from the Matroska CodecPrivate header). Colours are
-@@ -3881,7 +5998,8 @@ private:
+@@ -3881,7 +5999,8 @@ private:
      };
      struct VidAudTrk { int idx = 0; std::string name; };           // idx = extractor track index
      struct VidSubTrk { std::string name; bool external = false; std::string file; int embIdx = -1;
@@ -35193,7 +35199,7 @@ index 88e7cae6699..d7d7014a934 100644
                         bool cea608 = false; int ccChannel = 0;
                         // Matroska embedded text sub: the track is listed cheaply at open, but its cues
                         // (a full-file cluster walk) are loaded LAZILY on first selection so the open never
-@@ -3908,18 +6026,23 @@ private:
+@@ -3908,18 +6027,23 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -35223,7 +35229,7 @@ index 88e7cae6699..d7d7014a934 100644
      void vidSetAudioTrack(int ordinal);             // switch the active audio track (re-opens mVidAudio)
      void vidOpenTitleAudio(const std::string& file);   // open audio for a NON-.ts title (mVidAudio)
      // (vidOpenTitle is now vidOpenTitleRun above - runs on the open worker thread)
-@@ -3981,7 +6104,6 @@ private:
+@@ -3981,7 +6105,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -35231,7 +35237,7 @@ index 88e7cae6699..d7d7014a934 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +6124,13 @@ private:
+@@ -4002,11 +6125,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -35248,7 +35254,7 @@ index 88e7cae6699..d7d7014a934 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4043,6 +6167,7 @@ private:
+@@ -4043,6 +6168,7 @@ private:
      // opportunistically during playback). Gated by persist.gammaos.nano.video.chapter_precache (default on).
      void   vidChapterPrecacheBegin(double resumeAt);
      void   vidChapterPrecacheTick();               // render thread: drives the open-time seek sweep
@@ -35256,7 +35262,7 @@ index 88e7cae6699..d7d7014a934 100644
      int    mVidChapPreState = 0;                    // 0 off, 1 seek, 2 settle-then-grab
      int    mVidChapPreIdx = 0;
      double mVidChapPreDeadline = 0.0;               // overall budget (mEffectTime)
-@@ -4053,6 +6178,7 @@ private:
+@@ -4053,6 +6179,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -35264,7 +35270,7 @@ index 88e7cae6699..d7d7014a934 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4065,7 +6191,7 @@ private:
+@@ -4065,7 +6192,7 @@ private:
      // ---- DVB / bitmap subtitles (NanoDvbSub) -----------------------------------
      // Decoded off the render thread (a large .ts can take seconds to stream + the
      // render watchdog would abort on a synchronous decode). Lazy: created only when
@@ -35273,7 +35279,7 @@ index 88e7cae6699..d7d7014a934 100644
      NanoDvbSub*       mVidDvb = nullptr;        // decoded subtitle timeline (or null)
      std::thread       mVidDvbThread;            // background decode worker
      std::atomic<bool> mVidDvbReady{false};      // timeline decoded + safe to read
-@@ -4073,9 +6199,8 @@ private:
+@@ -4073,9 +6200,8 @@ private:
      std::atomic<bool> mVidDvbAbort{false};      // cancel a long decode on deselect/teardown
      std::string       mVidDvbPath;              // .ts being decoded
      int               mVidDvbPid = -1;          // subtitle PID (from probe)
@@ -35285,7 +35291,7 @@ index 88e7cae6699..d7d7014a934 100644
      void vidDvbFree();                                     // join the worker + free all
  
      // ---- Now-Playing screen state (control panel + visualizers in Phase 3-5) ----
-@@ -4111,13 +6236,19 @@ private:
+@@ -4111,13 +6237,19 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -35308,7 +35314,7 @@ index 88e7cae6699..d7d7014a934 100644
      // Shared rotating loading/buffering spinner (icon 114); used by music + video overlays.
      void drawLoadingSpinner(float ccx, float ccy, float sz, float alpha);
  
-@@ -4140,6 +6271,7 @@ private:
+@@ -4140,6 +6272,7 @@ private:
      // thread snapshots the metadata and hands it to this detached writer, which does
      // the file write THEN the gen-prop bump (that order, so the bridge watching the
      // prop always reads a current file). Single coalesced slot: only the latest matters.
@@ -35316,7 +35322,7 @@ index 88e7cae6699..d7d7014a934 100644
      struct MediaMetaReq { std::string title, artist, album, kind; double dur; unsigned gen; };
      std::mutex mMediaWriteMutex;
      std::condition_variable mMediaWriteCv;
-@@ -4159,25 +6291,20 @@ private:
+@@ -4159,25 +6292,20 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -35345,7 +35351,7 @@ index 88e7cae6699..d7d7014a934 100644
      bool mMpAdvancing = false;
      int  mMpVolLevel = 0;              // -4..+4 (web volLevel); maps to (lvl+4)/8 gain
      float mMpEnterT = 0.0f;            // player-presence fade 0..1 (bar fades in), smoothstep of mMpEnterRaw
-@@ -4235,20 +6362,26 @@ private:
+@@ -4235,20 +6363,26 @@ private:
      // Thin wrappers so the art worker (a different translation unit) can decode and upload a photo
      // cover: the real helpers are file-static in NanoMenuPhotos.cpp.
      static bool photoDecodeCoverPixels(const std::string& path, int s, std::vector<uint8_t>* out);
@@ -35374,7 +35380,7 @@ index 88e7cae6699..d7d7014a934 100644
      void mpRequestAlbumArt(const std::string& albumName);  // queue one album (idempotent)
      void mpDrainAlbumArt();                                // render thread: upload finished work
      void mpClearAlbumArt();                                // free the cached covers (on rescan)
-@@ -4261,24 +6394,16 @@ private:
+@@ -4261,24 +6395,16 @@ private:
      // the watchdog kills nano at 8s. The listing now happens on a worker and the screen shows a
      // "Loading..." row until it lands. Only the roots screen stays synchronous: it reads /storage,
      // /mnt/media_rw and the mount table, none of which touch a server.
@@ -35404,7 +35410,7 @@ index 88e7cae6699..d7d7014a934 100644
      bool                     mFbCacheValid = false;
      void mpStartArtWorker();
      void mpStopArtWorker();
-@@ -4286,7 +6411,7 @@ private:
+@@ -4286,7 +6412,7 @@ private:
      // how a per-track cover overrides the album one.
      static bool mpResolveArtPixels(const std::string& firstTrackPath, int maxDim,
                                     int* w, int* h, std::vector<uint8_t>* px,
@@ -35413,7 +35419,7 @@ index 88e7cae6699..d7d7014a934 100644
  
      std::mutex               mMpArtLock;
      std::condition_variable  mMpArtCv;
-@@ -4296,6 +6421,8 @@ private:
+@@ -4296,6 +6422,8 @@ private:
      std::thread              mMpArtThread;
      std::atomic<bool>        mMpArtQuit{false};
      bool                     mMpArtStarted = false;
@@ -35422,7 +35428,7 @@ index 88e7cae6699..d7d7014a934 100644
      void renderMusicPlayer();         // the Now-Playing fullscreen draw
      void openMpOpt(bool byTouch = false);  // open the control panel
      float mpPanelUi();                // mpUiScale, enlarged when opened by touch
-@@ -4330,11 +6457,12 @@ private:
+@@ -4330,11 +6458,12 @@ private:
      int   mMpDelConfirmSel = 0;                  // 0 = Cancel (default), 1 = Delete
      float mMpDelConfirmAnim = 0.0f;              // open fade
      std::string mMpDelConfirmName;               // track title shown in the prompt
@@ -35436,7 +35442,7 @@ index 88e7cae6699..d7d7014a934 100644
      void drawMpDelConfirm();          // render the confirm modal
  
      // ======================= Photo viewer (PS3 XMB port) =======================
-@@ -4418,12 +6546,13 @@ private:
+@@ -4418,12 +6547,13 @@ private:
      // is freed on close so an idle launcher holds no search state. Reuses the OSK for
      // the query and each section's existing open/launch path to activate a result.
      struct GSearchResult {
@@ -35453,7 +35459,7 @@ index 88e7cae6699..d7d7014a934 100644
      };
      bool mGSearchActive = false;
      std::string mGSearchQuery;
-@@ -4431,8 +6560,46 @@ private:
+@@ -4431,8 +6561,46 @@ private:
      int mGSearchSel = 0;          // selected result index (into mGSearchResults)
      int mGSearchScrollRow = 0;    // first visible visual row (results + section headers)
      float mGSearchAnim = 0.0f;    // open ease
@@ -35501,7 +35507,7 @@ index 88e7cae6699..d7d7014a934 100644
      void gsearchClose();
      void gsearchMove(int dir);    // up/down through results
      void gsearchActivate();       // launch / open the selected result
-@@ -4441,6 +6608,7 @@ private:
+@@ -4441,6 +6609,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -35509,7 +35515,7 @@ index 88e7cae6699..d7d7014a934 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4467,29 +6635,31 @@ private:
+@@ -4467,29 +6636,31 @@ private:
      // scan worker
      std::mutex mPhotoScanMutex;
      std::vector<PhotoItem> mPhotoScanResults;
@@ -35549,7 +35555,7 @@ index 88e7cae6699..d7d7014a934 100644
      void photoOpenFolders();
      void buildPhotoFoldersScreen(Ps3Level& out);
      void photoFolderSelect(const std::string& path);
-@@ -4507,21 +6677,20 @@ private:
+@@ -4507,21 +6678,20 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -35574,7 +35580,7 @@ index 88e7cae6699..d7d7014a934 100644
      void photoFreeThumbs();               // drop the whole thumb cache (on grid close)
      // Group-folder cover: a centre-square thumbnail of the group's first photo,
      // drawn as the column icon (like the Music album art / the web photo folders).
-@@ -4565,14 +6734,16 @@ private:
+@@ -4565,14 +6735,16 @@ private:
      // thread (worker produces CPU RGBA); pvDrainDecodes uploads to GL on the render
      // thread each frame. Keeps slideshow/navigation at a locked 60fps and pre-decodes
      // direction-ahead neighbours so each advance is instant. (issue: viewer 60fps)
@@ -35593,7 +35599,7 @@ index 88e7cae6699..d7d7014a934 100644
      std::atomic<bool> mPvDecStop{false};
      std::atomic<bool> mPvDecStarted{false};
      std::atomic<int>  mPvFocusIdx{0};        // photo idx the worker decodes first
-@@ -4582,6 +6753,7 @@ private:
+@@ -4582,6 +6754,7 @@ private:
      void pvDecodeThreadFunc();
      void pvRequestDecode(int photoIdx);
      void pvDrainDecodes();
@@ -35601,7 +35607,7 @@ index 88e7cae6699..d7d7014a934 100644
      void pvStartDecodeWorker();
      void pvStopDecodeWorker();               // stop + join (called from ~NanoMenu)
      void openPhotoViewer(const std::vector<int>& list, int idx);
-@@ -4634,7 +6806,7 @@ private:
+@@ -4634,7 +6807,7 @@ private:
      void buildPhotoPlaylistsScreen(Ps3Level& out);
      void buildPhotoPlaylistGridList(int plIdx, std::vector<int>& out, std::string& title);
      void photoCreatePlaylist(const std::string& name);
@@ -35610,7 +35616,7 @@ index 88e7cae6699..d7d7014a934 100644
      void photoRemoveFromPlaylist(int plIdx, const std::string& file);   // drop a photo from a playlist + save
      void photoMoveInPlaylist(int plIdx, const std::string& file, int dir); // reorder a photo within a playlist (dir -1/+1) + save
      void photoDeletePlaylist(int plIdx);   // erase a photo playlist (JSON-only) + save + rebuild
-@@ -4691,7 +6863,7 @@ private:
+@@ -4691,7 +6864,7 @@ private:
  
      // --- bottom-screen Control Center (NanoControlCenter.cpp) -----------------
      // Live dashboard on the bottom panel while a single-screen (non-dual-stack) app runs on top.
@@ -35619,7 +35625,7 @@ index 88e7cae6699..d7d7014a934 100644
      void  renderControlCenterFrame();      // EGL: set up + present the CC on the secondary panel
      void  ccHideForIme();                  // hide the CC secondary layer so the pinned bottom-panel IME shows
      void  hideControlCenterLayer();        // hide the CC secondary layer on teardown
-@@ -4737,6 +6909,7 @@ private:
+@@ -4737,6 +6910,7 @@ private:
      float mCcPassXoff = 0.0f;
      int   mCcAppScroll = 0;                // first app row shown in the grid (vertical scroll)
      void   renderCcApps(bool st, bool dy); // the app-launcher grid page (icons + labels)
@@ -35627,7 +35633,7 @@ index 88e7cae6699..d7d7014a934 100644
      void   renderCcSettings();             // the screen-options page (double-tap wake, idle timeout)
      void   ccOnSettingsTap(float px, float py);  // options-page hit-test (design space) -> toggle the prop
      void   renderCcPageDots();             // pagination dots (dashboard <-> apps <-> options) at the CC bottom edge
-@@ -4746,7 +6919,10 @@ private:
+@@ -4746,7 +6920,10 @@ private:
      void   ccLaunchBottomApp(const std::string& pkg);  // launch on the bottom panel (or dual-stack branch)
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
@@ -35638,7 +35644,7 @@ index 88e7cae6699..d7d7014a934 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +6966,9 @@ private:
+@@ -4790,8 +6967,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -35649,7 +35655,7 @@ index 88e7cae6699..d7d7014a934 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,16 +6981,19 @@ private:
+@@ -4804,16 +6982,19 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -35672,7 +35678,7 @@ index 88e7cae6699..d7d7014a934 100644
      void  pspClockDateText();                  // clock date readout (TEXT; kept full-res under Half Resolution: Clock)
      // Soft Gaussian glow for the clock chrome (numerals/ticks/hands/hub): render the
      // shapes white into mPspChromeGlowFbo, blur with blurGlassChain, composite additively
-@@ -4834,7 +7014,7 @@ private:
+@@ -4834,7 +7015,7 @@ private:
      bool  pspClockLiveAppEnabled() const;      // master gate (persist prop, default OFF)
      bool  pspClockLiveBackdropOn() const;      // Clock Live Backdrop toggle: ON=live app, OFF=dark
      bool  pspClockUseAppSource() const;        // lens should sample the captured app, not the wave
@@ -35681,7 +35687,7 @@ index 88e7cae6699..d7d7014a934 100644
      void  pspClockAppCaptureTick();            // render-thread: start/stop worker + upload latest frame
      static void pspClockCaptureWorker();       // detached bg worker; touches ONLY file-static state
      // Continuous virtual-display mirror (live 60fps, zero-copy) - the preferred live-app
-@@ -4890,6 +7070,7 @@ private:
+@@ -4890,6 +7071,7 @@ private:
      // and the first-run setup wizard timezone step.
      void openTimezoneGlobe();              // open the XMB Time Zone view
      void closeTimezoneGlobe(bool apply);   // close it (apply = set persist.sys.timezone)
@@ -35689,7 +35695,7 @@ index 88e7cae6699..d7d7014a934 100644
      void tzGlobeNav(int dir);              // move the zone selection + re-aim the globe
      void renderTimezoneGlobe();            // full-screen globe + zone-list chrome (both flows)
      float ps3TzFadeAlpha();                // 0..1 XMB->globe cross-fade (360ms smoothstep)
-@@ -4900,6 +7081,7 @@ private:
+@@ -4900,6 +7082,7 @@ private:
      // persist.sys.locale applied on confirm. mPs3LangActive gates the XMB view.
      void openLanguagePicker();             // open from the System Language item
      void closeLanguagePicker(bool apply);  // close (apply = persist + keep the locale)
@@ -35697,7 +35703,7 @@ index 88e7cae6699..d7d7014a934 100644
      void langPickerNav(int dir);           // move the highlighted language (clamped)
      void renderLanguagePicker();           // XMB entry: live preview + the shared list
      void renderLanguageList(const char* title, float alpha);  // shared chrome (wizard + XMB)
-@@ -4915,6 +7097,9 @@ private:
+@@ -4915,6 +7098,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -35707,7 +35713,7 @@ index 88e7cae6699..d7d7014a934 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4922,6 +7107,9 @@ private:
+@@ -4922,6 +7108,9 @@ private:
      // Decode a RetroArch icon (by name, no .png) to a mono-white RGBA buffer.
      // Resolves the dev override then the bundled set. Used by the grid picker.
      bool decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>* outPx, int* w, int* h);
@@ -35717,7 +35723,7 @@ index 88e7cae6699..d7d7014a934 100644
      GLuint loadPs3NmapTex(const char* file);             // RGBA normal-map loader
      // Draw an icon with the glass shader (device px coords, like drawIconTex).
      // Refraction samples the live wave (ps3bg work texture) behind the icon.
-@@ -4935,12 +7123,16 @@ private:
+@@ -4935,12 +7124,16 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -35737,7 +35743,7 @@ index 88e7cae6699..d7d7014a934 100644
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
      // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.
-@@ -4951,13 +7143,14 @@ private:
+@@ -4951,13 +7144,14 @@ private:
  
      // Wi-Fi sub-screen state
      std::vector<WifiNetEntry> mWifiEntries;
@@ -35755,7 +35761,7 @@ index 88e7cae6699..d7d7014a934 100644
      std::string mWifiStatusMsg;
      int64_t mWifiStatusMsgUntilMs;
      // Pending new-network add: when the user picks an unsaved SSID we pop
-@@ -4976,29 +7169,42 @@ private:
+@@ -4976,29 +7170,42 @@ private:
      int  mWifiManageSecurity = 0;        // 0=open,1=wep,2=wpa2,3=wpa3,4=owe
      bool mWifiManageConnected = false;
      std::vector<int> mWifiManageActions; // WifiManageAction values, in display order
@@ -35803,7 +35809,7 @@ index 88e7cae6699..d7d7014a934 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,37 +7214,48 @@ private:
+@@ -5008,37 +7215,48 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -35857,7 +35863,7 @@ index 88e7cae6699..d7d7014a934 100644
      void wizBack();                       // O / Back
      void wizNav(int dir, bool horizontal);// Up/Down/Left/Right
      void wizOpenTextField(int field);     // open the OSK for a value field
-@@ -5046,6 +7263,11 @@ private:
+@@ -5046,6 +7264,11 @@ private:
      void wizRescan();                     // X: re-scan APs on the scan-list screen
      int  wizNextScreen(int id, int sel);  // forward-nav table (commits the choice)
      void renderNetWizard();
@@ -35869,7 +35875,7 @@ index 88e7cae6699..d7d7014a934 100644
      // DSi-theme painter for the WiFi/Bluetooth setup wizard: renderNetWizard() runs the
      // shared state machine then delegates the DRAW to this when mNdsTheme, so the wizard
      // matches the DSi System Menu (scanline field, banner header, glossy list buttons,
-@@ -5053,19 +7275,16 @@ private:
+@@ -5053,19 +7276,16 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -35893,7 +35899,7 @@ index 88e7cae6699..d7d7014a934 100644
      std::string mBtStatusMsg;
  
      // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
-@@ -5085,7 +7304,13 @@ private:
+@@ -5085,7 +7305,13 @@ private:
      int  mBtWizInVariant = -1;                // inbound pairing variant (0 = classic PIN)
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
@@ -35908,7 +35914,7 @@ index 88e7cae6699..d7d7014a934 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5106,7 +7331,7 @@ private:
+@@ -5106,7 +7332,7 @@ private:
      // with the raw string and the overlay closes. Reusing mOskActive so the
      // existing render path still handles dismissal + keyboard grid.
      bool mOskPasswordMode;
@@ -35917,7 +35923,7 @@ index 88e7cae6699..d7d7014a934 100644
      std::string mOskPasswordPrompt;
      std::function<void(const std::string&)> mOskPasswordCallback;
      // Numeric field auto-formatting: 0 = free text, 1 = date (YYYY/MM/DD),
-@@ -5121,9 +7346,17 @@ private:
+@@ -5121,9 +7347,17 @@ private:
      int mSettingsTreeSelected;
      int mSettingsTreeScrollTop;
      int mSettingsEditNodeIdx;
@@ -35936,7 +35942,7 @@ index 88e7cae6699..d7d7014a934 100644
  
      // Icon rendering
      void initIconTextures();
-@@ -5144,7 +7377,7 @@ private:
+@@ -5144,7 +7378,7 @@ private:
                         float saturation, float brightness, float cornerRadius = 0.0f,
                         const float* gradEnd = nullptr, bool gradHoriz = true,
                         bool flipH = false, bool flipV = false);
@@ -35945,7 +35951,7 @@ index 88e7cae6699..d7d7014a934 100644
  
      // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
      // external code reads/writes directly; all new runtime state is in mOsk.
-@@ -5168,6 +7401,7 @@ private:
+@@ -5168,6 +7402,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -35953,7 +35959,7 @@ index 88e7cae6699..d7d7014a934 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +7410,93 @@ private:
+@@ -5176,35 +7411,93 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -36063,7 +36069,7 @@ index 88e7cae6699..d7d7014a934 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +7521,11 @@ private:
+@@ -5229,7 +7522,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -36075,7 +36081,7 @@ index 88e7cae6699..d7d7014a934 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +7535,9 @@ private:
+@@ -5239,7 +7536,9 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -36086,7 +36092,7 @@ index 88e7cae6699..d7d7014a934 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
-@@ -5252,7 +7550,7 @@ private:
+@@ -5252,7 +7551,7 @@ private:
      GLint  mTextLocTexCoord;
      GLint  mTextLocColor;
      GLint  mTextLocTexture;
@@ -36095,7 +36101,7 @@ index 88e7cae6699..d7d7014a934 100644
      GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
      GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
      // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
-@@ -5273,29 +7571,29 @@ private:
+@@ -5273,29 +7572,29 @@ private:
      float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
  
      // Rounded-rect shader (OSK keys)
@@ -36146,7 +36152,7 @@ index 88e7cae6699..d7d7014a934 100644
      // Dual-Kawase downsample blur for the frosted panel: render the full-res
      // capture down through box-filter passes into progressively smaller FBO
      // textures, then upsample with a tent filter in the panel pass. Every source
-@@ -5400,22 +7698,53 @@ private:
+@@ -5400,22 +7699,53 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -36204,7 +36210,7 @@ index 88e7cae6699..d7d7014a934 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +7753,171 @@ private:
+@@ -5424,7 +7754,171 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;

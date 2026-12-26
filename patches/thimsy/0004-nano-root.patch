@@ -35750,7 +35750,7 @@ index 00000000000..ab190435a76
 +}  // namespace menurows
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..881d0143c85 100644
+index bc837715d76..ba03268b4e4 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 @@ -18,20 +18,34 @@
@@ -36026,7 +36026,7 @@ index bc837715d76..881d0143c85 100644
          ALOGW("scraper: NOT saving index.json - prior load failed (avoiding data loss)");
 -        return;
 +        return false;
-     }
++    }
 +    indexWriterWait();   // an older text never lands after this one
 +    const std::string dest = scrapeIndexPath();
 +    if (nanoshared::replaceFile(dest, scrapeIndexText(mScrapeIndex), 0600, true)) return true;
@@ -36042,7 +36042,7 @@ index bc837715d76..881d0143c85 100644
 +        std::lock_guard<std::mutex> lk(w.mu);
 +        if (w.writing) return false;
 +        w.writing = true;
-+    }
+     }
 +    std::thread([&w, dest = scrapeIndexPath(), text = scrapeIndexText(mScrapeIndex)] {
 +        if (!nanoshared::replaceFile(dest, text, 0600, true)) {
 +            ALOGW("scraper: cannot write %s: %s", dest.c_str(), strerror(errno));
@@ -36105,54 +36105,60 @@ index bc837715d76..881d0143c85 100644
  }
  
  static bool endsWithNoCase(const std::string& s, const char* suf) {
-@@ -302,17 +496,33 @@ const NanoMenu::ScrapeEntry* NanoMenu::scrapeIndexLookup(const std::string& romP
+@@ -302,41 +496,52 @@ const NanoMenu::ScrapeEntry* NanoMenu::scrapeIndexLookup(const std::string& romP
  // ---------------------------------------------------------------------------
  void NanoMenu::loadRomNameOverrides() {
      mRomNameOverride.clear();
 +    mEsdeStoreNames.clear();
      mRomNamesLoadErr = false;
 -    int fd = open(kRomNamesPath, O_RDONLY);
+-    if (fd < 0) return;                          // absent: clean start, safe to save
+-    std::string content;
+-    struct stat st;
+-    bool tooBig = false;
+-    if (fstat(fd, &st) == 0 && st.st_size > 0) {
+-        if (st.st_size < 64 * 1024 * 1024) {     // 64MB, not 8MB: a large scraped library (thousands of games with synopses) exceeds 8MB and the whole manifest would silently fail to load
+-            content.resize(st.st_size);
+-            ssize_t rd = read(fd, &content[0], st.st_size);
+-            if (rd > 0) content.resize(rd); else { content.clear(); mRomNamesLoadErr = true; }
+-        } else {
+-            tooBig = true;                       // present but over the ceiling: never let a save clobber it
+-        }
+-    }
+-    close(fd);
+-    if (tooBig || mRomNamesLoadErr) {
 +    const std::string namesPath = romNamesPath();
 +    struct EsdeSnapshot {   // in store mode, what the gamelists hold now
 +        NanoMenu* m;
 +        ~EsdeSnapshot() { if (m->esdeStoreMode()) m->mEsdeStoreNames = m->mRomNameOverride; }
 +    } snapshot{this};
 +    if (esdeStoreMode() && !esdeStoreReady()) {   // the card is out: read them when it is in
-+        mRomNamesLoadErr = true;
+         mRomNamesLoadErr = true;
+-        ALOGW("scraper: names.json present but unreadable; refusing to overwrite (no data loss)");
 +        mEsdeNamesNeedLoad = true;
-+        return;
-+    }
-+    int fd = open(namesPath.c_str(), O_RDONLY | O_CLOEXEC);
-+    if (fd < 0 && errno != ENOENT) {             // there but not opened (the card failing): kept
-+        ALOGW("scraper: names.json cannot be opened (%s); refusing to overwrite (no data loss)", strerror(errno));
-+        mRomNamesLoadErr = true;
-+        return;
-+    }
-     if (fd < 0) return;                          // absent: clean start, safe to save
-     std::string content;
-     struct stat st;
-     bool tooBig = false;
--    if (fstat(fd, &st) == 0 && st.st_size > 0) {
-+    if (fstat(fd, &st) != 0) {
-+        mRomNamesLoadErr = true;
-+    } else if (st.st_size > 0) {
-         if (st.st_size < 64 * 1024 * 1024) {     // 64MB, not 8MB: a large scraped library (thousands of games with synopses) exceeds 8MB and the whole manifest would silently fail to load
--            content.resize(st.st_size);
--            ssize_t rd = read(fd, &content[0], st.st_size);
--            if (rd > 0) content.resize(rd); else { content.clear(); mRomNamesLoadErr = true; }
-+            if (scrapeReadAll(fd, &content, st.st_size) == 0) mRomNamesLoadErr = true;
-         } else {
-             tooBig = true;                       // present but over the ceiling: never let a save clobber it
-         }
-@@ -325,18 +535,28 @@ void NanoMenu::loadRomNameOverrides() {
+         return;
      }
-     if (content.empty()) return;
+-    if (content.empty()) return;
++    // 64 MB: far more than any library's titles; a bigger file is kept and never saved over.
      njson::Value root;
 -    if (!njson::parse(content, &root) || !root.isObject()) {
-+    if (!njson::parse(content, &root) || !sdadopt::itemsRoot(root)) {
-         mRomNamesLoadErr = true;                 // corrupt/partial: keep the file, do not clobber
-         ALOGW("scraper: names.json parse failed; refusing to overwrite (no data loss)");
-         return;
+-        mRomNamesLoadErr = true;                 // corrupt/partial: keep the file, do not clobber
+-        ALOGW("scraper: names.json parse failed; refusing to overwrite (no data loss)");
+-        return;
++    std::string note;
++    switch (sdadopt::loadItems(namesPath, 64 * 1024 * 1024, time(nullptr), &root, &note)) {
++        case sdadopt::Load::Read:
++            break;
++        case sdadopt::Load::None:                // clean start, safe to save
++            return;
++        case sdadopt::Load::SetAside:            // the next title typed starts a new one
++            ALOGW("scraper: names.json is damaged; set aside as %s", note.c_str());
++            esdeNoteWrite(namesPath);            // Nano's own change, not one made elsewhere
++            return;
++        case sdadopt::Load::Unread:              // the card failing, too big: keep the file, do not clobber
++            mRomNamesLoadErr = true;
++            ALOGW("scraper: names.json cannot be read (%s); refusing to overwrite (no data loss)", note.c_str());
++            return;
      }
      const njson::Value* items = root.find("items");
      if (!items || !items->isArray()) return;
@@ -36176,7 +36182,7 @@ index bc837715d76..881d0143c85 100644
          mRomNameOverride[rom] = std::move(name);
      }
      ALOGD("scraper: loaded %zu name overrides", mRomNameOverride.size());
-@@ -346,20 +566,24 @@ void NanoMenu::saveRomNameOverrides() {
+@@ -346,20 +551,24 @@ void NanoMenu::saveRomNameOverrides() {
      // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
      if (mRomNamesLoadErr) {
          ALOGW("scraper: NOT saving names.json - prior load failed (avoiding data loss)");
@@ -36204,7 +36210,7 @@ index bc837715d76..881d0143c85 100644
          }
          njson::Value o = njson::Value::makeObject();
          o.set("rom")  = njson::Value::makeString(kv.first);
-@@ -368,13 +592,15 @@ void NanoMenu::saveRomNameOverrides() {
+@@ -368,13 +577,15 @@ void NanoMenu::saveRomNameOverrides() {
      }
      root.set("items") = std::move(items);
      std::string text = njson::serialize(root, true);
@@ -36227,7 +36233,7 @@ index bc837715d76..881d0143c85 100644
  }
  
  const std::string* NanoMenu::romNameOverrideFor(const std::string& romPath) {
-@@ -408,6 +634,7 @@ const std::string* NanoMenu::romNameOverrideFor(const std::string& romPath) {
+@@ -408,6 +619,7 @@ const std::string* NanoMenu::romNameOverrideFor(const std::string& romPath) {
  void NanoMenu::setRomNameOverride(const std::string& romPath, const std::string& name) {
      if (!mRomNameOverrideLoaded) { mRomNameOverrideLoaded = true; loadRomNameOverrides(); }
      if (romPath.empty() || name.empty()) return;
@@ -36235,7 +36241,7 @@ index bc837715d76..881d0143c85 100644
      mRomNameOverride[romPath] = name;
  }
  
-@@ -442,65 +669,75 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
+@@ -442,65 +654,75 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
      scraperEnsureLoaded();
      mkdir(mScrapeCacheDir.c_str(), 0700);
      const std::string rom = mBoxartPickRom;
@@ -36353,7 +36359,7 @@ index bc837715d76..881d0143c85 100644
      mDisplayDirty = true;
      mBoxartPickRom.clear();
      mBoxartPickName.clear();
-@@ -509,26 +746,59 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
+@@ -509,26 +731,59 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
  // Remove a game's custom (or scraped) cover: delete the cover file, drop it from the
  // manifest (erasing the whole entry only when nothing else is left), and free the live
  // texture so the generic cartridge icon returns immediately.
@@ -36422,7 +36428,7 @@ index bc837715d76..881d0143c85 100644
      mDisplayDirty = true;
  }
  
-@@ -541,9 +811,9 @@ bool NanoMenu::scraperBoxartEnabled() {
+@@ -541,9 +796,9 @@ bool NanoMenu::scraperBoxartEnabled() {
  // long side. *outAR = the TRUE source aspect (width/height).
  bool NanoMenu::scraperDecodeRGBACpu(const std::string& path, int maxDim, int* outW,
                                      int* outH, float* outAR, std::vector<uint8_t>& out) {
@@ -36435,7 +36441,7 @@ index bc837715d76..881d0143c85 100644
      if (outAR) *outAR = (float)w / (float)h;
      int sw = w, sh = h;
      int longSide = w > h ? w : h;
-@@ -611,7 +881,7 @@ void NanoMenu::saStopArtWorker() {
+@@ -611,7 +866,7 @@ void NanoMenu::saStopArtWorker() {
      mSaDecStarted.store(false);
      mSaDecGen.fetch_add(1);                   // drop any in-flight/finished results
      std::lock_guard<std::mutex> lk(mSaDecMutex);
@@ -36444,7 +36450,7 @@ index bc837715d76..881d0143c85 100644
  }
  
  // Worker: pop a request, decode RGBA off-thread (NO GL), publish for the drain.
-@@ -642,7 +912,11 @@ void NanoMenu::saArtThreadFunc() {
+@@ -642,7 +897,11 @@ void NanoMenu::saArtThreadFunc() {
          }
          std::lock_guard<std::mutex> lk(mSaDecMutex);
          mSaDecInFlight.erase(saTagKey(req.target, req.path));
@@ -36457,7 +36463,7 @@ index bc837715d76..881d0143c85 100644
      }
  }
  
-@@ -653,6 +927,12 @@ void NanoMenu::saRequestArt(const std::string& path, int maxDim, int target, con
+@@ -653,6 +912,12 @@ void NanoMenu::saRequestArt(const std::string& path, int maxDim, int target, con
          std::lock_guard<std::mutex> lk(mSaDecMutex);
          std::string tk = saTagKey(target, path);
          if (mSaDecInFlight.count(tk)) return;     // already queued / decoding
@@ -36470,7 +36476,7 @@ index bc837715d76..881d0143c85 100644
          mSaDecInFlight.insert(tk);
          SaDecReq r; r.path = path; r.maxDim = maxDim; r.target = target; r.key = key; r.gen = mSaDecGen.load();
          mSaDecQueue.push_back(std::move(r));
-@@ -665,8 +945,11 @@ void NanoMenu::saDrainArt() {
+@@ -665,8 +930,11 @@ void NanoMenu::saDrainArt() {
      std::vector<SaDecRes> done;
      { std::lock_guard<std::mutex> lk(mSaDecMutex); if (mSaDecDone.empty()) return; done.swap(mSaDecDone); }
      uint64_t gen = mSaDecGen.load();
@@ -36482,7 +36488,7 @@ index bc837715d76..881d0143c85 100644
          // Fan art (the full-frame hover / dialog background) uses NEAREST so the
          // upscale to fill the frame stays crisp instead of a soft bilinear blur; the
          // small boxart column covers keep LINEAR (NEAREST would alias thumbnails).
-@@ -680,8 +963,9 @@ void NanoMenu::saDrainArt() {
+@@ -680,8 +948,9 @@ void NanoMenu::saDrainArt() {
              case SA_CART_BOX: {
                  BoxTex& bt = mRomBoxartCache[r.key];
                  if (bt.tex) glDeleteTextures(1, &bt.tex);
@@ -36493,7 +36499,7 @@ index bc837715d76..881d0143c85 100644
                  break;
              }
              case SA_CINFO_FAN:
-@@ -712,6 +996,13 @@ void NanoMenu::saDrainArt() {
+@@ -712,6 +981,13 @@ void NanoMenu::saDrainArt() {
              default: glDeleteTextures(1, &tex); break;
          }
      }
@@ -36507,7 +36513,7 @@ index bc837715d76..881d0143c85 100644
  }
  
  // Lazy per-ROM cover texture. The decode is now ASYNC (saRequestArt): the first
-@@ -721,18 +1012,65 @@ void NanoMenu::saDrainArt() {
+@@ -721,18 +997,65 @@ void NanoMenu::saDrainArt() {
  // scraperFreeBoxart().
  GLuint NanoMenu::romBoxartTex(const std::string& romPath, float* outAR) {
      auto it = mRomBoxartCache.find(romPath);
@@ -36577,7 +36583,7 @@ index bc837715d76..881d0143c85 100644
      if (outAR) *outAR = 1.0f;
      return 0;
  }
-@@ -756,12 +1094,18 @@ void NanoMenu::scraperPollReload() {
+@@ -756,12 +1079,18 @@ void NanoMenu::scraperPollReload() {
      if (property_get("sys.gammaos.nano.scrape_reload", tok, "") <= 0 || !tok[0]) return;
      if (mScrapeReloadToken == tok) return;         // already handled this token
      mScrapeReloadToken = tok;
@@ -36596,7 +36602,7 @@ index bc837715d76..881d0143c85 100644
  
      // Drop all live scraper textures so covers/fanart re-decode from the new files.
      scraperFreeBoxart();
-@@ -769,22 +1113,23 @@ void NanoMenu::scraperPollReload() {
+@@ -769,22 +1098,23 @@ void NanoMenu::scraperPollReload() {
      if (mPs3DlgFanTex) { glDeleteTextures(1, &mPs3DlgFanTex); mPs3DlgFanTex = 0; }
  
      // Re-apply titles so renamed/newly-scraped games show their name immediately.
@@ -36625,7 +36631,7 @@ index bc837715d76..881d0143c85 100644
                    (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()
                     && mPs3Cats[mPs3CatIdx].name == "Game");
      if (!inGame && (!mRomBoxartCache.empty() || mFanartTex || mNdsFanTex || mSaDecStarted.load()))
-@@ -843,55 +1188,29 @@ void NanoMenu::scraperStorageTick() {
+@@ -843,55 +1173,29 @@ void NanoMenu::scraperStorageTick() {
      scraperFreeBoxart();
      if (mPs3DlgBoxTex) { glDeleteTextures(1, &mPs3DlgBoxTex); mPs3DlgBoxTex = 0; mPs3DlgBoxW = mPs3DlgBoxH = 0; }
      if (mPs3DlgFanTex) { glDeleteTextures(1, &mPs3DlgFanTex); mPs3DlgFanTex = 0; }
@@ -36689,7 +36695,7 @@ index bc837715d76..881d0143c85 100644
      if (dst == mScrapeCacheDir) { photoShowBanner(trDyn("Boxart folder unchanged")); return; }
      if (mScrapeRunning || !mScrapeMoveDst.empty()) { photoShowBanner(trDyn("Scraper is busy")); return; }
      struct stat st = {};
-@@ -923,11 +1242,12 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
+@@ -923,11 +1227,12 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
          const bool fanHere = kv.second.fan.compare(0, prefix.size(), prefix) == 0;
          if (boxHere || fanHere) entries.push_back(kv);
      }
@@ -36705,7 +36711,7 @@ index bc837715d76..881d0143c85 100644
      mScrapeProgActive = true;
      mScrapeDoneFlag = false;
      mScrapeCancel = false;
-@@ -943,15 +1263,52 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
+@@ -943,15 +1248,52 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
  void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                      std::string src, std::string dst) {
      const std::string prefix = src + "/";
@@ -36761,7 +36767,7 @@ index bc837715d76..881d0143c85 100644
          if (ok) { mScrapeHits++; p = np; }
          else { mScrapeFail++; if (mScrapeError.empty()) mScrapeError = trDyn("Some files could not be moved."); }
      };
-@@ -968,7 +1325,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -968,7 +1310,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
      }
      std::lock_guard<std::mutex> lk(mScrapeMutex);
      mScrapeRunning = false;
@@ -36770,7 +36776,7 @@ index bc837715d76..881d0143c85 100644
  }
  
  // Game Systems editor > Clear Boxart: delete the covers, fanart and manifest entries of every
-@@ -976,7 +1333,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -976,7 +1318,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
  // live textures so the generic icons come back at once. Title overrides are not touched.
  void NanoMenu::gsClearSystemArt(int sysIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -36779,7 +36785,7 @@ index bc837715d76..881d0143c85 100644
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          photoShowBanner(trDyn("Boxart folder is not available"));
          return;
-@@ -984,11 +1341,13 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -984,11 +1326,13 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
      static const char* const kAliases[] = {
          "/storage/emulated/0", "/data/media/0", "/sdcard", "/storage/self/primary" };
      int cleared = 0;
@@ -36795,7 +36801,7 @@ index bc837715d76..881d0143c85 100644
          mScrapeIndex.erase(it);
          cleared++;
      };
-@@ -1002,21 +1361,22 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -1002,21 +1346,22 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
              }
          }
          // A cover file may exist without a manifest entry (interrupted scrape); remove it too.
@@ -36823,7 +36829,7 @@ index bc837715d76..881d0143c85 100644
      ALOGI("scraper: cleared art for %d games in %s", cleared, mXmbSystems[sysIdx].name.c_str());
  }
  
-@@ -1024,35 +1384,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -1024,35 +1369,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
  // Per-system credential / engine resolution (global Settings + per-system
  // override). Empty per-system fields inherit the global value.
  // ---------------------------------------------------------------------------
@@ -36860,7 +36866,7 @@ index bc837715d76..881d0143c85 100644
      if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) {
          const XmbSystem& s = mXmbSystems[sysIdx];
          if (!s.scrapeUser.empty()) c.ssUser = s.scrapeUser;   // account override
-@@ -1062,6 +1395,17 @@ nanoscraper::Credentials NanoMenu::scraperCredsFor(int sysIdx) {
+@@ -1062,6 +1380,17 @@ nanoscraper::Credentials NanoMenu::scraperCredsFor(int sysIdx) {
      return c;
  }
  
@@ -36878,7 +36884,7 @@ index bc837715d76..881d0143c85 100644
  nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Credentials& cred) {
      (void)cred;
      std::string eng;
-@@ -1084,16 +1428,27 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
+@@ -1084,16 +1413,27 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
  // launches the worker.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
@@ -36907,7 +36913,7 @@ index bc837715d76..881d0143c85 100644
      for (int sysIdx : sysIdxs) {
          if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) continue;
          const XmbSystem& s = mXmbSystems[sysIdx];
-@@ -1105,41 +1460,83 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1105,41 +1445,83 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                               ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                               : !cred.tgdbKey.empty();
@@ -37009,7 +37015,7 @@ index bc837715d76..881d0143c85 100644
  
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          // The boxart folder (SD card) is not mounted, or its index could not be read: downloading
-@@ -1147,22 +1544,51 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1147,22 +1529,51 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          mScrapeError = scraperDirAvailable() ? trDyn("The boxart index could not be read.")
                                               : trDyn("Boxart folder is not available. Insert the SD card or pick another folder.");
          mScrapeTotal = 0;
@@ -37069,7 +37075,7 @@ index bc837715d76..881d0143c85 100644
  }
  
  void NanoMenu::scrapeAllSystems() {
-@@ -1184,7 +1610,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
+@@ -1184,7 +1595,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
  // existing worker + progress modal.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOverride) {
@@ -37078,7 +37084,7 @@ index bc837715d76..881d0143c85 100644
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      scraperEnsureLoaded();
      mkdir(mScrapeCacheDir.c_str(), 0700);
-@@ -1197,6 +1623,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1197,6 +1608,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
  
      std::vector<ScrapeJob> jobs;
      bool anyConfigured = false;
@@ -37086,7 +37092,7 @@ index bc837715d76..881d0143c85 100644
      if (s.enabled) {
          nanoscraper::Credentials cred = scraperCredsFor(sysIdx);
          nanoscraper::Engine eng = scraperEngineFor(sysIdx, cred);
-@@ -1204,6 +1631,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1204,6 +1616,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
              bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                                   ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                                   : !cred.tgdbKey.empty();
@@ -37095,7 +37101,7 @@ index bc837715d76..881d0143c85 100644
              if (haveCreds) {
                  anyConfigured = true;
                  nanoscraper::PlatformIds plat =
-@@ -1211,6 +1640,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1211,6 +1625,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  const std::string& rom = s.roms[romIdx];
                  ScrapeJob j;
                  j.romPath = rom;
@@ -37106,7 +37112,7 @@ index bc837715d76..881d0143c85 100644
                  j.displayName = (romIdx < (int)s.displayNames.size()) ? s.displayNames[romIdx] : rom;
                  j.sysName = s.name;
                  // A one-off custom search name (user typed it for this scrape only) wins over the
-@@ -1218,86 +1651,99 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1218,86 +1636,99 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  if (!queryOverride.empty()) j.queryName = queryOverride;
                  else if (const std::string* ov = romNameOverrideFor(rom)) j.queryName = *ov;
                  j.engine = (int)eng;
@@ -37260,7 +37266,7 @@ index bc837715d76..881d0143c85 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1305,48 +1751,143 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
+@@ -1305,48 +1736,143 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
  // frame from the main loop; cheap when idle.
  // ---------------------------------------------------------------------------
  void NanoMenu::scraperDrainResults() {
@@ -37421,7 +37427,7 @@ index bc837715d76..881d0143c85 100644
      if (done) {
          // Worker finished: keep the summary on screen, the modal closes on B/enter.
          mDisplayDirty = true;
-@@ -1354,10 +1895,444 @@ void NanoMenu::scraperDrainResults() {
+@@ -1354,10 +1880,444 @@ void NanoMenu::scraperDrainResults() {
  }
  
  void NanoMenu::scraperCancel() {
@@ -37866,7 +37872,7 @@ index bc837715d76..881d0143c85 100644
  // ---------------------------------------------------------------------------
  // Progress / result modal. Centered panel over a dim backdrop. While running it
  // shows the live count + current game; when done a summary. Dismissed by the
-@@ -1368,11 +2343,14 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1368,11 +2328,14 @@ void NanoMenu::renderScrapeProgress() {
      const float W = (float)mWidth, H = (float)mHeight;
      float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
  
@@ -37883,7 +37889,7 @@ index bc837715d76..881d0143c85 100644
      }
  
      // Theme the modal chrome to match the active home instead of always showing the XMB-style
-@@ -1420,44 +2398,112 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1420,44 +2383,112 @@ void NanoMenu::renderScrapeProgress() {
          float w = measureText(s, scale);
          drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
      };

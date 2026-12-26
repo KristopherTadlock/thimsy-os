@@ -40967,7 +40967,7 @@ index 00000000000..574ed143c6d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h
 new file mode 100644
-index 00000000000..0c91f801df4
+index 00000000000..49704a19c30
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h
 @@ -0,0 +1,162 @@
@@ -40998,7 +40998,7 @@ index 00000000000..0c91f801df4
 +//
 +// in /data/system/nano_button_labels.json, or <ES-DE folder>/nano/button_labels.json when the library
 +// was moved to the card (persist.gammaos.nano.esde.dir set). Nano is the only writer.
-+// A file that is there but does not read or parse is never overwritten (the names.json rule).
++// A file that is there but does not read or parse is never overwritten.
 +// Pure (file I/O only on the paths given): host-tested, and shared with the Linux build (OA-4).
 +#pragma once
 +
@@ -41107,7 +41107,7 @@ index 00000000000..0c91f801df4
 +// The same on the file at path: read (bounded), parse, and for a write tmp + fsync + rename (and the
 +// folder's fsync), mode 0600. A missing folder is made for the card's nano/ folder only (the caller's
 +// ES-DE folder exists). An empty (or blank) file is no file: a write the card lost holds nothing, and
-+// the first save starts it again (the names.json rule). An edit that changes nothing writes nothing.
++// the first save starts it again. An edit that changes nothing writes nothing.
 +Status readLabels(const std::string& path, const std::string& game, LabelMap* out,
 +                  const std::string& rom = std::string());
 +Status writeEdit(const std::string& path, const Edit& e);
