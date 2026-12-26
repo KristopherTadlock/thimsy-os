@@ -27,13 +27,14 @@
 //
 // It transparently handles:
 //   - HLS master playlists (#EXT-X-STREAM-INF -> pick a variant)
-//   - HLS media playlists (VOD via #EXT-X-ENDLIST, or live by re-polling for new segments)
+//   - HLS media playlists (VOD via #EXT-X-ENDLIST, or live by re-polling for new segments), with
+//     fragmented MP4 (#EXT-X-MAP), parts of files (#EXT-X-BYTERANGE) and sound in a playlist of its own
 //   - direct progressive streams (a non-playlist URL is streamed straight through)
 //
 // One NanoHls feeds ONE consumer (its single AMediaDataSource); the video and audio
 // engines each own their own NanoHls so teardown stays self-contained and lifetime-safe
-// with the player's async decoder release. AES-128 encrypted and fMP4/CMAF HLS are not
-// supported (those channels fail to open and the UI falls back gracefully).
+// with the player's async decoder release. AES-128 encrypted HLS is not supported (those channels
+// fail to open and the UI falls back gracefully).
 
 #ifndef GAMMAOS_NANO_HLS_H
 #define GAMMAOS_NANO_HLS_H
@@ -44,7 +45,11 @@
 
 #include <media/NdkMediaDataSource.h>
 
+namespace nanoseam { namespace http { struct Request; } }
+
 namespace android {
+
+namespace mediafetch { struct ByteRange; struct Text; }
 
 class NanoHls {
 public:
@@ -53,7 +58,9 @@ public:
     // stream it continuously with drop-reconnect, raise the byte cap, and keep the temp file's
     // disk footprint bounded by punching holes behind the read frontier (so multi-hour radio
     // does not fill /data). With directHint=false the behaviour is identical to before (IPTV).
-    explicit NanoHls(const std::string& url, bool directHint = false);
+    // sound = the consumer plays only the sound: a channel that keeps it in a playlist of its own
+    // gives that one, not the picture's.
+    explicit NanoHls(const std::string& url, bool directHint = false, bool sound = false);
     ~NanoHls();   // stops the fetcher, deletes the data source, removes the temp file
 
     // Launch the fetcher + create the backing temp file and the AMediaDataSource. Returns
@@ -85,36 +92,44 @@ public:
 
 private:
     void fetchThread();
-    // Stream a non-playlist URL straight to the temp file (direct progressive source, single
-    // pass: read until EOF/timeout, then done). Used for IPTV's rare direct sources.
+    // Stream a non-playlist URL straight to the temp file (direct progressive source, one
+    // connection, as long as it lasts). IPTV's direct channels and films.
     void streamDirect(const std::string& url);
     // Stream a continuous progressive source (Internet Radio): one long connection,
-    // reconnecting on an unexpected drop (a clean EOF or our long cap ends it). Disk stays
-    // bounded by maybePunch(); the logical offset keeps growing.
+    // reconnecting on an unexpected drop (a clean EOF, our long cap or an address that refuses
+    // from the start ends it). Disk stays bounded by maybePunch(); the logical offset keeps growing.
     void streamContinuous(const std::string& url);
-    // Fetch one segment URL, appending its bytes to the temp file. Returns false on failure.
-    bool fetchSegment(const std::string& url);
-    // Stream `url` into the temp file (Http's stream, stopped by mStop). Returns the curl exit code
-    // the fetch amounts to (0 = clean end, 28 = maxTimeSec reached, other = transfer error/drop;
-    // mediafetch::exitCodeOf), or -1 for a URL the seam refuses.
-    int appendBytes(const std::string& url, int maxTimeSec, bool icyAudio);
+    // Fetch one segment (or a part of its file), appending its bytes to the temp file. Returns false
+    // when none came.
+    bool fetchSegment(const std::string& url, const mediafetch::ByteRange& range);
+    // Stream `req` into the temp file (Http's stream, stopped by mStop). Returns the curl exit code
+    // the fetch amounts to (0 = clean end, 22 = refused, 28 = its time limit reached, other =
+    // transfer error/drop; mediafetch::exitCodeOf), or -1 for a URL the seam refuses. paced: hold
+    // the connection while the reader is far behind (waitForReader).
+    int appendBytes(const nanoseam::http::Request& req, bool paced);
     // A playlist or station pointer as text (empty on failure), stopped by mStop.
-    std::string fetchText(const std::string& url);
+    mediafetch::Text fetchText(const std::string& url, bool playlistOnly);
+    // Fetch-thread only: wait while there is plenty the reader has not come to yet (a film, a paused
+    // channel), so that the file never holds more than a stretch of the stream.
+    void waitForReader();
+    int64_t freeBytes() const;   // on the temp file's drive
     // Punch out consumed bytes behind the read frontier so a long radio session does not grow
     // the temp file on disk without bound (no-op unless directHint; fetch-thread only).
     void maybePunch();
     void setDone() { mDone.store(true); }
 
     std::string mUrl;
-    std::string mTmpPath;
     int mWriteFd = -1;                  // append writer (fetcher thread)
     int mReadFd = -1;                   // pread reader (data-source callback)
     AMediaDataSource* mSource = nullptr;
     bool mDirectHint = false;           // audio radio: continuous stream + bounded disk
+    bool mSound = false;                // the consumer plays only the sound
+    bool mNoRoom = false;               // the drive is full: the stream ends (fetch-thread only)
     int64_t mCapBytes = 0;              // stop a session at this many bytes (large for radio)
 
     std::atomic<int64_t> mProduced{0};    // bytes written + visible to readAt
     std::atomic<int64_t> mReadFrontier{0};// highest offset+len served by readAt (for hole-punch)
+    std::atomic<int64_t> mWanted{0};      // highest offset+len asked for (waitForReader)
     int64_t mPunchedTo = 0;               // bytes already hole-punched (fetch-thread only)
     std::atomic<bool> mDone{false};     // no more bytes (VOD end / fatal / cap reached)
     std::atomic<bool> mStop{false};     // teardown requested

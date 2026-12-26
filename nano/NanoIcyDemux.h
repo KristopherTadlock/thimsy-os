@@ -37,9 +37,12 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "NanoMediaFetch.h"   // OggPages
 
 namespace android {
 
@@ -52,8 +55,10 @@ public:
 
     // Sniff the first bytes of `url` (a short standalone fetch) to decide whether this stream
     // is one NanoIcyDemux handles (Ogg/native-FLAC/ADTS-AAC). Returns kUnknown for MP3 / HLS /
-    // anything else (those stay on the AMediaExtractor path). Cheap: grabs ~a few KB.
-    static Codec probe(const std::string& url);
+    // anything else (those stay on the AMediaExtractor path). Cheap: grabs ~a few KB. A station
+    // pointer (.pls, .m3u, .asx) is followed: *playUrl is the first of its addresses that answers,
+    // else `url`. `cancel` stops it.
+    static Codec probe(const std::string& url, const std::function<bool()>& cancel, std::string* playUrl);
 
     NanoIcyDemux(const std::string& url, NanoAudioPlayer* sink, Codec codec);
     ~NanoIcyDemux();
@@ -67,10 +72,12 @@ private:
     bool readBytes(uint8_t* dst, size_t n);
     // Ogg: read one page (resync to "OggS", header + lacing + data) into mPageData/mLace.
     bool oggReadPage(bool& bos, bool& eos, uint32_t& serial);
-    // Ogg: yield the next reassembled packet (spans pages via the lacing table). False on stop/EOS.
+    // Ogg: yield the next reassembled packet (spans pages via the lacing table). False on stop/EOS,
+    // and before the next song's first packet (mOggNewSong).
     bool oggNextPacket(std::vector<uint8_t>& out);
     // The decode pipelines (each owns the AMediaCodec loop; push PCM via feedPcm).
     void runOgg();
+    void runOggSong();
     void runAac();
     // Configure + start AMediaCodec for `mime` with up to three CSD buffers; returns the codec.
     void* openCodec(const char* mime, int sampleRate, int channels,
@@ -99,8 +106,8 @@ private:
     int mNumSeg = 0;
     std::deque<std::vector<uint8_t>> mOggPkts;   // completed packets queued from a page
     std::vector<uint8_t> mOggAccum;              // packet carried across page boundaries
-    uint32_t mOggSerial = 0;                     // first logical stream serial (others ignored)
-    bool mOggSerialLocked = false;
+    mediafetch::OggPages mOggPages;              // which pages are the music's
+    bool mOggNewSong = false;                    // the page just read begins the next song
 
     // Codec output format (learned from OUTPUT_FORMAT_CHANGED), and whether the sink ring is up.
     int mOutRate = 0;

@@ -413,17 +413,18 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
     // Internet Radio: the platform AMediaExtractor cannot open Ogg (Vorbis/FLAC/Opus) or ADTS-AAC
     // over a streaming source (0 tracks). Route those to NanoIcyDemux (custom demux -> AMediaCodec
     // -> fed PCM). MP3 / HLS / unknown fall through to the extractor below (which handles them).
+    std::string from = path;       // the station's own address, when `path` is a pointer to it
     if (radioStream) {
-        NanoIcyDemux::Codec c = NanoIcyDemux::probe(path);
+        NanoIcyDemux::Codec c = NanoIcyDemux::probe(path, [this] { return mShutdown.load(); }, &from);
         if (mShutdown.load()) return false;   // release() came while the station was asked
         if (c == NanoIcyDemux::kOgg || c == NanoIcyDemux::kAac) {
             freeExtractor();
             resetPlayback(0.0);
             mPendingSeekUs = -1; mStopped = false;
-            mCurrentPath = path;
+            mCurrentPath = from;
             { std::lock_guard<std::mutex> lk(mMetaMutex); mMeta = Meta{};
               mMeta.codec = (c == NanoIcyDemux::kAac) ? "AAC" : "OGG"; }
-            mIcy = new NanoIcyDemux(path, this, c);
+            mIcy = new NanoIcyDemux(from, this, c);
             if (mIcy->start()) return true;   // worker calls openFed + play + feedPcm; sets openFailed on error
             delete mIcy; mIcy = nullptr;
             mOpenFailed.store(true);
@@ -435,8 +436,8 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
     // Parse the container + select the track ONCE here (fills the meta) and cache the
     // demuxer; the decode thread and every later seek reuse it without re-parsing.
     Meta m;
-    if (!setupExtractor(path, audioTrackIndex, m)) {
-        ALOGW("NanoAudio: open failed %s", logUrl(path).c_str());
+    if (!setupExtractor(from, audioTrackIndex, m)) {
+        ALOGW("NanoAudio: open failed %s", logUrl(from).c_str());
         mOpenFailed.store(true);
         freeExtractor();
         return false;
@@ -460,9 +461,9 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
         ALOGI("NanoAudio: stream not up at open (container rate/ch %d/%d); deferring to decoder",
               m.sampleRate, outChans);
 
-    mCurrentPath = path;
+    mCurrentPath = from;
     mDecodeStop = false;
-    mDecodeThread = std::thread(&NanoAudioPlayer::decodeThreadFunc, this, path);
+    mDecodeThread = std::thread(&NanoAudioPlayer::decodeThreadFunc, this, from);
     return true;
 }
 
@@ -797,7 +798,7 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
         // Native AMediaExtractor cannot fetch http(s) (UNSUPPORTED). Fetch in-process via
         // curl/HLS and feed the bytes through a custom data source (mirrors the video path).
         // Internet Radio (mRadioStream) hints continuous streaming + bounded disk in NanoHls.
-        NanoHls* hls = new NanoHls(path, mRadioStream);
+        NanoHls* hls = new NanoHls(path, mRadioStream, /*sound=*/true);
         if (!hls->start()) { delete hls; return false; }
         { std::lock_guard<std::mutex> lk(mHlsMx); mExHls = hls; }
         if (mShutdown.load()) { dropHls(); return false; }   // release() came just before
@@ -805,8 +806,8 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
             // Pre-buffer before the container probe: a raw-codec icecast stream (Ogg/FLAC/AAC)
             // needs its full setup headers present when AMediaExtractor sniffs + enumerates
             // tracks, otherwise the probe races the first byte and finds 0 tracks. Wait up to
-            // ~3s for 256 KB (plenty for any header); abort early on teardown.
-            for (int i = 0; i < 300 && hls->produced() < 256 * 1024; i++) {
+            // ~3s for 256 KB (plenty for any header); abort early on teardown or a dead station.
+            for (int i = 0; i < 300 && hls->produced() < 256 * 1024 && !hls->finished(); i++) {
                 if (mShutdown.load()) { dropHls(); return false; }
                 usleep(10000);
             }

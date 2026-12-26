@@ -19,8 +19,9 @@
 // loopback server whose answers each test chooses (route_server.h). A master playlist's lowest
 // variant, a VOD list's segments in order, a live list polled again with its window sliding, an
 // encrypted list refused, a direct stream, a .pls station pointer to a Shoutcast stream, a dropped
-// radio stream reconnected, a teardown that stops an endless stream at once, and the temp file
-// removed. Also the radio probe's request (NanoIcyDemux::probe makes exactly this call) and the
+// radio stream reconnected, a teardown that stops an endless stream at once, a temp file without a
+// name, redirects, error pages, fragmented MP4, sound in a list of its own, a long live window and how
+// far ahead a film is fetched. Also the radio probe (NanoIcyDemux::probe is mediafetch::askStation) and the
 // IPTV and radio list downloads (mediafetch::fetchList).
 //
 // NanoHls's AMediaDataSource is the NDK's; this program has no media back end, so the five calls
@@ -30,6 +31,7 @@
 #include "NanoHls.h"
 
 #include <dirent.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -271,6 +273,7 @@ TEST_F(HlsFetchTest, TeardownStopsAnEndlessStreamAtOnce) {
     std::unique_ptr<NanoHls> h(new NanoHls(s.url("/endless"), /*directHint=*/true));
     ASSERT_TRUE(h->start());
     ASSERT_TRUE(compat_test::eventually([&] { return h->produced() > 16384; }, 10000));
+    EXPECT_EQ(tempFiles(tmp_), 0);   // the file has no name while it plays: a crash or a power cut leaves nothing
     const auto t0 = std::chrono::steady_clock::now();
     h->requestStop();
     char c;
@@ -293,6 +296,217 @@ TEST_F(HlsFetchTest, NothingThereEndsWithNoBytes) {
     // An empty error page: an empty text fetch ends the stream (as before: curl printed nothing).
     EXPECT_EQ(readAll(h, 5000), "");
     EXPECT_EQ(h.produced(), 0);
+}
+
+// A channel list's address often leads to another server: the segments are that one's.
+TEST_F(HlsFetchTest, ARedirectedListsSegmentsAreLookedForWhereItIs) {
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/ch/5") {
+            r.code = 302;
+            r.reason = "Found";
+            r.headers = "Location: /cdn/five/index.m3u8?token=a/b\r\n";
+        } else if (path == "/cdn/five/index.m3u8?token=a/b") {
+            r.body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500\nlow/index.m3u8\n";
+        } else if (path == "/cdn/five/low/index.m3u8") {
+            r.body = "#EXTM3U\n#EXTINF:6,\ns 1.ts\n#EXT-X-ENDLIST\n";
+        } else if (path == "/cdn/five/low/s%201.ts") {
+            r.body = bytes('r', 900);
+        } else {
+            r.code = 404;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/ch/5"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), bytes('r', 900));
+}
+
+TEST_F(HlsFetchTest, AnErrorPageIsNoPicture) {
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/v.m3u8") {
+            r.body = "#EXTM3U\n#EXTINF:6,\na.ts\n#EXTINF:6,\ngone.ts\n#EXTINF:6,\nb.ts\n#EXT-X-ENDLIST\n";
+        } else if (path == "/gone.ts") {
+            r.code = 404;
+            r.reason = "Not Found";
+            r.body = "<html><body>Not Found</body></html>";
+        } else {
+            r.body = path.substr(1, 1) + bytes('.', 500);
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/v.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "a" + bytes('.', 500) + "b" + bytes('.', 500));
+}
+
+TEST_F(HlsFetchTest, AStationThatIsGoneEndsAtOnce) {
+    RouteServer s([](const std::string&, const std::string&) {
+        Reply r;
+        r.code = 404;
+        r.reason = "Not Found";
+        r.body = "<html><body>Not Found</body></html>";
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    const auto t0 = std::chrono::steady_clock::now();
+    NanoHls h(s.url("/live"), /*directHint=*/true);
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "");
+    EXPECT_LT(msSince(t0), 3000);
+    EXPECT_EQ(s.hits("/live"), 1);
+}
+
+// A channel whose address is the stream itself: told from a list by its first bytes, not after 15 s.
+TEST_F(HlsFetchTest, AnEndlessDirectChannelStartsAtOnce) {
+    RouteServer s([](const std::string&, const std::string&) {
+        Reply r;
+        r.block = "\x47" + bytes('t', 187);
+        r.streamBytes = -1;
+        r.blockDelayMs = 5;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    const auto t0 = std::chrono::steady_clock::now();
+    NanoHls h(s.url("/live/user/77.ts"));
+    ASSERT_TRUE(h.start());
+    ASSERT_TRUE(compat_test::eventually([&] { return h.produced() > 1880; }, 10000));
+    EXPECT_LT(msSince(t0), 5000);
+    EXPECT_EQ(s.hits("/live/user/77.ts"), 2);
+}
+
+// A film comes much faster than it plays: only a stretch of it is kept before it is needed.
+TEST_F(HlsFetchTest, AFilmIsFetchedOnlySoFarAhead) {
+    RouteServer s([](const std::string&, const std::string&) {
+        Reply r;
+        r.block = bytes('f', 256 * 1024);
+        r.streamBytes = 200LL * 1024 * 1024;
+        r.blockDelayMs = 0;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/film.mp4"));
+    ASSERT_TRUE(h.start());
+    ASSERT_TRUE(compat_test::eventually([&] { return h.produced() > 4 * 1024 * 1024; }, 20000));
+    int64_t held = -1;
+    ASSERT_TRUE(compat_test::eventually([&] {   // it stands still
+        const int64_t before = h.produced();
+        usleep(300000);
+        held = h.produced();
+        return held == before;
+    }, 30000));
+    EXPECT_LE(held, 34LL * 1024 * 1024);
+    char c;
+    EXPECT_EQ(h.readAt((off64_t)held - 1, &c, 1), 1);   // the reader comes near: it goes on
+    EXPECT_TRUE(compat_test::eventually([&] { return h.produced() > held; }, 10000));
+}
+
+// Fragmented MP4 in one file: its header once, then each part.
+TEST_F(HlsFetchTest, PartsOfOneFileAfterItsHeader) {
+    RouteServer s([](const std::string& path, const std::string& head) {
+        Reply r;
+        if (path == "/f.m3u8") {
+            r.body = "#EXTM3U\n#EXT-X-MAP:URI=\"all.mp4\",BYTERANGE=\"4@0\"\n#EXTINF:6,\n#EXT-X-BYTERANGE:3@4\nall.mp4\n"
+                     "#EXTINF:6,\n#EXT-X-BYTERANGE:5\nall.mp4\n#EXT-X-ENDLIST\n";
+            return r;
+        }
+        const std::string file = "INITonethree--rest";
+        const size_t at = head.find("Range: bytes=");
+        int first = 0, last = 0;
+        if (at == std::string::npos || sscanf(head.c_str() + at, "Range: bytes=%d-%d", &first, &last) != 2) {
+            r.code = 400;
+            return r;
+        }
+        r.code = 206;
+        r.reason = "Partial Content";
+        r.body = file.substr((size_t)first, (size_t)(last - first + 1));
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/f.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "INITonethree");
+    EXPECT_EQ(s.hits("/all.mp4"), 3);
+}
+
+TEST_F(HlsFetchTest, SoundInAListOfItsOwnGoesToTheSoundPlayer) {
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/m.m3u8") {
+            r.body = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"x\",DEFAULT=YES,URI=\"a/list.m3u8\"\n"
+                     "#EXT-X-STREAM-INF:BANDWIDTH=9,AUDIO=\"a\"\nv/list.m3u8\n";
+        } else if (path == "/a/list.m3u8" || path == "/v/list.m3u8") {
+            r.body = "#EXTM3U\n#EXTINF:6,\n1.mp4\n#EXT-X-ENDLIST\n";
+        } else {
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls picture(s.url("/m.m3u8"));
+    ASSERT_TRUE(picture.start());
+    EXPECT_EQ(readAll(picture), "/v/1.mp4");
+    NanoHls sound(s.url("/m.m3u8"), /*directHint=*/false, /*sound=*/true);
+    ASSERT_TRUE(sound.start());
+    EXPECT_EQ(readAll(sound), "/a/1.mp4");
+}
+
+TEST_F(HlsFetchTest, AChannelOneCanGoBackInBeginsNow) {
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/dvr.m3u8") {
+            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1000\n";
+            for (int i = 1000; i < 1100; i++) r.body += "#EXTINF:6,\nd" + std::to_string(i) + "\n";
+            if (s.hits("/dvr.m3u8") > 1) r.body += "#EXT-X-ENDLIST\n";
+        } else {
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/dvr.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/d1095/d1096/d1097/d1098/d1099");
+}
+
+TEST_F(HlsFetchTest, AChannelThatBecomesEncryptedEnds) {
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        r.body = path == "/ad.m3u8" ? "#EXTM3U\n#EXTINF:6,\nad.ts\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:6,\nfilm.ts\n"
+                                    : path;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/ad.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/ad.ts");   // no noise after it
+    EXPECT_EQ(s.hits("/film.ts"), 0);
+}
+
+// A station with several servers, the first one down; and what it plays is known before it is opened.
+TEST_F(HlsFetchTest, AStationsNextServerIsAsked) {
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/gone") r.code = 404;
+        else r.body = "OggS" + bytes('o', 100);
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    RouteServer pointer([&](const std::string&, const std::string&) {
+        Reply r;
+        r.body = "[playlist]\nFile1=http://127.0.0.1:1/down\nFile2=" + s.url("/gone") + "\nFile3=" + s.url("/live") + "\n";
+        return r;
+    });
+    ASSERT_TRUE(pointer.ok());
+    const nanoseam::http::CancelFn stay = [] { return false; };
+    const mf::Station st = mf::askStation(pointer.url("/listen.pls"), stay);
+    EXPECT_EQ(st.url, s.url("/live"));
+    EXPECT_EQ(st.sniff, mf::IcySniff::kOgg);
+    // Nothing answers: the address itself, for the player to fail on.
+    EXPECT_EQ(mf::askStation(s.url("/gone"), stay).url, s.url("/gone"));
 }
 
 TEST_F(HlsFetchTest, RadioProbeRequest) {
