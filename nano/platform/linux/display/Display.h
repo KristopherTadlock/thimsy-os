@@ -145,6 +145,9 @@ class Kms {
     // Hz (sDrmPanelModePick and the output's pick); 0: no lock, the modes as before.
     virtual void lockRefresh(uint32_t hz) = 0;
     virtual void setFrameHook(void (*hook)()) = 0;      // sDrmPlatformFrameHook; nullptr: none
+    // Called at drmStop's start with the card still Nano's (sDrmPlatformStopHook, beside the second
+    // screen's own); nullptr: none.
+    virtual void setStopHook(void (*hook)()) = 0;
 };
 
 // NanoMenuDrm.h's KMS code (DisplayKms.cpp).
@@ -351,7 +354,8 @@ int pickLockedMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_
 // has a CTM (Cap::DisplayColour, kColourCapKey; DECISIONS.md CU-DISPLAY-2-2). Night Light, the
 // calibration and DC Dimming Emulation are a gain per channel, which a gamma table can hold too: their
 // rows also show where the CRTC has a gamma table alone and device.json's panels.gamma_table says it
-// may be used (Cap::DisplayGains, kGainsCapKey; the RG ARCs). Elsewhere Nano still clears what an
+// may be used (Cap::DisplayGains, kGainsCapKey; the RG ARCs), DC Dimming Emulation's only on the built-in
+// panel (Cap::DcDimming, kDimmingCapKey). Elsewhere Nano still clears what an
 // earlier client left in the CRTC's CTM and GAMMA_LUT, and applies nothing.
 //
 // A gamma table alone (the RK3566) cannot be rewritten while it is on without the picture showing it, and
@@ -360,10 +364,13 @@ int pickLockedMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_
 // is already right is left alone, and the other CRTCs' tables are cleared first. With DC Dimming
 // Emulation the backlight only goes up to the floor once the table that dims the picture is on the
 // screen, and down to the level before that table goes: a change can show a darker frame, never a brighter
-// one. Linux 7.3.5's rockchip_drm_vop2.c is read frame by frame in linux/docs/display-colour.md.
+// one. Before Nano gives the card away the DC dim goes (the backlight to the level, then the picture
+// undimmed), as the next program may have no hook to follow a brightness change with; Night Light and the
+// rest stay on the CRTC. Linux 7.3.5's rockchip_drm_vop2.c is read frame by frame in linux/docs/display-colour.md.
 //
 // Over a game the overlay process keeps the file (and the DC dim's backlight) up to date from a thread
-// of its own that sleeps until a row or the brightness changes; the plane hook puts it on the screen.
+// of its own that sleeps until a row or the brightness changes; the plane hook puts it on the screen. While
+// the device sleeps that thread touches nothing: the session has turned the backlight off.
 
 // The rows' keys. Night Light is Android's secure night_display_*; Linux keeps it in these two
 // properties (settings.d/colour.inc). The others are kept under their own names.
@@ -383,6 +390,9 @@ constexpr const char kColourCapKey[] = "sys.thimsy.display.colour";
 // Cap::DisplayGains' runtime key: "1" while that CRTC has a CTM or a gamma table that may be used, else
 // "0"; also "0" from the moment the kernel refuses the table (another CRTC holds it) to the next splash.
 constexpr const char kGainsCapKey[] = "sys.thimsy.display.gains";
+// Cap::DcDimming's runtime key: "1" while kGainsCapKey is and Nano shows on the built-in panel, else "0": a
+// monitor has no backlight of ours to hold at the floor.
+constexpr const char kDimmingCapKey[] = "sys.thimsy.display.dcdimming";
 
 // A gamma table alone: how long the rows and the brightness rest before a change is set.
 constexpr int kTableRestMs = 300;

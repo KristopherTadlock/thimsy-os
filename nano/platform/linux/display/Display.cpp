@@ -228,6 +228,7 @@ class LinuxDisplay : public nanoplat::Display {
             kPowerStateKey, [this](std::string_view, std::string_view value) {
                 asleep_.store(value == "sleeping");
                 if (value != "sleeping" && routePending_.load()) android::FrameFlag::wake();
+                kickOverlay();  // the colour thread stops for the sleep and goes on after it
             }));
     }
 
@@ -242,7 +243,10 @@ class LinuxDisplay : public nanoplat::Display {
             overlayThread_.join();
         }
         LinuxDisplay* self = this;
-        if (sColourDisplay.compare_exchange_strong(self, nullptr)) kms_->setFrameHook(nullptr);
+        if (sColourDisplay.compare_exchange_strong(self, nullptr)) {
+            kms_->setFrameHook(nullptr);
+            kms_->setStopHook(nullptr);
+        }
         self = this;
         sProcessDisplay.compare_exchange_strong(self, nullptr);
     }
@@ -254,6 +258,12 @@ class LinuxDisplay : public nanoplat::Display {
     static void frameHook() {
         LinuxDisplay* d = sColourDisplay.load();
         if (d != nullptr) d->colourTick();
+    }
+
+    // drmStop's start (Kms::setStopHook).
+    static void stopHook() {
+        LinuxDisplay* d = sColourDisplay.load();
+        if (d != nullptr) d->undimForTheNext();
     }
 
     int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
@@ -431,7 +441,20 @@ class LinuxDisplay : public nanoplat::Display {
     // overlayColourTick (Display.h): the overlay's colour, looked at from its own thread.
     int overlayTick() {
         if (!overlay_) return -1;
+        // Asleep the backlight is the session's, which turned it off: everything waits for the wake.
+        if (prop(kPowerStateKey) == "sleeping") {
+            slept_ = true;
+            return -1;
+        }
         const int64_t now = nowMs();
+        if (slept_) {  // the game and its hook stood still too: what waited for them waits again
+            slept_ = false;
+            if (raiseAt_ != 0) raiseAt_ = now + kHookTableMs;
+            if (dueAt_ != 0) {
+                dueAt_ = now + kTableRestMs;
+                linkUntil_ = now + kOverlayWaitMs;
+            }
+        }
         if (colourPending_.exchange(false)) {
             if (takeLevel()) {
                 // Whoever changed the level has just written the backlight itself.
@@ -616,6 +639,7 @@ class LinuxDisplay : public nanoplat::Display {
         LinuxDisplay* none = nullptr;
         if (sColourDisplay.compare_exchange_strong(none, this) || none == this) {
             kms_->setFrameHook(&LinuxDisplay::frameHook);
+            kms_->setStopHook(&LinuxDisplay::stopHook);
         }
         colourPending_.store(true);
     }
@@ -644,15 +668,36 @@ class LinuxDisplay : public nanoplat::Display {
         }
     }
 
-    // Cap::DisplayColour and Cap::DisplayGains.
+    // Cap::DisplayColour, Cap::DisplayGains and Cap::DcDimming.
     void publishColourCaps() {
+        const bool gains = way_ == Way::Matrix || (way_ == Way::Table && !refused_);
         setProp(kColourCapKey, way_ == Way::Matrix ? "1" : "0");
-        setProp(kGainsCapKey, way_ == Way::Matrix || (way_ == Way::Table && !refused_) ? "1" : "0");
+        setProp(kGainsCapKey, gains ? "1" : "0");
+        setProp(kDimmingCapKey, gains && !onOutput_ ? "1" : "0");
+    }
+
+    // The card goes to a program that may run without the plane hook (safe mode, a static program), and
+    // only the hook can change what stays on the CRTC: over a dimmed picture no brightness would be right.
+    // So the DC dim goes first, the backlight before it; the rest of the colour stays. The overlay
+    // process dims again once the game's hook is linked.
+    void undimForTheNext() {
+        if (released_ || !(raised_ || tableDim_ < 1.0)) return;
+        if (way_ == Way::Table) {
+            if (takeLevel()) raised_ = false;  // set just before the launch: the backlight shows it already
+            applyTable(false);
+        } else {
+            applyColour(false);
+        }
     }
 
     // A colour key or the level changed (any thread).
     void colourAsked() {
         colourPending_.store(true);
+        kickOverlay();
+    }
+
+    // Wakes the overlay's colour thread, where there is one (any thread).
+    void kickOverlay() {
         if (!overlayRuns_.load()) return;
         {
             std::lock_guard<std::mutex> lock(overlayMu_);
@@ -799,12 +844,12 @@ class LinuxDisplay : public nanoplat::Display {
             if (v >= 1 && v <= 255) level_ = v / 255.0;
         }
         tableLevel_ = level_;
-        raised_ = tableDim_ < 1.0;  // as the home left it
+        raised_ = tableDim_ < 1.0;  // left by an overlay that ended during the game; the home leaves no dim
         const int64_t now = nowMs();
         // Once in any case: a change made just before the launch may not have rested at the home.
         dueAt_ = now + kTableRestMs;
         linkUntil_ = looksUntil_ = now + kOverlayWaitMs;
-        lookAt_ = raised_ ? now + kOverlayLookMs : 0;
+        lookAt_ = raised_ || parseOn(prop(kDcDimmingKey)) ? now + kOverlayLookMs : 0;
         if (!options_.overlayThread) return;
         overlayRuns_.store(true);
         overlayThread_ = std::thread([this] { overlayLoop(); });
@@ -869,7 +914,8 @@ class LinuxDisplay : public nanoplat::Display {
         return now > 0 && now < (int)(pwmFloor() * nodes_[0].max + 0.5);
     }
 
-    void applyColour() {
+    // `dimming` false leaves the DC dim out.
+    void applyColour(bool dimming = true) {
         using namespace android::nanocolour;
         const int fd = kms_->fd();
         const std::vector<Kms::LitCrtc> crtcs = kms_->litCrtcs();
@@ -885,7 +931,7 @@ class LinuxDisplay : public nanoplat::Display {
         // the panel stays lit, and nothing dims its picture.
         double dim = 1.0;
         if (!onOutput_) {
-            dim = dcDimming(on && parseOn(prop(kDcDimmingKey)));
+            dim = dcDimming(on && dimming && parseOn(prop(kDcDimmingKey)));
         } else if (raised_) {
             dcDimming(false);
         }
@@ -1101,6 +1147,7 @@ class LinuxDisplay : public nanoplat::Display {
     int64_t raiseAt_ = 0;         // the overlay: the hook has set the dimming table by then
     int64_t linkUntil_ = 0;       // the overlay: how long a change waits for the game's hook
     int64_t lookAt_ = 0, looksUntil_ = 0;  // the overlay: the looks at the backlight after its start
+    bool slept_ = false;          // the overlay: the device slept since the last tick awake
     double tableDim_ = 1.0;       // the DC dim in the table on the screen (or the file), and its level
     double tableLevel_ = -1;
     std::thread overlayThread_;

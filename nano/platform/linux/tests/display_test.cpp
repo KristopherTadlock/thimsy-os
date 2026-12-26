@@ -68,6 +68,7 @@ struct Recorder {
     int lockHz = -1;  // the last lockRefresh; -1: none
     std::vector<Kms::LitCrtc> crtcs;
     void (*hook)() = nullptr;
+    void (*stopHook)() = nullptr;    // run by stop() while the card is still Nano's, as drmStop does
     std::function<void()> onSplash;  // what the session does meanwhile
 
     std::string joined() const {
@@ -111,6 +112,7 @@ class FakeKms : public Kms {
     void rememberInstallMatrix() override { r_->calls.push_back("matrix"); }
     void rebuildMatrix() override { r_->calls.push_back("rebuild"); }
     void stop() override {
+        if (r_->active && r_->stopHook != nullptr) r_->stopHook();
         r_->calls.push_back("stop");
         r_->active = false;
     }
@@ -128,6 +130,7 @@ class FakeKms : public Kms {
         if (hz != 0) r_->calls.push_back("lock(" + std::to_string(hz) + ")");  // none: not a word
     }
     void setFrameHook(void (*hook)()) override { r_->hook = hook; }
+    void setStopHook(void (*hook)()) override { r_->stopHook = hook; }
 
  private:
     Recorder* r_;
@@ -1582,7 +1585,8 @@ TEST_F(ColourDisplayTest, TheCapabilityFollowsTheCrtc) {
     EXPECT_EQ(propOr("sys.thimsy.display.colour"), "1");  // CRTC 31 has a CTM
     EXPECT_TRUE(rec.hook != nullptr);
     d.reset();
-    EXPECT_TRUE(rec.hook == nullptr);  // the hook goes with the display
+    EXPECT_TRUE(rec.hook == nullptr);  // the hooks go with the display
+    EXPECT_TRUE(rec.stopHook == nullptr);
     rec.crtcs = {{32, true}};          // a gamma LUT alone
     d = make();
     d->startScanout(-1, false, nullptr);
@@ -1705,6 +1709,31 @@ TEST_F(ColourDisplayTest, DcDimmingWithoutABacklightLeavesThePicture) {
     present();
     EXPECT_EQ(brightness(), "250");
     EXPECT_NE(card.values[102], 0u);
+}
+
+// The next program may have no plane hook, and then nothing could change the dim on the CRTC while the
+// player turns the brightness up: Nano leaves the level itself and an undimmed picture.
+TEST_F(ColourDisplayTest, TheDcDimGoesBeforeTheCardDoes) {
+    backlight(1000, 100);
+    put(dir_ / "device.json", "{\"panels\": {\"pwm_floor\": 0.25}}");
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    property_set("persist.gammaos.nano.display.saturation", "50");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(brightness(), "250");
+    std::vector<std::string> levels;
+    card.onSet = [&] { levels.push_back(brightness()); };
+    card.sets.clear();
+    ASSERT_TRUE(d->releaseForChild());
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:102=0"}));  // the saturation stays on the CTM
+    EXPECT_EQ(levels, (std::vector<std::string>{"100"}));
+    EXPECT_EQ(brightness(), "100");
+    EXPECT_NE(compat_test::readFile(dir_ / "colour").find("\ndim 1.000000000\n"), std::string::npos);
+    ASSERT_TRUE(d->reacquire());
+    present();
+    EXPECT_EQ(brightness(), "250");
+    card.onSet = nullptr;
 }
 
 // Two built-in panels: each CRTC gets what its own properties take, the DC dim included.
@@ -1834,6 +1863,8 @@ TEST_F(ColourDisplayTest, DockedNoDcDim) {
     const std::vector<drm_color_lut> lut = lutEntries(card.setData[102]);
     ASSERT_EQ(lut.size(), 256u);
     EXPECT_EQ(lut[255].red, 65535);  // Night Light's red is untouched, and no dim
+    EXPECT_EQ(propOr("sys.thimsy.display.gains"), "1");
+    EXPECT_EQ(propOr("sys.thimsy.display.dcdimming"), "0");  // so no row that would do nothing
     EXPECT_NE(compat_test::readFile(dir_ / "colour").find("\ndim 1.000000000\n"), std::string::npos);
 }
 
@@ -1917,6 +1948,25 @@ TEST_F(GammaTableTest, TheCapabilitiesFollowTheCrtcAndTheDeviceFile) {
     EXPECT_EQ(propOr("sys.thimsy.display.gains"), "0");
 }
 
+// DC Dimming Emulation holds the panel's backlight: its row goes while Nano shows on a monitor.
+TEST_F(GammaTableTest, TheDcDimmingRowIsTheBuiltInPanels) {
+    std::unique_ptr<nanoplat::Display> d = home();
+    EXPECT_EQ(propOr("sys.thimsy.display.dcdimming"), "1");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    rec.crtcs = {{32, false}};
+    ASSERT_TRUE(followRoute());
+    EXPECT_EQ(propOr("sys.thimsy.display.gains"), "1");  // Night Light works on the monitor
+    EXPECT_EQ(propOr("sys.thimsy.display.dcdimming"), "0");
+    property_set("sys.thimsy.display.output", "panel");
+    rec.crtcs = {{32, true}};
+    ASSERT_TRUE(followRoute());
+    EXPECT_EQ(propOr("sys.thimsy.display.dcdimming"), "1");
+    d.reset();
+    put(dir_ / "device.json", "{\"panels\": {\"gamma_table\": false}}");
+    d = home();
+    EXPECT_EQ(propOr("sys.thimsy.display.dcdimming"), "0");
+}
+
 TEST_F(GammaTableTest, OneTableOnceTheRowsRest) {
     property_set("persist.thimsy.night_display.activated", "1");
     property_set("persist.gammaos.nano.display.saturation", "50");  // kept from another device: not applied
@@ -1986,6 +2036,7 @@ TEST_F(GammaTableTest, ARefusedTableHidesTheRows) {
     std::unique_ptr<nanoplat::Display> d = home();
     EXPECT_EQ(after(0), Sets());
     EXPECT_EQ(propOr("sys.thimsy.display.gains"), "0");
+    EXPECT_EQ(propOr("sys.thimsy.display.dcdimming"), "0");
     EXPECT_EQ(brightness(), "25");  // not held at the floor with nothing to dim the picture
     EXPECT_NE(file().find("\ngains 1.000000000 1.000000000 1.000000000\ndim 1.000000000\n"), std::string::npos) << file();
     card.refuseProp = 0;
@@ -2053,6 +2104,49 @@ TEST_F(GammaTableTest, ASleepLeavesTheTable) {
     EXPECT_EQ(after(300), Sets());
 }
 
+// A launch: the dim leaves the table and the backlight goes to the level first; Night Light stays.
+TEST_F(GammaTableTest, TheDcDimGoesBeforeTheCardDoes) {
+    backlight(255, 25);
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    property_set("persist.thimsy.night_display.activated", "1");
+    std::unique_ptr<nanoplat::Display> d = home();
+    EXPECT_EQ(after(0), (Sets{"32:202=blob"}));
+    EXPECT_EQ(brightness(), "64");
+    card.sets.clear();
+    atSet.clear();
+    ASSERT_TRUE(d->releaseForChild());
+    EXPECT_EQ(card.sets, (Sets{"32:202=0", "32:202=blob"}));
+    EXPECT_EQ(atSet, (Sets{"25", "25"}));
+    EXPECT_EQ(brightness(), "25");
+    EXPECT_EQ(lastGreen(), (uint16_t)lround(0.748795235 * 65535));
+    EXPECT_NE(file().find("\ngains 1.000000000 0.748795235 0.509417025\ndim 1.000000000\n"), std::string::npos) << file();
+    // Back at the home it is dimmed again, never brighter on the way.
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(after(0), (Sets{"32:202=0", "32:202=blob"}));
+    EXPECT_EQ(atSet, (Sets{"25", "25"}));
+    EXPECT_EQ(brightness(), "64");
+    // A level set just before the launch, not presented yet: it stays as it was set.
+    level(38);
+    card.sets.clear();
+    atSet.clear();
+    ASSERT_TRUE(d->releaseForChild());
+    EXPECT_EQ(atSet, (Sets{"38", "38"}));
+    EXPECT_EQ(brightness(), "38");
+}
+
+// Above the floor nothing is dimmed, so a launch sets nothing.
+TEST_F(GammaTableTest, NoDcDimNothingToTakeOff) {
+    backlight(255, 128);
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    property_set("persist.thimsy.night_display.activated", "1");
+    std::unique_ptr<nanoplat::Display> d = home();
+    EXPECT_EQ(after(0), (Sets{"32:202=blob"}));
+    card.sets.clear();
+    ASSERT_TRUE(d->releaseForChild());
+    EXPECT_EQ(card.sets, Sets());
+    EXPECT_EQ(brightness(), "128");
+}
+
 // No backlight takes the floor: no dimming on top of the low level.
 TEST_F(GammaTableTest, NoBacklightNoDcDim) {
     property_set("persist.gammaos.dcdimmingemulation", "1");
@@ -2066,14 +2160,19 @@ TEST_F(GammaTableTest, NoBacklightNoDcDim) {
 
 class OverlayColourTest : public GammaTableTest {
  protected:
-    // As the home leaves it at a launch: the level 25 of 255 held at the floor, and its dim in the file.
-    void leftByTheHome() {
-        backlight(255, 64);
+    // At a launch with DC dimming on: the level `shown` of 255 on the backlight, the picture undimmed.
+    void leftByTheHome(int shown = 25) {
+        backlight(255, shown);
         property_set("persist.gammaos.dcdimmingemulation", "1");
         property_set("sys.thimsy.display.backlight", "25/255");
         property_set("sys.thimsy.display.gains", "1");
         property_set("sys.thimsy.display.colour", "0");
         property_set("sys.thimsy.display.shown", "panel");
+        put(dir_ / "colour", colourFileText(android::nanocolour::Settings()));
+    }
+    // An overlay that ended during the game: the same level held at the floor (64), its dim in the file.
+    void leftByAnOverlay() {
+        leftByTheHome(64);
         android::nanocolour::Settings s;
         s.dim = pow((25.0 / 255.0) / 0.25, 1.0 / 2.2);
         put(dir_ / "colour", colourFileText(s));
@@ -2120,8 +2219,27 @@ TEST_F(OverlayColourTest, NightLightDuringTheGame) {
     EXPECT_NE(file().find("\nmatrix 0.615500000 "), std::string::npos) << file();
 }
 
-TEST_F(OverlayColourTest, TheSessionsBrightnessStepKeepsTheFloor) {
+// The hook linked: the picture is dimmed, then the backlight goes up. The overlay's own start, which sets
+// the plain level, does not end that.
+TEST_F(OverlayColourTest, AGameWithTheHookIsDimmedAgain) {
     leftByTheHome();
+    std::unique_ptr<nanoplat::Display> d = overlay();
+    EXPECT_EQ(tick(0), 300);
+    EXPECT_TRUE(dimIs(0)) << file();
+    EXPECT_EQ(tick(300), 100);
+    EXPECT_TRUE(dimIs(25.0 / 255.0)) << file();
+    EXPECT_EQ(brightness(), "25");
+    tick(99);
+    EXPECT_EQ(brightness(), "25");
+    EXPECT_EQ(tick(1), 100);  // the first look, 500 ms after the start
+    EXPECT_EQ(brightness(), "64");
+    put(dir_ / "backlight/panel/brightness", "25\n");
+    tick(100);
+    EXPECT_EQ(brightness(), "64");
+}
+
+TEST_F(OverlayColourTest, TheSessionsBrightnessStepKeepsTheFloor) {
+    leftByAnOverlay();
     std::unique_ptr<nanoplat::Display> d = overlay();
     tick(300);
     EXPECT_TRUE(dimIs(25.0 / 255.0)) << file();  // right already
@@ -2149,7 +2267,7 @@ TEST_F(OverlayColourTest, TheSessionsBrightnessStepKeepsTheFloor) {
 
 // The overlay's own start sets the backlight to the level, below the floor the picture is dimmed for.
 TEST_F(OverlayColourTest, TheFloorIsPutBackAfterTheOverlaysStart) {
-    leftByTheHome();
+    leftByAnOverlay();
     std::unique_ptr<nanoplat::Display> d = overlay();
     tick(300);
     put(dir_ / "backlight/panel/brightness", "25\n");
@@ -2163,14 +2281,63 @@ TEST_F(OverlayColourTest, TheFloorIsPutBackAfterTheOverlaysStart) {
     EXPECT_EQ(overlayColourTick(), -1);  // the looks end
 }
 
+// Power pressed while a change waits: the session has turned the backlight off, and nothing lights it. The
+// change comes after the wake, with the hook's time counted anew.
+TEST_F(OverlayColourTest, ASleepKeepsTheScreenDark) {
+    leftByAnOverlay();
+    std::unique_ptr<nanoplat::Display> d = overlay();
+    tick(300);
+    tick(20000);  // the looks at the backlight are over
+    auto asleep = [&] {
+        property_set("sys.thimsy.power.state", "sleeping");
+        put(dir_ / "backlight/panel/brightness", "0\n");
+    };
+    auto awake = [&](int v) {  // as the session: the backlight as it was, then the state
+        put(dir_ / "backlight/panel/brightness", std::to_string(v) + "\n");
+        property_set("sys.thimsy.power.state", "awake");
+    };
+    // A row that rests: its table would take the backlight down to the level first.
+    property_set("persist.thimsy.night_display.activated", "1");
+    EXPECT_EQ(tick(0), 300);
+    const std::string before = file();
+    asleep();
+    EXPECT_EQ(tick(400), -1);
+    EXPECT_EQ(brightness(), "0");
+    EXPECT_EQ(file(), before);
+    awake(64);
+    EXPECT_EQ(tick(5000), 300);
+    EXPECT_EQ(file(), before);
+    EXPECT_EQ(tick(300), 100);
+    EXPECT_NE(file(), before);
+    EXPECT_EQ(brightness(), "25");
+    // The rise to the floor that waits for the hook, which the sleep stopped with the game.
+    asleep();
+    EXPECT_EQ(tick(1000), -1);
+    EXPECT_EQ(brightness(), "0");
+    awake(25);
+    EXPECT_EQ(tick(0), 100);
+    EXPECT_EQ(brightness(), "25");
+    EXPECT_EQ(tick(100), -1);
+    EXPECT_EQ(brightness(), "64");
+    // A row changed while asleep is taken up at the wake.
+    asleep();
+    property_set("persist.thimsy.night_display.activated", "0");
+    EXPECT_EQ(tick(1000), -1);
+    EXPECT_EQ(brightness(), "0");
+    awake(64);
+    EXPECT_EQ(tick(0), 300);
+    tick(300);
+    EXPECT_TRUE(dimIs(25.0 / 255.0)) << file();
+}
+
 // No hook in the game: nothing would dim the picture, so the backlight is the level itself.
 TEST_F(OverlayColourTest, NoHookNoFloor) {
     leftByTheHome();
     setHookLinked([] { return false; });
     std::unique_ptr<nanoplat::Display> d = overlay();
     tick(300);
-    EXPECT_TRUE(dimIs(25.0 / 255.0)) << file();  // what the home left needs no hook
-    EXPECT_EQ(brightness(), "64");
+    EXPECT_TRUE(dimIs(0)) << file();
+    EXPECT_EQ(brightness(), "25");
     step(38, 1);
     tick(0);
     tick(300);
@@ -2197,6 +2364,13 @@ TEST_F(OverlayColourTest, TheThreadFollowsTheKeys) {
     property_set("persist.thimsy.night_display.activated", "1");
     EXPECT_TRUE(compat_test::eventually(
         [&] { return file().find("\ngains 1.000000000 0.748795235 0.509417025\n") != std::string::npos; }))
+        << file();
+    // Asleep it waits for the wake, which wakes it as well.
+    property_set("sys.thimsy.power.state", "sleeping");
+    property_set("persist.thimsy.night_display.activated", "0");
+    property_set("sys.thimsy.power.state", "awake");
+    EXPECT_TRUE(compat_test::eventually(
+        [&] { return file().find("\ngains 1.000000000 1.000000000 1.000000000\n") != std::string::npos; }))
         << file();
     d.reset();
 }
