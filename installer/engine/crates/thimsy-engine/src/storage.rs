@@ -26,6 +26,7 @@
 //! `pending`: the next run credits to the installer exactly those that
 //! landed, and they keep refreshing.
 
+use crate::awake::Awake;
 use crate::catalog::Catalog;
 use crate::disk::FAT32_MAX_FILE;
 use crate::error::EngineError;
@@ -1343,6 +1344,8 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         same: &same_card,
     };
 
+    // Up to the last record write, at the end. A preview writes nothing.
+    let _awake = (!opts.dry_run).then(|| Awake::hold("Preparing storage", rep));
     let run = (|| -> Result<()> {
         rep.stage("storage_layout", "Preparing storage");
         same_card()?;
@@ -1543,6 +1546,59 @@ mod tests {
         // The record says what version it is.
         let text = std::fs::read_to_string(root.join(RECORD)).unwrap();
         assert!(text.contains("\"version\": 2"), "{text}");
+    }
+
+    #[test]
+    fn the_computer_stays_awake_while_storage_is_prepared() {
+        use crate::awake::test::{held, Span};
+        let (d, cat) = fixture();
+        let (_, _, o) = with_packin(d.path(), b"v1");
+        let (rep, span) = Span::reporter();
+        prepare(&cat, &o, &rep).unwrap();
+        for name in ["storage_layout", "storage_copy", "Preparing storage"] {
+            assert_eq!(span.at(name), Some(true), "{name}");
+        }
+        assert!(!held());
+    }
+
+    #[test]
+    fn a_storage_preview_never_asks_to_stay_awake() {
+        use crate::awake::test::{asked, Span};
+        let (d, cat) = fixture();
+        let (_, _, mut o) = with_packin(d.path(), b"v1");
+        o.dry_run = true;
+        let before = asked();
+        let (rep, span) = Span::reporter();
+        prepare(&cat, &o, &rep).unwrap();
+        assert_eq!(span.at("storage_copy"), Some(false));
+        assert_eq!(asked(), before);
+    }
+
+    /// Passes events on, and takes the card out when the first step starts.
+    struct CardTakenOut {
+        root: PathBuf,
+        sink: std::sync::Arc<dyn crate::events::Sink>,
+    }
+    impl crate::events::Sink for CardTakenOut {
+        fn emit(&self, event: &crate::events::Event) {
+            self.sink.emit(event);
+            if matches!(event, crate::events::Event::Stage { .. }) {
+                let _ = std::fs::remove_dir_all(&self.root);
+            }
+        }
+    }
+
+    #[test]
+    fn storage_that_fails_lets_the_computer_sleep_again() {
+        use crate::awake::test::{held, Span};
+        let (d, cat) = fixture();
+        let (root, _, o) = with_packin(d.path(), b"v1");
+        let (rep, span) = Span::reporter();
+        let rep = rep.wrapped(|sink| std::sync::Arc::new(CardTakenOut { root, sink }));
+        let err = prepare(&cat, &o, &rep).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged, "{err:#}");
+        assert_eq!(span.at("storage_layout"), Some(true));
+        assert!(!held());
     }
 
     #[test]

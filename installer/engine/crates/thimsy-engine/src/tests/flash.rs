@@ -543,12 +543,43 @@ fn a_loader_is_found_by_its_id_only() {
 
 #[test]
 fn unlock_routes() {
+    let asked = crate::awake::test::asked;
+    let before = asked();
     let c = Catalog::bundled().unwrap();
     let rep =
         crate::events::Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
     let err = flash::unlock(&c, "anbernic-rg-cube", &rep).unwrap_err();
     assert_eq!(crate::error::code_of(&err).0, crate::Code::UnlockGuided);
     flash::unlock(&c, "anbernic-rg557", &rep).unwrap(); // route none
+    // Neither writes anything: the computer may sleep.
+    assert_eq!(asked(), before);
+}
+
+/// Held while fastboot runs, not while the player is only told what to do.
+#[cfg(unix)]
+#[test]
+fn the_computer_stays_awake_during_an_unlock() {
+    use crate::awake::test::{held, Span};
+    use std::os::unix::fs::PermissionsExt;
+    let c = Catalog::bundled().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    crate::tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = Some(dir.path().to_path_buf()));
+    let unlock = |script: &str| {
+        let exe = dir.path().join("fastboot");
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (rep, span) = Span::reporter();
+        let r = flash::unlock(&c, "retroid-pocket-4-pro", &rep);
+        assert_eq!(span.at("confirm_unlock"), Some(false));
+        assert_eq!(span.at("unlocking"), Some(true));
+        assert!(!held());
+        r
+    };
+    unlock("#!/bin/sh\necho unlocking\n").unwrap();
+    // The device said no: let go all the same.
+    let err = unlock("#!/bin/sh\necho unlocking\nexit 1\n").unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, crate::Code::ToolFailed);
+    crate::tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = None);
 }
 
 #[test]

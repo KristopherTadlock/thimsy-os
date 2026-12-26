@@ -122,6 +122,25 @@ The first event of a logged run is `log_file` with its path (without
   next step and for the error, result and `Finished:` lines, with a note
   that lines are missing. `clean` never removes logs.
 
+### Keeping the computer awake
+
+While it writes to a device or a card, the engine keeps the computer from
+going to sleep by itself: the whole run of `spd_dump` in `flash` (it also
+waits for the device, for a limited time, and reads the backups first),
+`fastboot` in `unlock`, `sdcard-write` from the first byte erased to the end
+of its check, and `storage` while it writes. Not a build, a download, a dry
+run or the checks before the first write.
+
+- Windows: `SetThreadExecutionState` on the thread that runs the step.
+  macOS: `caffeinate`. Linux: `systemd-inhibit`, and `gnome-session-inhibit`
+  for GNOME, those that are installed.
+- It ends with the step: done, failed or stopped, and also when the engine
+  is killed.
+- When it can't be asked for, the log says so (one `info` line) and the step
+  goes on. The app needs to do nothing.
+- The screen may go dark. Closing a laptop's lid or choosing Sleep still
+  puts the computer to sleep.
+
 ### When the last line is a `result`
 
 - `build`, `flash`, `unlock`, `drivers`, `clean`, `sdcard-write`,

@@ -3,6 +3,7 @@
 //! PAC, with the vendor's NV and calibration partitions backed up and never
 //! written.
 
+use crate::awake::Awake;
 use crate::catalog::{Catalog, Device};
 use crate::error::{Code, EngineError};
 use crate::events::Reporter;
@@ -2346,7 +2347,11 @@ impl SpdRun<'_> {
             }
             self.written(n, &mut after, &mut watch.borrow_mut(), flash_dir, rep)
         };
+        // One run of spd_dump waits for the device, reads the backups, writes,
+        // reads back and restarts it.
+        let awake = Awake::hold("Installing Thimsy", rep);
         let ran = tools::run_answering(inv, flash_dir, rep, on_line, approve);
+        drop(awake);
         let connected = connected.get();
         let (watch, after) = (watch.into_inner(), after.into_inner());
         let ran = ran.and_then(|()| watch.finish());
@@ -2424,6 +2429,8 @@ pub fn unlock(cat: &Catalog, device: &str, rep: &Reporter) -> Result<()> {
                 stdin: vec![],
                 answer_prompt: None,
             };
+            // The device erases itself when it's unlocked.
+            let _awake = Awake::hold("Installing Thimsy", rep);
             tools::run(&inv, Path::new("."), rep, |_| Ok(()))
         }
         _ => Err(EngineError::new(

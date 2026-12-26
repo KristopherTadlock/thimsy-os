@@ -1,4 +1,5 @@
 //! Cross-module unit tests on synthetic firmware.
+mod awake;
 mod bl31_cli;
 mod build;
 mod catalog;

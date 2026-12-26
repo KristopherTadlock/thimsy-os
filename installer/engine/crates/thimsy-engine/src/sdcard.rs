@@ -12,6 +12,7 @@
 //! is written, and the target must pass [`check_target`] (never a system
 //! disk, never a partition, size confirmed by the caller).
 
+use crate::awake::Awake;
 use crate::error::EngineError;
 use crate::{Code, Reporter};
 use anyhow::{bail, Context, Result};
@@ -855,6 +856,8 @@ pub fn write_linux_card(
     // finalize_linux_card reads this too, but only once the card is erased.
     kept_library(disk, games_first, games_last)?;
 
+    // From the first byte erased to the last one read back.
+    let _awake = Awake::hold("Writing the card", rep);
     rep.stage("write_card", "Writing the card");
     let image_sha256 = stream_image(
         image,
@@ -2080,6 +2083,82 @@ pub(crate) mod tests {
         disk.seek(SeekFrom::Start(0)).unwrap();
         disk.read_exact(&mut head).unwrap();
         assert!(head.iter().all(|&b| b == 0xa5));
+    }
+
+    /// Held from the first byte erased to the last one read back, not while
+    /// the image is only read.
+    #[test]
+    fn the_computer_stays_awake_while_the_card_is_written_and_checked() {
+        use crate::awake::test::{held, Span};
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let (mut image, mut disk, sha) = image_and_used_card(d.path());
+        let (rep, span) = Span::reporter();
+        let unchanged = || {
+            assert!(!held());
+            Ok(())
+        };
+        write_linux_card(
+            &mut image,
+            &mut disk,
+            128 * MIB,
+            Some(&sha),
+            &unchanged,
+            &rep,
+        )
+        .unwrap();
+        assert_eq!(span.at("Checking the image"), Some(false));
+        for name in ["write_card", "Writing the card", "verify_card"] {
+            assert_eq!(span.at(name), Some(true), "{name}");
+        }
+        assert_eq!(span.at("Checking the card"), Some(true));
+        assert!(!held());
+    }
+
+    #[test]
+    fn a_card_write_that_fails_lets_the_computer_sleep_again() {
+        use crate::awake::test::{held, Span};
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let (mut image, _, sha) = image_and_used_card(d.path());
+        // Opened for reading only: the first write fails.
+        let mut disk = File::open(d.path().join("card.img")).unwrap();
+        let (rep, span) = Span::reporter();
+        let err = write_linux_card(
+            &mut image,
+            &mut disk,
+            128 * MIB,
+            Some(&sha),
+            &|| Ok(()),
+            &rep,
+        )
+        .unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::WriteFailed, "{err:#}");
+        assert_eq!(span.at("write_card"), Some(true));
+        assert!(!held());
+    }
+
+    #[test]
+    fn a_card_write_refused_before_it_starts_never_asks_to_stay_awake() {
+        use crate::awake::test::asked;
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let (mut image, mut disk, _) = image_and_used_card(d.path());
+        let other = "0".repeat(64);
+        let before = asked();
+        write_linux_card(
+            &mut image,
+            &mut disk,
+            128 * MIB,
+            Some(&other),
+            &|| Ok(()),
+            &rep(),
+        )
+        .unwrap_err();
+        assert_eq!(asked(), before);
     }
 
     /// An old library survives a whole write, and is the games drive.

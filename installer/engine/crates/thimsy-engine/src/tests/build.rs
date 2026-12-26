@@ -1688,6 +1688,108 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = None);
 }
 
+/// The computer is held awake while spd_dump runs and at no other time,
+/// however the run ends.
+#[cfg(unix)]
+#[test]
+fn the_computer_stays_awake_only_while_spd_dump_runs() {
+    use crate::awake::test::{asked, held, Span, REFUSES};
+    use crate::events::Sink;
+    use crate::tools;
+
+    /// Passes events on; the app is gone once the device has answered.
+    struct AppGoes(Arc<dyn Sink>);
+    impl Sink for AppGoes {
+        fn emit(&self, event: &Event) {
+            self.0.emit(event);
+            if matches!(event, Event::Stage { stage, .. } if stage == "flash") {
+                tools::test::PARENT_GONE.with(|g| g.set(true));
+            }
+        }
+    }
+
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let before = asked();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    assert_eq!(asked(), before, "a build may be interrupted");
+    let job_dir = job::job_dir(&ws, "testdev", "heavy");
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fake-tools");
+    tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = Some(fake));
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
+    let log = fx.dir.path().join("spd.log");
+    // One install: how it ended, and how often the computer was asked.
+    let install = |rep: &Reporter, fault: &[(&str, &str)], dry_run: bool| {
+        let mut env = vec![("FAKE_SPD_LOG".to_string(), log.display().to_string())];
+        env.extend(fault.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        tools::test::ENV.with(|e| *e.borrow_mut() = env);
+        let o = flash::FlashOptions {
+            job: job_dir.clone(),
+            mode: flash::Mode::Full,
+            dry_run,
+            host: Host::Linux,
+        };
+        let before = asked();
+        let r = flash::flash(&fx.catalog, &o, rep);
+        assert!(!held(), "still held: {fault:?}");
+        (r, asked() - before)
+    };
+
+    // Done: from the wait for the device to its restart, not while the
+    // image is checked or the player reads how to connect the device.
+    let (rep, span) = Span::reporter();
+    let (r, times) = install(&rep, &[], false);
+    r.unwrap();
+    assert_eq!(times, 1);
+    for name in ["Checking the image", "enter_download_mode"] {
+        assert_eq!(span.at(name), Some(false), "{name}");
+    }
+    for name in ["flash", "Wrote super", "verify", "reboot"] {
+        assert_eq!(span.at(name), Some(true), "{name}");
+    }
+
+    // The device never shows up.
+    let (rep, _) = Span::reporter();
+    let (r, times) = install(&rep, &[("FAKE_SPD_NO_DEVICE", "1")], false);
+    let code = crate::error::code_of(&r.unwrap_err()).0;
+    assert_eq!((code, times), (Code::DeviceNotFound, 1));
+
+    // It breaks off in the middle of a write.
+    let (rep, span) = Span::reporter();
+    let (r, times) = install(&rep, &[("FAKE_SPD_SHORT_WRITE", "vendor_boot_b")], false);
+    let err = format!("{:#}", r.unwrap_err());
+    assert!(err.contains("stopped partway"), "{err}");
+    assert_eq!((span.at("flash"), times), (Some(true), 1));
+
+    // Stopped: the app went away before the first write.
+    let (rep, span) = Span::reporter();
+    let rep = rep.wrapped(|sink| Arc::new(AppGoes(sink)));
+    let (r, times) = install(&rep, &[], false);
+    tools::test::PARENT_GONE.with(|g| g.set(false));
+    let code = crate::error::code_of(&r.unwrap_err()).0;
+    assert_eq!((code, times), (Code::Cancelled, 1));
+    assert_eq!(span.at("flash"), Some(true));
+
+    // A dry run writes nothing.
+    let (rep, _) = Span::reporter();
+    let (r, times) = install(&rep, &[], true);
+    r.unwrap();
+    assert_eq!(times, 0);
+
+    // A computer that can't be asked is no reason not to install.
+    REFUSES.with(|r| r.set(true));
+    let (rep, span) = Span::reporter();
+    let (r, times) = install(&rep, &[], false);
+    assert_eq!(r.unwrap().restarted, Some(true));
+    assert_eq!((span.at("flash"), times), (Some(false), 1));
+    REFUSES.with(|r| r.set(false));
+
+    tools::test::ENV.with(|e| e.borrow_mut().clear());
+    tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = None);
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = None);
+}
+
 /// What was written is read back before the device restarts: right, wrong
 /// once, wrong twice, and when it can't be read or the restart fails.
 #[cfg(unix)]
