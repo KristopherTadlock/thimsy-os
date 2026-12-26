@@ -14,16 +14,17 @@
 //
 // The controls are nano-144's browser controls' pointer half (README "Browser controls"; gammapad's
 // own MouseMode.cpp is not in this repo):
-//   - the right stick moves the pointer (Stick Speed, px per 16 ms at full tilt, squared response);
+//   - the right stick moves the pointer (Stick Speed, px per 16 ms at full tilt, by the square of the tilt);
 //     on a device whose own pad has only a left stick, that one does too (a right stick is then a
 //     controller's). A device with no stick (the RG ARC) has a controller's two, as Android has them;
 //   - the d-pad moves it too (D-Pad Speed), faster the longer it is held, up to Boost (1.5x to 4x)
 //     after 1 s (on a device with no stick also with D-Pad to Analog on: Router::builtInXform);
-//   - the left stick scrolls (Scroll Speed, wheel notches a second at full tilt), where it does not
-//     move the pointer;
+//   - the left stick scrolls (Scroll Speed, tenths of a wheel notch per 16 ms at full tilt), where it does
+//     not move the pointer;
 //   - the bottom face button and R2 are the left button, the left face button and L2 the right one
 //     (each held to drag).
-// Those inputs leave Thimsy Gamepad while it is on; every other button still reaches the game.
+// Those inputs leave Thimsy Gamepad while it is on; every other button still reaches the game. The sticks'
+// dead zones, their curve and Scroll Speed's unit are those of gammapad's MouseMode.cpp.
 //
 // Pure: Thimsy Gamepad's output events in (Router::emitPad), what the game and the mouse get out, and
 // the motion on a 16 ms tick while something moves. A switch in either direction is clean for the
@@ -63,7 +64,9 @@ class MouseMode {
     static constexpr int64_t kTickNs = 16000000;        // the pointer's step
     static constexpr int64_t kComboNs = 2000000000;     // Select + R1 held
     static constexpr int64_t kBoostRampNs = 1000000000; // the d-pad reaches Boost
-    static constexpr double kDeadZone = 0.2;            // of a stick's half range
+    // Dead zones, of each axis' half range (gammapad's).
+    static constexpr double kPointerDeadZone = 4096.0 / 32767.0;
+    static constexpr double kWheelDeadZone = 6000.0 / 32767.0;
 
     // Thimsy Gamepad's layout (its axes' ranges). rightStick: the right stick is the pointer and the left
     // one scrolls; false on a device whose own pad has only a left stick, which is the pointer as well.
@@ -85,7 +88,7 @@ class MouseMode {
     void follow(const std::vector<OutEvent>& evs);
 
     // Player 1's key edges (the key hook's): the combo. allowed: Controller Bindings on and a game in
-    // front.
+    // front, with no menu of Nano's over it. The press that completes the combo must be one that is allowed.
     void comboKeys(const std::vector<KeyEdge>& edges, bool allowed, int64_t nowNs);
     // Keys that left without being let go (their pad went, or is another player's now): no longer held here,
     // so a new press of the other button does not finish the combo.
@@ -109,6 +112,7 @@ class MouseMode {
     };
     double stickPart(uint16_t code) const;   // -1..1, from rest
     double triggerPart(uint16_t code) const; // 0..1
+    bool pushed(uint16_t x, uint16_t y, double deadZone) const;  // a stick, on either axis
     void setButton(uint16_t button, uint16_t source, bool down, std::vector<OutEvent>* out);
     void clickFromKey(uint16_t code, bool down, std::vector<OutEvent>* out);
     void clickFromTrigger(uint16_t code, std::vector<OutEvent>* out);

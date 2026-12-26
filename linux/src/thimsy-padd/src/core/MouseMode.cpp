@@ -108,6 +108,10 @@ double MouseMode::triggerPart(uint16_t code) const {
     return std::max(0.0, std::min(1.0, double(a.value - a.min) / double(a.max - a.min)));
 }
 
+bool MouseMode::pushed(uint16_t x, uint16_t y, double deadZone) const {
+    return std::fabs(stickPart(x)) > deadZone || std::fabs(stickPart(y)) > deadZone;
+}
+
 bool MouseMode::dpadHeld() const {
     for (uint16_t k : held_) {
         if (isDpadKey(k) && !suppressed_.count(k)) return true;
@@ -122,10 +126,8 @@ void MouseMode::dpadChanged(int64_t nowNs) {
 
 bool MouseMode::moving() const {
     if (!active_) return false;
-    auto beyond = [this](uint16_t x, uint16_t y) {
-        return std::hypot(stickPart(x), stickPart(y)) > kDeadZone;
-    };
-    return dpadHeld() || beyond(ABS_RX, ABS_RY) || beyond(ABS_X, ABS_Y);
+    return dpadHeld() || pushed(ABS_RX, ABS_RY, kPointerDeadZone) ||
+           pushed(ABS_X, ABS_Y, rightStick_ ? kWheelDeadZone : kPointerDeadZone);
 }
 
 void MouseMode::setButton(uint16_t button, uint16_t source, bool down, std::vector<OutEvent>* out) {
@@ -302,17 +304,20 @@ void MouseMode::follow(const std::vector<OutEvent>& evs) {
 }
 
 void MouseMode::comboKeys(const std::vector<KeyEdge>& edges, bool allowed, int64_t nowNs) {
+    bool pressed = false;  // Select or R1, in this report
     for (const KeyEdge& e : edges) {
         if (e.code == BTN_SELECT) selectHeld_ = e.down;
         else if (e.code == BTN_TR) r1Held_ = e.down;
+        else continue;
+        pressed = pressed || e.down;
     }
-    if (selectHeld_ && r1Held_ && allowed) {
-        if (comboSince_ < 0) {
-            comboSince_ = nowNs;
-            comboFired_ = false;
-        }
-    } else {
+    if (!selectHeld_ || !r1Held_ || !allowed) {
         comboSince_ = -1;
+        comboFired_ = false;
+    } else if (pressed) {
+        // Only a press starts the hold: with both held since before it was allowed (in the Quick Menu, at the
+        // home), another button's edge does not.
+        comboSince_ = nowNs;
         comboFired_ = false;
     }
 }
@@ -335,13 +340,13 @@ void MouseMode::tick(int64_t nowNs, std::vector<OutEvent>* out) {
     if (!active_ || nextStep_ < 0 || nowNs < nextStep_) return;
     double dx = 0, dy = 0, dw = 0, dh = 0;
     auto pointer = [&](uint16_t xc, uint16_t yc) {
+        if (!pushed(xc, yc, kPointerDeadZone)) return;
+        // The square of the tilt from the centre, not from the dead zone's edge: from there the smallest
+        // push would take seconds to move one pixel.
         const double x = stickPart(xc), y = stickPart(yc);
         const double r = std::hypot(x, y);
-        if (r <= kDeadZone) return;
-        const double m = std::min(1.0, (r - kDeadZone) / (1.0 - kDeadZone));
-        const double speed = cfg_.stickSpeed * m * m;
-        dx += speed * x / r;
-        dy += speed * y / r;
+        dx += cfg_.stickSpeed * r * x;
+        dy += cfg_.stickSpeed * r * y;
     };
     pointer(ABS_RX, ABS_RY);
     if (!rightStick_) pointer(ABS_X, ABS_Y);
@@ -364,13 +369,9 @@ void MouseMode::tick(int64_t nowNs, std::vector<OutEvent>* out) {
     }
     if (rightStick_) {
         const double x = stickPart(ABS_X), y = stickPart(ABS_Y);
-        const double r = std::hypot(x, y);
-        if (r > kDeadZone) {
-            const double m = std::min(1.0, (r - kDeadZone) / (1.0 - kDeadZone));
-            const double perStep = cfg_.scrollSpeed * m * double(kTickNs) / 1e9;
-            dw += -perStep * y / r;  // the stick pushed up scrolls up
-            dh += perStep * x / r;
-        }
+        const double full = cfg_.scrollSpeed / 10.0;
+        if (std::fabs(y) > kWheelDeadZone) dw -= full * y;  // the stick pushed up scrolls up
+        if (std::fabs(x) > kWheelDeadZone) dh += full * x;
     }
     fx_ += dx;
     fy_ += dy;

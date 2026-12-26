@@ -187,11 +187,10 @@ TEST(MouseMode, TheRightStickMovesThePointer) {
     m.tick(116 * kMs, &out);
     EXPECT_TRUE(out.empty());
     EXPECT_EQ(m.nextDeadlineNs(), -1);
-    // Half tilt is slower than half speed (the squared response), and up is negative Y.
+    // Half tilt is a quarter of the speed (the square of the tilt), and up is negative Y.
     filtered(m, batch({abs(ABS_RX, 0), abs(ABS_RY, kStickMin / 2)}), 200);
     std::map<uint16_t, int> t = steps(m, 200, 200 + 15 * 16);
-    EXPECT_LT(t[REL_Y], 0);
-    EXPECT_GT(t[REL_Y], -16 * 6);
+    EXPECT_EQ(t[REL_Y], -16 * 3);
     EXPECT_EQ(t.count(REL_X), 0u);
 }
 
@@ -216,8 +215,24 @@ TEST(MouseMode, TheLeftStickScrolls) {
     filtered(m, batch({abs(ABS_Y, kStickMin)}), 0);  // up
     std::map<uint16_t, int> t = steps(m, 0, 1000);
     EXPECT_EQ(t.count(REL_X) + t.count(REL_Y), 0u);
-    EXPECT_GE(t[REL_WHEEL], 3);  // Scroll Speed 4: about 4 notches a second
-    EXPECT_LE(t[REL_WHEEL], 4);
+    EXPECT_EQ(t[REL_WHEEL], 25);  // Scroll Speed 4: 0.4 of a notch in each of 63 steps
+}
+
+// A small push past the dead zone shows at once. With the speed counted from a 20 % dead zone's edge, a stick
+// at 21 % took 8 s to move the pointer one pixel and 20 s to turn the wheel one notch.
+TEST(MouseMode, ASlightTiltIsNotLost) {
+    MouseMode m = on();
+    filtered(m, batch({abs(ABS_RX, 4000), abs(ABS_Y, 5900)}), 0);  // inside both dead zones: at rest
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    filtered(m, batch({abs(ABS_RX, 5000)}), 0);
+    std::map<uint16_t, int> t = steps(m, 0, 48);
+    EXPECT_EQ(t[REL_X], 1);
+    EXPECT_EQ(t.count(REL_WHEEL), 0u);
+    MouseMode w = on();
+    filtered(w, batch({abs(ABS_Y, 6100)}), 0);
+    t = steps(w, 0, 208);
+    EXPECT_EQ(t[REL_WHEEL], -1);
+    EXPECT_EQ(t.count(REL_X) + t.count(REL_Y), 0u);
 }
 
 TEST(MouseMode, OneStickIsThePointer) {
@@ -253,6 +268,23 @@ TEST(MouseMode, TheComboHeldTwoSeconds) {
     // Not allowed (Controller Bindings off, or no game): nothing.
     m.comboKeys({{BTN_TR, true}}, false, 4000 * kMs);
     EXPECT_FALSE(m.takeToggle(7000 * kMs));
+}
+
+// Another button's press or release neither starts the hold again nor ends it.
+TEST(MouseMode, OtherButtonsLeaveTheComboAlone) {
+    MouseMode m;
+    m.configure(twoSticks(), true);
+    m.comboKeys({{BTN_SELECT, true}, {BTN_TR, true}}, false, 0);  // held before it was allowed
+    m.comboKeys({{BTN_SOUTH, true}}, true, 100 * kMs);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    EXPECT_FALSE(m.takeToggle(5000 * kMs));
+    m.comboKeys({{BTN_SELECT, false}}, true, 5100 * kMs);
+    m.comboKeys({{BTN_SELECT, true}}, true, 5200 * kMs);
+    m.comboKeys({{BTN_SOUTH, false}}, true, 6000 * kMs);
+    EXPECT_EQ(m.nextDeadlineNs(), 7200 * kMs);
+    EXPECT_TRUE(m.takeToggle(7200 * kMs));
+    m.comboKeys({{BTN_SOUTH, true}}, true, 7300 * kMs);
+    EXPECT_FALSE(m.takeToggle(9900 * kMs));  // once per hold
 }
 
 // A pad that goes with a button of the combo held lets nobody finish it with the other button.
@@ -575,8 +607,8 @@ TEST(RouterMouseMode, AControllersSticksPointAndScrollOnAHandheldWithNone) {
     send(&a, EV_ABS, ABS_RX, 0, 20);
     a.host.calls.clear();
     send(&a, EV_ABS, ABS_Y, kStickMax, 30);
-    // Scroll Speed 4: a notch about every 16 steps.
-    for (int step = 0; step <= 16; ++step) a.router->tick((30 + 16 * step) * kMs);
+    // Scroll Speed 4: a notch about every third step.
+    for (int step = 0; step <= 3; ++step) a.router->tick((30 + 16 * step) * kMs);
     EXPECT_TRUE(a.host.has("mouse REL_WHEEL -1"));
     for (const std::string& c : a.host.calls) EXPECT_NE(c.compare(0, 11, "mouse REL_Y"), 0) << c;
 }
@@ -755,4 +787,51 @@ TEST(RouterMouseMode, ControllerBindingsOffDuringTheComboStaysOff) {
     EXPECT_EQ(a.host.store[pp::kMouseActiveKey], "0");
     a.set(pp::kBindingsKey, "1", 3000);
     EXPECT_FALSE(a.router->mouse().active());
+}
+
+// In the Quick Menu, Select and R1 are the menu's: Mouse Mode turned on behind it, and the game had lost its
+// sticks and buttons when the menu closed.
+TEST(RouterMouseMode, TheComboDoesNothingInTheQuickMenu) {
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 50 * kMs));
+    a.key(BTN_SELECT, 1, 100);
+    a.key(BTN_TR, 1, 100);
+    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
+    a.router->tick(2100 * kMs);
+    EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
+    // Closed with both still held: nothing, also when the button that closed it is let go only now or another one
+    // is pressed; pressed again, it works.
+    a.key(BTN_EAST, 1, 2900);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 3000 * kMs));
+    a.key(BTN_EAST, 0, 3100);
+    a.key(BTN_SOUTH, 1, 3200);
+    a.key(BTN_SOUTH, 0, 3300);
+    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
+    a.router->tick(6000 * kMs);
+    EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
+    EXPECT_FALSE(a.router->mouse().active());
+    a.key(BTN_TR, 0, 6100);
+    a.key(BTN_TR, 1, 6200);
+    a.router->tick(8200 * kMs);
+    EXPECT_EQ(a.host.store[pp::kMouseActiveKey], "1");
+    EXPECT_TRUE(a.router->mouse().active());
+}
+
+// The menu opened during the hold: the hold's end changes nothing, with Mouse Mode off or on.
+TEST(RouterMouseMode, TheQuickMenuOpenedDuringTheComboEndsIt) {
+    for (const bool on : {false, true}) {
+        const std::string before = on ? "1" : "0";
+        Arc a;
+        a.set(pp::kStagePidKey, "4242", 1);
+        a.set(pp::kMouseActiveKey, before, 2);
+        a.key(BTN_SELECT, 1, 100);
+        a.key(BTN_TR, 1, 100);
+        ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 1000 * kMs));
+        a.router->tick(2100 * kMs);
+        ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 3000 * kMs));
+        a.router->tick(6000 * kMs);
+        EXPECT_EQ(a.host.store[pp::kMouseActiveKey], before);
+        EXPECT_EQ(a.router->mouse().active(), on);
+    }
 }
