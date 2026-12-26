@@ -8,9 +8,10 @@
  * once as an EGLImage on the game's display, is drawn over framebuffer 0 with premultiplied
  * blending (ONE, ONE_MINUS_SRC_ALPHA; the `path c` line tells Nano to render premultiplied), and
  * every piece of GL state the draw touches is read before and put back after, as MangoHud does.
- * It runs after path S2's shader, so the menu stays unshaded (2A.7). While path S1 shades at the
- * flip instead, the quad is drawn into S1's scanout buffer in the hook's own context after the
- * shader's last pass (tp_menu_quad_ring_locked). Cost: one quad per game frame, only while shown.
+ * It runs after path S2's shader, so the menu stays unshaded (2A.7). While the flip shows a buffer of
+ * the hook's own instead (S1's, or the turned copy's), the quad is drawn into that one, in the hook's
+ * own context, after the last pass (tp_menu_quad_ring_locked): neither shaded nor turned with the game,
+ * since Nano's buffer is the panel's way round already. Cost: one quad per game frame, only while shown.
  */
 #define _GNU_SOURCE
 
@@ -39,6 +40,9 @@ typedef struct {
 static quad_ctx s_ctx[QUAD_CTX];
 static int s_ctx_next;
 static int s_warned_api;
+/* Whether the last flip under the menu showed a buffer of the hook's own (known: there was one since the
+ * menu came up), and whether the quad is in the game's frame since its last swap. */
+static int s_flip_known, s_flip_owns, s_in_frame;
 
 static PFNEGLCREATEIMAGEKHRPROC p_create_image;
 static PFNEGLDESTROYIMAGEKHRPROC p_destroy_image;
@@ -58,7 +62,7 @@ void tp_menu_quad_drop_locked(int idx) {
     tp_menu_buf* b;
     if (idx < 0 || idx >= TP_MENU_BUFS) return;
     b = &tp_g.mk.bufs[idx];
-    if (b->image != EGL_NO_IMAGE_KHR && p_destroy_image && tp_g.dpy != EGL_NO_DISPLAY) p_destroy_image(tp_g.dpy, b->image);
+    if (b->image != EGL_NO_IMAGE_KHR && p_destroy_image) p_destroy_image(b->image_dpy, b->image);
     b->image = EGL_NO_IMAGE_KHR;
 }
 
@@ -67,6 +71,7 @@ void tp_menu_quad_forget_locked(void) {
     for (i = 0; i < TP_MENU_BUFS; i++) tp_menu_quad_drop_locked(i);
     memset(s_ctx, 0, sizeof(s_ctx)); /* the GL names went with the contexts */
     s_ctx_next = 0;
+    s_flip_known = s_flip_owns = s_in_frame = 0;
 }
 
 void tp_menu_quad_context_gone_locked(EGLContext ctx) {
@@ -79,7 +84,8 @@ static EGLImageKHR image_of(EGLDisplay dpy, int idx) {
     tp_menu_buf* b = &tp_g.mk.bufs[idx];
     EGLint a[32];
     int n = 0, fd = -1;
-    if (b->image != EGL_NO_IMAGE_KHR) return b->image;
+    if (b->image != EGL_NO_IMAGE_KHR && b->image_dpy == dpy) return b->image;
+    tp_menu_quad_drop_locked(idx); /* the hook's own display (hook.h's gl_dpy) and the game's are two */
     if (b->handle == 0 || tp_g.drm_fd < 0 || !entry_points()) return EGL_NO_IMAGE_KHR;
     if (drmPrimeHandleToFD(tp_g.drm_fd, b->handle, DRM_CLOEXEC, &fd) != 0) return EGL_NO_IMAGE_KHR;
     a[n++] = EGL_WIDTH;
@@ -102,6 +108,7 @@ static EGLImageKHR image_of(EGLDisplay dpy, int idx) {
     }
     a[n++] = EGL_NONE;
     b->image = p_create_image(dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, (EGLClientBuffer)NULL, a);
+    b->image_dpy = dpy;
     close(fd);
     return b->image;
 }
@@ -291,14 +298,15 @@ static quad_ctx* ctx_entry(EGLContext ctx, int es3) {
     return q;
 }
 
-/* The menu buffer's texture in this context, re-targeted when the buffer was made again. */
+/* The menu buffer's texture in this context, re-targeted when the buffer was made again. It keeps the
+ * buffer without the image, which is asked for only then. */
 static GLuint texture_of(quad_ctx* q, EGLDisplay dpy, int idx) {
     const tp_menu_buf* b = &tp_g.mk.bufs[idx];
-    EGLImageKHR img = image_of(dpy, idx);
-    if (img == EGL_NO_IMAGE_KHR) return 0;
-    if (q->tex[idx] == 0) glGenTextures(1, &q->tex[idx]);
-    glBindTexture(GL_TEXTURE_2D, q->tex[idx]);
     if (q->tex_gen[idx] != b->gen + 1) {
+        const EGLImageKHR img = image_of(dpy, idx);
+        if (img == EGL_NO_IMAGE_KHR) return 0;
+        if (q->tex[idx] == 0) glGenTextures(1, &q->tex[idx]);
+        glBindTexture(GL_TEXTURE_2D, q->tex[idx]);
         p_image_target_tex(GL_TEXTURE_2D, (GLeglImageOES)img);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -352,19 +360,51 @@ static int draw(EGLDisplay dpy, EGLContext ctx, int es3, GLuint fbo, int w, int 
 
 /* ---- The two places it runs ------------------------------------------------------------------- */
 
-int tp_menu_quad_leaves_to_flip(void) {
-    return tp_shade_on_fast() && tp_g.shade.path == TP_PATH_S1 && !tp_g.shade.owned_by_sdl && tp_g.chain != NULL;
+/* Whether the swap leaves the quad to the flip: as the last flip went. S1 and the turned copy can fail on
+ * every frame (a preset over the budget, no buffer the plane takes), and only the flip knows; before the
+ * menu's first one, what is expected of it. A change of the shader or the turn costs one frame at most. */
+static int leaves_to_flip(void) {
+    if (s_flip_known) return s_flip_owns;
+    return tp_turn_active() ||
+           (tp_shade_on_fast() && tp_g.shade.path == TP_PATH_S1 && !tp_g.shade.owned_by_sdl && tp_g.chain != NULL);
+}
+
+/* The menu is down: its next first frame starts from what is expected again. */
+static void quad_down(void) {
+    s_flip_known = 0;
+    tp_menu_quad_drawn(&tp_g.menu, -1);
+    tp_menu_drain_locked();
+}
+
+/* The hook's scanout buffer that fb_id names, with its size, or NULL: S1's, or the turned copy's. */
+static const tp_scanout* own_scanout(uint32_t fb_id, int* w, int* h) {
+    int i;
+    if (fb_id == 0) return NULL;
+    for (i = 0; i < tp_g.ring_count; i++) {
+        if (tp_g.ring[i].fb_id != fb_id) continue;
+        *w = (int)tp_g.ring_w;
+        *h = (int)tp_g.ring_h;
+        return &tp_g.ring[i];
+    }
+    for (i = 0; i < tp_g.turn_ring_count; i++) {
+        if (tp_g.turn_ring[i].fb_id != fb_id) continue;
+        *w = (int)tp_g.turn_w;
+        *h = (int)tp_g.turn_h;
+        return &tp_g.turn_ring[i];
+    }
+    return NULL;
 }
 
 void tp_menu_quad_swap_locked(EGLDisplay dpy, EGLSurface surface) {
     const int idx = tp_menu_quad_idx(&tp_g.menu);
     EGLContext ctx = eglGetCurrentContext();
     EGLint type = 0, version = 0, w = 0, h = 0;
+    s_in_frame = 0;
     if (idx < 0) {
-        tp_menu_quad_drawn(&tp_g.menu, -1);
-        tp_menu_drain_locked();
+        quad_down();
         return;
     }
+    if (leaves_to_flip()) return;
     /* Only a GLES 2 or 3 context drawing into the surface being swapped. */
     if (ctx == EGL_NO_CONTEXT || eglGetCurrentSurface(EGL_DRAW) != surface ||
         !eglQueryContext(dpy, ctx, EGL_CONTEXT_CLIENT_TYPE, &type) || type != EGL_OPENGL_ES_API ||
@@ -376,7 +416,8 @@ void tp_menu_quad_swap_locked(EGLDisplay dpy, EGLSurface surface) {
         }
         return;
     }
-    if (draw(dpy, ctx, version >= 3, 0, w, h, idx, 1)) tp_menu_quad_drawn(&tp_g.menu, idx);
+    s_in_frame = draw(dpy, ctx, version >= 3, 0, w, h, idx, 1);
+    if (s_in_frame) tp_menu_quad_drawn(&tp_g.menu, idx);
     tp_menu_drain_locked();
 }
 
@@ -385,31 +426,32 @@ void tp_menu_quad_ring_locked(uint32_t out_fb) {
     EGLContext sv_ctx;
     EGLSurface sv_draw, sv_read;
     EGLenum sv_api;
-    int idx, i, ok = 0;
-    const tp_scanout* out = NULL;
+    int idx, w = 0, h = 0, ok = 0;
+    const tp_scanout* out;
     if (tp_g.menu.path != TP_MP_C) return;
     idx = tp_menu_quad_idx(&tp_g.menu);
     if (idx < 0) {
-        tp_menu_quad_drawn(&tp_g.menu, -1);
-        tp_menu_drain_locked();
+        quad_down();
         return;
     }
-    for (i = 0; i < tp_g.ring_count; i++)
-        if (tp_g.ring[i].fb_id == out_fb) out = &tp_g.ring[i];
-    if (out == NULL || out->fbo == 0 || tp_g.ctx == EGL_NO_CONTEXT) return;
+    out = own_scanout(out_fb, &w, &h);
+    if (out != NULL && (out->fbo == 0 || tp_g.ctx == EGL_NO_CONTEXT)) out = NULL;
+    s_flip_known = 1;
+    s_flip_owns = out != NULL; /* else the next swap draws it */
+    if (out == NULL || s_in_frame) return;
     sv_api = eglQueryAPI();
     sv_dpy = eglGetCurrentDisplay();
     sv_ctx = eglGetCurrentContext();
     sv_draw = eglGetCurrentSurface(EGL_DRAW);
     sv_read = eglGetCurrentSurface(EGL_READ);
     eglBindAPI(EGL_OPENGL_ES_API);
-    if (eglMakeCurrent(tp_g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, tp_g.ctx)) {
-        ok = draw(tp_g.dpy, tp_g.ctx, tp_g.caps.gles_major >= 3, out->fbo, (int)tp_g.ring_w, (int)tp_g.ring_h, idx, 0);
+    if (eglMakeCurrent(tp_g.gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, tp_g.ctx)) {
+        ok = draw(tp_g.gl_dpy, tp_g.ctx, tp_g.caps.gles_major >= 3, out->fbo, w, h, idx, 0);
         glFlush();
         if (sv_ctx != EGL_NO_CONTEXT)
             eglMakeCurrent(sv_dpy, sv_draw, sv_read, sv_ctx);
         else
-            eglMakeCurrent(tp_g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            eglMakeCurrent(tp_g.gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     }
     eglBindAPI(sv_api);
     if (ok) tp_menu_quad_drawn(&tp_g.menu, idx);

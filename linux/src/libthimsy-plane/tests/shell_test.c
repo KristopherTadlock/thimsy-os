@@ -29,6 +29,14 @@
  *                   menu comes back after it
  *   flood           an overlay that never stops sending: the menu comes up all the same
  *   x_name          a process name starting with X: the atomic cap is refused, path (c)
+ *   quad_turned     path (c) over a port the hook turns by a copy: the menu goes into the turned buffer,
+ *                   the panel's size, once a frame, never into the game's own frame, which is turned
+ *                   after; also for a game that shows its frames by set-CRTC
+ *   quad_turned_shaded  the same with a global shader before the copy
+ *   quad_turned_early  the same for a game that lights the output before its first swap: the hook's
+ *                   context is on a display of its own
+ *   quad_turn_live  a live turn starts and stops under the menu: from the swap to the flip and back
+ *   quad_over_budget  a preset over this device's budget shades no frame: the menu is drawn at the swap
  *   path_b          RK3326: the universal-planes cap and not the atomic cap; drmModeSetPlane on the
  *                   cursor plane; a vblank before `shown`
  *   path_d          S922X: `frozen` with the paused frame; Nano's frame on the primary; at hide the
@@ -2815,6 +2823,167 @@ static void scenario_turn(void) {
     gbm_device_destroy(g.gbm);
     eglTerminate(fk_egl_display());
     CHECK(fk_gbm_live_bos() == 0, "the turn's buffers were freed before the device");
+    no_violations();
+}
+
+/* The draws of one more frame: before its swap reaches EGL, and from there to the end of its flip. by_mode:
+ * the frame is shown by set-CRTC, with the mode and connector game_start set. */
+static void frame_draws(game* g, int i, int by_mode, int* at_swap, int* at_flip) {
+    const int mark = fk_log_lines();
+    int swap, k;
+    if (by_mode) {
+        drmModeModeInfo mode;
+        uint32_t conn = 70;
+        memset(&mode, 0, sizeof(mode));
+        mode.hdisplay = (uint16_t)g->w;
+        mode.vdisplay = (uint16_t)g->h;
+        mode.vrefresh = 60;
+        eglSwapBuffers(fk_egl_display(), fk_egl_game_surface());
+        drmModeSetCrtc(g->fd, CRTC, g->fbs[i & 1], 0, 0, &conn, 1, &mode);
+    } else {
+        game_flip(g, i, EVENT);
+    }
+    swap = fk_log_index("swap", mark);
+    *at_swap = *at_flip = 0;
+    for (k = mark; (k = fk_log_index("gl-draw", k)) >= 0; k++) {
+        if (k < swap) (*at_swap)++;
+        else (*at_flip)++;
+    }
+}
+
+/* The menu is asked for and comes up in the game's next frames (path (c)). */
+static int quad_up(overlay* o, game* g) {
+    int i;
+    ov_send(o, "frame 0");
+    ov_send(o, "show");
+    sleep_ms(100);
+    for (i = 0; i < 4; i++) game_flip(g, i, EVENT);
+    return ov_expect(o, "shown", 1000);
+}
+
+/* The game runs with the gate off on a panel with no plane for the menu; without is how many draws the
+ * hook makes for a frame of it with no menu. */
+static void quad_in_turned_copy(overlay* o, game* g, int without) {
+    int at_swap, at_flip, view[4];
+    CHECK(quad_up(o, g), "the menu is up");
+    frame_draws(g, 0, 0, &at_swap, &at_flip);
+    fk_gl_draw_view(view);
+    CHECK(at_swap == 0, "not in the game's own frame, which is turned after (%d)", at_swap);
+    CHECK(at_flip == without + 1, "once, after the turned copy (%d draws, %d without it)", at_flip, without);
+    CHECK(view[0] == 0 && view[1] == 0 && view[2] == 480 && view[3] == 640, "over the whole panel: %d,%d %dx%d", view[0],
+          view[1], view[2], view[3]);
+}
+
+static void scenario_quad_turned(void) {
+    overlay o;
+    game g;
+    int at_swap, at_flip, i;
+    turn_env("90");
+    dev_arc_portrait();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path c ", 1000), "no plane for the menu: (c)");
+    frame_draws(&g, 0, 0, &at_swap, &at_flip);
+    CHECK(at_swap == 0 && at_flip == 1, "no menu: the turned copy alone (%d, %d)", at_swap, at_flip);
+    quad_in_turned_copy(&o, &g, at_flip);
+    for (i = 0; i < 2; i++) frame_draws(&g, i, 1, &at_swap, &at_flip);
+    CHECK(at_swap == 0 && at_flip == 2, "a frame shown by set-CRTC has the menu too (%d, %d)", at_swap, at_flip);
+    ov_send(&o, "hide");
+    sleep_ms(100);
+    for (i = 0; i < 2; i++) game_flip(&g, i, EVENT);
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    frame_draws(&g, 0, 0, &at_swap, &at_flip);
+    CHECK(at_swap == 0 && at_flip == 1, "and gone (%d, %d)", at_swap, at_flip);
+    no_violations();
+}
+
+static void scenario_quad_turned_shaded(void) {
+    overlay o;
+    game g;
+    int at_swap, at_flip, i;
+    write_file("persist.props", "persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=crt-simple\n");
+    turn_env("90");
+    dev_arc_portrait();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path c ", 1000), "connected");
+    for (i = 0; i < 100 && log_count_with("addfb", " 640x480") < 2 + 3; i++) {
+        game_flip(&g, i, EVENT);
+        sleep_ms(20);
+    }
+    CHECK(log_count_with("addfb", " 640x480") == 2 + 3, "the shader runs:\n%s", fk_log());
+    frame_draws(&g, 0, 0, &at_swap, &at_flip);
+    CHECK(at_swap == 0 && at_flip >= 2, "no menu: the shader, then the turned copy (%d, %d)", at_swap, at_flip);
+    quad_in_turned_copy(&o, &g, at_flip);
+    no_violations();
+}
+
+static void scenario_quad_turned_early(void) {
+    overlay o;
+    game g;
+    turn_env("90");
+    dev_arc_portrait();
+    ov_listen(&o);
+    game_start_at(&g, 640, 480, 0);
+    game_flip(&g, 1, EVENT);
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "buffers 0 3 ", 1000), "connected");
+    quad_in_turned_copy(&o, &g, 1);
+    no_violations();
+}
+
+static void scenario_quad_turn_live(void) {
+    overlay o;
+    game g;
+    int at_swap, at_flip, i;
+    unsetenv("THIMSY_TURN_COPY");
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_portrait();
+    CHECK(connect_game(&o, &g, 480, 640) && ov_expect(&o, "path c ", 1000), "connected");
+    CHECK(quad_up(&o, &g), "the menu is up");
+    frame_draws(&g, 0, 0, &at_swap, &at_flip);
+    CHECK(at_swap == 1 && at_flip == 0, "unturned: at the game's swap (%d, %d)", at_swap, at_flip);
+    ov_send(&o, "turn 270");
+    sleep_ms(300);
+    frame_draws(&g, 1, 0, &at_swap, &at_flip);
+    CHECK(at_swap == 1 && at_flip == 1, "the first turned frame has it once, not twice (%d, %d)", at_swap, at_flip);
+    for (i = 0; i < 2; i++) {
+        frame_draws(&g, i, 0, &at_swap, &at_flip);
+        CHECK(at_swap == 0 && at_flip == 2, "then in the turned copy alone (%d, %d)", at_swap, at_flip);
+    }
+    ov_send(&o, "heartbeat");
+    ov_send(&o, "turn 0");
+    sleep_ms(300);
+    game_flip(&g, 0, EVENT); /* the one frame that shows the turn is off */
+    for (i = 0; i < 2; i++) {
+        frame_draws(&g, i, 0, &at_swap, &at_flip);
+        CHECK(at_swap == 1 && at_flip == 0, "turn 0: at the swap again (%d, %d)", at_swap, at_flip);
+    }
+    no_violations();
+}
+
+/* S922X: a preset whose targets are over the device's budget is loaded, and refused at every frame, so no
+ * buffer of the shader's ever goes out. The menu does not wait for one. */
+static void scenario_quad_over_budget(void) {
+    overlay o;
+    game g;
+    char path[700];
+    int view[4], i, made = 0;
+    write_custom_bundle("surface");
+    snprintf(path, sizeof(path), "%s/cache/%s/manifest", s_dir, BUNDLE_KEY);
+    write_text_file(path, "needs es100\n" /* 64 MB, 64 MB and the frame: over 32 and over 128 */
+                          "pass 0 copy.glsl scale=absolute:4096 filter=nearest wrap=clamp\n"
+                          "pass 1 copy.glsl scale=absolute:4096 filter=nearest wrap=clamp\n"
+                          "pass 2 copy.glsl scale=viewport:1 filter=nearest wrap=clamp\n");
+    write_settings(kCustomOn);
+    dev_s922x();
+    CHECK(connect_game(&o, &g, 480, 854), "connected");
+    game_run(&g, EVENT);
+    CHECK(ov_expect(&o, "shader passes:3 ", 5000), "the preset is over the budget: '%s'", s_got);
+    for (i = 0; (i = log_find("addfb", i, "fmt=XR24", " 480x854")) >= 0; i++) made++;
+    CHECK(made == 2 + 3, "refused at the flip, where the shader's three buffers were made (%d):\n%s", made, fk_log());
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000) && fk_log_count("gl-draw") > 0, "the menu is up:\n%s", fk_log());
+    fk_gl_draw_view(view);
+    CHECK(view[2] == 640 && view[3] == 480, "in the game's own surface: %dx%d", view[2], view[3]);
+    CHECK(shows_game(&g), "whose frames go out");
+    game_stop(&g);
     no_violations();
 }
 
@@ -7327,6 +7496,9 @@ static const scenario kScenarios[] = {
     {"hidden", scenario_hidden},   {"path_a", scenario_path_a}, {"gate_solo", scenario_gate_solo},
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
     {"demotion_up", scenario_demotion_up},
+    {"quad_turned", scenario_quad_turned}, {"quad_turned_shaded", scenario_quad_turned_shaded},
+    {"quad_turned_early", scenario_quad_turned_early}, {"quad_turn_live", scenario_quad_turn_live},
+    {"quad_over_budget", scenario_quad_over_budget},
     {"path_d", scenario_path_d},   {"modeset", scenario_modeset}, {"afbc", scenario_afbc},
     {"reinit", scenario_reinit},   {"gate_listener", scenario_gate_listener},
     {"reinit_paused", scenario_reinit_paused}, {"sets_again", scenario_sets_again},

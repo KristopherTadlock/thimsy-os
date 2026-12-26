@@ -4,7 +4,8 @@
  * The fake EGL (fake.h): one display, contexts and EGLImages stamped with the display's
  * generation. eglTerminate starts a new generation, and a context or image of an older one used
  * after it (made current, destroyed, bound to a texture) is a violation: the hook must free what it
- * made on the game's display before the game's eglTerminate reaches EGL (global-shaders.md 18).
+ * made on the game's display before the game's eglTerminate reaches EGL (global-shaders.md 18). So is a
+ * context or image used on another display than the one it was made on, where the real calls fail.
  */
 #define _GNU_SOURCE
 
@@ -24,10 +25,12 @@
 
 typedef struct {
     int magic, gen, version, dead;
+    EGLDisplay dpy;
 } fk_ctx;
 
 typedef struct {
     int magic, gen, dead;
+    EGLDisplay dpy;
 } fk_img;
 
 static int s_display_obj, s_surface_obj, s_config_obj;
@@ -47,12 +50,13 @@ void fk_egl_dma_buf(int on) { s_dma_buf = on; }
 void* fk_egl_game_surface(void) { return &s_surface_obj; }
 void fk_egl_no_surfaceless(void) { s_no_surfaceless = 1; }
 
-static fk_ctx* new_ctx(int version) {
+static fk_ctx* new_ctx(EGLDisplay dpy, int version) {
     fk_ctx* c = (fk_ctx*)calloc(1, sizeof(*c));
     if (c == NULL) return NULL;
     c->magic = MAGIC_CTX;
     c->gen = s_gen;
     c->version = version;
+    c->dpy = dpy;
     return c;
 }
 
@@ -70,7 +74,7 @@ static void check_ctx(EGLContext ctx, const char* what) {
 
 void fk_egl_make_game_current(void) {
     t_dpy = &s_display_obj;
-    t_ctx = new_ctx(3);
+    t_ctx = new_ctx(t_dpy, 3);
     t_draw = t_read = &s_surface_obj;
     t_api = EGL_OPENGL_ES_API;
 }
@@ -101,6 +105,10 @@ EGLBoolean eglBindAPI(EGLenum api) {
 
 EGLBoolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx) {
     check_ctx(ctx, "eglMakeCurrent");
+    if (ctx != EGL_NO_CONTEXT && ((const fk_ctx*)ctx)->dpy != dpy) {
+        fk_violation("eglMakeCurrent with a context of another display");
+        return EGL_FALSE;
+    }
     t_dpy = ctx == EGL_NO_CONTEXT ? EGL_NO_DISPLAY : dpy;
     t_ctx = ctx;
     t_draw = draw;
@@ -142,12 +150,11 @@ EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint* attrib_list, EGLConfig*
 
 EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext share_context, const EGLint* attrib_list) {
     int version = 1, i;
-    (void)dpy;
     (void)config;
     check_ctx(share_context, "eglCreateContext's share context");
     for (i = 0; attrib_list && attrib_list[i] != EGL_NONE; i += 2)
         if (attrib_list[i] == EGL_CONTEXT_CLIENT_VERSION) version = attrib_list[i + 1];
-    return (EGLContext)new_ctx(version);
+    return (EGLContext)new_ctx(dpy, version);
 }
 
 EGLBoolean eglDestroyContext(EGLDisplay dpy, EGLContext ctx) {
@@ -189,7 +196,6 @@ EGLBoolean eglQuerySurface(EGLDisplay dpy, EGLSurface surface, EGLint attribute,
 static EGLImageKHR fk_create_image(EGLDisplay dpy, EGLContext ctx, EGLenum target, EGLClientBuffer buffer,
                                    const EGLint* attrib_list) {
     fk_img* img;
-    (void)dpy;
     (void)ctx;
     (void)buffer;
     (void)attrib_list;
@@ -198,10 +204,11 @@ static EGLImageKHR fk_create_image(EGLDisplay dpy, EGLContext ctx, EGLenum targe
     if (img == NULL) return EGL_NO_IMAGE_KHR;
     img->magic = MAGIC_IMG;
     img->gen = s_gen;
+    img->dpy = dpy;
     return (EGLImageKHR)img;
 }
 
-static void check_img(const void* image, const char* what) {
+static void check_img(const void* image, EGLDisplay dpy, const char* what) {
     const fk_img* img = (const fk_img*)image;
     if (img == NULL || img->magic != MAGIC_IMG) {
         fk_violation("%s with something that is not an image", what);
@@ -209,24 +216,25 @@ static void check_img(const void* image, const char* what) {
         fk_violation("%s with a destroyed image", what);
     } else if (img->gen != s_gen) {
         fk_violation("%s with an image of a terminated display", what);
+    } else if (img->dpy != dpy) {
+        fk_violation("%s with an image of another display", what);
     }
 }
 
 static EGLBoolean fk_destroy_image(EGLDisplay dpy, EGLImageKHR image) {
-    (void)dpy;
-    check_img(image, "eglDestroyImageKHR");
+    check_img(image, dpy, "eglDestroyImageKHR");
     if (image != EGL_NO_IMAGE_KHR) ((fk_img*)image)->dead = 1;
     return EGL_TRUE;
 }
 
 static void fk_image_target_texture(GLenum target, GLeglImageOES image) {
     (void)target;
-    check_img(image, "glEGLImageTargetTexture2DOES");
+    check_img(image, t_dpy, "glEGLImageTargetTexture2DOES");
 }
 
 static void fk_image_target_renderbuffer(GLenum target, GLeglImageOES image) {
     (void)target;
-    check_img(image, "glEGLImageTargetRenderbufferStorageOES");
+    check_img(image, t_dpy, "glEGLImageTargetRenderbufferStorageOES");
 }
 
 static EGLDisplay fk_platform_display(EGLenum platform, void* native, const EGLint* attrib_list) {
