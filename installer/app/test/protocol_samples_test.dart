@@ -20,9 +20,11 @@ const samplesDir = '../docs/protocol-samples';
 
 /// The samples the engine side provides; each must exist.
 const expected = [
+  'build.jsonl',
   'catalog.jsonl',
   'resolve-rg-cube-heavy.jsonl',
   'space.jsonl',
+  'space-fat32.jsonl',
   'clean-dry-run.jsonl',
   'flash-dry-run.jsonl',
   'prepare.jsonl',
@@ -30,6 +32,9 @@ const expected = [
   'detect.jsonl',
   'error-wrong-device.jsonl',
   'error-device-not-found.jsonl',
+  'error-full-install-needed.jsonl',
+  'error-newer-package.jsonl',
+  'error-busy.jsonl',
   'drivers-failed.jsonl',
   'storage-dry-run.jsonl',
   'preseed.jsonl',
@@ -152,14 +157,18 @@ void main() {
     expect(cat.devices, isNotEmpty);
     expect(cat.devices, hasLength((raw['devices'] as List).length));
     expect(cat.profiles, isNotEmpty);
-    expect(['windows', 'linux', 'macos', 'android'], contains(cat.host));
+    // A field that is missing would be read as its default: compared raw.
+    expect(cat.host, raw['host']);
+    expect(cat.profiles.map((p) => p.available), [
+      for (final p in raw['profiles'] as List) (p as Map)['available'],
+    ]);
     for (final (i, d) in cat.devices.indexed) {
       final rd = (raw['devices'] as List)[i] as Map;
       expect(d.id, rd['id']);
       expect(d.id, isNotEmpty);
       expect(d.name, isNotEmpty, reason: d.id);
       expect(d.buildable, rd['buildable'], reason: d.id);
-      expect(rd['support'], isA<Map>(), reason: d.id);
+      expect(d.install, (rd['support'] as Map)['install'], reason: d.id);
       expect(d.install, isNotEmpty, reason: '${d.id}: support.install');
       for (final v in d.install.values) {
         expect(['automated', 'guided', 'untested', 'none'], contains(v));
@@ -195,10 +204,13 @@ void main() {
     expect(plan.writtenByFull, plan.partitionsFull);
     expect(plan.writtenByUpdate, plan.partitionsUpdate);
 
-    expect(raw['download_bytes'], isA<num>());
+    expect(plan.available, raw['available']);
+    expect(plan.wipesData, raw['wipes_data']);
+    expect(plan.downloadBytes, raw['download_bytes']);
     expect(raw['disk_bytes'], isA<num>());
     expect(plan.diskBytes, (raw['disk_bytes'] as num).toInt());
-    expect(plan.journeys.keys, containsAll(['first_time', 'returning']));
+    expect(plan.journeys.keys, ['first_time', 'returning']);
+    expect(plan.journeys.keys, (raw['journeys'] as Map).keys);
     expect(plan.journeys['first_time']!.modes, ['full']);
     expect(plan.journeys['returning']!.modes, contains('full'));
     expect(plan.guides.downloadMode, isNotEmpty);
@@ -236,6 +248,12 @@ void main() {
         'not_enough_space',
       ], contains(info.reason));
     }
+  });
+
+  test('space on a FAT32 drive: refused, and why', () {
+    final info = sample('space-fat32.jsonl').of<SpaceEvent>().single.space;
+    expect(info.ok, isFalse);
+    expect(info.reason, 'fat32');
   });
 
   test('clean --dry-run: kinds, sizes, jobs and backups', () {
@@ -286,7 +304,7 @@ void main() {
   test('flash after prepare: the device prompt comes before installing', () {
     final s = sample('flash-full.jsonl');
     final stages = s.of<StageEvent>().map((e) => e.stage).toList();
-    expect(stages.indexOf('wait_device'), lessThan(stages.indexOf('flash')));
+    expect(stages, containsAllInOrder(['wait_device', 'flash']));
     expect(s.of<PromptEvent>().single.id, 'enter_download_mode');
     // The image was checked by prepare: not read again.
     expect(
@@ -424,7 +442,9 @@ void main() {
     expect(lists, isNotEmpty);
     for (final (i, d) in lists.indexed) {
       final raw = s.raw.where((j) => j['type'] == 'devices').elementAt(i);
-      expect(d.devices, hasLength((raw['devices'] as List).length));
+      expect(d.devices.map((dev) => dev.mode), [
+        for (final r in raw['devices'] as List) (r as Map)['mode'],
+      ]);
       for (final dev in d.devices) {
         expect(dev.vidpid, matches(RegExp(r'^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$')));
         expect(dev.mode, isNotEmpty);
@@ -436,6 +456,8 @@ void main() {
     ('error-wrong-device.jsonl', 'wrong_device'),
     ('error-device-not-found.jsonl', 'device_not_found'),
     ('error-newer-package.jsonl', 'newer_package'),
+    ('error-busy.jsonl', 'busy'),
+    ('drivers-failed.jsonl', 'tool_failed'),
   ]) {
     test('$name: $code, with a hint, then a failed result', () {
       final s = sample(name);
@@ -447,13 +469,6 @@ void main() {
       expect((s.events.last as ResultEvent).ok, isFalse);
     });
   }
-
-  test('drivers-failed: an error, then ok:false', () {
-    final s = sample('drivers-failed.jsonl');
-    expect(s.of<ErrorEvent>(), isNotEmpty);
-    expect(errorTitleFor(l, s.of<ErrorEvent>().first.code), isNotNull);
-    expect((s.events.last as ResultEvent).ok, isFalse);
-  });
 
   // Logged runs (build, prepare, flash, drivers --install, preseed,
   // sdcard-write/storage without --dry-run) first say where their log
