@@ -22553,10 +22553,10 @@ index 00000000000..b1d74a3b30a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
 new file mode 100644
-index 00000000000..a4cfa844230
+index 00000000000..f5645e89f8d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,470 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22601,15 +22601,19 @@ index 00000000000..a4cfa844230
 +
 +std::vector<std::string> dialogBody(nanoraster::TextRasterizer& text, const std::string& fmt,
 +                                    const std::string& name, int maxW, int pxHeight) {
-+    std::string shown = name;
-+    for (int quarters = 4;; quarters--) {
-+        const std::vector<std::string> lines =
-+                nanoraster::wrap(text, format1(fmt, shown), maxW, pxHeight, quarters > 0 ? 0 : kDialogBodyLines);
-+        if (lines.size() <= (size_t)kDialogBodyLines) return lines;
-+        // The name cut to one line, then to three, two and one quarters of it.
-+        const std::vector<std::string> cut = nanoraster::wrap(text, name, maxW * quarters / 4, pxHeight, 1);
-+        if (!cut.empty()) shown = cut.front();
++    std::string shown;
++    for (const int most : {kDialogBodyLines, kDialogBodyLinesMost}) {
++        shown = name;
++        for (int quarters = 4; quarters >= 0; quarters--) {
++            const std::vector<std::string> lines = nanoraster::wrap(text, format1(fmt, shown), maxW, pxHeight, 0);
++            if (lines.size() <= (size_t)most) return lines;
++            if (quarters == 0) break;
++            // The name cut to one line, then to three, two and one quarters of it.
++            const std::vector<std::string> cut = nanoraster::wrap(text, name, maxW * quarters / 4, pxHeight, 1);
++            if (!cut.empty()) shown = cut.front();
++        }
 +    }
++    return nanoraster::wrap(text, format1(fmt, shown), maxW, pxHeight, kDialogBodyLinesMost);
 +}
 +
 +static const char* verdictName(Verdict v) {
@@ -23025,10 +23029,10 @@ index 00000000000..a4cfa844230
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h
 new file mode 100644
-index 00000000000..0b5ff4475c2
+index 00000000000..0561d92db3e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,266 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -23210,8 +23214,10 @@ index 00000000000..0b5ff4475c2
 +
 +// The lines of a dialog's body: fmt with name in it, wrapped to maxW. When that takes more than
 +// kDialogBodyLines, the name is shortened with "...", never the sentence: it says that unsaved
-+// progress is lost.
++// progress is lost. A sentence too long for that by itself (Power Off at 720x720, 24 characters a line)
++// gets up to kDialogBodyLinesMost: a dialog of that many fits every screen.
 +constexpr int kDialogBodyLines = 3;
++constexpr int kDialogBodyLinesMost = 5;
 +std::vector<std::string> dialogBody(nanoraster::TextRasterizer& text, const std::string& fmt,
 +                                    const std::string& name, int maxW, int pxHeight);
 +
