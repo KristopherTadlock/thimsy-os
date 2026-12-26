@@ -27,6 +27,7 @@ class ReviewScreen extends StatelessWidget {
     final full = s.flashMode == FlashMode.full;
     final ok = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         key: const ValueKey('confirm-install'),
         title: Text(s.dryRun ? l.confirmDryRunTitle : l.confirmInstallTitle),

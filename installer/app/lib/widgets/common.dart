@@ -304,6 +304,8 @@ Future<void> showNeedsWindowsDialog(
   final l = AppLocalizations.of(context);
   return showDialog<void>(
     context: context,
+    // The second click of a double-click on Next lands beside the dialog.
+    barrierDismissible: false,
     builder: (ctx) => AlertDialog(
       key: const ValueKey('needs-windows-dialog'),
       icon: const Icon(Icons.desktop_windows),
@@ -364,6 +366,7 @@ Future<bool> confirmReplaceDriver(BuildContext context, String what) async {
   final l = AppLocalizations.of(context);
   final replace = await showDialog<bool>(
     context: context,
+    barrierDismissible: false,
     builder: (ctx) => AlertDialog(
       key: const ValueKey('confirm-replace-driver'),
       icon: const Icon(Icons.usb),

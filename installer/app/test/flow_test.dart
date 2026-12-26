@@ -215,6 +215,27 @@ void main() {
     expect(s.step, WizardStep.profile);
   });
 
+  testWidgets('a double-click on Next leaves the needs-Windows dialog up', (
+    tester,
+  ) async {
+    final s = await start(
+      tester,
+      FakeEngine(step: Duration.zero, host: 'macos'),
+    );
+    await tap(tester, key('device-anbernic-rg557'));
+    final at = tester.getCenter(key('next'));
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(key('needs-windows-dialog'), findsOneWidget);
+    await tester.tapAt(at); // beside the dialog
+    await tester.pumpAndSettle();
+    expect(key('needs-windows-dialog'), findsOneWidget);
+    expect(s.step, WizardStep.device);
+
+    await tap(tester, key('needs-windows-ok'));
+    expect(key('needs-windows-dialog'), findsNothing);
+  });
+
   testWidgets('a problem found while a dialog is up is shown after it', (
     tester,
   ) async {

@@ -309,6 +309,22 @@ void main() {
     });
   });
 
+  testWidgets('a click beside the install question leaves it up', (
+    tester,
+  ) async {
+    final engine = FakeEngine(step: Duration.zero);
+    await start(tester, engine);
+    await toReview(tester);
+    await tap(tester, key('install-button'));
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(key('confirm-install'), findsOneWidget);
+
+    await tap(tester, find.text(en.cancel));
+    expect(key('confirm-install'), findsNothing);
+    expect(flashes(engine), isEmpty);
+  });
+
   testWidgets('two devices in download mode: refused by name, with the '
       'download-mode steps and Run again', (tester) async {
     final engine = FakeEngine(step: Duration.zero)
@@ -388,6 +404,10 @@ void main() {
         ),
         findsOneWidget,
       );
+      // The second click of a double-click lands beside it: still asked.
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(key('confirm-replace-driver'), findsOneWidget);
       await tap(tester, key('confirm-replace-driver-no'));
       expect(driverCalls(engine), isEmpty);
       expect(key('replace-driver'), findsOneWidget);
