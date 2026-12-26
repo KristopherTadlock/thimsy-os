@@ -79,7 +79,7 @@ void NanoMenu::radioFetchThreadFunc(const std::function<bool()>& quit) {
         return mediafetch::fetchList(url, dst, mediafetch::kRadioUserAgent, 16, true, quit, answered);
     };
     const streamlist::Result r = streamlist::refresh(files, kRadioRules, streamlist::address(typed, kRadioDefaultUrl),
-            time(nullptr), mRadioReady.load(), fetch, [this](streamlist::List& list) { radioPublish(list); }, quit);
+            time(nullptr), &mRadioFrom, fetch, [this](streamlist::List& list) { radioPublish(list); }, quit);
     if (quit()) return;
     if (r.refreshed) {
         RADLOGI("NanoMenu: radio playlist refreshed%s", r.changed ? " (URL changed)" : "");

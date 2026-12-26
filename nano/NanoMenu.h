@@ -5848,6 +5848,7 @@ private:
     std::atomic<bool> mIptvDirty{false};             // worker finished -> rebuild the open IPTV screen
     std::atomic<bool> mIptvRefused{false};           // the player's new address gave no list: the old one stays, and they are told
     std::string mIptvStatus;                          // "Loading..."/error text (guarded by mIptvMutex)
+    std::string mIptvFrom;                            // the address the shown list came from (its worker only, one at a time)
     int mIptvEnabledCache = -1;                       // last-seen persist.gammaos.nano.iptv (live toggle-hide)
     void iptvOpen();                                  // disclaimer-passed entry: load + push the categories screen
     void iptvFetchAsync();                            // spawn the download/parse worker (guarded)
@@ -5878,6 +5879,7 @@ private:
     std::atomic<bool> mRadioDirty{false};             // worker finished -> rebuild the open radio screen
     std::atomic<bool> mRadioRefused{false};           // the player's new address gave no list: the old one stays, and they are told
     std::string mRadioStatus;                          // "Loading..."/error text (guarded by mRadioMutex)
+    std::string mRadioFrom;                            // the address the shown list came from (its worker only, one at a time)
     int mRadioEnabledCache = -1;                       // last-seen persist.gammaos.nano.radio (live toggle-hide)
     void radioOpen();                                  // disclaimer-passed entry: load + push the stations screen
     void radioFetchAsync();                            // spawn the download/parse worker (guarded)
