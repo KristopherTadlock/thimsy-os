@@ -241,6 +241,7 @@ A restart re-opens unlinked nodes through the private `mknod` path (`EvdevSource
 
 - The grab keeps every event from it. But the game may still count the dead node as a joystick, and that dead joystick can take a player slot.
 - Guard 1: the window is one inotify wake of padd *(guess: a few ms)*.
+- A scan can also see the device in sysfs just before the kernel makes its node. padd then opens it through a node of its own, and hides the kernel's when that turns up: every scan hides the nodes of the devices padd still has open (`Daemon::hideAgain`).
 - Guard 2, if check C-2 shows games counting the node: padd lists the nodes it has hidden in `/run/thimsy/padd/hidden`, and a small libudev-zero patch skips them. This is the fallback DECISIONS already names for the built-in pad (Q4, line 673).
 
 ### 4.4 Force feedback

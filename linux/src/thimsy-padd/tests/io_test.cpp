@@ -189,7 +189,21 @@ TEST(Io, ReadEventsFromAStream) {
     EXPECT_TRUE(out.empty());
     close(sv[1]);
     EXPECT_EQ(s->readEvents(2, &out), EvdevSource::Read::Gone);
-    EXPECT_TRUE(s->hide());  // adopted: nothing to unlink
+}
+
+TEST(Io, HidingTakesTheNodeAwayWheneverItIsThere) {
+    std::string d = scratch();
+    ASSERT_FALSE(d.empty());
+    const std::string node = d + "/event7";
+    int sv[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv), 0);
+    std::unique_ptr<EvdevSource> s = EvdevSource::adopt(sv[0], node, NodeInfo{}, SourceCaps{});
+    EXPECT_TRUE(s->hide());  // opened through a node of padd's own: not there yet
+    writeFile(node, "made by the kernel a moment later");
+    EXPECT_TRUE(s->hide());
+    EXPECT_NE(access(node.c_str(), F_OK), 0);
+    close(sv[1]);
+    removeTree(d);
 }
 
 namespace {
