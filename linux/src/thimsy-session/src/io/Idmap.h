@@ -95,7 +95,8 @@ class MountSys {
 
 std::unique_ptr<MountSys> makeRealMountSys();
 
-// The session's private staging point (step 0), under its own root-only run folder.
+// The session's private staging point (step 0), in a run folder only root can write. Others may look
+// into the folder; what is staged there reaches neither Nano's namespace nor a launch's.
 constexpr const char* kPrivateStageDir = "/run/thimsy/session/stage";
 
 // Step 0: makes stageRoot a private mount (a bind of itself, after detaching whatever an earlier

@@ -482,7 +482,7 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
             remappedDrive(ctx, plan, d, flags, &t.fd, &why);
         } else {
             // An ext drive of nano's own may have another group (a PC user's 1000:100): the map
-            // names it, as a file whose group is not in the map cannot be written.
+            // names it beside nano's, as a file whose group is not in the map cannot be written.
             unsigned uid = 0, gid = 0;
             int own = -1;
             if (d.fs.compare(0, 3, "ext") == 0 && ctx.mounts.ownerOf(d.path, &uid, &gid) == 0 && uid == kNanoUid &&

@@ -675,7 +675,9 @@ unbinds the shadow and exits 1.
 starts `/usr/libexec/sftp-server` (gesftpserver) inside a session that is
 logged in, so it is on and off with SSH. D50ssh gives tcpsvd
 `LANG=en_US.UTF-8`, which dropbear hands on: in the C locale the server ends
-the session at the first file name that is not ASCII.
+the session at the first file name that is not ASCII. New files cannot be
+put on an ext drive whose `ownership` is `idmapped` this way, as root has no
+id there (`session.md`, Drives).
 
 The residual risk OA-3 accepts, in dev images only: while SSH is on with the
 default password, anyone on the same local network can log in as root.

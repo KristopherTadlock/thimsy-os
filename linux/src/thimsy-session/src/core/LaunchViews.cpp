@@ -101,6 +101,7 @@ std::vector<IdLine> viewUidMap(const LaunchViewPlan& plan, unsigned ownerUid) {
 std::vector<IdLine> viewGidMap(const LaunchViewPlan& plan, unsigned ownerGid) {
     std::vector<IdLine> lines = {IdLine{ownerGid, static_cast<unsigned>(plan.gid)}};
     if (ownerGid != kLibraryGid) lines.push_back(IdLine{kLibraryGid, kLibraryGid});
+    if (ownerGid != kNanoGid) lines.push_back(IdLine{kNanoGid, kNanoGid});
     return lines;
 }
 
