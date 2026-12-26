@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "A block of device.json (device.schema.json's panels). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. DISPLAY-2 filled it (CU-DISPLAY-2-6); DUAL-PANEL adds the second panel's fields.",
-  "description": "The panels as a set: how many (thimsy-prop boot writes ro.thimsy.device.panels; Cap::DualStack from two) and the backlight's PWM floor for DC Dimming Emulation (Nano's display reads it from device.json itself); on a two-panel device (DUAL-PANEL), which panel is Nano's main one and which is mounted turned (thimsy-prop writes ro.thimsy.device.panels.main and ro.thimsy.device.panels.mount_rotation.<port>); and each panel's backlight by video port (thimsy-prop writes ro.thimsy.device.panels.backlight.<port>; the Control Center's brightness sliders, DUAL-PANEL-b2) and touch screen (thimsy-prop writes ro.thimsy.device.panels.touch.<port>; the Control Center's touches, DUAL-PANEL-b3).",
+  "description": "The panels as a set: how many (thimsy-prop boot writes ro.thimsy.device.panels; Cap::DualStack from two) and the backlight's PWM floor for DC Dimming Emulation (Nano's display reads it from device.json itself), and whether a gamma table alone may carry the colour rows (gamma_table, read the same way); on a two-panel device (DUAL-PANEL), which panel is Nano's main one and which is mounted turned (thimsy-prop writes ro.thimsy.device.panels.main and ro.thimsy.device.panels.mount_rotation.<port>); and each panel's backlight by video port (thimsy-prop writes ro.thimsy.device.panels.backlight.<port>; the Control Center's brightness sliders, DUAL-PANEL-b2) and touch screen (thimsy-prop writes ro.thimsy.device.panels.touch.<port>; the Control Center's touches, DUAL-PANEL-b3).",
   "type": "object",
   "properties": {
     "count": {
@@ -15,6 +15,10 @@
       "minimum": 0.01,
       "maximum": 1,
       "description": "The lowest backlight level, as a fraction of max_brightness, at which the panel's PWM backlight does not flicker visibly. With DC Dimming Emulation on, Nano keeps the backlight at or above it and does the rest of the dimming in the picture (the CRTC's colour properties; FEATURE-GAPS S-25h). Measured per panel in Phase 0; without it Nano uses 0.20, a guess (display::kPwmFloorGuess)."
+    },
+    "gamma_table": {
+      "type": "boolean",
+      "description": "Whether Nano may use the display controller's gamma table by itself, on a device whose controller has no colour matrix (the RK3566): Night Light, Colour Calibration and DC Dimming Emulation (Cap::DisplayGains; linux/docs/display-colour.md). Every change of such a table shows for a frame, so a device says true once that is acceptable on it; false, or left out, hides the rows and nothing is applied. Without effect where the controller has a colour matrix."
     },
     "main": {
       "type": "integer",

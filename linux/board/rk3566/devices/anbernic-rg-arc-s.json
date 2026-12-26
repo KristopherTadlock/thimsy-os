@@ -20,6 +20,9 @@
       84
     ]
   },
+  "panels": {
+    "gamma_table": true
+  },
   "touch": {
     "present": false
   },
