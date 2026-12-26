@@ -143,6 +143,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A global shader from the first frame (R-373, Linux).** With a shader on, start RetroArch, a port and a standalone emulator ten times each: the shader shows within a second or two every time. In a game choose a preset that fails, then Off: the Quick Menu stays quick.
 - [ ] **The home's picture format and a monitor plugged in again (R-372, Linux, RG ARC-D).** `modetest -p` lists AB24 for the panel's primary plane. Plug a monitor in and out several times from the home: the home comes back each time. If the home is black, look in Nano's log for "refused by the flip and by SETCRTC".
 - [ ] **A layout changed in SeedlessDS stays (R-371, Android and Linux).** Start DS game B, move a screen in SeedlessDS, then in Nano set game A's Swap Top and Bottom to Off, On and System Default, and start B: the moved screen stays. Start A: it has the system's layout.
 - [ ] **A second monitor with no resolution up to 1920x1080 (R-370, Linux, RG ARC-D or ARC-S, Dual Screen, built-in screen as the main one).** Plug in one that offers only its own size, such as a portable 2560x1600 or upright 1080x1920 screen: it shows Nano's second screen at that size.
