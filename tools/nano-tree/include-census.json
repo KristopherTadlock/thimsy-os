@@ -6815,6 +6815,12 @@
     "nano:NanoOskFiles.h"
    ]
   },
+  "test/unit/NanoOskInput_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOskInput.h"
+   ]
+  },
   "test/unit/NanoOskText_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11011,6 +11017,12 @@
    "needs": {}
   },
   "test/unit/NanoOskFiles_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoOskInput_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

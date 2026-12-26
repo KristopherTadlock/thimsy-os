@@ -73,7 +73,10 @@ private:
 // what has been typed). Choosing a candidate commits that Hanzi and consumes
 // just its syllable's letters, so multi-syllable input flows naturally
 // (e.g. "nihao" -> pick 你 -> remaining "hao" -> pick 好). No phrase model:
-// candidates are single characters, frequency-ordered.
+// candidates are single characters, frequency-ordered. Where the letters can be
+// split in more than one way ("henan", "xian"), the characters of the longest
+// first syllable come first and those of the shorter ones follow. An apostrophe
+// splits by hand ("xi'an").
 class PinyinInput : public OskInputMethod {
 public:
     OskScriptDir direction() const override { return OSK_LTR; }
@@ -82,16 +85,19 @@ public:
     bool onCodepoint(uint32_t cp, OskBuffer& buf) override {
         if (cp >= 'A' && cp <= 'Z') cp += 32;          // fold to lowercase
         if (cp >= 'a' && cp <= 'z') {
-            if (composing_.size() < 24) composing_ += (char)cp;
+            if (composing_.size() >= 24) commitFirst(buf);   // no key is lost in a long line
+            composing_ += (char)cp;
             recompute();
             return true;                               // consumed into composing
         }
-        // A non-letter while composing: commit the best candidate first, then let
-        // the keyboard insert the non-letter (digit / punctuation) after it.
-        if (!composing_.empty()) {
-            commitBest(buf);
+        if (cp == '\'' && !composing_.empty()) {       // the next letters start a new syllable
+            if (composing_.back() != '\'') composing_ += '\'';
             recompute();
+            return true;
         }
+        // Another non-letter while composing: commit all of it first, then let the
+        // keyboard insert the non-letter (digit / punctuation / space) after it.
+        if (!composing_.empty()) commitComposing(buf);
         return false;
     }
     bool onBackspace(OskBuffer& /*buf*/) override {
@@ -102,27 +108,19 @@ public:
     }
     const std::vector<std::string>& candidates() const override { return candidates_; }
     void chooseCandidate(int index, OskBuffer& buf) override {
-        int used = 0;
-        const OskPySyl* s = longestPrefix(composing_, used);
-        if (!s || index < 0 || index >= s->count) return;
-        insertAtCaret(buf, hanziUtf8(kPyHanzi[s->off + index]));
-        composing_.erase(0, (size_t)used);             // consume that syllable
+        if (index < 0 || index >= (int)candidates_.size()) return;
+        insertAtCaret(buf, candidates_[(size_t)index]);
+        consume(candLens_[(size_t)index]);             // that syllable's letters
         recompute();
     }
     std::string composingText() const override { return composing_; }
     void commitComposing(OskBuffer& buf) override {
-        // Greedily commit the top candidate of each syllable; if a remainder has
-        // no match, insert it as raw pinyin so nothing is silently lost.
-        while (!composing_.empty()) {
-            int used = 0;
-            const OskPySyl* s = longestPrefix(composing_, used);
-            if (!s) { insertAtCaret(buf, composing_); composing_.clear(); break; }
-            insertAtCaret(buf, hanziUtf8(kPyHanzi[s->off]));
-            composing_.erase(0, (size_t)used);
-        }
-        candidates_.clear();
+        // The top candidate of each syllable; a remainder that is none goes in as
+        // the letters it is, so nothing is silently lost.
+        while (!composing_.empty()) commitFirst(buf);
+        recompute();
     }
-    void reset() override { composing_.clear(); candidates_.clear(); }
+    void reset() override { composing_.clear(); recompute(); }
 
 private:
     static std::string hanziUtf8(uint32_t cp) {        // BMP CJK -> 3-byte UTF-8
@@ -148,43 +146,81 @@ private:
         }
         return nullptr;
     }
-    // Longest valid syllable that is a prefix of `py` (max pinyin syllable = 6).
-    static const OskPySyl* longestPrefix(const std::string& py, int& used) {
-        int n = (int)py.size();
-        if (n > 6) n = 6;
-        for (int len = n; len >= 1; len--) {
-            const OskPySyl* s = findSyl(py.c_str(), (size_t)len);
-            if (s) { used = len; return s; }
+    // True when some syllable starts with the `len` letters at `s`: one still being typed.
+    static bool startsSyl(const char* s, size_t len) {
+        for (int i = 0; i < kPySylCount; i++)
+            if (std::strncmp(kPySyl[i].syl, s, len) == 0) return true;
+        return false;
+    }
+    // The syllables (6 letters at most) the composing letters can start with, the
+    // best first: those that leave only whole syllables behind them, the longest
+    // first ("fanguan" is fan + guan, as fang leaves "uan"). With none, the longest
+    // one that leaves the start of a syllable at the end, or just the longest.
+    std::vector<size_t> firstSyllables() const {
+        const std::string& py = composing_;
+        const size_t n = py.size();
+        std::vector<char> whole(n + 1, 0), begun(n + 1, 0);   // how the letters from i on split up
+        whole[n] = begun[n] = 1;
+        std::vector<size_t> lens;
+        size_t longest = 0, longestBegun = 0;
+        for (size_t i = n; i-- > 0; ) {
+            if (py[i] == '\'') { whole[i] = whole[i + 1]; begun[i] = begun[i + 1]; continue; }
+            size_t end = i;                            // a syllable stays before an apostrophe
+            while (end < n && end - i < 6 && py[end] != '\'') end++;
+            for (size_t to = end; to > i; to--) {
+                if (!findSyl(py.c_str() + i, to - i)) continue;
+                if (i == 0) {
+                    if (longest == 0) longest = to;
+                    if (longestBegun == 0 && begun[to]) longestBegun = to;
+                    if (whole[to]) lens.push_back(to);
+                }
+                if (whole[to]) whole[i] = 1;
+                if (begun[to]) begun[i] = 1;
+            }
+            if (!begun[i] && end == n && startsSyl(py.c_str() + i, n - i)) begun[i] = 1;
         }
-        used = 0;
-        return nullptr;
+        if (lens.empty() && longest > 0) lens.push_back(longestBegun > 0 ? longestBegun : longest);
+        return lens;
     }
     void recompute() {
         candidates_.clear();
-        if (composing_.empty()) return;
-        int used = 0;
-        const OskPySyl* s = longestPrefix(composing_, used);
-        if (!s) return;
-        for (int i = 0; i < s->count; i++)
-            candidates_.push_back(hanziUtf8(kPyHanzi[s->off + i]));
+        candLens_.clear();
+        for (size_t len : firstSyllables()) {
+            const OskPySyl* s = findSyl(composing_.c_str(), len);
+            for (int i = 0; s && i < s->count; i++) {
+                candidates_.push_back(hanziUtf8(kPyHanzi[s->off + i]));
+                candLens_.push_back(len);
+            }
+        }
     }
-    void commitBest(OskBuffer& buf) {
-        int used = 0;
-        const OskPySyl* s = longestPrefix(composing_, used);
-        if (s) { insertAtCaret(buf, hanziUtf8(kPyHanzi[s->off])); composing_.erase(0, (size_t)used); }
-        else   { insertAtCaret(buf, composing_); composing_.clear(); }
+    // Takes the first `len` letters away, and the apostrophe that ended them.
+    void consume(size_t len) {
+        composing_.erase(0, len);
+        if (!composing_.empty() && composing_[0] == '\'') composing_.erase(0, 1);
     }
-    std::string composing_;
+    // The first syllable's top candidate, or all the letters when they start with no syllable.
+    void commitFirst(OskBuffer& buf) {
+        const std::vector<size_t> lens = firstSyllables();
+        const OskPySyl* s = lens.empty() ? nullptr : findSyl(composing_.c_str(), lens[0]);
+        if (!s) { insertAtCaret(buf, composing_); composing_.clear(); return; }
+        insertAtCaret(buf, hanziUtf8(kPyHanzi[s->off]));
+        consume(lens[0]);
+    }
+    std::string composing_;                // letters, and apostrophes between them
     std::vector<std::string> candidates_;
+    std::vector<size_t> candLens_;         // the letters each candidate stands for
 };
 
 // Japanese romaji -> hiragana -> kanji. The romaji is converted to a hiragana
-// READING (wapuro rules: sokuon from a doubled consonant, syllabic n); that
+// READING (wapuro rules: sokuon from a doubled consonant; "nn", "n'" and an n
+// before a consonant are ん, and a vowel right after "nn" takes its second n, so
+// "konnichiha" and "konnnichiha" are both こんにちは); that
 // reading stays in the composing region and the candidate bar offers its kanji
 // conversions (from the SKK-derived kKjEntry table) plus the plain hiragana and
 // its katakana. Choosing a candidate commits it; committing without choosing
 // (space/enter) commits the plain hiragana. No morphological analysis: lookup
-// is whole-reading, like the Pinyin engine.
+// is whole-reading. "-" after kana is ー, and "," and "." after Japanese text are
+// 、 and 。; after anything else (an address, a number) they stay as they are.
 class JapaneseInput : public OskInputMethod {
 public:
     OskScriptDir direction() const override { return OSK_LTR; }
@@ -193,17 +229,38 @@ public:
     bool onCodepoint(uint32_t cp, OskBuffer& buf) override {
         if (cp >= 'A' && cp <= 'Z') cp += 32;
         if (cp >= 'a' && cp <= 'z') {
-            if (reading_.size() >= 128) return true;   // far past any phrase the table has
-            if (pending_.size() < 16) pending_ += (char)cp;
+            const char c = (char)cp;
+            limitReading(buf);
+            if (extraN_ && !isVowel(c) && c != 'y') pending_.clear();   // "nn" was the ん
+            extraN_ = false;
+            pending_ += c;
             processKana();
             recompute();
             return true;
         }
-        // Non-letter: commit the plain reading first, then keyboard inserts cp.
-        if (!reading_.empty() || !pending_.empty()) commitComposing(buf);
-        return false;
+        if (cp == '\'' && pending_ == "n") {           // "n'" is ん, whatever follows
+            flushPending();
+            recompute();
+            return true;
+        }
+        const char c = cp < 0x80 ? (char)cp : '\0';
+        const char* mark = (c == ',' || c == '-' || c == '.') ? exactKana(&c, 1) : nullptr;
+        flushPending();
+        if (mark && c == '-' && endsJapanese(reading_, reading_.size(), true)) {   // ー is part of a reading
+            limitReading(buf);
+            reading_ += mark;
+            recompute();
+            return true;
+        }
+        // Another non-letter: commit the plain reading first, then the mark, or
+        // the keyboard inserts cp.
+        commitComposing(buf);
+        if (!mark || !endsJapanese(*buf.text, (size_t)*buf.caret, c == '-')) return false;
+        insertAtCaret(buf, mark);
+        return true;
     }
     bool onBackspace(OskBuffer& /*buf*/) override {
+        if (extraN_) { extraN_ = false; pending_.clear(); }   // not shown: the ん before it goes
         if (!pending_.empty()) { pending_.pop_back(); recompute(); return true; }
         if (!reading_.empty()) { popLastUtf8(reading_); recompute(); return true; }
         return false;
@@ -211,21 +268,23 @@ public:
     const std::vector<std::string>& candidates() const override { return candidates_; }
     void chooseCandidate(int index, OskBuffer& buf) override {
         if (index < 0 || index >= (int)candidates_.size()) return;
-        insertAtCaret(buf, candidates_[index]);
-        reading_.clear(); pending_.clear(); candidates_.clear();
+        insertAtCaret(buf, candidates_[(size_t)index]);
+        // A lone n was the candidate's last ん; other letters start the next kana and stay.
+        if (pending_ == "n") pending_.clear();
+        extraN_ = false;
+        reading_.clear();
+        recompute();
     }
     std::string composingText() const override {
-        // A trailing lone 'n' shows as a provisional ん (resolves if a vowel
-        // follows); other un-converted romaji shows as-is.
-        if (pending_ == "n") return reading_ + "\xe3\x82\x93";
-        return reading_ + pending_;
+        // Un-converted romaji shows as-is, but for a lone 'n'.
+        return pending_ == "n" ? effectiveReading() : reading_ + pending_;
     }
     void commitComposing(OskBuffer& buf) override {
         flushPending();
         if (!reading_.empty()) insertAtCaret(buf, reading_);   // plain hiragana
         reading_.clear(); candidates_.clear();
     }
-    void reset() override { reading_.clear(); pending_.clear(); candidates_.clear(); }
+    void reset() override { reading_.clear(); pending_.clear(); extraN_ = false; candidates_.clear(); }
 
 private:
     static bool isVowel(char c) { return c=='a'||c=='i'||c=='u'||c=='e'||c=='o'; }
@@ -264,9 +323,11 @@ private:
             }
             if (pending_[0] == 'n' && pending_.size() >= 2) {
                 char b = pending_[1];
-                if (b == 'n' || (isCons(b) && b != 'y')) {
+                if (isCons(b) && b != 'y') {
                     reading_ += "\xe3\x82\x93";          // ん
-                    pending_.erase(0, 1); continue;
+                    pending_.erase(0, 1);
+                    if (b == 'n') { extraN_ = true; return; }
+                    continue;
                 }
             }
             if (isPrefixOfLonger(pending_)) return;
@@ -277,17 +338,54 @@ private:
                 if (k) { reading_ += k; pending_.erase(0, (size_t)L); conv = true; break; }
             }
             if (conv) continue;
-            if (!isPrefixOfLonger(pending_.substr(0, 1)) && !exactKana(pending_.c_str(), 1)) {
-                reading_ += pending_.substr(0, 1);
-                pending_.erase(0, 1); continue;
-            }
-            return;
+            reading_ += pending_[0];                     // no kana starts like this: a plain letter
+            pending_.erase(0, 1);
         }
     }
+    // The letters that wait for more go into the reading as they stand.
     void flushPending() {
-        processKana();
-        if (pending_ == "n") { reading_ += "\xe3\x82\x93"; pending_.clear(); }  // ん
-        else if (!pending_.empty()) { reading_ += pending_; pending_.clear(); }
+        reading_ = composingText();
+        pending_.clear();
+        extraN_ = false;
+    }
+    // A reading far past any phrase the table has goes into the text, so no key is lost.
+    void limitReading(OskBuffer& buf) {
+        if (reading_.size() < 128) return;
+        insertAtCaret(buf, reading_);
+        reading_.clear();
+    }
+    // The reading with a trailing lone 'n' as a provisional ん (it resolves if a
+    // vowel follows), so words like "nihon" (にほん) convert before that.
+    std::string effectiveReading() const {
+        return pending_ == "n" && !extraN_ ? reading_ + "\xe3\x82\x93" : reading_;
+    }
+    // True when the character that ends at `end` is kana, or with kanaOnly false
+    // also kanji or Japanese punctuation.
+    static bool endsJapanese(const std::string& s, size_t end, bool kanaOnly) {
+        if (end < 3 || end > s.size() || ((unsigned char)s[end - 3] & 0xF0) != 0xE0) return false;
+        const uint32_t cp = (((unsigned char)s[end - 3] & 0x0Fu) << 12) |
+                            (((unsigned char)s[end - 2] & 0x3Fu) << 6) |
+                            ((unsigned char)s[end - 1] & 0x3Fu);
+        if (cp >= 0x3041 && cp <= 0x30FF) return true;
+        return !kanaOnly && ((cp >= 0x3001 && cp <= 0x3040) || (cp >= 0x3400 && cp <= 0x9FFF));
+    }
+    // "nn" before a vowel or y may also be a whole ん with a vowel after it: げんにん
+    // for げんいん. Returns the reading taken that way.
+    static std::string withWholeN(std::string s) {
+        static const char* const kPairs[][2] = {
+            { "\xe3\x82\x93\xe3\x81\xab\xe3\x82\x83", "\xe3\x82\x93\xe3\x82\x84" },   // んにゃ んや
+            { "\xe3\x82\x93\xe3\x81\xab\xe3\x82\x85", "\xe3\x82\x93\xe3\x82\x86" },   // んにゅ んゆ
+            { "\xe3\x82\x93\xe3\x81\xab\xe3\x82\x87", "\xe3\x82\x93\xe3\x82\x88" },   // んにょ んよ
+            { "\xe3\x82\x93\xe3\x81\xaa", "\xe3\x82\x93\xe3\x81\x82" },               // んな んあ
+            { "\xe3\x82\x93\xe3\x81\xab", "\xe3\x82\x93\xe3\x81\x84" },               // んに んい
+            { "\xe3\x82\x93\xe3\x81\xac", "\xe3\x82\x93\xe3\x81\x86" },               // んぬ んう
+            { "\xe3\x82\x93\xe3\x81\xad", "\xe3\x82\x93\xe3\x81\x88" },               // んね んえ
+            { "\xe3\x82\x93\xe3\x81\xae", "\xe3\x82\x93\xe3\x81\x8a" },               // んの んお
+        };
+        for (const auto& p : kPairs)
+            for (size_t at = s.find(p[0]); at != std::string::npos; at = s.find(p[0], at + 1))
+                s.replace(at, std::strlen(p[0]), p[1]);
+        return s;
     }
     // hiragana reading -> katakana (U+3041..3096 shift +0x60; pass others through).
     static std::string toKatakana(const std::string& s) {
@@ -317,17 +415,18 @@ private:
         }
         return nullptr;
     }
+    void addKanji(const std::string& reading) {
+        const OskKjEntry* e = findReading(reading);
+        for (int k = 0; e && k < e->candCount; k++)
+            candidates_.push_back(kKjCand[e->candOff + (uint32_t)k]);
+    }
     void recompute() {
         candidates_.clear();
-        // Effective reading includes a trailing lone 'n' as a provisional ん so
-        // words like "nihon" (にほん) convert before the n is fully resolved.
-        std::string eff = reading_;
-        if (pending_ == "n") eff += "\xe3\x82\x93";
+        const std::string eff = effectiveReading();
         if (eff.empty()) return;
-        const OskKjEntry* e = findReading(eff);         // kanji conversions first
-        if (e)
-            for (uint16_t k = 0; k < e->candCount; k++)
-                candidates_.push_back(kKjCand[e->candOff + k]);
+        addKanji(eff);                                  // kanji conversions first
+        const std::string other = withWholeN(eff);
+        if (other != eff) addKanji(other);
         candidates_.push_back(eff);                     // plain hiragana
         std::string kata = toKatakana(eff);             // katakana
         if (kata != eff) candidates_.push_back(kata);
@@ -339,6 +438,7 @@ private:
     }
     std::string reading_;     // confirmed hiragana (the reading being converted)
     std::string pending_;     // un-converted romaji tail
+    bool extraN_ = false;     // pending_ is the second n of an "nn" that already gave its ん
     std::vector<std::string> candidates_;
 };
 

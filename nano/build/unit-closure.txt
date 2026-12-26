@@ -138,6 +138,7 @@ NanoSvg_test	-	-
 NanoNetLists_test	-	-
 NanoNetPoll_test	-	-
 NanoOrientToken_test	NanoJson.cpp	-
+NanoOskInput_test	NanoBidi.cpp	-
 NanoOskText_test	-	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-
