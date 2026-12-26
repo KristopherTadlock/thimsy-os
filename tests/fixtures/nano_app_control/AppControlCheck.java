@@ -41,6 +41,11 @@ public final class AppControlCheck {
                     "com.gammaos.shadercontrol"}) {
                 expect(NanoAppSuspendPolicy.refusalReason(p, 10100, false, false) != null, p);
             }
+            // MediaProvider: its process serves /storage to every app (the photo picker is only one screen of it).
+            for (String p : new String[] {"com.android.providers.media.module",
+                    "com.google.android.providers.media.module"}) {
+                expect(NanoAppSuspendPolicy.refusalReason(p, 10100, false, false) != null, p);
+            }
             expect(NanoAppSuspendPolicy.refusalReason("com.android.phone", 1001, false, false) != null, "system uid");
             expect(NanoAppSuspendPolicy.refusalReason("com.example.app", 10100, true, false) != null, "persistent");
             expect(NanoAppSuspendPolicy.refusalReason("com.example.ime", 10100, false, true) != null, "the keyboard");
@@ -118,6 +123,11 @@ public final class AppControlCheck {
                 expect(!NanoAppSuspendPolicy.appHasFocus(false, p, true, false), "not an app: " + p);
             }
             expect(!NanoAppSuspendPolicy.appHasFocus(false, null, true, false), "nothing on top");
+            // Never suspended or closed, but on the screen: the function button opens the Quick Menu over it.
+            for (String p : new String[] {"com.android.providers.media.module",
+                    "com.google.android.providers.media.module"}) {
+                expect(NanoAppSuspendPolicy.appHasFocus(false, p, true, false), "the photo picker: " + p);
+            }
         });
         run("a_late_suspend_never_refreezes_after_its_resume", () -> {
             // The overlay's suspend (made at 100) timed out in the client and the menu was dismissed:

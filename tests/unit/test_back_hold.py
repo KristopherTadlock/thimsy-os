@@ -17,12 +17,15 @@ from tests.unit import test_screen_arrangement as arrangement
 POLICY_REL = "frameworks/base/services/core/java/com/android/server/policy/"
 HELPER_REL = POLICY_REL + "ThimsyBackHold.java"
 PM_REL = POLICY_REL + "PhoneWindowManager.java"
+APPCTL_REL = "frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java"
 NANO_REL = "frameworks/base/cmds/gammaos-nano/"
 CHECK = os.path.join(util.TESTS, "fixtures/back_hold/BackHoldCheck.java")
 
 RA = "com.retroarch.aarch64"
 PSP = "org.ppsspp.ppsspp"
 BRAVE = "com.brave.browser"
+# MediaProvider: the photo picker's package, whose process also serves /storage to every app.
+PICKERS = ("com.android.providers.media.module", "com.google.android.providers.media.module")
 # ThimsyBackHold.STEP_*
 CLEAR, DIALOGS, RAISE, ESC, STOP, WATCH = 2, 3, 4, 5, 6, 7
 
@@ -136,8 +139,47 @@ class BackHoldPlan(util.TestCase):
 
     def test_never_list(self):
         for pkg, never in (("-", True), ("garbled", True), ("android", True), ("com.android.systemui", True),
+                           (PICKERS[0], True), (PICKERS[1], True), ("com.android.providers.media.module.x", False),
                            (PSP, False), ("com.android.settings", False)):
             self.assertEqual(self.run_check("never", pkg), str(never).lower(), pkg)
+
+    # ---- the photo picker in front (PR 160): MediaProvider is never stopped, Nano comes up all the same ----
+
+    def test_the_photo_picker_over_a_launched_app_stops_the_app_only(self):
+        for picker in PICKERS:
+            p = self.plan(main=picker, launched=1, launch=PSP)
+            self.assertEqual((p["stop"], p["keep"], p["esc"]), ([PSP], [], ""), picker)
+            self.assertEqual(p["steps"], [CLEAR, DIALOGS, RAISE, STOP, WATCH], picker)
+
+    def test_the_photo_picker_over_retroarch_leaves_it_its_save(self):
+        for picker in PICKERS:
+            p = self.plan(main=picker, launched=1, launch=RA)
+            self.assertEqual((p["esc"], p["stop"]), (RA, []), picker)
+            self.assertEqual(p["steps"], [CLEAR, DIALOGS, RAISE, ESC, WATCH], picker)
+
+    def test_the_photo_picker_over_a_kept_app_leaves_both_running(self):
+        for picker in PICKERS:
+            p = self.plan(main=picker, launched=1, launch=PSP, keep=PSP)
+            self.assertEqual((p["keep"], p["stop"], p["esc"]), ([PSP], [], ""), picker)
+            self.assertEqual(p["steps"], [CLEAR, DIALOGS, RAISE, WATCH], picker)
+
+    def test_the_photo_picker_over_no_launched_app_stops_nothing_and_raises_nano(self):
+        for picker in PICKERS:
+            p = self.plan(main=picker, launched=0)
+            self.assertEqual((p["stop"], p["keep"], p["esc"]), ([], [], ""), picker)
+            self.assertEqual(p["steps"], [CLEAR, DIALOGS, RAISE, WATCH], picker)
+
+    def test_the_photo_picker_on_the_second_screen_is_not_stopped(self):
+        for picker in PICKERS:
+            p = self.plan(main=PSP, panel=picker, launched=1, launch=PSP)
+            self.assertEqual((p["stop"], p["keep"]), ([PSP], []), picker)
+            self.assertIn(RAISE, p["steps"])
+
+    def test_recovery_never_stops_the_photo_picker(self):
+        # Nano did not answer twice: whatever is on top of either screen is stopped, not MediaProvider.
+        for picker in PICKERS:
+            p = self.plan(main=picker, panel=BRAVE, launched=0)
+            self.assertEqual(self.recovered(p, [picker, BRAVE]), [BRAVE], picker)
 
     def test_esc_apps(self):
         self.assertEqual(self.run_check("escapp", RA), "true")
@@ -373,6 +415,43 @@ class BackHoldWiring(util.TestCase):
                       "                        mNanoEscSentMs = android.os.SystemClock.uptimeMillis();", pm)
         self.assertIn("nanoStopPackage(fgApp)", stop)
         self.assertIn("ThimsyBackHold.isNever(fgApp)", stop)   # never the system's package
+
+    def test_never_list_names_the_photo_pickers_package(self):
+        # Read from the source, so it runs without a JDK: Nano's own system packages (NanoFocus.h) and the
+        # packages system_server's app control keeps for shared storage, no more and no less.
+        helper = arrangement.new_file(self.patch, HELPER_REL)
+        names = re.findall(r'pkg\.equals\("([^"]+)"\)',
+                           arrangement.block(helper, "    static boolean isNever(String pkg) {", "\n    }\n"))
+        policy = arrangement.new_file(self.patch, APPCTL_REL)
+        serves = re.findall(r'"([^"]+)"', arrangement.block(policy, "Set<String> SERVES_STORAGE = Set.of(", ");"))
+        self.assertEqual(sorted(serves), sorted(PICKERS))
+        focus = util.slurp(os.path.join(util.ROOT, "nano/NanoFocus.h"), text=True)
+        system = re.findall(r'"([^"]+)"', arrangement.block(focus, "kSystem[] = {", "};"))
+        self.assertEqual(sorted(names), sorted(system + serves))
+        if "inline bool servesStorage(" in focus:   # Nano's half of the rule, where the branch has it
+            nano = re.findall(r'"([^"]+)"', arrangement.block(focus, "inline bool servesStorage(", "\n}\n"))
+            self.assertEqual(sorted(nano), sorted(serves))
+
+    def test_every_stop_of_the_app_in_front_asks_the_never_list(self):
+        pm = self.pm()
+        # The 0.5 s press and the force-stop hotkey: the app Nano launched stands in for the picker; with none,
+        # nothing is stopped and Nano still comes up.
+        stop = arrangement.block(pm, "    private void nanoStopAppToHome(String fgApp) {", "\n    private void backLongPress()")
+        stands_in = stop.index("if (!ThimsyBackHold.isNever(launched)) fgApp = launched;")
+        keep = stop.index("final boolean keepAlive = ThimsyBackHold.isNever(fgApp)")
+        raised = stop.index("if (!nanoRaiseOverlayHome()) {")
+        stopped = stop.index("if (!keepAlive) {\n            nanoStopPackage(fgApp);")
+        self.assertEqual(sorted((stopped, raised, keep, stands_in)), [stands_in, keep, raised, stopped])
+        self.assertEqual(stop.count("nanoStopPackage("), 1)
+        host = arrangement.block(pm, "public void forceStopApp(String pkg) {", "}")
+        self.assertIn("nanoStopAppToHome(pkg);", host)
+        # The 3 s hold stops only what the plan names.
+        self.assertIn("for (String pkg : plan.stop) {", self.go_home())
+        self.assertEqual(self.go_home().count("nanoStopPackage("), 1)
+        # A package's tasks are removed with its stop only: removing MediaProvider's own task would end its
+        # process as well.
+        self.assertEqual(pm.count("atm.removeTask("), 1)
+        self.assertIn("atm.removeTask(", arrangement.block(pm, "    private void nanoRemoveTasksAndStop(", "\n    }\n"))
 
     def test_unanswered_request_is_asked_again_then_recovered(self):
         pm = self.pm()

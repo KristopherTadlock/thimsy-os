@@ -10397,10 +10397,10 @@ index c8520082839..6bf4546064c 100644
              mServerSocket = new LocalServerSocket(SOCKET_NAME);
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java
 new file mode 100644
-index 00000000000..c85f1bf7e2b
+index 00000000000..753ef8f8d77
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java
-@@ -0,0 +1,493 @@
+@@ -0,0 +1,503 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10555,13 +10555,23 @@ index 00000000000..c85f1bf7e2b
 +            "android", "com.android.systemui", "com.android.launcher3", "com.gammaos.shadercontrol");
 +
 +    /**
++     * MediaProvider, AOSP's and Google's build. Its photo picker and its "Allow ... to modify this
++     * photo?" can be the app in front, but its process also serves /storage to every app: frozen, every
++     * app's file access hangs; force-stopped, files being written are cut off. Not in NEVER, which
++     * appHasFocus reads: the function button opens the Quick Menu over the picker as over any app.
++     */
++    public static final Set<String> SERVES_STORAGE = Set.of(
++            "com.android.providers.media.module", "com.google.android.providers.media.module");
++
++    /**
 +     * Why pkg (running as uid, persistent or not, the current keyboard or not) may not be
-+     * suspended, or null when it may (D7: the focused app only; never Nano's keyboard, system uids or
-+     * persistent apps).
++     * suspended or closed, or null when it may (D7: the focused app only; never Nano's keyboard, the
++     * package that serves shared storage, system uids or persistent apps).
 +     */
 +    public static String refusalReason(String pkg, int uid, boolean persistent, boolean isInputMethod) {
 +        if (pkg == null || pkg.isEmpty() || pkg.indexOf('.') < 0) return "not a package";
 +        if (NEVER.contains(pkg)) return "a system package";
++        if (SERVES_STORAGE.contains(pkg)) return "it serves shared storage to every app";
 +        if (uid < FIRST_APPLICATION_UID) return "a system uid";
 +        if (persistent) return "a persistent app";
 +        if (isInputMethod) return "the keyboard";
@@ -16165,10 +16175,10 @@ index 0d7e69d0a6b..081294be8ae 100644
  
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java
 new file mode 100644
-index 00000000000..2db0db3e41b
+index 00000000000..35aa75b0a56
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,245 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -16230,11 +16240,18 @@ index 00000000000..2db0db3e41b
 +    static final int STEP_STOP = 6;             // the apps that are not kept
 +    static final int STEP_WATCH = 7;            // the check that Nano is up, and what follows it
 +
-+    /** Packages the hold never stops: the system's, and Nano's own helpers (NanoFocus.h isSystemPkg). */
++    /**
++     * Packages the hold never stops: the system's, Nano's own helpers (NanoFocus.h isSystemPkg), and
++     * MediaProvider (NanoAppSuspendPolicy.SERVES_STORAGE). Its photo picker and its "Allow ... to modify
++     * this photo?" are on top as a system dialog is, and its process serves /storage to every app:
++     * stopped, it cuts off the files being written there. Left behind Nano instead.
++     */
 +    static boolean isNever(String pkg) {
 +        if (pkg == null || pkg.isEmpty() || pkg.indexOf('.') < 0) return true;
 +        return pkg.equals("android") || pkg.equals("com.android.systemui")
-+                || pkg.equals("com.android.launcher3") || pkg.equals("com.gammaos.shadercontrol");
++                || pkg.equals("com.android.launcher3") || pkg.equals("com.gammaos.shadercontrol")
++                || pkg.equals("com.android.providers.media.module")
++                || pkg.equals("com.google.android.providers.media.module");
 +    }
 +
 +    /** RetroArch quits cleanly on ESC (it saves first); everything else is stopped. */

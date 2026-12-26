@@ -138,6 +138,37 @@ class Wiring(util.TestCase):
         self.assertIsNotNone(text)
         self.assertNotRegex(text, r"(?m)^import (android|com\.android)\.")
 
+    def test_the_package_that_serves_storage_is_refused_but_keeps_focus(self):
+        """MediaProvider (the photo picker's package): frozen, every app's file access hangs; force-stopped, files
+        being written are cut off. A set of its own, as appHasFocus reads NEVER and the function button must
+        open the Quick Menu over the picker. From the source, so it runs without a JDK."""
+        text = arrangement.new_file(self.patch, POLICY)
+        names = re.findall(r'"([^"]+)"', arrangement.block(text, "Set<String> SERVES_STORAGE = Set.of(", ");"))
+        self.assertEqual(sorted(names), ["com.android.providers.media.module",
+                                         "com.google.android.providers.media.module"])
+        self.assertNotIn("providers.media", arrangement.block(text, "Set<String> NEVER = Set.of(", ");"))
+        refusal = arrangement.block(text, "    public static String refusalReason(", "\n    }\n")
+        self.assertIn("if (SERVES_STORAGE.contains(pkg)) return ", refusal)
+        focus = arrangement.block(text, "    public static boolean appHasFocus(", "\n    }\n")
+        self.assertIn("!NEVER.contains(topPkg)", focus)
+        self.assertNotIn("SERVES_STORAGE", focus)
+
+    def test_a_refused_package_is_neither_paused_nor_stopped(self):
+        """The refusal comes before anything is done to the app: before suspend touches its players or freezes
+        it, and before terminate's force-stop."""
+        text = arrangement.new_file(self.patch, SERVICE)
+        suspend = arrangement.block(text, "    private int suspend(IBinder token,", "\n    }\n")
+        asked = suspend.index("NanoAppSuspendPolicy.refusalReason(pkg, uid, false, ime) != null")
+        self.assertLess(asked, suspend.index("return NanoAppSuspendPolicy.REFUSED;"))
+        self.assertLess(suspend.index("return NanoAppSuspendPolicy.REFUSED;"), suspend.index("audio.thimsyPausePlayers(uid)"))
+        self.assertNotIn("thimsySuspendLSP", suspend[:asked])
+        close = arrangement.block(text, "    private int terminate(String pkg,", "\n    }\n")
+        refused = close.index("return NanoAppSuspendPolicy.REFUSED;")
+        self.assertLess(close.index("NanoAppSuspendPolicy.refusalReason(pkg, uid, false, false) != null"), refused)
+        self.assertLess(refused, close.index("resumeToClose(pkg)"))
+        self.assertLess(refused, close.index("mAm.forceStopPackage(pkg, userId);"))
+        self.assertEqual(text.count("forceStopPackage(pkg"), 1)
+
     def test_the_freeze_is_the_cached_app_freezers(self):
         """Binder first (calls into the app fail fast: the SIGSTOP deadlock), then the cgroup; sticky, so
         OomAdjuster leaves a TOP app frozen; the thaw is binder then cgroup and never kills (D6)."""
