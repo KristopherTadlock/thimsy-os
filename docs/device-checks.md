@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A new IPTV address reaches the menu over a game (R-335).** Open IPTV over a game, set another playlist address at home, start a game and open IPTV again: the new list shows. A channel on a home relay (`http://<pc>:8088/https://www.youtube.com/...`) is listed; plain YouTube links are not.
+- [ ] **A video that changes its size (R-336, Linux).** With `persist.thimsy.video.hwdec=off`, play a channel or .ts that changes resolution: the picture follows at the new size. A camera's Motion JPEG file (.mov or .avi) and a black-and-white HEVC file show true black.
 - [ ] **A controller plugged in during a game (R-333, Linux).** Start with a USB controller plugged in, then unplug it and plug it in again in a game: the game lists only Thimsy's controllers.
 - [ ] **A global shader costs no wake-ups (R-334, Linux).** Shader on, game running, menu closed, Black Frame Insertion and Follow Screen off: `voluntary_ctxt_switches` of the hook's thread rises by about 1 a second at most. In the Quick Menu over a paused game a shader's slider is as smooth as before, and a new preset appears by itself.
 - [ ] **GammaShader made again during a game (R-334, Linux).** Delete it over File Transfer, then change a custom preset's slider: the picture follows within about a second.
