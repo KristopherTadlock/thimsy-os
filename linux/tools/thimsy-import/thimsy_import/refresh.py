@@ -40,14 +40,15 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from .rocknix import ImportError_
 
 # The Buildroot (linux/build.sh's BR_VERSION) whose support/scripts/apply-patches.sh the
-# options below (its line 119) and _refused() follow: read that script again for another one.
+# options below (its line 119) and check_series follow: read that script again for another one.
 BUILDROOT = "2026.08.2"
 APPLY_F0 = ["-F0", "-g0", "-p1", "-t", "-N", "--no-backup-if-mismatch"]
 # patch's default fuzz, as ROCKNIX's scripts/unpack applies its series.
 APPLY_FUZZ = ["-F2", "-g0", "-p1", "-t", "-N", "--no-backup-if-mismatch"]
 
 _HUNK = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_GIT_ONLY = (b"GIT binary patch", b"rename from ", b"rename to ", b"copy from ", b"copy to ")
+_GIT_MOVES = (b"rename from ", b"rename to ", b"copy from ", b"copy to ")
+_GIT_ONLY = (b"GIT binary patch",) + _GIT_MOVES
 
 
 def _lines(data: bytes) -> List[bytes]:
@@ -67,13 +68,16 @@ def _strip1(path: bytes) -> Optional[str]:
     if p == b"/dev/null":
         return None
     parts = p.decode("utf-8", "surrogateescape").split("/", 1)
-    if len(parts) != 2:
-        return None
-    # The name becomes a path in the scratch tree. git puts an unusual name in quotes, with
-    # escapes; no file of the kernel or U-Boot needs them.
-    if re.search(r'["\\:]', p.decode("utf-8", "replace")) or {"", ".", ".."} & set(parts[1].split("/")):
-        raise ImportError_("file name %r in a patch is not a plain path" % p.decode("utf-8", "replace"))
-    return parts[1]
+    return _plain(parts[1], p) if len(parts) == 2 else None
+
+
+def _plain(path: str, name: bytes) -> str:
+    """PATH, which becomes a path in the scratch tree; NAME is how the patch has it. git puts
+    an unusual name in quotes, with escapes; no file of the kernel or U-Boot needs them."""
+    shown = name.decode("utf-8", "replace")
+    if re.search(r'["\\:]', shown) or {"", ".", ".."} & set(path.split("/")):
+        raise ImportError_("file name %r in a patch is not a plain path" % shown)
+    return path
 
 
 class Section:
@@ -98,6 +102,12 @@ class Section:
     @property
     def new(self) -> Optional[str]:
         return self._path(b"+++ ")
+
+    @property
+    def moved(self) -> List[str]:
+        """The files git's rename and copy lines name, which have no a/ or b/."""
+        names = [l[len(k):].rstrip(b"\r\n") for l in self.preamble for k in _GIT_MOVES if l.startswith(k)]
+        return [_plain(n.decode("utf-8", "surrogateescape"), n) for n in names]
 
     @property
     def path(self) -> Optional[str]:
@@ -184,7 +194,7 @@ def touched_paths(data: bytes) -> List[str]:
     """Every -p1 path a patch reads or writes."""
     out = []
     for s in split(data)[1]:
-        for p in (s.old, s.new):
+        for p in [s.old, s.new] + s.moved:
             if p and p not in out:
                 out.append(p)
     return out
@@ -369,17 +379,6 @@ def refresh_series(datas: List[Tuple[str, bytes]], tarball: Path, patch_cmd: str
         return out
 
 
-def _refused(name: str, data: bytes, applied: List[str]) -> Optional[str]:
-    """Why Buildroot's apply-patches.sh stops at the patch NAME before it runs patch, or
-    None. APPLIED: the names of the patches before it, from every folder. Written from memory
-    of the script (2026-12-26); test_refresh.py compares it when THIMSY_BUILDROOT is set."""
-    if name in applied:
-        return "Buildroot refuses a second patch of the same file name"
-    if re.search(rb"^rename from", data, re.M) and re.search(rb"^rename to", data, re.M):
-        return "Buildroot refuses a patch that renames a file"
-    return None
-
-
 def check_series(patch_files: List[Path], tarball: Path, patch_cmd: str = "patch",
                  say=print) -> int:
     """Apply PATCH_FILES in order at -F0 -g0 -p1 -t -N to the files of TARBALL.
@@ -396,7 +395,8 @@ def check_series(patch_files: List[Path], tarball: Path, patch_cmd: str = "patch
         extract(tarball, paths, tree)
         px = Patcher(tree, patch_cmd)
         for p, d in datas:
-            refused = _refused(p.name, d, names)
+            # The script stops at a file name it has applied already, from whichever folder.
+            refused = "Buildroot refuses a second patch of the same file name" if p.name in names else None
             names.append(p.name)
             ok, out = px.apply_f0(d)
             if ok and not refused:

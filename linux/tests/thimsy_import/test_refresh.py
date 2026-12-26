@@ -209,15 +209,25 @@ class RefreshTest(unittest.TestCase):
             self.assertEqual(self.check(tmp, ("1.patch", data))[0], 0)
 
     def test_a_patch_with_a_rename(self):
-        # GNU patch does the rename; Buildroot's script refuses the patch before that.
+        # GNU patch does the rename, in Buildroot too. The file has no --- line to name it.
         rename = b"diff --git a/a.c b/z.c\nsimilarity index 100%\nrename from a.c\nrename to z.c\n"
         with c.TempDir() as tmp:
-            # The first patch brings a.c into the scratch tree.
-            failed, lines = self.check(tmp, ("1.patch", CLEAN), ("2.patch", rename))
+            moved = section(b"a/z.c", b"b/z.c", SIX)
+            failed, lines = self.check(tmp, ("1.patch", rename), ("2.patch", moved))
+            self.assertEqual(failed, 0, lines)
+            tb = tmp / "linux-1.2.3.tar.xz"
+            self.assertEqual(refresh.refresh_series([("1", rename)], tb), [(rename, [])])
+        # A file the kernel does not have: it applies in no way, and the refresh cannot rewrite it.
+        gone = rename.replace(b"a.c", b"gone.c")
+        with c.TempDir() as tmp:
+            failed, lines = self.check(tmp, ("1.patch", gone))
             self.assertEqual(failed, 1, lines)
-            self.assertIn("renames a file", lines[-1])
-            with self.assertRaisesRegex(refresh.ImportError_, "^2: a git binary, rename or copy patch"):
-                refresh.refresh_series([("2", rename)], tmp / "linux-1.2.3.tar.xz")
+            with self.assertRaisesRegex(refresh.ImportError_, "^1: a git binary, rename or copy patch"):
+                refresh.refresh_series([("1", gone)], tmp / "linux-1.2.3.tar.xz")
+
+    def test_a_renames_names_are_plain_paths_too(self):
+        with self.assertRaisesRegex(refresh.ImportError_, "not a plain path"):
+            refresh.touched_paths(b"diff --git a/a.c b/z.c\nrename from ../a.c\nrename to z.c\n")
 
     def test_two_patches_of_one_name_in_two_folders(self):
         with c.TempDir() as tmp:
@@ -249,8 +259,8 @@ class BuildrootTest(unittest.TestCase):
         line, = [l for l in text.splitlines() if "-F0" in l]
         for flag in refresh.APPLY_F0:
             self.assertIn(flag, line.split())
-        for said in ("^rename from", "^rename to", "duplicate filename"):
-            self.assertIn(said, text)
+        self.assertIn("duplicate filename", text)
+        self.assertNotIn("rename", text)
 
 
 class ImportGuardTest(unittest.TestCase):
