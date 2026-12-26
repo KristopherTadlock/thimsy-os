@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// See YuvCopy.h. Empty without NANO_MEDIA_FFMPEG. Written, not compiled yet (decision OA-36).
+// See YuvCopy.h. Empty without NANO_MEDIA_FFMPEG.
 
 #ifdef NANO_MEDIA_FFMPEG
 
@@ -289,6 +289,7 @@ bool YuvCopy::ensureTarget(int width, int height) {
         releaseTarget();
         return false;
     }
+    imageSerial_++;
     targetW_ = width;
     targetH_ = height;
     return true;
@@ -412,7 +413,10 @@ bool YuvCopy::draw(const AVFrame* f) {
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         const GLenum err = glGetError();
         if (err != GL_NO_ERROR) {
-            ALOGW("video copy: drawing a %dx%d frame failed: 0x%x", f->width, f->height, err);
+            if (!failed_) ALOGW("video copy: drawing a %dx%d frame failed: 0x%x", f->width, f->height, err);
+            failed_ = true;
+            // A plane the GPU had no memory for has no storage: the next frame allocates them again.
+            for (int& w : planeW_) w = 0;
             ok = false;
         }
     }

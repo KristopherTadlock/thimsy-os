@@ -60,6 +60,7 @@ extern "C" {
 #include "media/Ac3Frame.h"
 #include "media/HwDecode.h"
 #include "media/MediaCsd.h"
+#include "media/MediaSink.h"
 
 namespace {
 
@@ -880,4 +881,96 @@ TEST_F(MediaTest, StopLeavesTheInputBuffersMemory) {
     AMediaCodec_delete(c);
     AMediaFormat_delete(f);
     AMediaExtractor_delete(ex);
+}
+
+// A camera's Motion JPEG is full range 4:2:2, which the copy path has no shader for: its conversion writes
+// limited range, and the frame must say so, or black is drawn as grey. Other pictures keep their range.
+TEST_F(MediaTest, AConvertedPictureSaysWhichRangeItHas) {
+    struct Case {
+        enum AVPixelFormat format;
+        enum AVColorRange range;
+        int white, converted;
+    };
+    const Case cases[] = {{AV_PIX_FMT_YUVJ422P, AVCOL_RANGE_JPEG, 255, 235},
+                          {AV_PIX_FMT_YUV422P, AVCOL_RANGE_MPEG, 235, 235}};
+    for (const Case& c : cases) {
+        AVFrame* in = av_frame_alloc();
+        ASSERT_TRUE(in != nullptr);
+        in->format = c.format;
+        in->width = 64;
+        in->height = 48;
+        in->color_range = c.range;
+        ASSERT_GE(av_frame_get_buffer(in, 0), 0);
+        memset(in->data[0], c.white, (size_t)in->linesize[0] * 48);
+        memset(in->data[1], 128, (size_t)in->linesize[1] * 48);
+        memset(in->data[2], 128, (size_t)in->linesize[2] * 48);
+        const enum AVPixelFormat i420 = AV_PIX_FMT_YUV420P;
+        nanolinux::media::SwsCache sws;
+        AVFrame* out = nanolinux::media::memoryFrame(in, &i420, 1, i420, &sws);
+        av_frame_free(&in);
+        ASSERT_TRUE(out != nullptr);
+        EXPECT_EQ(out->format, (int)AV_PIX_FMT_YUV420P);
+        EXPECT_NEAR((double)out->data[0][0], (double)c.converted, 1.0);
+        EXPECT_EQ((int)out->color_range, (int)AVCOL_RANGE_MPEG);
+        av_frame_free(&out);
+    }
+}
+
+// Black-and-white video (HEVC 4:0:0, a grey camera's Motion JPEG): swscale takes every grey picture as full
+// range, so a limited one came out paler, and a full one was still called full.
+TEST_F(MediaTest, AConvertedGreyPictureKeepsItsContrast) {
+    struct Case {
+        enum AVColorRange range;
+        int grey, converted;
+    };
+    const Case cases[] = {{AVCOL_RANGE_MPEG, 16, 16},
+                          {AVCOL_RANGE_MPEG, 235, 235},
+                          {AVCOL_RANGE_JPEG, 0, 16},
+                          {AVCOL_RANGE_JPEG, 255, 235}};
+    nanolinux::media::SwsCache sws;   // one for all: the range alone changes between them
+    for (const Case& c : cases) {
+        AVFrame* in = av_frame_alloc();
+        ASSERT_TRUE(in != nullptr);
+        in->format = AV_PIX_FMT_GRAY8;
+        in->width = 64;
+        in->height = 48;
+        in->color_range = c.range;
+        ASSERT_GE(av_frame_get_buffer(in, 0), 0);
+        memset(in->data[0], c.grey, (size_t)in->linesize[0] * 48);
+        const enum AVPixelFormat i420 = AV_PIX_FMT_YUV420P;
+        AVFrame* out = nanolinux::media::memoryFrame(in, &i420, 1, i420, &sws);
+        av_frame_free(&in);
+        ASSERT_TRUE(out != nullptr);
+        EXPECT_NEAR((double)out->data[0][0], (double)c.converted, 1.0);
+        EXPECT_NEAR((double)out->data[1][0], 128.0, 1.0);
+        EXPECT_EQ((int)out->color_range, (int)AVCOL_RANGE_MPEG);
+        av_frame_free(&out);
+    }
+}
+
+// A screen recording stored as RGB: its conversion writes limited range with BT.601's matrix, and the frame
+// must say both, or black is drawn as grey and a 720-line picture in BT.709's colours.
+TEST_F(MediaTest, AConvertedRgbPictureSaysItsRangeAndColours) {
+    AVFrame* in = av_frame_alloc();
+    ASSERT_TRUE(in != nullptr);
+    in->format = AV_PIX_FMT_GBRP;
+    in->width = 64;
+    in->height = 48;
+    in->color_range = AVCOL_RANGE_JPEG;
+    in->colorspace = AVCOL_SPC_RGB;
+    ASSERT_GE(av_frame_get_buffer(in, 0), 0);
+    memset(in->data[0], 0, (size_t)in->linesize[0] * 48);
+    memset(in->data[1], 0, (size_t)in->linesize[1] * 48);
+    memset(in->data[2], 255, (size_t)in->linesize[2] * 48);   // red
+    const enum AVPixelFormat i420 = AV_PIX_FMT_YUV420P;
+    nanolinux::media::SwsCache sws;
+    AVFrame* out = nanolinux::media::memoryFrame(in, &i420, 1, i420, &sws);
+    av_frame_free(&in);
+    ASSERT_TRUE(out != nullptr);
+    EXPECT_NEAR((double)out->data[0][0], 81.0, 1.0);   // BT.601's red; BT.709's is 63, 102, 240
+    EXPECT_NEAR((double)out->data[1][0], 90.0, 1.0);
+    EXPECT_NEAR((double)out->data[2][0], 240.0, 1.0);
+    EXPECT_EQ((int)out->color_range, (int)AVCOL_RANGE_MPEG);
+    EXPECT_EQ((int)out->colorspace, (int)AVCOL_SPC_SMPTE170M);
+    av_frame_free(&out);
 }
