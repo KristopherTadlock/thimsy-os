@@ -17,6 +17,10 @@ the same files, or the refresh stops.
 check_series() is the same apply at -F0 without rewriting: linux/tools/kernel_patches.py
 runs it on a target's whole series, ROCKNIX's and Thimsy's patches in Buildroot's order.
 
+Whether a patch applies is decided by applying it, never by --dry-run: a dry run reads each
+section against the files as they were before the patch, so with two sections for one file
+(a patch file of several mails) it passes what then fails, and fails what applies.
+
 Standard library only, plus GNU patch on PATH (Git for Windows has one).
 """
 
@@ -35,13 +39,15 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from .rocknix import ImportError_
 
-# support/scripts/apply-patches.sh, Buildroot 2026.08.2 (line 119).
+# The Buildroot (linux/build.sh's BR_VERSION) whose support/scripts/apply-patches.sh the
+# options below (its line 119) and _refused() follow: read that script again for another one.
+BUILDROOT = "2026.08.2"
 APPLY_F0 = ["-F0", "-g0", "-p1", "-t", "-N", "--no-backup-if-mismatch"]
 # patch's default fuzz, as ROCKNIX's scripts/unpack applies its series.
 APPLY_FUZZ = ["-F2", "-g0", "-p1", "-t", "-N", "--no-backup-if-mismatch"]
 
 _HUNK = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_GIT_APPLY = re.compile(rb"^(GIT binary patch|rename from|rename to|copy from|copy to)$", re.M)
+_GIT_ONLY = (b"GIT binary patch", b"rename from ", b"rename to ", b"copy from ", b"copy to ")
 
 
 def _lines(data: bytes) -> List[bytes]:
@@ -61,7 +67,13 @@ def _strip1(path: bytes) -> Optional[str]:
     if p == b"/dev/null":
         return None
     parts = p.decode("utf-8", "surrogateescape").split("/", 1)
-    return parts[1] if len(parts) == 2 else None
+    if len(parts) != 2:
+        return None
+    # The name becomes a path in the scratch tree. git puts an unusual name in quotes, with
+    # escapes; no file of the kernel or U-Boot needs them.
+    if re.search(r'["\\:]', p.decode("utf-8", "replace")) or {"", ".", ".."} & set(parts[1].split("/")):
+        raise ImportError_("file name %r in a patch is not a plain path" % p.decode("utf-8", "replace"))
+    return parts[1]
 
 
 class Section:
@@ -178,6 +190,17 @@ def touched_paths(data: bytes) -> List[str]:
     return out
 
 
+def _series_paths(datas: Iterable[Tuple[str, bytes]]) -> List[str]:
+    """Every path the (name, data) patches read or write, each once."""
+    paths: Dict[str, None] = {}
+    for name, d in datas:
+        try:
+            paths.update(dict.fromkeys(touched_paths(d)))
+        except ImportError_ as e:
+            raise ImportError_("%s: %s" % (name, e))
+    return list(paths)
+
+
 def _range(start: int, stop: int) -> bytes:
     length = stop - start
     beginning = start + 1
@@ -219,11 +242,25 @@ class Patcher:
             raise ImportError_("GNU patch (%s) is not on PATH" % cmd)
         self.cmd = found
 
-    def apply(self, data: bytes, flags: List[str], dry: bool = False) -> Tuple[bool, str]:
-        argv = [self.cmd] + flags + (["--dry-run"] if dry else [])
-        r = subprocess.run(argv, input=data, cwd=str(self.tree), stdout=subprocess.PIPE,
+    def apply(self, data: bytes, flags: List[str]) -> Tuple[bool, str]:
+        r = subprocess.run([self.cmd] + flags, input=data, cwd=str(self.tree), stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT)
         return r.returncode == 0, r.stdout.decode("utf-8", "replace")
+
+    def apply_f0(self, data: bytes) -> Tuple[bool, str]:
+        """Apply DATA as Buildroot does; when it fails, its files are as they were before."""
+        before = self.snapshot(touched_paths(data))
+        ok, out = self.apply(data, APPLY_F0)
+        if not ok:
+            self.restore(before)
+        return ok, out
+
+    def snapshot(self, paths: Iterable[str]) -> Dict[str, Optional[bytes]]:
+        return {p: self.read(p) for p in paths}
+
+    def restore(self, files: Dict[str, Optional[bytes]]):
+        for p, data in files.items():
+            self.write(p, data)
 
     def read(self, rel: str) -> Optional[bytes]:
         p = self.tree / rel
@@ -276,20 +313,16 @@ def _refresh_one(px: Patcher, data: bytes) -> Tuple[bytes, List[str]]:
     """Apply DATA (it did not apply at -F0) section by section; return the rewritten patch
     and the -p1 paths whose sections were rewritten."""
     header, sections = split(data)
-    if _GIT_APPLY.search(data):
+    if any(l.startswith(_GIT_ONLY) for s in sections for l in s.preamble):
         raise ImportError_("a git binary, rename or copy patch cannot be refreshed")
     rewritten = []
     for s in sections:
         body = s.body()
-        if not s.hunks:
-            ok, out = px.apply(body, APPLY_F0)
-            if not ok:
-                raise ImportError_("a section without hunks does not apply: %s" % out.strip())
-            continue
-        ok, _ = px.apply(body, APPLY_F0, dry=True)
+        ok, out = px.apply_f0(body)
         if ok:
-            px.apply(body, APPLY_F0)
             continue
+        if not s.hunks:
+            raise ImportError_("a section without hunks does not apply: %s" % out.strip())
         path = s.path
         if path is None or s.old is None:
             raise ImportError_("a section that creates or deletes a file needs fuzz")
@@ -299,18 +332,15 @@ def _refresh_one(px: Patcher, data: bytes) -> Tuple[bytes, List[str]]:
             raise ImportError_("%s does not apply even with fuzz:\n%s" % (path, out.strip()))
         after = px.read(path)
         s.hunks = unified_hunks(before or b"", after or b"")
-        rewritten.append(path)
+        if path not in rewritten:
+            rewritten.append(path)
     return header + b"".join(s.data() for s in sections), rewritten
 
 
 def refresh_series(datas: List[Tuple[str, bytes]], tarball: Path, patch_cmd: str = "patch") -> List[Tuple[bytes, List[str]]]:
     """For each (name, data) in order: (data to write, rewritten paths). A patch that
     applies at -F0 comes back unchanged with no paths."""
-    paths: List[str] = []
-    for _n, d in datas:
-        for p in touched_paths(d):
-            if p not in paths:
-                paths.append(p)
+    paths = _series_paths(datas)
     with tempfile.TemporaryDirectory(prefix="thimsy-refresh-") as tmp:
         tree = Path(tmp) / "tree"
         tree.mkdir()
@@ -318,24 +348,36 @@ def refresh_series(datas: List[Tuple[str, bytes]], tarball: Path, patch_cmd: str
         px = Patcher(tree, patch_cmd)
         out = []
         for name, d in datas:
-            ok, _ = px.apply(d, APPLY_F0, dry=True)
+            ok, _ = px.apply_f0(d)
             if ok:
-                px.apply(d, APPLY_F0)
                 out.append((d, []))
                 continue
             touched = touched_paths(d)
-            before = {p: px.read(p) for p in touched}
-            new, rewritten = _refresh_one(px, d)
-            after = {p: px.read(p) for p in touched}
+            before = px.snapshot(touched)
+            try:
+                new, rewritten = _refresh_one(px, d)
+            except ImportError_ as e:
+                raise ImportError_("%s: %s" % (name, e))
+            after = px.snapshot(touched)
             # The rewritten patch on the files as they were must give the same files.
-            for p, b in before.items():
-                px.write(p, b)
+            px.restore(before)
             ok, msg = px.apply(new, APPLY_F0)
-            if not ok or any(px.read(p) != a for p, a in after.items()):
+            if not ok or px.snapshot(touched) != after:
                 raise ImportError_("%s: the refreshed patch does not give the fuzzed result%s"
                                    % (name, (":\n" + msg.strip()) if not ok else ""))
             out.append((new, rewritten))
         return out
+
+
+def _refused(name: str, data: bytes, applied: List[str]) -> Optional[str]:
+    """Why Buildroot's apply-patches.sh stops at the patch NAME before it runs patch, or
+    None. APPLIED: the names of the patches before it, from every folder. Written from memory
+    of the script (2026-12-26); test_refresh.py compares it when THIMSY_BUILDROOT is set."""
+    if name in applied:
+        return "Buildroot refuses a second patch of the same file name"
+    if re.search(rb"^rename from", data, re.M) and re.search(rb"^rename to", data, re.M):
+        return "Buildroot refuses a patch that renames a file"
+    return None
 
 
 def check_series(patch_files: List[Path], tarball: Path, patch_cmd: str = "patch",
@@ -345,28 +387,27 @@ def check_series(patch_files: List[Path], tarball: Path, patch_cmd: str = "patch
     A failed patch is applied with fuzz, as far as it goes, so the ones after it are
     still checked against a tree close to the real one."""
     datas = [(p, p.read_bytes()) for p in patch_files]
-    paths: List[str] = []
-    for _p, d in datas:
-        for q in touched_paths(d):
-            if q not in paths:
-                paths.append(q)
+    paths = _series_paths((p.as_posix(), d) for p, d in datas)
     failed = 0
+    names: List[str] = []
     with tempfile.TemporaryDirectory(prefix="thimsy-patchcheck-") as tmp:
         tree = Path(tmp) / "tree"
         tree.mkdir()
         extract(tarball, paths, tree)
         px = Patcher(tree, patch_cmd)
         for p, d in datas:
-            ok, out = px.apply(d, APPLY_F0, dry=True)
-            if ok:
-                px.apply(d, APPLY_F0)
+            refused = _refused(p.name, d, names)
+            names.append(p.name)
+            ok, out = px.apply_f0(d)
+            if ok and not refused:
                 say("ok      %s" % p.as_posix())
                 continue
             failed += 1
             say("FAILED  %s" % p.as_posix())
-            for line in out.strip().splitlines():
+            for line in (refused or out).strip().splitlines():
                 say("        " + line)
-            px.apply(d, APPLY_FUZZ)
+            if not ok:
+                px.apply(d, APPLY_FUZZ)
     return failed
 
 

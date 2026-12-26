@@ -13,8 +13,10 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 LINUX = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(LINUX / "tools"))
@@ -61,6 +63,17 @@ class SeriesTest(unittest.TestCase):
         code, _out, err = run("check", "thimsy_rk3566_hw", "--tarball", str(LINUX / "README.md"))
         self.assertEqual(code, 2)
         self.assertIn("is not linux-7.3.5.tar.xz", err)
+
+    def test_a_patch_that_cannot_be_read_is_no_failed_patch(self):
+        # Exit status 1 says that patches do not apply.
+        with mock.patch.object(kernel_patches, "pinned_sha256", return_value=None), \
+                mock.patch.object(kernel_patches.refresh, "check_series",
+                                  side_effect=kernel_patches.refresh.ImportError_("x.patch: unreadable")), \
+                tempfile.TemporaryDirectory() as tmp:
+            tarball = Path(tmp) / "linux-7.3.5.tar.xz"
+            tarball.write_bytes(b"")
+            code, _out, err = run("check", "thimsy_rk3566_hw", "--tarball", str(tarball))
+        self.assertEqual((code, err), (2, "kernel_patches: x.patch: unreadable\n"))
 
     def test_refreshed_patches_say_so(self):
         # rocknix.json's "refreshed" list and the patches' provenance lines agree.

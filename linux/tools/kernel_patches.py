@@ -23,7 +23,7 @@ folder, default $THIMSY_WORK/dl/<pkg>/); its sha256 must match the line for it i
 gpl/patches/<pkg>/<version>/<pkg>.hash when there is one. Needs GNU patch on PATH.
 
 Exit status: 0 every patch applies at zero fuzz, 1 one or more do not, 2 usage,
-a missing tarball or a hash that differs.
+a missing tarball, a hash that differs, a patch that cannot be read or no GNU patch.
 Standard library only; Python 3.8 and later.
 """
 from __future__ import annotations
@@ -127,11 +127,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             got = refresh.sha256_of(tarball)
             if got != want:
                 raise UsageError("%s: sha256 %s, the pinned hash is %s" % (name, got, want))
+        say = lambda s: print(s.replace(args.linux.as_posix() + "/", "")) # noqa: E731
+        failed = refresh.check_series(patches, tarball, refresh.environ_patch_cmd(), say=say)
     except (UsageError, FileNotFoundError, refresh.ImportError_) as e:
         print("kernel_patches: %s" % e, file=sys.stderr)
         return 2
-    say = lambda s: print(s.replace(args.linux.as_posix() + "/", "")) # noqa: E731
-    failed = refresh.check_series(patches, tarball, refresh.environ_patch_cmd(), say=say)
     print("%s %s %s: %d patch(es), %d fail at -F0 -g0 -p1 -t -N" % (args.target, args.package, version,
                                                                     len(patches), failed))
     return 1 if failed else 0
