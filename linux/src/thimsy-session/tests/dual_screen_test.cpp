@@ -423,6 +423,20 @@ TEST_F(DualModuleTest, MainNowFollowsTheModeTheMainKeyAndThePlug) {
     EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
 }
 
+// A device whose HDMI sends no uevent: DisplayRoute polls (outputs.poll_ms) and publishes what it finds.
+TEST_F(DualModuleTest, APlugFoundByPollingArrangesTheScreens) {
+    hdmi(false);
+    start();
+    set(kKeyDisplayMode, "dual");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    hdmi(true);
+    set(kKeyDisplayConnected, "HDMI-A-1");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    hdmi(false);
+    set(kKeyDisplayConnected, "-");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+}
+
 TEST_F(DualModuleTest, ALaunchLeasesBothScreensAndTheEndTakesThemBack) {
     start();
     set(kKeyDisplayMode, "dual");

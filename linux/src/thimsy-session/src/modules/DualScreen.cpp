@@ -60,6 +60,7 @@ class DualScreenModule : public Module {
         d.watch(kKeyDisplayMode);
         d.watch(kKeyDisplayMain);
         d.watch(kKeyDisplayPanelMain);
+        d.watch(kKeyDisplayConnected);   // a plug DisplayRoute found by polling: no uevent came for it
         d.watch(kGamePidKey);   // a kept app that comes back asks for no descriptors (launchFds)
     }
 

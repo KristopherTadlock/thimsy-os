@@ -481,7 +481,7 @@ code in libthimsy's `thimsy/kms.h`):
   `DisplayRoute` follows, and `sys.thimsy.display.second` (the second screen's connector), which
   Nano's home lights beside the main screen (DUAL-1b2, CU-DUAL-9) and the overlay lights on its
   lease over a game (DUAL-1b3, CU-DUAL-12). It follows drm hotplugs (settled
-  1 s) and both keys. While a game runs its arrangement can go (an unplug, the mode) and come back, but
+  1 s), what `DisplayRoute` finds by polling (`sys.thimsy.display.connected`) and both keys. While a game runs its arrangement can go (an unplug, the mode) and come back, but
   no other takes its place: a monitor plugged in beside a game on the built-in screen waits for the
   game's end, as `DisplayRoute`'s output does. It also publishes `sys.gammaos.display.second` (`1` while arranged, `-1`
   otherwise), which shows nano-144's Main Screen row.
