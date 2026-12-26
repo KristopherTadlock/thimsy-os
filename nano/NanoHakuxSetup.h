@@ -17,9 +17,9 @@
 // hakuX's games folders kept to the Xbox folders of Game Settings. hakuX has no storage permission:
 // it reads only folders given to it as if picked in Android's folder picker (NanoNetBridge
 // uri_grant), named in its settings, and shows its first-start screen while it has none. Thimsy's
-// folders are each ROMs/<folder> of a ROM root the Xbox system scans, on internal storage or a card
-// (only those can be given); folders the user added in hakuX stay, after them. No Android UI code,
-// so host tests can use it (NanoMenuHakux.cpp runs it on the device).
+// folders are the ones the Xbox system scans, on internal storage or a card, wherever the user has them
+// (but the few system_server never gives); folders the user added in hakuX stay, after them. No Android
+// UI code, so host tests can use it (NanoMenuHakux.cpp runs it on the device).
 #pragma once
 
 #include <functional>
@@ -37,27 +37,28 @@ inline constexpr const char* kPrefs = "/data/data/com.rfandango.haku_x/shared_pr
 // The folders Thimsy last wrote, one URI a line: the ones it may take out again.
 inline constexpr const char* kThimsyKey = "thimsy_folders";
 
-// A folder hakuX can be given: ROMs/<folder> on "primary" or on a card (its volume uuid; not an NTFS
-// drive's, whose folders Android's side of the bridge refuses).
+// A folder hakuX can be given, on "primary" or on a card (its volume uuid; not an NTFS drive's, whose
+// folders Android's side of the bridge refuses).
 struct Folder {
     std::string volume;
-    std::string rel;   // "ROMs/<folder>", by any name folderOf takes
+    std::string rel;   // below the volume's root: "ROMs/xbox", "Games/Xbox", "xbox"
     bool operator==(const Folder& o) const { return volume == o.volume && rel == o.rel; }
 };
 
 // A ROM folder path as the scanner lists it (/data/media/0, /sdcard, /storage/emulated/0,
-// /storage/<uuid> or /mnt/media_rw/<uuid>, then ROMs in any case and one folder). False for any other.
+// /storage/<uuid> or /mnt/media_rw/<uuid>, then the folder, ROMs at its start in any case). False for any
+// other place, a volume's root, and in the folders system_server never gives (Android, DCIM, Documents, ...).
 bool folderOf(const std::string& path, Folder* out);
 // As Uri.toString() writes DocumentsContract.buildTreeDocumentUri's: the string hakuX compares with
-// its persisted grants. uriFolder reads one back (false: not one of Thimsy's kind).
+// its persisted grants. uriFolder reads one back (false: not as folderOf and folderUri spell it).
 std::string folderUri(const Folder& f);
 bool uriFolder(const std::string& uri, Folder* out);
 
 struct Settings {
     // The scan candidates (NanoMenu::buildScanCandidates) of every enabled system hakuX plays, in order.
     std::vector<std::string> candidates;
-    // One of those systems scans the default folders: a card's ROMs/<alias> is listed with internal
-    // storage's whenever the card is in.
+    // One of those systems scans the default folders: a card's ROMs/<alias> and <alias> are listed with
+    // internal storage's whenever the card is in.
     bool defaultScan = false;
     // Folders made when missing: internal storage's ROMs/<system folder>, where setup makes the
     // system folders. Only while they are candidates too.
@@ -124,7 +125,7 @@ struct Env {
 enum class Outcome {
     kDone,          // hakuX's settings name these folders (now, or already)
     kNotInstalled,
-    kWait,          // hakuX is running or started meanwhile, or its settings are being written: later
+    kWait,          // hakuX is running or ran meanwhile, or its settings are being written: later
     kFailed,        // a folder, a grant or the write failed: later
 };
 Outcome sync(const Env& env, const Settings& settings);

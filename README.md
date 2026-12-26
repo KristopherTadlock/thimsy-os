@@ -558,10 +558,14 @@ hakuX reads only folders picked in Android's folder picker, so on the 1.4.4
 base first-boot setup gives it `ROMs/xbox` on internal storage that way, through
 system_server, with settings naming it: hakuX skips its first-start setup.
 After that Nano keeps hakuX's games folders to the Xbox system's folders in
-Game Settings (each `ROMs/<folder>` it scans, on internal storage or a
+Game Settings (in `ROMs` or anywhere else on internal storage or a
 microSD card) each time the systems are saved and when the home starts, while
 hakuX is closed. A card that is out keeps its folder; folders you add in
-hakuX stay, after Nano's.
+hakuX stay, after Nano's. Some places can't be given to hakuX: a whole card,
+anything in `Android`, `DCIM`, `Documents`, `Movies`, `Pictures`, `Recordings` or
+`Nano Backup`, an NTFS drive and a network share. If the Xbox system has only
+such a folder, hakuX asks for a games folder: move the games, for example to
+`ROMs/xbox`.
 
 [Shattered Pixel Dungeon](https://github.com/00-Evan/shattered-pixel-dungeon/tree/v4.0.2)
 4.0.2 (GPL-3.0), the full game, unmodified, is installed too, so Android Games

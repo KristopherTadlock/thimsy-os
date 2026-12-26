@@ -11,6 +11,7 @@
 
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "NanoHakuxSetup.h"
@@ -104,8 +105,7 @@ TEST(HakuxSetup, FolderOf) {
     ASSERT_TRUE(folderOf(p, &f)) << p;
     EXPECT_EQ((Folder{"1A2B-3C4D", "ROMs/Xbox"}), f) << p;
   }
-  for (const char* p : {"/storage/1A2B-3C4D/xbox", "/data/media/0/ROMs", "/data/media/0/ROMs/xbox/saves",
-                        "/data/media/0/Games/xbox", "/storage/myshare/ROMs/xbox", "/storage/emulated/ROMs/xbox",
+  for (const char* p : {"/storage/1A2B-3C4D", "/data/media/0", "/storage/myshare/ROMs/xbox", "/storage/emulated/ROMs/xbox",
                         "/storage/0123456789ABCDEF/ROMs/xbox", "/mnt/media_rw/----/ROMs/xbox",
                         "/mnt/shares/nas/ROMs/xbox", "/data/media/0/ROMs/..", "/data/media/0/ROMs/.",
                         "/data/media/0/ROMs/a|b", "/data/media/0/ROMs/a:b", "/data/media/0/ROMs/a\\b",
@@ -145,7 +145,10 @@ TEST(HakuxSetup, Uris) {
   Folder f;
   ASSERT_TRUE(uriFolder(kCard, &f));
   EXPECT_EQ((Folder{"1A2B-3C4D", "ROMs/xbox"}), f);
-  EXPECT_FALSE(uriFolder(kMine, &f));                                  // not a ROM folder
+  ASSERT_TRUE(uriFolder(kMine, &f));
+  EXPECT_EQ((Folder{"primary", "Games/Xbox"}), f);
+  EXPECT_FALSE(uriFolder(std::string(kTree) + "1A2B-3C4D%3ARoms%2Fxbox", &f));   // the picker's spelling: the user's
+  EXPECT_FALSE(uriFolder(std::string(kTree) + "1A2B-3C4D%3A", &f));              // a whole card
   EXPECT_FALSE(uriFolder(std::string(kTree) + "primary:ROMs/xbox", &f));   // not as Android writes it
   EXPECT_FALSE(uriFolder(kInternal + "/document/primary%3AROMs%2Fxbox%2Fa.iso", &f));
 }
@@ -622,4 +625,103 @@ TEST(HakuxSetup, TheUsersChangesInHakuxMakeNoRun) {
   EXPECT_FALSE(last.covers("k", prefsWith("    <string name=\"gamesFolders\"></string>\n"
                                           "    <boolean name=\"setup_complete\" value=\"true\" />\n"
                                           "    <string name=\"thimsy_folders\">" + kInternal + "</string>\n")));
+}
+
+// Game Settings takes any folder for Xbox: one outside ROMs, one deeper in it, one straight on the card. hakuX was
+// given none of them, and with no folder it shows its first-start screen instead of the game.
+TEST(HakuxSetup, FolderOfAFolderOutsideRoms) {
+  const std::vector<std::pair<std::string, Folder>> taken = {
+      {"/data/media/0/Games/Xbox", {"primary", "Games/Xbox"}},
+      {"/storage/1A2B-3C4D/xbox", {"1A2B-3C4D", "xbox"}},
+      {"/storage/1A2B-3C4D/Games/Microsoft/Xbox/", {"1A2B-3C4D", "Games/Microsoft/Xbox"}},
+      {"/mnt/media_rw/1A2B-3C4D/roms/xbox/USA", {"1A2B-3C4D", "ROMs/xbox/USA"}},
+      {"/sdcard/roms", {"primary", "ROMs"}},
+      {"/sdcard/Romset/xbox", {"primary", "Romset/xbox"}}};
+  for (const auto& t : taken) {
+    Folder f, back;
+    ASSERT_TRUE(folderOf(t.first, &f)) << t.first;
+    EXPECT_EQ(t.second, f) << t.first;
+    ASSERT_TRUE(uriFolder(folderUri(f), &back)) << t.first;
+    EXPECT_EQ(f, back) << t.first;
+  }
+  // system_server refuses these every time, which would hold back every other folder.
+  Folder f;
+  for (const char* p : {"/data/media/0/Android/xbox", "/storage/1A2B-3C4D/android/data/x", "/sdcard/DCIM", "/sdcard/Documents/Xbox",
+                        "/sdcard/Nano Backup/ROMs/xbox", "/sdcard/Games/ Xbox", "/sdcard/Games/a:b/Xbox"})
+    EXPECT_FALSE(folderOf(p, &f)) << p;
+}
+
+TEST_F(HakuxSync, AChosenFolderOutsideRomsIsGiven) {
+  ASSERT_EQ(Outcome::kDone, sync(env, defaults(false)));
+  granted.clear();
+  mkdirs(root + "/data/media/0/Games/Xbox");
+  Settings chosen;
+  chosen.candidates = {"/data/media/0/Games/Xbox"};
+  ASSERT_EQ(Outcome::kDone, sync(env, chosen));
+  EXPECT_EQ(std::vector<std::string>{kMine}, granted);
+  EXPECT_EQ(std::vector<std::string>{kInternal}, revoked);
+  EXPECT_EQ(std::vector<std::string>{kMine}, prefsLines(get(prefs()), "gamesFolders"));
+  writes = 0;
+  EXPECT_EQ(Outcome::kDone, sync(env, chosen));   // then nothing
+  EXPECT_EQ(0, writes);
+}
+
+// The Xbox folder straight on the card (<card>/xbox), which the default scan lists: given, and kept while the card
+// is out for a moment.
+TEST_F(HakuxSync, AFolderOnTheCardsRootIsFollowed) {
+  const std::string atRoot = std::string(kTree) + "1A2B-3C4D%3Axbox";
+  card = true;
+  mkdirs(root + "/mnt/media_rw/1A2B-3C4D/xbox");
+  ASSERT_EQ(Outcome::kDone, sync(env, defaults(true)));
+  EXPECT_EQ((std::vector<std::string>{kInternal, atRoot}), prefsLines(get(prefs()), "gamesFolders"));
+  card = false;
+  writes = 0;
+  ASSERT_EQ(Outcome::kDone, sync(env, defaults(false)));
+  EXPECT_EQ(0, writes);
+  EXPECT_TRUE(revoked.empty());
+}
+
+// hakuX opened, a setting changed and closed again while a folder was being given (seconds): the settings read
+// before went over the player's change.
+TEST_F(HakuxSync, SettingsChangedWhileAFolderIsGivenAreKept) {
+  mkdirs(root + "/data/data/com.rfandango.haku_x/shared_prefs");
+  put(prefs(), prefsWith("    <string name=\"app_theme\">dark</string>\n"));
+  const std::string changed = prefsWith("    <string name=\"app_theme\">light</string>\n");
+  const auto grant = env.grant;
+  env.grant = [this, grant, changed](const Folder& f) {
+    put(prefs(), changed);
+    return grant(f);
+  };
+  EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
+  EXPECT_EQ(changed, get(prefs()));
+  EXPECT_EQ(std::vector<std::string>{kInternal}, revoked);
+  env.grant = grant;
+  ASSERT_EQ(Outcome::kDone, sync(env, defaults(false)));   // the next look
+  EXPECT_NE(std::string::npos, get(prefs()).find("<string name=\"app_theme\">light</string>"));
+  EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(get(prefs()), "gamesFolders"));
+}
+
+// hakuX's first start, over before the folder was given: its new settings are not replaced.
+TEST_F(HakuxSync, SettingsMadeWhileAFolderIsGivenAreKept) {
+  const std::string made = prefsWith("    <string name=\"app_theme\">light</string>\n");
+  mkdirs(root + "/data/data/com.rfandango.haku_x/shared_prefs");
+  env.grant = [this, made](const Folder&) {
+    put(prefs(), made);
+    return true;
+  };
+  EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
+  EXPECT_EQ(made, get(prefs()));
+}
+
+// The settings that came meanwhile (from the card's copy) name the folder just given: it is not taken back, or
+// nothing would give it again.
+TEST_F(HakuxSync, AFolderTheNewSettingsNameIsNotTakenBack) {
+  const std::string restored = planSync("", {kInternal}).prefs;
+  mkdirs(root + "/data/data/com.rfandango.haku_x/shared_prefs");
+  env.grant = [this, restored](const Folder&) {
+    put(prefs(), restored);
+    return true;
+  };
+  EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
+  EXPECT_TRUE(revoked.empty());
 }
