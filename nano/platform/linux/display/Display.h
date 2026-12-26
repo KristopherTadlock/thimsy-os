@@ -177,6 +177,7 @@ struct Options {
     std::string ledBacklightDir = "/sys/class/leds/lcd-backlight";
     std::string colourFile = "/run/thimsy/colour";
     std::string deviceJson;
+    bool overlayThread = true;  // the overlay's colour thread; false: the tests call overlayColourTick()
 };
 
 std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Options& options = Options());
@@ -196,6 +197,15 @@ std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Option
 bool followRoute();
 // Whether followRoute has a move waiting, or a try that is due (the render loop keeps a frame coming for it).
 bool routePending();
+// Whether a colour change waits for its rest at the home (kTableRestMs): the render loop keeps a frame
+// coming for it too, since a present is what sets it.
+bool colourSettling();
+// The overlay process: whether a game's plane hook is linked now (main_linux.cpp sets the question).
+// Without one nothing would dim the picture, so the backlight is not raised to the floor. None: yes.
+void setHookLinked(bool (*linked)());
+// One look of the overlay's colour thread, for the tests (Options::overlayThread false): the
+// milliseconds until the next one, or -1 until something changes.
+int overlayColourTick();
 // The home's screen, for Dual Screen's second screen (DUAL-1b2; platform/linux/SecondScreenSeam.cpp),
 // on the render thread: whether the home shows (it splashed and holds the card: not the overlay
 // process, not released for a child), whether on the named output (a monitor) rather than the panel,
@@ -337,9 +347,23 @@ int pickLockedMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_
 // (PLANE-DISPLAY), which sets them on a game's CRTC at its first modeset: data, so the MIT hook takes
 // nothing of Nano's (I5).
 //
-// The rows show only where the CRTC Nano shows on has a CTM (Cap::DisplayColour, kColourCapKey;
-// DECISIONS.md CU-DISPLAY-2-2). Elsewhere Nano still clears what an earlier client left in the
-// CRTC's CTM and GAMMA_LUT, and applies nothing.
+// Saturation and Reading Mode mix the channels, so their rows show only where the CRTC Nano shows on
+// has a CTM (Cap::DisplayColour, kColourCapKey; DECISIONS.md CU-DISPLAY-2-2). Night Light, the
+// calibration and DC Dimming Emulation are a gain per channel, which a gamma table can hold too: their
+// rows also show where the CRTC has a gamma table alone and device.json's panels.gamma_table says it
+// may be used (Cap::DisplayGains, kGainsCapKey; the RG ARCs). Elsewhere Nano still clears what an
+// earlier client left in the CRTC's CTM and GAMMA_LUT, and applies nothing.
+//
+// A gamma table alone (the RK3566) cannot be rewritten while it is on without the picture showing it, and
+// one table serves all the CRTCs. So there a change waits until the rows have rested for kTableRestMs, a
+// new table replaces an old one in two steps (off, then the new one: one frame without it), a table that
+// is already right is left alone, and the other CRTCs' tables are cleared first. With DC Dimming
+// Emulation the backlight only goes up to the floor once the table that dims the picture is on the
+// screen, and down to the level before that table goes: a change can show a darker frame, never a brighter
+// one. Linux 7.3.5's rockchip_drm_vop2.c is read frame by frame in linux/docs/display-colour.md.
+//
+// Over a game the overlay process keeps the file (and the DC dim's backlight) up to date from a thread
+// of its own that sleeps until a row or the brightness changes; the plane hook puts it on the screen.
 
 // The rows' keys. Night Light is Android's secure night_display_*; Linux keeps it in these two
 // properties (settings.d/colour.inc). The others are kept under their own names.
@@ -356,6 +380,19 @@ constexpr const char kDcDimmingKey[] = "persist.gammaos.dcdimmingemulation";
 constexpr const char kBacklightKey[] = "sys.thimsy.display.backlight";
 // Cap::DisplayColour's runtime key: "1" while the CRTC Nano shows on has a CTM, else "0".
 constexpr const char kColourCapKey[] = "sys.thimsy.display.colour";
+// Cap::DisplayGains' runtime key: "1" while that CRTC has a CTM or a gamma table that may be used, else
+// "0"; also "0" from the moment the kernel refuses the table (another CRTC holds it) to the next splash.
+constexpr const char kGainsCapKey[] = "sys.thimsy.display.gains";
+
+// A gamma table alone: how long the rows and the brightness rest before a change is set.
+constexpr int kTableRestMs = 300;
+// Over a game: from the file's write to the backlight's rise to the floor, for the hook to have set the
+// table. *(guess: a file event, two commits of a frame each and some room; an RG ARC tells)*
+constexpr int kHookTableMs = 100;
+// Over a game: how long a change that needs the hook waits for it to be linked, and how long after the
+// overlay's start the backlight is looked at (NanoMenu's own start sets the level, below the floor).
+constexpr int kOverlayWaitMs = 15000;
+constexpr int kOverlayLookMs = 500;
 
 // The PWM floor used when device.json's panels block gives none, as a fraction of the backlight's
 // maximum. *(guess: a level under about a fifth is where PWM backlights of this class flicker at
@@ -365,6 +402,10 @@ constexpr double kPwmFloorGuess = 0.20;
 // device.json's panels.pwm_floor (a fraction, above 0 and at most 1) at `path`; -1 when the file,
 // the block or the field is missing or out of range.
 double readPwmFloor(const std::string& path);
+
+// device.json's panels.gamma_table at `path`: whether a gamma table without a CTM may carry the gains.
+// False when the file, the block or the field is missing: a device says so once it is known.
+bool readGammaTable(const std::string& path);
 
 // --- Two built-in panels (DUAL-PANEL, CU-DUAL-PANEL-1) -----------------------------------------------
 // device.json's panels.main and panels.mount_rotation, flattened by thimsy-prop: which panel takes
@@ -388,6 +429,7 @@ struct CrtcProps {
     uint32_t ctmProp = 0;
     uint32_t gammaProp = 0;
     uint32_t lutSize = 0;  // GAMMA_LUT_SIZE's value
+    uint32_t gammaBlob = 0;  // GAMMA_LUT's value when it was read: the table on the CRTC, 0 for none
     android::nanocolour::CrtcColour colour() const {
         android::nanocolour::CrtcColour c;
         c.hasCtm = ctmProp != 0;
@@ -398,6 +440,13 @@ struct CrtcProps {
 
 // CRTC `crtcId`'s CTM, GAMMA_LUT and GAMMA_LUT_SIZE on `drmFd`, read through `ioctlFn`.
 CrtcProps readCrtcProps(int drmFd, uint32_t crtcId, IoctlFn ioctlFn);
+
+// The CRTCs of the card, lit or not; empty when they cannot be read.
+std::vector<uint32_t> cardCrtcs(int drmFd, IoctlFn ioctlFn);
+
+// Whether the table `props` found on the CRTC is already `plan`'s, entry by entry (one step of 65535
+// apart counts as the same: the hook works from the file's rounded numbers).
+bool tableHolds(int drmFd, const CrtcProps& props, const android::nanocolour::Plan& plan, IoctlFn ioctlFn);
 
 // Sets `plan` on CRTC `crtcId`: each part it touches as a new property blob (CTM, GAMMA_LUT) or
 // blob 0 for the identity; the blob is destroyed once set (the CRTC's state keeps it). False when

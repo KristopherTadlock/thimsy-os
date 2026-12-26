@@ -87,6 +87,7 @@
 #include "NanoHotkeys.h"
 #include "NanoMenu.h"
 #include "NanoPlatform.h"
+#include "display/Display.h"   // setHookLinked
 #include "display/DisplayOverlayPlane.h"
 #include "display/OverlayRgbFollow.h"
 #include "platform/seams/RgbFollow.h"
@@ -142,6 +143,11 @@ bool prepareOverlay() {
     follow.rampHere = nanoseam::rgbfollow::rampHere();
     o.follow = std::make_shared<nanolinux::overlayfollow::GameFollow>(std::move(follow));
     if (!nanolinux::overlayplane::enableOverlayProcess(o, nanolinux::overlayplane::createEglGpu)) return false;
+    // DC Dimming Emulation over the game raises the backlight only while a hook dims the picture.
+    nanolinux::display::setHookLinked([] {
+        nanolinux::overlayplane::PlaneLayer* plane = nanolinux::overlayplane::processPlane();
+        return plane != nullptr && plane->connected();
+    });
     logRealtimeLimit();
     return true;
 }
