@@ -834,7 +834,8 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
   case " $MAKE_TARGETS " in *" all "*) full=1 ;; esac
   # target/ is put together from the package directories at the end of "all" and never
   # emptied: a file no overlay or package has any more would stay in the image.
-  if [ "$full" = 1 ] && [ -d "$O/per-package" ]; then rm -rf "$O/target"; fi
+  # The earlier Bluetooth pack goes with it: bt_pack.py takes from there what target/ lacks.
+  if [ "$full" = 1 ] && [ -d "$O/per-package" ]; then rm -rf "$O/target" "$O/build/thimsy-bt-pack-work"; fi
   # images/ is not emptied either (what a package puts there comes only when it is built),
   # and a card takes a pack that lies there. "all" makes the GPU packs every time.
   if [ "$full" = 1 ]; then
