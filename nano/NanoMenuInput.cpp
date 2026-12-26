@@ -104,6 +104,7 @@ void NanoMenu::openInputDevices() {
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         nanoabxy::forget(fd);
         nanotrig::forget(fd);
+        nanotrig::resync(fd);   // a trigger held as it opens presses nothing when it is let go
         mFdPlayer.erase(fd); mFdStick.erase(fd);
         if (fd >= 0) fdPlayer(fd);   // classify at open: player, for the menu filter
         if (fd >= 0) {
@@ -203,6 +204,7 @@ void NanoMenu::checkInputHotplug() {
                     int fd = open(path, O_RDONLY | O_NONBLOCK);
                     nanoabxy::forget(fd);
                     nanotrig::forget(fd);
+                    nanotrig::resync(fd);   // as openInputDevices
                     mFdPlayer.erase(fd); mFdStick.erase(fd);
                     if (fd >= 0) fdPlayer(fd);   // classify at open: player, for the menu filter
                     if (fd >= 0) {
@@ -289,6 +291,7 @@ void NanoMenu::checkInputHotplug() {
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         nanoabxy::forget(fd);
         nanotrig::forget(fd);
+        nanotrig::resync(fd);   // a trigger held as it opens presses nothing when it is let go
         mFdPlayer.erase(fd); mFdStick.erase(fd);   // a reused fd number is a new player
         if (fd >= 0) fdPlayer(fd);   // classify at open, as the other paths do
         if (fd >= 0) {

@@ -1409,7 +1409,13 @@ class HostTests(util.TestCase):
                      "TriggerKeys.APullThrownAwayByADrainIsNotAPressLater",
                      "TriggerKeys.ObserveTouchesOnlyTriggerAxesAndKeepsWaitingKeys",
                      "TriggerKeys.ResyncReadsTheTriggerAgainWithTheSamePoints",
-                     "TriggerKeys.ResyncOnADeviceThatCannotBeReadLetsGo"):
+                     "TriggerKeys.ResyncOnADeviceThatCannotBeReadLetsGo",
+                     # The device's own answers, and a queue that overflowed while nobody read it.
+                     "TriggerPad.AnXbox360PadsTriggersPressThroughTheReader",
+                     "TriggerPad.EachTriggerHasItsOwnKeyBitAndRange",
+                     "TriggerPad.ATriggerHeldThroughALostQueueDoesNotPressAsItIsLetGo",
+                     "TriggerPad.ATriggerLetGoInALostQueuePressesAgain",
+                     "TriggerPad.ATriggerHeldAsItsPadOpensDoesNotPressAsItIsLetGo"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_overlay_gate(self):
@@ -3460,6 +3466,8 @@ class TriggerKeysWiring(util.TestCase):
         # Every open forgets the fd number's old device, as nanoabxy does.
         self.assertEqual(menu.count("nanoabxy::forget(fd);\n        nanotrig::forget(fd);"), 2)
         self.assertEqual(menu.count("nanoabxy::forget(fd);\n                    nanotrig::forget(fd);"), 1)
+        # And reads its triggers: one held as the device opens presses nothing when it is let go.
+        self.assertEqual(len(re.findall(r"nanotrig::forget\(fd\);\n +nanotrig::resync\(fd\);", menu)), 3)
         # The menus' trigger cases stay as they are.
         self.assertIn("case BTN_TL2:", menu)
 
