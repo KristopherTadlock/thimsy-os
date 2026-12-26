@@ -1,8 +1,8 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/test/README.md b/frameworks/base/cmds/gammaos-nano/test/README.md
-index b7a812e4485..266e9b81c98 100644
+index b7a812e4485..071ab981fdd 100644
 --- a/frameworks/base/cmds/gammaos-nano/test/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/test/README.md
-@@ -1,13 +1,207 @@
+@@ -1,13 +1,209 @@
 -# nano ES-DE parser host test
 +# Nano host tests
  
@@ -121,6 +121,8 @@ index b7a812e4485..266e9b81c98 100644
 +mkdir -p /tmp/suspaudio && javac -d /tmp/suspaudio   services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java   cmds/gammaos-nano/test/java/NanoAppSuspendPolicyAudioCheck.java && java -cp /tmp/suspaudio   com.android.server.gammaos.NanoAppSuspendPolicyAudioCheck
 +```
 +
++Thimsy's `tests/unit/test_nano_app_control.py` runs it too.
++
 +Wake on plug (`services/core/java/com/android/server/power/GammaosPlugWake.java`: which plug-ins,
 +unplugs and plug type changes wake the screen, so a power source that keeps dropping out wakes it
 +once) runs the same way, from `frameworks/base`:
@@ -216,7 +218,7 @@ index b7a812e4485..266e9b81c98 100644
  
  ```sh
  c++ -std=c++17 -DESDE_HOST_TEST \
-@@ -22,27 +216,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
+@@ -22,27 +218,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
  /tmp/esde_parser_check <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]
  ```
  
@@ -10750,10 +10752,10 @@ index 00000000000..8cfcc2a30b8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
 new file mode 100644
-index 00000000000..9141cec2c8a
+index 00000000000..8e07482fd2d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
-@@ -0,0 +1,1728 @@
+@@ -0,0 +1,1758 @@
 +// The GPU-lock case end to end (PLAN.md section 7.1): a game wedges the GPU, the overlay's render
 +// thread blocks inside a GL call, the Quick Menu is summoned, and the real nano-rescue logic
 +// (NanoRescueCore, NanoGpuStall, NanoRescueMenu, NanoConfirm, NanoCpuRaster) must notice, draw the
@@ -12436,6 +12438,36 @@ index 00000000000..9141cec2c8a
 +        never.run(3000);
 +        EXPECT_EQ(never.actions.suspended.size(), answer == CallResult::Failed ? 4u : 1u);
 +    }
++}
++
++TEST(RescueE2E, AnOverlayThatDiesUnderTheMenuDoesNotLeaveTheGameRunning) {
++    // The overlay had suspended the game and got stuck, and nano-rescue suspended it too. The overlay's
++    // process then ends: system_server resumes the game for it, so it is suspended again, once.
++    Rig rig;
++    rig.overlay.raiseAndWedge();
++    rig.summon();
++    rig.run(850);
++    ASSERT_TRUE(rig.core.shown());
++    rig.run(3000);
++    EXPECT_EQ(rig.actions.suspended.size(), 1u);
++    rig.env.in.overlayAlive = false;
++    rig.run(nanorescuecore::kOverlayGoneMs + 50);
++    EXPECT_EQ(rig.actions.suspended.size(), 2u);
++    // init starts the overlay again under the menu: nothing more to do.
++    rig.overlay.hb->pid.store(deadPid());
++    rig.env.in.overlayAlive = true;
++    rig.run(3000);
++    EXPECT_EQ(rig.actions.suspended.size(), 2u);
++    rig.core.key(Key::B);
++    EXPECT_EQ(rig.actions.resumed.size(), 1u);
++    // Dead just before the menu opened: the same, as system_server may hear of it after the suspend.
++    Rig dead;
++    dead.env.in.overlayAlive = false;
++    dead.summon();
++    ASSERT_TRUE(dead.core.shown());
++    EXPECT_EQ(dead.actions.suspended.size(), 1u);
++    dead.run(3000);
++    EXPECT_EQ(dead.actions.suspended.size(), 2u);
 +}
 +
 +TEST(RescueE2E, OverAndroidsSettingsResumeGoesBackToThem) {
@@ -62953,10 +62985,10 @@ index 00000000000..34681e3f656
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp
 new file mode 100644
-index 00000000000..dce3af7f6ba
+index 00000000000..b3e8f42f98f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,378 @@
 +// Who has focus when an overlay is raised (NanoFocus.h, PLAN.md section 2.0, D13): the app really in
 +// front, however it got there, decides the Close row, what is suspended and what is closed. Nano's
 +// own launch flag only knows the apps Nano started.
@@ -63052,6 +63084,87 @@ index 00000000000..dce3af7f6ba
 +        in.fgPkg = pkg;
 +        EXPECT_TRUE(resolve(in).kind == FocusKind::App);
 +    }
++}
++
++TEST(Focus, ThePhotoPickerIsNeverSuspendedOrClosed) {
++    // A browser Nano launched opened Android's photo picker: fg_pkg names MediaProvider, whose process
++    // serves /storage to every app.
++    for (const char* pkg : {"com.android.providers.media.module", "com.google.android.providers.media.module"}) {
++        SCOPED_TRACE(pkg);
++        FocusInputs in;
++        in.fgPkg = pkg;
++        in.launchedPkg = kBrave;
++        in.appLaunched = true;
++        EXPECT_FALSE(resolve(in).any());
++        EXPECT_TRUE(resolve(in).pkg.empty());
++        // Resume still shows the picker again, not Nano's home, whoever started the app under it (the
++        // overlay is up over it, not as the home: the next test).
++        ReturnInputs r;
++        r.fgPkg = pkg;
++        r.fgPublished = true;
++        EXPECT_TRUE(appToReturnTo(r));
++        r.appLaunched = true;
++        EXPECT_TRUE(appToReturnTo(r));
++    }
++}
++
++TEST(Focus, TheMenuGoesOverThePhotoPicker) {
++    // An app Nano launched (a browser) or one it did not (a USB attach, adb) opened the picker: the menu
++    // goes over it as over an app, with nothing to suspend or close, and Resume goes back to it.
++    for (bool launched : {true, false}) {
++        SCOPED_TRACE(launched);
++        FocusInputs in;
++        in.fgPkg = "com.google.android.providers.media.module";
++        in.appLaunched = launched;
++        if (launched) in.launchedPkg = kBrave;
++        const Focus f = resolve(in);
++        EXPECT_TRUE(f.storageUi);
++        EXPECT_TRUE(f.shownKind() == FocusKind::App);
++        EXPECT_FALSE(f.any());
++        EXPECT_FALSE(f.game());
++        EXPECT_TRUE(f.pkg.empty());
++        ReturnInputs r;
++        r.fgPkg = in.fgPkg;
++        r.fgPublished = true;
++        r.appLaunched = launched;
++        r.raisePkg = f.pkg;
++        r.asLauncher = !launched && f.shownKind() == FocusKind::None;   // overlayShow's appBehind
++        EXPECT_TRUE(appToReturnTo(r));
++    }
++}
++
++TEST(Focus, AtNanosHomeThePhotoPickerIsNotInFront) {
++    FocusInputs in;
++    in.fgPkg = "com.google.android.providers.media.module";
++    FocusInputs home = in;
++    home.nanoShownAsHome = true;
++    FocusInputs cold = in;
++    cold.coldBootHome = true;
++    FocusInputs gone = in;   // closed: fg_pkg still names it, with no task or no process
++    gone.fgGone = true;
++    for (const FocusInputs& i : {home, cold, gone}) {
++        const Focus f = resolve(i);
++        EXPECT_FALSE(f.storageUi);
++        EXPECT_TRUE(f.shownKind() == FocusKind::None);
++    }
++    // Up as the home, nothing is returned to, whatever fg_pkg names.
++    ReturnInputs r;
++    r.fgPkg = in.fgPkg;
++    r.fgPublished = true;
++    r.asLauncher = true;
++    EXPECT_FALSE(appToReturnTo(r));
++}
++
++TEST(Focus, WhatIsShownIsTheFocusForEverythingElse) {
++    for (FocusKind k : {FocusKind::None, FocusKind::App, FocusKind::Game, FocusKind::NativeGame}) {
++        Focus f;
++        f.kind = k;
++        EXPECT_TRUE(f.shownKind() == k);
++    }
++    // SystemUI in front is Nano's home, not a screen to go over.
++    FocusInputs in;
++    in.fgPkg = "com.android.systemui";
++    EXPECT_TRUE(resolve(in).shownKind() == FocusKind::None);
 +}
 +
 +TEST(Focus, RetroArchFromItsOwnIconIsAnApp) {

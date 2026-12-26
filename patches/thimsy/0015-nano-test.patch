@@ -10273,10 +10273,10 @@ index 00000000000..1e1b744549a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayPause_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayPause_test.cpp
 new file mode 100644
-index 00000000000..5fdb8f6add2
+index 00000000000..eeed4b6f8d5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayPause_test.cpp
-@@ -0,0 +1,1722 @@
+@@ -0,0 +1,1740 @@
 +// The game's pause under the overlays (NanoOverlayPause.h): when Nano pauses and resumes it, which
 +// raises hold it, what each overlay action needs first, which call each exit makes, and Android's
 +// drivers: the profile lookup, the respawn record, and the worker's queue and state that
@@ -11509,6 +11509,24 @@ index 00000000000..5fdb8f6add2
 +    EXPECT_TRUE(raiseTreatment(RaiseKind::ButtonMap, FocusKind::Game, true, false).readPad);
 +    // At the home (nothing with focus) Nano reads the pad as before.
 +    EXPECT_TRUE(raiseTreatment(RaiseKind::Prompt, FocusKind::None, true, false).readPad);
++}
++
++TEST(DualFocus, OverThePhotoPickerTheMenusAreTouchOnlyAndNothingIsHeld) {
++    // An app on the main screen opened Android's photo picker: the menu is on the second screen for touch,
++    // the picker keeps the controller, and its process is never held, on one screen or two.
++    android::nanofocus::FocusInputs in;
++    in.fgPkg = "com.google.android.providers.media.module";
++    const android::nanofocus::Focus f = android::nanofocus::resolve(in);
++    for (RaiseKind k : {RaiseKind::QuickMenu, RaiseKind::Applications, RaiseKind::PowerHold}) {
++        const Treatment dual = raiseTreatment(k, f.shownKind(), true);
++        EXPECT_FALSE(dual.freeze);
++        EXPECT_FALSE(dual.dropInput);
++        EXPECT_FALSE(dual.readPad);
++        const Treatment single = raiseTreatment(k, f.shownKind(), false);
++        EXPECT_TRUE(single.dropInput);
++        EXPECT_TRUE(single.readPad);
++    }
++    for (RaiseKind k : kAllKinds) EXPECT_FALSE(raiseHolds(true, false, k, f.kind));   // what the hold asks
 +}
 +
 +TEST(DualFocus, DualScreenWithNoGameIsAsBefore) {
