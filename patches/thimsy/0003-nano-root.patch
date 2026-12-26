@@ -12126,10 +12126,10 @@ index 00000000000..684420cdd98
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.h b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.h
 new file mode 100644
-index 00000000000..a8480facf77
+index 00000000000..92fd62954e7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.h
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,121 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12151,6 +12151,8 @@ index 00000000000..a8480facf77
 +#pragma once
 +
 +#include <string>
++#include <unordered_map>
++#include <utility>
 +#include <vector>
 +
 +namespace android {
@@ -12215,13 +12217,37 @@ index 00000000000..a8480facf77
 +
 +// W40-D10: the gamelist.xml files read for one system, in reading order: the platform's own
 +// (platformGamelist: Linux's PortMaster ports, each port's gameinfo.xml merged in; "" for none, always
-+// on Android) first, so ES-DE's, read after it, win for a game both list; then ES-DE's, each once.
++// on Android) first, so ES-DE's, read after it, win for a game both list (but keepPlatformTexts); then
++// ES-DE's, each once.
 +std::vector<std::string> gamelistsInReadOrder(const std::vector<std::string>& esdeGamelists,
 +                                              const std::string& platformGamelist);
 +
 +// W40-D10: a game's <path> in a gamelist that keeps its paths relative to its own folder (the
 +// platform's): the part of rom below gamelistPath's folder, "" when rom is not below it.
 +std::string gamelistRelPath(const std::string& gamelistPath, const std::string& rom);
++
++// W40-D10: games as read, in reading order ({rom, entry}), the first platformGames of them from the
++// platform's own gamelist. ES-DE's entry for a game both list can be no more than a play count (Nano
++// writes one at the first launch) or a favourite: the texts it lacks are the platform's. Flags and
++// play data are ES-DE's alone. platformGames 0 (always on Android) changes nothing.
++template <class Entry>
++void keepPlatformTexts(std::vector<std::pair<std::string, Entry>>* games, size_t platformGames) {
++    if (platformGames == 0) return;
++    std::unordered_map<std::string, size_t> own;
++    for (size_t i = 0; i < games->size(); i++) {
++        if (i < platformGames) {
++            own[(*games)[i].first] = i;
++            continue;
++        }
++        const auto it = own.find((*games)[i].first);
++        if (it == own.end()) continue;
++        const Entry& from = (*games)[it->second].second;
++        Entry& to = (*games)[i].second;
++        for (std::string Entry::*text : {&Entry::title, &Entry::synopsis, &Entry::genre, &Entry::players, &Entry::rating,
++                                         &Entry::releaseDate, &Entry::developer, &Entry::publisher})
++            if ((to.*text).empty()) to.*text = from.*text;
++    }
++}
 +
 +}  // namespace esdesys
 +}  // namespace android
