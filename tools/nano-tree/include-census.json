@@ -3730,6 +3730,7 @@
   },
   "platform/linux/ControlKeys.cpp": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:platform/linux/ControlKeys.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",

@@ -784,6 +784,18 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.set_prop("sys.thimsy.session.request", "5:brightness:60")
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "5:ok", what="brightness 60 done again")
 
+    def test_09c_requests_that_waited_together_are_all_carried_out(self):
+        # Nano keeps what the session has not read yet in front of its next request (ControlKeys.cpp).
+        self.set_prop("sys.thimsy.session.request", "90:brightness:40\n91:volume:30")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "91:ok", what="both done")
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness"), "102")
+        self.assertEqual(self.prop("sys.thimsy.session.taken"), "91")
+        # A line read before is not carried out again.
+        self.r.write("/sys/class/backlight/backlight/brightness", "7")
+        self.set_prop("sys.thimsy.session.request", "90:brightness:40\n92:volume:35")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "92:ok", what="the new one done")
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness"), "7")
+
     def test_10_a_card_pulled_while_mounted_is_detached(self):
         self.uevent("remove", "mmcblk1p5", "partition")
         wait_for(lambda: self.volume("9602-C755") is None, what="volume gone")

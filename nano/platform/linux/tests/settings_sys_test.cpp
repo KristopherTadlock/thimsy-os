@@ -423,6 +423,21 @@ TEST_F(SysTest, AnAnswerOverwrittenAtOnceIsStillSeen) {
     EXPECT_TRUE(slept.empty());   // found on the first look: no poll
 }
 
+// The request waits behind one the session has not read yet: its own number, on the last line, is the one
+// whose answer counts.
+TEST_F(SysTest, AWaitingRequestBeforeItDoesNotHideTheAnswer) {
+    ASSERT_EQ(property_set("sys.thimsy.session.taken", "3"), 0);
+    ASSERT_EQ(property_set("sys.thimsy.session.request", "4:perf:max"), 0);
+    answerer = nanocompat::addPropertyObserver(
+        "sys.thimsy.session.request", [this](std::string_view, std::string_view value) {
+            written.push_back(std::string(value));
+            property_set("sys.thimsy.session.done", "4:error:no family hook");
+            property_set("sys.thimsy.session.done", "5:ok");
+        });
+    EXPECT_TRUE(nanoseam::sysclock::setFromInternet());
+    EXPECT_EQ(written, (std::vector<std::string>{"4:perf:max\n5:sync-time"}));
+}
+
 // No answer: it gives up after kSyncWaitMs (the polls are the hooks' sleeps here, so no real wait).
 TEST_F(SysTest, SetFromInternetGivesUpWithoutAnAnswer) {
     answerWith("");

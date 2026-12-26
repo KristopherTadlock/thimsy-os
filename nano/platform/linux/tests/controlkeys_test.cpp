@@ -241,3 +241,52 @@ TEST_F(ControlKeysTest, DefaultSessionRequestWritesTheKey) {
     // The default launcher only logs.
     property_set("sys.gammaos.nano.do_launch", "1");
 }
+
+// The session was still waking the device (Wi-Fi comes back) when the player started a game: the launch
+// was written over the performance mode asked back at the wake, and the game ran on the sleep's clocks.
+TEST_F(ControlKeysTest, ALaunchKeepsWhatTheSessionHasNotReadYet) {
+    uninstall();
+    install(Handlers());
+    property_set("sys.thimsy.session.request", "13:sleep");
+    property_set("sys.thimsy.session.taken", "13");
+    sessionRequest("wake");
+    EXPECT_EQ(get("sys.thimsy.session.request"), "14:wake");
+    sessionRequest("perf:stock");
+    EXPECT_EQ(get("sys.thimsy.session.request"), "14:wake\n15:perf:stock");
+    sessionRequest("perf:stock");   // Nano's exit for the launch asks for the mode once more
+    sessionRequest("launch");
+    EXPECT_EQ(get("sys.thimsy.session.request"), "14:wake\n16:perf:stock\n17:launch");
+    property_set("sys.thimsy.session.taken", "17");
+    sessionRequest("volume:40");
+    EXPECT_EQ(get("sys.thimsy.session.request"), "18:volume:40");
+}
+
+// Only what the new request replaces is left out.
+TEST(ControlKeysRequest, ANewerValueReplacesTheOlder) {
+    // The slider dragged while a card mounts: the last level alone.
+    EXPECT_EQ(requestValue("4:perf:fixed-off\n5:volume:30", "3", "volume:40"), "4:perf:fixed-off\n6:volume:40");
+    // A game's fixed mode and the user's mode are two settings.
+    EXPECT_EQ(requestValue("4:perf:max", "3", "perf:fixed-off"), "4:perf:max\n5:perf:fixed-off");
+    EXPECT_EQ(requestValue("4:perf:max", "3", "perf:stock"), "5:perf:stock");
+    // Power pressed twice while the session was busy: it must not sleep after the wake.
+    EXPECT_EQ(requestValue("4:perf:powersave\n5:sleep", "3", "wake"), "4:perf:powersave\n6:wake");
+    // Two drives are two requests.
+    EXPECT_EQ(requestValue("4:eject:AAAA-0001", "3", "eject:BBBB-0002"), "4:eject:AAAA-0001\n5:eject:BBBB-0002");
+}
+
+TEST(ControlKeysRequest, WhatWasReadIsNotAskedAgain) {
+    EXPECT_EQ(requestValue("4:launch\n5:perf:max", "4", "volume:40"), "5:perf:max\n6:volume:40");
+    // The one read last is no longer in the key: a newer volume replaced it.
+    EXPECT_EQ(requestValue("4:launch\n6:volume:40", "5", "perf:max"), "6:volume:40\n7:perf:max");
+    // padd's request has no number: it is not repeated, and the numbers begin again after it.
+    EXPECT_EQ(requestValue("pad-shell", "12", "launch"), "1:launch");
+    EXPECT_EQ(requestValue("1:perf:max", "12", "launch"), "1:perf:max\n2:launch");
+    // A session that does not say what it read gets one request, as before.
+    EXPECT_EQ(requestValue("4:perf:max", "", "launch"), "5:launch");
+}
+
+TEST(ControlKeysRequest, TheOldestGoWhenTheStoreHasNoRoom) {
+    const std::string drive = "take-ownership:0b1c2d3e-0000-4000-8000-00000000abcd";   // 51 bytes
+    EXPECT_EQ(requestValue("4:" + drive + "\n5:perf:max", "3", "eject:0b1c2d3e-0000-4000-8000-00000000abcd"),
+              "5:perf:max\n6:eject:0b1c2d3e-0000-4000-8000-00000000abcd");
+}
