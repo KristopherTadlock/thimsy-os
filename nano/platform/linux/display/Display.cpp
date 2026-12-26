@@ -849,7 +849,7 @@ class LinuxDisplay : public nanoplat::Display {
         // Once in any case: a change made just before the launch may not have rested at the home.
         dueAt_ = now + kTableRestMs;
         linkUntil_ = looksUntil_ = now + kOverlayWaitMs;
-        lookAt_ = raised_ || parseOn(prop(kDcDimmingKey)) ? now + kOverlayLookMs : 0;
+        lookAt_ = raised_ || android::nanocolour::parseOn(prop(kDcDimmingKey)) ? now + kOverlayLookMs : 0;
         if (!options_.overlayThread) return;
         overlayRuns_.store(true);
         overlayThread_ = std::thread([this] { overlayLoop(); });
