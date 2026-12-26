@@ -7815,7 +7815,7 @@ index 00000000000..46da6525221
 +}  // namespace orienttoken
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
-index 0963bba9cbb..fe4684d420a 100644
+index 0963bba9cbb..f87f95526bf 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
 @@ -18,12 +18,10 @@
@@ -8497,7 +8497,7 @@ index 0963bba9cbb..fe4684d420a 100644
 +
 +void NanoMenu::oskCommitComposing() {
 +    if (!mOsk.im) return;
-+    OskBuffer buf{ &mOskQuery, &mOsk.caret };
++    OskBuffer buf{ &mOskQuery, &mOsk.caret, mOsk.fileName };
 +    mOsk.im->commitComposing(buf);
 +    mOsk.im->reset();
 +    oskSetCandidates();
@@ -8505,7 +8505,7 @@ index 0963bba9cbb..fe4684d420a 100644
 +
 +void NanoMenu::oskChooseCandidate(int index) {
 +    if (!mOskActive || mOsk.closing || !mOsk.im || index < 0 || index >= (int)mOsk.candidates.size()) return;
-+    OskBuffer buf{ &mOskQuery, &mOsk.caret };
++    OskBuffer buf{ &mOskQuery, &mOsk.caret, mOsk.fileName };
 +    mOsk.im->chooseCandidate(index, buf);
 +    oskSetCandidates();
 +    mDisplayDirty = true;
@@ -8523,13 +8523,15 @@ index 0963bba9cbb..fe4684d420a 100644
      // Numeric field (date / time): digits only, auto-insert the separators, and
      // bypass the IME entirely so no kana/pinyin composition runs on a value field.
      if (mOskFieldFmt != 0) {
-@@ -795,20 +591,14 @@ void NanoMenu::oskInsertCp(uint32_t cp) {
+@@ -794,21 +590,15 @@ void NanoMenu::oskInsertCp(uint32_t cp) {
+         return;
      }
      if (mOsk.im) {
-         OskBuffer buf{ &mOskQuery, &mOsk.caret };
+-        OskBuffer buf{ &mOskQuery, &mOsk.caret };
 -        if (mOsk.im->onCodepoint(cp, buf)) {
 -            mOsk.candidates = mOsk.im->candidates();
 -            if (!mOskPasswordMode) updateSearchResults();
++        OskBuffer buf{ &mOskQuery, &mOsk.caret, mOsk.fileName };
 +        const bool taken = mOsk.im->onCodepoint(cp, buf);
 +        oskSetCandidates();   // a digit or a space ends the composing too
 +        if (taken) {
@@ -8556,9 +8558,12 @@ index 0963bba9cbb..fe4684d420a 100644
      // Numeric field: drop one digit then re-format (a backspace removes a digit,
      // not a separator, so "2026/06" -> "2026/0").
      if (mOskFieldFmt != 0) {
-@@ -831,51 +622,43 @@ void NanoMenu::oskBackspace() {
+@@ -829,53 +620,45 @@ void NanoMenu::oskBackspace() {
+         return;
+     }
      if (mOsk.im) {
-         OskBuffer buf{ &mOskQuery, &mOsk.caret };
+-        OskBuffer buf{ &mOskQuery, &mOsk.caret };
++        OskBuffer buf{ &mOskQuery, &mOsk.caret, mOsk.fileName };
          if (mOsk.im->onBackspace(buf)) {
 -            mOsk.candidates = mOsk.im->candidates();
 -            if (!mOskPasswordMode) updateSearchResults();
@@ -9686,7 +9691,7 @@ index 0963bba9cbb..fe4684d420a 100644
      mTextOutlineMode = oskPrevOutline;
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOsk.h b/frameworks/base/cmds/gammaos-nano/NanoOsk.h
-index d33246ab732..3bef99f6415 100644
+index d33246ab732..29c1bfb45a5 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOsk.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOsk.h
 @@ -24,7 +24,7 @@
@@ -9725,7 +9730,15 @@ index d33246ab732..3bef99f6415 100644
  };
  
  // ---------------------------------------------------------------------------
-@@ -111,7 +116,7 @@ struct OskInputMethod {
+@@ -85,6 +90,7 @@ struct OskBox {
+ struct OskBuffer {
+     std::string* text;   // committed buffer (NanoMenu::mOskQuery)
+     int*         caret;  // caret byte offset into *text
++    bool         fileName;   // the field names a file: a dot in it starts the extension
+ };
+ 
+ struct OskInputMethod {
+@@ -111,7 +117,7 @@ struct OskInputMethod {
  // ---------------------------------------------------------------------------
  // All runtime keyboard state. One instance lives on NanoMenu (mOsk). The
  // keep-stable external members (mOskActive, mOskQuery, mOskPasswordMode,
@@ -9734,7 +9747,7 @@ index d33246ab732..3bef99f6415 100644
  // compiling; everything NEW lives here.
  // ---------------------------------------------------------------------------
  struct NanoOskState {
-@@ -129,17 +134,10 @@ struct NanoOskState {
+@@ -129,17 +135,10 @@ struct NanoOskState {
      float    rememberedX = -1.0f;            // remembered key center-x (pixels)
                                               // for vertical moves over the space bar
  
@@ -9752,7 +9765,7 @@ index d33246ab732..3bef99f6415 100644
      int      miniFocus   = 0;                // focused cell within the popup
  
      // --- Long-press (popup trigger) timing ---
-@@ -150,8 +148,10 @@ struct NanoOskState {
+@@ -150,8 +149,10 @@ struct NanoOskState {
      // so the committed key MUST be the one under the cursor when A was pressed,
      // NOT wherever the cursor drifted to by release. Fast typing interleaves the
      // move-to-next-key d-pad event ahead of the current key's A-release, which
@@ -9764,7 +9777,7 @@ index d33246ab732..3bef99f6415 100644
  
      // --- Caret (byte offset into the committed buffer) ---
      int      caret       = 0;
-@@ -165,12 +165,17 @@ struct NanoOskState {
+@@ -165,12 +166,18 @@ struct NanoOskState {
      OskInputMethod*       im  = nullptr;     // active engine, or nullptr (direct)
      std::vector<std::string> candidates;     // mirror of im->candidates()
      int      candFocus       = -1;           // focused candidate index
@@ -9779,10 +9792,11 @@ index d33246ab732..3bef99f6415 100644
      bool     closing         = false;        // fading out toward hide
 +    bool     touch           = false;        // the touch keyboard (opened by a touch), not the controller one
 +    bool     inWizard        = false;        // typing in a setup wizard's field, which draws the text itself
++    bool     fileName        = false;        // the field names a file (OskBuffer); its opener sets it after opening
  
      void resetForOpen() {
          page = PAGE_ABC;
-@@ -178,14 +183,12 @@ struct NanoOskState {
+@@ -178,15 +185,14 @@ struct NanoOskState {
          lastShiftClickMs = 0;
          focusRow = 0; focusCol = 0;
          rememberedX = -1.0f;
@@ -9798,9 +9812,11 @@ index d33246ab732..3bef99f6415 100644
 +        candidates.clear(); candFocus = -1; candFirst = 0; candX.clear(); inCandidateBar = false;
 +        inAction = false; inLang = false;
          anim = 0.0f; closing = false;
++        fileName = false;
      }
  };
-@@ -195,26 +198,6 @@ struct NanoOskState {
+ 
+@@ -195,26 +201,6 @@ struct NanoOskState {
  // Returns qwerty_eu / sym_eu for anything unmatched.
  OskLayoutChoice oskPickLayout(const char* code, const char* region);
  
@@ -9995,8 +10011,36 @@ index 00000000000..60861ae4152
 +}
 +
 +}  // namespace nanoosk
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskHangul.h b/frameworks/base/cmds/gammaos-nano/NanoOskHangul.h
+index 395a8c15133..32ac26a7e1d 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoOskHangul.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoOskHangul.h
+@@ -84,6 +84,14 @@ inline int combineJung(int a, int b) {
+     return -1;
+ }
+ 
++// The vowel a compound one started with, or -1 when it was typed with one key.
++inline int firstJung(int jung) {
++    if (jung >= 9 && jung <= 11)  return 8;    // wa, wae, oe -> o
++    if (jung >= 14 && jung <= 16) return 13;   // weo, we, wi -> u
++    if (jung == 19)               return 18;   // yi -> eu
++    return -1;
++}
++
+ // Compose current jongseong with an added consonant's single jongseong index
+ // into a compound jongseong, or -1.
+ inline int combineJong(int cur, int add) {
+@@ -229,7 +237,7 @@ public:
+             jong_ = (sp.movedCho >= 0 && sp.remainJong != 0) ? sp.remainJong : 0;
+             return true;
+         }
+-        if (jung_ >= 0) { jung_ = -1; return true; }
++        if (jung_ >= 0) { jung_ = firstJung(jung_); return true; }
+         if (cho_ >= 0)  { cho_ = -1;  return true; }
+         return false;
+     }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskInput.h b/frameworks/base/cmds/gammaos-nano/NanoOskInput.h
-index ac9564f90bd..60fe5de4106 100644
+index ac9564f90bd..7f8a5045cb0 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOskInput.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOskInput.h
 @@ -26,6 +26,7 @@
@@ -10031,10 +10075,145 @@ index ac9564f90bd..60fe5de4106 100644
      hangul::Composer composer_;
      std::vector<std::string> empty_;
  };
-@@ -177,13 +174,6 @@ private:
-         if (s) { insertAtCaret(buf, hanziUtf8(kPyHanzi[s->off])); composing_.erase(0, (size_t)used); }
-         else   { insertAtCaret(buf, composing_); composing_.clear(); }
+@@ -76,7 +73,10 @@ private:
+ // what has been typed). Choosing a candidate commits that Hanzi and consumes
+ // just its syllable's letters, so multi-syllable input flows naturally
+ // (e.g. "nihao" -> pick 你 -> remaining "hao" -> pick 好). No phrase model:
+-// candidates are single characters, frequency-ordered.
++// candidates are single characters, frequency-ordered. Where the letters can be
++// split in more than one way ("henan", "xian"), the characters of the longest
++// first syllable come first and those of the shorter ones follow. An apostrophe
++// splits by hand ("xi'an").
+ class PinyinInput : public OskInputMethod {
+ public:
+     OskScriptDir direction() const override { return OSK_LTR; }
+@@ -85,16 +85,19 @@ public:
+     bool onCodepoint(uint32_t cp, OskBuffer& buf) override {
+         if (cp >= 'A' && cp <= 'Z') cp += 32;          // fold to lowercase
+         if (cp >= 'a' && cp <= 'z') {
+-            if (composing_.size() < 24) composing_ += (char)cp;
++            if (composing_.size() >= 24) commitFirst(buf);   // no key is lost in a long line
++            composing_ += (char)cp;
+             recompute();
+             return true;                               // consumed into composing
+         }
+-        // A non-letter while composing: commit the best candidate first, then let
+-        // the keyboard insert the non-letter (digit / punctuation) after it.
+-        if (!composing_.empty()) {
+-            commitBest(buf);
++        if (cp == '\'' && !composing_.empty()) {       // the next letters start a new syllable
++            if (composing_.back() != '\'') composing_ += '\'';
+             recompute();
++            return true;
+         }
++        // Another non-letter while composing: commit all of it first, then let the
++        // keyboard insert the non-letter (digit / punctuation / space) after it.
++        if (!composing_.empty()) commitComposing(buf);
+         return false;
      }
+     bool onBackspace(OskBuffer& /*buf*/) override {
+@@ -105,27 +108,19 @@ public:
+     }
+     const std::vector<std::string>& candidates() const override { return candidates_; }
+     void chooseCandidate(int index, OskBuffer& buf) override {
+-        int used = 0;
+-        const OskPySyl* s = longestPrefix(composing_, used);
+-        if (!s || index < 0 || index >= s->count) return;
+-        insertAtCaret(buf, hanziUtf8(kPyHanzi[s->off + index]));
+-        composing_.erase(0, (size_t)used);             // consume that syllable
++        if (index < 0 || index >= (int)candidates_.size()) return;
++        insertAtCaret(buf, candidates_[(size_t)index]);
++        consume(candLens_[(size_t)index]);             // that syllable's letters
+         recompute();
+     }
+     std::string composingText() const override { return composing_; }
+     void commitComposing(OskBuffer& buf) override {
+-        // Greedily commit the top candidate of each syllable; if a remainder has
+-        // no match, insert it as raw pinyin so nothing is silently lost.
+-        while (!composing_.empty()) {
+-            int used = 0;
+-            const OskPySyl* s = longestPrefix(composing_, used);
+-            if (!s) { insertAtCaret(buf, composing_); composing_.clear(); break; }
+-            insertAtCaret(buf, hanziUtf8(kPyHanzi[s->off]));
+-            composing_.erase(0, (size_t)used);
+-        }
+-        candidates_.clear();
++        // The top candidate of each syllable; a remainder that is none goes in as
++        // the letters it is, so nothing is silently lost.
++        while (!composing_.empty()) commitFirst(buf);
++        recompute();
+     }
+-    void reset() override { composing_.clear(); candidates_.clear(); }
++    void reset() override { composing_.clear(); recompute(); }
+ 
+ private:
+     static std::string hanziUtf8(uint32_t cp) {        // BMP CJK -> 3-byte UTF-8
+@@ -151,50 +146,84 @@ private:
+         }
+         return nullptr;
+     }
+-    // Longest valid syllable that is a prefix of `py` (max pinyin syllable = 6).
+-    static const OskPySyl* longestPrefix(const std::string& py, int& used) {
+-        int n = (int)py.size();
+-        if (n > 6) n = 6;
+-        for (int len = n; len >= 1; len--) {
+-            const OskPySyl* s = findSyl(py.c_str(), (size_t)len);
+-            if (s) { used = len; return s; }
++    // True when some syllable starts with the `len` letters at `s`: one still being typed.
++    static bool startsSyl(const char* s, size_t len) {
++        for (int i = 0; i < kPySylCount; i++)
++            if (std::strncmp(kPySyl[i].syl, s, len) == 0) return true;
++        return false;
++    }
++    // The syllables (6 letters at most) the composing letters can start with, the
++    // best first: those that leave only whole syllables behind them, the longest
++    // first ("fanguan" is fan + guan, as fang leaves "uan"). After them the longest
++    // one that leaves the start of a syllable at the end, as "bier" is bi + er but
++    // may become bie + ren. With neither, just the longest.
++    std::vector<size_t> firstSyllables() const {
++        const std::string& py = composing_;
++        const size_t n = py.size();
++        std::vector<char> whole(n + 1, 0), begun(n + 1, 0);   // how the letters from i on split up
++        whole[n] = begun[n] = 1;
++        std::vector<size_t> lens;
++        size_t longest = 0, longestBegun = 0;
++        for (size_t i = n; i-- > 0; ) {
++            if (py[i] == '\'') { whole[i] = whole[i + 1]; begun[i] = begun[i + 1]; continue; }
++            size_t end = i;                            // a syllable stays before an apostrophe
++            while (end < n && end - i < 6 && py[end] != '\'') end++;
++            for (size_t to = end; to > i; to--) {
++                if (!findSyl(py.c_str() + i, to - i)) continue;
++                if (i == 0) {
++                    if (longest == 0) longest = to;
++                    if (longestBegun == 0 && begun[to]) longestBegun = to;
++                    if (whole[to]) lens.push_back(to);
++                }
++                if (whole[to]) whole[i] = 1;
++                if (begun[to]) begun[i] = 1;
++            }
++            if (!begun[i] && end == n && startsSyl(py.c_str() + i, n - i)) begun[i] = 1;
+         }
+-        used = 0;
+-        return nullptr;
++        if (longestBegun > 0 && !whole[longestBegun]) lens.push_back(longestBegun);
++        if (lens.empty() && longest > 0) lens.push_back(longest);
++        return lens;
+     }
+     void recompute() {
+         candidates_.clear();
+-        if (composing_.empty()) return;
+-        int used = 0;
+-        const OskPySyl* s = longestPrefix(composing_, used);
+-        if (!s) return;
+-        for (int i = 0; i < s->count; i++)
+-            candidates_.push_back(hanziUtf8(kPyHanzi[s->off + i]));
+-    }
+-    void commitBest(OskBuffer& buf) {
+-        int used = 0;
+-        const OskPySyl* s = longestPrefix(composing_, used);
+-        if (s) { insertAtCaret(buf, hanziUtf8(kPyHanzi[s->off])); composing_.erase(0, (size_t)used); }
+-        else   { insertAtCaret(buf, composing_); composing_.clear(); }
+-    }
 -    static void insertAtCaret(OskBuffer& buf, const std::string& s) {
 -        int c = *buf.caret;
 -        if (c < 0) c = 0;
@@ -10042,18 +10221,238 @@ index ac9564f90bd..60fe5de4106 100644
 -        buf.text->insert((size_t)c, s);
 -        *buf.caret = c + (int)s.size();
 -    }
-     std::string composing_;
+-    std::string composing_;
++        candLens_.clear();
++        for (size_t len : firstSyllables()) {
++            const OskPySyl* s = findSyl(composing_.c_str(), len);
++            for (int i = 0; s && i < s->count; i++) {
++                candidates_.push_back(hanziUtf8(kPyHanzi[s->off + i]));
++                candLens_.push_back(len);
++            }
++        }
++    }
++    // Takes the first `len` letters away, and the apostrophe that ended them.
++    void consume(size_t len) {
++        composing_.erase(0, len);
++        if (!composing_.empty() && composing_[0] == '\'') composing_.erase(0, 1);
++    }
++    // The first syllable's top candidate, or all the letters when they start with no syllable.
++    void commitFirst(OskBuffer& buf) {
++        const std::vector<size_t> lens = firstSyllables();
++        const OskPySyl* s = lens.empty() ? nullptr : findSyl(composing_.c_str(), lens[0]);
++        if (!s) { insertAtCaret(buf, composing_); composing_.clear(); return; }
++        insertAtCaret(buf, hanziUtf8(kPyHanzi[s->off]));
++        consume(lens[0]);
++    }
++    std::string composing_;                // letters, and apostrophes between them
      std::vector<std::string> candidates_;
++    std::vector<size_t> candLens_;         // the letters each candidate stands for
  };
-@@ -203,6 +193,7 @@ public:
+ 
+ // Japanese romaji -> hiragana -> kanji. The romaji is converted to a hiragana
+-// READING (wapuro rules: sokuon from a doubled consonant, syllabic n); that
++// READING (wapuro rules: sokuon from a doubled consonant; "nn", "n'" and an n
++// before a consonant are ん, and a vowel right after "nn" takes its second n, so
++// "konnichiha" and "konnnichiha" are both こんにちは); that
+ // reading stays in the composing region and the candidate bar offers its kanji
+ // conversions (from the SKK-derived kKjEntry table) plus the plain hiragana and
+ // its katakana. Choosing a candidate commits it; committing without choosing
+ // (space/enter) commits the plain hiragana. No morphological analysis: lookup
+-// is whole-reading, like the Pinyin engine.
++// is whole-reading. "-" after kana is ー, and "," and "." after Japanese text are
++// 、 and 。; after anything else (an address, a number) they stay as they are,
++// and so does every "." in a file's name.
+ class JapaneseInput : public OskInputMethod {
+ public:
+     OskScriptDir direction() const override { return OSK_LTR; }
+@@ -203,16 +232,41 @@ public:
      bool onCodepoint(uint32_t cp, OskBuffer& buf) override {
          if (cp >= 'A' && cp <= 'Z') cp += 32;
          if (cp >= 'a' && cp <= 'z') {
-+            if (reading_.size() >= 128) return true;   // far past any phrase the table has
-             if (pending_.size() < 16) pending_ += (char)cp;
+-            if (pending_.size() < 16) pending_ += (char)cp;
++            const char c = (char)cp;
++            limitReading(buf);
++            if (extraN_ && pending_ == "n" && !isVowel(c) && c != 'y') {   // "nn" was the ん
++                pending_.clear();
++                extraN_ = false;
++            }
++            pending_ += c;
              processKana();
              recompute();
-@@ -346,13 +337,6 @@ private:
+             return true;
+         }
+-        // Non-letter: commit the plain reading first, then keyboard inserts cp.
+-        if (!reading_.empty() || !pending_.empty()) commitComposing(buf);
+-        return false;
++        if (cp == '\'' && pending_ == "n") {           // "n'" is ん, whatever follows
++            flushPending();
++            recompute();
++            return true;
++        }
++        const char c = cp < 0x80 ? (char)cp : '\0';
++        const bool japaneseMark = c == ',' || c == '-' || (c == '.' && !buf.fileName);
++        const char* mark = japaneseMark ? exactKana(&c, 1) : nullptr;
++        flushPending();
++        if (mark && c == '-' && endsJapanese(reading_, reading_.size(), true)) {   // ー is part of a reading
++            limitReading(buf);
++            reading_ += mark;
++            recompute();
++            return true;
++        }
++        // Another non-letter: commit the plain reading first, then the mark, or
++        // the keyboard inserts cp.
++        commitComposing(buf);
++        if (!mark || !endsJapanese(*buf.text, (size_t)*buf.caret, c == '-')) return false;
++        insertAtCaret(buf, mark);
++        return true;
+     }
+     bool onBackspace(OskBuffer& /*buf*/) override {
++        if (extraN_ && pending_ == "n") { extraN_ = false; pending_.clear(); }   // not shown: the ん before it goes
+         if (!pending_.empty()) { pending_.pop_back(); recompute(); return true; }
+         if (!reading_.empty()) { popLastUtf8(reading_); recompute(); return true; }
+         return false;
+@@ -220,21 +274,24 @@ public:
+     const std::vector<std::string>& candidates() const override { return candidates_; }
+     void chooseCandidate(int index, OskBuffer& buf) override {
+         if (index < 0 || index >= (int)candidates_.size()) return;
+-        insertAtCaret(buf, candidates_[index]);
+-        reading_.clear(); pending_.clear(); candidates_.clear();
++        insertAtCaret(buf, candidates_[(size_t)index]);
++        // A lone n, or the second one of an "nn", was the candidate's last ん; other letters start the
++        // next kana and stay.
++        if (extraN_ || pending_ == "n") pending_.erase(0, 1);
++        extraN_ = false;
++        reading_.clear();
++        recompute();
+     }
+     std::string composingText() const override {
+-        // A trailing lone 'n' shows as a provisional ん (resolves if a vowel
+-        // follows); other un-converted romaji shows as-is.
+-        if (pending_ == "n") return reading_ + "\xe3\x82\x93";
+-        return reading_ + pending_;
++        // Un-converted romaji shows as-is, but for a lone 'n'.
++        return pending_ == "n" ? effectiveReading() : reading_ + pending_;
+     }
+     void commitComposing(OskBuffer& buf) override {
+         flushPending();
+         if (!reading_.empty()) insertAtCaret(buf, reading_);   // plain hiragana
+         reading_.clear(); candidates_.clear();
+     }
+-    void reset() override { reading_.clear(); pending_.clear(); candidates_.clear(); }
++    void reset() override { reading_.clear(); pending_.clear(); extraN_ = false; candidates_.clear(); }
+ 
+ private:
+     static bool isVowel(char c) { return c=='a'||c=='i'||c=='u'||c=='e'||c=='o'; }
+@@ -273,12 +330,16 @@ private:
+             }
+             if (pending_[0] == 'n' && pending_.size() >= 2) {
+                 char b = pending_[1];
+-                if (b == 'n' || (isCons(b) && b != 'y')) {
++                if (isCons(b) && b != 'y') {
+                     reading_ += "\xe3\x82\x93";          // ん
+-                    pending_.erase(0, 1); continue;
++                    pending_.erase(0, 1);
++                    extraN_ = b == 'n';
++                    if (extraN_) return;
++                    continue;
+                 }
+             }
+             if (isPrefixOfLonger(pending_)) return;
++            extraN_ = false;                             // the first letter goes into the reading now
+             int maxL = (int)pending_.size(); if (maxL > 4) maxL = 4;
+             bool conv = false;
+             for (int L = maxL; L >= 1; L--) {
+@@ -286,17 +347,54 @@ private:
+                 if (k) { reading_ += k; pending_.erase(0, (size_t)L); conv = true; break; }
+             }
+             if (conv) continue;
+-            if (!isPrefixOfLonger(pending_.substr(0, 1)) && !exactKana(pending_.c_str(), 1)) {
+-                reading_ += pending_.substr(0, 1);
+-                pending_.erase(0, 1); continue;
+-            }
+-            return;
++            reading_ += pending_[0];                     // no kana starts like this: a plain letter
++            pending_.erase(0, 1);
+         }
+     }
++    // The letters that wait for more go into the reading as they stand.
+     void flushPending() {
+-        processKana();
+-        if (pending_ == "n") { reading_ += "\xe3\x82\x93"; pending_.clear(); }  // ん
+-        else if (!pending_.empty()) { reading_ += pending_; pending_.clear(); }
++        reading_ = composingText();
++        pending_.clear();
++        extraN_ = false;
++    }
++    // A reading far past any phrase the table has goes into the text, so no key is lost.
++    void limitReading(OskBuffer& buf) {
++        if (reading_.size() < 128) return;
++        insertAtCaret(buf, reading_);
++        reading_.clear();
++    }
++    // The reading with a trailing lone 'n' as a provisional ん (it resolves if a
++    // vowel follows), so words like "nihon" (にほん) convert before that.
++    std::string effectiveReading() const {
++        return pending_ == "n" && !extraN_ ? reading_ + "\xe3\x82\x93" : reading_;
++    }
++    // True when the character that ends at `end` is kana, or with kanaOnly false
++    // also kanji or Japanese punctuation.
++    static bool endsJapanese(const std::string& s, size_t end, bool kanaOnly) {
++        if (end < 3 || end > s.size() || ((unsigned char)s[end - 3] & 0xF0) != 0xE0) return false;
++        const uint32_t cp = (((unsigned char)s[end - 3] & 0x0Fu) << 12) |
++                            (((unsigned char)s[end - 2] & 0x3Fu) << 6) |
++                            ((unsigned char)s[end - 1] & 0x3Fu);
++        if (cp >= 0x3041 && cp <= 0x30FF) return true;
++        return !kanaOnly && ((cp >= 0x3001 && cp <= 0x3040) || (cp >= 0x3400 && cp <= 0x9FFF));
++    }
++    // "nn" before a vowel or y may also be a whole ん with a vowel after it: げんにん
++    // for げんいん. Returns the reading taken that way.
++    static std::string withWholeN(std::string s) {
++        static const char* const kPairs[][2] = {
++            { "\xe3\x82\x93\xe3\x81\xab\xe3\x82\x83", "\xe3\x82\x93\xe3\x82\x84" },   // んにゃ んや
++            { "\xe3\x82\x93\xe3\x81\xab\xe3\x82\x85", "\xe3\x82\x93\xe3\x82\x86" },   // んにゅ んゆ
++            { "\xe3\x82\x93\xe3\x81\xab\xe3\x82\x87", "\xe3\x82\x93\xe3\x82\x88" },   // んにょ んよ
++            { "\xe3\x82\x93\xe3\x81\xaa", "\xe3\x82\x93\xe3\x81\x82" },               // んな んあ
++            { "\xe3\x82\x93\xe3\x81\xab", "\xe3\x82\x93\xe3\x81\x84" },               // んに んい
++            { "\xe3\x82\x93\xe3\x81\xac", "\xe3\x82\x93\xe3\x81\x86" },               // んぬ んう
++            { "\xe3\x82\x93\xe3\x81\xad", "\xe3\x82\x93\xe3\x81\x88" },               // んね んえ
++            { "\xe3\x82\x93\xe3\x81\xae", "\xe3\x82\x93\xe3\x81\x8a" },               // んの んお
++        };
++        for (const auto& p : kPairs)
++            for (size_t at = s.find(p[0]); at != std::string::npos; at = s.find(p[0], at + 1))
++                s.replace(at, std::strlen(p[0]), p[1]);
++        return s;
+     }
+     // hiragana reading -> katakana (U+3041..3096 shift +0x60; pass others through).
+     static std::string toKatakana(const std::string& s) {
+@@ -326,17 +424,18 @@ private:
+         }
+         return nullptr;
+     }
++    void addKanji(const std::string& reading) {
++        const OskKjEntry* e = findReading(reading);
++        for (int k = 0; e && k < e->candCount; k++)
++            candidates_.push_back(kKjCand[e->candOff + (uint32_t)k]);
++    }
+     void recompute() {
+         candidates_.clear();
+-        // Effective reading includes a trailing lone 'n' as a provisional ん so
+-        // words like "nihon" (にほん) convert before the n is fully resolved.
+-        std::string eff = reading_;
+-        if (pending_ == "n") eff += "\xe3\x82\x93";
++        const std::string eff = effectiveReading();
+         if (eff.empty()) return;
+-        const OskKjEntry* e = findReading(eff);         // kanji conversions first
+-        if (e)
+-            for (uint16_t k = 0; k < e->candCount; k++)
+-                candidates_.push_back(kKjCand[e->candOff + k]);
++        addKanji(eff);                                  // kanji conversions first
++        const std::string other = withWholeN(eff);
++        if (other != eff) addKanji(other);
+         candidates_.push_back(eff);                     // plain hiragana
+         std::string kata = toKatakana(eff);             // katakana
+         if (kata != eff) candidates_.push_back(kata);
+@@ -346,15 +445,9 @@ private:
          while (i > 0 && ((unsigned char)s[i] & 0xC0) == 0x80) i--;
          if (i >= 0) s.erase((size_t)i);
      }
@@ -10066,9 +10465,12 @@ index ac9564f90bd..60fe5de4106 100644
 -    }
      std::string reading_;     // confirmed hiragana (the reading being converted)
      std::string pending_;     // un-converted romaji tail
++    bool extraN_ = false;     // pending_ starts with the second n of an "nn" that already gave its ん
      std::vector<std::string> candidates_;
+ };
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskKana.h b/frameworks/base/cmds/gammaos-nano/NanoOskKana.h
-index c7cbb1d9fff..4b72accd16e 100644
+index c7cbb1d9fff..57644c3a1c4 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOskKana.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOskKana.h
 @@ -1,4 +1,4 @@
@@ -10077,6 +10479,200 @@ index c7cbb1d9fff..4b72accd16e 100644
  // Romaji -> hiragana table for the Nano Japanese input method.
  
  #ifndef GAMMAOS_NANO_OSK_KANA_H
+@@ -22,22 +22,49 @@ static const OskKana kOskKana[] = {
+     { "bya"   , "\xe3\x81\xb3\xe3\x82\x83" },
+     { "byo"   , "\xe3\x81\xb3\xe3\x82\x87" },
+     { "byu"   , "\xe3\x81\xb3\xe3\x82\x85" },
++    { "ca"    , "\xe3\x81\x8b" },
++    { "ce"    , "\xe3\x81\x9b" },
+     { "cha"   , "\xe3\x81\xa1\xe3\x82\x83" },
++    { "che"   , "\xe3\x81\xa1\xe3\x81\x87" },
+     { "chi"   , "\xe3\x81\xa1" },
+     { "cho"   , "\xe3\x81\xa1\xe3\x82\x87" },
+     { "chu"   , "\xe3\x81\xa1\xe3\x82\x85" },
++    { "ci"    , "\xe3\x81\x97" },
++    { "co"    , "\xe3\x81\x93" },
++    { "cu"    , "\xe3\x81\x8f" },
++    { "cya"   , "\xe3\x81\xa1\xe3\x82\x83" },
++    { "cye"   , "\xe3\x81\xa1\xe3\x81\x87" },
++    { "cyo"   , "\xe3\x81\xa1\xe3\x82\x87" },
++    { "cyu"   , "\xe3\x81\xa1\xe3\x82\x85" },
+     { "da"    , "\xe3\x81\xa0" },
+     { "de"    , "\xe3\x81\xa7" },
++    { "dha"   , "\xe3\x81\xa7\xe3\x82\x83" },
++    { "dhe"   , "\xe3\x81\xa7\xe3\x81\x87" },
++    { "dhi"   , "\xe3\x81\xa7\xe3\x81\x83" },
++    { "dho"   , "\xe3\x81\xa7\xe3\x82\x87" },
++    { "dhu"   , "\xe3\x81\xa7\xe3\x82\x85" },
+     { "di"    , "\xe3\x81\xa2" },
+     { "do"    , "\xe3\x81\xa9" },
+     { "du"    , "\xe3\x81\xa5" },
++    { "dwu"   , "\xe3\x81\xa9\xe3\x81\x85" },
++    { "dya"   , "\xe3\x81\xa2\xe3\x82\x83" },
++    { "dyo"   , "\xe3\x81\xa2\xe3\x82\x87" },
++    { "dyu"   , "\xe3\x81\xa2\xe3\x82\x85" },
+     { "e"     , "\xe3\x81\x88" },
++    { "fa"    , "\xe3\x81\xb5\xe3\x81\x81" },
++    { "fe"    , "\xe3\x81\xb5\xe3\x81\x87" },
++    { "fi"    , "\xe3\x81\xb5\xe3\x81\x83" },
++    { "fo"    , "\xe3\x81\xb5\xe3\x81\x89" },
+     { "fu"    , "\xe3\x81\xb5" },
++    { "fya"   , "\xe3\x81\xb5\xe3\x82\x83" },
++    { "fyo"   , "\xe3\x81\xb5\xe3\x82\x87" },
++    { "fyu"   , "\xe3\x81\xb5\xe3\x82\x85" },
+     { "ga"    , "\xe3\x81\x8c" },
+     { "ge"    , "\xe3\x81\x92" },
+     { "gi"    , "\xe3\x81\x8e" },
+     { "go"    , "\xe3\x81\x94" },
+     { "gu"    , "\xe3\x81\x90" },
++    { "gwa"   , "\xe3\x81\x90\xe3\x81\x81" },
+     { "gya"   , "\xe3\x81\x8e\xe3\x82\x83" },
+     { "gyo"   , "\xe3\x81\x8e\xe3\x82\x87" },
+     { "gyu"   , "\xe3\x81\x8e\xe3\x82\x85" },
+@@ -51,10 +78,12 @@ static const OskKana kOskKana[] = {
+     { "hyu"   , "\xe3\x81\xb2\xe3\x82\x85" },
+     { "i"     , "\xe3\x81\x84" },
+     { "ja"    , "\xe3\x81\x98\xe3\x82\x83" },
++    { "je"    , "\xe3\x81\x98\xe3\x81\x87" },
+     { "ji"    , "\xe3\x81\x98" },
+     { "jo"    , "\xe3\x81\x98\xe3\x82\x87" },
+     { "ju"    , "\xe3\x81\x98\xe3\x82\x85" },
+     { "jya"   , "\xe3\x81\x98\xe3\x82\x83" },
++    { "jye"   , "\xe3\x81\x98\xe3\x81\x87" },
+     { "jyo"   , "\xe3\x81\x98\xe3\x82\x87" },
+     { "jyu"   , "\xe3\x81\x98\xe3\x82\x85" },
+     { "ka"    , "\xe3\x81\x8b" },
+@@ -62,9 +91,21 @@ static const OskKana kOskKana[] = {
+     { "ki"    , "\xe3\x81\x8d" },
+     { "ko"    , "\xe3\x81\x93" },
+     { "ku"    , "\xe3\x81\x8f" },
++    { "kwa"   , "\xe3\x81\x8f\xe3\x81\x81" },
+     { "kya"   , "\xe3\x81\x8d\xe3\x82\x83" },
+     { "kyo"   , "\xe3\x81\x8d\xe3\x82\x87" },
+     { "kyu"   , "\xe3\x81\x8d\xe3\x82\x85" },
++    { "la"    , "\xe3\x81\x81" },
++    { "le"    , "\xe3\x81\x87" },
++    { "li"    , "\xe3\x81\x83" },
++    { "lo"    , "\xe3\x81\x89" },
++    { "ltsu"  , "\xe3\x81\xa3" },
++    { "ltu"   , "\xe3\x81\xa3" },
++    { "lu"    , "\xe3\x81\x85" },
++    { "lwa"   , "\xe3\x82\x8e" },
++    { "lya"   , "\xe3\x82\x83" },
++    { "lyo"   , "\xe3\x82\x87" },
++    { "lyu"   , "\xe3\x82\x85" },
+     { "ma"    , "\xe3\x81\xbe" },
+     { "me"    , "\xe3\x82\x81" },
+     { "mi"    , "\xe3\x81\xbf" },
+@@ -76,7 +117,6 @@ static const OskKana kOskKana[] = {
+     { "na"    , "\xe3\x81\xaa" },
+     { "ne"    , "\xe3\x81\xad" },
+     { "ni"    , "\xe3\x81\xab" },
+-    { "nn"    , "\xe3\x82\x93" },
+     { "no"    , "\xe3\x81\xae" },
+     { "nu"    , "\xe3\x81\xac" },
+     { "nya"   , "\xe3\x81\xab\xe3\x82\x83" },
+@@ -91,6 +131,11 @@ static const OskKana kOskKana[] = {
+     { "pya"   , "\xe3\x81\xb4\xe3\x82\x83" },
+     { "pyo"   , "\xe3\x81\xb4\xe3\x82\x87" },
+     { "pyu"   , "\xe3\x81\xb4\xe3\x82\x85" },
++    { "qa"    , "\xe3\x81\x8f\xe3\x81\x81" },
++    { "qe"    , "\xe3\x81\x8f\xe3\x81\x87" },
++    { "qi"    , "\xe3\x81\x8f\xe3\x81\x83" },
++    { "qo"    , "\xe3\x81\x8f\xe3\x81\x89" },
++    { "qu"    , "\xe3\x81\x8f" },
+     { "ra"    , "\xe3\x82\x89" },
+     { "re"    , "\xe3\x82\x8c" },
+     { "ri"    , "\xe3\x82\x8a" },
+@@ -102,6 +147,7 @@ static const OskKana kOskKana[] = {
+     { "sa"    , "\xe3\x81\x95" },
+     { "se"    , "\xe3\x81\x9b" },
+     { "sha"   , "\xe3\x81\x97\xe3\x82\x83" },
++    { "she"   , "\xe3\x81\x97\xe3\x81\x87" },
+     { "shi"   , "\xe3\x81\x97" },
+     { "sho"   , "\xe3\x81\x97\xe3\x82\x87" },
+     { "shu"   , "\xe3\x81\x97\xe3\x82\x85" },
+@@ -109,25 +155,64 @@ static const OskKana kOskKana[] = {
+     { "so"    , "\xe3\x81\x9d" },
+     { "su"    , "\xe3\x81\x99" },
+     { "sya"   , "\xe3\x81\x97\xe3\x82\x83" },
++    { "sye"   , "\xe3\x81\x97\xe3\x81\x87" },
+     { "syo"   , "\xe3\x81\x97\xe3\x82\x87" },
+     { "syu"   , "\xe3\x81\x97\xe3\x82\x85" },
+     { "ta"    , "\xe3\x81\x9f" },
++    { "tcha"  , "\xe3\x81\xa3\xe3\x81\xa1\xe3\x82\x83" },
++    { "tche"  , "\xe3\x81\xa3\xe3\x81\xa1\xe3\x81\x87" },
++    { "tchi"  , "\xe3\x81\xa3\xe3\x81\xa1" },
++    { "tcho"  , "\xe3\x81\xa3\xe3\x81\xa1\xe3\x82\x87" },
++    { "tchu"  , "\xe3\x81\xa3\xe3\x81\xa1\xe3\x82\x85" },
+     { "te"    , "\xe3\x81\xa6" },
++    { "tha"   , "\xe3\x81\xa6\xe3\x82\x83" },
++    { "the"   , "\xe3\x81\xa6\xe3\x81\x87" },
++    { "thi"   , "\xe3\x81\xa6\xe3\x81\x83" },
++    { "tho"   , "\xe3\x81\xa6\xe3\x82\x87" },
++    { "thu"   , "\xe3\x81\xa6\xe3\x82\x85" },
+     { "ti"    , "\xe3\x81\xa1" },
+     { "to"    , "\xe3\x81\xa8" },
++    { "tsa"   , "\xe3\x81\xa4\xe3\x81\x81" },
++    { "tse"   , "\xe3\x81\xa4\xe3\x81\x87" },
++    { "tsi"   , "\xe3\x81\xa4\xe3\x81\x83" },
++    { "tso"   , "\xe3\x81\xa4\xe3\x81\x89" },
+     { "tsu"   , "\xe3\x81\xa4" },
+     { "tu"    , "\xe3\x81\xa4" },
++    { "twu"   , "\xe3\x81\xa8\xe3\x81\x85" },
+     { "tya"   , "\xe3\x81\xa1\xe3\x82\x83" },
++    { "tye"   , "\xe3\x81\xa1\xe3\x81\x87" },
+     { "tyo"   , "\xe3\x81\xa1\xe3\x82\x87" },
+     { "tyu"   , "\xe3\x81\xa1\xe3\x82\x85" },
+     { "u"     , "\xe3\x81\x86" },
++    { "va"    , "\xe3\x82\x94\xe3\x81\x81" },
++    { "ve"    , "\xe3\x82\x94\xe3\x81\x87" },
++    { "vi"    , "\xe3\x82\x94\xe3\x81\x83" },
++    { "vo"    , "\xe3\x82\x94\xe3\x81\x89" },
++    { "vu"    , "\xe3\x82\x94" },
+     { "wa"    , "\xe3\x82\x8f" },
+-    { "we"    , "\xe3\x82\x91" },
+-    { "wi"    , "\xe3\x82\x90" },
++    { "we"    , "\xe3\x81\x86\xe3\x81\x87" },
++    { "wha"   , "\xe3\x81\x86\xe3\x81\x81" },
++    { "whe"   , "\xe3\x81\x86\xe3\x81\x87" },
++    { "whi"   , "\xe3\x81\x86\xe3\x81\x83" },
++    { "who"   , "\xe3\x81\x86\xe3\x81\x89" },
++    { "wi"    , "\xe3\x81\x86\xe3\x81\x83" },
+     { "wo"    , "\xe3\x82\x92" },
++    { "wye"   , "\xe3\x82\x91" },
++    { "wyi"   , "\xe3\x82\x90" },
++    { "xa"    , "\xe3\x81\x81" },
++    { "xe"    , "\xe3\x81\x87" },
++    { "xi"    , "\xe3\x81\x83" },
++    { "xn"    , "\xe3\x82\x93" },
++    { "xo"    , "\xe3\x81\x89" },
+     { "xtsu"  , "\xe3\x81\xa3" },
+     { "xtu"   , "\xe3\x81\xa3" },
++    { "xu"    , "\xe3\x81\x85" },
++    { "xwa"   , "\xe3\x82\x8e" },
++    { "xya"   , "\xe3\x82\x83" },
++    { "xyo"   , "\xe3\x82\x87" },
++    { "xyu"   , "\xe3\x82\x85" },
+     { "ya"    , "\xe3\x82\x84" },
++    { "ye"    , "\xe3\x81\x84\xe3\x81\x87" },
+     { "yo"    , "\xe3\x82\x88" },
+     { "yu"    , "\xe3\x82\x86" },
+     { "za"    , "\xe3\x81\x96" },
+@@ -135,8 +220,12 @@ static const OskKana kOskKana[] = {
+     { "zi"    , "\xe3\x81\x98" },
+     { "zo"    , "\xe3\x81\x9e" },
+     { "zu"    , "\xe3\x81\x9a" },
++    { "zya"   , "\xe3\x81\x98\xe3\x82\x83" },
++    { "zye"   , "\xe3\x81\x98\xe3\x81\x87" },
++    { "zyo"   , "\xe3\x81\x98\xe3\x82\x87" },
++    { "zyu"   , "\xe3\x81\x98\xe3\x82\x85" },
+ };
+-static const int kOskKanaCount = 125;
++static const int kOskKanaCount = 214;
+ 
+ } // namespace android
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskKanji.h b/frameworks/base/cmds/gammaos-nano/NanoOskKanji.h
 index 710a80fe405..1c39861f3b9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOskKanji.h
@@ -10462,7 +11058,7 @@ index fad3f7d7e2d..54922986a85 100644
  
  #endif // GAMMAOS_NANO_OSK_LAYOUTS_EXTRA_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskPinyin.h b/frameworks/base/cmds/gammaos-nano/NanoOskPinyin.h
-index 14c394afbcd..f6cbe09962e 100644
+index 14c394afbcd..5a1966364e7 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOskPinyin.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOskPinyin.h
 @@ -1,4 +1,4 @@
@@ -10471,6 +11067,31 @@ index 14c394afbcd..f6cbe09962e 100644
  // Toneless-pinyin -> Hanzi candidate table (CLDR Han-Latin + GB2312 freq).
  
  #ifndef GAMMAOS_NANO_OSK_PINYIN_H
+@@ -838,6 +838,7 @@ static const OskPySyl kPySyl[] = {
+     { "lou", 3729, 24 },
+     { "lu", 3753, 24 },
+     { "luan", 3777, 24 },
++    { "lue", 3873, 9 },
+     { "lun", 3801, 24 },
+     { "luo", 3825, 24 },
+     { "lv", 3849, 24 },
+@@ -883,6 +884,7 @@ static const OskPySyl kPySyl[] = {
+     { "nou", 4579, 9 },
+     { "nu", 4588, 13 },
+     { "nuan", 4601, 6 },
++    { "nue", 4641, 4 },
+     { "nun", 4607, 1 },
+     { "nuo", 4608, 24 },
+     { "nv", 4632, 9 },
+@@ -1064,7 +1066,7 @@ static const OskPySyl kPySyl[] = {
+     { "zun", 8214, 19 },
+     { "zuo", 8233, 24 },
+ };
+-static const int kPySylCount = 411;
++static const int kPySylCount = 413;
+ 
+ } // namespace android
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskText.h b/frameworks/base/cmds/gammaos-nano/NanoOskText.h
 new file mode 100644
 index 00000000000..657e1827b0e

@@ -44804,7 +44804,7 @@ index 2d621760914..8761ed537b8 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuFileExplorer.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuFileExplorer.cpp
-index f8ae7fb55ee..eee09c5997f 100644
+index f8ae7fb55ee..d066ff193c9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuFileExplorer.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuFileExplorer.cpp
 @@ -10,10 +10,19 @@
@@ -45629,7 +45629,7 @@ index f8ae7fb55ee..eee09c5997f 100644
          std::string cur = name;
          openOskForPassword("Rename", [this, dir, path](const std::string& typed) {
              std::string nn = typed;
-@@ -389,12 +749,8 @@ void NanoMenu::feAction(const std::string& act) {
+@@ -389,14 +749,11 @@ void NanoMenu::feAction(const std::string& act) {
              // trim spaces
              while (!nn.empty() && nn.front() == ' ') nn.erase(nn.begin());
              while (!nn.empty() && nn.back() == ' ') nn.pop_back();
@@ -45643,8 +45643,11 @@ index f8ae7fb55ee..eee09c5997f 100644
 +            feStartOp(FE_OP_RENAME, path, fexp::join(dir, nn));
          });
          mOskPasswordMode = false; mOskPlaintext = true;   // plain text, not masked
++        mOsk.fileName = true;
          mOskQuery = cur; mOsk.caret = (int)mOskQuery.size();
-@@ -405,7 +761,11 @@ void NanoMenu::feAction(const std::string& act) {
+         return;
+     }
+@@ -405,7 +762,11 @@ void NanoMenu::feAction(const std::string& act) {
          if (path.empty()) return;
          mFeDeleteTarget = path;
          mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -45657,7 +45660,7 @@ index f8ae7fb55ee..eee09c5997f 100644
          mPs3DlgOptions.push_back("Cancel");  mPs3DlgSwatch.push_back(-1);
          mPs3DlgOptions.push_back("Delete");  mPs3DlgSwatch.push_back(-1);
          mPs3DlgSel = 0; mPs3DlgOrigSel = 0;
-@@ -415,13 +775,16 @@ void NanoMenu::feAction(const std::string& act) {
+@@ -415,13 +776,16 @@ void NanoMenu::feAction(const std::string& act) {
          return;
      }
  
