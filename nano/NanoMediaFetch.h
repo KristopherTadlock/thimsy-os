@@ -42,7 +42,9 @@
 #include <unistd.h>
 
 #include <cctype>
+#include <deque>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "platform/seams/Http.h"
@@ -478,6 +480,108 @@ inline int64_t indexBehindFilm(const std::string& head) {
         at += static_cast<size_t>(size);
     }
     return 0;
+}
+
+// ---- a station's bytes, cut into pages and frames -------------------------------------------------
+
+// A connection that comes back goes on behind the bytes of the one that dropped, which can end in the
+// middle of a page or a frame: its length then covers the beginning of what follows. So nothing is taken
+// for a page or a frame before it proves to be a whole one, and what does not is looked through again.
+struct Framed {
+    size_t skip;   // bytes to drop: no page or frame begins in them
+    size_t size;   // a whole one stands behind them; 0: not yet
+    size_t want;   // with size 0: how many bytes are needed behind the dropped ones to say more
+};
+
+inline uint32_t le32(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+
+// The checksum of a whole Ogg page, its own field (bytes 22 to 25) taken as zero.
+inline uint32_t oggCrc(const uint8_t* page, size_t n) {
+    uint32_t crc = 0;
+    for (size_t i = 0; i < n; i++) {
+        crc ^= static_cast<uint32_t>(i >= 22 && i < 26 ? 0 : page[i]) << 24;
+        for (int bit = 0; bit < 8; bit++) crc = (crc << 1) ^ ((crc & 0x80000000u) ? 0x04C11DB7u : 0u);
+    }
+    return crc;
+}
+
+// The first whole Ogg page.
+inline Framed nextOggPage(const uint8_t* b, size_t n) {
+    for (size_t i = 0;; i++) {
+        const uint8_t* p = b + i;
+        const size_t left = n - i;
+        if (left < 27) return {i, 0, 27};
+        if (memcmp(p, "OggS", 4) != 0) continue;
+        const size_t head = 27 + static_cast<size_t>(p[26]);
+        if (left < head) return {i, 0, head};
+        size_t size = head;
+        for (size_t s = 27; s < head; s++) size += p[s];
+        if (left < size) return {i, 0, size};
+        if (oggCrc(p, size) == le32(p + 22)) return {i, size, size};
+    }
+}
+
+// The packets of a whole page: those that end on it to *done, the beginning of one that goes on on the
+// next page into *open. False when that one passes kMaxOggPacket: no sound, no cover picture is that large.
+constexpr size_t kMaxOggPacket = 16u * 1024 * 1024;
+inline bool addOggPackets(const uint8_t* page, std::vector<uint8_t>* open, std::deque<std::vector<uint8_t>>* done) {
+    const uint8_t* data = page + 27 + page[26];
+    for (int s = 0; s < page[26]; s++) {
+        const uint8_t len = page[27 + s];
+        open->insert(open->end(), data, data + len);
+        data += len;
+        if (len == 255) continue;
+        done->push_back(std::move(*open));
+        open->clear();
+    }
+    return open->size() <= kMaxOggPacket;
+}
+
+// Whether a packet of FLAC in Ogg is sound (a frame's sync code) and not one of the headers before it. How
+// many headers there are is not always said.
+inline bool isFlacFrame(const std::vector<uint8_t>& packet) {
+    return packet.size() >= 2 && packet[0] == 0xFF && (packet[1] & 0xFC) == 0xF8;
+}
+
+struct AdtsFrame {
+    int profile = 0;     // the AAC object type, less one
+    int rateIndex = 0;
+    int channels = 0;    // the channel configuration
+    size_t head = 0;     // the header's bytes, and the whole frame's
+    size_t size = 0;
+};
+
+// An ADTS header, from its first 7 bytes.
+inline bool readAdts(const uint8_t* p, AdtsFrame* f) {
+    if (p[0] != 0xFF || (p[1] & 0xF6) != 0xF0) return false;
+    f->profile = p[2] >> 6;
+    f->rateIndex = (p[2] >> 2) & 0xF;
+    f->channels = ((p[2] & 0x1) << 2) | (p[3] >> 6);
+    f->head = (p[1] & 0x1) ? 7 : 9;
+    f->size = (static_cast<size_t>(p[3] & 0x3) << 11) | (static_cast<size_t>(p[4]) << 3) | (p[5] >> 5);
+    return f->rateIndex <= 11 && f->size >= f->head;
+}
+
+// Whether one decoder is for both.
+inline bool sameAdts(const AdtsFrame& a, const AdtsFrame& b) {
+    return a.profile == b.profile && a.rateIndex == b.rateIndex && a.channels == b.channels;
+}
+
+// The first whole ADTS frame. The sync code is short and stands in the sound too (a station is joined in
+// the middle of a frame), so a frame counts when the next one's header, of the same kind, is right behind it.
+inline Framed nextAdtsFrame(const uint8_t* b, size_t n) {
+    for (size_t i = 0;; i++) {
+        const uint8_t* p = b + i;
+        const size_t left = n - i;
+        if (left < 7) return {i, 0, 7};
+        AdtsFrame f, behind;
+        if (!readAdts(p, &f)) continue;
+        if (left < f.size + 7) return {i, 0, f.size + 7};
+        if (readAdts(p + f.size, &behind) && sameAdts(f, behind)) return {i, f.size, f.size};
+    }
 }
 
 // ---- Ogg stations --------------------------------------------------------------------------------
