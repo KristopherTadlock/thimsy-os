@@ -95,6 +95,26 @@ TEST(Focus, SystemPackagesNeverHaveFocus) {
     }
 }
 
+TEST(Focus, ThePhotoPickerIsNeverSuspendedOrClosed) {
+    // A browser Nano launched opened Android's photo picker: fg_pkg names MediaProvider, whose process
+    // serves /storage to every app.
+    for (const char* pkg : {"com.android.providers.media.module", "com.google.android.providers.media.module"}) {
+        SCOPED_TRACE(pkg);
+        FocusInputs in;
+        in.fgPkg = pkg;
+        in.launchedPkg = kBrave;
+        in.appLaunched = true;
+        EXPECT_FALSE(resolve(in).any());
+        // Resume still shows the picker again, not Nano's home, whoever started the app under it.
+        ReturnInputs r;
+        r.fgPkg = pkg;
+        r.fgPublished = true;
+        EXPECT_TRUE(appToReturnTo(r));
+        r.appLaunched = true;
+        EXPECT_TRUE(appToReturnTo(r));
+    }
+}
+
 TEST(Focus, RetroArchFromItsOwnIconIsAnApp) {
     FocusInputs in;
     in.fgPkg = kRetroArch;

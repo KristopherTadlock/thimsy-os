@@ -78,6 +78,15 @@ inline bool isSystemPkg(const std::string& pkg) {
     return false;
 }
 
+// Android's MediaProvider. Its photo picker and its "Allow ... to modify this photo?" dialog are
+// activities an app opens, so fg_pkg can name it, but its process also serves shared storage (the FUSE
+// daemon behind /storage/emulated and the card): frozen, every app's file access hangs; force-stopped,
+// files other apps are writing are cut off. So it is never what the menu suspends or closes. It is still
+// something on the screen to go back to, unlike a system package (appToReturnTo).
+inline bool servesStorage(const std::string& pkg) {
+    return pkg == "com.android.providers.media.module" || pkg == "com.google.android.providers.media.module";
+}
+
 // Whether the package fg_pkg names is gone, from sys.gammaos.gamepad.fg_live (system_server writes it
 // with fg_pkg, GammapadVibrationBridge): "0" no live task or no process; a process id: that process
 // (pidAlive says whether it still runs); "-1": in front, process not known. Not published (the
@@ -108,7 +117,7 @@ inline bool leftBehind(const std::string& fgPkg, const std::string& leftPkg, boo
 // Rules, in order (PLAN.md section 2.0):
 //   1. the cold-boot home, or the overlay already up as the launcher: Nano's menus have focus;
 //   2. a native session: the native game;
-//   3. no focused package, or one of the system's: nothing;
+//   3. no focused package, one of the system's, or the one that serves shared storage: nothing;
 //   3b. a package that is not really there (task not in front, process gone) or one Nano left behind
 //      its home: nothing;
 //   4. a ROM launch whose own package has focus: the game; any other package: an app (a browser a
@@ -120,7 +129,7 @@ inline Focus resolve(const FocusInputs& in) {
         f.kind = FocusKind::NativeGame;
         return f;
     }
-    if (isSystemPkg(in.fgPkg)) return f;
+    if (isSystemPkg(in.fgPkg) || servesStorage(in.fgPkg)) return f;
     if (in.fgGone || leftBehind(in.fgPkg, in.leftPkg, in.appLaunched)) return f;
     f.pkg = in.fgPkg;
     f.kind = (in.romLaunch && !in.romHostPkg.empty() && in.fgPkg == in.romHostPkg) ? FocusKind::Game
