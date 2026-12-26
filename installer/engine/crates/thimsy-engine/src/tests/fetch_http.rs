@@ -21,11 +21,9 @@ enum Mode {
     /// The first response sends this much, then goes quiet (connection
     /// left open); later ones serve ranges.
     StallAfter(usize),
-    /// Resumes are answered from the wrong offset.
-    WrongRange,
-    /// Every answer ends after this much, and every other request is
-    /// refused (HTTP 503).
-    Pieces(usize),
+    /// Every answer ends after this much, and this many requests after each
+    /// are refused (HTTP 503).
+    Pieces(usize, usize),
     /// Each version is a whole response, headers included (see [`reply`]).
     Raw,
 }
@@ -88,21 +86,11 @@ fn serve_versions(
                 m => m,
             };
             let _ = match (mode, range) {
-                (Mode::WrongRange, Some(_)) => {
-                    let head = format!(
-                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes 0-{}/{}\r\nConnection: close\r\n\r\n",
-                        data.len(),
-                        data.len() - 1,
-                        data.len()
-                    );
-                    s.write_all(head.as_bytes())
-                        .and_then(|_| s.write_all(&data))
-                }
                 (Mode::Raw, _) => s.write_all(&data),
-                (Mode::Pieces(_), _) if n % 2 == 1 => s.write_all(
+                (Mode::Pieces(_, refused), _) if !n.is_multiple_of(refused + 1) => s.write_all(
                     b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                 ),
-                (Mode::Pieces(cut), from) => {
+                (Mode::Pieces(cut, _), from) => {
                     let from = from.unwrap_or(0);
                     let status = match from {
                         0 => "200 OK",
@@ -154,6 +142,21 @@ fn serve_versions(
     (url, hits, seen)
 }
 
+/// What each request asked for, from its lines in `seen`: the `Range`, or
+/// nothing for the whole file. Most slips in resuming still end with the
+/// right file, only downloaded again.
+fn asked(seen: &std::sync::Mutex<Vec<String>>) -> Vec<String> {
+    let mut asked = Vec::new();
+    for line in seen.lock().unwrap().iter() {
+        if line.starts_with("get ") {
+            asked.push(String::new());
+        } else if let Some(range) = line.strip_prefix("range: ") {
+            *asked.last_mut().unwrap() = range.to_string();
+        }
+    }
+    asked
+}
+
 fn art(data: &[u8], url: &str) -> Artifact {
     Artifact {
         id: "x".into(),
@@ -172,7 +175,7 @@ fn rep() -> Reporter {
 /// A cache that gives up on a quiet server quickly and retries at once.
 fn quick_cache(dir: &std::path::Path) -> Cache {
     let mut c = Cache::new(dir.to_path_buf(), vec![]).unwrap();
-    c.read_timeout = std::time::Duration::from_millis(300);
+    c.read_timeout = std::time::Duration::from_secs(1);
     c.retry_delay = std::time::Duration::from_millis(10);
     c
 }
@@ -186,13 +189,14 @@ fn sidecar_for(a: &Artifact, url: &str) -> String {
 #[test]
 fn a_stalled_download_times_out_and_resumes() {
     let data = pattern(400_000, 8);
-    let (url, hits) = serve(data.clone(), Mode::StallAfter(100_000));
+    let (url, hits, seen) = serve_versions(vec![data.clone()], Mode::StallAfter(100_000));
     let ws = tempfile::tempdir().unwrap();
     let cache = quick_cache(&ws.path().join("c"));
     let started = std::time::Instant::now();
     let p = cache.get(&art(&data, &url), &rep()).unwrap();
     assert_eq!(std::fs::read(p).unwrap(), data);
     assert_eq!(hits.load(Ordering::SeqCst), 2, "one stall, one resume");
+    assert!(asked(&seen)[1].starts_with("bytes="), "then resumed");
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
 
@@ -221,7 +225,7 @@ fn a_file_that_changed_between_pieces_is_downloaded_again_once() {
 #[test]
 fn a_stale_or_foreign_partial_download_starts_over() {
     let data = pattern(200_000, 11);
-    let (url, hits) = serve(data.clone(), Mode::Ranges);
+    let (url, hits, seen) = serve_versions(vec![data.clone()], Mode::Ranges);
     let ws = tempfile::tempdir().unwrap();
     let dir = ws.path().join("c");
     let cache = quick_cache(&dir);
@@ -231,17 +235,39 @@ fn a_stale_or_foreign_partial_download_starts_over() {
     std::fs::write(dir.join("x.bin.partial.json"), sidecar_for(&a, &a.urls[0])).unwrap();
     assert_eq!(std::fs::read(cache.get(&a, &rep()).unwrap()).unwrap(), data);
     assert_eq!(hits.load(Ordering::SeqCst), 1);
-    // A partial without a record of where it came from isn't resumed.
-    std::fs::remove_file(dir.join("x.bin")).unwrap();
-    std::fs::remove_file(dir.join("x.bin.ok")).unwrap();
-    std::fs::write(dir.join("x.bin.partial"), pattern(50_000, 13)).unwrap();
-    assert_eq!(std::fs::read(cache.get(&a, &rep()).unwrap()).unwrap(), data);
+    // One without a record of where it came from isn't resumed, nor one of
+    // another address, or of another file an earlier installer's catalog had
+    // under this name.
+    let ours: serde_json::Value = serde_json::from_str(&sidecar_for(&a, &a.urls[0])).unwrap();
+    let mut records = vec![None];
+    for (key, other) in [
+        ("url", serde_json::json!("http://127.0.0.1:1/x.bin")),
+        ("sha256", serde_json::json!("0".repeat(64))),
+        ("size", serde_json::json!(200_001)),
+    ] {
+        let mut record = ours.clone();
+        record[key] = other;
+        records.push(Some(record.to_string()));
+    }
+    for record in records {
+        std::fs::remove_file(dir.join("x.bin")).unwrap();
+        std::fs::remove_file(dir.join("x.bin.ok")).unwrap();
+        std::fs::write(dir.join("x.bin.partial"), pattern(50_000, 13)).unwrap();
+        if let Some(record) = record {
+            std::fs::write(dir.join("x.bin.partial.json"), record).unwrap();
+        }
+        assert_eq!(std::fs::read(cache.get(&a, &rep()).unwrap()).unwrap(), data);
+    }
+    assert_eq!(asked(&seen), [""; 5], "each time the whole file, once");
 }
 
 #[test]
 fn a_resume_answered_from_the_wrong_offset_starts_over() {
     let data = pattern(200_000, 14);
-    let (url, _) = serve(data.clone(), Mode::WrongRange);
+    let later = "206 Partial Content\r\nContent-Range: bytes 100000-199999/200000";
+    let whole = "200 OK\r\nContent-Length: 200000";
+    let replies = vec![reply(later, &data[100_000..]), reply(whole, &data)];
+    let (url, _, seen) = serve_versions(replies, Mode::Raw);
     let ws = tempfile::tempdir().unwrap();
     let dir = ws.path().join("c");
     let cache = quick_cache(&dir);
@@ -249,6 +275,7 @@ fn a_resume_answered_from_the_wrong_offset_starts_over() {
     std::fs::write(dir.join("x.bin.partial"), &data[..80_000]).unwrap();
     std::fs::write(dir.join("x.bin.partial.json"), sidecar_for(&a, &a.urls[0])).unwrap();
     assert_eq!(std::fs::read(cache.get(&a, &rep()).unwrap()).unwrap(), data);
+    assert_eq!(asked(&seen), ["bytes=80000-", ""]);
 }
 
 #[test]
@@ -277,17 +304,13 @@ fn resumes_a_partial_download_with_range() {
     .unwrap();
     let p = cache.get(&a, &rep()).unwrap();
     assert_eq!(std::fs::read(p).unwrap(), data);
-    assert!(seen
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|l| l == "range: bytes=200000-"));
+    assert_eq!(asked(&seen), ["bytes=200000-"]);
 }
 
 #[test]
 fn restarts_when_the_server_ignores_range() {
     let data = pattern(100_000, 3);
-    let (url, _) = serve(data.clone(), Mode::IgnoreRanges);
+    let (url, _, seen) = serve_versions(vec![data.clone()], Mode::IgnoreRanges);
     let ws = tempfile::tempdir().unwrap();
     let cache = Cache::new(ws.path().join("c"), vec![]).unwrap();
     let a = art(&data, &url);
@@ -303,17 +326,18 @@ fn restarts_when_the_server_ignores_range() {
         data,
         "a 200 reply must replace, not append"
     );
+    assert_eq!(asked(&seen), ["bytes=50000-"], "and is used at once");
 }
 
 #[test]
 fn retries_a_cut_connection_and_resumes() {
     let data = pattern(400_000, 4);
-    let (url, hits) = serve(data.clone(), Mode::CutAfter(150_000));
+    let (url, _, seen) = serve_versions(vec![data.clone()], Mode::CutAfter(150_000));
     let ws = tempfile::tempdir().unwrap();
     let cache = Cache::new(ws.path().join("c"), vec![]).unwrap();
     let p = cache.get(&art(&data, &url), &rep()).unwrap();
     assert_eq!(std::fs::read(p).unwrap(), data);
-    assert!(hits.load(Ordering::SeqCst) >= 2);
+    assert!(asked(&seen)[1].starts_with("bytes="), "then resumed");
 }
 
 #[test]
@@ -365,7 +389,7 @@ fn package(url: &str) -> Package {
 #[test]
 fn a_package_is_downloaded_without_a_known_size_and_kept() {
     let data = pattern(400_000, 15);
-    let (url, hits) = serve(data.clone(), Mode::CutAfter(150_000));
+    let (url, hits, seen) = serve_versions(vec![data.clone()], Mode::CutAfter(150_000));
     let ws = tempfile::tempdir().unwrap();
     let dir = ws.path().join("c");
     let cache = quick_cache(&dir);
@@ -374,7 +398,7 @@ fn a_package_is_downloaded_without_a_known_size_and_kept() {
     let paths = cache.download_package(&pkg, &rep()).unwrap();
     assert_eq!(std::fs::read(&paths[0]).unwrap(), data);
     let n = hits.load(Ordering::SeqCst);
-    assert!(n >= 2, "cut, then resumed");
+    assert!(asked(&seen)[1].starts_with("bytes="), "cut, then resumed");
     assert_eq!(
         crate::fetch::cached_package(&dir, &pkg),
         Some(paths.clone())
@@ -456,17 +480,77 @@ fn a_file_of_another_size_is_refused_and_the_partial_download_kept() {
     assert_eq!(kept, have);
 }
 
-/// Connection losses far apart don't add up: only three attempts in a row
-/// that get nothing end a download.
+/// Connection losses far apart don't add up: only attempts in a row that
+/// get nothing end a download.
 #[test]
 fn a_long_download_survives_many_interruptions() {
     let data = pattern(200_000, 18);
-    let (url, hits) = serve(data.clone(), Mode::Pieces(40_000));
+    let (url, hits) = serve(data.clone(), Mode::Pieces(40_000, 1));
     let ws = tempfile::tempdir().unwrap();
     let cache = quick_cache(ws.path());
     let a = art(&data, &url);
     assert_eq!(std::fs::read(cache.get(&a, &rep()).unwrap()).unwrap(), data);
     assert!(hits.load(Ordering::SeqCst) >= 9, "five pieces");
+}
+
+/// The connection is gone for a while in the middle of a download: that is
+/// waited for longer than a server that never sent anything, and what is
+/// here is kept.
+#[test]
+fn a_download_under_way_outlasts_a_short_outage() {
+    let data = pattern(200_000, 34);
+    let ws = tempfile::tempdir().unwrap();
+    let (url, hits) = serve(data.clone(), Mode::Pieces(150_000, 7));
+    let cache = quick_cache(&ws.path().join("back"));
+    let p = cache.get(&art(&data, &url), &rep()).unwrap();
+    assert_eq!(std::fs::read(p).unwrap(), data);
+    assert_eq!(hits.load(Ordering::SeqCst), 9);
+
+    // It doesn't come back: over in the end, for the next run to go on.
+    let (url, hits) = serve(data.clone(), Mode::Pieces(150_000, 99));
+    let dir = ws.path().join("gone");
+    let cache = quick_cache(&dir);
+    let err = cache.get(&art(&data, &url), &rep()).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::DownloadFailed);
+    assert_eq!(hits.load(Ordering::SeqCst), 9);
+    let kept = std::fs::read(dir.join("x.bin.partial")).unwrap();
+    assert!(!kept.is_empty() && data.starts_with(&kept));
+}
+
+/// The connection goes away between two files, while the first is checked:
+/// waited for as in the middle of one. A server that refuses the file isn't,
+/// nor one that never answered.
+#[test]
+fn an_outage_between_two_files_is_outlasted() {
+    let (one, two) = (pattern(50_000, 35), pattern(60_000, 36));
+    let whole = |d: &[u8]| reply(&format!("200 OK\r\nContent-Length: {}", d.len()), d);
+    let refused = reply("503 Service Unavailable\r\nContent-Length: 0", b"");
+    // An empty reply: the connection ends without an answer.
+    let silence: Vec<u8> = Vec::new();
+    let mut back = vec![silence.clone(); 5];
+    back.push(whole(&two));
+    for (what, later, arrives, requests) in [
+        ("it comes back", back, true, 7),
+        ("it doesn't", vec![silence.clone()], false, 9),
+        ("the file is refused", vec![refused], false, 4),
+    ] {
+        let mut replies = vec![whole(&one)];
+        replies.extend(later);
+        let (url, hits, _) = serve_versions(replies, Mode::Raw);
+        let ws = tempfile::tempdir().unwrap();
+        let cache = quick_cache(ws.path());
+        cache.get(&art(&one, &url), &rep()).unwrap();
+        let mut next = art(&two, &url);
+        next.file = "y.bin".into();
+        assert_eq!(cache.get(&next, &rep()).is_ok(), arrives, "{what}");
+        assert_eq!(hits.load(Ordering::SeqCst), requests, "{what}");
+    }
+
+    let (url, hits, _) = serve_versions(vec![silence], Mode::Raw);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(ws.path());
+    cache.get(&art(&one, &url), &rep()).unwrap_err();
+    assert_eq!(hits.load(Ordering::SeqCst), 3, "never a connection");
 }
 
 /// A package's bytes aren't checked until all are here, so two versions of
