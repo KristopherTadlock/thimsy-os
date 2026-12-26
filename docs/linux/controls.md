@@ -235,7 +235,7 @@ A pure function, `classifyNode(sysfs bitmaps, props, bus, phys, uinput) -> {Sour
 3. unlink `/dev/input/eventN`. This is the same hide as for the built-in sources;
 4. attach it to its player's device, which is made if it is missing.
 
-A restart re-opens unlinked nodes through the private `mknod` path (`EvdevSource.h`:7-11).
+A restart re-opens unlinked nodes through the private `mknod` path (`EvdevSource.h`:7-11), in `/dev/.thimsy-padd`: `/run` is mounted `nodev`, where no device node opens (CU-FIRST-BOOT-14).
 
 **The hot-plug window.** The image has devtmpfs and libudev-zero, and no udev daemon (`linux/configs/fragments/common.fragment`). So a node is in `/dev/input` from the moment the kernel adds it until padd unlinks it. A game that is running and watching for hot-plug may open it in that window.
 

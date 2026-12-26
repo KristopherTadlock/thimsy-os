@@ -1,0 +1,10 @@
+config BR2_PACKAGE_CBIOS
+	bool "cbios"
+	help
+	  C-BIOS 0.29a, the free MSX BIOS, as Android's image ships it:
+	  the MSX, MSX2 and MSX2+ machines for RetroArch's bluemsx
+	  core, in /usr/share/thimsy/retroarch-system/bluemsx. Nano
+	  copies what is missing into RetroArch's system folder before
+	  an MSX game starts. BSD-2-Clause.
+
+	  https://cbios.sourceforge.net/

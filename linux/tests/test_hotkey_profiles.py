@@ -121,6 +121,7 @@ class ShippedProfiles(unittest.TestCase):
         rules = self.profiles["ppsspp.json"]["provision"]
         self.assertEqual([r["file"] for r in rules],
                          ["/storage/.config/ppsspp/PSP/SYSTEM/controls.ini",
+                          "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini",
                           "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"])
         self.assertNotIn("template", rules[0])   # PPSSPP's own defaults until it writes the file
         shader = rules[1]
@@ -137,6 +138,18 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual(len(android), 1)
         self.assertEqual({k: v for k, v in android[0].items() if k != "file"},
                          {k: v for k, v in shader.items() if k != "file"})
+
+    def test_ppsspp_does_not_offer_a_download(self):
+        # CU-IMAGE-APPS-4: with a version string PPSSPP looks for a newer one, and its banner's
+        # Download button opens nothing on the image, which PPSSPP is updated with. Once: the user's
+        # own choice stays. The recipe gives the version, so the two belong together.
+        rule, = [r for r in self.profiles["ppsspp.json"]["provision"] if r.get("section") == "General"]
+        self.assertEqual({k: v for k, v in rule.items() if k != "file"},
+                         {"format": "ini", "section": "General", "mode": "once", "always": True,
+                          "values": {"CheckForNewVersion": "False"}})
+        self.assertNotIn("CheckForNewVersion", (BASE / "ppsspp.json").read_text(encoding="utf-8"))
+        mk = (REPO / "linux/package/ppsspp/ppsspp.mk").read_text(encoding="utf-8")
+        self.assertIn("PPSSPP_PRE_CONFIGURE_HOOKS += PPSSPP_SET_VERSION\n", mk)
 
     def _once_rule(self, name):
         """The Linux profile's sharp bilinear rule and Android's (not YabaSanshiro 2's player 1 rule,

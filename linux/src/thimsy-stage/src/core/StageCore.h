@@ -6,7 +6,10 @@
 // the core answers with actions, and time comes in as "now" (CLOCK_MONOTONIC milliseconds).
 //
 //   start         the overlay is started parked, then `spawn` goes to the session; the stage
-//                 writes sys.thimsy.stage.display.
+//                 writes sys.thimsy.stage.display. With Mesa's software driver (QEMU) the overlay's
+//                 EGL opens the card itself and is its DRM master for a moment, and a game that opens
+//                 it then can never be: `spawn` waits for the overlay's `card-free`, for the overlay
+//                 being given up, or for cardFreeMs (CU-FIRST-BOOT-3).
 //   the game      Starting until the session answers `spawned`, then Running. Its main process
 //                 ending kills what is left of its cgroup (Ladder.h); the cgroup emptying ends the
 //                 launch: the overlay gets SIGTERM, then SIGKILL after overlayStopMs, and the stage
@@ -121,6 +124,8 @@ struct StageConfig {
     Ms heartbeatMs = 2000;
     Ms overlayStopMs = 1000;
     Ms unplugMs = 2000;
+    Ms cardFreeMs = 20000;  // the longest wait for `card-free` (softpipe under TCG is slow to start);
+                            // the session waits longer (modules/Launch.h, kSpawnWaitSoftwareMs)
     Ms betweenMs = 20000;  // Between: how long a switch may take before the launch ends (status 4)
 };
 
@@ -129,6 +134,7 @@ struct StageSetup {
     bool haveCgroup = true;     // the game's cgroup is there (else signals to its group only)
     bool overlay = true;        // start and keep `nano --overlay`
     bool rescue = false;        // start and keep `thimsy-rescue` beside it (only with the overlay)
+    bool overlayOpensCard = false;  // Mesa's software driver: the overlay's EGL opens the card
     bool watchOutput = false;   // the launch's output is an external one (Output.h)
     std::string display = "kms";
     long long bootMs = 0;       // the stage's start on CLOCK_BOOTTIME (kKeyGameStartMs); 0: not written
@@ -145,8 +151,9 @@ class StageCore {
     Acts spawnFailed(Ms now, const std::string& why);
     // The main process ended (its pidfd, or the session's `exited`; the second report is ignored).
     Acts gameExited(Ms now);
-    // cgroup.events says populated 1: the game has joined its cgroup. The session tells the stage the
-    // game's pid right after the fork, and the child joins only after its own set-up (the jail's mounts).
+    // cgroup.events says populated 1: the game has joined its cgroup. The session moves it in before it
+    // tells the stage the game's pid (CU-FIRST-BOOT-13); where that write failed, the child joins by
+    // itself, after its own set-up (the jail's mounts).
     Acts cgroupPopulated(Ms now);
     // cgroup.events says populated 0. Before cgroupPopulated and with the game's main process alive
     // that is a game still on its way in, not one that ended.
@@ -176,6 +183,8 @@ class StageCore {
     Answer verb(Ms now, const Verb& v, bool fromChannel);
 
     Acts raStatus(Ms now, thimsyra::RaStatus status);
+    // What RetroArch said of the state its quit wrote (thimsyra::parseRaState). Before gameExited().
+    void raState(bool saved) { stateSaved_ = saved; }
     Acts outputChanged(Ms now, bool connected);
     // SIGTERM or SIGINT to the stage.
     Acts terminate(Ms now);
@@ -203,9 +212,11 @@ class StageCore {
     void setHasLease(bool on) { hasLease_ = on; }
 
  private:
-    enum class Pending { None, Close, CloseNow };
+    enum class Pending { None, Close, CloseSave, CloseNow };
 
     Acts startOverlay(Ms now);
+    // The game, when it was waiting for the overlay (gameHeldUntil_).
+    Acts startHeldGame(const std::string& why);
     Acts resetOverlay(Ms now, const std::string& why);
     Acts startRescue(Ms now);
     bool rescueOn() const { return setup_.overlay && setup_.rescue; }
@@ -219,7 +230,8 @@ class StageCore {
     bool stopChildren(Ms now, Acts* out);
     // own: the stage closes the game by itself, so the overlay does not know (an unplugged output,
     // a move to another screen that failed, SIGTERM).
-    Acts close(Ms now, bool own = false);
+    // save: `close save`.
+    Acts close(Ms now, bool own = false, bool save = false);
     Acts closeNow(Ms now, bool own = false);
     // Before the program is asked to end: kills the menus that hold it in the hook's gate (the CPU Quick
     // Menu, and the overlay when it holds the game under that or at a close of the stage's own). They are
@@ -244,6 +256,7 @@ class StageCore {
     UnplugWatch unplug_;
     GameState state_ = GameState::Starting;
     Pending pending_ = Pending::None;
+    Ms gameHeldUntil_ = kNever;     // the game waits for `card-free`, until then
     int gamePid_ = 0;
     bool mainExited_ = false;
     bool inCgroup_ = false;         // the game has been seen in its cgroup (cgroupPopulated)
@@ -255,10 +268,11 @@ class StageCore {
     bool keepOverlay_ = false;      // close keep: enter Between when the game is gone, not finish()
     bool switched_ = false;         // a switch's next game: its spawn failure is status 4
     Ms betweenUntil_ = kNever;      // Between's deadline
-    // A `close` from the session: finish() reports `closed <how>`. During a switch's `close keep` too: the
-    // game that is closing is the one Quick Resume's prime still names (Nano primes the next game only as it
+    // A `close` or `close save` from the session: finish() reports `closed <how>`. During a switch's
+    // `close keep` too: the game that is closing is the one Quick Resume's prime still names (Nano primes the next game only as it
     // starts), so its graceful end is what the session records. In Between no game ends: nothing is reported.
     bool sessionClose_ = false;
+    bool stateSaved_ = false;       // this game's RetroArch said its auto state is written
     // The ladder step the game ended in: at its main process's exit (gameExited, before the sweep-up
     // kill), else when the cgroup emptied (finish).
     Ladder::Step closedStep_ = Ladder::Step::Idle;

@@ -27,6 +27,7 @@ import stat
 import struct
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from unittest import mock
@@ -734,7 +735,53 @@ class JailPlan(util.TestCase):
             layout.write_props({"persist.b": "2"})
         self.assertEqual(seen[1:], [("persist.props", before)])   # whole until the new one takes its place
         self.assertEqual((layout.prop("persist.a"), layout.prop("persist.b"), layout.prop("sys.x")), ("1", "2", "2"))
-        self.assertEqual(sorted(os.listdir(os.path.dirname(path))), ["persist.props"])
+        self.assertEqual(sorted(os.listdir(os.path.dirname(path))), ["persist.lock", "persist.props"])
+
+    def _running_store(self):
+        """A layout whose program runs: its settings are stored."""
+        layout = JailLayout(self.path("root"))
+        os.makedirs(layout.path("/run/thimsy/props/ro"))
+        os.makedirs(layout.path("/storage/.config/thimsy"))
+        layout.write_props({"persist.a": "1", "persist.b": "2"})
+        return layout, layout.path("/storage/.config/thimsy/persist.props")
+
+    def test_a_sys_property_leaves_the_settings_file_alone(self):
+        layout, persist = self._running_store()
+        before = os.stat(persist)
+        os.utime(persist, ns=(before.st_atime_ns, before.st_mtime_ns - 10**9))
+        before = os.stat(persist)
+        layout.write_props({"sys.gammaos.nano.go_home": "1"})
+        after = os.stat(persist)
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+        self.assertEqual(layout.prop("sys.gammaos.nano.go_home"), "1")
+
+    @unittest.skipUnless(POSIX, "an open file is replaced on POSIX only")
+    def test_a_reader_of_the_settings_never_sees_them_half_written(self):
+        layout, persist = self._running_store()
+        layout.write_props({"sys.x": "old"})
+        with open(persist, encoding="utf-8") as p, open(layout.path("/run/thimsy/props/sys.x"), encoding="utf-8") as x:
+            layout.write_props({"persist.c": "3", "sys.x": "new"})
+            self.assertIn("persist.a=1\npersist.b=2\n", p.read())   # the old file, whole
+            self.assertEqual(x.read(), "old")
+        self.assertEqual([layout.prop("persist." + k) for k in "abc"], ["1", "2", "3"])
+        self.assertEqual(sorted(os.listdir(os.path.dirname(persist))), ["persist.lock", "persist.props"])
+        self.assertEqual(sorted(os.listdir(layout.path("/run/thimsy/props"))), ["ro", "sys.x"])
+
+    @unittest.skipUnless(POSIX, "needs flock")
+    def test_a_settings_write_waits_for_the_programs_own(self):
+        import fcntl
+        layout, persist = self._running_store()
+        with open(layout.path("/storage/.config/thimsy/persist.lock"), "r+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            t = threading.Thread(target=layout.write_props, args=({"persist.c": "3"},))
+            t.start()
+            t.join(0.3)
+            self.assertTrue(t.is_alive())
+            with open(persist, "a", encoding="utf-8") as f:   # what the program stores meanwhile
+                f.write("persist.d=4\n")
+        t.join(30)
+        self.assertFalse(t.is_alive())
+        self.assertEqual([layout.prop("persist." + k) for k in "abcd"], ["1", "2", "3", "4"])
 
 
 @unittest.skipUnless(HAVE_NANO and POSIX, "needs POSIX links and FIFOs")

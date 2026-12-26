@@ -579,7 +579,8 @@ def install(list_path: Path, src: Path, dest: Path, report: Optional[Path],
             p = Path(dirpath) / name
             rel = p.relative_to(src).as_posix()
             if rel.startswith("."):
-                continue  # this tool's and Buildroot's own (.stamp_*, .files-list.before): no asset is named so here
+                continue  # no asset is named so: this tool's (LEFT_OUT) and Buildroot's own (package/pkg-generic.mk's
+                #           .stamp_* and .files-list*, support/scripts/apply-patches.sh's .applied_patches_list)
             if p.is_symlink():
                 print("assets_allowlist: refusing the symlink %s" % rel, file=sys.stderr)
                 return 1

@@ -103,6 +103,12 @@ TEST_F(FirmwareAppsKbTest, TheImageAppsAreNanosOwnRefresh) {
     EXPECT_EQ(log().find("\"ev\":\"shell\""), std::string::npos);
 }
 
+// The helper's getExternalFilesDir("icons") (tools/android-games, Games.java), as root reads it.
+TEST_F(FirmwareAppsKbTest, TheAppIconsAreInTheHelpersOwnFiles) {
+    EXPECT_STREQ(nanoseam::apps::androidGamesIconDir(),
+                 "/data/media/0/Android/data/org.thimsy.androidgames/files/icons");
+}
+
 TEST_F(FirmwareAppsKbTest, AllFilesAccessIsAppops) {
     nanoseam::apps::allowAllFilesAccess("com.flycast.emulator");
     EXPECT_TRUE(ran("appops set --uid 'com.flycast.emulator' MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1")) << log();

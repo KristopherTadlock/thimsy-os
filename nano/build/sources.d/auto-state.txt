@@ -1,0 +1,3 @@
+# RetroArch's Auto Save and Auto Load beside Quick Resume (NanoAutoState.h, header only, shared with thimsy-session).
+[test-unit]
+test/unit/NanoAutoState_test.cpp

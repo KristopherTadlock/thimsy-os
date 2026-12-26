@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
-// Linux's WiredNet (platform/seams/WiredNet.h).
+// Linux's WiredNet (platform/seams/WiredNet.h): thimsy-session's Wired module gives an adapter its
+// address while the cable is in (CU-FIRST-BOOT-9).
 
 #include "platform/seams/WiredNet.h"
 
 namespace nanoseam {
 namespace wirednet {
 
-bool automatic() { return false; }
+bool automatic() { return true; }
 
 }  // namespace wirednet
 }  // namespace nanoseam

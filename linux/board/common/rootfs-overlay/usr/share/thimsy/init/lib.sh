@@ -31,6 +31,7 @@ thimsy_tool PROP thimsy-prop
 thimsy_tool PADD thimsy-padd
 thimsy_tool FSCK_EXT4 e2fsck
 thimsy_tool SFDISK sfdisk
+thimsy_tool PARTX partx
 thimsy_tool MKFS_EXFAT mkfs.exfat
 thimsy_tool DD dd
 thimsy_tool CHOWN chown

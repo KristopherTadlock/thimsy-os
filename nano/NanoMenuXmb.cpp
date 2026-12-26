@@ -4001,8 +4001,9 @@ void NanoMenu::androidGameToggle(const std::string& pkg, const std::string& labe
         mPs3CatsStale = true;
         mDisplayDirty = true;
     }
-    // The helper saves the game's icon as its art.
+    // The helper saves the game's icon.
     std::thread([] {
+        nanoThreadNormalPriority();   // not the render thread's SCHED_FIFO, which `am` would inherit
         system("am broadcast -a org.thimsy.androidgames.SYNC "
                "-n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1");
     }).detach();

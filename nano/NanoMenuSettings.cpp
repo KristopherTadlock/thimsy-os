@@ -1282,12 +1282,15 @@ std::string NanoMenu::buildNetStatusBody() {
         ssid = mWifiSsid;
         connected = (mWifiLevel == kWifiLevel_Connected);
     }
-    auto [ip, gw, dns, dns2, mac] = nanoplat::get().net->wifiAddresses(connected);
+    nanoplat::Network::WifiAddresses net = nanoplat::get().net->wiredAddresses();
+    const bool wired = !net.ip.empty();
+    if (!wired) net = nanoplat::get().net->wifiAddresses(connected);
+    auto [ip, gw, dns, dns2, mac] = net;
     auto orDash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
     std::string body;
-    body += std::string(trDyn("Connection Method")) + "  " + trDyn("Wireless (Wi-Fi)") + "\n";
-    body += std::string(trDyn("Connection Status")) + "  " + (connected ? trDyn("Connected") : trDyn("Not connected")) + "\n";
-    body += std::string(trDyn("SSID")) + "  " + orDash(connected ? ssid : std::string("")) + "\n";
+    body += std::string(trDyn("Connection Method")) + "  " + trDyn(wired ? "Wired Connection" : "Wireless (Wi-Fi)") + "\n";
+    body += std::string(trDyn("Connection Status")) + "  " + (wired || connected ? trDyn("Connected") : trDyn("Not connected")) + "\n";
+    if (!wired) body += std::string(trDyn("SSID")) + "  " + orDash(connected ? ssid : std::string("")) + "\n";
     body += std::string(trDyn("IP Address")) + "  " + orDash(ip) + "\n";
     body += std::string(trDyn("Default Gateway")) + "  " + orDash(gw) + "\n";
     body += std::string(trDyn("Primary DNS")) + "  " + orDash(dns) + "\n";

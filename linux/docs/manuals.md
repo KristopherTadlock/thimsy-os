@@ -100,7 +100,9 @@ page. An `error page` or `error render` fails that page only.
 
 - `linux/configs/fragments/features/pdf.fragment` (every tier) selects `thimsy-pdf-render`, Poppler
   with libjpeg and OpenJPEG (scanned manuals are mostly JPEG and JPEG 2000 pages; without them
-  Buildroot's `poppler.mk` turns those decoders off), and libarchive. Poppler brings fontconfig.
+  Buildroot's `poppler.mk` turns those decoders off), and libarchive. Poppler brings fontconfig. The helper selects `poppler-data`
+  (`linux/package/poppler-data`, 13 MB in `/usr/share/poppler`): without it a manual whose Japanese,
+  Chinese or Korean text uses a predefined encoding shows none of that text (CU-IMAGE-APPS-5).
 - `linux/package/thimsy-nano/deps.d/pdf.mk` builds Nano with `NANO_WITH_PDF=ON` when the helper and
   libarchive are both selected. `nano/cmake/features.d/pdf.cmake` then defines `NANO_FEATURE_PDF`
   (`Cap::ManualViewer`) and `NANO_FEATURE_ARCHIVE_RAR`, and links libarchive. With the switch off

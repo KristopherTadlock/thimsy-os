@@ -12,11 +12,12 @@ TEST(GpuEnv, SwrastPack) {
     // As thimsy-gpu-pack's gpu_pack.py writes it.
     std::vector<std::string> env;
     std::string err;
-    ASSERT_TRUE(gpuEnvFromJson("{\n \"driver\": \"swrast\",\n \"env\": {\n  \"GALLIUM_DRIVER\": \"softpipe\"\n },\n"
+    ASSERT_TRUE(gpuEnvFromJson("{\n \"driver\": \"swrast\",\n \"env\": {\n  \"GALLIUM_DRIVER\": \"softpipe\",\n"
+                               "  \"LIBGL_ALWAYS_SOFTWARE\": \"1\"\n },\n"
                                " \"files\": [\"usr/lib/libEGL.so.1\"]\n}\n",
                                &env, &err))
         << err;
-    EXPECT_EQ(env, (std::vector<std::string>{"GALLIUM_DRIVER=softpipe"}));
+    EXPECT_EQ(env, (std::vector<std::string>{"GALLIUM_DRIVER=softpipe", "LIBGL_ALWAYS_SOFTWARE=1"}));
 }
 
 TEST(GpuEnv, PanfrostAndNoFile) {

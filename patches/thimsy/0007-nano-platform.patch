@@ -930,10 +930,10 @@ index ba512c74e41..c4ca80a35a6 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
 new file mode 100644
-index 00000000000..1799bf6929c
+index 00000000000..b13e3c25104
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,100 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1029,6 +1029,8 @@ index 00000000000..1799bf6929c
 +void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }
 +
 +void waitWhileAppRefreshes(const std::string& package) { android::nanoapprefresh::waitWhileInstalling(package); }
++
++const char* androidGamesIconDir() { return "/data/media/0/Android/data/org.thimsy.androidgames/files/icons"; }
 +
 +}  // namespace apps
 +}  // namespace nanoseam
@@ -8507,10 +8509,10 @@ index 00000000000..43b4d40c609
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
 new file mode 100644
-index 00000000000..06d5f47d5c3
+index 00000000000..5c0db69060d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,123 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8624,6 +8626,13 @@ index 00000000000..06d5f47d5c3
 +// nanoapprefresh::waitWhileInstalling(package), at most 60 s, returning at once when nothing is being
 +// installed. Linux: returns at once. The host: records "waitWhileAppRefreshes <package>". UI thread.
 +void waitWhileAppRefreshes(const std::string& package);
++
++// The folder the Android Games helper (tools/android-games) keeps the app icons of the installed games
++// in, "<game file's name>.png" each, shown for a game without a picture (NanoMenu::androidGameIcon).
++// Android: the helper's own files on internal storage, by the path root reads without the app storage
++// layer (as NanoEmuSync.cpp's appPath). Linux "": no helper, no Android games. The host: Android's. Any
++// thread; reads nothing.
++const char* androidGamesIconDir();
 +
 +}  // namespace apps
 +}  // namespace nanoseam
@@ -12239,10 +12248,10 @@ index 00000000000..e9136cd1152
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/WiredNet.h b/frameworks/base/cmds/gammaos-nano/platform/seams/WiredNet.h
 new file mode 100644
-index 00000000000..2b44083665a
+index 00000000000..521f73679ed
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/WiredNet.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,34 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12263,7 +12272,8 @@ index 00000000000..2b44083665a
 +// Connection Settings can offer Wired Connection. Nothing sets one up by hand on either platform.
 +//
 +//   Android (platform/firmware/WiredNet.cpp): true. Android gives an adapter an automatic address.
-+//   Linux (platform/linux/WiredNet.cpp): false. The session's network script handles wlan only.
++//   Linux (platform/linux/WiredNet.cpp): true. thimsy-session's Wired module gives an adapter an
++//   automatic address while its cable is in (docs/linux/DECISIONS.md CU-FIRST-BOOT-9 to 12).
 +//   The host (platform/host/WiredNet.cpp): true, as Android.
 +//
 +// A constant of the platform: any thread, never blocks.

@@ -247,9 +247,11 @@ class FakeServices : public Services {
     int gamePgid() const override { return 0; }
     bool nanoRunning() const override { return nanoUp; }
     void dozeReasonsChanged() override {}
+    std::vector<std::string> gpuEnv{"GALLIUM_DRIVER=softpipe", "LIBGL_ALWAYS_SOFTWARE=1"};
+    std::vector<std::string> gpuEnvironment() const override { return gpuEnv; }
     Env gameEnvironment(const GameInfo& game) override {
         Env env;
-        env.set("GALLIUM_DRIVER", "softpipe");
+        for (const std::string& kv : gpuEnvironment()) env.setEntry(kv);
         if (host) host->gameEnvironment(game, env);
         return env;
     }
@@ -887,6 +889,11 @@ TEST(LaunchChannel, Messages) {
     EXPECT_EQ(launch::parseChannel("frozen").kind, launch::ChanKind::Invalid);
     m = launch::parseChannel("closed graceful");
     EXPECT_EQ(m.kind, launch::ChanKind::Closed);
+    EXPECT_FALSE(m.saved);
+    EXPECT_TRUE(launch::parseChannel("closed graceful saved").saved);
+    EXPECT_TRUE(launch::parseChannel("closed killed saved").saved);
+    EXPECT_EQ(launch::parseChannel("closed graceful save").kind, launch::ChanKind::Invalid);
+    EXPECT_EQ(launch::parseChannel("closed now saved").kind, launch::ChanKind::Invalid);
     EXPECT_EQ(m.why, "graceful");
     EXPECT_EQ(launch::parseChannel("closed term").why, "term");
     EXPECT_EQ(launch::parseChannel("closed killed").why, "killed");
@@ -948,6 +955,11 @@ TEST(Cgroup, TheFakeTree) {
     // The child's join writes "0" into the cgroup's cgroup.procs.
     EXPECT_TRUE(CgroupTree::joinSelf((t.gameDir(10) + "/cgroup.procs").c_str()));
     EXPECT_EQ(readAt(t.gameDir(10) + "/cgroup.procs"), "0");
+    // From outside, the pid; a cgroup that is not there says why.
+    EXPECT_TRUE(CgroupTree::moveIn(t.gameDir(10), 4321));
+    EXPECT_EQ(readAt(t.gameDir(10) + "/cgroup.procs"), "4321");
+    EXPECT_FALSE(CgroupTree::moveIn(t.gameDir(11), 4321));
+    EXPECT_EQ(errno, ENOENT);
     removeTree(root);
 }
 
@@ -982,6 +994,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_EQ(services.givenLogs, (std::vector<std::string>{"game.log"}));
     EXPECT_TRUE(g.logMustExist);
     EXPECT_TRUE(hasEntry(g.env, "GALLIUM_DRIVER=softpipe"));
+    EXPECT_TRUE(hasEntry(g.env, "LIBGL_ALWAYS_SOFTWARE=1"));
     EXPECT_TRUE(hasEntry(g.env, "SDL_VIDEODRIVER=kmsdrm"));
     EXPECT_TRUE(hasEntry(g.env, "LANG=en_US.UTF-8"));
     EXPECT_EQ(envValue(g.env, "THIMSY_OVERLAY_SOCK"), "<unset>");   // no stage, no overlay
@@ -1036,6 +1049,11 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
                                                  services.root() + "/run/thimsy/launch.json", "--sysfs",
                                                  services.root() + "/sys"}));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_ID=1"));
+    // The GPU pack's, for the overlay the stage starts; nothing else of a game's environment.
+    EXPECT_TRUE(hasEntry(st.env, "GALLIUM_DRIVER=softpipe"));
+    EXPECT_TRUE(hasEntry(st.env, "LIBGL_ALWAYS_SOFTWARE=1"));
+    EXPECT_EQ(envValue(st.env, "LD_PRELOAD"), "<unset>");
+    EXPECT_EQ(envValue(st.env, "SDL_VIDEODRIVER"), "<unset>");
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_KIND=retroarch"));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_CGROUP=/sys/fs/cgroup/thimsy/launch-1"));
     EXPECT_EQ(st.logFile, services.root() + "/run/thimsy/log/stage.log");
@@ -1063,6 +1081,9 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     EXPECT_TRUE(hasEntry(services.spawned[1].env, "THIMSY_RESCUE_SOCK=/run/thimsy/rescue.sock"));
     bool gotFd = false;
     EXPECT_EQ(stageRecv(&gotFd), "spawned " + std::to_string(game));
+    // The game is in its cgroup by then, put there by the session (this child never joins by itself):
+    // the stage takes an empty one for a game that has ended.
+    EXPECT_EQ(readAt(cg("/launch-1/game/cgroup.procs")), std::to_string(game));
     EXPECT_TRUE(gotFd);   // the pidfd (Linux 5.3+)
     EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(game));
     EXPECT_EQ(services.jailCalls, 2);   // the stage and the game each get Nano's eMMC jail
@@ -1160,6 +1181,9 @@ TEST_F(LaunchTest, APowerOffClosesTheGameThroughTheStagesLadder) {
     EXPECT_TRUE(services.logged("asked the stage to close launch 1"));
     EXPECT_EQ(host->closeGame(true), launch::kStageCloseNowWaitMs);
     EXPECT_EQ(stageRecv(), "close now");
+    services.store().set("sys.thimsy.launch.autosave", "1");
+    EXPECT_EQ(host->closeGame(true), launch::kStageCloseNowWaitMs);
+    EXPECT_EQ(stageRecv(), "close now");   // a kill writes nothing, whatever the launch has
     EXPECT_EQ(launch::kStageCloseWaitMs, 7000);   // the stage's 3 s + 3 s ladder and a second
 
     // The stage gone: nothing to ask, the session closes the game itself.
@@ -1262,6 +1286,7 @@ TEST_F(LaunchTest, AThawTheStageDoesNotAnswerIsDoneByTheSession) {
 }
 
 TEST_F(LaunchTest, AStageThatStartsNoGameIsEnded) {
+    services.gpuEnv.clear();
     installStage();
     startHost();
     send("1:launch");
@@ -1269,10 +1294,26 @@ TEST_F(LaunchTest, AStageThatStartsNoGameIsEnded) {
     const pid_t stage = services.spawnedPids[0];
     services.clock += 15000;
     host->tick();
-    EXPECT_TRUE(services.logged("asked for no game within 15 s"));
+    EXPECT_TRUE(services.logged("asked for no game in time"));
     services.reportKilled(stage);
     EXPECT_EQ(services.ended, 1);
     EXPECT_FALSE(isDir(cg("/launch-1")));
+}
+
+// With the software GPU driver the stage may hold the game back for 20 s (its cardFreeMs).
+TEST_F(LaunchTest, AStageThatHoldsTheGameForTheSoftwareDriverIsNotEnded) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    services.clock += 30000;
+    host->tick();
+    EXPECT_FALSE(services.logged("asked for no game in time"));
+    services.clock += 5000;
+    host->tick();
+    EXPECT_TRUE(services.logged("asked for no game in time"));
+    services.reportKilled(services.spawnedPids[0]);
+    EXPECT_EQ(services.ended, 1);
 }
 
 TEST_F(LaunchTest, Refusals) {
@@ -1385,7 +1426,19 @@ TEST(LaunchPortDevices, GuardedUntilNoLaunchedProgramIsLeft) {
     EXPECT_FALSE(launch::guardsPortDevices(true, false, false));
 }
 
+TEST_F(LaunchTest, NanoIsGivenTimeToEndASoftwareFrame) {
+    startHost();   // with the software driver's environment
+    EXPECT_EQ(send("1:launch"), "");
+    services.clock += launch::kNanoExitWaitSoftwareMs - 1;
+    host->tick();
+    EXPECT_EQ(services.cancels, 0);
+    services.clock += 1;
+    host->tick();
+    EXPECT_EQ(services.cancels, 1);
+}
+
 TEST_F(LaunchTest, NanoThatDoesNotExitDropsTheLaunch) {
+    services.gpuEnv.clear();   // a hardware driver
     startHost();
     EXPECT_EQ(send("1:launch"), "");
     services.clock += 4999;
@@ -1776,6 +1829,7 @@ TEST_F(LaunchTest, APowerOffDuringTheStartLeavesNoNotice) {
 }
 
 TEST_F(LaunchTest, AChannelThatCannotBeWatchedEndsAtTheSpawnWait) {
+    services.gpuEnv.clear();   // a hardware driver: the short wait
     installStage();
     startHost();
     send("1:launch");
@@ -1933,7 +1987,8 @@ namespace {
 struct QrCase {
     bool shutdown = false;          // sys.thimsy.shutdown_started=1 before the launch ends
     std::string autosave = "1";     // sys.thimsy.launch.autosave, as Nano's Launcher wrote it
-    std::string closed;             // the stage's `closed <how>` ("" for none)
+    std::string quickResume;        // persist.gammaos.nano.quick_resume at the end ("": on)
+    std::string closed;             // the stage's `closed <how>[ saved]` ("" for none)
     bool readBeforeExit = true;     // the session reads it before the stage's exit is handled
 };
 
@@ -1961,8 +2016,10 @@ class QuickResumeTest : public LaunchTest {
         EXPECT_EQ(stageRecv(), "spawned " + std::to_string(game));
         if (c.shutdown) {
             services.store().set("sys.thimsy.shutdown_started", "1");
+            if (!c.quickResume.empty()) services.store().set("persist.gammaos.nano.quick_resume", c.quickResume);
             EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
-            EXPECT_EQ(stageRecv(), "close");
+            const bool saves = c.autosave == "1" && c.quickResume != "0";
+            EXPECT_EQ(stageRecv(), saves ? "close save" : "close");
         }
         services.endChild(game, SIGTERM);
         EXPECT_EQ(stageRecv(), "exited " + std::to_string(game) + " signal 15");
@@ -1986,16 +2043,37 @@ TEST_F(QuickResumeTest, ANormalEndDisarms) {
     EXPECT_EQ(key("sys.thimsy.launch.autosave"), "");
 }
 
-TEST_F(QuickResumeTest, AGracefulShutdownCloseKeepsThePrimeAndRecordsIt) {
+TEST_F(QuickResumeTest, ASavedShutdownCloseKeepsThePrimeAndRecordsIt) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "graceful saved";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "1");
+    EXPECT_EQ(qrClosed(), "saved");
+    EXPECT_EQ(services.qrPreparedAtEnd, "1");
+    EXPECT_EQ(services.qrClosedAtEnd, "saved");
+    EXPECT_TRUE(services.logged("the stage closed the game: graceful, its state saved"));
+}
+
+// The state was written, and RetroArch then took too long to end: it is there all the same.
+TEST_F(QuickResumeTest, AStateSavedBeforeTheSigtermOrTheKillIsKept) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "killed saved";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "1");
+    EXPECT_EQ(qrClosed(), "saved");
+}
+
+// RetroArch quit cleanly and wrote no state: a core without states, a full card, no game loaded.
+TEST_F(QuickResumeTest, AGracefulCloseWithNoStateDisarms) {
     QrCase c;
     c.shutdown = true;
     c.closed = "graceful";
     run(c);
-    EXPECT_EQ(qrPrepared(), "1");
-    EXPECT_EQ(qrClosed(), "graceful");
-    EXPECT_EQ(services.qrPreparedAtEnd, "1");
-    EXPECT_EQ(services.qrClosedAtEnd, "graceful");
-    EXPECT_TRUE(services.logged("the stage closed the game: graceful"));
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+    EXPECT_EQ(services.qrPreparedAtEnd, "0");
 }
 
 TEST_F(QuickResumeTest, AShutdownCloseEndedBySigtermDisarms) {
@@ -2025,13 +2103,33 @@ TEST_F(QuickResumeTest, AShutdownWithNoReportDisarms) {
     EXPECT_EQ(qrClosed(), "");
 }
 
-// A graceful close of a launch Nano gave no auto save (Quick Resume off when it started, or not
-// RetroArch): its state was not saved, so a prime re-armed later (prepareShutdown) is disarmed.
-TEST_F(QuickResumeTest, AGracefulCloseWithoutAutoSaveDisarms) {
+// Quick Resume off when the game started, or not RetroArch: no state is asked for, and one the user's own
+// Auto Save State wrote is no resume. A prime re-armed later (prepareShutdown) is disarmed.
+TEST_F(QuickResumeTest, ALaunchWithoutQuickResumeIsAskedForNoStateAndDisarms) {
     QrCase c;
     c.shutdown = true;
-    c.closed = "graceful";
+    c.closed = "graceful saved";
     c.autosave = "0";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+// Turned off in the Quick Menu while the game ran.
+TEST_F(QuickResumeTest, QuickResumeTurnedOffInTheGameAsksForNoState) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "graceful saved";
+    c.quickResume = "0";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+// With the user's own Auto Save State on, a normal end writes a state too: that is the user's, no resume.
+TEST_F(QuickResumeTest, ASavedStateWithoutAPowerOffDisarms) {
+    QrCase c;
+    c.closed = "graceful saved";
     run(c);
     EXPECT_EQ(qrPrepared(), "0");
     EXPECT_EQ(qrClosed(), "");
@@ -2042,11 +2140,11 @@ TEST_F(QuickResumeTest, AGracefulCloseWithoutAutoSaveDisarms) {
 TEST_F(QuickResumeTest, TheReportIsReadWhenTheStagesExitIsHandledFirst) {
     QrCase c;
     c.shutdown = true;
-    c.closed = "graceful";
+    c.closed = "graceful saved";
     c.readBeforeExit = false;
     run(c);
     EXPECT_EQ(qrPrepared(), "1");
-    EXPECT_EQ(qrClosed(), "graceful");
+    EXPECT_EQ(qrClosed(), "saved");
 }
 
 // Close Game saves too, but it is a normal end: nothing is resumed at the next boot.
@@ -2058,7 +2156,7 @@ TEST_F(QuickResumeTest, AGracefulCloseWithoutAShutdownDisarms) {
     EXPECT_EQ(qrClosed(), "");
 }
 
-// How the game before a switch was closed says nothing of the one that runs at the power-off.
+// The state the game before a switch wrote says nothing of the one that runs at the power-off.
 TEST_F(QuickResumeTest, TheCloseOfTheGameBeforeASwitchDoesNotCount) {
     installStage();
     startHost();
@@ -2073,7 +2171,7 @@ TEST_F(QuickResumeTest, TheCloseOfTheGameBeforeASwitchDoesNotCount) {
     stageRecv();
     services.endChild(services.spawnedPids[1], SIGTERM);
     stageRecv();
-    stageSend("closed graceful");
+    stageSend("closed graceful saved");
     stageSend("between");
     host->fdReady(chan);
     EXPECT_EQ(send("2:next"), "");
@@ -2560,10 +2658,12 @@ TEST_F(KeepRunningTest, ASecondLaunchBesideAParkedOneAndThePowerOff) {
     host->runSleepStep(step(SleepPhase::PostWake, "thaw"));
     EXPECT_EQ(stageRecvOn(b.end), "thaw sleep");
 
-    // Power: both ladders at once; the wait is one ladder's.
+    // Power: both ladders at once; the wait is one ladder's. Quick Resume's state is asked of the game in
+    // front alone: the parked copy writes none (CU-AUTOSAVE-OFF-2).
+    services.store().set("sys.thimsy.launch.autosave", "1");
     EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
     EXPECT_EQ(stageRecvOn(a.end), "close");   // no unpark first: close thaws it
-    EXPECT_EQ(stageRecvOn(b.end), "close");
+    EXPECT_EQ(stageRecvOn(b.end), "close save");
     EXPECT_EQ(key("sys.thimsy.launch.parked"), "");   // closing: never resumed again
     // The parked launch's game and stage end: reaped, removed, and Nano is not started for it.
     const int endedBefore = services.ended;
@@ -2733,7 +2833,7 @@ TEST_F(KeepRunningTest, ACopyThatDiesAsNanoStaysIsNotListedAgain) {
     parkIt(a);
     EXPECT_EQ(send("2:launch"), "");
     services.endChild(a.game, SIGKILL);
-    services.clock += launch::kNanoExitWaitMs;
+    services.clock += launch::kNanoExitWaitSoftwareMs;
     host->tick();
     EXPECT_EQ(services.answers.back(), "2:error:Nano did not exit");
     EXPECT_EQ(key("sys.thimsy.launch.parked"), "");

@@ -1,8 +1,8 @@
 # /etc/inittab: BusyBox init (docs/init.md).
 # SPDX-License-Identifier: MIT
 #
-# /init (FlipBase's, taken at the merge) mounts what it needs, starts the
-# splash and execs BusyBox init, which reads this file.
+# The kernel starts /init (init=/init), a link to BusyBox init
+# (post-build.d/30-permissions.sh), which reads this file.
 #
 # rcS runs the synchronous S* scripts and must stay short: everything slow
 # waits for Nano's first frame, after which thimsy-session runs

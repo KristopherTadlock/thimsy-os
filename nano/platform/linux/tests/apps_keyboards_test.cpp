@@ -48,6 +48,11 @@ TEST(LinuxApps, ImageAppsAreNotRefreshedAndLaunchesNeverWait) {
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(500));
 }
 
+// The Android Games helper is Android's: no folder of app icons to look in.
+TEST(LinuxApps, NoAndroidGamesIcons) {
+    EXPECT_STREQ(nanoseam::apps::androidGamesIconDir(), "");
+}
+
 TEST(LinuxKeyboards, NoAndroidInputMethods) {
     EXPECT_TRUE(nanoseam::keyboards::select("com.example/.Ime"));
     EXPECT_EQ(nanoseam::keyboards::currentLine(), "");

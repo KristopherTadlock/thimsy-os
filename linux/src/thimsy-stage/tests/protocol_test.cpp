@@ -27,6 +27,9 @@ TEST(Protocol, EveryStageSockVerbParses) {
     EXPECT_EQ(parseVerb("heartbeat").kind, VerbKind::Heartbeat);
     EXPECT_EQ(parseVerb("heartbeat off").kind, VerbKind::HeartbeatOff);
     EXPECT_EQ(parseVerb("overlay-reset").kind, VerbKind::OverlayReset);
+    EXPECT_EQ(parseVerb("card-free").kind, VerbKind::CardFree);
+    EXPECT_EQ(parseVerb("card-free now").kind, VerbKind::Invalid);
+    EXPECT_NE(parseChannel("card-free").kind, ChanKind::Verb);
     EXPECT_EQ(parseVerb("rescue-active 1").kind, VerbKind::RescueActive);
     EXPECT_EQ(parseVerb("rescue-active 1").arg, "1");
     EXPECT_EQ(parseVerb("rescue-active 0\n").arg, "0");
@@ -111,11 +114,23 @@ TEST(Protocol, ChannelMessagesFromTheSession) {
 }
 
 TEST(Protocol, ClosedMessage) {
-    EXPECT_EQ(closedMessage("graceful"), "closed graceful");
-    EXPECT_EQ(closedMessage("term"), "closed term");
-    EXPECT_EQ(closedMessage("killed"), "closed killed");
-    EXPECT_EQ(closedMessage("now"), "");
-    EXPECT_EQ(closedMessage(""), "");
+    EXPECT_EQ(closedMessage("graceful", false), "closed graceful");
+    EXPECT_EQ(closedMessage("term", false), "closed term");
+    EXPECT_EQ(closedMessage("killed", false), "closed killed");
+    EXPECT_EQ(closedMessage("now", false), "");
+    EXPECT_EQ(closedMessage("", false), "");
+    EXPECT_EQ(closedMessage("graceful", true), "closed graceful saved");
+    EXPECT_EQ(closedMessage("term", true), "closed term saved");
+    EXPECT_EQ(closedMessage("now", true), "");
+}
+
+// Only the session knows that the machine goes off: the overlay and padd cannot ask for a state.
+TEST(Protocol, CloseSaveComesOnlyFromTheChannel) {
+    ChanMsg m = parseChannel("close save");
+    EXPECT_EQ(m.kind, ChanKind::Verb);
+    EXPECT_EQ(m.verb.kind, VerbKind::CloseSave);
+    EXPECT_EQ(parseVerb("close save").kind, VerbKind::Invalid);
+    EXPECT_EQ(parseChannel("close saved").kind, ChanKind::Invalid);
 }
 
 TEST(Protocol, SpawnMessageNamesItsFds) {

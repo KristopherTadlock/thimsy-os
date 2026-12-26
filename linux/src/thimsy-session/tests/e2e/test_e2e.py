@@ -130,13 +130,13 @@ LONG_RUNNING = TOOL + "exec sleep 1000\n"
 
 # Nano also records the GPU pack's environment it was given (gpu.json's "env"), its sound card and,
 # on a line of its own, the route mode (AUDIO-ROUTE's AudioCard module).
-NANO = TOOL + 'echo "nano-env GALLIUM_DRIVER=${GALLIUM_DRIVER-unset} ALSA_CARD=${ALSA_CARD-unset}" ' + \
+NANO = TOOL + 'echo "nano-env GALLIUM_DRIVER=${GALLIUM_DRIVER-unset} LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE-unset} ALSA_CARD=${ALSA_CARD-unset}" ' + \
     '>> "$THIMSY_ROOT/commands.log"\n' + \
     'echo "nano-route THIMSY_AUDIO_ROUTE=${THIMSY_AUDIO_ROUTE-unset}" >> "$THIMSY_ROOT/commands.log"\n' + \
     "exec sleep 1000\n"
 
 # As thimsy-gpu-pack writes it for the swrast pack.
-GPU_JSON = {"driver": "swrast", "env": {"GALLIUM_DRIVER": "softpipe"}, "files": ["usr/lib/libEGL.so.1"]}
+GPU_JSON = {"driver": "swrast", "env": {"GALLIUM_DRIVER": "softpipe", "LIBGL_ALWAYS_SOFTWARE": "1"}, "files": ["usr/lib/libEGL.so.1"]}
 
 DEVICE_JSON = {
     "id": "anbernic-rg-arc-d",
@@ -604,8 +604,8 @@ class BootDrivesKeysAndRequests(SessionCase):
     def test_01b_nano_gets_the_gpu_environment(self):
         wait_for(lambda: self.ran("nano-env"), what="Nano's environment")
         # and the card /etc/alsa/conf.d/10-thimsy-default.conf mixes on: device.json's audio.card_index
-        self.assertEqual(self.ran("nano-env"), ["nano-env GALLIUM_DRIVER=softpipe ALSA_CARD=1"])
-        self.assertIn("GPU environment for Nano: GALLIUM_DRIVER=softpipe", self.log())
+        self.assertEqual(self.ran("nano-env"), ["nano-env GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1 ALSA_CARD=1"])
+        self.assertIn("GPU environment for Nano: GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1", self.log())
 
     def test_01c_dev_nano_links_the_heartbeat_folder(self):
         # overlay.md 8.1 (D13c): the overlay's heartbeat keeps Android's /dev/nano path.
@@ -2011,7 +2011,7 @@ class ModuleRegistry(SessionCase):
 
         # Nano's environment: the GPU pack's, and with no module the session's own card as before.
         wait_for(lambda: self.ran("nano-env"), what="Nano's environment")
-        self.assertEqual(self.ran("nano-env")[0], "nano-env GALLIUM_DRIVER=softpipe ALSA_CARD=1")
+        self.assertEqual(self.ran("nano-env")[0], "nano-env GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1 ALSA_CARD=1")
 
         # A verb no module claims keeps the built-in table's answer.
         self.assertNotIn("poweroff:", claimed)

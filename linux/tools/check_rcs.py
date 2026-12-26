@@ -47,10 +47,12 @@ OVERLAY = "board/common/rootfs-overlay"
 INITD = OVERLAY + "/etc/init.d"
 LIB = OVERLAY + "/usr/share/thimsy/init/lib.sh"
 CONF = OVERLAY + "/etc/thimsy/init.conf"
+NET_LIB = OVERLAY + "/usr/share/thimsy/net/net.sh"
 INITTAB = OVERLAY + "/etc/inittab"
-# Programs the scripts run, in the overlay (D50ssh's; D30net's wpa_cli and udhcpc scripts, NET-WIFI).
+# Programs the scripts run, in the overlay (D50ssh's; the network scripts, NET-WIFI and CU-FIRST-BOOT-9).
 HELPERS = [OVERLAY + "/usr/libexec/thimsy/ssh-gate", OVERLAY + "/usr/sbin/thimsy-ssh-passwd",
-           OVERLAY + "/usr/share/thimsy/net/wpa-action", OVERLAY + "/usr/share/thimsy/net/udhcpc.script"]
+           OVERLAY + "/usr/share/thimsy/net/wpa-action", OVERLAY + "/usr/share/thimsy/net/udhcpc.script",
+           OVERLAY + "/usr/share/thimsy/net/wired-action"]
 
 # E.5's order, refined in docs/init.md (D05family added; S04board and D62fwcheck,
 # docs/linux/DEVICE-CATALOG.md 6.2 and 7).
@@ -77,7 +79,7 @@ FORBIDDEN_SYNC = [
 # The init library's tool variables for those programs.
 FORBIDDEN_SYNC_VARS = [
     "WPA", "UDHCPC", "NTPD", "DROPBEAR", "DROPBEARKEY", "TCPSVD", "ALSACTL",
-    "FSCK_EXT4", "SFDISK", "MKFS_EXFAT", "SYNC", "FSYNC", "FLOCK", "DBUS_DAEMON",
+    "FSCK_EXT4", "SFDISK", "PARTX", "MKFS_EXFAT", "SYNC", "FSYNC", "FLOCK", "DBUS_DAEMON",
     "DBUS_UUIDGEN", "BLUETOOTHD", "SHA256SUM", "READFILE",
 ]
 
@@ -151,7 +153,7 @@ def scripts(linux: Path) -> Dict[str, List[Path]]:
     if (initd / "rcK").exists():
         roles["shutdown"].append(initd / "rcK")
     roles["helper"] += [linux / h for h in HELPERS if (linux / h).exists()]
-    for rel in (LIB, CONF):
+    for rel in (LIB, CONF, NET_LIB):
         if (linux / rel).exists():
             roles["sourced"].append(linux / rel)
     board = linux / "board" / "common"

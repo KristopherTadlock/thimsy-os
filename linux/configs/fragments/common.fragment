@@ -33,8 +33,8 @@ BR2_TOOLCHAIN_BUILDROOT_CXX=y
 BR2_KERNEL_HEADERS_6_12=y
 BR2_GCC_VERSION_14_X=y
 
-# System: no Buildroot init scripts. FlipBase's /init execs BusyBox init, and
-# /etc/inittab, rcS, rcK and the S* scripts are the overlay's (E.5).
+# System: no Buildroot init scripts. /init is BusyBox init
+# (post-build.d/30-permissions.sh), and /etc/inittab, rcS, rcK and the S* scripts are the overlay's (E.5).
 BR2_TARGET_GENERIC_HOSTNAME="thimsy"
 BR2_TARGET_GENERIC_ISSUE="Thimsy"
 BR2_ROOTFS_MERGED_USR=y

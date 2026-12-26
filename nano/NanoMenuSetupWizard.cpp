@@ -678,13 +678,16 @@ void NanoMenu::setupGoTo(SetupWizardStep step, bool back) {
 }
 
 bool NanoMenu::setupOnline() {
+    if (!nanoplat::get().net->wiredAddresses().ip.empty()) return true;
     std::lock_guard<std::mutex> lk(mNetStateMutex);
     return mWifiLevel == kWifiLevel_Connected;
 }
 
 // The status poll lags a connection made a moment ago, so a network the wizard just joined can
-// still read as disconnected here: any Wi-Fi that is on may be about to come up.
+// still read as disconnected here: any Wi-Fi that is on may be about to come up. A cable needs
+// no Wi-Fi.
 bool NanoMenu::setupWifiOn() {
+    if (!nanoplat::get().net->wiredAddresses().ip.empty()) return true;
     std::lock_guard<std::mutex> lk(mNetStateMutex);
     return mWifiLevel == kWifiLevel_Connected || mWifiRadioOn;
 }

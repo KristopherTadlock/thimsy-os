@@ -22,7 +22,7 @@ LIBTHIMSY_PLANE_SITE_METHOD = local
 # model, detector, bundle reader, chain planner and GL runner (Apache-2.0 OR
 # MIT, so the MIT hook may: I5). nano/LICENSE,
 # the Apache-2.0 text, comes from the nano tarball for legal-info.
-LIBTHIMSY_PLANE_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shared model, the pixel-grid detector, the bundle reader, the chain planner and the GL runner)
+LIBTHIMSY_PLANE_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shared model, the pixel-grid detector, the border ring reader, the bundle reader, the chain planner and the GL runner)
 LIBTHIMSY_PLANE_LICENSE_FILES = LICENSE nano-shared/LICENSE
 LIBTHIMSY_PLANE_INSTALL_STAGING = YES
 # libthimsy-shade's build directory holds the runner's sources and nano/shade

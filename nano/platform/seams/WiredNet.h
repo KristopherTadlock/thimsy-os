@@ -18,7 +18,8 @@
 // Connection Settings can offer Wired Connection. Nothing sets one up by hand on either platform.
 //
 //   Android (platform/firmware/WiredNet.cpp): true. Android gives an adapter an automatic address.
-//   Linux (platform/linux/WiredNet.cpp): false. The session's network script handles wlan only.
+//   Linux (platform/linux/WiredNet.cpp): true. thimsy-session's Wired module gives an adapter an
+//   automatic address while its cable is in (docs/linux/DECISIONS.md CU-FIRST-BOOT-9 to 12).
 //   The host (platform/host/WiredNet.cpp): true, as Android.
 //
 // A constant of the platform: any thread, never blocks.

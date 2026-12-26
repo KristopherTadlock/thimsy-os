@@ -2161,6 +2161,7 @@
     "nano:NanoJson.h",
     "nano:NanoScrapeFetch.h",
     "nano:NanoScrapeMatch.h",
+    "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
     "nano:NanoScummvmList.h",
@@ -2323,6 +2324,7 @@
     "nano:NanoUtf8Case.h",
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h",
+    "nano:platform/seams/Apps.h",
     "nano:stb_image.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",
@@ -3189,6 +3191,7 @@
   },
   "platform/host/FakeBoot.cpp": {
    "includes": [
+    "nano:NanoAutoState.h",
     "nano:platform/host/FakeBoot.h",
     "nano:platform/host/HostControl.h",
     "shim:compat/include/cutils/properties.h",
@@ -3643,6 +3646,7 @@
   },
   "platform/linux/Boot.cpp": {
    "includes": [
+    "nano:NanoAutoState.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/Boot.h",
     "nano:platform/linux/Launcher.h",
@@ -3926,6 +3930,7 @@
   },
   "platform/linux/Launcher.cpp": {
    "includes": [
+    "nano:NanoDiscs.h",
     "nano:NanoJson.h",
     "nano:NanoKeepRule.h",
     "nano:NanoLaunch.h",
@@ -3952,6 +3957,7 @@
   "platform/linux/Launcher.h": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
+    "nano:NanoAutoState.h",
     "nano:NanoEmuDefs.h",
     "nano:NanoJson.h",
     "nano:NanoPlatform.h",
@@ -4460,6 +4466,7 @@
     "lib:libdrm:drm_mode.h",
     "nano:NanoMenuDrmBuffers.h",
     "nano:platform/linux/display/DrmBuffersGbm.h",
+    "nano:platform/linux/display/ScanoutFormat.h",
     "shim:compat/include/log/log.h",
     "stub:compat/stubs/include/android/hardware_buffer.h"
    ]
@@ -4474,6 +4481,8 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "lib:egl:EGL/eglext.h",
+    "lib:libdrm:drm.h",
+    "nano:platform/linux/GamePause.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "shim:compat/include/log/log.h"
    ]
@@ -4506,6 +4515,11 @@
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_mode.h",
     "nano:platform/linux/display/Display.h"
+   ]
+  },
+  "platform/linux/display/ScanoutFormat.h": {
+   "includes": [
+    "lib:libdrm:drm_fourcc.h"
    ]
   },
   "platform/linux/display/SecondScreen.cpp": {
@@ -4859,6 +4873,33 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/drmbuffers_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gbm:gbm.h",
+    "lib:gles:GLES2/gl2.h",
+    "lib:gles:GLES2/gl2ext.h",
+    "lib:libdrm:drm.h",
+    "lib:libdrm:drm_fourcc.h",
+    "lib:libdrm:drm_mode.h",
+    "nano:NanoMenuDrm.h",
+    "nano:platform/linux/display/DrmBuffersGbm.h",
+    "nano:platform/linux/display/ScanoutFormat.h",
+    "stub:compat/stubs/include/android/hardware_buffer.h"
+   ]
+  },
+  "platform/linux/tests/eglwraps_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:libdrm:drm.h",
+    "missing:GamePause.h",
+    "missing:display/DisplayOverlayPlane.h"
+   ]
+  },
   "platform/linux/tests/emulators_test.cpp": {
    "includes": [
     "missing:Emulators.h",
@@ -5029,6 +5070,7 @@
     "missing:actions/SystemActions.h",
     "missing:compat_test_util.h",
     "nano:NanoBtRows.h",
+    "nano:platform/seams/WiredNet.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -5430,6 +5472,17 @@
     "stub:compat/stubs/include/ui/DisplayState.h"
    ]
   },
+  "shade/BorderGrid.c": {
+   "includes": [
+    "nano:shade/BorderGrid.h"
+   ]
+  },
+  "shade/BorderGrid.h": {
+   "includes": [
+    "nano:shade/PixelGrid.h",
+    "nano:shade/ThimsyGridBorder.h"
+   ]
+  },
   "shade/GlobalShaderModel.h": {
    "includes": [
     "nano:shade/GlobalShaderParams.inc"
@@ -5461,6 +5514,11 @@
    "includes": [
     "nano:shade/ShadeCompile.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "shade/ThimsyGridBorder.c": {
+   "includes": [
+    "nano:shade/ThimsyGridBorder.h"
    ]
   },
   "shade/gl/ShadeGlRunner.c": {
@@ -6130,6 +6188,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoAudioCore.h"
+   ]
+  },
+  "test/unit/NanoAutoState_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAutoState.h"
    ]
   },
   "test/unit/NanoAviFile_test.cpp": {
@@ -10342,6 +10406,12 @@
    "needs": {}
   },
   "test/unit/NanoAudioCore_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoAutoState_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

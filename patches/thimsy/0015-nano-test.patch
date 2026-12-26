@@ -1,3 +1,310 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoI18n_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoI18n_test.cpp
+new file mode 100644
+index 00000000000..5190f56eaa6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoI18n_test.cpp
+@@ -0,0 +1,128 @@
++#include "NanoI18n.h"
++
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <gtest/gtest.h>
++
++using android::i18nFormatSafe;
++using android::i18nLoad;
++using android::i18nReadFile;
++using android::i18nLoadFromText;
++using android::trDyn;
++
++TEST(NanoI18n, FormatSafeTable) {
++    struct Case { const char* key; const char* value; bool safe; };
++    const Case cases[] = {
++        {"Hello", "Hallo", true},
++        {"50 % done", "50 % fertig", true},              // no conversions: '%' is literal
++        {"%d files", "%d Dateien", true},
++        {"%d files", "%s Dateien", false},               // type changed
++        {"%d files", "Dateien", false},                  // conversion dropped
++        {"Files", "%s Dateien", false},                  // conversion added to plain text
++        {"%s of %s", "%s von %s", true},
++        {"%s of %d", "%d von %s", false},                // order matters
++        {"%1$s of %2$s", "%1$s von %2$s", true},
++        {"%1$s of %2$s", "%2$s: %1$s", true},             // numbered: a translation may reorder them
++        {"%2$s, then %1$s", "%1$s %1$s %2$s", false},     // but not add one
++        {"%2$s, then %1$s %1$s", "%1$s %2$s %1$s", true},
++        {"%1$s of %2$s", "%s von %s", false},              // numbered in the key only
++        {"%1$s of %2$d", "%2$s von %1$d", false},          // a type moved to another argument
++        {"%.1f MB", "%.1f Mo", true},
++        {"%.1f MB", "%f Mo", false},
++        {"%lld B", "%lld o", true},
++        {"%lld B", "%d o", false},
++        {"%d%%", "%d %%", true},
++        {"%d%%", "%d%", true},                           // a lone '%' at the end is not a conversion
++        {"% d", "% d", true},
++        {"%d", "% d", false},                            // the space flag counts in a format
++        {"%-5s|", "%-5s|", true},
++    };
++    for (const Case& c : cases) EXPECT_EQ(i18nFormatSafe(c.key, c.value), c.safe) << c.key << " -> " << c.value;
++}
++
++TEST(NanoI18n, EnglishAndMissingLocalesPassThrough) {
++    const char* key = "Hello %s";
++    i18nLoad("en");
++    EXPECT_EQ(trDyn(key), key);
++    i18nLoad(nullptr);
++    EXPECT_EQ(trDyn(key), key);
++    i18nLoad("xx-nonexistent");   // no file on the host: passthrough, not a crash
++    EXPECT_EQ(trDyn(key), key);
++    EXPECT_EQ(trDyn(nullptr), nullptr);
++    EXPECT_STREQ(trDyn(""), "");
++}
++
++TEST(NanoI18n, LoadFromTextFiltersUnsafeTranslations) {
++    i18nLoadFromText("t-filter", "{\"Hello\":\"Hallo\",\"%d files\":\"%s Dateien\",\"Empty\":\"\",\"Num\":3}");
++    EXPECT_STREQ(trDyn("Hello"), "Hallo");
++    EXPECT_STREQ(trDyn("%d files"), "%d files");
++    EXPECT_STREQ(trDyn("Empty"), "Empty");
++    EXPECT_STREQ(trDyn("Num"), "Num");
++    i18nLoadFromText("t-broken", "{not json");
++    EXPECT_STREQ(trDyn("Hello"), "Hello");
++    i18nLoad("en");
++}
++
++TEST(NanoI18n, PointersStayValidAfterALocaleSwitch) {
++    i18nLoadFromText("t-one", "{\"Back\":\"Zur\xC3\xBC" "ck\",\"Save\":\"Speichern\"}");
++    const char* back = trDyn("Back");
++    ASSERT_STREQ(back, "Zur\xC3\xBC" "ck");
++    i18nLoadFromText("t-two", "{\"Back\":\"Retour\"}");
++    EXPECT_STREQ(trDyn("Back"), "Retour");
++    i18nLoad("en");
++    EXPECT_STREQ(trDyn("Back"), "Back");
++    EXPECT_STREQ(back, "Zur\xC3\xBC" "ck");
++    // Even a language that is loaded again keeps the strings handed out before.
++    i18nLoadFromText("t-one", "{\"Back\":\"Anders\"}");
++    EXPECT_STREQ(trDyn("Back"), "Anders");
++    EXPECT_STREQ(back, "Zur\xC3\xBC" "ck");
++    i18nLoad("en");
++}
++
++// The /data override is in a tree Nano's user can write, and the rescue
++// reads it at startup: a planted link or FIFO is not a translation file
++// (and never waited on), and a huge file is not read into locked memory.
++TEST(NanoI18n, APlantedNameIsNotATranslationFile) {
++    char tmpl[] = "/tmp/nano-i18n-test.XXXXXX";
++    const char* dir = mkdtemp(tmpl);
++    ASSERT_NE(dir, nullptr);
++    const std::string base = std::string(dir) + "/";
++    std::string out;
++    {
++        FILE* f = fopen((base + "es.json").c_str(), "wb");
++        ASSERT_NE(f, nullptr);
++        fputs("{\"Hello\":\"Hola\"}", f);
++        fclose(f);
++    }
++    EXPECT_TRUE(i18nReadFile((base + "es.json").c_str(), &out));
++    EXPECT_EQ(out, "{\"Hello\":\"Hola\"}");
++    ASSERT_EQ(symlink((base + "es.json").c_str(), (base + "link.json").c_str()), 0);
++    EXPECT_FALSE(i18nReadFile((base + "link.json").c_str(), &out));
++    ASSERT_EQ(mkfifo((base + "fifo.json").c_str(), 0644), 0);
++    alarm(5);   // a blocking open would hang the rescue the same way
++    EXPECT_FALSE(i18nReadFile((base + "fifo.json").c_str(), &out));
++    alarm(0);
++    {
++        FILE* f = fopen((base + "huge.json").c_str(), "wb");
++        ASSERT_NE(f, nullptr);
++        const std::string chunk(8192, 'x');
++        for (int i = 0; i < (1 << 20) / 8192 + 1; i++) fwrite(chunk.data(), 1, chunk.size(), f);
++        fclose(f);
++    }
++    EXPECT_FALSE(i18nReadFile((base + "huge.json").c_str(), &out));
++    EXPECT_FALSE(i18nReadFile((base + "missing.json").c_str(), &out));
++    EXPECT_FALSE(i18nReadFile(dir, &out));   // a folder is not one either
++    for (const char* n : {"es.json", "link.json", "fifo.json", "huge.json"})
++        unlink((base + n).c_str());
++    rmdir(dir);
++    // A code that is a path names no file: English passthrough.
++    const char* key = "Hello";
++    i18nLoad("../../etc/passwd");
++    EXPECT_EQ(trDyn(key), key);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp
+new file mode 100644
+index 00000000000..c74e772bb29
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp
+@@ -0,0 +1,167 @@
++// The menu's screen timeout (NanoIdlePolicy.h): what keeps the screen on, what pauses Nano's own
++// timer, who runs the timer, and its dim and sleep.
++
++#include <gtest/gtest.h>
++
++#include <initializer_list>
++
++#include "NanoIdlePolicy.h"
++
++using namespace android::nanoidle;
++
++namespace {
++
++// Each of MenuState's fields set alone.
++MenuState only(bool MenuState::*field) {
++    MenuState s;
++    s.*field = true;
++    return s;
++}
++
++}  // namespace
++
++TEST(IdlePolicy, AnIdleMenuHoldsNothing) {
++    const MenuState idle;
++    EXPECT_FALSE(holdScreen(idle));
++    EXPECT_FALSE(pauseTimer(idle));
++}
++
++TEST(IdlePolicy, BusyStatesHoldTheScreen) {
++    // A computer copying files, a scrape, an update, a video in Nano's player.
++    for (bool MenuState::*f : {&MenuState::scrapeRunning, &MenuState::otaInProgress,
++                               &MenuState::otaCopying, &MenuState::mtpActive,
++                               &MenuState::videoPlaying}) {
++        EXPECT_TRUE(holdScreen(only(f)));
++        EXPECT_TRUE(pauseTimer(only(f)));
++    }
++}
++
++TEST(IdlePolicy, AHeldDirectionHoldsTheScreen) {
++    // Scrolling by holding a direction: Android saw only the first press, so Nano holds the screen
++    // until the release; where Nano runs the timer itself, it counts again from the release.
++    EXPECT_TRUE(holdScreen(only(&MenuState::navHeld)));
++    EXPECT_TRUE(pauseTimer(only(&MenuState::navHeld)));
++}
++
++TEST(IdlePolicy, OtherStatesOnlyPauseNanosTimer) {
++    // A launch or a Power press began with a press (user activity already); the wizard, a game, a
++    // panel app and a video are pinned by PowerManagerService itself.
++    for (bool MenuState::*f : {&MenuState::launchInFlight, &MenuState::powerPress,
++                               &MenuState::setupWizard,
++                               &MenuState::appLaunched, &MenuState::panelApp,
++                               &MenuState::mediaPlaying}) {
++        EXPECT_FALSE(holdScreen(only(f)));
++        EXPECT_TRUE(pauseTimer(only(f)));
++    }
++}
++
++TEST(IdlePolicy, WhoRunsTheTimer) {
++    // Any home: DRM-direct (the RG DS, Linux), or drawn through SurfaceFlinger with nothing grabbed
++    // (the RG Cube's cold-boot home, whose d-pad, stick and touch the framework never sees:
++    // review44 round 1).
++    EXPECT_TRUE(ownsTimeout(false));
++    EXPECT_FALSE(ownsTimeout(true));   // the resident overlay (the Cube's home after a game)
++}
++
++TEST(IdlePolicy, AHomeThatRunsTheTimerPinsThePanel) {
++    // sys.gammaos.nano.own_timeout: PowerManagerService pins the panel while the home times it.
++    const MenuState idle;
++    EXPECT_TRUE(pinsForOwnTimer(true, idle));
++    EXPECT_FALSE(pinsForOwnTimer(false, idle));   // the overlay: PowerManagerService runs it
++    // Every state that only pauses Nano's timer keeps the pin, but an app on the panel in Dual
++    // Screen: Android's timeout counts that app's input.
++    for (bool MenuState::*f : {&MenuState::launchInFlight, &MenuState::powerPress,
++                               &MenuState::setupWizard,
++                               &MenuState::appLaunched, &MenuState::mediaPlaying,
++                               &MenuState::scrapeRunning, &MenuState::navHeld}) {
++        EXPECT_TRUE(pinsForOwnTimer(true, only(f)));
++    }
++    EXPECT_FALSE(pinsForOwnTimer(true, only(&MenuState::panelApp)));
++}
++
++TEST(IdlePolicy, TheSettingsNever) {
++    EXPECT_EQ(240000, timeoutFromSetting(240000));   // the Cube's 4 minutes
++    EXPECT_EQ(15000, timeoutFromSetting(15000));
++    EXPECT_EQ(-1, timeoutFromSetting(-1));            // Nano's Never
++    EXPECT_EQ(-1, timeoutFromSetting(2147483647LL));  // Android's Never (Integer.MAX_VALUE)
++    EXPECT_EQ(-1, timeoutFromSetting(0));             // nothing read
++}
++
++TEST(IdlePolicy, TheDimMatchesPowerManager) {
++    EXPECT_EQ(3000, dimLeadMs(15000));     // a fifth of a short timeout
++    EXPECT_EQ(7000, dimLeadMs(60000));     // at most 7 s
++    EXPECT_EQ(7000, dimLeadMs(240000));
++    EXPECT_EQ(7000, dimLeadMs(1800000));
++}
++
++TEST(IdlePolicy, FifteenSeconds) {
++    const int64_t t = 15000, last = 100000;
++    EXPECT_EQ(Phase::Awake, idlePhase(last, last, t));
++    EXPECT_EQ(Phase::Awake, idlePhase(last + 11999, last, t));
++    EXPECT_EQ(Phase::Dim, idlePhase(last + 12000, last, t));
++    EXPECT_EQ(Phase::Dim, idlePhase(last + 14999, last, t));
++    EXPECT_EQ(Phase::Sleep, idlePhase(last + 15000, last, t));
++}
++
++TEST(IdlePolicy, FourMinutes) {
++    const int64_t t = 240000, last = 5000;
++    EXPECT_EQ(Phase::Awake, idlePhase(last + 232999, last, t));
++    EXPECT_EQ(Phase::Dim, idlePhase(last + 233000, last, t));
++    EXPECT_EQ(Phase::Sleep, idlePhase(last + 240000, last, t));
++    EXPECT_EQ(Phase::Sleep, idlePhase(last + 999999, last, t));
++}
++
++TEST(IdlePolicy, ThirtyMinutes) {
++    const int64_t t = 1800000;
++    EXPECT_EQ(Phase::Awake, idlePhase(1792999, 0, t));
++    EXPECT_EQ(Phase::Dim, idlePhase(1793000, 0, t));
++    EXPECT_EQ(Phase::Sleep, idlePhase(1800000, 0, t));
++}
++
++TEST(IdlePolicy, NeverStaysAwake) {
++    EXPECT_EQ(Phase::Awake, idlePhase(10000000, 0, -1));
++    EXPECT_EQ(Phase::Awake, idlePhase(10000000, 0, 0));
++}
++
++TEST(IdlePolicy, InputWhileDimmedBrightensIt) {
++    const int64_t t = 60000;
++    EXPECT_EQ(Phase::Dim, idlePhase(55000, 0, t));
++    // A press at 55 s: the timer counts from it again.
++    EXPECT_EQ(Phase::Awake, idlePhase(55001, 55000, t));
++    EXPECT_EQ(Phase::Dim, idlePhase(55000 + 53000, 55000, t));
++    EXPECT_EQ(Phase::Sleep, idlePhase(55000 + 60000, 55000, t));
++}
++
++TEST(IdlePolicy, TheDimLevelIsLowerButNeverOff) {
++    EXPECT_EQ(26, dimLevel(255));   // about 10 %
++    EXPECT_EQ(26, dimLevel(128));
++    EXPECT_EQ(20, dimLevel(30));    // at least 10 lower
++    EXPECT_EQ(1, dimLevel(8));      // never off
++    EXPECT_EQ(1, dimLevel(1));
++}
++
++// PR 160: a panel's range is not always 0 to 255; the lights HAL's is.
++TEST(IdlePolicy, TheLightsHalTakesTheLevelOutOf255) {
++    for (int level = 0; level <= 255; level++) EXPECT_EQ(level, lightsHalLevel(level, 255));
++    EXPECT_EQ(128, lightsHalLevel(2048, 4095));
++    EXPECT_EQ(255, lightsHalLevel(4095, 4095));
++    EXPECT_EQ(123, lightsHalLevel(15, 31));
++    EXPECT_EQ(1, lightsHalLevel(1, 4095));   // on stays on
++    EXPECT_EQ(0, lightsHalLevel(0, 4095));   // off
++}
++
++// Stay Awake While Charging (parity-13): pauseTimer waits while it is on and outside power is
++// in; holdScreen does not change (PowerManagerService honours the setting for the overlay).
++TEST(IdlePolicy, StayAwakeOnPowerPausesTheTimer) {
++    EXPECT_TRUE(pauseTimer(only(&MenuState::stayAwakeOnPower)));
++    EXPECT_FALSE(holdScreen(only(&MenuState::stayAwakeOnPower)));
++}
++
++TEST(IdlePolicy, StayAwakeSettingValues) {
++    EXPECT_FALSE(stayAwakeSettingOn(""));
++    EXPECT_FALSE(stayAwakeSettingOn("0"));
++    EXPECT_TRUE(stayAwakeSettingOn("1"));    // AC
++    EXPECT_TRUE(stayAwakeSettingOn("2"));    // USB
++    EXPECT_TRUE(stayAwakeSettingOn("7"));    // all, what Nano writes
++    EXPECT_TRUE(stayAwakeSettingOn("true"));
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoImageCap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoImageCap_test.cpp
 new file mode 100644
 index 00000000000..9db41da7cd2
@@ -17227,10 +17534,10 @@ index 00000000000..7c66d8fab80
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRetroArchCmd_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRetroArchCmd_test.cpp
 new file mode 100644
-index 00000000000..285928d4dc4
+index 00000000000..375c6a31cff
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRetroArchCmd_test.cpp
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,46 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 Thimsy OS contributors
 +//
@@ -17253,6 +17560,18 @@ index 00000000000..285928d4dc4
 +    EXPECT_EQ(RaStatus::kNoAnswer, parseRaStatus("GET_STATUS RUNNING x"));
 +    EXPECT_EQ(RaStatus::kNoAnswer, parseRaStatus("GET_STATUS PLAYINGX a,b"));   // the word, not a prefix
 +    EXPECT_EQ(RaStatus::kNoAnswer, parseRaStatus("VERSION 1.22.2"));
++}
++
++// Only the whole line counts: a core's own message about a state is no saved state.
++TEST(RetroArchCmd, ParsesTheQuitsStateLine) {
++    EXPECT_EQ(RaState::kSaved, parseRaState("THIMSY_STATE saved"));
++    EXPECT_EQ(RaState::kSaved, parseRaState("THIMSY_STATE saved\r\n"));
++    EXPECT_EQ(RaState::kNone, parseRaState("THIMSY_STATE none"));
++    EXPECT_EQ(RaState::kNotOne, parseRaState(""));
++    EXPECT_EQ(RaState::kNotOne, parseRaState("THIMSY_STATE"));
++    EXPECT_EQ(RaState::kNotOne, parseRaState("THIMSY_STATE saved?"));
++    EXPECT_EQ(RaState::kNotOne, parseRaState("core: THIMSY_STATE saved"));
++    EXPECT_EQ(RaState::kNotOne, parseRaState("GET_STATUS PLAYING a,THIMSY_STATE saved"));
 +}
 +
 +TEST(RetroArchCmd, APlayerPausedRetroArchStaysPaused) {
@@ -20049,10 +20368,10 @@ index 00000000000..38b774cd4f0
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644
-index 00000000000..07160fca841
+index 00000000000..3426e2b452f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
-@@ -0,0 +1,419 @@
+@@ -0,0 +1,608 @@
 +// What a scrape asks the service for, and which games wait (NanoScrapePlan.h): no request for art
 +// already there when the game's metadata is there too, a lookup for the metadata alone when it is
 +// missing, and a game the service did not know, or extra media it did not have, waits 24 hours
@@ -20086,6 +20405,159 @@ index 00000000000..07160fca841
 +    return n;
 +}
 +}  // namespace
++
++// scrapenet59: a Cube with no Wi-Fi said "ScreenScraper request failed" for every game. The codes and
++// errnos are curl's in each case; Linux's were measured in a network namespace (CU-SCRAPENET59-2).
++TEST(ScrapePlan, ADeviceWithNoConnectionIsToldApart) {
++    EXPECT_TRUE(noConnection(6, 0, false));              // Wi-Fi not connected: no name can be looked up
++    EXPECT_TRUE(noConnection(7, ENETUNREACH, true));     // no route
++    EXPECT_TRUE(noConnection(7, ENETDOWN, true));
++}
++
++TEST(ScrapePlan, WiFiLostWithTheAddressKeptIsNoConnection) {
++    EXPECT_TRUE(noConnection(6, 0, false));              // the name server is not reached
++    EXPECT_TRUE(noConnection(28, 0, false));             // several name servers, asked until the time was up
++}
++
++TEST(ScrapePlan, AServiceItsRouterCallsUnreachableIsNotAMissingConnection) {
++    // Switched off, or behind a firewall that says "host prohibited": the name was found.
++    EXPECT_FALSE(noConnection(7, EHOSTUNREACH, true));
++}
++
++TEST(ScrapePlan, AProxyThatCannotBeFoundIsNoConnection) {
++    EXPECT_TRUE(noConnection(5, 0, false));              // the Wi-Fi network's proxy, by name, with Wi-Fi off
++    EXPECT_FALSE(noConnection(7, ECONNREFUSED, true));   // it is there and refuses
++}
++
++TEST(ScrapePlan, AServiceThatFailsIsNotAMissingConnection) {
++    EXPECT_FALSE(noConnection(0, 0, true));              // it worked
++    EXPECT_FALSE(noConnection(0, ENETUNREACH, true));    // an errno left from an address curl then got past
++    EXPECT_FALSE(noConnection(7, ECONNREFUSED, true));   // the server is down
++    EXPECT_FALSE(noConnection(7, 0, true));
++    EXPECT_FALSE(noConnection(28, 0, true));             // it did not answer in time
++    EXPECT_FALSE(noConnection(35, 0, true));             // TLS (a clock that is far off)
++    EXPECT_FALSE(noConnection(42, 0, false));            // the user cancelled
++}
++
++TEST(ScrapeReason, WiFiOffFromTheStart) {
++    ScrapeReason r;
++    EXPECT_EQ(r.shown(0), "");
++    r.failed("ScreenScraper request failed", true, true);
++    EXPECT_EQ(r.shown(0), kNoConnectionText);
++}
++
++TEST(ScrapeReason, AServiceThatDoesNotAnswerKeepsItsOwnWords) {
++    ScrapeReason r;
++    r.failed("ScreenScraper request failed", true, false);
++    r.failed("another", true, false);
++    EXPECT_EQ(r.shown(0), "ScreenScraper request failed");
++}
++
++TEST(ScrapeReason, WiFiLostHalfway) {
++    // The request under way got no answer; the next one finds no way out. The other way round (two
++    // threads) says the same.
++    ScrapeReason r;
++    r.reached();
++    r.failed("ScreenScraper request failed", true, false);
++    r.failed("ScreenScraper request failed", true, true);
++    EXPECT_EQ(r.shown(12), kNoConnectionText);
++    r.failed("ScreenScraper request failed", true, false);
++    EXPECT_EQ(r.shown(12), kNoConnectionText);
++}
++
++TEST(ScrapeReason, WiFiLostDuringTheVideos) {
++    // Every lookup is done by then: a download has no words of its own.
++    ScrapeReason r;
++    r.reached();
++    r.failed("", true, true);
++    EXPECT_EQ(r.shown(0), kNoConnectionText);            // only extra media were asked for
++    EXPECT_EQ(r.shown(5), kNoConnectionText);
++    r.reached();                                         // it came back and the next video downloads
++    EXPECT_EQ(r.shown(5), "");
++}
++
++TEST(ScrapeReason, AWrongLoginAfterWiFiCameBack) {
++    ScrapeReason r;
++    r.failed("ScreenScraper request failed", true, true);
++    r.failed("bad login", false, false);
++    EXPECT_EQ(r.shown(0), "bad login");
++    r.failed("quota", false, false);                     // the first one stays
++    EXPECT_EQ(r.shown(0), "bad login");
++}
++
++TEST(ScrapeReason, AWrongLoginAfterARequestWithNoAnswer) {
++    ScrapeReason r;
++    r.failed("ScreenScraper request failed", true, false);
++    r.failed("bad login", false, false);
++    EXPECT_EQ(r.shown(0), "bad login");
++}
++
++TEST(ScrapeReason, AUsedUpQuotaStaysWhenWiFiGoes) {
++    ScrapeReason r;
++    r.failed("quota", false, false);
++    r.failed("ScreenScraper request failed", true, true);
++    EXPECT_EQ(r.shown(0), "quota");
++    r.reached();
++    EXPECT_EQ(r.shown(0), "quota");
++}
++
++TEST(ScrapeReason, OneGameWithoutAConnectionAndTheRestNotFound) {
++    // The counts are shown, not a connection that is there again.
++    ScrapeReason r;
++    r.failed("ScreenScraper request failed", true, true);
++    r.reached();
++    EXPECT_EQ(r.shown(0), "");
++    // Under the count of games that got art, why another did not.
++    EXPECT_EQ(r.shown(3), "ScreenScraper request failed");
++    r.failed("ScreenScraper request failed", true, true);   // and it goes again
++    EXPECT_EQ(r.shown(0), kNoConnectionText);
++}
++
++TEST(ScrapeReason, OneAnswerAfterManyGamesWithoutOne) {
++    // Wi-Fi comes back for the last game, or one of two services is down: most games were never asked
++    // for, so the counts alone ("not found") would be wrong.
++    ScrapeReason r;
++    for (int i = 0; i < 5; i++) r.failed("TheGamesDB request failed", true, i == 0);
++    r.reached();
++    EXPECT_EQ(r.shown(0), "TheGamesDB request failed");
++    for (int i = 0; i < 4; i++) r.reached();             // as many answers as requests without one
++    EXPECT_EQ(r.shown(0), "");
++}
++
++TEST(ScrapeReason, TheServiceGoesDownAfterGamesItDidNotKnow) {
++    ScrapeReason r;
++    r.reached();
++    r.failed("ScreenScraper request failed", true, false);
++    EXPECT_EQ(r.shown(0), "ScreenScraper request failed");
++}
++
++TEST(ScrapeReason, WhyNoMoreGamesAreAskedForComesFirst) {
++    // The card is full, or the service refused the account three times in a row: that is why the rest is
++    // missing, over anything that went wrong before it.
++    ScrapeReason r;
++    r.failed("ScreenScraper is busy", false, false);
++    r.stopped("There is not enough free space for more box art.");
++    EXPECT_EQ(r.shown(0), "There is not enough free space for more box art.");
++    EXPECT_EQ(r.shown(4), "There is not enough free space for more box art.");
++    r.failed("There is not enough free space for more box art.", false, false);
++    r.failed("", true, true);                            // Wi-Fi goes too
++    r.reached();
++    EXPECT_EQ(r.shown(0), "There is not enough free space for more box art.");
++
++    ScrapeReason off;
++    off.failed("ScreenScraper request failed", true, true);
++    off.stopped("Save failed");
++    EXPECT_EQ(off.shown(0), "Save failed");
++}
++
++TEST(ScrapeReason, APictureThatDoesNotComeAfterAnAnswerIsNoMissingConnection) {
++    // Wi-Fi is back: the lookup is answered, but the picture's own host is not there.
++    ScrapeReason r;
++    r.failed("ScreenScraper request failed", true, true);
++    r.connected();
++    r.failed("ScreenScraper request failed", true, false);
++    EXPECT_EQ(r.shown(0), "ScreenScraper request failed");
++}
 +
 +TEST(ScrapePlan, ArtAlreadyThereIsNotAskedFor) {
 +    // Cover and fan art both at their ES-DE names, no extra media asked for: no request.
@@ -20371,6 +20843,42 @@ index 00000000000..07160fca841
 +    EXPECT_EQ(keptArtAfterFailure(true, false, 2), 0);
 +    // Only the cover and fan art bits.
 +    EXPECT_EQ(keptArtAfterFailure(false, false, 7), 3);
++}
++
++// The Android Games helper's icons (NanoMenu::androidGameIcon asks these only for a game without a file).
++TEST(ScrapePlan, AnAppIconBelongsToAnAndroidGame) {
++    const std::string dir = "/icons";
++    EXPECT_EQ(androidGamesIconFile(dir, "/storage/emulated/0/ROMs/androidgames/Game.app"), "/icons/Game.png");
++    EXPECT_EQ(androidGamesIconFile(dir, "/roms/androidgames/A & B v1.5 (2).app"), "/icons/A & B v1.5 (2).png");
++    EXPECT_EQ(androidGamesIconFile(dir, "/roms/androidgames/a.app.app"), "/icons/a.app.png");
++    EXPECT_EQ(androidGamesIconFile("", "/roms/androidgames/Game.app"), "");   // no helper (Linux)
++    for (const char* rom : {"/roms/ports/Game.app", "/roms/myandroidgames/Game.app", "/roms/androidgames/x/Game.app",
++                            "/roms/androidgames/Game.zip", "/roms/androidgames/.app", "/roms/androidgames/",
++                            "androidgames/Game.app", "/Game.app", "Game.app", "/", ""})
++        EXPECT_EQ(androidGamesIconFile(dir, rom), "") << rom;
++}
++
++TEST(ScrapePlan, AnAppFileIsAnAndroidGame) {
++    EXPECT_TRUE(appFile("/roms/androidgames/Game.app"));
++    for (const char* rom : {"/roms/snes/Game.zip", "/roms/snes/Game.app.zip", "/roms/snes/app", ".app", ""})
++        EXPECT_FALSE(appFile(rom)) << rom;
++}
++
++TEST(ScrapePlan, AnAppIconShowsWhereBoxArtWould) {
++    for (const char* types : {"cover", "image", "miximage", "marquee, cover", "screenshot,miximage", "fanart, cover", ""})
++        EXPECT_TRUE(androidGamesIconTurn(types, false, false)) << types;
++    for (const char* types : {"screenshot", "marquee", "fanart", "video", "none", "titlescreen, screenshot"})
++        EXPECT_FALSE(androidGamesIconTurn(types, false, false)) << types;
++}
++
++TEST(ScrapePlan, NanosOwnArtBeforeAnAppIcon) {
++    // A scraped or set box, whatever is asked for.
++    for (const char* types : {"cover", "miximage", "fanart, cover", ""})
++        EXPECT_FALSE(androidGamesIconTurn(types, true, false)) << types;
++    // Scraped fan art where the list names it, before or after the box; elsewhere it does not show.
++    EXPECT_FALSE(androidGamesIconTurn("fanart, cover", false, true));
++    EXPECT_FALSE(androidGamesIconTurn("cover fanart", false, true));
++    EXPECT_TRUE(androidGamesIconTurn("cover", false, true));
 +}
 +
 +TEST(ScrapePlan, AHandPickedCoverStaysManual) {

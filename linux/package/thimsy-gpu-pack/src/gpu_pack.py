@@ -68,12 +68,14 @@ PATTERNS = (
     "usr/share/glvnd/**",
 )
 
-# The environment thimsy-session gives Nano and the emulators for a pack
-# (read from gpu.json). swrast: softpipe, as Mesa is built without LLVM there
-# (decision I8).
+# The environment thimsy-session gives Nano, the emulators and the overlay for a
+# pack (read from gpu.json). swrast: softpipe, as Mesa is built without LLVM there
+# (decision I8). GALLIUM_DRIVER only names the rasteriser: without
+# LIBGL_ALWAYS_SOFTWARE Mesa's surfaceless EGL looks for a hardware driver for
+# virtio-gpu, finds none, and eglInitialize fails (CU-FIRST-BOOT-3).
 DRIVER_ENV: Dict[str, Dict[str, str]] = {
     "panfrost": {},
-    "swrast": {"GALLIUM_DRIVER": "softpipe"},
+    "swrast": {"GALLIUM_DRIVER": "softpipe", "LIBGL_ALWAYS_SOFTWARE": "1"},
 }
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -130,12 +132,20 @@ def build_tree(target: str, files: List[str], tree: str, driver: str) -> None:
         shutil.rmtree(tree)
     for rel in files:
         copy_one(os.path.join(target, *rel.split("/")), os.path.join(tree, *rel.split("/")))
+    write_manifest(tree, driver, files)
+
+
+def manifest_path(tree: str) -> str:
+    return os.path.join(tree, "usr", "share", "thimsy", "gpu.json")
+
+
+def write_manifest(tree: str, driver: str, files: List[str]) -> None:
     manifest = {
         "driver": driver,
         "env": DRIVER_ENV.get(driver, {}),
         "files": files,
     }
-    path = os.path.join(tree, "usr", "share", "thimsy", "gpu.json")
+    path = manifest_path(tree)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1, sort_keys=True)
@@ -219,12 +229,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return 1
         print("gpu_pack: %d Mesa files into %s" % (len(files), ", ".join("gpu-%s" % d for d in drivers)))
     else:
-        stale = [d for d in drivers
-                 if not os.path.isfile(os.path.join(trees[d], "usr", "share", "thimsy", "gpu.json"))]
+        stale = [d for d in drivers if not os.path.isfile(manifest_path(trees[d]))]
         if stale:
             print("gpu_pack: no Mesa files under %s and no earlier pack for %s"
                   % (args.target, ", ".join(stale)), file=sys.stderr)
             return 1
+        for d in drivers:   # the files are the earlier run's, the environment is this script's
+            with open(manifest_path(trees[d]), encoding="utf-8") as f:
+                write_manifest(trees[d], d, json.load(f)["files"])
         print("gpu_pack: no Mesa files in the target; reusing the packs made earlier")
 
     if args.mkfs:

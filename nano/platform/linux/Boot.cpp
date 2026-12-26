@@ -27,6 +27,7 @@
 #include <log/log.h>
 
 #include "Launcher.h"                  // kLaunchResumeKey
+#include "NanoAutoState.h"             // resumeAllowed
 #include "NanoPlatform.h"
 #include "platform/seams/StorePaths.h"  // volumeIdOf
 
@@ -54,13 +55,13 @@ class LinuxBoot : public nanoplat::Boot {
     bool soundSystemReady() override { return true; }
 
     // Quick Resume (parity-07): no in-process preview on Linux; a prime resumes only when the
-    // session recorded a graceful close (persist.thimsy.qr.closed), and the handoff waits for
+    // session recorded a saved power off (persist.thimsy.qr.closed), and the handoff waits for
     // boot and the ROM's drive, through the platform's Volumes (the session's drive list).
     bool quickResumePreview() override { return false; }
     bool quickResumeAllowed() override {
         char v[PROPERTY_VALUE_MAX] = {};
         property_get("persist.thimsy.qr.closed", v, "");
-        return std::string(v) == "graceful";
+        return android::nanoautostate::resumeAllowed(v);
     }
     bool quickResumeReady(const std::string& rom) override {
         if (!property_get_bool("sys.boot_completed", false)) return false;

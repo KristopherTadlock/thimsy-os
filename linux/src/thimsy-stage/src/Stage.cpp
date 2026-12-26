@@ -308,6 +308,9 @@ bool Stage::setUp() {
     setup.haveCgroup = haveCgroup;
     setup.overlay = opts_.overlayCmd != "none" && !opts_.overlayCmd.empty();
     setup.rescue = opts_.rescueCmd != "none" && !opts_.rescueCmd.empty();
+    // The GPU pack's environment, which the session gives this process for the overlay.
+    const char* software = getenv("LIBGL_ALWAYS_SOFTWARE");
+    setup.overlayOpensCard = software && strcmp(software, "1") == 0;
     setup.watchOutput = ueventFd_ >= 0;
     setup.display = opts_.display;
     setup.bootMs = bootMs();
@@ -707,6 +710,7 @@ void Stage::onChannel() {
                 execute(core_->spawnFailed(now, m.text));
                 break;
             case ChanKind::Exited:
+                if (raOut_ >= 0) onRaOut();   // its last words first
                 log("the session reports the game's exit: " + std::string(m.signaled ? "signal " : "code ") +
                     std::to_string(m.code));
                 execute(core_->gameExited(now));
@@ -869,6 +873,7 @@ void Stage::onPidfd() {
     delFd(pidfd_);
     ::close(pidfd_);
     pidfd_ = -1;
+    if (raOut_ >= 0) onRaOut();   // its last words (THIMSY_STATE) before its end is acted on
     execute(core_->gameExited(monotonicMs()));
     checkCgroup();
 }
@@ -884,7 +889,9 @@ void Stage::checkCgroup() {
     if (!cgroup_->events(&populated, &frozen)) return;
     if (populated) execute(core_->cgroupPopulated(monotonicMs()));
     if (frozen) execute(core_->cgroupFrozen(monotonicMs(), true));   // a park's wait
-    if (!exit_ && !populated) execute(core_->cgroupEmptied(monotonicMs()));
+    if (exit_ || populated) return;
+    if (raOut_ >= 0) onRaOut();
+    execute(core_->cgroupEmptied(monotonicMs()));
 }
 
 void Stage::openGameLog() {
@@ -927,6 +934,11 @@ void Stage::handleRaLine(const std::string& line) {
     if (line.compare(0, 11, "GET_STATUS ") == 0) {
         execute(core_->raStatus(monotonicMs(), thimsyra::parseRaStatus(line)));
         return;
+    }
+    const thimsyra::RaState state = thimsyra::parseRaState(line);
+    if (state != thimsyra::RaState::kNotOne) {
+        log("RetroArch at its quit: " + line);
+        core_->raState(state == thimsyra::RaState::kSaved);
     }
     gameLog(line.data(), line.size());
     gameLog("\n", 1);

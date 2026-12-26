@@ -643,6 +643,18 @@ index d2b342c7e56..8c8b691deb8 100644
              return -1;
          }
      }
+@@ -326,6 +414,11 @@ int MtpFfsCompatHandle::sendFile(mtp_file_range mfr) {
+             write = false;
+         }
+     }
++    // Thimsy: the last piece's write failed after the loop's own check (a host cancel, a disabled
++    // function): the object was not sent, and errno says why. Without this the command ended as OK.
++    if (error == -1) {
++        return -1;
++    }
+ 
+     if (ret % packet_size == 0) {
+         // If the last packet wasn't short, send a final empty packet
 diff --git a/frameworks/av/media/mtp/MtpFfsCompatHandle.h b/frameworks/av/media/mtp/MtpFfsCompatHandle.h
 index 5982d601634..77682117d23 100644
 --- a/frameworks/av/media/mtp/MtpFfsCompatHandle.h
@@ -1940,7 +1952,7 @@ index c9c9e62749f..b1a43004793 100644
          control.reset(fd[0]);
          handle->mControl.reset(fd[1]);
  
-@@ -90,11 +108,465 @@ protected:
+@@ -90,11 +108,508 @@ protected:
      ~MtpFfsHandleTest() {
          handle->close();
      }
@@ -2371,6 +2383,49 @@ index c9c9e62749f..b1a43004793 100644
 +    EXPECT_EQ(this->handle->read(buf, sizeof(buf)), 12);
 +    EXPECT_EQ(buf[6], 0x02);
 +    EXPECT_EQ(buf[7], 0x10);
++}
++
++// A host that cancels while the last piece of a file is on its way to it (all of a file under
++// 3 MB): sendFile reports it. It returned 0, and the host got "OK" for a file it never had whole.
++TYPED_TEST(MtpFfsHandleStallTest, testCancelInTheLastPieceSent) {
++    this->makeData(200000);
++    ASSERT_EQ(write(this->dummy_file.fd, this->data.data(), this->data.size()),
++            static_cast<ssize_t>(this->data.size()));
++    mtp_file_range mfr;
++    mfr.offset = 0;
++    mfr.length = this->data.size();
++    mfr.fd = this->dummy_file.fd;
++    mfr.command = 0x1009;
++    mfr.transaction_id = 42;
++    int ret = 0;
++    int error = 0;
++    std::atomic<bool> done{false};
++    std::thread device([this, &mfr, &ret, &error, &done] {
++        errno = 0;
++        ret = this->handle->sendFile(mfr);
++        error = errno;
++        done = true;
++    });
++    // The first packet is here, so its write has ended; the rest is more than the pipe holds.
++    std::vector<char> buf(65536);
++    EXPECT_EQ(read(this->bulk_in, buf.data(), 512), 512);
++    this->cancel(42);
++    this->deviceStatus();   // ep0 is answered in order: the cancel is known now
++    EXPECT_EQ(fcntl(this->bulk_in, F_SETFL, O_NONBLOCK), 0);
++    size_t got = 512;
++    while (!done) {
++        ssize_t n = read(this->bulk_in, buf.data(), buf.size());
++        if (n > 0) got += n;
++        else std::this_thread::sleep_for(std::chrono::milliseconds(1));
++    }
++    device.join();
++    EXPECT_EQ(ret, -1);
++    EXPECT_EQ(error, ECANCELED);
++    EXPECT_LT(got, this->data.size());
++    EXPECT_EQ(this->deviceStatus(), 0x2001);
++    this->sendCommand(0x1005);
++    EXPECT_EQ(this->handle->read(buf.data(), 512), 12);
++    EXPECT_EQ(buf[6], 0x05);
 +}
 +
 +// The server gave up on the object (a failed create): the rest of the data phase is still taken

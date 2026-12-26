@@ -402,6 +402,11 @@ static inline int gs_reconstruct_parse(const char* text) {
     return text != NULL && (strcmp(text, "on") == 0 || strcmp(text, "auto") == 0);
 }
 
+/* crop.border: whether the pixel grid is read from the border ring an emulator's Thimsy shader draws, where
+ * there is one (BorderGrid.h). "off" alone turns it off, and the picture's own grid is then always
+ * detected; anything else, unset included, is on. A developer's switch with no row in Nano. */
+static inline int gs_border_parse(const char* text) { return text == NULL || strcmp(text, "off") != 0; }
+
 /* custom.target: Apply To. "surface" and "composition" in any case, with or without quotes
  * (Android's parseTarget); anything else, unset included, is the preset's own choice. */
 typedef enum { GS_TARGET_PRESET = 0, GS_TARGET_SURFACE, GS_TARGET_COMPOSITION } gs_target_choice;

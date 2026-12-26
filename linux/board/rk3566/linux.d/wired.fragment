@@ -1,0 +1,17 @@
+# Wired networking: the USB Ethernet adapters and docks thimsy-session's Wired
+# module brings up (DECISIONS.md CU-FIRST-BOOT-9 and 12). Built in, not modules:
+# nothing loads a module when an adapter is plugged in.
+# ROCKNIX's RK3566 config (tag 20261202) has every option below; stating them
+# keeps a change on ROCKNIX's side from dropping one.
+# SPDX-License-Identifier: MIT
+CONFIG_NETDEVICES=y
+CONFIG_USB_NET_DRIVERS=y
+CONFIG_USB_USBNET=y
+# Realtek RTL8152, 8153, 8155 and 8156 (most adapters and docks).
+CONFIG_USB_RTL8152=y
+# ASIX AX88772 (USB 2) and AX88178A, AX88179 (USB 3).
+CONFIG_USB_NET_AX8817X=y
+CONFIG_USB_NET_AX88179_178A=y
+# Any adapter that keeps to the USB class: CDC Ethernet and CDC NCM.
+CONFIG_USB_NET_CDCETHER=y
+CONFIG_USB_NET_CDC_NCM=y

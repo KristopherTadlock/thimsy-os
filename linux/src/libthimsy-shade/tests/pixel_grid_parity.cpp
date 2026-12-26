@@ -48,102 +48,18 @@
 #include <memory>
 
 #include "PixelGrid.h"
+#include "pixel_grid_convert.h"
 
 namespace android::renderengine::skia::pixelgrid {
 namespace {
-namespace parity {
+namespace paritytest {
 
-// --- Conversions ---------------------------------------------------------------------------------
+using parity::describe;
+using parity::same;
+using parity::toC;
+using parity::typeName;
 
-void toC(const AxisProfile& a, pg_profile* p) {
-    p->n = a.size();
-    for (int j = 0; j < a.size(); j++) {
-        p->e[j] = a.e[j];
-        p->f[j] = a.f[j];
-        p->max_r[j] = a.maxR[j];
-        p->max_g[j] = a.maxG[j];
-        p->max_b[j] = a.maxB[j];
-        p->range[j] = a.range[j];
-    }
-    p->line_count = p->lines != nullptr ? a.lineCount() : 0;
-    for (size_t i = 0; p->lines != nullptr && i < a.lines.size() && i < static_cast<size_t>(PG_LINES_LEN); i++)
-        p->lines[i] = a.lines[i];
-}
-
-pg_grid_type toC(GridType t) {
-    return t == GridType::Plateau ? PG_PLATEAU : t == GridType::Sharp ? PG_SHARP : PG_BILINEAR;
-}
-
-pg_grid toC(const Grid& g) {
-    pg_grid c;
-    c.s = g.s;
-    c.origin = g.origin;
-    c.n = g.n;
-    c.type = toC(g.type);
-    c.ramp = g.ramp;
-    c.smooth = g.smooth ? 1 : 0;
-    return c;
-}
-
-pg_axis_lock toC(const AxisLock& l) {
-    pg_axis_lock c;
-    pg_axis_lock_init(&c);
-    c.locked = l.locked;
-    c.bob = l.bob;
-    c.grid = toC(l.grid);
-    return c;
-}
-
-pg_affine toC(const Affine& a) {
-    pg_affine c;
-    c.sx = a.sx;
-    c.kx = a.kx;
-    c.tx = a.tx;
-    c.ky = a.ky;
-    c.sy = a.sy;
-    c.ty = a.ty;
-    return c;
-}
-
-pg_rect toC(const Rect& r) {
-    pg_rect c;
-    c.left = r.left;
-    c.top = r.top;
-    c.right = r.right;
-    c.bottom = r.bottom;
-    return c;
-}
-
-bool same(const Grid& a, const pg_grid& b) {
-    return a.s == b.s && a.origin == b.origin && a.n == b.n && toC(a.type) == b.type && a.ramp == b.ramp &&
-           a.smooth == (b.smooth != 0);
-}
-
-bool same(const AxisLock& a, const pg_axis_lock& b) {
-    if (a.locked != (b.locked != 0) || a.bob != (b.bob != 0)) return false;
-    return !a.locked || same(a.grid, b.grid);
-}
-
-bool same(const AxisFrame& a, const pg_axis_frame& b) {
-    return static_cast<int>(a.evidence) == static_cast<int>(b.evidence) && a.duplicate == (b.duplicate != 0) &&
-           a.span.start == b.span.start && a.span.end == b.span.end && a.mirrored == (b.mirrored != 0) &&
-           same(a.grid, b.grid) && a.rho == b.rho && a.fitRms == b.fit_rms && a.offGrid == b.off_grid &&
-           static_cast<int>(a.confidence) == static_cast<int>(b.confidence) && a.edgeFar == (b.edge_far != 0) &&
-           a.fineCandidates == (b.fine_candidates != 0) && a.pairsDark == (b.pairs_dark != 0);
-}
-
-bool same(const AxisProfile& a, const pg_profile& b) {
-    if (a.size() != b.n) return false;
-    for (int j = 0; j < b.n; j++) {
-        if (a.e[j] != b.e[j] || a.f[j] != b.f[j] || a.maxR[j] != b.max_r[j] || a.maxG[j] != b.max_g[j] ||
-            a.maxB[j] != b.max_b[j] || a.range[j] != b.range[j])
-            return false;
-    }
-    if (a.lineCount() != b.line_count) return false;
-    for (size_t i = 0; i < a.lines.size(); i++)
-        if (b.lines == nullptr || a.lines[i] != b.lines[i]) return false;
-    return true;
-}
+// --- What pixel_grid_convert.h does not compare ---------------------------------------------------
 
 bool same(const Span& a, const pg_span& b) {
     return a.start == b.start && a.end == b.end;
@@ -201,22 +117,6 @@ const char* stateDiff(const AxisTracker& a, const pg_axis_tracker& b) {
     if (a.mFineTries != b.fine_tries || a.mFineWait != b.fine_wait) return "fine_tries, fine_wait";
     if (a.mFineRecent != (b.fine_recent != 0)) return "fine_recent";
     return nullptr;
-}
-
-const char* typeName(pg_grid_type t) {
-    return t == PG_PLATEAU ? "plateau" : t == PG_SHARP ? "sharp" : "bilinear";
-}
-
-std::string describe(const pg_axis_lock& l) {
-    char buf[160];
-    std::snprintf(buf, sizeof(buf), "locked=%d bob=%d s=%.17g o=%.17g n=%d %s ramp=%.17g%s", l.locked, l.bob,
-                  l.grid.s, l.grid.origin, l.grid.n, typeName(l.grid.type), l.grid.ramp,
-                  l.grid.smooth ? " smooth" : "");
-    return buf;
-}
-
-std::string describe(const AxisLock& l) {
-    return describe(toC(l));
 }
 
 // --- Both trackers side by side ------------------------------------------------------------------
@@ -1633,6 +1533,30 @@ TEST(PixelGridParity, TapTables) {
                 compareAxisTaps(r, cr, cache.get(), std::string("sharp ") + name(m) + " s=" + std::to_string(s) +
                                                             " mode=" + std::to_string(r.mode));
             }
+    // A border ring's grids leave the ring's texels out, so a pixel at the edge has fewer to be rebuilt
+    // from: taps whose weights would add up to noise give way to the nearest texel, on both sides.
+    int nearest = 0;
+    for (double s : {1.0625, 1.125, 1.2, 1.25, 1.40625, 1.5, 2.25})
+        for (double origin : {0.0, -0.4, 0.3, 0.9})
+            for (int cut : {1, 2, 3}) {
+                const int n = static_cast<int>(std::floor((720.0 - origin) / s));
+                const Grid g{s, origin, n, GridType::Bilinear};
+                const pg_grid cg = toC(g);
+                for (int count = 2; count <= kMaxTaps; count++)
+                    for (int k : {0, 1, 2, 3, n - 4, n - 3, n - 2, n - 1}) {
+                        bool exact = false;
+                        int cexact = 0;
+                        const TapRun r = exactTaps(g, k, cut, 720 - cut, count, &exact);
+                        const pg_tap_run cr = pg_exact_taps(&cg, k, cut, 720 - cut, count, &cexact);
+                        bool ok = r.first == cr.first && static_cast<int>(r.weight.size()) == cr.count &&
+                                  exact == (cexact != 0);
+                        for (int i = 0; ok && i < cr.count; i++) ok = r.weight[i] == cr.weight[i];
+                        EXPECT_TRUE(ok) << "cut taps s=" << s << " o=" << origin << " cut=" << cut << " k=" << k
+                                        << " count=" << count;
+                        nearest += cr.count == 1;
+                    }
+            }
+    EXPECT_GT(nearest, 0);
     // A region that doesn't start at the image's first texel (a layer's crop), in every mode.
     for (double s : {1.125, 1.40625, 2.25})
         for (GridType type : {GridType::Bilinear, GridType::Plateau, GridType::Sharp})
@@ -1682,7 +1606,8 @@ bool same(const ResamplePlan& a, const pg_resample_plan& b) {
     return same(a.displayToTexel, b.display_to_texel) && same(a.dst, b.dst) && same(a.srcClamp, b.src_clamp) &&
            a.region.left == b.region.left && a.region.top == b.region.top && a.region.right == b.region.right &&
            a.region.bottom == b.region.bottom && same(a.x, b.x) && same(a.y, b.y) && same(a.reconX, b.recon_x) &&
-           same(a.reconY, b.recon_y) && a.reconstruct == (b.reconstruct != 0) && a.perPxX == b.per_px_x &&
+           same(a.reconY, b.recon_y) && a.reconstruct == (b.reconstruct != 0) && a.direct == (b.direct != 0) &&
+           a.perPxX == b.per_px_x &&
            a.perPxY == b.per_px_y;
 }
 
@@ -1706,7 +1631,7 @@ Affine affine(double sx, double kx, double tx, double ky, double sy, double ty) 
 }
 
 struct PlanCounts {
-    int cases = 0, planned = 0, native = 0;
+    int cases = 0, planned = 0, native = 0, direct = 0;
 };
 
 // One plan through both copies, and the native view of it.
@@ -1724,6 +1649,7 @@ void comparePlans(const Affine& lt, const Affine& ld, const Rect& b, const Rect&
     EXPECT_EQ(ok, cok) << "plan " << n->cases;
     if (!ok || !cok) return;
     n->planned++;
+    n->direct += p.direct;
     EXPECT_TRUE(same(p, cp)) << "plan " << n->cases << " differs";
     NativeView v;
     pg_native_view cv;
@@ -1754,10 +1680,21 @@ TEST(PixelGridParity, Planning) {
     AxisLock sy;
     sy.locked = true;
     sy.grid = sharpGrid(Scale::Prescale, 2.25, 90, 240);
+    // Grids read from a border ring: the texels its own lines are on are left out. Both axes the
+    // buffer's own pixels (nothing to rebuild), one, and a native grid.
+    AxisLock dx = locked(718, 1.0, 1, GridType::Plateau), dy = locked(538, 1.0, 91, GridType::Plateau);
+    dx.tapLo = 1;
+    dx.tapHi = 719;
+    dy.tapLo = 91;
+    dy.tapHi = 629;
+    AxisLock rx = lx;
+    rx.tapLo = 1;
+    rx.tapHi = 719;
     const struct {
         const AxisLock* x;
         const AxisLock* y;
-    } locks[] = {{&lx, &ly}, {&none, &ly}, {&lx, &none}, {&none, &none}, {&small, &ly}, {&sx, &sy}};
+    } locks[] = {{&lx, &ly}, {&none, &ly}, {&lx, &none}, {&none, &none}, {&small, &ly}, {&sx, &sy},
+                 {&dx, &dy}, {&dx, &ly}, {&rx, &dy}, {&rx, &ly}};
     const double scales[][2] = {{1, 1}, {k43, k43}, {k43, 4.0 / 3.0}, {5.0 / 6.0, 1.0}};
     const Rect bounds[] = {Rect{0, 0, 720, 720}, Rect{0, 0, 320, 240}, Rect{10, 20, 700, 600}};
     PlanCounts n;
@@ -1771,6 +1708,11 @@ TEST(PixelGridParity, Planning) {
     // Every map but the rotation, each with its native view.
     EXPECT_EQ(n.planned, n.cases / 8 * 7);
     EXPECT_EQ(n.native, n.planned);
+    EXPECT_GT(n.direct, 10);
+    for (const AxisLock* l : {&none, &lx, &ly, &dx, &dy, &rx}) {
+        const pg_axis_lock cl = toC(*l);
+        EXPECT_EQ(screenPixels(*l), pg_screen_pixels(&cl) != 0) << describe(*l);
+    }
 
     // Whole pictures on other screens, straight and with the rows from the bottom up (as GL has them).
     const struct {
@@ -1857,6 +1799,6 @@ TEST(PixelGridParity, StateTextAndHalves) {
             EXPECT_EQ(exactLine(l, kExactLines, across), pg_exact_line(l, PG_EXACT_LINES, across)) << across;
 }
 
-}  // namespace parity
+}  // namespace paritytest
 }  // namespace
 }  // namespace android::renderengine::skia::pixelgrid

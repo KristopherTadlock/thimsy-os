@@ -917,7 +917,10 @@ It also changes Nano:
   Keys, and the blind A, Right, A close: [HOTKEYS.md](HOTKEYS.md#when-a-game-locks-up-the-graphics-the-cpu-quick-menu).
 - **Quick Resume** (Game Settings, and Device in the Quick Menu) is On by
   default (`persist.gammaos.nano.quick_resume`): a game still running when the
-  console is shut down or restarted starts again at the next boot.
+  console is shut down or restarted starts again at the next boot. On Thimsy
+  for Linux a RetroArch game is saved for this only at the shutdown or
+  restart, so RetroArch's own Auto Save State and Auto Load State are off
+  there unless you turn them on, and leaving a game writes no state.
 - **Settings lists:** a setting's name too long for its row wraps onto a second
   line, and a choice too wide for the side panel is drawn smaller to fit.
   **System Information** (Settings → System Settings, and the last row of
@@ -1147,9 +1150,16 @@ It also changes Nano:
   `persist.gammaos.shader.crop.debug=1` logs what it locks to in
   `sys.gammaos.shader.crop.state` (for example `x=320/2.250/bilinear
   y=240/2.250/bilinear`, or `x=off y=off` while the filter isn't applied).
+  In an emulator that runs Thimsy's own border shader (no emulator does by
+  default) the grid isn't searched for but
+  read, exactly, from the near-black ring that shader draws round its picture
+  (`persist.gammaos.shader.crop.border`, on by default; `off` always
+  searches); the state then ends in `border=held`, `border=detail` or
+  `border=same-size` (a picture the emulator scaled itself first, as Dolphin
+  can: the ring doesn't tell its grid, so it is searched for).
   An on-screen notification drawn into the game's picture (a save-state
   message) may move the grid while it's up; it comes back within a few frames
-  once it closes. On userdebug builds, as root,
+  once it closes. With a ring it changes nothing. On userdebug builds, as root,
   `sys.gammaos.shader.crop.record=on` records what the detection sees, for
   replay on a PC (`tools/pixel_grid/grid_pull.sh`). Only the game is filtered, with no extra frame copy;
   menus, overlays and touch controls drawn as their own layers, and the
@@ -1780,9 +1790,16 @@ Nano also gets an **Android Games** system listing the installed Android
 games: the apps that declare themselves games, apart from the emulators and
 tools setup installs. A small helper app built into the image
 (`tools/android-games`) keeps one `.app` file per game in
-`/sdcard/ROMs/androidgames`, with the game's icon as its art in
-`/sdcard/ES-DE/downloaded_media/androidgames`, updated at boot and when an
-app is installed or removed, and starts the game when Nano opens its file.
+`/sdcard/ROMs/androidgames`, updated at boot and when an app is installed or
+removed, and starts the game when Nano opens its file. It keeps each game's app
+icon in its own files
+(`/sdcard/Android/data/org.thimsy.androidgames/files/icons`), and Nano shows
+that icon where box art goes for a game that has no picture, wherever the ES-DE
+folder is. A picture of yours or a scraped one always shows instead: the icon
+is not the game's art, so it is never scraped over, moved, copied or backed up.
+Earlier builds saved the icons in `/sdcard/ES-DE/downloaded_media/androidgames`;
+the helper removes the ones it wrote there, once, and leaves every other file.
+The ES-DE app itself no longer shows them.
 Nano shows new games after its next scan (at boot, or **Rescan Games**).
 Building it needs a JDK 17 (`javac`, `keytool`), the Android build tools
 `aapt2`, `d8`, `zipalign` and `apksigner`, and `ANDROID_JAR` set to an API 34

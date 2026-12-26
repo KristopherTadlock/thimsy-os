@@ -37,11 +37,12 @@ import shlex
 import stat
 import subprocess
 import tempfile
+import threading
 from typing import Dict, Iterator, List, Optional, Sequence
 
 try:
     import fcntl
-except ImportError:   # Windows: no Nano runs there
+except ImportError:   # Windows: no jail runs there, only the layout's own tests
     fcntl = None   # type: ignore[assignment]
 
 # The links of the Linux image's root that Nano's paths go through (B.5), relative to the root.
@@ -68,6 +69,7 @@ TOP_LEVEL = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
 DEVICE_NODES = ("null", "zero", "random", "urandom")
 HEADLESS_DIR = "/run/thimsy/headless"
 PERSIST_FILE = "/storage/.config/thimsy/persist.props"
+PERSIST_LOCK = "/storage/.config/thimsy/persist.lock"
 RUN_DIR = "/run/thimsy/props"
 LOG_FILE = "/run/thimsy/log/nano/nano.log"
 SYSTEM_ETC = "/system/etc/"
@@ -200,32 +202,33 @@ class JailLayout:
     # -- the property store's files, written as libthimsy writes them (thimsy-prop boot's job)
     def write_props(self, props: Dict[str, str]) -> None:
         """persist.* into persist.props (sorted key=value, values escaped), ro.* into the run dir's ro/,
-        the rest one file per key in the run dir."""
-        persist: Dict[str, str] = {}
+        the rest one file per key in the run dir. The program may be running, and reads and writes these
+        files at any moment: each is replaced whole, and persist.props is edited under the store's lock
+        and only for a persist.* key. Emptied and refilled in place, it once read as "every setting is
+        gone" in between."""
         for key, value in props.items():
-            if key.startswith("persist."):
-                persist[key] = value
-            else:
-                d = self.path(RUN_DIR + ("/ro" if key.startswith("ro.") else ""))
-                self._replace(os.path.join(d, key), value)
-        path = self.path(PERSIST_FILE)
-        if not persist and os.path.exists(path):
-            return   # nothing for that file: a running Nano's own writes to it are left alone
+            if not key.startswith("persist."):
+                self._replace(RUN_DIR + ("/ro/" if key.startswith("ro.") else "/") + key, value)
+        edits = {k: v for k, v in props.items() if k.startswith("persist.")}
+        if not edits:
+            return
         with self._persist_lock():
-            stored = read_persist(path) if os.path.exists(path) else {}
-            stored.update(persist)
+            persist: Dict[str, str] = {}
+            if os.path.exists(self.path(PERSIST_FILE)):
+                persist = read_persist(self.path(PERSIST_FILE))
+            persist.update(edits)
             lines = ["# Thimsy persistent settings (persist.*), written by libthimsy. Use thimsy-prop to change them."]
-            for k in sorted(stored):
-                if stored[k]:
-                    lines.append("%s=%s" % (k, escape_value(stored[k])))
-            self._replace(path, "\n".join(lines) + "\n", 0o600)
+            for k in sorted(persist):
+                if persist[k]:
+                    lines.append("%s=%s" % (k, escape_value(persist[k])))
+            self._replace(PERSIST_FILE, "\n".join(lines) + "\n", mode=0o600)
 
-    @staticmethod
-    def _replace(path: str, text: str, mode: Optional[int] = None) -> None:
-        """The file in one step, as libthimsy's writeFileAtomic: a running Nano watches these files, and
-        one it read while it was emptied to be written again would look like every setting taken away.
-        The new file's name starts with a dot, which is no key's."""
-        tmp = os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".new")
+    def _replace(self, inside: str, text: str, mode: Optional[int] = None) -> None:
+        """The file whole or as it was, never half written (libthimsy's writeFileAtomic)."""
+        path = self.path(inside)
+        d, base = os.path.split(path)
+        # No process id: the jail's are numbered on their own, so one there could have the same.
+        tmp = os.path.join(d, ".%s.tmp.jail%d" % (base, threading.get_ident()))
         with open(tmp, "w", encoding="utf-8", newline="") as f:
             f.write(text)
         if mode is not None:
@@ -234,14 +237,14 @@ class JailLayout:
 
     @contextlib.contextmanager
     def _persist_lock(self) -> Iterator[None]:
-        """libthimsy's lock for its read, change and write of persist.props, once a Nano made it."""
-        lock = os.path.join(os.path.dirname(self.path(PERSIST_FILE)), "persist.lock")
-        if fcntl is None or not os.path.exists(lock):
+        """The lock libthimsy takes around each edit of persist.props."""
+        fd = os.open(self.path(PERSIST_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            if fcntl:
+                fcntl.flock(fd, fcntl.LOCK_EX)
             yield
-            return
-        with open(lock, "r+b") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
-            yield
+        finally:
+            os.close(fd)   # releases it
 
     def prop(self, key: str) -> str:
         """A property's value as the store keeps it on disk ("" when unset)."""

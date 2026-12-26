@@ -196,6 +196,9 @@ class Services {
     // The environment a game gets from the session: the GPU pack's environment, then every
     // module's gameEnvironment contribution. SESSION-LAUNCH adds overlay.md 4.2's own variables.
     virtual Env gameEnvironment(const GameInfo& game) = 0;
+    // The GPU pack's environment alone (core/GpuEnv.h), for a program of Thimsy's own that draws with
+    // GL: the stage passes it on to the overlay's Nano (CU-FIRST-BOOT-3).
+    virtual std::vector<std::string> gpuEnvironment() const { return {}; }
 
     // SESSION-LAUNCH (core/Supervisor.h, "launch"). Each has a default so a Services that does not
     // offer them (a test's fake) still builds.
@@ -264,6 +267,7 @@ class Context {
     int gamePgid() const;
     bool nanoRunning() const;
     Env gameEnvironment(const GameInfo& game);
+    std::vector<std::string> gpuEnvironment() const;
 
     // Timers: onTimer(id) once the clock reaches at. Setting an id again moves it.
     void setTimer(int id, Ms at);

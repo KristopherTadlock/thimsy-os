@@ -31,6 +31,8 @@ DOORS = {
     ("thimsy-session/src/io/Netlink.cpp", "bind"): (1, "the kernel's uevents"),
     ("thimsy-session/src/io/Netlink.cpp", "mkfifo"): (1, "fake hardware only"),
     ("thimsy-session/src/modules/Debug.cpp", "bind"): (1, "answers of wpa_supplicant, connected to it alone"),
+    ("thimsy-session/src/modules/Wired.cpp", "bind"): (
+        1, "the kernel's network links: only root may send there, and a message only has the adapters read again"),
     ("thimsy-padd/src/io/Control.cpp", "bind"): (1, "the tap, root:nano 0660"),
     ("thimsy-padd/src/io/Control.cpp", "listen"): (1, "the tap, root:nano 0660"),
     ("thimsy-padd/src/io/EvdevSource.cpp", "inotify_add_watch"): (1, "/dev/input, which only root makes nodes in"),
@@ -91,6 +93,23 @@ class Orders(unittest.TestCase):
         self.assertEqual(dict(found), {k: v[0] for k, v in DOORS.items()},
                          "a root program listens or watches somewhere new (or no more): make sure users 1001 "
                          "(game) and 1002 (app) cannot write there, then say so in DOORS")
+
+    def test_padds_own_nodes_open(self):
+        """The folder padd makes its device nodes in is on a mount that lets them open (not nodev: root
+        cannot either), and no user can reach it."""
+        header = (LINUX / "src/thimsy-padd/src/io/EvdevSource.h").read_text(encoding="utf-8")
+        folder = re.search(r'kPrivateDir = "([^"]+)";', header).group(1)
+        self.assertIn("privateDir = EvdevSource::kPrivateDir;",
+                      (LINUX / "src/thimsy-padd/src/main.cpp").read_text(encoding="utf-8"))
+        text = S00BASE.replace("\\\n", " ")
+        mounts = {m.group(2): m.group(1).split(",") for m in
+                  re.finditer(r'"\$MOUNT" -t \S+ -o (\S+) \S+ "\$R(/\S+)"', text)}
+        self.assertLessEqual({"/dev", "/run", "/tmp"}, set(mounts))
+        on = max((m for m in mounts if folder.startswith(m + "/")), key=len)
+        self.assertNotIn("nodev", mounts[on], "%s is on %s" % (folder, on))
+        self.assertFalse(folder.startswith("/dev/input/"), "programs watch /dev/input")
+        self.assertIn("makeDirs(paths.privateDir, 0700)",
+                      (LINUX / "src/thimsy-padd/src/io/EvdevSource.cpp").read_text(encoding="utf-8"))
 
     def test_padds_tap_is_nanos(self):
         text = (LINUX / "src/thimsy-padd/src/io/Control.cpp").read_text(encoding="utf-8")

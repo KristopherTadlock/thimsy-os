@@ -4,6 +4,7 @@ config BR2_PACKAGE_THIMSY_PDF_RENDER
 	depends on BR2_TOOLCHAIN_HAS_THREADS
 	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_10 # poppler (C++20)
 	select BR2_PACKAGE_POPPLER
+	select BR2_PACKAGE_POPPLER_DATA # runtime: predefined CJK encodings
 	select BR2_PACKAGE_JPEG # scanned manuals: DCT images
 	select BR2_PACKAGE_OPENJPEG # scanned manuals: JPEG 2000 images
 	help

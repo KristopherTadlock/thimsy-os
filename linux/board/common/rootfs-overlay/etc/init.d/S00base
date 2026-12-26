@@ -55,6 +55,13 @@ mount_base() {
 		"$MOUNT" -t sysfs -o nodev,noexec,nosuid sysfs "$R/sys"
 	is_mounted /dev || [ -e "$R/dev/null" ] ||
 		"$MOUNT" -t devtmpfs -o nosuid,mode=0755 devtmpfs "$R/dev"
+	# devtmpfs makes none of these, and covers the root's own: bash's <(...)
+	# and >(...) (PortMaster, ports) and programs told to write to
+	# /dev/stdout need them.
+	ln -sfn /proc/self/fd "$R/dev/fd"
+	ln -sf /proc/self/fd/0 "$R/dev/stdin"
+	ln -sf /proc/self/fd/1 "$R/dev/stdout"
+	ln -sf /proc/self/fd/2 "$R/dev/stderr"
 	is_mounted /run ||
 		"$MOUNT" -t tmpfs -o nosuid,nodev,mode=0755 tmpfs "$R/run"
 	is_mounted /tmp ||

@@ -29,12 +29,18 @@ What it does:
   `cgroup.events` is watched with inotify, `cgroup.freeze` and `cgroup.kill` are written. When the
   game's main process ends, `cgroup.kill` sweeps up its helpers (gptokeyb, scripts, anything that
   called `setsid`). A game counts as ended by an empty cgroup only once it has been in it: the
-  session sends `spawned` right after the fork, and the child joins after its jail is set up. When the
-  cgroup is empty, the overlay and `thimsy-rescue` get SIGTERM (SIGKILL
-  after 1 s) and the stage exits 0.
+  session moves the game in before it sends `spawned`, but where that write failed the child joins by
+  itself, after its jail is set up. When the cgroup is empty, the overlay and `thimsy-rescue` get
+  SIGTERM (SIGKILL after 1 s) and the stage exits 0.
+- **Lets the overlay leave the card first** (CU-FIRST-BOOT-3). With `LIBGL_ALWAYS_SOFTWARE=1` in its
+  environment (the software GPU pack, QEMU) the overlay's EGL opens the card itself. The game is then
+  asked for only at the overlay's `card-free`, when the overlay is given up, or after 20 s.
 - **Closes the game.** `close` runs the ladder: QUIT on RetroArch's stdin, or SIGTERM to the
   game's process group; 3 s later (launch.json's `close_grace_ms` when it has one: Joey64's 15 s)
-  SIGCONT and SIGTERM; 3 s later `cgroup.kill`. `close now`
+  SIGCONT and SIGTERM; 3 s later `cgroup.kill`. RetroArch gets QUIT again after 1 s and 2 s, because
+  with its `quit_press_twice` on the first one only shows "press again" (CU-AUTOSAVE-OFF-3). `close
+  save`, a power off's with Quick Resume on, writes `THIMSY_SAVE_ON_QUIT` first, so RetroArch writes
+  its auto state at this quit and says on stdout whether it did (CU-AUTOSAVE-OFF-2). `close now`
   (Close Game / Close App, OA-80) writes `cgroup.kill` at once, with no QUIT, key or SIGTERM, so
   the game does not save. Where launch.json says `close_clean` (Flycast, which writes the end of a
   save only as it ends) it sends SIGCONT and SIGTERM instead and waits while the launch uses
@@ -112,6 +118,7 @@ When the session passes an already bound listening socket (`--sock-fd N`), the s
 | `close now` | the overlay (`GamePause::closeGame`), padd, thimsy-rescue | `cgroup.kill` at once; with launch.json's `close_clean` (Flycast, CU-CLOSE58-1) SIGTERM first, then the kill after 1.5 s without work or 6 s in all |
 | `close keep` | the overlay (a switch) | the save ladder, keeping the overlay; `error no game` unless Running; during `close_clean`'s wait it joins that close |
 | `ra <COMMAND>` | padd's router | one RetroArch command on its stdin (RetroArch games only) |
+| `card-free` | the overlay, with a software GPU driver | the game that waited for it is started |
 | `heartbeat`, `heartbeat off` | the overlay | the watchdog |
 | `overlay-reset` | padd (the 10 s hold), `thimsy-rescue` | as the watchdog firing |
 | `rescue-active <0\|1>` | `thimsy-rescue` | the CPU Quick Menu is up (1; `error no rescue` when none runs): the overlay's restart waits; down (0) |
@@ -136,12 +143,13 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | session to stage | `exited <pid> code <n>` or `exited <pid> signal <n>` | the game's wait status (the pidfd usually told the stage first) |
 | session to stage | `freeze sleep`, `thaw sleep` | reason `sleep`; answered `frozen sleep` / `thawed sleep`, or `freeze-failed sleep <why>` / `thaw-failed sleep <why>` |
 | session to stage | `close`, `close now` | the session closes the game (power, STAGE-2); a parked game is thawed first (`close`) |
+| session to stage | `close save` | `close` at a power off with Quick Resume on: RetroArch writes its auto state at this quit. A close already under way still gets the request; for any other program it is `close`. Refused on stage.sock |
 | stage to session | `parked` | Keep Running: the game is frozen behind the home, the overlay and the rescue stopped |
 | session to stage | `unpark [<output>\|- <rotation>]` + the game's new display lease (or no fd) | a parked launch comes back: stage.sock served again, reason `park` removed, both children started; answered `unparked`, or `unpark-failed <why>`. The output is the screen it comes back on (an external connector, `-` for the built-in screen), left out for the one it was on |
 | stage to session | `between` | the old game is gone, the overlay kept (a switch); 20 s timer |
 | session to stage | `next` | start the new game `launch.json` names (Between only) |
 | stage to session | `next-failed <why>` | `next` refused: `not-between` (the game still runs or ends: nothing of it is touched, launch.json is not read), `launch.json`, `display`; a refusal in Between leaves the stage Between |
-| stage to session | `closed graceful`, `closed term`, `closed killed` | how the session's `close` ended (the ladder step the game ended in; parity-07 Quick Resume: only graceful saved), sent before the stage exits; also when that `close` came during a switch's `close keep` (the old game is the one still primed); none in Between, and none for `close now` |
+| stage to session | `closed graceful`, `closed term`, `closed killed`, each with ` saved` after it or not | how the session's `close` or `close save` ended (the ladder step the game ended in), sent before the stage exits; ` saved` only when RetroArch printed `THIMSY_STATE saved` (Quick Resume keeps its resume on that alone); also when that `close` came during a switch's `close keep` (the old game is the one still primed); none in Between, and none for `close now` |
 
 If the channel closes (the session was restarted), the stage goes on supervising the game through
 its pidfd and cgroup.

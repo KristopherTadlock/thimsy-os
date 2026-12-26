@@ -164,7 +164,9 @@ TEST_F(BootTest, FakeQuickResumeAnswersLinuxsWhenAsked) {
     EXPECT_FALSE(boot->quickResumeAllowed());   // no record of a saved close
     ASSERT_EQ(property_set("persist.thimsy.qr.closed", "term"), 0);
     EXPECT_FALSE(boot->quickResumeAllowed());
-    ASSERT_EQ(property_set("persist.thimsy.qr.closed", "graceful"), 0);
+    ASSERT_EQ(property_set("persist.thimsy.qr.closed", "graceful"), 0);   // an older image's
+    EXPECT_FALSE(boot->quickResumeAllowed());
+    ASSERT_EQ(property_set("persist.thimsy.qr.closed", "saved"), 0);
     EXPECT_TRUE(boot->quickResumeAllowed());
     EXPECT_TRUE(boot->quickResumeReady("/storage/1234-ABCD/ROMs/snes/a.sfc"));
     boot->quickResumeStarting();

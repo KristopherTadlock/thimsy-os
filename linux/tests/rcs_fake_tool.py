@@ -6,7 +6,7 @@
 
 The init scripts run tools through THIMSY_TOOLDIR; test_rcs.py puts a small
 sh wrapper per tool there that execs this file. Each call is appended to
-THIMSY_FAKE_LOG as one tab-separated line. Only sfdisk, mkfs.exfat and
+THIMSY_FAKE_LOG as one tab-separated line. Only sfdisk, partx, mkfs.exfat and
 thimsy-readfile (not logged: it only reads) are here; test_rcs.py writes
 the trivial tools as sh scripts (a Python start per call is slow on Windows).
 
@@ -17,7 +17,10 @@ Disks. ``$THIMSY_ROOT/dev/<disk>`` is a JSON file holding a GPT:
      "name", "fs", "attrs" (optional, as sfdisk prints it)}}}
 and ``$THIMSY_ROOT/dev/<partition>`` is {"kind": "part", "disk", "n"}.
 ``sync_kernel_view`` writes the matching /sys/class/block tree, as the
-kernel does at boot and, through BLKPG, when sfdisk adds an entry.
+kernel does at boot. sfdisk changes the table only: the kernel refuses to
+read it again while the disk is in use, as a boot disk always is. partx adds
+one partition to the tree (``blkpg_add``), without the PARTNAME and PARTUUID
+only a read of the table gives.
 
 A disk may also have bytes: ``$THIMSY_ROOT/dev/<disk>.img``, a sparse file
 as large as the disk. Then the sh fake ``dd`` reads it for ``if=<disk>``,
@@ -99,22 +102,53 @@ def save_disk(root: Path, d: Dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def sync_kernel_view(root: Path, disk: str, blkpg: bool = False) -> None:
-    """Make /sys/class/block and /dev match the disk's GPT, as a boot does. With
-    blkpg=True (sfdisk adding an entry): entries the kernel already knew keep the
-    PARTUUID it read at boot, since BLKPG only adds the new one (OA-9)."""
+def _add_part(root: Path, d: Dict[str, Any], n: int, names: bool) -> None:
+    """The kernel's partition N of D: its /sys/class/block folders and its node. NAMES: the
+    PARTNAME and PARTUUID of its entry are in the uevent."""
+    cls = root / "sys" / "class" / "block"
+    ssz = d["sector_size"]
+    p = d["parts"][str(n)]
+    name = part_name(d["name"], n)
+    minor = d["minor"] + n
+    ue = (f"MAJOR={d['major']}\nMINOR={minor}\nDEVNAME={name}\nDEVTYPE=partition\n"
+          f"DISKSEQ=1\nPARTN={n}\n")
+    if names:
+        if p.get("name"):
+            ue += f"PARTNAME={p['name']}\n"
+        ue += f"PARTUUID={p['uuid'].lower()}\n"
+    for base in (cls / d["name"] / name, cls / name):
+        _write(base / "partition", f"{n}\n")
+        _write(base / "dev", f"{d['major']}:{minor}\n")
+        _write(base / "start", f"{p['start'] * ssz // 512}\n")
+        _write(base / "size", f"{p['size'] * ssz // 512}\n")
+        _write(base / "uevent", ue)
+    _write(root / "dev" / name, json.dumps({"kind": "part", "disk": d["name"], "n": n}))
+
+
+def blkpg_add(root: Path, disk: str, n: int) -> bool:
+    """BLKPG_ADD_PARTITION for entry N. False (EBUSY) when the kernel has a partition N or
+    one that overlaps it (block/partitions/core.c's bdev_add_partition)."""
+    d = load_disk(root, disk)
+    p = d["parts"][str(n)]
+    unit = d["sector_size"] // 512
+    first, end = p["start"] * unit, (p["start"] + p["size"]) * unit
+    for start in (root / "sys" / "class" / "block" / disk).glob("*/start"):
+        a = int(start.read_text(encoding="utf-8"))
+        b = a + int((start.parent / "size").read_text(encoding="utf-8"))
+        if start.parent.name == part_name(disk, n) or (first < b and a < end):
+            return False
+    _add_part(root, d, n, names=False)
+    return True
+
+
+def sync_kernel_view(root: Path, disk: str) -> None:
+    """Make /sys/class/block and /dev match the disk's GPT, as a boot does."""
     d = load_disk(root, disk)
     cls = root / "sys" / "class" / "block"
     ddir = cls / disk
     ssz = d["sector_size"]
-    known: Dict[str, str] = {}
     for child in list(ddir.iterdir()) if ddir.exists() else []:
         if child.is_dir() and child.name.startswith(disk) and child.name != disk:
-            ue = child / "uevent"
-            if blkpg and ue.exists():
-                for line in ue.read_text(encoding="utf-8").splitlines():
-                    if line.startswith("PARTUUID="):
-                        known[child.name] = line[len("PARTUUID="):]
             _rmtree(child)
             _rmtree(cls / child.name)
             node = root / "dev" / child.name
@@ -127,22 +161,7 @@ def sync_kernel_view(root: Path, disk: str, blkpg: bool = False) -> None:
     if d.get("removable_type"):
         _write(ddir / "device" / "type", d["removable_type"] + "\n")
     for key in sorted(d["parts"], key=int):
-        n = int(key)
-        p = d["parts"][key]
-        name = part_name(disk, n)
-        minor = d["minor"] + n
-        ue = (f"MAJOR={d['major']}\nMINOR={minor}\nDEVNAME={name}\nDEVTYPE=partition\n"
-              f"DISKSEQ=1\nPARTN={n}\n")
-        if p.get("name"):
-            ue += f"PARTNAME={p['name']}\n"
-        ue += f"PARTUUID={known.get(name, p['uuid'].lower())}\n"
-        for base in (ddir / name, cls / name):
-            _write(base / "partition", f"{n}\n")
-            _write(base / "dev", f"{d['major']}:{minor}\n")
-            _write(base / "start", f"{p['start'] * ssz // 512}\n")
-            _write(base / "size", f"{p['size'] * ssz // 512}\n")
-            _write(base / "uevent", ue)
-        _write(root / "dev" / name, json.dumps({"kind": "part", "disk": disk, "n": n}))
+        _add_part(root, d, int(key), names=True)
 
 
 # --- bytes: sparse disk images and a small exFAT ---------------------------------
@@ -359,7 +378,7 @@ def node(path: str) -> Dict[str, Any]:
 def sfdisk(args: List[str]) -> int:
     root = root_dir()
     force = "--force" in args
-    args = [a for a in args if a != "--force"]
+    args = [a for a in args if a not in ("--force", "--no-tell-kernel")]
     if args[:1] == ["--dump"] and len(args) == 2:
         d = load_disk(root, dev_name(args[1]))
         out = ["label: gpt", "label-id: %s" % d.get("disk_id", DISK_ID).upper(),
@@ -459,13 +478,26 @@ def sfdisk(args: List[str]) -> int:
                              "uuid": "c0ffee00-0000-4000-8000-%012d" % int(n),
                              "name": fields.get("name", ""), "fs": fs}
             save_disk(root, d)
-            # BLKPG: the kernel learns the new entry; the others keep what it knew.
-            sync_kernel_view(root, disk, blkpg=True)
         if mode:
             power_cut()
         return 0
     sys.stderr.write("fake sfdisk: unsupported arguments %r\n" % (args,))
     return 2
+
+
+def partx(args: List[str]) -> int:
+    """partx --add --nr N DISK. THIMSY_FAKE_FAIL=partx: the kernel refuses."""
+    if args[:2] != ["--add", "--nr"] or len(args) != 4:
+        sys.stderr.write("fake partx: unsupported arguments %r\n" % (args,))
+        return 2
+    n, disk = int(args[2]), dev_name(args[3])
+    # As the real one: nothing to add, no error.
+    if str(n) not in load_disk(root_dir(), disk)["parts"]:
+        return 0
+    if "partx" in os.environ.get("THIMSY_FAKE_FAIL", "").split() or not blkpg_add(root_dir(), disk, n):
+        sys.stderr.write("partx: %s: error adding partition %d\n" % (args[3], n))
+        return 1
+    return 0
 
 
 def mkfs_exfat(args: List[str]) -> int:
@@ -544,6 +576,7 @@ def readfile(args: List[str]) -> int:
 
 TOOLS = {
     "sfdisk": sfdisk,
+    "partx": partx,
     "mkfs.exfat": mkfs_exfat,
     "thimsy-readfile": readfile,
 }

@@ -9,8 +9,8 @@
   "images": [],
   "ram_mb": 1024,
   "panel": {
-    "width": 1280,
-    "height": 800,
+    "width": 640,
+    "height": 480,
     "rotation": 0,
     "rotation_source": "device-json"
   },
@@ -134,7 +134,7 @@
     "": "Test target only (decision I8): the QEMU boot test (IMPLEMENTATION.md E.9) sends Enter through QMP and expects BTN_SOUTH from padd",
     "/model": "QEMU's virt machine generates its device tree with model linux,dummy-virt",
     "/dtb": "QEMU passes its own device tree; no DTB is built",
-    "/panel": "guess: virtio-gpu's default 1280x800 scan-out",
+    "/panel": "run-qemu.sh's --panel default",
     "/pad/sources": "guess: virtio-input names the keyboard 'QEMU Virtio Keyboard'",
     "/bluetooth": "the virt machine has no Bluetooth controller, so its disk gets no BlueZ, D-Bus or D35bluetooth (decision OA-15)",
     "/power": "guess: virt's power button is a gpio-keys node sending KEY_POWER (system_powerdown)"

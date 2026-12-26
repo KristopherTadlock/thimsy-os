@@ -120,7 +120,7 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
   listed app as ready in the emulator catalog, as Linux does.
 - `quick_resume`: `"firmware"` (the default) or `"linux"`: whose Quick Resume answers at boot the fake
   boot gives (`FakeBoot.h`, parity-07): the firmware's (a preview, always allowed, always ready) or
-  Linux's (no preview, allowed only while `persist.thimsy.qr.closed` is `graceful`, ready at once).
+  Linux's (no preview, allowed only while `persist.thimsy.qr.closed` is `saved`, ready at once).
 - `settings`: `{"values": {"<global|secure|system>:<key>": text}, "unsupported": ["<store>" or
   "<store>:<key>"]}`, the host's settings tables (`FakeSettings.h`), e.g. `"system:show_touches": "1"`.
 - System Update (`nano/platform/host/Updater.cpp`) lists the `*.update.tar` of `files` at the top of the

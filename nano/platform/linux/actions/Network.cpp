@@ -20,15 +20,19 @@
 
 #include "Network.h"
 
+#include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <net/if.h>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -389,12 +393,28 @@ bool runProbe(const Options& o, const std::atomic<bool>* stop) {
     return false;
 }
 
+std::string defaultIfaceAddress(const std::string& ifname) {
+    struct ifreq r;
+    memset(&r, 0, sizeof(r));
+    if (ifname.size() >= sizeof(r.ifr_name)) return "";
+    memcpy(r.ifr_name, ifname.c_str(), ifname.size());
+    const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return "";
+    const bool ok = ioctl(fd, SIOCGIFADDR, &r) == 0;
+    close(fd);
+    struct sockaddr_in a;
+    memcpy(&a, &r.ifr_addr, sizeof(a));
+    char text[INET_ADDRSTRLEN];
+    return ok && inet_ntop(AF_INET, &a.sin_addr, text, sizeof(text)) ? text : "";
+}
+
 Options withDefaults(Options o) {
     if (!o.run) o.run = actions::runProgram;
     if (!o.sleep) o.sleep = defaultSleep;
     if (!o.nowMs) o.nowMs = monotonicMs;
     if (!o.prop) o.prop = defaultProp;
     if (!o.setProp) o.setProp = defaultSetProp;
+    if (!o.ifaceAddress) o.ifaceAddress = defaultIfaceAddress;
     return o;
 }
 
@@ -847,10 +867,23 @@ class LinuxNetwork : public nanoplat::Network {
         a.mac = macOf(w, st);
         if (connected) {
             a.gw = gateway(w.ifname());
-            const std::vector<std::string> dns = nameservers();
-            if (!dns.empty()) a.dns = dns[0];
-            if (dns.size() > 1) a.dns2 = dns[1];
+            setDns(&a, access((o_.root + o_.wifiResolv).c_str(), R_OK) == 0 ? o_.wifiResolv : o_.resolvConf);
         }
+        return a;
+    }
+
+    WifiAddresses wiredAddresses() override {
+        WifiAddresses a;
+        for (char n = '0'; n <= '9' && a.ip.empty(); n++) {
+            const std::string ifname = std::string("eth") + n;
+            a.gw = gateway(ifname);
+            if (a.gw.empty()) continue;
+            a.ip = o_.ifaceAddress(ifname);
+            std::string mac;
+            if (readFile(o_.root + o_.sysNet + "/" + ifname + "/address", &mac)) a.mac = trim(mac);
+        }
+        if (a.ip.empty()) return {};
+        setDns(&a, o_.resolvConf);
         return a;
     }
 
@@ -859,15 +892,19 @@ class LinuxNetwork : public nanoplat::Network {
         const Wpa::Status st = w.status();
         WifiMacAndIp m;
         m.mac = macOf(w, st);
-        m.ip = get(st.kv, "ip_address");
+        m.ip = wiredAddresses().ip;
+        if (m.ip.empty()) m.ip = get(st.kv, "ip_address");
         return m;
     }
 
     WifiLink wifiLink() override {
-        Wpa w(o_);
-        const Wpa::Status st = w.status();
         WifiLink l;
-        l.ip = st.completed() ? get(st.kv, "ip_address") : std::string();
+        l.ip = wiredAddresses().ip;
+        if (l.ip.empty()) {
+            Wpa w(o_);
+            const Wpa::Status st = w.status();
+            l.ip = st.completed() ? get(st.kv, "ip_address") : std::string();
+        }
         l.validated = !l.ip.empty() && linkValidated(l.ip);
         return l;
     }
@@ -1292,10 +1329,16 @@ class LinuxNetwork : public nanoplat::Network {
         return "";
     }
 
-    std::vector<std::string> nameservers() {
+    void setDns(WifiAddresses* a, const std::string& resolvConf) {
+        const std::vector<std::string> dns = nameservers(resolvConf);
+        if (!dns.empty()) a->dns = dns[0];
+        if (dns.size() > 1) a->dns2 = dns[1];
+    }
+
+    std::vector<std::string> nameservers(const std::string& resolvConf) {
         std::vector<std::string> out;
         std::string text;
-        if (!readFile(o_.root + o_.resolvConf, &text)) return out;
+        if (!readFile(o_.root + resolvConf, &text)) return out;
         for (const std::string& l : lines(text)) {
             const std::string t = trim(l);
             if (t.compare(0, 11, "nameserver ") != 0) continue;

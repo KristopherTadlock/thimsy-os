@@ -19,7 +19,7 @@
 // NanoMenuDrm.cpp turns the zero-copy ring on only when eglGetProcAddress resolves
 // eglCreateImageKHR, glEGLImageTargetTexture2DOES and eglGetNativeClientBufferANDROID, and
 // eglQueryString(dpy, EGL_EXTENSIONS) lists EGL_ANDROID_image_native_buffer and
-// EGL_ANDROID_get_native_client_buffer. Mesa's GBM platform has neither Android name, and on Linux
+// EGL_ANDROID_get_native_client_buffer. Mesa has neither Android name, and on Linux
 // the ring is the only way anything reaches the panel. thimsy-nano links with
 // -Wl,--wrap=eglGetProcAddress,--wrap=eglQueryString (nano/platform/linux/linker-wraps.txt), so
 // Nano's calls land here; Mesa's own calls do not (--wrap leaves shared libraries alone).
@@ -33,24 +33,33 @@
 //   the display really has what DrmBuffersGbm.cpp uses instead: EGL_EXT_image_dma_buf_import and
 //   EGL_KHR_image_base. Every other query passes through.
 //
-// The overlay process (main_linux --overlay; OVERLAY-NANO, CU-OVERLAY-NANO-2) never opens the card:
-// the game is its DRM master (docs/linux/overlay.md 2A.6). Mesa's GBM platform, given
-// EGL_DEFAULT_DISPLAY, opens /dev/dri/card0, and the overlay starts before the game, so it would
-// become master. With setSurfacelessDefault(true):
+// Every process that links this file (the home and `nano --overlay`) has no window system, and draws
+// into render targets of its own (CU-OVERLAY-NANO-2, CU-FIRST-BOOT-1):
 // - eglGetDisplay(EGL_DEFAULT_DISPLAY) returns Mesa's surfaceless display (EGL_MESA_platform_surfaceless,
-//   through eglGetPlatformDisplayEXT): the render node only. Any other native display passes through.
-// - eglChooseConfig with no EGL_SURFACE_TYPE in its list asks for EGL_PBUFFER_BIT, since the
-//   default, EGL_WINDOW_BIT, matches no surfaceless config. NanoMenu's readyToRun then makes its
-//   16x16 pbuffer as it does on every path, and the overlay layer draws into its own targets.
-// Off (the home), both pass through untouched.
+//   through eglGetPlatformDisplayEXT), named rather than left to EGL_PLATFORM or to the default Mesa was
+//   built with. It opens the GPU's render node, never a display-only card, which has none. Any other
+//   native display passes through.
+// - eglChooseConfig with no EGL_SURFACE_TYPE in its list asks for EGL_PBUFFER_BIT: EGL's default,
+//   EGL_WINDOW_BIT, matches no surfaceless config, and getEglConfig names none. NanoMenu's readyToRun
+//   then makes its 16x16 pbuffer as it does on every path.
+// - eglInitialize in the overlay process gives up the DRM master its card opens took. The game is the
+//   card's master (docs/linux/overlay.md 2A.6) and the overlay starts before it. Only Mesa's software
+//   driver opens the card (kms_swrast, which has no render node to use: QEMU's virtio-gpu,
+//   CU-FIRST-BOOT-3); on a GPU no such descriptor is found. With that driver it then tells the stage
+//   `card-free`, which holds the game back until then: a game that opened the card in between would
+//   not be its master, and could never become it.
 //
-// Written, not compiled here (no EGL headers on this machine): G10 runs -fsyntax-only on it.
+// tests/eglwraps_test.cpp runs it over a stand-in EGL and, where it is installed, over Mesa.
 
 #define LOG_TAG "ThimsyEglWraps"
 
+#include <dirent.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
-#include <atomic>
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <string>
@@ -59,9 +68,12 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 
+#include <drm.h>
+
 #include <log/log.h>
 
 #include "DisplayOverlayPlane.h"
+#include "platform/linux/GamePause.h"
 
 #ifndef EGL_PLATFORM_SURFACELESS_MESA
 #define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
@@ -71,6 +83,7 @@ extern "C" {
 __eglMustCastToProperFunctionPointerType __real_eglGetProcAddress(const char* procname);
 const char* __real_eglQueryString(EGLDisplay dpy, EGLint name);
 EGLDisplay __real_eglGetDisplay(EGLNativeDisplayType display_id);
+EGLBoolean __real_eglInitialize(EGLDisplay dpy, EGLint* major, EGLint* minor);
 EGLBoolean __real_eglChooseConfig(EGLDisplay dpy, const EGLint* attrib_list, EGLConfig* configs, EGLint config_size,
                                   EGLint* num_config);
 }
@@ -102,20 +115,25 @@ EGLClientBuffer EGLAPIENTRY nativeClientBufferStandIn(const struct AHardwareBuff
 std::mutex gMu;
 std::map<EGLDisplay, const std::string*>* gLists = nullptr;   // never freed: callers keep the pointers
 
-std::atomic<bool> gSurfaceless{false};   // the overlay process (setSurfacelessDefault)
+// This process's descriptors of /dev/dri/card*.
+std::vector<int> cardFds() {
+    std::vector<int> fds;
+    DIR* d = opendir("/proc/self/fd");
+    if (!d) return fds;
+    while (const struct dirent* e = readdir(d)) {
+        char target[64] = {};
+        if (readlinkat(dirfd(d), e->d_name, target, sizeof target - 1) > 0 &&
+            strncmp(target, "/dev/dri/card", strlen("/dev/dri/card")) == 0)
+            fds.push_back(atoi(e->d_name));
+    }
+    closedir(d);
+    return fds;
+}
 
 }  // namespace
 
-namespace nanolinux {
-namespace eglwraps {
-void setSurfacelessDefault(bool on) { gSurfaceless.store(on, std::memory_order_relaxed); }
-bool surfacelessDefault() { return gSurfaceless.load(std::memory_order_relaxed); }
-}  // namespace eglwraps
-}  // namespace nanolinux
-
 extern "C" EGLDisplay __wrap_eglGetDisplay(EGLNativeDisplayType display_id) {
-    if (!gSurfaceless.load(std::memory_order_relaxed) || display_id != EGL_DEFAULT_DISPLAY)
-        return __real_eglGetDisplay(display_id);
+    if (display_id != EGL_DEFAULT_DISPLAY) return __real_eglGetDisplay(display_id);
     auto getPlatformDisplay =
         reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(__real_eglGetProcAddress("eglGetPlatformDisplayEXT"));
     const char* clientExts = __real_eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
@@ -124,16 +142,29 @@ extern "C" EGLDisplay __wrap_eglGetDisplay(EGLNativeDisplayType display_id) {
         const EGLDisplay d = getPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, nullptr, nullptr);   // EGL_DEFAULT_DISPLAY
         if (d != EGL_NO_DISPLAY) return d;
     }
-    // No surfaceless platform: EGL_DEFAULT_DISPLAY would be the GBM platform on card0, which must
-    // not be opened here; the overlay has no display, and says so.
-    ALOGE("overlay: EGL has no surfaceless platform (EGL_MESA_platform_surfaceless): no display without the card");
+    // Mesa's own default could be the GBM platform on card0, which the overlay must not open and the
+    // home holds itself.
+    ALOGE("EGL has no surfaceless platform (EGL_MESA_platform_surfaceless): no display");
     return EGL_NO_DISPLAY;
+}
+
+extern "C" EGLBoolean __wrap_eglInitialize(EGLDisplay dpy, EGLint* major, EGLint* minor) {
+    if (!nanolinux::overlayplane::overlayProcess()) return __real_eglInitialize(dpy, major, minor);
+    const std::vector<int> before = cardFds();   // a Dual Screen lease is one, and stays its own master
+    const EGLBoolean ok = __real_eglInitialize(dpy, major, minor);
+    for (const int fd : cardFds()) {
+        if (std::find(before.begin(), before.end(), fd) != before.end()) continue;
+        const bool dropped = ioctl(fd, DRM_IOCTL_DROP_MASTER, 0) == 0;   // refused when it is not the master
+        ALOGI("overlay: EGL opened the card (fd %d)%s", fd, dropped ? "; its DRM master is given up" : "");
+    }
+    const char* software = getenv("LIBGL_ALWAYS_SOFTWARE");
+    if (software && strcmp(software, "1") == 0)
+        nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(), "card-free");
+    return ok;
 }
 
 extern "C" EGLBoolean __wrap_eglChooseConfig(EGLDisplay dpy, const EGLint* attrib_list, EGLConfig* configs,
                                              EGLint config_size, EGLint* num_config) {
-    if (!gSurfaceless.load(std::memory_order_relaxed))
-        return __real_eglChooseConfig(dpy, attrib_list, configs, config_size, num_config);
     std::vector<EGLint> attrs;
     bool hasSurfaceType = false;
     for (const EGLint* a = attrib_list; a != nullptr && a[0] != EGL_NONE; a += 2) {
@@ -151,7 +182,7 @@ extern "C" EGLBoolean __wrap_eglChooseConfig(EGLDisplay dpy, const EGLint* attri
 extern "C" __eglMustCastToProperFunctionPointerType __wrap_eglGetProcAddress(const char* procname) {
     if (procname && strcmp(procname, "eglGetNativeClientBufferANDROID") == 0) {
         __eglMustCastToProperFunctionPointerType real = __real_eglGetProcAddress(procname);
-        if (real) return real;   // a driver that has it (not Mesa on GBM): use it
+        if (real) return real;   // a driver that has it (not Mesa): use it
         ALOGI("eglGetNativeClientBufferANDROID: the Linux stand-in (DrmBuffersGbm.cpp never calls it)");
         return (__eglMustCastToProperFunctionPointerType)nativeClientBufferStandIn;
     }

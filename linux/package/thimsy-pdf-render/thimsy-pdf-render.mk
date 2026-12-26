@@ -25,7 +25,8 @@ THIMSY_PDF_RENDER_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/src/thimsy-pdf-render
 THIMSY_PDF_RENDER_SITE_METHOD = local
 THIMSY_PDF_RENDER_LICENSE = MIT (source), GPL-2.0 or GPL-3.0 (binary, links poppler)
 THIMSY_PDF_RENDER_LICENSE_FILES = LICENSE NOTICE
-THIMSY_PDF_RENDER_DEPENDENCIES = poppler host-pkgconf
+# poppler-data is read at run time only (CU-IMAGE-APPS-5).
+THIMSY_PDF_RENDER_DEPENDENCIES = poppler poppler-data host-pkgconf
 THIMSY_PDF_RENDER_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF
 
 $(eval $(cmake-package))

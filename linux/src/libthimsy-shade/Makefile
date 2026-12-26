@@ -4,10 +4,17 @@
 # libthimsy-shade's host build (cc and make only).
 #
 #   make            libthimsy-shade.a (core, io and the GL runner; needs the GLES and EGL headers)
-#   make check      check-grid, check-core and check-crop, in that order (no GL needed):
+#   make check      check-grid, check-border, check-core and check-crop, in that order (no GL needed):
 #   make check-grid   the shared pixel-grid detector (nano/shade/PixelGrid.c) compiled as C++ too, and
 #                   held to Android's ThimsyPixelGrid, taken from the Thimsy patch series, on
 #                   the same frames (pixel_grid_parity, OA-79 Q16)
+#   make check-border the border ring's reader (nano/shade/ThimsyGridBorder.c, the copy of Android's that
+#                   tools/nano-tree/tests/test_grid_border_copy.py holds to it byte for byte) under
+#                   AddressSanitizer and UBSan, with Android's own tests from the patch series; then what
+#                   joins it to the tracker (nano/shade/BorderGrid.c) under Android's tests of its
+#                   ThimsyBorderGrid, in step with Android's C++ and required to be the same after every
+#                   readback and frame (tests/border/, CU-BORDER59-2, -4, -5), and the two in step
+#                   through random sequences (THIMSY_BORDER_STEPS_SEEDS of them, default 24)
 #   make check-core   the core's tests with AddressSanitizer and UBSan (since SHADE-CHAIN also the
 #                   manifest through the shared nano/shade/ShadeBundle.h, the published bundle value,
 #                   the effective target and the shared planner nano/shade/ShadeChainPlan.h), and the
@@ -67,7 +74,7 @@ CORE_NAMES := core/text core/settings core/store core/geometry core/manifest cor
 IO_NAMES := io/bundle_io io/store_io
 GL_NAMES := gl/runner gl/grid_gl
 # From nano/shade, built into the library with the core.
-NANO_NAMES := PixelGrid
+NANO_NAMES := PixelGrid ThimsyGridBorder BorderGrid
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
@@ -81,7 +88,7 @@ GRID_GL_WRAP := -Wl,--wrap=glTexImage2D,--wrap=glFenceSync,--wrap=glGetError
 GL_TEST_ENV = THIMSY_SHADE_BUILTIN=$(SRC)/../thimsy-shaders/builtin LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe EGL_PLATFORM=surfaceless ASAN_OPTIONS=detect_leaks=0 \
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check check-grid check-core check-crop check-gl bench-grid bench-grid-gl clean guard tools
+.PHONY: all check check-grid check-border check-core check-crop check-gl bench-grid bench-grid-gl clean guard tools
 
 CXX ?= c++
 # The Thimsy patch is a series (CU-SYNC54-18): the parts patches/thimsy/series
@@ -135,10 +142,16 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(NA
 
 # Each part has its own target, in this order, so a part that fails to build does not stop the ones
 # before it. make -k check runs every part.
-check: check-grid check-core check-crop
+check: check-grid check-border check-core check-crop
 
 check-grid: guard $(O)/test/PixelGrid_cxx.o $(O)/test/pixel_grid_parity
 	$(TEST_RUN) $(O)/test/pixel_grid_parity
+
+check-border: guard $(O)/test/ThimsyGridBorder_cxx.o $(O)/test/BorderGrid_cxx.o $(O)/test/grid_border_test $(O)/test/border_grid_test \
+		$(O)/test/border_steps_test
+	$(BORDER_ENV) $(TEST_RUN) $(O)/test/grid_border_test
+	$(BORDER_ENV) $(TEST_RUN) $(O)/test/border_grid_test
+	$(BORDER_ENV) $(TEST_RUN) $(O)/test/border_steps_test
 
 check-core: guard $(O)/test/core_test $(O)/test/shade_chain_cxx.o
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
@@ -164,9 +177,12 @@ $(O)/test/PixelGrid_cxx.o: $(NANO_SHADE)/PixelGrid.c $(NANO_SHADE)/PixelGrid.h |
 
 # Android's detector and its tests' frame generator, new files in the patch, as the AOSP tree has
 # them. Its tests become unused functions (as tests/unit/test_thimsy_pixel_grid.py does for its
-# reference dump): only the generator is used.
+# reference dump): only the generator is used. The border ring's files are read the same way, but for
+# the reader itself, which is nano/shade's (the same bytes).
 GRID_ANDROID := frameworks\/native\/libs\/renderengine\/skia\/filters
-$(O)/android/pixelgrid/ThimsyPixelGrid.h $(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/android/pixelgrid/ThimsyPixelGrid_test.cpp: $(PATCH) | guard
+GRID_FILES := ThimsyPixelGrid.h ThimsyPixelGrid.cpp ThimsyPixelGrid_test.cpp ThimsyGridBorder_test.cpp \
+	ThimsyBorderGrid.h ThimsyBorderGrid.cpp ThimsyBorderGrid_test.cpp ThimsyGridRecord.h
+$(GRID_FILES:%=$(O)/android/pixelgrid/%): $(PATCH) | guard
 	@mkdir -p $(@D)
 	awk '/^\+\+\+ b\/$(GRID_ANDROID)\/$(notdir $@)$$/ {on = 1; next} \
 	     on && /^diff --git / {exit} on && /^@@/ {next} on {print substr($$0, 2)}' $< > $@.new
@@ -193,13 +209,63 @@ $(O)/test/PixelGrid_bounds.o: $(NANO_SHADE)/PixelGrid.c $(NANO_SHADE)/PixelGrid.
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(filter-out -Werror,$(WARN)) $(GRID_FLAGS) $(GRID_BOUNDS) -I$(NANO_SHADE) -c $< -o $@
 
-$(O)/test/pixel_grid_parity: $(SRC)/tests/pixel_grid_parity.cpp $(O)/test/PixelGrid_bounds.o \
+$(O)/test/pixel_grid_parity: $(SRC)/tests/pixel_grid_parity.cpp $(SRC)/tests/pixel_grid_convert.h $(O)/test/PixelGrid_bounds.o \
 		$(O)/android/pixelgrid/ThimsyPixelGrid.h $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
 		$(O)/android/pixelgrid/pixel_grid_body.cpp | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) $(GRID_BOUNDS) -I$(GTEST_DIR) -I$(O)/android/pixelgrid \
 		-I$(NANO_SHADE) $(SRC)/tests/pixel_grid_parity.cpp $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
 		$(O)/test/PixelGrid_bounds.o -o $@
+
+# The border ring's reader: C11 that also compiles as C++, as the detector.
+$(O)/test/ThimsyGridBorder_cxx.o: $(NANO_SHADE)/ThimsyGridBorder.c $(NANO_SHADE)/ThimsyGridBorder.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -x c++ -std=c++17 $(CXX_WARN) -O2 -I$(NANO_SHADE) -c $< -o $@
+
+# Android's tests, unchanged, run on nano/shade's reader; the variables lengthen the fuzz test by hand.
+BORDER_ENV = env THIMSY_BORDER_FUZZ= THIMSY_BORDER_SEED= TMPDIR=$(O)/test
+
+$(O)/test/grid_border_test: $(O)/android/pixelgrid/ThimsyGridBorder_test.cpp $(O)/asan/nano/ThimsyGridBorder.o \
+		$(NANO_SHADE)/ThimsyGridBorder.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -std=c++17 -Wall -Wextra -Werror $(ASAN_FLAGS) -O1 -I$(GTEST_DIR) -I$(NANO_SHADE) \
+		$< $(O)/asan/nano/ThimsyGridBorder.o -o $@
+
+# What joins the reader to the tracker (nano/shade/BorderGrid.c) held to Android's ThimsyBorderGrid.cpp:
+# Android's tests, unchanged, include tests/border/ThimsyBorderGrid.h, which runs both in step, compares
+# them after every step and gives the tests the C port's answers. The test file is copied, or its
+# include would find Android's header beside it.
+$(O)/test/border/ThimsyBorderGrid_test.cpp: $(O)/android/pixelgrid/ThimsyBorderGrid_test.cpp
+	@mkdir -p $(@D)
+	cp $< $@.new && mv -f $@.new $@
+
+$(O)/test/BorderGrid_cxx.o: $(NANO_SHADE)/BorderGrid.c $(NANO_SHADE)/BorderGrid.h $(NANO_SHADE)/PixelGrid.h \
+		$(NANO_SHADE)/ThimsyGridBorder.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -x c++ -std=c++17 $(CXX_WARN) -O2 -I$(NANO_SHADE) -c $< -o $@
+
+$(O)/test/BorderGrid_c.o: $(NANO_SHADE)/BorderGrid.c $(NANO_SHADE)/BorderGrid.h $(NANO_SHADE)/PixelGrid.h \
+		$(NANO_SHADE)/ThimsyGridBorder.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(GRID_FLAGS) -I$(NANO_SHADE) -c $< -o $@
+
+$(O)/test/border_grid_test: $(O)/test/border/ThimsyBorderGrid_test.cpp $(SRC)/tests/border/android_border_grid.cpp \
+		$(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/test/PixelGrid_c.o $(O)/test/BorderGrid_c.o \
+		$(O)/rel/nano/ThimsyGridBorder.o $(SRC)/tests/border/ThimsyBorderGrid.h \
+		$(SRC)/tests/border/android_border_names.h $(SRC)/tests/pixel_grid_convert.h \
+		$(O)/android/pixelgrid/ThimsyBorderGrid.cpp $(O)/android/pixelgrid/ThimsyBorderGrid.h \
+		$(O)/android/pixelgrid/ThimsyGridRecord.h $(O)/android/pixelgrid/ThimsyPixelGrid.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(SRC)/tests/border -I$(GTEST_DIR) -I$(SRC)/tests -I$(O)/android \
+		-I$(O)/android/pixelgrid -I$(NANO_SHADE) $(wordlist 1,6,$^) -o $@
+
+# The two in step through random sequences too: the rules that no scripted test reaches.
+$(O)/test/border_steps_test: $(SRC)/tests/border/random_steps_test.cpp $(SRC)/tests/border/android_border_grid.cpp \
+		$(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/test/PixelGrid_c.o $(O)/test/BorderGrid_c.o \
+		$(O)/rel/nano/ThimsyGridBorder.o $(O)/test/border_grid_test
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(SRC)/tests/border -I$(O)/test/border -I$(GTEST_DIR) -I$(SRC)/tests \
+		-I$(O)/android -I$(O)/android/pixelgrid -I$(NANO_SHADE) $(wordlist 1,6,$^) -o $@
 
 # Android's ThimsySurfaceFilter.h and the ThimsyShaderTarget.h it includes, new files in the patch, as
 # the AOSP tree has them.

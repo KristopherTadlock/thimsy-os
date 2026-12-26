@@ -1,0 +1,76 @@
+#!/bin/sh
+# wired-action: a wired network adapter's link and address (CU-FIRST-BOOT-9).
+# SPDX-License-Identifier: MIT
+#
+# thimsy-session's Wired module runs it as root, one at a time:
+#   wired-action IFACE link   a new adapter: set up, so that the kernel sees
+#                             its cable
+#   wired-action IFACE up     the cable is in (or was changed, or the device
+#                             woke): udhcpc started anew with udhcpc.script,
+#                             trying until a server answers
+#   wired-action IFACE down   the cable or the adapter is out: udhcpc ended,
+#                             the address, its routes and its name servers
+#                             gone, and Wi-Fi's back in use
+#
+# There is nothing to set, as in Android's Nano: a wired network is automatic.
+. "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+. "$R/usr/share/thimsy/net/net.sh"
+
+TAG=wired-action
+IFACE=${1:-}
+DHCP_PID=$R/run/udhcpc.$IFACE.pid
+
+# poke FILE VALUE: a kernel setting under /proc/sys/net, where it exists.
+poke() {
+	[ -w "$R/proc/sys/net/$1" ] || return 0
+	{ printf '%s\n' "$2" > "$R/proc/sys/net/$1"; } 2>/dev/null || :
+}
+
+if ! net_wired "$IFACE"; then
+	echo "usage: $0 ethN link|up|down" >&2
+	exit 2
+fi
+if ! net_run_dir; then
+	thimsy_warn $TAG "${NET_RUN#"$R"} is not root's own folder: $IFACE not used"
+	exit 1
+fi
+
+case ${2:-} in
+link)
+	# Wi-Fi keeps its address while it is out of range (wpa-action); without
+	# this its dead route to the same home network would come before the
+	# cable's.
+	poke ipv4/conf/all/ignore_routes_with_linkdown 1
+	poke ipv6/conf/all/ignore_routes_with_linkdown 1
+	net_metric "$IFACE"
+	poke "ipv6/conf/$IFACE/ra_defrtr_metric" "$METRIC_OUT"
+	"$IP" link set dev "$IFACE" up 2>/dev/null || {
+		thimsy_warn $TAG "$IFACE could not be set up"
+		exit 1
+	}
+	;;
+up)
+	stop_dhcp "$DHCP_PID"
+	# -A 10: a cable to a computer that shares nothing may stay in for days.
+	"$UDHCPC" -i "$IFACE" -f -S -T 1 -A 10 -O mtu -p "$DHCP_PID" \
+		-s "$R/usr/share/thimsy/net/udhcpc.script" > /dev/null 2>&1 &
+	thimsy_log $TAG "$IFACE: cable in"
+	;;
+down)
+	stop_dhcp "$DHCP_PID"
+	rm -f "$NET_RUN/resolv.$IFACE"
+	if [ -e "$R/sys/class/net/$IFACE" ]; then
+		"$IP" -4 addr flush dev "$IFACE" 2>/dev/null || :
+		# Down and up again: the IPv6 addresses and routes go with it.
+		"$IP" link set dev "$IFACE" down 2>/dev/null || :
+		"$IP" link set dev "$IFACE" up 2>/dev/null || :
+	fi
+	net_publish
+	thimsy_log $TAG "$IFACE: cable out"
+	;;
+*)
+	echo "usage: $0 ethN link|up|down" >&2
+	exit 2
+	;;
+esac
+exit 0

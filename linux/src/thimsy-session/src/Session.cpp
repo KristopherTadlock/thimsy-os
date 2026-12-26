@@ -263,6 +263,7 @@ class Session : public Services {
     bool nanoRunning() const override { return sup_.nanoRunning(); }
     void dozeReasonsChanged() override;
     Env gameEnvironment(const GameInfo& game) override;
+    std::vector<std::string> gpuEnvironment() const override { return gpuEnv_; }
     std::string holdNanoForLaunch() override;
     void cancelLaunch() override;
     void launchEnded() override;
@@ -407,7 +408,7 @@ class Session : public Services {
     BootDisk boot_;
     std::string family_;
     std::string memSleepPref_;
-    std::vector<std::string> gpuEnv_;   // gpu.json's "env", for Nano (and so its games)
+    std::vector<std::string> gpuEnv_;   // gpu.json's "env", for Nano, the games and the stage (its overlay)
     // device.json's sound cards: the built-in one (the volume keys' mixer) and the HDMI one, which
     // External Display > Audio Output may give Nano instead (core/AudioRoute.h).
     AudioCards audioCards_;

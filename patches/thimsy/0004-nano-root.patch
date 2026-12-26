@@ -1,3 +1,820 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
+index 3f568ae08a5..867085988bf 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
+@@ -36,14 +36,25 @@
+ // All worker<->UI state is guarded by mOtaMutex, and a generation counter (mOtaGen, bumped
+ // under the lock on every spawn/cancel) ensures a stale worker from a cancelled-then-
+ // re-entered flow publishes nothing (mOtaProgress is advisory only).
++//
++// The platform's half (where the files are, the unpack, the hand-off above, the wakelock) is the
++// Updater seam (platform/seams/Updater.h; CU-UPDATER): Android's is the code described here,
++// moved unchanged into platform/firmware/Updater.cpp; Linux's installs an A/B update file through
++// thimsy-session and thimsy-update and restarts the device itself (updateFinish false).
+ 
+ #define LOG_TAG "GammaOSNano"
+ 
+ #include "NanoMenu.h"
+ #include "NanoOtaCheck.h"
++#include "NanoOtaRules.h"
++#include "platform/seams/Updater.h"
++#include "platform/seams/DeviceInfo.h"
+ #include "NanoJson.h"
+ #include "NanoMenuDrm.h"
++#include "NanoI18n.h"
+ 
++#include <atomic>
++#include <mutex>
+ #include <thread>
+ #include <vector>
+ #include <string>
+@@ -57,13 +68,28 @@
+ #include <dirent.h>
+ #include <sys/stat.h>
+ #include <algorithm>
+-#include <set>
+ 
+ #include <cutils/properties.h>
+ #include <utils/Log.h>
+ 
+ namespace android {
+ 
++// The update check's message, translated: its fixed sentences by key, the two that carry a number
++// through their format.
++static std::string otaErrorShown(const std::string& e) {
++    int n = 0;
++    char buf[256];
++    if (sscanf(e.c_str(), "The update server could not be reached (network error %d).", &n) == 1) {
++        snprintf(buf, sizeof(buf), trDyn("The update server could not be reached (network error %d)."), n);
++        return buf;
++    }
++    if (sscanf(e.c_str(), "The update server returned an error (HTTP %d).", &n) == 1) {
++        snprintf(buf, sizeof(buf), trDyn("The update server returned an error (HTTP %d). Try again later."), n);
++        return buf;
++    }
++    return trDyn(e.c_str());
++}
++
+ namespace {
+ 
+ // mOtaStage values.
+@@ -77,8 +103,15 @@ enum {
+     OTA_BROWSE_PEEK,    // reading the selected package's manifest (info dialog)
+     OTA_BROWSE_CONFIRM, // confirm install of the selected package (Cancel/Install)
+     OTA_PREPARING,      // flasher is pre-staging in the background; nano shows "Preparing... %"
++    OTA_RESTARTING,     // the platform installs at the next boot: nano restarts the device (Linux)
++    OTA_BOARD_STOP,     // the card is for another device: nano says so and powers off (boardStopTick)
+ };
+ 
++constexpr int64_t kBoardStopShowMs = 10000;   // how long "This card is for ..." stays up before the power-off
++constexpr int64_t kBoardStopRetryMs = 15000;  // a power-off the platform did not carry out is asked for again
++constexpr int64_t kRestartRetryMs = 15000;    // and so is the restart into an installed update
++int64_t sRestartAskedMs = 0;                  // render thread only: when that restart was last asked for
++
+ std::string humanSize(uint64_t bytes) {
+     char buf[32];
+     double b = static_cast<double>(bytes);
+@@ -93,6 +126,45 @@ std::string humanSize(uint64_t bytes) {
+     return buf;
+ }
+ 
++std::string otaDownloadingBody(int pct) {
++    char b[256];
++    snprintf(b, sizeof(b), trDyn("Downloading update...  %d%%\nDo not turn off the power."), pct);
++    return b;
++}
++
++std::string otaCopyingBody(int pct) {
++    char b[256];
++    snprintf(b, sizeof(b), trDyn("Copying the update package...  %d%%"), pct);
++    return b;
++}
++
++// Package unpacks and removals of kOtaPackageDir run one at a time, off the render thread.
++std::mutex sUnpackMu;
++std::atomic<uint64_t> sUnpackSeq{0};   // bumped as each unpack starts to use the folder (under sUnpackMu)
++
++// Remove the unpacked package once no unpack is running, unless a newer one has started since
++// this was asked for (that one owns the folder now).
++void otaDropUnpackedAsync() {
++    const uint64_t seq = sUnpackSeq.load();
++    std::thread([seq]() {
++        std::lock_guard<std::mutex> lk(sUnpackMu);
++        if (sUnpackSeq.load() == seq) nanoseam::updateDropPrepared();
++    }).detach();
++}
++
++std::string otaPreparingBody(int pct) {
++    char b[256];
++    snprintf(b, sizeof(b), trDyn("Preparing update...  %d%%\nDo not turn off the power."), pct);
++    return b;
++}
++
++// fmt has one %s.
++std::string otaFmt(const char* fmt, const std::string& a) {
++    char b[512];
++    snprintf(b, sizeof(b), fmt, a.c_str());
++    return b;
++}
++
+ } // namespace
+ 
+ // Open / reconfigure the shared PS3 dialog (mPs3Dlg*) as a plain dynamic dialog so it
+@@ -103,7 +175,7 @@ void NanoMenu::otaSetDialog(const char* title, const std::string& body,
+     const bool wasActive = mPs3DlgActive;
+     mPs3DlgOptions.clear();
+     mPs3DlgSwatch.clear();
+-    mPs3DlgKind = 0;
++    mPs3DlgSlider = false; mPs3DlgKind = 0;
+     mPs3DlgType = type;
+     mPs3DlgThemeKey = 0;
+     mPs3DlgBinding = nullptr;
+@@ -142,8 +214,20 @@ bool NanoMenu::otaInBrowseConfirm() const {
+ 
+ bool NanoMenu::otaInProgress() const {
+     return mOtaFlowActive &&
+-           (mOtaStage == OTA_CHECKING || mOtaStage == OTA_DOWNLOADING ||
+-            mOtaStage == OTA_BROWSE_PEEK || mOtaStage == OTA_PREPARING);
++           (mOtaStage == OTA_CHECKING || mOtaStage == OTA_DOWNLOADING || mOtaStage == OTA_PREPARING ||
++            mOtaStage == OTA_RESTARTING || mOtaStage == OTA_BOARD_STOP);
++}
++
++// The copy of a storage-media package can take minutes, so unlike the steps above it can be
++// cancelled (its dialog's Cancel, B), and a power press or the lid cancels it and sleeps.
++bool NanoMenu::otaCopying() const {
++    return mOtaFlowActive && mOtaStage == OTA_BROWSE_PEEK;
++}
++
++void NanoMenu::otaCancelCopy() {
++    if (!otaCopying()) return;
++    ALOGI("NanoMenu: update package copy cancelled");
++    otaEndFlow();   // the worker sees the new generation, stops and removes the partial copy
+ }
+ 
+ // Keep the device awake while an update is being checked, downloaded, read or prepared. The menu
+@@ -153,13 +237,21 @@ bool NanoMenu::otaInProgress() const {
+ // staging. A named wakelock outlives the process, so it is dropped at the handoff and at startup.
+ // Runs every menu frame from idleSleepTick, before any of its early returns.
+ void NanoMenu::otaSleepGuardTick() {
+-    const bool want = otaInProgress();
++    // The package copy holds the wakelock (a suspend the framework starts would stall it) but not
++    // the screen: a power press or the lid cancels it instead (otaCancelCopy).
++    const bool busy = otaInProgress();
++    static bool sBusyShown = false;
++    if (busy != sBusyShown) {
++        sBusyShown = busy;
++        // The screen stays on too: PhoneWindowManager ignores a short power press while this is set
++        // (on this home the framework owns the power key unless nano grabs input). Left set through
++        // the handoff to the flasher, which stops the framework; nano clears it at startup.
++        property_set("sys.gammaos.nano.ota_busy", busy ? "1" : "0");
++    }
++    const bool want = busy || otaCopying();
+     if (want == mOtaWakeLockHeld) return;
+-    const char* node = want ? "/sys/power/wake_lock" : "/sys/power/wake_unlock";
+-    int wl = open(node, O_WRONLY | O_CLOEXEC);
+-    ssize_t n = (wl >= 0) ? write(wl, "nano_ota", 8) : -1;
+-    if (wl >= 0) close(wl);
+-    if (n < 0 && want) {
++    const bool held = nanoseam::updateHoldAwake(want);   // Android: the nano_ota wakelock
++    if (!held && want) {
+         ALOGE("NanoMenu: could not hold the nano_ota wakelock (errno %d)", errno);
+     } else {
+         ALOGI("NanoMenu: OTA %s - %s the nano_ota wakelock",
+@@ -168,10 +260,6 @@ void NanoMenu::otaSleepGuardTick() {
+     // Remember the wanted state even on a failed hold so this does not retry every frame; the
+     // menu-side sleep guards still apply.
+     mOtaWakeLockHeld = want;
+-    // The screen stays on too: PhoneWindowManager ignores a short power press while this is set
+-    // (on this home the framework owns the power key unless nano grabs input). Left set through
+-    // the handoff to the flasher, which stops the framework; nano clears it at startup.
+-    property_set("sys.gammaos.nano.ota_busy", want ? "1" : "0");
+ }
+ 
+ // Called from the parked screen-off loop. The screen must not go off while an update is being
+@@ -181,6 +269,11 @@ void NanoMenu::otaSleepGuardTick() {
+ // runs the steps that hand over to the flasher. Asks init to wake the screen (KEYCODE_WAKEUP),
+ // at most every 2 s; the loop resumes when sys.screen.state flips back on.
+ void NanoMenu::otaScreenOffTick() {
++    if (otaCopying()) {   // the framework turned the screen off: stop the copy and let it sleep
++        otaCancelCopy();
++        otaSleepGuardTick();
++        return;
++    }
+     if (!otaInProgress()) return;
+     static int64_t sLastWakeMs = 0;
+     const int64_t now = android::uptimeMillis();
+@@ -190,6 +283,84 @@ void NanoMenu::otaScreenOffTick() {
+     property_set("sys.gammaos.nano.dowake", "1");
+ }
+ 
++// After a restart into an update, one notice of how it went (W40-D15d, CU-W40-D15-4): Linux's
++// thimsy-session writes the result at Nano's first frame, so this looks every 3 s for the first
++// 5 minutes of this process, and shows it as System Update's result dialog once the home has
++// nothing else up. The platform remembers it was shown, so a return from a game does not show it
++// again. Android's seam says None: its flasher's own screens said how it went.
++void NanoMenu::otaResultNoticeTick() {
++    constexpr int kOtaResultPolls = 100;
++    if (mOtaResultDone) return;
++    const int64_t now = android::uptimeMillis();
++    if (mOtaResultPollMs != 0 && now - mOtaResultPollMs < 3000) return;
++    mOtaResultPollMs = now;
++    std::string version;
++    const nanoseam::UpdateResult r = nanoseam::updateResult(&version);
++    if (r == nanoseam::UpdateResult::None) {
++        if (++mOtaResultPolls >= kOtaResultPolls) mOtaResultDone = true;
++        return;
++    }
++    // Wait for the home: not over the boot screen, the setup wizard, a dialog, the Quick Menu, a
++    // pop-up of its own, or anything else that owns the buttons (ndsInModal, on every theme: an option
++    // chooser, the keyboard, a player, the search, a wizard). The dialog would open under or over it
++    // and its OK would go to the other. The result stays unread (not counted as a poll) until then.
++    if (mBootScreenActive || mSetupWizardActive || mOverlayMode || mPromptStandalone || mPs3DlgActive ||
++        quickMenuOpen() || ndsInModal())
++        return;
++    char body[512];
++    if (r == nanoseam::UpdateResult::Installed) {
++        if (!version.empty())
++            snprintf(body, sizeof(body), trDyn("Thimsy %s is installed."), version.c_str());
++        else
++            snprintf(body, sizeof(body), "%s", trDyn("The system update is installed."));
++    } else if (!version.empty()) {
++        snprintf(body, sizeof(body), trDyn("The update to Thimsy %s could not start. The system was not changed."),
++                 version.c_str());
++    } else {
++        snprintf(body, sizeof(body), "%s", trDyn("The update could not start. The system was not changed."));
++    }
++    ALOGI("NanoMenu: update result after the restart: %s", body);
++    mOtaFlowActive = true;
++    mOtaStage = OTA_UPTODATE;   // a result dialog: OK ends the flow
++    otaSetDialog("System Update", body, std::vector<std::string>{"OK"}, 0, 0);
++    nanoseam::updateResultShown();
++    mOtaResultDone = true;
++}
++
++// A boot card on a device it was not made for (W40-D16b, CU-W40-D16-2). Linux's S04board found the
++// device does not match the card and the card's family enforces the board check (a Linux card boots
++// only on a perfect device match, owner 2026-11-29), so nothing may start: Quick Resume was skipped
++// (threadLoop), and once the boot screen is gone this dialog takes the screen with no buttons, as
++// the update's Restarting dialog does (otaInProgress: B, the power short press, the lid and the idle
++// sleep are refused; a power hold still opens the power menu). It counts down kBoardStopShowMs, then
++// powers off through the menu's own path. The platform's power-off returns at once (NanoPlatform.h
++// powerAction; Linux asks thimsy-session), so a request that was not carried out is asked for again
++// every kBoardStopRetryMs: the notice has no buttons and must not be the last thing that happens.
++// The session ignores a second request while its shutdown runs. The seam says "" on Android and the
++// host, so this never shows there.
++void NanoMenu::boardStopTick() {
++    if (mBoardStopModel.empty() || mOverlayMode) return;
++    const int64_t now = android::uptimeMillis();
++    if (mBoardStopOffAtMs == 0) {
++        if (mBootScreenActive) return;   // over the home, never under the boot screen
++        if (mPs3DlgActive) closePs3Dialog(false);
++        mBoardStopOffAtMs = now + kBoardStopShowMs;
++        ALOGW("NanoMenu: this card is for %s, not this device: powering off", mBoardStopModel.c_str());
++        mOtaFlowActive = true;
++        mOtaStage = OTA_BOARD_STOP;
++    } else if (now >= mBoardStopOffAtMs) {
++        mBoardStopOffAtMs = now + kBoardStopRetryMs;   // still here then: ask again
++        prepareShutdown("shutdown");
++        return;
++    }
++    const int secs = (int)((mBoardStopOffAtMs - now + 999) / 1000);
++    char body[512];
++    snprintf(body, sizeof(body), trDyn("This card is for %s and can't start on this device.\nPowering off in %d s."),
++             mBoardStopModel.c_str(), secs);
++    if (!mPs3DlgActive || mPs3DlgBody != body)
++        otaSetDialog("Wrong Device", body, std::vector<std::string>(), /*info*/0, 0);
++}
++
+ // End the flow and dismiss the dialog. Bumps mOtaGen so any in-flight worker abandons.
+ void NanoMenu::otaEndFlow() {
+     {
+@@ -197,6 +368,11 @@ void NanoMenu::otaEndFlow() {
+         ++mOtaGen;
+         mOtaWorkerDone = false;
+     }
++    // A package unpacked from storage media is not kept once the flow is left without
++    // installing it. Once the flasher has it (Preparing) it is the flasher's to delete.
++    if (mOtaStage == OTA_BROWSE || mOtaStage == OTA_BROWSE_PEEK || mOtaStage == OTA_BROWSE_CONFIRM ||
++        mOtaStage == OTA_ERROR)
++        otaDropUnpackedAsync();
+     mOtaFlowActive = false;
+     mPs3DlgActive = false;
+     mPs3DlgBlurValid = false;
+@@ -206,50 +382,44 @@ void NanoMenu::otaEndFlow() {
+ // ---- Storage-media file browser (nano owns the panel; hands off only at Install) ----------
+ 
+ // Scan the usual drop locations for GammaOS update *.zip packages. Worker-thread safe: fills
+-// only `out` (no member access besides the file-local humanSize). Deduped by name+size, newest
+-// first (so a just-copied package is at the top).
++// only `out` (no member access besides the file-local humanSize). Newest first, so a just-copied
++// package is at the top; what is listed is NanoOtaRules.h's.
+ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
+     out.clear();
+-    struct Cand { std::string path, label; uint64_t size; long mtime; };
+-    std::vector<Cand> cands;
+-    std::set<std::string> seen;
+-    const char* dirs[] = { "/sdcard", "/sdcard/Download", "/data/gammaos_ota" };
+-    for (const char* d : dirs) {
+-        DIR* dir = opendir(d);
++    std::vector<nanoota::UpdateFile> found;
++    // The platform's folders and file ending (Android: *.zip in /sdcard, /sdcard/Download and
++    // /data/gammaos_ota; Linux: *.update.tar on the card and drives).
++    const nanoseam::UpdateSource src = nanoseam::updateSource();
++    for (const std::string& d : src.dirs) {
++        DIR* dir = opendir(d.c_str());
+         if (!dir) continue;
+         struct dirent* e;
+         while ((e = readdir(dir)) != nullptr) {
+-            std::string name = e->d_name;
+-            if (name.size() <= 4 || name.substr(name.size() - 4) != ".zip") continue;
+-            std::string full = std::string(d) + "/" + name;
++            nanoota::UpdateFile f;
++            f.name = e->d_name;
++            if (!nanoota::offered(f.name, src.suffix)) continue;
++            f.path = d + "/" + f.name;
+             struct stat st;
+-            if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+-            std::string key = name + "|" + std::to_string((long long)st.st_size);
+-            if (!seen.insert(key).second) continue;   // same package via two mounts -> once
+-            Cand c;
+-            c.path = full; c.size = (uint64_t)st.st_size; c.mtime = (long)st.st_mtime;
+-            c.label = name;
+-            if (c.size > 0) c.label += "  (" + humanSize(c.size) + ")";
+-            cands.push_back(std::move(c));
++            if (stat(f.path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
++            f.size = (uint64_t)st.st_size;
++            f.mtime = (int64_t)st.st_mtime;
++            found.push_back(std::move(f));
+         }
+         closedir(dir);
+     }
+-    std::sort(cands.begin(), cands.end(),
+-              [](const Cand& a, const Cand& b) { return a.mtime > b.mtime; });
+-    for (auto& c : cands) out.push_back(OtaFileEntry{ c.path, c.label, c.size });
++    for (const nanoota::UpdateFile& f : nanoota::listed(std::move(found))) {
++        std::string label = f.name;
++        if (f.size > 0) label += "  (" + humanSize(f.size) + ")";
++        out.push_back(OtaFileEntry{ f.path, label, f.size });
++    }
+ }
+ 
+-// Read ONLY manifest.json out of the zip (no full extract) and pull out the version + a
+-// partition summary for the confirm screen. Worker-thread safe. False if there is no version.
+-bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
++// Read manifest.json of an unpacked package (pkgDir) and pull out the version + a partition
++// summary for the confirm screen. Worker-thread safe. False if there is no version.
++bool NanoMenu::peekOtaManifest(const std::string& pkgDir, std::string& ver,
+                                std::string& parts) const {
+     ver.clear(); parts.clear();
+-    // Shell-escape the path in single quotes (defensive: the path is nano-built but stat'd).
+-    std::string esc;
+-    esc.reserve(zip.size() + 2);
+-    for (char ch : zip) { if (ch == '\'') esc += "'\\''"; else esc += ch; }
+-    std::string cmd = "/system/bin/unzip -p '" + esc + "' manifest.json 2>/dev/null";
+-    FILE* fp = popen(cmd.c_str(), "r");
++    FILE* fp = fopen((pkgDir + "/manifest.json").c_str(), "re");
+     if (!fp) return false;
+     std::string json;
+     char buf[4096];
+@@ -258,7 +428,7 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
+         json.append(buf, n);
+         if (json.size() > 65536) break;   // manifests are tiny; cap the read
+     }
+-    pclose(fp);
++    fclose(fp);
+     njson::Value root;
+     if (!njson::parse(json, &root) || !root.isObject()) return false;
+     ver = root.getString("version");
+@@ -269,7 +439,8 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
+             std::string nm = p.getString("name");
+             std::string ty = p.getString("type");
+             const njson::Value* sz = p.find("size");
+-            uint64_t bytes = (sz && sz->isNumber()) ? (uint64_t)sz->asNumber() : 0;
++            const double d = (sz && sz->isNumber()) ? sz->asNumber() : 0.0;
++            const uint64_t bytes = (d > 0.0 && d < 1.8e19) ? (uint64_t)d : 0;
+             if (nm.empty()) continue;
+             if (!parts.empty()) parts += "\n";
+             parts += nm;
+@@ -294,19 +465,22 @@ void NanoMenu::otaBrowseInit() {
+     }
+     otaSetDialog("System Update", "Looking for update packages on storage media...",
+                  std::vector<std::string>(), /*info*/0, 0);
+-    std::thread([this, myGen]() {
++    std::thread([this, running = mWorkerExit.enter(), myGen]() {
+         std::vector<OtaFileEntry> files;
+         scanOtaZips(files);
++        if (mWorkerExit.quitting()) return;   // ~NanoMenu
+         std::lock_guard<std::mutex> lk(mOtaMutex);
+         if (myGen != mOtaGen) return;   // superseded / cancelled: publish nothing
+         mOtaBrowseFiles = std::move(files);
+         mOtaWorkerOk = true;
+         mOtaWorkerDone = true;
++        FrameFlag::wake();   // otaFlowTick shows it on the next frame
+     }).detach();
+ }
+ 
+ // (Re)show the discovered packages as a themed chooser dialog (reuses the scrolling list chrome).
+ void NanoMenu::otaBrowseShowList() {
++    if (mOtaStage == OTA_BROWSE_CONFIRM) otaDropUnpackedAsync();   // Cancel or B on the confirm
+     mOtaStage = OTA_BROWSE;
+     std::vector<std::string> opts;
+     opts.reserve(mOtaBrowseFiles.size());
+@@ -314,9 +488,13 @@ void NanoMenu::otaBrowseShowList() {
+     otaSetDialog("System Update", "Select an update package.", opts, /*chooser*/1, 0);
+ }
+ 
+-// A on a package in the list: peek its manifest off-thread, then otaFlowTick shows the confirm.
++// A on a package in the list: copy it into the private package folder off-thread and read its
++// manifest there, then otaFlowTick shows the confirm. What is confirmed is the copy, and the copy
++// is what gets flashed. (The package carries no signature yet: that needs a signing key
++// infrastructure Thimsy does not have; the flasher checks each image against manifest.json.)
+ void NanoMenu::otaBrowseSelect() {
+     mOtaStage = OTA_BROWSE_PEEK;
++    mOtaProgress.store(0);
+     std::string zip = mOtaSelectedZip;
+     uint32_t myGen;
+     {
+@@ -325,18 +503,51 @@ void NanoMenu::otaBrowseSelect() {
+         mOtaWorkerDone = false;
+         mOtaPeekVersion.clear();
+         mOtaPeekParts.clear();
++        mOtaError.clear();
+     }
+-    otaSetDialog("System Update", "Reading package information...",
+-                 std::vector<std::string>(), /*info*/0, 0);
+-    std::thread([this, myGen, zip]() {
+-        std::string ver, parts;
+-        bool ok = peekOtaManifest(zip, ver, parts);
+-        std::lock_guard<std::mutex> lk(mOtaMutex);
+-        if (myGen != mOtaGen) return;
+-        mOtaPeekVersion = ver;
+-        mOtaPeekParts = parts;
+-        mOtaWorkerOk = ok;
+-        mOtaWorkerDone = true;
++    otaSetDialog("System Update", otaCopyingBody(0), std::vector<std::string>{"Cancel"}, /*info*/0, 0);
++    std::thread([this, running = mWorkerExit.enter(), myGen, zip]() {
++        std::lock_guard<std::mutex> ul(sUnpackMu);
++        auto stale = [this, myGen]() {
++            if (mWorkerExit.quitting()) return true;   // ~NanoMenu: the copy stops
++            std::lock_guard<std::mutex> lk(mOtaMutex);
++            return myGen != mOtaGen;
++        };
++        // Cancelled while it waited for another package's copy to stop. The folder may already hold the
++        // package chosen after this one (the waiting workers take their turn in any order), with its
++        // confirm on screen: leave it alone.
++        if (stale()) return;
++        sUnpackSeq.fetch_add(1);
++        mOtaProgress.store(0);   // a copy that was still stopping may have written its own
++        std::string ver, parts, err;
++        const nano::OtaUnpackStatus st = nanoseam::updatePrepare(zip, stale, [this](int p) {
++            mOtaProgress.store(p);
++            FrameFlag::wakeThrottled();
++        });
++        if (st.result == nano::OtaUnpackResult::NoSpace) {
++            char b[256];
++            snprintf(b, sizeof(b), trDyn("Not enough space to verify the update: %s needed, %s free."),
++                     humanSize(st.needBytes).c_str(), humanSize(st.freeBytes).c_str());
++            err = b;
++        } else if (st.result == nano::OtaUnpackResult::Invalid && !st.error.empty()) {
++            err = trDyn(st.error.c_str());   // Linux: a whole file, but for another device
++        }
++        const bool ok = st.result == nano::OtaUnpackResult::Ok &&
++                        peekOtaManifest(nanoseam::updatePackageDir(), ver, parts);
++        bool publish;
++        {
++            std::lock_guard<std::mutex> lk(mOtaMutex);
++            publish = myGen == mOtaGen;
++            if (publish) {
++                mOtaPeekVersion = ver;
++                mOtaPeekParts = parts;
++                mOtaError = err;
++                mOtaWorkerOk = ok;
++                mOtaWorkerDone = true;
++            }
++        }
++        if (!publish || !ok) nanoseam::updateDropPrepared();
++        if (publish) FrameFlag::wake();   // otaFlowTick shows it on the next frame
+     }).detach();
+ }
+ 
+@@ -352,20 +563,22 @@ void NanoMenu::otaBrowseConfirm() {
+     // Keep the confirm body short: the DSi message box only fits ~4 lines before it marquee-scrolls
+     // (which crowds the title). The "do not turn off the power" warning lives on the flasher's own
+     // FLASHING screen, so it is not repeated here.
+-    std::string body = "Version " + ver + "\n";
++    std::string body = otaFmt(trDyn("Version %s"), ver) + "\n";
+     if (!parts.empty()) body += parts + "\n";
+-    body += "Install now? The system will restart.";
++    body += trDyn("Install now? The system will restart.");
+     otaSetDialog("System Update", body,
+                  std::vector<std::string>{"Cancel", "Install"}, /*confirm*/3, 0);
+ }
+ 
+-// Entry from the "System Update" method chooser (option 0 = Internet, 1 = Storage Media).
++// Entry from the "System Update" method chooser (option 0 = Internet, 1 = Storage Media). With
++// online updates off (nano::kOnlineOtaEnabled) the chooser is skipped and every entry is Storage
++// Media.
+ void NanoMenu::startOtaFlow(bool internet) {
+-    if (!internet) {
++    if (!internet || !nano::kOnlineOtaEnabled) {
+         // Update via Storage Media: browse + confirm ENTIRELY inside nano (nano keeps the
+         // DRM panel); we hand off to the flasher only when the user commits to Install. Drop
+-        // any stale online package so a later handoff can't auto-flash the wrong thing.
+-        system("/system/bin/rm -rf /data/gammaos_ota/package >/dev/null 2>&1");
++        // any stale package so a later handoff can't auto-flash the wrong thing.
++        otaDropUnpackedAsync();
+         otaBrowseInit();
+         return;
+     }
+@@ -384,9 +597,10 @@ void NanoMenu::startOtaFlow(bool internet) {
+     otaSetDialog("System Update", "Checking for the latest system software...",
+                  std::vector<std::string>(), /*info*/0, 0);
+ 
+-    std::thread([this, myGen]() {
++    std::thread([this, running = mWorkerExit.enter(), myGen]() {
+         nano::OtaUpdateInfo info;
+-        bool ok = nano::otaCheckForUpdate(info);
++        bool ok = nanoseam::updateCheckOnline(info);
++        if (mWorkerExit.quitting()) return;   // ~NanoMenu
+         std::lock_guard<std::mutex> lk(mOtaMutex);
+         if (myGen != mOtaGen) return;   // superseded or cancelled: publish nothing
+         mOtaAvail = info.available;
+@@ -395,9 +609,10 @@ void NanoMenu::startOtaFlow(bool internet) {
+         mOtaFilename = info.filename;
+         mOtaSize = info.size;
+         mOtaCurrentVer = info.currentVersion;
+-        mOtaError = info.error;
++        mOtaError = otaErrorShown(info.error);
+         mOtaWorkerOk = ok;
+         mOtaWorkerDone = true;
++        FrameFlag::wake();   // otaFlowTick shows it on the next frame
+     }).detach();
+ }
+ 
+@@ -411,6 +626,24 @@ void NanoMenu::otaFlowTick() {
+         return;
+     }
+ 
++    if (mOtaStage == OTA_BOARD_STOP) {
++        boardStopTick();
++        return;
++    }
++
++    if (mOtaStage == OTA_RESTARTING) {
++        // Still here: the restart was not carried out (Linux's session was itself starting again, say).
++        // This screen has no buttons, so it is asked for again, as boardStopTick's power-off is. The
++        // session ignores a second request while its shutdown runs.
++        const int64_t now = android::uptimeMillis();
++        if (now - sRestartAskedMs >= kRestartRetryMs) {
++            sRestartAskedMs = now;
++            ALOGW("NanoMenu: the restart into the update did not happen: asking again");
++            prepareShutdown("reboot");
++        }
++        return;
++    }
++
+     if (mOtaStage == OTA_CHECKING) {
+         bool done = false, ok = false, avail = false;
+         std::string ver, cur, err;
+@@ -431,20 +664,23 @@ void NanoMenu::otaFlowTick() {
+         if (!done) return;
+         if (!ok) {
+             mOtaStage = OTA_ERROR;
+-            std::string b = "Could not check for updates.";
++            std::string b = trDyn("Could not check for updates.");
+             if (!err.empty()) b += "\n" + err;
+             otaSetDialog("System Update", b, std::vector<std::string>{"OK"}, 0, 0);
+         } else if (!avail) {
+             mOtaStage = OTA_UPTODATE;
+-            std::string b = "The system software is up to date.";
+-            if (!cur.empty()) b += "\nVersion " + cur + ".";
++            std::string b = trDyn("The system software is up to date.");
++            if (!cur.empty()) b += "\n" + otaFmt(trDyn("Version %s."), cur);
+             otaSetDialog("System Update", b, std::vector<std::string>{"OK"}, 0, 0);
+         } else {
+             mOtaStage = OTA_AVAIL;
+-            std::string b = "System software version " + ver;
+-            if (sz > 0) b += " (" + humanSize(sz) + ")";
+-            b += " is available.\nInstall now? The system will restart.\n"
+-                 "Do not turn off the power during the update.";
++            std::string v = ver;
++            if (sz > 0) v += " (" + humanSize(sz) + ")";
++            std::string b = otaFmt(trDyn("System software version %s is available."), v);
++            b += "\n";
++            b += trDyn("Install now? The system will restart.");
++            b += "\n";
++            b += trDyn("Do not turn off the power during the update.");
+             otaSetDialog("System Update", b,
+                          std::vector<std::string>{"Cancel", "Install"}, /*confirm*/3, 0);
+         }
+@@ -453,10 +689,7 @@ void NanoMenu::otaFlowTick() {
+ 
+     if (mOtaStage == OTA_DOWNLOADING) {
+         const int pct = mOtaProgress.load();
+-        char body[128];
+-        snprintf(body, sizeof(body),
+-                 "Downloading update...  %d%%\nDo not turn off the power.", pct);
+-        mPs3DlgBody = body;
++        mPs3DlgBody = otaDownloadingBody(pct);
+         mDisplayDirty = true;
+         bool done = false, ok = false;
+         std::string err;
+@@ -471,10 +704,10 @@ void NanoMenu::otaFlowTick() {
+         }
+         if (!done) return;
+         if (ok) {
+-            otaStartFlash("/data/gammaos_ota/package");   // pre-stage + "Preparing" screen
++            otaStartFlash(nanoseam::updateDownloadedPackage());   // pre-stage + "Preparing" screen
+         } else {
+             mOtaStage = OTA_ERROR;
+-            std::string b = "Download failed.";
++            std::string b = trDyn("Download failed.");
+             if (!err.empty()) b += "\n" + err;
+             otaSetDialog("System Update", b, std::vector<std::string>{"OK"}, 0, 0);
+         }
+@@ -491,9 +724,7 @@ void NanoMenu::otaFlowTick() {
+         if (!done) return;
+         if (!ok || mOtaBrowseFiles.empty()) {
+             mOtaStage = OTA_ERROR;
+-            otaSetDialog("System Update",
+-                         "No update packages were found.\n"
+-                         "Copy a GammaOS update .zip to the root of your storage and try again.",
++            otaSetDialog("System Update", nanoseam::updateNotFoundText(),   // names the platform's files
+                          std::vector<std::string>{"OK"}, 0, 0);
+         } else {
+             otaBrowseShowList();   // publish the discovered *.zip list as the chooser dialog
+@@ -503,21 +734,26 @@ void NanoMenu::otaFlowTick() {
+ 
+     if (mOtaStage == OTA_BROWSE_PEEK) {
+         bool done = false, ok = false;
+-        std::string ver, parts;
++        std::string err;
+         {
+             std::lock_guard<std::mutex> lk(mOtaMutex);
+             if (mOtaWorkerDone) {
+                 done = true; mOtaWorkerDone = false; ok = mOtaWorkerOk;
+-                ver = mOtaPeekVersion; parts = mOtaPeekParts;
++                err = mOtaError;
+             }
+         }
+-        if (!done) return;
++        if (!done) {
++            const std::string body = otaCopyingBody(mOtaProgress.load());
++            if (body != mPs3DlgBody) { mPs3DlgBody = body; mDisplayDirty = true; }
++            return;
++        }
+         if (ok) {
+             otaBrowseConfirm();
+         } else {
+             mOtaStage = OTA_ERROR;
+             otaSetDialog("System Update",
+-                         "Could not read the update package.\nThe file may be incomplete or invalid.",
++                         !err.empty() ? err
++                                      : std::string("Could not read the update package.\nThe file may be incomplete or invalid."),
+                          std::vector<std::string>{"OK"}, 0, 0);
+         }
+         return;
+@@ -526,25 +762,40 @@ void NanoMenu::otaFlowTick() {
+     if (mOtaStage == OTA_PREPARING) {
+         // The flasher is staging in the background; keep the panel on "Preparing... X%" (real
+         // progress) until it signals it is ready to take the panel, then release DRM + exit.
+-        if (property_get_bool("sys.gammaos.ota.staged", false)) {
++        // (Linux: thimsy-update writes the spare halves; once they read back, Nano restarts the
++        // device and boot.cmd tries the new system.)
++        int pct = 0;
++        std::string err;
++        const nanoseam::UpdateStageState st = nanoseam::updateStageState(&pct, &err);
++        if (st == nanoseam::UpdateStageState::Failed) {
++            ALOGW("NanoMenu: the system update failed: %s", err.c_str());
++            mOtaStage = OTA_ERROR;
++            std::string b = trDyn("The update could not be installed. The system was not changed.");
++            if (!err.empty()) b += "\n" + std::string(trDyn(err.c_str()));
++            otaSetDialog("System Update", b, std::vector<std::string>{"OK"}, 0, 0);
++            return;
++        }
++        if (st == nanoseam::UpdateStageState::Ready) {
++            if (!nanoseam::updateFinish()) {
++                ALOGI("NanoMenu: system update ready - restarting into it");
++                mOtaStage = OTA_RESTARTING;
++                otaSetDialog("System Update", trDyn("Restarting to finish the update...\nDo not turn off the power."),
++                             std::vector<std::string>(), /*info*/0, 0);
++                sRestartAskedMs = android::uptimeMillis();
++                prepareShutdown("reboot");   // the menu's own Restart path: games save, then the reboot
++                return;
++            }
+             ALOGI("NanoMenu: OTA staged - releasing DRM + exiting to hand the panel to the flasher");
+             drmStop();   // clean DROP_MASTER on the render thread (app-launch handoff pattern)
+             // From here the flasher stops the framework, so nothing can suspend the device; drop the
+             // named wakelock so it does not outlive this process.
+             if (mOtaWakeLockHeld) {
+-                int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
+-                if (wl >= 0) { ssize_t n = write(wl, "nano_ota", 8); (void)n; close(wl); }
++                nanoseam::updateHoldAwake(false);
+                 mOtaWakeLockHeld = false;
+             }
+             _exit(0);
+         }
+-        int pct = property_get_int32("sys.gammaos.ota.stageprog", 0);
+-        if (pct < 0) pct = 0;
+-        if (pct > 100) pct = 100;
+-        char body[96];
+-        snprintf(body, sizeof(body),
+-                 "Preparing update...  %d%%\nDo not turn off the power.", pct);
+-        mPs3DlgBody = body;
++        mPs3DlgBody = otaPreparingBody(pct);
+         mDisplayDirty = true;
+         return;
+     }
+@@ -568,45 +819,51 @@ bool NanoMenu::otaDialogAccept() {
+                     std::lock_guard<std::mutex> lk(mOtaMutex);
+                     myGen = ++mOtaGen;
+                     mOtaWorkerDone = false;
++                    mOtaError.clear();   // the check's own is not the download's
+                     info.available = true;
+                     info.version = mOtaVersion;
+                     info.url = mOtaUrl;
+                     info.filename = mOtaFilename;
+                     info.size = mOtaSize;
+                 }
+-                otaSetDialog("System Update",
+-                             "Downloading update...  0%\nDo not turn off the power.",
++                otaSetDialog("System Update", otaDownloadingBody(0),
+                              std::vector<std::string>(), /*info*/0, 0);
+-                std::thread([this, myGen, info]() {
+-                    bool ok = nano::otaDownloadAndStage(info,
++                std::thread([this, running = mWorkerExit.enter(), myGen, info]() {
++                    bool ok = nanoseam::updateDownload(info,
+                         [this](int p, const char* /*phase*/) { mOtaProgress.store(p); });
++                    if (mWorkerExit.quitting()) return;   // ~NanoMenu
+                     std::lock_guard<std::mutex> lk(mOtaMutex);
+                     if (myGen != mOtaGen) return;   // superseded or cancelled
+-                    if (!ok && mOtaError.empty()) mOtaError = "Download failed";
++                    if (!ok && mOtaError.empty()) mOtaError = trDyn("Download failed");
+                     mOtaWorkerOk = ok;
+                     mOtaWorkerDone = true;
++                    FrameFlag::wake();   // otaFlowTick shows it on the next frame
+                 }).detach();
+             } else {   // "Cancel"
+                 otaEndFlow();
+             }
+             return true;
+         case OTA_BROWSE:
+-            // A on a file in the list: peek that package's manifest (mPs3DlgSel = file index).
+-            if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)mOtaBrowseFiles.size()) {
++            // A on a file in the list: peek that package's manifest (mPs3DlgSel = file index). The scan's
++            // dialog has no options: A there picks nothing, though the worker may just have filled the list.
++            if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)mPs3DlgOptions.size() &&
++                mPs3DlgSel < (int)mOtaBrowseFiles.size()) {
+                 mOtaSelectedZip = mOtaBrowseFiles[mPs3DlgSel].path;
+                 otaBrowseSelect();
+             }
+             return true;
+         case OTA_BROWSE_CONFIRM:
+-            if (mPs3DlgSel == 1) {   // "Install": commit + hand off the chosen package to the flasher
+-                otaStartFlash(mOtaSelectedZip.c_str());   // pre-stage + "Preparing" screen
++            if (mPs3DlgSel == 1) {   // "Install": hand the private copy (never the original) to the flasher
++                otaStartFlash(nanoseam::updatePackageDir());   // pre-stage + "Preparing" screen
+             } else {                 // "Cancel": go back to the package list
+                 otaBrowseShowList();
+             }
+             return true;
++        case OTA_BROWSE_PEEK:        // the copying dialog's only button is Cancel
++            otaCancelCopy();
++            return true;
+         case OTA_CHECKING:
+         case OTA_DOWNLOADING:
+-        case OTA_BROWSE_PEEK:
+         default:
+             // A worker is running; swallow the accept (there is nothing to confirm).
+             return true;
+@@ -618,22 +875,15 @@ bool NanoMenu::otaDialogAccept() {
+ // progress (sys.gammaos.ota.stageprog) so the panel is NEVER black. When the flasher signals it is
+ // staged + ready to take the panel (sys.gammaos.ota.staged=1), the OTA_PREPARING tick releases DRM
+ // (drmStop, mirroring the app-launch handoff) and exits, and the flasher takes over with its own
+-// progress - no black gap, no surfaceflinger restart.
++// progress - no black gap, no surfaceflinger restart. The properties and their order are the
++// firmware Updater's (platform/firmware/Updater.cpp, updateStage); Linux hands the file to
++// thimsy-session instead (platform/linux/Updater.cpp).
+ void NanoMenu::otaStartFlash(const char* pkg) {
+     const char* theme = mNdsTheme ? "dsi" : (mPs3Xmb ? "ps3" : "");
+-    property_set("sys.gammaos.ota.theme", theme);
+-    property_set("sys.gammaos.ota.package", pkg ? pkg : "");
+-    property_set("sys.gammaos.ota.autoinstall", "1");
+-    property_set("sys.gammaos.ota.stageprog", "0");
+-    property_set("sys.gammaos.ota.staged", "");
+-    sync();
+     mOtaStage = OTA_PREPARING;
+-    otaSetDialog("System Update", "Preparing update...  0%\nDo not turn off the power.",
++    otaSetDialog("System Update", otaPreparingBody(0),
+                  std::vector<std::string>(), /*info*/0, 0);
+-    // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
+-    // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
+-    // flasher stages without touching the display and waits for nano to release DRM before drawing.
+-    property_set("sys.gammaos.ota.prestage", "1");
++    nanoseam::updateStage(theme, pkg);
+     ALOGI("NanoMenu: OTA prepare (theme='%s' pkg='%s') - flasher pre-staging in background",
+           theme, pkg ? pkg : "");
+ }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 index afbd4bb49c5..e266102303f 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
@@ -34616,7 +35433,7 @@ index 00000000000..ab190435a76
 +}  // namespace menurows
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..ab39c2be90d 100644
+index bc837715d76..9d0fdc81f65 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 @@ -18,20 +18,34 @@
@@ -35363,7 +36180,7 @@ index bc837715d76..ab39c2be90d 100644
  }
  
  // Lazy per-ROM cover texture. The decode is now ASYNC (saRequestArt): the first
-@@ -721,18 +1010,64 @@ void NanoMenu::saDrainArt() {
+@@ -721,18 +1010,65 @@ void NanoMenu::saDrainArt() {
  // scraperFreeBoxart().
  GLuint NanoMenu::romBoxartTex(const std::string& romPath, float* outAR) {
      auto it = mRomBoxartCache.find(romPath);
@@ -35420,10 +36237,11 @@ index bc837715d76..ab39c2be90d 100644
 -        if (e && !e->box.empty()) saRequestArt(e->box, 256, SA_BOX, romPath);
 +        std::string box = e ? e->box : std::string();
 +        if (box.empty() && romPath.size() > 4 && romPath.compare(romPath.size() - 4, 4, ".app") == 0) {
-+            // An Android game with no cover of its own: the icon the Android Games helper saved,
-+            // which may have arrived since the last look.
++            // An Android game with no cover of Nano's: ES-DE's, else the icon the Android Games helper
++            // saved. Either may have arrived since the last look.
 +            esdeForgetGameMedia(romPath);
 +            box = esdeGameMediaPath(romPath, "cover");
++            if (box.empty()) box = androidGameIcon(romPath, "cover");
 +        }
 +        if (!box.empty()) saRequestArt(box, esde ? std::min(720, std::min(mWidth, mHeight)) : 256, SA_BOX, romPath);
      }
@@ -35432,7 +36250,7 @@ index bc837715d76..ab39c2be90d 100644
      if (outAR) *outAR = 1.0f;
      return 0;
  }
-@@ -756,12 +1091,18 @@ void NanoMenu::scraperPollReload() {
+@@ -756,12 +1092,18 @@ void NanoMenu::scraperPollReload() {
      if (property_get("sys.gammaos.nano.scrape_reload", tok, "") <= 0 || !tok[0]) return;
      if (mScrapeReloadToken == tok) return;         // already handled this token
      mScrapeReloadToken = tok;
@@ -35451,7 +36269,7 @@ index bc837715d76..ab39c2be90d 100644
  
      // Drop all live scraper textures so covers/fanart re-decode from the new files.
      scraperFreeBoxart();
-@@ -769,22 +1110,23 @@ void NanoMenu::scraperPollReload() {
+@@ -769,22 +1111,23 @@ void NanoMenu::scraperPollReload() {
      if (mPs3DlgFanTex) { glDeleteTextures(1, &mPs3DlgFanTex); mPs3DlgFanTex = 0; }
  
      // Re-apply titles so renamed/newly-scraped games show their name immediately.
@@ -35480,7 +36298,7 @@ index bc837715d76..ab39c2be90d 100644
                    (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()
                     && mPs3Cats[mPs3CatIdx].name == "Game");
      if (!inGame && (!mRomBoxartCache.empty() || mFanartTex || mNdsFanTex || mSaDecStarted.load()))
-@@ -843,55 +1185,29 @@ void NanoMenu::scraperStorageTick() {
+@@ -843,55 +1186,29 @@ void NanoMenu::scraperStorageTick() {
      scraperFreeBoxart();
      if (mPs3DlgBoxTex) { glDeleteTextures(1, &mPs3DlgBoxTex); mPs3DlgBoxTex = 0; mPs3DlgBoxW = mPs3DlgBoxH = 0; }
      if (mPs3DlgFanTex) { glDeleteTextures(1, &mPs3DlgFanTex); mPs3DlgFanTex = 0; }
@@ -35544,7 +36362,7 @@ index bc837715d76..ab39c2be90d 100644
      if (dst == mScrapeCacheDir) { photoShowBanner(trDyn("Boxart folder unchanged")); return; }
      if (mScrapeRunning || !mScrapeMoveDst.empty()) { photoShowBanner(trDyn("Scraper is busy")); return; }
      struct stat st = {};
-@@ -923,11 +1239,12 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
+@@ -923,11 +1240,12 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
          const bool fanHere = kv.second.fan.compare(0, prefix.size(), prefix) == 0;
          if (boxHere || fanHere) entries.push_back(kv);
      }
@@ -35560,7 +36378,7 @@ index bc837715d76..ab39c2be90d 100644
      mScrapeProgActive = true;
      mScrapeDoneFlag = false;
      mScrapeCancel = false;
-@@ -943,15 +1260,52 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
+@@ -943,15 +1261,52 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
  void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                      std::string src, std::string dst) {
      const std::string prefix = src + "/";
@@ -35616,7 +36434,7 @@ index bc837715d76..ab39c2be90d 100644
          if (ok) { mScrapeHits++; p = np; }
          else { mScrapeFail++; if (mScrapeError.empty()) mScrapeError = trDyn("Some files could not be moved."); }
      };
-@@ -968,7 +1322,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -968,7 +1323,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
      }
      std::lock_guard<std::mutex> lk(mScrapeMutex);
      mScrapeRunning = false;
@@ -35625,7 +36443,7 @@ index bc837715d76..ab39c2be90d 100644
  }
  
  // Game Systems editor > Clear Boxart: delete the covers, fanart and manifest entries of every
-@@ -976,7 +1330,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -976,7 +1331,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
  // live textures so the generic icons come back at once. Title overrides are not touched.
  void NanoMenu::gsClearSystemArt(int sysIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -35634,7 +36452,7 @@ index bc837715d76..ab39c2be90d 100644
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          photoShowBanner(trDyn("Boxart folder is not available"));
          return;
-@@ -984,11 +1338,13 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -984,11 +1339,13 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
      static const char* const kAliases[] = {
          "/storage/emulated/0", "/data/media/0", "/sdcard", "/storage/self/primary" };
      int cleared = 0;
@@ -35650,7 +36468,7 @@ index bc837715d76..ab39c2be90d 100644
          mScrapeIndex.erase(it);
          cleared++;
      };
-@@ -1002,21 +1358,22 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -1002,21 +1359,22 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
              }
          }
          // A cover file may exist without a manifest entry (interrupted scrape); remove it too.
@@ -35678,7 +36496,7 @@ index bc837715d76..ab39c2be90d 100644
      ALOGI("scraper: cleared art for %d games in %s", cleared, mXmbSystems[sysIdx].name.c_str());
  }
  
-@@ -1024,35 +1381,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -1024,35 +1382,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
  // Per-system credential / engine resolution (global Settings + per-system
  // override). Empty per-system fields inherit the global value.
  // ---------------------------------------------------------------------------
@@ -35715,7 +36533,7 @@ index bc837715d76..ab39c2be90d 100644
      if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) {
          const XmbSystem& s = mXmbSystems[sysIdx];
          if (!s.scrapeUser.empty()) c.ssUser = s.scrapeUser;   // account override
-@@ -1062,6 +1392,17 @@ nanoscraper::Credentials NanoMenu::scraperCredsFor(int sysIdx) {
+@@ -1062,6 +1393,17 @@ nanoscraper::Credentials NanoMenu::scraperCredsFor(int sysIdx) {
      return c;
  }
  
@@ -35733,7 +36551,7 @@ index bc837715d76..ab39c2be90d 100644
  nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Credentials& cred) {
      (void)cred;
      std::string eng;
-@@ -1084,16 +1425,27 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
+@@ -1084,16 +1426,27 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
  // launches the worker.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
@@ -35762,7 +36580,7 @@ index bc837715d76..ab39c2be90d 100644
      for (int sysIdx : sysIdxs) {
          if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) continue;
          const XmbSystem& s = mXmbSystems[sysIdx];
-@@ -1105,41 +1457,83 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1105,41 +1458,83 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                               ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                               : !cred.tgdbKey.empty();
@@ -35864,7 +36682,7 @@ index bc837715d76..ab39c2be90d 100644
  
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          // The boxart folder (SD card) is not mounted, or its index could not be read: downloading
-@@ -1147,22 +1541,51 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1147,22 +1542,51 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          mScrapeError = scraperDirAvailable() ? trDyn("The boxart index could not be read.")
                                               : trDyn("Boxart folder is not available. Insert the SD card or pick another folder.");
          mScrapeTotal = 0;
@@ -35924,7 +36742,7 @@ index bc837715d76..ab39c2be90d 100644
  }
  
  void NanoMenu::scrapeAllSystems() {
-@@ -1184,7 +1607,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
+@@ -1184,7 +1608,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
  // existing worker + progress modal.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOverride) {
@@ -35933,7 +36751,7 @@ index bc837715d76..ab39c2be90d 100644
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      scraperEnsureLoaded();
      mkdir(mScrapeCacheDir.c_str(), 0700);
-@@ -1197,6 +1620,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1197,6 +1621,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
  
      std::vector<ScrapeJob> jobs;
      bool anyConfigured = false;
@@ -35941,7 +36759,7 @@ index bc837715d76..ab39c2be90d 100644
      if (s.enabled) {
          nanoscraper::Credentials cred = scraperCredsFor(sysIdx);
          nanoscraper::Engine eng = scraperEngineFor(sysIdx, cred);
-@@ -1204,6 +1628,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1204,6 +1629,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
              bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                                   ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                                   : !cred.tgdbKey.empty();
@@ -35950,7 +36768,7 @@ index bc837715d76..ab39c2be90d 100644
              if (haveCreds) {
                  anyConfigured = true;
                  nanoscraper::PlatformIds plat =
-@@ -1211,6 +1637,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1211,6 +1638,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  const std::string& rom = s.roms[romIdx];
                  ScrapeJob j;
                  j.romPath = rom;
@@ -35961,7 +36779,7 @@ index bc837715d76..ab39c2be90d 100644
                  j.displayName = (romIdx < (int)s.displayNames.size()) ? s.displayNames[romIdx] : rom;
                  j.sysName = s.name;
                  // A one-off custom search name (user typed it for this scrape only) wins over the
-@@ -1218,86 +1648,95 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1218,86 +1649,95 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  if (!queryOverride.empty()) j.queryName = queryOverride;
                  else if (const std::string* ov = romNameOverrideFor(rom)) j.queryName = *ov;
                  j.engine = (int)eng;
@@ -36111,7 +36929,7 @@ index bc837715d76..ab39c2be90d 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1305,48 +1744,143 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
+@@ -1305,48 +1745,143 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
  // frame from the main loop; cheap when idle.
  // ---------------------------------------------------------------------------
  void NanoMenu::scraperDrainResults() {
@@ -36272,7 +37090,7 @@ index bc837715d76..ab39c2be90d 100644
      if (done) {
          // Worker finished: keep the summary on screen, the modal closes on B/enter.
          mDisplayDirty = true;
-@@ -1354,10 +1888,442 @@ void NanoMenu::scraperDrainResults() {
+@@ -1354,10 +1889,444 @@ void NanoMenu::scraperDrainResults() {
  }
  
  void NanoMenu::scraperCancel() {
@@ -36609,7 +37427,7 @@ index bc837715d76..ab39c2be90d 100644
 +        mScrapeWhat = ended ? std::string() : p.what;
 +        mScrapeBps = ended ? 0.0 : p.bps;
 +        if (!p.status.empty() && mScrapeStatus != trDyn("Cancelling...")) mScrapeStatus = p.status;
-+        if (!p.error.empty()) mScrapeError = scrapeErrorText(p.error);
++        mScrapeError = p.error.empty() ? std::string() : scrapeErrorText(p.error);   // it can go again: ScrapeReason
 +        if (died) mScrapeError = trDyn("The scrape stopped before it finished.");
 +    }
 +    mScrapeWasCancelled = p.cancelled;
@@ -36629,9 +37447,11 @@ index bc837715d76..ab39c2be90d 100644
 +    mScrapeDoneFlag = true; FrameFlag::wake();
 +    mScrapeBusyNote = false;
 +    if (!mScrapeProgActive) {   // carried on in the background: say how it ended
-+        char msg[200];
++        char msg[512];   // a reason in Thai takes over 200 bytes
 +        if (died) snprintf(msg, sizeof(msg), trDyn("Scrape stopped: %d with art, %d not found"), p.hits, p.fail);
 +        else if (p.cancelled) snprintf(msg, sizeof(msg), trDyn("Scrape cancelled: %d with art"), p.hits);
++        // Nothing came and the service says why (no connection, a used-up quota): the games are not
++        // "not found". As the scraper's own window shows it (renderScrapeProgress).
 +        else if (p.hits == 0 && !p.error.empty()) snprintf(msg, sizeof(msg), "%s", scrapeErrorText(p.error).c_str());
 +        else if (p.total == 0) snprintf(msg, sizeof(msg), "%s", trDyn("Scrape finished"));
 +        else snprintf(msg, sizeof(msg), trDyn("Scrape finished: %d with art, %d not found"), p.hits, p.fail);
@@ -36715,7 +37535,7 @@ index bc837715d76..ab39c2be90d 100644
  // ---------------------------------------------------------------------------
  // Progress / result modal. Centered panel over a dim backdrop. While running it
  // shows the live count + current game; when done a summary. Dismissed by the
-@@ -1368,11 +2334,14 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1368,11 +2337,14 @@ void NanoMenu::renderScrapeProgress() {
      const float W = (float)mWidth, H = (float)mHeight;
      float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
  
@@ -36732,7 +37552,7 @@ index bc837715d76..ab39c2be90d 100644
      }
  
      // Theme the modal chrome to match the active home instead of always showing the XMB-style
-@@ -1420,44 +2389,112 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1420,44 +2392,112 @@ void NanoMenu::renderScrapeProgress() {
          float w = measureText(s, scale);
          drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
      };
@@ -38407,7 +39227,7 @@ index 6a4a89c92ff..1ff12983be9 100644
 +
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
-index f9a33380b54..3aba21f2cd2 100644
+index f9a33380b54..863382862ec 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 @@ -33,6 +33,7 @@
@@ -40020,7 +40840,7 @@ index f9a33380b54..3aba21f2cd2 100644
  std::string NanoMenu::buildNetStatusBody() {
      std::string ssid; bool connected = false;
      {
-@@ -1468,18 +1282,7 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1468,23 +1282,15 @@ std::string NanoMenu::buildNetStatusBody() {
          ssid = mWifiSsid;
          connected = (mWifiLevel == kWifiLevel_Connected);
      }
@@ -40036,11 +40856,22 @@ index f9a33380b54..3aba21f2cd2 100644
 -    std::string gw, dns, dns2;
 -    if (connected) netGwDnsFromDumpsys(gw, dns, dns2);
 -    std::string mac = netTrim(runCmd("cat /sys/class/net/wlan0/address 2>/dev/null"));
-+    auto [ip, gw, dns, dns2, mac] = nanoplat::get().net->wifiAddresses(connected);
++    nanoplat::Network::WifiAddresses net = nanoplat::get().net->wiredAddresses();
++    const bool wired = !net.ip.empty();
++    if (!wired) net = nanoplat::get().net->wifiAddresses(connected);
++    auto [ip, gw, dns, dns2, mac] = net;
      auto orDash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
      std::string body;
-     body += std::string(trDyn("Connection Method")) + "  " + trDyn("Wireless (Wi-Fi)") + "\n";
-@@ -1494,7 +1297,10 @@ std::string NanoMenu::buildNetStatusBody() {
+-    body += std::string(trDyn("Connection Method")) + "  " + trDyn("Wireless (Wi-Fi)") + "\n";
+-    body += std::string(trDyn("Connection Status")) + "  " + (connected ? trDyn("Connected") : trDyn("Not connected")) + "\n";
+-    body += std::string(trDyn("SSID")) + "  " + orDash(connected ? ssid : std::string("")) + "\n";
++    body += std::string(trDyn("Connection Method")) + "  " + trDyn(wired ? "Wired Connection" : "Wireless (Wi-Fi)") + "\n";
++    body += std::string(trDyn("Connection Status")) + "  " + (wired || connected ? trDyn("Connected") : trDyn("Not connected")) + "\n";
++    if (!wired) body += std::string(trDyn("SSID")) + "  " + orDash(connected ? ssid : std::string("")) + "\n";
+     body += std::string(trDyn("IP Address")) + "  " + orDash(ip) + "\n";
+     body += std::string(trDyn("Default Gateway")) + "  " + orDash(gw) + "\n";
+     body += std::string(trDyn("Primary DNS")) + "  " + orDash(dns) + "\n";
+@@ -1494,7 +1300,10 @@ std::string NanoMenu::buildNetStatusBody() {
  }
  
  // System Settings -> System Information: the real device facts (build/version,
@@ -40052,7 +40883,7 @@ index f9a33380b54..3aba21f2cd2 100644
  std::string NanoMenu::buildSysInfoBody() {
      char buf[PROPERTY_VALUE_MAX];
      auto prop = [&](const char* key, const char* def) -> std::string {
-@@ -1505,101 +1311,97 @@ std::string NanoMenu::buildSysInfoBody() {
+@@ -1505,101 +1314,97 @@ std::string NanoMenu::buildSysInfoBody() {
  
      std::string model = prop("ro.product.model", "");
      if (model.empty()) model = prop("ro.product.vendor.model", "");
@@ -40217,7 +41048,7 @@ index f9a33380b54..3aba21f2cd2 100644
              if (!ip.empty() || validated) break;
              nap(500);
          }
-@@ -1611,8 +1413,7 @@ void NanoMenu::startNetTest() {
+@@ -1611,8 +1416,7 @@ void NanoMenu::startNetTest() {
          bool inet = validated;
          for (int t = 0; t < 16 && haveIp && alive() && !inet; t++) {
              nap(700);
@@ -40227,7 +41058,7 @@ index f9a33380b54..3aba21f2cd2 100644
          }
          if (!alive()) return;
          // 3. Name resolution - Android's validation probe resolves a hostname over
-@@ -1626,9 +1427,17 @@ void NanoMenu::startNetTest() {
+@@ -1626,9 +1430,17 @@ void NanoMenu::startNetTest() {
                          + L3 + (dnsOk ? trDyn("Succeeded") : trDyn("Failed")) + "\n"
                          + "\n" + trDyn("IP Address") + "  "
                          + (!ip.empty() ? ip : (haveIp ? std::string("(IPv6)") : std::string("-"))) + "\n";
@@ -40248,7 +41079,7 @@ index f9a33380b54..3aba21f2cd2 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1642,21 +1451,14 @@ void NanoMenu::openBtScreen() {
+@@ -1642,21 +1454,14 @@ void NanoMenu::openBtScreen() {
      // `dumpsys bluetooth_manager` is slow (sometimes > 500 ms) so we
      // never run it inline. Show a loading state and let the scan
      // thread populate the list.
@@ -40273,7 +41104,7 @@ index f9a33380b54..3aba21f2cd2 100644
      if (!mSettingsNavStack.empty()) {
          mMenuState = MENU_SETTINGS;
      } else {
-@@ -1666,160 +1468,60 @@ void NanoMenu::closeBtScreen() {
+@@ -1666,160 +1471,60 @@ void NanoMenu::closeBtScreen() {
  }
  
  void NanoMenu::refreshBtList() {
@@ -40473,7 +41304,7 @@ index f9a33380b54..3aba21f2cd2 100644
      mDisplayDirty = true;
  }
  
-@@ -1827,8 +1529,7 @@ void NanoMenu::discoverBtDevices() {
+@@ -1827,8 +1532,7 @@ void NanoMenu::discoverBtDevices() {
      // `gammaos-net bt scan` blocks until discovery finishes or the
      // timeout elapses (~8 s by default). Must NOT run on the UI thread;
      // callers go through startBtDiscoveryAsync() which spawns a thread.
@@ -40483,7 +41314,7 @@ index f9a33380b54..3aba21f2cd2 100644
      // Merge into the live list: update existing entries in place so
      // their connected state isn't clobbered, and append new ones.
      std::lock_guard<std::mutex> lk(mBtListMutex);
-@@ -1849,7 +1550,8 @@ void NanoMenu::discoverBtDevices() {
+@@ -1849,7 +1553,8 @@ void NanoMenu::discoverBtDevices() {
      mDisplayDirty = true;
  }
  
@@ -40493,7 +41324,7 @@ index f9a33380b54..3aba21f2cd2 100644
      // Populate the list immediately (runs on this background thread,
      // so the UI stays responsive).
      refreshBtList();
-@@ -1857,70 +1559,64 @@ void NanoMenu::btScanThreadFunc() {
+@@ -1857,70 +1562,64 @@ void NanoMenu::btScanThreadFunc() {
      // that transition from Paired to Connected after a reconnect appear
      // quickly. Real inquiry (ACL discovery) is a separate, heavier
      // path driven by startBtDiscoveryAsync().
@@ -40595,7 +41426,7 @@ index f9a33380b54..3aba21f2cd2 100644
  }
  
  void NanoMenu::pairBtDevice(const std::string& mac) {
-@@ -1929,9 +1625,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1929,9 +1628,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
      // variants (the set Settings' BluetoothPairingController handles
      // without user input). Classic gamepads / headsets typically use
      // just-works or 0000, so this works without any extra UI from us.
@@ -40606,7 +41437,7 @@ index f9a33380b54..3aba21f2cd2 100644
      mDisplayDirty = true;
      // createBond() blocks for up to ~30 s on the pairing confirmation,
      // so run it on a thread and refresh the list when it resolves so
-@@ -1951,62 +1645,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1951,62 +1648,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
                  for (auto& d : mBtEntries) if (d.address == macCopy && d.bonded) { ok = true; break; }
              }
          } else {
@@ -40683,7 +41514,7 @@ index f9a33380b54..3aba21f2cd2 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2019,54 +1681,104 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
+@@ -2019,54 +1684,104 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
  // ---------------------------------------------------------------------------
  void NanoMenu::btWizRefreshBondedAsync() {
      if (mBtWizToggling) return;   // a radio toggle owns the state until it settles
@@ -40816,7 +41647,7 @@ index f9a33380b54..3aba21f2cd2 100644
              std::lock_guard<std::mutex> lk(mBtWizMutex);
              for (auto& s : devs) {
                  bool found = false;
-@@ -2085,148 +1797,113 @@ void NanoMenu::btWizScanAsync() {
+@@ -2085,148 +1800,113 @@ void NanoMenu::btWizScanAsync() {
          if (nanoNetBridgeCmd("bt_scan_start", "")) {
              // Bridge runs BluetoothAdapter.startDiscovery() and streams found devices into
              // nano_bt_list.txt; read + merge each second so they appear live over ~15s.
@@ -41025,7 +41856,7 @@ index f9a33380b54..3aba21f2cd2 100644
      if (mBtEntries.empty()) return;
      if (mBtEntrySelected + 1 < (int)mBtEntries.size()) mBtEntrySelected++;
      mDisplayDirty = true;
-@@ -2274,8 +1951,7 @@ void NanoMenu::handleBtScreenSelect() {
+@@ -2274,8 +1954,7 @@ void NanoMenu::handleBtScreenSelect() {
          d = mBtEntries[mBtEntrySelected];
      }
      if (d.address == "__TOGGLE__") {
@@ -41035,7 +41866,7 @@ index f9a33380b54..3aba21f2cd2 100644
          return;
      }
      if (!d.bonded) {
-@@ -2385,6 +2061,14 @@ void NanoMenu::renderWifiScreen() {
+@@ -2385,6 +2064,14 @@ void NanoMenu::renderWifiScreen() {
      int visibleRows = (int)((mHeight - listTop - 60.0f * sf) / rowH);
      if (visibleRows < 4) visibleRows = 4;
  
@@ -41050,7 +41881,7 @@ index f9a33380b54..3aba21f2cd2 100644
      if (entries.empty()) {
          drawText(themeButtonText(trDyn("No Wi-Fi networks. Press Triangle to rescan.")).c_str(),
                   pad, listTop, rowScale, 0.6f, 0.6f, 0.65f, 0.85f);
-@@ -2403,6 +2087,13 @@ void NanoMenu::renderWifiScreen() {
+@@ -2403,6 +2090,13 @@ void NanoMenu::renderWifiScreen() {
              float y = listTop + (i - mWifiScrollTop) * rowH;
              bool sel = (i == mWifiEntrySelected);
              bool isToggle = (e.bssid == "__TOGGLE__");
@@ -41064,7 +41895,7 @@ index f9a33380b54..3aba21f2cd2 100644
  
              if (sel) {
                  drawQuad(pad - 6.0f * sf, y - 4.0f * sf,
-@@ -2419,7 +2110,8 @@ void NanoMenu::renderWifiScreen() {
+@@ -2419,7 +2113,8 @@ void NanoMenu::renderWifiScreen() {
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.92f, 1.0f);
@@ -41074,7 +41905,7 @@ index f9a33380b54..3aba21f2cd2 100644
                  float pScale = rowScale * 0.9f;
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
-@@ -2431,7 +2123,7 @@ void NanoMenu::renderWifiScreen() {
+@@ -2431,7 +2126,7 @@ void NanoMenu::renderWifiScreen() {
              }
  
              // Signal bars (left side)
@@ -41083,7 +41914,7 @@ index f9a33380b54..3aba21f2cd2 100644
              if (e.rssi == -127 && e.savedNetId >= 0) bars = 0; // saved but not in range
              drawWifiIcon(pad + 4.0f * sf, y + rowH * 0.22f, sf * 1.1f, bars,
                           sel ? 0.95f : 0.85f,
-@@ -2474,8 +2166,9 @@ void NanoMenu::renderWifiScreen() {
+@@ -2474,8 +2169,9 @@ void NanoMenu::renderWifiScreen() {
      if (!mSetupWizardActive) {
          // Offer "Y: Forget" only when a saved network is selected.
          bool selSaved = false;
@@ -41095,7 +41926,7 @@ index f9a33380b54..3aba21f2cd2 100644
              selSaved = (se.bssid != "__TOGGLE__" && se.savedNetId >= 0);
          }
          std::string footer = themeButtonText(trDyn(selSaved
-@@ -2485,6 +2178,11 @@ void NanoMenu::renderWifiScreen() {
+@@ -2485,6 +2181,11 @@ void NanoMenu::renderWifiScreen() {
          drawText(footer.c_str(), (mWidth - fw) / 2.0f,
                   mHeight - FONT_CHAR_H * footScale - 12.0f * sf,
                   footScale, 0.60f, 0.60f, 0.65f, 0.90f);
@@ -41107,7 +41938,7 @@ index f9a33380b54..3aba21f2cd2 100644
      }
  
      // Manage dialog (Connect / Change Password / Forget) for a saved network,
-@@ -2515,16 +2213,20 @@ void NanoMenu::renderBtScreen() {
+@@ -2515,16 +2216,20 @@ void NanoMenu::renderBtScreen() {
          drawText(trDyn("Bluetooth"), pad, pad, titleScale, 0.95f, 0.95f, 1.0f, 1.0f);
  
      std::vector<BtDevEntry> devs;
@@ -41130,7 +41961,7 @@ index f9a33380b54..3aba21f2cd2 100644
                   footScale, 0.80f, 0.75f, 0.15f, 0.95f);
      } else if (mBtDiscoveryInProgress) {
          drawText(trDyn("Scanning for devices..."), pad, statusY,
-@@ -2562,14 +2264,15 @@ void NanoMenu::renderBtScreen() {
+@@ -2562,14 +2267,15 @@ void NanoMenu::renderBtScreen() {
                           rowH, 0.15f, 0.35f, 0.70f, 0.65f);
              }
              if (isToggle) {
@@ -42592,7 +43423,7 @@ index 61c22621c2a..9238f426320 100644
  class SettingsTreeBuilder {
  public:
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
-index b44ae98de35..1e2c54523a4 100644
+index b44ae98de35..7f25830ec54 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 @@ -18,6 +18,8 @@
@@ -43075,7 +43906,7 @@ index b44ae98de35..1e2c54523a4 100644
              if (waited >= kStorageWaitMaxMs) {
                  ALOGW("NanoMenu: external storage not ready after %d ms, "
                        "running setup.sh anyway", waited);
-@@ -364,110 +575,153 @@ void NanoMenu::setupLogTailThreadFunc() {
+@@ -364,110 +575,156 @@ void NanoMenu::setupLogTailThreadFunc() {
              std::lock_guard<std::mutex> lk(mSetupLogMutex);
              mSetupLogLines.clear();
              mSetupLogLines.push_back(tr(STR_SETUP_INSTALL_STARTING));
@@ -43248,13 +44079,16 @@ index b44ae98de35..1e2c54523a4 100644
  }
  
 +bool NanoMenu::setupOnline() {
++    if (!nanoplat::get().net->wiredAddresses().ip.empty()) return true;
 +    std::lock_guard<std::mutex> lk(mNetStateMutex);
 +    return mWifiLevel == kWifiLevel_Connected;
 +}
 +
 +// The status poll lags a connection made a moment ago, so a network the wizard just joined can
-+// still read as disconnected here: any Wi-Fi that is on may be about to come up.
++// still read as disconnected here: any Wi-Fi that is on may be about to come up. A cable needs
++// no Wi-Fi.
 +bool NanoMenu::setupWifiOn() {
++    if (!nanoplat::get().net->wiredAddresses().ip.empty()) return true;
 +    std::lock_guard<std::mutex> lk(mNetStateMutex);
 +    return mWifiLevel == kWifiLevel_Connected || mWifiRadioOn;
 +}
@@ -43296,7 +44130,7 @@ index b44ae98de35..1e2c54523a4 100644
      float speed = 0.08f;
  
      mSetupTransitionAlpha -= speed;
-@@ -477,6 +731,7 @@ void NanoMenu::updateSetupTransition() {
+@@ -477,6 +734,7 @@ void NanoMenu::updateSetupTransition() {
      if (mSetupTransitionAlpha <= 0.0f) {
          // Switch step at midpoint, then fade in
          mSetupStep = mSetupTransitionTarget;
@@ -43304,7 +44138,7 @@ index b44ae98de35..1e2c54523a4 100644
  
          // Trigger step-specific actions
          if (mSetupStep == SETUP_WIFI) {
-@@ -499,6 +754,38 @@ void NanoMenu::updateSetupTransition() {
+@@ -499,6 +757,38 @@ void NanoMenu::updateSetupTransition() {
              mMenuState = MENU_SETUP_WIZARD;
              buildTimezoneList();
              beginTzGlobeFade();
@@ -43343,7 +44177,7 @@ index b44ae98de35..1e2c54523a4 100644
          } else {
              mMenuState = MENU_SETUP_WIZARD;
          }
-@@ -530,19 +817,31 @@ void NanoMenu::handleSetupSelect() {
+@@ -530,19 +820,31 @@ void NanoMenu::handleSetupSelect() {
          // A in WiFi mode is handled by the WiFi screen
          handleWifiScreenSelect();
          break;
@@ -43383,7 +44217,7 @@ index b44ae98de35..1e2c54523a4 100644
          break;
      case SETUP_FINISH:
          finishSetupWizard();
-@@ -573,11 +872,19 @@ void NanoMenu::handleSetupBack() {
+@@ -573,11 +875,19 @@ void NanoMenu::handleSetupBack() {
          }
          goBackSetupStep();
          break;
@@ -43404,7 +44238,7 @@ index b44ae98de35..1e2c54523a4 100644
          break;
      case SETUP_FINISH:
          // No going back from finish
-@@ -588,6 +895,7 @@ void NanoMenu::handleSetupBack() {
+@@ -588,6 +898,7 @@ void NanoMenu::handleSetupBack() {
  }
  
  void NanoMenu::handleSetupUp() {
@@ -43412,7 +44246,7 @@ index b44ae98de35..1e2c54523a4 100644
      switch (mSetupStep) {
      case SETUP_LANGUAGE:
          if (mLangSelected > 0) mLangSelected--;
-@@ -595,6 +903,9 @@ void NanoMenu::handleSetupUp() {
+@@ -595,6 +906,9 @@ void NanoMenu::handleSetupUp() {
      case SETUP_WIFI:
          handleWifiScreenUp();
          break;
@@ -43422,7 +44256,7 @@ index b44ae98de35..1e2c54523a4 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(-1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -603,12 +914,19 @@ void NanoMenu::handleSetupUp() {
+@@ -603,12 +917,19 @@ void NanoMenu::handleSetupUp() {
          if (mSetupLogScrollTop > 0) mSetupLogScrollTop--;
          break;
      }
@@ -43442,7 +44276,7 @@ index b44ae98de35..1e2c54523a4 100644
      switch (mSetupStep) {
      case SETUP_LANGUAGE:
          if (mLangSelected < LOCALE_COUNT - 1) mLangSelected++;
-@@ -616,6 +934,9 @@ void NanoMenu::handleSetupDown() {
+@@ -616,6 +937,9 @@ void NanoMenu::handleSetupDown() {
      case SETUP_WIFI:
          handleWifiScreenDown();
          break;
@@ -43452,7 +44286,7 @@ index b44ae98de35..1e2c54523a4 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(+1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -626,6 +947,12 @@ void NanoMenu::handleSetupDown() {
+@@ -626,6 +950,12 @@ void NanoMenu::handleSetupDown() {
          if (mSetupLogScrollTop < maxScroll) mSetupLogScrollTop++;
          break;
      }
@@ -43465,7 +44299,7 @@ index b44ae98de35..1e2c54523a4 100644
      default:
          break;
      }
-@@ -658,18 +985,28 @@ void NanoMenu::handleSetupStart() {
+@@ -658,18 +988,28 @@ void NanoMenu::handleSetupStart() {
              advanceSetupStep();
          }
          break;
@@ -43501,7 +44335,7 @@ index b44ae98de35..1e2c54523a4 100644
          break;
      case SETUP_FINISH:
          finishSetupWizard();
-@@ -732,47 +1069,13 @@ void NanoMenu::renderSetupNdsBackdrop() {
+@@ -732,47 +1072,13 @@ void NanoMenu::renderSetupNdsBackdrop() {
  
  void NanoMenu::renderSetupWizard() {
      updateSetupTransition();
@@ -43550,7 +44384,7 @@ index b44ae98de35..1e2c54523a4 100644
  
      // Anti-alias the wizard text on every step AFTER the Hello/Welcome screen
      // (language, timezone, the Wi-Fi/Bluetooth net wizard, installing, finish).
-@@ -830,13 +1133,14 @@ void NanoMenu::renderSetupWizard() {
+@@ -830,13 +1136,14 @@ void NanoMenu::renderSetupWizard() {
  
      // Auto-advance: once setup.sh has finished, move on to the finish screen by itself after
      // 10 s. The "Continue" footer hint with its Start glyph left people unsure what to press
@@ -43569,7 +44403,7 @@ index b44ae98de35..1e2c54523a4 100644
              mSetupScriptDoneMs = 0;
              advanceSetupStep();
          }
-@@ -863,8 +1167,12 @@ void NanoMenu::renderSetupWizard() {
+@@ -863,8 +1170,12 @@ void NanoMenu::renderSetupWizard() {
      case SETUP_LANGUAGE:   renderSetupLanguage();      break;
      case SETUP_WELCOME:    renderSetupWelcome();       break;
      case SETUP_WIFI:       renderSetupWifiStep();      break;
@@ -43582,7 +44416,7 @@ index b44ae98de35..1e2c54523a4 100644
      case SETUP_FINISH:     renderSetupFinish();        break;
      default: break;
      }
-@@ -933,6 +1241,20 @@ void NanoMenu::renderSetupWelcome() {
+@@ -933,6 +1244,20 @@ void NanoMenu::renderSetupWelcome() {
           "T\xC3\xBCrk\xC3\xA7""e"},
          {"Cze\xC5\x9B\xC4\x87",
           "Polski"},
@@ -43603,7 +44437,7 @@ index b44ae98de35..1e2c54523a4 100644
      };
      static const int kNumGreetings = sizeof(kGreetings) / sizeof(kGreetings[0]);
  
-@@ -1040,7 +1362,8 @@ void NanoMenu::renderSetupWelcome() {
+@@ -1040,7 +1365,8 @@ void NanoMenu::renderSetupWelcome() {
      // Pulsing "Press A to begin" at the bottom
      float promptScale = 1.8f * sf;
      float pulse = 0.5f + 0.5f * sinf((float)elapsedRealtime() * 0.003f);
@@ -43613,7 +44447,7 @@ index b44ae98de35..1e2c54523a4 100644
      float promptW = measureText(prompt, promptScale);
      float promptX = ((float)mWidth - promptW) / 2.0f;
      float promptY = (float)mHeight - 80.0f * sf;
-@@ -1103,11 +1426,113 @@ void NanoMenu::renderSetupTimezone() {
+@@ -1103,11 +1429,113 @@ void NanoMenu::renderSetupTimezone() {
      renderTimezoneGlobe();
  }
  
@@ -43728,7 +44562,7 @@ index b44ae98de35..1e2c54523a4 100644
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight;
        lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      float ui = mPs3UiScale; if (ui < 0.5f) ui = 0.5f; if (ui > 2.0f) ui = 2.0f;
-@@ -1131,8 +1556,10 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1131,8 +1559,10 @@ void NanoMenu::renderSetupInstalling() {
      mTextOutlineMode = 1; mTextOutlineRatio = 0.5f;
  
      // Header: title + dividers.
@@ -43741,7 +44575,7 @@ index b44ae98de35..1e2c54523a4 100644
      ps3DlgText(title, X(160.0f), Y(187.0f), FS(28.0f), 1, 1, 1, alpha, 0);
      float divLw = fmaxf(1.0f, DS(1.0f));
      drawQuad(ps3::gFrameX, Y(innerTop), ps3::gFrameW, divLw, 1, 1, 1, 0.55f * alpha);
-@@ -1150,9 +1577,9 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1150,9 +1580,9 @@ void NanoMenu::renderSetupInstalling() {
      const float logTopV = innerTop + 46.0f, logRowV = 28.0f;
      float availV = (innerBot - 26.0f) - logTopV;
      int visibleRows = (int)(availV / logRowV); if (visibleRows < 4) visibleRows = 4;
@@ -43754,7 +44588,7 @@ index b44ae98de35..1e2c54523a4 100644
          std::vector<std::string> tail;
          {
              std::lock_guard<std::mutex> lk(mSetupLogMutex);
-@@ -1188,7 +1615,7 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1188,7 +1618,7 @@ void NanoMenu::renderSetupInstalling() {
              }
              if (!cur.empty()) mSetupLogRows.push_back({cur, kind});
          }
@@ -43763,7 +44597,7 @@ index b44ae98de35..1e2c54523a4 100644
          mSetupLogRowsForW = maxLogW;
      }
      int totalRows = (int)mSetupLogRows.size();
-@@ -1204,13 +1631,21 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1204,13 +1634,21 @@ void NanoMenu::renderSetupInstalling() {
                     lfs, r, g, b, alpha * 0.92f, 0);
      }
  

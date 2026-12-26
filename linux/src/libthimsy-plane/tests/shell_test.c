@@ -276,6 +276,19 @@
  *                   game: the overlay's heartbeats wait meanwhile, and the menu and the pause stay
  *   second_gbm      a second GBM device on the game's fd: the first one, which the shader's buffers are
  *                   on, is destroyed, and they go before it
+ *
+ * The pixel grid from an emulator's border ring (CU-BORDER59-5 to -8; nano/shade/BorderGrid.h,
+ * shell/grid_worker.c): SNES frames drawn with their ring on a fake GPU that draws the reader's line pass:
+ *   grid_border     4:3 Cropped with Sharpen Pixels on: the grid of the emulator's frame; while it is held no
+ *                   detector pass and at most one line pass a frame; without a ring the detector on every
+ *                   frame and a look for a ring on one in 32
+ *   grid_border_custom, grid_border_s2  the same for a custom preset on Just Games, and at the game's swap
+ *                   in its own context, rows from the bottom
+ *   grid_border_toast  the emulator's own message over a corner of the ring changes nothing; its own menu
+ *                   over all of it leaves no grid, which is back soon after
+ *   grid_border_lost  failed readbacks are read again, a GPU that falls behind is never waited for, and a
+ *                   GPU that fails every readback turns the reader off, not the detector
+ *   grid_border_off persist.gammaos.shader.crop.border off, on and off during the game
  */
 #define _GNU_SOURCE
 
@@ -302,6 +315,7 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 
+#include "border_frame.h"
 #include "fake/fake.h"
 #include "../include/thimsy/plane.h"
 #include "core/menu_proto.h"
@@ -6897,6 +6911,202 @@ static void scenario_retarget_atomic(void) {
     no_violations();
 }
 
+/* ---- The pixel grid from an emulator's border ring (CU-BORDER59) -------------------------------- */
+
+/* An emulator's 640 x 480 frames on the H700, with 4:3 Cropped and Sharpen Pixels on or a custom preset on
+ * Just Games. The fake GPU draws the line pass for real, so the reader, the worker and the hook's frames
+ * run as in a game; the grid's lines on overlay.sock (crop.debug) say what they found. */
+#define GRID_KEYS                                                                                      \
+    "persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=4x3-cropped\n"                       \
+    "persist.gammaos.shader.crop.reconstruct=on\npersist.gammaos.shader.crop.debug=true\n"
+#define CUSTOM_GRID_KEYS                                                                               \
+    "persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=custom-gl\n"                         \
+    "persist.gammaos.shader.custom.target=surface\npersist.gammaos.shader.crop.debug=true\n"
+static const bf_place kSnes = {256, 224, 0, 0, 640, 480, 0, 0};
+static const bf_place kSnesBare = {256, 224, 0, 0, 640, 480, 0, 1};
+
+/* The emulator's picture; what: 0 with its ring, 1 without, 2 a message of its own over the ring's lower
+ * left corner, 3 a menu of its own over everything. */
+static void grid_picture(int what, int y_up) {
+    unsigned char* art = bf_art(256, 224, 77);
+    unsigned char* px = (unsigned char*)malloc(640 * 480 * 4);
+    int x, y;
+    if (art && px) {
+        bf_draw(px, 640, 480, art, what == 1 ? &kSnesBare : &kSnes, y_up);
+        for (y = what == 3 ? 0 : 400; what >= 2 && y < 480; y++)
+            for (x = 0; x < (what == 3 ? 640 : 300); x++) memset(px + (y * 640 + x) * 4, 40, 3);
+        fk_gl_picture(px, 640, 480);
+    }
+    free(art);
+    free(px);
+}
+
+/* The game attached and drawing, the shader on; the hook's frames go on until game_stop. */
+static int grid_start(overlay* o, game* g, const char* settings, int what, int y_up) {
+    char path[600];
+    int ok;
+    dev_h700();
+    fk_gl_float(1);
+    grid_picture(what, y_up);
+    snprintf(path, sizeof(path), "%s/run/sys.gammaos.nano.app_launched", s_dir);
+    write_text_file(path, "1");
+    write_settings(settings);
+    ok = connect_game(o, g, 640, 480);
+    CHECK(ok, "connected");
+    if (ok) game_run(g, EVENT);
+    return ok;
+}
+
+/* n more of the game's frames; the log starts over with them. */
+static void grid_frames(game* g, int n) {
+    int i;
+    const int from = frames(g);
+    fk_log_clear();
+    for (i = 0; i < 1000 && frames(g) < from + n; i++) sleep_ms(4);
+}
+
+/* The next grid line with needle in it, within timeout_ms. */
+static int grid_says(overlay* o, const char* needle, int timeout_ms) {
+    int waited;
+    for (waited = 0; waited < timeout_ms; waited += 50) {
+        int nfds, fds[4], i, n;
+        n = ov_recv(o, s_got, sizeof(s_got), fds, &nfds, 50);
+        for (i = 0; i < nfds; i++) close(fds[i]);
+        if (n == 0) return 0;
+        if (n > 0 && strncmp(s_got, "grid ", 5) == 0 && strstr(s_got, needle)) return 1;
+        if (n > 0) waited -= 50;
+    }
+    return 0;
+}
+
+static const char kHeld[] = "border=held";
+
+static void scenario_grid_border(void) {
+    overlay o;
+    game g;
+    int detector, looks, draws, lines;
+    /* Without a ring: the detector on every frame, and a look for a ring now and then. */
+    if (!grid_start(&o, &g, GRID_KEYS, 1, 0)) return;
+    CHECK(grid_says(&o, "grid ", 5000) && strstr(s_got, "border=") == NULL, "no ring: '%s'", s_got);
+    grid_frames(&g, 130); /* it is looked for more often at first */
+    grid_frames(&g, 128);
+    detector = fk_log_count("gl-read");
+    looks = fk_log_count("gl-lines");
+    draws = fk_log_count("gl-draw");
+    CHECK(detector >= 126, "no ring: the detector runs on every frame (%d of 128)", detector);
+    CHECK(looks >= 3 && looks <= 5, "no ring: one look in 32 frames (%d in 128)", looks);
+    fprintf(stderr, "in 128 frames without a ring: %d detector passes, %d line passes, %d draws\n", detector, looks, draws);
+    /* The ring comes. */
+    grid_picture(0, 0);
+    CHECK(grid_says(&o, kHeld, 5000) && strstr(s_got, "x=256/2.500/") && strstr(s_got, "y=224/2.143/"),
+          "the emulator's grid, from its ring: '%s'", s_got);
+    grid_frames(&g, 16);
+    grid_frames(&g, 128);
+    detector = fk_log_count("gl-read");
+    lines = fk_log_count("gl-lines");
+    fprintf(stderr, "in 128 frames with the ring held: %d detector passes, %d line passes, %d draws\n", detector, lines,
+            fk_log_count("gl-draw"));
+    CHECK(detector == 0, "held: the detector's pass is not drawn (%d)", detector);
+    CHECK(lines > 0 && lines <= 132, "held: at most one line pass a frame (%d in 128)", lines);
+    game_stop(&g);
+    no_violations();
+}
+
+static void scenario_grid_border_custom(void) {
+    overlay o;
+    game g;
+    write_custom_bundle("surface");
+    if (!grid_start(&o, &g, CUSTOM_GRID_KEYS, 0, 0)) return;
+    CHECK(grid_says(&o, kHeld, 5000) && strstr(s_got, "x=256/2.500/") && strstr(s_got, "y=224/2.143/"),
+          "a preset on Just Games gets it too: '%s'", s_got);
+    grid_frames(&g, 16);
+    grid_frames(&g, 60);
+    CHECK(fk_log_count("gl-read") == 0 && fk_log_count("gl-lines") <= 64, "and the detector stops: %d, %d",
+          fk_log_count("gl-read"), fk_log_count("gl-lines"));
+    game_stop(&g);
+    no_violations();
+}
+
+static void scenario_grid_border_s2(void) {
+    overlay o;
+    game g;
+    fk_egl_dma_buf(0);
+    if (!grid_start(&o, &g, GRID_KEYS, 0, 1)) return;
+    CHECK(grid_says(&o, kHeld, 5000) && strstr(s_got, "x=256/2.500/") && strstr(s_got, "y=224/2.143/"),
+          "in the game's own context, rows from the bottom: '%s'", s_got);
+    CHECK(strstr(fk_log(), "gl-lines") != NULL, "read there");
+    game_stop(&g);
+    no_violations();
+}
+
+/* A message and a menu that the emulator draws itself: the hook reads the game's buffer, so nothing the
+ * system draws over the game is ever in it. */
+static void scenario_grid_border_toast(void) {
+    overlay o;
+    game g;
+    int waited;
+    if (!grid_start(&o, &g, GRID_KEYS, 0, 0)) return;
+    CHECK(grid_says(&o, kHeld, 5000), "held: '%s'", s_got);
+    grid_frames(&g, 40);
+    grid_picture(2, 0);
+    CHECK(!grid_says(&o, "grid ", 1000), "a message over one corner of the ring changes nothing: '%s'", s_got);
+    grid_picture(0, 0);
+    CHECK(!grid_says(&o, "grid ", 500), "nor does its end: '%s'", s_got);
+    grid_picture(3, 0);
+    CHECK(grid_says(&o, "x=unlocked y=unlocked", 5000) && strstr(s_got, "border=") == NULL, "a menu over all of it: no grid '%s'", s_got);
+    grid_picture(0, 0);
+    waited = frames(&g);
+    CHECK(grid_says(&o, kHeld, 5000), "back after the menu: '%s'", s_got);
+    waited = frames(&g) - waited;
+    CHECK(waited <= 48, "within %d frames", waited);
+    game_stop(&g);
+    no_violations();
+}
+
+static void scenario_grid_border_lost(void) {
+    overlay o;
+    game g;
+    if (!grid_start(&o, &g, GRID_KEYS, 1, 0)) return;
+    grid_frames(&g, 200); /* searching, one look in 32 frames */
+    /* The ring comes, and with it a plan that is read once: two readbacks fail and it is asked again. */
+    fk_gl_lose_lines(2);
+    grid_picture(0, 0);
+    CHECK(grid_says(&o, kHeld, 8000), "lost readbacks are read again: '%s'", s_got);
+    /* The GPU falls behind: frames go on, no more than three readbacks wait, and nothing is lost. */
+    grid_frames(&g, 16);
+    fk_gl_hold_fences(1);
+    grid_frames(&g, 60);
+    CHECK(fk_log_count("gl-lines") <= 3, "%d line passes with no fence signalled", fk_log_count("gl-lines"));
+    fk_gl_hold_fences(0);
+    grid_frames(&g, 60);
+    CHECK(fk_log_count("gl-lines") > 0 && !grid_says(&o, "grid ", 300), "it goes on with the grid it had: '%s'", s_got);
+    /* Every readback fails: the reader is off for this size, and the detector has the picture back. */
+    fk_gl_lose_lines(-1);
+    CHECK(grid_says(&o, "grid ", 5000) && strstr(s_got, "border=") == NULL, "no reader, no border's grid: '%s'", s_got);
+    grid_frames(&g, 8);
+    grid_frames(&g, 60);
+    CHECK(fk_log_count("gl-lines") == 0 && fk_log_count("gl-read") >= 56, "the detector alone: %d, %d",
+          fk_log_count("gl-lines"), fk_log_count("gl-read"));
+    game_stop(&g);
+    no_violations();
+}
+
+static void scenario_grid_border_off(void) {
+    overlay o;
+    game g;
+    if (!grid_start(&o, &g, GRID_KEYS "persist.gammaos.shader.crop.border=off\n", 0, 0)) return;
+    CHECK(grid_says(&o, "grid ", 5000) && strstr(s_got, "border=") == NULL, "off: '%s'", s_got);
+    grid_frames(&g, 80);
+    CHECK(fk_log_count("gl-lines") == 0 && fk_log_count("gl-read") >= 76, "no line is read, the detector as before: %d, %d",
+          fk_log_count("gl-lines"), fk_log_count("gl-read"));
+    write_settings(GRID_KEYS);
+    CHECK(grid_says(&o, kHeld, 5000), "turned on during the game: '%s'", s_got);
+    write_settings(GRID_KEYS "persist.gammaos.shader.crop.border=off\n");
+    CHECK(grid_says(&o, "grid ", 5000) && strstr(s_got, "border=") == NULL, "and off again: '%s'", s_got);
+    game_stop(&g);
+    no_violations();
+}
+
 static const scenario kScenarios[] = {
     {"turn_fd_plane_90", scenario_turn_fd_plane_90},
     {"turn_fd_plane_180", scenario_turn_fd_plane_180},
@@ -7016,6 +7226,9 @@ static const scenario kScenarios[] = {
     {"retarget_turn_legacy", scenario_retarget_turn_legacy},
     {"retarget_turn_self", scenario_retarget_turn_self},
     {"retarget_atomic", scenario_retarget_atomic},
+    {"grid_border", scenario_grid_border},   {"grid_border_custom", scenario_grid_border_custom},
+    {"grid_border_s2", scenario_grid_border_s2}, {"grid_border_toast", scenario_grid_border_toast},
+    {"grid_border_lost", scenario_grid_border_lost}, {"grid_border_off", scenario_grid_border_off},
 };
 
 /* Every THIMSY_* variable of the caller's goes: run from inside a staged game, the scenarios would

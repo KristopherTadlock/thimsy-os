@@ -87,6 +87,7 @@ static long s_budget_px = -1;
 static ts_grid* s_s2_grid;
 static int s_s2_grid_unavailable;
 static int s_grid_y_up = -1; /* the path the detector's state is for: 0 S1, 1 S2 */
+static uint32_t s_grid_paced; /* the generation tp_g.grid_pace and grid_frame count for */
 /* The effective target the chain last ran for (custom types); a change resets the chain (9.7). */
 static gs_target_choice s_target_used = GS_TARGET_PRESET;
 /* The geometry the last shaded game frame was drawn with (7.2): a re-shade keeps it, since its
@@ -1112,6 +1113,36 @@ static void grid_note_off(const ts_grid* grid, int had, int y_up) {
                ts_grid_error(grid));
 }
 
+/* Hands what the GPU has read back since the last frame to the worker: the latest profiles, and the
+ * lines of the border ring's reader one plan at a time (the worker has one slot for them; the rest stay
+ * with the GPU). Never waits. */
+static void grid_collect_locked(ts_grid* grid, const bg_buffer* buffer, int custom) {
+    tp_grid_input in;
+    ts_grid_lines_info info;
+    uint64_t tag = 0;
+    uint32_t frame = 0;
+    int got = 0;
+    if (!tp_grid_input_begin(&in)) return;
+    while (ts_grid_collect(grid, in.x, in.y, &tag)) {
+        /* An older generation's was a picture of something else. */
+        got = (uint32_t)(tag >> 32) == buffer->generation;
+        frame = (uint32_t)tag;
+    }
+    if (got) tp_grid_post_profiles(buffer, frame, tp_now_ns());
+    while (in.rgba != NULL) {
+        const ts_lines_result r = ts_grid_collect_lines(grid, in.rgba, TS_LINES_BYTES, &info);
+        if (r == TS_LINES_NONE) break;
+        if ((uint32_t)(info.tag >> 32) != buffer->generation) continue;
+        if (r == TS_LINES_LOST) {
+            tp_g.grid_lines_lost = 1;
+            continue;
+        }
+        tp_grid_post_lines(buffer, (uint32_t)info.tag, &info);
+        break;
+    }
+    tp_grid_input_end(custom, tp_g.settings.crop_debug);
+}
+
 /* Draws the frame through the pixel grid's passes when the settings ask for it (ts_grid_mode_of):
  * 4:3 and 8:7 Cropped's resampling (Sharpen Pixels on: sharp, from the locks; off: plain bilinear at
  * gammaCropScale's size with no detection, as Android, OA-78), or a custom preset on the game's
@@ -1120,14 +1151,20 @@ static void grid_note_off(const ts_grid* grid, int had, int y_up) {
  * the frame (w x h texels; y_up: GL's rows, S2's copy), target_fbo where it is drawn (S1: a scanout
  * buffer; S2: framebuffer 0). The right context is current. Returns 1 with *rr set when it drew; 0 to
  * draw as without the grid (no grid program, no detection for a mode that needs it, or nothing to
- * plan). A re-shade (advance 0) runs no Pass A: it uses the locks the detector holds. */
+ * plan). A re-shade (advance 0) runs no Pass A: it uses the locks the detector holds.
+ *
+ * Where the grid comes from is bg_plan_frame's (nano/shade/BorderGrid.h, Android's rules): an emulator's
+ * border ring when it draws one, read from a few of the frame's rows and columns (ts_grid_lines), and
+ * then Pass A and the tracker stop; else the detector, with a look for a ring every 32nd frame. */
 static int grid_draw_locked(ts_grid** gridp, int* unavailable, const ts_gl_caps* caps, ts_chain* chain, int w, int h,
                             int y_up, GLuint tex, GLuint target_fbo, int advance, ts_run_result* rr) {
     const ts_grid_mode mode = ts_grid_mode_of(&tp_g.settings);
     int rotation = frame_rotation();
+    const int custom = mode == TS_GRID_NATIVE;
     pg_axis_lock lx, ly;
     ts_grid_plan plan;
     ts_grid* grid;
+    int border;
     if (mode != TS_GRID_NATIVE) native_status_locked(0, caps);
     if (mode == TS_GRID_OFF) return 0;
     if (rotation < 0) rotation = 0;
@@ -1164,37 +1201,53 @@ static int grid_draw_locked(ts_grid** gridp, int* unavailable, const ts_gl_caps*
     }
     native_status_locked(0, caps);
     /* The detector's state is per picture: it starts over when the frame's size, the rotation, the
-     * mode or the path changes (a new generation for the worker). */
+     * mode or the path changes, or the border's reader goes on or off (a new generation for the worker). */
+    border = tp_g.settings.crop_border && ts_grid_reads_lines(grid, w, h);
     if (w != tp_g.grid_w || h != tp_g.grid_h || rotation != tp_g.grid_rotation || (int)mode != tp_g.grid_mode ||
-        y_up != s_grid_y_up) {
+        y_up != s_grid_y_up || border != tp_g.grid_border) {
+        if (tp_g.settings.crop_border && !border)
+            tp_log("pixel grid (%s): borders are not read at %d x %d%s%s", y_up ? "S2" : "S1", w, h,
+                   ts_grid_lines_error(grid)[0] ? ": " : "", ts_grid_lines_error(grid));
         tp_g.grid_gen++;
+        tp_g.grid_border = border;
         tp_g.grid_w = w;
         tp_g.grid_h = h;
         tp_g.grid_rotation = rotation;
         tp_g.grid_mode = (int)mode;
         s_grid_y_up = y_up;
     }
-    /* The raw lines' rows only while the tracker wants them (a fine lock, or a fine try due): a
-     * coarse game reads its four rows as before. */
-    if (advance) {
-        ts_grid_profile(grid, tex, w, h, tp_grid_wants_lines(), tp_g.grid_gen);
-        grid_note_off(grid, 1, y_up); /* it detected: checked above */
+    if (tp_g.grid_gen != s_grid_paced) {
+        s_grid_paced = tp_g.grid_gen;
+        memset(&tp_g.grid_pace, 0, sizeof(tp_g.grid_pace));
+        tp_g.grid_frame = 0;
+        tp_g.grid_lines_lost = 0;
     }
+    if (advance) tp_g.grid_frame++;
     {
-        pg_profile* px;
-        pg_profile* py;
-        if (tp_grid_input_begin(&px, &py)) {
-            uint32_t tag = 0, got_tag = 0;
-            int got = 0;
-            while (ts_grid_collect(grid, px, py, &tag)) {
-                got = 1;
-                got_tag = tag;
-            }
-            tp_grid_input_end(got && got_tag == tp_g.grid_gen, got_tag, ts_grid_turned(rotation), tp_now_ns(),
-                              tp_g.settings.crop_debug);
+        const uint64_t tag = (uint64_t)tp_g.grid_gen << 32 | tp_g.grid_frame;
+        const bg_view* view;
+        bg_frame_plan todo;
+        bg_buffer buffer;
+        memset(&buffer, 0, sizeof(buffer));
+        buffer.generation = tp_g.grid_gen;
+        buffer.image_w = buffer.region.right = w;
+        buffer.image_h = buffer.region.bottom = h;
+        buffer.turned = ts_grid_turned(rotation);
+        grid_collect_locked(grid, &buffer, custom);
+        view = tp_grid_view();
+        bg_plan_frame(view, &buffer, custom, border, advance, ts_grid_lines_in_flight(grid), tp_g.grid_lines_lost,
+                      &tp_g.grid_pace, &todo);
+        tp_g.grid_lines_lost = 0;
+        if (todo.lines && !ts_grid_lines(grid, tex, w, h, &todo.plan, custom, tag)) tgb_not_issued(&tp_g.grid_pace);
+        /* The raw lines' rows only while the tracker wants them (a fine lock, or a fine try due): a
+         * coarse game reads its four rows as before. */
+        if (todo.detector) {
+            ts_grid_profile(grid, tex, w, h, view->want_lines, tag);
+            grid_note_off(grid, 1, y_up); /* it detected: checked above */
         }
+        lx = todo.x;
+        ly = todo.y;
     }
-    tp_grid_locks(tp_g.grid_gen, &lx, &ly);
     if (!ts_grid_plan_make_ex(mode, &tp_g.settings, rotation, w, h, y_up, &lx, &ly, &plan)) return 0;
     if (mode == TS_GRID_SHARPEN) {
         GLuint recon = 0;

@@ -100,6 +100,7 @@ Needs an image with Mupen64Plus in it (GLideN64 is pinned in `mupen64plus.mk`; t
 - [ ] D12b device check: on an H700 or the Cube with RGB LEDs, a game with a strong colour (the LEDs follow it within a second), Pre-FX Sampling on and off with a shader, Follow Screen off and an effect (the LEDs leave it), and the game's frame times with sampling on and off (the hook's read-back must not slow the game).
 - [ ] D10, at the first Buildroot download (G10): build `thimsy-portmaster`, `thimsy-gptokeyb`, `thimsy-gptokeyb2` and the three SDL add-ons; check the zip's layout (`PortMaster/PortMaster.sh`, `PortMaster/licenses/`) and that the leave-out list removes every GPL and LGPL binary (`find` for `gptokeyb*`, `libinterpose*`, `7zzs*`); pin the licence files' hashes with `pin_hashes.py`; check the SDL add-ons' CMake options took (`ldd` the three libraries: no libwebp, libtiff or libmodplug).
 - [ ] D10 device check (Phase 0, an ARC-D or RG353): Applications shows PortMaster; it opens, lists ports over Wi-Fi and says so without; install a ready-to-run port (a native one, then a Godot one); the PortMaster playlist shows it after a rescan and it starts, its controls through gptokeyb; PortMaster's own update offer, then the next start links Thimsy's tools again (`ls -l /roms/ports/PortMaster/gptokeyb`); deleting the playlist keeps it deleted after a restart.
+- [ ] PortMaster's runtimes (CU-IMAGE-MEDIA-1, Phase 0): PortMaster's own start shows its splash screen, which runs on the LÖVE 11.5 runtime; a port that uses that runtime (`love_11.5` in its script) starts, with music (Ogg, MP3), sound and, if it has one, its Theora video. The same for one X11 port on the Weston runtime (Xwayland), one Solarus quest and one rlvm game. A port that ends at once: look in its `log.txt` for `error while loading shared libraries`.
 - [ ] C9 device check (Phase 0): set System Name, then `hostname` shows the new name, and a phone's Bluetooth scan shows it; turn Bluetooth off, change the name, turn it on, and the scan shows the new one.
 - [ ] D2c device check (Phase 0): in Flycast, function + R1 saves a state and function + L1 loads it, function + R2 toggles fast forward, the tap opens Flycast's menu; in Mupen64Plus the same, fast forward held while toggled on.
 - [ ] D2d device check (Phase 0): on an RK3566-class or RK3588 device with no Beetle PSX HW options yet, `~/.config/retroarch/config/Beetle PSX HW/Beetle PSX HW.opt` holds `beetle_psx_hw_renderer = "software"` after Nano starts, and a game starts in the software renderer; a renderer picked in RetroArch's Core Options stays after the next game.
@@ -668,6 +669,21 @@ A system of the image's list cannot be deleted in Game Systems, so the checks ne
 - [ ] Shader on: shader once per shown frame, black replaces shaded copy.
 - [ ] Shader off, a fast-moving game at 60 fps on the 59.96 Hz panel: no torn or half-drawn shown frames (each shown frame is the hook's copy).
 
+## The wired network (CU-FIRST-BOOT-9 to 12)
+
+- [x] Tests written: thimsy-session's `wired_test.cpp`, `test_net_scripts.py` `TestWired`, `network_test.cpp` `AWiredNetworkGoesBeforeWifi`, `test_defconfig.py` (the drivers).
+- [ ] 1. QEMU: `eth0` has an address some seconds after Nano's first screen (`ip addr`, `ip route`: metric 100; `/etc/resolv.conf`); `set_link` off in the QEMU monitor takes it away, on brings it back.
+- [ ] 2. A handheld with a USB Ethernet adapter (an RTL8153 and an AX88179 if there are both): in at the start, plugged in later, the cable out and in, the adapter pulled. `/run/thimsy/log/boot.log` has "cable in", "cable out" and the lease.
+- [ ] 3. With Wi-Fi on the same home network: the download, and a copy from a share in the house, go over the cable (`/sys/class/net/eth0/statistics`; `ip route get` of another device in the house says `dev eth0`), Wi-Fi stays connected, and pulling the cable leaves the network usable at once, with the Wi-Fi network's own proxy and DNS.
+- [ ] 4. Wi-Fi off, and airplane mode on: the cable's network stays. Sleep and wake: it is back within some seconds.
+- [ ] 5. USB Debugging on, connected to a computer: `usb0` keeps 10.73.0.1, no `udhcpc` runs on it.
+- [ ] 6. The setup wizard with a cable and no Wi-Fi: Date and Time finds the zone. Network status says "Wired Connection", Connected, with the addresses. Internet Connection Settings offers Wired Connection, and its test passes over the cable.
+- [ ] 7. An adapter that resets its link when its MTU is set (DHCP option 26): one more start at most, not a loop.
+- [ ] 8. A new card's first start with the cable in: the wizard has the network before the games drive is ready.
+- [ ] 9. Android (the Cube with an adapter): what Nano's pages say today, for `wiredAddresses`.
+- [ ] 10. With Wi-Fi on, the cable to a computer whose DHCP server gives no router, in the range Wi-Fi has (192.168.1.x): the Internet and the house stay Wi-Fi's (`ip route get` of Wi-Fi's router says `dev wlan0`; the cable's subnet has metric 700).
+- [ ] 11. A DHCP server that gives a /32, or a router outside the subnet, on the cable and on Wi-Fi: `ip route` has the router's own route and the default one, and the Internet Connection Test passes.
+
 ## Keep Running in Background (parity item 19, KEEPRUN): host-tested, no device yet; the marker ships off
 
 Host tests are in `tests/run.sh cxx` and `linux` (capabilities, gamepause, launcher, emulators, run_state,
@@ -705,7 +721,8 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] The first Buildroot build of `features/web-browser.fragment` (`thimsy-wpewebkit`, `libwpe`, `wpebackend-fdo`, `cog` and their dependencies): it builds on every tier, and the package hashes match the downloads.
 - [ ] The four Cog patches (`linux/gpl/patches/thimsy-cog/0.18.5`) apply to the pinned Cog and compile, and the WPE input-method calls 0002 uses are the ones the pinned WebKit has.
 - [ ] The root's size with the browser, recorded in `docs/linux/firmware-sizes.md`, fits the 1 GiB EROFS slot. If it does not, the design's build without multimedia is used and recorded in PARITY.md.
-- [ ] The design's device checks 1 to 13 (`docs/linux/design/parity-18-web-browser.md`, "Testing"), on the ARC-D and the ARC-S.
+- [ ] The design's device checks 1 to 14 (`docs/linux/design/parity-18-web-browser.md`, "Testing"), on the ARC-D and the ARC-S.
+- [ ] Sound (CU-IMAGE-MEDIA-2, the design's check 14): a page that loads its sounds with WebAudio's `decodeAudioData` gets past loading and plays them; an Opus-only stream has sound; MP3 with an ID3 tag, Ogg, Opus and FLAC links play; an internet radio stream plays; the launch's log has no "GStreamer element ... not found". Memory with the longer plugin list goes into check 6's numbers.
 - [ ] WebKit's bubblewrap sandbox starts (no sandbox error in the launch's log, a page's process in its own namespaces).
 - [ ] The picture and touch are right for each panel turn (the design's guess about Cog's rotation parameter), and Screen Orientation turns the browser live.
 - [ ] Browser Mode moves and scrolls as on Android at the same settings: the pointer, the stick wheel, the held d-pad's speeding up; cursor mode is still on after the Quick Menu, and each change of it shows the banner (CU-GROUP-PARITY-B-5).
@@ -772,7 +789,7 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 - [ ] 8. Start a theme download in the Theme Downloader, leave it, and start a game at once: the game starts and no `nano` crash is in the log (CU-FIRST-IMAGE-7). Again with a game of the same app parked by Keep Running: it closes, then the new game starts. On Android too, once nano-144 has it.
 - [ ] 9. The browser opens an https page (example.org) and plays a video (libsoup's TLS and GStreamer's GL library, CU-FIRST-IMAGE-9). Also open three tabs and switch between them: each fills the panel, on a turned panel too.
 
-### A device without Wi-Fi (Cap::Wifi, PA-326): written, uncompiled; device checks owed
+### A device without Wi-Fi (Cap::Wifi, PA-331): written, uncompiled; device checks owed
 
 - [ ] 1. RG ARC-S, first boot: wait 15 s at the language page. The setup goes from the language straight to the time zone, and back again; it ends as usual. `thimsy-prop get sys.thimsy.net.wifi` says `0`.
 - [ ] 2. RG ARC-S, 15 s after a boot: no Wi-Fi in the Quick Menu (also in the DSi, Minima and ES-DE looks), no Internet Connection or Internet Connection Settings under Network Settings, no Airplane Mode, no Wireless Debugging, no Accessory Settings (Bluetooth's devices; none on this device either). Internet Connection Test, Network Shares, Syncthing, System Update and the scraper are still there.
@@ -816,6 +833,33 @@ With 4:3 Cropped and Sharpen Pixels on, or a surface preset on Just Games, and `
 - [ ] 1. A PSP game at 1x on a 640x480 device: `x=480/1.333/... y=272/1.333/...` in PPSSPP's nearest, linear and sharp bilinear, and the picture shows whole PSP pixels. `x=320/2.000` or `y=181/2.000` may show on an opening scene with little detail (sky, fog, flat polygons), and is gone within a few frames of the first detailed one, for good (CU-REVIEW58-5).
 - [ ] 2. A 320x240 game at bilinear on a 720-wide screen, its emulator's own menu open from the start until the picture has locked: a wrong grid (`400/1.800`) may show under the menu; after the menu closes it is `320/2.250` within a few frames. The same with the game paused under the menu: move once or twice in the menu, then close it. A game of 640 columns at 2 on a device with 1280 columns still locks at 2.
 
+### The border ring (CU-BORDER59-5 to -11): host-tested, device checks owed
+
+The image does not carry the ring's shader, no emulator uses it by itself, and it is not in this repository: its files are with the owner, who ran them on the Android devices. Use format 5; the reader refuses the older ones (2 and 4). Which files go where:
+
+| Emulator | Files | How |
+|---|---|---|
+| RetroArch, video driver `gl` | `thimsy-border.glsl` and a `.glslp` preset with it as the only pass | copy both to one folder; Quick Menu > Shaders > Load |
+| RetroArch, video driver `glcore` | `thimsy-border.slang` and a `.slangp` preset the same way | the same |
+| PPSSPP | `thimsy_border.ini`, `.fsh` and `.vsh` | its `PSP/shaders` folder; then Settings > Graphics > Postprocessing effect |
+| YabaSanshiro 2 | RetroArch's `thimsy-border.glsl` and `.glslp` | the path of the `.glslp` in its custom shader setting |
+
+A preset must not set `scale_type` on the pass. Then 4:3 Cropped with Sharpen Pixels on and `persist.gammaos.shader.crop.debug` on; `sys.gammaos.shader.crop.state` shows the grid. On an H700 device at 640x480 first, then the ARC (its panel is mounted turned) and an RK3566 device.
+
+- [ ] 1. RetroArch with a SNES game: the state is `x=256/... y=224/... border=held` within half a second of the picture, on path S1 and on path S2 (import disabled). The same with a Mega Drive, a Game Boy Advance and a vertical arcade game.
+- [ ] 2. Nothing of the ring shows in 4:3 Cropped and 8:7 Cropped: no dark line at the picture's edges.
+- [ ] 3. RetroArch's menu, a save-state message and the Quick Menu over the running game: the grid stays or comes back within a second, and never changes to a wrong one. Change the aspect ratio and integer scaling while the game runs: the right grid within a few frames.
+- [ ] 4. PPSSPP and YabaSanshiro 2 with the shader as their own: the state of each. RetroArch's video driver on `gl` and on `glcore`, each with its own files. If a frame is RGB565, no `border=` comes and the detector's grid stays.
+- [ ] 5. The switch: `persist.gammaos.shader.crop.border` to `off` in a game with a ring: the state loses `border=` and the detector finds the grid; `on` brings it back. Both without a restart.
+- [ ] 6. A game without the ring: locks and looks as before this change, no `border=` in the state.
+- [ ] 7. **Speed on the H700 device,** against an image from before this change on the same scene, and with `crop.border` off and on: a game with a ring, one without, and a PSP game (480x272) with a ring. No more missed frames in any, and no hitch at the start of a game on path S2, where the line shader is compiled in the game's own context.
+- [ ] 8. A custom preset on Just Games (a scanline preset) over a game with a ring: one scanline per native row at once, in dark scenes too.
+- [ ] 9. On a 640x480 device, a 320x240 game whose emulator draws it at twice the size (a core with an internal resolution of 2x): `x=320/2.000 y=240/2.000 border=held` after a few seconds. Save a state so that the message shows: `x=` and `y=` stay while the state says `border=same-size`, and `border=held` is back within a second after it closes. Then go to a part of the game in real 640x480, if it has one: `320` is gone within a second.
+
+### A cancelled copy (CU-BORDER59-3): read in uMTP-Responder's source, device check owed
+
+- [ ] 1. File Transfer to a computer: copy a file of about 2 MB and one of a few hundred MB from the device, and cancel each as near its end as you can, on Windows and on Linux. The computer keeps no whole-looking file and says it was cancelled, and the next copy starts at once and is complete.
+
 ### Bluetooth list from padmerge56 (CU-SYNC58): host-tested, device checks owed
 
 - [ ] 1. Quick Menu > Bluetooth with two paired controllers, one of them off: both have a row, the connected one first and marked. Disconnect it: its row stays. Two pads of one model show the end of their address.
@@ -833,3 +877,30 @@ With 4:3 Cropped and Sharpen Pixels on, or a surface preset on Just Games, and `
 - [ ] 4. Save, Close Game, and press the power button at once: after the wake the home comes and the save is whole.
 - [ ] 5. Flycast parked by Keep Running (where the image has it): start another Dreamcast game, and once power off: the parked game's save is whole.
 - [ ] 6. `cat /sys/fs/cgroup/thimsy/launch-*/game/cpu.stat` during a game, as `nano`: it has a `usage_usec` line.
+
+### Auto Save State off, Quick Resume saves at the power off (CU-AUTOSAVE-OFF): host-tested, RetroArch not compiled, device checks owed
+
+RetroArch's settings on a new image: Auto Save State and Auto Load State off, Quick Resume on. `game.log` is `/run/thimsy/log/nano/game.log`; the stage's log has "RetroArch at its quit: THIMSY_STATE ...".
+
+- [ ] 1. The first RetroArch build applies patch 0009 with no fuzz, and a game starts.
+- [ ] 2. Play a SNES game, leave it with the quit hotkey, with Close Game and by starting another game: no `<name>.state.auto` appears, and starting it again begins at the title. One press of the hotkey quits.
+- [ ] 3. Power Off from the Quick Menu during the game; the same with Restart, from the CPU Quick Menu, from Nano's power menu, with power held for 7 s, and with an empty battery. Each time the next start is in the game at that place, and the log says `THIMSY_STATE saved`.
+- [ ] 4. The same with the game paused, with RetroArch's own menu open, and with fast forward on.
+- [ ] 5. After the resume, leave the game and start it again: it begins at the title. RetroArch's Settings > Saving shows both settings off.
+- [ ] 6. Several times: power off during the resume, while "Quick Resuming..." has just ended: the next start is still at the old place, not at the game's beginning.
+- [ ] 7. A core without states, and a card with no free space: the next start is the home, not an older place.
+- [ ] 8. A large state (Nintendo 64, Dreamcast in a RetroArch core) on a slow card: how long from Power Off to `THIMSY_STATE saved`; it must be well inside the ladder (RetroArch's grace and 3 s).
+- [ ] 9. Turn Auto Save State on in RetroArch: leaving a game writes the state again, and it stays on after a power off and a resume. Turn it off: it stays off.
+- [ ] 10. Turn only Auto Load State on, power off in a game, let it resume, leave it, start it again: it begins at the title, and the state is beside the game as `<name>.nano-resume.state.auto`.
+- [ ] 11. Turn on "Press Quit Twice" in RetroArch, then power off in a game: it saves and resumes; Close Game and a switch still end the game without the 5 s wait.
+- [ ] 12. Update a device from an image before this one, with a RetroArch game left by a power off: the first start is the home, both settings are off, every state file is still there.
+- [ ] 13. Docked, pull the cable during a game: no state is written.
+- [ ] 14. Start a game from Nano, load another one from RetroArch's own menu, power off: the log says `THIMSY_STATE none`, the next start is the home, and the first game's older `<name>.state.auto`, if there is one, is unchanged.
+- [ ] 15. Auto Load State on for one game by a game override alone, power off in it, let it resume, leave it, start it again: it begins at the title.
+
+### The display after the first boot (CU-FIRST-BOOT-1 to -4): host-tested, image and device checks owed
+
+- [x] `eglwraps_test` and `drmbuffers_test` (`nano/platform/linux/tests/mk.d/first-boot.mk`).
+- [ ] QEMU, the next image: `run-qemu.sh` with no other option; `/run/thimsy/log/nano/nano.log` says `ThimsyDrmGbm: ... gbm 640x480 XR24` after one refused `AB24`, and the wizard shows in the right colours (`screendump` through `--qmp`: red and blue not swapped).
+- [ ] QEMU, a game with the Quick Menu: the overlay's log says its DRM master is given up, the stage's then that the game starts, the game shows its picture at each of ten launches, and the menu shows over it.
+- [ ] A device with a Mali: `nano.log` says `AB24` and nothing was refused; `ls -l /proc/$(cat /run/thimsy/nano.pid)/fd` shows EGL on a `renderD` node; Follow Screen's light has the picture's colour.

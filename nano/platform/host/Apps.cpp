@@ -57,5 +57,7 @@ void refreshImageApps() { nanohost::recordSys("refreshImageApps"); }
 
 void waitWhileAppRefreshes(const std::string& package) { nanohost::recordSys("waitWhileAppRefreshes " + package); }
 
+const char* androidGamesIconDir() { return "/data/media/0/Android/data/org.thimsy.androidgames/files/icons"; }
+
 }  // namespace apps
 }  // namespace nanoseam

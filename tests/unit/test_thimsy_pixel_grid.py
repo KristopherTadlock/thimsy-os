@@ -7,7 +7,11 @@ emulators scale (bilinear, nearest, sharp bilinear, at 1.1 to 4.5 texels per pix
 interlacing, overlays, 30 and 20 fps repeats; under 1.5 through the exact fit of the raw lines), the
 tracker's locking rules and its requests for the raw lines, the native pixel reconstruction (the
 exact taps under 1.5 texels per pixel, through Pass B's packed F16 tables) and the layer draw's
-geometry. Builds the geometry of ThimsySurfaceFilter.h (gammaCropScale) against the android-base
+geometry. Builds ThimsyGridBorder (the reader of thimsy-border's ring, plain C that the Linux build
+carries too) as C11 and as C++17, runs its host tests on both, and checks its encoder against the
+shaders' own (tests/fixtures/pixel_grid/border_encoder.inc). Builds ThimsyBorderGrid, which joins that
+reader to the tracker, and runs its end-to-end tests: frames with a ring, through copies of the shader
+passes on the CPU, back to the emulator's native pixels. Builds the geometry of ThimsySurfaceFilter.h (gammaCropScale) against the android-base
 stand-in of tests/fixtures/gammapad. Reads the patch's sections for the wiring: the passes run before the frame's first draw, SurfaceFlinger marks the
 game layer whatever it shows, with its layer id and frame number, and the properties are the ones
 the READMEs name.
@@ -17,6 +21,7 @@ runs on Skia's CPU backend and is compared with the C++ reference
 (tests/fixtures/pixel_grid/verify_sksl.py). skia-python's module links libEGL and libGL; on a host
 without them, any stand-in that exports the symbols will do, as nothing calls them on the CPU.
 """
+import concurrent.futures
 import os
 import re
 import shutil
@@ -34,11 +39,18 @@ BASE_STUBS = os.path.join(util.TESTS, "fixtures", "gammapad")
 FIXTURES = os.path.join(util.TESTS, "fixtures", "pixel_grid")
 GRID = (FILTERS + "/ThimsyPixelGrid.h", FILTERS + "/ThimsyPixelGrid.cpp",
         FILTERS + "/ThimsyPixelGrid_test.cpp")
+BORDER = (FILTERS + "/ThimsyGridBorder.h", FILTERS + "/ThimsyGridBorder.c",
+          FILTERS + "/ThimsyGridBorder_test.cpp")
+JOINED = (FILTERS + "/ThimsyBorderGrid.h", FILTERS + "/ThimsyBorderGrid.cpp",
+          FILTERS + "/ThimsyBorderGrid_test.cpp", FILTERS + "/ThimsyGridRecord.h")
+REPLAY = os.path.join(util.ROOT, "tools", "pixel_grid", "grid_replay.cpp")
 FILTER_H = RE + "/include/renderengine/ThimsySurfaceFilter.h"
 TARGET_H = RE + "/include/renderengine/ThimsyShaderTarget.h"
 SCALER = FILTERS + "/ThimsySurfaceScaler.cpp"
 # As renderengine's Android.bp builds it (renderengine_defaults: -Wall -Werror -Wunused ...).
 CXXFLAGS = ["-std=c++17", "-O2", "-Wall", "-Werror", "-Wunused", "-Wunreachable-code"]
+# ThimsyGridBorder.c has to build as both languages, on Android and Linux.
+BORDER_FLAGS = ["-O2", "-Wall", "-Wextra", "-Werror", "-pedantic", "-Wunused", "-Wunreachable-code"]
 
 
 def write_new_files(case, work, rels):
@@ -73,6 +85,100 @@ class HostTests(util.TestCase):
         self.assertIsNotNone(m, proc.stdout[-2000:])
         self.assertGreaterEqual(int(m.group(1)), 59)
         self.assertNotIn("FAILED", proc.stdout)
+
+    def border_objects(self, work):
+        """ThimsyGridBorder.c in WORK compiled as C11 and as C++17: the two object files."""
+        gcc = shutil.which("gcc") or shutil.which("cc")
+        if not gcc:
+            self.skipTest("gcc isn't on PATH")
+        source = os.path.join(work, "ThimsyGridBorder.c")
+        builds = (("c11", [gcc, "-std=c11"]), ("cxx17", [self.gxx, "-x", "c++", "-std=c++17"]))
+        objects = []
+        for name, cmd in builds:
+            obj = os.path.join(work, f"border_{name}.o")
+            self.assertOk(util.run(cmd + BORDER_FLAGS + ["-c", source, "-o", obj], timeout=300))
+            objects.append(obj)
+        return objects
+
+    def test_grid_border(self):
+        """The border reader's own tests pass on its C11 and its C++17 build, with the same output (the
+        fuzz test prints a digest of every border it read)."""
+        work = tempfile.mkdtemp(prefix="thimsy-grid-border-", dir=self.tmp)
+        write_new_files(self, work, BORDER)
+        objects = self.border_objects(work)
+        test = os.path.join(work, "border_test.o")
+        self.assertOk(util.run([self.gxx] + CXXFLAGS + ["-Wextra", "-I", GTEST, "-I", work, "-c",
+                                os.path.join(work, "ThimsyGridBorder_test.cpp"), "-o", test],
+                               timeout=600))
+        exes = []
+        for obj in objects:
+            exes.append(obj[:-2])
+            self.assertOk(util.run([self.gxx, test, obj, "-o", exes[-1]], timeout=300))
+        env = {"THIMSY_BORDER_FUZZ": "", "THIMSY_BORDER_SEED": ""}
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            procs = list(pool.map(lambda exe: util.run([exe], env=env, timeout=600), exes))
+        for proc in procs:
+            self.assertOk(proc)
+            m = re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout)
+            self.assertIsNotNone(m, proc.stdout[-2000:])
+            self.assertGreaterEqual(int(m.group(1)), 61)
+            self.assertNotIn("FAILED", proc.stdout)
+            self.assertRegex(proc.stdout, r"fuzz: 300 frames, 0 wrong; .*digest [0-9a-f]{8}\n")
+        self.assertEqual(procs[0].stdout, procs[1].stdout)
+
+    def test_border_grid(self):
+        """From an emulator's frame with a ring to its native pixels, and who gives the grid when."""
+        work = tempfile.mkdtemp(prefix="thimsy-border-grid-", dir=self.tmp)
+        write_new_files(self, work, GRID[:2] + BORDER[:2] + JOINED)
+        flags = CXXFLAGS + ["-Wextra", "-I", GTEST, "-I", work, "-c"]
+        sources = ("ThimsyPixelGrid.cpp", "ThimsyBorderGrid.cpp", "ThimsyBorderGrid_test.cpp")
+        objects = [os.path.join(work, s[:-4] + ".o") for s in sources]
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            for proc in pool.map(lambda so: util.run([self.gxx] + flags + [
+                    os.path.join(work, so[0]), "-o", so[1]], timeout=600), zip(sources, objects)):
+                self.assertOk(proc)
+        exe = os.path.join(work, "border_grid")
+        self.assertOk(util.run([self.gxx] + objects + [self.border_objects(work)[0], "-o", exe],
+                               timeout=300))
+        proc = self.assertOk(util.run([exe], env={"TMPDIR": work}, timeout=900))
+        m = re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout)
+        self.assertIsNotNone(m, proc.stdout[-2000:])
+        self.assertGreaterEqual(int(m.group(1)), 37)
+        self.assertNotIn("FAILED", proc.stdout)
+
+    def test_grid_replay_builds(self):
+        """The recordings' replay tool builds against this tree's grid code, and replays what it
+        synthesises without a difference."""
+        work = tempfile.mkdtemp(prefix="thimsy-grid-replay-", dir=self.tmp)
+        write_new_files(self, work, GRID[:2] + BORDER[:2] + JOINED[:2] + JOINED[3:])
+        exe = os.path.join(work, "grid_replay")
+        self.assertOk(util.run([self.gxx, "-std=c++17", "-O2", "-ffp-contract=off", "-Wall", "-Werror",
+                                "-iquote", work, "-I", work, REPLAY,
+                                os.path.join(work, "ThimsyPixelGrid.cpp"),
+                                os.path.join(work, "ThimsyBorderGrid.cpp"),
+                                os.path.join(work, "ThimsyGridBorder.c"), "-o", exe], timeout=600))
+        frame, tgr = os.path.join(work, "frame.rgba"), os.path.join(work, "synth.tgr")
+        with open(frame, "wb") as f:  # stripes: something for the estimator to look at
+            f.write(b"".join(bytes([(x // 3 * 37 + y // 3 * 91) % 256] * 3 + [255])
+                             for y in range(720) for x in range(720)))
+        self.assertOk(util.run([exe, "synth", tgr, "12", frame], timeout=300))
+        proc = self.assertOk(util.run([exe, tgr], timeout=300))
+        self.assertIn("12 frames", proc.stdout)
+        self.assertIn("frames whose replayed locks differ: 0", proc.stdout)
+        proc = self.assertOk(util.run([exe, tgr, "--border"], timeout=300))
+        self.assertIn("0 line readbacks", proc.stdout)
+
+    def test_grid_border_encoder_is_the_shaders(self):
+        """tgb_encode_digit, which the reader predicts rings with, against the shaders' encoder."""
+        work = tempfile.mkdtemp(prefix="thimsy-border-encoder-", dir=self.tmp)
+        write_new_files(self, work, BORDER[:2])
+        exe = os.path.join(work, "encoder")
+        # 32-bit floats as a GPU without fused arithmetic has them.
+        self.assertOk(util.run([self.gxx] + CXXFLAGS + ["-Wno-unused-function", "-ffp-contract=off",
+                                "-I", work, os.path.join(FIXTURES, "border_encoder_check.cpp"),
+                                self.border_objects(work)[0], "-o", exe], timeout=300))
+        proc = self.assertOk(util.run([exe], timeout=600))
+        self.assertRegex(proc.stdout, r"^288 combos, 3775552 ring pixels compared .*, 0 differ\n$")
 
     def test_crop_scale(self):
         work = tempfile.mkdtemp(prefix="thimsy-crop-", dir=self.tmp)
@@ -133,6 +239,58 @@ class Wiring(util.TestCase):
         self.assertIn('name: "thimsy_pixel_grid_test"', bp)
         self.assertIn("host_supported: true", bp)
         self.assertIn('"skia/filters/ThimsyPixelGrid_test.cpp"', bp)
+
+    def test_border_reader_is_shared_plain_c(self):
+        """ThimsyGridBorder is built and tested, and stays what the Linux build can carry byte for byte:
+        C with only the standard headers it needs, no heap, threads, clock or I/O, under the licence of
+        Nano's shared sources there (nano/shade/PixelGrid.h)."""
+        bp = audio.added(self.sections[RE + "/Android.bp"])
+        self.assertIn('"skia/filters/ThimsyGridBorder.c",\n        "skia/filters/ThimsyPixelGrid.cpp",\n'
+                      '        "skia/filters/ThimsySurfaceScaler.cpp",', bp)
+        self.assertIn('name: "thimsy_grid_border_test"', bp)
+        self.assertIn('"skia/filters/ThimsyGridBorder.c",\n'
+                      '        "skia/filters/ThimsyGridBorder_test.cpp"', bp)
+        header = arrangement.new_file(self.patch, BORDER[0])
+        source = arrangement.new_file(self.patch, BORDER[1])
+        for text in (header, source):
+            self.assertTrue(text.startswith("/* SPDX-License-Identifier: Apache-2.0 OR MIT\n"), text[:100])
+        self.assertEqual(re.findall(r"#include (\S+)", header), ["<stddef.h>", "<stdint.h>"])
+        self.assertEqual(re.findall(r"#include (\S+)", source), ['"ThimsyGridBorder.h"', "<string.h>"])
+        self.assertIn('extern "C" {', header)
+        self.assertNotRegex(source, r"\b(malloc|calloc|realloc|free|time|clock_gettime|printf|pthread_\w+)\(")
+        # No state outside the reader: everything at file scope is a function, a type or const.
+        self.assertNotRegex(source, r"(?m)^static (?!const\b|inline\b)[^(\n]*(=|;)")
+
+    def test_border_reader_is_wired(self):
+        """The scaler does what ThimsyBorderGrid plans: lines only when they are due, Pass A only when the
+        detector is wanted, no Pass B for the buffer's own pixels, and a line pass that fails or blocks
+        never takes the detector with it."""
+        bp = audio.added(self.sections[RE + "/Android.bp"])
+        self.assertIn('"skia/filters/ThimsyBorderGrid.cpp",\n        "skia/filters/ThimsyGridBorder.c",\n'
+                      '        "skia/filters/ThimsyPixelGrid.cpp",\n', bp)
+        self.assertIn('name: "thimsy_border_grid_test"', bp)
+        scaler = arrangement.new_file(self.patch, SCALER)
+        prepare = scaler[scaler.index("void ThimsySurfaceScaler::prepare("):
+                         scaler.index("ThimsySurfaceScaler::make(")]
+        self.assertIn("planFrame(view, s.buffer, custom, s.readBorder, newFrame, "
+                      "s.analysis->linesInFlight,", prepare)
+        self.assertIn("if (plan.lines && !runLines(context, image, s, plan.plan, custom)) {\n"
+                      "            tgb_not_issued(&s.pace);", prepare)
+        self.assertIn("if (plan.detector) runPassA(context, image, s, view.wantLines);", prepare)
+        self.assertEqual(scaler.count("runPassA("), 2)  # its definition and that call
+        self.assertLess(prepare.index("s.direct = true;"), prepare.index("runPassB("))
+        # The ring is exact bytes: read raw, into RGBA8, rounded in the shader.
+        lines = scaler[scaler.index("bool runLines("):scaler.index("void runPassA(")]
+        self.assertIn('builder.child("image") = image->makeRawShader(', lines)
+        self.assertIn("SkImageInfo::Make(len, TGB_MAX_LINES, kRGBA_8888_SkColorType,", lines)
+        self.assertIn("half3(floor(v * 255.0 + 0.5) / 255.0)", scaler)
+        self.assertIn('base::GetProperty("persist.gammaos.shader.crop.border", "on") != "off"', scaler)
+        on_lines = scaler[scaler.index("void onLines("):]
+        on_lines = on_lines[:on_lines.index("\n}\n")]
+        self.assertIn("gLinesBlock.exchange(true)", on_lines)
+        self.assertNotIn("gReadbackBlocks", on_lines)
+        # Every decision between the ring and the tracker is in ThimsyBorderGrid, which the host tests.
+        self.assertNotRegex(scaler, r"\btgb_(?!not_issued\b|plan\b|run\b|pace\b)\w+")
 
     def test_passes_run_before_the_first_draw(self):
         """Passes A and B are drawn before the frame's canvas is cleared, so their offscreen passes
@@ -197,7 +355,8 @@ class Wiring(util.TestCase):
         scaler = arrangement.new_file(self.patch, SCALER)
         readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
         filters = audio.added(self.sections[FILTERS + "/README.md"])
-        for prop in ("persist.gammaos.shader.crop.reconstruct", "persist.gammaos.shader.crop.debug",
+        for prop in ("persist.gammaos.shader.crop.reconstruct", "persist.gammaos.shader.crop.border",
+                     "persist.gammaos.shader.crop.debug",
                      "sys.gammaos.shader.crop.state", "sys.gammaos.shader.crop.record"):
             with self.subTest(prop=prop):
                 self.assertIn(f'"{prop}"', scaler)

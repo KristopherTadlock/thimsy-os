@@ -37,14 +37,18 @@ linux/board/common/rootfs-overlay/
   usr/libexec/thimsy/ssh-gate      D50ssh's local-network check, per connection
   usr/sbin/thimsy-ssh-passwd       sets root's SSH password (its hash)
   usr/share/thimsy/net/wpa-action  wpa_cli's action script: a network's settings at each connection
+  usr/share/thimsy/net/wired-action  thimsy-session's: a USB Ethernet adapter's link and DHCP
   usr/share/thimsy/net/udhcpc.script  udhcpc's script: address, route, DNS (manual DNS kept), MTU
+  usr/share/thimsy/net/net.sh      what these three share: addresses and routes, the network in use,
+                                   its DNS and proxy
 linux/board/rk3566/common/
   rootfs-overlay/usr/share/thimsy/family/rk3566/hook
   README.md                        governors, sleep, ALSA notes
 linux/board/common/post-build.sh   runner: post-build.d/* by name (common and --family=)
 linux/board/common/post-image.sh   runner: post-image.d/* likewise (parts are G8's)
 linux/board/common/post-build.d/20-build-props.sh  /usr/share/thimsy/build.props, /etc/os-release
-linux/board/common/post-build.d/30-permissions.sh  modes, mount points, links, dev getty
+linux/board/common/post-build.d/30-permissions.sh  /init, modes, mount points, links, dev getty
+linux/board/common/post-build.d/35-no-build-files.sh  fails when files of the build are in the root
 linux/tools/check_rcs.py           static checks
 linux/tests/test_rcs.py            static and fake-root tests (rcs_fake_tool.py: the fakes)
 ```
@@ -52,7 +56,7 @@ linux/tests/test_rcs.py            static and fake-root tests (rcs_fake_tool.py:
 ## Boot sequence
 
 ```
-kernel -> /init (FlipBase's: proc, sys, devtmpfs, splash) -> busybox init
+kernel (mounts devtmpfs) -> /init, a link to busybox init
   ::sysinit:   rcS -> S00base, S01props, S02padd, S03modules, S04board  (synchronous)
   ::respawn:   /usr/libexec/thimsy/session  (thimsy-session: starts Nano at once, or first the
                charge screen when a charger switched the device on)
@@ -86,10 +90,12 @@ anyone may write (`/tmp`, `/dev/shm`). So the rule for root's scripts is: a
 name root writes through after Nano runs is made as root's before anything
 runs as nano, or is in a folder only root may write, and is used only while it
 is root's own and no link. S00base makes `/run/thimsy/net` (D30net's and
-wpa-action's lock, `active` and `mtu.<if>`), `/run/thimsy/ssh` (0700: D50ssh's
+wpa-action's lock, `active` and `mtu.<if>`; each network's name servers,
+`resolv.wifi` and `resolv.ethN`; `nolease.<if>` while no DHCP server answers; and
+`publish.lock`), `/run/thimsy/ssh` (0700: D50ssh's
 shadow file, which it binds over `/etc/shadow`), `/tmp/dbus` (D35bluetooth's
 bus), D15swap's and D50ssh's lock files, and the file `/etc/resolv.conf` links
-to (wpa-action and udhcpc.script write the name servers through the link).
+to (net.sh writes the name servers of the network in use through the link).
 `/etc/resolv.conf` links to `/run/resolv.conf`, not into `/tmp` as Buildroot has it: a launched game or
 app has a `/tmp` of its own (ROOT-ORDERS-2). `/run/thimsy/game` (0755) is root's, the settings a game
 reads (ROOT-ORDERS-3), and `/run/thimsy/osk` is `nano:library` 2770 (ROOT-ORDERS-4).
@@ -504,7 +510,9 @@ non-zero exit it logs as "failed" with the code. The seeding is C++
 `build.props` comes from `post-build.d/20-build-props.sh`:
 `ro.thimsy.build.{version,commit,target,type,date,date.utc,arch}`. `type` is
 `release` when the defconfig has no root login and no serial getty (the
-release fragment, I37), else `dev`. The date is `SOURCE_DATE_EPOCH`'s.
+release fragment, I37), else `dev`. The date is HEAD's
+commit time (`THIMSY_BUILD_EPOCH`, from `build.sh`), else `SOURCE_DATE_EPOCH`'s,
+which Buildroot sets to its own release's date.
 It also writes Android's three version properties, which Nano's System
 Information reads on both builds (S-7, CU-REG-BUILD-10): `ro.thimsy.version`
 (`THIMSY_OS_VERSION`, else the tag's version without its `v`, else
@@ -663,6 +671,12 @@ D50ssh starts, stops and changes the password one at a time, under
 listen (port 22 taken) exits at once with an error: start then warns,
 unbinds the shadow and exits 1.
 
+**SFTP.** `scp` from OpenSSH 9 on, WinSCP and FileZilla use it: dropbear
+starts `/usr/libexec/sftp-server` (gesftpserver) inside a session that is
+logged in, so it is on and off with SSH. D50ssh gives tcpsvd
+`LANG=en_US.UTF-8`, which dropbear hands on: in the C locale the server ends
+the session at the first file name that is not ASCII.
+
 The residual risk OA-3 accepts, in dev images only: while SSH is on with the
 default password, anyone on the same local network can log in as root.
 
@@ -693,8 +707,7 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    named `games`; not if less than 64 MiB is free. Unless the old library is
    there (re-adoption, below);
    `--force` because the disk is in use (root and `/storage` are mounted):
-   sfdisk refuses otherwise, and with `--force` it still adds the entry to
-   the kernel's table (BLKPG);
+   sfdisk refuses otherwise. Then the kernel is told of entry 6 alone, below;
 2. `mkfs.exfat -L THIMSY` on it, then `sync`; then, when the image has the
    pack-in games (`/usr/share/thimsy/pack-ins`, package `thimsy-packins`;
    CU-W40-D9b-1), mounts the new exFAT at `/run/thimsy/boot/firstboot.seed`,
@@ -740,6 +753,29 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    reserved** if it is still basic data and named `info`. Its FAT stays as
    it is under the new type. From then on `games` is the card's one entry
    vold mounts, so Android shows one volume, not two.
+
+**Telling the kernel (CU-FIRST-BOOT-5, -6).** The kernel re-reads a whole
+table (BLKRRPART: sfdisk after each write, BusyBox's `partprobe`) only while
+no partition of the disk is open, and answers "Device or resource busy" on
+the card Thimsy runs from. One partition it does not have yet it takes at any
+time (BLKPG_ADD_PARTITION). So D60 runs `partx --add --nr 6 <disk>`
+(util-linux) after making the entry, before the format, and goes on only when
+`/dev/<partition 6>` is there and `/sys/class/block/<partition 6>/start` is
+the entry's start: a partition 6 the kernel remembers from an earlier table
+is never formatted. The games drive is then ready at the first start. An
+adopted library is given to the kernel the same way. If the kernel does not
+take it, the log says "finishing at the next boot", the setup page says "The
+games drive will be ready after a restart.", and the next boot goes on from
+the table below, with the partition in the kernel's list from the start.
+
+Every sfdisk write has `--no-tell-kernel`: the re-read can't work here, and
+sfdisk would wait 250 ms and sync every filesystem before each try (up to ten
+writes at a first start). It still syncs the disk itself. Nothing after a
+write waits for the kernel's view: the session reads an entry's type and name
+from the GPT on the disk when it sees the `change` of step 3, and a partition
+added this way has no `PARTNAME` or `PARTUUID` in its uevents until the next
+boot. All of this runs in the background after Nano's first frame. The setup
+wizard's "Configuring Thimsy..." page is what waits for it.
 
 The state is read from the GPT (`sfdisk --dump`) on every run:
 
@@ -876,7 +912,9 @@ card in slot 1 and a second card in slot 2 that also has a `data`
 partition (optionally a clone with the same PARTUUIDs). Disks are JSON
 files under `$R/dev/` that the fake `sfdisk` and `mkfs.exfat`
 (`rcs_fake_tool.py`) read and write; the fake kernel view is regenerated
-from them as the kernel would at boot or on BLKPG. A disk may also have
+from them as the kernel would at boot, and the fake `partx` adds one partition
+by the kernel's rules (refused when it has that number or the range overlaps;
+no `PARTNAME` or `PARTUUID`). The fake `sfdisk` never changes it. A disk may also have
 bytes, a sparse file `$R/dev/<disk>.img` that the fake `dd` reads for
 `if=$R/dev/<disk>` and the fake `mkfs.exfat` writes a small exFAT into (the
 re-adoption tests). Other tools are small sh fakes that log their
@@ -899,14 +937,14 @@ on Ubuntu), or `THIMSY_SH`. On Windows they run under Git for Windows'
 
 ## Not verified
 
-Nothing here has run on a device or in QEMU. In particular: that `sfdisk
---force -N 6` on the mounted boot card adds the entry through BLKPG on the
-pinned util-linux; that `sfdisk --disk-id` and `--part-uuid` write the
-mounted boot card's table without a re-read and leave the kernel's
-`PARTUUID=` as it was until the next boot (step R); that `PARTUUID=` appears in partition uevents on the
-pinned kernel (only the fallback after the mounted root needs it); the
-RK817 control names; the time `rcS` takes. The QEMU boot test (E.9) is the
-first check. For SSH: BusyBox's `TCPREMOTEADDR` format (`[v6]:port`, with
+Nothing here has run on a device. The first image started in QEMU
+(2026-12-25): rcS, the services and D60's table writes on the mounted card
+ran; sfdisk's re-read was refused, which the `partx` step answers. That step
+is checked against the sources of util-linux 2.41.5 and Linux 6.12, and has
+not run in an image yet: `linux/tests/qemu/test_qemu_boot.py` checks it.
+Also open: that `PARTUUID=` appears in partition uevents on the pinned kernel
+(only the fallback after the mounted root needs it); the RK817 control names;
+the time `rcS` takes on a device. For SSH: BusyBox's `TCPREMOTEADDR` format (`[v6]:port`, with
 `%interface` on link-local peers), dropbear's inetd mode and password logins
 in Buildroot's recipe, and `cryptpw -m sha512` reading the password from a
 pipe are written from memory of their sources (guess), not checked against

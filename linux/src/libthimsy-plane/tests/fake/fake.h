@@ -12,7 +12,7 @@
  * does), and logs every call that changes something, one line each, in order, from every thread.
  * The fake GBM and EGL record misuse: a buffer object left alive when its device is destroyed, or
  * used after; an EGL context or image of a display used after eglTerminate. GLES calls succeed and
- * do nothing. Each test runs in its own process, so the state is process-wide.
+ * do nothing, but for the border ring's line pass (fk_gl_picture). Each test runs in its own process, so the state is process-wide.
  */
 #ifndef THIMSY_PLANE_FAKE_H
 #define THIMSY_PLANE_FAKE_H
@@ -170,6 +170,9 @@ int fk_gbm_live_bos(void);
 void* fk_egl_display(void);
 /* The surfaceless platform the hook makes its own display on: offered unless turned off. */
 void fk_egl_surfaceless(int on);
+/* The game's display imports dma-bufs: offered unless turned off (the hook then draws in the game's own
+ * context at the swap, path S2). */
+void fk_egl_dma_buf(int on);
 /* A GLES 3 context and a 640x480 window surface, current on the calling thread (a game's). */
 void fk_egl_make_game_current(void);
 void* fk_egl_game_surface(void);
@@ -185,6 +188,19 @@ void fk_gl_read_fill(uint32_t rgba);
 int fk_gl_reads(void);
 /* The viewport (x, y, width, height) the last glDrawArrays drew into. */
 void fk_gl_draw_view(int out[4]);
+
+/* The pixel grid's detector (libthimsy-shade's grid_gl.c). fk_gl_float: the GPU draws to float buffers, so
+ * the detector and the border ring's reader run (off, as at the start: neither). fk_gl_picture: the
+ * frame the hook's shader passes sample, RGBA, w x h, rows as the texture has them; copied, NULL none. The
+ * one pass the fake draws is the reader's line pass, which it knows by its uniform uRun: its readback into a
+ * pixel buffer holds the picture's own rows and columns, and is logged "gl-lines <rows>" where another is
+ * "gl-read WxH". The detector's readback stays 0s, in which it finds nothing. */
+void fk_gl_float(int on);
+void fk_gl_picture(const unsigned char* rgba, int w, int h);
+/* The next count mappings of a line readback fail; -1: every one, 0: none. */
+void fk_gl_lose_lines(int count);
+/* While on, no fence has signalled: the GPU is behind. */
+void fk_gl_hold_fences(int on);
 
 /* ---- Misuse ----------------------------------------------------------------------------------- */
 

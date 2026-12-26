@@ -10,14 +10,20 @@
 //       not compared.
 //       Built against another copy of the grid code (a prototype), it shows what that code would have
 //       locked on the same frames; the "differ" count is then the change in behaviour.
+//   grid_replay FILE.tgr --border [--states] [--quiet]
+//       Replays the line pass's readbacks (BRD1 records: an emulator's border ring) through the border's
+//       reader and checks the border it has after each against the recorded one, from the first line
+//       readback of a generation on.
 //   grid_replay synth OUT.tgr N FRAME.rgba...
 //       Makes a recording from 720x720 RGBA captures, cycled for N frames, the way the device makes it
 //       (Pass A's profiles packed as half floats, the raw lines read only when the tracker wants
 //       them, 60 fps times), for testing the format and the replay without a device.
 //
 // Build (host): g++ -std=c++17 -O2 -ffp-contract=off -iquote FILTERS -I FILTERS grid_replay.cpp
-//               FILTERS/ThimsyPixelGrid.cpp
-// where FILTERS is frameworks/native/libs/renderengine/skia/filters of the tree to test.
+//               FILTERS/ThimsyPixelGrid.cpp FILTERS/ThimsyBorderGrid.cpp
+//               FILTERS/ThimsyGridBorder.c
+// where FILTERS is frameworks/native/libs/renderengine/skia/filters of the tree to test; a tree from
+// before the border's reader has only the first file, and no --border.
 // -ffp-contract=off matches the Android build (no fused multiply-add). The device is arm64 and
 // bionic's cos/sin may differ from the host's in the last bit, so a replay can in rare cases decide
 // a threshold differently; the "differ" count says when it did.
@@ -33,6 +39,10 @@
 
 #include "ThimsyGridRecord.h"
 #include "ThimsyPixelGrid.h"
+#if __has_include("ThimsyBorderGrid.h")
+#include "ThimsyBorderGrid.h"
+#define HAVE_BORDER 1
+#endif
 
 using namespace android::renderengine::skia::pixelgrid;
 
@@ -172,10 +182,14 @@ int replay(const char* path, bool states, bool quiet) {
                                              f.rowBytes, f.width, f.height, &x, &y, (f.rows - 4) / 2);
         if (!unpacked) notUnpacked++;
         if (unpacked) {
-            // ThimsySurfaceScaler's Worker::process, step for step.
-            if (!haveGeneration || f.generation != trackerGeneration) {
+            // ThimsySurfaceScaler's worker, step for step. The tracker also starts over inside a
+            // generation, when a border ring that gave the grid is gone.
+            const bool newGeneration = !haveGeneration || f.generation != trackerGeneration;
+            if (newGeneration || f.reset) {
                 tracker.setTurned(f.turned);
                 tracker.reset();
+            }
+            if (newGeneration) {
                 trackerGeneration = f.generation;
                 haveGeneration = true;
                 generations++;
@@ -217,6 +231,59 @@ int replay(const char* path, bool states, bool quiet) {
     return differ == 0 ? 0 : 1;
 }
 
+#ifdef HAVE_BORDER
+int replayBorder(const char* path, bool states, bool quiet) {
+    std::FILE* fp = std::fopen(path, "rb");
+    if (!fp) { std::fprintf(stderr, "can't read %s\n", path); return 2; }
+    record::Reader r(fp);
+    int32_t layer = 0;
+    uint32_t version = 0;
+    if (!r.readHeader(&layer, &version) || version != record::kVersion) {
+        std::fprintf(stderr, "%s is not a grid recording (version %u)\n", path, version);
+        std::fclose(fp);
+        return 2;
+    }
+    LayerGrids grids;
+    record::Lines l;
+    long reads = 0, compared = 0, differ = 0, changes = 0;
+    uint64_t bytes = 0;
+    uint32_t generation = 0;
+    bool whole = false;  // this generation from its first read on, so its reader has no other history
+    int64_t t0 = 0;
+    std::string last = "none";
+    for (record::Reader::Kind kind; (kind = r.next(nullptr, &l)) != record::Reader::Kind::End;) {
+        if (kind != record::Reader::Kind::Lines) continue;
+        if (reads++ == 0) t0 = l.timeNs;
+        bytes += l.pixels.size();
+        if (l.buffer.generation != generation) {
+            generation = l.buffer.generation;
+            whole = l.frame == 1;
+        }
+        grids.pushLines(l.buffer, l.frame, l.custom, l.plan, l.pixels.data(), l.rowBytes);
+        auto say = [](const tgb_border& b) { return b.valid ? formatBorder(b) : std::string("none"); };
+        const std::string recorded = say(l.border), replayed = say(grids.view().border);
+        const double at = (l.timeNs - t0) / 1e9;
+        if (replayed != last) {
+            changes++;
+            last = replayed;
+            if (states) std::printf("%8.3f s  frame %6u  %s\n", at, l.frame, replayed.c_str());
+        }
+        if (!whole) continue;
+        compared++;
+        if (recorded != replayed && ++differ <= 20 && !quiet) {
+            std::printf("frame %u (%.3f s): recorded %s, replayed %s\n", l.frame, at, recorded.c_str(),
+                        replayed.c_str());
+        }
+    }
+    std::fclose(fp);
+    std::printf("%s: layer %d, %ld line readbacks, %.0f bytes each, %ld border changes; %ld compared, "
+                "%ld differ\n",
+                path, layer, reads, reads ? static_cast<double>(bytes) / reads : 0.0, changes, compared,
+                differ);
+    return differ == 0 ? 0 : 1;
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -225,15 +292,24 @@ int main(int argc, char** argv) {
         return synth(argv[2], std::atoi(argv[3]), files);
     }
     if (argc >= 2) {
-        bool states = false, quiet = false;
+        bool states = false, quiet = false, border = false;
         for (int i = 2; i < argc; i++) {
             if (std::strcmp(argv[i], "--states") == 0) states = true;
             if (std::strcmp(argv[i], "--quiet") == 0) quiet = true;
+            if (std::strcmp(argv[i], "--border") == 0) border = true;
+        }
+        if (border) {
+#ifdef HAVE_BORDER
+            return replayBorder(argv[1], states, quiet);
+#else
+            std::fprintf(stderr, "built against grid code without the border's reader\n");
+            return 2;
+#endif
         }
         return replay(argv[1], states, quiet);
     }
     std::fprintf(stderr,
-                 "usage: grid_replay FILE.tgr [--states] [--quiet]\n"
+                 "usage: grid_replay FILE.tgr [--border] [--states] [--quiet]\n"
                  "       grid_replay synth OUT.tgr N FRAME.rgba...\n");
     return 2;
 }

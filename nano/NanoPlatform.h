@@ -534,6 +534,10 @@ class Network {
         std::string ip, gw, dns, dns2, mac;
     };
     virtual WifiAddresses wifiAddresses(bool connected) = 0;
+    // The same of the wired network while it is the one in use, all "" otherwise: the status page
+    // shows it, and the first-run setup counts it as online. The firmware does not tell yet
+    // (FEATURE-GAPS N-11), so there it is as if no cable were in.
+    virtual WifiAddresses wiredAddresses() { return {}; }
     // buildSysInfoBody(): the Wi-Fi MAC and IPv4 address ("" when not known).
     struct WifiMacAndIp {
         std::string mac, ip;
@@ -670,8 +674,8 @@ class Boot {
     // (the firmware: yes; Linux: no, LibretroRunner is firmware-only, so the splash alone shows).
     virtual bool quickResumePreview() = 0;
     // quickResumeAllowed: the armed prime may resume. The firmware: always. Linux: only when
-    // persist.thimsy.qr.closed is "graceful" (the session recorded that this arm's state was
-    // saved at the close), so a forced power-off, a close that did not save, and a prime left
+    // persist.thimsy.qr.closed is "saved" (nanoautostate::resumeAllowed: the session recorded that
+    // RetroArch wrote this arm's state at the power off), so a forced power-off, a close that did not save, and a prime left
     // by an older image never resume an older state; Nano clears qr_prepared and stays home.
     virtual bool quickResumeAllowed() = 0;
     // quickResumeReady(rom): boot and the ROM's storage are ready for the handoff. The firmware:

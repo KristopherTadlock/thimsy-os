@@ -1,0 +1,5 @@
+# Hashed from https://poppler.freedesktop.org/poppler-data-0.4.12.tar.gz on 2026-12-25 (the site publishes no hash).
+sha256  c835b640a40ce357e1b83666aabd95edffa24ddddd49b8daff63adb851cdab74  poppler-data-0.4.12.tar.gz
+sha256  36f27791549113cecd00013233101026452c872f79215a93d33a4a9bd0678672  COPYING
+sha256  4d367131f33e9f0daa6acf84ccc20e6468aa379bc053f5fa72dab201ec017b39  COPYING.adobe
+sha256  ab15fd526bd8dd18a9e77ebc139656bf4d33e97fc7238cd11bf60e2b9b8666c6  COPYING.gpl2

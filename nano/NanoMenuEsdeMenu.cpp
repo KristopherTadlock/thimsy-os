@@ -1140,6 +1140,7 @@ void NanoMenu::esdeViewerOpen(int sysIdx, int romIdx) {
         {"fanart", "fan art"},        {"miximage", "miximage"},
     };
     const ScrapeEntry* se = scrapeEntryFor(rom);
+    if (nanoscraper::appFile(rom)) esdeForgetGameMedia(rom);   // the helper may have cleared an icon found before
     for (const auto& t : kTypes) {
         std::string f = esdeGameMediaPath(rom, t.type);
         if (f.empty() && se && !strcmp(t.type, "cover"))  f = se->box;
@@ -1148,6 +1149,10 @@ void NanoMenu::esdeViewerOpen(int sysIdx, int romIdx) {
             continue;
         mEsdeViewerFiles.push_back(f);
         mEsdeViewerTypes.push_back(t.label);
+    }
+    if (mEsdeViewerFiles.empty()) {   // an Android game without any picture: its app icon
+        const std::string icon = androidGameIcon(rom, "cover");
+        if (!icon.empty()) { mEsdeViewerFiles.push_back(icon); mEsdeViewerTypes.push_back("cover"); }
     }
     mEsdeViewerManual = esdeGameMediaPath(rom, "manual");
     // The reader opens PDFs and comic book archives (OA-42). esdeGameMediaPath prefers a manual it

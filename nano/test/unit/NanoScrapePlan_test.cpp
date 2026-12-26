@@ -32,6 +32,159 @@ NotFoundNote note(long long at, const LookupAsk& a = ask()) {
 }
 }  // namespace
 
+// scrapenet59: a Cube with no Wi-Fi said "ScreenScraper request failed" for every game. The codes and
+// errnos are curl's in each case; Linux's were measured in a network namespace (CU-SCRAPENET59-2).
+TEST(ScrapePlan, ADeviceWithNoConnectionIsToldApart) {
+    EXPECT_TRUE(noConnection(6, 0, false));              // Wi-Fi not connected: no name can be looked up
+    EXPECT_TRUE(noConnection(7, ENETUNREACH, true));     // no route
+    EXPECT_TRUE(noConnection(7, ENETDOWN, true));
+}
+
+TEST(ScrapePlan, WiFiLostWithTheAddressKeptIsNoConnection) {
+    EXPECT_TRUE(noConnection(6, 0, false));              // the name server is not reached
+    EXPECT_TRUE(noConnection(28, 0, false));             // several name servers, asked until the time was up
+}
+
+TEST(ScrapePlan, AServiceItsRouterCallsUnreachableIsNotAMissingConnection) {
+    // Switched off, or behind a firewall that says "host prohibited": the name was found.
+    EXPECT_FALSE(noConnection(7, EHOSTUNREACH, true));
+}
+
+TEST(ScrapePlan, AProxyThatCannotBeFoundIsNoConnection) {
+    EXPECT_TRUE(noConnection(5, 0, false));              // the Wi-Fi network's proxy, by name, with Wi-Fi off
+    EXPECT_FALSE(noConnection(7, ECONNREFUSED, true));   // it is there and refuses
+}
+
+TEST(ScrapePlan, AServiceThatFailsIsNotAMissingConnection) {
+    EXPECT_FALSE(noConnection(0, 0, true));              // it worked
+    EXPECT_FALSE(noConnection(0, ENETUNREACH, true));    // an errno left from an address curl then got past
+    EXPECT_FALSE(noConnection(7, ECONNREFUSED, true));   // the server is down
+    EXPECT_FALSE(noConnection(7, 0, true));
+    EXPECT_FALSE(noConnection(28, 0, true));             // it did not answer in time
+    EXPECT_FALSE(noConnection(35, 0, true));             // TLS (a clock that is far off)
+    EXPECT_FALSE(noConnection(42, 0, false));            // the user cancelled
+}
+
+TEST(ScrapeReason, WiFiOffFromTheStart) {
+    ScrapeReason r;
+    EXPECT_EQ(r.shown(0), "");
+    r.failed("ScreenScraper request failed", true, true);
+    EXPECT_EQ(r.shown(0), kNoConnectionText);
+}
+
+TEST(ScrapeReason, AServiceThatDoesNotAnswerKeepsItsOwnWords) {
+    ScrapeReason r;
+    r.failed("ScreenScraper request failed", true, false);
+    r.failed("another", true, false);
+    EXPECT_EQ(r.shown(0), "ScreenScraper request failed");
+}
+
+TEST(ScrapeReason, WiFiLostHalfway) {
+    // The request under way got no answer; the next one finds no way out. The other way round (two
+    // threads) says the same.
+    ScrapeReason r;
+    r.reached();
+    r.failed("ScreenScraper request failed", true, false);
+    r.failed("ScreenScraper request failed", true, true);
+    EXPECT_EQ(r.shown(12), kNoConnectionText);
+    r.failed("ScreenScraper request failed", true, false);
+    EXPECT_EQ(r.shown(12), kNoConnectionText);
+}
+
+TEST(ScrapeReason, WiFiLostDuringTheVideos) {
+    // Every lookup is done by then: a download has no words of its own.
+    ScrapeReason r;
+    r.reached();
+    r.failed("", true, true);
+    EXPECT_EQ(r.shown(0), kNoConnectionText);            // only extra media were asked for
+    EXPECT_EQ(r.shown(5), kNoConnectionText);
+    r.reached();                                         // it came back and the next video downloads
+    EXPECT_EQ(r.shown(5), "");
+}
+
+TEST(ScrapeReason, AWrongLoginAfterWiFiCameBack) {
+    ScrapeReason r;
+    r.failed("ScreenScraper request failed", true, true);
+    r.failed("bad login", false, false);
+    EXPECT_EQ(r.shown(0), "bad login");
+    r.failed("quota", false, false);                     // the first one stays
+    EXPECT_EQ(r.shown(0), "bad login");
+}
+
+TEST(ScrapeReason, AWrongLoginAfterARequestWithNoAnswer) {
+    ScrapeReason r;
+    r.failed("ScreenScraper request failed", true, false);
+    r.failed("bad login", false, false);
+    EXPECT_EQ(r.shown(0), "bad login");
+}
+
+TEST(ScrapeReason, AUsedUpQuotaStaysWhenWiFiGoes) {
+    ScrapeReason r;
+    r.failed("quota", false, false);
+    r.failed("ScreenScraper request failed", true, true);
+    EXPECT_EQ(r.shown(0), "quota");
+    r.reached();
+    EXPECT_EQ(r.shown(0), "quota");
+}
+
+TEST(ScrapeReason, OneGameWithoutAConnectionAndTheRestNotFound) {
+    // The counts are shown, not a connection that is there again.
+    ScrapeReason r;
+    r.failed("ScreenScraper request failed", true, true);
+    r.reached();
+    EXPECT_EQ(r.shown(0), "");
+    // Under the count of games that got art, why another did not.
+    EXPECT_EQ(r.shown(3), "ScreenScraper request failed");
+    r.failed("ScreenScraper request failed", true, true);   // and it goes again
+    EXPECT_EQ(r.shown(0), kNoConnectionText);
+}
+
+TEST(ScrapeReason, OneAnswerAfterManyGamesWithoutOne) {
+    // Wi-Fi comes back for the last game, or one of two services is down: most games were never asked
+    // for, so the counts alone ("not found") would be wrong.
+    ScrapeReason r;
+    for (int i = 0; i < 5; i++) r.failed("TheGamesDB request failed", true, i == 0);
+    r.reached();
+    EXPECT_EQ(r.shown(0), "TheGamesDB request failed");
+    for (int i = 0; i < 4; i++) r.reached();             // as many answers as requests without one
+    EXPECT_EQ(r.shown(0), "");
+}
+
+TEST(ScrapeReason, TheServiceGoesDownAfterGamesItDidNotKnow) {
+    ScrapeReason r;
+    r.reached();
+    r.failed("ScreenScraper request failed", true, false);
+    EXPECT_EQ(r.shown(0), "ScreenScraper request failed");
+}
+
+TEST(ScrapeReason, WhyNoMoreGamesAreAskedForComesFirst) {
+    // The card is full, or the service refused the account three times in a row: that is why the rest is
+    // missing, over anything that went wrong before it.
+    ScrapeReason r;
+    r.failed("ScreenScraper is busy", false, false);
+    r.stopped("There is not enough free space for more box art.");
+    EXPECT_EQ(r.shown(0), "There is not enough free space for more box art.");
+    EXPECT_EQ(r.shown(4), "There is not enough free space for more box art.");
+    r.failed("There is not enough free space for more box art.", false, false);
+    r.failed("", true, true);                            // Wi-Fi goes too
+    r.reached();
+    EXPECT_EQ(r.shown(0), "There is not enough free space for more box art.");
+
+    ScrapeReason off;
+    off.failed("ScreenScraper request failed", true, true);
+    off.stopped("Save failed");
+    EXPECT_EQ(off.shown(0), "Save failed");
+}
+
+TEST(ScrapeReason, APictureThatDoesNotComeAfterAnAnswerIsNoMissingConnection) {
+    // Wi-Fi is back: the lookup is answered, but the picture's own host is not there.
+    ScrapeReason r;
+    r.failed("ScreenScraper request failed", true, true);
+    r.connected();
+    r.failed("ScreenScraper request failed", true, false);
+    EXPECT_EQ(r.shown(0), "ScreenScraper request failed");
+}
+
 TEST(ScrapePlan, ArtAlreadyThereIsNotAskedFor) {
     // Cover and fan art both at their ES-DE names, no extra media asked for: no request.
     ScrapePlan p = planScrape(true, true, true, true, true, false, 0, false);
@@ -316,6 +469,42 @@ TEST(ScrapePlan, KeptArtJoinsAfterAFailedMetadataLookup) {
     EXPECT_EQ(keptArtAfterFailure(true, false, 2), 0);
     // Only the cover and fan art bits.
     EXPECT_EQ(keptArtAfterFailure(false, false, 7), 3);
+}
+
+// The Android Games helper's icons (NanoMenu::androidGameIcon asks these only for a game without a file).
+TEST(ScrapePlan, AnAppIconBelongsToAnAndroidGame) {
+    const std::string dir = "/icons";
+    EXPECT_EQ(androidGamesIconFile(dir, "/storage/emulated/0/ROMs/androidgames/Game.app"), "/icons/Game.png");
+    EXPECT_EQ(androidGamesIconFile(dir, "/roms/androidgames/A & B v1.5 (2).app"), "/icons/A & B v1.5 (2).png");
+    EXPECT_EQ(androidGamesIconFile(dir, "/roms/androidgames/a.app.app"), "/icons/a.app.png");
+    EXPECT_EQ(androidGamesIconFile("", "/roms/androidgames/Game.app"), "");   // no helper (Linux)
+    for (const char* rom : {"/roms/ports/Game.app", "/roms/myandroidgames/Game.app", "/roms/androidgames/x/Game.app",
+                            "/roms/androidgames/Game.zip", "/roms/androidgames/.app", "/roms/androidgames/",
+                            "androidgames/Game.app", "/Game.app", "Game.app", "/", ""})
+        EXPECT_EQ(androidGamesIconFile(dir, rom), "") << rom;
+}
+
+TEST(ScrapePlan, AnAppFileIsAnAndroidGame) {
+    EXPECT_TRUE(appFile("/roms/androidgames/Game.app"));
+    for (const char* rom : {"/roms/snes/Game.zip", "/roms/snes/Game.app.zip", "/roms/snes/app", ".app", ""})
+        EXPECT_FALSE(appFile(rom)) << rom;
+}
+
+TEST(ScrapePlan, AnAppIconShowsWhereBoxArtWould) {
+    for (const char* types : {"cover", "image", "miximage", "marquee, cover", "screenshot,miximage", "fanart, cover", ""})
+        EXPECT_TRUE(androidGamesIconTurn(types, false, false)) << types;
+    for (const char* types : {"screenshot", "marquee", "fanart", "video", "none", "titlescreen, screenshot"})
+        EXPECT_FALSE(androidGamesIconTurn(types, false, false)) << types;
+}
+
+TEST(ScrapePlan, NanosOwnArtBeforeAnAppIcon) {
+    // A scraped or set box, whatever is asked for.
+    for (const char* types : {"cover", "miximage", "fanart, cover", ""})
+        EXPECT_FALSE(androidGamesIconTurn(types, true, false)) << types;
+    // Scraped fan art where the list names it, before or after the box; elsewhere it does not show.
+    EXPECT_FALSE(androidGamesIconTurn("fanart, cover", false, true));
+    EXPECT_FALSE(androidGamesIconTurn("cover fanart", false, true));
+    EXPECT_TRUE(androidGamesIconTurn("cover", false, true));
 }
 
 TEST(ScrapePlan, AHandPickedCoverStaysManual) {

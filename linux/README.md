@@ -7,11 +7,11 @@ family. It follows FlipBase's layout and build (FlipBase arrives here by a
 subtree merge, decision D19) and takes each family's kernel patches and device
 facts from ROCKNIX (plan section 3).
 
-Status: **written, not yet built**. The options, defconfigs, package recipes,
+Status: **built, started in QEMU, not yet on a device**. The options, defconfigs, package recipes,
 init scripts, board files, card assembly and the build's entry point
-(`build.sh`) are here, and CI runs their host tests (`tests/run.sh`). No image
-has come out of a full build or started on a device yet; `TODO.md` at the
-repository root lists what is open.
+(`build.sh`) are here, and CI runs their host tests (`tests/run.sh`). The first
+image started in QEMU on 2026-12-25; none has run on a device yet. `TODO.md` at
+the repository root lists what is open.
 
 ## Layout
 

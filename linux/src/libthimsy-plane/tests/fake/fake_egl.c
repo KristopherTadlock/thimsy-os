@@ -42,6 +42,8 @@ static int s_own_display_obj, s_surfaceless = 1;
 
 void* fk_egl_display(void) { return &s_display_obj; }
 void fk_egl_surfaceless(int on) { s_surfaceless = on; }
+static int s_dma_buf = 1;
+void fk_egl_dma_buf(int on) { s_dma_buf = on; }
 void* fk_egl_game_surface(void) { return &s_surface_obj; }
 void fk_egl_no_surfaceless(void) { s_no_surfaceless = 1; }
 
@@ -121,6 +123,7 @@ const char* eglQueryString(EGLDisplay dpy, EGLint name) {
         return s_surfaceless ? "EGL_EXT_client_extensions EGL_MESA_platform_surfaceless" : "EGL_EXT_client_extensions";
     if (name == EGL_EXTENSIONS && s_no_surfaceless)
         return "EGL_EXT_image_dma_buf_import EGL_EXT_image_dma_buf_import_modifiers EGL_KHR_no_config_context";
+    if (name == EGL_EXTENSIONS && !s_dma_buf) return "EGL_KHR_surfaceless_context EGL_KHR_no_config_context";
     if (name == EGL_EXTENSIONS)
         return "EGL_KHR_surfaceless_context EGL_EXT_image_dma_buf_import EGL_EXT_image_dma_buf_import_modifiers "
                "EGL_KHR_no_config_context";

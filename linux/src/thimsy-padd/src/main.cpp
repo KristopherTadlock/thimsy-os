@@ -80,7 +80,7 @@ struct Options {
     std::string sysDir = "/sys";
     std::string devInputDir = "/dev/input";
     std::string uinput = "/dev/uinput";
-    std::string privateDir = "/run/thimsy/padd";
+    std::string privateDir = EvdevSource::kPrivateDir;
     std::string tapPath = kDefaultTapPath;
     std::string stageSock = kDefaultStageSock;
     std::string inputDir = kInputDir;

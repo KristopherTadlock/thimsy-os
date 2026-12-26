@@ -140,6 +140,21 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("v" + pp + " tag's peeled commit", mk)
         self.assertEqual(version("scummvm"), sv)
 
+    def test_recipes_that_copy_a_build_directory_leave_its_bookkeeping_out(self):
+        """The first image had Buildroot's .stamp_* and .files-list* in /usr/lib/joey64, and the
+        PPSSPP debugger's .git and source maps: each goes after the copy that brings it."""
+        for pkg, copy, drops in (
+                ("joey64", "cp -a $(@D)/. $(TARGET_DIR)/usr/lib/joey64/",
+                 ("rm -rf $(addprefix $(TARGET_DIR)/usr/lib/joey64/,"
+                  ".stamp_* .files-list* .applied_patches_list thimsy-seed)",)),
+                ("ppsspp", "cp -R $(PPSSPP_BUILDDIR)/assets/. $(TARGET_DIR)/usr/share/ppsspp/assets/",
+                 ("rm -rf $(TARGET_DIR)/usr/share/ppsspp/assets/debugger/.git",
+                  "find $(TARGET_DIR)/usr/share/ppsspp/assets/ -name '*.map' -type f -delete"))):
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            for drop in drops:
+                self.assertIn("\t" + drop + "\n", mk)
+                self.assertLess(mk.index(copy), mk.index(drop))
+
     def test_ppsspp_holds_the_sharp_bilinear_upscaler(self):
         # SYNC56 (owner54-6, CU-SYNC56-7): the Linux hotkey rule selects PPSSPP's UpscaleSharpBilinear
         # once (mods/hotkeys/linux/ppsspp.json); the recipe fails the build when the installed assets
@@ -672,6 +687,73 @@ class CommittedRecipes(unittest.TestCase):
         for sym in ("GST1_PLUGINS_BASE_LIB_OPENGL", "LIBSOUP3_SSL"):
             self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_" + sym + r"\b")
 
+    # What WebKit 2.50.5 makes by name with the recipe's options, that GStreamer's core does not have: the
+    # Kconfig symbol that builds it and the plugin's file (CU-IMAGE-MEDIA-2; the table in parity-18's design).
+    WEBKIT_ELEMENTS = {
+        "giostreamsrc": ("BASE_PLUGIN_GIO", "gio"),
+        "deinterleave": ("GOOD_PLUGIN_INTERLEAVE", "interleave"),
+        "decodebin": ("BASE_PLUGIN_PLAYBACK", "playback"),
+        "appsink": ("BASE_PLUGIN_APP", "app"),
+        "audioconvert": ("BASE_PLUGIN_AUDIOCONVERT", "audioconvert"),
+        "audioresample": ("BASE_PLUGIN_AUDIORESAMPLE", "audioresample"),
+        "volume": ("BASE_PLUGIN_VOLUME", "volume"),
+        "videoconvertscale": ("BASE_PLUGIN_VIDEOCONVERTSCALE", "videoconvertscale"),
+        "glupload": ("BASE_LIB_OPENGL", "opengl"),
+        "oggparse": ("BASE_PLUGIN_OGG", "ogg"),
+        "vorbisparse": ("BASE_PLUGIN_VORBIS", "vorbis"),
+        "opusenc": ("BASE_PLUGIN_OPUS", "opus"),
+        "opusparse": ("BAD_PLUGIN_OPUS", "opusparse"),
+        "autoaudiosink": ("GOOD_PLUGIN_AUTODETECT", "autodetect"),
+        "alsasink": ("BASE_PLUGIN_ALSA", "alsa"),
+        "scaletempo": ("GOOD_PLUGIN_AUDIOFX", "audiofx"),
+        "aacparse": ("GOOD_PLUGIN_AUDIOPARSERS", "audioparsers"),
+        "icydemux": ("GOOD_PLUGIN_ICYDEMUX", "icydemux"),   # by type: WebKitWebSrc names it application/x-icy
+        "id3demux": ("GOOD_PLUGIN_ID3DEMUX", "id3demux"),
+        "qtdemux": ("GOOD_PLUGIN_ISOMP4", "isomp4"),
+        "matroskademux": ("GOOD_PLUGIN_MATROSKA", "matroska"),
+        "vp9enc": ("GOOD_PLUGIN_VPX", "vpx"),
+        "fakevideosink": ("BAD_PLUGIN_DEBUGUTILS", "debugutilsbad"),
+        "webvttenc": ("BAD_PLUGIN_SUBENC", "subenc"),
+        "h264parse": ("BAD_PLUGIN_VIDEOPARSERS", "videoparsersbad"),
+        "tsdemux": ("BAD_PLUGIN_MPEGTSDEMUX", "mpegtsdemux"),
+    }
+
+    def test_the_browser_has_the_gstreamer_elements_webkit_asks_for(self):
+        # WebKit only logs a missing element: decodeAudioData then never answers, Opus is reported unsupported.
+        pkg = LINUX / "gpl/package/thimsy-wpewebkit"
+        cfg = (pkg / "Config.in").read_text(encoding="utf-8")
+        checked = lp.Recipe(pkg / "thimsy-wpewebkit.mk").vars["THIMSY_WPEWEBKIT_GST_PLUGINS"].split()
+        self.assertEqual(checked, sorted(set(checked)))
+        for element, (sym, plugin) in self.WEBKIT_ELEMENTS.items():
+            with self.subTest(element=element):
+                self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_GST1_PLUGINS_" + sym + r"(?: #.*)?$")
+                self.assertIn(plugin, checked)
+        # Every plugin the recipe selects is checked: the plugins, and those that come with the rest.
+        selected = re.findall(r"(?m)^\tselect BR2_PACKAGE_GST1_PLUGINS_((?:BASE|GOOD|BAD)_PLUGIN_\w+)", cfg)
+        self.assertEqual(set(selected) - {s for s, _ in self.WEBKIT_ELEMENTS.values()}, set())
+        self.assertEqual(set(checked) - {p for _, p in self.WEBKIT_ELEMENTS.values()},
+                         {"coreelements", "libav", "typefindfunctions"})
+
+    @unittest.skipUnless(shutil.which("sh"), "needs sh")
+    def test_a_missing_gstreamer_plugin_stops_the_build(self):
+        mk = (LINUX / "gpl/package/thimsy-wpewebkit/thimsy-wpewebkit.mk").read_text(encoding="utf-8")
+        self.assertIn("THIMSY_WPEWEBKIT_TARGET_FINALIZE_HOOKS += THIMSY_WPEWEBKIT_CHECK_GST_PLUGINS\n", mk)
+        body = mk.split("define THIMSY_WPEWEBKIT_CHECK_GST_PLUGINS\n", 1)[1].split("\nendef", 1)[0]
+        with tempfile.TemporaryDirectory(prefix="thimsy-gst-") as d:
+            plugins = Path(d) / "usr/lib/gstreamer-1.0"
+            plugins.mkdir(parents=True)
+            script = body.replace("$(THIMSY_WPEWEBKIT_GST_PLUGINS)", "gio ogg opus").replace("$(TARGET_DIR)", ".")
+            script = script.replace("$$", "$")
+            self.assertNotIn("$(", script)
+            for name in ("gio", "ogg", "opusparse"):
+                (plugins / ("libgst%s.so" % name)).write_bytes(b"")
+            r = subprocess.run([shutil.which("sh"), "-c", script], cwd=d, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertEqual(r.stdout, "thimsy-wpewebkit: GStreamer plugins missing from the image: opus\n")
+            (plugins / "libgstopus.so").write_bytes(b"")
+            r = subprocess.run([shutil.which("sh"), "-c", script], cwd=d, capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+
     def test_no_core_or_emulator_needs_its_own_parts_as_libraries(self):
         """CU-FIRST-IMAGE-9: Buildroot's cmake-package builds shared libraries. SwanStation's first
         build needed libcore.so and five more that nothing installs, so it could never load."""
@@ -692,6 +774,92 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("-DUSING_EGL=OFF", opts)
         self.assertIn("-DUSING_FBDEV=ON", opts)
         self.assertIn("-DUSING_GLES2=ON", opts)
+
+    # ---- The first image's apps (CU-IMAGE-APPS) ----
+
+    def selects(self, pkg):
+        text = (LINUX / "package" / pkg / "Config.in").read_text(encoding="utf-8")
+        return set(re.findall(r"(?m)^\tselect BR2_PACKAGE_(\w+)", text))
+
+    def recipe(self, pkg):
+        mk = LINUX / "package" / pkg / (pkg + ".mk")
+        r = lp.Recipe(mk).vars
+        return r, set(r.get(lp.prefix_of(pkg) + "_DEPENDENCIES", "").split()), mk.read_text(encoding="utf-8")
+
+    def hook(self, text, name, point):
+        """The body of define `name`, which must hang on `point` and be able to stop the build."""
+        self.assertRegex(text, r"(?m)^\w+_" + point + r"_HOOKS \+= " + name + "$")
+        body = re.search(r"(?ms)^define " + name + r"\n(.*?)^endef", text).group(1)
+        self.assertIn("exit 1", body)
+        return body
+
+    def test_scummvm_keeps_every_default_engine(self):
+        """CU-IMAGE-APPS-1: 17 engines were left out for want of libraries, and configure said so and went on."""
+        libs = {"faad2", "flac", "fluidsynth", "giflib", "jpeg", "libcurl", "libfribidi", "libmad", "libmpeg2",
+                "libogg", "libopenmpt", "libtheora", "libvorbis", "libvpx"}
+        variables, deps, mk = self.recipe("scummvm")
+        self.assertLessEqual(libs, deps)
+        self.assertLessEqual({x.upper() for x in libs}, self.selects("scummvm"))
+        body = self.hook(mk, "SCUMMVM_CHECK_CONFIG", "POST_CONFIGURE")
+        self.assertIn("grep 'Disabling engine' $(@D)/thimsy-configure.log", body)
+        self.assertIn("$(SCUMMVM_LIBRARIES)", body)
+        self.assertIn("> thimsy-configure.log 2>&1", mk)
+        # Every library's name in config.mk, and what the engines need beside them.
+        self.assertEqual(set(variables["SCUMMVM_LIBRARIES"].split()), {
+            "CLOUD", "FAAD", "FLAC", "FLUIDSYNTH", "FREETYPE2", "FRIBIDI", "GIF", "JPEG", "LIBCURL", "MAD", "MPEG2",
+            "OGG", "OPENGL_SHADERS", "OPENMPT", "PNG", "THEORADEC", "VORBIS", "VPX", "ZLIB"})
+        # An --enable of a library would skip configure's own test of it; no engine is turned off.
+        self.assertNotRegex(variables["SCUMMVM_CONF_OPTS"], r"--enable-(?!release)|--disable-(engine|all)")
+
+    def test_cbios_is_androids_and_the_msx_core_brings_it(self):
+        """CU-IMAGE-APPS-2: without a BIOS in the image no MSX cartridge started."""
+        variables, _deps, mk = self.recipe("cbios")
+        upd = REPO / "mods" / "10-update-emulators.sh"
+        if upd.is_file():
+            text = upd.read_text(encoding="utf-8")
+            self.assertIn("/cbios-" + variables["CBIOS_VERSION"] + '.zip"', text)
+            sha = re.search(r'(?m)^CBIOS_SHA256="([0-9a-f]{64})"', text).group(1)
+            self.assertIn("sha256  " + sha + "  cbios-" + variables["CBIOS_VERSION"] + ".zip",
+                          (LINUX / "package/cbios/cbios.hash").read_text(encoding="utf-8"))
+        self.assertIn("CBIOS", self.selects("libretro-bluemsx"))
+        self.assertIn("cbios", self.recipe("libretro-bluemsx")[1])
+        # Nano copies <shippedSystemDir>/<core>/ into RetroArch's system folder.
+        header = (REPO / "nano/platform/linux/Launcher.h").read_text(encoding="utf-8")
+        shipped = re.search(r'shippedSystemDir = "([^"]+)"', header).group(1)
+        self.assertEqual(variables["CBIOS_MACHINES_DIR"], shipped + "/bluemsx/Machines")
+        for machine, roms in (("MSX", "main_msx1 logo_msx1"), ("MSX2", "main_msx2 logo_msx2 sub"),
+                              ("MSX2+", "main_msx2+ logo_msx2+ sub music")):
+            self.assertIn("$(call CBIOS_INSTALL_MACHINE," + machine + "," + roms + ")", mk)
+
+    def test_ppsspp_finds_fonts_for_what_its_own_lack(self):
+        """CU-IMAGE-APPS-3: its CMake looks for both quietly and builds without them."""
+        _vars, deps, mk = self.recipe("ppsspp")
+        self.assertLessEqual({"fontconfig", "libfribidi"}, deps)
+        self.assertLessEqual({"FONTCONFIG", "LIBFRIBIDI"}, self.selects("ppsspp"))
+        body = self.hook(mk, "PPSSPP_CHECK_TEXT_LIBRARIES", "POST_CONFIGURE")
+        for entry in ("Fontconfig_INCLUDE_DIR:PATH=/", "Fontconfig_LIBRARY:FILEPATH=/", "FRIBIDI_FOUND:INTERNAL=1"):
+            self.assertIn(entry, body)
+
+    def test_ppsspp_and_flycast_know_their_versions(self):
+        """CU-IMAGE-APPS-4: both ask git, and a tarball has none. The tag moves with the commit's pin."""
+        variables, _deps, mk = self.recipe("ppsspp")
+        self.assertEqual(variables["PPSSPP_GIT_TAG"], "v2.0")
+        self.assertIn(variables["PPSSPP_GIT_TAG"] + " tag's peeled commit", mk)
+        self.assertRegex(mk, r"(?m)^PPSSPP_PRE_CONFIGURE_HOOKS \+= PPSSPP_SET_VERSION$")
+        self.assertIn("#define PPSSPP_GIT_VERSION_NO_UPDATE 1", mk)
+        self.assertIn("$(PPSSPP_GIT_TAG)", self.hook(mk, "PPSSPP_CHECK_VERSION", "POST_BUILD"))
+        variables, _deps, mk = self.recipe("flycast")
+        self.assertEqual((variables["FLYCAST_GIT_TAG"], variables["FLYCAST_VERSION"]),
+                         ("v2.7", "5aa091fde632fb332c8d8c34e280d62dc951954c"))
+        self.assertRegex(mk, r"(?m)^FLYCAST_POST_PATCH_HOOKS \+= FLYCAST_SET_VERSION$")
+        self.assertIn("$(FLYCAST_GIT_TAG)", self.hook(mk, "FLYCAST_CHECK_VERSION", "POST_CONFIGURE"))
+
+    def test_the_pdf_viewer_has_popplers_encodings(self):
+        """CU-IMAGE-APPS-5: Buildroot's poppler comes without them."""
+        self.assertIn("POPPLER_DATA", self.selects("thimsy-pdf-render"))
+        self.assertIn("poppler-data", self.recipe("thimsy-pdf-render")[1])
+        body = self.hook(self.recipe("poppler-data")[2], "POPPLER_DATA_CHECK_INSTALL", "POST_INSTALL_TARGET")
+        self.assertIn("cMap/Adobe-Japan1/90ms-RKSJ-H", body)
 
     def test_melondsds_fetches_nothing_while_it_configures(self):
         """CU-FIRST-IMAGE-9: every source its CMake would clone is a hashed download at a full commit."""
@@ -1661,7 +1829,10 @@ class AssetAllowlist(unittest.TestCase):
         files = ["nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/fonts/fontawesome-webfont.ttf",
                  "nano_xmb/fonts/akrobat-semibold.ttf", "nano_xmb/icons/xmb_icon_psn.png",
                  "nano_xmb/wave/wave_geo.bin", "gammaos-nano/i18n/de.json", "nano_xmb/nds/nds_tile.png",
-                 "nano_xmb/nds/nds_sb_wifi.png", "nano_xmb/unlisted.bin", ".stamp_extracted"]
+                 "nano_xmb/nds/nds_sb_wifi.png", "nano_xmb/unlisted.bin", ".stamp_extracted",
+                 # What Buildroot keeps in a build directory while it installs (the first image had them).
+                 ".applied_patches_list", ".files-list.txt", ".files-list.before", ".files-list-host.before",
+                 ".files-list-staging.before", ".files-list-images.before"]
         for f in files:
             p = src / f
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -1680,6 +1851,8 @@ class AssetAllowlist(unittest.TestCase):
         self.assertNotIn("left out\tnano_xmb/fonts/ps3-rodin-regular.ttf", text)
         self.assertNotIn("left out\tnano_xmb/unlisted.bin", text)
         self.assertNotIn(".stamp_extracted", text)
+        self.assertNotIn(".files-list", text)
+        self.assertNotIn(".applied_patches_list", text)
 
 
     def fake_export(self, tmp: Path, files) -> Path:
@@ -2041,7 +2214,7 @@ class GpuPack(unittest.TestCase):
             if self.links:
                 self.assertTrue(os.path.islink(str(tree / "usr/lib/libEGL.so.1")))
         swrast = json.loads((self.dir / "work/gpu-swrast/usr/share/thimsy/gpu.json").read_text(encoding="utf-8"))
-        self.assertEqual(swrast["env"], {"GALLIUM_DRIVER": "softpipe"})
+        self.assertEqual(swrast["env"], {"GALLIUM_DRIVER": "softpipe", "LIBGL_ALWAYS_SOFTWARE": "1"})
         # Gone from the root, with the folders that only held them; the rest stays.
         self.assertFalse((self.target / "usr/lib/dri").exists())
         self.assertFalse((self.target / "usr/lib/libgbm.so.1.0.0").exists())
@@ -2053,6 +2226,17 @@ class GpuPack(unittest.TestCase):
         code, out, err = self.run_pack("--driver", "panfrost")
         self.assertEqual(code, 0, err)
         self.assertIn("reusing", out)
+
+    def test_a_reused_pack_gets_this_scripts_environment(self):
+        code, _, err = self.run_pack("--driver", "swrast")
+        self.assertEqual(code, 0, err)
+        path = self.dir / "work/gpu-swrast/usr/share/thimsy/gpu.json"
+        now = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps(dict(now, env={"GALLIUM_DRIVER": "softpipe"})), encoding="utf-8")
+        code, out, err = self.run_pack("--driver", "swrast")
+        self.assertEqual(code, 0, err)
+        self.assertIn("reusing", out)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), now)
 
     def test_panvk_goes_into_the_pack_and_the_loader_stays(self):
         # D11's amendment (CU-JOEY64-LINUX-9, D25): Mesa's Vulkan driver and its ICD file are the pack's, with no
@@ -2311,6 +2495,76 @@ def elf64v(needed, needs=(), defs=()):
     return bytes(out)
 
 
+class PortMasterLibraries(unittest.TestCase):
+    """thimsy-portmaster: what the release's own binaries take from the image (CU-IMAGE-MEDIA-1)."""
+
+    PKG = LINUX / "package/thimsy-portmaster"
+    # liblove-11.5.so's DT_NEEDED at 2026.06.23-0015, less the C library's and the runtime's own three.
+    LOVE = ["libSDL2-2.0.so.0", "libfreetype.so.6", "libopenal.so.1", "libz.so.1", "libvorbisfile.so.3",
+            "libtheoradec.so.1", "libmpg123.so.0"]
+
+    def test_the_love_runtimes_libraries_are_selected_and_seen_by_the_check(self):
+        cfg = (self.PKG / "Config.in").read_text(encoding="utf-8")
+        deps = lp.Recipe(self.PKG / "thimsy-portmaster.mk").vars["THIMSY_PORTMASTER_DEPENDENCIES"].split()
+        for sym, pkg in (("FREETYPE", "freetype"), ("OPENAL", "openal"), ("ZLIB", "zlib"), ("LIBVORBIS", "libvorbis"),
+                         ("LIBTHEORA", "libtheora"), ("MPG123", "mpg123"), ("ALSA_LIB", "alsa-lib"),
+                         ("THIMSY_SDL2_IMAGE", "thimsy-sdl2-image"), ("THIMSY_SDL2_TTF", "thimsy-sdl2-ttf")):
+            self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_" + sym + r"(?: #.*)?$")
+            self.assertIn(pkg, deps)
+        self.assertIn("thimsy-sdl2", deps)
+        self.assertIn("host-python3", deps)
+        # The downloaded runtimes' (Weston's Xwayland, rlvm, Solarus): selected, and their file names checked.
+        libs = lp.Recipe(self.PKG / "thimsy-portmaster.mk").vars["THIMSY_PORTMASTER_RUNTIME_LIBS"].split()
+        for pkg, lib in (("bzip2", "libbz2.so.1.0"), ("libmodplug", "libmodplug.so.1"), ("openal", "libopenal.so.1"),
+                         ("physfs", "libphysfs.so.1"), ("libsndfile", "libsndfile.so.1"),
+                         ("libvorbis", "libvorbis.so.0"), ("libvorbis", "libvorbisfile.so.3")):
+            self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_" + pkg.upper() + r"(?: #.*)?$")
+            self.assertIn(pkg, deps)
+            self.assertIn(lib, libs)
+        for dep in ("BR2_TOOLCHAIN_USES_GLIBC", "BR2_PACKAGE_OPENAL_ARCH_SUPPORTS"):
+            self.assertIn("\tdepends on " + dep, cfg)
+
+    def test_the_install_checks_the_release_after_leaving_things_out(self):
+        mk = (self.PKG / "thimsy-portmaster.mk").read_text(encoding="utf-8")
+        install = mk.split("define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS", 1)[1].split("\nendef", 1)[0]
+        link = install.index("ln -sfn libtheoradec.so.2 $(TARGET_DIR)/usr/lib/libtheoradec.so.1")
+        check = install.index("tools/elf_deps.py")
+        self.assertLess(install.index("THIMSY_PORTMASTER_LEAVE_OUT"), check)
+        self.assertLess(install.index("test -e $(TARGET_DIR)/usr/lib/libtheoradec.so.2 ||"), link)
+        self.assertLess(link, check)
+        self.assertIn("--tree $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster --target $(TARGET_DIR)",
+                      install[check:])
+
+    def test_a_library_the_love_runtime_needs_and_the_image_lacks_fails(self):
+        ed = load(LINUX / "tools" / "elf_deps.py", "elf_deps_for_portmaster_test")
+        with tempfile.TemporaryDirectory(prefix="thimsy-love-") as d:
+            target = Path(d)
+            tree = target / "usr/share/thimsy/portmaster/PortMaster"
+            love = tree / "runtimes/love_11.5/libs.aarch64"
+            love.mkdir(parents=True)
+            (target / "lib").mkdir()
+            (target / "usr/lib").mkdir(parents=True)
+            (target / "lib/libc.so.6").write_bytes(elf64v([], defs=["libc.so.6", "GLIBC_2.17", "GLIBC_2.44"]))
+            (love / "liblove-11.5.so").write_bytes(
+                elf64v(self.LOVE + ["libogg.so.0", "libc.so.6"], [("libtheoradec.so.1", "libtheoradec_1.0")]))
+            (love / "libogg.so.0").write_bytes(elf64v(["libc.so.6"]))
+            for lib in self.LOVE:
+                defs = ["libtheoradec.so.2", "libtheoradec_1.0"] if "theora" in lib else []
+                (target / "usr/lib" / lib).write_bytes(elf64v(["libc.so.6"], defs=defs))
+            args = ["--tree", str(tree), "--target", str(target)]
+            code, out, err = quiet(ed.main, args)
+            self.assertEqual(code, 0, err)
+            for lib in self.LOVE:
+                with self.subTest(lib=lib):
+                    path = target / "usr/lib" / lib
+                    data = path.read_bytes()
+                    path.unlink()
+                    code, _, err = quiet(ed.main, args)
+                    path.write_bytes(data)
+                    self.assertEqual(code, 1)
+                    self.assertIn("liblove-11.5.so needs %s, which is neither" % lib, err)
+
+
 class Joey64Package(unittest.TestCase):
     """linux/package/joey64 (CU-JOEY64-LINUX-1, -8) and tools/elf_deps.py, its install's ELF check."""
 
@@ -2369,7 +2623,8 @@ class Joey64Package(unittest.TestCase):
 
     def test_a_newer_cxx_library_fails(self):
         self.put(self.target / "usr/lib/libstdc++.so.6",
-                 elf64v(["libc.so.6"], defs=["libstdc++.so.6", "GLIBCXX_3.4", "GLIBCXX_3.4.32", "CXXABI_1.3.14"]))
+                 elf64v(["libc.so.6"], defs=["libstdc++.so.6", "GLIBCXX_3.4", "GLIBCXX_3.4.9", "GLIBCXX_3.4.32",
+                                             "CXXABI_1.3.14", "CXXABI_TM_1"]))
         lib = self.tree / "lib/native/libskiko.so"
         self.put(lib, elf64v(["libstdc++.so.6"], [("libstdc++.so.6", "GLIBCXX_3.4.9"),
                                                   ("libstdc++.so.6", "CXXABI_1.3.14"),
@@ -2380,6 +2635,7 @@ class Joey64Package(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("lib/native/libskiko.so needs GLIBCXX_3.4.33 (from libstdc++.so.6), newer than the image's "
                       "C++ library (GLIBCXX_3.4.32)", err)
+        self.assertEqual(err.count("GLIBCXX_3.4.33"), 1)   # one fault, one line
         # A libstdc++ the tree brings itself counts too.
         self.put(self.tree / "lib/native/libstdc++.so.6", elf64v([], defs=["GLIBCXX_3.4.33"]))
         self.assertEqual(self.run_check()[0], 0)
@@ -2389,6 +2645,18 @@ class Joey64Package(unittest.TestCase):
         code, _, err = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("lib/native/libvosk.so needs libatomic.so.1, which is neither in the tree nor in the target", err)
+
+    def test_a_library_without_the_needed_version_fails(self):
+        # The loader's "version `X' not found". A library that defines no versions is accepted, as the loader does.
+        self.put(self.tree / "lib/native/libvideo.so",
+                 elf64v(["libtheoradec.so.1", "libc.so.6"], [("libtheoradec.so.1", "libtheoradec_1.0")]))
+        self.put(self.target / "usr/lib/libtheoradec.so.1", elf64v([], defs=["libtheoradec.so.2", "libtheoradec_2.0"]))
+        code, _, err = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("lib/native/libvideo.so needs version libtheoradec_1.0 of libtheoradec.so.1", err)
+        for defs in (["libtheoradec.so.2", "libtheoradec_1.0"], []):
+            self.put(self.target / "usr/lib/libtheoradec.so.1", elf64v(["libc.so.6"], defs=defs))
+            self.assertEqual(self.run_check()[0], 0, defs)
 
     def test_no_c_library_is_a_usage_error(self):
         (self.target / "lib/libc.so.6").unlink()
@@ -2801,7 +3069,8 @@ class Fragments(unittest.TestCase):
 
     def test_userland_tools(self):
         text = self.read("userland")
-        for sym in ("BR2_PACKAGE_UTIL_LINUX_BINARIES=y", "BR2_PACKAGE_EXFATPROGS=y", "BR2_PACKAGE_E2FSPROGS=y",
+        for sym in ("BR2_PACKAGE_UTIL_LINUX_BINARIES=y", "BR2_PACKAGE_UTIL_LINUX_PARTX=y",
+                    "BR2_PACKAGE_EXFATPROGS=y", "BR2_PACKAGE_E2FSPROGS=y",
                     'BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THIMSY_PATH)/board/common/'
                     'busybox.fragment"'):
             self.assertIn(sym, text.splitlines())

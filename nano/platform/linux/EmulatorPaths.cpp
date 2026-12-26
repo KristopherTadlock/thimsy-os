@@ -209,15 +209,6 @@ bool romSeedWriterOnPlatformFor(const std::vector<emudefs::Definition>& defs, co
     return package == "com.retroarch.aarch64" || !romSeedSettingsFileFor(defs, package).empty();
 }
 
-std::string retroarchDefaultDirFor(const std::vector<emudefs::Definition>& defs, bool state) {
-    const emudefs::Definition* ra = emudefs::libretroFrontend(defs);
-    if (!ra || ra->configHome.empty()) return std::string();
-    std::string home = ra->configHome;
-    while (home.size() > 1 && home.back() == '/') home.pop_back();
-    if (home == "/") home.clear();   // not "//saves"
-    return home + (state ? "/states" : "/saves");
-}
-
 }  // namespace nanolinux
 
 namespace nanoseam {

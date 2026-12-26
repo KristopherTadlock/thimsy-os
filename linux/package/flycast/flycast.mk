@@ -11,6 +11,8 @@
 # the light default (OA-67). A git site, because GitHub's release tarballs
 # leave out Flycast's submodules (glslang, libchdr, libzip and the rest).
 FLYCAST_VERSION = 5aa091fde632fb332c8d8c34e280d62dc951954c
+# The tag of that commit, which Flycast calls itself by (FLYCAST_SET_VERSION).
+FLYCAST_GIT_TAG = v2.7
 FLYCAST_SITE = https://github.com/flyinghead/flycast.git
 FLYCAST_SITE_METHOD = git
 FLYCAST_GIT_SUBMODULES = YES
@@ -50,6 +52,23 @@ FLYCAST_CONF_OPTS = \
 	-DUSE_DISCORD=OFF \
 	-DUSE_LIBCDIO=OFF \
 	-DENABLE_CTEST=OFF
+
+# Flycast takes its version from git, and the tarball has no .git: it called
+# itself v0.0.0-0-g000000000 on its About screen and to RetroAchievements
+# ("Flycast/0.0.0-0-g000000000"). Its CMake writes core/version.h at every
+# configure, so the names it falls back to are changed there (CU-IMAGE-APPS-4).
+define FLYCAST_SET_VERSION
+	hash=$$(echo $(FLYCAST_VERSION) | cut -c1-9); \
+	$(SED) 's/"v0\.0\.0-0-g000000000"/"$(FLYCAST_GIT_TAG)"/' \
+		-e "s/\"000000000\"/\"$$hash\"/" $(@D)/CMakeLists.txt
+endef
+FLYCAST_POST_PATCH_HOOKS += FLYCAST_SET_VERSION
+
+define FLYCAST_CHECK_VERSION
+	grep -Eq '^#define GIT_VERSION[[:space:]]+"$(FLYCAST_GIT_TAG)"$$' $(@D)/core/version.h || { \
+		echo "flycast: core/version.h does not say $(FLYCAST_GIT_TAG) (CU-IMAGE-APPS-4)"; exit 1; }
+endef
+FLYCAST_POST_CONFIGURE_HOOKS += FLYCAST_CHECK_VERSION
 
 # Flycast installs its program to CMAKE_INSTALL_BINDIR (install(TARGETS ...)):
 # /usr/bin/flycast, mods/emulators/flycast.json's argv[0]. Its settings and

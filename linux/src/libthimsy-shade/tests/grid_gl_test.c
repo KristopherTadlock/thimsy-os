@@ -25,11 +25,17 @@
  * - Three of Pass A's readbacks in flight, of pictures of three sizes: each comes back as its own.
  * - The passes built at first use: a grid draws the plain crop before Pass A is built, then profiles
  *   (CU-GRID-3).
+ * - An emulator's border ring (CU-BORDER59-6): the line pass is the picture's own texels for every plan the
+ *   reader makes; the grid read from it rebuilds the emulator's own frame in Pass B, enlarges it in Pass C
+ *   with nothing of the ring in it, and gives a custom preset the frame upright: common systems on a 720 x
+ *   720, a 640 x 480, a turned 480 x 640 and a 1080p screen, S1's rows and S2's, 8 and 10 bits a channel,
+ *   and a frame larger than its viewport. No grid from 16-bit or sRGB buffers or without a ring; the
+ *   readbacks' order, their limit, their loss.
  * - A game in a locale with a decimal comma: the detection passes build as in any other.
  * - A driver without memory for a moment (the __wrap_ functions below refuse the call and raise the
  *   error): no picture from a texture of another size or from a tap table that was never filled, no
  *   error left behind, and the grid works again when the memory is back; detection goes off only
- *   when the refusals go on.
+ *   when the refusals go on. A refused line pass is no refusal of Pass A's, nor the other way round.
  *
  * THIMSY_GRID_BENCH=1 (make bench-grid-gl) times the GPU passes instead, build 47's against today's,
  * per content type on llvmpipe (CU-GRID-6): Pass A's four rows against its twenty (the raw lines),
@@ -52,6 +58,7 @@
 #include <time.h>
 
 #include "thimsy/shade_grid.h"
+#include "border_frame.h"
 
 static int s_tests, s_failed;
 
@@ -573,7 +580,7 @@ static void run_case(const char* dir, const ref_case* k, ts_grid* g) {
     float* frame_f = NULL;
     unsigned char* got = NULL;
     GLuint tex = 0, recon;
-    uint32_t tag = 0;
+    uint64_t tag = 0;
     int axis, i, w, h, ok, bad = 0;
     pg_axis_lock locks[2];
     ts_grid_plan plan;
@@ -902,7 +909,7 @@ static void test_first_use(const ts_gl_caps* caps) {
     char err[512] = "";
     ts_grid* g = ts_grid_create(caps, err, sizeof(err));
     GLuint tex;
-    uint32_t tag = 0;
+    uint64_t tag = 0;
     CHECK(g != NULL && px && py, "first use: the grid (%s)", err);
     if (g != NULL && px && py) {
         /* Sharpen Pixels off draws before Pass A, Pass B or the place pass is built. */
@@ -937,7 +944,7 @@ static void test_in_flight(const ts_gl_caps* caps) {
     pg_tuning tuning;
     char err[512] = "";
     ts_grid* g = ts_grid_create(caps, err, sizeof(err));
-    uint32_t tag = 0;
+    uint64_t tag = 0;
     int i, axis, ok, bad;
     for (axis = 0; axis < 2; axis++) {
         got[axis] = profile_new();
@@ -950,13 +957,13 @@ static void test_in_flight(const ts_gl_caps* caps) {
     pg_tuning_default(&tuning);
     for (i = 0; i < 3; i++) {
         tex[i] = texture_rgba(kFrames[i].w, kFrames[i].h, frames[i]);
-        CHECK(ts_grid_profile(g, tex[i], kFrames[i].w, kFrames[i].h, kFrames[i].lines > 0, (uint32_t)i + 1),
+        CHECK(ts_grid_profile(g, tex[i], kFrames[i].w, kFrames[i].h, kFrames[i].lines > 0, (uint64_t)i + 1),
               "in flight: frame %d queued", i);
     }
     CHECK(ts_grid_profile(g, tex[0], 720, 720, 0, 4) == 0 && ts_grid_detects(g), "in flight: a fourth waits");
     glFinish();
     for (i = 0; i < 3; i++) {
-        CHECK(ts_grid_collect(g, got[0], got[1], &tag) && tag == (uint32_t)i + 1, "in flight: frame %d collected", i);
+        CHECK(ts_grid_collect(g, got[0], got[1], &tag) && tag == (uint64_t)i + 1, "in flight: frame %d collected", i);
         CHECK(pg_compute_profiles(frames[i], (size_t)kFrames[i].w * 4, 0, 0, kFrames[i].w, kFrames[i].h, &tuning,
                                   want[0], want[1], kFrames[i].lines),
               "in flight: frame %d's profiles", i);
@@ -1012,6 +1019,435 @@ static void test_comma_locale(const ts_gl_caps* caps) {
     if (g) ts_grid_destroy(g);
 }
 
+/* ---- The grid from an emulator's border ring (the line pass; BorderGrid.h) --------------------- */
+
+/* How a game's buffer stores the picture. */
+typedef enum { AS_RGBA8, AS_RGB10, AS_RGB565, AS_SRGB8 } stored;
+
+static GLuint texture_stored(int w, int h, const unsigned char* px, stored as) {
+    GLuint tex;
+    uint32_t* wide;
+    int i;
+    if (as == AS_RGBA8) return texture_rgba(w, h, px);
+    wide = (uint32_t*)malloc((size_t)w * h * 4);
+    if (wide == NULL) return 0;
+    tex = texture_rgba(1, 1, NULL);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    if (as == AS_RGB10) {
+        for (i = 0; i < w * h; i++) {
+            const uint32_t r = (px[i * 4] * 1023u + 127u) / 255u, g = (px[i * 4 + 1] * 1023u + 127u) / 255u;
+            const uint32_t b = (px[i * 4 + 2] * 1023u + 127u) / 255u;
+            wide[i] = r | g << 10 | b << 20 | 3u << 30;
+        }
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB10_A2, w, h, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, wide);
+    } else if (as == AS_RGB565) {
+        uint16_t* narrow = (uint16_t*)wide;
+        for (i = 0; i < w * h; i++)
+            narrow[i] = (uint16_t)((px[i * 4] >> 3) << 11 | (px[i * 4 + 1] >> 2) << 5 | px[i * 4 + 2] >> 3);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB565, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, narrow);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    } else {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    free(wide);
+    return tex;
+}
+
+/* Two frames of one game with the same ring, and what reads them. */
+typedef struct {
+    const char* what;
+    bf_place at;
+    int w, h, y_up;
+    unsigned char* frame[2];   /* the emulator's, RGB */
+    unsigned char* picture[2]; /* the buffer, RGBA, its rows as the texture has them */
+    GLuint tex[2];
+} ring_game;
+
+static int ring_open(ring_game* r, const char* what, const bf_place* at, int w, int h, int y_up, stored as) {
+    int i, ok = 1;
+    memset(r, 0, sizeof(*r));
+    r->what = what;
+    r->at = *at;
+    r->w = w;
+    r->h = h;
+    r->y_up = y_up;
+    for (i = 0; i < 2; i++) {
+        r->frame[i] = bf_art(at->fw, at->fh, 31u + (unsigned)i);
+        r->picture[i] = (unsigned char*)malloc((size_t)w * h * 4);
+        if (r->frame[i] == NULL || r->picture[i] == NULL) {
+            ok = 0;
+            continue;
+        }
+        bf_draw(r->picture[i], w, h, r->frame[i], at, y_up);
+        r->tex[i] = texture_stored(w, h, r->picture[i], as);
+    }
+    return ok;
+}
+
+static void ring_close(ring_game* r) {
+    int i;
+    for (i = 0; i < 2; i++) {
+        if (r->tex[i]) glDeleteTextures(1, &r->tex[i]);
+        free(r->frame[i]);
+        free(r->picture[i]);
+    }
+}
+
+/* The hook's frames (shade_pass.c's grid_draw_locked) until the ring is held, at most limit: collect the
+ * lines, hold each to the picture's own texels, decide, plan, read. The detector is not run: what it adds
+ * is grid_border_test's and border_grid_test's. Returns the frames it took, or limit. */
+static int ring_settle(ts_grid* g, bg_layer* l, const ring_game* r, uint32_t generation, int custom, int limit,
+                       bg_frame_plan* f) {
+    const int len = r->w > r->h ? r->w : r->h;
+    unsigned char* got = (unsigned char*)malloc(TS_LINES_BYTES);
+    unsigned char* want = (unsigned char*)malloc(TS_LINES_BYTES);
+    ts_grid_lines_info info;
+    tgb_pace pace;
+    bg_buffer b;
+    int i, bad = 0, passes = 0, held = limit;
+    GLint bound = -1;
+    memset(&pace, 0, sizeof(pace));
+    memset(&b, 0, sizeof(b));
+    b.generation = generation;
+    b.image_w = b.region.right = r->w;
+    b.image_h = b.region.bottom = r->h;
+    b.turned = r->at.rotation & 1;
+    memset(f, 0, sizeof(*f));
+    for (i = 0; got && want && i < limit; i++) {
+        glFinish();
+        while (ts_grid_collect_lines(g, got, TS_LINES_BYTES, &info) == TS_LINES_GOT) {
+            const uint32_t frame = (uint32_t)info.tag;
+            const int lines = bf_lines(want, r->picture[frame & 1], r->w, r->h, &info.plan);
+            CHECK((uint32_t)(info.tag >> 32) == generation && info.custom == custom && info.row_bytes == (size_t)len * 4,
+                  "%s: the readback is its own", r->what);
+            bad += memcmp(got, want, (size_t)lines * len * 4) != 0;
+            passes++;
+            bg_push_lines(l, &b, frame, info.custom, &info.plan, got, info.row_bytes);
+        }
+        bg_plan_frame(&l->view, &b, custom, 1, 1, ts_grid_lines_in_flight(g), 0, &pace, f);
+        if (l->view.generation == generation && l->view.border.valid && held == limit) held = i;
+        if (held < limit && i >= held + 8) break; /* a few checks of the ring too */
+        if (f->lines && !ts_grid_lines(g, r->tex[i & 1], r->w, r->h, &f->plan, custom, (uint64_t)generation << 32 | (uint32_t)i)) {
+            CHECK(0, "%s: a line pass that was due did not draw", r->what);
+            tgb_not_issued(&pace);
+        }
+    }
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &bound);
+    CHECK(bound == 0 && glGetError() == GL_NO_ERROR, "%s: no pack buffer left bound, no GL error", r->what);
+    CHECK(passes > 0 && bad == 0, "%s: %d of %d line passes are not the picture's texels", r->what, bad, passes);
+    glFinish();
+    while (ts_grid_collect_lines(g, got, TS_LINES_BYTES, &info) != TS_LINES_NONE) {
+    }
+    free(got);
+    free(want);
+    return held;
+}
+
+/* The emulator's own pixels along the buffer's axes, as Pass B should make them, RGBA floats. */
+static float* ring_native(const ring_game* r, int shown, const pg_resample_plan* p) {
+    const int w = p->recon_x.size, h = p->recon_y.size;
+    float* n = (float*)malloc(sizeof(float) * (size_t)w * h * 4);
+    int k, l, c;
+    for (l = 0; n && l < h; l++)
+        for (k = 0; k < w; k++) {
+            const double x = p->recon_x.origin + (k + 0.5) * p->recon_x.s, y = p->recon_y.origin + (l + 0.5) * p->recon_y.s;
+            const unsigned char* q = bf_pixel(&r->at, r->frame[shown], x, r->y_up ? r->h - y : y);
+            for (c = 0; c < 3; c++) n[((size_t)l * w + k) * 4 + c] = q[c] / 255.f;
+            n[((size_t)l * w + k) * 4 + 3] = 1.f;
+        }
+    return n;
+}
+
+/* Pass C's picture against sharp bilinear from the image it stands for (native: a cell per native pixel;
+ * else the buffer without its ring, a cell per texel). Values off by more than tol of 255, on every third
+ * pixel; edge: native pixels at the picture's edge left out. */
+static int ring_drawn_bad(const ring_game* r, const ts_grid_plan* plan, const unsigned char* out, const float* img, int iw,
+                          int ih, int edge, double tol) {
+    const pg_resample_plan* p = &plan->plan;
+    int i, j, c, bad = 0;
+    for (j = 0; j < r->h; j += 3)
+        for (i = 0; i < r->w; i += 3) {
+            const unsigned char* q = out + ((size_t)j * r->w + i) * 4;
+            double dx, dy, tx, ty, ux, uy, want[3];
+            pg_affine_map(&plan->panel_to_display, i + 0.5, j + 0.5, &dx, &dy);
+            if (dx < p->dst.left + 1 || dy < p->dst.top + 1 || dx > p->dst.right - 1 || dy > p->dst.bottom - 1) continue;
+            pg_affine_map(&p->display_to_texel, dx, dy, &tx, &ty);
+            if (tx < p->x.span0 || ty < p->y.span0 || tx > p->x.span1 || ty > p->y.span1) {
+                bad += q[0] > 2 || q[1] > 2 || q[2] > 2; /* the bars: black, and nothing of the ring */
+                continue;
+            }
+            ux = (tx - p->x.origin) / p->x.period;
+            uy = (ty - p->y.origin) / p->y.period;
+            if (ux < edge || uy < edge || ux > iw - edge || uy > ih - edge) continue;
+            bilinear_f(img, iw, ih, sharp(ux, p->x.sharp_k), sharp(uy, p->y.sharp_k), want);
+            for (c = 0; c < 3; c++) bad += fabs(q[c] - want[c] * 255.0) > tol;
+        }
+    return bad;
+}
+
+/* The buffer's picture area with the ring's lines replaced by their neighbours'. */
+static float* ring_screen(const ring_game* r, int shown, const pg_resample_plan* p, int* iw, int* ih) {
+    const int x0 = (int)p->x.origin, y0 = (int)p->y.origin, w = p->recon_x.size, h = p->recon_y.size;
+    float* n = (float*)malloc(sizeof(float) * (size_t)w * h * 4);
+    int k, l, c;
+    for (l = 0; n && l < h; l++)
+        for (k = 0; k < w; k++) {
+            const int x = x0 + (k < 1 ? 1 : k > w - 2 ? w - 2 : k), y = y0 + (l < 1 ? 1 : l > h - 2 ? h - 2 : l);
+            for (c = 0; c < 4; c++)
+                n[((size_t)l * w + k) * 4 + c] = r->picture[shown][((size_t)y * r->w + x) * 4 + c] / 255.f;
+        }
+    *iw = w;
+    *ih = h;
+    return n;
+}
+
+/* One system on one screen: from the ring to the drawn picture. rotation is the shader's; edge the native
+ * pixels at the picture's edge that the ring hides part of (0 from 1.67 screen pixels to a native one). */
+static void ring_case(const ts_gl_caps* caps, const char* what, const bf_place* at, int w, int h, int rotation, int y_up,
+                      stored as, int edge) {
+    char err[256] = "";
+    ts_grid* g = ts_grid_create(caps, err, sizeof(err));
+    bg_layer* l = (bg_layer*)malloc(sizeof(bg_layer));
+    const int direct = at->fw > at->w && at->fh > at->h;
+    ring_game r;
+    ts_settings s;
+    ts_grid_plan plan;
+    bg_frame_plan f;
+    pg_axis_lock x, y;
+    target t;
+    int custom, frames, i, c, bad;
+    const int opened = ring_open(&r, what, at, w, h, y_up, as);
+    CHECK(g != NULL && l != NULL && opened, "%s: set up (%s)", what, err);
+    if (g == NULL || l == NULL || !opened) goto done;
+    memset(&s, 0, sizeof(s));
+    s.enabled = 1;
+    s.crop_reconstruct = 1;
+    bg_layer_init(l, NULL);
+    for (custom = 0; custom < 2; custom++) {
+        const int shown = 1;
+        GLuint recon = 0;
+        frames = ring_settle(g, l, &r, (uint32_t)custom + 1, custom, 24, &f);
+        CHECK(frames < 24, "%s: the ring is found (%d frames)", what, frames);
+        if (frames >= 24) break;
+        CHECK(l->view.border.frame_width == at->fw && l->view.border.frame_height == at->fh, "%s: a frame of %d x %d", what,
+              l->view.border.frame_width, l->view.border.frame_height);
+        /* What it draws with; a finer grid's from when the detector says so (Android's Detail). */
+        x = f.x;
+        y = f.y;
+        if ((custom ? l->view.grids.custom : l->view.grids.crop) == BG_DETAIL) {
+            CHECK(!x.locked && !y.locked, "%s: the detector decides when", what);
+            x = l->view.grids.x;
+            y = l->view.grids.y;
+        }
+        CHECK(x.locked && y.locked && ((at->rotation & 1) != 0 ? y : x).grid.n == (direct ? at->w : at->fw) &&
+                  ((at->rotation & 1) != 0 ? x : y).grid.n == (direct ? at->h : at->fh),
+              "%s: the grid is the frame's (%d x %d)", what, x.grid.n, y.grid.n);
+        s.type = custom ? GS_TYPE_CUSTOM_GL : GS_TYPE_8X7_CROPPED;
+        if (!ts_grid_plan_make_ex(custom ? TS_GRID_NATIVE : TS_GRID_SHARPEN, &s, rotation, w, h, y_up, &x, &y, &plan)) {
+            CHECK(0, "%s: planned", what);
+            break;
+        }
+        if (!custom) {
+            CHECK(plan.plan.direct == direct && plan.plan.reconstruct == !direct, "%s: Pass B only where it is needed", what);
+            if (!direct) {
+                const int nw = plan.plan.recon_x.size, nh = plan.plan.recon_y.size;
+                float* native = ring_native(&r, shown, &plan.plan);
+                unsigned char* got;
+                recon = ts_grid_reconstruct(g, r.tex[shown], &plan, 0);
+                got = recon ? read_texture(recon, nw, nh) : NULL;
+                for (bad = 0, i = 0; got && native && i < nw * nh; i++) {
+                    const int k = i % nw, m = i / nw;
+                    if (k < edge || m < edge || k >= nw - edge || m >= nh - edge) continue;
+                    for (c = 0; c < 3; c++) bad += fabs(got[i * 4 + c] - native[i * 4 + c] * 255.0) > (edge ? 5.0 : 2.0);
+                }
+                CHECK(got != NULL && native != NULL && bad == 0, "%s: Pass B: %d values are not the emulator's pixels", what, bad);
+                target_make(&t, w, h);
+                CHECK(ts_grid_resample(g, r.tex[shown], recon, &plan, t.fbo), "%s: Pass C drew", what);
+                free(got);
+                got = read_texture(t.tex, w, h);
+                bad = got && native ? ring_drawn_bad(&r, &plan, got, native, nw, nh, edge, edge ? 6.0 : 3.0) : -1;
+                CHECK(bad == 0, "%s: Pass C: %d values are not the emulator's picture enlarged", what, bad);
+                free(got);
+                free(native);
+                target_free(&t);
+            } else {
+                int iw, ih;
+                float* screen = ring_screen(&r, shown, &plan.plan, &iw, &ih);
+                unsigned char* got;
+                target_make(&t, w, h);
+                CHECK(ts_grid_resample(g, r.tex[shown], 0, &plan, t.fbo), "%s: Pass C drew from the buffer", what);
+                got = read_texture(t.tex, w, h);
+                bad = got && screen ? ring_drawn_bad(&r, &plan, got, screen, iw, ih, 0, 3.0) : -1;
+                CHECK(bad == 0, "%s: Pass C: %d values are not the buffer's picture without its ring", what, bad);
+                free(got);
+                free(screen);
+                target_free(&t);
+            }
+        } else {
+            const int uw = plan.view.upright_w, uh = plan.view.upright_h;
+            unsigned char* got;
+            recon = ts_grid_reconstruct(g, r.tex[shown], &plan, 1);
+            got = recon ? read_texture(recon, uw, uh) : NULL;
+            CHECK(uw == (direct ? at->w : at->fw) && uh == (direct ? at->h : at->fh), "%s: the preset's source is %d x %d", what,
+                  uw, uh);
+            CHECK(plan.view.out_w == at->w && plan.view.out_h == at->h, "%s: drawn %d x %d large", what, plan.view.out_w,
+                  plan.view.out_h);
+            for (bad = 0, i = 0; !direct && got && uw == at->fw && uh == at->fh && i < uw * uh; i++) {
+                const int k = i % uw, m = i / uw;
+                if (k < edge || m < edge || k >= uw - edge || m >= uh - edge) continue;
+                for (c = 0; c < 3; c++) bad += abs(got[i * 4 + c] - r.frame[shown][i * 3 + c]) > (edge ? 5 : 2);
+            }
+            /* The screen's own pixels: nothing as dark as the ring is among them. */
+            for (i = 0; direct && got && i < uw * uh; i++) bad += got[i * 4 + 1] < 5;
+            CHECK(got != NULL && bad == 0, "%s: %d values the preset sees are not the emulator's frame, upright", what, bad);
+            free(got);
+        }
+        CHECK(glGetError() == GL_NO_ERROR, "%s: no GL error", what);
+    }
+done:
+    ring_close(&r);
+    if (g) ts_grid_destroy(g);
+    free(l);
+}
+
+static void test_ring(const ts_gl_caps* caps) {
+    static const struct {
+        const char* what;
+        bf_place at;
+        int w, h;
+        int rotation; /* the shader's */
+        int y_up;
+        stored as;
+        int edge;
+    } kRings[] = {
+        /* The Cube's 720 x 720 */
+        {"SNES", {256, 224, 0, 90, 720, 540, 0, 0}, 720, 720, 0, 0, AS_RGBA8, 0},
+        {"GBA at 3x", {240, 160, 0, 120, 720, 480, 0, 0}, 720, 720, 0, 0, AS_RGBA8, 0},
+        {"Game Boy at 4.5", {160, 144, 0, 36, 720, 648, 0, 0}, 720, 720, 0, 0, AS_RGBA8, 0},
+        {"SNES, S2's rows", {256, 224, 0, 90, 720, 540, 0, 0}, 720, 720, 0, 1, AS_RGBA8, 0},
+        {"SNES off the middle, S2's rows", {256, 224, 40, 20, 640, 480, 0, 0}, 720, 720, 0, 1, AS_RGBA8, 0},
+        {"SNES in 10 bits", {256, 224, 0, 90, 720, 540, 0, 0}, 720, 720, 0, 0, AS_RGB10, 0},
+        {"3D at 2x", {1280, 960, 0, 90, 720, 540, 0, 0}, 720, 720, 0, 0, AS_RGBA8, 0},
+        {"3D at 2x, S2's rows", {1280, 960, 0, 90, 720, 540, 0, 0}, 720, 720, 0, 1, AS_RGBA8, 0},
+        {"PS2 512 x 448", {512, 448, 0, 90, 720, 540, 0, 0}, 720, 720, 0, 0, AS_RGBA8, 5},
+        /* An H700's 640 x 480 */
+        {"NES on 640 x 480", {256, 240, 64, 0, 512, 480, 0, 0}, 640, 480, 0, 0, AS_RGBA8, 0},
+        {"Mega Drive on 640 x 480", {320, 224, 0, 16, 640, 448, 0, 0}, 640, 480, 0, 0, AS_RGBA8, 0},
+        {"SNES on 640 x 480, S2's rows", {256, 224, 0, 0, 640, 480, 0, 0}, 640, 480, 0, 1, AS_RGBA8, 0},
+        /* A 480 x 640 panel worn sideways, a program that turns its own picture */
+        {"SNES turned 90", {256, 224, 0, 0, 640, 480, 1, 0}, 480, 640, 90, 0, AS_RGBA8, 0},
+        {"SNES turned 270", {256, 224, 0, 0, 640, 480, 3, 0}, 480, 640, 270, 0, AS_RGBA8, 0},
+        {"SNES turned 180", {256, 224, 0, 0, 640, 480, 2, 0}, 640, 480, 180, 0, AS_RGBA8, 0},
+        {"SNES turned 90, S2's rows", {256, 224, 0, 0, 640, 480, 1, 0}, 480, 640, 90, 1, AS_RGBA8, 0},
+        {"SNES turned 270, S2's rows", {256, 224, 0, 0, 640, 480, 3, 0}, 480, 640, 270, 1, AS_RGBA8, 0},
+        /* A monitor */
+        {"PlayStation on 1080p", {320, 240, 240, 0, 1440, 1080, 0, 0}, 1920, 1080, 0, 0, AS_RGBA8, 0},
+    };
+    size_t i;
+    for (i = 0; i < sizeof(kRings) / sizeof(kRings[0]); i++)
+        ring_case(caps, kRings[i].what, &kRings[i].at, kRings[i].w, kRings[i].h, kRings[i].rotation, kRings[i].y_up,
+                  kRings[i].as, kRings[i].edge);
+}
+
+/* What there is no grid from, and what the line pass refuses. */
+static void test_ring_refusals(const ts_gl_caps* caps) {
+    static const struct {
+        const char* what;
+        stored as;
+        int no_ring;
+    } kNone[] = {{"16 bits a pixel lose the ring", AS_RGB565, 0},
+                 {"an sRGB buffer, read as light", AS_SRGB8, 0},
+                 {"no ring drawn", AS_RGBA8, 1}};
+    char err[256] = "";
+    unsigned char* rgba = (unsigned char*)malloc(TS_LINES_BYTES);
+    bg_layer* l = (bg_layer*)malloc(sizeof(bg_layer));
+    ts_grid* g = ts_grid_create(caps, err, sizeof(err));
+    ts_gl_caps other = *caps;
+    ts_grid* weak;
+    ts_grid_lines_info info;
+    ring_game r;
+    bg_frame_plan f;
+    tgb_plan plan;
+    size_t k;
+    int i;
+    if (rgba == NULL || l == NULL || g == NULL) {
+        CHECK(0, "set up: %s", err);
+        free(rgba);
+        free(l);
+        if (g) ts_grid_destroy(g);
+        return;
+    }
+    bg_layer_init(l, NULL);
+    for (k = 0; k < sizeof(kNone) / sizeof(kNone[0]); k++) {
+        bf_place at = {256, 224, 0, 90, 720, 540, 0, 0};
+        at.no_ring = kNone[k].no_ring;
+        if (ring_open(&r, kNone[k].what, &at, SIZE, SIZE, 0, kNone[k].as)) {
+            /* Its lines are not the 8-bit picture's texels where the buffer stores others: only the answer counts. */
+            int seen = 0;
+            uint32_t frame;
+            tgb_pace pace;
+            bg_buffer b;
+            memset(&pace, 0, sizeof(pace));
+            memset(&b, 0, sizeof(b));
+            b.generation = (uint32_t)k + 1;
+            b.image_w = b.image_h = b.region.right = b.region.bottom = SIZE;
+            for (frame = 1; frame <= 100; frame++) {
+                glFinish();
+                while (ts_grid_collect_lines(g, rgba, TS_LINES_BYTES, &info) == TS_LINES_GOT)
+                    bg_push_lines(l, &b, (uint32_t)info.tag, 0, &info.plan, rgba, info.row_bytes);
+                bg_plan_frame(&l->view, &b, 0, 1, 1, ts_grid_lines_in_flight(g), 0, &pace, &f);
+                seen += l->view.border.valid || f.x.locked || f.y.locked || !f.detector;
+                if (f.lines) ts_grid_lines(g, r.tex[frame & 1], SIZE, SIZE, &f.plan, 0, frame);
+            }
+            CHECK(seen == 0, "%s: no grid, and the detector goes on", kNone[k].what);
+        }
+        ring_close(&r);
+    }
+    glFinish();
+    while (ts_grid_collect_lines(g, rgba, TS_LINES_BYTES, &info) != TS_LINES_NONE) {
+    }
+
+    /* Three in flight, collected in order; the fourth has to wait. */
+    {
+        const GLuint tex = texture_rgba(64, 64, NULL);
+        tgb_first_plan(64, 64, &plan);
+        for (i = 0; i < 3; i++) CHECK(ts_grid_lines(g, tex, 64, 64, &plan, i == 1, 100u + (unsigned)i), "line pass %d", i);
+        CHECK(!ts_grid_lines(g, tex, 64, 64, &plan, 0, 103) && ts_grid_lines_in_flight(g) == 3, "no fourth in flight");
+        glFinish();
+        for (i = 0; i < 3; i++)
+            CHECK(ts_grid_collect_lines(g, rgba, TS_LINES_BYTES, &info) == TS_LINES_GOT && info.tag == 100u + (unsigned)i &&
+                      info.custom == (i == 1),
+                  "readback %d in its order", i);
+        CHECK(ts_grid_collect_lines(g, rgba, TS_LINES_BYTES, &info) == TS_LINES_NONE, "and no more");
+        /* One that cannot be copied is lost, and says so; three in a row and the reader is off at that size. */
+        for (i = 0; i < 3; i++) {
+            CHECK(ts_grid_reads_lines(g, 64, 64) && ts_grid_lines(g, tex, 64, 64, &plan, 0, 200), "still read");
+            glFinish();
+            CHECK(ts_grid_collect_lines(g, rgba, 16, &info) == TS_LINES_LOST, "lost %d", i);
+        }
+        CHECK(!ts_grid_reads_lines(g, 64, 64) && ts_grid_reads_lines(g, SIZE, SIZE) && ts_grid_lines_error(g)[0] != '\0',
+              "off at that size, on at another: %s", ts_grid_lines_error(g));
+        CHECK(!ts_grid_lines(g, tex, 64, 64, &plan, 0, 201), "and not drawn there");
+        glDeleteTextures(1, &tex);
+    }
+    CHECK(!ts_grid_reads_lines(g, TGB_MAX_SIDE + 1, 720), "a buffer over the reader's largest");
+    ts_grid_destroy(g);
+    other.float_targets = 0;
+    weak = ts_grid_create(&other, err, sizeof(err));
+    CHECK(weak != NULL && !ts_grid_reads_lines(weak, SIZE, SIZE), "no float colour buffers: nothing is detected, nothing read");
+    if (weak) ts_grid_destroy(weak);
+    other = *caps;
+    other.gles_major = 2;
+    other.gles_minor = 0;
+    weak = ts_grid_create(&other, err, sizeof(err));
+    CHECK(weak != NULL && !ts_grid_reads_lines(weak, SIZE, SIZE), "GLES 2: no reader");
+    if (weak) ts_grid_destroy(weak);
+    free(l);
+    free(rgba);
+}
+
 /* ---- The GPU passes' cost, build 47's against today's (THIMSY_GRID_BENCH=1) -------------------- */
 
 static double now_ms(void) {
@@ -1024,7 +1460,7 @@ static double now_ms(void) {
  * would). want_lines 0 is build 47's four rows, 1 the twenty with the raw lines. -1 when it did not
  * run. */
 static double time_profile(ts_grid* g, GLuint tex, int want_lines, int n, pg_profile* px, pg_profile* py) {
-    uint32_t tag = 0;
+    uint64_t tag = 0;
     double t0;
     int i;
     if (!ts_grid_profile(g, tex, SIZE, SIZE, want_lines, 1)) return -1.0; /* warm: builds and allocates */
@@ -1213,6 +1649,7 @@ static void bench(const char* dir, const ts_gl_caps* caps) {
 
 static void test_refusals(const ts_gl_caps* caps) {
     static ts_grid_plan coarse, other, fine;
+    tgb_plan ring;
     unsigned char* picture = generated_frame(0, 0, 0);
     char err[512] = "";
     ts_grid* g = ts_grid_create(caps, err, sizeof(err));
@@ -1256,11 +1693,19 @@ static void test_refusals(const ts_gl_caps* caps) {
     s_refuse_fences = 1;
     CHECK(ts_grid_profile(g, tex, SIZE, SIZE, 0, 1) == 0 && ts_grid_detects(g), "one refused readback: still detecting");
     CHECK(glGetError() == GL_NO_ERROR, "a refused readback leaves no error for the shader pass");
+    /* The ring's reader has its own count: Pass A rests, and the lines are read. */
+    tgb_first_plan(SIZE, SIZE, &ring);
+    CHECK(!ts_grid_lines(g, tex, SIZE, SIZE, &ring, 0, 1) && ts_grid_lines_in_flight(g) == 0, "a refused line pass");
+    CHECK(glGetError() == GL_NO_ERROR, "a refused line pass leaves no error for the shader pass");
     s_refuse_fences = 0;
+    CHECK(ts_grid_lines(g, tex, SIZE, SIZE, &ring, 0, 2) && ts_grid_lines_in_flight(g) == 1,
+          "the ring is read again at once, while Pass A rests");
     for (i = 0; i < SOON && !ts_grid_profile(g, tex, SIZE, SIZE, 0, 2); i++) {
     }
     CHECK(i < SOON, "a refused readback is tried again");
     s_refuse_fences = 1;
+    for (i = 0; i < 10 && ts_grid_reads_lines(g, SIZE, SIZE); i++) ts_grid_lines(g, tex, SIZE, SIZE, &ring, 0, 3);
+    CHECK(i < 10 && ts_grid_detects(g), "line passes refused in a row turn the ring's reader off, not detection");
     for (i = 0; i < 10 * SOON && ts_grid_detects(g); i++) ts_grid_profile(g, tex, SIZE, SIZE, 0, 3);
     CHECK(!ts_grid_detects(g) && strstr(ts_grid_error(g), "fence") != NULL, "a driver that never does it: off (%s)",
           ts_grid_error(g));
@@ -1297,6 +1742,8 @@ int main(void) {
     test_first_use(&caps);
     test_in_flight(&caps);
     test_comma_locale(&caps);
+    test_ring(&caps);
+    test_ring_refusals(&caps);
     test_refusals(&caps);
     printf("grid_gl_test: %d checks, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;

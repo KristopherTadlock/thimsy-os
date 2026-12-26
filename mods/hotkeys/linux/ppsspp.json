@@ -20,6 +20,14 @@
       "mode": "once",
       "always": true,
       "values": {"PostShader1": "UpscaleSharpBilinear"}
+    },
+    {
+      "file": "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini",
+      "format": "ini",
+      "section": "General",
+      "mode": "once",
+      "always": true,
+      "values": {"CheckForNewVersion": "False"}
     }
   ]
 }

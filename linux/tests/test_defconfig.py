@@ -214,9 +214,9 @@ class CommittedTree(unittest.TestCase):
 
     def test_qemu_kernel_has_the_launch_audio_shares_and_pads_options(self):
         # W40-D16a (DECISIONS.md CU-W40-D16-1): the test disk states the same options as RK3566
-        # for the launch cgroups, the Bluetooth loopback card, the share clients and the pads,
-        # and the critical ones are every family's.
-        for name in ("cgroup", "bt-audio", "shares", "pads"):
+        # for the launch cgroups, the Bluetooth loopback card, the share clients, the pads and
+        # the USB Ethernet adapters, and the critical ones are every family's.
+        for name in ("cgroup", "bt-audio", "shares", "pads", "wired"):
             with self.subTest(fragment=name):
                 rk = kernel_options(LINUX / "board" / "rk3566" / "linux.d" / (name + ".fragment"))
                 qemu = kernel_options(LINUX / "board" / "qemu-aarch64-virt" / "linux.d" / (name + ".fragment"))
@@ -255,6 +255,14 @@ class CommittedTree(unittest.TestCase):
             for section in re.findall(r"(?m)^\s*\[(.*)\]\s*$", path.read_text(encoding="utf-8")):
                 with self.subTest(file=path.name, section=section):
                     self.assertTrue(section == "all" or section in families)
+
+    def test_usb_ethernet_adapters_are_built_in(self):
+        # CU-FIRST-BOOT-12: nothing loads a module when an adapter is plugged in.
+        for board in ("rk3566", "qemu-aarch64-virt"):
+            have = kernel_options(LINUX / "board" / board / "linux.d")
+            for opt in ("CONFIG_USB_RTL8152", "CONFIG_USB_NET_AX8817X", "CONFIG_USB_NET_AX88179_178A",
+                        "CONFIG_USB_NET_CDCETHER", "CONFIG_USB_NET_CDC_NCM"):
+                self.assertEqual(have.get(opt), "y", (board, opt))
 
     def test_rk3566_portmaster_fragment_names_the_squashfs_choice_entry(self):
         # fs/squashfs/Kconfig since the threads= mount option: the user-settable name of the
@@ -479,6 +487,9 @@ class CommittedTree(unittest.TestCase):
             self.assertEqual(defconfig.y_symbol(hw, r"^BR2_TOOLCHAIN_EXTERNAL_HEADERS_(\d+_\d+)$"),
                              defconfig.y_symbol(tier, r"^BR2_KERNEL_HEADERS_(\d+_\d+)$"))
             self.assertFalse(hw.is_y("BR2_TOOLCHAIN_BUILDROOT_GLIBC"))
+            # Buildroot takes RPC for granted in an external glibc; the SDK's has none.
+            self.assertIn("# BR2_TOOLCHAIN_EXTERNAL_INET_RPC is not set",
+                          (LINUX / "configs" / (t.name + "_defconfig")).read_text(encoding="utf-8"))
 
     def test_info_and_list(self):
         code, out, _ = run_main("--info", "thimsy_rk3566_hw")

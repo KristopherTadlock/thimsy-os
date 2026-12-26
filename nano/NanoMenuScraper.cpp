@@ -1060,10 +1060,11 @@ GLuint NanoMenu::romBoxartTex(const std::string& romPath, float* outAR) {
         const ScrapeEntry* e = scrapeEntryFor(romPath);
         std::string box = e ? e->box : std::string();
         if (box.empty() && romPath.size() > 4 && romPath.compare(romPath.size() - 4, 4, ".app") == 0) {
-            // An Android game with no cover of its own: the icon the Android Games helper saved,
-            // which may have arrived since the last look.
+            // An Android game with no cover of Nano's: ES-DE's, else the icon the Android Games helper
+            // saved. Either may have arrived since the last look.
             esdeForgetGameMedia(romPath);
             box = esdeGameMediaPath(romPath, "cover");
+            if (box.empty()) box = androidGameIcon(romPath, "cover");
         }
         if (!box.empty()) saRequestArt(box, esde ? std::min(720, std::min(mWidth, mHeight)) : 256, SA_BOX, romPath);
     }
@@ -2221,7 +2222,7 @@ void NanoMenu::scraperBgPoll(bool now) {
         mScrapeWhat = ended ? std::string() : p.what;
         mScrapeBps = ended ? 0.0 : p.bps;
         if (!p.status.empty() && mScrapeStatus != trDyn("Cancelling...")) mScrapeStatus = p.status;
-        if (!p.error.empty()) mScrapeError = scrapeErrorText(p.error);
+        mScrapeError = p.error.empty() ? std::string() : scrapeErrorText(p.error);   // it can go again: ScrapeReason
         if (died) mScrapeError = trDyn("The scrape stopped before it finished.");
     }
     mScrapeWasCancelled = p.cancelled;
@@ -2241,9 +2242,11 @@ void NanoMenu::scraperBgPoll(bool now) {
     mScrapeDoneFlag = true; FrameFlag::wake();
     mScrapeBusyNote = false;
     if (!mScrapeProgActive) {   // carried on in the background: say how it ended
-        char msg[200];
+        char msg[512];   // a reason in Thai takes over 200 bytes
         if (died) snprintf(msg, sizeof(msg), trDyn("Scrape stopped: %d with art, %d not found"), p.hits, p.fail);
         else if (p.cancelled) snprintf(msg, sizeof(msg), trDyn("Scrape cancelled: %d with art"), p.hits);
+        // Nothing came and the service says why (no connection, a used-up quota): the games are not
+        // "not found". As the scraper's own window shows it (renderScrapeProgress).
         else if (p.hits == 0 && !p.error.empty()) snprintf(msg, sizeof(msg), "%s", scrapeErrorText(p.error).c_str());
         else if (p.total == 0) snprintf(msg, sizeof(msg), "%s", trDyn("Scrape finished"));
         else snprintf(msg, sizeof(msg), trDyn("Scrape finished: %d with art, %d not found"), p.hits, p.fail);

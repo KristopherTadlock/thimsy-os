@@ -47,7 +47,7 @@ exec sleep 1000
 
 # The game: notes its environment, says something on stderr (the stage's pipe), and waits.
 FAKE_GAME = r"""#!/bin/sh
-echo "fake-game $* SDL_VIDEODRIVER=${SDL_VIDEODRIVER-unset} OVERLAY=${THIMSY_OVERLAY_SOCK-unset} GALLIUM=${GALLIUM_DRIVER-unset} LANG=${LANG-unset}" >> "$THIMSY_ROOT/commands.log"
+echo "fake-game $* SDL_VIDEODRIVER=${SDL_VIDEODRIVER-unset} OVERLAY=${THIMSY_OVERLAY_SOCK-unset} GALLIUM=${GALLIUM_DRIVER-unset} LIBGL=${LIBGL_ALWAYS_SOFTWARE-unset} LANG=${LANG-unset}" >> "$THIMSY_ROOT/commands.log"
 echo "game says hello" >&2
 exec sleep 60
 """
@@ -64,6 +64,7 @@ def note(s):
 note("thimsy-stage " + " ".join(sys.argv[1:]))
 note("stage-env id=%s kind=%s cgroup=%s" % (os.environ.get("THIMSY_LAUNCH_ID"), os.environ.get("THIMSY_LAUNCH_KIND"),
                                             os.environ.get("THIMSY_LAUNCH_CGROUP")))
+note("stage-gpu %s %s" % (os.environ.get("GALLIUM_DRIVER"), os.environ.get("LIBGL_ALWAYS_SOFTWARE")))
 s = socket.socket(fileno=3)
 s.send(b"hello 1")
 r, w = os.pipe()
@@ -142,6 +143,7 @@ class ALaunchThroughTheStage(LaunchCase):
                            self.r.p("/sys"))])
         self.assertEqual(self.ran("stage-env"),
                          ["stage-env id=1 kind=standalone cgroup=/sys/fs/cgroup/thimsy/launch-1"])
+        self.assertEqual(self.ran("stage-gpu"), ["stage-gpu softpipe 1"])   # the overlay's, by way of the stage
         stage = int(self.prop("sys.thimsy.stage.pid"))
         game = int(self.prop("sys.thimsy.game.pid"))
         self.assertNotEqual(stage, game)
@@ -149,11 +151,12 @@ class ALaunchThroughTheStage(LaunchCase):
         self.assertEqual(self.prop("sys.thimsy.game.definition"), "fakeemu")
         # Each joined its own cgroup before exec ("0" into cgroup.procs).
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/stage/cgroup.procs"), "0")
-        wait_for(self.game_line, what="the game's own note")   # the stage may hear of the game before it joined
-        self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
+        # The game is put there by the session too, before the stage hears of it: whichever wrote last.
+        self.assertIn(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), ("0", str(game)))
+        wait_for(self.game_line, what="the game's own note")   # the stage may hear of the game before its exec
         self.assertEqual(self.game_line(),
                          "fake-game /storage/G/a.rom SDL_VIDEODRIVER=kmsdrm OVERLAY=/run/thimsy/overlay.sock "
-                         "GALLIUM=softpipe LANG=en_US.UTF-8")
+                         "GALLIUM=softpipe LIBGL=1 LANG=en_US.UTF-8")
         self.sync()
         self.assertEqual(self.nano_starts(), 1)   # held while the launch runs
 
@@ -188,8 +191,8 @@ NANO_REQUESTS_AUTOSAVE = NANO_REQUESTS.replace(
     "\tset_prop sys.gammaos.nano.app_launched 1\n",
     "\tset_prop sys.thimsy.launch.autosave 1\n\tset_prop sys.gammaos.nano.app_launched 1\n")
 
-# The stage for a power-off: at the session's `close` the game quits (as RetroArch does on QUIT: its
-# group ends), and the stage reports `closed graceful` only half a second after the game has gone
+# The stage for a power-off: at the session's `close save` the game quits (as RetroArch does on QUIT: its
+# group ends), and the stage reports `closed graceful saved` only half a second after the game has gone
 # (StageCore::finish stops the overlay and thimsy-rescue before the stage exits), then exits.
 FAKE_STAGE_CLOSE = r"""#!/usr/bin/env python3
 import array, os, signal, socket, sys, time
@@ -214,13 +217,13 @@ while True:
     note("stage-got " + text)
     if text.startswith("spawned "):
         game = int(text.split()[1])
-    elif text == "close" and game > 0:
+    elif text == "close save" and game > 0:
         os.killpg(game, signal.SIGTERM)
     elif text.startswith("exited "):
         break
 time.sleep(0.5)
-s.send(b"closed graceful")
-note("stage-sent closed graceful")
+s.send(b"closed graceful saved")
+note("stage-sent closed graceful saved")
 sys.exit(0)
 """
 
@@ -233,7 +236,7 @@ echo "poweroff-read" >> "$THIMSY_ROOT/commands.log"
 
 class APowerOffWaitsForTheStagesReport(LaunchCase):
     """parity-07: a power-off during a launch the stage runs. The game ends on the stage's close well
-    before the stage reports `closed graceful` and exits; the shutdown waits for the launch's end, so
+    before the stage reports `closed graceful saved` and exits; the shutdown waits for the launch's end, so
     the Quick Resume record is in persist.props when the power-off tool runs, and the prime stays."""
 
     @classmethod
@@ -251,13 +254,13 @@ class APowerOffWaitsForTheStagesReport(LaunchCase):
         self.set_prop("sys.powerctl", "shutdown,userrequested")
         wait_for(lambda: self.ran("poweroff-read"), what="poweroff")
         cmds = self.commands()
-        self.assertIn("stage-got close", cmds)
-        self.assertIn("stage-sent closed graceful", cmds)
+        self.assertIn("stage-got close save", cmds)
+        self.assertIn("stage-sent closed graceful saved", cmds)
         off = next(i for i, c in enumerate(cmds) if c.split(" ")[0] == "poweroff")
-        self.assertLess(cmds.index("stage-sent closed graceful"), off)
-        self.assertIn("poweroff-persist persist.thimsy.qr.closed=graceful", cmds)
+        self.assertLess(cmds.index("stage-sent closed graceful saved"), off)
+        self.assertIn("poweroff-persist persist.thimsy.qr.closed=saved", cmds)
         self.assertIn("poweroff-persist persist.gammaos.nano.qr_prepared=1", cmds)
-        self.assertIn("Launch: the stage closed the game: graceful", self.log())
+        self.assertIn("Launch: the stage closed the game: graceful, its state saved", self.log())
         self.assertEqual(len(self.ran("thimsy-nano")), 1)   # nothing starts again in a shutdown
 
 
@@ -319,7 +322,7 @@ class ALaunchWithNoStage(LaunchCase):
         self.assertIn("SDL_VIDEODRIVER=kmsdrm", self.game_line())
         self.assertEqual(self.ran("thimsy-stage"), [])
         self.assertEqual(self.prop("sys.thimsy.stage.pid"), "")
-        self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
+        self.assertIn(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), ("0", str(game)))
         self.sync()
         self.assertEqual(self.nano_starts(), 1)
         os.killpg(game, signal.SIGTERM)

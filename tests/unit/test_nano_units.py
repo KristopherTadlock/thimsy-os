@@ -73,6 +73,8 @@ PROGRAMS = {
     "moveapp": ("NanoMoveApp.h", None, "test/unit/NanoMoveApp_test.cpp"),
     "launchguard": ("NanoLaunchGuard.h", None, "test/unit/NanoLaunchGuard_test.cpp"),
     "keeprule": ("NanoKeepRule.h", None, "test/unit/NanoKeepRule_test.cpp"),
+    # The user's own auto save and load told from Thimsy's, and what may Quick Resume (CU-AUTOSAVE-OFF).
+    "autostate": ("NanoAutoState.h", None, "test/unit/NanoAutoState_test.cpp"),
     "returnplace": ("NanoReturnPlace.h", None, "test/unit/NanoReturnPlace_test.cpp"),
     "searchhome": ("NanoSearchHome.h", None, "test/unit/NanoSearchHome_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
@@ -1582,9 +1584,25 @@ class HostTests(util.TestCase):
         search name, platform or ROM file changed; a match clears the note; kept art joins an entry
         without wiping it, also after a failed lookup for the metadata alone; a hand-picked cover
         stays manual; Overwrite asks for everything as before. Item scrapewait: extra media the service
-        did not have waits 24 hours too, and the scrape service's wakelock is timed and armed again."""
+        did not have waits 24 hours too, and the scrape service's wakelock is timed and armed again. An
+        Android game's app icon shows only where box art would, after Nano's own cover and fan art."""
         proc = self.build_and_run("scrapeplan")
-        for name in ("ScrapePlan.ArtAlreadyThereIsNotAskedFor", "ScrapePlan.OnlyThePartsTheScrapeWantsCount",
+        for name in ("ScrapePlan.ADeviceWithNoConnectionIsToldApart",
+                     "ScrapePlan.WiFiLostWithTheAddressKeptIsNoConnection",
+                     "ScrapePlan.AProxyThatCannotBeFoundIsNoConnection",
+                     "ScrapePlan.AServiceThatFailsIsNotAMissingConnection",
+                     "ScrapePlan.AServiceItsRouterCallsUnreachableIsNotAMissingConnection",
+                     "ScrapeReason.WiFiOffFromTheStart", "ScrapeReason.AServiceThatDoesNotAnswerKeepsItsOwnWords",
+                     "ScrapeReason.WiFiLostHalfway", "ScrapeReason.WiFiLostDuringTheVideos",
+                     "ScrapeReason.AWrongLoginAfterWiFiCameBack",
+                     "ScrapeReason.AWrongLoginAfterARequestWithNoAnswer",
+                     "ScrapeReason.AUsedUpQuotaStaysWhenWiFiGoes",
+                     "ScrapeReason.OneGameWithoutAConnectionAndTheRestNotFound",
+                     "ScrapeReason.OneAnswerAfterManyGamesWithoutOne",
+                     "ScrapeReason.TheServiceGoesDownAfterGamesItDidNotKnow",
+                     "ScrapeReason.WhyNoMoreGamesAreAskedForComesFirst",
+                     "ScrapeReason.APictureThatDoesNotComeAfterAnAnswerIsNoMissingConnection",
+                     "ScrapePlan.ArtAlreadyThereIsNotAskedFor", "ScrapePlan.OnlyThePartsTheScrapeWantsCount",
                      "ScrapePlan.ExtraMediaStillMissingNeedsTheLookup", "ScrapePlan.OverwriteAsksForEverythingAsBefore",
                      "ScrapePlan.AJobAskingForNothingGoesOnAsBefore", "ScrapePlan.OnlyARealNotFoundIsRemembered",
                      "ScrapePlan.ANotFoundGameWaits24Hours", "ScrapePlan.OverwriteAndScrapeThisGameAskAgain",
@@ -1598,7 +1616,10 @@ class HostTests(util.TestCase):
                      "ScrapePlan.WhatAGameLacksIsAskedForUnderTheNameItWasFoundBy",
                      "ScrapePlan.ACoverFetchedLaterKeepsTheWaitForExtraMedia",
                      "ScrapePlan.ATitleTypedOrACoverResetTakesTheSearchNameBack",
-                     "ScrapePlan.MissingExtraMediaWaitsOnlyForTheSameGame"):
+                     "ScrapePlan.MissingExtraMediaWaitsOnlyForTheSameGame",
+                     "ScrapePlan.AnAppIconBelongsToAnAndroidGame",
+                     "ScrapePlan.AnAppFileIsAnAndroidGame", "ScrapePlan.AnAppIconShowsWhereBoxArtWould",
+                     "ScrapePlan.NanosOwnArtBeforeAnAppIcon"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
 
@@ -2143,9 +2164,9 @@ class ScrapeSkipWiring(util.TestCase):
         needMeta and is looked up for it, keeping its art (a hand-picked cover stays manual); a failed
         lookup for it still adds the kept art."""
         patch = util.thimsy_patch(text=True)
-        worker, queue, scraper, home, header, sdmove = (nano_side(patch, rel) for rel in (
+        worker, queue, scraper, home, header, sdmove, planh = (nano_side(patch, rel) for rel in (
             "NanoScrapeWorker.cpp", "NanoScrapeQueue.cpp", "NanoScraper.cpp", "NanoMenuScraper.cpp", "NanoMenu.h",
-            "NanoSdMove.cpp"))
+            "NanoSdMove.cpp", "NanoScrapePlan.h"))
         self.assertIn("        const std::string haveBox = box ? existingArt(j.art.box, j.art.keep) : std::string();\n",
                       worker)
         self.assertIn("        const std::string haveFan = fan ? existingArt(j.art.fan, j.art.keep) : std::string();\n",
@@ -2252,6 +2273,53 @@ class ScrapeSkipWiring(util.TestCase):
                       "                               it != mScrapeIndex.end() && it->second.notFound.at > 0);\n", home)
         # Only the full scrape checks it: Scrape This Game builds its job without it.
         self.assertEqual(home.count("notFoundWaits("), 1)
+        # scrapenet59: with no connection every request says so, in words every language file has, and
+        # the notice of a background scrape shows that in place of "0 with art, 36 not found".
+        self.assertEqual(scraper.count("        requestFailed(r, trDyn("), 3)
+        for service in ("ScreenScraper", "TheGamesDB", "TheGamesDB images"):
+            self.assertIn('        requestFailed(r, trDyn("%s request failed")); return r;\n' % service, scraper)
+        self.assertIn("        tNoConnection = noConnection(rc, osErrno, lookupUs > 0 || sent > 0);\n", scraper)
+        self.assertLess(scraper.index("    tNoConnection = false;\n"), scraper.index("curl_easy_perform(h)"))
+        offline = "No network connection. Connect to the Internet and try again."
+        self.assertIn('constexpr const char* kNoConnectionText = "%s";\n' % offline, planh)
+        self.assertIn("    r.unanswered = true;\n"
+                      "    r.offline = r.offline || tNoConnection;\n", scraper)
+        self.assertIn("    gotNoAnswer(r);\n"
+                      "    r.networkFail = true;\n"
+                      "    r.error = text;\n", scraper)
+        self.assertEqual(patch.count('+ "%s": "' % offline), 21)
+        # A cover, fan art, video or manual that did not download for it says so too, whichever service it is
+        # from; one the server does not have, or that could not be saved here, does not.
+        self.assertIn("    if (got == Got::No) gotNoAnswer(*r);\n    return got == Got::No;\n", scraper)
+        self.assertEqual(scraper.count("unreachable |= takeArt("), 4)
+        self.assertIn("        if (got == Got::Gone) continue;\n"
+                      "        if (got != Got::Yes) {\n"
+                      "            x.offline = got == Got::No && tNoConnection;\n", scraper)
+        self.assertIn("                    if (got) reason.reached();\n"
+                      '                    else if (x.offline && !cancelled()) reason.failed("", true, true);\n', worker)
+        # Every lookup's end joins the reason, and the progress shows what stands after each game.
+        self.assertIn("            if (w.r.networkFail || w.r.offline) {\n"
+                      "                // The lookup was answered, also when a picture then failed at its own host.\n"
+                      "                if (w.r.matched && !w.r.offline) reason.connected();\n"
+                      "                reason.failed(w.r.error, w.r.unanswered, w.r.offline);\n"
+                      "            } else if (w.r.matched || w.r.notFound) {\n"
+                      "                reason.reached();\n", worker)
+        # Why no more games are asked for (no room, the account refused) comes before all of them.
+        self.assertIn("                reason.stopped(stop);\n"
+                      "                p.error = reason.shown(p.hits);\n", worker)
+        self.assertNotIn("p.error = \"", worker)
+        self.assertIn("        p.error = reason.shown(p.hits);\n", worker)
+        # The last progress too: a cancel can come before the last game's finish().
+        self.assertIn("                    run.p.error = run.reason.shown(run.p.hits);\n"
+                      "                    run.p.what.clear();\n", worker)
+        # The notice holds the longest reason (Thai takes over 200 bytes).
+        self.assertIn("        char msg[512];", home)
+        self.assertIn("        mScrapeError = p.error.empty() ? std::string() : scrapeErrorText(p.error);", home)
+        # After a failure the name is looked up again: with Wi-Fi gone, curl's own copy would hide it.
+        self.assertIn("    if (tLookupAgain) curl_easy_setopt(h, CURLOPT_DNS_CACHE_TIMEOUT, 0L);\n", scraper)
+        self.assertIn("    tLookupAgain = rc != CURLE_OK;\n", scraper)
+        self.assertLess(home.index("else if (p.hits == 0 && !p.error.empty())"),
+                        home.index('trDyn("Scrape finished: %d with art, %d not found")'))
         # Only a real answer is "not found".
         self.assertIn('        if (code != 200) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad response"); return r; }\n',
                       scraper)

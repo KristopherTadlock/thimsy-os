@@ -112,6 +112,7 @@ LINUX_MAY_ADD = re.compile(
     r"|ES-DE/custom_systems/es_systems\.xml$"
     r"|emulator_config/card\.json$"
     r"|emulator_config/devices/linux-" + SET_ID + "/"
+    r"|emulator_config/retroarch/system/Machines/MSX(?:2\+?)? - C-BIOS/[^/]+$"
     r"|emulator_config/retroarch/(?:saves|states)/(?:[^/]+/)*[^/]+$"
     r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE)/"
     r"|emulator_config/scummvm/saves/"

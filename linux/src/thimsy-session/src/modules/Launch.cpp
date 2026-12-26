@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <sstream>
 
+#include "NanoAutoState.h"
 #include "NanoKeepRule.h"
 #include "NanoLowMem.h"
 #include "core/LaunchViews.h"
@@ -375,10 +376,11 @@ ChanIn parseChannel(std::string_view packet) {
             return m;
         }
     }
-    if (w.size() == 2 && w[0] == "closed" &&
+    if ((w.size() == 2 || (w.size() == 3 && w[2] == "saved")) && w[0] == "closed" &&
         (w[1] == "graceful" || w[1] == "term" || w[1] == "killed")) {
         m.kind = ChanKind::Closed;
         m.why = w[1];
+        m.saved = w.size() == 3;
         return m;
     }
     // Keep Running (parity item 19): the stage froze the game for the home, or thawed it again.
@@ -461,6 +463,12 @@ namespace {
 
 using namespace launch;
 namespace keeprule = android::keeprule;
+
+// The GPU pack draws in software (gpu.json's env, tools/gpu_pack.py): every wait on a frame is longer.
+bool softwareGpu(const Context& ctx) {
+    const std::vector<std::string> gpu = ctx.gpuEnvironment();
+    return std::find(gpu.begin(), gpu.end(), "LIBGL_ALWAYS_SOFTWARE=1") != gpu.end();
+}
 
 enum TimerId { kTimerNanoExit = 1, kTimerSpawnWait, kTimerReap, kTimerReplace, kTimerParkedReap, kTimerMemPoll, kTimerThen, kTimerStage };
 enum FdId { kFdChannel = 1, kFdParkedChannel, kFdPressure };
@@ -702,7 +710,7 @@ class LaunchModule : public Module {
         int channel = -1;
         Ms endingSince = 0;
         bool warnedSlow = false;
-        std::string closedHow;   // the stage's `closed <how>` for this launch (parity-07), "" if none
+        bool stateSaved = false;   // the stage's `closed <how> saved` for this launch (parity-07)
         bool frozenBySession = false;
         bool stageSilentAtFreeze = false;
         // What the modules gave this launch's children (Module::launchFds); theirs to close.
@@ -816,6 +824,7 @@ class LaunchModule : public Module {
     void finishLaunch(Context& ctx);
     void clearKeys(Context& ctx);
     void recordQuickResume(Context& ctx);
+    bool savesAtPowerOff(Context& ctx) const;
     void setGameKeys(Context& ctx);
     void cleanLeftovers(Context& ctx);
 
@@ -1302,7 +1311,7 @@ std::string LaunchModule::holdNano(Context& ctx) {
         ctx.log("launch refused: " + why);
         return "error:" + why;
     }
-    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, kNanoExitWaitMs);
+    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, softwareGpu(ctx) ? kNanoExitWaitSoftwareMs : kNanoExitWaitMs);
     return "";
 }
 
@@ -1332,7 +1341,7 @@ std::string LaunchModule::resumeParked(Context& ctx, const Request& r, size_t i,
         ctx.log("resume refused: " + why);
         return "error:" + why;
     }
-    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, kNanoExitWaitMs);
+    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, softwareGpu(ctx) ? kNanoExitWaitSoftwareMs : kNanoExitWaitMs);
     return "";
 }
 
@@ -1487,7 +1496,7 @@ void LaunchModule::startLaunch(Context& ctx) {
             failStart(ctx, err);
             return;
         }
-        ctx.setTimerIn(kTimerSpawnWait, kSpawnWaitMs);
+        ctx.setTimerIn(kTimerSpawnWait, softwareGpu(ctx) ? kSpawnWaitSoftwareMs : kSpawnWaitMs);
         answer(ctx, "ok");
         return;
     }
@@ -1567,6 +1576,8 @@ bool LaunchModule::startStage(Context& ctx, std::string* err) {
     s.env = {"THIMSY_LAUNCH_ID=" + std::to_string(a_.n), "THIMSY_LAUNCH_KIND=" + a_.spec.kind, "THIMSY_LAUNCH_FD=3",
              std::string("THIMSY_LAUNCH_CGROUP=") +
                  (a_.hasCgroup ? std::string(kCgroupMount) + "/thimsy/launch-" + std::to_string(a_.n) : "")};
+    // The overlay's Nano draws with the pack's driver too and has only what the stage passes on.
+    for (const std::string& kv : ctx.gpuEnvironment()) s.env.push_back(kv);
     s.logFile = ctx.path(kStageLog);
     s.newSession = true;
     ChildSetup cs;
@@ -1652,6 +1663,12 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     if (pid <= 0) {
         fail(err, "cannot start " + a_.spec.argv[0]);
         return -1;
+    }
+    // Before the stage hears of the game: it takes a game whose cgroup is empty for one that has ended,
+    // and the child joins only after its mounts (childSetup). The child's own join stays, for a move
+    // that fails here.
+    if (a_.hasCgroup && !CgroupTree::moveIn(tree_.gameDir(a_.n), pid) && errno != ESRCH) {
+        ctx.log("the game " + std::to_string(pid) + " is not in its cgroup yet: " + strerror(errno));
     }
     a_.gamePid = pid;
     a_.gameSpawned = true;
@@ -1760,8 +1777,8 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
             return;
         case ChanKind::Signal: signalGame(ctx, a_, m.signal); return;
         case ChanKind::Closed:
-            a_.closedHow = m.why;
-            ctx.log("the stage closed the game: " + m.why);
+            a_.stateSaved = m.saved;
+            ctx.log("the stage closed the game: " + m.why + (m.saved ? ", its state saved" : ""));
             return;
         case ChanKind::Frozen:
         case ChanKind::FreezeFailed:
@@ -1803,7 +1820,7 @@ void LaunchModule::handleSpawn(Context& ctx, const ChanIn& m, std::vector<int>& 
     }
     if (isNext) {
         a_.spec = a_.nextSpec;
-        a_.closedHow.clear();   // how the game before it was closed says nothing of this one's save
+        a_.stateSaved = false;   // the game before it wrote its own state, not this one's
         setGameKeys(ctx);   // its package too: Keep Running is asked per app, not per launch
         ctx.launchScreen(a_.spec.output);
     }
@@ -2070,7 +2087,7 @@ Ms LaunchModule::closeGame(Context& ctx, bool now, bool* running) {
         phase_ != Phase::StartingNext)
         return wait;
     if (!a_.withStage || a_.stagePid <= 0 || a_.channel < 0) return wait;
-    const char* verb = now ? kCloseNowVerb : kCloseVerb;
+    const char* verb = now ? kCloseNowVerb : savesAtPowerOff(ctx) ? kCloseSaveVerb : kCloseVerb;
     if (!sendPacket(a_.channel, verb)) {
         ctx.log(std::string("the launch channel took no \"") + verb + "\": the session closes the game itself");
         return wait;
@@ -2177,17 +2194,22 @@ void LaunchModule::finishLaunch(Context& ctx) {
     ctx.launchEnded();   // Nano comes back
 }
 
+// Quick Resume (parity-07; CU-AUTOSAVE-OFF-2): whether this launch's game is saved at a power off.
+// RetroArch's own Auto Save State is off by default, so closeGame asks for the state, and only then.
+bool LaunchModule::savesAtPowerOff(Context& ctx) const {
+    const ConfigStore& s = ctx.store();
+    return android::nanoautostate::saveAtPowerOff(s.get(kKeyLaunchAutosave) == "1", s.get(kKeyQuickResume) != "0");
+}
+
 // Quick Resume (parity-07): Android's RootWindowContainer rule. A normal exit disarms the prime; a
-// shutdown close that did not save disarms it too, so no older state is resumed. A shutdown close
-// saved only when the game ended in the ladder's graceful step (the stage's `closed graceful`) and
-// Nano's Launcher gave this launch RetroArch's auto save (kKeyLaunchAutosave "1"): then the prime
-// stays armed and the record says its state was saved. Before launchEnded(), so the home that
+// shutdown close that did not save disarms it too, so no older state is resumed. It saved only when
+// RetroArch said so (the stage's `closed <how> saved`): then the prime stays armed and the record says
+// its state was saved. Before launchEnded(), so the home that
 // starts next never sees a stale prime.
 void LaunchModule::recordQuickResume(Context& ctx) {
     ConfigStore& s = ctx.store();
-    const bool saved = a_.closedHow == "graceful" && s.get(kKeyLaunchAutosave) == "1";
-    if (s.get(kKeyShutdownStarted) == "1" && saved) {
-        s.set(kKeyQrClosed, "graceful");
+    if (s.get(kKeyShutdownStarted) == "1" && a_.stateSaved && savesAtPowerOff(ctx)) {
+        s.set(kKeyQrClosed, android::nanoautostate::kSavedRecord);
         ctx.log("Quick Resume: the close saved the game; the prime stays armed");
     } else {
         s.set(kKeyQrPrepared, "0");
@@ -2588,7 +2610,7 @@ void LaunchModule::onTimer(Context& ctx, int id) {
     switch (id) {
         case kTimerNanoExit:
             if (phase_ != Phase::WaitingForNano) return;
-            ctx.log("Nano did not exit within 5 s of its launch request: the launch is dropped");
+            ctx.log("Nano did not exit in time after its launch request: the launch is dropped");
             dropWaiting(ctx, "Nano did not exit");
             return;
         case kTimerReplace: {
@@ -2626,7 +2648,7 @@ void LaunchModule::onTimer(Context& ctx, int id) {
         }
         case kTimerSpawnWait:
             if (phase_ != Phase::Starting) return;
-            ctx.kmsg("thimsy-stage asked for no game within 15 s: ending launch " + std::to_string(a_.n));
+            ctx.kmsg("thimsy-stage asked for no game in time: ending launch " + std::to_string(a_.n));
             endLaunch(ctx, "the stage started no game");
             return;
         case kTimerStage:

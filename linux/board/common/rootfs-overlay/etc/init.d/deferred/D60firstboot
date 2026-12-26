@@ -21,7 +21,9 @@
 #   0. moves the backup GPT to the end of the card if the image left it at
 #      the image's end (sfdisk --relocate gpt-bak-std);
 #   1. creates entry 6 over the free space from GAP_MIB after the last
-#      entry, typed Linux reserved and named "games";
+#      entry, typed Linux reserved and named "games", and has the kernel add
+#      that one partition (partx), so the drive is made and used at the first
+#      start (CU-FIRST-BOOT-5);
 #   2. makes exFAT on it (label THIMSY) and copies the pack-in games onto
 #      it (FEATURE-GAPS E-25, CU-W40-D9b-1): /usr/share/thimsy/pack-ins'
 #      ROMs/ and ES-DE/;
@@ -42,7 +44,10 @@
 # and named games is ours and not finished, so it is formatted (again),
 # unless a library on FAT or ext4 lies there (below).
 #
-# The new GUIDs reach the kernel's partition list (PARTUUID= in uevents) at
+# The kernel is told of the new partition only (tell_kernel). It keeps its
+# list of the others as it read them at boot, which is still right but for
+# their types and GUIDs: thimsy-session reads those from the disk's GPT, and
+# the new GUIDs reach the kernel's partition list (PARTUUID= in uevents) at
 # the next boot. Nothing needs them before: U-Boot reads entry 3's GUID for
 # root=PARTUUID= on every boot (boot.cmd), QEMU boots root=/dev/vda3, there
 # is no fstab, and S00base has already recorded the boot disk in
@@ -234,6 +239,38 @@ EOF
 	[ "$LABEL" = gpt ] && [ -n "$LAST_LBA" ]
 }
 
+# gpt_write ARGS...: one sfdisk write to the boot disk. sfdisk's own way to
+# tell the kernel is a re-read of the whole table (BLKRRPART), which the
+# kernel refuses (EBUSY) while a partition of the disk is in use, as root and
+# /storage always are here. So it is told not to try, which also saves the
+# quarter of a second and the two syncs of every filesystem it spends on it;
+# the write itself is still flushed to the card before sfdisk ends (fsync).
+gpt_write() {
+	"$SFDISK" --no-tell-kernel "$@" >> "$LOG" 2>&1
+}
+
+# tell_kernel PART: true when the kernel has entry 6 as PART, where the table
+# has it. partx reads entry 6 from the GPT and has the kernel add that one
+# partition (BLKPG), which it does with others of the disk mounted; the device
+# node is there when partx ends. A PART the kernel already has is taken only
+# at the table's start: one left from another table would have mkfs or a mount
+# write somewhere else on the card.
+tell_kernel() {
+	if [ ! -e "$R/dev/$1" ]; then
+		"$PARTX" --add --nr "$GAMES_N" "$DISK_DEV" >> "$LOG" 2>&1 ||
+			thimsy_log $TAG "partx could not add entry $GAMES_N of $BOOT_DISK"
+	fi
+	_at=
+	{ read -r _at < "$R/sys/class/block/$1/start"; } 2>/dev/null || :
+	[ -e "$R/dev/$1" ] && [ "$_at" = $((GE_START * SSZ / 512)) ]
+}
+
+# not_yet PART: PART waits for the next start, which reads the whole table.
+not_yet() {
+	setup_step "The games drive will be ready after a restart."
+	thimsy_warn $TAG "the kernel has no $1 for entry $GAMES_N yet; finishing at the next boot"
+}
+
 # new_guid: NEW_GUID, a random GUID from the kernel (lower case), refused
 # unless it is version 4 and not already on the disk (USED).
 new_guid() {
@@ -267,13 +304,13 @@ randomise_guids() {
 	thimsy_log $TAG "replacing the image's GPT GUIDs on $BOOT_DISK with random ones"
 	if is_pinned "$DISK_ID"; then
 		if new_guid; then
-			"$SFDISK" --disk-id "$DISK_DEV" "$NEW_GUID" >> "$LOG" 2>&1 ||
+			gpt_write --disk-id "$DISK_DEV" "$NEW_GUID" ||
 				thimsy_warn $TAG "sfdisk --disk-id failed"
 		fi
 	fi
 	for _n in $PINNED; do
 		if new_guid; then
-			"$SFDISK" --part-uuid "$DISK_DEV" "$_n" "$NEW_GUID" >> "$LOG" 2>&1 ||
+			gpt_write --part-uuid "$DISK_DEV" "$_n" "$NEW_GUID" ||
 				thimsy_warn $TAG "sfdisk --part-uuid $_n failed"
 		fi
 	done
@@ -447,7 +484,7 @@ create_entry() {
 	total=$((total * 512 / SSZ))
 	if [ "$total" -gt 0 ] && [ $((total - LAST_LBA)) -gt "$align" ]; then
 		thimsy_log $TAG "moving the backup GPT to the end of $BOOT_DISK"
-		"$SFDISK" --relocate gpt-bak-std "$DISK_DEV" >> "$LOG" 2>&1 || return 1
+		gpt_write --relocate gpt-bak-std "$DISK_DEV" || return 1
 		read_table || return 1
 	fi
 	start=$(((MAX_END + align - 1) / align * align + GAP_MIB * align))
@@ -457,7 +494,7 @@ create_entry() {
 		return 2
 	fi
 	# --force: the disk is in use (root and /storage are mounted), which
-	# sfdisk refuses otherwise; it still tells the kernel about the new entry.
+	# sfdisk refuses otherwise.
 	probe_library "$start"
 	probe=$?
 	_extent=
@@ -490,22 +527,22 @@ create_entry() {
 		fi
 		printf 'start=%s, size=%s, type=%s, name="%s"\n' "$start" "$ADOPT_SECTORS" \
 			"$BASICDATA" "$THIMSY_GAMES_NAME" |
-			"$SFDISK" --force -N "$GAMES_N" "$DISK_DEV" >> "$LOG" 2>&1 || return 1
+			gpt_write --force -N "$GAMES_N" "$DISK_DEV" || return 1
 		ADOPTED=1
 	else
 		rm -f "$PROBE"
 		thimsy_log $TAG "creating entry $GAMES_N at sector $start ($free_mib MiB), Linux reserved"
 		printf 'start=%s,%s type=%s, name="%s"\n' "$start" "$_extent" "$RESERVED" "$THIMSY_GAMES_NAME" |
-			"$SFDISK" --force -N "$GAMES_N" "$DISK_DEV" >> "$LOG" 2>&1 || return 1
+			gpt_write --force -N "$GAMES_N" "$DISK_DEV" || return 1
 	fi
 	"$SYNC"
 	read_table || return 1
 	[ -n "$GE" ]
 }
 
-# announce PART: the kernel sent "add" when the entry appeared, before it had
-# a filesystem or its final type; ask it to announce the partition again for
-# thimsy-session.
+# announce PART: the kernel sent "add" when it was told of the partition,
+# before it had a filesystem or its final type; ask it to announce the
+# partition again for thimsy-session.
 announce() {
 	{ echo change > "$R/sys/class/block/$1/uevent"; } 2>/dev/null || :
 }
@@ -711,15 +748,10 @@ recover_index() {
 format_and_retype() {
 	thimsy_partname "$BOOT_DISK" "$GAMES_N"
 	part=$PARTNAME_OUT
-	i=0
-	while [ ! -e "$R/dev/$part" ]; do
-		if [ "$i" -ge 5 ]; then
-			thimsy_warn $TAG "no /dev/$part yet; finishing at the next boot"
-			return 0
-		fi
-		sleep 1
-		i=$((i + 1))
-	done
+	if ! tell_kernel "$part"; then
+		not_yet "$part"
+		return 0
+	fi
 	setup_step "Preparing the games drive."
 	thimsy_log $TAG "making exFAT $THIMSY_GAMES_LABEL on $part"
 	"$MKFS_EXFAT" -L "$THIMSY_GAMES_LABEL" "$R/dev/$part" >> "$LOG" 2>&1 || {
@@ -739,7 +771,7 @@ format_and_retype() {
 			thimsy_warn $TAG "could not mark the pack-in index as owed"
 	fi
 	thimsy_log $TAG "retyping entry $GAMES_N basic data"
-	"$SFDISK" --part-type "$DISK_DEV" "$GAMES_N" "$BASICDATA" >> "$LOG" 2>&1 || {
+	gpt_write --part-type "$DISK_DEV" "$GAMES_N" "$BASICDATA" || {
 		thimsy_warn $TAG "retyping entry $GAMES_N failed"
 		return 1
 	}
@@ -765,11 +797,15 @@ format_and_retype() {
 keep_other() {
 	thimsy_partname "$BOOT_DISK" "$GAMES_N"
 	thimsy_warn $TAG "$OTHER_FS found at sector $GE_START: keeping it as entry $GAMES_N (basic data), not formatting"
-	"$SFDISK" --part-type "$DISK_DEV" "$GAMES_N" "$BASICDATA" >> "$LOG" 2>&1 || {
+	gpt_write --part-type "$DISK_DEV" "$GAMES_N" "$BASICDATA" || {
 		thimsy_warn $TAG "retyping entry $GAMES_N failed"
 		return 1
 	}
 	"$SYNC" || return 1
+	if ! tell_kernel "$PARTNAME_OUT"; then
+		not_yet "$PARTNAME_OUT"
+		return 0
+	fi
 	announce "$PARTNAME_OUT"
 	setup_step "The games drive is ready."
 	thimsy_warn $TAG "games partition $PARTNAME_OUT ready: the library is kept"
@@ -782,7 +818,7 @@ retire_info() {
 	[ "$GE_TYPE" = "$BASICDATA" ] && [ "$GE_NAME" = "$THIMSY_GAMES_NAME" ] || return 0
 	[ "$IE_TYPE" = "$BASICDATA" ] && [ "$IE_NAME" = "$THIMSY_INFO_NAME" ] || return 0
 	thimsy_log $TAG "retyping entry $INFO_N ($THIMSY_INFO_NAME) Linux reserved: games is ready"
-	"$SFDISK" --part-type "$DISK_DEV" "$INFO_N" "$RESERVED" >> "$LOG" 2>&1 || {
+	gpt_write --part-type "$DISK_DEV" "$INFO_N" "$RESERVED" || {
 		thimsy_warn $TAG "retyping entry $INFO_N failed"
 		return 1
 	}
@@ -816,9 +852,13 @@ firstboot() {
 		}
 		if [ -n "$ADOPTED" ]; then
 			thimsy_partname "$BOOT_DISK" "$GAMES_N"
-			announce "$PARTNAME_OUT"
-			setup_step "The games drive is ready."
 			thimsy_warn $TAG "games partition $PARTNAME_OUT re-adopted: the library is kept"
+			if tell_kernel "$PARTNAME_OUT"; then
+				announce "$PARTNAME_OUT"
+				setup_step "The games drive is ready."
+			else
+				not_yet "$PARTNAME_OUT"
+			fi
 			retire_info
 			return
 		fi

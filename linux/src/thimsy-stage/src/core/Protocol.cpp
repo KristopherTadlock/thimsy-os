@@ -115,7 +115,12 @@ Verb parseAny(std::string_view packet, bool channel) {
             v.kind = VerbKind::CloseKeep;
             return v;
         }
-        return invalid("close takes nothing, \"now\" or \"keep\"");
+        if (rest == "save" && channel) {
+            v.kind = VerbKind::CloseSave;
+            return v;
+        }
+        return invalid(channel ? "close takes nothing, \"now\" or \"save\""
+                               : "close takes nothing, \"now\" or \"keep\"");
     }
     if (word == "ra") {
         if (!validRaCommand(rest)) return invalid("not a RetroArch command");
@@ -133,6 +138,10 @@ Verb parseAny(std::string_view packet, bool channel) {
             return v;
         }
         return invalid("heartbeat takes nothing or \"off\"");
+    }
+    if (word == "card-free" && rest.empty()) {
+        v.kind = VerbKind::CardFree;
+        return v;
     }
     if (word == "overlay-reset" && rest.empty()) {
         v.kind = VerbKind::OverlayReset;
@@ -215,11 +224,13 @@ const char* toString(VerbKind k) {
         case VerbKind::Resume: return "resume";
         case VerbKind::Close: return "close";
         case VerbKind::CloseNow: return "close now";
+        case VerbKind::CloseSave: return "close save";
         case VerbKind::CloseKeep: return "close keep";
         case VerbKind::Next: return "next";
         case VerbKind::Ra: return "ra";
         case VerbKind::Heartbeat: return "heartbeat";
         case VerbKind::HeartbeatOff: return "heartbeat off";
+        case VerbKind::CardFree: return "card-free";
         case VerbKind::OverlayReset: return "overlay-reset";
         case VerbKind::RescueActive: return "rescue-active";
         case VerbKind::Path: return "path";
@@ -295,6 +306,7 @@ ChanMsg parseChannel(std::string_view packet) {
     switch (v.kind) {
         case VerbKind::Close:
         case VerbKind::CloseNow:
+        case VerbKind::CloseSave:
         case VerbKind::Unpark:
         case VerbKind::FreezeSleep:
         case VerbKind::ThawSleep:
@@ -308,9 +320,9 @@ ChanMsg parseChannel(std::string_view packet) {
     }
 }
 
-std::string closedMessage(std::string_view how) {
+std::string closedMessage(std::string_view how, bool saved) {
     if (how != "graceful" && how != "term" && how != "killed") return std::string();
-    return "closed " + std::string(how);
+    return "closed " + std::string(how) + (saved ? " saved" : "");
 }
 
 std::string signalMessage(int sig) {

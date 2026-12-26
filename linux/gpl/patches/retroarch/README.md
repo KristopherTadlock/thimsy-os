@@ -15,18 +15,20 @@ the design is `docs/linux/overlay.md` 2A.2, 3.3 and 5.3, and the decisions are
 | `0006` | `command.c` | Per-app Screen Orientation's live turn (parity item 20, DECISIONS.md ORIENT-APP-3): `THIMSY_ROTATION <0-3>` on stdin sets `video_rotation` and re-applies `retroarch_get_rotation()` through `video_driver_set_rotation()`, so a Quick Menu orientation change turns a running game as the menu closes. Nano sends it through thimsy-stage's `ra` verb. |
 | `0007` | `gfx/common/drm_common.c`, `.h`; `gfx/drivers_context/drm_ctx.c`; `command.c`; `configuration.c`; `retroarch.c`; `gfx/video_driver.c`; `input/input_driver.c` | A panel mounted sideways (DECISIONS.md CU-TURN-5): where a display plane can turn a buffer, the KMS context gives the plane hook the turn (`thimsy_plane_turn_fd`, `PLANE_ONLY`) before it reads the connector. RetroArch then sees a landscape panel with `video_rotation` 0, and its own menu, widgets, messages and input overlays are upright too. Its buffers take the modifiers that plane can turn. If the buffers or the first mode set are refused, or no plane turns, `video_rotation` turns the picture as before, and RetroArch leaves its widgets, messages and input overlays out while it does, whatever the user's settings say. `THIMSY_ROTATION` goes to the hook while the hook has the turn. An override saved from the menu keeps the user's own `video_rotation`, never the 0 in memory nor a turn made while playing. |
 | `0008` | `input/drivers_joypad/udev_joypad.c` | A pad RetroArch's user may read and not write is opened for reading (ROOT-ORDERS-5: only padd's pads are writable, for their rumble), and one connected during a game is tried for 300 ms until the session has opened its node to the input group. |
+| `0009` | `command.c`, `command.h`, `content.h`, `retroarch.c`, `tasks/task_save.c` | Quick Resume with Auto Save State off (DECISIONS.md CU-AUTOSAVE-OFF-2): `THIMSY_SAVE_ON_QUIT` on stdin sets a flag, and the quit that follows writes `<content>.state.auto` as if `savestate_auto_save` were on. The setting is never touched, so nothing of it reaches the user's `retroarch.cfg`. The quit prints `THIMSY_STATE saved` once the file is closed and reads back whole, `THIMSY_STATE none` for a core without states, no game, a failed write, a game other than the one on the command line or a state that was still loading and did not reach the core, and nothing when no state was asked for. thimsy-stage sends the command at a power off and reads the answer. |
 
 Nothing here is per frame: `0001` changes the link, `0002` runs when a core sets its rotation,
 `0003`, `0005` and `0007` once at video init, `0004` once at start, and `0006` only when the overlay sends
-`THIMSY_ROTATION`. `0008` runs once for each pad connected. With `video_rotation` 0 (every output that
+`THIMSY_ROTATION`. `0008` runs once for each pad connected, and `0009` once as a game starts, at a state load and at a quit that writes a state. With `video_rotation` 0 (every output that
 is not turned) `0007` changes nothing.
 
 **What was built.** On GitHub Actions on 2026-12-22 RetroArch with `0001` to `0007` was cross-built for
 aarch64 by Buildroot, and run on the kernel's virtual display with `0007` as it is now (DECISIONS.md
-CU-TURN-10). No build with `0008` is recorded yet, and no run on a device. Buildroot applies a patch with an
-offset but never with fuzz, so a hunk whose context is wrong stops the build (`make retroarch-patch` tries the
-series alone).
+CU-TURN-10). On 2026-12-23 `0001` to `0009` were applied in order to `v1.22.2`'s own copies of the files they
+change; `test_retroarch.py` compiles `0009`'s new functions with stand-ins for RetroArch. No build with `0008`
+or `0009` is recorded yet, and no run on a device. Buildroot applies a patch with an offset but never with
+fuzz, so a hunk whose context is wrong stops the build (`make retroarch-patch` tries the series alone).
 
 All patches lie in this folder. Buildroot reads a folder named after the version (`1.22.2/`) in place of it,
-not beside it: a patch put there alone would leave these eight out, and the recipe's check of the hook's place
+not beside it: a patch put there alone would leave these nine out, and the recipe's check of the hook's place
 in `DT_NEEDED` would then stop the build.

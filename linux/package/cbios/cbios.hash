@@ -1,0 +1,3 @@
+# From mods/10-update-emulators.sh (CBIOS_SHA256), and the same from the release on SourceForge (2026-12-25).
+sha256  c585a2f4a10b397e460a95043d59ac79cf4442fbb45a6e14a1e27ef9febaed73  cbios-0.29a.zip
+sha256  b7c5b9fde2fd3b7bab292b8995581bc4f0f0315efe65ee49d934a1afd53099d8  doc/cbios.txt

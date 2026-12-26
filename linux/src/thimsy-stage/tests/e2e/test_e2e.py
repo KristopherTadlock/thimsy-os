@@ -13,8 +13,11 @@ kills the fake game itself and writes "populated 0" into cgroup.events, as the k
 
 The fake game (this file, run with --game) records every signal and RetroArch command it gets in a
 log, answers GET_STATUS like RetroArch 1.22.2 on stdout, and pauses and quits on PAUSE_TOGGLE and
-QUIT. In "ra-contentless" mode its first answer is RetroArch's "GET_STATUS CONTENTLESS", which has
-no newline (command_get_status in command.c), and later answers are PLAYING or PAUSED. What it does on
+QUIT. As RetroArch does with its own defaults, one QUIT only shows "press again" and a second within
+3 s quits; THIMSY_SAVE_ON_QUIT makes that quit print "THIMSY_STATE saved" (Thimsy's patch 0009), or
+"THIMSY_STATE none" in "nostate" mode (a core without states). In "contentless" mode its first answer is RetroArch's "GET_STATUS CONTENTLESS", which has
+no newline (command_get_status in command.c), and later answers are PLAYING or PAUSED. A game that is not
+RetroArch never stops writing on stderr in "spew" mode. What it does on
 SIGTERM is its last argument: "obey" (ends), "ignore", "save" (works for 3 s, then writes the end of its
 save and ends, as Flycast's memory card) or "spin" (never ends, and looks busy). No root is
 needed (the cgroup.freeze failure test skips as root, where a read-only file can still be written).
@@ -43,8 +46,10 @@ BIN = os.environ.get("THIMSY_STAGE_BIN", "")
 SAVE_WHOLE = "head\nend\n"
 
 
-def fake_game(log_path: str, retroarch: bool, on_term: str, contentless_first: bool = False,
-              spew: bool = False) -> None:
+QUIT_DELAY_S = 3.0   # RetroArch's QUIT_DELAY_USEC
+
+
+def fake_game(log_path: str, retroarch: bool, on_term: str, modes=()) -> None:
     def note(line: str) -> None:
         with open(log_path, "a") as f:
             f.write(line + "\n")
@@ -70,12 +75,15 @@ def fake_game(log_path: str, retroarch: bool, on_term: str, contentless_first: b
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGCONT, on_signal)
     note("started %d" % os.getpid())
-    while spew:
+    while "spew" in modes:
         os.write(2, b"a line of a game that never stops writing\n" * 1500)
     if not retroarch:
         while True:
             time.sleep(1)
     paused = False
+    contentless_first = "contentless" in modes
+    save_on_quit = False
+    quit_at = None
     for line in sys.stdin:
         cmd = line.strip()
         note("cmd " + cmd)
@@ -88,7 +96,18 @@ def fake_game(log_path: str, retroarch: bool, on_term: str, contentless_first: b
             sys.stdout.flush()
         elif cmd == "PAUSE_TOGGLE":
             paused = not paused
+        elif cmd == "THIMSY_SAVE_ON_QUIT":
+            save_on_quit = True
         elif cmd == "QUIT":
+            now = time.monotonic()
+            if quit_at is None or now - quit_at >= QUIT_DELAY_S:
+                quit_at = now
+                note("press again")
+                continue
+            if save_on_quit:
+                sys.stdout.write("half a line of the core's\nTHIMSY_STATE %s\n"
+                                 % ("none" if "nostate" in modes else "saved"))
+                sys.stdout.flush()
             sys.exit(0)
     while True:
         time.sleep(1)
@@ -129,11 +148,11 @@ def write_in_place(path: str, text: str) -> None:
 
 class Stage:
     def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True,
-                 contentless_first=False, rescue=True, lease=False, close_grace_ms=None, spew=False,
-                 clean=False, on_term="obey", tv=None):
+                 ra_modes=(), rescue=True, lease=False, close_grace_ms=None, spew=False, clean=False,
+                 on_term="obey", tv=None, software=False):
         self.test = test
         self.retroarch = retroarch
-        self.contentless_first = contentless_first
+        self.ra_modes = ra_modes
         self.on_term = "ignore" if ignore_term else on_term
         self.spew = spew
         self.tmp = tempfile.TemporaryDirectory(prefix="thimsy-stage-e2e-")
@@ -179,6 +198,9 @@ class Stage:
         env = dict(os.environ)
         env["THIMSY_RUN_DIR"] = self.run_dir
         env["THIMSY_PERSIST_FILE"] = os.path.join(d, "persist.props")
+        env.pop("LIBGL_ALWAYS_SOFTWARE", None)
+        if software:
+            env["LIBGL_ALWAYS_SOFTWARE"] = "1"
         args = [BIN, "--display", "kms", "--def", launch["definition"], "--output", "DSI-1",
                 "--channel-fd", str(child.fileno()), "--cgroup", self.cg, "--launch", self.launch,
                 "--overlay", overlay_script if overlay else "none",
@@ -239,9 +261,10 @@ class Stage:
             self.test.assertEqual(names, ["stderr"])
         stdin = got.get("stdin", subprocess.DEVNULL)
         stdout = got.get("stdout", got["stderr"])
-        mode = "spew" if self.spew else "sdl"
         if self.retroarch:
-            mode = "ra-contentless" if self.contentless_first else "ra"
+            mode = "+".join(("ra",) + tuple(self.ra_modes))
+        else:
+            mode = "sdl+spew" if self.spew else "sdl"
         self.game = subprocess.Popen(
             [sys.executable, "-B", os.path.abspath(__file__), "--game", self.game_log,
              mode, self.on_term],
@@ -353,6 +376,18 @@ class StageE2E(unittest.TestCase):
         wait_for(lambda: s.overlay_pid_list(), what="the overlay")
         s.spawn()
         self.assertEqual(read_text(os.path.join(s.run_dir, "sys.thimsy.stage.display")).strip(), "kms")
+
+    def test_with_a_software_driver_the_game_waits_for_the_overlay(self):
+        # The overlay's EGL opens the card there (CU-FIRST-BOOT-3): the first to open it is its master.
+        s = self.start(software=True)
+        wait_for(lambda: s.overlay_pid_list(), what="the overlay")
+        self.assertEqual(s.recv(), ("hello 1", []))
+        s.chan.settimeout(0.5)
+        with self.assertRaises(socket.timeout):
+            s.recv()
+        s.chan.settimeout(5)
+        self.assertEqual(s.verb("card-free"), "ok")
+        s.spawn(hello=False)
 
     def test_close_now_kills_with_no_sigterm_and_the_stage_exits(self):
         s = self.start()
@@ -492,7 +527,8 @@ class StageE2E(unittest.TestCase):
         self.assertEqual(s.wait_exit(), 0)
 
     def test_a_game_that_joins_its_cgroup_after_spawned_runs_on(self):
-        # The session answers `spawned` right after the fork; the child joins once its jail is set up.
+        # The session moves the game in before it answers `spawned`; where that write failed, the child joins
+        # once its jail is set up.
         s = self.start()
         s.spawn(joins_late=True)
         time.sleep(0.2)
@@ -733,7 +769,7 @@ class StageE2E(unittest.TestCase):
         self.assertEqual(s.game_events().count("cmd GET_STATUS"), 2)
 
     def test_retroarch_contentless_with_no_newline_still_counts_as_an_answer(self):
-        s = self.start(retroarch=True, contentless_first=True)
+        s = self.start(retroarch=True, ra_modes=("contentless",))
         s.spawn()
         self.assertEqual(s.verb("pause"), "ok")   # answered CONTENTLESS with no newline: no toggle
         wait_for(lambda: "RetroArch CONTENTLESS: not toggled" in read_text(s.stderr.name),
@@ -763,7 +799,16 @@ class StageE2E(unittest.TestCase):
         on the channel before it exits."""
         s = self.start(retroarch=True)
         s.spawn()
-        s.send("close")
+        self.assertEqual(self.closed_after(s, "close"), ["closed graceful"])
+        # RetroArch's own default asks for a second press: the stage sent one, well before its SIGTERM.
+        self.assertIn("press again", s.game_events())
+        self.assertNotIn("signal %d" % signal.SIGTERM, s.game_events())
+        self.assertNotIn("cmd THIMSY_SAVE_ON_QUIT", s.game_events())   # an ordinary close writes no state
+
+    def closed_after(self, s, packet=None):
+        """The session sends `packet`; the game ends and the kernel sweeps up: the stage's `closed ...`."""
+        if packet:
+            s.send(packet)
         wait_for(lambda: "cmd QUIT" in s.game_events(), what="QUIT")
         s.game.wait(timeout=5)
         wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="the sweep-up kill")
@@ -780,7 +825,34 @@ class StageE2E(unittest.TestCase):
                 break
             got.append(msg)
         self.assertEqual(s.wait_exit(), 0)
-        self.assertEqual([m for m in got if m.startswith("closed")], ["closed graceful"])
+        return [m for m in got if m.startswith("closed")]
+
+    def test_a_close_save_reports_the_state_retroarch_wrote(self):
+        """CU-AUTOSAVE-OFF-2: the line is RetroArch's last, printed as it ends, so its end and the line can
+        reach the stage together."""
+        for modes, wanted in (((), "closed graceful saved"), (("nostate",), "closed graceful")):
+            with self.subTest(modes=modes):
+                s = self.start(retroarch=True, ra_modes=modes)
+                s.spawn()
+                self.assertEqual(self.closed_after(s, "close save"), [wanted])
+                events = s.game_events()
+                self.assertLess(events.index("cmd THIMSY_SAVE_ON_QUIT"), events.index("cmd QUIT"))
+
+    def test_the_state_line_is_read_before_the_end_is_acted_on(self):
+        """The stage stands still while RetroArch prints its line and ends: both wait for it at once."""
+        s = self.start(retroarch=True)
+        s.spawn()
+        s.send("close save")
+        wait_for(lambda: "press again" in s.game_events(), what="the first QUIT")
+        os.kill(s.proc.pid, signal.SIGSTOP)
+        try:
+            pipe = os.open("/proc/%d/fd/0" % s.game.pid, os.O_WRONLY)
+            os.write(pipe, b"QUIT\n")   # the second press, with the stage stopped
+            os.close(pipe)
+            s.game.wait(timeout=5)
+        finally:
+            os.kill(s.proc.pid, signal.SIGCONT)
+        self.assertEqual(self.closed_after(s), ["closed graceful saved"])
 
     def test_a_session_close_now_reports_nothing(self):
         s = self.start(retroarch=True)
@@ -984,7 +1056,7 @@ class StageE2E(unittest.TestCase):
 
 if __name__ == "__main__":
     if len(sys.argv) >= 5 and sys.argv[1] == "--game":
-        fake_game(sys.argv[2], sys.argv[3] in ("ra", "ra-contentless"), sys.argv[4],
-                  sys.argv[3] == "ra-contentless", sys.argv[3] == "spew")
+        kind, *modes = sys.argv[3].split("+")
+        fake_game(sys.argv[2], kind == "ra", sys.argv[4], modes)
         sys.exit(0)
     unittest.main()

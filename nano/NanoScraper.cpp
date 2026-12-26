@@ -15,6 +15,7 @@
 #include "NanoScraper.h"
 #include "NanoScrapeFetch.h"
 #include "NanoScrapeMatch.h"
+#include "NanoScrapePlan.h"    // noConnection
 #include "NanoScrapeQueue.h"   // isAndroidGamesIcon
 #include "NanoSharedFiles.h"
 #include "NanoJson.h"
@@ -225,6 +226,7 @@ static curl_socket_t openPublic(void*, curlsocktype, struct curl_sockaddr* a) {
     const char* const sa = reinterpret_cast<const char*>(a) + offsetof(struct curl_sockaddr, addr);
     if (!nanoscrapefetch::publicAddress(a->family, sa)) {
         ALOGW("scraper: refusing an address in the local network");
+        errno = EACCES;   // not one left from before, which noConnection could take for a missing connection
         return CURL_SOCKET_BAD;
     }
     return socket(a->family, a->socktype | SOCK_CLOEXEC, a->protocol);
@@ -238,6 +240,25 @@ static bool behindProxy() {
         if (v && *v) return true;
     }
     return false;
+}
+
+static_assert(kCurlNoProxyHost == CURLE_COULDNT_RESOLVE_PROXY && kCurlNoHost == CURLE_COULDNT_RESOLVE_HOST &&
+              kCurlNoConnect == CURLE_COULDNT_CONNECT && kCurlTimedOut == CURLE_OPERATION_TIMEDOUT,
+              "NanoScrapePlan.h's codes are curl's");
+thread_local bool tNoConnection = false;   // this thread's last curlToFile failed with no connection
+thread_local bool tLookupAgain = false;    // this thread's last curlToFile failed: see curlToFile
+
+// The transfer just before on this thread got no answer (Got::No): a picture's download, or (requestFailed)
+// the lookup. Offline, the scrape says that in place of `text` (ScrapeReason).
+static void gotNoAnswer(ScrapeOutcome& r) {
+    r.unanswered = true;
+    r.offline = r.offline || tNoConnection;
+}
+
+static void requestFailed(ScrapeOutcome& r, const char* text) {
+    gotNoAnswer(r);
+    r.networkFail = true;
+    r.error = text;
 }
 
 // How a transfer ended.
@@ -262,6 +283,7 @@ static Got curlToFile(const std::string& url,
                       const std::string& outPath, int timeoutSec, bool largeMedia,
                       const std::function<bool()>& cancelled, curl_off_t maxBytes) {
     unlink(outPath.c_str());
+    tNoConnection = false;
     const bool api = !getParams.empty();
     // Media URLs come from the scraping service's answer: never file://, ftp:// or the like.
     std::string full = nanoscrapefetch::fetchUrl(url);
@@ -304,6 +326,9 @@ static Got curlToFile(const std::string& url,
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, writeToFile);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &t);
     if (!behindProxy()) curl_easy_setopt(h, CURLOPT_OPENSOCKETFUNCTION, openPublic);
+    // After a failure the name is looked up again and not taken from curl's memory (it keeps one for a
+    // minute): with Wi-Fi gone that lookup fails, which tells it from a service that is down.
+    if (tLookupAgain) curl_easy_setopt(h, CURLOPT_DNS_CACHE_TIMEOUT, 0L);
     if (cancelled || t.report) {
         curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, onProgress);
@@ -316,6 +341,18 @@ static Got curlToFile(const std::string& url,
     }
     curl_easy_setopt(h, CURLOPT_TIMEOUT, largeMedia ? 7200L : (long)timeoutSec);
     const CURLcode rc = curl_easy_perform(h);
+    tLookupAgain = rc != CURLE_OK;
+    if (rc != CURLE_OK) {
+        long osErrno = 0;
+        // 0 until the name was found, and in newer versions of curl on a connection kept open from the
+        // request before: there the request was sent.
+        curl_off_t lookupUs = 0;
+        long sent = 0;
+        curl_easy_getinfo(h, CURLINFO_OS_ERRNO, &osErrno);
+        curl_easy_getinfo(h, CURLINFO_NAMELOOKUP_TIME_T, &lookupUs);
+        curl_easy_getinfo(h, CURLINFO_REQUEST_SIZE, &sent);
+        tNoConnection = noConnection(rc, osErrno, lookupUs > 0 || sent > 0);
+    }
     long status = 0;
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
     bool saved = rc != CURLE_OK || api || fsync(fd) == 0;
@@ -369,6 +406,7 @@ static bool takeArt(const std::vector<std::string>& urls, const std::string& des
     const Got got = fetchPicture(urls, to, tmpTag, bit == 1 ? "Cover" : "Fan Art", cancelled);
     if (got == Got::Yes) { file = to; dropOtherArt(dest); }
     else if (got != Got::Gone) r->later |= bit;
+    if (got == Got::No) gotNoAnswer(*r);
     return got == Got::No;
 }
 
@@ -581,7 +619,10 @@ bool fetchExtraMedia(ExtraMediaJob& x, const std::string& tmpTag, const std::fun
         const std::string dest = x.stem + "." + ext, tmp = dest + ".tmp-" + tmpTag;
         const Got got = curlToFile(offer.first, {}, tmp, kPictureSecs, kind != EXTRA_IMAGE, cancelled, cap);
         if (got == Got::Gone) continue;
-        if (got != Got::Yes) return false;
+        if (got != Got::Yes) {
+            x.offline = got == Got::No && tNoConnection;
+            return false;
+        }
         const bool usable = kind == EXTRA_PDF ? looksLikePdf(tmp) : kind == EXTRA_VIDEO ? looksLikeVideo(tmp)
                                               : nanoscrapefetch::pictureThere(tmp);
         if (!usable) { unlink(tmp.c_str()); continue; }
@@ -703,7 +744,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                              : "https://api.screenscraper.fr/api2/jeuInfos.php";
     const std::string body = askApi(api, q, resp, cancelled);
     if (body.empty()) {
-        r.networkFail = true; r.error = trDyn("ScreenScraper request failed"); return r;
+        requestFailed(r, trDyn("ScreenScraper request failed")); return r;
     }
     // ScreenScraper returns a plain-text error (not JSON) on auth / quota / no-game. Only "not found"
     // says the game is unknown; anything else (bad login, quota or thread limits, a server error
@@ -981,7 +1022,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
     if (plat.tgdb > 0) q.push_back({"filter[platform]", std::to_string(plat.tgdb)});
     const std::string body = askApi("https://api.thegamesdb.net/v1/Games/ByGameName", q, resp, cancelled);
     if (body.empty()) {
-        r.networkFail = true; r.error = trDyn("TheGamesDB request failed"); return r;
+        requestFailed(r, trDyn("TheGamesDB request failed")); return r;
     }
     njson::Value root;
     if (!njson::parse(body, &root)) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad response"); return r; }
@@ -1041,7 +1082,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
     };
     const std::string body2 = askApi("https://api.thegamesdb.net/v1/Games/Images", q2, resp, cancelled);
     if (body2.empty()) {
-        r.networkFail = true; r.error = trDyn("TheGamesDB images request failed"); return r;
+        requestFailed(r, trDyn("TheGamesDB images request failed")); return r;
     }
     njson::Value root2;
     if (!njson::parse(body2, &root2)) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad images response"); return r; }

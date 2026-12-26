@@ -106,6 +106,7 @@ struct Run {
 
     std::mutex m;
     Progress p;                       // under m
+    ScrapeReason reason;              // why games failed, under m; p.error is what it shows
     bool changed = true;              // p changed since it was last written
     std::vector<std::pair<std::string, double>> slots;   // each thread's download and speed
     int resultsFd = -1;
@@ -331,7 +332,7 @@ void Run::go() {
                 append(a);
             }
         }
-        if (!ok && r.networkFail && !stopped && p.error.empty()) p.error = r.error;
+        p.error = reason.shown(p.hits);
         if (p.fail != failedBefore) {   // queued again, it is tried again
             seen.erase(keys[i]);
             ledgerForget(token, keys[i]);
@@ -414,7 +415,8 @@ void Run::go() {
             if (w.r.refused && ++refusals >= kRefusals) stop = refusedBy = w.r.error;
             else if (w.r.matched || w.r.notFound) refusals = 0;
             if (!stop.empty()) {   // over an earlier reason: this one is why the rest is missing
-                p.error = stop;
+                reason.stopped(stop);
+                p.error = reason.shown(p.hits);
                 changed = true;
             }
         }
@@ -423,6 +425,16 @@ void Run::go() {
         if (!haveFan.empty()) { w.r.fanFile = haveFan; w.r.kept |= 2; }
         // A lookup for the metadata alone is done once the service knew the game.
         if (w.r.matched) w.r.ok = !w.r.boxFile.empty() || !w.r.fanFile.empty() || plan.meta;
+        if (!cancelled()) {   // a request the cancel cut short is no failure
+            std::lock_guard<std::mutex> lk(m);
+            if (w.r.networkFail || w.r.offline) {
+                // The lookup was answered, also when a picture then failed at its own host.
+                if (w.r.matched && !w.r.offline) reason.connected();
+                reason.failed(w.r.error, w.r.unanswered, w.r.offline);
+            } else if (w.r.matched || w.r.notFound) {
+                reason.reached();
+            }
+        }
         // What the service did not have, to not ask again for a while (a quota or server error
         // page tells nothing, nor does a cancelled lookup).
         if ((w.r.matched || w.r.notFound) && !w.r.networkFail && !cancelled())
@@ -489,10 +501,12 @@ void Run::go() {
                 const size_t i = items[k].first;
                 ExtraMediaJob& x = work[i].extras[items[k].second];
                 setStatus(jobs[i]);
-                fetchExtraMedia(x, std::to_string(i) + "-" + std::to_string(x.type), cancelled);
+                const bool got = fetchExtraMedia(x, std::to_string(i) + "-" + std::to_string(x.type), cancelled);
                 bool last;
                 {
                     std::lock_guard<std::mutex> lk(m);
+                    if (got) reason.reached();
+                    else if (x.offline && !cancelled()) reason.failed("", true, true);
                     last = --work[i].downloads == 0;
                 }
                 if (last) finish(i);
@@ -553,13 +567,15 @@ int main() {
         const bool read = readClaimed(claimed, &run.q);
         unlink(claimed.c_str());   // before the total counts the waiting requests
         if (read) break;
-        run.p.error = "A scrape request could not be read.";
+        run.reason.failed("A scrape request could not be read.", false, false);
+        run.p.error = run.reason.shown(0);
         QueueLock lock;
         claimed = claimRequest(run.token);
         if (claimed.empty()) {
             if (run.resultsFd >= 0) close(run.resultsFd);
             run.p.running = false;
-            run.p.error = "The scrape could not be started.";
+            run.reason.stopped("The scrape could not be started.");
+            run.p.error = run.reason.shown(0);
             writeProgress(run.p);
             sleepAllowed();
             return 1;
@@ -588,6 +604,8 @@ int main() {
                     run.updateTotal();
                     run.finished = true;
                     run.p.running = false;
+                    // A cancel can come before the last game's finish(): what stands now.
+                    run.p.error = run.reason.shown(run.p.hits);
                     run.p.what.clear();
                     run.p.bps = 0.0;
                     lk.unlock();
@@ -603,7 +621,9 @@ int main() {
             if (!readClaimed(claimed, &next)) {
                 std::lock_guard<std::mutex> lk(run.m);
                 unlink(claimed.c_str());
-                run.p.error = "A scrape request could not be read.";
+                run.reason = ScrapeReason();
+                run.reason.failed("A scrape request could not be read.", false, false);
+                run.p.error = run.reason.shown(run.p.hits);
                 run.changed = true;
                 continue;
             }

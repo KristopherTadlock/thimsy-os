@@ -57,11 +57,28 @@ Internet Browser, Internet Search, Go to URL, Default Browser and Applications o
 
 Buildroot's own `wpewebkit` cannot have video on this image (the FFmpeg conflict), so the browser is built from Thimsy recipes ported from Buildroot 2026.08.2's, as `thimsy-ffmpeg` was (`linux/gpl/package/`, decision I9):
 
-- `thimsy-wpewebkit` (2.50.5): multimedia on with GStreamer core, base (alsa, app, audioconvert, audioresample, playback, videoconvertscale, volume), good (autodetect, isomp4, matroska, vpx), bad (mpegtsdemux) and `USE_GSTREAMER_GL`; media stream, WebRTC, WebDriver, speech, AVIF, JPEG XL, libbacktrace and sysprof off; `USE_WOFF2` and `ENABLE_BUBBLEWRAP_SANDBOX` on.
+- `thimsy-wpewebkit` (2.50.5): multimedia on with GStreamer core, base (alsa, app, audioconvert, audioresample, gio, ogg, opus, playback, videoconvertscale, volume, vorbis), good (audiofx, audioparsers, autodetect, icydemux, id3demux, interleave, isomp4, matroska, vpx), bad (debugutils, mpegtsdemux, opus, subenc, videoparsers) and `USE_GSTREAMER_GL` (the list below, CU-IMAGE-MEDIA-2); media stream, WebRTC, WebDriver, speech, AVIF, JPEG XL, libbacktrace and sysprof off; `USE_WOFF2` and `ENABLE_BUBBLEWRAP_SANDBOX` on.
 - `thimsy-gst1-libav`: `gst1-libav` linked against `thimsy-ffmpeg`, which gains the decoders web video needs (H.264, VP8, VP9, AAC, Opus, Vorbis).
 - `thimsy-cog` (0.18.5): `-Dplatforms=drm,headless`, `-Dlibmanette=disabled`, `-Dcog_dbus_control=user`. It installs `/usr/libexec/thimsy/cog-start`, the patches below and the marker `/usr/share/thimsy/features/web-browser`.
 - Buildroot's `libwpe` and `wpebackend-fdo` as they are.
 - `linux/configs/fragments/features/web-browser.fragment` selects them in every tier (both ARC models ship the browser, as every Android device gets Brave or Fulguris).
+
+**The GStreamer set.** WebKit makes its elements by name at run time and only logs a missing one, so the set is read from 2.50.5's sources (every `makeGStreamerElement`, `gst_element_factory_make` and `gst_element_factory_find`, and the names its codec tables pass on; and the types it gives a stream itself, which decodebin finds an element for), with this recipe's options. The recipe stops the build when a plugin of it is not in the image.
+
+| Element | Plugin (set) | Without it |
+|---|---|---|
+| `giostreamsrc`, `deinterleave` | gio (base), interleave (good) | WebAudio's `decodeAudioData` never answers: web games stay on their loading screen |
+| `opusparse`, `vorbisparse` | opus (bad), vorbis (base) | Media Source reports Opus and Vorbis unsupported |
+| `aacparse`, `mpegaudioparse`, `flacparse` | audioparsers (good) | MP3 through Media Source has no framing; no FLAC file, no FLAC in WebCodecs |
+| `id3demux`; `oggdemux`, `oggparse` | id3demux (good); ogg (base) | MP3 files with a tag; Ogg files, Vorbis in WebCodecs |
+| `icydemux` | icydemux (good) | internet radio (Icecast, Shoutcast) is silent: WebKit asks every server for the titles in the stream, and calls the answer `application/x-icy` |
+| `h264parse`, `h265parse`, `vp9parse` | videoparsers (bad) | wrong seeks in streams that do not mark their key frames; no VP9 in WebCodecs |
+| `opusenc` (and `opusdec`) | opus (base) | no Opus encoding in WebCodecs |
+| `scaletempo` | audiofx (good) | the pitch changes with the playback speed |
+| `webvttenc` | subenc (bad) | a video's own text subtitles are not shown |
+| `fakevideosink` | debugutils (bad) | falls back to `fakesink`, with a line in the log |
+
+Left out, with the reason: `hlsdemux` and `dashdemux` (WebKit turns both off unless `WEBKIT_GST_ENABLE_HLS_SUPPORT=1` or `WEBKIT_GST_ENABLE_DASH_SUPPORT=1` is set, so that a page uses Media Source with its own player, hls.js or dash.js; a bare link to an `.m3u8` or `.mpd` file does not play), `ccconverter` and `cea608tott` (CEA-608 captions: the second is in gst-plugins-rs, which Buildroot does not have, and WebKit asks for both), `interaudiosink`, `interaudiosrc` and `audiomixer` (only with `WEBKIT_GST_ENABLE_AUDIO_MIXER=1`), `videorate`, `autovideoflip`, `webrtcbin`, the RTP elements, `uritranscodebin` and `pitch` (media stream, WebRTC, MediaRecorder and speech are off), `isofmp4mux` (MediaRecorder), `rawaudioparse` (WebKit only sets a property on it), the VP8/VP9 alpha decoders (WebKit only skips them), H.264, H.265, AV1, AAC and FLAC encoders (WebCodecs encodes VP8, VP9 and Opus), and other makers' sinks (Westeros, Rialto, Broadcom, Amlogic, Realtek).
 
 Size: none of this has been built (OA-36). The first build records the root's size in `docs/linux/firmware-sizes.md` against the 1 GiB EROFS slot that plan item 3 also fills. If the root does not fit, the fallback is Buildroot's own recipes with multimedia off, recorded as a parity gap.
 
@@ -168,6 +185,7 @@ The preloaded hook gives the Quick Menu and Button Map over Cog. Close App in th
 11. Two tabs with a running animation: switching away and back, each goes on moving; closing the shown one, then the first one opened, crashes nothing and the pad still drives the page left.
 12. Scrolled halfway down a long page: another tab and back, a discard (three more tabs) and back, and Close App and a start from Applications each return to the same place; following a link starts at the top.
 13. A login is still there after a restart (the cookie jar, `text:/storage/.local/share/cog/cookies.txt`).
+14. Sound (CU-IMAGE-MEDIA-2): a page that calls `decodeAudioData` on a WAV, an MP3 and an Ogg file (a web game that loads its sounds will do) gets past loading and plays them. In a page's console or a test page, `MediaSource.isTypeSupported('audio/webm; codecs="opus"')` and `...codecs="vorbis"` are true, and an Opus stream has sound. Links to an MP3 file with an ID3 tag, an Ogg Vorbis, an Opus and a FLAC file each play and seek. An internet radio stream (an Icecast or Shoutcast MP3 or AAC address in a page's `<audio>`) plays. A video at 1.5 speed keeps its pitch. The log has no "GStreamer element ... not found".
 
 ## Acceptance criteria
 

@@ -1010,6 +1010,14 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
 - [ ] 3. Start a game of each other emulator from a card folder spelled the same way (Azahar, ARMSX2, hakuX, PPSSPP, Flycast, M64Plus FZ), each 3 times: each starts. `adb logcat -d | grep -E "not a descendant|Thimsy tree check"` prints nothing, or only "is in" lines.
 - [ ] 4. Internal storage: start a GameCube game from `ROMs/gc`; it starts as before.
 
+### Android Games: a game without a picture shows its app icon (owner 2026-12-24, branch `linux-android-games-icon2`): done, host-tested only, not tried on the Cube
+The helper saved the icons as art in `/sdcard/ES-DE`, which Nano does not read once ES-DE is on the card. It now keeps them in its own files, and Nano looks there last. This replaces PR 216.
+- [ ] 1. ES-DE on the card, first boot after the update, wait a minute: `adb shell su -c "ls /data/media/0/Android/data/org.thimsy.androidgames/files/icons"` has a `.png` per game, and `adb logcat -d -s AndroidGames` has no `can't write` line. Android Games shows the icon of each game without a picture, in the ES-DE theme, the XMB and Recently Played.
+- [ ] 2. Games with a cover (scraped, set or your own) show the same picture as before the update.
+- [ ] 3. `/sdcard/ES-DE/downloaded_media/androidgames/covers` and `miximages`: the icons are gone, your own and scraped files are still there.
+- [ ] 4. Scrape a game that shows its icon: the cover takes its place in the ES-DE theme. Reset Boxart: the icon is back.
+- [ ] 5. Install a game, then Rescan Games: it shows its icon. Uninstall it: its file in `icons` is gone.
+
 ### BIOS installer: GameCube IPL and fonts, Dolphin's moved GC folder, hakuX's dashboard (build 44; owner report from test 43, branch `biosfix`): done, not tried on the Cube
 - **Why:** F-Zero GX in Dolphin 2609-197 showed "Trying to access Windows-1252 fonts but they are not loaded" and invalid reads near address 0. The owner had put IPL.bin (a dump with no Redump hash: Nano's six-hash table did not know it) and "the fonts" in the BIOS folder. The install log had no GameCube line at all. The owner also said hakuX's dashboard was not installed although it was in the BIOS folder "by the correct name"; a full listing of the folder taken from the device that day showed only `mcpx.bin`, `bios.bin` and `eeprom.bin` for Xbox (all installed), nothing dashboard-like (the install log alone could not show that: files that are not hashed never reach it).
 - **Font alert, root cause (strongly supported by code, to check on the device):** Dolphin unpacks its Sys folder (with its own fonts) only when the `sysDirectoryVersion` preference differs from its revision, and never checks the folder (DirectoryInitialization.kt). Nano's emulator settings sync copies Dolphin's `shared_prefs` from the card into a fresh Dolphin (reflash, reinstall, cleared data), carrying the 2609-197 revision, so Dolphin never unpacked Sys. With no IPL.bin installed either, Dolphin had no fonts at all.
@@ -1384,7 +1392,7 @@ What the merge of nano-144 (to 112f3fd, W34-nano144) leaves for the Linux build.
 
 ## Linux handhelds
 
-### Thimsy OS on Linux firmware (linux_handheld_plan.md): written, no image built yet (user request, 2026-11-24; base changed 2026-11-25)
+### Thimsy OS on Linux firmware (linux_handheld_plan.md): written, first image started in QEMU 2026-12-25, none on a device yet (user request, 2026-11-24; base changed 2026-11-25)
 - **Goal:** a Linux build of Thimsy OS for handhelds with no Android 14 base, with the same Nano UI, one card profile that works in Android and Linux devices, an installer that writes bootable cards, and boot time tracked from the first build. **Coverage (owner, 2026-11-25):** the broadest device support, initially ROCKNIX's (16 families, about 83 products, 97 DTBs, AYN, Retroid and AYANEO included); devices that already boot Linux first; the Odin 2 not a focus.
 - **Features Linux is missing compared with Android (owner, OA-66 A76):** [`docs/linux/FEATURE-GAPS.md`](docs/linux/FEATURE-GAPS.md) lists each one with its Linux status (in v1, later, not planned, unknown), decision and plan, the two v1 must-haves (the Nano Quick Menu over a game, A75; ES-DE parity with Nano on Android, A78) and the open questions for the owner. Any change that drops or defers an Android feature on Linux adds a row there.
 - **Parity the other way (owner, OA-72):** [`docs/linux/PARITY.md`](docs/linux/PARITY.md) takes each behaviour decided for Linux and says whether Android has it, the change it needs and where; the Android changes not yet done are under "Android and Linux parity" below.
@@ -2210,7 +2218,7 @@ Device steps. Keep ES-DE on the microSD card on, Overwrite off, Boxart and Fan A
 - [ ] 7. No "not found" without an answer: Wi-Fi off, add another unknown file and scrape. Expect a failure with the network error, and no `nfwhen` for that game. Wi-Fi on and scrape again: it is looked up.
 - [ ] 8. Overwrite on: every game is looked up and its cover and fan art downloaded again, as in test 43.
 - [ ] 9. Clear Boxart on the system from step 1: the ES-DE folder's covers and fan art stay (they were kept, not downloaded).
-- [ ] 10. Android Games: with Fan Art off, scrape Android Games. A game that has only the helper's icon in `covers` is looked up, and a cover found replaces the icon. Reboot: the helper leaves that cover alone.
+- [ ] 10. Android Games: with Fan Art off, scrape Android Games. A game that has only its app icon is looked up, and a cover found shows instead of the icon, also after a reboot.
 - [ ] 11. Move to the microSD card after step 1: the card's gamelists get no new `<game>` element that holds only a `<path>`.
 - [ ] 12. Art there, metadata missing, the index lists the art: for a game from step 1 (its index.json entry has only `box`, `fan` and `kept`), delete its `<desc>`, `<genre>`, `<players>`, `<rating>`, `<releasedate>`, `<developer>` and `<publisher>` in `ES-DE/gamelists/<system>/gamelist.xml`, keeping `<name>`. Scrape the system. Expect one request and one hit for that game, none for the others. Its cover and fan art files are unchanged (same date and size), its results line has a `title` and a `desc` and no `box` or `fan`, its index.json entry keeps its `box` and `fan` and now has `"scraper": "screenscraper"`, and the gamelist gets the description and the other fields back. Its own `<name>` stays. Scrape again: no request.
 - [ ] 13. Art there, metadata missing, nothing in the index: copy a game's cover and fan art into `covers` and `fanart` for a ROM Nano never scraped and ES-DE never described (a new ROM, no `<game>` for it in the gamelist). Scrape its system. Expect one request: no download, the results line has `"kept":3` and the title and metadata.
@@ -3200,3 +3208,48 @@ nano-144 1db06f9f merged (owner54, owner54-7, bmapsize56; DECISIONS.md CU-SYNC56
 - [ ] 5. A keyboard, a mouse and headphones still connect, reconnect and sound as before.
 - [ ] 6. Linux: the same list, Connect and controller timing (BlueZ): `docs/linux/TEST-PLAN.md`, "Controllers and Bluetooth from padmerge56, Linux's part".
 - [ ] 7. Linux, only if that measuring shows pads at about 27 reports a second: a BlueZ patch that leaves a game controller's list of preferred connection parameters alone (`profiles/gap/gas.c`, `read_ppcp_cb`), as the Android build does (DECISIONS.md CU-SYNC58-BT-4).
+
+## The border ring gives the pixel grid (owner 2026-12-23, branch `gridborder59`): host-tested only, not tried on the Cube
+
+SurfaceFlinger reads the ring Thimsy's shader draws in the emulators and takes the pixel grid from it (pixel_grid_plan.md section 19). Set up: 4:3 Cropped with Global Shaders > Sharpen Pixels on, the border shader on in the emulator, and as root `setprop persist.gammaos.shader.crop.debug 1`; then `getprop sys.gammaos.shader.crop.state` and `logcat -d | grep ThimsySurfaceScaler` say what it does.
+
+- [ ] 1. It compiles and starts: `logcat -d | grep "SkSL compile failed"` is empty after a game was open (the new effect is called `lines`; it could not be compiled on the PC), and neither `the line pass's readback was synchronous` nor `the border's lines can't be read` is logged.
+- [ ] 2. RetroArch with a SNES game: the state is `x=256/.../sharp(...) y=224/.../sharp(...) border=held` within half a second of the picture. The log line names the frame and the viewport; compare them with RetroArch's own. Then NES, Mega Drive, GBA, Game Boy and an arcade game in a vertical cabinet.
+- [ ] 3. The other emulators with the shader on, a game each: hakuX, PPSSPP, Azahar, ARMSX2, Dolphin, Flycast, melonDS or its like, Joey64. Note the state of each. Dolphin with Output Resampling on is expected to say `border=same-size`.
+- [ ] 4. An internal resolution of 2x or 3x of a 2D game (Flycast or ARMSX2): the grid is the game's own size, not the enlarged one, after a few seconds of a moving picture. No Cube capture has such a frame, so this is the first real one: if the state stays at the enlarged size, the GPU's blends are off by more than the reader allows (`MISFIT` in `ThimsyGridBorder.c`, 16 summed over the three channels). With a 3D game over 720 wide: `x=720/1.000/plateau`. Then pictures only partly made of larger pixels: a C64 game with sprites (VICE), a Sierra game with a text window (ScummVM), a SNES game with high-resolution text (Kirby's Dream Land 3, Secret of Mana's menus): the state must name the frame's full width, and the text must be whole.
+- [ ] 5. Nothing of the ring shows: `screencap -p` in 4:3 Cropped and 8:7 Cropped; no dark line at the picture's edges (compare with `crop.border` off). Look at the outermost pixel rows of a PSP and a PS2 game too: they are approximate there.
+- [ ] 6. Overlays: open and close RetroArch's menu, a save-state message, touch controls, the Quick Menu and a keyboard over a running game. The grid must not change while part of the ring shows, and must be back within about a quarter of a second after a full-screen menu closes (half a second when the menu was open for more than ten). Once with a 2x internal resolution and an FPS counter or a message of the emulator's own: `x=` and `y=` stay the game's (where a frame pixel is about one screen pixel the state says `border=same-size` meanwhile; docs/linux/DECISIONS.md CU-BORDER59-9).
+- [ ] 7. Change the aspect ratio and integer scaling while the game runs, switch games, rotate a WonderSwan game: the right grid within a few frames, never the old one on the new picture.
+- [ ] 8. A game without the ring (shader off): locks as in build 58, state without `border=`.
+- [ ] 9. Speed, against build 58 on the same scene (`dumpsys SurfaceFlinger --timestats -clear -enable`, a minute of play, `--timestats -dump`): with a ring held, without a ring, and a PS2 game (`border=detail`). No more missed frames in any. Also a PSP game with soft 3D at native resolution (480x272 on 720x408): build 58 mostly doesn't lock it and draws no Pass B, now it is always drawn from the ring, so this is the one held picture that may cost more; `persist.gammaos.shader.crop.border` off and on compares them in one build. A trace (`atrace gfx`) shows `ThimsyLines`, and no `ThimsyPassA` while the state says `border=held`. The same on an H700 device when there is one.
+- [ ] 10. The switch: `setprop persist.gammaos.shader.crop.border off` in a game with a ring: the state loses `border=` and the detector finds the grid; `on` again brings it back. Both without a restart.
+- [ ] 11. A custom preset (a CRT one) with target Just Games on a SNES and a PSP game: `SourceSize` is the game's own size at once, and doesn't change in dark scenes.
+- [ ] 12. A monitor at 1080p and at 1440p, docked and in Dual Screen: steps 2 and 5 again.
+- [ ] 13. Record a session (`sys.gammaos.shader.crop.record`) with step 6 in it, pull it with `tools/pixel_grid/grid_pull.sh`: the `--border` replay reports `0 differ`.
+- [ ] 14. Owner: a 2D game at an internal resolution above the screen (a PSP game at 2x) is drawn on the screen's own pixels, as decided 2026-12-15, where build 58's detector finds the game's; say if that should change. Dolphin's Output Resampling, the probe's cost without a ring, and fine grids (pixel_grid_plan.md section 19, the end).
+- [x] 15. Linux: carry `ThimsyGridBorder.{h,c}` byte for byte and join it to its own detector. Written and host-tested 2026-12-24 (docs/linux/DECISIONS.md CU-BORDER59-5 to -11); its device checks are in docs/linux/TEST-PLAN.md, "The border ring".
+
+## The scraper says when there is no connection (owner 2026-12-24, branch `scrapenet59`): host-tested only, not tried on a device
+
+With no network every game failed at once, the window said "ScreenScraper request failed" and a background scrape ended with "0 with art, 36 not found". Both now say "No network connection. Connect to the Internet and try again." (in every language), on Android and Linux (docs/linux/DECISIONS.md CU-SCRAPENET59). The owner did not want an automatic Wi-Fi reset.
+
+Android:
+
+- [ ] 1. Wi-Fi off, scrape one game (Scrape This Game), then a system, then all systems: the window ends with that message. With Circle (keep scraping in the background) the notice says it too.
+- [ ] 2. Wi-Fi on again: the same games are looked up at once (no 24 hour wait) and get their art.
+- [ ] 3. TheGamesDB as the scraper, Wi-Fi off: the same message.
+- [ ] 4. Wi-Fi goes off halfway through a scrape, once while the games are looked up and once, with Videos on, while the videos download: the window shows the count and the message under it.
+- [ ] 5. A wrong ScreenScraper password with Wi-Fi on: the message about the login, not this one. The same when the scrape starts with Wi-Fi off and it comes back after a few games.
+
+Linux:
+
+- [ ] 6. Steps 1 to 5 there. In step 4 the game under way may take 30 seconds to fail, then the rest fail quickly.
+- [ ] 7. The router switched off while Wi-Fi stays on, then a scrape of one game: the same message, after up to 30 seconds.
+- [ ] 8. A network with a proxy given by name (Internet Connection > the network's proxy), Wi-Fi off: the same message.
+
+## Before Keep Running is turned on in a Linux image (2026-12-25, docs/linux/DECISIONS.md CU-FIRST-BOOT-14)
+
+`BR2_PACKAGE_THIMSY_SESSION_KEEPRUN` is off everywhere. Two apps kept at once share one socket path each for the stage, the overlay and the CPU Quick Menu, which look only at the peer's user:
+
+- [ ] 1. `stage.sock` (`Stage::onListen`), `overlay.sock` (`PlaneLayer::acceptLocked`) and `rescue.sock` (`SockBackend::accept`): take a launched program only when the `launch-<n>` in `/proc/<SO_PEERCRED pid>/cgroup` is the server's own; refuse it before the current connection is touched. One shared helper; no cgroup on either side (host tests) accepts as today.
+- [ ] 2. On a device: app X parked, app B resumed once and on screen, start X's app with other content from the Quick Menu over B. B's picture and menu stay whole while the old X closes.

@@ -58,6 +58,49 @@ constexpr const char* kScrapeWakeLock = "nano_scrape";
 constexpr long long kScrapeWakeLockMs = 60000;
 constexpr long long kScrapeWakeRearmMs = 15000;
 
+// An ES-DE imageType token Nano's single cover stands in for.
+inline bool boxLikeType(const std::string& t) {
+    return t == "cover" || t == "boxart" || t == "box" || t == "2dbox" || t == "box2d" || t == "image" ||
+           t == "miximage";
+}
+
+// A game of the Android Games system: a ".app" file with the package of an installed app.
+inline bool appFile(const std::string& rom) {
+    return rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0;
+}
+
+// The Android Games helper (tools/android-games) keeps the app icon of each game it lists in a folder of
+// its own (dir; "" on a platform without the helper): "<name>.png" for ".../androidgames/<name>.app".
+// "" for any other game. The icon is no picture of the game's: it is shown only by androidGamesIconTurn.
+inline std::string androidGamesIconFile(const std::string& dir, const std::string& rom) {
+    static const std::string kFolder = "/androidgames", kExt = ".app";
+    const size_t name = rom.find_last_of('/');
+    if (dir.empty() || name == std::string::npos || name < kFolder.size() || rom.size() <= name + 1 + kExt.size() ||
+        rom.compare(name - kFolder.size(), kFolder.size(), kFolder) != 0 ||
+        rom.compare(rom.size() - kExt.size(), kExt.size(), kExt) != 0)
+        return std::string();
+    return dir + rom.substr(name, rom.size() - kExt.size() - name) + ".png";
+}
+
+// Whether a game for which none of these ES-DE image types (separated by commas or spaces; none = the
+// cover) has a file shows its app icon: only where box art would show, and only when Nano has neither a
+// cover of it nor, where the list names it, fan art.
+inline bool androidGamesIconTurn(const std::string& imageTypes, bool haveBox, bool haveFanart) {
+    if (haveBox) return false;
+    bool any = false, box = false;
+    for (size_t p = 0; p <= imageTypes.size();) {
+        size_t q = imageTypes.find_first_of(", \t\r\n", p);
+        if (q == std::string::npos) q = imageTypes.size();
+        const std::string type = imageTypes.substr(p, q - p);
+        p = q + 1;
+        if (type.empty()) continue;
+        any = true;
+        if (type == "fanart" && haveFanart) return false;
+        box = box || boxLikeType(type);
+    }
+    return box || !any;
+}
+
 // What the service writes to /sys/power/wake_lock: the name and the timeout in nanoseconds.
 inline std::string scrapeWakeLockLine() {
     return std::string(kScrapeWakeLock) + " " + std::to_string(kScrapeWakeLockMs * 1000000LL);
@@ -195,6 +238,86 @@ inline bool metadataMissing(bool overwrite, bool asksSomething, bool indexLooked
 inline bool rememberNotFound(bool notFound, bool networkFail, bool cancelled) {
     return notFound && !networkFail && !cancelled;
 }
+
+// curl's codes noConnection reads. NanoScraper.cpp checks them against curl's own header; this one
+// needs no curl.
+constexpr int kCurlNoProxyHost = 5;   // CURLE_COULDNT_RESOLVE_PROXY
+constexpr int kCurlNoHost = 6;        // CURLE_COULDNT_RESOLVE_HOST
+constexpr int kCurlNoConnect = 7;     // CURLE_COULDNT_CONNECT
+constexpr int kCurlTimedOut = 28;     // CURLE_OPERATION_TIMEDOUT
+
+// A request that failed because the device has no way out (Wi-Fi off or not connected), so the user
+// is told that and not that the service failed: no name could be looked up (the service's, or the
+// proxy's that Linux takes from the Wi-Fi network), or the kernel had no route (osErrno:
+// CURLINFO_OS_ERRNO). nameFound: the lookup came to an end; a time-out before that is no name too.
+// A server that refuses or does not answer is not that, nor is EHOSTUNREACH: it is also what a router
+// says of a service that is switched off or behind a firewall. Where Wi-Fi was lost and the interface
+// kept its address (Linux), the lookup itself fails (NanoScraper.cpp looks the name up again after a
+// failure).
+inline bool noConnection(int curlCode, long osErrno, bool nameFound) {
+    if (curlCode == kCurlNoHost || curlCode == kCurlNoProxyHost) return true;
+    if (curlCode == kCurlTimedOut) return !nameFound;
+    return curlCode == kCurlNoConnect && (osErrno == ENETUNREACH || osErrno == ENETDOWN);
+}
+
+// The scrape's words for it, in English: the home translates them.
+constexpr const char* kNoConnectionText = "No network connection. Connect to the Internet and try again.";
+
+// Why games of a scrape failed, as its window and its notice say it. With no game that got art they
+// show the reason in place of the counts.
+struct ScrapeReason {
+    bool service = false;    // text stays: what the service itself said (a bad login, a used-up quota), or stopped()
+    bool offline = false;    // the device had no connection when last seen
+    bool answered = false;   // the service has answered since the last request that got no answer
+    int lost = 0;            // requests that got no answer
+    int got = 0;             // requests that were answered
+    std::string text;
+
+    // A game failed. A lookup gives its own words (why); a cover or extra medium that did not download
+    // has none. unanswered: the request got no answer; missing: as noConnection says. The first thing
+    // the service itself said stays for good, and takes the place of a request that got no answer.
+    // Else a missing connection counts before one: the request under way when Wi-Fi goes only times
+    // out, the next ones find no way out.
+    void failed(const std::string& why, bool unanswered, bool missing) {
+        if (service) return;
+        if (!unanswered && !missing) {
+            service = true;
+            offline = false;
+            text = why;
+            return;
+        }
+        offline = offline || missing;
+        answered = false;
+        lost++;
+        if (text.empty()) text = why;
+    }
+
+    // No more games are asked for (why: the service refuses the account, the art cannot be saved). It takes
+    // the place of anything before it, since it is why the rest is missing.
+    void stopped(const std::string& why) {
+        service = true;
+        offline = false;
+        text = why;
+    }
+
+    // The service answered about a game that then failed for its picture: the connection is there.
+    void connected() { offline = false; }
+
+    // The service knew a game or said it does not, or a download came.
+    void reached() {
+        connected();
+        answered = true;
+        got++;
+    }
+
+    // What to show ("" = nothing). Once the service answered again, a few requests that got no answer
+    // do not hide that the other games were not found (hits: games that got art). Where most got none,
+    // as with one of two services down, the games are not "not found" and the reason stays.
+    std::string shown(int hits) const {
+        if (offline) return kNoConnectionText;
+        return !service && answered && got >= lost && hits == 0 ? std::string() : text;
+    }
+};
 
 // What a lookup was asked with. A game the service did not know is asked again once any of it
 // changes: another service, a search name typed since (Rename / Edit Title), the system's platform

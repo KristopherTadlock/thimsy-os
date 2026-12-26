@@ -36,6 +36,22 @@ THIMSY_PORTMASTER_LICENSE_FILES = \
 	PortMaster/licenses/LICENSE-xdelta3.txt \
 	PortMaster/licenses/LICENSE-love.txt \
 	PortMaster/licenses/LICENSE-luajit.txt
+# What the install's library check reads: elf_deps.py runs on host-python3, and
+# with per-package directories $(TARGET_DIR) holds only the libraries of the
+# packages named here. The programs PortMaster runs (bash, Python, 7za,
+# gptokeyb) are selected in Config.in and are not needed to build it.
+THIMSY_PORTMASTER_DEPENDENCIES = host-python3 \
+	thimsy-sdl2 thimsy-sdl2-image thimsy-sdl2-ttf \
+	alsa-lib freetype libtheora libvorbis mpg123 openal zlib \
+	bzip2 libmodplug libsndfile physfs
+
+# The libraries that runtimes downloaded on the device take from the image, by the
+# names they were linked against (read 2026-12-25 from the archive of 2026-11-24;
+# docs/linux/research/portmaster.md, section 2.5): the image has no copy of these
+# runtimes to check, so the names are checked.
+THIMSY_PORTMASTER_RUNTIME_LIBS = \
+	libbz2.so.1.0 libmodplug.so.1 libopenal.so.1 libphysfs.so.1 \
+	libsndfile.so.1 libvorbis.so.0 libvorbisfile.so.3
 
 define THIMSY_PORTMASTER_EXTRACT_CMDS
 	$(UNZIP) -q -d $(@D) $(THIMSY_PORTMASTER_DL_DIR)/$(THIMSY_PORTMASTER_SOURCE)
@@ -59,6 +75,16 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 #                                            (CFW_NAME is Thimsy from
 #                                            /etc/os-release; research 3.3)
 # /roms/ports -> /storage/ports             ES-DE's and PortMaster's folder
+# /usr/lib/libtheoradec.so.1 -> .so.2       the name the LÖVE runtime was linked
+#                                            against. libtheora 1.2.0 raised the
+#                                            number because a few th_comment_*
+#                                            arguments became const; the
+#                                            functions, structures and symbol
+#                                            version (libtheoradec_1.0) are 1.1.1's
+#
+# The last step stops the build when a binary of the release (the LÖVE runtime,
+# sdl2imgshow and the rest) needs a library, or a symbol version of one, that
+# neither the release nor the image has.
 define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 	rm -rf $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster
 	mkdir -p $(TARGET_DIR)/usr/share/thimsy/portmaster
@@ -76,6 +102,15 @@ define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/thimsy/portmaster/mod_Thimsy.txt
 	mkdir -p $(TARGET_DIR)/roms
 	ln -sfn /storage/ports $(TARGET_DIR)/roms/ports
+	test -e $(TARGET_DIR)/usr/lib/libtheoradec.so.2 || { \
+		echo "thimsy-portmaster: libtheora has no libtheoradec.so.2: check the libtheoradec.so.1 link"; exit 1; }
+	ln -sfn libtheoradec.so.2 $(TARGET_DIR)/usr/lib/libtheoradec.so.1
+	$(HOST_DIR)/bin/python3 $(BR2_EXTERNAL_THIMSY_PATH)/tools/elf_deps.py \
+		--tree $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster --target $(TARGET_DIR)
+	for l in $(THIMSY_PORTMASTER_RUNTIME_LIBS); do \
+		test -e $(TARGET_DIR)/usr/lib/$$l || { \
+			echo "thimsy-portmaster: the image has no $$l, which a PortMaster runtime needs"; exit 1; }; \
+	done
 endef
 
 $(eval $(generic-package))

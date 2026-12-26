@@ -95,6 +95,7 @@ struct ExtraMediaJob {
     std::string url, ext;
     std::vector<std::pair<std::string, std::string>> others;   // url and format
     std::string written;
+    bool offline = false;       // its download failed because the device has no connection
 };
 
 struct ScrapeOutcome {
@@ -103,6 +104,8 @@ struct ScrapeOutcome {
     bool matched = false;       // the service identified the game (its media list was read)
     bool notFound = false;      // the service answered that it does not know the game
     bool networkFail = false;   // could not reach / authenticate the API
+    bool unanswered = false;    // the lookup (networkFail too) or a picture's download got no answer
+    bool offline = false;       // unanswered: because the device has no connection (noConnection)
     bool credMissing = false;   // required credentials are not configured
     bool refused = false;       // the service takes no request from this account now (error says why)
     int later = 0;              // 1 cover, 2 fan art: the service has it, but it could not be fetched or saved now
