@@ -470,7 +470,9 @@ int tp_shade_refresh_locked(void) {
             snprintf(tp_g.wanted_dir, sizeof(tp_g.wanted_dir), "%s", want);
             if (want[0]) wake_thread();
         }
-    } else if (strcmp(want, tp_g.chain_dir) == 0) {
+    } else if (!want[0] || strcmp(want, tp_g.chain_dir) == 0) {
+        /* Off as well: "" is also the empty pending_dir and s_failed_dir, and a preset that failed would
+         * be compiled again at every wake of the thread. */
         tp_g.wanted_dir[0] = '\0';
     }
     /* Back from a bundle that failed to the one that still draws. */
