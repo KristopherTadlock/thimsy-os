@@ -171,7 +171,10 @@ void appendToFileLocked(LogState& s, const std::string& text) {
 void setLogMinPriority(int priority) { logState().minPriority.store(priority, std::memory_order_relaxed); }
 
 void endProcess(int status) {
-    ::fflush(nullptr);
+    // Not fflush(nullptr): it takes every stream's lock, and a worker left behind holds its file's for
+    // as long as the card or the share keeps it waiting.
+    ::fflush(stdout);
+    ::fflush(stderr);
     ::_exit(status);
 }
 
