@@ -23751,10 +23751,10 @@ index 00000000000..b412ee98479
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueProcs.h b/frameworks/base/cmds/gammaos-nano/NanoRescueProcs.h
 new file mode 100644
-index 00000000000..6897da4e46f
+index 00000000000..5bf47fa42c2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueProcs.h
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,90 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -23836,6 +23836,12 @@ index 00000000000..6897da4e46f
 +    return name == pkg || (name.size() > pkg.size() + 1 && name.compare(0, pkg.size(), pkg) == 0 &&
 +                           name[pkg.size()] == ':');
 +}
++
++// Whether the package counts as running, by whether a process of it was found (uid: its own, -1 not
++// listed). Only a uid of the apps' says no: on a system uid (Android's Settings) none is ever looked
++// for, and a package not listed cannot be. Taken as gone, the CPU Quick Menu's Resume would leave the
++// app for Nano's home.
++inline bool countsAsRunning(int uid, bool processFound) { return uid < kFirstApplicationUid || processFound; }
 +
 +}  // namespace nanoprocs
 +}  // namespace android

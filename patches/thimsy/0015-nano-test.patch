@@ -17549,10 +17549,10 @@ index 00000000000..629e09dcad3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueProcs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueProcs_test.cpp
 new file mode 100644
-index 00000000000..b3496d258b0
+index 00000000000..c7f88400473
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueProcs_test.cpp
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,76 @@
 +// Which processes are a package's when nano-rescue acts without system_server (NanoRescueProcs.h,
 +// PLAN.md section 4): the direct kill after a close with no answer never reaches another package
 +// that shares the uid.
@@ -17572,6 +17572,7 @@ index 00000000000..b3496d258b0
 +        "com.example.suite.mail 10200 0 /data/user/0/com.example.suite.mail default 3003\n"
 +        "com.example.suite.calendar 10200 0 /data/user/0/com.example.suite.calendar default 3003\n"
 +        "com.android.phone 1001 0 /data/user_de/0/com.android.phone platform 3003\n"
++        "com.android.settings 1000 0 /data/user_de/0/com.android.settings platform:privapp 3003\n"
 +        "broken-line\n";
 +
 +}  // namespace
@@ -17609,6 +17610,18 @@ index 00000000000..b3496d258b0
 +    EXPECT_FALSE(processOfPackage(0, "init", "com.example", 0, false));
 +    EXPECT_FALSE(processOfPackage(10123, "x", "com.example", -1, false));
 +    EXPECT_FALSE(processOfPackage(10123, "x", "", 10123, false));
++}
++
++TEST(RescueProcs, OnlyAnAppsOwnUidSaysThatItIsGone) {
++    PackageList l;
++    l.parse(kList);
++    EXPECT_TRUE(countsAsRunning(l.uidOf("com.retroarch.aarch64"), true));
++    EXPECT_FALSE(countsAsRunning(l.uidOf("com.retroarch.aarch64"), false));
++    // Android's Settings, opened from Nano: a system uid, whose processes are never collected.
++    const int settings = l.uidOf("com.android.settings");
++    EXPECT_FALSE(processOfPackage(settings, "com.android.settings", "com.android.settings", settings, false));
++    EXPECT_TRUE(countsAsRunning(settings, false));
++    EXPECT_TRUE(countsAsRunning(l.uidOf("not.installed"), false));
 +}
 +
 +TEST(RescueProcs, TheProcessNameIsCmdlinesFirstArgument) {

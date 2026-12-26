@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
-index 00000000000..ec115b1038c
+index 00000000000..0dee9ba2aaf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
-@@ -0,0 +1,931 @@
+@@ -0,0 +1,929 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -479,9 +479,7 @@ index 00000000000..ec115b1038c
 +        if (now - mAliveCheckMs < 500 && f.pkg == mAlivePkg) return mAlive;
 +        mAliveCheckMs = now;
 +        mAlivePkg = f.pkg;
-+        const int uid = mPackages.uidOf(f.pkg);
-+        // An unknown package (a list not readable): taken as running, so the menu keeps its row.
-+        mAlive = uid < 0 || !pidsOfPackage(mPackages, f.pkg).empty();
++        mAlive = nanoprocs::countsAsRunning(mPackages.uidOf(f.pkg), !pidsOfPackage(mPackages, f.pkg).empty());
 +        return mAlive;
 +    }
 +
