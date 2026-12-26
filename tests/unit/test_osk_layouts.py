@@ -227,6 +227,14 @@ class OskLayoutsTest(unittest.TestCase):
             for line in (found.values() if isinstance(found, dict) else [found]):
                 self.assertRegex(line, r"\S  Y:.*\S  L:", p.name)
 
+    def test_renaming_a_file_tells_the_keyboard_so(self):
+        # The Japanese keyboard types "." there and not 。 (NanoOskInput_test); opening clears the mark.
+        fe = read("NanoMenuFileExplorer.cpp")
+        rename = fe[fe.index('if (act == "ferename") {'):fe.index('if (act == "fedelete") {')]
+        self.assertGreater(rename.index("mOsk.fileName = true;"), rename.index("openOskForPassword("))
+        osk = read("NanoOsk.cpp")
+        self.assertEqual(osk.count("OskBuffer buf{"), osk.count("&mOsk.caret, mOsk.fileName }"))
+
 
 if __name__ == "__main__":
     unittest.main()

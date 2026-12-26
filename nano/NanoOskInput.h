@@ -154,8 +154,9 @@ private:
     }
     // The syllables (6 letters at most) the composing letters can start with, the
     // best first: those that leave only whole syllables behind them, the longest
-    // first ("fanguan" is fan + guan, as fang leaves "uan"). With none, the longest
-    // one that leaves the start of a syllable at the end, or just the longest.
+    // first ("fanguan" is fan + guan, as fang leaves "uan"). After them the longest
+    // one that leaves the start of a syllable at the end, as "bier" is bi + er but
+    // may become bie + ren. With neither, just the longest.
     std::vector<size_t> firstSyllables() const {
         const std::string& py = composing_;
         const size_t n = py.size();
@@ -179,7 +180,8 @@ private:
             }
             if (!begun[i] && end == n && startsSyl(py.c_str() + i, n - i)) begun[i] = 1;
         }
-        if (lens.empty() && longest > 0) lens.push_back(longestBegun > 0 ? longestBegun : longest);
+        if (longestBegun > 0 && !whole[longestBegun]) lens.push_back(longestBegun);
+        if (lens.empty() && longest > 0) lens.push_back(longest);
         return lens;
     }
     void recompute() {
@@ -220,7 +222,8 @@ private:
 // its katakana. Choosing a candidate commits it; committing without choosing
 // (space/enter) commits the plain hiragana. No morphological analysis: lookup
 // is whole-reading. "-" after kana is ー, and "," and "." after Japanese text are
-// 、 and 。; after anything else (an address, a number) they stay as they are.
+// 、 and 。; after anything else (an address, a number) they stay as they are,
+// and so does every "." in a file's name.
 class JapaneseInput : public OskInputMethod {
 public:
     OskScriptDir direction() const override { return OSK_LTR; }
@@ -231,8 +234,10 @@ public:
         if (cp >= 'a' && cp <= 'z') {
             const char c = (char)cp;
             limitReading(buf);
-            if (extraN_ && !isVowel(c) && c != 'y') pending_.clear();   // "nn" was the ん
-            extraN_ = false;
+            if (extraN_ && pending_ == "n" && !isVowel(c) && c != 'y') {   // "nn" was the ん
+                pending_.clear();
+                extraN_ = false;
+            }
             pending_ += c;
             processKana();
             recompute();
@@ -244,7 +249,8 @@ public:
             return true;
         }
         const char c = cp < 0x80 ? (char)cp : '\0';
-        const char* mark = (c == ',' || c == '-' || c == '.') ? exactKana(&c, 1) : nullptr;
+        const bool japaneseMark = c == ',' || c == '-' || (c == '.' && !buf.fileName);
+        const char* mark = japaneseMark ? exactKana(&c, 1) : nullptr;
         flushPending();
         if (mark && c == '-' && endsJapanese(reading_, reading_.size(), true)) {   // ー is part of a reading
             limitReading(buf);
@@ -260,7 +266,7 @@ public:
         return true;
     }
     bool onBackspace(OskBuffer& /*buf*/) override {
-        if (extraN_) { extraN_ = false; pending_.clear(); }   // not shown: the ん before it goes
+        if (extraN_ && pending_ == "n") { extraN_ = false; pending_.clear(); }   // not shown: the ん before it goes
         if (!pending_.empty()) { pending_.pop_back(); recompute(); return true; }
         if (!reading_.empty()) { popLastUtf8(reading_); recompute(); return true; }
         return false;
@@ -269,8 +275,9 @@ public:
     void chooseCandidate(int index, OskBuffer& buf) override {
         if (index < 0 || index >= (int)candidates_.size()) return;
         insertAtCaret(buf, candidates_[(size_t)index]);
-        // A lone n was the candidate's last ん; other letters start the next kana and stay.
-        if (pending_ == "n") pending_.clear();
+        // A lone n, or the second one of an "nn", was the candidate's last ん; other letters start the
+        // next kana and stay.
+        if (extraN_ || pending_ == "n") pending_.erase(0, 1);
         extraN_ = false;
         reading_.clear();
         recompute();
@@ -326,11 +333,13 @@ private:
                 if (isCons(b) && b != 'y') {
                     reading_ += "\xe3\x82\x93";          // ん
                     pending_.erase(0, 1);
-                    if (b == 'n') { extraN_ = true; return; }
+                    extraN_ = b == 'n';
+                    if (extraN_) return;
                     continue;
                 }
             }
             if (isPrefixOfLonger(pending_)) return;
+            extraN_ = false;                             // the first letter goes into the reading now
             int maxL = (int)pending_.size(); if (maxL > 4) maxL = 4;
             bool conv = false;
             for (int L = maxL; L >= 1; L--) {
@@ -438,7 +447,7 @@ private:
     }
     std::string reading_;     // confirmed hiragana (the reading being converted)
     std::string pending_;     // un-converted romaji tail
-    bool extraN_ = false;     // pending_ is the second n of an "nn" that already gave its ん
+    bool extraN_ = false;     // pending_ starts with the second n of an "nn" that already gave its ん
     std::vector<std::string> candidates_;
 };
 

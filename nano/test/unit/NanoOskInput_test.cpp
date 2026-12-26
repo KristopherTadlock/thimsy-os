@@ -33,9 +33,10 @@ struct Field {
     std::string text;
     int caret = 0;
     Engine im;
+    bool fileName = false;   // File Explorer's Rename
 
     explicit Field(const std::string& before = "") : text(before), caret((int)before.size()) {}
-    OskBuffer buf() { return OskBuffer{ &text, &caret }; }
+    OskBuffer buf() { return OskBuffer{ &text, &caret, fileName }; }
     void key(uint32_t cp) {
         OskBuffer b = buf();
         if (!im.onCodepoint(cp, b)) nanoosk::insertAtCaret(text, caret, hangul::encodeUtf8(cp));
@@ -113,6 +114,18 @@ TEST(NanoOskInput, JapaneseSyllabicN) {
     EXPECT_EQ(Ja().type("hon").back().im.composingText(), "ほ");
 }
 
+TEST(NanoOskInput, TheSecondNStaysTheSameKeyAfterAY) {
+    Ja f;
+    f.type("honny").back();   // the y was a slip
+    EXPECT_EQ(f.im.composingText(), "ほん");
+    EXPECT_TRUE(f.offers("本"));
+    EXPECT_EQ(f.done(), "ほん");
+    EXPECT_EQ(Ja().type("honny").back().back().im.composingText(), "ほ");
+    EXPECT_EQ(Ja().type("honny").back().type("da").im.composingText(), "ほんだ");
+    EXPECT_EQ(Ja().type("honnyan").im.composingText(), "ほんにゃん");   // the last n is a new one
+    EXPECT_EQ(Ja().type("honny").pick("本").type("a").im.composingText(), "や");   // 本 took both n
+}
+
 TEST(NanoOskInput, NnBeforeAVowelOffersBothWords) {
     EXPECT_TRUE(Ja().type("gennin").offers("原因"));
     EXPECT_TRUE(Ja().type("tanni").offers("単位"));
@@ -147,6 +160,15 @@ TEST(NanoOskInput, MarksInAddressesAndNumbersStayAscii) {
     EXPECT_EQ(Ja("example").type(".-,").text, "example.-,");
     EXPECT_EQ(Ja("日本").type("-").text, "日本-");   // ー follows kana only
     EXPECT_EQ(Ja().type("-.").text, "-.");
+}
+
+TEST(NanoOskInput, AFileNameKeepsTheDotOfItsExtension) {
+    Ja f;
+    f.fileName = true;
+    EXPECT_EQ(f.type("mario").pick("マリオ").type(".gb").done(), "マリオ.gb");
+    Ja g;
+    g.fileName = true;
+    EXPECT_EQ(g.type("ge-mu.7z").done(), "げーむ.7z");   // ー is part of a name
 }
 
 TEST(NanoOskInput, ALongLineLosesNoKey) {
@@ -192,6 +214,15 @@ TEST(NanoOskInput, ChineseLettersSplitIntoWholeSyllables) {
     EXPECT_EQ(Zh().type("henan").pick("很").im.composingText(), "an");
     EXPECT_EQ(Zh().type("xian").pick("西").pick("安").text, "西安");
     EXPECT_TRUE(Zh().type("xian").offers("先"));
+}
+
+TEST(NanoOskInput, AHalfTypedChineseWordOffersItsFirstSyllable) {
+    // On the way to bieren and tiangong; bi + er and ti + ang are whole too.
+    EXPECT_TRUE(Zh().type("bier").offers("比"));
+    EXPECT_EQ(Zh().type("bier").pick("别").type("en").pick("人").text, "别人");
+    EXPECT_TRUE(Zh().type("tiang").offers("天"));
+    // A whole split stays in front: ban + gong, not bang.
+    EXPECT_EQ(Zh().type("bangong").im.candidates()[0], Zh().type("ban").im.candidates()[0]);
 }
 
 TEST(NanoOskInput, AnApostropheSplitsChineseSyllables) {
