@@ -28470,20 +28470,27 @@ index 00000000000..7baa72051e2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerKeys_test.cpp
 new file mode 100644
-index 00000000000..c32f2639c27
+index 00000000000..da28433ba45
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerKeys_test.cpp
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,601 @@
 +// NanoTriggerKeys.h: the L2/R2 press Nano's menus and its Quick Resume runner make from an
 +// analog trigger when the pad has no trigger key (xbox_triggers_plan.md step 2), on fake devices.
 +#include <gtest/gtest.h>
 +
 +#include <fcntl.h>
++#include <linux/input.h>
++#include <sys/ioctl.h>
 +#include <unistd.h>
 +
++#include <map>
 +#include <vector>
 +
++// The header's ioctls are answered by the fake pad below for its fd; any other fd's go to the kernel.
++static int padIoctl(int fd, unsigned long request, void* arg);
++#define ioctl padIoctl
 +#include "NanoTriggerKeys.h"
++#undef ioctl
 +
 +using namespace nanotrig;
 +
@@ -28878,8 +28885,8 @@ index 00000000000..c32f2639c27
 +    ASSERT_EQ(pipe(p), 0);
 +    fcntl(p[0], F_SETFL, O_NONBLOCK);
 +    forget(p[0]);
-+    resync(p[0]);                   // not probed: nothing to do
-+    EXPECT_FALSE(gateOf(p[0]).probed());
++    resync(p[0]);                   // no trigger to read
++    EXPECT_FALSE(gateOf(p[0]).config().any());
 +    gateOf(p[0]).configure(configFor(virtualPad()));
 +    drive(gateOf(p[0]), ABS_GAS, {32767});
 +    ASSERT_TRUE(gateOf(p[0]).feed(absEv(ABS_BRAKE, 32767)));   // a key still waiting
@@ -28893,6 +28900,180 @@ index 00000000000..c32f2639c27
 +    forget(p[0]);
 +    close(p[0]);
 +    close(p[1]);
++}
++
++// A pad on the read end of a pipe: its events are written to the other end, and its key bits, axis ranges
++// and present axis values are answered as evdev does (EVIOCGBIT, EVIOCGABS).
++namespace {
++
++struct FakePad {
++    int fd = -1, writeFd = -1;
++    std::vector<int> keys;
++    std::map<int, input_absinfo> axes;
++};
++FakePad sPad;
++
++class TriggerPad : public ::testing::Test {
++protected:
++    void SetUp() override {
++        int p[2];
++        ASSERT_EQ(pipe(p), 0);
++        sPad = FakePad();
++        sPad.fd = p[0];
++        sPad.writeFd = p[1];
++        ASSERT_EQ(fcntl(p[0], F_SETFL, O_NONBLOCK), 0);
++        forget(p[0]);
++    }
++    void TearDown() override {
++        if (sPad.fd < 0) return;
++        forget(sPad.fd);
++        close(sPad.fd);
++        close(sPad.writeFd);
++        sPad = FakePad();
++    }
++    static void axis(int code, int min, int max, int value = 0) {
++        input_absinfo a = {};
++        a.minimum = min;
++        a.maximum = max;
++        a.value = value;
++        sPad.axes[code] = a;
++    }
++    // The virtual pad's axes, with the triggers at BRAKE and GAS now.
++    static void virtualPadAt(int brake, int gas) {
++        axis(ABS_Z, -32768, 32767);
++        axis(ABS_RZ, -32768, 32767);
++        axis(ABS_BRAKE, 0, 32767, brake);
++        axis(ABS_GAS, 0, 32767, gas);
++    }
++    // The key events a reader gets when the pad sends EVS.
++    static std::vector<Edge> keysOf(const std::vector<input_event>& evs) {
++        std::vector<Edge> out;
++        for (const input_event& e : evs) {
++            EXPECT_EQ(write(sPad.writeFd, &e, sizeof(e)), (ssize_t)sizeof(e));
++            input_event got;
++            while (readEvent(sPad.fd, &got))
++                if (got.type == EV_KEY) out.push_back({got.code, got.value});
++        }
++        return out;
++    }
++    static input_event dropped() {
++        input_event ev = syn();
++        ev.code = SYN_DROPPED;
++        return ev;
++    }
++};
++
++}  // namespace
++
++static int padIoctl(int fd, unsigned long request, void* arg) {
++    if (fd < 0 || fd != sPad.fd) return ioctl(fd, request, arg);
++    const int nr = (int)_IOC_NR(request);
++    if (nr >= 0x40 && nr <= 0x40 + ABS_MAX) {   // EVIOCGABS(axis)
++        const auto it = sPad.axes.find(nr - 0x40);
++        if (it == sPad.axes.end()) return -1;
++        *static_cast<input_absinfo*>(arg) = it->second;
++        return 0;
++    }
++    constexpr int kBits = 8 * (int)sizeof(unsigned long);
++    unsigned long* bits = static_cast<unsigned long*>(arg);
++    if (nr == 0x20 + EV_KEY) {                  // EVIOCGBIT(EV_KEY)
++        for (int k : sPad.keys) bits[k / kBits] |= 1UL << (k % kBits);
++        return 0;
++    }
++    if (nr == 0x20 + EV_ABS) {
++        for (const auto& a : sPad.axes) bits[a.first / kBits] |= 1UL << (a.first % kBits);
++        return 0;
++    }
++    return -1;
++}
++
++// xpad's Xbox 360 pad as the menus read it, from its first event: no gate is set up by hand.
++TEST_F(TriggerPad, AnXbox360PadsTriggersPressThroughTheReader) {
++    sPad.keys = {BTN_SOUTH, BTN_TL, BTN_TR};
++    axis(ABS_RX, -32768, 32767);
++    axis(ABS_RY, -32768, 32767);
++    axis(ABS_Z, 0, 255);
++    axis(ABS_RZ, 0, 255);
++    EXPECT_EQ(keysOf({absEv(ABS_Z, 127), syn(), absEv(ABS_Z, 128), syn(), absEv(ABS_Z, 95), syn()}),
++              (std::vector<Edge>{{BTN_TL2, 1}, {BTN_TL2, 0}}));
++    EXPECT_EQ(keysOf({absEv(ABS_RZ, 255), syn(), absEv(ABS_RZ, 0), syn()}),
++              (std::vector<Edge>{{BTN_TR2, 1}, {BTN_TR2, 0}}));
++}
++
++TEST_F(TriggerPad, EachTriggerHasItsOwnKeyBitAndRange) {
++    sPad.keys = {BTN_TL2};
++    axis(ABS_BRAKE, 0, 1023);
++    axis(ABS_GAS, 0, 255);
++    const Config c = configFor(readCaps(sPad.fd));
++    EXPECT_EQ(c.side[0].axis, ABS_BRAKE);
++    EXPECT_EQ(c.side[0].max, 1023);
++    EXPECT_FALSE(c.side[0].synth);   // the pad sends L2 itself
++    EXPECT_EQ(c.side[1].axis, ABS_GAS);
++    EXPECT_EQ(c.side[1].max, 255);
++    EXPECT_TRUE(c.side[1].synth);
++}
++
++// The overlay is parked behind a racing game with R2 held: nobody reads the pad, its queue overflows and
++// what is left of it has no trigger event (a trigger held still sends none). The raise drains that. Let
++// go in the menu, the trigger must not press R2 (the list would jump a page); the next pull does.
++TEST_F(TriggerPad, ATriggerHeldThroughALostQueueDoesNotPressAsItIsLetGo) {
++    virtualPadAt(0, 32767);
++    observe(sPad.fd, dropped());
++    observe(sPad.fd, absEv(ABS_X, 500));
++    observe(sPad.fd, syn());
++    EXPECT_FALSE(gateOf(sPad.fd).down(0));
++    EXPECT_TRUE(gateOf(sPad.fd).down(1));
++    EXPECT_EQ(keysOf({absEv(ABS_GAS, 30000), syn(), absEv(ABS_GAS, 16384), syn()}), std::vector<Edge>{});
++    EXPECT_EQ(keysOf({absEv(ABS_GAS, 0), syn()}), (std::vector<Edge>{{BTN_TR2, 0}}));
++    EXPECT_EQ(keysOf({absEv(ABS_GAS, 20000), syn()}), (std::vector<Edge>{{BTN_TR2, 1}}));
++}
++
++// The menu closed with L2 held, L2 let go in the game, and that release lost with the queue: the next pull
++// in the menu is a press.
++TEST_F(TriggerPad, ATriggerLetGoInALostQueuePressesAgain) {
++    virtualPadAt(0, 0);
++    EXPECT_EQ(keysOf({absEv(ABS_BRAKE, 32767), syn()}), (std::vector<Edge>{{BTN_TL2, 1}}));
++    observe(sPad.fd, dropped());
++    observe(sPad.fd, syn());
++    EXPECT_FALSE(gateOf(sPad.fd).down(0));
++    EXPECT_EQ(keysOf({absEv(ABS_BRAKE, 20000), syn()}), (std::vector<Edge>{{BTN_TL2, 1}}));
++}
++
++// Nano opens its devices as a game ends with L2 still held (openInputDevices: forget, then resync).
++TEST_F(TriggerPad, ATriggerHeldAsItsPadOpensDoesNotPressAsItIsLetGo) {
++    virtualPadAt(32767, 0);
++    forget(sPad.fd);
++    resync(sPad.fd);
++    EXPECT_TRUE(gateOf(sPad.fd).down(0));
++    EXPECT_FALSE(gateOf(sPad.fd).down(1));
++    EXPECT_EQ(keysOf({absEv(ABS_BRAKE, 25000), syn(), absEv(ABS_BRAKE, 0), syn()}),
++              (std::vector<Edge>{{BTN_TL2, 0}}));
++    EXPECT_EQ(keysOf({absEv(ABS_GAS, 32767), syn()}), (std::vector<Edge>{{BTN_TR2, 1}}));
++}
++
++// gammapad makes its pad again during the Quick Resume preview, with R2 held in the game. No key event comes,
++// so the preview takes the press from the gate's state at each of the trigger's axis events.
++TEST_F(TriggerPad, ATriggerHeldAsItsPadOpensIsDownForTheGameAtItsNextMove) {
++    virtualPadAt(0, 32767);
++    forget(sPad.fd);
++    resync(sPad.fd);
++    const Gate& g = gateOf(sPad.fd);
++    EXPECT_EQ(keysOf({absEv(ABS_GAS, 30000), syn()}), std::vector<Edge>{});
++    EXPECT_TRUE(g.makesKey(1));
++    EXPECT_TRUE(g.down(1));
++    EXPECT_EQ(keysOf({absEv(ABS_GAS, 12287), syn()}), (std::vector<Edge>{{BTN_TR2, 0}}));
++    EXPECT_FALSE(g.down(1));
++}
++
++// A pad that sends L2 itself: the gate has no state for it, and the preview leaves the button to the key.
++TEST_F(TriggerPad, APadThatSendsTheKeyLeavesTheButtonToIt) {
++    sPad.keys = {BTN_TL2};
++    virtualPadAt(32767, 0);
++    forget(sPad.fd);
++    resync(sPad.fd);
++    EXPECT_FALSE(gateOf(sPad.fd).makesKey(0));
++    EXPECT_FALSE(gateOf(sPad.fd).down(0));
++    EXPECT_TRUE(gateOf(sPad.fd).makesKey(1));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
 new file mode 100644
