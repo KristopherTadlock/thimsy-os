@@ -8985,7 +8985,7 @@ index 00000000000..d1a66c89446
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
 new file mode 100644
-index 00000000000..8e753eea2d7
+index 00000000000..d0d1742d5fb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
 @@ -0,0 +1,115 @@
@@ -9017,7 +9017,7 @@ index 00000000000..8e753eea2d7
 +//   linux     "Thimsy Base <ro.thimsy.build.version>, Linux <ro.thimsy.kernel>", ro.thimsy.build.date,
 +//             ro.thimsy.serial (thimsy-prop boot, CU-REG-BUILD-11); the data partition (/storage) and
 +//             the games drive (nanoplat::Volumes::cardRoot); the battery the platform's Power reads (the
-+//             first power_supply of type Battery) with its voltage and current (now, else avg); the GPU's
++//             first power_supply of type Battery that is no controller's) with its voltage and current (now, else avg); the GPU's
 +//             devfreq node and the thermal zones' types from device.json's gpu block, else found by
 +//             name once (platform/linux/DeviceInfo.h).
 +//   host      fixed values (platform/host/DeviceInfo.cpp).
