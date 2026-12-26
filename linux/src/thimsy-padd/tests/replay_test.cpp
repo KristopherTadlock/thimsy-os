@@ -244,10 +244,12 @@ TEST(Replay, MergeIsOnInEveryDisplayModeAndFollowsItsKey) {
     EXPECT_EQ(err, "");
     EXPECT_EQ(got.find("0 place"), std::string::npos) << got;  // nothing moves at 10 or 20
     got = replay(kArc + kMergeOff + kXbox, &err);
+    EXPECT_EQ(err, "");
     EXPECT_NE(got.find("place xbox -> p2\n"), std::string::npos) << got;
     EXPECT_NE(got.find("setup p2 name=\"Thimsy Player 2\" phys=\"thimsy-padd/p2\""), std::string::npos) << got;
     EXPECT_EQ(got.find("place xbox -> p1"), std::string::npos) << got;
     got = replay(kArc + kXbox + "10 set persist.gammaos.gamepad.merge_external=0\n", &err);
+    EXPECT_EQ(err, "");
     EXPECT_NE(got.find("10 place xbox -> p2\n"), std::string::npos) << got;
 }
 
@@ -299,8 +301,10 @@ TEST(Replay, LedsFollowThePlayer) {
     EXPECT_NE(got.find("10 led xbox -> p1: xpad0/brightness=\"6\"\n"), std::string::npos) << got;
     EXPECT_NE(got.find("20 led xbox -> p2: xpad0/brightness=\"7\"\n"), std::string::npos) << got;
     got = replay(kArc + kMergeOff + kXbox + "leds xbox\n", &err);
+    EXPECT_EQ(err, "");
     EXPECT_NE(got.find("led xbox -> p2: none\n"), std::string::npos) << got;
     got = replay(kArc + kMergeOff + kXbox, &err);
+    EXPECT_EQ(err, "");
     EXPECT_EQ(got.find("led xbox"), std::string::npos) << got;
 }
 
