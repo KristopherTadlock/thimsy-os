@@ -9900,7 +9900,7 @@ index 6cf1e0b845d..2b15e9d26fd 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..980feade9fb 100644
+index 040ddf286f1..75818eb8276 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 @@ -1,6 +1,6 @@
@@ -9929,9 +9929,10 @@ index 040ddf286f1..980feade9fb 100644
  - `NanoMenuPS3Bg.cpp` / `.h` — per-month gradient + cloth wave (cached FBO, tonemap).
  - `NanoMenuPS3Particles.cpp` / `.h`, `NanoMenuPS3ParticleCloud.h` — glitter particle field.
 -- `NanoMenuPS3Icons.cpp`, `NanoMenuSbIcons.h` — glass icon relight (normal map, fresnel).
+-- `NanoMenuPS3IconGrid.cpp` — responsive icon/cover grid, lazy atlases.
 +- `NanoMenuPS3Icons.cpp` — glass icon relight (normal map, fresnel).
 +- `NanoMenuSbIcons.h` — the DSi status bar's five pictures, embedded.
- - `NanoMenuPS3IconGrid.cpp` — responsive icon/cover grid, lazy atlases.
++- `NanoMenuPS3IconGrid.cpp` — the icon picker of a game system, its pictures decoded as they are shown; `NanoIconGrid.h` its cells, rows and highlight.
  - `NanoMenuPS3Globe.cpp` / `.h` — 3D Earth for the timezone screen.
  - `NanoMenuPS3Menu.cpp` — the XMB home render, the shared model builders, the nav verbs,
    the settings-binding table, the per-item Options menu. The largest file; the model heart.
