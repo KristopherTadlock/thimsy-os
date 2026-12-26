@@ -2426,3 +2426,27 @@ TEST(DsLayoutRun, AnOldPickOfAGameIsNotANewOne) {
     EXPECT_EQ(w.launch(w.a), Ran::kWritten);
     EXPECT_NE(w.scale(), "1.7");
 }
+
+// A pick for one game that no start has used yet, and another game started first. With nothing changed in the
+// app the first game still starts with its pick; a screen moved in the app after that start is the later
+// choice and stays, until the next pick.
+TEST(DsLayoutRun, AnUnusedPickGivesWayToALaterChangeInTheApp) {
+    for (bool moved : {false, true}) {
+        SCOPED_TRACE(moved ? "a screen moved in the app" : "nothing changed in the app");
+        TwoGames w;
+        const std::string cfg = w.p.seedlessData + "/shared_prefs/seedless_config.xml";
+        w.pickFor(w.a, Item::kLayout, 2);   // Single
+        ASSERT_EQ(w.launch(w.b), Ran::kWritten);   // the system's Auto
+        EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "false");
+        if (moved) {
+            w.moveInTheApp();
+            EXPECT_EQ(w.launch(w.a), Ran::kKept);
+            EXPECT_EQ(w.scale(), "1.7");
+            EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "false");
+            w.pickFor(w.a, Item::kLayout, 8);   // round to Single again: a new pick
+        }
+        EXPECT_EQ(w.launch(w.a), Ran::kWritten);
+        EXPECT_NE(w.scale(), "1.7");
+        EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "true");
+    }
+}
