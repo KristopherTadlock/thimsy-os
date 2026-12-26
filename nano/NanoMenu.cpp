@@ -4306,7 +4306,9 @@ bool NanoMenu::threadLoop() {
                                 sys.activePaths = std::move(res.activePaths);
                                 sys.activePath = std::move(res.activePath);
                                 sys.pathExists = !sys.roms.empty();
-                                mDisplayDirty = romsChanged || !wasScanned;
+                                // Only ever set here: a later system with nothing new would take
+                                // back what an earlier one asked for.
+                                if (romsChanged || !wasScanned) mDisplayDirty = true;
                                 // Game tiles show per-system ROM counts (and
                                 // appear/disappear with them): refresh the PS3
                                 // cats once the user is at the settled root.
@@ -4340,6 +4342,7 @@ bool NanoMenu::threadLoop() {
                             sys.lastScanTime = elapsedRealtime();
                         }
                         mBgScanResultReady = false;
+                        if (!mXmbRomScanDone) mDisplayDirty = true;   // "Scanning for games..." ends
                         mXmbRomScanDone = true;
                     }
                 }

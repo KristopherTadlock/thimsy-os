@@ -90,6 +90,8 @@ WIZARD_STARTED = "NanoMenu: setup wizard started"
 FIRST_FLIP = "NanoMenu AHB flip #0 "
 LANGUAGE_CHOSEN = "NanoMenu: applied system locale "
 GAMES_READ = "NanoMenu: background scan thread complete"
+# The home takes a system's theme once there is one with games.
+SYSTEM_SHOWN = "esde: adopted system theme (sys='"
 # Settings > Display > Screen Timeout; its "Never" is INT_MAX.
 SCREEN_TIMEOUT = "persist.thimsy.system.screen_off_timeout"
 E9_APPEND = "root=/dev/vda3 rootfstype=erofs ro gpt init=/init console=ttyAMA0"
@@ -168,6 +170,13 @@ class Picture:
         """The part of the pixels that is not of the most common colour, 0 to 1."""
         colours = collections.Counter(self.rgb[i:i + 3] for i in range(0, len(self.rgb), 3))
         return 1.0 - colours.most_common(1)[0][1] / float(self.width * self.height)
+
+    def differs(self, other: "Picture") -> float:
+        """The part of the pixels that is not as in OTHER, 0 to 1."""
+        if (self.width, self.height) != (other.width, other.height):
+            return 1.0
+        same = sum(self.rgb[i:i + 3] == other.rgb[i:i + 3] for i in range(0, len(self.rgb), 3))
+        return 1.0 - same / float(self.width * self.height)
 
     def flat(self) -> bool:
         """One colour, or as good as: Nano drew 16x16 pixels of an 1280x800 screen once."""
@@ -549,11 +558,15 @@ class QemuBootTest(unittest.TestCase):
         root.run("thimsy-prop set sys.thimsy.session.request 95:restart-nano")
         self.console.wait(FIRST_FLIP, TIMEOUT, mark)
         self.assertEqual([line for line in root.nano_log(mark) if WIZARD_STARTED in line], [])
-        self.drawn_picture("home-first", 240)
-        # Its first frame comes before the games are read.
+        first = self.drawn_picture("home-first", 240)
+        # Its first frame comes before the games are read ("Scanning for games..."). The first system
+        # with games must then take its place without a button press.
         self.console.wait(GAMES_READ, TIMEOUT, mark)
-        time.sleep(30)
-        self.drawn_picture("home", 60)
+        self.console.wait(SYSTEM_SHOWN, TIMEOUT, mark)
+        end = time.monotonic() + 180
+        while self.picture("home").differs(first) < 0.01:
+            self.assertLess(time.monotonic(), end, "home.png is still the picture from before the games were read")
+            time.sleep(5)
 
     def test_10_root_orders(self) -> None:
         for kind in ("standalone", "app"):
@@ -752,6 +765,9 @@ class ConsoleTest(unittest.TestCase):
         shot = Picture(self.ppm(64, 48, 300))
         self.assertFalse(shot.flat())
         self.assertAlmostEqual(shot.drawn(), 300 / (64 * 48.0))
+        self.assertEqual(shot.differs(shot), 0.0)
+        self.assertAlmostEqual(shot.differs(Picture(self.ppm(64, 48, 0))), 300 / (64 * 48.0))
+        self.assertEqual(shot.differs(Picture(self.ppm(48, 64, 300))), 1.0)
         for data in (b"P5\n1 1\n255\n\0", self.ppm(64, 48, 0)[:-1]):
             with self.assertRaises(ValueError):
                 Picture(data)
@@ -782,6 +798,8 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("NanoMenu AHB flip #%d ", text("nano/NanoMenuDrm.cpp"))
         self.assertIn(LANGUAGE_CHOSEN, text("nano/NanoMenuStrings.cpp"))
         self.assertIn(GAMES_READ, "".join(p.read_text(encoding="utf-8") for p in sorted((REPO / "nano").glob("*.cpp"))))
+        self.assertIn("esde: adopted %s theme (sys='", "".join(
+            p.read_text(encoding="utf-8") for p in sorted((REPO / "nano").glob("*.cpp"))))
         self.assertIn('"%s"' % SCREEN_TIMEOUT, text("nano/platform/linux/Settings.cpp"))
 
 

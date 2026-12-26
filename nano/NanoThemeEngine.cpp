@@ -3154,8 +3154,17 @@ void NanoMenu::renderEsde() {
         };
 
         if (count <= 0) {
-            float sc = h > 0 ? h * 0.2f / FONT_CHAR_H : mHeight * 0.03f / FONT_CHAR_H;
-            drawText(gamelist ? trDyn("No games") : trDyn("No systems"), x + 8, y + 8, sc, 0.8f, 0.8f, 0.85f, 1.0f);
+            // "No systems" only once the games were read: before that (the first start, no list kept
+            // from an earlier one) the library is unknown, not empty. In the middle of the element, as
+            // high as the text of a menu, and never wider than the element: a theme's header may cover
+            // the element's top.
+            const char* msg = gamelist ? trDyn("No games")
+                              : mXmbRomScanDone ? trDyn("No systems") : trDyn("Scanning for games...");
+            const float bw = w > 0 ? w : (float)mWidth, bh = h > 0 ? h : (float)mHeight;
+            float px = std::min(bh * 0.6f, mHeight * 0.05f);
+            float tw = measureText(msg, px / FONT_CHAR_H);
+            if (tw > bw * 0.9f) { px *= bw * 0.9f / tw; tw = bw * 0.9f; }
+            drawText(msg, x + (bw - tw) * 0.5f, y + (bh - px) * 0.5f, px / FONT_CHAR_H, 0.8f, 0.8f, 0.85f, 1.0f);
         } else if (isCarousel) {
             // ES-DE horizontal carousel (CarouselComponent): items sit at fixed positions
             // spaced by itemSpacing = ((size - itemSize*maxItemCount)/maxItemCount) + itemSize;
