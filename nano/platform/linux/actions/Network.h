@@ -28,6 +28,8 @@
 // - Joining: the saved network with that SSID, else ADD_NETWORK; SET_NETWORK ssid (as hex), key_mgmt
 //   and the key (psk, sae_password or wep_key0, quoted); SELECT_NETWORK; the wait (and one retry
 //   when the key was not refused); ENABLE_NETWORK all and SAVE_CONFIG. A key is never logged.
+//   A network the last scan does not name, or known to hide its name, gets scan_ssid 1: it answers only
+//   a scan that asks for it.
 // - A wrong password: the network is [TEMP-DISABLED] in LIST_NETWORKS (wpa_supplicant's response to
 //   an authentication failure; it does not say which).
 // - The addresses: STATUS's ip_address and address (else /sys/class/net/<if>/address); the default

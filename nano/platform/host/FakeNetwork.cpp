@@ -49,16 +49,8 @@ class FakeNetwork : public nanoplat::Network {
         gRecord.clear();
     }
 
-    void autoEnableWifi() override {
-        std::lock_guard<std::mutex> l(mu_);
-        if (c_.wifiOn) return;
-        for (const FakeWifiNet& n : c_.networks) {
-            if (n.savedId < 0) continue;
-            c_.wifiOn = true;
-            record("wifi auto-enable");
-            return;
-        }
-    }
+    // Off in the script is off by the player, which both platforms leave so (nanowifi::mayStartRadio).
+    void autoEnableWifi() override {}
 
     void pollState(WifiLevel& wifiLevel, int& wifiBars, std::string& wifiSsid, BtLevel& btLevel,
                    int& btConnected) override {
@@ -148,6 +140,7 @@ class FakeNetwork : public nanoplat::Network {
             wrongKey_.erase(ssid);
         } else if (n->inRange) {
             wrongKey_.insert(ssid);
+            if (c_.connected == ssid) c_.connected.clear();   // a changed key is tried at once
         }
         return false;
     }
