@@ -23,6 +23,7 @@
 
 #include "config.h"
 
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
@@ -51,6 +52,18 @@ typedef struct {
 
 static uint8_t halfrate[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3};
 
+/*
+ * Thimsy: once per process. The tables are shared by all states, and while they are made the window
+ * holds values up to 5e7: a decoder started beside one that plays gave that one a burst of noise.
+ * mm_accel would only choose djbfft, which is not built.
+ */
+static pthread_once_t imdct_once = PTHREAD_ONCE_INIT;
+
+static void imdct_init_once (void)
+{
+    a52_imdct_init (0);
+}
+
 a52_state_t * a52_init (uint32_t mm_accel)
 {
     a52_state_t * state;
@@ -73,7 +86,7 @@ a52_state_t * a52_init (uint32_t mm_accel)
 
     state->lfsr_state = 1;
 
-    a52_imdct_init (mm_accel);
+    pthread_once (&imdct_once, imdct_init_once);	/* Thimsy */
 
     return state;
 }
