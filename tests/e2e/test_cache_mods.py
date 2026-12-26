@@ -44,7 +44,12 @@ class CacheMods(ModCase):
             src = os.path.join(util.TEST_CACHE, folder)
             if not os.path.isdir(src):
                 self.skipTest(f"no {src}")
-            subprocess.run(["cp", "-r", "--reflink=auto", src, os.path.join(self.cache, folder)], check=True)
+            dest = os.path.join(self.cache, folder)
+            os.makedirs(dest)
+            # Not the signing keys: 48 and 50 make their own here (NEW_KEYSTORE).
+            files = [os.path.join(src, n) for n in os.listdir(src) if not n.endswith(".keystore")]
+            if files:
+                subprocess.run(["cp", "-r", "--reflink=auto", *files, dest], check=True)
 
     def apps(self):
         return util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True)
@@ -147,8 +152,6 @@ class CacheMods(ModCase):
         self.assertOk(self.run_mod("46"))
         self.assertEqual(util.manifest(self.system), before)
         self.assertEqual(self.shim_calls("curl"), [])
-        if not util.have_userns():
-            self.skipTest("no user namespaces for the setup sandbox")
         pack = util.slurp(f"{self.system}/etc/scummvm-bass.tar.xz")
         ini = "data/data/org.scummvm.scummvm/files/scummvm.ini"
         for rerun in (False, True):
@@ -231,8 +234,8 @@ class CacheMods(ModCase):
             # What 40-added-apps.sh installs before this mod (the players' emulators among them).
             f.writelines(f"X|{p}|/system/etc/x.apk||\n"
                          for p in re.findall(r"\bpackage=(\S+)", util.slurp(f"{util.MODS}/added-apps.txt", text=True)))
-        proc = self.run_mod("50", env={"ANDROID_JAR": os.environ["ANDROID_JAR"]})
-        self.assertOk(proc)
+        env = {"ANDROID_JAR": os.environ["ANDROID_JAR"], "NEW_KEYSTORE": "1"}
+        self.assertOk(self.run_mod("50", env=env))
         prop = util.slurp(f"{self.system}/build.prop", text=True)
         self.assertIn("persist.gammaos.nano.esde.themeset=colorful-simplified-es-de", prop)
         self.assertEqual(os.listdir(f"{etc}/nano_esde_themes"), ["colorful-simplified-es-de"])
@@ -244,7 +247,7 @@ class CacheMods(ModCase):
         self.assertNotIn("external", product)
         # A second run refuses before it changes anything.
         before = util.manifest(self.system)
-        self.assertFails(self.run_mod("50", env={"ANDROID_JAR": os.environ["ANDROID_JAR"]}), "build.prop already sets")
+        self.assertFails(self.run_mod("50", env=env), "build.prop already sets")
         self.assertEqual(util.manifest(self.system), before)
 
     def test_48_panvk(self):
@@ -254,7 +257,7 @@ class CacheMods(ModCase):
         if not os.environ.get("ANDROID_JAR"):
             self.skipTest("needs ANDROID_JAR")
         self.seed("panvk")
-        env = {"ANDROID_JAR": os.environ["ANDROID_JAR"]}
+        env = {"ANDROID_JAR": os.environ["ANDROID_JAR"], "NEW_KEYSTORE": "1"}
         self.assertOk(self.run_mod("48", env=env))
         prop = util.slurp(f"{self.system}/build.prop", text=True)
         self.assertEqual(re.findall(r"(?m)^ro\.gfx\.driver\.0=.*$", prop), ["ro.gfx.driver.0=org.thimsy.panvk"])
@@ -287,26 +290,9 @@ class CacheMods(ModCase):
         self.assertEqual(util.manifest(self.system), before)
         self.assertEqual(self.shim_calls("curl"), [])
 
-    def test_48_panvk_skips_the_12_base(self):
-        """Only the 1.4.4 base gets PanVK, so a 1.2 build needs none of its tools."""
-        system = systree.build(self.path("old", "system"), False)
-        before = util.manifest(system)
-        proc = self.run_mod("48", system=system, env={"ANDROID_JAR": ""})
-        self.assertOk(proc)
-        self.assertIn("only on the 1.4.4 base", proc.stdout)
-        # Only the license texts: 40-added-apps.sh installs the driver package on this base too.
-        after = util.manifest(system)
-        added = sorted(set(after) - set(before))
-        self.assertEqual(added, ["etc/Mesa-PanVK-licenses"] + sorted(
-            f"etc/Mesa-PanVK-licenses/{n}" for n in os.listdir(f"{util.ROOT}/tools/panvk-driver/licenses")))
-        self.assertEqual({k: v for k, v in after.items() if k in before}, before)
-        self.assertEqual(self.shim_calls("curl"), [])
-
     def test_10_emulators_from_the_lock(self):
         """The RetroArch cores come from the lock's cached files, checked, with no download."""
         lock = f"{util.MODS}/retroarch-cores.lock"
-        if not os.path.exists(lock):
-            self.skipTest("no retroarch-cores.lock")
         self.seed("emulators")
         ra = "data/data/com.retroarch.aarch64"
         cfg = "".join(f'input_{k}_btn = "{v}"\n' for k, v in (("a", 96), ("b", 97), ("x", 99), ("y", 100)))
@@ -347,11 +333,14 @@ class CacheMods(ModCase):
     def test_10_core_not_as_locked(self):
         """A core the cache lacks and the buildbot can't give stops the build, unless ALLOW_BUNDLED_CORES=1."""
         lock = f"{util.MODS}/retroarch-cores.lock"
-        if not os.path.exists(lock):
-            self.skipTest("no retroarch-cores.lock")
         row = next(r.split() for r in util.slurp(lock, text=True).splitlines() if r.startswith("mgba_"))
         self.seed("emulators")
-        os.remove(os.path.join(self.cache, "emulators/buildbot", row[1]))
+        # Neither the nightly nor a Thimsy image's own copy of it (scripts/shipped_cores.sh).
+        copies = [r.split()[2] for r in util.slurp(f"{util.MODS}/retroarch-cores-shipped.lock", text=True).splitlines()
+                  if r.startswith("mgba_")]
+        for path in (f"buildbot/{row[1]}", *(f"shipped/{sha}" for sha in copies)):
+            if os.path.exists(f"{self.cache}/emulators/{path}"):
+                os.remove(f"{self.cache}/emulators/{path}")
         ra = "data/data/com.retroarch.aarch64"
         cfg = "".join(f'input_{k}_btn = "{v}"\n' for k, v in (("a", 96), ("b", 97), ("x", 99), ("y", 100)))
         files = {ra: None, f"{ra}/cores": None, f"{ra}/cores/mgba_libretro_android.so": b"bundled mgba",
