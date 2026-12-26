@@ -176,6 +176,13 @@ public class TriggerTargetsCheck {
         check("pad caps", GamepadTriggerTargets.readPadKeyCaps(root), noTrig);
         node(root, "event7", "gammapad-virtual", withTrig);
         check("pad with keys", GamepadTriggerTargets.padTriggerKeys(root, false, "", ""), true);
+        // Two players (padmerge56): player 1's pad is the one read, though event10 sorts before event2; with
+        // player 1's gone, another player's.
+        File two = Files.createTempDirectory("sysinput").toFile();
+        node(two, "event10", "gammapad-virtual:p2", withTrig);
+        check("only player 2's pad", GamepadTriggerTargets.padTriggerKeys(two, false, "", ""), true);
+        node(two, "event2", "gammapad-virtual:p1", noTrig);
+        check("player 1's pad of two", GamepadTriggerTargets.padTriggerKeys(two, false, "", ""), false);
         check("no sysfs", GamepadTriggerTargets.padTriggerKeys(new File(root, "missing"), false, "", ""), false);
         check("null sysfs", GamepadTriggerTargets.readPadKeyCaps(null), null);
 
@@ -279,8 +286,7 @@ class Rules(util.TestCase):
     def test_threshold_matches_gammapad(self):
         """The pages' 50% / 37.5% are gammapad's shared 16384 / 12288 of 32767 (TriggerThreshold.h)."""
         gate = arrangement.new_file(util.thimsy_patch(text=True), TRIGGER_THRESHOLD)
-        if gate is None:
-            self.skipTest("the patch has no TriggerThreshold.h yet")
+        self.assertIsNotNone(gate, f"the patch doesn't create {TRIGGER_THRESHOLD}")
         self.assertRegex(gate, r"kTriggerPress\s*=\s*16384")
         self.assertRegex(gate, r"kTriggerRelease\s*=\s*12288")
         self.assertRegex(gate, r"kTriggerPressFrac\s*=\s*0\.5f")
