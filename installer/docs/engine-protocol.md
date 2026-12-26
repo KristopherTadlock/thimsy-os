@@ -555,7 +555,7 @@ automated devices on a host where their unlock doesn't run — it returns
 `{"type":"result","ok":false,...}` with code `unlock_guided`; the app shows
 `guides.unlock` steps instead. Success ends with
 ```json
-{"type":"result","ok":true,"outcome":"unlocked","verified":true,"method":"spd-t820","commands":["spd_dump-unlock.exe --wait 300 keep_charge 1 unlock"]}
+{"type":"result","ok":true,"outcome":"unlocked_unverified","verified":false,"method":"spd-t820","commands":["spd_dump.exe --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]}
 ```
 `outcome` is `not_needed`, `already_unlocked`, `unlocked`,
 `unlocked_unverified` or `dry_run`. `verified:false` means the tool
@@ -565,9 +565,15 @@ the on-screen flag before installing; exit code alone is never success.
 - `method: fastboot`: `flashing unlock`, confirmed on the device.
 - `method: spd-t820` (RG Cube, Windows): the installer prompts through the
   unlock over the same Unisoc USB driver (sprdvcom) as flashing, running
-  the external unlock tool from `--component-dir` (a folder the user
-  chose; until a version is pinned by sha256 in the catalog,
-  `component_pinned:false`, that is the only copy it runs). It refuses
+  the published UnlockBootloader package's `spd_dump.exe` from
+  `--component-dir` (the UnlockBootloader folder the user chose; until a
+  version is pinned by sha256 in the catalog, `component_pinned:false`,
+  that is the only copy it runs), with the exact sequence its
+  `UnlockBootloader.bat` runs and a longer `--wait` for the prompted
+  flow. The catalog's `requires` companion files (`Channel9.dll` and
+  the payloads) must sit beside the exe; a missing one is refused by
+  name (`unlock_component_missing`) before any device step, and the
+  exe and companion sha256s are reported in the log. It refuses
   without `--consent-erase` and `--identity` (USB serial when known, else
   the device name shown; `unlock_consent_missing`), with
   `--lock-state unknown` (`unlock_lock_unknown`; `unlocked` is a
@@ -578,11 +584,17 @@ the on-screen flag before installing; exit code alone is never success.
   match its pin (`unlock_component_missing` / `hash_mismatch`), and when
   more than one download-mode device is connected or its serial isn't the
   consented identity (`wrong_device`). It holds the workspace lock
-  (`--workspace`, required), pre-arms the tool before prompting the user
-  to plug in (`unlock_prearm` prompt), re-checks the connected device
-  before answering the tool's confirmation, and a failure after that
-  confirmation says the device may already be erased but isn't flashed
-  yet (`unlock_failed`). `--dry-run` prints the tool command line and
+  (`--workspace`, required) and pre-arms the tool before prompting the
+  user to plug in (`unlock_prearm` prompt). The tool has no
+  confirmation prompt — once it connects it runs the whole sequence —
+  so all refusals happen before launch; a WinUSB connection line is
+  stopped and reported after the fact, without promising nothing ran.
+  Failure before the tool connects says nothing was erased; failure
+  after it connected and started says the device may already be erased
+  but isn't flashed yet (`unlock_failed`). A clean exit is
+  `unlocked_unverified` (the tool prints no lock-flag signal): the app
+  walks the reboot/charging-screen/wipe steps and the user confirms
+  the on-screen flag. `--dry-run` prints the tool command line and
   runs nothing. See `docs/unlock-integration.md`.
 
 ### `drivers --device ID [--install] --json`
