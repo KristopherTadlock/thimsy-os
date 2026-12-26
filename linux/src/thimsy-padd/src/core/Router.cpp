@@ -95,7 +95,7 @@ void Router::updateMouse() {
     std::vector<OutEvent> out;
     // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
     if (on && !browser_.active()) host_->mouseDevice(true);
-    if (!on && !browser_.active()) modeXform(false);
+    if (!on && !browser_.active()) settleXform(PadMode::Game);
     mouse_.setActive(on, now_, &out);
     if (!on && browser_.active()) {
         // Browser Mode has just taken the pad and centred it: the sticks Mouse Mode gives back are the
@@ -104,7 +104,7 @@ void Router::updateMouse() {
                   out.end());
     }
     if (!out.empty()) host_->padEvents(out);
-    if (on) modeXform(true);
+    if (on) modeXform(PadMode::Mouse);
     if (!on && !browser_.active()) host_->mouseDevice(false);
     host_->route(on ? "mouse mode on" : "mouse mode off");
 }
@@ -117,26 +117,54 @@ void Router::updateBrowser() {
     if (on == browser_.active()) return;
     std::vector<OutEvent> out;
     if (on && !mouse_.active()) host_->mouseDevice(true);
-    if (!on && !mouse_.active()) modeXform(false);
+    if (on && mouse_.active()) settleXform(PadMode::Browser);   // Mouse Mode hands over (below)
+    if (!on && !mouse_.active()) modeXform(PadMode::Game);
     browser_.setActive(on, now_, &out);
     if (!out.empty()) host_->padEvents(out);
-    if (on) modeXform(true);
+    if (on) modeXform(PadMode::Browser);
     if (!on && !mouse_.active()) host_->mouseDevice(false);
     host_->route(on ? "browser mode on" : "browser mode off");
     if (on) updateMouse();   // Mouse Mode off while Browser Mode runs
 }
 
-android::padxform::Config Router::builtInXform(bool modeOn) const {
+Router::PadMode Router::padMode() const {
+    return browser_.active() ? PadMode::Browser : mouse_.active() ? PadMode::Mouse : PadMode::Game;
+}
+
+android::padxform::Config Router::builtInXform(PadMode mode) const {
     android::padxform::Config c = builtInXform_;
-    if (modeOn && !ownLeftStick_) c.dpadToAnalog = false;
+    switch (mode) {
+        case PadMode::Game:
+            break;
+        case PadMode::Browser:
+            if (!ownLeftStick_) c.dpadToAnalog = false;
+            break;
+        case PadMode::Mouse:
+            // The four that gammapad's InputTransformer leaves out while its Mouse Mode runs.
+            c.sensitivity = 0;
+            c.analogToDpad = false;
+            c.dpadToAnalog = false;
+            c.axisButtons.clear();
+            break;
+    }
     return c;
 }
 
-void Router::modeXform(bool modeOn) {
+void Router::modeXform(PadMode mode) {
     if (!merger_) return;
     std::vector<OutEvent> out;
-    merger_->setXform(builtInXform(modeOn), &out);
+    merger_->setXform(builtInXform(mode), &out);
     if (!out.empty()) emitPad(out);
+}
+
+void Router::settleXform(PadMode mode) {
+    if (!merger_) return;
+    std::vector<OutEvent> out;
+    merger_->setXform(builtInXform(mode), &out);
+    browser_.filter(&out, now_);  // off here: it only follows
+    mouse_.follow(out);
+    out.erase(std::remove_if(out.begin(), out.end(), [](const OutEvent& e) { return e.dev == Dev::Pad; }), out.end());
+    if (!out.empty()) host_->padEvents(out);  // the menu's tap
 }
 
 KeyHook Router::builtInHook() {
@@ -173,13 +201,13 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     merger_->setFaceTag(faceTagFor(spec_));
     merger_->setKeyHook(builtInHook());
     { std::vector<OutEvent> none; merger_->setTriggerChord(triggerChord_, &none); }
-    // The sticks of Mouse Mode and Browser Mode: right the pointer and left the wheel, as on Android, but
-    // where the device's one stick is the left. A device with none (the ARC) has a controller's, which has
-    // both. device.json says which it has: every layout declares ABS_X and ABS_Y.
+    // Browser Mode's sticks: right the pointer and left the wheel, as on Android, but where the device's one
+    // stick is the left. A device with none (the ARC) has a controller's, which has both. device.json says
+    // which it has: every layout declares ABS_X and ABS_Y. In Mouse Mode the left one always points.
     ownLeftStick_ = std::any_of(spec_.axes.begin(), spec_.axes.end(),
                                 [](const AxisMap& a) { return a.to == ABS_X; });
     const bool rightStick = own.padAbs.count(ABS_RX) > 0 || !ownLeftStick_;
-    mouse_.configure(merger_->layout(), rightStick);
+    mouse_.configure(merger_->layout(), spec_.back);
     browser_.configure(merger_->layout(), rightStick, browserLowMemory_);
     return merger_->layout();
 }
@@ -1014,7 +1042,7 @@ void Router::applySettings(int64_t nowNs) {
         merger_->setIntercept(on, &out);
         merger_->setSwap(swap, &out);
         merger_->setCalibrating(calibrating, &out);
-        merger_->setXform(builtInXform(mouse_.active() || browser_.active()), &out);
+        merger_->setXform(builtInXform(padMode()), &out);
         if (!out.empty()) emitPad(out);
     }
     // Merge Controllers (its key may have changed), then what Nano asked for, then the session of the launch in

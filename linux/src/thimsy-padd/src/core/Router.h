@@ -425,12 +425,20 @@ class Router {
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
     void updateBrowser();
-    // Player 1's pad settings. On a device with no stick of its own (the RG ARC) D-Pad to Analog waits while
-    // Mouse Mode or Browser Mode has the pad: the left stick is their wheel, and the d-pad would move nothing.
-    android::padxform::Config builtInXform(bool modeOn) const;
+    // Who has player 1's pad: the game, Browser Mode or Mouse Mode.
+    enum class PadMode { Game, Browser, Mouse };
+    PadMode padMode() const;
+    // Player 1's pad settings. In Browser Mode on a device with no stick of its own (the RG ARC) D-Pad to
+    // Analog waits: the left stick is its wheel, and the d-pad would move nothing. In Mouse Mode Global
+    // Sensitivity, Analog to D-Pad, D-Pad to Analog and Axis to Button wait on every device, as on Android: it
+    // has speeds of its own, and wants the sticks and the d-pad as they are.
+    android::padxform::Config builtInXform(PadMode mode) const;
     // The same given to the merger as a mode turns on or off. Called while the mode is active, which takes
     // what changes, so a d-pad held across it is the mode's d-pad and the game's stick.
-    void modeXform(bool modeOn);
+    void modeXform(PadMode mode);
+    // The same as Mouse Mode turns off, just before it does: what the settings change is noted as held, by both
+    // modes, and presses nothing. A stick that Axis to Button makes a button again would click, or go Back.
+    void settleXform(PadMode mode);
     // Thimsy Gamepad's keys that left with their device (a built-in source, the merged pad): every reader of
     // the built-in controller's keys forgets them, as none was let go.
     void builtInKeysGone(const std::set<uint16_t>& gone);

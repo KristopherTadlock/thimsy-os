@@ -36,9 +36,14 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   two-finger tap over a game opens the Quick Menu as the function button does, with nano-144's rule
   (`nano/NanoTwoFingerTap.h`). With the switch off nothing reads the touchscreen.
 - **Mouse Mode** (PADD-MOUSE, `docs/linux/DECISIONS.md` CU-PADD-MOUSE-1 to 6): while
-  `sys.gammaos.gamepad.mouse_active` is on and a game is in front, `core/MouseMode` takes the sticks,
-  the d-pad, R2, L2 and the bottom and left face buttons from player 1 and drives "Thimsy Virtual
-  Mouse", made on demand, at Nano's Mouse Mode speeds (`persist.gammaos.gamepad.mouse_*`). Select +
+  `sys.gammaos.gamepad.mouse_active` is on and a game is in front, `core/MouseMode` takes player 1's
+  whole pad and drives "Thimsy Virtual Mouse", made on demand, with Android's controls: the left stick
+  and the d-pad point, the right stick scrolls (without one nothing does), the bottom face button
+  clicks, the top one right-clicks, the right one is Back (`KEY_BACK` on Thimsy Keys, as in Browser
+  Mode) and the left one held is Boost. Nothing else reaches the game; the function button, the
+  device's own Back button, the hotkeys, volume, the menu and the keyboard work as ever. The speeds
+  are Nano's Mouse Mode rows (`persist.gammaos.gamepad.mouse_*`), and Global Sensitivity, Analog to
+  D-Pad, D-Pad to Analog and Axis to Button wait meanwhile, as in gammapad. Select +
   R1 held 2 s toggles it, not while Nano's menu or keyboard has the pad; Controller Bindings off and
   padd's start turn it off.
 - **The hotkey router** (`overlay.md` 5.2, PADD-ROUTER): Android's ThimsyHotkeyController ported.
