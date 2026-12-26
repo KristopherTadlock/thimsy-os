@@ -137,6 +137,7 @@ TEST(HttpRules, RequestAllowed) {
 
 TEST(HttpRules, StatusForCurlCode) {
     EXPECT_EQ(http::statusForCurlCode(0), Status::Ok);
+    EXPECT_EQ(http::statusForCurlCode(22), Status::HttpError);   // failOnError
     EXPECT_EQ(http::statusForCurlCode(28), Status::Timeout);
     EXPECT_EQ(http::statusForCurlCode(35), Status::Tls);
     EXPECT_EQ(http::statusForCurlCode(60), Status::Tls);
@@ -237,6 +238,39 @@ TEST_F(HttpTest, Redirects) {
     EXPECT_EQ(r.httpCode, 302);
     EXPECT_EQ(r.header("Location"), "/hello");
     EXPECT_TRUE(body.empty());
+}
+
+TEST_F(HttpTest, FailOnErrorBringsNoErrorPage) {
+    std::string body = "old";
+    Request q = req("/missing");
+    q.failOnError = true;
+    const Response r = http::get(q, &body, 4096);
+    EXPECT_EQ(r.status, Status::HttpError);
+    EXPECT_EQ(r.httpCode, 404);
+    EXPECT_EQ(r.transportCode, 22);   // as the curl program's exit status with -f
+    EXPECT_TRUE(body.empty());
+    q = req("/hello");
+    q.failOnError = true;
+    EXPECT_EQ(http::get(q, &body, 4096).status, Status::Ok);
+    EXPECT_EQ(body, "hello world");
+}
+
+TEST_F(HttpTest, FinalUrlIsWhereTheRedirectsLed) {
+    std::string body;
+    Request q = req("/redirect");
+    EXPECT_EQ(http::get(q, &body, 4096).finalUrl, "");   // not asked for
+    q.wantFinalUrl = true;
+    EXPECT_EQ(http::get(q, &body, 4096).finalUrl, server.url("/hello"));
+    q = req("/hello");
+    q.wantFinalUrl = true;
+    EXPECT_EQ(http::get(q, &body, 4096).finalUrl, q.url);
+}
+
+TEST_F(HttpTest, CancelMayLookAtTheBodySoFar) {
+    std::string body;
+    const Response r = http::get(req("/big"), &body, 64 << 20, [&body] { return !body.empty(); });
+    EXPECT_EQ(r.status, Status::Cancelled);
+    EXPECT_FALSE(body.empty());
 }
 
 TEST_F(HttpTest, Range) {

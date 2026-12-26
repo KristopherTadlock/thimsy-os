@@ -18,13 +18,17 @@
 // before the seam, with the same programs and the same arguments in the same order. Today's callers
 // and the command each one ran:
 //
-//   NanoHls.cpp fetchText          /system/bin/curl -s -L --max-time 15 -A gammaos-nano-iptv URL
-//   NanoHls.cpp appendBytes        /system/bin/curl -s -L --max-time N [--http0.9 -H Icy-MetaData: 0]
-//                                    -A gammaos-nano-iptv URL
-//   NanoIcyDemux.cpp probe         /system/bin/curl -s -L --max-time 8 --http0.9 -H Icy-MetaData: 0
+//   NanoHls.cpp fetchText          /system/bin/curl -s -f -L --max-time 15 -A gammaos-nano-iptv
+//                                    -w <kFinalUrlMark>%{url_effective} URL
+//   NanoHls.cpp appendBytes        /system/bin/curl -s -f -L --max-time N [--http0.9 -H Icy-MetaData: 0]
+//                                    [-r a-b] -A gammaos-nano-iptv URL
+//   NanoIcyDemux.cpp probe         /system/bin/curl -s -f -L --max-time 8 --http0.9 -H Icy-MetaData: 0
 //                                    -r 0-8191 -A gammaos-nano-radio URL
-//   NanoMenuIptv/Radio list        /system/bin/curl -s -L --max-time 30 -A gammaos-nano-<x> -o DST URL
+//   NanoMenuIptv/Radio list        /system/bin/curl -s -f -L --max-time 30 -A gammaos-nano-<x> -o DST URL
 //                                    (NanoMediaFetch.h's fetchList)
+//
+// The sites had neither -f (Request::failOnError) nor -w (Request::wantFinalUrl): those came later.
+//
 //   NanoMenuEsdeMenu themes        /system/bin/gammaos-net download URL DST   (systemNetwork)
 //
 // The table also keeps the two shapes it was written for whose sites have not moved onto the seam:
@@ -67,10 +71,13 @@ namespace {
 constexpr const char* kCurl = "/system/bin/curl";
 constexpr const char* kNetHelper = "/system/bin/gammaos-net";
 constexpr int kPollMs = 100;  // how often a running program is checked for a cancel
+// Before the final address curl prints behind the body (-w) for Request::wantFinalUrl.
+constexpr const char* kFinalUrlMark = "\nthimsy-final-url:";
 
 // curl's words for `r`, in the order the fetch sites wrote them. `outPath` non-empty adds -o.
 std::vector<std::string> curlArgv(const Request& r, const std::string& outPath) {
     std::vector<std::string> a = {kCurl, r.headOnly ? "-sI" : "-s"};
+    if (r.failOnError) a.push_back("-f");
     if (r.followRedirects) a.push_back("-L");
     if (r.timeoutSec > 0) {
         a.push_back("--max-time");
@@ -210,6 +217,22 @@ void parseHeaders(const std::string& text, Response* r) {
     if (r->status == Status::Ok && r->httpCode >= 400) r->status = Status::HttpError;
 }
 
+// Takes the final address curl printed behind the body (-w) out of *text and into the response. The body
+// was read past maxBytes to have room for it: a longer one is cut to that here.
+void takeFinalUrl(int64_t maxBytes, std::string* text, Response* r) {
+    const std::string mark = kFinalUrlMark;
+    const size_t at = text->rfind(mark);
+    if (at != std::string::npos) {
+        r->finalUrl = text->substr(at + mark.size());
+        text->resize(at);
+    }
+    if (static_cast<int64_t>(text->size()) > maxBytes) {
+        text->resize(static_cast<size_t>(maxBytes));
+        r->status = Status::CapReached;
+    }
+    r->bytes = static_cast<int64_t>(text->size());
+}
+
 int64_t fileSize(const std::string& path) {
     struct stat st;
     return stat(path.c_str(), &st) == 0 ? static_cast<int64_t>(st.st_size) : -1;
@@ -300,16 +323,21 @@ Response get(const Request& req, std::string* body, int64_t maxBytes, const Canc
         r.status = Status::BadRequest;
         return r;
     }
+    const bool finalUrl = req.wantFinalUrl && !req.headOnly;
+    std::vector<std::string> argv = curlArgv(req, "");
+    if (finalUrl) argv.insert(argv.end() - 1, {"-w", std::string(kFinalUrlMark) + "%{url_effective}"});
     Child c;
-    if (!spawn(curlArgv(req, ""), true, req.diagLog, &c)) return r;
-    std::string text;
+    if (!spawn(argv, true, req.diagLog, &c)) return r;
+    std::string own;
+    std::string& text = body && !req.headOnly ? *body : own;
+    const int64_t room = finalUrl ? static_cast<int64_t>(2 * kMaxUrlLength) : 0;
     pump(&c, [&](const char* d, size_t n) { text.append(d, n); return true; },
-         req.headOnly ? -1 : maxBytes, cancel, &r);
+         req.headOnly ? -1 : maxBytes + room, cancel, &r);
     if (req.headOnly) {
         parseHeaders(text, &r);
         r.bytes = 0;
-    } else if (body) {
-        body->swap(text);
+    } else if (finalUrl) {
+        takeFinalUrl(maxBytes, &text, &r);
     }
     if (!r.ok()) ALOGW("http: get %s: %s (rc %d)", urlForLog(req.url).c_str(), statusName(r.status), r.transportCode);
     return r;
