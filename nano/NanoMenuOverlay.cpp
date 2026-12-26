@@ -3376,7 +3376,7 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
 // cannot rely on the framework leanback IME here: on this 1GB low-ram device it is
 // OOM-killed the instant it cold-starts under a heavy WebView. Instead the app asks
 // nano to host its own lightweight OSK over the live app:
-//   app  writes the current field text to <filesDir>/nano_osk_in.txt
+//   app  writes the current field text to <filesDir>/nano_osk_in.txt (we read it once and remove it)
 //   app  setprop sys.gammaos.nano.osk_dir  <filesDir>   (Linux: always the bridge's own folder)
 //   app  setprop sys.gammaos.nano.osk_type text|password
 //   app  setprop sys.gammaos.nano.osk_hint <label>  (optional: shown above the field)
@@ -3390,9 +3390,10 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
 // fills as the user types, instead of only on commit. Writes the plain buffer to
 // <dir>/nano_osk_live.txt (atomic temp+rename so the reader never sees a partial
 // file) and bumps sys.gammaos.nano.osk_gen=<id>:<n>, which the app polls. Only runs
-// during an app-hosted OSK session.
+// during an app-hosted OSK session, and never for a masked field: a password goes to the app once, with
+// the commit, and not to a file at every key.
 void NanoMenu::oskPublishLive() {
-    if (!mOskOverApp || mOskAppDir.empty()) return;
+    if (!mOskOverApp || mOskAppDir.empty() || !mOskPlaintext) return;
     // On disk before the gen bump.
     if (!nanoosk::writeText(mOskAppDir, "nano_osk_live.txt", mOskQuery)) return;
     char v[80];
@@ -3606,7 +3607,7 @@ void NanoMenu::overlayOskPoll() {
     mOskAppReqId = req;
 
     std::string pre;
-    if (!nanoosk::readText(mOskAppDir, "nano_osk_in.txt", &pre))
+    if (!nanoosk::takeText(mOskAppDir, "nano_osk_in.txt", &pre))
         ALOGW("osk bridge: can't read %s/nano_osk_in.txt: %s", mOskAppDir.c_str(), strerror(errno));
     bool masked = (strcmp(type, "password") == 0);
     ALOGI("osk bridge: opening %s (%s, %zu bytes)", req, type, pre.size());

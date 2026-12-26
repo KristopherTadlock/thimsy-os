@@ -122,4 +122,14 @@ inline void removeText(const std::string& dir, const char* name) {
     close(d);
 }
 
+// The field's text, read once: it may be a password, so the file is gone after this, read or not.
+// errno is readText's.
+inline bool takeText(const std::string& dir, const char* name, std::string* out) {
+    const bool ok = readText(dir, name, out);
+    const int err = errno;
+    removeText(dir, name);
+    errno = err;
+    return ok;
+}
+
 }  // namespace nanoosk

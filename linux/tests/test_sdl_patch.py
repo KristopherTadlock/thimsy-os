@@ -664,6 +664,16 @@ class KeyboardTest(unittest.TestCase):
         osk = (PLANE / "src" / "core" / "osk.c").read_text(encoding="utf-8")
         self.assertIn('"ime-%lld"', osk)
 
+    def test_a_password_is_in_no_file_longer_than_needed(self):
+        """Nano's side, both builds: the field's text is read once and removed, and a masked field is not
+        streamed key by key (osk_test.c holds the client's side)."""
+        nano = (LINUX.parent / "nano" / "NanoMenuOverlay.cpp").read_text(encoding="utf-8")
+        self.assertIn('nanoosk::takeText(mOskAppDir, "nano_osk_in.txt", &pre)', nano)
+        live = nano[nano.index("void NanoMenu::oskPublishLive() {"):]
+        live = live[:live.index("\n}\n")]
+        self.assertLess(live.index("!mOskPlaintext) return;"), live.index("nanoosk::writeText("))
+        self.assertIn("    mOskPlaintext = !masked;", nano)
+
 
 class DestroyWindowTest(unittest.TestCase):
     """A window's end touches no freed memory (DECISIONS.md CU-GPU-LINUX-6)."""
