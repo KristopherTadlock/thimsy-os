@@ -838,6 +838,7 @@ static const OskPySyl kPySyl[] = {
     { "lou", 3729, 24 },
     { "lu", 3753, 24 },
     { "luan", 3777, 24 },
+    { "lue", 3873, 9 },
     { "lun", 3801, 24 },
     { "luo", 3825, 24 },
     { "lv", 3849, 24 },
@@ -883,6 +884,7 @@ static const OskPySyl kPySyl[] = {
     { "nou", 4579, 9 },
     { "nu", 4588, 13 },
     { "nuan", 4601, 6 },
+    { "nue", 4641, 4 },
     { "nun", 4607, 1 },
     { "nuo", 4608, 24 },
     { "nv", 4632, 9 },
@@ -1064,7 +1066,7 @@ static const OskPySyl kPySyl[] = {
     { "zun", 8214, 19 },
     { "zuo", 8233, 24 },
 };
-static const int kPySylCount = 411;
+static const int kPySylCount = 413;
 
 } // namespace android
 

@@ -84,6 +84,14 @@ inline int combineJung(int a, int b) {
     return -1;
 }
 
+// The vowel a compound one started with, or -1 when it was typed with one key.
+inline int firstJung(int jung) {
+    if (jung >= 9 && jung <= 11)  return 8;    // wa, wae, oe -> o
+    if (jung >= 14 && jung <= 16) return 13;   // weo, we, wi -> u
+    if (jung == 19)               return 18;   // yi -> eu
+    return -1;
+}
+
 // Compose current jongseong with an added consonant's single jongseong index
 // into a compound jongseong, or -1.
 inline int combineJong(int cur, int add) {
@@ -229,7 +237,7 @@ public:
             jong_ = (sp.movedCho >= 0 && sp.remainJong != 0) ? sp.remainJong : 0;
             return true;
         }
-        if (jung_ >= 0) { jung_ = -1; return true; }
+        if (jung_ >= 0) { jung_ = firstJung(jung_); return true; }
         if (cho_ >= 0)  { cho_ = -1;  return true; }
         return false;
     }

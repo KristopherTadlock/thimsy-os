@@ -556,7 +556,7 @@ void NanoMenu::oskSetCandidates() {
 
 void NanoMenu::oskCommitComposing() {
     if (!mOsk.im) return;
-    OskBuffer buf{ &mOskQuery, &mOsk.caret };
+    OskBuffer buf{ &mOskQuery, &mOsk.caret, mOsk.fileName };
     mOsk.im->commitComposing(buf);
     mOsk.im->reset();
     oskSetCandidates();
@@ -564,7 +564,7 @@ void NanoMenu::oskCommitComposing() {
 
 void NanoMenu::oskChooseCandidate(int index) {
     if (!mOskActive || mOsk.closing || !mOsk.im || index < 0 || index >= (int)mOsk.candidates.size()) return;
-    OskBuffer buf{ &mOskQuery, &mOsk.caret };
+    OskBuffer buf{ &mOskQuery, &mOsk.caret, mOsk.fileName };
     mOsk.im->chooseCandidate(index, buf);
     oskSetCandidates();
     mDisplayDirty = true;
@@ -590,7 +590,7 @@ void NanoMenu::oskInsertCp(uint32_t cp) {
         return;
     }
     if (mOsk.im) {
-        OskBuffer buf{ &mOskQuery, &mOsk.caret };
+        OskBuffer buf{ &mOskQuery, &mOsk.caret, mOsk.fileName };
         const bool taken = mOsk.im->onCodepoint(cp, buf);
         oskSetCandidates();   // a digit or a space ends the composing too
         if (taken) {
@@ -620,7 +620,7 @@ void NanoMenu::oskBackspace() {
         return;
     }
     if (mOsk.im) {
-        OskBuffer buf{ &mOskQuery, &mOsk.caret };
+        OskBuffer buf{ &mOskQuery, &mOsk.caret, mOsk.fileName };
         if (mOsk.im->onBackspace(buf)) {
             oskSetCandidates();
             mDisplayDirty = true;

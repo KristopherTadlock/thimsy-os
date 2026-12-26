@@ -90,6 +90,7 @@ struct OskBox {
 struct OskBuffer {
     std::string* text;   // committed buffer (NanoMenu::mOskQuery)
     int*         caret;  // caret byte offset into *text
+    bool         fileName;   // the field names a file: a dot in it starts the extension
 };
 
 struct OskInputMethod {
@@ -176,6 +177,7 @@ struct NanoOskState {
     bool     closing         = false;        // fading out toward hide
     bool     touch           = false;        // the touch keyboard (opened by a touch), not the controller one
     bool     inWizard        = false;        // typing in a setup wizard's field, which draws the text itself
+    bool     fileName        = false;        // the field names a file (OskBuffer); its opener sets it after opening
 
     void resetForOpen() {
         page = PAGE_ABC;
@@ -190,6 +192,7 @@ struct NanoOskState {
         candidates.clear(); candFocus = -1; candFirst = 0; candX.clear(); inCandidateBar = false;
         inAction = false; inLang = false;
         anim = 0.0f; closing = false;
+        fileName = false;
     }
 };
 

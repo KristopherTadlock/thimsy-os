@@ -753,6 +753,7 @@ void NanoMenu::feAction(const std::string& act) {
             feStartOp(FE_OP_RENAME, path, fexp::join(dir, nn));
         });
         mOskPasswordMode = false; mOskPlaintext = true;   // plain text, not masked
+        mOsk.fileName = true;
         mOskQuery = cur; mOsk.caret = (int)mOskQuery.size();
         return;
     }
