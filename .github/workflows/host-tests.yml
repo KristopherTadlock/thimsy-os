@@ -39,6 +39,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0   # test_android_surface.py reads the commits, not only the files
 
       - name: Install the build and test libraries
         run: bash scripts/ci_host_libraries.sh
@@ -86,6 +87,7 @@ jobs:
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
           THIMSY_NEED_JAVA: 1
+          THIMSY_NEED_HISTORY: 1   # the check of the android-surface lines fails, not skips, without the commits
         run: tests/run.sh nano
 
       - name: Linux tests

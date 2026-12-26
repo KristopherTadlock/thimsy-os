@@ -1,20 +1,23 @@
-"""The Android surface (docs/linux/IMPLEMENTATION.md H.1): the fork changes no byte of what Soong
-compiles or installs from nano/ unless a commit says so.
+"""The Android surface (docs/linux/IMPLEMENTATION.md H.1): no commit changes a byte of what Soong
+compiles or installs from nano/ without saying so.
 
 The surface is read from nano/Android.bp at HEAD (nanotree/surface.py: every module's files, the
 headers they include, what the rest of the patch includes from Nano's folder). Every
-path of the patch's Nano block at HEAD or at `git merge-base HEAD nano-144` has its sections
+path of the patch's Nano block at HEAD or at CHECKED_FROM has its sections
 compared, both read from git objects, so no base cache and no baseline file is needed; a difference
 counts when the path is on the surface or is not a file of nano/ at HEAD (deleted, dropped, or never
-committed: nanotree/surface.py surface_diffs). Every difference must come from a commit since the merge base whose message has a line
+committed: nanotree/surface.py surface_diffs). Every difference must come from a commit since then
+whose message has a line
 
-  android-surface: <step id> <what changed> (review: <how it was reviewed>)
+  android-surface: <step, pull request or decision> <what changed> (review: <how it was reviewed>)
 
-and no commit without such a line may have changed a differing path while it was on the surface of
-that commit's tree; a path that reached the patch off the surface and joined it later is covered by
-the annotated commit that put it there (nanotree/surface.py surface_joins, G7-main). Changes nano-144
-made are on both sides of the comparison. Skips without nano/ or without a local nano-144 branch. Fork-only;
-run with
+and no commit without such a line may have changed a differing path, in the patch or in nano/, while it
+was on the surface of that commit's tree or of its parent's (a deleted file); a path that reached the
+patch off the surface and joined it later is covered by the annotated commit that put it there
+(nanotree/surface.py surface_joins, G7-main).
+Skips without nano/, and in a clone without the history back to CHECKED_FROM unless THIMSY_NEED_HISTORY
+is set, as on GitHub.
+The rules themselves are tested on small repositories in test_surface_rules.py. Fork-only; run with
 
   python3 -m unittest discover -s tools/nano-tree/tests -t tools/nano-tree/tests
 """
@@ -37,6 +40,16 @@ from nanotree.surface import (Commit, Repo, blueprint_surface, compute_surface, 
 NANO = os.path.join(ROOT, "nano")
 HAVE = os.path.isdir(NANO) and os.path.isfile(os.path.join(TOOL_DIR, "upstream.json"))
 PREFIX = "frameworks/base/cmds/gammaos-nano/"
+
+# The changes up to this commit are not looked at. Until 2026-12-26 the check compared with nano-144, whose
+# branch GitHub's checkout did not have, so it was skipped there, and about a hundred commits went in
+# without a line it accepts. A pushed commit cannot be given a line later: when this test names one, read
+# what the commit changes on Android, and then move this past it, with a commit that says so: to a commit
+# that contains both the named one and the commit that stands here now. For a commit that came in with
+# another branch that is the merge that joined the two, not the commit itself, which would bring back
+# everything older that its branch lacks. The same after a merge from nano-144, whose commits carry no
+# such line.
+CHECKED_FROM = "e63f6416f150631b4d80938769c372c432f4b08f"
 
 FIXTURE_BP = """
 cc_binary {
@@ -143,29 +156,6 @@ class SurfaceUnit(unittest.TestCase):
                          [("2" * 40, ["X.cpp"]), ("3" * 40, ["Y.cpp"])])
         self.assertEqual(coverage(set(), [bare]), ([], []))
 
-    def test_coverage_wave_step(self):
-        """Migration-wave steps ("W6-boot") mark the surface like plan steps; an unknown prefix does not."""
-        wave = Commit("4" * 40, "Move Z\n\nandroid-surface: W6-boot move of Z (review: color-moved clean)\n",
-                      {"Z.cpp"})
-        other = Commit("5" * 40, "V\n\nandroid-surface: X1 move of V (review: color-moved clean)\n", {"V.cpp"})
-        missing, unannotated = coverage({"Z.cpp", "V.cpp"}, [wave, other])
-        self.assertEqual(missing, ["V.cpp"])
-        self.assertEqual([(c.sha, paths) for c, paths in unannotated], [("5" * 40, ["V.cpp"])])
-
-    def test_wave_step_ids(self):
-        """Wave steps name themselves W<n>-<area>, as the G steps did G<n>."""
-        wave = Commit("4" * 40, "Z\n\nandroid-surface: W8-emu move of Z (review: color-moved clean)\n", {"Z.cpp"})
-        other = Commit("5" * 40, "V\n\nandroid-surface: X1 add V (review: color-moved clean)\n", {"V.cpp"})
-        missing, _ = coverage({"Z.cpp", "V.cpp"}, [wave, other])
-        self.assertEqual(missing, ["V.cpp"])
-
-    def test_review_ids(self):
-        """A commit that works through a pull request's review comments names it, PR<n>."""
-        fix = Commit("4" * 40, "Z\n\nandroid-surface: PR160 bounds in Z (review: same on Android)\n", {"Z.cpp"})
-        other = Commit("5" * 40, "V\n\nandroid-surface: PR V (review: same on Android)\n", {"V.cpp"})
-        missing, _ = coverage({"Z.cpp", "V.cpp"}, [fix, other])
-        self.assertEqual(missing, ["V.cpp"])
-
     def test_surface_joins(self):
         """G7-main: P.cpp reached the patch off the surface (G5) and joined it in an annotated
         commit; Q.cpp joined it in an unannotated one; R.cpp was changed bare while on it."""
@@ -252,31 +242,17 @@ class AndroidSurface(unittest.TestCase):
             self.assertIn("NanoMenuDrmBuffers.cpp", srcs[n], n)
 
     def test_surface_changes_are_marked(self):
-        nano144 = self.repo.rev("nano-144")
-        if nano144 is None:
-            self.skipTest("no local nano-144 branch")
-        mb = self.repo.merge_base("HEAD", nano144)
-        if mb is None:
-            self.skipTest("HEAD and nano-144 have no merge base")
+        base = self.repo.merge_base("HEAD", CHECKED_FROM)
+        if base is None:
+            why = "this clone's history does not reach %s" % CHECKED_FROM[:10]
+            if os.environ.get("THIMSY_NEED_HISTORY"):
+                self.fail(why)
+            self.skipTest(why)
         self.assertIsNotNone(self.head_patch, "no patch at HEAD")
-        head_block = self.repo.block_at("HEAD", self.prefix)
-        base_block = self.repo.block_at(mb, self.prefix)
-        diffs = surface_diffs(head_block, base_block, self.surface, set(self.tree))
-        if not diffs:
-            return
-        commits = self.repo.surface_commits(mb, "HEAD", self.prefix, diffs)
-        missing, unannotated = coverage(diffs, commits)
-        if missing or unannotated:
-            missing, unannotated = surface_joins(missing, unannotated, commits,
-                                                 lambda sha: self.repo.surface_at(sha, self.prefix))
-        msg = []
-        for p in missing:
-            msg.append("%s differs from nano-144 (merge base %s) and no commit with an android-surface "
-                       "line changed it" % (p, mb[:10]))
-        for c, paths in unannotated:
-            msg.append("commit %s (%s) changed %s without an 'android-surface: <step> ... (review: ...)' "
-                       "line" % (c.sha[:10], c.subject, ", ".join(paths[:5])))
-        self.assertFalse(msg, "Android-surface changes not marked (IMPLEMENTATION.md H.1):\n  " + "\n  ".join(msg))
+        wrong = self.repo.unmarked(base, "HEAD", self.prefix, self.surface, set(self.tree))
+        self.assertFalse(wrong, "Android-surface changes not marked 'android-surface: <id> <what changed> (review: "
+                                "<how>)' (IMPLEMENTATION.md H.1; for a commit already pushed, see CHECKED_FROM):\n  "
+                                + "\n  ".join(wrong))
 
 
 if __name__ == "__main__":

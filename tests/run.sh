@@ -59,6 +59,8 @@
 # against real servers (Ubuntu's apache2-bin and proftpd-core); without it that test is skipped.
 # THIMSY_NEED_NANO_BASE=1 (as on GitHub) fails gammapad's tests where a file of its base is missing
 # (tools/nano-tree/nano_tree.py fetch gets them); without it those tests are skipped.
+# THIMSY_NEED_HISTORY=1 (as on GitHub) fails nano where the clone lacks the commits that
+# test_android_surface.py reads (a shallow clone); without it that test is skipped.
 # THIMSY_PYTHON picks the interpreter of the nano and linux modes (default python3; "py -3.12" on
 # Windows).
 # AOSP=<tree>, THIMSY_TEST_AOSP=1, AOSP_GIT=<checkout>, THIMSY_REQUIRE_AOSP=1: the AOSP tree some tests read, see below.
