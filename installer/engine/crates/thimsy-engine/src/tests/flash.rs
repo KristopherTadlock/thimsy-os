@@ -179,9 +179,39 @@ fn unlock_routes() {
     let c = Catalog::bundled().unwrap();
     let rep =
         crate::events::Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
-    let err = flash::unlock(&c, "anbernic-rg-cube", &rep).unwrap_err();
+    let opts = |device: &str, host: crate::host::Host| crate::unlock::UnlockOptions {
+        device: device.into(),
+        host,
+        workspace: None,
+        consent_erase: false,
+        identity: None,
+        lock_state: crate::unlock::LockState::Unknown,
+        component_dir: None,
+        dry_run: false,
+    };
+    // The Cube's automated SPD unlock is Windows-only: elsewhere guided.
+    let err = crate::unlock::unlock(
+        &c,
+        &opts("anbernic-rg-cube", crate::host::Host::Linux),
+        &rep,
+    )
+    .unwrap_err();
     assert_eq!(crate::error::code_of(&err).0, crate::Code::UnlockGuided);
-    flash::unlock(&c, "anbernic-rg557", &rep).unwrap(); // route none
+    // Siblings stay guided everywhere until validated.
+    let err = crate::unlock::unlock(
+        &c,
+        &opts("anbernic-rg556", crate::host::Host::Windows),
+        &rep,
+    )
+    .unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, crate::Code::UnlockGuided);
+    // Route none needs nothing.
+    crate::unlock::unlock(
+        &c,
+        &opts("anbernic-rg557", crate::host::Host::Windows),
+        &rep,
+    )
+    .unwrap();
 }
 
 #[test]

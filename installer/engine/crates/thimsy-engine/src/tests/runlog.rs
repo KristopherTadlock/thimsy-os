@@ -159,6 +159,12 @@ fn where_each_command_logs() {
     // No workspace: the per-user folder.
     let u = t(Command::Unlock {
         device: "anbernic-rg-cube".into(),
+        workspace: None,
+        consent_erase: false,
+        identity: None,
+        lock_state: "unknown".into(),
+        component_dir: None,
+        dry_run: false,
     })
     .unwrap();
     assert_eq!(u.dir, Some(user.clone()));

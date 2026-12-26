@@ -28,6 +28,7 @@ pub mod package;
 pub mod resolve;
 pub mod runlog;
 pub mod tools;
+pub mod unlock;
 pub mod util;
 
 #[cfg(test)]

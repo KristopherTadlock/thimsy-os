@@ -11,6 +11,11 @@ pub struct Seen {
     pub mode: String,
     pub device: Option<String>,
     pub label: String,
+    /// USB serial number string, when the device reports one without
+    /// being opened. Download-mode IDs are shared across a chip family,
+    /// so this (when present) is what an irreversible step binds to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serial: Option<String>,
 }
 
 /// Generic modes we recognise even without a catalog match.
@@ -24,6 +29,16 @@ const GENERIC: &[(u16, u16, &str, &str)] = &[
 ];
 
 pub fn classify(cat: &Catalog, vid: u16, pid: u16, product: Option<&str>) -> Option<Seen> {
+    classify_serial(cat, vid, pid, product, None)
+}
+
+pub fn classify_serial(
+    cat: &Catalog,
+    vid: u16,
+    pid: u16,
+    product: Option<&str>,
+    serial: Option<&str>,
+) -> Option<Seen> {
     let vidpid = format!("{vid:04x}:{pid:04x}");
     // Flashing-mode IDs are shared by every device on a chip family, so only
     // name the device when exactly one catalog entry uses the ID.
@@ -45,6 +60,7 @@ pub fn classify(cat: &Catalog, vid: u16, pid: u16, product: Option<&str>) -> Opt
             mode: u.mode.clone(),
             device,
             label: u.label.clone(),
+            serial: serial.map(str::to_string),
         });
     }
     for d in &cat.devices {
@@ -55,6 +71,7 @@ pub fn classify(cat: &Catalog, vid: u16, pid: u16, product: Option<&str>) -> Opt
                     mode: "adb".into(),
                     device: Some(d.id.clone()),
                     label: format!("{} (Android)", d.name),
+                    serial: serial.map(str::to_string),
                 });
             }
         }
@@ -67,11 +84,13 @@ pub fn classify(cat: &Catalog, vid: u16, pid: u16, product: Option<&str>) -> Opt
             mode: g.2.into(),
             device: None,
             label: g.3.into(),
+            serial: serial.map(str::to_string),
         })
 }
 
-/// (vendor ID, product ID, product string) of a connected USB device.
-pub type UsbDevice = (u16, u16, Option<String>);
+/// (vendor ID, product ID, product string, serial string) of a
+/// connected USB device.
+pub type UsbDevice = (u16, u16, Option<String>, Option<String>);
 
 /// Every USB device connected.
 fn list() -> Result<Vec<UsbDevice>> {
@@ -85,6 +104,7 @@ fn list() -> Result<Vec<UsbDevice>> {
                 i.vendor_id(),
                 i.product_id(),
                 i.product_string().map(str::to_string),
+                i.serial_number().map(str::to_string),
             )
         })
         .collect())
@@ -93,18 +113,35 @@ fn list() -> Result<Vec<UsbDevice>> {
 /// (vendor ID, product ID) of every USB device connected, whether or not
 /// this user may open it.
 pub fn scan_ids() -> Result<Vec<(u16, u16)>> {
-    Ok(list()?.into_iter().map(|(v, p, _)| (v, p)).collect())
+    Ok(list()?.into_iter().map(|(v, p, _, _)| (v, p)).collect())
 }
 
 pub fn scan(cat: &Catalog) -> Result<Vec<Seen>> {
     let mut out = Vec::new();
-    for (vid, pid, product) in list()? {
-        if let Some(s) = classify(cat, vid, pid, product.as_deref()) {
+    for (vid, pid, product, serial) in list()? {
+        if let Some(s) = classify_serial(cat, vid, pid, product.as_deref(), serial.as_deref()) {
             out.push(s);
         }
     }
     out.sort_by(|a, b| a.vidpid.cmp(&b.vidpid));
     Ok(out)
+}
+
+/// Connected devices in `d`'s download mode (by USB ID; the ID is shared
+/// across the chip family, so callers that act irreversibly also check
+/// how many there are and bind to the serial when one is reported).
+pub fn seen_download(cat: &Catalog, d: &crate::catalog::Device) -> Result<Vec<Seen>> {
+    let ids: Vec<String> = d
+        .identify
+        .usb
+        .iter()
+        .filter(|u| u.mode == "download")
+        .map(|u| format!("{:04x}:{:04x}", u.vid, u.pid))
+        .collect();
+    Ok(scan(cat)?
+        .into_iter()
+        .filter(|s| s.mode == "download" && ids.contains(&s.vidpid))
+        .collect())
 }
 
 #[cfg(not(test))]

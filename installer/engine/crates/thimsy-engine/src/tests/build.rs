@@ -992,7 +992,7 @@ fn flash_checks_the_image_the_device_and_the_backups() {
     // stays short: each run's file is kept, marked incomplete.
     // The device is still in download mode's loader after the first run:
     // the second waits until it's gone and back.
-    let cube = (0x1782u16, 0x4d00u16, None::<String>);
+    let cube = (0x1782u16, 0x4d00u16, None::<String>, None::<String>);
     let restarts = || {
         crate::detect::test::SCANS.with(|s| {
             *s.borrow_mut() = [vec![cube.clone()], vec![cube.clone()], vec![]].into();
@@ -1294,7 +1294,8 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     assert!(hint.unwrap().contains("Repeat the download-mode steps"));
     assert!(!format!("{err:#}").contains("still recoverable"), "{err:#}");
     // On Linux, with the device connected but not openable: USB access.
-    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![(0x1782, 0x4d00, None)]));
+    crate::detect::test::DEVICES
+        .with(|d| *d.borrow_mut() = Some(vec![(0x1782, 0x4d00, None, None)]));
     let (rep, _) = quiet();
     let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
     let (code, hint) = crate::error::code_of(&err);

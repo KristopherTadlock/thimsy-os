@@ -119,10 +119,35 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Unlock the bootloader (devices with an automated unlock).
+    /// Unlock the bootloader (devices with an automated unlock). The
+    /// Unisoc T820 unlock prompts through the plug-in sequence over the
+    /// same USB driver as flashing, and erases the device: it needs
+    /// --consent-erase, --identity, --lock-state locked, --workspace and
+    /// --component-dir (the folder holding the external unlock tool).
     Unlock {
         #[arg(long)]
         device: String,
+        /// Install workspace (the SPD unlock holds its lock, like flash).
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        /// Confirm unlocking erases this device (and it will show an
+        /// unlocked warning at every start-up).
+        #[arg(long)]
+        consent_erase: bool,
+        /// Who the consent is for: the USB serial when known, else the
+        /// device name as shown.
+        #[arg(long)]
+        identity: Option<String>,
+        /// locked, unlocked or unknown, as established before running.
+        /// Unknown refuses: unlocking an unlocked device erases it again.
+        #[arg(long, value_parser = ["locked", "unlocked", "unknown"], default_value = "unknown")]
+        lock_state: String,
+        /// Folder holding the external SPD unlock tool, chosen by you.
+        #[arg(long)]
+        component_dir: Option<PathBuf>,
+        /// Show the unlock tool command line without running it.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// USB driver (Windows) or USB access (Linux) status / install.
     Drivers {
@@ -324,7 +349,23 @@ fn main() {
         Cmd::Detect { watch } => cli::Command::Detect { watch },
         Cmd::Prepare { job, mode } => cli::Command::Prepare { job, mode },
         Cmd::Flash { job, mode, dry_run } => cli::Command::Flash { job, mode, dry_run },
-        Cmd::Unlock { device } => cli::Command::Unlock { device },
+        Cmd::Unlock {
+            device,
+            workspace,
+            consent_erase,
+            identity,
+            lock_state,
+            component_dir,
+            dry_run,
+        } => cli::Command::Unlock {
+            device,
+            workspace,
+            consent_erase,
+            identity,
+            lock_state,
+            component_dir,
+            dry_run,
+        },
         Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },
     };
     let code = cli::run(&g, cmd, &rep, &mut print);
