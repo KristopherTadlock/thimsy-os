@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -208,6 +210,237 @@ TEST(ButtonMapNavTouch, ACancelledDrag) {
     nav.touchDown(5, 5, 50);   // outside the panel, and cancelled
     nav.touchCancel();
     EXPECT_EQ(NavAction::kNone, nav.touchUp(60));
+}
+
+namespace {
+
+// A console's drawing under its title, then the hotkeys: the drawing fills most of the first page.
+NavModel drawing() {
+    NavModel m = tenRows();
+    m.itemY = {0, 30, 430, 460, 490, 520, 550};
+    m.itemH = {30, 400, 30, 30, 30, 30, 30};
+    m.sections = {0, 2};
+    m.viewH = 440;
+    return m;
+}
+
+// Ticks until the content stands, 16 ms a frame; the biggest step of one frame.
+float untilItStands(Nav* nav, int64_t from) {
+    float most = 0;
+    for (int64_t t = from + 16; t < from + 10000; t += 16) {
+        const float was = nav->scroll();
+        const bool on = nav->tick(t);
+        most = std::max(most, std::fabs(nav->scroll() - was));
+        if (!on) break;
+    }
+    EXPECT_FALSE(nav->moving());
+    return most;
+}
+
+// A slow drag up by px, held still before the lift.
+void dragUp(Nav* nav, float px) {
+    nav->touchDown(300, 400, 0);
+    nav->touchMove(300, 388, 20);
+    nav->touchMove(300, 388 - px, 1000);
+}
+
+}  // namespace
+
+// Let go with the drawing cut by the body's edge, it was hidden and the panel left blank: at rest only whole
+// items show. The content glides to the nearest item, and is drawn cut until it is there.
+TEST(ButtonMapNavRest, ADragNeverLeavesTheDrawingHidden) {
+    Nav nav;
+    nav.setModel(drawing());
+    dragUp(&nav, 200);
+    EXPECT_EQ(200.0f, nav.scroll());
+    EXPECT_TRUE(nav.moving());
+    EXPECT_EQ(NavAction::kNone, nav.touchUp(2000));
+    EXPECT_FALSE(nav.flinging());
+    EXPECT_TRUE(nav.moving());
+    EXPECT_LT(untilItStands(&nav, 2000), 25.0f);   // a glide, not a jump
+    EXPECT_EQ(30.0f, nav.scroll());
+    nav.scrollTo(0);
+    dragUp(&nav, 260);
+    nav.touchUp(2000);
+    untilItStands(&nav, 2000);
+    EXPECT_EQ(430.0f, nav.scroll());   // nearer to the hotkeys
+}
+
+// A flick coasts to an item too, the one its speed reaches.
+TEST(ButtonMapNavRest, AFlickStopsAtAnItem) {
+    Nav nav;
+    nav.setModel(drawing());
+    nav.touchDown(300, 400, 0);
+    nav.touchMove(300, 380, 16);
+    nav.touchMove(300, 340, 32);
+    nav.touchUp(40);
+    ASSERT_TRUE(nav.flinging());
+    untilItStands(&nav, 40);
+    EXPECT_EQ(430.0f, nav.scroll());
+    NavModel m = tenRows();
+    for (int i = 10; i < 40; i++) { m.itemY.push_back(i * 30); m.itemH.push_back(30); }
+    nav.setModel(m);
+    nav.scrollTo(0);
+    nav.touchDown(300, 400, 0);
+    nav.touchMove(300, 380, 20);
+    nav.touchMove(300, 360, 40);   // 1 px per ms
+    nav.touchUp(45);
+    untilItStands(&nav, 45);
+    EXPECT_EQ(330.0f, nav.scroll());   // 20 dragged and 325 to coast: row 11 at 330 is the nearest
+}
+
+// A finger that stops the coasting: the content stays where it was caught and is drawn, taps nothing, and
+// goes on to an item when the finger lifts.
+TEST(ButtonMapNavRest, AFingerCatchesTheFlick) {
+    Nav nav;
+    nav.setModel(drawing());
+    nav.touchDown(300, 400, 0);
+    nav.touchMove(300, 380, 16);
+    nav.touchMove(300, 340, 32);
+    nav.touchUp(40);
+    nav.tick(56);
+    nav.touchDown(5, 5, 60);   // outside the panel
+    const float caught = nav.scroll();
+    EXPECT_GT(caught, 40.0f);
+    EXPECT_LT(caught, 100.0f);
+    EXPECT_FALSE(nav.flinging());
+    EXPECT_TRUE(nav.moving());
+    EXPECT_FALSE(nav.tick(76));
+    EXPECT_EQ(NavAction::kNone, nav.touchUp(500));
+    untilItStands(&nav, 500);
+    EXPECT_EQ(30.0f, nav.scroll());
+}
+
+// The touch taken away in the middle of a drag (a second finger, a pop-up): the content still ends at an item.
+TEST(ButtonMapNavRest, ACancelledDragEndsAtAnItem) {
+    Nav nav;
+    nav.setModel(drawing());
+    dragUp(&nav, 100);
+    EXPECT_TRUE(nav.touching());
+    nav.touchCancel();
+    EXPECT_FALSE(nav.touching());
+    EXPECT_TRUE(nav.moving());
+    untilItStands(&nav, 5000);
+    EXPECT_EQ(30.0f, nav.scroll());
+}
+
+// An item taller than the body is drawn cut, so the view rests anywhere inside it: its middle can be read.
+TEST(ButtonMapNavRest, InsideATallItemItStaysWhereItIsLeft) {
+    NavModel m = tenRows();
+    m.itemY = {0, 30, 60};
+    m.itemH = {30, 30, 250};
+    Nav nav;
+    nav.setModel(m);
+    dragUp(&nav, 130);
+    nav.touchUp(2000);
+    EXPECT_FALSE(nav.moving());
+    EXPECT_EQ(130.0f, nav.scroll());
+}
+
+// The table for the drawing, edit mode or a turned screen under a coasting flick: the new view does not coast.
+TEST(ButtonMapNavRest, AFlickEndsWithItsView) {
+    Nav nav;
+    nav.setModel(tenRows());
+    nav.touchDown(300, 400, 0);
+    nav.touchMove(300, 380, 16);
+    nav.touchMove(300, 360, 32);
+    nav.touchUp(40);
+    ASSERT_TRUE(nav.flinging());
+    nav.setModel(drawing());
+    nav.scrollTo(0);
+    EXPECT_FALSE(nav.moving());
+    EXPECT_FALSE(nav.tick(56));
+    EXPECT_EQ(0.0f, nav.scroll());
+}
+
+// Turned or resized: the same scroll can lie inside the drawing of the new layout.
+TEST(ButtonMapNavRest, ANewLayoutIsShownFromAnItem) {
+    Nav nav;
+    nav.setModel(tenRows());
+    nav.scrollTo(180);
+    nav.setModel(drawing());
+    EXPECT_EQ(30.0f, nav.scroll());
+    // The same layout set again keeps the edit mode's place, its row at the body's bottom edge.
+    nav.setModel(tenRows());
+    nav.scrollTo(50);
+    nav.setModel(tenRows());
+    EXPECT_EQ(50.0f, nav.scroll());
+}
+
+// A press during a flick takes over: one move, no coasting after it, and never between two items.
+TEST(ButtonMapNavRest, AButtonStopsAFlick) {
+    for (const NavAction a : {NavAction::kLineUp, NavAction::kLineDown, NavAction::kPageUp, NavAction::kPageDown,
+                              NavAction::kPrevSection, NavAction::kNextSection}) {
+        Nav nav;
+        nav.setModel(tenRows());
+        nav.touchDown(300, 400, 0);
+        nav.touchMove(300, 380, 16);
+        nav.touchMove(300, 355, 32);
+        nav.touchUp(40);
+        ASSERT_TRUE(nav.flinging());
+        nav.tick(50);
+        nav.apply(a);
+        EXPECT_FALSE(nav.moving()) << (int)a;
+        const float at = nav.scroll();
+        EXPECT_EQ(0.0f, std::fmod(at, 30.0f)) << (int)a;
+        EXPECT_FALSE(nav.tick(66)) << (int)a;
+        EXPECT_EQ(at, nav.scroll()) << (int)a;
+    }
+}
+
+// Drawing the map takes a while, so the finger's reports come in lots, all read in the same moment: five of
+// 8 px every 40 ms is 1 px per ms. Only the first of a lot counted, against the last of the one before (0.2,
+// too slow for a flick).
+TEST(ButtonMapNavTouch, AFlickReadInLots) {
+    NavModel m = tenRows();
+    for (int i = 10; i < 100; i++) { m.itemY.push_back(i * 30); m.itemH.push_back(30); }
+    Nav nav;
+    nav.setModel(m);
+    float y = 900;
+    nav.touchDown(300, y, 0);
+    for (int frame = 1; frame <= 4; frame++)
+        for (int i = 0; i < 5; i++) nav.touchMove(300, y -= 8, frame * 40);
+    nav.touchUp(162);
+    ASSERT_TRUE(nav.flinging());
+    const float from = nav.scroll();
+    untilItStands(&nav, 162);
+    EXPECT_GT(nav.scroll() - from, 270.0f);
+    EXPECT_LT(nav.scroll() - from, 360.0f);
+}
+
+// A quick flick is two or three reports long: the one that made it a drag counts.
+TEST(ButtonMapNavTouch, AShortFlick) {
+    Nav nav;
+    nav.setModel(tenRows());
+    nav.touchDown(300, 300, 0);
+    nav.touchMove(300, 280, 20);
+    nav.touchUp(30);
+    EXPECT_TRUE(nav.flinging());
+    // A tap that slid a little, slowly: nothing.
+    nav.scrollTo(0);
+    nav.touchDown(300, 300, 1000);
+    nav.touchMove(300, 288, 1100);
+    nav.touchUp(1110);
+    EXPECT_FALSE(nav.moving());
+    EXPECT_EQ(0.0f, nav.scroll());
+}
+
+// A thumb's drag begins across and goes on up: it scrolls, and is no swipe to another section at the lift.
+TEST(ButtonMapNavTouch, ADragThatBeganAcross) {
+    NavModel m = tenRows();
+    m.sections = {0, 5};
+    Nav nav;
+    nav.setModel(m);
+    nav.touchDown(300, 300, 0);
+    nav.touchMove(312, 295, 10);
+    EXPECT_FALSE(nav.dragging());
+    nav.touchMove(315, 270, 20);   // the drag starts here
+    EXPECT_TRUE(nav.dragging());
+    EXPECT_EQ(0.0f, nav.scroll());
+    nav.touchMove(345, 210, 1000);   // 45 px across in all, past swipeMin
+    EXPECT_EQ(60.0f, nav.scroll());
+    EXPECT_EQ(NavAction::kNone, nav.touchUp(2000));
+    EXPECT_EQ(60.0f, nav.scroll());
 }
 
 // The stick held down and right: a thumb's wobble of a few degrees round the diagonal is not a new push. A
