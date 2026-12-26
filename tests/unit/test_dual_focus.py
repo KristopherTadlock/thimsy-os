@@ -10,6 +10,9 @@ overlay rises. The decisions run on the host in tests/unit/test_nano_rescue.py (
 DualFocus.*); this file pins the wiring a host build cannot run: every raise path asks the decision,
 the pad is dropped only for a touch-only menu, the chord keys stay Nano's, and a single screen is as before.
 """
+import os
+
+from tests import util
 from tests.unit import test_dual_screen as dual
 
 NANO = dual.NANO
@@ -44,7 +47,6 @@ class DualFocus(dual.Sections):
 
     def test_overlay_show_asks_the_decision_before_it_drops_input_or_freezes(self):
         show = dual.function(self.left(OVERLAY), "void NanoMenu::overlayShow() {")
-        self.assertIn("overlaypause::raiseTreatment(kind, mRaiseFocus.kind, dualGameOnMain(), !mPromptToSecond, secondPad)", show)
         # Review 49: the panel's surfaces are made before the decision (a parked overlay has none yet).
         self.assertLess(show.index("if (mDualPanel && mSecondaryEglSurfaces.empty()) setupSecondaryEglSurfaces();"),
                         show.index("overlaypause::raiseTreatment("))
@@ -67,7 +69,7 @@ class DualFocus(dual.Sections):
         self.assertIn("overlayMenuRaised(overlaypause::raiseKindForSummon(overlayraise::kSummonQuickMenu))",
                       self.left(PROMPT))
         raised = dual.function(text, "void NanoMenu::overlayMenuRaised(overlaypause::RaiseKind kind) {")
-        self.assertIn("overlaypause::raiseTreatment(kind, mRaiseFocus.kind, dualGameOnMain(), true, secondPad)", raised)
+        self.assertIn("overlaypause::raiseTreatment(", raised)
         # Over a touch-only menu a menu that needs the pad (the controller view) takes the pad back.
         self.assertIn('if (mDualTouchOnly) property_set("sys.gammaos.nano.drop_input", "1");', raised)
         # A refused move re-freezes the app only for a menu that froze it.
@@ -389,3 +391,36 @@ class ControllerNeverOnTheSecondScreen(dual.Sections):
         self.assertIn("static int afterUserAction(int owner, boolean dual, int displayId, boolean eligible,", owner)
         self.assertNotIn("controllerDisplay", owner)
         self.assertIn('gammaosImeUserAction(displayId, "touch");', self.left(dual.REL_WMS))
+
+
+class OverThePhotoPicker(util.TestCase):
+    """Android's photo picker is MediaProvider's: nothing to suspend or close (Focus kind None), but the menu
+    goes over it as over an app (NanoFocus.h shownKind; the rule itself is NanoFocus_test.cpp's). Read from
+    nano/ itself, not the patch made from it."""
+
+    def body(self, file, signature):
+        return dual.function(util.slurp(os.path.join(util.ROOT, "nano", file), text=True), signature)
+
+    def test_the_raise_is_over_it_not_nanos_home(self):
+        show = self.body("NanoMenuOverlay.cpp", "void NanoMenu::overlayShow() {")
+        self.assertIn('bool appBehind = property_get_bool("sys.gammaos.nano.app_launched", false) ||\n'
+                      '                         (mRaiseFocus.shownKind() != nanofocus::FocusKind::None && '
+                      'strcmp(wp, "1") != 0);', show)
+
+    def test_in_dual_screen_the_menu_is_touch_only_over_it(self):
+        show = self.body("NanoMenuOverlay.cpp", "void NanoMenu::overlayShow() {")
+        self.assertIn("overlaypause::raiseTreatment(kind, mRaiseFocus.shownKind(), dualGameOnMain(), "
+                      "!mPromptToSecond, secondPad)", show)
+        raised = self.body("NanoMenuOverlay.cpp", "void NanoMenu::overlayMenuRaised(overlaypause::RaiseKind kind) {")
+        self.assertIn("overlaypause::raiseTreatment(kind, mRaiseFocus.shownKind(), dualGameOnMain(), true, secondPad)",
+                      raised)
+        self.assertIn("mRaiseFocus.storageUi ||",
+                      self.body("NanoMenuOverlay.cpp", "bool NanoMenu::dualGameBehind() const {"))
+        # The hold asks what may be suspended, never what is shown.
+        for body in (show, raised):
+            self.assertIn("mOverlayWallpaper, kind, mRaiseFocus.kind))", body)
+
+    def test_home_held_over_it_goes_home(self):
+        behind = self.body("NanoMenuPS3Menu.cpp", "bool NanoMenu::quickAppBehind() const {")
+        self.assertIn("const nanofocus::FocusKind shown = mRaiseFocus.shownKind();", behind)
+        self.assertIn("quickAppBehind()", self.body("NanoMenuInput.cpp", "void NanoMenu::functionHomeHeld() {"))

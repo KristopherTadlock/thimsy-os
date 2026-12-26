@@ -156,6 +156,7 @@ void Core::tick() {
     }
 
     if (mShown) {
+        followOverlay(now, in, hb);
         // The menu's first frame never reached the screen: SurfaceFlinger is stuck too. Keep taking
         // input with the same layout (A, Right, A still closes the app).
         if (!mBlind && mPostedMs != 0 && mSurface.presentedFrames() == mPresentedAtPost &&
@@ -224,6 +225,9 @@ void Core::open(Verdict why, const Inputs& in) {
     mShown = true;
     mBlind = false;
     mOpenedMs = mClock.nowMs();
+    // An overlay that has just died may not have been noticed by system_server yet (followOverlay).
+    mOverlayPid = in.overlayAlive ? mEnv.heartbeat().pid : 0;
+    if (!in.overlayAlive && mSuspended) mSuspendAgainMs = mOpenedMs + kOverlayGoneMs;
     layoutAndTexts();
     mSurface.show(true);
     paint(true, -1);
@@ -240,6 +244,19 @@ void Core::suspendApp() {
     else if (r != CallResult::Ok) mActions.log("nano-rescue: suspend did not take effect");
     const int64_t delay = r == CallResult::Failed ? overlaypause::suspendRetryDelayMs(mSuspendTry++) : -1;
     mSuspendAgainMs = delay < 0 ? 0 : mClock.nowMs() + delay;
+}
+
+// The overlay may have suspended the same app before it got stuck, and system_server resumes what a
+// process suspended when that process dies, whoever else suspended it (NanoAppSuspendPolicy.Registry):
+// the game would play on unseen under this menu. So once the overlay's process has ended, the suspend is
+// sent again, late enough for that resume to have been carried out. On an app still frozen it changes
+// nothing.
+void Core::followOverlay(int64_t now, const Inputs& in, const nanorescue::Snapshot& hb) {
+    const uint32_t pid = in.overlayAlive ? hb.pid : 0;
+    if (pid == mOverlayPid) return;
+    const bool ended = mOverlayPid != 0;
+    mOverlayPid = pid;
+    if (ended && mSuspended) mSuspendAgainMs = now + kOverlayGoneMs;
 }
 
 void Core::layoutAndTexts() {

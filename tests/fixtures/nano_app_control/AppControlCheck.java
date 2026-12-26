@@ -347,6 +347,7 @@ public final class AppControlCheck {
             expect(h.begin("g"), "older S1 begins");
             expect(h.begin("g"), "newer S2 begins");
             expect(h.end("g", true), "S2 froze it");
+            expect(h.frozen("g", false), "S1 is still under way: counted, not just noted");
             expect(h.end("g", true), "S1 ends SUPERSEDED while S2 holds it frozen: frozen, not thawed");
             expect(!h.frozen("g", false), "resumed: thawed");
         });

@@ -1232,6 +1232,24 @@ TEST(DualFocus, APopUpTheGameDidNotAskForIsTouchOnlyOnTheSecondScreen) {
     EXPECT_TRUE(raiseTreatment(RaiseKind::Prompt, FocusKind::None, true, false).readPad);
 }
 
+TEST(DualFocus, OverThePhotoPickerTheMenusAreTouchOnlyAndNothingIsHeld) {
+    // An app on the main screen opened Android's photo picker: the menu is on the second screen for touch,
+    // the picker keeps the controller, and its process is never held, on one screen or two.
+    android::nanofocus::FocusInputs in;
+    in.fgPkg = "com.google.android.providers.media.module";
+    const android::nanofocus::Focus f = android::nanofocus::resolve(in);
+    for (RaiseKind k : {RaiseKind::QuickMenu, RaiseKind::Applications, RaiseKind::PowerHold}) {
+        const Treatment dual = raiseTreatment(k, f.shownKind(), true);
+        EXPECT_FALSE(dual.freeze);
+        EXPECT_FALSE(dual.dropInput);
+        EXPECT_FALSE(dual.readPad);
+        const Treatment single = raiseTreatment(k, f.shownKind(), false);
+        EXPECT_TRUE(single.dropInput);
+        EXPECT_TRUE(single.readPad);
+    }
+    for (RaiseKind k : kAllKinds) EXPECT_FALSE(raiseHolds(true, false, k, f.kind));   // what the hold asks
+}
+
 TEST(DualFocus, DualScreenWithNoGameIsAsBefore) {
     // No app with focus: the menu is Nano's home (nothing to leave the pad to), so Nano reads the pad and
     // nothing freezes. Reaching the Quick Menu never depends on a touch alone (R1).

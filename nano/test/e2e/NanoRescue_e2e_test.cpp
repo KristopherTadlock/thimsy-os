@@ -1682,6 +1682,36 @@ TEST(RescueE2E, ASuspendThatFrozeNothingIsAskedAgainWhileTheMenuIsUp) {
     }
 }
 
+TEST(RescueE2E, AnOverlayThatDiesUnderTheMenuDoesNotLeaveTheGameRunning) {
+    // The overlay had suspended the game and got stuck, and nano-rescue suspended it too. The overlay's
+    // process then ends: system_server resumes the game for it, so it is suspended again, once.
+    Rig rig;
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(850);
+    ASSERT_TRUE(rig.core.shown());
+    rig.run(3000);
+    EXPECT_EQ(rig.actions.suspended.size(), 1u);
+    rig.env.in.overlayAlive = false;
+    rig.run(nanorescuecore::kOverlayGoneMs + 50);
+    EXPECT_EQ(rig.actions.suspended.size(), 2u);
+    // init starts the overlay again under the menu: nothing more to do.
+    rig.overlay.hb->pid.store(deadPid());
+    rig.env.in.overlayAlive = true;
+    rig.run(3000);
+    EXPECT_EQ(rig.actions.suspended.size(), 2u);
+    rig.core.key(Key::B);
+    EXPECT_EQ(rig.actions.resumed.size(), 1u);
+    // Dead just before the menu opened: the same, as system_server may hear of it after the suspend.
+    Rig dead;
+    dead.env.in.overlayAlive = false;
+    dead.summon();
+    ASSERT_TRUE(dead.core.shown());
+    EXPECT_EQ(dead.actions.suspended.size(), 1u);
+    dead.run(3000);
+    EXPECT_EQ(dead.actions.suspended.size(), 2u);
+}
+
 TEST(RescueE2E, OverAndroidsSettingsResumeGoesBackToThem) {
     // A system app: system_server neither freezes nor closes it. A close leaves the menu up and kills
     // nothing another way, and Resume shows Settings again, not Nano's home. Whether they run is
