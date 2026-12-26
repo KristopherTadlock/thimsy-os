@@ -293,7 +293,7 @@ TEST(DsLayoutChoices, TheCycles) {
     EXPECT_EQ(gameValue(c, Console::kDs, k, Item::kSwap), "On");
     cycleGame(&c, Console::kDs, k, Item::kSwap);
     EXPECT_EQ(gameValue(c, Console::kDs, k, Item::kSwap), "System Default");
-    EXPECT_EQ(c.games.count(k), 0u);   // nothing of its own left
+    EXPECT_FALSE(c.games[k].hasProfile || c.games[k].hasSwap);   // nothing of its own left but the pick
     for (int i = 0; i < 7; i++) cycleGame(&c, Console::kDs, k, Item::kLayout);
     EXPECT_EQ(gameValue(c, Console::kDs, k, Item::kLayout), "Emulator's Own");
     cycleGame(&c, Console::kDs, k, Item::kLayout);
@@ -2342,4 +2342,87 @@ TEST(DsLayoutVersion, NoAnswerIsNotKnown) {
     EXPECT_EQ(listedVersionCode("cmd: Can't find service: package\n", kMelonPkg), -1);
     EXPECT_EQ(listedVersionCode("package:me.magnum.melondualds versionCode:", kMelonPkg), -1);
     EXPECT_EQ(listedVersionCode("package:me.magnum.melondualds versionCode:41", kMelonPkg), 41);
+}
+
+// A game set back to System Default is a pick for that game alone: nothing was picked for the system or for
+// another game, also after the file was saved and read again.
+TEST(DsLayoutChoices, AGameBackAtSystemDefaultIsItsOwnPick) {
+    const std::string a = "/sdcard/a.nds", b = "/sdcard/b.nds";
+    Choices c;
+    cycleSystem(&c, Console::kDs, Item::kLayout);                            // Single, pick 1
+    for (int i = 0; i < 3; i++) cycleGame(&c, Console::kDs, a, Item::kSwap);   // Off, On, System Default: pick 4
+    for (int saved = 0; saved < 2; saved++) {
+        SCOPED_TRACE(saved ? "read from the file" : "as picked");
+        EXPECT_EQ(gameValue(c, Console::kDs, a, Item::kLayout), "System Default");
+        EXPECT_EQ(gameValue(c, Console::kDs, a, Item::kSwap), "System Default");
+        const Resolved ra = resolve(c, Console::kDs, a);
+        EXPECT_EQ(ra.profile, Profile::kSingle);   // the system's
+        EXPECT_FALSE(ra.fromGame);
+        EXPECT_EQ(ra.picked, 4);
+        EXPECT_EQ(resolve(c, Console::kDs, b).picked, 1);
+        EXPECT_EQ(resolve(c, Console::kDs, "").picked, 1);
+        Choices back;
+        ASSERT_TRUE(parseChoices(choicesText(c), &back));
+        c = back;
+    }
+}
+
+namespace {
+
+// SeedlessDS with two games, and a screen the user moved in it (its settings hold no other copy of that).
+struct TwoGames : World {
+    const std::string a = "/data/media/0/ROMs/nds/A.nds", b = "/data/media/0/ROMs/nds/B.nds";
+    const std::string ctrl = p.seedlessData + "/shared_prefs/ctrl_layout.xml";
+    TwoGames() : World(kSeedlessPkg) {}
+    Ran launch(const std::string& rom) {
+        p.romPath = rom;
+        return run(p).ran;
+    }
+    void pickFor(const std::string& rom, Item item, int presses) {
+        Choices c = loadChoices(p.choicesFile);
+        for (int i = 0; i < presses; i++) cycleGame(&c, Console::kDs, romKey(rom), item);
+        saveChoices(p.choicesFile, c);
+    }
+    void moveInTheApp() {
+        std::string t = slurp(ctrl);
+        prefSet(&t, {{"top_scale", "float", "1.7"}});
+        spit(ctrl, t);
+    }
+    std::string scale() { return pref(ctrl, "top_scale"); }
+};
+
+}  // namespace
+
+// The user's own layout in the app, then one game's Swap Top and Bottom tried and put back: the next start
+// of another game keeps the user's layout. The game it was picked for gets the system's, as the menu said.
+TEST(DsLayoutRun, AGamePutBackLeavesTheOtherGamesAlone) {
+    TwoGames w;
+    ASSERT_EQ(w.launch(w.b), Ran::kWritten);
+    w.moveInTheApp();
+    EXPECT_EQ(w.launch(w.b), Ran::kKept);
+    w.pickFor(w.a, Item::kSwap, 3);   // Off, On, System Default
+    EXPECT_EQ(w.launch(w.b), Ran::kKept);
+    EXPECT_EQ(w.scale(), "1.7");
+    EXPECT_TRUE(loadChoices(w.p.choicesFile).kept.count(kSeedlessPkg));
+    EXPECT_EQ(w.launch(w.a), Ran::kWritten);
+    EXPECT_NE(w.scale(), "1.7");
+}
+
+// A game with a layout of its own in Nano, written long ago; another game played since; then the user moves
+// a screen in the app. The first game's old pick is no new one: the user's layout stays, until the next pick.
+TEST(DsLayoutRun, AnOldPickOfAGameIsNotANewOne) {
+    TwoGames w;
+    w.pickFor(w.a, Item::kLayout, 2);   // Single
+    ASSERT_EQ(w.launch(w.a), Ran::kWritten);
+    ASSERT_EQ(w.launch(w.b), Ran::kWritten);   // the system's Auto
+    ASSERT_EQ(w.launch(w.a), Ran::kWritten);   // unchanged in the app: each game still gets its own
+    ASSERT_EQ(w.launch(w.b), Ran::kWritten);
+    w.moveInTheApp();
+    EXPECT_EQ(w.launch(w.a), Ran::kKept);
+    EXPECT_EQ(w.scale(), "1.7");
+    EXPECT_EQ(w.launch(w.b), Ran::kKept);
+    EXPECT_EQ(w.scale(), "1.7");
+    w.pickFor(w.a, Item::kLayout, 1);
+    EXPECT_EQ(w.launch(w.a), Ran::kWritten);
+    EXPECT_NE(w.scale(), "1.7");
 }

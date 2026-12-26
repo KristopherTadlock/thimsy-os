@@ -131,7 +131,7 @@ struct Choice {
 };
 struct Choices {
     std::map<std::string, Choice> systems;   // "nds", "3ds"
-    std::map<std::string, Choice> games;     // romKey()
+    std::map<std::string, Choice> games;     // romKey(); one set back to System Default holds its pick alone
     std::set<std::string> kept;              // packages that stood down: the user changed the layout in them
     long long counter = 0;                   // the last "picked" given
     // Games with their own layout in WatermelonDS (its game settings, or what R3 saved during the game),
@@ -157,7 +157,9 @@ struct Resolved {
 Resolved resolve(const Choices& c, Console con, const std::string& romKey);
 
 // The menu (Game Options and the system's editor). Each change bumps the counter, records it as the
-// entry's pick and clears "kept" for the console's apps (a choice in Nano is explicit).
+// entry's pick and clears "kept" for the console's apps (a choice in Nano is explicit). A game's pick,
+// back to System Default too, is that game's alone: another game's launch still keeps a layout the user
+// changed in the app.
 enum class Item : uint8_t { kLayout, kSwap };
 void cycleSystem(Choices* c, Console con, Item item);
 void cycleGame(Choices* c, Console con, const std::string& romKey, Item item);
