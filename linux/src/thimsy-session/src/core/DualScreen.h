@@ -276,7 +276,8 @@ inline MainCommand parseMainCommand(std::string_view args) {
 
 // What the module does for a command, and its answer.
 struct MainAnswer {
-    std::string answer;         // "ok", or "error:<why>" (why: "game", "trial", "dual", "bad request")
+    std::string answer;         // "ok", or "error:<why>" (why: "game", "trial", "dual", "bad request";
+                                // the module's own "save": persist could not be stored)
     bool trialStarts = false;   // the built-in screen is main for kMainTrialSeconds
     bool trialEnds = false;     // the trial is over (kept or given back)
     std::string persist;        // persist.gammaos.display.main's new value, "" for none

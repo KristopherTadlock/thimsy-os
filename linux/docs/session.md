@@ -481,7 +481,8 @@ code in libthimsy's `thimsy/kms.h`):
   `DisplayRoute` follows, and `sys.thimsy.display.second` (the second screen's connector), which
   Nano's home lights beside the main screen (DUAL-1b2, CU-DUAL-9) and the overlay lights on its
   lease over a game (DUAL-1b3, CU-DUAL-12). It follows drm hotplugs (settled
-  1 s) and both keys. While a game runs its arrangement can go (an unplug, the mode) and come back, but
+  1 s), what `DisplayRoute` finds by polling (`sys.thimsy.display.connected`) and both keys.
+  While a game runs its arrangement can go (an unplug, the mode) and come back, but
   no other takes its place: a monitor plugged in beside a game on the built-in screen waits for the
   game's end, as `DisplayRoute`'s output does. It also publishes `sys.gammaos.display.second` (`1` while arranged, `-1`
   otherwise), which shows nano-144's Main Screen row.
@@ -515,7 +516,8 @@ code in libthimsy's `thimsy/kms.h`):
   the monitor's (`.second` names it), as the lease will be; `try monitor` ends any trial and keeps the
   monitor. Answers `ok`,
   `error:dual` (not arranged), `error:game` (a launch runs: the game holds the main screen),
-  `error:trial` (a trial runs, or `keep` with none), `error:bad request`.
+  `error:trial` (a trial runs, or `keep` with none), `error:save` (the choice could not be stored, as
+  on full storage: what is stored stands, and a trial goes back at once), `error:bad request`.
 - **At a launch** arranged so, for a `kms` game that takes the plane hook, it takes master, reads
   the card and makes two leases (`kms::planLeases`: each screen a CRTC and a primary plane of its
   own, the other planes to the first screen that can use them). The main screen's goes to the game,
@@ -525,7 +527,9 @@ code in libthimsy's `thimsy/kms.h`):
   (libthimsy-plane, `thimsy_plane_open_card`). A game without the hook, or a Wayland one, gets no
   lease and runs as on one screen; so does a launch whose hook will not run by `ShaderPreload`'s
   rule (safe mode, or no hook copy installed for the game's ABI), which would otherwise find the
-  session master of the card and show nothing.
+  session master of the card and show nothing. Such a `kms` game with the panel as the main screen gets
+  the panel's connector (`DSI-1`) in `THIMSY_OUTPUT`, or it could take the monitor, the other connected
+  output; with the monitor as the main screen `launch.json` names it already.
 - **At the launch's end** (`onLaunchEnded`), and when the session stops, it revokes both leases,
   puts the planes a program left turned upright (below, "Planes left turned"), drops master and closes
   the card, before Nano is started again.
