@@ -778,6 +778,8 @@ class LinuxNetwork : public nanoplat::Network {
                 fieldsToSet.push_back({"key_mgmt", "NONE"});
                 break;
         }
+        // A hidden network (Enter Manually) answers only a scan that asks for its name.
+        if (notInScan(w, ssid)) fieldsToSet.push_back({"scan_ssid", "1"});
         if (idStr != nullptr) fieldsToSet.push_back({"id_str", quoted(*idStr)});
         for (const auto& f : fieldsToSet) {
             if (!w.ok(set + f.first + " " + f.second)) {
@@ -1085,6 +1087,18 @@ class LinuxNetwork : public nanoplat::Network {
             if (!more) break;
         }
         return out;
+    }
+
+    // The last scan could be read and names no such network: a hidden one, or one out of range (a scan that
+    // asks for it does no harm).
+    static bool notInScan(Wpa& w, const std::string& ssid) {
+        std::string reply;
+        if (!w.request("SCAN_RESULTS", &reply) || reply.compare(0, 5, "bssid") != 0) return false;
+        for (const std::string& line : lines(reply)) {
+            const std::vector<std::string> f = splitTabs(line);   // the header has no tabs
+            if (f.size() >= 5 && decodeWpaText(f[4]) == ssid) return false;
+        }
+        return true;
     }
 
     // --- "ever connected" (nano-144 wifiSavedNow): netConfDir/connected, one hex SSID a line ---------

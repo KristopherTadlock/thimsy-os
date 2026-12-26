@@ -431,6 +431,26 @@ TEST_F(NetworkTest, JoinsANewNetwork) {
     EXPECT_EQ(n->checkWifiJoin("Caf\xc3\xa9"), Network::JoinCheck::Connected);
 }
 
+// PR 160: a hidden network is found only by a scan that asks for its name, so one the scan does not name
+// (typed in under Enter Manually) is joined with scan_ssid; one it names is not asked for in every scan.
+TEST_F(NetworkTest, AHiddenNetworkIsAskedForByName) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return kListHeader;
+        if (c == "ADD_NETWORK") return "1\n";
+        if (c == "SCAN_RESULTS")
+            return std::string(kScanHeader) + "02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tCaf\\xc3\\xa9\n" +
+                   "02:00:00:00:00:02\t2437\t-55\t[WPA2-PSK-CCMP][ESS]\t\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Caf\xc3\xa9", 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid"), 0);
+    n->joinWifi("Attic", 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid 1"), 1);
+}
+
 TEST_F(NetworkTest, JoinSecurities) {
     FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
         if (c == "LIST_NETWORKS") return std::string(kListHeader) + "4\tLab\tany\t\n";
