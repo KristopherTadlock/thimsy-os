@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// The contract between thimsy-padd and Nano on Linux (docs/linux/controls.md, overlay.md): the names
-// and numbers both sides use, in one header both compile, so the compiler keeps them in step. padd
-// includes it from io/Control.h, core/PadClass.h, core/Mappings.h, core/Players.h and core/Chords.h;
-// Nano's platform/linux from InputPolicy.h, Launcher.h, Settings.cpp and ExternalPads.cpp. Header only,
-// no library.
+// The contract between thimsy-padd, Nano on Linux, its rescue menu, thimsy-session and thimsy-stage
+// (docs/linux/controls.md, overlay.md): the names and numbers they share, in one header they all
+// compile, so the compiler keeps them in step. Header only, no library.
 //
 // Android-shared Nano code (nano/NanoAbxy.h) cannot include libthimsy, so it keeps its own copy of
 // kPhysPrefix; tools/nano-tree/tests/test_controls_linux.py checks that one.
@@ -27,7 +25,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -91,7 +88,9 @@ inline constexpr const char* kPlayersFile = "/usr/share/thimsy/padd/players.txt"
 inline constexpr const char* kPadsKey = "sys.thimsy.padd.pads";
 // Nano's commands and padd's answers. Each command starts with a number Nano raises by one from the value
 // it finds there; padd acts once on each new one, and never on a value already there when it starts
-// (kIdentifyKey's state apart).
+// (kIdentifyKey's state apart). Nano writes them with nano/NanoExtPads.h's formatAssign, formatIdentify and
+// formatVibrate, as on Android; padd reads them with core/PadSlots.h's parsers and SeqTracker, gammapad's
+// own. There is no parser here.
 //
 // sys.thimsy.padd.assign: "<seq> <id> <player>": the controller gets this number by hand, shared when
 // another has it (nobody else moves); 0 is Automatic. The built-in controls, a number over 16 and an id
@@ -135,62 +134,14 @@ inline std::string padsValue(const std::vector<PadPlace>& pads) {
     return v;
 }
 
-// kPadsKey's places; a malformed pair is skipped.
-inline std::vector<PadPlace> parsePads(const std::string& v) {
-    std::vector<PadPlace> out;
-    size_t at = 0;
-    while (at < v.size()) {
-        size_t end = v.find(' ', at);
-        if (end == std::string::npos) end = v.size();
-        const std::string pair = v.substr(at, end - at);
-        at = end + 1;
-        const size_t colon = pair.find(':');
-        if (colon == std::string::npos || colon == 0 || colon + 1 >= pair.size()) continue;
-        char* e1 = nullptr;
-        char* e2 = nullptr;
-        const long id = std::strtol(pair.c_str(), &e1, 10);
-        const long player = std::strtol(pair.c_str() + colon + 1, &e2, 10);
-        if (e1 != pair.c_str() + colon || *e2 != 0 || id < 0 || player < 1) continue;
-        out.push_back({static_cast<int>(id), static_cast<int>(player)});
-    }
-    return out;
-}
-
-// kAssignKey's value.
+// kAssignKey's value (the trace replayer and both sides' tests).
 inline std::string assignValue(long seq, int id, int player) {
     return std::to_string(seq) + " " + std::to_string(id) + " " + std::to_string(player);
 }
 
-// kAssignKey's request; false when v is not one.
-inline bool parseAssign(const std::string& v, long* seq, int* id, int* player) {
-    const char* p = v.c_str();
-    char* e = nullptr;
-    const long s = std::strtol(p, &e, 10);
-    if (e == p || *e != ' ') return false;
-    p = e + 1;
-    const long i = std::strtol(p, &e, 10);
-    if (e == p || *e != ' ' || i < 0 || i > 0x7fffffffL) return false;
-    p = e + 1;
-    const long n = std::strtol(p, &e, 10);
-    if (e == p || *e != 0 || n < 0 || n > kMaxPublishedPlayers) return false;
-    *seq = s;
-    *id = static_cast<int>(i);
-    *player = static_cast<int>(n);
-    return true;
-}
-
-// kVibrateKey's and kIdentifyKey's values.
+// kVibrateKey's and kIdentifyKey's values (both sides' tests).
 inline std::string vibrateValue(long seq, int id) { return std::to_string(seq) + " " + std::to_string(id); }
 inline std::string identifyValue(long seq, bool on) { return std::to_string(seq) + (on ? " on" : " off"); }
-
-// The name in a sys.thimsy.padd.player.<N> or sys.thimsy.padd.merged value ("<event node>
-// <vendor>:<product> <name>"); "" when there is none.
-inline std::string nameOfPlayerValue(const std::string& v) {
-    const size_t a = v.find(' ');
-    if (a == std::string::npos) return "";
-    const size_t b = v.find(' ', a + 1);
-    return b == std::string::npos ? std::string() : v.substr(b + 1);
-}
 
 // ---- the mappings padd writes for games (padd's core/Mappings.h, Nano's Launcher.h) ----
 
@@ -356,7 +307,7 @@ inline constexpr const char* kButtonMapDeviceKey = "sys.gammaos.nano.bmap_dev"; 
 // Back held 3 s (nano/NanoBackHold.h): padd's request, a number; the overlay answers it in home_ack.
 inline constexpr const char* kGoHomeKey = "sys.gammaos.nano.go_home";
 inline constexpr const char* kHomeAckKey = "sys.gammaos.nano.home_ack";
-// The session's request; padd asks "quit-game" until the stage's own close exists.
+// The session's request; padd asks "quit-game" for a game with no stage, or whose stage did not answer.
 inline constexpr const char* kSessionRequestKey = "sys.thimsy.session.request";
 
 // ---- Button actions that reach outside the pad (PADD-ACTIONS, CU-W40-D5-9 and -10) ----
