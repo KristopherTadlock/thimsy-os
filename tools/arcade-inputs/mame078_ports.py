@@ -13,6 +13,7 @@ the joystick, coin and start are read: {k: {("#n", mask)}, "up": ...}. button_or
 ports to MAME 0.289's by the joystick, coin and start, and then compares the buttons. No names are
 read: controls.c and the drivers' PORT_BITX names stay out (decision D5).
 """
+import collections
 import os
 import re
 import sys
@@ -75,7 +76,7 @@ class Evaluator:
             if self.port is None or not args or len(args) <= ti:
                 return
             mask = int_value(args[mi])
-            words = set(re.findall(r"\w+", args[ti]))
+            words = self.src.type_words(args[ti], rel)
             player = 1
             for w in words:
                 m = re.fullmatch(r"IPF_PLAYER(\d)", w)
@@ -88,16 +89,15 @@ class Evaluator:
                 key = int(m.group(1)) if m else WHERE.get(w)
                 if key is not None:
                     self.where.setdefault(key, set()).add((self.port, mask))
-        elif name.startswith(("PORT_", "IPT_", "IPF_", "IP_", "DEF_STR")):
-            return
         else:
             e = self.src.expand(name, args, rel)
             if e is not None:
                 self.body(e[0], e[1], depth + 1)
 
 
-def scan(src_root, sets=None):
-    """{set: {k or "up" ...: {("#n", mask)}}} for every game under src_root/src/drivers."""
+def scan(src_root, sets=None, report=None):
+    """{set: {k or "up" ...: {("#n", mask)}}} for every game under src_root/src/drivers whose ports could
+    be read; report (a Counter) gets the reasons for the others."""
     src = Source()
     base = os.path.join(src_root, "src", "drivers")
     for fn in sorted(os.listdir(base)):
@@ -110,9 +110,11 @@ def scan(src_root, sets=None):
         if sets is not None and name not in sets:
             continue
         try:
-            out[name] = ev.run(ports)
-        except mame_portnames.Unread:
-            continue    # merge.py: its order is not proven
+            out[name] = src.settle(lambda: ev.run(ports))
+        except mame_portnames.Unread as e:
+            # merge.py cannot prove its order, so MAME 0.289's names go on by number (rr2-4).
+            if report is not None:
+                report["MAME 2003-Plus's ports not read: %s" % e] += 1
     return out
 
 
@@ -120,11 +122,14 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         sys.exit(__doc__.split("\n\n")[1])
-    res = scan(argv[0], set(argv[1:]) or None)
+    report = collections.Counter()
+    res = scan(argv[0], set(argv[1:]) or None, report)
     for name in sorted(res):
         w = res[name]
         keys = sorted(k for k in w if isinstance(k, int)) + [k for k in WHERE.values() if k in w]
         print("%s\t%s" % (name, " ".join("%s=%s" % (k, ",".join("%s/0x%x" % t for t in sorted(w[k]))) for k in keys)))
+    for key in sorted(report):
+        print("%s: %d" % (key, report[key]), file=sys.stderr)
 
 
 if __name__ == "__main__":

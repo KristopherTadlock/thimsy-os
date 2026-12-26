@@ -984,11 +984,11 @@ def fbneo_for_marks(src, fb_table):
     return {"raw": raw, "rows": rows, "inputs": fbneo_src.scan_tree(root)}
 
 
-def m078_for(src):
+def m078_for(src, report=None):
     root = os.path.join(src, "m2003src")
     if not os.path.isdir(os.path.join(root, "src", "drivers")):
         raise MergeError("%s is missing (fetch_sources.sh)" % root)
-    return mame078_ports.scan(root)
+    return mame078_ports.scan(root, report=report)
 
 
 def portnames_for(src, report=None):
@@ -1053,7 +1053,7 @@ def main(argv=None):
         with open(os.path.join(src, "mame2003.c"), encoding="latin-1") as f:
             mame2003_c = f.read()
         mismatches = []
-        pn, m078 = portnames_for(a.src, report), m078_for(a.src)
+        pn, m078 = portnames_for(a.src, report), m078_for(a.src, report)
         rows, layouts, version = mame2003_rows(controls_c, mame2003_c, os.path.join(src, "mame2003-plus.xml"),
                                                pn, mismatches, fbneo_for_marks(a.src, fb_table), m078,
                                                mame_games_for_classes(a.src), report)

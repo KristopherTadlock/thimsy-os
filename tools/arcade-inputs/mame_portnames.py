@@ -14,9 +14,9 @@ For every set it gives player 1's buttons (game button k's name, "" when MAME gi
 name is MAME's generic "P1 Button k", or when two fields disagree), the highest button index and
 how many distinct buttons there are, player 1's first two pedals (libretro MAME puts no third on the
 pad), and its analog controls. A set with a field it cannot read is left out, with the reason in the
-report: half a panel would look like a whole one. It misses ports that come from devices (the Neo Geo
-control port, for one): such a set gets no names, and merge.py keeps the generic map whenever this
-disagrees with -listxml.
+report: half a panel would look like a whole one. What it cannot notice is what is not under src/mame:
+ports that come from devices (the Neo Geo control port, for one) and macros defined elsewhere. merge.py
+keeps the generic map whenever this disagrees with -listxml.
 """
 import collections
 import os
@@ -199,6 +199,8 @@ class Source:
         self.macros = {}    # name -> [(file, params or None, body)]
         self.games = {}     # set -> (file, ports name)
         self.fields = {}    # macro name -> makes_fields' answer
+        self.several = {}   # (macro, file that uses it) -> how many definitions it could be (settle)
+        self.choice = {}    # the same key -> which of them expand takes, the first when not named
 
     def add_macros(self, rel, text):
         for m in re.finditer(r"^[ \t]*#[ \t]*define[ \t]+(\w+)(\([^)]*\))?((?:[^\n\\]|\\.)*(?:\\\n(?:[^\n\\]|\\.)*)*)",
@@ -219,20 +221,42 @@ class Source:
 
     def expand(self, name, args, rel):
         """(text, file) of the macro as a port block in file rel uses it, None when it makes no fields.
-        Unread when several differ and which one the compiler sees is not known."""
+        When several differ and which one the compiler sees is not known, settle has them all tried."""
         if not self.makes_fields(name):
             return None
         entries = self.macros[name]
         if not any(e[0] == rel for e in entries):
             # A macro of another file is seen only when that file is included: a header's, if there is one.
             entries = [e for e in entries if not e[0].endswith((".c", ".cpp"))] or entries
-        e = self.pick(entries, rel)
-        if e is None:
-            raise Unread("several different macros " + name)
-        file, params, body = e
+        entries = self.seen_from(entries, rel)
+        if len(entries) > 1:
+            self.several[name, rel] = len(entries)
+        file, params, body = entries[self.choice.get((name, rel), 0)]
         if params is None:
             return body, file
         return None if args is None else (substitute(body, params, args), file)
+
+    def settle(self, read):
+        """read()'s answer for one set, when it stays the same whichever definition of a macro counts (a
+        dip switch's, say), tried one macro at a time; Unread when it does not."""
+        self.several, self.choice = {}, {}
+        res = read()
+        for key, n in list(self.several.items()):
+            for i in range(1, n):
+                self.choice = {key: i}
+                if read() != res:
+                    raise Unread("several different macros " + key[0])
+        return res
+
+    def type_words(self, text, rel, depth=0):
+        """The words of a field's type ("IPT_BUTTON1"), with the drivers' own macros filled in."""
+        if depth > MAX_DEPTH:
+            raise Unread("macros that never end")
+        words = set()
+        for name, args in calls(text):
+            e = self.expand(name, args, rel)
+            words |= {name} if e is None else self.type_words(e[0], e[1], depth + 1)
+        return words
 
     def add_file(self, rel, text):
         text = strip_comments(text)
@@ -247,15 +271,12 @@ class Source:
                     self.games.setdefault(setname, (rel, ports))
 
     @staticmethod
-    def pick(entries, rel):
-        """The definition seen from file rel: the same file's, then its folder's, then the only one; None
-        when that leaves several that differ."""
+    def seen_from(entries, rel):
+        """The definitions file rel may see: the same file's, else its folder's, else all; equal ones once."""
         folder = os.path.dirname(rel)
-        for group in ([e for e in entries if e[0] == rel],
-                      [e for e in entries if os.path.dirname(e[0]) == folder], entries):
-            if group:
-                return group[0] if all(e[1:] == group[0][1:] for e in group) else None
-        return None
+        group = ([e for e in entries if e[0] == rel]
+                 or [e for e in entries if os.path.dirname(e[0]) == folder] or entries)
+        return [e for i, e in enumerate(group) if all(e[1:] != g[1:] for g in group[:i])]
 
 
 class Port:
@@ -280,10 +301,10 @@ class Evaluator:
         return self.ports
 
     def include(self, name, rel, depth):
-        e = self.src.pick(self.src.blocks.get(name, ()), rel)
-        if e is None:
-            raise Unread("%s ports %s" % ("several different" if name in self.src.blocks else "no", name))
-        self.body(e[1], e[0], depth + 1)
+        found = self.src.seen_from(self.src.blocks.get(name, ()), rel)
+        if len(found) != 1:
+            raise Unread("%s ports %s" % ("several different" if found else "no", name))
+        self.body(found[0][1], found[0][0], depth + 1)
 
     @staticmethod
     def tag(args):
@@ -314,7 +335,10 @@ class Evaluator:
             if self.cur is None or not args or len(args) <= mi:
                 return
             if kind is None:
-                kind = args[2].strip() if len(args) > 2 else "?"
+                words = self.src.type_words(args[2] if len(args) > 2 else "", rel)
+                kind = words.pop() if len(words) == 1 else ""
+                if not kind.startswith("IPT_"):
+                    raise Unread("a field of an unknown type: " + ", ".join(args[2:3]))
             f = Field(int_value(args[mi]), kind)
             if ni is not None and len(args) > ni:
                 f.name = string_value(args[ni])
@@ -333,9 +357,7 @@ class Evaluator:
         elif name == "PORT_COCKTAIL":
             if self.last is not None:
                 self.last.player = 2    # the other side of a cocktail cabinet, as in MAME
-        elif name.startswith("PORT_") or name.startswith("IPT_"):
-            return
-        else:
+        else:   # a driver's own macro, whatever its name, or a port macro that changes nothing here
             e = self.src.expand(name, args, rel)
             if e is not None:
                 self.body(e[0], e[1], depth + 1)
@@ -431,7 +453,7 @@ def scan(src_root, sets=None, report=None):
         if not re.fullmatch(r"\w+", ports_name) or ports_name == "0":
             continue
         try:
-            out[name] = summarise(ev.run(ports_name, rel))
+            out[name] = src.settle(lambda: summarise(ev.run(ports_name, rel)))
         except Unread as e:
             if report is not None:
                 report["MAME's ports not read: %s" % e] += 1
