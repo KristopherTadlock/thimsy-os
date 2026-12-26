@@ -134,6 +134,8 @@ void fk_add_connector(uint32_t id, uint32_t type, uint32_t type_id, int connecte
 /* A mode the connector lists: w x h at vrefresh, with CEA-like blanking; preferred marks it. */
 void fk_add_connector_mode(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh, int preferred);
 void fk_set_connector_connected(uint32_t id, int connected);
+/* The connector lists w x h no more: another TV on the same port. */
+void fk_drop_connector_mode(uint32_t id, uint32_t w, uint32_t h);
 /* While on, a read of the connector lists no modes the way libdrm returns such a read: a count of
  * 0 and a NULL array (a connector that only has none added keeps a one-entry array). */
 void fk_connector_no_modes(uint32_t id, int on);

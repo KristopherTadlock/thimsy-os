@@ -55,6 +55,12 @@ static struct {
     int used;
 } s_modes[MODES];
 static int s_mode_last = -1;
+/* The last mode looked up on the game's own screen, and the last one that screen did not list (RetroArch's
+ * CRT modes; tp_retarget_note_listed_locked). */
+static struct {
+    drmModeModeInfo mode;
+    int used;
+} s_looked, s_unlisted;
 /* An atomic game's connector and CRTC (tp_retarget_note_screen); a legacy game's mode set names its own. */
 static uint32_t s_lease_conn, s_lease_crtc;
 /* What the stage is still to hear of the last re-target (atomic; written under tp_g.lock). */
@@ -120,6 +126,45 @@ void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode) {
     s_modes[s_mode_last].mode = *mode;
     s_modes[s_mode_last].used = 1;
     pthread_mutex_unlock(&tp_g.lock);
+}
+
+static int same_mode(const drmModeModeInfo* a, const drmModeModeInfo* b) {
+    return a->hdisplay == b->hdisplay && a->vdisplay == b->vdisplay && a->vrefresh == b->vrefresh;
+}
+
+static int lists_mode(const drmModeConnector* c, const drmModeModeInfo* m) {
+    int i;
+    for (i = 0; i < c->count_modes; i++)
+        if (same_mode(&c->modes[i], m)) return 1;
+    return 0;
+}
+
+void tp_retarget_note_listed_locked(int fd, const drmModeModeInfo* mode) {
+    drmModeResPtr res;
+    int i, read = 0, listed = 0;
+    if (mode == NULL || tp_g.forked || tp_g.moved.on || !tp_retarget_possible()) return;
+    if (s_looked.used && memcmp(&s_looked.mode, mode, sizeof(*mode)) == 0) return; /* set on every frame */
+    if (tp_real.drmModeGetResources == NULL || tp_real.drmModeGetConnectorCurrent == NULL) return;
+    if ((res = tp_real.drmModeGetResources(fd)) == NULL) return;
+    for (i = 0; i < res->count_connectors && !listed; i++) { /* the lease's: the game's screen */
+        drmModeConnectorPtr c = tp_real.drmModeGetConnectorCurrent(fd, res->connectors[i]);
+        if (c == NULL) continue;
+        if (c->count_modes > 0) {
+            read = 1;
+            listed = lists_mode(c, mode);
+        }
+        drmModeFreeConnector(c);
+    }
+    drmModeFreeResources(res);
+    if (!read) return; /* no list yet: asked again at the next mode set */
+    s_looked.mode = *mode;
+    s_looked.used = 1;
+    if (!listed) {
+        s_unlisted.mode = *mode;
+        s_unlisted.used = 1;
+    } else if (s_unlisted.used && same_mode(&s_unlisted.mode, mode)) {
+        s_unlisted.used = 0;
+    }
 }
 
 void tp_retarget_note_screen(int fd) {
@@ -255,17 +300,9 @@ static int light(int fd, const last_state* st, uint32_t fb) {
     return tp_real.drmModeSetCrtc(fd, st->crtc, fb, 0, 0, conns, count, &mode) == 0;
 }
 
-static int lists_mode(const drmModeConnector* c, const drmModeModeInfo* m) {
-    int i;
-    for (i = 0; i < c->count_modes; i++)
-        if (c->modes[i].hdisplay == m->hdisplay && c->modes[i].vdisplay == m->vdisplay &&
-            c->modes[i].vrefresh == m->vrefresh)
-            return 1;
-    return 0;
-}
-
 /* tp_g.lock held: whether the lease on fd is of another screen than the game's own (st), or of another TV
- * on the same connector that does not list the game's mode. Then tp_g.moved names its connector, its CRTC
+ * on the same connector that does not list the game's mode, which the game's own did (a mode that one did
+ * not list either says nothing: tp_retarget_note_listed_locked). Then tp_g.moved names its connector, its CRTC
  * and its preferred mode (hdisplay 0 when it lists none). */
 static int other_screen(int fd, const last_state* st) {
     const uint32_t conn = st->conn_count > 0 ? st->conns[0] : s_lease_conn;
@@ -286,6 +323,7 @@ static int other_screen(int fd, const last_state* st) {
     drmModeFreeResources(res);
     if (st->have_setcrtc) mode = &st->mode;
     else if (s_mode_last >= 0 && s_modes[s_mode_last].used) mode = &s_modes[s_mode_last].mode;
+    if (mode != NULL && s_unlisted.used && same_mode(mode, &s_unlisted.mode)) mode = NULL;
     if (tp_real.drmModeGetConnectorCurrent != NULL) c = tp_real.drmModeGetConnectorCurrent(fd, to_conn);
     if (c != NULL && c->count_modes <= 0 && tp_real.drmModeGetConnector != NULL) { /* not probed yet */
         drmModeFreeConnector(c);

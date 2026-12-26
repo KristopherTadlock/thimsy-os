@@ -726,6 +726,17 @@ void fk_add_connector_mode(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefres
     if (!ok) fk_violation("mode %ux%u not added: no connector %u, or one too many", w, h, id);
 }
 
+void fk_drop_connector_mode(uint32_t id, uint32_t w, uint32_t h) {
+    conn_t* c;
+    int i, kept = 0;
+    pthread_mutex_lock(&s_lock);
+    c = conn_by_id(id);
+    for (i = 0; c != NULL && i < c->nmodes; i++)
+        if (c->modes[i].hdisplay != w || c->modes[i].vdisplay != h) c->modes[kept++] = c->modes[i];
+    if (c != NULL) c->nmodes = kept;
+    pthread_mutex_unlock(&s_lock);
+}
+
 void fk_set_connector_connected(uint32_t id, int connected) {
     conn_t* c;
     pthread_mutex_lock(&s_lock);

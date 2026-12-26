@@ -1122,6 +1122,7 @@ drmModeAtomicReqPtr tp_turn_set_request_locked(int fd, uint32_t crtc, uint32_t f
     if (T.mode_blob != 0) drmModeDestroyPropertyBlob(fd, T.mode_blob);
     T.mode_blob = blob;
     tp_retarget_note_mode(blob, mode); /* Keep Running lights the screen with it on a new lease */
+    tp_retarget_note_listed_locked(fd, mode);
     return req;
 }
 

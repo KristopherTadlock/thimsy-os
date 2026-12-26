@@ -78,7 +78,7 @@ On an ARC-D, an app or standalone emulator set to Keep Running in Background beh
   - *Unplugged while parked:* it comes back on the panel. *Plugged in while parked, with the home on the TV:* it comes back on the TV and gets the unplug watch, so an unplug from then on is an unplug during a docked game (`overlay.md`, section 8).
   - *Unplugged in the 2 s before the park:* the park drops the countdown. If the park is refused, the game is still on the TV that went, and closes as before.
   - *The screen goes after the home left and before the lease:* the game stays parked and the home comes back. *Just after `unpark`:* the unplug watch closes it, with its save.
-  - *Another TV on the same connector:* the game keeps its mode if that TV lists it; else its frames are fitted into the TV's preferred mode.
+  - *Another TV on the same connector:* the game keeps its mode if that TV lists it; else its frames are fitted into the TV's preferred mode. A mode the game's own screen did not list either is kept (REFACTORING-421).
   - *The game cannot be shown there* (the hook gets no GL to copy its frames with, the screen takes no mode, or two stacked panels), *or shows nothing in 10 s of running time* (time paused, asleep or parked does not count): the stage closes it by its ladder, so it saves, and the home shows "The game did not start". Never a black screen.
 - **If the re-target fails in the first device test** (device checks 1 and 2 below, on the ARC-D, with the programs the image ships), Keep Running is hidden right away: the marker is not installed (section 9), PARITY records the gap, and no other hand-over method is tried (Q7).
 

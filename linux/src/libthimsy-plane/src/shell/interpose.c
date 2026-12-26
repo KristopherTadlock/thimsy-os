@@ -831,6 +831,11 @@ TP_EXPORT int drmModeCreatePropertyBlob(int fd, const void* data, size_t size, u
         *id = tp_retarget_give_blob(*id);
         tp_retarget_note_mode(*id, &m);
         tp_retarget_note_screen(fd);
+        if (!tp_g.forked) {
+            pthread_mutex_lock(&tp_g.lock);
+            tp_retarget_note_listed_locked(fd, &m);
+            pthread_mutex_unlock(&tp_g.lock);
+        }
     }
     return r;
 }
@@ -1887,7 +1892,10 @@ static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t 
      * before the kept mode is replaced below; a mode set the same as the last changes nothing. */
     mode_changed = buffer_id != 0 && mode != NULL &&
                    (!tp_g.have_setcrtc || memcmp(mode, &tp_g.setcrtc_mode, sizeof(*mode)) != 0);
-    if (mode_changed) keep_setcrtc(&before);
+    if (mode_changed) {
+        keep_setcrtc(&before);
+        tp_retarget_note_listed_locked(fd, mode);
+    }
     if (buffer_id != 0 && mode != NULL && connectors != NULL && count > 0 && count <= 8) {
         /* Kept for a re-shade while the game is not flipping (shade_pass.c), and for path (d)
          * without the atomic cap. */

@@ -169,6 +169,8 @@
  *                   the TV refuses its mode, or no GL can copy: the stage hears `lease refused`
  *   retarget_other_tv
  *                   another TV on the same connector, which does not list the game's mode
+ *   retarget_custom_mode
+ *                   the same screen, which never listed the mode the game set: it is lit with that mode
  *   retarget_bfi    the same with Black Frame Insertion: the first flip after BFI starts again goes to
  *                   the kernel, so the lost lease is found, and BFI runs on the new one
  *   retarget_atomic_no_lease  the same from an atomic commit, twice: the game's atomic cap is set on each new
@@ -4150,13 +4152,47 @@ static void scenario_retarget_other_tv(void) {
     mode.hdisplay = 800;
     mode.vdisplay = 600;
     mode.vrefresh = 60;
+    fk_add_connector_mode(70, 800, 600, 60, 0);
     CHECK(drmModeSetCrtc(fd, CRTC, fbs[0], 0, 0, &conn, 1, &mode) == 0, "a mode the next screen there does not list");
+    fk_drop_connector_mode(70, 800, 600);
     r = moved_flip(&st, old_lease, fd, fbs[0], NULL, 0);
     CHECK(r == 0 && log_find("setcrtc", 0, "crtc=40", "640x480") >= 0 && log_find("setcrtc", 0, "800x600", NULL) < 0,
           "it is lit with its preferred mode (%d):\n%s", r, fk_log());
     fk_log_clear();
     CHECK(drmModeSetCrtc(fd, CRTC, fbs[1], 0, 0, &conn, 1, &mode) == 0 && log_find("setcrtc", 0, "640x480", NULL) >= 0,
           "and stays in it when the game sets its own:\n%s", fk_log());
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+/* A mode the game's own screen does not list (RetroArch's CRT modes, or vkms's 480x640) is no sign of another
+ * TV: the game is lit with it again. tests/vkms has the atomic and the turned programs. */
+static void scenario_retarget_custom_mode(void) {
+    drmModeModeInfo mode;
+    stage_lease st;
+    uint32_t fbs[2], conn = 70;
+    int old_lease, fd, r;
+    fd = moved_start(&st, &old_lease, fbs, TV, 1);
+    fk_lease_objects(st.lease_fd, CRTC, 70);
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 800;
+    mode.vdisplay = 600;
+    mode.vrefresh = 60;
+    fk_log_clear();
+    CHECK(drmModeSetCrtc(fd, CRTC, fbs[0], 0, 0, &conn, 1, &mode) == 0, "a mode its screen does not list");
+    CHECK(fk_log_count("getconnector-current") >= 1, "looked up at the mode set:\n%s", fk_log());
+    fk_log_clear();
+    CHECK(drmModeSetCrtc(fd, CRTC, fbs[1], 0, 0, &conn, 1, &mode) == 0 && fk_log_count("getconnector-current") == 0,
+          "and not again for the same mode:\n%s", fk_log());
+    r = moved_flip(&st, old_lease, fd, fbs[0], NULL, 0);
+    CHECK(r == 0 && log_find("setcrtc", 0, "crtc=40", "800x600") >= 0 && log_find("setcrtc", 0, "640x480", NULL) < 0,
+          "it is lit with the game's own mode (%d):\n%s", r, fk_log());
+    fk_log_clear();
+    CHECK(drmModeSetCrtc(fd, CRTC, fbs[1], 0, 0, &conn, 1, &mode) == 0 && log_find("setcrtc", 0, "800x600", NULL) >= 0,
+          "and keeps it when the game sets it again:\n%s", fk_log());
     close(fd);
     close(old_lease);
     close(st.lease_fd);
@@ -7704,6 +7740,7 @@ static const scenario kScenarios[] = {
     {"retarget_moved_no_egl", scenario_retarget_moved_no_egl},
     {"retarget_moved_vulkan", scenario_retarget_moved_vulkan},
     {"retarget_other_tv", scenario_retarget_other_tv},
+    {"retarget_custom_mode", scenario_retarget_custom_mode},
     {"mode_refused", scenario_mode_refused},   {"second_gbm", scenario_second_gbm},
     {"compile_paused", scenario_compile_paused}, {"compile_slow", scenario_compile_slow},
     {"shade_idle", scenario_shade_idle},       {"shade_idle_failed", scenario_shade_idle_failed},

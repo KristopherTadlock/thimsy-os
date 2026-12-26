@@ -113,6 +113,9 @@ uint32_t tp_retarget_give_blob(uint32_t real);
 uint32_t tp_retarget_take_fb(uint32_t id);
 /* A mode blob the game made, as the kernel got it, by the id the game has: made again at a re-target. */
 void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode);
+/* A mode the game sets on fd, as the kernel gets it (tp_g.lock held): whether its own screen lists it, to
+ * know another TV on the same connector by at a re-target. Read once per mode, for a kept game alone. */
+void tp_retarget_note_listed_locked(int fd, const drmModeModeInfo* mode);
 /* The game made a mode blob on fd: an atomic game's connector and CRTC, its lease's only ones, are read
  * once, to know its screen by at a re-target. */
 void tp_retarget_note_screen(int fd);
