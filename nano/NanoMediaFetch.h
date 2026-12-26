@@ -19,17 +19,18 @@
 // NanoHls (HLS playlists, segments, station pointers, endless radio), NanoIcyDemux's probe and the
 // IPTV and radio list downloads (NanoMenuIptv.cpp, NanoMenuRadio.cpp) fetch through the Http seam
 // (platform/seams/Http.h). On Android the seam runs the same /system/bin/curl words these sites ran
-// before (platform/firmware/Http.cpp); on Linux it is libcurl. The rules here are the sites' own,
-// moved out of them unchanged so both builds and the host tests share one copy (OA-73):
+// before (platform/firmware/Http.cpp); on Linux it is libcurl. The rules here were moved out of the
+// sites so both builds and the host tests share one copy (OA-73):
 //
 //   - the requests: the same User-Agent, timeouts, range and Shoutcast flags as before;
 //   - the HLS text rules: URL resolution, master playlist variant choice, media playlist parsing,
 //     the live media-sequence reset, station pointers (.pls, .m3u, .asx);
+//   - which pages of an Ogg station are the music's;
 //   - the radio probe's byte sniff (Ogg page, confirmed ADTS frame);
 //   - the list checks (an m3u-looking file of some size).
 //
-// Header-only: every function is inline and nothing here runs per frame. Only fetchText and
-// fetchList call the seam; everything else is pure and unit-tested
+// Header-only: every function is inline and nothing here runs per frame. Only fetchText, askStation
+// and fetchList call the seam; everything else is pure and unit-tested
 // (nano/test/unit/media_apps/mediafetch_test.cpp).
 #pragma once
 
@@ -58,7 +59,7 @@ constexpr const char* kRadioUserAgent = "gammaos-nano-radio";
 // read as text stops there instead of filling memory for 15 seconds.
 constexpr int kTextTimeoutSec = 15;
 constexpr int64_t kTextCapBytes = 8LL * 1024 * 1024;
-// A media segment or a direct stream (NanoHls): curl --max-time 20.
+// A media segment (NanoHls): curl --max-time 20.
 constexpr int kSegmentTimeoutSec = 20;
 // The radio probe (NanoIcyDemux::probe): curl --max-time 8 -r 0-8191.
 constexpr int kProbeTimeoutSec = 8;
@@ -67,19 +68,23 @@ constexpr int64_t kProbeBytes = 8192;
 // download is cut there (CapReached) and refused, as it was refused after the whole download before.
 constexpr int kListTimeoutSec = 30;
 constexpr int64_t kListCapBytes = 64LL * 1024 * 1024;
-// curl's exit codes the HLS loops tell apart: 0 a clean end, 28 --max-time reached.
+// curl's exit codes the HLS loops tell apart: 0 a clean end, 22 an answer of 400 or more, 28 --max-time
+// reached.
 constexpr int kExitOk = 0;
+constexpr int kExitHttpError = 22;
 constexpr int kExitTimeout = 28;
 
 // ---- requests ------------------------------------------------------------------------------------
 
-// A GET as the sites' "curl -s -L --max-time <timeoutSec> -A <userAgent> URL" made it.
+// A GET as the sites' "curl -s -L --max-time <timeoutSec> -A <userAgent> URL" made it, and with -f: a
+// server's error page is no playlist, no list and no music.
 inline nanoseam::http::Request request(const std::string& url, const char* userAgent, int timeoutSec) {
     nanoseam::http::Request r;
     r.url = url;
     r.userAgent = userAgent ? userAgent : "";
     r.timeoutSec = timeoutSec;
     r.followRedirects = true;
+    r.failOnError = true;
     return r;
 }
 
@@ -100,14 +105,14 @@ inline nanoseam::http::Request probeRequest(const std::string& url) {
 }
 
 // The exit code the curl program would have given for a fetch, for the loops that tell a clean end
-// (0) and a reached --max-time (28) from a drop. An error page is a clean end, as curl without
-// --fail exits 0 after printing it (the firmware reports it as Ok, Linux as HttpError).
+// (0), a refusal (22) and a reached --max-time (28) from a drop.
 inline int exitCodeOf(const nanoseam::http::Response& r) {
     using nanoseam::http::Status;
     switch (r.status) {
         case Status::Ok:
-        case Status::HttpError:
             return kExitOk;
+        case Status::HttpError:
+            return kExitHttpError;
         case Status::Timeout:
             return kExitTimeout;
         default:
@@ -120,27 +125,48 @@ inline int exitCodeOf(const nanoseam::http::Response& r) {
 inline std::string urlSchemeHost(const std::string& url) {
     const size_t s = url.find("://");
     if (s == std::string::npos) return std::string();
-    const size_t h = url.find('/', s + 3);
-    return (h == std::string::npos) ? url : url.substr(0, h);
+    return url.substr(0, url.find_first_of("/?#", s + 3));
 }
 
 inline std::string urlDir(const std::string& url) {
-    const size_t q = url.find('?');
-    const std::string base = (q == std::string::npos) ? url : url.substr(0, q);
+    const std::string base = url.substr(0, url.find_first_of("?#"));
+    if (base == urlSchemeHost(base)) return base + "/";   // "http://host": the folder is its root
     const size_t sl = base.rfind('/');
     return (sl == std::string::npos) ? base : base.substr(0, sl + 1);
 }
 
-// A possibly relative reference resolved against the playlist URL.
-inline std::string urlResolve(const std::string& playlistUrl, const std::string& ref) {
-    if (ref.compare(0, 7, "http://") == 0 || ref.compare(0, 8, "https://") == 0) return ref;
-    if (ref.compare(0, 2, "//") == 0) {
-        const size_t s = playlistUrl.find("://");
-        const std::string scheme = (s == std::string::npos) ? "https" : playlistUrl.substr(0, s);
-        return scheme + ":" + ref;
+// An http(s) address with its scheme in lower case, as the seam wants it ("HTTP://" is as good); "" for
+// anything else.
+inline std::string httpAddress(const std::string& s) {
+    const size_t n = s.find("://");
+    if (n != 4 && n != 5) return std::string();
+    std::string scheme = s.substr(0, n);
+    for (char& c : scheme) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    if (scheme != "http" && scheme != "https") return std::string();
+    return scheme + s.substr(n);
+}
+
+// A possibly relative reference resolved against the URL its list came from. A blank and a single quote,
+// which some lists leave in their file names, are escaped: curl refuses the one, the seam the other.
+// "." and ".." are left to curl, which takes them out of every address.
+inline std::string urlResolve(const std::string& listUrl, const std::string& reference) {
+    std::string ref;
+    for (char c : reference) {
+        if (c == ' ') ref += "%20";
+        else if (c == '\'') ref += "%27";
+        else ref += c;
     }
-    if (!ref.empty() && ref[0] == '/') return urlSchemeHost(playlistUrl) + ref;
-    return urlDir(playlistUrl) + ref;
+    const std::string whole = httpAddress(ref);
+    if (!whole.empty()) return whole;
+    const size_t scheme = ref.find("://");
+    if (scheme != std::string::npos && ref.find_first_of("/?#") > scheme) return ref;   // rtmp:// ...: refused by the seam
+    if (ref.compare(0, 2, "//") == 0) {
+        const size_t s = listUrl.find("://");
+        return (s == std::string::npos ? std::string("https") : listUrl.substr(0, s)) + ":" + ref;
+    }
+    if (!ref.empty() && ref[0] == '/') return urlSchemeHost(listUrl) + ref;
+    if (!ref.empty() && ref[0] == '?') return listUrl.substr(0, listUrl.find_first_of("?#")) + ref;
+    return urlDir(listUrl) + ref;
 }
 
 // The lower-case extension of the URL's last path segment (no query or fragment); "" if none.
@@ -158,142 +184,337 @@ inline std::string urlPathExt(const std::string& url) {
     return e;
 }
 
-// ---- HLS text ------------------------------------------------------------------------------------
+// ---- lists as text -------------------------------------------------------------------------------
 
-inline bool looksLikePlaylist(const std::string& s) {
-    return s.find("#EXTM3U") != std::string::npos;
+// The line at *pos without the blanks around it, and *pos behind it; false at the end of the text.
+inline bool nextLine(const std::string& text, size_t* pos, std::string* line) {
+    if (*pos >= text.size()) return false;
+    size_t eol = text.find('\n', *pos);
+    if (eol == std::string::npos) eol = text.size();
+    const char* blank = " \t\r";
+    size_t from = text.find_first_not_of(blank, *pos);
+    if (from == std::string::npos || from > eol) from = eol;
+    size_t to = eol;
+    while (to > from && strchr(blank, text[to - 1])) to--;
+    *line = text.substr(from, to - from);
+    *pos = eol + 1;
+    return true;
 }
 
-// The first playable stream URL of a .pls, .m3u or .asx station pointer, resolved against baseUrl;
-// "" if there is none.
-inline std::string resolveStationPointer(const std::string& body, const std::string& baseUrl) {
+inline bool startsWith(const std::string& s, const char* with) { return s.compare(0, strlen(with), with) == 0; }
+
+// Where a list's text begins: after a byte order mark (a Windows editor's) and blank lines.
+inline size_t textStart(const std::string& s) {
+    const size_t at = s.find_first_not_of(" \t\r\n", startsWith(s, "\xEF\xBB\xBF") ? 3 : 0);
+    return at == std::string::npos ? s.size() : at;
+}
+
+// A playlist begins with #EXTM3U (RFC 8216, 4.3.1.1). A page or a media file that only has the word in it
+// is none.
+inline bool looksLikePlaylist(const std::string& s) { return s.compare(textStart(s), 7, "#EXTM3U") == 0; }
+
+// Whether the beginning of an answer already shows that it is no playlist.
+inline bool cannotBePlaylist(const std::string& head) {
+    return head.size() - textStart(head) >= 7 && !looksLikePlaylist(head);
+}
+
+// An HLS playlist, not a plain M3U that names a station's addresses.
+inline bool isHls(const std::string& text) {
+    return looksLikePlaylist(text) && text.find("\n#EXT-X-") != std::string::npos;
+}
+
+// The addresses of a .pls, .m3u or .asx station pointer, in order: a station with several servers names
+// each, and the first one may be down. Empty when there is none.
+inline std::vector<std::string> stationPointers(const std::string& body, const std::string& listUrl) {
+    std::vector<std::string> out;
+    const auto add = [&out, &listUrl](const std::string& entry) {
+        if (!httpAddress(entry).empty()) out.push_back(urlResolve(listUrl, entry));
+    };
+    std::string low = body;
+    for (char& c : low) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    // ASX: <ref href="URL"/>, any number on a line. The href of another tag (<moreinfo>, <banner>) is the
+    // station's web page.
+    for (size_t tag = low.find("<ref"); tag != std::string::npos; tag = low.find("<ref", tag + 4)) {
+        const size_t href = low.find("href=", tag + 4), end = low.find('>', tag);
+        if (href == std::string::npos || href > end || href + 6 > body.size()) continue;
+        const char quote = body[href + 5];
+        const size_t close = body.find(quote, href + 6);
+        if ((quote != '"' && quote != '\'') || close == std::string::npos) continue;
+        std::string url = body.substr(href + 6, close - href - 6);
+        for (size_t amp = url.find("&amp;"); amp != std::string::npos; amp = url.find("&amp;", amp + 1)) {
+            url.erase(amp + 1, 4);
+        }
+        add(url);
+    }
+    if (!out.empty()) return out;
     size_t pos = 0;
-    while (pos < body.size()) {
-        size_t eol = body.find('\n', pos);
-        if (eol == std::string::npos) eol = body.size();
-        std::string line = body.substr(pos, eol - pos);
-        pos = eol + 1;
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
-        const size_t b = line.find_first_not_of(" \t");
-        if (b == std::string::npos) continue;
-        line = line.substr(b);
-        if (line.empty()) continue;
-        // PLS: FileN=URL
-        if (line.size() > 4 && (line.compare(0, 4, "File") == 0 || line.compare(0, 4, "file") == 0)) {
-            const size_t eq = line.find('=');
-            if (eq != std::string::npos) {
-                const std::string v = line.substr(eq + 1);
-                if (v.compare(0, 4, "http") == 0) return urlResolve(baseUrl, v);
-            }
-            continue;
+    std::string line;
+    while (nextLine(body, &pos, &line)) {
+        size_t n = 4;   // PLS: File<number>=URL
+        while (n < line.size() && isdigit(static_cast<unsigned char>(line[n]))) n++;
+        if (n > 4 && n < line.size() && line[n] == '=' && (startsWith(line, "File") || startsWith(line, "file"))) {
+            const size_t v = line.find_first_not_of(" \t", n + 1);
+            if (v != std::string::npos) add(line.substr(v));
+        } else {
+            add(line);   // M3U: the address alone on its line
         }
-        // ASX: <ref href="URL"/>
-        size_t href = line.find("href=");
-        if (href == std::string::npos) href = line.find("HREF=");
-        if (href != std::string::npos) {
-            const size_t q1 = line.find_first_of("\"'", href);
-            if (q1 != std::string::npos) {
-                const size_t q2 = line.find_first_of("\"'", q1 + 1);
-                if (q2 != std::string::npos) {
-                    const std::string v = line.substr(q1 + 1, q2 - q1 - 1);
-                    if (v.compare(0, 4, "http") == 0) return urlResolve(baseUrl, v);
-                }
-            }
-            continue;
-        }
-        // Plain M3U: a bare http(s) line (#EXTINF and comments skipped).
-        if (line[0] == '#') continue;
-        if (line.compare(0, 4, "http") == 0) return urlResolve(baseUrl, line);
+    }
+    return out;
+}
+
+// ---- HLS -----------------------------------------------------------------------------------------
+
+// The value of attribute `name` on a tag's line ("#EXT-X-...:A=1,B="x,y""), without its quotes; "" when it
+// is not there. A name is looked for as a whole: AVERAGE-BANDWIDTH is no BANDWIDTH, and what stands inside
+// quotes is no attribute.
+inline std::string attribute(const std::string& line, const char* name) {
+    size_t pos = line.find(':');
+    while (pos != std::string::npos && pos + 1 < line.size()) {
+        const size_t from = line.find_first_not_of(" ,", pos + 1);
+        const size_t eq = from == std::string::npos ? from : line.find('=', from);
+        if (eq == std::string::npos) break;
+        const bool quoted = eq + 1 < line.size() && line[eq + 1] == '"';
+        const size_t v = quoted ? eq + 2 : eq + 1;
+        size_t end = line.find(quoted ? '"' : ',', v);
+        if (end == std::string::npos) end = line.size();
+        if (line.compare(from, eq - from, name) == 0) return line.substr(v, end - v);
+        pos = quoted ? line.find(',', end) : end;
     }
     return std::string();
 }
 
-// A master playlist's lowest-bandwidth variant, as written (resolve it against the master's URL);
-// "" when the text has no variant. A variant without BANDWIDTH is taken only when it comes first
-// (it then counts as 1 bit/s and no later variant replaces it); after a variant with a bandwidth it
-// is never picked. This is how the player has always picked them (the most reliable choice on
-// these devices).
-inline std::string pickLowestVariant(const std::string& text) {
-    std::string bestUrl;
-    long bestBw = -1;
-    size_t pos = 0;
-    while (pos < text.size()) {
-        size_t eol = text.find('\n', pos);
-        if (eol == std::string::npos) eol = text.size();
-        const std::string line = text.substr(pos, eol - pos);
-        pos = eol + 1;
-        if (line.compare(0, 18, "#EXT-X-STREAM-INF:") != 0) continue;
-        long bw = 0;
-        const size_t b = line.find("BANDWIDTH=");
-        if (b != std::string::npos) bw = atol(line.c_str() + b + 10);
-        // The next line that is neither blank nor a tag is the variant's URI.
-        std::string vurl;
-        while (pos < text.size()) {
-            size_t e2 = text.find('\n', pos);
-            if (e2 == std::string::npos) e2 = text.size();
-            std::string l2 = text.substr(pos, e2 - pos);
-            pos = e2 + 1;
-            while (!l2.empty() && (l2.back() == '\r' || l2.back() == ' ')) l2.pop_back();
-            if (l2.empty() || l2[0] == '#') continue;
-            vurl = l2;
-            break;
+struct Variant {
+    std::string uri;          // as written: resolve it against the address the master came from
+    std::string audioGroup;   // its AUDIO attribute (audioRendition); "" when the sound is in it
+};
+
+// Whether a variant is sound without a picture: no RESOLUTION, and CODECS names only sound.
+inline bool soundOnly(const std::string& streamInf) {
+    std::string codecs = attribute(streamInf, "CODECS");
+    if (codecs.empty() || !attribute(streamInf, "RESOLUTION").empty()) return false;
+    codecs += ',';
+    for (size_t pos = 0; pos < codecs.size(); pos = codecs.find(',', pos) + 1) {
+        pos = codecs.find_first_not_of(' ', pos);
+        bool sound = false;
+        for (const char* c : {"mp4a", "ac-3", "ec-3", "ac-4", "opus", "Opus", "fLaC"}) {
+            sound = sound || codecs.compare(pos, strlen(c), c) == 0;
         }
-        if (vurl.empty()) continue;
-        if (bestBw < 0 || (bw > 0 && bw < bestBw)) {
+        if (!sound) return false;
+    }
+    return true;
+}
+
+// A master playlist's lowest-bandwidth variant (the most reliable choice on these devices); its uri is ""
+// when the text has none. With `picture` (television) a variant with sound only, as Apple's guide has
+// every master carry for bad connections, is taken only when there is no other. A variant without
+// BANDWIDTH is taken only when it comes first (it then counts as 1 bit/s and no later variant replaces
+// it); after a variant with a bandwidth it is never picked.
+inline Variant pickLowestVariant(const std::string& text, bool picture) {
+    Variant best;
+    long long bestBw = -1;
+    bool bestSound = false;
+    size_t pos = 0;
+    std::string line;
+    while (nextLine(text, &pos, &line)) {
+        if (!startsWith(line, "#EXT-X-STREAM-INF:")) continue;
+        // The next line that is neither blank nor a tag is the variant's URI.
+        std::string uri;
+        for (size_t at = pos; nextLine(text, &at, &uri) && !startsWith(uri, "#EXT-X-STREAM-INF:"); pos = at) {
+            if (!uri.empty() && uri[0] != '#') break;
+        }
+        if (uri.empty() || uri[0] == '#') continue;
+        const long long bw = strtoll(attribute(line, "BANDWIDTH").c_str(), nullptr, 10);
+        const bool sound = picture && soundOnly(line);
+        if (bestBw < 0 || (bestSound && !sound) || (sound == bestSound && bw > 0 && bw < bestBw)) {
             bestBw = bw > 0 ? bw : 1;
-            bestUrl = vurl;
+            bestSound = sound;
+            best.uri = uri;
+            best.audioGroup = attribute(line, "AUDIO");
         }
     }
-    return bestUrl;
+    return best;
+}
+
+// The playlist of the sound a variant keeps apart (#EXT-X-MEDIA:TYPE=AUDIO of its group): the group's
+// default, else its first. "" when there is none, or when that sound is in the variant itself (no URI).
+inline std::string audioRendition(const std::string& text, const std::string& group) {
+    std::string first;
+    bool any = false;
+    size_t pos = 0;
+    std::string line;
+    while (!group.empty() && nextLine(text, &pos, &line)) {
+        if (!startsWith(line, "#EXT-X-MEDIA:") || attribute(line, "TYPE") != "AUDIO" ||
+            attribute(line, "GROUP-ID") != group) {
+            continue;
+        }
+        const std::string uri = attribute(line, "URI");
+        if (attribute(line, "DEFAULT") == "YES") return uri;
+        if (!any) first = uri;
+        any = true;
+    }
+    return first;
 }
 
 inline bool isMasterPlaylist(const std::string& text) {
     return text.find("#EXT-X-STREAM-INF") != std::string::npos;
 }
 
+// Bytes first..last of a file; first < 0: all of it.
+struct ByteRange {
+    int64_t first = -1;
+    int64_t last = -1;
+};
+
+// "<length>[@<offset>]" (#EXT-X-BYTERANGE and #EXT-X-MAP's BYTERANGE); without an offset it begins at `next`.
+inline ByteRange byteRange(const std::string& s, int64_t next) {
+    constexpr long long kMost = INT64_MAX / 2;
+    ByteRange r;
+    char* end = nullptr;
+    const long long n = strtoll(s.c_str(), &end, 10);
+    const long long at = *end == '@' ? strtoll(end + 1, nullptr, 10) : next;
+    if (n <= 0 || n > kMost || at < 0 || at > kMost) return r;
+    r.first = at;
+    r.last = at + n - 1;
+    return r;
+}
+
+struct Segment {
+    std::string uri;          // as written
+    ByteRange range;          // #EXT-X-BYTERANGE: a part of the file
+    double seconds = 0.0;     // #EXTINF
+    bool encrypted = false;   // under an #EXT-X-KEY with a METHOD other than NONE
+    std::string mapUri;       // #EXT-X-MAP: what a decoder needs before it (fragmented MP4); "" none
+    ByteRange mapRange;
+};
+
 struct MediaPlaylist {
     int64_t mediaSeq = 0;               // #EXT-X-MEDIA-SEQUENCE (0 when absent)
-    bool encrypted = false;             // an #EXT-X-KEY with a METHOD other than NONE
     bool endList = false;               // #EXT-X-ENDLIST: a whole (VOD) list
-    std::vector<std::string> segments;  // the segment URIs, in order, as written
+    std::vector<Segment> segments;      // in order
 };
 
 inline MediaPlaylist parseMediaPlaylist(const std::string& text) {
     MediaPlaylist p;
+    Segment s;           // the next one: the key and the map stay, the rest is its own
+    std::string range;   // its #EXT-X-BYTERANGE
     size_t pos = 0;
-    while (pos < text.size()) {
-        size_t eol = text.find('\n', pos);
-        if (eol == std::string::npos) eol = text.size();
-        std::string line = text.substr(pos, eol - pos);
-        pos = eol + 1;
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+    std::string line;
+    while (nextLine(text, &pos, &line)) {
         if (line.empty()) continue;
-        if (line[0] == '#') {
-            if (line.compare(0, 22, "#EXT-X-MEDIA-SEQUENCE:") == 0) {
-                p.mediaSeq = atoll(line.c_str() + 22);
-            } else if (line.compare(0, 11, "#EXT-X-KEY:") == 0 && line.find("METHOD=NONE") == std::string::npos &&
-                       line.find("METHOD=") != std::string::npos) {
-                p.encrypted = true;
-            } else if (line.compare(0, 14, "#EXT-X-ENDLIST") == 0) {
-                p.endList = true;
+        if (line[0] != '#') {
+            s.uri = line;
+            if (!range.empty()) {
+                const bool goesOn = !p.segments.empty() && p.segments.back().uri == line;
+                s.range = byteRange(range, goesOn ? p.segments.back().range.last + 1 : 0);
             }
-            continue;
+            p.segments.push_back(s);
+            s.range = ByteRange();
+            s.seconds = 0.0;
+            range.clear();
+        } else if (startsWith(line, "#EXTINF:")) {
+            s.seconds = strtod(line.c_str() + 8, nullptr);
+        } else if (startsWith(line, "#EXT-X-MEDIA-SEQUENCE:")) {
+            // Counted on from below: a number near the end of the range would run over it.
+            const long long n = strtoll(line.c_str() + 22, nullptr, 10);
+            p.mediaSeq = n < 0 ? 0 : n > INT64_MAX / 2 ? INT64_MAX / 2 : n;
+        } else if (startsWith(line, "#EXT-X-KEY:")) {
+            const std::string method = attribute(line, "METHOD");
+            s.encrypted = !method.empty() && method != "NONE";
+        } else if (startsWith(line, "#EXT-X-MAP:")) {
+            s.mapUri = attribute(line, "URI");
+            s.mapRange = byteRange(attribute(line, "BYTERANGE"), 0);
+        } else if (startsWith(line, "#EXT-X-BYTERANGE:")) {
+            range = line.substr(17);
+        } else if (startsWith(line, "#EXT-X-ENDLIST")) {
+            p.endList = true;
         }
-        p.segments.push_back(line);
     }
     return p;
 }
 
+// A live list this long is one a viewer may go back in (hours, on some channels), not the few segments
+// around now: it is entered this far before its end, not at its oldest segment.
+constexpr double kLongWindowSec = 120.0;
+constexpr double kLiveStartSec = 30.0;
+
+// The segment a list just opened begins with.
+inline size_t firstSegment(const MediaPlaylist& p) {
+    double total = 0.0;
+    for (const Segment& s : p.segments) total += s.seconds;
+    if (p.endList || total <= kLongWindowSec) return 0;
+    size_t i = p.segments.size();
+    for (double left = 0.0; i > 0 && left < kLiveStartSec;) left += p.segments[--i].seconds;
+    return i;
+}
+
 // The last fetched sequence number after a live server renumbered its window (failover, encoder
 // restart): when the whole new window lies below lastSeq none of it would ever be fetched, so the
-// new window's start becomes the frontier. A window that only slid forward is left alone.
+// new window's start becomes the frontier. A window that only slid forward is left alone, and so is one
+// that ends less than its own length below lastSeq: a server of the same channel that is a little behind
+// the one asked before. Starting that one again would show the last half minute twice.
 inline int64_t resyncLastSeq(int64_t lastSeq, const MediaPlaylist& p) {
-    if (lastSeq >= 0 && !p.segments.empty() &&
-        (p.mediaSeq + static_cast<int64_t>(p.segments.size()) - 1) < lastSeq) {
-        return p.mediaSeq - 1;
-    }
-    return lastSeq;
+    const int64_t n = static_cast<int64_t>(p.segments.size());
+    return lastSeq >= 0 && n > 0 && p.mediaSeq + n - 1 < lastSeq - n ? p.mediaSeq - 1 : lastSeq;
 }
+
+// ---- films ---------------------------------------------------------------------------------------
+
+// Where an MP4 film's index (its moov box) stands when it is behind the picture and the sound, as in a file
+// not made for streaming; 0 when it comes before them or when `head`, the film's first bytes, does not say.
+inline int64_t indexBehindFilm(const std::string& head) {
+    const auto number = [&head](size_t at, size_t bytes) {
+        uint64_t n = 0;
+        for (size_t i = 0; i < bytes; i++) n = (n << 8) | static_cast<uint8_t>(head[at + i]);
+        return n;
+    };
+    for (size_t at = 0; at + 16 <= head.size();) {
+        const std::string type = head.substr(at + 4, 4);
+        uint64_t size = number(at, 4);
+        if (size == 1) size = number(at + 8, 8);   // a box of 4 GiB or more
+        if (size < 8 || size > static_cast<uint64_t>(INT64_MAX / 2) || (at == 0 && type != "ftyp")) return 0;
+        if (type == "moov" || type == "moof") return 0;
+        if (type == "mdat") return static_cast<int64_t>(at + size);
+        if (size >= head.size() - at) return 0;
+        at += static_cast<size_t>(size);
+    }
+    return 0;
+}
+
+// ---- Ogg stations --------------------------------------------------------------------------------
+
+// Which pages of an Ogg station are the music's. Icecast begins a new logical stream, with a serial number
+// and headers of its own, at every song (chained streams); streams beside the music (multiplexed) all
+// begin before its first data page.
+class OggPages {
+public:
+    enum class Page {
+        kOurs,
+        kOther,     // of a stream beside the music
+        kNewSong,   // the first page of the next song: its headers follow, for a decoder set up anew
+        kLost,      // nothing but other pages for a while: the song's beginning was missed
+    };
+    // The page with this serial number; `begins`: it is the first of its stream.
+    Page next(bool begins, uint32_t serial) {
+        const bool song = begins && mPlaying;
+        if (song || !mLocked) {
+            mLocked = true;
+            mSerial = serial;
+            mPlaying = false;
+        } else if (serial != mSerial) {
+            return ++mOthers < kMaxOthers ? Page::kOther : Page::kLost;
+        }
+        mOthers = 0;
+        if (!begins) mPlaying = true;
+        return song ? Page::kNewSong : Page::kOurs;
+    }
+
+private:
+    static constexpr int kMaxOthers = 64;
+    bool mLocked = false;
+    bool mPlaying = false;   // a page after the first was seen
+    uint32_t mSerial = 0;
+    int mOthers = 0;         // pages of other streams in a row
+};
 
 // ---- the radio probe's sniff ---------------------------------------------------------------------
 
@@ -342,20 +563,79 @@ inline bool listFileLooksRight(const std::string& path, int64_t moreThanBytes, b
 
 // ---- the fetches ---------------------------------------------------------------------------------
 
-// A playlist or station pointer as text: what arrived, whatever the outcome (an empty string when
-// nothing did), as the curl pipe gave it. `cancel` stops it (the player's teardown).
-inline std::string fetchText(const std::string& url, const nanoseam::http::CancelFn& cancel) {
-    if (!nanoseam::http::urlAllowed(url)) return std::string();
-    std::string body;
-    nanoseam::http::get(request(url, kIptvUserAgent, kTextTimeoutSec), &body, kTextCapBytes, cancel);
-    return body;
+struct Text {
+    std::string body;     // "" when nothing came
+    std::string url;      // the address that answered, after every redirect: what the entries are relative to
+    bool whole = false;   // false: cut short (a time limit, a drop); the line it broke off in is taken out
+};
+
+// Whether a poll's answer takes the place of the live list followed up to lastSeq. One cut short does when
+// it brings something new: some servers end every answer in a way that curl takes for a drop. One that
+// brings nothing new could be taken for a renumbered list (resyncLastSeq).
+inline bool takesOver(const Text& next, int64_t lastSeq) {
+    if (!looksLikePlaylist(next.body)) return false;
+    if (next.whole) return true;
+    const MediaPlaylist p = parseMediaPlaylist(next.body);
+    return p.mediaSeq + static_cast<int64_t>(p.segments.size()) - 1 > lastSeq;
+}
+
+// A playlist or station pointer as text. `cancel` stops it (the player's teardown). playlistOnly: it also
+// stops as soon as the beginning shows that this is none, which a channel's direct address is asked for
+// first: an endless stream would be read for the whole time limit. Its first bytes come back as they are.
+inline Text fetchText(const std::string& url, const nanoseam::http::CancelFn& cancel, bool playlistOnly) {
+    Text t;
+    t.url = url;
+    if (!nanoseam::http::urlAllowed(url)) return t;
+    nanoseam::http::Request req = request(url, kIptvUserAgent, kTextTimeoutSec);
+    req.wantFinalUrl = true;
+    const nanoseam::http::CancelFn stop = [&t, &cancel, playlistOnly] {
+        return (cancel && cancel()) || (playlistOnly && cannotBePlaylist(t.body));
+    };
+    const nanoseam::http::Response r = nanoseam::http::get(req, &t.body, kTextCapBytes, stop);
+    t.whole = r.ok();
+    if (!r.finalUrl.empty()) t.url = r.finalUrl;
+    const size_t lastLine = t.body.rfind('\n');
+    const bool text = !playlistOnly || !cannotBePlaylist(t.body);
+    if (!t.whole && text && lastLine != std::string::npos) t.body.resize(lastLine + 1);
+    return t;
+}
+
+// A station as the radio opens it: the address to play and what its first bytes are.
+struct Station {
+    std::string url;
+    IcySniff sniff = IcySniff::kUnknown;
+};
+
+// Asks the station at `url`, or, for a pointer (.pls, .m3u, .asx), the addresses in it, the first
+// kMaxServers of them, until one sends something: a station with several servers names each, and the first
+// may be down. `url` itself when none did, or when it is an HLS list. `cancel` stops it.
+constexpr size_t kMaxServers = 4;
+inline Station askStation(const std::string& url, const nanoseam::http::CancelFn& cancel) {
+    std::vector<std::string> at;
+    const std::string ext = urlPathExt(url);
+    if (ext == "pls" || ext == "asx" || ext == "m3u") {
+        const Text pointer = fetchText(url, cancel, false);
+        if (!isHls(pointer.body)) at = stationPointers(pointer.body, pointer.url);
+    }
+    if (at.empty()) at.push_back(url);
+    Station s;
+    s.url = url;
+    for (size_t i = 0; i < at.size() && i < kMaxServers && !(cancel && cancel()); i++) {
+        // The first few KB (Range-limited; the cap and the 8 s timeout bound servers that ignore Range).
+        std::string head;
+        nanoseam::http::get(probeRequest(at[i]), &head, kProbeBytes, cancel);
+        if (head.empty()) continue;
+        s.url = at[i];
+        s.sniff = sniffIcy(reinterpret_cast<const uint8_t*>(head.data()), head.size());
+        break;
+    }
+    return s;
 }
 
 // The IPTV or radio list from `url` into `dst` (a temporary name the caller renames into place).
 // True only when the download completed and a list that looks right arrived. `dst` is removed first,
 // so a stale file from an earlier run is never taken for this download. A download cut short (the
-// timeout, a dropped connection, the cap) or an error the build can see (Linux: an answer of 400 or
-// more) is refused and its file removed, so the caller keeps the list it had (CU-MEDIA-APPS-3).
+// timeout, a dropped connection, the cap) or an answer of 400 or more is refused and its file removed, so the caller keeps the list it had (CU-MEDIA-APPS-3).
 // `cancel` stops it (the menu goes). `answered` (may be null): whether it failed for another reason than
 // the network, so that the player is not told to connect: an error, a page that is no list, an address
 // that cannot be asked, a full card.

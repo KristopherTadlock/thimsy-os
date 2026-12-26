@@ -3591,6 +3591,16 @@ void NanoMenu::vidShowTransient(const std::string& text, float ms) {
 void NanoMenu::vidTogglePlay() {
     if (!mVideoTest) return;
     if (vidPrecacheSkip()) return;
+    // A channel whose picture and sound come over a connection each (vidOpenStreamRun), after a pause so long
+    // that one of them lost its place: they would go on minutes apart. Opened again, both begin now.
+    if (mVidIsStream && !mVidPlaying && !mVidOpenInProgress.load() && !mVidTsMode && mVidHasAudio
+        && mVidIdx >= 0 && mVidIdx < (int)mVidStreamList.size()
+        && (mVideoTest->streamMissed() || mVidAudio.streamMissed())) {
+        VidPending p; p.isStream = true; p.url = mVidStreamList[mVidIdx].url; p.vidIdx = mVidIdx;
+        mVidStepActive = false;   // this channel or none
+        vidBeginOpen(p);
+        return;
+    }
     // web vidPlayToggle: forces rate 1, un-stops (restart from 0 if stopped), flips playing.
     const bool scanned = mVidRate != 1.0 && !mVidStopped;
     mVidRate = 1.0; mVidTransientUntil = 0.0f;

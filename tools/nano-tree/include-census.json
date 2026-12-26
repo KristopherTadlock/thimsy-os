@@ -643,10 +643,14 @@
     "nano:NanoHls.h",
     "nano:NanoIcyDemux.h",
     "nano:NanoMediaFetch.h",
-    "nano:platform/seams/Http.h",
     "shim:compat/include/android/log.h",
     "stub:compat/stubs/include/media/NdkMediaCodec.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
+   ]
+  },
+  "NanoIcyDemux.h": {
+   "includes": [
+    "nano:NanoMediaFetch.h"
    ]
   },
   "NanoImageCap.h": {

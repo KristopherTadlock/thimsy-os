@@ -114,6 +114,7 @@ public:
     bool ended();                              // EOS decoded AND ring drained (drives auto-advance)
     bool openFailed() const { return mOpenFailed.load(); }   // last open() could not be decoded (UI error)
     void markOpenFailed() { mOpenFailed.store(true); }       // NanoIcyDemux signals a failed radio open
+    bool streamMissed();                       // the channel went on without the sound (NanoHls::missed)
     void setCodecLabel(const std::string& c) {               // NanoIcyDemux sets the codec badge (openFed clears meta)
         std::lock_guard<std::mutex> lk(mMetaMutex); mMeta.codec = c;
     }

@@ -18,8 +18,7 @@
 #include "NanoHls.h"
 #include "NanoAudio.h"
 #include "NanoAudioCore.h"    // float samples as 16-bit
-#include "NanoMediaFetch.h"   // the probe's request and sniff (CU-MEDIA-APPS)
-#include "platform/seams/Http.h"
+#include "NanoMediaFetch.h"   // the probe's request and sniff, an Ogg station's pages (CU-MEDIA-APPS)
 
 #include <stdio.h>
 #include <string.h>
@@ -39,15 +38,11 @@ static inline uint32_t le32(const uint8_t* p) {
 }
 
 // ---- probe -----------------------------------------------------------------
-NanoIcyDemux::Codec NanoIcyDemux::probe(const std::string& url) {
-    // http(s) only and no quote or control character (the seam's rule), so the URL never reads
-    // as a curl option on Android.
-    if (!nanoseam::http::urlAllowed(url)) return kUnknown;
-    // Grab the first few KB (Range-limited; the cap and the 8 s timeout bound servers that ignore
-    // Range). Through the Http seam: Android's curl with the same words, Linux's libcurl.
-    std::string head;
-    nanoseam::http::get(mediafetch::probeRequest(url), &head, mediafetch::kProbeBytes);
-    switch (mediafetch::sniffIcy(reinterpret_cast<const uint8_t*>(head.data()), head.size())) {
+NanoIcyDemux::Codec NanoIcyDemux::probe(const std::string& url, const std::function<bool()>& cancel,
+                                        std::string* playUrl) {
+    const mediafetch::Station s = mediafetch::askStation(url, cancel);
+    *playUrl = s.url;
+    switch (s.sniff) {
         case mediafetch::IcySniff::kOgg: return kOgg;
         case mediafetch::IcySniff::kAac: return kAac;
         default: return kUnknown;   // MP3 / HLS / unknown -> stays on the AMediaExtractor path
@@ -127,9 +122,11 @@ bool NanoIcyDemux::oggNextPacket(std::vector<uint8_t>& out) {
         if (mStop.load()) return false;
         bool bos = false, eos = false; uint32_t serial = 0;
         if (!oggReadPage(bos, eos, serial)) return false;
-        // Lock onto the first logical stream; ignore pages from any other serial (chained/multiplexed).
-        if (!mOggSerialLocked) { mOggSerial = serial; mOggSerialLocked = true; }
-        else if (serial != mOggSerial) continue;
+        const mediafetch::OggPages::Page page = mOggPages.next(bos, serial);
+        if (page == mediafetch::OggPages::Page::kLost) return false;
+        if (page == mediafetch::OggPages::Page::kOther) continue;
+        mOggNewSong = page == mediafetch::OggPages::Page::kNewSong;
+        if (mOggNewSong) mOggAccum.clear();   // what the last song's last page left open
         // Walk the segment table, accumulating packets (a lacing value < 255 ends a packet).
         size_t pos = 0;
         for (int i = 0; i < mNumSeg; i++) {
@@ -138,6 +135,7 @@ bool NanoIcyDemux::oggNextPacket(std::vector<uint8_t>& out) {
             pos += l;
             if (l < 255) { mOggPkts.push_back(std::move(mOggAccum)); mOggAccum.clear(); }
         }
+        if (mOggNewSong) return false;   // its first header waits in the queue for runOggSong
     }
 }
 
@@ -228,6 +226,13 @@ void NanoIcyDemux::drainCodec(void* codecV, bool toEos) {
 
 // ---- Ogg pipeline (Vorbis / Opus / FLAC-in-Ogg) ----------------------------
 void NanoIcyDemux::runOgg() {
+    do runOggSong(); while (mOggNewSong && !mStop.load());
+}
+
+// One song: its headers, a decoder for them, and its packets, to the end of the stream or the next song's
+// first page (mOggNewSong). The sound goes on in the same output unless the rate or the channels change.
+void NanoIcyDemux::runOggSong() {
+    mOggNewSong = false;
     std::vector<uint8_t> p0;
     if (!oggNextPacket(p0)) return;
 
@@ -280,7 +285,7 @@ void NanoIcyDemux::runOgg() {
     bool have = false, inEos = false;
     while (!mStop.load()) {
         if (!have && !inEos) {
-            if (!oggNextPacket(pkt)) { inEos = true; }   // stream ended; flush
+            if (!oggNextPacket(pkt)) { inEos = true; }   // stream or song ended; flush
             else have = true;
         }
         ssize_t ib = AMediaCodec_dequeueInputBuffer(static_cast<AMediaCodec*>(codec), 5000);
@@ -300,7 +305,8 @@ void NanoIcyDemux::runOgg() {
             }
         }
         drainCodec(codec, false);
-        if (inEos) break;
+        // The end is queued (or the decoder is gone): the last packets come out below.
+        if (inEos && ib != AMEDIACODEC_INFO_TRY_AGAIN_LATER) break;
     }
     drainCodec(codec, true);
     AMediaCodec_stop(static_cast<AMediaCodec*>(codec));

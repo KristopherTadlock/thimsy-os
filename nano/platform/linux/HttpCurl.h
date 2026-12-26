@@ -207,6 +207,7 @@ inline Response perform(const Request& req, const Transport& t, const ChunkFn& s
     curl_easy_setopt(h, CURLOPT_HTTP09_ALLOWED, req.acceptIcy ? 1L : 0L);
     if (!range.empty()) curl_easy_setopt(h, CURLOPT_RANGE, range.c_str());
     if (req.headOnly) curl_easy_setopt(h, CURLOPT_NOBODY, 1L);
+    if (req.failOnError) curl_easy_setopt(h, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &detail::onWrite);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &x);
     curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &detail::onHeader);
@@ -226,6 +227,10 @@ inline Response perform(const Request& req, const Transport& t, const ChunkFn& s
     const CURLcode rc = curl_easy_perform(h);
     long code = 0;
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code);
+    if (req.wantFinalUrl) {
+        char* last = nullptr;   // the handle's own: copied before the cleanup
+        if (curl_easy_getinfo(h, CURLINFO_EFFECTIVE_URL, &last) == CURLE_OK && last) r.finalUrl = last;
+    }
     curl_easy_cleanup(h);
     curl_slist_free_all(headers);
 
@@ -253,14 +258,13 @@ inline Response get(const Request& req, const Transport& t, std::string* body, i
         r.status = Status::BadRequest;
         return r;
     }
-    std::string text;
+    std::string own;
+    std::string& text = body ? *body : own;
     const ChunkFn sink = [&text](const char* d, size_t n) {
         text.append(d, n);
         return true;
     };
-    Response r = perform(req, t, sink, maxBytes, cancel, ProgressFn());
-    if (body) body->swap(text);
-    return r;
+    return perform(req, t, sink, maxBytes, cancel, ProgressFn());
 }
 
 inline Response stream(const Request& req, const Transport& t, const ChunkFn& onChunk, int64_t maxBytes,
