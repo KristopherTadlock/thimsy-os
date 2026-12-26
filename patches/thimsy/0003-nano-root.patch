@@ -38471,7 +38471,7 @@ index 62e77314ccd..00000000000
 -
 -} // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-index cecc918f549..c87fd488693 100644
+index cecc918f549..9780be5e5a2 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 @@ -16,17 +16,14 @@
@@ -40213,7 +40213,34 @@ index cecc918f549..c87fd488693 100644
 -    for (uint32_t i = 0; i < hdr->count_modifiers; i++) {
 -        uint64_t vendor = (mods[i].modifier >> 56) & 0xff;
 -        if (vendor == DRM_FORMAT_MOD_VENDOR_ARM) return true;
--    }
++void drmWaitPrimaryVblank() {
++    if (sDrmFd < 0 || sDrmPrimaryIdx < 0 || (size_t)sDrmPrimaryIdx >= sDrmDisplays.size()) return;
++    // The kernel counts CRTCs, not Nano's displays: on the RK3566 handhelds the only panel is on the
++    // second CRTC, and a wait on the first (HDMI, off) returns at once with an error.
++    static uint32_t sCrtc = 0;
++    static int sPipe = -1;
++    const uint32_t crtc = sDrmDisplays[sDrmPrimaryIdx].crtcId;
++    if (crtc != sCrtc || sPipe < 0) {
++        sPipe = drmCrtcIndex(sDrmFd, crtc);
++        sCrtc = crtc;
++    }
++    if (sPipe < 0) { drmPaceWithoutVsync(); return; }
++    const int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL;
++    union drm_wait_vblank vbl = {};
++    vbl.request.type = (drm_vblank_seq_type)(
++            _DRM_VBLANK_RELATIVE | (((uint32_t)sPipe << _DRM_VBLANK_HIGH_CRTC_SHIFT) & _DRM_VBLANK_HIGH_CRTC_MASK));
++    vbl.request.sequence = 1;
++    const int rc = ioctl(sDrmFd, DRM_IOCTL_WAIT_VBLANK, &vbl);
++    const int err = rc != 0 ? errno : 0;
++    const int64_t took = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL - t0;
++    if (took > 100000 || err == EOPNOTSUPP || err == ENOTTY) {
++        sDrmVblankBroken = true;
++        ALOGW("NanoMenu: DRM_IOCTL_WAIT_VBLANK on CRTC %d took %lld us (errno %d) -- "
++              "switching to page-flip-event pacing", sPipe, (long long)took, err);
++    } else if (err != 0 && err != EINTR) {
++        // The display is off for now (EINVAL): keep the loop at 60 a second until it is back.
++        drmPaceWithoutVsync();
+     }
 -    return false;
 -}
 -
@@ -40658,34 +40685,7 @@ index cecc918f549..c87fd488693 100644
 -            }
 -            if (!drmDeferDrainOn()) drmDrainPageFlipEvents();
 -        }
-+void drmWaitPrimaryVblank() {
-+    if (sDrmFd < 0 || sDrmPrimaryIdx < 0 || (size_t)sDrmPrimaryIdx >= sDrmDisplays.size()) return;
-+    // The kernel counts CRTCs, not Nano's displays: on the RK3566 handhelds the only panel is on the
-+    // second CRTC, and a wait on the first (HDMI, off) returns at once with an error.
-+    static uint32_t sCrtc = 0;
-+    static int sPipe = -1;
-+    const uint32_t crtc = sDrmDisplays[sDrmPrimaryIdx].crtcId;
-+    if (crtc != sCrtc || sPipe < 0) {
-+        sPipe = drmCrtcIndex(sDrmFd, crtc);
-+        sCrtc = crtc;
-+    }
-+    if (sPipe < 0) { drmPaceWithoutVsync(); return; }
-+    const int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL;
-+    union drm_wait_vblank vbl = {};
-+    vbl.request.type = (drm_vblank_seq_type)(
-+            _DRM_VBLANK_RELATIVE | (((uint32_t)sPipe << _DRM_VBLANK_HIGH_CRTC_SHIFT) & _DRM_VBLANK_HIGH_CRTC_MASK));
-+    vbl.request.sequence = 1;
-+    const int rc = ioctl(sDrmFd, DRM_IOCTL_WAIT_VBLANK, &vbl);
-+    const int err = rc != 0 ? errno : 0;
-+    const int64_t took = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL - t0;
-+    if (took > 100000 || err == EOPNOTSUPP || err == ENOTTY) {
-+        sDrmVblankBroken = true;
-+        ALOGW("NanoMenu: DRM_IOCTL_WAIT_VBLANK on CRTC %d took %lld us (errno %d) -- "
-+              "switching to page-flip-event pacing", sPipe, (long long)took, err);
-+    } else if (err != 0 && err != EINTR) {
-+        // The display is off for now (EINVAL): keep the loop at 60 a second until it is back.
-+        drmPaceWithoutVsync();
-     }
+-    }
 -    return ret;
 -}
 -
@@ -40720,13 +40720,13 @@ index cecc918f549..c87fd488693 100644
 +    // A flip the caller has not drained yet is collected here: a second one while it is
 +    // pending would be EBUSY.
 +    if (sPendingFlipEvents > 0 || drmAnyCrtcPending()) drmDrainPageFlipEvents();
- 
--    // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
++
 +    // The platform's frame hook (NanoMenuDrm.h; DISPLAY-2): here, with the last flip landed and the
 +    // next commit not yet made, a blocking property commit of its own meets no flip in flight. The
 +    // firmware never sets it.
 +    if (sDrmPlatformFrameHook) sDrmPlatformFrameHook();
-+
+ 
+-    // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
 +    // Frame sync: delay the SECONDARY CRTC's flip by one refresh so
      // its logical content matches what the PRIMARY CRTC is showing at
      // the same wall-clock moment.
@@ -41005,7 +41005,26 @@ index cecc918f549..c87fd488693 100644
          // Pre-check: if this CRTC still has a pending flip from a prior
          // iteration, don't submit another one. The kernel would EBUSY us
          // anyway, and submitting too early is what caused the tearing
-@@ -2779,8 +2231,7 @@ void drmFlipAll() {
+@@ -2712,7 +2164,17 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+             crtc.count_connectors = 1;
+             crtc.mode = d.mode;
+             crtc.mode_valid = 1;
+-            ioctl(sDrmFd, DRM_IOCTL_MODE_SETCRTC, &crtc);
++            if (ioctl(sDrmFd, DRM_IOCTL_MODE_SETCRTC, &crtc) != 0) {
++                // Neither the flip nor the mode set was taken: the screen stays as it was, or black.
++                const int err = errno;
++                static int64_t sRefusedLogMs = 0;
++                const int64_t atMs = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
++                if (atMs - sRefusedLogMs >= 1000) {
++                    sRefusedLogMs = atMs;
++                    ALOGW("NanoMenu DRM: display=%zu fb %u refused by the flip and by SETCRTC: %s",
++                          i, targetFbId, strerror(err));
++                }
++            }
+         }
+         // Track activeBuffer only when we used a dumb buffer; PRIME path
+         // doesn't have alternating buffers (the AHB IS the framebuffer).
+@@ -2779,8 +2241,7 @@ void drmFlipAll() {
  //
  // Uses poll() with a 100 ms timeout per event so a dropped/missing event
  // (driver bug) doesn't wedge the render thread forever. If an event is
@@ -41015,7 +41034,7 @@ index cecc918f549..c87fd488693 100644
  bool drmAnyCrtcPending() {
      for (int i = 0; i < sCrtcTrackCount; i++) {
          if (sCrtcPending[i] > 0) return true;
-@@ -2791,21 +2242,6 @@ bool drmAnyCrtcPending() {
+@@ -2791,21 +2252,6 @@ bool drmAnyCrtcPending() {
  void drmDrainPageFlipEvents() {
      if (sDrmFd < 0) return;
      if (sPendingFlipEvents <= 0 && !drmAnyCrtcPending()) return;
@@ -41037,7 +41056,7 @@ index cecc918f549..c87fd488693 100644
      char buf[4096];
      static int64_t sLastTimeoutLogMs = 0;
      // Per-CRTC arrival tracking for slow-drain diagnostics. On multi-CRTC
-@@ -2820,15 +2256,7 @@ void drmDrainPageFlipEvents() {
+@@ -2820,15 +2266,7 @@ void drmDrainPageFlipEvents() {
      // decrement the global without matching any tracked CRTC, so waiting
      // on per-CRTC ensures we don't return until the flips we actually
      // submitted have all landed.
@@ -41054,7 +41073,7 @@ index cecc918f549..c87fd488693 100644
          struct pollfd pfd = {};
          pfd.fd = sDrmFd;
          pfd.events = POLLIN;
-@@ -2836,8 +2264,7 @@ void drmDrainPageFlipEvents() {
+@@ -2836,8 +2274,7 @@ void drmDrainPageFlipEvents() {
          if (pr < 0) {
              if (errno == EINTR) continue;
              // fd broken -- abandon the drain so we don't spin
@@ -41064,7 +41083,7 @@ index cecc918f549..c87fd488693 100644
              return;
          }
          if (pr == 0) {
-@@ -2851,15 +2278,13 @@ void drmDrainPageFlipEvents() {
+@@ -2851,15 +2288,13 @@ void drmDrainPageFlipEvents() {
                        sPendingFlipEvents);
              }
              // Reset so we don't accumulate stale debt.
@@ -41082,7 +41101,7 @@ index cecc918f549..c87fd488693 100644
              return;
          }
          // Walk the event records. Each one starts with a drm_event header
-@@ -2871,7 +2296,7 @@ void drmDrainPageFlipEvents() {
+@@ -2871,7 +2306,7 @@ void drmDrainPageFlipEvents() {
              struct drm_event* ev = (struct drm_event*)p;
              if (ev->length == 0 || p + ev->length > end) break;
              if (ev->type == DRM_EVENT_FLIP_COMPLETE &&
@@ -41091,7 +41110,7 @@ index cecc918f549..c87fd488693 100644
                  sPendingFlipEvents--;
                  // Decrement per-CRTC pending count for this specific
                  // CRTC so the next iteration's submit for the same CRTC
-@@ -2883,26 +2308,6 @@ void drmDrainPageFlipEvents() {
+@@ -2883,26 +2318,6 @@ void drmDrainPageFlipEvents() {
                      if (slot >= 0 && sCrtcPending[slot] > 0) {
                          sCrtcPending[slot]--;
                      }
@@ -41118,7 +41137,7 @@ index cecc918f549..c87fd488693 100644
                      {
                          static int sSeqLog = 0;
                          if (sSeqLog < 40) {
-@@ -2912,49 +2317,6 @@ void drmDrainPageFlipEvents() {
+@@ -2912,49 +2327,6 @@ void drmDrainPageFlipEvents() {
                              sSeqLog++;
                          }
                      }
@@ -41168,7 +41187,7 @@ index cecc918f549..c87fd488693 100644
                      // Capture per-CRTC arrival time for the slow-drain log.
                      if (numCrtcs < 4) {
                          int64_t arrivalUs =
-@@ -3070,6 +2432,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+@@ -3070,6 +2442,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
  
      int64_t tCopy = verbose ? (systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL) : 0;
  
@@ -41180,7 +41199,7 @@ index cecc918f549..c87fd488693 100644
      // Page flip each display
      for (auto& d : sDrmDisplays) {
          int idx = 1 - d.activeBuffer;
-@@ -3108,6 +2475,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+@@ -3108,6 +2485,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
  // Stop DRM direct rendering (HWC has taken over)
  void drmStop() {
      if (!sDrmActive) return;
@@ -41190,7 +41209,7 @@ index cecc918f549..c87fd488693 100644
      sDrmActive = false;
      // GammaOS: release the SurfaceFlinger composition gate now that HWC
      // owns the display again. Mirrors the set at drmEarlySplash().
-@@ -3134,32 +2504,9 @@ void drmStop() {
+@@ -3134,32 +2514,9 @@ void drmStop() {
      // slot 0 so they tear down with the ring. The EGLDisplay is retrieved
      // once and reused for every slot's eglDestroyImageKHR.
      EGLDisplay eglDpy = eglGetCurrentDisplay();
@@ -41225,7 +41244,7 @@ index cecc918f549..c87fd488693 100644
          // Release any lingering EGL fence for this slot. These normally
          // get destroyed when drmFlipRingSlot consumes them, but a
          // pending fence can outlive the loop if QR was interrupted
-@@ -3198,11 +2545,11 @@ void drmStop() {
+@@ -3198,11 +2555,11 @@ void drmStop() {
      }
  }
  
@@ -41242,7 +41261,7 @@ index cecc918f549..c87fd488693 100644
  // modeset, rebuild the zero-copy ring on the SAME EGL context, and put back
  // the install matrix drmStop() reset. Returns false when the panel could not
  // be reclaimed; the caller then falls back to a fresh home process.
-@@ -3249,7 +2596,7 @@ bool drmReacquireForHome(EGLDisplay eglDpy, int timeoutMs) {
+@@ -3249,7 +2606,7 @@ bool drmReacquireForHome(EGLDisplay eglDpy, int timeoutMs) {
      sDrmYFlipForPrime = yFlip;
      drmEarlySplash(fd);
      if (!sDrmActive) {
@@ -41251,7 +41270,7 @@ index cecc918f549..c87fd488693 100644
          return false;
      }
      drmSetupZeroCopy(eglDpy);
-@@ -3290,8 +2637,7 @@ bool drmReacquireForHome(EGLDisplay eglDpy, int timeoutMs) {
+@@ -3290,8 +2647,7 @@ bool drmReacquireForHome(EGLDisplay eglDpy, int timeoutMs) {
  //     (PRIME ring slot 0, or the dumb buffer on the legacy blit path),
  //     with the atomic ALLOW_MODESET fallback for SDE-class drivers.
  //
@@ -41261,7 +41280,7 @@ index cecc918f549..c87fd488693 100644
  static long drmReadSuspendCount() {
      FILE* f = fopen("/sys/power/suspend_stats/success", "r");
      if (!f) return -1;
-@@ -3334,8 +2680,7 @@ void drmResumeRecommit() {
+@@ -3334,8 +2690,7 @@ void drmResumeRecommit() {
          char buf[4096];
          if (read(sDrmFd, buf, sizeof(buf)) <= 0) break;
      }
@@ -41271,7 +41290,7 @@ index cecc918f549..c87fd488693 100644
      sRingRenderIdx = 0;
      sRingPresentIdx = 0;
      sRingPrimedCount = 0;
-@@ -3347,19 +2692,13 @@ void drmResumeRecommit() {
+@@ -3347,19 +2702,13 @@ void drmResumeRecommit() {
          // primary AHB, every other CRTC the secondary AHB (primary as the
          // mirror fallback), dumb buffer when PRIME import is unavailable.
          uint32_t fbId = 0;
@@ -41560,10 +41579,10 @@ index 599bb83a06f..f4627d5a86d 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.cpp
 new file mode 100644
-index 00000000000..e89ecb2e057
+index 00000000000..c9f6a455d46
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.cpp
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,211 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -41671,6 +41690,8 @@ index 00000000000..e89ecb2e057
 +        return false;
 +    }
 +
++    // Errors left by what was drawn before are not this target's (as in DrmBuffersGbm.cpp).
++    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}
 +    glGenTextures(1, &target->glTexture);
 +    glBindTexture(GL_TEXTURE_2D, target->glTexture);
 +    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -41775,7 +41796,7 @@ index 00000000000..e89ecb2e057
 +} // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.h b/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.h
 new file mode 100644
-index 00000000000..00290e36aba
+index 00000000000..7403ac2e052
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.h
 @@ -0,0 +1,53 @@
@@ -41802,7 +41823,7 @@ index 00000000000..00290e36aba
 +// Allocate: drmAllocAhbTarget(eglDpy, w, h, target, label) is called by drmSetupZeroCopy() for
 +//   each of the AHB_RING_DEPTH slots of sAhbRingPrimary (all or none) and, with more than one
 +//   display, of sAhbRingSecondary (all or none; the secondary displays mirror the primary
-+//   otherwise), at the panel's native size (twice the height in AFBC mode), on the thread that
++//   otherwise), at the panel's native size, on the thread that
 +//   owns the EGL context. On success it fills `ahb` (non-null: the flip path reads it as "this
 +//   slot exists"), `eglImage`, `glTexture` and `glFbo` (an R8G8B8A8 colour attachment, complete),
 +//   `w` and `h`, and `drmFbId`/`drmGemHandle` (0 when the DRM import failed); it leaves `scanFbo`
@@ -55859,396 +55880,3 @@ index 475bef4efd2..e6dc093ad3a 100644
          if (known) mNdsBannerTex[rom] = NdsBannerTexEntry{};
          return 0;
      }
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuNet.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuNet.cpp
-index 621d1c1c9e8..2fba269766d 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoMenuNet.cpp
-+++ b/frameworks/base/cmds/gammaos-nano/NanoMenuNet.cpp
-@@ -1,17 +1,16 @@
- /*
-  * Copyright (C) 2026 GammaOS
-  *
-- * NanoMenuNet: WiFi + Bluetooth HUD for the XMB top bar. Polls the
-- * framework services from a background thread at ~0.5 Hz via `cmd wifi`
-- * and `cmd bluetooth_manager`, then renders two small icons next to the
-- * battery indicator.
-+ * NanoMenuNet: WiFi + Bluetooth HUD for the XMB top bar. A background
-+ * thread reads the state every 2 to 8 s, from the file Android's
-+ * NanoNetBridge writes or through nanoplat::Network, and two small icons
-+ * are drawn next to the battery indicator.
-  *
-- * We cannot call into Wifi/Bluetooth AIDL from the bootanim SELinux
-- * domain (the service managers refuse the lookup), but the binder
-- * `cmd` shell-out path is allowed. The calls are slow (100 ms cold,
-- * 10 ms steady-state) and blocking, so they have to live off the
-- * render thread -- spikes on the render thread cause visible
-- * XMB scroll judder.
-+ * Without the bridge the reads are `cmd` shell-outs (Android, whose
-+ * bootanim SELinux domain is refused the Wifi/Bluetooth AIDL) or
-+ * questions to daemons (Linux). They can take seconds, so they have to
-+ * live off the render thread -- spikes on the render thread cause
-+ * visible XMB scroll judder.
-  */
- 
- #define LOG_TAG "GammaOSNano"
-@@ -30,106 +29,11 @@
- #include <log/log.h>
- 
- #include "NanoMenu.h"
-+#include "NanoNetPoll.h"
-+#include "NanoPlatform.h"
- 
- namespace android {
- 
--namespace {
--
--// popen() wrapper that caps total output at 16 KiB and total time at
--// about 4 s so a hung service call can't freeze the worker thread or
--// bloat memory. Returns the collected stdout; stderr is redirected
--// into it because a lot of the `cmd` shell-outs mix warnings into
--// stdout anyway.
--std::string runCmdShellout(const char* command) {
--    std::string out;
--    out.reserve(1024);
--    FILE* f = popen(command, "r");
--    if (!f) return out;
--    char buf[512];
--    const size_t kMax = 16 * 1024;
--    while (fgets(buf, sizeof(buf), f)) {
--        out.append(buf);
--        if (out.size() > kMax) {
--            out.resize(kMax);
--            break;
--        }
--    }
--    pclose(f);
--    return out;
--}
--
--bool strContainsCI(const std::string& hay, const char* needle) {
--    size_t n = strlen(needle);
--    if (hay.size() < n) return false;
--    for (size_t i = 0; i + n <= hay.size(); i++) {
--        size_t k = 0;
--        while (k < n
--               && tolower((unsigned char)hay[i + k]) ==
--                      tolower((unsigned char)needle[k])) {
--            k++;
--        }
--        if (k == n) return true;
--    }
--    return false;
--}
--
--// Parse the SSID and RSSI out of the free-form `cmd wifi status` output.
--// The relevant line looks like:
--//   mWifiInfo SSID: <name>, BSSID: ..., MAC: ..., Security type: ...,
--//       Supplicant state: COMPLETED, Rssi: -55, Link speed: ...
--// SSID can contain commas, so we stop at ", BSSID:". Rssi is a signed
--// integer; 0 or positive means uninitialised (treat as -127).
--void parseWifiInfo(const std::string& text,
--                   std::string* outSsid, int* outRssi) {
--    outSsid->clear();
--    *outRssi = -127;
--
--    // SSID
--    static const char* kSsidKey = "SSID:";
--    size_t p = text.find(kSsidKey);
--    while (p != std::string::npos) {
--        size_t s = p + strlen(kSsidKey);
--        while (s < text.size() && text[s] == ' ') s++;
--        size_t e = text.find(", BSSID:", s);
--        if (e == std::string::npos) e = text.find('\n', s);
--        if (e == std::string::npos) e = text.size();
--        std::string ssid = text.substr(s, e - s);
--        // Strip surrounding quotes if present.
--        if (ssid.size() >= 2 && ssid.front() == '"' && ssid.back() == '"') {
--            ssid = ssid.substr(1, ssid.size() - 2);
--        }
--        if (!ssid.empty()
--                && ssid != "<unknown ssid>"
--                && ssid != "<none>") {
--            *outSsid = ssid;
--            break;
--        }
--        p = text.find(kSsidKey, p + 1);
--    }
--
--    // RSSI
--    static const char* kRssiKey = "Rssi:";
--    p = text.find(kRssiKey);
--    if (p != std::string::npos) {
--        size_t s = p + strlen(kRssiKey);
--        while (s < text.size() && text[s] == ' ') s++;
--        int rssi = atoi(text.c_str() + s);
--        if (rssi < 0) *outRssi = rssi;
--    }
--}
--
--// Map an RSSI in dBm to a 0..4 bars level. Matches the Android stock
--// ScanResult.calculateSignalLevel thresholds closely enough for a HUD.
--int rssiToBars(int rssi) {
--    if (rssi >= -55) return 4;
--    if (rssi >= -66) return 3;
--    if (rssi >= -77) return 2;
--    if (rssi >= -88) return 1;
--    return 0;
--}
--
--} // namespace
--
- // ---------------------------------------------------------------------------
- // Background polling thread
- // ---------------------------------------------------------------------------
-@@ -152,65 +56,26 @@ void NanoMenu::stopNetPollThread() {
- 
- void NanoMenu::netPollThreadFunc() {
-     ALOGI("GammaOS Nano: net poll thread start");
--    // Auto-enable Wi-Fi if it's off and we have saved networks -- mirrors
--    // the "remember last on/off" behaviour of stock Android. We only
--    // try this once at thread start so a user who explicitly disabled
--    // Wi-Fi from the settings screen isn't fought every 2 seconds.
--    {
--        std::string status = runCmdShellout("cmd wifi status 2>/dev/null");
--        bool wifiOff = status.empty()
--                    || strContainsCI(status, "Wifi is disabled")
--                    || strContainsCI(status, "is disabled");
--        if (wifiOff) {
--            std::string saved = runCmdShellout(
--                    "cmd wifi list-networks 2>/dev/null");
--            // The header line itself ends with "Security type"; we want
--            // to know if there's at least one numeric network id row
--            // after the header.
--            bool anySaved = false;
--            size_t p = 0;
--            while (p < saved.size()) {
--                size_t eol = saved.find('\n', p);
--                if (eol == std::string::npos) eol = saved.size();
--                size_t q = p;
--                while (q < eol && isspace((unsigned char)saved[q])) q++;
--                if (q < eol && isdigit((unsigned char)saved[q])) {
--                    anySaved = true;
--                    break;
--                }
--                p = eol + 1;
--            }
--            if (anySaved) {
--                ALOGI("GammaOS Nano: auto-enabling Wi-Fi (saved networks present)");
--                (void)runCmdShellout(
--                        "cmd wifi set-wifi-enabled enabled 2>/dev/null");
--            }
--        }
--    }
-+    nanoplat::get().net->autoEnableWifi();
-     // First tick happens immediately so the HUD has something other
-     // than "Unknown" within a few hundred ms of the XMB drawing.
--    int64_t nextPollMs = 0;
--    int64_t curIntervalMs = 2000;   // adaptive: 2s active, backs off to 8s when idle
-+    nanonetpoll::Pace pace;   // 2s active, backs off to 8s when idle
-+    nanonetpoll::Unanswered wifiMissed, btMissed;
-     while (!mNetPollExitRequested) {
-         int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                 std::chrono::steady_clock::now().time_since_epoch()).count();
--        if (nowMs < nextPollMs) {
--            // While backed off (interval > 2s), still poll right away if the user
--            // just became active or opened a wifi/bt screen, so those never inherit a
--            // stale multi-second gap. Otherwise keep the ~10Hz wait poll.
--            // nowMs (steady_clock ms) shares CLOCK_MONOTONIC with the uptimeMillis()
--            // that stamps mLastInputMs, so the difference is a valid idle duration.
--            bool wantNow = curIntervalMs > 2000 &&
--                (nowMs - mLastInputMs < 60000
--                 || mMenuState == MENU_WIFI || mMenuState == MENU_BT);
--            if (!wantNow) {
--                usleep(100 * 1000);
--                continue;
--            }
-+        // While backed off (longer than 2s), still poll right away if the user just
-+        // became active or opened a wifi/bt screen, so those never inherit a stale
-+        // multi-second gap. Otherwise keep the ~10Hz wait poll.
-+        // nowMs (steady_clock ms) shares CLOCK_MONOTONIC with the uptimeMillis()
-+        // that stamps mLastInputMs, so the difference is a valid idle duration.
-+        if (!pace.due(nowMs, nowMs - mLastInputMs < 60000
-+                             || mMenuState == MENU_WIFI || mMenuState == MENU_BT)) {
-+            usleep(100 * 1000);
-+            continue;
-         }
--        // nextPollMs is (re)armed at the END of the tick from curIntervalMs, which
--        // the change-detect block adapts (snappy 2s when active/changed, geometric
--        // backoff to 8s when idle and stable).
-+        const int wifiSwitches = mWifiSwitches;   // read first: toggleWifiRadio sets it last
-+        const bool wifiSwitching = mWifiToggling != 0;
- 
-         // --- Network state --------------------------------------------
-         WifiLevel wifiLevel = kWifiLevel_Unknown;
-@@ -268,58 +133,59 @@ void NanoMenu::netPollThreadFunc() {
-         }
- 
-         if (!fromBridge) {
--            // --- WiFi (shell fallback) --------------------------------
--            std::string status = runCmdShellout("cmd wifi status 2>/dev/null");
--            if (status.empty()) {
--                // Service missing or binder refused. Leave as Unknown.
--            } else if (strContainsCI(status, "Wifi is disabled")
--                    || strContainsCI(status, "is disabled")) {
--                wifiLevel = kWifiLevel_Off;
--            } else {
--                std::string ssid;
--                int rssi = -127;
--                parseWifiInfo(status, &ssid, &rssi);
--                if (!ssid.empty()) {
--                    wifiLevel = kWifiLevel_Connected;
--                    // Fall back to a mid-strength 2-bar hint if the
--                    // output didn't include a parsable Rssi line --
--                    // the connection itself is real (SSID proves it),
--                    // we just don't know how strong.
--                    wifiBars = (rssi > -127) ? rssiToBars(rssi) : 2;
--                    wifiSsid = ssid;
--                } else {
--                    wifiLevel = kWifiLevel_Disconnected;
--                }
--            }
--
--            // --- Bluetooth (shell fallback) ---------------------------
--            // Read the REAL adapter state from dumpsys. `settings get global
--            // bluetooth_on` is NOT reliable: `cmd bluetooth_manager enable/disable`
--            // (which the radio toggle uses) does not update that setting, so it
--            // stays stale. dumpsys reports the live "enabled: true/false" and is
--            // also the source for the connected count, so one query covers both.
--            std::string d = runCmdShellout("dumpsys bluetooth_manager 2>/dev/null");
--            bool on = (d.find("enabled: true") != std::string::npos);
--            if (!on) {
--                btLevel = kBtLevel_Off;
--            } else {
--                btLevel = kBtLevel_On;
--                // Count connected devices. The relevant lines look like:
--                //       Connected = true
--                // mapping onto audio + input + wearable profiles.
--                size_t p = 0;
--                while ((p = d.find("Connected = true", p)) != std::string::npos) {
--                    btConnected++;
--                    p += 16;
--                }
--                if (btConnected > 0) btLevel = kBtLevel_Connected;
--            }
-+            // The platform's Wi-Fi and Bluetooth state (G7-net). NanoMenu's levels are its.
-+            static_assert((int)kWifiLevel_Unknown == (int)nanoplat::Network::kWifiLevel_Unknown
-+                          && (int)kWifiLevel_Off == (int)nanoplat::Network::kWifiLevel_Off
-+                          && (int)kWifiLevel_Disconnected == (int)nanoplat::Network::kWifiLevel_Disconnected
-+                          && (int)kWifiLevel_Connected == (int)nanoplat::Network::kWifiLevel_Connected
-+                          && (int)kBtLevel_Unknown == (int)nanoplat::Network::kBtLevel_Unknown
-+                          && (int)kBtLevel_Off == (int)nanoplat::Network::kBtLevel_Off
-+                          && (int)kBtLevel_On == (int)nanoplat::Network::kBtLevel_On
-+                          && (int)kBtLevel_Connected == (int)nanoplat::Network::kBtLevel_Connected,
-+                          "NanoMenu's network levels are nanoplat::Network's");
-+            nanoplat::Network::WifiLevel w = static_cast<nanoplat::Network::WifiLevel>(wifiLevel);
-+            nanoplat::Network::BtLevel b = static_cast<nanoplat::Network::BtLevel>(btLevel);
-+            nanoplat::get().net->pollState(w, wifiBars, wifiSsid, b, btConnected);
-+            wifiLevel = static_cast<WifiLevel>(w);
-+            btLevel = static_cast<BtLevel>(b);
-         }
- 
-+        if (mNetPollExitRequested) break;   // ~NanoMenu waits for this thread
-+
-         bool wifiChanged = false;
-         bool btChanged = false;
-         {
-             std::lock_guard<std::mutex> lock(mNetStateMutex);
-+            const bool wifiAnswered = wifiLevel != kWifiLevel_Unknown;
-+            const bool btAnswered = btLevel != kBtLevel_Unknown;
-+            if (wifiMissed.keepLast(wifiAnswered)) {
-+                wifiLevel = mWifiLevel;
-+                wifiBars = mWifiBars;
-+                wifiSsid = mWifiSsid;
-+            }
-+            // Bluetooth was just switched from the chooser: the radio takes a moment to follow, so the
-+            // chosen state stands until the radio reports it. Asked under the lock: the chooser sets
-+            // its choice before it takes it, so a look from before the switch does not undo it.
-+            int64_t btWantUntil = mBtWantUntilMs.load();
-+            const int64_t t = std::chrono::duration_cast<std::chrono::milliseconds>(
-+                    std::chrono::steady_clock::now().time_since_epoch()).count();
-+            const bool btWantOn = mBtWant.load() == 1;
-+            const bool btKeep = btMissed.keepLast(btAnswered);
-+            switch (nanonetpoll::btChoice(t < btWantUntil, btWantOn, btAnswered, btLevel != kBtLevel_Off)) {
-+            case nanonetpoll::BtChoice::Stands:
-+                btLevel = btWantOn ? kBtLevel_On : kBtLevel_Off;
-+                btConnected = 0;
-+                break;
-+            case nanonetpoll::BtChoice::Reached:
-+                mBtWantUntilMs.compare_exchange_strong(btWantUntil, 0);   // not a newer choice's
-+                break;
-+            case nanonetpoll::BtChoice::None:
-+                if (btKeep) {
-+                    btLevel = mBtLevel;
-+                    btConnected = mBtConnectedCount;
-+                }
-+                break;
-+            }
-             if (mWifiSsid != wifiSsid || mWifiLevel != wifiLevel) {
-                 wifiChanged = true;
-             }
-@@ -327,7 +193,8 @@ void NanoMenu::netPollThreadFunc() {
-                 btChanged = true;
-             }
-             mWifiLevel = wifiLevel;
--            if (wifiLevel != kWifiLevel_Unknown) mWifiRadioOn = (wifiLevel != kWifiLevel_Off);
-+            if (nanonetpoll::tellsWifiRadio(wifiAnswered, wifiSwitching, wifiSwitches, mWifiSwitches))
-+                mWifiRadioOn = (wifiLevel != kWifiLevel_Off);
-             mWifiBars = wifiBars;
-             mWifiSsid = wifiSsid;
-             mBtLevel = btLevel;
-@@ -339,15 +206,17 @@ void NanoMenu::netPollThreadFunc() {
-         // after a connect-saved, BT device connected/disconnected),
-         // refresh the list so the "(Connected)" marker moves in real
-         // time instead of waiting for the next user input or the
--        // 3-second post-switch scan tick. We go through the scan thread
--        // for Wi-Fi so its internal mScanInProgress flag is respected
--        // (avoids two concurrent cmd-wifi shell-outs); refreshBtList()
--        // is cheap enough to call directly.
-+        // 3-second post-switch scan tick. Both go through their scan
-+        // thread, which runs once at a time: reading a list can take
-+        // seconds, and ~NanoMenu waits for this thread.
-         if (wifiChanged && mMenuState == MENU_WIFI) {
-             startWifiScanAsync();
-         }
-         if (btChanged && mMenuState == MENU_BT) {
--            refreshBtList();
-+            startBtScanAsync();
-+        }
-+        if (btChanged && mPs3DlgActive && mPs3DlgBtRows) {
-+            btWizRefreshBondedAsync();
-         }
-         // Adaptive cadence. Each idle tick spawns two popen() children (cmd wifi
-         // status + dumpsys bluetooth_manager); forking this large process and the
-@@ -363,14 +232,9 @@ void NanoMenu::netPollThreadFunc() {
-         // cross-thread read here; an aligned 64-bit load does not tear on aarch64).
-         bool onNetScreen = (mMenuState == MENU_WIFI || mMenuState == MENU_BT);
-         int64_t idleMs = nowMs - mLastInputMs;   // nowMs is CLOCK_MONOTONIC ms, same as mLastInputMs
--        if (wifiChanged || btChanged || onNetScreen || idleMs < 60000) {
--            curIntervalMs = 2000;
--        } else {
--            curIntervalMs = (curIntervalMs < 4000) ? 4000 : 8000;   // 2s -> 4s -> 8s
--        }
--        nextPollMs = nowMs + curIntervalMs;
--        (void)wifiChanged;
--        (void)btChanged;
-+        pace.looked(std::chrono::duration_cast<std::chrono::milliseconds>(
-+                            std::chrono::steady_clock::now().time_since_epoch()).count(),
-+                    wifiChanged || btChanged || onNetScreen || idleMs < 60000);   // else 2s -> 4s -> 8s
-     }
-     ALOGI("GammaOS Nano: net poll thread exit");
- }
-@@ -454,7 +318,6 @@ float NanoMenu::renderNetworkIndicators(float startX, float rowY, float rowH,
-     // never blocks the worker thread.
-     WifiLevel wifi;
-     int wifiBars;
--    std::string wifiSsid;
-     BtLevel bt;
-     int btConnected;
-     bool ready;
-@@ -462,7 +325,6 @@ float NanoMenu::renderNetworkIndicators(float startX, float rowY, float rowH,
-         std::lock_guard<std::mutex> lock(mNetStateMutex);
-         wifi = mWifiLevel;
-         wifiBars = mWifiBars;
--        wifiSsid = mWifiSsid;
-         bt = mBtLevel;
-         btConnected = mBtConnectedCount;
-         ready = mNetPollInitialised;
