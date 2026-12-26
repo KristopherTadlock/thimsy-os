@@ -109,6 +109,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunch.h"         // nanolaunch::resumableCore
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
+#include "platform/seams/EmulatorPaths.h"   // romFoldersReady: the drives of this start are in
 #include "platform/seams/Hud.h"          // the bar over a game (parity-08)
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
 #include "platform/seams/ControlCenter.h"   // the bottom panel's digitizer (CU-DUAL-PANEL-7)
@@ -4306,7 +4307,9 @@ bool NanoMenu::threadLoop() {
                                 sys.activePaths = std::move(res.activePaths);
                                 sys.activePath = std::move(res.activePath);
                                 sys.pathExists = !sys.roms.empty();
-                                mDisplayDirty = romsChanged || !wasScanned;
+                                // Only ever set here: a later system with nothing new would take
+                                // back what an earlier one asked for.
+                                if (romsChanged || !wasScanned) mDisplayDirty = true;
                                 // Game tiles show per-system ROM counts (and
                                 // appear/disappear with them): refresh the PS3
                                 // cats once the user is at the settled root.
@@ -4341,6 +4344,7 @@ bool NanoMenu::threadLoop() {
                         }
                         mBgScanResultReady = false;
                         mXmbRomScanDone = true;
+                        if (mLibraryRead.resultIn(mBgScanAgain)) mDisplayDirty = true;   // "Scanning for games..." ends
                     }
                 }
                 // A user-triggered rescan also clears out Recently Played rows whose ROM is gone.
@@ -4413,7 +4417,8 @@ bool NanoMenu::threadLoop() {
                     // reads the same card, and a slow card's copy stalled under it (owner bug, build
                     // 43). The timer stays due and the scan runs once the copy ends.
                     int64_t now = elapsedRealtime();
-                    if ((mBgScanAgain || (mXmbSystems[0].lastScanTime > 0 &&
+                    const bool drivesCameIn = !mBgScanResultReady && mLibraryRead.scanDue(now, nanoseam::romFoldersReady);
+                    if ((mBgScanAgain || drivesCameIn || (mXmbSystems[0].lastScanTime > 0 &&
                         (now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {
                         forceRescanAllSystems();
                     }

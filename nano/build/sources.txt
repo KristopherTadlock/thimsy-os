@@ -481,6 +481,7 @@ test/unit/NanoJson_test.cpp
 test/unit/NanoLaunchDisk_test.cpp
 test/unit/NanoLaunchGuard_test.cpp
 test/unit/NanoLaunch_test.cpp
+test/unit/NanoLibraryRead_test.cpp
 test/unit/NanoLocaleCode_test.cpp
 test/unit/NanoMameProfiles_test.cpp
 test/unit/NanoManual_test.cpp

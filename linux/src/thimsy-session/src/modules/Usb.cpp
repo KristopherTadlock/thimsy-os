@@ -10,6 +10,7 @@
 
 #include "io/Proc.h"
 #include "thimsy/atomic_file.h"
+#include "thimsy/boot_marks.h"
 
 namespace thimsy {
 namespace session {
@@ -21,6 +22,7 @@ void UsbModule::declare(Declarations& d) {
         .uevents("extcon")
         .uevents("udc")
         .watch(kFirstFrameKey)
+        .watch(bootmarks::kDeferredDoneKey)
         .watch(kVolumesSerialKey)
         .watch(kDebugKey)
         .sleepStep(SleepPhase::PreSuspend, kSleepRank, kStepOff)
@@ -85,8 +87,11 @@ bool UsbModule::ensureSupported(Context& ctx, bool event) {
     if (live > 0) adopt(ctx, live);
     readDrives(ctx);
     readCable(ctx);
-    // A session that starts again after Nano's first frame does not wait for another.
-    if (ctx.store().get(kFirstFrameKey) == "1") conn_.setReady(ctx.now());
+    // A session that starts again after Nano's first frame does not wait for another. The deferred
+    // services also run when Nano never draws (Supervisor.h), and then the cable is the way in to
+    // find out why, so their end counts as well (CU-FIRST-BOOT-17).
+    if (ctx.store().get(kFirstFrameKey) == "1" || ctx.store().get(bootmarks::kDeferredDoneKey) == "1")
+        conn_.setReady(ctx.now());
     run(ctx);
     return true;
 }
@@ -210,8 +215,9 @@ void UsbModule::onKeyChanged(Context& ctx, const std::string& key, const std::st
     }
     // Nano's first frame is a retry moment; a volumes change is not (it comes often at boot, and
     // the timer and the uevents already cover a controller arriving).
-    if (!conn_.supported() && !(key == kFirstFrameKey && ensureSupported(ctx, true))) return;
-    if (key == kFirstFrameKey && value == "1") {
+    const bool started = key == kFirstFrameKey || key == bootmarks::kDeferredDoneKey;
+    if (!conn_.supported() && !(started && ensureSupported(ctx, true))) return;
+    if (started && value == "1") {
         conn_.setReady(ctx.now());
     } else if (key == kVolumesSerialKey) {
         readDrives(ctx);

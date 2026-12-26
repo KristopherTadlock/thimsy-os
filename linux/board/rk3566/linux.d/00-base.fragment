@@ -40,8 +40,12 @@ CONFIG_NLS_ISO8859_1=y
 CONFIG_NLS_UTF8=y
 CONFIG_FW_LOADER=y
 
-# Panfrost and the display, built in: nothing loads modules on hotplug.
-CONFIG_DRM_PANFROST=y
+# The display built in.
+# Panfrost a module, as on ROCKNIX, which S03modules loads (each device.json's
+# "modules"): the GPU and the display are two DRM devices, everything opens the
+# display as /dev/dri/card0, and built in the GPU can probe first and take that
+# number (CU-FIRST-BOOT-16). The kernel has probed the display before init runs.
+CONFIG_DRM_PANFROST=m
 CONFIG_DRM_ROCKCHIP=y
 
 # Hardware video decoding (decision OA-64, A59; docs/linux/video-decode.md).

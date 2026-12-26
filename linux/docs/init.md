@@ -532,7 +532,7 @@ point the tests elsewhere.
 |---|---|---|
 | `boot` | `S03modules` (sourced) | CPU and devfreq governors `performance` |
 | `deferred` | `D05family` (sourced) | the profile `thimsy-session` published in `sys.thimsy.perf.action` (a file in `/run/thimsy/props`), else `schedutil`, `simple_ondemand` |
-| `sound-defaults` | `D20sound`, first boot only | `Playback Path` = `SPK_HP` |
+| `sound-defaults` | `D20sound`, first boot only | `Playback Mux` = `HP`, `Master` 60% (`-M`), on `$CARD` |
 | `sleep-pre`, `sleep-post` | `thimsy-session` (run) | `deep` into `mem_sleep` |
 | `fixedperf-on`, `fixedperf-off` | `thimsy-session`'s Perf module (run; Nano's `sys.gammaos.nano.fixedperf=1`/`0`, G9-13, through SEAM-SYS's `perf:fixed-on`/`off`, CU-SEAM-SYS-5) | `performance` with every clock limit lifted; then `schedutil`, `simple_ondemand` (the session then runs the profile again) |
 | `perf-stock`, `perf-max`, `perf-powersave` | `thimsy-session`'s Perf module (run; Performance Mode, Battery Saver; `linux/docs/session.md`, System modules) | `schedutil`/`simple_ondemand` with the limits lifted; `performance` everywhere; `schedutil`/`simple_ondemand` with the CPU capped at the highest OPP at or under 1104 MHz and the GPU (`fde60000.gpu`) at or under 400 MHz (guesses, TODO.md) |
@@ -858,8 +858,9 @@ partition named `games` there.
 `rcK`: the game's process group (`sys.thimsy.game.pid`) gets TERM, 3 s, KILL;
 `rcD stop`; every other process TERM, up to 5 s, KILL (FlipBase's lesson:
 a frontend needs time to exit cleanly, and zombies keep files busy); `sync`;
-drives under `/storage` then `/storage` unmounted, a mount that will not go
-remounted read-only. BusyBox init then signals what is left, syncs and
+drives under `/storage` (and the new games drive on
+`/run/thimsy/boot/firstboot.seed`, when `D60firstboot` left it there) then
+`/storage` unmounted, a mount that will not go remounted read-only. BusyBox init then signals what is left, syncs and
 reboots.
 
 ## Test seams

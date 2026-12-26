@@ -20,6 +20,13 @@ card_init "$@"
 card_need_hw
 card_device_list
 
+BUILD_TARGET=${THIMSY_BUILD_TARGET:-}
+if [ -z "$BUILD_TARGET" ]; then
+	BUILD_TARGET=${BASE_DIR:-}
+	BUILD_TARGET=${BUILD_TARGET##*/output-}
+fi
+DEV_BOOTARGS="loglevel=7 panic=30 reserve_mem=2M:4096:oops ramoops.mem_name=oops ramoops.record_size=0x40000 ramoops.console_size=0x80000 console=tty0 console=ttyS2,1500000n8"
+
 kernel=
 for k in "$BIN/Image" "$BIN/Image.zst"; do
 	if [ -f "$k" ]; then
@@ -50,6 +57,13 @@ for id in $DEVICES; do
 	if [ -f "$BOARD/devices/$id.board-id" ]; then
 		set -- "$@" --board-id "$BOARD/devices/$id.board-id"
 	fi
+	# A test card (thimsy_<family>_hw_dev) shows what the kernel does, on the
+	# panel and the serial port, stays 30 s at a panic instead of one, and
+	# keeps the kernel's log in RAM through the restart, where S00devlog finds
+	# it (CU-FIRST-BOOT-17). Later words win over the family's.
+	case $BUILD_TARGET in
+	*_hw_dev) set -- "$@" --bootargs-append "$DEV_BOOTARGS" ;;
+	esac
 	card_say "$id: fit.py build ($base)"
 	$PY "$TOOLS/fit.py" build "$@" \
 		--kernel "$kernel" --dtb-file "$dtb_file" --out-dir "$out/fit" ||

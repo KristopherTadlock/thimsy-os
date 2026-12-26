@@ -1,0 +1,10 @@
+# Crash records that outlive a restart (CU-FIRST-BOOT-17).
+# SPDX-License-Identifier: MIT
+#
+# ramoops keeps the last kernel log in RAM through a warm restart, and
+# pstore shows it afterwards. It needs a memory area to do anything: only the
+# test cards' command line reserves one (post-image.d/25-boot-img.sh), so on a
+# release image these options do nothing.
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=y
+CONFIG_PSTORE_CONSOLE=y

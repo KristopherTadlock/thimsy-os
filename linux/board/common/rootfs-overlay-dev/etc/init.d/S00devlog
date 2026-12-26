@@ -1,0 +1,152 @@
+#!/bin/sh
+# S00devlog: keeps every start's logs on the card (development images only).
+# SPDX-License-Identifier: MIT
+#
+# The logs are in RAM (/run/thimsy/log), so a start that ends in a dark screen
+# leaves nothing behind (CU-FIRST-BOOT-17). This runs right after S00base has
+# mounted /storage and copies in the background, so rcS does not wait:
+#   /storage/.bootlog/<n>/   the last five starts: the kernel's log, Thimsy's
+#                            logs, what was probed, and pstore's records of a
+#                            crash before this start. Root's, 0700.
+#   thimsy-boot-log.tar.gz   this start's folder where Windows can read it: on
+#                            the games drive once it is mounted, until then on
+#                            the info drive, which Windows shows until the
+#                            first boot has made the games drive.
+# It also turns on the kernel's write protection (force_ro) of every eMMC: the
+# image never writes internal storage, and this holds a person at a root shell
+# to that too. Only on development images, as S00devlog is.
+. "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+TAG=S00devlog
+KEEP=5
+BASE=$R/storage/.bootlog
+PSTORE=$R/sys/fs/pstore
+
+# storage_kept: /storage is the data partition, not S00base's tmpfs.
+storage_kept() {
+	while read -r _dev _mnt _type _rest; do
+		[ "$_mnt" = /storage ] && [ "$_type" = ext4 ] && return 0
+	done < "$R/proc/mounts"
+	return 1
+}
+
+# new_folder: OUT, this start's folder; the oldest ones go.
+new_folder() {
+	n=0
+	(umask 077 && mkdir -p "$BASE") || return 1
+	thimsy_own_dir "$BASE" || return 1
+	[ -r "$BASE/last" ] && read -r n < "$BASE/last"
+	case $n in
+	'' | *[!0-9]*) n=0 ;;
+	esac
+	n=$((n + 1))
+	OUT=$BASE/$n
+	rm -rf "$OUT" "$BASE/$((n - KEEP))"
+	(umask 077 && mkdir "$OUT") && printf '%s\n' "$n" > "$BASE/last"
+}
+
+crash_records() {
+	[ -d "$PSTORE" ] || return 0
+	"$MOUNT" -t pstore pstore "$PSTORE" 2>/dev/null
+	for f in "$PSTORE"/*; do
+		[ -f "$f" ] || continue
+		mkdir -p "$OUT/crash"
+		cp "$f" "$OUT/crash/" && rm -f "$f"
+	done
+}
+
+protect_emmc() {
+	for d in "$R"/sys/class/block/mmcblk*; do
+		[ -w "$d/force_ro" ] && thimsy_is_emmc "${d##*/}" || continue
+		read -r _ro < "$d/force_ro"
+		[ "$_ro" = 0 ] || continue
+		echo 1 > "$d/force_ro" && thimsy_log $TAG "${d##*/} is internal storage: write protected"
+	done
+}
+
+copy_logs() {
+	dmesg > "$OUT/dmesg.new" 2>/dev/null && mv "$OUT/dmesg.new" "$OUT/dmesg.txt"
+	cp -R "$R/run/thimsy/log" "$OUT/" 2>/dev/null
+	# boot/'s files only: D60firstboot mounts the new games drive on a folder in
+	# it while it copies the pack-in games there. Copying that folder too kept the
+	# drive in use, so it was not unmounted and not used until the next start
+	# (CU-FIRST-BOOT-20), and put the games in the logs.
+	mkdir -p "$OUT/boot"
+	for f in "$R"/run/thimsy/boot/*; do
+		[ -f "$f" ] && cp "$f" "$OUT/boot/"
+	done 2>/dev/null
+	{
+		cat "$R/proc/uptime" "$R/proc/cmdline" "$R/proc/mounts" "$R/proc/partitions" "$R/proc/modules"
+		cat "$R/proc/bus/input/devices" "$R/proc/asound/cards"
+		for f in "$R"/sys/class/drm/card*/status "$R"/sys/class/block/mmcblk?/device/type \
+			"$R"/sys/class/net/*/operstate "$R"/sys/class/udc/*/state "$R"/sys/class/power_supply/*/uevent; do
+			[ -r "$f" ] && { echo "== $f"; cat "$f"; }
+		done
+		ls -l "$R/sys/class/drm" "$R/dev/dri"
+		cat "$R/sys/kernel/debug/devices_deferred"
+		ps
+	} > "$OUT/state.new" 2>/dev/null
+	mv "$OUT/state.new" "$OUT/state.txt"
+	"$SYNC"
+}
+
+# for_windows: the archive on the games drive, else on the info drive, which
+# S00base mounted read-only and which is so again afterwards.
+for_windows() {
+	drive=
+	while read -r _dev _mnt _type _rest; do
+		case $_type:$_mnt in
+		exfat:/storage/*) drive=$_mnt ;;
+		esac
+	done < "$R/proc/mounts"
+	(cd "$BASE" && tar cf - "$n" | gzip) > "$OUT.tar.gz" 2>/dev/null || return 0
+	if [ -n "$drive" ]; then
+		cp "$OUT.tar.gz" "$R$drive/thimsy-boot-log.tar.gz"
+	elif "$MOUNT" -o remount,rw "$R$THIMSY_INFO_MOUNT"; then
+		cp "$OUT.tar.gz" "$R$THIMSY_INFO_MOUNT/thimsy-boot-log.tar.gz"
+		"$SYNC"
+		"$MOUNT" -o remount,ro "$R$THIMSY_INFO_MOUNT"
+	fi 2>/dev/null
+	rm -f "$OUT.tar.gz"
+	"$SYNC"
+}
+
+run() {
+	storage_kept && new_folder || {
+		thimsy_warn $TAG "no data partition: the logs of this start are not kept"
+		protect_emmc
+		return 0
+	}
+	# rcK's TERM: the last lines of this start, before /storage goes.
+	trap 'copy_logs; exit 0' TERM
+	thimsy_log $TAG "keeping this start's logs in ${OUT#"$R"}"
+	crash_records
+	if [ "$1" = once ]; then
+		protect_emmc
+		copy_logs
+		for_windows
+		return 0
+	fi
+	pass=0
+	while :; do
+		protect_emmc
+		copy_logs
+		# About 6 s, 30 s, 1, 2 and 5 minutes into the start.
+		case $pass in
+		2 | 10 | 20 | 40 | 100) for_windows ;;
+		esac
+		pass=$((pass + 1))
+		if [ "$pass" -le 100 ]; then sleep 3 & else sleep 30 & fi
+		wait $!
+	done
+}
+
+case ${1:-start} in
+start) run "$1" < /dev/null > /dev/null 2>&1 & ;;
+once) run once ;; # one copy, in the foreground, in a folder of its own
+stop) ;;
+*)
+	echo "usage: $0 start|once" >&2
+	exit 2
+	;;
+esac

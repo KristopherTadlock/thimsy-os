@@ -58,14 +58,14 @@ class ConformanceTest(unittest.TestCase):
         self.assertIn("user namespaces", crit["CONFIG_USER_NS"][1])
         with c.TempDir() as tmp:
             frag = tmp / "f.fragment"
-            frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\nCONFIG_DRM_PANFROST=y\n',
+            frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\n',
                             encoding="utf-8")
             for fam in c.FAMILIES:
                 code, out, _e = c.run(tmp / fam, fam, None, "--fragment", str(frag))
                 self.assertEqual(code, 4, fam)
                 self.assertIn("CONFIG_NAMESPACES want y, base n (not-covered)", out)
                 self.assertIn("CONFIG_USER_NS want y, base n (not-covered)", out)
-            frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\nCONFIG_DRM_PANFROST=y\n'
+            frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\n'
                             '# CONFIG_USER_NS is not set\nCONFIG_NAMESPACES=y\n', encoding="utf-8")
             code, out, _e = c.run(tmp / "flip", "RK3566", None, "--fragment", str(frag))
             self.assertEqual(code, 4)
@@ -73,14 +73,19 @@ class ConformanceTest(unittest.TestCase):
             self.assertNotIn("CONFIG_NAMESPACES want", out)
 
     def test_family_section_applies(self):
-        """RK3566 needs Panfrost built in; ROCKNIX has it as a module."""
+        """RK3566 needs Panfrost as a module, as ROCKNIX has it: built in, it can take card0."""
         with c.TempDir() as tmp:
             frag = tmp / "f.fragment"
             frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\n' + USER_NS + VFAT + FUSE
                             + EVERY_FAMILY, encoding="utf-8")
             code, out, _e = c.run(tmp / "o", "RK3566", None, "--fragment", str(frag))
             self.assertEqual(code, 4)
-            self.assertIn("CONFIG_DRM_PANFROST want y, base m (not-covered)", out)
+            self.assertNotIn("CONFIG_DRM_PANFROST", out)
+            built_in = tmp / "y.fragment"
+            built_in.write_text(frag.read_text(encoding="utf-8") + "CONFIG_DRM_PANFROST=y\n", encoding="utf-8")
+            code, out, _e = c.run(tmp / "y", "RK3566", None, "--fragment", str(built_in))
+            self.assertEqual(code, 4)
+            self.assertIn("CONFIG_DRM_PANFROST want m, base m, fragment y (flipped)", out)
             code, _o, err = c.run(tmp / "o", "H700", None, "--fragment", str(frag))
             self.assertEqual(code, 0, err)
 

@@ -139,10 +139,15 @@ rk3566_hook() {
 		rk3566_governors schedutil simple_ondemand
 		;;
 	sound-defaults)
-		# Speaker, and the headphones when plugged; the jack switches
-		# between them in the codec driver. Level from Android's default.
-		"${AMIXER:-amixer}" -q -c 0 cset name='Playback Path' SPK_HP > /dev/null 2>&1 ||
-			"${AMIXER:-amixer}" -q -c 0 cset name='Playback Path' SPK > /dev/null 2>&1
+		# Mainline's codec driver: "Playback Mux" is HP or SPK, and the
+		# ARCs' speaker amplifier hangs on the headphone output, so HP is
+		# both (device.json's audio.playback). The codec starts at 0 dB,
+		# its loudest; 60 is the session's level (Android's default), on
+		# the same scale as the volume keys (-M, CU-FIRST-BOOT-18).
+		"${AMIXER:-amixer}" -q -c "${CARD:-1}" cset name='Playback Mux' HP > /dev/null 2>&1 ||
+			thimsy_warn hook "the codec has no Playback Mux on card ${CARD:-1}"
+		"${AMIXER:-amixer}" -q -M -c "${CARD:-1}" sset Master playback 60% > /dev/null 2>&1 ||
+			thimsy_warn hook "the codec has no Master volume on card ${CARD:-1}"
 		;;
 	sleep-pre)
 		# Deep sleep needs the vendor BL31's suspend mode (decision 18);

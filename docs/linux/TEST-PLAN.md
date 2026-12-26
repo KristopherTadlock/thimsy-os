@@ -862,3 +862,15 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] QEMU, the next image: `run-qemu.sh` with no other option; `/run/thimsy/log/nano/nano.log` says `ThimsyDrmGbm: ... gbm 640x480 XR24` after one refused `AB24`, and the wizard shows in the right colours (`screendump` through `--qmp`: red and blue not swapped).
 - [ ] QEMU, a game with the Quick Menu: the overlay's log says its DRM master is given up, the stage's then that the game starts, the game shows its picture at each of ten launches, and the menu shows over it.
 - [ ] A device with a Mali: `nano.log` says `AB24` and nothing was refused; `ls -l /proc/$(cat /run/thimsy/nano.pid)/fd` shows EGL on a `renderD` node; Follow Screen's light has the picture's colour.
+
+### The first start on an ARC-D (CU-FIRST-BOOT-16 to -18): host-tested, image and device checks owed
+
+- [x] `test_rcs` (`DevLogTest`, `TestD20Sound`), `test_post_image`, `audio_route_test`, `usb_test`.
+- [ ] QEMU: `test_12_the_logs_are_on_the_card`.
+- [ ] Before the first start, with Android running and only reading: which loader the internal storage holds. `U-Boot SPL` and a FIT (`d00dfeed`) in the `uboot` partition: the card should start. A `BL3X` trust partition: the older loader, for which the card has no trust partition yet.
+- [ ] Kernel messages show on the panel; `ls -l /sys/class/drm`: card0 has the connectors (`card0-DSI-1`), card1 is Panfrost.
+- [ ] `cat /proc/asound/cards`, `amixer -c 1 scontrols`: the first boot's level is comfortable, the volume keys change it evenly, and headphones silence the speaker (if not, `Internal Speakers` off on the jack).
+- [ ] A computer on the cable: `ssh root@10.73.0.1` answers, also with `S95nano` kept from drawing.
+- [ ] `echo c > /proc/sysrq-trigger`: the panic stays on the panel for 30 s, and the next start has it in `/storage/.bootlog/<n>/crash`.
+- [ ] `cat /sys/class/block/mmcblk*/force_ro`: 1 for the eMMC, 0 for the card.
+- [ ] After setup, the home says "Scanning for games..." and then shows the first system by itself, without a button press (CU-FIRST-BOOT-19).
