@@ -25,8 +25,8 @@
 // GLConsumer's one transform matrix fits both paths.
 //
 // One per video, on the render thread with Nano's context current; draw() restores the GL state it
-// changes. Built only with NANO_MEDIA_FFMPEG; needs the EGL and GLES headers, so the host tests
-// build only YuvLayout. Written, not compiled yet (decision OA-36).
+// changes. Built only with NANO_MEDIA_FFMPEG; tests/yuvcopy_test.cpp runs it over a stand-in EGL and
+// GLES, tests/yuvlayout_test.cpp covers YuvLayout. The shaders themselves need a device (TEST-PLAN.md).
 #pragma once
 
 #ifdef NANO_MEDIA_FFMPEG
@@ -65,8 +65,11 @@ class YuvCopy {
     // frame or the GL calls fail (logged once).
     bool draw(const AVFrame* f);
 
-    // The RGBA texture's EGLImage; a new one after the texture was remade (rebind it then).
+    // The RGBA texture's EGLImage, and which one it is: 1, 2, ... for each one made. Bind the image again
+    // when the number changes. The handle does not tell: Mesa's is an address, which the image of a new
+    // size can get from the one just freed.
     EGLImageKHR image() const { return image_; }
+    uint32_t imageSerial() const { return imageSerial_; }
 
  private:
     struct Program {
@@ -98,6 +101,7 @@ class YuvCopy {
     GLuint fbo_ = 0;
     int targetW_ = 0, targetH_ = 0;
     EGLImageKHR image_ = EGL_NO_IMAGE_KHR;
+    uint32_t imageSerial_ = 0;
 };
 
 }  // namespace media

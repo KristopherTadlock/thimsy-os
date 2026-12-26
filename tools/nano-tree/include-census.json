@@ -5025,6 +5025,7 @@
     "android:media/Ac3Frame.h",
     "android:media/HwDecode.h",
     "android:media/MediaCsd.h",
+    "android:media/MediaSink.h",
     "missing:compat_test_util.h",
     "nano:NanoAc3.h",
     "shim:compat/include/cutils/properties.h",
@@ -5418,6 +5419,21 @@
     "nano:NanoWriteBufferCap.h",
     "nano:platform/seams/WriteBuffer.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/yuvcopy_test.cpp": {
+   "includes": [
+    "android:media/MediaSink.h",
+    "gtest:gtest/gtest.h",
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gles:GLES2/gl2.h",
+    "lib:gles:GLES2/gl2ext.h",
+    "stub:compat/stubs/include/gui/BufferQueue.h",
+    "stub:compat/stubs/include/gui/GLConsumer.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "unknown:libavutil/frame.h",
+    "unknown:libavutil/pixfmt.h"
    ]
   },
   "platform/linux/tests/yuvlayout_test.cpp": {

@@ -46,7 +46,7 @@ Nano plays video itself, inside its own GL scene, so there is no player such as 
 | `nano/compat/src/ndk_media_ffmpeg.cpp` | AMediaFormat, AMediaDataSource, AMediaExtractor (libavformat) and AMediaCodec (libavcodec, libswresample): the calls Nano makes, as Android's behave. Hardware decoding follows the policy below; audio comes out as 16-bit stereo at most |
 | `nano/compat/src/imagereader_linux.cpp` | AImageReader and AImage: NanoVideo's YUV path (only with `persist.gammaos.nano.vid.yuv=1` on Linux) |
 | `GlConsumerLinux.cpp` | BufferQueue, GLConsumer and Surface for NanoVideo's external texture: imports a hardware frame, or draws a frame in memory with `YuvCopy` |
-| `YuvCopy.{h,cpp}`, `YuvLayout.{h,cpp}` | The copy path: NV12, P010, I420 and 10-bit I420 drawn by one shader into an RGBA texture that becomes the external texture's image. Host tests: `tests/yuvlayout_test.cpp` |
+| `YuvCopy.{h,cpp}`, `YuvLayout.{h,cpp}` | The copy path: NV12, P010, I420 and 10-bit I420 drawn by one shader into an RGBA texture that becomes the external texture's image. Host tests: `tests/yuvlayout_test.cpp`, and `tests/yuvcopy_test.cpp` with `GlConsumerLinux.cpp` over a stand-in EGL and GLES |
 | `MediaSink.{h,cpp}` | The windows a codec can render into, and the copy to memory |
 | `MediaMime`, `MediaCsd`, `Ac3Frame` | MIME types and codec names, Android's csd and FFmpeg's extradata, AC-3 frame headers. Host tests: `mediamime_test`, `mediacsd_test`, `ac3frame_test`; `media_test` decodes fixtures through the NDK calls where the host has FFmpeg 6.1 or later, as GitHub's runner does |
 | `NanoAc3Ffmpeg.cpp` | `NanoAc3` on libavcodec's AC-3 and E-AC-3 decoder |
