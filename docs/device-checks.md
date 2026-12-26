@@ -143,6 +143,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A card that scraped less often (R-338).** Scrape twice on device B and once on device A with ES-DE on its card. Put A's card in B and choose Move ES-DE to microSD: A's titles and covers stay, and B's covers show.
+- [ ] **The Quick Menu right after "SeedlessDS Menu" (R-339, Linux).** Quick Menu > SeedlessDS Menu, press the function button at once: the menu that comes up answers the pad.
+- [ ] **Wi-Fi turned on from the empty list (R-340).** With Bluetooth on, turn Wi-Fi on in the setup wizard or from the empty network list: "Wi-Fi is off" does not come back. Linux: freeze bluetoothd (`kill -STOP`): the icon stays for two looks, then goes grey; starting a game meanwhile takes no longer than usual.
 - [ ] **A new IPTV address reaches the menu over a game (R-335).** Open IPTV over a game, set another playlist address at home, start a game and open IPTV again: the new list shows. A channel on a home relay (`http://<pc>:8088/https://www.youtube.com/...`) is listed; plain YouTube links are not.
 - [ ] **A video that changes its size (R-336, Linux).** With `persist.thimsy.video.hwdec=off`, play a channel or .ts that changes resolution: the picture follows at the new size. A camera's Motion JPEG file (.mov or .avi) and a black-and-white HEVC file show true black.
 - [ ] **A controller plugged in during a game (R-333, Linux).** Start with a USB controller plugged in, then unplug it and plug it in again in a game: the game lists only Thimsy's controllers.
