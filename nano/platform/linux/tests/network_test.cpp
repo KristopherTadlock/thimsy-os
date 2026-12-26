@@ -451,6 +451,75 @@ TEST_F(NetworkTest, AHiddenNetworkIsAskedForByName) {
     EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid 1"), 1);
 }
 
+// The password typed wrong the first time: that join's scan asked for the hidden network, so the list names it
+// when the forgotten profile is made again. Saved without scan_ssid it would not be found after a restart.
+TEST_F(NetworkTest, AHiddenNetworkJoinedAgainIsStillAskedForByName) {
+    std::atomic<bool> named{false};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return kListHeader;
+        if (c == "ADD_NETWORK") return "1\n";
+        if (c == "SCAN_RESULTS")
+            return std::string(kScanHeader) + "02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHome\n" +
+                   (named ? "02:00:00:00:00:02\t2437\t-55\t[WPA2-PSK-CCMP][ESS]\tAttic\n" : "");
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Attic", 2, "passwort1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid 1"), 1);
+    named = true;
+    EXPECT_TRUE(n->forgetFailedJoin(1, [] { return true; }));
+    n->joinWifi("Attic", 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 psk"), 2);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid 1"), 2);
+}
+
+// The same after a restart of Nano, which remembers nothing: a hidden access point has two entries, its beacon's
+// without the name and the answer's with it. Another access point's nameless entry says nothing about a network.
+TEST_F(NetworkTest, ANamelessEntryOfTheSameAccessPointIsAHiddenNetwork) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return kListHeader;
+        if (c == "ADD_NETWORK") return "1\n";
+        if (c == "SCAN_RESULTS")
+            return std::string(kScanHeader) + "02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHome\n" +
+                   "02:00:00:00:00:02\t2437\t-55\t[WPA2-PSK-CCMP][ESS]\tAttic\n" +
+                   "02:00:00:00:00:02\t2437\t-55\t[WPA2-PSK-CCMP][ESS]\t\\x00\\x00\\x00\\x00\\x00\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Home", 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 psk"), 1);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid"), 0);
+    n->joinWifi("Attic", 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid 1"), 1);
+}
+
+// A hidden network whose security changed is made anew, and is still asked for by name; a visible one is not.
+TEST_F(NetworkTest, AHiddenNetworkMadeAnewKeepsScanSsid) {
+    std::atomic<bool> hidden{false};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "GET_NETWORK 0 key_mgmt") return "OWE";
+        if (c == "GET_NETWORK 0 scan_ssid") return hidden ? "1" : "0";
+        if (c == "ADD_NETWORK") return "4\n";
+        if (c == "SCAN_RESULTS")
+            return std::string(kScanHeader) + "02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHome\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=4\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Home", 2, "password1", true);
+    EXPECT_EQ(wpa.count("REMOVE_NETWORK 0"), 1);
+    EXPECT_EQ(wpa.count("SET_NETWORK 4 scan_ssid"), 0);
+    hidden = true;
+    n->joinWifi("Home", 2, "password1", true);
+    EXPECT_EQ(wpa.count("SET_NETWORK 4 scan_ssid 1"), 1);
+}
+
 TEST_F(NetworkTest, JoinSecurities) {
     FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
         if (c == "LIST_NETWORKS") return std::string(kListHeader) + "4\tLab\tany\t\n";
@@ -2141,6 +2210,9 @@ TEST_F(NetworkTest, MoreAccessPointsThanOneReplyHolds) {
     std::atomic<bool> bssKnown{true};
     FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
         if (c == "SCAN_RESULTS") return scan;
+        if (c == "LIST_NETWORKS") return kListHeader;
+        if (c == "ADD_NETWORK") return "9\n";
+        if (c.compare(0, 14, "SET_NETWORK 9 ") == 0) return "OK\n";
         if (c.compare(0, 10, "BSS RANGE=") != 0) return "FAIL\n";
         if (!bssKnown) return "UNKNOWN COMMAND\n";
         const int from = atoi(c.c_str() + 10);
@@ -2167,6 +2239,11 @@ TEST_F(NetworkTest, MoreAccessPointsThanOneReplyHolds) {
     // A daemon without the command: what SCAN_RESULTS gave.
     bssKnown = false;
     EXPECT_EQ(n->wifiLists().scanned.size(), inScan);
+    // One of the rest is no hidden network: its name is not sent out with every scan.
+    bssKnown = true;
+    n->joinWifi("Flat " + std::to_string(kAps - 1), 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 9 psk"), 1);
+    EXPECT_EQ(wpa.count("SET_NETWORK 9 scan_ssid"), 0);
 }
 
 // PR 160: Forget while a saved network is being connected must not leave the others saved as SELECT_NETWORK

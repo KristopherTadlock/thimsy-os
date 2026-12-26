@@ -612,19 +612,10 @@ class LinuxNetwork : public nanoplat::Network {
             e.security = securityOfKeyMgmt(trim(km), hasWep);
             l.saved.push_back(std::move(e));
         }
-        std::string reply;
-        if (w.request("SCAN_RESULTS", &reply) && !isFail(reply)) {
-            bool header = true;
-            for (const std::string& line : lines(reply)) {
-                if (header) { header = false; continue; }   // "bssid / frequency / signal level / flags / ssid"
-                const std::vector<std::string> f = splitTabs(line);
-                if (f.size() >= 5) addScanned(&l.scanned, f[0], f[2], f[3], f[4]);
-            }
-            if (reply.size() >= kScanReplyNearFull) {
-                std::vector<nanoplat::WifiNetEntry> all = scannedInParts(w);
-                if (all.size() > l.scanned.size()) l.scanned = std::move(all);
-            }
-        }
+        std::vector<nanoplat::WifiNetEntry> heard;
+        (void)lastScan(w, &heard);
+        for (nanoplat::WifiNetEntry& e : heard)
+            if (!e.ssid.empty()) l.scanned.push_back(std::move(e));   // a hidden network has no name to show
         return l;
     }
 
@@ -778,8 +769,16 @@ class LinuxNetwork : public nanoplat::Network {
                 fieldsToSet.push_back({"key_mgmt", "NONE"});
                 break;
         }
-        // A hidden network (Enter Manually) answers only a scan that asks for its name.
-        if (notInScan(w, ssid)) fieldsToSet.push_back({"scan_ssid", "1"});
+        // A hidden network (Enter Manually) answers only a scan that asks for its name. Once asked, the scan
+        // names it for a while, so a profile made again (the password typed wrong, the network forgotten and
+        // joined again, other security) goes by what was found out before.
+        std::string asked;
+        if (askedByName_.count(ssid) > 0 || hiddenInScan(w, ssid) ||
+            (replaced >= 0 && w.request("GET_NETWORK " + std::to_string(replaced) + " scan_ssid", &asked) &&
+             trim(asked) == "1")) {
+            fieldsToSet.push_back({"scan_ssid", "1"});
+            askedByName_.insert(ssid);
+        }
         if (idStr != nullptr) fieldsToSet.push_back({"id_str", quoted(*idStr)});
         for (const auto& f : fieldsToSet) {
             if (!w.ok(set + f.first + " " + f.second)) {
@@ -1047,7 +1046,7 @@ class LinuxNetwork : public nanoplat::Network {
     bool btWizUnpair(const std::string& a) override { return btSimple("remove", a, kBtQuickMs); }
 
  private:
-    // One access point of a scan, its texts as wpa_supplicant wrote them.
+    // One access point of a scan, its texts as wpa_supplicant wrote them; a hidden network's name is "".
     static void addScanned(std::vector<nanoplat::WifiNetEntry>* out, const std::string& bssid,
                            const std::string& level, const std::string& flags, const std::string& ssid) {
         nanoplat::WifiNetEntry e;
@@ -1056,9 +1055,24 @@ class LinuxNetwork : public nanoplat::Network {
         if (e.rssi >= 0 || e.rssi < -120) e.rssi = -127;
         e.security = securityOfFlags(flags);
         e.ssid = decodeWpaText(ssid);
-        // A hidden network's SSID is empty or NULs.
-        if (e.ssid.empty() || e.ssid.find_first_not_of('\0') == std::string::npos) return;
+        if (e.ssid.find_first_not_of('\0') == std::string::npos) e.ssid.clear();   // hidden: empty or NULs
         out->push_back(std::move(e));
+    }
+
+    // Every access point of the last scan, the hidden ones too; false when it could not be read.
+    static bool lastScan(Wpa& w, std::vector<nanoplat::WifiNetEntry>* out) {
+        std::string reply;
+        // Its header: "bssid / frequency / signal level / flags / ssid", without a tab.
+        if (!w.request("SCAN_RESULTS", &reply) || reply.compare(0, 5, "bssid") != 0) return false;
+        for (const std::string& line : lines(reply)) {
+            const std::vector<std::string> f = splitTabs(line);
+            if (f.size() >= 5) addScanned(out, f[0], f[2], f[3], f[4]);
+        }
+        if (reply.size() >= kScanReplyNearFull) {
+            std::vector<nanoplat::WifiNetEntry> all = scannedInParts(w);
+            if (all.size() > out->size()) *out = std::move(all);
+        }
+        return true;
     }
 
     // The scan's access points where SCAN_RESULTS has no room for them all: BSS lists them from a given
@@ -1090,15 +1104,21 @@ class LinuxNetwork : public nanoplat::Network {
     }
 
     // The last scan could be read and names no such network: a hidden one, or one out of range (a scan that
-    // asks for it does no harm).
-    static bool notInScan(Wpa& w, const std::string& ssid) {
-        std::string reply;
-        if (!w.request("SCAN_RESULTS", &reply) || reply.compare(0, 5, "bssid") != 0) return false;
-        for (const std::string& line : lines(reply)) {
-            const std::vector<std::string> f = splitTabs(line);   // the header has no tabs
-            if (f.size() >= 5 && decodeWpaText(f[4]) == ssid) return false;
+    // asks for it does no harm). Or it names it beside a nameless entry of the same access point: its beacon
+    // hides the name, which only the answer to a scan that asked for it gave.
+    static bool hiddenInScan(Wpa& w, const std::string& ssid) {
+        std::vector<nanoplat::WifiNetEntry> heard;
+        if (!lastScan(w, &heard)) return false;
+        std::set<std::string> nameless;
+        for (const nanoplat::WifiNetEntry& e : heard)
+            if (e.ssid.empty()) nameless.insert(e.bssid);
+        bool named = false;
+        for (const nanoplat::WifiNetEntry& e : heard) {
+            if (e.ssid != ssid) continue;
+            if (nameless.count(e.bssid) > 0) return true;
+            named = true;
         }
-        return true;
+        return !named;
     }
 
     // --- "ever connected" (nano-144 wifiSavedNow): netConfDir/connected, one hex SSID a line ---------
@@ -1603,6 +1623,7 @@ class LinuxNetwork : public nanoplat::Network {
     int btSilentRuns_ = 0;        // guarded by mu_: the runs in a row that bluetoothd did not answer
     Probe probe_;
     std::mutex joinMu_;           // held by every join, and by forgetFailedJoin (review50)
+    std::set<std::string> askedByName_;   // guarded by joinMu_: the SSIDs joined with scan_ssid
     Connected connected_;
     Watch watch_;
 };
