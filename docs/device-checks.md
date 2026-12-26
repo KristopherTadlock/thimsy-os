@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Bluetooth off during a pairing (R-350, Linux).** Register a pad, hold Home while "Registering..." shows, turn Bluetooth off and on, then Register again: the new pairing starts at once.
+- [ ] **AC-3 game videos in a row (R-351, Android, ES-DE home).** Several games whose videos have AC-3 sound: move quickly between them for a minute: no burst of noise.
 - [ ] **LED Brightness in Follow Screen (R-345, Cube).** Follow Screen, Scale with Brightness on, LED Brightness from 255 to 30: do the LEDs get darker? The first Linux device with stick LEDs: Follow Screen, Sampling FPS 60, Fade on, a video playing: the LEDs follow without stopping.
 - [ ] **Mouse Mode on the RG ARC (R-346).** With a two-stick controller merged, in a game that takes a mouse: the right stick moves the pointer, the left only scrolls, the ARC's d-pad moves the pointer. Without a controller and with D-Pad to Analog on: the d-pad still moves the pointer; in the browser it goes from link to link, and moves the cursor after Select + A; with Mouse Mode off the game gets the left stick.
 - [ ] **Monitor modes (R-348, Linux).** Plug in a TV that is in standby, then turn it on: the home shows the TV's own resolution, not 1024x768. Dual Screen with the built-in screen as the main one and the monitor plugged in: Forget Monitor Resolutions blanks neither screen.
