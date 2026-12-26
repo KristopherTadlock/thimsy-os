@@ -13,6 +13,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoIconGrid.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
@@ -31,23 +32,6 @@
 #include <utils/Log.h>
 
 namespace android {
-
-// Grid geometry (responsive: columns scale with panel width, capped 3..6).
-static const int kGridThumbMax = 28;   // LRU cap on decoded thumbnails
-
-static int gridCols(int w) { int c = w / 190; if (c < 3) c = 3; if (c > 6) c = 6; return c; }
-// Rows derive from the actual CELL height (cells are square, sized from the
-// width / column count), not a fixed pitch: the header (~110px scaled) and the
-// name+hints footer (~96px scaled) are reserved, and whatever cell rows truly
-// fit go in between. Keeps the grid from overflowing tall cells on wide panels.
-static int gridRows(int w, int h) {
-    int cols = gridCols(w);
-    float cell = (w - w * 0.12f) / cols;
-    float ts = fmaxf(1.0f, (float)h / 768.0f);
-    int r = (int)(((float)h - 110.0f * ts - 96.0f * ts) / cell);
-    if (r < 2) r = 2; if (r > 5) r = 5;
-    return r;
-}
 
 // Enumerate the bundled icon set once (dev override dir first, then the shipped
 // dir). Names are stored without the .png suffix and sorted case-insensitively.
@@ -81,6 +65,8 @@ void NanoMenu::loadIconGridNames() {
 }
 
 void NanoMenu::applyIconGridFilter() {
+    const int was = mIconGridCursor >= 0 && mIconGridCursor < (int)mIconGridFiltered.size()
+                        ? mIconGridFiltered[mIconGridCursor] : -1;
     mIconGridFiltered.clear();
     if (mIconGridFilter.empty()) {
         mIconGridFiltered.reserve(mIconGridNames.size());
@@ -92,10 +78,8 @@ void NanoMenu::applyIconGridFilter() {
                 mIconGridFiltered.push_back(i);
         }
     }
-    if (mIconGridCursor >= (int)mIconGridFiltered.size())
-        mIconGridCursor = (int)mIconGridFiltered.size() - 1;
-    if (mIconGridCursor < 0) mIconGridCursor = 0;
-    mIconGridTop = 0;
+    mIconGridCursor = icongrid::placeOf(mIconGridFiltered, was);
+    mIconGridTop = 0;   // renderIconGridPicker goes down to the highlighted icon
 }
 
 // Downscale an RGBA buffer to dst x dst with a simple area average.
@@ -144,7 +128,7 @@ GLuint NanoMenu::iconGridThumb(int nameIdx) {
     mIconGridThumb[nameIdx] = nmap;
     mIconGridLru.insert(mIconGridLru.begin(), nameIdx);
     // Evict beyond the cap.
-    while ((int)mIconGridLru.size() > kGridThumbMax) {
+    while ((int)mIconGridLru.size() > icongrid::kMaxCells) {
         int victim = mIconGridLru.back();
         mIconGridLru.pop_back();
         auto vit = mIconGridThumb.find(victim);
@@ -167,6 +151,7 @@ void NanoMenu::openIconGridPicker() {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
     loadIconGridNames();
     mIconGridFilter.clear();
+    mIconGridFiltered.clear();   // the last picker's: applyIconGridFilter would keep its highlight
     mIconGridCursor = 0;
     mIconGridTop = 0;
     mIconGridAnim = 0.0f;   // fade in on open
@@ -242,12 +227,9 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
         return;
     }
 
-    // Drop any cached texture for the old ref (or a prior import at this same path) so the new
-    // image is decoded fresh, then point the system at it.
-    std::string ref = "file:" + dst;
-    auto cached = mPs3IconRefCache.find(ref);
-    if (cached != mPs3IconRefCache.end()) mPs3IconRefCache.erase(cached);
-    s.iconRef = ref;
+    // A picture imported before at this same path is forgotten, so that the new one is decoded.
+    iconRefsRecheck();
+    s.iconRef = "file:" + dst;
     s.iconR = s.iconG = s.iconB = 1.0f;   // a full-colour import is shown untinted by default
     ALOGI("icongrid: imported custom icon %s for system %s", dst.c_str(), s.id.c_str());
     saveSystemsConfig();
@@ -263,20 +245,14 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
 
 void NanoMenu::iconGridNav(int dx, int dy) {
     if (mIconGridFiltered.empty()) return;
-    int cols = gridCols(mWidth);
+    int cols = icongrid::layoutFor(mWidth, mHeight).cols;
     int n = (int)mIconGridFiltered.size();
     int cur = mIconGridCursor;
     if (dx != 0) { cur += dx; }
     if (dy != 0) { cur += dy * cols; }
     if (cur < 0) cur = 0;
     if (cur >= n) cur = n - 1;
-    mIconGridCursor = cur;
-    // Keep the cursor row visible.
-    int rows = gridRows(mWidth, mHeight);
-    int curRow = mIconGridCursor / cols;
-    if (curRow < mIconGridTop) mIconGridTop = curRow;
-    if (curRow >= mIconGridTop + rows) mIconGridTop = curRow - rows + 1;
-    if (mIconGridTop < 0) mIconGridTop = 0;
+    mIconGridCursor = cur;   // renderIconGridPicker keeps its row visible
 }
 
 void NanoMenu::iconGridSelect() {
@@ -307,16 +283,19 @@ void NanoMenu::renderIconGridPicker() {
     // Dark scrim over the menu (fades in).
     drawQuad(0, 0, (float)W, (float)H, 0.04f, 0.05f, 0.06f, 0.92f * a);
 
-    int cols = gridCols(W), rows = gridRows(W, H);
+    const icongrid::Layout grid = icongrid::layoutFor(W, H);
+    const int cols = grid.cols, rows = grid.rows;
+    // Here, for every way the highlight or the grid changes: opening on the system's own icon, a filter,
+    // the pad, a drag, another screen.
+    mIconGridTop = icongrid::topRow(mIconGridCursor, grid, mIconGridTop);
     // Text scale: the grid previously used raw font scales (8px names at the
     // 16px FONT_CHAR_H), far too small to read on device. Scale with the panel
     // height so larger screens grow proportionally.
-    float ts = fmaxf(1.0f, (float)H / 768.0f);
+    float ts = icongrid::textScale(H);
     float margin = W * 0.06f;
-    float top = 110.0f * ts + slide;
+    float top = icongrid::kHeader * ts + slide;
     float footerH = 60.0f * ts;
-    float gridW = W - margin * 2.0f;
-    float cell = gridW / cols;
+    const float cell = grid.cell;
     float iconSz = cell * 0.66f;
 
     // Title + filter line.
@@ -349,7 +328,7 @@ void NanoMenu::renderIconGridPicker() {
     for (int idx = first; idx < last && idx < n; idx++) {
         int gi = idx - first;
         int cx = gi % cols, cy = gi / cols;
-        float x = margin + cx * cell;
+        float x = grid.left + cx * cell;
         float y = top + cy * cell;
         bool sel = (idx == mIconGridCursor);
         if (touch)
@@ -369,19 +348,24 @@ void NanoMenu::renderIconGridPicker() {
             drawGlassIcon(nmap, ix, iy, iconSz, iconSz, 1.0f, 1.0f, 1.0f, a);
     }
 
+    // A text wider than the screen (a large Font Size on a small one) is drawn smaller.
+    auto fitScale = [&](const char* s, float scale) {
+        const float tw = measureText(s, scale), room = W * 0.96f;
+        return tw > room ? scale * room / tw : scale;
+    };
     // Selected name + footer hints. Filenames are sanitized (underscores for
     // spaces); prettify back to spaces for display.
     if (mIconGridCursor >= 0 && mIconGridCursor < n) {
         std::string nm = mIconGridNames[mIconGridFiltered[mIconGridCursor]];
         for (char& c : nm) if (c == '_') c = ' ';
-        float ns = 1.2f * ts;
+        float ns = fitScale(nm.c_str(), 1.2f * ts);
         float tw = measureText(nm.c_str(), ns);
         drawText(nm.c_str(), (W - tw) * 0.5f, (float)H - footerH - 26.0f * ts, ns,
                  1.0f, 1.0f, 1.0f, a);
     }
     const std::string hintText = trDyn("Enter: Select    Y: Filter    X: Import PNG    Back: Cancel");
     const char* hints = hintText.c_str();
-    float hs = 0.9f * ts;
+    float hs = fitScale(hints, 0.9f * ts);
     float hw = measureText(hints, hs);
     drawText(hints, (W - hw) * 0.5f, (float)H - 30.0f * ts, hs, 0.7f, 0.78f, 0.88f, a);
     if (touch) touchHintText(hintText, (W - hw) * 0.5f, (float)H - 30.0f * ts, hs, {BTN_SOUTH, BTN_WEST, BTN_NORTH, BTN_EAST});

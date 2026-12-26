@@ -124,6 +124,7 @@ NanoFileExplorerRules_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp
 NanoFolderLister_test	-	-
 NanoProxyKey_test	-	-
 NanoHudPark_test	-	-
+NanoIconGrid_test	-	-
 NanoImageCap_test	-	-
 NanoKeepRule_test	-	-
 NanoM3u_test	platform/firmware/StorageNames.cpp	-

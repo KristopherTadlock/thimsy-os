@@ -40,9 +40,11 @@
 #include <stdlib.h>
 #include <dirent.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
 #include <iterator>
+#include <set>
 #include <vector>
 #include <string>
 
@@ -1177,6 +1179,50 @@ GLuint NanoMenu::bevelForIconIdx(int iconIdx) {
     return tex;
 }
 
+// The time of a file: ref's file in nanoseconds, 0 without one.
+static int64_t iconFileTime(const std::string& ref) {
+    struct stat st;
+    if (stat(ref.c_str() + 5, &st) != 0) return 0;
+    return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+}
+
+// After an import here, or by the other Nano process (the home and the Quick Menu's overlay): a system's
+// second picture has the first one's path, so the picture kept for it is the old one.
+void NanoMenu::iconRefsRecheck() {
+    for (auto it = mPs3IconFileTime.begin(); it != mPs3IconFileTime.end();) {
+        if (iconFileTime(it->first) == it->second) { ++it; continue; }
+        const auto kept = mPs3IconRefCache.find(it->first);
+        if (kept != mPs3IconRefCache.end()) {
+            // One that could not be read has the generic cartridge's textures, which are not its own.
+            if (kept->second.first != mIconTextures[16])
+                for (GLuint t : {kept->second.first, kept->second.second})
+                    if (t) mPs3IconTexOld.push_back(t);
+            mPs3IconRefCache.erase(kept);
+        }
+        it = mPs3IconFileTime.erase(it);
+    }
+}
+
+// Menu rows hold textures by value, so a replaced picture's go only once no row has them. Called when the
+// columns were built again (buildPs3Cats); what is still shown then waits for the next time.
+void NanoMenu::iconTexFreeOld() {
+    if (mPs3IconTexOld.empty()) return;
+    std::set<GLuint> live = {(GLuint)mPs3DlgIconTex, (GLuint)mPs3DlgIconNmap};
+    auto hold = [&live](const std::vector<Ps3Item>& items) {
+        for (const auto& it : items) { live.insert(it.iconTex); live.insert(it.nmapTex); }
+    };
+    for (const auto* stack : gameStacks())
+        for (const auto& lvl : *stack) hold(lvl.items);
+    for (const auto& c : mPs3Cats) hold(c.items);
+    for (const auto* items : {&mPs3SubParentItems, &mPs3SubChildItems, &mPs3OptCtxList, &mNdsCatCards}) hold(*items);
+    std::vector<GLuint> later;
+    for (GLuint t : mPs3IconTexOld) {
+        if (live.count(t)) later.push_back(t);
+        else glDeleteTextures(1, &t);
+    }
+    mPs3IconTexOld.swap(later);
+}
+
 // Resolve a system iconRef to a (colour silhouette tex, glass bevel nmap) pair,
 // caching by the full ref string. Grammar:
 //   builtin:<n>            -> embedded 18-icon table + bevelForIconIdx
@@ -1228,6 +1274,7 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
         snprintf(path, sizeof(path), "/data/system/nano_icons/%s.png", name.c_str());
         ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
     } else if (ref.compare(0, 5, "file:") == 0) {
+        mPs3IconFileTime[ref] = iconFileTime(ref);
         ok = decodeUserIcon(ref.substr(5), &px, &w, &h);
         solid = ok && nanophoto::solidRgba(px);
         if (ok && !solid)

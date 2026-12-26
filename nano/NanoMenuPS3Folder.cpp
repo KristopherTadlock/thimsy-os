@@ -164,6 +164,7 @@ void NanoMenu::gsReloadSystems() {
         mBgScanResultReady = false;
     }
     initXmbSystems();
+    iconRefsRecheck();   // the other process may have imported a system's new picture
     const int edited = mGsEditIdx;
     mGsEditIdx = -1;
     for (size_t i = 0; i < mXmbSystems.size() && edited >= 0 && edited < (int)oldIds.size(); i++)

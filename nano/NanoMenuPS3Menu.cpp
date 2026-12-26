@@ -2057,6 +2057,7 @@ void NanoMenu::buildPs3Cats() {
     // cache needs poking.) Rebuilt lazily in ndsBuildCatCards on the next frame.
     mNdsCatCardsBuilt = false;
     mNdsCatCards.clear();
+    iconTexFreeOld();
 }
 
 // Rebuild the category tree in place (a background rescan changed some

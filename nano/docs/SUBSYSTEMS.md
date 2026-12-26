@@ -35,7 +35,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 - `NanoMenuPS3Particles.cpp` / `.h`, `NanoMenuPS3ParticleCloud.h` — glitter particle field.
 - `NanoMenuPS3Icons.cpp` — glass icon relight (normal map, fresnel).
 - `NanoMenuSbIcons.h` — the DSi status bar's five pictures, embedded.
-- `NanoMenuPS3IconGrid.cpp` — responsive icon/cover grid, lazy atlases.
+- `NanoMenuPS3IconGrid.cpp` — the icon picker of a game system, its pictures decoded as they are shown; `NanoIconGrid.h` its cells, rows and highlight.
 - `NanoMenuPS3Globe.cpp` / `.h` — 3D Earth for the timezone screen.
 - `NanoMenuPS3Menu.cpp` — the XMB home render, the shared model builders, the nav verbs,
   the settings-binding table, the per-item Options menu. The largest file; the model heart.

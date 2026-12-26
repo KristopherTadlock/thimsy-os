@@ -1392,6 +1392,7 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "nano:NanoI18n.h",
+    "nano:NanoIconGrid.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
@@ -6583,6 +6584,12 @@
     "nano:NanoI18n.h"
    ]
   },
+  "test/unit/NanoIconGrid_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoIconGrid.h"
+   ]
+  },
   "test/unit/NanoIdlePolicy_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10770,6 +10777,12 @@
    "needs": {}
   },
   "test/unit/NanoI18n_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoIconGrid_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
