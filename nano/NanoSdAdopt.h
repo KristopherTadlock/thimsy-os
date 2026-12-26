@@ -68,6 +68,17 @@ bool journalLater(const std::string& run, long long offset, const std::string& t
 enum class Index { Ok, Damaged, Unread };
 Index indexVerdict(bool whole, bool parsed, bool folderThere, bool readError);
 
+// An item file (names.json) read at a load, a damaged one (indexVerdict) set aside beside itself.
+// Nothing is written in its place: the caller's next save starts the new file. So of two Nano processes
+// that load the same damaged file one sets it aside and the other finds none, or the new one saved since.
+enum class Load {
+    Read,      // *root holds it
+    None,      // no file, or an empty one: saving is safe
+    SetAside,  // damaged, set aside (*note: its name now): saving is safe
+    Unread,    // there, and kept as it is (*note: why): nothing may be saved over it
+};
+Load loadItems(const std::string& path, size_t maxBytes, time_t when, njson::Value* root, std::string* note);
+
 // Keep ES-DE on the microSD card, at the home screen (NanoMenu::esdeSdTick).
 struct EsdeCard {
     bool storeMode = false;           // Nano uses an ES-DE folder on a card (persist.gammaos.nano.esde.dir)

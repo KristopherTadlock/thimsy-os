@@ -94,7 +94,7 @@ Schemas of Thimsy's new files (`card.json`, a set's `device.json`, `picks.json`,
 
 - **Every structured file** (XML, JSON, INI, playlists) and every file a set sync writes is written to a temporary name in the same folder, `fsync`ed, renamed over the old file, and then the folder is `fsync`ed (`linux_handheld_plan.md` §7.8). The temporary names in use are `.<name>.<pid>-<n>.tmp`, `<name>.nanotmp`, `<name>.tmp` and `<name>.tmp.<pid>`.
 - **Readers ignore temporary files.** A reader may remove a stale one only after the final file has parsed (`portable_settings_plan.md` §4.5).
-- **An unreadable file is never overwritten.** A writer that cannot parse the current file leaves it as it is and logs why. Nano's writers already do this for gamelists, `emulators.json`, `names.json`, `index.json` and the music library; `picks.json` and `theme.json` follow the same rule (plan §5.3).
+- **An unreadable file is never overwritten.** A writer that cannot parse the current file leaves it as it is and logs why. Nano's writers already do this for gamelists, `emulators.json`, `names.json`, `index.json` and the music library; `picks.json` and `theme.json` follow the same rule (plan §5.3). A `names.json` or `index.json` that was read whole and is damaged is renamed beside itself (4.12), and a new one is started.
 - **One device at a time.** Nothing writes the card from two devices at once. Unclean removal is the failure the format is designed for.
 
 ### 1.3 Unknown data is kept
@@ -307,7 +307,7 @@ Read by both as a theme root. Downloaded themes go to the theme card's `ES-DE/th
 ### 4.12 Other files in `ES-DE/nano/`
 
 - `not-in-a-system-folder.txt`: the move's report of favourites, hidden games, titles and emulators it could not place, as tab-separated absolute paths. Informational; readers do not act on it.
-- `<name>.damaged-<date>-<time>`: a file Nano could not read (`index.json`; at a move also `names.json` and others), renamed so that a new one can be written (`sdadopt::setAside`). Never deleted.
+- `<name>.damaged-<date>-<time>`: a damaged file (`index.json` and `names.json`; at a move also others), renamed so that a new one can be written (`sdadopt::setAside`). Never deleted.
 - Temporary files: rule 1.2.
 
 ### 4.13 `ROMs/<es-de system name>/`
@@ -638,7 +638,7 @@ Between any two devices that use one card, whatever their platform:
 - collection lines are kept verbatim;
 - no file the card had is gone;
 - no `emulator_config/conflicts/` or `emulator_config/fallback/` folder is written (OA-56);
-- every file Linux added is one this contract lets Linux write: the library files (`es_settings.xml`, gamelists, collections, `downloaded_media/`, `es_systems.xml`, `format.json`, `systems.json`, `names.json`, `index.json` and a damaged `index.json` set aside; 4.1 to 4.4, 4.6 to 4.8, 4.11, 4.12), its own set, `card.json`, `theme.json`, playlists, `Thimsy/PortMaster.img` or its fallback folder, saves and states beside the ROM with the disc files (4.13) and the files a core keeps itself there, the BIOS folders the emulator definitions name (4.14), and shared storage in the per-emulator folders (4.17 to 4.20);
+- every file Linux added is one this contract lets Linux write: the library files (`es_settings.xml`, gamelists, collections, `downloaded_media/`, `es_systems.xml`, `format.json`, `systems.json`, `names.json`, `index.json` and a damaged `names.json` or `index.json` set aside; 4.1 to 4.4, 4.6 to 4.8, 4.11, 4.12), its own set, `card.json`, `theme.json`, playlists, `Thimsy/PortMaster.img` or its fallback folder, saves and states beside the ROM with the disc files (4.13) and the files a core keeps itself there, the BIOS folders the emulator definitions name (4.14), and shared storage in the per-emulator folders (4.17 to 4.20);
 - each RetroArch save and state Linux added sits beside its own ROM (4.17), and none is in a save-family or per-core folder;
 - nothing Thimsy owns holds an absolute card path;
 - every Cube prefix in the card's files is in `card.json`'s aliases;

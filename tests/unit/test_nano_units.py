@@ -871,7 +871,8 @@ class HostTests(util.TestCase):
         """A card's ES-DE folder used whatever the moves do (all of test/unit/NanoSdAdopt_test.cpp): a
         damaged file is set aside beside itself (index.json.damaged-<date>), never over another; Nano's
         item files merge with the card's, the card's entries winning; a damaged index is set aside and
-        started again, one only unread (the card going out) is kept. Keep ES-DE on the microSD card
+        started again, one only unread (the card going out) is kept, and the titles' names.json the same,
+        once when two Nano processes load it. Keep ES-DE on the microSD card
         waits for its card, is done once (or each time the card comes back after a failed move), and
         setup and the home use the card's folder as it is when their move does not go through; a
         cancel is never tried again. A device set up before build 43 takes its card's folder as it is.
@@ -888,7 +889,11 @@ class HostTests(util.TestCase):
                      "SdAdopt.ADeviceSetUpBeforeTakesOnlyACardOfNanosStore",
                      "SdAdopt.AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder", "SdAdopt.OwnersCardOfTest42",
                      "SdAdopt.AMoveThatFailsIsTriedAgainWhenTheCardComesBack",
-                     "SdAdopt.KeepNameNeverWritesOverAnEarlierCopy"):
+                     "SdAdopt.KeepNameNeverWritesOverAnEarlierCopy",
+                     "SdAdopt.ADamagedNamesFileIsSetAsideAndTitlesCanBeSaved",
+                     "SdAdopt.ANamesFileThatReadsIsLeftAsItIs", "SdAdopt.ANamesFileThatCannotBeReadNowIsKept",
+                     "SdAdopt.ADamagedNamesFileThatCannotBeSetAsideIsKept",
+                     "SdAdopt.TwoNanosSetADamagedNamesFileAsideOnce"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_prompt(self):
@@ -1796,6 +1801,12 @@ class SdAdoptWiring(util.TestCase):
         self.assertIn("                saveScrapeIndex();\n", scraper)
         self.assertIn("                loadScrapeIndex(true);\n", scraper)
         self.assertIn("    if (fd < 0 && errno != ENOENT) {\n", scraper)
+        # The titles' names.json: refused saves only while it is unread, not once it was set aside.
+        titles = self.body(scraper, "void NanoMenu::loadRomNameOverrides()")
+        load = titles[titles.index("switch (sdadopt::loadItems(namesPath, "):]
+        aside = load[load.index("case sdadopt::Load::SetAside:"):load.index("case sdadopt::Load::Unread:")]
+        self.assertNotIn("mRomNamesLoadErr = true;", aside)
+        self.assertIn("mRomNamesLoadErr = true;", load[load.index("case sdadopt::Load::Unread:"):])
         # A Boxart Folder that already holds an index: its journal stays when it is the later one, and only
         # one it said itself (scraperJournalAtEnd's is this device's own progress).
         adopt = self.body(scraper, "bool NanoMenu::scraperAdoptMove(")
