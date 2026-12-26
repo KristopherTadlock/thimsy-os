@@ -156,7 +156,7 @@ void tp_retarget_note_listed_locked(int fd, const drmModeModeInfo* mode) {
         drmModeFreeConnector(c);
     }
     drmModeFreeResources(res);
-    if (!read) return; /* no list yet: asked again at the next mode set */
+    if (!read) return; /* no list yet: asked again at the next new mode */
     s_looked.mode = *mode;
     s_looked.used = 1;
     if (!listed) {

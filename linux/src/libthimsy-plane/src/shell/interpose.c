@@ -1892,10 +1892,7 @@ static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t 
      * before the kept mode is replaced below; a mode set the same as the last changes nothing. */
     mode_changed = buffer_id != 0 && mode != NULL &&
                    (!tp_g.have_setcrtc || memcmp(mode, &tp_g.setcrtc_mode, sizeof(*mode)) != 0);
-    if (mode_changed) {
-        keep_setcrtc(&before);
-        tp_retarget_note_listed_locked(fd, mode);
-    }
+    if (mode_changed) keep_setcrtc(&before);
     if (buffer_id != 0 && mode != NULL && connectors != NULL && count > 0 && count <= 8) {
         /* Kept for a re-shade while the game is not flipping (shade_pass.c), and for path (d)
          * without the atomic cap. */
@@ -1942,6 +1939,7 @@ static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t 
     /* Turned off by the game: no frame of its is on screen, so none is shaded again or put back. */
     if (r == 0 && buffer_id == 0 && crtc_id == tp_g.crtc_id) tp_g.last_game_fb = tp_g.last_shown_fb = 0;
     if (r == 0 && mode_changed) {
+        tp_retarget_note_listed_locked(fd, &tp_g.setcrtc_mode); /* the one on screen: the lock's or the game's */
         tp_shade_mode_changed_locked();
         tp_menu_mode_changed_locked();
     }
