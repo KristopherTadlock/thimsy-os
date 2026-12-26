@@ -1439,7 +1439,8 @@ void NanoMenu::drawEsdeInfoPanel(float a, bool inViewer) {
             }
             if (cut > 0) loc = "..." + loc.substr(cut);
         }
-        drawText(loc.c_str(), menuX + (menuW - lw) * 0.5f, menuY + titleH - locH - unit * 0.005f,
+        // A path, so left to right in every language.
+        drawText(nanoBidiLtr(loc).c_str(), menuX + (menuW - lw) * 0.5f, menuY + titleH - locH - unit * 0.005f,
                  lsc, mc.prim, mc.prim, mc.prim, a);
     }
 

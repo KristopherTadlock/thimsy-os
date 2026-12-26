@@ -159,6 +159,19 @@ TEST(Bidi, RtlNameInALatinLine) {
   EXPECT_EQ(nanoBidiVisual("Play " ALEF BET ", 3 discs"), "Play " BET ALEF ", 3 discs");
 }
 
+// "Radio <name> 91.8 FM", "10:30 AM": the unit keeps all of the number before it, not its last digits.
+TEST(Bidi, NumberWithASeparatorAndAUnitAfterAnRtlName) {
+  EXPECT_EQ(nanoBidiVisual("Radio " ALEF BET " 91.8 FM"), "Radio " BET ALEF " 91.8 FM");
+  EXPECT_EQ(nanoBidiVisual("Radio " BEH " 91.8 FM"), "Radio " BEH_ISO " 91.8 FM");
+  EXPECT_EQ(nanoBidiVisual("TP-Link " ALEF BET " 2.4GHz"), "TP-Link " BET ALEF " 2.4GHz");
+  EXPECT_EQ(nanoBidiVisual("a " ALEF BET " 10:30 AM"), "a " BET ALEF " 10:30 AM");
+  EXPECT_EQ(nanoBidiVisual("a " ALEF BET " 1,234.5 MB"), "a " BET ALEF " 1,234.5 MB");
+  EXPECT_EQ(nanoBidiVisual("a " ALEF BET " 2-4 Players"), "a " BET ALEF " 2-4 Players");
+  EXPECT_EQ(nanoBidiVisual("/ROMs/" ALEF BET " 1.5b.zip"), "/ROMs/" BET ALEF " 1.5b.zip");
+  // Without a unit the number is the name's, as in "Name 12".
+  EXPECT_EQ(nanoBidiVisual("abc " ALEF BET " 1.5"), "abc 1.5 " BET ALEF);
+}
+
 // In an Arabic or Hebrew Nano a line that starts with a size, a name or a button is still a line of
 // that language: "1.5 GB free of 100 GB" read the other way round before.
 TEST(Bidi, LatinStartInAnRtlNano) {
@@ -179,6 +192,21 @@ TEST(Bidi, PathsReadFromTheirFirstLetterInAnRtlNano) {
   EXPECT_FALSE(nanoTextIsRtl("smb://nas/" BEH));
   EXPECT_EQ(nanoBidiVisual("/storage/" ALEF BET "/a.zip"), "/storage/" BET ALEF "/a.zip");
   EXPECT_EQ(nanoBidiVisual("smb://nas/" BEH), "smb://nas/" BEH_ISO);
+}
+
+// A game's place in its system folder, whole or cut at the front, and the end of a long address in
+// the keyboard's preview: their callers say that they are paths. Nano's own texts can start alike.
+TEST(Bidi, PathsWithoutTheirStartAreStatedByTheCaller) {
+  const RtlNano rtl;
+  const std::string loc = nanoBidiLtr("Action/" ALEF BET ".zip [PSX]");
+  EXPECT_FALSE(nanoTextIsRtl(loc.c_str()));
+  EXPECT_EQ(nanoBidiVisual(loc), "Action/" BET ALEF ".zip [PSX]");
+  EXPECT_EQ(nanoBidiVisual(nanoBidiLtr("Role Playing/" BEH ".zip [PSX]")), "Role Playing/" BEH_ISO ".zip [PSX]");
+  EXPECT_EQ(nanoBidiVisual(nanoBidiLtr("...ion/" ALEF BET ".zip [PSX]")), "...ion/" BET ALEF ".zip [PSX]");
+  EXPECT_EQ(nanoBidiVisual(nanoBidiLtr(ALEF BET ".zip [PSX]")), BET ALEF ".zip [PSX]");
+  EXPECT_EQ(nanoBidiLtr("Action/Game.zip [PSX]"), "Action/Game.zip [PSX]");   // nothing to reorder: as it is
+  EXPECT_TRUE(nanoTextIsRtl("BD/DVD - " ALEF BET));
+  EXPECT_EQ(nanoBidiVisual("L/R: " ALEF BET), BET ALEF " :L/R");
 }
 
 // Tatweel, as in Nano's own Arabic texts, joins the letters on both its sides.

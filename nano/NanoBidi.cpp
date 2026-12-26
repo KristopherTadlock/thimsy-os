@@ -108,7 +108,8 @@ const OskArShape* arShapeFor(uint32_t cp) {
 //  - the paragraph's direction comes from bidiParagraphRtl;
 //  - combining marks take their base letter's direction and travel with it;
 //  - a number keeps the percent, currency or degree sign that touches it, in
-//    the order it was written, in Arabic too;
+//    the order it was written, in Arabic too, and is one number across the dot,
+//    comma, colon, slash or hyphen between two digits (rule W4);
 //  - a pair of brackets takes one direction for both of its ends (rule N0);
 //  - a neutral span between two runs of the same direction joins them and
 //    otherwise takes the paragraph's direction;
@@ -286,6 +287,8 @@ uint8_t bidiClassOf(uint32_t cp) {
     return BC_L;
 }
 
+const char kLrm[] = "\xe2\x80\x8e";   // U+200E, the left-to-right mark
+
 // A path or an address reads from its first letter in every language, folder by folder.
 bool bidiIsPath(const char* s, int n) {
     if (n > 0 && s[0] == '/') return true;
@@ -296,8 +299,10 @@ bool bidiIsPath(const char* s, int n) {
 
 // Does the text read right-to-left as a whole? In an Arabic or Hebrew Nano every text with a letter
 // of these scripts does, also one that starts with a Latin name or a size ("1.5 GB free of 100 GB");
-// elsewhere, and for a path, the first letter decides. Allocates nothing: some lines ask every frame.
+// elsewhere, and for a path, the first letter decides. A text that starts with the left-to-right mark
+// (nanoBidiLtr) never does. Allocates nothing: some lines ask every frame.
 bool bidiParagraphRtl(const char* s, int n) {
+    if (n >= 3 && memcmp(s, kLrm, 3) == 0) return false;
     const bool any = nanoLanguageIsRtl() && !bidiIsPath(s, n);
     for (int i = 0, adv = 0; i < n; i += adv) {
         const uint32_t cp = utf8DecodeAt(s, n, i, adv);
@@ -392,6 +397,12 @@ std::vector<uint8_t> bidiResolve(const std::vector<uint32_t>& cps, uint8_t para)
             std::fill(cls.begin() + i, cls.begin() + j, cls[j]);
         i = j;
     }
+    // "91.8", "10:30": one number, so that the unit after it moves all of it and not its last digits.
+    auto isSeparator = [&](int i) {
+        return cps[i] == '.' || cps[i] == ',' || cps[i] == ':' || cps[i] == '/' || cps[i] == '-';
+    };
+    for (int i = 1; i + 1 < n; i++)
+        if (cls[i] == BC_NEU && isSeparator(i) && cls[i - 1] == BC_NUM && cls[i + 1] == BC_NUM) cls[i] = BC_NUM;
     // A number after Latin text, or right before it ("1.5 GB"), is part of that text.
     uint8_t last = para;
     for (int i = 0; i < n; ) {
@@ -440,6 +451,10 @@ bool nanoTextHasRtl(const char* s) {
         if (!bidiIsZeroWidth(cp) && bidiClassOf(cp) == BC_R) return true;
     }
     return false;
+}
+
+std::string nanoBidiLtr(const std::string& s) {
+    return nanoTextHasRtl(s.c_str()) ? kLrm + s : s;
 }
 
 std::string nanoBidiVisual(const std::string& s) {
