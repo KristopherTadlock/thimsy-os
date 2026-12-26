@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 
@@ -67,6 +68,17 @@ inline bool boxLikeType(const std::string& t) {
 // A game of the Android Games system: a ".app" file with the package of an installed app.
 inline bool appFile(const std::string& rom) {
     return rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0;
+}
+
+// The package such a file names on its first line, read as the Android Games helper reads it
+// (GameFiles.packageOf): without the byte order mark a Windows editor puts first, and without the activity
+// that may follow the package after a slash.
+inline std::string appFilePackage(const std::string& line) {
+    size_t from = line.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+    size_t to = std::min(line.find('/', from), line.size());
+    while (from < to && (unsigned char)line[from] <= ' ') from++;
+    while (to > from && (unsigned char)line[to - 1] <= ' ') to--;
+    return line.substr(from, to - from);
 }
 
 // The Android Games helper (tools/android-games) keeps the app icon of each game it lists in a folder of

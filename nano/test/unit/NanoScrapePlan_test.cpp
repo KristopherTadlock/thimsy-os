@@ -490,6 +490,14 @@ TEST(ScrapePlan, AnAppFileIsAnAndroidGame) {
         EXPECT_FALSE(appFile(rom)) << rom;
 }
 
+// The same lines as GameFilesCheck.java's readsWhatAPersonWrites.
+TEST(ScrapePlan, AnAppFileNamesItsPackage) {
+    for (const char* line : {"com.a", "com.a\n", " com.a \r\n", "\xEF\xBB\xBF" "com.a\r\n", "com.a/.Main\n"})
+        EXPECT_EQ(appFilePackage(line), "com.a") << line;
+    for (const char* line : {"", "\n", " \r\n", "\xEF\xBB\xBF", "/", "/.Main\n"})
+        EXPECT_EQ(appFilePackage(line), "") << line;
+}
+
 TEST(ScrapePlan, AnAppIconShowsWhereBoxArtWould) {
     for (const char* types : {"cover", "image", "miximage", "marquee, cover", "screenshot,miximage", "fanart, cover", ""})
         EXPECT_TRUE(androidGamesIconTurn(types, false, false)) << types;
