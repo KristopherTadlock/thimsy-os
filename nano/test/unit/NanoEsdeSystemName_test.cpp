@@ -18,6 +18,7 @@
 
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -75,6 +76,45 @@ TEST(EsdeSystemName, ThePlatformsGamelistIsReadBeforeEsdes) {
     EXPECT_EQ(std::vector<std::string>({"/roms/ports/gamelist.xml", "/a/gamelist.xml"}),
               gamelistsInReadOrder({"", "/a/gamelist.xml", "/roms/ports/gamelist.xml", "/a/gamelist.xml"},
                                    "/roms/ports/gamelist.xml"));
+}
+
+// A port's first launch gives it an ES-DE entry with a play count and no text: its name and
+// description from the platform's gamelist stay. What ES-DE's entry does say wins.
+TEST(EsdeSystemName, AnEsdeEntryWithoutTextsKeepsThePlatforms) {
+    struct Entry {   // NanoMenu::ScrapeEntry's fields that are read here
+        std::string title, synopsis, genre, players, rating, releaseDate, developer, publisher, playCount;
+        bool favorite = false;
+    };
+    auto entry = [](const char* title, const char* synopsis, const char* playCount, bool favorite) {
+        Entry e;
+        e.title = title;
+        e.synopsis = synopsis;
+        e.playCount = playCount;
+        e.favorite = favorite;
+        return e;
+    };
+    const std::vector<std::pair<std::string, Entry>> lists = {
+        {"/roms/ports/Celeste.sh", entry("Celeste", "Climb.", "9", true)},
+        {"/roms/ports/Doom.sh", entry("Doom", "Shoot.", "", false)},
+        {"/roms/ports/Celeste.sh", entry("", "", "1", false)},
+        {"/roms/ports/Doom.sh", entry("My Doom", "", "", true)},
+        {"/roms/ports/Bare.sh", entry("", "", "2", false)},
+    };
+    auto games = lists;
+    keepPlatformTexts(&games, 2);
+    ASSERT_EQ(5u, games.size());
+    EXPECT_EQ("Celeste", games[2].second.title);
+    EXPECT_EQ("Climb.", games[2].second.synopsis);
+    EXPECT_EQ("1", games[2].second.playCount);   // ES-DE's alone, the flags too
+    EXPECT_FALSE(games[2].second.favorite);
+    EXPECT_EQ("My Doom", games[3].second.title);
+    EXPECT_EQ("Shoot.", games[3].second.synopsis);
+    EXPECT_TRUE(games[3].second.favorite);
+    EXPECT_EQ("", games[4].second.title);
+    // Without a platform gamelist (Android) two entries of one game stay as they were read.
+    games = lists;
+    keepPlatformTexts(&games, 0);
+    EXPECT_EQ("", games[2].second.title);
 }
 
 // The platform's gamelist keeps <path>s relative to its own folder (./Celeste.sh, the reader strips
