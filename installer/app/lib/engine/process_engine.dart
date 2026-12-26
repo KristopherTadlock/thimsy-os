@@ -273,9 +273,9 @@ class _ProcessRun implements EngineRun {
   /// Completed when the run has ended and its events are closed.
   final Completer<void> _ended = Completer<void>();
 
-  /// How long a cancelled run's output is still read after the engine has
-  /// exited (its last lines), before the stream is closed regardless: a
-  /// tool the engine started may still hold stdout open.
+  /// How long output is still read after the engine has exited (the last
+  /// lines of a cancelled run, and whatever is left on stderr) before it is
+  /// closed regardless: a tool the engine started may still hold it open.
   static const _drainAfterExit = Duration(milliseconds: 500);
 
   /// How long [cancel] waits for the engine to exit before killing it
@@ -319,12 +319,17 @@ class _ProcessRun implements EngineRun {
       _process = proc;
       // Cancelled while the process was starting: stop it now.
       if (_cancelled) proc.kill();
+      final stderrDone = Completer<void>();
       // Malformed UTF-8 (a tool's raw bytes) becomes U+FFFD, never an
       // error that would end the run without a result.
       err = proc.stderr
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
-          .listen(onStderr, onError: (Object _) {});
+          .listen(
+            onStderr,
+            onError: (Object _) {},
+            onDone: stderrDone.complete,
+          );
       final stdoutDone = Completer<void>();
       out = proc.stdout
           .transform(const Utf8Decoder(allowMalformed: true))
@@ -357,6 +362,9 @@ class _ProcessRun implements EngineRun {
       await out.cancel();
       out = null;
       final code = await proc.exitCode;
+      // What it said last (why it crashed, or couldn't start) may still be
+      // on its way.
+      await stderrDone.future.timeout(_drainAfterExit, onTimeout: () {});
       await err.cancel();
       err = null;
       if (!sawResult) {
@@ -392,7 +400,14 @@ class _ProcessRun implements EngineRun {
       );
     } catch (e) {
       // Anything else unexpected (unreadable output, a parse failure):
-      // still an error and a failed result, never a silent end.
+      // still an error and a failed result, never a silent end. Not before
+      // the engine has exited: until then it may be writing a device, and
+      // Stop must still reach it.
+      final proc = _process;
+      if (proc != null) {
+        proc.kill();
+        await proc.exitCode;
+      }
       fail(
         ErrorEvent(
           code: 'engine_crashed',
@@ -401,7 +416,6 @@ class _ProcessRun implements EngineRun {
           args: {'exit': '?'},
         ),
       );
-      _process?.kill();
     } finally {
       await out?.cancel();
       await err?.cancel();
