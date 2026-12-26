@@ -80,4 +80,6 @@ release.
 
 The same `wrap.cpp` builds for Thimsy Base with `aarch64-linux-gnu-g++` (the core is then
 `mamearcade_libretro.so`, and the table folder is set with `-DTHIMSY_ARCADE_TABLE_DIR=`) once the
-Linux build ships libretro MAME (TODO.md).
+Linux build ships libretro MAME (TODO.md). As it stands it would name nothing there: `#soSize` is the
+size of Android's core, which a Linux build never has. Nano's Button Map compares the build commit
+instead (CU-BMAP-3 in `docs/linux/DECISIONS.md`); the wrapper would need the same.
