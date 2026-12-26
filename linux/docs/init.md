@@ -858,8 +858,9 @@ partition named `games` there.
 `rcK`: the game's process group (`sys.thimsy.game.pid`) gets TERM, 3 s, KILL;
 `rcD stop`; every other process TERM, up to 5 s, KILL (FlipBase's lesson:
 a frontend needs time to exit cleanly, and zombies keep files busy); `sync`;
-drives under `/storage` then `/storage` unmounted, a mount that will not go
-remounted read-only. BusyBox init then signals what is left, syncs and
+drives under `/storage` (and the new games drive on
+`/run/thimsy/boot/firstboot.seed`, when `D60firstboot` left it there) then
+`/storage` unmounted, a mount that will not go remounted read-only. BusyBox init then signals what is left, syncs and
 reboots.
 
 ## Test seams

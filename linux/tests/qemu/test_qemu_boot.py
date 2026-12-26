@@ -559,10 +559,15 @@ class QemuBootTest(unittest.TestCase):
         self.console.wait(FIRST_FLIP, TIMEOUT, mark)
         self.assertEqual([line for line in root.nano_log(mark) if WIZARD_STARTED in line], [])
         first = self.drawn_picture("home-first", 240)
+        time.sleep(3)   # Nano's log reaches the console a little later
+        early = not any(SYSTEM_SHOWN in line for line in root.nano_log(mark))
         # Its first frame comes before the games are read ("Scanning for games..."). The first system
         # with games must then take its place without a button press.
         self.console.wait(GAMES_READ, TIMEOUT, mark)
         self.console.wait(SYSTEM_SHOWN, TIMEOUT, mark)
+        if not early:   # the first picture came after the games: it may be the finished home
+            self.drawn_picture("home", 60)
+            return
         end = time.monotonic() + 180
         while self.picture("home").differs(first) < 0.01:
             self.assertLess(time.monotonic(), end, "home.png is still the picture from before the games were read")

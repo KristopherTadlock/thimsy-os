@@ -43,6 +43,7 @@ NanoJson_test	NanoJson.cpp	-
 NanoLaunchDisk_test	NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoLaunchGuard_test	-	-
 NanoLaunch_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	@ps3xmb
+NanoLibraryRead_test	-	-
 NanoLocaleCode_test	-	-
 NanoMameProfiles_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoManual_test	NanoManual.cpp	-

@@ -2890,6 +2890,7 @@ void NanoMenu::forceRescanAllSystems() {
     // results in mBgScanResults; the render loop swaps them in when ready.
     if (mBgScanThreadRunning) { mBgScanAgain = true; return; }   // scan again once this one is done
     mBgScanAgain = false;
+    if (!mLibraryRead.known()) mLibraryRead.scanStarted(nanoseam::romFoldersReady());
     mBgScanThreadRunning = true;
     ALOGI("NanoMenu: launching background scan thread");
     std::thread(&NanoMenu::bgScanThreadFunc, this).detach();
