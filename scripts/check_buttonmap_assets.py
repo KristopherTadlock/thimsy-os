@@ -203,6 +203,8 @@ class Lab:
         self.a, self.text, self.cw, self.ch, self.prio = a, text, cw, ch, prio
         self.side = (a.get("side") or "e")[0]
         self.x = self.y = 0.0
+        self.at = self.line = None   # leader()'s last answer, and the place and scale it is for
+        self.near = (None, ())       # others()'s, and the scale
 
 
 def prio_of(a):
@@ -248,15 +250,12 @@ def centre(a, vb, s):
 
 def segs_cross(p, q, r, t):
     """Whether segments pq and rt cross (a shared end does not count)."""
-    def orient(a, b, c):
-        v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-        return 0 if abs(v) < 1e-6 else (1 if v > 0 else -1)
-    if max(p[0], q[0]) < min(r[0], t[0]) or max(r[0], t[0]) < min(p[0], q[0]):
-        return False
-    if max(p[1], q[1]) < min(r[1], t[1]) or max(r[1], t[1]) < min(p[1], q[1]):
-        return False
-    o1, o2, o3, o4 = orient(p, q, r), orient(p, q, t), orient(r, t, p), orient(r, t, q)
-    return o1 * o2 < 0 and o3 * o4 < 0
+    def apart(a, b, c, d):   # both ends of one on the same side of the other's line, or on it
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        u = dx * (c[1] - a[1]) - dy * (c[0] - a[0])
+        v = dx * (d[1] - a[1]) - dy * (d[0] - a[0])
+        return not (u >= 1e-6 and v <= -1e-6 or u <= -1e-6 and v >= 1e-6)
+    return not apart(p, q, r, t) and not apart(r, t, p, q)
 
 
 def uncross(g, vertical, vb, s, gap):
@@ -300,25 +299,35 @@ def clamp(g, vertical, lo, hi):
 
 def overs_of(l, d, s, middle=False):
     """How many other controls a chip's leader runs over, or only through the MIDDLE half of (oversOf)."""
-    return overs_on(l.a, leader(l, d["viewBox"], s), d, s, (0.0, 0.0), middle)[0]
+    return overs_on(l, leader(l, d["viewBox"], s), d, s, (0.0, 0.0), middle)[0]
 
 
-def overs_on(own, line, d, s, at, middle):
-    """(controls, keys): how many other controls the LINE of the control OWN runs over, the drawing's corner
-    AT, and how many of them are keys of a number keypad under a key's line (oversOn)."""
-    vb = d["viewBox"]
-    ax, ay = centre(own, vb, s)
+def others(l, d, s):
+    """The controls the leader of L may not run over, as (x, y, r, whether both are keys of a keypad): not a
+    touch screen, an arrow of the same D-pad or one that overlaps L's own control."""
+    if l.near[0] != s:
+        own, vb = l.a, d["viewBox"]
+        ax, ay = centre(own, vb, s)
+        near = []
+        for b in d["anchors"]:
+            if b is own or b.get("kind") == "touch" or same_control(own, b):
+                continue
+            bx, by = centre(b, vb, s)
+            br = b.get("r", 0) * s
+            if math.hypot(bx - ax, by - ay) >= br + own.get("r", 0) * s:
+                near.append((bx, by, br, own.get("kind") == "key" and b.get("kind") == "key"))
+        l.near = s, near
+    return l.near[1]
+
+
+def overs_on(l, line, d, s, at, middle):
+    """(controls, keys): how many other controls LINE, the leader of L, runs over, the drawing's corner AT, and
+    how many of them are keys of a number keypad under a key's line (oversOn)."""
     n = keys = 0
-    for b in d["anchors"]:
-        if b is own or b.get("kind") == "touch" or same_control(own, b):
-            continue
-        bx, by = centre(b, vb, s)
-        br = b.get("r", 0) * s
-        if math.hypot(bx - ax, by - ay) < br + own.get("r", 0) * s:
-            continue
+    for bx, by, br, key in others(l, d, s):
         if seg_dist(line[1], line[0], (at[0] + bx, at[1] + by)) < (br * 0.5 if middle else br + OVER_PX):
             n += 1
-            keys += own.get("kind") == "key" and b.get("kind") == "key"
+            keys += key
     return n, keys
 
 
@@ -334,7 +343,8 @@ def crossings_of(g, vb, s):
 
 def crossings_with(l, everyone, vb, s):
     """How many other leaders a chip's leader crosses."""
-    return sum(crossings_of([l, o], vb, s) for o in everyone if o is not l)
+    line, own = leader(l, vb, s), centre(l.a, vb, s)
+    return sum(o is not l and segs_cross(*line, *leader(o, vb, s)) and centre(o.a, vb, s) != own for o in everyone)
 
 
 def unobstruct(g, everyone, vertical, d, s, gap):
@@ -457,7 +467,7 @@ def settle(labs, chips, d, s, origin, box, band, gap, labelled):
         return drawn_line(labs[i], chips[i], vb, s, origin)
 
     def wrong(i):
-        n, keys = overs_on(labs[i].a, line(i), d, s, box, labelled)
+        n, keys = overs_on(labs[i], line(i), d, s, box, labelled)
         n -= keys > 0   # a number keypad's key line may pass one other key
         return n + sum(j != i and rects_meet(chips[i], chips[j]) for j in range(len(labs)))
 
@@ -546,12 +556,17 @@ def seg_dist(p, q, c):
 
 
 def leader(l, vb, s):
-    """The leader as drawn: from the chip to the control's edge."""
+    """The leader as drawn: from the chip to the control's edge. Kept until the chip or the scale changes: the
+    layout asks for the same lines over and over."""
+    if l.at == (l.x, l.y, s):
+        return l.line
+    l.at = (l.x, l.y, s)
     sx, sy = attach(l)
     ax, ay = centre(l.a, vb, s)
     d = math.hypot(sx - ax, sy - ay)
     rr = min(l.a.get("r", 0) * s, d)
-    return (sx, sy), ((ax + (sx - ax) / d * rr, ay + (sy - ay) / d * rr) if d > 0 else (ax, ay))
+    l.line = (sx, sy), ((ax + (sx - ax) / d * rr, ay + (sy - ay) / d * rr) if d > 0 else (ax, ay))
+    return l.line
 
 
 def chip_rows(d):
