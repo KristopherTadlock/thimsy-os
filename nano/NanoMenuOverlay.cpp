@@ -845,6 +845,10 @@ bool NanoMenu::overlayLetGameRun(int timeoutMs) {
     return ok;
 }
 
+void NanoMenu::writeDropInput(bool drop) {
+    property_set("sys.gammaos.nano.drop_input", drop ? "1" : "0");
+}
+
 // The menu's hold taken again after overlayLetGameRun let the game run for something that did not
 // happen (a move the framework refused, review48): the menu's reason leaves and comes back, so the
 // platform pauses the game again (the firmware's worker forgets a hold it let run once the reason
@@ -1066,7 +1070,8 @@ void NanoMenu::overlayTouchOnlyReconcile() {
     panelTouchSync();
     ALOGI("overlay: touch-only ends (%s): Nano takes the controller",
           mOverlayWallpaper ? "no game behind it" : panelGone ? "second screen gone" : "UI not on the second screen");
-    property_set("sys.gammaos.nano.drop_input", "1");
+    // Not while the game quit from this menu still saves on its Esc: the quit takes the pad once it has gone.
+    mEscGate.take();
     // With no mouse any more the menu is the single screen one (swaproles-2): it moves back to the main
     // screen and the game pauses. Only a place that still keeps it on the monitor (SecondPad, not used
     // now) would leave the game running.
@@ -2424,16 +2429,16 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
                     // overlayCloseRunningApp, then shut again for the launcher. A launch the user made
                     // from the launcher meanwhile owns the gate and the screen: no more ESC then, only the
                     // wait, as the next RetroArch game starts once this one has saved and gone.
-                    property_set("sys.gammaos.nano.drop_input", "0");
+                    mEscGate.open();
                     property_set("sys.gammaos.nano.overlay_esc", "1");
                     for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && overlayAnyAlive(pids); i++) {
                         usleep(100000);
                         if ((i == 15 || i == 35) && mLaunchGen.load() == launchGen)
                             property_set("sys.gammaos.nano.overlay_esc", "1");
                     }
+                    mEscGate.close(mLaunchGen.load() == launchGen &&
+                                   property_get_bool("sys.gammaos.nano.show_overlay", false));
                     if (mLaunchGen.load() != launchGen) return;
-                    if (property_get_bool("sys.gammaos.nano.show_overlay", false))
-                        property_set("sys.gammaos.nano.drop_input", "1");
                 }
                 // Force-stop if still alive: either a non-game app, or a game
                 // that ignored the injected ESC (observed: RetroArch keeps
@@ -2866,7 +2871,7 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
     // game can take it (lifecycle: back in front; Linux: the hook's gate open); the game is not resumed
     // as a menu close would, the overlay stays up through the hand-off.
     overlayPauseRelease(overlaypause::releaseCall(held, false, true, true));
-    property_set("sys.gammaos.nano.drop_input", "0");
+    mEscGate.open();
     property_set("sys.gammaos.nano.overlay_esc", "1");
     if (!oldPids.empty()) {
         bool alive = true;
@@ -2890,6 +2895,7 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
         usleep(2500000);   // pids unknown: give the ESC time to save and quit
         ALOGI("overlay: ESC-exited %s (pids unknown, fixed wait)", old.c_str());
     }
+    mEscGate.close(false);   // left open: the launch that follows needs it
 }
 
 // PKG saves as it ends (nanoseam::overlaylaunch::cleanCloseMs) and may still be at it after Close Game, Back
@@ -5148,10 +5154,11 @@ void NanoMenu::panelAppTick() {
     if (t - mPanelAppWatchMs < (mOverlayMode && !mOverlayShown ? 3000 : 1000)) return;   // lighter beside a game
     // InputDispatcher clears drop_input when a window gains focus on the screen keys go to: keep the
     // apps off the controller while Nano has it.
-    // Not under a touch-only menu over a game (dualfocus48): the game keeps the controller then.
+    // Not under a touch-only menu over a game (dualfocus48): the game keeps the controller then. Nor while a
+    // game being closed saves on its Esc, which a shut gate would drop (EscGate).
     if ((!mOverlayMode || mOverlayShown) && !mDualTouchOnly &&
         !android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false))
-        property_set("sys.gammaos.nano.drop_input", "1");
+        mEscGate.take();
     bool expected = false;
     if (!mPanelPollBusy.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
     mPanelAppWatchMs = t;
