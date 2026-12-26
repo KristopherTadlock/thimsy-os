@@ -23,7 +23,8 @@
 //   L1 / R1                       a page up / down; the page indicator reads "2/3"
 //   held                          repeats after a delay
 //   drag                          the content follows the finger; a flick coasts and slows down,
-//                                 stopping at the ends
+//                                 stopping at the ends. Let go between two items, the content goes on
+//                                 to one: at rest an item that is not wholly in view is hidden
 //   swipe left / right            the next / previous section, as the D-pad
 //   tap outside the panel         close; a tap inside does nothing
 //   two or more fingers           the gesture is dropped (the multi-finger taps are Nano's)
@@ -59,7 +60,7 @@ enum class NavAction : uint8_t { kNone, kLineUp, kLineDown, kPrevSection, kNextS
 
 class Nav {
 public:
-    void setModel(const NavModel& m);   // keeps the position, clamped
+    void setModel(const NavModel& m);   // keeps the position, clamped; other items: at the nearest one
     const NavModel& model() const { return mModel; }
 
     float scroll() const { return mScroll; }
@@ -95,29 +96,41 @@ public:
         return mTapped;
     }
     void touchCancel();
-    bool tick(int64_t ms);                          // a fling: true while it moves
+    bool tick(int64_t ms);                          // a fling, or the way to an item: true while it moves
+    bool touching() const { return mDown; }
     bool flinging() const { return mFling; }
     bool dragging() const { return mDown && mMoved && mAxis == 2; }
+    // The body's edge cuts the items now (bmart::render's moving); also under a finger that stopped a glide.
+    bool moving() const { return mFling || mSettle || dragging() || (mDown && mCaught); }
 
 private:
     std::vector<float> snaps() const;   // item tops the keys stop at, and the end
     std::vector<float> pageStarts() const;
     void clamp();
+    float restNear(float at, int dir) const;
+    float stop();                       // the touch and its glide let go; the position
+    void settle(float to, int64_t ms);  // glide there
+    void letGo(int64_t ms);             // the end of a touch: where the view comes to rest
+    void sampleVel(float y, int64_t ms);
 
     NavModel mModel;
     float mScroll = 0;
     // touch
     float mSx = 1, mSy = 1;
     bool mDown = false, mMoved = false, mMulti = false, mStoppedFling = false;
+    bool mCaught = false;               // the finger landed on a fling or on the way to an item
     bool mTapped = false;
     float mTapX = 0, mTapY = 0;
     int mAxis = 0;                      // 1 across, 2 up-down
-    float mX0 = 0, mY0 = 0, mX = 0, mY = 0, mScroll0 = 0;
+    float mX0 = 0, mY0 = 0, mX = 0, mY = 0;
+    float mScroll0 = 0;                 // the scroll as the finger landed
     float mVel = 0, mLastPos = 0;       // finger along y, px per ms
-    int64_t mLastMs = 0;
-    bool mFling = false;
-    float mFlingVel = 0;                // content px per ms
-    int64_t mFlingMs = 0;
+    int64_t mLastMs = 0;                // of the last speed sample
+    int64_t mMoveMs = 0;                // of the last move
+    bool mFling = false, mSettle = false;
+    float mGlideVel = 0;                // content px per ms
+    float mGlideTo = 0, mGlideTau = 1;
+    int64_t mGlideMs = 0;               // the last tick; -1: from the next one
 };
 
 // Buttons and the left stick to actions, with repeat on hold.

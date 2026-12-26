@@ -1528,10 +1528,12 @@ void NanoMenu::bmapTick() {
     const bmap::NavAction a = ui->input.tick(now);
     if (a != bmap::NavAction::kNone && ui->editing) bmapEditNav((int)a);   // a held direction repeats in edit mode
     else if (a != bmap::NavAction::kNone && ui->nav.apply(a)) ui->dirty = true;
+    // A second finger, a pop-up or the keyboard took the touch: its lift never comes here (bmapTouchFrame).
+    if (ui->nav.touching() && (mTouchMulti || !mTouchDown)) ui->nav.touchCancel();
     if (ui->nav.tick(now)) ui->dirty = true;
     // A held direction repeats and a fling coasts with no input: keep the frames coming, and one more as
     // the motion ends. An open map that does not move asks for none.
-    const bool moving = ui->nav.flinging() || ui->nav.dragging();
+    const bool moving = ui->nav.moving();
     if (ui->input.holding() || moving || moving != ui->drawnMoving || ui->dirty) mDisplayDirty = true;
     if (moving || a != bmap::NavAction::kNone) mLastInputMs = now;
 }
@@ -1541,8 +1543,11 @@ void NanoMenu::renderButtonMap() {
     NanoBmapUi* ui = mBmap.get();
     bmapTick();
     if (!ui->open) return;
-    if (ui->layout.w != mWidth || ui->layout.h != mHeight) bmapLayout(ui, mWidth, mHeight);   // rotated, resized
-    const bool moving = ui->nav.flinging() || ui->nav.dragging();
+    if (ui->layout.w != mWidth || ui->layout.h != mHeight) {   // rotated, resized
+        if (ui->editing) bmapEditShow(ui, mWidth, mHeight);    // the selected row stays in view
+        else bmapLayout(ui, mWidth, mHeight);
+    }
+    const bool moving = ui->nav.moving();
     const float scroll = ui->nav.scroll();
     if (ui->dirty || !ui->tex || fabsf(scroll - ui->drawnScroll) > 0.25f || moving != ui->drawnMoving) {
         const bmart::Scene shown = bmapTranslated(ui->scene);
