@@ -47,6 +47,9 @@ constexpr int64_t kRestartMs = 10000;
 // After the menu's first frame is posted, it must be presented within this long, or the menu runs
 // blind (SurfaceFlinger is stuck too): input still works, with the same fixed layout.
 constexpr int64_t kPresentMs = 1000;
+// How long after the overlay's process ended the app is suspended again (system_server resumed it for
+// the overlay's death by then).
+constexpr int64_t kOverlayGoneMs = 500;
 // How often tick() wants calling while something is watched, and the rest of the time.
 constexpr int64_t kTickMs = 50;
 constexpr int64_t kIdleTickMs = 1000;
@@ -214,6 +217,7 @@ public:
 private:
     void open(nanostall::Verdict why, const Inputs& in);
     void suspendApp();
+    void followOverlay(int64_t now, const Inputs& in, const nanorescue::Snapshot& hb);
     void followDisplays(int64_t now, const Inputs& in, const nanorescue::Snapshot& hb);
     void close(bool resumeApp);
     void doClose();
@@ -240,6 +244,7 @@ private:
     bool mSuspended = false;   // the app may be frozen (a suspend took, or had no answer)
     int mSuspendTry = 0;            // suspends that froze nothing since the menu opened
     int64_t mSuspendAgainMs = 0;    // when to ask again (0: not)
+    uint32_t mOverlayPid = 0;       // the overlay's process while the menu is up (0: none runs)
     bool mOverHome = false;    // opened while the overlay was up as Nano's home
     nanofocus::Focus mGone;    // the app the menu was for, found not running (at the open, or since)
     int64_t mPostedMs = 0;
