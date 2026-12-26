@@ -1407,7 +1407,7 @@ index 00000000000..2b7fff82fa1
 +#endif /* NANOCOMPAT_CUTILS_PROPERTIES_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/include/log/log.h b/frameworks/base/cmds/gammaos-nano/compat/include/log/log.h
 new file mode 100644
-index 00000000000..41aa45b1aeb
+index 00000000000..4492053070b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/include/log/log.h
 @@ -0,0 +1,236 @@
@@ -1441,8 +1441,8 @@ index 00000000000..41aa45b1aeb
 + * As on Android, LOG_NDEBUG defaults to 1 when NDEBUG is defined and to 0 otherwise, and is read
 + * when this header is first included. With LOG_NDEBUG set, ALOGV and SLOGV compile to nothing (the
 + * arguments are still type-checked, never evaluated), and the _IF forms of V and LOG_FATAL_IF
-+ * vanish. LOG_TAG is read where a macro is used, so it may be defined after the include; without
-+ * one the tag is empty.
++ * vanish. Define LOG_TAG before the first include, as on Android: without one it becomes NULL here, and
++ * the tag is empty.
 + */
 +#ifndef NANOCOMPAT_LOG_LOG_H
 +#define NANOCOMPAT_LOG_LOG_H
@@ -1782,10 +1782,10 @@ index 00000000000..2d135afa0a3
 +#endif /* NANOCOMPAT_BIONIC_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/nanocompat.h b/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/nanocompat.h
 new file mode 100644
-index 00000000000..8108902666f
+index 00000000000..1885a4793f4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/nanocompat.h
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,102 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1871,13 +1871,15 @@ index 00000000000..8108902666f
 +void setLogMinPriority(int priority);
 +// Also append every line to `path` (the Linux image uses /run/thimsy/log/nano/nano.log): when the file
 +// passes maxBytes / 2 it is renamed to `path`.1, replacing the older half, so the two together stay
-+// under maxBytes. An empty path turns it off. When stdout or stderr already is that file (the
-+// session starts Nano with both on it), the ring takes them over: lines are not also written to
-+// stderr, the size counts their writes, and each rotation moves them to the new half (dup2).
++// near maxBytes (a message is never cut, however long). An empty path turns it off. When stdout or
++// stderr already is that file (the session starts Nano with both on it), the ring takes them over:
++// lines are not also written to stderr, the size counts their writes, and each rotation moves them to
++// the new half (dup2).
 +void setLogFile(const std::string& path, size_t maxBytes = 256 * 1024);
-+// Ends the process now with `status`: stdio is flushed, and no static object is destroyed (as
-+// Android's Nano, which never returns from main). Detached workers still run at the end of main, and
-+// would read the platform's services and other globals while exit() destroys them.
++// Ends the process now with `status`: stdout and stderr are flushed (no other stream, so a worker still
++// waiting for a file never holds the exit up), and no static object is destroyed (as Android's Nano,
++// which never returns from main). Detached workers still run at the end of main, and would read the
++// platform's services and other globals while exit() destroys them.
 +[[noreturn]] void endProcess(int status);
 +// Replaces stderr as the line sink (tests); nullptr restores stderr. The file above still gets
 +// every line. The sink gets the priority, the tag ("" for none) and one message (without the
@@ -6789,10 +6791,10 @@ index 00000000000..b1bd5062b38
 +#endif  // NANO_MEDIA_FFMPEG
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/log.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/log.cpp
 new file mode 100644
-index 00000000000..f6a926badb6
+index 00000000000..b1d8dc3bf56
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/log.cpp
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,326 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6966,7 +6968,10 @@ index 00000000000..f6a926badb6
 +void setLogMinPriority(int priority) { logState().minPriority.store(priority, std::memory_order_relaxed); }
 +
 +void endProcess(int status) {
-+    ::fflush(nullptr);
++    // Not fflush(nullptr): it takes every stream's lock, and a worker left behind holds its file's for
++    // as long as the card or the share keeps it waiting.
++    ::fflush(stdout);
++    ::fflush(stderr);
 +    ::_exit(status);
 +}
 +
