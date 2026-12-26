@@ -850,3 +850,40 @@ class SetupPages(TextCase):
             lines[i] += int(row[0])
         self.assertEqual([f"{lang} {t!r}: {n} lines" for (lang, t), n in zip(cases, lines)
                           if n * em * 1.1 > 101 * scale], [])
+
+
+class CpuQuickMenu(TextCase):
+    """The CPU Quick Menu (NanoRescueCore.cpp), drawn when the overlay cannot: its title, rows and dialog titles
+    are one line each, cut at the edge when too long, and a dialog's body is kDialogBodyLinesMost lines at most."""
+
+    def keys(self):
+        """NanoRescueMenu.h's and NanoCloseLabel.h's texts: (one line in the menu, a dialog's title, its body)."""
+        text = "".join(util.slurp(os.path.join(util.ROOT, "nano", name), text=True)
+                       for name in ("NanoRescueMenu.h", "NanoCloseLabel.h"))
+        menu = ("Quick Menu", "Resume", "Restart", "Power Off", "Close Game", "Close App")
+        titles = ("Restart?", "Power Off?", "Close Game?", "Close App?")
+        bodies = tuple(f"{what} Anything you haven't saved will be lost." for what in
+                       ("The system will restart.", "The system will power off.", "%s will be closed."))
+        for key in menu + titles + bodies + ("No", "Yes"):
+            self.assertIn(f'"{key}"', text)
+        return menu, titles, bodies
+
+    def test_no_text_is_cut(self):
+        core = util.slurp(os.path.join(util.ROOT, "nano", "NanoRescueCore.h"), text=True)
+        most = int(re.search(r"kDialogBodyLinesMost = (\d+);", core).group(1))
+        menu, titles, bodies = self.keys()
+        every = lambda keys: [case for key in keys for case in self.texts(key)]
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            s = max(1, min(4, min(w, h) // 240))   # NanoCpuRaster.cpp: scaleFor, layoutAt, layoutDialog
+            em, m = 13 * s, 8 * s                  # the font's pixels in a line of 16 * s (NanoRescueText.cpp)
+            panel = min(w - 2 * m, 40 * 8 * s + 2 * m)
+            box = panel - 2 * m
+            bad += self.too_wide(every(menu), em, panel - 2 * m)
+            bad += self.too_wide(every(titles), em, box - 2 * m)
+            bad += self.too_wide(every(("No", "Yes")), em, min((box - 2 * m) // 2, 12 * 8 * s))
+            cases = [(lang, t.replace("%s", "...")) for lang, t in every(bodies)]   # the name at its shortest
+            rows = self.wrapped([t for _l, t in cases], w, h, dict(maxW=box - 2 * m, em=em))
+            bad += [f"{lang} {w}x{h} {t!r}: {row[0]} lines" for (lang, t), row in zip(cases, rows)
+                    if int(row[0]) > most]
+        self.assertEqual(bad, [])

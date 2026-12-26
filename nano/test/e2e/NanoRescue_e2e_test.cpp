@@ -1277,6 +1277,35 @@ TEST(RescueE2E, ALongNameNeverPushesOutThatProgressIsLost) {
     }
 }
 
+TEST(RescueE2E, ASentenceOfFourLinesKeepsItsWarning) {
+    // 720x720 (RG Cube): 24 characters a line. Cut at three lines, Power Off lost the word "lost".
+    Rig rig(720, 720, 0);
+    rig.env.in.forced = true;
+    rig.summon();
+    for (int i = 0; i < 3; i++) rig.core.key(Key::Down);
+    rig.core.key(Key::A);
+    ASSERT_EQ(rig.core.menu().confirmTitle(), "Power Off?");
+    const std::vector<std::string> body = {"The system will power", "off. Anything you",
+                                           "haven't saved will be", "lost."};
+    const nanoraster::DialogLayout& d = rig.core.dialogLayout();
+    ASSERT_EQ(d.body.size(), body.size());
+    EXPECT_TRUE(rig.core.layout().screen.contains(d.box));
+    const nanoraster::Theme th;
+    for (size_t i = 0; i < body.size(); i++)
+        EXPECT_TRUE(showsText(rig.surface.canvas(), d.body[i], rig.core.layout().s * 4, body[i],
+                              rig.core.layout().textH, th.dialog, th.dimText)) << body[i];
+    // German's is as long, and a close's too: more lines then, and the name stays whole.
+    nanoraster::BitmapText bt;   // 8 pixels a character at 16
+    EXPECT_EQ(nanorescuecore::dialogBody(bt, "Das System wird neu gestartet. Alles, was Sie nicht gespeichert "
+                                             "haben, geht verloren.", "", 24 * 8, 16),
+              (std::vector<std::string>{"Das System wird neu", "gestartet. Alles, was", "Sie nicht gespeichert",
+                                        "haben, geht verloren."}));
+    EXPECT_EQ(nanorescuecore::dialogBody(bt, "%s wird geschlossen. Alles, was Sie nicht gespeichert haben, "
+                                             "geht verloren.", "Super Mario World (USA)", 24 * 8, 16),
+              (std::vector<std::string>{"Super Mario World (USA)", "wird geschlossen. Alles,", "was Sie nicht",
+                                        "gespeichert haben, geht", "verloren."}));
+}
+
 TEST(RescueE2E, AJapaneseDialogKeepsItsWarning) {
     nanoraster::BitmapText bt;   // 8 pixels a character at 16
     const std::string fmt = "%sを閉じます。保存していない内容は失われます。";
