@@ -472,7 +472,8 @@ bool softwareGpu(const Context& ctx) {
     return std::find(gpu.begin(), gpu.end(), "LIBGL_ALWAYS_SOFTWARE=1") != gpu.end();
 }
 
-enum TimerId { kTimerNanoExit = 1, kTimerSpawnWait, kTimerReap, kTimerReplace, kTimerParkedReap, kTimerMemPoll, kTimerThen, kTimerStage };
+enum TimerId { kTimerNanoExit = 1, kTimerSpawnWait, kTimerReap, kTimerReplace, kTimerParkedReap, kTimerMemPoll, kTimerThen, kTimerStage,
+               kTimerMouseOff };
 enum FdId { kFdChannel = 1, kFdParkedChannel, kFdPressure };
 
 // What a launched child does between fork and exec, as root (io/Proc.h's preExec). Everything is
@@ -678,6 +679,7 @@ class LaunchModule : public Module {
         d.verb("launch");
         d.verb("next");
         d.verb(padd::kBrowserCursorVerb);
+        d.watch(padd::kMouseSaidKey);
         d.sleepStep(SleepPhase::PreSuspend, kFreezeRank, "freeze");
         d.sleepStep(SleepPhase::PostWake, kThawRank, "thaw");
     }
@@ -685,6 +687,7 @@ class LaunchModule : public Module {
     bool start(Context& ctx) override;
     void stop(Context& ctx) override;
     std::string onRequest(Context& ctx, const Request& r) override;
+    void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override;
     void onTimer(Context& ctx, int id) override;
     void onFdReady(Context& ctx, int fd, int id) override;
     void onLaunchReady(Context& ctx) override;
@@ -875,6 +878,7 @@ class LaunchModule : public Module {
     int card_ = -1;                // the card while this module is its master (a kept launch's lease is out)
     int psiFd_ = -1;               // the PSI trigger on /proc/pressure/memory; -1 without one
     Ms lastEvict_ = -kEvictGapMs;
+    bool failedSaid_ = false;      // launch_failed was written, and padd has said nothing of Mouse Mode since
 };
 
 bool LaunchModule::start(Context& ctx) {
@@ -1244,6 +1248,19 @@ void LaunchModule::startThen(Context& ctx, const Then& then) {
     startLaunch(ctx);
 }
 
+// padd's Mouse Mode (Select + R1, the Control Center's tile, or its end); the words are gammapad's. No
+// launch need run: it also ends as the home comes up. "" is padd starting.
+// After a switch whose next game did not start, the home ends the mode just as it shows launch_failed, and a
+// new banner replaces one that shows after 2 s: "OFF" waits until that notice has had its time.
+void LaunchModule::onKeyChanged(Context& ctx, const std::string&, const std::string& value) {
+    ctx.cancelTimer(kTimerMouseOff);
+    const bool afterNotice = failedSaid_;
+    failedSaid_ = false;
+    if (value == "on") writeNanoToast(ctx, "Mouse mode ON");
+    else if (value == "off" && afterNotice) ctx.setTimerIn(kTimerMouseOff, kNoticeMs);
+    else if (value == "off") writeNanoToast(ctx, "Mouse mode OFF");
+}
+
 std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
     if (r.name == "next") return onNextRequest(ctx, r);
     if (r.name == padd::kBrowserCursorVerb) {
@@ -1413,6 +1430,7 @@ std::string LaunchModule::closeForLaunch(Context& ctx, int n) {
 void LaunchModule::launchFailedNotice(Context& ctx, const std::string& kind) {
     const std::string named = ctx.store().get(kKeyLaunchNextKind);
     writeNanoNotice(ctx, "launch_failed", (named.empty() ? kind : named) == "app" ? "app" : "");
+    failedSaid_ = true;
 }
 
 // A launch from the home refused before it began: Nano's menu has ended by then and nobody there reads the
@@ -2660,6 +2678,9 @@ void LaunchModule::onTimer(Context& ctx, int id) {
             endLaunch(ctx, "the stage hangs");
             return;
         case kTimerReap: checkEnded(ctx); return;
+        case kTimerMouseOff:
+            if (phase_ == Phase::Idle) writeNanoToast(ctx, "Mouse mode OFF");   // no late word over the next game
+            return;
         default: return;
     }
 }

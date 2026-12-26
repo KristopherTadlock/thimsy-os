@@ -19,6 +19,7 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 200 game on
 200 mouse device made
 200 route mouse mode on
+200 set sys.thimsy.padd.mouse_mode="on"
 300 mouse EV_KEY BTN_LEFT 1
 300 mouse EV_SYN SYN_REPORT 0
 350 mouse EV_KEY BTN_LEFT 0
@@ -43,3 +44,4 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 2510 route Select + R1 held: mouse mode off
 2510 mouse device gone
 2510 route mouse mode off
+2510 set sys.thimsy.padd.mouse_mode="off"

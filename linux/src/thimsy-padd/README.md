@@ -46,7 +46,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   Mode rows (`persist.gammaos.gamepad.mouse_*`), and Global Sensitivity, Analog to D-Pad, D-Pad to
   Analog and Axis to Button wait meanwhile, as in gammapad. Select + R1 held 2 s toggles
   it, not while Nano's menu or keyboard has the pad; Controller Bindings off and padd's start turn it
-  off.
+  off. Each change the player meets goes to `sys.thimsy.padd.mouse_mode` (`on`, `off`), for which
+  thimsy-session shows Nano's banner "Mouse mode ON" or "OFF".
 - **The hotkey router** (`overlay.md` 5.2, PADD-ROUTER): Android's ThimsyHotkeyController ported.
   Save, load, fast forward, rewind, quit and the menu action run the running definition's hotkey
   profile (`sys.thimsy.game.definition`; `mods/hotkeys/*.json`'s format, from

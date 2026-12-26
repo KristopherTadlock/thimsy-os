@@ -111,6 +111,20 @@ void Router::updateMouse() {
     host_->route(on ? "mouse mode on" : "mouse mode off");
 }
 
+void Router::sayMouseMode() {
+    bool on = mouseSaidOn_;
+    if (mouse_.active()) {
+        // Nano's menu over the browser: Browser Mode only steps aside, and has the pad again as the menu closes.
+        if (!browserInFront_ || !intercept_) on = true;
+    } else if (!mouseWanted_ || !chords_.config().bindings || browser_.active()) {
+        on = false;
+    }
+    // Else it waits, still switched on: no game is in front. Nano's home turns the switch off, which says it.
+    if (on == mouseSaidOn_) return;
+    mouseSaidOn_ = on;
+    host_->set(pp::kMouseSaidKey, on ? "on" : "off");
+}
+
 void Router::updateBrowser() {
     // On while the browser is in front and Controller Bindings is on; steps aside under Nano's
     // overlay/keyboard (the intercept lease). The mouse device is shared with Mouse Mode.
@@ -766,6 +780,8 @@ void Router::begin(int64_t nowNs, bool scanning) {
     settling_ = scanning;
     // Mouse mode is off when padd starts (gammapad's main): a switch left on by an earlier padd goes.
     if (mouseWanted(host_->get(pp::kMouseActiveKey))) host_->set(pp::kMouseActiveKey, "0");
+    // What that padd said is no message of this one's, and must not hide the next.
+    if (!host_->get(pp::kMouseSaidKey).empty()) host_->set(pp::kMouseSaidKey, "");
     const std::string players = host_->playersTable();
     for (size_t at = 0; at < players.size();) {
         size_t end = players.find('\n', at);
@@ -1473,6 +1489,7 @@ void Router::runActions() {
     if (startSelect_.take(&startSelect)) host_->set(pp::kStartSelectKey, startSelect);
     updateBrowser();
     updateMouse();
+    sayMouseMode();
     host_->deadline(nextDeadlineNs());
 }
 

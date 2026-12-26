@@ -422,6 +422,9 @@ class Router {
     bool mouseComboAllowed() const;
     // Mouse Mode follows its switch, Controller Bindings, the game and the pad; the combo's toggle.
     void updateMouse();
+    // Says Mouse Mode on or off (kMouseSaidKey, the session's banner) when it changed for the player: where
+    // gammapad's MouseMode::setActive toasts, Browser Mode taking the pad over included.
+    void sayMouseMode();
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
     void updateBrowser();
@@ -586,6 +589,7 @@ class Router {
     bool browserInFront_ = false;  // sys.thimsy.game.browser as last read
     bool browserLowMemory_ = false;  // MemTotal at/below the cutoff: no tab outputs
     bool mouseWanted_ = false; // sys.gammaos.gamepad.mouse_active as last read or written
+    bool mouseSaidOn_ = false; // what sayMouseMode last said
     bool bindings_ = true;     // Controller Bindings as last read (its turning off writes the switch "0")
     // Asks dockWake_ about one event: true when the event goes no further. pad: dockPad's key.
     bool dockWakeTakes(int pad, const SourceEvent& e);
