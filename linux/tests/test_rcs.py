@@ -5710,7 +5710,9 @@ class TestPostBuild(unittest.TestCase):
         self.busybox_root(target)
         (target / "root").mkdir()
         scripts = [p for p in (target / "etc/init.d").rglob("*") if p.is_file()]
-        scripts += [target / h.split("rootfs-overlay/")[1] for h in check_rcs.HELPERS]
+        # Not the development overlay's: an init script, whose folder the loop above covers.
+        scripts += [target / h[len(check_rcs.OVERLAY) + 1:] for h in check_rcs.HELPERS
+                    if h.startswith(check_rcs.OVERLAY + "/")]
         for p in scripts:
             os.chmod(str(p), 0o644)
         cfg = self.tmp / ".config"
