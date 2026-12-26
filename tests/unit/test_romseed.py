@@ -83,9 +83,10 @@ class RomSeedTriggers(util.TestCase):
         (menu,) = shipped(self, "NanoMenu.cpp")
         gained = menu.index("(wasScanned && listmove::gained(sys.activePaths, res.activePaths));")
         self.assertLess(gained, menu.index("sys.activePaths = std::move(res.activePaths);"))
-        # After the scan's lock is let go.
-        self.assertLess(menu.index("mXmbRomScanDone = true;\n                    }\n                }\n", gained),
-                        menu.index("if (newGameFolder) romSeedFollow();"))
+        # After the scan's lock is let go: the block that ends the scan and the lock's own are closed before it.
+        done = menu.index("mXmbRomScanDone = true;", gained)
+        self.assertLess(menu.index("\n                    }\n                }\n", done),
+                        menu.index("if (newGameFolder) romSeedFollow();", done))
 
     def test_emulators_installed_by_the_first_setup_are_seeded_when_it_ends(self):
         """PR 160 (comment 8036315087): setup installs the emulators after the home's start looked for them, and
