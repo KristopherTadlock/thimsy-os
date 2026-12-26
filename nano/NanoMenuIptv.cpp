@@ -50,14 +50,8 @@ namespace android {
 
 static const char* kIptvDefaultUrl = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8";
 
-// Streams this device cannot play: YouTube / Twitch are web pages, not direct HLS.
-static bool iptvUnplayable(const std::string& url) {
-    return url.find("youtube.com") != std::string::npos
-        || url.find("youtu.be")    != std::string::npos
-        || url.find("twitch.tv")   != std::string::npos;
-}
 // A group of up to 150 lists its channels directly, a larger one in buckets of 110.
-static const streamlist::Rules kIptvRules = {false, "Other", 60000, 150, 110, iptvUnplayable};
+static const streamlist::Rules kIptvRules = {false, "Other", 60000, 150, 110, streamlist::videoPage};
 
 // The list goes on the screen.
 void NanoMenu::iptvPublish(streamlist::List& list) {
@@ -86,7 +80,7 @@ void NanoMenu::iptvFetchThreadFunc(const std::function<bool()>& quit) {
         return mediafetch::fetchList(url, dst, mediafetch::kIptvUserAgent, 64, false, quit, answered);
     };
     const streamlist::Result r = streamlist::refresh(files, kIptvRules, streamlist::address(typed, kIptvDefaultUrl),
-            time(nullptr), mIptvReady.load(), fetch, [this](streamlist::List& list) { iptvPublish(list); }, quit);
+            time(nullptr), &mIptvFrom, fetch, [this](streamlist::List& list) { iptvPublish(list); }, quit);
     if (quit()) return;
     if (r.refreshed) {
         ILOGI("NanoMenu: IPTV playlist refreshed%s", r.changed ? " (URL changed)" : "");
