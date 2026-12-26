@@ -704,6 +704,62 @@ class GamelistMerge(unittest.TestCase):
         self.assertEqual(self.games()["./Celeste.sh"].findtext("name"), "Celeste")
         self.assertIn("./Bare.sh", self.games())   # the rest still merge
 
+    def port(self, script: str, folder: str, gameinfo) -> None:
+        (self.ports / script).write_text("#!/bin/bash\n")
+        (self.ports / folder).mkdir()
+        data = gameinfo if isinstance(gameinfo, bytes) else gameinfo.encode("utf-8")
+        (self.ports / folder / "gameinfo.xml").write_bytes(data)
+
+    def test_an_encoding_the_parser_lacks_spoils_only_its_own_port(self) -> None:
+        # A port packed on a Chinese PC. The merge ended there, and no port got into the list.
+        for encoding in ("gbk", "shift_jis", "no-such-encoding"):
+            with self.subTest(encoding):
+                folder = self.ports / "aport"
+                if folder.exists():
+                    (folder / "gameinfo.xml").unlink()
+                    folder.rmdir()
+                (self.ports / "gamelist.xml").unlink(missing_ok=True)
+                self.port("A Port.sh", "aport",
+                          b'<?xml version="1.0" encoding="' + encoding.encode() + b'"?>'
+                          b"<game><path>./A Port.sh</path><name>\xd6\xd0</name></game>")
+                r = self.merge()
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("listed without it", r.stderr)
+                games = self.games()
+                self.assertEqual(games["./A Port.sh"].findtext("name"), "A Port")
+                self.assertEqual(games["./Celeste.sh"].findtext("desc"), "Climb.")
+
+    def test_a_port_naming_another_ports_script_keeps_to_its_own(self) -> None:
+        # Made from Celeste's files, its <path> forgotten; its folder sorts before Celeste's.
+        self.port("Another World.sh", "anotherworld",
+                  "<game><path>./Celeste.sh</path><name>Another World HD</name></game>")
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(games["./Celeste.sh"].findtext("name"), "Celeste")
+        self.assertEqual(games["./Another World.sh"].findtext("name"), "Another World HD")
+
+    def test_names_in_another_alphabet_are_not_all_one(self) -> None:
+        self.port("\u30b2\u30fc\u30e0.sh", "\u30b2\u30fc\u30e0", "<game><name>One</name></game>")
+        self.port("\u30dd\u30fc\u30c8.sh", "\u30dd\u30fc\u30c8", "<game><name>Two</name></game>")
+        (self.ports / "\u6e38\u620f.sh").write_text("#!/bin/bash\n")   # no folder of its own
+        (self.ports / "!!!.sh").write_text("#!/bin/bash\n")   # nothing to match by
+        (self.ports / "---").mkdir()
+        (self.ports / "---" / "gameinfo.xml").write_text("<game><name>Dashes</name></game>")
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(games["./\u30b2\u30fc\u30e0.sh"].findtext("name"), "One")
+        self.assertEqual(games["./\u30dd\u30fc\u30c8.sh"].findtext("name"), "Two")
+        self.assertEqual(games["./\u6e38\u620f.sh"].findtext("name"), "\u6e38\u620f")
+        self.assertEqual(games["./!!!.sh"].findtext("name"), "!!!")
+
+    def test_a_path_in_other_capitals_still_names_its_script(self) -> None:
+        # Right on the FAT cards other systems keep their ports on; here capitals count.
+        self.port("Shredder's Revenge.sh", "tmntsr",
+                  "<gameList><game><path>./Shredder's revenge.sh</path><name>TMNT</name></game>"
+                  "<game><path>./Other.sh</path><name>Other</name></game></gameList>")
+        self.assertEqual(self.merge().returncode, 0)
+        self.assertEqual(self.games()["./Shredder's Revenge.sh"].findtext("name"), "TMNT")
+
     def test_a_document_type_is_refused(self) -> None:
         (self.ports / "celeste" / "gameinfo.xml").write_text(
             '<!DOCTYPE game [<!ENTITY x "Celeste">]><game><name>&x;</name></game>')
