@@ -280,6 +280,20 @@ class SwapTest(unittest.TestCase):
                 self.swap_configs(default, [("a", "uboot", None), ("b", "uboot", None)]),
                 {"a": ("uboot", ["atf-1", "atf-2"]), "b": ("uboot", None)}, default)
 
+    def test_the_firmware_is_the_bl31_that_starts_wherever_it_is_listed(self):
+        # The loader enters the firmware image: another segment in its place does not start.
+        # As the card's FIT: the image it starts from is not the first one listed.
+        self.assertEqual(self.swap_configs("a", [("a", "atf-2", ["uboot", "atf-1", "atf-3"])]),
+                         {"a": ("atf-1", ["uboot", "atf-2"])})
+        # As the unit's: what its configuration starts from comes first.
+        root, _size, rsv = bl31_fit.parse_fdt(
+            make_fit("embedded", atf=[(0xFDCD0000, b"\xb2" * 64), (0x40000, b"\xb1" * 400)]))
+        cfg = root.child("configurations").child("config-1")
+        cfg.set("firmware", cstr("atf-2"))
+        cfg.set("loadables", cstr("uboot") + cstr("atf-1"))
+        segs = bl31_fit.fit_segments(bl31_fit.build_fdt(root, rsv))
+        self.assertEqual([s.load for s in segs], [0x40000, 0xFDCD0000])
+
     def test_more_segments_than_before(self):
         segs = [bl31_fit.Segment(0x40000 + i * 0x10000, 0x40000, bytes([i]) * 100) for i in range(5)]
         out = bl31_fit.swap(make_fit("position"), segs)
@@ -312,7 +326,8 @@ class SwapTest(unittest.TestCase):
                 self.assertEqual(bl31_fit.main(["show", new]), 0)
             with open(new, "rb") as f:
                 got = bl31_fit.fit_segments(f.read())
-            self.assertEqual([(s.load, s.data) for s in got], [(s.load, s.data) for s in segs])
+            want = [(0x40000, 0x40000, b"\xb1" * 4000), (0xFDCD0000, 0x40000, b"\xb2" * 64)]
+            self.assertEqual([(s.load, s.entry, s.data) for s in got], want)
             # A changed segment file is refused.
             with open(os.path.join(ext, "atf-2.bin"), "ab") as f:
                 f.write(b"x")
