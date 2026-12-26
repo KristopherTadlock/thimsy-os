@@ -1,0 +1,24 @@
+# The function button pressed while the Quick Menu closes for its "SeedlessDS Menu" row (as
+# overlay_emu_menu.jsonl up to there): the overlay is asked for again before its parked pass, which would
+# have let the game's pad go (sys.thimsy.host.game_menu_raise: the host's GameMenu seam asks for it as
+# the action is asked for). The row has to end the silence itself (NanoMenu::emuMenuOpenFromQuickMenu),
+# or the menu that comes up takes the pad for silenced, never asks for it, and answers touch only.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.gammaos.gamepad.fg_pkg": "com.seedlessds.app", "sys.gammaos.nano.launch_app": "com.seedlessds.app", "sys.gammaos.nano.launch_rom": "/storage/1234-ABCD/ROMs/nds/Game.nds", "sys.gammaos.nano.app_launched": "1", "sys.thimsy.host.game_menu_raise": "1"}, "files": {"/data/system/gammaos/hotkeys/seedlessds.json": "{\"id\": \"seedlessds\", \"name\": \"SeedlessDS\", \"packages\": [\"com.seedlessds.app\"], \"actions\": {\"quit\": {\"driver\": \"exit\"}, \"menu\": {\"driver\": \"key\", \"key\": \"ESCAPE\"}}, \"menu_row\": true}\n", "/storage/1234-ABCD/ROMs/nds/Game.nds": "nds"}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000, "note": "the layer is made once, at start"}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "pause"}}, "within_ms": 5000}
+{"expect": {"event": {"ev": "input", "op": "silence", "on": true}}, "within_ms": 5000}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_DOWN"}], "note": "Power (the landing row) to Button Map"}
+{"wait_ms": 200}
+{"feed": [{"press": "DPAD_DOWN"}], "note": "to SeedlessDS Menu"}
+{"wait_ms": 200}
+{"feed": [{"press": "A"}], "note": "the row"}
+{"expect_order": [{"ev": "sys", "call": "game-menu menu"}, {"ev": "input", "op": "silence", "on": false}, {"ev": "input", "op": "silence", "on": true}, {"ev": "overlay", "op": "show", "applied": true}], "within_ms": 10000, "note": "let go for the game, then taken again by the menu that is raised"}
+{"wait_ms": 500}
+{"feed": [{"press": "B"}], "note": "Back closes the menu"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show"}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "input", "op": "silence", "on": false}, "after": {"ev": "input", "op": "silence", "on": true}}, "within_ms": 5000, "note": "and the game has the pad"}
+{"expect": {"exited": false}}
+{"quit": true}

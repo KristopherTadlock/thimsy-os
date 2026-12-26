@@ -3402,7 +3402,8 @@
   "platform/host/GameMenu.cpp": {
    "includes": [
     "nano:platform/host/FakeSys.h",
-    "nano:platform/seams/GameMenu.h"
+    "nano:platform/seams/GameMenu.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/host/HostConfig.cpp": {

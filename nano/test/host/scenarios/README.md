@@ -239,6 +239,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `overlay_keep_running_retroarch.jsonl` | parity item 19: RetroArch in the list is never parked; it is let through to its stop |
 | `overlay_app_orientation.jsonl` | parity item 20: Display > Screen Orientation over a program: Portrait is stored for its package and sent (`turn_live`); Default takes it out and sends Nano's own setting |
 | `overlay_emu_menu.jsonl` | parity item 21 (CU-SEEDLESS-SCREENS-2): over a SeedlessDS game whose host profile says `menu_row`, the Quick Menu's SeedlessDS Menu row closes the Quick Menu (a hide, the game resumed) and then asks for the game's menu action once (a `sys` event `game-menu menu`, the host's GameMenu seam) |
+| `overlay_emu_menu_raised_again.jsonl` | the function button pressed as that row closes the Quick Menu (`sys.thimsy.host.game_menu_raise`): the pad is let go for the game and taken again by the menu that comes up |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start a calibrating key left at 1 is cleared and no setclock script runs; no key presses |
 
 ### Android command strings (to rewrite in OA-4 migration steps 3 and 6)
