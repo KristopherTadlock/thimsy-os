@@ -274,6 +274,7 @@ int Output::pick(const std::string& connector, const std::vector<DrmMode>& modes
 
 void Output::lit(bool onOutput) {
     std::lock_guard<std::mutex> lk(mu_);
+    onPanels_ = false;
     if (!started_ || !connected_) return;
     // Not lit: the monitor stays known, at no mode of its own (a trial then fails its verify and goes
     // back; Nano is on the panels until the session starts it again).
@@ -349,7 +350,10 @@ bool Output::tick() {
     if (!platform_->applyAsked.exchange(false)) return false;
     // nano-144 applies the choice after every verb, and SurfaceFlinger ignores a mode the display
     // already runs at; a re-splash would blank the monitor, so the same lit mode is not set again.
+    // On the panels because no output is named (the built-in screen is Dual Screen's main one, a dock notice)
+    // it would only blank them: the next splash on the monitor asks for the held mode anyway.
     std::lock_guard<std::mutex> lk(mu_);
+    if (onPanels_) return false;
     return !(lit_ && picked_ >= 0 && holder_->heldIndex() == picked_);
 }
 
@@ -363,6 +367,7 @@ bool Output::busy() {
 
 void Output::panels() {
     std::lock_guard<std::mutex> lk(mu_);
+    onPanels_ = true;
     // A connector still reads connected: its monitor is plugged in.
     auto plugged = [this](const std::string& uniqueId) {
         std::string status;

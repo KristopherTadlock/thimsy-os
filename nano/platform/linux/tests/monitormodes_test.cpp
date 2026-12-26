@@ -864,3 +864,30 @@ TEST(MonitorModes, StoredMeansOnTheDisk) {
     unlink(synced.target.c_str());
     rmdir(dir.c_str());
 }
+
+// Dual Screen with the built-in screen as the main one, the monitor still plugged in: Forget Monitor
+// Resolutions there does not blank the screens for a mode Nano is not showing. Back on the monitor, the
+// pick has it.
+TEST(MonitorModes, ForgetOnThePanelsBesideAMonitorDoesNotSplashAgain) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    env.files[mm::statusPath("HDMI-A-1")] = "connected\n";
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ("kept 1280x720@60\n", cmd(o, "keep"));
+    EXPECT_FALSE(o.tick());
+    o.panels();
+    EXPECT_EQ("forgot 1 monitor\n", cmd(o, "forget"));
+    EXPECT_FALSE(o.tick());
+    EXPECT_EQ(0, o.pick("HDMI-A-1", modes()));
+    o.lit(true);
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+    // A monitor that is named and did not light is still tried again.
+    o.lit(false);
+    EXPECT_EQ("auto 2560x1440@59.95;auto\n", cmd(o, "auto"));
+    EXPECT_TRUE(o.tick());
+    o.cleanExit();
+}
