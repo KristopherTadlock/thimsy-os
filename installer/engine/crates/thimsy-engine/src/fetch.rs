@@ -7,6 +7,7 @@ use crate::events::Reporter;
 use crate::util;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -27,6 +28,9 @@ pub struct Cache {
     /// Pause before retrying a download that made no progress (times the
     /// attempt number).
     pub retry_delay: Duration,
+    /// Whether a server answered a download already: the connection worked
+    /// in this run.
+    connected: Cell<bool>,
 }
 
 /// The files called `name` of `size` bytes among `imports`: picked directly,
@@ -465,9 +469,10 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(8);
 /// got nothing yet is given up.
 const TRIES: u32 = 3;
 
-/// The same once it got something: the connection worked, so it's given
-/// about a minute to come back (a laptop that woke up, a router that starts
-/// again).
+/// The same once it got something, or when no server answers any more in a
+/// run where one did (between two files): the connection worked, so it's
+/// given about a minute to come back (a laptop that woke up, a router that
+/// starts again).
 const TRIES_UNDER_WAY: u32 = 8;
 
 /// What `<file>.partial.json` records about a download in progress, so a
@@ -521,6 +526,7 @@ impl Cache {
             imports,
             read_timeout: Duration::from_secs(60),
             retry_delay: Duration::from_secs(2),
+            connected: Cell::new(false),
         })
     }
 
@@ -910,9 +916,12 @@ impl Cache {
                             furthest = after;
                             fruitless = 0;
                         }
-                        let most = match furthest {
-                            0 => TRIES,
-                            _ => TRIES_UNDER_WAY,
+                        // An answer that refuses the file is no outage.
+                        let outage = self.connected.get() && e.is::<ureq::Error>();
+                        let most = if furthest > 0 || outage {
+                            TRIES_UNDER_WAY
+                        } else {
+                            TRIES
                         };
                         rep.warn(format!(
                             "{url}: {e:#} (attempt {tries}; {fruitless} of {most} without progress)"
@@ -1006,6 +1015,7 @@ impl Cache {
             }
         }
         let resp = req.call().with_context(|| format!("connecting to {url}"))?;
+        self.connected.set(true);
         let status = resp.status().as_u16();
         let header = |name: &str| {
             resp.headers()

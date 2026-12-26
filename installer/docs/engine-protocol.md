@@ -391,10 +391,11 @@ Final:
   resumed download that fails its sha256 check is downloaded once more from
   the start. Three attempts in a row that get nothing new end it with
   `download_failed`, or eight (about a minute without a connection) once this
-  run got some of the file; the next run goes on from what is there. A server
-  file of another size than the catalog's, or a package more than twice as
-  large as the catalog's estimate, is refused. A drive that fills up on the
-  way is `not_enough_space`.
+  run got some of the file, or when no server answers any more after one
+  answered an earlier download of the run; the next run goes on from what is
+  there. A server file of another size than the catalog's, or a package more
+  than twice as large as the catalog's estimate, is refused. A drive that
+  fills up on the way is `not_enough_space`.
 - The workspace drive is checked first (as `space` does): `not_enough_space`
   when it's too full; `bad_input` when it's FAT32 (no file over 4 GiB) or
   its free space can't be checked.

@@ -517,6 +517,42 @@ fn a_download_under_way_outlasts_a_short_outage() {
     assert!(!kept.is_empty() && data.starts_with(&kept));
 }
 
+/// The connection goes away between two files, while the first is checked:
+/// waited for as in the middle of one. A server that refuses the file isn't,
+/// nor one that never answered.
+#[test]
+fn an_outage_between_two_files_is_outlasted() {
+    let (one, two) = (pattern(50_000, 35), pattern(60_000, 36));
+    let whole = |d: &[u8]| reply(&format!("200 OK\r\nContent-Length: {}", d.len()), d);
+    let refused = reply("503 Service Unavailable\r\nContent-Length: 0", b"");
+    // An empty reply: the connection ends without an answer.
+    let silence: Vec<u8> = Vec::new();
+    let mut back = vec![silence.clone(); 5];
+    back.push(whole(&two));
+    for (what, later, arrives, requests) in [
+        ("it comes back", back, true, 7),
+        ("it doesn't", vec![silence.clone()], false, 9),
+        ("the file is refused", vec![refused], false, 4),
+    ] {
+        let mut replies = vec![whole(&one)];
+        replies.extend(later);
+        let (url, hits, _) = serve_versions(replies, Mode::Raw);
+        let ws = tempfile::tempdir().unwrap();
+        let cache = quick_cache(ws.path());
+        cache.get(&art(&one, &url), &rep()).unwrap();
+        let mut next = art(&two, &url);
+        next.file = "y.bin".into();
+        assert_eq!(cache.get(&next, &rep()).is_ok(), arrives, "{what}");
+        assert_eq!(hits.load(Ordering::SeqCst), requests, "{what}");
+    }
+
+    let (url, hits, _) = serve_versions(vec![silence], Mode::Raw);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(ws.path());
+    cache.get(&art(&one, &url), &rep()).unwrap_err();
+    assert_eq!(hits.load(Ordering::SeqCst), 3, "never a connection");
+}
+
 /// A package's bytes aren't checked until all are here, so two versions of
 /// it must never be joined: a newer date on the server starts it over.
 #[test]
