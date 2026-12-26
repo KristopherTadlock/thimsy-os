@@ -246,6 +246,21 @@ class BackHoldPlan(util.TestCase):
                                             ("1", "-", RA, "false"), ("1", RA, "-", "false")):
             self.assertEqual(self.run_check("launchsaving", launched, app, saving), want, (launched, app, saving))
 
+    def test_a_spared_game_is_recorded_again_once_nano_s_menu_shows(self):
+        # ThimsyBackHold.RECORD_*; the arguments: same launch, running, menu up, launched, which look
+        done, wait, put_back = "0", "1", "2"
+        for args, want in (
+                (("1", "1", "0", "0", "1"), wait),        # the overlay is still starting
+                (("1", "1", "1", "0", "9"), put_back),    # its restart cleared the record, the game still runs
+                (("1", "1", "0", "1", "1"), wait),        # still recorded, but a stuck overlay may yet die
+                (("1", "1", "1", "1", "3"), done),        # it answered after all: the record never went
+                (("1", "0", "1", "0", "3"), done),        # the game saved and quit
+                (("1", "0", "0", "0", "3"), done),
+                (("0", "1", "1", "0", "3"), done),        # another game was picked meanwhile
+                (("1", "1", "1", "0", "60"), put_back),   # the last look
+                (("1", "1", "0", "0", "61"), done)):      # Nano never came: not for ever
+            self.assertEqual(self.run_check("record", *args), want, args)
+
     def test_an_esc_counts_only_for_the_hold_it_was_sent_in(self):
         self.assertEqual(self.run_check("escofhold", "10500", "10000", "13000"), "true")
         self.assertEqual(self.run_check("escofhold", "10000", "10000", "13000"), "true")
@@ -392,6 +407,31 @@ class BackHoldWiring(util.TestCase):
             self.assertLess(gate, verify.index('SystemProperties.set("sys.gammaos.nano.%s"' % prop), prop)
         main = util.slurp(os.path.join(util.ROOT, "nano/main.cpp"), text=True)
         self.assertIn("if (appUp || overlayAlive) {", main)
+
+    def test_recovery_puts_the_record_of_a_spared_game_back(self):
+        # Without it the next game picked starts into the old process: Nano's launch closes the old app only
+        # while app_launched is 1 and launch_app names it (useLaunchedApp).
+        pm = self.pm()
+        verify = arrangement.block(pm, "    private void nanoBackHoldVerify(", "\n    // After a recovery")
+        sched = verify.index("nanoBackHoldRecord(saving, begun, 1), ThimsyBackHold.RECORD_MS")
+        self.assertLess(verify.index("final long last = nanoBackHoldRaise();"), sched)
+        record = arrangement.block(pm, "    private void nanoBackHoldRecord(", "\n    // Whether a process of PKG")
+        self.assertIn("ThimsyBackHold.recordStep(", record)
+        # The app first: its death looks for both (handleAppDiedLocked). One that ended meanwhile is taken out.
+        app = record.index('SystemProperties.set("sys.gammaos.nano.launch_app", running);')
+        launched = record.index('SystemProperties.set("sys.gammaos.nano.app_launched", "1");')
+        self.assertLess(app, launched)
+        self.assertLess(launched, record.index("if (!nanoHasProcess(running)) {"))
+        # What "the menu shows" is read from: init's restart clears app_launched and sets the hint before it
+        # starts the overlay, which clears the hint only after it has chosen between home and over-the-app.
+        self.assertIn('!"1".equals(nanoProp("sys.gammaos.nano.overlay_wallpaper"))', record)
+        rc = util.slurp(os.path.join(util.ROOT, "nano/gammaos-nano.rc"), text=True)
+        self.assertIn("    setprop sys.gammaos.nano.app_launched 0\n    setprop sys.gammaos.nano.overlay_wallpaper 1\n"
+                      "    setprop sys.gammaos.nano.show_overlay 1\n    start gammaos-nano-overlay\n", rc)
+        overlay = util.slurp(os.path.join(util.ROOT, "nano/NanoMenuOverlay.cpp"), text=True)
+        show = arrangement.block(overlay, "void NanoMenu::overlayShow() {", "\n}\n")
+        self.assertLess(show.index("mOverlayWallpaper = !appBehind;"),
+                        show.index('property_set("sys.gammaos.nano.overlay_wallpaper", "0");'))
 
     def test_ten_second_hold_still_ends_a_game_the_recovery_left(self):
         pm = self.pm()
