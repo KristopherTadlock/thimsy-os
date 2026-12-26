@@ -77,7 +77,8 @@ class Env {
     virtual int64_t nowMs() = 0;
     // A file's bytes; false when it can't be read.
     virtual bool readFile(const std::string& path, std::string* out) = 0;
-    // Written whole (a temporary file renamed over it), its folder made; false on a failure.
+    // Written whole (a temporary file renamed over it), its folder made, and on the disk once this
+    // returns; false on a failure.
     virtual bool writeFile(const std::string& path, const std::string& text) = 0;
     virtual void removeFile(const std::string& path) = 0;
     virtual void setProp(const char* key, const std::string& value) = 0;
@@ -133,7 +134,8 @@ class Output {
     // Nano's worker: `cmd display VERB ARGS` as Android's shell command answers it; true for exit 0.
     bool command(const std::string& verb, const std::string& args, std::string* out);
     // The render thread, each frame the home draws: the Holder's timers; true when it wants the
-    // output splashed again at the mode it now holds (then call resplashed with what that did).
+    // output splashed again at the mode it now holds (lit() then says what that did). Never while Nano is
+    // on the panels with no output named (panels()).
     bool tick();
     // Whether tick() has anything to do soon (a trial, a marker's time, a re-splash asked for), so
     // the render loop keeps running frames.
@@ -164,6 +166,7 @@ class Output {
     int picked_ = -1;             // the Holder's index the last pick answered
     bool lit_ = false;            // the last splash lit the output at picked_
     bool connected_ = false;
+    bool onPanels_ = false;       // the last splash was panels(): no output named
 };
 
 // The home Nano's Output (Env::real()). Its exit path calls cleanExit() itself: the process ends with

@@ -108,7 +108,9 @@ class RealEnv : public Env {
     }
     bool writeFile(const std::string& path, const std::string& text) override {
         makeParent(path);
-        if (android::atomicfile::writeFile(path, text)) return true;
+        // The folder too: a mode that hangs the device at once is what the applying mark is for, and ext4
+        // writes a rename up to 5 s later. A few writes for each monitor, none while it just runs.
+        if (android::atomicfile::writeFile(path, text, 0644, android::atomicfile::Sync::Folder)) return true;
         ALOGW("%s: not written: %s", path.c_str(), strerror(errno));
         return false;
     }
@@ -272,6 +274,7 @@ int Output::pick(const std::string& connector, const std::vector<DrmMode>& modes
 
 void Output::lit(bool onOutput) {
     std::lock_guard<std::mutex> lk(mu_);
+    onPanels_ = false;
     if (!started_ || !connected_) return;
     // Not lit: the monitor stays known, at no mode of its own (a trial then fails its verify and goes
     // back; Nano is on the panels until the session starts it again).
@@ -347,7 +350,10 @@ bool Output::tick() {
     if (!platform_->applyAsked.exchange(false)) return false;
     // nano-144 applies the choice after every verb, and SurfaceFlinger ignores a mode the display
     // already runs at; a re-splash would blank the monitor, so the same lit mode is not set again.
+    // On the panels because no output is named (the built-in screen is Dual Screen's main one, a dock notice)
+    // it would only blank them: the next splash on the monitor asks for the held mode anyway.
     std::lock_guard<std::mutex> lk(mu_);
+    if (onPanels_) return false;
     return !(lit_ && picked_ >= 0 && holder_->heldIndex() == picked_);
 }
 
@@ -361,6 +367,7 @@ bool Output::busy() {
 
 void Output::panels() {
     std::lock_guard<std::mutex> lk(mu_);
+    onPanels_ = true;
     // A connector still reads connected: its monitor is plugged in.
     auto plugged = [this](const std::string& uniqueId) {
         std::string status;
