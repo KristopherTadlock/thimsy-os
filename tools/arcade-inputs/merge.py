@@ -991,11 +991,14 @@ def m078_for(src):
     return mame078_ports.scan(root)
 
 
-def portnames_for(src):
+def portnames_for(src, report=None):
     root = os.path.join(src, "mamesrc")
     if not os.path.isdir(os.path.join(root, "src", "mame")):
         raise MergeError("%s is missing (fetch_sources.sh)" % root)
-    return mame_portnames.scan(root)
+    res = mame_portnames.scan(root, report=report)
+    if not res:
+        raise MergeError("%s has no driver whose ports can be read (fetch_sources.sh)" % root)
+    return res
 
 
 def main(argv=None):
@@ -1041,7 +1044,7 @@ def main(argv=None):
         with open(os.path.join(src, "input_retro.cpp"), encoding="utf-8", errors="replace") as f:
             input_retro = f.read()
         rows, layouts, version = mame_rows(os.path.join(src, "mame0289lx.zip"), flt, input_retro,
-                                           portnames_for(a.src), fbneo_for_marks(a.src, fb_table), report)
+                                           portnames_for(a.src, report), fbneo_for_marks(a.src, fb_table), report)
         apply_thimsy(a.core, rows, names, report=report)
     elif a.core == "mame2003_plus":
         src = os.path.join(a.src, "mame2003p")
@@ -1050,7 +1053,7 @@ def main(argv=None):
         with open(os.path.join(src, "mame2003.c"), encoding="latin-1") as f:
             mame2003_c = f.read()
         mismatches = []
-        pn, m078 = portnames_for(a.src), m078_for(a.src)
+        pn, m078 = portnames_for(a.src, report), m078_for(a.src)
         rows, layouts, version = mame2003_rows(controls_c, mame2003_c, os.path.join(src, "mame2003-plus.xml"),
                                                pn, mismatches, fbneo_for_marks(a.src, fb_table), m078,
                                                mame_games_for_classes(a.src), report)
@@ -1062,7 +1065,7 @@ def main(argv=None):
         root = os.path.join(a.src, "fbneo")
         if not os.path.isdir(os.path.join(root, "src", "burn", "drv")):
             raise MergeError("%s is missing (fbneo/build_fbneo_dump.sh clones it)" % root)
-        inputs, pn = fbneo_src.scan_tree(root), portnames_for(a.src)
+        inputs, pn = fbneo_src.scan_tree(root), portnames_for(a.src, report)
         apply_thimsy(a.core, rows, names, thimsy_order(inputs, pn, button_order.from_fbneo), report)
         if not re.fullmatch(r"GIT[0-9a-f]{7,40}", git) or not pins["commit"].startswith(git[3:]):
             raise MergeError("the dump is of %s, pins.txt says %s" % (git, pins["commit"]))

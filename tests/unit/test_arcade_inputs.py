@@ -640,6 +640,71 @@ class PortNames(util.TestCase):
             self.assertEqual("|".join(mame_labels), mame[name][7], name)
         self.assertEqual("Low Punch|Low Kick|High Punch|High Kick|Block|Run", m2003["mk3"][7])
 
+    def ports_of(self, text, report=None, **files):
+        """summarise() of set "game", from a driver x/game.cpp with this text; files: other sources."""
+        self.write("src/mame/x/game.cpp", text + 'GAME( 1990, game, 0, x, game, x, x, ROT0, "X", "Game", 0 )\n')
+        for name, body in files.items():
+            self.write("src/mame/" + name.replace("__", "/") + (".h" if name.endswith("_h") else ".cpp"), body)
+        return ports.scan(self.path(""), report=report).get("game")
+
+    @staticmethod
+    def block(*fields, name="game"):
+        return 'INPUT_PORTS_START( %s )\nPORT_START("IN0")\n%s\nINPUT_PORTS_END\n' % (name, "\n".join(fields))
+
+    ONE = 'PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Shot")'
+    TWO = 'PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("Bomb")'
+
+    def test_a_macro_made_of_other_macros(self):
+        """konami/konamipt.h's shape: the macro a driver names holds only another macro."""
+        header = ("#define INNER(p, b2) \\\n\tPORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_PLAYER(p) \\\n"
+                  "\tPORT_BIT( 0x02, IP_ACTIVE_LOW, b2 ) PORT_PLAYER(p)\n"
+                  "#define OUTER(p) INNER(p, IPT_BUTTON2)\n")
+        r = self.ports_of(self.block("OUTER(1)"), x__pt_h=header)
+        self.assertEqual((2, 2), (r["highest"], r["count"]))
+        self.assertEqual({1: [("IN0", 1)], 2: [("IN0", 2)]}, r["bits"])
+
+    def test_a_macro_that_could_be_two_leaves_the_set_out_and_says_so(self):
+        report = merge.collections.Counter()
+        macro = "#define FIELD PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_BUTTON%d )\n"
+        self.assertIsNone(self.ports_of(self.block(self.ONE, "FIELD"), report, y__a_h=macro % 2, z__b_h=macro % 3))
+        self.assertEqual({"MAME's ports not read: several different macros FIELD": 1}, dict(report))
+
+    def test_a_macros_argument_is_not_put_into_a_string(self):
+        r = self.ports_of('#define FIRE(a) PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_BUTTON##a ) PORT_NAME("Fire a shot")\n'
+                          + self.block("FIRE(1)"))
+        self.assertEqual(["Fire a shot"], r["labels"])
+
+    def test_code_under_if_0_is_not_read(self):
+        dead = 'PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Dead")'
+        r = self.ports_of("#if 0\n" + self.block(dead) + "#endif\n"
+                          + self.block("#if 0", dead, "#else", self.ONE, "#endif", "#if 1", self.TWO, "#else", dead, "#endif"))
+        self.assertEqual(["Shot", "Bomb"], r["labels"])
+
+    def test_the_cocktail_side_is_not_player_1(self):
+        r = self.ports_of(self.block(self.ONE, self.TWO + " PORT_COCKTAIL"))
+        self.assertEqual((1, 1, ["Shot"]), (r["highest"], r["count"], r["labels"]))
+
+    def test_pedals_that_disagree_are_generic(self):
+        pedal = 'PORT_BIT( 0xff, 0x00, IPT_PEDAL ) PORT_NAME("%s") PORT_CONDITION("DSW", 0x01, EQUALS, 0x0%d)'
+        r = self.ports_of(self.block(pedal % ("Gas", 0), pedal % ("Boost", 1)))
+        self.assertEqual({"IPT_PEDAL": ""}, r["pedals"])
+
+    def test_a_tag_that_is_no_text_leaves_out_only_its_set(self):
+        report = merge.collections.Counter()
+        other = self.block(self.ONE, name="fine") + 'GAME( 1990, fine, 0, x, fine, x, x, ROT0, "X", "Fine", 0 )\n'
+        self.assertIsNone(self.ports_of(self.block(self.ONE, "PORT_START(TAG)", self.ONE), report, x__fine=other))
+        self.assertEqual({"MAME's ports not read: a port tag that is no text: TAG": 1}, dict(report))
+        self.assertIn("fine", ports.scan(self.path("")))
+
+    def test_a_comment_after_a_digit_separator_is_still_a_comment(self):
+        r = self.ports_of("static constexpr int CLOCK = 384'000;\n" + self.block(self.ONE, "// " + self.TWO))
+        self.assertEqual(["Shot"], r["labels"])
+
+    def test_a_tree_without_drivers_is_refused(self):
+        os.makedirs(self.path("mamesrc", "src", "mame"))
+        with self.assertRaisesRegex(merge.MergeError, "no driver"):
+            merge.portnames_for(self.path(""))
+
     def test_default_names_from_inpttype(self):
         self.assertEqual({"BUTTON1": "%p Button 1", "BUTTON2": "%p Button 2"}, ports.default_names(
             'INPUT_PORT_DIGITAL_TYPE(  1, PLAYER1,  BUTTON1,  N_p("input-name", "%p Button 1"), x)\n'

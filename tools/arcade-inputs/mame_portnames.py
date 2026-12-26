@@ -7,14 +7,18 @@ MAME_SRC is a checkout of mamedev/mame at the tag of the shipped MAME (fetch_sou
 src/mame/** and src/emu/inpttype.ipp of mame0289). Nothing is compiled or run: the C++ is read as
 text. The parser knows the port macros (PORT_START, PORT_INCLUDE, PORT_MODIFY, PORT_BIT, PORT_NAME,
 PORT_PLAYER, the dip switch and service fields that take bits away from a button), expands the
-drivers' own #define macros that hold port macros, and ties each GAME() / GAMEL() to its ports.
+drivers' own #define macros that make fields, by themselves or through other macros (konamipt.h), and
+ties each GAME() / GAMEL() to its ports. Of the preprocessor's conditions it judges "#if 0" and "#if 1".
 
 For every set it gives player 1's buttons (game button k's name, "" when MAME gives no name or the
 name is MAME's generic "P1 Button k", or when two fields disagree), the highest button index and
-how many distinct buttons there are, player 1's pedals, and its analog controls. It misses ports
-that come from devices (the Neo Geo control port, for one): such a set gets no names, and
-merge.py keeps the generic map whenever this disagrees with -listxml.
+how many distinct buttons there are, player 1's first two pedals (libretro MAME puts no third on the
+pad), and its analog controls. A set with a field it cannot read is left out, with the reason in the
+report: half a panel would look like a whole one. It misses ports that come from devices (the Neo Geo
+control port, for one): such a set gets no names, and merge.py keeps the generic map whenever this
+disagrees with -listxml.
 """
+import collections
 import os
 import re
 import sys
@@ -41,8 +45,32 @@ ANALOG = {"IPT_DIAL", "IPT_DIAL_V", "IPT_PADDLE", "IPT_PADDLE_V", "IPT_TRACKBALL
 MAX_DEPTH = 24
 
 
+# A number with C++'s digit separators: the ' in 384'000 opens no character literal.
+NUMBER = re.compile(r"\d(?:'?[\w.])*")
+CONDITION = re.compile(r"[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b(.*)")
+
+
+def drop_dead(text):
+    """The text without what "#if 0" and "#if 1" leave out. Every branch of another condition stays."""
+    out, stack = [], []     # stack: "read", "dead" (a later branch may be read), "done" (none will), "any"
+    for line in text.split("\n"):
+        m = CONDITION.match(line)
+        if not m:
+            out.append("" if "dead" in stack or "done" in stack else line)
+            continue
+        out.append("")
+        word = m.group(1)
+        if word.startswith("if"):
+            stack.append({"0": "dead", "1": "read"}.get(m.group(2).strip(), "any") if word == "if" else "any")
+        elif stack and word == "endif":
+            stack.pop()
+        elif stack:
+            stack[-1] = {"read": "done", "dead": "read" if word == "else" else "any"}.get(stack[-1], stack[-1])
+    return "\n".join(out)
+
+
 def strip_comments(text):
-    """The C++ without comments; string and character literals kept."""
+    """The C++ without comments and without dead code (drop_dead); string and character literals kept."""
     out, i, n = [], 0, len(text)
     while i < n:
         c = text[i]
@@ -59,10 +87,14 @@ def strip_comments(text):
                 j += 2 if text[j] == "\\" else 1
             out.append(text[i:j + 1])
             i = j + 1
+        elif c.isdigit() and not (i and (text[i - 1].isalnum() or text[i - 1] == "_")):
+            number = NUMBER.match(text, i).group(0)
+            out.append(number)
+            i += len(number)
         else:
             out.append(c)
             i += 1
-    return "".join(out)
+    return drop_dead("".join(out))
 
 
 def read_args(text, i):
@@ -140,6 +172,25 @@ def int_value(arg):
         return None
 
 
+TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|##|#\s*([A-Za-z_]\w*)|\b[A-Za-z_]\w*')
+
+
+def substitute(body, params, args):
+    """A macro's body with its arguments, as C puts them in: "#p" as a string, "##" joins, and nothing
+    is replaced inside a string literal."""
+    to = dict(zip(params, args))
+
+    def one(m):
+        if m.group(1) in to:
+            return '"%s"' % to[m.group(1)]
+        return to.get(m.group(0), m.group(0))
+    return re.sub(r"\s*##\s*", "", TOKEN.sub(one, body))
+
+
+class Unread(Exception):
+    """Something in a set's ports that cannot be read: the set is left out."""
+
+
 class Source:
     """Every file's port blocks, #define macros and GAME() entries."""
 
@@ -147,18 +198,45 @@ class Source:
         self.blocks = {}    # name -> [(file, body)]
         self.macros = {}    # name -> [(file, params or None, body)]
         self.games = {}     # set -> (file, ports name)
+        self.fields = {}    # macro name -> makes_fields' answer
 
-    def add_file(self, rel, text):
-        text = strip_comments(text)
+    def add_macros(self, rel, text):
         for m in re.finditer(r"^[ \t]*#[ \t]*define[ \t]+(\w+)(\([^)]*\))?((?:[^\n\\]|\\.)*(?:\\\n(?:[^\n\\]|\\.)*)*)",
                              text, re.M):
             body = m.group(3).replace("\\\n", " ")
-            if "PORT_" not in body:
-                continue
             params = None
             if m.group(2) is not None:
                 params = [p.strip() for p in m.group(2)[1:-1].split(",") if p.strip()]
             self.macros.setdefault(m.group(1), []).append((rel, params, body))
+
+    def makes_fields(self, name):
+        """Whether name is a macro that makes port fields, by itself or through the macros in its body."""
+        if name not in self.fields:
+            self.fields[name] = False   # a macro that names itself
+            words = {w for e in self.macros.get(name, ()) for w in IDENT.findall(e[2])}
+            self.fields[name] = any(w.startswith(("PORT_", "IPT_")) or self.makes_fields(w) for w in words)
+        return self.fields[name]
+
+    def expand(self, name, args, rel):
+        """(text, file) of the macro as a port block in file rel uses it, None when it makes no fields.
+        Unread when several differ and which one the compiler sees is not known."""
+        if not self.makes_fields(name):
+            return None
+        entries = self.macros[name]
+        if not any(e[0] == rel for e in entries):
+            # A macro of another file is seen only when that file is included: a header's, if there is one.
+            entries = [e for e in entries if not e[0].endswith((".c", ".cpp"))] or entries
+        e = self.pick(entries, rel)
+        if e is None:
+            raise Unread("several different macros " + name)
+        file, params, body = e
+        if params is None:
+            return body, file
+        return None if args is None else (substitute(body, params, args), file)
+
+    def add_file(self, rel, text):
+        text = strip_comments(text)
+        self.add_macros(rel, text)
         for m in re.finditer(r"\bINPUT_PORTS_START\s*\(\s*(\w+)\s*\)(.*?)\bINPUT_PORTS_END\b", text, re.S):
             self.blocks.setdefault(m.group(1), []).append((rel, m.group(2)))
         for m in re.finditer(r"(?<![\w#])GAMEL?\s*\(", text):
@@ -170,17 +248,14 @@ class Source:
 
     @staticmethod
     def pick(entries, rel):
-        """The definition seen from file rel: the same file, then its folder, then a unique one."""
-        if not entries:
-            return None
-        for e in entries:
-            if e[0] == rel:
-                return e
+        """The definition seen from file rel: the same file's, then its folder's, then the only one; None
+        when that leaves several that differ."""
         folder = os.path.dirname(rel)
-        near = [e for e in entries if os.path.dirname(e[0]) == folder]
-        if len(near) == 1:
-            return near[0]
-        return entries[0] if len(entries) == 1 else None
+        for group in ([e for e in entries if e[0] == rel],
+                      [e for e in entries if os.path.dirname(e[0]) == folder], entries):
+            if group:
+                return group[0] if all(e[1:] == group[0][1:] for e in group) else None
+        return None
 
 
 class Port:
@@ -191,8 +266,7 @@ class Port:
 
 class Field:
     def __init__(self, mask, kind, name=None):
-        self.mask, self.kind, self.name, self.player, self.cond = mask, kind, name, None, False
-        self.cocktail = False   # PORT_COCKTAIL: the other side of a cocktail cabinet
+        self.mask, self.kind, self.name, self.player = mask, kind, name, 1
 
 
 class Evaluator:
@@ -200,28 +274,36 @@ class Evaluator:
         self.src = src
 
     def run(self, ports_name, rel):
-        self.ports, self.cur, self.last, self.failed = {}, None, None, False
+        """{tag: Port} of a set's ports; Unread when a part of them cannot be read."""
+        self.ports, self.cur, self.last = {}, None, None
         self.include(ports_name, rel, 0)
         return self.ports
 
     def include(self, name, rel, depth):
-        e = self.src.pick(self.src.blocks.get(name), rel)
-        if e is None or depth > MAX_DEPTH:
-            self.failed = True
-            return
+        e = self.src.pick(self.src.blocks.get(name, ()), rel)
+        if e is None:
+            raise Unread("%s ports %s" % ("several different" if name in self.src.blocks else "no", name))
         self.body(e[1], e[0], depth + 1)
 
+    @staticmethod
+    def tag(args):
+        tag = string_value(args[0]) if args else ""
+        if tag is None:
+            raise Unread("a port tag that is no text: " + args[0])
+        return tag
+
     def body(self, text, rel, depth):
+        if depth > MAX_DEPTH:
+            raise Unread("ports or macros that never end")
         for name, args in calls(text):
             self.statement(name, args, rel, depth)
 
     def statement(self, name, args, rel, depth):
         if name == "PORT_START":
-            self.cur = self.ports[string_value(args[0]) if args else ""] = Port()
+            self.cur = self.ports[self.tag(args)] = Port()
             self.last = None
         elif name == "PORT_MODIFY":
-            tag = string_value(args[0]) if args else ""
-            self.cur = self.ports.setdefault(tag, Port())
+            self.cur = self.ports.setdefault(self.tag(args), Port())
             self.cur.modified = True
             self.last = None
         elif name == "PORT_INCLUDE":
@@ -246,27 +328,17 @@ class Evaluator:
         elif name == "PORT_PLAYER":
             if self.last is not None and args:
                 self.last.player = int_value(args[0])
-        elif name == "PORT_CONDITION":
-            if self.last is not None:
-                self.last.cond = True
+                if self.last.player is None:
+                    raise Unread("a player that is no number: " + args[0])
         elif name == "PORT_COCKTAIL":
             if self.last is not None:
-                self.last.cocktail = True
+                self.last.player = 2    # the other side of a cocktail cabinet, as in MAME
         elif name.startswith("PORT_") or name.startswith("IPT_"):
             return
         else:
-            e = self.src.pick(self.src.macros.get(name), rel)
-            if e is None or depth > MAX_DEPTH:
-                return
-            _, params, mbody = e
-            if params is not None:
-                if args is None:
-                    return
-                for p, a in zip(params, args):
-                    mbody = re.sub(r"(?<![\w#])#\s*%s\b" % re.escape(p), lambda _m, a=a: '"%s"' % a, mbody)
-                    mbody = re.sub(r"\b%s\b" % re.escape(p), lambda _m, a=a: a, mbody)
-                mbody = re.sub(r"\s*##\s*", "", mbody)
-            self.body(mbody, e[0], depth + 1)
+            e = self.src.expand(name, args, rel)
+            if e is not None:
+                self.body(e[0], e[1], depth + 1)
 
 
 GENERIC = re.compile(r"(?i)^(?:p1\s+)?button\s*\d+$")
@@ -296,52 +368,56 @@ WHERE_KINDS = {"IPT_JOYSTICK_UP": "up", "IPT_JOYSTICK_DOWN": "down", "IPT_JOYSTI
 
 
 def player1(ports, bits=None):
-    """Player 1's buttons {k: [names]}, pedals {type: name}, analog types, from evaluated ports. With
-    bits (a dict), also where each button and P1's joystick, coin and start are read (not the
-    cocktail side): bits[k] = {(port tag, mask)}, bits["up"] ..."""
+    """Player 1's buttons {k: [names]}, pedals {type: [names]}, analog types, from evaluated ports. With
+    bits (a dict), also where each button and P1's joystick, coin and start are read:
+    bits[k] = {(port tag, mask)}, bits["up"] ..."""
     buttons, pedals, analog = {}, {}, set()
     for tag, port in ports.items():
         for f in port.fields:
-            if f.player not in (None, 1):
+            if f.player != 1:
                 continue
             if f.name and OTHER_PLAYER.match(f.name.strip()):
                 continue
-            if bits is not None and f.kind in WHERE_KINDS and not f.cocktail:
+            if bits is not None and f.kind in WHERE_KINDS:
                 bits.setdefault(WHERE_KINDS[f.kind], set()).add((tag, f.mask))
             m = re.fullmatch(r"IPT_BUTTON(\d+)", f.kind)
             if m:
                 buttons.setdefault(int(m.group(1)), []).append(clean_name(f.name))
-                if bits is not None and not f.cocktail:
+                if bits is not None:
                     bits.setdefault(int(m.group(1)), set()).add((tag, f.mask))
             elif f.kind in ANALOG:
                 analog.add(f.kind)
                 if f.kind in ("IPT_PEDAL", "IPT_PEDAL2"):
-                    pedals.setdefault(f.kind, clean_name(f.name))
+                    pedals.setdefault(f.kind, []).append(clean_name(f.name))
     return buttons, pedals, analog
+
+
+def one_name(names):
+    """The name the fields of one control agree on, "" for none or for different ones (conditions)."""
+    named = {n for n in names if n}
+    return named.pop() if len(named) == 1 else ""
 
 
 def summarise(ports):
     bits = {}
     buttons, pedals, analog = player1(ports, bits)
-    labels = []
     top = max(buttons) if buttons else 0
-    for k in range(1, top + 1):
-        names = set(buttons.get(k, []))
-        named = {n for n in names if n}
-        # Two fields for one button with different names (conditions, bad includes): not sure.
-        labels.append(named.pop() if len(named) == 1 else "")
+    labels = [one_name(buttons.get(k, ())) for k in range(1, top + 1)]
     # Where MAME reads each button (port tag, mask), and P1's joystick, coin and start: merge.py's
     # position checks (FinalBurn Neo's names, Thimsy's names under another core), never shipped.
-    return {"highest": top, "count": len(buttons), "labels": labels, "pedals": pedals,
+    return {"highest": top, "count": len(buttons), "labels": labels,
+            "pedals": {k: one_name(v) for k, v in pedals.items()},
             "analog": sorted(analog),
             "bits": {k: sorted(v, key=lambda tm: (tm[0], tm[1] or 0)) for k, v in bits.items()}}
 
 
-def scan(src_root, sets=None):
-    """{set: summary} for every GAME()/GAMEL() under src_root/src/mame whose ports could be read."""
+def scan(src_root, sets=None, report=None):
+    """{set: summary} for every GAME()/GAMEL() under src_root/src/mame whose ports could be read; report
+    (a Counter) gets the reasons for the others."""
     src = Source()
     base = os.path.join(src_root, "src", "mame")
-    for dirpath, _, files in os.walk(base):
+    for dirpath, dirs, files in os.walk(base):
+        dirs.sort()
         for fn in sorted(files):
             if fn.endswith((".cpp", ".h", ".ipp", ".hxx")):
                 path = os.path.join(dirpath, fn)
@@ -354,10 +430,11 @@ def scan(src_root, sets=None):
             continue
         if not re.fullmatch(r"\w+", ports_name) or ports_name == "0":
             continue
-        ports = ev.run(ports_name, rel)
-        if ev.failed:
-            continue
-        out[name] = summarise(ports)
+        try:
+            out[name] = summarise(ev.run(ports_name, rel))
+        except Unread as e:
+            if report is not None:
+                report["MAME's ports not read: %s" % e] += 1
     return out
 
 
@@ -374,11 +451,16 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         sys.exit(__doc__.split("\n\n")[1])
-    res = scan(argv[0], set(argv[1:]) or None)
+    report = collections.Counter()
+    res = scan(argv[0], set(argv[1:]) or None, report)
     for name in sorted(res):
         r = res[name]
         print("%s\t%d/%d\t%s\t%s" % (name, r["highest"], r["count"], "|".join(r["labels"]),
                                      ";".join("%s=%s" % kv for kv in sorted(r["pedals"].items()))))
+    for name in sorted(set(argv[1:]) - set(res)):
+        print("%s\tnot read" % name)
+    for key in sorted(report):
+        print("%s: %d" % (key, report[key]), file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -20,9 +20,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mame_portnames  # noqa: E402
-from mame_portnames import calls, int_value, read_args, strip_comments  # noqa: E402
+from mame_portnames import MAX_DEPTH, calls, int_value, read_args, strip_comments  # noqa: E402
 
-MAX_DEPTH = 16
 WHERE = {"IPT_JOYSTICK_UP": "up", "IPT_JOYSTICK_DOWN": "down", "IPT_JOYSTICK_LEFT": "left",
          "IPT_JOYSTICK_RIGHT": "right", "IPT_COIN1": "coin", "IPT_START1": "start"}
 # Field macros: index of the mask and of the type argument.
@@ -32,21 +31,10 @@ FIELDS = {"PORT_BIT": (0, 2), "PORT_BITX": (0, 2), "PORT_BIT_IMPULSE": (0, 2), "
 GAME_INPUT = {"GAME": 4, "GAMEX": 4, "GAMEC": 4, "GAMECX": 4, "GAMEB": 5, "GAMEBX": 5}
 
 
-class Source:
-    def __init__(self):
-        self.blocks, self.macros, self.games = {}, {}, {}
-
+class Source(mame_portnames.Source):
     def add_file(self, rel, text):
         text = strip_comments(text)
-        for m in re.finditer(r"^[ \t]*#[ \t]*define[ \t]+(\w+)(\([^)]*\))?((?:[^\n\\]|\\.)*(?:\\\n(?:[^\n\\]|\\.)*)*)",
-                             text, re.M):
-            body = m.group(3).replace("\\\n", " ")
-            if "PORT_" not in body and "IPT_" not in body:
-                continue
-            params = None
-            if m.group(2) is not None:
-                params = [p.strip() for p in m.group(2)[1:-1].split(",") if p.strip()]
-            self.macros.setdefault(m.group(1), []).append((rel, params, body))
+        self.add_macros(rel, text)
         for m in re.finditer(r"\bINPUT_PORTS_START\s*\(\s*(\w+)\s*\)(.*?)\bINPUT_PORTS_END\b", text, re.S):
             self.blocks.setdefault(m.group(1), (rel, m.group(2)))
         for m in re.finditer(r"(?<![\w#])(GAME[A-Z]*)\s*\(", text):
@@ -65,15 +53,16 @@ class Evaluator:
         self.src = src
 
     def run(self, ports_name):
-        self.where, self.port, self.n, self.failed = {}, None, 0, False
+        self.where, self.port, self.n = {}, None, 0
         e = self.src.blocks.get(ports_name)
         if e is None:
-            self.failed = True
-            return self.where
+            raise mame_portnames.Unread("no ports " + ports_name)
         self.body(e[1], e[0], 0)
         return self.where
 
     def body(self, text, rel, depth):
+        if depth > MAX_DEPTH:
+            raise mame_portnames.Unread("macros that never end")
         for name, args in calls(text):
             self.statement(name, args, rel, depth)
 
@@ -102,20 +91,9 @@ class Evaluator:
         elif name.startswith(("PORT_", "IPT_", "IPF_", "IP_", "DEF_STR")):
             return
         else:
-            entries = self.src.macros.get(name)
-            if not entries or depth > MAX_DEPTH:
-                return
-            e = mame_portnames.Source.pick(entries, rel)
-            if e is None:
-                return
-            _, params, mbody = e
-            if params is not None:
-                if args is None:
-                    return
-                for p, a in zip(params, args):
-                    mbody = re.sub(r"\b%s\b" % re.escape(p), lambda _m, a=a: a, mbody)
-                mbody = re.sub(r"\s*##\s*", "", mbody)
-            self.body(mbody, e[0], depth + 1)
+            e = self.src.expand(name, args, rel)
+            if e is not None:
+                self.body(e[0], e[1], depth + 1)
 
 
 def scan(src_root, sets=None):
@@ -131,9 +109,10 @@ def scan(src_root, sets=None):
     for name, (_, ports) in src.games.items():
         if sets is not None and name not in sets:
             continue
-        where = ev.run(ports)
-        if not ev.failed:
-            out[name] = where
+        try:
+            out[name] = ev.run(ports)
+        except mame_portnames.Unread:
+            continue    # merge.py: its order is not proven
     return out
 
 
