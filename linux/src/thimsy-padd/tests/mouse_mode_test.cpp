@@ -519,7 +519,7 @@ TEST(RouterMouseMode, AStickHeldAsTheBrowserTakesOverDoesNotStayPushed) {
     a.set(pp::kStagePidKey, "4242", 1);
     a.set(pp::kMouseActiveKey, "1", 2);
     send(&a, EV_ABS, ABS_X, kStickMax, 10);
-    ASSERT_EQ(stickX(a.host), "0");   // the pointer's
+    ASSERT_EQ(stickX(a.host), "0");   // Mouse Mode's
     a.set(pp::kGameBrowserKey, "1", 20);
     ASSERT_TRUE(a.router->browser().active());
     ASSERT_FALSE(a.router->mouse().active());
@@ -528,7 +528,7 @@ TEST(RouterMouseMode, AStickHeldAsTheBrowserTakesOverDoesNotStayPushed) {
     EXPECT_EQ(stickX(a.host), "0");
 }
 
-TEST(RouterMouseMode, AStickPushedInTheBrowserIsThePointersWhenItCloses) {
+TEST(RouterMouseMode, AStickPushedInTheBrowserIsMouseModesWhenItCloses) {
     Arc a;
     plug(&a);
     a.set(pp::kStagePidKey, "4242", 1);
@@ -539,7 +539,7 @@ TEST(RouterMouseMode, AStickPushedInTheBrowserIsThePointersWhenItCloses) {
     a.set(pp::kGameBrowserKey, "0", 20);
     ASSERT_TRUE(a.router->mouse().active());
     EXPECT_EQ(stickX(a.host), "0");
-    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), 20 * kMs);   // and the pointer moves with it
+    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), 20 * kMs);   // and Mouse Mode acts on it at once
 }
 
 TEST(RouterMouseMode, AControllersSticksAreAndroidsInTheBrowserOnAHandheldWithNone) {
@@ -561,7 +561,27 @@ TEST(RouterMouseMode, AControllersSticksAreAndroidsInTheBrowserOnAHandheldWithNo
     EXPECT_FALSE(a.host.has("mouse REL_Y 12"));
 }
 
-TEST(RouterMouseMode, ADevicesOnlyStickIsTheCursorInTheBrowser) {
+TEST(RouterMouseMode, AControllersSticksPointAndScrollOnAHandheldWithNone) {
+    // The same in Mouse Mode, at the speed of its row: the left stick scrolls and moves no pointer.
+    Arc a;
+    plug(&a, {ABS_X, ABS_Y, ABS_RX, ABS_RY});
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kMouseStickSpeedKey, "30", 2);
+    a.set(pp::kMouseActiveKey, "1", 3);
+    ASSERT_TRUE(a.router->mouse().active());
+    send(&a, EV_ABS, ABS_RX, kStickMax, 10);
+    a.router->tick(10 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 30"));
+    send(&a, EV_ABS, ABS_RX, 0, 20);
+    a.host.calls.clear();
+    send(&a, EV_ABS, ABS_Y, kStickMax, 30);
+    // Scroll Speed 4: a notch about every 16 steps.
+    for (int step = 0; step <= 16; ++step) a.router->tick((30 + 16 * step) * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_WHEEL -1"));
+    for (const std::string& c : a.host.calls) EXPECT_NE(c.compare(0, 11, "mouse REL_Y"), 0) << c;
+}
+
+TEST(RouterMouseMode, ADevicesOnlyStickIsThePointerInTheBrowserAndInMouseMode) {
     PadSpec s;
     std::string err;
     ASSERT_TRUE(padd_test::parseSpec(
@@ -599,6 +619,15 @@ TEST(RouterMouseMode, ADevicesOnlyStickIsTheCursorInTheBrowser) {
     syn.code = SYN_REPORT;
     router.padEvent(syn, 10 * kMs);
     for (int64_t ms : {10, 26, 42}) router.tick(ms * kMs);
+    EXPECT_TRUE(host.has("mouse REL_X 12"));
+    EXPECT_FALSE(host.has("mouse REL_HWHEEL 1"));
+    // Mouse Mode after the browser, the stick still pushed.
+    host.calls.clear();
+    host.store[pp::kGameBrowserKey] = "0";
+    host.store[pp::kMouseActiveKey] = "1";
+    router.applySettings(50 * kMs);
+    ASSERT_TRUE(router.mouse().active());
+    for (int64_t ms : {50, 66, 82}) router.tick(ms * kMs);
     EXPECT_TRUE(host.has("mouse REL_X 12"));
     EXPECT_FALSE(host.has("mouse REL_HWHEEL 1"));
 }

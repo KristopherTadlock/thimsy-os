@@ -15,11 +15,12 @@
 // The controls are nano-144's browser controls' pointer half (README "Browser controls"; gammapad's
 // own MouseMode.cpp is not in this repo):
 //   - the right stick moves the pointer (Stick Speed, px per 16 ms at full tilt, squared response);
-//     on a device whose own pad has no right stick, the left stick does;
+//     on a device whose own pad has only a left stick, that one does too (a right stick is then a
+//     controller's). A device with no stick (the RG ARC) has a controller's two, as Android has them;
 //   - the d-pad moves it too (D-Pad Speed), faster the longer it is held, up to Boost (1.5x to 4x)
 //     after 1 s;
-//   - the left stick scrolls (Scroll Speed, wheel notches a second at full tilt), where the right
-//     stick moves the pointer;
+//   - the left stick scrolls (Scroll Speed, wheel notches a second at full tilt), where it does not
+//     move the pointer;
 //   - the bottom face button and R2 are the left button, the left face button and L2 the right one
 //     (each held to drag).
 // Those inputs leave Thimsy Gamepad while it is on; every other button still reaches the game.
@@ -64,7 +65,8 @@ class MouseMode {
     static constexpr int64_t kBoostRampNs = 1000000000; // the d-pad reaches Boost
     static constexpr double kDeadZone = 0.2;            // of a stick's half range
 
-    // Thimsy Gamepad's layout (its axes' ranges), and whether the device's own pad has a right stick.
+    // Thimsy Gamepad's layout (its axes' ranges). rightStick: the right stick is the pointer and the left
+    // one scrolls; false on a device whose own pad has only a left stick, which is the pointer as well.
     void configure(const Layout& layout, bool rightStick);
     void setConfig(const MouseConfig& c) { cfg_ = c; }
     const MouseConfig& config() const { return cfg_; }
