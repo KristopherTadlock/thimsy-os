@@ -94,10 +94,12 @@ bool startControl(const std::string& fifoPath, std::string* err = nullptr);
 // Runs one control line (the reader thread calls it; tests call it directly). false for a line it
 // does not understand (logged as {"ev":"control_error"}).
 bool handleControl(std::string_view line);
-// Called on "quit". main_headless sets it to ask NanoMenu's thread to exit.
+// Called on "quit", or here at once when "quit" has already come: the control channel is open before
+// Nano is. main_headless sets it, once NanoMenu's thread runs, to ask that thread to exit.
 void setQuitHandler(std::function<void()> handler);
 // Called on "feed T C V" with the event; false from it is a control error. The host platform sets it
-// (FakeMenuFeed.cpp's installMenuFeed); without one, "feed" is a control error.
+// (FakeMenuFeed.cpp's installMenuFeed) before it starts the control channel; without one, "feed" is a
+// control error.
 void setFeedHandler(std::function<bool(uint16_t type, uint16_t code, int32_t value)> handler);
 
 // Puts the module back to its initial state (tests only): closes the event file, clears counters,

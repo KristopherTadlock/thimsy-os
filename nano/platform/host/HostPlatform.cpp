@@ -148,6 +148,8 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
             event("prop", "\"key\":" + jsonQuote(key) + ",\"value\":" + jsonQuote(value));
         });
     }
+    installMenuFeed();   // W40-D3c: the menu feed the runner's `feed` lines fill (FakeMenuFeed.h);
+                         // before the control channel, whose first line may be one
     if (!cfg.control.empty() && !startControl(cfg.control, &err)) {
         ALOGE("nano-headless: control: %s", err.c_str());
         return nullptr;
@@ -175,7 +177,6 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->power = createFakePower();  // G7-power
     platform->actions = createFakeActions();  // G7-power
     platform->input = createFakeInput();  // G7-input
-    installMenuFeed();   // W40-D3c: the menu feed the runner's `feed` lines fill (FakeMenuFeed.h)
     platform->net = std::move(net);   // G7-net: the config's scripted networks and devices
     platform->boot = createFakeBoot(nanoOwnsBootScreen, linuxQuickResume);   // W6-boot: the config's answer;
                                                                               // nothing waits
