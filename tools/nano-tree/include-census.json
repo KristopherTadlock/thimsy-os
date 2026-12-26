@@ -701,6 +701,7 @@
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/ControlCenter.h",
     "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/EmulatorPaths.h",
     "nano:platform/seams/Hud.h",
     "nano:platform/seams/MenuFeed.h",
     "nano:platform/seams/MonitorModes.h",
@@ -758,6 +759,7 @@
     "nano:NanoHudPark.h",
     "nano:NanoJson.h",
     "nano:NanoLaunchGuard.h",
+    "nano:NanoLibraryRead.h",
     "nano:NanoMenuRowRules.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMonitorMode.h",
@@ -6205,6 +6207,12 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoLibraryRead_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoLibraryRead.h"
+   ]
+  },
   "test/unit/NanoLocaleCode_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10058,6 +10066,12 @@
    "needs": {}
   },
   "test/unit/NanoLaunch_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoLibraryRead_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

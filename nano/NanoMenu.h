@@ -40,6 +40,7 @@
 #include <unistd.h>
 
 #include "NanoFrameFlag.h"
+#include "NanoLibraryRead.h"
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
 #include "NanoThreadPriority.h"   // nanoThreadNormalPriority
@@ -6905,6 +6906,7 @@ private:
     bool mBgScanResultReady;                  // set by thread, cleared by render loop
     bool mBgScanThreadRunning;                // true while thread is active
     bool mBgScanAgain = false;                // a rescan was asked for while one was running
+    LibraryRead mLibraryRead;                 // whether "no games" can be said yet (NanoLibraryRead.h)
     void bgScanThreadFunc();                  // the thread entry point
 
     // Settings column. Pinned as the leftmost XMB column at sentinel index -2.

@@ -3154,8 +3154,19 @@ void NanoMenu::renderEsde() {
         };
 
         if (count <= 0) {
-            float sc = h > 0 ? h * 0.2f / FONT_CHAR_H : mHeight * 0.03f / FONT_CHAR_H;
-            drawText(gamelist ? trDyn("No games") : trDyn("No systems"), x + 8, y + 8, sc, 0.8f, 0.8f, 0.85f, 1.0f);
+            // "No systems" only once the games were read with the drives in (NanoLibraryRead.h): before
+            // that (no list kept from an earlier start) the library is unknown. In the middle of the
+            // element (of the screen, on an axis the theme gives no size), as
+            // high as the text of a menu, and never wider than the element: a theme's header may cover
+            // the element's top.
+            const char* msg = gamelist ? trDyn("No games")
+                              : mLibraryRead.known() ? trDyn("No systems") : trDyn("Scanning for games...");
+            const float bw = w > 0 ? w : (float)mWidth, bh = h > 0 ? h : (float)mHeight;
+            const float bx = w > 0 ? x : 0.0f, by = h > 0 ? y : 0.0f;
+            float px = std::min(bh * 0.6f, mHeight * 0.05f);
+            float tw = measureText(msg, px / FONT_CHAR_H);
+            if (tw > bw * 0.9f) { px *= bw * 0.9f / tw; tw = bw * 0.9f; }
+            drawText(msg, bx + (bw - tw) * 0.5f, by + (bh - px) * 0.5f, px / FONT_CHAR_H, 0.8f, 0.8f, 0.85f, 1.0f);
         } else if (isCarousel) {
             // ES-DE horizontal carousel (CarouselComponent): items sit at fixed positions
             // spaced by itemSpacing = ((size - itemSize*maxItemCount)/maxItemCount) + itemSize;

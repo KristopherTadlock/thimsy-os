@@ -116,6 +116,9 @@ GAMES_N=6
 # games starts GAP_MIB after the 1 MiB boundary that ends the last entry; the
 # image ends 1 MiB after that boundary (E.6; gpt_check.py's GAMES_GAP_MIB).
 GAP_MIB=2
+# How long the new drive may stay in use after the copy (close_seed), in
+# seconds: less than the ten rcK waits for the lock, as GPT writes follow.
+: "${THIMSY_SEED_WAIT_S:=5}"
 
 # is_pinned GUID: true for a name-based (version 5) GUID, as the image's
 # are (OA-9); the kernel's, sfdisk's and the installer's are version 4.
@@ -504,8 +507,10 @@ exfat_id() {
 # lists and art in its ES-DE folder (CU-ESDE-STORE-2). SEEDED=1 when they are
 # all there: format_and_retype then writes Nano's index (seed_index).
 # Returns 1 when the games could not be copied (the drive is still used).
+# SEED_BUSY=1 when the drive could not be unmounted again (close_seed).
 seed_packins() {
 	SEEDED=
+	SEED_BUSY=
 	[ -d "$PACKINS/ROMs" ] || return 0
 	setup_step "Copying the pack-in games."
 	thimsy_log $TAG "copying the pack-in games onto $1"
@@ -520,14 +525,31 @@ seed_packins() {
 		cp -r "$PACKINS/$_d" "$SEED/" >> "$LOG" 2>&1 || _ok=
 	done
 	"$SYNC"
-	"$UMOUNT" "$SEED" >> "$LOG" 2>&1 || thimsy_warn $TAG "could not unmount $SEED"
-	rmdir "$SEED" 2>/dev/null || :
+	close_seed || SEED_BUSY=1
 	if [ -z "$_ok" ]; then
 		thimsy_warn $TAG "some pack-in games could not be copied onto $1"
 		return 1
 	fi
 	SEEDED=1
 	return 0
+}
+
+# close_seed: unmounts the new drive from $SEED. A program that reads the whole
+# of /run/thimsy goes into it as well (CU-FIRST-BOOT-20: a test image's copy of
+# the logs did) and the unmount is refused while it has a file open, so it is
+# tried again. Left mounted, the drive cannot be checked: thimsy-session would
+# call the check failed and not use the drive at all in this start.
+close_seed() {
+	_t=0
+	until "$UMOUNT" "$SEED" >> "$LOG" 2>&1; do
+		if [ "$_t" -ge "$THIMSY_SEED_WAIT_S" ]; then
+			thimsy_warn $TAG "could not unmount $SEED: something still uses it"
+			return 1
+		fi
+		_t=$((_t + 1))
+		sleep 1
+	done
+	rmdir "$SEED" 2>/dev/null || :
 }
 
 # enter_index_dir: the shell's folder becomes Nano's index folder, made when
@@ -715,6 +737,12 @@ format_and_retype() {
 		else
 			thimsy_warn $TAG "Nano's box art index for the pack-in games was not written; trying again at the next boot"
 		fi
+	fi
+	if [ -n "$SEED_BUSY" ]; then
+		# rcK unmounts it; the next start finds it finished and uses it.
+		setup_step "The games drive will be ready after a restart."
+		thimsy_warn $TAG "games partition $part is finished but still in use; it is used from the next boot"
+		return 0
 	fi
 	announce "$part"
 	setup_step "The games drive is ready."

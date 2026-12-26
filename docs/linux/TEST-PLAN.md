@@ -873,3 +873,4 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] A computer on the cable: `ssh root@10.73.0.1` answers, also with `S95nano` kept from drawing.
 - [ ] `echo c > /proc/sysrq-trigger`: the panic stays on the panel for 30 s, and the next start has it in `/storage/.bootlog/<n>/crash`.
 - [ ] `cat /sys/class/block/mmcblk*/force_ro`: 1 for the eMMC, 0 for the card.
+- [ ] After setup, the home says "Scanning for games..." and then shows the first system by itself, without a button press (CU-FIRST-BOOT-19).

@@ -170,6 +170,11 @@ note=
 { printf '%s\t%s' "$tool" "$note"; for a in "$@"; do printf '\t%s' "$a"; done
   printf '\n'; } >> "$THIMSY_FAKE_LOG"
 [ -n "$note" ] && exit 1
+# .umount-busy: how many more times umount is refused.
+if [ "$tool" = umount ] && [ -f "$R/.umount-busy" ]; then
+	read -r n < "$R/.umount-busy"
+	[ "$n" -le 0 ] || { echo $((n - 1)) > "$R/.umount-busy"; exit 1; }
+fi
 case $tool in
 tcpsvd | umount | fsync)
 	# THIMSY_FAKE_FAIL=tcpsvd: it cannot listen; =umount: the unbind fails; =fsync: a write error.
@@ -3192,6 +3197,19 @@ class TestSshPasswd(WorldCase):
 
 
 @needs_sh
+class RcKMountsTest(WorldCase):
+    def test_the_drives_and_an_unfinished_games_drive_are_unmounted(self) -> None:
+        # CU-FIRST-BOOT-20: D60firstboot leaves the new drive on its seed folder when it stays in use.
+        seed = "/run/thimsy/boot/firstboot.seed"
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\ntmpfs /run tmpfs rw 0 0\n"
+                     "/dev/mmcblk1p4 /storage ext4 rw 0 0\n/dev/mmcblk1p6 %s exfat rw 0 0\n"
+                     "/dev/sda1 /storage/1234-ABCD vfat rw 0 0\n" % seed)
+        self.w.run("etc/init.d/rcK")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
+                         [["/storage/1234-ABCD"], [seed], ["/storage"]])
+
+
+@needs_sh
 class DevLogTest(WorldCase):
     """CU-FIRST-BOOT-17: the development images' S00devlog and first-start settings."""
 
@@ -3219,6 +3237,15 @@ class DevLogTest(WorldCase):
         self.assertEqual(sorted(p.name for p in log.iterdir()), ["3", "4", "5", "6", "7", "last"])
         self.assertIn("rcS: done", (log / "7/log/boot.log").read_text(encoding="utf-8"))
         self.assertIn("loglevel=7", (log / "7/state.txt").read_text(encoding="utf-8"))
+
+    def test_the_new_games_drive_is_not_copied(self) -> None:
+        # CU-FIRST-BOOT-20: D60firstboot has it mounted on a folder in boot/ while it fills it.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("run/thimsy/boot/setup.log", "Copying the pack-in games.\n")
+        self.w.write("run/thimsy/boot/firstboot.seed/ROMs/nes/New.nes", "NEW")
+        self.once()
+        boot = self.w.root / "storage/.bootlog/1/boot"
+        self.assertEqual([p.name for p in boot.iterdir()], ["setup.log"])
 
     def test_nothing_is_written_to_a_tmpfs(self) -> None:
         self.mounts("tmpfs /storage tmpfs")
@@ -4456,6 +4483,30 @@ class TestD60PackIns(D60Case):
         lines = self.w.read(self.SETUP_LOG).splitlines()
         self.assertEqual(lines[-1], "The games drive is ready.")
         self.assertNotIn("Listing the pack-in games.", lines)
+
+    READY = "The games drive is ready."
+
+    def test_a_drive_in_use_is_unmounted_again(self) -> None:
+        # CU-FIRST-BOOT-20: a program had a file on the new drive open as the copy ended.
+        self.w.write(".umount-busy", "2\n")
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertEqual(self.order(), ["write", "write", "write", "mount", "umount", "umount", "umount",
+                                        "write", "write"])
+        self.assertEqual(self.w.read(self.SETUP_LOG).splitlines()[-1], self.READY)
+        self.assertEqual(self.w.read("sys/class/block/mmcblk1p6/uevent"), "change\n")
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+
+    def test_a_drive_that_stays_in_use_waits_for_the_next_start(self) -> None:
+        self.w.write(".umount-busy", "99\n")
+        self.w.run(self.D60, "start", env={"THIMSY_SEED_WAIT_S": "1"})
+        self.assert_done()   # finished on the card all the same, with its index
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+        self.assertEqual(self.w.read(self.SETUP_LOG).splitlines()[-1],
+                         "The games drive will be ready after a restart.")
+        # Not announced: thimsy-session would call its check failed.
+        self.assertNotIn("change", self.w.read("sys/class/block/mmcblk1p6/uevent"))
+        self.assertIn("still in use", self.w.read("dev/kmsg"))
 
     def test_no_pack_ins_no_mount(self) -> None:
         shutil.rmtree(str(self.w.root / "usr/share/thimsy/pack-ins"))
