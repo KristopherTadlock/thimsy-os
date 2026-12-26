@@ -173,6 +173,23 @@ class OfflineMods(ModCase):
         self.assertTrue(self.shim_calls("curl"))
         self.assertEqual(util.manifest(self.system), before)
 
+    def test_download_mods_skip_the_12_base(self):
+        """Only the 1.4.4 base gets PanVK, Nano's home and its startup sound: a 1.2 build needs none of their
+        tools and downloads."""
+        self.build(False)
+        before = util.manifest(self.system)
+        for mod, said in (("50", "no GammaOS Nano in this base; skipping"),
+                          ("57", "no GammaOS Nano audio folder in this base; skipping")):
+            self.assertIn(said, self.assertOk(self.run_mod(mod, env={"ANDROID_JAR": ""})).stdout)
+        self.assertEqual(util.manifest(self.system), before)
+        self.assertIn("only on the 1.4.4 base", self.assertOk(self.run_mod("48", env={"ANDROID_JAR": ""})).stdout)
+        # Only the license texts: 40-added-apps.sh installs the driver package on this base too.
+        after = util.manifest(self.system)
+        self.assertEqual(sorted(set(after) - set(before)), ["etc/Mesa-PanVK-licenses"] + sorted(
+            f"etc/Mesa-PanVK-licenses/{n}" for n in os.listdir(f"{util.ROOT}/tools/panvk-driver/licenses")))
+        self.assertEqual({k: v for k, v in after.items() if k in before}, before)
+        self.assertEqual(self.shim_calls("curl"), [])
+
     def check_armsx2_pack(self):
         """MaliSX2 as ARMSX2 lists a driver, and the two preferences ARMSX2 2.9.2 takes into its settings at its
         first start; nothing for /data or /data/data, whose owner and mode it would reset."""

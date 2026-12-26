@@ -130,12 +130,34 @@ apps_list() {
   rm "$tmp"
 }
 
+# curl for the build's downloads. A server that stops sending is given up after a minute, not waited
+# for all night.
+CURL=(curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1000 --speed-time 60)
+
+# True when FILE is there with this SHA256.
+has_sha256() {
+  [[ -f "$2" ]] && echo "$1  $2" | sha256sum -c --status 2>/dev/null
+}
+
+# Leaves URL's file, with this SHA256, in the cache file OUT: the one there, or a download. One there
+# with another checksum (an older version's under the same name, or damaged) is downloaded again. OUT
+# never holds an unchecked file; fails when the download fails or is another file.
+fetch_checked() {
+  local url="$1" sha="$2" out="$3"
+  has_sha256 "$sha" "$out" && return 0
+  [[ ! -f "$out" ]] || echo "$out is not the file this build uses; downloading it again"
+  "${CURL[@]}" -o "$out.partial" "$url" || { rm -f "$out.partial"; echo "download failed: $url" >&2; return 1; }
+  has_sha256 "$sha" "$out.partial" ||
+    { rm -f "$out.partial"; echo "checksum mismatch: $url is not the file with sha256 $sha" >&2; return 1; }
+  mv "$out.partial" "$out"
+}
+
 # Downloads URL to OUT. The libretro buildbot briefly 404s while it replaces a
 # nightly, so a failed download is tried again.
 buildbot_get() {
   local attempt
   for attempt in 1 2 3 4 5; do
-    curl -fsSL --retry 3 -o "$2.partial" "$1" && { mv "$2.partial" "$2"; return 0; }
+    "${CURL[@]}" -o "$2.partial" "$1" && { mv "$2.partial" "$2"; return 0; }
     rm -f "$2.partial"
     ((attempt == 5)) || sleep $((attempt * 10))
   done

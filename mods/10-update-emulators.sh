@@ -41,16 +41,10 @@ CBIOS_SHA256="c585a2f4a10b397e460a95043d59ac79cf4442fbb45a6e14a1e27ef9febaed73"
 
 mkdir -p "$CACHE"
 
-fetch() {
-  local url="$1" out="$2"
-  [[ -f "$out" ]] || { curl -fsSL --retry 3 -o "$out.partial" "$url" && mv "$out.partial" "$out"; } || { echo "download failed: $url" >&2; exit 1; }
-}
-
 for entry in "${APKS[@]}"; do
   IFS='|' read -r name url sha file old <<<"$entry"
   [[ "$sha" != PENDING ]] || { echo "$name has no sha256 yet: hash the APK from $url and put it in APKS" >&2; exit 1; }
-  fetch "$url" "$CACHE/$file"
-  echo "$sha  $CACHE/$file" | sha256sum -c --quiet || { rm -f "$CACHE/$file"; echo "checksum mismatch: $CACHE/$file (deleted from the cache)" >&2; exit 1; }
+  fetch_checked "$url" "$sha" "$CACHE/$file"
   matches=("$ETC"/$old)
   [[ ${#matches[@]} == 1 && -f "${matches[0]}" ]] || { echo "no single $old in $ETC" >&2; exit 1; }
   old="${matches[0]##*/}"
@@ -103,7 +97,7 @@ fetch_locked() {
   read -r sha url < <(awk -v f="$name" '$1 == f { print $2, $3 }' "$LOCK") || true
   [[ -n "$url" ]] || { echo "$name has no download in $LOCK" >&2; return 1; }
   cached="$CACHE/buildbot/$sha"
-  if ! echo "$sha  $cached" | sha256sum -c --quiet 2>/dev/null; then
+  if ! has_sha256 "$sha" "$cached"; then
     mkdir -p "$CACHE/buildbot"
     buildbot_get "$url" "$cached.download" || return 1
     if ! echo "$sha  $cached.download" | sha256sum -c --quiet; then
@@ -117,12 +111,14 @@ fetch_locked() {
 }
 
 # Copies what NAME unpacks to (a core's .so, info.zip's files as a tar) to OUT, from a Thimsy image's
-# own copy in the cache, checked against $SHIPPED. Fails when the zip is cached (it is used then), when
-# there is no copy, or when the copy isn't of the locked zip.
+# own copy in the cache, checked against $SHIPPED. Fails when the locked zip is cached whole (it is used
+# then), when there is no copy, or when the copy isn't of the locked zip.
 shipped_copy() {
   local name="$1" out="$2" zip sha
   zip="$(awk -v f="$name" '$1 == f { print $2 }' "$LOCK")"
-  [[ -f "$SHIPPED" && -n "$zip" && ! -f "$CACHE/buildbot/$zip" ]] || return 1
+  [[ -f "$SHIPPED" && -n "$zip" ]] || return 1
+  # A damaged zip doesn't count: the buildbot may no longer have the nightly to replace it with.
+  ! has_sha256 "$zip" "$CACHE/buildbot/$zip" || return 1
   sha="$(awk -v f="$name" -v z="$zip" '$1 == f && $2 == z { print $3 }' "$SHIPPED")"
   [[ -n "$sha" && -f "$CACHE/shipped/$sha" ]] || return 1
   echo "$sha  $CACHE/shipped/$sha" | sha256sum -c --quiet || return 1
@@ -230,9 +226,7 @@ fi
 # blueMSX's Auto machine falls back to these three when there is no "MSX2+"
 # machine, for every game but a disk. Each folder gets its ROMs, laid out as the
 # release's configs/blueMSX/README.txt says, and the license.
-fetch "$CBIOS_URL" "$CACHE/cbios-0.29a.zip"
-echo "$CBIOS_SHA256  $CACHE/cbios-0.29a.zip" | sha256sum -c --quiet ||
-  { rm -f "$CACHE/cbios-0.29a.zip"; echo "C-BIOS download failed its checksum; run the build again" >&2; exit 1; }
+fetch_checked "$CBIOS_URL" "$CBIOS_SHA256" "$CACHE/cbios-0.29a.zip"
 rm -rf "$work/cbios"
 unzip -q "$CACHE/cbios-0.29a.zip" -d "$work/cbios"
 cb="$work/cbios/cbios-0.29a"

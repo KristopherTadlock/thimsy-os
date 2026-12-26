@@ -26,7 +26,7 @@ class PpssppUpdate(util.TestCase):
     def test_pending_hash_stops_before_download(self):
         _, text = ppsspp_entry()
         guard = text.index('"$sha" != PENDING')
-        self.assertLess(guard, text.index('fetch "$url"'))
+        self.assertLess(guard, text.index('fetch_checked "$url"'))
 
     def test_external_display_is_provisioned_unset_only(self):
         with open(f"{util.MODS}/hotkeys/ppsspp.json") as f:
