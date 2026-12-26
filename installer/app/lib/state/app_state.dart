@@ -885,9 +885,10 @@ class AppState extends ChangeNotifier {
   /// flash) when there's room now; otherwise the problem comes back.
   Future<void> recheckSpace() async {
     final problem = spaceProblem;
+    if (problem == null) return;
     spaceProblem = null;
     notifyListeners();
-    if (problem?.kind == SpaceProblemKind.flash) {
+    if (problem.kind == SpaceProblemKind.flash) {
       // Only the install the user confirmed, in its mode (dry or real).
       if (canRunAgain) {
         _startConfirmed();

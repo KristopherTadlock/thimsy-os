@@ -927,8 +927,8 @@ void main() {
       tester,
     ) async {
       final engine = ControlledEngine()..holdFlash = true;
-      // Guarded explicitly: the default depends on the platform (none on
-      // macOS, where CI also runs this).
+      // Guarded explicitly: tests run as Android, which has no window to
+      // close.
       final run = await startInstall(tester, engine, guardWindowClose: true);
       run.add(const StageEvent('check', 'Checking the image'));
       run.add(const StageEvent('flash', 'Writing Thimsy'));
@@ -1023,9 +1023,8 @@ void main() {
     });
 
     testWidgets(
-      'macOS default: closing doesn\'t ask, but still stops the install',
+      'macOS default: closing while writing asks too',
       (tester) async {
-        expect(HomeShell.defaultGuardWindowClose, isFalse);
         final engine = ControlledEngine()..holdFlash = true;
         // No guardWindowClose: the platform default.
         final run = await startInstall(tester, engine);
@@ -1033,23 +1032,25 @@ void main() {
         run.add(const StageEvent('flash', 'Writing Thimsy'));
         await pumpFor(tester);
 
-        final exit = tester.binding.handleRequestAppExit();
+        final keep = tester.binding.handleRequestAppExit();
         await pumpFor(tester);
-        expect(key('confirm-stop'), findsNothing);
-        expect(await exit, AppExitResponse.exit);
-        expect(run.cancelled, isTrue);
+        expect(key('confirm-stop'), findsOneWidget);
+        await tapRunning(tester, key('confirm-stop-keep'));
+        expect(await keep, AppExitResponse.cancel);
+        expect(run.cancelled, isFalse);
         await run.finish(ResultEvent(false, {'type': 'result', 'ok': false}));
         await tester.pumpAndSettle();
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
 
-    test('the window close is guarded by default on Windows and Linux', () {
+    test('the window close is guarded by default on every desktop', () {
       try {
         for (final (platform, guarded) in [
           (TargetPlatform.windows, true),
           (TargetPlatform.linux, true),
-          (TargetPlatform.macOS, false),
+          (TargetPlatform.macOS, true),
+          (TargetPlatform.android, false),
         ]) {
           debugDefaultTargetPlatformOverride = platform;
           expect(
@@ -1066,7 +1067,7 @@ void main() {
     testWidgets('the engines are stopped when the window goes away', (
       tester,
     ) async {
-      // macOS may quit without asking: the shell's dispose still stops them.
+      // However the app ends: the shell's dispose still stops them.
       final engine = ControlledEngine()..holdFlash = true;
       final run = await startInstall(tester, engine);
       run.add(const StageEvent('check', 'Checking the image'));
