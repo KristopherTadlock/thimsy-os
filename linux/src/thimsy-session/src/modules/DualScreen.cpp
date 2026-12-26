@@ -107,9 +107,14 @@ class DualScreenModule : public Module {
     // Main Screen (DUAL-2, CU-DUAL-14): nano-144's gammaos-main, answered as system_server does.
     std::string onRequest(Context& ctx, const Request& r) override {
         const MainCommand c = parseMainCommand(r.arg);
-        const MainAnswer a = answerMainCommand(c, published_.active, trialOpen_, ctx.gamePgid() > 0,
-                                               ctx.store().get(kKeyDisplayMain));
-        if (!a.persist.empty()) ctx.store().set(kKeyDisplayMain, a.persist);
+        MainAnswer a = answerMainCommand(c, published_.active, trialOpen_, ctx.gamePgid() > 0,
+                                         ctx.store().get(kKeyDisplayMain));
+        if (!a.persist.empty() && !ctx.store().set(kKeyDisplayMain, a.persist)) {
+            // The storage is full: the stored choice stands, so the player is not told it changed.
+            ctx.log("dual: the main screen could not be saved as " + a.persist);
+            a.persist.clear();
+            a.answer = "error:save";
+        }
         if (a.trialEnds) {
             trialOpen_ = false;
             ctx.cancelTimer(kTimerMainTrial);

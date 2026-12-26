@@ -5,6 +5,7 @@
 // (testing/fake_kms.h): the probe, Cap::DualScreen and main_now, and a launch's two leases, given to
 // the launch's children through the module host (Module::launchFds) and taken back at its end.
 #include <fcntl.h>
+#include <string.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -20,6 +21,7 @@
 #include "modules/DualScreen.h"
 #include "modules/ShaderPreload.h"
 #include "session_sys_fake.h"
+#include "thimsy/atomic_file.h"
 #include "thimsy/uevent.h"
 
 namespace thimsy {
@@ -735,6 +737,32 @@ TEST_F(DualMainTest, KeepAndBack) {
     EXPECT_EQ(ask("try monitor"), "ok");
     EXPECT_EQ(key(kKeyDisplayMain), "monitor");
     EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+}
+
+// Full storage: the choice cannot be stored, so Nano is not told it was kept. Only the persist file's
+// write fails; the runtime keys are on a tmpfs.
+void failPersistWrites(const char* temp) {
+    if (strstr(temp, "persist.props")) ::unlink(temp);
+}
+
+TEST_F(DualMainTest, AChoiceThatCannotBeStoredIsNotKept) {
+    EXPECT_EQ(ask("try panel"), "ok");
+    setAtomicWriteTestHook(failPersistWrites);
+    const std::string kept = ask("keep");
+    setAtomicWriteTestHook(nullptr);
+    EXPECT_EQ(kept, "error:save");
+    EXPECT_EQ(key(kKeyDisplayMain), "");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");   // back at once, not at the trial's end
+    EXPECT_EQ(ask("keep"), "error:trial");
+    // The way back to the monitor: the kept panel stays what it is.
+    EXPECT_EQ(ask("try panel"), "ok");
+    EXPECT_EQ(ask("keep"), "ok");
+    setAtomicWriteTestHook(failPersistWrites);
+    const std::string back = ask("try monitor");
+    setAtomicWriteTestHook(nullptr);
+    EXPECT_EQ(back, "error:save");
+    EXPECT_EQ(key(kKeyDisplayMain), "panel");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
 }
 
 TEST_F(DualMainTest, RevertAndUnplugEndTheTrial) {

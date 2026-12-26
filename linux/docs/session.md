@@ -515,7 +515,8 @@ code in libthimsy's `thimsy/kms.h`):
   the monitor's (`.second` names it), as the lease will be; `try monitor` ends any trial and keeps the
   monitor. Answers `ok`,
   `error:dual` (not arranged), `error:game` (a launch runs: the game holds the main screen),
-  `error:trial` (a trial runs, or `keep` with none), `error:bad request`.
+  `error:trial` (a trial runs, or `keep` with none), `error:save` (the choice could not be stored, as
+  on full storage: what is stored stands, and a trial goes back at once), `error:bad request`.
 - **At a launch** arranged so, for a `kms` game that takes the plane hook, it takes master, reads
   the card and makes two leases (`kms::planLeases`: each screen a CRTC and a primary plane of its
   own, the other planes to the first screen that can use them). The main screen's goes to the game,
