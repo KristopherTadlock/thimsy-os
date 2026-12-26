@@ -1058,12 +1058,15 @@ index bb886f7..f302db8 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">إخفاء وحدات التحكم المصدر</string>
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">تبديل ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">تبديل A↔B و X↔Y</string>
 +    <string name="gamepad_abxy_swap_summary">تبديل A↔B و X↔Y. ينطبق على اللاعب 1 فقط؛ يحصل بقية اللاعبين دائمًا على الأزرار بحسب موضعها.</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">لا يوجد متسع لإعادة تعيين أخرى، لذلك لم يتغير شيء. امسح واحدة أولاً.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">عكس العصا اليسرى</string>
@@ -1325,12 +1328,15 @@ index 27b5e8b..05e6a2f 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Quell-Controller verbergen</string>
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">ABXY tauschen</string>
 -    <string name="gamepad_abxy_swap_summary">A↔B und X↔Y Tasten tauschen</string>
 +    <string name="gamepad_abxy_swap_summary">A↔B und X↔Y Tasten tauschen. Gilt nur für Spieler 1; andere Spieler erhalten die Tasten immer nach Position.</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">Kein Platz für eine weitere Neubelegung, daher wurde nichts geändert. Lösche zuerst eine.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Linken Stick invertieren</string>
@@ -1520,12 +1526,15 @@ index 480c78e..2c45d1b 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Ocultar mandos de origen</string>
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">Intercambiar ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">Intercambiar botones A↔B y X↔Y</string>
 +    <string name="gamepad_abxy_swap_summary">Intercambiar botones A↔B y X↔Y. Se aplica solo al jugador 1; los demás jugadores siempre reciben los botones por posición.</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">No hay espacio para otra reasignación, así que no se ha cambiado nada. Borra una primero.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Invertir stick izquierdo</string>
@@ -1643,12 +1652,15 @@ index dab8a9b..7a84b24 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Masquer les manettes source</string>
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">Échanger ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">Échanger les boutons A↔B et X↔Y</string>
 +    <string name="gamepad_abxy_swap_summary">Échanger les boutons A↔B et X↔Y. S\'applique uniquement au joueur 1 ; les autres joueurs obtiennent toujours les boutons par position.</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">Plus de place pour une autre réattribution : rien n\'a été modifié. Effacez-en une d\'abord.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Inverser le stick gauche</string>
@@ -1886,12 +1898,15 @@ index 0a847b8..8d1fc3b 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Nascondi controller sorgente</string>
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">Scambia ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">Scambia i pulsanti A↔B e X↔Y</string>
 +    <string name="gamepad_abxy_swap_summary">Scambia i pulsanti A↔B e X↔Y. Si applica solo al giocatore 1; gli altri giocatori ricevono sempre i pulsanti per posizione.</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">Non c\'è spazio per un\'altra riassegnazione, quindi non è stato modificato nulla. Cancellane prima una.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Inverti stick sinistro</string>
@@ -1937,12 +1952,15 @@ index e283258..be54c48 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">ソースコントローラーを非表示</string>
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">ABXY入れ替え</string>
 -    <string name="gamepad_abxy_swap_summary">A↔BとX↔Yボタンを入れ替え</string>
 +    <string name="gamepad_abxy_swap_summary">A↔BとX↔Yボタンを入れ替え。適用されるのはプレイヤー1のみで、他のプレイヤーのボタンは常に位置どおりです。</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">これ以上割り当てを追加できないため、何も変更されていません。先に1つ消去してください。</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">左スティック反転</string>
@@ -2036,12 +2054,15 @@ index de28b22..c945e2b 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">소스 컨트롤러 숨기기</string>
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">ABXY 교환</string>
 -    <string name="gamepad_abxy_swap_summary">A↔B 및 X↔Y 버튼 교환</string>
 +    <string name="gamepad_abxy_swap_summary">A↔B 및 X↔Y 버튼 교환. 플레이어 1에게만 적용되며, 다른 플레이어는 항상 버튼 위치대로 입력됩니다.</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">버튼 재지정을 더 추가할 공간이 없어 아무것도 변경되지 않았습니다. 먼저 하나를 지우세요.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">왼쪽 스틱 반전</string>
@@ -2111,11 +2132,14 @@ index 383aa14..15d7eb8 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Hide source controllers</string>
-@@ -133,7 +133,6 @@
+@@ -133,7 +133,9 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">ABXY verwisselen</string>
 -    <string name="gamepad_abxy_swap_summary">Swap A\u2194B and X\u2194Y buttons</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">Er is geen ruimte voor nog een nieuwe toewijzing, dus er is niets gewijzigd. Wis er eerst een.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Invert left stick</string>
@@ -2137,11 +2161,14 @@ index cd620fe..8fbfc82 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Hide source controllers</string>
-@@ -133,7 +133,6 @@
+@@ -133,7 +133,9 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">Zamień ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">Swap A\u2194B and X\u2194Y buttons</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">Brak miejsca na kolejne przypisanie, więc nic nie zmieniono. Najpierw usuń jedno z nich.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Invert left stick</string>
@@ -2163,11 +2190,14 @@ index c7a8b70..5d80b0f 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Hide source controllers</string>
-@@ -133,7 +133,6 @@
+@@ -133,7 +133,9 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">Trocar ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">Swap A\u2194B and X\u2194Y buttons</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">Não há espaço para outro remapeamento, então nada foi alterado. Limpe um primeiro.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Invert left stick</string>
@@ -2237,12 +2267,15 @@ index d0c81eb..0ea7aba 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Скрыть исходные контроллеры</string>
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">Поменять ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">Поменять кнопки A↔B и X↔Y</string>
 +    <string name="gamepad_abxy_swap_summary">Поменять кнопки A↔B и X↔Y. Действует только для игрока 1; у остальных игроков кнопки всегда определяются по положению.</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">Нет места для ещё одного переназначения, поэтому ничего не изменено. Сначала удалите одно из них.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Инвертировать левый стик</string>
@@ -2480,11 +2513,14 @@ index 4a04d55..f691f1c 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Hide source controllers</string>
-@@ -133,7 +133,6 @@
+@@ -133,7 +133,9 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">ABXY değiştir</string>
 -    <string name="gamepad_abxy_swap_summary">Swap A\u2194B and X\u2194Y buttons</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">Başka bir yeniden atama için yer yok, bu yüzden hiçbir şey değiştirilmedi. Önce birini temizleyin.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Invert left stick</string>
@@ -2530,11 +2566,14 @@ index 050c985..02d5a89 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Hide source controllers</string>
-@@ -133,7 +133,6 @@
+@@ -133,7 +133,9 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">Поміняти ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">Swap A\u2194B and X\u2194Y buttons</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">Немає місця для ще одного перепризначення, тому нічого не змінено. Спочатку видаліть одне з них.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Invert left stick</string>
@@ -2556,11 +2595,14 @@ index 1db149b..085db5b 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Hide source controllers</string>
-@@ -133,7 +133,6 @@
+@@ -133,7 +133,9 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">Hoán đổi ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">Swap A\u2194B and X\u2194Y buttons</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">Không còn chỗ cho một ánh xạ lại khác nên không có gì thay đổi. Hãy xóa một ánh xạ trước.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Invert left stick</string>
@@ -2582,12 +2624,15 @@ index b0a51fc..3842cff 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">隐藏源手柄</string>
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">交换 ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">交换 A↔B 和 X↔Y 按钮</string>
 +    <string name="gamepad_abxy_swap_summary">交换 A↔B 和 X↔Y 按钮。仅适用于玩家 1；其他玩家的按钮始终按位置对应。</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">没有空间再添加重映射，因此未做任何更改。请先清除一个。</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">反转左摇杆</string>
@@ -2609,12 +2654,15 @@ index d95802d..c0133c1 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">隱藏來源手把</string>
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">交換 ABXY</string>
 -    <string name="gamepad_abxy_swap_summary">交換 A↔B 和 X↔Y 按鈕</string>
 +    <string name="gamepad_abxy_swap_summary">交換 A↔B 和 X↔Y 按鈕。僅適用於玩家 1；其他玩家的按鈕一律依位置對應。</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">沒有空間再新增重新對應，因此未做任何變更。請先清除一個。</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">反轉左搖桿</string>
@@ -2636,12 +2684,15 @@ index acdc941..90ed8df 100644
  
      <!-- Hide source controllers -->
      <string name="gamepad_hide_source_title">Hide source controllers</string>
-@@ -151,7 +151,7 @@
+@@ -151,7 +151,10 @@
  
      <!-- ABXY swap -->
      <string name="gamepad_abxy_swap_title">ABXY swap</string>
 -    <string name="gamepad_abxy_swap_summary">Swap A\u2194B and X\u2194Y buttons</string>
 +    <string name="gamepad_abxy_swap_summary">Swap A\u2194B and X\u2194Y buttons. Applies to player 1 only; other players always get buttons by position.</string>
++
++    <!-- A new remap that does not fit: the list is as long as it can be -->
++    <string name="gamepad_remap_full">No room for another remap, so nothing was changed. Clear one first.</string>
  
      <!-- Stick inversion -->
      <string name="gamepad_invert_left_title">Invert left stick</string>
@@ -3001,11 +3052,12 @@ index 4750c7fcdb1..7320598d04b 100644
      }
  
      /**
-@@ -577,9 +749,11 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -577,9 +749,12 @@ public class GamepadRemapDialogFragment extends DialogFragment {
          String value = sb.length() > 0 ? sb.toString() : "none";
          Log.d(TAG, "restoreRemaps: writing '" + value + "' (mRemaps.size="
                  + mRemaps.size() + ")");
 +        writeBtnAxis();
++        value = GamepadTriggerTargets.forProperty(value);
          SystemProperties.set(getRemapProp(), value);
          bumpConfigVersion();
          mRemapsDisabled = false;
@@ -3013,7 +3065,7 @@ index 4750c7fcdb1..7320598d04b 100644
      }
  
      private Handler mCaptureHandler;
-@@ -626,6 +800,7 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -626,6 +801,7 @@ public class GamepadRemapDialogFragment extends DialogFragment {
          };
          mCaptureHandler.postDelayed(mCapturePoll, 100);
  
@@ -3021,7 +3073,7 @@ index 4750c7fcdb1..7320598d04b 100644
          dialog.setOnKeyListener((d, keyCode, event) -> {
              if (!mListening) return false;
  
-@@ -647,6 +822,24 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -647,6 +823,24 @@ public class GamepadRemapDialogFragment extends DialogFragment {
              finishCapture(dialog, context, fm, evdevCode, keyCode, scanCode);
              return true;
          });
@@ -3046,7 +3098,7 @@ index 4750c7fcdb1..7320598d04b 100644
      }
  
      /** Stop capture mode polling and clear system properties. */
-@@ -670,8 +863,9 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -670,8 +864,9 @@ public class GamepadRemapDialogFragment extends DialogFragment {
                  + " (0x" + Integer.toHexString(evdevCode) + ")"
                  + " mRemaps.size=" + mRemaps.size());
  
@@ -3058,7 +3110,7 @@ index 4750c7fcdb1..7320598d04b 100644
          stopCaptureMode();
          dialog.setOnDismissListener(null);
          dialog.dismiss();
-@@ -725,10 +919,14 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -725,10 +920,14 @@ public class GamepadRemapDialogFragment extends DialogFragment {
              androidx.fragment.app.FragmentManager fm) {
          String sourceName = getDisplayName(mCapturedEvdevCode);
  
@@ -3077,12 +3129,12 @@ index 4750c7fcdb1..7320598d04b 100644
          if (!mAxisMode) {
              names.add(context.getString(R.string.gamepad_remap_custom));
          }
-@@ -747,11 +945,12 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -747,11 +946,12 @@ public class GamepadRemapDialogFragment extends DialogFragment {
                                  + " for source=0x"
                                  + Integer.toHexString(mCapturedEvdevCode)
                                  + " mRemaps.size before=" + mRemaps.size());
 -                        mRemaps.put(mCapturedEvdevCode, targetCode);
-+                        setTarget(mCapturedEvdevCode, targetCode);
++                        if (!setTarget(context, mCapturedEvdevCode, targetCode)) return;
                          Log.d(TAG, "mRemaps.size after=" + mRemaps.size());
                          saveRemaps(context, fm);
                          Toast.makeText(context, R.string.gamepad_remap_saved,
@@ -3091,7 +3143,7 @@ index 4750c7fcdb1..7320598d04b 100644
                      } else if (!mAxisMode) {
                          showCustomTargetSelection(context, fm);
                      }
-@@ -770,7 +969,10 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -770,7 +970,10 @@ public class GamepadRemapDialogFragment extends DialogFragment {
                  ? AXIS_EVDEV_NAMES : EVDEV_NAMES;
          List<String> names = new ArrayList<>();
          List<Integer> codes = new ArrayList<>();
@@ -3102,16 +3154,16 @@ index 4750c7fcdb1..7320598d04b 100644
              codes.add(entry.getKey());
              names.add(entry.getValue());
          }
-@@ -781,7 +983,7 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -781,7 +984,7 @@ public class GamepadRemapDialogFragment extends DialogFragment {
                  .setTitle(context.getString(
                          R.string.gamepad_remap_choose_target, sourceName))
                  .setItems(items, (d, which) -> {
 -                    mRemaps.put(mCapturedEvdevCode, codes.get(which));
-+                    setTarget(mCapturedEvdevCode, codes.get(which));
++                    if (!setTarget(context, mCapturedEvdevCode, codes.get(which))) return;
                      saveRemaps(context, fm);
                      Toast.makeText(context, R.string.gamepad_remap_saved,
                              Toast.LENGTH_SHORT).show();
-@@ -792,6 +994,69 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -792,6 +995,82 @@ public class GamepadRemapDialogFragment extends DialogFragment {
          dialog.show();
      }
  
@@ -3149,16 +3201,29 @@ index 4750c7fcdb1..7320598d04b 100644
 +    /**
 +     * Give SOURCE its target: a key target is a remap_btn entry (and drops SOURCE's btn_axis rule); a
 +     * trigger axis target is a btn_axis rule (and drops SOURCE's key remap, which gammapad would apply
-+     * first).
++     * first). False when the lists would no longer fit their properties: nothing is changed then, the
++     * rules the capture set aside are put back and the player is told.
 +     */
-+    private void setTarget(int source, int target) {
++    private boolean setTarget(Context context, int source, int target) {
++        final Map<Integer, Integer> remaps = new LinkedHashMap<>(mRemaps);
++        String btnAxis = mBtnAxis;
 +        if (!mAxisMode && isAxisTarget(target)) {
-+            mRemaps.remove(source);
-+            mBtnAxis = GamepadTriggerTargets.btnAxisForTarget(mBtnAxis, source, -target);
-+            return;
++            remaps.remove(source);
++            btnAxis = GamepadTriggerTargets.btnAxisForTarget(mBtnAxis, source, -target);
++        } else {
++            remaps.put(source, target);
++            if (!mAxisMode) btnAxis = GamepadTriggerTargets.btnAxisForKeyTarget(mBtnAxis, source);
 +        }
-+        mRemaps.put(source, target);
-+        if (!mAxisMode) mBtnAxis = GamepadTriggerTargets.btnAxisForKeyTarget(mBtnAxis, source);
++        if (!GamepadTriggerTargets.rulesFit(remaps, btnAxis)) {
++            Log.w(TAG, "setTarget: no room for source " + source + " (" + mRemaps.size() + " remaps)");
++            restoreRemaps();
++            Toast.makeText(context, R.string.gamepad_remap_full, Toast.LENGTH_LONG).show();
++            return false;
++        }
++        mRemaps.clear();
++        mRemaps.putAll(remaps);
++        mBtnAxis = btnAxis;
++        return true;
 +    }
 +
 +    /**
@@ -3181,7 +3246,7 @@ index 4750c7fcdb1..7320598d04b 100644
      // ---- Axis mode: list-based source selection ----
  
      /**
-@@ -853,6 +1118,9 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -853,6 +1132,9 @@ public class GamepadRemapDialogFragment extends DialogFragment {
          String prop = SystemProperties.get(getRemapProp(), "");
          Log.d(TAG, "loadExistingRemaps: prop=" + getRemapProp()
                  + " value='" + prop + "'");
@@ -3191,11 +3256,12 @@ index 4750c7fcdb1..7320598d04b 100644
          if (prop.isEmpty() || "none".equals(prop)) return;
  
          for (String pair : prop.split(",")) {
-@@ -879,9 +1147,11 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+@@ -879,9 +1161,12 @@ public class GamepadRemapDialogFragment extends DialogFragment {
          String value = sb.length() > 0 ? sb.toString() : "none";
          Log.d(TAG, "saveRemaps: writing '" + value + "' to " + getRemapProp()
                  + " (mRemaps.size=" + mRemaps.size() + ")");
 +        writeBtnAxis();
++        value = GamepadTriggerTargets.forProperty(value);
          SystemProperties.set(getRemapProp(), value);
          bumpConfigVersion();
          mRemapsDisabled = false;
@@ -3829,10 +3895,10 @@ index 7bac4fe881c..6d355c9cf91 100644
              float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
 diff --git a/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTriggerTargets.java b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTriggerTargets.java
 new file mode 100644
-index 0000000..744451a
+index 0000000..42694b4
 --- /dev/null
 +++ b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTriggerTargets.java
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,460 @@
 +/*
 + * Thimsy: the gamepad pages' trigger rules (xboxpad52, plan step 10).
 + * SPDX-License-Identifier: Apache-2.0
@@ -4230,6 +4296,33 @@ index 0000000..744451a
 +        if (value == null) return "";
 +        String v = value.trim();
 +        return "none".equals(v) ? "" : v;
++    }
++
++    /** The most a system property holds, in UTF-8 bytes: SystemProperties.set throws above it. */
++    public static final int PROP_MAX_BYTES = 91;
++
++    /** Whether VALUE can be written to a property. */
++    public static boolean fitsProperty(String value) {
++        return value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= PROP_MAX_BYTES;
++    }
++
++    /** LIST as it is written: as it is, or without its last comma when only that is too much. */
++    public static String forProperty(String list) {
++        return fitsProperty(list) || !list.endsWith(",") ? list : list.substring(0, list.length() - 1);
++    }
++
++    /** REMAPS as the remap dialog writes them: "from:to," for each. */
++    public static String remapList(Map<Integer, Integer> remaps) {
++        StringBuilder sb = new StringBuilder();
++        for (Map.Entry<Integer, Integer> e : remaps.entrySet()) {
++            sb.append(e.getKey()).append(":").append(e.getValue()).append(",");
++        }
++        return sb.toString();
++    }
++
++    /** Whether the remap dialog can store REMAPS and the btn_axis list BTN_AXIS, asked before either is written. */
++    public static boolean rulesFit(Map<Integer, Integer> remaps, String btnAxis) {
++        return fitsProperty(forProperty(remapList(remaps))) && fitsProperty(normalized(btnAxis));
 +    }
 +
 +    /** The btn_axis rules of BTN_AXIS that drive a trigger axis (ABS_BRAKE / ABS_GAS): {btn, axis} each. */
@@ -9056,10 +9149,10 @@ index be27109..1c82e05 100644
          int version = SystemProperties.getInt(PROP_CONFIG_VERSION, 0);
 diff --git a/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadTriggerTargets.java b/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadTriggerTargets.java
 new file mode 100644
-index 0000000..f765448
+index 0000000..28a832d
 --- /dev/null
 +++ b/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadTriggerTargets.java
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,460 @@
 +/*
 + * Thimsy: the gamepad pages' trigger rules (xboxpad52, plan step 10).
 + * SPDX-License-Identifier: Apache-2.0
@@ -9457,6 +9550,33 @@ index 0000000..f765448
 +        if (value == null) return "";
 +        String v = value.trim();
 +        return "none".equals(v) ? "" : v;
++    }
++
++    /** The most a system property holds, in UTF-8 bytes: SystemProperties.set throws above it. */
++    public static final int PROP_MAX_BYTES = 91;
++
++    /** Whether VALUE can be written to a property. */
++    public static boolean fitsProperty(String value) {
++        return value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= PROP_MAX_BYTES;
++    }
++
++    /** LIST as it is written: as it is, or without its last comma when only that is too much. */
++    public static String forProperty(String list) {
++        return fitsProperty(list) || !list.endsWith(",") ? list : list.substring(0, list.length() - 1);
++    }
++
++    /** REMAPS as the remap dialog writes them: "from:to," for each. */
++    public static String remapList(Map<Integer, Integer> remaps) {
++        StringBuilder sb = new StringBuilder();
++        for (Map.Entry<Integer, Integer> e : remaps.entrySet()) {
++            sb.append(e.getKey()).append(":").append(e.getValue()).append(",");
++        }
++        return sb.toString();
++    }
++
++    /** Whether the remap dialog can store REMAPS and the btn_axis list BTN_AXIS, asked before either is written. */
++    public static boolean rulesFit(Map<Integer, Integer> remaps, String btnAxis) {
++        return fitsProperty(forProperty(remapList(remaps))) && fitsProperty(normalized(btnAxis));
 +    }
 +
 +    /** The btn_axis rules of BTN_AXIS that drive a trigger axis (ABS_BRAKE / ABS_GAS): {btn, axis} each. */

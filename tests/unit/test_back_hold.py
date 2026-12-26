@@ -8,6 +8,7 @@ before the ESC), the Back that is let go not going Back, Nano's go_home / home_a
 fallback after an unanswered request.
 """
 import os
+import re
 import tempfile
 
 from tests import util
@@ -65,14 +66,16 @@ class BackHoldPlan(util.TestCase):
                                        "com.android.server.policy.BackHoldCheck", *args]))
         return proc.stdout.strip()
 
-    def plan(self, main="-", panel="-", launched=0, launch="-", keep="-", drawn="-", start=0, now=0):
+    def plan(self, main="-", panel="-", launched=0, launch="-", keep="-", drawn="-", start=0, now=0,
+             escsent="-"):
         out = self.run_check("plan", f"main={main}", f"panel={panel}", f"launched={launched}",
                              f"launch={launch}", f"keep={keep}", f"drawn={drawn}",
-                             f"start={start}", f"now={now}")
+                             f"start={start}", f"now={now}", f"escsent={escsent}")
         fields = dict(f.split("=", 1) for f in out.split(" "))
         steps = [int(x) for x in fields["steps"].strip("[]").split(",") if x]
         return {"esc": fields["esc"], "stop": [x for x in fields["stop"].split(",") if x],
-                "keep": [x for x in fields["keep"].split(",") if x], "steps": steps}
+                "keep": [x for x in fields["keep"].split(",") if x], "steps": steps,
+                "saving": [x for x in fields["saving"].split(",") if x]}
 
     def test_retroarch_saves_and_quits_on_esc_after_nano_is_raised(self):
         p = self.plan(main=RA, launched=1, launch=RA)
@@ -194,6 +197,94 @@ class BackHoldPlan(util.TestCase):
         self.assertEqual(self.run_check("esccheck", "5000", "9000"), "false")   # a game was launched since
         self.assertEqual(self.run_check("esccheck", "-", "9000"), "false")
 
+    # ---- androidkeep (2026-12-26): the hard recovery never stops the app that got this hold's ESC ----
+
+    def recovered(self, p, tops, keep="-"):
+        """The packages of TOPS the hard recovery stops after the plan P."""
+        saving = ",".join(p["saving"]) or "-"
+        return [t for t in tops if self.run_check("recover", t, saving, keep) == "true"]
+
+    def test_recovery_leaves_the_game_the_plan_sent_the_esc(self):
+        p = self.plan(main=RA, launched=1, launch=RA, drawn=RA, start=100000, now=900000)
+        self.assertEqual(p["saving"], [RA])
+        self.assertEqual(self.recovered(p, [RA]), [])
+
+    def test_recovery_leaves_the_game_the_half_second_press_sent_the_esc(self):
+        # Something else is on top at 3 s and Nano did not launch the game: the plan does not see it.
+        p = self.plan(main=BRAVE, launched=0, escsent=RA)
+        self.assertEqual((p["esc"], p["saving"]), ("", [RA]))
+        self.assertEqual(self.recovered(p, [RA, BRAVE]), [BRAVE])
+        # The plan's own game: one entry.
+        self.assertEqual(self.plan(main=RA, launched=1, launch=RA, escsent=RA)["saving"], [RA])
+
+    def test_recovery_still_stops_a_game_that_never_drew_a_window(self):
+        p = self.plan(main=RA, launched=1, launch=RA, start=100000, now=125000, escsent=RA)
+        self.assertEqual((p["stop"], p["saving"]), ([RA], []))
+        self.assertEqual(self.recovered(p, [RA]), [RA])
+
+    def test_recovery_still_stops_every_other_app(self):
+        p = self.plan(main=PSP, launched=1, launch=PSP)
+        self.assertEqual(p["saving"], [])
+        self.assertEqual(self.recovered(p, [PSP]), [PSP])
+
+    def test_recovery_on_two_screens_spares_only_the_saving_game(self):
+        p = self.plan(main=RA, panel=BRAVE, launched=1, launch=RA)
+        self.assertEqual(self.recovered(p, [RA, BRAVE]), [BRAVE])
+        self.assertEqual(self.recovered(p, [BRAVE, RA]), [BRAVE])
+        self.assertEqual(self.recovered(p, [RA, BRAVE], keep=BRAVE), [])
+
+    def test_recovery_stops_the_second_retroarch_which_got_no_esc(self):
+        p = self.plan(main=RA, panel="com.retroarch", launched=1, launch=RA)
+        self.assertEqual(p["saving"], [RA])
+        self.assertEqual(self.recovered(p, [RA, "com.retroarch"]), ["com.retroarch"])
+
+    def test_recovery_never_stops_the_system_or_a_failed_query(self):
+        p = self.plan(main=RA, launched=1, launch=RA)
+        self.assertEqual(self.recovered(p, ["-", "android", "com.android.systemui"]), [])
+
+    def test_launch_signals_stay_only_while_the_launched_game_is_saving(self):
+        for launched, app, saving, want in (("1", RA, RA, "true"), ("0", RA, RA, "false"), ("1", PSP, RA, "false"),
+                                            ("1", "-", RA, "false"), ("1", RA, "-", "false")):
+            self.assertEqual(self.run_check("launchsaving", launched, app, saving), want, (launched, app, saving))
+
+    def record(self, newer=0, running=1, answered=0, cold_home=0, sent=10500, now=16500):
+        return self.run_check("record", *(str(x) for x in (newer, running, answered, cold_home, sent, now)))
+
+    # ThimsyBackHold.RECORD_*
+    DONE, WAIT, SET, STOP = "0", "1", "2", "3"
+
+    def test_a_spared_game_is_recorded_again_once_nano_is_up(self):
+        self.assertEqual(self.record(), self.WAIT)                       # the overlay hangs or is still starting
+        self.assertEqual(self.record(answered=1), self.SET)              # up, before or after the recovery's writes
+        self.assertEqual(self.record(answered=1, now=90000), self.SET)   # a slow save behind Nano is never cut
+        self.assertEqual(self.record(running=0), self.DONE)              # it saved and quit
+        self.assertEqual(self.record(running=0, answered=1), self.DONE)
+
+    def test_a_spared_game_that_keeps_nano_away_is_stopped_ten_seconds_after_the_esc(self):
+        self.assertEqual(self.record(now=20499), self.WAIT)
+        self.assertEqual(self.record(now=20500), self.STOP)
+        # From the ESC, not from the recovery: sent at 3.3 s of the hold instead of 0.5 s, it has longer.
+        self.assertEqual(self.record(sent=13300, now=20500), self.WAIT)
+        self.assertEqual(self.record(sent=13300, now=23300), self.STOP)
+        self.assertEqual(self.record(running=0, now=20500), self.DONE)   # gone in time (also: the 10 s hold ended it)
+
+    def test_a_launch_since_the_recovery_ends_the_look(self):
+        for answered in (0, 1):
+            for now in (16500, 20500):
+                self.assertEqual(self.record(newer=1, answered=answered, now=now), self.DONE, (answered, now))
+
+    def test_no_save_is_cut_behind_the_cold_boot_home(self):
+        self.assertEqual(self.record(cold_home=1), self.WAIT)   # it may be a stray one, about to exit
+        self.assertEqual(self.record(cold_home=1, now=20500), self.DONE)
+
+    def test_an_esc_counts_only_for_the_hold_it_was_sent_in(self):
+        self.assertEqual(self.run_check("escofhold", "10500", "10000", "13000"), "true")
+        self.assertEqual(self.run_check("escofhold", "10000", "10000", "13000"), "true")
+        self.assertEqual(self.run_check("escofhold", "9000", "10000", "13000"), "false")    # an earlier press's
+        self.assertEqual(self.run_check("escofhold", "10500", "10000", "22499"), "true")
+        self.assertEqual(self.run_check("escofhold", "10500", "10000", "22500"), "false")   # 12 s old
+        self.assertEqual(self.run_check("escofhold", "-1000000", "0", "5000"), "false")     # none sent yet
+
 
 
 class BackHoldWiring(util.TestCase):
@@ -279,7 +370,7 @@ class BackHoldWiring(util.TestCase):
         # The plan's own ESC counts as sent, so a later stage of the same hold skips its own.
         self.assertIn("triggerVirtualKeypress(KeyEvent.KEYCODE_ESCAPE);\n"
                       "                        // Got through (the gate is open): a later stage of the same hold skips its own.\n"
-                      "                        mNanoEscSentMs = android.os.SystemClock.elapsedRealtime();", pm)
+                      "                        mNanoEscSentMs = android.os.SystemClock.uptimeMillis();", pm)
         self.assertIn("nanoStopPackage(fgApp)", stop)
         self.assertIn("ThimsyBackHold.isNever(fgApp)", stop)   # never the system's package
 
@@ -303,6 +394,117 @@ class BackHoldWiring(util.TestCase):
         self.assertIn("sys.gammaos.nano.home_ack", raise_)
         # Another key down while Back is held cancels the 3 s hold.
         self.assertIn("nanoBackHoldCancel();", pm)
+
+    def test_recovery_spares_the_app_that_was_sent_the_esc(self):
+        pm = self.pm()
+        # Both places that send the ESC note the app beside the time; the hold reads them before the plan.
+        long_press = arrangement.block(pm, "    private void backLongPress()", "nanoStopAppToHome(fgApp);")
+        self.assertIn("mNanoEscSentPkg = fgApp;\n                    mNanoEscSentMs =", long_press)
+        body = self.go_home()
+        self.assertIn("mNanoEscSentPkg = plan.escPkg;\n                        triggerVirtualKeypress(", body)
+        self.assertLess(body.index("s.nowMs ="), body.index("s.escSentPkg = mNanoEscSentPkg;"))
+        self.assertLess(body.index("s.escSentPkg = mNanoEscSentPkg;"), body.index("ThimsyBackHold.plan("))
+        # The list goes along with both checks, and the recovery's one stop asks the rule.
+        self.assertIn("nanoBackHoldVerify(watchSeq, 0, plan.saving)", body)
+        verify = arrangement.block(pm, "    private void nanoBackHoldVerify(", "\n    // After a recovery")
+        self.assertIn("nanoBackHoldVerify(again, next, saving)", verify)
+        self.assertEqual(verify.count("nanoStopPackage("), 1)
+        self.assertIn("if (ThimsyBackHold.recoverStops(pkg, saving, this::nanoBackHoldKeeps)) nanoStopPackage(pkg);",
+                      verify)
+        # Nano is raised whatever was spared.
+        self.assertLess(verify.index("ThimsyBackHold.recoverStops("), verify.index("final long last = nanoBackHoldRaise();"))
+
+    def test_recovery_clears_the_launch_signals_of_a_saving_game_too(self):
+        # An overlay that comes up with app_launched 1 shows its menu over the app, not as the home; init clears
+        # it only for a stopped overlay, and a crashed one is "restarting". Before the raise, so that no
+        # overlay reads the request and the old record.
+        verify = arrangement.block(self.pm(), "    private void nanoBackHoldVerify(", "\n    // After a recovery")
+        recover = verify[verify.index("FALLBACK_RECOVER"):]
+        for prop, val in (("app_launched", "0"), ("win_drawn_pkg", ""), ("launch_start_ms", ""), ("launch_app", "")):
+            # At the branch's own indent: under no condition.
+            line = '\n            android.os.SystemProperties.set("sys.gammaos.nano.%s", "%s");' % (prop, val)
+            self.assertIn(line, recover)
+            self.assertLess(recover.index(line), recover.index("nanoStopPackage(pkg)"), prop)
+            self.assertLess(recover.index(line), recover.index("final long last = nanoBackHoldRaise();"), prop)
+        # What the 10 s hold ends the game by while the record is cleared.
+        self.assertLess(recover.index("mNanoBackHoldLeft = saving;"), recover.index("app_launched"))
+        overlay = util.slurp(os.path.join(util.ROOT, "nano/NanoMenuOverlay.cpp"), text=True)
+        show = arrangement.block(overlay, "void NanoMenu::overlayShow() {", "\n}\n")
+        self.assertIn('bool appBehind = property_get_bool("sys.gammaos.nano.app_launched", false) ||', show)
+
+    def test_recovery_puts_the_record_of_a_spared_game_back(self):
+        # Without it the next game picked starts into the old process: Nano's launch closes the old app only
+        # while app_launched is 1 and launch_app names it (useLaunchedApp).
+        pm = self.pm()
+        verify = arrangement.block(pm, "    private void nanoBackHoldVerify(", "\n    // After a recovery")
+        sched = verify.index("nanoBackHoldRecord(saving, begun, escMs, last), ThimsyBackHold.RECORD_MS")
+        self.assertLess(verify.index("final long last = nanoBackHoldRaise();"), sched)
+        record = arrangement.block(pm, "    private void nanoBackHoldRecord(", "\n    // Whether a process of PKG")
+        self.assertIn("ThimsyBackHold.recordStep(", record)
+        # The app first: its death looks for both (handleAppDiedLocked). One that ended meanwhile is taken out.
+        app = record.index('SystemProperties.set("sys.gammaos.nano.launch_app", running);')
+        launched = record.index('SystemProperties.set("sys.gammaos.nano.app_launched", "1");')
+        self.assertLess(app, launched)
+        self.assertLess(launched, record.index("if (!nanoHasProcess(running)) {"))
+        # Nano is up once it answered the recovery's request or a later one. A restarted overlay ignores what
+        # was asked before its start (firstLook), so each look that waits asks again.
+        self.assertIn('ThimsyBackHold.nanoUp(asked, nanoProp("sys.gammaos.nano.home_ack"))', record)
+        wait = arrangement.block(record, "RECORD_WAIT) {", "RECORD_SET")
+        self.assertIn("nanoOverlayHomeActive()) nanoBackHoldRaise();", wait)
+        self.assertIn("nanoBackHoldRecord(saving, begun, escMs, asked)", wait)
+        # The answer comes after the menu has become the home, so the record cannot put it over the game.
+        overlay = util.slurp(os.path.join(util.ROOT, "nano/NanoMenuOverlay.cpp"), text=True)
+        self.assertIn('overlayStayAsLauncher("Back held");',
+                      arrangement.block(overlay, "void NanoMenu::overlayGoToLauncher() {", "\n}\n"))
+        self.assertIn("mOverlayWallpaper = true;",
+                      arrangement.block(overlay, "void NanoMenu::overlayStayAsLauncher(", "\n}\n"))
+
+    def test_the_time_of_a_spared_game_counts_from_its_esc(self):
+        pm = self.pm()
+        verify = arrangement.block(pm, "    private void nanoBackHoldVerify(", "\n    // After a recovery")
+        self.assertIn("final long escMs = mNanoEscSentMs;", verify)
+        record = arrangement.block(pm, "    private void nanoBackHoldRecord(", "\n    // Whether a process of PKG")
+        # Any launch since: the overlay marks its own first; a named app covers the cold-boot home's.
+        self.assertIn('ThimsyBackHold.escCheckStillCurrent(begun, nanoProp("sys.gammaos.nano.launch_begun"))', record)
+        self.assertIn('|| !nanoProp("sys.gammaos.nano.launch_app").isEmpty()', record)
+        # Stopped (not a kept app), and only then is Nano raised again.
+        stop = record[record.index("ThimsyBackHold.RECORD_STOP"):]
+        self.assertIn("ThimsyBackHold.recoverStops(pkg, java.util.Collections.emptyList(), this::nanoBackHoldKeeps)", stop)
+        self.assertLess(stop.index("nanoStopPackage(pkg);"), stop.index("nanoBackHoldRaise();"))
+        # The same time a save gets when another game is launched over it.
+        helper = arrangement.new_file(self.patch, HELPER_REL)
+        guard = util.slurp(os.path.join(util.ROOT, "nano/NanoLaunchGuard.h"), text=True)
+        self.assertIn("static final long SAVE_MS = 10000;", helper)
+        self.assertIn("constexpr int kEscWaitMs = 10000;", guard)
+
+    def test_time_asleep_does_not_count_against_a_save(self):
+        # Power tapped during the save: elapsedRealtime runs on while the console sleeps, and the first look
+        # after waking would stop the game in the middle of it. The handler's own delays are uptime too.
+        pm = self.pm()
+        up = "android.os.SystemClock.uptimeMillis()"
+        for field, count in (("mNanoEscSentMs", 2), ("mNanoBackHoldDownMs", 1)):
+            self.assertEqual(re.findall(r"(?<!long )\b%s = ([^;]+);" % field, pm), [up] * count, field)
+        # The times they are compared with; launch_start_ms, which Nano writes, stays elapsed realtime.
+        ours = re.findall(r"escOfThisHold\(mNanoEscSentMs, mNanoBackHoldDownMs,\s*([\w.]+\(\))\)", pm)
+        self.assertEqual(ours, [up] * 2)
+        self.assertEqual(pm.count("escOfThisHold("), 2)
+        self.assertIn("coldHome, escMs, %s);" % up, pm)
+
+    def test_ten_second_hold_still_ends_a_game_the_recovery_left(self):
+        pm = self.pm()
+        # After the check that the key is still held, before the usual end of the launched app.
+        ten = pm.index("nanoBackHoldStopLeft();   // an app the 3 s hold's recovery left to its save")
+        self.assertLess(pm.index("!nanoAnyPhysicallyHeld(nanoKeys().emergency)"), ten)
+        self.assertLess(ten, pm.index("// Trigger if app is launched OR if drop_input is stuck"))
+        verify = arrangement.block(pm, "    private void nanoBackHoldVerify(", "\n    // After the ESC")
+        self.assertIn("mNanoBackHoldLeft = saving;", verify)
+        left = arrangement.block(pm, "    private void nanoBackHoldStopLeft() {", "\n    }\n")
+        self.assertIn("ThimsyBackHold.launchIsSaving(", left)   # the launched one: nanoKillAppAndRestart's
+        self.assertLess(left.index('"sys.gammaos.nano.launch_app", ""'), left.index("nanoStopPackage(pkg);"))
+        self.assertLess(left.index("nanoStopPackage(pkg);"), left.index("nanoRaiseOverlayHome();"))
+        # A new press forgets it.
+        arm = arrangement.block(pm, "    private void nanoBackHoldKey(", "\n    private final Runnable mNanoBackHoldRunnable")
+        self.assertIn("mNanoBackHoldLeft = java.util.Collections.emptyList();", arm)
 
     def test_request_and_answer_names_match_nano(self):
         pm = self.pm()
