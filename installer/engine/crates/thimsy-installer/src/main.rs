@@ -123,7 +123,7 @@ enum Cmd {
     /// Unisoc T820 unlock prompts through the plug-in sequence over the
     /// same USB driver as flashing, and erases the device: it needs
     /// --consent-erase, --identity, --lock-state locked, --workspace and
-    /// --component-dir (the folder holding the external unlock tool).
+    /// --component-dir (the UnlockBootloader folder holding the external unlock tool).
     Unlock {
         #[arg(long)]
         device: String,

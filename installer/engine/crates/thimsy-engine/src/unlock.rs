@@ -225,6 +225,21 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
         .as_ref()
         .expect("catalog validation requires a component for spd-t820");
     let exe_name = format!("{}{}", c.file, opts.host.exe_suffix());
+    if opts.component_dir.is_none() && c.sha256.is_none() {
+        // Unpinned means user-supplied only. Refuse before looking in
+        // the tools folder: the installer's own flashing spd_dump
+        // lives there under the same name and must never be mistaken
+        // for the unlock package's copy.
+        return Err(EngineError::new(
+            Code::UnlockComponentMissing,
+            format!(
+                "the {} unlock tool ({exe_name}) isn't bundled with this installer yet, and no folder holding it was chosen; nothing was erased",
+                d.name
+            ),
+        )
+        .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
+        .into());
+    }
     let (exe, dir, user_supplied) = match &opts.component_dir {
         Some(dir) => (dir.join(&exe_name), dir.clone(), true),
         None => match tools::locate(&c.file) {
@@ -797,6 +812,13 @@ mod tests {
         let r = unlock(&cat, &o, &rep()).unwrap();
         assert_eq!(r.outcome, "already_unlocked");
         assert!(r.commands.is_empty());
+        // No folder chosen and nothing pinned: guided refusal, even
+        // though the installer's own flashing spd_dump shares the name.
+        let mut o = opts(dir.path());
+        o.component_dir = None;
+        let e = unlock(&cat, &o, &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::UnlockComponentMissing);
+        assert!(e.to_string().contains("no folder"), "{e}");
         // Missing component folder contents: guided refusal, not a crash.
         let mut o = opts(dir.path());
         o.component_dir = Some(dir.path().join("empty"));
