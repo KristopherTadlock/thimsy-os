@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
             break;
         }
     }
-    agent.released();   // sys.thimsy.btagent.ready goes, so Nano asks it nothing more
+    agent.stop();   // a pairing under way fails, and sys.thimsy.btagent.ready goes: Nano asks nothing more
     bus->setAgent(nullptr);
     bus->setMedia(nullptr);
     store->stopWatching();

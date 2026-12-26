@@ -50,6 +50,8 @@ kinds of request:
    the other device is shown through `sys.gammaos.bt.passkey` and `pk_variant`. This is the
    protocol gammaos-net speaks on Android, so the wizard is unchanged. When the pairing ends the
    agent writes `sys.thimsy.bt.pair_result`, and Nano trusts and connects the device as before.
+   An agent that ends first (Bluetooth switched off) writes `<seq> error:Stopped`; for one that was
+   killed, the next agent does. Nano waits for the result and starts no other pairing meanwhile.
    The device is looked for on every controller, one it is not paired with yet first: with a USB
    stick beside the built-in controller, `bluetoothctl` scans with the one BlueZ lists first, which
    is the one that came last.

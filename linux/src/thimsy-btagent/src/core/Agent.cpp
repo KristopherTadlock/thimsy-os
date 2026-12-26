@@ -16,6 +16,9 @@ namespace btagent {
 
 namespace {
 
+// pair_result's reason when the agent ends before the pairing does.
+constexpr const char* kStopped = "Stopped";
+
 // The keys the agent watches, in the order a change is handled.
 const char* const kWatched[] = {keys::kPairCmd, keys::kPairReply, keys::kInboundOpen, keys::kInboundReply,
                                 keys::kResume, keys::kPowerState};
@@ -56,6 +59,10 @@ void Agent::start() {
     if (!keys_.get(keys::kInbound).empty()) setKey(keys::kInbound, "");
     if (!seen_[keys::kInboundReply].empty()) setKey(keys::kInboundReply, "");
     clearPasskey();
+    uint64_t seq = 0;
+    std::string state;
+    if (splitSeq(keys_.get(keys::kPairResult), &seq, &state) && state == "pairing")
+        setKey(keys::kPairResult, std::to_string(seq) + " error:" + kStopped);
     // Not the default agent until BlueZ says so (a previous agent may have died with it set).
     if (!keys_.get(keys::kReady).empty()) setKey(keys::kReady, "");
 }
@@ -296,6 +303,11 @@ void Agent::released() {
     if (pending_.active) clearPending();
     dropAccepted();
     setRegistered(false);
+}
+
+void Agent::stop() {
+    if (pairing_.active) pairDone(pairing_.path, false, kStopped);
+    released();
 }
 
 void Agent::keysChanged() {
