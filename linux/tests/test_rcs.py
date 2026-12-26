@@ -5480,7 +5480,7 @@ class TestPostBuild(unittest.TestCase):
                 out[k] = v
         return out
 
-    def test_a_release_tier_with_a_getty_or_root_login_stops(self) -> None:
+    def test_a_release_tier_with_a_getty_root_login_or_the_developer_tools_stops(self) -> None:
         """What Buildroot's .config really has, not the fragments (defconfig.py --check): its default
         is a getty, which would make a release ro.thimsy.build.type=dev, with SSH on at boot."""
         target = self.tmp / "target"
@@ -5491,6 +5491,9 @@ class TestPostBuild(unittest.TestCase):
         for flavour, extra, args, ok in (
                 ("RELEASE", "BR2_TARGET_GENERIC_GETTY=y\n", ("tier", "v8_2"), False),
                 ("RELEASE", "BR2_TARGET_ENABLE_ROOT_LOGIN=y\n", ("tier", "v8_2"), False),
+                ("RELEASE", "BR2_PACKAGE_THIMSY_DEVTOOLS=y\n", ("tier", "v8_2"), False),
+                ("DEV", "BR2_PACKAGE_THIMSY_DEVTOOLS=y\n", ("tier", "v8_2"), True),
+                ("RELEASE", "# BR2_PACKAGE_THIMSY_DEVTOOLS is not set\n", ("tier", "v8_2"), True),
                 ("RELEASE", "", ("tier", "v8_2"), True),
                 ("DEV", "BR2_TARGET_GENERIC_GETTY=y\n", ("tier", "v8_2"), True),
                 ("RELEASE", "BR2_TARGET_GENERIC_GETTY=y\n", ("hw", "rk3566", "--family=rk3566"), True)):
