@@ -143,6 +143,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A controller plugged in during a game (R-333, Linux).** Start with a USB controller plugged in, then unplug it and plug it in again in a game: the game lists only Thimsy's controllers.
+- [ ] **A global shader costs no wake-ups (R-334, Linux).** Shader on, game running, menu closed, Black Frame Insertion and Follow Screen off: `voluntary_ctxt_switches` of the hook's thread rises by about 1 a second at most. In the Quick Menu over a paused game a shader's slider is as smooth as before, and a new preset appears by itself.
+- [ ] **GammaShader made again during a game (R-334, Linux).** Delete it over File Transfer, then change a custom preset's slider: the picture follows within about a second.
 - [ ] **Another game while the card is busy (R-330, Linux).** RG ARC: during a large copy to the card, save in a RetroArch game, start another game from the Quick Menu, then open the first again: the save is there. The same with PPSSPP.
 - [ ] **Restore Default Settings on a full data partition (R-331, Linux).** Fill the data partition, then Restore Default Settings, Yes: it restarts into the setup wizard, and the games are still there.
 - [ ] **File Transfer after a start with the cable in (R-332, Cube).** USB debugging off, PC cable in, restart: the log shows "MTP host kept" (today probably "MTP host bind failed"). Leave it idle for 40 minutes or more: Explorer still browses, and a copy still works.
