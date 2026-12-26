@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "ロック解除ツールのフォルダー",
-  "unlockComponentBody": "ロック解除ツール自体は公開アップストリームのもので、まだ同梱されていません。それが入ったフォルダー (spd_dump-unlock) を選んでください。インストーラーはそのコピーだけを書き込み用ドライバーで実行します。",
+  "unlockComponentTitle": "UnlockBootloader フォルダー",
+  "unlockComponentBody": "ロック解除ツールは公開アップストリームのもので、まだ同梱されていません。そのパッケージの UnlockBootloader フォルダー（spd_dump とそのペイロードファイルが入っています）を選んでください。インストーラーはそのコピーだけを書き込み用ドライバーで実行します。",
   "unlockConsentErase": "ロック解除で私の {device} が消去され、起動のたびに警告が表示されることを理解しています",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "画面を確認",
-  "unlockVerifyBody": "ロック解除ツールは終了しましたが、インストーラーは解除信号を確認できませんでした。画面に INFO: LOCK FLAG IS: UNLOCK!!! と表示される場合のみ続行してください。",
+  "unlockVerifyBody": "ロック解除ツールは終了しましたが、インストーラーは解除信号を自ら確認できませんでした。デバイスは再起動します。充電画面が表示されたら電源を入れてください。消去を求められたら、音量ボタンで消去を選び、Power で確定してください。その後、画面に INFO: LOCK FLAG IS: UNLOCK!!! と表示される場合のみ続行してください。",
   "errTitleUnlockConsentMissing": "消去が確認されていません",
   "errTitleUnlockDriverConflict": "USB ドライバーの競合",
   "errTitleUnlockComponentMissing": "ロック解除ツールが見つかりません",

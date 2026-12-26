@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Dossier de l'outil de déverrouillage",
-  "unlockComponentBody": "L'outil de déverrouillage lui-même provient de son amont public et n'est pas encore inclus. Choisissez le dossier qui le contient (spd_dump-unlock) ; l'installateur n'exécute que cette copie, via le pilote de flash.",
+  "unlockComponentTitle": "Dossier UnlockBootloader",
+  "unlockComponentBody": "L'outil de déverrouillage provient de son amont public et n'est pas encore inclus. Choisissez le dossier UnlockBootloader de ce paquet (il contient spd_dump et ses fichiers payload) ; l'installateur n'exécute que cette copie, via le pilote de flash.",
   "unlockConsentErase": "Je comprends que le déverrouillage efface mon {device} et qu'il affichera un avertissement à chaque démarrage",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Vérifiez l'écran",
-  "unlockVerifyBody": "L'outil de déverrouillage a terminé, mais l'installateur n'a pas pu voir le signal de déverrouillage. Continuez seulement si l'écran affiche INFO: LOCK FLAG IS: UNLOCK!!!",
+  "unlockVerifyBody": "L'outil de déverrouillage a terminé, mais l'installateur n'a pas pu voir le signal de déverrouillage lui-même. L'appareil va redémarrer — s'il affiche l'écran de charge, allumez-le ; lorsqu'il demande l'effacement, utilisez les boutons de volume pour choisir l'effacement et Power pour confirmer. Continuez seulement si l'écran affiche ensuite INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Effacement non confirmé",
   "errTitleUnlockDriverConflict": "Conflit de pilote USB",
   "errTitleUnlockComponentMissing": "Outil de déverrouillage introuvable",

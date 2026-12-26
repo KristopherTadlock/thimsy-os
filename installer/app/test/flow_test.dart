@@ -356,12 +356,20 @@ void main() {
     expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNull);
     await tap(tester, key('unlock-consent-erase'));
     expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNull);
-    await tester.enterText(key('unlock-component-dir'), r'C:\unlock-tool');
+    await tester.enterText(
+      key('unlock-component-dir'),
+      r'C:\UnisocTools\UnlockBootloader',
+    );
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNotNull);
     await tap(tester, key('run-unlock'));
     expect(engine.calls, contains('unlock anbernic-rg-cube'));
-    expect(find.text('Unlocked'), findsOneWidget);
+    // The real tool prints no lock-flag signal: the reboot/wipe/check
+    // steps show, and proceeding waits for the user's confirmation.
+    expect(find.textContaining('charging screen'), findsOneWidget);
+    expect(find.textContaining('volume buttons to choose wipe'), findsOneWidget);
+    expect(s.canProceed(WizardStep.unlock), isFalse);
+    await tap(tester, key('unlock-confirm'));
     expect(s.canProceed(WizardStep.unlock), isTrue);
     await next(tester);
     expect(s.step, WizardStep.review);

@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Map van ontgrendeltool",
-  "unlockComponentBody": "De ontgrendeltool zelf komt van de openbare upstream en is nog niet ingebouwd. Kies de map waarin deze staat (spd_dump-unlock); het installatieprogramma voert alleen die kopie uit, via de flashdriver.",
+  "unlockComponentTitle": "UnlockBootloader-map",
+  "unlockComponentBody": "De ontgrendeltool komt van de openbare upstream en is nog niet ingebouwd. Kies de UnlockBootloader-map uit dat pakket (daarin staan spd_dump en de payloadbestanden); het installatieprogramma voert alleen die kopie uit, via de flashdriver.",
   "unlockConsentErase": "Ik begrijp dat ontgrendelen mijn {device} wist en dat het bij elke start een ontgrendelwaarschuwing toont",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Controleer het scherm",
-  "unlockVerifyBody": "De ontgrendeltool is klaar, maar het installatieprogramma kon het ontgrendelsignaal niet zelf zien. Ga alleen verder als het scherm INFO: LOCK FLAG IS: UNLOCK!!! toont.",
+  "unlockVerifyBody": "De ontgrendeltool is klaar, maar het installatieprogramma kon het ontgrendelsignaal niet zelf zien. Het apparaat start opnieuw op — als het het oplaadscherm toont, zet het dan aan; wanneer het vraagt om te wissen, gebruik dan de volumeknoppen om wissen te kiezen en Power om te bevestigen. Ga alleen verder als het scherm daarna INFO: LOCK FLAG IS: UNLOCK!!! toont.",
   "errTitleUnlockConsentMissing": "Wissen niet bevestigd",
   "errTitleUnlockDriverConflict": "USB-driverconflict",
   "errTitleUnlockComponentMissing": "Ontgrendeltool niet gevonden",

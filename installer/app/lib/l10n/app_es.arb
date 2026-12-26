@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Carpeta de la herramienta de desbloqueo",
-  "unlockComponentBody": "La herramienta de desbloqueo procede de su upstream público y aún no viene incluida. Elige la carpeta que la contiene (spd_dump-unlock); el instalador ejecuta solo esa copia, con el controlador de flasheo.",
+  "unlockComponentTitle": "Carpeta UnlockBootloader",
+  "unlockComponentBody": "La herramienta de desbloqueo procede de su upstream público y aún no viene incluida. Elige la carpeta UnlockBootloader de ese paquete (contiene spd_dump y sus archivos payload); el instalador ejecuta solo esa copia, con el controlador de flasheo.",
   "unlockConsentErase": "Entiendo que desbloquear borra mi {device} y mostrará un aviso de desbloqueo en cada inicio",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Revisa la pantalla",
-  "unlockVerifyBody": "La herramienta de desbloqueo terminó, pero el instalador no pudo ver la señal de desbloqueo. Continúa solo si la pantalla muestra INFO: LOCK FLAG IS: UNLOCK!!!",
+  "unlockVerifyBody": "La herramienta de desbloqueo terminó, pero el instalador no pudo ver la señal de desbloqueo por sí mismo. El dispositivo se reiniciará — si muestra la pantalla de carga, enciéndelo; cuando pida borrar, usa los botones de volumen para elegir el borrado y Power para confirmar. Continúa solo si la pantalla muestra entonces INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Borrado no confirmado",
   "errTitleUnlockDriverConflict": "Conflicto de controlador USB",
   "errTitleUnlockComponentMissing": "Herramienta de desbloqueo no encontrada",

@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Kilit açma aracı klasörü",
-  "unlockComponentBody": "Kilit açma aracının kendisi herkese açık upstream'inden gelir ve henüz dahil değildir. Aracın bulunduğu klasörü seçin (spd_dump-unlock); yükleyici yalnızca o kopyayı flash sürücüsüyle çalıştırır.",
+  "unlockComponentTitle": "UnlockBootloader klasörü",
+  "unlockComponentBody": "Kilit açma aracı herkese açık upstream'inden gelir ve henüz dahil değildir. O paketteki UnlockBootloader klasörünü seçin (içinde spd_dump ve payload dosyaları bulunur); yükleyici yalnızca o kopyayı flash sürücüsüyle çalıştırır.",
   "unlockConsentErase": "Kilidi açmanın {device} cihazımı sileceğini ve her açılışta kilit açık uyarısı göstereceğini anlıyorum",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Ekranı kontrol edin",
-  "unlockVerifyBody": "Kilit açma aracı bitti ancak yükleyici kilit açma sinyalini kendisi göremedi. Yalnızca ekranda INFO: LOCK FLAG IS: UNLOCK!!! görünüyorsa devam edin.",
+  "unlockVerifyBody": "Kilit açma aracı bitti ancak yükleyici kilit açma sinyalini kendisi göremedi. Cihaz yeniden başlatılacak — şarj ekranını gösterirse cihazı açın; silmeyi sorduğunda, ses düğmeleriyle silmeyi seçip onaylamak için Power'a basın. Yalnızca ardından ekranda INFO: LOCK FLAG IS: UNLOCK!!! görünüyorsa devam edin.",
   "errTitleUnlockConsentMissing": "Silme onaylanmadı",
   "errTitleUnlockDriverConflict": "USB sürücü çakışması",
   "errTitleUnlockComponentMissing": "Kilit açma aracı bulunamadı",

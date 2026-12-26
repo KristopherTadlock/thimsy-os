@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Folder narzędzia odblokowania",
-  "unlockComponentBody": "Samo narzędzie odblokowania pochodzi z publicznego upstreamu i nie jest jeszcze dołączone. Wybierz folder, który je zawiera (spd_dump-unlock); instalator uruchomi tylko tę kopię, przez sterownik flashowania.",
+  "unlockComponentTitle": "Folder UnlockBootloader",
+  "unlockComponentBody": "Narzędzie odblokowania pochodzi z publicznego upstreamu i nie jest jeszcze dołączone. Wybierz folder UnlockBootloader z tego pakietu (zawiera spd_dump i jego pliki payload); instalator uruchomi tylko tę kopię, przez sterownik flashowania.",
   "unlockConsentErase": "Rozumiem, że odblokowanie kasuje mój {device} i będzie pokazywać ostrzeżenie przy każdym uruchomieniu",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Sprawdź ekran",
-  "unlockVerifyBody": "Narzędzie odblokowania zakończyło pracę, ale instalator nie mógł sam zobaczyć sygnału odblokowania. Kontynuuj tylko, jeśli ekran pokazuje INFO: LOCK FLAG IS: UNLOCK!!!",
+  "unlockVerifyBody": "Narzędzie odblokowania zakończyło pracę, ale instalator nie mógł sam zobaczyć sygnału odblokowania. Urządzenie uruchomi się ponownie — jeśli pokazuje ekran ładowania, włącz je; gdy poprosi o wymazanie, użyj przycisków głośności, aby wybrać wymazanie, i Power, aby potwierdzić. Kontynuuj tylko, jeśli ekran pokaże potem INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Kasowanie niepotwierdzone",
   "errTitleUnlockDriverConflict": "Konflikt sterownika USB",
   "errTitleUnlockComponentMissing": "Nie znaleziono narzędzia odblokowania",

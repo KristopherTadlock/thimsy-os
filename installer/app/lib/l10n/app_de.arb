@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Ordner des Entsperr-Tools",
-  "unlockComponentBody": "Das Entsperr-Tool selbst stammt aus seinem öffentlichen Upstream und ist noch nicht enthalten. Wähle den Ordner, der es enthält (spd_dump-unlock); der Installer führt nur diese Kopie aus, über den Flash-Treiber.",
+  "unlockComponentTitle": "UnlockBootloader-Ordner",
+  "unlockComponentBody": "Das Entsperr-Tool stammt aus seinem öffentlichen Upstream und ist noch nicht enthalten. Wähle den UnlockBootloader-Ordner aus diesem Paket (er enthält spd_dump und seine Payload-Dateien); der Installer führt nur diese Kopie aus, über den Flash-Treiber.",
   "unlockConsentErase": "Mir ist klar, dass das Entsperren mein {device} löscht und es bei jedem Start eine Entsperr-Warnung zeigt",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Prüfe den Bildschirm",
-  "unlockVerifyBody": "Das Entsperr-Tool ist fertig, aber der Installer konnte das Entsperr-Signal nicht selbst sehen. Fahre nur fort, wenn der Bildschirm INFO: LOCK FLAG IS: UNLOCK!!! zeigt.",
+  "unlockVerifyBody": "Das Entsperr-Tool ist fertig, aber der Installer konnte das Entsperr-Signal nicht selbst sehen. Das Gerät startet neu — wenn es den Ladebildschirm zeigt, schalte es ein; wenn es zum Löschen auffordert, wähle mit den Lautstärketasten Löschen und bestätige mit Power. Fahre nur fort, wenn der Bildschirm danach INFO: LOCK FLAG IS: UNLOCK!!! zeigt.",
   "errTitleUnlockConsentMissing": "Löschen nicht bestätigt",
   "errTitleUnlockDriverConflict": "USB-Treiberkonflikt",
   "errTitleUnlockComponentMissing": "Entsperr-Tool nicht gefunden",

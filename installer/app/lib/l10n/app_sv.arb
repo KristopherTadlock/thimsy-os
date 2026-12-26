@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Mapp för upplåsningsverktyget",
-  "unlockComponentBody": "Själva upplåsningsverktyget kommer från dess offentliga upstream och ingår inte ännu. Välj mappen som innehåller det (spd_dump-unlock); installationsprogrammet kör bara den kopian, med flash-drivrutinen.",
+  "unlockComponentTitle": "UnlockBootloader-mappen",
+  "unlockComponentBody": "Upplåsningsverktyget kommer från dess offentliga upstream och ingår inte ännu. Välj UnlockBootloader-mappen från det paketet (den innehåller spd_dump och dess payload-filer); installationsprogrammet kör bara den kopian, med flash-drivrutinen.",
   "unlockConsentErase": "Jag förstår att upplåsning raderar min {device} och att den visar en upplåsningsvarning vid varje start",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Kontrollera skärmen",
-  "unlockVerifyBody": "Upplåsningsverktyget är klart, men installationsprogrammet kunde inte se upplåsningssignalen själv. Fortsätt bara om skärmen visar INFO: LOCK FLAG IS: UNLOCK!!!",
+  "unlockVerifyBody": "Upplåsningsverktyget är klart, men installationsprogrammet kunde inte se upplåsningssignalen själv. Enheten startar om — om den visar laddningsskärmen slår du på den; när den ber om att radera använder du volymknapparna för att välja radering och Power för att bekräfta. Fortsätt bara om skärmen sedan visar INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Radering inte bekräftad",
   "errTitleUnlockDriverConflict": "USB-drivrutinskonflikt",
   "errTitleUnlockComponentMissing": "Upplåsningsverktyget hittades inte",

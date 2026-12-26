@@ -803,7 +803,7 @@ class FakeEngine extends Engine {
             id: 'unlock_prearm',
             title: 'Turn it off, then plug it in when ready',
             body:
-                'Hold the Back button and, still holding it, connect '
+                'Hold the Home/Back button and, still holding it, connect '
                 'the USB cable.',
           )
         else
@@ -813,11 +813,13 @@ class FakeEngine extends Engine {
             body: 'This confirms the unlock on the device.',
           ),
         const StageEvent('unlock', 'Unlocking'),
+        // The real SPD tool prints no lock-flag signal, so its result
+        // is unverified until the user confirms the screen.
         ResultEvent(true, {
           'type': 'result',
           'ok': true,
-          'outcome': 'unlocked',
-          'verified': true,
+          'outcome': spd ? 'unlocked_unverified' : 'unlocked',
+          'verified': !spd,
           'method': spd ? 'spd-t820' : 'fastboot',
         }),
       ],

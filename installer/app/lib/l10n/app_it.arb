@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Cartella dello strumento di sblocco",
-  "unlockComponentBody": "Lo strumento di sblocco proviene dal suo upstream pubblico e non è ancora incluso. Scegli la cartella che lo contiene (spd_dump-unlock); il programma esegue solo quella copia, tramite il driver di flashing.",
+  "unlockComponentTitle": "Cartella UnlockBootloader",
+  "unlockComponentBody": "Lo strumento di sblocco proviene dal suo upstream pubblico e non è ancora incluso. Scegli la cartella UnlockBootloader di quel pacchetto (contiene spd_dump e i suoi file payload); il programma esegue solo quella copia, tramite il driver di flashing.",
   "unlockConsentErase": "Capisco che lo sblocco cancella il mio {device} e mostrerà un avviso a ogni avvio",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Controlla lo schermo",
-  "unlockVerifyBody": "Lo strumento di sblocco ha finito, ma il programma non ha potuto vedere il segnale di sblocco. Continua solo se lo schermo mostra INFO: LOCK FLAG IS: UNLOCK!!!",
+  "unlockVerifyBody": "Lo strumento di sblocco ha finito, ma il programma non ha potuto vedere il segnale di sblocco da solo. Il dispositivo si riavvierà — se mostra la schermata di ricarica, accendilo; quando chiede di cancellare, usa i pulsanti del volume per scegliere la cancellazione e Power per confermare. Continua solo se lo schermo mostra poi INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Cancellazione non confermata",
   "errTitleUnlockDriverConflict": "Conflitto driver USB",
   "errTitleUnlockComponentMissing": "Strumento di sblocco non trovato",

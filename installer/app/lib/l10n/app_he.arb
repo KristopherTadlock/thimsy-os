@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "תיקיית כלי פתיחת הנעילה",
-  "unlockComponentBody": "כלי פתיחת הנעילה עצמו מגיע מהמקור הציבורי שלו ועדיין אינו כלול. בחר את התיקייה המכילה אותו (spd_dump-unlock); המתקין מריץ רק את העותק הזה, דרך מנהל ההתקן של הצריבה.",
+  "unlockComponentTitle": "תיקיית UnlockBootloader",
+  "unlockComponentBody": "כלי פתיחת הנעילה מגיע מהמקור הציבורי שלו ועדיין אינו כלול. בחר את תיקיית UnlockBootloader מאותה חבילה (היא מכילה את spd_dump ואת קובצי ה־payload שלו); המתקין מריץ רק את העותק הזה, דרך מנהל ההתקן של הצריבה.",
   "unlockConsentErase": "אני מבין שפתיחת הנעילה מוחקת את {device} שלי ושהוא יציג אזהרת פתיחה בכל הפעלה",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "בדוק את המסך",
-  "unlockVerifyBody": "כלי פתיחת הנעילה סיים, אבל המתקין לא יכול היה לראות את אות הפתיחה בעצמו. המשך רק אם המסך מציג INFO: LOCK FLAG IS: UNLOCK!!!",
+  "unlockVerifyBody": "כלי פתיחת הנעילה סיים, אבל המתקין לא יכול היה לראות את אות הפתיחה בעצמו. המכשיר יופעל מחדש — אם הוא מציג את מסך הטעינה, הפעל אותו; כשהוא מבקש למחוק, השתמש בלחצני עוצמת הקול כדי לבחור מחיקה וב־Power כדי לאשר. המשך רק אם המסך מציג לאחר מכן INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "המחיקה לא אושרה",
   "errTitleUnlockDriverConflict": "התנגשות מנהל התקן USB",
   "errTitleUnlockComponentMissing": "כלי פתיחת הנעילה לא נמצא",

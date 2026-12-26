@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Mappe for opplåsingsverktøy",
-  "unlockComponentBody": "Selve opplåsingsverktøyet kommer fra sin offentlige upstream og er ikke innebygd ennå. Velg mappen som inneholder det (spd_dump-unlock); installasjonsprogrammet kjører bare den kopien, med flash-driveren.",
+  "unlockComponentTitle": "UnlockBootloader-mappen",
+  "unlockComponentBody": "Opplåsingsverktøyet kommer fra sin offentlige upstream og er ikke innebygd ennå. Velg UnlockBootloader-mappen fra den pakken (den inneholder spd_dump og payload-filene); installasjonsprogrammet kjører bare den kopien, med flash-driveren.",
   "unlockConsentErase": "Jeg forstår at opplåsing sletter min {device} og at den viser en opplåsingsadvarsel ved hver oppstart",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Kontroller skjermen",
-  "unlockVerifyBody": "Opplåsingsverktøyet er ferdig, men installasjonsprogrammet kunne ikke se opplåsingssignalet selv. Fortsett bare hvis skjermen viser INFO: LOCK FLAG IS: UNLOCK!!!",
+  "unlockVerifyBody": "Opplåsingsverktøyet er ferdig, men installasjonsprogrammet kunne ikke se opplåsingssignalet selv. Enheten starter på nytt — hvis den viser ladeskjermen, slår du den på; når den ber om å slette, bruker du volumknappene til å velge sletting og Power til å bekrefte. Fortsett bare hvis skjermen deretter viser INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Sletting ikke bekreftet",
   "errTitleUnlockDriverConflict": "USB-driverkonflikt",
   "errTitleUnlockComponentMissing": "Opplåsingsverktøy ikke funnet",

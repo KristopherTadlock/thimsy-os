@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "解锁工具文件夹",
-  "unlockComponentBody": "解锁工具本身来自其公开上游，尚未随附。请选择包含它的文件夹（spd_dump-unlock）；安装程序只会通过刷机驱动运行该副本。",
+  "unlockComponentTitle": "UnlockBootloader 文件夹",
+  "unlockComponentBody": "解锁工具来自其公开上游，尚未随附。请选择该软件包中的 UnlockBootloader 文件夹（其中包含 spd_dump 及其载荷文件）；安装程序只会通过刷机驱动运行该副本。",
   "unlockConsentErase": "我了解解锁会抹除我的 {device}，且每次开机都会显示已解锁警告",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "检查屏幕",
-  "unlockVerifyBody": "解锁工具已完成，但安装程序未能自行看到解锁信号。仅当屏幕显示 INFO: LOCK FLAG IS: UNLOCK!!! 时才继续。",
+  "unlockVerifyBody": "解锁工具已完成，但安装程序未能自行看到解锁信号。设备将重新启动——如果显示充电屏幕，请开机；当它询问是否清除时，使用音量按钮选择清除，并按 Power 确认。仅当屏幕随后显示 INFO: LOCK FLAG IS: UNLOCK!!! 时才继续。",
   "errTitleUnlockConsentMissing": "未确认抹除",
   "errTitleUnlockDriverConflict": "USB 驱动冲突",
   "errTitleUnlockComponentMissing": "未找到解锁工具",

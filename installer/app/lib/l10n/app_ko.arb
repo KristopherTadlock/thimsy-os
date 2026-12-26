@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "잠금 해제 도구 폴더",
-  "unlockComponentBody": "잠금 해제 도구 자체는 공개 업스트림에서 가져오며 아직 포함되어 있지 않습니다. 도구가 있는 폴더(spd_dump-unlock)를 선택하세요. 설치 프로그램은 그 복사본만 플래싱 드라이버로 실행합니다.",
+  "unlockComponentTitle": "UnlockBootloader 폴더",
+  "unlockComponentBody": "잠금 해제 도구는 공개 업스트림에서 가져오며 아직 포함되어 있지 않습니다. 해당 패키지의 UnlockBootloader 폴더(spd_dump와 페이로드 파일이 들어 있음)를 선택하세요. 설치 프로그램은 그 복사본만 플래싱 드라이버로 실행합니다.",
   "unlockConsentErase": "잠금 해제가 제 {device}를 지우고 시작할 때마다 잠금 해제 경고가 표시됨을 이해합니다",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "화면 확인",
-  "unlockVerifyBody": "잠금 해제 도구가 끝났지만 설치 프로그램이 잠금 해제 신호를 직접 확인하지 못했습니다. 화면에 INFO: LOCK FLAG IS: UNLOCK!!!가 표시될 때만 계속하세요.",
+  "unlockVerifyBody": "잠금 해제 도구가 끝났지만 설치 프로그램이 잠금 해제 신호를 직접 확인하지 못했습니다. 기기가 재부팅됩니다. 충전 화면이 표시되면 전원을 켜세요. 삭제하겠냐고 물으면 볼륨 버튼으로 삭제를 선택하고 Power로 확인하세요. 그 후 화면에 INFO: LOCK FLAG IS: UNLOCK!!!가 표시될 때만 계속하세요.",
   "errTitleUnlockConsentMissing": "삭제가 확인되지 않음",
   "errTitleUnlockDriverConflict": "USB 드라이버 충돌",
   "errTitleUnlockComponentMissing": "잠금 해제 도구를 찾을 수 없음",

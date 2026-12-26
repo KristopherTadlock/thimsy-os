@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Lukituksen avaustyökalun kansio",
-  "unlockComponentBody": "Itse avaustyökalu tulee julkisesta upstreamistaan eikä ole vielä mukana. Valitse kansio, jossa se on (spd_dump-unlock); asennusohjelma ajaa vain sen kopion flashausajurilla.",
+  "unlockComponentTitle": "UnlockBootloader-kansio",
+  "unlockComponentBody": "Avaustyökalu tulee julkisesta upstreamistaan eikä ole vielä mukana. Valitse kyseisen paketin UnlockBootloader-kansio (siinä on spd_dump ja sen payload-tiedostot); asennusohjelma ajaa vain sen kopion flashausajurilla.",
   "unlockConsentErase": "Ymmärrän, että avaaminen tyhjentää {device}-laitteeni ja se näyttää avausvaroituksen joka käynnistyksessä",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Tarkista näyttö",
-  "unlockVerifyBody": "Avaustyökalu valmistui, mutta asennusohjelma ei nähnyt avaussignaalia itse. Jatka vain, jos näytössä lukee INFO: LOCK FLAG IS: UNLOCK!!!",
+  "unlockVerifyBody": "Avaustyökalu valmistui, mutta asennusohjelma ei nähnyt avaussignaalia itse. Laite käynnistyy uudelleen — jos se näyttää latausnäytön, käynnistä se; kun se pyytää tyhjentämään, valitse tyhjennys äänenvoimakkuuspainikkeilla ja vahvista Power-painikkeella. Jatka vain, jos näytössä lukee sen jälkeen INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Tyhjennystä ei vahvistettu",
   "errTitleUnlockDriverConflict": "USB-ajuriristiriita",
   "errTitleUnlockComponentMissing": "Avaustyökalua ei löydy",

@@ -224,8 +224,8 @@
       }
     }
   },
-  "unlockComponentTitle": "Pasta da ferramenta de desbloqueio",
-  "unlockComponentBody": "A ferramenta de desbloqueio vem do seu upstream público e ainda não está incluída. Escolha a pasta que a contém (spd_dump-unlock); o instalador executa apenas essa cópia, pelo driver de gravação.",
+  "unlockComponentTitle": "Pasta UnlockBootloader",
+  "unlockComponentBody": "A ferramenta de desbloqueio vem do seu upstream público e ainda não está incluída. Escolha a pasta UnlockBootloader desse pacote (ela contém spd_dump e os arquivos payload dele); o instalador executa apenas essa cópia, pelo driver de gravação.",
   "unlockConsentErase": "Entendo que desbloquear apaga meu {device} e ele mostrará um aviso a cada inicialização",
   "@unlockConsentErase": {
     "placeholders": {
@@ -235,7 +235,7 @@
     }
   },
   "unlockVerifyTitle": "Verifique a tela",
-  "unlockVerifyBody": "A ferramenta de desbloqueio terminou, mas o instalador não conseguiu ver o sinal de desbloqueio. Continue apenas se a tela mostrar INFO: LOCK FLAG IS: UNLOCK!!!",
+  "unlockVerifyBody": "A ferramenta de desbloqueio terminou, mas o instalador não conseguiu ver o sinal de desbloqueio por si só. O dispositivo vai reiniciar — se mostrar a tela de carregamento, ligue-o; quando pedir para apagar, use os botões de volume para escolher apagar e Power para confirmar. Continue apenas se a tela mostrar então INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Apagamento não confirmado",
   "errTitleUnlockDriverConflict": "Conflito de driver USB",
   "errTitleUnlockComponentMissing": "Ferramenta de desbloqueio não encontrada",
