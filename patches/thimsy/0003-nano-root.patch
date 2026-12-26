@@ -20013,12 +20013,14 @@ index 00000000000..b54ceb0e192
 +}  // namespace hudpark
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoI18n.cpp b/frameworks/base/cmds/gammaos-nano/NanoI18n.cpp
-index 6a63fa9519c..b1293333b1e 100644
+index 6a63fa9519c..8ad5c47f1d1 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoI18n.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoI18n.cpp
-@@ -2,59 +2,176 @@
+@@ -1,60 +1,185 @@
+ // NanoI18n - see NanoI18n.h.
  #include "NanoI18n.h"
  #include "NanoJson.h"
++#include "NanoTextDirection.h"
  
 +#include <cctype>
 +#include <cerrno>
@@ -20140,12 +20142,12 @@ index 6a63fa9519c..b1293333b1e 100644
 +        const size_t sp = conv.find(' ', i);
 +        parts.push_back(conv.substr(i, sp - i));
 +        i = sp == std::string::npos ? conv.size() : sp + 1;
-     }
++    }
 +    for (const auto& p : parts) {
 +        size_t j = 1;
 +        while (j < p.size() && isdigit((unsigned char)p[j])) j++;
 +        if (j == 1 || j >= p.size() || p[j] != '$') return conv;
-+    }
+     }
 +    std::sort(parts.begin(), parts.end());
 +    std::string out;
 +    for (const auto& p : parts) out += p + ' ';
@@ -20159,6 +20161,13 @@ index 6a63fa9519c..b1293333b1e 100644
 +    const std::string k = orderFree(conversions(key, false));
 +    if (k != orderFree(conversions(value, false))) return false;
 +    return k.empty() || orderFree(conversions(key, true)) == orderFree(conversions(value, true));
++}
++
++// Makes a language's texts the current ones (null: English), with the direction they read in.
++static void setCurrent(const std::string& code, const I18nMap* map) {
++    if (map && map->empty()) map = nullptr;
++    sI18nCur.store(map);
++    nanoSetLanguageRtl(map && (code == "ar" || code == "he"));
 +}
 +
 +static std::unique_ptr<const I18nMap> buildMap(const std::string& text) {
@@ -20175,7 +20184,7 @@ index 6a63fa9519c..b1293333b1e 100644
 +            if (kv.second.isString() && !kv.second.str.empty() && i18nFormatSafe(kv.first, kv.second.str))
 +                m->emplace(kv.first, kv.second.str);
 +        }
-     }
++    }
 +    return m;
 +}
 +
@@ -20184,10 +20193,10 @@ index 6a63fa9519c..b1293333b1e 100644
 +    // The code names a file under the two folders below: only a plain
 +    // language code may through, never a path, whoever the caller is.
 +    if (code.size() > 16 || code.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos) {
-+        sI18nCur.store(nullptr);
++        setCurrent(code, nullptr);
 +        return;
 +    }
-+    if (code == "en") { sI18nCur.store(nullptr); return; }   // English: passthrough
++    if (code == "en") { setCurrent(code, nullptr); return; }   // English: passthrough
 +    std::lock_guard<std::mutex> lk(sI18nLoadM);
 +    auto& slot = sI18nMaps[code];
 +    if (!slot) {   // nanoSetLocale runs every frame on the language picker's preview: read each file once
@@ -20201,18 +20210,18 @@ index 6a63fa9519c..b1293333b1e 100644
 +            if (!i18nReadFile(path, &text)) text.clear();
 +        }
 +        slot = buildMap(text);
-+    }
-+    sI18nCur.store(slot->empty() ? nullptr : slot.get());
+     }
++    setCurrent(code, slot.get());
 +}
 +
 +void i18nLoadFromText(const char* localeCode, const std::string& jsonText) {
 +    const std::string code = (localeCode && localeCode[0]) ? localeCode : "en";
-+    if (code == "en") { sI18nCur.store(nullptr); return; }
++    if (code == "en") { setCurrent(code, nullptr); return; }
 +    std::lock_guard<std::mutex> lk(sI18nLoadM);
 +    auto& slot = sI18nMaps[code];
 +    if (slot) sI18nRetired.push_back(std::move(slot));
 +    slot = buildMap(jsonText);
-+    sI18nCur.store(slot->empty() ? nullptr : slot.get());
++    setCurrent(code, slot.get());
  }
  
  const char* trDyn(const char* english) {
@@ -30872,7 +30881,7 @@ index dcd7bbaf475..3a788277979 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..579574f2717 100644
+index 88e7cae6699..9fff0615a8d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -36079,7 +36088,7 @@ index 88e7cae6699..579574f2717 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +7536,9 @@ private:
+@@ -5239,12 +7536,14 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -36090,6 +36099,13 @@ index 88e7cae6699..579574f2717 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
+-    // OSK typing feeds it unbounded user text.
+-    std::unordered_map<std::string, std::string> mBidiCache;
++    // OSK typing feeds it unbounded user text. [1] is for an Arabic or Hebrew Nano.
++    std::unordered_map<std::string, std::string> mBidiCache[2];
+ 
+     // Text shader (per-vertex color for emoji support)
+     GLuint mTextProgram;
 @@ -5252,7 +7551,7 @@ private:
      GLint  mTextLocTexCoord;
      GLint  mTextLocColor;
@@ -41923,7 +41939,7 @@ index d7a8e265ed8..1b4e94d11bb 100644
      }
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
-index 2d621760914..f2cc121a60f 100644
+index 2d621760914..8761ed537b8 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
 @@ -11,21 +11,40 @@
@@ -42737,7 +42753,7 @@ index 2d621760914..f2cc121a60f 100644
          out.push_back({"up/down", "choose"});
          out.push_back({"b", "back"});
      } else {
-@@ -632,196 +946,678 @@ void NanoMenu::esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::
+@@ -632,196 +946,679 @@ void NanoMenu::esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::
  
  // ------------------------------------------------------------------ downloader
  
@@ -43399,7 +43415,8 @@ index 2d621760914..f2cc121a60f 100644
 +            }
 +            if (cut > 0) loc = "..." + loc.substr(cut);
 +        }
-+        drawText(loc.c_str(), menuX + (menuW - lw) * 0.5f, menuY + titleH - locH - unit * 0.005f,
++        // A path, so left to right in every language.
++        drawText(nanoBidiLtr(loc).c_str(), menuX + (menuW - lw) * 0.5f, menuY + titleH - locH - unit * 0.005f,
 +                 lsc, mc.prim, mc.prim, mc.prim, a);
 +    }
 +

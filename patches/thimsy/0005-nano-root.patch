@@ -7809,7 +7809,7 @@ index 00000000000..46da6525221
 +}  // namespace orienttoken
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
-index 0963bba9cbb..05f7f1cfe37 100644
+index 0963bba9cbb..fe4684d420a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
 @@ -18,12 +18,10 @@
@@ -9174,7 +9174,7 @@ index 0963bba9cbb..05f7f1cfe37 100644
      // --- Palette (osk.png-inspired dark glass) ---
      const float panelRad = 20.0f * b.sf;
      const float keyRad   = 9.0f * b.sf;
-@@ -1503,148 +1299,158 @@ void NanoMenu::renderOsk() {
+@@ -1503,148 +1299,160 @@ void NanoMenu::renderOsk() {
          }
      }
  
@@ -9358,7 +9358,9 @@ index 0963bba9cbb..05f7f1cfe37 100644
 +            // drawText shapes Arabic and lays the string out in visual order itself,
 +            // so it gets the LOGICAL text in one piece: split at the caret, each half
 +            // would be reordered on its own.
-+            const std::string shown = value.substr((size_t)winStart, (size_t)(winEnd - winStart));
++            // It reads the way the whole value does, also where the window has lost an address's start.
++            std::string shown = value.substr((size_t)winStart, (size_t)(winEnd - winStart));
++            if (mixed) shown = nanoBidiLtr(shown);
 +            const float vw = measureText(shown.c_str(), ps);
 +            float vx = b.previewX + lw;
 +            float caretX;
@@ -9444,7 +9446,7 @@ index 0963bba9cbb..05f7f1cfe37 100644
      // Helper: draw a single key cap (rounded) + its label/glyph.
      auto drawKeyCap = [&](const OskKey& key, float x, float y, float w, float h,
                            bool focused, float dim) {
-@@ -1671,14 +1477,18 @@ void NanoMenu::renderOsk() {
+@@ -1671,14 +1479,18 @@ void NanoMenu::renderOsk() {
              text = (key.glyph == GLYPH_DELETE) ? std::string("\xc3\x97") // U+00D7 multiply -> backspace
                   : glyphFor(key.glyph, mOsk.shift);
              bool isMode = (key.glyph == GLYPH_SYMBOLS || key.glyph == GLYPH_ALPHABET);
@@ -9466,7 +9468,7 @@ index 0963bba9cbb..05f7f1cfe37 100644
              if (focused) { tr = kFocTxtR; tg = kFocTxtG; tb = kFocTxtB; }
              else         { tr = kTxtR; tg = kTxtG; tb = kTxtB; }
          }
-@@ -1689,7 +1499,7 @@ void NanoMenu::renderOsk() {
+@@ -1689,7 +1501,7 @@ void NanoMenu::renderOsk() {
                           cx - s * 0.15f, cy + s * 0.78f, tr, tg, tb, dim * fade);
              drawRoundedRect(cx - s * 0.15f, cy - s * 0.55f, s * 1.15f, s * 1.10f,
                              s * 0.22f, tr, tg, tb, dim * fade);
@@ -9475,7 +9477,7 @@ index 0963bba9cbb..05f7f1cfe37 100644
              float xw = measureText("\xc3\x97", xs);
              drawText("\xc3\x97", cx + s * 0.18f - xw / 2.0f,
                       cy - FONT_CHAR_H * xs / 2.0f, xs, capR, capG, capB, dim * fade);
-@@ -1699,11 +1509,11 @@ void NanoMenu::renderOsk() {
+@@ -1699,11 +1511,11 @@ void NanoMenu::renderOsk() {
          float th = FONT_CHAR_H * scale;
          drawText(text.c_str(), bx + (bw - tw) / 2.0f, by + (bh - th) / 2.0f,
                   scale, tr, tg, tb, dim * fade);
@@ -9492,7 +9494,7 @@ index 0963bba9cbb..05f7f1cfe37 100644
              float sw = measureText(sup, ss);
              drawText(sup, bx + bw - sw - 4.0f * b.sf, by + 3.0f * b.sf, ss,
                       focused ? kFocTxtR : 0.60f, focused ? kFocTxtG : 0.64f,
-@@ -1713,35 +1523,59 @@ void NanoMenu::renderOsk() {
+@@ -1713,35 +1525,59 @@ void NanoMenu::renderOsk() {
  
      // --- Key caps (dark rounded) ---
      float dimAll = mOsk.miniOpen ? 0.28f : 1.0f;
@@ -9559,7 +9561,7 @@ index 0963bba9cbb..05f7f1cfe37 100644
              float tw = measureText(text.c_str(), scale);
              float th = FONT_CHAR_H * scale;
              if (sel) drawText(text.c_str(), bx + (bw - tw) / 2.0f, by + (bh - th) / 2.0f,
-@@ -1751,11 +1585,11 @@ void NanoMenu::renderOsk() {
+@@ -1751,11 +1587,11 @@ void NanoMenu::renderOsk() {
          }
      }
  
@@ -9574,7 +9576,7 @@ index 0963bba9cbb..05f7f1cfe37 100644
          if (foc) drawRoundedRect(b.actX, b.actY, b.actW, b.actH, keyRad,
                                   0.96f, 0.97f, 0.99f, 0.97f * fade);
          else     drawRoundedRect(b.actX, b.actY, b.actW, b.actH, keyRad,
-@@ -1766,17 +1600,95 @@ void NanoMenu::renderOsk() {
+@@ -1766,17 +1602,95 @@ void NanoMenu::renderOsk() {
                            scale, kFocTxtR, kFocTxtG, kFocTxtB, fade);
          else     drawText(actLabel, b.actX + (b.actW - tw) / 2.0f, b.actY + (b.actH - th) / 2.0f,
                            scale, oskAtc, oskAtc, oskAtc, fade);   // legible on a light Minima accent
@@ -9820,7 +9822,7 @@ index d33246ab732..3bef99f6415 100644
  
  #endif // GAMMAOS_NANO_OSK_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskArabic.h b/frameworks/base/cmds/gammaos-nano/NanoOskArabic.h
-index 56ed7cdd9f9..7a1e181c9a3 100644
+index 56ed7cdd9f9..b76d1089246 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOskArabic.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOskArabic.h
 @@ -1,4 +1,4 @@
@@ -9829,6 +9831,23 @@ index 56ed7cdd9f9..7a1e181c9a3 100644
  // Arabic contextual-shaping table (replaces ICU u_shapeArabic).
  
  #ifndef GAMMAOS_NANO_OSK_ARABIC_H
+@@ -44,6 +44,7 @@ static const OskArShape kOskArShape[] = {
+     { 0x0638, 0xFEC5, 0xFEC6, 0xFEC7, 0xFEC8, 1, 1 },  // ARABIC LETTER ZAH
+     { 0x0639, 0xFEC9, 0xFECA, 0xFECB, 0xFECC, 1, 1 },  // ARABIC LETTER AIN
+     { 0x063A, 0xFECD, 0xFECE, 0xFECF, 0xFED0, 1, 1 },  // ARABIC LETTER GHAIN
++    { 0x0640, 0x0640, 0x0640, 0x0640, 0x0640, 1, 1 },  // ARABIC TATWEEL (joins both sides, one form)
+     { 0x0641, 0xFED1, 0xFED2, 0xFED3, 0xFED4, 1, 1 },  // ARABIC LETTER FEH
+     { 0x0642, 0xFED5, 0xFED6, 0xFED7, 0xFED8, 1, 1 },  // ARABIC LETTER QAF
+     { 0x0643, 0xFED9, 0xFEDA, 0xFEDB, 0xFEDC, 1, 1 },  // ARABIC LETTER KAF
+@@ -95,7 +96,7 @@ static const OskArShape kOskArShape[] = {
+     { 0x06D2, 0xFBAE, 0xFBAF, 0x0000, 0x0000, 1, 0 },  // ARABIC LETTER YEH BARREE
+     { 0x06D3, 0xFBB0, 0xFBB1, 0x0000, 0x0000, 1, 0 },  // ARABIC LETTER YEH BARREE WITH HAMZA ABOVE
+ };
+-static const int kOskArShapeCount = 76;
++static const int kOskArShapeCount = 77;
+ 
+ // LAM (U+0644) + alef variant -> single ligature glyph.
+ struct OskArLamAlef { uint32_t alef; uint16_t iso, fin; };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskFiles.h b/frameworks/base/cmds/gammaos-nano/NanoOskFiles.h
 new file mode 100644
 index 00000000000..60861ae4152
@@ -24112,10 +24131,10 @@ index 00000000000..44ad7e6878d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp
 new file mode 100644
-index 00000000000..2a52f5e49d5
+index 00000000000..0947efe3124
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,211 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -24247,9 +24266,8 @@ index 00000000000..2a52f5e49d5
 +        lib = nullptr;
 +    }
 +
-+    static std::string visual(const std::string& s) {
-+        return nanoTextHasRtl(s.c_str()) ? nanoBidiVisual(s) : s;
-+    }
++    // Also a text with no Arabic or Hebrew in it: a direction mark has no glyph.
++    static std::string visual(const std::string& s) { return nanoBidiVisual(s); }
 +
 +    FT_Face faceFor(char32_t cp) {
 +        for (auto& f : faces)
@@ -42880,6 +42898,27 @@ index 00000000000..386d396f770
 +};
 +
 +}  // namespace nanosys
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTextDirection.h b/frameworks/base/cmds/gammaos-nano/NanoTextDirection.h
+new file mode 100644
+index 00000000000..fded1fa029a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoTextDirection.h
+@@ -0,0 +1,15 @@
++// Which way Nano's own language reads. NanoI18n sets it with the language's texts and NanoBidi lays
++// text out by it. A header of its own: neither then needs the other to link.
++#pragma once
++
++#include <atomic>
++
++namespace android {
++
++inline std::atomic<bool> gNanoTextRtl{false};
++
++// Is Nano's language Arabic or Hebrew?
++inline bool nanoLanguageIsRtl() { return gNanoTextRtl.load(std::memory_order_relaxed); }
++inline void nanoSetLanguageRtl(bool rtl) { gNanoTextRtl.store(rtl, std::memory_order_relaxed); }
++
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTextWrap.cpp b/frameworks/base/cmds/gammaos-nano/NanoTextWrap.cpp
 new file mode 100644
