@@ -7809,7 +7809,7 @@ index 00000000000..46da6525221
 +}  // namespace orienttoken
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
-index 0963bba9cbb..f0242cf60f6 100644
+index 0963bba9cbb..05f7f1cfe37 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
 @@ -18,12 +18,10 @@
@@ -8720,7 +8720,7 @@ index 0963bba9cbb..f0242cf60f6 100644
          if (key.caseFoldable && mOsk.shift != SHIFT_OFF) cp = toUpperCp(cp);
 -        else if (mOsk.shift != SHIFT_OFF && cp >= 0x3131 && cp <= 0x3163)
 -            cp = koreanShiftJamo(cp);   // dubeolsik tense/compound jamo
-+        else if (mOsk.shift != SHIFT_OFF) cp = oskShiftedCp(cp);   // Korean, Thai and Arabic
++        else if (mOsk.shift != SHIFT_OFF) cp = oskShiftedCp(oskCurrentKb(), cp);   // Korean, Thai and Arabic
          oskInsertCp(cp);
          if (mOsk.shift == SHIFT_ON) mOsk.shift = SHIFT_OFF; // one-shot shift
 -        mOsk.pressStartMs = nowMs();
@@ -8838,10 +8838,14 @@ index 0963bba9cbb..f0242cf60f6 100644
  // (mOskTouchSwap/FlipX/FlipY) are read from props by the caller so this stays
  // free of the property API. Works for both DRM (rotated/flipped, corrected by
  // the props) and SF (upright, defaults) back-ends.
-@@ -1133,21 +906,60 @@ void NanoMenu::oskTouchFrame() {
+@@ -1131,23 +904,63 @@ void NanoMenu::oskTouchFrame() {
+     if (ny < 0.0f) ny = 0.0f; else if (ny > 1.0f) ny = 1.0f;
+     float px = nx * (float)mWidth;
      float py = ny * (float)mHeight;
-     bool tap = (mTouchDown && !mTouchWasDown);   // press edge only presses a key
+-    bool tap = (mTouchDown && !mTouchWasDown);   // press edge only presses a key
++    bool tap = (mTouchDown && !mTouchWasDown);   // the press edge
      if (mTouchDown) oskTouchAt(px, py, tap);
++    else if (mTouchWasDown) oskARelease();   // a key with a popup types as the finger lifts (oskTouchAt)
 +    // A key that closed the keyboard: its release must not reach the screen behind.
 +    if (tap && (mOsk.closing || !mOskActive)) mTouchPressUsed = true;
      mTouchWasDown = mTouchDown;
@@ -8899,12 +8903,12 @@ index 0963bba9cbb..f0242cf60f6 100644
 +        if (tap) oskCycleLanguage(1);
 +        return;
 +    }
-+    // Grid keys: the press edge presses the key under the finger; a slide after it
-+    // only moves the focus along.
++    // Grid keys: the press edge presses the key under the finger as A does, so holding one with a popup
++    // opens it (oskTick) and a tap types as the finger lifts; a slide after it only moves the focus along.
      const OskKeyboard* kb = oskCurrentKb();
      for (int r = 0; r < kb->rowCount; r++) {
          const OskRow& rr = kb->rows[r];
-@@ -1156,7 +968,7 @@ void NanoMenu::oskTouchAt(float px, float py, bool tap) {
+@@ -1156,11 +969,11 @@ void NanoMenu::oskTouchAt(float px, float py, bool tap) {
              float kx, ky, kw, kh;
              keyRect(b, k.fx, k.fw, rr.fy, rr.fh, kx, ky, kw, kh);
              if (px >= kx && px <= kx + kw && py >= ky && py <= ky + kh) {
@@ -8913,7 +8917,12 @@ index 0963bba9cbb..f0242cf60f6 100644
                  mOsk.focusRow = r;
                  mOsk.focusCol = c;
                  mDisplayDirty = true;
-@@ -1172,7 +984,7 @@ void NanoMenu::oskTouchAt(float px, float py, bool tap) {
+-                if (tap) oskActivateKey(k);
++                if (tap) oskAPress();
+                 return;
+             }
+         }
+@@ -1172,7 +985,7 @@ void NanoMenu::oskTouchAt(float px, float py, bool tap) {
  // ---------------------------------------------------------------------------
  
  void NanoMenu::oskMoveCursor(NavDir dir) {
@@ -8922,7 +8931,7 @@ index 0963bba9cbb..f0242cf60f6 100644
  
      // Popup: navigate within the run; leaving it dismisses.
      if (mOsk.miniOpen) {
-@@ -1204,56 +1016,57 @@ void NanoMenu::oskMoveCursor(NavDir dir) {
+@@ -1204,56 +1017,57 @@ void NanoMenu::oskMoveCursor(NavDir dir) {
  
      // Action button focus.
      if (mOsk.inAction) {
@@ -9011,7 +9020,7 @@ index 0963bba9cbb..f0242cf60f6 100644
              if (d < bestD) { bestD = d; bestR = r; bestC = c; }
          }
      }
-@@ -1274,82 +1087,48 @@ void NanoMenu::oskMoveCursor(NavDir dir) {
+@@ -1274,82 +1088,48 @@ void NanoMenu::oskMoveCursor(NavDir dir) {
  // Lifecycle: open / close / confirm / password
  // ---------------------------------------------------------------------------
  
@@ -9125,7 +9134,7 @@ index 0963bba9cbb..f0242cf60f6 100644
  }
  
  void NanoMenu::openOskForPassword(const std::string& prompt,
-@@ -1359,8 +1138,12 @@ void NanoMenu::openOskForPassword(const std::string& prompt,
+@@ -1359,8 +1139,12 @@ void NanoMenu::openOskForPassword(const std::string& prompt,
      mOskPasswordPrompt = prompt;
      mOskPasswordCallback = std::move(onSubmit);
      mOskFieldFmt = 0;          // wizOpenTextField sets this for date/time fields
@@ -9139,7 +9148,7 @@ index 0963bba9cbb..f0242cf60f6 100644
      oskApplyLocale();
      mOsk.caret = 0;
      mOskActive = true;
-@@ -1391,6 +1174,7 @@ void NanoMenu::renderOsk() {
+@@ -1391,6 +1175,7 @@ void NanoMenu::renderOsk() {
      // Minima OSK: flat text (no shadow/outline) to match the theme; restored before every return.
      const int oskPrevOutline = mTextOutlineMode; if (mMinimaTheme) mTextOutlineMode = 2;
      oskTick();   // long-press popup + animation clock (render runs every frame)
@@ -9147,7 +9156,7 @@ index 0963bba9cbb..f0242cf60f6 100644
  
      // --- Show/hide fade ---
      float decay = 1.0f - expf(-16.0f * mFrameDt);
-@@ -1411,6 +1195,17 @@ void NanoMenu::renderOsk() {
+@@ -1411,6 +1196,17 @@ void NanoMenu::renderOsk() {
      const OskKeyboard* kb = oskCurrentKb();
      clampFocus(kb, mOsk.focusRow, mOsk.focusCol);
  
@@ -9165,7 +9174,7 @@ index 0963bba9cbb..f0242cf60f6 100644
      // --- Palette (osk.png-inspired dark glass) ---
      const float panelRad = 20.0f * b.sf;
      const float keyRad   = 9.0f * b.sf;
-@@ -1503,148 +1298,158 @@ void NanoMenu::renderOsk() {
+@@ -1503,148 +1299,158 @@ void NanoMenu::renderOsk() {
          }
      }
  
@@ -9435,7 +9444,7 @@ index 0963bba9cbb..f0242cf60f6 100644
      // Helper: draw a single key cap (rounded) + its label/glyph.
      auto drawKeyCap = [&](const OskKey& key, float x, float y, float w, float h,
                            bool focused, float dim) {
-@@ -1671,14 +1476,18 @@ void NanoMenu::renderOsk() {
+@@ -1671,14 +1477,18 @@ void NanoMenu::renderOsk() {
              text = (key.glyph == GLYPH_DELETE) ? std::string("\xc3\x97") // U+00D7 multiply -> backspace
                   : glyphFor(key.glyph, mOsk.shift);
              bool isMode = (key.glyph == GLYPH_SYMBOLS || key.glyph == GLYPH_ALPHABET);
@@ -9449,15 +9458,15 @@ index 0963bba9cbb..f0242cf60f6 100644
 -            if (key.caseFoldable && mOsk.shift != SHIFT_OFF) text = utf8Upper(text);
 -            scale = (utf8Len(text) >= 2 ? 1.35f : 1.85f) * b.sf;
 +            if (mOsk.shift != SHIFT_OFF) {   // what the key types now
++                const uint32_t shifted = oskShiftedCp(kb, (uint32_t)key.code);
 +                if (key.caseFoldable) text = utf8Upper(text);
-+                else if (oskShiftedCp((uint32_t)key.code) != (uint32_t)key.code)
-+                    text = utf8Encode(oskShiftedCp((uint32_t)key.code));
++                else if (shifted != (uint32_t)key.code) text = utf8Encode(shifted);
 +            }
 +            scale = (utf8Len(text) >= 2 ? 1.35f : 1.85f) * b.ks;
              if (focused) { tr = kFocTxtR; tg = kFocTxtG; tb = kFocTxtB; }
              else         { tr = kTxtR; tg = kTxtG; tb = kTxtB; }
          }
-@@ -1689,7 +1498,7 @@ void NanoMenu::renderOsk() {
+@@ -1689,7 +1499,7 @@ void NanoMenu::renderOsk() {
                           cx - s * 0.15f, cy + s * 0.78f, tr, tg, tb, dim * fade);
              drawRoundedRect(cx - s * 0.15f, cy - s * 0.55f, s * 1.15f, s * 1.10f,
                              s * 0.22f, tr, tg, tb, dim * fade);
@@ -9466,7 +9475,7 @@ index 0963bba9cbb..f0242cf60f6 100644
              float xw = measureText("\xc3\x97", xs);
              drawText("\xc3\x97", cx + s * 0.18f - xw / 2.0f,
                       cy - FONT_CHAR_H * xs / 2.0f, xs, capR, capG, capB, dim * fade);
-@@ -1699,11 +1508,11 @@ void NanoMenu::renderOsk() {
+@@ -1699,11 +1509,11 @@ void NanoMenu::renderOsk() {
          float th = FONT_CHAR_H * scale;
          drawText(text.c_str(), bx + (bw - tw) / 2.0f, by + (bh - th) / 2.0f,
                   scale, tr, tg, tb, dim * fade);
@@ -9483,7 +9492,7 @@ index 0963bba9cbb..f0242cf60f6 100644
              float sw = measureText(sup, ss);
              drawText(sup, bx + bw - sw - 4.0f * b.sf, by + 3.0f * b.sf, ss,
                       focused ? kFocTxtR : 0.60f, focused ? kFocTxtG : 0.64f,
-@@ -1713,35 +1522,59 @@ void NanoMenu::renderOsk() {
+@@ -1713,35 +1523,59 @@ void NanoMenu::renderOsk() {
  
      // --- Key caps (dark rounded) ---
      float dimAll = mOsk.miniOpen ? 0.28f : 1.0f;
@@ -9550,7 +9559,7 @@ index 0963bba9cbb..f0242cf60f6 100644
              float tw = measureText(text.c_str(), scale);
              float th = FONT_CHAR_H * scale;
              if (sel) drawText(text.c_str(), bx + (bw - tw) / 2.0f, by + (bh - th) / 2.0f,
-@@ -1751,11 +1584,11 @@ void NanoMenu::renderOsk() {
+@@ -1751,11 +1585,11 @@ void NanoMenu::renderOsk() {
          }
      }
  
@@ -9565,7 +9574,7 @@ index 0963bba9cbb..f0242cf60f6 100644
          if (foc) drawRoundedRect(b.actX, b.actY, b.actW, b.actH, keyRad,
                                   0.96f, 0.97f, 0.99f, 0.97f * fade);
          else     drawRoundedRect(b.actX, b.actY, b.actW, b.actH, keyRad,
-@@ -1766,17 +1599,95 @@ void NanoMenu::renderOsk() {
+@@ -1766,17 +1600,95 @@ void NanoMenu::renderOsk() {
                            scale, kFocTxtR, kFocTxtG, kFocTxtB, fade);
          else     drawText(actLabel, b.actX + (b.actW - tw) / 2.0f, b.actY + (b.actH - th) / 2.0f,
                            scale, oskAtc, oskAtc, oskAtc, fade);   // legible on a light Minima accent
@@ -10054,7 +10063,7 @@ index 710a80fe405..1c39861f3b9 100644
  // which is GPL-licensed).
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskLayouts.h b/frameworks/base/cmds/gammaos-nano/NanoOskLayouts.h
-index b1f6c92a775..bd8a4d6052a 100644
+index b1f6c92a775..b51347d7807 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOskLayouts.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOskLayouts.h
 @@ -1,6 +1,8 @@
@@ -10126,12 +10135,13 @@ index b1f6c92a775..bd8a4d6052a 100644
  static const OskKey kPopupKeys_shift_cc[] = {
      {  231, "\xc3" "\xa7" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, true  },
  };
-@@ -272,6 +269,92 @@ static const OskKey kPopupKeys_shift_aa[] = {
+@@ -272,6 +269,93 @@ static const OskKey kPopupKeys_shift_aa[] = {
      {  228, "\xc3" "\xa4" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, true  },
  };
  
 +// The Greek vowels with their accents, and the letters of the Thai (Kedmanee) number row, which has the
-+// digits here: NanoOskLayoutsExtra.h's keyboards name these by their place in kOskPopups.
++// digits here: NanoOskLayoutsExtra.h's keyboards name these by their place in kOskPopups. A Thai digit's
++// first letter is also what Shift types on it (kOskThaiNumberRow).
 +static const OskKey kPopupKeys_greek_alpha[] = {
 +    {  940, "\xce" "\xac" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, true  },
 +};
@@ -10165,16 +10175,19 @@ index b1f6c92a775..bd8a4d6052a 100644
 +};
 +
 +static const OskKey kPopupKeys_thai_1[] = {
-+    { 3653, "\xe0" "\xb9" "\x85" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
-+    { 3665, "\xe0" "\xb9" "\x91" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
++    { 3641, "\xe0" "\xb8" "\xb9" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
++    { 3653, "\xe0" "\xb9" "\x85" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
++    { 3665, "\xe0" "\xb9" "\x91" , GLYPH_NONE      , 0.186916f, 0.065421f, false, false,  -1, false },
 +};
 +
 +static const OskKey kPopupKeys_thai_2[] = {
-+    { 3666, "\xe0" "\xb9" "\x92" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
++    { 3586, "\xe0" "\xb8" "\x82" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
++    { 3666, "\xe0" "\xb9" "\x92" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
 +};
 +
 +static const OskKey kPopupKeys_thai_3[] = {
-+    { 3667, "\xe0" "\xb9" "\x93" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
++    { 3594, "\xe0" "\xb8" "\x8a" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
++    { 3667, "\xe0" "\xb9" "\x93" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
 +};
 +
 +static const OskKey kPopupKeys_thai_4[] = {
@@ -10189,8 +10202,7 @@ index b1f6c92a775..bd8a4d6052a 100644
 +
 +static const OskKey kPopupKeys_thai_6[] = {
 +    { 3640, "\xe0" "\xb8" "\xb8" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
-+    { 3641, "\xe0" "\xb8" "\xb9" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
-+    { 3670, "\xe0" "\xb9" "\x96" , GLYPH_NONE      , 0.186916f, 0.065421f, false, false,  -1, false },
++    { 3670, "\xe0" "\xb9" "\x96" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
 +};
 +
 +static const OskKey kPopupKeys_thai_7[] = {
@@ -10211,15 +10223,13 @@ index b1f6c92a775..bd8a4d6052a 100644
 +
 +static const OskKey kPopupKeys_thai_0[] = {
 +    { 3592, "\xe0" "\xb8" "\x88" , GLYPH_NONE      , 0.000000f, 0.065421f, false, false,  -1, false },
-+    { 3586, "\xe0" "\xb8" "\x82" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
-+    { 3594, "\xe0" "\xb8" "\x8a" , GLYPH_NONE      , 0.186916f, 0.065421f, false, false,  -1, false },
-+    { 3664, "\xe0" "\xb9" "\x90" , GLYPH_NONE      , 0.280374f, 0.065421f, false, false,  -1, false },
++    { 3664, "\xe0" "\xb9" "\x90" , GLYPH_NONE      , 0.093458f, 0.065421f, false, false,  -1, false },
 +};
 +
  static const OskPopup kOskPopups[] = {
      { kPopupKeys_shift_1, 1 }, // [0] shift_1
      { kPopupKeys_shift_2, 1 }, // [1] shift_2
-@@ -290,11 +373,11 @@ static const OskPopup kOskPopups[] = {
+@@ -290,11 +374,11 @@ static const OskPopup kOskPopups[] = {
      { kPopupKeys_accent_t, 2 }, // [14] accent_t
      { kPopupKeys_accent_y, 2 }, // [15] accent_y
      { kPopupKeys_accent_u, 8 }, // [16] accent_u
@@ -10233,7 +10243,7 @@ index b1f6c92a775..bd8a4d6052a 100644
      { kPopupKeys_accent_d, 2 }, // [22] accent_d
      { kPopupKeys_shift_f, 1 }, // [23] shift_f
      { kPopupKeys_accent_g, 3 }, // [24] accent_g
-@@ -310,11 +393,11 @@ static const OskPopup kOskPopups[] = {
+@@ -310,11 +394,11 @@ static const OskPopup kOskPopups[] = {
      { kPopupKeys_accent_n, 4 }, // [34] accent_n
      { kPopupKeys_shift_m, 1 }, // [35] shift_m
      { kPopupKeys_shift_4_eu, 1 }, // [36] shift_4_eu
@@ -10247,7 +10257,7 @@ index b1f6c92a775..bd8a4d6052a 100644
      { kPopupKeys_shift_cc, 1 }, // [42] shift_cc
      { kPopupKeys_shift_ao, 1 }, // [43] shift_ao
      { kPopupKeys_shift_ae, 1 }, // [44] shift_ae
-@@ -322,8 +405,25 @@ static const OskPopup kOskPopups[] = {
+@@ -322,8 +406,25 @@ static const OskPopup kOskPopups[] = {
      { kPopupKeys_shift_uu, 1 }, // [46] shift_uu
      { kPopupKeys_shift_oo, 1 }, // [47] shift_oo
      { kPopupKeys_shift_aa, 1 }, // [48] shift_aa
@@ -10260,23 +10270,23 @@ index b1f6c92a775..bd8a4d6052a 100644
 +    { kPopupKeys_greek_omicron, 1 }, // [53] greek_omicron
 +    { kPopupKeys_greek_upsilon, 3 }, // [54] greek_upsilon
 +    { kPopupKeys_greek_omega, 1 }, // [55] greek_omega
-+    { kPopupKeys_thai_1, 2 }, // [56] thai_1
-+    { kPopupKeys_thai_2, 1 }, // [57] thai_2
-+    { kPopupKeys_thai_3, 1 }, // [58] thai_3
++    { kPopupKeys_thai_1, 3 }, // [56] thai_1
++    { kPopupKeys_thai_2, 2 }, // [57] thai_2
++    { kPopupKeys_thai_3, 2 }, // [58] thai_3
 +    { kPopupKeys_thai_4, 2 }, // [59] thai_4
 +    { kPopupKeys_thai_5, 2 }, // [60] thai_5
-+    { kPopupKeys_thai_6, 3 }, // [61] thai_6
++    { kPopupKeys_thai_6, 2 }, // [61] thai_6
 +    { kPopupKeys_thai_7, 3 }, // [62] thai_7
 +    { kPopupKeys_thai_8, 2 }, // [63] thai_8
 +    { kPopupKeys_thai_9, 2 }, // [64] thai_9
-+    { kPopupKeys_thai_0, 4 }, // [65] thai_0
++    { kPopupKeys_thai_0, 2 }, // [65] thai_0
 +};
 +static const int kOskPopupCount = (int)(sizeof(kOskPopups) / sizeof(kOskPopups[0]));
  
  // ---- Base ABC + SYM keyboards -------------------------------------
  static const OskKey kKeys_qwerty_us_r0[] = {
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOskLayoutsExtra.h b/frameworks/base/cmds/gammaos-nano/NanoOskLayoutsExtra.h
-index fad3f7d7e2d..fa450b593a9 100644
+index fad3f7d7e2d..54922986a85 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOskLayoutsExtra.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOskLayoutsExtra.h
 @@ -1,9 +1,11 @@
@@ -10385,7 +10395,7 @@ index fad3f7d7e2d..fa450b593a9 100644
  };
  static const OskKey kXKeys_thai_r2[] = {
      { 3615, "\xe0" "\xb8" "\x9f", GLYPH_NONE     , 0.000000f, 0.065421f, true , false,  -1, false },
-@@ -396,6 +398,32 @@ static const OskRow kXRows_arabic[] = {
+@@ -396,6 +398,40 @@ static const OskRow kXRows_arabic[] = {
  };
  static const OskKeyboard kKb_arabic = { kXRows_arabic, 5 };
  
@@ -10409,7 +10419,15 @@ index fad3f7d7e2d..fa450b593a9 100644
 +    {0x0E37, 0x0E4C}, {0x0E17, 0x003F}, {0x0E21, 0x0E12}, {0x0E43, 0x0E2C}, {0x0E1D, 0x0E26},
 +};
 +
-+static inline uint32_t oskShiftedCp(uint32_t cp) {
++// The Thai number row has the digits; Shift gives the letters a Thai keyboard has there, 0 to 9, each on its
++// usual key. The three whose keys are not here (two beside the 0, one shifted) are on 2, 3 and 1.
++static const uint32_t kOskThaiNumberRow[10] = {
++    0x0E08, 0x0E39, 0x0E02, 0x0E0A, 0x0E20, 0x0E16, 0x0E38, 0x0E36, 0x0E04, 0x0E15,
++};
++
++// What the key that types CP on the keyboard KB types with Shift on.
++static inline uint32_t oskShiftedCp(const OskKeyboard* kb, uint32_t cp) {
++    if (kb == &kKb_thai && cp >= '0' && cp <= '9') return kOskThaiNumberRow[cp - '0'];
 +    if (cp < 0x80) return cp;
 +    for (const OskShiftPair& p : kOskShiftPairs) if (p.base == cp) return p.shifted;
 +    return cp;
