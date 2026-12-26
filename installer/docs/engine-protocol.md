@@ -138,8 +138,8 @@ run or the checks before the first write.
   is killed.
 - When it can't be asked for, the log says so (one `info` line) and the step
   goes on. The app needs to do nothing.
-- The screen may go dark. Closing a laptop's lid or choosing Sleep still
-  puts the computer to sleep.
+- The screen may go dark. Closing a laptop's lid or choosing Sleep can
+  still put the computer to sleep.
 
 ### When the last line is a `result`
 

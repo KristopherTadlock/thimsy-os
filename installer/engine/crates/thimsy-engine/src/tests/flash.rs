@@ -550,7 +550,8 @@ fn unlock_routes() {
         crate::events::Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
     let err = flash::unlock(&c, "anbernic-rg-cube", &rep).unwrap_err();
     assert_eq!(crate::error::code_of(&err).0, crate::Code::UnlockGuided);
-    flash::unlock(&c, "anbernic-rg557", &rep).unwrap(); // route none
+    // Route none.
+    flash::unlock(&c, "anbernic-rg557", &rep).unwrap();
     // Neither writes anything: the computer may sleep.
     assert_eq!(asked(), before);
 }

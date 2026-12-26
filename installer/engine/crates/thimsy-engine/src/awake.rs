@@ -10,7 +10,7 @@
 //! The request ends with the step, however that ends. [`Awake`] is dropped
 //! on success, on an error and on a panic; for an engine that is stopped or
 //! killed, see each `system` below. The screen may still go dark, and
-//! closing a laptop's lid or choosing Sleep still puts it to sleep.
+//! closing a laptop's lid or choosing Sleep can still put it to sleep.
 //!
 //! It never stops a step: a computer that can't be asked is one log line.
 

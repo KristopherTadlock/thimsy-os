@@ -1736,16 +1736,17 @@ fn the_computer_stays_awake_only_while_spd_dump_runs() {
         (r, asked() - before)
     };
 
-    // Done: from the wait for the device to its restart, not while the
-    // image is checked or the player reads how to connect the device.
+    // Done: while spd_dump installs and reads back, not while the image is
+    // checked or the player reads how to connect the device, nor once
+    // spd_dump has ended and the app says that the device restarts.
     let (rep, span) = Span::reporter();
     let (r, times) = install(&rep, &[], false);
     r.unwrap();
     assert_eq!(times, 1);
-    for name in ["Checking the image", "enter_download_mode"] {
+    for name in ["Checking the image", "enter_download_mode", "reboot"] {
         assert_eq!(span.at(name), Some(false), "{name}");
     }
-    for name in ["flash", "Wrote super", "verify", "reboot"] {
+    for name in ["flash", "Wrote super", "verify"] {
         assert_eq!(span.at(name), Some(true), "{name}");
     }
 
