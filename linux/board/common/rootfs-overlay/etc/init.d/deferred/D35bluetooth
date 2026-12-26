@@ -75,12 +75,16 @@
 # kernel has none (no /sys/class/bluetooth: S03modules has loaded every
 # module by now, and nothing loads one later), or no controller appeared
 # (Nano then turns its switch back off, so later boots skip the wait); 1 when
-# a daemon could not start.
+# the bus or bluetoothd could not start, or bluetoothd ended at once: what was
+# started is ended again, and On in Nano tries again. What the two say is in
+# /run/thimsy/log/dbus.log and bluetoothd.log.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D35bluetooth
 DBUS_PID=$R/run/dbus-daemon.pid
 BTD_PID=$R/run/bluetoothd.pid
+DBUS_LOG=$R/run/thimsy/log/dbus.log
+BTD_LOG=$R/run/thimsy/log/bluetoothd.log
 # Buildroot's dbus: the system bus socket under /var/run/dbus (/run/dbus),
 # and /var/lib/dbus a link to /tmp/dbus for the machine id
 # (post-build.d/15-state-links.sh).
@@ -126,13 +130,20 @@ bluetoothd_path() {
 	return 1
 }
 
-# pid_is PID NAME: true when PID runs and is NAME (its /proc/PID/comm).
+# pid_is PID NAME: true when PID runs and is NAME (its /proc/PID/comm). A
+# daemon of this script's that ended keeps its pid and name (state Z) until
+# the shell collects it, which a sleep built into the shell does not do.
 pid_is() {
 	kill -0 "$1" 2>/dev/null || return 1
 	[ -r "$R/proc/$1/comm" ] || return 1
 	comm=
 	read -r comm < "$R/proc/$1/comm" || :
-	[ "$comm" = "$2" ]
+	[ "$comm" = "$2" ] || return 1
+	_state=
+	if [ -r "$R/proc/$1/stat" ]; then
+		read -r _pid _comm _state _rest < "$R/proc/$1/stat" || :
+	fi
+	[ "$_state" != Z ]
 }
 
 # pid_of FILE NAME: true when FILE holds the pid of a running NAME, in
@@ -205,10 +216,10 @@ wait_for_controller() {
 
 start_bus() {
 	pid_of "$DBUS_PID" "$DBUS_NAME" && return 0
-	mkdir -p "$R/run/dbus" "$R/tmp/dbus"
+	mkdir -p "$R/run/dbus" "$R/tmp/dbus" "${DBUS_LOG%/*}"
 	"$DBUS_UUIDGEN" --ensure > /dev/null 2>&1 9>&- || thimsy_log $TAG "dbus-uuidgen failed ($?)"
 	rm -f "$DBUS_SOCKET"
-	"$DBUS_DAEMON" --system --nofork --nopidfile > /dev/null 2>&1 9>&- &
+	"$DBUS_DAEMON" --system --nofork --nopidfile < /dev/null >> "$DBUS_LOG" 2>&1 9>&- &
 	printf '%s\n' "$!" > "$DBUS_PID"
 	# bluetoothd needs the bus: wait for its socket, 3 s at most.
 	i=0
@@ -336,6 +347,14 @@ stop_audio() {
 	stop_pidfile "$BLUEALSA_PID" "$BLUEALSA_NAME"
 }
 
+# stop_all: every daemon, in the reverse order of the start.
+stop_all() {
+	stop_audio
+	stop_pidfile "$AGENT_PID" "$AGENT_NAME"
+	stop_pidfile "$BTD_PID" "$BTD_NAME"
+	stop_pidfile "$DBUS_PID" "$DBUS_NAME"
+}
+
 case ${1:-start} in
 start)
 	thimsy_persist persist.thimsy.bluetooth.enabled 0
@@ -383,20 +402,25 @@ start)
 		stop_pidfile "$DBUS_PID" "$DBUS_NAME"
 		exit 1
 	fi
-	"$BTD" -n > /dev/null 2>&1 9>&- &
+	mkdir -p "${BTD_LOG%/*}"
+	"$BTD" -n < /dev/null >> "$BTD_LOG" 2>&1 9>&- &
 	btd=$!
 	printf '%s\n' "$btd" > "$BTD_PID"
 	wait_exec "$btd" "$BTD_NAME"
 	start_agent
 	start_audio
+	# A bluetoothd that cannot work (no bus, a crash on what it stored) ends
+	# in its first moments, while the agent and the audio start.
+	if ! pid_is "$btd" "$BTD_NAME"; then
+		thimsy_warn $TAG "bluetoothd ended at its start (see ${BTD_LOG#"$R"}): Bluetooth is off"
+		stop_all
+		exit 1
+	fi
 	thimsy_log $TAG "D-Bus and bluetoothd started"
 	;;
 stop)
 	take_lock
-	stop_audio
-	stop_pidfile "$AGENT_PID" "$AGENT_NAME"
-	stop_pidfile "$BTD_PID" "$BTD_NAME"
-	stop_pidfile "$DBUS_PID" "$DBUS_NAME"
+	stop_all
 	;;
 *)
 	echo "usage: $0 start|stop" >&2
