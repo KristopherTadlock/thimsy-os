@@ -221,6 +221,7 @@ int FlipChain::target() const {
 
 bool FlipChain::present(std::string* err) {
     const int slot = target();
+    waitSeenMs_ = -1;
     if (!lit_) {
         if (!thimsy::kms::setCrtc(fd_, io_, plan_.crtcId, plan_.connectorId, fbs_[slot], plan_.mode, err)) return false;
         lit_ = true;
@@ -231,7 +232,7 @@ bool FlipChain::present(std::string* err) {
     }
     const int e = thimsy::kms::pageFlip(fd_, io_, plan_.crtcId, fbs_[slot]);
     if (e == EBUSY) {
-        waiting_ = slot;   // the last flip is still queued: this frame goes with the next present
+        waiting_ = slot;   // the last flip is still queued: the next present or settle() sends it
         return true;
     }
     if (e != 0) {
@@ -244,6 +245,16 @@ bool FlipChain::present(std::string* err) {
     queued_ = slot;
     waiting_ = -1;
     return true;
+}
+
+bool FlipChain::settle(int64_t nowMs, std::string* err) {
+    if (waiting_ < 0) return true;
+    if (waitSeenMs_ < 0) {
+        waitSeenMs_ = nowMs;
+        return true;
+    }
+    if (nowMs - waitSeenMs_ < kSettleMs) return true;
+    return present(err);   // target() is the frame that waits
 }
 
 int removeFileFbs(int fd, const thimsy::kms::IoctlFn& io, std::string* err) {
