@@ -86,7 +86,12 @@ SwsCache::~SwsCache() {
 
 bool SwsCache::convert(const AVFrame* in, AVFrame* out) {
     if (!in || !out || in->width <= 0 || in->height <= 0) return false;
-    if (!ctx_ || width_ != in->width || height_ != in->height || from_ != in->format || to_ != out->format) {
+    const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get((enum AVPixelFormat)in->format);
+    const bool rgb = desc && (desc->flags & AV_PIX_FMT_FLAG_RGB);
+    const bool grey = desc && desc->nb_components == 1;
+    const bool limitedGrey = grey && in->color_range == AVCOL_RANGE_MPEG;
+    if (!ctx_ || width_ != in->width || height_ != in->height || from_ != in->format || to_ != out->format ||
+        limitedGrey_ != limitedGrey) {
         if (ctx_) sws_freeContext(ctx_);
         ctx_ = sws_getContext(in->width, in->height, (enum AVPixelFormat)in->format, in->width, in->height,
                               (enum AVPixelFormat)out->format, SWS_BILINEAR, nullptr, nullptr, nullptr);
@@ -94,10 +99,16 @@ bool SwsCache::convert(const AVFrame* in, AVFrame* out) {
         height_ = in->height;
         from_ = in->format;
         to_ = out->format;
+        limitedGrey_ = limitedGrey;
         if (!ctx_) {
             ALOGW("video: no conversion from %s to %s", av_get_pix_fmt_name((enum AVPixelFormat)in->format),
                   av_get_pix_fmt_name((enum AVPixelFormat)out->format));
             return false;
+        }
+        // swscale takes grey as full range; a limited one's samples are to stay as they are.
+        if (limitedGrey) {
+            const int* c = sws_getCoefficients(SWS_CS_DEFAULT);
+            sws_setColorspaceDetails(ctx_, c, 0, c, 0, 0, 1 << 16, 1 << 16);
         }
     }
     out->width = in->width;
@@ -105,8 +116,12 @@ bool SwsCache::convert(const AVFrame* in, AVFrame* out) {
     if (av_frame_get_buffer(out, 0) < 0) return false;
     sws_scale(ctx_, in->data, in->linesize, 0, in->height, out->data, out->linesize);
     av_frame_copy_props(out, in);
-    // swscale takes the "J" formats (Motion JPEG's 4:2:2, say) as full range and writes limited range.
-    if (isFullRangeFormat(in->format) && !isFullRangeFormat(out->format)) out->color_range = AVCOL_RANGE_MPEG;
+    // swscale takes the "J" formats (Motion JPEG's 4:2:2, say), grey and RGB as full range and writes
+    // limited range, RGB with BT.601's matrix.
+    if ((rgb || grey || isFullRangeFormat(in->format)) && !isFullRangeFormat(out->format)) {
+        out->color_range = AVCOL_RANGE_MPEG;
+        if (rgb) out->colorspace = AVCOL_SPC_SMPTE170M;
+    }
     return true;
 }
 

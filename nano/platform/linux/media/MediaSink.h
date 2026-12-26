@@ -84,6 +84,7 @@ class SwsCache {
     SwsContext* ctx_ = nullptr;
     int width_ = 0, height_ = 0;
     int from_ = -1, to_ = -1;
+    bool limitedGrey_ = false;   // the context was set for grey of limited range
 };
 
 // The frame in memory in one of the formats (count of them): a hardware frame is copied out
