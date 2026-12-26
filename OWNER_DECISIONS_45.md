@@ -632,7 +632,7 @@ The rule: holding Back for three seconds always returns to Nano's menu. Nano com
 - To change: `nanoBackHoldKeeps` (PhoneWindowManager.java); to keep only the list, drop the `isKeepAliveInBackground` half from it; to let the long press keep a foreground service too, use it in `nanoStopAppToHome`.
 
 ### backhold-4: what is stopped, and what never is
-- Chosen here: the app Nano launched, the main screen's top task and the second screen's top task, each once. Never `android`, SystemUI, the Android launcher or ShaderControl (`ThimsyBackHold.isNever`, the same list as NanoFocus.h `isSystemPkg`). The long press used to stop whatever was on top, a system dialog included, and leave the game running unseen; it now stops the launched app when a system package is on top.
+- Chosen here: the app Nano launched, the main screen's top task and the second screen's top task, each once. Never `android`, SystemUI, the Android launcher or ShaderControl (`ThimsyBackHold.isNever`, the same list as NanoFocus.h `isSystemPkg`), nor MediaProvider, whose process serves shared storage to every app (Android's photo picker is one of its screens). The long press used to stop whatever was on top, a system dialog included, and leave the game running unseen; it now stops the launched app when a system package is on top.
 - To change: `ThimsyBackHold.isNever` and `plan`.
 
 ### backhold-5: Dual Screen

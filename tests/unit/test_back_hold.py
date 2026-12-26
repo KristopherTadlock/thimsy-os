@@ -453,6 +453,19 @@ class BackHoldWiring(util.TestCase):
         self.assertEqual(pm.count("atm.removeTask("), 1)
         self.assertIn("atm.removeTask(", arrangement.block(pm, "    private void nanoRemoveTasksAndStop(", "\n    }\n"))
 
+    def test_an_app_left_behind_nano_does_not_stand_in_for_the_picker(self):
+        # Home left an app with a foreground service (a download, an FTP server) running: launch_app still names
+        # it, app_launched is 0. The force-stop hotkey over another app's photo picker must not stop it.
+        stop = arrangement.block(self.pm(), "    private void nanoStopAppToHome(String fgApp) {",
+                                 "\n    private void backLongPress()")
+        self.assertIn('final String launched = "1".equals(nanoProp("sys.gammaos.nano.app_launched"))\n'
+                      '                    ? nanoProp("sys.gammaos.nano.launch_app") : "";', stop)
+        self.assertEqual(stop.count('nanoProp("sys.gammaos.nano.launch_app")'), 1)
+        self.assertNotIn('SystemProperties.get("sys.gammaos.nano.launch_app"', stop)
+        # Read before app_launched is cleared for the way home.
+        self.assertLess(stop.index('nanoProp("sys.gammaos.nano.app_launched")'),
+                        stop.index('SystemProperties.set("sys.gammaos.nano.app_launched", "0")'))
+
     def test_unanswered_request_is_asked_again_then_recovered(self):
         pm = self.pm()
         verify = arrangement.block(pm, "    private void nanoBackHoldVerify(", "\n    // After the ESC")
