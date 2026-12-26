@@ -3245,3 +3245,10 @@ Linux:
 - [ ] 6. Steps 1 to 5 there. In step 4 the game under way may take 30 seconds to fail, then the rest fail quickly.
 - [ ] 7. The router switched off while Wi-Fi stays on, then a scrape of one game: the same message, after up to 30 seconds.
 - [ ] 8. A network with a proxy given by name (Internet Connection > the network's proxy), Wi-Fi off: the same message.
+
+## Before Keep Running is turned on in a Linux image (2026-12-25, docs/linux/DECISIONS.md CU-FIRST-BOOT-14)
+
+`BR2_PACKAGE_THIMSY_SESSION_KEEPRUN` is off everywhere. Two apps kept at once share one socket path each for the stage, the overlay and the CPU Quick Menu, which look only at the peer's user:
+
+- [ ] 1. `stage.sock` (`Stage::onListen`), `overlay.sock` (`PlaneLayer::acceptLocked`) and `rescue.sock` (`SockBackend::accept`): take a launched program only when the `launch-<n>` in `/proc/<SO_PEERCRED pid>/cgroup` is the server's own; refuse it before the current connection is touched. One shared helper; no cgroup on either side (host tests) accepts as today.
+- [ ] 2. On a device: app X parked, app B resumed once and on screen, start X's app with other content from the Quick Menu over B. B's picture and menu stay whole while the old X closes.

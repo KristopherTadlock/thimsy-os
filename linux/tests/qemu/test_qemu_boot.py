@@ -20,7 +20,9 @@ serial console and the screen. The checks run in order on the one boot:
   10. root_orders_probe.sh as a standalone emulator and as an app
       (ROOT-ORDERS): what a launch must not reach is refused, what it needs
       works;
-  11. the power goes off through thimsy-prop (sys.powerctl): QEMU exits 0.
+  11. thimsy-padd, killed, comes back and has its sources again, which the
+      first one took out of /dev/input (CU-FIRST-BOOT-14);
+  12. the power goes off through thimsy-prop (sys.powerctl): QEMU exits 0.
 A check that fails does not stop those after it. The boot clock's timeline
 (/run/thimsy/boot/*, uptime seconds) is printed at the end.
 
@@ -571,7 +573,19 @@ class QemuBootTest(unittest.TestCase):
         self.console.wait(FIRST_FLIP, TIMEOUT, mark)   # the launch over, Nano is back
         self.assertEqual(got, probe_expectations())
 
-    def test_11_poweroff(self) -> None:
+    def test_11_padd_comes_back(self) -> None:
+        root = self.shell()
+        # The event nodes padd holds; the ones it made itself read "/dev/.thimsy-padd/event0 (deleted)".
+        held = "ls -l /proc/$(cat /run/thimsy/padd.pid)/fd 2>/dev/null | grep -c '/event[0-9]'"
+        before = root.run(held)[1]
+        self.assertGreater(int(before[0]), 0)
+        first = root.run("cat /run/thimsy/padd.pid")[1]
+        root.run("kill -9 $(cat /run/thimsy/padd.pid)")
+        root.poll("cat /run/thimsy/padd.pid", lambda rc, out: rc == 0 and out != first, 60)
+        rc, out = root.poll(held, lambda rc, out: out == before, 60)
+        self.assertEqual(out, before, root.run("tail -n 5 /run/thimsy/log/padd.log")[1])
+
+    def test_12_poweroff(self) -> None:
         root = self.shell()
         print("boot clock:")
         for line in root.run("cd /run/thimsy/boot && grep -H . s0* rcs-done deferred-*")[1]:
