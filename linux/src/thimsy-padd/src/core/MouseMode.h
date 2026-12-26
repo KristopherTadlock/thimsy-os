@@ -18,7 +18,7 @@
 //     on a device whose own pad has only a left stick, that one does too (a right stick is then a
 //     controller's). A device with no stick (the RG ARC) has a controller's two, as Android has them;
 //   - the d-pad moves it too (D-Pad Speed), faster the longer it is held, up to Boost (1.5x to 4x)
-//     after 1 s;
+//     after 1 s (on a device with no stick also with D-Pad to Analog on: Router::builtInXform);
 //   - the left stick scrolls (Scroll Speed, wheel notches a second at full tilt), where it does not
 //     move the pointer;
 //   - the bottom face button and R2 are the left button, the left face button and L2 the right one

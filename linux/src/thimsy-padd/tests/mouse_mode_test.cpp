@@ -581,6 +581,78 @@ TEST(RouterMouseMode, AControllersSticksPointAndScrollOnAHandheldWithNone) {
     for (const std::string& c : a.host.calls) EXPECT_NE(c.compare(0, 11, "mouse REL_Y"), 0) << c;
 }
 
+TEST(RouterMouseMode, WithDpadToAnalogTheArcsDpadStillMovesThePointer) {
+    // The ARC's d-pad plays the left stick for games. In Mouse Mode that stick is the wheel, and nothing on
+    // the handheld would move the pointer.
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kDpadToAnalogKey, "1", 2);
+    a.set(pp::kMouseActiveKey, "1", 3);
+    ASSERT_TRUE(a.router->mouse().active());
+    a.key(BTN_DPAD_RIGHT, 1, 20);
+    a.router->tick(20 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 6"));   // D-Pad Speed
+    // A settings change meanwhile leaves it so.
+    a.host.calls.clear();
+    a.set(pp::kMouseDpadSpeedKey, "10", 30);
+    a.router->tick(36 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 10"));
+    for (int64_t ms = 52; ms <= 520; ms += 16) a.router->tick(ms * kMs);
+    for (const std::string& c : a.host.calls) EXPECT_EQ(c.find("WHEEL"), std::string::npos) << c;
+    EXPECT_EQ(stickX(a.host), "0");
+    // Off with the d-pad still held: it is the game's left stick again, and never its d-pad.
+    a.host.calls.clear();
+    a.set(pp::kMouseActiveKey, "0", 600);
+    EXPECT_EQ(stickX(a.host), std::to_string(kStickMax));
+    EXPECT_FALSE(a.host.has("pad ABS_HAT0X 1"));
+    // And on again, still held: the game's stick is centred and the pointer moves.
+    a.host.calls.clear();
+    a.set(pp::kMouseActiveKey, "1", 700);
+    EXPECT_EQ(stickX(a.host), "0");
+    EXPECT_FALSE(a.host.has("pad ABS_HAT0X 1"));
+    a.router->tick(700 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 10"));
+    a.key(BTN_DPAD_RIGHT, 0, 710);
+    a.set(pp::kMouseActiveKey, "0", 720);
+    EXPECT_EQ(stickX(a.host), "0");
+    a.key(BTN_DPAD_RIGHT, 1, 730);
+    EXPECT_EQ(stickX(a.host), std::to_string(kStickMax));
+}
+
+TEST(RouterMouseMode, WithDpadToAnalogTheArcsDpadStillDrivesTheBrowser) {
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kDpadToAnalogKey, "1", 2);
+    a.set(pp::kGameBrowserKey, "1", 3);
+    ASSERT_TRUE(a.router->browser().active());
+    a.key(BTN_DPAD_RIGHT, 1, 10);   // the arrows, from link to link
+    EXPECT_TRUE(a.host.has("keys KEY_RIGHT 1"));
+    a.key(BTN_DPAD_RIGHT, 0, 11);
+    a.key(BTN_SELECT, 1, 20);
+    a.key(BTN_EAST, 1, 21);   // the ARC's bottom button: cursor mode
+    a.key(BTN_EAST, 0, 22);
+    a.key(BTN_SELECT, 0, 23);
+    ASSERT_TRUE(a.router->browser().cursorMode());
+    a.host.calls.clear();
+    a.key(BTN_DPAD_RIGHT, 1, 30);
+    for (int64_t ms : {30, 46, 62}) a.router->tick(ms * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 2"));
+    EXPECT_FALSE(a.host.has("mouse REL_HWHEEL 1"));
+    a.key(BTN_DPAD_RIGHT, 0, 70);
+    // The browser closes into Mouse Mode, then into the game: the d-pad is the stick only there.
+    a.host.store[pp::kMouseActiveKey] = "1";
+    a.set(pp::kGameBrowserKey, "0", 80);
+    ASSERT_TRUE(a.router->mouse().active());
+    a.host.calls.clear();
+    a.key(BTN_DPAD_RIGHT, 1, 90);
+    a.router->tick(90 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 6"));
+    a.key(BTN_DPAD_RIGHT, 0, 91);
+    a.set(pp::kMouseActiveKey, "0", 100);
+    a.key(BTN_DPAD_RIGHT, 1, 110);
+    EXPECT_EQ(stickX(a.host), std::to_string(kStickMax));
+}
+
 TEST(RouterMouseMode, ADevicesOnlyStickIsThePointerInTheBrowserAndInMouseMode) {
     PadSpec s;
     std::string err;
