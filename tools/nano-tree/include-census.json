@@ -159,7 +159,8 @@
   "NanoBidi.cpp": {
    "includes": [
     "nano:NanoBidi.h",
-    "nano:NanoOskArabic.h"
+    "nano:NanoOskArabic.h",
+    "nano:NanoTextDirection.h"
    ]
   },
   "NanoBiosCatalog.cpp": {
@@ -631,7 +632,8 @@
   "NanoI18n.cpp": {
    "includes": [
     "nano:NanoI18n.h",
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "nano:NanoTextDirection.h"
    ]
   },
   "NanoIcyDemux.cpp": {
@@ -1587,6 +1589,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:NanoTextDirection.h",
     "nano:platform/seams/Hud.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/Panels.h",
@@ -6239,7 +6242,8 @@
   "test/unit/NanoBidi_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "nano:NanoBidi.h"
+    "nano:NanoBidi.h",
+    "nano:NanoTextDirection.h"
    ]
   },
   "test/unit/NanoBiosCatalog_test.cpp": {
@@ -6588,7 +6592,8 @@
   "test/unit/NanoI18n_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "nano:NanoI18n.h"
+    "nano:NanoI18n.h",
+    "nano:NanoTextDirection.h"
    ]
   },
   "test/unit/NanoIconGrid_test.cpp": {

@@ -25,10 +25,12 @@
 
 namespace android {
 
-// True when the first strong-direction codepoint of the UTF-8 string is an
-// Arabic/Hebrew letter, i.e. the string reads right-to-left as a whole. Used
-// for caret placement and field alignment decisions (digits and punctuation
-// are direction-neutral and skipped).
+// True when the string reads right-to-left as a whole. When Nano's language is
+// Arabic or Hebrew (NanoTextDirection.h) that is every text with a letter of
+// these scripts, except a path or an address; otherwise the first letter
+// decides (digits and punctuation are skipped). Used for caret placement,
+// touch zones and field alignment, and by nanoBidiVisual itself, so they
+// always agree.
 bool nanoTextIsRtl(const char* s);
 
 // True when the string contains ANY RTL letter (not just first-strong). The
@@ -39,10 +41,10 @@ bool nanoTextHasRtl(const char* s);
 
 // Logical order -> visual order for the glyph renderer: Arabic contextual
 // shaping (presentation forms + lam-alef ligatures, ZWJ/ZWNJ aware), RTL run
-// reversal with embedded Latin/digit runs kept left-to-right, paired-bracket
-// mirroring inside RTL runs, and stripping of zero-width joiner/direction
-// codepoints (no bundled font has glyphs for them, so they would render as
-// '?' boxes). Returns the input unchanged when it contains neither RTL nor
+// reversal with embedded Latin/digit runs kept left-to-right, brackets kept in
+// pairs and mirrored inside RTL runs, and stripping of zero-width
+// joiner/direction codepoints (no bundled font has glyphs for them, so they
+// would render as '?' boxes). Returns the input unchanged when it contains neither RTL nor
 // zero-width codepoints.
 std::string nanoBidiVisual(const std::string& s);
 

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "NanoBidi.h"
+#include "NanoTextDirection.h"
 
 using namespace android;
 
@@ -8,6 +9,17 @@ using namespace android;
 #define ALEF "\xd7\x90"
 #define BET "\xd7\x91"
 #define SHALOM "\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d"
+// Arabic beh: as typed, and as drawn when it stands alone.
+#define BEH "\xd8\xa8"
+#define BEH_ISO "\xef\xba\x8f"
+
+namespace {
+// While it lives, Nano's own language is Arabic or Hebrew.
+struct RtlNano {
+  RtlNano() { nanoSetLanguageRtl(true); }
+  ~RtlNano() { nanoSetLanguageRtl(false); }
+};
+}  // namespace
 
 TEST(Bidi, LtrTextIsUnchanged) {
   EXPECT_EQ(nanoBidiVisual("Hello (World) 123"), "Hello (World) 123");
@@ -71,4 +83,129 @@ TEST(Bidi, StrayLeadByteDoesNotEatTheNextCharacter) {
   EXPECT_NE(v.find('A'), std::string::npos) << v;
   const std::string t = nanoBidiVisual(ALEF "\xc3");
   for (unsigned char c : t) EXPECT_GE(c, 0x20) << "control byte in output";
+}
+
+// "HDMI (PCM)", "Final Fantasy VII (USA)": the closing bracket stays with the opening one.
+TEST(Bidi, BracketsAfterALatinNameStayAPair) {
+  EXPECT_EQ(nanoBidiVisual(ALEF " HDMI (PCM)"), "HDMI (PCM) " ALEF);
+  EXPECT_EQ(nanoBidiVisual(BEH " HDMI (PCM)"), "HDMI (PCM) " BEH_ISO);
+  EXPECT_EQ(nanoBidiVisual(ALEF " VII (USA) (Disc 2) " BET), BET " VII (USA) (Disc 2) " ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF " a ({b.c})"), "a ({b.c}) " ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF " nano:<mode>."), ".nano:<mode> " ALEF);
+  // Fullwidth brackets, as in a Japanese title.
+  EXPECT_EQ(nanoBidiVisual(ALEF " A\xef\xbc\x88" "B\xef\xbc\x89"), "A\xef\xbc\x88" "B\xef\xbc\x89 " ALEF);
+}
+
+// "KiB/s (0 = no limit)" and "25 / 25   (25 found)": a bracket with the line's own language inside.
+TEST(Bidi, BracketsAroundRtlTextAfterALatinName) {
+  EXPECT_EQ(nanoBidiVisual(ALEF " KiB/s (0 = " BET ")"), "(" BET " = 0) KiB/s " ALEF);
+  EXPECT_EQ(nanoBidiVisual(BEH " KiB/s (0 = " BEH ")"), "(" BEH_ISO " = 0) KiB/s " BEH_ISO);
+  EXPECT_EQ(nanoBidiVisual("25 / 25   (25 " ALEF ")"), "(" ALEF " 25)   25 / 25");
+  // Mirrored in a reversed run: guillemets and Japanese quotes too.
+  EXPECT_EQ(nanoBidiVisual("\xc2\xab" BEH "\xc2\xbb"), "\xc2\xab" BEH_ISO "\xc2\xbb");
+  EXPECT_EQ(nanoBidiVisual("\xe3\x80\x8c" ALEF "\xe3\x80\x8d"), "\xe3\x80\x8c" ALEF "\xe3\x80\x8d");
+}
+
+TEST(Bidi, UnpairedBracketsAreNeutral) {
+  EXPECT_EQ(nanoBidiVisual(ALEF " (a"), "a) " ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF " a)"), "(a " ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF " () " BET), BET " () " ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF " (a]"), "[a) " ALEF);
+}
+
+// The battery's "25%", prices and temperatures: the sign stays on its side of the number.
+TEST(Bidi, SignsStayWithTheirNumber) {
+  EXPECT_EQ(nanoBidiVisual(ALEF " 100%"), "100% " ALEF);
+  EXPECT_EQ(nanoBidiVisual(BEH " 25%."), ".25% " BEH_ISO);
+  EXPECT_EQ(nanoBidiVisual(ALEF " (" BET " 50%)"), "(50% " BET ") " ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF " $12"), "$12 " ALEF);
+  EXPECT_EQ(nanoBidiVisual("10\xe2\x82\xac " BEH), BEH_ISO " 10\xe2\x82\xac");             // euro
+  EXPECT_EQ(nanoBidiVisual(ALEF " 45\xc2\xb0"), "45\xc2\xb0 " ALEF);                          // degrees
+  EXPECT_EQ(nanoBidiVisual(BEH " \xd9\xa5\xd9\xaa"), "\xd9\xa5\xd9\xaa " BEH_ISO);          // Arabic 5 and percent sign
+  EXPECT_EQ(nanoBidiVisual(BEH " \xd9\xa3\xd9\xab\xd9\xa5"), "\xd9\xa3\xd9\xab\xd9\xa5 " BEH_ISO);   // 3.5
+  EXPECT_EQ(nanoBidiVisual(ALEF " % " BET), BET " % " ALEF);                                   // no number: neutral
+}
+
+TEST(Bidi, SignedNumbersFileTypesAndPathsKeepTheirStart) {
+  EXPECT_EQ(nanoBidiVisual(ALEF ": -5"), "-5 :" ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF " (.m3u)"), "(.m3u) " ALEF);
+  EXPECT_EQ(nanoBidiVisual(BEH " .zip " BEH), BEH_ISO " .zip " BEH_ISO);
+  EXPECT_EQ(nanoBidiVisual(ALEF " /volume1/media"), "/volume1/media " ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF "-5"), "5-" ALEF);   // a prefix with a hyphen, not a minus
+  EXPECT_EQ(nanoBidiVisual(ALEF "..."), "..." ALEF);
+}
+
+// What Nano writes with Latin units is not turned round, as the full algorithm would.
+TEST(Bidi, NumbersWithLatinUnitsStayTogether) {
+  EXPECT_EQ(nanoBidiVisual(ALEF " 1.5 GB " BET), BET " 1.5 GB " ALEF);
+  EXPECT_EQ(nanoBidiVisual(BEH " 60 FPS."), ".60 FPS " BEH_ISO);
+  EXPECT_EQ(nanoBidiVisual(ALEF "-1920 x 1080 " BET), BET " 1920 x 1080-" ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF " 1 / 3"), "1 / 3 " ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF " 22/12/2026, 14:30"), "22/12/2026, 14:30 " ALEF);
+}
+
+// The fields of a legend or a row, two spaces or '|' apart, run in the line's direction.
+TEST(Bidi, FieldsKeepTheLinesOrder) {
+  EXPECT_EQ(nanoBidiVisual(ALEF "  Cross  Enter  " BET), BET "  Enter  Cross  " ALEF);
+  EXPECT_EQ(nanoBidiVisual(ALEF " | L1: XMB | R1: QR"), "R1: QR | L1: XMB | " ALEF);
+  EXPECT_EQ(nanoBidiVisual(BEH " IP  192.168.1.10"), "192.168.1.10  IP " BEH_ISO);
+}
+
+// In an English Nano a game or a network can have a Hebrew or Arabic name.
+TEST(Bidi, RtlNameInALatinLine) {
+  EXPECT_EQ(nanoBidiVisual("abc " ALEF BET " 12"), "abc 12 " BET ALEF);
+  EXPECT_EQ(nanoBidiVisual("abc " BEH " 12"), "abc 12 " BEH_ISO);
+  EXPECT_EQ(nanoBidiVisual("Join " ALEF " (5)?"), "Join (5) " ALEF "?");
+  EXPECT_EQ(nanoBidiVisual("Play " ALEF BET ", 3 discs"), "Play " BET ALEF ", 3 discs");
+}
+
+// In an Arabic or Hebrew Nano a line that starts with a size, a name or a button is still a line of
+// that language: "1.5 GB free of 100 GB" read the other way round before.
+TEST(Bidi, LatinStartInAnRtlNano) {
+  EXPECT_FALSE(nanoTextIsRtl("1.5 GB " ALEF " 100 GB"));
+  const RtlNano rtl;
+  EXPECT_TRUE(nanoTextIsRtl("1.5 GB " ALEF " 100 GB"));
+  EXPECT_TRUE(nanoTextIsRtl("Zelda " BEH));
+  EXPECT_FALSE(nanoTextIsRtl("Zelda 2"));
+  EXPECT_EQ(nanoBidiVisual("1.5 GB " ALEF " 100 GB"), "100 GB " ALEF " 1.5 GB");
+  EXPECT_EQ(nanoBidiVisual("1.5 GB " BEH " 100 GB"), "100 GB " BEH_ISO " 1.5 GB");
+  EXPECT_EQ(nanoBidiVisual("Enter: " ALEF "    Back: " BET), BET " :Back    " ALEF " :Enter");
+  EXPECT_EQ(nanoBidiVisual("Zelda (USA)"), "Zelda (USA)");
+}
+
+TEST(Bidi, PathsReadFromTheirFirstLetterInAnRtlNano) {
+  const RtlNano rtl;
+  EXPECT_FALSE(nanoTextIsRtl("/storage/" ALEF BET "/a.zip"));
+  EXPECT_FALSE(nanoTextIsRtl("smb://nas/" BEH));
+  EXPECT_EQ(nanoBidiVisual("/storage/" ALEF BET "/a.zip"), "/storage/" BET ALEF "/a.zip");
+  EXPECT_EQ(nanoBidiVisual("smb://nas/" BEH), "smb://nas/" BEH_ISO);
+}
+
+// Tatweel, as in Nano's own Arabic texts, joins the letters on both its sides.
+TEST(Bidi, TatweelJoins) {
+  EXPECT_EQ(nanoBidiVisual("\xd9\x84\xd9\x80"), "\xd9\x80\xef\xbb\x9f");                       // lam: initial
+  EXPECT_EQ(nanoBidiVisual(BEH "\xd9\x80" BEH), "\xef\xba\x90\xd9\x80\xef\xba\x91");           // final, initial
+}
+
+// Lam, tanwin, alef ("awwalan"): the ligature, with the mark after it.
+TEST(Bidi, LamAlefLigatureThroughAMark) {
+  EXPECT_EQ(nanoBidiVisual("\xd9\x84\xd9\x8b\xd8\xa7"), "\xef\xbb\xbb\xd9\x8b");
+  EXPECT_EQ(nanoBidiVisual(BEH "\xd9\x84\xd9\x8b\xd8\xa7"), "\xef\xbb\xbc\xd9\x8b\xef\xba\x91");
+  EXPECT_EQ(nanoBidiVisual("\xd9\x84\xd9\x8b" BEH), "\xef\xba\x90\xef\xbb\x9f\xd9\x8b");   // no alef: no ligature
+}
+
+// The flag of England is a black flag and tag characters, which no font on the device has.
+TEST(Bidi, TagCharactersAreStripped) {
+  EXPECT_EQ(nanoBidiVisual("BBC \xf0\x9f\x8f\xb4\xf3\xa0\x81\xa7\xf3\xa0\x81\xbf"), "BBC \xf0\x9f\x8f\xb4");
+}
+
+// Bytes that are no character (NUL written in two bytes, a surrogate, a value past the last one)
+// become U+FFFD each; the text after them stays.
+TEST(Bidi, OverlongAndOutOfRangeBytes) {
+#define BAD "\xef\xbf\xbd"
+  EXPECT_EQ(nanoBidiVisual("\xc0\x80" ALEF), BAD BAD ALEF);
+  EXPECT_EQ(nanoBidiVisual("\xed\xa0\x80" ALEF), BAD BAD BAD ALEF);
+  EXPECT_EQ(nanoBidiVisual("\xf4\x90\x80\x80" ALEF), BAD BAD BAD BAD ALEF);
+  EXPECT_FALSE(nanoTextHasRtl("\xe0\x97\x90"));   // not alef: two bytes are enough for it
+#undef BAD
 }
