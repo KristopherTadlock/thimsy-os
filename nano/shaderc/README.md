@@ -12,7 +12,7 @@ thimsy-shaderc --preset <path> --cache <dir> --meta <GammaShader>/.shader_param_
                [--max-mem <MB>] [--sksl] [--spirv] [--dry-run] [--version]
 ```
 
-1. Reads the preset and its `#reference` chain (`Preset.cpp`), only under the allowed roots (`--root`, default the preset browser's three folders, plus the preset's own folder).
+1. Reads the preset and the files it references (`#reference`, `Preset.cpp`), only under the allowed roots (`--root`, default the preset browser's three folders, plus the preset's own folder).
 2. Runs the text pass over each pass (`Preprocess.cpp`): includes with numeric `#line`, `#pragma stage`, `name`, `format`, `parameter`, `include_optional` and `thimsy_target`.
 3. Decides the preset's own target with `gs_target_resolve()` (`nano/shade/GlobalShaderModel.h`; key, then pragma, then surface) and writes `.shader_param_meta` and `.shader_target` before compiling anything.
 4. Hashes every file read into the cache key. A published key is only re-stamped (its `deps` rewritten), unless the bundle is damaged.
@@ -27,7 +27,7 @@ Exit status: 0 ok, 1 parse_fail, 2 compile_fail, 64 usage. Who starts it, as whi
 | File | What |
 |---|---|
 | `Diag.h` | parse_fail and compile_fail as one exception class; warnings |
-| `SourceFs.*` | the disk or in-memory files, the allowed roots, the record of files read |
+| `SourceFs.*` | the disk or in-memory files, the allowed roots, the record of files read and of paths looked for in vain |
 | `Preset.*` | RetroArch's config syntax, `#reference`, wildcards, per-pass keys, textures |
 | `Preprocess.*` | the text pass, the stage split, `#pragma thimsy_target`, glslang's log mapped to file names |
 | `Frontend.*` | the whole front end: passes, aliases, formats, parameters, the target, `thimsy_builtin`; the meta text |

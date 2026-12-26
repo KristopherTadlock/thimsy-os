@@ -9,6 +9,7 @@
 #define THIMSY_SHADERC_CACHE_H
 
 #include <deque>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,8 +26,9 @@ const int kCacheKeep = 8;
 // the canonical path, size and contents of every file read, in path order).
 std::string cacheKey(const std::deque<ReadFile>& files, const std::string& flags);
 
-// The deps file's text: one sb_dep line per file read (ShadeBundle.h).
-std::string depsText(const std::deque<ReadFile>& files);
+// The deps file's text: one sb_dep line per file read, then one per path that was looked for and not
+// there (ShadeBundle.h's sb_dep_absent).
+std::string depsText(const std::deque<ReadFile>& files, const std::set<std::string>& missing);
 
 // Whether <cache>/<key> is a whole bundle: every file its file list names is there with its size
 // (ShadeBundle.h's sb_files_ok). False for one the card has damaged.

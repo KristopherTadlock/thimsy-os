@@ -171,15 +171,22 @@ bool Reader::allowed(const std::string& canonical) const {
     return false;
 }
 
+std::string Reader::look(const std::string& fromDir, const std::string& path) const {
+    const std::string at = normalizePath(joinPath(fromDir, path));
+    const std::string c = mFs.canonical(at);
+    if (c.empty()) mMissing.insert(at);
+    return c;
+}
+
 std::string Reader::resolve(const std::string& fromDir, const std::string& path, const std::string& shown) const {
-    const std::string c = mFs.canonical(normalizePath(joinPath(fromDir, path)));
+    const std::string c = look(fromDir, path);
     if (c.empty()) return "";
     if (!allowed(c)) parseFail(shown + ": outside the shader folders");
     return c;
 }
 
 bool Reader::exists(const std::string& fromDir, const std::string& path) const {
-    return !mFs.canonical(normalizePath(joinPath(fromDir, path))).empty();
+    return !look(fromDir, path).empty();
 }
 
 const ReadFile& Reader::read(const std::string& canonical, const std::string& shown) {

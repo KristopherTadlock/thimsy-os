@@ -6,6 +6,7 @@
 // glslang: the files are made up here, so make check runs it (ShadercTool_test.cpp has the compiler).
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include "shade/ShadeBundle.h"
 #include "shaderc/Cache.h"
 
 using namespace thimsy::shaderc;
@@ -130,4 +132,23 @@ TEST_F(ShaderCache, AWholeBundleAnotherShadercPublishedIsKept) {
     // The temporary folder is gone either way.
     struct stat st;
     EXPECT_NE(0, stat((mCache + "/" + kKey + ".tmp-" + std::to_string(static_cast<long>(getpid()))).c_str(), &st));
+}
+
+TEST(ShaderCacheDeps, NamesTheFilesReadThenThePathsThatWereNotThere) {
+    std::deque<ReadFile> files(1);
+    files[0].path = "/sh/my p.slangp";
+    files[0].info.size = 12;
+    files[0].info.mtime_ns = 34;
+    files[0].info.ctime_ns = 56;
+    EXPECT_EQ("12 34 56 /sh/my p.slangp\n", depsText(files, {}));
+    const std::string text = depsText(files, {"/sh/my.params"});
+    EXPECT_EQ("12 34 56 /sh/my p.slangp\n0 0 0 /sh/my.params\n", text);
+    size_t pos = 0;
+    int bad = 0;
+    sb_dep d;
+    ASSERT_EQ(1, sb_dep_next(text.data(), text.size(), &pos, &d, &bad));
+    EXPECT_FALSE(sb_dep_absent(&d));
+    ASSERT_EQ(1, sb_dep_next(text.data(), text.size(), &pos, &d, &bad));
+    EXPECT_TRUE(sb_dep_absent(&d));
+    EXPECT_STREQ("/sh/my.params", d.path);
 }

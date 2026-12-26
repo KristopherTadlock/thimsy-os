@@ -301,6 +301,21 @@ TEST(ShadeCompile, CompilesWhenAnythingCannotBeProven) {
     }
 }
 
+TEST(ShadeCompile, AFileTheCompileMissedIsCompiledInOnceItIsThere) {
+    // The player copied a preset and forgot the file of values it names (shaderc's deps line for it
+    // is three zeros). While it is missing nothing is compiled, at no start either.
+    FakeIo io;
+    cached(io, kKeyA);
+    const std::string deps = std::string(kCache) + "/" + kKeyA + "/deps";
+    io.put(deps, io.text(deps) + "0 0 0 /user/GammaShader/crt/my.params\n", 110 * kSec);
+    EXPECT_EQ(lookup(io, kCache, kPreset).need, Need::Reuse);
+    // Copied over with the date it had on the PC, older than the bundle.
+    io.put("/user/GammaShader/crt/my.params", "CURV = 0.2\n", 50 * kSec);
+    const Lookup l = lookup(io, kCache, kPreset);
+    EXPECT_EQ(l.need, Need::Compile);
+    EXPECT_EQ(l.why, "appeared: /user/GammaShader/crt/my.params");
+}
+
 TEST(ShadeCompile, ABundleTheCardDamagedIsCompiledAgain) {
     const std::string dir = std::string(kCache) + "/" + kKeyA;
     const auto why = [&](void (*damage)(FakeIo&, const std::string&)) {
