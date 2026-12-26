@@ -214,5 +214,31 @@
   "connectNowTitle": "Podłącz teraz {device}",
   "waitingForDevice": "Instalator czeka na {device} do 5 minut. Nic jeszcze nie zostało zapisane.",
   "macAccessoryTitle": "Na Macu od razu pozwól na podłączenie akcesorium",
-  "macAccessoryBody": "Gdy Twoje urządzenie {device} połączy się po raz pierwszy, macOS może zapytać „Pozwolić na podłączenie akcesorium?”. Tryb pobierania trwa tylko kilka sekund, więc od razu kliknij „Pozwól”. Możesz też ustawić to wcześniej: w Ustawieniach systemowych, w sekcji Prywatność i ochrona, ustaw opcję „Pozwalaj na podłączanie akcesoriów” na „Automatycznie, gdy odblokowany”."
+  "macAccessoryBody": "Gdy Twoje urządzenie {device} połączy się po raz pierwszy, macOS może zapytać „Pozwolić na podłączenie akcesorium?”. Tryb pobierania trwa tylko kilka sekund, więc od razu kliknij „Pozwól”. Możesz też ustawić to wcześniej: w Ustawieniach systemowych, w sekcji Prywatność i ochrona, ustaw opcję „Pozwalaj na podłączanie akcesoriów” na „Automatycznie, gdy odblokowany”.",
+  "unlockSpdTitle": "Odblokowanie przez sterownik flashowania",
+  "unlockSpdBody": "Instalator prowadzi przez odblokowanie {device} przy użyciu tego samego sterownika USB Unisoc (SPRD U2S Diag) co flashowanie — bez zmiany sterownika. Miej pod ręką dołączony kabel, naładuj do co najmniej 50% i zrób kopię tego, co chcesz zachować: odblokowanie kasuje urządzenie.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Folder narzędzia odblokowania",
+  "unlockComponentBody": "Samo narzędzie odblokowania pochodzi z publicznego upstreamu i nie jest jeszcze dołączone. Wybierz folder, który je zawiera (spd_dump-unlock); instalator uruchomi tylko tę kopię, przez sterownik flashowania.",
+  "unlockConsentErase": "Rozumiem, że odblokowanie kasuje mój {device} i będzie pokazywać ostrzeżenie przy każdym uruchomieniu",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Sprawdź ekran",
+  "unlockVerifyBody": "Narzędzie odblokowania zakończyło pracę, ale instalator nie mógł sam zobaczyć sygnału odblokowania. Kontynuuj tylko, jeśli ekran pokazuje INFO: LOCK FLAG IS: UNLOCK!!!",
+  "errTitleUnlockConsentMissing": "Kasowanie niepotwierdzone",
+  "errTitleUnlockDriverConflict": "Konflikt sterownika USB",
+  "errTitleUnlockComponentMissing": "Nie znaleziono narzędzia odblokowania",
+  "errTitleUnlockLockUnknown": "Nieznany stan blokady",
+  "errTitleUnlockFailed": "Odblokowanie nie zostało ukończone"
 }

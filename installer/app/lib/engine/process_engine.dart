@@ -181,8 +181,30 @@ class ProcessEngine extends Engine {
   ]);
 
   @override
-  EngineRun unlock({required String device}) =>
-      _start(['unlock', '--device', device]);
+  EngineRun unlock({
+    required String device,
+    String? workspace,
+    bool consentErase = false,
+    String? identity,
+    String lockState = 'unknown',
+    String? componentDir,
+  }) => _start([
+    'unlock',
+    '--device',
+    device,
+    if (workspace != null && workspace.isNotEmpty) ...[
+      '--workspace',
+      workspace,
+    ],
+    if (consentErase) '--consent-erase',
+    if (identity != null && identity.isNotEmpty) ...['--identity', identity],
+    '--lock-state',
+    lockState,
+    if (componentDir != null && componentDir.isNotEmpty) ...[
+      '--component-dir',
+      componentDir,
+    ],
+  ]);
 
   @override
   Future<ResultEvent> drivers({required String device, bool install = false}) =>

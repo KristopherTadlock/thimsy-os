@@ -214,5 +214,31 @@
   "connectNowTitle": "Jetzt {device} anschließen",
   "waitingForDevice": "Das Installationsprogramm wartet bis zu 5 Minuten auf {device}. Bisher wurde nichts geschrieben.",
   "macAccessoryTitle": "Auf einem Mac das Zubehör sofort erlauben",
-  "macAccessoryBody": "Wenn sich {device} zum ersten Mal verbindet, fragt macOS möglicherweise „Verbindung des Zubehörs erlauben?“. Der Download-Modus hält nur wenige Sekunden, klicken Sie also sofort auf „Erlauben“. Oder richten Sie es vorher ein: Stellen Sie in den Systemeinstellungen unter „Datenschutz & Sicherheit“ die Option „Verbindung von Zubehör erlauben“ auf „Automatisch, wenn entsperrt“."
+  "macAccessoryBody": "Wenn sich {device} zum ersten Mal verbindet, fragt macOS möglicherweise „Verbindung des Zubehörs erlauben?“. Der Download-Modus hält nur wenige Sekunden, klicken Sie also sofort auf „Erlauben“. Oder richten Sie es vorher ein: Stellen Sie in den Systemeinstellungen unter „Datenschutz & Sicherheit“ die Option „Verbindung von Zubehör erlauben“ auf „Automatisch, wenn entsperrt“.",
+  "unlockSpdTitle": "Über den Flash-Treiber entsperren",
+  "unlockSpdBody": "Der Installer führt dich durch das Entsperren des {device} mit demselben Unisoc-USB-Treiber (SPRD U2S Diag) wie beim Flashen — kein Treiberwechsel. Halte das mitgelieferte Kabel bereit, lade es auf mindestens 50 % und sichere alles, was du behalten willst: Entsperren löscht es.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Ordner des Entsperr-Tools",
+  "unlockComponentBody": "Das Entsperr-Tool selbst stammt aus seinem öffentlichen Upstream und ist noch nicht enthalten. Wähle den Ordner, der es enthält (spd_dump-unlock); der Installer führt nur diese Kopie aus, über den Flash-Treiber.",
+  "unlockConsentErase": "Mir ist klar, dass das Entsperren mein {device} löscht und es bei jedem Start eine Entsperr-Warnung zeigt",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Prüfe den Bildschirm",
+  "unlockVerifyBody": "Das Entsperr-Tool ist fertig, aber der Installer konnte das Entsperr-Signal nicht selbst sehen. Fahre nur fort, wenn der Bildschirm INFO: LOCK FLAG IS: UNLOCK!!! zeigt.",
+  "errTitleUnlockConsentMissing": "Löschen nicht bestätigt",
+  "errTitleUnlockDriverConflict": "USB-Treiberkonflikt",
+  "errTitleUnlockComponentMissing": "Entsperr-Tool nicht gefunden",
+  "errTitleUnlockLockUnknown": "Sperrstatus unbekannt",
+  "errTitleUnlockFailed": "Entsperren nicht abgeschlossen"
 }

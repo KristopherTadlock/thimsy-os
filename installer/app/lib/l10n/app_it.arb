@@ -214,5 +214,31 @@
   "connectNowTitle": "Collega ora il tuo {device}",
   "waitingForDevice": "Il programma attende il tuo {device} fino a 5 minuti. Non è stato ancora scritto nulla.",
   "macAccessoryTitle": "Su un Mac, consenti subito l'accessorio",
-  "macAccessoryBody": "La prima volta che il tuo {device} si collega, macOS potrebbe chiedere «Consentire la connessione dell'accessorio?». La modalità download dura solo pochi secondi, quindi fai subito clic su «Consenti». Oppure configuralo prima: in Impostazioni di Sistema, Privacy e sicurezza, imposta «Consenti la connessione degli accessori» su «Automaticamente quando sbloccato»."
+  "macAccessoryBody": "La prima volta che il tuo {device} si collega, macOS potrebbe chiedere «Consentire la connessione dell'accessorio?». La modalità download dura solo pochi secondi, quindi fai subito clic su «Consenti». Oppure configuralo prima: in Impostazioni di Sistema, Privacy e sicurezza, imposta «Consenti la connessione degli accessori» su «Automaticamente quando sbloccato».",
+  "unlockSpdTitle": "Sblocco tramite il driver di flashing",
+  "unlockSpdBody": "Il programma di installazione ti guida nello sblocco di {device} con lo stesso driver USB Unisoc (SPRD U2S Diag) del flashing, senza cambiare driver. Tieni a portata di mano il cavo in dotazione, caricalo almeno al 50% e fai una copia di ciò che vuoi conservare: lo sblocco lo cancella.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Cartella dello strumento di sblocco",
+  "unlockComponentBody": "Lo strumento di sblocco proviene dal suo upstream pubblico e non è ancora incluso. Scegli la cartella che lo contiene (spd_dump-unlock); il programma esegue solo quella copia, tramite il driver di flashing.",
+  "unlockConsentErase": "Capisco che lo sblocco cancella il mio {device} e mostrerà un avviso a ogni avvio",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Controlla lo schermo",
+  "unlockVerifyBody": "Lo strumento di sblocco ha finito, ma il programma non ha potuto vedere il segnale di sblocco. Continua solo se lo schermo mostra INFO: LOCK FLAG IS: UNLOCK!!!",
+  "errTitleUnlockConsentMissing": "Cancellazione non confermata",
+  "errTitleUnlockDriverConflict": "Conflitto driver USB",
+  "errTitleUnlockComponentMissing": "Strumento di sblocco non trovato",
+  "errTitleUnlockLockUnknown": "Stato di blocco sconosciuto",
+  "errTitleUnlockFailed": "Sblocco non completato"
 }

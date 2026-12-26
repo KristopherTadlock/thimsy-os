@@ -400,5 +400,31 @@
         "type": "String"
       }
     }
-  }
+  },
+  "unlockSpdTitle": "Unlock over the flashing driver",
+  "unlockSpdBody": "The installer prompts you through unlocking the {device} using the same Unisoc USB driver (SPRD U2S Diag) as flashing — no driver swap. Keep the cable it came with handy, charge it to at least 50%, and back up anything you want to keep: unlocking erases it.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Unlock tool folder",
+  "unlockComponentBody": "The unlock tool itself comes from its public upstream and isn't bundled yet. Choose the folder holding it (spd_dump-unlock); the installer runs only that copy, over the flashing driver.",
+  "unlockConsentErase": "I understand unlocking erases my {device} and it will show an unlocked warning at every start-up",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Check the screen",
+  "unlockVerifyBody": "The unlock tool finished, but the installer couldn't see the unlocked signal itself. Continue only if the screen shows INFO: LOCK FLAG IS: UNLOCK!!!",
+  "errTitleUnlockConsentMissing": "Erase not confirmed",
+  "errTitleUnlockDriverConflict": "USB driver conflict",
+  "errTitleUnlockComponentMissing": "Unlock tool not found",
+  "errTitleUnlockLockUnknown": "Lock state unknown",
+  "errTitleUnlockFailed": "Unlocking didn't finish"
 }

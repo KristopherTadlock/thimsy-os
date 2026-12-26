@@ -214,5 +214,31 @@
   "connectNowTitle": "Koble til {device} nå",
   "waitingForDevice": "Installasjonsprogrammet venter opptil 5 minutter på {device}. Ingenting er skrevet ennå.",
   "macAccessoryTitle": "På en Mac: tillat tilbehøret med en gang",
-  "macAccessoryBody": "Første gang {device} kobler til, kan macOS spørre «Vil du tillate at tilbehøret kobler til?». Nedlastingsmodusen varer bare noen sekunder, så klikk på «Tillat» med en gang. Eller still det inn på forhånd: I Systeminnstillinger, Personvern og sikkerhet setter du «Tillat at tilbehør kobler til» til «Automatisk når den er låst opp»."
+  "macAccessoryBody": "Første gang {device} kobler til, kan macOS spørre «Vil du tillate at tilbehøret kobler til?». Nedlastingsmodusen varer bare noen sekunder, så klikk på «Tillat» med en gang. Eller still det inn på forhånd: I Systeminnstillinger, Personvern og sikkerhet setter du «Tillat at tilbehør kobler til» til «Automatisk når den er låst opp».",
+  "unlockSpdTitle": "Lås opp med flash-driveren",
+  "unlockSpdBody": "Installasjonsprogrammet veileder deg gjennom opplåsingen av {device} med samme Unisoc USB-driver (SPRD U2S Diag) som flashing — ingen driverskifte. Ha den medfølgende kabelen klar, lad til minst 50 % og sikkerhetskopier det du vil beholde: opplåsing sletter den.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Mappe for opplåsingsverktøy",
+  "unlockComponentBody": "Selve opplåsingsverktøyet kommer fra sin offentlige upstream og er ikke innebygd ennå. Velg mappen som inneholder det (spd_dump-unlock); installasjonsprogrammet kjører bare den kopien, med flash-driveren.",
+  "unlockConsentErase": "Jeg forstår at opplåsing sletter min {device} og at den viser en opplåsingsadvarsel ved hver oppstart",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Kontroller skjermen",
+  "unlockVerifyBody": "Opplåsingsverktøyet er ferdig, men installasjonsprogrammet kunne ikke se opplåsingssignalet selv. Fortsett bare hvis skjermen viser INFO: LOCK FLAG IS: UNLOCK!!!",
+  "errTitleUnlockConsentMissing": "Sletting ikke bekreftet",
+  "errTitleUnlockDriverConflict": "USB-driverkonflikt",
+  "errTitleUnlockComponentMissing": "Opplåsingsverktøy ikke funnet",
+  "errTitleUnlockLockUnknown": "Låsestatus ukjent",
+  "errTitleUnlockFailed": "Opplåsingen ble ikke ferdig"
 }

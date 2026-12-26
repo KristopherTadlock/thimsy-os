@@ -214,5 +214,31 @@
   "connectNowTitle": "Kytke {device} nyt",
   "waitingForDevice": "Asennusohjelma odottaa laitetta {device} enintään 5 minuuttia. Mitään ei ole vielä kirjoitettu.",
   "macAccessoryTitle": "Salli lisävaruste heti Macissa",
-  "macAccessoryBody": "Kun laite {device} muodostaa yhteyden ensimmäistä kertaa, macOS saattaa kysyä ”Sallitaanko lisävarusteen muodostaa yhteys?”. Lataustila kestää vain muutaman sekunnin, joten valitse ”Salli” heti. Voit myös määrittää asian etukäteen: valitse Järjestelmäasetuksissa kohdassa Tietosuoja ja turvallisuus asetukselle ”Salli lisävarusteiden muodostaa yhteys” arvo ”Automaattisesti, kun lukitus on avattu”."
+  "macAccessoryBody": "Kun laite {device} muodostaa yhteyden ensimmäistä kertaa, macOS saattaa kysyä ”Sallitaanko lisävarusteen muodostaa yhteys?”. Lataustila kestää vain muutaman sekunnin, joten valitse ”Salli” heti. Voit myös määrittää asian etukäteen: valitse Järjestelmäasetuksissa kohdassa Tietosuoja ja turvallisuus asetukselle ”Salli lisävarusteiden muodostaa yhteys” arvo ”Automaattisesti, kun lukitus on avattu”.",
+  "unlockSpdTitle": "Avaa lukitus flashausajurilla",
+  "unlockSpdBody": "Asennusohjelma opastaa {device}-laitteen lukituksen avaamisessa samalla Unisoc USB -ajurilla (SPRD U2S Diag) kuin flashauksessa — ajuria ei vaihdeta. Pidä mukana tullut kaapeli lähellä, lataa vähintään 50 %:iin ja varmuuskopioi säilytettävä: avaaminen tyhjentää laitteen.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Lukituksen avaustyökalun kansio",
+  "unlockComponentBody": "Itse avaustyökalu tulee julkisesta upstreamistaan eikä ole vielä mukana. Valitse kansio, jossa se on (spd_dump-unlock); asennusohjelma ajaa vain sen kopion flashausajurilla.",
+  "unlockConsentErase": "Ymmärrän, että avaaminen tyhjentää {device}-laitteeni ja se näyttää avausvaroituksen joka käynnistyksessä",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Tarkista näyttö",
+  "unlockVerifyBody": "Avaustyökalu valmistui, mutta asennusohjelma ei nähnyt avaussignaalia itse. Jatka vain, jos näytössä lukee INFO: LOCK FLAG IS: UNLOCK!!!",
+  "errTitleUnlockConsentMissing": "Tyhjennystä ei vahvistettu",
+  "errTitleUnlockDriverConflict": "USB-ajuriristiriita",
+  "errTitleUnlockComponentMissing": "Avaustyökalua ei löydy",
+  "errTitleUnlockLockUnknown": "Lukituksen tila tuntematon",
+  "errTitleUnlockFailed": "Avaaminen ei valmistunut"
 }

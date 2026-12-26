@@ -214,5 +214,31 @@
   "connectNowTitle": "今すぐ {device} を接続してください",
   "waitingForDevice": "インストーラーは {device} を最大 5 分間待ちます。まだ何も書き込まれていません。",
   "macAccessoryTitle": "Mac では、アクセサリをすぐに許可してください",
-  "macAccessoryBody": "{device} を初めて接続すると、macOS で「アクセサリの接続を許可しますか?」と表示されることがあります。ダウンロードモードは数秒しか続かないため、すぐに「許可」をクリックしてください。または、事前に設定しておくこともできます。「システム設定」の「プライバシーとセキュリティ」で、「アクセサリの接続を許可」を「ロック解除時に自動的に許可」に設定します。"
+  "macAccessoryBody": "{device} を初めて接続すると、macOS で「アクセサリの接続を許可しますか?」と表示されることがあります。ダウンロードモードは数秒しか続かないため、すぐに「許可」をクリックしてください。または、事前に設定しておくこともできます。「システム設定」の「プライバシーとセキュリティ」で、「アクセサリの接続を許可」を「ロック解除時に自動的に許可」に設定します。",
+  "unlockSpdTitle": "書き込み用ドライバーでロック解除",
+  "unlockSpdBody": "インストーラーは、書き込みと同じ Unisoc USB ドライバー (SPRD U2S Diag) を使って {device} のロック解除を案内します。ドライバーの切り替えはありません。付属ケーブルを用意し、50%以上充電し、残したいものをバックアップしてください。ロック解除で消去されます。",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "ロック解除ツールのフォルダー",
+  "unlockComponentBody": "ロック解除ツール自体は公開アップストリームのもので、まだ同梱されていません。それが入ったフォルダー (spd_dump-unlock) を選んでください。インストーラーはそのコピーだけを書き込み用ドライバーで実行します。",
+  "unlockConsentErase": "ロック解除で私の {device} が消去され、起動のたびに警告が表示されることを理解しています",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "画面を確認",
+  "unlockVerifyBody": "ロック解除ツールは終了しましたが、インストーラーは解除信号を確認できませんでした。画面に INFO: LOCK FLAG IS: UNLOCK!!! と表示される場合のみ続行してください。",
+  "errTitleUnlockConsentMissing": "消去が確認されていません",
+  "errTitleUnlockDriverConflict": "USB ドライバーの競合",
+  "errTitleUnlockComponentMissing": "ロック解除ツールが見つかりません",
+  "errTitleUnlockLockUnknown": "ロック状態が不明です",
+  "errTitleUnlockFailed": "ロック解除が完了しませんでした"
 }

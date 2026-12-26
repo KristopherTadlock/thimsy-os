@@ -214,5 +214,31 @@
   "connectNowTitle": "Branchez votre {device} maintenant",
   "waitingForDevice": "Le programme d'installation attend votre {device} jusqu'à 5 minutes. Rien n'a encore été écrit.",
   "macAccessoryTitle": "Sur un Mac, autorisez l'accessoire tout de suite",
-  "macAccessoryBody": "La première fois que votre {device} se connecte, macOS peut demander « Autoriser l'accessoire à se connecter ? ». Le mode téléchargement ne dure que quelques secondes : cliquez donc tout de suite sur « Autoriser ». Vous pouvez aussi le régler à l'avance : dans Réglages Système, Confidentialité et sécurité, réglez « Autoriser les accessoires à se connecter » sur « Automatiquement si déverrouillé »."
+  "macAccessoryBody": "La première fois que votre {device} se connecte, macOS peut demander « Autoriser l'accessoire à se connecter ? ». Le mode téléchargement ne dure que quelques secondes : cliquez donc tout de suite sur « Autoriser ». Vous pouvez aussi le régler à l'avance : dans Réglages Système, Confidentialité et sécurité, réglez « Autoriser les accessoires à se connecter » sur « Automatiquement si déverrouillé ».",
+  "unlockSpdTitle": "Déverrouillage via le pilote de flash",
+  "unlockSpdBody": "L'installateur vous guide pour déverrouiller le {device} avec le même pilote USB Unisoc (SPRD U2S Diag) que le flash — aucun changement de pilote. Gardez le câble fourni à portée de main, chargez-le à au moins 50 % et sauvegardez ce que vous voulez garder : le déverrouillage l'efface.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Dossier de l'outil de déverrouillage",
+  "unlockComponentBody": "L'outil de déverrouillage lui-même provient de son amont public et n'est pas encore inclus. Choisissez le dossier qui le contient (spd_dump-unlock) ; l'installateur n'exécute que cette copie, via le pilote de flash.",
+  "unlockConsentErase": "Je comprends que le déverrouillage efface mon {device} et qu'il affichera un avertissement à chaque démarrage",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Vérifiez l'écran",
+  "unlockVerifyBody": "L'outil de déverrouillage a terminé, mais l'installateur n'a pas pu voir le signal de déverrouillage. Continuez seulement si l'écran affiche INFO: LOCK FLAG IS: UNLOCK!!!",
+  "errTitleUnlockConsentMissing": "Effacement non confirmé",
+  "errTitleUnlockDriverConflict": "Conflit de pilote USB",
+  "errTitleUnlockComponentMissing": "Outil de déverrouillage introuvable",
+  "errTitleUnlockLockUnknown": "État de verrouillage inconnu",
+  "errTitleUnlockFailed": "Le déverrouillage n'a pas abouti"
 }

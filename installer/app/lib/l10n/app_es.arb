@@ -214,5 +214,31 @@
   "connectNowTitle": "Conecta ahora tu {device}",
   "waitingForDevice": "El instalador espera tu {device} hasta 5 minutos. Todavía no se ha escrito nada.",
   "macAccessoryTitle": "En un Mac, permite el accesorio enseguida",
-  "macAccessoryBody": "La primera vez que tu {device} se conecte, puede que macOS pregunte «¿Permitir que se conecte el accesorio?». El modo de descarga solo dura unos segundos, así que haz clic en «Permitir» enseguida. O configúralo antes: en Ajustes del Sistema, Privacidad y seguridad, ajusta «Permitir que se conecten los accesorios» en «Automáticamente si está desbloqueado»."
+  "macAccessoryBody": "La primera vez que tu {device} se conecte, puede que macOS pregunte «¿Permitir que se conecte el accesorio?». El modo de descarga solo dura unos segundos, así que haz clic en «Permitir» enseguida. O configúralo antes: en Ajustes del Sistema, Privacidad y seguridad, ajusta «Permitir que se conecten los accesorios» en «Automáticamente si está desbloqueado».",
+  "unlockSpdTitle": "Desbloqueo con el controlador de flasheo",
+  "unlockSpdBody": "El instalador te guía para desbloquear el {device} con el mismo controlador USB de Unisoc (SPRD U2S Diag) que el flasheo, sin cambiar de controlador. Ten a mano el cable incluido, cárgalo al menos al 50 % y haz copia de lo que quieras conservar: desbloquear lo borra.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Carpeta de la herramienta de desbloqueo",
+  "unlockComponentBody": "La herramienta de desbloqueo procede de su upstream público y aún no viene incluida. Elige la carpeta que la contiene (spd_dump-unlock); el instalador ejecuta solo esa copia, con el controlador de flasheo.",
+  "unlockConsentErase": "Entiendo que desbloquear borra mi {device} y mostrará un aviso de desbloqueo en cada inicio",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Revisa la pantalla",
+  "unlockVerifyBody": "La herramienta de desbloqueo terminó, pero el instalador no pudo ver la señal de desbloqueo. Continúa solo si la pantalla muestra INFO: LOCK FLAG IS: UNLOCK!!!",
+  "errTitleUnlockConsentMissing": "Borrado no confirmado",
+  "errTitleUnlockDriverConflict": "Conflicto de controlador USB",
+  "errTitleUnlockComponentMissing": "Herramienta de desbloqueo no encontrada",
+  "errTitleUnlockLockUnknown": "Estado de bloqueo desconocido",
+  "errTitleUnlockFailed": "El desbloqueo no terminó"
 }

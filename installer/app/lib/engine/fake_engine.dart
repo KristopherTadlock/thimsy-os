@@ -369,6 +369,9 @@ class FakeEngine extends Engine {
     await _tick();
     final available = profile == 'medium';
     final automatedUnlock = device == 'retroid-pocket-4-pro';
+    // Like the real catalog: the RG Cube unlocks over SPD on Windows
+    // (external tool, unpinned), guided everywhere else.
+    final spdUnlock = device == 'anbernic-rg-cube';
     return Plan.fromJson({
       'type': 'plan',
       'device': device,
@@ -436,7 +439,19 @@ class FakeEngine extends Engine {
           },
         ],
         'unlock': {
-          'route': automatedUnlock ? 'automated' : 'guided',
+          'route': (automatedUnlock || spdUnlock) ? 'automated' : 'guided',
+          'method': spdUnlock
+              ? 'spd-t820'
+              : automatedUnlock
+              ? 'fastboot'
+              : null,
+          'hosts': spdUnlock
+              ? ['windows']
+              : automatedUnlock
+              ? ['windows', 'linux', 'macos']
+              : <String>[],
+          'automated_here': spdUnlock ? host == 'windows' : automatedUnlock,
+          'component_pinned': false,
           'steps': [
             {
               'title': 'Follow the upstream unlock steps',
@@ -770,17 +785,41 @@ class FakeEngine extends Engine {
   }
 
   @override
-  EngineRun unlock({required String device}) {
+  EngineRun unlock({
+    required String device,
+    String? workspace,
+    bool consentErase = false,
+    String? identity,
+    String lockState = 'unknown',
+    String? componentDir,
+  }) {
     calls.add('unlock $device');
+    final spd = device == 'anbernic-rg-cube';
     return _script(
       () => [
+        const StageEvent('unlock_check', 'Checking the unlock'),
+        if (spd)
+          const PromptEvent(
+            id: 'unlock_prearm',
+            title: 'Turn it off, then plug it in when ready',
+            body:
+                'Hold the Back button and, still holding it, connect '
+                'the USB cable.',
+          )
+        else
+          const PromptEvent(
+            id: 'confirm_unlock',
+            title: 'Press Volume Up on the handheld',
+            body: 'This confirms the unlock on the device.',
+          ),
         const StageEvent('unlock', 'Unlocking'),
-        const PromptEvent(
-          id: 'confirm_unlock',
-          title: 'Press Volume Up on the handheld',
-          body: 'This confirms the unlock on the device.',
-        ),
-        ResultEvent(true, {'type': 'result', 'ok': true}),
+        ResultEvent(true, {
+          'type': 'result',
+          'ok': true,
+          'outcome': 'unlocked',
+          'verified': true,
+          'method': spd ? 'spd-t820' : 'fastboot',
+        }),
       ],
       log: _logPath('unlock', device),
     );

@@ -214,5 +214,31 @@
   "connectNowTitle": "{device} cihazını şimdi bağlayın",
   "waitingForDevice": "Yükleyici {device} cihazını 5 dakikaya kadar bekliyor. Henüz hiçbir şey yazılmadı.",
   "macAccessoryTitle": "Mac'te aksesuara hemen izin verin",
-  "macAccessoryBody": "{device} cihazınız ilk kez bağlandığında macOS “Aksesuarın bağlanmasına izin verilsin mi?” diye sorabilir. İndirme modu yalnızca birkaç saniye sürer, bu yüzden hemen “İzin Ver” düğmesine tıklayın. Ya da bunu önceden ayarlayın: Sistem Ayarları, Gizlilik ve Güvenlik bölümünde Aksesuarların bağlanmasına izin ver ayarını “Kilit açıkken otomatik olarak” yapın."
+  "macAccessoryBody": "{device} cihazınız ilk kez bağlandığında macOS “Aksesuarın bağlanmasına izin verilsin mi?” diye sorabilir. İndirme modu yalnızca birkaç saniye sürer, bu yüzden hemen “İzin Ver” düğmesine tıklayın. Ya da bunu önceden ayarlayın: Sistem Ayarları, Gizlilik ve Güvenlik bölümünde Aksesuarların bağlanmasına izin ver ayarını “Kilit açıkken otomatik olarak” yapın.",
+  "unlockSpdTitle": "Flash sürücüsüyle kilidi aç",
+  "unlockSpdBody": "Yükleyici, {device} kilidini flash ile aynı Unisoc USB sürücüsünü (SPRD U2S Diag) kullanarak açmanızda size yol gösterir — sürücü değişimi yok. Birlikte gelen kabloyu hazır tutun, en az %50 şarj edin ve saklamak istediklerinizi yedekleyin: kilit açma cihazı siler.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Kilit açma aracı klasörü",
+  "unlockComponentBody": "Kilit açma aracının kendisi herkese açık upstream'inden gelir ve henüz dahil değildir. Aracın bulunduğu klasörü seçin (spd_dump-unlock); yükleyici yalnızca o kopyayı flash sürücüsüyle çalıştırır.",
+  "unlockConsentErase": "Kilidi açmanın {device} cihazımı sileceğini ve her açılışta kilit açık uyarısı göstereceğini anlıyorum",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Ekranı kontrol edin",
+  "unlockVerifyBody": "Kilit açma aracı bitti ancak yükleyici kilit açma sinyalini kendisi göremedi. Yalnızca ekranda INFO: LOCK FLAG IS: UNLOCK!!! görünüyorsa devam edin.",
+  "errTitleUnlockConsentMissing": "Silme onaylanmadı",
+  "errTitleUnlockDriverConflict": "USB sürücü çakışması",
+  "errTitleUnlockComponentMissing": "Kilit açma aracı bulunamadı",
+  "errTitleUnlockLockUnknown": "Kilit durumu bilinmiyor",
+  "errTitleUnlockFailed": "Kilit açma tamamlanmadı"
 }

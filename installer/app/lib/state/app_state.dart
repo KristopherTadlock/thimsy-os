@@ -330,6 +330,34 @@ class AppState extends ChangeNotifier {
   EngineRun? _unlockHandle;
   String get unlockRoute => plan?.guides.unlockRoute ?? 'none';
 
+  /// 'fastboot', 'spd-t820' or null (guided/none).
+  String? get unlockMethod => plan?.guides.unlockMethod;
+
+  /// The automated unlock runs on this computer; otherwise the guided
+  /// steps are this host's route even for an automated device.
+  bool get unlockAutomatedHere =>
+      unlockRoute == 'automated' && (plan?.guides.unlockAutomatedHere ?? false);
+
+  /// The erase consent for an spd-t820 unlock, ticked on the unlock
+  /// screen for this device. The engine refuses without it.
+  bool unlockConsentErase = false;
+
+  /// Folder holding the external spd-t820 unlock tool, chosen by the
+  /// user until a version is pinned in the catalog.
+  String unlockComponentDir = '';
+
+  /// Who the unlock consent is for: the connected download-mode
+  /// device's USB serial when it reports one, else the device name
+  /// shown on the consent.
+  String get unlockIdentity {
+    for (final d in detected) {
+      if (d.mode == 'download' && d.serial != null && d.serial!.isNotEmpty) {
+        return d.serial!;
+      }
+    }
+    return device?.name ?? deviceId ?? '';
+  }
+
   // --------------------------------------------------------------- connect
   List<DetectedDevice> detected = const [];
   EngineRun? _detectHandle;
@@ -583,6 +611,7 @@ class AppState extends ChangeNotifier {
       journeyId = id;
       flashMode = defaultMode;
       unlockConfirmed = false;
+      unlockConsentErase = false;
       // The unlock step may now be needed, and the confirmed install no
       // longer matches: go through the steps after the journey again.
       _invalidateFlash(WizardStep.journey);
@@ -788,12 +817,37 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setUnlockConsentErase(bool v) {
+    unlockConsentErase = v;
+    notifyListeners();
+  }
+
+  void setUnlockComponentDir(String v) {
+    unlockComponentDir = v;
+    notifyListeners();
+  }
+
   void startUnlock() {
     if (busy || _shutDown || deviceId == null) return;
     unlockRun.reset();
     unlockRun.running = true;
     notifyListeners();
-    final run = engine.unlock(device: deviceId!);
+    final spd = unlockMethod == 'spd-t820';
+    final run = engine.unlock(
+      device: deviceId!,
+      workspace: spd ? workspace.trim() : null,
+      consentErase: spd && unlockConsentErase,
+      identity: spd ? unlockIdentity : null,
+      // The first-time journey is the user saying the device still runs
+      // its original firmware (locked); anything else is unknown and
+      // the engine refuses rather than erase an unlocked device again.
+      lockState: spd
+          ? (journeyId == 'first_time' ? 'locked' : 'unknown')
+          : 'unknown',
+      componentDir: spd && unlockComponentDir.trim().isNotEmpty
+          ? unlockComponentDir.trim()
+          : null,
+    );
     _unlockHandle = run;
     _follow(
       run,
@@ -1192,11 +1246,15 @@ class AppState extends ChangeNotifier {
       case WizardStep.backup:
         return backedUp;
       case WizardStep.unlock:
-        return switch (unlockRoute) {
-          'automated' => unlockRun.ok || unlockConfirmed,
-          'guided' => unlockConfirmed,
-          _ => true,
-        };
+        if (unlockRoute == 'none') return true;
+        if (!unlockAutomatedHere) return unlockConfirmed;
+        // An spd-t820 run that finished without the lock-flag signal
+        // still needs the user's on-screen confirmation.
+        if (unlockMethod == 'spd-t820') {
+          return unlockConfirmed ||
+              (unlockRun.ok && unlockRun.result?.data['verified'] == true);
+        }
+        return unlockRun.ok || unlockConfirmed;
       case WizardStep.connect:
         return matchedDevice != null || dryRun;
       case WizardStep.review:
@@ -1276,6 +1334,7 @@ class AppState extends ChangeNotifier {
     }
     backedUp = false;
     unlockConfirmed = false;
+    unlockConsentErase = false;
     unlockRun.reset();
     flashRun.reset();
     _confirmed = null;

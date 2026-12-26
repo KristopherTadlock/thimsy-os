@@ -336,6 +336,37 @@ void main() {
     expect(find.text('Unlock the bootloader'), findsOneWidget);
   });
 
+  testWidgets('Windows: RG Cube SPD unlock prompts and consents', (
+    tester,
+  ) async {
+    final engine = FakeEngine(
+      step: Duration.zero,
+      host: 'windows',
+      connectFirst: false,
+    );
+    final s = await start(tester, engine);
+    await pickAndBuild(tester, 'anbernic-rg-cube');
+    await tap(tester, key('backed-up'));
+    await next(tester);
+    // The prompted SPD unlock, not the guided steps.
+    expect(find.text('Unlock over the flashing driver'), findsOneWidget);
+    expect(find.textContaining('SPRD U2S Diag'), findsWidgets);
+    expect(key('unlock-component-dir'), findsOneWidget);
+    // Run stays disabled until the erase consent and the tool folder.
+    expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNull);
+    await tap(tester, key('unlock-consent-erase'));
+    expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNull);
+    await tester.enterText(key('unlock-component-dir'), r'C:\unlock-tool');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNotNull);
+    await tap(tester, key('run-unlock'));
+    expect(engine.calls, contains('unlock anbernic-rg-cube'));
+    expect(find.text('Unlocked'), findsOneWidget);
+    expect(s.canProceed(WizardStep.unlock), isTrue);
+    await next(tester);
+    expect(s.step, WizardStep.review);
+  });
+
   testWidgets('dry run without a device', (tester) async {
     final engine = FakeEngine(step: Duration.zero, detectDevice: 'other');
     await start(tester, engine);

@@ -214,5 +214,31 @@
   "connectNowTitle": "現在連接 {device}",
   "waitingForDevice": "安裝程式最多等待 {device} 5 分鐘。尚未寫入任何內容。",
   "macAccessoryTitle": "在 Mac 上請立即允許配件連接",
-  "macAccessoryBody": "你的 {device} 首次連接時，macOS 可能會詢問「要允許配件連接嗎？」。下載模式只持續幾秒鐘，所以請立即點選「允許」。也可以事先設定：在「系統設定」>「隱私權與安全性」中，將「允許配件連接」設為「解鎖時自動」。"
+  "macAccessoryBody": "你的 {device} 首次連接時，macOS 可能會詢問「要允許配件連接嗎？」。下載模式只持續幾秒鐘，所以請立即點選「允許」。也可以事先設定：在「系統設定」>「隱私權與安全性」中，將「允許配件連接」設為「解鎖時自動」。",
+  "unlockSpdTitle": "透過刷機驅動程式解鎖",
+  "unlockSpdBody": "安裝程式會使用與刷機相同的 Unisoc USB 驅動程式（SPRD U2S Diag）引導你解鎖 {device}，無需更換驅動程式。備好原廠線材，充電至至少 50%，並備份要保留的內容：解鎖會抹除裝置。",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "解鎖工具資料夾",
+  "unlockComponentBody": "解鎖工具本身來自其公開上游，尚未隨附。請選擇包含它的資料夾（spd_dump-unlock）；安裝程式只會透過刷機驅動程式執行該副本。",
+  "unlockConsentErase": "我了解解鎖會抹除我的 {device}，且每次開機都會顯示已解鎖警告",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "檢查螢幕",
+  "unlockVerifyBody": "解鎖工具已完成，但安裝程式未能自行看到解鎖訊號。僅當螢幕顯示 INFO: LOCK FLAG IS: UNLOCK!!! 時才繼續。",
+  "errTitleUnlockConsentMissing": "未確認抹除",
+  "errTitleUnlockDriverConflict": "USB 驅動程式衝突",
+  "errTitleUnlockComponentMissing": "找不到解鎖工具",
+  "errTitleUnlockLockUnknown": "鎖定狀態未知",
+  "errTitleUnlockFailed": "解鎖未完成"
 }

@@ -214,5 +214,31 @@
   "connectNowTitle": "Anslut {device} nu",
   "waitingForDevice": "Installationsprogrammet väntar upp till 5 minuter på {device}. Inget har skrivits än.",
   "macAccessoryTitle": "På en Mac: tillåt tillbehöret direkt",
-  "macAccessoryBody": "Första gången {device} ansluts kan macOS fråga ”Vill du tillåta att tillbehöret ansluts?”. Nedladdningsläget varar bara några sekunder, så klicka genast på ”Tillåt”. Eller ställ in det i förväg: i Systeminställningar, Integritet och säkerhet ställer du in Tillåt att tillbehör ansluts på ”Automatiskt när den är upplåst”."
+  "macAccessoryBody": "Första gången {device} ansluts kan macOS fråga ”Vill du tillåta att tillbehöret ansluts?”. Nedladdningsläget varar bara några sekunder, så klicka genast på ”Tillåt”. Eller ställ in det i förväg: i Systeminställningar, Integritet och säkerhet ställer du in Tillåt att tillbehör ansluts på ”Automatiskt när den är upplåst”.",
+  "unlockSpdTitle": "Lås upp med flash-drivrutinen",
+  "unlockSpdBody": "Installationsprogrammet guidar dig genom upplåsningen av {device} med samma Unisoc USB-drivrutin (SPRD U2S Diag) som flashningen — inget drivrutinsbyte. Ha den medföljande kabeln till hands, ladda till minst 50 % och säkerhetskopiera det du vill behålla: upplåsning raderar den.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Mapp för upplåsningsverktyget",
+  "unlockComponentBody": "Själva upplåsningsverktyget kommer från dess offentliga upstream och ingår inte ännu. Välj mappen som innehåller det (spd_dump-unlock); installationsprogrammet kör bara den kopian, med flash-drivrutinen.",
+  "unlockConsentErase": "Jag förstår att upplåsning raderar min {device} och att den visar en upplåsningsvarning vid varje start",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Kontrollera skärmen",
+  "unlockVerifyBody": "Upplåsningsverktyget är klart, men installationsprogrammet kunde inte se upplåsningssignalen själv. Fortsätt bara om skärmen visar INFO: LOCK FLAG IS: UNLOCK!!!",
+  "errTitleUnlockConsentMissing": "Radering inte bekräftad",
+  "errTitleUnlockDriverConflict": "USB-drivrutinskonflikt",
+  "errTitleUnlockComponentMissing": "Upplåsningsverktyget hittades inte",
+  "errTitleUnlockLockUnknown": "Låsstatus okänd",
+  "errTitleUnlockFailed": "Upplåsningen slutfördes inte"
 }

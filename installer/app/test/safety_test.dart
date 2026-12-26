@@ -99,8 +99,24 @@ class ControlledEngine extends FakeEngine {
   }
 
   @override
-  EngineRun unlock({required String device}) {
-    if (!holdUnlock) return super.unlock(device: device);
+  EngineRun unlock({
+    required String device,
+    String? workspace,
+    bool consentErase = false,
+    String? identity,
+    String lockState = 'unknown',
+    String? componentDir,
+  }) {
+    if (!holdUnlock) {
+      return super.unlock(
+        device: device,
+        workspace: workspace,
+        consentErase: consentErase,
+        identity: identity,
+        lockState: lockState,
+        componentDir: componentDir,
+      );
+    }
     calls.add('unlock $device');
     final run = HeldRun();
     unlocks.add(run);

@@ -214,5 +214,31 @@
   "connectNowTitle": "Ligue agora o seu {device}",
   "waitingForDevice": "O instalador espera pelo seu {device} até 5 minutos. Ainda não foi escrito nada.",
   "macAccessoryTitle": "Num Mac, permita o acessório de imediato",
-  "macAccessoryBody": "Na primeira vez que o seu {device} se ligar, o macOS pode perguntar “Permitir que o acessório se ligue?”. O modo de transferência dura apenas alguns segundos, por isso clique em “Permitir” de imediato. Ou configure isto antes: em Definições do Sistema, Privacidade e segurança, defina “Permitir que os acessórios se liguem” como “Automaticamente quando desbloqueado”."
+  "macAccessoryBody": "Na primeira vez que o seu {device} se ligar, o macOS pode perguntar “Permitir que o acessório se ligue?”. O modo de transferência dura apenas alguns segundos, por isso clique em “Permitir” de imediato. Ou configure isto antes: em Definições do Sistema, Privacidade e segurança, defina “Permitir que os acessórios se liguem” como “Automaticamente quando desbloqueado”.",
+  "unlockSpdTitle": "Desbloquear pelo driver de gravação",
+  "unlockSpdBody": "O instalador orienta você no desbloqueio do {device} usando o mesmo driver USB da Unisoc (SPRD U2S Diag) da gravação — sem trocar de driver. Tenha o cabo fornecido à mão, carregue até pelo menos 50% e faça backup do que quiser manter: desbloquear apaga o aparelho.",
+  "@unlockSpdBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockComponentTitle": "Pasta da ferramenta de desbloqueio",
+  "unlockComponentBody": "A ferramenta de desbloqueio vem do seu upstream público e ainda não está incluída. Escolha a pasta que a contém (spd_dump-unlock); o instalador executa apenas essa cópia, pelo driver de gravação.",
+  "unlockConsentErase": "Entendo que desbloquear apaga meu {device} e ele mostrará um aviso a cada inicialização",
+  "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockVerifyTitle": "Verifique a tela",
+  "unlockVerifyBody": "A ferramenta de desbloqueio terminou, mas o instalador não conseguiu ver o sinal de desbloqueio. Continue apenas se a tela mostrar INFO: LOCK FLAG IS: UNLOCK!!!",
+  "errTitleUnlockConsentMissing": "Apagamento não confirmado",
+  "errTitleUnlockDriverConflict": "Conflito de driver USB",
+  "errTitleUnlockComponentMissing": "Ferramenta de desbloqueio não encontrada",
+  "errTitleUnlockLockUnknown": "Estado de bloqueio desconhecido",
+  "errTitleUnlockFailed": "O desbloqueio não terminou"
 }
