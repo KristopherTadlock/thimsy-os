@@ -179,7 +179,7 @@ def build(args) -> Result:
     qmk = quirks.package_mk(tree)
     if qmk is not None:
         qm = linuxmk.LinuxMk(tree.read_text(qmk), tree.rel(qmk), require_case=False)
-        blocks.extend(qm.family_if_blocks(family))
+        blocks.extend(qm.device_blocks(family))
     blocks.extend(firmware.guard_blocks(tree))
     current = guards.compute(blocks)
     recorded = guards.load(Path(args.out) / gen / "guards.json")
