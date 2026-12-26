@@ -467,7 +467,7 @@ fn spd_unlock(
         });
     }
     let component = component.expect("resolved above when not a dry run");
-    if component.user_supplied && u.component.as_ref().is_some_and(|c| c.sha256.is_none()) {
+    if component.user_supplied {
         let companions = component
             .companions
             .iter()
@@ -475,10 +475,15 @@ fn spd_unlock(
             .collect::<Vec<_>>()
             .join(", ");
         rep.warn(format!(
-            "Running the unlock tool you chose ({}), sha256 {}; companions: {}; no version is pinned in the catalog yet",
+            "Running the unlock tool you chose ({}), sha256 {}; companions: {}{}",
             component.exe.display(),
             component.sha256,
-            companions
+            companions,
+            if u.component.as_ref().is_some_and(|c| c.sha256.is_none()) {
+                "; no version is pinned in the catalog yet"
+            } else {
+                ""
+            }
         ));
     }
 
@@ -554,7 +559,9 @@ fn spd_unlock(
             .hint("Remove the WinUSB driver package for the device so only Unisoc's driver matches download mode, then try again.")
             .into());
         }
-        if lower.contains("fdl") || lower.contains("exec") {
+        // Payload-load evidence if the connected line's wording differs
+        // in this build (unconfirmed until a device run).
+        if lower.contains("fdl loaded") || lower.starts_with("load_partition") {
             started.set(true);
         }
         // The same wait classification flashing uses (port in use, a
@@ -744,7 +751,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fake_component(
             dir.path(),
-            "echo 'fdl fdl1-boot.bin'\necho exec\necho 'INFO: LOCK FLAG IS: UNLOCK!!!'",
+            "echo 'FDL loaded from fdl1-boot.bin at 0x65000800'\necho 'INFO: LOCK FLAG IS: UNLOCK!!!'",
         );
         set_driver(Some(drivers::SpdDriver::Sprdvcom));
         set_devices(Some(vec![(0x1782, 0x4d00, None, Some("CUBE123".into()))]));
@@ -837,12 +844,15 @@ mod tests {
         // Fails after connecting and starting the sequence (no
         // confirmation step exists): may be erased, not flashed.
         let dir = tempfile::tempdir().unwrap();
-        fake_component(dir.path(), "echo 'fdl fdl1-boot.bin'\nexit 1");
+        fake_component(
+            dir.path(),
+            "echo 'FDL loaded from fdl1-boot.bin at 0x65000800'\nexit 1",
+        );
         let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
         assert!(e.to_string().contains("may already be erased"), "{e}");
         // Finishes without the lock flag: not taken as success.
         let dir = tempfile::tempdir().unwrap();
-        fake_component(dir.path(), "echo exec\necho done");
+        fake_component(dir.path(), "echo done");
         let r = unlock(&cat, &opts(dir.path()), &rep()).unwrap();
         assert_eq!(r.outcome, "unlocked_unverified");
         assert!(!r.verified);
