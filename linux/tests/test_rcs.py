@@ -2724,10 +2724,12 @@ class TestSshStatic(unittest.TestCase):
 
     def test_helpers_checked(self) -> None:
         # The network's helpers (NET-WIFI, CU-FIRST-BOOT-9) too. test_permissions_and_getty makes them executable.
+        # S00devlog (CU-FIRST-BOOT-17) is the development images' own.
         net = ("usr/share/thimsy/net/wpa-action", "usr/share/thimsy/net/udhcpc.script",
                "usr/share/thimsy/net/wired-action")
         self.assertEqual(sorted(check_rcs.HELPERS),
-                         sorted("board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL) + net))
+                         sorted(["board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL) + net]
+                                + ["board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]))
         self.assertIn("tcpsvd", check_rcs.FORBIDDEN_SYNC)
         self.assertIn("TCPSVD", check_rcs.FORBIDDEN_SYNC_VARS)
 
