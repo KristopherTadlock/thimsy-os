@@ -221,6 +221,27 @@ TEST(RouterDockWake, AtTheHomeNanosOwnSleepLoopReadsTheButtonsItself) {
     EXPECT_GT(a.host.padEventCalls, 0);   // Nano's sleep loop gets the press through the pad
 }
 
+// A sleep without a suspend (power.mem_sleep "none") over a game, no dock: buttons pressed in a bag
+// neither wake the device nor wait in the frozen game's queue.
+TEST(RouterAsleep, PressesOverAFrozenGameGoNowhere) {
+    Arc a;
+    a.set(pp::kGamePidKey, "4242", 1);
+    a.key(BTN_EAST, 1, 2);   // held as the screen goes off
+    a.set(pp::kPowerStateKey, "sleeping", 3);
+    a.host.calls.clear();
+    a.host.padEventCalls = 0;
+    a.key(BTN_SOUTH, 1, 10);
+    a.key(BTN_SOUTH, 0, 20);
+    EXPECT_EQ(a.host.padEventCalls, 0);
+    EXPECT_EQ(a.host.requests(pp::kDockWakeVerb), 0);
+    a.key(BTN_EAST, 0, 30);
+    EXPECT_GT(a.host.padEventCalls, 0);   // its release arrives: nothing stays held
+    a.set(pp::kPowerStateKey, "awake", 40);
+    a.host.padEventCalls = 0;
+    a.key(BTN_SOUTH, 1, 50);
+    EXPECT_GT(a.host.padEventCalls, 0);
+}
+
 // Nano died in its own sleep loop: the session puts screenoff back to "0" when Nano is gone
 // (CU-GROUP-W40-1), while the docked doze goes on. No loop reads the buttons then, so padd wakes.
 TEST(RouterDockWake, WhenNanoDiesInItsSleepLoopPaddWakes) {

@@ -457,7 +457,9 @@ private:
     // re-commit the modeset and restore. Shared by the power short-press
     // and the lid-close handlers. Returns false if the legacy
     // pre-boot_completed timeout initiated a shutdown (caller returns).
-    bool enterDrmSleep();
+    // alreadyAsleep: the platform sleeps already (nanoplat::Power::heldDark), so nothing is asked of
+    // it, and what is queued on the inputs is the press that asked for the sleep: not a wake.
+    bool enterDrmSleep(bool alreadyAsleep = false);
     // CPU clock/governor while the screen is off: drop to powersave on screen-off and
     // re-apply the user's persisted performance mode on wake (NanoMenu.cpp).
     void nanoApplyPerfClock(const char* mode);   // apply a performance profile through platform/seams/PerfMode.h (firmware: setclock_<mode>.sh; Linux: perf:<mode>), CU-MENU-A-1

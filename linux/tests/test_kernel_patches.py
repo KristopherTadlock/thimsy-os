@@ -51,6 +51,8 @@ class SeriesTest(unittest.TestCase):
                                  "0103-drm-rockchip-vop2-turn-planes-counter-clockwise.patch",
                                  "0104-arm64-dts-rockchip-rg-arc-d-touch-in-the-picture.patch",
                                  "0106-drm-fbdev-client-commit-at-bind.patch",
+                                 "0107-arm64-dts-rockchip-rk356x-usb2-host-phy-clock.patch",
+                                 "0108-input-rk805-pwrkey-press-ends-a-suspend.patch",
                                  "0900-arm64-dts-rockchip-rg-arc-bl31-suspend.patch"])
 
     def test_uboot_series(self):

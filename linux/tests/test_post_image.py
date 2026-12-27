@@ -1075,7 +1075,7 @@ class BootCmdTest(unittest.TestCase):
         args = cfg["bootargs"].split()
         self.assertGreater(args.index("loglevel=7"), args.index("loglevel=3"))
         # A panic is found on the serial port and, after the warm restart, in RAM.
-        self.assertIn("panic=30", args)
+        self.assertIn("panic=5", args)   # soon: a person cuts the power of a dark device
         self.assertIn("ramoops.mem_name=oops", args)
         self.assertIn("ramoops.console_size=0x80000", args)
 

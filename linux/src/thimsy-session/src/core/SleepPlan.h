@@ -22,6 +22,15 @@
 // modules can hold a doze too (a doze reason, core/Module.h); the doze then ends when the scraper
 // and every reason are gone.
 //
+// The sleep without a suspend (device.json's power.mem_sleep "none"): for a board that has not been
+// seen to wake from a suspend. Everything the sleep does happens, the screen going off first (the
+// game frozen, the shares, the radios, the module steps, sync), and in place of the hook's sleep-pre,
+// mem_sleep and the suspend the hook caps the clocks (perf-powersave, where it offers it). The session
+// then waits in its loop as in a doze, until Power, the lid or a module wakes it; the wake is the whole
+// wake, and Perf's own step puts the user's clocks back. It draws more than a suspend, but the kernel
+// never leaves the programs that light the screen again. Nano runs on too: sys.thimsy.power.held is
+// "1" meanwhile, and Nano takes no input and draws nothing (NanoPlatform.h, Power::heldDark).
+//
 // Module steps (core/Module.h): a session module adds a step before the suspend (PreSuspend) or
 // after the wake (PostWake) at a rank. Every built-in step has a rank (sleeprank below); a module
 // step runs after the built-in steps of its rank or lower and before those of a higher rank, and
@@ -73,10 +82,11 @@ struct SleepContext {
     int gamePgid = 0;               // the running game's process group; 0 for none
     bool wifiRunning = false;       // /run/wpa_supplicant.pid names a live process
     bool hasFamilyHook = false;     // /usr/share/thimsy/family/<family>/hook exists
+    bool hookSavesPower = false;    // its actions line lists perf-powersave
     bool hasBacklight = false;      // a /sys/class/backlight device exists
     std::string memSleepOffered;    // /sys/power/mem_sleep, e.g. "s2idle [deep]"; empty if absent
     std::string stateOffered;       // /sys/power/state, e.g. "freeze mem"; empty if absent
-    std::string preferredMemSleep;  // device.json power.mem_sleep; empty means "deep"
+    std::string preferredMemSleep;  // device.json power.mem_sleep; empty means "deep", kNoSuspend none
     std::vector<ModuleStep> moduleSteps;   // the modules' steps (core/Module.h), in the host's order
 };
 
@@ -123,11 +133,20 @@ DozePlan planDoze(const SleepContext& ctx);
 // doze saved comes back.
 SleepPlan planSleepAfterDoze(const SleepContext& ctx);
 
+// device.json's power.mem_sleep for a board that must not suspend.
+constexpr const char* kNoSuspend = "none";
+// Whether this sleep is the one without a suspend.
+bool sleepsWithoutSuspend(const SleepContext& ctx);
+// planSleep without the suspend (above).
+SleepPlan planScreenOff(const SleepContext& ctx);
+// The same for a device that is dozing already, as planSleepAfterDoze.
+SleepPlan planScreenOffAfterDoze(const SleepContext& ctx);
+
 // The mem_sleep mode to write: the preferred one ("deep" by default) if the kernel offers it, else
 // "s2idle" if offered, else empty (leave the file alone).
 std::string chooseMemSleep(const std::string& offered, const std::string& preferred);
 // The preferred mode: device.json's power.mem_sleep, or on a development image kTestMemSleepKey's when
-// it names a mode, so a sleep state can be tried on a device without a new image. A release image
+// it names a mode (or kNoSuspend), so a sleep state can be tried on a device without a new image. A release image
 // never reads the key: a mode the device does not wake from must not be one setting away.
 constexpr const char* kTestMemSleepKey = "persist.thimsy.power.mem_sleep";
 std::string preferredMemSleep(const std::string& device, const std::string& test, bool devImage);

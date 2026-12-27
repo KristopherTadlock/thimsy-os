@@ -130,14 +130,7 @@ class PerfModule : public Module {
         }
         if (arg == "fixed-on" || arg == "fixed-off") {
             if (hook_.empty()) return "error:no family hook";
-            state_.fixed = arg == "fixed-on";
-            publish(ctx);
-            if (state_.fixed) {
-                queue(ctx, "fixedperf-on");
-            } else {
-                queue(ctx, "fixedperf-off");
-                apply(ctx);   // the kept mode (or the saver) again
-            }
+            setFixed(ctx, arg == "fixed-on");
             return "ok";
         }
         return "error:unknown performance mode '" + arg + "'";
@@ -154,6 +147,12 @@ class PerfModule : public Module {
             return;
         }
         if (key == perf::kGamePidKey) {
+            // Nano's menu over a game asks for the fixed mode and goes with the game when Close Game ends
+            // it, before it could let the mode go (CU-ARCD-SLEEP-9).
+            if (value.empty() && state_.fixed) {
+                ctx.log("the program ended: the fixed mode ends");
+                setFixed(ctx, false);
+            }
             setStarting(ctx, !value.empty() && ctx.store().get(perf::kGameDrawnKey).empty());
             return;
         }
@@ -172,6 +171,13 @@ class PerfModule : public Module {
         ctx.log(std::string("Battery Saver ") + (on ? "on" : "off"));
         publish(ctx);
         apply(ctx);
+    }
+
+    void setFixed(Context& ctx, bool on) {
+        state_.fixed = on;
+        publish(ctx);
+        queue(ctx, on ? "fixedperf-on" : "fixedperf-off");
+        if (!on) apply(ctx);   // the kept mode (or the saver) again
     }
 
     void onUevent(Context& ctx, const Uevent&) override {

@@ -12,9 +12,9 @@
 # included), against a glibc no newer than the image's (the fork's REQUIREMENTS); the install's ELF check
 # below refuses one that needs a newer GLIBC_ version or a library the image lacks.
 # Version: the fork's Linux release tag without its v: main's versionName (0.2.18) and the Linux release's own
-# number (-linux1), v0.2.18-linux1 on 8fdec0f51a5a93cc24801b57d833e1e2e8437c6e. joey64.hash pins the release's
+# number (-linux2), v0.2.18-linux2 on 5a2192a34f43af222eb089273ff84a9011bebd96. joey64.hash pins the release's
 # files; the pin moves with the fork's releases.
-JOEY64_VERSION = 0.2.18-linux1
+JOEY64_VERSION = 0.2.18-linux2
 JOEY64_SOURCE = joey64-$(JOEY64_VERSION)-linux-aarch64.tar.gz
 JOEY64_SITE = https://github.com/KristopherTadlock/Joey64/releases/download/v$(JOEY64_VERSION)
 # legal-info keeps the corresponding source: the fork at the tagged commit (the tarball's SOURCE.txt names

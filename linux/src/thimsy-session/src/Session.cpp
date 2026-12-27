@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
@@ -55,6 +56,7 @@
 #include "io/SleepLog.h"
 #include "io/Sysfs.h"
 #include "modules/Launch.h"
+#include "modules/Perf.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/boot_marks.h"
 #include "thimsy/config.h"
@@ -154,6 +156,9 @@ constexpr const char* kKeyPaddFn = "sys.thimsy.padd.fn";
 constexpr const char* kKeyPaddFnUsed = "sys.thimsy.padd.fn_used";
 // The Quick Menu raised over a game (padd mirrors it, overlay.md 4.2): Nano's menu is in front.
 constexpr const char* kKeyShowOverlay = "sys.gammaos.nano.show_overlay";
+// "1" while the device sleeps without a suspend (holdScreenOff), "0" once it wakes: Nano runs on
+// meanwhile, and stops taking input and drawing on it (nano's Power::heldDark).
+constexpr const char* kKeyPowerHeld = "sys.thimsy.power.held";
 // Nano's brightness record (1-255), which its own brightness bar reads and writes.
 constexpr const char* kKeyNanoBrightness = "persist.gammaos.nano.brightness";
 // The index and range Nano's volume bar reads (Y-2b), as PhoneWindowManager publishes them.
@@ -349,6 +354,8 @@ class Session : public Services {
     void wakeFromDoze();
     void finishDoze();
     void finishDozeIfFree();
+    void holdScreenOff(const SleepPlan& plan);
+    void wakeAfterACrash();
     void execStep(const Step& s);
     void stepVolume(int dir);
     void setVolumeLevel(int percent);
@@ -474,6 +481,9 @@ class Session : public Services {
     Ms dozeAt_ = 0;                 // when the doze began
     std::vector<Step> dozeWake_;    // the doze's wake, for the power key
     bool dozeCheck_ = false;        // what held the doze has changed: tick() looks who still holds it
+    // The doze is the whole sleep of a device that must not suspend (power.mem_sleep "none",
+    // SleepPlan.h): nothing ends it but a wake.
+    bool holding_ = false;
 
     // Session modules (core/Module.h; src/modules/). Declared last: built after evdev_, destroyed
     // first.
@@ -1186,6 +1196,7 @@ bool Session::init() {
         return false;
     }
     addFd(inofd_, kTagInotify);
+    wakeAfterACrash();
     startModules();
 
     if (!opts_.fakeHw) {
@@ -1763,8 +1774,10 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
         switch (a) {
             case KeyAction::Sleep:
                 // While dozing, Power wakes. Not the press that began the doze (Nano's own sleep
-                // request for it can come first), and not with the lid closed.
-                if (dozing_ && !keys_.lidClosed() && monoNow() - dozeAt_ >= keyConfig_.resumeIgnoreMs) {
+                // request for it can come first), and not with the lid closed. The sleep without a
+                // suspend dropped that press itself (KeyMachine::noteScreenOff): each one wakes it.
+                if (dozing_ && !keys_.lidClosed() &&
+                    (holding_ || monoNow() - dozeAt_ >= keyConfig_.resumeIgnoreMs)) {
                     wakeFromDoze();
                 } else {
                     doSleep();
@@ -1775,6 +1788,11 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                 if (!dozing_) doSleep();
                 break;
             case KeyAction::PowerLongPress: {
+                // A device that seems not to wake gets a long press sooner or later: it wakes too.
+                if (holding_) {
+                    if (!keys_.lidClosed()) wakeFromDoze();
+                    break;
+                }
                 store_->set(kKeyPowerLong, std::to_string(++powerLongCount_));
                 // Who should act on the count (parity plan item 5): the home Nano opens Quick
                 // Menu > Power, the overlay over a game toggles the Quick Menu, and a game whose
@@ -1787,10 +1805,12 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                 log(std::string("key: power long press for ") + who);
                 break;
             }
-            case KeyAction::VolumeUp: stepVolume(+1); break;
-            case KeyAction::VolumeDown: stepVolume(-1); break;
-            case KeyAction::BrightnessUp: stepBrightnessKey(+1); break;
-            case KeyAction::BrightnessDown: stepBrightnessKey(-1); break;
+            // A suspended device hears no volume key, and neither does one that sleeps without a
+            // suspend: in a bag they get pressed, and the brightness chord would light the screen.
+            case KeyAction::VolumeUp: if (!holding_) stepVolume(+1); break;
+            case KeyAction::VolumeDown: if (!holding_) stepVolume(-1); break;
+            case KeyAction::BrightnessUp: if (!holding_) stepBrightnessKey(+1); break;
+            case KeyAction::BrightnessDown: if (!holding_) stepBrightnessKey(-1); break;
             case KeyAction::LidOpen:
                 // Opening the lid wakes the screen, as on Android. After a suspend the kernel has
                 // already woken the device; a doze keeps it up, so the session wakes it here, or the
@@ -2135,6 +2155,9 @@ void Session::execStep(const Step& s) {
         }
         case StepKind::Suspend: {
             std::string err;
+            // A card that does not come back must not keep the screen dark: the wake's code, which may
+            // never have run in this start, is read from it now, and given back once the screen is lit.
+            if (!opts_.fakeHw && mlockall(MCL_CURRENT) != 0) log(std::string("  mlockall: ") + strerror(errno));
             sleepLog_.beforeSuspend(s.value);
             if (!sysfs_.write(s.target, s.value, &err)) {
                 const std::string where = suspendFailure(sysfs_);
@@ -2155,6 +2178,9 @@ SleepContext Session::sleepContext() {
     pid_t wpa = readPidFile(P("/run/wpa_supplicant.pid"));
     ctx.wifiRunning = wpa > 1 && (opts_.fakeHw || alive(wpa));
     ctx.hasFamilyHook = !family_.empty() && sysfs_.exists("/usr/share/thimsy/family/" + family_ + "/hook");
+    std::string hook;
+    if (ctx.hasFamilyHook && sysfs_.readAll("/usr/share/thimsy/family/" + family_ + "/hook", &hook))
+        ctx.hookSavesPower = perf::hookActions(hook).count("perf-powersave") > 0;
     ctx.hasBacklight = !sysfs_.backlight().empty();
     sysfs_.readLine("/sys/power/mem_sleep", &ctx.memSleepOffered);
     sysfs_.readLine("/sys/power/state", &ctx.stateOffered);
@@ -2193,12 +2219,58 @@ void Session::doSleep() {
         }
         return;
     }
+    if (sleepsWithoutSuspend(ctx)) {
+        holdScreenOff(planScreenOff(ctx));
+        return;
+    }
     runSleep(planSleep(ctx));
+}
+
+// The sleep of a device that must not suspend (SleepPlan.h): everything off and frozen, and the
+// session in its loop, where Power, the lid and the modules wake it as they do a doze.
+void Session::holdScreenOff(const SleepPlan& plan) {
+    // As in runSleep: while the steps run, a module's wakeScreen must not put the wake between them.
+    sleeping_ = true;
+    dozeAt_ = monoNow();
+    dozeWake_ = plan.wake;
+    keys_.noteScreenOff(dozeAt_);
+    store_->set(kKeyPowerHeld, "1");   // first: Nano stops taking input and drawing
+    kmsg("sleep without a suspend");
+    log("sleep: device.json power.mem_sleep is none: the screen is off and the kernel stays up");
+    for (const Step& s : plan.sleep) {
+        log("sleep: " + describe(s));
+        execStep(s);
+    }
+    sleeping_ = false;
+    dozing_ = true;
+    holding_ = true;
+}
+
+// A session that ended with the screen off (a doze, or a sleep without a suspend) took the levels to
+// give back with it: this one would find a dark panel, and no press would light it again. The key is
+// a runtime one, so a fresh start never has it.
+void Session::wakeAfterACrash() {
+    if (store_->get("sys.thimsy.power.state") != "sleeping") return;
+    int64_t level = 0;
+    if (!parseInt64(store_->get(kKeyNanoBrightness), &level) || level < kBrightnessMin || level > kBrightnessMax)
+        level = (kBrightnessMin + kBrightnessMax) / 2;
+    store_->set(kKeyPowerHeld, "0");
+    log("the session before this one ended with the screen off: waking");
+    setBrightness(brightnessPercent(static_cast<int>(level)));
+    const int pg = gamePgid();
+    if (pg > 0) kill(-pg, SIGCONT);
+    store_->set("sys.thimsy.power.state", "awake");
 }
 
 void Session::wakeFromDoze() {
     if (!dozing_) return;
     dozing_ = false;
+    if (holding_) {
+        // Its wake steps take longer than a doze's: a second, impatient tap is not a sleep.
+        holding_ = false;
+        keys_.noteResumed(monoNow());
+        store_->set(kKeyPowerHeld, "0");   // Nano's home relights its own panel on it
+    }
     for (const Step& s : dozeWake_) {
         log("wake: " + describe(s));
         execStep(s);
@@ -2214,13 +2286,18 @@ void Session::finishDoze() {
     dozing_ = false;
     dozeWake_.clear();
     log("doze: nothing holds the device up any more; sleeping");
-    runSleep(planSleepAfterDoze(sleepContext()));
+    const SleepContext ctx = sleepContext();
+    if (sleepsWithoutSuspend(ctx)) {
+        holdScreenOff(planScreenOffAfterDoze(ctx));
+        return;
+    }
+    runSleep(planSleepAfterDoze(ctx));
 }
 
 // The scraper exited, or a module's doze reason changed (dozeReasonsChanged): finish the doze when
 // nothing else holds it. From the loop only, once every module has heard what changed.
 void Session::finishDozeIfFree() {
-    if (!dozing_ || sup_.shuttingDown()) return;
+    if (!dozing_ || holding_ || sup_.shuttingDown()) return;
     const std::string held = dozeHeldBy();
     if (!held.empty()) {
         log("doze: still held (" + held + ")");
@@ -2253,6 +2330,7 @@ void Session::runSleep(const SleepPlan& plan) {
         execStep(s);
     }
     sleepLog_.screen("the device has no backlight");   // nothing when the backlight's step wrote it
+    if (suspends && !opts_.fakeHw) munlockall();
     kmsg("awake");
     sleeping_ = false;
     if (keepDark_) {   // a module kept this wake dark: the device sleeps again from the loop

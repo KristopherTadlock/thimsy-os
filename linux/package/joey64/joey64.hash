@@ -1,15 +1,15 @@
-# The fork's release v0.2.18-linux1 (KristopherTadlock/Joey64 at
-# 8fdec0f51a5a93cc24801b57d833e1e2e8437c6e), hashed from the release's own
-# files on 2026-12-22, as a draft and again once it was published (its
+# The fork's release v0.2.18-linux2 (KristopherTadlock/Joey64 at
+# 5a2192a34f43af222eb089273ff84a9011bebd96), hashed from the release's own
+# files on 2026-12-27, as a draft and again once it was published (its
 # SHA256SUMS and GitHub's digests agree).
-sha256  675a9ac04d342dfb0379db974be0fc6fa16c984a34379845e3439772c945eb38  joey64-0.2.18-linux1-linux-aarch64.tar.gz
+sha256  3c2916d4e4b6eff9d07895be3d796d088de42932e7f1fb7191a1ccf9172b62de  joey64-0.2.18-linux2-linux-aarch64.tar.gz
 # The core's source, attached to the same release (SOURCE.txt's offer).
 sha256  7c6a7998bee77e1ed43a9f1f8610643615a83125a565ebc13bc9e2c8ed9ef7c0  joey64-core-959868eb5ff73ad9c86ec83a48eded1aa454a0f4-source.tar.gz
 # OpenJDK's source for the trimmed runtime in jre/: Temurin 21.0.13.1+2, from
 # the hash Adoptium publishes beside it (GitHub's digest of the file agrees).
 sha256  427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c  OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz
 # The fork's source at the tag, as Buildroot's github helper downloads it.
-sha256  112bdfd037bfa26d154469be86b0e35cdec587b96d5f542e2660e95325117a00  joey64-0.2.18-linux1-source.tar.gz
+sha256  865b9843552ca7b0a88f91a188f64473b4b0e12afbaed5f2141ef4c747bba15a  joey64-0.2.18-linux2-source.tar.gz
 # Every licence text in the tarball, and its source offer.
 sha256  b72ba911aec07eb5135c7eb129c31d3481daee1f9976fae92edabb8f113d205e  share/joey64/licenses/joey64.txt
 sha256  96fbec97fbc35cbc9334de113e8b3d0770731ee1b8aba6c4f8ab2511edc0a25c  share/joey64/licenses/androidx.txt
@@ -56,4 +56,4 @@ sha256  b9aa730d2ff716520a553f0949a78fd8d1709dcbaf89ff5a197018c06ba4a6d7  share/
 sha256  7af765e234ced2ccc3192b6a4bb3fbb9aa21c29df089e1bad6444b4f5fc17358  share/joey64/licenses/xz-java.txt
 sha256  108bf9853fc8aa87af01b66bc5f8cbf32917524dc942e8d0312e87bab3fda42c  share/joey64/licenses/zlib.txt
 sha256  237a91ceb06239a8a195a79440aa01337743bd7cc15fd9345f4f5de0106cb67c  share/joey64/licenses/zstd.txt
-sha256  95b235c9376131058c8d7b3c7b49bc53034cca69e9e6bfbfde0cd2fe25e52223  share/joey64/SOURCE.txt
+sha256  cea8e6643a3ab22d4563fd901b93cacd0d63ccf7ba2e01f5492f3d4239537252  share/joey64/SOURCE.txt

@@ -116,6 +116,13 @@ class CommittedTree(unittest.TestCase):
                          ["$(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/linux-dev.fragment"])
         have = kernel_options(LINUX / "board/rk3566/linux-dev.fragment")
         self.assertEqual((have.get("CONFIG_PM_DEBUG"), have.get("CONFIG_DPM_WATCHDOG")), ("y", "y"))
+        # Both end before a person gives up on a dark screen and cuts the power, which loses the
+        # record. The buddy detector sees a CPU stopped with its interrupts off, which DPM_WATCHDOG
+        # (a timer on that CPU) cannot.
+        self.assertLess(int(have["CONFIG_DPM_WATCHDOG_WARNING_TIMEOUT"]), int(have["CONFIG_DPM_WATCHDOG_TIMEOUT"]))
+        self.assertLessEqual(int(have["CONFIG_DPM_WATCHDOG_TIMEOUT"]), 15)
+        self.assertEqual((have.get("CONFIG_HARDLOCKUP_DETECTOR"), have.get("CONFIG_BOOTPARAM_HARDLOCKUP_PANIC")),
+                         ("y", "y"))
         # S00devlog's sound.txt reads /proc/asound/card*/pcm*p/sub*/hw_params.
         self.assertEqual(have.get("CONFIG_SND_VERBOSE_PROCFS"), "y")
         self.assertEqual((dev.sdk_from + "_release", dev.publish), (rel.sdk_from, False))

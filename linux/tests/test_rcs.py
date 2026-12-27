@@ -3737,6 +3737,14 @@ class DevLogTest(WorldCase):
         self.assertFalse((self.w.root / "storage/.bootlog/sleep.txt").exists())
         self.assertIn("did not come back from its sleep; it stopped at: 40.900 suspend: mem", self.w.read("dev/kmsg"))
 
+    def test_the_sleep_tests_steps_go_with_the_next_starts_logs(self) -> None:
+        # thimsy-sleep-test's file stays where it is: its "report" reads it after the restart.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("storage/.bootlog/sleep-test.txt", "9.1 begin devices 2/3\n")
+        self.once()
+        for p in ("storage/.bootlog/1/last-sleep-test.txt", "storage/.bootlog/sleep-test.txt"):
+            self.assertEqual(self.w.read(p), "9.1 begin devices 2/3\n", p)
+
     def test_a_line_cut_short_by_the_power_still_counts(self) -> None:
         self.mounts("/dev/mmcblk1p4 /storage ext4")
         self.w.write("storage/.bootlog/sleep.txt", "41.1 screen: backlight at 128\n90.2 suspend: me")

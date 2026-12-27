@@ -17,6 +17,8 @@
 #                            it and once the screen is back. The next start takes
 #                            it into its own folder (last-sleep.txt), so a device
 #                            that did not wake says where it stopped.
+#   /storage/.bootlog/sleep-test.txt  thimsy-sleep-test's steps; the next start
+#                            has a copy in its folder (last-sleep-test.txt).
 #   thimsy-boot-log.tar.gz   this start's folder where Windows can read it: on
 #                            the games drive once it is mounted, until then on
 #                            the info drive, which Windows shows until the
@@ -71,6 +73,7 @@ new_folder() {
 # last_sleep: the start before this one's sleep.txt, and a warning when its last
 # sleep has no "screen:" line.
 last_sleep() {
+	[ -f "$BASE/sleep-test.txt" ] && cp "$BASE/sleep-test.txt" "$OUT/last-sleep-test.txt"
 	[ -f "$BASE/sleep.txt" ] || return 0
 	_last=
 	# The last line may be cut short, without its newline.

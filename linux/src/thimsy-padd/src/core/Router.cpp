@@ -255,7 +255,11 @@ bool Router::dockWakeTakes(int pad, const SourceEvent& e) {
         host_->route("docked and asleep: a controller's button wakes the device");
         host_->set(pp::kSessionRequestKey, pp::kDockWakeVerb);
     }
-    return v != DockWake::Verdict::Pass;
+    if (v != DockWake::Verdict::Pass) return true;
+    // A press while the screen is off and a game is frozen (a sleep without a suspend, a doze) would
+    // wait in the game's queue and reach it at the wake. Releases and sticks go on: the state is right
+    // when the game runs again.
+    return asleep_ && chords_.gameRunning() && e.type == EV_KEY && e.value == 1;
 }
 
 void Router::padEvent(const SourceEvent& e, int64_t nowNs) {

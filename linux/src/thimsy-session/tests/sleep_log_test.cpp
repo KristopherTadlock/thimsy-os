@@ -3,7 +3,9 @@
 //
 // Where a sleep stopped (io/SleepLog.h): what each line says, that a line is on the card before the
 // suspend goes on, and that a release image writes none.
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <string>
@@ -58,12 +60,11 @@ TEST_F(SleepLogTest, ThreeLinesForASleepThatCameBack) {
     svc.write("/sys/power/pm_wakeup_irq", "35\n");
     svc.write("/sys/kernel/irq/35/actions", "rk817\n");
     log.resumed("");
-    ASSERT_EQ(lines().size(), 2u);   // before the backlight
+    log.screen("");
+    ASSERT_EQ(lines().size(), 3u);   // the screen's line is written after the resume's
     // The time is not checked: on a busy machine it is not 0.0.
     EXPECT_EQ(lines()[1].compare(0, 14, "resumed after "), 0) << lines()[1];
     EXPECT_NE(lines()[1].find(" s: woken by irq 35 (rk817)"), std::string::npos) << lines()[1];
-    log.screen("");
-    ASSERT_EQ(lines().size(), 3u);
     EXPECT_EQ(lines()[2], "screen: backlight at 128");
     log.screen("");   // a doze's wake, or the end of the same one: no sleep is open
     EXPECT_EQ(lines().size(), 3u);
@@ -75,7 +76,8 @@ TEST_F(SleepLogTest, ASuspendTheKernelRefusedNamesTheDriver) {
     svc.write("/sys/power/suspend_stats/last_failed_step", "suspend\n");
     log.beforeSuspend("mem");
     log.resumed("write: Device or resource busy");
-    ASSERT_EQ(lines().size(), 2u);
+    log.screen("");
+    ASSERT_EQ(lines().size(), 3u);
     EXPECT_NE(lines()[1].find("it did not sleep, write: Device or resource busy, stopped at device "
                               "'mmc1:aaaa', step 'suspend'"),
               std::string::npos);
@@ -102,6 +104,36 @@ TEST_F(SleepLogTest, AReleaseImageOrNoLogFolderWritesNothing) {
     other.start(bare.sysfs(), true);
     other.beforeSuspend("mem");
     EXPECT_FALSE(bare.sysfs().exists("/storage/.bootlog"));
+}
+
+// The kernel's log has the lines too: pstore keeps it when the card is what did not come back.
+TEST_F(SleepLogTest, TheKernelsLogHasEachLineAtOnce) {
+    setUp(true);
+    svc.write("/dev/kmsg", "");
+    log.beforeSuspend("mem");
+    EXPECT_EQ(svc.read("/dev/kmsg"), "thimsy-session: sleep: suspend: mem, mem_sleep [s2idle] deep\n");
+    log.resumed("");
+    EXPECT_NE(svc.read("/dev/kmsg").find("\nthimsy-session: sleep: resumed after "), std::string::npos);
+    log.screen("");
+    EXPECT_NE(svc.read("/dev/kmsg").find("\nthimsy-session: sleep: screen: backlight at 128\n"), std::string::npos);
+}
+
+// The card does not answer after the resume (here: opening the file never ends). The backlight waits
+// for none of it.
+TEST_F(SleepLogTest, ADeadCardDoesNotHoldTheBacklight) {
+    setUp(true);
+    log.beforeSuspend("mem");
+    const std::string file = svc.sysfs().path(kFile);
+    ASSERT_EQ(unlink(file.c_str()), 0);
+    ASSERT_EQ(mkfifo(file.c_str(), 0600), 0);
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    log.resumed("");
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    EXPECT_LT((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000, 400);
+    const int reader = open(file.c_str(), O_RDONLY | O_NONBLOCK);   // lets the child go
+    log.screen("");
+    close(reader);
 }
 
 TEST_F(SleepLogTest, TheLineIsNeverWrittenThroughALink) {

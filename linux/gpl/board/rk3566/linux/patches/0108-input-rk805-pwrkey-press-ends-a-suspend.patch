@@ -1,0 +1,41 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (2026-12-27); stands alone
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] input: rk805-pwrkey: a press ends a suspend that has begun
+
+The power key's interrupt wakes a system that sleeps. A press in the
+second before that, while the devices are being suspended, is handled as
+an ordinary key and forgotten: the system goes on to sleep, and the user,
+who tapped the key, sees a device that does not wake.
+
+Report the press as a wakeup event, as gpio-keys does, so that a suspend
+under way is given up. A press before the suspend began has no effect: the
+PM core clears such events when it freezes the tasks.
+
+---
+ drivers/input/misc/rk805-pwrkey.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/drivers/input/misc/rk805-pwrkey.c b/drivers/input/misc/rk805-pwrkey.c
+--- a/drivers/input/misc/rk805-pwrkey.c
++++ b/drivers/input/misc/rk805-pwrkey.c
+@@ -14,11 +14,19 @@
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_wakeup.h>
+ 
+ static irqreturn_t pwrkey_fall_irq(int irq, void *_pwr)
+ {
+ 	struct input_dev *pwr = _pwr;
+ 
++	/*
++	 * A press while the system is on its way into suspend must end that
++	 * suspend: the interrupt was taken before it could wake anything, and
++	 * the press would be lost.
++	 */
++	pm_wakeup_hard_event(pwr->dev.parent);
++
+ 	input_report_key(pwr, KEY_POWER, 1);
+ 	input_sync(pwr);
+ 

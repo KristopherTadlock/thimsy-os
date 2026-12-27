@@ -3,6 +3,7 @@
 #include <linux/input-event-codes.h>
 #include <signal.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -99,7 +100,88 @@ TEST(SleepPlan, OnlyADevelopmentImageTakesTheTestMode) {
     EXPECT_EQ(preferredMemSleep("s2idle", "deep", false), "s2idle");
     EXPECT_EQ(preferredMemSleep("s2idle", "", true), "s2idle");
     EXPECT_EQ(preferredMemSleep("s2idle", "disk", true), "s2idle");   // no mode of ours
+    EXPECT_EQ(preferredMemSleep("none", "s2idle", true), "s2idle");   // a real suspend, to test it
+    EXPECT_EQ(preferredMemSleep("none", "s2idle", false), "none");
+    EXPECT_EQ(preferredMemSleep("s2idle", "none", true), "none");
     EXPECT_EQ(preferredMemSleep("", "", true), "");                   // deep, by chooseMemSleep
+}
+
+// power.mem_sleep "none" (the ARCs): the whole sleep, but the kernel is asked for nothing.
+TEST(SleepPlan, NoneTurnsEverythingOffWithoutASuspend) {
+    SleepContext c = full();
+    c.preferredMemSleep = "none";
+    c.hookSavesPower = true;
+    ASSERT_TRUE(sleepsWithoutSuspend(c));
+    EXPECT_FALSE(sleepsWithoutSuspend(full()));
+    SleepPlan p = planScreenOff(c);
+    std::vector<std::string> want = {
+        "set sys.thimsy.power.state=sleeping",
+        "backlight off",   // before Wi-Fi's 2 s: a second tap would wake it again
+        "signal group 1234 STOP",
+        "script D30net stop",
+        "sync",
+        "hook perf-powersave",
+    };
+    EXPECT_EQ(lines(p.sleep), want);
+    EXPECT_EQ(lines(p.wake), lines(planSleep(c).wake));   // the whole wake
+
+    c.hookSavesPower = false;   // a family without the profile
+    want.pop_back();
+    EXPECT_EQ(lines(planScreenOff(c).sleep), want);
+}
+
+TEST(SleepPlan, NoneRunsTheModulesStepsAsASuspendDoes) {
+    SleepContext c = full();
+    c.preferredMemSleep = "none";
+    ModuleStep m;
+    m.phase = SleepPhase::PreSuspend;
+    m.rank = 210;
+    m.module = "Launch";
+    m.id = "freeze";
+    ModuleStep w = m;
+    w.phase = SleepPhase::PostWake;
+    w.rank = 310;
+    w.id = "thaw";
+    c.moduleSteps = {m, w};
+    const std::vector<std::string> s = lines(planScreenOff(c).sleep), k = lines(planScreenOff(c).wake);
+    EXPECT_EQ(std::count(s.begin(), s.end(), "module Launch freeze"), 1);
+    EXPECT_EQ(std::count(k.begin(), k.end(), "module Launch thaw"), 1);
+}
+
+// A scrape, or a dock's power, that held a doze ends: the rest of that sleep, still no suspend.
+TEST(SleepPlan, NoneAfterADoze) {
+    SleepContext c = full();
+    c.preferredMemSleep = "none";
+    c.hookSavesPower = true;
+    std::vector<std::string> want = {"script D30net stop", "sync", "hook perf-powersave"};
+    EXPECT_EQ(lines(planScreenOffAfterDoze(c).sleep), want);
+}
+
+// The press that asked for a sleep without a suspend is over with it, however late its release is
+// read; the next press wakes, at once.
+TEST(KeyMachineScreenOff, ThePressThatBeganItNeverWakesAndTheNextOneDoes) {
+    KeyMachine km;
+    KeyContext ctx;
+    ctx.nanoRunning = true;
+    auto power = [&](int value, Ms at) {
+        KeyEvent e;
+        e.type = EV_KEY;
+        e.code = KEY_POWER;
+        e.value = value;
+        e.time = at;
+        return km.onEvent(e, ctx);
+    };
+    // Nano's home asks for the sleep on the press; the release comes while the steps run.
+    EXPECT_TRUE(power(1, 5000).empty());
+    km.noteScreenOff(5050);
+    EXPECT_TRUE(km.onTick(9000, ctx).empty());   // no long press out of it either
+    EXPECT_TRUE(power(0, 5200).empty());
+    // A press read late, from before the screen went off.
+    EXPECT_TRUE(power(1, 5040).empty());
+    EXPECT_TRUE(power(0, 5090).empty());
+    // A new tap, 0.3 s after the screen went off.
+    EXPECT_TRUE(power(1, 5350).empty());
+    EXPECT_EQ(power(0, 5450), std::vector<KeyAction>{KeyAction::Sleep});   // the session wakes on it
 }
 
 // PlugWake's check decides whether a wake stays dark, so it alone is before the backlight.

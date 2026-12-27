@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -51,6 +52,8 @@ namespace {
 const char kSupplyDir[] = "/sys/class/power_supply";
 const char kBrightnessKey[] = "persist.gammaos.nano.brightness";
 const char kPowerLongKey[] = "sys.thimsy.key.power_long";        // thimsy-session's hold count
+const char kPowerStateKey[] = "sys.thimsy.power.state";          // its sleep: "sleeping", "awake"
+const char kPowerHeldKey[] = "sys.thimsy.power.held";            // "1": asleep without a suspend
 const char kShutdownStartedKey[] = "sys.thimsy.shutdown_started";  // its 7 s shutdown, under way
 
 std::string trimmed(const std::string& s) {
@@ -181,6 +184,18 @@ class LinuxPower : public nanoplat::Power {
     void setScreenHold(bool /*overlay*/, bool /*hold*/) override {}
     void setOwnTimeout(bool /*own*/) override {}
 
+    bool countsGivenUpSuspends() const override { return true; }
+
+    // The home's sleep loop and the session (NanoPlatform.h; SleepWatch).
+    bool sessionSleeps() const override { return true; }
+    bool heldDark() override { return held_.on(); }
+    void sleepBegins() override { sleep_.begin(); }
+    bool sleepEnded() override {
+        struct timespec ts = {};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return sleep_.ended(static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000);
+    }
+
     // The session's power-hold count, taken once per change, and its shutdown flag (Power.h). Every
     // menu frame: each reads its key only when the key's serial moves (SessionKeyWatch.h).
     bool takePowerHold() override { return powerHold_.take(); }
@@ -203,6 +218,8 @@ class LinuxPower : public nanoplat::Power {
     int rangeMax_ = 0;  // backlightRangeMax, read at the first brightness
     sessionkeys::CountWatch powerHold_{kPowerLongKey};               // takePowerHold
     sessionkeys::FlagWatch shutdownStarted_{kShutdownStartedKey};    // shutdownStarted
+    sessionkeys::FlagWatch held_{kPowerHeldKey};                     // heldDark
+    sessionkeys::SleepWatch sleep_{kPowerStateKey, kPowerHeldKey};   // sleepBegins, sleepEnded
 };
 
 }  // namespace

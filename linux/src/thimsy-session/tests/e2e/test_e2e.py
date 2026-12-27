@@ -1699,6 +1699,117 @@ class S2idleOnATestCard(SessionCase):
         self.assertEqual(self.marks()[-1], "screen: backlight at " + level)
 
 
+class SessionBackWithTheScreenOff(SessionCase):
+    """The session was started again while the device slept without a suspend: the levels to give back
+    went with the old one, and the panel would stay dark."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/props/sys.thimsy.power.state", "sleeping")
+        r.write("/run/thimsy/props/sys.thimsy.power.held", "1")
+        r.write("/sys/class/backlight/backlight/brightness", "0\n")
+        r.write("/storage/.config/thimsy/persist.props", "persist.gammaos.nano.brightness=128\n", 0o600)
+
+    def test_it_lights_the_screen(self):
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness").strip(), "128")
+
+
+class SleepWithoutASuspend(SessionCase):
+    """device.json's power.mem_sleep "none" (the ARCs, CU-ARCD-SLEEP-1): everything off, the kernel
+    never asked to suspend, and Power wakes it from the session's own loop."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        dj = json.loads(json.dumps(DEVICE_JSON))
+        dj["power"]["mem_sleep"] = "none"
+        r.write("/usr/share/thimsy/device.json", json.dumps(dj))
+        r.write("/usr/share/thimsy/family/rk3566/hook",
+                TOOL.replace("$(basename \"$0\")", "hook").replace(
+                    "\n", "\n# thimsy-hook-actions: boot sleep-pre sleep-post perf-stock perf-powersave\n", 1), 0o755)
+
+    woke = 0.0
+
+    def light(self) -> str:
+        return self.r.read("/sys/class/backlight/backlight/brightness").strip()
+
+    def tap(self) -> None:
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+
+    def fall_asleep(self) -> None:
+        sleep_until(type(self).woke + 1.2)   # past the wake's 1 s in which a tap is no sleep
+        n = self.log().count("the screen is off and the kernel stays up")
+        self.tap()
+        wait_for(lambda: self.log().count("the screen is off and the kernel stays up") > n, what="the sleep")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "1")   # Nano stops taking input
+        self.assertEqual(self.light(), "0")
+
+    def awake(self) -> None:
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        type(self).woke = time.monotonic()
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
+        self.assertEqual(self.light(), "100")
+
+    def test_01_everything_off_and_a_tap_wakes_it(self):
+        self.r.write("/run/wpa_supplicant.pid", "999999\n")
+        game = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            self.set_prop("sys.thimsy.game.pid", str(game.pid))
+            self.fall_asleep()
+            with open("/proc/%d/stat" % game.pid) as f:
+                self.assertEqual(f.read().split(") ")[1][0], "T")
+            self.assertEqual(self.r.read("/sys/power/state"), "freeze mem\n")          # as made
+            self.assertEqual(self.r.read("/sys/power/mem_sleep"), "[s2idle] deep\n")   # as made
+            self.assertIn("hook perf-powersave", self.commands())
+            self.assertNotIn("hook sleep-pre", self.commands())
+            self.assertIn("D30net stop", self.commands())
+            self.tap()   # at once: no wait for the press that began it
+            self.awake()
+            self.assertIn("hook sleep-post", self.commands())
+            self.assertIn("D30net start", self.commands())
+            wait_for(lambda: self.commands().rindex("hook perf-stock") > self.commands().rindex("hook perf-powersave"),
+                     what="the user's clocks again")
+            with open("/proc/%d/stat" % game.pid) as f:
+                self.assertNotEqual(f.read().split(") ")[1][0], "T")
+            self.set_prop("sys.thimsy.game.pid", "")
+        finally:
+            game.kill()
+            game.wait()
+            os.unlink(self.r.p("/run/wpa_supplicant.pid"))
+
+    def test_02_nanos_request_on_the_press_and_a_late_release(self):
+        # Nano's home asks for the sleep on Power's press; the release must not wake it.
+        sleep_until(type(self).woke + 1.2)
+        self.keys("event0", "KEY_POWER 1\n")
+        self.sync()
+        self.set_prop("sys.thimsy.session.request", "95:sleep")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "sleeping", what="the sleep")
+        self.keys("event0", "KEY_POWER 0\n")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        self.tap()
+        self.awake()
+
+    def test_03_a_long_press_wakes_it_and_the_volume_keys_do_not(self):
+        self.fall_asleep()
+        volume = self.prop("sys.thimsy.hud.volume")
+        self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.hud.volume"), volume)
+        self.assertEqual(self.light(), "0")
+        presses = self.prop("sys.thimsy.key.power_long")
+        self.keys("event0", "KEY_POWER 1\n")
+        self.awake()   # while the key is still down
+        self.keys("event0", "KEY_POWER 0\n")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")
+        self.assertEqual(self.prop("sys.thimsy.key.power_long"), presses)   # no menu asked for
+
+
 class Leds(SessionCase):
     """The RGB stick LEDs (RGB-LED; modules/Leds.h, DECISIONS.md CU-RGB-LED): on a device whose
     device.json has a multicolor leds block, the Leds module marks effects 1-5 offered, shows Solid

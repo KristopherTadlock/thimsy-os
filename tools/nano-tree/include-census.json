@@ -940,6 +940,7 @@
     "lib:libdrm:drm_mode.h",
     "nano:NanoCanvasTurn.h",
     "nano:NanoMenuDrm.h",
+    "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
@@ -5274,6 +5275,7 @@
    "includes": [
     "missing:ControlKeys.h",
     "missing:Power.h",
+    "missing:SessionKeyWatch.h",
     "missing:compat_test_util.h",
     "missing:display/Display.h",
     "shim:compat/include/cutils/properties.h",

@@ -387,7 +387,8 @@ void nanoTargetViewport(int logicalW, int logicalH);
 void drmResumeRecommit();
 // True once per completed kernel suspend cycle (/sys/power/suspend_stats/success
 // advanced since the last look; polled at most every 500 ms, so safe to call per
-// frame). A caller that ran its own sleep/wake path calls drmSuspendMarkSeen() on
+// frame), and on Linux per suspend the kernel gave up half way (suspend_stats/fail).
+// A caller that ran its own sleep/wake path calls drmSuspendMarkSeen() on
 // wake so that cycle is not reported again.
 bool drmSuspendCycleDetected();
 void drmSuspendMarkSeen();

@@ -590,7 +590,8 @@ class Router {
     bool mouseWanted_ = false; // sys.gammaos.gamepad.mouse_active as last read or written
     bool mouseTold_ = false;   // Mouse Mode as the session's banner last said it (tellMouse)
     bool bindings_ = true;     // Controller Bindings as last read (its turning off writes the switch "0")
-    // Asks dockWake_ about one event: true when the event goes no further. pad: dockPad's key.
+    // Asks dockWake_ about one event: true when the event goes no further, as a press while the device
+    // sleeps over a game does. pad: dockPad's key.
     bool dockWakeTakes(int pad, const SourceEvent& e);
     static int dockPadBuiltIn(int source) { return -1 - source; }
     std::vector<ChordAction> actions_;
