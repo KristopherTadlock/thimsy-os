@@ -61,7 +61,7 @@ class SwapRoles(dual.Sections):
         show = dual.function(ov, "void NanoMenu::overlayShow() {")
         self.assertIn("const bool secondPad = secondPadMenu();", show)
         self.assertIn("dualGameOnMain(), !mPromptToSecond, secondPad)", show)
-        self.assertIn("if (treat.freeze &&\n            " + HOLD, show)
+        self.assertIn("if (treat.freeze && !goingHome &&\n            " + HOLD, show)
         ui = dual.function(ov, "bool NanoMenu::panelUiRaw(bool* overGame) const {")
         self.assertIn("s.menu = s.settingsOpen = s.media = false;", ui)
         self.assertIn("s.overGame = s.overGame && nanoroles::menuOnSecond(monitorMenuPlace());", ui)

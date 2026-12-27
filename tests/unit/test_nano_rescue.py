@@ -297,7 +297,11 @@ class NoAppLeft(dual.Sections):
         tick = overlay[overlay.index("void NanoMenu::overlayFocusTick() {"):]
         tick = tick[:tick.index("\n}\n")]
         # A removed task (exit, force-stop) leaves fg_pkg published and empty: the focus ends too.
-        self.assertIn("} else if (fg.empty()) {\n        gone = overlayFgPublished();", tick)
+        # Where nothing publishes fg_pkg (Linux) the platform's own facts decide (CU-ARCD-4); on Android the
+        # first half answers and the second is not asked.
+        self.assertIn("} else if (fg.empty()) {\n", tick)
+        self.assertIn("gone = overlayFgPublished() ||\n"
+                      "               (!mOverlayLaunchPending && nanoclose::focusGone(mRaiseFocus, closeLiveFacts()));", tick)
         # While fg_pkg names the app, fg_live decides and its pid is noted; once another package is in
         # front (an app kept behind whose task is the top one now), the noted process decides.
         # The pid is taken only when two reads in a row give it (fg_live and fg_pkg are two writes: one read

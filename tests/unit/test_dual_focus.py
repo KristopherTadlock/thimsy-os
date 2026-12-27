@@ -52,7 +52,7 @@ class DualFocus(dual.Sections):
                         show.index("overlaypause::raiseTreatment("))
         self.assertIn('property_set("sys.gammaos.nano.drop_input", treat.dropInput ? "1" : "0");', show)
         # W39-SYNC035B: the freeze is a GamePause hold, gated by the overlay-pause setting (NanoOverlayPause.h).
-        self.assertIn("if (treat.freeze &&\n            " + HOLD, show)
+        self.assertIn("if (treat.freeze && !goingHome &&\n            " + HOLD, show)
         self.assertIn("overlayGameHold(overlaypause::kReasonMenu, true);", show)
         self.assertIn("mDualTouchOnly = !treat.readPad;", show)
         # No unconditional drop_input=1 or freeze is left in the raise.
