@@ -126,6 +126,40 @@ class DriverTest(unittest.TestCase):
         self.assertIn("pm_suspend_target_state", self.c)
         self.assertIn("SMCCC_RET_NOT_SUPPORTED", self.c)
 
+    def test_bl31_hears_nothing_of_s2idle(self):
+        # Suspend-to-idle never enters BL31's system suspend, so its settings are none of its business.
+        prepare = self.c[self.c.index("static int rk_pm_config_prepare("):self.c.index("static int rk_pm_config_probe(")]
+        guard = prepare.index("if (state != PM_SUSPEND_MEM)\n\t\treturn 0;")
+        self.assertLess(guard, prepare.index("rk_pm_config_send(pc)"))
+        self.assertEqual(self.c.count("\n"), int(re.search(r"rockchip-pm-config\.c \| (\d+) \+",
+                                                              self.text).group(1)))
+
+
+class UsbHostClockTest(unittest.TestCase):
+    """The four USB 2.0 host controllers name usb2phy1's 480 MHz clock (0107): their suspend callbacks
+    read registers that need it."""
+
+    def test_all_four_nodes_get_the_phy_clock_last(self):
+        text = (PATCHES / "0107-arm64-dts-rockchip-rk356x-usb2-host-phy-clock.patch").read_text(encoding="utf-8")
+        lines = file_diffs(text)["arch/arm64/boot/dts/rockchip/rk356x-base.dtsi"]
+        added = [ln for ln in lines if ln.startswith("+")]
+        self.assertEqual(added, ["+\t\t\t <&cru PCLK_USB>, <&usb2phy1>;"] * 4)
+        self.assertEqual([ln for ln in lines if ln.startswith("-") and ln.strip("-")],
+                         ["-\t\t\t <&cru PCLK_USB>;"] * 4)
+        context = "\n".join(lines)
+        for irq in (130, 131, 133, 134):   # host0 EHCI, OHCI, host1 EHCI, OHCI
+            self.assertIn("GIC_SPI %d " % irq, context)
+
+
+class PowerKeyTest(unittest.TestCase):
+    def test_a_press_while_the_device_falls_asleep_ends_the_suspend(self):
+        text = (PATCHES / "0108-input-rk805-pwrkey-press-ends-a-suspend.patch").read_text(encoding="utf-8")
+        lines = file_diffs(text)["drivers/input/misc/rk805-pwrkey.c"]
+        self.assertIn("+#include <linux/pm_wakeup.h>", lines)
+        wake = lines.index("+\tpm_wakeup_hard_event(pwr->dev.parent);")
+        self.assertLess(wake, lines.index(" \tinput_report_key(pwr, KEY_POWER, 1);"))
+        self.assertIn(" static irqreturn_t pwrkey_fall_irq(int irq, void *_pwr)", lines[:wake])
+
 
 class DeviceTreeTest(unittest.TestCase):
     def test_patch_carries_the_board_dtsi_byte_for_byte(self):
@@ -171,9 +205,11 @@ class BuildSettingsTest(unittest.TestCase):
         self.assertIn("echo deep >", sleep_pre)
         self.assertIn("/sys/power/mem_sleep", sleep_pre)
 
-    def test_the_arcs_use_s2idle_until_deep_wakes_them(self):
-        # The first ARC-D did not come back from its first sleep. The session writes this after the
-        # hook (sleep_plan_test.cpp, S2idleFromDeviceJsonIsTheLastWordOnMemSleep).
+    def test_the_arcs_sleep_in_s2idle_until_deep_is_seen_to_wake_them(self):
+        # The first ARC-D wakes from s2idle with kernel patch 0107 (CU-ARCD-SLEEP-1 and 2). "none", for a
+        # device that no suspend wakes (sleep_plan_test.cpp, NoneTurnsEverythingOffWithoutASuspend), caps
+        # the clocks with the hook's profile, which has to be there.
+        self.assertIn("perf-powersave", HOOK.read_text(encoding="utf-8").split("# thimsy-hook-actions:")[1].split("\n")[0])
         for dev in ("anbernic-rg-arc-d", "anbernic-rg-arc-s"):
             doc = json.loads((LINUX / "board/rk3566/devices" / (dev + ".json")).read_text(encoding="utf-8"))
             self.assertEqual(doc["power"].get("mem_sleep"), "s2idle", dev)

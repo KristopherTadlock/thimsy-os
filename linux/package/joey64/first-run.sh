@@ -12,7 +12,7 @@
 # same DataStore protobuf writer. Android binds the players to gammapad's slot devices, Linux to thimsy-padd's
 # (OA-86): only the devices' descriptors and player 1's name differ. What Linux adds is the folders, as plain paths under Android's own key
 # names, which Joey64's Linux build reads (SettingsStore.kt and DataFolder.kt at the pinned release,
-# v0.2.18-linux1; Android's hold content:// URIs there):
+# v0.2.18-linux2; Android's hold content:// URIs there):
 #   files/datastore/launcher_settings.preferences_pb (Joey64's root is JOEY64_HOME, item 4 section 2)
 #     rom_folders         string set: the N64 ROMs folder, <games drive>/ROMs/n64, else internal storage's
 #                         /storage/emulated/0/ROMs/n64 (Android's hook gives primary:ROMs/n64 the same way;

@@ -45,6 +45,7 @@
 
 // Include NanoMenuDrm.h BEFORE arm_neon.h so GAMMAOS_NANO_HAVE_NEON is defined
 #include "NanoMenuDrm.h"
+#include "NanoPlatform.h"   // nanoplat::get().power: countsGivenUpSuspends
 #include "NanoCanvasTurn.h"
 
 #if GAMMAOS_NANO_HAVE_NEON
@@ -2560,13 +2561,21 @@ bool drmReacquireForHome(EGLDisplay eglDpy, int timeoutMs) {
 //     with the atomic ALLOW_MODESET fallback for SDE-class drivers.
 //
 // Each process recommits its own master after its own sleep block.
-static long drmReadSuspendCount() {
-    FILE* f = fopen("/sys/power/suspend_stats/success", "r");
+static long drmReadSuspendStat(const char* path) {
+    FILE* f = fopen(path, "r");
     if (!f) return -1;
     long v = -1;
     if (fscanf(f, "%ld", &v) != 1) v = -1;
     fclose(f);
     return v;
+}
+static long drmReadSuspendCount() {
+    const long slept = drmReadSuspendStat("/sys/power/suspend_stats/success");
+    if (slept < 0) return -1;
+    // One given up half way too, where the platform says so (NanoPlatform.h).
+    static const bool givenUp = nanoplat::get().power->countsGivenUpSuspends();
+    const long failed = givenUp ? drmReadSuspendStat("/sys/power/suspend_stats/fail") : 0;
+    return slept + (failed > 0 ? failed : 0);
 }
 static long sSuspendSeen = -1;
 static int64_t sSuspendCheckUs = 0;

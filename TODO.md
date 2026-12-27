@@ -133,7 +133,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Offer patch 0103 upstream once it is confirmed (owner's decision; nothing was sent).
 - [ ] Host tests: panelturn_test and others hang under AddressSanitizer on this WSL unless run with `setarch x86_64 -R`; the makefile could do that itself.
 - [ ] CU-APPS-TURN-5: ScummVM's frame rate on the ARC-D, on SDL's plane or copy path; a ScummVM game with its own rotation_mode in its section still overrides the 0.
-- [ ] R1. In Joey64's fork: apply the four patches from G:/thimsy-linux-logs/joey64-fixes, let its CI pass, release v0.2.18-linux2 (the owner publishes the draft), then move the pin here. Until then Joey64's touch on the ARC-D is a quarter turn off with kernel patch 0104 (CU-ARCD-JOEY64-2).
+- [x] ~~R1. Joey64 v0.2.18-linux2 with the four fixes: published by the owner's yes and pinned here on 2026-12-27.~~
 - [ ] 22. RG ARC-D: Joey64's library, a GLideN64 game and a parallel-RDP game are upright; docked, upright on the monitor. After R1, a tap in each of the four corners hits what is there.
 - [ ] 23. Start Joey64, PPSSPP and PortMaster from the home: "Starting..." is up until each one's first frame, with no console and no black gap; after each, Nano comes back. Repeat on a monitor.
 - [ ] 24. Time Joey64's start before and after CU-ARCD-JOEY64-4 and R1: first start with a new ROM folder, a second start, and library to game.
@@ -190,7 +190,11 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-NANO-HEAP: If it crashes again with these fixes, look next at Mesa, KMS and ALSA on the device and at the real theme minui-menu-es-de. Host runs used a GL stub.
 - [ ] CU-NANO-HEAP: On a device, Android and Linux: Wi-Fi screen (scan, connect, wrong password, forget, radio off and on) and Bluetooth screen (scan, pair, remove): messages and selection as before. Change the ES-DE theme while its sounds play.
 - [ ] CU-NANO-HEAP: Add or remove a game system while a library scan runs. This is fixed by code and was not driven.
-- [ ] tests/unit/test_setup_footer fails: it looks for a line that is no longer in drawSetupFooter. The test needs updating (not caused by CU-NANO-HEAP).
+- [ ] ARC-D: sleep and wake with a real press of Power, after a game, in a game, and for an hour; note the battery before and after (kernel 0107, CU-ARCD-SLEEP-2).
+- [ ] ARC-D: `thimsy-sleep-test -n 20 s2idle` with both governors at `performance` on a card with patches 0102, 0107 and 0108; then `deep` once (the RK817's sleep pin polarity, register 0xf4).
+- [ ] Run the session's end-to-end classes `SleepWithoutASuspend`, `SessionBackWithTheScreenOff`, `S2idleOnATestCard`, `DockedDozeWake` and `TwoBacklights` where `sync()` does not hang (in WSL it does).
+- [ ] A doze while the scraper runs leaves Nano live behind the dark screen when Power was tapped at the home (every Linux device; `sys.thimsy.power.held` is not set in a doze).
+- [ ] A restart after a sleep took about 111 s once instead of about 4 s. Time one.
 
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 

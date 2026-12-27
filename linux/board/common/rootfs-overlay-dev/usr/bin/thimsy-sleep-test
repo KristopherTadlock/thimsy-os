@@ -1,0 +1,224 @@
+#!/bin/sh
+# thimsy-sleep-test: finds the part of a suspend a device does not come back
+# from (development images only; CU-ARCD-SLEEP).
+# SPDX-License-Identifier: MIT
+#
+#   thimsy-sleep-test [-n ROUNDS] [-s SECONDS] [-u] [-w] [PART...]
+#   thimsy-sleep-test report
+#
+# PART, in the order given (default: freezer devices platform s2idle):
+#   freezer, devices, platform   the kernel's own test levels (/sys/power/pm_test):
+#                 it suspends that much, waits 5 s and resumes by itself
+#   s2idle        a real suspend-to-idle, ended by an RTC alarm
+#   deep          a real suspend to RAM, ended by an RTC alarm. Only when named:
+#                 no RG ARC-D has come back from it
+# -n ROUNDS    of each part (3). -s SECONDS of each real sleep (15).
+# -u           takes the USB 2.0 host controllers out for the test (EHCI, OHCI)
+# -w           leaves Wi-Fi and Bluetooth on; without it they go off first, as
+#              for the session's own sleep, and an SSH connection stops here
+#
+# It runs on in the background, so a lost connection does not end it. Each step
+# is on the card before it starts (/storage/.bootlog/sleep-test.txt) and in the
+# kernel's log. A device that hangs restarts by itself: a driver after the
+# kernel's DPM watchdog, a CPU or bus that stops after the SoC's watchdog (up to
+# 90 s). The next start has the kernel's last words in /storage/.bootlog/<n>/crash.
+# Runs with any Thimsy test card's kernel; copy it to an older card with scp.
+R=${THIMSY_ROOT:-}
+DIR=$R/storage/.bootlog
+OUT=$DIR/sleep-test.txt
+P=$R/sys/power
+USB_HOSTS="ehci-platform/fd800000.usb ohci-platform/fd840000.usb ehci-platform/fd880000.usb ohci-platform/fd8c0000.usb"
+
+say() {
+	read -r _up _rest < "$R/proc/uptime"
+	echo "$_up $*" >> "$OUT"
+	sync
+	{ echo "thimsy-sleep-test: $*" > "$R/dev/kmsg"; } 2>/dev/null
+}
+
+put() {	# FILE VALUE: false when the kernel has no such file or refuses the value
+	[ -w "$1" ] && { echo "$2" > "$1"; } 2>/dev/null
+}
+
+# set_for_the_test FILE VALUE: put back by restore.
+set_for_the_test() {
+	# Not "read": it takes one byte at a time, and a file of /proc/sys gives only its first.
+	[ -r "$1" ] && _old=$(cat "$1") || return 0
+	put "$1" "$2" && RESTORE="$1 $_old
+$RESTORE"
+}
+
+restore() {
+	put "$P/pm_test" none
+	if [ -n "$DOG" ]; then
+		printf V >&9	# the magic close: without it the SoC restarts a healthy device
+		exec 9>&-
+		DOG=
+	fi
+	while read -r _f _v; do
+		[ -z "$_f" ] || put "$_f" "$_v"
+	done <<EOF
+$RESTORE
+EOF
+	RESTORE=
+	for u in $UNBOUND; do
+		put "$R/sys/bus/platform/drivers/${u%/*}/bind" "${u#*/}"
+	done
+	UNBOUND=
+	put "$R/sys/class/rtc/rtc0/wakealarm" 0
+	if [ -n "$RADIOS_OFF" ]; then	# after the USB hosts
+		RADIOS_OFF=
+		"$R/etc/init.d/deferred/D30net" start > /dev/null 2>&1
+		bluetoothctl power on > /dev/null 2>&1
+	fi
+}
+
+pet() {	# the SoC's watchdog: opened by run, on descriptor 9
+	[ -z "$DOG" ] || printf . >&9
+}
+
+why() {	# what the kernel says of a suspend it gave up
+	_d= _s=
+	[ -r "$P/suspend_stats/last_failed_dev" ] && read -r _d < "$P/suspend_stats/last_failed_dev"
+	[ -r "$P/suspend_stats/last_failed_step" ] && read -r _s < "$P/suspend_stats/last_failed_step"
+	echo "device '$_d', step '$_s'"
+}
+
+one() {	# PART ROUND
+	case $1 in
+	s2idle | deep)
+		put "$P/pm_test" none
+		put "$P/mem_sleep" "$1" || { say "$1: not offered by this kernel"; return 1; }
+		put "$R/sys/class/rtc/rtc0/wakealarm" 0
+		put "$R/sys/class/rtc/rtc0/wakealarm" "+$SECS" ||
+			{ say "$1: no RTC alarm, so nothing would end it: not tried"; return 1; }
+		;;
+	*)
+		put "$P/mem_sleep" s2idle
+		put "$P/pm_test" "$1" || { say "$1: no such test level in this kernel"; return 1; }
+		;;
+	esac
+	pet
+	say "begin $1 $2/$ROUNDS"
+	_t0=$(date +%s)
+	if echo mem 2>/dev/null > "$P/state"; then
+		_took=$(($(date +%s) - _t0))
+		_note=
+		case $1 in
+		s2idle | deep) [ "$_took" -gt $((SECS + 15)) ] && _note=", the alarm did not end it: something else did" ;;
+		esac
+		say "end $1 $2/$ROUNDS: back after $_took s$_note"
+	else
+		say "end $1 $2/$ROUNDS: refused, $(why)"
+		REFUSED=$((REFUSED + 1))
+	fi
+	pet
+	sleep "${THIMSY_SLEEP_TEST_PAUSE:-3}"
+}
+
+run() {
+	RESTORE= UNBOUND= DOG= RADIOS_OFF= REFUSED=0
+	trap restore EXIT
+	trap 'exit 1' INT TERM HUP
+	_rel=
+	[ -r "$R/proc/sys/kernel/osrelease" ] && read -r _rel < "$R/proc/sys/kernel/osrelease"
+	say "start: $PARTS, $ROUNDS rounds, $SECS s, kernel $_rel, options:$OPTS"
+	if [ "$RADIOS" = 0 ]; then
+		say "Wi-Fi and Bluetooth off"
+		RADIOS_OFF=1
+		"$R/etc/init.d/deferred/D30net" stop > /dev/null 2>&1
+		bluetoothctl power off > /dev/null 2>&1
+	fi
+	if [ "$USB" = 1 ]; then
+		for u in $USB_HOSTS; do
+			[ -e "$R/sys/bus/platform/drivers/$u" ] || continue
+			put "$R/sys/bus/platform/drivers/${u%/*}/unbind" "${u#*/}" && UNBOUND="$UNBOUND $u"
+		done
+		say "USB hosts out:${UNBOUND:- none}"
+	fi
+	# The kernel's messages reach the RAM record while it suspends, each driver by name; a driver
+	# that hangs is a panic soon, and a panic a restart.
+	set_for_the_test "$R/sys/module/printk/parameters/console_suspend" N
+	set_for_the_test "$P/pm_print_times" 1
+	set_for_the_test "$P/pm_debug_messages" 1
+	set_for_the_test "$R/proc/sys/kernel/dpm_watchdog_timeout_secs" 10
+	set_for_the_test "$R/proc/sys/kernel/panic" 3
+	if [ -c "$R/dev/watchdog0" ] || [ -n "$R" ] && [ -w "$R/dev/watchdog0" ]; then
+		# "command": a plain exec that fails would end the script.
+		{ command exec 9> "$R/dev/watchdog0"; } 2>/dev/null && DOG=1
+	fi
+	[ -n "$DOG" ] || say "no watchdog: a stopped bus will not restart the device"
+	for part in $PARTS; do
+		n=1
+		while [ "$n" -le "$ROUNDS" ]; do
+			one "$part" "$n" || break
+			n=$((n + 1))
+		done
+	done
+	restore
+	say "done: every round came back, $REFUSED refused"
+}
+
+report() {
+	[ -s "$OUT" ] || { echo "no test has run on this card"; return 1; }
+	cat "$OUT"
+	_last=
+	while read -r _line || [ -n "$_line" ]; do
+		[ -n "$_line" ] && _last=$_line
+	done < "$OUT"
+	case $_last in
+	*" done: "*) echo "RESULT: ${_last#* }" ;;
+	*" begin "*) echo "RESULT: it stopped in: ${_last#* begin }. Look in the newest $DIR/<n>/crash" ;;
+	*) echo "RESULT: not finished; its last step: ${_last#* }" ;;
+	esac
+}
+
+usage() {
+	echo "usage: thimsy-sleep-test [-n ROUNDS] [-s SECONDS] [-u] [-w] [freezer|devices|platform|s2idle|deep]... | report" >&2
+	exit 2
+}
+
+ROUNDS=3 SECS=15 USB=0 RADIOS=0 FG=0 OPTS=
+while getopts n:s:uwf o; do
+	case $o in
+	n) ROUNDS=$OPTARG ;;
+	s) SECS=$OPTARG ;;
+	u) USB=1 OPTS="$OPTS -u" ;;
+	w) RADIOS=1 OPTS="$OPTS -w" ;;
+	f) FG=1 ;;	# in the foreground: how it starts itself, and the tests
+	*) usage ;;
+	esac
+done
+shift $((OPTIND - 1))
+for v in "$ROUNDS" "$SECS"; do
+	case $v in
+	'' | *[!0-9]* | 0) usage ;;
+	esac
+done
+# An alarm that rings before the device is down would not wake it.
+[ "$SECS" -ge 10 ] || { echo "thimsy-sleep-test: -s needs 10 seconds or more" >&2; exit 2; }
+[ "${1:-}" != report ] || { report; exit; }
+PARTS=${*:-freezer devices platform s2idle}
+for part in $PARTS; do
+	case $part in
+	freezer | devices | platform | s2idle | deep) ;;
+	*) usage ;;
+	esac
+done
+[ -w "$P/state" ] || { echo "thimsy-sleep-test: run it as root, on a device that can suspend" >&2; exit 1; }
+# A device that hangs here is cut off: nothing may be unsaved.
+_game=
+[ -r "$R/run/thimsy/props/sys.thimsy.game.pid" ] && read -r _game < "$R/run/thimsy/props/sys.thimsy.game.pid"
+[ -z "$_game" ] || { echo "thimsy-sleep-test: a game is running: save, close it and try again" >&2; exit 1; }
+[ -d "$DIR" ] || { echo "thimsy-sleep-test: no $DIR (a development image's)" >&2; exit 1; }
+if [ "$FG" = 1 ]; then
+	run
+	exit
+fi
+[ -f "$OUT" ] && mv "$OUT" "$DIR/sleep-test-before.txt"
+: > "$OUT"
+# shellcheck disable=SC2086
+setsid sh "$0" -f -n "$ROUNDS" -s "$SECS" $OPTS $PARTS < /dev/null > /dev/null 2>&1 &
+echo "Running in the background; the screen goes off and on. Leave the device alone."
+[ "$RADIOS" = 1 ] || echo "Wi-Fi goes off now and comes back at the end."
+echo "Afterwards: thimsy-sleep-test report"

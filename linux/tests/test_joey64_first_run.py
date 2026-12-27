@@ -439,8 +439,8 @@ class JoeyRun(FirstRunRoot):
         # game's pass (egl_context.cpp, panel_rotation.h) turns the same way.
         quad = {0: lambda x, y: (x, y), 90: lambda x, y: (-y, x), 180: lambda x, y: (-x, -y), 270: lambda x, y: (y, -x)}
         # Its touch (TouchDecoder.kt, logical): a point of the panel to the picture's. Only for a touchscreen that
-        # reports the panel's axes: v0.2.18-linux1 turns the RG ARC-D's too, which reports the picture's since kernel
-        # patch 0104, and a tap lands a quarter turn away until the release with the fork's fix (CU-ARCD-JOEY64-2).
+        # reports the panel's axes. The RG ARC-D's reports the picture's since kernel patch 0104; the pinned release
+        # knows it by its long side and leaves it as it is (CU-ARCD-JOEY64-2).
         touch = {0: lambda u, v: (u, v), 90: lambda u, v: (1 - v, u), 180: lambda u, v: (1 - u, 1 - v),
                  270: lambda u, v: (v, 1 - u)}
 

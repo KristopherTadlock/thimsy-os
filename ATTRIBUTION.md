@@ -120,7 +120,7 @@ it is built from and `linux/tools/app_icon.py` fits it into 256 x 256.
 | ScummVM | `dists/snap/snap/gui/scummvm.png` | the ScummVM Team (logo by Jean Marc Gimenez, SVG by David Jensen: its AUTHORS) | https://github.com/scummvm/scummvm | GPL-3.0 or later |
 | Joey64 | `branding/joey64/out/joey64-icon-512.png` | Joey64; its letters are traced from Rubik (The Rubik Project Authors) | https://github.com/KristopherTadlock/Joey64 | GPL-3.0 or later; Rubik SIL Open Font License 1.1 |
 | PortMaster | `PortMaster/trimui/icon.png` | the PortMaster project | https://github.com/PortsMaster/PortMaster-GUI | MIT |
-| Cog | `data/cog.png` | Igalia and the Cog contributors | https://github.com/Igalia/cog | MIT |
+| Web Browser | `data/cog.png` | Igalia and the Cog contributors | https://github.com/Igalia/cog | MIT |
 
 ## GammaOS Nano
 
