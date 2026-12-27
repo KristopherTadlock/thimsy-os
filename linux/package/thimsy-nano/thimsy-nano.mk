@@ -133,4 +133,45 @@ define THIMSY_NANO_APP_ORIENTATION_MARKER
 endef
 THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_APP_ORIENTATION_MARKER
 
+# The boot screen's ready-made picture (docs/init.md, "The boot screen"):
+# /usr/share/thimsy/boot/<width>x<height>.pack, which thimsy-splash and Nano's first buffer paint. The
+# program that draws it (nano/bootscreen/nano_bootpack_tool.cpp: Android's own drawing functions, the
+# logo, and the status lines in every language of nano/ps3xmb/i18n) is built for the build machine
+# (deps.d/bootscreen.mk names what it needs) and runs here once: nothing of it is in the image.
+#
+# One size is enough today: both RK3566 devices' panels are 640x480 once turned, and so is QEMU's
+# window. default.pack is what a display of another size shows, centred. A new device with another
+# panel adds its size (linux/tests/test_boot_screen.py checks every device.json).
+ifeq ($(BR2_PACKAGE_THIMSY_FONTS),y)
+THIMSY_NANO_BOOT_SIZES = 640x480
+THIMSY_NANO_BOOT_DEFAULT = 640x480
+THIMSY_NANO_BOOT_FONTS = $(STAGING_DIR)/usr/share/fonts/thimsy
+
+define THIMSY_NANO_BUILD_BOOTPACK
+	$(MAKE) -f $(@D)/bootscreen/pack.mk O=$(@D)/bootpack-host \
+		CC="$(HOSTCC)" CXX="$(HOSTCXX)" CFLAGS="$(HOST_CFLAGS)" CXXFLAGS="$(HOST_CXXFLAGS)" \
+		LDFLAGS="$(HOST_LDFLAGS)" \
+		FREETYPE_CFLAGS="-I$(HOST_DIR)/include/freetype2" FREETYPE_LIBS="-lfreetype"
+	$(foreach s,$(THIMSY_NANO_BOOT_SIZES), \
+		$(@D)/bootpack-host/nano-bootpack --size $(s) \
+			--svg $(@D)/bootscreen/thimsy.svg --i18n $(@D)/ps3xmb/i18n \
+			--title-font $(THIMSY_NANO_BOOT_FONTS)/Roboto-Bold.ttf \
+			--font $(THIMSY_NANO_BOOT_FONTS)/Roboto-Regular.ttf \
+			--fallback $(THIMSY_NANO_BOOT_FONTS)/NotoSansCJK-Regular.ttc \
+			--fallback $(THIMSY_NANO_BOOT_FONTS)/NotoNaskhArabic-Regular.ttf \
+			--fallback $(THIMSY_NANO_BOOT_FONTS)/NotoSansThai-Regular.ttf \
+			--fallback $(THIMSY_NANO_BOOT_FONTS)/NotoSansHebrew-Regular.ttf \
+			$(@D)/bootpack-host/$(s).pack$(sep))
+endef
+THIMSY_NANO_POST_BUILD_HOOKS += THIMSY_NANO_BUILD_BOOTPACK
+
+define THIMSY_NANO_INSTALL_BOOTPACK
+	$(foreach s,$(THIMSY_NANO_BOOT_SIZES), \
+		$(INSTALL) -D -m 0644 $(@D)/bootpack-host/$(s).pack \
+			$(TARGET_DIR)/usr/share/thimsy/boot/$(s).pack$(sep))
+	ln -sf $(THIMSY_NANO_BOOT_DEFAULT).pack $(TARGET_DIR)/usr/share/thimsy/boot/default.pack
+endef
+THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_INSTALL_BOOTPACK
+endif
+
 $(eval $(cmake-package))

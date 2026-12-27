@@ -296,6 +296,23 @@ class CommittedTree(unittest.TestCase):
             with self.subTest(option=k):
                 self.assertEqual(have.get(k), v)
 
+    def test_rk3566_text_console_leaves_the_panel_alone(self):
+        # The boot screen: fbcon neither takes the panel nor holds the start for its wake-up, the
+        # kernel wakes it from a worker (patch 0106), and /dev/fb0 is there for the logo.
+        have = kconfig_values(LINUX / "board" / "rk3566" / "linux.d" / "bootscreen.fragment")
+        for opt in ("CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER", "CONFIG_FRAMEBUFFER_CONSOLE",
+                    "CONFIG_DRM_FBDEV_EMULATION", "CONFIG_FB_DEVICE"):
+            self.assertEqual(have.get(opt), "y", opt)
+        self.assertTrue((LINUX / "gpl/board/rk3566/linux/patches/0106-drm-fbdev-client-commit-at-bind.patch").is_file())
+        # What the option depends on (drivers/video/console/Kconfig), in ROCKNIX's config.
+        base = kconfig_values(LINUX / "gpl/generated/rk3566/linux/config")
+        for opt in ("CONFIG_FB", "CONFIG_DUMMY_CONSOLE", "CONFIG_VT"):
+            self.assertEqual(base.get(opt), "y", opt)
+        # The build takes the fragment into both hardware packs.
+        for target in ("thimsy_rk3566_hw", "thimsy_rk3566_hw_dev"):
+            frags = self.tree.build_merge(target).value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
+            self.assertIn("board/rk3566/linux.d/bootscreen.fragment", frags)
+
     def test_usb_ethernet_adapters_are_built_in(self):
         # CU-FIRST-BOOT-12: nothing loads a module when an adapter is plugged in.
         for board in ("rk3566", "qemu-aarch64-virt"):

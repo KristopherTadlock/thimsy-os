@@ -16,11 +16,12 @@
 // powered). The fixed mode wins over both while it is on.
 //
 // The action in force is published as sys.thimsy.perf.action, the mode as sys.thimsy.perf.mode and
-// the fixed mode as sys.thimsy.perf.fixed. The boot keeps the hook's "boot" clocks until the first
-// frame; then D05family runs the hook's "deferred" action, which runs the published action (the
-// rk3566 hook reads the key), so the mode applies right after D05family with no race. A session
-// that starts after the deferred services ran (a respawn) applies it at once. Each wake applies it
-// again (a post-wake sleep step), as Android's nanoRestorePerfClock does.
+// the fixed mode as sys.thimsy.perf.fixed. The boot keeps the hook's "boot" clocks until the menu's
+// first frame is on the screen (sys.thimsy.nano.menu_shown=1, which Nano's display raises), and no
+// longer than 30 s after Nano first started; then the mode applies. A request or Battery Saver before
+// that applies at once, and so does a session that starts again after the menu showed. The charge
+// screen keeps the boot clocks: Nano has not started. Each wake applies the mode again (a post-wake
+// sleep step), as Android's nanoRestorePerfClock does.
 //
 // Hook runs are children, one at a time, in order; a newer profile replaces a profile still
 // waiting. Nothing runs per frame: the module acts on a request, a key change, a power_supply
@@ -44,6 +45,9 @@ constexpr const char* kFixedKey = "sys.thimsy.perf.fixed";      // "1" while the
 constexpr const char* kSaverKey = "persist.thimsy.power.saver"; // Battery Saver ("1" on)
 // The user's mode as Nano keeps it on both builds; the mode a fresh boot starts from.
 constexpr const char* kUserModeKey = "persist.gammaos.performance_mode";
+constexpr const char* kMenuShownKey = "sys.thimsy.nano.menu_shown";    // Nano's display: "1", once a boot
+constexpr const char* kFirstFrameKey = "sys.thimsy.nano.first_frame";  // "0" as the session starts Nano
+constexpr Ms kStartOverMs = 30000;
 
 struct State {
     std::string mode = "stock";

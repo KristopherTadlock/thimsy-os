@@ -102,6 +102,13 @@ class Display {
     // each one.
     virtual bool panelAskedForNotice() = 0;
     virtual void askPanelForNotice(bool want) = 0;
+
+    // The boot screen. True when the platform shows its own until the menu's first frame (Linux:
+    // thimsy-splash and the picture in Nano's first buffer), so the menu draws none over itself
+    // (NanoBootScreen.cpp, the firmware's). bootStatus: the start's next step, a key of
+    // bootscreen/NanoBootStatus.h, for the line under that picture; nothing once the menu shows.
+    virtual bool drawsBootScreen() { return false; }
+    virtual void bootStatus(const char* /*key*/) {}
 };
 // --- end Display ---------------------------------------------------------------------------------
 

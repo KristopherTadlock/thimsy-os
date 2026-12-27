@@ -1931,7 +1931,7 @@ class SystemModules(PersistKeys, SessionCase):
 
     def test_01_performance_mode_and_battery_saver(self):
         wait_for(lambda: "Perf: started" in self.log(), what="the Perf module")
-        self.assertEqual(self.ran("hook perf-"), [])   # the boot keeps its clocks until D05family
+        self.assertEqual(self.ran("hook perf-"), [])   # the boot keeps its clocks until the menu shows
         self.assertEqual(self.ask(1, "perf:max"), "ok")
         wait_for(lambda: self.ran("hook perf-max"), what="the hook's perf-max")
         self.assertEqual(self.prop("sys.thimsy.perf.action"), "perf-max")
@@ -2556,9 +2556,9 @@ class SystemUpdate(SessionCase):
         r.tool("thimsy-update", TOOL +
                'if [ "$1" = apply ]; then printf ready > "$THIMSY_ROOT/run/thimsy/props/sys.thimsy.update.state"; fi\n')
 
-    def test_the_verb_and_the_first_frame(self):
-        self.set_prop("sys.thimsy.nano.first_frame", "1")
-        wait_for(lambda: self.ran("thimsy-update settle"), what="settle at the first frame")
+    def test_the_verb_and_the_menu_shown(self):
+        self.set_prop("sys.thimsy.nano.menu_shown", "1")
+        wait_for(lambda: self.ran("thimsy-update settle"), what="settle once the menu shows")
         self.set_prop("sys.gammaos.ota.package", self.FILE)
         self.set_prop("sys.thimsy.session.request", "1:update")
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="update accepted")

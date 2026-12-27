@@ -326,6 +326,9 @@ exit 0
                 text = self.SH_FAKE
             write_lf(p, text)
             os.chmod(str(p), 0o755)
+        # thimsy-splash runs beside the scripts, so it notes its start outside the calls' order.
+        write_lf(self.bin / "thimsy-splash", '#!/bin/sh\necho started 2>/dev/null >> "$THIMSY_ROOT/splash-started"\n')
+        os.chmod(str(self.bin / "thimsy-splash"), 0o755)
         # cryptpw: logged (its arguments only: the password comes on stdin), then a real
         # SHA-512 crypt with a fixed salt (sha_crypt.py). THIMSY_FAKE_FAIL=cryptpw: it fails.
         shutil.copy(str(HERE / "sha_crypt.py"), str(self.bin / "sha_crypt.py"))
@@ -2339,10 +2342,12 @@ class TestPropsAndFamily(WorldCase):
         self.assertEqual(self.w.read(cpu).strip(), "performance")
         self.assertEqual(self.w.read("sys/class/devfreq/fde60000.gpu/governor").strip(),
                          "performance")
+        # The full clock outlasts Nano's splash, which starts the deferred scripts: the session's
+        # Perf module ends it once the menu shows.
         self.w.run(INITD + "/deferred/D05family", "start")
-        self.assertEqual(self.w.read(cpu).strip(), "schedutil")
+        self.assertEqual(self.w.read(cpu).strip(), "performance")
         self.assertEqual(self.w.read("sys/class/devfreq/fde60000.gpu/governor").strip(),
-                         "simple_ondemand")
+                         "performance")
 
     BOOT = "run/thimsy/boot/"
 
@@ -2494,8 +2499,8 @@ class TestPropsAndFamily(WorldCase):
         (self.w.root / "run").mkdir()
         self.w.run(INITD + "/rcS", env={"THIMSY_FAKE_FAMILY": "rk3566"})
         marks = sorted(p.name for p in (self.w.root / "run/thimsy/boot").iterdir())
-        self.assertEqual(marks, ["rcs-done", "s00-done", "s00-mounts", "s01-done", "s03-done",
-                                 "s04-done"])
+        self.assertEqual(marks, ["lang", "rcs-done", "s00-done", "s00-mounts", "s01-done", "s03-done",
+                                 "s04-done", "status"])
         self.assertIn("thimsy: rcS done", self.w.read("dev/kmsg"))
         tools = [c["tool"] for c in self.w.calls()]
         self.assertLess(tools.index("mount"), tools.index("thimsy-prop"))
@@ -3341,6 +3346,41 @@ class DevLogTest(WorldCase):
         self.once()
         boot = self.w.root / "storage/.bootlog/1/boot"
         self.assertEqual([p.name for p in boot.iterdir()], ["setup.log"])
+
+    CLOCK = "counter=48000000\nfrequency=24000000\nboottime_ns=1500000000\n"
+
+    def boot_clock(self, body: str) -> None:
+        write_lf(self.w.bin / "boot-clock", "#!/bin/sh\n" + body)
+        os.chmod(str(self.w.bin / "boot-clock"), 0o755)
+
+    def test_the_loaders_times_are_kept(self) -> None:
+        # tools/boot_times.py: U-Boot's stages from the device tree, and one reading of both clocks.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("proc/device-tree/bootstage/3/name", "board_init_f\0")
+        self.w.write("proc/device-tree/bootstage/3/mark", "\0\0\x01\x02")
+        self.boot_clock("printf 'counter=48000000\\nfrequency=24000000\\nboottime_ns=1500000000\\n'\n")
+        self.once()
+        out = self.w.root / "storage/.bootlog/1"
+        self.assertEqual((out / "bootstage/3/mark").read_bytes(), b"\0\0\x01\x02")
+        self.assertEqual((out / "bootstage/3/name").read_bytes(), b"board_init_f\0")
+        self.assertEqual((out / "boot/clock").read_text(encoding="utf-8"), self.CLOCK)
+
+    def test_a_clock_reading_already_made_is_kept(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("run/thimsy/boot/clock", self.CLOCK)
+        self.boot_clock("echo other\n")
+        self.once()
+        self.assertEqual(self.w.read("storage/.bootlog/1/boot/clock"), self.CLOCK)
+
+    def test_a_loader_without_times_leaves_nothing(self) -> None:
+        # An older U-Boot, and a machine without the ARM counter.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.boot_clock("echo 'boot-clock: no ARM counter on this machine' >&2\nexit 1\n")
+        self.once()
+        out = self.w.root / "storage/.bootlog/1"
+        self.assertTrue((out / "state.txt").is_file())
+        self.assertFalse((out / "bootstage").exists())
+        self.assertFalse((out / "boot/clock").exists())
 
     def test_nothing_is_written_to_a_tmpfs(self) -> None:
         self.mounts("tmpfs /storage tmpfs")

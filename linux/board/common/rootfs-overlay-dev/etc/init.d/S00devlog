@@ -26,6 +26,7 @@ TAG=S00devlog
 KEEP=5
 BASE=$R/storage/.bootlog
 PSTORE=$R/sys/fs/pstore
+thimsy_tool BOOT_CLOCK boot-clock
 
 # storage_kept: /storage is the data partition, not S00base's tmpfs.
 storage_kept() {
@@ -74,6 +75,19 @@ crash_records() {
 		mkdir -p "$OUT/crash"
 		cp "$f" "$OUT/crash/" && rm -f "$f"
 	done
+}
+
+# loader_times: how long the start took before the kernel's clock began, into
+# <n>/bootstage/ and <n>/boot/clock for linux/tools/boot_times.py. U-Boot
+# leaves its stages in the device tree (CONFIG_BOOTSTAGE_FDT); boot-clock reads
+# the counter they are on beside the kernel's clock. One reading does for the
+# whole start; the boot screen may have made it already.
+loader_times() {
+	[ -d "$R/proc/device-tree/bootstage" ] && cp -R "$R/proc/device-tree/bootstage" "$OUT/bootstage"
+	[ -s "$R/run/thimsy/boot/clock" ] && return 0
+	_clock=$("$BOOT_CLOCK") || return 0
+	mkdir -p "$R/run/thimsy/boot"
+	printf '%s\n' "$_clock" > "$R/run/thimsy/boot/clock"
 }
 
 protect_emmc() {
@@ -144,6 +158,7 @@ run() {
 	thimsy_log $TAG "keeping this start's logs in ${OUT#"$R"}"
 	last_sleep
 	crash_records
+	loader_times 2>/dev/null
 	if [ "$1" = once ]; then
 		protect_emmc
 		copy_logs

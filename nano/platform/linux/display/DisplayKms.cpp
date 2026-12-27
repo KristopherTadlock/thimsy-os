@@ -27,6 +27,7 @@
 #define LOG_TAG "ThimsyDisplay"
 
 #include "Display.h"
+#include "BootPicture.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -126,6 +127,27 @@ int pickFromModeinfo(const struct drm_mode_modeinfo* modes, int count) {
     return pick;
 }
 
+// The boot screen's picture (BootPicture.h), one per process as the splash is.
+BootPicture& bootPicture() {
+    static BootPicture picture;
+    return picture;
+}
+
+nanoboot::Surface surfaceOf(const android::DrmBuffer& buffer, uint32_t w, uint32_t h) {
+    nanoboot::Surface s;
+    s.pixels = buffer.mapped;
+    s.w = (int)w;
+    s.h = (int)h;
+    s.pitch = buffer.pitch;
+    return s;
+}
+
+// sDrmPlatformSplashPaint (NanoMenuDrm.h).
+void paintSplash(int fd, uint32_t connId, const android::DrmBuffer& buffer, uint32_t w, uint32_t h) {
+    bootPicture().paint(fd, connId, android::sDrmOutputConnector != 0 && connId == android::sDrmOutputConnector,
+                        surfaceOf(buffer, w, h));
+}
+
 class DrmKms : public Kms {
  public:
     DrmKms() {
@@ -138,6 +160,7 @@ class DrmKms : public Kms {
         // A panel lit late in the boot window: panel_main follows it at once, not at the next
         // take-back (Display.h's publishPanelMainNow).
         android::sDrmDisplaysChangedHook = publishPanelMainNow;
+        android::sDrmPlatformSplashPaint = paintSplash;
     }
 
     void earlySplash(int fd) override {
@@ -291,6 +314,13 @@ class DrmKms : public Kms {
     }
 
     void setFrameHook(void (*hook)()) override { android::sDrmPlatformFrameHook = hook; }
+
+    void bootStatus(const char* key) override {
+        std::vector<nanoboot::Surface> lit;  // drmTryAddDisplay paints a display's first buffer
+        for (const android::DrmDisplay& d : android::sDrmDisplays) lit.push_back(surfaceOf(d.buffers[0], d.w, d.h));
+        bootPicture().status(key, lit);
+    }
+    void bootPictureOver() override { bootPicture().finish(); }
 
  private:
     std::string output_;    // useOutput's connector name; "" for the panels

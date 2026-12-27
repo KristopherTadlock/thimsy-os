@@ -25,7 +25,7 @@ if [ -z "$BUILD_TARGET" ]; then
 	BUILD_TARGET=${BASE_DIR:-}
 	BUILD_TARGET=${BUILD_TARGET##*/output-}
 fi
-DEV_BOOTARGS="loglevel=7 panic=30 reserve_mem=2M:4096:oops ramoops.mem_name=oops ramoops.record_size=0x40000 ramoops.console_size=0x80000 console=tty0 console=ttyS2,1500000n8"
+DEV_BOOTARGS="loglevel=7 panic=30 reserve_mem=2M:4096:oops ramoops.mem_name=oops ramoops.record_size=0x40000 ramoops.console_size=0x80000"
 
 kernel=
 for k in "$BIN/Image" "$BIN/Image.zst"; do
@@ -35,6 +35,24 @@ for k in "$BIN/Image" "$BIN/Image.zst"; do
 	fi
 done
 [ -n "$kernel" ] || card_die "no kernel (Image or Image.zst) in $BIN"
+
+# THIMSY_PANEL_CONSOLE=1 (linux/build.sh hands it in): a test card for a start
+# that stops before init, such as a root the kernel does not find ("rootwait"
+# waits for it for ever, with a black panel and no log on the card). It shows
+# the kernel's text on the panel: tty0 as well, and fbcon takes the panel at
+# once instead of at the first text (linux.d/bootscreen.fragment). The serial
+# port stays last, so /dev/console and the login stay there. Release cards
+# never do this.
+PANEL_BOOTARGS=
+if [ "${THIMSY_PANEL_CONSOLE:-0}" = 1 ]; then
+	case $BUILD_TARGET in
+	*_hw_dev)
+		PANEL_BOOTARGS="fbcon=nodefer console=tty0 console=ttyS2,1500000n8"
+		card_say "THIMSY_PANEL_CONSOLE=1: the kernel's text shows on the panel"
+		;;
+	*) card_say "THIMSY_PANEL_CONSOLE=1 is for *_hw_dev targets only: not used for $BUILD_TARGET" ;;
+	esac
+fi
 
 for id in $DEVICES; do
 	json=$BOARD/devices/$id.json
@@ -57,13 +75,15 @@ for id in $DEVICES; do
 	if [ -f "$BOARD/devices/$id.board-id" ]; then
 		set -- "$@" --board-id "$BOARD/devices/$id.board-id"
 	fi
-	# A test card (thimsy_<family>_hw_dev) shows what the kernel does, on the
-	# panel and the serial port, stays 30 s at a panic instead of one, and
-	# keeps the kernel's log in RAM through the restart, where S00devlog finds
-	# it (CU-FIRST-BOOT-17). Later words win over the family's.
+	# A test card (thimsy_<family>_hw_dev) shows what the kernel does on the
+	# serial port, stays 30 s at a panic instead of one, and keeps the kernel's
+	# log in RAM through the restart, where S00devlog finds it
+	# (CU-FIRST-BOOT-17). Later words win over the family's. Not on the panel:
+	# that text came back between Nano and every game (fit.py's bootargs).
 	case $BUILD_TARGET in
 	*_hw_dev) set -- "$@" --bootargs-append "$DEV_BOOTARGS" ;;
 	esac
+	[ -z "$PANEL_BOOTARGS" ] || set -- "$@" --bootargs-append "$PANEL_BOOTARGS"
 	card_say "$id: fit.py build ($base)"
 	$PY "$TOOLS/fit.py" build "$@" \
 		--kernel "$kernel" --dtb-file "$dtb_file" --out-dir "$out/fit" ||

@@ -44,13 +44,36 @@ class SeriesTest(unittest.TestCase):
         # The generated series is scripts/unpack's order, which is BR2_LINUX_KERNEL_PATCH's
         # folders in order and each folder in C-locale order; Thimsy's patches come last.
         self.assertEqual(rel, want)
-        self.assertEqual(board, ["0102-soc-rockchip-pm-config.patch",
+        self.assertEqual(board, ["0046-mmc-core-shorten-tuning-data-timeout.patch",
+                                 "0102-soc-rockchip-pm-config.patch",
+                                 "0106-drm-fbdev-client-commit-at-bind.patch",
                                  "0900-arm64-dts-rockchip-rg-arc-bl31-suspend.patch"])
 
     def test_uboot_series(self):
         version, patches = kernel_patches.series("thimsy_rk3566_hw", "uboot")
         self.assertEqual(version, "2026.10")
-        self.assertEqual([p.name for p in patches], ["0900-rockchip-export-the-boot-mode-and-power-on-source.patch"])
+        # 0007 needs 0003 before it. 0004 stands alone, so it can be taken out again (its header).
+        self.assertEqual([p.name for p in patches], ["0002-bootstage-grow-fdt-before-report.patch",
+                                                     "0003-decompressors-allow-unaligned-access.patch",
+                                                     "0004-clk-rk3568-sdmmc-internal-divider.patch",
+                                                     "0007-zstd-build-at-O2.patch",
+                                                     "0900-rockchip-export-the-boot-mode-and-power-on-source.patch"])
+
+    def test_flipbase_patches_name_their_origin(self):
+        # linux/gpl/README.md: a licence line first, then where the file is from. FlipBase is MIT, whose
+        # notice goes with every copy (LICENSE.FlipBase).
+        seen = 0
+        for p in sorted((LINUX / "gpl" / "board" / "rk3566").glob("*/patches/*.patch")):
+            head = p.read_text(encoding="utf-8").split("\n", 2)
+            self.assertTrue(head[0].startswith("SPDX-License-Identifier: "), p.name)
+            self.assertTrue(head[1].startswith("Thimsy-Provenance: "), p.name)
+            if head[1].startswith("Thimsy-Provenance: FlipBase "):
+                seen += 1
+                self.assertIn("%s (https://github.com/apommel/FlipBase at 42cd8557, MIT" % p.name, head[1])
+        self.assertEqual(seen, 6)
+        notice = (LINUX / "LICENSE.FlipBase").read_text(encoding="utf-8")
+        self.assertIn("MIT License", notice)
+        self.assertIn("Aur\u00e9lien Pommel", notice)
 
     def test_list_and_usage(self):
         code, out, _err = run("list", "thimsy_qemu_aarch64_hw")

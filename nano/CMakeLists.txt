@@ -38,6 +38,7 @@
 #   nano_rescue          static   [rescue] (nano-rescue's shared core)                    (W40-D13a)
 #   thimsy-rescue        exe      platform/linux/rescue/rescue_main.cpp                   (W40-D13a)
 #   thimsy-pad-shell     exe      platform/linux/padshell/ (system() through the gate)     (W40-D5c)
+#   thimsy-splash        exe      platform/linux/splash/ (the boot screen until the menu's first frame)
 #   thimsy-nano-scrape   exe      [scrape]
 #   nano-headless        exe      main_headless.cpp, the generated stubs and GL stub            (G5)
 #   nano_unit_tests      custom   one program per test/unit/*_test.cpp (unit-closure.txt), CTest
@@ -168,6 +169,10 @@ set(NANO_LINUX_SHELLGATE "platform/linux/ShellGate.cpp")
 set(NANO_LINUX_RESCUE_MAIN "platform/linux/rescue/rescue_main.cpp")
 set(NANO_LINUX_PADSHELL "platform/linux/padshell/PadShell.cpp")
 set(NANO_LINUX_PADSHELL_MAIN "platform/linux/padshell/pad_shell_main.cpp")
+set(NANO_LINUX_SPLASH "platform/linux/splash/SplashCore.cpp")
+set(NANO_LINUX_SPLASH_MAIN "platform/linux/splash/splash_main.cpp")
+set(NANO_LINUX_BOOTPACK "platform/linux/splash/NanoBootPack.cpp")
+set(NANO_JSON "NanoJson.cpp")
 set(NANO_LINUX_DRM_BUFFERS "platform/linux/display/DrmBuffersGbm.cpp")
 set(NANO_LINUX_EGL_WRAPS "platform/linux/display/EglWraps.cpp")
 set(NANO_LINUX_WRAPS_FILE "${NANO_DIR}/platform/linux/linker-wraps.txt")
@@ -450,7 +455,8 @@ if(NANO_BUILD_LINUX)
 
     set(_plat ${NANO_SRC_linux} ${NANO_SRC_drm})
     list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}" "${NANO_LINUX_RESCUE_MAIN}"
-                           "${NANO_LINUX_PADSHELL}" "${NANO_LINUX_PADSHELL_MAIN}")
+                           "${NANO_LINUX_PADSHELL}" "${NANO_LINUX_PADSHELL_MAIN}"
+                           "${NANO_LINUX_SPLASH}" "${NANO_LINUX_SPLASH_MAIN}")
     list(TRANSFORM _plat PREPEND "${NANO_DIR}/")
     if(NANO_WITH_MEDIA)
         list(APPEND _plat ${NANO_COMPAT_MEDIA_SOURCES})
@@ -503,6 +509,20 @@ if(NANO_BUILD_LINUX)
     target_link_libraries(thimsy-pad-shell PRIVATE nano_compat nano_shellgate nano_flags)
     nano_wrap(thimsy-pad-shell ${NANO_SHELL_WRAPS})
     install(TARGETS thimsy-pad-shell RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+    # thimsy-splash: the boot screen until Nano shows its menu (S00base starts it first of all, so it
+    # links nothing of Nano's but what it compiles itself: the picture's reader and the JSON parser).
+    foreach(_f IN ITEMS "${NANO_LINUX_SPLASH}" "${NANO_LINUX_SPLASH_MAIN}" "${NANO_LINUX_BOOTPACK}")
+        if(NOT _f IN_LIST NANO_SRC_linux)
+            message(FATAL_ERROR "nano: sources.txt's [linux] lacks ${_f} (the boot screen)")
+        endif()
+    endforeach()
+    find_package(Threads REQUIRED)
+    add_executable(thimsy-splash "${NANO_DIR}/${NANO_LINUX_SPLASH_MAIN}" "${NANO_DIR}/${NANO_LINUX_SPLASH}"
+                                 "${NANO_DIR}/${NANO_LINUX_BOOTPACK}" "${NANO_DIR}/${NANO_JSON}")
+    target_include_directories(thimsy-splash PRIVATE "${NANO_DIR}" "${NANO_DIR}/platform/linux")
+    target_link_libraries(thimsy-splash PRIVATE Threads::Threads nano_flags)
+    install(TARGETS thimsy-splash RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 # --- the host: nano_platform_host, nano_glstub and nano-headless (G5) -------------------------------

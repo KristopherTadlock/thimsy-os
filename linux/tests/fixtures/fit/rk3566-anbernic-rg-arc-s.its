@@ -32,7 +32,7 @@
 			description = "anbernic-rg-arc-s";
 			kernel = "kernel";
 			fdt = "fdt";
-			bootargs = "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3";
+			bootargs = "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3 vt.global_cursor_default=0 console=ttyS2,1500000n8";
 		};
 	};
 };

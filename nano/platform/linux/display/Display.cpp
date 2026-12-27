@@ -60,10 +60,6 @@ namespace display {
 
 namespace {
 
-const char kSfOrientationKey[] = "ro.surface_flinger.primary_display_orientation";
-const char kDeviceRotationKey[] = "ro.thimsy.device.panel.rotation";
-const char kRotationSourceKey[] = "ro.thimsy.device.panel.rotation_source";
-
 std::string trimmed(const std::string& s) {
     size_t b = 0, e = s.size();
     while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\n' || s[b] == '\r')) b++;
@@ -193,6 +189,13 @@ class LinuxDisplay : public nanoplat::Display {
             kPowerStateKey, [this](std::string_view, std::string_view value) {
                 if (value != "sleeping" && routePending_.load()) android::FrameFlag::wake();
             }));
+        // Nano stops its display (drmStop, on the render thread) after a single frame: a Quick Resume
+        // whose game is ready draws one and goes. That frame was the menu's word for this boot, so the
+        // boot screen is over: else it would come back when the game ends, as a start that failed.
+        observers_.push_back(nanocompat::addPropertyObserver(
+            kDrmActiveKey, [this](std::string_view, std::string_view value) {
+                if (value == "0" && presents_ == 1) menuShown();
+            }));
     }
 
     ~LinuxDisplay() override {
@@ -210,6 +213,23 @@ class LinuxDisplay : public nanoplat::Display {
     static void frameHook() {
         LinuxDisplay* d = sColourDisplay.load();
         if (d != nullptr) d->colourTick();
+    }
+
+    // The frame hook until the menu is on the screen (kMenuShownKey): then frameHook, so the count
+    // costs nothing afterwards.
+    static void firstFramesHook() {
+        LinuxDisplay* d = sColourDisplay.load();
+        if (d == nullptr) return;
+        if (++d->presents_ == 2) {
+            d->menuShown();
+            d->kms_->setFrameHook(&LinuxDisplay::frameHook);
+        }
+        d->colourTick();
+    }
+
+    bool drawsBootScreen() override { return true; }
+    void bootStatus(const char* key) override {
+        if (!overlay_ && !released_ && kms_->active()) kms_->bootStatus(key);
     }
 
     int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
@@ -280,6 +300,7 @@ class LinuxDisplay : public nanoplat::Display {
         kms_->finishGpu();  // before drmStop frees the ring the GPU may still be drawing into
         kms_->waitForFlips();
         kms_->rememberInstallMatrix();
+        kms_->bootPictureOver();  // its buffers go
         kms_->stop();
         released_ = true;
         ALOGI("released the panel for a child");
@@ -490,9 +511,19 @@ class LinuxDisplay : public nanoplat::Display {
         setProp(kColourCapKey, offered() ? "1" : "0");
         LinuxDisplay* none = nullptr;
         if (sColourDisplay.compare_exchange_strong(none, this) || none == this) {
-            kms_->setFrameHook(&LinuxDisplay::frameHook);
+            // Not again after a game: the key stands for the whole boot.
+            kms_->setFrameHook(presents_ < 2 && prop(kMenuShownKey) != "1" ? &LinuxDisplay::firstFramesHook
+                                                                          : &LinuxDisplay::frameHook);
         }
         colourPending_.store(true);
+    }
+
+    // The end of the boot screen (kMenuShownKey, Display.h), once.
+    void menuShown() {
+        presents_ = 2;
+        property_set(kMenuShownKey, "1");
+        kms_->bootPictureOver();
+        ALOGI("the menu's first frame is on the screen");
     }
 
     // Cap::DisplayColour: the CRTC Nano shows on (the primary) has a CTM (CU-DISPLAY-2-2).
@@ -672,6 +703,7 @@ class LinuxDisplay : public nanoplat::Display {
     double floor_ = -2;       // the PWM floor; -2 not read yet
     std::string colourFileText_;  // what the colour file holds
     bool released_ = false;
+    std::atomic<int> presents_{0};  // until the second one (firstFramesHook)
     bool overlay_ = false;     // startScanout ran in overlay mode: the game holds the card
     bool scannedOut_ = false;  // startScanout found a display (so an inactive one was stopped since)
     bool chosen_ = false;

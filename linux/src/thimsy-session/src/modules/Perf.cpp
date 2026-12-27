@@ -61,7 +61,7 @@ namespace {
 
 using perf::State;
 
-constexpr const char* kDeferredMarker = "/run/thimsy/session/deferred-started";
+constexpr int kStartOverTimer = 1;
 constexpr const char* kToolsLog = "/run/thimsy/log/session-tools.log";
 
 class PerfModule : public Module {
@@ -72,6 +72,8 @@ class PerfModule : public Module {
         d.verb("perf:")
             .uevents("power_supply")
             .watch(perf::kSaverKey)
+            .watch(perf::kMenuShownKey)
+            .watch(perf::kFirstFrameKey)
             // Just after the hook's sleep-post: the clocks the user chose come back with the screen.
             .sleepStep(SleepPhase::PostWake, sleeprank::kWakeFamilyHook + 10, "reapply");
     }
@@ -101,11 +103,13 @@ class PerfModule : public Module {
         charger_ = perf::chargerOnline(ctx.sysfs());
         if (state_.saver && charger_) refuseSaver(ctx, "a charger is connected");
         publish(ctx);
-        if (ctx.sysfs().exists(kDeferredMarker)) {
-            apply(ctx);   // D05family ran before this session: nobody else applies the mode now
+        if (st.get(perf::kMenuShownKey) == "1") {
+            apply(ctx);   // a session started again after the start was over
         } else {
-            ctx.log("mode " + state_.mode + "; " + perf::actionFor(state_) +
-                    " applies after D05family (the hook's deferred action reads " + perf::kActionKey + ")");
+            starting_ = true;
+            ctx.log("mode " + state_.mode + "; " + perf::actionFor(state_) + " applies once the menu shows");
+            // Nano ran already when a session started again: its time counts from now.
+            if (!st.get(perf::kFirstFrameKey).empty()) ctx.setTimerIn(kStartOverTimer, perf::kStartOverMs);
         }
         return true;
     }
@@ -136,6 +140,15 @@ class PerfModule : public Module {
     }
 
     void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override {
+        if (key == perf::kMenuShownKey) {
+            if (starting_ && value == "1") apply(ctx);
+            return;
+        }
+        if (key == perf::kFirstFrameKey) {
+            // The session writes 0 as it starts Nano: the longest the full clock may last.
+            if (starting_ && !ctx.timerSet(kStartOverTimer)) ctx.setTimerIn(kStartOverTimer, perf::kStartOverMs);
+            return;
+        }
         if (key != perf::kSaverKey) return;
         const bool on = value == "1";
         if (on == state_.saver) return;
@@ -161,6 +174,12 @@ class PerfModule : public Module {
             return;
         }
         charger_ = online;
+    }
+
+    void onTimer(Context& ctx, int id) override {
+        if (id != kStartOverTimer || !starting_) return;
+        ctx.log("no menu " + std::to_string(perf::kStartOverMs / 1000) + " s after Nano started: the full clock ends");
+        apply(ctx);
     }
 
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override {
@@ -193,6 +212,8 @@ class PerfModule : public Module {
 
     // Runs the action the state calls for. False when the hook does not offer it.
     bool apply(Context& ctx) {
+        starting_ = false;
+        ctx.cancelTimer(kStartOverTimer);
         const std::string action = perf::actionFor(state_);
         if (!offers(action)) {
             if (!hook_.empty()) ctx.log("the family hook has no " + action);
@@ -247,6 +268,7 @@ class PerfModule : public Module {
     std::string hook_;                 // the family hook's path; "" when there is none
     std::set<std::string> actions_;    // what its actions line lists
     State state_;
+    bool starting_ = false;            // the hook's boot clocks hold: nothing has been applied yet
     bool charger_ = false;
     bool running_ = false;
     std::deque<std::string> pending_;

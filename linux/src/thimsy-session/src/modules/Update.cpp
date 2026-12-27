@@ -76,16 +76,16 @@ class UpdateModule : public Module {
  public:
     const char* name() const override { return "Update"; }
 
-    void declare(Declarations& d) override { d.verb(update::kVerb).watch(update::kFirstFrameKey); }
+    void declare(Declarations& d) override { d.verb(update::kVerb).watch(update::kMenuShownKey); }
 
     bool start(Context& ctx) override {
-        // A session that starts again after Nano's first frame still settles or commits once.
-        if (ctx.store().get(update::kFirstFrameKey) == "1") bootStep(ctx);
+        // A session that starts again after the menu showed still settles or commits once.
+        if (ctx.store().get(update::kMenuShownKey) == "1") bootStep(ctx);
         return true;
     }
 
     void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override {
-        if (key == update::kFirstFrameKey && value == "1") bootStep(ctx);
+        if (key == update::kMenuShownKey && value == "1") bootStep(ctx);
     }
 
     std::string onRequest(Context& ctx, const Request& r) override {
@@ -156,7 +156,7 @@ class UpdateModule : public Module {
         return ctx.spawn(s, [c, done](pid_t, int status) { done(*c, exitCodeOf(status)); });
     }
 
-    // Once per session, at Nano's first frame: commit a trial boot, else settle.
+    // Once per session, once the menu shows: commit a trial boot, else settle.
     void bootStep(Context& ctx) {
         if (bootDone_) return;
         bootDone_ = true;

@@ -162,6 +162,15 @@ class GoldenTest(unittest.TestCase):
         self.assertTrue(cfg["bootargs"].endswith(" console=ttyS2,1500000"))
         self.assertIn('bootargs = "init=/init', fit.write_its(cfg))
 
+    def test_bootargs_append_given_twice(self):
+        # 25-boot-img.sh: a test card's words, then THIMSY_PANEL_CONSOLE's.
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "x.its")
+            self.assertEqual(fit.main(["its", "--family", "rk3566", "--device", "x", "--dtb", "x.dtb",
+                                       "--bootargs-append", "panic=30 a", "--bootargs-append", "b", "-o", out]), 0)
+            with open(out, encoding="utf-8") as f:
+                self.assertIn('bootargs = "%s panic=30 a b";' % fit.FAMILIES["rk3566"]["bootargs"], f.read())
+
     def test_board_device_jsons(self):
         """Every board device.json with a DTB resolves; the FIT names the DTB without its
         directory, and the command line still overrides the JSON."""

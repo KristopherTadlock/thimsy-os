@@ -69,6 +69,7 @@ struct Recorder {
     int fd = -1;
     std::vector<Kms::LitCrtc> crtcs;
     void (*hook)() = nullptr;
+    std::vector<std::string> boot;  // the boot picture's calls: a status key, "over"
 
     std::string joined() const {
         std::string s;
@@ -131,6 +132,8 @@ class FakeKms : public Kms {
         if (hz != 0) r_->calls.push_back("lock(" + std::to_string(hz) + ")");  // none: not a word
     }
     void setFrameHook(void (*hook)()) override { r_->hook = hook; }
+    void bootStatus(const char* key) override { r_->boot.push_back(key); }
+    void bootPictureOver() override { r_->boot.push_back("over"); }
 
  private:
     Recorder* r_;
@@ -1344,6 +1347,91 @@ class ColourDisplayTest : public DisplayTest {
     }
     FakeColourCard card;
 };
+
+// The menu's first frame on the screen (kMenuShownKey): the second present, which waited for the first
+// one's flip; once, and the hook afterwards is the colour's alone.
+TEST_F(ColourDisplayTest, TheMenuShownKeyComesWithTheFirstLandedFlip) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    EXPECT_TRUE(d->drawsBootScreen());
+    d->startScanout(-1, false, nullptr);
+    d->bootStatus("theme");
+    EXPECT_EQ(rec.boot, std::vector<std::string>{"theme"});
+    void (*first)() = rec.hook;
+    present();                                // the first frame goes out: not on the screen yet
+    EXPECT_EQ(propOr(kMenuShownKey), "<unset>");
+    EXPECT_TRUE(rec.hook == first);
+    present();
+    EXPECT_EQ(propOr(kMenuShownKey), "1");
+    EXPECT_EQ(rec.boot, (std::vector<std::string>{"theme", "over"}));
+    void (*later)() = rec.hook;
+    EXPECT_TRUE(later != nullptr && later != first);
+    property_set(kMenuShownKey, "0");
+    present();
+    EXPECT_EQ(propOr(kMenuShownKey), "0");    // never written again
+    // A take-back in this process (the test switch's in-place launch) does not count again.
+    EXPECT_TRUE(d->releaseForChild());
+    EXPECT_TRUE(d->reacquire());
+    EXPECT_TRUE(rec.hook == later);
+}
+
+// A Quick Resume draws one frame and leaves for its game (NanoMenu.cpp's splash loop): the display's
+// stop ends the boot screen then, or the logo and later "could not start" came back after the game.
+TEST_F(ColourDisplayTest, ASingleFrameBeforeAGameEndsTheBootScreenToo) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    property_set("sys.gammaos.nano.drm_active", "0");   // the process's first steps, before any frame
+    d->startScanout(-1, false, nullptr);
+    property_set("sys.gammaos.nano.drm_active", "1");
+    EXPECT_EQ(propOr(kMenuShownKey), "<unset>");
+    present();
+    EXPECT_EQ(propOr(kMenuShownKey), "<unset>");
+    property_set("sys.gammaos.nano.drm_active", "0");   // drmStop
+    EXPECT_EQ(propOr(kMenuShownKey), "1");
+    EXPECT_EQ(rec.boot, std::vector<std::string>{"over"});
+    property_set(kMenuShownKey, "0");
+    property_set("sys.gammaos.nano.drm_active", "1");
+    property_set("sys.gammaos.nano.drm_active", "0");
+    EXPECT_EQ(propOr(kMenuShownKey), "0");              // once
+}
+
+// Nano gives the display up before it drew anything (EGL failed): the start is not over.
+TEST_F(ColourDisplayTest, NoFrameNoMenu) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    property_set("sys.gammaos.nano.drm_active", "1");
+    property_set("sys.gammaos.nano.drm_active", "0");
+    EXPECT_EQ(propOr(kMenuShownKey), "<unset>");
+}
+
+TEST_F(ColourDisplayTest, ANanoBackFromAGameDoesNotCountAgain) {
+    property_set(kMenuShownKey, "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    present();
+    EXPECT_TRUE(rec.boot.empty());
+}
+
+TEST_F(ColourDisplayTest, TheBootPictureEndsBeforeItsBuffersGo) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->bootStatus("menu");                    // no display yet: nothing to paint
+    rec.active = false;
+    d->bootStatus("menu");
+    rec.boot.clear();
+    rec.active = true;
+    d->startScanout(-1, false, nullptr);
+    EXPECT_TRUE(d->releaseForChild());
+    EXPECT_EQ(rec.boot, std::vector<std::string>{"over"});
+    d->bootStatus("theme");
+    EXPECT_EQ(rec.boot, std::vector<std::string>{"over"});
+    EXPECT_EQ(propOr(kMenuShownKey), "<unset>");
+}
+
+TEST_F(ColourDisplayTest, TheOverlayProcessPaintsNoBootStatus) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, true, nullptr);
+    d->bootStatus("theme");
+    EXPECT_TRUE(rec.boot.empty());
+}
 
 TEST_F(ColourDisplayTest, TheCapabilityFollowsTheCrtc) {
     std::unique_ptr<nanoplat::Display> d = make();
