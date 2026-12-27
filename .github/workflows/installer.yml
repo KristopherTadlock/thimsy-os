@@ -401,6 +401,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      # flutter-action's setup.sh unpacks Flutter with unzip on a cache
+      # miss; Git for Windows ships it, but its usr/bin isn't on PATH.
+      - name: Windows unzip for Flutter setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Add-Content $env:GITHUB_PATH "C:\Program Files\Git\usr\bin"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
