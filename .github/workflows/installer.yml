@@ -402,11 +402,28 @@ jobs:
         with:
           persist-credentials: false
       # flutter-action's setup.sh unpacks Flutter with unzip on a cache
-      # miss; Git for Windows ships it, but its usr/bin isn't on PATH.
-      - name: Windows unzip for Flutter setup
+      # miss; current Windows runner images no longer ship unzip (Git for
+      # Windows dropped it). Shim it with the runner's 7-Zip.
+      - name: Windows unzip shim for Flutter setup
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Add-Content $env:GITHUB_PATH "C:\Program Files\Git\usr\bin"
+        run: |
+          $shimDir = Join-Path $env:RUNNER_TEMP "unzip-shim"
+          New-Item -ItemType Directory -Force $shimDir | Out-Null
+          $shim = @(
+            '#!/usr/bin/env bash'
+            'dest=.; zip='
+            'while [ $# -gt 0 ]; do'
+            '  case "$1" in'
+            '    -d) dest=$2; shift 2 ;;'
+            '    -*) shift ;;'
+            '    *) zip=$1; shift ;;'
+            '  esac'
+            'done'
+            'exec 7z x -y "-o$dest" "$zip"'
+          ) -join "`n"
+          [IO.File]::WriteAllText((Join-Path $shimDir "unzip"), $shim + "`n")
+          Add-Content $env:GITHUB_PATH $shimDir
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
