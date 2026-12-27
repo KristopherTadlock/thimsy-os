@@ -259,7 +259,7 @@ bool Router::dockWakeTakes(int pad, const SourceEvent& e) {
     // A press while the screen is off and a game is frozen (a sleep without a suspend, a doze) would
     // wait in the game's queue and reach it at the wake. Releases and sticks go on: the state is right
     // when the game runs again.
-    return asleep_ && gameStopped_ && chords_.gameRunning() && e.type == EV_KEY && e.value == 1;
+    return asleep_ && chords_.gameRunning() && e.type == EV_KEY && e.value == 1;
 }
 
 void Router::padEvent(const SourceEvent& e, int64_t nowNs) {
@@ -1340,8 +1340,7 @@ void Router::followGame() {
     }
     hot_.setGame(definition, launch, now_, &hotOut_);
     hot_.setStage(!stagePid.empty());
-    asleep_ = host_->get(pp::kPowerStateKey) == "sleeping";
-    gameStopped_ = host_->get(pp::kGameStoppedKey) == "1";
+    asleep_ = host_->get(pp::kPowerStateKey) == "sleeping" && host_->get(pp::kGameWokenKey) != "1";
     hot_.setHeld(intercept_, asleep_, now_, &hotOut_);
     // Dock wake: under a game, and at the home unless Nano's own sleep loop reads the buttons
     // itself (core/DockWake.h).

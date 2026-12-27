@@ -159,8 +159,8 @@ constexpr const char* kKeyShowOverlay = "sys.gammaos.nano.show_overlay";
 // "1" while the device sleeps without a suspend (holdScreenOff), "0" once it wakes: Nano runs on
 // meanwhile, and stops taking input and drawing on it (nano's Power::heldDark).
 constexpr const char* kKeyPowerHeld = "sys.thimsy.power.held";
-// "1" while a sleep has the game stopped (execStep); padd's kGameStoppedKey.
-constexpr const char* kKeyGameStopped = "sys.thimsy.game.stopped";
+// "1" once a lit wake has let the game run (execStep); padd's kGameWokenKey.
+constexpr const char* kKeyGameWoken = "sys.thimsy.game.woken";
 // Nano's brightness record (1-255), which its own brightness bar reads and writes.
 constexpr const char* kKeyNanoBrightness = "persist.gammaos.nano.brightness";
 // The index and range Nano's volume bar reads (Y-2b), as PhoneWindowManager publishes them.
@@ -2100,12 +2100,16 @@ void Session::runPowerWatch(Ms now) {
 
 void Session::execStep(const Step& s) {
     switch (s.kind) {
-        case StepKind::SetProp: store_->set(s.target, s.value); break;
+        case StepKind::SetProp:
+            // First: padd drops presses over the game from "sleeping" until a wake says woken.
+            if (s.target == "sys.thimsy.power.state" && s.value == "sleeping") store_->set(kKeyGameWoken, "0");
+            store_->set(s.target, s.value);
+            break;
         case StepKind::SignalGroup:
-            // padd drops a press over a game that is stopped, not one over a game that runs again.
-            if (s.signal == SIGCONT) store_->set(kKeyGameStopped, "0");
+            // The game is seen again and runs: presses count from here, not only from "awake", which waits
+            // for Wi-Fi. In a wake kept dark (keepScreenOff) nobody sees it, and the device sleeps again.
+            if (s.signal == SIGCONT && !keepDark_) store_->set(kKeyGameWoken, "1");
             kill(-s.pgid, s.signal);
-            if (s.signal == SIGSTOP) store_->set(kKeyGameStopped, "1");
             break;
         case StepKind::Script: {
             SpawnSpec sp;
