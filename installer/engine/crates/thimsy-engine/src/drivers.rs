@@ -2,8 +2,14 @@
 //! device's download mode that `spd_dump` can use: Unisoc's own ("SPRD U2S
 //! Diag", sprdvcom; unlocking needs it too) or WinUSB. When neither is
 //! installed, the bundled Unisoc driver package is, behind one UAC prompt.
-//! Linux needs a udev rule that lets the logged-in user open the device,
-//! written once through `pkexec`. macOS needs nothing.
+//! A WinUSB package for download mode (what UnisocTools-style installs
+//! leave behind) is incompatible with unlocking and flaps against
+//! sprdvcom when both are published, so with the user's explicit consent
+//! the installer removes that package — scoped strictly to packages whose
+//! hardware IDs are all Unisoc's — and installs Unisoc's driver, behind
+//! one UAC prompt, then verifies sprdvcom alone remains. Linux needs a
+//! udev rule that lets the logged-in user open the device, written once
+//! through `pkexec`. macOS needs nothing.
 
 use crate::catalog::Device;
 use crate::error::{Code, EngineError};
@@ -60,10 +66,17 @@ pub fn status(d: &Device, host: Host) -> DriverStatus {
 }
 
 fn windows_status(d: &Device) -> DriverStatus {
+    if spd_driver_state(d) == SpdDriver::WinUsb {
+        return DriverStatus {
+            status: "conflict",
+            detail: tr("Only a WinUSB driver is installed for {ids}. Unlocking and flashing use Unisoc's own USB driver (SPRD U2S Diag). The installer can remove the WinUSB driver package for the device and install Unisoc's driver; Windows will ask for administrator permission.")
+                .replace("{ids}", &ids(d)),
+        };
+    }
     if spd_driver_state(d) == SpdDriver::Conflict {
         return DriverStatus {
             status: "conflict",
-            detail: tr("Both Unisoc's USB driver and a WinUSB driver are installed for {ids}. Windows can switch between them while the device connects, which breaks unlocking and flashing. Remove the WinUSB driver package for the device (in Device Manager, uninstall \"Unisoc download mode\" and delete its driver), then check again.")
+            detail: tr("Both Unisoc's USB driver and a WinUSB driver are installed for {ids}. Windows can switch between them while the device connects, which breaks unlocking and flashing. The installer can remove the WinUSB driver package for the device and keep Unisoc's driver; Windows will ask for administrator permission.")
                 .replace("{ids}", &ids(d)),
         };
     }
@@ -236,17 +249,38 @@ fn store_covers(ids: &[(u16, u16)]) -> Vec<bool> {
 /// (`<Windows>\INF\oem*.inf`).
 #[cfg(windows)]
 fn for_each_published(mut f: impl FnMut(&str)) {
+    for (_, text) in published_packages() {
+        f(&text);
+    }
+}
+
+/// Each published third-party package: its published name (`oem12.inf`,
+/// what `pnputil /delete-driver` takes) and its .inf text. Includes
+/// packages for devices that aren't present now — a stale WinUSB
+/// package still wins the next enumeration.
+#[cfg(windows)]
+pub fn published_packages() -> Vec<(String, String)> {
+    let mut out = Vec::new();
     let Ok(files) = std::fs::read_dir(windows_dir().join("INF")) else {
-        return;
+        return out;
     };
     for e in files.flatten() {
         let name = e.file_name().to_string_lossy().to_ascii_lowercase();
         if name.starts_with("oem") && name.ends_with(".inf") {
             if let Ok(b) = std::fs::read(e.path()) {
-                f(&decode_inf(&b));
+                out.push((name, decode_inf(&b)));
             }
         }
     }
+    out.sort();
+    out
+}
+
+/// Test builds: the fixture package list a test set, else packages
+/// matching the pretend driver state.
+#[cfg(not(windows))]
+pub fn published_packages() -> Vec<(String, String)> {
+    test_packages()
 }
 
 /// The Windows folder, from the system (not the environment).
@@ -308,7 +342,23 @@ pub fn install_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
 /// nothing.
 pub fn ensure_for_flash(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
     match host {
-        Host::Windows => install(d, rep),
+        Host::Windows => {
+            // Both drivers published: Windows flaps between them while
+            // the device connects. Flashing doesn't remove drivers
+            // mid-run; the driver step (with consent) fixes it first.
+            if spd_driver_state(d) == SpdDriver::Conflict {
+                return Err(EngineError::new(
+                    Code::UnlockDriverConflict,
+                    format!(
+                        "both Unisoc's USB driver and a WinUSB driver are installed for {}; Windows can switch between them while the device connects, so flashing can't start",
+                        ids(d)
+                    ),
+                )
+                .hint("Let the installer remove the WinUSB driver package for the device (the driver step offers it, with administrator permission), then try again.")
+                .into());
+            }
+            install(d, rep)
+        }
         Host::Linux => {
             if linux_status(d).status != "ok" {
                 rep.warn(format!(
@@ -370,15 +420,320 @@ fn test_spd_driver() -> SpdDriver {
     SpdDriver::Neither
 }
 
+/// Every USB hardware ID an .inf names (`VID_xxxx&PID_yyyy`, interface
+/// suffixes ignored), deduplicated in first-seen order.
+pub fn inf_hardware_ids(text: &str) -> Vec<(u16, u16)> {
+    let flat = inf_flat(text);
+    let bytes = flat.as_bytes();
+    let mut out: Vec<(u16, u16)> = Vec::new();
+    let mut i = 0;
+    while i + 17 <= bytes.len() {
+        if &bytes[i..i + 4] == b"VID_" && &bytes[i + 8..i + 13] == b"&PID_" {
+            let hex = |b: &[u8]| {
+                std::str::from_utf8(b)
+                    .ok()
+                    .and_then(|t| u16::from_str_radix(t, 16).ok())
+            };
+            if let (Some(v), Some(p)) = (hex(&bytes[i + 4..i + 8]), hex(&bytes[i + 13..i + 17])) {
+                if !out.contains(&(v, p)) {
+                    out.push((v, p));
+                }
+            }
+            i += 17;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// What fixing the download-mode drivers would do, from the published
+/// packages. Pure, so scoping is fixture-tested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriverFixPlan {
+    pub state: SpdDriver,
+    /// Published WinUSB packages (`oem*.inf`) scoped to Unisoc IDs only:
+    /// safe to delete with consent.
+    pub remove: Vec<String>,
+    /// WinUSB packages for the port that also name non-Unisoc hardware:
+    /// never deleted by the installer; the user is told instead.
+    pub shared: Vec<String>,
+    /// Install the bundled sprdvcom package afterwards.
+    pub install: bool,
+}
+
+impl DriverFixPlan {
+    pub fn needed(&self) -> bool {
+        !self.remove.is_empty() || self.install
+    }
+
+    /// One line per step, for dry runs and the consent prompt's log.
+    pub fn describe(&self, d: &Device) -> Vec<String> {
+        let mut lines = Vec::new();
+        for name in &self.remove {
+            lines.push(format!(
+                "Remove the WinUSB driver package {name} for {} (pnputil /delete-driver {name} /uninstall /force)",
+                ids(d)
+            ));
+        }
+        for name in &self.shared {
+            lines.push(format!(
+                "Leave {name} alone: it also covers non-Unisoc devices, so it isn't removed automatically"
+            ));
+        }
+        if self.install {
+            lines.push(format!(
+                "Install Unisoc's USB driver (SPRD U2S Diag, sprdvcom) for {} from the bundled package",
+                ids(d)
+            ));
+        }
+        if self.needed() {
+            lines.push(
+                "Ask Windows to re-scan for devices, then check that only Unisoc's driver remains for download mode"
+                    .to_string(),
+            );
+        }
+        lines
+    }
+}
+
+/// Plans the fix from published packages (`(oem name, inf text)`).
+/// A WinUSB package is removable only when every hardware ID it names
+/// carries a Unisoc VID from `ids` — a package other devices depend on
+/// is reported as shared and left alone.
+pub fn plan_driver_fix(packages: &[(String, String)], ids: &[(u16, u16)]) -> DriverFixPlan {
+    let state = classify_spd_infs(packages.iter().map(|(_, t)| t.as_str()), ids);
+    let vids: Vec<u16> = ids.iter().map(|&(v, _)| v).collect();
+    let (mut remove, mut shared) = (Vec::new(), Vec::new());
+    for (name, text) in packages {
+        if !ids.iter().any(|&(v, p)| inf_is_winusb_for(text, v, p)) {
+            continue;
+        }
+        if inf_hardware_ids(text).iter().all(|(v, _)| vids.contains(v)) {
+            remove.push(name.clone());
+        } else {
+            shared.push(name.clone());
+        }
+    }
+    DriverFixPlan {
+        state,
+        remove,
+        shared,
+        install: matches!(state, SpdDriver::WinUsb | SpdDriver::Neither),
+    }
+}
+
+/// The fix plan for this computer's published packages.
+pub fn driver_fix_plan(d: &Device) -> DriverFixPlan {
+    plan_driver_fix(&published_packages(), &usb_ids(d))
+}
+
+/// The elevated script for the driver fix: deletes each scoped WinUSB
+/// package (`pnputil /delete-driver … /uninstall /force`, which also
+/// uninstalls device instances using it, present or not), installs the
+/// bundled sprdvcom package when `package` is given (copied and
+/// hash-checked exactly as [`driver_script`] does), then asks Windows
+/// to re-scan. Exit codes: 0 done, 3 package changed, 6 unsafe
+/// ProgramData root, 20+i deleting `remove[i]` failed, 30 installing
+/// sprdvcom failed. Package names are validated `oem*.inf` by the
+/// caller and quoted as literals regardless.
+pub fn driver_fix_script(remove: &[String], package: Option<&Package>) -> String {
+    let mut s = String::from(ADMIN_PRELUDE);
+    s.push_str(
+        r#"$dir = Join-Path $root ('driver-' + [guid]::NewGuid().ToString())
+$made = $false
+try {
+  $pnputil = Join-Path ([Environment]::SystemDirectory) 'pnputil.exe'
+"#,
+    );
+    for (i, name) in remove.iter().enumerate() {
+        s.push_str(&format!(
+            "  & $pnputil '/delete-driver' {} '/uninstall' '/force'\n  $code = $LASTEXITCODE\n  if ($code -eq 3010 -or $code -eq 259) {{ $code = 0 }}\n  if ($code -ne 0) {{ $code = {}; throw 'deleting a WinUSB driver package failed' }}\n",
+            ps_literal(name),
+            20 + i
+        ));
+    }
+    if let Some((src, files)) = package {
+        s.push_str(
+            r#"  Assert-AdminRoot
+  New-AdminFolder $dir $false
+  $made = $true
+  $pkg = Join-Path $dir 'pkg'
+  New-Item -ItemType Directory -Path (Join-Path $pkg 'amd64'), (Join-Path $pkg 'i386') | Out-Null
+"#,
+        );
+        s.push_str(&format!(
+            "  $src = {}\n",
+            ps_literal(&src.display().to_string())
+        ));
+        for (file, sha) in files {
+            let win = file.replace('/', "\\");
+            s.push_str(&format!(
+                "  Copy-Item -LiteralPath (Join-Path $src {f}) -Destination (Join-Path $pkg {f})\n  if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg {f})).Hash -ne {h}) {{ $code = 3; throw 'the driver package changed before it could be installed' }}\n",
+                f = ps_literal(&win),
+                h = ps_literal(&sha.to_ascii_uppercase())
+            ));
+        }
+        s.push_str(
+            r#"  & $pnputil '/add-driver' (Join-Path $pkg 'sprdvcom.inf') '/install'
+  $code = $LASTEXITCODE
+  if ($code -eq 3010 -or $code -eq 259) { $code = 0 }
+  if ($code -ne 0) { $code = 30; throw 'installing Unisoc''s driver failed' }
+"#,
+        );
+    }
+    s.push_str(
+        r#"  & $pnputil '/scan-devices'
+  $code = 0
+} catch {
+  if ($code -eq 0) { $code = 1 }
+} finally {
+  if ($made) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+exit $code
+"#,
+    );
+    s
+}
+
+/// Removes the scoped WinUSB packages and installs sprdvcom per `plan`,
+/// behind one elevated run, then re-reads the store. `packages` and
+/// `run` are seams for tests. Nothing runs without `consent`.
+fn fix_drivers(
+    d: &Device,
+    consent: bool,
+    rep: &Reporter,
+    packages: &dyn Fn() -> Vec<(String, String)>,
+    package: &dyn Fn() -> Result<Package>,
+    run: &mut dyn FnMut(&str) -> Result<Option<i32>>,
+) -> Result<()> {
+    let plan = plan_driver_fix(&packages(), &usb_ids(d));
+    for line in plan.describe(d) {
+        rep.info(line);
+    }
+    if !plan.shared.is_empty() {
+        return Err(EngineError::new(
+            Code::UnlockDriverConflict,
+            format!(
+                "the WinUSB driver package {} also covers non-Unisoc devices, so the installer won't remove it; unlocking can't start; nothing was erased",
+                plan.shared.join(", ")
+            ),
+        )
+        .hint("Remove that package yourself (Device Manager: uninstall the device and delete its driver), or keep it and use the guided unlock steps, then try again.")
+        .into());
+    }
+    if !plan.needed() {
+        rep.info("Unisoc's USB driver (SPRD U2S Diag) is the driver for download mode");
+        return Ok(());
+    }
+    if !consent {
+        return Err(EngineError::new(
+            Code::UnlockConsentMissing,
+            format!(
+                "an incompatible WinUSB driver is installed for {}; removing it and installing Unisoc's driver needs your confirmation and administrator permission; nothing was changed or erased",
+                ids(d)
+            ),
+        )
+        .hint("Confirm the driver fix in the installer, then try again. Windows will ask for administrator permission.")
+        .into());
+    }
+    // Only ever delete published names of the exact oem*.inf shape.
+    for name in &plan.remove {
+        let stem = name
+            .strip_prefix("oem")
+            .and_then(|n| n.strip_suffix(".inf"));
+        if stem.is_none_or(|n| n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit())) {
+            return Err(EngineError::new(
+                Code::UnlockDriverConflict,
+                format!(
+                    "{name} isn't a published driver package name the installer will delete; nothing was changed or erased"
+                ),
+            )
+            .hint("Remove the WinUSB driver package for the device in Device Manager, then try again.")
+            .into());
+        }
+    }
+    let package = if plan.install { Some(package()?) } else { None };
+    rep.info("Fixing the USB drivers for download mode; Windows asks for administrator permission");
+    let code = run(&driver_fix_script(&plan.remove, package.as_ref()))?;
+    if code != Some(0) {
+        let why = match code {
+            Some(DECLINED) => {
+                "the Windows administrator permission prompt was declined; no drivers were changed"
+                    .to_string()
+            }
+            Some(3) => "the bundled driver package changed before it could be installed".into(),
+            Some(6) => UNSAFE_ROOT.to_string(),
+            Some(30) => {
+                "the WinUSB package was removed but installing Unisoc's driver failed".into()
+            }
+            Some(c) if (20..20 + plan.remove.len() as i32).contains(&c) => format!(
+                "removing the WinUSB driver package {} failed",
+                plan.remove[(c - 20) as usize]
+            ),
+            Some(c) => format!("exit code {c}"),
+            None => "stopped".into(),
+        };
+        return Err(EngineError::new(
+            Code::UnlockDriverConflict,
+            format!("fixing the USB drivers for {} failed ({why}); nothing was erased", ids(d)),
+        )
+        .hint("Accept the Windows administrator prompt, or remove the WinUSB driver package in Device Manager and install Unisoc's driver, then try again.")
+        .into());
+    }
+    // Verify, don't trust the exit code: sprdvcom alone must remain.
+    let after = plan_driver_fix(&packages(), &usb_ids(d));
+    if after.state != SpdDriver::Sprdvcom || !after.remove.is_empty() {
+        return Err(EngineError::new(
+            Code::UnlockDriverConflict,
+            format!(
+                "the driver fix finished, but Unisoc's USB driver still isn't the only driver for {}; unlocking can't start; nothing was erased",
+                ids(d)
+            ),
+        )
+        .hint("Restart Windows, check in Device Manager that download mode uses the SPRD U2S Diag driver and no WinUSB package for it remains, then try again.")
+        .into());
+    }
+    rep.info("Unisoc's USB driver (SPRD U2S Diag) is now the only driver for download mode");
+    Ok(())
+}
+
+/// `drivers --install --fix-winusb`: the consented driver fix on its
+/// own (the app's driver step). Windows only.
+pub fn fix_for(d: &Device, host: Host, consent: bool, rep: &Reporter) -> Result<()> {
+    if host != Host::Windows {
+        rep.info("No driver fix needed on this computer");
+        return Ok(());
+    }
+    platform_fix(d, consent, rep)
+}
+
+#[cfg(windows)]
+fn platform_fix(d: &Device, consent: bool, rep: &Reporter) -> Result<()> {
+    fix_drivers(
+        d,
+        consent,
+        rep,
+        &published_packages,
+        &bundled_package,
+        &mut run_elevated,
+    )
+}
+
+#[cfg(not(windows))]
+fn platform_fix(d: &Device, consent: bool, rep: &Reporter) -> Result<()> {
+    test_fix(d, consent, rep)
+}
+
 /// The unlock's driver step (Windows, spd-t820): the unlock runs over
 /// sprdvcom, the same driver flashing uses, so exactly that driver must
-/// be the one published for the port. A conflict (or WinUSB alone) is
-/// detected and explained, never silently removed: deleting another
-/// program's driver package is the user's call, with admin rights, and
-/// affects every Unisoc device on the machine. When neither driver is
-/// there, Unisoc's bundled package is installed as for flashing, then
-/// the state is checked again.
-pub fn ensure_for_unlock(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
+/// be published for the port. A WinUSB package for the port (alone or
+/// flapping against sprdvcom) is removed and sprdvcom installed, but
+/// only with the user's explicit `consent_fix` and one administrator
+/// prompt; a package shared with non-Unisoc devices is never removed.
+/// When neither driver is there, Unisoc's bundled package is installed
+/// as for flashing. The state is verified afterwards either way.
+pub fn ensure_for_unlock(d: &Device, host: Host, consent_fix: bool, rep: &Reporter) -> Result<()> {
     if host != Host::Windows {
         return Ok(());
     }
@@ -387,24 +742,6 @@ pub fn ensure_for_unlock(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
             rep.info("Unisoc's USB driver (SPRD U2S Diag) is the driver for download mode");
             Ok(())
         }
-        SpdDriver::Conflict => Err(EngineError::new(
-            Code::UnlockDriverConflict,
-            format!(
-                "both Unisoc's USB driver and a WinUSB driver are installed for {}; Windows can switch between them while the device connects, so unlocking can't start; nothing was erased",
-                ids(d)
-            ),
-        )
-        .hint("Remove the WinUSB driver package for the device: in Device Manager, with the device in download mode, uninstall \"Unisoc download mode\" and tick \"Attempt to remove the driver for this device\" (or delete the libwdi/Zadig package with pnputil), then try again. The installer doesn't remove other programs' drivers itself.")
-        .into()),
-        SpdDriver::WinUsb => Err(EngineError::new(
-            Code::UnlockDriverConflict,
-            format!(
-                "only a WinUSB driver is installed for {}; unlocking uses Unisoc's own USB driver (SPRD U2S Diag), the same driver as flashing, so it can't start; nothing was erased",
-                ids(d)
-            ),
-        )
-        .hint("Install Unisoc's USB driver (the installer offers it before flashing, or use the UnisocTools of GammaOS Next's installation guide), remove the WinUSB driver package for the device, then try again.")
-        .into()),
         SpdDriver::Neither => {
             install(d, rep)?;
             match spd_driver_state(d) {
@@ -420,6 +757,7 @@ pub fn ensure_for_unlock(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
                 .into()),
             }
         }
+        SpdDriver::Conflict | SpdDriver::WinUsb => platform_fix(d, consent_fix, rep),
     }
 }
 
@@ -959,6 +1297,88 @@ fn test_driver() -> bool {
     test::DRIVER.with(|w| w.get())
 }
 
+/// Fixture published packages for non-Windows builds: what a test set,
+/// else packages matching the pretend driver state.
+#[cfg(not(windows))]
+fn test_packages() -> Vec<(String, String)> {
+    #[cfg(test)]
+    if let Some(pkgs) = test::SPD_PACKAGES.with(|w| w.borrow().clone()) {
+        return pkgs;
+    }
+    let winusb =
+        "USB\\VID_1782&PID_4D00\r\nInclude = winusb.inf\r\nAddService = WinUSB,0x00000002,W\r\n"
+            .to_string();
+    let sprd = "USB\\VID_1782&PID_4D00\r\nAddService=sprdvcom,0x00000002,S\r\n".to_string();
+    match test_spd_driver() {
+        SpdDriver::Sprdvcom => vec![("oem98.inf".into(), sprd)],
+        SpdDriver::WinUsb => vec![("oem99.inf".into(), winusb)],
+        SpdDriver::Conflict => vec![("oem98.inf".into(), sprd), ("oem99.inf".into(), winusb)],
+        SpdDriver::Neither => vec![],
+    }
+}
+
+#[cfg(not(windows))]
+fn test_fix(d: &Device, consent: bool, rep: &Reporter) -> Result<()> {
+    #[cfg(test)]
+    {
+        let fake_package = || {
+            Ok((
+                PathBuf::from(r"C:\Program Files\Thimsy Installer\engine\tools\unisoc-driver"),
+                UNISOC_DRIVER_FILES
+                    .iter()
+                    .map(|f| (f.to_string(), "0".repeat(64)))
+                    .collect(),
+            ))
+        };
+        return fix_drivers(
+            d,
+            consent,
+            rep,
+            &published_packages,
+            &fake_package,
+            &mut |_| match test::ELEVATED_EXIT.with(|c| c.get()) {
+                Some(code) => {
+                    if code == 0 {
+                        // The elevated script worked: WinUSB packages
+                        // gone, sprdvcom published.
+                        let mut pkgs: Vec<(String, String)> = published_packages()
+                            .into_iter()
+                            .filter(|(_, t)| !inf_is_winusb_for(t, 0x1782, 0x4d00))
+                            .collect();
+                        if classify_spd_infs(pkgs.iter().map(|(_, t)| t.as_str()), &usb_ids(d))
+                            != SpdDriver::Sprdvcom
+                        {
+                            pkgs.push((
+                                "oem98.inf".into(),
+                                "USB\\VID_1782&PID_4D00\r\nAddService=sprdvcom,0x00000002,S\r\n"
+                                    .into(),
+                            ));
+                        }
+                        test::SPD_PACKAGES.with(|w| *w.borrow_mut() = Some(pkgs));
+                        test::SPD_DRIVER.with(|w| w.set(Some(SpdDriver::Sprdvcom)));
+                        test::DRIVER.with(|w| w.set(true));
+                    }
+                    Ok(Some(code))
+                }
+                None => Err(EngineError::new(
+                    Code::UnsupportedHost,
+                    "the USB driver fix can only run on Windows",
+                )
+                .into()),
+            },
+        );
+    }
+    #[cfg(not(test))]
+    {
+        let _ = (d, consent, rep);
+        Err(EngineError::new(
+            Code::UnsupportedHost,
+            "the USB driver fix can only run on Windows",
+        )
+        .into())
+    }
+}
+
 #[cfg(all(test, not(windows)))]
 fn test_spd_driver() -> SpdDriver {
     test::SPD_DRIVER
@@ -981,6 +1401,9 @@ pub(crate) mod test {
         /// Which drivers the store publishes for the port, when a test
         /// cares about the sprdvcom/WinUSB distinction.
         pub static SPD_DRIVER: Cell<Option<super::SpdDriver>> = const { Cell::new(None) };
+        /// Fixture published packages (oem name, inf text) for driver-fix tests.
+        pub static SPD_PACKAGES: std::cell::RefCell<Option<Vec<(String, String)>>> =
+            const { std::cell::RefCell::new(None) };
     }
 }
 
@@ -1083,23 +1506,24 @@ pub(crate) mod tests {
 
     #[cfg(not(windows))]
     #[test]
-    fn unlock_driver_step_refuses_conflict_and_winusb_only() {
+    fn unlock_driver_step_needs_consent_to_fix_conflict_and_winusb() {
         let cat = crate::catalog::Catalog::bundled().unwrap();
         let d = cat.device("anbernic-rg-cube").unwrap();
         let rep = Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
         for (state, code) in [
             (SpdDriver::Sprdvcom, None),
-            (SpdDriver::Conflict, Some(Code::UnlockDriverConflict)),
-            (SpdDriver::WinUsb, Some(Code::UnlockDriverConflict)),
+            (SpdDriver::Conflict, Some(Code::UnlockConsentMissing)),
+            (SpdDriver::WinUsb, Some(Code::UnlockConsentMissing)),
         ] {
             test::SPD_DRIVER.with(|w| w.set(Some(state)));
-            let r = ensure_for_unlock(d, Host::Windows, &rep);
+            // No consent: refused, nothing removed.
+            let r = ensure_for_unlock(d, Host::Windows, false, &rep);
             match code {
                 None => r.unwrap(),
                 Some(c) => {
                     let e = r.unwrap_err();
                     assert_eq!(crate::error::code_of(&e).0, c, "{state:?}: {e:#}");
-                    assert!(e.to_string().contains("nothing was erased"), "{e}");
+                    assert!(e.to_string().contains("erased"), "{e}");
                 }
             }
             // The status the app shows names the conflict too.
@@ -1109,7 +1533,110 @@ pub(crate) mod tests {
         }
         test::SPD_DRIVER.with(|w| w.set(None));
         // Other hosts have no driver choice to make.
-        ensure_for_unlock(d, Host::Linux, &rep).unwrap();
+        ensure_for_unlock(d, Host::Linux, false, &rep).unwrap();
+    }
+
+    #[test]
+    fn driver_fix_plan_scopes_removal_to_unisoc_packages() {
+        let ids = [(0x1782, 0x4d00)];
+        let winusb = INF_SAMPLES[0].0.to_string();
+        let sprd = INF_SAMPLES[1].0.to_string();
+        // Conflict: remove the scoped WinUSB package, no install needed.
+        let plan = plan_driver_fix(
+            &[
+                ("oem10.inf".into(), sprd.clone()),
+                ("oem11.inf".into(), winusb.clone()),
+            ],
+            &ids,
+        );
+        assert_eq!(plan.state, SpdDriver::Conflict);
+        assert_eq!(plan.remove, ["oem11.inf"]);
+        assert!(plan.shared.is_empty() && !plan.install && plan.needed());
+        // WinUSB only: remove and install sprdvcom.
+        let plan = plan_driver_fix(&[("oem11.inf".into(), winusb.clone())], &ids);
+        assert_eq!(plan.state, SpdDriver::WinUsb);
+        assert!(plan.install);
+        // A package also naming another Unisoc PID is still Unisoc-only.
+        let multi = format!("{winusb}USB\\VID_1782&PID_4D01\r\n");
+        let plan = plan_driver_fix(&[("oem11.inf".into(), multi)], &ids);
+        assert_eq!(plan.remove, ["oem11.inf"]);
+        // Shared with a non-Unisoc device: never removed automatically.
+        let shared = format!("{winusb}USB\\VID_18D1&PID_4EE0\r\n");
+        let plan = plan_driver_fix(
+            &[("oem10.inf".into(), sprd), ("oem11.inf".into(), shared)],
+            &ids,
+        );
+        assert!(plan.remove.is_empty());
+        assert_eq!(plan.shared, ["oem11.inf"]);
+        // Hardware IDs parse through interface suffixes, deduplicated.
+        assert_eq!(
+            inf_hardware_ids("USB\\VID_1782&PID_4D00&MI_00 USB\\VID_1782&PID_4D00"),
+            [(0x1782, 0x4d00)]
+        );
+        // The elevated script deletes only the named packages, installs
+        // sprdvcom, and re-scans.
+        let script = driver_fix_script(
+            &["oem11.inf".to_string()],
+            Some(&(
+                PathBuf::from(r"C:\tools\unisoc-driver"),
+                vec![("sprdvcom.inf".to_string(), "0".repeat(64))],
+            )),
+        );
+        assert!(script.contains("'/delete-driver' 'oem11.inf' '/uninstall' '/force'"));
+        assert!(script.contains("'/add-driver'"));
+        assert!(script.contains("'/scan-devices'"));
+        assert!(!script.contains("oem10"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn driver_fix_runs_only_with_consent_and_verifies() {
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let rep = Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
+        let winusb = INF_SAMPLES[0].0.to_string();
+        let sprd = INF_SAMPLES[1].0.to_string();
+        let set = |pkgs: Vec<(String, String)>, state: SpdDriver, exit: Option<i32>| {
+            test::SPD_PACKAGES.with(|w| *w.borrow_mut() = Some(pkgs));
+            test::SPD_DRIVER.with(|w| w.set(Some(state)));
+            test::ELEVATED_EXIT.with(|c| c.set(exit));
+        };
+        // Shared package: refused even with consent.
+        let shared = format!("{winusb}USB\\VID_18D1&PID_4EE0\r\n");
+        set(
+            vec![
+                ("oem10.inf".into(), sprd.clone()),
+                ("oem11.inf".into(), shared),
+            ],
+            SpdDriver::Conflict,
+            Some(0),
+        );
+        let e = ensure_for_unlock(d, Host::Windows, true, &rep).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::UnlockDriverConflict);
+        assert!(e.to_string().contains("non-Unisoc"), "{e}");
+        // Consented fix succeeds and verifies sprdvcom alone remains.
+        set(
+            vec![
+                ("oem10.inf".into(), sprd),
+                ("oem11.inf".into(), winusb.clone()),
+            ],
+            SpdDriver::Conflict,
+            Some(0),
+        );
+        ensure_for_unlock(d, Host::Windows, true, &rep).unwrap();
+        assert_eq!(spd_driver_state(d), SpdDriver::Sprdvcom);
+        // Declined administrator prompt: staged error, nothing erased.
+        set(
+            vec![("oem11.inf".into(), winusb)],
+            SpdDriver::WinUsb,
+            Some(DECLINED),
+        );
+        let e = ensure_for_unlock(d, Host::Windows, true, &rep).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::UnlockDriverConflict);
+        assert!(e.to_string().contains("declined"), "{e}");
+        test::SPD_PACKAGES.with(|w| *w.borrow_mut() = None);
+        test::SPD_DRIVER.with(|w| w.set(None));
+        test::ELEVATED_EXIT.with(|c| c.set(None));
     }
 
     #[test]

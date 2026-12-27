@@ -85,11 +85,19 @@ pub enum Command {
         /// Run a user-chosen component folder that doesn't match the
         /// catalog pins (development/recovery; logged).
         allow_unpinned_component: bool,
+        /// The user confirmed removing an incompatible WinUSB driver
+        /// package for download mode and installing Unisoc's driver.
+        consent_driver_fix: bool,
         dry_run: bool,
     },
     Drivers {
         device: String,
         install: bool,
+        /// With install: also remove a scoped WinUSB package for
+        /// download mode (the user's click is the consent).
+        fix_winusb: bool,
+        /// Report the driver fix plan without changing anything.
+        dry_run: bool,
     },
 }
 
@@ -338,6 +346,7 @@ fn dispatch(
             lock_state,
             component_dir,
             allow_unpinned_component,
+            consent_driver_fix,
             dry_run,
         } => {
             let opts = unlock::UnlockOptions {
@@ -349,15 +358,35 @@ fn dispatch(
                 lock_state: unlock::LockState::parse(&lock_state)?,
                 component_dir,
                 allow_unpinned_component,
+                consent_driver_fix,
                 dry_run,
             };
             let r = unlock::unlock(&cat, &opts, rep)?;
             out(json!({"type": "result", "ok": true, "outcome": r.outcome,
                 "verified": r.verified, "method": r.method, "commands": r.commands}));
         }
-        Command::Drivers { device, install } => {
+        Command::Drivers {
+            device,
+            install,
+            fix_winusb,
+            dry_run,
+        } => {
             let d = cat.device(&device)?;
-            if install {
+            if dry_run {
+                let plan = drivers::driver_fix_plan(d);
+                if plan.needed() || !plan.shared.is_empty() {
+                    rep.info("Driver fix that would run (with confirmation and administrator permission):");
+                    for line in plan.describe(d) {
+                        rep.info(format!("  {line}"));
+                    }
+                } else {
+                    rep.info(
+                        "No driver fix needed: Unisoc's USB driver is the driver for download mode",
+                    );
+                }
+            } else if install && fix_winusb {
+                drivers::fix_for(d, host, true, rep)?;
+            } else if install {
                 drivers::install_for(d, host, rep)?;
             }
             let st = drivers::status(d, host);

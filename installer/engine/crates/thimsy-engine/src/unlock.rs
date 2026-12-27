@@ -93,6 +93,11 @@ pub struct UnlockOptions {
     /// the catalog pins (development/recovery escape hatch; logged).
     /// Never set by the app, and never applies to the bundled copy.
     pub allow_unpinned_component: bool,
+    /// The user confirmed removing an incompatible WinUSB driver
+    /// package for download mode and installing Unisoc's driver
+    /// (administrator permission asked at that step). Without it a
+    /// driver conflict refuses; nothing is removed silently.
+    pub consent_driver_fix: bool,
     pub dry_run: bool,
 }
 
@@ -485,6 +490,17 @@ fn spd_unlock(
         }
     };
     if opts.dry_run {
+        if opts.host == Host::Windows {
+            let plan = drivers::driver_fix_plan(d);
+            if plan.needed() || !plan.shared.is_empty() {
+                rep.info("Driver fix that would run first (with your confirmation and administrator permission):");
+                for line in plan.describe(d) {
+                    rep.info(format!("  {line}"));
+                }
+            } else {
+                rep.info("Unisoc's USB driver (SPRD U2S Diag) is already the driver for download mode; no driver fix needed");
+            }
+        }
         rep.info(format!("Would run: {}", invocation.display()));
         rep.info(
             "Dry run: the device would be unlocked over Unisoc's USB driver (SPRD U2S Diag), erasing it. Nothing was run.",
@@ -548,7 +564,7 @@ fn spd_unlock(
     let _lock = job::lock_workspace(workspace)?;
 
     rep.stage("unlock_driver", "Checking the USB driver");
-    drivers::ensure_for_unlock(d, opts.host, rep)?;
+    drivers::ensure_for_unlock(d, opts.host, opts.consent_driver_fix, rep)?;
     check_connected(cat, d, identity)?;
 
     // Pre-arm: the tool starts waiting first, then the user plugs in, so
@@ -741,6 +757,7 @@ mod tests {
             component_dir: Some(dir.join("component")),
             // The fake folder's files can't match the catalog pins.
             allow_unpinned_component: true,
+            consent_driver_fix: false,
             dry_run: false,
         }
     }
@@ -933,12 +950,13 @@ mod tests {
     fn spd_unlock_refuses_wrong_driver_and_second_device() {
         let cat = Catalog::bundled().unwrap();
         set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
-        // Driver conflict is refused before the tool starts.
+        // Driver conflict without driver-fix consent is refused before
+        // the tool starts; nothing is removed silently.
         set_driver(Some(drivers::SpdDriver::Conflict));
         let dir = tempfile::tempdir().unwrap();
         fake_component(dir.path(), "echo should-not-run");
         let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
-        assert_eq!(crate::error::code_of(&e).0, Code::UnlockDriverConflict);
+        assert_eq!(crate::error::code_of(&e).0, Code::UnlockConsentMissing);
         // Two download-mode devices: refused before the tool starts.
         set_driver(Some(drivers::SpdDriver::Sprdvcom));
         set_devices(Some(vec![

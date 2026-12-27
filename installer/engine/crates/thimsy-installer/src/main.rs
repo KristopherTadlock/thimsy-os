@@ -152,6 +152,11 @@ enum Cmd {
         /// pins (development/recovery; logged).
         #[arg(long)]
         allow_unpinned_component: bool,
+        /// Confirm removing an incompatible WinUSB driver package for
+        /// download mode and installing Unisoc's driver if one is found
+        /// (Windows asks for administrator permission at that step).
+        #[arg(long)]
+        consent_driver_fix: bool,
         /// Show the unlock tool command line without running it.
         #[arg(long)]
         dry_run: bool,
@@ -162,6 +167,15 @@ enum Cmd {
         device: String,
         #[arg(long)]
         install: bool,
+        /// With --install: remove an incompatible WinUSB driver package
+        /// scoped to the device's download mode and install Unisoc's
+        /// driver (administrator permission asked). Giving this flag is
+        /// the confirmation.
+        #[arg(long)]
+        fix_winusb: bool,
+        /// Show what the driver fix would remove/install, changing nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Maintainer tools.
     #[command(subcommand)]
@@ -364,6 +378,7 @@ fn main() {
             lock_state,
             component_dir,
             allow_unpinned_component,
+            consent_driver_fix,
             dry_run,
         } => cli::Command::Unlock {
             device,
@@ -373,9 +388,20 @@ fn main() {
             lock_state,
             component_dir,
             allow_unpinned_component,
+            consent_driver_fix,
             dry_run,
         },
-        Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },
+        Cmd::Drivers {
+            device,
+            install,
+            fix_winusb,
+            dry_run,
+        } => cli::Command::Drivers {
+            device,
+            install,
+            fix_winusb,
+            dry_run,
+        },
     };
     let code = cli::run(&g, cmd, &rep, &mut print);
     std::process::exit(code);

@@ -165,6 +165,7 @@ fn where_each_command_logs() {
         lock_state: "unknown".into(),
         component_dir: None,
         allow_unpinned_component: false,
+        consent_driver_fix: false,
         dry_run: false,
     })
     .unwrap();
@@ -176,6 +177,8 @@ fn where_each_command_logs() {
     let d = |install| Command::Drivers {
         device: "anbernic-rg-cube".into(),
         install,
+        fix_winusb: false,
+        dry_run: false,
     };
     assert_eq!(t(d(true)).unwrap().dir, Some(user.clone()));
     assert_eq!(t(d(true)).unwrap().command, "drivers");
