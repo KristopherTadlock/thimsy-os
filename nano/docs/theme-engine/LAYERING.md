@@ -4,9 +4,8 @@ An ES-DE theme is not one flat document: a base layer is overlaid by the selecte
 `colorScheme`, `fontSize` and `aspectRatio` blocks, plus `${variables}` that any layer can define and
 later layers override. Getting this layering right is what lets ONE theme adapt to every
 option/panel; getting the precedence wrong silently corrupts colours, sizes and which layout file
-loads. nano implements it in `NanoEsdeTheme.cpp` `Theme::walk()` (a recursive descent over the XML,
-following `<include>`s); this document records the model and where it matches - and where it does not
-yet match - the ES-DE source (`es-core/src/ThemeData.cpp`).
+loads. nano implements it in `NanoEsdeTheme.cpp` `Theme::parseFile()`; this document records the model,
+which follows the ES-DE source (`es-core/src/ThemeData.cpp`).
 
 ## Selection (which block of each kind is active)
 
@@ -14,57 +13,35 @@ Resolved once at load in `Theme::load()`, each against the theme's declared capa
 
 | kind | nano member | selection rule (matches ThemeData) |
 |------|-------------|-------------------------------------|
-| variant | `mSelVariant` | the `ThemeVariant` setting if the theme declares it (and it is `selectable`), else the first declared variant. A `<variant>` block applies if its (comma-list) `name` contains the selection **or `all`**. |
+| variant | `mSelVariant` | the `ThemeVariant` setting if the theme declares it, else the first declared variant (the menu offers only `selectable` ones; a trigger may name any). A `<variant>` block applies if its (comma-list) `name` contains the selection **or `all`**. |
 | colorScheme | `mSelColorScheme` | the setting if declared, else the first. A block applies only on an exact `name` match - **no `all` wildcard** (ES-DE has none for colorScheme; `custom` is a real selectable scheme in some themes, so treating it as a wildcard would leak that block everywhere). |
-| fontSize | `mSelFontSize` | the setting if declared, else the first. Applies on a `name`-list match **or `all`**. |
-| aspectRatio | `mSelAspect` | the setting if declared, else the first; `automatic` resolves to the declared ratio nearest the real screen aspect, **seeded from 16:9** (see IMAGE.md / the load code) so it falls back to 16:9 when nothing is closer. Applies on an exact `name`-list match. |
-| language | - | only `en_US` / `en_GB` (and unnamed) blocks apply; nano is single-language here. |
+| fontSize | `mSelFontSize` | the setting if declared, else `medium` if declared, else the first. Applies on a `name`-list match **or `all`**. |
+| aspectRatio | `mSelAspect` | the setting if declared, else `automatic`, which resolves to the declared ratio nearest the real screen aspect, **seeded from 16:9** (see IMAGE.md / the load code) so it falls back to 16:9 when nothing is closer. Applies on an exact `name`-list match. |
+| language | `mSelLanguage` | the device's locale if declared, else the first declared one of the same language, else `en_US`. |
 
-A block whose condition fails is walked with `active = false`, so its `<variables>`/`<view>`/`<include>`
-contribute nothing - exactly as if it were absent.
+A block whose condition fails is not read at all.
 
-## The two passes
+## The parse order
 
-`walk()` runs in two phases so a variable defined anywhere is known before any view that references it:
+`Theme::parseFile()` is a port of ThemeData's order. There is one pass: a variable is resolved when it
+is defined and a property when its view is read, with the variables as they are at that moment. For the
+root file, and again for every included file, the order is
 
-- **Phase 0 - variables.** Descends the whole active tree and records every active `<variables>`
-  child into `mVars[name] = value`. Used by `subst()` for `${name}` expansion in later property values
-  and `<include>` paths (so `./${system.theme}/colors.xml` and `${scaledimagetype}` resolve). Because
-  `<include>`s are resolved *during* this descent, each node's own `<variables>` are gathered in a
-  short pre-pass **before** its sibling `<include>`s - mirroring ES-DE's `parseVariables`-before-
-  `parseIncludes` order - so an include resolves with the file's variables set even when the
-  `<variables>` block is written after it (artflix declares `<rootpath>` below the
-  `${rootpath}/${system.theme}` metadata includes; without the pre-pass those loaded with an empty path
-  and every `${systemDescription}` / `${systemReleaseYear}` came out blank).
-- **Phase 1 - views, layered.** Run once per layer `L = 0,1,2` (base, variant, aspectRatio); a
-  `<view>` is collected only when its enclosing layer equals `L`, so later layers **override** earlier
-  ones element-by-element (a union, last-wins). `variant` bumps the layer to >=1, `aspectRatio` to >=2;
-  `colorScheme`/`fontSize`/`language` keep the current layer (they contribute variables and includes,
-  not their own view layer). This yields **base < variant < aspectRatio** for view/property overrides,
-  matching ThemeData's parse order for those three.
+1. `<transitions>` (a profile name), `<variables>`
+2. the selected `<colorScheme>`, `<fontSize>` and `<language>` blocks (variables and includes)
+3. `<include>`s, each read whole in this same order
+4. `<view>`s
+5. the selected `<variant>` blocks: 1 to 4 again inside each, then its `<aspectRatio>` blocks
+6. the selected `<aspectRatio>` blocks: `<variables>`, 2, 3 and 4 inside each
 
-## Variable precedence (known gap vs ES-DE)
+A later value replaces an earlier one, so views layer as **base < variant < aspectRatio**, whatever order
+the blocks have in the file, and a variable redefined in an included file holds for the views read after
+it. A view's elements are kept by type and name; `finalize()` merges several primaries of one type in
+that key order, as ES-DE's views do.
 
-ThemeData applies the layers by a **fixed call sequence** - `parseVariables` (base), then
-`parseFontSizes`, then `parseVariants`, then `parseAspectRatios` - at the top level and inside every
-include and every selected block, with `mVariables[key] = value` overwriting. So the guaranteed
-precedence is **base < fontSize < variant < aspectRatio**, *regardless of the order the blocks appear
-in the XML*.
-
-nano's phase-0 collection is a single **document-order** walk: whichever active `<variables>` block is
-encountered later overwrites earlier ones. For the conventional theme (which writes base, then
-fontSize, then variant, then aspectRatio) document order already equals the layer order, so the result
-is identical. It diverges only for a theme that (a) redefines the **same** variable in two different
-layers **and** (b) orders those blocks against the convention (e.g. an `<aspectRatio>` block before a
-`<variant>` block that set the same variable) - then nano takes the later-in-file value while ES-DE
-takes the higher-layer value.
-
-Fixing this generically means tagging each `<variables>` assignment with its layer (0 base, 1 fontSize,
-2 variant, 3 aspectRatio) and applying them in ascending layer order rather than document order. It is
-deferred because it is a parser restructure (it also needs fontSize promoted to its own numbered layer
-between base and variant, without disturbing the phase-1 base/variant/aspectRatio view layering) for a
-low-frequency case; no reference theme has been observed to trigger it. Verify a fix by A/B-ing a theme
-that deliberately cross-defines a variable out of order, at the affected option, against the control.
+`${system.*}` stays raw in paths and variables (the renderer fills it in per system).
+`${system.X.noCollections}` is `${system.X}`, and a property with `${system.X.autoCollections}` or
+`${system.X.customCollections}` is left out: Nano's systems are never ES-DE collections.
 
 ## fontSize as a layer
 
@@ -80,9 +57,7 @@ walks its variables/includes; the medium default and the min(W,H) normalization 
 
 - selection: `NanoEsdeTheme.cpp` `Theme::load()` (`resolveOne` for variant/colorScheme, the
   16:9-seeded automatic aspect loop, fontSize fallback).
-- layering walk: `NanoEsdeTheme.cpp` `Theme::walk()` - the `variant`/`colorScheme`/`fontSize`/
-  `aspectRatio`/`language` cases set `active && sel` and bump `layer`; phase 0 collects variables,
-  phase 1 collects views per `targetLayer`.
+- parse order: `Theme::parseFile()` and the `parse*()` functions it calls.
 - `${var}` expansion: `Theme::subst()`.
 
 ## Verifying a change

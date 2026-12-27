@@ -62,12 +62,20 @@ inline constexpr const char* kExternalStorageTree = "content://com.android.exter
 // apps see need not resolve to the raw folder for root.
 std::string sdCanon(const std::string& p);
 bool sdUnder(const std::string& a, const std::string& b);   // a is b or inside it
+inline constexpr const char* kSharesDir = "/mnt/shares/";   // the network shares, each in a folder of its name
+// A folder on a network share, by its spelling alone: under kSharesDir, or under /storage/<name> for
+// one of the shares mounted now (they are bound there for apps). A look at one whose server is gone can
+// block for minutes, so the render thread asks this first.
+bool sdOnShare(const std::string& p, const std::vector<std::string>& shareNames);
+// The raw spelling of p without a look at the storage (sdCanon looks): a share's folder under
+// /mnt/shares whichever of its two names it is given by.
+std::string sdLexical(const std::string& p, const std::vector<std::string>& shareNames);
 // A folder that holds more than one program's files, never moved whole: a storage root, one of its
 // standard folders, Android's app folders, or one holding Nano Backup (or, unless it is the one
 // moved, the ES-DE folder).
 bool sdTooBroad(const std::string& src, bool esdeItself);
 // Where a move may take an emulator's files from: inside shared storage (/data/media/0, but another
-// app's Android/data or any Android/obb), a card (/mnt/media_rw/<volume>), or pkg's own app folder
+// app's Android/data or any Android/obb, in any case), a card (/mnt/media_rw/<volume>), or pkg's own app folder
 // (/data/data/<pkg>). The root the source is confined to (the engine checks it again when it runs),
 // or "" when it is none of them. root: as in NanoBiosUtil.h.
 std::string sdSourceRoot(const std::string& src, const std::string& pkg, const std::string& root = std::string());
@@ -99,6 +107,10 @@ std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::stri
 // The game files a move leaves out of an emulator's folders, by extension: "azahar", "ppsspp"
 // and "armsx2". None for another. Not Azahar's homebrew (.3dsx): it is kept in sdmc/3ds, which moves.
 std::vector<std::string> sdGameExts(const std::string& emulator);
+// More of them, left out only at the top of the emulator's folder, where the games of a user who gave it the
+// games' folder are. "armsx2": the rest of what Nano lists as PS2 games, with the files that go with a disc
+// image (.cue, .mds). Deeper down a .bin or .img may be a save (a PS2 memory card, a file in one kept as a folder).
+std::vector<std::string> sdTopGameExts(const std::string& emulator);
 
 // ---- settings text ----
 std::string sdPrefsGet(const std::string& prefs, const std::string& name);   // a <string>, "" = not set

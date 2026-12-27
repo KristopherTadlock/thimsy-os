@@ -190,7 +190,8 @@ class Services {
     // The running game's process group (sys.thimsy.game.pid), 0 for none.
     virtual int gamePgid() const = 0;
     virtual bool nanoRunning() const = 0;
-    // A module's doze reason ended (or began): the session ends a doze no one holds any more.
+    // A module's doze reason ended (or began): the session ends a doze no one holds any more, from its
+    // loop and not inside this call, so every module hears an event before the device suspends for it.
     virtual void dozeReasonsChanged() = 0;
     // The environment a game gets from the session: the GPU pack's environment, then every
     // module's gameEnvironment contribution. SESSION-LAUNCH adds overlay.md 4.2's own variables.
@@ -304,6 +305,9 @@ class Context {
     void prepareLaunchFiles(const GameInfo& game);
     // From the module that was asked: done, or why the launch cannot start.
     void launchFilesDone(const std::string& err);
+    // For the module that holds Nano: the screen the game about to start or come back is for, told to
+    // every module (Module::onLaunchScreen) before launchFds and before the game has a pid.
+    void launchScreen(const std::string& output);
     // For the module that holds Nano, once onLaunchReady came: what the modules give this launch's
     // children (Module::launchFds), in module order.
     LaunchFds launchFds(const GameInfo& game);
@@ -341,7 +345,8 @@ class Module {
 
     // What it wants (above). Called once, before start.
     virtual void declare(Declarations&) {}
-    // Reads its state, starts what it runs. False: the module is left out (logged).
+    // Reads its state, starts what it runs. False: the module is left out (logged). The host then takes
+    // back its timers and nothing else, so it fails before it watches a descriptor or holds Nano.
     virtual bool start(Context&) { return true; }
     // The session is stopping (SIGTERM): stop what it started. Called in reverse name order.
     virtual void stop(Context&) {}
@@ -368,24 +373,31 @@ class Module {
     // For the module that holds Nano: the files are ready, or why they cannot be (the module that says so
     // has told the user already).
     virtual void onLaunchFiles(Context&, const std::string& /*err*/) {}
+    // A game is about to start, or a kept one to come back, on this screen: launch.json's "output", a
+    // connector's name, or "" for the built-in one. Nano wrote it before it exited, so the screens may
+    // have changed since. The game's pid follows, or onLaunchEnded when it does not start.
+    virtual void onLaunchScreen(Context&, const std::string& /*output*/) {}
     // Descriptors for the launch's children (LaunchFd), asked for by the module that holds Nano once
     // the card is free and before it starts any child. The module keeps them open until
     // onLaunchEnded. At most one per child kind across the modules: a second is not passed on.
     virtual void launchFds(Context&, const GameInfo&, LaunchFds&) {}
-    // The launch that held Nano has ended (Context::launchEnded, Context::launchFollows, or its module
-    // stopped while it held Nano), on every running module, before Nano or the next launch starts: what a module took for
-    // the launch goes back (DUAL-1: the leases are revoked and the card's master dropped).
+    // The launch that held Nano has ended (Context::launchEnded, Context::launchFollows), on every
+    // running module, before Nano or the next launch starts: what a module took for the launch goes
+    // back (DUAL-1: the leases are revoked and the card's master dropped). Not when the session stops
+    // during a launch: a module gives it back in its stop() then.
     virtual void onLaunchEnded(Context&) {}
     // The session closes the running game before a power-off or reboot (Session::power, OA-17). When
     // this module takes the close over, it returns how long the session should wait for the game to
     // end: the Launch module sends it to the launch's thimsy-stage, whose close ladder lets the game
     // save (QUIT or SIGTERM, then SIGTERM, then cgroup.kill; STAGE-2, W40-D1). `now`: Close Game's
-    // cgroup.kill at once, with no save. 0 (the default): not taken, and the session signals the
-    // game's group itself (Supervisor::quitGame).
-    virtual Ms closeGame(Context&, bool /*now*/) { return 0; }
-    // Whether something closeGame asked to end has not ended yet beside the launch in front: the shutdown
-    // waits for it too, at most closeGame's wait (the Launch module's parked launches, Keep Running).
-    virtual bool stillClosing(Context&) { return false; }
+    // cgroup.kill at once, with no save. *running is set when the game in front is closed this way;
+    // left false (the default), the session signals its group itself (Supervisor::quitGame), also
+    // beside a wait returned for launches parked behind the home.
+    virtual Ms closeGame(Context&, bool /*now*/, bool* /*running*/) { return 0; }
+    // A launch of this module's is still open: running, parked, or not yet cleaned up after; for
+    // PortsImage, a job on the ports' image. A
+    // power-off or reboot closes it (closeGame) and goes on once none is, or the wait is over.
+    virtual bool launchOpen(Context&) { return false; }
 
     // The session is about to eject a mounted drive (`eject:<id>`, its id in volumes.json): a module
     // that holds a mount of it lets go first, so the eject leaves nothing of the drive mounted. ""
@@ -459,12 +471,14 @@ class ModuleHost {
     bool launchFilesReady(const GameInfo& game);
     void prepareLaunchFiles(const GameInfo& game);
     void launchFilesDone(const std::string& err);
+    // Module::onLaunchScreen on each running module, in order.
+    void launchScreen(const std::string& output);
     // Module::launchFds on each running module, in order.
     LaunchFds launchFds(const GameInfo& game);
     // Module::closeGame on each running module in turn, until one takes it: its wait, or 0.
-    Ms closeGame(bool now);
-    // Module::stillClosing on any running module.
-    bool stillClosing();
+    Ms closeGame(bool now, bool* running = nullptr);
+    // Module::launchOpen of any running module.
+    bool launchOpen();
     // Module::releaseDrive on each running module in turn: the first refusal, or "".
     std::string releaseDrive(const std::string& id);
 

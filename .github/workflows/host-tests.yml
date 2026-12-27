@@ -1,6 +1,6 @@
 # Builds and runs the fork's host tests on Ubuntu (docs/linux, W40-A3): tests/run.sh quick, nano,
 # linux and cxx, with the libraries the http, overlay, media, archive, PDF and image tests need
-# (libcurl, EGL and GLES, libdrm, GBM, FFmpeg, libarchive, ALSA, FUSE 3, Poppler, GoogleTest,
+# (libcurl, EGL and GLES, SDL 2, libdrm, GBM, FFmpeg, libarchive, ALSA, FUSE 3, Poppler, GoogleTest,
 # tinyxml2, FreeType and the image libraries) and libdbus for thimsy-btagent's program, and
 # Nano's Linux program through CMake with the image's feature switches. Nothing here needs the
 # ARC-D. A second job builds nano-headless and plays the host scenarios (nano/test/host/scenarios).
@@ -39,38 +39,59 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0   # test_android_surface.py reads the commits, not only the files
 
       - name: Install the build and test libraries
-        run: |
-          sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            build-essential cmake pkg-config python3 util-linux \
-            libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
-            libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
-            libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
-            libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev libdbus-1-dev \
-            libglib2.0-dev
+        run: bash scripts/ci_host_libraries.sh
 
       # The base Nano's patch is made against (a partial clone of the GammaOS tree), so the patch
       # checks run and check-unit's programs that read the base's assets get NANO_DATA.
       - name: Fetch and compose the Nano base
+        id: base
         run: |
           python3 tools/nano-tree/nano_tree.py fetch
           python3 tools/nano-tree/nano_tree.py compose work/nano-composed
 
+      # Ubuntu 24.04 lets AppArmor refuse unprivileged user namespaces, in which the mods and the
+      # first-boot script run (tests/e2e/modrun.py, tests/fixtures/setup_sandbox.py).
+      - name: Allow the mod tests' user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # The image's own Roboto and Noto fonts: the text width tests measure with them, and the button
+      # map's layout test, in the CMake step below, holds for those files.
+      - name: Fetch the image's fonts for the text tests
+        run: bash scripts/ci_fonts.sh work/test-fonts
+
       - name: Quick tests
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          THIMSY_NEED_FONTS: 1    # the text width tests fail, not skip, without the fonts
+          THIMSY_NEED_USERNS: 1   # the mod tests fail, not skip, without them or a tool they need
+          THIMSY_NEED_JAVA: 1     # the Java checks fail, not skip, without the runner image's JDK
+          THIMSY_NEED_NANO_BASE: 1   # gammapad's checks fail, not skip, without its base files (fetched above)
         run: tests/run.sh quick
+
+      # A suite that failed does not hold the next ones back: one run names every fault. The job fails
+      # either way.
 
       # The player slots' heavy tests (gammapad's and Nano's code cut from the patch and built with g++, the
       # framework's Java with javac), which quick skips and nothing else runs.
       - name: Player slot tests (slow tier)
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          THIMSY_NEED_JAVA: 1
+          THIMSY_NEED_NANO_BASE: 1
         run: tests/run.sh slow -k padmerge56
 
       - name: Nano tree tests
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          THIMSY_NEED_JAVA: 1
+          THIMSY_NEED_HISTORY: 1   # the check of the android-surface lines fails, not skips, without the commits
         run: tests/run.sh nano
 
       - name: Linux tests
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: tests/run.sh linux
 
       # build_guard.sh notes, and does not refuse, the WSL-only checks on a runner (CU-W40-A3-1), so
@@ -79,13 +100,32 @@ jobs:
       # -k: a suite that does not compile still reports every other file that does not (it fails either
       # way), so one run names them all.
       - name: C++ suites
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
           MAKEFLAGS: -k
+          THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
+          THIMSY_NEED_FFMPEG: 1   # the media tests fail, not skip, without FFmpeg 6.1 or an encoder they need
+          THIMSY_NEED_SHARE_SERVERS: 1   # the WebDAV and FTP requests' test fails, not skips, without its servers
         run: tests/run.sh cxx
+
+      # The File Explorer's zip and 7z: nothing of the player's lost or overwritten, whatever the archive. On
+      # the two libraries Android's Nano has, which the suites above lack. A SKIP is a failure here.
+      - name: Zip and 7z archives
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          bash scripts/ci_archive_sources.sh work/archive-src
+          make -C nano/test/host -j2 O="$HOME/.cache/thimsy/nano-archive" ARCHIVE_FUZZ_SECONDS=60 \
+            check-archive check-archive-rar check-archive-fuzz | tee "$RUNNER_TEMP/archive.log"
+          if grep -q '^SKIP' "$RUNNER_TEMP/archive.log"; then
+            echo "an archive suite was skipped" >&2
+            exit 1
+          fi
 
       # thimsy-padd as a program, on input devices the runner's kernel makes (uinput, uhid): the players'
       # devices, a pad that drops out in a game, a restart. After the C++ suites, which build it.
       - name: thimsy-padd on the kernel's input devices
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: |
           sudo modprobe -a uinput uhid hid-generic
           make -C libthimsy -j2 all
@@ -93,13 +133,70 @@ jobs:
           sudo python3 linux/src/thimsy-padd/tests/daemon_e2e.py \
             "$HOME/.cache/thimsy/thimsy-padd/rel/thimsy-padd" "$HOME/.cache/thimsy/libthimsy/rel/thimsy-prop"
 
+      # Every built-in shader compiled and drawn, the runner's rules and the pixel grid's passes, on Mesa's
+      # llvmpipe: no GPU and no display.
+      - name: The global shaders on Mesa's software driver
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: make -C linux/src/libthimsy-shade -j1 check-gl O="$HOME/.cache/thimsy/shade-gl"
+
+      # How the session gives up root for Nano, a game and the helpers can only be tested by root, so the
+      # suite above skips those cases. Each drops its rights in a child of its own; nothing is mounted
+      # and nothing outside the test is changed. thimsy-btagent is root too, and reads a file in a folder
+      # of Nano's: that it follows no link of Nano's is seen only as root.
+      - name: The session's and the Bluetooth agent's tests that need root
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          for t in thimsy-session/test/privileges_test thimsy-btagent/test/media_test; do
+            p=$(ls -d "$HOME"/.cache/thimsy/cxx-*/"$t")
+            log="$RUNNER_TEMP/$(basename "$t").log"
+            sudo setarch "$(uname -m)" -R "$p" | tee "$log"
+            if grep -q SKIPPED "$log"; then
+              echo "a test that needs root was skipped as root" >&2
+              exit 1
+            fi
+          done
+
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: |
           cmake -S nano -B build/nano -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNANO_PLATFORM=linux \
             -DNANO_WITH_MEDIA=ON -DNANO_WITH_PDF=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
-            -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=ON -DNANO_DATA="$PWD/work/nano-composed"
-          cmake --build build/nano -j"$(nproc)"
+            -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=ON -DNANO_DATA="$PWD/work/nano-composed" \
+            -DNANO_TEST_FONTS="$PWD/work/test-fonts"
+          cmake --build build/nano -j"$(nproc)" -- -k
           ctest --test-dir build/nano --output-on-failure -j"$(nproc)"
+
+      # Buildroot builds the image's own programs with CMake; the suites above use their Makefiles.
+      # Here CMake only configures them (libthimsy apart, a few files), as Buildroot does: against an
+      # installed libthimsy, never the repository's folder, and Nano with exactly the image's options
+      # (tools/nano-tree/tests/test_nano_cmake.py holds the two lists together). libziparchive and the
+      # LZMA SDK are not in Ubuntu: a pkg-config file with their name stands in, which is enough to
+      # configure. Last, nano-headless and liba52, which the image never builds.
+      - name: The image's CMake projects, configured as Buildroot does
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: |
+          stage="$PWD/build/stage"
+          cmake -S libthimsy -B build/image/libthimsy -DCMAKE_INSTALL_PREFIX="$stage" -DTHIMSY_BUILD_TESTS=OFF
+          cmake --build build/image/libthimsy -j"$(nproc)"
+          cmake --install build/image/libthimsy
+          mkdir -p "$stage/pkgconfig"
+          for lib in ziparchive lzma-sdk; do
+            printf 'Name: %s\nDescription: stand-in\nVersion: 0\nCflags: -I%s/include\n' "$lib" "$stage" \
+              > "$stage/pkgconfig/$lib.pc"
+          done
+          export CMAKE_PREFIX_PATH="$stage" PKG_CONFIG_PATH="$stage/pkgconfig"
+          installed() { grep -F "thimsy_DIR:PATH=$stage/" "$1/CMakeCache.txt"; }
+          for f in linux/src/*/CMakeLists.txt; do
+            d=$(dirname "$f"); b="build/image/$(basename "$d")"
+            cmake -S "$d" -B "$b" -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR="$PWD/nano"
+            if grep -q 'find_package(thimsy ' "$f"; then installed "$b"; fi
+          done
+          cmake -S nano -B build/image/nano -DNANO_PLATFORM=linux -DNANO_WITH_AC3=OFF -DNANO_WITH_PDF=ON \
+            -DNANO_WITH_ARCHIVE=ON -DNANO_WITH_MEDIA=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
+            -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=OFF -DNANO_BUILD_SCRAPE=ON
+          installed build/image/nano
+          cmake -S nano -B build/image/nano-host -DNANO_PLATFORM=host -DNANO_WITH_AC3=ON
 
   # Nano's real code booted in a jail and driven by key presses: tests/run.sh scenarios, which fails
   # rather than skips where nano-headless or the jail is missing. Its own job: it runs beside the other
@@ -114,16 +211,7 @@ jobs:
           persist-credentials: false
 
       - name: Install the build and test libraries
-        run: |
-          sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            build-essential cmake pkg-config python3 util-linux \
-            libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
-            libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
-            libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
-            libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev libdbus-1-dev \
-            libglib2.0-dev
+        run: bash scripts/ci_host_libraries.sh
 
       # The jail's /system/etc is exported from the composed tree.
       - name: Fetch and compose the Nano base
@@ -137,4 +225,6 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Host scenarios
+        env:
+          MAKEFLAGS: -k   # every file that does not compile, in one run
         run: tests/run.sh scenarios

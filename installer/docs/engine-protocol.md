@@ -42,6 +42,7 @@ the real catalog.
 | `error-wrong-device.jsonl` | `flash`, another device's partition table |
 | `error-device-not-found.jsonl` | `flash`, the device never shows up in download mode |
 | `error-full-install-needed.jsonl` | `flash --mode update`, the device runs another base |
+| `error-newer-package.jsonl` | `build` when the server has a newer package than the one in the cache |
 | `error-busy.jsonl` | `build` while another run holds the workspace |
 | `clean-dry-run.jsonl` | `clean --dry-run` after the flashes above |
 | `detect.jsonl` | `detect` with the RG Cube in download mode |
@@ -79,16 +80,17 @@ the real catalog.
 ### Run logs
 
 `build`, `clean` (not `--dry-run`), `prepare`, `flash` (`--dry-run` too),
-`unlock`, `drivers --install`, `sdcard-write` (not `--dry-run`),
+`unlock`, `drivers --install` or `--replace`, `sdcard-write` (not `--dry-run`),
 `storage` (not `--dry-run`) and `preseed` write a log file of the run;
-`catalog`, `resolve`, `space`, `detect`, `drivers` without
-`--install`, `bl31` and `dev` don't.
+`catalog`, `resolve`, `space`, `detect`, `drivers` without either,
+`bl31` and `dev` don't.
 The first event of a logged run is `log_file` with its path (without
 `--json`, a `Log: <path>` line on stderr).
 
 - Folder: `--workspace DIR` → `DIR/logs`. `--job J` → the workspace's
   `logs` folder when J's parent folder is `jobs` (`J/../../logs`), otherwise
-  `J/logs`. `unlock` and `drivers --install` → the user's log folder:
+  `J/logs`. `unlock`, `drivers`, `sdcard-write`, `storage` and `preseed` →
+  the user's log folder:
   `%LOCALAPPDATA%\Thimsy Installer\logs` (Windows), `~/Library/Logs/Thimsy
   Installer` (macOS), `$XDG_STATE_HOME/thimsy-installer/logs` or
   `~/.local/state/thimsy-installer/logs` (Linux). Made if missing. `clean`,
@@ -110,11 +112,34 @@ The first event of a logged run is `log_file` with its path (without
   `panic: <message> at <place>` and `Finished: panicked after N s`. On
   Linux and macOS, stopping the engine with SIGTERM, SIGINT or SIGHUP (the
   app cancelling) ends it with `Finished: stopped by signal N …`; on
-  Windows the app's cancel ends the engine at once, so a cancelled run's
-  log just stops.
+  Windows the app's cancel ends the engine at once, so the app then adds
+  `Finished: stopped from the app after N s` itself. A log without a
+  `Finished:` line is of an engine that was killed or a computer that went
+  off.
 - A log that can't be made or written never fails the command: one `warn`
   `log` line, and the run goes on (with no `log_file` when it couldn't be
-  made). `clean` never removes logs.
+  made). After a failed write (a full drive) the log is tried again at the
+  next step and for the error, result and `Finished:` lines, with a note
+  that lines are missing. `clean` never removes logs.
+
+### Keeping the computer awake
+
+While it writes to a device or a card, the engine keeps the computer from
+going to sleep by itself: the whole run of `spd_dump` in `flash` (it also
+waits for the device, for a limited time, and reads the backups first),
+`fastboot` in `unlock`, `sdcard-write` from the first byte erased to the end
+of its check, and `storage` while it writes. Not a build, a download, a dry
+run or the checks before the first write.
+
+- Windows: `SetThreadExecutionState` on the thread that runs the step.
+  macOS: `caffeinate`. Linux: `systemd-inhibit`, and `gnome-session-inhibit`
+  for GNOME, those that are installed.
+- It ends with the step: done, failed or stopped, and also when the engine
+  is killed.
+- When it can't be asked for, the log says so (one `info` line) and the step
+  goes on. The app needs to do nothing.
+- The screen may go dark. Closing a laptop's lid or choosing Sleep can
+  still put the computer to sleep.
 
 ### When the last line is a `result`
 
@@ -126,7 +151,10 @@ The first event of a logged run is `log_file` with its path (without
   (`catalog`, `plan`, `space`, `devices`) on success; on failure only an
   `error` line, and exit 1. No `result`.
 - `detect --watch` prints a `devices` line whenever the list changes and
-  runs until killed; an `error` line ends the watch (exit 1).
+  runs until killed or until the app is gone; an `error` line ends the
+  watch (exit 1). While nothing changes it writes an empty line at each look
+  (about every 0.8 s, not to a terminal), which fails once the app is gone:
+  skip empty lines.
 - A usage error (unknown flag, missing `--mode`) prints no JSON (exit 2).
 
 ## Commands
@@ -149,7 +177,9 @@ One line:
   `engine`: this engine's version; `host`: `windows|macos|linux|android`.
 - `install` values: `automated`, `guided`, `untested`, `none`.
 - `host_message` (per device): set when this computer can't install the
-  device ("… Run Thimsy Installer on a Windows PC to install it."), else null.
+  device ("… Run Thimsy Installer on a Windows PC to install it.", or for a
+  device installed as a Linux card "… Writing the boot card needs a Linux
+  computer."), else null.
 - `linux`: the device has a Thimsy Linux card image; `linux_profiles`
   lists the profiles its preseed may offer (empty for other devices),
   `linux_bl31_swap` says its card needs the unit's BL31 swapped in
@@ -225,14 +255,19 @@ Run before `build`; don't start the build when `ok` is false.
 - `need` is the larger of `build_need` (downloads still missing plus the
   working image, with 5% headroom) and `flash_need` (the finished image, the
   partitions flashing unpacks next to it, and the new cache files unless
-  `--delete-downloads`).
+  `--delete-downloads`). Room the job's folder already takes isn't asked for
+  again: the working image a stopped build left counts towards both, and the
+  last finished image and the partitions unpacked from it, which the new
+  image replaces, towards `flash_need`.
 - `--import`: the same files and folders `build --import` will get. A Thimsy
   package (or all its parts) or unpacked official firmware, picked or found
   in a picked folder, is used where it is and isn't counted as a download or
   as disk use; the official firmware's download parts found by name and size
   in a picked folder are copied into the cache, so they count as disk use but
-  not as downloads. `imported`: download bytes the picks stand in for;
-  `cached`: download bytes already in the workspace's cache; `downloads`:
+  not as downloads. The `thimsy-build` folder shipped with the app counts like
+  a picked folder. `imported`: download bytes all these stand in for;
+  `cached`: download bytes already in the workspace's cache, unfinished
+  downloads included; `downloads`:
   every download the build uses. A package isn't pinned by the catalog, so
   until it's on hand its size is the catalog's estimate (`approx_size`), and
   its real size once it's picked, found or downloaded.
@@ -253,6 +288,9 @@ Run before `build`; don't start the build when `ok` is false.
            "time":"2026-11-12T17:14:43Z","mode":"full","engine":"0.1.0"}}]}
 ```
 - `items` lists what was there before cleaning; `freed` is bytes removed.
+  `--dry-run` removes nothing: with a kind or `--path` it lists just what
+  the same command without it would remove, with neither everything `clean`
+  can remove.
 - Only what the engine made is ever listed or removed: in `cache/`, files
   the catalog names (and their `.partial`, `.partial.json`, `.import`,
   `.ok`, `.tmp` leftovers), and in `jobs/`, folders named
@@ -267,13 +305,19 @@ Run before `build`; don't start the build when `ok` is false.
   from, when, and in which mode), when it has one. Keep backups unless the
   user insists: only `--backup` or `--path` removes them. `--scratch` first
   moves any backup an earlier engine version left in a job's `flash` folder
-  into its `backup` folder (listed as a `backup` item until then).
+  into its `backup` folder (listed as a `backup` item until then); chosen
+  together with that backup, it goes too. Files in `backup` the engine didn't
+  name (not `run-…`, not a partition's `.img`) are never listed.
 - `--path PATH` (repeatable): remove exactly these items (paths from
   `items`), e.g. after the user confirmed one backup run. A path that isn't
-  a listed item fails with `bad_input` and nothing is removed.
+  a listed item fails with `bad_input` and nothing is removed, and so does
+  `--path` together with a kind (`--backup --path RUN` would remove every
+  backup, not the one named).
+- An item that can't be removed doesn't stop the others: the run ends in an
+  error that names it and says how much was removed.
 - Without `--dry-run`, `clean` holds the workspace lock (see `busy`).
 
-### `build --device ID --profile P --workspace DIR [--import PATH]... [--set K=V]... [--delete-downloads] --json`
+### `build --device ID --profile P --workspace DIR [--import PATH]... [--set K=V]... [--delete-downloads] [--package cached|newest] --json`
 Streams stages `plan`, `fetch`, `extract`, `assemble`, `validate`, `publish`.
 Final:
 ```json
@@ -314,10 +358,35 @@ Final:
 - `--import DIR`: the unpacked official firmware or its download parts by
   name and size; a package named `Thimsy-<release>-<device>-<profile>.tar`
   (or the catalog's file name), or its `.tar.001`, ... parts. A folder with
-  two different packages for the device and profile fails with `bad_input`.
+  two different packages for the device and profile fails with `bad_input`,
+  and so do parts of a package with others missing before them (they're
+  named), unless another folder has a package.
   After the picks and folders: `<app>/thimsy-build`, then a package an
   earlier build downloaded into the cache, then the catalog's download
   address (`packages:`).
+- A package from the cache is compared with the server's first: a new release
+  can have the same file name. The engine asks for one byte of the file and
+  reads the answer's headers. Another size is another package; at the same
+  size and address it is one when the `ETag` or `Last-Modified` the download
+  had is another now, and neither is still the same. (A package an earlier
+  engine downloaded has only its size to compare.) Then the build ends with
+  `newer_package`, before anything is downloaded or changed: ask the user,
+  and run it again with the answer, which is for that build only.
+  - `--package newest` downloads the newer one. The one in the cache stays
+    until the newer one is complete and this installer can use it, so there
+    must be room for both (`not_enough_space`). One that needs a newer
+    installer is refused with `bad_package` and stays beside it as
+    `<file>.partial`: the next `--package newest` uses it, without
+    downloading it again, unless the server has another one by then.
+  - `--package cached` uses the one in the cache, without asking the server.
+
+  Without a clear answer within 8 seconds (no connection, an HTTP error, a
+  web page), the one in the cache is used, and a `log` line says so. A
+  package that was picked, or found in a folder, is never compared.
+- Parts of a package from two releases are never put together. When only some
+  of its parts are in the cache, each is compared with the server's, and
+  downloaded again if that is another one; `--package newest` removes all the
+  parts in the cache first.
 - The package is opened before anything is downloaded (a downloaded one,
   once it's here) and refused with `bad_package` unless: it's a tar with a
   `pack.json` that is valid JSON; its `format` is 1 (missing counts as 1;
@@ -330,18 +399,29 @@ Final:
   official firmware; and every file it lists is in the tar. Then every
   file's size and sha256 are checked (`Checking {file}`) before the
   official firmware is fetched: a mismatch is `hash_mismatch` ("the package
-  is damaged" for a picked file; "the download is damaged" for a download,
-  which is deleted so the next try downloads it again). After the steps run,
-  the image's sha256 must be the manifest's `reference_sha256`
-  (`hash_mismatch` otherwise).
+  is damaged" for a picked file; "the download is damaged" for a download).
+  A download refused for any of this is deleted, so the next try downloads
+  it again; only one that needs a newer installer stays, for that installer
+  to use. After the steps run, the image's sha256 must be the manifest's
+  `reference_sha256` (`hash_mismatch` otherwise).
 - Downloads resume after an interruption or a stall (60 s without data)
   only when `<file>.partial.json` shows the same file from the same server
   (and the server confirms it with `If-Range`); otherwise they start over. A
   resumed download that fails its sha256 check is downloaded once more from
-  the start.
+  the start. Three attempts in a row that get nothing new end it with
+  `download_failed`, or eight (about a minute without a connection) once this
+  run got some of the file, or when no server answers any more after one
+  answered an earlier download of the run; the next run goes on from what is
+  there. A server file of another size than the catalog's, or a package more
+  than twice as large as the catalog's estimate, is refused. A drive that
+  fills up on the way is `not_enough_space`.
 - The workspace drive is checked first (as `space` does): `not_enough_space`
   when it's too full; `bad_input` when it's FAT32 (no file over 4 GiB) or
   its free space can't be checked.
+- `--delete-downloads` deletes the downloads the build used once it's
+  finished, never files the user picked. A build that fails keeps them.
+- A build that fails, even in its last stage, leaves the job's last finished
+  image and `job.json` as they were.
 - `job.json` records the image's sha256 and each PAC entry's, the
   package's `reference_sha256` and its `release` (when it names one).
 - `--set` isn't supported by `build` yet (no build step applies settings):
@@ -354,7 +434,8 @@ Final:
 ```
 `device` is set only when exactly one catalog device uses the ID (the RG Cube
 and RG556 share Unisoc's). With `--watch`, a new line is printed whenever the
-list changes; runs until killed, or until an `error` line ends it.
+list changes, with empty lines in between to skip; runs until killed, until
+the app is gone, or until an `error` line ends it.
 
 ### `prepare --job DIR --mode full|update --json`
 Gets a finished build ready to install, with no device and no flash tool:
@@ -377,25 +458,49 @@ anything changed, missing or from another image is read and checked again.
 (`partitions_full`), user data erased; NV/calibration partitions are backed up
 and never written or erased. `update`: only `partitions_update`; data kept;
 the device must already run the matching base (below). Streams stages
-`check`, `driver`, `prepare`, `wait_device`, `flash`, `reboot`, with a
-`prompt` (`enter_download_mode`) for the physical step. `--dry-run` prints
+`check`, `driver`, `prepare`, `wait_device`, `flash`, `verify`, `reboot`,
+with a `prompt` (`enter_download_mode`) for the physical step. `--dry-run` prints
 the tool command as a `log` and in `commands`, and touches no device (and
 takes no lock). Final:
 ```json
-{"type":"result","ok":true,"backup":"DIR/backup/run-20261112-171443","commands":["spd_dump --wait 300 …"]}
+{"type":"result","ok":true,"backup":"DIR/backup/run-20261112-171443","blank_backups":[],"commands":["spd_dump --wait 300 …"],"restarted":true,"verified":true}
 ```
-`backup`: this run's backup folder (null on a dry run). `commands`: the tool
-command lines run (or that would run).
+`backup`: this run's backup folder (null on a dry run). `blank_backups`: the
+backed-up partitions that were blank on the device (every byte the same), so
+their backup holds nothing; the app says on Done to keep any older backup.
+`commands`: the tool command lines run (or that would run). `restarted`:
+false when everything was written but the device has to be restarted by hand
+(there's no `reboot` stage then). `verified`: false when not everything
+could be read back to check it, null when the recipe reads nothing back.
+Both are null on a dry run. The app says so next to "Thimsy is written".
+
+The plan is made from the recipe and the firmware's own config first (a dry
+run and `prepare` make it too), and refused, with nothing written, when:
+- an image is bigger than the partition it goes to or is compared with;
+- two images would go to one partition, a partition would be written and
+  erased, or two files of the run would have the same name (ignoring case);
+- a partition the recipe's `never_write` entries belong to would be written
+  by another entry, or erased (`userdata` may be erased: a fresh install
+  does);
+- a partition's name isn't plain letters, digits, `_`, `-` and `.`: it also
+  names files on this computer.
 
 Before anything is written:
 - The workspace lock is taken (`busy` otherwise; the workspace is the folder
   holding `jobs/`), and held until the command ends.
+- Only one device may be in download mode: they all have the same USB ID, and
+  `spd_dump` takes whichever answers first. Two or more end the command with
+  `more_than_one_device`. Counted when the command starts, before anything
+  else is done, and again right before the first confirmation, since another
+  one may have been connected meanwhile. If USB devices can't be listed, a
+  `warn` `log` says so and the flash goes on.
 - The image must be the one its package names (`reference_sha256` in
   `job.json`, which jobs from engines before 0.1.0 test 18 don't have) and
   the one `build` recorded (size, sha256 and every PAC
   entry's sha256; progress label `Checking the image`, skipped with a
   `log` when `prepare` checked it and the file is unchanged since);
-  otherwise `hash_mismatch` (after an installer update: build again).
+  otherwise `hash_mismatch` (after an installer update: build again). The
+  size is compared before the image is read, in a dry run too.
 - Partitions are unpacked into `DIR/flash` (reused only if they came from
   this exact image), then every file `spd_dump` will write is checked
   against its PAC entry's sha256 (`Checking the partitions`; files
@@ -415,8 +520,15 @@ Before anything is written:
   written without this check are the ones the recipe lists in
   `unchecked_partitions` (boot-area loaders such as `splloader`, which the
   table doesn't contain).
-- Every backup must have been read at the partition's full size; otherwise
-  nothing is confirmed and the command fails with `tool_failed`.
+- Every backup must have been read at the partition's full size, and be
+  readable again; otherwise nothing is confirmed and the command fails with
+  `tool_failed`. Each is flushed to the drive and its sha256 written to
+  `SHA256SUMS` in the run's folder. One whose bytes are all the same doesn't
+  stop the install; it's told in a `warn` log and in `blank_backups`. What's
+  in a backup can't be judged otherwise.
+- The files to write are still the ones that were checked: the device may
+  have been waited for since. One whose size or time changed is read again,
+  and if its bytes differ the command fails with `hash_mismatch`.
 - `update` only: the images the update relies on but doesn't write (the
   recipe's `update_check`: for the RG Cube boot, init_boot, dtb and every
   vbmeta, both slots) are read back from the device at their PAC entry's
@@ -436,7 +548,8 @@ Before anything is written:
   SIGHUP kill it before the engine exits.
 - If the app goes away (writing an event to it fails, or on Linux and macOS
   the engine gets a new parent process) before the first "yes", `spd_dump`
-  is killed and the engine stops (`cancelled`). After that the flash runs to
+  is killed and the engine stops (`cancelled`), also when it goes away while
+  the checks above are still running. After that the flash runs to
   its end: stopping in the middle of a partition is worse, and every further
   write still needs its own confirmation from the checked plan.
 
@@ -482,9 +595,9 @@ Errors while flashing:
   another program`, when opening it is refused).
 
   Errors: a port in use, another driver, or a lasting problem with the
-  driver end the run at once (`device_not_found`, nothing written): a
-  port in use says to close Unisoc's tools; another driver points to
-  Device Manager and the SPRD U2S Diag driver; a problem (`WinUSB
+  driver end the run at once (`device_not_found`, or `other_driver`;
+  nothing written): a port in use says to close Unisoc's tools; another
+  driver offers to replace it (`drivers --replace`); a problem (`WinUSB
   USBDevice problem 10`, `no driver USB problem 28`) suggests another USB
   port. No driver without a problem keeps it waiting, since Windows may
   still be installing one. When another program holds the WinUSB device
@@ -545,15 +658,50 @@ Errors while flashing:
   passed. At the end it fails unless every planned partition was reported
   written in full, and unless `spd_dump` asked to confirm every write and
   erase. Only once the first write was confirmed does the message start with
-  "flashing stopped; the device is still recoverable from download mode".
+  "flashing stopped partway: the device may not start until the install is
+  run again, from download mode". Nothing records how far a stopped run
+  got: the next one starts over.
+
+What was written is read back before the restart (stage `verify`,
+"Checking the installation", progress label `Checking {partition}` with a
+bar of its own):
+- Which partitions: the recipe's `read_back`, as far as the mode writes
+  them. For the RG Cube those are boot, init_boot, vendor_boot, dtb, dtbo
+  and every vbmeta, both slots: 388 MB in a full install, 216 MB in an
+  update. Not `super` (reading it takes as long as writing it), nor the
+  bootloaders (splloader, uboot, sml, trustos, teecfg): nobody has seen
+  whether those read back exactly as sent.
+- With something to read back, the command line has `ask` before `reset`, a
+  command of `installer/tools/spd_dump.patch`: `Answer "yes" to go on, or
+  say what to do instead:`. "yes" runs the rest of the command line, any
+  other line is commands to run in its place, and no answer (stdin closed)
+  ends `spd_dump` with the device still in its loader. So the engine
+  decides after looking, over the same connection: a second `spd_dump` run
+  would need the device in download mode again.
+- At the first `ask` everything is written and erased. The engine answers
+  with a `read_part` for each partition, into this run's backup folder, and
+  `ask reset`. At the next one it compares each with its PAC entry's sha256
+  and deletes it. All the same: "yes", and the device restarts.
+- One that differs is written again, from the file on this computer (whose
+  sha256 is checked again first), read back and compared, once. If it still
+  differs, the command fails with `install_not_verified` naming it, and the
+  device isn't restarted.
+- One that can't be read isn't called wrong: a `warn` log says so,
+  `verified` is false and the device restarts, as before this check
+  existed. The same when there's no room for the copies on the drive (the
+  unpacked images that aren't needed any more are deleted first). Only one
+  that already differed once counts as wrong when it can't be read again.
+- When `spd_dump` ends early in this stage, everything was already written
+  and erased, so the command still ends well, with `restarted` false.
 
 Backups go straight to a new folder per run, `DIR/backup/run-<UTC
 time>/<partition>.img` (the final `backup` field), outside the scratch
 folder, so nothing moves, replaces or deletes them. They are whole
 partitions and are kept even when flashing fails; one of the wrong size gets
 `.incomplete` added (and the command fails). The folder also holds
-`device-partitions.xml` and `device.json` (`device`, `device_name`,
-`partition_table_sha256`, `time`, `mode`, `engine`).
+`device-partitions.xml`, `device.json` (`device`, `device_name`,
+`partition_table_sha256`, `time`, `mode`, `engine`) and, once the backups are
+complete, `SHA256SUMS`.
 
 ### `unlock --device ID --json`
 For devices whose unlock is `automated` (fastboot `flashing unlock` with
@@ -561,31 +709,64 @@ on-device confirmation). For `guided` devices it returns
 `{"type":"result","ok":false,...}` with code `unlock_guided`; the app shows
 `guides.unlock` instead.
 
-### `drivers --device ID [--install] --json`
+### `drivers --device ID [--install | --replace] --json`
 ```json
 {"type":"result","ok":true,"status":"ok|missing|not_required","detail":"…"}
 ```
 `detail` is translated.
 - Windows: `ok` when, for every download-mode ID of the device, Windows'
   published driver packages (`INF\oem*.inf`) include Unisoc's driver
-  (`AddService=sprdvcom`) or a WinUSB package; `missing` otherwise.
+  (`AddService=sprdvcom`) or a WinUSB package; `missing` otherwise. That a
+  driver is there doesn't say Windows gives it to the device: `flash` finds
+  out when the device connects.
   `--install` installs the bundled Unisoc driver package
   (`tools/unisoc-driver`, from GammaOS's UnisocTools; signed by
   Microsoft) behind one UAC prompt: an elevated, hidden Windows PowerShell
   (by absolute path) copies its files into a fresh administrators-only
   folder under ProgramData, checks each file's sha256, installs it with
-  `pnputil /add-driver … /install` (exit codes 3010 and 259 count as
-  installed) and removes the folder; afterwards every ID must be covered.
+  `pnputil /add-driver … /install` (exit codes 3010, with a warning that
+  Windows wants a restart, and 259 count as installed) and removes the
+  folder; afterwards every ID must be covered.
   The ProgramData folder must be a plain folder owned by Administrators or
-  SYSTEM: an existing one is never taken over (exit code 6). `flash` does
-  the same in its `driver` stage when needed.
-- Linux: `ok` when the engine runs as root or a udev rule in
-  `/etc/udev/rules.d`, `/usr/lib/udev/rules.d` or `/lib/udev/rules.d`
-  matches each ID (vendor and product on one line); `missing` otherwise.
+  SYSTEM: an existing one is never taken over (exit code 20006; the
+  script's own codes start at 20001, any other is pnputil's). It also runs
+  when a driver is there already, to repair one. `flash` does the same in
+  its `driver` stage, but only when `missing`.
+- Windows, another maker's driver: it is only replaced after the user's yes.
+  Both `--install` and `flash` end with `other_driver`, with nothing
+  installed, when a published package of another maker names a download-mode
+  ID that has neither Unisoc's driver nor WinUSB; `flash` also does when
+  `spd_dump` finds such a driver on the device, whatever else is installed.
+  The hint names the driver and says how to go back to it.
+  `--replace` is the yes. It streams the `driver` stage and starts an
+  elevated script like `--install`'s (one UAC prompt, the same checked copy
+  of the package). Windows only takes a driver over another one while the
+  device is connected, and download mode is too short for a UAC prompt, so
+  the `enter_download_mode` prompt comes once the UAC prompt was accepted:
+  the script then waits up to 5 minutes for the device (and stops when the
+  engine ends) and gives it Unisoc's driver
+  (`UpdateDriverForPlugAndPlayDevices`). `device_not_found` when it never
+  came, `tool_failed` when it was declined or Windows refused. The other
+  package isn't removed. Windows may keep the choice for that USB port only,
+  so the app says to use the same one. Other hosts have nothing to replace.
+- Linux: `ok` when the engine runs as root, or a udev rule in
+  `/etc/udev/rules.d`, `/run/udev/rules.d` or the `udev/rules.d` folders of
+  `/usr/local/lib`, `/usr/lib` and `/lib` (a file hides those of the same
+  name in later folders) matches each ID and gives this user access: the
+  `uaccess` tag (in a file before `73-seat-late.rules`, with a login
+  manager running), a mode for everyone, or a group the user is in. The tag
+  gives access to whoever sits at the computer. A remote session (SSH) gets
+  none from it, and the installer sets nothing up for one: install at the
+  computer the device is plugged into. A
+  connected device the user can't open is `missing` whatever the rules
+  say, and so is a rule whose conditions the engine doesn't know.
   `--install` writes `/etc/udev/rules.d/70-thimsy-installer.rules`
-  (`TAG+="uaccess"` for each ID) and reloads udev through `pkexec` (one
-  password prompt). `flash` only warns (in a `log`) when it's missing.
-- macOS and other hosts: `not_required`.
+  (`TAG+="uaccess"` for each ID; other lines in the file stay) and reloads
+  udev through `pkexec` (one password prompt; as root, none), also when a
+  rule seems to be there. `flash` only warns (in a `log`) when it's missing.
+- macOS and other hosts, and a device the catalog has no such USB ID for
+  (Windows: a download-mode ID; Linux: any): `not_required`, and `--install`
+  does nothing.
 
 A failed `drivers` ends with the current state:
 ```json
@@ -595,25 +776,43 @@ A failed `drivers` ends with the current state:
 (`status`/`detail` are left out only when the device itself is unknown.)
 
 ## Error codes
-`device_not_found`, `wrong_device`, `full_install_needed`, `download_failed`,
-`hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
-`unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
-`bad_input`, `bad_package`, `internal`, `drive_protected`, `drive_too_small`,
-`drive_changed`, `write_failed`, `verify_failed`, `preseed_exists`.
+`device_not_found`, `wrong_device`, `more_than_one_device`,
+`install_not_verified`, `other_driver`, `full_install_needed`,
+`download_failed`, `hash_mismatch`, `not_enough_space`, `newer_package`,
+`busy`, `tool_missing`, `tool_failed`, `unsupported_host`,
+`profile_unavailable`, `unlock_guided`,
+`cancelled`, `bad_input`, `bad_package`, `internal`, `drive_protected`,
+`drive_too_small`, `drive_changed`, `write_failed`, `verify_failed`,
+`preseed_exists`.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.
 - `wrong_device`: the connected device's partition table doesn't match the
   firmware; nothing was written.
+- `more_than_one_device`: two or more devices are in download mode; nothing
+  was written. The hint says to unplug the others.
+- `install_not_verified`: everything was written, but a partition the device
+  starts from doesn't read back as written, also after writing it again.
+  The device wasn't restarted and is still in its loader. The hint names the
+  partition and says to keep the device connected and not to restart it yet.
+- `other_driver` (Windows): another maker's driver has the device's download
+  mode; nothing was written or replaced. The hint names it and says how to go
+  back to it. Ask, then `drivers --replace`.
 - `full_install_needed`: `flash --mode update` on a device that doesn't run
   the matching base; nothing was written. Offer `--mode full`.
+- `newer_package` (`build`): the server has a newer Thimsy package than the
+  one an earlier build downloaded; nothing was downloaded or changed. Not a
+  failure but a question; the hint says how large the download is. Ask, then
+  `build --package newest` or `build --package cached`.
 - `busy`: another build, flash or clean is using the workspace (its
   `.thimsy.lock`); nothing was done. Wait, or use another workspace.
-- `not_enough_space`: the workspace drive is too full.
+- `not_enough_space`: the workspace drive is too full, or (`storage`) the
+  card is; nothing was written to the card.
 - `bad_input`: the command line asked for something this version can't do
   (e.g. `build --set`), picked package parts with one missing, a folder with
-  two packages, a `clean --path` that isn't a cleanable item, or a
-  workspace on a FAT32 drive or one whose free space can't be checked.
+  two packages, a `clean --path` that isn't a cleanable item or comes with a
+  kind, or a workspace on a FAT32 drive or one whose free space can't be
+  checked.
 - `bad_package`: the Thimsy package (picked, found or downloaded) can't be
   used: it isn't one (not a tar, cut short, no `pack.json`, a malformed
   manifest), it's for another device, profile or official firmware, or it
@@ -626,19 +825,24 @@ A failed `drivers` ends with the current state:
 - `cancelled`: the app went away before the first write was confirmed.
 - `drive_protected` (`sdcard-write`): the chosen drive may not be written
   -- a system disk, a partition, a fixed internal disk, a drive in use
-  (mounted, swap, dm/md/LVM), read-only, not 512-byte sectors, a file, or
-  one that could not be opened (no permission; the message says why).
+  (mounted, swap, dm/md/LVM, or held by anything else the kernel knows of),
+  read-only, not 512-byte sectors, a file, or one that could not be opened
+  or read (no permission, no card in it; the message says why).
   Nothing was written.
 - `drive_too_small` (`sdcard-write`): the card is smaller than the device's
   `min_card_bytes`, than the image, or leaves under 64 MiB for the games
   drive. Nothing was written.
 - `drive_changed` (`sdcard-write`): the drive is not the size the user
-  confirmed, or it changed (size, serial or node) between the check and the
+  confirmed, or it changed (size, serial, sequence number or node) between the check and the
   write. Nothing was written.
-- `write_failed` (`sdcard-write`): writing the card failed part way. The
-  card was erased: its old partition table is gone and it holds no new one
-  (the image's is written last), so it is neither the old card nor a
-  half-bootable one. Write it again, or try another card.
+- `write_failed` (`sdcard-write`, `preseed`): writing the card failed part way, or the
+  image file changed while it was being written. The card was erased: its
+  old partition table is gone and it holds no new one (the image's is
+  written last), so it is neither the old card nor a half-bootable one.
+  Check and write it again, or try another card.
+  From `preseed`: `thimsy/install.json` could not be saved (this user may
+  not write there, or the data partition is full or read-only; the message
+  says why). Nothing was erased, and a file already there is as it was.
 - `verify_failed` (`sdcard-write`): the card did not read back as written
   (a read error, a lost backup GPT, a sector that differs, or its cache
   could not be dropped first). The card was erased and written; the card
@@ -647,7 +851,7 @@ A failed `drivers` ends with the current state:
   `thimsy/install.json`; it was kept. The one refusal `--force` answers, so
   offer replacing for this code only.
 
-### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--confirm-serial SERIAL] [--dry-run] --json`
+### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--confirm-serial SERIAL] [--confirm-seq SEQ] [--dry-run] --json`
 Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
 streams the disk image onto the whole drive -- the card's old partition
 tables are zeroed first and the image's first MiB (its MBR and GPT) is
@@ -662,11 +866,16 @@ run's result carries `drive_serial` (the card's CID, the drive's serial
 or WWID, or `null` where the host reports none); the write repeats it as
 `--confirm-serial` (empty when the check reported `null`), so a same-size
 card swapped in at the same path between check and write is
-`drive_changed` before anything is erased. Where no serial is reported
-(some USB readers show only the reader), that swap cannot be told apart;
-the path and size binding still applies. The check always hashes the
-image it checked and reports that hash as `image_sha256`, pinned or
-not; the app repeats it as `--expect-sha256`, so an image file swapped
+`drive_changed` before anything is erased (looked at once more after the
+image is hashed, right before the first erase). A USB reader reports no
+serial, or its own for every card, so the check also reports `drive_seq`:
+the kernel's `diskseq`, a new number whenever a card is put in, or `null` on
+a kernel without it. The write repeats it as `--confirm-seq` (empty for
+`null`), and a card swapped in the same reader is `drive_changed` too, as is
+the same card taken out and put back: check it again. Without that number
+such a swap cannot be told apart; the path and size binding still applies.
+The check always hashes the image it checked and reports that hash as
+`image_sha256`, pinned or not; the app repeats it as `--expect-sha256`, so an image file swapped
 since the check is refused too. System
 disks, partitions, fixed internal disks (eMMC included) and drives with
 anything mounted, in swap or held by dm/md/LVM are `drive_protected`; a card
@@ -675,8 +884,10 @@ Real-card writing is Linux-host only for now; other hosts answer
 `unsupported_host` until their drive enumeration and elevation land
 (a target that is neither a regular file nor a block device -- a
 folder, say -- is `drive_protected` on every host).
-An old library's complete exFAT where the games drive goes is re-adopted
-(basic data, its own extent), never formatted, as D60firstboot does.
+An old library where the games drive goes is re-adopted as basic data and
+never formatted, by D60firstboot's own tests: a complete exFAT at its own
+extent, a FAT or ext2/3/4 (the player formatted the drive on a PC) up to
+the card's last usable sector. NTFS is not one: Thimsy cannot mount it.
 When the catalog sets `linux.image_sha256`, or the caller passes
 `--expect-sha256` (the two must agree), the image must hash to it before
 the card is touched: a mismatch is `hash_mismatch` and nothing is erased.
@@ -684,10 +895,10 @@ Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_
 (`--dry-run` runs every pre-write check, the hash included, and reports
 `games_bytes` and the checked image's `image_sha256` (always: the hash
 of the image it checked, whether or not one was pinned) with
-`"dry_run":true`, plus `drive_serial`, `games_adopted`
+`"dry_run":true`, plus `drive_serial`, `drive_seq`, `games_adopted`
 and `bl31_swap_required`, so the app can warn about all three before
-anything is erased; `games_bytes` is the adopted library's extent when
-one is kept). Stages: `check_image` (the dry run, and a write with an
+anything is erased; `games_bytes` is the size of the adopted library's
+entry when one is kept). Stages: `check_image` (the dry run, and a write with an
 expected hash),
 `write_card`, then `verify_card`. A device
 whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
@@ -722,23 +933,34 @@ over without a word. Result carries `root_id` (an opaque identity token for the 
 root: device/inode plus the volume UUID/partition UUID on Linux
 where udev publishes them -- for FAT/exFAT the UUID is the volume
 serial; `statfs` f_fsid is only the block device number there, so it
-is not used -- volume serial on Windows, or `null`), `folders_made`,
+is not used -- and the volume's UUID on macOS where it reports one;
+the volume serial on Windows; or `null`, as for a Windows volume whose
+serial is 0), `folders_made`,
 `copied`, `kept_identical`, `kept_changed`, `failed`, `unplaced`. A file
 that could not be copied (it can't be read, or the card is full, faulty or
 failed its read-back) is in `failed`, with a `warn` that says why, and the
 rest still goes on: `ok` stays `true`, so a caller must read `failed`
-before it says the card is ready. The real run
+before it says the card is ready. A file over 4 GB for a FAT32 card is
+`failed` before it is read, in the preview too. When the files that are not
+on the card yet need more than its free space, the preview and the real run
+are `not_enough_space` and nothing is written. A `.thimsy-installer.json`
+that can't be read or understood is `bad_input`, and is kept. The real run
 repeats the preview's `root_id` as `--confirm-root-id` (empty when
 the preview reported `null`), so a different card mounted at the same
 path between preview and Prepare is `drive_changed` before anything
 is written, where a volume identity is obtainable; where none is,
 the token binds the device and root inode only and a same-reader
-swap may go undetected. Formatting a blank drive
+swap may go undetected. The identity is checked again before each file,
+and once more after a file was hashed, right before it is copied:
+a card taken out mid-run is `drive_changed` too, in a preview as well, and
+nothing more is written at that path. Formatting a blank drive
 (GPT + exFAT) is not in this slice: format with the OS, or let the
 device's first boot do it, then run `storage`.
 `--root` is a mounted card's folder or drive root (`/media/…/CARD`, `E:\`);
-this computer's system root (`/`, the system drive's root on Windows) is
-`bad_input`. Stages: `storage_layout`, then `storage_copy` once for each of
+this computer's system root (`/`, the system drive's root on Windows), the
+user's home folder and a folder that holds either (`/home`, `C:\Users`) are
+`bad_input`, and so is every root where Windows does not name its system
+drive. Stages: `storage_layout`, then `storage_copy` once for each of
 pack-ins, ROMs and BIOS that was given; progress counts the files of each.
 Each copy is read back from the card before it replaces anything
 (a copy that does not match is `failed`, and a file already there stays as
@@ -752,10 +974,12 @@ profile the first-boot wizard is to preselect (A65/D12; the wizard does
 not read it yet, TODO.md D9b), as bare keys
 `{"device":…,"installer":…,"profile":…}` and nothing else: thimsy-prop
 prefixes each key with `ro.thimsy.install.` (G1a-12). The profile must be one the device's `linux.profiles` offers.
-An existing different file is kept unless `--force` (`preseed_exists`; the same device and
+An existing different file (one that is not UTF-8 text too) is kept
+unless `--force` (`preseed_exists`; the same device and
 profile from an older installer is a no-op); `--force` overrides neither
-links nor a `thimsy/device.json` naming another device, or one that does
-not parse or names no device (`bad_input`).
+links nor a `thimsy/device.json` naming another device, or one that
+can't be read, does not parse or names no device (`bad_input`). A save
+that fails is `write_failed`.
 Result: `{"ok":true,"path":…,"profile":…}`; an unoffered profile is
 `profile_unavailable`. Wi-Fi and time zone are not preseeded (no
 decision collects them in the installer).
@@ -770,12 +994,18 @@ with its BL31 images replaced by SRC's (decision 18) — SRC is a BL31
 ELF, a FIT read from the unit, or an extract directory; a BL3X trust
 image and a signed FIT are refused. Each BL31 image of a FIT source must
 carry at least one hash node, and every hash must verify (a bad read of
-the unit must not be blessed with fresh hashes); an extract directory
+the unit must not be blessed with fresh hashes), and the source's default
+configuration must load every one of them; an extract directory
 must record `source_kind` `fit` or `extract` with
 `source_hashes_verified` true, or `elf` with false, and is otherwise
 refused (re-extract it with `bl31_fit.py extract`). The release FIT
 itself may have BL31 images without hash nodes: the new images follow
-the template, and the read-back compares their bytes.
+the template, and the read-back compares their bytes. A FIT is also refused
+when it has an image whose data is both inside and outside it, a property,
+image or configuration there twice, no configuration, a default
+configuration that names a missing image, or a BL31 image named by anything
+but `firmware` and `loadables`; and a BL31 is refused that would be loaded
+over an image the default configuration loads.
 `--bl31` and `--out` go together (`bad_input` alone). The result must fit the 8 MiB
 uboot partition; `--out` may not overwrite the FIT, the source, or a
 file inside an extract source. Result:

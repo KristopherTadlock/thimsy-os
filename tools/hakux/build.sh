@@ -26,7 +26,8 @@
 # KEY_PROPERTIES=<file in the checkout> (hakuX's key.properties format:
 # storeFile, storePassword, keyAlias, keyPassword; a relative storeFile is
 # next to that file) signs the release with that key instead, as
-# hakuX-<version>-<commit>-thimsy<N>.apk. Keep the key outside tools/hakux,
+# hakuX-<version>-<commit>-thimsy<N>.apk; it must be Thimsy's hakuX key
+# (HAKUX_CERT), or the build stops. Keep the key outside tools/hakux,
 # which the source tarball packs (the build refuses one there), for example in
 # keys/; .gitignore keeps key.properties and keystores out of git, and the copy
 # the build makes is deleted when it ends.
@@ -38,6 +39,10 @@ HAKUX_REPO=https://github.com/rfandango/hakuX.git
 HAKUX_COMMIT=a7cdb5a975e31730d488c47f6f10440b16c1e6f4
 # Bump when the patch set changes, so each build has its own file name.
 THIMSY_BUILD=2
+# The certificate (SHA-256) of Thimsy's own hakuX release key (README, "hakuX from
+# source"). Android updates an installed hakuX only from an APK signed with the same
+# key; with another one the player has to uninstall it, which deletes the saves.
+HAKUX_CERT=589739e3c8c0e58cd57d8a27ce18abe781d32cdfc2d3ca05ff289210fe9752a1
 # path in NC_DEPS, repository, commit (the tag or revision hakuX names), as
 # the mirrored APK's -build-manifest.json has them: nv2a_vsh_cpu is
 # xemu's 1115255, as hakuX's 561fe80 is in no published repository.
@@ -83,6 +88,8 @@ mkdir -p "$WORK" "$NC_DEPS" "$OUT"
 # The signing key's passwords never stay in the hakuX checkout.
 trap 'rm -f "$SRC/android/key.properties"' EXIT
 if [[ -n "${KEY_PROPERTIES:-}" ]]; then
+  # Now, not once everything is built.
+  [[ -f "$KEY_PROPERTIES" ]] || { echo "KEY_PROPERTIES: no file $KEY_PROPERTIES" >&2; exit 1; }
   case "$(realpath "$KEY_PROPERTIES")/" in
     "$HERE"/*) echo "KEY_PROPERTIES: keep the key outside tools/hakux, which the source tarball packs" >&2; exit 1 ;;
   esac
@@ -209,13 +216,21 @@ fi
 (cd "$SRC/android" && ./gradlew --no-daemon -q assembleRelease)
 rm -f "$SRC/android/key.properties"
 apks="$SRC/android/app/build/outputs/apk/release"
+bt="$ANDROID_HOME/build-tools/36.1.0"
 rm -f "$OUT"/hakuX-*.apk
 if [[ -n "${KEY_PROPERTIES:-}" ]]; then
+  # Only Thimsy's key gives an APK the name Thimsy ships.
+  "$bt/apksigner" verify --print-certs "$apks/app-release.apk" > "$WORK/certs.txt"
+  if ! grep -q "certificate SHA-256 digest: $HAKUX_CERT\$" "$WORK/certs.txt"; then
+    echo "the APK was signed with another key than Thimsy's hakuX key ($HAKUX_CERT), so Android would not" \
+      "update an installed hakuX from it: not kept. KEY_PROPERTIES names the wrong key:" >&2
+    grep "certificate SHA-256 digest" "$WORK/certs.txt" >&2 || true
+    exit 1
+  fi
   cp "$apks/app-release.apk" "$OUT/$name.apk"
 else
   cp "$apks/app-release-unsigned.apk" "$OUT/$name-unsigned.apk"
   # A copy signed with a throwaway key, to install on a test device.
-  bt="$ANDROID_HOME/build-tools/36.1.0"
   ks="$WORK/testkey.jks"
   [[ -f "$ks" ]] || keytool -genkeypair -keystore "$ks" -storepass testkey -alias testkey \
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=hakuX test build (not for release)" > /dev/null 2>&1

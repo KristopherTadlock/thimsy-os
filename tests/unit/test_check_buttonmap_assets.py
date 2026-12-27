@@ -1,6 +1,9 @@
 """check_buttonmap_assets.py: the system image carries the files Nano's button map reads."""
 import json
+import math
 import os
+import re
+from unittest import mock
 
 from tests import util
 from tests.unit import test_nano_units as units
@@ -78,6 +81,15 @@ class Missing(util.TestCase):
         self.assertEqual(["LICENSE.fbneo.txt", "fbneo.tsv", "mame.tsv", "mame2003_plus.tsv"], cba.arcade_tables())
         self.assertEqual([], cba.arcade_tables(self.path("none")))
 
+    def test_arcade_tables_are_what_the_mod_installs(self):
+        """By 51-buttonmap-arcade.sh's own patterns: a licence with a hyphen in its core's name is looked for in
+        the image, and a hidden file (which bash's * does not match) is not."""
+        for name in ("a.tsv", ".a.tsv", "LICENSE.my-core.txt", "README.md"):
+            self.write("arcade/" + name, "x")
+        self.assertEqual(["LICENSE.my-core.txt", "a.tsv"], cba.arcade_tables(self.path("arcade")))
+        mod = util.slurp(os.path.join(util.ROOT, "mods", "51-buttonmap-arcade.sh"), text=True)
+        self.assertEqual(list(cba.ARCADE_FILES), re.findall(r'^\w+=\("\$SRC"/(\S+)\)$', mod, re.M))
+
     def test_fbneo_licence_missing_from_the_image(self):
         listings = full()
         listings[AR] = {"fbneo.tsv": 10, "mame.tsv": 10, "mame2003_plus.tsv": 10}
@@ -98,25 +110,46 @@ class Missing(util.TestCase):
         # Without --arcade they are not asked for.
         self.assertEqual([], cba.missing(full(), CATALOG))
 
-    def test_aosp_tree(self):
-        """The files the gammaos-nano prebuilts install (AOSP=<tree>, default ~/gammaos-src)."""
-        src = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb")
-        if not os.path.isdir(src):
-            self.skipTest("no AOSP tree at %s" % util.AOSP)
-        listings = {BM: {n: 1 for n in os.listdir(os.path.join(src, "buttonmap"))},
-                    CT: {n: 1 for n in os.listdir(os.path.join(src, "controllers"))},
-                    CT + "/svg": {n: 1 for n in os.listdir(os.path.join(src, "controllers/svg"))}}
+    def test_arcade_panels_are_nanos(self):
+        """ARCADE_PANELS names every drawing Nano's drawingFor can give a game: a class added there without
+        its drawing would otherwise pass the image check, and its games keep the general arcade panel."""
+        text = units.nano_sources(["NanoButtonMapArcade.cpp"], util.thimsy_patch(text=True))[0]
+        if text is None:
+            self.skipTest("the patch has no NanoButtonMapArcade.cpp")
+        body = re.search(r"^std::string drawingFor\(.*?^}$", text, re.M | re.S).group(0)
+        panels = {drawing for drawing in re.findall(r'\{"\w+", *"(\w*)"\}', body) if drawing}
+        many, last = re.search(r'if \(game\.buttons >= (\d+)\) return "(\w+)";', body).groups()
+        self.assertIn('return "arcade" + std::to_string(std::max(1, game.buttons));', body)
+        panels |= {last} | {"arcade%d" % n for n in range(1, int(many))}
+        self.assertEqual(sorted(panels), sorted(cba.ARCADE_PANELS))
+
+    def test_shipped_files(self):
+        """The files the gammaos-nano prebuilts install, from nano/ (else the AOSP tree): the image check's
+        own lists and the shipped controllers.json, arcade panels included, ask for nothing else."""
+        for src in (os.path.join(util.ROOT, "nano/ps3xmb"),
+                    os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb")):
+            if os.path.isdir(src):
+                break
+        else:
+            self.skipTest("no nano/ and no AOSP tree at %s" % util.AOSP)
+
+        def files(folder):
+            with os.scandir(os.path.join(src, folder)) as entries:
+                return {e.name: e.stat().st_size for e in entries if e.is_file() and e.stat().st_size}
+        listings = {BM: files("buttonmap"), CT: files("controllers"), CT + "/svg": files("controllers/svg")}
         catalog = util.slurp(os.path.join(src, "controllers/controllers.json"), text=True)
-        self.assertEqual([], cba.missing(listings, catalog))
+        self.assertEqual([], cba.missing(listings, catalog, (), cba.ARCADE_PANELS))
 
 
-class Image(util.TestCase):
-    def setUp(self):
-        super().setUp()
-        self.bin = util.need(self, "mke2fs", "debugfs")
-        self.env = {"PATH": os.pathsep.join(self.bin + [os.environ["PATH"]])}
+class Folder(util.TestCase):
+    """The check of a folder that becomes the image's /system/etc, as linux/build.sh runs it. Image runs the
+    same cases on an ext4 image."""
+    env = None
 
-    def image(self, skip=(), empty=(), shared_blocks=False, arcade=(), panels=False):
+    def image(self, **what):
+        return os.path.join(self.root(**what), "system", "etc")
+
+    def root(self, skip=(), empty=(), arcade=(), panels=False):
         root = self.path("root")
         util.rmtree(root)
         os.makedirs(os.path.join(root, "system/bin"))
@@ -133,49 +166,39 @@ class Image(util.TestCase):
         for path, text in files.items():
             if path not in skip:
                 self.write("root" + path, "" if path in empty else text)
-        img = self.path("system.img")
-        self.assertOk(util.run(["mke2fs", "-q", "-F", "-t", "ext4", "-O", "^metadata_csum", "-d", root, img, "4M"],
-                               env=self.env))
-        if shared_blocks:
-            # As in test_check_charger_rc: the source build's read-only ext4 with shared blocks.
-            with open(img, "r+b") as f:
-                f.seek(1024 + 0x64)
-                ro_compat = int.from_bytes(f.read(4), "little") | 0x4000
-                f.seek(1024 + 0x64)
-                f.write(ro_compat.to_bytes(4, "little"))
-        return img
+        return root
 
     def check(self, *args):
         return util.run_script("check_buttonmap_assets", *args, env=self.env)
+
+    def lacks(self, proc, *lines):
+        """The check failed and named LINES, nothing else."""
+        self.assertFails(proc, "lacks the button map's files")
+        self.assertEqual(list(lines), [line.strip() for line in proc.stderr.splitlines()[1:]])
 
     def test_good(self):
         proc = self.assertOk(self.check(self.image()))
         self.assertIn("the system image has the button map's files", proc.stdout)
 
-    def test_shared_blocks(self):
-        self.assertOk(self.check(self.image(shared_blocks=True)))
-        self.assertFails(self.check(self.image(skip={BM + "/browser.json"}, shared_blocks=True)),
-                         BM + "/browser.json")
-
     def test_no_pads(self):
         """The RG Cube would be taken for a standard pad."""
-        self.assertFails(self.check(self.image(skip={BM + "/pads.json"})), "lacks the button map's files",
-                         BM + "/pads.json")
+        self.lacks(self.check(self.image(skip={BM + "/pads.json"})), BM + "/pads.json")
 
     def test_empty_file(self):
-        self.assertFails(self.check(self.image(empty={BM + "/retropad.json"})), BM + "/retropad.json")
+        self.lacks(self.check(self.image(empty={BM + "/retropad.json"})), BM + "/retropad.json")
 
     def test_no_drawing(self):
-        self.assertFails(self.check(self.image(skip={CT + "/svg/snes.svg"})), CT + "/svg/snes.svg")
+        self.lacks(self.check(self.image(skip={CT + "/svg/snes.svg"})), CT + "/svg/snes.svg")
 
     def test_no_controllers(self):
         proc = self.check(self.image(skip={CT + "/controllers.json", CT + "/svg/nes.svg", CT + "/svg/snes.svg"}))
-        self.assertFails(proc, CT + "/controllers.json")
+        self.lacks(proc, CT + "/controllers.json")
 
-    def test_not_ext4(self):
-        """A sparse or EROFS image: debugfs exits 0 here too, and the reason is passed on."""
-        img = self.write("system.img", b"\0" * 65536)
-        self.assertFails(self.check(img), "debugfs could not read", "Bad magic number")
+    def test_a_drawing_in_another_folder(self):
+        """The check looks where controllers.json points, not in svg/ only."""
+        catalog = json.dumps({"drawings": {"nes": {"file": "svg/nes.svg"}, "pad": {"file": "more/pad.svg"}}})
+        with mock.patch.dict(globals(), CATALOG=catalog):
+            self.lacks(self.check(self.image()), CT + "/more/pad.svg")
 
     def test_arcade(self):
         """build.sh's check of the image the mods made: the arcade tables 51-buttonmap-arcade.sh installs."""
@@ -193,6 +216,37 @@ class Image(util.TestCase):
     def test_usage(self):
         self.assertFails(self.check(), "check_buttonmap_assets.py [--arcade] SYSTEM_IMG")
         self.assertFails(self.check("--arcade"), "check_buttonmap_assets.py [--arcade] SYSTEM_IMG")
+
+
+class Image(Folder):
+    def setUp(self):
+        super().setUp()
+        self.bin = util.need(self, "mke2fs", "debugfs")
+        self.env = {"PATH": os.pathsep.join(self.bin + [os.environ["PATH"]])}
+
+    def image(self, shared_blocks=False, **what):
+        root = self.root(**what)
+        img = self.path("system.img")
+        self.assertOk(util.run(["mke2fs", "-q", "-F", "-t", "ext4", "-O", "^metadata_csum", "-d", root, img, "4M"],
+                               env=self.env))
+        if shared_blocks:
+            # As in test_check_charger_rc: the source build's read-only ext4 with shared blocks.
+            with open(img, "r+b") as f:
+                f.seek(1024 + 0x64)
+                ro_compat = int.from_bytes(f.read(4), "little") | 0x4000
+                f.seek(1024 + 0x64)
+                f.write(ro_compat.to_bytes(4, "little"))
+        return img
+
+    def test_shared_blocks(self):
+        self.assertOk(self.check(self.image(shared_blocks=True)))
+        self.assertFails(self.check(self.image(skip={BM + "/browser.json"}, shared_blocks=True)),
+                         BM + "/browser.json")
+
+    def test_not_ext4(self):
+        """A sparse or EROFS image: debugfs exits 0 here too, and the reason is passed on."""
+        img = self.write("system.img", b"\0" * 65536)
+        self.assertFails(self.check(img), "debugfs could not read", "Bad magic number")
 
 
 class Build(util.TestCase):
@@ -257,6 +311,16 @@ class Callouts(util.TestCase):
         self.assertIn("the chips of btn-a and btn-b overlap", cba.placed_problems(d, piled, [], 1.0, False))
         self.assertEqual([], cba.placed_problems(d, [chip(a, 1040, 85), chip(b, 1040, 285)], [], 1.0, False))
 
+    def test_chips_in_the_way(self):
+        """A leader through another control's chip, and a chip on top of a control, are reported."""
+        d = drawing([("btn-a", 600, 200, 20, "e", (1040, 200), "button"),
+                     ("btn-b", 900, 400, 20, "e", (1040, 400), "button")])
+        a, b = d["anchors"]
+        bad = cba.placed_problems(d, [chip(a, 1040, 185), chip(b, 800, 185)], [], 1.0, False)
+        self.assertIn("the leader of btn-a runs through the chip of btn-b", bad)
+        bad = cba.placed_problems(d, [chip(a, 870, 385)], [], 1.0, False)
+        self.assertIn("the chip of btn-a covers btn-b", bad)
+
     def test_leader_over_a_control(self):
         """A line across another button reads as pointing at it: through its middle always, through the
         rest of its circle without labels (review 2026-12-16: half the radius let Y's line cut X), a
@@ -319,6 +383,64 @@ class Callouts(util.TestCase):
         self.assertLessEqual(max(l.y + l.ch for l in labs), 500)
         self.assertEqual(sorted(labs, key=lambda l: l.a["y"]), sorted(labs, key=lambda l: l.y))
 
+    def settled(self, d, tops, origin=(0.0, 0.0), labelled=False, band=(-100, 0, 1300, 500)):
+        """The tops settle gives the 60x30 chips of drawing D's first controls, east of it with their tops at
+        TOPS."""
+        labs = [cba.Lab(a, a["id"], 60, 30, 2) for a, _ in zip(d["anchors"], tops)]
+        chips = [(1040, t, 60, 30) for t in tops]
+        box = [math.floor(v + 0.5) for v in origin]
+        return [c[1] for c in cba.settle(labs, chips, d, 1.0, origin, box, band, 3, labelled)]
+
+    def beside(self, gap, kind="button", over=()):
+        """A control whose line runs level at 200 from a chip at 185, another whose circle ends GAP px under
+        that line (1 px is the line's own), and the controls OVER."""
+        return drawing([("own", 600, 200, 30, "e", (1040, 200), kind),
+                        ("other", 800, 200 + 30 + gap, 30, "e", (1040, 260), kind)] + list(over))
+
+    def test_settle_moves_a_chip_off_a_control(self):
+        """A line half a pixel too near a control: its chip moves the pixel or two that clears it; one that
+        passes it stays where it is."""
+        self.assertEqual([185], self.settled(self.beside(1.2), [185]))
+        self.assertEqual([184], self.settled(self.beside(0.7), [185]))
+        self.assertEqual([183], self.settled(self.beside(0.2), [185]))
+        self.assertEqual([185], self.settled(self.beside(-5), [185]))   # two pixels do not mend it: left alone
+
+    def test_settle_sees_the_rounding(self):
+        """The line passes the control where the layout has it, and runs over it where the drawing stands."""
+        d = self.beside(1.2)
+        # The drawing half a pixel up by the rounding, the chip and its line not.
+        self.assertEqual([184], self.settled(d, [185], origin=(0.0, 0.49)))
+
+    def test_settle_takes_the_neighbours_along(self):
+        """The chips in the way move with it and keep their gap; those with room stay."""
+        far = ("far", 950, 60, 5, "e", (1040, 60), "button")
+        near = ("near", 950, 160, 5, "e", (1040, 160), "button")
+        d = self.beside(0.7)
+        d["anchors"] = [d["anchors"][0]] + drawing([near, far])["anchors"] + [d["anchors"][1]]
+        self.assertEqual([184, 151, 45], self.settled(d, [185, 152, 45]))
+        self.assertEqual([184, 150, 45], self.settled(d, [185, 150, 45]))
+
+    def test_settle_keeps_to_the_room(self):
+        """A chip at the end of the drawing's room is not moved out of it."""
+        self.assertEqual([185], self.settled(self.beside(0.7), [185], band=(-100, 185, 1300, 300)))
+
+    def test_settle_counts_as_the_rules_do(self):
+        """With labels only a control's middle half counts; a keypad key's line may pass one other key."""
+        self.assertEqual([185], self.settled(self.beside(0.7), [185], labelled=True))
+        self.assertEqual([185], self.settled(self.beside(0.7, "key"), [185]))
+        third = ("third", 700, 200 + 30 + 0.7, 30, "e", (1040, 320), "key")
+        self.assertEqual([184], self.settled(self.beside(0.7, "key", [third]), [185]))
+
+    def test_settle_does_not_trade_one_fault_for_another(self):
+        """Off one control and onto another, or across another chip's line: the chip stays."""
+        above = ("above", 800, 200 - 30 - 1.05, 30, "e", (1040, 100), "button")
+        self.assertEqual([185], self.settled(self.beside(0.7, over=[above]), [185]))
+
+    def test_settle_parts_chips_the_rounding_laid_on_each_other(self):
+        d = drawing([("btn-a", 900, 60, 5, "e", (1040, 60), "button"), ("btn-b", 900, 90, 5, "e", (1040, 90), "button")])
+        tops = self.settled(d, [45, 74])
+        self.assertGreaterEqual(tops[1] - tops[0], 30)
+
     def test_chip_label_shortened_to_fit(self):
         self.assertEqual("B", cba.chip_text("B", "", 24, 100, 10))
         self.assertEqual("B \u00b7 Jump", cba.chip_text("B", "Jump", 24, 400, 10))
@@ -353,9 +475,8 @@ class Callouts(util.TestCase):
         readable = ("n3ds", "nds", "wii", "wii_remote", "wii_sideways", "wii_classic", "gamecube", "dualshock",
                     "psp", "n64", "saturn", "dreamcast", "snes", "megadrive", "modern", "xbox", "arcade1",
                     "arcade2", "arcade3", "arcade4", "arcade6", "neogeo")
-        # The Wii Classic's L over ZL with labels on the Cube is an accepted exception of the layout test
-        # (kCalloutExceptions); the Mega Drive's X with labels and the DualShock's Square (a graze in the
-        # layout test, kGrazes) on three monitors are the model's guessed widths (the layout test, with
+        # The Wii Classic's L and the Mega Drive's X with labels, and the DualShock's Square (a graze in the
+        # layout test, kGrazes) on three monitors, are the model's guessed widths (the layout test, with
         # the real font, passes them).
         known = ("wii_classic 720x720 24px labelled: the leader of btn-l runs over btn-zl",
                  "megadrive 720x720 24px labelled: the leader of btn-x runs over dpad-down") + tuple(
@@ -370,8 +491,7 @@ class Callouts(util.TestCase):
         self.assertIn("every drawing's callouts are readable", proc.stdout)
 
     def test_approximate_findings_do_not_fail(self):
-        """A line over a button (a guess, from guessed text widths) is listed and exits 0; crossing
-        leaders fail."""
+        """A line over a button (a guess, from guessed text widths) is listed and exits 0."""
         over = drawing([("btn-y", 600, 200, 30, "e", (1040, 200), "button"),
                         ("btn-a", 800, 200, 30, "w", (-40, 200), "button")])
         proc = util.run_script("check_buttonmap_assets", "--callouts", self.write("o.json", json.dumps(
@@ -379,3 +499,16 @@ class Callouts(util.TestCase):
         self.assertOk(proc)
         self.assertIn("approximate", proc.stdout)
         self.assertIn("the leader of btn-y runs over btn-a", proc.stdout)
+
+    def test_hard_findings_fail(self):
+        """Crossing leaders and overlapping chips exit 1, naming them and not the approximate ones."""
+        path = self.write("c.json", "{}")
+        soft = "x 720x720 24px: the leader of btn-y runs over btn-a"
+        for bad in ("x 720x720 24px: the leaders of btn-a and btn-b cross",
+                    "x 720x720 24px: the chips of btn-a and btn-b overlap"):
+            with mock.patch.object(cba, "callouts", return_value=[soft, bad]), mock.patch("builtins.print"), \
+                    mock.patch("sys.argv", ["check_buttonmap_assets.py", "--callouts", path]), \
+                    self.assertRaises(SystemExit) as end:
+                cba.main()
+            self.assertIn(bad, end.exception.code)
+            self.assertNotIn(soft, end.exception.code)

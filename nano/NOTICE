@@ -18,9 +18,22 @@ This directory also holds parts under other licenses:
 
 - liba52/: liba52 from a52dec 0.7.4 (Aaron Holtzman, Michel Lespinasse and
   contributors), licensed under the GNU General Public License, version 2 or
-  later; liba52/COPYING has the license text. NanoAc3.cpp and NanoAc3.h wrap
-  it. They are built only when AC-3 decoding is enabled (NANO_WITH_AC3=ON on
-  Linux, which the Thimsy Base leaves off).
+  later; liba52/COPYING has the license text. Two of its files are altered;
+  liba52/README.md lists the changes. NanoAc3.cpp and NanoAc3.h wrap
+  it. Android's build always has them; Linux's only when AC-3 decoding is
+  enabled (NANO_WITH_AC3=ON, which the Thimsy Base leaves off).
+
+- NanoDvbSub.cpp and NanoDvbSub.h: the DVB subtitle decoder, translated in
+  part from modules/codec/dvbsub.c of VLC (Copyright (C) 2003 ANEVIA,
+  2003-2009 VLC authors and VideoLAN), under the GNU Lesser General Public
+  License, version 2.1 or later.
 
 - nanosvg/: NanoSVG by Mikko Mononen, under the zlib license (the notice at
-  the top of nanosvg/nanosvg.h and nanosvg/nanosvgrast.h).
+  the top of nanosvg/nanosvg.h and nanosvg/nanosvgrast.h). Both files are
+  altered; nanosvg/README.md lists the changes.
+
+- stb_image.h: stb_image 2.34 by Sean Barrett and contributors, in the public
+  domain or under the MIT license (both texts at the end of the file). It is
+  https://github.com/nothings/stb at commit
+  1da9ade1e66195252114f5da497f244704a6c58d, unchanged (sha256
+  dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020).

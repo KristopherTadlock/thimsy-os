@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Fake build tools for test_post_image.py: fsck.erofs, mkfs.erofs,
-mkfs.ext4, genimage, and stand-ins for tools/fit.py and tools/gpt_check.py.
+mkfs.ext4, genimage, bmaptool, and stand-ins for tools/fit.py and tools/gpt_check.py.
 
     post_image_fake_tool.py NAME ARGS...
 
@@ -9,10 +9,12 @@ writes small files shaped like the real outputs, so the scripts under test
 can be followed end to end without Buildroot:
 
   * a fake EROFS image is 1024 zero bytes, the EROFS magic, then JSON
-    {"files": {path: text}}; mkfs.erofs writes one from a directory and
-    fsck.erofs --extract unpacks one (it refuses to overwrite without
-    --overwrite, as the real one does);
-  * mkfs.ext4 -d writes JSON {"files": ...} and checks the size argument;
+    {"files": {path: text}, "links": {path: target}, "modes": {path: "755"}}
+    ("" is the root folder; every folder has a mode, so an empty one is seen
+    too); mkfs.erofs writes one from a directory and fsck.erofs --extract
+    unpacks one, folders' modes over the ones there as the real one does (it
+    refuses to overwrite without --overwrite, as the real one does);
+  * mkfs.ext4 -d writes the same JSON with the size, and checks that argument;
   * genimage checks every file its --config names is in --inputpath and
     writes the image the cfg names: JSON of the inputs' sizes and digests,
     or, with FAKE_GENIMAGE_GPT=good|basic, a real GPT image in the E.6
@@ -21,8 +23,9 @@ can be followed end to end without Buildroot:
     cfg's size (64 MiB on RK3566) with the start of info.vfat at its place,
     and the 1 MiB tail after it; "basic" adds a second Microsoft basic data
     entry (a vold breach);
+  * bmaptool create writes the image's digest as its map;
   * fit.py build writes cards/<id>/fit/boot.img with the THIMSFIT header;
-  * gpt_check.py exits with $FAKE_GPT_RC (default 0).
+  * gpt_check.py fails for the device $FAKE_GPT_BAD names.
 
 FAKE_FAIL=NAME makes that tool exit 1; FAKE_EROFS_BYTES pads mkfs.erofs's
 output to that size (sparse).
@@ -33,10 +36,12 @@ import hashlib
 import json
 import os
 import re
+import stat
 import struct
 import sys
-from typing import Dict, List
+from typing import Dict, List, Optional
 
+Tree = Dict[str, Dict[str, str]]
 EROFS_MAGIC = struct.pack("<I", 0xE0F5E1E2)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -60,29 +65,37 @@ def native(p: str) -> str:
     return p
 
 
-def tree(src: str) -> Dict[str, str]:
+def tree(src: str) -> Tree:
     files: Dict[str, str] = {}
+    links: Dict[str, str] = {}
+    modes: Dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(src):
-        dirnames.sort()
-        for fn in sorted(filenames):
-            full = os.path.join(dirpath, fn)
+        for full in [dirpath] + [os.path.join(dirpath, n) for n in dirnames + filenames]:
             rel = os.path.relpath(full, src).replace(os.sep, "/")
-            with open(full, "rb") as f:
-                files[rel] = f.read().decode("utf-8", "replace")
-    return files
+            rel = "" if rel == "." else rel
+            if os.path.islink(full):
+                links[rel] = os.readlink(full)
+                continue
+            modes[rel] = "%o" % stat.S_IMODE(os.lstat(full).st_mode)
+            if os.path.isfile(full):
+                with open(full, "rb") as f:
+                    files[rel] = f.read().decode("utf-8", "surrogateescape")
+    return {"files": files, "links": links, "modes": modes}
 
 
-def write_fake_erofs(path: str, files: Dict[str, str]) -> None:
+def write_fake_erofs(path: str, files: Dict[str, str], links: Optional[Dict[str, str]] = None,
+                     modes: Optional[Dict[str, str]] = None) -> None:
+    content = {"files": files, "links": links or {}, "modes": modes or {}}
     with open(path, "wb") as f:
-        f.write(b"\0" * 1024 + EROFS_MAGIC + json.dumps({"files": files}, sort_keys=True).encode())
+        f.write(b"\0" * 1024 + EROFS_MAGIC + json.dumps(content, sort_keys=True).encode())
 
 
-def read_fake_erofs(path: str) -> Dict[str, str]:
+def read_fake_erofs(path: str) -> Tree:
     with open(path, "rb") as f:
         data = f.read()
     if data[1024:1028] != EROFS_MAGIC:
         raise SystemExit("fsck.erofs: %s: not an EROFS image" % path)
-    return json.loads(data[1028:].decode())["files"]
+    return json.loads(data[1028:].decode())
 
 
 def mkfs_erofs(args: List[str]) -> int:
@@ -91,7 +104,7 @@ def mkfs_erofs(args: List[str]) -> int:
         print("mkfs.erofs: want OUT SRC, got %r" % pos, file=sys.stderr)
         return 2
     out, src = native(pos[0]), native(pos[1])
-    write_fake_erofs(out, tree(src))
+    write_fake_erofs(out, **tree(src))
     pad = os.environ.get("FAKE_EROFS_BYTES")
     if pad:
         with open(out, "r+b") as f:
@@ -113,14 +126,27 @@ def fsck_erofs(args: List[str]) -> int:
     if not dest or not image:
         print("fsck.erofs: want --extract=DIR IMAGE", file=sys.stderr)
         return 2
-    for rel, text in read_fake_erofs(image).items():
+    content = read_fake_erofs(image)
+    files, links = content["files"], content["links"]
+    for rel in content["modes"]:
+        if rel not in files:
+            os.makedirs(os.path.join(dest, rel), exist_ok=True)
+    for rel in list(files) + list(links):
         p = os.path.join(dest, rel)
-        if os.path.exists(p) and not overwrite:
-            print("fsck.erofs: %s exists" % p, file=sys.stderr)
-            return 1
+        if os.path.lexists(p):
+            if not overwrite:
+                print("fsck.erofs: %s exists" % p, file=sys.stderr)
+                return 1
+            os.remove(p)
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
+        if rel in links:
+            os.symlink(links[rel], p)
+        else:
+            with open(p, "wb") as f:
+                f.write(files[rel].encode("utf-8", "surrogateescape"))
+    if os.name != "nt":  # Windows has no modes but a read-only flag, which would stop the next step
+        for rel, mode in content["modes"].items():
+            os.chmod(os.path.join(dest, rel), int(mode, 8))
     return 0
 
 
@@ -143,7 +169,7 @@ def mkfs_ext4(args: List[str]) -> int:
         print("mkfs.ext4: want -d DIR OUT SIZEk, got %r" % args, file=sys.stderr)
         return 2
     with open(native(pos[0]), "w", encoding="utf-8") as f:
-        json.dump({"files": tree(src), "size": pos[1]}, f, sort_keys=True)
+        json.dump(dict(tree(src), size=pos[1]), f, sort_keys=True)
     return 0
 
 
@@ -221,6 +247,17 @@ def genimage(args: List[str]) -> int:
     return 0
 
 
+def bmaptool(args: List[str]) -> int:
+    if len(args) != 4 or args[:2] != ["create", "-o"]:
+        print("bmaptool: want create -o MAP IMAGE, got %r" % args, file=sys.stderr)
+        return 2
+    with open(native(args[3]), "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    with open(native(args[2]), "w", encoding="utf-8") as f:
+        f.write(digest)
+    return 0
+
+
 def fit_py(args: List[str]) -> int:
     if not args or args[0] != "build":
         return 2
@@ -251,10 +288,12 @@ def main(argv: List[str]) -> int:
         return mkfs_ext4(args)
     if name == "genimage":
         return genimage(args)
+    if name == "bmaptool":
+        return bmaptool(args)
     if name == "fit.py":
         return fit_py(args)
     if name == "gpt_check.py":
-        return int(os.environ.get("FAKE_GPT_RC", "0"))
+        return int(args[args.index("--device") + 1] == os.environ.get("FAKE_GPT_BAD"))
     print("fake tool: unknown %s" % name, file=sys.stderr)
     return 2
 

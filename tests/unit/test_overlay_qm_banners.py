@@ -8,6 +8,7 @@ mFlingerSurfaceControl agree in overlay mode (both come from the one create). Th
 firmware's: Linux's layer shows the whole buffer, transparent around the banner.
 """
 import os
+import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -46,3 +47,67 @@ class OverlayBanners(unittest.TestCase):
         self.assertIn('sendToHook("hide");', crop)
         self.assertNotIn("crop ", crop.split("{", 1)[1].replace("// ", ""))
         self.assertNotIn("TODO(OVERLAY-QM)", layer)
+
+    def body(self, rel, head, end):
+        src = self.left(rel)
+        at = src.index(head)
+        return src[at:src.index(end, at)]
+
+    def test_a_pop_up_never_stays_up_where_it_is_not_seen(self):
+        """PR 160: a pop-up that was up and armed when the screen went off took Right and Cross in the dark."""
+        covered = self.body(PROMPT, "const char* NanoMenu::promptCoveredReason() {", "\n}")
+        for why in ("boot screen", "first setup", "system update", "screen off"):
+            self.assertIn('return "%s";' % why, covered)
+        busy = self.body(PROMPT, "const char* NanoMenu::promptBusyReason() {", "\n}")
+        self.assertIn("if (const char* covered = promptCoveredReason()) return covered;", busy)
+        poll = self.body(PROMPT, "void NanoMenu::promptPoll() {", "\n}")
+        self.assertIn("if (const char* covered = promptCoveredReason()) promptSetAside(covered);", poll)
+        aside = self.body(PROMPT, "void NanoMenu::promptSetAside(const char* why) {", "\n}")
+        self.assertIn("promptBusy(d.req.id, d.seq);", aside)
+        self.assertNotIn("answer(", aside)
+        # The panel Nano turns off itself: its loop stands still there, so the pop-up goes first.
+        sleep = self.body("NanoMenuInput.cpp", "bool NanoMenu::enterDrmSleep() {", "videoHardFree();")
+        self.assertIn('promptSetAside("screen off");', sleep)
+
+    def test_the_cpu_quick_menus_presses_answer_no_pop_up(self):
+        rescue = 'if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return'
+        key = self.body(PROMPT, "bool NanoMenu::promptKey(", "\n}")
+        self.assertLess(key.index(rescue), key.index("mPromptDlg.key("))
+        touch = self.body(PROMPT, "void NanoMenu::promptTouchFrame() {", "\n}")
+        self.assertLess(touch.index(rescue), touch.index("mPromptLayout.allow.contains("))
+
+    def test_a_busy_request_is_read_again(self):
+        """thimsy-session publishes its question once: a Nano that was busy looks again by itself."""
+        poll = self.body(PROMPT, "void NanoMenu::promptPoll() {", "\n}")
+        again = poll.index("now - mPromptBusyMs >= nanoprompt::kBusyAgainMs")
+        self.assertLess(again, poll.index("__system_property_find(nanoprompt::kReqProp)"))
+        self.assertIn("mPromptReqSerial = 0;", poll[again:poll.index("}", again)])
+        # Every "busy" goes through the one place that notes the time.
+        self.assertEqual(self.left(PROMPT).count('"busy", 0)'), 1)
+
+    def test_the_parked_home_keeps_the_pop_ups_until_the_hand_over_is_written(self):
+        park = self.body(PROMPT, "void NanoMenu::promptPark() {", "\n}")
+        self.assertIn('"handoff").c_str()) != 0) return;', park)
+        self.assertLess(park.index("!= 0) return;"), park.index("mPromptOwner = false;"))
+
+
+class FullScreenPicturesKeepTheOverlayOpaque(unittest.TestCase):
+    """PR 160: the music player's Canyon and Globe and the time zone globe left a blending behind that
+    makes holes in the overlay's alpha: over a running game, the game shone through the edges of the
+    player's text and through its darkened panels, which are drawn after them."""
+
+    PICTURES = ("NanoMenuMusicCanyon.cpp", "NanoMenuMusicGlobe.cpp", "NanoMenuPS3Globe.cpp")
+
+    def alpha_factors(self, rel):
+        """The alpha factors (source, destination) of the last blending the file sets."""
+        with open(os.path.join(NANO, rel), encoding="utf-8") as f:
+            calls = re.findall(r"^ *glBlendFunc(?:Separate)?\(([^)]*)\);", f.read(), re.M)
+        return [a.strip() for a in calls[-1].split(",")][-2:]
+
+    def test_a_panel_drawn_after_it_leaves_no_hole(self):
+        for rel in self.PICTURES:
+            for a in (0.0, 0.45, 0.5, 1.0):   # a text's soft edge, the player's darkening, solid
+                value = {"GL_ONE": 1.0, "GL_SRC_ALPHA": a, "GL_ONE_MINUS_SRC_ALPHA": 1.0 - a}
+                src, dst = self.alpha_factors(rel)
+                with self.subTest(file=rel, alpha=a):
+                    self.assertAlmostEqual(a * value[src] + 1.0 * value[dst], 1.0)

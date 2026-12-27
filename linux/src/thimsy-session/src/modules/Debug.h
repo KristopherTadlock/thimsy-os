@@ -13,7 +13,8 @@
 // per-network question (NanoPrompt adb_wifi) when Wireless Debugging is on and
 // the joined network is not trusted: Deny turns Wireless Debugging off, "Always
 // allow" adds the BSSID to the trusted file (kTrustedFile), and leaving the
-// network turns it off and takes an open question down. It publishes
+// network (kLeftLooks looks without one) turns it off and takes an open
+// question down. It publishes
 // sys.thimsy.ssh.wifi_trusted_now for ssh-gate. Dev images keep D50ssh's
 // default (an unset persist.thimsy.ssh.enabled is on, trusted, and asks
 // nothing; the credential rule is not enforced there). The one difference from
@@ -56,6 +57,9 @@ constexpr const char kDefaultHash[] =
     "$6$ThimsyDefault$HvvFMeHJl6X.ngQJ2.fYnAJiy/MIecv8PGnn/4p.5aAHxhy.QBMOSlNQaDhaRzchIaXO1YtP4D5fKhrMHDNcN.";
 // How often the joined network is read while Wireless Debugging is on.
 constexpr int kWifiPollMs = 5000;
+// The network is left once this many looks in a row found none: 25 to 30 s, long enough for a roam
+// and for Wi-Fi to come back after a sleep. wifi_trusted_now is "0" from the first of them.
+constexpr int kLeftLooks = 6;
 
 // A crypt(3) hash D50ssh takes (its valid_hash): "$<id>$..." with nothing that could end a
 // shadow field or line.
@@ -89,7 +93,7 @@ bool validNonce(const std::string& s);
 // empty, or the file held a NUL.
 bool passwordLine(const std::string& fileText, std::string* line);
 // wpa_supplicant's STATUS reply: the joined network's (ssid, bssid) while wpa_state=COMPLETED,
-// else empty.
+// else empty. The ssid is as the user knows it, not as STATUS escapes it.
 std::pair<std::string, std::string> parseWpaStatus(const std::string& reply);
 
 // What the tests replace.

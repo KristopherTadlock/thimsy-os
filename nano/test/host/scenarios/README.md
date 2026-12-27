@@ -5,7 +5,8 @@
 checked through what Nano writes and does. `tests/run.sh scenarios` builds `nano-headless` (which
 needs the libraries of `nano/test/host/DEPS.md`) and `thimsy-shade-settings`, then plays
 every file but those of `pending.json` through `tests/e2e/test_nano_headless.py`; that mode never
-skips, so a guard refusal, a missing library or a jail the machine cannot make fails it. CI plays them
+skips, so a guard refusal, a missing library or a jail the machine cannot make fails it. It also runs that
+file's tests of the runner itself, where a stand-in for Nano crashes, hangs or leaves. CI plays them
 on every pull request (`host-tests.yml`, "Host scenarios"). (`slow` mode plays them too, skipping
 while `nano-headless` is not built.) The parser and runner are `tests/e2e/nano_scenario.py`; the
 jail is `tests/e2e/nano_jail.py`.
@@ -28,9 +29,16 @@ The same scenarios run before and after each G7 step (the platform interfaces), 
 3. It starts `nano-headless` in the jail (user, mount and pid namespaces, chroot; ASan with
    address-space randomisation off), and plays the steps.
 4. At the end it sends `quit`, waits for Nano to exit, and fails the scenario if Nano ran a shell
-   command no rule answers (the host's shell gate never executes anything: it records the command
-   and answers from the rules). If Nano does not exit, the runner lists its threads and aborts it, so
-   the failure shows where the main thread waits.
+   command no rule answers, on its way out included (the host's shell gate never executes anything:
+   it records the command and answers from the rules), if a `capture` was not written, or if
+   nano-headless refused a control line (`control_error`: the step did nothing). If Nano does not
+   exit, the runner lists its threads and aborts it, so the failure shows where the main thread waits.
+
+Nano may end only where the scenario has it end: at a `quit`, before an `expect` with `"exited": true`,
+or after a launch (not with `overlay`, whose Nano stays). Before every step and at the end the runner
+fails a scenario whose Nano has ended anywhere else, with status 0 too: what it did before would go on
+meeting the steps that follow. After such an end only checks can follow, no step Nano must take
+(`press`, `events`, `feed`, `frames`, `barrier`, `capture`).
 
 `sys.boot_completed` is 0 at the start and the host sets it at Nano's first frame, as Linux does; the
 ROM scan starts after it, so a scenario waits a second or two before it opens a system.
@@ -43,8 +51,20 @@ A scenario that needs exact frames turns the frame barrier on and releases frame
 
 JSON lines, one step per line. Blank lines and lines starting with `#` or `//` are comments. Each
 step is an object with exactly one step key, plus optional modifiers: `within_ms` (the step's
-deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first device) and `note`
-(ignored; says why). The first step is `boot`, and only the first.
+deadline, on the steps that wait), `hold_ms` (`press`), `device` (`press` and `events`: the node, one of
+`boot`'s, default the first) and `note` (ignored; says why). The first step is `boot`, and only the
+first.
+
+A typing mistake is refused when the file is read, since it could make a check pass: a member that a
+step or one of `boot`'s objects does not have, one of the wrong type (`"false"` for `false`), one named
+twice in an object, or an empty text to look for. A path is an absolute path in the jail without `..`;
+the event log's and the property store's files are the runner's own (`props`, `set_prop`). The names in
+an event condition are held to the host's sources by `test_nano_headless.py`.
+
+A step that waits holds at once when the thing has already happened in this Nano process, so one that
+means "again" or "afterwards" says after what (`after`, `expect_order`). A check that something did
+not happen (`none`, `expect_no_event`, `expect_no_launch`, `expect_no_shell`) also holds at once: wait
+before it.
 
 | Step | Value | Does |
 |---|---|---|
@@ -52,7 +72,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `expect` | object: `present_count_at_least` N, `prop` {cond}, `event` {fields}, `after` {fields}, `none` {fields}, `exited` bool | waits until all of them hold; `after` (with `event`): the event comes later than the last event matching it, e.g. a show after a hide; `none`: no event of the current process matches it (holds at once: wait first) |
 | `expect_prop` | {cond} | waits until the property's value (as the store keeps it) matches |
 | `expect_persist` | {cond} on a `persist.*` key | waits until `persist.props` on disk holds it |
-| `expect_file` | `{"path": "/data/...", "contains"\|"lacks"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
+| `expect_file` | `{"path": "/data/..."}` with one of `"contains": text`, `"lacks": text`, `"equals": text` and `"exists": bool` (false: nothing of that name, a folder neither) | waits for a file in the jail (links followed as Nano sees them) |
 | `expect_launch` | `{"kind": "Core"\|"Package", "core", "rom_endswith", "package"}` | waits until the fake launcher records a launch with those values (below) |
 | `expect_no_shell` | list of command prefixes | fails if any shell command so far starts with one |
 | `expect_order` | list of two or more event conditions (`{fields}`, each with `ev`) | waits until events of the current Nano process match them in that order, each after the one before; the next `expect_order` looks only past the last event this one matched |
@@ -64,10 +84,11 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `feed` | list of `{"summon": 1\|2\|3}`, `{"press": key, "hold_ms": N}`, `{"event": [type, code, value]}` | writes the events into the menu feed (`nano/platform/host/FakeMenuFeed.h`), padd's tap on Linux: a summon record (type 0xF5, code the summon: 1 Quick Menu, 2 Applications, 3 button map), a key down and up each followed by `SYN_REPORT`, or any event. Nano reads them only while it holds the game's input (`drop_input`); before that they are dropped, as Linux's standby read drops them |
 | `barrier` | bool | turns the frame barrier on (each present then waits for a grant) or off |
 | `frames` | N | grants N presents and waits until they happened (barrier on) |
-| `capture` | file name | the next present is written to `<jail>/run/thimsy/headless/<name>` (binary PPM, top row first) |
+| `capture` | file name, `.ppm` | the next present is written to `<jail>/run/thimsy/headless/<name>` (binary PPM, top row first) |
 | `wait_ms` | N | sleeps |
 | `set_prop` | {key: value} | writes properties as another process would (the store watches) |
-| `child_exit` | `{"status": 0, "after_ms": 500}` | the launched game ends: waits for Nano to exit, then starts it again in the same jail, as the session would |
+| `write_file` | `{"path": "/storage/...", "text": text}` | writes a file while Nano runs, as a computer copying a game does; not among the image's folders or the runner's files |
+| `child_exit` | `{"status": 0, "after_ms": 500}` | the launched game ends (`status` can only be 0: Nano is not told it): waits for Nano to exit after a launch, then starts it again in the same jail, as the session would |
 | `quit` | `true` | asks Nano to exit and waits for it |
 
 A condition `{cond}` is `{"key": K}` with exactly one of `"equals": text`, `"contains": text`,
@@ -102,6 +123,8 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
   Linux's (no preview, allowed only while `persist.thimsy.qr.closed` is `saved`, ready at once).
 - `settings`: `{"values": {"<global|secure|system>:<key>": text}, "unsupported": ["<store>" or
   "<store>:<key>"]}`, the host's settings tables (`FakeSettings.h`), e.g. `"system:show_touches": "1"`.
+- System Update (`nano/platform/host/Updater.cpp`) lists the `*.update.tar` of `files` at the top of the
+  fixture drive; any text will do as one.
 - `exit_status`: the status nano-headless must end with, 0 unless the scenario is a start that fails.
 - `overlay_layer`: false makes the fake overlay layer (`FakeOverlayLayer.h`) fail to be made.
 - `touch_viz_nano_draws`: false gives the firmware's answer to `platform/seams/TouchViz.h` (Android's
@@ -115,8 +138,9 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
   "composition", "target_from": "default"|"pragma"|"preset", "params": ["id|description|initial|min|
   max|step"]}]`: compiled bundles put in the shader cache (`/storage/.cache/thimsy/shaders`) as
   `thimsy-shaderc` leaves them, so a custom preset is reused at once; the host has no compiler, and a
-  preset without one ends `compile_fail`. Manifest (its target alone), parameter list, deps and index:
-  what Nano reads, with no passes to draw. Goes with `"caps": {"CustomShaders": true, ...}`.
+  preset without one ends `compile_fail`. Manifest (its target alone), parameter list, file list,
+  deps and index: what Nano reads, with no passes to draw. Goes with
+  `"caps": {"CustomShaders": true, ...}`.
 - `http`: `{"files": {"<host>/<path>": text}, "zips": {"<host>/<path>": {entry path: text}}}`, what
   the local HTTP fixture (`nano/test/host/fixtures/http/http_fixture.py`) serves. The host's fake
   Http (`nano/platform/host/Http.cpp`) sends every URL whose host is not a loopback address there,
@@ -183,13 +207,17 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `quick_resume_stale.jsonl` | parity-07: armed with no record (a normal exit on an older image, a forced power-off): the prime is cleared, no launch, no one-shot flag |
 | `quick_resume_cap_off.jsonl` | parity-07: no `Cap::QuickResume` (no RetroArch marker): armed with a record, no resume at boot; a game launched from the XMB primes nothing |
 | `older_image_state.jsonl` | what only an older image leaves, cleared once at the home's start with Quick Resume off: a prime whose core is no libretro core's file (no launch), and the performance mode a DS game's own setting had parked, applied again through the PerfMode seam (a `sys` event `perf powersave`, no setclock script) |
-| `launch_recent_fallback.jsonl` | OA-38: a Recently Played game whose core cannot run here starts with the image's default, and Recently Played still names its own core afterwards |
+| `launch_recent_fallback.jsonl` | OA-38: a Recently Played game whose own core cannot run here starts with the image's default, and Recently Played still names its own core afterwards |
+| `launch_recent_system_emulator.jsonl` | a Recently Played game whose system's emulator was changed since it was played starts with the system's, and Recently Played names that one afterwards |
+| `games_moved_behind_quick_menu.jsonl`, `games_moved_in_collection.jsonl`, `games_moved_under_search.jsonl` | a game the periodic scan finds moves the others in their system's list: A still starts the game the highlight is on, in the list the Quick Menu covered, in an open collection and in the open search (35 s each: the scan's interval) |
+| `esde_apps_moved.jsonl`, `esde_apps_moved_waiting.jsonl` | the ES-DE menu's Applications page while the list of apps changes: A starts the app the highlight is on after another is installed above it, a launch that waits for the boot too, and one whose app is removed meanwhile starts nothing |
 | `setting_persisted.jsonl` | Font Size changed: a `setting` event for system `font_scale` from the fake settings dispatcher, `persist.gammaos.nano.fontscale` in `persist.props` (where Linux keeps it), still there after exit, and no `settings` command |
 | `global_shaders.jsonl` | Quick Menu > Global Shaders: CRT picked, Scanline Size stepped twice, Reset to Defaults; each time `persist.props` holds Nano's text and the shader runner reads the same type and value (`expect_shader`) |
 | `global_shader_parameters.jsonl` | a custom preset's saved values and target (`slang-global-shaders.md` 9, test 12.8): two presets in the cache; Apply To republishes the same bundle with nothing compiled; a slider writes `.shader_params` at each step and the override file on its confirm; another preset and back, each with its own values and target; Reset to Defaults; no preset file written |
 | `global_shaders_linux.jsonl` | the same menu with Linux's Caps: no custom types, the star row selected, the row after 8:7 Cropped is Parameters and picks no custom type |
 | `esde_theme_download.jsonl` | CU-ESDE-THEMES: the ES-DE menu's THEME DOWNLOADER on the seams: the list and a set's zip from the HTTP fixture (`boot.http`), the master zip a 404 so the main one is used, the zip unpacked by nanoarc, the set moved into `/data/system/nano_esde_themes` (the image's `/data` link) with the owner fix-up asked for, the staging folder gone, no Android program run |
-| `esde_store_cube_card.jsonl` | CU-ESDE-STORE: the Cube's card (its files name it `/storage/00000000-...-000000000001`) in store mode on drive 1234-ABCD: nothing rewritten at boot; after a game is added to a collection its Cube lines are kept as written; after a title edit `names.json` keeps the Cube entry, found on the card and written as the card is named here |
+| `esde_store_cube_card.jsonl` | CU-ESDE-STORE: the Cube's card (its files name it `/storage/00000000-...-000000000001`) in store mode on drive 1234-ABCD: nothing rewritten at boot; after a game is added to a collection its Cube lines are kept as written; after a title edit `names.json` keeps the Cube entry, found on the card and written as the card is named here, and the gamelist the title went into keeps ES-DE's labels, a comment and a tag Nano does not know |
+| `esde_store_card_checked.jsonl`, `esde_store_card_out.jsonl` | the store's card is still being checked while another drive with an ES-DE folder is in: the store stays the card's; with the card out, the other folder is the store after 10 s |
 | `overlay_quick_menu.jsonl` | W40-D3c: the `--overlay` instance: no splash, the layer made at start; a summon as padd writes it raises it (a first frame, then a show that is not stale, the game paused, its pad silenced); Back on the menu feed closes it (a hide, the game resumed, the pad let go) and the instance stays parked |
 | `overlay_power_hold.jsonl` | parity-05 (CU-POWERHOLD): a power hold counted by the session raises the Quick Menu over the game (paused, no summon code), a second one hides it and resumes the game, a count from before the start opens nothing, and `sys.thimsy.shutdown_started` lets the held game go (an `abandon` with the exit key) so it can save |
 | `overlay_launch_switch.jsonl` | parity-04 (CU-PARITY-04): a launch over a game from the XMB, Recently Played, search and Applications: the old game closed first, then the new one started, Recently Played after the pick, the menu dropped once the new one has drawn and is in front; a refused close starts nothing, keeps the old game held, and leaves its launch record and the Quick Resume prime as they were |
@@ -211,6 +239,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `overlay_keep_running_retroarch.jsonl` | parity item 19: RetroArch in the list is never parked; it is let through to its stop |
 | `overlay_app_orientation.jsonl` | parity item 20: Display > Screen Orientation over a program: Portrait is stored for its package and sent (`turn_live`); Default takes it out and sends Nano's own setting |
 | `overlay_emu_menu.jsonl` | parity item 21 (CU-SEEDLESS-SCREENS-2): over a SeedlessDS game whose host profile says `menu_row`, the Quick Menu's SeedlessDS Menu row closes the Quick Menu (a hide, the game resumed) and then asks for the game's menu action once (a `sys` event `game-menu menu`, the host's GameMenu seam) |
+| `overlay_emu_menu_raised_again.jsonl` | the function button pressed as that row closes the Quick Menu (`sys.thimsy.host.game_menu_raise`): the pad is let go for the game and taken again by the menu that comes up |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start a calibrating key left at 1 is cleared and no setclock script runs; no key presses |
 
 ### Android command strings (to rewrite in OA-4 migration steps 3 and 6)

@@ -1,7 +1,8 @@
 # Mouse Mode (core/MouseMode.h; docs/linux/DECISIONS.md CU-PADD-MOUSE-1 to 6) on the RG ARC-D: off at
 # the home even with the switch on; with a game in front Thimsy Virtual Mouse is made, the bottom
-# button (the ARC's printed B, BTN_SOUTH) clicks, the d-pad moves the pointer every 16 ms and the other buttons
-# still reach the game; Select + R1 held 2 s turns it off (the switch written "0"), the mouse is let go.
+# button (the ARC's printed B, BTN_SOUTH) clicks, the top one right-clicks, the right one is Back, the d-pad
+# moves the pointer every 16 ms and nothing reaches the game; Select + R1 held 2 s turns it off (the switch
+# written "0"), the mouse is let go. Each change is said in the session's banner.
 device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
 node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
 caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
@@ -15,7 +16,7 @@ caps event3 keys BTN_BACK
 120 event2 EV_SYN SYN_REPORT 0
 # A game: Mouse Mode on.
 200 game 1
-# The bottom button clicks; the top one is the game's.
+# The bottom button clicks, the top one right-clicks, the right one (printed A, BTN_EAST) is Back.
 300 event2 EV_KEY BTN_SOUTH 1
 300 event2 EV_SYN SYN_REPORT 0
 350 event2 EV_KEY BTN_SOUTH 0
@@ -24,6 +25,10 @@ caps event3 keys BTN_BACK
 360 event2 EV_SYN SYN_REPORT 0
 370 event2 EV_KEY BTN_NORTH 0
 370 event2 EV_SYN SYN_REPORT 0
+380 event2 EV_KEY BTN_EAST 1
+380 event2 EV_SYN SYN_REPORT 0
+390 event2 EV_KEY BTN_EAST 0
+390 event2 EV_SYN SYN_REPORT 0
 # The d-pad held 50 ms: steps of 6 px.
 400 event2 EV_KEY BTN_DPAD_RIGHT 1
 400 event2 EV_SYN SYN_REPORT 0

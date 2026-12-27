@@ -82,33 +82,46 @@ static void test_probe(void) {
     glt_probe_verdict v;
     glt_probe_init(&p);
     CHECK(p.n == 1024 && !p.done && !strcmp(p.result, "probing..."), "starts at N=1024");
-    v = glt_probe_draw(&p, 1.0, total, total, 0, log, sizeof(log));
+    v = glt_probe_draw(&p, 1.0, total, total, 0, 0, log, sizeof(log));
     CHECK(v == GLT_PROBE_NEXT && p.n == 2048 && p.ms_per_step == 0, "a short complete draw doubles N, no rate yet");
     CHECK(strstr(log, "N=1024 took 1.0 ms") && strstr(log, "wrote 4096 of 4096"), "the log line: %s", log);
     p.n = 1 << 20;
-    v = glt_probe_draw(&p, 40.0, total, total, 0, log, sizeof(log));
+    v = glt_probe_draw(&p, 40.0, total, total, 0, 0, log, sizeof(log));
     CHECK(v == GLT_PROBE_NEXT && p.ms_per_step > 0 && p.n == 1 << 21, "a draw of 20 ms or more sets the rate");
     /* predicted 80 ms; 30 ms complete is quicker than predicted, only noted */
-    v = glt_probe_draw(&p, 30.0, total, total, 0, log, sizeof(log));
+    v = glt_probe_draw(&p, 30.0, total, total, 0, 0, log, sizeof(log));
     CHECK(v == GLT_PROBE_NEXT && strstr(log, "predicts 80 ms") && strstr(log, "quicker than predicted but complete"),
           "quicker but complete is noted: %s", log);
     /* predicted (30 / 2^21) * 2^22 = 60 ms; it wrote half the pixels: stopped */
-    v = glt_probe_draw(&p, 25.0, total / 2, total, 0, log, sizeof(log));
+    v = glt_probe_draw(&p, 25.0, total / 2, total, 0, 0, log, sizeof(log));
     CHECK(v == GLT_PROBE_STOPPED && p.done, "fewer pixels: cut short");
     CHECK(strstr(p.result, "the draw of N=4194304 stopped after 25 ms with 2048 of 4096 pixels written") &&
               strstr(p.result, "predicts 60 ms"),
           "the result: %s", p.result);
 
     glt_probe_init(&p);
-    v = glt_probe_draw(&p, 3.0, total, total, 0x8253, log, sizeof(log));
+    v = glt_probe_draw(&p, 3.0, total, total, 0x8253, 0, log, sizeof(log));
     CHECK(v == GLT_PROBE_STOPPED && strstr(p.result, "reset status 0x8253") && strstr(p.result, "predicts nothing yet"),
           "a reset stops it: %s", p.result);
 
+    /* 0x505: GL_OUT_OF_MEMORY, as from a readback that could not be made */
+    glt_probe_init(&p);
+    v = glt_probe_draw(&p, 3.0, 0, total, 0, 0x505, log, sizeof(log));
+    CHECK(v == GLT_PROBE_NO_ANSWER && p.done && !strstr(p.result, "stopped") &&
+              strstr(p.result, "no answer: the draw of N=1024 ended in GL error 0x505"),
+          "a GL error is not the driver stopping the draw: %s", p.result);
+    glt_probe_init(&p);
+    v = glt_probe_draw(&p, 3.0, 0, total, 0x8253, 0x507, log, sizeof(log));
+    CHECK(v == GLT_PROBE_STOPPED, "a reset is a stop whatever the GL error");
+    glt_probe_init(&p);
+    v = glt_probe_draw(&p, 3.0, total, total, 0, 0x505, log, sizeof(log));
+    CHECK(v == GLT_PROBE_NEXT, "a draw that wrote every pixel ran to its end");
+
     glt_probe_init(&p);
     p.n = 1 << 30;
-    v = glt_probe_draw(&p, 9000.0, total, total, 0, log, sizeof(log));
+    v = glt_probe_draw(&p, 9000.0, total, total, 0, 0, log, sizeof(log));
     CHECK(v == GLT_PROBE_NEXT && p.n == GLT_HANG_ITERATIONS, "after 2^30 comes 2^31 - 1");
-    v = glt_probe_draw(&p, 18000.0, total, total, 0, log, sizeof(log));
+    v = glt_probe_draw(&p, 18000.0, total, total, 0, 0, log, sizeof(log));
     CHECK(v == GLT_PROBE_ALL_RAN && p.done && strstr(p.result, "every draw ran to its end, up to N=2^31-1 (18.0 s)"),
           "every draw ran: %s", p.result);
 

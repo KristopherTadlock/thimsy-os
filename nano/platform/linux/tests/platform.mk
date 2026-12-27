@@ -20,7 +20,7 @@
 # system actions and the network (actions/, over a fake wpa_supplicant), against Nano's compat
 # shims and libthimsy (nano/test/host/compat/compat.mk), with g++ and make only. The display back end, the EGL wraps
 # and the display's KMS binding (display/DisplayKms.cpp) need libdrm, GBM and EGL headers, and
-# AudioAlsa.cpp alsa-lib's: they are not built here (G10 runs -fsyntax-only on them); the
+# AudioAlsa.cpp alsa-lib's: they are not built here (CI compiles them with Nano's Linux program); the
 # kernel's DRM uapi headers (drm.h, drm_mode.h) are found in PLAT_DRM_UAPI, after the system's own
 # include directories. Tests added since the catch-up's registries (CU-REG-NANO) are registered in
 # mk.d/<package>.mk, which this file includes.
@@ -123,7 +123,7 @@ $(foreach t,$(PLAT_TESTS),$(if $(filter Launcher.cpp,$(PLAT_SRCS_$(t))),\
     $(eval PLAT_NANO_SRCS_$(t) += $(filter-out $(PLAT_NANO_SRCS_$(t)),NanoDiscs.cpp))\
     $(eval PLAT_LDLIBS_$(t) := -lz)))
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
-# volumes_test reads thimsy-session's own volumes.json files from data/.
+# volumes_test reads thimsy-session's own volumes.json files from data/; emulators_test finds the repository from it.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'
 
 .PHONY: check check-platform-linux platform-linux-clean
@@ -148,18 +148,25 @@ $(PLAT_O)/test/$(1): $(PLAT_O)/test-obj/$(1).o $(PLAT_SRCS_$(1):%.cpp=$(PLAT_O)/
 endef
 $(foreach t,$(PLAT_TESTS),$(eval $(call PLAT_TEST_RULE,$(t))))
 
+# Runs every test program; fails if one fails, or runs another number of tests than its source has
+# (a GTEST_FILTER in the environment, or tests that no longer register themselves).
 check-platform-linux: compat-guard $(PLAT_TEST_BINS)
-	@mkdir -p $(PLAT_O)/log; total=0; failed=0; bad=""; \
+	@mkdir -p $(PLAT_O)/log; total=0; failed=0; skipped=0; bad=""; \
+	if [ "$${THIMSY_NEED_FFMPEG:-}" = 1 ]; then for t in $(PLAT_LEFT_OUT); do \
+		echo "$$t: left out, but THIMSY_NEED_FFMPEG=1" >&2; bad="$$bad $$t"; done; fi; \
 	for t in $(PLAT_TESTS); do \
 		echo "== $$t"; \
 		if $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(PLAT_O)/test/$$t >$(PLAT_O)/log/$$t.log 2>&1; then ok=1; else ok=0; fi; \
 		cat $(PLAT_O)/log/$$t.log; \
 		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $(PLAT_O)/log/$$t.log | tail -n 1); \
 		n=$$(echo "$$line" | awk '{print $$1}'); m=$$(echo "$$line" | awk '{print $$3}'); \
-		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); \
-		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; fi; \
+		s=$$(sed -n 's/^\[  SKIPPED \] \([0-9][0-9]*\) tests\{0,1\}, listed below:$$/\1/p' $(PLAT_O)/log/$$t.log | tail -n 1); \
+		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); skipped=$$((skipped + $${s:-0})); \
+		want=$$(grep -cE '^TEST(_F)?\(' $(PLAT_TEST_DIR)/$$t.cpp); \
+		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; \
+		elif [ "$$n" != "$$want" ]; then echo "$$t: ran $$n of the $$want tests in its source" >&2; bad="$$bad $$t"; fi; \
 	done; \
-	echo "nano platform-linux: $$total tests, $$failed failed"; \
+	echo "nano platform-linux: $$total tests, $$failed failed, $$skipped skipped"; \
 	if [ -n "$$bad" ]; then echo "nano platform-linux: FAILED:$$bad" >&2; exit 1; fi
 
 platform-linux-clean:

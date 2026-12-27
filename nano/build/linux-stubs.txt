@@ -1,0 +1,37 @@
+# The functions Nano's Linux program calls and does not have. Each becomes an empty stand-in that
+# returns zero (nano/test/host/stubgen/gen.py; docs/linux/IMPLEMENTATION.md C.1). The build of
+# thimsy-nano stops when it would make one that is not listed here, so a function that is lost,
+# renamed or newly called from shared code can't turn into one that quietly does nothing.
+#
+# One qualified name a line. Add one only when doing nothing is right on Linux, and say why. The
+# files of a feature that is switched off (cmake/features.d) need no line. What Linux has a version
+# of its own of must never be here: without android::drmAllocAhbTarget, for one, Nano would copy
+# every picture to the screen with the CPU and say nothing.
+
+# LibretroRunner.cpp: Quick Resume's playable preview. Linux answers no to quickResumePreview()
+# (platform/linux/Boot.cpp), so Nano never gets to it.
+LibretroRunner::LibretroRunner
+LibretroRunner::~LibretroRunner
+LibretroRunner::abandon
+LibretroRunner::init
+LibretroRunner::runFrame
+LibretroRunner::saveSRAM
+LibretroRunner::saveState
+LibretroRunner::setAnalog
+LibretroRunner::setAnalogButton
+LibretroRunner::setButton
+LibretroRunner::shutdown
+LibretroRunner::trySafeFirstFrame
+
+# NanoBootChime.cpp: sound before Android's audio service is up. nanoDirectAudioUsable() is false,
+# and Nano plays through its ordinary output, which Linux has from the start.
+nanoDirectAudioUsable
+nanoDirectHoldOpen
+nanoDirectPlayOneShot
+nanoDirectSetGain
+nanoDirectShutdown
+nanoDirectStartLoop
+nanoDirectStopLoop
+
+# NanoBtStable.cpp: a watcher for Android's Bluetooth service, which Linux does not have.
+android::nanoStartBtStability

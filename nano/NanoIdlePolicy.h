@@ -50,7 +50,7 @@ struct MenuState {
     bool otaInProgress = false;    // a system update checked, downloaded or prepared
     bool otaCopying = false;       // or its package being copied
     bool mtpActive = false;        // a computer copying files over MTP (OWNER_DECISIONS fix-mtp-2)
-    bool videoPlaying = false;     // Nano's video player playing in the menu
+    bool videoPlaying = false;     // Nano's video player playing in the menu, or reading a long .avi first
     // The user scrolling by holding a direction (Nano makes the repeats itself): the screen stays
     // on until the release, as it does where Nano runs the timer (each repeat counts as input).
     bool navHeld = false;
@@ -138,6 +138,15 @@ inline int dimLevel(int userLevel) {
     if (level > 26) level = 26;
     if (level < 1) level = 1;
     return level;
+}
+
+// A backlight node's level (0 to rangeMax) as the lights HAL takes it, 0 to 255: 0 is off, and a level
+// that is on stays on.
+inline int lightsHalLevel(int level, int rangeMax) {
+    if (level <= 0) return 0;
+    if (rangeMax <= 0 || level >= rangeMax) return 255;
+    const int hal = (int)((level * 255LL + rangeMax / 2) / rangeMax);
+    return hal < 1 ? 1 : hal;
 }
 
 }  // namespace nanoidle

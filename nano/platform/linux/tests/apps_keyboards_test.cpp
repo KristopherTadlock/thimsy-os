@@ -100,6 +100,11 @@ TEST(LinuxApps, NoAndroidGamesIcons) {
     EXPECT_STREQ(nanoseam::apps::androidGamesIconDir(), "");
 }
 
+// No Android app to ask about: a pick is never refused for one.
+TEST(LinuxApps, NothingIsRefusedAsDisabled) {
+    EXPECT_FALSE(nanoseam::apps::nothingToOpen("com.example.game"));
+}
+
 TEST(LinuxKeyboards, NoAndroidInputMethods) {
     EXPECT_TRUE(nanoseam::keyboards::select("com.example/.Ime"));
     EXPECT_EQ(nanoseam::keyboards::currentLine(), "");

@@ -26,6 +26,7 @@
 #include "NanoCpuRaster.h"
 #include "NanoRescueAsyncSurface.h"
 #include "NanoRescueCore.h"
+#include "NanoRescueProcs.h"
 #include "NanoRescueShm.h"
 
 using namespace android;
@@ -272,7 +273,10 @@ public:
     ~FakeEnv() override { nanorescue::unmap(reader); }
     nanorescuecore::Inputs read() override { return in; }
     nanorescue::Snapshot heartbeat() override { return nanorescue::read(*reader); }
-    bool targetAlive(const nanofocus::Focus&, int) override { return alive; }
+    // A native game is asked about by its own pid.
+    bool targetAlive(const nanofocus::Focus& f, int nativePid) override {
+        return alive && (f.kind != nanofocus::FocusKind::NativeGame || nativePid == in.nativePid);
+    }
     // As the device: the heartbeat's pid is alive.
     bool overlayRunning(const nanorescue::Snapshot& hb) override { return hb.pid > 1 && kill((pid_t)hb.pid, 0) == 0; }
 
@@ -281,40 +285,61 @@ public:
     nanorescue::OverlayHeartbeat* reader = nullptr;
 };
 
+// Each verb is counted by itself and written, with whom it was for, in steps: the order they came in.
 class FakeActions : public nanorescuecore::Actions {
 public:
-    CallResult suspend(const nanofocus::Focus& f, int) override {
+    CallResult suspend(const nanofocus::Focus& f, int nativePid) override {
         suspended.push_back(f.pkg);
+        step("suspend", f, nativePid);
         return suspendResult;
     }
-    CallResult resume(const nanofocus::Focus& f, int) override {
+    CallResult resume(const nanofocus::Focus& f, int nativePid) override {
         resumed.push_back(f.pkg);
+        step("resume", f, nativePid);
         return resumeResult;
     }
-    CallResult terminate(const nanofocus::Focus& f, int) override {
+    CallResult terminate(const nanofocus::Focus& f, int nativePid) override {
         terminated.push_back(f.pkg);
+        step("terminate", f, nativePid);
         if (terminateResult == CallResult::Ok && onKill) onKill();
         return terminateResult;
     }
-    bool killDirect(const nanofocus::Focus& f, int) override {
+    bool killDirect(const nanofocus::Focus& f, int nativePid) override {
         killedDirect.push_back(f.pkg);
+        step("kill", f, nativePid);
         if (!directKillFinds) return false;
         if (onKill) onKill();
         return true;
     }
-    void thawDirect(const nanofocus::Focus& f, int) override { thawedDirect.push_back(f.pkg); }
+    void thawDirect(const nanofocus::Focus& f, int nativePid) override {
+        thawedDirect.push_back(f.pkg);
+        step("thaw", f, nativePid);
+    }
     void power(bool reboot) override { powers.push_back(reboot); }
-    void restartOverlay() override { overlayRestarts++; }
-    void setDropInput(bool on) override { dropInput = on; }
-    void setRescueActive(bool on) override { rescueActive = on; }
+    void restartOverlay() override {
+        overlayRestarts++;
+        steps.push_back("restart overlay");
+    }
+    void setDropInput(bool on) override {
+        dropInput = on;
+        steps.push_back(on ? "take pads" : "give pads back");
+    }
+    void setRescueActive(bool on) override {
+        rescueActive = on;
+        steps.push_back(on ? "menu up" : "menu down");
+    }
     void clearSummon(bool overlayToo) override {
         summonCleared++;
         if (overlayToo) overlayLowered++;
+        steps.push_back(overlayToo ? "clear summon, lower overlay" : "clear summon");
     }
-    void raiseHome() override { homeRaised++; }
+    void raiseHome() override {
+        homeRaised++;
+        steps.push_back("raise home");
+    }
     void log(const std::string& line) override { logs.push_back(line); }
 
-    std::vector<std::string> suspended, resumed, terminated, killedDirect, thawedDirect, logs;
+    std::vector<std::string> suspended, resumed, terminated, killedDirect, thawedDirect, logs, steps;
     std::vector<bool> powers;
     int overlayRestarts = 0, summonCleared = 0, overlayLowered = 0, homeRaised = 0;
     bool dropInput = false, rescueActive = false;
@@ -323,7 +348,14 @@ public:
     CallResult suspendResult = CallResult::Ok;
     bool directKillFinds = true;   // killDirect finds a process to kill
     std::function<void()> onKill;
+
+private:
+    void step(const char* verb, const nanofocus::Focus& f, int nativePid) {
+        const bool native = f.kind == nanofocus::FocusKind::NativeGame;
+        steps.push_back(std::string(verb) + " " + (native ? "pid " + std::to_string(nativePid) : f.pkg));
+    }
 };
+using Steps = std::vector<std::string>;
 
 // A pid that no process has (a child that exited and was reaped).
 uint32_t deadPid() {
@@ -353,20 +385,19 @@ nanofocus::FocusInputs romInRetroArch() {
 }
 
 // Whether label is drawn in rect the way the menu draws text (left inset by margin/2, centred
-// vertically, white), on background bg: every fully covered pixel of the glyphs is white and every
-// empty one is bg.
+// vertically, white unless color says otherwise), on background bg: every fully covered pixel of the
+// glyphs has that color and every empty one is bg.
 bool showsText(nanoraster::Canvas c, const nanoraster::Rect& r, int inset, const std::string& label, int textH,
-               nanoraster::Pixel bg) {
+               nanoraster::Pixel bg, nanoraster::Pixel color = nanoraster::Theme().text) {
     nanoraster::BitmapText bt;
     const nanoraster::AlphaImage img = bt.render(label, textH);
     const int x0 = r.x + inset, y0 = r.y + (r.h - img.h) / 2;
-    const nanoraster::Theme th;
     int checked = 0;
     for (int y = 0; y < img.h; y++)
         for (int x = 0; x < img.w && x0 + x < r.right() - inset; x++) {
             const uint8_t a = img.at(x, y);
             const nanoraster::Pixel p = *c.at(x0 + x, y0 + y);
-            if (a == 255 && p != th.text) return false;
+            if (a == 255 && p != color) return false;
             if (a == 0 && p != bg) return false;
             checked++;
         }
@@ -510,21 +541,27 @@ TEST(RescueE2E, AGpuLockedGameIsClosedFromTheCpuQuickMenu) {
 }
 
 TEST(RescueE2E, SystemServerStuckTooKillsTheGameDirectly) {
-    Rig rig;
-    rig.actions.terminateResult = CallResult::TimedOut;
-    rig.overlay.raiseAndWedge();
-    rig.summon();
-    rig.run(850);
-    ASSERT_TRUE(rig.core.shown());
-    rig.core.key(Key::A);
-    rig.core.key(Key::Right);
-    rig.core.key(Key::A);
-    ASSERT_EQ(rig.actions.terminated.size(), 1u);
-    ASSERT_EQ(rig.actions.killedDirect.size(), 1u);
-    EXPECT_EQ(rig.actions.killedDirect[0], kRetroArch);
-    rig.overlay.joinRecovered();
-    rig.run(100);
-    EXPECT_EQ(rig.actions.overlayRestarts, 0);
+    // No answer, or a close that failed on the way: either way the game is still there to kill.
+    for (CallResult answer : {CallResult::TimedOut, CallResult::Failed}) {
+        SCOPED_TRACE(answer == CallResult::TimedOut ? "no answer" : "failed");
+        Rig rig;
+        rig.actions.terminateResult = answer;
+        rig.env.in.overlayHome = true;
+        rig.overlay.raiseAndWedge();
+        rig.summon();
+        rig.run(850);
+        ASSERT_TRUE(rig.core.shown());
+        rig.core.key(Key::A);
+        rig.core.key(Key::Right);
+        rig.core.key(Key::A);
+        ASSERT_EQ(rig.actions.terminated.size(), 1u);
+        ASSERT_EQ(rig.actions.killedDirect.size(), 1u);
+        EXPECT_EQ(rig.actions.killedDirect[0], kRetroArch);
+        EXPECT_EQ(rig.actions.homeRaised, 0);   // the overlay is up already
+        rig.overlay.joinRecovered();
+        rig.run(100);
+        EXPECT_EQ(rig.actions.overlayRestarts, 0);
+    }
 }
 
 TEST(RescueE2E, ADirectKillThatFindsNothingLeavesTheMenuUp) {
@@ -576,13 +613,147 @@ TEST(RescueE2E, AnOverlayThatStaysStuckAfterTheCloseIsRestarted) {
     rig.core.key(Key::Right);
     rig.core.key(Key::A);
     ASSERT_EQ(rig.actions.terminated.size(), 1u);
-    rig.actions.dropInput = true;
-    rig.run(4900);
+    rig.env.alive = false;
+    EXPECT_TRUE(rig.actions.dropInput);
+    // show_overlay is still up and the overlay's GPU call still old: the menu that was just closed does
+    // not open again over it.
+    for (int i = 0; i < 98; i++) {
+        rig.run(50);
+        ASSERT_FALSE(rig.core.shown());
+    }
     EXPECT_EQ(rig.actions.overlayRestarts, 0);
     rig.run(200);
     EXPECT_EQ(rig.actions.overlayRestarts, 1);
     EXPECT_FALSE(rig.actions.dropInput);   // never leave the pad held back with nothing on screen
+    // Nor while the new overlay starts, which init counts as not running for a moment.
+    rig.env.in.overlayAlive = false;
+    rig.run(3000);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_TRUE(rig.core.watchingRecovery());
+    rig.env.in.overlayAlive = true;
+    nanorescue::writerInit(rig.overlay.hb, deadPid());   // the new process, by its pid
+    rig.run(2000);
     EXPECT_FALSE(rig.core.watchingRecovery());
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.overlayRestarts, 1);
+}
+
+TEST(RescueE2E, AnOverlayThatNeverComesBackLeavesTheMenu) {
+    // The restart did not help either: the menu opens again (Restart and Power Off are the way out),
+    // with no row for the game that was closed.
+    Rig rig;
+    rig.actions.onKill = nullptr;
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(850);
+    ASSERT_TRUE(rig.core.shown());
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    rig.env.alive = false;
+    rig.run(nanorescuecore::kRecoverMs + nanorescuecore::kRestartMs - 100);
+    EXPECT_FALSE(rig.core.shown());
+    rig.run(200);
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_EQ(rig.actions.overlayRestarts, 1);
+    EXPECT_TRUE(rig.actions.dropInput);
+    ASSERT_EQ(rig.core.menu().rowList().size(), 3u);
+    EXPECT_TRUE(rig.rowShows(0, "Resume", true));
+}
+
+TEST(RescueE2E, ASummonWhileTheOverlayIsStillStuckOpensTheMenu) {
+    // The user presses the function button again before the overlay is back: that is answered.
+    Rig rig;
+    rig.actions.onKill = nullptr;
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(850);
+    ASSERT_TRUE(rig.core.shown());
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    rig.env.in.showOverlay = false;
+    rig.run(1000);
+    ASSERT_FALSE(rig.core.shown());
+    rig.summon();
+    EXPECT_TRUE(rig.core.shown());
+    // The overlay is restarted under the menu, which keeps the pads.
+    rig.run(nanorescuecore::kRecoverMs);
+    EXPECT_EQ(rig.actions.overlayRestarts, 1);
+    EXPECT_TRUE(rig.actions.dropInput);
+}
+
+TEST(RescueE2E, AnOverlayThatDiedIsReplacedAtOnceAndLeftToInitAfterTheClose) {
+    Rig rig;
+    rig.env.in.overlayAlive = false;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());   // no waiting for a frame that cannot come
+    EXPECT_TRUE(rig.core.reason() == Verdict::OverlayDead);
+    EXPECT_EQ(rig.actions.suspended.size(), 1u);
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    ASSERT_EQ(rig.actions.terminated.size(), 1u);
+    rig.env.alive = false;
+    rig.run(1000);
+    EXPECT_FALSE(rig.core.shown());
+    // init has started it again: nothing to restart.
+    rig.env.in.overlayAlive = true;
+    nanorescue::writerInit(rig.overlay.hb, deadPid());
+    rig.run(6000);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.overlayRestarts, 0);
+}
+
+TEST(RescueE2E, AnOverlayThatCannotDrawIsRestartedAfterTheClose) {
+    // It gave its layer up and only runs its loop: that is not coming back, a new process is.
+    Rig rig;
+    nanorescue::setState(rig.overlay.hb, nanorescue::OverlayState::GpuUnavailable);
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_TRUE(rig.core.reason() == Verdict::GpuUnavailable);
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    ASSERT_EQ(rig.actions.terminated.size(), 1u);
+    rig.env.alive = false;
+    for (int i = 0; i < 102; i++) {
+        nanorescue::progress(rig.overlay.hb);
+        rig.run(50);
+    }
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.overlayRestarts, 1);
+    nanorescue::writerInit(rig.overlay.hb, deadPid());
+    rig.run(1000);
+    EXPECT_FALSE(rig.core.watchingRecovery());
+    EXPECT_FALSE(rig.core.shown());
+}
+
+TEST(RescueE2E, ACloseWithSystemServerStuckAndTheOverlayDownRaisesTheHome) {
+    // The function button held, nothing raised: the menu closes the game by itself. The framework, which
+    // raises Nano's home when an app dies, is what is stuck, so the rescue raises it.
+    for (bool answers : {false, true}) {
+        SCOPED_TRACE(answers ? "system_server answers the close" : "no answer");
+        Rig rig;
+        rig.env.in.overlayHome = true;
+        rig.env.in.fgPublished = true;
+        rig.env.in.appLaunched = true;
+        rig.env.in.systemStuck = true;
+        rig.env.in.functionHeldMs = nanostall::kHoldMs;
+        rig.core.tick();
+        ASSERT_TRUE(rig.core.shown());
+        rig.env.in.functionHeldMs = 0;
+        rig.actions.terminateResult = answers ? CallResult::Ok : CallResult::TimedOut;
+        rig.actions.steps.clear();
+        rig.core.key(Key::A);
+        rig.core.key(Key::Right);
+        rig.core.key(Key::A);
+        const std::string app = kRetroArch;
+        const Steps want = answers ? Steps{"terminate " + app, "clear summon", "menu down"}
+                                   : Steps{"terminate " + app, "kill " + app, "raise home", "menu down"};
+        EXPECT_EQ(rig.actions.steps, want);
+        EXPECT_TRUE(rig.actions.dropInput);   // the home takes the pads
+    }
 }
 
 TEST(RescueE2E, BlindModeStillClosesWithARightA) {
@@ -626,6 +797,26 @@ TEST(RescueE2E, TheSettingShowsTheCpuMenuAtOnceAndAtTheHomeHasNoCloseRow) {
     EXPECT_EQ(rig.actions.overlayLowered, 0);
     EXPECT_TRUE(rig.actions.dropInput);
     EXPECT_TRUE(rig.actions.resumed.empty());
+}
+
+TEST(RescueE2E, AfterTheSettingsCloseTheOverlayCanRaiseTheHome) {
+    // The overlay leaves a Quick Menu summon to this menu while the setting is on, and would leave the
+    // home's raise too if the summon stayed: the Close clears it before the menu counts as down, and
+    // leaves show_overlay to the framework.
+    Rig rig;
+    rig.env.in.forced = true;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    rig.actions.steps.clear();
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.steps, (Steps{std::string("terminate ") + kRetroArch, "clear summon", "menu down"}));
+    rig.env.in.qsSummon = 0;
+    rig.overlay.drawFrames(1);
+    rig.run(1000);
+    EXPECT_FALSE(rig.core.shown());
 }
 
 TEST(RescueE2E, OverAnAppResumeLowersTheSummonAndGivesThePadBack) {
@@ -709,6 +900,23 @@ TEST(RescueE2E, AHomeLeftInTheHeartbeatByAnOverlayThatEndedIsNotTheHome) {
     EXPECT_EQ(rig.actions.overlayLowered, 1);
     EXPECT_EQ(rig.actions.homeRaised, 0);
     EXPECT_FALSE(rig.actions.dropInput);
+    // It has no package: every call names its process, and the pads are held before it is frozen.
+    EXPECT_EQ(rig.actions.steps, (Steps{"menu up", "take pads", "suspend pid 4242", "resume pid 4242",
+                                        "clear summon, lower overlay", "give pads back", "menu down"}));
+    // Held again, and closed with no answer: the same process is killed.
+    rig.env.in.functionHeldMs = nanostall::kHoldMs;
+    rig.core.tick();
+    ASSERT_TRUE(rig.core.shown());
+    rig.env.in.functionHeldMs = 0;
+    rig.actions.terminateResult = CallResult::TimedOut;
+    rig.actions.steps.clear();
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    ASSERT_GE(rig.actions.steps.size(), 2u);
+    EXPECT_EQ(rig.actions.steps[0], "terminate pid 4242");
+    EXPECT_EQ(rig.actions.steps[1], "kill pid 4242");
+    EXPECT_FALSE(rig.core.shown());
 }
 
 TEST(RescueE2E, AnOverlayStoppedAsTheHomeLeavesTheAppInFrontItsFocus) {
@@ -776,6 +984,46 @@ TEST(RescueE2E, AnAppThatDiesUnderTheMenuLeavesNanosHomeUp) {
     EXPECT_FALSE(rig.core.shown());
 }
 
+TEST(RescueE2E, ResumeOverAHomeThatCrashedWaitsForTheNewOverlay) {
+    // The overlay crashes inside a frame while it is up as the home, and init starts it again. The new
+    // process takes seconds to its own heartbeat; until then the dead one's is there, its GPU section
+    // open and old. Resume in that time brings the home, not the same menu again. A new overlay that
+    // never comes up still leaves the menu.
+    for (bool comes : {true, false}) {
+        SCOPED_TRACE(comes ? "the new overlay comes up" : "it never does");
+        Rig rig;
+        rig.env.in.focus = nanofocus::FocusInputs();
+        rig.env.in.overlayHome = true;
+        rig.env.in.fgPublished = true;
+        rig.overlay.showAsHome();
+        rig.summon(0);
+        rig.overlay.drawFrames(3);
+        rig.run(1000);
+        ASSERT_FALSE(rig.core.shown());
+        nanorescue::gpuBegin(rig.overlay.hb, rig.clock.nowNs());
+        rig.overlay.hb->pid.store(deadPid());
+        rig.env.in.overlayAlive = false;
+        rig.run(50);
+        ASSERT_TRUE(rig.core.shown());
+        EXPECT_TRUE(rig.core.reason() == Verdict::OverlayDead);
+        rig.env.in.overlayAlive = true;   // init's service runs again
+        rig.run(1000);
+        rig.core.key(Key::A);   // Resume
+        EXPECT_FALSE(rig.core.shown());
+        EXPECT_EQ(rig.actions.homeRaised, 1);
+        rig.run(3000);
+        EXPECT_FALSE(rig.core.shown());
+        EXPECT_EQ(rig.actions.overlayRestarts, 0);
+        if (comes) {
+            nanorescue::writerInit(rig.overlay.hb, (uint32_t)getpid());
+            rig.overlay.showAsHome();
+            rig.overlay.drawFrames(3);
+        }
+        rig.run(nanorescuecore::kRestartMs);
+        EXPECT_EQ(rig.core.shown(), !comes);
+    }
+}
+
 TEST(RescueE2E, AStaleFgPkgForAnAppThatIsGoneStillRaisesTheHome) {
     // Test 47: the app exited before the menu opened and fg_pkg still names it (the framework had not
     // cleared it yet). The overlay is down; a lowered overlay would leave nothing in front.
@@ -824,13 +1072,40 @@ TEST(RescueE2E, TheSettingOverAGameFreezesAndResumesIt) {
 }
 
 TEST(RescueE2E, AResumeSystemServerDoesNotAnswerThawsDirectly) {
+    // Whatever the answer is but a yes: a game the menu froze never stays frozen.
+    for (CallResult answer : {CallResult::TimedOut, CallResult::Failed, CallResult::Refused}) {
+        SCOPED_TRACE((int)answer);
+        Rig rig;
+        rig.env.in.forced = true;
+        rig.actions.resumeResult = answer;
+        rig.summon();
+        rig.core.key(Key::B);
+        ASSERT_EQ(rig.actions.thawedDirect.size(), 1u);
+        EXPECT_EQ(rig.actions.thawedDirect[0], kRetroArch);
+    }
+}
+
+TEST(RescueE2E, AGameResumedWhileItHoldsTheGpuCanStillBeClosed) {
+    // Resume by mistake: the game still holds the GPU. The menu stays away until the next summon, which
+    // brings it back at once.
     Rig rig;
-    rig.env.in.forced = true;
-    rig.actions.resumeResult = CallResult::TimedOut;
+    rig.overlay.raiseAndWedge();
     rig.summon();
+    rig.run(850);
+    ASSERT_TRUE(rig.core.shown());
     rig.core.key(Key::B);
-    ASSERT_EQ(rig.actions.thawedDirect.size(), 1u);
-    EXPECT_EQ(rig.actions.thawedDirect[0], kRetroArch);
+    EXPECT_EQ(rig.actions.overlayLowered, 1);
+    rig.env.in.showOverlay = false;
+    rig.run(3000);
+    EXPECT_FALSE(rig.core.shown());
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_EQ(rig.actions.suspended.size(), 2u);
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    ASSERT_EQ(rig.actions.terminated.size(), 1u);
+    EXPECT_EQ(rig.actions.terminated[0], kRetroArch);
 }
 
 TEST(RescueE2E, TheStuckAppIsABrowserTheGameOpened) {
@@ -891,6 +1166,37 @@ TEST(RescueE2E, AHealthyOverlayIsNeverReplaced) {
     EXPECT_TRUE(rig.actions.suspended.empty());
 }
 
+TEST(RescueE2E, NothingOpensOverTheSetup) {
+    // The first-boot setup, with every reason there is to open: the setting, and a GPU call stuck.
+    Rig rig;
+    rig.env.in.setupActive = true;
+    rig.env.in.forced = true;
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(3000);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_TRUE(rig.actions.steps.empty());
+}
+
+TEST(RescueE2E, AHomeRaisedDuringTheSleepIsNoStallAtTheWake) {
+    // The game exits with the screen off: the framework raises the home, and the overlay draws it at the
+    // wake, not before. Its wait for a frame starts there.
+    for (bool draws : {true, false}) {
+        SCOPED_TRACE(draws ? "the overlay draws" : "the overlay is stuck");
+        Rig rig;
+        rig.env.in.screenOn = false;
+        rig.summon(0);
+        rig.run(20000);
+        EXPECT_FALSE(rig.core.shown());
+        rig.env.in.screenOn = true;
+        rig.run(1000);
+        EXPECT_FALSE(rig.core.shown());
+        if (draws) rig.overlay.drawFrames(1);
+        rig.run(nanostall::kDisplayChangeCapMs);
+        EXPECT_EQ(rig.core.shown(), !draws);   // still caught, after what a display coming on may take
+    }
+}
+
 TEST(RescueE2E, RestartAndPowerOffAskAndThenGoThroughInit) {
     Rig rig;
     rig.env.in.forced = true;
@@ -906,6 +1212,18 @@ TEST(RescueE2E, RestartAndPowerOffAskAndThenGoThroughInit) {
     rig.core.key(Key::A);
     ASSERT_EQ(rig.actions.powers.size(), 1u);
     EXPECT_FALSE(rig.actions.powers[0]);
+    // Yes under "Restart?" restarts.
+    Rig again;
+    again.env.in.forced = true;
+    again.summon();
+    again.core.key(Key::Down);
+    again.core.key(Key::Down);
+    again.core.key(Key::A);
+    EXPECT_EQ(again.core.menu().confirmTitle(), "Restart?");
+    again.core.key(Key::Right);
+    again.core.key(Key::A);
+    ASSERT_EQ(again.actions.powers.size(), 1u);
+    EXPECT_TRUE(again.actions.powers[0]);
 }
 
 TEST(RescueE2E, ARotatedPortraitPanelDrawsTheSameMenu) {
@@ -929,6 +1247,75 @@ TEST(RescueE2E, TheSmallestPanelFitsTheMenuAndDialog) {
     EXPECT_TRUE(l.screen.contains(l.panel));
     rig.core.key(Key::A);
     EXPECT_TRUE(l.screen.contains(rig.core.dialogLayout().box));
+}
+
+TEST(RescueE2E, ALongNameNeverPushesOutThatProgressIsLost) {
+    // 640x480: 34 characters a line, three lines.
+    const struct { const char* rom; std::vector<std::string> body; } cases[] = {
+        {"Super Mario World (USA)",
+         {"Super Mario World (USA) will be", "closed. Anything you haven't saved", "will be lost."}},
+        {"The Legend of Zelda - A Link to the Past & Four Swords (USA, Australia)",
+         {"The Legend of Zelda - A Link to...", "will be closed. Anything you", "haven't saved will be lost."}},
+        {"Shin_Megami_Tensei_Digital_Devil_Saga_2_USA_Undub_v1.1",
+         {"Shin_Megami_Tensei_Digital_Devi...", "will be closed. Anything you", "haven't saved will be lost."}},
+    };
+    for (const auto& k : cases) {
+        SCOPED_TRACE(k.rom);
+        Rig rig(640, 480, 0);
+        rig.env.in.romPath = std::string("/sdcard/ROMs/snes/") + k.rom + ".sfc";
+        rig.overlay.raiseAndWedge();
+        rig.summon();
+        rig.run(850);
+        ASSERT_TRUE(rig.core.shown());
+        rig.core.key(Key::A);
+        const nanoraster::DialogLayout& d = rig.core.dialogLayout();
+        ASSERT_EQ(d.body.size(), k.body.size());
+        const nanoraster::Theme th;
+        for (size_t i = 0; i < k.body.size(); i++)
+            EXPECT_TRUE(showsText(rig.surface.canvas(), d.body[i], rig.core.layout().s * 4, k.body[i],
+                                  rig.core.layout().textH, th.dialog, th.dimText)) << k.body[i];
+    }
+}
+
+TEST(RescueE2E, ASentenceOfFourLinesKeepsItsWarning) {
+    // 720x720 (RG Cube): 24 characters a line. Cut at three lines, Power Off lost the word "lost".
+    Rig rig(720, 720, 0);
+    rig.env.in.forced = true;
+    rig.summon();
+    for (int i = 0; i < 3; i++) rig.core.key(Key::Down);
+    rig.core.key(Key::A);
+    ASSERT_EQ(rig.core.menu().confirmTitle(), "Power Off?");
+    const std::vector<std::string> body = {"The system will power", "off. Anything you",
+                                           "haven't saved will be", "lost."};
+    const nanoraster::DialogLayout& d = rig.core.dialogLayout();
+    ASSERT_EQ(d.body.size(), body.size());
+    EXPECT_TRUE(rig.core.layout().screen.contains(d.box));
+    const nanoraster::Theme th;
+    for (size_t i = 0; i < body.size(); i++)
+        EXPECT_TRUE(showsText(rig.surface.canvas(), d.body[i], rig.core.layout().s * 4, body[i],
+                              rig.core.layout().textH, th.dialog, th.dimText)) << body[i];
+    // German's is as long, and a close's too: more lines then, and the name stays whole.
+    nanoraster::BitmapText bt;   // 8 pixels a character at 16
+    EXPECT_EQ(nanorescuecore::dialogBody(bt, "Das System wird neu gestartet. Alles, was Sie nicht gespeichert "
+                                             "haben, geht verloren.", "", 24 * 8, 16),
+              (std::vector<std::string>{"Das System wird neu", "gestartet. Alles, was", "Sie nicht gespeichert",
+                                        "haben, geht verloren."}));
+    EXPECT_EQ(nanorescuecore::dialogBody(bt, "%s wird geschlossen. Alles, was Sie nicht gespeichert haben, "
+                                             "geht verloren.", "Super Mario World (USA)", 24 * 8, 16),
+              (std::vector<std::string>{"Super Mario World (USA)", "wird geschlossen. Alles,", "was Sie nicht",
+                                        "gespeichert haben, geht", "verloren."}));
+}
+
+TEST(RescueE2E, AJapaneseDialogKeepsItsWarning) {
+    nanoraster::BitmapText bt;   // 8 pixels a character at 16
+    const std::string fmt = "%sを閉じます。保存していない内容は失われます。";
+    EXPECT_EQ(nanorescuecore::dialogBody(bt, fmt, "大乱闘スマッシュブラザーズDX", 21 * 8, 16),
+              (std::vector<std::string>{"大乱闘スマッシュブラザーズDXを閉じます。", "保存していない内容は失われます。"}));
+    // A name of several lines is cut, not the warning after it.
+    std::string name;
+    for (int i = 0; i < 8; i++) name += "ぼくのなつやすみ";
+    EXPECT_EQ(nanorescuecore::dialogBody(bt, fmt, name, 21 * 8, 16),
+              (std::vector<std::string>{"ぼくのなつやすみぼくのなつやすみぼく...", "を閉じます。保存していない内容は失われま", "す。"}));
 }
 
 TEST(RescueE2E, ADisplayStuckInABufferCallStillTakesTheClose) {
@@ -1221,4 +1608,151 @@ TEST(RescueE2E, TheDisplaysChangingOrTheScreenComingOnIsADisplayChange) {
         rig.run(850);
         EXPECT_TRUE(rig.core.shown());
     }
+}
+
+TEST(RescueE2E, ASurfaceFlingerStuckAsTheRescueStartsStillTakesTheClose) {
+    // nano-rescue starts again while SurfaceFlinger is stuck: its render thread waits for the connection
+    // and there is no layer and no size yet. The loop opens the menu blind and takes its keys, and the
+    // menu is drawn once SurfaceFlinger answers.
+    FakeClock clock;
+    const std::string path = tempHb();
+    FakeOverlay overlay(clock, path);
+    FakeEnv env(path);
+    env.in.focus = romInRetroArch();
+    env.in.forced = true;
+    MovingBackend backend(720, 720);
+    backend.moveTo(720, 720, false);   // what the first look at the displays finds
+    std::atomic<bool> connected{false};
+    FakeActions actions;
+    nanoraster::BitmapText text;
+    nanorescuecore::AsyncSurface surface(backend, nanorescuecore::Geometry(), [&connected] {
+        while (!connected.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    nanorescuecore::Core core(clock, surface, env, actions, text, nullptr);
+    auto tick = [&] {
+        clock.advance(50);
+        core.tick();
+    };
+    env.in.qsSummon = 1;
+    env.in.showOverlay = true;
+    core.tick();
+    EXPECT_TRUE(core.shown());
+    for (int i = 0; i < 22; i++) tick();
+    EXPECT_TRUE(core.blind());
+    core.key(Key::A);
+    EXPECT_TRUE(core.menu().confirmOpen());
+    EXPECT_EQ(backend.posts.load(), 0u);
+    connected = true;   // before any ASSERT: the surface ends only once its thread runs
+    ASSERT_TRUE(eventually([&] {
+        tick();
+        return core.layout().screen.w == 720;
+    }));
+    ASSERT_TRUE(eventually([&] { return backend.shown.load() && backend.posts.load() >= 1; }));
+    EXPECT_TRUE(core.menu().confirmOpen());
+    core.key(Key::Right);
+    core.key(Key::A);
+    ASSERT_EQ(actions.terminated.size(), 1u);
+    EXPECT_EQ(actions.terminated[0], kRetroArch);
+}
+
+TEST(RescueE2E, ASuspendThatFrozeNothingIsAskedAgainWhileTheMenuIsUp) {
+    // The app's binder was busy (Dolphin): it would run on under the menu with no controller.
+    Rig rig;
+    rig.env.in.forced = true;
+    rig.actions.suspendResult = CallResult::Failed;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    rig.run(150);
+    EXPECT_EQ(rig.actions.suspended.size(), 1u);
+    rig.actions.suspendResult = CallResult::Ok;
+    rig.run(50);
+    EXPECT_EQ(rig.actions.suspended.size(), 2u);
+    rig.run(3000);
+    EXPECT_EQ(rig.actions.suspended.size(), 2u);
+    rig.core.key(Key::B);
+    EXPECT_EQ(rig.actions.resumed.size(), 1u);
+    // Given up after the overlay's three tries; a refusal is not asked again at all.
+    for (CallResult answer : {CallResult::Failed, CallResult::Refused}) {
+        Rig never;
+        never.env.in.forced = true;
+        never.actions.suspendResult = answer;
+        never.summon();
+        never.run(3000);
+        EXPECT_EQ(never.actions.suspended.size(), answer == CallResult::Failed ? 4u : 1u);
+    }
+}
+
+TEST(RescueE2E, AnOverlayThatDiesUnderTheMenuDoesNotLeaveTheGameRunning) {
+    // The overlay had suspended the game and got stuck, and nano-rescue suspended it too. The overlay's
+    // process then ends: system_server resumes the game for it, so it is suspended again, once.
+    Rig rig;
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(850);
+    ASSERT_TRUE(rig.core.shown());
+    rig.run(3000);
+    EXPECT_EQ(rig.actions.suspended.size(), 1u);
+    rig.env.in.overlayAlive = false;
+    rig.run(nanorescuecore::kOverlayGoneMs + 50);
+    EXPECT_EQ(rig.actions.suspended.size(), 2u);
+    // init starts the overlay again under the menu: nothing more to do.
+    rig.overlay.hb->pid.store(deadPid());
+    rig.env.in.overlayAlive = true;
+    rig.run(3000);
+    EXPECT_EQ(rig.actions.suspended.size(), 2u);
+    rig.core.key(Key::B);
+    EXPECT_EQ(rig.actions.resumed.size(), 1u);
+    // Dead just before the menu opened: the same, as system_server may hear of it after the suspend.
+    Rig dead;
+    dead.env.in.overlayAlive = false;
+    dead.summon();
+    ASSERT_TRUE(dead.core.shown());
+    EXPECT_EQ(dead.actions.suspended.size(), 1u);
+    dead.run(3000);
+    EXPECT_EQ(dead.actions.suspended.size(), 2u);
+}
+
+TEST(RescueE2E, OverAndroidsSettingsResumeGoesBackToThem) {
+    // A system app: system_server neither freezes nor closes it. A close leaves the menu up and kills
+    // nothing another way, and Resume shows Settings again, not Nano's home. Whether they run is
+    // answered as nano_rescue.cpp's targetAlive answers it: uid 1000, no process of theirs looked for.
+    Rig rig;
+    rig.env.alive = nanoprocs::countsAsRunning(1000, false);
+    rig.env.in.focus = nanofocus::FocusInputs();
+    rig.env.in.focus.fgPkg = "com.android.settings";
+    rig.env.in.overlayHome = true;
+    rig.env.in.fgPublished = true;
+    rig.env.in.appLaunched = true;
+    rig.env.in.forced = true;
+    rig.actions.suspendResult = CallResult::Refused;
+    rig.actions.terminateResult = CallResult::Refused;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_TRUE(rig.core.menu().context().focus.kind == nanofocus::FocusKind::App);
+    EXPECT_TRUE(rig.rowShows(0, "Close App", true));
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    ASSERT_EQ(rig.actions.terminated.size(), 1u);
+    EXPECT_TRUE(rig.actions.killedDirect.empty());
+    EXPECT_TRUE(rig.core.shown());
+    rig.core.key(Key::B);   // Resume
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.homeRaised, 0);
+    EXPECT_EQ(rig.actions.overlayLowered, 1);
+    EXPECT_FALSE(rig.actions.dropInput);
+}
+
+TEST(RescuePace, ControllerEventsDoNotMakeTheLoopLookAtTheSystem) {
+    nanorescuecore::Pace pace;
+    EXPECT_TRUE(pace.due(5000, false, false));   // the first look is at once
+    int looks = 0;
+    for (int64_t t = 5002; t <= 7000; t += 2) looks += pace.due(t, false, false);   // a stick in a game
+    EXPECT_EQ(looks, 2);
+    EXPECT_EQ(pace.waitMs(7400, false), 600);
+    EXPECT_TRUE(pace.due(7400, false, true));    // a summon: at once
+    EXPECT_EQ(pace.waitMs(7410, true), 40);
+    EXPECT_FALSE(pace.due(7449, true, false));
+    EXPECT_TRUE(pace.due(7450, true, false));
+    EXPECT_EQ(pace.waitMs(9000, true), 0);       // late: no wait
 }

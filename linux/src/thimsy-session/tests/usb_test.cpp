@@ -6,16 +6,21 @@
 // a bind; the UDC's state makes it connected; drives that come and go while connected are bound and
 // told to the responder, a full queue is tried again; unplug, the responder's end, sleep and
 // usb:transfer:on; an eject that lets the slot go first, or finds it busy; a connection a session
-// before left, adopted; a gadget that is not there yet, looked for a while and at each event.
+// before left, adopted; a gadget that is not there yet, looked for a while and at each event; what a
+// computer copied, written out when it goes, without waiting for it.
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "core/VolumePolicy.h"
 #include "gtest/gtest.h"
+#include "io/Mounter.h"
 #include "modules/Usb.h"
 #include "session_sys_fake.h"
 #include "thimsy/boot_marks.h"
@@ -50,8 +55,10 @@ class FakeUsbIo : public usb::UsbIo {
     bool bindSlot(size_t slot, const usb::SlotFill& f, std::string*) override {
         calls.push_back("bindslot " + std::to_string(slot) + " " + f.path);
         boundReadOnly[slot] = f.readOnly;
+        mountedAnew[slot] = false;
         return true;
     }
+    bool slotIsCurrent(size_t slot, const std::string&) override { return !mountedAnew[slot]; }
     void unbindSlot(size_t slot) override { calls.push_back("unbindslot " + std::to_string(slot)); }
     usb::ReleaseResult releaseSlot(size_t slot) override {
         calls.push_back("release " + std::to_string(slot));
@@ -62,7 +69,22 @@ class FakeUsbIo : public usb::UsbIo {
         return releaseResult;
     }
     void debugLink(bool up) override { calls.push_back(up ? "debuglink up" : "debuglink down"); }
+    bool adoptDebugLink() override { return debugLinkLeft; }
     void pause(Ms ms) override { paused += ms; }
+    pid_t writeOut(const std::string& dev, Services::ExitFn onExit) override {
+        if (failWriteOut) return -1;
+        writeOuts.push_back(dev);
+        writeOutEnds.push_back(std::move(onExit));
+        return 9000 + static_cast<pid_t>(writeOuts.size());
+    }
+    // The n-th write-out's child (0 first) ends.
+    void endWriteOut(size_t n, int code = 0) {
+        ASSERT_LT(n, writeOutEnds.size());
+        ASSERT_TRUE(writeOutEnds[n] != nullptr);
+        const Services::ExitFn fn = std::move(writeOutEnds[n]);
+        writeOutEnds[n] = nullptr;
+        fn(9001 + static_cast<pid_t>(n), exitStatus(code));
+    }
     pid_t liveConnection(const std::string& u) override { return u == "fcc00000.usb" ? live : 0; }
     int watchExit(pid_t) override {
         int p[2];
@@ -114,13 +136,18 @@ class FakeUsbIo : public usb::UsbIo {
     usb::ReleaseResult releaseResult = usb::ReleaseResult::Ok;
     Ms paused = 0;
     pid_t live = 0;
+    bool debugLinkLeft = false;   // a session before left its debug link up
     int exitWrite = -1;
+    bool failWriteOut = false;
+    std::vector<std::string> writeOuts;             // the devices, in order
+    std::vector<Services::ExitFn> writeOutEnds;
     std::string kept;
     std::string lastLine;
     std::string prepared;
     std::string conf;
     std::vector<std::string> calls;
     std::array<bool, usb::kSlotCount> boundReadOnly{};   // as the last bindSlot of each slot asked
+    std::array<bool, usb::kSlotCount> mountedAnew{};     // the drive has another mount than the slot's bind
 
  private:
     FakeServices* svc_;
@@ -182,6 +209,20 @@ std::string vol(const std::string& id, const std::string& kind, bool boot) {
     return "{\"id\":\"" + id + "\",\"state\":\"mounted\",\"path\":\"/storage/" + id + "\",\"kind\":\"" + kind +
            "\",\"boot_disk\":" + (boot ? "true" : "false") + "}";
 }
+
+// The same with its block device, as the session writes it.
+std::string volOn(const std::string& dev, const std::string& id, const std::string& kind, bool boot,
+                  bool readOnly = false) {
+    std::string v = vol(id, kind, boot);
+    v.pop_back();
+    return v + ",\"dev\":\"" + dev + "\",\"read_only\":" + (readOnly ? "true" : "false") + "}";
+}
+
+constexpr const char kGames[] = "/dev/mmcblk1p6";
+constexpr const char kStick[] = "/dev/sda1";
+std::string gamesVol() { return volOn(kGames, "9602-C755", "sd", true); }
+std::string stickVol() { return volOn(kStick, "AAAA-0001", "usb", false); }
+using Devices = std::vector<std::string>;
 
 }  // namespace
 
@@ -478,6 +519,23 @@ TEST(UsbModule, DrivesThatComeAndGoWhileConnected) {
     EXPECT_EQ(r.io->calls, (std::vector<std::string>{"send unmount:USB drive 1", "unbindslot 5"}));
 }
 
+// A card pulled and put in again while the session was busy: volumes.json reads as before, but the slot
+// shows the card that was pulled, and what the computer copied to it was lost without an error.
+TEST(UsbModule, ACardPutInAgainUnseenIsBoundAgain) {
+    UsbRig r;
+    r.startModule();
+    const std::string list = vol("9602-C755", "sd", true) + "," + vol("1234-ABCD", "sd", false);
+    r.volumes(list);
+    r.connect();
+    r.io->calls.clear();
+    r.volumes(list);
+    EXPECT_TRUE(r.io->calls.empty());   // the same mounts: a copy goes on undisturbed
+    r.io->mountedAnew[1] = true;
+    r.volumes(list);
+    EXPECT_EQ(r.io->calls, (std::vector<std::string>{"send unmount:SD card", "unbindslot 1",
+                                                     "bindslot 1 /storage/1234-ABCD", "send mount:SD card"}));
+}
+
 TEST(UsbModule, AFullQueueIsTriedAgainAtTheNextLook) {
     UsbRig r;
     r.startModule();
@@ -671,11 +729,13 @@ TEST(UsbModule, TheSlotsAreKeptForASessionThatRestarts) {
 }
 
 struct AdoptRig : UsbRig {
+    bool debugLinkLeft = false;
     void startAdopting(const std::string& kept, const std::string& udc, const std::string& extcon) {
         svc.setDevice(kArc);
         std::unique_ptr<FakeUsbIo> owned(new FakeUsbIo(&svc));
         io = owned.get();
         io->live = 4242;
+        io->debugLinkLeft = debugLinkLeft;
         io->kept = kept;
         io->udc = udc;
         io->extcon = extcon;
@@ -721,6 +781,22 @@ TEST(UsbModule, AnAdoptedConnectionWhoseDriveWentIsToldSo) {
     EXPECT_TRUE(r.io->count("unbindslot 5"));
     EXPECT_TRUE(r.io->count("send unmount:SD card 3"));
     EXPECT_EQ(r.io->kept, "");
+}
+
+// The card was pulled and put in again while no session ran: the kept slot names it, but its bind is of
+// the card that was pulled.
+TEST(UsbModule, AnAdoptedConnectionWhoseCardWasPutInAgainIsBoundAgain) {
+    AdoptRig r;
+    const std::string list = vol("1234-ABCD", "sd", false);
+    r.svc.write(usb::kVolumesJson, "{\"version\":1,\"volumes\":[" + list + "]}");
+    r.startAdopting("1\t1\tsame\t0\t1234-ABCD\t/storage/1234-ABCD\n", "configured", "SDP=1\n");
+    EXPECT_FALSE(r.io->count("unbindslot 1"));
+    r.io->calls.clear();
+    r.io->mountedAnew[1] = true;   // the session has looked at the drives: the card has its new mount
+    r.volumes(list);
+    EXPECT_EQ(r.io->calls, (std::vector<std::string>{"send unmount:SD card", "unbindslot 1",
+                                                     "bindslot 1 /storage/1234-ABCD", "send mount:SD card"}));
+    EXPECT_EQ(r.key(usb::kResponderKey), "4242");   // the computer's connection stays
 }
 
 TEST(UsbModule, AnAdoptedConnectionWithNoComputerEnds) {
@@ -814,4 +890,310 @@ TEST(UsbModule, TogglingUsbDebuggingWhileConnectedStartsAFreshConnection) {
     EXPECT_EQ(r.key(usb::kStateKey), "connected");
     EXPECT_TRUE(r.io->count("debuglink up"));
     EXPECT_EQ(r.key(usb::kDebugStateKey), "up");
+}
+
+// The restart is one step on a unit with extcon: the old connection's binds go before the new ones are
+// made. A bind over a bind left the first one after an eject, and the card stayed mounted.
+TEST(UsbModule, TogglingUsbDebuggingBindsEachDriveOnce) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("AAAA-0001", "usb", false));
+    r.connect();
+    const pid_t first = r.svc.pids[0];
+    r.io->calls.clear();
+    r.setKey(usb::kDebugKey, "1");
+    EXPECT_EQ(r.io->calls, (std::vector<std::string>{"unbind", "stop " + std::to_string(first), "unbindslot 5",
+                                                     "bindslot 5 /storage/AAAA-0001", "start"}));
+}
+
+// A session that starts again takes over the debug link with the connection: no second udhcpd while
+// USB Debugging is on, and the link goes when it was turned off meanwhile.
+TEST(UsbModule, TheDebugLinkIsAdoptedWithItsConnection) {
+    AdoptRig on;
+    on.debugLinkLeft = true;
+    on.svc.store().set(usb::kDebugKey, "1");
+    on.startAdopting("", "configured", "USB=1\nSDP=1\n");
+    EXPECT_FALSE(on.io->count("debuglink up"));
+    EXPECT_FALSE(on.io->count("debuglink down"));
+    EXPECT_EQ(on.key(usb::kDebugStateKey), "up");
+
+    AdoptRig off;
+    off.debugLinkLeft = true;
+    off.startAdopting("", "configured", "USB=1\nSDP=1\n");
+    EXPECT_TRUE(off.io->count("debuglink down"));
+    EXPECT_EQ(off.key(usb::kDebugStateKey), "off");
+
+    // None was left (the crash came before it): brought up as for a new connection.
+    AdoptRig none;
+    none.svc.store().set(usb::kDebugKey, "1");
+    none.startAdopting("", "configured", "USB=1\nSDP=1\n");
+    EXPECT_TRUE(none.io->count("debuglink up"));
+}
+
+// Nano's keys are written when they change, not at each look at the UDC (once a second while a
+// connection is up): each write wakes the session itself and every program that watches the folder.
+TEST(UsbModule, AConnectionThatStaysAsItIsWritesNoKey) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    for (const char* k : {usb::kStateKey, usb::kResponderKey, usb::kDebugStateKey}) {
+        const std::string file = r.svc.root() + "/run/thimsy/props/" + k;
+        struct stat before, after;
+        ASSERT_EQ(stat(file.c_str(), &before), 0);
+        r.advance(usb::kPollMs);
+        ASSERT_EQ(stat(file.c_str(), &after), 0);
+        EXPECT_EQ(before.st_ino, after.st_ino);   // a write is a new file renamed over the old one
+    }
+}
+
+// umtprd cannot be started (no memory for a child, /run full): nothing runs, so the drives are let go
+// and an eject meets no bind, and it is tried again after the back-off.
+TEST(UsbModule, AResponderThatCannotStartLetsTheDrivesGoAndIsTriedAgain) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("AAAA-0001", "usb", false));
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.svc.failSpawn = true;
+    r.cable("SDP=1\n");
+    EXPECT_EQ(r.key(usb::kStateKey), "failed:start");
+    EXPECT_EQ(r.key(usb::kResponderKey), "");
+    ASSERT_FALSE(r.io->calls.empty());
+    EXPECT_EQ(r.io->calls.back(), "unbindslot 5");
+    r.svc.failSpawn = false;
+    r.advance(usb::retryDelay(1));
+    EXPECT_EQ(r.svc.spawned.size(), 1u);
+    EXPECT_EQ(r.key(usb::kStateKey), "connecting");
+}
+
+// ---- Writing out what a computer copied ----------------------------------------------------------
+
+// The computer says a copy is done while its last files are still in memory: a card pulled soon after the
+// cable came out lost them.
+TEST(UsbModule, UnplugWritesOutTheDrivesTheComputerCouldWriteTo) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(gamesVol() + "," + stickVol() + "," + volOn("/dev/sdb1", "BBBB-0002", "usb", false, true));
+    r.connect();
+    r.advance(5 * usb::kPollMs);
+    EXPECT_TRUE(r.io->writeOuts.empty());   // the copy goes on: nothing forced
+    r.cable("USB=0\n");
+    EXPECT_EQ(r.io->writeOuts, (Devices{kGames, kStick}));   // not the read-only one
+    EXPECT_EQ(r.key(usb::kStateKey), "unplugged");           // published without waiting for them
+    EXPECT_EQ(r.io->paused, 0);
+    r.io->endWriteOut(0);
+    r.io->endWriteOut(1);
+    EXPECT_EQ(r.io->writeOuts.size(), 2u);
+    r.cable("USB=0\nDCP=1\n");   // a charger after it: no computer has gone
+    EXPECT_EQ(r.io->writeOuts.size(), 2u);
+}
+
+// Twelve USB drives: the last found no slot, so no computer saw it.
+TEST(UsbModule, ADriveWithNoSlotIsNotWrittenOut) {
+    UsbRig r;
+    r.startModule();
+    std::string list;
+    for (char c = 'a'; c < 'm'; ++c)
+        list += (list.empty() ? "" : ",") + volOn(std::string("/dev/sd") + c + "1", std::string("D-") + c, "usb", false);
+    r.volumes(list);
+    r.connect();
+    r.cable("USB=0\n");
+    EXPECT_EQ(r.io->writeOuts.size(), 11u);
+    EXPECT_EQ(r.io->writeOuts.back(), "/dev/sdk1");
+}
+
+TEST(UsbModule, ACableNoComputerAnsweredOnWritesNothingOut) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(gamesVol());
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.cable("SDP=1\n");
+    r.advance(usb::kBindFirstMs);   // bound, never configured
+    r.cable("USB=0\n");
+    EXPECT_TRUE(r.io->count("unbind"));
+    EXPECT_TRUE(r.io->writeOuts.empty());
+}
+
+// The computer was turned off or put to sleep with the cable left in: the copy is over all the same.
+TEST(UsbModule, AComputerThatStopsWithTheCableInIsWrittenOutOnce) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(gamesVol());
+    r.connect();
+    r.io->udc = "suspended";
+    r.advance(usb::kPollMs);
+    EXPECT_EQ(r.io->writeOuts, (Devices{kGames}));
+    r.io->endWriteOut(0);
+    r.advance(usb::kPollMs);
+    r.cable("USB=0\n");   // nothing copied since
+    EXPECT_EQ(r.io->writeOuts.size(), 1u);
+}
+
+TEST(UsbModule, AResponderThatEndsHasTheDrivesWrittenOut) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(gamesVol());
+    r.connect();
+    r.svc.finish(0, 1);
+    EXPECT_EQ(r.key(usb::kStateKey), "failed:responder");
+    EXPECT_EQ(r.io->writeOuts, (Devices{kGames}));
+}
+
+TEST(UsbModule, TogglingUsbDebuggingWritesOutWhatWasCopied) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(gamesVol());
+    r.connect();
+    r.setKey(usb::kDebugKey, "1");
+    EXPECT_EQ(r.io->writeOuts, (Devices{kGames}));
+    EXPECT_EQ(r.svc.spawned.size(), 2u);   // the fresh connection did not wait for it
+}
+
+TEST(UsbModule, ADeviceThatReadsItsUdcWritesOutWhenTheComputerGoes) {
+    UsbRig r;
+    r.startModule(
+        R"({"model":"Some Unit","usb":{"gadget":{"udc":"fcc00000.usb","role":"peripheral","cable":"udc","max_speed":"high-speed"}}})");
+    r.volumes(gamesVol());
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.advance(usb::kBindFirstMs);
+    r.advance(usb::kPollMs);
+    EXPECT_TRUE(r.io->writeOuts.empty());
+    r.io->udc = "configured";
+    r.advance(usb::kPollMs);
+    r.io->udc = "not attached";
+    r.advance(usb::kPollMs);
+    EXPECT_EQ(r.io->writeOuts, (Devices{kGames}));
+}
+
+// Plugged in again, more copied, and out again while the slow card still takes the first files: one child
+// at a time, and once more after it, as the first may have passed the new files.
+TEST(UsbModule, ASecondUnplugDuringAWriteOutWritesOnceMoreAfterIt) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(gamesVol() + "," + stickVol());
+    r.connect();
+    r.cable("USB=0\n");
+    ASSERT_EQ(r.io->writeOuts, (Devices{kGames, kStick}));
+    r.io->endWriteOut(1);   // the stick is done, the card is not
+    for (int i = 0; i < 2; ++i) {
+        r.io->udc = "not attached";
+        r.connect();
+        r.cable("USB=0\n");
+    }
+    // The stick does not wait for the card.
+    EXPECT_EQ(r.io->writeOuts, (Devices{kGames, kStick, kStick}));
+    r.io->endWriteOut(0);
+    EXPECT_EQ(r.io->writeOuts, (Devices{kGames, kStick, kStick, kGames}));
+    r.io->endWriteOut(3);
+    EXPECT_EQ(r.io->writeOuts.size(), 4u);
+}
+
+TEST(UsbModule, ADrivePulledDuringItsWriteOutIsLeftAlone) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(stickVol());
+    r.connect();
+    r.cable("USB=0\n");
+    r.connect();
+    r.cable("USB=0\n");   // once more is due
+    r.volumes("");        // pulled
+    r.io->endWriteOut(0, 1);
+    EXPECT_EQ(r.io->writeOuts.size(), 1u);
+    EXPECT_TRUE(r.svc.logged("/dev/sda1 was not written out"));
+}
+
+TEST(UsbModule, AnEjectDuringAWriteOutIsNotHeldUp) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(stickVol());
+    r.connect();
+    r.cable("USB=0\n");
+    ASSERT_EQ(r.io->writeOuts.size(), 1u);
+    r.io->calls.clear();
+    EXPECT_EQ(r.host->releaseDrive("AAAA-0001"), "");
+    EXPECT_TRUE(r.io->calls.empty());
+    EXPECT_EQ(r.io->paused, 0);
+}
+
+// The drive's own umount has written it.
+TEST(UsbModule, AnEjectedDriveIsNotWrittenOutAtTheUnplug) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(gamesVol() + "," + stickVol());
+    r.connect();
+    EXPECT_EQ(r.host->releaseDrive("AAAA-0001"), "");
+    r.volumes(gamesVol());
+    r.cable("USB=0\n");
+    EXPECT_EQ(r.io->writeOuts, (Devices{kGames}));
+}
+
+// The sleep's sync comes right after the step, and rcK writes everything at a power-off.
+TEST(UsbModule, ASleepAndTheSessionsStopStartNoWriteOut) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(gamesVol());
+    r.connect();
+    r.sleepSteps(SleepPhase::PreSuspend);
+    EXPECT_TRUE(r.io->count("unbind"));
+    EXPECT_TRUE(r.io->writeOuts.empty());
+    r.sleepSteps(SleepPhase::PostWake);
+    r.advance(usb::kBindFirstMs);
+    r.advance(usb::kPollMs);
+    ASSERT_EQ(r.key(usb::kStateKey), "connected");
+    r.host->stop();
+    EXPECT_TRUE(r.io->writeOuts.empty());
+    r.host.reset();
+}
+
+TEST(UsbModule, AWriteOutThatCannotStartIsTriedAtTheNextUnplug) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(gamesVol());
+    r.connect();
+    r.io->failWriteOut = true;
+    r.cable("USB=0\n");
+    EXPECT_TRUE(r.io->writeOuts.empty());
+    r.io->failWriteOut = false;
+    r.connect();
+    r.cable("USB=0\n");
+    EXPECT_EQ(r.io->writeOuts, (Devices{kGames}));
+}
+
+// The session was started again during a copy, and the cable came out before it looked.
+TEST(UsbModule, AnAdoptedConnectionThatIsOverIsWrittenOut) {
+    AdoptRig r;
+    r.svc.write(usb::kVolumesJson, "{\"version\":1,\"volumes\":[" + gamesVol() + "]}");
+    r.startAdopting("0\t1\tsame\t0\t9602-C755\t/storage/9602-C755\n", "not attached", "USB=0\n");
+    EXPECT_TRUE(r.io->count("stop 4242"));
+    EXPECT_EQ(r.io->writeOuts, (Devices{kGames}));
+}
+
+// Only a block device is written out: anything else at the name is refused, not waited on.
+TEST(UsbWriteOut, RefusesWhatIsNoDrive) {
+    std::string err;
+    EXPECT_FALSE(usb::writeOutDrive("/dev/no-such-drive", &err));
+    EXPECT_NE(err.find("/dev/no-such-drive: "), std::string::npos);
+    EXPECT_FALSE(usb::writeOutDrive("/dev/null", &err));
+    EXPECT_EQ(err, "/dev/null is not a block device");
+}
+
+TEST(UsbSlotMount, AnotherFilesystemIsToldByItsDevice) {
+    EXPECT_TRUE(usb::bindIsOf("/proc", "/proc"));
+    EXPECT_FALSE(usb::bindIsOf("/proc", "/"));
+    EXPECT_FALSE(usb::bindIsOf("/no-such-folder", "/"));   // a slot that cannot be read is bound again
+    EXPECT_TRUE(usb::bindIsOf("/proc", "/no-such-folder"));   // nothing to bind it from
+}
+
+// The slot's bind is as strict as the drive's own mount: its remount drops what it does not name, and a
+// link on an ext4 card was followed off the card through File Transfer.
+TEST(UsbSlotMount, IsAsStrictAsTheDrivesOwnMount) {
+    const unsigned long strict = MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC | kNoSymFollow;
+    for (const char* fs : {"vfat", "exfat", "ext4"}) {
+        for (const bool readOnly : {false, true}) {
+            unsigned long flags = 0;
+            std::string data;
+            splitMountOptions(mountOptions(fs, readOnly), &flags, &data);
+            EXPECT_EQ(flags & strict & ~usb::slotMountFlags(readOnly), 0ul) << fs;
+        }
+    }
+    EXPECT_EQ(usb::slotMountFlags(false) & MS_RDONLY, 0ul);
 }

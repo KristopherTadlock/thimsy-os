@@ -14,6 +14,8 @@
 # its /proc/asound/card*/pcm*/sub*/hw_params and status, which S00devlog keeps
 # in sound.txt; ROCKNIX's configuration has it off, and so has a release card.
 CONFIG_PM_DEBUG=y
+# needs: CONFIG_PM_DEBUG
 CONFIG_DPM_WATCHDOG=y
+# needs: CONFIG_DPM_WATCHDOG
 CONFIG_DPM_WATCHDOG_TIMEOUT=30
 CONFIG_SND_VERBOSE_PROCFS=y

@@ -46,7 +46,9 @@ std::string LaunchInfo::script() const {
 bool parseLaunchInfo(const std::string& text, LaunchInfo* out, std::string* err) {
     json::Value doc;
     std::string why;
-    if (!json::parse(text, &doc, &why)) return fail(err, "launch.json: " + why);
+    json::ParseOptions names;
+    names.anyBytes = true;   // a ROM's name is as the drive has it, not always UTF-8
+    if (!json::parse(text, &doc, &why, names)) return fail(err, "launch.json: " + why);
     if (!doc.isObject()) return fail(err, "launch.json: not an object");
     LaunchInfo info;
     if (!readString(doc, "definition", &info.definition, err)) return false;
@@ -86,13 +88,6 @@ bool parseLaunchInfo(const std::string& text, LaunchInfo* out, std::string* err)
             if (!r->isInt() || (r->asInt() != 0 && r->asInt() != 90 && r->asInt() != 180 && r->asInt() != 270))
                 return fail(err, "launch.json: \"rotation\" must be 0, 90, 180 or 270");
             info.rotation = static_cast<int>(r->asInt());
-        }
-    }
-    if (const json::Value* t = doc.find("first_frame_timeout_s")) {
-        if (!t->isNull()) {
-            if (!t->isInt() || t->asInt() < 1 || t->asInt() > 600)
-                return fail(err, "launch.json: \"first_frame_timeout_s\" is not a whole number of seconds (1-600)");
-            info.firstFrameTimeoutS = static_cast<int>(t->asInt());
         }
     }
     *out = std::move(info);

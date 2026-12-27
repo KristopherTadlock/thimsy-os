@@ -7,7 +7,7 @@
 #   verify-drafts.sh WORKDIR SOURCE_PAC TAG...
 # WORKDIR/ws/cache may already hold the GammaOS download (reused).
 # WORKDIR/results.tsv gets one line per release (rewritten each run); exits
-# non-zero when any release FAILs.
+# non-zero when any release FAILs or none PASSes.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ENGINE="${ENGINE:-$HERE/../engine/target/release/thimsy-installer}"
@@ -88,5 +88,11 @@ done
 echo "== done"; cat "$RESULTS"
 if grep -q "$(printf '\tFAIL\t')" "$RESULTS"; then
   echo "== some releases FAILED" >&2
+  exit 1
+fi
+skipped=$(awk -F '\t' '$2 == "SKIP" { printf " %s", $1 }' "$RESULTS")
+[ -z "$skipped" ] || echo "== not checked:$skipped" >&2
+if ! grep -q "$(printf '\tPASS\t')" "$RESULTS"; then
+  echo "== no release was checked" >&2
   exit 1
 fi

@@ -136,6 +136,23 @@ if [ "$(cfg BR2_TARGET_ENABLE_ROOT_LOGIN)" = y ] || [ "$(cfg BR2_TARGET_GENERIC_
 else
 	build_type=release
 fi
+# A release tier whose .config has either after all (a default no fragment turned
+# off, or another package's "select") would start SSH at boot. Only a tier: a
+# hardware pack's own tree has both by default and nothing of it but modules and
+# firmware reaches a card. The developer tools (devtools.fragment) stop it too: they
+# take the screen and stop games, and only the .config shows a "default y" or "select".
+case " $* " in
+*" tier "*)
+	if [ "$build_type" = dev ] && [ "$(cfg BR2_THIMSY_FLAVOUR_RELEASE)" = y ]; then
+		echo "20-build-props.sh: a release tier with root login or a serial getty (BR2_TARGET_ENABLE_ROOT_LOGIN, BR2_TARGET_GENERIC_GETTY in $config)" >&2
+		exit 1
+	fi
+	if [ "$(cfg BR2_PACKAGE_THIMSY_DEVTOOLS)" = y ] && [ "$(cfg BR2_THIMSY_FLAVOUR_RELEASE)" = y ]; then
+		echo "20-build-props.sh: a release tier with the developer tools (BR2_PACKAGE_THIMSY_DEVTOOLS in $config)" >&2
+		exit 1
+	fi
+	;;
+esac
 
 epoch=${THIMSY_BUILD_EPOCH:-}
 case $epoch in

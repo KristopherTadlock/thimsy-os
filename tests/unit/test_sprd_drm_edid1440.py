@@ -1,8 +1,9 @@
 """sprd_drm.py's EDID1440 switch (owner, 2026-12-01; display_modes_plan.md section 10): one 2560x1440
 mode, the EDID's own 2560x1440 at 59 to 61 Hz when it lists one the 1440p bypass path can drive (at most
 297 MHz, sync polarity flags only, even horizontal timings), else the table's 2560x1440 at 59.93 Hz as
-before. On by default for the build 44 test; EDID1440 = False or build.sh EDID_1440=0 gives build 43's
-module (TABLE1440_SHA256). Not run on a Cube yet.
+before. On by default since build 44; EDID1440 = False or build.sh EDID_1440=0 gives the table's timing
+(TABLE1440_SHA256). These tests cover which mode the monitor gets, not whether the Cube can show it: the
+H27S17's 241.5 MHz mode was not stable on the owner's Cube (2026-12-16; TODO.md, "1440p timing").
 
 The code runs here on test_sprd_drm_refresh.py's model of the connector, fed with every mode DRM lists for
 the Dell AW3423DW's and the KTC H27S17's EDIDs (detailed timings with their real porches and sync flags).
@@ -101,15 +102,16 @@ def listed(edid):
 
 def get_modes(out, modes, y420=True, bit=MARK_BIT):
     """GET_MODES of OUT from its hook on a connector whose EDID gave MODES (full timings; None: no EDID).
-    Gives the records it added (hdisplay, vdisplay, vrefresh), the EDID's modes it marked (their timing
-    and vrefresh), and the machine."""
+    The first mode is the EDID's preferred one, as DRM marks the first detailed timing of all three
+    monitors here (the H27S17's is its 2560x1440). Gives the records it added (hdisplay, vdisplay,
+    vrefresh), the EDID's modes it marked (their timing and vrefresh), and the machine."""
     m = rt.Machine(out, y420)
     before = []
     for timing in modes or []:
         a = m.new_mode()
         for off, value in zip(range(56, 104, 4), timing):
             m.store(a + off, 4, value)
-        m.store(a + 52, 4, 0x40)                       # DRM_MODE_TYPE_DRIVER
+        m.store(a + 52, 4, 0x40 if before else 0x48)   # DRM_MODE_TYPE_DRIVER, the first PREFERRED too
         m.add_tail(a)
         before.append(a)
     hook = 0x8c7c if modes is not None else 0x8ca0
@@ -121,7 +123,7 @@ def get_modes(out, modes, y420=True, bit=MARK_BIT):
     added = m.listed()[len(before):]
     assert regs["x19"] & 0xffffffff == len(before) + len(added)
     for a in before:                                   # only the mark bit of the type and vrefresh change
-        assert m.load(a + 52, 4) & ~bit == 0x40
+        assert m.load(a + 52, 4) & ~bit == (0x48 if a == before[0] else 0x40)
     marked = [(m.timing(a), m.load(a + 180, 4)) for a in before if m.load(a + 52, 4) & bit]
     return [(m.load(a + 60, 4), m.load(a + 80, 4), m.load(a + 180, 4)) for a in added], marked, m
 
@@ -166,7 +168,7 @@ class Edid1440(util.TestCase):
     def setUp(self):
         super().setUp()
         # Fix G (DP_GONE, build 53) is pinned off: these are its pins before it (PREGONE_SHA256);
-        # test_vendor_patches.py SprdDrmDpGone has the release's.
+        # test_sprd_drm_dpgone.py and test_sprd_drm_shipped.py have the release's.
         pre = sprd_drm.PREGONE_SHA256
         pin = mock.patch.multiple(sprd_drm, DP_GONE=False, RELEASE_SHA256=pre["release"],
                                   TABLE1440_SHA256=pre["table1440"], REFRESH_SHA256=pre["refresh"],
@@ -240,10 +242,13 @@ class Edid1440(util.TestCase):
         added, marked, _ = get_modes(on, dell)
         self.assertEqual(added, [(1280, 720, 60), (1920, 1080, 60), (1920, 1080, 120)])
         self.assertEqual(marked, [(CVT_RB_1440, 60)])
-        added, marked, _ = get_modes(on, h27)
+        added, marked, m = get_modes(on, h27)
         self.assertEqual(added, [(1280, 720, 60), (1920, 1080, 60), (1920, 1080, 120), (3840, 2160, 30),
                                  (3840, 2160, 60)])
         self.assertEqual(marked, [(CVT_RB_1440, 60)])
+        # The H27S17's is its preferred mode: marked as well, and only 1080p60 is preferred in the end
+        # (kept, below: type 0x60).
+        self.assertEqual((h27[0], m.load(m.listed()[0] + 52, 4)), (CVT_RB_1440, 0x68))
         for edid in (dell, h27, tv, None):
             base, _, _ = get_modes(off, edid)
             got, marked, _ = get_modes(on, edid)
@@ -508,7 +513,7 @@ class Edid1440(util.TestCase):
                     self.assertEqual(got(True, edid1440=False), nolock[True])
                     with self.assertRaises(SystemExit) as e:
                         got(True)
-                    self.assertIn("edid1440=True) no longer gives the release's module", str(e.exception.code))
+                    self.assertIn("build with EDID_1440=0", str(e.exception.code))
 
     def test_build_name_and_log(self):
         """EDID1440 is build 44's default (owner, 2026-12-01; edid1440-3), so build.sh never names a
@@ -543,8 +548,7 @@ class Edid1440(util.TestCase):
         own length) on a patched word; the caves in dpu_flip.1514 and dpu_dpi_init.1513, each reached
         only through its CFI slot, which only dpu_lite_r2p0_core_ops (sharkl5's) uses; nothing outside
         those functions branches or points into the caves."""
-        if not os.path.isfile(rt.STOCK):
-            self.skipTest("no %s" % rt.STOCK)
+        util.vendor_file(self, rt.STOCK)
         ko = util.slurp(rt.STOCK)
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         h = lambda **kw: hashlib.sha256(sprd_drm.patch_module(ko, **kw)).hexdigest()   # noqa: E731
@@ -641,9 +645,8 @@ class Edid1440(util.TestCase):
         plan = util.slurp(os.path.join(util.ROOT, "display_modes_plan.md"), text=True)
         todo = util.slurp(os.path.join(util.ROOT, "TODO.md"), text=True)
         owner = util.slurp(os.path.join(util.ROOT, "OWNER_DECISIONS_44.md"), text=True)
-        for text in (readme, plan, todo):
+        for text in (readme, plan, todo):       # the pins they name: test_sprd_drm_shipped.py's test_docs
             self.assertIn("EDID_1440=0", text)
-            self.assertIn(sprd_drm.RELEASE_SHA256[True][:8], text)
         self.assertIn("## 10. One 1440p mode, its timing from the EDID", plan)
         self.assertIn("2173.5", plan)
         self.assertIn("1440p from the EDID (build 44 test)", todo)

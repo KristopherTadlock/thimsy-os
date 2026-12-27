@@ -1,0 +1,3 @@
+# What Nano reads of the ES-DE folder on a card (NanoEsdeFiles.h).
+[test-unit]
+test/unit/NanoEsdeFiles_test.cpp

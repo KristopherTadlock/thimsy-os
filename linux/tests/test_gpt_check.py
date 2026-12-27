@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -20,7 +21,8 @@ import uuid
 from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+LINUX_DIR = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(LINUX_DIR, "tools"))
 
 import gpt_check  # noqa: E402
 
@@ -204,6 +206,12 @@ class GptCheckTest(unittest.TestCase):
         patch(self.img, SS + 0x48, struct.pack("<Q", 3))   # entries LBA, CRC not updated
         self.assertFails(self.check(), "primary GPT header: CRC32")
 
+    def test_header_naming_an_lba_past_any_disk(self):
+        """Findings, not a traceback from seeking there."""
+        write_image(self.img)
+        patch(self.img, SS + 0x48, b"\xff" * 8)
+        self.assertFails(self.check(), "primary GPT header: CRC32", "primary entry array: CRC32")
+
     def test_backup_header_missing(self):
         write_image(self.img)
         patch(self.img, (TOTAL - 1) * SS, b"\0" * 8)
@@ -291,11 +299,24 @@ class GptCheckTest(unittest.TestCase):
         rep = self.check(idbloader_size=(16384 - 64) * SS)
         self.assertEqual(rep.errors, [])
 
-    def test_idbloader_without_rkns_warns(self):
+    def test_idbloader_without_rkns(self):
+        """The RK3566 boot ROM takes nothing else (22-uboot.sh refuses it too)."""
         write_image(self.img, idbloader=b"\x3b\x8c\xdc\xfc" + b"\x01" * 600)
+        self.assertFails(self.check(), "'RKNS'")
+
+    def test_idbloader_empty_or_never_written(self):
+        """40-gpt-check.sh passes the loader file's size: an empty file, or a file whose
+        bytes never reached the image, is no loader."""
+        write_image(self.img, idbloader=b"")
+        self.assertFails(self.check(idbloader_size=0), "idbloader at sector 64; none found")
+        self.assertFails(self.check(idbloader_size=2004), "'RKNS'")
+
+    def test_idbloader_search_stops_at_uboots_place(self):
+        """With no entries the search must not read the whole card."""
+        write_image(self.img, [], fs={DATA_END: b"\x01" * SS})
         rep = self.check()
-        self.assertEqual(rep.errors, [])
-        self.assertTrue(any("RKNS" in w for w in rep.warnings))
+        self.assertFalse(rep.ok)
+        self.assertLess(rep.info["idbloader"]["last_lba"], 16384)
 
     # -- info (OA-2)
 
@@ -420,6 +441,20 @@ class GptCheckTest(unittest.TestCase):
         parts[4] = INFO
         write_image(self.img, parts, CARD, fs=fs)
         self.assertFails(self.check(mode="card"), "exactly one")
+
+    def test_card_with_info_retired_and_no_games(self):
+        """games deleted, or info retired too early: nothing vold can mount."""
+        write_image(self.img, GOOD[:4] + [RETIRED_INFO], CARD)
+        self.assertFails(self.check(mode="card"), "no entry has a type vold mounts")
+
+    def test_entry_attributes(self):
+        hidden_read_only = 1 << 62 | 1 << 60
+        write_image(self.img, GOOD[:4] + [INFO + (hidden_read_only,)])
+        self.assertFails(self.check(), "entry 5 ('info') has GPT attributes 0x5000000000000000")
+        parts, fs = booted()
+        parts[5] += (1 << 60,)
+        write_image(self.img, parts, CARD, fs=fs)
+        self.assertFails(self.check(mode="card"), "entry 6 ('games') has GPT attributes")
 
     def test_card_with_unformatted_games(self):
         parts, fs = booted(games_fs=False)
@@ -601,6 +636,55 @@ class GptCheckTest(unittest.TestCase):
         self.assertFails(self.check(mode="card"), "table slot 10", "at entry 8",
                          "takes boot's type")
 
+    def test_real_card_after_an_update(self):
+        """The regions of a real card differ in size (8, 40 and 1024 MiB; the images here have
+        1 MiB each): board/rk3566/genimage.cfg's table with games after it, on a trial from the
+        first halves and, one update later, from the second."""
+        with open(os.path.join(LINUX_DIR, "board", "rk3566", "genimage.cfg"),
+                  encoding="utf-8") as f:
+            images, problems = gpt_check.genimage_layout(f.read())
+        self.assertEqual(problems, [])
+        table = [(p["name"], p["type"], p["offset"] // SS, p["size"] // SS)
+                 for p in images[0]["partitions"] if p["in_table"]]
+
+        def card(active, other):
+            """Boot and root in half active (0 or 1) of their pairs, the trial in half other."""
+            parts = []
+            for i, (n, t, first, size) in enumerate(table, 1):
+                at = first + active * size if n in ("boot", "root") else first
+                parts.append(gpt_check.Part(i, n, t, at, at + size - 1))
+            parts[4].type_guid = RESERVED       # info, retired
+            parts.append(gpt_check.Part(6, "games", BASIC, 2474 * MIB_S, 4000 * MIB_S - 1))
+            for index, (n, t, first, size) in ((8, table[1]), (9, table[2])):
+                parts.append(gpt_check.Part(index, n + "_next", t, first + other * size,
+                                            first + (other + 1) * size - 1))
+            rep = gpt_check.Report()
+            gpt_check.check_layout(parts, SS, rep, mode="card", family=None, thimsy=True,
+                                   sniffed=False, info_mib=64)
+            return rep
+
+        for active in (0, 1):
+            with self.subTest(active=active):
+                self.assertEqual(card(active, 1 - active).errors, [])
+                self.assertFails(card(active, active), "boot's spare half", "root's spare half")
+
+    def test_trial_entry_numbers_are_the_updaters_and_u_boots(self):
+        """thimsy-update writes the trial's entries by number and boot.cmd takes the new root by
+        number: should they come apart, no update ever starts."""
+        def read(*rel):
+            with open(os.path.join(LINUX_DIR, *rel), encoding="utf-8") as f:
+                return f.read()
+
+        header = read("src", "thimsy-update", "src", "Updater.h")
+        numbers = {}
+        for region in ("Uboot", "Boot", "Root"):
+            m = re.search(r"^constexpr size_t k%sNextEntry = (\d+);$" % region, header, re.M)
+            self.assertIsNotNone(m, region)
+            numbers[region.lower() + "_next"] = int(m.group(1))
+        self.assertEqual({n: v[0] for n, v in gpt_check.NEXT_NAMES.items()}, numbers)
+        self.assertIn("then if part uuid mmc ${thimsy_dev}:%d thimsy_root;" % numbers["root_next"],
+                      read("board", "rk3566", "uboot", "boot.cmd"))
+
     def test_written_image_has_no_trial(self):
         parts = GOOD + [("boot_next", RESERVED, GOOD[1][2] + MIB_S, MIB_S)]
         write_image(self.img, parts, slots=[0, 1, 2, 3, 4, 7])
@@ -682,10 +766,38 @@ class GptCheckTest(unittest.TestCase):
             old = sys.stderr
             sys.stderr = null
             try:
-                rc = gpt_check.main([missing])
+                rc = gpt_check.main([missing, "--family", "rk3566"])
             finally:
                 sys.stderr = old
         self.assertEqual(rc, 2)
+
+    def test_cli_refuses_options_it_would_ignore(self):
+        write_image(self.img)
+        cases = [
+            (["--genimage", "--mode", "card"], "not with --genimage"),
+            (["--genimage", "--idbloader-size", "9"], "not with --genimage"),
+            (["--genimage", "--sector-size", "4096"], "512-byte sectors only"),
+            (["--mode", "card", "--release", "1.2.0", "--device", "x"], "GUIDs are random"),
+            ([], "--family is needed"),
+        ]
+        for args, needle in cases:
+            with self.subTest(args=args):
+                err = io.StringIO()
+                with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                    self.run_cli(self.img, *args)
+                self.assertEqual(cm.exception.code, 2)
+                self.assertIn(needle, " ".join(err.getvalue().split()))
+        self.assertEqual(self.run_cli(self.img, "--family", "none")[0], 0)
+
+    def test_cli_unreadable_cfg(self):
+        cfg = os.path.join(self.tmp, "genimage.cfg")
+        with open(cfg, "wb") as f:
+            f.write(b"# caf\xe9\n")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc, _ = self.run_cli(cfg, "--genimage", "--family", "rk3566")
+        self.assertEqual(rc, 2)
+        self.assertIn("genimage.cfg", err.getvalue())
 
 
 if __name__ == "__main__":

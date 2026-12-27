@@ -38,10 +38,10 @@ else
 	card_die "no U-Boot in $BIN: idbloader.img and u-boot.itb, or u-boot-rockchip.bin"
 fi
 
-# The idbloader starts with the Rockchip boot header's "RKNS" (warn only;
-# gpt_check.py warns too).
+# The idbloader starts with the Rockchip boot header's "RKNS": the RK3566 boot
+# ROM takes nothing else, so a card without it never starts.
 magic=$(od -An -c -N4 "$fam/idbloader.img" 2> /dev/null | tr -d ' \n')
-[ "$magic" = RKNS ] || card_say "warning: idbloader.img does not start with RKNS"
+[ "$magic" = RKNS ] || card_die "idbloader.img does not start with RKNS"
 idb=$(card_size "$fam/idbloader.img")
 [ "$idb" -le $((pad * 512)) ] ||
 	card_die "idbloader.img is $idb bytes; it would run into the uboot partition"

@@ -43,6 +43,7 @@ struct Palette {
     Rgba body{0x2E, 0x2E, 0x2E, 255};
     Rgba chip{44, 52, 66, 255};
     Rgba chipText{255, 255, 255, 255};
+    Rgba chipDim{150, 156, 168, 255};  // the text of a chip with nothing on it ("ZL: —")
     Rgba line{150, 170, 200, 255};
     int radius = 0;                    // corner radius in body-text units x 100 (0 square)
     bool accentBar = true;
@@ -62,6 +63,9 @@ constexpr float kChipLabelKeepScale = 0.75f;
 std::string chipLabel(const std::string& label, size_t chars = kChipLabelChars);
 // A leader runs over a control when it passes within the control's radius plus this (the line's width).
 constexpr float kLeaderOverPx = 1.0f;
+// How far a chip may move on the whole pixels it is drawn on, to keep its leader off a control the rounding
+// put it on.
+constexpr int kSettlePx = 2;
 
 struct SceneRow {
     std::string anchor;    // the drawing's anchor ("btn-a", "stick-l:up"), "" for a text row
@@ -77,6 +81,7 @@ struct SceneRow {
     std::string control;
     bool labelTranslatable = false;   // Thimsy's label is a word translateScene looks up (an arcade name)
     std::vector<std::string> aliases;   // the row's other ids (Row.aliases: the edit mode's resets)
+    std::string dir;       // translateScene: the direction of "Right D-pad Up" alone, for its chip; "" none
 };
 struct SceneHotkey { std::string keys, action; };
 
@@ -179,7 +184,7 @@ struct Layout {
     bmap::NavModel nav() const;
 };
 
-// The panel at w x h. False when the font cannot be read.
+// The panel at w x h. False when no font can be read, the first or a fallback.
 bool layout(const Scene& s, const Assets& a, int w, int h, Layout* out);
 // The frame as RGBA (w x h, straight alpha), the body scrolled by scrollPx. At rest (!moving) an
 // item the body's edge would cut is left out; while a drag or fling moves the content it is cut.

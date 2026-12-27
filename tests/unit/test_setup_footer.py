@@ -17,13 +17,12 @@ Nothing is built or drawn here: the patch's text only.
 import re
 
 from tests import util
-from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 from tests.unit import test_text_fit as textfit
 
 NANO = "frameworks/base/cmds/gammaos-nano"
 # The labels the setup footers show: strings Nano translates already.
-LABELS = ("Continue", "Back", "Skip")
+LABELS = ("Continue", "Back", "Skip", "Try Again", "Cancel")
 
 
 def shipped_or_section(patch, rel):
@@ -165,8 +164,12 @@ class SetupFooter(util.TestCase):
                       "        if (setupPageSettled()) advanceSetupStep();\n", self.wizard)
         self.assertNotIn("setupSdCardSelect", self.wizard)
         self.assertIn("    case SETUP_INSTALLING:\n"
-                      "        // Can't skip, wait for completion; once done, A continues (the footer's Continue).\n"
-                      "        if (mSetupScriptDone) advanceSetupStep();\n", self.wizard)
+                      "        // Can't skip, wait for completion; once done, A continues (the footer's Continue). It also\n"
+                      "        // does after a failure, or when nothing has happened for a long time.\n"
+                      "        setupInstallContinue();\n", self.wizard)
+        # B only after a failure, where the footer shows Try Again.
+        self.assertIn('drawSetupFooter({{0, "Continue"}, {1, "Try Again"}}, S, offX, offY, alpha);', self.wizard)
+        self.assertIn("        if (setuprules::mayRetry(setupInstallPage())) startSetupScript();\n", self.wizard)
         # Start: as before, but not while the page fades in.
         self.assertIn("    case SETUP_SDCARD:\n        if (setupPageSettled()) advanceSetupStep();   // with the options as they are\n",
                       self.wizard)
@@ -183,13 +186,9 @@ class SetupFooter(util.TestCase):
         self.assertIn("case BTN_START:\n        if (mBiosDlgMode == BIOS_REPORT) biosDlgSelect();", key)
 
     def test_the_labels_are_translated(self):
-        """The footer's labels are strings Nano has in every language (BASE's, from the AOSP tree)."""
-        sections = monaudio.sections(self.patch)
+        """The footer's labels are strings Nano has in every language."""
         for label in LABELS:
-            found = textfit.shipped_translations(sections, label)
-            if not found:
-                self.skipTest("the AOSP tree ($AOSP) has no Nano i18n files")
-            missing = sorted(lang for lang, text in found.items() if not text)
+            missing = [lang for lang, text in textfit.translations(label).items() if not text]
             self.assertEqual(missing, [], label)
         # The footers use only these.
         used = set(re.findall(r'\{\d, "([^"]+)"\}', self.bios + self.wizard))

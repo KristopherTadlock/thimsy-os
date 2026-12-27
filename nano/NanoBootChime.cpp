@@ -105,7 +105,7 @@ struct DEngine {
     bool   shutdown = false;
     bool   workerRunning = false;
     std::atomic<bool> pcmOwned{false};     // true while the worker holds the substream
-    std::atomic<bool> failed{false};       // set on the first pcm_open failure -> callers fall back to AAudio
+    std::atomic<bool> failed{false};       // set on the first pcm_open or pcm_write failure -> callers fall back to AAudio
     std::atomic<bool> holdOpen{false};     // keep the PCM open (writing silence) when idle, so one-shots
                                            // mix in without a re-open (PS3 early-boot card0 hold)
 };
@@ -301,6 +301,15 @@ void directWorker() {
     std::vector<Shot> shots;
     int64_t holdSilenceStart = 0;   // when a voice-less hold-open period began (wall-capped below)
 
+    // This card cannot be used directly: from now on callers use the AAudio path, and nothing asked for is
+    // left to try the card again.
+    auto giveUp = [] {
+        gEng.failed.store(true);
+        std::lock_guard<std::mutex> lk(gEng.m);
+        gEng.queue.clear();
+        gEng.haveLoop = false;
+    };
+
     for (;;) {
         {
             std::unique_lock<std::mutex> lk(gEng.m);
@@ -329,9 +338,7 @@ void directWorker() {
             if (!pcm || !pcm_is_ready(pcm)) {          // EBUSY / unsupported -> this device can't do direct
                 NBC_W("direct: pcm_open failed: %s -> fall back to AAudio", pcm ? pcm_get_error(pcm) : "(null)");
                 if (pcm) { pcm_close(pcm); pcm = nullptr; }
-                shots.clear(); loopActive = false;
-                gEng.failed.store(true);               // callers use the AAudio path from now on
-                std::lock_guard<std::mutex> lk(gEng.m); gEng.queue.clear(); gEng.haveLoop = false;
+                giveUp();
                 break;                                 // exit the worker; a later play respawns it (and re-checks)
             }
             gEng.pcmOwned.store(true);
@@ -369,8 +376,12 @@ void directWorker() {
         }
 
         if (pcm_write(pcm, period.data(), (unsigned)(period.size() * 2)) != 0) {
-            NBC_W("direct: pcm_write error %s -> yield", pcm_get_error(pcm));
-            break;                                     // someone else wants the card / hw error: yield
+            // A card whose stream has no way to an output opens and then refuses the first write (the
+            // MediaTek note above; other phone chips are built the same way). Every menu sound tried it
+            // again and none was heard until the boot was complete.
+            NBC_W("direct: pcm_write error %s -> fall back to AAudio", pcm_get_error(pcm));
+            giveUp();
+            break;
         }
 
         // Retire finished one-shots.
@@ -497,7 +508,7 @@ void nanoDirectSetGain(float gain) {
 void nanoDirectStopLoop() {
     std::lock_guard<std::mutex> lk(gEng.m);
     gEng.haveLoop = false;
-    gEng.loopVoice.pcm.clear();
+    std::vector<int16_t>().swap(gEng.loopVoice.pcm);   // about 6 MB for the DSi menu music: give it back
     gEng.cv.notify_one();
 }
 

@@ -291,3 +291,25 @@ TEST(ScreenChoice, ATouchOnlyMenuWaitsForTheSecondScreenOnlyWhileTheScreensSwap)
     const long end = 10000 + swapScreensChangeMs(true) + kSwapSecondGraceMs;
     EXPECT_FALSE(touchOnlyWaitsForSecond(end, 9000, screensSwapping(false, end, 10000, true)));
 }
+
+// PR 160, 8006356557: a try that was cut off may have changed the screens all the same, so it is reverted;
+// one that was refused changed nothing.
+TEST(ScreenChoice, ACallCutOffIsNotARefusal) {
+    EXPECT_TRUE(displayCallAnswered(true, "trial panel 14\n"));
+    EXPECT_TRUE(displayCallAnswered(true, "main monitor\n"));
+    EXPECT_TRUE(displayCallAnswered(false, "Error: busy\n"));   // refused: a swap is still settling
+    EXPECT_TRUE(displayCallAnswered(false, "Error: the monitor didn't switch to 2560x1440@60\n"));
+    EXPECT_FALSE(displayCallAnswered(false, ""));               // killed at its time limit
+    EXPECT_FALSE(displayCallAnswered(false, "cmd: Failure calling service display: Failed transaction\n"));
+}
+
+// Keep This Resolution?'s seconds are rounded up by who holds the trial (left + 999 ms): the prompt still ends
+// before the trial does, and an answer Nano takes late finds no time left instead of a new countdown.
+TEST(ScreenChoice, TheResolutionPromptNeverOutlastsItsTrial) {
+    for (long leftMs = 2000; leftMs <= 15000; leftMs += 77) {
+        const long end = swapPromptEndMs((int)((leftMs + 999) / 1000), 50000, 15);
+        EXPECT_LE(end, 50000 + leftMs) << leftMs;
+        EXPECT_GT(end, 50000 + leftMs - 1001) << leftMs;
+    }
+    EXPECT_LT(swapPromptEndMs(14, 50000, 15), 65000);   // taken 15 s after the answer: over
+}

@@ -63,6 +63,7 @@ Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(h
 }
 
 void Router::emitPad(std::vector<OutEvent> evs) {
+    if (browser_.active()) mouse_.follow(evs);  // Browser Mode's filter keeps the pad from Mouse Mode's
     browser_.filter(&evs, now_);
     mouse_.filter(&evs, now_);
     if (!evs.empty()) host_->padEvents(evs);
@@ -73,8 +74,16 @@ void Router::emitPad(std::vector<OutEvent> evs) {
     }
 }
 
+bool Router::mouseComboAllowed() const {
+    // Under Nano's menu or keyboard the buttons are the menu's, as for every other hotkey: the switch would
+    // flip unseen, and the game would have lost its sticks and buttons when the menu closed.
+    return chords_.config().bindings && !hot_.launch().empty() && !browserInFront_ && !intercept_;
+}
+
 void Router::updateMouse() {
-    if (mouse_.takeToggle(now_)) {
+    // Asked again as the hold ends: Controller Bindings, the game, the browser or the menu may have changed
+    // under it.
+    if (mouse_.takeToggle(now_) && mouseComboAllowed()) {
         mouseWanted_ = !mouseWanted_;
         host_->set(pp::kMouseActiveKey, mouseWanted_ ? "1" : "0");
         host_->route(std::string("Select + R1 held: mouse mode ") + (mouseWanted_ ? "on" : "off"));
@@ -83,11 +92,21 @@ void Router::updateMouse() {
     const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty() &&
                     !browser_.active();   // CU-BROWSER: Mouse Mode is off over the browser
     if (on != mouse_.active()) {
+        // A button action's tap ends on the side it began on (tapPad): the other would not know who has it down.
+        releasePadTaps(/*all=*/true);
         std::vector<OutEvent> out;
         // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
         if (on && !browser_.active()) host_->mouseDevice(true);
+        if (!on && !browser_.active()) settleXform(PadMode::Game);
         mouse_.setActive(on, now_, &out);
+        if (!on && browser_.active()) {
+            // Browser Mode has just taken the pad and centred it: the sticks Mouse Mode gives back are the
+            // browser's, and an axis put back here would stay deflected.
+            out.erase(std::remove_if(out.begin(), out.end(), [](const OutEvent& e) { return e.dev == Dev::Pad; }),
+                      out.end());
+        }
         if (!out.empty()) host_->padEvents(out);
+        if (on) modeXform(PadMode::Mouse);
         if (!on && !browser_.active()) host_->mouseDevice(false);
         host_->route(on ? "mouse mode on" : "mouse mode off");
     }
@@ -113,17 +132,60 @@ void Router::updateBrowser() {
     if (on == browser_.active()) return;
     std::vector<OutEvent> out;
     if (on && !mouse_.active()) host_->mouseDevice(true);
+    if (on && mouse_.active()) settleXform(PadMode::Browser);   // Mouse Mode hands over (below)
+    if (!on && !mouse_.active()) modeXform(PadMode::Game);
     browser_.setActive(on, now_, &out);
     if (!out.empty()) host_->padEvents(out);
+    if (on) modeXform(PadMode::Browser);
     if (!on && !mouse_.active()) host_->mouseDevice(false);
     host_->route(on ? "browser mode on" : "browser mode off");
     if (on) updateMouse();   // Mouse Mode off while Browser Mode runs
 }
 
+Router::PadMode Router::padMode() const {
+    return browser_.active() ? PadMode::Browser : mouse_.active() ? PadMode::Mouse : PadMode::Game;
+}
+
+android::padxform::Config Router::builtInXform(PadMode mode) const {
+    android::padxform::Config c = builtInXform_;
+    switch (mode) {
+        case PadMode::Game:
+            break;
+        case PadMode::Browser:
+            if (!ownLeftStick_) c.dpadToAnalog = false;
+            break;
+        case PadMode::Mouse:
+            // The four that gammapad's InputTransformer leaves out while its Mouse Mode runs.
+            c.sensitivity = 0;
+            c.analogToDpad = false;
+            c.dpadToAnalog = false;
+            c.axisButtons.clear();
+            break;
+    }
+    return c;
+}
+
+void Router::modeXform(PadMode mode) {
+    if (!merger_) return;
+    std::vector<OutEvent> out;
+    merger_->setXform(builtInXform(mode), &out);
+    if (!out.empty()) emitPad(out);
+}
+
+void Router::settleXform(PadMode mode) {
+    if (!merger_) return;
+    std::vector<OutEvent> out;
+    merger_->setXform(builtInXform(mode), &out);
+    browser_.filter(&out, now_);  // off here: it only follows
+    mouse_.follow(out);
+    out.erase(std::remove_if(out.begin(), out.end(), [](const OutEvent& e) { return e.dev == Dev::Pad; }), out.end());
+    if (!out.empty()) host_->padEvents(out);  // the menu's tap
+}
+
 KeyHook Router::builtInHook() {
     return [this](const std::vector<KeyEdge>& edges) {
         // Mouse Mode's combo (Select + R1 held 2 s), before anything takes the keys.
-        mouse_.comboKeys(edges, chords_.config().bindings && !hot_.launch().empty() && !browserInFront_, now_);
+        mouse_.comboKeys(edges, mouseComboAllowed(), now_);
         // A button with a Custom Button Action is the action's, press and release (core/ButtonActions.h);
         // the rest go to the Start+Select tracker and the hotkey layer as they came.
         std::vector<KeyEdge> rest;
@@ -154,10 +216,14 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     merger_->setFaceTag(faceTagFor(spec_));
     merger_->setKeyHook(builtInHook());
     { std::vector<OutEvent> none; merger_->setTriggerChord(triggerChord_, &none); }
-    // Mouse Mode reads Thimsy Gamepad's axes; the left stick is the pointer where the device's own pad
-    // has no right stick.
-    mouse_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0);
-    browser_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0, browserLowMemory_);
+    // Browser Mode's sticks: right the pointer and left the wheel, as on Android, but where the device's one
+    // stick is the left. A device with none (the ARC) has a controller's, which has both. device.json says
+    // which it has: every layout declares ABS_X and ABS_Y. In Mouse Mode the left one always points.
+    ownLeftStick_ = std::any_of(spec_.axes.begin(), spec_.axes.end(),
+                                [](const AxisMap& a) { return a.to == ABS_X; });
+    const bool rightStick = own.padAbs.count(ABS_RX) > 0 || !ownLeftStick_;
+    mouse_.configure(merger_->layout(), spec_.back);
+    browser_.configure(merger_->layout(), rightStick, browserLowMemory_);
     return merger_->layout();
 }
 
@@ -207,6 +273,7 @@ void Router::syncSource(int source, const std::set<uint16_t>& keys, const std::m
                         int64_t nowNs) {
     if (!merger_) return;
     now_ = nowNs;
+    dockWake_.padGone(dockPadBuiltIn(source));  // what is held is told below: its release must come through
     std::vector<OutEvent> out;
     merger_->syncSource(source, keys, abs, &out);
     if (!out.empty()) emitPad(out);
@@ -216,10 +283,21 @@ void Router::syncSource(int source, const std::set<uint16_t>& keys, const std::m
 void Router::dropSource(int source, int64_t nowNs) {
     if (!merger_) return;
     now_ = nowNs;
+    // As detachPad: the source went, the player did not let go, so no tap and no action comes of it.
     std::vector<OutEvent> out;
-    merger_->dropSource(source, &out);
+    std::set<uint16_t> gone;
+    merger_->dropSource(source, &out, &gone);
+    builtInKeysGone(gone);
+    dockWake_.padGone(dockPadBuiltIn(source));
     if (!out.empty()) emitPad(out);
     runActions();
+}
+
+void Router::builtInKeysGone(const std::set<uint16_t>& gone) {
+    chords_.keysGone(Chords::kBuiltIn, gone);
+    buttons_.keysGone(Chords::kBuiltIn, gone);
+    startSelect_.keysGone(Chords::kBuiltIn, gone);
+    mouse_.keysGone(gone);
 }
 
 // ---- external pads ----
@@ -385,6 +463,7 @@ void Router::syncExternal(int id, const std::set<uint16_t>& keys, const std::map
     if (it == pads_.end() || it->second.source < 0) return;
     const PadRec& p = it->second;
     now_ = nowNs;
+    dockWake_.padGone(id);  // as syncSource
     std::vector<OutEvent> out;
     if (p.player != Players::kBuiltIn) {
         players_[p.player].core->syncSource(p.source, keys, abs, &out);
@@ -445,10 +524,7 @@ void Router::detachPad(int id, PadRec& p) {
             // not let go (a function button held as it went is no tap).
             std::set<uint16_t> gone;
             merger_->detachMember(p.source, &out, &gone);
-            chords_.keysGone(Chords::kBuiltIn, gone);
-            buttons_.keysGone(Chords::kBuiltIn, gone);
-            startSelect_.keysGone(Chords::kBuiltIn, gone);
-            mouse_.keysGone(gone);
+            builtInKeysGone(gone);
             if (!out.empty()) emitPad(out);
         } else {
             Merger& core = *players_[p.player].core;
@@ -941,6 +1017,7 @@ void Router::applySettings(int64_t nowNs) {
     const bool swap = storeSwap();
     const StoreGet get = [this](const std::string& k) { return host_->get(k); };
     const android::padxform::Config xform = xformConfigFrom(get);
+    builtInXform_ = xform;
     // The other players': no combos, whose buttons are player 1's, and no calibration of the handheld's sticks.
     xform_ = xform;
     xform_.combos.clear();
@@ -980,7 +1057,7 @@ void Router::applySettings(int64_t nowNs) {
         merger_->setIntercept(on, &out);
         merger_->setSwap(swap, &out);
         merger_->setCalibrating(calibrating, &out);
-        merger_->setXform(xform, &out);
+        merger_->setXform(builtInXform(padMode()), &out);
         if (!out.empty()) emitPad(out);
     }
     // Merge Controllers (its key may have changed), then what Nano asked for, then the session of the launch in
@@ -1369,8 +1446,12 @@ void Router::runActions() {
                 case ChordAction::Kind::Emergency:
                     // The 10 s hold: every lease dropped, so the pad goes back to the game whatever the
                     // menu does, and the stage resets the overlay as its watchdog would (overlay.md 5.3).
+                    // The summon goes too, before the reset: the keys stay set, and the overlay started
+                    // again would raise the menu on them at once and take the pad and the game back.
                     leases_.clear();
                     setIntercept(false);
+                    host_->set(pp::kSummonKey, "0");
+                    host_->set(pp::kShowOverlayKey, "0");
                     if (!host_->get(pp::kStagePidKey).empty() && !host_->stage("overlay-reset")) {
                         host_->route("overlay-reset: the stage did not answer");
                     }
@@ -1420,11 +1501,19 @@ void Router::runActions() {
     host_->deadline(nextDeadlineNs());
 }
 
+void Router::tapPad(uint16_t code, int32_t value) {
+    const std::vector<OutEvent> evs = {OutEvent{Dev::Pad, EV_KEY, code, value},
+                                       OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}};
+    if (mouse_.active()) host_->padEvents(evs);
+    else emitPad(evs);
+}
+
 void Router::tapUp(uint16_t code) {
     // The device has one state per key: a release here would let go for the game a button the
-    // player is holding, and the merger, which has it down, would never press it again.
-    if (merger_ && merger_->shown(EV_KEY, code) == 1) return;
-    emitPad({OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+    // player is holding, and the merger, which has it down, would never press it again. In Mouse Mode
+    // the game has none of the player's buttons, only the tap's.
+    if (!mouse_.active() && merger_ && merger_->shown(EV_KEY, code) == 1) return;
+    tapPad(code, 0);
 }
 
 void Router::padTap(uint16_t code) {
@@ -1437,7 +1526,7 @@ void Router::padTap(uint16_t code) {
         tapUp(code);
         it = padTaps_.erase(it);
     }
-    emitPad({OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+    tapPad(code, 1);
     padTaps_.push_back(PadTap{code, now_ + HotkeyRouter::kTapNs});
 }
 

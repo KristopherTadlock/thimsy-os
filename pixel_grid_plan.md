@@ -316,7 +316,10 @@ builds and runs on the host. For one axis and one frame:
    - plateau: the steps fit a nearest edge pattern within 0.03 texel (`fitEdges`), or the
      sharp-bilinear step split leaves at most 0.010 excess and 0.10 deficit;
    - bilinear at exactly `s = 2`, where the knots sit at Nyquist and the comb is blind, uses
-     the symmetry of texel pairs instead (`pairCoherence`).
+     the symmetry of texel pairs instead (`pairCoherence`). `s = 4/3` (a PSP picture on 640
+     columns) alternates in the same way, so the 2 is refused when the pairs' halves differ, the
+     knots beat every four texels, or both a little (`pairAlias`); the exact fit can then find
+     4/3. Dark pictures, and detail of half the resolution, look the same at 2 and keep it.
 
    A grid below `s = 2` needs positive evidence of its own: a nearest edge fit within 0.03
    for plateau, or a failed split of its `s/(s−1)` partner for bilinear. A bilinear grid in

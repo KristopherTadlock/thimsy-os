@@ -61,6 +61,10 @@ enum Cmd {
         /// Delete each download once it's used.
         #[arg(long)]
         delete_downloads: bool,
+        /// Which Thimsy package to use when the server has a newer one than
+        /// an earlier build downloaded. Without it, the build stops then.
+        #[arg(long, value_parser = ["cached", "newest"])]
+        package: Option<String>,
     },
     /// Check free space for a build before starting it.
     Space {
@@ -88,9 +92,12 @@ enum Cmd {
         scratch: bool,
         #[arg(long)]
         backup: bool,
-        /// Remove only these items (paths `clean --dry-run` listed).
+        /// Remove only these items (paths `clean --dry-run` listed). Not
+        /// together with the kinds above.
         #[arg(long)]
         path: Vec<PathBuf>,
+        /// Remove nothing: list what the same command would remove, or
+        /// everything `clean` can remove when nothing is chosen.
         #[arg(long)]
         dry_run: bool,
     },
@@ -99,7 +106,6 @@ enum Cmd {
         #[arg(long)]
         watch: bool,
     },
-    /// Install a finished build on the device.
     /// Get a finished build ready to install (no device needed): checks the
     /// image and unpacks the partitions, so installing starts sooner.
     Prepare {
@@ -109,6 +115,7 @@ enum Cmd {
         #[arg(long, value_parser = ["full", "update"])]
         mode: String,
     },
+    /// Install a finished build on the device.
     Flash {
         #[arg(long)]
         job: PathBuf,
@@ -130,6 +137,10 @@ enum Cmd {
         device: String,
         #[arg(long)]
         install: bool,
+        /// Windows: replace another maker's driver for the device's download
+        /// mode with Unisoc's, once the device connects.
+        #[arg(long, conflicts_with = "install")]
+        replace: bool,
     },
     /// List a U-Boot FIT, or put a unit's own BL31 into it (decision 18):
     /// --bl31 is an ELF, a FIT read from the unit, or an extract directory.
@@ -205,6 +216,11 @@ enum Cmd {
         /// since the check. Empty means the check reported none.
         #[arg(long)]
         confirm_serial: Option<String>,
+        /// The disk sequence number a dry run reported (`drive_seq`); a
+        /// write repeating it refuses a card put into the same reader
+        /// since the check. Empty means the check reported none.
+        #[arg(long)]
+        confirm_seq: Option<String>,
     },
     /// Maintainer tools.
     #[command(subcommand)]
@@ -254,8 +270,9 @@ enum Dev {
         /// Split above this many bytes (default: just under 2 GiB).
         #[arg(long)]
         max_asset: Option<u64>,
-        #[arg(long)]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         part_size: Option<u64>,
+        #[arg(required = true)]
         files: Vec<PathBuf>,
     },
     /// List the files in a Thimsy package (or its parts, in order).
@@ -269,7 +286,7 @@ enum Dev {
         #[arg(long = "import")]
         import: Vec<PathBuf>,
     },
-    /// Validate a catalog directory.
+    /// Validate the catalog given with --catalog (default: the built-in one).
     CheckCatalog,
     /// Write the English source strings (catalog/i18n/en.yaml).
     I18nStrings {
@@ -358,6 +375,7 @@ fn main() {
             import,
             set,
             delete_downloads,
+            package,
         } => cli::Command::Build {
             device,
             profile,
@@ -365,6 +383,11 @@ fn main() {
             import,
             set,
             delete_downloads,
+            package: match package.as_deref() {
+                Some("cached") => job::PackageChoice::Cached,
+                Some("newest") => job::PackageChoice::Newest,
+                _ => job::PackageChoice::Ask,
+            },
         },
         Cmd::Space {
             device,
@@ -400,7 +423,15 @@ fn main() {
         Cmd::Prepare { job, mode } => cli::Command::Prepare { job, mode },
         Cmd::Flash { job, mode, dry_run } => cli::Command::Flash { job, mode, dry_run },
         Cmd::Unlock { device } => cli::Command::Unlock { device },
-        Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },
+        Cmd::Drivers {
+            device,
+            install,
+            replace,
+        } => cli::Command::Drivers {
+            device,
+            install,
+            replace,
+        },
         Cmd::Bl31 { fit, bl31, out } => cli::Command::Bl31 { fit, bl31, out },
         Cmd::Preseed {
             device,
@@ -436,6 +467,7 @@ fn main() {
             expect_sha256,
             dry_run,
             confirm_serial,
+            confirm_seq,
         } => cli::Command::SdcardWrite {
             device,
             image,
@@ -444,6 +476,7 @@ fn main() {
             expect_sha256,
             dry_run,
             confirm_serial,
+            confirm_seq,
         },
     };
     let code = cli::run(&g, cmd, &rep, &mut print);
@@ -487,6 +520,18 @@ fn dev_command(g: &cli::Global, dev: Dev, rep: &Reporter) -> Result<()> {
                 .as_ref()
                 .context("the device has no official firmware in the catalog")?;
             cat.profile(&profile)?;
+            // Before anything is written: a refused package must not be left
+            // looking like a good one.
+            rep.info("Checking the official firmware");
+            let source_sha = thimsy_engine::util::sha256_file(&source, |_, _| {})?;
+            if source_sha != src.container.sha256 {
+                anyhow::bail!(
+                    "{} (sha256 {source_sha}) isn't the official firmware the catalog has for {device} ({}, sha256 {}): the installer would refuse this package",
+                    source.display(),
+                    src.contains,
+                    src.container.sha256
+                );
+            }
             let short = short.unwrap_or_else(|| {
                 let rest = device.split_once('-').map_or(device.as_str(), |(_, r)| r);
                 rest.replace('-', "")
@@ -497,15 +542,6 @@ fn dev_command(g: &cli::Global, dev: Dev, rep: &Reporter) -> Result<()> {
                 release: release.unwrap_or_else(|| cat.root.release.clone()),
             };
             let r = pack::make(&source, &reference, &o, &short, &system_name, &target, rep)?;
-            if r.source_sha256 != src.container.sha256 {
-                anyhow::bail!(
-                    "{} (sha256 {}) isn't the official firmware the catalog has for {device} ({}, sha256 {}): the installer would refuse this package",
-                    source.display(),
-                    r.source_sha256,
-                    src.contains,
-                    src.container.sha256
-                );
-            }
             println!("{}", serde_json::to_string_pretty(&r)?);
         }
         Dev::Bundle {

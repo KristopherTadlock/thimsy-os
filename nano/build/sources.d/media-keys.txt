@@ -1,0 +1,3 @@
+# A Bluetooth remote's title and buttons, header-only (NanoMediaKeys.h).
+[test-unit]
+test/unit/NanoMediaKeys_test.cpp

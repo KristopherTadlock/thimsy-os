@@ -19,10 +19,15 @@
 #include "NanoJson.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
-#include <set>
+#include <map>
 #include <utility>
+#include <vector>
 
 namespace android {
 namespace sdadopt {
@@ -99,28 +104,61 @@ bool setAsideIfSame(const std::string& path, const struct stat& seen, time_t whe
     return setAside(path, when, to);
 }
 
-bool itemsReadable(const std::string& text) {
-    njson::Value root;
-    return njson::parse(text, &root) && root.isObject();
+bool itemsRoot(const njson::Value& root) {
+    if (!root.isObject()) return false;
+    const njson::Value* items = root.find("items");
+    return !items || items->isArray();
 }
 
-Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out) {
+bool itemsReadable(const std::string& text) {
+    njson::Value root;
+    return njson::parse(text, &root) && itemsRoot(root);
+}
+
+namespace {
+
+// An index's journal as (scrape number, bytes of its results held): the greater holds more.
+std::pair<long long, long long> journalAt(const std::string& run, long long offset) {
+    return {strtoll(run.c_str(), nullptr, 10), offset};
+}
+std::pair<long long, long long> journalAt(const njson::Value* j) {
+    if (!j || !j->isObject()) return {-1, -1};
+    return journalAt(j->getString("run"), j->getInt("offset"));
+}
+
+}  // namespace
+
+bool journalLater(const std::string& run, long long offset, const std::string& thanRun, long long thanOffset) {
+    return journalAt(run, offset) > journalAt(thanRun, thanOffset);
+}
+
+Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
+                 bool* gaveWay, std::string (*keyOf)(const njson::Value&)) {
+    if (gaveWay) *gaveWay = false;
     njson::Value cardRoot, mine;
-    if (!njson::parse(cardText, &cardRoot) || !cardRoot.isObject()) return Merge::CardDamaged;
+    if (!njson::parse(cardText, &cardRoot) || !itemsRoot(cardRoot)) return Merge::CardDamaged;
     if (!njson::parse(mineText, &mine)) return Merge::MineBad;
+    auto keyIs = [&](const njson::Value& it) { return keyOf ? keyOf(it) : it.getString(key); };
     njson::Value items = njson::Value::makeArray();
-    std::set<std::string> have;
+    std::vector<njson::Value> added;
+    std::map<std::string, std::string> have;   // the card's keys, with their entries when gaveWay is asked
     if (const njson::Value* ci = cardRoot.find("items"))
-        if (ci->isArray())
-            for (const auto& it : ci->arr) {
-                if (it.isObject()) have.insert(it.getString(key));
-                items.arr.push_back(it);
-            }
+        for (const auto& it : ci->arr) {
+            if (it.isObject()) have.emplace(keyIs(it), gaveWay ? njson::serialize(it, false) : std::string());
+            items.arr.push_back(it);
+        }
     if (const njson::Value* mi = mine.find("items"))
         if (mi->isArray())
-            for (const auto& it : mi->arr)
-                if (it.isObject() && !have.count(it.getString(key))) items.arr.push_back(it);
+            for (const auto& it : mi->arr) {
+                if (!it.isObject()) continue;
+                const auto card = have.find(keyIs(it));
+                if (card == have.end()) added.push_back(it);
+                else if (gaveWay && card->second != njson::serialize(it, false)) *gaveWay = true;
+            }
+    items.arr.insert(keyOf ? items.arr.begin() : items.arr.end(), added.begin(), added.end());
     cardRoot.set("items") = std::move(items);
+    if (const njson::Value* j = mine.find("journal"))
+        if (journalAt(j) > journalAt(cardRoot.find("journal"))) cardRoot.set("journal") = *j;
     *out = njson::serialize(cardRoot, true);
     return Merge::Merged;
 }
@@ -131,25 +169,91 @@ Index indexVerdict(bool whole, bool parsed, bool folderThere, bool readError) {
     return Index::Damaged;
 }
 
+namespace {
+
+bool folderThere(const std::string& path) {
+    struct stat st;
+    return stat(path.substr(0, path.find_last_of('/')).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// size bytes of an open file from its start into *out: whether all were there. *failed: a read failed.
+bool readFromStart(int fd, size_t size, std::string* out, bool* failed) {
+    out->clear();
+    if (lseek(fd, 0, SEEK_SET) != 0) { *failed = true; return false; }
+    out->resize(size);
+    size_t got = 0;
+    while (got < size) {   // a card through /storage (FUSE) may give a file in parts
+        const ssize_t n = read(fd, &(*out)[got], size - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) *failed = true;
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    out->resize(got);
+    return got == size;
+}
+
+}  // namespace
+
+Load loadItems(const std::string& path, size_t maxBytes, time_t when, njson::Value* root, std::string* note) {
+    for (int look = 1; look <= 2; look++) {
+        *root = njson::Value();
+        note->clear();
+        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            // Gone since the first look: set aside by the other process, or with its card.
+            if (errno == ENOENT && (look == 1 || folderThere(path))) return Load::None;
+            *note = strerror(errno);
+            return Load::Unread;
+        }
+        struct stat st = {};
+        if (fstat(fd, &st) != 0 || st.st_size < 0 || (unsigned long long)st.st_size >= maxBytes) {
+            close(fd);
+            *note = "too big, or it cannot be looked at";
+            return Load::Unread;
+        }
+        std::string text;
+        bool failed = false;
+        bool whole = readFromStart(fd, (size_t)st.st_size, &text, &failed);
+        if (!whole) whole = readFromStart(fd, (size_t)st.st_size, &text, &failed);   // once more
+        close(fd);
+        if (whole && text.empty()) return Load::None;
+        const bool parsed = whole && njson::parse(text, root) && itemsRoot(*root);
+        if (parsed) return Load::Read;
+        *root = njson::Value();
+        if (indexVerdict(whole, parsed, folderThere(path), failed) != Index::Damaged) {
+            *note = "a read failed, or its folder is gone";
+            return Load::Unread;
+        }
+        if (setAsideIfSame(path, st, when, note)) return Load::SetAside;
+        *note = "damaged, and it cannot be set aside";
+        struct stat now;
+        if (lstat(path.c_str(), &now) == 0 && sameFile(now, st)) return Load::Unread;
+        // Not the file read any more (the other process was first): what is there now is looked at.
+    }
+    return Load::Unread;
+}
+
 Act esdeDecide(const EsdeCard& s) {
     if (s.want == "-") return Act::None;
     if (s.storeMode) return s.want.empty() ? Act::None : Act::Forget;   // done
     if (s.cardId.empty()) return Act::None;                              // waits for the card
     if (s.want.empty())   // set up before build 43: a card of Nano's store, with emulator files kept on it,
-        // used as it is (nothing moved or asked: what is on internal storage stays there)
-        return s.emuSd && s.slotCard && s.cardHasNanoSystems ? Act::UseAsIs : Act::None;
+        // used as it is (nothing moved or asked: what is on internal storage stays there), unless a move from
+        // this device was cut short there
+        return s.emuSd && s.slotCard && s.cardHasNanoSystems && !(s.cardCut && s.internalHasFiles) ? Act::UseAsIs : Act::None;
     if (s.cardId != s.want) return Act::None;   // another card: the one chosen is waited for
     if (!s.internalHasFiles) return s.cardHasEsde ? Act::UseAsIs : Act::None;
     return s.triedThisMount ? Act::None : Act::Move;
 }
 
-Act afterSetupMove(bool storeMode, bool cardHasEsde) {
-    return !storeMode && cardHasEsde ? Act::UseAsIs : Act::None;
+Act afterSetupMove(bool storeMode, bool cardHasEsde, bool cardCut) {
+    return !storeMode && cardHasEsde && !cardCut ? Act::UseAsIs : Act::None;
 }
 
-Act afterHomeMove(bool cancelled, bool cardIn, bool cardHasEsde) {
+Act afterHomeMove(bool cancelled, bool cardIn, bool cardHasEsde, bool cardCut) {
     if (cancelled) return Act::Forget;
-    return cardIn && cardHasEsde ? Act::UseAsIs : Act::None;
+    return cardIn && cardHasEsde && !cardCut ? Act::UseAsIs : Act::None;
 }
 
 }  // namespace sdadopt

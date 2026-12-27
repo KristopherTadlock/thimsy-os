@@ -129,6 +129,15 @@ static void unlink_in(const char* dir, const char* name) {
     if (n > 0 && (size_t)n < sizeof(path)) unlink(path);
 }
 
+/* The bridge's texts gone. What a field holds, or what was typed into one, may be a password: it
+ * stays in the folder no longer than the request it belongs to. */
+static void clear_texts(void) {
+    const char* dir = osk_dir();
+    unlink_in(dir, TP_OSK_IN_FILE);
+    unlink_in(dir, TP_OSK_OUT_FILE);
+    unlink_in(dir, TP_OSK_LIVE_FILE); /* an overlay that was killed left it */
+}
+
 /* The request withdrawn: osk_abort names it (Nano closes its keyboard, or drops the request when
  * it comes to it), and a request Nano has not taken is cleared too. osk_abort is left set: Nano
  * may take the request between the read and the clear, and it closes on seeing the abort. */
@@ -142,6 +151,7 @@ static void withdraw_locked(void) {
         key_get(TP_OSK_KEY_REQ, req);
         if (strcmp(req, id) == 0) key_set(TP_OSK_KEY_REQ, "");
     }
+    clear_texts();
 }
 
 /* The longest prefill handed to Nano, in bytes (cut on a character; Nano reads 8 KB at a time). */
@@ -153,19 +163,19 @@ static int osk_open(int type, const char* text) {
     int ok = 0;
     if (len > 0) len = tp_osk_fit(text, len, TP_OSK_PREFILL_MAX + 1);
     pthread_mutex_lock(&s_mu);
-    if (s_osk.phase != TP_OSK_IDLE) {
-        ok = 1; /* already asked or up: SDL2 shows the keyboard at every SDL_StartTextInput */
-    } else if ((mkdir(dir, 0700) == 0 || errno == EEXIST) &&
-               write_file(dir, TP_OSK_IN_FILE, len > 0 ? text : "", len, 0660) == 0 && /* the prefill */
-               key_set(TP_OSK_KEY_TYPE, tp_osk_type_name(type == THIMSY_PLANE_OSK_PASSWORD)) == 0 &&
-               key_set(TP_OSK_KEY_HINT, "") == 0) {
-        unlink_in(dir, TP_OSK_OUT_FILE);
-        tp_osk_begin(&s_osk, s_clock());
-        if (key_set(TP_OSK_KEY_REQ, s_osk.id) == 0) {
-            ok = 1;
-        } else {
-            tp_osk_withdraw(&s_osk, NULL, 0);
+    /* One request at a time, and its answer is for whoever made it. Cog has two askers, a page's
+     * field and the address prompt: told 1 here, both would poll the one request, and what was typed
+     * for the one (a password) could go to the other (the search engine). */
+    if (s_osk.phase == TP_OSK_IDLE && (mkdir(dir, 0700) == 0 || errno == EEXIST)) {
+        clear_texts(); /* what a game that was killed left */
+        if (write_file(dir, TP_OSK_IN_FILE, len > 0 ? text : "", len, 0660) == 0 && /* the prefill */
+            key_set(TP_OSK_KEY_TYPE, tp_osk_type_name(type == THIMSY_PLANE_OSK_PASSWORD)) == 0 &&
+            key_set(TP_OSK_KEY_HINT, "") == 0) {
+            tp_osk_begin(&s_osk, s_clock());
+            ok = key_set(TP_OSK_KEY_REQ, s_osk.id) == 0;
+            if (!ok) tp_osk_withdraw(&s_osk, NULL, 0);
         }
+        if (!ok) clear_texts();
     }
     pthread_mutex_unlock(&s_mu);
     return ok;
@@ -191,18 +201,17 @@ TP_EXPORT int thimsy_plane_osk_poll(char* text, unsigned long cap) {
     switch (tp_osk_advance(&s_osk, req, done, s_clock())) {
         case TP_OSK_WAIT:
             break;
-        case TP_OSK_COMMIT: {
-            const char* dir = osk_dir();
+        case TP_OSK_COMMIT:
             if (text != NULL && cap > 0) {
-                size_t len = read_file(dir, TP_OSK_OUT_FILE, text, cap);
+                size_t len = read_file(osk_dir(), TP_OSK_OUT_FILE, text, cap);
                 text[tp_osk_fit(text, len, cap)] = '\0';
             }
-            unlink_in(dir, TP_OSK_OUT_FILE);
+            clear_texts();
             key_set(TP_OSK_KEY_DONE, "");
             result = THIMSY_PLANE_OSK_COMMIT;
             break;
-        }
         case TP_OSK_CANCEL:
+            clear_texts();
             key_set(TP_OSK_KEY_DONE, "");
             result = THIMSY_PLANE_OSK_CANCEL;
             break;
@@ -213,6 +222,7 @@ TP_EXPORT int thimsy_plane_osk_poll(char* text, unsigned long cap) {
             key_set(TP_OSK_KEY_ABORT, id);
             key_get(TP_OSK_KEY_REQ, req);
             if (strcmp(req, id) == 0) key_set(TP_OSK_KEY_REQ, "");
+            clear_texts();
             result = THIMSY_PLANE_OSK_CANCEL;
             break;
     }

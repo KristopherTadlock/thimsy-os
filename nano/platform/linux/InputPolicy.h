@@ -47,6 +47,9 @@
 // record (type kTapSummonRecord, overlay.md 4.2: padd's hotkey layer, which keeps the function
 // button from the menu, saw a summon chord while the menu was shown) is passed through as an event of
 // that type (nanoseam::kMenuSummonEvent, seams/MenuFeed.h) for pollInput's summon handler.
+// While Nano stands still the connection fills up (under 300 packets: one to three seconds of a stick
+// moving) and padd drops what does not fit. It says so with SYN_DROPPED, as the kernel does for a device
+// node, and pollInput lets go what the feed held (inputEventsLost): a release may be among it.
 //
 // digitizerMount (W40-C10) reads the device keys thimsy-prop writes from device.json's touch block
 // (kTouchKey and the three below) and turns them into the mounting with nanotouch::mountFromDevice:

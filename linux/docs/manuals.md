@@ -32,7 +32,11 @@ The same on both builds (PARITY PA-65, PA-188):
   Down scroll a zoomed page, B or Start closes. Touch: a tap on the left or right third turns, the
   middle zooms, a drag pans.
 - A page is drawn at the size the zoom asks for, at most 4096 pixels on a side. Both renderers draw
-  at the size `pdfPageFit` gives, so a page is the same size on both.
+  at the size `pdfPageFit` gives, so a page is the same size on both. On another screen (a monitor
+  plugged in or out) or after a rotation it is drawn again for that screen; the old picture is shown
+  scaled until then.
+- A page that could not be drawn is tried again when the player turns to it or zooms. When only the new
+  zoom failed, the picture of the old one stays, scaled.
 - "THIS MANUAL IS PASSWORD PROTECTED", "THIS MANUAL CAN'T BE OPENED", "THIS MANUAL HAS NO PAGES" and
   "THIS PAGE CAN'T BE SHOWN" mean the same on both.
 - A comic manual's pages are its images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) in natural order.
@@ -71,8 +75,9 @@ nothing of Nano). The helper renders at `72 * w / width` by `72 * h / height` do
 
 Timeouts on Nano's side (`PdfLinux.h`): 30 s for the first line, 10 s for a size, 30 s for a page.
 A reply that is late, malformed or of the wrong size ends the helper (`quit`, half a second, then
-SIGKILL, always reaped); that manual's later pages then fail at once and show as pages that can't
-be shown. An `error page` or `error render` fails that page only.
+SIGKILL, always reaped) and fails that page; the next page asked for starts another helper. One that
+ended between two pages (the system ends it first when memory runs out) is replaced without a failed
+page. An `error page` or `error render` fails that page only.
 
 ## Memory and cost
 

@@ -35,6 +35,7 @@ namespace thimsysharefs {
 struct DavEntry {
     std::string href;
     bool ok = true;             // false when the response's own status is not 2xx
+    long status = 200;          // that status; 0: not readable
     bool collection = false;
     bool hasLength = false;
     uint64_t length = 0;
@@ -51,14 +52,26 @@ struct DavQuota {
 // quota-available-bytes and quota-used-bytes instead.
 std::string propfindBody(bool quota);
 
-// False when xml is not a multistatus (no <multistatus> element). quota may be null; it is taken
-// from the first response that has it.
+// False when xml is not a whole multistatus: no <multistatus> element, or one without its end or with
+// an element in it that is not closed (a server that failed on the way), whose missing entries would
+// read as files that are gone. quota may be null; it is taken from the first response that has it.
 bool parseMultistatus(const std::string& xml, std::vector<DavEntry>* out, DavQuota* quota);
 
-// The entries directly inside the server folder collectionPath (a decoded path, Url.h hrefPath), as
-// names. When no href is inside that path at all (a server behind a proxy that rewrites the
-// prefix), the first response, which RFC 4918 servers give for the folder itself, names the folder.
-std::vector<Entry> davChildren(const std::vector<DavEntry>& entries, const std::string& collectionPath);
+// What a response's own status (not a 2xx) means for what it names, as a negative errno: -ENOENT only
+// for 404 and 410, else it is there, or may be.
+int davRefusal(long status);
+
+// The entries directly inside the server folder collectionPath (a decoded path, Url.h hrefPath), from
+// the answer to a PROPFIND of it with Depth 1. An entry the server names but refuses to describe has
+// its Entry::error. 0, or a negative errno when the answer does not tell what is in the folder: it
+// never makes an empty folder of one that may hold something, as a WebDAV DELETE takes everything.
+//
+// Behind a proxy that rewrites the prefix no href has collectionPath: the folder itself, which RFC
+// 4918 (9.1) has in every listing, is then the one all others are below. *alone: there is only one
+// response, under another path, so that rests on the RFC alone; a Depth 0 answer has the same href
+// when it is the folder.
+int davChildren(const std::vector<DavEntry>& entries, const std::string& collectionPath, std::vector<Entry>* out,
+                bool* alone);
 
 // An HTTP date: RFC 1123 ("Sun, 06 Nov 1994 08:49:37 GMT"), RFC 850 ("Sunday, 06-Nov-94 08:49:37
 // GMT") or asctime ("Sun Nov  6 08:49:37 1994"), always UTC. 0 when it is none of them.

@@ -29,6 +29,8 @@
 #include <mutex>
 #include <set>
 
+#include "NanoAtomicFile.h"
+
 namespace android {
 namespace nanoscummvm {
 
@@ -132,22 +134,6 @@ bool readSmall(const std::string& path, size_t max, std::string* out) {
     close(fd);
     out->resize(got);
     return true;
-}
-
-bool writeAtomic(const std::string& dir, const std::string& name, const std::string& text) {
-    const std::string tmp = dir + "/." + name + "." + std::to_string((long)getpid()) + ".tmp";
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
-    if (fd < 0) return false;
-    size_t done = 0;
-    while (done < text.size()) {
-        const ssize_t n = write(fd, text.data() + done, text.size() - done);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        done += (size_t)n;
-    }
-    const bool ok = close(fd) == 0 && done == text.size() && rename(tmp.c_str(), (dir + "/" + name).c_str()) == 0;
-    if (!ok) unlink(tmp.c_str());
-    return ok;
 }
 
 }  // namespace
@@ -335,7 +321,7 @@ bool syncDir(const std::string& dir, const std::vector<Game>& games, bool remove
         const std::string text = fileText(games[i]);
         std::string have;
         if (readSmall(dir + "/" + names[i], 4096, &have) && have == text) continue;
-        writeAtomic(dir, names[i], text);
+        android::atomicfile::writeFile(dir + "/" + names[i], text, 0644, android::atomicfile::Sync::None);
     }
     DIR* d = opendir(dir.c_str());
     if (!d) return true;

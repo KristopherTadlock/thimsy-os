@@ -57,9 +57,9 @@ AttrCache::Lookup AttrCache::lookup(const std::string& path, int64_t now, Entry*
 }
 
 void AttrCache::putListing(const std::string& dir, const std::vector<Entry>& entries, int64_t now) {
+    makeRoom(entries.size(), now);
     lists_[dir] = TimedList{entries, now + ttl_};
     for (const Entry& e : entries) attrs_[childPath(dir, e.name)] = Timed{e, now + ttl_};
-    trim(now);
 }
 
 bool AttrCache::listing(const std::string& dir, int64_t now, std::vector<Entry>* out) const {
@@ -70,8 +70,8 @@ bool AttrCache::listing(const std::string& dir, int64_t now, std::vector<Entry>*
 }
 
 void AttrCache::put(const std::string& path, const Entry& e, int64_t now) {
+    makeRoom(1, now);
     attrs_[path] = Timed{e, now + ttl_};
-    trim(now);
 }
 
 void AttrCache::forget(const std::string& path) {
@@ -97,11 +97,11 @@ void AttrCache::clear() {
     lists_.clear();
 }
 
-void AttrCache::trim(int64_t now) {
-    if (attrs_.size() <= max_) return;
+void AttrCache::makeRoom(size_t adding, int64_t now) {
+    if (attrs_.size() + adding <= max_) return;
     for (auto it = attrs_.begin(); it != attrs_.end();) it = it->second.expires <= now ? attrs_.erase(it) : std::next(it);
     for (auto it = lists_.begin(); it != lists_.end();) it = it->second.expires <= now ? lists_.erase(it) : std::next(it);
-    if (attrs_.size() > max_) clear();
+    if (attrs_.size() + adding > max_) clear();
 }
 
 }  // namespace thimsysharefs

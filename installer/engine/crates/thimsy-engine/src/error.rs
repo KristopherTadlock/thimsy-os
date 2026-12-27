@@ -6,6 +6,9 @@ use std::fmt;
 pub enum Code {
     DeviceNotFound,
     WrongDevice,
+    /// Two or more devices are in download mode, and the flashing tool
+    /// can't be told which one to use.
+    MoreThanOneDevice,
     DownloadFailed,
     HashMismatch,
     NotEnoughSpace,
@@ -20,8 +23,17 @@ pub enum Code {
     /// `pack.json`, made for another device, profile or official firmware,
     /// or needing a newer installer.
     BadPackage,
+    /// The server has a newer Thimsy package than the one an earlier build
+    /// downloaded. Nothing is wrong: the user says which one to use.
+    NewerPackage,
     /// Another engine run holds the workspace lock.
     Busy,
+    /// Everything was written, but a boot partition doesn't read back as
+    /// written, even after writing it again.
+    InstallNotVerified,
+    /// Windows: another maker's driver has the device in download mode. It
+    /// is replaced only when the user says so.
+    OtherDriver,
     /// Update mode refused: the device doesn't run the base the update
     /// relies on.
     FullInstallNeeded,
@@ -47,6 +59,7 @@ impl Code {
         match self {
             Code::DeviceNotFound => "device_not_found",
             Code::WrongDevice => "wrong_device",
+            Code::MoreThanOneDevice => "more_than_one_device",
             Code::DownloadFailed => "download_failed",
             Code::HashMismatch => "hash_mismatch",
             Code::NotEnoughSpace => "not_enough_space",
@@ -58,7 +71,10 @@ impl Code {
             Code::Cancelled => "cancelled",
             Code::BadInput => "bad_input",
             Code::BadPackage => "bad_package",
+            Code::NewerPackage => "newer_package",
             Code::Busy => "busy",
+            Code::InstallNotVerified => "install_not_verified",
+            Code::OtherDriver => "other_driver",
             Code::FullInstallNeeded => "full_install_needed",
             Code::DriveProtected => "drive_protected",
             Code::DriveTooSmall => "drive_too_small",
@@ -77,6 +93,11 @@ pub struct EngineError {
     pub code: Code,
     pub message: String,
     pub hint: Option<String>,
+    /// A placeholder in the hint (`{partition}`), and what goes there once
+    /// the hint is translated.
+    pub fill: Option<(&'static str, String)>,
+    /// Nothing is wrong with the package: this installer is too old for it.
+    pub newer_installer: bool,
 }
 
 impl EngineError {
@@ -85,10 +106,17 @@ impl EngineError {
             code,
             message: message.into(),
             hint: None,
+            fill: None,
+            newer_installer: false,
         }
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+    /// Puts `value` where the hint says `placeholder`.
+    pub fn fill(mut self, placeholder: &'static str, value: impl Into<String>) -> Self {
+        self.fill = Some((placeholder, value.into()));
         self
     }
 }
@@ -107,6 +135,17 @@ macro_rules! bail_code {
     ($code:expr, $($arg:tt)*) => {
         return Err($crate::error::EngineError::new($code, format!($($arg)*)).into())
     };
+}
+
+/// The hint of an `anyhow::Error` as the user reads it: translated, with
+/// its placeholder filled in.
+pub fn shown_hint(err: &anyhow::Error) -> Option<String> {
+    let e = err.chain().find_map(|c| c.downcast_ref::<EngineError>())?;
+    let hint = crate::i18n::tr(e.hint.as_deref()?);
+    Some(match &e.fill {
+        Some((placeholder, value)) => hint.replace(placeholder, value),
+        None => hint,
+    })
 }
 
 /// Finds the code of an `anyhow::Error`, or `Internal`.

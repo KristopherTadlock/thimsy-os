@@ -54,6 +54,7 @@
 #include <log/log.h>
 
 #include "GamePause.h"
+#include "MonitorModes.h"       // kMonitorModeProp: the mode the home holds the monitor at
 #include "NanoCanvasTurn.h"
 #include "NanoOrientToken.h"  // orienttoken::turnFor: Nano's own Screen Orientation, Auto too
 #include "NanoPlatform.h"
@@ -103,12 +104,11 @@ bool gateTo(bool on) {
     std::lock_guard<std::mutex> lock(gMu);
     if (!gBook.created()) return false;           // no layer, no connection to send it on
     if (!gBook.gate(on)) return true;             // already so
-    if (sendToHook(on ? "pause on" : "pause off")) {
-        tellActivity();
-        return true;
-    }
-    gBook.gate(!on);                              // not sent: the hook's gate is as it was
-    return false;
+    // Not sent means no hook is connected (a game making its video again), and one that went lifted its
+    // gate (2A.6). What was asked for stands, and the next hook is told it (CU-OVERLAY-NANO-11).
+    const bool sent = sendToHook(on ? "pause on" : "pause off");
+    tellActivity();
+    return sent;
 }
 
 // Gives the platform's game pause the layer's gate, or takes it back with an empty one. Never with
@@ -172,8 +172,12 @@ bool create(const Spec& spec, Created* out) {
     // of the output the game runs on (CU-OVERLAY-NANO-3). A later difference lays the overlay out again.
     plane::Size size = p->bufferSize();
     if (size.w <= 0 || size.h <= 0) size = p->carriedSize();
-    if (size.w <= 0 || size.h <= 0)
-        size = plane::predictSize(kDrmSysfs, storeValue(nanolinux::display::kOutputKey));
+    if (size.w <= 0 || size.h <= 0) {
+        const char* launch = getenv(plane::kLaunchJsonEnv);
+        size = plane::predictSize(kDrmSysfs, storeValue(nanolinux::display::kOutputKey),
+                                  storeValue(nanolinux::monitormodes::kMonitorModeProp),
+                                  plane::launchTakesFirstMode(launch && *launch ? launch : plane::kLaunchJson));
+    }
     plane::GpuFactory factory = plane::processGpuFactory();
     std::unique_ptr<plane::Gpu> gpu = factory ? factory(spec.eglDisplay, spec.eglContext) : nullptr;
     if (!gpu || !p->attach(std::move(gpu), size.w, size.h)) {

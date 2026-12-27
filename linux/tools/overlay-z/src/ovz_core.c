@@ -68,7 +68,7 @@ static const ovz_check kChecks[] = {
     {"S5", "the launch path",
      "cgroup v2 with cgroup.freeze and cgroup.kill, delegated to nano; RLIMIT_RTPRIO 2 for the overlay; "
      "Nano's exit to the game's first frame under 200 ms",
-     "ovz-sample launch"},
+     "ovz-sample launch --pid PID (the overlay's)"},
     {"S6", "input",
      "no button held at the game's start (Q4, 20 launches); each press reaches the game",
      "ovz-game --input /dev/input/eventN"},
@@ -131,7 +131,8 @@ void ovz_stats_add(ovz_stats* s, double v) {
     if (s->count < s->cap) {
         s->samples[s->count++] = v;
     } else if (s->cap > 0) {
-        /* Full: keep a spread over the whole run by replacing one slot in turn. */
+        /* Full: the oldest goes, so the percentiles are the newest CAP samples' (the mean, the
+         * deviation and the extremes are the whole run's). */
         s->samples[s->n % s->cap] = v;
     }
     s->sorted = 0;
@@ -265,6 +266,10 @@ int ovz_compare_z2(const ovz_summary* base, const ovz_summary* run, char* why, s
     char line[200];
     int ok = 1;
     if (why && why_len) why[0] = 0;
+    if (run->frames < 2 || base->frames < 2) {
+        add_why(why, why_len, "fail: no flips measured in one of the runs");
+        ok = 0;
+    }
     if (run->ebusy > 0) {
         snprintf(line, sizeof(line), "fail: %.0f flips or commits refused with EBUSY", run->ebusy);
         add_why(why, why_len, line);
@@ -447,6 +452,28 @@ int ovz_in_formats_mods(const void* blob, size_t len, uint32_t fourcc, uint64_t*
         n++;
     }
     return n;
+}
+
+/* ---- the order of two planes ------------------------------------------------------------- */
+
+ovz_order ovz_plane_order(const ovz_zpos* game, const ovz_zpos* menu, int64_t want) {
+    ovz_order o = {-1, -1, -1};
+    int64_t game_at, menu_at;
+    if (menu->has && menu->settable) {
+        o.menu = want;
+        if (want < 0) {
+            o.menu = (game->has ? game->now : 0) + 1;
+            if (o.menu < menu->min) o.menu = menu->min;
+            if (o.menu > menu->max) o.menu = menu->max;
+        }
+    }
+    if (!menu->has || !game->has) return o;
+    menu_at = o.menu >= 0 ? o.menu : menu->now;
+    if (game->settable && menu_at > game->min) o.game = game->min;
+    game_at = o.game >= 0 ? o.game : game->now;
+    /* The kernel puts the plane with the higher id on top of one with the same zpos. */
+    o.above = menu_at != game_at ? menu_at > game_at : menu->plane_id > game->plane_id;
+    return o;
 }
 
 /* ---- /dev/kmsg --------------------------------------------------------------------------- */

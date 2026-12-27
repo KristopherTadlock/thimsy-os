@@ -14,11 +14,9 @@
  * limitations under the License.
  */
 
-// How a list row shares its width between a name at its left and a detail at its right edge, so one
-// is never drawn over the other. No Android code: host tested.
+// How much smaller a line of text is drawn so that it is no wider than the room it has. No Android code: host
+// tested.
 #pragma once
-
-#include <cmath>
 
 namespace android {
 namespace rowfit {
@@ -32,19 +30,6 @@ inline float shrink(float room, float width) {
 // enough to leave a margin.
 inline float shrinkLine(float room, float width) {
     return width > room ? shrink(room * 0.96f, width) : 1.0f;
-}
-
-struct Scales { float name = 1.0f, detail = 1.0f; };
-
-// room: from the name's left edge to the detail's right edge. Both keep their size when they fit with
-// gap between them. Else the detail gets what the name leaves, at least two fifths, and the name the rest.
-inline Scales fit(float room, float gap, float nameW, float detailW) {
-    Scales s;
-    const float usable = room - gap;
-    if (usable <= 0.0f || nameW + detailW <= usable) return s;
-    s.detail = shrink(std::fmax(usable * 0.4f, usable - nameW), detailW);
-    s.name = shrink(usable - detailW * s.detail, nameW);
-    return s;
 }
 
 }  // namespace rowfit

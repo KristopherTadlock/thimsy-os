@@ -419,12 +419,31 @@ class Router {
     KeyHook builtInHook();
     // Thimsy Gamepad's events, through Mouse Mode (core/MouseMode.h), to the host.
     void emitPad(std::vector<OutEvent> evs);
+    // Select + R1 may toggle Mouse Mode: Controller Bindings on, a game in front that is not the browser.
+    bool mouseComboAllowed() const;
     // Mouse Mode follows its switch, Controller Bindings, the game and the pad; the combo's toggle.
     void updateMouse();
     void tellMouse();   // its banner, when what the user last heard no longer holds
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
     void updateBrowser();
+    // Who has player 1's pad: the game, Browser Mode or Mouse Mode.
+    enum class PadMode { Game, Browser, Mouse };
+    PadMode padMode() const;
+    // Player 1's pad settings. In Browser Mode on a device with no stick of its own (the RG ARC) D-Pad to
+    // Analog waits: the left stick is its wheel, and the d-pad would move nothing. In Mouse Mode Global
+    // Sensitivity, Analog to D-Pad, D-Pad to Analog and Axis to Button wait on every device, as on Android: it
+    // has speeds of its own, and wants the sticks and the d-pad as they are.
+    android::padxform::Config builtInXform(PadMode mode) const;
+    // The same given to the merger as a mode turns on or off. Called while the mode is active, which takes
+    // what changes, so a d-pad held across it is the mode's d-pad and the game's stick.
+    void modeXform(PadMode mode);
+    // The same as Mouse Mode turns off, just before it does: what the settings change is noted as held, by both
+    // modes, and presses nothing. A stick that Axis to Button makes a button again would click, or go Back.
+    void settleXform(PadMode mode);
+    // Thimsy Gamepad's keys that left with their device (a built-in source, the merged pad): every reader of
+    // the built-in controller's keys forgets them, as none was let go.
+    void builtInKeysGone(const std::set<uint16_t>& gone);
     bool storeSwap();
     bool stickClicks() const;
     void runActions();
@@ -460,11 +479,15 @@ class Router {
     // A button action's tap of a gamepad button (ActionStep::Kind::PadTap) on Thimsy
     // Gamepad: down at once, up HotkeyRouter::kTapNs later, as a key's tap on Thimsy Keys is. A press
     // and its release in one batch is one a game that reads the pad's state once a frame never sees.
-    // releasePadTaps lets go the taps that came due (all: every one, before the menu takes the pad).
+    // releasePadTaps lets go the taps that came due (all: every one, before the menu takes the pad or
+    // Mouse Mode turns on or off).
     // A tap's release (tapUp) is not sent while the player holds that button themselves
     // (the merger shows it down): the device has one state per
     // key, so the release would let the held button go for the game. The button then goes up when
     // the player lets go.
+    // In Mouse Mode a tap goes past it to the game, as gammapad's executeAction writes it (tapPad): the
+    // player asked for that button, so it is no click, and nothing of theirs is held in the game.
+    void tapPad(uint16_t code, int32_t value);
     void tapUp(uint16_t code);
     void padTap(uint16_t code);
     void releasePadTaps(bool all);
@@ -528,6 +551,8 @@ class Router {
     android::padslots::PlayersTable table_;
     android::padslots::GateDecision gate_;
     android::padxform::Config xform_;  // players 2 to 16's: no combos, no user calibration
+    android::padxform::Config builtInXform_;  // player 1's, as the settings have it (builtInXform())
+    bool ownLeftStick_ = true;         // the device's own pad has a left stick (device.json)
     bool settling_ = false;            // the first scan: pads wait for settled
     android::padslots::SlotsFile restored_;  // the earlier padd's, until the first plan
     bool restoredValid_ = false;

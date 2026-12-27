@@ -1,6 +1,6 @@
 """The Android surface (docs/linux/IMPLEMENTATION.md H.1): the files under nano/ that Soong compiles
-or installs, read from nano/Android.bp, and the check that every change to them since the last
-merge from nano-144 was made by a commit carrying an `android-surface:` line.
+or installs, read from nano/Android.bp, and the check that every change to them since a given commit
+was made by a commit carrying an `android-surface:` line.
 
 The surface is computed generously, because a file missed here is a change that reaches the Cube's
 image unreviewed, while a file wrongly included only asks for a line in a commit message:
@@ -24,15 +24,17 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tupl
 
 from .androidbp import Blueprint, expand_globs
 from .config import PATCH_DIR_REL, NanoTreeError
-from .patchfile import Patch, sha256
-from .series import patch_at_rev
+from .patchfile import DIFF, Patch, sha256
+from .series import SERIES_NAME, SINGLE_NAME, parse_manifest, patch_at_rev
 
 C_FAMILY = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".S", ".def")
 INCLUDE = re.compile(rb'^[ \t]*#[ \t]*include[ \t]*([<"])([^>"\r\n]+)[>"]', re.M)
-# A commit message line that marks a reviewed change to the Android surface: the step id, then what
-# and how it was reviewed, e.g. "android-surface: G9a mechanical move of ... (review: color-moved clean)".
-# Step ids are the plan's G steps or the migration waves' W steps, W<n>-<area> ("W6-boot", "W8-emu").
-SURFACE_LINE = re.compile(r"^android-surface:[ \t]+([GW][0-9][0-9A-Za-z-]*)\b.*\breview\b", re.M | re.I)
+# The lines of a commit message that mark a reviewed change to the Android surface: what changed (by
+# custom first the step, the pull request or the decision it belongs to), then how it was reviewed, e.g.
+# "android-surface: PR160 bounds in the scan (review: the same on Android)". It may wrap; it ends at an
+# empty line.
+SURFACE_LINE = re.compile(r"^android-surface:[ \t]*[^\s(](?:(?!\n[ \t]*\n).)*?\(review:\s*[^\s)]",
+                          re.M | re.I | re.S)
 ANY_SURFACE_LINE = re.compile(r"^android-surface:", re.M | re.I)
 
 
@@ -190,9 +192,16 @@ def module_sources(bp: Blueprint, files: Sequence[str]) -> Dict[str, Set[str]]:
     return out
 
 
-def block_map(patch: bytes, prefix: str) -> Dict[str, bytes]:
-    """The Nano block of PATCH as {path under nano/: section bytes}."""
-    return {s.path[len(prefix):]: s.data for s in Patch.parse(patch).block_sections(prefix)}
+def section_hashes(patch: bytes) -> Dict[str, str]:
+    """{path: hash of its section} of PATCH, whatever its sections' order; two sections for one path are refused."""
+    return {s.path: sha256(s.data) for s in Patch.parse(patch).in_path_order().sections}
+
+
+def surface_lines(patch: bytes, prefix: str) -> bytes:
+    """The lines of PATCH's sections outside PREFIX in which compute_surface can find something."""
+    pre = prefix.encode("utf-8")
+    return b"\n".join(line for sec in outside_sections(patch, prefix) if b"include" in sec or pre in sec
+                      for line in sec.split(b"\n") if b"include" in line or pre in line)
 
 
 def outside_sections(patch: bytes, prefix: str) -> List[bytes]:
@@ -200,12 +209,13 @@ def outside_sections(patch: bytes, prefix: str) -> List[bytes]:
 
 
 class Commit:
-    __slots__ = ("sha", "message", "changed")
+    __slots__ = ("sha", "message", "changed", "parent")
 
-    def __init__(self, sha: str, message: str, changed: Set[str]):
+    def __init__(self, sha: str, message: str, changed: Set[str], parent: Optional[str] = None):
         self.sha = sha
         self.message = message
         self.changed = changed
+        self.parent = parent
 
     @property
     def annotated(self) -> bool:
@@ -234,7 +244,7 @@ def surface_diffs(head_block: Dict[str, bytes], base_block: Dict[str, bytes], su
 
 def coverage(diffs: Set[str], commits: Sequence[Commit]) -> Tuple[List[str], List[Tuple[Commit, List[str]]]]:
     """(differing paths no annotated commit changed, [(unannotated commit, the differing paths it
-    changed)]). A commit "changes" a path when the path's patch section differs from its parent's."""
+    changed)]). What a commit "changes": Repo.surface_commits."""
     covered: Set[str] = set()
     unannotated: List[Tuple[Commit, List[str]]] = []
     for c in commits:
@@ -254,8 +264,8 @@ def surface_joins(missing: Sequence[str], unannotated: Sequence[Tuple[Commit, Li
     """coverage()'s result, less what was off the surface when it changed (G7-main). A file can reach
     the patch while no module compiles it and no surface file includes it (G5's NanoPlatform.cpp),
     and join the surface later (G7-main adds it to gammaos-nano's srcs). Then:
-    - an unannotated commit that changed it while it was off the surface of that commit's tree is
-      not a violation;
+    - an unannotated commit that changed it while it was off the surface of that commit's tree and
+      of its parent's is not a violation (a file the commit deletes is on the parent's alone);
     - a differing path that no annotated commit changed is covered when the first commit of COMMITS
       (oldest first) after its last change whose tree has it on the surface is annotated: the
       commit that put it there (an Android.bp or include change, so a patch change, so in COMMITS)
@@ -272,7 +282,8 @@ def surface_joins(missing: Sequence[str], unannotated: Sequence[Tuple[Commit, Li
 
     still: List[Tuple[Commit, List[str]]] = []
     for c, paths in unannotated:
-        kept = [p for p in paths if on(c.sha, p) is not False]
+        kept = [p for p in paths if on(c.sha, p) is not False
+                or (c.parent is not None and on(c.parent, p) is not False)]
         if kept:
             still.append((c, kept))
     flagged = {p for _, ps in still for p in ps}
@@ -292,7 +303,12 @@ class Repo:
 
     def __init__(self, root: str):
         self.root = root
-        self._blobs: Dict[str, Dict[str, bytes]] = {}
+        # Of each patch file (by blob id) and each logical patch (by its files' ids), only the sections'
+        # hashes and the few lines compute_surface reads: a branch has hundreds of commits that change
+        # the patch, 30 MB each.
+        self._parts: Dict[str, Tuple[Dict[str, str], bytes, bool]] = {}
+        self._patches: Dict[Tuple[str, ...], Tuple[Dict[str, str], bytes]] = {}
+        self._includes: Dict[str, bytes] = {}
         self._cat: Optional[subprocess.Popen] = None
 
     def git(self, *args: str, check: bool = True) -> Tuple[int, bytes]:
@@ -359,22 +375,59 @@ class Repo:
         """The logical patch at REV, in either form (series or single file)."""
         return patch_at_rev(self, rev)
 
-    def block_at(self, rev: str, prefix: str) -> Dict[str, bytes]:
-        """The patch's Nano block at REV, cached by the logical patch's hash;
-        {} when REV has no patch."""
-        data = self.patch_at(rev)
-        if data is None:
-            return {}
-        key = sha256(data)
-        if key not in self._blobs:
-            self._blobs[key] = block_map(data, prefix)
-        return self._blobs[key]
+    def _patch_files(self, rev: str) -> List[str]:
+        """The blob ids of the files that make the logical patch at REV, in order ([] without one)."""
+        data = self.show(rev, PATCH_DIR_REL) or b""
+        ids: Dict[str, str] = {}
+        pos = 0
+        while pos < len(data):    # a tree object: "<mode> <name>\0" and the id's 20 bytes, per entry
+            end = data.index(b"\0", pos)
+            ids[data[pos:end].split(b" ", 1)[1].decode("utf-8", "surrogateescape")] = data[end + 1:end + 21].hex()
+            pos = end + 21
+        if SERIES_NAME not in ids:
+            return [ids[SINGLE_NAME]] if SINGLE_NAME in ids else []
+        names = parse_manifest(self.cat(ids[SERIES_NAME]) or b"")
+        for name in names:
+            if name not in ids:
+                raise NanoTreeError("%s lists %s in patches/thimsy/series but has no such file" % (rev, name))
+        return [ids[name] for name in names]
+
+    def patch_info(self, rev: str, prefix: str) -> Tuple[Dict[str, str], bytes]:
+        """Of the logical patch at REV: {path: hash of its section}, and what compute_surface can use of
+        the sections outside PREFIX (surface_lines). ({}, b"") when REV has no patch."""
+        files = self._patch_files(rev)
+        key = tuple(files)
+        if key not in self._patches:
+            hashes: Dict[str, str] = {}
+            lines = []
+            whole = False
+            for i, blob in enumerate(files):
+                if blob not in self._parts:
+                    data = self.cat(blob) or b""
+                    self._parts[blob] = (section_hashes(data), surface_lines(data, prefix), data.startswith(DIFF))
+                part, outside, starts = self._parts[blob]
+                # A file that begins inside a section, or a path in two files: read as one patch.
+                whole = whole or (i > 0 and not starts) or not hashes.keys().isdisjoint(part)
+                hashes.update(part)
+                lines.append(outside)
+            if whole:
+                data = self.patch_at(rev) or b""
+                hashes, lines = section_hashes(data), [surface_lines(data, prefix)]
+            self._patches[key] = (hashes, b"\n".join(lines))
+        return self._patches[key]
+
+    def block_at(self, rev: str, prefix: str) -> Dict[str, str]:
+        """The patch's Nano block at REV as {path under nano/: hash of its section}; {} when REV has no patch."""
+        return {p[len(prefix):]: h for p, h in self.patch_info(rev, prefix)[0].items() if p.startswith(prefix)}
 
     def surface_commits(self, base: str, head: str, prefix: str, paths: Set[str]) -> List[Commit]:
-        """The non-merge commits in BASE..HEAD that changed the patch, oldest first, each with the
-        paths of PATHS whose Nano-block section it changed."""
+        """The non-merge commits in BASE..HEAD that changed the patch or nano/, oldest first, each with
+        the paths of PATHS it changed: those whose Nano-block section it changed, and those whose file
+        in nano/ it changed. The patch is often regenerated by a commit of its own, whose line speaks
+        for one change and would hide another that came in without one. Files of nano/test/ count by
+        their section alone: Android builds them, and no image holds them."""
         _, out = self.git("log", "--no-merges", "--reverse", "--format=%H%x00%P%x00%B%x01",
-                          "%s..%s" % (base, head), "--", PATCH_DIR_REL)
+                          "%s..%s" % (base, head), "--", PATCH_DIR_REL, "nano")
         commits = []
         for rec in out.decode("utf-8", "replace").split("\x01"):
             rec = rec.strip("\n")
@@ -385,8 +438,34 @@ class Repo:
             after = self.block_at(sha, prefix)
             before = self.block_at(parent, prefix) if parent else {}
             changed = {p for p in paths if after.get(p) != before.get(p)}
-            commits.append(Commit(sha, msg, changed))
+            if parent:
+                _, names = self.git("diff-tree", "-r", "-z", "--no-renames", "--name-only", parent, sha, "--", "nano")
+                files = {n[len("nano/"):] for n in names.decode("utf-8", "surrogateescape").split("\0") if n}
+                changed |= {p for p in files & paths if not p.startswith("test/")}
+            commits.append(Commit(sha, msg, changed, parent))
         return commits
+
+    def unmarked(self, base: str, head: str, prefix: str, surface: Set[str], files: Set[str]) -> List[str]:
+        """What is wrong with the changes to the Android surface from BASE to HEAD, one line each. SURFACE
+        and FILES are HEAD's surface and nano/'s files there."""
+        diffs = surface_diffs(self.block_at(head, prefix), self.block_at(base, prefix), surface, files)
+        if not diffs:
+            return []
+        commits = self.surface_commits(base, head, prefix, diffs)
+        missing, unannotated = coverage(diffs, commits)
+        if missing or unannotated:
+            missing, unannotated = surface_joins(missing, unannotated, commits, lambda sha: self.surface_at(sha, prefix))
+        flagged = {p for _, paths in unannotated for p in paths}
+        out = []
+        for c, paths in unannotated:
+            why = "its android-surface line does not say (review: ...)" if ANY_SURFACE_LINE.search(c.message) \
+                else "it has no android-surface line"
+            more = " and %d more" % (len(paths) - 5) if len(paths) > 5 else ""
+            out.append("commit %s (%s) changed %s%s, and %s" % (c.sha[:10], c.subject, ", ".join(paths[:5]), more, why))
+        for p in missing:
+            if p not in flagged:
+                out.append("%s differs from %s, and no commit with an android-surface line changed it" % (p, base[:10]))
+        return out
 
     def surface_at(self, rev: str, prefix: str) -> Optional[Set[str]]:
         """compute_surface() of REV's tree (nano/ and the patch), from git objects; None when REV
@@ -396,8 +475,11 @@ class Repo:
             return None
 
         def read(rel: str) -> bytes:
-            data = self.cat(tree[rel])
-            return data if data is not None else b""
+            blob = tree[rel]
+            if not rel.endswith(C_FAMILY):
+                return self.cat(blob) or b""
+            if blob not in self._includes:    # all compute_surface reads of these
+                self._includes[blob] = b"\n".join(m.group(0) for m in INCLUDE.finditer(self.cat(blob) or b""))
+            return self._includes[blob]
 
-        patch = self.patch_at(rev)
-        return compute_surface(sorted(tree), read, prefix, outside_sections(patch, prefix) if patch else ())
+        return compute_surface(sorted(tree), read, prefix, [self.patch_info(rev, prefix)[1]])

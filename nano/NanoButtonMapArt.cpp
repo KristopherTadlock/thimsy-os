@@ -55,6 +55,7 @@ Palette paletteDsi() {
     p.body = {0xED, 0xED, 0xED, 255};
     p.chip = {52, 130, 214, 255};
     p.chipText = {255, 255, 255, 255};
+    p.chipDim = {214, 228, 244, 255};
     p.line = {90, 120, 160, 255};
     p.radius = 60;
     p.accentBar = false;
@@ -70,6 +71,7 @@ Palette paletteMinima() {
     p.textDim = {160, 160, 160, 255};
     p.chip = {255, 196, 0, 255};
     p.chipText = {20, 20, 20, 255};
+    p.chipDim = {90, 70, 10, 255};
     p.line = {200, 180, 120, 255};
     p.radius = 45;
     p.accentBar = false;
@@ -96,7 +98,8 @@ Scene sceneFor(const MapResult& r, const PadModel& pad) {
     char buf[256];
     s.title = r.consoleName;
     s.subtitle = r.emulatorName;
-    if (!r.padName.empty()) s.subtitle += (s.subtitle.empty() ? "" : " \xC2\xB7 ") + r.padName;
+    // The pad's own name for itself, of any length.
+    if (!r.padName.empty()) s.subtitle += (s.subtitle.empty() ? "" : " \xC2\xB7 ") + chipLabel(r.padName, 60);
     s.drawing = r.drawing;
     switch (r.source) {
         case bmap::Source::kConfig:
@@ -163,6 +166,7 @@ void translateScene(Scene* s, const bmap::Translator& tr) {
     // A row's label (wiibmap53) is looked up only when it is an arcade game's own name (below).
     for (auto& n : s->notes) t(n);
     for (auto& r : s->rows) {
+        r.dir = bmap::directionWord(r.console, tr);   // from the English name, so before it is translated
         t(r.console);
         t(r.keys);
         // Thimsy's arcade names, as the console column translated them before wiibmap53; the user's own
@@ -259,11 +263,15 @@ struct Font {
     std::vector<FT_Face> faces;   // the first, then fallbacks
     Font(const std::string& path, const std::vector<std::string>& more) {
         if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
+        open(path);   // a theme's font that does not read leaves the others
+        for (const auto& m : more) open(m);
+    }
+    // Outlines only: a font of bitmaps has the sizes it has, in formats shapeLine does not draw.
+    void open(const std::string& path) {
         FT_Face f = nullptr;
-        if (FT_New_Face(lib, path.c_str(), 0, &f) == 0) faces.push_back(f);
-        else return;
-        for (const auto& m : more)
-            if (FT_New_Face(lib, m.c_str(), 0, &f) == 0) faces.push_back(f);
+        if (FT_New_Face(lib, path.c_str(), 0, &f) != 0) return;
+        if (FT_IS_SCALABLE(f)) faces.push_back(f);
+        else FT_Done_Face(f);
     }
     ~Font() {
         for (FT_Face f : faces) FT_Done_Face(f);
@@ -288,7 +296,7 @@ uint32_t nextCp(const std::string& t, size_t* i) {
     const int n = cp < 0x80 ? 1 : cp < 0xE0 ? 2 : cp < 0xF0 ? 3 : 4;
     if (n > 1) cp &= (0x7F >> n);
     for (int k = 1; k < n && *i + k < t.size(); k++) cp = (cp << 6) | ((unsigned char)t[*i + k] & 0x3F);
-    *i += n;
+    *i = std::min(*i + n, t.size());   // a sequence the text's end cuts
     return cp;
 }
 
@@ -320,12 +328,12 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
         prevFace = face;
         FT_Vector shift = {pen & 63, 0};
         FT_Set_Transform(face, nullptr, &shift);
-        const bool loaded = FT_Load_Glyph(face, gi, FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING) == 0;
+        const bool loaded = FT_Load_Glyph(face, gi, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING) == 0;
         const bool drawn = loaded && !measureOnly && FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) == 0;
         FT_Set_Transform(face, nullptr, nullptr);
         if (!loaded) continue;
         const FT_GlyphSlot s = face->glyph;
-        if (drawn) {
+        if (drawn && s->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && s->bitmap.pitch >= (int)s->bitmap.width) {
             Glyph g;
             g.x = (int)(pen >> 6) + s->bitmap_left;
             g.y = -s->bitmap_top;
@@ -343,8 +351,10 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
 
 int measure(Font& f, const std::string& t, int px) { return shapeLine(f, t, px, true).advance; }
 
-// Greedy word wrap; a word wider than the line is split between characters.
-std::vector<std::string> wrap(Font& f, const std::string& text, int px, int maxW) {
+// Greedy word wrap; a word wider than the line is split between characters. Splitting measures every start
+// of the word, so a text past any the panel is given (a page of it) is cut, not measured for minutes.
+std::vector<std::string> wrap(Font& f, const std::string& whole, int px, int maxW) {
+    const std::string text = whole.size() > 1024 ? chipLabel(whole, 512) : whole;
     std::vector<std::string> lines;
     if (measure(f, text, px) <= maxW || maxW <= 0) { lines.push_back(text); return lines; }
     std::string cur;
@@ -693,32 +703,42 @@ void uncross(std::vector<Lab*>& g, bool vertical, const bmap::Drawing& dr, float
     }
 }
 
-// How many other controls a chip's leader runs over (its line touches their circle, a pixel of line
-// width included: the line cuts through them and reads as pointing at them; review 2026-12-16, half
-// the radius let a face button's line cut its neighbour). A control that overlaps the chip's own is
-// part of it (a D-pad's arrows) and a touch screen is a surface. A number keypad's middle keys are
-// reached only over a neighbour: the checks allow one key under a key's line, but it still counts here
-// so the layout keeps to the fewest.
 // Two arrows of one D-pad or stick (dpad-up, dpad-left): one control, its chips' lines may cross it.
 bool sameControl(const bmap::Anchor& a, const bmap::Anchor& b) {
     if (a.kind != "dpad-dir" || b.kind != "dpad-dir") return false;
     return a.id.substr(0, a.id.find('-')) == b.id.substr(0, b.id.find('-'));
 }
 
-int oversOf(const Lab& l, const bmap::Drawing& dr, float s) {
-    float sx, sy, ex, ey;
-    leaderOf(l, dr, s, &sx, &sy, &ex, &ey);
-    const float ax = (l.a->x - dr.vb[0]) * s, ay = (l.a->y - dr.vb[1]) * s;
-    const float vx = sx - ex, vy = sy - ey, vv = vx * vx + vy * vy;
+// How many other controls a chip's leader runs over (its line touches their circle, a pixel of line
+// width included: the line cuts through them and reads as pointing at them; review 2026-12-16, half
+// the radius let a face button's line cut its neighbour). A control that overlaps the chip's own is
+// part of it (a D-pad's arrows) and a touch screen is a surface. A number keypad's middle keys are
+// reached only over a neighbour: the checks allow one key under a key's line, but it still counts here
+// so the layout keeps to the fewest. middle: only the leaders through a control's middle half.
+// own: the leader's control; dx, dy: the drawing's corner; keys gets how many of them are keys under a key's
+// line.
+int oversOn(const bmap::Anchor& own, const Leader& line, const bmap::Drawing& dr, float s, float dx, float dy,
+            bool middle, int* keys = nullptr) {
+    const float ax = dx + (own.x - dr.vb[0]) * s, ay = dy + (own.y - dr.vb[1]) * s;
+    const float vx = line.x0 - line.x1, vy = line.y0 - line.y1, vv = vx * vx + vy * vy;
     int n = 0;
     for (const auto& b : dr.anchors) {
-        if (&b == l.a || b.kind == "touch" || sameControl(*l.a, b)) continue;
-        const float bx = (b.x - dr.vb[0]) * s, by = (b.y - dr.vb[1]) * s, br = b.r * s;
-        if (hypotf(bx - ax, by - ay) < br + l.a->r * s) continue;
-        const float t = vv > 0 ? std::clamp(((bx - ex) * vx + (by - ey) * vy) / vv, 0.0f, 1.0f) : 0.0f;
-        if (hypotf(ex + t * vx - bx, ey + t * vy - by) < br + kLeaderOverPx) n++;
+        if (&b == &own || b.kind == "touch" || sameControl(own, b)) continue;
+        const float bx = dx + (b.x - dr.vb[0]) * s, by = dy + (b.y - dr.vb[1]) * s, br = b.r * s;
+        if (hypotf(bx - ax, by - ay) < br + own.r * s) continue;
+        const float t = vv > 0 ? std::clamp(((bx - line.x1) * vx + (by - line.y1) * vy) / vv, 0.0f, 1.0f) : 0.0f;
+        if (hypotf(line.x1 + t * vx - bx, line.y1 + t * vy - by) >= (middle ? br * 0.5f : br + kLeaderOverPx)) continue;
+        n++;
+        if (keys && own.kind == "key" && b.kind == "key") ++*keys;
     }
     return n;
+}
+
+// The same for a chip where the layout has it, the drawing's corner at 0, 0.
+int oversOf(const Lab& l, const bmap::Drawing& dr, float s, bool middle = false) {
+    Leader line;
+    leaderOf(l, dr, s, &line.x0, &line.y0, &line.x1, &line.y1);
+    return oversOn(*l.a, line, dr, s, 0, 0, middle);
 }
 
 // How many pairs of these leaders cross (as drawn; two chips of one control never count).
@@ -748,8 +768,10 @@ int crossingsWith(Lab* l, const std::vector<Lab*>& all, const bmap::Drawing& dr,
 // Leaders kept off each other and off the other controls (the owner's 3DS map: a face button's line
 // ran across its neighbour): two neighbouring chips of a column trade places when that helps, then
 // each chip slides within the room its neighbours leave it (at most two chip heights) to where its
-// leader crosses the fewest leaders of any side, then runs over the fewest controls. Once at layout,
-// never per frame.
+// leader crosses the fewest leaders of any side, then runs over the fewest controls. A row (chips above
+// or below) keeps its order unless a leader still goes through a control's middle (the Classic
+// Controller's + through L on the Cube, with labels): two neighbours then trade places where that leaves
+// fewer such leaders and fewer over any part of a control. Once at layout, never per frame.
 void unobstruct(std::vector<Lab*>& g, const std::vector<Lab*>& all, bool vertical, const bmap::Drawing& dr, float s,
                 int gap) {
     const size_t n = g.size();
@@ -769,28 +791,63 @@ void unobstruct(std::vector<Lab*>& g, const std::vector<Lab*>& all, bool vertica
             else std::swap(a->y, b->y);
         }
     const float extent = (vertical ? dr.vb[3] : dr.vb[2]) * s;
-    for (size_t i = 0; i < n; i++) {
-        Lab* l = g[i];
-        const float cur = pos(l);
-        int best = cost(l);
-        if (best == 0) continue;   // nothing of its own to mend
-        const float reach = 2 * size(l);
-        float lo = i > 0 ? pos(g[i - 1]) + size(g[i - 1]) + gap : std::min(cur, 0.0f);
-        float hi = i + 1 < n ? pos(g[i + 1]) - gap - size(l) : std::max(cur, extent - size(l));
-        lo = std::max(lo, cur - reach);
-        hi = std::min(hi, cur + reach);
-        float bestPos = cur;
-        const int steps = 16;
-        for (int k = 0; k <= steps && lo <= hi; k++) {
-            const float p = lo + (hi - lo) * k / steps;
-            pos(l) = p;
-            const int c = cost(l);
-            if (c < best || (c == best && fabsf(p - cur) < fabsf(bestPos - cur))) {
-                best = c;
-                bestPos = p;
+    auto slide = [&] {
+        for (size_t i = 0; i < n; i++) {
+            Lab* l = g[i];
+            const float cur = pos(l);
+            int best = cost(l);
+            if (best == 0) continue;   // nothing of its own to mend
+            const float reach = 2 * size(l);
+            float lo = i > 0 ? pos(g[i - 1]) + size(g[i - 1]) + gap : std::min(cur, 0.0f);
+            float hi = i + 1 < n ? pos(g[i + 1]) - gap - size(l) : std::max(cur, extent - size(l));
+            lo = std::max(lo, cur - reach);
+            hi = std::min(hi, cur + reach);
+            float bestPos = cur;
+            const int steps = 16;
+            for (int k = 0; k <= steps && lo <= hi; k++) {
+                const float p = lo + (hi - lo) * k / steps;
+                pos(l) = p;
+                const int c = cost(l);
+                if (c < best || (c == best && fabsf(p - cur) < fabsf(bestPos - cur))) {
+                    best = c;
+                    bestPos = p;
+                }
             }
+            pos(l) = bestPos;
         }
-        pos(l) = bestPos;
+    };
+    slide();
+    if (vertical) return;
+    auto throughMiddle = [&] {
+        int c = 0;
+        for (const Lab* l : g) c += oversOf(*l, dr, s, true);
+        return c;
+    };
+    auto total = [&] {
+        int c = 0;
+        for (Lab* l : g) c += cost(l);
+        return c;
+    };
+    int through = throughMiddle(), sum = total();
+    for (size_t i = 0; i + 1 < n && through > 0; i++) {
+        const std::vector<Lab*> order = g;
+        std::vector<float> at;
+        for (const Lab* l : g) at.push_back(l->x);
+        Lab* a = g[i];
+        Lab* b = g[i + 1];
+        const float left = a->x;
+        a->x = b->x + b->cw - a->cw;   // the two keep the room they had, and the gap between them
+        b->x = left;
+        std::swap(g[i], g[i + 1]);
+        slide();
+        const int nowThrough = throughMiddle(), nowSum = total();
+        if (nowThrough < through && nowSum < sum) {
+            through = nowThrough;
+            sum = nowSum;
+            continue;
+        }
+        g = order;
+        for (size_t k = 0; k < n; k++) g[k]->x = at[k];
     }
 }
 
@@ -878,7 +935,10 @@ bool segHitsRect(float x0, float y0, float x1, float y1, const Rect& r) {
     return true;
 }
 
-std::string dirWord(const std::string& console) {
+// The direction on a chip: translateScene's, else (a scene in English) the name's last word.
+std::string dirWord(const SceneRow& r) {
+    if (!r.dir.empty()) return r.dir;
+    const std::string& console = r.console;
     const size_t sp = console.find_last_of(' ');
     return sp == std::string::npos ? console : console.substr(sp + 1);
 }
@@ -896,7 +956,7 @@ Fitted fitChips(std::vector<Lab> labs, const bmap::Drawing& dr, int availW, int 
     Fitted out;
     float s = 0;
     Placed p{};
-    for (int round = 0; round < 64; round++) {
+    for (;;) {   // each round takes one chip off, or is the last
         float lo = 0.01f, hi = std::min(availW / dr.vb[2], availH / dr.vb[3]);
         // To a quarter pixel of the drawing's longer side (more steps move nothing on screen).
         const float extent = std::max(dr.vb[2], dr.vb[3]);
@@ -945,6 +1005,104 @@ Fitted fitChips(std::vector<Lab> labs, const bmap::Drawing& dr, int availW, int 
     return out;
 }
 
+// A chip's leader as drawn: from the chip where it stands to its button's edge, not its centre. ox, oy: the
+// drawing's corner before it is rounded.
+Leader drawnLine(const Lab& l, const Rect& chip, const bmap::Drawing& dr, float s, float ox, float oy) {
+    const float ax = ox + (l.a->x - dr.vb[0]) * s, ay = oy + (l.a->y - dr.vb[1]) * s;
+    float sx, sy;
+    switch (l.side) {
+        case 'w': sx = chip.r(); sy = chip.y + chip.h / 2.0f; break;
+        case 'e': sx = chip.x; sy = chip.y + chip.h / 2.0f; break;
+        case 'n': sx = chip.x + chip.w / 2.0f; sy = chip.b(); break;
+        default: sx = chip.x + chip.w / 2.0f; sy = chip.y; break;
+    }
+    const float dx = sx - ax, dy = sy - ay, d = sqrtf(dx * dx + dy * dy);
+    const float rr = std::min(l.a->r * s, d);
+    const float ex = d > 0 ? ax + dx / d * rr : ax, ey = d > 0 ? ay + dy / d * rr : ay;
+    return {sx, sy, ex, ey};
+}
+
+// The chips and the drawing stand on whole pixels, which moves a line by up to one from where place() weighed
+// it: enough to put it on a control it passed (the original Xbox's A on Black, the Wii U's Touch screen on -,
+// not mapped). A chip whose line runs over a control now (with labels: through its middle half; a number
+// keypad's key line may pass one other key), or which lies on another chip, moves by at most kSettlePx along
+// its side, the chips in its way along with it, where that leaves fewer such chips and no more lines that
+// cross a line or a chip. ox, oy: the drawing's corner before the rounding; box: where it stands; band: the
+// room of the drawing and its chips. Once at layout, never per frame, and nothing where no chip is wrong.
+void settle(const std::vector<Lab>& labs, const bmap::Drawing& dr, float s, float ox, float oy, const Rect& box,
+            const Rect& band, int gap, bool labelled, std::vector<Rect>* chips) {
+    const size_t n = labs.size();
+    std::vector<Rect>& c = *chips;
+    auto line = [&](size_t i) { return drawnLine(labs[i], c[i], dr, s, ox, oy); };
+    auto wrong = [&](size_t i) {
+        int keys = 0;
+        int k = oversOn(*labs[i].a, line(i), dr, s, (float)box.x, (float)box.y, labelled, &keys);
+        if (keys > 0) k--;
+        for (size_t j = 0; j < n; j++) k += j != i && c[i].intersects(c[j]);
+        return k;
+    };
+    auto allWrong = [&] {
+        int k = 0;
+        for (size_t i = 0; i < n; i++) k += wrong(i);
+        return k;
+    };
+    auto clashes = [&] {
+        int k = 0;
+        for (size_t i = 0; i < n; i++) {
+            const Leader a = line(i);
+            for (size_t j = 0; j < n; j++) {
+                k += j != i && segHitsRect(a.x0, a.y0, a.x1, a.y1, c[j]);
+                if (j <= i || (labs[i].a->x == labs[j].a->x && labs[i].a->y == labs[j].a->y)) continue;
+                const Leader b = line(j);
+                k += segsCross(a.x0, a.y0, a.x1, a.y1, b.x0, b.y0, b.x1, b.y1);
+            }
+        }
+        return k;
+    };
+    int now = allWrong();
+    if (now == 0) return;
+    const int clash = clashes();
+    for (char side : {'w', 'e', 'n', 's'}) {
+        const bool vertical = side == 'w' || side == 'e';
+        const int lo = vertical ? band.y : band.x, hi = vertical ? band.b() : band.r();
+        auto at = [&](size_t i) -> int& { return vertical ? c[i].y : c[i].x; };
+        auto len = [&](size_t i) { return vertical ? c[i].h : c[i].w; };
+        std::vector<size_t> g;
+        for (size_t i = 0; i < n; i++) if (labs[i].side == side) g.push_back(i);
+        std::sort(g.begin(), g.end(), [&](size_t a, size_t b) { return at(a) < at(b); });
+        // The side's chip p moved by d, and the ones in its way; false when one would leave the band.
+        auto shove = [&](size_t p, int d) {
+            at(g[p]) += d;
+            size_t q = p;
+            if (d > 0) {
+                for (; q + 1 < g.size() && at(g[q + 1]) < at(g[q]) + len(g[q]) + gap; q++)
+                    at(g[q + 1]) = at(g[q]) + len(g[q]) + gap;
+            } else {
+                for (; q > 0 && at(g[q - 1]) > at(g[q]) - gap - len(g[q - 1]); q--)
+                    at(g[q - 1]) = at(g[q]) - gap - len(g[q - 1]);
+            }
+            return at(g[q]) >= lo && at(g[q]) + len(g[q]) <= hi;
+        };
+        for (size_t p = 0; p < g.size(); p++) {
+            if (wrong(g[p]) == 0) continue;
+            const std::vector<Rect> was = c;
+            std::vector<Rect> best = c;
+            for (int step = 1; step <= kSettlePx; step++)
+                for (int d : {-step, step}) {
+                    if (shove(p, d)) {
+                        const int k = allWrong();
+                        if (k < now && clashes() <= clash) {
+                            now = k;
+                            best = c;
+                        }
+                    }
+                    c = was;
+                }
+            c = best;
+        }
+    }
+}
+
 // The chips' text is px (the panel's own size before the hotkeys' wrapping shrank it: readable on the
 // 720x720 screen, owner 2026-12-16). In-game labels are shortened only as far as the drawing needs,
 // the widest chips first (review 2026-12-16: a fixed share of the width cut every stick label to 4
@@ -968,7 +1126,7 @@ bool buildDrawing(Font& f, const Metrics& m, const Scene& sc, const bmap::Drawin
         if (!a) { strip->push_back((int)i); continue; }
         std::string keys = r.keys;
         const bool dir = colon != std::string::npos || a->kind == "dpad-dir";
-        if (dir) keys = dirWord(r.console) + ": " + r.keys;
+        if (dir) keys = dirWord(r) + ": " + r.keys;
         // Not mapped: the control's name with the dash, not a dash alone ("ZL: —").
         else if (r.keys == "\xE2\x80\x94" && !r.console.empty()) keys = r.console + ": " + r.keys;
         Texts t{a, a->side.empty() ? 'e' : a->side[0], {}};
@@ -1034,25 +1192,15 @@ bool buildDrawing(Font& f, const Metrics& m, const Scene& sc, const bmap::Drawin
     it->y = y;
     it->h = (int)ceilf(bh);
     const int lh = lineH(f, px);
-    for (const Lab& l : labs) {
-        const Rect chip{(int)lroundf(ox + l.x), (int)lroundf(oy + l.y), l.cw, l.ch};
-        it->chips.push_back(chip);
+    for (const Lab& l : labs) it->chips.push_back({(int)lroundf(ox + l.x), (int)lroundf(oy + l.y), l.cw, l.ch});
+    settle(labs, dr, s, ox, oy, it->drawBox, {x0, y, availW, it->h}, gap, anyLabel, &it->chips);
+    for (size_t i = 0; i < labs.size(); i++) {
+        const Lab& l = labs[i];
+        const Rect& chip = it->chips[i];
         TextBox t = textBox(f, l.text, px, Role::kChip, chip.x + cpad, chip.y + (chip.h - lh) / 2, l.cw - 2 * cpad, 1,
                             sc.rows[l.row].dim);
         it->texts.push_back(t);
-        const float ax = ox + (l.a->x - dr.vb[0]) * s, ay = oy + (l.a->y - dr.vb[1]) * s;
-        float sx, sy;
-        switch (l.side) {
-            case 'w': sx = chip.r(); sy = chip.y + chip.h / 2.0f; break;
-            case 'e': sx = chip.x; sy = chip.y + chip.h / 2.0f; break;
-            case 'n': sx = chip.x + chip.w / 2.0f; sy = chip.b(); break;
-            default: sx = chip.x + chip.w / 2.0f; sy = chip.y; break;
-        }
-        // To the button's edge, not its centre.
-        const float dx = sx - ax, dy = sy - ay, d = sqrtf(dx * dx + dy * dy);
-        const float rr = std::min(l.a->r * s, d);
-        const float ex = d > 0 ? ax + dx / d * rr : ax, ey = d > 0 ? ay + dy / d * rr : ay;
-        it->lines.push_back({sx, sy, ex, ey});
+        it->lines.push_back(drawnLine(l, chip, dr, s, ox, oy));
         it->anchors.push_back(l.a->id);
         if (!sc.rows[l.row].dim) it->lit.push_back(l.a->id);
     }
@@ -1218,7 +1366,7 @@ bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, 
     if (portrait) {
         const int need = headerH + std::min(contentH, viewMax) + m.pad / 2 + footerH;
         ph = std::min(h - 2 * margin, need);
-        viewH = std::min(contentH, viewMax);
+        viewH = std::max(0, std::min(contentH, viewMax));
     }
     const int px0 = (w - pw) / 2, py0 = (h - ph) / 2;
     L.panel = {px0, py0, pw, ph};
@@ -1366,13 +1514,24 @@ struct Canvas {
 
 uint32_t abgr(Rgba c) { return (uint32_t)c.a << 24 | (uint32_t)c.b << 16 | (uint32_t)c.g << 8 | c.r; }
 
+// The text on a fill: dark on a light one (as Nano's own dialogs do on their accent).
+Rgba onFill(Rgba c) {
+    return 299 * c.r + 587 * c.g + 114 * c.b > 128 * 1000 ? Rgba{20, 20, 20, 255} : Rgba{255, 255, 255, 255};
+}
+
+// a with this share of b in it, opaque.
+Rgba mixed(Rgba a, Rgba b, float share) {
+    auto m = [share](uint8_t x, uint8_t y) { return (uint8_t)lroundf(x + ((float)y - (float)x) * share); };
+    return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), 255};
+}
+
 Rgba roleColor(const Scene& sc, const TextBox& t) {
     const Palette& p = sc.pal;
     Rgba c = p.text;
     switch (t.role) {
         case Role::kSubtitle: case Role::kHeader: case Role::kFooter: case Role::kPage: c = p.textDim; break;
         case Role::kBadge: case Role::kSection: case Role::kKeys: case Role::kLabelUser: c = p.accent; break;
-        case Role::kChip: c = p.chipText; break;
+        case Role::kChip: return t.dim ? p.chipDim : p.chipText;
         default: break;
     }
     if (t.dim || (sc.greyed && (t.role == Role::kBody || t.role == Role::kKeys))) c = p.textDim;
@@ -1417,8 +1576,9 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
     std::unique_ptr<NSVGrasterizer, void (*)(NSVGrasterizer*)> rast(nullptr, nsvgDeleteRasterizer);
     for (const auto& it : L.items) {
         if (it.y + it.h <= scroll || it.y >= scroll + L.body.h) continue;
-        // At rest only whole items show; while the content moves the body's edge cuts them.
-        if (!moving && (it.y < scroll - 0.5f || it.y + it.h > scroll + L.body.h + 0.5f)) continue;
+        // At rest only whole items show (one taller than the body never is: the edge cuts it); while the
+        // content moves the body's edge cuts them.
+        if (!moving && it.h <= L.body.h && (it.y < scroll - 0.5f || it.y + it.h > scroll + L.body.h + 0.5f)) continue;
         if (it.selected) {   // the edit mode's row: a bar of the accent colour behind it
             Rgba bar = sc.pal.accent;
             bar.a = 70;
@@ -1452,8 +1612,8 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
                         }
                     }
                     const Rect box = it.drawBox;
-                    if (box.w > 0 && box.h > 0 && box.w < 8192 && box.h < 8192) {
-                        if (!rast) rast.reset(nsvgCreateRasterizer());
+                    if (!rast) rast.reset(nsvgCreateRasterizer());
+                    if (rast && box.w > 0 && box.h > 0 && box.w < 8192 && box.h < 8192) {
                         std::vector<uint8_t> pix((size_t)box.w * box.h * 4, 0);
                         nsvgRasterize(rast.get(), img, -dr->vb[0] * it.drawScale, -dr->vb[1] * it.drawScale, it.drawScale,
                                       pix.data(), box.w, box.h, box.w * 4);
@@ -1461,11 +1621,9 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
                             for (int x = 0; x < box.w; x++) {
                                 const uint8_t* q = &pix[((size_t)y * box.w + x) * 4];
                                 if (!q[3]) continue;
-                                // nanosvg writes premultiplied colour.
-                                const float a = q[3] / 255.0f;
-                                Rgba c{(uint8_t)std::min(255.0f, q[0] / a), (uint8_t)std::min(255.0f, q[1] / a),
-                                       (uint8_t)std::min(255.0f, q[2] / a), 255};
-                                cv.blend(box.x + x, box.y + dy + y, c, (sc.greyed ? 0.5f : 1.0f) * a);
+                                // nsvgRasterize's colour is not premultiplied.
+                                const Rgba c{q[0], q[1], q[2], 255};
+                                cv.blend(box.x + x, box.y + dy + y, c, (sc.greyed ? 0.5f : 1.0f) * (q[3] / 255.0f));
                             }
                     }
                     nsvgDelete(img);
@@ -1488,10 +1646,18 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
     if (sc.confirm && L.confirmBox.w > 0) {
         cv.roundRect(L.confirmBox, rad, sc.pal.accent);
         cv.roundRect({L.confirmBox.x + 2, L.confirmBox.y + 2, L.confirmBox.w - 4, L.confirmBox.h - 4}, rad, sc.pal.panel);
-        Rgba off = sc.pal.chip;
-        cv.roundRect(sc.confirmYes ? L.noBox : L.yesBox, L.noBox.h / 2, off);
-        cv.roundRect(sc.confirmYes ? L.yesBox : L.noBox, L.noBox.h / 2, sc.pal.accent);
-        for (const auto& t : L.confirmTexts) cv.text(f, t, 0, sc.pal.text);
+        // The answer the box is on in the accent colour, the other a shade off the panel: two of the
+        // looks draw their chips in the accent, and the two answers looked alike.
+        const Rgba on = sc.pal.accent, off = mixed(sc.pal.panel, sc.pal.text, 0.18f);
+        cv.roundRect(L.noBox, L.noBox.h / 2, sc.confirmYes ? off : on);
+        cv.roundRect(L.yesBox, L.yesBox.h / 2, sc.confirmYes ? on : off);
+        // The question's lines, then No and Yes (doLayout).
+        const size_t n = L.confirmTexts.size();
+        for (size_t i = 0; i < n; i++) {
+            Rgba c = sc.pal.text;
+            if (i + 2 >= n) c = onFill((i + 1 == n) == sc.confirmYes ? on : off);
+            cv.text(f, L.confirmTexts[i], 0, c);
+        }
     }
     const float ts = std::max(6.0f, L.smallPx * 0.6f);
     const float ax = sc.rtl ? L.body.x + ts : L.body.r() - ts;

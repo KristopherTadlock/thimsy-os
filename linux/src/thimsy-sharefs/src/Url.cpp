@@ -94,6 +94,10 @@ std::string childPath(const std::string& dir, const std::string& name) {
     return dir + "/" + name;
 }
 
+std::string partPath(const std::string& path) {
+    return childPath(parentPath(path), "." + baseName(path) + ".thimsy-part");
+}
+
 std::string percentEncodeSegment(const std::string& segment) {
     static const char kHex[] = "0123456789ABCDEF";
     std::string out;
@@ -141,6 +145,14 @@ std::string serverPathOf(const Endpoint& ep, const std::string& path) {
     std::string out;
     for (const std::string& s : segmentsOf(ep, path)) out += "/" + s;
     return out.empty() ? std::string("/") : out;
+}
+
+bool keepsVersions(const std::string& serverPath, const std::string& user) {
+    const std::string p = serverPath + "/";
+    if (p.find("/remote.php/") != std::string::npos || p.find("/public.php/") != std::string::npos) return true;
+    if (p.compare(0, 12, "/dav/spaces/") == 0 || p.compare(0, 18, "/dav/public-files/") == 0) return true;
+    const std::string own = "/dav/files/" + user + "/";
+    return !user.empty() && p.compare(0, own.size(), own) == 0;
 }
 
 std::string ftpCommandPath(const Endpoint& ep, const std::string& path) {

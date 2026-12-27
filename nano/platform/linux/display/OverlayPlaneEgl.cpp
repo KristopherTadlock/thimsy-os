@@ -29,9 +29,9 @@
 //   piece of GL state it touches is put back, and the canvas is bound again;
 // - fences: EGL_KHR_fence_sync, flushed on the render thread and waited for on the link thread.
 //
-// Written, not compiled (OA-36): every EGL, GLES and GBM call was written from the Khronos and Mesa
-// headers' declarations. G10's -fsyntax-only run and check Z1 (Nano's EGL on the render node drawing
-// into dumb buffers made on the KMS fd, and the AFBC modifier) are its first tests.
+// GitHub compiles and links it, and nothing there runs it (overlay_plane_test has a fake Gpu): check Z1 on
+// a device (Nano's EGL on the render node drawing into dumb buffers made on the KMS fd, and the AFBC
+// modifier) is its first run.
 
 #define LOG_TAG "ThimsyOverlayGpu"
 
@@ -97,14 +97,22 @@ const char* const kVertexShader =
     "}\n";
 
 // uMode: 0 premultiplied (as drawn), 1 straight, 2 opaque over the frozen frame (black without one).
+// The positions are highp: the textures are LINEAR and the copy is one texel to one pixel, and a 16-bit
+// position (all mediump promises) can lie an eighth of a texel off at 640 wide and almost half a texel at
+// 1920, which mixes neighbouring pixels (linux/tests/test_menu_copies.py). The colours stay mediump.
 const char* const kFragmentShader =
     "precision mediump float;\n"
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "varying highp vec2 vCanvas;\n"
+    "varying highp vec2 vTarget;\n"
+    "#else\n"
+    "varying vec2 vCanvas;\n"
+    "varying vec2 vTarget;\n"
+    "#endif\n"
     "uniform sampler2D uCanvas;\n"
     "uniform sampler2D uFrozen;\n"
     "uniform float uMode;\n"
     "uniform float uHasFrozen;\n"
-    "varying vec2 vCanvas;\n"
-    "varying vec2 vTarget;\n"
     "void main() {\n"
     "    vec4 c = texture2D(uCanvas, vCanvas);\n"
     "    if (uMode > 1.5) {\n"

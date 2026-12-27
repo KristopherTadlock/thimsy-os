@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
         if (run == NULL) run = r;
     }
     if (!ts_store_load(&st, persist, run)) {
-        fprintf(stderr, "thimsy-shade-settings: cannot read %s\n", persist);
+        fprintf(stderr, "thimsy-shade-settings: cannot read %s, or a key in %s\n", persist, run);
         return 1;
     }
     ts_settings_read(&st, &s);

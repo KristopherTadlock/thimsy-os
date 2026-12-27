@@ -223,6 +223,28 @@ TEST(MameProfiles, LaunchConfigOnTheCardToo) {
     EXPECT_EQ(1u, changed.size());
 }
 
+// A card pulled out as its config is read (here a folder in the config's place): nothing is written and
+// nothing recorded, or the card's MAME.opt would never be looked at again.
+TEST(MameProfiles, WaitsForAConfigThatCannotBeRead) {
+    nanotest::TempDir t("mameopt");
+    nanora::MameMigration m = setup(t);
+    m.launchCfg = t / "card/retroarch.cfg";
+    const std::string opt = t / "config/MAME/MAME.opt", card = t / "card/config/MAME/MAME.opt";
+    put(opt, "mame_buttons_profiles = \"disabled\"\n");
+    put(card, "mame_buttons_profiles = \"disabled\"\n");
+    ASSERT_EQ(0, mkdir(m.launchCfg.c_str(), 0755));
+    std::vector<std::string> changed;
+    EXPECT_EQ(nanora::MameMigrated::kFailed, nanora::migrateMameProfiles(m, &changed));
+    EXPECT_TRUE(changed.empty());
+    EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", slurp(opt));
+    EXPECT_FALSE(nanoowned::migrationDone(m.sidecar, nanoowned::kMameProfilesD1));
+    ASSERT_EQ(0, rmdir(m.launchCfg.c_str()));
+    put(m.launchCfg, "rgui_config_directory = \"" + (t / "card/config") + "\"\n");
+    EXPECT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(m, &changed));
+    EXPECT_EQ("mame_buttons_profiles = \"enabled\"\n", slurp(opt));
+    EXPECT_EQ("mame_buttons_profiles = \"enabled\"\n", slurp(card));
+}
+
 TEST(OwnedFiles, SidecarKeepsWhatItDoesNotKnow) {
     nanotest::TempDir t("owned");
     const std::string p = t / "owned.json";

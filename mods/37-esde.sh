@@ -35,12 +35,8 @@ fi
 
 rm -rf "$work"
 mkdir -p "$work/tree"
-fetch() {
-  [[ -f "$cache/$3" ]] || { curl -fsSL --retry 3 -o "$cache/$3.partial" "$1" && mv "$cache/$3.partial" "$cache/$3"; } || { echo "download failed: $1" >&2; exit 1; }
-  echo "$2  $cache/$3" | sha256sum -c --quiet || { rm -f "$cache/$3"; echo "checksum mismatch: $cache/$3 (deleted from the cache)" >&2; exit 1; }
-}
-fetch "$SYSTEMS_URL" "$SYSTEMS_SHA256" es_systems.xml
-fetch "$FIX_URL" "$FIX_SHA256" "$FIX"
+fetch_checked "$SYSTEMS_URL" "$SYSTEMS_SHA256" "$cache/es_systems.xml"
+fetch_checked "$FIX_URL" "$FIX_SHA256" "$cache/$FIX"
 
 read -r pkg version home < <(python3 -I "$MODS/../scripts/apk_home.py" "$ESDE_APK")
 case "$pkg" in

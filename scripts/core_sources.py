@@ -10,10 +10,10 @@ source commits, so the Linux recipes (linux/package/libretro-<core>/) have nothi
 build "at the commit the lock pins" (linux_handheld_plan.md 6.2) without this file
 (docs/linux/IMPLEMENTATION.md E.3, decision I10). For each Linux core this reads the
 core's zip from the build cache (<cache>/emulators/buildbot/<sha256>, where
-scripts/refresh_cores.sh puts it), finds the git hash the core embeds in its version
-string (retro_get_system_info's library_version usually ends in the short hash the
-buildbot built), and writes one line per core, except the cores pinned in their
-recipe to an upstream release tag (LINUX_PINNED, CU-PARITY03-4):
+scripts/refresh_cores.sh puts it; a file whose sha256 is another is not read), finds the
+git hash the core embeds in its version string (retro_get_system_info's library_version
+usually ends in the short hash the buildbot built), and writes one line per core, except
+the cores pinned in their recipe to an upstream release tag (LINUX_PINNED, CU-PARITY03-4):
 
   core  repository  commit  source
 
@@ -21,16 +21,18 @@ commit is a full 40-digit commit; "short:<hash>" when only the short hash is kno
 (--resolve looks it up on GitHub, which needs the network); or "pending:<reason>":
 not-in-cache, bundled (the base image's own core ships, so no buildbot binary is
 pinned), not-in-android-build (the core is Linux's alone and its commit is chosen
-there), no-hash or ambiguous (the binary's strings gave no single hash). source is
-the lock's file and sha256 the commit was read from ("-" for none). A full commit
-already in the file is kept while its source and short hash still match, so running
-this again offline loses nothing --resolve found.
+there), no-hash or ambiguous (the binary's strings gave no single hash), or unreadable
+(the cached file is not the one the lock pins, or no zip). source is the lock's file and
+sha256 the commit was read from ("-" for none). A full commit already in the file is kept
+while its source and short hash still match, so running this again offline loses nothing
+--resolve found.
 
 --at TIME (with --resolve and one --core per core) is for a core whose binary is not
-in the cache (or gave no hash; never a bundled core or one Android does not build): the buildbot builds the head of the core's branch every night, so the
-commit Android's binary was built from is the branch's head at the hour the nightly
-was built. That is read along the branch's own line, each commit's first parent back
-from today's head: GitHub's list of a branch's commits by date also holds the commits
+in the cache or gave no single hash (MAME 2003-Plus's names no commit); never a bundled
+core or one Android does not build. The buildbot builds the head of the core's branch
+every night, so the commit Android's binary was built from is the branch's head at the
+hour the nightly was built. That is read along the branch's own line, each commit's first
+parent back from today's head: GitHub's list of a branch's commits by date also holds the commits
 that came in with a merge, from before it was merged, so the newest by date can be one
 the branch did not have yet (FBNeo's was upstream's, without the libretro folder). TIME is that hour (ISO 8601, UTC; the lock's nightlies of
 2026-12-05 were built between about 05:00 and 08:00 UTC, so 2026-12-05T05:00:00Z
@@ -38,8 +40,11 @@ leaves out a commit the nightly may not have had). The commit is looked up on Gi
 and its source is written as <lock file>@<sha256>~at:<TIME>, so the file says it was
 found by time, not read from the binary. A full commit found that way (or chosen by
 hand for a core Android does not build) is kept on later runs while the core's
-repository and lock file and sha256 stay the same; a short hash the cache later reads
-from the binary replaces it unless the commit starts with it.
+repository and lock file and sha256 stay the same. --at with another TIME looks it up
+again (the same TIME does not, so a run that GitHub's rate limit cut short can be
+repeated), and says so of a named core it does not look up. A short hash the cache later
+reads from the binary replaces a commit found by time, or, when the commit starts with
+it, confirms it: the source then loses its ~at:<TIME>.
 
 linux/tools/lint_packages.py checks each recipe's _VERSION against this file and
 reports the cores as pending until their commit is full. Never writes to the cache.
@@ -48,6 +53,9 @@ Standard library only; Python 3.8 and later.
 from __future__ import annotations
 
 import argparse
+import datetime
+import hashlib
+import http.client
 import json
 import os
 import re
@@ -139,8 +147,12 @@ HEADER = """\
 """
 
 FULL_RE = re.compile(r"^[0-9a-f]{40}$")
-# "1.62.3 a1b2c3d", "v2.0-rc1 a1b2c3d", "1.0.0-a1b2c3d", "a1b2c3d" (the hash at the end).
-VERSIONED_RE = re.compile(r"^v?\d+(?:\.\w+)+[-\w.]*[\s\-_]+g?([0-9a-f]{7,12})$")
+# "1.62.3 a1b2c3d", "v2.0-rc1 a1b2c3d", "1.0.0-a1b2c3d", MAME's "0.289 (cbcc8281)", PCSX
+# ReARMed's "r25 a1b2c3d", FCEUmm's "(SVN) a1b2c3d", "a1b2c3d" (the hash at the end).
+VERSIONED_RE = re.compile(r"^(?:v?\d+(?:\.\w+)+[-\w.]*|r\d+\w*|\(SVN\))[\s\-_]+\(?g?([0-9a-f]{7,12})\)?$")
+# FinalBurn Neo's "GIT20b5525", alone or after its version.
+MARKED_RE = re.compile(r"^(?:.*[\s\-_])?GIT([0-9a-f]{7,12})$")
+DATE_RE = re.compile(r"^(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{0,4}$")
 BARE_RE = re.compile(r"^\s*g?([0-9a-f]{7,12})\s*$")
 STRING_RE = re.compile(rb"[\x20-\x7e]{4,200}")
 
@@ -175,19 +187,21 @@ def read_src_lock(path: str) -> Dict[str, Tuple[str, str, str]]:
 
 
 def hash_candidates(data: bytes) -> Tuple[List[str], List[str]]:
-    """Short hashes in a binary's strings: (version-prefixed ones, bare ones), each sorted.
-    A hash needs a digit and a letter, which leaves out words and plain numbers; game
-    databases' md5 sums (32 digits) are longer than any short hash."""
+    """Short hashes in a binary's strings: (those after a version or "GIT", bare ones), each
+    sorted. After a version any hash counts but a date: one in 27 short hashes is all digits
+    (gpSP's 5819380). A bare one needs a digit and a letter, which leaves out words and plain
+    numbers; game databases' md5 sums (32 digits) are longer than any short hash."""
     versioned, bare = set(), set()
     for mo in STRING_RE.finditer(data):
         s = mo.group().decode("ascii").strip()
-        for regex, bucket in ((VERSIONED_RE, versioned), (BARE_RE, bare)):
-            m = regex.match(s)
-            if m:
-                h = m.group(1)
-                if re.search(r"[0-9]", h) and re.search(r"[a-f]", h):
-                    bucket.add(h)
-                break
+        m = VERSIONED_RE.match(s) or MARKED_RE.match(s)
+        if m:
+            if not DATE_RE.match(m.group(1)):
+                versioned.add(m.group(1))
+            continue
+        m = BARE_RE.match(s)
+        if m and re.search(r"[0-9]", m.group(1)) and re.search(r"[a-f]", m.group(1)):
+            bare.add(m.group(1))
     return sorted(versioned), sorted(bare)
 
 
@@ -201,6 +215,14 @@ def commit_from_binary(data: bytes) -> str:
     return "pending:no-hash"
 
 
+def file_sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def core_binary(zip_path: str) -> bytes:
     """The .so inside a buildbot zip (the largest member, normally its only one)."""
     with zipfile.ZipFile(zip_path) as z:
@@ -209,6 +231,10 @@ def core_binary(zip_path: str) -> bytes:
             raise ValueError("%s is empty" % zip_path)
         best = max(members, key=lambda i: i.file_size)
         return z.read(best)
+
+
+# What a request can fail with; a reply that breaks off (IncompleteRead) is no OSError.
+REQUEST_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
 
 def github_api(repo: str, path: str, timeout: float = 20.0):
@@ -240,7 +266,8 @@ LINE_PAGES = 60   # of 100 commits each: a branch's line this long back is not l
 def commit_at(repo: str, branch: Optional[str], when: str, timeout: float = 20.0) -> Optional[str]:
     """The head BRANCH (the repository's default branch when None) in REPO had at WHEN (ISO
     8601, UTC): the first commit no newer than WHEN on the branch's own line, its first
-    parents back from the head. A merged branch's commits, second parents, are not on it."""
+    parents back from the head. A merged branch's commits, second parents, are not on it. Goes by
+    the commits' own dates: one made before WHEN but pushed after it is not told apart."""
     if branch is None:
         info = github_api(repo, "", timeout)
         branch = info.get("default_branch") if isinstance(info, dict) else None
@@ -274,9 +301,13 @@ def compute(lock: Dict[str, Tuple[str, Optional[str]]], cache: str,
     rows = []
     buildbot = os.path.join(cache, "emulators", "buildbot")
     for core in sorted(LINUX_CORES):
+        by_time = bool(resolve and at and core in (at_cores or []))
         if core in LINUX_PINNED:
-            continue   # pinned in its recipe (CU-PARITY03-4)
+            if by_time:
+                log("%s: not looked up: it is pinned in its recipe" % core)
+            continue   # (CU-PARITY03-4)
         repo, zip_name = LINUX_CORES[core]
+        nightly = False   # Android's lock pins a buildbot binary of it
         if zip_name is None:
             commit, source = "pending:not-in-android-build", "-"
         elif zip_name not in lock:
@@ -286,38 +317,52 @@ def compute(lock: Dict[str, Tuple[str, Optional[str]]], cache: str,
             if sha == "bundled":
                 commit, source = "pending:bundled", "%s@bundled" % zip_name
             else:
+                nightly = True
                 source = "%s@%s" % (zip_name, sha)
                 path = os.path.join(buildbot, sha)
                 if not os.path.isfile(path):
                     commit = "pending:not-in-cache"
                 else:
                     try:
+                        if file_sha256(path) != sha:
+                            raise ValueError("its sha256 is not the lock's")
                         commit = commit_from_binary(core_binary(path))
                     except (OSError, ValueError, zipfile.BadZipFile) as e:
                         log("%s: cannot read %s: %s" % (core, path, e))
                         commit = "pending:unreadable"
         prev = old.get(core)
-        if commit.startswith("short:") and prev and prev[0] == repo and prev[2] == source \
-                and FULL_RE.match(prev[1]) and prev[1].startswith(commit[len("short:"):]):
-            commit = prev[1]
-        elif commit.startswith("pending:") and prev and prev[0] == repo and FULL_RE.match(prev[1]) \
+        if prev and prev[0] == repo and FULL_RE.match(prev[1]) \
                 and (prev[2] == source or prev[2].startswith(source + "~")):
-            # Found by --at, or chosen by hand for a core Android does not build: kept while
-            # the core's repository and Android's file stay the same.
-            commit, source = prev[1], prev[2]
-        if resolve and at and core in (at_cores or []) and zip_name is not None \
-                and commit.startswith("pending:") and commit != "pending:bundled" and source != "-":
-            try:
-                full = commit_at(repo, NIGHTLY_BRANCHES.get(core), at)
-            except (OSError, ValueError) as e:
-                log("%s: cannot look up the commit at %s: %s" % (core, at, e))
-                full = None
-            if full:
-                commit, source = full, "%s~at:%s" % (source.split("~", 1)[0], at)
+            if commit.startswith("pending:"):
+                # Found by --at, or chosen by hand for a core Android does not build: kept while
+                # the core's repository and Android's file stay the same.
+                commit, source = prev[1], prev[2]
+            elif prev[1].startswith(commit[len("short:"):]):
+                commit = prev[1]   # the binary names it, also one found by --at
+        if by_time:
+            found_at = source.partition("~at:")[2]
+            if not nightly:
+                log("%s: not looked up: Android's lock pins no buildbot binary of it" % core)
+            elif not commit.startswith("pending:") and not found_at:
+                log("%s: not looked up: its commit is read from the binary" % core)
+            elif found_at == at:
+                log("%s: not looked up: its commit is the one found at %s" % (core, at))
+            else:
+                try:
+                    full = commit_at(repo, NIGHTLY_BRANCHES.get(core), at)
+                    if not full:
+                        log("%s: found no commit of its branch at %s" % (core, at))
+                except REQUEST_ERRORS as e:
+                    log("%s: cannot look up the commit at %s: %s" % (core, at, e))
+                    full = None
+                if full:
+                    commit, source = full, "%s~at:%s" % (source.partition("~")[0], at)
         if resolve and commit.startswith("short:"):
             try:
                 full = resolve_short(repo, commit[len("short:"):])
-            except (OSError, ValueError) as e:
+                if not full:
+                    log("%s: GitHub names no commit for %s" % (core, commit))
+            except REQUEST_ERRORS as e:
                 log("%s: cannot resolve %s: %s" % (core, commit, e))
                 full = None
             if full:
@@ -342,16 +387,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--out", default=OUT, help="the file to write")
     ap.add_argument("--resolve", action="store_true", help="look short hashes up on GitHub (network)")
     ap.add_argument("--at", metavar="TIME",
-                    help="with --resolve: for a --core not in the cache, the newest commit of its "
-                         "branch at TIME (the nightly's build hour, ISO 8601 UTC)")
+                    help="with --resolve: for a --core whose binary is not in the cache or names no "
+                         "commit, its branch's head at TIME (the nightly's build hour, ISO 8601 UTC)")
     ap.add_argument("--core", action="append", default=[], metavar="NAME",
                     help="a core --at looks up (repeatable)")
     ap.add_argument("--dry-run", action="store_true", help="print the file instead of writing it")
     args = ap.parse_args(argv)
     if args.at and not (args.resolve and args.core):
         ap.error("--at needs --resolve and at least one --core")
-    if not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", args.at or "2000-01-01T00:00:00Z"):
-        ap.error("--at takes a UTC time as YYYY-MM-DDTHH:MM:SSZ")
+    if args.at:
+        try:   # compared as text with GitHub's dates: the digits' number counts too
+            if not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", args.at):
+                raise ValueError
+            datetime.datetime.strptime(args.at, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            ap.error("--at takes a UTC time as YYYY-MM-DDTHH:MM:SSZ")
     unknown = [c for c in args.core if c not in LINUX_CORES]
     if unknown:
         ap.error("unknown core(s): %s" % " ".join(unknown))

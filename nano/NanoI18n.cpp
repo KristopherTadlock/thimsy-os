@@ -1,6 +1,7 @@
 // NanoI18n - see NanoI18n.h.
 #include "NanoI18n.h"
 #include "NanoJson.h"
+#include "NanoTextDirection.h"
 
 #include <cctype>
 #include <cerrno>
@@ -118,6 +119,13 @@ bool i18nFormatSafe(const std::string& key, const std::string& value) {
     return k.empty() || orderFree(conversions(key, true)) == orderFree(conversions(value, true));
 }
 
+// Makes a language's texts the current ones (null: English), with the direction they read in.
+static void setCurrent(const std::string& code, const I18nMap* map) {
+    if (map && map->empty()) map = nullptr;
+    sI18nCur.store(map);
+    nanoSetLanguageRtl(map && (code == "ar" || code == "he"));
+}
+
 static std::unique_ptr<const I18nMap> buildMap(const std::string& text) {
     auto m = std::make_unique<I18nMap>();
     njson::Value v;
@@ -136,10 +144,10 @@ void i18nLoad(const char* localeCode) {
     // The code names a file under the two folders below: only a plain
     // language code may through, never a path, whoever the caller is.
     if (code.size() > 16 || code.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos) {
-        sI18nCur.store(nullptr);
+        setCurrent(code, nullptr);
         return;
     }
-    if (code == "en") { sI18nCur.store(nullptr); return; }   // English: passthrough
+    if (code == "en") { setCurrent(code, nullptr); return; }   // English: passthrough
     std::lock_guard<std::mutex> lk(sI18nLoadM);
     auto& slot = sI18nMaps[code];
     if (!slot) {   // nanoSetLocale runs every frame on the language picker's preview: read each file once
@@ -154,17 +162,17 @@ void i18nLoad(const char* localeCode) {
         }
         slot = buildMap(text);
     }
-    sI18nCur.store(slot->empty() ? nullptr : slot.get());
+    setCurrent(code, slot.get());
 }
 
 void i18nLoadFromText(const char* localeCode, const std::string& jsonText) {
     const std::string code = (localeCode && localeCode[0]) ? localeCode : "en";
-    if (code == "en") { sI18nCur.store(nullptr); return; }
+    if (code == "en") { setCurrent(code, nullptr); return; }
     std::lock_guard<std::mutex> lk(sI18nLoadM);
     auto& slot = sI18nMaps[code];
     if (slot) sI18nRetired.push_back(std::move(slot));
     slot = buildMap(jsonText);
-    sI18nCur.store(slot->empty() ? nullptr : slot.get());
+    setCurrent(code, slot.get());
 }
 
 const char* trDyn(const char* english) {

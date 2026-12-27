@@ -8,15 +8,15 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
+import android.os.storage.StorageManager;
 import android.util.Log;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -28,100 +28,57 @@ import java.util.Set;
  * icon in this app's own files (Icons), which Nano shows for a game that has no
  * picture. A game's file keeps its name once made, since Nano keys favourites,
  * recents and collections by it. Nano also writes a file for an app added by
- * hand, which is kept, with its icon, while the app is installed and has a
- * launcher activity.
+ * hand, which is kept, with its icon, while the app is installed (GameFiles).
  */
 final class Games {
     static final String TAG = "AndroidGames";
     static final File ROMS = new File("/storage/emulated/0/ROMs/androidgames");
     // Where older versions saved the icons, as the games' art. Only this folder is ever cleared of them.
     static final File OLD_MEDIA = new File("/storage/emulated/0/ES-DE/downloaded_media/androidgames");
-    static final String EXT = ".app";
     // The apps first-boot setup installs (emulators and tools), which are not games here.
     static final File EXCLUDE = new File("/system/etc/gammaos/android-games-exclude.txt");
 
     private Games() {}
 
-    /** The package a game file names, "" for an empty file, or null if it can't be read. */
-    static String packageOf(File game) {
-        try (BufferedReader r = new BufferedReader(new FileReader(game))) {
-            String line = r.readLine();
-            return line == null ? "" : line.trim();
-        } catch (IOException e) {
-            return null;
+    /** Syncs. Whatever another app's package or icon throws is logged: uncaught, it is a crash dialog over a game. */
+    static synchronized void sync(Context context) {
+        try {
+            syncFiles(context);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "sync failed", e);
         }
     }
 
-    static synchronized void sync(Context context) {
+    private static void syncFiles(Context context) {
         PackageManager pm = context.getPackageManager();
         Set<String> exclude = readExclude();
         exclude.add(context.getPackageName());
 
-        Map<String, String> games = new HashMap<>();   // package -> file name
+        Map<String, String> games = new HashMap<>();   // package -> label
         for (ApplicationInfo app : pm.getInstalledApplications(0)) {
             boolean game = app.category == ApplicationInfo.CATEGORY_GAME
                     || (app.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
             if (!game || exclude.contains(app.packageName) || !hasLauncher(pm, app.packageName)) {
                 continue;
             }
-            games.put(app.packageName, fileName(pm.getApplicationLabel(app).toString()));
+            games.put(app.packageName, pm.getApplicationLabel(app).toString());
         }
 
         if (!ROMS.isDirectory() && !ROMS.mkdirs()) {
             Log.w(TAG, "can't create " + ROMS);
             return;
         }
-        // A game missing from listed gets a new file, so add none unless every existing file was
-        // read: an unreadable folder or file (storage still mounting) would otherwise duplicate
-        // games. The next sync tries again.
-        Set<String> listed = new HashSet<>();
-        Map<String, String> names = new HashMap<>();   // the game files' names without .app -> package
-        boolean complete = true;
-        File[] files = ROMS.listFiles();
-        if (files == null) {
-            complete = false;
+        SharedPreferences state = context.getSharedPreferences("games", Context.MODE_PRIVATE);
+        Set<String> seen = state.getStringSet("seen", Collections.emptySet());
+        GameFiles.Result done = new GameFiles(ROMS).sync(games, seen, pkg -> isInstalled(pm, pkg));
+        if (!done.seen.equals(seen)) state.edit().putStringSet("seen", done.seen).commit();
+        for (String problem : done.problems) Log.w(TAG, problem);
+        if (done.complete) {
+            Log.i(TAG, games.size() + " games, " + done.added + " added");
         } else {
-            for (File f : files) {
-                if (!f.getName().endsWith(EXT) || f.isDirectory()) continue;   // a folder is never a game file
-                String pkg = packageOf(f);
-                if (pkg == null) { complete = false; continue; }
-                if (pkg.isEmpty()) continue;
-                if (!isInstalled(pm, pkg)) {
-                    f.delete();
-                    continue;
-                }
-                String label = games.get(pkg);
-                if (label == null && !hasLauncher(pm, pkg)) {
-                    f.delete();   // an earlier version listed it, but Nano cannot start it
-                    continue;
-                }
-                listed.add(pkg);
-                String name = baseName(f);
-                // Nano skips dot files, so a name from an older version that starts
-                // with a dot never showed up: give it the current one.
-                if (label != null && name.startsWith(".")) {
-                    String renamed = unique(label);
-                    if (f.renameTo(new File(ROMS, renamed + EXT))) name = renamed;
-                }
-                names.put(name, pkg);
-            }
-        }
-        if (!complete) {
-            saveIcons(context, names, false);
             Log.w(TAG, "can't read every file in " + ROMS + "; adding no games until the next sync");
-            return;
         }
-        int added = 0;
-        for (Map.Entry<String, String> g : games.entrySet()) {
-            if (listed.contains(g.getKey())) continue;
-            String name = unique(g.getValue());
-            if (write(new File(ROMS, name + EXT), g.getKey())) {
-                names.put(name, g.getKey());
-                added++;
-            }
-        }
-        Log.i(TAG, games.size() + " games, " + added + " added");
-        saveIcons(context, names, true);
+        saveIcons(context, done.names, done.complete);
     }
 
     /**
@@ -164,7 +121,11 @@ final class Games {
             return;
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(intent);
+        try {
+            context.startActivity(intent);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "can't start " + pkg, e);   // its activity went meanwhile, or is not for other apps
+        }
     }
 
     /**
@@ -181,6 +142,17 @@ final class Games {
         try {
             pm.getApplicationInfo(pkg, 0);
             return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return isOnAbsentStorage(pm, pkg);
+        }
+    }
+
+    /** An app moved to a card or drive used as internal storage, which is out or not mounted yet. */
+    private static boolean isOnAbsentStorage(PackageManager pm, String pkg) {
+        try {
+            ApplicationInfo app = pm.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES);
+            return (app.flags & ApplicationInfo.FLAG_INSTALLED) != 0
+                    && !StorageManager.UUID_DEFAULT.equals(app.storageUuid);
         } catch (PackageManager.NameNotFoundException e) {
             return false;
         }
@@ -199,50 +171,22 @@ final class Games {
         return out;
     }
 
-    private static String fileName(String label) {
-        String name = label.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
-        // Nano skips files whose names start with a dot.
-        name = name.replaceFirst("^[.\\s]+", "");
-        return name.isEmpty() ? "Game" : name;
-    }
-
-    private static String unique(String name) {
-        String candidate = name;
-        for (int i = 2; new File(ROMS, candidate + EXT).exists(); i++) {
-            candidate = name + " (" + i + ")";
-        }
-        return candidate;
-    }
-
-    private static boolean write(File f, String text) {
-        try (FileOutputStream out = new FileOutputStream(f)) {
-            out.write((text + "\n").getBytes(StandardCharsets.UTF_8));
-            return true;
-        } catch (IOException e) {
-            Log.w(TAG, "can't write " + f, e);
-            return false;
-        }
-    }
-
     /** The game's icon at 512px as a PNG, or null. */
     private static byte[] iconPng(PackageManager pm, String pkg) {
-        Drawable icon;
-        try {
-            icon = pm.getApplicationIcon(pkg);
-        } catch (PackageManager.NameNotFoundException e) {
-            return null;
-        }
         int size = 512;
         Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        icon.setBounds(0, 0, size, size);
-        icon.draw(new Canvas(bitmap));
+        try {
+            Drawable icon = pm.getApplicationIcon(pkg);
+            icon.setBounds(0, 0, size, size);
+            icon.draw(new Canvas(bitmap));
+        } catch (PackageManager.NameNotFoundException | RuntimeException | OutOfMemoryError e) {
+            Log.w(TAG, "no icon for " + pkg, e);
+            bitmap.recycle();
+            return null;
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         boolean ok = bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
         bitmap.recycle();
         return ok ? out.toByteArray() : null;
-    }
-
-    private static String baseName(File game) {
-        return game.getName().substring(0, game.getName().length() - EXT.length());
     }
 }

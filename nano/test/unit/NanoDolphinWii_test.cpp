@@ -212,11 +212,12 @@ void lint(const std::string& name) {
 // ---- the shipped data ----
 
 TEST(DolphinWiiData, TheTableAndItsProfilesLoad) {
-    EXPECT_EQ(20u, data().profiles.size());
+    EXPECT_EQ(21u, data().profiles.size());
     EXPECT_EQ(150u, data().games.size());   // the owner's 33 and 117 multiplayer games (2026-12-23)
     for (const char* n : {"Thimsy Nunchuk", "Thimsy Sideways", "Thimsy Classic", "Thimsy NSMB Wii", "Thimsy Mario Galaxy",
                           "Thimsy Twilight Princess", "Thimsy Skyward Sword", "Thimsy Metroid Prime 3",
-                          "Thimsy Metroid Other M", "Thimsy Gestures", "Thimsy Nunchuk Plus", "Thimsy Sluggers",
+                          "Thimsy Metroid Other M", "Thimsy Super Paper Mario", "Thimsy Gestures", "Thimsy Nunchuk Plus",
+                          "Thimsy Sluggers",
                           "Thimsy Co-Star", "Thimsy Party", "Thimsy Racer", "Thimsy Nunchuk Tilt",
                           "Thimsy Classic No Pointer", "Thimsy Prime Trilogy", "Thimsy Excite Truck",
                           "Thimsy ProStreet"})
@@ -341,6 +342,7 @@ TEST(DolphinWiiLint, TwilightPrincess) { lint("Thimsy Twilight Princess"); }
 TEST(DolphinWiiLint, SkywardSword) { lint("Thimsy Skyward Sword"); }
 TEST(DolphinWiiLint, MetroidPrime3) { lint("Thimsy Metroid Prime 3"); }
 TEST(DolphinWiiLint, MetroidOtherM) { lint("Thimsy Metroid Other M"); }
+TEST(DolphinWiiLint, SuperPaperMario) { lint("Thimsy Super Paper Mario"); }
 TEST(DolphinWiiLint, Gestures) { lint("Thimsy Gestures"); }
 TEST(DolphinWiiLint, NunchukPlus) { lint("Thimsy Nunchuk Plus"); }
 TEST(DolphinWiiLint, Sluggers) { lint("Thimsy Sluggers"); }
@@ -821,6 +823,10 @@ TEST(DolphinWiiRun, OnlyProfilesAndGameFilesWhileDolphinRuns) {
     EXPECT_TRUE(exists(gs(t, "SOU")));
     EXPECT_EQ(owner(), slurp(t / "files/Config/WiimoteNew.ini"));
     EXPECT_FALSE(nanoowned::migrationDone(t / "owned.json", std::string(dolwii::kFillId) + (t / "files/Config")));
+    // Dolphin MMJR writes the same folder.
+    p.running = {"org.dolphinemu.mmjr"};
+    EXPECT_TRUE(dolwii::run(p).ran == dolwii::Ran::kRunning);
+    EXPECT_EQ(owner(), slurp(t / "files/Config/WiimoteNew.ini"));
     p.running.clear();
     dolwii::run(p);
     EXPECT_TRUE(isNunchuk(slurp(t / "files/Config/WiimoteNew.ini")));
@@ -1005,6 +1011,23 @@ TEST(DolphinWiiRun, ASwitchOffNotRecordedDeletesNothing) {
     p.gameLayouts = true;
     dolwii::run(p);
     EXPECT_TRUE(exists(gs(t, "RSB")));
+}
+
+// The same move, and a table without one of the games: its file goes from the card too.
+TEST(DolphinWiiRun, AGameOutOfTheTableAfterAMoveLosesItsFile) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::run(places(t));
+    ASSERT_EQ(0, mkdir((t / "card").c_str(), 0755));
+    ASSERT_EQ(0, rename((t / "files").c_str(), (t / "card/files").c_str()));
+    dolwii::Places p = places(t);
+    p.roots[0] = {t / "card/files/Config", t / "card/files/GameSettings", t / "files/Config", t / "files/GameSettings"};
+    auto& games = p.data.games;
+    games.erase(std::remove_if(games.begin(), games.end(), [](const dolwii::Game& g) { return g.id3 == "RMC"; }),
+                games.end());
+    dolwii::run(p);
+    EXPECT_FALSE(exists(t / "card/files/GameSettings/RMC.ini"));
+    EXPECT_TRUE(exists(t / "card/files/GameSettings/RZD.ini"));
 }
 
 // Co-Star's player 1 copy names no game (Mario Galaxy's player 1 has its own layout): deleted, it takes
@@ -1488,4 +1511,350 @@ TEST(DolphinWiiData, UserProfileCopyChangesOnlyTheDeviceLine) {
     EXPECT_EQ("[Wiimote1]\nDevice = x\n", dolwii::userProfileCopy("[Wiimote1]\nDevice = x\n", 2));
     EXPECT_EQ("My Kart", dolwii::gameProfile1("[Core]\nA = 1\n[Controls]\nWiimoteProfile1 = My Kart\n"));
     EXPECT_EQ("", dolwii::gameProfile1("[Controls]\nWiimoteProfile2 = X\n"));
+}
+
+// One bind the user adds to the Wii Remote 1 Thimsy filled makes it theirs: a later version of the layout
+// does not take the bind away.
+TEST(DolphinWiiRun, ABindAddedToThimsysLayoutIsKept) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places p = places(t);
+    dolwii::run(p);
+    std::string mine = slurp(t / "files/Config/WiimoteNew.ini");
+    mine.insert(mine.find("[Wiimote2]"), "Swing/Forward = `Button Y`\n");
+    put(t / "files/Config/WiimoteNew.ini", mine);
+    for (auto& pr : p.data.profiles)   // the next version of the layout
+        if (pr.name == "Thimsy Nunchuk") pr.text += "IR/Total Yaw = 20\n";
+    dolwii::run(p);
+    EXPECT_EQ(mine, slurp(t / "files/Config/WiimoteNew.ini"));
+}
+
+// Dolphin adds "Source = 1" (an emulated remote) to Wii Remote 1 when it saves the file: no change of the
+// user's, so a game's layout saved with it is still put back, and the line stays.
+TEST(DolphinWiiRun, ALeakSavedWithTheRemotesSourceIsPutBack) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places launch = places(t);
+    launch.launchId3 = "SOU";
+    dolwii::run(launch);
+    std::string leaked = leakedSkyward();
+    leaked.insert(leaked.find("[Wiimote2]"), "Source = 1\r\n");
+    put(t / "files/Config/WiimoteNew.ini", leaked);
+    dolwii::run(places(t));
+    const std::string fixed = slurp(t / "files/Config/WiimoteNew.ini");
+    EXPECT_TRUE(isNunchuk(fixed));
+    EXPECT_EQ("1", value(dolwii::sectionLines(fixed, "Wiimote1"), "Source"));
+}
+
+// A second game launched while Dolphin's process is still there (cached): its layout is the one watched
+// for, so it is put back too. A leak of the first game that still waits keeps the first game's watch.
+TEST(DolphinWiiRun, ALaunchIntoACachedDolphinIsWatched) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places first = places(t);
+    first.launchId3 = "RMG";
+    dolwii::run(first);
+    dolwii::Places second = places(t);
+    second.launchId3 = "SOU";
+    second.running.insert("org.dolphinemu.dolphinemu");
+    const std::string before = slurp(t / "files/Config/WiimoteNew.ini");
+    dolwii::run(second);
+    EXPECT_EQ(before, slurp(t / "files/Config/WiimoteNew.ini"));
+    put(t / "files/Config/WiimoteNew.ini", leakedSkyward());
+    // Another launch before Dolphin is gone: Skyward Sword's leak is still there, and still known.
+    dolwii::Places third = places(t);
+    third.launchId3 = "RMG";
+    third.running.insert("org.dolphinemu.dolphinemu");
+    dolwii::run(third);
+    EXPECT_EQ(leakedSkyward(), slurp(t / "files/Config/WiimoteNew.ini"));
+    dolwii::run(places(t));
+    EXPECT_TRUE(isNunchuk(slurp(t / "files/Config/WiimoteNew.ini")));
+}
+
+// ---- the user's own lines in Wii Remote 1 ----
+
+namespace {
+// The owner's file with a rumble motor and a battery level of the user's.
+std::string withOwnLines() {
+    std::string ini = owner();
+    const std::string rumble = "Rumble/Motor = `Android/0/Device Sensors:Motor 0`";
+    ini.replace(ini.find(rumble), rumble.size(), "Rumble/Motor = `Motor 1`\nOptions/Battery = 50");
+    return ini;
+}
+// The next version of the Nunchuk layout.
+void nextLayout(dolwii::Places* p) {
+    for (auto& pr : p->data.profiles)
+        if (pr.name == "Thimsy Nunchuk") pr.text += "IR/Total Yaw = 20\n";
+}
+std::string wiimote1Value(const std::string& ini, const std::string& key) {
+    return value(dolwii::sectionLines(ini, "Wiimote1"), key);
+}
+}  // namespace
+
+// What the fill keeps, the next run and a later version of the layout keep too.
+TEST(DolphinWiiRun, TheUsersOtherLinesStay) {
+    nanotest::TempDir t("dolwii");
+    const std::string file = t / "files/Config/WiimoteNew.ini";
+    put(file, withOwnLines());
+    dolwii::Places p = places(t);
+    dolwii::run(p);
+    const std::string filled = slurp(file);
+    EXPECT_TRUE(isNunchuk(filled));
+    EXPECT_TRUE(dolwii::run(p).written.empty());
+    EXPECT_EQ(filled, slurp(file));
+    nextLayout(&p);
+    dolwii::run(p);
+    EXPECT_EQ("20", wiimote1Value(slurp(file), "IR/Total Yaw"));
+    EXPECT_EQ("`Motor 1`", wiimote1Value(slurp(file), "Rumble/Motor"));
+    EXPECT_EQ("50", wiimote1Value(slurp(file), "Options/Battery"));
+}
+
+// Rumble the user took out of Wii Remote 1 does not come back with a later version of the layout.
+TEST(DolphinWiiRun, RumbleTheUserTookOutStaysOut) {
+    nanotest::TempDir t("dolwii");
+    const std::string file = t / "files/Config/WiimoteNew.ini";
+    put(file, owner());
+    dolwii::Places p = places(t);
+    dolwii::run(p);
+    std::string mine = slurp(file);
+    const std::string rumble = "Rumble/Motor = `Android/0/Device Sensors:Motor 0`\n";
+    ASSERT_NE(std::string::npos, mine.find(rumble));
+    mine.erase(mine.find(rumble), rumble.size());
+    put(file, mine);
+    nextLayout(&p);
+    dolwii::run(p);
+    EXPECT_EQ("20", wiimote1Value(slurp(file), "IR/Total Yaw"));
+    EXPECT_EQ(std::string::npos, slurp(file).find("Rumble/Motor"));
+}
+
+// A game's layout saved over Wii Remote 1 takes the user's lines away with it: they come back with the binds.
+TEST(DolphinWiiRun, ALeakGivesTheUsersLinesBack) {
+    nanotest::TempDir t("dolwii");
+    const std::string file = t / "files/Config/WiimoteNew.ini";
+    put(file, owner());
+    dolwii::Places launch = places(t);
+    launch.launchId3 = "SOU";
+    dolwii::run(launch);
+    // Changed after the fill, with the same game launched again.
+    std::string mine = slurp(file);
+    const std::string rumble = "Rumble/Motor = `Android/0/Device Sensors:Motor 0`";
+    mine.replace(mine.find(rumble), rumble.size(), "Rumble/Motor = `Motor 1`\nOptions/Battery = 50");
+    put(file, mine);
+    dolwii::run(launch);
+    EXPECT_EQ(mine, slurp(file));
+    put(file, leakedSkyward());
+    dolwii::run(places(t));
+    const std::string fixed = slurp(file);
+    EXPECT_TRUE(isNunchuk(fixed));
+    EXPECT_EQ("`Motor 1`", wiimote1Value(fixed, "Rumble/Motor"));
+    EXPECT_EQ("50", wiimote1Value(fixed, "Options/Battery"));
+}
+
+// ---- files edited by hand, as Dolphin reads them ----
+
+TEST(DolphinWiiRun, BindsInASecondSectionOrAfterAByteOrderMarkAreSeen) {
+    const std::string pad = "Device = Android/1/Xbox Wireless Controller\n";
+    for (const std::string& mine : {"[Wiimote1]\n" + pad + "[Wiimote2]\n" + pad + "[Wiimote1]\nButtons/A = `Button Y`\n",
+                                    "[wiimote1]\n" + pad + "buttons/a = `Button Y`\n",
+                                    "\xEF\xBB\xBF[Wiimote1]\n" + pad + "Buttons/A = `Button Y`\n"}) {
+        SCOPED_TRACE(mine);
+        nanotest::TempDir t("dolwii");
+        put(t / "files/Config/WiimoteNew.ini", mine);
+        dolwii::run(places(t));
+        EXPECT_EQ(mine, slurp(t / "files/Config/WiimoteNew.ini"));
+    }
+    // With no bind anywhere it is filled, as one section; the others keep their order.
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini",
+        "\xEF\xBB\xBF[Wiimote1]\n" + pad + "[Wiimote2]\n" + pad + "[Wiimote1]\nSource = 1\n[BalanceBoard]\n" + pad);
+    dolwii::run(places(t));
+    const std::string text = slurp(t / "files/Config/WiimoteNew.ini");
+    EXPECT_TRUE(isNunchuk(text));
+    EXPECT_EQ(0u, text.find("[Wiimote1]\n" + pad + "Source = 1\n"));
+    EXPECT_EQ(std::string::npos, text.find("[Wiimote1]", 1));
+    EXPECT_NE(std::string::npos, text.find("\n[Wiimote2]\n" + pad + "[BalanceBoard]\n" + pad));
+}
+
+TEST(DolphinWiiData, DropCopiedLinesReadsTheFileAsDolphinDoes) {
+    std::string t = "[Controls]\nPadType1 = 6\n[Core]\nCPUThread = True\n[Controls]\nWiimoteProfile1 = Thimsy Classic\nPadType0 = 0\n";
+    EXPECT_TRUE(dolwii::dropCopiedLines(&t, "Thimsy Classic", 0));
+    EXPECT_EQ("[Controls]\nPadType1 = 6\n[Core]\nCPUThread = True\n", t);
+    // The last line of a key counts: the user's own profile, whose pad choice stays.
+    const std::string mine = "[Controls]\nWiimoteProfile1 = Thimsy Classic\nWiimoteProfile1 = My Kart\nPadType0 = 0\n";
+    t = mine;
+    EXPECT_FALSE(dolwii::dropCopiedLines(&t, "Thimsy Classic", 0));
+    EXPECT_EQ(mine, t);
+}
+
+// ---- files that are gone ----
+
+// WiimoteNew.ini deleted (to start again): Dolphin would make it with no Wii button bound.
+TEST(DolphinWiiRun, ADeletedWiimoteNewIsFilledAgain) {
+    nanotest::TempDir t("dolwii");
+    const std::string file = t / "files/Config/WiimoteNew.ini";
+    std::string mine = owner();
+    mine.insert(mine.find("Extension = Nunchuk"), "Buttons/A = `Button A`\n");
+    put(file, mine);   // the user's own binds, never Thimsy's
+    dolwii::run(places(t));
+    ASSERT_EQ(mine, slurp(file));
+    ASSERT_EQ(0, unlink(file.c_str()));
+    dolwii::run(places(t));
+    EXPECT_TRUE(isNunchuk(slurp(file)));
+    EXPECT_TRUE(dolwii::run(places(t)).written.empty());
+}
+
+// The records cannot be read: what is not there may have been deleted by the user, and stays away.
+TEST(DolphinWiiRun, UnreadableRecordsBringNoDeletedFileBack) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::run(places(t));
+    ASSERT_EQ(0, unlink(gs(t, "SOU").c_str()));
+    ASSERT_EQ(0, unlink(prof(t, "Thimsy Sluggers").c_str()));
+    dolwii::run(places(t));
+    put(t / "owned.json", "{ cut off");
+    const dolwii::Result r = dolwii::run(places(t));
+    EXPECT_TRUE(r.written.empty());
+    EXPECT_TRUE(r.removed.empty());
+    EXPECT_FALSE(r.notes.empty());
+    EXPECT_FALSE(exists(gs(t, "SOU")));
+    EXPECT_FALSE(exists(prof(t, "Thimsy Sluggers")));
+    EXPECT_TRUE(exists(gs(t, "RZD")));
+}
+
+// A game file is taken away only once that is recorded: otherwise the next run would take it for deleted by
+// the user, and Wii Layouts on again would not bring it back.
+TEST(DolphinWiiRun, ASwitchOffThatCannotBeRecordedWaits) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places p = places(t);
+    dolwii::run(p);
+    p.gameLayouts = false;
+    const std::string block = t / "owned.json.nanotmp";   // a folder where the new sidecar would be written
+    ASSERT_EQ(0, mkdir(block.c_str(), 0755));
+    const dolwii::Result r = dolwii::run(p);
+    EXPECT_TRUE(r.removed.empty());
+    EXPECT_FALSE(r.notes.empty());
+    EXPECT_TRUE(exists(gs(t, "SOU")));
+    ASSERT_EQ(0, rmdir(block.c_str()));
+    dolwii::run(p);
+    EXPECT_FALSE(exists(gs(t, "SOU")));
+    p.gameLayouts = true;
+    dolwii::run(p);
+    EXPECT_TRUE(exists(gs(t, "SOU")));
+}
+
+// A game file the user deleted just before switching Wii Layouts off stays deleted when it is on again.
+TEST(DolphinWiiRun, AFileDeletedBeforeTheSwitchStaysDeleted) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places p = places(t);
+    dolwii::run(p);
+    ASSERT_EQ(0, unlink(gs(t, "SOU").c_str()));
+    p.gameLayouts = false;
+    dolwii::run(p);
+    p.gameLayouts = true;
+    dolwii::run(p);
+    EXPECT_FALSE(exists(gs(t, "SOU")));
+    EXPECT_TRUE(exists(gs(t, "RZD")));
+}
+
+// The fill counts as done only with its record, which the leak repair and later layouts need: here the
+// sidecar takes no new record at first.
+TEST(DolphinWiiRun, TheFillIsDoneOnlyOnceRecorded) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places p = places(t);
+    p.data.games.clear();
+    p.data.profiles = {*data().profile("Thimsy Nunchuk")};
+    std::string full = "{\"files\": {";
+    for (size_t i = 0; i < nanoowned::kMaxFiles; i++)
+        full += (i ? ", " : "") + ("\"f" + std::to_string(i)) + "\": {\"sha256\": \"" + std::string(64, 'a') + "\"}";
+    put(p.sidecar, full + "}}");
+    const std::string id = std::string(dolwii::kFillId) + p.roots[0].config;
+    dolwii::run(p);
+    const std::string filled = slurp(t / "files/Config/WiimoteNew.ini");
+    EXPECT_TRUE(isNunchuk(filled));
+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, id));
+    put(p.sidecar, "{}");
+    dolwii::run(p);
+    EXPECT_EQ(filled, slurp(t / "files/Config/WiimoteNew.ini"));
+    EXPECT_TRUE(nanoowned::migrationDone(p.sidecar, id));
+    nanoowned::FileRecord rec;
+    EXPECT_TRUE(nanoowned::fileRecord(p.sidecar, t / "files/Config/WiimoteNew.ini#Wiimote1", &rec));
+}
+
+// ---- a table that changed ----
+
+// A game taken out of the table, or on Wii Remote 1 now: the file Thimsy wrote for it goes, the user's
+// stays, and a later table that has the game again writes it again.
+TEST(DolphinWiiRun, AGameOutOfTheTableLosesItsFile) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::run(places(t));
+    const std::string mine = "[Controls]\nWiimoteProfile1 = My Zelda\n";
+    put(gs(t, "RZD"), mine);
+    dolwii::Places next = places(t);
+    auto& games = next.data.games;
+    games.erase(std::remove_if(games.begin(), games.end(),
+                               [](const dolwii::Game& g) { return g.id3 == "RMC" || g.id3 == "RZD"; }),
+                games.end());
+    for (auto& g : games)
+        if (g.id3 == "SOU") g.profile = "default";
+    const dolwii::Result r = dolwii::run(next);
+    EXPECT_EQ(2u, r.removed.size());
+    EXPECT_FALSE(exists(gs(t, "RMC")));
+    EXPECT_FALSE(exists(gs(t, "SOU")));
+    EXPECT_EQ(mine, slurp(gs(t, "RZD")));
+    EXPECT_TRUE(exists(gs(t, "SX4")));
+    dolwii::run(places(t));
+    EXPECT_TRUE(exists(gs(t, "RMC")));
+    EXPECT_TRUE(exists(gs(t, "SOU")));
+    EXPECT_EQ(mine, slurp(gs(t, "RZD")));
+}
+
+// Super Paper Mario had Thimsy Sideways before it had its own layout. Dolphin's copy of that goes with the
+// switch off; with it on the player's file is left as it is.
+TEST(DolphinWiiRun, TheSwitchTakesACopyOfAnEarlierLayoutBack) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    const std::string copy = "[Controls]\nWiimoteProfile1 = Thimsy Sideways\n[Core]\nCPUThread = True\n";
+    put(gs(t, "R8PE01"), copy);
+    // Never Thimsy's layout for this game: chosen by the user.
+    const std::string chosen = "[Controls]\nWiimoteProfile1 = Thimsy Gestures\n";
+    put(gs(t, "R8PP01"), chosen);
+    dolwii::Places p = places(t);
+    dolwii::run(p);
+    EXPECT_EQ(copy, slurp(gs(t, "R8PE01")));
+    p.gameLayouts = false;
+    dolwii::run(p);
+    EXPECT_EQ("[Controls]\n[Core]\nCPUThread = True\n", slurp(gs(t, "R8PE01")));
+    EXPECT_EQ(chosen, slurp(gs(t, "R8PP01")));
+}
+
+// The same for a layout with one of its own for players 2-4: all four lines of the copy go.
+TEST(DolphinWiiRun, TheSwitchTakesAnEarlierCoStarCopyBack) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    put(gs(t, "RMGE01"), "[Core]\nCPUThread = True\n[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\n"
+                         "WiimoteProfile2 = Thimsy Co-Star P2\nWiimoteProfile3 = Thimsy Co-Star P3\n"
+                         "WiimoteProfile4 = Thimsy Co-Star P4\n");
+    dolwii::Places p = places(t);
+    for (auto& g : p.data.games)   // a later table with another layout for the game
+        if (g.id3 == "RMG") {
+            g.profile = "Thimsy Gestures";
+            g.others.clear();
+        }
+    p.gameLayouts = false;
+    dolwii::run(p);
+    EXPECT_EQ("[Core]\nCPUThread = True\n[Controls]\n", slurp(gs(t, "RMGE01")));
+}
+
+// The last line of a key counts, as Dolphin reads it: a user's choice after Thimsy's line stays.
+TEST(DolphinWiiData, MoveToOthersReadsTheFileAsDolphinDoes) {
+    const std::string mine = "[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\nWiimoteProfile2 = Thimsy Mario Galaxy P2\n"
+                             "WiimoteProfile3 = Thimsy Mario Galaxy P3\nWiimoteProfile4 = Thimsy Mario Galaxy P4\n"
+                             "[Core]\nCPUThread = True\n[Controls]\nWiimoteProfile2 = Mine\n";
+    std::string t = mine;
+    EXPECT_FALSE(dolwii::moveToOthers(&t, "Thimsy Mario Galaxy", "Thimsy Co-Star"));
+    EXPECT_EQ(mine, t);
 }

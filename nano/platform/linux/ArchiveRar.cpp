@@ -45,6 +45,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -76,6 +77,8 @@ struct archive* openStream(const std::string& path) {
 // A header read: OK and WARN give an entry, EOF ends the list, anything else is a failure.
 bool headerOk(int r) { return r == ARCHIVE_OK || r == ARCHIVE_WARN; }
 
+bool stopped(const std::atomic<bool>* stop) { return stop && stop->load(std::memory_order_relaxed); }
+
 }  // namespace
 
 struct Reader {
@@ -83,9 +86,10 @@ struct Reader {
     std::vector<Item> items;
     struct archive* stream = nullptr;   // positioned before entry `next`, or null
     size_t next = 0;
+    const std::atomic<bool>* stop = nullptr;
 };
 
-Reader* open(const std::string& path, std::vector<Item>* items, Err* err) {
+Reader* open(const std::string& path, std::vector<Item>* items, Err* err, const std::atomic<bool>* stop) {
     items->clear();
     *err = Err::None;
     struct archive* a = openStream(path);
@@ -97,6 +101,10 @@ Reader* open(const std::string& path, std::vector<Item>* items, Err* err) {
     struct archive_entry* e = nullptr;
     int r = ARCHIVE_OK;
     while (headerOk(r = archive_read_next_header(a, &e))) {
+        if (stopped(stop)) {
+            *err = Err::Cancelled;
+            break;
+        }
         if (list.size() >= kMaxItems) {
             ALOGW("%s: over %zu entries, not read", path.c_str(), kMaxItems);
             *err = Err::TooBig;
@@ -130,6 +138,7 @@ Reader* open(const std::string& path, std::vector<Item>* items, Err* err) {
     Reader* rd = new Reader();
     rd->path = path;
     rd->items = list;
+    rd->stop = stop;
     *items = std::move(list);
     return rd;
 }
@@ -157,10 +166,11 @@ Err load(Reader* r, size_t index, uint64_t size, std::vector<uint8_t>* out) {
             return Err::Corrupt;
         }
         if (r->next++ == index) break;
-        if (archive_read_data_skip(r->stream) != ARCHIVE_OK) {
+        const bool stop = stopped(r->stop);
+        if (stop || archive_read_data_skip(r->stream) != ARCHIVE_OK) {
             archive_read_free(r->stream);
             r->stream = nullptr;
-            return Err::Corrupt;
+            return stop ? Err::Cancelled : Err::Corrupt;
         }
     }
     // The archive changed under us if the entry at this place is not the one listed.

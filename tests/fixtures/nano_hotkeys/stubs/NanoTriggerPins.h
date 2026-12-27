@@ -13,6 +13,7 @@ struct Places {
     std::vector<std::string> raConfigs;
     std::string raDefaultConfigDir;
     std::vector<std::string> dolphinConfigDirs;
+    std::string dolphinRenameId;
     std::string ppssppSystemDir;
     std::vector<std::string> seedlessKeymaps;
     std::string seedlessConfig;

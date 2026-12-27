@@ -52,7 +52,8 @@ class EqChain {
     // Loads every stage's parameters and the two global gains from snap, through GammaEqDsp.h's own
     // loaders (loadSpeakerPEQFromProps, crystLoad, lbpLoad, mpLoad, wideLoad), and works out the
     // coefficients for rate. A stage's filter state is kept, as on Android: the PEQ clears its own
-    // when it is switched on from off.
+    // when it is switched on from off. The numbers are read with a decimal point whatever locale the
+    // game has set.
     void load(const Snapshot& snap, unsigned rate);
 
     // False when no stage is on and both gains are 0 dB: Android's sink then leaves the buffer as

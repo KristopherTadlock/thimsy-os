@@ -46,7 +46,9 @@ BASE_HOTKEYS = {
     # Quit's time to close is 10 s on both builds since linux-next's Joey64 port (b8042e6d; nano-144 has 5 s):
     # its binds are nano-144's.
     "joey64.json": ("a51bfca7d0491fb9", ["139c79d149517397"]),
-    "mupen64plus-fz.json": ("a2606f7a9bea03a3", ["0b7b24476f53d64c", "8dfa0028e03e1e33"]),
+    # The "Thimsy" profile is made with Universal Hotkeys off too ("always"; nano-144's rule is 0b7b24476f53d64c):
+    # players 2-4 are given it then as well. What the rule writes is nano-144's.
+    "mupen64plus-fz.json": ("a2606f7a9bea03a3", ["c1582bb98af4d63e", "8dfa0028e03e1e33"]),
     "ppsspp.json": ("fa4c739d74c0b1f7", ["280ce517ebfb0c9a", "29a3edae84d4d5a2", "bb733f2a0cfe8c84"]),
     "retroarch.json": ("5738c8c04614756d", ["2803d3bc84e09539", "26c6aa1751e7a5b9", "795fe0e9d6b81494",
                                             "dc7d21e4fa863216"]),

@@ -32,6 +32,8 @@ njson::Value driverTable() {
 PadCodes familyNamed(const std::string& name) {
     if (name == "XInput") return PadCodes::XInput;
     if (name == "XboxBtLegacy") return PadCodes::XboxBtLegacy;
+    if (name == "NintendoPrint") return PadCodes::NintendoPrint;
+    if (name == "DirectInput") return PadCodes::DirectInput;
     EXPECT_EQ(name, "Standard");
     return PadCodes::Standard;
 }
@@ -140,9 +142,68 @@ TEST(PadStandard, TheFamiliesTopAndLeftButtons) {
     EXPECT_EQ(standardEvdevOf(Phys::West), evdevOf(PadCodes::Standard, Phys::West));
 }
 
+// A pad with no driver of its own: its left button is 307 and its top 308, as on an Xbox pad and in
+// Android's Generic.kl. Read as gamepad.rst's, its X and Y were crossed.
+TEST(PadStandard, APadHidGenericDrivesIsReadAsGenericKlReadsIt) {
+    const PadCodes c = padCodesFor(5, 0x0171, 0x0419, "hid-generic", "a0:b1:c2:d3:e4:f7");  // Amazon Luna
+    EXPECT_EQ(c, PadCodes::XInput);
+    EXPECT_EQ(toStandard(c, 307), standardEvdevOf(Phys::West));
+    EXPECT_EQ(toStandard(c, 308), standardEvdevOf(Phys::North));
+    // The 8BitDo Ultimate 2C, an Xbox print.
+    EXPECT_EQ(padCodesFor(5, 0x2dc8, 0x301b, "hid-generic", ""), PadCodes::XInput);
+    // The Xbox One S pad's first firmware keeps its own family.
+    EXPECT_EQ(padCodesFor(5, 0x045e, 0x02e0, "hid-generic", ""), PadCodes::XboxBtLegacy);
+    // Sony's and Nintendo's pads number their buttons their own way: without their drivers, as before.
+    EXPECT_EQ(padCodesFor(5, 0x054c, 0x0ce6, "hid-generic", ""), PadCodes::Standard);
+    EXPECT_EQ(padCodesFor(5, 0x057e, 0x2009, "hid-generic", ""), PadCodes::Standard);
+    // A pad whose driver cannot be read, as before.
+    EXPECT_EQ(padCodesFor(5, 0x2dc8, 0x301b, "", ""), PadCodes::Standard);
+}
+
+// 8BitDo numbers by its print, and the SN30 Pro's is Nintendo's: X, the top button, is 307 and Y, the left,
+// 308; B, the bottom one, is 305 and A 304.
+TEST(PadStandard, An8BitDoPadWithANintendoPrint) {
+    const PadCodes c = padCodesFor(5, 0x2dc8, 0x6101, "hid-generic", "a0:b1:c2:d3:e4:f8");
+    EXPECT_EQ(c, PadCodes::NintendoPrint);
+    EXPECT_EQ(toStandard(c, 305), standardEvdevOf(Phys::South));
+    EXPECT_EQ(toStandard(c, 304), standardEvdevOf(Phys::East));
+    EXPECT_EQ(toStandard(c, 307), standardEvdevOf(Phys::North));
+    EXPECT_EQ(toStandard(c, 308), standardEvdevOf(Phys::West));
+    EXPECT_EQ(toStandard(c, 306), standardEvdevOf(Phys::Home));
+    // One nobody has read (the Pro 2) stays as it was, gamepad.rst's.
+    EXPECT_EQ(padCodesFor(5, 0x2dc8, 0x6006, "hid-generic", ""), PadCodes::Standard);
+    // Over USB in X-input mode it is xpad's, like any other.
+    EXPECT_EQ(padCodesFor(3, 0x2dc8, 0x6001, "xpad", ""), PadCodes::XInput);
+}
+
+// The left button first, then the bottom, right and top: L1 is 308, which is a face button elsewhere.
+TEST(PadStandard, APadInDirectInputOrder) {
+    static const int kPads[][2] = {
+            {0x0f0d, 0x00c1}, {0x1532, 0x1004}, {0x1532, 0x1007}, {0x1532, 0x1009}, {0x1532, 0x100a},
+            {0x2e95, 0x7725}};
+    for (const auto& id : kPads) {
+        SCOPED_TRACE(id[1]);
+        const PadCodes c = padCodesFor(3, id[0], id[1], "hid-generic", "");
+        EXPECT_EQ(c, PadCodes::DirectInput);
+        EXPECT_EQ(toStandard(c, 304), standardEvdevOf(Phys::West));
+        EXPECT_EQ(toStandard(c, 305), standardEvdevOf(Phys::South));
+        EXPECT_EQ(toStandard(c, 306), standardEvdevOf(Phys::East));
+        EXPECT_EQ(toStandard(c, 307), standardEvdevOf(Phys::North));
+        EXPECT_EQ(toStandard(c, 308), standardEvdevOf(Phys::L1));
+        EXPECT_EQ(toStandard(c, 313), standardEvdevOf(Phys::Start));
+        EXPECT_EQ(swappedCode(c, 305), 306);
+        EXPECT_EQ(swappedCode(c, 307), 304);
+        EXPECT_EQ(swappedCode(c, 308), 308);
+    }
+    // The makers' other pads are read as Generic.kl reads them.
+    EXPECT_EQ(padCodesFor(5, 0x1532, 0x0707, "hid-generic", ""), PadCodes::XInput);
+}
+
 TEST(PadStandard, FamiliesByNumberTokenAndPhys) {
-    for (PadCodes c : {PadCodes::Standard, PadCodes::XInput, PadCodes::XboxBtLegacy})
+    for (PadCodes c : {PadCodes::Standard, PadCodes::XInput, PadCodes::XboxBtLegacy, PadCodes::NintendoPrint,
+                       PadCodes::DirectInput})
         EXPECT_EQ(padCodesFromNumber((int)c), c);
+    EXPECT_EQ(padCodesFromNumber(kPadCodesCount), PadCodes::Standard);
     EXPECT_EQ(padCodesFromNumber(7), PadCodes::Standard);
     EXPECT_EQ(padCodesFromNumber(-1), PadCodes::Standard);
     PadCodes c = PadCodes::Standard;

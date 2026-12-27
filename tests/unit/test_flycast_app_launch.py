@@ -56,13 +56,24 @@ class FlycastAppLaunch(util.TestCase):
         seam (nanoseam::apps::launchOnDisplay, platform/seams/Apps.h), whose firmware side takes the
         lookup from plainAppActCommand (CU-SYNC54)."""
         overlay = shipped(f"{NANO}/NanoMenuOverlay.cpp")
-        self.assertEqual(overlay.count("nanolaunch::plainAppActCommand(pkg)"), 2)
+        self.assertEqual(overlay.count("nanolaunch::plainAppActCommand(pkg)"), 1)   # the second screen's list
+        self.assertEqual(overlay.count("nanolaunch::plainAppStartCommand(pkg)"), 2)
+        # The Applications list, and a game whose system has neither template nor args (am start without a
+        # target started nothing, after the running game was closed for it).
+        game = overlay[overlay.index("void NanoMenu::overlayLaunchGame("):]
+        game = game[:game.index("\n}\n")]
+        self.assertIn("cmd = toks.empty() ? nanolaunch::plainAppStartCommand(pkg)", game)
         cc = shipped(f"{NANO}/NanoControlCenter.cpp")
         self.assertEqual(cc.count("nanoseam::apps::launchOnDisplay("), 2)
         apps = shipped(f"{NANO}/platform/firmware/Apps.cpp")
         on_display = apps[apps.index("void launchOnDisplay("):]
         on_display = on_display[:on_display.index("\n}\n")]
         self.assertIn("nanolaunch::plainAppActCommand(package)", on_display)
+        # nothingToOpen only asks whether an app has anything to start (a disabled one), and starts nothing.
+        ask = apps[apps.index("bool nothingToOpen("):]
+        ask = ask[:ask.index("\n}\n")]
+        self.assertNotIn("am start", ask)
+        apps = apps.replace(ask, "")
         for rel, text in (("NanoMenuOverlay.cpp", overlay), ("NanoControlCenter.cpp", cc),
                           ("platform/firmware/Apps.cpp", apps)):
             self.assertNotIn("cmd package resolve-activity", text, rel)

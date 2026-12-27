@@ -24,12 +24,14 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 300 mouse EV_SYN SYN_REPORT 0
 350 mouse EV_KEY BTN_LEFT 0
 350 mouse EV_SYN SYN_REPORT 0
-360 pad EV_MSC MSC_SERIAL 1
-360 pad EV_KEY BTN_NORTH 1
-360 pad EV_SYN SYN_REPORT 0
-370 pad EV_MSC MSC_SERIAL 1
-370 pad EV_KEY BTN_NORTH 0
-370 pad EV_SYN SYN_REPORT 0
+360 mouse EV_KEY BTN_RIGHT 1
+360 mouse EV_SYN SYN_REPORT 0
+370 mouse EV_KEY BTN_RIGHT 0
+370 mouse EV_SYN SYN_REPORT 0
+380 keys EV_KEY KEY_BACK 1
+380 keys EV_SYN SYN_REPORT 0
+390 keys EV_KEY KEY_BACK 0
+390 keys EV_SYN SYN_REPORT 0
 400 mouse EV_REL REL_X 6
 400 mouse EV_SYN SYN_REPORT 0
 416 mouse EV_REL REL_X 6
@@ -38,16 +40,8 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 432 mouse EV_SYN SYN_REPORT 0
 448 mouse EV_REL REL_X 6
 448 mouse EV_SYN SYN_REPORT 0
-500 pad EV_KEY BTN_SELECT 1
-500 pad EV_SYN SYN_REPORT 0
-510 pad EV_KEY BTN_TR 1
-510 pad EV_SYN SYN_REPORT 0
 2510 set sys.gammaos.gamepad.mouse_active="0"
 2510 route Select + R1 held: mouse mode off
 2510 mouse device gone
 2510 route mouse mode off
 2510 set sys.thimsy.session.request="mouse-mode:off"
-2600 pad EV_KEY BTN_TR 0
-2600 pad EV_SYN SYN_REPORT 0
-2610 pad EV_KEY BTN_SELECT 0
-2610 pad EV_SYN SYN_REPORT 0

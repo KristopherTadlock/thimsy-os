@@ -11,6 +11,15 @@ use std::path::Path;
 
 include!(concat!(env!("OUT_DIR"), "/bundled_catalog.rs"));
 
+/// The values the text fields the engine and app match on may have.
+const STATUSES: &[&str] = &["candidate", "testing", "supported"];
+const SOURCE_KINDS: &[&str] = &["archive7z", "file"];
+const CONTAINER_FORMATS: &[&str] = &["pac"];
+const FLASH_METHODS: &[&str] = &["spd", "fastboot", "qdl", "spflash"];
+const UNLOCK_ROUTES: &[&str] = &["automated", "guided", "none"];
+/// Those `detect` knows by itself; the driver setup looks for "download".
+const USB_MODES: &[&str] = &["download", "fastboot", "edl", "brom", "preloader"];
+
 /// A file of the official firmware's download, pinned by size and sha256.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,7 +60,8 @@ pub struct Package {
     #[serde(default)]
     pub parts: Vec<PackagePart>,
     /// About how large the package is, for the free-space check before it's
-    /// downloaded. Not checked.
+    /// downloaded. A download over about twice this is refused, so it has to
+    /// follow a package that grows.
     pub approx_size: u64,
     /// Shown when the package can't be downloaded automatically.
     #[serde(default)]
@@ -197,6 +207,11 @@ pub struct Flash {
     /// `update` writes.
     #[serde(default)]
     pub update_check: Vec<String>,
+    /// PAC entries that are read back and compared once everything is
+    /// written, when the mode writes them; one that differs is written
+    /// again, once. Only partitions the loader stores exactly as sent.
+    #[serde(default)]
+    pub read_back: Vec<String>,
     /// Device partitions a full install writes and an update writes, as the
     /// plan shows them before anything is built. Flashing refuses to start
     /// when the firmware would write anything else.
@@ -449,6 +464,9 @@ impl Catalog {
                 devices.push(
                     serde_yaml::from_str::<Device>(text).with_context(|| format!("in {name}"))?,
                 );
+            } else if !name.starts_with("i18n/") {
+                // A misplaced device or profile must not silently be missing.
+                bail!("{name} is not in a folder the catalog reads");
             }
         }
         let root = root.context("catalog.yaml is missing")?;
@@ -510,16 +528,51 @@ impl Catalog {
                 }
             }
         }
-        let mut seen = std::collections::HashSet::new();
         let plain = |f: &str| !f.is_empty() && !f.contains(['/', '\\']) && f != "." && f != "..";
+        let mut profile_ids = std::collections::HashSet::new();
+        for p in &self.profiles {
+            // Part of a job folder's name, and `clean` deletes in there.
+            if !plain(&p.id) {
+                bail!("profile {:?}: its id must be a plain name", p.id);
+            }
+            if !profile_ids.insert(&p.id) {
+                bail!("duplicate profile {}", p.id);
+            }
+        }
+        // Checked here, not only once a build or a flash gets to the field.
+        let one_of = |d: &Device, what: &str, value: &str, known: &[&str]| -> Result<()> {
+            if !known.contains(&value) {
+                bail!(
+                    "device {}: {what} {value:?} is not one of {}",
+                    d.id,
+                    known.join(", ")
+                );
+            }
+            Ok(())
+        };
+        // Hashes are compared as text with the ones the engine computes.
+        let sha = |s: &str| crate::util::normalize_sha256(s).as_deref() == Some(s);
+        let mut seen = std::collections::HashSet::new();
         for d in &self.devices {
+            if !plain(&d.id) {
+                bail!("device {:?}: its id must be a plain name", d.id);
+            }
             if !seen.insert(&d.id) {
                 bail!("duplicate device {}", d.id);
+            }
+            one_of(d, "status", &d.status, STATUSES)?;
+            one_of(d, "unlock route", &d.guides.unlock.route, UNLOCK_ROUTES)?;
+            for u in &d.identify.usb {
+                one_of(d, "USB mode", &u.mode, USB_MODES)?;
             }
             if !d.packages.is_empty() && d.source.is_none() {
                 bail!("device {} has packages but no source firmware", d.id);
             }
             if let Some(f) = &d.flash {
+                one_of(d, "flash method", &f.method, FLASH_METHODS)?;
+                if f.wait_seconds == 0 {
+                    bail!("device {}: flash wait_seconds must not be 0", d.id);
+                }
                 if !f.update.is_empty() && f.update_check.is_empty() {
                     bail!(
                         "device {}: update mode needs update_check (the entries an update relies on)",
@@ -539,6 +592,17 @@ impl Catalog {
                         d.id
                     );
                 }
+                // Written, then erased: the image would be gone.
+                if let Some(both) = f
+                    .erase_full
+                    .iter()
+                    .find(|e| f.writes_full.iter().any(|w| w.eq_ignore_ascii_case(e)))
+                {
+                    bail!(
+                        "device {}: {both} is in both writes_full and erase_full",
+                        d.id
+                    );
+                }
                 if f.method == "spd" && d.buildable() {
                     if f.writes_full.is_empty() {
                         bail!("device {}: flash recipe has no writes_full", d.id);
@@ -550,7 +614,7 @@ impl Catalog {
             }
             if let Some(l) = &d.linux {
                 if let Some(s) = &l.image_sha256 {
-                    if crate::util::normalize_sha256(s).as_deref() != Some(s.as_str()) {
+                    if !sha(s) {
                         bail!(
                             "device {}: linux image_sha256 must be 64 lowercase hex digits",
                             d.id
@@ -611,13 +675,18 @@ impl Catalog {
                 }
             }
             if let Some(src) = &d.source {
+                one_of(d, "source kind", &src.kind, SOURCE_KINDS)?;
+                let format = &src.container.format;
+                one_of(d, "container format", format, CONTAINER_FORMATS)?;
+                if !plain(&src.contains) || src.parts.iter().any(|a| !plain(&a.file)) {
+                    bail!("device {}: source file names must be plain names", d.id);
+                }
                 for a in &src.parts {
-                    if a.sha256.len() != 64 || !a.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
-                        bail!("artifact {} has a malformed sha256", a.id);
+                    if !sha(&a.sha256) {
+                        bail!("artifact {}: sha256 must be 64 lowercase hex digits", a.id);
                     }
                 }
-                let c = &src.container.sha256;
-                if c.len() != 64 || !c.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                if !sha(&src.container.sha256) {
                     bail!(
                         "device {}: the source container's sha256 must be 64 lowercase hex digits",
                         d.id

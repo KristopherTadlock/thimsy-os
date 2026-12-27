@@ -538,6 +538,14 @@ TEST(ButtonMapPad, PaddsDeviceIsNamedByItsMember) {
     EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", ext));
     // No member line (padd is starting): the device's own.
     EXPECT_EQ(plain.id, padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1).id);
+    // A Bluetooth pad that tells no id (0000:0000): its own name and the names by position, not the RG
+    // Cube's letters, the first of the handhelds' own pads.
+    slots.members[1].vid = slots.members[1].pid = 0;
+    slots.members[1].name = "Bluetooth Gamepad";
+    const PadModel noId = padModelForPadd(dev, slots, {cubeSpec()}, gp, slotMemberByTag(slots, 1, 2));
+    EXPECT_EQ("generic", noId.id);
+    EXPECT_EQ("Bluetooth Gamepad", noId.name);
+    EXPECT_EQ("Bottom", noId.labelOf(Phys::South));
 }
 
 TEST(ButtonMapPad, SouthResolution) {
@@ -921,9 +929,24 @@ TEST(ButtonMapContext, LabelsKeyHasTheRomsOwnSystem) {
     const Context other = resolveContext(in, catalog());
     EXPECT_EQ("gamegear", other.keySystem);
     EXPECT_EQ("gamegear:sonic", labels::gameKey(env, other, nullptr));
+    // In a subfolder of the list's (Scan ROM Subfolders): the folder that names a system the core plays.
+    in.historyPath = "/storage/ABCD-1234/ROMs/GameGear/Hacks/Sonic.gg";
+    EXPECT_EQ("gamegear", resolveContext(in, catalog()).keySystem);
+    // A Quick Resume boot into such a game records no list; before RetroArch's history is written too.
+    ContextInputs qr = over("com.retroarch.aarch64");
+    qr.launchCore = m.coreSo;
+    qr.launchRom = qr.launchGame = "/storage/emulated/0/ROMs/gbc/Hacks/Pokemon Gold.gbc";
+    EXPECT_EQ("gbc:pokemon gold", labels::gameKey(env, resolveContext(qr, catalog()), &catalog()));
+    qr.historyNewer = true;
+    qr.historyCore = m.coreSo;
+    qr.historyPath = qr.launchRom;
+    EXPECT_EQ("gbc:pokemon gold", labels::gameKey(env, resolveContext(qr, catalog()), &catalog()));
     // The same path in its other spellings; an archive member is its archive.
     EXPECT_TRUE(sameRomPath("/sdcard/a/b.zip#c.bin", "/storage/emulated/0/a/b.zip"));
     EXPECT_TRUE(sameRomPath("/storage/self/primary/a.gb", "/storage/emulated/0/a.gb"));
+    EXPECT_TRUE(sameRomPath("/data/media/0/ROMs/a.gb", "/sdcard/ROMs/a.gb"));   // as the lists have it
+    EXPECT_TRUE(sameRomPath("/mnt/media_rw/ABCD-1234/a.gb", "/storage/ABCD-1234/a.gb"));
+    EXPECT_FALSE(sameRomPath("/sdcard/Game #2.gb", "/sdcard/Game #3.gb"));   // no archive member
     EXPECT_FALSE(sameRomPath("/storage/ABCD-1234/a.gb", "/storage/emulated/0/a.gb"));
     EXPECT_FALSE(sameRomPath("", ""));
 }
@@ -1016,13 +1039,9 @@ TEST(ButtonMapCatalog, RetropadAnchorsExist) {
 
 // Every core the build ships (the build repo's mods/retroarch-cores.txt) has a table.
 TEST(ButtonMapCatalog, EveryShippedCoreHasATable) {
-    std::string path;
-    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
-                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
-        if (!d.empty() && access((d + "/mods/retroarch-cores.txt").c_str(), R_OK) == 0) { path = d + "/mods/retroarch-cores.txt"; break; }
-    }
-    if (path.empty()) GTEST_SKIP() << "the build repo's mods/retroarch-cores.txt is not reachable (THIMSY_DIR)";
-    std::istringstream in(slurp(path));
+    const std::string thimsy = nanotest::buildRepo("mods/retroarch-cores.txt");
+    if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/retroarch-cores.txt is not reachable (THIMSY_DIR)";
+    std::istringstream in(slurp(thimsy + "/mods/retroarch-cores.txt"));
     std::string line;
     int n = 0;
     while (std::getline(in, line)) {
@@ -1043,11 +1062,7 @@ TEST(ButtonMapCatalog, EveryShippedCoreHasATable) {
 // mods/buttonmap-arcade (arcade_controls_plan.md §7.1), which 51-buttonmap-arcade.sh installs, and the
 // table says it is that core's (FinalBurn Neo's from phase 2's harness, with its licence beside it).
 TEST(ButtonMapCatalog, EveryPerGameCoreHasAnArcadeTable) {
-    std::string thimsy;
-    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
-                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
-        if (!d.empty() && access((d + "/mods/retroarch-cores.txt").c_str(), R_OK) == 0) { thimsy = d; break; }
-    }
+    const std::string thimsy = nanotest::buildRepo("mods/retroarch-cores.txt");
     if (thimsy.empty()) GTEST_SKIP() << "the build repo is not reachable (THIMSY_DIR)";
     int n = 0;
     for (const auto& kv : catalog().cores) {
@@ -1073,11 +1088,7 @@ TEST(ButtonMapCatalog, EveryPerGameCoreHasAnArcadeTable) {
 // ("ws", "wsc", "coleco"), with the platform's first player that runs here, or, made before that
 // rule, its first player whatever it is (WonderSwan's SwanEmu app): the console's drawing, no reader.
 TEST(ButtonMapContext, EveryShippedSystemHasAMap) {
-    std::string thimsy;
-    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
-                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
-        if (!d.empty() && access((d + "/mods/nano-systems.txt").c_str(), R_OK) == 0) { thimsy = d; break; }
-    }
+    const std::string thimsy = nanotest::buildRepo("mods/nano-systems.txt");
     if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/nano-systems.txt is not reachable (THIMSY_DIR)";
     auto jsonFiles = [](const std::string& dir, const std::function<void(const njson::Value&)>& each) {
         DIR* d = opendir(dir.c_str());
@@ -1090,9 +1101,12 @@ TEST(ButtonMapContext, EveryShippedSystemHasAMap) {
         closedir(d);
     };
     // The shipped catalogue is GammaOS's own folder (the patch edits only some of its files): a host
-    // runner that copies only the files the patch makes has none of it (review53).
-    if (access((nanoDir() + "/ps3xmb/daijishou").c_str(), R_OK) != 0)
-        GTEST_SKIP() << "the shipped ps3xmb/daijishou catalogue is not here";
+    // runner that copies only the files the patch makes has none of it (review53). The runners that lay the
+    // base's folders out (check-unit, ctest) name it in NANO_DAIJISHOU_DIR: there it must be.
+    if (access((nanoDir() + "/ps3xmb/daijishou").c_str(), R_OK) != 0) {
+        ASSERT_TRUE(getenv("NANO_DAIJISHOU_DIR") == nullptr) << "the shipped ps3xmb/daijishou catalogue is missing";
+        GTEST_SKIP() << "the shipped ps3xmb/daijishou catalogue is not here (check-unit and ctest run this test)";
+    }
     std::map<std::string, std::string> players;                                   // uniqueId -> am start arguments
     std::map<std::string, std::vector<std::string>> platformPlayers;              // platform id -> its players, in order
     jsonFiles(nanoDir() + "/ps3xmb/daijishou", [&](const njson::Value& v) {
@@ -1242,7 +1256,9 @@ TEST(ButtonMapBrowser, CoversEveryCaseOfBrowserModeOnButton) {
         src = slurp(top + "/frameworks/native/services/gammapad/BrowserMode.cpp");
         if (!src.empty()) break;
     }
-    if (src.empty()) GTEST_SKIP() << "BrowserMode.cpp not reachable (ANDROID_BUILD_TOP)";
+    if (src.empty())
+        GTEST_SKIP() << "BrowserMode.cpp is in the Android build tree (ANDROID_BUILD_TOP) or, for the quick tests "
+                        "(test_nano_units.py), which fail without it, in the patch";
     const size_t a = src.find("void BrowserMode::onButton(");
     ASSERT_NE(std::string::npos, a);
     const size_t b = src.find("\nvoid BrowserMode::", a + 10);
@@ -1360,13 +1376,16 @@ TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
     for (const char* action : {"Previous tab", "Next tab", "Close tab", "New tab"}) {
         ASSERT_TRUE(byAction.count(action)) << action;
         EXPECT_TRUE(byAction[action]->dim) << action;
-        EXPECT_EQ("Not on this device", byAction[action]->note) << action;
+        EXPECT_EQ("Not on this device", rowKeys(*byAction[action], cube(true))) << action;
     }
     for (const char* action : {"Bookmark this page", "Bookmarks"}) {
         ASSERT_TRUE(byAction.count(action)) << action;
         EXPECT_TRUE(byAction[action]->dim) << action;
-        EXPECT_EQ("Not in this browser", byAction[action]->note) << action;
+        EXPECT_EQ("Not in this browser", rowKeys(*byAction[action], cube(true))) << action;
     }
+    const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
+    for (const Row& row : r.rows)
+        if (row.dim) EXPECT_TRUE(ui.count(row.keys)) << row.keys;   // shown in the user's language
     EXPECT_FALSE(byAction["Enter"]->dim);
     ctx.browserTabs = true;   // ARC-D: tabs live, bookmarks still greyed
     const MapResult d = build(env, ctx, cube(true), catalog());
@@ -1579,11 +1598,11 @@ TEST(ButtonMapCatalog, ArcadePanelsHaveTheirAnchors) {
         const std::string svg = slurp(nanoDir() + "/ps3xmb/controllers/" + d->file);
         for (const auto& a : d->anchors)
             if (a.kind != "dpad-dir") EXPECT_NE(std::string::npos, svg.find("id=\"" + a.id + "\"")) << p.first << " " << a.id;
-        // Every name the panel shows can be translated.
-        std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
+        // Every name the panel shows is translated, "Stick Up" too.
         for (const auto& a : d->anchors)
-            if (a.name.size() > 1) EXPECT_TRUE(ui.count(a.name) || ui.count(a.name.substr(0, a.name.rfind(' '))))
-                << p.first << " " << a.name;
+            if (a.name.size() > 1)
+                EXPECT_NE(a.name, translate(a.name, [](const char*) -> const char* { return "x"; }))
+                    << p.first << " " << a.name;
     }
 }
 
@@ -1614,4 +1633,333 @@ TEST(ButtonMapStrings, TwoSlotKeys) {
     };
     EXPECT_EQ("Münze mit Select, dann START", translate("Insert a coin with Select, then press Start", tr));
     EXPECT_EQ("Core remap: x.rmp", translate("Core remap: x.rmp", nullptr));
+}
+
+// Linux: thimsy-padd stands in front of every pad with no gammapad running (axisHotkeys), and its hotkeys
+// go by the position games see, after ABXY Swap, while the Button Map and Disc Swap buttons go by the
+// position itself. A setting names the button that does it, so no hotkey looks taken when it is not.
+TEST(ButtonMapSetting, HotkeysFollowTheSwapOnLinux) {
+    DeviceId d;
+    d.vendor = 0x5448;
+    d.product = 1;
+    GamepadState gp;
+    gp.axisHotkeys = true;
+    const PadModel plain = padModel(standardPadSpec(d), gp);
+    gp.swap = true;
+    const PadModel swapped = padModel(standardPadSpec(d), gp);
+    EXPECT_EQ(Phys::South, settingButton("BUTTON_A", plain));
+    EXPECT_EQ(Phys::East, settingButton("BUTTON_A", swapped));
+    EXPECT_EQ(Phys::South, settingButton("BUTTON_B", swapped));
+    EXPECT_EQ(Phys::North, settingButton("BUTTON_X", swapped));
+    EXPECT_EQ(Phys::West, settingButton("BUTTON_Y", swapped));
+    EXPECT_EQ(Phys::R1, settingButton("BUTTON_R1", swapped));
+    EXPECT_EQ(Phys::South, settingButton("FACE_SOUTH", swapped));
+    // Nano's own codes stay as they were.
+    for (Phys p : {Phys::South, Phys::East, Phys::North, Phys::West})
+        EXPECT_EQ(plain.input(p, Input::kEvKey), swapped.input(p, Input::kEvKey)) << physId(p);
+    std::string log;
+    EXPECT_EQ("FACE_EAST", migrateButtonMap("FACE_SOUTH", {"BUTTON_A"}, plain, &log));
+    EXPECT_EQ("FACE_SOUTH", migrateButtonMap("FACE_SOUTH", {"BUTTON_A"}, swapped, &log));
+    EXPECT_EQ("", log);
+    EXPECT_EQ("FACE_SOUTH", migrateButtonMap("FACE_EAST", {"BUTTON_A"}, swapped, &log));
+    std::map<std::string, std::string> props = {{"persist.gammaos.hotkeys.save", "BUTTON_A"}};
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    const std::map<std::string, std::string> acts = {{"save_state", "retroarch"}, {"disc_next", "key_sequence"}};
+    std::map<std::string, std::string> keys;
+    for (const auto& r : chordRows(acts, env, swapped, "Home")) keys[r.action] = r.keys;
+    EXPECT_EQ("Home + Right", keys["Save state"]);
+    EXPECT_EQ("Home + Left", keys["Next disc"]);
+}
+
+// Linux's emulators read what padd sends: ABXY Swap, then Button Remap (in gammapad's codes: 307 is the
+// left button). The rows name the button in hand that does it. PPSSPP's built-in controls, by position.
+TEST(ButtonMapSetting, RowsFollowTheSwapAndRemapOnLinux) {
+    nanotest::TempDir t("bmaplinuxswap");
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.root = t.path();
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    env.paths.plainPaths = true;
+    env.paths.sdlPads = true;
+    env.paths.ppssppMemstick = "/storage/.config/ppsspp";
+    Context ctx;
+    ctx.kind = Context::kGame;
+    ctx.emulator = "ppsspp";
+    ctx.systemId = "psp";
+    DeviceId d;
+    d.vendor = 0x5448;
+    d.product = 1;
+    auto phys = [&](bool swap, const std::string& remap) {
+        props["persist.gammaos.gamepad.remap_btn"] = remap;
+        GamepadState gp;
+        gp.axisHotkeys = true;
+        gp.swap = swap;
+        gp.remap = remap;
+        std::map<std::string, std::vector<Phys>> m;
+        for (const Row& row : build(env, ctx, padModel(standardPadSpec(d), gp), catalog()).rows)
+            m[row.consoleId] = row.phys;
+        return m;
+    };
+    using P = std::vector<Phys>;
+    auto m = phys(false, "");
+    EXPECT_TRUE(m["btn-cross"] == P{Phys::South});
+    EXPECT_TRUE(m["btn-square"] == P{Phys::West});
+    m = phys(true, "");
+    EXPECT_TRUE(m["btn-cross"] == P{Phys::East});
+    EXPECT_TRUE(m["btn-circle"] == P{Phys::South});
+    EXPECT_TRUE(m["btn-square"] == P{Phys::North});
+    EXPECT_TRUE(m["btn-triangle"] == P{Phys::West});
+    EXPECT_TRUE(m["btn-l"] == P{Phys::L1});
+    m = phys(false, "307:304");   // the left button is the bottom one too
+    P cross = m["btn-cross"];
+    std::sort(cross.begin(), cross.end());
+    P want = {Phys::South, Phys::West};
+    std::sort(want.begin(), want.end());
+    EXPECT_TRUE(cross == want);
+    EXPECT_TRUE(m["btn-square"].empty());
+    EXPECT_TRUE(m["btn-triangle"] == P{Phys::North});
+    m = phys(true, "310:311,311:310");
+    EXPECT_TRUE(m["btn-l"] == P{Phys::R1});
+    EXPECT_TRUE(m["btn-cross"] == P{Phys::East});
+}
+
+// Button Remap is read as gammapad and padd read it: hex as well as decimal, the last rule for a button.
+TEST(ButtonMapPad, RemapReadsHexAndTheLastRule) {
+    const PadModel dec = cube(true, false, "310:311"), hex = cube(true, false, "0x136:0x137");
+    const PadModel last = cube(true, false, "310:304,310:311");
+    EXPECT_EQ(103, dec.input(Phys::L1, Input::kKey).code);
+    EXPECT_EQ(103, hex.input(Phys::L1, Input::kKey).code);
+    EXPECT_EQ(103, last.input(Phys::L1, Input::kKey).code);
+}
+
+// A browser opened after a PortMaster port: the launch record is still the port's, the map is the browser's.
+TEST(ButtonMapContext, ABrowserAfterAPortIsTheBrowser) {
+    ContextInputs in = over("emu:cog");
+    in.defaultBrowserPkgs = "emu:cog";
+    in.portsSystem = "ports";
+    in.launchSystem = "ports";
+    in.launchGame = "/storage/roms/ports/Game.sh";
+    EXPECT_EQ(Context::kBrowser, resolveContext(in, catalog()).kind);
+    in.fgPkg = "emu:game";
+    const Context c = resolveContext(in, catalog());
+    EXPECT_EQ(Context::kGame, c.kind);
+    EXPECT_EQ("portmaster", c.emulator);
+}
+
+// The Quick Menu's Button Map row over the platform's own browser (Linux's Cog); the user's list wins.
+TEST(ButtonMapContext, QuickMenuRowOverThePlatformsBrowser) {
+    EXPECT_TRUE(quickMenuMapRow(false, "emu:cog", profiles(), "", "emu:cog"));
+    EXPECT_FALSE(quickMenuMapRow(false, "emu:cog", profiles(), ""));
+    EXPECT_FALSE(quickMenuMapRow(false, "emu:cog", profiles(), "com.brave.browser", "emu:cog"));
+}
+
+// Nano's view of gammapad's settings, from the properties as they are stored.
+TEST(ButtonMapPad, GamepadStateFromTheProperties) {
+    std::map<std::string, std::string> props;
+    auto prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    GamepadState g = gamepadStateFrom(prop);
+    EXPECT_FALSE(g.running);
+    EXPECT_FALSE(g.swap);
+    EXPECT_FALSE(g.axisHotkeys);   // the caller's, from the platform
+    EXPECT_EQ("", g.remap);
+    props["init.svc.gammapad"] = "stopped";
+    EXPECT_FALSE(gamepadStateFrom(prop).running);
+    props["init.svc.gammapad"] = "running";
+    props["persist.gammaos.gamepad.abxy_swap"] = "1";
+    props["persist.gammaos.gamepad.remap_btn"] = "304:305";
+    g = gamepadStateFrom(prop);
+    EXPECT_TRUE(g.running);
+    EXPECT_TRUE(g.swap);
+    EXPECT_EQ("304:305", g.remap);
+    props["persist.gammaos.gamepad.abxy_swap"] = "0";
+    EXPECT_FALSE(gamepadStateFrom(prop).swap);
+}
+
+// The hotkeys section's fixed rows: Start opens Applications, Select switches the shader.
+TEST(ButtonMapHotkeys, TheFixedRowsNameTheirButtons) {
+    ReaderEnv env;
+    std::map<std::string, std::string> keys;
+    for (const auto& r : chordRows({}, env, cube(true), "Fn")) keys[r.action] = r.keys;
+    EXPECT_EQ("Fn", keys["Quick Menu"]);
+    EXPECT_EQ("Fn + Start", keys["Applications"]);
+    EXPECT_EQ("Fn + Select", keys["Shader on/off"]);
+    EXPECT_EQ("Fn + Volume", keys["Brightness"]);
+    EXPECT_EQ("Fn + B", keys["Button map"]);
+}
+
+// ---- the pad settings that make one control give another (NanoPadTransform.h) ----
+
+namespace {
+
+struct PspMap {
+    std::map<std::string, std::vector<Phys>> phys;   // by the PSP's control
+    std::map<std::string, std::string> hotkeys;      // by action
+};
+
+// PPSSPP's built-in controls on a pad behind gammapad (Android) or thimsy-padd (Linux), with the settings
+// RULES (their keys without "persist.gammaos.gamepad.").
+PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::string>& rules) {
+    nanotest::TempDir t("bmappadrules");
+    const std::string prefix = "persist.gammaos.gamepad.";
+    ReaderEnv env;
+    env.root = t.path();
+    env.prop = [&](const std::string& k) {
+        const auto it = k.compare(0, prefix.size(), prefix) == 0 ? rules.find(k.substr(prefix.size())) : rules.end();
+        return it == rules.end() ? std::string() : it->second;
+    };
+    GamepadState gp;
+    if (padd) {
+        gp.axisHotkeys = true;
+        env.paths.plainPaths = true;
+        env.paths.sdlPads = true;
+        env.paths.ppssppMemstick = "/storage/.config/ppsspp";
+    } else {
+        gp.running = true;
+    }
+    Context ctx;
+    ctx.kind = Context::kGame;
+    ctx.emulator = "ppsspp";
+    ctx.systemId = "psp";
+    PspMap out;
+    const MapResult r = build(env, ctx, padModel(spec, gp), catalog());
+    for (const Row& row : r.rows) out.phys[row.consoleId] = row.phys;
+    for (const HotkeyRow& h : r.hotkeys) out.hotkeys[h.action] = h.keys;
+    return out;
+}
+
+PadSpec specBehind(bool padd) {
+    DeviceId d;
+    d.vendor = 0x5448;
+    d.product = 1;
+    return padd ? standardPadSpec(d) : cubeSpec();
+}
+
+const std::vector<Phys> kDpadPhys = {Phys::DUp, Phys::DDown, Phys::DLeft, Phys::DRight};
+const std::vector<Phys> kLeftPhys = {Phys::LUp, Phys::LDown, Phys::LLeft, Phys::LRight};
+const std::vector<Phys> kRightPhys = {Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight};
+
+}  // namespace
+
+TEST(ButtonMapPadRules, DpadAndLeftStick) {
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PspMap m = pspWith(padd, specBehind(padd), {});
+        EXPECT_TRUE(m.phys["dpad"] == kDpadPhys);
+        EXPECT_TRUE(m.phys["stick-l"] == kLeftPhys);
+        // DPAD/Analog Swap: each drives the other.
+        m = pspWith(padd, specBehind(padd), {{"analog_to_dpad", "1"}, {"dpad_to_analog", "1"}});
+        EXPECT_TRUE(m.phys["dpad"] == kLeftPhys);
+        EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
+        // Analog to D-Pad: both are the d-pad, nothing is the stick.
+        m = pspWith(padd, specBehind(padd), {{"analog_to_dpad", "1"}});
+        std::vector<Phys> both = kDpadPhys;
+        both.insert(both.end(), kLeftPhys.begin(), kLeftPhys.end());
+        EXPECT_TRUE(m.phys["dpad"] == both);
+        EXPECT_EQ(1u, m.phys.count("stick-l:up"));
+        EXPECT_TRUE(m.phys["stick-l:up"].empty());
+    }
+}
+
+// A handheld with no stick, whose d-pad moves the virtual pad's left stick.
+TEST(ButtonMapPadRules, DpadToAnalogWithoutAStick) {
+    PadSpec s = cubeSpec();
+    s.axes.erase(std::remove_if(s.axes.begin(), s.axes.end(),
+                                [](const PadSpec::Axis& a) { return a.neg == Phys::LLeft || a.neg == Phys::LUp; }),
+                 s.axes.end());
+    PspMap m = pspWith(false, s, {{"dpad_to_analog", "1"}});
+    EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
+    EXPECT_EQ(1u, m.phys.count("dpad-up"));
+    EXPECT_TRUE(m.phys["dpad-up"].empty());
+}
+
+// The left trigger presses R1. gammapad's rules name its virtual pad's axes (10 the left trigger, 2 the
+// right stick), padd's Thimsy Gamepad's (2 the left trigger).
+TEST(ButtonMapPadRules, AxisToButton) {
+    const std::vector<Phys> withTrigger = {Phys::R1, Phys::L2}, withStick = {Phys::R1, Phys::RRight};
+    EXPECT_EQ("L2", pspWith(false, specBehind(false), {}).hotkeys["Pause menu"]);
+    PspMap m = pspWith(false, specBehind(false), {{"axis_btn", "10:311:50:40:h"}});
+    EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
+    EXPECT_EQ(0u, m.hotkeys.count("Pause menu"));   // the trigger's own pull is kept from games
+    m = pspWith(false, specBehind(false), {{"axis_btn", "10:311:50:40:b"}});
+    EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
+    EXPECT_EQ("L2", m.hotkeys["Pause menu"]);
+    m = pspWith(false, specBehind(false), {{"axis_btn", "2:311:50:40:h"}});
+    EXPECT_TRUE(m.phys["btn-r"] == withStick);
+    // Behind padd the triggers are keys; a rule names one by either name of its axis.
+    for (const char* rule : {"2:311:50:40:h", "10:311:50:40:h"}) {
+        SCOPED_TRACE(rule);
+        m = pspWith(true, specBehind(true), {{"axis_btn", rule}});
+        EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
+    }
+    // The bottom button and the left trigger changed over: the button is L2 now, and the rule leaves it alone.
+    m = pspWith(true, specBehind(true), {{"remap_btn", "304:312"}, {"axis_btn", "10:304:80:60:h"}});
+    EXPECT_TRUE(m.phys["btn-cross"] == std::vector<Phys>{Phys::L2});
+}
+
+// L1 pushes the left stick right; the fourth field keeps the button too.
+TEST(ButtonMapPadRules, ButtonToAxis) {
+    const std::vector<Phys> l1 = {Phys::L1}, right = {Phys::L1, Phys::LRight};
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PspMap m = pspWith(padd, specBehind(padd), {{"btn_axis", "310:0"}});
+        EXPECT_TRUE(m.phys["stick-l:right"] == right);
+        EXPECT_TRUE(m.phys["btn-l"].empty());
+        m = pspWith(padd, specBehind(padd), {{"btn_axis", "310:0:32767:1"}});
+        EXPECT_TRUE(m.phys["stick-l:right"] == right);
+        EXPECT_TRUE(m.phys["btn-l"] == l1);
+    }
+}
+
+TEST(ButtonMapPadRules, AxisRemapSwapsTheSticks) {
+    EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:2,1:5,2:0,5:1"}}).phys["stick-l"] == kRightPhys);
+    EXPECT_TRUE(pspWith(true, specBehind(true), {{"remap_axis", "0:3,1:4,3:0,4:1"}}).phys["stick-l"] == kRightPhys);
+    // gammapad's virtual pad has no ABS_RX: it ignores the rule.
+    EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:3"}}).phys["stick-l"] == kLeftPhys);
+}
+
+TEST(ButtonMapPadRules, BlacklistedButtonsDoNothing) {
+    const std::vector<Phys> east = {Phys::East};
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PspMap m = pspWith(padd, specBehind(padd), {{"blacklist_pass", "304,310"}});
+        EXPECT_EQ(1u, m.phys.count("btn-cross"));
+        EXPECT_TRUE(m.phys["btn-cross"].empty());
+        EXPECT_TRUE(m.phys["btn-l"].empty());
+        EXPECT_TRUE(m.phys["btn-circle"] == east);
+    }
+}
+
+// An inverted or scaled stick is still that stick, and a combo leaves its two buttons as they are.
+TEST(ButtonMapPadRules, InversionSensitivityAndCombosMoveNothing) {
+    const std::vector<Phys> l1 = {Phys::L1};
+    PspMap m = pspWith(false, specBehind(false),
+                       {{"invert_left", "1"}, {"global_sensitivity", "-3"}, {"combo_map", "310+311=316"}});
+    EXPECT_TRUE(m.phys["stick-l"] == kLeftPhys);
+    EXPECT_TRUE(m.phys["btn-l"] == l1);
+}
+
+// The hotkeys' switches are read as the hotkeys read them: any of property_get_bool's words for off.
+TEST(ButtonMapHotkeys, SwitchesTakeEveryWordForOff) {
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    auto shown = [&](const std::string& action) {
+        for (const auto& r : chordRows({{"quit", "key_sequence"}}, env, cube(), "Fn"))
+            if (r.action == action) return true;
+        return false;
+    };
+    const std::string combo = "Works in place of the function button for these";
+    EXPECT_TRUE(shown("Quit game"));
+    EXPECT_TRUE(shown(combo));
+    for (const char* off : {"0", "n", "no", "off", "false"}) {
+        SCOPED_TRACE(off);
+        props = {{"persist.gammaos.hotkeys.quithold", off}};
+        EXPECT_TRUE(shown("Quit game"));   // the Quit Game Button's setting; the 3 s hold stays
+        props = {{"sys.gammaos.bindings.enabled", off}};
+        EXPECT_TRUE(shown("Quit game"));
+        EXPECT_FALSE(shown(combo));
+        props = {{"persist.gammaos.hotkeys.enable", off}};
+        EXPECT_FALSE(shown("Quit game"));   // the Quit hotkey itself is NONE by default
+    }
 }

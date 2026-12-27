@@ -5,7 +5,11 @@
 
 #include <gtest/gtest.h>
 
+#include <stdio.h>
+#include <unistd.h>
+
 #include "NanoScrapePlan.h"
+#include "nano_test_util.h"
 
 using namespace android::nanoscraper;
 
@@ -149,6 +153,34 @@ TEST(ScrapeReason, OneAnswerAfterManyGamesWithoutOne) {
 TEST(ScrapeReason, TheServiceGoesDownAfterGamesItDidNotKnow) {
     ScrapeReason r;
     r.reached();
+    r.failed("ScreenScraper request failed", true, false);
+    EXPECT_EQ(r.shown(0), "ScreenScraper request failed");
+}
+
+TEST(ScrapeReason, WhyNoMoreGamesAreAskedForComesFirst) {
+    // The card is full, or the service refused the account three times in a row: that is why the rest is
+    // missing, over anything that went wrong before it.
+    ScrapeReason r;
+    r.failed("ScreenScraper is busy", false, false);
+    r.stopped("There is not enough free space for more box art.");
+    EXPECT_EQ(r.shown(0), "There is not enough free space for more box art.");
+    EXPECT_EQ(r.shown(4), "There is not enough free space for more box art.");
+    r.failed("There is not enough free space for more box art.", false, false);
+    r.failed("", true, true);                            // Wi-Fi goes too
+    r.reached();
+    EXPECT_EQ(r.shown(0), "There is not enough free space for more box art.");
+
+    ScrapeReason off;
+    off.failed("ScreenScraper request failed", true, true);
+    off.stopped("Save failed");
+    EXPECT_EQ(off.shown(0), "Save failed");
+}
+
+TEST(ScrapeReason, APictureThatDoesNotComeAfterAnAnswerIsNoMissingConnection) {
+    // Wi-Fi is back: the lookup is answered, but the picture's own host is not there.
+    ScrapeReason r;
+    r.failed("ScreenScraper request failed", true, true);
+    r.connected();
     r.failed("ScreenScraper request failed", true, false);
     EXPECT_EQ(r.shown(0), "ScreenScraper request failed");
 }
@@ -448,14 +480,30 @@ TEST(ScrapePlan, AnAppIconBelongsToAnAndroidGame) {
     EXPECT_EQ(androidGamesIconFile("", "/roms/androidgames/Game.app"), "");   // no helper (Linux)
     for (const char* rom : {"/roms/ports/Game.app", "/roms/myandroidgames/Game.app", "/roms/androidgames/x/Game.app",
                             "/roms/androidgames/Game.zip", "/roms/androidgames/.app", "/roms/androidgames/",
-                            "androidgames/Game.app", "/Game.app", "Game.app", "/", ""})
+                            "androidgames/Game.app", "/Game.app", "Game.app", "/", ""}) {
         EXPECT_EQ(androidGamesIconFile(dir, rom), "") << rom;
+        EXPECT_FALSE(androidGamesFile(rom)) << rom;
+    }
+}
+
+// Picked with its app not installed, such a file is refused with a message (launchSelectedAppShortcut).
+TEST(ScrapePlan, AnAndroidGamesFileIsKnownOnEveryDrive) {
+    for (const char* rom : {"/storage/emulated/0/ROMs/androidgames/Game.app", "/mnt/media_rw/12AB-34CD/roms/androidgames/a.app"})
+        EXPECT_TRUE(androidGamesFile(rom)) << rom;
 }
 
 TEST(ScrapePlan, AnAppFileIsAnAndroidGame) {
     EXPECT_TRUE(appFile("/roms/androidgames/Game.app"));
     for (const char* rom : {"/roms/snes/Game.zip", "/roms/snes/Game.app.zip", "/roms/snes/app", ".app", ""})
         EXPECT_FALSE(appFile(rom)) << rom;
+}
+
+// The same lines as GameFilesCheck.java's readsWhatAPersonWrites.
+TEST(ScrapePlan, AnAppFileNamesItsPackage) {
+    for (const char* line : {"com.a", "com.a\n", " com.a \r\n", "\xEF\xBB\xBF" "com.a\r\n", "com.a/.Main\n"})
+        EXPECT_EQ(appFilePackage(line), "com.a") << line;
+    for (const char* line : {"", "\n", " \r\n", "\xEF\xBB\xBF", "/", "/.Main\n"})
+        EXPECT_EQ(appFilePackage(line), "") << line;
 }
 
 TEST(ScrapePlan, AnAppIconShowsWhereBoxArtWould) {
@@ -485,4 +533,92 @@ TEST(ScrapePlan, AHandPickedCoverStaysManual) {
     EXPECT_EQ(resultScraper("manual", false, false, "screenscraper"), std::string("screenscraper"));
     EXPECT_EQ(resultScraper("", true, false, "thegamesdb"), std::string("thegamesdb"));
     EXPECT_EQ(resultScraper("thegamesdb", true, false, "screenscraper"), std::string("screenscraper"));
+}
+
+TEST(ScrapePlan, ACoverThatDidNotArriveIsAskedForAgain) {
+    EXPECT_EQ(1, artStillToGet(1, false, true));   // the network failed for the cover, the fan art was saved
+    EXPECT_EQ(0, artStillToGet(1, true, true));    // a cover picked by hand since
+    EXPECT_EQ(2, artStillToGet(2, true, false));
+    EXPECT_EQ(0, artStillToGet(0, true, false));   // the service has no fan art: not asked for each time
+}
+
+// "Scrape with Custom Name" found the game, and its cover did not arrive.
+TEST(ScrapePlan, WhatAGameLacksIsAskedForUnderTheNameItWasFoundBy) {
+    EXPECT_EQ("Right Name", searchName(true, 1, "Right Name", ""));
+    EXPECT_EQ("Right Name", searchName(true, 0, "Right Name", "My Title"));   // extra media turned on since
+    EXPECT_EQ("Right Name", searchName(false, 3, "Right Name", ""));          // no picture arrived
+    EXPECT_EQ("Right Name", searchName(false, 3, "Right Name", "My Title"));  // nor for a game renamed before
+    EXPECT_EQ("", searchName(true, 1, "", "My Title"));                       // found by its file, renamed since
+    // The title the user typed: for a game not found yet, and an older build's entry.
+    EXPECT_EQ("My Title", searchName(false, 0, "", "My Title"));
+    EXPECT_EQ("My Title", searchName(true, 0, "", "My Title"));
+    EXPECT_EQ("", searchName(true, 0, "", ""));
+}
+
+// The name found the wrong game and no picture of it is there: Edit Title or Reset Boxart takes it back.
+TEST(ScrapePlan, ATitleTypedOrACoverResetTakesTheSearchNameBack) {
+    std::string search = "Wrong Name";
+    int later = 3;
+    forgetSearch(false, &search, &later);
+    EXPECT_EQ("", search);
+    EXPECT_EQ(0, later);
+    EXPECT_EQ("My Title", searchName(false, later, search, "My Title"));   // typed
+    EXPECT_EQ("", searchName(false, later, search, ""));                   // emptied: the file name
+    // A game with art renamed: its missing cover is still asked for under the name that found it.
+    search = "Right Name";
+    later = 1;
+    forgetSearch(true, &search, &later);
+    EXPECT_EQ("Right Name", searchName(true, later, search, "My Title"));
+    EXPECT_EQ(1, later);
+}
+
+// Titles the user typed are dropped only for a game that is surely gone, never for a card that is out.
+TEST(ScrapePlan, AGameIsGoneOnlyWhileItsFolderIsThere) {
+    const std::string dir = nanotest::makeTempDir("scrapeplan");
+    ASSERT_FALSE(dir.empty());
+    const auto noRoot = [](const std::string&) { return false; };
+    const auto everyRoot = [](const std::string&) { return true; };
+    const std::string rom = dir + "/game.zip";
+    FILE* f = fopen(rom.c_str(), "wb");
+    ASSERT_NE(nullptr, f);
+    fclose(f);
+    EXPECT_FALSE(romGone(rom, noRoot));                      // there
+    EXPECT_TRUE(romGone(dir + "/deleted.zip", noRoot));      // its folder is there, the game is not
+    EXPECT_FALSE(romGone(dir + "/card/game.zip", noRoot));   // the folder is away (the card is out)
+    EXPECT_FALSE(romGone(dir + "/deleted.zip", everyRoot));  // at the top of a card's mount folder
+    EXPECT_FALSE(romGone(rom + "/inside", noRoot));          // not "no such file": not known
+    EXPECT_FALSE(romGone("", noRoot));
+    EXPECT_FALSE(romGone("game.zip.gone", noRoot));
+    unlink(rom.c_str());
+    rmdir(dir.c_str());
+}
+
+// The service had no video (bit 2); ten minutes later only the cover is asked for, or another medium.
+TEST(ScrapePlan, ACoverFetchedLaterKeepsTheWaitForExtraMedia) {
+    int missing = 2;
+    long long at = kNow;
+    noteExtras(&missing, &at, 0, 0, kNow + 600);
+    EXPECT_EQ(2, missing);
+    EXPECT_EQ(kNow, at);
+    noteExtras(&missing, &at, 4, 4, kNow + 900);
+    EXPECT_EQ(6, missing);
+    EXPECT_EQ(kNow + 900, at);
+    noteExtras(&missing, &at, 6, 4, kNow + kDay);   // the video is there now
+    EXPECT_EQ(4, missing);
+}
+
+// What another game lacked, or a game the service did not know, says nothing about the one found now.
+TEST(ScrapePlan, MissingExtraMediaWaitsOnlyForTheSameGame) {
+    EXPECT_TRUE(sameGameAsked("", NotFoundNote(), ""));                      // its cover came later
+    EXPECT_TRUE(sameGameAsked("Right Name", NotFoundNote(), "Right Name"));
+    EXPECT_FALSE(sameGameAsked("", NotFoundNote(), "My Title"));             // the file name found another game
+    EXPECT_FALSE(sameGameAsked("Wrong Name", NotFoundNote(), ""));
+    EXPECT_FALSE(sameGameAsked("", note(kNow), "My Title"));                 // not found, renamed, found
+    EXPECT_FALSE(sameGameAsked("", note(kNow), ""));                         // not found, platform set, found
+}
+
+TEST(ScrapePlan, OnlyPicturesAreDeletedAsArt) {
+    for (const char* p : {"/a/b.png", "/a/b.JPG", "/a/b.jpeg", "/a/b.webp", "/a/b.box.png"}) EXPECT_TRUE(isPictureName(p)) << p;
+    for (const char* p : {"", "/a/b", "/a/b.", "/a/systems.json", "/a/game.zip", "/a.png/b", "/a/b.png.bak"})
+        EXPECT_FALSE(isPictureName(p)) << p;
 }

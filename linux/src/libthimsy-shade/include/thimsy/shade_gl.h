@@ -30,7 +30,8 @@
  * Uniforms the runner sets when a program declares them (by name and type, as RetroArch's GL
  * drivers do; a program declares only what it uses):
  *   uTargetToLogical     mat3   target pixels to logical pixels (shade_core.h)
- *   uOriginalFromLogical mat3   logical pixels to the game texture's coordinates (built-ins only)
+ *   uOriginalFromLogical mat3   logical pixels to the game texture's coordinates (built-ins only; for
+ *                               4:3 and 8:7 Cropped, the picture's own pixels, uDisplayToTexel's)
  *   uLogicalSize         vec2   W_l, H_l
  *   uLogicalToPanel      mat3   logical pixels to the final target's panel pixels (row 0 at the top)
  *   uLogicalFromPanel    mat3   its inverse
@@ -149,6 +150,11 @@ typedef struct {
      * canvas_dst_h (the plane's CRTC rectangle), where the source part is scaled with the plane's
      * linear filter. canvas_w 0 means no canvas. */
     int canvas_w, canvas_h, canvas_x, canvas_y, canvas_dst_w, canvas_dst_h;
+    /* Resolution Scale and Scanline Density (ts_settings.res_scale, .scanline_density) for a custom
+     * preset on Whole Screen; res_scale NULL for everything else, which gets the whole picture
+     * (ShadeChainPlan.h scp_original_plan). */
+    const char* res_scale;
+    const char* scanline_density;
     /* persist.gammaos.shader.test_overlay: the picture times 50% grey instead of the chain. */
     int test_overlay;
     /* The game's present time (monotonic ns) for OriginalFPS and FrameTimeDelta; 0 unknown. */
@@ -159,7 +165,8 @@ typedef enum { TS_RUN_OK = 0, TS_RUN_NOTHING, TS_RUN_BUDGET, TS_RUN_GL_ERROR } t
 
 /* Runs every pass. Leaves the GL state it touched as it found it only for the state the hook needs
  * restored on path S2 (the caller saves and restores the rest; see libthimsy-plane's gl_state).
- * TS_RUN_NOTHING: the crop misses the display, and the target was cleared to black. */
+ * TS_RUN_NOTHING: there is nothing to draw. The target is black when a crop misses the display, and
+ * untouched when the SRC rectangle leaves the source. */
 ts_run_result ts_chain_run(ts_chain* c, const ts_frame* f);
 
 #ifdef __cplusplus

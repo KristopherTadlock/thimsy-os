@@ -19,13 +19,15 @@
 // Nano is about to use, or in a folder's place, so that Nano's own rights carry the write somewhere
 // else (ROOT-ORDERS-8). So here:
 //   - a new file is made under a temporary name that is removed first and never opened if it is there
-//     (O_EXCL), and takes the real name by a rename, which replaces a link and does not follow it;
+//     (O_EXCL), and takes the real name by a rename, which replaces a link and does not follow it. The
+//     name is this call's own, as NanoAtomicFile.h's (".<name>.<pid>-<n>.tmp"), so two homes or two
+//     threads that save one file at once do not write into one file;
 //   - a folder reached through a link is used, as Move to SD card leaves links on purpose, unless the
 //     link leads into Nano's and the system's own places (privateRoots) and the path did not say so.
 //     The folder is held open, so what was checked is what is written;
 //   - only a regular file is read, and none of Nano's own through somebody's link.
 // The private places are Linux's (platform/seams/PrivatePlaces.h); on Android no path is under them and
-// only the first rule acts.
+// only the first rule acts. A file in a folder that is only Nano's goes through NanoAtomicFile.h.
 #pragma once
 
 #include <errno.h>
@@ -37,6 +39,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -133,12 +136,20 @@ inline bool mayWriteIn(const std::string& dir) {
     return true;
 }
 
+// A name in the same folder that no other call has: the folder scans and the emulator sync skip it.
+inline std::string ownTempName(const std::string& name) {
+    static std::atomic<unsigned> counter{0};
+    return "." + name + "." + std::to_string(static_cast<long>(getpid())) + "-" + std::to_string(counter.fetch_add(1)) +
+           ".tmp";
+}
+
 // A file that takes the place of `path` once it is whole. Until commit() the old one stays; without
-// it nothing is left behind.
+// it nothing is left behind. With a suffix it is made as `path` + suffix, for one whose growing file
+// is looked at; else under this call's own name.
 class NewFile {
  public:
-    explicit NewFile(const std::string& path, mode_t mode = 0600, const std::string& suffix = ".tmp")
-        : name_(nameOf(path)), tmp_(name_ + suffix) {
+    explicit NewFile(const std::string& path, mode_t mode = 0600, const std::string& suffix = std::string())
+        : name_(nameOf(path)), tmp_(suffix.empty() ? ownTempName(name_) : name_ + suffix) {
         if (name_.empty()) {
             errno = EISDIR;
             return;
@@ -148,6 +159,7 @@ class NewFile {
         unlinkat(dir_, tmp_.c_str(), 0);   // an earlier try's, or whatever somebody left there
         fd_ = openat(dir_, tmp_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
         made_ = fd_ >= 0;
+        if (made_) (void)fchmod(fd_, mode);   // whatever the umask; a FAT card has no modes, which is no failure
     }
     ~NewFile() {
         const int err = errno;
@@ -175,14 +187,22 @@ class NewFile {
     }
     bool write(const std::string& text) { return write(text.data(), text.size()); }
 
-    // sync: on the disk before it takes the name.
-    bool commit(bool sync) {
+    // sync: on the disk before it takes the name. syncFolder: and the new name too, once this returns
+    // (a power off, or a card pulled out, right after).
+    bool commit(bool sync, bool syncFolder = false) {
         if (fd_ < 0) return false;
         bool good = !sync || fsync(fd_) == 0;
         good = close(fd_) == 0 && good;
         fd_ = -1;
         if (!good || renameat(dir_, tmp_.c_str(), dir_, name_.c_str()) != 0) return false;
         made_ = false;
+        if (syncFolder) {
+            const int folder = openat(dir_, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);   // dir_ is O_PATH
+            if (folder >= 0) {
+                (void)fsync(folder);
+                close(folder);
+            }
+        }
         return true;
     }
 
@@ -195,9 +215,9 @@ class NewFile {
 
 // The whole text as `path`. The folder must be there.
 inline bool replaceFile(const std::string& path, const std::string& text, mode_t mode, bool sync,
-                        const std::string& suffix = ".tmp") {
-    NewFile f(path, mode, suffix);
-    return f.ok() && f.write(text) && f.commit(sync);
+                        bool syncFolder = false) {
+    NewFile f(path, mode);
+    return f.ok() && f.write(text) && f.commit(sync, syncFolder);
 }
 
 inline bool copyFile(const std::string& src, const std::string& dst, mode_t mode = 0600) {

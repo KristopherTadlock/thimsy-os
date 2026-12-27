@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
@@ -40,7 +39,10 @@ class DoneScreen extends StatelessWidget {
                 key: const ValueKey('linux-done'),
                 icon: Icons.celebration,
                 title: l.allDone,
-                body: l.linuxDoneBody,
+                // A kept library is not formatted at the first boot.
+                body: s.cardRun.result?.data['games_adopted'] == true
+                    ? l.linuxAdoptedNote
+                    : l.linuxDoneBody,
                 color: Colors.green,
               )
           else
@@ -58,13 +60,35 @@ class DoneScreen extends StatelessWidget {
             body:
                 '${needsWindowsText(l, s.device)}\n\n${l.finishOnWindowsBody}',
           )
-        else
+        else ...[
           Notice(
             icon: Icons.celebration,
             title: l.allDone,
             body: l.allDoneBody,
             color: Colors.green,
           ),
+          // Before "Delete backups…" below: an older one may be the only
+          // backup that holds anything.
+          if (s.backupBlank) ...[
+            const SizedBox(height: 12),
+            Notice(
+              key: const ValueKey('backup-blank'),
+              icon: Icons.warning_amber_outlined,
+              title: l.backupBlankTitle,
+              body: l.backupBlankBody,
+              color: Theme.of(context).colorScheme.error,
+            ),
+          ],
+        ],
+        if (s.device?.linux == true && s.storageNotCopied > 0) ...[
+          const SizedBox(height: 12),
+          Notice(
+            key: const ValueKey('linux-done-incomplete'),
+            icon: Icons.warning_amber_outlined,
+            title: l.linuxStorageIncomplete('${s.storageNotCopied}'),
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ],
         const SizedBox(height: 16),
         if (job != null) SelectableText(job, textDirection: TextDirection.ltr),
         const SizedBox(height: 12),
@@ -72,7 +96,8 @@ class DoneScreen extends StatelessWidget {
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: FilledButton.icon(
-              onPressed: () => launchUrl(Uri.directory(job)),
+              onPressed: () =>
+                  tryOrSay(context, l.openFailed(job), () => openFolder(job)),
               icon: const Icon(Icons.folder_open),
               label: Text(l.openJobFolder),
             ),

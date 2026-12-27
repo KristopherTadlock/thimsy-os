@@ -20,6 +20,10 @@
 //     result is still published under its own id, which Nano no longer waits for) and the new one
 //     starts when it has gone. Nano's launcher sends one at a time anyway; this covers a Nano that
 //     restarted mid-compile.
+//   - A kill that does not take: a shaderc waiting in the kernel for a failing drive or a share that
+//     does not answer dies only when that wait ends. kKillWaitMs after the kill its job gets its
+//     result all the same and the next one may start, in the second cgroup name while the first is
+//     held. With kStuckMax such processes left, a job is answered not_started at once.
 //   - Limits (4.10): its own cgroup /sys/fs/cgroup/thimsy/shaderc with memory.max 256 MiB (128 MiB
 //     on a device with 1.5 GiB of RAM or less) and memory.swap.max 0; without the memory
 //     controller, its RSS is looked at every second instead and it is killed past the same limit
@@ -55,8 +59,9 @@ std::unique_ptr<Module> makeShaderCompileModule();
 
 namespace shadercompile {
 
-// The helper cgroup's name under /sys/fs/cgroup/thimsy.
-constexpr const char kCgroupName[] = "shaderc";
+// The helper cgroup's names under /sys/fs/cgroup/thimsy: the second is for a compile that starts
+// while a killed one still holds the first (kStuckMax).
+constexpr const char* kCgroupNames[] = {"shaderc", "shaderc-2"};
 // Nano's user (OA-27; core/Accounts.h), as Syncthing's.
 using session::kNanoGid;
 using session::kNanoUid;
@@ -77,7 +82,8 @@ long rssKbOf(const std::string& statusText);
 class ShaderCompileIo {
  public:
     virtual ~ShaderCompileIo() = default;
-    // The run folder (Nano's once OA-27's switch is on). False with *err when it cannot be made.
+    // Kills a compile that an earlier session left (one that crashed), and makes the run folder
+    // (Nano's once OA-27's switch is on). False with *err when the folder cannot be made.
     virtual bool prepare(std::string* err) = 0;
     // The job file's text, not through a link; false when it cannot be read.
     virtual bool readJob(std::string* text) = 0;
@@ -108,6 +114,8 @@ std::unique_ptr<ShaderCompileIo> makeShaderCompileIo(Context& ctx);
 class ShaderCompileModule : public Module {
  public:
     static constexpr Ms kTickMs = 1000;
+    static constexpr Ms kKillWaitMs = 5000;   // for a killed shaderc to go, before its job ends without it
+    static constexpr int kStuckMax = 2;       // killed ones still there: no compile starts beside them
 
     // io: nullptr makes the device's (or the fake hardware's) at start; tests give their own.
     explicit ShaderCompileModule(std::unique_ptr<ShaderCompileIo> io = nullptr);
@@ -129,7 +137,9 @@ class ShaderCompileModule : public Module {
     enum Timer { kTick = 1 };
 
     void begin(Context& ctx, const shade::CompileJob& job, unsigned long id);
+    void sendKill(Context& ctx);
     void ended(Context& ctx, pid_t pid, int waitStatus);
+    void finish(Context& ctx, const shade::CompileEnd& end);
     void publish(Context& ctx, unsigned long id, const shade::CompileEnd& end);
 
     std::unique_ptr<ShaderCompileIo> io_;
@@ -143,6 +153,8 @@ class ShaderCompileModule : public Module {
     bool idle_ = false;
     shade::Ended killedFor_ = shade::Ended::Exited;
     bool killSent_ = false;
+    Ms killedAt_ = 0;
+    int stuck_ = 0;              // killed, given up on (kKillWaitMs), and not gone yet
     // The job that replaces the running one, started when it has gone.
     bool haveNext_ = false;
     shade::CompileJob next_;

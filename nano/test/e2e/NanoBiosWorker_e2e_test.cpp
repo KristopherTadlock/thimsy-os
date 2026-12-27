@@ -632,11 +632,13 @@ protected:
   // A stand-in for a real Saturn BIOS image: the catalogue knows it by name and a synthetic SHA-1.
   std::string fake(const char* name, unsigned seed) {
     const std::string data = pattern(524288, seed);
+    const size_t known = sha.size();
     for (auto& f : catalog)
       if (!strcmp(f.name, name) && !strcmp(f.row, "saturn")) {
         sha.push_back(sha1Hex(data.data(), data.size()));   // reserved room: catalog keeps pointing into sha
         f.sha1 = sha.back().c_str();
       }
+    EXPECT_EQ(known + 1, sha.size()) << "the catalogue has no Saturn file " << name;
     put(folder + "/" + name, data);
     return data;
   }
@@ -1079,11 +1081,13 @@ protected:
   }
   std::string fake(const char* name, unsigned seed) {
     const std::string data = pattern(524288, seed);
+    const size_t known = sha.size();
     for (auto& f : catalog)
       if (!strcmp(f.name, name) && !strcmp(f.row, "saturn")) {
         sha.push_back(sha1Hex(data.data(), data.size()));   // reserved room: catalog keeps pointing into sha
         f.sha1 = sha.back().c_str();
       }
+    EXPECT_EQ(known + 1, sha.size()) << "the catalogue has no Saturn file " << name;
     put(folder + "/" + name, data);
     return data;
   }
@@ -1158,11 +1162,13 @@ namespace {
 // A 64DD IPL stand-in: the catalogue knows it by its size and a synthetic SHA-1.
 std::string fake64dd(std::vector<File>* catalog, std::vector<std::string>* sha, const std::string& folder) {
   const std::string data = pattern(4194304, 51);
+  const size_t known = sha->size();
   for (auto& f : *catalog)
     if (!strcmp(f.row, "64dd") && !strcmp(f.name, "64DD_IPL.bin")) {
       sha->push_back(sha1Hex(data.data(), data.size()));   // reserved room: the catalogue keeps pointing into sha
       f.sha1 = sha->back().c_str();
     }
+  EXPECT_EQ(known + 1, sha->size()) << "the catalogue has no 64DD_IPL.bin";
   put(folder + "/64dd/ipl.n64", data);
   return data;
 }
@@ -1225,4 +1231,609 @@ TEST_F(BiosE2e, Joey64sSlotUsesTheLayoutsFolder) {
   EXPECT_FALSE(exists(root + joey + "/IPL_JPN.n64")) << report;
   EXPECT_FALSE(hasLine(p, "Joey64 has no folder")) << report;
   EXPECT_FALSE(hasLine(p, "Joey64 not installed")) << report;
+}
+
+// ---- PR 160 round six: settings that cannot be read, a layout's folders, a dashboard cut short ----
+
+namespace {
+
+// A settings file that is there but is never read (appFileRead takes less than 64 MiB): a sparse one.
+void unreadable(const std::string& p) {
+  put(p, "the user's settings");
+  ASSERT_EQ(0, truncate(p.c_str(), 64ll << 20)) << p;
+}
+
+// Still the file unreadable() made: its size and its first bytes.
+bool untouched(const std::string& p) {
+  struct stat st;
+  if (lstat(p.c_str(), &st) != 0 || st.st_size != (off_t)(64ll << 20)) return false;
+  char head[19] = {};
+  const int fd = open(p.c_str(), O_RDONLY);
+  const bool ok = fd >= 0 && read(fd, head, sizeof(head)) == (ssize_t)sizeof(head);
+  if (fd >= 0) close(fd);
+  return ok && !memcmp(head, "the user's settings", sizeof(head));
+}
+
+}  // namespace
+
+// A settings file that is there but cannot be read is never replaced by one holding a single setting.
+TEST_F(BiosE2e, ASettingsFileThatCannotBeReadIsLeftAsItIs) {
+  const std::string armsx2 = root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
+  const std::string scummvm = root + "/data/data/org.scummvm.scummvm/files/scummvm.ini";
+  unreadable(armsx2);
+  unreadable(scummvm);
+  const InstallProgress p = install();
+  EXPECT_EQ(ps2, get(armsx2Bios + "/my-ps2.bin")) << allLines(p);   // the BIOS itself goes in
+  EXPECT_TRUE(untouched(armsx2)) << allLines(p);
+  EXPECT_TRUE(untouched(scummvm)) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "ARMSX2 uses")) << allLines(p);
+}
+
+// SharedPreferences' backup stands for the file: one that cannot be read keeps both.
+TEST_F(BiosE2e, ABackupThatCannotBeReadKeepsTheSettings) {
+  const std::string armsx2 = root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
+  const std::string was = get(armsx2);
+  unreadable(armsx2 + ".bak");
+  const InstallProgress p = install();
+  EXPECT_EQ(was, get(armsx2)) << allLines(p);
+  EXPECT_TRUE(untouched(armsx2 + ".bak")) << allLines(p);
+}
+
+// ARMSX2 saves the user's choice as it is stopped: read again after the stop, and kept.
+TEST_F(BiosE2e, AChoiceSavedAsTheAppStopsIsKept) {
+  const std::string armsx2 = root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
+  put(armsx2Bios + "/mine.bin", "mine");
+  const std::string chosen = "<map>\n    <string name=\"bios\">/storage/emulated/0/Android/data/com.armsx2/files/bios/mine.bin</string>\n</map>\n";
+  env.run = [&](const std::vector<std::string>& args, std::string*, int) {
+    if (args.size() == 3 && args[1] == "force-stop" && args[2] == "com.armsx2") put(armsx2, chosen);
+    return 0;
+  };
+  const InstallProgress p = install();
+  EXPECT_EQ(chosen, get(armsx2)) << allLines(p);
+}
+
+TEST_F(SaturnE2e, SettingsThatCannotBeReadAreLeftAsTheyAre) {
+  fake("mpr-17933.bin", 61);
+  unreadable(prefsPath);
+  const InstallProgress p = install();
+  EXPECT_TRUE(exists(bios + "/mpr-17933.bin")) << allLines(p);
+  EXPECT_TRUE(untouched(prefsPath)) << allLines(p);
+}
+
+TEST_F(SaturnLinuxE2e, SettingsThatCannotBeReadAreLeftAsTheyAre) {
+  fake("mpr-17933.bin", 62);
+  mkdirs(bios);
+  unreadable(ini);
+  const InstallProgress p = install();
+  EXPECT_TRUE(exists(bios + "/mpr-17933.bin")) << allLines(p);
+  EXPECT_TRUE(untouched(ini)) << allLines(p);
+}
+
+// After a cancel no setting is written; the next install, which finds the file there, writes it.
+TEST_F(SaturnE2e, ACancelWritesNoSettingAndTheNextInstallDoes) {
+  fake("mpr-17933.bin", 63);
+  mkdirs(bios);
+  put(bios + "/mpr-17933.bin", get(folder + "/mpr-17933.bin"));
+  env.wakeThrottled = [&]() {
+    std::lock_guard<std::mutex> lk(shared.mu);
+    if (shared.progress.scanned == shared.progress.total) shared.cancel = true;   // every file recognised
+  };
+  install();
+  EXPECT_FALSE(exists(prefsPath));
+  env.wakeThrottled = nullptr;
+  install();
+  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_selected\">mpr-17933.bin</string>")) << prefs();
+}
+
+// Linux: the N64 emulator's definition answers to M64Plus FZ's name and names no BIOS folder. Its slot is
+// skipped; the 64DD IPL never goes to Android's folder, which no program there reads.
+TEST_F(BiosE2e, ALayoutThatFixesNoFolderGetsNothingInAndroidsPlaces) {
+  mkdirs(root + "/storage/.config/thimsy");
+  env.layout.packagesList = "";
+  env.layout.installed = [](const std::string& pkg) { return pkg == "org.mupen64plusae.v3.fzurita"; };
+  env.layout.slotDirs.clear();
+  env.layout.allowedRoots = {"/storage"};
+  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
+  mkdirs(media + "/Android/data/org.mupen64plusae.v3.fzurita/files");
+  fake64dd(&catalog, &sha, folder);
+  const InstallProgress p = install();
+  std::vector<std::string> made;
+  findNamed(media + "/Android/data/org.mupen64plusae.v3.fzurita/files", "", &made);   // any name
+  EXPECT_TRUE(made.empty()) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "has no folder set up yet")) << allLines(p);
+  EXPECT_EQ("<map />\n", get(root + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml"));
+}
+
+// A dashboard with a file that cannot be taken (its folders deeper than eight) is not complete: its other
+// files go in, its xboxdash.xbe does not, and the report says it could not be installed.
+TEST_F(GcXboxE2e, ADashboardWithAPartThatCannotBeTakenHasNoXbe) {
+  put(folder + "/C/xboxdash.xbe", "xbe");
+  put(folder + "/C/xboxdashdata.185ead00/default.xip", "xip");
+  put(folder + "/C/xboxdashdata.185ead00/a/b/c/d/e/f/g/h/deep.xip", "deep");
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_EQ("xip", get(cdrive + "/xboxdashdata.185ead00/default.xip")) << report;
+  EXPECT_FALSE(exists(cdrive + "/xboxdash.xbe")) << report;
+  EXPECT_TRUE(hasLine(p, "Xbox: C (xboxdash.xbe) could not be installed")) << report;
+}
+
+// A reinstall whose copy fails (a card pulled out; here a file in the folder's place) stays pending for the
+// next start, which finishes it.
+TEST_F(GcXboxE2e, AReinstallWhoseCopyFailsStaysPending) {
+  install();
+  ASSERT_EQ(lynx, get(raSystem + "/lynxboot.img"));
+  removeTree(raSystem);
+  put(raSystem, "in the way");
+  put(root + kReinstallMarker, "");
+  install(true);
+  EXPECT_TRUE(exists(root + kReinstallMarker));
+  unlink(raSystem.c_str());
+  install(true);
+  EXPECT_EQ(lynx, get(raSystem + "/lynxboot.img"));
+  EXPECT_FALSE(exists(root + kReinstallMarker));
+}
+
+// Files known by name alone (here PSP fonts): an empty one is not taken, so it never keeps the real one out,
+// and of several of one name the largest is.
+TEST_F(BiosE2e, AnEmptyOrShorterFileDoesNotTakeTheRealOnesPlace) {
+  const std::string font = "/storage/X/PSP/flash0/font";
+  mkdirs(root + "/storage/.config/thimsy");
+  env.layout.packagesList = "";
+  env.layout.installed = [](const std::string& pkg) { return pkg == "org.ppsspp.ppsspp"; };
+  env.layout.slotDirs = {{"ppsspp_font", font}};
+  env.layout.allowedRoots = {"/storage"};
+  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
+  put(folder + "/a/ltn0.pgf", "");
+  put(folder + "/b/ltn0.pgf", pattern(900, 40));
+  put(folder + "/c/ltn0.pgf", pattern(4000, 41));
+  put(folder + "/a/ltn1.pgf", "");
+  const InstallProgress p = install();
+  EXPECT_EQ(pattern(4000, 41), get(root + font + "/ltn0.pgf")) << allLines(p);
+  EXPECT_FALSE(exists(root + font + "/ltn1.pgf")) << allLines(p);
+  EXPECT_EQ(0, p.conflicts) << allLines(p);
+}
+
+// A PS Vita package that broke off as it was downloaded is said, and Vita3K (which would install what there
+// is of it) is not started.
+TEST_F(BiosE2e, APsVitaPackageCutShortIsNotGivenToVita3K) {
+  const std::string list = root + "/data/system/packages.list";
+  put(list, get(list) + "org.vita3k.emulator 10110 0 /data/user/0/org.vita3k.emulator default:targetSdkVersion=34 3003\n");
+  unlink((folder + "/PSP2UPDAT.PUP").c_str());
+  std::string pup(3 << 19, '\0');
+  memcpy(&pup[0], "SCEUF", 5);
+  pup[0x12] = 0x65; pup[0x13] = 0x03;   // 3.65
+  pup[0x18] = 1;                        // one part
+  pup[0x89] = 0x01;                     // at 0x100
+  pup[0x93] = 0x07;                     // of 112 MB
+  put(folder + "/PSVUPDAT.PUP", pup);
+  const InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "PSVUPDAT.PUP (3.65) could not be installed")) << allLines(p);
+  for (const auto& c : rec.calls)
+    for (const auto& a : c) EXPECT_EQ(std::string::npos, a.find("vita3k")) << a;
+}
+
+// ---- PR 160 round nine: an emulator left open behind the home (Env::keptOpen) ----
+
+// Its game may not be saved: it is neither stopped nor given a setting, and the report says so. The BIOS
+// goes in, and the next install, with it closed, makes the setting.
+TEST_F(BiosE2e, AnOpenEmulatorIsLeftAloneAndSetUpByTheNextInstall) {
+  const std::string armsx2 = root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml", was = get(armsx2);
+  env.keptOpen = [](const std::string& pkg) { return pkg == "com.armsx2"; };
+  InstallProgress p = install();
+  EXPECT_EQ(ps2, get(armsx2Bios + "/my-ps2.bin")) << allLines(p);
+  EXPECT_EQ(was, get(armsx2)) << allLines(p);
+  EXPECT_EQ((std::set<std::string>{"org.scummvm.scummvm"}), rec.forceStopped());   // the others as before
+  EXPECT_TRUE(hasLine(p, "ARMSX2 is still open, so it was not set up.")) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "ScummVM is still open")) << allLines(p);
+
+  env.keptOpen = [](const std::string&) { return false; };
+  p = install();
+  EXPECT_NE(std::string::npos, get(armsx2).find("files/bios/my-ps2.bin</string>")) << allLines(p);
+  EXPECT_EQ(1u, rec.forceStopped().count("com.armsx2"));
+  EXPECT_FALSE(hasLine(p, "still open")) << allLines(p);
+}
+
+TEST_F(BiosE2e, AnOpenScummVmOrM64PlusFzIsLeftAlone) {
+  const std::string ini = root + "/data/data/org.scummvm.scummvm/files/scummvm.ini", iniWas = get(ini);
+  const std::string mupen = root + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml";
+  mkdirs(media + "/Android/data/org.mupen64plusae.v3.fzurita/files");
+  fake64dd(&catalog, &sha, folder);
+  env.keptOpen = [](const std::string& pkg) { return pkg != "com.armsx2"; };
+  InstallProgress p = install();
+  EXPECT_EQ(iniWas, get(ini)) << allLines(p);
+  EXPECT_EQ("<map />\n", get(mupen)) << allLines(p);
+  EXPECT_EQ((std::set<std::string>{"com.armsx2"}), rec.forceStopped());
+  EXPECT_TRUE(hasLine(p, "ScummVM is still open")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "M64Plus FZ is still open")) << allLines(p);
+
+  env.keptOpen = nullptr;
+  p = install();
+  EXPECT_NE(std::string::npos, get(ini).find("extrapath=")) << allLines(p);
+  EXPECT_NE(std::string::npos, get(mupen).find("japanIdlPath64dd")) << allLines(p);
+}
+
+// Once its setting is made, an emulator is not stopped again by another install, and one that is open is not
+// said to be not set up.
+TEST_F(BiosE2e, AnEmulatorThatIsSetUpIsNotStoppedAgain) {
+  install();
+  rec.calls.clear();
+  env.keptOpen = [](const std::string&) { return true; };
+  const InstallProgress p = install();
+  EXPECT_EQ(std::set<std::string>(), rec.forceStopped()) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "still open")) << allLines(p);
+}
+
+TEST_F(SaturnE2e, AnOpenYabaSanshiro2IsLeftAlone) {
+  const std::string eur = fake("mpr-17933.bin", 64);
+  env.keptOpen = [](const std::string& pkg) { return pkg == "org.devmiyax.yabasanshioro2"; };
+  const InstallProgress p = install();
+  EXPECT_EQ(eur, get(bios + "/mpr-17933.bin")) << allLines(p);
+  EXPECT_FALSE(exists(prefsPath)) << allLines(p);
+  EXPECT_EQ(0u, rec.forceStopped().count("org.devmiyax.yabasanshioro2"));
+  EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 is still open")) << allLines(p);
+}
+
+// Linux: a parked program would write its settings over this one as it closes.
+TEST_F(SaturnLinuxE2e, AParkedYabaSanshiro2KeepsItsSettingsFile) {
+  fake("mpr-17933.bin", 65);
+  mkdirs(bios);
+  put(ini, "filter=7\n");
+  env.keptOpen = [](const std::string& pkg) { return pkg == "org.devmiyax.yabasanshioro2"; };
+  InstallProgress p = install();
+  EXPECT_EQ("filter=7\n", get(ini)) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 is still open")) << allLines(p);
+  env.keptOpen = nullptr;
+  p = install();
+  EXPECT_NE(std::string::npos, get(ini).find("bios=mpr-17933.bin")) << allLines(p);
+}
+
+// Vita3K installs its firmware itself, so an open one is not restarted for it.
+TEST_F(BiosE2e, AnOpenVita3kIsNotRestarted) {
+  put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
+      "org.vita3k.emulator 10112 0 /data/user/0/org.vita3k.emulator default 3003\n");
+  mkdirs(root + "/data/data/org.vita3k.emulator");
+  mkdirs(media + "/Android/data/org.vita3k.emulator/files");
+  env.keptOpen = [](const std::string& pkg) { return pkg == "org.vita3k.emulator"; };
+  const InstallProgress p = install();
+  for (const auto& c : rec.calls)
+    for (const auto& a : c) EXPECT_EQ(std::string::npos, a.find("vita3k")) << a;
+  EXPECT_FALSE(exists(root + "/data/data/org.vita3k.emulator/shared_prefs")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "Vita3K is still open")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "could not be installed")) << allLines(p);
+}
+
+// A reinstall after a move that found an emulator open stays pending: the next start sets it.
+TEST_F(BiosE2e, AReinstallThatFoundAnEmulatorOpenStaysPending) {
+  env.keptOpen = [](const std::string& pkg) { return pkg == "com.armsx2"; };
+  install();
+  put(root + kReinstallMarker, "");
+  install(true);
+  EXPECT_TRUE(exists(root + kReinstallMarker));
+  env.keptOpen = nullptr;
+  install(true);
+  EXPECT_FALSE(exists(root + kReinstallMarker));
+  EXPECT_NE(std::string::npos, get(root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml").find("my-ps2.bin"));
+}
+
+// ---- PR 160 round nine: the settings each emulator keeps, two drives, a dashboard zip made to do harm ----
+
+namespace {
+
+const char kArmsx2Xml[] = "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
+const char kMupenXml[] =
+    "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml";
+
+// SharedPreferences text with one string set.
+std::string prefsWith(const std::string& name, const std::string& value) {
+  return "<map>\n    <string name=\"" + name + "\">" + value + "</string>\n</map>\n";
+}
+
+mode_t modeOf(const std::string& p) {
+  struct stat st;
+  return lstat(p.c_str(), &st) == 0 ? (st.st_mode & 0777) : 0;
+}
+
+}  // namespace
+
+// The PS2 BIOS the user chose stays while its file is there, and so does a choice that is no plain path; one
+// whose file is gone is replaced.
+TEST_F(BiosE2e, Armsx2sChosenBiosIsKeptUnlessItsFileIsGone) {
+  const std::string mine = prefsWith("bios", "/storage/emulated/0/Android/data/com.armsx2/files/bios/mine.bin");
+  const std::string uri = prefsWith("bios", "content://com.android.externalstorage.documents/document/primary%3Amine.bin");
+  put(armsx2Bios + "/mine.bin", "mine");
+  put(root + kArmsx2Xml, mine);
+  InstallProgress p = install();
+  EXPECT_TRUE(exists(armsx2Bios + "/my-ps2.bin")) << allLines(p);   // there for when it is wanted
+  EXPECT_EQ(mine, get(root + kArmsx2Xml)) << allLines(p);
+  put(root + kArmsx2Xml, uri);
+  p = install();
+  EXPECT_EQ(uri, get(root + kArmsx2Xml)) << allLines(p);
+  EXPECT_EQ(0u, rec.forceStopped().count("com.armsx2"));
+  EXPECT_FALSE(hasLine(p, "ARMSX2 uses")) << allLines(p);
+
+  put(root + kArmsx2Xml, mine);
+  unlink((armsx2Bios + "/mine.bin").c_str());
+  p = install();
+  EXPECT_NE(std::string::npos, get(root + kArmsx2Xml).find("files/bios/my-ps2.bin</string>")) << allLines(p);
+}
+
+// Of two PS2 BIOSes ARMSX2 is set to the one of the device's region, not to the first found.
+TEST_F(BiosE2e, Armsx2TakesTheBiosOfTheDevicesRegion) {
+  env.region = REGION_USA;
+  put(folder + "/us-ps2.bin", ps2Image("0160AC20020207"));   // found after my-ps2.bin, a European one
+  const InstallProgress p = install();
+  EXPECT_TRUE(exists(armsx2Bios + "/my-ps2.bin")) << allLines(p);
+  EXPECT_NE(std::string::npos, get(root + kArmsx2Xml).find("files/bios/us-ps2.bin</string>")) << get(root + kArmsx2Xml);
+}
+
+TEST_F(BiosE2e, M64PlusFzIsToldItsIplAndAChosenOneIsKept) {
+  fake64dd(&catalog, &sha, folder);
+  InstallProgress p = install();
+  const std::string files = "/Android/data/org.mupen64plusae.v3.fzurita/files/64DD_IPL.bin";
+  EXPECT_TRUE(exists(media + files)) << allLines(p);
+  EXPECT_EQ(prefsWith("japanIdlPath64dd", "file:///storage/emulated/0" + files), get(root + kMupenXml)) << allLines(p);
+  const std::string mine = prefsWith("japanIdlPath64dd", "file:///storage/emulated/0/mine.n64");
+  put(root + kMupenXml, mine);
+  rec.calls.clear();
+  p = install();
+  EXPECT_EQ(mine, get(root + kMupenXml)) << allLines(p);
+  EXPECT_EQ(0u, rec.forceStopped().count("org.mupen64plusae.v3.fzurita"));
+}
+
+// An extra folder the user set in ScummVM gets the files and stays set.
+TEST_F(BiosE2e, ScummVmsOwnExtraFolderIsUsedAndKept) {
+  const std::string ini = root + "/data/data/org.scummvm.scummvm/files/scummvm.ini";
+  const std::string text = "[scummvm]\nextrapath=/storage/emulated/0/MyExtra\n";
+  mkdirs(media + "/MyExtra");
+  put(ini, text);
+  const InstallProgress p = install();
+  EXPECT_TRUE(exists(media + "/MyExtra/MT32_CONTROL.ROM")) << allLines(p);
+  EXPECT_FALSE(exists(scummExtra)) << allLines(p);
+  EXPECT_EQ(text, get(ini)) << allLines(p);
+}
+
+// Linux: the extra folder the first install set (/storage/.local/share/...) is a real path, not a card's name,
+// so the next install and a reinstall find it again.
+TEST_F(BiosE2e, ScummVmsFolderOnLinuxIsFoundAgain) {
+  const std::string extra = "/storage/.local/share/scummvm/extra";
+  mkdirs(root + "/storage/.config/thimsy");
+  env.layout.packagesList = "";
+  env.layout.installed = [](const std::string& pkg) { return pkg == "org.scummvm.scummvm"; };
+  env.layout.allowedRoots = {"/storage"};
+  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
+  env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
+  env.layout.scummvmExtraDefault = extra;
+  InstallProgress p = install();
+  EXPECT_TRUE(exists(root + extra + "/MT32_CONTROL.ROM")) << allLines(p);
+  EXPECT_EQ("[scummvm]\nextrapath=" + extra + "\n", get(root + "/storage/.config/scummvm/scummvm.ini")) << allLines(p);
+  unlink((root + extra + "/MT32_CONTROL.ROM").c_str());
+  p = install();
+  EXPECT_TRUE(exists(root + extra + "/MT32_CONTROL.ROM")) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "has no folder set up yet")) << allLines(p);
+}
+
+// Setup installs before any emulator was started: no retroarch.cfg, no app settings, no folders of theirs.
+TEST_F(BiosE2e, EmulatorsNeverStartedGetTheirFilesAndSettings) {
+  unlink(raCfg.c_str());
+  removeTree(media + "/Android/data/com.armsx2");
+  removeTree(root + "/data/data/com.armsx2/shared_prefs");
+  removeTree(root + "/data/data/org.scummvm.scummvm/files");
+  const InstallProgress p = install();
+  EXPECT_EQ(lynx, get(raSystem + "/lynxboot.img")) << allLines(p);   // RetroArch's default system folder
+  EXPECT_EQ(ps2, get(armsx2Bios + "/my-ps2.bin")) << allLines(p);
+  EXPECT_NE(std::string::npos, get(root + kArmsx2Xml).find("files/bios/my-ps2.bin</string>")) << allLines(p);
+  EXPECT_TRUE(exists(scummExtra + "/MT32_CONTROL.ROM")) << allLines(p);
+  EXPECT_EQ("[scummvm]\nextrapath=/data/data/org.scummvm.scummvm/files/extra\n",
+            get(root + "/data/data/org.scummvm.scummvm/files/scummvm.ini")) << allLines(p);
+}
+
+// What the report says and counts, and that the screen is woken for it; a second install finds it all there and
+// adds nothing to the manifest.
+TEST_F(BiosE2e, TheCountsAreExactAndASecondInstallChangesNothing) {
+  int woken = 0;
+  env.wake = [&]() {
+    std::lock_guard<std::mutex> lk(shared.mu);
+    if (shared.progress.done && !shared.progress.running) woken++;   // the report is there when it wakes
+  };
+  // lynx, coleco, the DS firmware, the PS2 BIOS and its .nvm, MT32_CONTROL.ROM
+  InstallProgress p = install();
+  EXPECT_EQ(1, woken);
+  EXPECT_EQ(6, p.installed) << allLines(p);
+  EXPECT_EQ(0, p.already) << allLines(p);
+  EXPECT_EQ(0, p.conflicts) << allLines(p);
+  EXPECT_EQ(0, p.unknown) << allLines(p);
+  const std::string manifest = get(root + kManifestPath);
+  njson::Value m;
+  ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
+  const njson::Value* list = m.find("files");
+  ASSERT_TRUE(list && list->isArray());
+  EXPECT_EQ(6u, list->arr.size()) << manifest;
+
+  p = install();
+  EXPECT_EQ(0, p.installed) << allLines(p);
+  EXPECT_EQ(6, p.already) << allLines(p);
+  EXPECT_EQ(0, p.conflicts) << allLines(p);
+  EXPECT_EQ(manifest, get(root + kManifestPath));
+}
+
+// The emulators read what root wrote: the modes of files and folders in an app's external folder, in its data
+// folder and on shared storage (the owners need root); a rewritten settings file keeps its own.
+TEST_F(BiosE2e, WhatIsInstalledCanBeReadByItsEmulator) {
+  chmod((root + kArmsx2Xml).c_str(), 0640);
+  const InstallProgress p = install();
+  EXPECT_EQ((mode_t)0660, modeOf(armsx2Bios + "/my-ps2.bin")) << allLines(p);
+  EXPECT_EQ((mode_t)0770, modeOf(armsx2Bios)) << allLines(p);
+  EXPECT_EQ((mode_t)0660, modeOf(seedless + "/nds_firmware.bin")) << allLines(p);
+  EXPECT_EQ((mode_t)0771, modeOf(seedless)) << allLines(p);
+  EXPECT_EQ(modeOf(media), modeOf(raSystem)) << allLines(p);
+  EXPECT_EQ((mode_t)(modeOf(media) & 0666), modeOf(raSystem + "/lynxboot.img")) << allLines(p);
+  EXPECT_NE(std::string::npos, get(root + kArmsx2Xml).find("my-ps2.bin")) << allLines(p);
+  EXPECT_EQ((mode_t)0640, modeOf(root + kArmsx2Xml)) << allLines(p);
+}
+
+// The ROMs dumped with a PS2 BIOS go beside it; those of another BIOS do not.
+TEST_F(BiosE2e, APs2BiosBringsItsOwnCompanions) {
+  for (const char* ext : {".mec", ".rom1", ".rom2", ".erom"}) put(folder + "/my-ps2" + ext, std::string("my") + ext);
+  put(folder + "/other.nvm", "other");
+  const InstallProgress p = install();
+  for (const char* ext : {".mec", ".rom1", ".rom2", ".erom"})
+    EXPECT_EQ(std::string("my") + ext, get(armsx2Bios + "/my-ps2" + ext)) << allLines(p);
+  EXPECT_FALSE(exists(armsx2Bios + "/other.nvm")) << allLines(p);
+}
+
+// RetroArch's system folder on the card, everything else on internal storage: a full card is named, and what
+// goes to internal storage still does; with room on the card the next install adds the rest.
+TEST_F(BiosE2e, AFullCardKeepsNothingFromInternalStorage) {
+  put(raCfg, "system_directory = \"/storage/TEST-0001/RetroArch/system\"\n");
+  auto onCard = [this](const std::string& p) { return p.compare(0, card.size(), card) == 0; };
+  uint64_t cardFree = 1 << 20;   // less than the 8 MB kept free
+  env.device = [&](const std::string& p) { return (dev_t)(onCard(p) ? 2 : 1); };
+  env.freeSpace = [&](const std::string& p, uint64_t* bsize, uint64_t* avail) {
+    *bsize = 4096;
+    *avail = onCard(p) ? cardFree : 1ull << 34;
+    return true;
+  };
+  InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "Not enough space on microSD card")) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "Not enough space on Internal storage")) << allLines(p);
+  EXPECT_FALSE(exists(card + "/RetroArch/system/lynxboot.img")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "lynxboot.img could not be installed")) << allLines(p);
+  EXPECT_EQ(ps2, get(armsx2Bios + "/my-ps2.bin")) << allLines(p);
+  EXPECT_EQ(4, p.installed) << allLines(p);
+
+  cardFree = 1ull << 34;
+  p = install();
+  EXPECT_EQ(lynx, get(card + "/RetroArch/system/lynxboot.img")) << allLines(p);
+  EXPECT_EQ(2, p.installed) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "Not enough space")) << allLines(p);
+}
+
+// After a move of the emulators' files to a card with no room left: tried again at the next start.
+TEST_F(BiosE2e, AReinstallWithoutRoomStaysPending) {
+  put(raCfg, "system_directory = \"/storage/TEST-0001/RetroArch/system\"\n");
+  auto onCard = [this](const std::string& p) { return p.compare(0, card.size(), card) == 0; };
+  uint64_t cardFree = 1ull << 34;
+  env.device = [&](const std::string& p) { return (dev_t)(onCard(p) ? 2 : 1); };
+  env.freeSpace = [&](const std::string& p, uint64_t* bsize, uint64_t* avail) {
+    *bsize = 4096;
+    *avail = onCard(p) ? cardFree : 1ull << 34;
+    return true;
+  };
+  install();
+  const std::string there = card + "/RetroArch/system/lynxboot.img";
+  ASSERT_EQ(lynx, get(there));
+  ASSERT_EQ(0, unlink(there.c_str()));
+  put(root + kReinstallMarker, "");
+  cardFree = 1 << 20;   // less than the 8 MB kept free
+  install(true);
+  EXPECT_FALSE(exists(there));
+  EXPECT_TRUE(exists(root + kReinstallMarker));
+
+  cardFree = 1ull << 34;
+  install(true);
+  EXPECT_EQ(lynx, get(there));
+  EXPECT_FALSE(exists(root + kReinstallMarker));
+}
+
+// Linux: the card is /storage/<id>, and is called the microSD card there too.
+TEST_F(BiosE2e, AFullCardIsNamedOnLinux) {
+  mkdirs(root + "/storage/.config/thimsy");
+  mkdirs(root + "/storage/X");
+  env.layout.packagesList = "";
+  env.layout.installed = [](const std::string& pkg) { return pkg == "com.retroarch.aarch64"; };
+  env.layout.slotDirs = {{"retroarch", "/storage/X/emulator_config/retroarch/system"}};
+  env.layout.allowedRoots = {"/storage"};
+  env.layout.cardRoot = "/storage/X";
+  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
+  env.freeSpace = [](const std::string&, uint64_t* bsize, uint64_t* avail) {
+    *bsize = 4096;
+    *avail = 1 << 20;
+    return true;
+  };
+  const InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "Not enough space on microSD card")) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "Internal storage")) << allLines(p);
+}
+
+// Members of a dashboard zip that point outside it are left out, whatever their slashes; the rest goes in.
+TEST_F(GcXboxE2e, ADashboardZipCannotWriteOutsideTheCDrive) {
+  put(folder + "/dash.zip", zipOf({{"C/xboxdash.xbe", "xbe"},
+                                   {"C/xboxdashdata.185ead00/default.xip", "xip"},
+                                   {"C/../../../../../../../outside/evil1.bin", "evil"},
+                                   {"C/fonts/../../evil2.bin", "evil"},
+                                   {"C\\..\\evil3.bin", "evil"}}));
+  const InstallProgress p = install();
+  std::vector<std::string> evil;
+  findNamed(root, "evil", &evil);
+  EXPECT_TRUE(evil.empty()) << evil[0];
+  EXPECT_EQ("xip", get(cdrive + "/xboxdashdata.185ead00/default.xip")) << allLines(p);
+  EXPECT_EQ("xbe", get(cdrive + "/xboxdash.xbe")) << allLines(p);
+}
+
+// A zip can hold xboxdash.xbe twice, in two spellings: the second would go in before the dashboard's other files,
+// and a cancelled install would leave C: with an xbe and no data.
+TEST_F(GcXboxE2e, ADashboardZipWithTwoXbesInstallsOneLast) {
+  put(folder + "/dash.zip", zipOf({{"C/xboxdash.xbe", "xbe"},
+                                   {"C/XBOXDASH.XBE", "second"},
+                                   {"C/xboxdashdata.185ead00/a.xip", "a"},
+                                   {"C/xboxdashdata.185ead00/default.xip", "xip"}}));
+  env.wakeThrottled = [&]() {   // cancelled as its second file starts
+    std::lock_guard<std::mutex> lk(shared.mu);
+    if (shared.progress.current == "default.xip" && shared.progress.scanned == shared.progress.total) shared.cancel = true;
+  };
+  InstallProgress p = install();
+  EXPECT_EQ("a", get(cdrive + "/xboxdashdata.185ead00/a.xip")) << allLines(p);
+  EXPECT_FALSE(exists(cdrive + "/XBOXDASH.XBE")) << allLines(p);
+  EXPECT_FALSE(exists(cdrive + "/xboxdash.xbe")) << allLines(p);
+  env.wakeThrottled = nullptr;
+  p = install();
+  EXPECT_EQ("xbe", get(cdrive + "/xboxdash.xbe")) << allLines(p);
+  EXPECT_FALSE(exists(cdrive + "/XBOXDASH.XBE")) << allLines(p);
+}
+
+// Two dashboards are never mixed on C:.
+TEST_F(GcXboxE2e, OfTwoDashboardsOneIsInstalled) {
+  put(folder + "/a.zip", zipOf({{"xboxdash.xbe", "a"}, {"xboxdashdata.1/a.xip", "a"}}));
+  put(folder + "/b.zip", zipOf({{"xboxdash.xbe", "b"}, {"xboxdashdata.2/b.xip", "b"}}));
+  const InstallProgress p = install();
+  EXPECT_EQ("a", get(cdrive + "/xboxdash.xbe")) << allLines(p);
+  EXPECT_FALSE(exists(cdrive + "/xboxdashdata.2")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "Xbox: another dashboard (b.zip) was ignored")) << allLines(p);
+}
+
+// A reinstall with the card out stays pending, and the next start with the card in finishes it.
+TEST_F(GcXboxE2e, AReinstallWithTheCardOutStaysPending) {
+  const std::string cardGc = card + "/emulator_config/dolphin/GC";
+  mkdirs(cardGc);
+  ASSERT_EQ(0, symlink("/storage/TEST-0001/emulator_config/dolphin/GC", gc.c_str()));
+  const std::string ntsc = iplImage(false, 71);
+  put(folder + "/IPL.bin", ntsc);
+  install();
+  ASSERT_EQ(ntsc, get(cardGc + "/USA/IPL.bin"));
+  unlink((cardGc + "/USA/IPL.bin").c_str());
+  unlink(gc.c_str());
+  ASSERT_EQ(0, symlink("/storage/OTHER-0002/emulator_config/dolphin/GC", gc.c_str()));   // a card that is not in
+  put(root + kReinstallMarker, "");
+  install(true);
+  EXPECT_TRUE(exists(root + kReinstallMarker));
+  unlink(gc.c_str());
+  ASSERT_EQ(0, symlink("/storage/TEST-0001/emulator_config/dolphin/GC", gc.c_str()));
+  install(true);
+  EXPECT_EQ(ntsc, get(cardGc + "/USA/IPL.bin"));
+  EXPECT_FALSE(exists(root + kReinstallMarker));
+}
+
+// The same PS Vita package downloaded twice: only one is given to Vita3K, and the other is not called
+// "already installed" (here Vita3K is open, so none is).
+TEST_F(BiosE2e, ASecondCopyOfAVitaPackageIsNotCalledInstalled) {
+  put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
+      "org.vita3k.emulator 10112 0 /data/user/0/org.vita3k.emulator default 3003\n");
+  mkdirs(root + "/data/data/org.vita3k.emulator");
+  mkdirs(media + "/Android/data/org.vita3k.emulator/files");
+  put(folder + "/PSP2UPDAT (1).PUP", get(folder + "/PSP2UPDAT.PUP"));
+  env.keptOpen = [](const std::string& pkg) { return pkg == "org.vita3k.emulator"; };
+  const InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "could not be installed")) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "already installed")) << allLines(p);
+  EXPECT_EQ(0, p.already) << allLines(p);
 }

@@ -55,6 +55,17 @@ void fk_add_crtc(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh);
 void fk_add_plane(const fk_plane* p);
 /* Commits (TEST_ONLY or real) that put a framebuffer on this plane fail with EINVAL. */
 void fk_refuse_plane(uint32_t plane_id, int refuse);
+/* While on, commits (TEST_ONLY or real) and SetPlane that take the framebuffer off this plane fail with
+ * EINVAL. Removing the framebuffer still turns the plane off. */
+void fk_refuse_off(uint32_t plane_id, int refuse);
+/* A mode set, legacy or atomic, at this refresh (Hz) fails with EINVAL though the connector lists the
+ * mode; 0, as fk_reset leaves it, refuses none. */
+void fk_refuse_refresh(uint32_t vrefresh);
+/* After the next `after` DRM_IOCTL_MODE_CREATE_DUMB calls, count of them fail with ENOMEM (logged
+ * "no-dumb"), as they do with no contiguous memory left. */
+void fk_refuse_dumb(int after, int count);
+/* While on, ADDFB2 with a modifier other than linear fails with EINVAL. */
+void fk_refuse_modifiers(int on);
 /* Sets a plane's framebuffer as if an earlier commit had (a game's start state). */
 void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id);
 
@@ -62,7 +73,7 @@ int fk_cap_atomic(void); /* 1 when any open file has it (they are kept per file)
 int fk_cap_universal(void);
 uint32_t fk_plane_fb(uint32_t plane_id);
 uint32_t fk_plane_crtc(uint32_t plane_id);
-uint64_t fk_plane_prop(uint32_t plane_id, const char* name); /* the value an atomic commit set */
+uint64_t fk_plane_prop(uint32_t plane_id, const char* name); /* the value a commit or SetPlane set */
 /* Sets a plane's property as if a program before had left it so. */
 void fk_set_plane_prop(uint32_t plane_id, const char* name, uint64_t value);
 /* A live framebuffer's size: 1 with *w and *h set, 0 when fb_id names none. */
@@ -73,11 +84,16 @@ void fk_flip_busy(uint32_t crtc_id, int count);
 /* SetCrtc refuses (EINVAL) a mode whose viewport at x, y runs off its framebuffer, as the kernel
  * does; off by default (older scenarios set a larger mode over the game's last buffers). */
 void fk_check_viewport(int on);
-/* Keep Running's revoked lease (DECISIONS KEEPRUN-3): while set, a page flip, SetCrtc or atomic
- * commit on a descriptor that names the same open file as fd (fstat's device and inode) fails with
- * ENOENT, as a lessee's call fails once its lease is revoked, and is logged "revoked <op>". A new
- * file put at that descriptor's number works. fd -1 clears it; fk_reset does too. */
+/* Keep Running's revoked lease (DECISIONS KEEPRUN-3): from here on, a call that shows or sets something
+ * (a flip, SetCrtc, SetPlane, an atomic commit, a property set) on a descriptor that names the same
+ * file as fd (fstat's device and inode) fails with ENOENT, and a vblank wait with EINVAL, as a
+ * lessee's calls fail once its lease is revoked; each is logged "revoked <op>". A new file put at that
+ * descriptor's number works. fk_reset forgets it. */
 void fk_revoke_file(int fd);
+/* The file behind fd is a lease of one CRTC and one connector: drmModeGetResources lists those two alone,
+ * and a flip or SetCrtc that names another fails with ENOENT (logged "unleased <op>"), as a lessee's do.
+ * Every other descriptor lists everything. */
+void fk_lease_objects(int fd, uint32_t crtc_id, uint32_t connector_id);
 
 /* The vblank clock: vblank n of a CRTC is n refresh periods after fk_reset. Its refresh is the
  * mode's (vrefresh Hz) unless set here in millihertz (59960 for the ARC's panel). drmWaitVBlank
@@ -89,6 +105,9 @@ void fk_crtc_refresh_mhz(uint32_t crtc_id, uint32_t mhz);
 /* While on, a non-blocking flip or commit on a CRTC whose last one has not landed (its vblank has
  * not passed) is refused with EBUSY and logged `busy crtc=<id>`; a blocking one waits for it. */
 void fk_strict_flips(int on);
+/* While on, drmWaitVBlank fails with EINVAL, a wait and a wake-up event alike (logged "no-vblank"), as
+ * it does while the CRTC is off. */
+void fk_refuse_vblank(int on);
 int fk_events_queued(void);
 /* drmHandleEvent's work, under another name: a game that reads the DRM fd itself and never calls
  * drmHandleEvent (the hook interposes that name only). evctx is a drmEventContextPtr. */
@@ -106,7 +125,7 @@ const char* fk_log_line(int i);           /* line i, or "" */
 int fk_log_lines(void);
 
 int fk_handles_open(void); /* GEM handles made (dumb, prime import, GETFB2) and not yet closed */
-int fk_fbs_live(void);     /* framebuffers added and not removed */
+int fk_fbs_live(void);     /* framebuffers added and not removed or closed */
 
 /* ---- Connectors and the CRTCs' own properties (PLANE-DISPLAY) ---------------------------------- */
 
@@ -115,6 +134,8 @@ void fk_add_connector(uint32_t id, uint32_t type, uint32_t type_id, int connecte
 /* A mode the connector lists: w x h at vrefresh, with CEA-like blanking; preferred marks it. */
 void fk_add_connector_mode(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh, int preferred);
 void fk_set_connector_connected(uint32_t id, int connected);
+/* The connector lists w x h no more: another TV on the same port. */
+void fk_drop_connector_mode(uint32_t id, uint32_t w, uint32_t h);
 /* While on, a read of the connector lists no modes the way libdrm returns such a read: a count of
  * 0 and a NULL array (a connector that only has none added keeps a one-entry array). */
 void fk_connector_no_modes(uint32_t id, int on);
@@ -126,6 +147,8 @@ int fk_connector_probes(void);
  * CRTC has MODE_ID and ACTIVE for atomic clients. A GAMMA_LUT of another length than gamma_size
  * is refused, as vop2 refuses it; a MODE_ID that changes the mode without ALLOW_MODESET too. */
 void fk_crtc_colour(uint32_t crtc_id, uint32_t gamma_size);
+/* The same without the CTM, as the RK3566's CRTCs. */
+void fk_crtc_gamma_only(uint32_t crtc_id, uint32_t gamma_size);
 int fk_crtc_ctm(uint32_t crtc_id, uint64_t m[9]);           /* 1 when a CTM is set */
 int fk_crtc_gamma(uint32_t crtc_id, uint16_t* rgb, int cap); /* entries set (r, g, b each), 0 none */
 uint32_t fk_crtc_vrefresh(uint32_t crtc_id);
@@ -157,6 +180,9 @@ void fk_egl_dma_buf(int on);
 /* A GLES 3 context and a 640x480 window surface, current on the calling thread (a game's). */
 void fk_egl_make_game_current(void);
 void* fk_egl_game_surface(void);
+/* The display has no EGL_KHR_surfaceless_context, so the hook makes no context of its own and shades
+ * in the game's at its swap (path S2). */
+void fk_egl_no_surfaceless(void);
 
 /* ---- GLES ------------------------------------------------------------------------------------- */
 

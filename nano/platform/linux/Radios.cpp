@@ -16,8 +16,8 @@
 
 // Linux's radios (platform/seams/Radios.h), through the platform's SystemActions: each switch is
 // written at once and its script runs on the actions' own worker, in the order asked
-// (actions/SystemActions.h). A switch is turned only when it is not already there: a second start does
-// nothing (D30net keeps the wpa_supplicant that runs), so it would only take time.
+// (actions/SystemActions.h). A switch is turned only when it is not already there: no script runs
+// for nothing.
 
 #define LOG_TAG "ThimsyRadios"
 
@@ -83,12 +83,14 @@ void setAirplaneMode(bool on) {
         if (!getProp(kAirplaneWifiKey).empty()) return;
         const bool wifiOn = switchOn(kWifiSwitchKey);
         const bool btOn = bt && switchOn(kBluetoothSwitchKey);
-        property_set(kAirplaneWifiKey, wifiOn ? "1" : "0");
-        property_set(kAirplaneBluetoothKey, btOn ? "1" : "0");
+        // The radios first, as the boot scripts do: the remembered states say "done", here and at the
+        // next boot, so an end between the two must not leave them set with the radios still on.
         if (a != nullptr) {
             if (wifiOn) a->setWifiEnabled(false);
             if (btOn) a->setBluetoothEnabled(false);
         }
+        property_set(kAirplaneWifiKey, wifiOn ? "1" : "0");
+        property_set(kAirplaneBluetoothKey, btOn ? "1" : "0");
         ALOGI("airplane mode on (Wi-Fi was %s, Bluetooth %s)", wifiOn ? "on" : "off", btOn ? "on" : "off");
         return;
     }

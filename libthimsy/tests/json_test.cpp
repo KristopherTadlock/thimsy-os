@@ -186,3 +186,29 @@ TEST(Json, RoundTrip) {
     EXPECT_NE(parseOk(R"({"a":1,"b":2})"), parseOk(R"({"b":2,"a":1})"));  // order matters
     EXPECT_EQ(parseOk("1"), parseOk("1.0"));
 }
+
+// A file saved by a Windows editor, or by PowerShell's Out-File -Encoding utf8. Only one mark, only in front.
+TEST(Json, AByteOrderMarkIsSkipped) {
+    EXPECT_EQ(parseOk("\xEF\xBB\xBF{\"id\": \"x\"}\r\n")["id"].asString(), "x");
+    EXPECT_NE(parseErr("\xEF\xBB\xBF").find("unexpected end"), std::string::npos);
+    EXPECT_NE(parseErr("\xEF\xBB\xBF\xEF\xBB\xBF{}").find("unexpected character"), std::string::npos);
+    EXPECT_NE(parseErr(" \xEF\xBB\xBF{}").find("unexpected character"), std::string::npos);
+}
+
+// launch.json: a file name that is no UTF-8 goes through reader and writer byte for byte.
+TEST(Json, AnyBytesKeepsAFileNameAsItIs) {
+    const std::string name = "/r/Pok\xe9mon \xff\xe3\x83.gb";
+    json::Value v = json::Value::object();
+    v.set("rom", name);
+    json::ParseOptions names;
+    names.anyBytes = true;
+    json::Value back;
+    std::string err;
+    EXPECT_FALSE(json::parse(json::write(v), &back, &err));
+    EXPECT_NE(err.find("invalid UTF-8"), std::string::npos) << err;
+    ASSERT_TRUE(json::parse(json::write(v), &back, &err, names)) << err;
+    EXPECT_EQ(back["rom"].asString(), name);
+    ASSERT_TRUE(json::parse("\"caf\xc3\xa9\"", &back, &err, names)) << err;
+    EXPECT_EQ(back.asString(), "caf\xc3\xa9");
+    EXPECT_FALSE(json::parse("\"a\nb\"", &back, &err, names));   // the rest stays strict
+}

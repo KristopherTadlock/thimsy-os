@@ -12,7 +12,8 @@
  *     sys.gammaos.nano.osk_req <id>, which Nano takes (clears) when it opens its keyboard;
  *   sys.gammaos.nano.osk_abort <id> withdraws it (Nano closes and answers cancel);
  *   Nano answers sys.gammaos.nano.osk_done ok:<id> with the text in <dir>/nano_osk_out.txt, or
- *     cancel:<id>.
+ *     cancel:<id>. While its keyboard is up it also streams a text field (never a password) to
+ *     <dir>/nano_osk_live.txt, which this client does not read.
  * Nano never opens a request while its own menu is up or a launch is pending, and it answers a
  * request whose id is "ime-" and a CLOCK_MONOTONIC time in ms older than 2.5 s with a cancel. Nano
  * Keyboard stops waiting for one that Nano has not taken after 3 s; this client does the same.
@@ -40,6 +41,7 @@ extern "C" {
 #define TP_OSK_KEY_DONE "sys.gammaos.nano.osk_done"
 #define TP_OSK_IN_FILE "nano_osk_in.txt"
 #define TP_OSK_OUT_FILE "nano_osk_out.txt"
+#define TP_OSK_LIVE_FILE "nano_osk_live.txt"
 
 /* How long a request may wait for Nano to take it: Nano Keyboard's 3 s. */
 #define TP_OSK_TAKE_MS 3000

@@ -161,11 +161,18 @@ std::vector<std::string> retroarchPackages(const std::vector<Profile>& profiles)
     return {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"};
 }
 
+// RetroArch runs, whichever build: they share the config folder on internal storage, and each writes the
+// core options in it back when it closes.
+bool retroarchRuns(const std::set<std::string>& running, const std::vector<Profile>& profiles) {
+    for (const auto& pkg : retroarchPackages(profiles)) {
+        if (running.count(pkg)) return true;
+    }
+    return false;
+}
+
 // raComboSync with provision's lock held. running: the emulators with a process.
 void raComboSyncLocked(const std::set<std::string>& running, const RaFiles& ra, const std::vector<Profile>& profiles) {
-    for (const auto& pkg : retroarchPackages(profiles)) {
-        if (running.count(pkg)) return;
-    }
+    if (retroarchRuns(running, profiles)) return;
     char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {}, mark[PROPERTY_VALUE_MAX] = {};
     property_get(hkcombo::kProp, combo, "");
     property_get(hkcombo::kLegacyProp, legacy, "");
@@ -273,14 +280,14 @@ void shadersInPlace(const Host& host) {
 // MAME/MAME.opt of the default config's and the launch config's folders. Not while RetroArch runs
 // (it writes its options back when it closes); recorded in the ownership sidecar, so it never runs
 // again and a player who turns profiles off afterwards keeps that. The lock is held.
-void mameProfilesOnce(const std::set<std::string>& skip, const RaFiles& ra, const std::string& sidecar) {
+void mameProfilesOnce(bool raRunning, const RaFiles& ra, const std::string& sidecar) {
     nanora::MameMigration m;
     m.defaultCfg = ra.raw(ra.defaultCfg);   // Android: nanora::kRaDefCfgRaw
     m.launchCfg = ra.raw(ra.launchCfg);
     m.defaultDir = ra.defaultCfgDir;
     m.raw = ra.raw;
     m.sidecar = sidecar;
-    m.retroarchRunning = skip.count("com.retroarch.aarch64") > 0;
+    m.retroarchRunning = raRunning;
     std::vector<std::string> changed;
     const nanora::MameMigrated r = nanora::migrateMameProfiles(m, &changed);
     for (const auto& f : changed) ALOGI("hotkeys: %s: MAME's button profiles turned on (once, D1)", f.c_str());
@@ -294,9 +301,8 @@ void mameProfilesOnce(const std::set<std::string>& skip, const RaFiles& ra, cons
 // into the file when the core first closes, so a value set only after that run would never be unset.
 // Not while RetroArch runs (it writes the file back when it closes); with hotkeys off too, as these
 // are not hotkeys. The lock is held.
-void coreOptionsIfUnset(const std::set<std::string>& skip, const RaFiles& ra,
-                        const std::vector<nanora::CoreOptions>& sets) {
-    if (sets.empty() || skip.count("com.retroarch.aarch64")) return;
+void coreOptionsIfUnset(bool raRunning, const RaFiles& ra, const std::vector<nanora::CoreOptions>& sets) {
+    if (sets.empty() || raRunning) return;
     for (const nanora::CoreOptions& set : sets) {
         if (set.options.empty()) continue;
         njson::Value rule;
@@ -386,9 +392,12 @@ void triggerPinsLocked(const std::set<std::string>& skip, const std::string& raC
     // Player 1's slot device (padmerge56 section 15.3). A Dolphin file still naming the old pad
     // (persist.gammaos.gamepad.device_name) is renamed by dolphinWiiLocked's slots56 step, which
     // therefore runs BEFORE this one (see provisionWith()): the Dolphin pin step records itself done
-    // once it has looked at the files, so it must see them already renamed. trigpins::Places has
-    // no old-name field and needs none.
+    // once it has looked at the files, so it must see them already renamed. A folder where the rename
+    // did not get through (a full card) waits for it.
     p.padName = "Thimsy Player 1";
+    char oldPad[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.gamepad.device_name", oldPad, "Xbox Wireless Controller");
+    if (p.padName != oldPad) p.dolphinRenameId = dolwii::kSlots56Id;
     p.sidecar = nanoowned::kOwnedFile;
     p.running = skip;
     p.padAnalogOnly = virtualPadAnalogOnly();
@@ -491,6 +500,24 @@ long long bootMs() {
     struct timespec t;
     clock_gettime(CLOCK_BOOTTIME, &t);
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+// The app of a launch mark (kLaunchMarkProp) while it counts, "" after that or for no mark.
+std::string markedPackage(const std::string& mark, long long nowMs) {
+    const size_t sp = mark.rfind(' ');
+    if (sp == std::string::npos || sp == 0 || sp + 1 >= mark.size()) return std::string();
+    char* end = nullptr;
+    const long long at = strtoll(mark.c_str() + sp + 1, &end, 10);
+    if (!end || *end != '\0' || at <= 0 || nowMs < at || nowMs - at >= kLaunchMarkMs) return std::string();
+    return mark.substr(0, sp);
+}
+
+// The app being launched now, whose process may not be there yet, added to the ones that run.
+void addLaunched(std::set<std::string>* running) {
+    char mark[PROPERTY_VALUE_MAX] = {};
+    property_get(kLaunchMarkProp, mark, "");
+    const std::string pkg = markedPackage(mark, bootMs());
+    if (!pkg.empty()) running->insert(pkg);
 }
 
 long msSince(const struct timespec& t0) {
@@ -636,13 +663,17 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
     // Not an emulator that is open (or still closing): it writes its settings when it closes.
     std::set<std::string> skip = runningOf(host);
     if (!skipPkg.empty()) skip.insert(skipPkg);
+    // Nor one that is starting: it has read its settings, or is about to, and writes them back when it closes.
+    // For a step recorded as done (MAME's profiles, the trigger pins) that would be for good.
+    addLaunched(&skip);
     const RaFiles ra = filesOf(host);
     const std::string& raConfig = ra.launchCfg;
     const std::vector<Profile> profiles = loadProfilesFrom(host.profileDirs);
     if (ra.ready) {
         raComboSyncLocked(skip, ra, profiles);     // also with hotkeys off: that puts RetroArch's back
-        mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
-        if (host.coreOptions) coreOptionsIfUnset(skip, ra, host.coreOptions());   // nor these
+        const bool raRunning = retroarchRuns(skip, profiles);
+        mameProfilesOnce(raRunning, ra, host.sidecar);  // not a hotkey: with hotkeys off too
+        if (host.coreOptions) coreOptionsIfUnset(raRunning, ra, host.coreOptions());   // nor these
     }
     shadersInPlace(host);                          // owner54-6, before the rules that select them
     // With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
@@ -657,6 +688,7 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
     auto runningNow = [&host, &skip]() {
         const std::set<std::string> now = host.androidSteps ? runningPackages() : runningOf(host);
         skip.insert(now.begin(), now.end());
+        addLaunched(&skip);
         return skip;
     };
     if (host.androidSteps) {
@@ -687,12 +719,8 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
 }
 
 bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs) {
-    const size_t sp = mark.rfind(' ');
-    if (sp == std::string::npos || sp == 0 || sp + 1 >= mark.size()) return false;
-    char* end = nullptr;
-    const long long at = strtoll(mark.c_str() + sp + 1, &end, 10);
-    if (!end || *end != '\0' || at <= 0 || nowMs < at || nowMs - at >= kLaunchMarkMs) return false;
-    return namesPackage(p, mark.substr(0, sp));
+    const std::string pkg = markedPackage(mark, nowMs);
+    return !pkg.empty() && namesPackage(p, pkg);
 }
 
 std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
@@ -836,6 +864,8 @@ void arcadeRemapWith(const Host& host, const std::string& corePath, const std::s
     property_get(nanoarcade::kNeoLayoutProp, neo, "mini");
     l.neo = nanoarcade::neoLayoutFrom(neo);
     l.choice = nanoarcade::choiceFor(host.choicesFile, bmap::arcade::arcadeKey(romPath));
+    // Only the build Nano launches: another one left open in the background does not write this game's
+    // remap, and would cost every arcade game its layout.
     l.retroarchRunning = runningOf(host).count("com.retroarch.aarch64") > 0;
     l.sidecar = host.sidecar;
     l.raw = ra.raw;

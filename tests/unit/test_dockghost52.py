@@ -66,7 +66,10 @@ class DockGhost(dual.Sections):
         # From the same look that logs "the dock or monitor changed", on the boot clock (runs asleep).
         self.assertIn("mDpAlt.look(dpAltMode,", tick)
         self.assertIn("clock_gettime(CLOCK_BOOTTIME, &bt);", tick)
-        self.assertIn("property_set(usbguard::kDpAltProp, alt.c_str());", tick)
+        self.assertIn("if (!alt.empty() && property_set(usbguard::kDpAltProp, alt.c_str()) != 0) {\n"
+                      "            mDpAlt.notSet();", tick)
+        # What the Nano before said is read before this one's first look replaces it.
+        self.assertLess(tick.index("mDpAlt.carryOn(before);"), tick.index("mDpAlt.look("))
         self.assertLess(tick.index("dockedNow(&dpLink, &dpAltMode)"), tick.index("mDpAlt.look("))
 
     def test_the_adapter_removes_through_the_hotplug_out_path_and_adds_through_the_hotplug_in_path(self):

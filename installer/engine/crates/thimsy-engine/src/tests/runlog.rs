@@ -76,6 +76,7 @@ fn where_each_command_logs() {
         import: vec![],
         set: vec![],
         delete_downloads: false,
+        package: crate::job::PackageChoice::Ask,
     })
     .unwrap();
     assert_eq!(build.dir, Some(ws.join("logs")));
@@ -166,15 +167,55 @@ fn where_each_command_logs() {
         (u.command, u.detail.as_deref()),
         ("unlock", Some("anbernic-rg-cube"))
     );
-    let d = |install| Command::Drivers {
+    let d = |install, replace| Command::Drivers {
         device: "anbernic-rg-cube".into(),
         install,
+        replace,
     };
-    assert_eq!(t(d(true)).unwrap().dir, Some(user.clone()));
-    assert_eq!(t(d(true)).unwrap().command, "drivers");
+    for changes in [d(true, false), d(false, true)] {
+        let u = t(changes).unwrap();
+        assert_eq!((u.dir, u.command), (Some(user.clone()), "drivers"));
+    }
+    // Nor on the card that is written or filled.
+    let card = base.join("card");
+    let write = |dry_run| Command::SdcardWrite {
+        device: "anbernic-rg-arc-d".into(),
+        image: base.join("linux.img"),
+        drive: card.clone(),
+        confirm_size: 1,
+        expect_sha256: None,
+        dry_run,
+        confirm_serial: None,
+        confirm_seq: None,
+    };
+    let storage = |dry_run| Command::Storage {
+        root: card.clone(),
+        packins: None,
+        roms: None,
+        bios: None,
+        dry_run,
+        confirm_root_id: None,
+    };
+    let preseed = Command::Preseed {
+        device: "anbernic-rg-arc-d".into(),
+        profile: "medium".into(),
+        root: card.clone(),
+        force: false,
+    };
+    for (cmd, name, detail) in [
+        (write(false), "sdcard-write", Some("anbernic-rg-arc-d")),
+        (storage(false), "storage", None),
+        (preseed, "preseed", Some("anbernic-rg-arc-d")),
+    ] {
+        let u = t(cmd).unwrap();
+        assert_eq!(u.dir, Some(user.clone()));
+        assert_eq!((u.command, u.detail.as_deref()), (name, detail));
+    }
 
     // Not logged.
-    assert_eq!(t(d(false)), None);
+    assert_eq!(t(write(true)), None);
+    assert_eq!(t(storage(true)), None);
+    assert_eq!(t(d(false, false)), None);
     assert_eq!(t(Command::Catalog), None);
     assert_eq!(t(Command::Detect { watch: false }), None);
     assert_eq!(
@@ -464,6 +505,73 @@ fn a_failed_write_warns_once() {
     assert_eq!(ev.len(), 3, "{ev:?}");
 }
 
+/// The drive fills up and has room again later (a failed run removes what it
+/// was writing): the log goes on with the next step, and it ends with the
+/// error and the footer. A full socket stands in for the drive.
+#[cfg(unix)]
+#[test]
+fn a_log_goes_on_when_there_is_room_again() {
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    let (mut reader, mut writer) = UnixStream::pair().unwrap();
+    reader.set_nonblocking(true).unwrap();
+    writer.set_nonblocking(true).unwrap();
+    let file = std::fs::File::from(OwnedFd::from(writer.try_clone().unwrap()));
+    let mut full = || {
+        while writer.write_all(&[b'x'; 4096]).is_ok() {}
+        while writer.write_all(b"x").is_ok() {}
+    };
+    // Empties it; what was written since it was full is after the x's.
+    let mut empty = || {
+        let mut got = Vec::new();
+        let e = reader.read_to_end(&mut got).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::WouldBlock);
+        let text = String::from_utf8(got).unwrap();
+        text.trim_start_matches('x').to_string()
+    };
+    let sink = Arc::new(MemorySink::default());
+    let log = Arc::new(RunLog::from_file(file, "a.log".into(), sink.clone()));
+    let rep = runlog::reporter(&Reporter::new(sink.clone()), &log);
+
+    full();
+    rep.info("one");
+    assert_eq!(empty(), "");
+    // Room again: tried at the next step, not for every line.
+    rep.info("two");
+    assert_eq!(empty(), "");
+    rep.stage("flash", "Installing Thimsy");
+    rep.info("three");
+    let text = empty();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(lines[0], "", "{text}");
+    assert!(lines[1].starts_with("(lines are missing here"), "{text}");
+    assert!(lines[2].ends_with("== Installing Thimsy [flash]"), "{text}");
+    assert!(lines[3].ends_with("[info] three"), "{text}");
+
+    // Full until the run has failed.
+    full();
+    rep.info("four");
+    assert_eq!(empty(), "");
+    rep.error(&anyhow::anyhow!("the drive is full"));
+    log.finish(1);
+    let text = empty();
+    assert!(
+        text.contains("error (internal): the drive is full"),
+        "{text}"
+    );
+    let last = text.lines().last().unwrap();
+    assert!(last.contains("Finished: exit code 1 after"), "{text}");
+
+    let ev = sink.0.lock().unwrap();
+    let warns = ev
+        .iter()
+        .filter(|e| matches!(e, Event::Log { level, .. } if level == "warn"))
+        .count();
+    assert_eq!(warns, 1, "{ev:?}");
+}
+
 fn run(g: &Global, cmd: Command) -> (i32, Vec<Value>) {
     let cap = Arc::new(MemorySink::default());
     let rep = Reporter::new(cap.clone());
@@ -519,6 +627,40 @@ fn a_log_that_cant_be_made_never_fails_the_run() {
     assert_eq!(l.last().unwrap()["ok"], true);
 }
 
+/// Each run removes what is over the folder's newest 30 logs, its own
+/// counted, and nothing else.
+#[test]
+fn a_run_leaves_the_newest_30_logs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    let logs = ws.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    for i in 0..32 {
+        let name = format!("20200101-0000{i:02}Z-build.log");
+        std::fs::write(logs.join(name), "x").unwrap();
+    }
+    std::fs::write(logs.join("mine.log"), "x").unwrap();
+    let (code, l) = run(
+        &global(None),
+        Command::Clean {
+            workspace: ws.clone(),
+            downloads: true,
+            image: false,
+            scratch: false,
+            backup: false,
+            paths: vec![],
+            dry_run: false,
+        },
+    );
+    assert_eq!(code, 0, "{l:#?}");
+    let (path, _) = log_of(&l);
+    assert_eq!(path.parent().unwrap(), logs);
+    let has = |name: &str| logs.join(name).exists();
+    assert!(!has("20200101-000002Z-build.log"));
+    assert!(has("20200101-000003Z-build.log"));
+    assert!(has("mine.log"));
+}
+
 #[test]
 fn unlogged_commands_send_no_log_file() {
     let (code, l) = run(&global(None), Command::Catalog);
@@ -562,6 +704,7 @@ fn flash_dry_run_writes_a_log() {
             import: vec![],
             set: vec![],
             delete_downloads: false,
+            package: crate::job::PackageChoice::Ask,
         },
     );
     assert_eq!(code, 0, "{l:#?}");

@@ -4,7 +4,8 @@ The routing PCM and, since AUDIO-BT, the Bluetooth output's forwarder `thimsy-bt
 The routing PCM: an alsa-lib ioplug plugin, `type thimsy_route`, that plays into the sound card
 thimsy-session chose and moves an open stream to another card when that choice changes. It is the
 live switch of External Display > Audio Output on Linux (AUDIO-ROUTE; `docs/linux/DECISIONS.md`
-CU-AUDIO-ROUTE; FEATURE-GAPS D-8). C11, no libstdc++, MIT, no code from Nano (I5).
+CU-AUDIO-ROUTE; FEATURE-GAPS D-8). C11, no libstdc++, MIT, no code from Nano (I5). GitHub's host
+tests build it and run its tests.
 
 ## Where it sits
 
@@ -36,18 +37,19 @@ plugin is not loaded.
   normally finds nothing, or the file itself every second without inotify. A new card: the next
   write opens its slave, sets it up like the stream, and drops and closes the old one. What the old
   card still held (at most one buffer, about 43 ms with the conf's 2048 frames) is not played. A
-  card that cannot be opened leaves the stream where it is.
+  card that cannot be opened leaves the stream where it is and is tried again after 1, 2, 4, 8 and
+  16 s (`TR_RETRY_MS`, `TR_RETRY_MAX`), then at the next change of the key or prepare.
 - It offers mmap access as well as read/write. The EQ's extplug and every conversion of `plug` write
   into their slave through mmap only; without it `default` cannot be opened ("Slave PCM not
   usable"), which made the first RG ARC-D image silent.
-- The slave's underruns are recovered in the plugin, also one found while the application waits: the
-  slave's `POLLERR` becomes "write now", as an error there would end the stream with `EIO`. A slave
+- The slave's underruns are recovered in the plugin, and a suspend by a sleep, also one found while the
+  application waits: the slave's `POLLERR` becomes "write now" (`tr_poll_events`), as an error there
+  would end the stream with `EIO`, after which RetroArch and SDL play no more sound. A slave
   stopped under a running stream (an underrun, a pause the dmix cannot do, a card change) starts
   again once it holds the stream's start threshold, at most half the buffer (`tr_restart_level`), or
   after 50 ms with less: started on the first write it would hold one video frame's sound and underrun
-  again at the next late one. A slave
-  that fails (an HDMI card gone before the key moved) is replaced by the key's card, else the
-  conf's.
+  again at the next late one. A slave that fails (a card gone before the key moved) is replaced by the
+  key's card, else the conf's.
 
 ## thimsy-btaudio: the Bluetooth output (AUDIO-BT)
 
@@ -63,20 +65,28 @@ this program is bluealsa's one client:
 
 | Part | Files | What |
 |---|---|---|
-| Core (pure, host-tested) | `src/btaudio_core.{h,c}` | which bluez-alsa controls mean a connected sink, silence, the clock keeping, the store key it writes |
+| Core (pure, host-tested) | `src/btaudio_core.{h,c}` | which bluez-alsa controls mean a connected sink and which one is new, where the sound goes (`tb_link`), silence, the clock keeping, the store key it writes |
 | The program | `src/thimsy_btaudio.c` | bluez-alsa's control device and its events, the two PCMs, the copy |
 
 - It watches bluez-alsa's control device (`bluealsa`, every connected device): an `A2DP` control
   means a sink is connected. It hears of each change through the device's events and counts again
   then; nothing is read while nothing changes.
-- With a sink connected it opens the loopback's capture side and the sink's PCM (`thimsy_bt`,
-  `/etc/alsa/conf.d/25-bluealsa.conf`: plug over `bluealsa:DEV=00:00:00:00:00:00,PROFILE=a2dp`, the
-  sink connected last), then sets `sys.thimsy.audio.a2dp=1`. thimsy-session's AudioCard module then
+- With a sink connected it opens the sink's PCM (`thimsy_bt`, `/etc/alsa/conf.d/25-bluealsa.conf`:
+  plug over `bluealsa:DEV=00:00:00:00:00:00,PROFILE=a2dp`, the sink connected last), then the
+  loopback's capture side, then sets `sys.thimsy.audio.a2dp=1`. thimsy-session's AudioCard module then
   gives every stream card 7 (the routing PCM moves the open ones); the key's removal gives them back
   the card they had.
 - It copies each 20 ms period. After 3 s of silence (every sample 0) it closes the sink, so bluealsa
   can suspend the link, as Android's A2DP stream suspends; the first sound opens it again. One frame
   per period at most is dropped or repeated to keep the loopback's clock and the link's together.
+- Another sink connected meanwhile takes the sound, as on Android: the sink's PCM is opened again, on
+  the one connected last. The key is written again (`1` as before), and the session then sets the
+  volume of the new one. When one of two sinks goes, the other has the sound: its PCM is opened after
+  the write to the first fails, and the key is written again too.
+- A sink that will not open, fails or takes nothing while bluez-alsa still lists it is tried again
+  after 250 ms, and every 2 s once 3 s have passed. After those 3 s the key is removed, so the wired
+  card plays; it is set again once the sink has taken what is written for 1 s. A shorter gap moves
+  nothing.
 - `SIGTERM` (`D35bluetooth stop`): the key is removed and everything closed.
 
 Cost: nothing while no sink is connected (it sleeps on the control device). While one is: a read, a
@@ -126,15 +136,17 @@ of every chain and keeps next-launch routing.
 `nice -n 19 make -C linux/src/libthimsy-audioroute -j1 check`: `tests/core_test.c` (no alsa-lib),
 and, when alsa-lib's headers are there, `tests/ioplug_test.c`, the plugin against alsa-lib's null
 PCM: each "card" is a file PCM over `null`, and the test checks which card each written chunk
-reached as the key moves (a card that is missing, `follow false`, the key unset).
+reached as the key moves (a card that is missing, one that opens late, `follow false`, the key
+unset). `tests/sleeper_pcm.c` is a card that a sleep suspends while the program waits to write.
 `tests/chain_test.c` opens the image's own `default` (the committed `10-thimsy-default.conf`,
 `20-route.conf` and `30-eq.conf`, with a file in the dmix's place) as RetroArch and as Nano open it,
 for live and launch routing, with and without the EQ. The EQ there is `tests/stub_eq.c`;
 `EQ_PLUGIN=<libasound_module_pcm_thimsyeq.so>` (thimsy-eq's `asan/` build) puts the real one in.
 `tests/underrun_test.c` plays over `tests/stub_card.c`, a card that underruns or goes away when the
 test says so, also in the middle of a wait, and refuses to pause, as a dmix does.
-`tests/btaudio_test.c` checks thimsy-btaudio's core (no alsa-lib: the controls, silence, the clock
-keeping, the key written into a temporary directory).
+`tests/btaudio_test.c` checks thimsy-btaudio's core (no alsa-lib: the controls, where the sound goes
+when a sink comes, fails or stalls, silence, the clock keeping, the key written into a temporary
+directory) and, where the program was built, that it removes a key left over and ends on `SIGTERM`.
 `tests/run.sh cxx` runs the same suite (guard target `libthimsy-audioroute`, a small target in
 `linux/tools/build_guard.sh`).
 

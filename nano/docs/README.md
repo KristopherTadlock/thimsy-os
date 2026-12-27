@@ -5,7 +5,12 @@ single-process C++ application that renders directly to the display (DRM/KMS or
 SurfaceFlinger) using OpenGL ES 2.0, targeting low-end ARM64 handhelds (Allwinner
 A133 class, 1 GB RAM, Mali / Adreno / PowerVR GPUs).
 
-It provides three built-in home "themes" (PS3 XMB, DSi Menu, Minima), a full media
+These documents describe the Android build. The same sources build Thimsy OS on Linux, through
+the seams in `nano/platform/`: see [docs/linux/IMPLEMENTATION.md](../../docs/linux/IMPLEMENTATION.md)
+and [docs/linux/DECISIONS.md](../../docs/linux/DECISIONS.md).
+
+It provides three built-in home "themes" (PS3 XMB, DSi Menu, Minima) and an engine for ES-DE
+themes, a full media
 suite (music, video, photos, internet radio, IPTV), game-system management with a
 box-art scraper, emulator launching, an on-screen keyboard, network/share/OTA tools.
 

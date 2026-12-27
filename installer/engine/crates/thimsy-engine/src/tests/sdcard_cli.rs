@@ -11,10 +11,15 @@ const GIB: u64 = 1 << 30;
 const ARC_D: &str = "anbernic-rg-arc-d";
 
 fn run(g: &Global, cmd: Command) -> (i32, Vec<Value>) {
+    // A real write keeps a log and prunes old ones: not among those of
+    // whoever runs the tests.
+    let logs = tempfile::tempdir().unwrap();
+    crate::runlog::test::USER_DIR.with(|d| *d.borrow_mut() = Some(logs.path().to_path_buf()));
     let cap = Arc::new(MemorySink::default());
     let rep = Reporter::new(cap.clone());
     let mut outputs = Vec::new();
     let code = cli::run(g, cmd, &rep, &mut |v| outputs.push(v));
+    crate::runlog::test::USER_DIR.with(|d| *d.borrow_mut() = None);
     let mut lines: Vec<Value> = cap
         .0
         .lock()
@@ -53,6 +58,7 @@ fn write_cmd(image: &Path, drive: &Path, size: u64, sha: Option<&str>, dry: bool
         expect_sha256: sha.map(str::to_string),
         dry_run: dry,
         confirm_serial: None,
+        confirm_seq: None,
     }
 }
 
@@ -182,6 +188,30 @@ mod with_card_files {
         assert_eq!(l.last().unwrap()["image_sha256"], sha.as_str());
     }
 
+    /// A games drive the player formatted as FAT32 is said to be kept, by
+    /// the check before anything is erased and by the write.
+    #[test]
+    fn a_fat32_library_is_reported_as_adopted() {
+        use std::io::{Seek, SeekFrom, Write};
+        let d = tempfile::tempdir().unwrap();
+        let (img, drive) = (image(d.path()), card(d.path(), 4 * GIB));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&drive)
+            .unwrap();
+        f.seek(SeekFrom::Start(13 * MIB)).unwrap();
+        f.write_all(&crate::sdcard::tests::fat32_boot()).unwrap();
+        drop(f);
+        let games = (4 * GIB / 512 - 34 - 13 * MIB / 512 + 1) * 512;
+        for dry in [true, false] {
+            let (code, l) = run(&global(None), write_cmd(&img, &drive, 4 * GIB, None, dry));
+            assert_eq!(code, 0, "{l:#?}");
+            let r = l.last().unwrap();
+            assert_eq!(r["games_adopted"], true, "{r}");
+            assert_eq!(r["games_bytes"], games, "{r}");
+        }
+    }
+
     /// A drive the write may not open is drive_protected, as on the dry
     /// run, not an internal error; nothing on it changes.
     #[test]
@@ -205,6 +235,33 @@ mod with_card_files {
         }
         // Windows removes no read-only file with the temporary folder.
         std::fs::set_permissions(&drive, writable).unwrap();
+    }
+
+    /// The write repeats what the check reported of the drive. Another
+    /// serial or another sequence number is another card: it stays as it is.
+    #[test]
+    fn a_write_for_another_card_erases_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let (img, drive) = (image(d.path()), card(d.path(), 4 * GIB));
+        for (serial, seq) in [(Some("ABC"), None), (None, Some("23"))] {
+            let mut cmd = write_cmd(&img, &drive, 4 * GIB, None, false);
+            if let Command::SdcardWrite {
+                confirm_serial,
+                confirm_seq,
+                ..
+            } = &mut cmd
+            {
+                *confirm_serial = serial.map(str::to_string);
+                *confirm_seq = seq.map(str::to_string);
+            }
+            let (code, l) = run(&global(None), cmd);
+            assert_eq!(code, 1, "{l:#?}");
+            assert_eq!(error_code(&l), "drive_changed", "{l:#?}");
+            let mut head = vec![0u8; MIB as usize];
+            let mut f = std::fs::File::open(&drive).unwrap();
+            f.read_exact(&mut head).unwrap();
+            assert!(head.iter().all(|&b| b == 0));
+        }
     }
 
     #[test]

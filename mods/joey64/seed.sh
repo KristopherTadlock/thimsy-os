@@ -50,6 +50,23 @@ joey64_pb_put() {
     esac
 }
 
+# joey64_write FILE: FILE made from stdin, whole or not at all, mode 0660. It is written under another name beside
+# it, put on the storage, then renamed: a file cut short by a power cut would count as the user's own for good, and
+# the file system writes a file's data later than its name. Never through a link: the other name is removed first
+# and made new. fsync is toybox's and BusyBox's; only where there is none is everything synced instead, as sync
+# does not say when a write failed: an fsync that fails (a failing card) means the file is not whole.
+joey64_write() {
+    local tmp="$1.thimsy-seed"
+    rm -f "$tmp"
+    if (set -C; cat >"$tmp") && chmod 0660 "$tmp" &&
+        if command -v fsync >/dev/null 2>&1; then fsync "$tmp"; else sync; fi &&
+        mv -f "$tmp" "$1"; then
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
+}
+
 # One N64 player on a device, by position (A on the bottom button, B on the left, Z on L2, the C buttons on the
 # right stick): joey64_player DEVICE_JSON [,] (the comma of every player but the last, which may be left out under
 # `set -u` too).
@@ -71,6 +88,8 @@ PLAYER
 # state (one file already there, from Nano or an interrupted run) must not leave the others missing for ever, and
 # an existing file is never overwritten. toggleface.done goes only with an all.json this wrote: it suppresses
 # Joey64's face-swap fix for the position-only set below, and must not suppress it for a set someone else wrote.
+# It goes first, so a run cut short between the two never leaves the set without it. False when a file could not
+# be written (a full disk).
 # PLAYERS is what players the build has:
 #   slots    players 1-4 on Thimsy Players 1-4 by descriptor (player_slots_plan.md section 15.7), and
 #            connecting.json asking Never: Android, whose gammapad has those devices.
@@ -78,9 +97,11 @@ PLAYER
 #            Linux descriptor is SDL's GUID (bus, vendor, product, version): one identity, 0006 5448:0001, with the
 #            player's number as the version (docs/linux/DECISIONS.md OA-86, CU-PLAYERS57-2).
 joey64_controls() {
-    local dir=$1 players=$2 wrote_all=0
+    local dir=$1 players=$2
     if [ ! -e "$dir/all.json" ]; then
-        wrote_all=1
+        if [ ! -e "$dir/toggleface.done" ]; then
+            printf 1 | joey64_write "$dir/toggleface.done" || return 1
+        fi
         {
             printf '{\n "version": 1,\n "players": [\n'
             case $players in
@@ -98,10 +119,10 @@ joey64_controls() {
                 ;;
             esac
             printf ' ]\n}\n'
-        } >"$dir/all.json"
+        } | joey64_write "$dir/all.json" || return 1
     fi
     if [ ! -e "$dir/hotkeys.json" ]; then
-    cat >"$dir/hotkeys.json" <<'HOTKEYS'
+        joey64_write "$dir/hotkeys.json" <<'HOTKEYS' || return 1
 {
  "version": 5,
  "button": 109,
@@ -124,11 +145,8 @@ joey64_controls() {
 }
 HOTKEYS
     fi
-    if [ "$wrote_all" = 1 ] && [ ! -e "$dir/toggleface.done" ]; then
-        printf 1 >"$dir/toggleface.done"
-    fi
     if [ ! -e "$dir/connecting.json" ]; then
-        printf '{\n "ask": "Never"\n}\n' >"$dir/connecting.json"
+        printf '{\n "ask": "Never"\n}\n' | joey64_write "$dir/connecting.json" || return 1
     fi
 }
 

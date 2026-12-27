@@ -272,6 +272,9 @@ extern void (*sDrmPlatformSplashPaint)(int fd, uint32_t connId, const DrmBuffer&
 EGLConfig getEglConfig(const EGLDisplay& display, bool wantAlpha = false);
 int drmCrtcSlot(uint32_t crtcId);
 void drmPaceWithoutVsync();
+// The render loop's wait on a single display: until the main display's next vblank. A panel whose
+// vblank never comes sets sDrmVblankBroken, so page-flip events pace the loop from then on.
+void drmWaitPrimaryVblank();
 bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out);
 bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stage);
 void drmRescanDisplays();
@@ -332,7 +335,8 @@ inline void drmFrameEnd(EGLDisplay dpy, EGLSurface surf) {
         // in libretro QR. glFinish here mirrors what drmFlipRingSlot
         // already does for the legacy blit path (!fenceUsed &&
         // !primeActive), just moved to the right place for PRIME.
-        drmResolveTurnedTargets(sRingRenderIdx);
+        // Slot 0 is the one drmFlipAll shows, wherever the ring stands (the blank before sleep).
+        drmResolveTurnedTargets(0);
         glFinish();
         drmFlipAll();
     } else if (sDrmActive) {

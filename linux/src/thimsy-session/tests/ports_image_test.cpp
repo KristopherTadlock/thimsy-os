@@ -888,10 +888,10 @@ TEST(PortsImageModule, PowerOff) {
     r.drives({"A"});
     r.start();
     EXPECT_EQ(r.host->closeGame(false), kCloseWaitMs);   // the job's end is waited for
-    EXPECT_TRUE(r.host->stillClosing());
+    EXPECT_TRUE(r.host->launchOpen());
     r.svc.store().set(kKeyShutdown, "1");
     r.sys.end(Result::Failed, "");
-    EXPECT_FALSE(r.host->stillClosing());
+    EXPECT_FALSE(r.host->launchOpen());
     EXPECT_EQ(r.host->closeGame(false), 0);
     r.drives({"A", "B"});
     r.sys.images = {"B"};

@@ -43,7 +43,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent
@@ -177,6 +177,18 @@ if [ "$tool" = umount ] && [ -f "$R/.umount-busy" ]; then
 	read -r n < "$R/.umount-busy"
 	[ "$n" -le 0 ] || { echo $((n - 1)) > "$R/.umount-busy"; exit 1; }
 fi
+# A daemon that stays: stay puts it in the fake /proc under its own pid, run_on
+# lasts until TERM (or until the test's folder goes).
+stay() {
+	mkdir -p "$R/proc/$$"
+	printf '%s\n' "$tool" > "$R/proc/$$/comm"
+	trap 'rm -rf "$R/proc/$$"; exit 0' TERM
+}
+run_on() {
+	while [ -d "$R/proc/$$" ]; do
+		sleep 0.1
+	done
+}
 case $tool in
 tcpsvd | umount | fsync)
 	# THIMSY_FAKE_FAIL=tcpsvd: it cannot listen; =umount: the unbind fails; =fsync: a write error.
@@ -267,8 +279,21 @@ dbus-daemon)
 	case " ${THIMSY_FAKE_FAIL:-} " in
 	*" dbus "*) exit 1 ;;
 	esac
+	stay
 	mkdir -p "$R/run/dbus"
 	: > "$R/run/dbus/system_bus_socket"
+	run_on
+	;;
+bluetoothd)
+	# THIMSY_FAKE_FAIL=bluetoothd: it says why and ends at once.
+	case " ${THIMSY_FAKE_FAIL:-} " in
+	*" bluetoothd "*)
+		echo "the fake bluetoothd cannot work" >&2
+		exit 1
+		;;
+	esac
+	stay
+	run_on
 	;;
 dropbearkey)
 	while [ "$#" -gt 1 ]; do
@@ -420,16 +445,7 @@ exec "%s" -I -S "%s" "$@"
     def run(self, rel: str, *args: str, env: Optional[Dict[str, str]] = None,
             check: bool = True) -> subprocess.CompletedProcess:
         assert SH is not None
-        e = dict(os.environ)
-        e.update({"THIMSY_ROOT": posix(self.root), "THIMSY_TOOLDIR": posix(self.bin),
-                  "THIMSY_FAKE_LOG": posix(self.log), "LC_ALL": "C"})
-        for k in ("THIMSY_FAKE_POWERCUT", "THIMSY_FAKE_FAIL", "THIMSY_FAKE_FAMILY",
-                  "THIMSY_FAKE_MODULES"):
-            e.pop(k, None)
-        e.update(self.env_extra)
-        if env:
-            e.update(env)
-        r = subprocess.run(SH + [posix(self.root / rel)] + list(args), env=e,
+        r = subprocess.run(SH + [posix(self.root / rel)] + list(args), env=self._env(env),
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
         if check and r.returncode != 0:
             raise AssertionError("%s exited %d\nstdout:\n%s\nstderr:\n%s\nboot.log:\n%s" % (
@@ -544,7 +560,9 @@ class TestCheckRcsFaults(unittest.TestCase):
         cases = ['if [[ -e /x ]]; then :; fi\n', 'function f { :; }\n', 'x=${y:1:2}\n',
                  'x=${y//a/b}\n', 'cat <<< "$x"\n', 'cmd &> /dev/null\n', 'a=(1 2)\n',
                  'echo -e "x"\n', 'source /etc/x\n', '[ "$a" == b ]\n', 'read -a x\n',
-                 'x=$RANDOM\n', 'echo {a,b}\n']
+                 'x=$RANDOM\n', 'echo {a,b}\n', '((x = 1))\n', 'if ((x)); then :; fi\n',
+                 'case "$1" in\nup) ((n = n + 1)) ;;\nesac\n', '( ((n = 1)) )\n',
+                 'x=$((1 + ((2)))) && ((x))\n']
         for text in cases:
             with self.subTest(text=text):
                 p = self.initd / "S03modules"
@@ -558,8 +576,76 @@ class TestCheckRcsFaults(unittest.TestCase):
         self.append(self.initd / "rcK", "# [[ a == b ]] in a comment\ncat <<EOF\n[[ x ]]\nEOF\n")
         self.assertEqual(self.check(), [])
 
+    def test_every_line_outside_a_heredoc_is_looked_at(self) -> None:
+        """A shift is no here-document: one in D60firstboot, the script that formats a partition,
+        kept the rest of it (570 lines) from the checks."""
+        d60 = self.initd / "deferred" / "D60firstboot"
+        text = d60.read_text(encoding="utf-8")
+        self.assertIn("(_b << _sh)", text)
+        write_lf(d60, text + "ls /dev/block/by-name\n")
+        self.assertTrue(any("D60firstboot" in m and "by-name" in m for m in self.check()))
+        write_lf(d60, text)
+        rck = self.initd / "rcK"
+        orig = rck.read_text(encoding="utf-8")
+        for start in ("x=$((y + ((y - 2) << z)))\n", "cat <<EOF $((1 << y))\n[[ x ]]\n EOF\nEOF\n",
+                      "cat <<-EOF\n\t[[ x ]]\n\tEOF\n"):
+            with self.subTest(start=start):
+                write_lf(rck, orig + start)
+                self.assertEqual(self.check(), [])
+                write_lf(rck, orig + start + "echo {a,b}\n")
+                probs = self.check()
+                self.assertEqual(len(probs), 1, probs)
+                self.assertIn("brace expansion", probs[0])
+        write_lf(rck, orig + "echo '<<EOF'\necho {a,b}\n")
+        self.assertTrue(any("here-document EOF never ends" in m for m in self.check()))
+
+    def test_script_outside_the_known_ones(self) -> None:
+        """Each of these would be in the image, and rcS runs the S scripts it finds."""
+        for rel in ("board/rk3566/common/rootfs-overlay/etc/init.d/S99extra",
+                    "board/common/rootfs-overlay-dev/etc/init.d/rcS",
+                    "board/common/rootfs-overlay/usr/libexec/thimsy/new-helper"):
+            with self.subTest(rel=rel):
+                p = self.linux / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                write_lf(p, "#!/bin/sh\nsleep 1\n")
+                probs = self.check()
+                p.unlink()
+                self.assertEqual(len(probs), 1, probs)
+                self.assertIn(rel, probs[0])
+
+    def test_overlay_that_replaces_a_sourced_file(self) -> None:
+        """The init library, init.conf and inittab have no "#!" line to know them by."""
+        for overlay in ("board/rk3566/common/rootfs-overlay", "board/common/rootfs-overlay-dev"):
+            for name, text in (("usr/share/thimsy/init/lib.sh", "sleep 5\n"),
+                               ("etc/thimsy/init.conf", "sleep 5\n"),
+                               ("etc/inittab", "ttyS2::respawn:/bin/sh\n")):
+                with self.subTest(overlay=overlay, name=name):
+                    p = self.linux / overlay / name
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    write_lf(p, text)
+                    probs = self.check()
+                    p.unlink()
+                    self.assertEqual(probs, [f"{overlay}/{name}: replaces {check_rcs.OVERLAY}/{name}"])
+        # A file of the same name elsewhere is another file.
+        other = self.linux / "board/rk3566/common/rootfs-overlay/usr/share/other/lib.sh"
+        other.parent.mkdir(parents=True, exist_ok=True)
+        write_lf(other, "sleep 5\n")
+        self.assertEqual(self.check(), [])
+
+    def test_card_library_is_checked(self) -> None:
+        """The build's own shell (dash) takes "if [[ ... ]]" for a command that failed and goes on
+        with the else branch; a [[:space:]] in a pattern is none."""
+        card = self.linux / "board/common/post-image.d/lib/card.sh"
+        self.assertIn("[[:space:]]", card.read_text(encoding="utf-8"))
+        for p in (card, self.linux / "board/rk3566/card.conf"):
+            self.append(p, "if [[ -e /x ]]; then :; fi\n")
+        probs = self.check()
+        self.assertTrue(any("card.sh" in m for m in probs), probs)
+        self.assertTrue(any("card.conf" in m for m in probs), probs)
+
     def test_forbidden_on_sync_path(self) -> None:
-        for text in ("sleep 1\n", 'ntpd -p pool.ntp.org &\n', '"$SFDISK" --dump /dev/x\n',
+        for text in ("sleep 1\n", '"$FSYNC" /x\n', 'flock 9\n', "thimsy_tool NAP sleep\n",
+                     'ntpd -p pool.ntp.org &\n', '"$SFDISK" --dump /dev/x\n',
                      "/usr/sbin/wpa_supplicant -B\n", "mkfs.ext4 /dev/x\n", "fsck -p /dev/x\n",
                      "thimsy_persist persist.x 0\n", '"$READFILE" /x\n'):
             with self.subTest(text=text):
@@ -611,8 +697,20 @@ class TestCheckRcsFaults(unittest.TestCase):
         self.assertTrue(any("by-name" in m for m in probs), probs)
 
     def test_inittab(self) -> None:
-        self.edit(check_rcs.INITTAB, "::sysinit:/etc/init.d/rcS", "::sysinit:/etc/init.d/other")
-        self.assertTrue(any("sysinit" in m for m in self.check()))
+        """Exactly the four entries: a shell line would be a root console in a release, a second
+        shutdown entry a second rcK, and a session that is not respawned a dead device after a crash."""
+        tab = self.linux / check_rcs.INITTAB
+        pristine = tab.read_text(encoding="utf-8")
+        for bad in (pristine.replace("::sysinit:/etc/init.d/rcS", "::sysinit:/etc/init.d/other"),
+                    pristine.replace("::respawn:/usr/libexec", "::once:/usr/libexec"),
+                    pristine.replace("::shutdown:/etc/init.d/rcK\n", ""),
+                    pristine + "::shutdown:/sbin/swapoff -a\n",
+                    pristine.replace("\n", "\r\n"),
+                    pristine + "ttyS2::respawn:/bin/sh\n"):
+            with self.subTest(bad=bad[-60:]):
+                self.assertNotEqual(bad, pristine)
+                write_lf(tab, bad)
+                self.assertTrue(any("inittab: entries" in m for m in self.check()))
 
     @unittest.skipIf(GIT is None, "git not found")
     def test_executable_bit_in_index(self) -> None:
@@ -675,6 +773,11 @@ class TestS00Base(WorldCase):
             self.assertIn(t, targets)
         for t in ("/proc", "/sys", "/dev"):  # already there
             self.assertNotIn(t, targets)
+        options = {c["args"][-1]: c["args"][c["args"].index("-o") + 1].split(",")
+                   for c in self.w.calls() if c["tool"] == "mount" and "-o" in c["args"]}
+        for t in ("/run", "/tmp", "/dev/shm"):  # nano writes there
+            self.assertLessEqual({"nosuid", "nodev"}, set(options[t]), t)
+        self.assertLessEqual({"nosuid", "noexec"}, set(options["/dev/pts"]))
         for d in ("run/thimsy/props/ro", "run/thimsy/log", "run/thimsy/boot"):
             self.assertTrue((self.w.root / d).is_dir(), d)
         self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
@@ -1127,6 +1230,27 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         self.assertFalse([c for c in self.w.calls() if c["tool"] == "chown" and c["args"][0] == "-Rh"])
 
+    def test_a_link_under_a_stamps_name_is_not_written_through(self) -> None:
+        """.tree-v3 and .owner are names nano could make on an image that did not have them yet."""
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        nowhere = self.w.root / "storage/made-through-the-link"
+        (cfg / ".tree-v3").unlink()
+        os.symlink(str(nowhere), str(cfg / ".tree-v3"))
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertFalse(nowhere.exists())
+        self.assertTrue((cfg / ".tree-v3").is_file() and not (cfg / ".tree-v3").is_symlink())
+        victim = self.w.root / "storage/victim"
+        write_lf(victim, "keep\n")
+        (cfg / ".owner").unlink()
+        os.symlink(str(victim), str(cfg / ".owner"))
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
+
     def test_a_tree_finished_at_a_later_boot_is_given_then(self) -> None:
         """A boot that could not make one folder still records the owners' version; the boot that
         finishes the tree gives the trees again, so the late folder is not left root's."""
@@ -1275,18 +1399,23 @@ class TestS00Base(WorldCase):
                 # The link's file says SSH is on: it was not read, so /root is not bound.
                 self.assertEqual(self.home_chowns(), [])
 
-    # A regular persist.props is left as it is, and nothing is chowned for it at a later boot.
+    # A regular persist.props is left as it is, and one that is nano's is not chowned at a later boot
+    # (only root can make one here that is not its own; test_a_persist_file_of_roots... has the other).
     def test_a_regular_persist_file_is_kept(self) -> None:
         self.w.mounted_root("179:19")
         self.w.run(INITD + "/S00base", "start")
         cfg = "/storage/.config/thimsy"
         self.w.write(cfg.lstrip("/") + "/persist.props", "persist.thimsy.wifi.enabled=1\n")
+        nanos = hasattr(os, "geteuid") and os.geteuid() == 0
+        if nanos:
+            os.chown(str(self.w.root / cfg.lstrip("/") / "persist.props"), 1000, 1000)
         self.w.clear_calls()
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
         self.assertEqual(self.w.read(cfg.lstrip("/") + "/persist.props"), "persist.thimsy.wifi.enabled=1\n")
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
-        self.assertNotIn(["-h", "1000:1000", cfg + "/persist.props"], chown)
+        if nanos:
+            self.assertNotIn(["-h", "1000:1000", cfg + "/persist.props"], chown)
         self.assertNotIn("is not a regular file", self.w.read("dev/kmsg"))
 
     def test_the_android_folder_is_made_again_at_every_boot(self) -> None:
@@ -1492,6 +1621,51 @@ class TestS00Base(WorldCase):
         self.assertIn(["-p", "/dev/mmcblk1p4"],
                       [c["args"] for c in self.w.calls() if c["tool"] == "e2fsck"])
         self.assertIn("tmpfs", self.w.read("dev/kmsg") + self.w.boot_log())
+
+    # Review 8017031206. The config folder is nano's to write in (sticky), and a read of a FIFO
+    # waits for a writer: S00base would never have come back, at this boot and every later one.
+    def test_a_stamp_that_is_a_fifo_does_not_hold_the_boot(self) -> None:
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no FIFOs here")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        for name, text in ((".owner", "4\n"), (".tree-v3", "")):
+            with self.subTest(name=name):
+                (cfg / name).unlink()
+                os.mkfifo(str(cfg / name), 0o644)
+                self.w.reboot()
+                self.w.run(INITD + "/S00base", "start")        # a blocked open would time out
+                self.assertTrue((cfg / name).is_file())
+                self.assertEqual((cfg / name).read_text(encoding="utf-8"), text)
+
+    def test_a_link_as_the_tree_stamp_does_not_count(self) -> None:
+        """A link to a file that is there is no stamp of root's: the tree is made, not skipped."""
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        shutil.rmtree(str(self.w.root / "storage/ports"))
+        (cfg / ".tree-v3").unlink()
+        os.symlink(str(cfg / ".owner"), str(cfg / ".tree-v3"))
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertTrue((self.w.root / "storage/ports").is_dir())
+        self.assertFalse((cfg / ".tree-v3").is_symlink())
+
+    # Review 8017031206. A persist.props root made new (a backup copied back over SSH, a file
+    # edited on a PC) is unreadable to Nano, so every setting read its default and none was kept.
+    # The test's own user stands for root here: `-O` is true for its files, as for root's.
+    def test_a_persist_file_of_roots_is_given_back_to_nano(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = "/storage/.config/thimsy"
+        self.w.write(cfg.lstrip("/") + "/persist.props", "persist.thimsy.wifi.enabled=1\n")
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertIn(["-h", "1000:1000", cfg + "/persist.props"], chown)
+        self.assertEqual(self.w.read(cfg.lstrip("/") + "/persist.props"), "persist.thimsy.wifi.enabled=1\n")
 
     def test_first_boot_tree(self) -> None:
         self.w.mounted_root("179:19")
@@ -1771,6 +1945,73 @@ class TestJsonReaders(unittest.TestCase):
 
     def test_missing_key(self) -> None:
         self.assertEqual(self.read('{"format":1}', "release", "manifest_version"), ["<none>", "<none>"])
+
+
+@needs_sh
+class TestDeviceId(unittest.TestCase):
+    """lib.sh's thimsy_device_id takes the first "id" in device.json, which 10-erofs.sh copies into
+    the root as it is. A wrong answer refuses the device's own firmware pack (S00base)."""
+
+    def test_every_device_file_gives_its_own_id(self) -> None:
+        assert SH is not None
+        files = sorted(LINUX.glob("board/*/devices/*.json")) + sorted(LINUX.glob("generated/*/devices/*.json"))
+        self.assertTrue(files)
+        script = ('. "$1"; shift; for f in "$@"; do cat "$f" > "$R/usr/share/thimsy/device.json"; '
+                  'thimsy_device_id; printf "%s\\n" "$DEVICE_ID"; done')
+        tmp = Path(tempfile.mkdtemp(prefix="rcs-id-"))
+        try:
+            (tmp / "usr/share/thimsy").mkdir(parents=True)
+            r = subprocess.run(SH + ["-c", script, "sh", posix(LINUX / check_rcs.LIB)] + [posix(f) for f in files],
+                               env=dict(os.environ, THIMSY_ROOT=posix(tmp)),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
+            self.assertEqual(r.stdout.decode().splitlines(),
+                             [json.loads(f.read_text(encoding="utf-8"))["id"] for f in files])
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+
+
+@needs_sh
+class TestFindPart(unittest.TestCase):
+    """lib.sh's thimsy_find_part, which picks S00base's /storage and firmware pack by GPT name."""
+
+    def find(self, names: Dict[int, str], want: str) -> Tuple[str, str]:
+        """FOUND_PART and the kernel log for a card with these entries (number: GPT name)."""
+        assert SH is not None
+        tmp = Path(tempfile.mkdtemp(prefix="rcs-part-"))
+        try:
+            for n, name in names.items():
+                d = tmp / ("sys/class/block/mmcblk1/mmcblk1p%d" % n)
+                d.mkdir(parents=True)
+                write_lf(d / "uevent", "MAJOR=179\nMINOR=%d\nDEVNAME=mmcblk1p%d\nDEVTYPE=partition\n"
+                                       "DISKSEQ=1\nPARTN=%d\n" % (16 + n, n, n)
+                         + ("PARTNAME=%s\n" % name if name else ""))
+            (tmp / "dev").mkdir()
+            r = subprocess.run(SH + ["-c", '. "$1"; thimsy_find_part mmcblk1 "$2"; printf "%s" "$FOUND_PART"',
+                                     "sh", posix(LINUX / check_rcs.LIB), want],
+                               env=dict(os.environ, THIMSY_ROOT=posix(tmp)),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            self.assertEqual(r.stderr.decode(errors="replace"), "")
+            kmsg = tmp / "dev/kmsg"
+            return r.stdout.decode(), kmsg.read_text(encoding="utf-8") if kmsg.exists() else ""
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+
+    IMAGE = {1: "uboot", 2: "boot", 3: "root", 4: "data", 5: "info", 6: "games"}
+
+    def test_the_images_own_entry_wins_over_one_the_user_named_alike(self) -> None:
+        """A partition added on a PC may have an entry's name ("parted mkpart data ext4").
+        mmcblk1p10 comes before mmcblk1p4 in a glob, and S00base makes its tree, and a factory
+        reset erases, in what is mounted at /storage: the lowest number is the image's own."""
+        found, kmsg = self.find({**self.IMAGE, 10: "data", 12: "data"}, "data")
+        self.assertEqual(found, "mmcblk1p4")
+        self.assertIn("3 partitions named data on mmcblk1; using mmcblk1p4", kmsg)
+
+    def test_one_entry_of_the_name_and_none(self) -> None:
+        card = {**self.IMAGE, 7: "", 10: "database"}
+        self.assertEqual(self.find(card, "data"), ("mmcblk1p4", ""))
+        del card[4]
+        self.assertEqual(self.find(card, "data"), ("", ""))
 
 
 @needs_sh
@@ -2147,6 +2388,22 @@ class TestD62(WorldCase):
         got = (self.w.root / "storage/.config/thimsy/firmware-check").read_text(encoding="utf-8")
         self.assertEqual(sorted(got.splitlines()), ["differs rtl_bt/rtl8821cs_fw.bin", "missing brcm/missing.bin"])
         self.assertIn("2 of 4 files missing or changed", self.w.boot_log())
+
+    def test_a_manifest_that_checks_nothing_is_not_ok(self) -> None:
+        """A firmware.json cut short, or with no file list, read as "ok" with 0 files checked. A
+        pack that says it has no files is one."""
+        whole = fw_json("anbernic-rg-arc-d", self.FILES, 6)
+        out = self.w.root / "storage/.config/thimsy/firmware-check"
+        first = whole.index('"sha256"')
+        for text, last in (("", "differs firmware.json"), ("{}", "differs firmware.json"),
+                           (whole[:first], "differs firmware.json"),
+                           (whole[:whole.index('"format"')], "differs firmware.json"),
+                           (fw_json("anbernic-rg-arc-d", {}, 6), "ok")):
+            with self.subTest(text=text[:60]):
+                (self.w.root / "storage/.config/thimsy/root/firmware-check.key").unlink(missing_ok=True)
+                self.w.write("run/thimsy/info/firmware.json", text)
+                self.w.run(self.D62, "start")
+                self.assertEqual(out.read_text(encoding="utf-8").splitlines(), [last])
 
     def test_manifest_with_packs_is_keyed_and_checked(self) -> None:
         """A non-empty packs list (pack ids, strings) between files and release: the key is still
@@ -2567,18 +2824,17 @@ class TestSshStatic(unittest.TestCase):
         for opt in ("CONFIG_TCPSVD=y", "CONFIG_FEATURE_IPV6=y", "CONFIG_CRYPTPW=y",
                     "CONFIG_USE_BB_CRYPT=y", "CONFIG_USE_BB_CRYPT_SHA=y", "CONFIG_STTY=y",
                     "CONFIG_MV=y", "CONFIG_FLOCK=y", "CONFIG_CP=y", "CONFIG_CHATTR=y", "CONFIG_FSYNC=y",
-                    "CONFIG_TAIL=y"):
+                    "CONFIG_READLINK=y", "CONFIG_TAIL=y"):
             self.assertIn(opt, bb.splitlines())
 
-    def test_helpers_checked_and_made_executable(self) -> None:
-        # D30net's network helpers (NET-WIFI) are checked and made executable the same way.
+    def test_helpers_checked(self) -> None:
+        # The network's helpers (NET-WIFI, CU-FIRST-BOOT-9) too. test_permissions_and_getty makes them executable.
+        # S00devlog (CU-FIRST-BOOT-17) is the development images' own.
         net = ("usr/share/thimsy/net/wpa-action", "usr/share/thimsy/net/udhcpc.script",
                "usr/share/thimsy/net/wired-action")
         self.assertEqual(sorted(check_rcs.HELPERS),
-                         sorted("board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL) + net))
-        perms = (LINUX / "board/common/post-build.d/30-permissions.sh").read_text(encoding="utf-8")
-        for r in (GATE_REL, PASSWD_REL) + net:
-            self.assertIn('"$target"/' + r, perms)
+                         sorted(["board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL) + net]
+                                + ["board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]))
         self.assertIn("tcpsvd", check_rcs.FORBIDDEN_SYNC)
         self.assertIn("TCPSVD", check_rcs.FORBIDDEN_SYNC_VARS)
 
@@ -3188,6 +3444,23 @@ class TestSshPasswd(WorldCase):
             self.assertEqual((self.w.root / HASH_REL).stat().st_mode & 0o777, 0o600)
             self.assertEqual((self.w.root / HASH_REL).parent.stat().st_mode & 0o777, 0o700)
 
+    def test_syncs_its_own_file_and_folder_only(self) -> None:
+        """A plain sync waits for every drive: a copy to a slow card held the password up past the
+        30 s Nano waits for it."""
+        ssh = "/" + HASH_REL.rsplit("/", 1)[0]
+
+        def synced() -> List[Any]:
+            return [(c["tool"], c["args"]) for c in self.w.calls() if c["tool"] in ("sync", "fsync")]
+
+        self.passwd("--stdin", stdin=b"first\n")
+        self.assertEqual(synced(), [("fsync", ["/" + HASH_REL + ".new"]), ("fsync", [ssh])])
+        old = self.stored()
+        r = self.passwd("--stdin", stdin=b"second\n", env={"THIMSY_FAKE_FAIL": "fsync"}, check=False)
+        self.assertNotEqual(r.returncode, 0)   # not on the disk: the old one stays
+        self.assertEqual(self.stored(), old)
+        self.passwd("--default")
+        self.assertEqual(synced(), [("fsync", [ssh])])
+
     def test_last_line_without_newline(self) -> None:
         self.passwd("--stdin", stdin=b"no newline")
         self.assertEqual(self.stored(), sha512_crypt("no newline", "$6$FakeSalt") + "\n")
@@ -3294,7 +3567,6 @@ class TestSshPasswd(WorldCase):
     def test_ssh_off_writes_no_shadow(self) -> None:
         self.passwd("--stdin", stdin=b"swordfish\n")
         self.assertFalse((self.w.root / SHADOW_REL).exists())
-
 
 
 @needs_sh
@@ -3563,6 +3835,7 @@ class DevLogTest(WorldCase):
             self.assertEqual(self.w.read(props), want, kind)
 
 
+@needs_sh
 class TestD20Sound(WorldCase):
     """D20sound waits for device.json's audio.card_index (ro.thimsy.device.audio.card_index), the
     card the session's ALSA_CARD and /etc/alsa/conf.d/10-thimsy-default.conf use, and warns when
@@ -3728,6 +4001,7 @@ class TestD20Sound(WorldCase):
         self.assertEqual((elsewhere / "asound.state").read_text(encoding="utf-8"), "state\n")
 
 
+@needs_sh
 class TestD35Bluetooth(WorldCase):
     """D35bluetooth: D-Bus, then bluetoothd, only when device.json says "bluetooth": true and the
     user turned Bluetooth on (persist.thimsy.bluetooth.enabled=1); stop ends bluetoothd, then
@@ -3817,6 +4091,56 @@ class TestD35Bluetooth(WorldCase):
         self.assertNotIn("bluetoothd", [t for t, _ in self.daemon_calls()])
         self.assertIn("the D-Bus system bus did not start", self.w.read("dev/kmsg"))
         self.assertFalse((self.w.root / "run/dbus-daemon.pid").exists())
+
+    def running(self) -> List[str]:
+        """The daemons in the fake /proc."""
+        return sorted(p.read_text(encoding="utf-8").strip()
+                      for p in (self.w.root / "proc").glob("[0-9]*/comm"))
+
+    def test_a_bluetoothd_that_ends_at_once_is_a_failed_start(self) -> None:
+        # Nano then knows that On did nothing, and On again tries again: nothing is left running,
+        # and what bluetoothd said is kept.
+        self.device("true", "1")
+        r = self.w.run(self.D35, "start", check=False, env={"THIMSY_FAKE_FAIL": "bluetoothd"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("bluetoothd ended at its start (see /run/thimsy/log/bluetoothd.log)",
+                      self.w.read("dev/kmsg"))
+        self.assertNotIn("D-Bus and bluetoothd started", self.w.boot_log())
+        self.assertIn("the fake bluetoothd cannot work", self.w.read("run/thimsy/log/bluetoothd.log"))
+        self.assertEqual(self.running(), [])
+        self.assertEqual(sorted(p.name for p in (self.w.root / "run").glob("*.pid")), [])
+        self.w.run(self.D35, "start")
+        self.assertEqual(self.running(), ["bluetoothd", "dbus-daemon"])
+        self.w.run(self.D35, "stop")
+        self.assertEqual(self.running(), [])
+
+    def test_a_second_start_leaves_the_running_daemons_alone(self) -> None:
+        # rcD's start and Nano's switch at the same boot.
+        self.device("true", "1")
+        self.w.run(self.D35, "start")
+        pids = [self.w.read(p) for p in ("run/dbus-daemon.pid", "run/bluetoothd.pid")]
+        self.w.run(self.D35, "start")
+        self.assertEqual([t for t, _ in self.daemon_calls()], ["dbus-uuidgen", "dbus-daemon", "bluetoothd"])
+        self.assertEqual([self.w.read(p) for p in ("run/dbus-daemon.pid", "run/bluetoothd.pid")], pids)
+        self.w.run(self.D35, "stop")
+
+    def test_a_daemon_that_ended_and_is_not_collected_does_not_run(self) -> None:
+        # A zombie keeps its pid and its name; only its state says so.
+        ended = subprocess.Popen(SH + ["-c", "echo $$; exec sleep 60"], stdout=subprocess.PIPE)
+        try:
+            pid = ended.stdout.readline().decode().strip()   # the shell's own number for it
+            self.device("true", "1")
+            self.w.write("run/bluetoothd.pid", pid + "\n")
+            self.w.write("proc/%s/comm" % pid, "bluetoothd\n")
+            self.w.write("proc/%s/stat" % pid, "%s (bluetoothd) Z 1 1 1 0 -1\n" % pid)
+            self.w.run(self.D35, "start")
+            self.assertIn("bluetoothd", [t for t, _ in self.daemon_calls()])
+            self.assertNotEqual(self.w.read("run/bluetoothd.pid").strip(), pid)
+            self.w.run(self.D35, "stop")
+        finally:
+            ended.kill()
+            ended.wait()
+            ended.stdout.close()
 
     def test_stop_without_a_start(self) -> None:
         self.w.run(self.D35, "stop")
@@ -4060,6 +4384,7 @@ class TestD35Bluetooth(WorldCase):
         self.w.run(self.D35, "stop")
 
 
+@needs_sh
 class TestStateLinks(unittest.TestCase):
     """post-build.d/15-state-links.sh: /var/lib/bluetooth links to the data partition, and
     /var/lib/dbus to the folder S00base makes for the bus's machine id."""
@@ -4120,15 +4445,93 @@ class TestTornGpt(unittest.TestCase):
         qemu = (LINUX / "board/qemu-aarch64-virt/run-qemu.sh").read_text(encoding="utf-8")
         self.assertRegex(qemu, r'cmdline="root=/dev/vda3 [^"]* gpt ')
 
-    def test_d60_ignores_term_and_rck_waits_for_it(self) -> None:
-        initd = LINUX / "board/common/rootfs-overlay" / INITD
-        d60 = (initd / "deferred/D60firstboot").read_text(encoding="utf-8")
-        start = d60.index("\nstart)")
-        self.assertLess(start, d60.index("trap '' TERM", start))
-        self.assertLess(d60.index("trap '' TERM", start), d60.index("\tfirstboot\n", start))
-        rck = (initd / "rcK").read_text(encoding="utf-8")
-        self.assertLess(rck.index('[ -d "$R/run/thimsy/boot/firstboot.lock" ]'), rck.index("kill -TERM -1"))
-        self.assertIn("firstboot.lock", d60)
+    def test_rck_waits_before_it_signals_everyone(self) -> None:
+        """The signals themselves are never sent from a test root, so their place is read; that the
+        wait works is TestInitGlue's, and that D60 outlives a TERM TestD60FirstBoot's."""
+        rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
+        code = "\n".join(check_rcs.split_comment(line)[0] for line in rck.splitlines())
+        self.assertLess(code.index('while [ -d "$R/run/thimsy/boot/firstboot.lock" ]'),
+                        code.index("kill -TERM -1"))
+
+
+@needs_sh
+class TestInitGlue(WorldCase):
+    """rcS, rcD and rcK run whole, over stand-ins for the scripts they start."""
+
+    LOCK = "run/thimsy/boot/firstboot.lock"
+
+    def setUp(self) -> None:
+        super().setUp()
+        for d in ("run/thimsy/boot", "run/thimsy/log"):
+            (self.w.root / d).mkdir(parents=True, exist_ok=True)
+        initd = self.w.root / INITD
+        self.scripts = sorted(initd.glob("S*")) + sorted((initd / "deferred").glob("D*"))
+        for p in self.scripts:
+            self.stand_in(p)
+
+    def stand_in(self, path: Path, rc: int = 0) -> None:
+        write_lf(path, '#!/bin/sh\necho "${0##*/} $1" >> "$THIMSY_ROOT/ran"\nexit %d\n' % rc)
+        os.chmod(str(path), 0o755)
+
+    def ran(self) -> List[str]:
+        p = self.w.root / "ran"
+        out = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+        if p.exists():
+            p.unlink()
+        return out
+
+    def test_rcs_order_and_a_failing_script(self) -> None:
+        self.stand_in(self.w.root / INITD / "S01props", rc=1)
+        self.w.run(INITD + "/rcS")
+        self.assertEqual(self.ran(), [n + " start" for n in check_rcs.S_ORDER])
+        self.assertIn("S01props failed (1)", self.w.boot_log())
+        self.assertTrue((self.w.root / "run/thimsy/boot/rcs-done").exists())
+
+    def test_rcd_starts_in_order_and_stops_in_reverse(self) -> None:
+        deferred = self.w.root / INITD / "deferred"
+        self.stand_in(deferred / "D20sound", rc=1)
+        self.w.run(INITD + "/rcD", "start")
+        self.assertEqual(self.ran(), [n + " start" for n in check_rcs.D_ORDER])
+        self.assertIn("D20sound start failed (1)", self.w.boot_log())
+        self.assertTrue((self.w.root / "run/thimsy/boot/deferred-done").exists())
+        self.w.run(INITD + "/rcD", "stop")
+        self.assertEqual(self.ran(), [n + " stop" for n in reversed(check_rcs.D_ORDER)])
+        self.assertEqual(self.w.run(INITD + "/rcD", "restart", check=False).returncode, 2)
+
+    def test_rck_stops_the_services_then_syncs_and_unmounts(self) -> None:
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n/dev/mmcblk1p4 /storage ext4 rw 0 0\n"
+                                    "/dev/mmcblk1p6 /storage/AAAA-0001 exfat rw 0 0\n"
+                                    "/dev/mmcblk1p6 /storage/AAAA-0001/sub exfat rw 0 0\n")
+        self.w.run(INITD + "/rcK")
+        self.assertEqual(self.ran(), [n + " stop" for n in reversed(check_rcs.D_ORDER)])
+        self.assertEqual([(c["tool"], c["args"]) for c in self.w.calls()],
+                         [("sync", []), ("umount", ["/storage/AAAA-0001/sub"]),
+                          ("umount", ["/storage/AAAA-0001"]), ("umount", ["/storage"]), ("sync", [])])
+
+    def test_rck_makes_a_busy_mount_read_only(self) -> None:
+        self.w.run(INITD + "/rcK", env={"THIMSY_FAKE_FAIL": "umount"})
+        self.assertIn(("mount", ["-o", "remount,ro", "/storage"]),
+                      [(c["tool"], c["args"]) for c in self.w.calls()])
+
+    def test_rck_waits_for_the_first_boots_lock(self) -> None:
+        lock = self.w.root / self.LOCK
+        lock.mkdir(parents=True)
+        p = self.w.popen(INITD + "/rcK")
+        try:
+            end = time.monotonic() + 60
+            while "waiting for D60firstboot" not in self.w.boot_log() and time.monotonic() < end:
+                time.sleep(0.05)
+            self.assertIn("waiting for D60firstboot", self.w.boot_log())
+            self.assertIsNone(p.poll())
+            self.assertEqual(self.w.calls(), [], "nothing synced or unmounted while D60 writes")
+            lock.rmdir()
+            p.communicate(timeout=60)
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.communicate()
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("umount", [c["tool"] for c in self.w.calls()])
 
 
 @needs_sh
@@ -4217,6 +4620,10 @@ class TestD60FirstBoot(D60Case):
         self.assertEqual(self.writes()[2], ["-L", "THIMSY", "/dev/mmcblk1p6"])
         self.assertEqual(self.writes()[3][:3], ["--part-type", "/dev/mmcblk1", "6"])
         self.assertEqual(self.writes()[4], ["--part-type", "/dev/mmcblk1", "5", RESERVED.lower()])
+        # The filesystem is on the card before the entry says there is one.
+        order = [c["tool"] if c["tool"] != "sfdisk" else [a for a in c["args"] if a != "--no-tell-kernel"][0]
+                 for c in self.w.calls()]
+        self.assertIn("sync", order[order.index("mkfs.exfat"):order.index("--part-type")])
         self.assertEqual(self.w.read("sys/class/block/mmcblk1p6/uevent"), "change\n")
         self.assertIn("games partition mmcblk1p6 ready", self.w.read("dev/kmsg"))
 
@@ -4300,6 +4707,18 @@ class TestD60FirstBoot(D60Case):
         for var in ("LOCK", "PROBE", "SEED"):
             self.assertIn("%s=$R/run/thimsy/boot/firstboot." % var, d60, var)
 
+    def test_a_term_while_the_table_is_written_is_ignored(self) -> None:
+        """device-safety-1: rcK's TERM reaches D60 while its sfdisk writes. Each sfdisk here sends it to
+        the shell that ran it, and the first boot still ends whole."""
+        real = self.w.bin / "sfdisk.real"
+        (self.w.bin / "sfdisk").rename(real)
+        write_lf(self.w.bin / "sfdisk", '#!/bin/sh\nkill -TERM "$PPID"\necho sent >> "%s"\n'
+                 'exec "%s" "$@"\n' % (posix(self.w.tmp / "sent"), posix(real)))
+        os.chmod(str(self.w.bin / "sfdisk"), 0o755)
+        self.w.run(self.D60, "start")
+        self.assertGreater(len((self.w.tmp / "sent").read_text().split()), 3)
+        self.assert_done()
+
     def test_second_run_changes_nothing(self) -> None:
         self.w.run(self.D60, "start")
         before = self.w.disk_bytes("mmcblk1")
@@ -4359,8 +4778,10 @@ class TestD60FirstBoot(D60Case):
         self.assert_others_untouched()
 
     def test_entry6_not_ours_is_left_alone(self) -> None:
-        """...and info stays as it is (basic data), since games is not Thimsy's."""
-        for typ, name in ((BASICDATA, "mystuff"), (LINUX_DATA, "games"), (RESERVED, "other")):
+        """...and info stays as it is (basic data), since games is not Thimsy's. A name that only
+        begins with "games" and a comma is another name, and is not formatted."""
+        for typ, name in ((BASICDATA, "mystuff"), (LINUX_DATA, "games"), (RESERVED, "other"),
+                          (RESERVED, "games,backup")):
             with self.subTest(typ=typ, name=name):
                 d = self.w.disk("mmcblk1")
                 d["parts"]["6"] = {"start": IMAGE_END, "size": 512 * MIB, "type": typ,
@@ -4373,6 +4794,22 @@ class TestD60FirstBoot(D60Case):
                 self.w.run(self.D60, "start")
                 self.assertEqual(self.writes(), [])
                 self.assertEqual(self.w.disk_bytes("mmcblk1"), before)
+
+    def test_only_thimsys_info_is_retired(self) -> None:
+        """With games ready, entry 5 is retyped only when its whole name is info: "info,old" is
+        the user's own drive and stays one. Attributes after the name (Windows sets GUID:63 when
+        the drive letter is taken away) change nothing."""
+        self.w.run(self.D60, "start")
+        for name, want in (("info,old", []), ("info", ["retire"])):
+            with self.subTest(name=name):
+                d = self.w.disk("mmcblk1")
+                d["parts"]["5"].update(name=name, type=BASICDATA, attrs="GUID:63")
+                fake.save_disk(self.w.root, d)
+                self.w.clear_calls()
+                self.w.reboot()
+                self.w.run(self.D60, "start")
+                self.assertEqual(self.steps(), want)
+        self.assert_done()
 
     def test_no_room(self) -> None:
         d = self.w.disk("mmcblk1")
@@ -4597,6 +5034,102 @@ class TestD60Readopt(D60Case):
                 self.assert_invariant()
                 self.assert_others_untouched()
 
+    def other_library(self, img: Path, kind: str) -> None:
+        """The games drive as a PC formats it, with a saved game in it. It fills the installer's
+        entry 6, which ends at the card's last usable sector and not on a whole MiB."""
+        off, size = GAMES_START * 512, (self.w.disk("mmcblk1")["size_sectors"] - 33 - GAMES_START) * 512
+        {"vfat": fake.write_fat32, "ext4": fake.write_ext4}[kind](img, off, size, "MYGAMES")
+        fake.patch_bytes(img, off + 300 * MIB * 512, self.MARK)
+
+    def assert_other_kept(self, img: Path, kind: str) -> None:
+        self.assertNotIn("mkfs", self.steps())
+        p = self.w.disk("mmcblk1")["parts"]
+        self.assertEqual((p["6"]["start"], p["6"]["type"], p["6"]["name"]), (GAMES_START, BASICDATA, "games"))
+        self.assertEqual(p["5"]["type"], RESERVED)
+        self.assertEqual(fake.sniff_fs(img, GAMES_START * 512),
+                         {"type": kind, "label": "MYGAMES", "complete": True})
+        # The kernel refuses an ext4 with more blocks than its partition has. ext4 counts 4 KiB
+        # blocks (s_blocks_count), FAT32 sectors (BPB_TotSec32).
+        at, unit = {"ext4": (1024 + 4, 8), "vfat": (32, 1)}[kind]
+        length = int.from_bytes(fake.read_bytes(img, GAMES_START * 512 + at, 4), "little") * unit
+        self.assertGreaterEqual(p["6"]["size"], length, "the entry is shorter than its filesystem")
+        self.assertLessEqual(p["6"]["start"] + p["6"]["size"] - 1, self.w.disk("mmcblk1")["last_lba"])
+        self.assertEqual(fake.read_bytes(img, (GAMES_START + 300 * MIB) * 512, len(self.MARK)), self.MARK)
+        self.assert_invariant()
+        self.assert_others_untouched()
+
+    def test_a_library_on_fat32_or_ext4_is_kept(self) -> None:
+        """The player formatted the games drive on a PC (Windows proposes FAT32 up to 32 GB), and
+        the image was written again: the library is kept as an exFAT one is."""
+        for kind, what in (("vfat", "a FAT"), ("ext4", "an ext4")):
+            with self.subTest(kind=kind):
+                img = self.world("test-rcs-kept-")
+                self.other_library(img, kind)
+                self.w.run(self.D60, "start")
+                self.assertEqual(self.steps(), ["relocate", "create", "retype", "retire"])
+                self.assert_other_kept(img, kind)
+                self.assertIn(what + " found at sector %d: keeping it" % GAMES_START, self.w.boot_log())
+                self.assertEqual(self.w.read("sys/class/block/mmcblk1p6/uevent"), "change\n")
+                self.assertIn("The games drive is ready.", self.w.read("run/thimsy/boot/setup.log"))
+                self.assertFalse((self.w.root / "run/thimsy/boot/firstboot.probe").exists())
+                self.w.clear_calls()
+                self.w.reboot()
+                self.w.run(self.D60, "start")
+                self.assertEqual(self.writes(), [])
+
+    def test_a_kernel_that_refuses_a_library_on_ext4(self) -> None:
+        """It is kept, and the next boot's kernel has it (CU-FIRST-BOOT-5)."""
+        self.other_library(self.img, "ext4")
+        self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "partx"})
+        self.assertEqual(self.steps(), ["relocate", "create", "retype", "retire"])
+        self.assert_other_kept(self.img, "ext4")
+        self.assertEqual(self.w.read("run/thimsy/boot/setup.log"),
+                         "The games drive will be ready after a restart.\n")
+        self.w.clear_calls()
+        self.w.reboot()
+        self.assertTrue((self.w.root / "dev/mmcblk1p6").exists())
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.writes(), [])
+
+    def test_a_fat32_library_under_the_installers_reserved_entry_is_kept(self) -> None:
+        """An older installer found no exFAT there and left entry 6 Linux reserved over the drive."""
+        self.other_library(self.img, "vfat")
+        d = self.w.disk("mmcblk1")
+        d["last_lba"] = d["size_sectors"] - 34
+        d["parts"]["6"] = {"start": GAMES_START, "size": d["last_lba"] + 1 - GAMES_START, "type": RESERVED,
+                           "uuid": "66666666-0000-4000-8000-000000000006", "name": "games",
+                           "fs": fake.sniff_fs(self.img, GAMES_START * 512)}
+        fake.save_disk(self.w.root, d)
+        self.w.reboot()
+        # Unreadable first: neither formatted nor given out.
+        r = self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "dd"}, check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.writes(), [])
+        self.assertIn("entry 6 not formatted, trying again", self.w.boot_log())
+        self.w.reboot()
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.steps(), ["retype", "retire"])
+        self.assert_other_kept(self.img, "vfat")
+
+    def test_power_cut_while_keeping_an_ext4_library(self) -> None:
+        for cut in ("create:after", "retype:before", "retype:after"):
+            with self.subTest(cut=cut):
+                img = self.world("test-rcs-keepcut-")
+                self.other_library(img, "ext4")
+                self.w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": cut}, check=False)
+                self.assertTrue((self.w.root / ".powercut").exists(), "the cut did not happen")
+                self.w.reboot()
+                self.w.run(self.D60, "start")
+                self.assert_other_kept(img, "ext4")
+
+    def test_a_backup_superblock_of_an_older_ext4_is_no_library(self) -> None:
+        """Another system's ext4 lay over the whole card, and a block group's copy of its
+        superblock is where the first one of a filesystem would be."""
+        fake.write_ext4(self.img, GAMES_START * 512, 512 * MIB * 512, "STORAGE", group=3)
+        self.w.run(self.D60, "start")
+        self.assertIn("mkfs", self.steps())
+        self.assert_done()
+
     def test_a_read_error_formats_nothing(self) -> None:
         """REV4 (linux-host-impls-4): when the games start can't be read, no entry is made and
         nothing is formatted; the next boot reads it and adopts the library."""
@@ -4638,6 +5171,7 @@ class TestD60Readopt(D60Case):
 
 
 @needs_sh
+@needs_links
 class TestD60PackIns(D60Case):
     """CU-W40-D9b-1: the first boot copies /usr/share/thimsy/pack-ins onto the new exFAT while
     entry 6 is still Linux reserved, and, once it is retyped, writes Nano's box art index naming
@@ -5210,6 +5744,28 @@ class TestPostBuild(unittest.TestCase):
                 out[k] = v
         return out
 
+    def test_a_release_tier_with_a_getty_root_login_or_the_developer_tools_stops(self) -> None:
+        """What Buildroot's .config really has, not the fragments (defconfig.py --check): its default
+        is a getty, which would make a release ro.thimsy.build.type=dev, with SSH on at boot."""
+        target = self.tmp / "target"
+        target.mkdir()
+        cfg = self.tmp / ".config"
+        script = posix(LINUX / "board/common/post-build.d/20-build-props.sh")
+        env = {"BR2_CONFIG": posix(cfg), "BR2_EXTERNAL_THIMSY_PATH": ""}
+        for flavour, extra, args, ok in (
+                ("RELEASE", "BR2_TARGET_GENERIC_GETTY=y\n", ("tier", "v8_2"), False),
+                ("RELEASE", "BR2_TARGET_ENABLE_ROOT_LOGIN=y\n", ("tier", "v8_2"), False),
+                ("RELEASE", "BR2_PACKAGE_THIMSY_DEVTOOLS=y\n", ("tier", "v8_2"), False),
+                ("DEV", "BR2_PACKAGE_THIMSY_DEVTOOLS=y\n", ("tier", "v8_2"), True),
+                ("RELEASE", "# BR2_PACKAGE_THIMSY_DEVTOOLS is not set\n", ("tier", "v8_2"), True),
+                ("RELEASE", "", ("tier", "v8_2"), True),
+                ("DEV", "BR2_TARGET_GENERIC_GETTY=y\n", ("tier", "v8_2"), True),
+                ("RELEASE", "BR2_TARGET_GENERIC_GETTY=y\n", ("hw", "rk3566", "--family=rk3566"), True)):
+            with self.subTest(flavour=flavour, extra=extra, args=args):
+                write_lf(cfg, "BR2_THIMSY_FLAVOUR_%s=y\n%s" % (flavour, extra))
+                r = self.sh(script, posix(target), *args, env=env)
+                self.assertEqual(r.returncode == 0, ok, r.stderr)
+
     def test_build_props(self) -> None:
         dev = self.build_props('BR2_ARCH="aarch64"\nBR2_TARGET_ENABLE_ROOT_LOGIN=y\n'
                                'BR2_DEFCONFIG="/x/configs/thimsy_v8_2_defconfig"\n',
@@ -5471,8 +6027,12 @@ class TestPostBuild(unittest.TestCase):
         shutil.copytree(str(OVERLAYS[0]), str(target))
         self.busybox_root(target)
         (target / "root").mkdir()
-        for f in ("etc/init.d/rcS", "etc/init.d/S00base"):
-            os.chmod(target / f, 0o644)
+        scripts = [p for p in (target / "etc/init.d").rglob("*") if p.is_file()]
+        # Not the development overlay's: an init script, whose folder the loop above covers.
+        scripts += [target / h[len(check_rcs.OVERLAY) + 1:] for h in check_rcs.HELPERS
+                    if h.startswith(check_rcs.OVERLAY + "/")]
+        for p in scripts:
+            os.chmod(str(p), 0o644)
         cfg = self.tmp / ".config"
         script = posix(LINUX / "board/common/post-build.d/30-permissions.sh")
         cfg.write_text('BR2_TARGET_GENERIC_GETTY=y\nBR2_TARGET_GENERIC_GETTY_PORT="ttyS2"\n'
@@ -5500,12 +6060,13 @@ class TestPostBuild(unittest.TestCase):
             self.assertEqual((target / "root").stat().st_mode & 0o777, 0o700)
         self.assertTrue((target / "storage").is_dir())
         if os.name != "nt":
-            self.assertTrue(os.access(str(target / "etc/init.d/rcS"), os.X_OK))
+            for p in scripts:
+                self.assertEqual(p.stat().st_mode & 0o777, 0o755, p)
         cfg.write_text("# BR2_TARGET_GENERIC_GETTY is not set\n", encoding="utf-8")
         r = self.sh(script, posix(target), env={"BR2_CONFIG": posix(cfg)})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("getty", (target / "etc/inittab").read_text(encoding="utf-8")
-                         .split("# release images get none (decision I37).")[1])
+        # A release's inittab is the overlay's own (check_rcs holds that to its four entries).
+        self.assertEqual((target / "etc/inittab").read_bytes(), (OVERLAYS[0] / "etc/inittab").read_bytes())
 
 
 if __name__ == "__main__":

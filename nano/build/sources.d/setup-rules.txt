@@ -1,0 +1,3 @@
+# The setup wizard's rules that need no screen (NanoSetupRules.h).
+[test-unit]
+test/unit/NanoSetupRules_test.cpp

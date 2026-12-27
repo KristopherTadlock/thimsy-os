@@ -20,7 +20,8 @@
 //
 // What it does:
 //   - serves /run/thimsy/overlay.sock ($THIMSY_OVERLAY_SOCK), SOCK_SEQPACKET, for the hook inside the
-//     game (linux/src/libthimsy-plane, PLANE-MENU), peers checked against this process's uid or root;
+//     game (linux/src/libthimsy-plane, PLANE-MENU), peers checked by uid (thimsy_is_hook_peer: the
+//     game's or the app's own user, this process's, or root);
 //   - takes the hook's menu buffers (`buffers`, its dumb buffers) or allocates them itself (`alloc`,
 //     VOP2's Cluster0: AFBC on the render node) and imports them as render targets (the Gpu below);
 //   - Nano draws every overlay frame into a canvas of its own (an RGBA texture at the layout size).
@@ -42,8 +43,9 @@
 //     maps them (`samples` + a memfd) and turns them into the LEDs' colour (OverlayRgbFollow.h).
 //
 // The protocol is reimplemented here from overlay.md 2A.3 and the hook's documented lines (I5: Nano's
-// Apache code and the MIT hook share no source); overlay_plane_test checks it against the lines the
-// hook writes. Unknown verbs are ignored, as on the hook's side.
+// Apache code and the MIT hook share no source); overlay_plane_test checks it against copies of the
+// lines the hook writes, so a change of menu_proto.c's lines changes them there too. Unknown verbs are
+// ignored, as on the hook's side.
 //
 // Threads. The render thread (Nano's, the one that calls the seam) owns every GL object: it imports,
 // allocates and drops buffers in pump(), which each seam call runs first, and draws in present(). The
@@ -78,7 +80,7 @@ namespace overlayplane {
 
 constexpr const char* kOverlaySockEnv = "THIMSY_OVERLAY_SOCK";   // set by thimsy-stage (overlay.md 4.4)
 constexpr const char* kDefaultOverlaySock = "/run/thimsy/overlay.sock";
-constexpr const char* kLaunchJson = "/run/thimsy/launch.json";   // LAUNCH-NANO's, read for the timeout
+constexpr const char* kLaunchJson = "/run/thimsy/launch.json";   // LAUNCH-NANO's: the timeout, and whether it is RetroArch
 constexpr const char* kLaunchJsonEnv = "THIMSY_LAUNCH_JSON";     // tests
 
 // The keys (overlay.md 4.2; global-shaders.md 6.1).
@@ -96,7 +98,6 @@ constexpr const char kTargetNowKey[] = "sys.gammaos.shader.custom.target_now";
 constexpr int kShotTimeoutMs = 3000;          // parity-09: no `shot` answer in this long, it is dropped
 constexpr int kHeartbeatMs = 500;             // overlay.md section 8, guard 2
 constexpr int kStuckMs = 1500;                // a frame's fence pending this long stops the heartbeat
-constexpr int kDefaultFirstFrameTimeoutS = 10;  // overlay.md 4.5's first_frame_timeout_s default
 constexpr int kFreeWaitMs = 34;               // present() waits this long (2 frames) for a free buffer
 constexpr int kFenceSliceMs = 50;             // the link thread's longest single fence wait
 constexpr size_t kKeyValueMax = 91;           // PROPERTY_VALUE_MAX - 1
@@ -165,7 +166,7 @@ struct KeyWrite {
     std::string value;
 };
 
-// A store value: one line (newlines become spaces), at most kKeyValueMax bytes.
+// A store value: one line (control characters become spaces), at most kKeyValueMax bytes.
 std::string keyValue(const std::string& text);
 
 // The keys a hook line sets (CU-OVERLAY-NANO-7): `shader <status> <reason>` sets the status, the
@@ -227,15 +228,25 @@ std::string sizeText(const Size& s);
 // The size Nano lays out at before the hook's first `buffers` (CU-OVERLAY-NANO-3; Q-1-docked): the
 // mode of the output the game will run on, read from sysfs without opening the card
 // (<drmSysfs>/card*-<connector>/modes, one "WxH" or "WxHi" per line, the preferred first). `output`
-// is the session's sys.thimsy.display.output: a connector name (docked: display::pickOutputMode's
-// choice, the mode the home set and SDL and RetroArch keep), or "" / "panel" for the built-in panel
-// (the first connected DSI, eDP, LVDS, DPI or SPI connector, else the first connected one). 640x480
-// when nothing is found. The hook's buffers, at the game's CRTC mode, are the truth: a different size
-// relayouts the overlay (CU-OVERLAY-NANO-4).
-Size predictSize(const std::string& drmSysfs, const std::string& output);
+// is the session's sys.thimsy.display.output: a connector name (docked), or "" / "panel" for the
+// built-in panel (the first connected DSI, eDP, LVDS, DPI or SPI connector, else the first connected
+// one). A named output that is not connected (just unplugged) is the panel too, as for the home.
+// `monitorMode` is what the home holds that monitor at (sys.gammaos.display.monitor_mode,
+// "WxH@HZ;why"): the player's Output Resolution, or Auto, which runs a 1440p monitor at 1440p.
+// Without one, or with one the connector does not list, it is display::pickOutputMode's choice, as the
+// home falls back too. `firstMode` is for a program that sets the connector's first mode whatever the
+// home holds (launchTakesFirstMode). 640x480 when nothing is found. The hook's buffers, at the game's
+// CRTC mode, are the truth: a different size relayouts the overlay (CU-OVERLAY-NANO-4).
+Size predictSize(const std::string& drmSysfs, const std::string& output,
+                 const std::string& monitorMode = std::string(), bool firstMode = false);
 
-// launch.json's first_frame_timeout_s in ms (kDefaultFirstFrameTimeoutS without the file or field;
-// between 1 s and 120 s).
+// Whether launch.json's program is RetroArch: its KMS driver takes the connector's first mode (1.22.2's
+// gfx_ctx_drm_set_video_mode, with no fullscreen size set, and Nano sets none), so neither the player's
+// Output Resolution nor Auto reaches it. False without the file.
+bool launchTakesFirstMode(const std::string& launchJsonPath);
+
+// launch.json's first_frame_timeout_s in ms, by the definitions' rule (NanoEmuDefs.h: 20 s without the
+// file or field, 300 s at most). Only this process waits for it.
 int firstFrameTimeoutMs(const std::string& launchJsonPath);
 
 // ---- The GPU -----------------------------------------------------------------------------------------
@@ -250,7 +261,7 @@ struct Layout {
 };
 
 // What the plane needs of EGL and GLES (OverlayPlaneEgl.cpp; a fake in overlay_plane_test). Every
-// call but waitFence is made on the render thread with Nano's context current.
+// call but waitFence and dropFence is made on the render thread with Nano's context current.
 class Gpu {
  public:
     virtual ~Gpu() = default;
@@ -277,6 +288,7 @@ class Gpu {
     virtual void* fence() = 0;
     // Any thread: 1 signalled, 0 not yet (after timeoutMs), -1 failed (taken as signalled).
     virtual int waitFence(void* f, int timeoutMs) = 0;
+    // Any thread: the link thread drops the fences it has waited for.
     virtual void dropFence(void* f) = 0;
     // Everything dropped (the layer is going).
     virtual void end() = 0;
@@ -301,7 +313,7 @@ struct Options {
     // kLayoutKey holds the hook's size. Default: kill(getpid(), SIGTERM), so the shared handler ends
     // the process and thimsy-stage starts it again.
     std::function<void()> relayout;
-    uid_t allowUid = 0;         // a peer may run as this uid or as root; 0 = getuid()
+    uid_t allowUid = 0;         // Nano's own user, let in with root, a game and an app; 0 = getuid()
     // Follow Screen over the game (W40-D12b), or none: the link thread asks the hook for samples and
     // hands it the `samples` maps (main_linux: the Linux seam's; tests: fakes).
     std::shared_ptr<overlayfollow::GameFollow> follow;
@@ -328,7 +340,8 @@ class PlaneLayer {
     // ---- Render thread ----
     // The layer is made: the Gpu and the layout size (the canvas). false when the canvas cannot be made.
     bool attach(std::unique_ptr<Gpu> gpu, int w, int h);
-    // The layer goes: `pause off` when the gate holds, every GL object dropped.
+    // The layer goes: `pause off` when the gate holds, every GL object dropped, the hook hung up on (it
+    // connects again and sends its buffers to the next layer).
     void detach();
     // The link's work that needs the GL context: imports, allocations, drops, the frozen frame.
     void pump();
@@ -371,6 +384,8 @@ class PlaneLayer {
     void onMessageLocked(const Msg& m, std::vector<int>& fds, int64_t now, std::vector<KeyWrite>* writes,
                          std::vector<std::string>* stage);
     void loseLocked(const char* why);
+    void queueJobLocked(std::unique_ptr<Job> j);
+    void activityLocked(bool shown, bool gated);
     bool sendLocked(const std::string& line, const std::vector<int>& fds);
     void wake();
     int64_t now() const;
@@ -393,6 +408,7 @@ class PlaneLayer {
     bool missReported_ = false;
     int64_t startedMs_ = 0;
     uint64_t gen_ = 0;            // moves on at each hide and loss: older frames are not sent
+    uint64_t link_ = 0;           // moves on at each loss: a lost hook's jobs are not done
     Buffers bufs_;
     Alpha bufAlpha_ = Alpha::Premult;
     Size bufSize_;
@@ -405,7 +421,6 @@ class PlaneLayer {
     int64_t showWaitedMs_ = 0;    // how long the last `show` waited in the outbox
     std::deque<std::unique_ptr<Job>> jobs_;   // for pump()
     std::deque<std::unique_ptr<Out>> outbox_; // for the link thread, in order
-    bool hasFrozen_ = false;      // render thread's copy is in gpu_; this one is for the form
     bool relayout_ = false;       // the link thread restarts the overlay once neither shown nor gated
     Size carried_;                // carriedSize()
     bool stageFailLogged_ = false;

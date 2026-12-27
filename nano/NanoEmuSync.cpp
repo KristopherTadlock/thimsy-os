@@ -10,6 +10,9 @@
 // other side (a file deleted on one side is deleted on the other); changed on both, or never synced
 // on this card (a reinstall, another card), the card's copy wins. So the card is the master: a file
 // edited on it is what the emulator gets, and a reinstalled Thimsy gets its settings back from it.
+// But a file deleted on the card whose copy in the emulator changed since the last sync is kept, and
+// goes back to the card (owner decision 2026-12-24): changed by its contents (appContents), not only
+// written again as it was. What Nano itself wrote there since counts as a change too, but for a local key.
 // ScummVM's scummvm.ini holds your games too: when the card's copy wins over a ScummVM copy that
 // changed as well (or was never synced on this card, and is not another card's), the games only
 // ScummVM's copy has are kept. WatermelonDS's layouts likewise keep the ones only its copy has;
@@ -20,7 +23,8 @@
 // next copy gets a dated name beside it (.bak-<YYYYMMDD-HHMMSS>, sdadopt::keepName).
 // What looks like a mass deletion (an emulator installed again, a card folder deleted or unreadable)
 // is taken as never synced, so what is left is copied back rather than deleted; an app copy another
-// card's sync wrote, unchanged since, gives way to this card's.
+// card's sync wrote, unchanged since, gives way to this card's. An item that is one file (scummvm.ini,
+// layouts.json), or a folder with one file in it, is such a case too: deleted, it always comes back.
 // Settings that name the emulator_config folder of a card that is out (a copy of the card with
 // another id, the card this one replaced) are pointed at this card when they come in.
 // Nano syncs when a card is adopted, every few seconds at the home screen, and for an emulator just
@@ -292,7 +296,8 @@ Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_
     const bool appChanged = app != baseApp, cardChanged = card != baseCard;
     if (cardChanged) {
         if (card >= 0) return Act::ToApp;   // also when both changed: the card wins
-        return app >= 0 ? Act::DeleteApp : Act::None;
+        if (app < 0) return Act::None;
+        return appChanged ? Act::ToCard : Act::DeleteApp;   // deleted there: what the emulator changed is kept
     }
     if (appChanged) return app >= 0 ? Act::ToCard : (card >= 0 ? Act::DeleteCard : Act::None);
     return Act::None;
@@ -311,17 +316,50 @@ std::string baseSave(const Base& b) {
     return out;
 }
 
+bool neverEmpty(const std::string& path) {
+    for (const char* ext : {".xml", ".json", ".ini", ".yml"}) {
+        const size_t n = strlen(ext);
+        if (path.size() > n && path.compare(path.size() - n, n, ext) == 0) return true;
+    }
+    return false;
+}
+
+static bool isPrefs(const std::string& rel) {
+    static const std::string dir = "shared_prefs/", ext = ".xml";
+    return rel.compare(0, dir.size(), dir) == 0 && rel.size() >= ext.size() &&
+           rel.compare(rel.size() - ext.size(), ext.size(), ext) == 0;
+}
+
+bool prefsCutShort(const std::string& rel, const std::string& text) {
+    if (!isPrefs(rel)) return false;
+    const size_t end = text.find_last_not_of(" \t\r\n") + 1;   // 0 when there is nothing else
+    for (const char* last : {"</map>", "<map />", "<map/>"}) {
+        const size_t n = strlen(last);
+        if (end >= n && text.compare(end - n, n, last) == 0) return false;
+    }
+    return true;
+}
+
+// A line that is not whole (cut short, or damaged) is left out: its file counts as never synced and is
+// copied. Read as some state, it could say a file was there last time, and the other side's be deleted.
 Base baseLoad(const std::string& text) {
+    // An earlier build's state with the top bit set (fileStamp): the same file's now. -1 is no file.
+    auto state = [](int64_t v) { return v < -1 ? v & INT64_MAX : v; };
     Base b;
     for (size_t p = 0; p < text.size();) {
-        size_t nl = text.find('\n', p);
-        if (nl == std::string::npos) nl = text.size();
+        const size_t nl = text.find('\n', p);
+        if (nl == std::string::npos) break;   // baseSave ends every line
         const std::string l = text.substr(p, nl - p);
         p = nl + 1;
         const size_t t1 = l.find('\t'), t2 = t1 == std::string::npos ? t1 : l.find('\t', t1 + 1);
         const size_t t3 = t2 == std::string::npos ? t2 : l.find('\t', t2 + 1);
         if (t3 == std::string::npos || t1 == 0) continue;
-        b[l.substr(0, t1)] = {atoll(l.c_str() + t1 + 1), atoll(l.c_str() + t2 + 1), strtoull(l.c_str() + t3 + 1, nullptr, 10)};
+        const std::string app = l.substr(t1 + 1, t2 - t1 - 1), card = l.substr(t2 + 1, t3 - t2 - 1), sum = l.substr(t3 + 1);
+        const int64_t a = strtoll(app.c_str(), nullptr, 10), c = strtoll(card.c_str(), nullptr, 10);
+        const uint64_t h = strtoull(sum.c_str(), nullptr, 10);
+        // Whole: each number written again is the text it was read from.
+        if (std::to_string(a) != app || std::to_string(c) != card || std::to_string(h) != sum) continue;
+        b[l.substr(0, t1)] = {state(a), state(c), h};
     }
     return b;
 }
@@ -330,6 +368,26 @@ uint64_t hash(const std::string& data) {   // FNV-1a
     uint64_t h = 1469598103934665603ULL;
     for (unsigned char c : data) { h ^= c; h *= 1099511628211ULL; }
     return h ? h : 1;
+}
+
+void cardContents(State* s, int64_t card, const std::string& text) {
+    if (s->hash != 0 && hash(text) == s->hash) s->card = card;
+}
+
+void appContents(State* s, int64_t app, const std::string& text) {
+    if (s->hash != 0 && hash(text) == s->hash) s->app = app;
+}
+
+void cardRefused(Base* b, const std::string& key, bool haveBase) {
+    auto it = b->find(key);
+    if (it == b->end()) return;
+    if (haveBase && it->second.hash != 0) it->second.card = -1;
+    else b->erase(it);
+}
+
+bool recordCounts(const State& s, int64_t card) {
+    if (s == State{}) return false;
+    return card >= 0 || s.card >= 0 || s.hash == 0;
 }
 
 static bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
@@ -495,48 +553,83 @@ size_t jsonSkipSpace(const std::string& t, size_t p) {
     return p;
 }
 
-// The end of the value at p (a string, an object or list with its brackets matched, a number or a
-// word), or npos when there is none.
-size_t jsonValueEnd(const std::string& t, size_t p) {
-    if (p >= t.size()) return std::string::npos;
-    if (t[p] == '"') {
+// Lists and objects inside one another deeper than this are not read (a layout has about ten levels).
+constexpr int kJsonDepth = 64;
+
+// The end of the JSON value at p, or npos when there is none or it is not written as JSON has it
+// (a ',' or quote missing in an entry edited on a PC, zeros where a card lost part of the file).
+size_t jsonValueEnd(const std::string& t, size_t p, int depth = 0) {
+    const size_t npos = std::string::npos;
+    if (p >= t.size()) return npos;
+    const char c = t[p];
+    if (c == '"') {
         for (size_t i = p + 1; i < t.size(); i++) {
-            if (t[i] == '\\') i++;
-            else if (t[i] == '"') return i + 1;
-        }
-        return std::string::npos;
-    }
-    if (t[p] == '{' || t[p] == '[') {
-        std::string open;   // the brackets not closed yet
-        for (size_t i = p; i < t.size(); i++) {
-            const char c = t[i];
-            if (c == '"') {
-                const size_t e = jsonValueEnd(t, i);
-                if (e == std::string::npos) return e;
-                i = e - 1;
-            } else if (c == '{' || c == '[') {
-                open += c;
-            } else if (c == '}' || c == ']') {
-                if (open.empty() || open.back() != (c == '}' ? '{' : '[')) return std::string::npos;
-                open.pop_back();
-                if (open.empty()) return i + 1;
+            if (t[i] == '"') return i + 1;
+            if ((unsigned char)t[i] < 0x20) return npos;
+            if (t[i] != '\\') continue;
+            if (++i >= t.size()) return npos;
+            if (t[i] == 'u') {
+                for (int n = 0; n < 4; n++)
+                    if (++i >= t.size() || !isHex(t[i])) return npos;
+            } else if (t[i] == '\0' || !strchr("\"\\/bfnrt", t[i])) {
+                return npos;
             }
         }
-        return std::string::npos;
+        return npos;
     }
-    size_t e = p;
-    while (e < t.size() && !strchr(",]}: \t\r\n", t[e])) e++;
-    return e > p ? e : std::string::npos;
+    if (c == '{' || c == '[') {
+        const char close = c == '{' ? '}' : ']';
+        if (depth >= kJsonDepth) return npos;
+        p = jsonSkipSpace(t, p + 1);
+        if (p < t.size() && t[p] == close) return p + 1;
+        while (true) {
+            if (c == '{') {   // "name":
+                if (p >= t.size() || t[p] != '"') return npos;
+                p = jsonValueEnd(t, p);
+                if (p == npos) return npos;
+                p = jsonSkipSpace(t, p);
+                if (p >= t.size() || t[p] != ':') return npos;
+                p = jsonSkipSpace(t, p + 1);
+            }
+            p = jsonValueEnd(t, p, depth + 1);
+            if (p == npos) return npos;
+            p = jsonSkipSpace(t, p);
+            if (p >= t.size()) return npos;
+            if (t[p] == close) return p + 1;
+            if (t[p] != ',') return npos;
+            p = jsonSkipSpace(t, p + 1);
+        }
+    }
+    for (const char* word : {"true", "false", "null"})
+        if (t.compare(p, strlen(word), word) == 0) return p + strlen(word);
+    auto digits = [&]() {
+        const size_t from = p;
+        while (p < t.size() && t[p] >= '0' && t[p] <= '9') p++;
+        return p > from;
+    };
+    if (c == '-') p++;
+    if (p < t.size() && t[p] == '0') p++;
+    else if (!digits()) return npos;
+    if (p < t.size() && t[p] == '.') {
+        p++;
+        if (!digits()) return npos;
+    }
+    if (p < t.size() && (t[p] == 'e' || t[p] == 'E')) {
+        p++;
+        if (p < t.size() && (t[p] == '+' || t[p] == '-')) p++;
+        if (!digits()) return npos;
+    }
+    return p;
 }
 
 // The entries of the JSON list t is (spaces and a BOM around it aside): where each starts and ends,
-// and where the list's ']' is. false when t is not one list.
+// and where the list's ']' is. false when t is not one list of objects, whole.
 bool jsonList(const std::string& t, std::vector<std::pair<size_t, size_t>>* items, size_t* close) {
     size_t p = jsonSkipSpace(t, t.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0);
     if (p >= t.size() || t[p] != '[') return false;
     p = jsonSkipSpace(t, p + 1);
     while (p < t.size() && t[p] != ']') {
-        const size_t e = jsonValueEnd(t, p);
+        const size_t e = t[p] == '{' ? jsonValueEnd(t, p) : std::string::npos;
         if (e == std::string::npos) return false;
         items->push_back({p, e});
         p = jsonSkipSpace(t, e);
@@ -640,6 +733,142 @@ bool isJsonList(const std::string& t) {
     std::vector<std::pair<size_t, size_t>> items;
     size_t close = 0;
     return jsonList(t, &items, &close);
+}
+
+// Whether Android can read v as the value of a <tag> in a preferences file, as Java's parseInt, parseLong and
+// parseFloat take a number (a float of any size, NaN and Infinity too; but not one with spaces around it or in
+// hex, which Android never writes).
+static bool prefsValueReads(const std::string& tag, const std::string& v) {
+    if (tag == "boolean") return lowerAscii(v) == "true" || lowerAscii(v) == "false";
+    const bool minus = v[0] == '-';   // v[0] of an empty one is 0
+    size_t p = minus || v[0] == '+' ? 1 : 0;
+    auto digits = [&] {
+        const size_t from = p;
+        while (p < v.size() && v[p] >= '0' && v[p] <= '9') p++;
+        return p - from;
+    };
+    if (tag == "float") {
+        if (v.compare(p, std::string::npos, "NaN") == 0 || v.compare(p, std::string::npos, "Infinity") == 0) return true;
+        size_t n = digits();
+        if (p < v.size() && v[p] == '.') {
+            p++;
+            n += digits();
+        }
+        if (n == 0) return false;
+        if (p < v.size() && (v[p] == 'e' || v[p] == 'E')) {
+            p++;
+            if (p < v.size() && (v[p] == '+' || v[p] == '-')) p++;
+            if (digits() == 0) return false;
+        }
+        if (p < v.size() && (v[p] == 'f' || v[p] == 'F' || v[p] == 'd' || v[p] == 'D')) p++;   // 1.5f, as in Java
+        return p == v.size();
+    }
+    if (digits() == 0 || p != v.size()) return false;
+    const size_t from = std::min(v.find_first_not_of("+-0"), v.size());
+    std::string most = tag == "int" ? "2147483647" : "9223372036854775807";
+    if (minus) most.back()++;
+    const size_t n = v.size() - from;
+    return n < most.size() || (n == most.size() && v.compare(from, n, most) <= 0);
+}
+
+// Whether t is one <map> with every element closed in its turn, attributes in quotes, no bare '<' or '&',
+// and in it only the elements Android writes there, each with a value of its type: what Android's parser
+// asks of a preferences file (XmlUtils). One slip, and it reads none of the settings.
+static bool prefsWhole(const std::string& t) {
+    const size_t npos = std::string::npos;
+    const char* const space = " \t\r\n";
+    auto valued = [](const std::string& tag) {
+        return tag == "int" || tag == "long" || tag == "float" || tag == "boolean";
+    };
+    auto nameEnd = [&](size_t p) {
+        while (p < t.size() && (isalnum((unsigned char)t[p]) || t[p] == '-' || t[p] == '_')) p++;
+        return p;
+    };
+    auto entities = [&](size_t from, size_t to) {   // each '&' there starts one XML knows: &amp; &#10; &#xA;
+        for (size_t i = t.find('&', from); i < to; i = t.find('&', i + 1)) {
+            const size_t e = t.find(';', i);
+            if (e >= to) return false;
+            const std::string n = t.substr(i + 1, e - i - 1);
+            const bool hex = n.compare(0, 2, "#x") == 0;
+            if (n.compare(0, 1, "#") == 0) {
+                const size_t num = hex ? 2 : 1;
+                if (n.size() == num || n.find_first_not_of(hex ? "0123456789abcdefABCDEF" : "0123456789", num) != npos)
+                    return false;
+            } else if (n != "amp" && n != "lt" && n != "gt" && n != "quot" && n != "apos") {
+                return false;
+            }
+        }
+        return true;
+    };
+    std::vector<std::string> open;
+    bool seen = false;   // the <map>
+    for (size_t p = t.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0; p < t.size();) {
+        const size_t lt = std::min(t.find('<', p), t.size());
+        if (open.empty() ? t.find_first_not_of(space, p) < lt : !entities(p, lt)) return false;
+        if (lt > p && !open.empty() && (valued(open.back()) || open.back() == "null")) return false;   // text in one
+        if (lt == t.size()) break;
+        const bool comment = t.compare(lt, 4, "<!--") == 0;
+        if (comment || t.compare(lt, 2, "<?") == 0) {
+            const size_t end = t.find(comment ? "-->" : "?>", lt + (comment ? 4 : 2));
+            if (end == npos) return false;
+            p = end + (comment ? 3 : 2);
+            continue;
+        }
+        if (t.compare(lt, 2, "</") == 0) {
+            const size_t e = nameEnd(lt + 2), gt = t.find_first_not_of(space, e);
+            if (open.empty() || t.substr(lt + 2, e - lt - 2) != open.back() || gt == npos || t[gt] != '>') return false;
+            open.pop_back();
+            p = gt + 1;
+            continue;
+        }
+        size_t e = nameEnd(lt + 1);
+        const std::string tag = t.substr(lt + 1, e - lt - 1);
+        if (open.empty()) {
+            if (seen || tag != "map") return false;
+        } else if ((open.back() != "map" && open.back() != "set")
+                   || (!valued(tag) && tag != "string" && tag != "set" && tag != "null")) {
+            return false;
+        }
+        seen = true;
+        bool value = !valued(tag);   // it has the one it needs
+        for (;;) {   // its attributes, up to '>' or '/>'
+            const size_t a = t.find_first_not_of(space, e);
+            if (a == npos) return false;
+            if (!value && (t[a] == '>' || t[a] == '/')) return false;
+            if (t[a] == '>') {
+                open.push_back(tag);
+                p = a + 1;
+                break;
+            }
+            if (t.compare(a, 2, "/>") == 0) {
+                p = a + 2;
+                break;
+            }
+            const size_t ae = nameEnd(a), eq = t.find_first_not_of(space, ae);
+            if (ae == a || eq == npos || t[eq] != '=') return false;
+            const size_t q = t.find_first_not_of(space, eq + 1);
+            if (q == npos || (t[q] != '"' && t[q] != '\'')) return false;
+            const size_t end = t.find(t[q], q + 1);
+            if (end == npos || t.find('<', q) < end || !entities(q + 1, end)) return false;
+            if (valued(tag) && t.compare(a, ae - a, "value") == 0) {
+                if (!prefsValueReads(tag, t.substr(q + 1, end - q - 1))) return false;
+                value = true;
+            }
+            e = end + 1;
+        }
+    }
+    return seen && open.empty();
+}
+
+bool settingsBroken(const std::string& rel, const std::string& text) {
+    if (text.empty()) return neverEmpty(rel);
+    if (isPrefs(rel)) return prefsCutShort(rel, text) || !prefsWhole(text);
+    static const std::string ext = ".json";
+    if (rel.size() <= ext.size() || rel.compare(rel.size() - ext.size(), ext.size(), ext) != 0) return false;
+    const size_t p = jsonSkipSpace(text, text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0);
+    if (p >= text.size() || (text[p] != '{' && text[p] != '[')) return true;
+    const size_t end = jsonValueEnd(text, p);
+    return end == std::string::npos || jsonSkipSpace(text, end) != text.size();
 }
 
 bool cardListBroken(const Item& it, const std::string& card, const std::string& app) {

@@ -20,10 +20,14 @@
 // headers.
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -60,6 +64,10 @@ void glGetShaderiv(GLuint shader, GLenum pname, GLint* params);
 void glGetProgramiv(GLuint program, GLenum pname, GLint* params);
 void glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void* pixels);
 void glPixelStorei(GLenum pname, GLint param);
+void glTexImage2D(GLenum target, GLint level, GLint internalFormat, GLsizei w, GLsizei h, GLint border,
+                  GLenum format, GLenum type, const void* pixels);
+void glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format,
+                     GLenum type, const void* pixels);
 void glViewport(GLint x, GLint y, GLsizei w, GLsizei h);
 void glDrawArrays(GLenum mode, GLint first, GLsizei count);
 unsigned long glstub_draw_count(void);
@@ -158,6 +166,43 @@ TEST(GlStub, ReadPixelsZeroesTheWholeRequest) {
     glReadPixels(0, 0, 3, 2, 0x1907, 0x1401, px);
     for (size_t i = 0; i < 21; i++) EXPECT_EQ(px[i], 0);
     EXPECT_EQ(px[21], 0xAB);
+}
+
+// Whether a picture of `bytes` bytes is uploaded without AddressSanitizer ending the process (a child).
+bool uploads(size_t bytes, GLsizei w, GLsizei h, GLenum format, GLenum type, GLint alignment, bool sub) {
+    fflush(nullptr);
+    const pid_t pid = fork();
+    if (pid == 0) {
+        if (freopen("/dev/null", "w", stderr) == nullptr) _exit(2);  // the expected report
+        const std::vector<unsigned char> px(bytes);
+        glPixelStorei(0x0CF5, alignment);
+        if (sub) glTexSubImage2D(0x0DE1, 0, 0, 0, w, h, format, type, px.data());
+        else glTexImage2D(0x0DE1, 0, (GLint)format, w, h, 0, format, type, px.data());
+        _exit(0);
+    }
+    int status = -1;
+    if (pid < 0 || waitpid(pid, &status, 0) != pid) {
+        ADD_FAILURE() << "no child";
+        return false;
+    }
+    return status == 0;
+}
+
+TEST(GlStub, APictureShorterThanItsSizeIsReported) {
+    const GLenum kRgb = 0x1907, kRgba = 0x1908, kByte = 0x1401, k565 = 0x8363;
+    EXPECT_TRUE(uploads(40 * 2 * 4, 40, 2, kRgba, kByte, 4, false));
+    EXPECT_FALSE(uploads(40 * 2 * 4 - 1, 40, 2, kRgba, kByte, 4, false));
+    EXPECT_FALSE(uploads(40 * 4, 40, 2, kRgba, kByte, 4, false));  // a row missing
+    EXPECT_TRUE(uploads(40 * 2 * 4, 40, 2, kRgba, kByte, 4, true));
+    EXPECT_FALSE(uploads(40 * 2 * 4 - 1, 40, 2, kRgba, kByte, 4, true));
+    // RGB rows of 9 bytes: 9 + 9 without padding, 12 + 9 with GL's default alignment of 4.
+    EXPECT_TRUE(uploads(18, 3, 2, kRgb, kByte, 1, false));
+    EXPECT_FALSE(uploads(18, 3, 2, kRgb, kByte, 4, false));
+    EXPECT_TRUE(uploads(21, 3, 2, kRgb, kByte, 4, false));
+    // 565: two bytes a pixel.
+    EXPECT_TRUE(uploads(12, 3, 2, kRgb, k565, 2, false));
+    EXPECT_FALSE(uploads(11, 3, 2, kRgb, k565, 2, false));
+    glTexImage2D(0x0DE1, 0, (GLint)kRgba, 40, 2, 0, kRgba, kByte, nullptr);  // no picture yet
 }
 
 TEST(GlStub, GenericStubsAndDrawCount) {

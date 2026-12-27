@@ -1,6 +1,4 @@
-# CU-SYNC58-3: padmerge56's host tests of two shared headers: the Quick Menu's Bluetooth rows (NanoBtRows.h)
-# and how a list row's name and detail share its width (NanoRowFit.h). gammaos_nano_unit_tests takes them by
-# its glob.
+# CU-SYNC58-3: padmerge56's host test of a shared header, the Quick Menu's Bluetooth rows (NanoBtRows.h).
+# gammaos_nano_unit_tests takes it by its glob.
 [test-unit]
 test/unit/NanoBtRows_test.cpp
-test/unit/NanoRowFit_test.cpp

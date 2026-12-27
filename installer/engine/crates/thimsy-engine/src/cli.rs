@@ -43,6 +43,7 @@ pub enum Command {
         import: Vec<PathBuf>,
         set: Vec<(String, String)>,
         delete_downloads: bool,
+        package: job::PackageChoice,
     },
     Space {
         device: String,
@@ -78,6 +79,7 @@ pub enum Command {
     Drivers {
         device: String,
         install: bool,
+        replace: bool,
     },
     /// Put a unit's own BL31 into a FIT (decision 18), or list a FIT.
     Bl31 {
@@ -120,6 +122,9 @@ pub enum Command {
         /// The serial the dry-run check reported (`drive_serial`);
         /// the write repeats it. See `sdcard::check_confirm_serial`.
         confirm_serial: Option<String>,
+        /// The disk's sequence number the check reported (`drive_seq`);
+        /// the write repeats it too. See `sdcard::check_confirm_seq`.
+        confirm_seq: Option<String>,
     },
 }
 
@@ -290,6 +295,7 @@ fn dispatch(
             import,
             set,
             delete_downloads,
+            package,
         } => {
             let opts = job::BuildOptions {
                 device,
@@ -299,6 +305,7 @@ fn dispatch(
                 overrides: set,
                 host,
                 delete_downloads,
+                package,
             };
             let rec = job::build(&cat, &opts, rep)?;
             let dir = job::job_dir(&opts.workspace, &rec.device, &rec.profile);
@@ -344,9 +351,23 @@ fn dispatch(
                     kinds.push(k);
                 }
             }
+            // `--backup --path RUN` reads as "this backup", and would remove
+            // them all: what can't be made again isn't left to a guess.
+            if !kinds.is_empty() && !paths.is_empty() {
+                return Err(EngineError::new(
+                    Code::BadInput,
+                    "--path removes only the items it names and can't be used together with \
+                     --downloads, --image, --scratch or --backup; nothing was removed",
+                )
+                .into());
+            }
             // What was there before cleaning.
-            let items = job::cleanable(&cat, &workspace);
+            let mut items = job::cleanable(&cat, &workspace);
             let freed = if dry_run {
+                // With a choice, just what the real run would remove.
+                if !kinds.is_empty() || !paths.is_empty() {
+                    items = job::choose(items, &kinds, &paths)?;
+                }
                 0
             } else {
                 job::clean(&cat, &workspace, &kinds, &paths)?
@@ -360,8 +381,11 @@ fn dispatch(
                 if last.as_ref() != Some(&seen) {
                     out(json!({"type": "devices", "devices": seen}));
                     last = Some(seen);
+                } else {
+                    crate::events::check_app();
                 }
-                if !watch {
+                // An app that died can't stop the watch.
+                if !watch || crate::events::parent_gone() {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(800));
@@ -379,7 +403,15 @@ fn dispatch(
                 host,
             };
             let r = flash::flash(&cat, &opts, rep)?;
-            out(json!({"type": "result", "ok": true, "backup": r.backup, "commands": r.commands}));
+            out(json!({
+                "type": "result",
+                "ok": true,
+                "backup": r.backup,
+                "blank_backups": r.blank_backups,
+                "commands": r.commands,
+                "restarted": r.restarted,
+                "verified": r.verified,
+            }));
         }
         Command::Unlock { device } => {
             flash::unlock(&cat, &device, rep)?;
@@ -474,6 +506,7 @@ fn dispatch(
             expect_sha256,
             dry_run,
             confirm_serial,
+            confirm_seq,
         } => {
             let d = cat.device(&device)?;
             let linux = d.linux.as_ref().ok_or_else(|| {
@@ -503,6 +536,7 @@ fn dispatch(
             // path and size: a same-size card swapped in since the
             // dry run is refused here, before anything is erased.
             sdcard::check_confirm_serial(&target, confirm_serial.as_deref())?;
+            sdcard::check_confirm_seq(&target, confirm_seq.as_deref())?;
             if target.size < linux.min_card_bytes {
                 return Err(crate::EngineError::new(
                     crate::Code::DriveTooSmall,
@@ -558,29 +592,10 @@ fn dispatch(
                 };
                 // What a real write would keep and still owe, so the app
                 // can say both before anything is erased: an old library
-                // re-adopted at its own extent, and the BL31 swap.
-                let mut disk =
-                    std::fs::File::open(&drive).map_err(|e| sdcard::open_failed(&drive, &e))?;
-                // The handle must be the drive that was checked, as on
-                // the real write path.
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-                    let (hm, dm) = (disk.metadata()?, std::fs::metadata(&drive)?);
-                    if hm.dev() != dm.dev() || hm.ino() != dm.ino() || hm.rdev() != dm.rdev() {
-                        return Err(crate::EngineError::new(
-                            crate::Code::DriveChanged,
-                            "the drive changed before the check",
-                        )
-                        .into());
-                    }
-                }
-                let adopted = sdcard::probe_library(&mut disk, first, last).map_err(|e| {
-                    crate::EngineError::new(
-                        crate::Code::DriveProtected,
-                        format!("reading the drive where the games drive goes: {e:#}"),
-                    )
-                })?;
+                // re-adopted (an exFAT at its own extent, a FAT or ext2/3/4
+                // up to the last usable sector), and the BL31 swap.
+                let mut disk = sdcard::open_drive(&drive, &target, false)?;
+                let adopted = sdcard::kept_library(&mut disk, first, last)?;
                 let (games_last, games_adopted) = match adopted {
                     Some(sectors) if sectors > 0 => (first + sectors - 1, true),
                     _ => (last, false),
@@ -588,45 +603,29 @@ fn dispatch(
                 out(json!({"type": "result", "ok": true, "dry_run": true,
                     "image_sha256": image_sha256,
                     "drive_serial": target.serial,
+                    "drive_seq": target.seq,
                     "games_bytes": (games_last - first + 1) * sdcard::SECTOR,
                     "games_adopted": games_adopted,
                     "bl31_swap_required": linux.bl31_swap}));
             } else {
-                let mut open = std::fs::OpenOptions::new();
-                open.read(true).write(true);
-                // Claim the drive exclusively (Linux): fails if a
-                // partition is mounted, and keeps an automounter from
-                // mounting one mid-write. Not for test-hook files.
-                #[cfg(target_os = "linux")]
-                if !target.is_file {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    open.custom_flags(libc::O_EXCL);
-                }
-                let mut disk = open
-                    .open(&drive)
-                    .map_err(|e| sdcard::open_failed(&drive, &e))?;
-                // Re-check after opening, and that the handle is the
-                // drive that was checked (not a swapped path).
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-                    let (hm, dm) = (disk.metadata()?, std::fs::metadata(&drive)?);
-                    if hm.dev() != dm.dev() || hm.ino() != dm.ino() || hm.rdev() != dm.rdev() {
+                let mut disk = sdcard::open_drive(&drive, &target, true)?;
+                // Checked again now that it is open, and once more after
+                // the image is hashed, right before the first erase.
+                let unchanged = || -> Result<()> {
+                    let again = sdcard::check_target(&drive, confirm_size)?;
+                    if again.size != target.size
+                        || again.serial != target.serial
+                        || again.seq != target.seq
+                    {
                         return Err(crate::EngineError::new(
                             crate::Code::DriveChanged,
                             "the drive changed before writing started",
                         )
                         .into());
                     }
-                }
-                let again = sdcard::check_target(&drive, confirm_size)?;
-                if again.size != target.size || again.serial != target.serial {
-                    return Err(crate::EngineError::new(
-                        crate::Code::DriveChanged,
-                        "the drive changed before writing started",
-                    )
-                    .into());
-                }
+                    Ok(())
+                };
+                unchanged()?;
                 if linux.bl31_swap {
                     rep.warn(
                         "this device needs its own BL31 swapped in (decision 18); \
@@ -638,6 +637,7 @@ fn dispatch(
                     &mut disk,
                     target.size,
                     expected_sha256.as_deref(),
+                    &unchanged,
                     rep,
                 )?;
                 out(
@@ -648,9 +648,15 @@ fn dispatch(
                 );
             }
         }
-        Command::Drivers { device, install } => {
+        Command::Drivers {
+            device,
+            install,
+            replace,
+        } => {
             let d = cat.device(&device)?;
-            if install {
+            if replace {
+                drivers::replace_for(d, host, rep)?;
+            } else if install {
                 drivers::install_for(d, host, rep)?;
             }
             let st = drivers::status(d, host);

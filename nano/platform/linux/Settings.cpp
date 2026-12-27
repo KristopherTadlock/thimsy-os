@@ -34,6 +34,7 @@
 #include <log/log.h>
 
 #include "Capabilities.h"   // globalShadersShipped (W26-shaders)
+#include "actions/SystemActions.h"   // radioStartFailed
 #include "display/AccelKey.h"
 #include "NanoCanvasTurn.h"  // canvasturn::homeTurnFor: the Screen Orientation row (ORIENT W40-D4b)
 #include "shade/GlobalShaderModel.h"   // GS_KEY_PREFIX: the global shader settings (W26-shaders)
@@ -60,8 +61,8 @@ constexpr const char kShownPanel[] = "panel";
 // purpose, though named like Nano's: ctrl_screen (inputflinger), mode_quick_settings (PhoneWindowManager on
 // Android; on Linux thimsy-padd's, so it is in kPaddSettings: PADD-CHORDS S-9),
 // display.reading, display.cal_r/g/b (LiveDisplay, through the framework bridge) and
-// display.saturation (Android's colour matrix), which Linux's display applies where the CRTC has a
-// CTM, so they are settings.d/colour.inc's rows, behind Cap::DisplayColour (DISPLAY-2),
+// display.saturation (Android's colour matrix), which Linux's display applies where the CRTC can, so
+// they are settings.d/colour.inc's rows, behind Cap::DisplayColour, DisplayGains and DcDimming (DISPLAY-2),
 // screencal.* (the RK356x display controller,
 // baseparameter and the Rockchip composer), emu_sd (moves Android
 // emulators' files) and pspclock.freezeapp and pspclock.liveapp (the app under the clock).
@@ -94,6 +95,7 @@ constexpr const char* kNanoPreferences[] = {
     "persist.gammaos.nano.ndstheme.stack",
     "persist.gammaos.nano.ps3xmb.bottomclock",
     "persist.gammaos.nano.ps3xmb.bottomclock.fps",
+    "persist.gammaos.nano.ps3xmb.controlcenter",
     "persist.gammaos.nano.ps3xmb.halfres.clock",
     "persist.gammaos.nano.ps3xmb.halfres.wave",
     "persist.gammaos.nano.ps3xmb.wave",
@@ -320,7 +322,8 @@ constexpr NativeSetting kNative[] = {
 // switches take (the key at once, the script on the actions' worker), never Android's table. A read
 // is the switch's state in that key ("1" on; "0" off or unset, as both scripts default off), not the
 // radio's live state: that needs wpa_supplicant or bluetoothctl and can block, and the menus read
-// these on the render thread. Bluetooth only on a device whose description says it has Bluetooth.
+// these on the render thread. Bluetooth only on a device whose description says it has Bluetooth,
+// Wi-Fi only where the device has it (Cap::Wifi).
 struct RadioSetting {
     const char* key;
     const char* switchKey;
@@ -605,6 +608,13 @@ int homeTurnShown(const std::string& oldToken) {
     return shown >= 0 ? shown : homeTurnNext(oldToken);
 }
 
+// Wireless Debugging while its key is unset: on in a dev image, as D50ssh and thimsy-session's Debug
+// module take it (docs/linux/DECISIONS.md W7-SSH-4), so the row never says Off while SSH is on.
+// ro.thimsy.build.type is build.props', which thimsy-prop loads at boot.
+bool wirelessDebuggingUnsetIsOn(const std::string& store) {
+    return store == "persist.thimsy.ssh.enabled" && propIs("ro.thimsy.build.type", "dev");
+}
+
 class LinuxSettings : public nanoplat::Settings {
  public:
     LinuxSettings(nanoplat::SystemActions* radios, RestartHome restartHome)
@@ -620,7 +630,7 @@ class LinuxSettings : public nanoplat::Settings {
         if (r.store.empty()) return def;
         if (r.encoding == Encoding::AsIs) {
             char buf[PROPERTY_VALUE_MAX] = {};
-            property_get(r.store.c_str(), buf, def.c_str());
+            property_get(r.store.c_str(), buf, wirelessDebuggingUnsetIsOn(r.store) ? "1" : def.c_str());
             return buf;
         }
         return decode(r.encoding, getProp(r.store.c_str()), def);
@@ -656,17 +666,18 @@ class LinuxSettings : public nanoplat::Settings {
 
  private:
     // The radio switch this platform can turn for (source, key), or nullptr: none without the system
-    // actions, and Bluetooth only on a device that has it.
+    // actions, and each only on a device that has it.
     const RadioSetting* radio(SettingSource source, const std::string& key) const {
         const RadioSetting* r = radioFor(source, key);
         if (r == nullptr || radios_ == nullptr) return nullptr;
         if (r->bluetooth && !propIs(kDeviceBluetoothKey, "true")) return nullptr;
+        if (!r->bluetooth && !caps_->has(nanoplat::Cap::Wifi)) return nullptr;
         return r;
     }
 
     // "1" or "true" turns the radio on, "0" or "false" off; any other value is refused. A switch
-    // already in that state is left alone: a second start does nothing (D30net keeps the
-    // wpa_supplicant that runs).
+    // already in that state is left alone: no script runs for nothing. Not after a start that failed: the switch
+    // says on, the radio is off, and On chosen again tries again, as on Android.
     bool switchRadio(const RadioSetting& r, const std::string& value) {
         bool on = false;
         if (value == "1" || value == "true") {
@@ -678,7 +689,7 @@ class LinuxSettings : public nanoplat::Settings {
                   value.size());
             return false;
         }
-        if (propIs(r.switchKey, "1") == on) return true;
+        if (propIs(r.switchKey, "1") == on && !(on && actions::radioStartFailed(r.bluetooth))) return true;
         if (r.bluetooth) {
             radios_->setBluetoothEnabled(on);
         } else {

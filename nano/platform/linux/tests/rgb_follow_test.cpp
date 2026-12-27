@@ -155,16 +155,21 @@ class RgbFollowLedsOff : public RgbFollowNoLeds {
 }  // namespace
 
 // Nothing set on a device with LEDs: the LEDs on and Follow Screen (OQ-RGBFOLLOW), so the home's
-// colour goes to the session.
+// colour goes to the session, dimmed with the screen (Scale with Brightness unset is on, as its row
+// and the session's LedEffects read it; the screen's level unset is 128).
 TEST_F(RgbFollowLinux, OnByDefaultAndSendsTheScreensColour) {
     fill(2, 255, 0, 0);
     sample();
-    EXPECT_EQ(follow(), "#FF0000");
+    EXPECT_EQ(follow(), "#A40000");
     EXPECT_EQ(frames[2].locks, 1);
     EXPECT_EQ(frames[2].unlocks, 1);
     EXPECT_EQ(frames[2].lastUsage, (uint64_t)AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN);
     EXPECT_EQ(frames[1].locks, 0) << "the slot on the screen, not the one before";
     EXPECT_EQ(key("persist.gammaos.primary.rgb_hex"), "") << "Android's key is not Linux's";
+    // Off: the screen's colour in full.
+    property_set("persist.gammaos.rgb.scale_with_brightness", "0");
+    sample();
+    EXPECT_EQ(follow(), "#FF0000");
 }
 
 TEST_F(RgbFollowLinux, TheGateLeavesTheKeyAlone) {
@@ -187,6 +192,7 @@ TEST_F(RgbFollowLinux, TheGateLeavesTheKeyAlone) {
     property_set("persist.gammaos.rgb.enable", "1");
     property_set("persist.gammaos.rgb.effect", "follow");
     property_set("sys.thimsy.power.state", "awake");
+    property_set("persist.gammaos.rgb.scale_with_brightness", "0");
     sample();
     EXPECT_EQ(follow(), "#0000FF");
 }

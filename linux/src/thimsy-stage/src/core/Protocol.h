@@ -4,7 +4,7 @@
 // The stage's two wire protocols (docs/linux/overlay.md 4.2), parsed and formatted here, pure.
 //
 // stage.sock (/run/thimsy/stage.sock, SOCK_SEQPACKET; peers: uid nano or root, and a game or an app for
-// `lease` alone, any other verb answered "error denied"). One verb per packet,
+// `lease` and its two reports alone, any other verb answered "error denied"). One verb per packet,
 // ASCII, no newline needed (a trailing "\n" is ignored). Every verb is answered with one packet,
 // "ok", "error <why>" or, for status, "status ...", sent without waiting: a client that closed at
 // once (nanoplat::GamePause sends one packet on a fresh connection and closes) loses nothing.
@@ -30,7 +30,10 @@
 //                             ("error frozen", the game thawed again); then the overlay and
 //                             thimsy-rescue are stopped and the session is told `parked`
 //   lease                     the kept game's plane hook, after a resume: answered "lease" with the
-//                             game's new display lease (SCM_RIGHTS), or "error no lease"
+//                             game's new display lease (SCM_RIGHTS), or "error no lease". With the
+//                             screen's rotation after it ("lease 90") when the unpark named one
+//   lease shown               the hook: the game's picture is on the new lease's screen
+//   lease refused             the hook: that is another screen, and the game cannot be shown there
 //
 // The launch channel (fd 3, a SOCK_SEQPACKET socketpair the session made; overlay.md 4.2):
 //   stage -> session  "hello 1"                     the protocol's version, first
@@ -64,9 +67,12 @@
 //                                                   RetroArch writes its auto state at this quit. On this
 //                                                   channel alone
 //                     "next"                      start the new game launch.json names (Between only)
-//                     "unpark"                      (+ the game's new display lease, or no fd) a parked
+//                     "unpark [<output>|- <rotation>]" (+ the game's new display lease, or no fd) a parked
 //                                                   launch comes back: the stage serves stage.sock
-//                                                   again, thaws the game, restarts its children
+//                                                   again, thaws the game, restarts its children. The
+//                                                   screen it comes back on: an external connector or
+//                                                   "-" for the built-in one, and its rotation as in
+//                                                   launch.json. Nothing: the one it was on
 //   stage -> session  "between"                   the old game is gone, the overlay kept (a switch)
 //                     "next-failed <why>"         next refused (e.g. display); the stage stays Between
 #pragma once
@@ -125,8 +131,10 @@ struct Verb {
     VerbKind kind = VerbKind::Invalid;
     unsigned reason = 0;   // Pause, Resume
     std::string arg;       // Ra: the command; Path: the path letter or "none";
-                           // RescueActive: "0" or "1"; Invalid: why
+                           // RescueActive: "0" or "1"; Lease: "", "shown" or "refused";
+                           // Unpark: the output, "-" or ""; Invalid: why
     std::string why;       // Path: the reason the hook gave ("" when none)
+    int rotation = -1;     // Unpark: the output's (0, 90, 180, 270), with arg
 };
 
 // A stage.sock packet. Freeze and thaw are refused here (they come on the launch channel only).
@@ -169,7 +177,8 @@ enum class SignalRoute { Done, AskSession, KillCgroup, GiveUp };
 SignalRoute routeSignal(int err, int sig, bool channelOpen);
 
 // Who is on stage.sock: the stage's own user and root may send every verb; a launched game or app
-// (its plane hook) `lease` only, for its own display lease; anyone else is refused.
+// (its plane hook) `lease`, `lease shown` and `lease refused` only, for its own display
+// lease; anyone else is refused.
 enum class PeerClass { Trusted, Launch, Refused };
 PeerClass classifyPeer(uid_t uid, uid_t self);
 bool launchMaySend(VerbKind k);

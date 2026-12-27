@@ -386,6 +386,25 @@ static int watch_kmsg(int kfd, double secs) {
     return bad;
 }
 
+static ovz_zpos zpos_of(uint32_t plane, const ovz_plane_props* p) {
+    ovz_zpos z;
+    z.plane_id = plane;
+    z.has = p->zpos != 0;
+    z.settable = p->zpos_mutable;
+    z.now = (int64_t)p->zpos_now;
+    z.min = (int64_t)p->zpos_min;
+    z.max = (int64_t)p->zpos_max;
+    return z;
+}
+
+static void print_zpos(const char* who, const ovz_zpos* z, int64_t set) {
+    if (!z->has) {
+        printf("%s (no property)", who);
+    } else {
+        printf("%s %lld%s", who, (long long)(set >= 0 ? set : z->now), z->settable ? "" : " (immutable)");
+    }
+}
+
 /* Fills the menu buffer for one alpha form. Returns the framebuffer, 0 on failure. */
 typedef struct {
     ovz_dumb dumb;
@@ -459,6 +478,8 @@ static int make_menu(ovz_kms* k, uint32_t plane, uint32_t w, uint32_t h, int pre
 static int run_commit(ovz_kms* k, uint32_t game_plane, uint32_t menu_plane, uint32_t game_fb, int premul) {
     ovz_plane_props gp, mp;
     ovz_plane_state gs, ms;
+    ovz_zpos gz, mz;
+    ovz_order order;
     menu_buf m;
     drmModeAtomicReq* req = NULL;
     drmModePlaneRes* pr;
@@ -526,7 +547,6 @@ static int run_commit(ovz_kms* k, uint32_t game_plane, uint32_t menu_plane, uint
     gs.fb_id = game_fb;
     gs.w = gs.src_w = w;
     gs.h = gs.src_h = h;
-    gs.zpos = -1;
     gs.blend = -1;
     memset(&ms, 0, sizeof(ms));
     ms.plane_id = menu_plane;
@@ -537,25 +557,27 @@ static int run_commit(ovz_kms* k, uint32_t game_plane, uint32_t menu_plane, uint
     ms.src_h = bh;
     ms.rotation = rot;
     ms.blend = premul;
-    ms.zpos = copt.zpos;
-    if (ms.zpos < 0 && mp.zpos && mp.zpos_mutable) {
-        uint64_t gz = 0;
-        ovz_prop(k->fd, game_plane, DRM_MODE_OBJECT_PLANE, "zpos", &gz, NULL);
-        ms.zpos = (int64_t)gz + 1;
-        if (ms.zpos < (int64_t)mp.zpos_min) ms.zpos = (int64_t)mp.zpos_min;
-        if (ms.zpos > (int64_t)mp.zpos_max) ms.zpos = (int64_t)mp.zpos_max;
-    }
-    if (gp.zpos && gp.zpos_mutable && ms.zpos >= 0 && ms.zpos > (int64_t)gp.zpos_min) {
-        gs.zpos = (int64_t)gp.zpos_min; /* the game at the bottom of its range, the menu above */
-    }
+    gz = zpos_of(game_plane, &gp);
+    mz = zpos_of(menu_plane, &mp);
+    order = ovz_plane_order(&gz, &mz, copt.zpos);
+    gs.zpos = order.game;
+    ms.zpos = order.menu;
     if (ovz_atomic_plane(req, k->fd, &gp, &gs, k->crtc_id) != 0 ||
         ovz_atomic_plane(req, k->fd, &mp, &ms, k->crtc_id) != 0) {
-        printf("result: FAIL: a plane lacks a property the commit needs\n");
+        printf("result: FAIL: a plane lacks a property the commit needs, or its pixel blend mode offers no \"%s\"\n",
+               premul ? "Pre-multiplied" : "Coverage");
         ok = 0;
         goto out;
     }
-    printf("zpos: game %lld, menu %lld%s\n", (long long)gs.zpos, (long long)ms.zpos,
-           mp.zpos && !mp.zpos_mutable ? " (the menu plane's zpos is immutable)" : "");
+    print_zpos("zpos: game", &gz, order.game);
+    print_zpos(", menu", &mz, order.menu);
+    putchar('\n');
+    if (order.above == 0) {
+        printf("fail: the menu plane is under the game's: try another --menu-plane or --zpos\n");
+        ok = 0;
+    } else if (order.above < 0) {
+        printf("the driver's own order applies: look whether the menu is above the game\n");
+    }
 
     test_rc = drmModeAtomicCommit(k->fd, req, DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
     printf("TEST_ONLY: %s\n", test_rc == 0 ? "accepted" : strerror(errno));
@@ -577,7 +599,10 @@ static int run_commit(ovz_kms* k, uint32_t game_plane, uint32_t menu_plane, uint
            "  if the plane treats premultiplied colour as straight, brighter the other way); the corners are red\n"
            "  top left, green top right, blue bottom left, white bottom right, and the yellow arrow points up%s\n",
            copt.hold, copt.rotate ? "\n  (rotated: the menu's ramp lands elsewhere; record where and which way up)" : "");
-    if (kfd < 0) printf("kernel log: /dev/kmsg not readable; check dmesg by hand\n");
+    if (kfd < 0) {
+        printf("fail: /dev/kmsg not readable: the kernel log was not watched\n");
+        ok = 0;
+    }
     bad = watch_kmsg(kfd, copt.hold);
     if (kfd >= 0) {
         close(kfd);
@@ -686,6 +711,11 @@ static int cmd_commit(int argc, char** argv) {
             return 1;
         }
     }
+    if (menu_plane == game_plane) {
+        /* One request keeps a property's last value: the menu alone would show, and pass. */
+        fprintf(stderr, "ovz-plane: plane %u is both the game's and the menu's: give --game-plane too\n", menu_plane);
+        return 1;
+    }
     printf("output: %s %ux%u on %s; game plane %u, menu plane %u\n", k.conn_name, k.mode.hdisplay,
            k.mode.vdisplay, k.path, game_plane, menu_plane);
 
@@ -733,12 +763,12 @@ static int cmd_commit(int argc, char** argv) {
     }
     printf("\nresult: %s (the machine part: TEST_ONLY, the commit and the kernel log; the picture is yours to "
            "judge and record in table 4.3)\n",
-           ok ? "PASS" : "FAIL");
+           !ok ? "FAIL" : g_stop ? "NOT FINISHED, stopped early" : "PASS");
     if (gbo) gbm_surface_release_buffer(gegl.surf, gbo);
     if (gegl.gbm) ovz_egl_close(&gegl);
     if (game.handle) ovz_dumb_destroy(k.fd, &game);
     ovz_kms_close(&k);
-    return ok ? 0 : 1;
+    return ok && !g_stop ? 0 : 1;
 }
 
 int main(int argc, char** argv) {

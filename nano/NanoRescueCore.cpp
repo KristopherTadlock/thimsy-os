@@ -21,6 +21,7 @@
 #include <algorithm>
 
 #include "NanoCloseLabel.h"
+#include "NanoOverlayPause.h"
 
 namespace android {
 namespace nanorescuecore {
@@ -37,6 +38,23 @@ std::string format1(const std::string& fmt, const std::string& arg) {
     }
     if (p == std::string::npos) return fmt;
     return fmt.substr(0, p) + arg + fmt.substr(p + len);
+}
+
+std::vector<std::string> dialogBody(nanoraster::TextRasterizer& text, const std::string& fmt,
+                                    const std::string& name, int maxW, int pxHeight) {
+    std::string shown;
+    for (const int most : {kDialogBodyLines, kDialogBodyLinesMost}) {
+        shown = name;
+        for (int quarters = 4; quarters >= 0; quarters--) {
+            const std::vector<std::string> lines = nanoraster::wrap(text, format1(fmt, shown), maxW, pxHeight, 0);
+            if (lines.size() <= (size_t)most) return lines;
+            if (quarters == 0) break;
+            // The name cut to one line, then to three, two and one quarters of it.
+            const std::vector<std::string> cut = nanoraster::wrap(text, name, maxW * quarters / 4, pxHeight, 1);
+            if (!cut.empty()) shown = cut.front();
+        }
+    }
+    return nanoraster::wrap(text, format1(fmt, shown), maxW, pxHeight, kDialogBodyLinesMost);
 }
 
 static const char* verdictName(Verdict v) {
@@ -113,21 +131,32 @@ void Core::tick() {
     se.displayChangeMs = mDisplayChangeMs;
 
     // After a Close: the overlay must come back (draw, or at least run its loop, or be a new process).
+    // One that cannot draw at all runs its loop too: only a new process helps it. Once restarted, only
+    // the new process counts.
     if (mRecoverUntilMs != 0) {
-        const bool back = hb.frameSeq != mRecoverFrame || hb.pid != mRecoverPid ||
-                          (hb.gpuOpStartNs == 0 && hb.progressSeq != mRecoverProgress);
+        const bool back = hb.pid != mRecoverPid ||
+                          (!mRestartSent &&
+                           (hb.frameSeq != mRecoverFrame ||
+                            (hb.gpuOpStartNs == 0 && hb.state != nanorescue::OverlayState::GpuUnavailable &&
+                             hb.progressSeq != mRecoverProgress)));
         if (back) {
             mActions.log("nano-rescue: overlay recovered after the close");
             mRecoverUntilMs = 0;
-        } else if (now >= mRecoverUntilMs) {
+        } else if (now >= mRecoverUntilMs && !mRestartSent) {
             mActions.log("nano-rescue: overlay still stuck 5 s after the close: restarting it");
-            mActions.setDropInput(false);
+            if (!mShown) mActions.setDropInput(false);
             mActions.restartOverlay();
+            mRestartSent = true;
+            mRecoverUntilMs = now + kRestartMs;
+        } else if (now >= mRecoverUntilMs) {
+            mActions.log("nano-rescue: the restarted overlay did not come up");
             mRecoverUntilMs = 0;
         }
+        if (mRecoverUntilMs == 0) mLetComeBack = false;
     }
 
     if (mShown) {
+        followOverlay(now, in, hb);
         // The menu's first frame never reached the screen: SurfaceFlinger is stuck too. Keep taking
         // input with the same layout (A, Right, A still closes the app).
         if (!mBlind && mPostedMs != 0 && mSurface.presentedFrames() == mPresentedAtPost &&
@@ -146,6 +175,8 @@ void Core::tick() {
             mSuspended = false;
             layoutAndTexts();
             paint(true, -1);
+        } else if (f.any() && mSuspendAgainMs != 0 && now >= mSuspendAgainMs) {
+            suspendApp();
         }
         mLastShow = in.showOverlay;
         return;
@@ -154,12 +185,15 @@ void Core::tick() {
     // Summon edges.
     Verdict v = Verdict::None;
     if (in.showOverlay && !mLastShow) {
+        if (in.qsSummon != 0) mLetComeBack = false;   // the user asks for a menu: judged as ever
         v = mDetector.onSummon(now, in.qsSummon, hb, se);
     } else if (!in.showOverlay && mLastShow) {
         mDetector.onSummonCleared();
     }
     mLastShow = in.showOverlay;
-    if (v == Verdict::None) v = mDetector.tick(now, hb, se);
+    // Not while the overlay is given its time after a Close: show_overlay is still up and the GPU call
+    // the game blocked is still old, so the menu just closed would open again at once.
+    if (v == Verdict::None && !mLetComeBack) v = mDetector.tick(now, hb, se);
     if (v != Verdict::None) open(v, in);
 }
 
@@ -185,20 +219,44 @@ void Core::open(Verdict why, const Inputs& in) {
     mActions.setRescueActive(true);
     mActions.setDropInput(true);
     mSuspended = false;
-    if (c.focus.any()) {
-        const CallResult r = mActions.suspend(c.focus, mNativePid);
-        // No answer: the call may still land (a binder call cannot be cancelled), so the app counts as
-        // frozen and Resume is still sent; system_server drops the suspend if the resume came first.
-        mSuspended = (r == CallResult::Ok || r == CallResult::TimedOut);
-        if (r == CallResult::TimedOut) mActions.log("nano-rescue: suspend had no answer (it may still land)");
-        else if (r != CallResult::Ok) mActions.log("nano-rescue: suspend did not take effect");
-    }
+    mSuspendTry = 0;
+    mSuspendAgainMs = 0;
+    if (c.focus.any()) suspendApp();
     mShown = true;
     mBlind = false;
     mOpenedMs = mClock.nowMs();
+    // An overlay that has just died may not have been noticed by system_server yet (followOverlay).
+    mOverlayPid = in.overlayAlive ? mEnv.heartbeat().pid : 0;
+    if (!in.overlayAlive && mSuspended) mSuspendAgainMs = mOpenedMs + kOverlayGoneMs;
     layoutAndTexts();
     mSurface.show(true);
     paint(true, -1);
+}
+
+// Freezes the app the menu is for. One that froze nothing is asked again while the menu is up, on the
+// overlay's own delays: the game would run on unseen under the menu, with no controller.
+void Core::suspendApp() {
+    const CallResult r = mActions.suspend(mMenu.context().focus, mNativePid);
+    // No answer: the call may still land (a binder call cannot be cancelled), so the app counts as
+    // frozen and Resume is still sent; system_server drops the suspend if the resume came first.
+    mSuspended = (r == CallResult::Ok || r == CallResult::TimedOut);
+    if (r == CallResult::TimedOut) mActions.log("nano-rescue: suspend had no answer (it may still land)");
+    else if (r != CallResult::Ok) mActions.log("nano-rescue: suspend did not take effect");
+    const int64_t delay = r == CallResult::Failed ? overlaypause::suspendRetryDelayMs(mSuspendTry++) : -1;
+    mSuspendAgainMs = delay < 0 ? 0 : mClock.nowMs() + delay;
+}
+
+// The overlay may have suspended the same app before it got stuck, and system_server resumes what a
+// process suspended when that process dies, whoever else suspended it (NanoAppSuspendPolicy.Registry):
+// the game would play on unseen under this menu. So once the overlay's process has ended, the suspend is
+// sent again, late enough for that resume to have been carried out. On an app still frozen it changes
+// nothing.
+void Core::followOverlay(int64_t now, const Inputs& in, const nanorescue::Snapshot& hb) {
+    const uint32_t pid = in.overlayAlive ? hb.pid : 0;
+    if (pid == mOverlayPid) return;
+    const bool ended = mOverlayPid != 0;
+    mOverlayPid = pid;
+    if (ended && mSuspended) mSuspendAgainMs = now + kOverlayGoneMs;
 }
 
 void Core::layoutAndTexts() {
@@ -254,11 +312,11 @@ void Core::paint(bool full, int prevSel) {
 
 void Core::paintDialog() {
     const std::string title = mMenu.confirmTitle();
-    const std::string body = format1(t(mMenu.confirmBodyFormat()),
-                                     nanoclose::translatedName(mMenu.context().targetName,
-                                                               [this](const char* k) { return t(k); }));
+    const std::string name =
+            nanoclose::translatedName(mMenu.context().targetName, [this](const char* k) { return t(k); });
     const int bodyMaxW = std::max(mLayout.panel.w - 2 * mLayout.margin, 16 * 8 * mLayout.s) - 2 * mLayout.margin;
-    const std::vector<std::string> lines = nanoraster::wrap(mText, body, bodyMaxW, mLayout.textH, 3);
+    const std::vector<std::string> lines =
+            dialogBody(mText, t(mMenu.confirmBodyFormat()), name, bodyMaxW, mLayout.textH);
     mDialog = nanoraster::layoutDialog(mLayout, (int)lines.size());
     mDialogTexts = nanoraster::DialogTexts();
     mDialogTexts.title = mText.render(t(title.c_str()), mLayout.textH);
@@ -330,9 +388,22 @@ void Core::doClose() {
     mRecoverProgress = hb.progressSeq;
     mRecoverPid = hb.pid;
     mRecoverUntilMs = mClock.nowMs() + kRecoverMs;
-    // The framework raises Nano's home when the app dies (RootWindowContainer): leave show_overlay to it.
+    mRestartSent = false;
+    mLetComeBack = true;
     mShown = false;
     mSurface.show(false);
+    // The framework raises Nano's home when the app dies (RootWindowContainer): leave show_overlay to it.
+    // A system_server that did not answer raises nothing, so with the overlay down (the menu came from
+    // the function button's hold) the home is raised here, or the screen would stay black.
+    const Inputs in = mEnv.read();
+    if (r != CallResult::Ok && in.overlayHome && !in.focus.coldBootHome && !in.showOverlay) {
+        mActions.log("nano-rescue: system_server is stuck: raising Nano's home");
+        mActions.raiseHome();
+    } else {
+        // This menu answered the summon. Left set with the CPU Quick Menu setting on, the overlay would
+        // take the home's raise for a Quick Menu summon and leave it to this menu (overlayShow).
+        mActions.clearSummon(false);
+    }
     mActions.setRescueActive(false);
     mDetector.release();
     mPostedMs = 0;
@@ -355,7 +426,8 @@ void Core::close(bool resumeApp) {
     // menu, or before it opened) and the overlay as Nano's home, the overlay rises as the home: lowered,
     // nothing would be in front (test 47's black screen).
     const Inputs in = mEnv.read();
-    const bool home = mOverHome || upAsHome(in, mEnv.heartbeat());
+    const nanorescue::Snapshot hb = mEnv.heartbeat();
+    const bool home = mOverHome || upAsHome(in, hb);
     const bool raise = !home && in.overlayHome && !in.focus.coldBootHome && !appToReturnTo(in);
     if (raise) {
         mActions.log("nano-rescue: no app to go back to: raising Nano's home");
@@ -369,6 +441,15 @@ void Core::close(bool resumeApp) {
     mDetector.release();
     mPostedMs = 0;
     mLastShow = home || raise;   // a show_overlay left up is no new summon
+    // The overlay crashed as the home and init is starting it again. Until the new process writes the
+    // heartbeat, that is the dead one's, often with the GPU section it died in still open: judged by it,
+    // the menu just closed would open again at once. The new one gets the time a restarted one gets.
+    if (mLastShow && !mEnv.overlayRunning(hb)) {
+        mRecoverPid = hb.pid;
+        mRecoverUntilMs = mClock.nowMs() + kRestartMs;
+        mRestartSent = true;
+        mLetComeBack = true;
+    }
     mOverHome = false;
     mGone = nanofocus::Focus();
 }

@@ -133,6 +133,8 @@ class NanoSystems(util.TestCase):
     def test_helpers(self):
         self.assertEqual(ns.exts_from_regex(r"^.*\.(?:gb|gbc|z\.ip|)$"), ".gb,.gbc")
         self.assertEqual(ns.exts_from_regex("^.*$"), "")
+        # Sega CD's list leaves a disc's .bin tracks out, though the player opens them.
+        self.assertEqual(ns.exts_from_regex(r"^(.*)\.(?:bin|chd|cue)$", r"^(?!(?:\._|\.).*).*(?<!bin)$"), ".chd,.cue")
         self.assertEqual(ns.read_cores(self.cores), {"sameboy", "mgba"})
         self.assertEqual(list(ns.parse(self.write("s.txt", "# c\n\ngb  name=GB  short=gb\n"))),
                          [(3, "gb", {"name": "GB", "short": "gb"})])

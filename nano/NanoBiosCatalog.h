@@ -39,7 +39,7 @@ inline int regionBit(Region r) { return 1 << (int)r; }
 enum Match {
     MATCH_SHA1 = 0,    // content hash
     MATCH_MD5,         // content hash (no SHA-1 known)
-    MATCH_NAME,        // exact file name (any case) and size (size 0 = any, sizeMax = a range)
+    MATCH_NAME,        // exact file name (any case) and size (size 0 = any but empty, sizeMax = a range)
     MATCH_ZIPSET,      // a zip whose members cover a known set (zipSets())
     MATCH_FOLDERSET,   // two sentinel files inside a folder tree (blueMSX Machines/ + Databases/)
     MATCH_PS2ROMDIR,   // any 4 MiB PS2 BIOS with a valid ROMDIR/ROMVER
@@ -150,12 +150,12 @@ const char* slotWhere(int kind);
 const char* slotWhereMoved(int kind);
 // The name a platform layout gives the slot's folder (Layout::slotDirs; an emulator definition's bios
 // "slot", linux/schema/emulator-def.schema.json): "retroarch", "ppsspp_font", "scummvm",
-// "flycast", "joey64"; "" for a slot no layout fixes.
+// "flycast", "joey64", "seedlessds", "yabasanshiro2"; "" for a slot no layout fixes.
 const char* slotLayoutName(int kind);
 
 // ---- matchers ----
 
-// A MATCH_NAME entry's check: the name (any case) and, when it has one, the size or size range.
+// A MATCH_NAME entry's check: the name (any case) and the size or size range when it has one; never an empty file.
 bool nameMatches(const File& f, const std::string& name, uint64_t size);
 
 // A regular file opened for reading (O_NONBLOCK while opening, so a FIFO never blocks; cleared
@@ -179,16 +179,21 @@ std::string zipMemberSha1(const std::string& path, const ZipEntry& e);
 // A member's contents, inflated (stored or deflated, at most 64 MiB): false on any error.
 bool zipMemberRead(const std::string& path, const ZipEntry& e, std::string* out);
 // The set a zip covers (members by name, size and CRC32 from the directory, then their SHA-1s
-// inflated): nullptr when none. *found gets the matched member names.
+// inflated): nullptr when none. *found gets the matched member names. A bad member beside a good one of
+// the same name does not count against the zip: MAME and FBNeo look a ROM up by its CRC32.
 const ZipSet* zipMatchSet(const std::string& path, std::vector<std::string>* found);
+// The same, with the zip's directory read already; sets: the catalogue's, or a test's own.
+const ZipSet* zipMatchSet(const std::string& path, const std::vector<ZipEntry>& dir, std::vector<std::string>* found,
+                          const std::vector<ZipSet>& sets = zipSets());
 
 // A PS2 BIOS image's ROMVER ("0230AC20080220"): "" when the file has no valid ROMDIR.
 std::string ps2Romver(const std::string& path);
 // "USA v2.30" from a ROMVER, and its region (REGION_* or -1).
 std::string ps2RomverLabel(const std::string& romver, int* region);
 
-// A PS Vita update package: the SCEUF header. *fwVersion gets its firmware version (0x03650000).
-bool isVitaPup(const std::string& path, uint32_t* fwVersion);
+// A PS Vita update package: the SCEUF header. *fwVersion gets its firmware version (0x03650000), *cutShort
+// whether its table names a part past the end of the file (a download that broke off).
+bool isVitaPup(const std::string& path, uint32_t* fwVersion, bool* cutShort = nullptr);
 
 // A GameCube IPL (boot ROM) dump, by content: exactly 2 MiB; its first 256 bytes, which the console
 // keeps unscrambled (only 0x100-0x1AFF00 is: Dolphin's Descrambler), a copyright header starting
@@ -203,10 +208,11 @@ inline constexpr uint32_t kGcIplSize = 2097152;
 bool gcIplCheck(const std::string& path, bool* pal);
 bool gcIplHeaderOk(const unsigned char* head, size_t n, bool* pal);   // the header part, for tests
 
-// An Xbox dashboard in a zip: the folder of its shallowest xboxdash.xbe (any case; "" = the zip's
-// top, else ending in '/'), when that folder also holds an xboxdashdata.* folder (hakuX's own install,
-// Dashboard.kt, needs only the xboxdash.xbe; Nano asks for the data as it does of a folder). False for
-// anything else; *xbeOnly: there is an xboxdash.xbe, with no data folder beside it.
+// An Xbox dashboard in a zip: the shallowest folder (any case; "" = the zip's top, else ending in '/')
+// that holds both an xboxdash.xbe and an xboxdashdata.* folder (hakuX's own install, Dashboard.kt, needs
+// only the xboxdash.xbe; Nano asks for the data as it does of a folder). An xboxdash.xbe alone, a
+// replacement kept beside a copy of the C: drive, does not hide a whole dashboard deeper in the zip.
+// False for anything else; *xbeOnly: there is an xboxdash.xbe, and none has its data folder beside it.
 bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix, bool* xbeOnly = nullptr);
 // A name of a dashboard's data folder ("xboxdashdata.185ead00", any case).
 bool isDashDataName(const std::string& name);

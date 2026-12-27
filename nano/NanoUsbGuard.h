@@ -28,6 +28,7 @@ private:
     bool on_ = false;
     bool pending_ = false;
     int64_t pendingMs_ = 0, lastMs_ = 0;
+    int64_t aloneMs_ = 0;   // down with no computer on the link since then
 };
 
 constexpr int kMissChecks = 2;   // watchdog checks in a row that see MTP gone before it is set up again
@@ -76,6 +77,16 @@ int pickMtpHost(const std::vector<HostCandidate>& candidates);
 constexpr int64_t kHostFindMs = 5000;    // the MTP host is looked for at most this often
 constexpr int64_t kHostScanMs = 30000;   // every process's open files are read at most this often
 
+// Whether the watchdog, which looks every 3 s on the render thread, searches /proc for the MTP host.
+// same: the host it knows is still that process. It is kept then, and searched for again now and
+// then, sooner while it is known only by its name; a host that ended is searched for at once, and so
+// is one after a mode was applied (sinceSearchMs below 0).
+bool watchSearchDue(bool same, bool byEndpoints, int64_t sinceSearchMs);
+
+// The pause before File Transfer is set up again after so many failures in a row: 5 s, doubled each
+// time up to 5 minutes, as every try takes the USB link down.
+int64_t applyRetryMs(int fails);
+
 // When mtpActivityTick looks for the MTP host. A host found by its endpoints is kept while it is
 // the same process. One found only by its name (MtpServer has not opened the endpoints yet) is
 // kept too, but looked for again every kHostFindMs, so the measure moves to the process that opens
@@ -119,10 +130,15 @@ struct ThreadIo {
     int64_t rchar = 0, wchar = 0;
 };
 
+constexpr int kThreadKeepLooks = 10;   // a thread's last counts are kept this many looks without it
+
 // MTP's own byte counts, from its threads (isMtpThread, or the platform responder's
 // isResponderThread; others are left out). A thread's counts go with it (the AsyncIO worker ends
 // with each file), so each look adds what each thread moved since the look before, and the totals
 // only grow. A new host, or a look that could not read the threads, starts them again.
+// A look can miss a thread that still runs (its io file could not be read, or another thread ended
+// while the kernel listed them), so a thread's last counts are kept for kThreadKeepLooks: back
+// again, it adds what it moved meanwhile, not all it ever moved, which would look like a transfer.
 class MtpCount {
 public:
     // counts: which threads are MTP's.
@@ -134,8 +150,12 @@ public:
 
 private:
     bool (*counts_)(const char*);
+    struct Known {
+        ThreadIo io;
+        int missed = 0;   // looks since it was last seen
+    };
     int pid_ = 0;
-    std::vector<ThreadIo> last_;
+    std::vector<Known> last_;
     int64_t moved_ = -1, written_ = -1;
 };
 
@@ -182,6 +202,11 @@ struct OpenFile {
     uint64_t dev = 0;    // the storage it is on (st_dev), for storagePending
 };
 
+// A look at one of the host's files that failed with this errno says nothing about the file: it was
+// not closed or deleted (ENOENT), Nano or the kernel had no descriptor or memory left for the look. A
+// refusal is not among them: it never passes, and would hold the watch for good.
+bool lookFailed(int err);
+
 // One look (about once a second) for the stuck-transfer watchdog.
 struct StallLook {
     bool up = false;               // File Transfer up with a computer, the host found
@@ -189,7 +214,10 @@ struct StallLook {
     bool detail = false;           // pendingIo and files were read (Stall::needsDetail asked for them)
     bool pendingIo = false;        // the storage still takes the copy (storagePending)
     std::vector<OpenFile> files;   // the storage files the host has open for writing (the other work's
-                                   // in its process too: only the ones open when MTP's flow stopped are watched)
+                                   // in its process too: only the ones written lately are watched)
+    bool filesUnread = false;      // some of them could not be looked at (lookFailed): one that is not
+                                   // in files may still be open
+    bool canReset = true;          // the caller can set the USB functions up again at this look
 };
 
 // A transfer to the Cube that stopped and never ends. On the RG Cube the MTP host sometimes stops
@@ -203,7 +231,17 @@ struct StallLook {
 // progress). A quiet host with no file open while the card is busy (a create waiting behind its
 // writeback) is no ended transfer: the watchdog stays armed for the next file. Any byte of progress
 // starts the count again. Then one reset, and none until files move
-// again (and at most one per kStallRetryMs).
+// again. A copy stuck again within kStallRetryMs of a reset, or while the functions cannot be set up
+// (StallLook::canReset), stays watched and is reset once that is over, if it is still stuck then.
+//
+// Several files may be watched, as the host's process does other work too and nothing says which file
+// is MTP's. One that closes is no longer watched, and the others still are; one opened meanwhile is
+// watched as well (a slow copy of small files is a new file at each look). Both count as progress, and
+// so do kStallQuietBytes that came in since the last progress, however slowly: the host writes the
+// file in pieces of 2 or 3 MiB, so a slow computer's file keeps its size for longer than kStallMs.
+// The transfer ended when none is left. Where a look cannot tell, nothing is reset: a file that could
+// not be looked at (StallLook::filesUnread) starts the count again, and after looks far apart files
+// must move again first.
 //
 // The watch starts on the first quiet look, before anything says the transfer stopped: a copy the
 // card throttles parks the host's threads for a second or more between bursts, and each park is a
@@ -242,7 +280,8 @@ private:
     bool told_ = false, notice_ = false;   // this watch's stop was told; a notice not taken yet
     bool busyTold_ = false, busyNotice_ = false;   // the same for the card still busy
     int64_t bytes_ = -1, lastMs_ = 0, quietMs_ = 0, grewMs_ = 0, resetMs_ = 0;   // grewMs_: a watched file last grew
-    std::vector<OpenFile> watch_;   // the files being received when the flow stopped
+    int64_t quietBytes_ = 0;        // MTP's count at quietMs_
+    std::vector<OpenFile> watch_;   // the files being received since the flow stopped
 };
 
 // The storage still taking a copy (StallLook::pendingIo): an MTP thread waits on it (state D), the
@@ -445,7 +484,8 @@ private:
 // reading connected, a monitor on it; 1: the alternate mode alone, a dock with no monitor; system_server
 // adds a gone monitor back only on 2, review 52): ms is when it took the value, on the boot clock (which runs
 // while the SoC sleeps; the steady clock does not). A Nano's first look always publishes it, so a stale
-// value from a Nano that ended is replaced. Not published as "unknown" ever: no value, no action.
+// value from a Nano that ended is replaced; what that Nano knew of a lost monitor is taken over from the
+// value (carryOn). Not published as "unknown" ever: no value, no action.
 constexpr const char* kDpAltProp = "sys.gammaos.dock.dpalt";
 
 inline std::string dpAltValue(bool altMode, int64_t sinceBootMs, bool monitor = false) {
@@ -454,6 +494,14 @@ inline std::string dpAltValue(bool altMode, int64_t sinceBootMs, bool monitor = 
 
 class DpAltFlag {
 public:
+    // Before the first look: what kDpAltProp says, from the Nano before this one ("" when none was: a
+    // boot). After "0" or "1" that Nano counted no monitor, so a connector that reads connected may be the
+    // cached status of the one that went (look), and is not believed until it has read disconnected.
+    // Without it, a game's start or a restart of Nano after the dock came back alone said "2", and the
+    // gone monitor was added again.
+    void carryOn(const char* before) {
+        if (before && (before[0] == '0' || before[0] == '1') && before[1] == '@') lost_ = true;
+    }
     // The value to publish at this look (BOOT_MS: now, on the boot clock), or "" when it is already
     // what was published.
     // CONNECTED: a DisplayPort connector reads connected. It counts as a monitor (2) only with the
@@ -462,7 +510,7 @@ public:
     // minutes (dockghost52-1), so a dock plugged back in alone would look like one with a monitor and bring
     // the gone monitor back (review 52).
     std::string look(bool altMode, int64_t bootMs, bool connected = false) {
-        if (!altMode && state_ > 0) {   // the alternate mode lost
+        if (!altMode && state_ != 0) {   // the alternate mode lost, or not there at the first look
             lost_ = true;
             offSeen_ = false;
         }
@@ -470,13 +518,22 @@ public:
         const bool monitor = altMode && connected && (!lost_ || offSeen_);
         if (monitor) lost_ = false;
         const int s = !altMode ? 0 : monitor ? 2 : 1;
-        if (state_ == s) return std::string();
-        state_ = s;
-        return dpAltValue(altMode, bootMs, monitor);
+        if (state_ != s) {
+            state_ = s;
+            sinceMs_ = bootMs;
+            said_ = false;
+        }
+        if (said_) return std::string();
+        said_ = true;
+        return dpAltValue(altMode, sinceMs_, monitor);
     }
+    // The value look() gave could not be set: the next look gives it again, with the time it had.
+    void notSet() { said_ = false; }
 
 private:
     int state_ = -1;
+    int64_t sinceMs_ = 0;    // when it took that state (the boot clock)
+    bool said_ = false;      // look() gave it to be published
     bool lost_ = false;      // the alternate mode went away and no monitor was counted since
     bool offSeen_ = false;   // the connector read disconnected since then
 };

@@ -619,6 +619,30 @@ TEST(PlayerSlots, NoOtherPlayerReachesTheHotkeysOrTheMouse) {
     EXPECT_GE(b.host.at("p2 BTN_SELECT 1"), 0);
 }
 
+// Mouse Mode is player 1's: with it on, players 2 to 4 play on with every button and stick.
+TEST(PlayerSlots, MouseModeLeavesTheOtherPlayersTheirGame) {
+    Bench b({{pp::kMergeKey, "0"}});
+    Pad x = xpad("1"), y = xpad("2"), z = xpad("3");
+    b.plug(&x);
+    b.plug(&y);
+    b.plug(&z);
+    b.app("retro");
+    b.set(pp::kMouseActiveKey, "1");
+    ASSERT_TRUE(b.router->mouse().active());
+    b.own(b.buttons, EV_KEY, BTN_SOUTH, 1);  // the handheld's bottom button
+    EXPECT_EQ(b.host.down[1], std::set<uint16_t>{});
+    int player = 2;
+    for (Pad* pad : {&x, &y, &z}) {
+        b.press(pad, BTN_SOUTH);
+        b.press(pad, BTN_SELECT);
+        b.press(pad, BTN_TR);
+        EXPECT_EQ(b.host.down[player], (std::set<uint16_t>{BTN_SOUTH, BTN_SELECT, BTN_TR})) << player;
+        ++player;
+    }
+    b.wait(3000);
+    EXPECT_TRUE(b.router->mouse().active());  // their Select + R1 is no combo
+}
+
 // Mouse Mode's combo is of buttons somebody holds: not one whose pad went with it.
 TEST(PlayerSlots, APadThatGoesTakesItsHalfOfTheMouseComboWithIt) {
     Bench b;

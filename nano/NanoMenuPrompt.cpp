@@ -118,22 +118,31 @@ bool NanoMenu::quickMenuShowing() const {
     return mOverlayMode && mOverlayShown && !mOverlayWallpaper && !mPromptStandalone && !mOverlayXmbDeferred;
 }
 
-// Reasons a pop-up waits: system_server asks again every second, within its timeout.
-const char* NanoMenu::promptBusyReason() {
+// What a pop-up is never up with: a new one waits, and one that is up is set aside (promptPoll), or
+// presses made in the dark, or meant for the other screen, could answer it with an allow.
+const char* NanoMenu::promptCoveredReason() {
     if (mBootScreenActive) return "boot screen";
-    // The CPU Quick Menu is up (nano-rescue, its own top layer and the controller): the overlay leaves
-    // the raise to it, so a pop-up would only flip show_overlay under it once a second.
-    if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return "CPU Quick Menu";
     if (mSetupWizardActive) return "first setup";
+    if (mOtaFlowActive) return "system update";
+    char ss[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.screen.state", ss, "on");
+    if (strcmp(ss, "off") == 0) return "screen off";
+    return nullptr;
+}
+
+// Reasons a new pop-up waits: system_server asks again every second, within its timeout, and Nano
+// looks again itself (kBusyAgainMs).
+const char* NanoMenu::promptBusyReason() {
+    if (const char* covered = promptCoveredReason()) return covered;
+    // The CPU Quick Menu is up (nano-rescue, its own top layer and the controller): the overlay leaves
+    // the raise to it, so a pop-up would only flip show_overlay under it once a second. One already up
+    // stays until nano-rescue takes the layer down, and takes no answer meanwhile (promptKey).
+    if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return "CPU Quick Menu";
     if (mOskActive || mOskOverApp) return "keyboard";
     // A touch-only menu over a game (Dual Screen: Applications, the power-hold menu; the Quick Menu waits
     // below): pop-ups wait for it as for the Quick Menu, so the game's own one is not drawn on the second
     // screen without the pad.
     if (mOverlayMode && mOverlayShown && mDualTouchOnly && !mPromptUp) return "touch-only menu";
-    if (mOtaFlowActive) return "system update";
-    char ss[PROPERTY_VALUE_MAX] = {};
-    property_get("sys.screen.state", ss, "on");
-    if (strcmp(ss, "off") == 0) return "screen off";
     if (mOverlayMode) {
         if (mOverlayLaunchPending) return "app launching";
         if (property_get_bool("sys.gammaos.nano.killing", false)) return "app closing";
@@ -151,16 +160,28 @@ const char* NanoMenu::promptBusyReason() {
     return nullptr;
 }
 
+void NanoMenu::promptBusy(int64_t id, int64_t seq) {
+    mPromptBusyId = id;
+    mPromptBusyMs = uptimeMillis();
+    promptReply(nanoprompt::replyState(id, seq, "busy", 0));
+}
+
+// Takes the pop-up down unanswered and says busy: it is shown again, armed anew, once nothing is in
+// its way, within its time.
+void NanoMenu::promptSetAside(const char* why) {
+    if (!mPromptUp) return;
+    const Dialog& d = mPromptDlg;
+    ALOGI("prompt: %lld waits (%s)", (long long)d.req.id, why);
+    promptBusy(d.req.id, d.seq);
+    promptClose();
+}
+
 // The Quick Menu opened while a pop-up was up (the Anbernic button reaches the menus): the pop-up
 // goes, unanswered, and says busy, so system_server shows it again once the Quick Menu closes,
 // within its time. On a layer raised for the pop-up alone, the menu keeps the layer up, as a summon
 // on a layer already up does (overlayPoll).
 void NanoMenu::promptYield(const char* why) {
     if (!mPromptUp) return;
-    const Dialog& d = mPromptDlg;
-    ALOGI("prompt: %lld waits (%s)", (long long)d.req.id, why);
-    mPromptBusyId = d.req.id;
-    promptReply(nanoprompt::replyState(d.req.id, d.seq, "busy", 0));
     if (mPromptStandalone) {
         mPromptStandalone = false;
         if (mOverlayXmbDeferred) overlayPrepareXmb(0);
@@ -169,7 +190,7 @@ void NanoMenu::promptYield(const char* why) {
         // touch-only instead. Both in overlayMenuRaised.
         if (!mOverlayWallpaper) overlayMenuRaised(overlaypause::raiseKindForSummon(overlayraise::kSummonQuickMenu));
     }
-    promptClose();
+    promptSetAside(why);
 }
 
 void NanoMenu::promptPoll() {
@@ -209,6 +230,11 @@ void NanoMenu::promptPoll() {
         if (mBanner.up || mBanner.hasPending) mBanner = nanoprompt::BannerSlot();
         return;
     }
+    // A request that was told busy and not published again since: read it once more.
+    if (mPromptBusyMs != 0 && now - mPromptBusyMs >= nanoprompt::kBusyAgainMs) {
+        mPromptBusyMs = 0;
+        mPromptReqSerial = 0;
+    }
     const prop_info* pi = __system_property_find(nanoprompt::kReqProp);
     if (pi) {
         const uint32_t serial = __system_property_serial(pi);
@@ -232,6 +258,10 @@ void NanoMenu::promptPoll() {
     }
     // The Quick Menu stays above every pop-up: opened over one, the pop-up waits until it closes.
     if (mPromptUp && quickMenuShowing()) promptYield("Quick Menu");
+    // Nor does one stay up, taking keys, where the player no longer sees it.
+    if (mPromptUp) {
+        if (const char* covered = promptCoveredReason()) promptSetAside(covered);
+    }
     // Nano's own expiry: a pop-up is never left up past its time, whatever happened to system_server.
     if (mPromptUp && mPromptDlg.expired(now)) {
         ALOGI("prompt: %lld expired", (long long)mPromptDlg.req.id);
@@ -243,6 +273,7 @@ void NanoMenu::promptPoll() {
 }
 
 void NanoMenu::promptShow(int64_t id, int64_t seq) {
+    mPromptBusyMs = 0;
     if (mPromptUp && id == mPromptDlg.req.id) {
         mPromptDlg.seq = seq;   // published again: the reply goes to the new seq
         if (mPromptDlg.shownMs > 0)
@@ -261,8 +292,7 @@ void NanoMenu::promptShow(int64_t id, int64_t seq) {
     }
     if (const char* busy = promptBusyReason()) {
         if (mPromptBusyId != id) ALOGI("prompt: %lld waits (%s)", (long long)id, busy);
-        mPromptBusyId = id;
-        promptReply(nanoprompt::replyState(id, seq, "busy", 0));
+        promptBusy(id, seq);
         return;
     }
     std::string text;
@@ -303,6 +333,7 @@ void NanoMenu::promptOpen(const nanoprompt::Request& req, int64_t seq) {
     mKeyReplay.clear();
     mPromptSwallowUp.clear();
     mPromptDlg.open(req, seq);
+    mPromptDlg.openedMs = uptimeMillis();
     mPromptFrames = 0;
     mPromptLayoutValid = false;
     mPromptOtherScreen = false;
@@ -318,8 +349,9 @@ void NanoMenu::promptOpen(const nanoprompt::Request& req, int64_t seq) {
         if (!mOverlayShown) {
             ALOGW("prompt: the layer can't be raised for %lld", (long long)req.id);
             mPromptUp = false;
+            mPromptToSecond = false;
             property_set("sys.gammaos.nano.show_overlay", "0");
-            promptReply(nanoprompt::replyState(req.id, seq, "busy", 0));
+            promptBusy(req.id, seq);
             return;
         }
         mPromptStandalone = !mOverlayWallpaper;
@@ -390,7 +422,8 @@ void NanoMenu::promptHandoff() {
 // hands the pop-ups to the overlay as it does on exit, which takes them over at its next look. Unlike
 // the exit, the home takes them back once in front again if no live Nano took them (promptPoll); a
 // live overlay that did keeps them, and shows them over the home as it does after an app. Called on
-// every parked frame: it does something only while this home holds them.
+// every parked frame: it does something only while this home holds them, which it does until the write
+// went through (else the property would go on naming a live home that shows nothing).
 void NanoMenu::promptPark() {
     if (mOverlayMode) return;
     if (mPromptUp) {
@@ -400,7 +433,7 @@ void NanoMenu::promptPark() {
         promptClose();
     }
     if (mPromptOwner) {
-        property_set(nanoprompt::kReadyProp, nanoprompt::readyValue((int)getpid(), "handoff").c_str());
+        if (property_set(nanoprompt::kReadyProp, nanoprompt::readyValue((int)getpid(), "handoff").c_str()) != 0) return;
         ALOGI("prompt: the home is parked behind an app: the overlay shows pop-ups");
     }
     mPromptOwner = false;
@@ -468,6 +501,9 @@ bool NanoMenu::promptKey(int type, int code, int value) {
     } else {
         return true;   // sticks and the rest: nothing
     }
+    // The CPU Quick Menu is above the pop-up (an overlay that hung and came back) and reads the same
+    // pads: its Right and Cross must not allow what the player can't see.
+    if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return true;
     const nanoprompt::Focus before = mPromptDlg.focus;
     if (mPromptDlg.key(k, code, v, now)) {
         promptFinish();
@@ -518,6 +554,7 @@ void NanoMenu::promptTouchFrame() {
         }
     }
     if ((!downEdge && !upEdge) || !mPromptLayoutValid) return;
+    if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return;   // as in promptKey
     Target t = Target::None;
     if (mPromptLayout.allow.contains(px, py)) t = Target::Allow;
     else if (mPromptLayout.deny.contains(px, py)) t = Target::Deny;
@@ -686,7 +723,7 @@ void NanoMenu::renderPrompt() {
         float cr = 1.0f, cg = 1.0f, cb = 1.0f;
         if (mNdsTheme) { cr = cg = 0.12f; cb = 0.18f; }
         else if (mMinimaTheme && focused) { cr = cg = cb = 0.05f; }
-        const float alpha = (isAllow && !mPromptDlg.armed(now)) ? 0.55f : 1.0f;
+        const float alpha = (isAllow && !mPromptDlg.mayAllow(now)) ? 0.55f : 1.0f;
         drawText(label.c_str(), b.x + (b.w - tw) * 0.5f, b.y + (b.h - em) * 0.5f, em / unit, cr, cg, cb, alpha);
     };
     button(L.deny, t.deny, mPromptDlg.focus == nanoprompt::Focus::Deny, false);
@@ -729,7 +766,7 @@ void NanoMenu::bannerPoll(int64_t now) {
         if (pi) {
             const uint32_t serial = __system_property_serial(pi);
             if (serial != mBannerSerial) {
-                // What was there when this Nano started is from before: not shown, but for the notice
+                // What was there when this Nano started is from before: not shown, but for a notice
                 // that this home's start is about (shownAtStart).
                 const bool first = mBannerSerial == 0xffffffffu;
                 mBannerSerial = serial;
@@ -750,7 +787,7 @@ void NanoMenu::bannerPoll(int64_t now) {
                         } else if (!first || nanoprompt::shownAtStart(
                                                  b, mOverlayMode,
                                                  android::base::GetProperty(nanoprompt::kToastStartProp, ""))) {
-                            if (b.notice && b.key == nanoprompt::kLaunchFailedKey)
+                            if (nanoprompt::startNotice(b))
                                 property_set(nanoprompt::kToastStartProp, std::to_string((long long)gen).c_str());
                             b.text = bannerText(b);
                             if (b.text.empty()) ALOGW("banner: unknown notice %s", b.key.c_str());
@@ -800,6 +837,9 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : "The game did not start");
     // Mouse Mode turned on or off over an app (thimsy-padd, once the menu is closed): "Mouse Mode: On".
     if (b.key == "mouse_mode") return std::string(trDyn("Mouse Mode")) + ": " + trDyn(b.arg == "on" ? "On" : "Off");
+    if (b.key == nanoprompt::kStorageVolatileKey) return trDyn("Internal storage failed. Changes made now are lost at restart.");
+    if (b.key == nanoprompt::kWrongTableKey)
+        return trDyn("Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.");
     if (b.key == "battery_low") {
         char buf[160];
         snprintf(buf, sizeof(buf), trDyn("Battery low: %d%% left"), atoi(b.arg.c_str()));

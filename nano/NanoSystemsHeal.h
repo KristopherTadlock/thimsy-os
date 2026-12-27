@@ -43,11 +43,19 @@ inline constexpr const char* kBundledSystems = "/system/etc/gammaos/nano_systems
 // group in lowercase. (Folder list from retrogamecorps/ES-DE-Directories + the libretro/Daijishou
 // conventions.)
 std::vector<std::string> romFolderAliases(const std::string& romDir);
+// Whether a folder's name is in one of those groups ("gbc", "MegaDrive"; not "Hacks").
+bool isSystemFolder(const std::string& folder);
 
 // The catalog platform the folder auto-add makes of a ROM folder: the platform named like the folder,
 // else the first (in platformIds order) of its romFolderAliases. platformIds are lowercase; the
 // result indexes them, -1 when none matches.
 int platformForFolder(const std::string& folder, const std::vector<std::string>& platformIds);
+
+// platformForFolder for the folder auto-add, which also knows names no alias group has: PS and FC of
+// handheld cards, ES-DE's amiga600, amiga1200 and mark3, and its cps (any CP System board: Arcade). They
+// are not in the groups because a system scans its whole group by itself: the games of a player's own
+// system for such a folder would then be listed twice.
+int autoAddPlatform(const std::string& folder, const std::vector<std::string>& platformIds);
 
 // Folder names Nano's own systems scanned as another's through test 27 (Satellaview, Sufami Turbo and
 // Super Game Boy games as SNES ones, 64DD as N64, Neo Geo CD as Neo Geo, SuperGrafx as TurboGrafx-16,
@@ -55,11 +63,22 @@ int platformForFolder(const std::string& folder, const std::vector<std::string>&
 // its own (its own catalog platform's), with the names of those groups.
 const std::vector<std::string>& splitOffFolders();
 
-// True when the folder holds, directly or one folder down, a file with one of acceptExts
-// (comma-separated, dotted: ".sfc,.bs", any case) or a common ROM archive (.zip, .7z, .chd). Bounded,
-// so a large or networked folder cannot stall: ES-DE's rule that a folder is a system only when it
-// holds games.
-bool folderHasRom(const std::string& path, const std::string& acceptExts);
+// True when the folder holds a game: ES-DE's rule that a folder is a system only when it does. That is a
+// file with one of ownExts, its platform's types (comma-separated, dotted: ".sfc,.bs", any case), directly
+// or up to two folders down (psx/USA/Game/Game.cue), or one of moreExts or a common ROM archive (.zip,
+// .7z, .chd) directly or one folder down. Deeper, those are as often a game's own data
+// (ports/<port>/data/x.bin), and a system made for them stays in the list. Bounded (200 folders, 8800
+// names), as the folder can be large or on a network; run on a worker.
+bool folderHasRom(const std::string& path, const std::string& ownExts, const std::string& moreExts = std::string());
+
+// Two comma-separated lists of file types as one: a's, then those of b it does not have.
+std::string mergeExts(const std::string& a, const std::string& b);
+
+// The file types that make a ROM folder the auto-add knows (platformForFolder) a system: the common ones,
+// and platformExts, those of the folder's own platform (".wua" of a Wii U folder), which the common ones
+// lack for many. Broad, so only for folderHasRom's moreExts: a system made for a folder that holds
+// nothing it lists stays in the list with no games.
+std::string autoAddExts(const std::string& platformExts);
 
 // Every drive vold has mounted (a folder in mediaRw, /mnt/media_rw) is mounted for apps too: its
 // /storage/<vol> is a mount point in mounts (/proc/self/mounts' text). The apps' mount can come
@@ -101,6 +120,12 @@ struct SysCore {
 // "tgcd" TurboGrafx-CD), the same ES-DE system (esdesys::esdePlatformSystemName: "3ds" is n3ds), a
 // chosen folder named like the other's, or chosen folders one inside the other.
 bool sameSystem(const SysCore& a, const SysCore& b);
+
+// The system that has the ROM folder path already, as an index into systems: the one that chose it, else
+// the one named like it (its id or its own folder's name), any case; -1 when none. The auto-add asks it
+// of a folder only autoAddPlatform knows, so a system the player made for one keeps it. Paths are
+// compared as written.
+int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path);
 
 struct CoreRepair {
     size_t index;         // into the systems given
@@ -192,10 +217,29 @@ struct Player {
 // How the emulator picker shows a player: "RetroArch 64 - mgba" -> "mgba (RetroArch)".
 std::string playerLabel(const std::string& name);
 
+// The file types of a catalog player's games (".cue,.chd"), from the two acceptedFilenameRegex: the
+// player's first (?:a|b) group, without the types the platform's closing (?<!a|b) leaves out. Daijisho
+// lists a file only when both allow it: a PlayStation game's .bin tracks are not games beside its .cue,
+// though DuckStation opens a .bin. The player's own when that leaves none; "" when it names none.
+// scripts/nano_systems.py does the same.
+std::string catalogExts(const std::string& playerRegex, const std::string& platformRegex);
+
+// Whether two launches start the same emulator: the same core, or the same app (whatever its intent).
+bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b);
+
+// The launch a Recently Played entry starts with: the game's own emulator (own) when it has one, else
+// its system's as it is now, else what was recorded when the game was played. system is null when the
+// entry's system is not known or has no emulator for it here; one that names no emulator counts as null.
+const SeededLaunch& recentLaunch(const SeededLaunch& recorded, const SeededLaunch* system, const SeededLaunch* own);
+
+// The one of rows (a platform's players in the picker, as launches) that own, a system's launch, uses:
+// the same emulator started the same way (DuckStation and DuckStation (Legacy) are one app with two
+// intents), else the first with the same emulator (an intent edited by hand); -1 when none is.
+int activeRow(const std::vector<SeededLaunch>& rows, const SeededLaunch& own);
+
 // The player of a catalog platform (`uid`, its id) that is its image default, as an index into
 // players; -1 when there is no default or it is not among them. The default is findImageDefault's,
-// else that of a system whose ROM folder the auto-add makes this platform of (platformForFolder:
-// "arcade" is the catalog's "mame").
+// else that of a system whose ROM folder the auto-add makes this platform of (platformForFolder).
 int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,
                        const std::vector<Player>& players);
 

@@ -31,8 +31,8 @@ namespace nanolinux {
 namespace sysseams {
 
 // Airplane mode (Radios.cpp): the setting (settings.d/sys.inc keeps global airplane_mode_on here;
-// NET-WIFI's D30net will read it at boot, TODO.md SEAM-SYS; today the Wi-Fi switch, which the seam
-// sets to 0, is what keeps Wi-Fi off after a reboot), and what was on when it was turned on: "1" or
+// the radios' switches, which the seam sets to 0, keep them off after a reboot, and D30net applies a
+// mode the seam never did), and what was on when it was turned on: "1" or
 // "0" while airplane mode holds the radios off, unset otherwise.
 constexpr const char kAirplaneKey[] = "persist.thimsy.airplane";
 constexpr const char kAirplaneWifiKey[] = "persist.thimsy.airplane.wifi";

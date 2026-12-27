@@ -176,4 +176,4 @@ A repo-wide grep finds no writer for any of them outside nano/ and patches/. The
 - Linux makes every Android property write succeed against a real store. It then translates 7 keys, logs 10 and silently swallows 67.
 - So Android commands are still issued on Linux, and most unsupported features become invisible no-ops rather than explicit no-ops or reported errors.
 
-Scratch inventory: per-key occurrences with file:line and set/get tags are in C:\Users\krist\AppData\Local\Temp\claude\a05db0c91d486b22\216a381f-418c-48c8-9542-04375b17814b\scratchpad\occ.json, and the class of each key is in C:\Users\krist\AppData\Local\Temp\claude\a05db0c91d486b22\216a381f-418c-48c8-9542-04375b17814b\scratchpad\cls.json.
+Scratch inventory: per-key occurrences with file:line and set/get tags are in scratchpad\occ.json, and the class of each key is in scratchpad\cls.json (the audit's own working folder, not in the repository).

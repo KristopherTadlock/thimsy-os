@@ -1,0 +1,21 @@
+# An app installed while the ES-DE menu's Applications page is open (Settings Theme not Minima) sorts above
+# the highlighted one, and SystemServer raises apps_generation: the highlight stays on Capp, and A starts it.
+# boot_completed is 1 from the start: no boot screen, which would take the keys until the theme is drawn.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.esde.settingstheme": "xmb", "persist.gammaos.nano.grab_input": "1", "sys.gammaos.nano.apps_generation": "1", "sys.boot_completed": "1"}, "files": {"/data/system/packages.list": "org.test.bapp 10101 0 /data/user/0/org.test.bapp default 3003 0 1 1 @null\norg.test.capp 10102 0 /data/user/0/org.test.capp default 3003 0 1 1 @null\n", "/data/system/nano_app_labels.txt": "org.test.aapp|Aapp\norg.test.bapp|Bapp\norg.test.capp|Capp\n"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up"}
+{"press": "START", "note": "the ES-DE menu, on its first row"}
+{"wait_ms": 500}
+{"press": "DPAD_UP", "note": "wraps to Nano Settings, the last row"}
+{"wait_ms": 200}
+{"press": "DPAD_UP", "note": "Applications, the row above it"}
+{"wait_ms": 200}
+{"press": "A", "note": "its page: Bapp, Capp"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN", "note": "Capp"}
+{"wait_ms": 300}
+{"write_file": {"path": "/data/system/packages.list", "text": "org.test.aapp 10100 0 /data/user/0/org.test.aapp default 3003 0 1 1 @null\norg.test.bapp 10101 0 /data/user/0/org.test.bapp default 3003 0 1 1 @null\norg.test.capp 10102 0 /data/user/0/org.test.capp default 3003 0 1 1 @null\n"}}
+{"set_prop": {"sys.gammaos.nano.apps_generation": "2"}}
+{"wait_ms": 3000, "note": "Nano looks twice a second: Aapp, Bapp, Capp"}
+{"press": "A"}
+{"expect_launch": {"kind": "Package", "package": "org.test.capp"}, "within_ms": 15000}

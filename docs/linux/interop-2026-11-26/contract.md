@@ -2,7 +2,7 @@
 
 OA-8 synthesis: Thimsy card interoperability between Android and Linux (ES-DE store and emulator_config)
 
-Scope: read-only. Repo C:/Users/krist/code/thimsy-os-linux (branch linux), plus C:/Users/krist/code/thimsy-os-nano. I edited, built and ran nothing. Evidence comes from the three inventories plus my own checks. "(inf)" marks inference. "android-surface" marks a change to Android behaviour (platform/firmware, or shared code whose output Android writes).
+Scope: read-only. Repo thimsy-os-linux (branch linux), plus thimsy-os-nano. I edited, built and ran nothing. Evidence comes from the three inventories plus my own checks. "(inf)" marks inference. "android-surface" marks a change to Android behaviour (platform/firmware, or shared code whose output Android writes).
 
 My own checks this pass:
 - DECISIONS.md:56-59 (D8), 144-148 (D20) and 1096-1102 (OA-4, OA-8).
@@ -450,18 +450,18 @@ Tiers:
 **Q12. Compatibility floor.** Which Android release is the floor that implements this contract (A1 to A8)? Until it ships, Linux must hold back on names.json and index.json writes, and Android-only labels keep arriving from older builds.
 
 Key files:
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoEsdeStore.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoSdMove.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoMenuXmb.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoMenuPS3EmuCatalog.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoEsdeSystemName.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoEmuSync.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoBiosWorker.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoThemeEngine.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoPlatform.h
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/Launcher.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/Volumes.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/compat/stubs/src/ndk_media.cpp
-- C:/Users/krist/code/thimsy-os-linux/linux_handheld_plan.md (§7.2-7.10, lines 760-958)
-- C:/Users/krist/code/thimsy-os-linux/android_launcher_plan.md (lines 54-61, 158-161)
-- C:/Users/krist/code/thimsy-os-linux/docs/linux/DECISIONS.md (D8:56-59, D20:144-148, OA-4/OA-8:1096-1102)
+- nano/NanoEsdeStore.cpp
+- nano/NanoSdMove.cpp
+- nano/NanoMenuXmb.cpp
+- nano/NanoMenuPS3EmuCatalog.cpp
+- nano/NanoEsdeSystemName.cpp
+- nano/NanoEmuSync.cpp
+- nano/NanoBiosWorker.cpp
+- nano/NanoThemeEngine.cpp
+- nano/NanoPlatform.h
+- nano/platform/linux/Launcher.cpp
+- nano/platform/linux/Volumes.cpp
+- nano/compat/stubs/src/ndk_media.cpp
+- linux_handheld_plan.md (§7.2-7.10, lines 760-958)
+- android_launcher_plan.md (lines 54-61, 158-161)
+- docs/linux/DECISIONS.md (D8:56-59, D20:144-148, OA-4/OA-8:1096-1102)

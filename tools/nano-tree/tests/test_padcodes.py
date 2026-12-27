@@ -2,14 +2,15 @@
 before any build runs the C++.
 
 nano/NanoPadStandard.h holds one table of codes per family (gamepad.rst's Standard, xpad's XInput, the
-Xbox One S pad's first Bluetooth firmware) and padCodesFor, which picks a pad's family. thimsy-padd's
+Xbox One S pad's first Bluetooth firmware, the hid-generic pads numbered by a Nintendo print or in
+DirectInput's order) and padCodesFor, which picks a pad's family. thimsy-padd's
 hotkey layer and every player's pads, and Nano's NanoAbxy.h, read every pad's top and left buttons by
 it. Its shared rows, nano/test/fixtures/padcodes/drivers.json, are run by Nano's NanoPadStandard_test
 and padd's shared_cases_test. This file checks what those cannot while builds are paused (OA-36):
 
 - every row's codes are its driver's, written here in the drivers' own form (xpad_common_btn and the
   packet bits, hid-playstation's ps_gamepad_buttons, hid-nintendo's procon mappings, hid-sony's
-  sixaxis_keymap), and the keycodes AOSP 14's key layouts give those codes (the layouts' own lines);
+  sixaxis_keymap, hid-input's numbering), and the keycodes AOSP 14's key layouts give those codes (the layouts' own lines);
 - every row's SDL fields resolve, through SDL's Linux button numbering, to the codes the row gives
   (SDL_GameControllerDB's lines for those GUIDs, read 2026-12-01);
 - the header's tables and padCodesFor say what the rows say (the rule written out once more here);
@@ -66,9 +67,17 @@ KERNEL_PLAYSTATION = {"Cross": "BTN_SOUTH", "Circle": "BTN_EAST", "Square": "BTN
 KERNEL_NINTENDO = {"A": "BTN_EAST", "B": "BTN_SOUTH", "X": "BTN_NORTH", "Y": "BTN_WEST"}
 # hid-sony.c: sixaxis_keymap [0x0d] to [0x10].
 KERNEL_SONY = {"Triangle": "BTN_NORTH", "Circle": "BTN_EAST", "Cross": "BTN_SOUTH", "Square": "BTN_WEST"}
+# hid-input.c, for a pad hid-generic drives: button n is BTN_GAMEPAD + n - 1. Most makers number A 1, B 2, X 4
+# and Y 5 (Generic.kl's BUTTON_A, _B, _X, _Y), by an Xbox print or, 8BitDo's SN30 Pro, a Nintendo one.
+KERNEL_HID_INPUT = {"A": "BTN_A", "B": "BTN_B", "X": "BTN_X", "Y": "BTN_Y"}
+# The same with the buttons numbered from the left one round to the top (HORIPAD S, Razer Raiju Ultimate).
+KERNEL_HID_DIRECTINPUT = {"X": "BTN_A", "A": "BTN_B", "B": "BTN_C", "Y": "BTN_X"}
 
 DRIVER_FACES = {
     "xpad": (KERNEL_XPAD, XBOX_PRINT),
+    ("hid-generic", "XInput"): (KERNEL_HID_INPUT, XBOX_PRINT),
+    ("hid-generic", "NintendoPrint"): (KERNEL_HID_INPUT, NINTENDO_PRINT),
+    ("hid-generic", "DirectInput"): (KERNEL_HID_DIRECTINPUT, XBOX_PRINT),
     "playstation": (KERNEL_PLAYSTATION, PLAYSTATION_PRINT),
     "nintendo": (KERNEL_NINTENDO, NINTENDO_PRINT),
     "sony": (KERNEL_SONY, PLAYSTATION_PRINT),
@@ -179,6 +188,69 @@ key 0x13b    BUTTON_START
 key 0x135    BUTTON_MODE
 key 0x13c    HOME
 """,
+    "Vendor_1532_Product_0707.kl": """
+key 0x133    BUTTON_X
+key 0x130    BUTTON_A
+key 0x131    BUTTON_B
+key 0x134    BUTTON_Y
+key 0x136    BUTTON_L1
+key 0x137    BUTTON_R1
+key 0x138    BUTTON_L2
+key 0x139    BUTTON_R2
+key 0x13d    BUTTON_THUMBL
+key 0x13e    BUTTON_THUMBR
+key 0x13a    BUTTON_SELECT
+key 0x13b    BUTTON_START
+key 0xac     BUTTON_MODE
+key 0x9e     BACK
+""",
+    "Vendor_2dc8_Product_6101.kl": """
+key 304      BUTTON_B
+key 305      BUTTON_A
+key 307      BUTTON_Y
+key 308      BUTTON_X
+key 310      BUTTON_L1
+key 312      BUTTON_L2
+key 311      BUTTON_R1
+key 313      BUTTON_R2
+key 306      BUTTON_MODE
+key 314      BUTTON_SELECT
+key 315      BUTTON_START
+key 317      BUTTON_THUMBL
+key 318      BUTTON_THUMBR
+""",
+    "Vendor_0f0d_Product_00c1.kl": """
+key 0x130 BUTTON_X
+key 0x131 BUTTON_A
+key 0x132 BUTTON_B
+key 0x133 BUTTON_Y
+key 0x134 BUTTON_L1
+key 0x135 BUTTON_R1
+key 0x136 BUTTON_L2
+key 0x137 BUTTON_R2
+key 0x138 BUTTON_SELECT
+key 0x139 BUTTON_START
+key 0x13a BUTTON_THUMBL
+key 0x13b BUTTON_THUMBR
+key 0x13c HOME
+key 0x13d BUTTON_MODE
+""",
+    "Vendor_1532_Product_1009.kl": """
+key 0x130    BUTTON_X
+key 0x131    BUTTON_A
+key 0x132    BUTTON_B
+key 0x133    BUTTON_Y
+key 0x134    BUTTON_L1
+key 0x135    BUTTON_R1
+key 0x136    BUTTON_L2
+key 0x137    BUTTON_R2
+key 0x13a    BUTTON_THUMBL
+key 0x13b    BUTTON_THUMBR
+key 0x138    BUTTON_SELECT
+key 0x139    BUTTON_START
+key 0x13c     BUTTON_MODE
+key 0x13d   BUTTON_1
+""",
 }
 
 # SDL_GameControllerDB (gamecontrollerdb.txt, platform:Linux), the fields for these GUIDs.
@@ -228,28 +300,40 @@ def header_tables():
     std = re.search(r"kStandardButtons\[\] = \{(.*?)\n\};", text, re.S).group(1)
     tables["Standard"] = {m.group(1): (int(m.group(2)), -1)
                           for m in re.finditer(r"\{Phys::(\w+), (\d+), akey::\w+, \"\w+\", (?:true|false)\}", std)}
-    for fam, name in (("XInput", "kXInputButtons"), ("XboxBtLegacy", "kXboxBtLegacyButtons")):
+    for fam, name in (("XInput", "kXInputButtons"), ("XboxBtLegacy", "kXboxBtLegacyButtons"),
+                      ("NintendoPrint", "kNintendoPrintButtons"), ("DirectInput", "kDirectInputButtons")):
         body = re.search(name + r"\[\] = \{(.*?)\n\};", text, re.S).group(1)
         tables[fam] = {m.group(1): (int(m.group(2)), int(m.group(3)))
                        for m in re.finditer(r"\{Phys::(\w+), (-?\d+), (-?\d+)\}", body)}
     return tables
 
 
+# hidGenericCodes, written out once more: the ids that are not XInput, by the layouts above; None is every
+# other product of the vendor.
+HID_GENERIC = {
+    (0x2DC8, 0x6101): "NintendoPrint", (0x2DC8, 0x301B): "XInput", (0x2DC8, None): "Standard",
+    (0x0F0D, 0x00C1): "DirectInput", (0x1532, 0x1004): "DirectInput", (0x1532, 0x1007): "DirectInput",
+    (0x1532, 0x1009): "DirectInput", (0x1532, 0x100A): "DirectInput",
+    (0x2E95, 0x7725): "DirectInput",
+    (0x054C, None): "Standard", (0x057E, None): "Standard",
+}
+
+
 def pad_codes_for(vendor, product, driver, phys):
     """padCodesFor, written out once more."""
-    if phys == "gammapad-virtual":
+    if phys == "gammapad-virtual" or phys.startswith("gammapad-virtual:p"):
         return "XInput"
-    m = re.match(r"thimsy-padd/p\d+(/(.*))?$", phys)
+    m = re.match(r"thimsy-padd/p[0-9]+(?:/([^/]*))?", phys)
     if m:
-        rest = m.group(2) or ""
-        tok = rest.split("/", 1)[0]
-        return {"x": "XInput", "l": "XboxBtLegacy"}.get(tok, "Standard")
+        return {"x": "XInput", "l": "XboxBtLegacy"}.get(m.group(1), "Standard")
     if driver == "xpad":
         return "XInput"
     if vendor == 0x045E and product == 0x02E0:
         return "XboxBtLegacy"
     if vendor == 0x045E or driver == "microsoft":
         return "XInput"
+    if driver == "hid-generic":
+        return HID_GENERIC.get((vendor, product)) or HID_GENERIC.get((vendor, None), "XInput")
     return "Standard"
 
 
@@ -272,15 +356,15 @@ class PadCodesTest(unittest.TestCase):
     def test_rows_follow_their_drivers(self):
         checked = 0
         for row in self.rows:
-            faces = DRIVER_FACES.get(row["driver"])
-            if not faces:
+            faces = DRIVER_FACES.get(row["driver"]) or DRIVER_FACES.get((row["driver"], row["family"]))
+            if not faces or row["family"] == "XboxBtLegacy":  # that firmware numbers X 3 and Y 4
                 continue
             kernel, prints = faces
             for letter, code_name in kernel.items():
                 pos = prints[letter]
                 self.assertEqual(row["codes"][pos], CODES[code_name], (row["id"], letter))
             checked += 1
-        self.assertGreaterEqual(checked, 5)
+        self.assertGreaterEqual(checked, 9)
 
     def test_rows_keycodes_are_the_layouts(self):
         checked = 0
@@ -297,7 +381,7 @@ class PadCodesTest(unittest.TestCase):
                     continue
                 self.assertEqual(lines.get(code), POSITION_KEYCODE[pos], (row["id"], pos, code, kl["file"]))
             checked += 1
-        self.assertGreaterEqual(checked, 7)
+        self.assertGreaterEqual(checked, 11)
 
     def test_rows_sdl_fields_resolve_to_their_codes(self):
         checked = 0
@@ -327,6 +411,42 @@ class PadCodesTest(unittest.TestCase):
                 self.assertIn(code, table[pos], (row["id"], pos))
                 self.assertTrue(set(row["codes"].values()) <= set(row["keys"]), row["id"])
 
+    def test_a_pad_with_no_driver_of_its_own(self):
+        # Its left button is 307, as on an Xbox pad and in Generic.kl: an Amazon Luna, an 8BitDo Ultimate 2C.
+        self.assertEqual(pad_codes_for(0x0171, 0x0419, "hid-generic", "a0:b1:c2:d3:e4:f7"), "XInput")
+        self.assertEqual(pad_codes_for(0x2DC8, 0x301B, "hid-generic", ""), "XInput")
+        # An 8BitDo pad nobody has read stays as it was: its top and left buttons may be by a Nintendo print.
+        self.assertEqual(pad_codes_for(0x2DC8, 0x6006, "hid-generic", ""), "Standard")
+        # Sony's and Nintendo's pads without their drivers, and an unknown driver, stay as they were.
+        self.assertEqual(pad_codes_for(0x054C, 0x0CE6, "hid-generic", ""), "Standard")
+        self.assertEqual(pad_codes_for(0x057E, 0x2009, "hid-generic", ""), "Standard")
+        self.assertEqual(pad_codes_for(0x2DC8, 0x6006, "", ""), "Standard")
+        # The header names the same ids (the rule above is this file's own copy).
+        header = read(HEADER)
+        self.assertIn('if (driver == "hid-generic") return hidGenericCodes(vendor, product);', header)
+        body = re.search(r"inline PadCodes hidGenericCodes\(int vendor, int product\) \{(.*?)\n\}", header, re.S).group(1)
+        self.assertEqual({int(v, 16) for v in re.findall(r"case (0x[0-9a-f]{4}):", body)}, {v for v, _ in HID_GENERIC})
+        self.assertEqual({int(p, 16) for p in re.findall(r"product == (0x[0-9a-f]{4})", body)},
+                         {p for _, p in HID_GENERIC if p is not None})
+        self.assertIn("default: return PadCodes::XInput;", body)
+
+    def test_hid_generic_pads_of_another_order(self):
+        by_id = {r["id"]: r["codes"] for r in self.rows}
+        # 8BitDo's SN30 Pro: X, the top button of its Nintendo print, is 307; the bottom one, B, 305.
+        sn30 = by_id["8bitdo-sn30-pro-dinput"]
+        self.assertEqual([sn30[p] for p in ("South", "East", "West", "North", "Home")], [305, 304, 308, 307, 306])
+        # The HORIPAD S and the Raiju Ultimate: left, bottom, right, top, then L1.
+        for pad in ("horipad-s", "razer-raiju-ultimate-bt"):
+            self.assertEqual([by_id[pad][p] for p in ("West", "South", "East", "North", "L1")],
+                             [304, 305, 306, 307, 308], pad)
+
+    def test_the_family_a_phys_names(self):
+        # gammapad's player devices, and padd's: the phys wins over the ids.
+        for phys, want in (("gammapad-virtual:p2", "XInput"), ("thimsy-padd/p2", "Standard"),
+                           ("thimsy-padd/p12/x/usb-1/input0", "XInput"), ("thimsy-padd/p4/l", "XboxBtLegacy"),
+                           ("thimsy-padd/p3/xhci/input0", "Standard")):
+            self.assertEqual(pad_codes_for(0x054C, 0x0CE6, "playstation", phys), want, phys)
+
     def test_the_crossed_pair(self):
         # The cross OA-76 Q10 fixes: the same code is a different position on xpad and gamepad.rst pads.
         by_id = {r["id"]: r for r in self.rows}
@@ -354,7 +474,7 @@ class PadCodesTest(unittest.TestCase):
         enum = re.search(r"enum class PadCodes : uint8_t \{([^}]*)\};", header)
         self.assertIsNotNone(enum)
         values = [tuple(x.strip() for x in m.split("=")) for m in enum.group(1).split(",") if m.strip()]
-        self.assertEqual([name for name, _ in values], ["Standard", "XInput", "XboxBtLegacy"])
+        self.assertEqual([name for name, _ in values], ["Standard", "XInput", "XboxBtLegacy", "NintendoPrint", "DirectInput"])
         self.assertEqual([int(v) for _, v in values], list(range(len(values))))
         count = re.search(r"kPadCodesCount = (\d+);", header)
         self.assertIsNotNone(count)

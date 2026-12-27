@@ -5,8 +5,8 @@ the Thimsy patch ships them) with g++ against the GoogleTest stand-in
 (tests/fixtures/nano_gtest) and small stand-ins for android-base (tests/fixtures/gammapad):
 where a game's rumble goes (RumbleRoute.h), the single-instance guard (InstanceLock.h), the wake
 of a docked Cube asleep under an app (DockWake.h), and the face buttons through InputTransformer (every pad by position; ABXY Swap swaps every pad). Checks
-the daemon's changed files compile against the stand-ins when the AOSP tree holds what the patch
-leaves there, and reads the patch's sections for the wiring: the guard runs first in main, Auto's
+the daemon's files compile against the stand-ins, as the patch leaves them (on GitHub made from the
+base files `nano_tree.py fetch` gets), and reads the patch's sections for the wiring: the guard runs first in main, Auto's
 rumble follows the pad pressed last, a press wakes a docked Cube when Nano arms it, the Vibration
 Device never resolves to gammapad's own pad, and the per-event logs are quiet. The README says what ABXY Swap does.
 
@@ -31,7 +31,9 @@ STUBS = os.path.join(util.TESTS, "fixtures", "gammapad")
 # What AOSP compiles every module with (BASE build/soong/cc/config/global.go): no exceptions (a try/catch does not
 # compile, std::sto* aborts), gnu++20. The host checks use them too, so a mistake that only the AOSP flags catch
 # fails here as it fails in the tree (padmerge56 GP-1: jsonmini's try/catch compiled on the host).
-AOSP_CXX = ["-std=gnu++20", "-fno-exceptions"]
+# <cstdint>: the base's KeyLayoutParser.h and VirtualGamepad.h use uint16_t without it; AOSP's libc++ brings it
+# with their other headers, GCC's library does not.
+AOSP_CXX = ["-std=gnu++20", "-fno-exceptions", "-include", "cstdint"]
 # Each program: the sources it needs (headers and helpers) and its test.
 PROGRAMS = {
     "rumble": (("RumbleRoute.h",), "test/RumbleRoute_test.cpp"),
@@ -47,10 +49,14 @@ PROGRAMS = {
     "triggergate": (("TriggerThreshold.h", "TriggerGate.h"), "test/TriggerGate_test.cpp"),
     "analogtriggers": (("AnalogTriggers.h",), "test/AnalogTriggers_test.cpp"),
 }
-# The daemon's files this fix changes, compiled against the stand-ins (-fsyntax-only), with what
-# they include.
-DAEMON = ("main.cpp", "ForceFeedback.cpp", "GamepadManager.cpp", "InputTransformer.cpp", "BrowserMode.cpp",
-          "ScreenMapMode.cpp", "VirtualKeyboard.cpp", "KeyLayoutParser.cpp", "VirtualGamepad.cpp")
+# gammapad's tests that another file builds and runs.
+RUN_ELSEWHERE = {"test/PadSlots_test.cpp": "test_padmerge56.py",
+                 "test/PlannerLink_test.cpp": "test_padmerge56_fix_r5_native.py"}
+# The daemon's sources, as its Android.bp lists them, compiled against the stand-ins (-fsyntax-only), with
+# what they include.
+DAEMON = ("main.cpp", "GamepadManager.cpp", "VirtualGamepad.cpp", "VirtualKeyboard.cpp", "VirtualMouse.cpp",
+          "VirtualTouchscreen.cpp", "InputTransformer.cpp", "ForceFeedback.cpp", "KeyLayoutParser.cpp",
+          "MouseMode.cpp", "BrowserMode.cpp", "ScreenMapMode.cpp")
 HEADERS = ("AnalogTriggers.h", "BrowserMode.h", "DockWake.h", "ForceFeedback.h", "GamepadManager.h",
            "InputTransformer.h", "InstanceLock.h", "KeyLayoutParser.h", "MouseMode.h", "PadAxes.h", "PadSlots.h",
            "RumbleRoute.h", "ScreenMapMode.h", "TriggerGate.h", "TriggerThreshold.h", "VirtualGamepad.h",
@@ -60,14 +66,19 @@ PLANNER = "frameworks/base/cmds/gammaos-nano/NanoPadMerge.h"
 
 
 def texts_or_skip(case, rels):
-    """The texts of gammapad's files RELS as the release ships them (arrangement.shipped_text). One
-    neither the patch creates nor the AOSP tree has as the patch leaves it skips the test."""
+    """The texts of gammapad's files RELS as the release ships them (arrangement.shipped_text). One neither
+    the patch creates, nor the base cache or the AOSP tree has, skips the test. With THIMSY_NEED_NANO_BASE=1
+    (GitHub's jobs, which fetch the cache) CASE fails instead."""
     patch = util.thimsy_patch(text=True)
     out = []
     for rel in rels:
         text = arrangement.shipped_text(patch, f"{GP}/{rel}")
         if text is None:
-            case.skipTest(f"no copy of {rel} as the patch leaves it (an AOSP tree at {util.AOSP} synced to it)")
+            why = (f"no copy of {rel} as the patch leaves it (tools/nano-tree/nano_tree.py fetch gets its base; or "
+                   f"an AOSP tree at {util.AOSP} synced to the patch)")
+            if os.environ.get("THIMSY_NEED_NANO_BASE") == "1":
+                case.fail("THIMSY_NEED_NANO_BASE=1, but " + why)
+            case.skipTest(why)
         out.append(text)
     return out
 
@@ -202,7 +213,7 @@ class HostTests(util.TestCase):
                      "PadAxesRest.AnOldCalibrationIsMovedOntoTheCentredStick"):
             self.assertIn(f"[       OK ] {name}\n", out)
 
-    def test_the_daemons_changed_files_compile(self):
+    def test_the_daemons_files_compile(self):
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
@@ -214,10 +225,15 @@ class HostTests(util.TestCase):
             planner = arrangement.new_file(util.thimsy_patch(text=True), PLANNER)
             self.assertIsNotNone(planner, "the patch creates the planner header")
             write_all(work, ["NanoPadMerge.h"], [planner])
+            failed = []   # every file's errors in one run
             for rel in DAEMON:
-                self.assertOk(util.run([gxx] + AOSP_CXX + ["-Wall", "-Werror", "-Wno-unused-parameter",
-                                        "-fsyntax-only", "-I", STUBS, "-I", work, os.path.join(work, rel)],
-                                       timeout=300))
+                # The device's logging.h brings strerror, which MouseMode.cpp uses.
+                proc = util.run([gxx] + AOSP_CXX + ["-Wall", "-Werror", "-Wno-unused-parameter", "-include",
+                                 "cstring", "-fsyntax-only", "-I", STUBS, "-I", work, os.path.join(work, rel)],
+                                timeout=300)
+                if proc.returncode != 0:
+                    failed.append(f"{rel}:\n{proc.stdout}{proc.stderr}")
+            self.assertFalse(failed, "\n".join(failed))
         finally:
             util.rmtree(work)
 
@@ -328,8 +344,18 @@ class Sections(dual.Sections):
         bp = self.left(f"{GP}/Android.bp")
         self.assertIn('name: "gammapad_unit_tests"', bp)
         self.assertIn('"test/*_test.cpp"', bp)
-        for _, test in PROGRAMS.values():
-            self.assertIn(f"diff --git a/{GP}/{test} b/{GP}/{test}", util.thimsy_patch(text=True))
+
+    def test_every_test_and_source_in_the_patch_is_built_here(self):
+        """A gammapad test the patch adds is run here or in the file RUN_ELSEWHERE names, and the daemon's
+        compile takes every source its Android.bp lists: one left out would first be tried in the AOSP build,
+        and gammapad's own tests are never run there."""
+        patched = {rel[len(GP) + 1:] for rel in self.sections if rel.startswith(GP + "/test/")}
+        self.assertEqual(sorted(patched), sorted([test for _, test in PROGRAMS.values()] + list(RUN_ELSEWHERE)))
+        for test, where in RUN_ELSEWHERE.items():
+            self.assertIn(test, util.slurp(os.path.join(util.TESTS, "unit", where), text=True))
+        (bp,) = texts_or_skip(self, ("Android.bp",))
+        srcs = re.search(r'name: "gammapad",\n.*?srcs: \[(.*?)\]', bp, re.S).group(1)
+        self.assertEqual(sorted(re.findall(r'"([^"]+)"', srcs)), sorted(DAEMON))
 
 
 class TriggerWiring(dual.Sections):
@@ -440,12 +466,17 @@ class TriggerWiring(dual.Sections):
         self.assertIn("parseHotkeyCombo(combo, legacy, propBool(sticks, true), &a, &b);", combo)
         patch = util.thimsy_patch(text=True)
         keys = arrangement.shipped_text(patch, "frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java")
-        pwm = arrangement.shipped_text(patch, "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java")
-        if keys is not None:
-            self.assertIn('static final String STICK_CLICKS_PROP = "sys.gammaos.hotkeys.stick_clicks";', keys)
-            self.assertIn("if (comboWindow(pair) && !stickClicks) return new int[] {0, 1};", keys)
-        if pwm is not None:
-            self.assertIn('SystemProperties.set(ThimsyDeviceKeys.STICK_CLICKS_PROP, k.stickClicks ? "1" : "0");', pwm)
+        pwm = self.added("frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java")
+        self.assertIn('static final String STICK_CLICKS_PROP = "sys.gammaos.hotkeys.stick_clicks";', keys)
+        self.assertIn("if (comboWindow(pair) && !stickClicks) return new int[] {0, 1};", keys)
+        self.assertIn('SystemProperties.set(ThimsyDeviceKeys.STICK_CLICKS_PROP, k.stickClicks ? "1" : "0");', pwm)
+        # An unset property reads alike on both sides: else a hotkey's trigger pull reaches the game too.
+        for prop, member, default in (("sys.gammaos.minimal_boot", "mMinimalBootProp", "false"),
+                                      ("persist.gammaos.nano.overlay", "mNanoOverlayProp", "false"),
+                                      ("persist.gammaos.hotkeys.enable", "mHotkeysEnableProp", "true"),
+                                      ("persist.gammaos.nano.mode_quick_settings", "mQuickSettingsProp", "true")):
+            self.assertIn(f"propBool({member}.Get(), {default})", allowed)
+            self.assertIn(f'SystemProperties.getBoolean("{prop}", {default})', pwm)
         self.assertRegex(self.left(self.MANAGER), r"updateBrowserMode\(\);\n\s*refreshHotkeyCombo\(\);")
 
     def test_the_one_time_rewrite_has_a_marker(self):

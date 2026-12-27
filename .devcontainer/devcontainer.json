@@ -7,8 +7,10 @@
   "runArgs": ["--privileged"],
   // work/ holds tens of GB of downloads and disk images. A Docker volume keeps
   // them on a Linux filesystem (fast, and loop mounts work) and out of the
-  // Windows checkout; each branch has its own. out/ stays on the bind mount so
-  // the .pac shows up on Windows.
+  // Windows checkout. Every branch and compose.yaml use this one volume: it also
+  // holds YabaSanshiro's signing key, so a volume under another name would sign
+  // its APK with a new key, which Android refuses as an update. out/ stays on
+  // the bind mount so the .pac shows up on Windows.
   "mounts": ["source=thimsy-os-nano-work,target=/workspaces/thimsy-os/work,type=volume"],
   "remoteUser": "root",
   "customizations": {

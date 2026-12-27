@@ -24,6 +24,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -46,7 +47,9 @@
 #include "NanoBtRows.h"
 #include "actions/Network.h"
 #include "actions/Run.h"
+#include "actions/SystemActions.h"
 #include "compat_test_util.h"
+#include "platform/seams/WiredNet.h"
 
 using nanolinux::actions::RunResult;
 using nanoplat::Network;
@@ -66,6 +69,9 @@ void put(const std::string& path, const std::string& text) {
     fputs(text.c_str(), f);
     fclose(f);
 }
+
+// What a FakeWpaD's `answer` returns to send nothing back.
+const char kNoReply[] = "no reply";
 
 // wpa_supplicant's side of the control socket: each command is answered by `answer` ("OK\n" when it
 // returns ""), and recorded.
@@ -132,6 +138,7 @@ class FakeWpaD {
                 if (cmd == "DETACH") attached_ = false;
             }
             std::string reply = answer_(cmd);
+            if (reply == kNoReply) continue;
             if (reply.empty()) reply = "OK\n";
             sendto(fd_, reply.data(), reply.size(), 0, (struct sockaddr*)&from, len);
         }
@@ -375,6 +382,7 @@ TEST_F(NetworkTest, ListsSavedAndScanned) {
     EXPECT_EQ(l.scanned[1].security, 3);
     EXPECT_EQ(l.scanned[2].ssid, "Open");
     EXPECT_EQ(l.scanned[2].rssi, -127);   // no level
+    EXPECT_EQ(wpa.count("BSS"), 0);        // the whole list was in the one reply
     n->startWifiScan();
     EXPECT_EQ(wpa.count("SCAN"), 2);       // SCAN_RESULTS and SCAN
     EXPECT_EQ(wpa.commands().back(), "SCAN");
@@ -392,7 +400,7 @@ TEST_F(NetworkTest, ConnectsASavedNetwork) {
     auto n = make();
     EXPECT_TRUE(n->connectSavedWifi(2));
     EXPECT_EQ(wpa.count("ENABLE_NETWORK all"), 1);   // the others, which SELECT_NETWORK disabled
-    EXPECT_EQ(wpa.count("SAVE_CONFIG"), 0);
+    EXPECT_EQ(wpa.commands().back(), "SAVE_CONFIG");
     EXPECT_FALSE(n->connectSavedWifi(9));
     EXPECT_FALSE(n->connectSavedWifi(-1));
     EXPECT_LE(slept, 25000);
@@ -443,6 +451,95 @@ TEST_F(NetworkTest, AScanBeforeWpaSupplicantIsLostAndTheNextOneIsSent) {
     n->startWifiScan();
     EXPECT_EQ(wpa.commands().back(), "SCAN");
     EXPECT_EQ(n->wifiLists().scanned.size(), 1u);
+}
+
+// PR 160: a hidden network is found only by a scan that asks for its name, so one the scan does not name
+// (typed in under Enter Manually) is joined with scan_ssid; one it names is not asked for in every scan.
+TEST_F(NetworkTest, AHiddenNetworkIsAskedForByName) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return kListHeader;
+        if (c == "ADD_NETWORK") return "1\n";
+        if (c == "SCAN_RESULTS")
+            return std::string(kScanHeader) + "02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tCaf\\xc3\\xa9\n" +
+                   "02:00:00:00:00:02\t2437\t-55\t[WPA2-PSK-CCMP][ESS]\t\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Caf\xc3\xa9", 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid"), 0);
+    n->joinWifi("Attic", 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid 1"), 1);
+}
+
+// The password typed wrong the first time: that join's scan asked for the hidden network, so the list names it
+// when the forgotten profile is made again. Saved without scan_ssid it would not be found after a restart.
+TEST_F(NetworkTest, AHiddenNetworkJoinedAgainIsStillAskedForByName) {
+    std::atomic<bool> named{false};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return kListHeader;
+        if (c == "ADD_NETWORK") return "1\n";
+        if (c == "SCAN_RESULTS")
+            return std::string(kScanHeader) + "02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHome\n" +
+                   (named ? "02:00:00:00:00:02\t2437\t-55\t[WPA2-PSK-CCMP][ESS]\tAttic\n" : "");
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Attic", 2, "passwort1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid 1"), 1);
+    named = true;
+    EXPECT_TRUE(n->forgetFailedJoin(1, [] { return true; }));
+    n->joinWifi("Attic", 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 psk"), 2);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid 1"), 2);
+}
+
+// The same after a restart of Nano, which remembers nothing: a hidden access point has two entries, its beacon's
+// without the name and the answer's with it. Another access point's nameless entry says nothing about a network.
+TEST_F(NetworkTest, ANamelessEntryOfTheSameAccessPointIsAHiddenNetwork) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return kListHeader;
+        if (c == "ADD_NETWORK") return "1\n";
+        if (c == "SCAN_RESULTS")
+            return std::string(kScanHeader) + "02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHome\n" +
+                   "02:00:00:00:00:02\t2437\t-55\t[WPA2-PSK-CCMP][ESS]\tAttic\n" +
+                   "02:00:00:00:00:02\t2437\t-55\t[WPA2-PSK-CCMP][ESS]\t\\x00\\x00\\x00\\x00\\x00\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Home", 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 psk"), 1);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid"), 0);
+    n->joinWifi("Attic", 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 1 scan_ssid 1"), 1);
+}
+
+// A hidden network whose security changed is made anew, and is still asked for by name; a visible one is not.
+TEST_F(NetworkTest, AHiddenNetworkMadeAnewKeepsScanSsid) {
+    std::atomic<bool> hidden{false};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "GET_NETWORK 0 key_mgmt") return "OWE";
+        if (c == "GET_NETWORK 0 scan_ssid") return hidden ? "1" : "0";
+        if (c == "ADD_NETWORK") return "4\n";
+        if (c == "SCAN_RESULTS")
+            return std::string(kScanHeader) + "02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHome\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=4\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Home", 2, "password1", true);
+    EXPECT_EQ(wpa.count("REMOVE_NETWORK 0"), 1);
+    EXPECT_EQ(wpa.count("SET_NETWORK 4 scan_ssid"), 0);
+    hidden = true;
+    n->joinWifi("Home", 2, "password1", true);
+    EXPECT_EQ(wpa.count("SET_NETWORK 4 scan_ssid 1"), 1);
 }
 
 TEST_F(NetworkTest, JoinSecurities) {
@@ -514,6 +611,31 @@ TEST_F(NetworkTest, WrongPasswordIsNotRetried) {
     EXPECT_EQ(slept, 12000);
     EXPECT_EQ(n->checkWifiJoin("Home"), Network::JoinCheck::WrongPassword);
     EXPECT_EQ(n->checkWifiJoin("Other"), Network::JoinCheck::Pending);
+}
+
+// PR 160: Change Password on the connected network. wpa_supplicant leaves the link alone when the network it
+// is on is selected, so the new key was never tried: a wrong one was called connected and saved.
+TEST_F(NetworkTest, ANewPasswordForTheConnectedNetworkIsTried) {
+    std::atomic<bool> connected{true}, rightKey{true};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c.compare(0, 18, "SET_NETWORK 0 psk ") == 0) rightKey = c == "SET_NETWORK 0 psk \"right-key\"";
+        if (c == "DISCONNECT") connected = false;
+        if (c == "SELECT_NETWORK 0" && !connected) connected = rightKey.load();
+        if (c == "STATUS") return connected ? "wpa_state=COMPLETED\nssid=Home\nid=0\n" : "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Home", 2, "wrong-key", true);
+    EXPECT_NE(n->checkWifiJoin("Home"), Network::JoinCheck::Connected);
+    EXPECT_TRUE(n->wifiNetState("Home").everConnected);   // the menu keeps the network and asks again
+    n->joinWifi("Home", 2, "right-key", true);
+    EXPECT_EQ(n->checkWifiJoin("Home"), Network::JoinCheck::Connected);
+    EXPECT_EQ(wpa.count("DISCONNECT"), 1);   // the first time only: then there was no link to end
+    // No key to try: the link stays.
+    n->joinWifi("Home", 0, "", true);
+    EXPECT_EQ(wpa.count("DISCONNECT"), 1);
 }
 
 // nano-144 wifipw-7: the cause of a failed join comes from wpa_supplicant's events, as wifiNetState's
@@ -674,6 +796,10 @@ TEST_F(NetworkTest, AWiredNetworkGoesBeforeWifi) {
     EXPECT_EQ(n->wifiMacAndIp().ip, "192.168.1.20");
 }
 
+// Internet Connection Settings offers Wired Connection on Linux too, since thimsy-session's Wired module
+// brings an adapter up by itself (CU-FIRST-BOOT-9 to 11).
+TEST(WiredNet, IsAutomatic) { EXPECT_TRUE(nanoseam::wirednet::automatic()); }
+
 // --- Bluetooth -------------------------------------------------------------------------------------
 
 TEST_F(NetworkTest, BondedDevicesAreCheckedByInfo) {
@@ -726,8 +852,10 @@ TEST_F(NetworkTest, PairTrustsAndConnects) {
                                               "trust " + mac, "connect " + mac}));
     EXPECT_GE(timeouts["--agent NoInputNoOutput pair " + mac], 30000);
     runs.clear();
-    EXPECT_TRUE(n->btWizPair(mac, "--ask"));   // no pairing agent runs: paired without questions
-    EXPECT_EQ(runs[1], "--agent NoInputNoOutput pair " + mac);
+    // No pairing agent runs: a pairing that must ask, or give a PIN, never becomes one without either.
+    EXPECT_FALSE(n->btWizPair(mac, "--ask"));
+    EXPECT_FALSE(n->btWizPair(mac, "1234"));
+    EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac, "info " + mac}));
     runs.clear();
     bt["info " + mac] = out("\tName: Pad\n\tPaired: no\n");
     EXPECT_FALSE(n->pairBt(mac));
@@ -1100,7 +1228,8 @@ TEST_F(NetworkTest, NoBluetoothctlWhileTheDaemonsAreNotMeantToRun) {
     };
     for (const Case& c : {Case{"off", "true", "0", false}, Case{"unset", "true", "", false},
                           Case{"no Bluetooth", "false", "1", false}, Case{"no bus yet", "true", "1", false},
-                          Case{"no Bluetooth, bus", "", "1", true}}) {
+                          Case{"no Bluetooth, bus", "", "1", true},
+                          Case{"off, bus left", "true", "0", true}, Case{"unset, bus left", "true", "", true}}) {
         SCOPED_TRACE(c.what);
         props["ro.thimsy.device.bluetooth"] = c.hasBt;
         props["persist.thimsy.bluetooth.enabled"] = c.enabled;
@@ -1265,14 +1394,19 @@ TEST_F(AgentNetworkTest, AFailedPairingIsNotTrusted) {
     EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac}));   // the look before; no trust or connect
 }
 
-// An agent that does not take the command (it died with its key set) leaves the old pairing.
-TEST_F(AgentNetworkTest, ASilentAgentIsPairedWithout) {
+// An agent that does not take the command (it died with its key set): nothing is paired when the
+// device's questions, or the PIN, would be left out; a pairing with neither goes on without it.
+TEST_F(AgentNetworkTest, ASilentAgentPairsNothingThatAsks) {
     agentAnswers = false;
     auto n = make();
-    EXPECT_TRUE(n->btWizPair(mac, "--ask"));
+    EXPECT_FALSE(n->btWizPair(mac, "--ask"));
     EXPECT_GE(slept, 3000);
     EXPECT_LT(slept, 4000);
-    EXPECT_EQ(runs[1], "--agent NoInputNoOutput pair " + mac);
+    EXPECT_FALSE(n->btWizPair(mac, "1234"));
+    EXPECT_EQ(ran("--agent NoInputNoOutput pair " + mac), 0);
+    EXPECT_EQ(ran("trust " + mac), 0);
+    EXPECT_TRUE(n->btWizPair(mac, ""));
+    EXPECT_EQ(ran("--agent NoInputNoOutput pair " + mac), 1);
 }
 
 // The user never answers: Nano stops waiting after gammaos-net's 320 s and cancels, as Back does.
@@ -1545,7 +1679,7 @@ TEST_F(NetworkTest, JoinWithSettingsSavesSetsIdStrAndApplies) {
         return "";
     });
     ASSERT_TRUE(wpa.ok());
-    EXPECT_TRUE(nanolinux::net::joinWithConfig("Home", 2, "password1", staticConfig(), o));
+    EXPECT_TRUE(nanolinux::net::joinWithConfig(*make(), "Home", 2, "password1", staticConfig()));
     const std::string file = root_ + "/storage/.config/thimsy/net/486f6d65.conf";
     const std::string text = slurp(file);
     EXPECT_NE(text.find("\nip=static\naddress=192.168.1.50\n"), std::string::npos) << text;
@@ -1572,7 +1706,7 @@ TEST_F(NetworkTest, JoinWithSettingsNotConnectedLeavesItToWpaCli) {
     nanoseam::wificonfig::IpConfig ip;
     ip.manualMtu = true;
     ip.mtu = "1450";
-    EXPECT_TRUE(nanolinux::net::joinWithConfig("Cafe", 0, "", ip, o));
+    EXPECT_TRUE(nanolinux::net::joinWithConfig(*make(), "Cafe", 0, "", ip));
     EXPECT_TRUE(exists(root_ + "/storage/.config/thimsy/net/43616665.conf"));
     EXPECT_EQ(wpa.count("SET_NETWORK 2 id_str \"43616665\""), 1);
     for (const std::string& r : runs) EXPECT_EQ(r.find("wifi:apply"), std::string::npos) << r;
@@ -1583,10 +1717,10 @@ TEST_F(NetworkTest, RefusedSettingsChangeNothing) {
     ASSERT_TRUE(wpa.ok());
     nanoseam::wificonfig::IpConfig ip = staticConfig();
     ip.address = "999.1.1.1";
-    EXPECT_FALSE(nanolinux::net::joinWithConfig("Home", 2, "password1", ip, o));
+    EXPECT_FALSE(nanolinux::net::joinWithConfig(*make(), "Home", 2, "password1", ip));
     EXPECT_TRUE(wpa.commands().empty());
     EXPECT_FALSE(exists(root_ + "/storage/.config/thimsy/net/486f6d65.conf"));
-    EXPECT_FALSE(nanolinux::net::joinWithConfig("", 2, "password1", staticConfig(), o));
+    EXPECT_FALSE(nanolinux::net::joinWithConfig(*make(), "", 2, "password1", staticConfig()));
 }
 
 // A proxy host Linux cannot use gives the network no proxy; the network is still saved and joined.
@@ -1599,7 +1733,7 @@ TEST_F(NetworkTest, JoinWithSettingsGoesOnWithoutAnUnusableProxy) {
     ASSERT_TRUE(wpa.ok());
     nanoseam::wificonfig::IpConfig ip = staticConfig();
     ip.proxyHost = "a;reboot";
-    EXPECT_TRUE(nanolinux::net::joinWithConfig("Home", 2, "password1", ip, o));
+    EXPECT_TRUE(nanolinux::net::joinWithConfig(*make(), "Home", 2, "password1", ip));
     const std::string text = slurp(root_ + "/storage/.config/thimsy/net/486f6d65.conf");
     EXPECT_NE(text.find("\naddress=192.168.1.50\n"), std::string::npos) << text;
     EXPECT_NE(text.find("\nproxy=\n"), std::string::npos) << text;
@@ -1609,7 +1743,7 @@ TEST_F(NetworkTest, JoinWithSettingsGoesOnWithoutAnUnusableProxy) {
 }
 
 TEST_F(NetworkTest, JoinWithSettingsNeedsWpaSupplicant) {
-    EXPECT_FALSE(nanolinux::net::joinWithConfig("Home", 2, "password1", staticConfig(), o));
+    EXPECT_FALSE(nanolinux::net::joinWithConfig(*make(), "Home", 2, "password1", staticConfig()));
     EXPECT_FALSE(exists(root_ + "/storage/.config/thimsy/net/486f6d65.conf"));
 }
 
@@ -1870,9 +2004,10 @@ TEST_F(ProbeTest, DestroyingTheNetworkStopsTheProbe) {
 // W40-D15b (CU-W40-D15-2): the forget after a failed join takes the wizard's settings for the SSID,
 // as Android drops a network's IP settings with it; another saved network of the same name keeps them.
 TEST_F(NetworkTest, ForgetFailedJoinRemovesItsSettings) {
-    std::string list = "network id / ssid / bssid / flags\n3\tCafe\tany\t[DISABLED]\n";
+    std::atomic<bool> twice{false};
     FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
-        if (c == "LIST_NETWORKS") return list;
+        if (c == "LIST_NETWORKS")
+            return std::string(kListHeader) + "3\tCafe\tany\t[DISABLED]\n" + (twice ? "5\tCafe\tany\t\n" : "");
         return "OK\n";
     });
     ASSERT_TRUE(wpa.ok());
@@ -1883,7 +2018,365 @@ TEST_F(NetworkTest, ForgetFailedJoinRemovesItsSettings) {
     EXPECT_FALSE(exists(file));
 
     put(file, "ip=static\naddress=192.168.1.10\n");
-    list = "network id / ssid / bssid / flags\n3\tCafe\tany\t[DISABLED]\n5\tCafe\tany\t\n";
+    twice = true;
     EXPECT_TRUE(n->forgetFailedJoin(3, [] { return true; }));
     EXPECT_TRUE(exists(file));
+}
+
+// PR 160 N4: the wizard's join runs on the Network that reports its outcome, so the cause of a
+// failure is wpa_supplicant's own word, not the timeout's.
+TEST_F(NetworkTest, AJoinWithSettingsReportsItsCause) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_TRUE(nanolinux::net::joinWithConfig(*n, "Home", 2, "password1", staticConfig()));
+    ASSERT_TRUE(wpa.attached());
+    for (int i = 0; i < 3; i++) ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-NETWORK-NOT-FOUND"));
+    nanowifi::Fail reason = nanowifi::Fail::None;
+    for (int i = 0; i < 100 && reason != nanowifi::Fail::NotFound; i++) {
+        usleep(10000);
+        reason = n->wifiNetState("Home").reason;
+    }
+    EXPECT_EQ(reason, nanowifi::Fail::NotFound);
+}
+
+// PR 160 N5: a saved WEP network that is open now is made anew, without the old key: wpa_supplicant
+// would go on using it.
+TEST_F(NetworkTest, AWepNetworkJoinedAsOpenIsMadeAnew) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "GET_NETWORK 0 key_mgmt") return "NONE";
+        if (c == "GET_NETWORK 0 wep_key0") return "*";
+        if (c == "ADD_NETWORK") return "4\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=4\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->joinWifi("Home", 0, "", true));   // false: the command did not fail
+    EXPECT_EQ(wpa.count("SET_NETWORK 4 key_mgmt NONE"), 1);
+    EXPECT_EQ(wpa.count("SET_NETWORK 0"), 0);
+    EXPECT_EQ(wpa.count("REMOVE_NETWORK 0"), 1);
+    EXPECT_EQ(wpa.count("SELECT_NETWORK 4"), 1);
+    // A new WEP key goes into the saved network.
+    EXPECT_FALSE(n->joinWifi("Home", 1, "0123456789", true));
+    EXPECT_EQ(wpa.count("SET_NETWORK 0 wep_key0 0123456789"), 1);
+}
+
+// An Enhanced Open network whose router now has a password: ieee80211w=2 must not stay on it.
+TEST_F(NetworkTest, AnEnhancedOpenNetworkJoinedWithAPasswordIsMadeAnew) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "GET_NETWORK 0 key_mgmt") return "OWE";
+        if (c == "ADD_NETWORK") return "4\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=4\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->joinWifi("Home", 2, "password", true));   // false: the command did not fail
+    EXPECT_EQ(wpa.count("SET_NETWORK 4 key_mgmt WPA-PSK"), 1);
+    EXPECT_EQ(wpa.count("SET_NETWORK 0"), 0);
+    EXPECT_EQ(wpa.count("REMOVE_NETWORK 0"), 1);
+    // Joined as Enhanced Open again, it is the saved network.
+    EXPECT_FALSE(n->joinWifi("Home", 4, "", true));
+    EXPECT_EQ(wpa.count("SET_NETWORK 0 key_mgmt OWE"), 1);
+    EXPECT_EQ(wpa.count("REMOVE_NETWORK 0"), 1);
+}
+
+// PR 160: the first join on a device without a record. A refused key then forgets the network: the
+// record's first reading takes only the networks saved before the join as connected.
+TEST_F(NetworkTest, TheFirstJoinWithoutARecordNeverConnected) {
+    std::atomic<bool> haveCafe{false};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS")
+            return std::string(kListHeader) + "0\tHome\tany\t\n" + (haveCafe ? "1\tCafe\tany\t[TEMP-DISABLED]\n" : "");
+        if (c == "ADD_NETWORK") {
+            haveCafe = true;
+            return "1\n";
+        }
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->joinWifi("Cafe", 2, "wrongpass", false));   // false: the command did not fail
+    EXPECT_TRUE(n->wifiNetState("Cafe").found);
+    EXPECT_FALSE(n->wifiNetState("Cafe").everConnected);
+    EXPECT_TRUE(n->wifiNetState("Home").everConnected);
+}
+
+// PR 160: a list that could not be read is not "no saved networks": the record is made at the next one.
+TEST_F(NetworkTest, AnUnreadListMakesNoRecord) {
+    std::atomic<int> lists{0};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        // wifiNetState's own list is the first, the record's the second.
+        if (c == "LIST_NETWORKS" && ++lists == 2) return "FAIL\n";
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->wifiNetState("Home").everConnected);
+    EXPECT_FALSE(exists(root_ + o.netConfDir + "/connected"));
+    EXPECT_TRUE(n->wifiNetState("Home").everConnected);
+}
+
+// PR 160: a join wpa_supplicant refuses leaves the network the settings it had, or none.
+TEST_F(NetworkTest, ARefusedJoinPutsTheSettingsBack) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "ADD_NETWORK") return "1\n";
+        if (c.compare(0, 12, "SET_NETWORK ") == 0 && c.find(" psk ") != std::string::npos) return "FAIL\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    const std::string home = root_ + o.netConfDir + "/" + nanolinux::net::hexOf("Home") + ".conf";
+    const std::string cafe = root_ + o.netConfDir + "/" + nanolinux::net::hexOf("Cafe") + ".conf";
+    put(home, "ip=dhcp\nmtu=1400\n");
+    auto n = make();
+    EXPECT_FALSE(nanolinux::net::joinWithConfig(*n, "Home", 2, "password1", staticConfig()));
+    EXPECT_EQ(slurp(home), "ip=dhcp\nmtu=1400\n");
+    EXPECT_FALSE(nanolinux::net::joinWithConfig(*n, "Cafe", 2, "password1", staticConfig()));
+    EXPECT_FALSE(exists(cafe));
+}
+
+// PR 160: a daemon that answers slowly does not stretch the waits: the time its answers take counts.
+TEST_F(NetworkTest, TheWaitsCountTheAnswersTime) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    // Each look takes 3 s of the clock, as a request without a reply does.
+    o.sleep = [this](int ms) {
+        slept += ms;
+        now += 3000;
+    };
+    auto n = make();
+    EXPECT_FALSE(n->connectSavedWifi(0));   // 25 s: nine looks
+    EXPECT_EQ(slept, 4500);
+    slept = 0;
+    EXPECT_FALSE(n->joinWifi("Home", 2, "password1", true));   // 12 s, no retry: four looks
+    EXPECT_EQ(slept, 2000);
+}
+
+// PR 160: a saved network that did not connect is not reported as connected because another one is.
+TEST_F(NetworkTest, AnotherNetworksConnectionIsNotThisOnes) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "1\tHome\tany\t\n2\tCafe\tany\t\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=1\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    EXPECT_FALSE(make()->connectSavedWifi(2));
+    EXPECT_EQ(slept, 25000);
+    EXPECT_EQ(wpa.count("ENABLE_NETWORK all"), 1);
+}
+
+// PR 160: a daemon that is there but does not say its state is not Wi-Fi off: the HUD keeps what it had.
+TEST_F(NetworkTest, NoStateIsNotOff) {
+    FakeWpaD wpa(sock(), [&](const std::string&) -> std::string { return "FAIL\n"; });
+    ASSERT_TRUE(wpa.ok());
+    btDefault = out("", 127);
+    Network::WifiLevel w = Network::kWifiLevel_Unknown;
+    Network::BtLevel b = Network::kBtLevel_Unknown;
+    int bars = 0, btCount = 0;
+    std::string ssid;
+    make()->pollState(w, bars, ssid, b, btCount);
+    EXPECT_EQ(w, Network::kWifiLevel_Unknown);
+}
+
+// PR 160: a quote in a network's name (written \" in the event) does not hide the failure's cause.
+TEST_F(NetworkTest, TheCauseForANameWithAQuote) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tJo\\\"s\tany\t\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->joinWifi("Jo\"s", 2, "password1", true));   // false: the command did not fail
+    ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"Jo\\\"s\" auth_failures=1 duration=10 reason=NO_IP"));
+    nanowifi::Fail reason = nanowifi::Fail::None;
+    for (int i = 0; i < 100 && reason != nanowifi::Fail::Dhcp; i++) {
+        usleep(10000);
+        reason = n->wifiNetState("Jo\"s").reason;
+    }
+    EXPECT_EQ(reason, nanowifi::Fail::Dhcp);
+}
+
+// PR 160: a block of flats. SCAN_RESULTS ends at 4096 bytes, about 60 access points; the rest is read too.
+TEST_F(NetworkTest, MoreAccessPointsThanOneReplyHolds) {
+    const int kAps = 120;
+    const std::string flags = "[WPA2-PSK-CCMP][WPS][ESS]";
+    auto bssid = [](int i) {
+        char b[32];
+        snprintf(b, sizeof(b), "aa:bb:cc:00:00:%02x", (unsigned)i & 0xffu);
+        return std::string(b);
+    };
+    std::string scan = kScanHeader;
+    size_t inScan = 0;
+    for (int i = 0; i < kAps; i++) {
+        const std::string line = bssid(i) + "\t2412\t-60\t" + flags + "\tFlat " + std::to_string(i) + "\n";
+        if (scan.size() + line.size() > 4096) break;
+        scan += line;
+        inScan++;
+    }
+    ASSERT_LT(inScan, (size_t)kAps);
+    std::atomic<bool> bssKnown{true};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "SCAN_RESULTS") return scan;
+        if (c == "LIST_NETWORKS") return kListHeader;
+        if (c == "ADD_NETWORK") return "9\n";
+        if (c.compare(0, 14, "SET_NETWORK 9 ") == 0) return "OK\n";
+        if (c.compare(0, 10, "BSS RANGE=") != 0) return "FAIL\n";
+        if (!bssKnown) return "UNKNOWN COMMAND\n";
+        const int from = atoi(c.c_str() + 10);
+        std::string reply;
+        for (int i = 0; i < kAps; i++) {
+            const int id = 5 + 3 * i;   // ids have gaps: access points come and go
+            if (id < from) continue;
+            const std::string entry = "id=" + std::to_string(id) + "\nbssid=" + bssid(i) + "\nlevel=-60\nflags=" + flags +
+                                      "\nssid=Flat " + std::to_string(i) + (i == kAps - 1 ? "\n####\n" : "\n====\n");
+            if (reply.size() + entry.size() > 4096) break;
+            reply += entry;
+        }
+        return reply;
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    const Network::WifiLists l = n->wifiLists();
+    ASSERT_EQ(l.scanned.size(), (size_t)kAps);   // each once, in order
+    for (int i = 0; i < kAps; i++) EXPECT_EQ(l.scanned[i].ssid, "Flat " + std::to_string(i));
+    EXPECT_EQ(l.scanned.back().bssid, bssid(kAps - 1));
+    EXPECT_EQ(l.scanned.back().rssi, -60);
+    EXPECT_EQ(l.scanned.back().security, 2);
+    EXPECT_GT(wpa.count("BSS RANGE="), 1);
+    // A daemon without the command: what SCAN_RESULTS gave.
+    bssKnown = false;
+    EXPECT_EQ(n->wifiLists().scanned.size(), inScan);
+    // One of the rest is no hidden network: its name is not sent out with every scan.
+    bssKnown = true;
+    n->joinWifi("Flat " + std::to_string(kAps - 1), 2, "password1", false);
+    EXPECT_EQ(wpa.count("SET_NETWORK 9 psk"), 1);
+    EXPECT_EQ(wpa.count("SET_NETWORK 9 scan_ssid"), 0);
+}
+
+// PR 160: Forget while a saved network is being connected must not leave the others saved as SELECT_NETWORK
+// left them, disabled: none would connect after a restart. Forgetting the network itself saves them enabled at
+// once (Wi-Fi may be turned off before the connect ends) and ends the wait; forgetting another one leaves the
+// connect alone, whose end puts the saved list right.
+TEST_F(NetworkTest, ForgetDuringAConnectLeavesTheOthersEnabled) {
+    for (int forget : {2, 3}) {
+        std::atomic<bool> disabled{false}, savedDisabled{false}, removed{false};
+        FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+            if (c == "LIST_NETWORKS") {
+                std::string l = kListHeader;
+                l += std::string("1\tHome\tany\t") + (disabled ? "[DISABLED]" : "") + "\n";
+                if (forget != 2 || !removed) l += "2\tCafe\tany\t\n";
+                if (forget != 3 || !removed) l += std::string("3\tWork\tany\t") + (disabled ? "[DISABLED]" : "") + "\n";
+                return l;
+            }
+            if (c == "STATUS") return "wpa_state=SCANNING\n";
+            if (c == "GET_NETWORK 2 key_mgmt") return forget == 2 && removed ? "FAIL\n" : "WPA-PSK";
+            if (c == "REMOVE_NETWORK " + std::to_string(forget)) removed = true;
+            if (c == "SELECT_NETWORK 2") disabled = true;
+            if (c == "ENABLE_NETWORK all") disabled = false;
+            if (c == "SAVE_CONFIG") savedDisabled = disabled.load();
+            return "";
+        });
+        ASSERT_TRUE(wpa.ok());
+        nanolinux::actions::Options a;
+        a.root = root_;
+        a.background = false;
+        auto actions = nanolinux::actions::create(a);
+        bool forgot = false, savedInBetween = false;
+        slept = 0;
+        o.sleep = [&](int ms) {
+            slept += ms;
+            if (forgot) return;
+            forgot = true;
+            actions->forgetWifiNetwork(forget);
+            savedInBetween = savedDisabled;
+        };
+        EXPECT_FALSE(make()->connectSavedWifi(2)) << forget;
+        EXPECT_TRUE(removed) << forget;
+        EXPECT_EQ(savedInBetween, forget == 3);
+        EXPECT_FALSE(savedDisabled) << forget;
+        EXPECT_EQ(slept, forget == 2 ? 500 : 25000);
+    }
+}
+
+// PR 160: a SELECT_NETWORK not answered in time is still carried out and disables the others, so the connect
+// goes on and enables them at its end. A daemon that answers nothing at all is not waited for.
+TEST_F(NetworkTest, ASelectWithoutAnAnswerStillEnablesTheOthers) {
+    std::atomic<bool> selected{false}, silent{false};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (silent) return kNoReply;
+        if (c == "SELECT_NETWORK 2") {
+            selected = true;
+            return kNoReply;
+        }
+        if (c == "STATUS") return selected ? "wpa_state=COMPLETED\nssid=Cafe\nid=2\n" : "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    EXPECT_TRUE(make()->connectSavedWifi(2));
+    EXPECT_EQ(wpa.count("ENABLE_NETWORK all"), 1);
+    EXPECT_EQ(wpa.count("SAVE_CONFIG"), 1);
+    silent = true;
+    slept = 0;
+    o.wpaReplyMs = 50;
+    EXPECT_FALSE(make()->connectSavedWifi(2));
+    EXPECT_EQ(slept, 0);
+}
+
+// PR 160: `show` answers, but the list or a device's info is late: which devices are connected is not known. The
+// poll said "on, none connected" then, and the icon of a connected pad changed for one look.
+TEST_F(NetworkTest, APollWithoutTheDevicesAnswerIsUnknown) {
+    const std::string pad = "11:22:33:44:55:66", phones = "11:22:33:44:55:77";
+    const RunResult late{128 + 9, true, ""};
+    const RunResult connected = out("\tPaired: yes\n\tConnected: yes\n");
+    const RunResult list = out("Device " + pad + " Pad\nDevice " + phones + " Phones\n");
+    auto ask = [this](int* count) {
+        Network::WifiLevel w = Network::kWifiLevel_Unknown;
+        Network::BtLevel b = Network::kBtLevel_Unknown;
+        int bars = 0;
+        std::string ssid;
+        *count = 0;
+        make()->pollState(w, bars, ssid, b, *count);
+        return b;
+    };
+    bt["show"] = out("Controller 00:1A:7D:DA:71:13 (public)\n\tPowered: yes\n");
+    bt["devices Paired"] = list;
+    bt["info " + pad] = connected;
+    bt["info " + phones] = connected;
+    int count = 0;
+    EXPECT_EQ(ask(&count), Network::kBtLevel_Connected);
+    EXPECT_EQ(count, 2);
+
+    bt["info " + pad] = late;   // nor "one connected"
+    EXPECT_EQ(ask(&count), Network::kBtLevel_Unknown);
+    EXPECT_EQ(count, 0);
+    bt["info " + pad] = connected;
+
+    bt["devices Paired"] = late;
+    EXPECT_EQ(ask(&count), Network::kBtLevel_Unknown);
+    bt["devices Paired"] = out("Too many arguments: 1 > 0\n", 1);   // BlueZ before 5.65
+    bt["paired-devices"] = late;
+    EXPECT_EQ(ask(&count), Network::kBtLevel_Unknown);
+
+    // Answers all: no device paired, and one BlueZ no longer knows.
+    bt["devices Paired"] = out("");
+    EXPECT_EQ(ask(&count), Network::kBtLevel_On);
+    bt["devices Paired"] = list;
+    bt["info " + pad] = out("Device " + pad + " not available\n", 1);
+    EXPECT_EQ(ask(&count), Network::kBtLevel_Connected);
+    EXPECT_EQ(count, 1);
 }

@@ -148,7 +148,7 @@ endif
 UNIT_CPPFLAGS := $(NANO_CPPFLAGS) -I$(NANO)/test/unit $(GTEST_CPPFLAGS)
 # The libraries behind the outside headers a program needs.
 unit_ldlibs = $(strip $(if $(filter zlib.h,$(1)),-lz) $(if $(filter openssl/%,$(1)),-lcrypto) \
-	$(if $(filter tinyxml2.h,$(1)),-ltinyxml2) $(if $(filter ziparchive/%,$(1)),-lziparchive) \
+	$(if $(filter tinyxml2.h,$(1)),-ltinyxml2) \
 	$(if $(filter ft2build.h,$(1)),-lfreetype))
 
 # Header probes, with the include flags the library packages need. A probe runs only for a goal
@@ -177,11 +177,35 @@ $(call unit_bin,$(1)): $(call unit_objs,$(1)) $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHI
 endef
 $(foreach p,$(UNIT_PROGRAMS),$(eval $(call UNIT_RULE,$(p))))
 
+# These also run built with the flags Nano has (Android.bp's gammaos_nano_json_fastmath_tests), as
+# <program>.fastmath: under -ffast-math a check for NaN written as v == v is always true. Compiled only:
+# at the link the flag would change the whole program's rounding of tiny numbers. Without -Werror: the
+# optimiser gives GCC warnings the ordinary build, which has it, does not.
+FASTMATH_PROGRAMS := NanoFastMath_test NanoJson_test
+FASTMATH_FLAGS := -O2 -ffast-math -fno-math-errno -fno-trapping-math
+fastmath_of = $(patsubst %,%.fastmath,$(filter $(FASTMATH_PROGRAMS),$(1)))
+fastmath_objs = $(UNIT_O)/obj-fastmath/test/unit/$(1).o $(patsubst %.cpp,$(UNIT_O)/obj-fastmath/%.o,$(UNIT_SRCS_$(1)))
+
+$(UNIT_O)/obj-fastmath/%.o: $(NANO)/%.cpp | host-guard compat-guard
+	@mkdir -p $(@D)
+	$(COMPAT_CC_RUN) $(CXX) $(UNIT_STD) $(filter-out -Werror,$(UNIT_WARN)) $(UNIT_FLAGS) $(FASTMATH_FLAGS) \
+		$(UNIT_CPPFLAGS) -MMD -MP -c $< -o $@
+
+define FASTMATH_RULE
+$(call unit_bin,$(1).fastmath): $(call fastmath_objs,$(1)) $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) | host-guard compat-guard
+	@mkdir -p $$(@D)
+	$$(COMPAT_CC_RUN) $$(CXX) $$(UNIT_FLAGS) $$(filter %.o,$$^) $$(GTEST_LIBS) $$(call unit_ldlibs,$$(UNIT_NEEDS_$(1))) \
+		$$(NANOCOMPAT_ASAN_LIBS) -o $$@
+endef
+$(foreach p,$(FASTMATH_PROGRAMS),$(eval $(call FASTMATH_RULE,$(p))))
+
 # Runs the programs $(1) under the name $(2); prints each one's output and a total; fails if any
-# program fails. Totals come from the stand-in's "N tests, M failed" line, or GoogleTest's own lines.
+# program fails, or if there is none to run (a misspelt PROGRAMS=). Totals come from the stand-in's
+# "N tests, M failed" line, or GoogleTest's own lines.
 UNIT_DATA := $(UNIT_O)/data
+# THIMSY_DIR: the repository, whose mods/ lists some tests hold Nano's catalogues to (skipped without it).
 UNIT_ENV = NANO_TEST_FIXTURES=$(UNIT_DATA)/test/fixtures NANO_DAIJISHOU_DIR=$(UNIT_DATA)/ps3xmb/daijishou \
-	TMPDIR=$(UNIT_O)/tmp $(COMPAT_TEST_ENV)
+	TMPDIR=$(UNIT_O)/tmp THIMSY_DIR=$(REPO) $(COMPAT_TEST_ENV)
 ASSET_DIRS := ps3xmb nano_esde_themes nano_esde_assets
 # Real directories, so a test's "fixtures/../../ps3xmb" stays in the data tree. nano/'s files are
 # copied (android::base::ReadFileToString refuses a symbolic link, as on Android); the base's asset
@@ -194,7 +218,8 @@ rm -rf $(UNIT_DATA) && mkdir -p $(UNIT_DATA)/test && cp -R $(NANO)/test/fixtures
 	done
 endef
 define UNIT_RUN
-$(UNIT_DATA_SETUP); \
+$(if $(strip $(1)),,echo "nano $(2): nothing to run$(if $(PROGRAMS), (PROGRAMS=$(PROGRAMS)))" >&2; exit 1;) \
+	$(UNIT_DATA_SETUP); \
 	mkdir -p $(UNIT_O)/log $(UNIT_O)/tmp $(UNIT_O)/run; total=0; failed=0; skipped=0; bad=""; \
 	for t in $(1); do \
 		echo "== $$t"; \
@@ -220,10 +245,12 @@ endef
 UNIT0_RUNNABLE := $(filter-out $(UNIT_NODATA),$(UNIT0_SELECTED))
 nodata_skips = $(foreach p,$(filter $(UNIT_NODATA),$(1)),echo "SKIP $(p): needs the base's $(UNIT_ASSETS_$(p)) (set NANO_DATA, or run: py -3.12 tools/nano-tree/nano_tree.py compose work/nano-composed)";)
 
-check-unit-0: host-guard $(foreach p,$(UNIT0_RUNNABLE),$(call unit_bin,$(p)))
+UNIT0_RUN := $(UNIT0_RUNNABLE) $(call fastmath_of,$(UNIT0_RUNNABLE))
+
+check-unit-0: host-guard $(foreach p,$(UNIT0_RUN),$(call unit_bin,$(p)))
 	@$(foreach p,$(filter-out $(UNIT0_SELECTED),$(UNIT_SELECTED)),echo "not in check-unit-0: $(p) (needs $(UNIT_NEEDS_$(p)))";)
 	@$(call nodata_skips,$(UNIT0_SELECTED))
-	@$(call UNIT_RUN,$(UNIT0_RUNNABLE),check-unit-0)
+	@$(call UNIT_RUN,$(UNIT0_RUN),check-unit-0)
 
 ifneq ($(filter check-unit,$(MAKECMDGOALS)),)
 $(call probe_headers,$(sort $(foreach p,$(UNIT_SELECTED),$(UNIT_NEEDS_$(p)))))
@@ -231,10 +258,12 @@ endif
 UNIT_HEADERS_OK := $(foreach p,$(UNIT_SELECTED),$(if $(call missing_of,$(UNIT_NEEDS_$(p))),,$(p)))
 UNIT_RUNNABLE := $(filter-out $(UNIT_NODATA),$(UNIT_HEADERS_OK))
 
-check-unit: host-guard $(foreach p,$(UNIT_RUNNABLE),$(call unit_bin,$(p)))
+UNIT_RUN_ALL := $(UNIT_RUNNABLE) $(call fastmath_of,$(UNIT_RUNNABLE))
+
+check-unit: host-guard $(foreach p,$(UNIT_RUN_ALL),$(call unit_bin,$(p)))
 	@$(foreach p,$(filter-out $(UNIT_HEADERS_OK),$(UNIT_SELECTED)),echo "SKIP $(p): missing $(call missing_of,$(UNIT_NEEDS_$(p)))";)
 	@$(call nodata_skips,$(UNIT_HEADERS_OK))
-	@$(call UNIT_RUN,$(UNIT_RUNNABLE),check-unit)
+	@$(call UNIT_RUN,$(UNIT_RUN_ALL),check-unit)
 
 list-unit:
 	@$(foreach p,$(UNIT_PROGRAMS),printf '%s\t%s\t%s\t%s\t%s\n' '$(p)' '$(if $(filter $(p),$(UNIT0_PROGRAMS)),check-unit-0,check-unit)' \
@@ -395,12 +424,18 @@ HL_TESTS += firmware_menufeed_test
 hl_objs_firmware_menufeed_test := $(HL_O)/obj/platform/firmware/MenuFeed.o
 # The system seams (SEAM-SYS, and USB-TRANSFER's UsbTransfer): fake_sys_test links the host's fakes and firmware_sys_test the
 # firmware's, which define the same functions, so neither set is in HL_PLATFORM_SRCS; the firmware's
-# run their commands through the record-only shell gate.
+# run their commands through the record-only shell gate (Clock.cpp's with NanoLaunch.cpp's shellQuote).
 HL_TESTS += fake_sys_test firmware_sys_test
 hl_extra_fake_sys_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,FakePerfMode FakeFactoryReset FakeRadios FakeClock \
-	UsbTransfer)
+	SystemLocale UsbTransfer)
 hl_extra_firmware_sys_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,PerfMode FactoryReset Radios Clock \
-	UsbTransfer)
+	UsbTransfer) $(HL_O)/obj/NanoLaunch.o
+# System Language (NanoMenuStrings.cpp) against the property shims and the record-only shell gate, with the
+# firmware's SystemLocale (its `settings` commands).
+HL_TESTS += menu_locale_test
+hl_extra_menu_locale_test := $(patsubst %,$(HL_O)/obj/%.o,NanoMenuStrings NanoI18n NanoJson NanoLaunch \
+	platform/firmware/SystemLocale)
+$(HL_O)/obj/NanoMenuStrings.o $(HL_O)/obj/NanoI18n.o: HL_WARN := $(UNIT_WARN)
 # The storage names (CU-W40-C1-6): NanoLaunch.cpp, linked into the firmware tests below, respells
 # through the seam, so every program here links the host's names.
 HL_PLATFORM_SRCS += platform/host/StorageNames.cpp
@@ -450,6 +485,10 @@ hl_bin = $(HL_O)/bin/$(1)
 HL_TESTS += fake_http_test
 hl_extra_fake_http_test := $(HL_O)/obj/platform/host/Http.o $(HL_O)/obj/platform/host/FileOps.o
 $(call hl_bin,fake_http_test): NANOCOMPAT_ASAN_LIBS += -lcurl
+# The firmware's Http, alone: the test's own __wrap_execv runs a shell script in place of curl and
+# gammaos-net, so the shell gate is not linked.
+HL_TESTS += firmware_http_test
+hl_objs_firmware_http_test := $(HL_O)/obj/platform/firmware/Http.o
 # The fake PDF renderer (CU-PDF), linked into its own test only.
 HL_TESTS += fake_pdf_test
 hl_extra_fake_pdf_test := $(HL_O)/obj/platform/host/Pdf.o
@@ -539,6 +578,7 @@ clean:
 	@test -n "$(O)" && test "$(O)" != "/"
 	rm -rf -- "$(UNIT_O)" "$(O)/syntax" "$(HEADLESS_O)" "$(HL_O)" "$(O)/lists.mk"
 
--include $(wildcard $(UNIT_O)/obj/*.d $(UNIT_O)/obj/*/*.d $(UNIT_O)/obj/*/*/*.d $(HEADLESS_O)/obj/*.d \
+-include $(wildcard $(UNIT_O)/obj/*.d $(UNIT_O)/obj/*/*.d $(UNIT_O)/obj/*/*/*.d \
+	$(UNIT_O)/obj-fastmath/*.d $(UNIT_O)/obj-fastmath/*/*/*.d $(HEADLESS_O)/obj/*.d \
 	$(HEADLESS_O)/obj/*/*.d $(HEADLESS_O)/obj/*/*/*.d $(HEADLESS_O)/obj/*/*/*/*.d \
-	$(HL_O)/obj/*.d $(HL_O)/obj/*/*/*.d $(HL_O)/obj/*/*/*/*/*.d)
+	$(HL_O)/obj/*.d $(HL_O)/obj/*/*/*.d $(HL_O)/obj/*/*/*/*.d $(HL_O)/obj/*/*/*/*/*.d)

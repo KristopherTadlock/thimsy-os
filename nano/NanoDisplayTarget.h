@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// The display Nano draw on. Docked (the default): while a monitor is plugged in it
+// The display Nano draws on. Docked (the default): while a monitor is plugged in it
 // is Android's display 0 (layer stack 0) and the panel is switched off; unplugged, the panel is
 // display 0 again (LogicalDisplayMapper.gammaosArrangeLocked). So the target is the display showing
 // layer stack 0, except on a device with two panels, where persist.gammaos.nano.primary_display
@@ -75,6 +75,12 @@ struct SecondScreen {
     bool monitor = false;
 };
 SecondScreen secondScreen(const Choice& c, bool panelIsMain);
+
+// Whether Nano's layer moves from the layer stack it is on (applied) to the one its display has now
+// (shown). Not to a blanked one: on a device with two panels (the RG DS) the other panel can show layer
+// stack 0 while Nano's is still blanked, for a moment around sleep. A layer that stays where it is shows
+// as soon as its panel does; one on kBlankLayerStack is on no screen until Nano's next look.
+bool followStack(uint32_t applied, uint32_t shown);
 
 // The second screen's surface is made at the size its display has when it is made (WindowManager's
 // layer stack size). When the screens exchange roles the display's id passes to the other device, and

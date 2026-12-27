@@ -178,12 +178,9 @@ void NanoAc3::free() {
     mState = nullptr;
 }
 
-void NanoAc3::reset() {
-    if (mState && mState->ctx) avcodec_flush_buffers(mState->ctx);
-}
-
 int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate) {
     if (!mState || !data || len < 7) return 0;
+    if (mResetWanted.exchange(false)) avcodec_flush_buffers(mState->ctx);
     int consumed = 0;
     while (len - consumed >= 7) {
         const uint8_t* buf = data + consumed;

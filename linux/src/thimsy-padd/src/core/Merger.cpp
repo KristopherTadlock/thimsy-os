@@ -119,6 +119,8 @@ MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int sour
         const int standard = p == bmap::Phys::kCount ? -1 : bmap::standardEvdevOf(p);
         if (standard >= 0) {
             to = static_cast<uint16_t>(standard);
+        } else if (codes != bmap::PadCodes::Standard && bmap::standardPhysOf(k) != bmap::Phys::kCount) {
+            continue;  // gamepad.rst's code for a place this pad has elsewhere: 317 is a HORIPAD S's Capture, not L3
         } else if (joystick && k >= BTN_JOYSTICK && k < BTN_JOYSTICK + std::size(kJoystickOrder)) {
             to = kJoystickOrder[k - BTN_JOYSTICK];
         } else if (k == KEY_BACK) {
@@ -609,18 +611,16 @@ void Merger::syncSource(int source, const std::set<uint16_t>& keysDown,
     pending_[source].clear();
     dropping_[source] = false;
     needsSync_[source] = false;
+    // A trigger played as a key is not among keysDown: its axis's value below says whether it is still held,
+    // by the same two points as ever, so one held stays held, and stays suppressed or adopted if it was.
     for (auto it = held_.begin(); it != held_.end();) {
-        if (it->first == source && !keysDown.count(it->second)) {
+        if (it->first == source && it->second < kTriggerKeyBase && !keysDown.count(it->second)) {
             suppressed_.erase(*it);
             adopted_.erase(*it);
             it = held_.erase(it);
         } else {
             ++it;
         }
-    }
-    if (Member* m = memberAt(source)) {
-        // The triggers' keys were let go above; the axes' values below press them again.
-        for (TriggerKey& t : m->triggers) t.down = false;
     }
     for (uint16_t code : keysDown) {
         Input in{source, code};
@@ -685,7 +685,9 @@ void Merger::dropSource(int source, std::vector<OutEvent>* out, std::set<uint16_
     }
     if (gone) {
         // The source went, not its keys: the pad keys only it held leave the hook's view without a
-        // release edge (no tap of a function button held as its pad went), and are reported here.
+        // release edge (no tap of a function button held as its pad went), and are reported here. The
+        // gate first: a trigger axis that went with the source gives up its L2/R2 key too.
+        gateUpdate(desired());
         const std::set<uint16_t> now = physicalKeys();
         for (uint16_t c : physical_) {
             if (now.count(c)) continue;

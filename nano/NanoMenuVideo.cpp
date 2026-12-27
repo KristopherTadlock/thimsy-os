@@ -12,6 +12,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoMenuDrm.h"    // sDrmRotMat for the video quad's panel rotation
 #include "NanoVideo.h"
+#include "NanoVideoGuard.h"   // when broken-off or late sound is fetched to the picture
 #include "NanoDvbSub.h"
 #include "NanoTsDescramble.h"
 #include "NanoHls.h"
@@ -19,6 +20,10 @@
 #include "shade/GlobalShaderModel.h"   // the Global Shaders list (gs_menu_type), as the Quick Menu's
 #include "NanoRowFit.h"     // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
+#include "NanoVidContainer.h"   // the bounds of the MP4 and Matroska reading below
+#include "NanoLogUrl.h"   // a stream in the log without its login
+#include "NanoAtomicFile.h"
+#include "NanoPhotoRules.h"   // file times in JSON, list windows, text cut by characters
 
 #include <algorithm>
 #include <cstdint>
@@ -85,6 +90,11 @@ static bool vidFileIsAvi(const std::string& path) {
     size_t dot = l.rfind('.');
     return dot != std::string::npos && l.substr(dot) == ".avi";
 }
+// The time the picture follows: the sound's while it plays, else below zero. Sound that is over is no clock:
+// it can end minutes before the picture, which then goes by itself.
+static double vidSoundClock(NanoAudioPlayer& a) {
+    return a.isPlaying() && a.clockArmed() && !a.ended() ? a.position() : -1.0;
+}
 // Friendly audio-track label from an ISO-639 language code (the .ts carries no track name).
 static std::string vidLangName(const std::string& code, size_t idx) {
     static const struct { const char* c; const char* n; } M[] = {
@@ -92,6 +102,7 @@ static std::string vidLangName(const std::string& code, size_t idx) {
         {"deu","German"},  {"ger","German"},  {"ita","Italian"}, {"por","Portuguese"},
         {"jpn","Japanese"},{"kor","Korean"},  {"chi","Chinese"}, {"zho","Chinese"},
         {"rus","Russian"}, {"ara","Arabic"},  {"hin","Hindi"},   {"nld","Dutch"},
+        {"dut","Dutch"},
     };
     for (auto& m : M) if (code == m.c) return trDyn(m.n);
     if (!code.empty() && code != "und") return code;
@@ -185,10 +196,19 @@ bool NanoMenu::loadVideoConfig() {
             it.w = v.getInt("w", 0);
             it.h = v.getInt("h", 0);
             it.sz = v.find("sz") ? (int64_t)v.find("sz")->asNumber(0) : 0;
-            it.mtime = v.find("mtime") ? (int64_t)v.find("mtime")->asNumber(0) : 0;
+            it.mtime = nanophoto::stampOf(v.find("mtime"));
             it.resumeSec = v.find("pos") ? v.find("pos")->asNumber(0) : 0;   // Resume position
             it.hasIcon = v.getInt("icon", 0) != 0;                            // custom Change-Icon poster
             mVideos.push_back(std::move(it));
+        }
+
+    mVideoResumeAway.clear();
+    if (const njson::Value* away = root.find("away"); away && away->isArray())
+        for (const auto& v : away->arr) {
+            if (!v.isObject()) continue;
+            const std::string file = v.getString("file");
+            const double pos = v.find("pos") ? v.find("pos")->asNumber(0) : 0;
+            if (!file.empty() && pos > 0.0) mVideoResumeAway[file] = pos;
         }
 
     if (const njson::Value* pls = root.find("playlists"); pls && pls->isArray())
@@ -220,7 +240,7 @@ void NanoMenu::saveVideoConfig() {
         return;
     }
     njson::Value root = njson::Value::makeObject();
-    root.set("version") = njson::Value::makeNumber(kVideoMetaVersion);
+    root.set("version") = njson::Value::makeNumber(mVideoCfgVersion);   // of the list, which can still be an older one's
     njson::Value folders = njson::Value::makeArray();
     for (const auto& f : mVideoFolders) folders.arr.push_back(njson::Value::makeString(f));
     root.set("folders") = std::move(folders);
@@ -235,12 +255,20 @@ void NanoMenu::saveVideoConfig() {
         v.set("w") = njson::Value::makeNumber(it.w);
         v.set("h") = njson::Value::makeNumber(it.h);
         v.set("sz") = njson::Value::makeNumber((double)it.sz);
-        v.set("mtime") = njson::Value::makeNumber((double)it.mtime);
+        v.set("mtime") = nanophoto::stampValue(it.mtime);
         if (it.resumeSec > 0.0) v.set("pos") = njson::Value::makeNumber((double)(int64_t)it.resumeSec);   // whole seconds
         if (it.hasIcon) v.set("icon") = njson::Value::makeNumber(1);   // custom Change-Icon poster set
         vids.arr.push_back(std::move(v));
     }
     root.set("videos") = std::move(vids);
+    njson::Value away = njson::Value::makeArray();   // Resume positions of files on a card that is out
+    for (const auto& it : mVideoResumeAway) {
+        njson::Value v = njson::Value::makeObject();
+        v.set("file") = njson::Value::makeString(it.first);
+        v.set("pos") = njson::Value::makeNumber((double)(int64_t)it.second);
+        away.arr.push_back(std::move(v));
+    }
+    root.set("away") = std::move(away);
     njson::Value pls = njson::Value::makeArray();
     for (const auto& pl : mVideoPlaylists) {
         njson::Value p = njson::Value::makeObject();
@@ -263,21 +291,9 @@ void NanoMenu::saveVideoConfig() {
     std::string text = njson::serialize(root, true);
 
     const char* path = "/data/system/nano_video.json";
-    const char* tmp = "/data/system/nano_video.json.tmp";
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) { VLOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno); return; }
-    size_t off = 0; bool ok = true;
-    while (off < text.size()) {
-        ssize_t w = write(fd, text.c_str() + off, text.size() - off);
-        if (w <= 0) { ok = false; break; }
-        off += (size_t)w;
-    }
-    fsync(fd); close(fd);
-    if (!ok) { unlink(tmp); return; }
-    if (rename(tmp, path) != 0) { unlink(tmp); return; }
+    if (!atomicfile::writeFile(path, text)) { VLOGW("NanoMenu: cannot write %s (errno %d)", path, errno); return; }
     (void)chown(path, 0, 0);
     (void)chmod(path, 0644);
-    mVideoCfgVersion = kVideoMetaVersion;
     mVideoCfgStamp = videoConfigStamp();
     VLOGI("NanoMenu: wrote nano_video.json (%zu videos)", mVideos.size());
 }
@@ -358,6 +374,8 @@ std::vector<std::string> NanoMenu::nanoMediaScanDirs(int kind, const std::vector
 }
 
 bool NanoMenu::videoStorageReady() const {
+    // The last scan found nothing and a folder it could not read (a card that is out): not again at once.
+    if (android::uptimeMillis() < mVideoScanRetryAt) return false;
     // Defaults live on storage that mounts at/after boot, so always wait for boot.
     char bc[PROPERTY_VALUE_MAX] = {0};
     property_get("sys.boot_completed", bc, "0");
@@ -376,32 +394,37 @@ bool NanoMenu::videoStorageReady() const {
 }
 
 void NanoMenu::videoScanAsync() {
-    if (mVideoScanRunning) return;
+    if (mVideoScanRunning) { mVideoScanPending = true; return; }   // folders changed meanwhile: once more after it
     if (!videoStorageReady()) { mVideoScanPending = true; return; }
     mVideoScanPending = false;
     mVideoScanRunning = true;
     // Copied here, not by the worker, as in musicScanAsync (CU-NANO-HEAP).
-    std::thread(&NanoMenu::videoScanThreadFunc, this, nanoMediaScanDirs(1, mVideoFolders), mVideos,
-                mVideoCfgVersion < kVideoMetaVersion).detach();
+    std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(1, mVideoFolders),
+                 known = mVideos, version = mVideoCfgVersion] {
+        videoScanThreadFunc(folders, known, version);
+    }).detach();
 }
 
 void NanoMenu::videoRefresh() {
     videoEnsureLoaded();
+    mVideoScanRetryAt = 0;
     videoScanAsync();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == VIDEO_FOLDER)
         buildVideoFoldersScreen(mPs3Stack.back());
 }
 
-void NanoMenu::videoScanThreadFunc(std::vector<std::string> folders, std::vector<VideoItem> cacheVec,
-                                   bool forceReprobe) {
+void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
+                                   int cfgVersion) {
+    // What an older version found is read again: every file before 5, then only .avi (see kVideoMetaVersion).
     std::map<std::string, const VideoItem*> cache;
-    if (!forceReprobe) for (const auto& v : cacheVec) cache[v.file] = &v;
-    // Resume positions must survive a re-probe / metaVersion bump (cache is empty
-    // when forceReprobe), so carry them by path unconditionally.
+    for (const auto& v : cacheVec)
+        if (cfgVersion >= 6 || (cfgVersion == 5 && !vidFileIsAvi(v.file))) cache[v.file] = &v;
+    // Resume positions must survive a re-probe / metaVersion bump (the file is not in
+    // the cache then), so carry them by path unconditionally.
     std::map<std::string, double> resumeCarry;
     for (const auto& v : cacheVec) if (v.resumeSec > 0.0) resumeCarry[v.file] = v.resumeSec;
-    // A custom Change-Icon poster must likewise survive a re-probe (the cache is empty on a
-    // metaVersion bump), so carry the flag by path. The icon blob itself is keyed by path in
+    // A custom Change-Icon poster must likewise survive a re-probe (the file is not in the
+    // cache then), so carry the flag by path. The icon blob itself is keyed by path in
     // the thumb cache, so it stays valid.
     std::set<std::string> iconCarry;
     for (const auto& v : cacheVec) if (v.hasIcon) iconCarry.insert(v.file);
@@ -417,7 +440,8 @@ void NanoMenu::videoScanThreadFunc(std::vector<std::string> folders, std::vector
         if (folders.empty()) safe = cacheVec.empty();
         else { safe = true; for (const auto& f : folders) { DIR* d = opendir(f.c_str()); if (!d) safe = false; else closedir(d); } }
         if (!safe) {
-            mVideoScanRunning = false; mVideoScanPending = true;
+            mVideoScanRetryAt = android::uptimeMillis() + 10000;
+            mVideoScanPending = true; mVideoScanRunning = false;
             VLOGW("NanoMenu: video scan found nothing + a source is unreadable; deferring");
             return;
         }
@@ -428,6 +452,7 @@ void NanoMenu::videoScanThreadFunc(std::vector<std::string> folders, std::vector
     std::vector<VideoItem> results;
     results.reserve(files.size());
     for (const auto& path : files) {
+        if (mWorkerExit.quitting()) return;
         struct stat st;
         int64_t mt = 0; int64_t sz = 0;
         if (stat(path.c_str(), &st) == 0) {
@@ -449,7 +474,7 @@ void NanoMenu::videoScanThreadFunc(std::vector<std::string> folders, std::vector
         } else if (vidFileIsAvi(path)) {
             // The NDK extractor cannot probe AVI; use our own demuxer for the metadata.
             NanoAviDemux ad;
-            if (ad.open(path)) {
+            if (ad.open(path, &mWorkerExit.quitFlag())) {
                 v.durationSec = ad.durationSec();
                 v.w = ad.video().width; v.h = ad.video().height;
                 if (ad.video().present) v.vcodec = ad.video().fourcc;
@@ -478,14 +503,35 @@ void NanoMenu::videoScanThreadFunc(std::vector<std::string> folders, std::vector
 }
 
 void NanoMenu::videoDrainScanResults() {
-    if (!mVideoScanReady) return;
+    if (!mVideoScanReady || mVideoTest) return;   // the player's queue holds places in mVideos, its fade-out too
+    const std::vector<VideoItem> was = std::move(mVideos);
     {
         std::lock_guard<std::mutex> lk(mVideoScanMutex);
         mVideos = std::move(mVideoScanResults);
         mVideoScanResults.clear();
         mVideoScanReady = false;
     }
+    // The scan worked on a copy: a Resume position or a poster set meanwhile is kept, and so are the
+    // positions of files on a card or a share that is away, for when it comes back.
+    std::map<std::string, const VideoItem*> before;
+    for (const auto& v : was) before[v.file] = &v;
+    for (auto& v : mVideos) {
+        auto b = before.find(v.file);
+        auto a = mVideoResumeAway.find(v.file);
+        if (b != before.end()) {
+            v.resumeSec = b->second->resumeSec;
+            v.hasIcon = v.hasIcon || b->second->hasIcon;
+            before.erase(b);
+        } else if (a != mVideoResumeAway.end()) {
+            v.resumeSec = a->second;
+        }
+        if (a != mVideoResumeAway.end()) mVideoResumeAway.erase(a);
+    }
+    for (const auto& b : before)
+        if (b.second->resumeSec > 0.0) mVideoResumeAway[b.first] = b.second->resumeSec;
+    while (mVideoResumeAway.size() > 500) mVideoResumeAway.erase(mVideoResumeAway.begin());
     videoSortApply();
+    mVideoCfgVersion = kVideoMetaVersion;   // only now: a scan that is cut short is due again
     saveVideoConfig();
     mVideoCatsStale = true;
     videoThumbEnqueueMissing();   // fresh library -> queue a one-off poster decode for any video with no 'v' cache yet
@@ -500,6 +546,7 @@ void NanoMenu::videoThumbEnqueueMissing() {
     for (auto& v : mVideos) {
         if (v.file.empty()) continue;
         if (v.hasIcon) continue;                                                    // custom / already-shown poster
+        if (v.w <= 0 && v.h <= 0 && v.vcodec.empty()) continue;                     // no picture the scan could read: none to decode
         if (videoIconExists(v.file)) {
             // A poster already exists on disk (a prior session generated it, or Change Icon set one),
             // but this VideoItem lost its hasIcon flag (a fresh metaVersion bump / config with no icon
@@ -751,6 +798,7 @@ bool NanoMenu::videoThumbContended() {
     return mVidActive || mVideoTest || mVidOpenInProgress.load(std::memory_order_relaxed) || mVidOpenDeferred ||
         mWpVideoTop || mWpVideoThread.joinable() || mWpTopIsVideo ||
         mVidPreviewDec || mVidPreviewThread.joinable() || mWpVideoPick ||   // the picker hover preview owns the decoder
+        mEsdeBgVideo || mEsdeBgVideoThread.joinable() ||                    // an ES-DE theme or game video does
         mMpActive || mPvActive ||
         mOverlayMode || mOverlayLaunchPending || mLaunchFadeStart != 0 || mExitRequested ||
         property_get_bool("sys.gammaos.nano.app_launched", false);
@@ -1054,7 +1102,11 @@ void NanoMenu::drawVidPlChooser() {
     const char* plTitle = trDyn("Add to Playlist");
     float mw = measureText(plTitle, fs);
     for (auto& o : mVidPlChooserOpts) mw = fmaxf(mw, measureText(o.c_str(), fs));
-    float pw = mw + W * 0.08f, ph = lh * (n + 1) + H * 0.05f;
+    // As many rows as fit, and names cut to the screen's width.
+    mw = fminf(mw, W * 0.84f);
+    const int rows = std::max(1, std::min(n, (int)((H * 0.87f) / lh) - 1));
+    const int first = nanophoto::firstRow(n, rows, mVidPlChooserSel);
+    float pw = mw + W * 0.08f, ph = lh * (rows + 1) + H * 0.05f;
     float px = (W - pw) * 0.5f, py = (H - ph) * 0.5f;
     drawQuad(px, py, pw, ph, 0.07f, 0.08f, 0.10f, 0.92f * t);
     // Touch: a row is chosen as X chooses it; a tap outside the panel cancels, as O does.
@@ -1064,12 +1116,20 @@ void NanoMenu::drawVidPlChooser() {
             if (mVidPlChooserActive) { vidPlChooserCancel(); mDisplayDirty = true; }
         });
         mTouch.block({px, py, pw, ph});
+        if (rows < n)
+            mTouch.scroll({px, py, pw, ph}, TouchZones::kUpDown, lh, [this](int dir) {
+                const int s = mVidPlChooserSel + dir;
+                if (!mVidPlChooserActive || s < 0 || s >= (int)mVidPlChooserOpts.size()) return false;
+                mVidPlChooserSel = s;
+                mDisplayDirty = true;
+                return true;
+            });
     }
     float cx = W * 0.5f, titleY = py + H * 0.05f;
     float tw = measureText(plTitle, fs);
     drawText(plTitle, cx - tw * 0.5f, ps3::baselineToTopY(titleY, fs), fs, 1, 1, 1, 0.95f * t);
-    for (int i = 0; i < n; i++) {
-        float oy = titleY + lh * (i + 1);
+    for (int i = first; i < first + rows; i++) {
+        float oy = titleY + lh * (i - first + 1);
         bool sel = (i == mVidPlChooserSel);
         if (touch)
             mTouch.tap({px, oy - lh * 0.5f, pw, lh}, [this, i]() {
@@ -1079,8 +1139,13 @@ void NanoMenu::drawVidPlChooser() {
                 mDisplayDirty = true;
             });
         if (sel) drawQuad(px + W * 0.02f, oy - lh * 0.42f, pw - W * 0.04f, lh * 0.82f, 1, 1, 1, 0.18f * t);
-        float ow = measureText(mVidPlChooserOpts[i].c_str(), fs);
-        drawText(mVidPlChooserOpts[i].c_str(), cx - ow * 0.5f, ps3::baselineToTopY(oy, fs), fs,
+        std::string name = mVidPlChooserOpts[i];
+        float ow = measureText(name.c_str(), fs);
+        if (ow > mw + 0.5f) {
+            while (!name.empty() && (ow = measureText((name + "...").c_str(), fs)) > mw) nanophoto::dropLastChar(&name);
+            name += "...";
+        }
+        drawText(name.c_str(), cx - ow * 0.5f, ps3::baselineToTopY(oy, fs), fs,
                  sel ? 1.0f : 0.82f, sel ? 1.0f : 0.82f, sel ? 1.0f : 0.85f, 0.95f * t);
     }
 }
@@ -1137,6 +1202,7 @@ void NanoMenu::videoFolderSelect(const std::string& path) {
     mVideoFolders.push_back(path);
     VLOGI("NanoMenu: added video folder %s", path.c_str());
     saveVideoConfig();
+    mVideoScanRetryAt = 0;
     videoScanAsync();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == VIDEO_FOLDER)
@@ -1147,6 +1213,7 @@ void NanoMenu::videoRemoveFolder(int idx) {
     if (idx < 0 || idx >= (int)mVideoFolders.size()) return;
     mVideoFolders.erase(mVideoFolders.begin() + idx);
     saveVideoConfig();
+    mVideoScanRetryAt = 0;
     videoScanAsync();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == VIDEO_FOLDER)
         buildVideoFoldersScreen(mPs3Stack.back());
@@ -1227,6 +1294,7 @@ std::vector<NanoMenu::VidCue> NanoMenu::vidParseSrt(const std::string& textIn) {
         for (char c : txt) { if (c == '<') intag = true; else if (c == '>') intag = false;
                              else if (!intag) clean += (c == '|' ? '\n' : c); }
         clean = trim(clean);
+        vidbox::cutCueText(clean);
         if (!clean.empty() && end > start) { VidCue cu; cu.t = start; cu.d = end - start; cu.text = clean; cues.push_back(cu); }
     }
     return cues;
@@ -1244,7 +1312,8 @@ void NanoMenu::vidReadEmbeddedCues(const std::string& file, int trackIdx, std::v
         AMediaExtractor_selectTrack(ex, trackIdx);
         std::vector<std::pair<double, std::string>> raw;
         std::vector<uint8_t> buf(8192);
-        for (int guard = 0; guard < 100000; guard++) {
+        size_t held = 0;                               // text kept so far
+        for (int guard = 0; guard < 100000 && held < vidbox::kMaxCueBytes; guard++) {
             ssize_t n = AMediaExtractor_readSampleData(ex, buf.data(), buf.size());
             if (n < 0) break;
             int64_t pts = AMediaExtractor_getSampleTime(ex);
@@ -1256,15 +1325,17 @@ void NanoMenu::vidReadEmbeddedCues(const std::string& file, int trackIdx, std::v
                 else if (len == 0) txt.clear();            // clear-cue sample (gap)
                 else txt.assign((char*)buf.data(), n);     // raw text fallback (subrip-style)
             }
-            raw.push_back({start, txt});
+            vidbox::cutCueText(txt);
+            held += txt.size();
+            raw.push_back({start, std::move(txt)});
             if (!AMediaExtractor_advance(ex)) break;
         }
         for (size_t k = 0; k < raw.size(); k++) {
             if (raw[k].second.empty()) continue;
             double end = (k + 1 < raw.size()) ? raw[k + 1].first : raw[k].first + 3.0;
             if (end <= raw[k].first) end = raw[k].first + 3.0;
-            VidCue c; c.t = raw[k].first; c.d = end - raw[k].first; c.text = raw[k].second;
-            out.push_back(c);
+            VidCue c; c.t = raw[k].first; c.d = end - raw[k].first; c.text = std::move(raw[k].second);
+            out.push_back(std::move(c));
         }
     }
     AMediaExtractor_delete(ex);
@@ -1283,77 +1354,32 @@ namespace {
 // Standalone chapter item the free parsers fill (NanoMenu::VidChapter is private).
 struct ChapItem { double t = 0.0; std::string title; };
 
-static bool vidPreadAll(int fd, int64_t off, void* buf, size_t len) {
-    uint8_t* p = (uint8_t*)buf; size_t got = 0;
-    while (got < len) {
-        ssize_t n = pread(fd, p + got, len - got, off + (int64_t)got);
-        if (n <= 0) return false;
-        got += (size_t)n;
-    }
-    return true;
-}
-static inline uint16_t vidRdU16(const uint8_t* p) { return (uint16_t)((p[0] << 8) | p[1]); }
-static inline uint32_t vidRdU32(const uint8_t* p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
-}
-static inline uint64_t vidRdU64(const uint8_t* p) {
-    uint64_t v = 0; for (int i = 0; i < 8; i++) v = (v << 8) | p[i]; return v;
-}
-
-// --- MP4/MOV box helpers ---------------------------------------------------
-// Find the first child box of fourcc within [start,end); returns its payload range.
-static bool mp4FindBox(int fd, int64_t start, int64_t end, const char* fourcc,
-                       int64_t& payOff, int64_t& payLen) {
-    int64_t o = start;
-    while (o + 8 <= end) {
-        uint8_t hdr[16];
-        if (!vidPreadAll(fd, o, hdr, 8)) return false;
-        uint64_t sz = vidRdU32(hdr); int hdrLen = 8;
-        if (sz == 1) { if (!vidPreadAll(fd, o + 8, hdr + 8, 8)) return false; sz = vidRdU64(hdr + 8); hdrLen = 16; }
-        else if (sz == 0) sz = (uint64_t)(end - o);
-        if (sz < (uint64_t)hdrLen || o + (int64_t)sz > end) break;
-        if (!memcmp(hdr + 4, fourcc, 4)) { payOff = o + hdrLen; payLen = (int64_t)sz - hdrLen; return true; }
-        o += (int64_t)sz;
-    }
-    return false;
-}
-// Collect the payload ranges of every child box of fourcc within [start,end).
-static void mp4EachBox(int fd, int64_t start, int64_t end, const char* fourcc,
-                       std::vector<std::pair<int64_t, int64_t>>& out) {
-    int64_t o = start;
-    while (o + 8 <= end) {
-        uint8_t hdr[16];
-        if (!vidPreadAll(fd, o, hdr, 8)) return;
-        uint64_t sz = vidRdU32(hdr); int hdrLen = 8;
-        if (sz == 1) { if (!vidPreadAll(fd, o + 8, hdr + 8, 8)) return; sz = vidRdU64(hdr + 8); hdrLen = 16; }
-        else if (sz == 0) sz = (uint64_t)(end - o);
-        if (sz < (uint64_t)hdrLen || o + (int64_t)sz > end) return;
-        if (!memcmp(hdr + 4, fourcc, 4)) out.push_back({o + hdrLen, (int64_t)sz - hdrLen});
-        o += (int64_t)sz;
-    }
-}
+// The reads, the box walk and the bounds are NanoVidContainer.h's (vidbox), host-tested.
+using vidbox::rdU16;
+using vidbox::rdU32;
+using vidbox::rdU64;
 
 // Read the QuickTime chapter text track (sample text = U16-BE length + UTF-8),
 // times from stts/mdhd, sample file offsets from stsc/stco|co64/stsz.
-static bool mp4ChapterTrack(int fd, int64_t moovOff, int64_t moovEnd,
+static bool mp4ChapterTrack(int fd, int64_t moovOff, int64_t moovEnd, int64_t fsize,
                             std::vector<ChapItem>& out) {
     std::vector<std::pair<int64_t, int64_t>> traks;
-    mp4EachBox(fd, moovOff, moovEnd, "trak", traks);
+    vidbox::eachBox(fd, moovOff, moovEnd, "trak", vidbox::kMaxTraks, traks);
     if (traks.empty()) return false;
     std::vector<uint32_t> trackIds(traks.size(), 0);
     std::vector<uint32_t> chapIds;
     for (size_t i = 0; i < traks.size(); i++) {
         int64_t tOff = traks[i].first, tEnd = tOff + traks[i].second, off, len;
-        if (mp4FindBox(fd, tOff, tEnd, "tkhd", off, len) && len >= 24) {
+        if (vidbox::findBox(fd, tOff, tEnd, "tkhd", off, len) && len >= 24) {
             uint8_t b[24];
-            if (vidPreadAll(fd, off, b, 24)) trackIds[i] = (b[0] == 1) ? vidRdU32(b + 20) : vidRdU32(b + 12);
+            if (vidbox::readAt(fd, off, b, 24)) trackIds[i] = (b[0] == 1) ? rdU32(b + 20) : rdU32(b + 12);
         }
         int64_t trefOff, trefLen;
-        if (mp4FindBox(fd, tOff, tEnd, "tref", trefOff, trefLen)) {
+        if (vidbox::findBox(fd, tOff, tEnd, "tref", trefOff, trefLen)) {
             int64_t chapOff, chapLen;
-            if (mp4FindBox(fd, trefOff, trefOff + trefLen, "chap", chapOff, chapLen)) {
-                for (int64_t k = 0; k + 4 <= chapLen; k += 4) {
-                    uint8_t b[4]; if (vidPreadAll(fd, chapOff + k, b, 4)) chapIds.push_back(vidRdU32(b));
+            if (vidbox::findBox(fd, trefOff, trefOff + trefLen, "chap", chapOff, chapLen)) {
+                for (int64_t k = 0; k + 4 <= chapLen && chapIds.size() < vidbox::kMaxTraks; k += 4) {
+                    uint8_t b[4]; if (vidbox::readAt(fd, chapOff + k, b, 4)) chapIds.push_back(rdU32(b));
                 }
             }
         }
@@ -1366,81 +1392,68 @@ static bool mp4ChapterTrack(int fd, int64_t moovOff, int64_t moovEnd,
     if (chapTrak < 0) return false;
 
     int64_t tOff = traks[chapTrak].first, tEnd = tOff + traks[chapTrak].second;
-    int64_t mdiaOff, mdiaLen; if (!mp4FindBox(fd, tOff, tEnd, "mdia", mdiaOff, mdiaLen)) return false;
+    int64_t mdiaOff, mdiaLen; if (!vidbox::findBox(fd, tOff, tEnd, "mdia", mdiaOff, mdiaLen)) return false;
     int64_t mdiaEnd = mdiaOff + mdiaLen;
     uint32_t timescale = 1000;
     int64_t mdhdOff, mdhdLen;
-    if (mp4FindBox(fd, mdiaOff, mdiaEnd, "mdhd", mdhdOff, mdhdLen)) {
-        uint8_t b[24]; if (vidPreadAll(fd, mdhdOff, b, 24)) timescale = (b[0] == 1) ? vidRdU32(b + 20) : vidRdU32(b + 12);
+    if (vidbox::findBox(fd, mdiaOff, mdiaEnd, "mdhd", mdhdOff, mdhdLen)) {
+        uint8_t b[24]; if (vidbox::readAt(fd, mdhdOff, b, 24)) timescale = (b[0] == 1) ? rdU32(b + 20) : rdU32(b + 12);
     }
     if (timescale == 0) timescale = 1000;
-    int64_t minfOff, minfLen; if (!mp4FindBox(fd, mdiaOff, mdiaEnd, "minf", minfOff, minfLen)) return false;
-    int64_t stblOff, stblLen; if (!mp4FindBox(fd, minfOff, minfOff + minfLen, "stbl", stblOff, stblLen)) return false;
+    int64_t minfOff, minfLen; if (!vidbox::findBox(fd, mdiaOff, mdiaEnd, "minf", minfOff, minfLen)) return false;
+    int64_t stblOff, stblLen; if (!vidbox::findBox(fd, minfOff, minfOff + minfLen, "stbl", stblOff, stblLen)) return false;
     int64_t stblEnd = stblOff + stblLen;
 
     std::vector<double> times;
     int64_t off, len;
-    if (mp4FindBox(fd, stblOff, stblEnd, "stts", off, len)) {
+    if (vidbox::findBox(fd, stblOff, stblEnd, "stts", off, len)) {
         uint8_t hb[8];
-        if (vidPreadAll(fd, off, hb, 8)) {
-            uint32_t n = vidRdU32(hb + 4); uint64_t cum = 0;
-            for (uint32_t e = 0; e < n && e < 100000; e++) {
-                uint8_t eb[8]; if (!vidPreadAll(fd, off + 8 + (int64_t)e * 8, eb, 8)) break;
-                uint32_t cnt = vidRdU32(eb), delta = vidRdU32(eb + 4);
-                for (uint32_t s = 0; s < cnt && times.size() < 100000; s++) { times.push_back((double)cum / timescale); cum += delta; }
+        if (vidbox::readAt(fd, off, hb, 8)) {
+            const uint32_t n = vidbox::tableEntries(rdU32(hb + 4), len, 8, 8); uint64_t cum = 0;
+            for (uint32_t e = 0; e < n; e++) {
+                uint8_t eb[8]; if (!vidbox::readAt(fd, off + 8 + (int64_t)e * 8, eb, 8)) break;
+                uint32_t cnt = rdU32(eb), delta = rdU32(eb + 4);
+                for (uint32_t s = 0; s < cnt && times.size() < vidbox::kMaxTableEntries; s++) { times.push_back((double)cum / timescale); cum += delta; }
             }
         }
     }
     std::vector<uint32_t> sizes;
-    if (mp4FindBox(fd, stblOff, stblEnd, "stsz", off, len)) {
+    if (vidbox::findBox(fd, stblOff, stblEnd, "stsz", off, len)) {
         uint8_t hb[12];
-        if (vidPreadAll(fd, off, hb, 12)) {
-            uint32_t uniform = vidRdU32(hb + 4), cnt = vidRdU32(hb + 8);
-            if (uniform != 0) { for (uint32_t s = 0; s < cnt && s < 100000; s++) sizes.push_back(uniform); }
-            else for (uint32_t s = 0; s < cnt && s < 100000; s++) {
-                uint8_t sb[4]; if (!vidPreadAll(fd, off + 12 + (int64_t)s * 4, sb, 4)) break; sizes.push_back(vidRdU32(sb));
+        if (vidbox::readAt(fd, off, hb, 12)) {
+            uint32_t uniform = rdU32(hb + 4), cnt = rdU32(hb + 8);
+            if (uniform != 0) { for (uint32_t s = 0; s < cnt && s < vidbox::kMaxTableEntries; s++) sizes.push_back(uniform); }
+            else for (uint32_t s = 0, n = vidbox::tableEntries(cnt, len, 12, 4); s < n; s++) {
+                uint8_t sb[4]; if (!vidbox::readAt(fd, off + 12 + (int64_t)s * 4, sb, 4)) break; sizes.push_back(rdU32(sb));
             }
         }
     }
     std::vector<uint64_t> chunkOff;
-    if (mp4FindBox(fd, stblOff, stblEnd, "stco", off, len)) {
+    if (vidbox::findBox(fd, stblOff, stblEnd, "stco", off, len)) {
         uint8_t hb[8];
-        if (vidPreadAll(fd, off, hb, 8)) { uint32_t n = vidRdU32(hb + 4);
-            for (uint32_t e = 0; e < n && e < 100000; e++) { uint8_t eb[4]; if (!vidPreadAll(fd, off + 8 + (int64_t)e * 4, eb, 4)) break; chunkOff.push_back(vidRdU32(eb)); } }
-    } else if (mp4FindBox(fd, stblOff, stblEnd, "co64", off, len)) {
+        if (vidbox::readAt(fd, off, hb, 8)) { const uint32_t n = vidbox::tableEntries(rdU32(hb + 4), len, 8, 4);
+            for (uint32_t e = 0; e < n; e++) { uint8_t eb[4]; if (!vidbox::readAt(fd, off + 8 + (int64_t)e * 4, eb, 4)) break; chunkOff.push_back(rdU32(eb)); } }
+    } else if (vidbox::findBox(fd, stblOff, stblEnd, "co64", off, len)) {
         uint8_t hb[8];
-        if (vidPreadAll(fd, off, hb, 8)) { uint32_t n = vidRdU32(hb + 4);
-            for (uint32_t e = 0; e < n && e < 100000; e++) { uint8_t eb[8]; if (!vidPreadAll(fd, off + 8 + (int64_t)e * 8, eb, 8)) break; chunkOff.push_back(vidRdU64(eb)); } }
+        if (vidbox::readAt(fd, off, hb, 8)) { const uint32_t n = vidbox::tableEntries(rdU32(hb + 4), len, 8, 8);
+            for (uint32_t e = 0; e < n; e++) { uint8_t eb[8]; if (!vidbox::readAt(fd, off + 8 + (int64_t)e * 8, eb, 8)) break; chunkOff.push_back(rdU64(eb)); } }
     }
-    struct Stsc { uint32_t first, spc; };
-    std::vector<Stsc> stsc;
-    if (mp4FindBox(fd, stblOff, stblEnd, "stsc", off, len)) {
+    std::vector<vidbox::ChunkRun> stsc;
+    if (vidbox::findBox(fd, stblOff, stblEnd, "stsc", off, len)) {
         uint8_t hb[8];
-        if (vidPreadAll(fd, off, hb, 8)) { uint32_t n = vidRdU32(hb + 4);
-            for (uint32_t e = 0; e < n && e < 100000; e++) { uint8_t eb[12]; if (!vidPreadAll(fd, off + 8 + (int64_t)e * 12, eb, 12)) break; stsc.push_back({vidRdU32(eb), vidRdU32(eb + 4)}); } }
+        if (vidbox::readAt(fd, off, hb, 8)) { const uint32_t n = vidbox::tableEntries(rdU32(hb + 4), len, 8, 12);
+            for (uint32_t e = 0; e < n; e++) { uint8_t eb[12]; if (!vidbox::readAt(fd, off + 8 + (int64_t)e * 12, eb, 12)) break; stsc.push_back({rdU32(eb), rdU32(eb + 4)}); } }
     }
-    // Resolve each sample's absolute file offset.
-    std::vector<int64_t> sampleOff;
-    if (!chunkOff.empty() && !stsc.empty() && !sizes.empty()) {
-        size_t si = 0;
-        for (size_t ci = 0; ci < chunkOff.size() && si < sizes.size(); ci++) {
-            uint32_t spc = stsc.back().spc;
-            for (size_t e = 0; e < stsc.size(); e++) {
-                uint32_t fc = stsc[e].first, nextfc = (e + 1 < stsc.size()) ? stsc[e + 1].first : 0xffffffffu;
-                if ((uint32_t)(ci + 1) >= fc && (uint32_t)(ci + 1) < nextfc) { spc = stsc[e].spc; break; }
-            }
-            int64_t o = (int64_t)chunkOff[ci];
-            for (uint32_t s = 0; s < spc && si < sizes.size(); s++) { sampleOff.push_back(o); o += sizes[si]; si++; }
-        }
-    }
+    // Each sample's place in the file.
+    const std::vector<int64_t> sampleOff = vidbox::sampleOffsets(chunkOff, stsc, sizes, fsize);
     size_t ns = sampleOff.size();
     if (times.size() < ns) ns = times.size();
     if (sizes.size() < ns) ns = sizes.size();
-    for (size_t s = 0; s < ns; s++) {
-        uint32_t sz = sizes[s]; if (sz < 2 || sz > 4096) continue;
+    for (size_t s = 0; s < ns && out.size() < vidbox::kMaxChapters; s++) {   // in time order already
+        uint32_t sz = sizes[s]; if (sz < 2 || sz > 4096 || sampleOff[s] < 0) continue;
         std::vector<uint8_t> buf(sz);
-        if (!vidPreadAll(fd, sampleOff[s], buf.data(), sz)) continue;
-        uint32_t tl = vidRdU16(buf.data()); if (tl > sz - 2) tl = sz - 2;
+        if (!vidbox::readAt(fd, sampleOff[s], buf.data(), sz)) continue;
+        uint32_t tl = rdU16(buf.data()); if (tl > sz - 2) tl = sz - 2;
         std::string title((char*)buf.data() + 2, tl);
         // QuickTime text samples are UTF-8 (ffmpeg/Handbrake); honour a UTF-16-BE BOM if present.
         if (tl >= 2 && (uint8_t)title[0] == 0xFE && (uint8_t)title[1] == 0xFF) {
@@ -1464,17 +1477,17 @@ static bool mp4ChapterTrack(int fd, int64_t moovOff, int64_t moovEnd,
 // then per chapter: u64 start (100ns units) + u8 title-len + UTF-8 title.
 static bool mp4Chpl(int fd, int64_t moovOff, int64_t moovEnd, std::vector<ChapItem>& out) {
     int64_t udtaOff, udtaLen;
-    if (!mp4FindBox(fd, moovOff, moovEnd, "udta", udtaOff, udtaLen)) return false;
+    if (!vidbox::findBox(fd, moovOff, moovEnd, "udta", udtaOff, udtaLen)) return false;
     int64_t chplOff, chplLen;
-    if (!mp4FindBox(fd, udtaOff, udtaOff + udtaLen, "chpl", chplOff, chplLen) || chplLen < 9) return false;
-    uint8_t hb[9]; if (!vidPreadAll(fd, chplOff, hb, 9)) return false;
+    if (!vidbox::findBox(fd, udtaOff, udtaOff + udtaLen, "chpl", chplOff, chplLen) || chplLen < 9) return false;
+    uint8_t hb[9]; if (!vidbox::readAt(fd, chplOff, hb, 9)) return false;
     int count = hb[8];
     int64_t p = chplOff + 9, end = chplOff + chplLen;
     for (int i = 0; i < count && p + 9 <= end; i++) {
-        uint8_t eb[9]; if (!vidPreadAll(fd, p, eb, 9)) break;
-        uint64_t start100ns = vidRdU64(eb); int len2 = eb[8]; p += 9;
+        uint8_t eb[9]; if (!vidbox::readAt(fd, p, eb, 9)) break;
+        uint64_t start100ns = rdU64(eb); int len2 = eb[8]; p += 9;
         std::string title;
-        if (len2 > 0 && p + len2 <= end) { std::vector<uint8_t> tb(len2); if (vidPreadAll(fd, p, tb.data(), len2)) title.assign((char*)tb.data(), len2); }
+        if (len2 > 0 && p + len2 <= end) { std::vector<uint8_t> tb(len2); if (vidbox::readAt(fd, p, tb.data(), len2)) title.assign((char*)tb.data(), len2); }
         p += len2;
         ChapItem ch; ch.t = (double)start100ns / 1e7; ch.title = title; out.push_back(ch);
     }
@@ -1483,9 +1496,9 @@ static bool mp4Chpl(int fd, int64_t moovOff, int64_t moovEnd, std::vector<ChapIt
 
 static bool vidParseMp4Chapters(int fd, int64_t fsize, std::vector<ChapItem>& out) {
     int64_t moovOff, moovLen;
-    if (!mp4FindBox(fd, 0, fsize, "moov", moovOff, moovLen)) return false;
+    if (!vidbox::findBox(fd, 0, fsize, "moov", moovOff, moovLen)) return false;
     int64_t moovEnd = moovOff + moovLen;
-    if (mp4ChapterTrack(fd, moovOff, moovEnd, out)) return true;   // QuickTime chapter track
+    if (mp4ChapterTrack(fd, moovOff, moovEnd, fsize, out)) return true;   // QuickTime chapter track
     out.clear();
     return mp4Chpl(fd, moovOff, moovEnd, out);                     // Nero chpl fallback
 }
@@ -1496,11 +1509,11 @@ static bool vidParseMp4Chapters(int fd, int64_t fsize, std::vector<ChapItem>& ou
 static int64_t ebmlVint(int fd, int64_t& pos, int64_t end, bool keepMarker, bool* unknownSize = nullptr) {
     if (unknownSize) *unknownSize = false;
     if (pos >= end) return -1;
-    uint8_t first; if (!vidPreadAll(fd, pos, &first, 1)) return -1;
+    uint8_t first; if (!vidbox::readAt(fd, pos, &first, 1)) return -1;
     int len = 0; uint8_t mask = 0x80;
     for (len = 1; len <= 8; len++) { if (first & mask) break; mask >>= 1; }
     if (len > 8 || pos + len > end) return -1;
-    uint8_t b[8]; if (!vidPreadAll(fd, pos, b, len)) return -1;
+    uint8_t b[8]; if (!vidbox::readAt(fd, pos, b, len)) return -1;
     pos += len;
     uint64_t v = keepMarker ? b[0] : (uint64_t)(b[0] & (mask - 1));
     bool allOnes = (uint64_t)(b[0] & (mask - 1)) == (uint64_t)(mask - 1);
@@ -1514,7 +1527,7 @@ static int64_t ebmlVint(int fd, int64_t& pos, int64_t end, bool keepMarker, bool
 static void mkvParseChapterTree(int fd, int64_t start, int64_t end, std::vector<ChapItem>& out, int depth) {
     if (depth > 8) return;
     int64_t pos = start;
-    while (pos < end) {
+    while (pos < end && out.size() < vidbox::kMaxChapterItems) {
         int64_t id = ebmlVint(fd, pos, end, true);
         if (id < 0) break;
         bool unk = false;
@@ -1536,7 +1549,7 @@ static void mkvParseChapterTree(int fd, int64_t start, int64_t end, std::vector<
                 if (cid == 0x91) {                // ChapterTimeStart (ns)
                     int n = (int)(ce - cs); if (n > 8) n = 8;
                     uint8_t bb[8]; uint64_t v = 0;
-                    if (n > 0 && vidPreadAll(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; t = (double)v / 1e9; }
+                    if (n > 0 && vidbox::readAt(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; t = (double)v / 1e9; }
                 } else if (cid == 0x80) {         // ChapterDisplay
                     int64_t q = cs;
                     while (q < ce) {
@@ -1547,7 +1560,7 @@ static void mkvParseChapterTree(int fd, int64_t start, int64_t end, std::vector<
                         int64_t ds = q, de = q + dsz; if (de > ce || de < ds) de = ce;
                         if (did == 0x85 && dsz > 0 && dsz < 4096 && title.empty()) {   // ChapterString UTF-8
                             std::vector<uint8_t> tb(dsz);
-                            if (vidPreadAll(fd, ds, tb.data(), dsz)) title.assign((char*)tb.data(), dsz);
+                            if (vidbox::readAt(fd, ds, tb.data(), dsz)) title.assign((char*)tb.data(), dsz);
                         }
                         q = de;
                     }
@@ -1578,8 +1591,9 @@ static std::string mkvSubToText(const std::string& in, bool isAss) {
         for (; i < s.size() && commas < 8; i++) if (s[i] == ',') commas++;
         s = (commas == 8) ? s.substr(i) : s;   // Text field only (else keep whole - malformed)
         std::string o; o.reserve(s.size());
+        bool closes = true;                    // a '}' may still follow (looked for once when none does)
         for (size_t k = 0; k < s.size(); k++) {
-            if (s[k] == '{') { size_t e = s.find('}', k); if (e != std::string::npos) { k = e; continue; } }
+            if (closes && s[k] == '{') { size_t e = s.find('}', k); if (e != std::string::npos) { k = e; continue; } closes = false; }
             if (s[k] == '\\' && k + 1 < s.size() && (s[k+1] == 'N' || s[k+1] == 'n')) { o += '\n'; k++; continue; }
             if (s[k] == '\\' && k + 1 < s.size() && s[k+1] == 'h') { o += ' '; k++; continue; }  // hard space
             o += s[k];
@@ -1587,8 +1601,9 @@ static std::string mkvSubToText(const std::string& in, bool isAss) {
         s.swap(o);
     } else {
         std::string o; o.reserve(s.size());
+        bool closes = true;
         for (size_t k = 0; k < s.size(); k++) {
-            if (s[k] == '<') { size_t e = s.find('>', k); if (e != std::string::npos) { k = e; continue; } }  // <i>/<b>
+            if (closes && s[k] == '<') { size_t e = s.find('>', k); if (e != std::string::npos) { k = e; continue; } closes = false; }  // <i>/<b>
             if (s[k] == '\r') continue;
             o += s[k];
         }
@@ -1677,12 +1692,12 @@ static bool mkvReadSubTracks(int fd, int64_t fsize, int64_t& tcScale, int64_t& s
                 int64_t csz = ebmlVint(fd, p, dEnd, false); if (csz < 0) break;
                 int64_t cs = p, ce = p + csz; if (ce > dEnd) ce = dEnd;
                 if (cid == 0x2AD7B1) { int n = (int)(ce - cs); if (n > 8) n = 8; uint8_t bb[8]; uint64_t v = 0;
-                                       if (n > 0 && vidPreadAll(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; if (v) tcScale = (int64_t)v; } }
+                                       if (n > 0 && vidbox::readAt(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; if (v) tcScale = (int64_t)v; } }
                 p = ce;
             }
         } else if (id == 0x1654AE6B) {                  // Tracks -> TrackEntry(s)
             int64_t p = dStart;
-            while (p < dEnd) {
+            while (p < dEnd && subs.size() < vidbox::kMaxSubTracks) {
                 int64_t cid = ebmlVint(fd, p, dEnd, true); if (cid < 0) break;
                 int64_t csz = ebmlVint(fd, p, dEnd, false); if (csz < 0) break;
                 int64_t cs = p, ce = p + csz; if (ce > dEnd) ce = dEnd;
@@ -1693,12 +1708,12 @@ static bool mkvReadSubTracks(int fd, int64_t fsize, int64_t& tcScale, int64_t& s
                         int64_t eid = ebmlVint(fd, q, ce, true); if (eid < 0) break;
                         int64_t esz = ebmlVint(fd, q, ce, false); if (esz < 0) break;
                         int64_t es = q, ee = q + esz; if (ee > ce) ee = ce;
-                        if (eid == 0xD7) { uint8_t bb[8]; int nn = (int)(ee - es); if (nn > 8) nn = 8; uint64_t v = 0; if (nn > 0 && vidPreadAll(fd, es, bb, nn)) { for (int i = 0; i < nn; i++) v = (v << 8) | bb[i]; } t.num = (int)v; }
-                        else if (eid == 0x83) { uint8_t bb[8]; int nn = (int)(ee - es); if (nn > 8) nn = 8; uint64_t v = 0; if (nn > 0 && vidPreadAll(fd, es, bb, nn)) { for (int i = 0; i < nn; i++) v = (v << 8) | bb[i]; } type = (int)v; }
-                        else if (eid == 0x86 && esz > 0 && esz < 256) { std::vector<uint8_t> cb(esz); if (vidPreadAll(fd, es, cb.data(), esz)) t.codec.assign((char*)cb.data(), esz); }
-                        else if (eid == 0x536E && esz > 0 && esz < 256) { std::vector<uint8_t> cb(esz); if (vidPreadAll(fd, es, cb.data(), esz)) t.name.assign((char*)cb.data(), esz); }
-                        else if (eid == 0x22B59C && esz > 0 && esz < 32) { std::vector<uint8_t> cb(esz); if (vidPreadAll(fd, es, cb.data(), esz)) t.lang.assign((char*)cb.data(), esz); }
-                        else if (eid == 0x63A2 && esz > 0 && esz < 131072) { std::vector<uint8_t> cb(esz); if (vidPreadAll(fd, es, cb.data(), esz)) t.codecPrivate.assign((char*)cb.data(), esz); }   // CodecPrivate (ASS [V4+ Styles] header), cap 128KB
+                        if (eid == 0xD7) { uint8_t bb[8]; int nn = (int)(ee - es); if (nn > 8) nn = 8; uint64_t v = 0; if (nn > 0 && vidbox::readAt(fd, es, bb, nn)) { for (int i = 0; i < nn; i++) v = (v << 8) | bb[i]; } t.num = (int)v; }
+                        else if (eid == 0x83) { uint8_t bb[8]; int nn = (int)(ee - es); if (nn > 8) nn = 8; uint64_t v = 0; if (nn > 0 && vidbox::readAt(fd, es, bb, nn)) { for (int i = 0; i < nn; i++) v = (v << 8) | bb[i]; } type = (int)v; }
+                        else if (eid == 0x86 && esz > 0 && esz < 256) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.codec.assign((char*)cb.data(), esz); }
+                        else if (eid == 0x536E && esz > 0 && esz < 256) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.name.assign((char*)cb.data(), esz); }
+                        else if (eid == 0x22B59C && esz > 0 && esz < 32) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.lang.assign((char*)cb.data(), esz); }
+                        else if (eid == 0x63A2 && esz > 0 && esz < 131072) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.codecPrivate.assign((char*)cb.data(), esz); }   // CodecPrivate (ASS [V4+ Styles] header), cap 128KB
                         q = ee;
                     }
                     if (type == 0x11 && !t.codec.empty()) subs.push_back(std::move(t));   // 0x11 = subtitle
@@ -1717,34 +1732,39 @@ static bool mkvReadSubTracks(int fd, int64_t fsize, int64_t& tcScale, int64_t& s
 // the track number and, only on a match, read the tiny subtitle text. This is the difference between
 // reading ~all of a multi-GB file (buffering whole clusters) and reading only headers + sub payloads.
 static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tcScale,
-                                int wantTrack, bool isAss, std::vector<MkvRawCue>& raw) {
+                                int wantTrack, bool isAss, std::vector<MkvRawCue>& raw, size_t& held) {
     int64_t clusterTC = 0;
+    auto full = [&]() { return raw.size() >= vidbox::kMaxCues || held >= vidbox::kMaxCueBytes; };
     auto emitBlock = [&](int64_t bStart, int64_t bEnd, int64_t durTicks) {
         if (bEnd - bStart < 4) return;
         int64_t p = bStart;
         int64_t trk = ebmlVint(fd, p, bEnd, false);      // block track number (vint, marker stripped)
         if (trk != wantTrack) return;                    // not our track -> payload never read
-        uint8_t hdr[3]; if (!vidPreadAll(fd, p, hdr, 3)) return;
+        uint8_t hdr[3]; if (!vidbox::readAt(fd, p, hdr, 3)) return;
         int16_t rel = (int16_t)((hdr[0] << 8) | hdr[1]); uint8_t flags = hdr[2]; p += 3;
         if (flags & 0x06) return;                        // laced subtitle block (rare) -> skip
         int64_t textLen = bEnd - p;
-        if (textLen <= 0 || textLen > 4ll * 1024 * 1024) return;
+        if (textLen <= 0 || textLen > vidbox::kMaxCueRaw) return;
         std::string txt((size_t)textLen, '\0');
-        if (!vidPreadAll(fd, p, (uint8_t*)&txt[0], textLen)) return;
+        if (!vidbox::readAt(fd, p, (uint8_t*)&txt[0], textLen)) return;
         std::string disp = mkvSubToText(txt, isAss);
         if (disp.empty() && !isAss) return;              // ASS: keep (may be pure tags/positioned)
-        int64_t startNs = (clusterTC + rel) * tcScale;
-        int64_t durNs = (durTicks >= 0) ? durTicks * tcScale : -1;
-        raw.push_back({ startNs, durNs, disp, isAss ? txt : std::string() });
+        vidbox::cutCueText(disp);
+        const int64_t startNs = vidbox::ticksToNs(clusterTC, rel, tcScale);
+        if (startNs < 0) return;                         // a time that does not fit
+        const int64_t durNs = (durTicks >= 0) ? vidbox::ticksToNs(durTicks, 0, tcScale) : -1;
+        if (!isAss) txt.clear();
+        held += disp.size() + txt.size();
+        raw.push_back({ startNs, durNs, std::move(disp), std::move(txt) });
     };
     int64_t pos = cStart;
-    while (pos < cEnd) {
+    while (pos < cEnd && !full()) {
         int64_t id = ebmlVint(fd, pos, cEnd, true); if (id < 0) break;
         bool unk = false; int64_t sz = ebmlVint(fd, pos, cEnd, false, &unk); if (sz < 0) break;
         int64_t dStart = pos, dEnd = unk ? cEnd : pos + sz; if (dEnd > cEnd || dEnd < dStart) dEnd = cEnd;
         if (id == 0xE7) {                                // Timecode (cluster base, ticks)
             int n = (int)(dEnd - dStart); if (n > 8) n = 8; uint8_t bb[8]; int64_t v = 0;
-            if (n > 0 && vidPreadAll(fd, dStart, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; clusterTC = v; }
+            if (n > 0 && vidbox::readAt(fd, dStart, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; clusterTC = v; }
         } else if (id == 0xA3) {                         // SimpleBlock
             emitBlock(dStart, dEnd, -1);
         } else if (id == 0xA0) {                         // BlockGroup: Block (0xA1) + BlockDuration (0x9B)
@@ -1754,7 +1774,7 @@ static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tc
                 int64_t csz = ebmlVint(fd, p, dEnd, false); if (csz < 0) break;
                 int64_t cs = p, ce = p + csz; if (ce > dEnd) ce = dEnd;
                 if (cid == 0xA1) { blkS = cs; blkE = ce; }
-                else if (cid == 0x9B) { int n = (int)(ce - cs); if (n > 8) n = 8; uint8_t bb[8]; int64_t v = 0; if (n > 0 && vidPreadAll(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; durTicks = v; } }
+                else if (cid == 0x9B) { int n = (int)(ce - cs); if (n > 8) n = 8; uint8_t bb[8]; int64_t v = 0; if (n > 0 && vidbox::readAt(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; durTicks = v; } }
                 p = ce;
             }
             if (blkS >= 0) emitBlock(blkS, blkE, durTicks);
@@ -1769,14 +1789,15 @@ static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tc
 static void mkvReadSubCues(int fd, int64_t segStart, int64_t segEnd, int64_t tcScale, int trackNum,
                            bool isAss, std::vector<MkvRawCue>& raw) {
     int64_t pos = segStart;
+    size_t held = 0;                                     // text kept so far
     for (int guard = 0; guard < 500000 && pos + 4 < segEnd; guard++) {
         int64_t id = ebmlVint(fd, pos, segEnd, true); if (id < 0) break;
         bool unk = false; int64_t size = ebmlVint(fd, pos, segEnd, false, &unk); if (size < 0) break;
         int64_t dStart = pos, dEnd = unk ? segEnd : pos + size; if (dEnd > segEnd || dEnd < dStart) dEnd = segEnd;
         if (id == 0x1F43B675)                            // Cluster: pread-walk, skip non-sub payloads
-            mkvParseClusterFast(fd, dStart, dEnd, tcScale, trackNum, isAss, raw);
+            mkvParseClusterFast(fd, dStart, dEnd, tcScale, trackNum, isAss, raw, held);
         pos = dEnd;
-        if (raw.size() > 50000) break;
+        if (raw.size() >= vidbox::kMaxCues || held >= vidbox::kMaxCueBytes) break;
     }
     std::sort(raw.begin(), raw.end(), [](const MkvRawCue& a, const MkvRawCue& b) { return a.startNs < b.startNs; });
 }
@@ -1827,7 +1848,7 @@ void NanoMenu::vidParseChapters(const std::string& file) {
     int64_t fsize = st.st_size;
     std::vector<ChapItem> tmp;
     uint8_t magic[8];
-    if (vidPreadAll(fd, 0, magic, 8)) {
+    if (vidbox::readAt(fd, 0, magic, 8)) {
         if (magic[0] == 0x1A && magic[1] == 0x45 && magic[2] == 0xDF && magic[3] == 0xA3)
             vidParseMkvChapters(fd, fsize, tmp);     // Matroska / WebM
         else
@@ -1835,7 +1856,7 @@ void NanoMenu::vidParseChapters(const std::string& file) {
     }
     ::close(fd);
     std::sort(tmp.begin(), tmp.end(), [](const ChapItem& a, const ChapItem& b) { return a.t < b.t; });
-    if (tmp.size() > 200) tmp.resize(200);
+    if (tmp.size() > vidbox::kMaxChapters) tmp.resize(vidbox::kMaxChapters);
     for (const ChapItem& c : tmp) { VidChapter v; v.t = c.t; v.title = c.title; mVidChapters.push_back(v); }
     VLOGI("NanoMenu: vidParseChapters %s -> %zu chapters", file.c_str(), mVidChapters.size());
 }
@@ -1850,7 +1871,7 @@ void NanoMenu::vidReadMkvEmbeddedSubs(const std::string& file) {
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size <= 16) { ::close(fd); return; }
     uint8_t magic[4];
-    if (!vidPreadAll(fd, 0, magic, 4) ||
+    if (!vidbox::readAt(fd, 0, magic, 4) ||
         !(magic[0] == 0x1A && magic[1] == 0x45 && magic[2] == 0xDF && magic[3] == 0xA3)) { ::close(fd); return; }
     int64_t tcScale = 1000000, segStart = -1, segEnd = st.st_size;
     std::vector<MkvSubTrk> subs;
@@ -1907,8 +1928,8 @@ void NanoMenu::parseAssHeader(const std::string& cp, const std::string& codecId,
         std::string keyL = lower(assTrim(line.substr(0, colon)));
         std::string val = assTrim(line.substr(colon + 1));
         if (sect == INFO) {
-            if (keyL == "playresx") { int v = atoi(val.c_str()); if (v > 0) out.assPlayResX = v; }
-            else if (keyL == "playresy") { int v = atoi(val.c_str()); if (v > 0) out.assPlayResY = v; }
+            if (keyL == "playresx") { int v = vidbox::styleInt(val, 0, 32768); if (v > 0) out.assPlayResX = v; }
+            else if (keyL == "playresy") { int v = vidbox::styleInt(val, 0, 32768); if (v > 0) out.assPlayResY = v; }
             else if (keyL == "wrapstyle") { out.assWrapStyle = atoi(val.c_str()); }
             else if (keyL == "scaledborderandshadow") { out.assScaledBorder = (lower(val).find("yes") != std::string::npos); }
         } else if (sect == STYLES) {
@@ -1927,7 +1948,7 @@ void NanoMenu::parseAssHeader(const std::string& cp, const std::string& codecId,
                 st.name = get("name");
                 if (st.name.empty()) continue;
                 std::string v;
-                if (!(v = get("fontsize")).empty()) st.fontSizePx = (float)atof(v.c_str());
+                if (!(v = get("fontsize")).empty()) st.fontSizePx = vidbox::styleFloat(v, 0.0f, 4096.0f);
                 std::string pc = get("primarycolour"); if (pc.empty()) pc = get("primarycolor");
                 if (!pc.empty()) parseAssColor(pc, st.pr, st.pg, st.pb, st.pa);
                 std::string oc = get("outlinecolour");
@@ -1937,15 +1958,15 @@ void NanoMenu::parseAssHeader(const std::string& cp, const std::string& codecId,
                 if (!oc.empty()) parseAssColor(oc, st.ro, st.go, st.bo, st.ao);
                 if (!(v = get("bold")).empty()) st.bold = (atoi(v.c_str()) != 0);
                 if (!(v = get("italic")).empty()) st.italic = (atoi(v.c_str()) != 0);
-                if (!(v = get("outline")).empty()) st.outlinePx = (float)atof(v.c_str());
+                if (!(v = get("outline")).empty()) st.outlinePx = vidbox::styleFloat(v, 0.0f, 4096.0f);
                 if (!(v = get("alignment")).empty()) {
                     int a = atoi(v.c_str());
                     if (ssaGlobal || sectV4Legacy) a = ssaToNumpad(a);
                     st.alignment = (a >= 1 && a <= 9) ? a : 2;
                 }
-                if (!(v = get("marginl")).empty()) st.marginL = atoi(v.c_str());
-                if (!(v = get("marginr")).empty()) st.marginR = atoi(v.c_str());
-                if (!(v = get("marginv")).empty()) st.marginV = atoi(v.c_str());
+                if (!(v = get("marginl")).empty()) st.marginL = vidbox::styleInt(v, -32768, 32768);
+                if (!(v = get("marginr")).empty()) st.marginR = vidbox::styleInt(v, -32768, 32768);
+                if (!(v = get("marginv")).empty()) st.marginV = vidbox::styleInt(v, -32768, 32768);
                 out.assStyles[st.name] = st;
             }
         }
@@ -1965,7 +1986,8 @@ void NanoMenu::parseAssEvent(const std::string& raw, const std::map<std::string,
     c.order = !f[0].empty() ? atoi(f[0].c_str()) : fileOrder;
     c.layer = atoi(f[1].c_str());
     std::string styleName = assTrim(f[2]);
-    int eML = atoi(f[4].c_str()), eMR = atoi(f[5].c_str()), eMV = atoi(f[6].c_str());
+    const int eML = vidbox::styleInt(f[4], -32768, 32768), eMR = vidbox::styleInt(f[5], -32768, 32768),
+              eMV = vidbox::styleInt(f[6], -32768, 32768);
     AssStyle st;                                         // base style: exact -> Default -> first -> hard default
     { auto it = styles.find(styleName);
       if (it == styles.end()) it = styles.find("Default");
@@ -2020,10 +2042,14 @@ void NanoMenu::parseAssEvent(const std::string& raw, const std::map<std::string,
             }
             else if (name == "an") { int a = atoi(arg.c_str()); if (a >= 1 && a <= 9) c.alignment = a; }
             else if (name == "a")  { c.alignment = ssaToNumpad(atoi(arg.c_str())); }
-            else if (name == "pos" || name == "move") { float x = 0, y = 0; std::string in = inside();
-                                                        if (sscanf(in.c_str(), "%f,%f", &x, &y) == 2) { c.hasPos = true; c.posX = x; c.posY = y; } }
-            else if (name == "fs")  { float v = (float)atof(arg.c_str()); if (v > 0) c.fontSizePx = v; }
-            else if (name == "fscy"){ float v = (float)atof(arg.c_str()); if (v > 0) c.fontSizePx *= v / 100.0f; }
+            else if (name == "pos" || name == "move") { const std::string in = inside();
+                                                        const size_t cm = in.find(',');
+                                                        const std::string y = cm == std::string::npos ? std::string() : in.substr(cm + 1);
+                                                        if (vidbox::startsNumber(in) && vidbox::startsNumber(y)) {
+                                                            c.hasPos = true;
+                                                            c.posX = vidbox::styleFloat(in, -1e6f, 1e6f); c.posY = vidbox::styleFloat(y, -1e6f, 1e6f); } }
+            else if (name == "fs")  { float v = vidbox::styleFloat(arg, 0.0f, 4096.0f); if (v > 0) c.fontSizePx = v; }
+            else if (name == "fscy"){ float v = vidbox::styleFloat(arg, 0.0f, 10000.0f); if (v > 0) c.fontSizePx = fminf(4096.0f, c.fontSizePx * v / 100.0f); }
             else if (name == "c" || name == "1c") parseAssColor(arg, c.pr, c.pg, c.pb, c.pa);
             else if (name == "3c") parseAssColor(arg, c.ro, c.go, c.bo, c.ao);
             else if (name == "1a") c.pa = parseAssAlpha(arg);
@@ -2052,7 +2078,8 @@ void NanoMenu::parseAssEvent(const std::string& raw, const std::map<std::string,
     }
     while (!out.empty() && (out.back() == '\n' || out.back() == ' ' || out.back() == '\t' || out.back() == '\r')) out.pop_back();
     if (out.empty()) { c.styled = false; c.text.clear(); return; }   // pure drawing/tag cue -> draw nothing
-    c.text = out; c.styled = true;
+    vidbox::cutCueText(out);
+    c.text = std::move(out); c.styled = true;
 }
 
 // Draw one positioned/coloured/sized ASS cue (worker already resolved styles+tags into c). Render thread.
@@ -2166,15 +2193,17 @@ void NanoMenu::vidLoadMkvSubCues(int subIdx) {
     if (subIdx < 0 || subIdx >= (int)mVidSubTracks.size()) return;
     const VidSubTrk& tk = mVidSubTracks[subIdx];
     if (tk.mkvNum < 0 || !tk.cues.empty()) return;                 // not MKV-lazy, or already loaded
-    if (mVidSubLoadBusy.exchange(true, std::memory_order_acq_rel)) return;   // another load in flight
+    if (mVidSubLoad) return;                                       // another load in flight
     std::string file = tk.file; int mkvNum = tk.mkvNum; bool isAss = tk.mkvAss;
     // Snapshot the (immutable, render-thread-written) ASS style table into the closure. The worker must
     // NEVER index mVidSubTracks - the render thread may resize it while the worker runs.
     bool assParsed = tk.assParsed; int wrapStyle = tk.assWrapStyle;
     std::map<std::string, AssStyle> styles = tk.assStyles;
-    mVidSubLoadReady.store(false, std::memory_order_release);
-    std::thread([this, file, mkvNum, isAss, subIdx, assParsed, wrapStyle, styles]() {
-        std::vector<VidCue> cues;
+    auto load = std::make_shared<VidSubLoad>();
+    load->idx = subIdx;
+    mVidSubLoad = load;
+    std::thread([load, file, mkvNum, isAss, assParsed, wrapStyle, styles]() {
+        std::vector<VidCue>& cues = load->cues;
         int fd = ::open(file.c_str(), O_RDONLY);
         if (fd >= 0) {
             struct stat st;
@@ -2203,21 +2232,18 @@ void NanoMenu::vidLoadMkvSubCues(int subIdx) {
             }
             ::close(fd);
         }
-        mVidSubLoadCues = std::move(cues);
-        mVidSubLoadIdx = subIdx;
-        mVidSubLoadReady.store(true, std::memory_order_release);   // render thread publishes + clears busy
+        load->ready.store(true, std::memory_order_release);   // the render thread publishes it
     }).detach();
 }
 
 // Render thread: adopt a finished lazy MKV sub-cue load into its track. Called each frame from videoTick.
 void NanoMenu::vidPublishMkvSubCues() {
-    if (!mVidSubLoadReady.load(std::memory_order_acquire)) return;
-    int idx = mVidSubLoadIdx;
+    if (!mVidSubLoad || !mVidSubLoad->ready.load(std::memory_order_acquire)) return;
+    const std::shared_ptr<VidSubLoad> load = std::move(mVidSubLoad);
+    mVidSubLoad.reset();
+    const int idx = load->idx;
     if (idx >= 0 && idx < (int)mVidSubTracks.size())
-        mVidSubTracks[idx].cues = std::move(mVidSubLoadCues);
-    mVidSubLoadCues.clear();
-    mVidSubLoadReady.store(false, std::memory_order_release);
-    mVidSubLoadBusy.store(false, std::memory_order_release);
+        mVidSubTracks[idx].cues = std::move(load->cues);
     if (idx >= 0 && idx < (int)mVidSubTracks.size() && mVidSubTracks[idx].cues.empty())
         vidShowTransient(trDyn("No subtitles found"), 1600.0f);
 }
@@ -2269,7 +2295,7 @@ void NanoMenu::vidBuildTracks(const std::string& file) {
                             if (nm.empty()) { char b[64]; snprintf(b, sizeof(b), "%s %zu", trDyn("Track"), embSubIdx.size() + 1); nm = b; }
                             embSubIdx.push_back((int)i); embSubName.push_back(nm);
                         } else if (!strncmp(mime, "video/", 6) && !mVidTsVideoFmt) {
-                            mVidTsVideoFmt = f; f = nullptr;   // keep the real video format for openFed
+                            mVidTsVideoFmt = f; f = nullptr;   // keep the real video format for openAsyncRunFed
                         }
                     }
                     if (f) AMediaFormat_delete(f);
@@ -2281,9 +2307,11 @@ void NanoMenu::vidBuildTracks(const std::string& file) {
         ::close(fd);
     }
     // embedded text-sub cues (separate extractor pass per track)
-    for (size_t s = 0; s < embSubIdx.size(); s++) {
+    size_t held = 0;   // all tracks together: every one stays in memory
+    for (size_t s = 0; s < embSubIdx.size() && held < vidbox::kMaxCueBytes; s++) {
         VidSubTrk t; t.external = false; t.embIdx = embSubIdx[s]; t.name = embSubName[s];
         vidReadEmbeddedCues(file, embSubIdx[s], t.cues);
+        for (const VidCue& c : t.cues) held += sizeof(VidCue) + c.text.size();
         if (!t.cues.empty()) mVidSubTracks.push_back(std::move(t));
     }
     // Matroska embedded subtitles: the platform extractor lists NONE, so demux the container directly
@@ -2311,15 +2339,18 @@ void NanoMenu::vidBuildTracks(const std::string& file) {
             if (!t.cues.empty()) mVidSubTracks.push_back(std::move(t));
         }
     }
-    // DVB bitmap subtitles (MPEG-TS). Cheap probe only (PAT/PMT scan); the full
-    // timeline is decoded lazily when the user selects the track (vidDvbSelect).
-    {
-        int dvbPid = -1;
-        if (NanoDvbSub::probe(file, dvbPid)) {
-            VidSubTrk t; t.dvb = true; t.dvbPid = dvbPid; t.file = file;
-            t.name = trDyn("DVB Subtitle");
-            mVidSubTracks.push_back(std::move(t));
-        }
+    // DVB bitmap subtitles (MPEG-TS), a track for each language. Cheap probe only (PAT/PMT
+    // scan); the full timeline is decoded lazily when the user selects one (vidDvbSelect).
+    std::vector<std::string> dvbNames;
+    for (const NanoDvbSub::Track& d : NanoDvbSub::probe(file)) {
+        VidSubTrk t; t.dvb = true; t.file = file;
+        t.dvbPid = d.pid; t.dvbPages[0] = d.pages[0]; t.dvbPages[1] = d.pages[1];
+        t.name = d.lang.empty() ? std::string(trDyn("DVB Subtitle")) : vidLangName(d.lang, 0);
+        // A language can come twice (often once more for the hard of hearing): "English", "English 2".
+        const auto same = std::count(dvbNames.begin(), dvbNames.end(), t.name);
+        dvbNames.push_back(t.name);
+        if (same > 0) t.name += " " + std::to_string(same + 1);
+        mVidSubTracks.push_back(std::move(t));
     }
     VLOGI("NanoMenu: vidBuildTracks %s -> %zu audio, %zu subtitle tracks",
           file.c_str(), mVidAudTracks.size(), mVidSubTracks.size());
@@ -2328,15 +2359,19 @@ void NanoMenu::vidBuildTracks(const std::string& file) {
 // Start decoding a DVB subtitle track off the render thread (a large .ts streams
 // for seconds; a synchronous decode would trip the render watchdog). Lazy: the
 // decoder + its timeline live only between selection and deselect/close.
-void NanoMenu::vidDvbSelect(const std::string& file, int pid) {
+void NanoMenu::vidDvbSelect(const VidSubTrk& t) {
     vidDvbFree();
-    mVidDvbPath = file; mVidDvbPid = pid;
+    mVidDvbPath = t.file; mVidDvbPid = t.dvbPid;
     mVidDvbReady.store(false); mVidDvbLoading.store(true); mVidDvbAbort.store(false);
     mVidDvb = new NanoDvbSub();
     NanoDvbSub* dvb = mVidDvb;
-    std::string path = file; int p = pid;
-    mVidDvbThread = std::thread([this, dvb, path, p]() {
-        dvb->open(path, p, &mVidDvbAbort);
+    std::string path = t.file;
+    NanoDvbSub::Track track;
+    track.pid = t.dvbPid; track.pages[0] = t.dvbPages[0]; track.pages[1] = t.dvbPages[1];
+    // The subtitle times count from the same zero as the position they are compared with.
+    const NanoDvbSub::Zero zero = mVidTsMode ? NanoDvbSub::Zero::FirstVideo : NanoDvbSub::Zero::EarliestStream;
+    mVidDvbThread = std::thread([this, dvb, path, track, zero]() {
+        dvb->open(path, track, &mVidDvbAbort, zero);
         mVidDvbReady.store(true);
         mVidDvbLoading.store(false);
     });
@@ -2347,8 +2382,8 @@ void NanoMenu::vidDvbFree() {
     mVidDvbAbort.store(true);                   // unblock a long streaming decode
     if (mVidDvbThread.joinable()) mVidDvbThread.join();
     if (mVidDvb) { mVidDvb->close(); delete mVidDvb; mVidDvb = nullptr; }
-    if (mVidDvbTex) { glDeleteTextures(1, &mVidDvbTex); mVidDvbTex = 0; }
-    mVidDvbTexRegion = -1;
+    for (auto& t : mVidDvbTexs) glDeleteTextures(1, &t.second);
+    mVidDvbTexs.clear();
     mVidDvbReady.store(false); mVidDvbLoading.store(false);
     mVidDvbPath.clear(); mVidDvbPid = -1;
 }
@@ -2368,7 +2403,8 @@ const std::vector<NanoMenu::VidCue>* NanoMenu::vidActiveSubCues() const {
 }
 
 // Open audio for a NON-.ts title via mVidAudio's own extractor (called by vidOpenTitle for
-// the normal path). The .ts path opens audio through the demuxer in vidOpenTitle instead.
+// the normal path, and for an .avi whose sound the demuxer does not decode). The .ts path opens
+// audio through the demuxer in vidOpenTitle instead.
 void NanoMenu::vidOpenTitleAudio(const std::string& file) {
     mVidHasAudio = false;
     if (!mVidAudTracks.empty()) {
@@ -2390,6 +2426,7 @@ void NanoMenu::vidOpenTitleAudio(const std::string& file) {
 // openBegin. Reads mVidPending. mVidTsMode/mVidAviMode are set TRUE the instant the demuxer is
 // started so a late cancel reliably tears it down. Polls mVidOpenCancelReq between steps.
 bool NanoMenu::vidOpenTitleRun() {
+    if (mVidOpenCancelReq) return false;   // cancelled while it waited for the decoder
     const std::string& file = mVidPending.file;
     int w = mVidPending.w, h = mVidPending.h;
     // Worker thread: wait out any in-flight async mVidAudio release from the previous title's
@@ -2415,12 +2452,16 @@ bool NanoMenu::vidOpenTitleRun() {
         mVidTsDemux.close();
         isTs = false;
     }
+    if (isTs) mVidTsDemux.measure();
     // AVI: the NDK extractor has no AVI support, so demux it in-process and feed the HW
     // MPEG-4/Xvid/DivX decoder. Gate on a successful parse + a known video mime; otherwise
     // fall through to the normal open() (which will simply fail for AVI, as today).
     bool isAvi = false;
     if (!isTs && !noFed && vidFileIsAvi(file)) {
-        if (mVidAviDemux.open(file) && mVidAviDemux.video().present && mVidAviDemux.videoMime() != nullptr)
+        mVidOpenReading = true;   // minutes, for a long one without an index on a slow card
+        const bool read = mVidAviDemux.open(file, &mVidOpenCancelReq);
+        mVidOpenReading = false;
+        if (read && mVidAviDemux.video().present && mVidAviDemux.videoMime() != nullptr)
             isAvi = true;
         else
             mVidAviDemux.close();
@@ -2445,7 +2486,7 @@ bool NanoMenu::vidOpenTitleRun() {
     if (isTs) {
         int vw = w > 0 ? w : 720, vh = h > 0 ? h : 480;     // size hint; FORMAT_CHANGED corrects it
         bool fedOk = mVideoTest->openAsyncRunFed(mVidTsDemux.videoMime(), vw, vh, mVidTsVideoFmt);
-        if (mVidTsVideoFmt) { AMediaFormat_delete(mVidTsVideoFmt); mVidTsVideoFmt = nullptr; }  // consumed by configure
+        mVidTsVideoFmt = nullptr;   // the decoder has it now, for a rebuild
         if (mVidOpenCancelReq) { mVidTsDemux.close(); return false; }
         if (!fedOk) {
             mVidTsDemux.close();
@@ -2484,8 +2525,7 @@ bool NanoMenu::vidOpenTitleRun() {
         std::vector<uint8_t> csd;
         if (mVidAviDemux.videoCsd(csd) && !csd.empty())
             AMediaFormat_setBuffer(fmt, "csd-0", csd.data(), csd.size());
-        bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt);
-        AMediaFormat_delete(fmt);
+        bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt, mVidAviDemux.durationSec());   // takes fmt over
         if (mVidOpenCancelReq) { mVidAviDemux.close(); return false; }
         if (!fedOk) {
             mVidAviDemux.close();
@@ -2495,24 +2535,32 @@ bool NanoMenu::vidOpenTitleRun() {
             // Audio: open the fed ring (always stereo, like the .ts path) at the stream rate and
             // let the demux worker decode the audio chunks (PCM / MP3 / AC-3) into it.
             bool audioOn = false;
-            if (mVidAviDemux.audioDecodable() && mVidAudio.openFed(mVidAviDemux.audioFedRate(), 2)) {
+            const int tracks = mVidAviDemux.audioTrackCount();
+            if (tracks > 0) mVidAudTracks.clear();   // then only what the demuxer plays can be chosen
+            if (tracks > 0 && mVidAudio.openFed(mVidAviDemux.audioFedRate(), 2)) {
                 mVidAudio.setVolume(mVidVolume);
-                mVidAudio.setPrerollMute(true);   // start-together: silent until the first frame
+                mVidAudio.setPrerollMute(true, /*drain=*/false);   // start-together: held until the first frame
                 mVidHasAudio = true; audioOn = true;
-                int tag = mVidAviDemux.audioFormatTag();
-                const char* ac = tag == 0x0055 ? "MP3" : tag == 0x2000 ? "AC-3" : "PCM";
-                mVidAudTracks.clear();
-                VidAudTrk t; t.idx = 0; t.name = std::string(trDyn("Audio")) + "  " + ac;
-                mVidAudTracks.push_back(t);
+                for (int k = 0; k < tracks; k++) {
+                    const int tag = mVidAviDemux.audioTrack(k).formatTag;
+                    const char* ac = tag == 0x0055 ? "MP3" : tag == 0x2000 ? "AC-3" : "PCM";
+                    VidAudTrk t; t.idx = k; t.name = trDyn("Audio");
+                    if (tracks > 1) t.name += " " + std::to_string(k + 1);
+                    t.name += std::string("  ") + ac;
+                    mVidAudTracks.push_back(t);
+                }
             }
-            // One worker feeds the picture + (when present) the decoded audio from one read pointer.
+            // One worker feeds the picture + (when present) the decoded audio.
             mVidAviDemux.start(mVideoTest, audioOn ? &mVidAudio : nullptr, 0.0);
             if (mVidOpenCancelReq) return false;   // demuxer started; vidAbortOpen closes it
+            // Sound the demuxer does not decode (AAC, MP2, E-AC-3): on Linux the extractor reads .avi and
+            // plays it beside the picture. Android's does not, so there are no tracks and there is no sound.
+            if (tracks == 0) { vidOpenTitleAudio(file); audioOn = mVidHasAudio; }
             // Audio-master pacing: the picture slews to the audio clock so A/V stay locked (and
             // re-sync after a seek). Gated on isPlaying so scan/seek/pause fall back to wall-clock.
             if (audioOn) {
                 NanoAudioPlayer* a = &mVidAudio;
-                mVideoTest->setClockFn([a]{ return (a->isPlaying() && a->clockArmed()) ? a->position() : -1.0; });
+                mVideoTest->setClockFn([a]{ return vidSoundClock(*a); });
             }
         }
     }
@@ -2523,7 +2571,7 @@ bool NanoMenu::vidOpenTitleRun() {
         // the audio clock). Gated on isPlaying so scan/seek/pause fall back to wall-clock pacing.
         if (mVidHasAudio && mVideoTest) {
             NanoAudioPlayer* a = &mVidAudio;
-            mVideoTest->setClockFn([a]{ return (a->isPlaying() && a->clockArmed()) ? a->position() : -1.0; });
+            mVideoTest->setClockFn([a]{ return vidSoundClock(*a); });
         }
     }
     if (mVidOpenCancelReq) return false;   // cancel after audio open
@@ -2567,6 +2615,8 @@ void NanoMenu::vidCloseTitleAudio(bool async) {
 
 // Seek, routed to the demuxer for .ts (repositions the single read pointer + flushes both
 // the video codec and the audio ring) or to mVidAudio's own extractor otherwise.
+// The other half of every seek beside mVideoTest->seek(): the title's audio, and for a .ts or .avi the
+// demuxer that feeds both (a title without sound has one too, so callers never ask for mVidHasAudio).
 void NanoMenu::vidAudioSeek(double sec) {
     if (mVidTsMode) {
         mVidTsDemux.seek(sec);
@@ -2576,19 +2626,24 @@ void NanoMenu::vidAudioSeek(double sec) {
         // re-arms it to the new origin once the post-seek audio is flowing.
         if (mVidTsAudio) { mVidAudio.setPrerollMute(true, /*drain=*/true); mVidAudioStarted = false; }
     }
-    else if (mVidAviMode) mVidAviDemux.seekWorker(sec);
+    else if (mVidAviMode) {
+        mVidAviDemux.seekWorker(sec);
+        if (mVidHasAudio && mVidAviDemux.audioTrackCount() == 0) mVidAudio.seek(sec);   // its own extractor's
+    }
     else if (mVidHasAudio) mVidAudio.seek(sec);
 }
 
-// Duration (s): the demuxer's PCR estimate for .ts (NanoVideo fed mode has none), else the
-// extractor's value.
+// Duration (s): the demuxer's PCR estimate for .ts and the index's for .avi (NanoVideo fed mode has
+// none), else the extractor's value.
 double NanoMenu::vidDuration() const {
     if (mVidTsMode) return mVidTsDemux.duration();
+    if (mVidAviMode) return mVidAviDemux.durationSec();
     return mVideoTest ? mVideoTest->duration() : 0.0;
 }
 
 // Switch the active audio track. For .ts this is an O(1) PID re-route on the demuxer's
-// shared PCR clock; otherwise re-open mVidAudio on that extractor track (web vidSetAudioTrack).
+// shared PCR clock, and for .avi the demuxer takes the other track's chunks, when the sound is its own;
+// otherwise re-open mVidAudio on that extractor track (web vidSetAudioTrack).
 void NanoMenu::vidSetAudioTrack(int ordinal) {
     if (ordinal < 0 || ordinal >= (int)mVidAudTracks.size()) return;
     if (mVidTsAudio) {
@@ -2598,6 +2653,10 @@ void NanoMenu::vidSetAudioTrack(int ordinal) {
         mVidAudCur = ordinal;
         mVidTsDemux.selectAudio(ordinal);
         mVidAudio.setVolume(mVidVolume);
+    } else if (mVidAviMode && mVidAviDemux.audioTrackCount() > 0) {
+        // The same for .avi: its demuxer feeds mVidAudio, which must stay open.
+        mVidAudCur = ordinal;
+        mVidAviDemux.selectAudio(mVidAudTracks[ordinal].idx);
     } else {
         if (mVidList.empty() || mVidIdx < 0 || mVidIdx >= (int)mVidList.size()) return;
         int vi = mVidList[mVidIdx];
@@ -2650,6 +2709,7 @@ void NanoMenu::vidAudioSwitchJoin() {
 // ===========================================================================
 static std::string vFmtTime(double s) {
     if (s < 0) s = 0;
+    if (s > 359999.0) s = 359999.0;         // 99:59:59: a chapter may claim any time
     int t = (int)s;                         // floor (web Math.floor), not round, so 12.7s reads 0:12
     int h = t / 3600, m = (t % 3600) / 60, sec = t % 60;
     char b[24];
@@ -2708,6 +2768,9 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
     }
     vidCloseTitleAudio();   // stop any prior demux/audio (it feeds mVideoTest) before freeing it
     if (mVideoTest) { vidAsyncFree(mVideoTest); mVideoTest = nullptr; }   // never block the render thread on teardown
+    mVidSubLoad.reset();        // a subtitle load of the title before is not this one's
+    vidFreeChapterThumbs();     // nor are its chapters, and their previews go with them
+    mVidChapters.clear();
 
     mVidIsStream = p.isStream;
     mVidPending = p;
@@ -2718,7 +2781,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
         if (p.isStream) photoShowBanner(trDyn("Could not open this channel"));
         return;
     }
-    if (mMusicPlayer.isPlaying()) mMusicPlayer.pause();   // the video owns the audio path (web 12350)
+    if (mMusicPlayer.isPlaying() || mMpOpening) mpAudioCmd(MpAudioCmd::Pause);   // the video owns the audio path (web 12350)
 
     // Fresh on-open player state (was inline in openVideoPlayer/openIptvStream).
     mVidActive = true;
@@ -2727,7 +2790,9 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
     mVidOsd = false;
     mVidHintUntil = mEffectTime + 4.0f;
     mVidTransientUntil = 0.0f; mVidDispModeUntil = 0.0f;
-    mVidRate = 1.0; mVidStopped = false; mVidRepeat = 0; mVidAbA = mVidAbB = -1.0;
+    mVidRate = 1.0; mVidStopped = false; mVidAbA = mVidAbB = -1.0;
+    if (!mVidStepActive || mVidRepeat != 4) mVidRepeat = 0;   // Folder Repeat goes on with the next title
+    mVidChapPreState = 0;
     mVidScanLastTick = -1.0;
     mVidLastPos = -1.0; mVidLastPosT = mEffectTime; mVidBuffering = false;
     mVidCpOpen = mVidCpClosing = mVidSubOpen = false; mVidGoToOpen = false;
@@ -2737,8 +2802,10 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
     mVidResumeDirty = false; mVidResumeSaveT = mEffectTime;
     mVidDlgActive = false; mVidDlgBusyUntil = 0.0f;
     mVidAudioStarted = false;
+    mVidAudioBrokeOff = 0;
 
-    mVidOpenStartT = mEffectTime;
+    mVidOpenStartT = mVidOpenLimitT = mEffectTime;
+    mVidOpenReading = false;
     mVidOpenCancelReq = false;
     mVidOpenOk.store(false, std::memory_order_relaxed);
     mVidOpenDone.store(false, std::memory_order_relaxed);
@@ -2748,7 +2815,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
     // teardown is still pending, DEFER - videoTick spawns the worker the moment the decoder frees.
     // The spinner shows during the defer; nothing blocks the render thread.
     if (mVidPrevCodecFreed.load(std::memory_order_acquire)) {
-        VLOGI("vidBeginOpen: spawn worker stream=%d file=%s", (int)mVidIsStream, p.isStream ? p.url.c_str() : p.file.c_str());
+        VLOGI("vidBeginOpen: spawn worker stream=%d file=%s", (int)mVidIsStream, p.isStream ? logUrl(p.url).c_str() : p.file.c_str());
         vidSpawnOpenWorker();
     } else {
         VLOGI("vidBeginOpen: defer worker (prev codec not freed) stream=%d", (int)mVidIsStream);
@@ -2773,8 +2840,6 @@ void NanoMenu::vidSpawnOpenWorker() {
 void NanoMenu::vidAdoptOpen() {
     mVidAudioStarted = false;
     mVidPlaying = true;
-    mVidSubLoadBusy.store(false, std::memory_order_release);   // clear any abandoned lazy sub-cue load
-    mVidSubLoadReady.store(false, std::memory_order_release);
     double startPos = 0.0;
     bool prompting = false;
     if (!mVidIsStream) {
@@ -2782,7 +2847,7 @@ void NanoMenu::vidAdoptOpen() {
         bool resumable = (rs > 0.0);
         if (mVidPending.resumeChoice == 1 && resumable) {        // "Resume" / auto-advance: seek now
             if (mVideoTest) mVideoTest->seek(rs);
-            if (mVidHasAudio) vidAudioSeek(rs);
+            vidAudioSeek(rs);
             mVidHintUntil = mEffectTime + 1.5f;
             startPos = rs;
         } else if (mVidPending.resumeChoice == 0) {              // "Play from Beginning": start at 0
@@ -2840,7 +2905,7 @@ void NanoMenu::vidStepRetryNext() {
     }
 }
 
-// Open a live stream (IPTV channel) URL: picture via NanoVideo::openUrl, audio via a
+// Open a live stream (IPTV channel) URL: picture via NanoVideo's openAsyncRunUrl, audio via a
 // second engine on the same URL (the picture slews to the audio clock; the slew only
 // re-anchors pacing, never seeks, so it is safe for live streams). No .ts/.avi demuxer,
 // no subtitles/chapters (live HLS has none here). Returns false if the picture failed.
@@ -2848,8 +2913,9 @@ void NanoMenu::vidStepRetryNext() {
 // openAsyncRunUrl, then a second audio engine on the same URL), reusing the GL from
 // vidBeginOpen's openBegin. Reads mVidStreamList[mVidIdx]. Polls mVidOpenCancelReq.
 bool NanoMenu::vidOpenStreamRun() {
+    if (mVidOpenCancelReq) return false;   // cancelled while it waited for the decoder: no network open
     if (mVidIdx < 0 || mVidIdx >= (int)mVidStreamList.size()) return false;
-    const VidStreamRef& s = mVidStreamList[mVidIdx];
+    const VidStreamRef s = mVidStreamList[mVidIdx];
     vidAudioSwitchJoin();   // wait out a prior title's in-flight async mVidAudio release before reopening (worker thread)
     mVidTsMode = false; mVidTsAudio = false; mVidHasAudio = false;
     mVidTsDemux.close();
@@ -2891,8 +2957,7 @@ bool NanoMenu::vidOpenStreamRun() {
                 if (!sps.empty()) AMediaFormat_setBuffer(fmt, "csd-0", sps.data(), sps.size());
                 if (!pps.empty()) AMediaFormat_setBuffer(fmt, "csd-1", pps.data(), pps.size());
             }
-            bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt);
-            AMediaFormat_delete(fmt);
+            bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt);   // takes fmt over
             if (mVidOpenCancelReq) { mVidTsDemux.close(); return false; }
             if (fedOk) {
                 mVidTsMode = true;   // set BEFORE start so a late cancel reliably closes the demuxer
@@ -2967,7 +3032,11 @@ void NanoMenu::vidCaptureResume() {
     if (!mVideoTest || mVidList.empty() || mVidIdx < 0 || mVidIdx >= (int)mVidList.size()) return;
     int vi = mVidList[mVidIdx];
     if (vi < 0 || vi >= (int)mVideos.size()) return;
+    // Only a title that plays has a position: not one still opening, waiting at the Resume prompt or
+    // being swept for its chapter previews.
+    if (mVidResumeAsk || mVidChapPreState != 0 || !mVideoTest->firstFrameReady()) return;
     double p = mVideoTest->position(), dur = vidDuration();
+    if (dur <= 0.0) return;   // an unknown length says nothing about the end: the bookmark stays
     // Only offer Resume when the user got at least 10 minutes in (user request): short watches
     // restart cleanly with no prompt. Still drop a near-finished title (within 5s / past 97%).
     double rs = (dur > 0.0 && p >= 600.0 && p < dur - 5.0 && p < dur * 0.97) ? p : 0.0;
@@ -2979,8 +3048,9 @@ void NanoMenu::vidResumeConfirm() {
     if (!mVidResumeAsk) return;
     mVidResumeAsk = false;
     if (mVidResumeSel == 0) {                       // Resume
-        if (mVideoTest) mVideoTest->seek(mVidResumeAskSec);
-        if (mVidHasAudio) vidAudioSeek(mVidResumeAskSec);
+        // Playing before the seek: a seek while paused would decode all the way to the place first.
+        if (mVideoTest) { mVideoTest->play(); mVideoTest->seek(mVidResumeAskSec); }
+        vidAudioSeek(mVidResumeAskSec);
         mVidHintUntil = mEffectTime + 1.5f;
     } else {                                        // Play from beginning
         if (mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) {
@@ -3003,6 +3073,7 @@ void NanoMenu::closeVideoPlayer() {
     // Capture the Resume position before the leave fade (the decoder is still alive here;
     // it is freed later in videoTick once the fade completes).
     vidCaptureResume();
+    mVidChapPreState = 0;   // the sweep must not start playback during the fade
     if (mVidResumeDirty) { saveVideoConfig(); mVidResumeDirty = false; }
     // Begin the leave fade; the decoder is freed once mVidEnterT reaches 0 (videoTick),
     // so the last frame fades out instead of cutting to black.
@@ -3153,6 +3224,7 @@ void NanoMenu::esdeBgVideoTick(const std::string& wantPath, bool audio) {
         esdeBgVideoStop();
         if (wantPath.empty()) return;
         wpVideoStop();                              // free the single HW decoder from the user's wallpaper
+        videoThumbAbandon();                        // and from a poster being made
         // One hardware decoder: open only once the last one has been released (a codec created
         // while another is still tearing down can wedge). The path stays empty, so a later tick retries.
         if (!mVidPrevCodecFreed.load(std::memory_order_acquire)) { mEsdeWantsFastFrame = true; mDisplayDirty = true; return; }
@@ -3202,6 +3274,12 @@ void NanoMenu::esdeBgVideoTick(const std::string& wantPath, bool audio) {
             }
             else { NanoVideo* v = mEsdeBgVideo; mEsdeBgVideo = nullptr; vidAsyncFree(v); }   // undecodable; keep path (no retry loop)
         }
+        return;
+    }
+    if (mEsdeBgVideo->fatal()) {                     // its decoder gave up: not tried again until the path changes
+        const std::string failed = mEsdeBgVideoPath;
+        esdeBgVideoStop();
+        mEsdeBgVideoPath = failed;
         return;
     }
     if (mEsdeBgAudio) {
@@ -3350,9 +3428,9 @@ void NanoMenu::vidPreviewStart(const std::string& path) {
     int wHint = 0, hHint = 0;
     if (NanoVideo::probe(path, m)) { wHint = m.width; hHint = m.height; }
     NanoVideo* v = new NanoVideo();
+    mVidPreviewPath = path;                                 // also when it fails: not tried again until the focus moves
     if (!v->openBegin(wHint, hHint)) { delete v; return; }   // GL alloc failed: no preview (fall back to the poster/badge)
     mVidPreviewDec = v;
-    mVidPreviewPath = path;
     mVidPreviewAdopted = false;
     mVidPreviewOpenDone.store(false, std::memory_order_relaxed);
     mVidPreviewOpenOk.store(false, std::memory_order_relaxed);
@@ -3377,7 +3455,25 @@ void NanoMenu::vidPreviewStop() {
     mVidPreviewPath.clear();
 }
 
+// mEffectTime goes back to 0 every 500 s. The stamps and deadlines taken before that move back with it,
+// so a wait ends on time (the chapter sweep, "Creating icon...", an open's 30 s) and an animation's
+// age never goes negative. First in the frame's video work, after the input that set them.
+void NanoMenu::vidClockTick() {
+    const float prev = mVidClockPrev;
+    mVidClockPrev = mEffectTime;
+    if (mEffectTime >= prev) return;
+    for (float* t : {&mVidHintUntil, &mVidTransientUntil, &mVidDispModeUntil, &mVidOpenStartT, &mVidOpenLimitT,
+                     &mVidLastPosT, &mVidDlgBusyUntil, &mVidAudioResyncT, &mVidScrubInputT, &mVidCpAnimStart,
+                     &mVidCpFocusStart, &mVidCpCloseStart, &mVidCpPressStart, &mVidSceneAnimStart, &mVidSceneCloseStart,
+                     &mVidSceneFocusStart})
+        if (*t > 0.0f) *t -= 500.0f;
+    for (double* t : {&mVidThumbDeadline, &mVidPreviewSettleT, &mVidResumeSaveT, &mVidScanLastTick,
+                      &mVidChapPreDeadline, &mVidChapPreSeekAt, &mVidChapPreLandedAt})
+        if (*t > 0.0) *t -= 500.0;
+}
+
 void NanoMenu::vidPreviewTick() {
+    vidClockTick();
     // Desired preview = the focused cell's video in the Video Wallpaper picker.
     std::string want;
     const bool inVidPicker = mWpVideoPick && !mPs3Stack.empty()
@@ -3406,8 +3502,16 @@ void NanoMenu::vidPreviewTick() {
         if (mVidPreviewOpenDone.load(std::memory_order_acquire)) {
             if (mVidPreviewThread.joinable()) mVidPreviewThread.join();
             if (mVidPreviewOpenOk.load(std::memory_order_relaxed)) { mVidPreviewDec->play(); mVidPreviewAdopted = true; }
-            else vidPreviewStop();         // undecodable: give up (the cell falls back to the poster/badge)
+            else {   // undecodable: not tried again until the focus moves (the cell shows the poster/badge)
+                const std::string failed = mVidPreviewPath;
+                vidPreviewStop();
+                mVidPreviewPath = failed;
+            }
         }
+    } else if (mVidPreviewDec && mVidPreviewDec->fatal()) {   // its decoder gave up: the same
+        const std::string failed = mVidPreviewPath;
+        vidPreviewStop();
+        mVidPreviewPath = failed;
     } else if (mVidPreviewDec && mVidPreviewDec->ended()) {
         mVidPreviewDec->seek(0.0); mVidPreviewDec->play();   // seamless loop
     }
@@ -3424,6 +3528,7 @@ bool NanoMenu::drawVidPreviewInto(float x, float y, float w, float h) {
 
 void NanoMenu::videoHardFree(bool sync) {
     esdeBgVideoStop();   // a theme or game video (and its sound) never outlives the home either
+    vidPreviewStop();    // nor the wallpaper picker's preview
     // An open worker may be in flight (slow/wedged extractor/codec/network). Cancel it and
     // settle the thread BEFORE the normal teardown so mVideoTest is fully owned here.
     if (mVidOpenInProgress.load()) {
@@ -3486,9 +3591,26 @@ void NanoMenu::vidShowTransient(const std::string& text, float ms) {
 
 void NanoMenu::vidTogglePlay() {
     if (!mVideoTest) return;
+    if (vidPrecacheSkip()) return;
+    // A channel whose picture and sound come over a connection each (vidOpenStreamRun), after a pause so long
+    // that one of them lost its place: they would go on minutes apart. Opened again, both begin now.
+    if (mVidIsStream && !mVidPlaying && !mVidOpenInProgress.load() && !mVidTsMode && mVidHasAudio
+        && mVidIdx >= 0 && mVidIdx < (int)mVidStreamList.size()
+        && (mVideoTest->streamMissed() || mVidAudio.streamMissed())) {
+        VidPending p; p.isStream = true; p.url = mVidStreamList[mVidIdx].url; p.vidIdx = mVidIdx;
+        mVidStepActive = false;   // this channel or none
+        vidBeginOpen(p);
+        return;
+    }
     // web vidPlayToggle: forces rate 1, un-stops (restart from 0 if stopped), flips playing.
+    const bool scanned = mVidRate != 1.0 && !mVidStopped;
     mVidRate = 1.0; mVidTransientUntil = 0.0f;
-    if (mVidStopped) { mVidStopped = false; mVideoTest->seek(0.0); if (mVidHasAudio) vidAudioSeek(0.0); }
+    if (mVidStopped) {
+        mVidStopped = false;
+        if (!mVidIsStream) { mVideoTest->seek(0.0); vidAudioSeek(0.0); }
+    } else if (scanned) {
+        vidAudioSeek(mVidScanPos);   // the scan moved only the picture
+    }
     mVidPlaying = !mVidPlaying;
     if (mVidPlaying) mVideoTest->play(); else mVideoTest->pause();
     // audio play/pause is reconciled in videoTick (single source of truth)
@@ -3496,14 +3618,15 @@ void NanoMenu::vidTogglePlay() {
 }
 
 void NanoMenu::vidSeek(double deltaSec) {
-    if (!mVideoTest) return;
+    if (!mVideoTest || vidPrecacheSkip()) return;
+    if (mVidIsStream) { mVidHintUntil = mEffectTime + 1.5f; return; }   // a live channel has no place to go to
     mVidRate = 1.0;   // a manual seek cancels any scan (web vidSeek)
     double dur = vidDuration();
     double p = mVideoTest->position() + deltaSec;
     if (p < 0.0) p = 0.0;
     if (dur > 0.0 && p > dur - 0.05) p = dur - 0.05;   // keep inside the stream (no EOS trip)
     mVideoTest->seek(p);
-    if (mVidHasAudio) vidAudioSeek(p);
+    vidAudioSeek(p);
     mVidHintUntil = mEffectTime + 1.5f;
 }
 
@@ -3540,10 +3663,10 @@ void NanoMenu::vidStepTitle(int dir) {
 
 // ---- transport extras (web vidStop/vidScan/vidSlow/vidStepFrame/vidFlash) -----
 void NanoMenu::vidStop() {
-    if (!mVideoTest) return;
+    if (!mVideoTest || vidPrecacheSkip()) return;
     mVideoTest->pause();
-    mVideoTest->seek(0.0);
-    if (mVidHasAudio) { mVidAudio.pause(); vidAudioSeek(0.0); }
+    if (mVidHasAudio) mVidAudio.pause();
+    if (!mVidIsStream) { mVideoTest->seek(0.0); vidAudioSeek(0.0); }
     mVidPlaying = false; mVidStopped = true; mVidRate = 1.0;
     mVidTransientUntil = 0.0f;
     mVidHintUntil = mEffectTime + 1.5f;
@@ -3557,7 +3680,7 @@ void NanoMenu::vidStop() {
 }
 
 void NanoMenu::vidScan(int dir) {
-    if (!mVideoTest) return;
+    if (!mVideoTest || mVidIsStream || vidPrecacheSkip()) return;
     static const double kMag[4] = {1.5, 10.0, 30.0, 120.0};
     double cur = mVidRate;
     bool sameDir = (dir > 0 && cur > 1.0) || (dir < 0 && cur < -1.0);
@@ -3578,7 +3701,7 @@ void NanoMenu::vidScan(int dir) {
 }
 
 void NanoMenu::vidSlow(int dir) {
-    if (!mVideoTest) return;
+    if (!mVideoTest || mVidIsStream || vidPrecacheSkip()) return;
     mVidRate = dir > 0 ? 0.5 : -0.5;
     mVidStopped = false; mVidPlaying = true;
     mVidScanLastTick = -1.0; mVidScanPos = mVideoTest->position();
@@ -3588,34 +3711,36 @@ void NanoMenu::vidSlow(int dir) {
 }
 
 void NanoMenu::vidStepFrame(int dir) {
-    if (!mVideoTest) return;
+    if (!mVideoTest || mVidIsStream || vidPrecacheSkip()) return;
     mVidPlaying = false; mVidRate = 1.0; mVideoTest->pause();
     double dur = vidDuration();
     double p = mVideoTest->position() + (dir > 0 ? 1.0 : -1.0) / 30.0;
     if (p < 0.0) p = 0.0;
     if (dur > 0.0 && p > dur - 0.02) p = dur - 0.02;
     mVideoTest->seek(p);
-    if (mVidHasAudio) { mVidAudio.pause(); vidAudioSeek(p); }   // frame step keeps audio paused on the frame
+    if (mVidHasAudio) mVidAudio.pause();   // frame step keeps audio paused on the frame
+    vidAudioSeek(p);
     mVidHintUntil = mEffectTime + 1.5f;
 }
 
 void NanoMenu::vidFlash(int dir) {
-    if (!mVideoTest) return;
+    if (!mVideoTest || mVidIsStream || vidPrecacheSkip()) return;
     mVidRate = 1.0;
     double dur = vidDuration();
     double p = mVideoTest->position() + (dir > 0 ? 15.0 : -15.0);
     if (p < 0.0) p = 0.0;
     if (dur > 0.0 && p > dur - 0.05) p = dur - 0.05;
     mVideoTest->seek(p);
-    if (mVidHasAudio) vidAudioSeek(p);
+    vidAudioSeek(p);
     vidShowTransient(dir > 0 ? trDyn("Instant Advance") : trDyn("Instant Replay"), 1200.0f);
     mVidHintUntil = mEffectTime + 1.5f;
 }
 
 void NanoMenu::vidBeginning() {
-    if (!mVideoTest) return;
-    if (mVideoTest->position() > 2.0) {
+    if (!mVideoTest || vidPrecacheSkip()) return;
+    if (!mVidIsStream && mVideoTest->position() > 2.0) {
         mVidRate = 1.0; mVideoTest->seek(0.0);
+        vidAudioSeek(0.0);
         vidShowTransient(trDyn("Return to Beginning"), 1000.0f);
         mVidHintUntil = mEffectTime + 1.5f;
     } else {
@@ -3663,8 +3788,12 @@ void NanoMenu::videoTick() {
     // is translated to requestOpenCancel here; the 30s deadline forces an abort on the eventual
     // done. We NEVER join before done on this path - a wedged binder just keeps the spinner up.
     if (mVidOpenInProgress.load(std::memory_order_relaxed)) {
-        bool overDeadline = (mEffectTime - mVidOpenStartT) > 30.0f;
-        if ((mVidOpenCancelReq || overDeadline) && mVideoTest) mVideoTest->requestOpenCancel();
+        if (mVidOpenReading) mVidOpenLimitT = mEffectTime;   // it goes on for as long as the user waits
+        bool overDeadline = (mEffectTime - mVidOpenLimitT) > 30.0f;
+        if ((mVidOpenCancelReq || overDeadline) && mVideoTest) {
+            mVideoTest->requestOpenCancel();
+            mVidTsDemux.cancelOpen();
+        }
         if (mVidOpenDone.load(std::memory_order_acquire)) {
             if (mVidOpenThread.joinable()) mVidOpenThread.join();
             bool ok = mVidOpenOk.load(std::memory_order_relaxed) && !mVidOpenCancelReq && !overDeadline;
@@ -3733,12 +3862,14 @@ void NanoMenu::videoTick() {
         mVidScanPos += mVidRate * sdt;
         if (mVidScanPos <= 0.0) {              // hit the start: resume normal play
             mVidRate = 1.0; mVideoTest->seek(0.0); mVideoTest->play();
+            vidAudioSeek(0.0);
             mVidTransientUntil = 0.0f;
         } else if (dur > 0.0 && mVidScanPos >= dur - 0.05) {
             // hit the end: resume at the tail so natural EOS triggers vidOnEnded below
             mVidRate = 1.0; mVideoTest->seek(dur - 0.05); mVideoTest->play();
+            vidAudioSeek(dur - 0.05);
         } else {
-            mVideoTest->seek(mVidScanPos);
+            mVideoTest->seek(mVidScanPos, /*scan=*/true);
         }
     } else {
         mVidScanLastTick = -1.0;
@@ -3782,7 +3913,10 @@ void NanoMenu::videoTick() {
             bool audioArmable = !mVidTsAudio || (mVidTsDemux.liveAudioReady() && tsOriginReady);
             if (!mVidAudioStarted && audioArmable && mVideoTest && mVideoTest->firstFrameReady()) {
                 double org = (mVidTsAudio && tsOriginReady) ? tsAudioOrigin : mVideoTest->firstFramePts();
-                mVidAudio.armOrigin(org);   // un-mute + share the one PTS origin
+                // .avi: the audio's clock is the time in the film already, also after a Resume, where the
+                // first frame can still be the one from the start.
+                if (mVidAviMode) { org = 0.0; mVidAudio.setPrerollMute(false); }
+                else mVidAudio.armOrigin(org);   // un-mute + share the one PTS origin
                 mVidAudioStarted = true;
                 VLOGI("vidStartTogether: armed audio origin=%.3f (tsAudio=%d) at t=%.3f",
                       org, (int)(mVidTsAudio && tsOriginReady), (double)mEffectTime);
@@ -3810,15 +3944,20 @@ void NanoMenu::videoTick() {
     // and the picture "rushes" to reconcile. Instead, once the audio is genuinely playing but has fallen
     // >3s behind the picture, pull the AUDIO forward to the picture (a forward read from its just-landed
     // position is far cheaper than the original cold scan) so they realign without the picture speeding up.
-    // Cooldown so it never tight-loops; only for the separate-extractor (mp4/mkv) path.
+    // Cooldown so it never tight-loops; only for sound with an extractor of its own (mp4/mkv, and an .avi whose
+    // sound the demuxer does not decode). Sound that broke off, at a damaged part, is fetched in the same way a
+    // few times; sound that is over is not.
     if (mVidPlaying && mVidRate == 1.0 && !mVidStopped && mVidHasAudio && mVidAudioStarted
-        && !mVidTsMode && !mVidAviMode && mVidChapPreState == 0
+        && !mVidTsMode && (!mVidAviMode || mVidAviDemux.audioTrackCount() == 0) && mVidChapPreState == 0
         && mVidAudSwitchDone.load(std::memory_order_acquire)) {
         double vp = mVideoTest->position();
         double ap = mVidAudio.position();
-        if (mVidAudio.isPlaying() && ap > 0.5 && (vp - ap) > 3.0 && (mEffectTime - mVidAudioResyncT) > 6.0f) {
+        const bool over = mVidAudio.ended();
+        if (mVidAudio.isPlaying() && (mEffectTime - mVidAudioResyncT) > 6.0f
+            && nanovideo::soundRejoins(vp, ap, over, over ? mVidAudio.duration() : 0.0, mVidAudioBrokeOff)) {
             mVidAudioResyncT = mEffectTime;
-            vidAudioSeek(vp);   // realign audio up to the picture (async; the seek grace holds the picture)
+            if (over) mVidAudioBrokeOff++;
+            mVidAudio.seek(vp);   // realign audio up to the picture, which stays (async; the seek grace holds the picture)
         }
     }
 
@@ -3832,10 +3971,10 @@ void NanoMenu::videoTick() {
     }
 
     // A-B repeat: loop back to A once playback passes B.
-    if (mVidRepeat == 3 && mVidAbA >= 0.0 && mVidAbB > mVidAbA
+    if (mVidRepeat == 3 && !mVidIsStream && mVidAbA >= 0.0 && mVidAbB > mVidAbA
         && mVideoTest->position() >= mVidAbB) {
         mVideoTest->seek(mVidAbA);
-        if (mVidHasAudio) vidAudioSeek(mVidAbA);
+        vidAudioSeek(mVidAbA);
     }
 
     // End of stream: repeat / auto-advance / stop (web vidOnEnded).
@@ -3848,13 +3987,18 @@ void NanoMenu::videoTick() {
             // prev/next.
             mVidPlaying = false; mVidStopped = true; mVideoTest->pause();
             photoShowBanner(trDyn("Stream unavailable"));
+        } else if (mVideoTest->fatal() && (mVidRepeat == 1 || mVidRepeat == 2 || (mVidRepeat == 4 && mVidList.size() < 2))) {
+            // Its decoder gave up for good: repeating this same title would fail the same way for ever.
+            mVidPlaying = false; mVidStopped = true; mVideoTest->pause();
         } else if (mVidRepeat == 1 || mVidRepeat == 2 || (mVidRepeat == 4 && mVidList.empty())) {   // Repeat On / Title Repeat (a single file's Folder Repeat too)
             mVideoTest->seek(0.0); mVideoTest->play();
-            if (mVidHasAudio) { vidAudioSeek(0.0); mVidAudio.play(); }
+            vidAudioSeek(0.0);
+            if (mVidHasAudio) mVidAudio.play();
         } else if (mVidRepeat == 4) {                       // Folder Repeat: next title, wraps the list (web vidOnEnded 12361)
             vidStepTitle(1);
         } else if (mVidIdx < (int)mVidList.size() - 1) {    // auto-advance
             vidStepTitle(1);
+            mVidStepTries = (int)mVidList.size() - mVidIdx;   // to the end of the list, not round to this title again
         } else {
             mVidPlaying = false; mVidStopped = true; mVideoTest->pause();
             vidCaptureResume();   // finished at the tail -> clears the Resume bookmark
@@ -4034,32 +4178,35 @@ bool NanoMenu::renderVideoPlayer() {
     }
 
     // Layer 1b (DVB): bitmap subtitle regions (NanoDvbSub), scaled from the DVB
-    // display canvas to the screen. Decoded off-thread; drawn only once ready. The
-    // region bitmap is cached in mVidDvbTex and only re-uploaded when it changes.
+    // display canvas to the screen. Decoded off-thread; drawn only once ready. Each
+    // region on screen has its own texture (two lines are often two regions), made
+    // once when the region comes on.
     if (mVidSubCur >= 0 && mVidSubCur < (int)mVidSubTracks.size() &&
         mVidSubTracks[mVidSubCur].dvb && mVidDvb && mVidDvbReady.load()) {
         double tc = mVideoTest->position();
         const std::vector<NanoDvbSub::Region>& regions = mVidDvb->regions();
-        int dw = mVidDvb->displayWidth(), dh = mVidDvb->displayHeight();
-        if (dw < 1) dw = 720;
-        if (dh < 1) dh = 576;
-        float sx = (float)W / (float)dw, sy = (float)H / (float)dh;
+        size_t shown = 0;
         for (int ri = 0; ri < (int)regions.size(); ri++) {
             const NanoDvbSub::Region& r = regions[ri];
-            if (tc < r.startSec || tc >= r.endSec) continue;
-            if (r.w <= 0 || r.h <= 0 || (int)r.rgba.size() < r.w * r.h * 4) continue;
-            if (mVidDvbTexRegion != ri || !mVidDvbTex) {
-                if (!mVidDvbTex) glGenTextures(1, &mVidDvbTex);
-                glBindTexture(GL_TEXTURE_2D, mVidDvbTex);
+            if (tc < r.startSec) break;                    // sorted by their start
+            if (tc >= r.endSec) continue;
+            if (shown == mVidDvbTexs.size()) mVidDvbTexs.emplace_back(-1, 0u);
+            auto& slot = mVidDvbTexs[shown++];
+            if (slot.first != ri) {
+                std::vector<uint8_t> rgba;
+                r.paint(rgba);
+                if (!slot.second) glGenTextures(1, &slot.second);
+                glBindTexture(GL_TEXTURE_2D, slot.second);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, r.w, r.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, r.rgba.data());
-                mVidDvbTexRegion = ri;
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, r.w, r.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+                slot.first = ri;
             }
-            drawIconTex(mVidDvbTex, r.x * sx, r.y * sy, r.w * sx, r.h * sy, 1.0f, 1.0f, 1.0f, et);
+            const float sx = (float)W / (float)r.canvasW, sy = (float)H / (float)r.canvasH;
+            drawIconTex(slot.second, r.x * sx, r.y * sy, r.w * sx, r.h * sy, 1.0f, 1.0f, 1.0f, et);
         }
     }
 
@@ -4092,7 +4239,8 @@ bool NanoMenu::renderVideoPlayer() {
             if (mVidIdx >= 0 && mVidIdx < (int)mVidStreamList.size()) title = mVidStreamList[mVidIdx].name;
             title += trDyn("   (Live)");
         } else if (!mVidList.empty() && mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) {
-            title = mVideos[mVidList[mVidIdx]].name;
+            const int vi = mVidList[mVidIdx];
+            if (vi >= 0 && vi < (int)mVideos.size()) title = mVideos[vi].name;
         } else {
             title = mVidSoloTitle;
         }
@@ -4426,7 +4574,7 @@ static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat
 void NanoMenu::vidPanelToggle() { if (mVidCpOpen) vidPanelClose(); else vidPanelOpen(); }
 
 void NanoMenu::vidPanelOpen(bool byTouch) {
-    if (mVidCpOpen) return;
+    if (mVidCpOpen || vidPrecacheSkip()) return;
     mVidPanelTouch = byTouch;
     mVidCpOpen = true; mVidCpClosing = false; mVidSubOpen = false;
     mVidCpSel = vidCpDefault(); mVidCpSelPrev = mVidCpSel;
@@ -4470,10 +4618,11 @@ void NanoMenu::vidPanelMove(int dx, int dy) {
     for (int i = 0; i < kVidCpCount; i++) {
         if (i == mVidCpSel) continue;
         const VidCp& b = kVidCp[i];
-        int ddx = b.gx - cur.gx, ddy = b.gy - cur.gy;
+        const float ddx = b.gx - cur.gx;   // the option rows sit half a column off
+        const int ddy = b.gy - cur.gy;
         if (dx > 0 && ddx <= 0) continue; if (dx < 0 && ddx >= 0) continue;
         if (dy > 0 && ddy <= 0) continue; if (dy < 0 && ddy >= 0) continue;
-        float adx = (float)(ddx < 0 ? -ddx : ddx), ady = (float)(ddy < 0 ? -ddy : ddy);
+        float adx = ddx < 0.0f ? -ddx : ddx, ady = (float)(ddy < 0 ? -ddy : ddy);
         float along = dx ? adx : ady, perp = dx ? ady : adx;
         float d = along + perp * 3.0f;
         if (d < bestd) { bestd = d; best = i; }
@@ -4559,7 +4708,7 @@ void NanoMenu::vidSubConfirm() {
             mVidSubCur = sel - 1;
             if (mVidSubCur >= 0 && mVidSubCur < (int)mVidSubTracks.size()) {
                 const VidSubTrk& t = mVidSubTracks[mVidSubCur];
-                if (t.dvb) vidDvbSelect(t.file, t.dvbPid);   // lazy background decode
+                if (t.dvb) vidDvbSelect(t);                   // lazy background decode
                 else vidDvbFree();                            // leaving a DVB track
                 // Live line-21 captions: turn the demuxer's CEA-608 decode on for this channel
                 // (off for any non-CC track so it stops scanning user_data).
@@ -4839,7 +4988,11 @@ void NanoMenu::vidGoToActivate() {
         vidDlgInfo(trDyn("The range you can specify has been exceeded."));   // web: centred modal over the picker
         return;
     }
-    if (mVideoTest) { mVidRate = 1.0; mVideoTest->seek(target); if (mVidPlaying) mVideoTest->play(); }
+    if (mVideoTest && !mVidIsStream) {
+        mVidRate = 1.0; mVideoTest->seek(target);
+        vidAudioSeek(target);
+        if (mVidPlaying) mVideoTest->play();
+    }
     mVidGoToOpen = false; mVidHintUntil = mEffectTime + 1.5f;
 }
 void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
@@ -5174,6 +5327,14 @@ void NanoMenu::vidChapterPrecacheBegin(double resumeAt) {
     mVidPlaying = false;                        // hold real playback until previews are cached (or timeout)
 }
 
+// "Preparing chapters..." covers the player: a transport button or the panel's ends the sweep, and
+// playback starts at once where it was to start.
+bool NanoMenu::vidPrecacheSkip() {
+    if (mVidChapPreState == 0) return false;
+    mVidChapPreDeadline = 0.0;   // vidChapterPrecacheTick finishes on the next frame
+    return true;
+}
+
 // Render thread: drive the pre-cache seek sweep one step per frame. Seeks the player to each un-cached
 // chapter, lets the decoder settle briefly, grabs the frame into that chapter's texture, and moves on.
 // On the overall timeout (or once all chapters are done) it seeks back to the resume position and starts
@@ -5185,7 +5346,7 @@ void NanoMenu::vidChapterPrecacheTick() {
         if (mVideoTest) {
             mVidRate = 1.0;
             mVideoTest->seek(mVidChapPreResumeAt);
-            if (mVidHasAudio) vidAudioSeek(mVidChapPreResumeAt);
+            vidAudioSeek(mVidChapPreResumeAt);
             mVidPlaying = true;
             mVideoTest->play();
         }
@@ -5233,7 +5394,7 @@ void NanoMenu::vidJumpToChapter(int idx) {
     double t = mVidChapters[idx].t;
     mVidRate = 1.0;
     mVideoTest->seek(t);
-    if (mVidHasAudio) vidAudioSeek(t);
+    vidAudioSeek(t);
     if (mVidPlaying) mVideoTest->play();
 }
 
@@ -5271,7 +5432,7 @@ void NanoMenu::vidSceneActivate() {
     if (mVideoTest) {
         mVidRate = 1.0;
         mVideoTest->seek(t);
-        if (mVidHasAudio) vidAudioSeek(t);
+        vidAudioSeek(t);
         if (mVidPlaying) mVideoTest->play();
     }
     mVidSceneOpen = false; mVidSceneClosing = true; mVidSceneCloseStart = mEffectTime;

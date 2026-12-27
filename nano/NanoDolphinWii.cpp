@@ -109,32 +109,61 @@ bool keyValue(const std::string& line, std::string* key, std::string* value) {
 
 bool hasPrefix(const std::string& s, const char* p) { return s.compare(0, strlen(p), p) == 0; }
 
+std::string lower(std::string s) {
+    for (char& c : s) c = (char)tolower((unsigned char)c);
+    return s;
+}
+
 bool bindKey(const std::string& key) {
-    for (const char* p : {"Buttons/", "D-Pad/", "IR/", "Shake/", "Swing/", "Tilt/", "Nunchuk/", "Classic/", "Hotkeys/"})
-        if (hasPrefix(key, p)) return true;
+    const std::string k = lower(key);   // Dolphin's keys are the same in any letter case
+    for (const char* p : {"buttons/", "d-pad/", "ir/", "shake/", "swing/", "tilt/", "nunchuk/", "classic/", "hotkeys/"})
+        if (hasPrefix(k, p)) return true;
     return false;
 }
 
-// A section's lines as they are in the file: the header's index and the end (the next header).
+// A [Wiimote1] line that is the user's whatever layout the remote has: all but the binds, the extension
+// and how the remote is held, which are a layout's. The one rule for the fill (which keeps them), sameBinds
+// (which leaves them out) and restoreWiimote1 (which keeps them): the pad, Source, rumble, the motion
+// sensors, the battery and speaker settings.
+bool usersLine(const std::string& key) {
+    return !bindKey(key) && key != "Extension" && key != "Options/Sideways Wiimote" && key != "Options/Upright Wiimote";
+}
+
+// A section's lines: the header's index and the end (the next header). A file edited by hand can have the
+// section twice, or its name in another letter case: Dolphin's IniFile reads those as one section, the last
+// line of a key counting, and saves them so. The later ones' lines are joined to the first here too.
 struct Span { size_t head = std::string::npos, end = 0; };
-Span findSection(const std::vector<std::string>& lines, const std::string& section) {
+Span findSection(std::vector<std::string>* lines, const std::string& section) {
     Span s;
-    for (size_t i = 0; i < lines.size(); i++) {
+    const std::string want = lower(section);
+    std::vector<std::string> first, more, rest;   // up to the section's end, the later ones' lines, the others
+    bool in = false, joined = false;
+    for (const auto& l : *lines) {
         std::string n;
-        if (!isSection(lines[i], &n)) continue;
-        if (s.head != std::string::npos) { s.end = i; return s; }
-        if (n == section) s.head = i;
+        if (isSection(l, &n)) {
+            in = lower(n) == want;
+            if (in && s.head != std::string::npos) { joined = true; continue; }
+            if (in) s.head = first.size();
+        }
+        if (s.head == std::string::npos || (in && !joined)) first.push_back(l);
+        else (in ? more : rest).push_back(l);
     }
-    if (s.head != std::string::npos) s.end = lines.size();
+    if (s.head == std::string::npos) return s;
+    first.insert(first.end(), more.begin(), more.end());
+    s.end = first.size();
+    if (joined) {
+        first.insert(first.end(), rest.begin(), rest.end());
+        lines->swap(first);
+    }
     return s;
 }
 
 // The text as lines without their ends; *eol gets the file's line end ("\r\n" when its first line
-// has one).
+// has one). The mark some editors put before the first line (UTF-8's BOM) is no part of it, as in Dolphin.
 std::vector<std::string> toLines(const std::string& text, std::string* eol) {
     std::vector<std::string> out;
     *eol = "\n";
-    size_t from = 0;
+    size_t from = hasPrefix(text, "\xEF\xBB\xBF") ? 3 : 0;
     bool first = true;
     while (from < text.size()) {
         const size_t nl = text.find('\n', from);
@@ -155,11 +184,6 @@ std::string fromLines(const std::vector<std::string>& lines, const std::string& 
     std::string out;
     for (const auto& l : lines) out += l + eol;
     return out;
-}
-
-std::string lower(std::string s) {
-    for (char& c : s) c = (char)tolower((unsigned char)c);
-    return s;
 }
 
 bool sameValue(const std::string& a, const std::string& b) {
@@ -331,8 +355,8 @@ bool shippedHash(const Data& d, const std::string& name, const std::string& h) {
 Lines sectionLines(const std::string& text, const std::string& section) {
     Lines out;
     std::string eol;
-    const std::vector<std::string> lines = toLines(text, &eol);
-    const Span s = findSection(lines, section);
+    std::vector<std::string> lines = toLines(text, &eol);
+    const Span s = findSection(&lines, section);
     if (s.head == std::string::npos) return out;
     for (size_t i = s.head + 1; i < s.end; i++) {
         std::string k, v;
@@ -352,11 +376,10 @@ bool wiimoteBound(const std::string& iniText) {
 }
 
 bool sameBinds(const Lines& section, const Lines& profile) {
-    // The motion lines are left out: the fill and restoreWiimote1 keep the user's own (wiictl53-6), so a
-    // Wii Remote 1 still as Thimsy filled it, with a changed motion line, is still Thimsy's (review53).
+    // The user's lines are left out: the fill and restoreWiimote1 keep them (wiictl53-6), so a Wii
+    // Remote 1 still as Thimsy filled it, with a changed motion or rumble line, is still Thimsy's (review53).
     auto counted = [](const std::pair<std::string, std::string>& kv) {
-        return kv.first != "Device" && kv.first != "Source" && !kv.second.empty()
-                && kv.first.rfind("IMUAccelerometer/", 0) != 0 && kv.first.rfind("IMUGyroscope/", 0) != 0;
+        return !usersLine(kv.first) && !kv.second.empty();
     };
     std::map<std::string, std::string> a, b;
     for (const auto& kv : section)
@@ -393,7 +416,7 @@ bool fillWiimote1(std::string* text, const Profile& nunchuk, const std::string& 
     if (wiimoteBound(*text)) return false;
     std::string eol;
     std::vector<std::string> lines = toLines(*text, &eol);
-    Span s = findSection(lines, "Wiimote1");
+    Span s = findSection(&lines, "Wiimote1");
     if (s.head == std::string::npos) {
         lines.push_back("[Wiimote1]");
         s.head = lines.size() - 1;
@@ -414,8 +437,7 @@ bool fillWiimote1(std::string* text, const Profile& nunchuk, const std::string& 
         if (keyValue(lines[i], &k, &v)) {
             const std::string def = imuDefault(k);
             if (!def.empty() && v == def) continue;
-            if (bindKey(k) && v.empty()) continue;
-            if (k == "Options/Sideways Wiimote" || k == "Options/Upright Wiimote") continue;
+            if (k != "Extension" && !usersLine(k)) continue;
             if (k == "Extension" && !ext.empty()) {
                 if (v != ext) {
                     kept.push_back("Extension = " + ext);
@@ -448,50 +470,51 @@ bool fillWiimote1(std::string* text, const Profile& nunchuk, const std::string& 
     return true;
 }
 
-void restoreWiimote1(std::string* text, const Profile& nunchuk, const std::string& padName) {
+void restoreWiimote1(std::string* text, const Profile& nunchuk, const std::string& padName, const Lines& leaked,
+                     const Lines& before) {
     std::string eol;
     std::vector<std::string> lines = toLines(*text, &eol);
-    const Span s = findSection(lines, "Wiimote1");
+    const Span s = findSection(&lines, "Wiimote1");
     if (s.head == std::string::npos) return;
     std::vector<std::string> kept;
-    bool device = false;
+    std::set<std::string> has;
     for (size_t i = s.head + 1; i < s.end; i++) {
         std::string k, v;
         if (!keyValue(lines[i], &k, &v)) {
             if (!trim(lines[i]).empty()) kept.push_back(lines[i]);
             continue;
         }
-        // The pad, Source and the motion-sensor lines the fill kept (no profile has any) stay.
-        if (k == "Device" || k == "Source" || hasPrefix(k, "IMUAccelerometer/") || hasPrefix(k, "IMUGyroscope/")) {
-            kept.push_back(lines[i]);
-            device = device || k == "Device";
-        }
+        if (!usersLine(k)) continue;
+        // The game's layout brought this line (its rumble) and took the user's away.
+        if (k != "Device" && std::find(leaked.begin(), leaked.end(), std::make_pair(k, v)) != leaked.end()) continue;
+        kept.push_back(lines[i]);
+        has.insert(k);
     }
+    for (const auto& kv : before)
+        if (usersLine(kv.first) && has.insert(kv.first).second) kept.push_back(kv.first + " = " + kv.second);
+    // A line of the user's that is not there was taken out by them (rumble switched off): not added.
     for (const auto& kv : profileLines(nunchuk, padName))
-        if (kv.first != "Device" || !device) kept.push_back(kv.first + " = " + kv.second);
+        if (!usersLine(kv.first) || (kv.first == "Device" && !has.count(kv.first)))
+            kept.push_back(kv.first + " = " + kv.second);
     lines.erase(lines.begin() + (long)s.head + 1, lines.begin() + (long)s.end);
     lines.insert(lines.begin() + (long)s.head + 1, kept.begin(), kept.end());
     *text = fromLines(lines, eol);
 }
 
 bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0, const std::string& others) {
+    if (profile.empty() || gameProfile1(*text) != profile) return false;
     std::string eol;
     std::vector<std::string> lines = toLines(*text, &eol);
-    // Each line of the section that is key = want (the value compared as Dolphin reads it).
+    // Each line of the section that is key = want.
     auto drop = [&](const std::string& section, const std::string& key, const std::string& want) {
-        bool any = false;
-        const Span s = findSection(lines, section);
-        if (s.head == std::string::npos) return false;
+        const Span s = findSection(&lines, section);
+        if (s.head == std::string::npos) return;
         for (size_t i = s.end; i-- > s.head + 1;) {
             std::string k, v;
-            if (keyValue(lines[i], &k, &v) && k == key && v == want) {
-                lines.erase(lines.begin() + (long)i);
-                any = true;
-            }
+            if (keyValue(lines[i], &k, &v) && k == key && v == want) lines.erase(lines.begin() + (long)i);
         }
-        return any;
     };
-    if (profile.empty() || !drop("Controls", "WiimoteProfile1", profile)) return false;
+    drop("Controls", "WiimoteProfile1", profile);
     for (int n = 2; n <= 4; n++) {
         // Either layout: a copy Dolphin made before the game had one of its own for players 2-4 too.
         drop("Controls", "WiimoteProfile" + std::to_string(n), profile + " P" + std::to_string(n));
@@ -512,14 +535,14 @@ bool completeProfiles(std::string* text, const std::string& profile, const std::
     if (profile.empty()) return false;
     std::string eol;
     std::vector<std::string> lines = toLines(*text, &eol);
-    Span s = findSection(lines, "Controls");
+    const Span s = findSection(&lines, "Controls");
     if (s.head == std::string::npos) return false;
     bool has1 = false;
     std::set<int> has;
     for (size_t i = s.head + 1; i < s.end; i++) {
         std::string k, v;
         if (!keyValue(lines[i], &k, &v)) continue;
-        if (k == "WiimoteProfile1" && v == profile) has1 = true;
+        if (k == "WiimoteProfile1") has1 = v == profile;
         for (int n = 2; n <= 4; n++)
             if (k == "WiimoteProfile" + std::to_string(n)) has.insert(n);
     }
@@ -539,15 +562,15 @@ bool moveToOthers(std::string* text, const std::string& profile, const std::stri
     if (profile.empty() || others.empty() || others == profile) return false;
     std::string eol;
     std::vector<std::string> lines = toLines(*text, &eol);
-    const Span s = findSection(lines, "Controls");
+    const Span s = findSection(&lines, "Controls");
     if (s.head == std::string::npos) return false;
-    size_t at[5] = {};   // the lines WiimoteProfile1..4
+    size_t at[5] = {};   // the lines WiimoteProfile1..4 (the last of each counts, as in Dolphin)
     for (size_t i = s.head + 1; i < s.end; i++) {
         std::string k, v;
         if (!keyValue(lines[i], &k, &v)) continue;
         for (int n = 1; n <= 4; n++)
-            if (k == "WiimoteProfile" + std::to_string(n) && v == (n == 1 ? profile : profile + " P" + std::to_string(n)))
-                at[n] = i;
+            if (k == "WiimoteProfile" + std::to_string(n))
+                at[n] = v == (n == 1 ? profile : profile + " P" + std::to_string(n)) ? i : 0;
     }
     for (int n = 1; n <= 4; n++)
         if (!at[n]) return false;
@@ -559,14 +582,15 @@ bool moveToOthers(std::string* text, const std::string& profile, const std::stri
 
 std::string gameProfile1(const std::string& text) {
     std::string eol;
-    const std::vector<std::string> lines = toLines(text, &eol);
-    const Span s = findSection(lines, "Controls");
-    if (s.head == std::string::npos) return std::string();
+    std::vector<std::string> lines = toLines(text, &eol);
+    const Span s = findSection(&lines, "Controls");
+    std::string name;
+    if (s.head == std::string::npos) return name;
     for (size_t i = s.head + 1; i < s.end; i++) {
         std::string k, v;
-        if (keyValue(lines[i], &k, &v) && k == "WiimoteProfile1") return v;
+        if (keyValue(lines[i], &k, &v) && k == "WiimoteProfile1") name = v;
     }
-    return std::string();
+    return name;
 }
 
 std::string userProfileCopy(const std::string& text, int player) {
@@ -574,7 +598,7 @@ std::string userProfileCopy(const std::string& text, int player) {
     std::vector<std::string> lines = toLines(text, &eol);
     const std::string device = "Device = Android/" + std::to_string(player) + "/Thimsy Player " +
                                std::to_string(player);
-    const Span s = findSection(lines, "Profile");
+    const Span s = findSection(&lines, "Profile");
     if (s.head == std::string::npos) {   // no [Profile]: not a profile file; as it is
         return text;
     }
@@ -636,6 +660,16 @@ enum class Had : uint8_t {
     kUnknown,   // not written now (a card error, a folder in its place): its game files stay as they are
 };
 
+// A game's 3-letter file as it is now.
+struct GameFile {
+    std::string path, text, hash;
+    int kind = 0;           // kindOf
+    bool mine = false;      // Thimsy has a record of it (rec)
+    bool thimsys = false;   // its text is one Thimsy wrote
+    nanoowned::FileRecord rec;
+    bool written() const { return mine && stateOf(rec) == "written"; }
+};
+
 struct Run {
     const Places& p;
     Result& r;
@@ -645,8 +679,12 @@ struct Run {
     // Records not in the sidecar yet: written together (flush), not one synced rewrite of the sidecar
     // for each of the hundred-odd files. A run cut short before it loses nothing it wrote: the next one
     // knows Thimsy's files by their shipped hashes and records them again. Files about to be deleted
-    // have no such second look, so they are recorded first (disableFirst).
+    // have no such second look, so they are recorded first (removeTaken).
     std::map<std::string, nanoowned::FileRecord> pending;
+    std::vector<GameFile> taken;                         // game files to delete once that is recorded
+    // The sidecar is there and cannot be read: a file that is not there may be one the user deleted, so
+    // it is not written (but in a Dolphin installed again).
+    bool blind = false;
     // This root's folders moved by Move Emulator Files: (folder now, folder before), Root::configBefore.
     std::vector<std::pair<std::string, std::string>> moved;
     // What the profiles are in this root, by name: player 1's copy, and the worst of players 2-4's
@@ -657,6 +695,10 @@ struct Run {
 
     void load() {
         for (auto& f : nanoowned::fileRecords(p.sidecar, kOwner)) recs[f.file] = f;
+        bool usable = true;
+        if (recs.empty()) nanoowned::migrationDone(p.sidecar, kFillId, &usable);
+        blind = !usable;
+        if (blind) r.notes.push_back(p.sidecar + ": not readable; no missing file is written");
     }
     bool own(const std::string& path, nanoowned::FileRecord* out) const {
         auto it = recs.find(path);
@@ -677,7 +719,7 @@ struct Run {
         std::vector<nanoowned::FileRecord> all;
         for (const auto& kv : pending) all.push_back(kv.second);
         pending.clear();
-        if (all.empty() || nanoowned::recordFiles(p.sidecar, all)) return true;
+        if (nanoowned::recordFiles(p.sidecar, all)) return true;
         r.notes.push_back(p.sidecar + ": " + std::to_string(all.size()) + " file(s) not recorded");
         return false;
     }
@@ -724,6 +766,7 @@ struct Run {
                 r.notes.push_back(path + ": deleted by the user; not written again");
                 return Had::kGone;
             }
+            if (blind && !fresh) return Had::kUnknown;
         } else if (!readText(path, &cur)) {
             r.notes.push_back(path + ": not readable; left alone");
             return Had::kThere;
@@ -751,80 +794,139 @@ struct Run {
         return Had::kThere;
     }
 
-    // The switch is off: every game file of Thimsy's here is recorded as such, on disk, before any is
-    // deleted. Cut short in between, a file that is gone and still recorded as written would be the
-    // user's deletion to the next run, and never come back. False: not recorded (a full /data), so
-    // nothing may be deleted in this run (review58-6).
-    bool disableFirst(const std::string& dir) {
-        for (const auto& g : p.data.games) {
-            const std::string path = dir + "/" + g.id3 + ".ini";
-            nanoowned::FileRecord rec;
-            if (own(path, &rec) && stateOf(rec) == "written") record(path, "disabled", rec.sha256);
+    // False when it cannot be told (a folder or a link in its place, not readable). wantHash: the hash of
+    // what the table has for the game now ("" nothing).
+    bool look(const std::string& dir, const std::string& id3, const std::string& wantHash, bool fresh, GameFile* f) const {
+        f->path = dir + "/" + id3 + ".ini";
+        f->mine = own(f->path, &f->rec) && !(fresh && stateOf(f->rec) != "disabled");
+        f->kind = kindOf(f->path);
+        if (f->kind >= 2 || (f->kind == 1 && !readText(f->path, &f->text))) return false;
+        if (f->kind == 0) return true;
+        f->hash = nanoowned::sha256Hex(normalized(f->text, std::string()));
+        f->thimsys = f->hash == wantHash || (f->mine && f->rec.sha256 == f->hash) ||
+                     shippedHash(p.data, "GameSettings/" + id3 + ".ini", f->hash);
+        return true;
+    }
+
+    // Thimsy's game file to be deleted (removeTaken), the user's left; state: "disabled" (written again when
+    // it is wanted again) or "deleted".
+    void take(const GameFile& f, const std::string& state) {
+        const bool there = f.kind == 1 && f.thimsys;
+        if (!there && !f.written()) return;
+        record(f.path, f.kind == 0 ? "deleted" : state, there ? f.hash : f.rec.sha256);
+        if (there) taken.push_back(f);
+    }
+
+    // The records first, all in one write, then the deletions: a file gone whose record still says "written"
+    // is one the user deleted, for good, also after a run cut short in between.
+    void removeTaken() {
+        const bool recorded = flush();
+        for (const auto& f : taken) {
+            if (!recorded && f.written()) {
+                r.notes.push_back(f.path + ": not recorded; left as it is until the next run");
+                continue;
+            }
+            const int err = nanora::raRemoveFileIf(f.path, [&](const std::string& now) { return now == f.text; });
+            if (err && err != ENOENT) {
+                r.notes.push_back(f.path + ": could not be deleted (" + std::to_string(err) + ")");
+                continue;
+            }
+            r.removed.push_back(f.path);
         }
-        return flush();
+        taken.clear();
     }
 
     // A game's 3-letter file, by what its profile is in this root.
     void game(const std::string& dir, const Game& g, Had had, bool fresh) {
-        const std::string path = dir + "/" + g.id3 + ".ini";
         const std::string want = gameText(g);
         const std::string wantHash = nanoowned::sha256Hex(want);
-        const std::string name = "GameSettings/" + g.id3 + ".ini";
-        nanoowned::FileRecord rec;
-        const bool mine = own(path, &rec) && !(fresh && stateOf(rec) != "disabled");
-        const int kind = kindOf(path);
-        if (kind >= 2) return;
-        std::string cur;
-        if (kind == 1 && !readText(path, &cur)) return;
-        const std::string h = kind == 1 ? nanoowned::sha256Hex(normalized(cur, std::string())) : std::string();
-        const bool thimsys = kind == 1 && (h == wantHash || (mine && rec.sha256 == h) || shippedHash(p.data, name, h));
-        auto drop = [&](const std::string& state) {
-            if (kind == 1 && thimsys) {
-                const int err = nanora::raRemoveFileIf(path, [&](const std::string& now) { return now == cur; });
-                if (err && err != ENOENT) {
-                    r.notes.push_back(path + ": could not be deleted (" + std::to_string(err) + ")");
-                    return;
-                }
-                r.removed.push_back(path);
-            }
-            if ((kind == 1 && thimsys) || (mine && stateOf(rec) == "written")) record(path, state, wantHash);
-        };
-        if (!p.gameLayouts) { drop("disabled"); return; }    // the switch is off: Thimsy's files go
-        if (had == Had::kGone) { drop("deleted"); return; }  // its profile is gone: so is the file
-        if (had == Had::kUnknown) return;                     // not known now: as it is, until a later run
-        if (kind == 0) {
-            if (mine && stateOf(rec) == "deleted") return;
-            if (mine && stateOf(rec) == "written") {
-                record(path, "deleted", rec.sha256);
-                r.notes.push_back(path + ": deleted by the user; not written again");
+        GameFile f;
+        if (!look(dir, g.id3, wantHash, fresh, &f)) return;
+        if (!p.gameLayouts) { take(f, "disabled"); return; }    // the switch is off: Thimsy's files go
+        if (had == Had::kGone) { take(f, "deleted"); return; }  // its profile is gone: so is the file
+        if (had == Had::kUnknown) return;                        // not known now: as it is, until a later run
+        if (f.kind == 0) {
+            if (f.mine && stateOf(f.rec) == "deleted") return;
+            if (f.written()) {
+                record(f.path, "deleted", f.rec.sha256);
+                r.notes.push_back(f.path + ": deleted by the user; not written again");
                 return;
             }
-        } else if (!thimsys) {
-            r.notes.push_back(path + ": the user's own; " + g.id3 + " left as it is");
+            if (blind && !fresh) return;
+        } else if (!f.thimsys) {
+            r.notes.push_back(f.path + ": the user's own; " + g.id3 + " left as it is");
             return;
-        } else if (h == wantHash) {
-            if (!mine || stateOf(rec) != "written" || rec.sha256 != h) record(path, "written", h);
+        } else if (f.hash == wantHash) {
+            if (!f.written() || f.rec.sha256 != f.hash) record(f.path, "written", f.hash);
             return;
         }
-        const int err = nanora::raReplaceFile(path, want, [&](bool exists, const std::string& now) {
-            return !exists ? kind == 0 : now == cur;
+        const int err = nanora::raReplaceFile(f.path, want, [&](bool exists, const std::string& now) {
+            return !exists ? f.kind == 0 : now == f.text;
         });
         if (err) {
-            r.notes.push_back(path + ": could not be written (" + std::to_string(err) + ")");
+            r.notes.push_back(f.path + ": could not be written (" + std::to_string(err) + ")");
             return;
         }
-        record(path, "written", wantHash);
-        r.written.push_back(path);
+        record(f.path, "written", wantHash);
+        r.written.push_back(f.path);
+    }
+
+    // The files Thimsy wrote for games this version of the table has no layout for (taken out of it, or on
+    // Wii Remote 1 now): nothing but their records names them, and the old layout would stay for good.
+    // "disabled", so a later table that has the game again writes its file again.
+    void retired(const std::string& dir) {
+        std::vector<std::string> ids;
+        for (const auto& kv : recs) {
+            std::string path = kv.first;   // <dir>/<ID3>.ini, or the same in the folder before a move
+            for (const auto& m : moved)
+                if (m.first == dir && path.compare(0, m.second.size() + 1, m.second + "/") == 0)
+                    path = dir + path.substr(m.second.size());
+            if (path.size() != dir.size() + 8 || path.compare(0, dir.size() + 1, dir + "/") != 0 ||
+                path.compare(path.size() - 4, 4, ".ini") != 0 || stateOf(kv.second) != "written")
+                continue;
+            const std::string id3 = path.substr(dir.size() + 1, 3);
+            const Game* g = gameFor(id3);
+            if (!g || g->profile == "default") ids.push_back(id3);
+        }
+        for (const auto& id3 : ids) {
+            GameFile f;
+            if (look(dir, id3, std::string(), false, &f)) take(f, "disabled");
+        }
+    }
+
+    // Whether an earlier version of the table gave the game this profile (its file is in the history);
+    // *sidevice0 gets what it said of the GameCube pad, *others the layout it had for players 2-4 ("" the
+    // same). One of their own first: dropCopiedLines takes the lines of a copy from before it too.
+    bool shippedBefore(const std::string& id3, const std::string& profile, int* sidevice0, std::string* others) const {
+        std::vector<std::string> rest;
+        for (const auto& pr : p.data.profiles)
+            if (pr.name != profile) rest.push_back(pr.name);
+        rest.push_back(std::string());
+        Game g;
+        g.id3 = id3;
+        g.profile = profile;
+        for (const auto& o : rest) {
+            g.others = o;
+            for (int device : {-1, 0}) {
+                g.sidevice0 = device;
+                if (!shippedHash(p.data, "GameSettings/" + id3 + ".ini", nanoowned::sha256Hex(gameText(g)))) continue;
+                *sidevice0 = device;
+                *others = o;
+                return true;
+            }
+        }
+        return false;
     }
 
     // What a game's profiles are in this root: the worse of the copies it names, its profile's player 1
     // and its others' (or its profile's) players 2-4 (a file may name them only while all are there). A
     // copy no game names (Co-Star's player 1) counts for none (review58-7).
-    static Had gameHad(const Hads& had, const Game& g) {
+    static Had gameHad(const Hads& had, const std::string& profile, const std::string& others) {
         Had worst = Had::kThere;
         const std::pair<const std::map<std::string, Had>*, std::string> named[] = {
-            {&had.first, g.profile}, {&had.rest, g.others.empty() ? g.profile : g.others}};
+            {&had.first, profile}, {&had.rest, others.empty() ? profile : others}};
         for (const auto& [map, name] : named) {
+            if (name.empty()) continue;
             auto it = map->find(name);
             const Had h = it == map->end() ? Had::kUnknown : it->second;
             if (h == Had::kGone) return h;
@@ -853,13 +955,25 @@ struct Run {
         closedir(d);
         std::sort(names.begin(), names.end());
         for (const auto& n : names) {
-            const Game* g = gameFor(n.substr(0, 3));
-            if (!g || g->profile == "default") continue;
-            const Had h = gameHad(had, *g);
-            const bool gone = h == Had::kGone;
+            const std::string id3 = n.substr(0, 3);
+            const Game* g = gameFor(id3);
+            std::string profile = g && g->profile != "default" ? g->profile : std::string();
+            std::string others = g ? g->others : std::string();
+            int sidevice0 = g ? g->sidevice0 : -1;
+            const std::string shippedAs = "GameSettings/" + id3 + ".ini";
+            if (profile.empty() && (p.gameLayouts || std::none_of(p.data.history.begin(), p.data.history.end(),
+                                                                  [&](const Shipped& s) { return s.name == shippedAs; })))
+                continue;
             const std::string path = dir + "/" + n;
             std::string cur;
             if (kindOf(path) != 1 || !readText(path, &cur)) continue;
+            if (!p.gameLayouts) {
+                // The switch takes back a copy of the layout an earlier version gave the game too.
+                const std::string named = gameProfile1(cur);
+                if (!named.empty() && named != profile && shippedBefore(id3, named, &sidevice0, &others)) profile = named;
+            }
+            const Had h = gameHad(had, profile, others);
+            const bool gone = h == Had::kGone;
             std::string t = cur;
             if (p.gameLayouts && !gone) {
                 // The invariant in a user's own file too (section 15.3): a file naming only
@@ -868,7 +982,7 @@ struct Run {
                 if (h != Had::kThere) continue;
                 // Or all three name player 1's layout, as Thimsy wrote them before the game had one of
                 // its own for players 2-4: that one now.
-                if (!moveToOthers(&t, g->profile, g->others) && !completeProfiles(&t, g->profile, g->others)) continue;
+                if (!moveToOthers(&t, profile, others) && !completeProfiles(&t, profile, others)) continue;
                 const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
                     return exists && now == cur;
                 });
@@ -877,12 +991,11 @@ struct Run {
                     continue;
                 }
                 r.written.push_back(path);
-                r.notes.push_back(path + ": WiimoteProfile2-4 set (" +
-                                  (g->others.empty() ? g->profile : g->others) +
+                r.notes.push_back(path + ": WiimoteProfile2-4 set (" + (others.empty() ? profile : others) +
                                   " P2-P4); remotes 2-4 are not left empty");
                 continue;
             }
-            if (!dropCopiedLines(&t, g->profile, g->sidevice0, g->others)) continue;
+            if (!dropCopiedLines(&t, profile, sidevice0, others)) continue;
             const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
                 return exists && now == cur;
             });
@@ -891,20 +1004,21 @@ struct Run {
                 continue;
             }
             r.written.push_back(path);
-            r.notes.push_back(path + ": Dolphin's copy of " + g->profile + " taken out (" +
+            r.notes.push_back(path + ": Dolphin's copy of " + profile + " taken out (" +
                               (gone ? "the profile is gone" : "Wii Layouts is off") + ")");
         }
     }
 
     // Wii Remote 1's record: its lines (but the pad and Source) as they are now, its state ("written":
     // Thimsy's; "user": the user's from now on) and the profile a launch watches for ("" none).
-    void remember(const std::string& key, const Lines& section, const std::string& state, const std::string& launch) {
+    static bool inRecord(const std::string& k) { return k != "Device" && k != "Source" && k != "state" && k != "launch"; }
+    bool remember(const std::string& key, const Lines& section, const std::string& state, const std::string& launch) {
         nanoowned::FileRecord w;
         w.file = key;
         w.owner = kOwner;
         std::string lines;
         for (const auto& kv : section) {
-            if (kv.first == "Device" || kv.first == "Source" || kv.first == "state" || kv.first == "launch") continue;
+            if (!inRecord(kv.first)) continue;
             w.keys.push_back(kv.first);
             w.values[kv.first] = kv.second;
             lines += kv.first + " = " + kv.second + "\n";
@@ -914,7 +1028,19 @@ struct Run {
         // The record's hash (the sidecar keeps only hashed records): of the lines.
         w.sha256 = nanoowned::sha256Hex(lines);
         put(w);
-        flush();   // before the fill's migration id: a recorded fill always has its lines
+        if (flush()) return true;   // before the fill's migration id: a recorded fill always has its lines
+        r.notes.push_back(key + ": not recorded");
+        return false;
+    }
+    // Whether the record of a Thimsy layout says this already: the lines (the user's too: a leak takes them
+    // away, and they come back from here) and the watch.
+    static bool remembered(const nanoowned::FileRecord& rec, const Lines& section, const std::string& launch) {
+        std::map<std::string, std::string> now;
+        for (const auto& kv : section)
+            if (inRecord(kv.first)) now[kv.first] = kv.second;
+        now["state"] = "written";
+        if (!launch.empty()) now["launch"] = launch;
+        return now == rec.values;
     }
     static Lines recorded(const nanoowned::FileRecord& rec) {
         Lines out;
@@ -1052,8 +1178,9 @@ struct Run {
                               std::to_string(changed.size()) + " file(s)");
     }
 
-    // Wii Remote 1: the fill once; then, while it is Thimsy's, the leak repair, a later version of the
-    // layout, and the launch's watch.
+    // Wii Remote 1: the fill once, and again when the whole file is gone (Dolphin would make it anew, with
+    // no Wii button bound); then, while it is Thimsy's, the leak repair, a later version of the layout, and
+    // the launch's watch.
     void wiimote1(const std::string& config, bool fresh) {
         const Profile* nunchuk = p.data.profile(kDefaultProfile);
         if (!nunchuk) return;
@@ -1064,7 +1191,7 @@ struct Run {
         std::string text;
         const int kind = kindOf(path);
         if (kind >= 2 || (kind == 1 && !readText(path, &text))) return;
-        if (fresh || !nanoowned::migrationDone(p.sidecar, id)) {
+        if (fresh || kind == 0 || !nanoowned::migrationDone(p.sidecar, id)) {
             std::string t = text;
             bool filled = false;
             if (kind == 1 && sameBinds(sectionLines(text, "Wiimote1"), body)) {
@@ -1083,7 +1210,8 @@ struct Run {
                     filled = true;
                 }   // else the user's binds: never filled, never repaired
             }
-            if (filled) remember(key, sectionLines(t, "Wiimote1"), "written", launchProfile());
+            // Not recorded: not done either. The next run finds the layout there and records both.
+            if (filled && !remember(key, sectionLines(t, "Wiimote1"), "written", launchProfile())) return;
             nanoowned::recordMigration(p.sidecar, id, filled ? std::vector<std::string>{path} : std::vector<std::string>{});
             return;
         }
@@ -1099,7 +1227,7 @@ struct Run {
             // Thimsy's layout as it is now.
         } else if (leaked && sameBinds(now, profileLines(*leaked, pad))) {
             // The leak: Dolphin's settings, opened during the game Nano launched, saved its profile here.
-            restoreWiimote1(&t, *nunchuk, pad);
+            restoreWiimote1(&t, *nunchuk, pad, profileLines(*leaked, pad), recorded(rec));
             why = "Wii Remote 1 had " + watched + "'s binds (saved by Dolphin during a game); Thimsy Nunchuk put back";
         } else if (sameBinds(now, recorded(rec))) {
             // As Thimsy wrote it, an earlier version of the layout: the current one.
@@ -1125,7 +1253,25 @@ struct Run {
         }
         // The watch: set for a launch of a table game, cleared by any other run (a leak is repaired once).
         const std::string next = launchProfile();
-        if (t != text || next != watched) remember(key, sectionLines(t, "Wiimote1"), "written", next);
+        const Lines last = sectionLines(t, "Wiimote1");
+        if (!remembered(rec, last, next)) remember(key, last, "written", next);
+    }
+
+    // A launch while Dolphin still has a process (cached after the last game): WiimoteNew.ini waits, but
+    // the watch is Thimsy's own record and moves to this game, or a leak during it would read as the
+    // user's choice for good. Not while Wii Remote 1 holds anything but Thimsy's layout: that may be the
+    // earlier game's leak, still to be put back.
+    void watchLaunch(const std::string& config) {
+        const std::string next = launchProfile();
+        const Profile* nunchuk = p.data.profile(kDefaultProfile);
+        if (next.empty() || !nunchuk) return;
+        const std::string path = config + "/WiimoteNew.ini";
+        const std::string key = path + "#Wiimote1";
+        nanoowned::FileRecord rec;
+        std::string text;
+        if (!own(key, &rec) || stateOf(rec) != "written" || kindOf(path) != 1 || !readText(path, &text)) return;
+        const Lines now = sectionLines(text, "Wiimote1");
+        if (sameBinds(now, profileLines(*nunchuk, pad)) && !remembered(rec, now, next)) remember(key, now, "written", next);
     }
 };
 
@@ -1139,9 +1285,9 @@ Result run(const Places& p) {
     }
     // While Dolphin has a process (a cached one too) only the files it reads and never writes: the
     // profiles and the 3-letter game files.
-    const bool running = p.running.count(kPackage) > 0;
+    const bool running = p.running.count(kPackage) + p.running.count(kPackageMmjr) > 0;
     if (running) r.ran = Ran::kRunning;
-    Run run{p, r, p.padName, {}, {}, {}, {}};
+    Run run{p, r, p.padName, {}, {}, {}, {}, false, {}};
     run.load();
     for (const auto& pr : p.data.profiles)
         for (int n = 1; n <= 4; n++)
@@ -1191,20 +1337,18 @@ Result run(const Places& p) {
             if (gerr) {
                 r.notes.push_back(root.gameSettings + ": could not be made (" + std::to_string(gerr) + ")");
             } else if (gsThere || p.gameLayouts) {
-                if (!p.gameLayouts && !run.disableFirst(root.gameSettings)) {
-                    r.notes.push_back(root.gameSettings + ": switched off, but not recorded; nothing deleted");
-                } else {
-                    for (const auto& g : p.data.games) {
-                        if (g.profile == "default") continue;
-                        run.game(root.gameSettings, g, Run::gameHad(had, g), fresh);
-                    }
-                    run.flush();
-                    if (!running) run.copies(root.gameSettings, had);
+                for (const auto& g : p.data.games) {
+                    if (g.profile == "default") continue;
+                    run.game(root.gameSettings, g, Run::gameHad(had, g.profile, g.others), fresh);
                 }
+                run.retired(root.gameSettings);
+                run.removeTaken();
+                if (!running) run.copies(root.gameSettings, had);
             }
         }
         if (!running) run.slots56(root);
-        if (!running) run.wiimote1(root.config, fresh);
+        if (running) run.watchLaunch(root.config);
+        else run.wiimote1(root.config, fresh);
     }
     return r;
 }

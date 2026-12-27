@@ -87,6 +87,8 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::Accelerometer: return "Accelerometer";
     case Cap::SlideSwitch: return "SlideSwitch";
     case Cap::DisplayColour: return "DisplayColour";
+    case Cap::DisplayGains: return "DisplayGains";
+    case Cap::DcDimming: return "DcDimming";
     case Cap::MonitorModes: return "MonitorModes";
     case Cap::MirrorMode: return "MirrorMode";
     case Cap::NetworkShares: return "NetworkShares";
@@ -126,6 +128,8 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::ControlCenter: return "ControlCenter";
     case Cap::AppOrientation: return "AppOrientation";
     case Cap::WirelessDebugging: return "WirelessDebugging";
+    case Cap::Wifi: return "Wifi";
+    case Cap::Bluetooth: return "Bluetooth";
     case Cap::Count: return "";
     }
     return "";

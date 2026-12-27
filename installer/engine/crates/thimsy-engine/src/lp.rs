@@ -1,6 +1,11 @@
 //! Raw (non-sparse) Android `super` images (liblp metadata), edited in place,
 //! possibly as a region inside a larger file such as a PAC. A port of
 //! `scripts/lptool.py`.
+//!
+//! `job` gives this only official firmware whose sha256 is the catalog's,
+//! as a working copy, and keeps the result only if its sha256 is the
+//! package's reference. So layouts Android's own tools never write
+//! (partitions that overlap, slots that differ) aren't looked for here.
 
 use crate::util::{self, CHUNK};
 use anyhow::{bail, Context, Result};

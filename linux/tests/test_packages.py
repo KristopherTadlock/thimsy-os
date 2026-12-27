@@ -22,6 +22,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 from pathlib import Path
 
 LINUX = Path(__file__).resolve().parent.parent
@@ -36,8 +37,6 @@ import pin_hashes  # noqa: E402
 
 E3_PACKAGES = ["libthimsy", "thimsy-nano", "thimsy-data", "thimsy-session", "thimsy-padd",
                "thimsy-fonts", "thimsy-gpu-pack", "retroarch", "ppsspp", "scummvm"]
-HAVE_ASSETS = (REPO / "ASSETS.md").is_file() and (REPO / "nano" / "Android.bp").is_file() \
-    and (REPO / "tools" / "nano-tree" / "nanotree" / "androidbp.py").is_file()
 
 
 def load(path: Path, name: str):
@@ -66,6 +65,19 @@ def hard_coded_build_dir(mk: Path) -> list:
             if "buildroot-build" in line.split("#", 1)[0]]
 
 
+# The packages that still wait for a hash or a commit. Take a name out when it is pinned; a new
+# package comes with its hashes.
+PENDING = {"libretro-" + core for core in """
+    a5200 bluemsx bsnes doublecherrygb fake08 fbneo fceumm flycast gearcoleco genesis-plus-gx gpsp
+    mame2003-plus mamearcade mednafen-lynx mednafen-ngp mednafen-pce-fast mednafen-psx-hw
+    mednafen-saturn mednafen-vb mednafen-wswan melondsds mesen mgba mupen64plus-next opera
+    pcsx-rearmed picodrive prosystem sameboy snes9x stella swanstation yabasanshiro""".split()} | set("""
+    flycast glslang lzma-sdk mupen64plus ppsspp retroarch retroarch-assets
+    retroarch-joypad-autoconfig scummvm spirv-cross syncthing thimsy-ffmpeg thimsy-fonts
+    thimsy-gptokeyb thimsy-gptokeyb2 thimsy-portmaster thimsy-sdl2-image thimsy-sdl2-mixer
+    thimsy-sdl2-ttf thimsy-ziparchive""".split())
+
+
 class CommittedRecipes(unittest.TestCase):
     """The real tree."""
 
@@ -76,6 +88,9 @@ class CommittedRecipes(unittest.TestCase):
     def test_lint_has_no_errors(self):
         self.assertEqual(self.report.errors, [])
 
+    def test_nothing_new_is_pending(self):
+        self.assertEqual({p.split(":")[0] for p in self.report.pending} - PENDING, set())
+
     def test_every_package_has_a_recipe(self):
         dirs = [d.name for d in lp.package_dirs(LINUX)]
         for name in E3_PACKAGES:
@@ -84,19 +99,17 @@ class CommittedRecipes(unittest.TestCase):
             self.assertTrue((d / (d.name + ".mk")).is_file(), d.name)
         self.assertEqual(len([d for d in dirs if d.startswith("libretro-")]), 33)
 
-    def test_cores_are_reported_pending_not_passing(self):
-        # Decision I10: until mods/retroarch-cores.src.lock exists, every core is pending.
-        if (REPO / "mods" / "retroarch-cores.src.lock").is_file():
-            self.skipTest("the source lock exists; the cores are checked against it")
-        joined = "\n".join(self.report.pending)
-        self.assertIn("retroarch-cores.src.lock does not exist yet", joined)
-        # Every core but the Linux-pinned ones, which wait on their own line (CU-PARITY03-4).
-        self.assertIn("%d cores" % (33 - len(lp.LINUX_PINNED_CORES)), joined)
-        self.assertIn("libretro-melondsds: _VERSION is TODO (Linux-pinned, CU-PARITY03-4)", joined)
-        code, _, _ = quiet(lp.main, ["-q", "--strict"])
-        self.assertEqual(code, 1)
-        code, _, _ = quiet(lp.main, ["-q"])
-        self.assertEqual(code, 0)
+    def test_the_source_lock_is_read(self):
+        # Without it every core would only be pending (ScratchLint has that case).
+        self.assertGreater(len(lp.read_src_lock(REPO / "mods" / "retroarch-cores.src.lock")), 25)
+        self.assertNotIn("does not exist yet", "\n".join(self.report.pending))
+
+    def test_strict_fails_on_pending(self):
+        report = lp.Report()
+        report.wait("x")
+        with unittest.mock.patch.object(lp, "lint", return_value=report):
+            self.assertEqual(quiet(lp.main, ["-q"])[0], 0)
+            self.assertEqual(quiet(lp.main, ["-q", "--strict"])[0], 1)
 
     def test_core_versions_are_todo_or_full_commits(self):
         for d in lp.package_dirs(LINUX):
@@ -108,8 +121,6 @@ class CommittedRecipes(unittest.TestCase):
         # RetroArch and PPSSPP from mods/10-update-emulators.sh, ScummVM from mods/added-apps.txt.
         upd = REPO / "mods" / "10-update-emulators.sh"
         apps = REPO / "mods" / "added-apps.txt"
-        if not upd.is_file() or not apps.is_file():
-            self.skipTest("mods/ is not in this tree")
         text = upd.read_text(encoding="utf-8")
         ra = re.search(r'"RetroArch ([0-9.]+)\|', text).group(1)
         pp = re.search(r'"PPSSPP ([0-9.]+)\|', text).group(1)
@@ -159,10 +170,7 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn({"PostShader1": "UpscaleSharpBilinear"}, [r.get("values") for r in rule])
 
     def test_core_repositories_match_core_sources(self):
-        script = REPO / "scripts" / "core_sources.py"
-        if not script.is_file():
-            self.skipTest("scripts/core_sources.py is not in this tree")
-        cs = load(script, "core_sources_for_test")
+        cs = load(REPO / "scripts" / "core_sources.py", "core_sources_for_test")
         recipes = {}
         for d in lp.package_dirs(LINUX):
             if d.name.startswith("libretro-"):
@@ -341,7 +349,7 @@ class CommittedRecipes(unittest.TestCase):
         # patches folder, a regular file, never a path out of it.
         self.assertIn("[0-9][0-9][0-9][0-9]-[a-z0-9]*.sh", mk)
         self.assertIn("*[!a-z0-9_-]*", mk)
-        self.assertIn("yabasanshiro2-$(THIMSY_GIT_SHA).tar.gz", mk)
+        self.assertIn("yabasanshiro2-$(THIMSY_GIT_SHA).tar.gz", v["YABASANSHIRO2_EXTRA_DOWNLOADS"])
         # The fork tarball is an extra download, so legal-info saves it as
         # corresponding source; build.sh writes the hash file, so the pinned
         # lines live in extra-downloads.hash and there is no .hash here.
@@ -901,7 +909,7 @@ class CommittedRecipes(unittest.TestCase):
     def test_no_recipe_names_the_out_of_source_folder_without_asking_for_it(self):
         # Buildroot's cmake-package builds in $(@D) unless <PKG>_SUPPORTS_IN_SOURCE_BUILD = NO;
         # only then is there a $(@D)/buildroot-build. $(<PKG>_BUILDDIR) names the folder either way.
-        self.assertEqual([e for mk in sorted((LINUX / "package").glob("*/*.mk"))
+        self.assertEqual([e for mk in sorted(LINUX.glob("package/*/*.mk")) + sorted(LINUX.glob("gpl/package/*/*.mk"))
                           for e in hard_coded_build_dir(mk)], [])
 
     def test_tag_pins_name_their_tag(self):
@@ -1168,6 +1176,41 @@ class ScratchLint(unittest.TestCase):
         self.assertIn("THIMSY_BAR_LICENSE_FILES is not set", errors)
         self.assertIn("FOO_SITE is not THIMSY_BAR_...", errors)
 
+    def test_a_variable_set_twice_is_an_error(self):
+        # make takes the last value; the lint and the tests of the real recipes read the first.
+        self.add("thimsy-bar", mk=self.MK.format(name="thimsy-bar", P="THIMSY_BAR").replace(
+            "$(eval", "THIMSY_BAR_SITE = http://example.net\nTHIMSY_BAR_LICENSE_FILES += NOTICE\n\n$(eval"))
+        self.assertEqual(self.lint().errors, ["package/thimsy-bar/thimsy-bar.mk:12: THIMSY_BAR_SITE is set a second "
+                                              "time; make takes this value, not the first"])
+        # The branches of an ifeq are apart.
+        self.add("thimsy-bar", mk=self.MK.format(name="thimsy-bar", P="THIMSY_BAR").replace(
+            "$(eval", "ifeq ($(BR2_X),y)\nTHIMSY_BAR_CONF_OPTS = a\nelse\nTHIMSY_BAR_CONF_OPTS = b\nendif\n\n$(eval"))
+        self.assertEqual(self.lint().errors, [])
+
+    def test_a_recipe_without_a_menu_entry_is_an_error(self):
+        for base in ("package", "gpl/package"):
+            self.write("linux/%s/thimsy-bar/thimsy-bar.mk" % base, self.MK.format(name="thimsy-bar", P="THIMSY_BAR"))
+        self.assertEqual(self.lint().errors, [
+            "%s/thimsy-bar/thimsy-bar.mk: no Config.in beside it, so no menu has the package" % base
+            for base in ("package", "gpl/package")])
+
+    def test_a_file_outside_the_package_is_an_error(self):
+        self.add("thimsy-bar", mk=self.MK.format(name="thimsy-bar", P="THIMSY_BAR").replace(
+            "= COPYING", "= COPYING ../../etc/passwd"),
+            hash_text="sha256  %s  bar-1.0.tar.gz\nsha256  %s  ../../x\n# sha256  <hash>  /etc/hostname\n"
+                      % ("0" * 64, "1" * 64))
+        errors = "\n".join(self.lint().errors)
+        self.assertIn("thimsy-bar.mk: licence file ../../etc/passwd is outside the source", errors)
+        self.assertIn("thimsy-bar.hash:2: ../../x is outside the package's folders", errors)
+        self.assertIn("thimsy-bar.hash: /etc/hostname is outside the package's folders", errors)
+
+    def test_two_hashes_for_one_file_are_an_error(self):
+        line = "sha256  %s  bar-1.0.tar.gz\n"
+        self.add("thimsy-bar", hash_text=line % ("0" * 64) + line % ("0" * 64) + "md5  %s  bar-1.0.tar.gz\n" % ("2" * 32))
+        self.assertEqual(self.lint().errors, [])
+        self.add("thimsy-bar", hash_text=line % ("0" * 64) + line % ("1" * 64))
+        self.assertIn("thimsy-bar.hash:2: a second, different sha256 for bar-1.0.tar.gz", "\n".join(self.lint().errors))
+
     def test_a_name_buildroot_sets_itself_is_an_error(self):
         # thimsy-fonts and retroarch-joypad-autoconfig kept their install folder in <PKG>_DIR, which
         # Buildroot sets to the build folder: both installed under it and the first build stopped.
@@ -1339,7 +1382,27 @@ class ScratchLint(unittest.TestCase):
         self.add("libretro-snes9x", mk=self.core_mk("TODO"), hash_text=None)
         rep = self.lint()
         self.assertEqual(rep.errors, [])
-        self.assertIn("1 cores have no commit: snes9x", "\n".join(rep.pending))
+        self.assertIn("mods/retroarch-cores.src.lock does not exist yet (decision I10): 1 cores have no commit: "
+                      "snes9x", rep.pending)
+
+    def test_a_source_lock_it_cannot_read_is_an_error(self):
+        self.add("libretro-snes9x", mk=self.core_mk("TODO"), hash_text=None)
+        line = "snes9x  https://github.com/libretro/snes9x  %s  s@0\n"
+        for text, why in ((line % ("a" * 40) + line % ("b" * 40), ":2: a second line for snes9x"),
+                          ("snes9x  %s\n" % ("a" * 40), ":1: not '<core> <repository> <commit> ...'")):
+            self.write("mods/retroarch-cores.src.lock", text)
+            self.assertIn("mods/retroarch-cores.src.lock" + why, self.lint().errors)
+            code, _, err = quiet(lp.sync_cores, self.linux, self.dir)
+            self.assertEqual(code, 1)
+            self.assertIn(why, err)
+
+    def test_sync_cores_reads_any_spacing(self):
+        full = "a" * 40
+        self.write("mods/retroarch-cores.src.lock", "snes9x  https://github.com/libretro/snes9x  %s  s@0\n" % full)
+        self.add("libretro-snes9x", mk=self.core_mk("TODO").replace("_VERSION = TODO", "_VERSION\t:=TODO"), hash_text=None)
+        self.assertEqual(quiet(lp.sync_cores, self.linux, self.dir)[0], 0)
+        self.assertIn("\nLIBRETRO_SNES9X_VERSION = %s\n" % full,
+                      (self.linux / "package/libretro-snes9x/libretro-snes9x.mk").read_text(encoding="utf-8"))
 
     def test_core_against_source_lock(self):
         full = "a" * 40
@@ -1359,6 +1422,32 @@ class ScratchLint(unittest.TestCase):
         errors = "\n".join(self.lint().errors)
         self.assertIn("is not the source lock's", errors)
         self.assertIn("but the source lock says", errors)
+
+    def test_a_github_site_asks_for_the_recipes_version(self):
+        # The download is named after _VERSION, so nothing later sees that it holds another commit.
+        full = "a" * 40
+        self.write("mods/retroarch-cores.src.lock", "snes9x  https://github.com/libretro/snes9x  %s  s@0\n" % full)
+        line = "sha256  %s  libretro-snes9x-%s.tar.gz\n" % ("1" * 64, full)
+        for ref, wrong in (("$(LIBRETRO_SNES9X_VERSION)", False), ("v$(LIBRETRO_SNES9X_VERSION)", False),
+                           ("b" * 40, True), ("$(LIBRETRO_MGBA_VERSION)", True)):
+            with self.subTest(ref):
+                self.add("libretro-snes9x", mk=self.core_mk(full, "$(call github,libretro,snes9x,%s)" % ref),
+                         hash_text=line)
+                self.assertEqual(self.lint().errors, [
+                    "package/libretro-snes9x/libretro-snes9x.mk: _SITE's $(call github,...) must ask for "
+                    "$(LIBRETRO_SNES9X_VERSION), the version the download is named after"] if wrong else [])
+
+    def test_a_check_package_that_fails_is_an_error(self):
+        for body, want in (
+                ("", []),
+                ("print('package/x/x.mk:3: bad'); sys.exit(1)", ["check-package: package/x/x.mk:3: bad"]),
+                ("sys.exit(3)", ["check-package: exit status 3: it said nothing"]),
+                ("print('it broke'); sys.exit(1)", ["check-package: exit status 1: it broke"])):
+            with self.subTest(body):
+                self.write("br/utils/check-package", "import sys\n%s\n" % body)
+                rep = lp.Report()
+                lp.check_package_tool(rep, self.linux, self.dir / "br")
+                self.assertEqual(rep.errors, want)
 
     def test_short_commit_in_lock_is_pending(self):
         self.write("mods/retroarch-cores.src.lock",
@@ -1489,7 +1578,6 @@ class ScratchLint(unittest.TestCase):
         self.assertIn("core snes9x has no line", "\n".join(self.lint().errors))
 
 
-@unittest.skipUnless(HAVE_ASSETS, "ASSETS.md, nano/Android.bp or tools/nano-tree are not in this tree")
 class PinHashes(unittest.TestCase):
     """linux/tools/pin_hashes.py fills the hash files' placeholders from a download (W40-A4)."""
 
@@ -1630,6 +1718,14 @@ class PinHashes(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 pin_hashes.main(["--dl", str(self.dl), "--config", "x"])
 
+    def test_an_unknown_package_is_an_error(self):
+        self.package("thimsy-foo", "sha256  %s  a\n" % ("0" * 64))
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = pin_hashes.main(["--linux", str(self.linux), "--dl", str(self.dl), "--check",
+                                  "--package", "thimsy-foo", "--package", "thimsy-fooo"])
+        self.assertEqual(rc, 2)
+        self.assertIn("no package thimsy-fooo", err.getvalue())
+
     def test_check_finds_a_mismatch_and_dry_run_writes_nothing(self):
         h = self.package("thimsy-foo", "sha256  %s  foo-1.0.tar.gz\n# sha256  <hash>  COPYING\n"
                          % ("0" * 64))
@@ -1640,6 +1736,20 @@ class PinHashes(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("foo-1.0.tar.gz does not match", out)
         self.assertEqual(h.read_text(encoding="utf-8"), before)
+
+    def test_check_names_the_files_it_did_not_find(self):
+        self.package("thimsy-foo", "sha256  %s  foo-1.0.tar.gz\n" % ("0" * 64))
+        rc, out = self.run_tool("--check")
+        self.assertEqual(rc, 0)
+        self.assertIn("thimsy-foo.hash: not checked, no file here: foo-1.0.tar.gz", out)
+        self.assertNotIn("not checked", self.run_tool()[1])
+
+    def test_a_placeholder_outside_the_folders_is_not_read(self):
+        h = self.package("thimsy-foo", "# sha256  <hash>  ../secret\n")
+        self.write("build/secret", "x")
+        (self.build / "thimsy-foo-1.0").mkdir()
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertEqual(h.read_text(encoding="utf-8"), "# sha256  <hash>  ../secret\n")
 
 
 class AssetAllowlist(unittest.TestCase):
@@ -1694,6 +1804,13 @@ class AssetAllowlist(unittest.TestCase):
                      "nano_xmb/controllers/svg/x.svg", "nano_xmb/daijishou/apf.json"):
             ok, why = self.allow.decide(path)
             self.assertTrue(ok, (path, why))
+
+    def test_the_projects_own_quake_picture_ships(self):
+        # keep-sha256: at a denied original's path, exactly this project's picture passes.
+        rel = "nano_esde_themes/colorful-simplified-es-de/_inc/systems/images/quake.webp"
+        ok, why = self.allow.decide(rel, REPO / "mods/console-pictures/images/quake.webp")
+        self.assertTrue(ok, why)
+        self.assertFalse(self.allow.decide(rel, REPO / "ASSETS.md")[0])
 
     def test_anything_else_ships(self):
         # Everything committed ships (OA-64 A45), files ASSETS.md does not list included.
@@ -1847,22 +1964,41 @@ class AssetAllowlist(unittest.TestCase):
         self.assertIn("LICENSE.fbneo.txt", tables)
         self.assertTrue(self.allow.decide("nano_xmb/buttonmap/arcade/fbneo.tsv")[0])
 
+    def test_build_sh_checks_the_button_maps_files(self):
+        """A lost or empty drawing, pad table or arcade table stops the build, as scripts/build.sh does for
+        Android's image: HEAD's checker, on the filtered assets, before they are packed."""
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        call = ('  "$PY" -I "$assets/theme-src/scripts/check_buttonmap_assets.py" --arcade "$assets/nano-assets-$SHA" ||\n'
+                '    die 1 ')
+        self.assertEqual(build.count(call), 1)
+        at = build.index(call)
+        # Its folder is unpacked from HEAD, with the arcade tables the checker compares with.
+        took = re.search(r'archive -o "\$assets/theme-src\.tar" HEAD((?:[^\n\\]|\\\n)*)\n', build).group(1)
+        self.assertIn("scripts/check_buttonmap_assets.py mods/buttonmap-arcade", took)
+        self.assertLess(build.index('assets_allowlist.py" filter'), at)
+        self.assertLess(at, build.index('rm -rf "$assets/export" "$assets/theme-src"'))
+        self.assertLess(at, build.index('gzip -9n >"$SRC/nano-assets-$SHA.tar.gz"'))
+
     def test_source_tarball_carries_the_licence_texts(self):
         """gfix2: thimsy-data's source tarball, which legal-info saves, carries the repository's
-        ATTRIBUTION.md and NOTICE (at HEAD), and LICENSE_FILES names them there."""
+        ATTRIBUTION.md, NOTICE and the texts of mods/licenses (at HEAD), and LICENSE_FILES names them there."""
+        texts = ["ATTRIBUTION.md", "NOTICE"] + sorted(
+            "mods/licenses/" + p.name for p in (REPO / "mods/licenses").iterdir())
+        self.assertIn("mods/licenses/FontAwesome-OFL.txt", texts)
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         filt = build.index("assets_allowlist.py\" filter")
         pack = build.index('gzip -9n >"$SRC/nano-assets-$SHA.tar.gz"')
-        self.assertIn('for f in ATTRIBUTION.md NOTICE; do', build)
+        self.assertIn('for f in ATTRIBUTION.md NOTICE mods/licenses/', build)
         self.assertLess(build.index('git -C "$REPO" show "HEAD:$f"'), filt)
         call = build[filt:pack]
-        for f in ("ATTRIBUTION.md", "NOTICE"):
-            self.assertIn('--licence "$assets/licences/%s"' % f, call)
+        for f in texts:
+            self.assertIn(f, build)
+            self.assertIn('--licence "$assets/licences/%s"' % Path(f).name, call)
             self.assertTrue((REPO / f).is_file(), f)
         mk = lp.Recipe(LINUX / "package/thimsy-data/thimsy-data.mk").vars
         files = mk["THIMSY_DATA_LICENSE_FILES"].split()
-        for f in ("ATTRIBUTION.md", "NOTICE"):
-            self.assertIn(aa.LICENCES + "/" + f, files)
+        for f in texts:
+            self.assertIn(aa.LICENCES + "/" + Path(f).name, files)
 
         tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
         self.addCleanup(shutil.rmtree, str(tmp), True)
@@ -1874,15 +2010,15 @@ class AssetAllowlist(unittest.TestCase):
                                      "nano_xmb/fonts/fontawesome-webfont.ttf"] + theme + arcade)
         lic = tmp / "licences"
         lic.mkdir()
-        for f in ("ATTRIBUTION.md", "NOTICE"):
-            (lic / f).write_bytes((REPO / f).read_bytes())
+        for f in texts:
+            (lic / Path(f).name).write_bytes((REPO / f).read_bytes())
         filtered = tmp / "filtered"
         code, _, err = quiet(aa.main, ["filter", "--list", str(self.list_path),
-                                       "--licence", str(lic / "ATTRIBUTION.md"),
-                                       "--licence", str(lic / "NOTICE"), str(src), str(filtered)])
+                                       *[a for f in texts for a in ("--licence", str(lic / Path(f).name))],
+                                       str(src), str(filtered)])
         self.assertEqual(code, 0, err)
-        for f in ("ATTRIBUTION.md", "NOTICE"):
-            self.assertEqual((filtered / aa.LICENCES / f).read_bytes(), (REPO / f).read_bytes())
+        for f in texts:
+            self.assertEqual((filtered / aa.LICENCES / Path(f).name).read_bytes(), (REPO / f).read_bytes())
         # Buildroot's legal-info copies each LICENSE_FILES entry from the extracted source.
         for f in files:
             if not f.startswith(".thimsy-barlow/"):   # copied in at post-extract
@@ -1979,8 +2115,11 @@ class AllowlistParsing(unittest.TestCase):
                      ("deny", "nano_xmb/fonts/akrobat-*.ttf"),
                      ("keep", "nano_xmb/audio/boot.mp3"), ("keep", "gammaos-nano/i18n/*.json")):
             self.assertIn(want, got)
-        self.assertNotIn(("deny", "nano_xmb/fonts/foo-regular.ttf"), got)
-        self.assertNotIn(("deny", "nano_xmb/fonts/rodin-regular.ttf"), got)
+        # Nothing else is denied, whatever its verdict (every file not denied ships).
+        theme = "nano_esde_themes/colorful-simplified-es-de/_inc/"
+        self.assertEqual({p for action, p in got if action == "deny"},
+                         {theme + "fonts/Gilroy-Bold.ttf", theme + "fonts/Gilroy-*.ttf", theme + "fonts/Akrobat-*.ttf",
+                          theme + "systems/images/quake.webp", "nano_xmb/fonts/akrobat-*.ttf"})
         self.assertFalse(any("logo.img" in p for _, p in got))
         self.assertFalse(any("old/x.png" in p for _, p in got))
         self.assertIn("/system/etc/res/charger.png (ASSETS.md:19 KEEP)", unmapped)
@@ -1994,6 +2133,46 @@ class AllowlistParsing(unittest.TestCase):
         self.assertEqual(aa.expand("a_{x,y}_0..2.png"),
                          ["a_x_0.png", "a_x_1.png", "a_x_2.png", "a_y_0.png", "a_y_1.png", "a_y_2.png"])
         self.assertEqual(aa.expand("i_008..010"), ["i_008", "i_009", "i_010"])
+
+    def test_a_file_denied_since_the_last_install_goes(self):
+        tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        (tmp / "src").mkdir()
+        for name in ("a.ttf", "b.ttf"):
+            (tmp / "src" / name).write_text(name, encoding="utf-8")
+        for text, want in (("keep\t*\tx\n", ["a.ttf", "b.ttf"]), ("keep\t*\tx\ndeny\ta.ttf\ty\n", ["b.ttf"])):
+            (tmp / "list").write_text(text, encoding="utf-8")
+            code, _, err = quiet(aa.main, ["install", "--list", str(tmp / "list"), str(tmp / "src"), str(tmp / "d")])
+            self.assertEqual((code, sorted(p.name for p in (tmp / "d").iterdir())), (0, want), err)
+
+    def test_no_assets_is_an_error(self):
+        """A SRC that is missing or empty must stop the build, not make an image without Nano's assets."""
+        tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        (tmp / "list").write_text("keep\t**/*\tx\n", encoding="utf-8")
+        (tmp / "empty" / ".thimsy-licences").mkdir(parents=True)
+        (tmp / "empty" / ".thimsy-licences" / "NOTICE").write_text("x", encoding="utf-8")
+        for cmd in ("install", "filter"):
+            for src in ("missing", "empty"):
+                code, _, err = quiet(aa.main, [cmd, "--list", str(tmp / "list"), str(tmp / src),
+                                               str(tmp / (cmd + src))])
+                self.assertEqual(code, 1, (cmd, src))
+                self.assertIn("no assets in", err)
+
+    def test_buildroots_own_files_stay_out_of_the_image(self):
+        """SRC is the package's build folder: Buildroot keeps its stamps there and, while the install
+        runs, .files-list.before, a list of the whole image with times and inode numbers."""
+        tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        (tmp / "list").write_text("keep\t**/*\tx\n", encoding="utf-8")
+        for name in (".stamp_built", ".files-list.before", ".files-list.txt", "nano_xmb/a.png", "theme/.keep"):
+            p = tmp / "src" / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(name, encoding="utf-8")
+        code, _, err = quiet(aa.main, ["install", "--list", str(tmp / "list"), str(tmp / "src"), str(tmp / "d")])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(p.relative_to(tmp / "d").as_posix() for p in (tmp / "d").rglob("*") if p.is_file()),
+                         ["nano_xmb/a.png", "theme/.keep"])
 
     def test_install_refuses_symlinks(self):
         tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
@@ -2032,7 +2211,8 @@ class GpuPack(unittest.TestCase):
             os.symlink("libEGL.so.1.0.0", str(self.target / "usr/lib/libEGL.so.1"))
             self.links = True
         except (OSError, NotImplementedError):
-            pass
+            if os.name != "nt":   # Windows makes them for administrators only
+                raise
 
     def run_pack(self, *args):
         return quiet(self.gp.main, ["--target", str(self.target), "--work", str(self.dir / "work")] + list(args))
@@ -2172,8 +2352,10 @@ class GpuPack(unittest.TestCase):
             self.gp.subprocess.run = orig
         self.assertEqual(code, 0, err)
         self.assertEqual(len(calls), 2)
-        self.assertIn("-T1700000000", calls[0])
-        self.assertIn("--all-root", calls[0])
+        for call, driver in zip(calls, ("panfrost", "swrast")):
+            self.assertIn("-T1700000000", call)
+            self.assertIn("--all-root", call)
+            self.assertEqual(Path(call[-1]), self.dir / "work" / ("gpu-" + driver))
         self.assertTrue((self.dir / "images/gpu-swrast.erofs").is_file())
 
 
@@ -2437,6 +2619,13 @@ class Joey64Package(unittest.TestCase):
         self.assertEqual(e.needed, ["libSDL2-2.0.so.0", "libc.so.6"])
         self.assertEqual(e.version_needs, [("libc.so.6", "GLIBC_2.17"), ("libc.so.6", "GLIBC_2.40")])
 
+    def test_a_library_cut_short_fails(self):
+        whole = elf64v(["libc.so.6"], [("libc.so.6", "GLIBC_2.17")])
+        self.put(self.tree / "lib/core/mupen64plus_next_libretro.so", whole[:100])
+        code, _, err = self.run_check()
+        self.assertEqual(code, 2)
+        self.assertIn("cut short", err)
+
     def test_a_newer_glibc_version_fails(self):
         # The tarball built against a newer glibc than the image's: refused at install, not at the first start.
         self.put(self.tree / "lib/core/mupen64plus_next_libretro.so",
@@ -2446,6 +2635,25 @@ class Joey64Package(unittest.TestCase):
         self.assertIn("lib/core/mupen64plus_next_libretro.so needs GLIBC_2.41 (from libc.so.6), newer than the "
                       "target's C library (GLIBC_2.40)", err)
         self.assertNotIn("GLIBC_PRIVATE", err)
+
+    def test_a_newer_cxx_library_fails(self):
+        self.put(self.target / "usr/lib/libstdc++.so.6",
+                 elf64v(["libc.so.6"], defs=["libstdc++.so.6", "GLIBCXX_3.4", "GLIBCXX_3.4.9", "GLIBCXX_3.4.32",
+                                             "CXXABI_1.3.14", "CXXABI_TM_1"]))
+        lib = self.tree / "lib/native/libskiko.so"
+        self.put(lib, elf64v(["libstdc++.so.6"], [("libstdc++.so.6", "GLIBCXX_3.4.9"),
+                                                  ("libstdc++.so.6", "CXXABI_1.3.14"),
+                                                  ("libstdc++.so.6", "CXXABI_TM_1")]))
+        self.assertEqual(self.run_check()[0], 0)
+        self.put(lib, elf64v(["libstdc++.so.6"], [("libstdc++.so.6", "GLIBCXX_3.4.33")]))
+        code, _, err = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("lib/native/libskiko.so needs GLIBCXX_3.4.33 (from libstdc++.so.6), newer than the image's "
+                      "C++ library (GLIBCXX_3.4.32)", err)
+        self.assertEqual(err.count("GLIBCXX_3.4.33"), 1)   # one fault, one line
+        # A libstdc++ the tree brings itself counts too.
+        self.put(self.tree / "lib/native/libstdc++.so.6", elf64v([], defs=["GLIBCXX_3.4.33"]))
+        self.assertEqual(self.run_check()[0], 0)
 
     def test_a_missing_library_fails(self):
         self.put(self.tree / "lib/native/libvosk.so", elf64v(["libc.so.6", "libatomic.so.1"]))
@@ -2548,8 +2756,8 @@ class Joey64Package(unittest.TestCase):
         # Executable in git (100755), as every launch script.
         out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-s", "linux/package/joey64/joey64-run"],
                              capture_output=True, text=True)
-        if out.returncode == 0 and out.stdout:
-            self.assertTrue(out.stdout.startswith("100755"), out.stdout)
+        if (REPO / ".git").exists():   # not in an archive of the tree
+            self.assertEqual((out.returncode, out.stdout[:6]), (0, "100755"), out.stderr)
 
 
 class BtPack(unittest.TestCase):
@@ -2586,6 +2794,16 @@ class BtPack(unittest.TestCase):
         self.assertEqual(bt_pack.elf_needed(str(self.target / "usr/libexec/bluetooth/bluetoothd")),
                          ["libdbus-1.so.3", "libglib-2.0.so.0"])
         self.assertEqual(bt_pack.elf_needed(str(self.target / "etc/bluetooth/main.conf")), [])
+
+    def test_a_program_cut_short_stops_the_pack(self):
+        # Its libraries are not known: one it needs could leave the root unseen.
+        p = self.target / "usr/bin/other-program"
+        whole = elf64(["libdbus-1.so.3"])
+        for size in (100, len(whole) - 20):
+            p.write_bytes(whole[:size])
+            code, _, err = self.run_pack()
+            self.assertEqual(code, 1, err)
+            self.assertIn("cut short", err)
 
     def test_moves_bluez_dbus_and_d35(self):
         code, out, err = self.run_pack()
@@ -2806,6 +3024,7 @@ class BtPack(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("-T1700000000", calls[0])
         self.assertIn("--all-root", calls[0])
+        self.assertEqual(Path(calls[0][-1]), self.work / "bluetooth")
         self.assertTrue((self.dir / "images/bluetooth.erofs").is_file())
 
     @unittest.skipIf(SH is None, "no POSIX shell found")
@@ -2871,11 +3090,11 @@ class Fragments(unittest.TestCase):
                     "BR2_PACKAGE_EXFATPROGS=y", "BR2_PACKAGE_E2FSPROGS=y",
                     'BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THIMSY_PATH)/board/common/'
                     'busybox.fragment"'):
-            self.assertIn(sym, text)
+            self.assertIn(sym, text.splitlines())
         bb = (LINUX / "board" / "common" / "busybox.fragment").read_text(encoding="utf-8")
         for opt in ("CONFIG_IP=y", "CONFIG_UDHCPC=y", "CONFIG_NTPD=y", "CONFIG_FEATURE_FLOAT_SLEEP=y",
                     "CONFIG_DD=y", "CONFIG_OD=y", "CONFIG_DESKTOP=y", "CONFIG_CHOWN=y"):
-            self.assertIn(opt, bb)
+            self.assertIn(opt, bb.splitlines())
 
     def test_rk3566_overlay_and_family(self):
         text = (LINUX / "configs" / "thimsy_rk3566_hw_defconfig").read_text(encoding="utf-8")
@@ -2886,25 +3105,31 @@ class Fragments(unittest.TestCase):
         self.assertIn("--family=qemu-aarch64-virt", qemu)
 
 
+def markers(pkg):
+    """The features/<name> markers a recipe's post-install hooks install: a marker only a comment, or a
+    define no hook runs, names is none."""
+    mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+    hooks = re.findall(r"(?m)^%s_POST_INSTALL_TARGET_HOOKS \+= (\w+)$" % lp.prefix_of(pkg), mk)
+    return [name for hook in hooks
+            for body in re.findall(r"(?ms)^define %s\n(.*?)^endef$" % hook, mk)
+            for name in re.findall(r"(?m)^\ttouch \$\(TARGET_DIR\)/usr/share/thimsy/features/(\S+)$", body)]
+
+
 class Parity12Markers(unittest.TestCase):
     """parity-12: thimsy-nano installs the monitor-modes marker (MonitorModes.cpp
     is Nano's); the charging-sounds marker ships with charging.wav in the overlay
     (test_sounds.py)."""
 
     def test_thimsy_nano_installs_monitor_modes(self):
-        mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
-        self.assertIn("THIMSY_NANO_MONITOR_MODES_MARKER", mk)
-        self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/monitor-modes", mk)
-        self.assertIn("THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_MONITOR_MODES_MARKER", mk)
+        self.assertIn("monitor-modes", markers("thimsy-nano"))
 
 
 class Parity13Markers(unittest.TestCase):
     """parity-13: thimsy-nano installs the stay-awake and touch-viz markers."""
 
     def test_thimsy_nano_installs_developer_options_markers(self):
-        mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
-        self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/stay-awake", mk)
-        self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/touch-viz", mk)
+        self.assertIn("stay-awake", markers("thimsy-nano"))
+        self.assertIn("touch-viz", markers("thimsy-nano"))
 
 
 class Parity14Markers(unittest.TestCase):
@@ -2912,9 +3137,7 @@ class Parity14Markers(unittest.TestCase):
     module ships), and rk3566's kernel fragment has the NCM function."""
 
     def test_session_installs_the_marker(self):
-        mk = (LINUX / "package/thimsy-session/thimsy-session.mk").read_text(encoding="utf-8")
-        self.assertIn("usr/share/thimsy/features/usb-debugging", mk)
-        self.assertIn("THIMSY_SESSION_POST_INSTALL_TARGET_HOOKS", mk)
+        self.assertIn("usb-debugging", markers("thimsy-session"))
 
     def test_ncm_in_the_rk3566_fragment_and_pinned(self):
         frag = (LINUX / "board/rk3566/linux.d/usb-debug.fragment").read_text(encoding="utf-8")

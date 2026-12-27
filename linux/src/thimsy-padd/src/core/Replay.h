@@ -19,9 +19,12 @@
 //                                       sysfs device is uinput's; path=: its real sysfs path, which
 //                                       decides that (isUinputPath: /devices/virtual/input/ is
 //                                       uinput, /devices/virtual/misc/uhid/ a Bluetooth LE pad);
-//                                       late=1: not there at start, it comes with a plug line
+//                                       late=1: not there at start, it comes with a plug line.
+//                                       A LABEL names one node
 //   set KEY=VALUE                       a store value before the daemon starts (Merge Controllers
-//                                       off: set persist.gammaos.gamepad.merge_external=0)
+//                                       off: set persist.gammaos.gamepad.merge_external=0). Devices to
+//                                       Capture is read as a node comes, here or at its plug; the
+//                                       daemon's scan at a change of it is the daemon's own
 //   profiles DIR                        the hotkey profiles' folder (relative to the trace's
 //                                       directory), read at each launch as the daemon reads its two
 //                                       folders; none: the router's built-in fallback profile
@@ -42,9 +45,11 @@
 //   <ms> set KEY=VALUE                  any store key (persist.gammaos.hotkeys.*, ...); VALUE may be empty
 //                                       Each of these four applies every setting again, as a store
 //                                       change wakes the daemon.
-//   <ms> sync LABEL [CODE...] [ABS_CODE=VALUE...]   the node's whole state (after SYN_DROPPED)
+//   <ms> sync LABEL [CODE...] [ABS_CODE=VALUE...]   the node's state after SYN_DROPPED: the
+//                                       keys down, and the axes that moved
 //   <ms> gone LABEL                     the node went away (unplugged, or its read failed)
-//   <ms> plug LABEL                     a late node comes (hot-plug): an external pad is placed
+//   <ms> plug LABEL                     a late node comes, at rest, for the first time or again after its
+//                                       gone: one of the handheld's own is bound, an external pad placed
 //   <ms> assign LABEL N                 Nano's External Controllers sub-section gives the external pad
 //                                       player N (0: Automatic): the request in sys.thimsy.padd.assign, as Nano
 //                                       writes it (thimsy/padd_protocol.h), and the settings applied

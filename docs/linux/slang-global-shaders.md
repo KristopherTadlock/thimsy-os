@@ -11,7 +11,7 @@ Date: 2026-11-30, revised the same day after review, and again for the owner's P
 - **How.** One compiler, `thimsy-shaderc`, turns a preset into a cached **bundle**: GLSL ES source per pass, plus a manifest that says how to bind and size everything. SPIR-V exists only inside the compiler, so no device needs Vulkan. The runners on both builds only draw what the bundle says.
 - **Where the shared code lives.** `nano/shaderc/` (the compiler), `nano/shade/ShadeBundle.h` (the bundle parser), `nano/shade/ShadeChainPlan.h` (the per-frame plan: pass sizes, formats, history and feedback, uniform values), the GL runner itself in `nano/shade/gl/` where Android can compile it (5.6), and the compile launch policy in `nano/shade/` with only spawning behind `nanoplat` (4.10). The target precedence and the per-preset override file are in `nano/shade/GlobalShaderModel.h`, and the Parameters sub-menu is in shared Nano (9.9). The pixel-grid detector and its planning maths go in `nano/shade/PixelGrid.h` (7.3). Each build keeps only its import and hand-back: the overlay hook on Linux, RenderEngine on Android.
 - **Phases.** Linux SL1 to SL4 at the first Linux build (Linux v1, OA-70 and OA-74); the Parameters sub-menu comes in SL3. Android SA0 to SA3 in the AOSP windows after it. Android's Apply To, Shape and Sharpen Pixels rows, and surface presets on native pixels, are already written (ad08f59, OA-78), ahead of SA1. Section 13.
-- **Status.** Design (OA-74). SL1 written, uncompiled (CU-SHADERC, 2026-12-08); SL2 written, uncompiled (CU-SHADE-CHAIN, 2026-12-08); SL3's shared launch policy written and tested in the cloud (`nano/shade/ShadeCompile.h`, CU-W40-D6-1, 2026-12-11), as are thimsy-session's runner (the `ShaderCompile` module, CU-W40-D6-2, 2026-12-11) and Nano's wiring (the moments, the spawn, the roots, `Cap::CustomShaders`, the row's status, CU-W40-D6-3, 2026-12-11), and the override file per preset with tests 12.7 and 12.8 and the Custom Shader row's target info (CU-W40-D6-4, 2026-12-18; CU-GROUP-W40-3 and -9, 2026-12-22): host tests only, not on a device. Left of SL3: `--panel` (still passed as 0). SL4 and Android's SA phases not written.
+- **Status.** Design (OA-74). SL1 written (CU-SHADERC, 2026-12-08), its tests that need no glslang run on GitHub; SL2 written, uncompiled (CU-SHADE-CHAIN, 2026-12-08); SL3's shared launch policy written and tested in the cloud (`nano/shade/ShadeCompile.h`, CU-W40-D6-1, 2026-12-11), as are thimsy-session's runner (the `ShaderCompile` module, CU-W40-D6-2, 2026-12-11) and Nano's wiring (the moments, the spawn, the roots, `Cap::CustomShaders`, the row's status, CU-W40-D6-3, 2026-12-11), and the override file per preset with tests 12.7 and 12.8 and the Custom Shader row's target info (CU-W40-D6-4, 2026-12-18; CU-GROUP-W40-3 and -9, 2026-12-22): host tests only, not on a device. Left of SL3: `--panel` (still passed as 0). SL4 and Android's SA phases not written.
 
 **Decisions the owner is asked to make** (section 17, each with a recommendation):
 - Q1: ship Android's composition and surface runners together;
@@ -127,15 +127,15 @@ The format is chosen by extension, case-insensitively, as RetroArch does (`video
 
 **`#reference`.**
 - References are followed to depth 16, as RetroArch's `SHADER_MAX_REFERENCE_DEPTH` allows; the depth limit also guards against cycles.
-- Only the root file may define `shaders`.
-- Override files apply in post-order, so the file the user picked wins.
+- A file may have several `#reference` lines. The first leads to the root, the preset with the passes; only the root may define `shaders`. The later ones bring parameter values and texture paths only: they may name a file of any extension (often `.params`), and one that is not there is left out with a warning.
+- Override files apply in post-order: a file wins over the files it references, a later `#reference` over an earlier one, and the file the user picked over all.
 - A relative path resolves against the directory of the file that holds the `#reference` line.
 
 **Wildcards (`$...$`)** follow RetroArch's rule: a path is replaced only when it contains `$`, and the replaced path is used only if it exists. v1 substitutes:
 
 | Wildcard | Value in v1 |
 |---|---|
-| `$PRESET-DIR$` | the preset's directory |
+| `$PRESET-DIR$` | the name of the preset's folder |
 | `$PRESET$` | the preset's name |
 | `$VID-DRV$` | `glcore` |
 | `$VID-DRV-SHADER-EXT$` | `slang` |
@@ -343,7 +343,7 @@ A path that resolves outside them is refused with `parse_fail`, reason `<path>: 
 | `Rotation` | uint | `rotation` | 0, because every chain runs in the picture's logical orientation (`GS:145-155`) |
 | `OriginalAspect` | float | `original-aspect` | `Original` width / height |
 | `OriginalAspectRotated` | float | `original-aspect-rotated` | The same as `OriginalAspect`, because `Rotation` is 0 |
-| `OriginalFPS` | float | `original-fps` | The game's measured present rate, a 1 s average, with 60 until measured *(unverified that games' rates measure stably)* |
+| `OriginalFPS` | float | `original-fps` | The game's measured present rate, a 1 s average, with 60 until measured; a gap of a second or more (the Quick Menu, sleep) is left out of it *(unverified that games' rates measure stably)* |
 | `FrameTimeDelta` | uint | `frame-time-delta` | Microseconds between the game's last two presents |
 | `TotalSubFrames`, `CurrentSubFrame` | uint | `subframes` | 1 and 1 |
 | `Original`, `OriginalSize` | sampler2D, vec4 | `original` | The input (3.4) |
@@ -397,7 +397,7 @@ The bind table records the vec2 form, so the runner sets two components.
 | a format that is colour-renderable and filterable, for `mipmap_input` on that input (for example a 32-bit float target without `OES_texture_float_linear`) | `glGenerateMipmap` raises `INVALID_OPERATION` | no mipmaps for that input: plain linear (or nearest, by the row above) |
 | rendering to an integer format | — | none: `compile_fail` |
 
-  Integer formats are never filterable in GLES, so a preset that asks for linear filtering of an integer target gets nearest, as on any GL driver.
+  Integer formats are never filterable in GLES, so a pass that asks for linear filtering of an integer input gets nearest for that input, as on any GL driver. Its own target's format changes nothing about how it reads its inputs.
 
 #### 4.5.4 LUTs
 
@@ -416,6 +416,8 @@ The bind table records the vec2 form, so the runner sets two components.
 | More than 64 passes | `parse_fail`, as RetroArch's `GFX_MAX_SHADERS` 64 (`RA: gfx/video_shader_parse.h`:30); today's Vulkan chain also allows 64 (`RE:filters/GammaVulkanShaderChain.cpp:121-250`) |
 | More than 64 LUTs | `parse_fail`, as `GFX_MAX_TEXTURES` 64 (`video_shader_parse.h`:34) |
 | `OriginalHistory` deeper than 32 | `parse_fail`. RetroArch allows 128 (`GFX_MAX_FRAME_HISTORY`, `video_shader_parse.h`:42); 32 keeps the ring inside the memory budget, and no preset in the corpus is known to go deeper *(unverified; the corpus compile, 12.2, lists any that do)* |
+| More than 2048 inputs (`bind` lines) over all passes, a shader file or a manifest over 1 MB, or a bundle over 64 MB | `compile_fail`, naming which. They are the runner's own limits (`ShadeBundle.h`'s `SB_MAX_BINDS`, `SB_MAX_SOURCE_BYTES` and `SB_MAX_BUNDLE_BYTES`), so shaderc never publishes a bundle the runner then refuses. shaderc names every declared member of both stages, used or not, so presets of dozens of passes with hundreds of parameters can go over *(unverified; the corpus compile, 12.2, lists any that do)* |
+| A LUT wider or higher than the GPU's largest texture | the runner refuses the preset as `unsupported`, naming the LUT and both sizes; it would read black with no word of why |
 | A chain bigger than the device's memory budget | the runner refuses it with `passes:<n>` (7.6) |
 
 These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, history 16; `SHADE:include/thimsy/shade_core.h`:215-218).
@@ -460,16 +462,17 @@ These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, hi
 
 **Writing.**
 - shaderc writes the bundle into `<cache>/<key>.tmp-<pid>/`, then renames it to `<cache>/<key>/`. The rename makes the bundle appear atomically; a runner never sees a partial bundle.
-- **A concurrent compile of the same preset.** If the rename fails with `EEXIST` or `ENOTEMPTY`, another shaderc has already published the same key, which by construction holds the same bundle. shaderc treats that as success and deletes its temporary directory.
+- **A concurrent compile of the same preset.** If the rename fails with `EEXIST` or `ENOTEMPTY`, another shaderc has already published the same key, which by construction holds the same bundle. shaderc treats that as success and deletes its temporary directory. A bundle there that is not whole (below) is replaced instead.
 - shaderc writes `.shader_param_meta` and `.shader_target` **first**, before compiling anything, as `GS:236` plans for the meta. So the Parameters sub-menu's rows show even while a long compile runs.
 
 **The key.** The cache directory name is the first 32 hex digits (128 bits) of `sha256(shaderc version, bundle format number, flags, the canonical path and contents of every file read)`. 32 digits keep the published property inside Android's 92-byte property value limit (4.11). The key includes paths, because includes, `#reference` and wildcards resolve against them and the bundle's `source` and `deps` lines name them. So **two presets at different paths never share a bundle,** even with identical contents. That costs a little cache space and keeps the key simple.
 
 **Finding a bundle without hashing.** Hashing every file on each check is slow on SD cards. So:
 - the cache keeps an **index**, `<cache>/index/<first 32 hex digits of sha256 of the preset's canonical path>`, a one-line file naming the preset's current key. shaderc rewrites it by atomic rename after each publish;
-- a bundle carries `deps`, one line per file read: path, size, mtime in nanoseconds, and ctime in nanoseconds;
+- a bundle carries `deps`, one line per file read: path, size, mtime in nanoseconds, and ctime in nanoseconds. A path that was looked for and not there (a later `#reference`, an optional include, a wildcard's path) has a line with three zeros: the bundle is reused while nothing is there, and shaderc runs again once a file is;
 - the launcher (4.10) looks up the index, then reuses the bundle when every `deps` line still matches. On any change it reruns shaderc, which hashes the contents.
-- **Coarse timestamps.** FAT keeps mtime to 2 s, so an edit within 2 s of the compile could keep the same size and mtime. As git does for its index, a `deps` line whose mtime is within 2 s of the bundle's own creation time counts as unproven, and the launcher reruns shaderc for it (a rerun whose hash matches only rewrites `deps`). *As written (CU-W40-D6-1): the time compared is the `deps` file's own mtime, which that rerun renews, so the next look reuses the bundle.*
+- **Coarse timestamps.** FAT keeps mtime to 2 s, so an edit within 2 s of the compile could keep the same size and mtime. As git does for its index, a `deps` line whose mtime is within 2 s of the bundle's own creation time counts as unproven, and the launcher reruns shaderc for it (a rerun whose hash matches only rewrites `deps`). *As written (CU-W40-D6-1): the time compared is the `deps` file's own mtime, which that rerun renews, so the next look reuses the bundle.* A file dated later than those 2 s (a PC whose clock is ahead, a device that starts with its clock behind) counts as proven: no rerun could pass its date, and an edit would give it the time of the edit.
+- **A damaged bundle.** A bundle carries `files`, the size and name of every file the compile wrote (all but `deps` and the use stamp, which are written again), the manifest's line last so that a cut list shows. The launcher and shaderc both check it, one `stat` a file, before they reuse a bundle; one with a file missing or cut short, or with no list, is compiled again and replaced. Without the check a bundle the card had damaged was refused by the runner at every start for as long as its sources stayed the same. The runners do not read the list. It holds sizes, not hashes: bytes that changed inside a file of the same size are not noticed.
 
 **What is not in the key.** Parameter values (they apply live as uniforms), the menu's target override, the panel and the GPU (the bundle carries every variant). shaderc never reads Nano's per-preset override file (9.6), so nothing the Parameters sub-menu saves can change a key or start a compile. Nothing shaderc emits depends on the target either: the target only changes what the runner binds to `Original` and the viewport, and how big the output is (3.4), all at run time. So one bundle serves both targets.
 
@@ -481,7 +484,7 @@ These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, hi
 
 ### 4.10 Where it runs, sandboxing and memory
 
-**One launch policy, in shared code (OA-73).** When to compile, the index and `deps` check (4.9), eviction, the timeouts, and the mapping from shaderc's exit and status file to the published properties and Nano's texts live once, in `nano/shade/ShadeCompile.h` beside `GlobalShaderModel.h`, and Nano runs them on both builds. The moments are the same on both: a preset picked, a custom type enabled, boot with one already set, and a `deps` mismatch found on enable. A target change on the Apply To row is not one of them: the policy only republishes the published value with the new target, and spawns nothing (9.7). Only **spawning and sandboxing** sit behind a `nanoplat` call (`spawnShaderCompiler()`), because that is what differs. This replaces `GS:238`'s plan that `thimsy-session` decides when to compile on Linux.
+**One launch policy, in shared code (OA-73).** When to compile, the index and `deps` check (4.9), eviction, the timeouts, and the mapping from shaderc's exit and status file to the published properties and Nano's texts live once, in `nano/shade/ShadeCompile.h` beside `GlobalShaderModel.h`, and Nano runs them on both builds. The moments are the same on both: a preset picked, a custom type enabled, boot with one already set, and a `deps` mismatch found on enable. A preset that was not there at the last look (its card or games drive not in yet) is looked up as at boot once it is. A target change on the Apply To row is not one of them: the policy only republishes the published value with the new target, and spawns nothing (9.7). Only **spawning and sandboxing** sit behind a `nanoplat` call (`spawnShaderCompiler()`), because that is what differs. This replaces `GS:238`'s plan that `thimsy-session` decides when to compile on Linux.
 
 | | Linux (`nanoplat` asks `thimsy-session`) | Android (`nanoplat` starts an init service) |
 |---|---|---|
@@ -520,13 +523,15 @@ The runners keep publishing their own result (`ok`, `passes:<n>[/<max>]`, `compi
 ```
 <key>/
   manifest              the items below, one per line
-  deps                  size mtime_ns ctime_ns path, one line per file read (the path last, CU-SHADERC-5)
+  deps                  size mtime_ns ctime_ns path, one line per file read (the path last, CU-SHADERC-5),
+                        and 0 0 0 path for a path looked for and not there (4.9)
   pass0.es300.glsl      one file per pass and variant, both stages behind VERTEX / FRAGMENT
   pass0.es100.glsl      only when that variant compiled
   pass0.sksl            only with --sksl (4.8)
   pass0.vert.spv, pass0.frag.spv   only with --spirv (4.8)
   lut-<name>.rgba       raw RGBA8, top row first
   param_meta            a copy of the .shader_param_meta written for this preset
+  files                 size name, one line per file above but deps, the manifest last (4.9)
 ```
 
 ### 5.2 Manifest items
@@ -928,7 +933,7 @@ All of them live in `GammaShader/`, which is `/data/media/0/GammaShader` on both
 
 - **One row per meta line,** in the meta's order: the order of the `#pragma parameter` lines, each owned by the first pass that declares it (4.4).
 - **The label** is the parameter's description. **The value** is the current value with the meta's decimals: `ps3FormatNum` on the row, and `gs_format_value` (`%.*f`, `GSM:241-245`) in `.shader_params` (`gs_param_values_line`, `GSM:450-455`), with the same decimals, so the row and the file agree.
-- **The slider** is today's (`openShaderParamSlider`, `PS3:11970-11981`). Its minimum, maximum and step come from the meta. A step at or below 0 becomes (max - min) / 100, then 0.01 if that is not above 0. The decimals follow the step: 0 from a step of 1, 1 from 0.1, 2 from 0.01, else 3 (`gs_param_meta_parse`, `GSM:403-446`). The slider opens at the current value.
+- **The slider** is today's (`openShaderParamSlider`, `PS3:11970-11981`). Its minimum, maximum and step come from the meta. A step at or below 0 becomes (max - min) / 100, then 0.01 if that is not above 0. The decimals are at least the step's size (0 from a step of 1, 1 from 0.1, 2 from 0.01, else 3), and as many more, up to 6, as the step, the range's ends and the initial value need to be written as themselves, so a step of 0.25 is saved as 0.25 (`gs_param_meta_parse`). The slider opens at the current value.
 - **Live, as today.** Each step rewrites `.shader_params`, so the picture changes while the slider moves (`shaderApplyParamLive`, `PS3:11650-11660`). Cancel restores the value the slider opened with.
 - **Saved on confirm.** Confirming writes the preset's override file (9.6). It is not written at every step, so a drag does not rewrite a second file each step on an SD card.
 - **A saved value outside the meta's range** (the preset was edited since) is shown as saved, and the slider clamps it on its first move. The runner uses the value the file gives, unclamped, as today (`gs_param_values_next`, `GSM:460-490`).
@@ -1060,7 +1065,7 @@ Each test is here because it catches a failure that matters, at a cost that pays
 |---|---|---|---|
 | 12.1 | **Pragma and preset-key rules:** a table of about 40 cases. Each grammar line, case errors, comments, an unknown value, a missing value, a declaration in a shared line, in an include, in an `#ifdef`, two passes agreeing, two disagreeing, preset key alone, preset key against source (the key wins, with a warning), a bad key value, `#reference` override order, `.glslp`, and the default when absent | host. shaderc's preprocessing and pragma reader is a pure function over an in-memory map of path to text (file reading is a separate step), so the table feeds it files directly, with no mocks | pure logic with many edge cases; a wrong default or a missed contradiction would route a preset to the wrong path on every device |
 | 12.2 | **Corpus compile:** shaderc over every `.slangp` of the slang shaders shipped with the RetroArch version in the image (OA-75: no separate copy), pinned to that version. The result per preset (ok, or the failure class, and whether every pass has an ES 1.00 variant) is compared with a committed expectation list. The ES 1.00 count is the coverage figure 4.7 asks for. The oracle for the list is librashader's preprocess and reflection run over the same commit: what it accepts, shaderc must accept too, or have a listed reason *(unverified: that librashader's CLI runs reflection standalone)* | host | real inputs at scale (about 1650 presets) catch include, `#reference`, wildcard, semantic and limit bugs that hand-written fixtures miss. A regression shows up as a diff |
-| 12.3 | **Manifest round trip and fuzzing:** shaderc's writer against `ShadeBundle.h`'s parser for every item; a libFuzzer target over the parser | host | the parser runs inside SurfaceFlinger and inside games on files from user storage, so a crash there is the worst failure. Fuzzing is cheap |
+| 12.3 | **Manifest round trip and fuzzing:** shaderc's writer against `ShadeBundle.h`'s parser for every item; a libFuzzer target over the parser. `make check` runs the round trip, the text written out, and the fuzz target over a few thousand damaged files, on GitHub too; the long fuzz run is by hand | host | the parser runs inside SurfaceFlinger and inside games on files from user storage, so a crash there is the worst failure. Fuzzing is cheap |
 | 12.4 | **Pixel tests on llvmpipe** (EGL surfaceless, GLES 3): about 20 corpus presets chosen to cover each feature: history (motion blur), feedback, LUTs, aliases, `mipmap_input`, float, sRGB, `absolute` and `original` scales, `frame_count_mod`, `fragcoord`, `.glslp`, a composition-target preset, and a rotated input (a 90 degree transform). Each is run by the shared GL runner and planner (5.6), the code both builds run, on fixed input frames, including replayed runs that must not advance state (8.3), and compared with RetroArch 1.22.2's glcore output for the same frames on the same llvmpipe (headless RetroArch with `--max-frames` and a screenshot) *(unverified: that RetroArch's headless screenshot path works on llvmpipe; librashader's GL runtime is the second oracle)*. Plus the built-in equivalence in 11.2 | host | proves the bind table, the vertex contract, the y orientation and the filter and wrap rules against the reference implementation, the questions marked *unverified* in 4 and 5 |
 | 12.5 | **Device checks with reference captures** (section 13). The runner's debug dump (`debug.thimsy.shader.dump`) writes the chain's output for frame N; it is compared with 12.4's llvmpipe output for the same bundle and input | devices | catches driver differences (precision, formats, border clamp) that no host test sees. Run once per family and GPU, not per change |
 | 12.6 | **Target precedence table:** every combination of the menu (none, Just Games, Whole Screen), the preset key (none, surface, composition) and the pragma (none, surface, composition), 27 rows, each with the expected effective target and origin. Each row runs the file sources through shaderc's reader (as 12.1 does) and then `gs_target_resolve()` with the menu value, as Nano does | host | the order is the owner's rule (OA-74) and decides where every preset draws. A slip, such as the pragma beating the key, would be silent on every device. The table is the rule written down, and it is small |
@@ -1088,7 +1093,7 @@ These extend `GS:376-400`'s SH3 and replace its slang details.
 
 | Phase | Work | Done when |
 |---|---|---|
-| **SL1** | `nano/shaderc/` (preprocess, pragma, `#reference`, semantics, glslang and SPIRV-Cross built with exceptions, the ES 3.10 retry, LUT decode, cache and index, status, `.shader_target`); `nano/shade/ShadeBundle.h` format 2, moved from `manifest.c`; `gs_target_resolve()` in `GlobalShaderModel.h` (3.6); Buildroot recipes for glslang and SPIRV-Cross; tests 12.1 to 12.3 and 12.6 | the corpus list is committed and passes; the fuzzer has run for one hour clean. *Written 2026-12-08 (CU-SHADERC), uncompiled: the code, the Buildroot recipes and tests 12.1, 12.3 and 12.6; the corpus list and the fuzzer's hour wait for the build window (TODO.md)* |
+| **SL1** | `nano/shaderc/` (preprocess, pragma, `#reference`, semantics, glslang and SPIRV-Cross built with exceptions, the ES 3.10 retry, LUT decode, cache and index, status, `.shader_target`); `nano/shade/ShadeBundle.h` format 2, moved from `manifest.c`; `gs_target_resolve()` in `GlobalShaderModel.h` (3.6); Buildroot recipes for glslang and SPIRV-Cross; tests 12.1 to 12.3 and 12.6 | the corpus list is committed and passes; the fuzzer has run for one hour clean. *Written 2026-12-08 (CU-SHADERC): the code, the Buildroot recipes and tests 12.1, 12.3 and 12.6, which run on GitHub. The tool's own tests (`check-tool`), the corpus list and the fuzzer's hour wait for the build window (TODO.md)* |
 | **SL2** | the GL runner moved to `nano/shade/gl/` with format 2: bind table, bare preamble, `quad01`, the formats and their fallbacks, border wrap, `original` scale, the new limits; `nano/shade/ShadeChainPlan.h` (5.6); the hook's `SRC`/`CRTC` handling for both targets (7.2); the pixel grid for surface presets and Sharpen Pixels (7.3.2): `nano/shade/PixelGrid.h`, Passes A, B and C in GLSL ES, the non-blocking readback and the worker; tests 12.4 and 12.9 | the pixel tests pass on llvmpipe. *Written 2026-12-08, uncompiled: the pixel grid by W37-shade and CU-GRID; the rest by SHADE-CHAIN (CU-SHADE-CHAIN-1 to -14), with 12.4's rules on small presets in `runner_test` and the planner's in `core_test`. The corpus presets against RetroArch's own output and `gs_shader_rows()`'s cases of 12.9 wait (TODO.md)* |
 | **SL3** | the shared launch policy `nano/shade/ShadeCompile.h` and the Linux `nanoplat` spawn through `thimsy-session` (sandbox, limits, properties); Nano: one Custom row, the target info, the new status values; **the menu** (9): the Apply To row (one property, cleared on a new preset), Shape, Sharpen Pixels and `gs_shader_rows()`, the value rows saved per preset, Reset, the override file and its migration, Android's ten localisation entries (seven labels, three row descriptions) in every language file; the override file in `GlobalShaderModel.h`; tests 12.7 and 12.8; `Cap::CustomShaders` true | the host scenario with a custom preset passes, and 12.8 passes; the overlay over a game shows the parameters, and Apply To switches a plane-scaled game between the targets without a compile |
 | **SL4** | device checks (13, below) on the ARC, then each family with O6 | the checks pass, and the compatibility list is published |

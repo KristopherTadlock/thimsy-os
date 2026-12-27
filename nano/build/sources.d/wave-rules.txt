@@ -1,0 +1,3 @@
+# The XMB wave's rules that need no GL (NanoWaveRules.h).
+[test-unit]
+test/unit/NanoWaveRules_test.cpp

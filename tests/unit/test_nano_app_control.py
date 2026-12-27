@@ -33,6 +33,7 @@ SYSSERVER = "frameworks/base/services/java/com/android/server/SystemServer.java"
 NANO = "frameworks/base/cmds/gammaos-nano"
 CLIENT = NANO + "/NanoAppSuspendClient.cpp"
 RESCUE = NANO + "/rescue/nano_rescue.cpp"
+AUDIO_CHECK = NANO + "/test/java/NanoAppSuspendPolicyAudioCheck.java"
 SEPOLICY = "system/sepolicy/private/"
 CHECKS = ("apps_may_be_suspended", "never_suspended", "only_root_may_ask", "sync_while_frozen_resumes_never_kills",
           "status_codes_distinct", "caller_death_resumes_what_it_suspended", "a_resume_ends_it_for_everyone",
@@ -102,7 +103,12 @@ class Policy(util.TestCase):
         src = os.path.join(cls.work, "NanoAppSuspendPolicy.java")
         with open(src, "w", encoding="utf-8") as f:
             f.write(text)
-        proc = util.run([cls.javac, "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, src,
+        text = arrangement.shipped_text(patch, AUDIO_CHECK)
+        assert text is not None, "NanoAppSuspendPolicyAudioCheck.java is not there"
+        audio = os.path.join(cls.work, "NanoAppSuspendPolicyAudioCheck.java")
+        with open(audio, "w", encoding="utf-8") as f:
+            f.write(text)
+        proc = util.run([cls.javac, "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, src, audio,
                          os.path.join(FIX, "AppControlCheck.java")], timeout=300)
         if proc.returncode:
             raise AssertionError("javac failed:\n" + proc.stdout + proc.stderr)
@@ -126,6 +132,12 @@ class Policy(util.TestCase):
         self.assertNotIn("FAIL", out)
         self.assertTrue(out.endswith("ALL PASSED\n"), out)
 
+    def test_the_players_a_suspend_paused_are_started_once(self):
+        """See nano/test/java/NanoAppSuspendPolicyAudioCheck.java: a game's sound after the Quick Menu."""
+        out = self.assertOk(util.run([self.javabin, "-cp", self.classes,
+                                      "com.android.server.gammaos.NanoAppSuspendPolicyAudioCheck"])).stdout
+        self.assertIn("NanoAppSuspendPolicyAudioCheck: all passed\n", out)
+
 
 class Wiring(util.TestCase):
     @classmethod
@@ -137,6 +149,18 @@ class Wiring(util.TestCase):
         text = arrangement.new_file(self.patch, POLICY)
         self.assertIsNotNone(text)
         self.assertNotRegex(text, r"(?m)^import (android|com\.android)\.")
+
+    def test_nano_and_the_service_name_the_same_system_packages(self):
+        """A package only the service refuses would get a Close App row that does nothing, over a game
+        that is not paused; one only Nano knows would still be frozen for another caller."""
+        policy = arrangement.new_file(self.patch, POLICY)
+        never = re.search(r"NEVER = Set\.of\(([^)]*)\);", policy).group(1)
+        focus = arrangement.nano_file(NANO + "/NanoFocus.h")
+        self.assertIsNotNone(focus)
+        system = re.search(r"kSystem\[\] = \{([^}]*)\};", focus).group(1)
+        names = re.findall(r'"([^"]+)"', never)
+        self.assertIn("com.gammaos.shadercontrol", names)
+        self.assertEqual(sorted(names), sorted(re.findall(r'"([^"]+)"', system)))
 
     def test_the_freeze_is_the_cached_app_freezers(self):
         """Binder first (calls into the app fail fast: the SIGSTOP deadlock), then the cgroup; sticky, so
@@ -208,10 +232,16 @@ class Wiring(util.TestCase):
         self.assertIn("NanoAppSuspendClient.h", rescue)
         # The status codes match, the new one included.
         policy = arrangement.new_file(self.patch, POLICY)
+        # NanoOverlayPause.h's own copy decides what an answer means (sentOutcome); only an image build
+        # holds it to the client's.
+        shared = arrangement.nano_file(NANO + "/NanoOverlayPause.h")
+        self.assertIsNotNone(shared)
+        shared = shared[shared.index("namespace status {"):shared.index("}  // namespace status")]
         for name in ("OK", "PARTIAL", "UNSUPPORTED", "REFUSED", "NOT_RUNNING", "DENIED", "SUPERSEDED", "NOT_FROZEN"):
             value = re.search(r"public static final int " + name + r" = (\d+);", policy).group(1)
             const = "k" + "".join(w.capitalize() for w in name.split("_"))
             self.assertRegex(header, r"constexpr int " + const + r" = " + value + ";")
+            self.assertRegex(shared, r"constexpr int " + const + r" = " + value + ";")
 
     def test_requests_carry_when_they_were_made(self):
         """A call the client stopped waiting for still runs: suspend, resume and close carry the client's

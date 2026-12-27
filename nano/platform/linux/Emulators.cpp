@@ -36,6 +36,7 @@
 
 #include <cutils/properties.h>
 #include <log/log.h>
+#include <thimsy/json.h>
 
 #include "Launcher.h"
 #include "NanoEmuDefs.h"
@@ -119,6 +120,12 @@ bool parseDevices(const njson::Value& v, emudefs::Devices* out, std::string* why
     return true;
 }
 
+// The shipped file whose defaults and core options stand for a definition: its own, or the one a user
+// definition replaced. "" for a user definition of its own: those are never read.
+const std::string& shippedFile(const emudefs::Definition& def) {
+    return def.origin == emudefs::Origin::Image ? def.file : def.replaces;
+}
+
 // A default's devices block names this device. Stricter than visibleOn, where an unknown fact hides
 // nothing: a device-specific default applies only where the facts it names are known and match, so
 // a device whose family or memory is not known gets the plain default.
@@ -176,9 +183,10 @@ class LinuxEmulators : public nanoplat::Emulators {
         return runnableDefinition(defs(), package, facts_, root_) != nullptr;
     }
 
-    // No package list here: a runnable definition is what makes a standalone ready to pick.
-    bool catalogAppReady(const std::string& package, bool inPackageList) override {
-        return inPackageList || appInstalled(package);
+    // No package list here: a runnable definition is what makes a standalone ready to pick. A list
+    // that is there all the same is not ours (/data is on the storage partition), and says nothing.
+    bool catalogAppReady(const std::string& package, bool /*inPackageList*/) override {
+        return appInstalled(package);
     }
 
     bool choicesReady() override { return !defs().empty(); }   // read once, at the first question
@@ -289,15 +297,16 @@ std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<emudefs
     std::vector<std::string> order;
     std::map<std::string, Pick> picks;
     for (const emudefs::Definition& def : defs) {
-        if (def.origin != emudefs::Origin::Image || !emudefs::visibleOn(def, facts)) continue;
+        const std::string& shipped = shippedFile(def);
+        if (shipped.empty() || !emudefs::visibleOn(def, facts)) continue;
         std::string text, error;
-        if (!readDefinitionFile(root + def.file, &text)) {
-            ALOGW("%s: cannot be read again for its defaults", def.file.c_str());
+        if (!readDefinitionFile(root + shipped, &text)) {
+            ALOGW("%s: cannot be read again for its defaults", shipped.c_str());
             continue;
         }
         std::vector<ImageDefault> list;
         if (!parseImageDefaults(text, def.kind, &list, &error)) {
-            ALOGW("%s: defaults refused: %s", def.file.c_str(), error.c_str());
+            ALOGW("%s: defaults refused: %s", shipped.c_str(), error.c_str());
             continue;
         }
         for (const ImageDefault& d : list) {
@@ -384,15 +393,16 @@ std::vector<nanoplat::CoreOptions> coreOptionsFor(const std::vector<emudefs::Def
     std::vector<nanoplat::CoreOptions> out;
     std::map<std::string, size_t> byCore;   // a core's name -> its place in out
     for (const emudefs::Definition& def : defs) {
-        if (def.origin != emudefs::Origin::Image || !emudefs::visibleOn(def, facts)) continue;
+        const std::string& shipped = shippedFile(def);
+        if (shipped.empty() || !emudefs::visibleOn(def, facts)) continue;
         std::string text, error;
-        if (!readDefinitionFile(root + def.file, &text)) {
-            ALOGW("%s: cannot be read again for its core options", def.file.c_str());
+        if (!readDefinitionFile(root + shipped, &text)) {
+            ALOGW("%s: cannot be read again for its core options", shipped.c_str());
             continue;
         }
         std::vector<CoreOptionsEntry> list;
         if (!parseCoreOptions(text, def.kind, &list, &error)) {
-            ALOGW("%s: core options refused: %s", def.file.c_str(), error.c_str());
+            ALOGW("%s: core options refused: %s", shipped.c_str(), error.c_str());
             continue;
         }
         std::vector<std::pair<std::string, std::string>> options;
@@ -447,10 +457,22 @@ bool coreHiddenOn(const std::vector<emudefs::Definition>& defs, const std::strin
 std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<emudefs::Definition>& defs,
                                                      const emudefs::DeviceFacts& facts, const std::string& root) {
     std::vector<nanoplat::PadActionApp> out;
+    std::set<std::string> ports;
+    const emudefs::Definition* retroarch = emudefs::libretroFrontend(defs);
     for (const emudefs::Definition& def : defs) {
+        if (def.kind == emudefs::Kind::RetroArch && def.origin == emudefs::Origin::Image && &def != retroarch)
+            continue;   // one core's: its games run as RetroArch's definition
         if (!emudefs::installed(def, root) || !emudefs::visibleOn(def, facts)) continue;
         out.push_back({def.id, def.name.empty() ? def.id : def.name});
+        if (def.kind == emudefs::Kind::Port) ports.insert(def.id);
     }
+    // PortMaster's ports and its own browser have one name: the ports' row says that it is the games'.
+    // nano/ps3xmb/i18n has "PortMaster games".
+    for (nanoplat::PadActionApp& p : out)
+        if (ports.count(p.id) && std::any_of(out.begin(), out.end(), [&](const nanoplat::PadActionApp& o) {
+                return o.id != p.id && lower(o.label) == lower(p.label);
+            }))
+            p.label += " games";
     std::stable_sort(out.begin(), out.end(), [](const nanoplat::PadActionApp& a, const nanoplat::PadActionApp& b) {
         return lower(a.label) < lower(b.label);
     });
@@ -537,8 +559,13 @@ bool publishBrowserList(const std::vector<nanoplat::BrowserApp>& browsers, const
     for (size_t slash = path.find('/', 1); slash != std::string::npos; slash = path.find('/', slash + 1))
         mkdir(path.substr(0, slash).c_str(), 0755);
     std::string text;
-    for (const nanoplat::BrowserApp& b : browsers)
-        text += b.package + "|" + b.label + "|" + b.component + "\n";
+    for (const nanoplat::BrowserApp& b : browsers) {
+        // The label is a definition's name, a user's too: a '|' in it would end the field, and the
+        // browser would start nothing. (NanoEmuDefs refuses a name with a line break.)
+        std::string label = b.label;
+        std::replace(label.begin(), label.end(), '|', ' ');
+        text += b.package + "|" + label + "|" + b.component + "\n";
+    }
     const std::string tmp = path + ".tmp";
     FILE* f = fopen(tmp.c_str(), "wb");
     if (!f) { ALOGW("browsers: cannot write %s", tmp.c_str()); return false; }
@@ -574,12 +601,18 @@ void publishAppsListed(nanoplat::Emulators& emulators) {
 
 const char kUserDefinitionsDir[] = "/storage/.config/thimsy/emulators";
 
+bool sessionCanRead(const std::string& text, std::string* why) {
+    thimsy::json::Value doc;
+    return thimsy::json::parse(text, &doc, why);
+}
+
 const emudefs::LoadResult& emulatorDefinitions() {
     static emudefs::LoadResult result;
     static std::once_flag once;
     std::call_once(once, []() {
         emudefs::LoadOptions o;
         o.userDirs = {kUserDefinitionsDir};
+        o.readable = sessionCanRead;
         o.safeMode = emudefs::safeModeOn(prop(emudefs::kSafeModeKey));
         result = emudefs::load(o);
         logErrors(result);

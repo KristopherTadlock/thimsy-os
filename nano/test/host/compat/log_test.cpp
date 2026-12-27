@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "compat_test_util.h"
@@ -158,6 +159,10 @@ TEST_F(Captured, SystemLogMacros) {
     EXPECT_EQ(lines_[0].prio, ANDROID_LOG_ERROR);
     EXPECT_EQ(lines_[0].msg, "slog 1");
     EXPECT_EQ(lines_[0].tag, "LogTest");
+    EXPECT_EQ(lines_[1].prio, ANDROID_LOG_WARN);
+    EXPECT_EQ(lines_[2].prio, ANDROID_LOG_INFO);
+    EXPECT_EQ(lines_[3].prio, ANDROID_LOG_DEBUG);
+    EXPECT_EQ(lines_[4].prio, ANDROID_LOG_ERROR);
 }
 
 TEST_F(Captured, NdkCalls) {
@@ -367,4 +372,30 @@ TEST(Log, EndProcessLeavesTheGlobalsAlone) {
     ASSERT_TRUE(WIFEXITED(status));
     EXPECT_EQ(WEXITSTATUS(status), 7);
     EXPECT_EQ(err, "the last line");
+}
+
+// A launch while a worker still reads a gamelist from a share that stopped answering: the worker holds
+// its stream's lock, and the end of Nano must not wait for it (the session drops the launch after 5 s).
+TEST(Log, EndProcessDoesNotWaitForAWorkerInsideAFileRead) {
+    std::string err;
+    const int status = runChild(
+            [] {
+                alarm(20);  // ends the child if it waits
+                int fds[2];
+                if (pipe(fds) != 0) _exit(1);
+                FILE* silent = fdopen(fds[0], "r");  // nothing is ever written to it
+                if (silent == nullptr) _exit(2);
+                std::thread([silent] { (void)fgetc(silent); }).detach();
+                while (ftrylockfile(silent) == 0) {  // until the worker is inside its read
+                    funlockfile(silent);
+                    usleep(1000);
+                }
+                dup2(STDERR_FILENO, STDOUT_FILENO);
+                fputs("printed", stdout);
+                nanocompat::endProcess(7);
+            },
+            &err);
+    ASSERT_TRUE(WIFEXITED(status)) << "ended by signal " << WTERMSIG(status);
+    EXPECT_EQ(WEXITSTATUS(status), 7);
+    EXPECT_EQ(err, "printed");
 }

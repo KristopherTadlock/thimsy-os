@@ -59,5 +59,10 @@ void waitWhileAppRefreshes(const std::string& package) { nanohost::recordSys("wa
 
 const char* androidGamesIconDir() { return "/data/media/0/Android/data/org.thimsy.androidgames/files/icons"; }
 
+bool nothingToOpen(const std::string& package) {
+    nanohost::recordSys("nothingToOpen " + package);
+    return false;
+}
+
 }  // namespace apps
 }  // namespace nanoseam

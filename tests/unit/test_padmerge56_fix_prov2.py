@@ -35,7 +35,6 @@ PROGRAMS = {
     "labels": (units.READERS_HEADERS, units.READERS_HELPERS, "test/unit/NanoButtonLabels_test.cpp"),
     "bmap": (units.BMAP_HEADERS, units.BMAP_HELPERS, "test/unit/NanoButtonMap_test.cpp"),
     "bmapnano": (units.BMAP_HEADERS, units.BMAP_HELPERS, "test/unit/NanoButtonMapNano_test.cpp"),
-    "bmapcore": (units.BMAPCORE_HEADERS, units.BMAPCORE_HELPERS, "test/unit/NanoButtonMap_test.cpp"),
 }
 # Include folders the runner adds that are not Nano's own files (stand-ins and the gtest shim).
 STUB_DIRS = (units.FILEJOB_STUBS, units.BMAP_STUBS, units.GTEST)
@@ -114,8 +113,7 @@ class EveryIncludedHeaderIsAvailable(util.TestCase):
     def test_the_button_map_programs_have_the_slots_header(self):
         # XM7: NanoButtonMap.h includes NanoSlots.h; every program that builds NanoButtonMap.cpp needs it.
         self.assertIn("NanoSlots.h", units.READERS_HEADERS)
-        for headers in (units.BMAP_HEADERS, units.BMAPCORE_HEADERS):
-            self.assertIn("NanoSlots.h", headers)
+        self.assertIn("NanoSlots.h", units.BMAP_HEADERS)
         patch = util.thimsy_patch(text=True)
         text = self.shipped(patch, "NanoButtonMap.h")
         if text is None:

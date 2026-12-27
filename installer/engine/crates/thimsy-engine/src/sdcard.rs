@@ -12,6 +12,7 @@
 //! is written, and the target must pass [`check_target`] (never a system
 //! disk, never a partition, size confirmed by the caller).
 
+use crate::awake::Awake;
 use crate::error::EngineError;
 use crate::{Code, Reporter};
 use anyhow::{bail, Context, Result};
@@ -461,11 +462,53 @@ fn is_pinned(g: &[u8; 16]) -> bool {
 }
 
 /// What already sits where the games drive will go, mirroring
-/// D60firstboot's probe_library: `Some(sectors)` for a complete exFAT
-/// (an old library a re-written image must keep), `None` for anything
-/// else. A read error is an error, never "no library": guessing wrong
-/// here formats the user's games.
+/// D60firstboot's create_entry: `Some(sectors)` for an old library a
+/// re-written image must keep, `None` for anything else. A complete exFAT
+/// keeps its own extent; a FAT or ext2/3/4 (the player formatted the drive
+/// on a PC) gets every sector its filesystem can have, because the kernel
+/// does not mount an ext4 that is longer than its partition. A read error
+/// is an error, never "no library".
 pub(crate) fn probe_library(
+    disk: &mut (impl Read + Seek),
+    first: u64,
+    last_usable: u64,
+) -> Result<Option<u64>> {
+    if let Some(sectors) = exfat_library(disk, first, last_usable)? {
+        return Ok(Some(sectors));
+    }
+    let other = other_library(disk, first)?;
+    Ok(other.then_some(last_usable + 1 - first))
+}
+
+/// D60firstboot's other_library: whether a FAT or an ext2/3/4 starts at
+/// sector `first`. The same tests in the same order: what is adopted here
+/// is basic data, which D60firstboot never formats nor looks at again.
+fn other_library(disk: &mut (impl Read + Seek), first: u64) -> Result<bool> {
+    let mut b = [0u8; 2048];
+    disk.seek(SeekFrom::Start(first * SECTOR))?;
+    disk.read_exact(&mut b)
+        .context("reading where the games drive will go")?;
+    let u16le = |at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
+    // ext: the superblock at 1024, its magic at 56. The block group number
+    // at 90 is 0 in the first superblock only: a copy that an older, larger
+    // ext4 left in the middle of the card is no filesystem's start.
+    if u16le(1080) == 0xef53 && u16le(1114) == 0 {
+        return Ok(true);
+    }
+    // FAT: 55 AA, a jump, the sector size, sectors per cluster (a power of
+    // two), reserved sectors and one or two FATs. exFAT and NTFS have zeros
+    // there.
+    Ok(u16le(510) == 0xaa55
+        && matches!(b[0], 0xeb | 0xe9)
+        && matches!(u16le(11), 512 | 1024 | 2048 | 4096)
+        && b[13].is_power_of_two()
+        && u16le(14) != 0
+        && matches!(b[16], 1 | 2))
+}
+
+/// D60firstboot's probe_library: the extent in disk sectors of a complete
+/// exFAT at sector `first`, whatever its label.
+fn exfat_library(
     disk: &mut (impl Read + Seek),
     first: u64,
     last_usable: u64,
@@ -517,12 +560,28 @@ pub(crate) fn probe_library(
     Ok(Some(sectors.min(last_usable + 1 - first)))
 }
 
+/// [`probe_library`] before anything is erased, for the check and the
+/// write: a drive that cannot be read there is refused while it is whole.
+pub(crate) fn kept_library(
+    disk: &mut (impl Read + Seek),
+    first: u64,
+    last_usable: u64,
+) -> Result<Option<u64>> {
+    probe_library(disk, first, last_usable).map_err(|e| {
+        EngineError::new(
+            Code::DriveProtected,
+            format!("reading the drive where the games drive goes: {e:#}"),
+        )
+        .into()
+    })
+}
+
 /// Finishes a freshly written card: the image's pinned GUIDs made
 /// random (OA-9; D60firstboot expects an installer-written card to
 /// arrive that way), entry 6 (games at full card size, Linux reserved
 /// for D60firstboot to format -- or Microsoft basic data over an old
-/// library's exFAT, re-adopted and never formatted), and the backup
-/// GPT at the card's end. Returns (first, last, adopted).
+/// library (`probe_library`), re-adopted and never formatted), and the
+/// backup GPT at the card's end. Returns (first, last, adopted).
 pub fn finalize_linux_card(
     disk: &mut (impl Read + Write + Seek),
     card_bytes: u64,
@@ -583,7 +642,8 @@ pub struct CardWritten {
     pub games_first_lba: u64,
     pub games_last_lba: u64,
     pub games_bytes: u64,
-    /// An old library's exFAT was re-adopted as the games drive.
+    /// An old library (exFAT, FAT or ext2/3/4) was re-adopted as the
+    /// games drive.
     pub games_adopted: bool,
 }
 
@@ -762,34 +822,51 @@ fn invalidate_card_cache(disk: &File) -> Result<()> {
 /// has already passed [`check_target`]; `disk` is opened read/write.
 /// When `expected_sha256` is set (the catalog's published hash, or the
 /// caller's), the image must hash to it before the card is touched.
+/// `unchanged` is asked right before the first byte is erased, after that
+/// hash: it takes minutes, and a card can be swapped in its reader
+/// meanwhile. It refuses a drive that is not the one that was checked.
 pub fn write_linux_card(
     image: &mut File,
     disk: &mut File,
     card_bytes: u64,
     expected_sha256: Option<&str>,
+    unchanged: &dyn Fn() -> Result<()>,
     rep: &Reporter,
 ) -> Result<CardWritten> {
     let image_bytes = image.metadata()?.len();
     // Validate the image before touching the card.
     let gpt = read_image_gpt(image)?;
-    preflight(&gpt, image_bytes, card_bytes)?;
-    if let Some(expected) = expected_sha256 {
-        check_image_sha256(image, expected, rep)?;
+    let (games_first, games_last) = preflight(&gpt, image_bytes, card_bytes)?;
+    let expected = match expected_sha256 {
+        Some(expected) => Some(check_image_sha256(image, expected, rep)?),
+        None => None,
+    };
+    unchanged()?;
+    // The open drive's own size, not the path's: every offset below is
+    // counted from it.
+    let size = disk.seek(SeekFrom::End(0)).map_err(|e| {
+        EngineError::new(
+            Code::DriveProtected,
+            format!("reading the drive's size: {e}"),
+        )
+    })?;
+    if size != card_bytes {
+        return Err(changed(size, card_bytes));
     }
+    // finalize_linux_card reads this too, but only once the card is erased.
+    kept_library(disk, games_first, games_last)?;
 
+    // From the first byte erased to the last one read back.
+    let _awake = Awake::hold("Writing the card", rep);
     rep.stage("write_card", "Writing the card");
-    let image_sha256 = stream_image(image, disk, image_bytes, card_bytes, rep)?;
-    if let Some(expected) = expected_sha256 {
-        // Already checked before the write; a mismatch now means the
-        // image file changed while it was being written.
-        if crate::util::normalize_sha256(expected).as_deref() != Some(image_sha256.as_str()) {
-            return Err(EngineError::new(
-                Code::HashMismatch,
-                "the Linux image changed while it was being written",
-            )
-            .into());
-        }
-    }
+    let image_sha256 = stream_image(
+        image,
+        disk,
+        image_bytes,
+        card_bytes,
+        expected.as_deref(),
+        rep,
+    )?;
 
     let (first, last, adopted) =
         finalize_linux_card(disk, card_bytes).map_err(|e| or_code(e, Code::WriteFailed))?;
@@ -824,13 +901,16 @@ const BACKUP_GPT_SECTORS: u64 = 33;
 /// MiB -- the image's MBR and primary GPT -- is written last, after the
 /// rest is flushed. The old backup GPT's 33 sectors are outside every
 /// partition, so an old library the finalize step re-adopts is untouched.
-/// Returns the image's sha256. Any failure here is `write_failed`: the
+/// Returns the image's sha256. When that is not `expected`, the image file
+/// changed since it was checked: the first MiB is not written, so the mix
+/// on the card never starts. Any failure here is `write_failed`: the
 /// card's old tables are already gone.
 fn stream_image(
     image: &mut (impl Read + Seek),
     disk: &mut File,
     image_bytes: u64,
     card_bytes: u64,
+    expected: Option<&str>,
     rep: &Reporter,
 ) -> Result<String> {
     let failed = |what: &str, e: std::io::Error| -> anyhow::Error {
@@ -874,6 +954,18 @@ fn stream_image(
     }
     disk.sync_all()
         .map_err(|e| failed("flushing the card", e))?;
+    let image_sha256: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if expected.is_some_and(|want| want != image_sha256) {
+        return Err(EngineError::new(
+            Code::WriteFailed,
+            "the Linux image changed while it was being written",
+        )
+        .into());
+    }
     // The partition table last: until here the card has none.
     disk.seek(SeekFrom::Start(0))
         .and_then(|_| disk.write_all(&head))
@@ -881,11 +973,7 @@ fn stream_image(
     disk.sync_all()
         .map_err(|e| failed("flushing the card", e))?;
     rep.progress("Writing the card", image_bytes, image_bytes);
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>())
+    Ok(image_sha256)
 }
 
 /// Reads the written card back: the finished GPT (entry 6 as finalized,
@@ -938,7 +1026,9 @@ fn verify_linux_card(
     if backup.entries != gpt.entries || backup.disk_guid != gpt.disk_guid {
         return Err(failed("the backup GPT does not match the primary".into()));
     }
-    image.seek(SeekFrom::Start(0))?;
+    image
+        .seek(SeekFrom::Start(0))
+        .map_err(|e| failed(format!("reading the image: {e}")))?;
     disk.seek(SeekFrom::Start(0))
         .map_err(|e| failed(format!("reading the card back: {e}")))?;
     let mut checked = 0u64;
@@ -946,7 +1036,9 @@ fn verify_linux_card(
         let want = ((image_bytes - checked).min(MIB)) as usize;
         let mut a = vec![0u8; want];
         let mut b = vec![0u8; want];
-        image.read_exact(&mut a)?;
+        image
+            .read_exact(&mut a)
+            .map_err(|e| failed(format!("reading the image: {e}")))?;
         disk.read_exact(&mut b)
             .map_err(|e| failed(format!("reading the card back: {e}")))?;
         // Sectors 1..34 hold the primary GPT we rewrote; the backup GPT
@@ -992,6 +1084,11 @@ pub struct Target {
     /// dry run reports it (`drive_serial`) and the write confirms it
     /// (`--confirm-serial`, [`check_confirm_serial`]).
     pub serial: Option<String>,
+    /// The kernel's sequence number of the disk (Linux, `diskseq`), new
+    /// whenever a card is put in: it tells two cards in one USB reader
+    /// apart, whose serial is the reader's. Reported and confirmed like
+    /// the serial (`drive_seq`, `--confirm-seq`, [`check_confirm_seq`]).
+    pub seq: Option<String>,
 }
 
 /// The identity binding between a dry-run check and the write that
@@ -1000,17 +1097,11 @@ pub struct Target {
 /// check reported no serial, so the drive must still report none;
 /// `Some(s)`: the drive must still report exactly `s`). A mismatch is
 /// `drive_changed`: the card at this path is not the card that was
-/// checked, however equal its size. Where the host reports no serial
-/// at all (some USB readers), a same-size swap stays undetectable;
-/// that is the best identity obtainable there, and the size and path
-/// binding still applies.
+/// checked, however equal its size. Where the host reports no serial, or
+/// the reader's for every card (USB readers), this misses a same-size
+/// swap: [`check_confirm_seq`] is for that.
 pub fn check_confirm_serial(target: &Target, confirm: Option<&str>) -> Result<()> {
-    let ok = match confirm {
-        None => true,
-        Some("") => target.serial.is_none(),
-        Some(s) => target.serial.as_deref() == Some(s),
-    };
-    if ok {
+    if confirmed(target.serial.as_deref(), confirm) {
         Ok(())
     } else {
         Err(EngineError::new(
@@ -1020,6 +1111,29 @@ pub fn check_confirm_serial(target: &Target, confirm: Option<&str>) -> Result<()
         )
         .into())
     }
+}
+
+/// As [`check_confirm_serial`], for the disk's sequence number: a card
+/// taken out since the check is `drive_changed`, whichever card is in the
+/// reader now. The same card put back is refused too; checking it again is
+/// all that costs.
+pub fn check_confirm_seq(target: &Target, confirm: Option<&str>) -> Result<()> {
+    if confirmed(target.seq.as_deref(), confirm) {
+        Ok(())
+    } else {
+        Err(EngineError::new(
+            Code::DriveChanged,
+            "the card was taken out or changed since the check, so check \
+             it again before writing",
+        )
+        .into())
+    }
+}
+
+/// Whether the drive still reports what the check did (`Some("")`: the
+/// check reported nothing; `None`: the caller is not binding).
+fn confirmed(now: Option<&str>, confirm: Option<&str>) -> bool {
+    confirm.is_none_or(|c| now.unwrap_or_default() == c)
 }
 
 /// Disk-safety rules (universal_installer.md 7.3, linux_handheld_plan.md
@@ -1040,6 +1154,7 @@ pub fn check_target(path: &Path, confirm_size: u64) -> Result<Target> {
                 size,
                 is_file: true,
                 serial: None,
+                seq: None,
             });
         }
         return Err(EngineError::new(
@@ -1081,6 +1196,41 @@ pub fn check_target(path: &Path, confirm_size: u64) -> Result<Target> {
         )
         .into())
     }
+}
+
+/// Opens a drive that passed [`check_target`]: to read for the check, or
+/// with `write` for the write. On Linux the open is exclusive (`O_EXCL`):
+/// the kernel refuses it while anything holds the drive or a part of it,
+/// also what /proc does not show here (a mount in another namespace, a
+/// further drive of a btrfs or ZFS pool), and no automounter can mount it
+/// mid-write. The check opens it the same way, so it never approves a
+/// drive the write would then refuse. The handle must be the drive the
+/// path names, not one swapped in under it.
+pub fn open_drive(drive: &Path, target: &Target, write: bool) -> Result<File> {
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true).write(write);
+    // Not for test-hook files.
+    #[cfg(target_os = "linux")]
+    if !target.is_file {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_EXCL);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = target;
+    let disk = open.open(drive).map_err(|e| open_failed(drive, &e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (hm, dm) = (disk.metadata()?, std::fs::metadata(drive)?);
+        if hm.dev() != dm.dev() || hm.ino() != dm.ino() || hm.rdev() != dm.rdev() {
+            return Err(EngineError::new(
+                Code::DriveChanged,
+                "the drive changed while it was being opened",
+            )
+            .into());
+        }
+    }
+    Ok(disk)
 }
 
 /// Why a drive that passed [`check_target`] could not be opened: no
@@ -1133,7 +1283,17 @@ mod linux {
             size,
             is_file: false,
             serial,
+            // After block_size opened the drive: that is when the kernel
+            // looks for a changed card and counts it.
+            seq: disk_seq(Path::new("/sys"), &name),
         })
+    }
+
+    /// The disk's sequence number: the kernel gives it a new one when the
+    /// drive appears and when its medium changes. `None` on a kernel that
+    /// has no `diskseq`.
+    pub(super) fn disk_seq(sys: &Path, name: &str) -> Option<String> {
+        fact(sys.join("block").join(name).join("diskseq"))
     }
 
     /// The kernel's dev_t encoding of a device number.
@@ -1263,9 +1423,8 @@ mod linux {
         // The best identity sysfs offers for this drive: an SD card's
         // CID in an MMC slot, a USB drive's serial, or its WWID; an empty
         // one is no identity, so the next is asked. (A card in a USB
-        // reader may only ever show the reader's serial; then a same-size
-        // swap in the same reader is undetectable -- see
-        // check_confirm_serial.)
+        // reader may only ever show the reader's serial; then only
+        // disk_seq tells a same-size swap in the same reader.)
         Ok(["device/cid", "device/serial", "device/wwid"]
             .iter()
             .find_map(|f| fact(disk.join(f))))
@@ -1310,9 +1469,9 @@ mod linux {
         // BLKGETSIZE64; seeking a block device also works on Linux and
         // needs no ioctl numbers per architecture.
         let mut f = File::open(path).map_err(|e| open_failed(path, &e))?;
-        let size = f.seek(SeekFrom::End(0))?;
+        let size = f.seek(SeekFrom::End(0)).unwrap_or(0);
         if size == 0 {
-            bail!("the drive reports no size");
+            return Err(protected("the drive reports no size; is a card in it?"));
         }
         Ok(size)
     }
@@ -1509,25 +1668,9 @@ pub(crate) mod tests {
             .open(&card)
             .unwrap();
         f.set_len(8 * 1024 * MIB).unwrap();
-        // A complete exFAT where games will go (915 MiB): boot sector
-        // plus a root directory with bitmap + up-case entries.
+        // A complete exFAT where games will go (915 MiB).
         let games = 915 * MIB;
-        let mut boot = [0u8; 512];
-        boot[3..11].copy_from_slice(b"EXFAT   ");
-        boot[72..80].copy_from_slice(&(1024u64 * MIB / SECTOR).to_le_bytes());
-        boot[88..92].copy_from_slice(&2048u32.to_le_bytes()); // heap, sectors
-        boot[96..100].copy_from_slice(&2u32.to_le_bytes()); // root cluster
-        boot[108] = 9; // 512-byte sectors
-        boot[109] = 3; // 8 sectors per cluster
-        boot[510] = 0x55;
-        boot[511] = 0xaa;
-        f.seek(SeekFrom::Start(games)).unwrap();
-        f.write_all(&boot).unwrap();
-        f.seek(SeekFrom::Start(games + 2048 * SECTOR)).unwrap();
-        let mut dir = [0u8; 64];
-        dir[0] = 0x81;
-        dir[32] = 0x82;
-        f.write_all(&dir).unwrap();
+        old_library(&mut f, games, 1024 * MIB);
         let (first, last, adopted) = finalize_linux_card(&mut f, 8 * 1024 * MIB).unwrap();
         assert!(adopted);
         assert_eq!(first, games / SECTOR);
@@ -1544,6 +1687,140 @@ pub(crate) mod tests {
 
     fn rep() -> Reporter {
         Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()))
+    }
+
+    /// An old library of `bytes` at byte `at`: an exFAT boot sector, and a
+    /// root directory with its bitmap and up-case entries.
+    fn old_library(f: &mut File, at: u64, bytes: u64) {
+        let mut boot = [0u8; 512];
+        boot[3..11].copy_from_slice(b"EXFAT   ");
+        boot[72..80].copy_from_slice(&(bytes / SECTOR).to_le_bytes());
+        boot[88..92].copy_from_slice(&2048u32.to_le_bytes()); // heap, sectors
+        boot[96..100].copy_from_slice(&2u32.to_le_bytes()); // root cluster
+        boot[108] = 9; // 512-byte sectors
+        boot[109] = 3; // 8 sectors per cluster
+        boot[510] = 0x55;
+        boot[511] = 0xaa;
+        f.seek(SeekFrom::Start(at)).unwrap();
+        f.write_all(&boot).unwrap();
+        f.seek(SeekFrom::Start(at + 2048 * SECTOR)).unwrap();
+        let mut dir = [0u8; 64];
+        dir[0] = 0x81;
+        dir[32] = 0x82;
+        f.write_all(&dir).unwrap();
+    }
+
+    /// The boot sector Windows' format writes for a FAT32.
+    pub(crate) fn fat32_boot() -> [u8; 512] {
+        let mut b = [0u8; 512];
+        b[..11].copy_from_slice(b"\xeb\x58\x90MSDOS5.0");
+        b[11..13].copy_from_slice(&512u16.to_le_bytes());
+        b[13] = 32; // sectors per cluster
+        b[14..16].copy_from_slice(&32u16.to_le_bytes()); // reserved sectors
+        b[16] = 2; // FATs
+        b[82..90].copy_from_slice(b"FAT32   ");
+        b[510] = 0x55;
+        b[511] = 0xaa;
+        b
+    }
+
+    /// The first 2 KiB of an ext2/3/4: an empty boot block and the
+    /// superblock that block group `group` keeps.
+    fn ext_start(group: u16) -> [u8; 2048] {
+        let mut b = [0u8; 2048];
+        b[1080..1082].copy_from_slice(&0xef53u16.to_le_bytes());
+        b[1114..1116].copy_from_slice(&group.to_le_bytes());
+        b
+    }
+
+    /// A 1 MiB disk with `start` at sector 8, and what is found there with
+    /// sector 2000 the last usable one.
+    fn probe_at_8(start: &[u8]) -> Option<u64> {
+        let mut disk = vec![0u8; MIB as usize];
+        disk[8 * 512..8 * 512 + start.len()].copy_from_slice(start);
+        probe_library(&mut Cursor::new(disk), 8, 2000).unwrap()
+    }
+
+    /// The kinds D60firstboot keeps beside exFAT, to the last usable sector.
+    #[test]
+    fn a_fat_or_ext_library_is_found_to_the_last_usable_sector() {
+        assert_eq!(probe_at_8(&fat32_boot()), Some(1993));
+        // A small FAT16 of another tool: the long jump, one FAT.
+        let mut fat16 = fat32_boot();
+        fat16[0] = 0xe9;
+        fat16[13] = 1;
+        fat16[14] = 1;
+        fat16[16] = 1;
+        fat16[82..90].fill(0);
+        assert_eq!(probe_at_8(&fat16), Some(1993));
+        assert_eq!(probe_at_8(&ext_start(0)), Some(1993));
+    }
+
+    /// What D60firstboot formats is not adopted: as basic data it would
+    /// never be formatted, and never be a games drive.
+    #[test]
+    fn what_is_no_library_is_not_adopted() {
+        assert_eq!(probe_at_8(&[]), None);
+        // A copy of the superblock of an older, larger ext4.
+        assert_eq!(probe_at_8(&ext_start(3)), None);
+        // NTFS: a jump and a sector size, but no reserved sectors or FATs.
+        let mut ntfs = fat32_boot();
+        ntfs[3..11].copy_from_slice(b"NTFS    ");
+        ntfs[14..17].fill(0);
+        assert_eq!(probe_at_8(&ntfs), None);
+        // An exFAT whose format was cut before its root directory.
+        let mut torn = [0u8; 512];
+        torn[..11].copy_from_slice(b"\xeb\x76\x90EXFAT   ");
+        torn[72..80].copy_from_slice(&1000u64.to_le_bytes());
+        torn[88..92].copy_from_slice(&100u32.to_le_bytes());
+        torn[96..100].copy_from_slice(&2u32.to_le_bytes());
+        torn[108] = 9;
+        torn[109] = 3;
+        torn[510] = 0x55;
+        torn[511] = 0xaa;
+        assert_eq!(probe_at_8(&torn), None);
+        // Each field of a FAT's boot sector, wrong by itself.
+        for (what, at, value) in [
+            ("no jump", 0, 0),
+            ("768-byte sectors", 12, 3),
+            ("no sectors per cluster", 13, 0),
+            ("three sectors per cluster", 13, 3),
+            ("no reserved sectors", 14, 0),
+            ("no FAT", 16, 0),
+            ("three FATs", 16, 3),
+            ("no signature", 511, 0),
+        ] {
+            let mut b = fat32_boot();
+            b[at] = value;
+            assert_eq!(probe_at_8(&b), None, "{what}");
+        }
+    }
+
+    /// A complete exFAT is looked for first and keeps its own extent, also
+    /// over what an older ext4 left in its third sector.
+    #[test]
+    fn an_exfat_library_keeps_its_own_extent() {
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let mut disk = card_with(d.path(), &[], 4 * MIB);
+        disk.seek(SeekFrom::Start(8 * SECTOR)).unwrap();
+        disk.write_all(&ext_start(0)).unwrap();
+        old_library(&mut disk, 8 * SECTOR, 2 * MIB);
+        assert_eq!(probe_library(&mut disk, 8, 8000).unwrap(), Some(4096));
+    }
+
+    /// A card that cannot be read past its first sector there is refused,
+    /// never taken for one without a library.
+    #[test]
+    fn an_unreadable_start_is_refused_not_taken_for_empty() {
+        let mut disk = Cursor::new(vec![0u8; 10 * 512]);
+        let err = kept_library(&mut disk, 8, 2000).unwrap_err();
+        assert_eq!(
+            crate::error::code_of(&err).0,
+            Code::DriveProtected,
+            "{err:#}"
+        );
     }
 
     /// End to end: the synthetic image (whose protective MBR covers the
@@ -1587,6 +1864,7 @@ pub(crate) mod tests {
             &mut disk,
             128 * MIB,
             Some(&sha.to_ascii_uppercase()),
+            &|| Ok(()),
             &rep(),
         )
         .unwrap();
@@ -1634,6 +1912,7 @@ pub(crate) mod tests {
             &mut disk,
             128 * MIB,
             Some(&"0".repeat(64)),
+            &|| Ok(()),
             &rep(),
         )
         .unwrap_err();
@@ -1662,6 +1941,7 @@ pub(crate) mod tests {
             size: 4096,
             is_file: false,
             serial: serial.map(str::to_string),
+            seq: None,
         };
         // Not binding (a first check): anything passes.
         assert!(check_confirm_serial(&target(Some("ABC")), None).is_ok());
@@ -1675,6 +1955,27 @@ pub(crate) mod tests {
         // appearing (a different drive) is refused.
         assert!(check_confirm_serial(&target(None), Some("")).is_ok());
         assert!(check_confirm_serial(&target(Some("ABC")), Some("")).is_err());
+    }
+
+    /// Two cards in one USB reader: the same size and the reader's serial.
+    #[test]
+    fn confirm_seq_refuses_a_card_swapped_in_the_same_reader() {
+        let target = |seq: Option<&str>| Target {
+            size: 4096,
+            is_file: false,
+            serial: Some("READER".to_string()),
+            seq: seq.map(str::to_string),
+        };
+        check_confirm_serial(&target(Some("24")), Some("READER")).unwrap();
+        let err = check_confirm_seq(&target(Some("24")), Some("23")).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged);
+        // The card that was checked, and a first check.
+        assert!(check_confirm_seq(&target(Some("23")), Some("23")).is_ok());
+        assert!(check_confirm_seq(&target(Some("23")), None).is_ok());
+        // A kernel without the number: still none passes.
+        assert!(check_confirm_seq(&target(None), Some("")).is_ok());
+        assert!(check_confirm_seq(&target(Some("23")), Some("")).is_err());
+        assert!(check_confirm_seq(&target(None), Some("23")).is_err());
     }
 
     /// A folder is drive_protected on every host, not
@@ -1744,7 +2045,8 @@ pub(crate) mod tests {
         assert!(read_gpt(&mut disk).is_ok());
         // An image that ends 4 MiB early (cut off while it was read).
         let mut image = Cursor::new(img[..8 * MIB as usize].to_vec());
-        let err = stream_image(&mut image, &mut disk, 12 * MIB, 128 * MIB, &rep()).unwrap_err();
+        let r = stream_image(&mut image, &mut disk, 12 * MIB, 128 * MIB, None, &rep());
+        let err = r.unwrap_err();
         assert_eq!(crate::error::code_of(&err).0, Code::WriteFailed, "{err:#}");
         // No primary GPT, no protective MBR, no backup GPT at the end.
         assert!(read_gpt(&mut disk).is_err());
@@ -1761,6 +2063,232 @@ pub(crate) mod tests {
         disk.seek(SeekFrom::Start(MIB)).unwrap();
         disk.read_exact(&mut second).unwrap();
         assert_eq!(second, img[MIB as usize..2 * MIB as usize]);
+    }
+
+    /// The image file and a 128 MiB card with a library from an earlier
+    /// card where the image's games drive goes (13 MiB).
+    fn image_and_used_card(d: &Path) -> (File, File, String) {
+        let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
+        let path = d.join("image.img");
+        std::fs::write(&path, &img).unwrap();
+        let mut disk = card_with(d, &[0xa5; MIB as usize], 128 * MIB);
+        old_library(&mut disk, 13 * MIB, 64 * MIB);
+        let sha = crate::util::sha256_hex(&img);
+        (File::open(&path).unwrap(), disk, sha)
+    }
+
+    #[track_caller]
+    fn first_mib_untouched(disk: &mut File) {
+        let mut head = vec![0u8; MIB as usize];
+        disk.seek(SeekFrom::Start(0)).unwrap();
+        disk.read_exact(&mut head).unwrap();
+        assert!(head.iter().all(|&b| b == 0xa5));
+    }
+
+    /// Held from the first byte erased to the last one read back, not while
+    /// the image is only read.
+    #[test]
+    fn the_computer_stays_awake_while_the_card_is_written_and_checked() {
+        use crate::awake::test::{held, Span};
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let (mut image, mut disk, sha) = image_and_used_card(d.path());
+        let (rep, span) = Span::reporter();
+        let unchanged = || {
+            assert!(!held());
+            Ok(())
+        };
+        write_linux_card(
+            &mut image,
+            &mut disk,
+            128 * MIB,
+            Some(&sha),
+            &unchanged,
+            &rep,
+        )
+        .unwrap();
+        assert_eq!(span.at("Checking the image"), Some(false));
+        for name in ["write_card", "Writing the card", "verify_card"] {
+            assert_eq!(span.at(name), Some(true), "{name}");
+        }
+        assert_eq!(span.at("Checking the card"), Some(true));
+        assert!(!held());
+    }
+
+    #[test]
+    fn a_card_write_that_fails_lets_the_computer_sleep_again() {
+        use crate::awake::test::{held, Span};
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let (mut image, _, sha) = image_and_used_card(d.path());
+        // Opened for reading only: the first write fails.
+        let mut disk = File::open(d.path().join("card.img")).unwrap();
+        let (rep, span) = Span::reporter();
+        let err = write_linux_card(
+            &mut image,
+            &mut disk,
+            128 * MIB,
+            Some(&sha),
+            &|| Ok(()),
+            &rep,
+        )
+        .unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::WriteFailed, "{err:#}");
+        assert_eq!(span.at("write_card"), Some(true));
+        assert!(!held());
+    }
+
+    #[test]
+    fn a_card_write_refused_before_it_starts_never_asks_to_stay_awake() {
+        use crate::awake::test::asked;
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let (mut image, mut disk, _) = image_and_used_card(d.path());
+        let other = "0".repeat(64);
+        let before = asked();
+        write_linux_card(
+            &mut image,
+            &mut disk,
+            128 * MIB,
+            Some(&other),
+            &|| Ok(()),
+            &rep(),
+        )
+        .unwrap_err();
+        assert_eq!(asked(), before);
+    }
+
+    /// An old library survives a whole write, and is the games drive.
+    #[test]
+    fn a_write_keeps_an_old_library() {
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let (mut image, mut disk, sha) = image_and_used_card(d.path());
+        let r = write_linux_card(
+            &mut image,
+            &mut disk,
+            128 * MIB,
+            Some(&sha),
+            &|| Ok(()),
+            &rep(),
+        )
+        .unwrap();
+        assert!(r.games_adopted);
+        assert_eq!(r.games_first_lba, 13 * MIB / SECTOR);
+        assert_eq!(r.games_bytes, 64 * MIB);
+        let gpt = read_gpt(&mut disk).unwrap();
+        assert_eq!(gpt.entries[5].type_guid, TYPE_BASIC_DATA);
+        let mut boot = [0u8; 512];
+        disk.seek(SeekFrom::Start(13 * MIB)).unwrap();
+        disk.read_exact(&mut boot).unwrap();
+        assert_eq!(&boot[3..11], b"EXFAT   ");
+    }
+
+    /// So does one the player formatted on a PC: every byte of it stays, up
+    /// to the last usable sector, and the card reads back as written.
+    #[test]
+    fn a_write_keeps_a_library_on_fat_or_ext4() {
+        for start in [&fat32_boot()[..], &ext_start(0)[..]] {
+            let d = tempfile::Builder::new()
+                .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+                .unwrap();
+            let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
+            let path = d.path().join("image.img");
+            std::fs::write(&path, &img).unwrap();
+            let mut disk = card_with(d.path(), &[0xa5; MIB as usize], 128 * MIB);
+            let last = 128 * MIB / SECTOR - 34;
+            disk.seek(SeekFrom::Start(13 * MIB)).unwrap();
+            disk.write_all(start).unwrap();
+            disk.seek(SeekFrom::Start(last * SECTOR)).unwrap();
+            disk.write_all(&[0x77; SECTOR as usize]).unwrap();
+            let r = write_linux_card(
+                &mut File::open(&path).unwrap(),
+                &mut disk,
+                128 * MIB,
+                None,
+                &|| Ok(()),
+                &rep(),
+            )
+            .unwrap();
+            assert!(r.games_adopted);
+            assert_eq!((r.games_first_lba, r.games_last_lba), (26624, last));
+            assert_eq!(r.games_bytes, (last - 26624 + 1) * SECTOR);
+            let gpt = read_gpt(&mut disk).unwrap();
+            assert_eq!(gpt.entries[5].type_guid, TYPE_BASIC_DATA);
+            assert_eq!(gpt.entries[5].last_lba, last);
+            let mut kept = vec![0u8; start.len()];
+            disk.seek(SeekFrom::Start(13 * MIB)).unwrap();
+            disk.read_exact(&mut kept).unwrap();
+            assert_eq!(kept, start);
+            let mut end = [0u8; SECTOR as usize];
+            disk.seek(SeekFrom::Start(last * SECTOR)).unwrap();
+            disk.read_exact(&mut end).unwrap();
+            assert_eq!(end, [0x77; SECTOR as usize]);
+        }
+    }
+
+    /// A drive that changed since the check, or whose handle is of another
+    /// size than the one confirmed, is refused with every byte in place.
+    #[test]
+    fn a_drive_that_changed_is_refused_before_erasing() {
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let (mut image, mut disk, sha) = image_and_used_card(d.path());
+        let err = write_linux_card(
+            &mut image,
+            &mut disk,
+            128 * MIB,
+            Some(&sha),
+            &|| Err(changed(64 * MIB, 128 * MIB)),
+            &rep(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged, "{err:#}");
+        first_mib_untouched(&mut disk);
+        for confirmed in [100 * MIB, 256 * MIB] {
+            let err = write_linux_card(
+                &mut image,
+                &mut disk,
+                confirmed,
+                Some(&sha),
+                &|| Ok(()),
+                &rep(),
+            )
+            .unwrap_err();
+            assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged, "{err:#}");
+            first_mib_untouched(&mut disk);
+        }
+    }
+
+    /// An image file that changed after it was checked leaves a card with
+    /// no partition table, not one that starts from a mix of two images.
+    #[test]
+    fn an_image_that_changed_while_it_was_written_leaves_no_partition_table() {
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
+        let mut disk = card_with(d.path(), &img, 128 * MIB);
+        let checked = crate::util::sha256_hex(&img);
+        let mut now = img;
+        now[5 * MIB as usize] ^= 0xff;
+        let err = stream_image(
+            &mut Cursor::new(now),
+            &mut disk,
+            12 * MIB,
+            128 * MIB,
+            Some(&checked),
+            &rep(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::WriteFailed, "{err:#}");
+        assert!(err.to_string().contains("changed"), "{err}");
+        assert!(read_gpt(&mut disk).is_err());
     }
 
     /// The image the user chose is bad_package when it is not a Thimsy
@@ -1991,6 +2519,15 @@ pub(crate) mod tests {
             assert_eq!(host.check().unwrap().as_deref(), Some("naa.5001"));
             host.sys("device/serial", "ABC123\n");
             assert_eq!(host.check().unwrap().as_deref(), Some("ABC123"));
+        }
+
+        #[test]
+        fn the_disks_sequence_number_is_read_where_the_kernel_has_it() {
+            let host = Host::usb_drive();
+            let sys = host.dir.path().join("sys");
+            assert_eq!(linux::disk_seq(&sys, "sdb"), None);
+            host.sys("diskseq", "23\n");
+            assert_eq!(linux::disk_seq(&sys, "sdb").as_deref(), Some("23"));
         }
 
         #[test]

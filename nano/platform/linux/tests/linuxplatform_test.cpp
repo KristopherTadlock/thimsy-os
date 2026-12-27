@@ -55,6 +55,7 @@ class NoKms : public nanolinux::display::Kms {
     std::vector<LitCrtc> litCrtcs() const override { return {}; }
     void lockRefresh(uint32_t) override {}
     void setFrameHook(void (*)()) override {}
+    void setStopHook(void (*)()) override {}
 };
 
 }  // namespace

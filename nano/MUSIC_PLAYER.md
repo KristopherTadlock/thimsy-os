@@ -7,7 +7,7 @@ reference for the music subsystem; keep it current as the code changes.
 Source of truth: the web app. Implement exactly what it does.
 
 ## Scope
-- Music library populated from user-imported folders (the "Search for Media Servers"
+- Music library populated from user-imported folders (the "Media Folders"
   item in the Music category), reusing the Settings > Game Systems native folder
   picker + scan + JSON-persist + cross-process reload pattern.
 - Audio playback of mp3/flac/m4a/aac/ogg/opus/wav.
@@ -64,8 +64,28 @@ reload, mirror `nano_systems.json`):
 { "version":1,
   "folders":[ "<abs path>" ],
   "tracks":[ {"file","n","a","st","dur","codec","album","mtime","track"} ],
-  "playlists":[ {"name","files":[ "<file>" ]} ] }
+  "playlists":[ {"name","files":[ "<file>" ],"m3u","m3uChanges":[ {"kind","file","other","dir"} ],"m3uTold","m3uDeleting"} ] }
 ```
+The library is written on a thread of its own (`mMusicWriter`), the newest state last, and the `.m3u`
+files on another (`mMusicM3uWriter`): a share that has stopped answering never holds up the library.
+`~NanoMenu` waits up to 3 s for the playlists, then up to 3 s for the library, which has the changes a
+playlist's file did not take.
+
+A playlist with `"m3u"` is the player's own `.m3u`/`.m3u8` file, read at each scan. A song added,
+removed or moved in Nano is changed in that file (`NanoM3u.h`, `NanoM3uFile.h`): only its entry and the
+`#EXTINF` / `#EXTVLCOPT` lines about it, in the file as it is at that moment, written beside it and
+renamed. `"m3uChanges"` holds the changes the file does not have yet. When it cannot be written (a
+read-only card or share) they stay there, the player is told once in a dialog (after Now Playing, another
+dialog or a game; then `"m3uTold"`), each scan lays them over the file's list, and the next change or scan
+tries to write them again. A change the format cannot hold (a song with a line break or a backslash in its
+name) is the only one that stays there when the file could be written; the song is shown in Nano only.
+Where Nano is not root (Linux) and the file has another owner (an NFS share), the new file is Nano's, and
+its mode lets the old owner write it.
+
+Deleting such a playlist deletes the file, on the same thread, so after a write that runs; the question
+names it, and a playlist whose file cannot be deleted comes back. Until the file is gone the library keeps
+the playlist with `"m3uDeleting"`: a Nano that ended before it knew shows it again at the next start, and
+says that the delete failed if the scan finds the file. It does not delete by itself a second time.
 
 ## Lazy-load
 - Nothing at boot. `musicEnsureLoaded()` (guarded) runs on first Music entry: parse
@@ -189,7 +209,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
 
 ## Verification
 - Build with `buildtv.sh`, EROFS, flash the Brick.
-- Import a folder via Music > Search for Media Servers; confirm scan + `nano_music.json`.
+- Import a folder via Music > Media Folders; confirm scan + `nano_music.json`.
 - Play each format; check the Now-Playing layout, control panel, repeat/shuffle/auto-advance, playlists.
 - Waves enter/leave morph (in and out); Canyon dissolve + flythrough + bass-reactive speed.
 - Confirm lazy-load (no audio/decoder/scan/canyon at boot or on the home XMB).
@@ -201,8 +221,8 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
   extractor outputs PCM -> c2.android.raw.decoder), OGG/Vorbis (c2.android.vorbis.decoder),
   WAV/PCM (c2.android.raw.decoder), M4A/AAC (the AAC decoder). The Now-Playing UI renders
   for every format.
-- Library + folder import: DONE, verified end to end on the Brick: Music > Search for
-  Media Servers > Add Folder > pick a folder -> recursive scan (mtime-cached) ->
+- Library + folder import: DONE, verified end to end on the Brick: Music > Media
+  Folders > Add Folder > pick a folder -> recursive scan (mtime-cached) ->
   nano_music.json persisted (with metadata) -> the album appears in the Music column
   -> album -> track list -> select a track -> audio plays. Folder picker is the Game
   Systems one, routed via mFolderPickTarget. Scan results drain + the column rebuilds
@@ -273,6 +293,10 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
   over ~0.5s while the wave morph ramps the opposite way, so they dissolve. Lazy init
   on first switch (ps3canyon::init/reset in mpCycleVis); freed on leaving Now-Playing
   (ps3canyon::shutdown in closeMusicPlayer). Lattice 160x192 (web is 200x256).
+  THE GROUND (NanoCanyonGround.h, 2026-12-23, owner): it differs from the port in two
+  ways. A landscape's negative width counts (nine were drawn 24 units wide instead of 98
+  to 276). The camera stays at 0 and the ground's movement is added up per frame, kept
+  within 100 tiles: placed by the whole distance flown, it raced while landscapes faded.
 - Globe visualizer (vis 2): SQUARE cycles Waves -> Canyon -> Globe. A compact port of
   the REAL XMB web globe (globe_mp.js / MPGlobe) in NanoMenuMusicGlobe.cpp (ps3mpglobe).
   The firmware globe ships 2.1GB of captured DXT1 patch tiles + HDR LUTs + per-scene

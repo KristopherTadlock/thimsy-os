@@ -250,6 +250,9 @@ bool parsePadSpec(const Value& device, PadSpec* out, std::string* err,
         std::string where = "pad.triggers[" + std::to_string(i) + "]";
         int source = spec.sourceIndex(t["source"].asString());
         if (source < 0) return fail(err, where + ".source: unknown '" + t["source"].asString() + "'");
+        if (!roleHasAxes(spec.sources[source].role)) {
+            return fail(err, where + ".source: '" + t["source"].asString() + "' has no sticks role");
+        }
         AxisMap a;
         if (!readAxis(spec, t, source, true, where, &a, err)) return false;
         if (!addAxis(a, where)) return false;

@@ -385,16 +385,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
 
 ## Module layout
 
-New files under `frameworks/base/cmds/gammaos-nano/` (self-contained; the built-ins are
-untouched):
+Self-contained in `nano/` (the built-ins are untouched):
 
-- `NanoThemeEngine.h` / `NanoThemeEngine.cpp` - the engine object: load a theme set,
-  hold the parsed model + selected layers, render `system`/`gamelist`, handle nav, own
-  the texture/rasterization caches. Exposes `renderEsde*` entry points the `render()`
-  dispatch calls for the `mEsdeTheme` branch.
-- `NanoThemeParser.cpp` - `theme.xml` + `capabilities.xml` parsing into the element model
-  (tinyxml2), includes, variables, the element/property type tables (mirrored from ES-DE
-  `sElementMap`), and validation.
+- `NanoThemeEngine.cpp` - the engine, as members of `NanoMenu` (declared in `NanoMenu.h`): load a
+  theme set, hold the parsed model + selected layers, render `system`/`gamelist`, handle nav, own
+  the texture/rasterization caches. Has the `renderEsde*` entry points the `render()` dispatch
+  calls for the `mEsdeTheme` branch.
+- `NanoEsdeTheme.h` / `NanoEsdeTheme.cpp` - `theme.xml` + `capabilities.xml` parsing into the
+  element model (tinyxml2), includes, variables, the element/property type tables (mirrored from
+  ES-DE `sElementMap`), and validation.
 - `docs/theme-engine/` - deep-dive docs: the element support matrix with per-element
   status, the coordinate model, and the theme-set install layout.
 
@@ -402,7 +401,7 @@ Dependencies (both already suitable for a system binary / low-end target):
 
 - **`libtinyxml2`** - XML DOM parser, already in the AOSP tree (used by frameworks/native
   libinput, apexd, libvintf). Linked via `static_libs`.
-- **`nanosvg`** (vendored single-header, MIT) - rasterizes SVG logos/controller art to a
+- **`nanosvg`** (vendored single-header, zlib) - rasterizes SVG logos/controller art to a
   bitmap once per size; the result is cached as a GL texture. ES-DE theme logos are SVG,
   so this is required for real-theme compatibility. Pairs with the existing `stb_image`
   for raster art.

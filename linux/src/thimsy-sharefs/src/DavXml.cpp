@@ -72,8 +72,9 @@ std::string decodeText(const std::string& raw) {
             out.push_back(raw[i++]);
             continue;
         }
-        const size_t semi = raw.find(';', i + 1);
-        if (semi == std::string::npos || semi - i > 12) {
+        size_t semi = i + 1;   // looked for no further than the longest reference
+        while (semi < raw.size() && semi - i <= 12 && raw[semi] != ';') semi++;
+        if (semi >= raw.size() || semi - i > 12) {
             out.push_back(raw[i++]);
             continue;
         }
@@ -108,13 +109,26 @@ std::string decodeText(const std::string& raw) {
     return out;
 }
 
+// "HTTP/1.1 200 OK", or without the version. 0: not readable.
 long statusCode(const std::string& statusLine) {
-    // "HTTP/1.1 200 OK"
     const std::string s = trim(statusLine);
-    const size_t sp = s.find(' ');
-    if (sp == std::string::npos) return 0;
-    return strtol(s.c_str() + sp + 1, nullptr, 10);
+    const char* p = s.c_str();
+    if (!isdigit(static_cast<unsigned char>(*p))) {
+        const size_t sp = s.find(' ');
+        if (sp == std::string::npos) return 0;
+        p += sp + 1;
+    }
+    return strtol(p, nullptr, 10);
 }
+
+// Whether a server path (hrefPath) is below another.
+bool inside(const std::string& path, const std::string& dir) {
+    const std::string prefix = dir == "/" ? dir : dir + "/";
+    return path.size() > prefix.size() && path.compare(0, prefix.size(), prefix) == 0;
+}
+
+// Elements in elements: a multistatus needs seven.
+constexpr size_t kDeepest = 64;
 
 bool parseU64(const std::string& s, uint64_t* out) {
     const std::string t = trim(s);
@@ -146,7 +160,7 @@ class Reader {
     bool run(const std::string& xml) {
         const size_t n = xml.size();
         size_t i = 0;
-        while (i < n) {
+        while (i < n && !complete_ && !broken_) {
             if (xml[i] != '<') {
                 size_t j = xml.find('<', i);
                 if (j == std::string::npos) j = n;
@@ -206,7 +220,7 @@ class Reader {
                 if (selfClosing) end(name);
             }
         }
-        return multistatus_;
+        return complete_;
     }
 
  private:
@@ -215,12 +229,16 @@ class Reader {
         return stack_.size() >= 2 ? stack_[stack_.size() - 2] : kNone;
     }
 
+    // Nothing counts before the multistatus (a script's warnings, on some web servers) or after it.
     void start(const std::string& name) {
-        stack_.push_back(name);
         text_.clear();
-        if (name == "multistatus") {
-            multistatus_ = true;
-        } else if (name == "response") {
+        if (stack_.empty() && name != "multistatus") return;
+        if (stack_.size() >= kDeepest) {
+            broken_ = true;
+            return;
+        }
+        stack_.push_back(name);
+        if (name == "response" && parent() == "multistatus") {
             cur_ = DavEntry();
             inResponse_ = true;
         } else if (name == "propstat") {
@@ -232,11 +250,11 @@ class Reader {
     }
 
     void end(const std::string& name) {
-        // Well-formed XML closes the innermost element; a stray closing tag closes up to its match.
-        size_t at = stack_.size();
-        while (at > 0 && stack_[at - 1] != name) at--;
-        if (at == 0) return;
-        stack_.resize(at);   // name is now the top
+        if (stack_.empty()) return;
+        if (stack_.back() != name) {
+            broken_ = true;   // an entry without its end: what it held is not known
+            return;
+        }
         const std::string up = parent();
         if (inResponse_) {
             if (name == "href" && up == "response") {
@@ -244,8 +262,8 @@ class Reader {
             } else if (name == "status" && up == "propstat") {
                 propstatStatus_ = statusCode(text_);
             } else if (name == "status" && up == "response") {
-                const long code = statusCode(text_);
-                cur_.ok = code >= 200 && code < 300;
+                cur_.status = statusCode(text_);
+                cur_.ok = cur_.status >= 200 && cur_.status < 300;
             } else if (name == "getcontentlength") {
                 props_.hasLength = parseU64(text_, &props_.length);
             } else if (name == "getlastmodified") {
@@ -256,13 +274,14 @@ class Reader {
                 props_.hasUsed = parseU64(text_, &props_.used);
             } else if (name == "propstat") {
                 if (propstatStatus_ == 0 || (propstatStatus_ >= 200 && propstatStatus_ < 300)) merge();
-            } else if (name == "response") {
+            } else if (name == "response" && up == "multistatus") {
                 out_->push_back(cur_);
                 inResponse_ = false;
             }
         }
         stack_.pop_back();
         text_.clear();
+        complete_ = stack_.empty();
     }
 
     void merge() {
@@ -283,7 +302,8 @@ class Reader {
     DavQuota* quota_;
     std::vector<std::string> stack_;
     std::string text_;
-    bool multistatus_ = false;
+    bool complete_ = false;   // a multistatus, to its end
+    bool broken_ = false;     // its elements do not close as they opened
     bool inResponse_ = false;
     DavEntry cur_;
     Props props_;
@@ -312,30 +332,87 @@ bool parseMultistatus(const std::string& xml, std::vector<DavEntry>* out, DavQuo
     return r.run(xml);
 }
 
-std::vector<Entry> davChildren(const std::vector<DavEntry>& entries, const std::string& collectionPath) {
+int davRefusal(long status) {
+    switch (status) {
+        case 401:
+        case 403: return -EACCES;
+        case 404:
+        case 410: return -ENOENT;
+        case 423: return -EBUSY;
+        default: return -EIO;   // 507 too: here it is a listing the server cut short, not a full disk
+    }
+}
+
+int davChildren(const std::vector<DavEntry>& entries, const std::string& collectionPath, std::vector<Entry>* out,
+                bool* alone) {
+    out->clear();
+    *alone = false;
+    if (entries.empty()) return -EIO;   // not even the folder itself
     std::string c = collectionPath.empty() ? std::string("/") : collectionPath;
     while (c.size() > 1 && c.back() == '/') c.pop_back();
-    bool matched = false;
+
+    std::vector<std::string> paths;
+    paths.reserve(entries.size());
+    size_t top = 0;   // the shortest: the folder itself, if the others are all below it
+    bool named = false;
     for (const DavEntry& e : entries) {
-        if (hrefPath(e.href) == c || !childNameOf(e.href, c).empty()) {
-            matched = true;
-            break;
+        if (e.href.empty()) return -EIO;   // something is there, but not what
+        paths.push_back(hrefPath(e.href));
+        if (paths.back().size() < paths[top].size()) top = paths.size() - 1;
+        if (paths.back() == c) named = true;
+    }
+    if (!named) {
+        bool allBelow = true;
+        bool more = false;       // than top
+        bool topIsIn = false;    // top reads as an entry of c
+        bool othersAreIn = false;
+        for (size_t i = 0; i < entries.size(); i++) {
+            const bool in = !childNameOf(entries[i].href, c).empty();
+            if (paths[i] == paths[top]) {
+                topIsIn = topIsIn || in;
+                continue;
+            }
+            more = true;
+            othersAreIn = othersAreIn || in;
+            allBelow = allBelow && inside(paths[i], paths[top]);
+        }
+        if (allBelow && !othersAreIn && (more || !topIsIn)) {
+            c = paths[top];
+            *alone = !more;
+        } else if (!othersAreIn && !topIsIn) {
+            return -EIO;   // another folder's, or none's
         }
     }
-    if (!matched && !entries.empty()) c = hrefPath(entries[0].href);
-    std::vector<Entry> out;
-    for (const DavEntry& e : entries) {
-        if (!e.ok) continue;
+
+    bool self = false;
+    bool unread = false;
+    for (size_t i = 0; i < entries.size(); i++) {
+        const DavEntry& e = entries[i];
+        if (paths[i] == c) {
+            if (!e.ok) return davRefusal(e.status);
+            if (!e.collection) return -ENOTDIR;
+            self = true;
+            continue;
+        }
+        const int refused = e.ok ? 0 : davRefusal(e.status);
+        if (refused == -ENOENT) continue;   // gone since the server read the folder
         const std::string name = childNameOf(e.href, c);
-        if (name.empty() || name == "." || name == "..") continue;
+        if (name == "." || name == "..") continue;
+        if (name.empty()) {
+            if (refused == -EIO) return refused;   // the folder's own, perhaps, in another spelling
+            unread = true;
+            continue;
+        }
         Entry x;
         x.name = name;
         x.dir = e.collection;
         x.size = (e.hasLength && !e.collection) ? e.length : 0;
         x.mtime = e.mtime;
-        out.push_back(x);
+        x.error = refused;
+        out->push_back(x);
     }
-    return out;
+    // Empty is what a folder is deleted on: only when the server named the folder and nothing else.
+    return out->empty() && (unread || !self) ? -EIO : 0;
 }
 
 time_t parseHttpDate(const std::string& s) {

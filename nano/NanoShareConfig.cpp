@@ -135,17 +135,80 @@ bool saveShare(const ShareConfig& cfg) {
     ok &= setShareProp(cfg.slot, "ro", cfg.readOnly ? "1" : "0");
     ok &= setShareProp(cfg.slot, "tls", cfg.useTls ? "1" : "0");
     ok &= setShareProp(cfg.slot, "insecure", cfg.allowSelfSigned ? "1" : "0");
-    // enabled is written by setShareEnabled, which is also what starts and stops the mount, so a
-    // plain edit of an already-running share does not silently restart it under the user.
+    // enabled is written by setShareEnabled, which is also what starts and stops the mount;
+    // saveShareEdit is the one that restarts a share for an edit.
     return ok;
 }
 
-void setShareEnabled(int slot, bool enabled) {
-    if (slot < 1 || slot > kMaxShares) return;
+bool connectionChanged(const ShareConfig& a, const ShareConfig& b) {
+    return a.type != b.type || a.host != b.host || a.port != b.port || a.path != b.path ||
+           a.user != b.user || a.password != b.password || a.domain != b.domain ||
+           a.readOnly != b.readOnly || a.useTls != b.useTls ||
+           a.allowSelfSigned != b.allowSelfSigned;
+}
+
+// The slot after, written while the switched-on share before is off. False: before is on again.
+static bool saveWhileOff(const ShareConfig& before, const ShareConfig& after) {
+    if (!shareTooLong(after).empty()) return false;   // refused before the connection is touched
+    if (!setShareEnabled(after.slot, false)) return false;
+    if (saveShare(after)) return true;
+    if (saveShare(before)) setShareEnabled(before.slot, true);
+    return false;
+}
+
+bool saveShareEdit(const ShareConfig& before, const ShareConfig& after) {
+    if (before.slot != after.slot) return false;
+    if (!before.enabled || !connectionChanged(before, after)) return saveShare(after);
+    if (!saveWhileOff(before, after)) return false;
+    if (shareProblem(after).empty()) setShareEnabled(after.slot, true);
+    return true;
+}
+
+bool saveShareSwitchedOff(const ShareConfig& before, const ShareConfig& after) {
+    if (before.slot != after.slot) return false;
+    return before.enabled ? saveWhileOff(before, after) : saveShare(after);
+}
+
+ShareConfig newShare(int slot, ShareType type) {
+    ShareConfig c;
+    c.slot = slot;
+    c.type = type;
+    // One of the kMaxShares names after the slot's own is always free.
+    for (int n = 0; n <= kMaxShares; n++) {
+        c.name = "Share " + std::to_string(n == 0 ? slot : n);
+        if (otherShareNamed(c.name, slot, false) == 0) break;
+    }
+    return c;
+}
+
+bool sameSettings(const ShareConfig& a, const ShareConfig& b) {
+    return a.name == b.name && !connectionChanged(a, b);
+}
+
+std::string trimmed(const std::string& s) {
+    static const char kBlanks[] = " \t\r\n";
+    const size_t first = s.find_first_not_of(kBlanks);
+    if (first == std::string::npos) return std::string();
+    return s.substr(first, s.find_last_not_of(kBlanks) - first + 1);
+}
+
+bool parsePort(const std::string& text, int* port) {
+    int p = 0;
+    for (const char ch : trimmed(text)) {
+        if (ch < '0' || ch > '9') return false;
+        p = p * 10 + (ch - '0');
+        if (p > 65535) return false;
+    }
+    *port = p;
+    return true;
+}
+
+bool setShareEnabled(int slot, bool enabled) {
+    if (slot < 1 || slot > kMaxShares) return false;
     // The property is the whole mechanism: Android's init has an "on property:...enabled=1" trigger
     // per slot that starts or stops the daemon, and Linux's session watches the key. Nothing here
     // needs permission to control a service.
-    setShareProp(slot, "enabled", enabled ? "1" : "0");
+    return setShareProp(slot, "enabled", enabled ? "1" : "0");
 }
 
 void deleteShare(int slot) {
@@ -160,6 +223,15 @@ void deleteShare(int slot) {
 int firstFreeSlot() {
     for (int i = 1; i <= kMaxShares; i++) {
         if (shareProp(i, "name").empty()) return i;
+    }
+    return 0;
+}
+
+int otherShareNamed(const std::string& name, int slot, bool onlyOn) {
+    if (name.empty()) return 0;   // a free slot's
+    for (int i = 1; i <= kMaxShares; i++) {
+        if (i == slot || shareProp(i, "name") != name) continue;
+        if (!onlyOn || shareProp(i, "enabled", "0") == "1") return i;
     }
     return 0;
 }
@@ -308,9 +380,12 @@ std::string shareErrorHint(ShareError e, ShareType type) {
                           : "The secure connection could not be set up. Check that the server "
                             "offers FTP over TLS on this port.";
         case ShareError::kProtocol:
-            return std::string("Something answered at this address, but not as a ") +
-                   shareTypeName(type) + " server. Check the port" +
-                   (webdav || type == ShareType::kFtp ? " and the encryption setting." : ".");
+            // Whole sentences: one put together from pieces has no translation.
+            return webdav || type == ShareType::kFtp
+                       ? "Something answered at this address, but it is not a server of this share "
+                         "type. Check the port and the encryption setting."
+                       : "Something answered at this address, but it is not a server of this share "
+                         "type. Check the port.";
         case ShareError::kFailed:
             break;
     }

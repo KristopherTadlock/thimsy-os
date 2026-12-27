@@ -2,7 +2,7 @@
 // texts measured with a table of glyph advances, for tests/unit/test_text_fit.py.
 //
 // usage: fit CASES_FILE. The file (UTF-8): a line "<n>", n lines "<code point> <advance px>", then
-// one case a line: "<maxW> <screen W> <screen H> <first baseline> <line height> <descent>\t<text>".
+// one case a line: "<maxW> <screen H> <first baseline> <line height> <descent>\t<text>".
 // Prints one line a case: "<lines needed> <line cap> <lines shown> <widest shown line px>".
 // Exits 2 on a code point the table lacks.
 
@@ -61,11 +61,11 @@ int main(int argc, char** argv) {
         const size_t tab = line.find('\t');
         if (tab == std::string::npos) continue;
         std::istringstream f(line.substr(0, tab));
-        float maxW, w, h, y0, lineH, descent;
-        f >> maxW >> w >> h >> y0 >> lineH >> descent;
+        float maxW, h, y0, lineH, descent;
+        f >> maxW >> h >> y0 >> lineH >> descent;
         const std::string text = line.substr(tab + 1);
         const auto wrapped = textwrap::wrap(text, maxW, meas);
-        const int cap = textwrap::descLineCap(w, h, y0, lineH, descent);
+        const int cap = textwrap::descLineCap(h, y0, lineH, descent);
         const auto shown = textwrap::clip(wrapped, (size_t)cap, maxW, meas);
         float widest = 0;
         for (const auto& l : shown) widest = std::max(widest, measure(l));

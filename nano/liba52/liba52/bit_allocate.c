@@ -46,13 +46,18 @@ static int hthtab[3][50] = {
      0x8d0, 0x8b0, 0x840, 0x7f0, 0x790, 0x760, 0x7a0, 0x7c0, 0x7b0, 0x720}
 };
 
-static int8_t baptab[305] = {
+/*
+ * Thimsy: indexed around baptab+160 from -160 to 169, so that no frame reads outside it; upstream's
+ * 305 elements around baptab+156 were read from -158 to 163 (../README.md).
+ */
+static int8_t baptab[341] = {
+    16, 16, 16, 16,
     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
-    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,	/* 93 padding elems */
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,	/* 97 padding elems */
 
     16, 16, 16, 16, 16, 16, 16, 16, 16, 14, 14, 14, 14, 14, 14, 14,
     14, 12, 12, 12, 12, 11, 11, 11, 11, 10, 10, 10, 10,  9,  9,  9,
@@ -68,7 +73,9 @@ static int8_t baptab[305] = {
      0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
      0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
      0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
-     0,  0,  0,  0					/* 148 padding elems */
+     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+     0,  0,  0,  0					/* 180 padding elems */
 };
 
 static int bndtab[30] = {21, 22,  23,  24,  25,  26,  27,  28,  31,  34,
@@ -148,9 +155,9 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
     hth = hthtab[state->fscod];
     /*
      * if there is no delta bit allocation, make deltba point to an area
-     * known to contain zeroes. baptab+156 here.
+     * known to contain zeroes. baptab+160 here.
      */
-    deltba = (ba->deltbae == DELTA_BIT_NONE) ? baptab + 156 : ba->deltba;
+    deltba = (ba->deltbae == DELTA_BIT_NONE) ? baptab + 160 : ba->deltba;
     floor = floortab[state->bai & 7];				/* floorcod */
     snroffset = 960 - 64 * state->csnroffst - 4 * (ba->bai >> 3) + floor;
     floor >>= 5;
@@ -175,7 +182,7 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
 	    psd = 128 * exp[i];
 	    mask = psd + fgain + lowcomp;
 	    COMPUTE_MASK ();
-	    bap[i] = (baptab+156)[mask + 4 * exp[i]];
+	    bap[i] = (baptab+160)[mask + 4 * exp[i]];
 	    i++;
 	} while ((i < 3) || ((i < 7) && (exp[i] > exp[i-1])));
 	fastleak = psd + fgain;
@@ -193,7 +200,7 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
 	    mask = ((fastleak + lowcomp < slowleak) ?
 		    fastleak + lowcomp : slowleak);
 	    COMPUTE_MASK ();
-	    bap[i] = (baptab+156)[mask + 4 * exp[i]];
+	    bap[i] = (baptab+160)[mask + 4 * exp[i]];
 	    i++;
 	}
 
@@ -210,7 +217,7 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
 	    mask = ((fastleak + lowcomp < slowleak) ?
 		    fastleak + lowcomp : slowleak);
 	    COMPUTE_MASK ();
-	    bap[i] = (baptab+156)[mask + 4 * exp[i]];
+	    bap[i] = (baptab+160)[mask + 4 * exp[i]];
 	    i++;
 	} while (i < 20);
 
@@ -221,7 +228,7 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
 	    mask = ((fastleak + lowcomp < slowleak) ?
 		    fastleak + lowcomp : slowleak);
 	    COMPUTE_MASK ();
-	    bap[i] = (baptab+156)[mask + 4 * exp[i]];
+	    bap[i] = (baptab+160)[mask + 4 * exp[i]];
 	    i++;
 	}
 	j = i;
@@ -257,9 +264,10 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
 	i++;
 	j = startband;
 	do {
-	    /* max(mask+4*exp)=147=-(minpsd+fgain-deltba-snroffset)>>5+4*exp */
-	    /* min(mask+4*exp)=-156=-(sgain-deltba-snroffset)>>5 */
-	    bap[j] = (baptab+156)[mask + 4 * exp[j]];
+	    /* max(mask+4*exp)=169: 147=-(minpsd+fgain-deltba-snroffset)>>5+4*exp */
+	    /* and 22=(psd-dbknee)>>2>>5, where a loud band's leak masks a quiet one */
+	    /* min(mask+4*exp)=-160=-floor */
+	    bap[j] = (baptab+160)[mask + 4 * exp[j]];
 	} while (++j < endband);
     } while (j < end);
 }

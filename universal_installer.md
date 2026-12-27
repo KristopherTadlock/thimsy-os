@@ -727,8 +727,9 @@ offers another folder instead. For the RG Cube the build needs about 13 GB
 (4.8 GB of downloads + the 7.7 GB working image); flashing needs about the
 image size again for the unpacked partitions, which are deleted after
 flashing. The system image is streamed straight into the firmware, never
-unpacked to disk. "Delete downloads once used" removes each download after its
-last use; the Done screen offers to delete downloads, scratch files and the
+unpacked to disk. "Delete downloads once used" removes the downloads once the
+build is finished (a failed one keeps them, so the next try needs no network);
+the Done screen offers to delete downloads, scratch files and the
 image (the NV backup is kept unless the user insists).
 
 A **Recovery** entry is always on the start screen. It detects the device's

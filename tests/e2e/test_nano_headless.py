@@ -4,12 +4,15 @@ scenarios in nano/test/host/scenarios/.
 - GlstubGen, ScenarioFormat and JailPlan are pure Python and run everywhere (quick).
 - JailLayout builds a jail's files (POSIX: links and FIFOs; quick).
 - JailRun runs a probe in a jail without Nano: the read-only binds, the writable data tree, the
-  FIFO input devices, /proc (slow; skips without unprivileged user namespaces).
+  FIFO input devices, /proc (slow; skips where no jail can run).
+- RunnerWithAFakeNano plays small scenarios with a stand-in for Nano, above all those that must fail (slow;
+  skips where no jail can run).
 - NanoHeadless plays every scenario but those in scenarios/pending.json (slow; skips unless nano-headless is built: THIMSY_NANO_HEADLESS
   or ~/.cache/thimsy/nano-host/headless/nano-headless, which `make -C nano/test/host headless`
   builds once the libraries of nano/test/host/DEPS.md are installed).
-  `tests/run.sh scenarios` builds it and plays them with THIMSY_SCENARIOS_REQUIRED=1, under which
-  NanoHeadless fails instead of skipping, so that mode cannot pass with no scenario played.
+  `tests/run.sh scenarios`, GitHub's "Host scenarios" job, builds it and runs the three slow classes with
+  THIMSY_SCENARIOS_REQUIRED=1, under which they fail instead of skipping, so that mode cannot pass with no
+  scenario played.
 
 Everything skips where there is no nano/ (nano-144 before the merge back).
 """
@@ -18,6 +21,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import struct
@@ -26,6 +30,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 from tests import util
 from tests.e2e import nano_jail, nano_scenario
@@ -41,17 +46,26 @@ BINARY = os.environ.get("THIMSY_NANO_HEADLESS") or os.path.expanduser(
     "~/.cache/thimsy/nano-host/headless/nano-headless")
 
 
-def scenario_names(only, names, required):
-    """The scenarios NanoHeadless plays: THIMSY_SCENARIO's one, else every one. A name that is
-    not there, or (where the mode requires them) none at all, is an error, not an empty pass:
-    tests/run.sh scenarios is green only when scenarios ran."""
+def lacking(test, why):
+    """Something the slow classes need is not here: TEST is skipped, but fails under tests/run.sh scenarios,
+    which must not pass with nothing run."""
+    if os.environ.get("THIMSY_SCENARIOS_REQUIRED") == "1":
+        test.fail(why)
+    test.skipTest(why)
+
+
+def scenario_names(only, names, pending, required):
+    """The scenarios NanoHeadless plays: THIMSY_SCENARIO's one, pending or not, else every one that is not
+    PENDING. A name that is not there, or (where the mode requires them) nothing left to play, is an
+    error, not an empty pass: tests/run.sh scenarios is green only when scenarios ran."""
     if only:
         if only not in names:
             raise AssertionError("THIMSY_SCENARIO=%s is not a scenario in %s" % (only, SCENARIOS))
         return [only]
-    if required and not names:
-        raise AssertionError("no scenarios in %s" % SCENARIOS)
-    return names
+    play = [n for n in names if n not in pending]
+    if required and not play:
+        raise AssertionError("nothing to play: %d scenarios in %s, all of them pending" % (len(names), SCENARIOS))
+    return play
 
 
 def pending_scenarios():
@@ -107,7 +121,6 @@ class GlstubGen(util.TestCase):
 
     def test_glue_names_are_not_generated(self):
         """Every function glue.c defines is one gen.py would otherwise stub (the regex matches it)."""
-        import re
         with open(os.path.join(NANO, "test", "host", "glstub", "glue.c"), "r", encoding="utf-8") as f:
             glue = f.read()
         defined = set(re.findall(r"^[A-Za-z][\w \*]*?\b((?:gl|egl)[A-Z]\w*)\(", glue, re.M))
@@ -126,11 +139,13 @@ class ScenarioFormat(util.TestCase):
             self.assertGreater(len(why), 20, name)
 
     def test_every_scenario_parses(self):
-        files = sorted(f for f in os.listdir(SCENARIOS) if f.endswith(".jsonl"))
-        self.assertGreaterEqual(len(files), 4)
-        for f in files:
+        for f in sorted(os.listdir(SCENARIOS)):
+            if f in ("README.md", "pending.json"):
+                continue
+            self.assertTrue(f.endswith(".jsonl"), "%s would never be played" % f)
             steps = nano_scenario.load(os.path.join(SCENARIOS, f))
             self.assertEqual(steps[0]["_kind"], "boot", f)
+            self.assertTrue([s for s in steps if s["_kind"].startswith("expect")], "%s checks nothing" % f)
             cfg = nano_scenario.host_config(steps[0]["boot"])
             json.dumps(cfg)
             self.assertTrue(cfg["devices"], f)
@@ -165,16 +180,28 @@ class ScenarioFormat(util.TestCase):
         self.assertIn("expect_no_launch", kinds["launch_game.jsonl"])
 
     def test_scenario_selection(self):
-        # A THIMSY_SCENARIO typo, or no scenarios where the mode requires them, fails rather
+        # A THIMSY_SCENARIO typo, or nothing to play where the mode requires it, fails rather
         # than passing with nothing played (tests/run.sh scenarios).
         names = ["a.jsonl", "b.jsonl"]
-        self.assertEqual(scenario_names(None, names, True), names)
-        self.assertEqual(scenario_names("b.jsonl", names, True), ["b.jsonl"])
+        self.assertEqual(scenario_names(None, names, {}, True), names)
+        self.assertEqual(scenario_names(None, names, {"b.jsonl": "why"}, True), ["a.jsonl"])
+        self.assertEqual(scenario_names("b.jsonl", names, {"b.jsonl": "why"}, True), ["b.jsonl"])
         with self.assertRaises(AssertionError):
-            scenario_names("typo.jsonl", names, False)
+            scenario_names("typo.jsonl", names, {}, False)
         with self.assertRaises(AssertionError):
-            scenario_names(None, [], True)
-        self.assertEqual(scenario_names(None, [], False), [])
+            scenario_names(None, [], {}, True)
+        with self.assertRaises(AssertionError):
+            scenario_names(None, names, dict.fromkeys(names, "why"), True)
+        self.assertEqual(scenario_names(None, [], {}, False), [])
+
+    def test_the_scenarios_mode_runs_every_slow_class(self):
+        """GitHub runs the slow classes only because tests/run.sh's scenarios mode names them (-k): one
+        renamed or added here would drop out of it, and the mode would still pass."""
+        with open(os.path.join(util.TESTS, "run.sh"), encoding="utf-8") as f:
+            commands = "".join(line for line in f if not line.lstrip().startswith("#"))
+        slow = {name for name, c in globals().items() if isinstance(c, type) and
+                any(getattr(x, "thimsy_slow", False) for x in [c] + list(vars(c).values()))}
+        self.assertEqual(set(re.findall(r"-k (\w+)", commands)), slow)
 
     def test_errors(self):
         bad = [
@@ -194,6 +221,13 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {}}\n{"frames": -1}',
             '{"boot": {}}\n{"capture": "../x.ppm"}',
             '{"boot": {}}\n{"expect": {"present_count_at_least": 1}, "within_ms": 0}',
+            '{"boot": {}}\n{"expect": {"present_count_at_least": 1}, "within_ms": true}',
+            '{"boot": {}}\n{"press": "A", "hold_ms": true}',
+            '{"boot": {}}\n{"expect_launch": {}}',                   # any launch: names nothing
+            '{"boot": {}}\n{"child_exit": {"after_ms": "500"}}',
+            '{"boot": {}}\n{"write_file": {"path": "/sdcard/a"}}',   # no text
+            '{"boot": {}}\n{"write_file": {"path": "a", "text": ""}}',
+            '{"boot": {}}\n{"write_file": {"path": "/system/etc/a", "text": ""}}',
             '{"boot": {}}\nnot json',
             '{"boot": {"devices": [{"node": "event0", "keys": ["WARP"]}]}}',
             '{"boot": {"volumes": {"id": "9602-C755"}}}',
@@ -272,10 +306,118 @@ class ScenarioFormat(util.TestCase):
             '"params": ["CURV|0.5"]}]}}' % ("a" * 32),
             '{"boot": {"files": {"/p.slangp": ""}, "shader_bundles": [{"preset": "/p.slangp", "key": "%s", '
             '"passes": []}]}}' % ("a" * 32),
+            # What the host config would drop, take for true or run without, and checks that check nothing
+            '{"boot": {"barrier": "false"}}',
+            '{"boot": {"display": {"widht": 640}}}',
+            '{"boot": {"display": {"rotation": 45}}}',
+            '{"boot": {"record_props": "sys."}}',
+            '{"boot": {"devices": [{"node": "event0", "keyz": ["A"]}]}}',
+            '{"boot": {"devices": [{"node": "event0"}, {"node": "event0"}]}}',
+            '{"boot": {"devices": [{"node": "event0", "vendor": "045e"}]}}',
+            '{"boot": {"devices": [{"node": "event0", "abs": [{"code": "X", "mim": 0}]}]}}',
+            '{"boot": {"devices": [{"node": "event0", "abs": [{"min": 0}]}]}}',
+            '{"boot": {"shell": {"rules": [{"match": "am ", "exact": "false"}]}}}',
+            '{"boot": {"shell": {"rules": [{"match": "am ", "stauts": 1}]}}}',
+            '{"boot": {"shell": {"rules": [{"match": ""}]}}}',      # begins every command
+            '{"boot": {"shell": {"default_status": "0"}}}',
+            '{"boot": {"volumes": [{"id": "9602-C755"}, {"id": "9602-C755"}]}}',
+            '{"boot": {"emulators": {"defaults": [{"sytem": "snes"}]}}}',
+            '{"boot": {}}\n{"expect": {"present_count_at_least": "3"}}',
+            '{"boot": {}}\n{"expect": {"present_count_at_least": 0}}',
+            '{"boot": {}}\n{"expect": {"exited": "false"}}',
+            '{"boot": {}}\n{"expect_prop": {"key": "sys.x", "equals": 3}}',
+            '{"boot": {}}\n{"expect_prop": {"key": "sys.x", "contains": ""}}',
+            '{"boot": {}}\n{"expect_prop": {"key": "sys.x", "nonempty": "false"}}',
+            '{"boot": {}}\n{"expect_file": {"path": "/sdcard/a"}}',
+            '{"boot": {}}\n{"expect_file": {"path": "/sdcard/a", "equals": "a", "contains": "a"}}',
+            '{"boot": {}}\n{"expect_file": {"path": "/sdcard/a", "exists": "no"}}',
+            '{"boot": {}}\n{"expect_shader": {"enabled": "false"}}',
+            '{"boot": {}}\n{"expect_shader": {"params": {}}}',
+            '{"boot": {}}\n{"expect_shader": {"orientation": "upright"}}',
+            '{"boot": {}}\n{"expect_launch": {"kind": "Core", "rom_endswith": ""}}',
+            '{"boot": {}}\n{"expect_no_shell": []}',
+            '{"boot": {}}\n{"child_exit": {"status": 1}}',           # nothing would come of it
+            '{"boot": {}}\n{"capture": "events.jsonl"}',
+            '{"boot": {}}\n{"press": "A", "within_ms": 100}',       # modifiers of other steps
+            '{"boot": {}}\n{"expect": {"exited": false}, "hold_ms": 100}',
+            '{"boot": {}}\n{"wait_ms": 100, "device": "event0"}',
+            '{"boot": {}}\n{"press": "A", "device": "event1"}',     # no such device
+            '{"boot": {"devices": []}}\n{"press": "A"}',
+            '{"boot": {}}\n{"expect_no_event": {"ev": "pause"}, "expect_no_event": {"ev": "input"}}',
+            '{"boot": {}}\n{"expect": {"none": {"ev": "pause"}, "none": {"ev": "input"}}}',
+            # Out of the jail, past the image's folders, or over the runner's own files
+            '{"boot": {"files": {"/storage/../../x": "x"}}}',
+            '{"boot": {"files": {"/storage/../system/bin/sh": "x"}}}',
+            '{"boot": {"files": {"//system/bin/sh": "x"}}}',
+            '{"boot": {"files": {"/run/thimsy/headless/events.jsonl": "x"}}}',
+            '{"boot": {"files": {"/storage/.config/thimsy/persist.props": "x"}}}',
+            '{"boot": {"props": {"../../x": "1"}}}',
+            '{"boot": {"devices": [{"node": ".."}]}}',
+            '{"boot": {}}\n{"set_prop": {"sys/x": "1"}}',
+            '{"boot": {}}\n{"expect_prop": {"key": "../host.json", "nonempty": true}}',
+            '{"boot": {}}\n{"expect_file": {"path": "/../../x", "exists": false}}',
+            '{"boot": {}}\n{"write_file": {"path": "/storage/../../x", "text": ""}}',
+            '{"boot": {}}\n{"write_file": {"path": "/run/thimsy/headless/events.jsonl", "text": ""}}',
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
                 nano_scenario.parse(text)
+
+    def test_a_check_named_twice_says_so(self):
+        with self.assertRaises(ScenarioError) as cm:
+            nano_scenario.parse('{"boot": {}}\n{"expect_no_shell": ["am "], "expect_no_shell": ["pm "]}', "t")
+        self.assertIn("t:2: named twice in one object: expect_no_shell", str(cm.exception))
+
+    def test_scenarios_name_events_the_host_writes(self):
+        """A mistyped name in a negative (expect_no_event, expect's none) forbids what can never
+        happen and passes. So every event a scenario names has a kind the host writes, with fields, an
+        "op" and a "call" that are in the sources writing it."""
+        texts = []
+        host = os.path.join(NANO, "platform", "host")
+        for path in [os.path.join(host, f) for f in sorted(os.listdir(host)) if f.endswith(".cpp")] + \
+                [os.path.join(NANO, "test", "host", "headless", "main_headless.cpp")]:
+            with open(path, encoding="utf-8") as f:
+                texts.append(f.read())
+        calls = [c for t in texts for args in re.findall(r"recordSys\(([^;]*);", t)
+                 for c in re.findall(r'"([^"]+)"', args)]
+        self.assertIn("overlayLaunch start ", calls)
+
+        def why_not(want):
+            writers = "".join(t for t in texts if re.search(r'\bevent\("%s"' % re.escape(want["ev"]), t))
+            if not writers:
+                return "no such event"
+            for k in want:
+                if k not in ("ev", "t_ms") and '\\"%s\\":' % k not in writers:
+                    return "no field %s" % k
+            if "op" in want and '\\"op\\":\\"%s\\"' % want["op"] not in writers and \
+                    not re.search(r'overlayEvent\(\s*"%s"' % re.escape(want["op"]), writers):
+                return "no op %s" % want["op"]
+            if want["ev"] == "sys" and "call" in want and not any(want["call"].startswith(c) for c in calls):
+                return "no call %s" % want["call"]
+            return ""
+        self.assertEqual(why_not({"ev": "puase"}), "no such event")
+        self.assertEqual(why_not({"ev": "pause", "pkg": "a"}), "no field pkg")
+        self.assertEqual(why_not({"ev": "overlay", "op": "shown"}), "no op shown")
+        self.assertEqual(why_not({"ev": "sys", "call": "overlaylaunch start a"}), "no call overlaylaunch start a")
+        seen = 0
+        for f in sorted(os.listdir(SCENARIOS)):
+            if not f.endswith(".jsonl"):
+                continue
+            for step in nano_scenario.load(os.path.join(SCENARIOS, f)):
+                v = step[step["_kind"]]
+                wants = {"expect_no_event": lambda: [v], "expect_order": lambda: v,
+                         "expect": lambda: [v[k] for k in ("event", "after", "none") if k in v]}
+                for want in wants.get(step["_kind"], list)():
+                    seen += 1
+                    self.assertEqual(why_not(want), "", "%s: %s" % (step["_where"], want))
+        self.assertGreater(seen, 100)
+
+    def test_event_matches(self):
+        match = nano_scenario.event_matches
+        self.assertTrue(match({"ev": "grab", "on": True, "n": 1}, {"ev": "grab", "on": True}))
+        self.assertFalse(match({"ev": "grab", "on": 1}, {"ev": "grab", "on": True}))   # Python has True == 1
+        self.assertFalse(match({"ev": "splash", "displays": True}, {"ev": "splash", "displays": 1}))
+        self.assertFalse(match({"ev": "grab"}, {"ev": "grab", "on": False}))
 
     def test_http_fixture_files(self):
         """boot.http laid out as the fixture serves it (CU-ESDE-THEMES): files by "<host>/<path>", zips
@@ -330,6 +472,7 @@ class ScenarioFormat(util.TestCase):
         self.assertEqual(text("index/" + hashlib.sha256(canonical.encode()).hexdigest()[:32]), key + "\n")
         self.assertEqual(text(key + "/manifest"), "thimsy-bundle 2\ntarget composition\ntarget-from pragma\n")
         self.assertEqual(text(key + "/param_meta"), "CURV|Curvature|0.5|0|1|0.05\n")
+        self.assertEqual(text(key + "/files"), "28 param_meta\n54 manifest\n")
         st = os.stat(p)
         self.assertEqual(text(key + "/deps"),
                          "%d %d %d %s\n" % (st.st_size, st.st_mtime_ns, st.st_ctime_ns, canonical))
@@ -449,7 +592,8 @@ class ScenarioFormat(util.TestCase):
                                            ["KEY", "BTN_TOUCH", 0], ["SYN", "REPORT", 0], [3, 0x36, 7],
                                            ["SYN", "DROPPED", 0]])
         self.assertEqual(items, [(3, 0x2F, 1), (3, 0x39, -1), (1, 0x14A, 0), (0, 0, 0), (3, 0x36, 7), (0, 3, 0)])
-        steps = nano_scenario.parse('{"boot": {}}\n{"events": [["SYN", "REPORT", 0]], "device": "event1"}')
+        steps = nano_scenario.parse('{"boot": {"devices": [{"node": "event0"}, {"node": "event1"}]}}\n'
+                                    '{"events": [["SYN", "REPORT", 0]], "device": "event1"}')
         self.assertEqual(steps[1]["_kind"], "events")
         self.assertEqual(steps[1]["device"], "event1")
 
@@ -460,6 +604,7 @@ class ScenarioFormat(util.TestCase):
         self.assertEqual(struct.unpack("llHHi", data[:24]), (3, 250000, 3, 0x35, 640))
         self.assertEqual(struct.unpack("llHHi", data[24:])[2:], (0, 0, 0))
 
+    @unittest.skipUnless(struct.calcsize("l") == 8, "struct input_event's 64-bit layout")
     def test_input_events(self):
         data = nano_scenario.input_events(0x130, 1, now=12.5)
         self.assertEqual(len(data), 48)
@@ -565,6 +710,33 @@ class JailPlan(util.TestCase):
         self.assertEqual(layout.prop("ro.y"), "z")
         self.assertEqual(layout.prop("sys.unset"), "")
 
+    def test_a_running_nano_never_reads_half_written_settings(self):
+        """set_prop while Nano watches persist.props: the file is never there empty (one scenario in a full
+        run lost its Keep Running list that way), and a step without a persist.* key leaves it alone."""
+        layout = JailLayout(self.path("root"))
+        os.makedirs(layout.path("/run/thimsy/props/ro"))
+        os.makedirs(layout.path("/storage/.config/thimsy"))
+        layout.write_props({"persist.a": "1", "sys.x": "1"})
+        path = layout.path("/storage/.config/thimsy/persist.props")
+        seen = []
+        real = os.replace
+
+        def replace(src, dst):
+            if os.path.exists(dst):
+                with open(dst, "r", encoding="utf-8") as f:
+                    seen.append((os.path.basename(dst), f.read()))
+            real(src, dst)
+
+        with open(path, "r", encoding="utf-8") as f:
+            before = f.read()
+        with mock.patch.object(nano_jail.os, "replace", replace):
+            layout.write_props({"sys.x": "2"})
+            self.assertEqual(seen, [("sys.x", "1")])
+            layout.write_props({"persist.b": "2"})
+        self.assertEqual(seen[1:], [("persist.props", before)])   # whole until the new one takes its place
+        self.assertEqual((layout.prop("persist.a"), layout.prop("persist.b"), layout.prop("sys.x")), ("1", "2", "2"))
+        self.assertEqual(sorted(os.listdir(os.path.dirname(path))), ["persist.lock", "persist.props"])
+
     def _running_store(self):
         """A layout whose program runs: its settings are stored."""
         layout = JailLayout(self.path("root"))
@@ -634,6 +806,19 @@ class JailLayoutTest(util.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(layout.path("/tmp")).st_mode), 0o1777)
         layout.build()  # again: idempotent
 
+    def test_a_machine_that_refuses_the_jail_says_why(self):
+        """Containers that allow a user namespace and a tmpfs but not /proc passed for able, and every
+        scenario then failed as Nano's fault. unshare is a stand-in here."""
+        def refusal(script):
+            self.write("bin/unshare", "#!/bin/sh\n" + script, mode=0o755)
+            with mock.patch.dict(os.environ, PATH=self.path("bin") + os.pathsep + os.environ["PATH"]):
+                return Jail._try()
+        why = refusal('case " $* " in *" --mount-proc "*) echo "unshare: mount /proc failed" >&2; exit 1;; esac\n')
+        self.assertIn("mount /proc failed", why)
+        self.assertIn("status 1", why)
+        self.assertEqual(refusal("echo jailed\n"), "")
+        self.assertNotEqual(refusal("exit 0\n"), "")   # what was asked for did not run
+
     def test_fifos_never_hit_end_of_file(self):
         layout = JailLayout(self.path("root"), host=fake_host(self)).build()
         fifos = Fifos(layout, control=layout.path("/run/thimsy/headless/ctl"))
@@ -687,8 +872,8 @@ class JailRun(util.TestCase):
 
     def setUp(self):
         super().setUp()
-        if not Jail.available():
-            self.skipTest("unprivileged user namespaces are not available (unshare --user --map-root-user)")
+        if Jail.refusal():
+            lacking(self, Jail.refusal())
 
     def test_probe(self):
         assets = self.write("assets/asset.txt", "a")
@@ -778,6 +963,8 @@ while True:
                 import signal
                 signal.signal(signal.SIGABRT, lambda *a: (print("the main thread's stack", flush=True), os._exit(1)))
                 time.sleep(120)
+            if os.environ.get("FAKE_SHELL_AT_QUIT"):
+                event("shell", fn="system", cmd="stop fake-service", rule=-1, status=127)
             if os.environ.get("FAKE_ASAN_AT_QUIT"):
                 sys.stderr.write("==1==ERROR: AddressSanitizer: heap-use-after-free on address 0x1\n"); sys.stderr.flush()
             event("exit", code=0); sys.exit(0)
@@ -788,6 +975,8 @@ while True:
     if capture:
         open(capture, "wb").write(b"P6\n2 1\n255\n" + b"\0" * 6); event("capture", n=n, path=capture, ok=True, w=2, h=1); capture = None
     event("present", n=n, slot=0, w=2, h=1)
+    if n == 5 and os.environ.get("FAKE_LEAVES"):
+        event("exit", code=0); sys.exit(0)
     try:
         pending += os.read(pad, 240)
     except BlockingIOError:
@@ -844,10 +1033,10 @@ class RunnerWithAFakeNano(util.TestCase):
 
     def setUp(self):
         super().setUp()
-        if not Jail.available():
-            self.skipTest("unprivileged user namespaces are not available")
+        if Jail.refusal():
+            lacking(self, Jail.refusal())
         if not os.path.exists("/usr/bin/python3"):
-            self.skipTest("no /usr/bin/python3 to run the fake inside the jail")
+            lacking(self, "no /usr/bin/python3 to run the fake inside the jail")
         self.binary = self.write("bin/fake-nano-headless", FAKE_NANO, mode=0o755)
 
     def run_text(self, text, work, env=None):
@@ -904,7 +1093,23 @@ class RunnerWithAFakeNano(util.TestCase):
         """test-quality-3: Nano aborting after launch_app but before do_launch is no hand-off."""
         with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
             self.run_text(FAKE_SCENARIO, "crash", env={"FAKE_CRASH_BEFORE_DO_LAUNCH": "1"})
-        self.assertIn("launch", str(cm.exception))
+        # The status is the signal's or unshare's own, seen by the launch's wait or just before it.
+        self.assertRegex(str(cm.exception).split("\n")[0],
+                         r"died of signal|exited with status|ended \(status -?[1-9]\d*\) before")
+
+    def test_an_end_nobody_asked_for_fails_the_scenario(self):
+        """Nano leaves with status 0 in the middle: what it did before still meets the steps that follow."""
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            self.run_text('{"boot": {"shell": {"unexpected": "allow"}}}\n{"expect": {"present_count_at_least": 5}}\n'
+                          '{"wait_ms": 1000}\n{"press": "DPAD_RIGHT"}\n{"expect": {"event": {"ev": "start"}}}\n'
+                          '{"quit": true}', "leaves", env={"FAKE_LEAVES": "1"})
+        self.assertIn("ended by itself (status 0) before fake:", str(cm.exception))
+
+    def test_a_shell_command_on_the_way_out_is_checked(self):
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            self.run_text('{"boot": {"shell": {"rules": [{"match": "settings get "}]}}}\n'
+                          '{"expect": {"present_count_at_least": 1}}', "way-out", env={"FAKE_SHELL_AT_QUIT": "1"})
+        self.assertIn("stop fake-service", str(cm.exception))
 
     def test_a_sanitizer_report_fails_the_scenario(self):
         with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
@@ -913,6 +1118,14 @@ class RunnerWithAFakeNano(util.TestCase):
         self.assertIn("sanitizer reports", str(cm.exception))
         self.assertIn("heap-use-after-free", str(cm.exception))
 
+    def test_a_jail_that_cannot_be_set_up_says_so(self):
+        """A mount the machine refuses is not Nano's failure, and is not waited for."""
+        run = nano_scenario.HeadlessRun(self.binary, nano_scenario.parse('{"boot": {}}'), self.path("no-jail"),
+                                        assets=self.path("no-such-folder"))
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            run.play()
+        self.assertTrue(str(cm.exception).startswith("the jail could not be set up"), str(cm.exception))
+        self.assertIn("no-such-folder", str(cm.exception))   # mount's own words, from the output
 
     def test_a_nano_that_does_not_end_says_where_it_waits(self):
         """NanoWorkerExit's bug: the process stayed in a destructor. Its threads are listed and SIGABRT
@@ -971,6 +1184,122 @@ class RunnerChecks(util.TestCase):
                     "intent": "", "trigger": "sys.gammaos.nano.do_launch"}
     SNES = {"kind": "Core", "core": "snes9x", "rom_endswith": "/a.sfc"}
 
+    def test_a_dead_process_ends_the_wait(self):
+        """Nothing more can come from a process that has ended: the step fails at once, not at its
+        deadline; what it had already done still counts."""
+        run = self.run_over(self.LAUNCH)
+        run.proc = _Proc(-6)
+        run.wait_for(lambda: True, 60000, "a thing that is there")
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            run.wait_for(lambda: False, 60000, "a frame")
+        self.assertIn("ended (status -6) before a frame", str(cm.exception))
+
+    def test_nano_ends_only_where_the_scenario_has_it_end(self):
+        def alive(events, status, kind="expect", overlay=False, end_expected=False):
+            run = self.run_over(events)
+            run.boot["overlay"] = overlay
+            run.proc = _Proc(status)
+            run.end_expected = end_expected
+            run.check_alive(kind, "t:2")
+        ended = [{"ev": "start"}, {"ev": "exit", "code": 0}]
+        launched = [{"ev": "start"}, dict(self.LAUNCH_EVENT), {"ev": "exit", "code": 0}]
+        alive(ended, None)
+        alive(launched, 0)                            # the home's hand-off
+        alive(ended, 0, end_expected=True)            # after a quit step
+        for events, status, more, said in (
+                (ended, 0, {}, "ended by itself (status 0) before t:2"),
+                (launched, 0, {"overlay": True}, "ended by itself"),          # the overlay stays
+                (launched + ended, 0, {}, "ended by itself"),                 # an earlier process's launch
+                (launched, -6, {}, "died of signal 6"),
+                (launched, 0, {"kind": "press"}, "nothing takes t:2"),
+                (ended, 0, {"kind": "frames", "end_expected": True}, "nothing takes t:2")):
+            with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+                alive(events, status, **more)
+            self.assertIn(said, str(cm.exception))
+
+    def test_play_checks_between_the_steps_and_after_the_quit(self):
+        def play(leaves, at_quit, last='{"expect": {"present_count_at_least": 1}}'):
+            """A Nano over a real event log that ends at the first step when LEAVES, and writes the lines
+            AT_QUIT at the end, after the last step has read the log."""
+            run = self.run_over([])
+            log = self.write("play.jsonl", '{"ev": "start"}\n{"ev": "present", "n": 1}\n')
+            run.events = nano_scenario.Events(log)
+            run.fifos = mock.Mock()
+            run.steps = nano_scenario.parse('{"boot": {}}\n{"wait_ms": 1}\n' + last, "p")
+            run.prepare = lambda: None
+            run.context = lambda: ""
+
+            def start():
+                run.starts, run.proc = 1, _Proc(None)
+
+            def sleep(seconds):
+                run.proc.returncode = 0 if leaves else None
+
+            def stop():
+                if run.running():
+                    with open(log, "a", encoding="utf-8") as f:
+                        f.writelines(ln + "\n" for ln in at_quit)
+                    run.proc.returncode = 0
+            run.start, run.stop = start, stop
+            with mock.patch.object(nano_scenario.time, "sleep", sleep):
+                run.play()
+        play(False, [])
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            play(True, [])
+        self.assertIn("ended by itself (status 0) before p:3", str(cm.exception))
+        play(True, [], '{"expect": {"exited": true}}')   # gone before the step that waits for its end
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            play(False, ['{"ev": "shell", "cmd": "stop some-service", "rule": -1}'])
+        self.assertIn("stop some-service", str(cm.exception))
+        for line, said in (('{"ev": "control_error", "line": "feed 1 304"}', '"line": "feed 1 304"'),
+                           ('{"ev":"she', '"ev": "unparsed"')):
+            with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+                play(False, [line])
+            self.assertIn("control lines nano-headless refused", str(cm.exception))
+            self.assertIn(said, str(cm.exception))
+        # A capture as the last step is written at the next frame, which may be after that step.
+        play(False, ['{"ev": "capture", "path": "%s/a.ppm", "ok": true}' % nano_scenario.HEADLESS_DIR],
+             '{"capture": "a.ppm"}')
+
+    def test_child_exit_needs_a_launch(self):
+        run = self.run_over([{"ev": "start"}, {"ev": "exit", "code": 0}])
+        run.proc = _Proc(0)
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            run.do({"_kind": "child_exit", "_where": "t:3", "child_exit": {"after_ms": 0}})
+        self.assertIn("t:3: Nano ended without a launch", str(cm.exception))
+
+    def test_a_capture_must_be_written(self):
+        run = self.run_over([{"ev": "start"}])
+        run.captures = ["/run/thimsy/headless/a.ppm"]
+        done = {"ev": "capture", "path": "/run/thimsy/headless/a.ppm", "ok": True}
+        for events in ([], [dict(done, ok=False)], [dict(done, path="/run/thimsy/headless/b.ppm")]):
+            run.events.all = events
+            with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+                run.check_captures()
+            self.assertIn("a.ppm", str(cm.exception))
+        run.events.all = [done]
+        run.check_captures()
+
+    def test_a_failure_shows_the_value_at_the_end_of_the_wait(self):
+        run = self.run_over([{"ev": "start"}])
+        values = ["first", "second"]
+        run.prop_now = lambda key: values.pop(0) if len(values) > 1 else values[0]
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            run.do({"_kind": "expect_prop", "_where": "t:2", "within_ms": 1, "expect_prop": {"key": "k", "equals": "x"}})
+        self.assertIn("now 'second'", str(cm.exception))
+
+    def test_a_folder_is_there_too(self):
+        run = self.run_over([])
+        run.layout.resolve = lambda inside: self.path("jail" + inside)
+        self.assertTrue(run._file_holds({"path": "/a", "exists": False}))
+        self.assertFalse(run._file_holds({"path": "/a", "exists": True}))
+        os.makedirs(self.path("jail", "a"))
+        self.assertFalse(run._file_holds({"path": "/a", "exists": False}))
+        self.assertFalse(run._file_holds({"path": "/a", "exists": True}))
+        self.write("jail/b", "text")
+        self.assertTrue(run._file_holds({"path": "/b", "exists": True}))
+        self.assertFalse(run._file_holds({"path": "/b", "exists": False}))
+
     def test_the_handshake_alone_is_no_launch(self):
         """G7-launch-b: a launch is the fake launcher's event; keys written, or a clean exit after
         them (the firmware's hand-off), are not one, and a crash never is (test-quality-3)."""
@@ -1023,6 +1352,41 @@ class RunnerChecks(util.TestCase):
                              {"ev": "start"}])
         run.do({"_kind": "expect_no_event", "_where": "t:3",
                 "expect_no_event": {"ev": "pause", "op": "pause"}})
+
+    def test_each_negative_check_fails_on_what_it_forbids(self):
+        """A check that something did not happen passes when it is broken: every scenario would stay green."""
+        def fails(events, step, value):
+            run = self.run_over([{"ev": "start"}] + events)
+            run.proc = _Proc(None)
+            step = {"_kind": step, "_where": "t:2", step: value, "within_ms": 1}
+            try:
+                run.do(step)
+            except nano_scenario.ScenarioFailure:
+                return True
+            return False
+        shown = {"ev": "overlay", "op": "show"}
+        command = {"ev": "shell", "cmd": "am start -n a/.B", "rule": 0}
+        for events, step, value in (
+                ([dict(self.LAUNCH_EVENT)], "expect_no_launch", True),
+                ([command], "expect_no_shell", ["pm ", "am start"]),
+                ([shown], "expect", {"none": shown}),
+                ([shown], "expect_no_event", shown)):
+            self.assertTrue(fails(events, step, value), step)
+            self.assertFalse(fails([{"ev": "present", "n": 1}], step, value), step)
+        self.assertTrue(fails([], "expect", {"exited": True}))
+        self.assertFalse(fails([], "expect", {"exited": False}))
+
+    def test_an_event_read_in_two_halves_is_one(self):
+        """The log is read while Nano writes it, so a read can end inside a line."""
+        line = b'{"ev": "shell", "cmd": "caf\xc3\xa9"}\n'
+        log = self.write("events.jsonl", b'{"ev": "start"}\n' + line[:28])
+        events = nano_scenario.Events(log)
+        self.assertEqual(events.poll(), [{"ev": "start"}])
+        with open(log, "ab") as f:
+            f.write(line[28:])
+        self.assertEqual(events.poll(), [{"ev": "shell", "cmd": "caf\u00e9"}])
+        self.assertEqual(events.poll(), [])
+        self.assertEqual(len(events.all), 2)
 
     def test_events_in_order(self):
         """Parity item 4: expect_order finds its events in that order in the current process, each
@@ -1081,19 +1445,10 @@ class NanoHeadless(util.TestCase):
 
     def setUp(self):
         super().setUp()
-        # tests/run.sh scenarios sets this: there, a missing binary or jail is a failure, never
-        # a skip that lets the mode pass with no scenario played.
-        required = os.environ.get("THIMSY_SCENARIOS_REQUIRED") == "1"
         if not os.path.isfile(BINARY):
-            msg = "nano-headless is not built (%s; make -C nano/test/host headless)" % BINARY
-            if required:
-                self.fail(msg)
-            self.skipTest(msg)
-        if not Jail.available():
-            msg = "unprivileged user namespaces are not available"
-            if required:
-                self.fail(msg)
-            self.skipTest(msg)
+            lacking(self, "nano-headless is not built (%s; make -C nano/test/host headless)" % BINARY)
+        if Jail.refusal():
+            lacking(self, Jail.refusal())
 
     def test_scenarios(self):
         scale = float(os.environ.get("THIMSY_HEADLESS_TIME_SCALE", "1"))
@@ -1102,16 +1457,17 @@ class NanoHeadless(util.TestCase):
         names = sorted(f for f in os.listdir(SCENARIOS) if f.endswith(".jsonl"))
         required = os.environ.get("THIMSY_SCENARIOS_REQUIRED") == "1"
         pending = pending_scenarios()
-        only = os.environ.get("THIMSY_SCENARIO")
-        for name in scenario_names(only, names, required):
-            if name in pending and not only:      # named, it is played all the same
-                print("scenario %s is not played yet: %s" % (name, pending[name]))
-                continue
+        passed = []
+        for name in scenario_names(os.environ.get("THIMSY_SCENARIO"), names, pending, required):
             with self.subTest(scenario=name):
                 steps = nano_scenario.load(os.path.join(SCENARIOS, name))
                 run = nano_scenario.HeadlessRun(BINARY, steps, self.path(name[:-6]), assets=assets, fonts=fonts,
                                                 time_scale=scale)
                 run.play()
+                passed.append(name)
+        print("%d of the %d scenarios in %s played and passed" % (len(passed), len(names), SCENARIOS))
+        for name in sorted(set(pending) - set(passed)):
+            print("scenario %s is not played yet: %s" % (name, pending[name]))
 
 
 if __name__ == "__main__":

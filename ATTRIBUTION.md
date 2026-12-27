@@ -120,7 +120,7 @@ it is built from and `linux/tools/app_icon.py` fits it into 256 x 256.
 | ScummVM | `dists/snap/snap/gui/scummvm.png` | the ScummVM Team (logo by Jean Marc Gimenez, SVG by David Jensen: its AUTHORS) | https://github.com/scummvm/scummvm | GPL-3.0 or later |
 | Joey64 | `branding/joey64/out/joey64-icon-512.png` | Joey64; its letters are traced from Rubik (The Rubik Project Authors) | https://github.com/KristopherTadlock/Joey64 | GPL-3.0 or later; Rubik SIL Open Font License 1.1 |
 | PortMaster | `PortMaster/trimui/icon.png` | the PortMaster project | https://github.com/PortsMaster/PortMaster-GUI | MIT |
-| Cog | `data/cog.png` | Igalia and the Cog contributors | https://github.com/Igalia/cog | MIT |
+| Web Browser | `data/cog.png` | Igalia and the Cog contributors | https://github.com/Igalia/cog | MIT |
 
 ## GammaOS Nano
 
@@ -138,6 +138,9 @@ it is built from and `linux/tools/app_icon.py` fits it into 256 x 256.
 | "Retro Arcade Game Music" (the GammaEQ preview loop) | `ps3xmb/audio/preview.wav`, and `preview_fast.wav` in GammaEQ | original_soundtrack (Viacheslav Starostin) | https://pixabay.com/music/upbeat-retro-arcade-game-music-408074/ | Pixabay Content License |
 | "Computer Startup Sound Effect" (the ES-DE home's startup sound) | `/system/etc/nano_xmb/audio/esde_boot.mp3` (`scripts/boot_sound.sh`, for both builds) | Dragon Studio | https://pixabay.com/sound-effects/film-special-effects-computer-startup-sound-effect-312870/ | Pixabay Content License |
 | Daijishou platform definitions (data, not art) | `ps3xmb/daijishou/*.json` | Copyright (c) 2022 TapiocaFox (Yves Chen) | https://github.com/TapiocaFox/Daijishou | MIT |
+
+The license texts of Font Awesome, Rounded M+, ES-DE's icons (with Phosphor Icons') and Daijishou are in
+`mods/licenses/`; the Android image has them in `/system/etc/thimsy-licenses/`.
 
 The Pixabay Content License allows use in a product such as this one without
 credit; it does not allow selling or distributing the sound on its own.

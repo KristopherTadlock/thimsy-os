@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:thimsy_installer/engine/engine.dart';
 import 'package:thimsy_installer/engine/fake_engine.dart';
 import 'package:thimsy_installer/l10n/app_localizations.dart';
 import 'package:thimsy_installer/main.dart';
@@ -304,6 +305,24 @@ void main() {
       expect(find.text('rg-cube.tar'), findsOneWidget);
     });
 
+    testWidgets('a picker that cannot be opened says so', (tester) async {
+      pickPackFiles = (_) async => throw StateError('no picker');
+      pickDirectory = () async => throw StateError('no picker');
+      final (state, _) = await toBuildStep(tester, workspace: '/ws');
+      final en = lookupAppLocalizations(const Locale('en'));
+      await tap(tester, key('source-files'));
+      expect(find.text(en.pickerFailed), findsOneWidget);
+      expect(state.imageSource, ImageSource.download);
+      ScaffoldMessenger.of(
+        tester.element(key('change-folder')),
+      ).removeCurrentSnackBar();
+      await tester.pumpAndSettle();
+      expect(find.text(en.pickerFailed), findsNothing);
+      await tap(tester, key('change-folder'));
+      expect(find.text(en.pickerFailed), findsOneWidget);
+      expect(state.workspace, '/ws');
+    });
+
     testWidgets('cancelling the file picker keeps downloading', (tester) async {
       pickPackFiles = (_) async => const [];
       final (state, _) = await toBuildStep(tester, workspace: '/ws');
@@ -315,6 +334,81 @@ void main() {
         tester.widget<FilledButton>(key('start-build')).onPressed,
         isNotNull,
       );
+    });
+  });
+
+  group('a newer package on the server', () {
+    const question = ErrorEvent(
+      code: 'newer_package',
+      message: 'the server has a newer p.tar',
+      hint: 'Download the newer package (2.07 GB), or use the one you have.',
+    );
+    const build = 'build anbernic-rg-cube medium';
+
+    /// Starts a build that ends with the question.
+    Future<(AppState, FakeEngine)> ask(WidgetTester tester) async {
+      final (state, engine) = await toBuildStep(tester, workspace: '/ws');
+      engine.newerPackage = question;
+      await tap(tester, key('start-build'));
+      expect(key('newer-package'), findsOneWidget);
+      return (state, engine);
+    }
+
+    List<String> builds(FakeEngine engine) => [
+      for (final c in engine.calls)
+        if (c.startsWith('build ')) c,
+    ];
+
+    testWidgets('asked with its size, as a question and not as an error', (
+      tester,
+    ) async {
+      final (state, engine) = await ask(tester);
+      expect(find.text(question.hint!), findsOneWidget);
+      expect(find.byType(ErrorNotice), findsNothing);
+      expect(state.buildCurrent, isFalse);
+      expect(builds(engine), [build]);
+    });
+
+    for (final package in [PackageChoice.newest, PackageChoice.cached]) {
+      testWidgets('${package.name}: built with, and asked again next time', (
+        tester,
+      ) async {
+        final (state, engine) = await ask(tester);
+        await tap(tester, key('package-${package.name}'));
+        expect(builds(engine), [build, '$build ${package.name}']);
+        expect(state.buildCurrent, isTrue);
+        expect(key('newer-package'), findsNothing);
+        await tap(tester, key('start-build'));
+        expect(builds(engine).last, build);
+        expect(key('newer-package'), findsOneWidget);
+      });
+    }
+
+    testWidgets('the answer still holds after making room for it', (
+      tester,
+    ) async {
+      final (_, engine) = await ask(tester);
+      final free = engine.freeBytes;
+      engine.freeBytes = 1;
+      await tap(tester, key('package-newest'));
+      expect(builds(engine), [build]);
+      engine.freeBytes = free;
+      await tap(tester, key('space-check-again'));
+      expect(builds(engine), [build, '$build newest']);
+    });
+
+    testWidgets('another folder or a chosen file takes the question away', (
+      tester,
+    ) async {
+      final (state, _) = await ask(tester);
+      state.setWorkspace('/other');
+      await tester.pumpAndSettle(const Duration(milliseconds: 500));
+      expect(key('newer-package'), findsNothing);
+      await tap(tester, key('start-build'));
+      expect(key('newer-package'), findsOneWidget);
+      state.setImportFiles(['/dl/p.tar']);
+      await tester.pumpAndSettle();
+      expect(key('newer-package'), findsNothing);
     });
   });
 }

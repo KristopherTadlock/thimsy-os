@@ -39,6 +39,19 @@ enum FlashMode {
   update,
 }
 
+/// Which Thimsy package `build` uses when the server has a newer one than
+/// an earlier build downloaded.
+enum PackageChoice {
+  /// Stop with `newer_package`, to ask the user.
+  ask,
+
+  /// The one downloaded earlier.
+  cached,
+
+  /// The newer one.
+  newest,
+}
+
 /// What the app needs from the installer engine. [ProcessEngine] runs the
 /// bundled `thimsy-installer` binary; [FakeEngine] is for tests and demos.
 abstract class Engine {
@@ -78,6 +91,7 @@ abstract class Engine {
     required String workspace,
     List<String> imports = const [],
     bool deleteDownloads = false,
+    PackageChoice package = PackageChoice.ask,
   });
 
   /// `detect --watch`: emits [DevicesEvent]s until cancelled.
@@ -116,6 +130,11 @@ abstract class Engine {
   /// reports a failure (a declined or failed install).
   Future<ResultEvent> drivers({required String device, bool install = false});
 
+  /// `drivers --replace` (Windows): the user's yes to replacing another
+  /// maker's driver (the error code `other_driver`) with Unisoc's. Prompts
+  /// for the device once Windows' permission prompt was accepted.
+  EngineRun replaceDriver({required String device});
+
   /// `sdcard-write`: writes a Thimsy Linux boot card onto the whole
   /// drive [drive] (never a partition). [confirmSize] is the exact drive
   /// size in bytes the user confirmed; the engine refuses any other size
@@ -130,6 +149,9 @@ abstract class Engine {
   /// check reported none; null only when not binding, i.e. the check
   /// itself), so a same-size card swapped in at the same path since
   /// the check is refused (`drive_changed`) before anything is erased.
+  /// [confirmSeq] repeats the check's `drive_seq` the same way: it is new
+  /// whenever a card is put in, so it also tells two cards apart in a USB
+  /// reader, which reports its own serial or none.
   /// Likewise the check always hashes the image it checked and
   /// reports that hash as `image_sha256`, pinned or not, and the
   /// write repeats it as [expectSha256], so an image file swapped
@@ -141,6 +163,7 @@ abstract class Engine {
     required int confirmSize,
     bool dryRun = false,
     String? confirmSerial,
+    String? confirmSeq,
     String? expectSha256,
   });
 

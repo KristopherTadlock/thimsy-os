@@ -109,6 +109,17 @@ TEST(MediaCsdTest, VorbisCommentIsValid) {
     EXPECT_EQ(c[15], 1);   // the framing bit
 }
 
+TEST(MediaCsdTest, VorbisPacketWithoutThePagesSampleCount) {
+    const Bytes radio = {0x42, 0x10, 0xFF, 0xFF, 0xFF, 0xFF};   // NanoIcyDemux's: -1 behind the packet
+    EXPECT_EQ(media::vorbisPacketSize(radio.data(), radio.size()), 2u);
+    const Bytes silence = {0x00, 0xFF, 0xFF, 0xFF, 0xFF};
+    EXPECT_EQ(media::vorbisPacketSize(silence.data(), silence.size()), 1u);
+    const Bytes extractors = {0x42, 0x10, 0x07, 0xFF, 0xFF, 0xFF};   // as it is
+    EXPECT_EQ(media::vorbisPacketSize(extractors.data(), extractors.size()), 6u);
+    EXPECT_EQ(media::vorbisPacketSize(radio.data(), 1), 1u);
+    EXPECT_EQ(media::vorbisPacketSize(radio.data(), 0), 0u);
+}
+
 TEST(MediaCsdTest, FlacCsdIsAndroidsForm) {
     // NanoIcyDemux's csd-0: "fLaC" + a STREAMINFO block (FFmpeg takes it whole).
     const Bytes si(34, 7);

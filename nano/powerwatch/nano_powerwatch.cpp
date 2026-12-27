@@ -94,9 +94,11 @@ void scanPowerKeys(Watch& w) {
         const std::string path = std::string("/dev/input/") + e->d_name;
         struct stat st{};
         if (stat(path.c_str(), &st) != 0) continue;
-        if (!w.seen.insert({st.st_rdev, st.st_ino}).second) continue;
+        const std::pair<dev_t, ino_t> node(st.st_rdev, st.st_ino);
+        if (w.seen.count(node) != 0) continue;
         int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-        if (fd < 0) continue;
+        if (fd < 0) continue;   // not marked seen: tried again at the next look
+        w.seen.insert(node);
         unsigned char keys[KEY_MAX / 8 + 1] = {};
         if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 && testBit(keys, KEY_POWER)) {
             char name[80] = {};

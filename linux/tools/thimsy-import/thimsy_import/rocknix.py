@@ -93,6 +93,10 @@ class RocknixTree:
                 return None
             target = _text_link_target(p)
             if target is None:
+                try:
+                    p.resolve().relative_to(self.root)
+                except ValueError:
+                    raise ImportError_("%s leads out of the ROCKNIX tree" % p) from None
                 return p
             p = target
         raise ImportError_("too many links at %s" % p)

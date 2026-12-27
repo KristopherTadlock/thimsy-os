@@ -7,11 +7,14 @@ host tests are in `TEST_MAPPING` presubmit.
 | Module | What it checks |
 |---|---|
 | `gammaos_nano_unit_tests` | `test/unit/*_test.cpp` against the pure sources: NanoTouch, NanoBidi, NanoUtf8Case, NanoJson, NanoI18n, NanoNdsBanner, NanoBiosCatalog, NanoEsdeTheme, NanoLaunch, NanoDiscs (an .m3u's discs, RetroArch's disc index file, the last disc started), NanoAppFiles, NanoBiosUtil, NanoScummvmList (ScummVM's game list as the system's games), NanoTextWrap (line breaks: Chinese, Japanese and Thai without spaces, the "..." cut, the description's line cap), NanoDisplayTarget (the display Nano draws on, the panel beside a monitor in dual screen mode, and the panel kept as display 0 while a monitor mirrors it), `NanoFrameFlag.h`, the OTA version compare, the button map's model and readers (NanoButtonMap, NanoButtonMapReaders, fixtures in `test/fixtures/buttonmap/`), and RetroArch's config rewrite, launch config and hotkey provisioning (NanoRaConfig, NanoHotkeys, fixtures in `test/fixtures/retroarch/`) |
-| `gammaos_nano_json_fastmath_tests` | the NanoJson tests with NanoJson built `-O2 -ffast-math`, as in gammaos-nano (non-finite checks must not fold away) |
+| `gammaos_nano_json_fastmath_tests` | the NanoJson tests and `NanoFastMath_test.cpp` (JSON, shader settings, monitor rates) built `-O2 -ffast-math`, as in gammaos-nano (non-finite checks must not fold away) |
 | `gammaos_nano_archive_tests` | `test/archive/`: NanoArchive zip/7z round trips and hostile archives |
+| `gammaos_nano_filejob_tests` | `test/e2e/NanoFileJob_e2e_test.cpp`: the copy engine on a scratch tree (never overwrites, rolls back, never follows a link) |
+| `gammaos_nano_rescue_e2e_tests` | `test/e2e/NanoRescue_e2e_test.cpp`: the CPU Quick Menu beside an overlay that has stopped |
+| `gammaos_nano_bios_e2e_tests` | `test/e2e/NanoBiosWorker_e2e_test.cpp`: the BIOS installer's worker on a fixture /data and card |
 | `gammaos_nano_i18n_check` | `test/i18n_check.py`: every `ps3xmb/i18n/*.json` has every key, the same placeholders as the English key, no duplicate keys |
 | `nano_bootlogo_golden_test` | `test/bootlogo/`: `nano-bootlogo` draws `bootscreen/thimsy.svg` with Roboto at 1280x720 and 640x480, with and without a status line, exactly as the checked-in `.sha256` files say |
-| `gammaos_nano_buttonmap_tests` | `test/buttonmap/NanoButtonMapLayout_test.cpp`: the button map's layout at 11 screen sizes (panel rule, font floor, nothing clipped or overlapping, every row shown), and the navigation and touch state machine (NanoButtonMapNav) |
+| `gammaos_nano_buttonmap_tests` | `test/buttonmap/NanoButtonMapLayout_test.cpp`: the button map's layout at 12 screen sizes (panel rule, font floor, nothing clipped or overlapping, every row shown), every controller drawing's chips and lines at 7, and the navigation and touch state machine (NanoButtonMapNav). CMake builds it too, with the fonts of the Linux image, where `NANO_TEST_FONTS` names their folder (`scripts/ci_fonts.sh`; GitHub's host tests) |
 | `nano_buttonmap_golden_test` | `test/buttonmap/`: `nano-buttonmap` draws each `scenes/*.json` with Roboto (Noto Sans Hebrew for the RTL scene) at 7 sizes, exactly as `goldens.sha256` says |
 | `gammaos_sharecfg_tests` | share password round trip, `\040` mountinfo paths, property length limits |
 | `gammaos_nano_*_fuzzer` | libFuzzer targets in `test/fuzz/`: JSON, NDS banner, BIOS zip matcher, ES-DE theme, archive |
@@ -24,9 +27,11 @@ From the tree root, after the usual `source build/envsetup.sh` and `lunch`:
 
 ```sh
 m gammaos_nano_unit_tests gammaos_nano_json_fastmath_tests gammaos_nano_archive_tests \
+  gammaos_nano_filejob_tests gammaos_nano_rescue_e2e_tests gammaos_nano_bios_e2e_tests \
   gammaos_nano_i18n_check nano_bootlogo_golden_test gammaos_sharecfg_tests \
   gammaos_nano_buttonmap_tests nano_buttonmap_golden_test
 atest --host gammaos_nano_unit_tests gammaos_nano_json_fastmath_tests gammaos_nano_archive_tests \
+  gammaos_nano_filejob_tests gammaos_nano_rescue_e2e_tests gammaos_nano_bios_e2e_tests \
   gammaos_nano_i18n_check nano_bootlogo_golden_test gammaos_sharecfg_tests \
   gammaos_nano_buttonmap_tests nano_buttonmap_golden_test
 ```
@@ -105,6 +110,8 @@ resume, a second suspend while frozen keeps the first one's, a close drops them)
 mkdir -p /tmp/suspaudio && javac -d /tmp/suspaudio   services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java   cmds/gammaos-nano/test/java/NanoAppSuspendPolicyAudioCheck.java && java -cp /tmp/suspaudio   com.android.server.gammaos.NanoAppSuspendPolicyAudioCheck
 ```
 
+Thimsy's `tests/unit/test_nano_app_control.py` runs it too.
+
 Wake on plug (`services/core/java/com/android/server/power/GammaosPlugWake.java`: which plug-ins,
 unplugs and plug type changes wake the screen, so a power source that keeps dropping out wakes it
 once) runs the same way, from `frameworks/base`:
@@ -176,8 +183,8 @@ resolve; the test prints the new values.
 ## ES-DE theme limits
 
 `NanoEsdeTheme` refuses a theme (the engine then falls back to the default theme) once one load
-needs more than 512 files, 16 MB of theme files, a 64 KB substituted value or 16 MB of variable
-substitution in total. An include of a file already being parsed (a cycle) is skipped. Theme
+needs more than 512 files, 16 MB of theme files, a value over 64 KB, 16 MB of variable substitution
+in total, or 200,000 values read (a file can repeat itself through long lists of names). An include of a file already being parsed (a cycle) is skipped. Theme
 paths (images, fonts, sounds, includes) must stay inside the theme set folder.
 
 The limits were sized against the real themes available, over every variant x colour scheme x
@@ -189,8 +196,8 @@ aspect x system (the same loop as `EsdeRealThemes` in `test/unit/NanoEsdeTheme_t
 | Colorful (simplified) | 6 | 63 KB | 39 | 1051 | 5.0 KB | 1.2 ms |
 
 Every limit is at least 60x the largest value measured. `EsdeRealThemes` also checks that both
-themes resolve exactly as they did before the limits existed (element count and a hash of every
-property); Colorful is read from the thimsy build cache, or `NANO_TEST_COLORFUL_ZIP`.
+themes resolve as recorded (element count and a hash of every property); Colorful, whose hash is
+from before the parser kept more properties and collections, is read from the thimsy build cache, or `NANO_TEST_COLORFUL_ZIP`.
 
 ## esde_parser_check
 

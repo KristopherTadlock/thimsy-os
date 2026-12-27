@@ -146,6 +146,7 @@ class ProcessEngine extends Engine {
     required String workspace,
     List<String> imports = const [],
     bool deleteDownloads = false,
+    PackageChoice package = PackageChoice.ask,
   }) => _start([
     'build',
     '--device',
@@ -157,6 +158,7 @@ class ProcessEngine extends Engine {
     for (final path in imports)
       if (path.isNotEmpty) ...['--import', path],
     if (deleteDownloads) '--delete-downloads',
+    if (package != PackageChoice.ask) ...['--package', package.name],
   ]);
 
   @override
@@ -194,6 +196,10 @@ class ProcessEngine extends Engine {
       ]);
 
   @override
+  EngineRun replaceDriver({required String device}) =>
+      _start(['drivers', '--device', device, '--replace']);
+
+  @override
   EngineRun sdcardWrite({
     required String device,
     required String image,
@@ -201,6 +207,7 @@ class ProcessEngine extends Engine {
     required int confirmSize,
     bool dryRun = false,
     String? confirmSerial,
+    String? confirmSeq,
     String? expectSha256,
   }) => _start([
     'sdcard-write',
@@ -215,6 +222,7 @@ class ProcessEngine extends Engine {
     // Empty is a binding too (the check reported no serial), so only
     // null -- the check itself -- leaves the flag out.
     if (confirmSerial != null) ...['--confirm-serial', confirmSerial],
+    if (confirmSeq != null) ...['--confirm-seq', confirmSeq],
     if (expectSha256 != null) ...['--expect-sha256', expectSha256],
     if (dryRun) '--dry-run',
   ]);
@@ -267,9 +275,9 @@ class _ProcessRun implements EngineRun {
   /// Completed when the run has ended and its events are closed.
   final Completer<void> _ended = Completer<void>();
 
-  /// How long a cancelled run's output is still read after the engine has
-  /// exited (its last lines), before the stream is closed regardless: a
-  /// tool the engine started may still hold stdout open.
+  /// How long output is still read after the engine has exited (the last
+  /// lines of a cancelled run, and whatever is left on stderr) before it is
+  /// closed regardless: a tool the engine started may still hold it open.
   static const _drainAfterExit = Duration(milliseconds: 500);
 
   /// How long [cancel] waits for the engine to exit before killing it
@@ -295,6 +303,8 @@ class _ProcessRun implements EngineRun {
   ) async {
     var sawResult = false;
     ErrorEvent? lastError;
+    String? logPath;
+    final sinceStart = Stopwatch()..start();
     // Ends the run with an error and a failed result, unless it already
     // has its result.
     void fail(ErrorEvent e) {
@@ -311,12 +321,17 @@ class _ProcessRun implements EngineRun {
       _process = proc;
       // Cancelled while the process was starting: stop it now.
       if (_cancelled) proc.kill();
+      final stderrDone = Completer<void>();
       // Malformed UTF-8 (a tool's raw bytes) becomes U+FFFD, never an
       // error that would end the run without a result.
       err = proc.stderr
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
-          .listen(onStderr, onError: (Object _) {});
+          .listen(
+            onStderr,
+            onError: (Object _) {},
+            onDone: stderrDone.complete,
+          );
       final stdoutDone = Completer<void>();
       out = proc.stdout
           .transform(const Utf8Decoder(allowMalformed: true))
@@ -325,6 +340,7 @@ class _ProcessRun implements EngineRun {
             (e) {
               if (e is ResultEvent) sawResult = true;
               if (e is ErrorEvent) lastError = e;
+              if (e is LogFileEvent) logPath ??= e.path;
               _out.add(e);
             },
             onError: (Object e, StackTrace st) {
@@ -348,11 +364,20 @@ class _ProcessRun implements EngineRun {
       await out.cancel();
       out = null;
       final code = await proc.exitCode;
+      // What it said last (why it crashed, or couldn't start) may still be
+      // on its way.
+      await stderrDone.future.timeout(_drainAfterExit, onTimeout: () {});
       await err.cancel();
       err = null;
       if (!sawResult) {
         if (_cancelled) {
           fail(const ErrorEvent(code: 'cancelled', message: '', local: true));
+          // Killed before it could end its log: always on Windows; elsewhere
+          // it ends the log itself unless a signal killed it outright.
+          final log = logPath;
+          if (log != null && (Platform.isWindows || code < 0)) {
+            await _endLog(log, sinceStart.elapsed);
+          }
         } else if (lastError == null) {
           fail(
             ErrorEvent(
@@ -377,7 +402,14 @@ class _ProcessRun implements EngineRun {
       );
     } catch (e) {
       // Anything else unexpected (unreadable output, a parse failure):
-      // still an error and a failed result, never a silent end.
+      // still an error and a failed result, never a silent end. Not before
+      // the engine has exited: until then it may be writing a device, and
+      // Stop must still reach it.
+      final proc = _process;
+      if (proc != null) {
+        proc.kill();
+        await proc.exitCode;
+      }
       fail(
         ErrorEvent(
           code: 'engine_crashed',
@@ -386,12 +418,25 @@ class _ProcessRun implements EngineRun {
           args: {'exit': '?'},
         ),
       );
-      _process?.kill();
     } finally {
       await out?.cancel();
       await err?.cancel();
       await _out.close();
       if (!_ended.isCompleted) _ended.complete();
+    }
+  }
+
+  /// Says in the run's log file [path] that the run was stopped here, so the
+  /// log doesn't look as if the engine had crashed.
+  static Future<void> _endLog(String path, Duration after) async {
+    final seconds = (after.inMilliseconds / 1000).toStringAsFixed(1);
+    try {
+      await File(path).writeAsString(
+        'Finished: stopped from the app after $seconds s\n',
+        mode: FileMode.append,
+      );
+    } on FileSystemException {
+      // The log is only a help.
     }
   }
 

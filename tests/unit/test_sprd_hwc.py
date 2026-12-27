@@ -15,8 +15,7 @@ PATCHED_SHA256 = "86ea70726cba9da3d956640c9ec39cee3df0d9a8429539c9591fc80cb27360
 
 class SprdHwc(util.TestCase):
     def lib(self):
-        if not os.path.isfile(LIB):
-            self.skipTest("no %s" % LIB)
+        util.vendor_file(self, LIB)
         return util.slurp(LIB)
 
     def test_patched(self):

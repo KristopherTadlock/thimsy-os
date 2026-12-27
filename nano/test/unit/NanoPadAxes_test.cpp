@@ -21,4 +21,18 @@ TEST(PadAxes, TheWizardsDeadZoneStartsAtZero) {
 }
 
 
+TEST(PadAxes, ASideOfTheStickNotMovedFarEnoughKeepsTheDefault) {
+    struct Case { int center, min, max, wantMin, wantMax; };
+    for (const Case& c : {Case{100, -30000, 29000, -30000, 29000},          // full circles: as measured
+                          Case{100, 32767, -32768, 100 - 25000, 100 + 25000},   // never moved
+                          Case{0, -300, 400, -25000, 25000},                // barely moved
+                          Case{0, -20, 30000, -25000, 30000},               // one way only
+                          Case{0, -8192, 8191, -8192, 25000}}) {            // the least that counts
+        int mn = c.min, mx = c.max;
+        calibRange(c.center, &mn, &mx);
+        EXPECT_EQ(c.wantMin, mn);
+        EXPECT_EQ(c.wantMax, mx);
+    }
+}
+
 }  // namespace

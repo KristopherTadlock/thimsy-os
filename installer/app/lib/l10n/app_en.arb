@@ -155,6 +155,8 @@
   "packFileType": "Thimsy package",
   "allFiles": "All files",
   "startBuild": "Start build",
+  "packageNewest": "Download the newer one",
+  "packageCached": "Use the one I have",
   "buildAgain": "Build again",
   "buildComplete": "Build complete",
   "spaceSummary": "Needs {need} · {free} free on {drive}",
@@ -196,6 +198,10 @@
   "connectSubtitle": "Use a data USB cable plugged straight into this computer.",
   "driverNeeded": "A USB driver is needed",
   "installDriver": "Install driver",
+  "replaceDriver": "Replace driver",
+  "replaceDriverTitle": "Replace the USB driver?",
+  "driverReplaced": "The USB driver was replaced",
+  "driverReplacedBody": "Unplug the device and press Run again. When the installer asks for it, repeat the download-mode steps on the same USB port.",
   "connected": "Connected: {label}",
   "@connected": {
     "placeholders": {
@@ -253,6 +259,9 @@
   "backToReview": "Back to review",
   "installWritten": "Thimsy is written",
   "installWrittenBody": "The device is restarting into Thimsy.",
+  "installRestartBody": "The device didn't restart by itself. Unplug the cable, hold Power until the device turns off, then turn it on.",
+  "installUncheckedTitle": "Not everything was checked",
+  "installUncheckedBody": "Everything was written, but not all of it could be read back to check it. If the device doesn't start, install again.",
   "runAgain": "Run again",
   "stop": "Stop",
   "stopInstallTitle": "Stop installing?",
@@ -266,6 +275,8 @@
   "finishOnWindowsBody": "On the Windows PC, open Thimsy Installer, choose the same device and profile, and build there. To skip downloading again, copy the files in this workspace's cache folder to that PC and pick them with “Use a file I already downloaded…”.",
   "allDone": "All done",
   "allDoneBody": "Enjoy Thimsy. Keep the job folder: it holds the backup of your device's calibration data and the image, in case you need to restore.",
+  "backupBlankTitle": "The backup can't restore everything",
+  "backupBlankBody": "Some of the calibration data on your device was already blank before this install, so the backup just made can't bring it back. Keep any older backup of this device.",
   "openJobFolder": "Open job folder",
   "freeUpTitle": "Free up space",
   "cleanDownloads": "Downloaded files",
@@ -317,10 +328,14 @@
   "errCheckNoHash": "The check did not report the image's hash, so a write cannot be bound to the image that was checked. Nothing was approved; check again.",
   "errTitleDeviceNotFound": "The device wasn't found",
   "errTitleWrongDevice": "This firmware doesn't match the connected device",
+  "errTitleMoreThanOneDevice": "More than one device is in download mode",
   "errTitleDownloadFailed": "A download failed",
   "errTitleHashMismatch": "A file didn't pass its integrity check",
   "errTitleToolMissing": "A tool the installer needs is missing",
   "errTitleToolFailed": "The flashing tool reported a problem",
+  "errTitleInstallNotVerified": "The installation didn't pass its check",
+  "errTitleOtherDriver": "Windows uses another driver for the device",
+  "errTitleNewerPackage": "There is a newer Thimsy package",
   "errTitleProfileUnavailable": "This profile isn't available for this device",
   "errTitleUnlockGuided": "This device is unlocked by following the steps",
   "errTitleBadInput": "The installer can't use what was chosen",
@@ -340,6 +355,16 @@
     }
   },
   "openLogFolder": "Open log folder",
+  "openFailed": "Couldn't open {what}",
+  "@openFailed": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "copyFailed": "Couldn't copy. Try again.",
+  "pickerFailed": "The window for choosing files and folders couldn't be opened. Restart the installer and try again.",
   "fullInstallNeededBody": "Nothing was written. A full install works whatever the device runs now, but erases everything on it. Switching takes you back to Review to confirm.",
   "switchToFull": "Switch to full install",
   "updateCheckBody": "Before writing, the installer checks that the device runs matching firmware. If it doesn't, nothing is written and you can switch to a full install.",
@@ -447,7 +472,7 @@
   "linuxStorageNoRootId": "This card folder reports no identity, so preparing cannot tell this card from another card mounted at the same place. Do not swap cards between the preview and preparing.",
   "linuxStorageReport": "Folders made: {folders} · copied: {copied} · already there: {kept} · your changed files kept: {changed} · not placed: {unplaced}",
   "@linuxStorageReport": {"placeholders": {"folders": {"type": "String"}, "copied": {"type": "String"}, "kept": {"type": "String"}, "changed": {"type": "String"}, "unplaced": {"type": "String"}}},
-  "linuxStorageKeptChanged": "Kept as yours (different from what the installer wrote):",
+  "linuxStorageKeptChanged": "Kept as they are on the card (the different file you chose under the same name is not copied):",
   "linuxStorageUnplaced": "Not placed (not guessed):",
   "linuxPreseedTitle": "Save the first-start profile on an existing card",
   "linuxPreseedHelp": "Writes thimsy/install.json on the card's mounted data folder (not the games folder). A fresh card's data folder cannot be written from this computer yet, so this is for a card that has already booted or whose data folder you can mount.",
@@ -476,6 +501,7 @@
   "linuxStoragePreviewReport": "Would make folders: {folders} · would copy: {copied} · already there: {kept} · your changed files kept: {changed} · not placed: {unplaced}",
   "@linuxStoragePreviewReport": {"placeholders": {"folders": {"type": "String"}, "copied": {"type": "String"}, "kept": {"type": "String"}, "changed": {"type": "String"}, "unplaced": {"type": "String"}}},
   "linuxStorageCopied": "Copied:",
+  "linuxStorageWouldCopy": "Would copy:",
   "linuxStorageCancelled": "Preparing stopped part-way. Files already copied stay, nothing was deleted, and running Preview then Prepare again is safe.",
   "linuxDoneBl31Title": "Card written — not ready to use",
   "linuxDoneBl31Body": "Eject the card safely. It still needs this device's own BL31 swapped in before it can boot, and that step is not in the installer yet, so do not expect the device to start from it.",

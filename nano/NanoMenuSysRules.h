@@ -83,12 +83,15 @@ inline bool restoreDefaultsConfirmErases(int answer, bool wired) {
 // Android's, unchanged until its row erases too (CU-FIRST-IMAGE-4). PortMaster's ports are listed as
 // games but go where they are on the data partition (/roms/ports is a link to /storage/ports); in the image
 // file on the games drive (linux/docs/session.md, "The ports' image file") they stay, so the text then warns
-// of more than happens. In ps3xmb/i18n as this literal.
+// of more than happens. The saves of the emulators named go too: they are in the emulator's own folder under
+// /storage/.config or /storage/.local/share, wherever the game is (linux/tests/test_session_sys.py holds the
+// list to mods/emulators). In ps3xmb/i18n as this literal.
 inline const char* restoreDefaultsText(const char* templateText, bool wired) {
     return wired
         ? "Erases the settings and data stored on this system, then restarts it.\n\n"
             "This includes Wi-Fi networks, paired Bluetooth devices, passwords, "
-            "emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. "
+            "emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, "
+            "PortMaster ports with their saves, and the saves and files in internal storage. "
             "Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?"
         : templateText;
 }

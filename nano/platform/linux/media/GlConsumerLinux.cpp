@@ -36,7 +36,6 @@
 // defines them inertly when NANO_MEDIA_FFMPEG is not defined, and this file when it is. A
 // GLConsumer's state lives in a table by its address (the stub class has no members of its own).
 // GLConsumer is made, used and destroyed on the render thread, with Nano's context current.
-// Written, not compiled yet (decision OA-36).
 
 #ifdef NANO_MEDIA_FFMPEG
 
@@ -139,7 +138,7 @@ struct ConsumerState {
     std::unique_ptr<PrimeImporter> importer;
     std::unique_ptr<YuvCopy> copy;
     AVFrame* onScreen = nullptr;                 // the hardware frame whose dma-bufs the texture shows
-    EGLImageKHR copyImage = EGL_NO_IMAGE_KHR;    // the copy path's image the texture shows
+    uint32_t copySerial = 0;                     // the copy path's image the texture shows (imageSerial); 0: none
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC targetTexture = nullptr;
 };
 
@@ -221,7 +220,7 @@ status_t GLConsumer::updateTexImage() {
         if (s->target == GL_TEXTURE_EXTERNAL_OES && nl::ff::primeFrameOf(f, &pf) && s->importer->bind(pf, s->texture)) {
             av_frame_free(&s->onScreen);   // the texture now shows f; the decoder may reuse the old one
             s->onScreen = f;
-            s->copyImage = EGL_NO_IMAGE_KHR;
+            s->copySerial = 0;
             return OK;
         }
         // Every later frame of every video is copied (HwDecode.h); this one is copied here, once.
@@ -237,16 +236,15 @@ status_t GLConsumer::updateTexImage() {
     const bool drawn = s->copy->draw(f);
     av_frame_free(&f);   // uploaded: GL keeps its own copy
     if (!drawn) return OK;
-    const EGLImageKHR image = s->copy->image();
-    if (image != s->copyImage) {
+    if (s->copy->imageSerial() != s->copySerial) {
         if (!s->targetTexture) {
             s->targetTexture = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
                 eglGetProcAddress("glEGLImageTargetTexture2DOES"));
         }
         if (!s->targetTexture) return OK;
         glBindTexture(s->target, s->texture);
-        s->targetTexture(s->target, (GLeglImageOES)image);
-        s->copyImage = image;
+        s->targetTexture(s->target, (GLeglImageOES)s->copy->image());
+        s->copySerial = s->copy->imageSerial();
         if (s->importer) s->importer->release();   // the dma-buf image is no longer the texture's
         av_frame_free(&s->onScreen);
     }

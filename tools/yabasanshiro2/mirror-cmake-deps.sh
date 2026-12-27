@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Writes the source of the two components the project's CMake downloads while building
 # (libchdr, libpng), so the mirror holds the source of everything linked into the APK:
-#   out/yabasanshiro2/YabaSanshiro2-<ver>-thimsy1-cmake-deps-source.tar.xz
+#   out/yabasanshiro2/YabaSanshiro2-<version>-thimsy<N>-cmake-deps-source.tar.xz
+# (build.sh's version and build number, or the name given as the argument).
 # The revisions and the libpng sha256 are the ones build.sh records in the manifest.
 # Nothing in the archive is built or run here. Add the file to SHA256SUMS and the mirror release.
 set -euo pipefail
@@ -11,7 +12,8 @@ LIBPNG_URL=https://download.sourceforge.net/libpng/libpng-1.6.37.tar.gz
 LIBPNG_SHA256=daeb2620d829575513e35fecc83f0d3791a620b9b93d800b763542ece9390fb4
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/out/yabasanshiro2"
-name="${1:-YabaSanshiro2-1.20.55-thimsy1}-cmake-deps-source.tar.xz"
+pin() { sed -n "s/^$1=//p" "$ROOT/tools/yabasanshiro2/build.sh"; }
+name="${1:-YabaSanshiro2-$(pin YABA_VERSION)-thimsy$(pin THIMSY_BUILD)}-cmake-deps-source.tar.xz"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/deps/libchdr" "$OUT"
 git -C "$tmp" init -q chdr

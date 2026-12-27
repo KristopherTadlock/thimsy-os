@@ -52,9 +52,11 @@
 #include <utils/Log.h>
 
 #include "NanoAppSuspendClient.h"   // closeBeforePowerAction: thimsy_app_control's terminate
+#include "NanoIdlePolicy.h"   // lightsHalLevel
 #include "NanoMenu.h"   // nanoThreadNormalPriority
 #include "NanoPlatform.h"
 #include "Power.h"
+#include "platform/firmware/SystemLocale.h"
 
 namespace android {
 
@@ -225,13 +227,16 @@ class FirmwarePower : public nanoplat::Power {
         // can leave the flag false while the charger is connected, so the DSi battery never
         // turns green). The power_supply sysfs "status" node is the kernel truth, so always
         // override the charging flag from it when it is readable (percentage still prefers the
-        // HAL above). This makes plug/unplug reflect within the 1s poll.
-        { int p2 = -1; bool c2 = false;
+        // HAL above). This makes plug/unplug reflect within the 1s poll. A node without a status
+        // leaves the flag as it was.
+        { int p2 = -1; bool c2 = mBatteryCharging;
           if (queryHealthSysfs(&p2, &c2)) mBatteryCharging = c2; }
         // else: leave the last known value (or -1) until a source is reachable.
     }
 
-    bool setBrightnessViaHal(int brightness) override {
+    // `level` is in the panel node's range, as NanoMenu scales it (NanoMenu.cpp's mMaxBrightness: the
+    // same nodes); the lights HAL takes 0 to 255 whatever the panel's range is.
+    bool setBrightnessViaHal(int level) override {
         using aidl::android::hardware::light::ILights;
         using aidl::android::hardware::light::HwLight;
         using aidl::android::hardware::light::HwLightState;
@@ -246,6 +251,16 @@ class FirmwarePower : public nanoplat::Power {
         if (!hal) {
             return false;
         }
+
+        static const int sMax = [] {
+            for (const char* f : {"/sys/class/backlight/panel0-backlight/max_brightness",
+                                  "/sys/class/leds/lcd-backlight/max_brightness"}) {
+                std::string s;
+                if (readSmallFile(f, s) && atoi(s.c_str()) > 0) return atoi(s.c_str());
+            }
+            return 255;
+        }();
+        const int brightness = nanoidle::lightsHalLevel(level, sMax);
 
         std::vector<HwLight> lights;
         hal->getLights(&lights);
@@ -277,15 +292,18 @@ class FirmwarePower : public nanoplat::Power {
             nanoThreadNormalPriority();
             for (;;) {
                 const int lvl = sPending.exchange(-1);
-                if (lvl < 0) break;
+                if (lvl < 0) {
+                    sRunning.store(false);
+                    // A level queued before the flag cleared started no worker of its own: take it,
+                    // unless a later call has started one.
+                    if (sPending.load() < 0 || sRunning.exchange(true)) break;
+                    continue;
+                }
                 sPushed.store(lvl);
                 char cmd[128];
                 snprintf(cmd, sizeof(cmd), "settings put system screen_brightness %d 2>/dev/null", lvl);
-                (void)system(cmd);
+                if (system(cmd) != 0) sPushed.store(-1);   // no settings service yet: the next call tries again
             }
-            sRunning.store(false);
-            // A level queued between the last exchange and the flag clear is picked up by the next
-            // call (it sees sPending >= 0 and starts a new worker).
         }).detach();
     }
 
@@ -314,6 +332,8 @@ class FirmwarePower : public nanoplat::Power {
             const int st = nanoappctl::call(nanoappctl::kTerminate, pkg, nanoappctl::closeTimeoutMs(pkg, 1500));
             ALOGI("NanoMenu: closed %s before the power action: %s", pkg, nanoappctl::statusName(st));
         }
+        // A language picked a moment ago: the apps take it from the list at the next start.
+        if (!nanofirmware::finishLanguageList(3000)) ALOGW("NanoMenu: Android's languages were not brought in line");
     }
 
     void powerAction(const char* action) override {

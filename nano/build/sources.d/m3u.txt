@@ -1,0 +1,3 @@
+# A music playlist that is the player's .m3u file, read and changed (NanoM3u.h, NanoM3uFile.h).
+[test-unit]
+test/unit/NanoM3u_test.cpp

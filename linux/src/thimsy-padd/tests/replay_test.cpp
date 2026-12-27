@@ -166,7 +166,7 @@ TEST(Replay, RumbleRunsOutAfterTheLastLine) {
 
 TEST(Replay, SettingsReachTheHotkeyLayer) {
     std::string err;
-    // Universal Hotkeys off: function + R1 runs nothing, but R1 is still kept from the game.
+    // Universal Hotkeys off: function + R1 runs nothing, and R1 is the game's.
     std::string got = replay(kArc +
                                  "10 game 1\n"
                                  "20 set persist.gammaos.hotkeys.enable=0\n"
@@ -182,9 +182,9 @@ TEST(Replay, SettingsReachTheHotkeyLayer) {
     EXPECT_EQ(err, "");
     EXPECT_EQ(got.find("chord"), std::string::npos) << got;
     EXPECT_EQ(got.find("30 pad"), std::string::npos) << got;  // the function button: withheld
-    EXPECT_EQ(got.find("40 pad"), std::string::npos) << got;  // R1: withheld
-    EXPECT_EQ(got.find("50 pad"), std::string::npos) << got;  // and their releases
-    EXPECT_EQ(got.find("60 pad"), std::string::npos) << got;
+    EXPECT_NE(got.find("40 pad EV_KEY BTN_TR 1\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("50 pad EV_KEY BTN_TR 0\n"), std::string::npos) << got;
+    EXPECT_EQ(got.find("60 pad"), std::string::npos) << got;  // its release: withheld too
 }
 
 // Only player 1 has the hotkeys (OA-85): the Button Map chord on player 2's controller summons nothing and
@@ -244,10 +244,12 @@ TEST(Replay, MergeIsOnInEveryDisplayModeAndFollowsItsKey) {
     EXPECT_EQ(err, "");
     EXPECT_EQ(got.find("0 place"), std::string::npos) << got;  // nothing moves at 10 or 20
     got = replay(kArc + kMergeOff + kXbox, &err);
+    EXPECT_EQ(err, "");
     EXPECT_NE(got.find("place xbox -> p2\n"), std::string::npos) << got;
     EXPECT_NE(got.find("setup p2 name=\"Thimsy Player 2\" phys=\"thimsy-padd/p2\""), std::string::npos) << got;
     EXPECT_EQ(got.find("place xbox -> p1"), std::string::npos) << got;
     got = replay(kArc + kXbox + "10 set persist.gammaos.gamepad.merge_external=0\n", &err);
+    EXPECT_EQ(err, "");
     EXPECT_NE(got.find("10 place xbox -> p2\n"), std::string::npos) << got;
 }
 
@@ -299,8 +301,10 @@ TEST(Replay, LedsFollowThePlayer) {
     EXPECT_NE(got.find("10 led xbox -> p1: xpad0/brightness=\"6\"\n"), std::string::npos) << got;
     EXPECT_NE(got.find("20 led xbox -> p2: xpad0/brightness=\"7\"\n"), std::string::npos) << got;
     got = replay(kArc + kMergeOff + kXbox + "leds xbox\n", &err);
+    EXPECT_EQ(err, "");
     EXPECT_NE(got.find("led xbox -> p2: none\n"), std::string::npos) << got;
     got = replay(kArc + kMergeOff + kXbox, &err);
+    EXPECT_EQ(err, "");
     EXPECT_EQ(got.find("led xbox"), std::string::npos) << got;
 }
 
@@ -393,4 +397,85 @@ TEST(Replay, InterceptIsALeaseNotTheKey) {
               std::string::npos)
         << got;
     EXPECT_NE(got.find("40 tap 4 close\n40 set sys.thimsy.padd.intercept=\"0\"\n"), std::string::npos) << got;
+}
+
+// A number that does not fit its field is an error of the trace: cut short it would be another client, another
+// strength, another event.
+TEST(Replay, ANumberThatDoesNotFitIsAnError) {
+    std::string err;
+    replay(kArc + "10 tap 4294967296 intercept on\n", &err);
+    EXPECT_EQ(err, "line 2: tap: '4294967296' is no client number");
+    replay(kArc + "10 gpio-keys-control EV_KEY BTN_EAST 4294967297\n", &err);
+    EXPECT_EQ(err, "line 2: bad event 'EV_KEY BTN_EAST 4294967297'");
+    replay(kArc + "10 ff upload 0 65537 0 20\n", &err);
+    EXPECT_EQ(err, "line 2: ff: bad number '65537'");
+    replay(kArc + "99999999999999999999 intercept 1\n", &err);
+    EXPECT_EQ(err, "line 2: unknown statement '99999999999999999999'");
+}
+
+// The daemon's one loop wakes for its timers as they run out: the ARC's hold Home at 2.1 s before the effect that
+// ends at 5.02 s, though both run out after the last line.
+TEST(Replay, TimersRunOutInTheOrderOfTheirTimes) {
+    std::string err;
+    std::string got = replay(kArc +
+                                 "10 game 1\n"
+                                 "20 ff upload 0 100 0 5000\n"
+                                 "20 ff play 0 1\n"
+                                 "100 adc-keys-home EV_KEY BTN_BACK 1\n"
+                                 "100 adc-keys-home EV_SYN SYN_REPORT 0\n",
+                             &err);
+    EXPECT_EQ(err, "");
+    const size_t home = got.find("2100 chord go-home player 1\n");
+    const size_t off = got.find("5020 vib pwm-vibrator off\n");
+    ASSERT_TRUE(home != std::string::npos) << got;
+    ASSERT_TRUE(off != std::string::npos) << got;
+    EXPECT_LT(home, off) << got;
+}
+
+TEST(Replay, ALabelIsOneNodeAndReadOnlyWhileItIsThere) {
+    std::string err;
+    replay(kArc + "node a name=b\nnode a name=c\n", &err);
+    EXPECT_EQ(err, "line 3: node: 'a' is there already");
+    replay(kArc + "node p name=Pad late=1\n10 sync p\n", &err);
+    EXPECT_EQ(err, "line 3: 'p' has not been plugged in");
+    replay(kArc + "node p name=Pad late=1\n10 gone p\n", &err);
+    EXPECT_EQ(err, "line 3: 'p' has not been plugged in");
+}
+
+// A node of the handheld itself that comes after Thimsy Gamepad stands, goes with its button held and comes
+// again (a driver loaded late or again): its button works each time and is never left down.
+TEST(Replay, TheHandheldsOwnNodeComesLateAndAgain) {
+    std::string err;
+    std::string got = replay(kArc +
+                                 "node home name=adc-keys-home late=1\n"
+                                 "caps home keys BTN_BACK\n"
+                                 "10 plug home\n"
+                                 "20 home EV_KEY BTN_BACK 1\n"
+                                 "20 home EV_SYN SYN_REPORT 0\n"
+                                 "30 gone home\n"
+                                 "40 plug home\n"
+                                 "50 home EV_KEY BTN_BACK 1\n"
+                                 "50 home EV_SYN SYN_REPORT 0\n",
+                             &err);
+    EXPECT_EQ(err, "");
+    EXPECT_NE(got.find("10 plug home\n10 bind home -> adc-keys-home\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("20 pad EV_KEY BTN_MODE 1\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("30 pad EV_KEY BTN_MODE 0\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("40 plug home\n40 bind home -> adc-keys-home\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("50 pad EV_KEY BTN_MODE 1\n"), std::string::npos) << got;
+}
+
+// A pad with no stick is left to games, unless Devices to Capture names it.
+TEST(Replay, DevicesToCaptureNamesAPadPaddWouldLeave) {
+    const std::string stick =
+            "node stick name=\"Arcade Stick\" bus=0x03 vendor=0x0079 product=0x0006\n"
+            "caps stick keys BTN_SOUTH BTN_EAST BTN_START\n";
+    std::string err;
+    std::string got = replay(kArc + stick, &err);
+    EXPECT_EQ(err, "");
+    EXPECT_NE(got.find("ignore stick: "), std::string::npos) << got;
+    got = replay(kArc + "set persist.gammaos.gamepad.devices=\"Other;Arcade Stick\"\n" + stick, &err);
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(got.find("ignore stick: "), std::string::npos) << got;
+    EXPECT_NE(got.find("place stick -> p1\n"), std::string::npos) << got;
 }

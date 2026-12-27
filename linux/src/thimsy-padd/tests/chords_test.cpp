@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -54,10 +55,15 @@ class ChordsTest : public ::testing::Test {
     }
     // One edge at ms; returns whether it was withheld, and appends the actions as text.
     bool key(int controller, uint16_t code, bool down, int64_t ms) {
+        return report(controller, {{code, down}}, ms).count(code) > 0;
+    }
+    // Several edges of one report at ms, as Merger and Mirror give them (releases first, then presses,
+    // each by code); returns every code withheld.
+    std::set<uint16_t> report(int controller, const std::vector<KeyEdge>& edges, int64_t ms) {
         std::vector<ChordAction> out;
-        std::set<uint16_t> keep = chords.keys(controller, {{code, down}}, ms * kMs, &out);
+        std::set<uint16_t> keep = chords.keys(controller, edges, ms * kMs, &out);
         take(out);
-        return keep.count(code) > 0;
+        return keep;
     }
     void tick(int64_t ms) {
         std::vector<ChordAction> out;
@@ -79,6 +85,7 @@ class ChordsTest : public ::testing::Test {
 };
 
 using padd_test::Strings;
+using Codes = std::set<uint16_t>;
 
 }  // namespace
 
@@ -127,6 +134,24 @@ TEST_F(ChordsTest, HotkeysAreWithheldAndRun) {
     key(kPad, BTN_NORTH, false, 450);
     key(kPad, BTN_MODE, false, 500);  // after a chord: nothing
     EXPECT_EQ(actions, (Strings{"hotkey save_state -1", "hotkey rewind -1", "hotkey fast_forward -1"}));
+}
+
+// Both buttons in one report. Merger lists R1 (311) before the function button (316), and the chord
+// still counts: R1 never reaches the game.
+TEST_F(ChordsTest, AChordPressedInOneReport) {
+    EXPECT_EQ(report(kPad, {{BTN_TR, true}, {BTN_MODE, true}}, 0), (Codes{BTN_TR, BTN_MODE}));
+    EXPECT_TRUE(report(kPad, {{BTN_TR, false}, {BTN_MODE, false}}, 100).empty());
+    EXPECT_EQ(actions, Strings{"hotkey save_state -1"});  // and no Quick Menu
+}
+
+// A key let go in the report the function button goes down in is not held with it: the hold is clean.
+TEST_F(ChordsTest, AKeyLetGoAsTheFunctionButtonGoesDownLeavesTheHoldClean) {
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 0));
+    EXPECT_EQ(report(kPad, {{BTN_TR, false}, {BTN_MODE, true}}, 100), Codes{BTN_MODE});
+    EXPECT_EQ(holdStates, Strings{"hold 100"});
+    EXPECT_EQ(chords.nextDeadlineNs(), 3100 * kMs);
+    tick(3100);
+    EXPECT_EQ(actions, Strings{"quit -1"});
 }
 
 TEST_F(ChordsTest, AChordCanSpanPads) {
@@ -215,7 +240,7 @@ TEST_F(ChordsTest, UniversalHotkeysOff) {
     c.hotkeysEnabled = false;
     chords.setConfig(c);
     key(kPad, BTN_MODE, true, 0);
-    EXPECT_TRUE(key(kPad, BTN_TR, true, 100));  // no hotkey runs, but no half chord either
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 100));  // no hotkey: the game's, as on Android
     key(kPad, BTN_TR, false, 150);
     EXPECT_TRUE(key(kPad, BTN_SOUTH, true, 200));  // the button map still works
     key(kPad, BTN_SOUTH, false, 250);
@@ -238,21 +263,83 @@ TEST_F(ChordsTest, HoldToQuit) {
     EXPECT_EQ(actions, Strings{"quit -1"});
 }
 
-TEST_F(ChordsTest, HoldToQuitOffAndAHoldNotAlone) {
+// A key held since before the function button (R2 on the gas) does not stop the hold to quit, as on
+// Android, whose press posts mNanoHoldQuit whatever else is down.
+TEST_F(ChordsTest, AKeyAlreadyHeldLeavesTheHoldToQuit) {
+    EXPECT_FALSE(key(kPad, BTN_TR2, true, 0));
+    EXPECT_TRUE(key(kPad, BTN_MODE, true, 100));
+    EXPECT_EQ(chords.nextDeadlineNs(), 3100 * kMs);
+    tick(3099);
+    EXPECT_TRUE(actions.empty());
+    tick(3100);
+    EXPECT_EQ(actions, Strings{"quit -1"});
+}
+
+// The function button pressed under the held hotkey combo ends the combo's hold to quit and starts its own.
+TEST_F(ChordsTest, TheFunctionButtonUnderTheComboHasItsOwnHoldToQuit) {
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    EXPECT_EQ(chords.nextDeadlineNs(), 3010 * kMs);
+    key(kPad, BTN_MODE, true, 1000);
+    EXPECT_EQ(chords.nextDeadlineNs(), 4000 * kMs);
+    tick(3999);
+    EXPECT_TRUE(actions.empty());
+    tick(4000);
+    EXPECT_EQ(actions, Strings{"quit -1"});
+}
+
+// Hold to Quit is the Quit Game Button's setting: off, its press quits at once, with the function button
+// and with the combo. The 3 s holds stay (PhoneWindowManager's nanoHotkey and mNanoHoldQuit).
+TEST_F(ChordsTest, HoldToQuitOffIsTheQuitGameButtonsAlone) {
     ChordConfig c = chords.config();
+    c.quitButton = Phys::North;
     c.quitHold = false;
     chords.setConfig(c);
     key(kPad, BTN_MODE, true, 0);
-    tick(5000);
-    key(kPad, BTN_MODE, false, 5000);  // past 3 s: no Quick Menu either
-    EXPECT_TRUE(actions.empty());
-    c.quitHold = true;
-    chords.setConfig(c);
-    key(kPad, BTN_TL, true, 6000);  // already held: the hold needs the button on its own
-    EXPECT_TRUE(key(kPad, BTN_MODE, true, 6100));
+    EXPECT_TRUE(key(kPad, BTN_NORTH, true, 100));
+    EXPECT_EQ(actions, Strings{"quit -1"});
     EXPECT_EQ(chords.nextDeadlineNs(), -1);
-    tick(9200);
+    key(kPad, BTN_NORTH, false, 150);
+    key(kPad, BTN_MODE, false, 200);  // a chord: no Quick Menu
+    EXPECT_EQ(actions, Strings{"quit -1"});
+
+    actions.clear();
+    key(kPad, BTN_START, true, 1000);
+    key(kPad, BTN_SELECT, true, 1010);
+    EXPECT_EQ(chords.nextDeadlineNs(), 4010 * kMs);  // the combo's own hold
+    EXPECT_TRUE(key(kPad, BTN_NORTH, true, 1100));
+    EXPECT_EQ(actions, Strings{"quit -1"});
+    key(kPad, BTN_NORTH, false, 1150);
+    key(kPad, BTN_SELECT, false, 1200);
+    key(kPad, BTN_START, false, 1210);
+
+    actions.clear();
+    key(kPad, BTN_MODE, true, 2000);
+    tick(5000);
+    EXPECT_EQ(actions, Strings{"quit -1"});
+}
+
+// Universal Hotkeys turned off while the function button is held: no quit at 3 s (Android asks the
+// setting again then), and let go within 10 s it opens the Quick Menu. The combo's hold ends too.
+TEST_F(ChordsTest, UniversalHotkeysTurnedOffUnderAHold) {
+    key(kPad, BTN_MODE, true, 0);
+    ChordConfig c = chords.config();
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), 10000 * kMs);  // the emergency, as one pressed now
+    tick(3000);
     EXPECT_TRUE(actions.empty());
+    key(kPad, BTN_MODE, false, 4000);
+    EXPECT_EQ(actions, Strings{"summon 1 -1"});
+
+    c.hotkeysEnabled = true;
+    chords.setConfig(c);
+    key(kPad, BTN_START, true, 5000);
+    key(kPad, BTN_SELECT, true, 5010);
+    EXPECT_EQ(chords.nextDeadlineNs(), 8010 * kMs);
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
 }
 
 TEST_F(ChordsTest, AKeyHeldBeforeTheFunctionButtonPassesUntouched) {
@@ -271,7 +358,20 @@ TEST_F(ChordsTest, TheQuitGameButton) {
     key(kPad, BTN_NORTH, true, 100);
     key(kPad, BTN_NORTH, false, 900);  // under 1 s: cancelled
     key(kPad, BTN_NORTH, true, 1000);
+    EXPECT_EQ(chords.nextDeadlineNs(), 2000 * kMs);  // the daemon wakes for it
     tick(2000);
+    EXPECT_EQ(actions, Strings{"quit -1"});
+}
+
+TEST_F(ChordsTest, TheQuitGameButtonThroughTheCombo) {
+    ChordConfig c = chords.config();
+    c.quitButton = Phys::North;
+    chords.setConfig(c);
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 50);
+    EXPECT_TRUE(key(kPad, BTN_NORTH, true, 100));
+    EXPECT_EQ(chords.nextDeadlineNs(), 1100 * kMs);  // its 1 s, and no longer the combo's 3 s
+    tick(1100);
     EXPECT_EQ(actions, Strings{"quit -1"});
 }
 
@@ -349,6 +449,17 @@ TEST_F(ChordsTest, OpeningTheMenuCancelsAHold) {
     EXPECT_TRUE(actions.empty());
 }
 
+// The combo held as the menu opens: its hold to quit ends, and a hotkey button is the menu's.
+TEST_F(ChordsTest, OpeningTheMenuEndsTheCombosHoldAndHotkeys) {
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    chords.setMenuShown(true);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    tick(4000);
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 4100));
+    EXPECT_TRUE(actions.empty());
+}
+
 TEST_F(ChordsTest, TheHomeWithholdsNothing) {
     chords.setGameRunning(false);
     EXPECT_FALSE(key(kPad, BTN_MODE, true, 0));
@@ -378,6 +489,13 @@ TEST_F(ChordsTest, TheComboFromOneController) {
     key(kPad, BTN_SELECT, false, 300);
     key(kPad, BTN_START, false, 310);
     tick(5000);
+    EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
+}
+
+TEST_F(ChordsTest, TheComboPressedInOneReport) {
+    EXPECT_TRUE(report(kPad, {{BTN_SELECT, true}, {BTN_START, true}}, 0).empty());  // both the game's
+    EXPECT_EQ(chords.nextDeadlineNs(), 3000 * kMs);
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 100));
     EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
 }
 
@@ -428,6 +546,16 @@ TEST_F(ChordsTest, TheComboNeedsBindingsAndHotkeys) {
     key(kPad, BTN_START, true, 0);
     key(kPad, BTN_SELECT, true, 10);
     EXPECT_FALSE(key(kPad, BTN_TR, true, 20));
+    key(kPad, BTN_TR, false, 30);
+    key(kPad, BTN_SELECT, false, 40);
+    key(kPad, BTN_START, false, 50);
+    c.bindings = true;
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    key(kPad, BTN_START, true, 100);
+    key(kPad, BTN_SELECT, true, 110);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);  // no hold to quit either
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 120));
     EXPECT_TRUE(actions.empty());
 }
 
@@ -468,6 +596,42 @@ TEST_F(ChordsTest, TheMergedPadGoingWithTheFunctionButtonHeldIsNoTap) {
     key(kPad, BTN_MODE, true, 6000);
     key(kPad, BTN_MODE, false, 6100);
     EXPECT_EQ(actions, Strings{"summon 1 -1"});  // a first press again, then a tap
+}
+
+TEST_F(ChordsTest, APadGoingAwayWithTheComboHeldQuitsNothing) {
+    key(2, BTN_START, true, 0);
+    key(2, BTN_SELECT, true, 10);
+    chords.controllerGone(2);
+    EXPECT_FALSE(chords.comboArmed());
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    report(2, {{BTN_SELECT, false}, {BTN_START, false}}, 500);  // the mirror's drop
+    tick(4000);
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 4100));  // the built-in pad's R1 is the game's
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(ChordsTest, TheMergedPadGoingWithTheComboHeldQuitsNothing) {
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    chords.keysGone(kPad, {BTN_START, BTN_SELECT});
+    EXPECT_FALSE(chords.comboArmed());
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    tick(4000);
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 4100));
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(ChordsTest, APadGoingAwayWithTheQuitGameButtonHeldQuitsNothing) {
+    ChordConfig c = chords.config();
+    c.quitButton = Phys::North;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 0);
+    key(2, BTN_NORTH, true, 100);
+    EXPECT_EQ(chords.nextDeadlineNs(), 1100 * kMs);
+    chords.controllerGone(2);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    tick(1100);
+    EXPECT_TRUE(actions.empty());
 }
 
 // Which store key feeds which setting (the values' own rules are Nano's: hkcombo::resolve and
@@ -819,18 +983,26 @@ TEST_F(ChordsTest, ACleanHoldGoesOutWithItsStart) {
 // the session's fn_used (Volume as brightness) alike. So does another key already held at the
 // press: that hold is never published, though its release still summons.
 TEST_F(ChordsTest, AChordEndsTheCleanHold) {
+    // Each is checked with the button still down: its release would end the hold too.
     key(kPad, BTN_MODE, true, 0);
     key(kPad, BTN_TR, true, 100);
+    EXPECT_EQ(holdStates, (Strings{"hold 0", "hold 0"}));
     key(kPad, BTN_TR, false, 150);
     key(kPad, BTN_MODE, false, 200);
-    EXPECT_EQ(holdStates, (Strings{"hold 0", "hold 0"}));
+
+    holdStates.clear();
+    key(kPad, BTN_MODE, true, 300);
+    key(kPad, BTN_SELECT, true, 400);  // the shader
+    EXPECT_EQ(holdStates, (Strings{"hold 300", "hold 0"}));
+    key(kPad, BTN_SELECT, false, 450);
+    key(kPad, BTN_MODE, false, 500);
 
     holdStates.clear();
     key(kPad, BTN_MODE, true, 1000);
     key(2, BTN_MODE, true, 1100);  // a second function button
+    EXPECT_EQ(holdStates, (Strings{"hold 1000", "hold 0"}));
     key(2, BTN_MODE, false, 1200);
     key(kPad, BTN_MODE, false, 1300);
-    EXPECT_EQ(holdStates, (Strings{"hold 1000", "hold 0"}));
 
     holdStates.clear();
     key(kPad, BTN_MODE, true, 2000);
@@ -838,18 +1010,18 @@ TEST_F(ChordsTest, AChordEndsTheCleanHold) {
     c.fnUsed = "1";
     chords.setConfig(c);
     tick(2100);  // the router's next pass publishes the end
-    key(kPad, BTN_MODE, false, 2200);
     EXPECT_EQ(holdStates, (Strings{"hold 2000", "hold 0"}));
+    key(kPad, BTN_MODE, false, 2200);
 
     holdStates.clear();
     actions.clear();
     key(kPad, BTN_TR, true, 3000);  // held before the function button
     key(kPad, BTN_MODE, true, 3100);
     key(kPad, BTN_TR, false, 3200);
-    tick(6000);
+    tick(5900);
+    key(kPad, BTN_MODE, false, 6000);  // let go within 3 s: the Quick Menu
     EXPECT_TRUE(holdStates.empty());
-    key(kPad, BTN_MODE, false, 6100);
-    EXPECT_TRUE(holdStates.empty());
+    EXPECT_EQ(actions, Strings{"summon 1 -1"});
 }
 
 // No clean hold where thimsy-rescue cannot act on it: the menu shown (or opening under the hold),
@@ -865,9 +1037,9 @@ TEST_F(ChordsTest, NoCleanHoldWhereTheRescueCannotUseIt) {
     key(kPad, BTN_MODE, true, 1000);
     chords.setMenuShown(true);
     tick(1100);
+    EXPECT_EQ(holdStates, (Strings{"hold 1000", "hold 0"}));
     key(kPad, BTN_MODE, false, 1200);
     chords.setMenuShown(false);
-    EXPECT_EQ(holdStates, (Strings{"hold 1000", "hold 0"}));
 
     holdStates.clear();
     ChordConfig c = chords.config();
@@ -917,10 +1089,10 @@ TEST_F(ChordsTest, ALateMenuOverTheGameStartsThePublishedHoldThen) {
     key(kPad, BTN_MODE, false, 2900);
 }
 
-// The emergency ends the clean hold too (Hold to Quit off: only the 10 s hold gives the pad back).
+// The emergency ends the clean hold too (Universal Hotkeys off: only the 10 s hold gives the pad back).
 TEST_F(ChordsTest, TheEmergencyEndsTheCleanHold) {
     ChordConfig c = chords.config();
-    c.quitHold = false;
+    c.hotkeysEnabled = false;
     chords.setConfig(c);
     key(kPad, BTN_MODE, true, 0);
     tick(10000);
@@ -977,6 +1149,20 @@ TEST_F(HoldHomeTest, WhateverTheHotkeySettingsSay) {
             EXPECT_EQ(actions, Strings{"go-home"}) << hotkeys << quitHold;
         }
     }
+}
+
+// The settings are read again on every change of a watched key: with Universal Hotkeys off, or turned off
+// under the hold, the way Home stays.
+TEST_F(HoldHomeTest, ASettingsChangeUnderTheHoldLeavesIt) {
+    key(kPad, BTN_MODE, true, 0);
+    ChordConfig c = chords.config();
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    c.quitHold = false;
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), 2000 * kMs);
+    tick(2000);
+    EXPECT_EQ(actions, Strings{"go-home"});
 }
 
 TEST_F(HoldHomeTest, WithTheMenuShownTooAndWithNoGameBehindIt) {
@@ -1124,6 +1310,25 @@ TEST_F(BackTest, AnotherKeyWhileHeldSendsNothing) {
     EXPECT_TRUE(actions.empty());
 }
 
+TEST_F(BackTest, AnotherKeyInTheSameReportSendsNothing) {
+    EXPECT_EQ(report(kPad, {{KEY_BACK, true}, {BTN_SOUTH, true}}, 0), Codes{KEY_BACK});
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);  // no long press, no 3 s hold
+    report(kPad, {{KEY_BACK, false}, {BTN_SOUTH, false}}, 200);
+    EXPECT_TRUE(actions.empty());
+}
+
+// The merged pad held Back and went: no Back, and the game stays open.
+TEST_F(BackTest, TheMergedPadGoingWithBackHeldSendsNothing) {
+    key(kPad, KEY_BACK, true, 0);
+    chords.keysGone(kPad, {KEY_BACK});
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    tick(5000);
+    EXPECT_TRUE(actions.empty());
+    key(kPad, KEY_BACK, true, 6000);  // the built-in one is a first press
+    key(kPad, KEY_BACK, false, 6100);
+    EXPECT_EQ(actions, Strings{"back " + std::to_string(KEY_BACK)});
+}
+
 TEST_F(BackTest, WithTheFunctionButtonItIsAChord) {
     key(kPad, BTN_MODE, true, 0);
     EXPECT_TRUE(key(kPad, KEY_BACK, true, 100));
@@ -1179,6 +1384,13 @@ TEST_F(BackTest, HeldThreeSecondsOverAGameItGoesHomeAfterTheLongPress) {
     key(kPad, KEY_BACK, false, 3500);
     EXPECT_EQ(actions.size(), 2u);  // its release sends nothing
     EXPECT_EQ(chords.nextDeadlineNs(), -1);
+}
+
+// One late tick for both of Back's times (a busy device): still one quit, and go-home knows of it.
+TEST_F(BackTest, ALateTickQuitsOnceAndGoesHome) {
+    key(kPad, KEY_BACK, true, 0);
+    tick(3500);
+    EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));
 }
 
 TEST_F(BackTest, LetGoBeforeThreeSecondsItDoesNotGoHome) {
@@ -1292,6 +1504,43 @@ TEST_F(SharedBackTest, HeldItGoesHomeAfterTheFunctionButtonsHoldToQuit) {
     EXPECT_EQ(actions.size(), 2u);
 }
 
+TEST_F(SharedBackTest, AKeyAlreadyHeldLeavesTheQuitAndGoHome) {
+    key(kPad, BTN_TR2, true, 0);
+    key(kPad, KEY_BACK, true, 100);
+    tick(3100);
+    EXPECT_EQ(chords.nextDeadlineNs(), 4600 * kMs);
+    tick(4600);
+    EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));
+}
+
+TEST_F(SharedBackTest, ALateTickQuitsOnceAndGoesHome) {
+    key(kPad, KEY_BACK, true, 0);
+    tick(5000);
+    EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));
+}
+
+// Volume as brightness while Back is held is another key: however long Back stays down, the game is
+// neither quit nor left, and its release sends nothing. With Toolbox's switch off too.
+TEST_F(SharedBackTest, VolumeAsBrightnessEndsTheHoldAndGoHome) {
+    key(kPad, KEY_BACK, true, 0);
+    ChordConfig c = chords.config();
+    c.fnUsed = "1";
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    tick(5000);
+    key(kPad, KEY_BACK, false, 5100);
+    EXPECT_TRUE(actions.empty());
+
+    c.fnToSystem = false;
+    chords.setConfig(c);
+    key(kPad, KEY_BACK, true, 6000);
+    c.fnUsed = "2";
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    key(kPad, KEY_BACK, false, 6300);
+    EXPECT_TRUE(actions.empty());
+}
+
 // A menu opening under the hold (thimsy-rescue's CPU menu at 2 s, CU-W40-D13-4) cancels the hold
 // to quit and the go-home guarantee both: keeping Back down under the menu quits nothing.
 TEST_F(SharedBackTest, AMenuOpeningUnderTheHoldCancelsQuitAndGoHome) {
@@ -1306,7 +1555,7 @@ TEST_F(SharedBackTest, AMenuOpeningUnderTheHoldCancelsQuitAndGoHome) {
 
 TEST_F(SharedBackTest, WithNoHoldToQuitItsReleaseAfterGoingHomeOpensNothing) {
     ChordConfig c = chords.config();
-    c.quitHold = false;
+    c.hotkeysEnabled = false;
     chords.setConfig(c);
     key(kPad, KEY_BACK, true, 0);
     tick(4500);
@@ -1454,6 +1703,7 @@ TEST_F(ChordsTest, AHoldFromUnderTheMenuIsNoChordOnceItCloses) {
     // Let go, it opens nothing either; the next hold, over the game, chords.
     key(kPad, BTN_MODE, false, 500);
     EXPECT_TRUE(actions.empty());
+    EXPECT_TRUE(holdStates.empty());  // nor did thimsy-rescue get a hold to time
     key(kPad, BTN_MODE, true, 600);
     EXPECT_TRUE(chords.triggerChord());
     EXPECT_TRUE(key(kPad, BTN_TR, true, 700));
@@ -1477,6 +1727,7 @@ TEST_F(ChordsTest, AHoldFromUnderTheMenuKeepsItsEmergency) {
     chords.setMenuShown(true);
     key(kPad, BTN_MODE, true, 0);
     chords.setMenuShown(false);
+    EXPECT_EQ(chords.nextDeadlineNs(), 10000 * kMs);
     tick(9900);
     EXPECT_TRUE(actions.empty());
     tick(10000);

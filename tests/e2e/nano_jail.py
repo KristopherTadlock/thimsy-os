@@ -24,8 +24,8 @@ links), the assets and fonts, the binary's folder at /opt/nano, and /dev/null, /
 /dev/random and /dev/urandom one by one; then remounts every bind read-only (devices excepted:
 they keep working on a read-only mount, and the remount is skipped where it is not allowed) and
 mounts /proc. Only then are /usr/share/thimsy/system/etc and /usr/share/fonts/thimsy made on the
-tmpfs. There is no real-root fallback: without user namespaces, Jail.available() is false and the
-tests skip (D.3).
+tmpfs. There is no real-root fallback: where a jail cannot run, Jail.refusal() says why and the tests
+skip (D.3); tests/run.sh scenarios fails instead.
 
 Standard library only; Python 3.8 or later.
 """
@@ -34,16 +34,16 @@ from __future__ import annotations
 import contextlib
 import os
 import shlex
-import shutil
 import stat
 import subprocess
+import tempfile
 import threading
 from typing import Dict, Iterator, List, Optional, Sequence
 
 try:
     import fcntl
 except ImportError:   # Windows: no jail runs there, only the layout's own tests
-    fcntl = None
+    fcntl = None   # type: ignore[assignment]
 
 # The links of the Linux image's root that Nano's paths go through (B.5), relative to the root.
 IMAGE_LINKS = {
@@ -73,6 +73,8 @@ PERSIST_LOCK = "/storage/.config/thimsy/persist.lock"
 RUN_DIR = "/run/thimsy/props"
 LOG_FILE = "/run/thimsy/log/nano/nano.log"
 SYSTEM_ETC = "/system/etc/"
+# The set-up script's last word when it ends before the command in the jail was started.
+SETUP_FAILED = "nano_jail: the jail could not be set up"
 
 
 class Mount:
@@ -293,7 +295,9 @@ class JailLayout:
         ENV."""
         q = shlex.quote
         root = q(self.root)
-        out = ["set -eu", "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH", "R=%s" % root, RO_TREE]
+        # exec replaces the shell, so the trap speaks only when the command was never reached.
+        out = ["set -eu", "trap 'echo \"%s\" >&2' EXIT" % SETUP_FAILED,
+               "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH", "R=%s" % root, RO_TREE]
         for m in self.mount_plan():
             t = '"$R"' + q(m.target)
             if m.kind == "tmpfs":
@@ -383,7 +387,7 @@ DEFAULT_ENV = {
     "LANG": "C.UTF-8",
 }
 
-_AVAILABLE: Optional[bool] = None
+_REFUSAL: Optional[str] = None
 
 
 class Jail:
@@ -398,21 +402,29 @@ class Jail:
         os.makedirs(self.work, exist_ok=True)
 
     @staticmethod
-    def available() -> bool:
-        """Whether unprivileged user and mount namespaces work here (WSL Ubuntu: yes)."""
-        global _AVAILABLE
-        if _AVAILABLE is None:
-            if os.name != "posix" or not shutil.which("unshare") or not shutil.which("chroot"):
-                _AVAILABLE = False
-            else:
-                try:
-                    proc = subprocess.run(["unshare", "--user", "--map-root-user", "--mount", "sh", "-c",
-                                           "mount -t tmpfs tmpfs /mnt 2>/dev/null || mount -t tmpfs tmpfs /tmp"],
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
-                    _AVAILABLE = proc.returncode == 0
-                except (OSError, subprocess.SubprocessError):
-                    _AVAILABLE = False
-        return _AVAILABLE
+    def refusal() -> str:
+        """Why no jail can run here, "" where one can. Asked once, by running a small one: a machine can
+        allow the user namespace and a tmpfs and still refuse the jail's /proc, as containers do."""
+        global _REFUSAL
+        if _REFUSAL is None:
+            _REFUSAL = Jail._try()
+        return _REFUSAL
+
+    @staticmethod
+    def _try() -> str:
+        if os.name != "posix":
+            return "a jail needs Linux"
+        with tempfile.TemporaryDirectory(prefix="thimsy-jail-") as tmp:
+            jail = Jail(JailLayout(os.path.join(tmp, "root")).build(), os.path.join(tmp, "work"))
+            try:
+                proc = subprocess.run(jail.command(["/bin/sh", "-c", "echo jailed"], aslr_off=True),
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            except (OSError, subprocess.SubprocessError) as e:
+                return "no jail can run here: %s" % e
+        if proc.returncode == 0 and proc.stdout == b"jailed\n":
+            return ""
+        return "no jail can run here (status %d): %s" % (proc.returncode,
+                                                         proc.stderr.decode("utf-8", "replace").strip()[-1000:])
 
     def command(self, argv: Sequence[str], env: Optional[Dict[str, str]] = None, aslr_off: bool = False,
                 name: str = "run") -> List[str]:

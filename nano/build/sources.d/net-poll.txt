@@ -1,0 +1,3 @@
+# When Nano looks at Wi-Fi and Bluetooth, and what it shows without an answer (NanoNetPoll.h).
+[test-unit]
+test/unit/NanoNetPoll_test.cpp

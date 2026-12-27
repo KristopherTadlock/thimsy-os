@@ -38,11 +38,12 @@ extern const char ESDE_IMAGE_VERTEX_SHADER[];     // ES-DE cover FX vertex (carr
 extern const char ESDE_IMAGE_FRAGMENT_SHADER[];   // ES-DE cover FX: brightness + saturation + cornerRadius
 
 // ---------------------------------------------------------------------------
-// Shader compile + link helpers
+// Shader compile + link helper
 // ---------------------------------------------------------------------------
 
-GLuint compileShader(GLenum type, const char* source);
-GLuint linkProgram(GLuint vs, GLuint fs);
+// The linked program, or 0 (the reason is logged under `name`) when a shader does not compile or the
+// two do not link: a caller with another way to draw takes it on 0.
+GLuint buildProgram(const char* name, const char* vertexSource, const char* fragmentSource);
 
 // ---------------------------------------------------------------------------
 // Effect tables (shared across NanoMenu.cpp input handlers and NanoMenu ctor)

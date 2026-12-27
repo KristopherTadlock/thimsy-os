@@ -91,12 +91,13 @@ class RunCxx(util.TestCase):
         with open(self.log, encoding="utf-8") as f:
             return proc, f.read().splitlines()
 
-    def scenarios(self, refuse="", creates="1", python_exit="0", composed=False, assets=""):
+    def scenarios(self, refuse="", creates="1", python_exit="0", composed=False, assets="", only=""):
         if composed:
             os.makedirs(self.path("root/work/nano-composed"), exist_ok=True)
         proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "scenarios"],
                         env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
                              "REFUSE": refuse, "MAKE_CREATES": creates, "PYTHON_EXIT": python_exit,
+                             "THIMSY_SCENARIO": only,
                              "THIMSY_NANO_ASSETS": assets, "THIMSY_NANO_HEADLESS": "",
                              "THIMSY_SHADE_SETTINGS": "", "THIMSY_SCENARIOS_REQUIRED": "",
                              "THIMSY_TEST_MODE": ""})
@@ -141,8 +142,23 @@ class RunCxx(util.TestCase):
         self.assertFalse([line for line in log if "linux/src/thimsy-btagent all" in line], log)
         proc, log = self.cxx(pkgs="dbus-1")
         self.assertOk(proc)
-        self.assertNotIn("skipped", proc.stdout)
+        self.assertNotIn("thimsy-btagent-program: skipped", proc.stdout)
         self.assertEqual(self.guard_of(log, "-C linux/src/thimsy-btagent all"), "guard thimsy-padd")
+
+    def test_the_overlay_tools_compile_only_where_sdl_is(self):
+        proc, log = self.cxx()
+        self.assertOk(proc)
+        self.assertIn("=== gpu-lock-test-program: skipped: no SDL 2, EGL and GLES development files", proc.stdout)
+        self.assertIn("=== overlay-z-programs: skipped: no SDL 2, libdrm, GBM, EGL and GLES development files",
+                      proc.stdout)
+        self.assertFalse([line for line in log if "linux/tools/gpu-lock-test all" in line
+                          or "linux/tools/overlay-z all" in line], log)
+        proc, log = self.cxx(pkgs="sdl2")
+        self.assertOk(proc)
+        self.assertNotIn("gpu-lock-test-program: skipped", proc.stdout)
+        self.assertNotIn("overlay-z-programs: skipped", proc.stdout)
+        self.assertEqual(self.guard_of(log, "-C linux/tools/gpu-lock-test all"), "guard thimsy-padd")
+        self.assertEqual(self.guard_of(log, "-C linux/tools/overlay-z all"), "guard thimsy-padd")
 
     def test_a_refused_suite_fails_the_mode(self):
         proc, log = self.cxx(refuse="thimsy-session")
@@ -184,6 +200,11 @@ class RunCxx(util.TestCase):
         self.assertIn("[mode=slow required=1", play[0])
         self.assertIn("/nano-host/headless/nano-headless", play[0])
         self.assertIn("/libthimsy-shade/rel/thimsy-shade-settings", play[0])
+        # The jail's and the runner's own tests go with them, but not with one scenario by name.
+        self.assertIn("-k JailRun -k RunnerWithAFakeNano", play[0])
+        _, log = self.scenarios(only="launch_game.jsonl")
+        self.assertNotIn("-k JailRun", log[-1])
+        self.assertIn("-k NanoHeadless", log[-1])
         # No composed tree and no THIMSY_NANO_ASSETS: no export, the scenarios play without assets.
         self.assertFalse([line for line in log if "export-assets" in line], log)
         self.assertIn("assets=]", play[0])

@@ -53,6 +53,15 @@ TEST(NanoPlainApp, TheShellCommandNamesTheComponentWithoutALookup) {
     EXPECT_EQ(c.find("resolve-activity"), std::string::npos);
 }
 
+// The overlay's start of an app itself: the Applications list, and a game of a Custom Package with neither
+// an Intent Template nor Launch Args, which opens the app's own screen as it does from the home.
+TEST(NanoPlainApp, TheStartCommandStartsWhatTheLookupNames) {
+    const std::string start = "case \"$ACT\" in */*) am start -n \"$ACT\" 2>/dev/null;; esac";
+    EXPECT_EQ(plainAppStartCommand("com.flycast.emulator"),
+              "ACT='com.flycast.emulator/com.flycast.emulator.MainActivity'; " + start);
+    EXPECT_EQ(plainAppStartCommand("org.ppsspp.ppsspp"), plainAppActCommand("org.ppsspp.ppsspp") + start);
+}
+
 // review52: a YabaSanshiro 2 choice saved before build 52 (a system's intentTemplate, a game's own
 // emulator, a Recently Played row) still names FileNameUri, which the free app refuses: brought up to
 // FileNameEx where it is read. The Pro app's FileNameUri {file.uri} and other emulators stay.

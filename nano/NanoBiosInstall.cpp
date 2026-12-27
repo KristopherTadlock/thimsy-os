@@ -22,7 +22,8 @@
 // biosInstallProgress().
 //
 // Side effects outside Nano (am, prefs and config edits, chown/restorecon, an emulator's folders)
-// happen only for an emulator that gets a new file in this run, and never for one not installed.
+// happen only for an emulator the chosen folder has a file for, never for one not installed, and never
+// for one left open behind the home (appLeftOpen: its game may not be saved).
 // installed.json, in the EmulatorPaths seam's folder (Android's /data/system/nano_bios), remembers what
 // went where, so biosReinstallFromManifest() can put back files that are missing after Move Emulator
 // Files to microSD.
@@ -203,8 +204,9 @@ bool NanoMenu::biosInstallStart(const std::string& folder) {
 void NanoMenu::biosInstallCancel() { mBios->cancel = true; }
 
 void NanoMenu::biosReinstallFromManifest() {
+    if (access(manifestFile().c_str(), F_OK) != 0) return;   // none was ever installed
     // Remembered until it has run, so one an exit cuts short runs at the next start.
-    if (access(manifestFile().c_str(), F_OK) == 0 && access(reinstallMarker().c_str(), F_OK) != 0) {
+    if (access(reinstallMarker().c_str(), F_OK) != 0) {
         const int fd = open(reinstallMarker().c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0660);
         if (fd >= 0) close(fd);
     }
@@ -249,6 +251,7 @@ void NanoMenu::biosWorker(std::shared_ptr<BiosShared> sh, std::string folder, bo
     env.region = biosRegion();
     env.wake = []() { FrameFlag::wake(); };
     env.wakeThrottled = []() { FrameFlag::wakeThrottled(); };
+    env.keptOpen = [](const std::string& pkg) { return appLeftOpen(pkg); };
     std::string next;
     // A queued reinstall runs next on a thread of its own, as a new run.
     if (nanobios::runInstall(env, *sh, folder, fromManifest, raConfig, &next))

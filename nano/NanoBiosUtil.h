@@ -57,7 +57,8 @@ bool admit(uint64_t* admitted, uint64_t n, uint64_t spare, uint64_t avail);
 
 // ---- ownership ----
 // Android/data/<pkg> (the slot's own app only): the app, group ext_data_rw. /data/data/<pkg> (the
-// slot's own app only): as that folder, then restorecon. Other shared storage: as the parent folder.
+// slot's own app only): as that folder, with the parent's SELinux label. Other shared storage: as the parent
+// folder.
 // A card (/mnt/media_rw): nothing.
 // Anything in another app's folders, and anywhere else: refused.
 enum { OWN_NONE = 0, OWN_APPEXT, OWN_APPDATA, OWN_SHARED, OWN_REFUSED };
@@ -125,11 +126,14 @@ std::string iniPlainSet(const std::string& ini, const char* key, const std::stri
 int appOwnerUid(const std::string& path, const std::string& root = std::string());
 // Reads it: no link followed anywhere on the path, a regular file, the app's folder a real one. Up to 64 MB.
 bool appFileRead(const std::string& path, std::string* out, const std::string& root = std::string());
-// A SharedPreferences file as the app would load it: its backup when there is one.
+// Whether path is a SharedPreferences file with its backup beside it: the app is writing it, or stopped while it
+// did, and Android puts the backup back over it. False for any other file with a .bak: that is somebody's copy.
+bool prefsBackupThere(const std::string& path);
+// A settings file as the app would load it: in shared_prefs its backup when there is one, any other as it is.
 bool appPrefsRead(const std::string& path, std::string* out, const std::string& root = std::string());
 // Replaces it: a temp file renamed over it in its folder, the folder reached without following a link.
-// Owned like its folder, the old file's mode; the .bak SharedPreferences would
-// restore removed; restorecon through run (when set).
+// Owned like its folder, the old file's mode; in shared_prefs the .bak SharedPreferences would
+// restore removed (beside any other file a .bak is kept); restorecon through run (when set).
 bool appFileWrite(const std::string& path, const std::string& text, const RunFn& run, const std::string& root = std::string());
 // romseed53-7: makes it as appFileWrite does, only where neither it nor its .bak is there; the temp file is moved
 // into place only while the name is still free (moveIntoPlaceIfFree), so a file the app saves meanwhile is kept.

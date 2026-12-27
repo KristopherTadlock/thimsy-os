@@ -94,8 +94,19 @@ void main() {
     expect(key('card-swap-warning'), findsOneWidget);
     expect(find.textContaining('Do not swap cards'), findsOneWidget);
     expect(find.textContaining("card reader's"), findsOneWidget);
-    expect(engine.calls, contains(contains('sdcard-write')));
-    expect(engine.calls.last, contains('dry-run'));
+    const card =
+        'sdcard-write anbernic-rg-arc-d /dl/thimsy-linux.img /dev/sdb '
+        '31914983424';
+    expect(engine.calls.last, '$card dry-run');
+    expect(state.canProceed(WizardStep.linuxCard), isFalse);
+    // The question names the drive and size that are sent.
+    expect(
+      find.descendant(
+        of: key('card-erase-confirm'),
+        matching: find.textContaining('/dev/sdb (31914983424)'),
+      ),
+      findsOneWidget,
+    );
     // Still not writable until the erase tick.
     expect(
       tester.widget<FilledButton>(key('write-card')).onPressed,
@@ -106,19 +117,50 @@ void main() {
     await tap(tester, key('write-card'));
     expect(key('card-written'), findsOneWidget);
     expect(key('card-bl31'), findsOneWidget);
-    expect(engine.calls.last, isNot(contains('dry-run')));
-    // The write repeats the serial the check reported, binding the
-    // approval to that drive, not only its path and size.
-    expect(engine.calls.last, contains('confirm-serial=FAKE-CARD-0001'));
-    // And the image hash the check reported.
-    expect(engine.calls.last, contains('expect-sha256=0123456789abcdef'));
+    // The write is for what was checked: the same image, drive and size,
+    // the serial and sequence number the check reported of the drive, and
+    // the hash it reported of the image.
+    expect(
+      engine.calls.last,
+      '$card confirm-serial=FAKE-CARD-0001 confirm-seq=23 '
+      'expect-sha256=${engine.cardImageSha}',
+    );
+    // One approval, one write.
+    expect(state.cardChecked, isFalse);
+    expect(state.cardEraseConfirmed, isFalse);
     expect(state.linuxJobDone, isTrue);
     await tap(tester, key('next'));
     expect(state.step, WizardStep.done);
     expect(key('linux-done'), findsOneWidget);
     // Done does not celebrate a card that cannot boot yet.
     expect(find.text('Card written — not ready to use'), findsOneWidget);
+    expect(key('linux-done-incomplete'), findsNothing);
     expect(find.text('Thimsy is installed'), findsNothing);
+  });
+
+  testWidgets('a games library on the card is said to be kept, never to be '
+      'formatted: at the check, after the write and on Done', (tester) async {
+    final engine = FakeEngine(step: Duration.zero)
+      ..cardResult = {'games_adopted': true, 'bl31_swap_required': false};
+    final state = await toLinuxCard(tester, engine);
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    expect(key('card-adopted'), findsOneWidget);
+    await tap(tester, key('card-erase-confirm'));
+    await tap(tester, key('write-card'));
+    final kept = find.textContaining('It is kept, not erased');
+    expect(
+      find.descendant(of: key('card-written'), matching: kept),
+      findsOneWidget,
+    );
+    expect(find.textContaining('intended to format'), findsNothing);
+    await tap(tester, key('next'));
+    expect(state.step, WizardStep.done);
+    expect(
+      find.descendant(of: key('linux-done'), matching: kept),
+      findsOneWidget,
+    );
+    expect(find.textContaining('intended to format'), findsNothing);
   });
 
   testWidgets('changing the drive after the check drops the erase '
@@ -185,17 +227,25 @@ void main() {
     expect(find.textContaining('Would make folders'), findsOneWidget);
     expect(find.text('ROMs/gb/notes.txt'), findsOneWidget);
     expect(find.text('mystery.zip'), findsOneWidget);
+    // The list of a preview does not say "Copied", and a file that stays
+    // says that the user's own of that name did not go on the card.
+    expect(find.text('Would copy:'), findsOneWidget);
+    expect(find.text('Copied:'), findsNothing);
+    expect(find.textContaining('same name is not copied'), findsOneWidget);
     expect(state.linuxJobDone, isFalse);
     expect(engine.calls.last, contains('dry-run'));
     // The preview reported a root identity, so no swap warning.
     expect(key('storage-swap-warning'), findsNothing);
     await tap(tester, key('prepare-storage'));
     expect(find.text('Storage prepared'), findsOneWidget);
+    expect(find.text('Copied:'), findsOneWidget);
+    expect(find.text('Would copy:'), findsNothing);
     expect(state.linuxJobDone, isTrue);
-    expect(engine.calls.last, isNot(contains('dry-run')));
-    expect(engine.calls.last, contains('roms=/home/you/ROMs'));
-    // The real run repeats the previewed root's identity.
-    expect(engine.calls.last, contains('confirm-root-id=fake-root-1'));
+    // The previewed folders, and the previewed root's identity.
+    expect(
+      engine.calls.last,
+      'storage /media/card roms=/home/you/ROMs confirm-root-id=fake-root-1',
+    );
   });
 
   testWidgets('a failed re-preview spends the storage approval',
@@ -221,6 +271,14 @@ void main() {
       tester.widget<FilledButton>(key('prepare-storage')).onPressed,
       isNull,
     );
+    // Files that do not fit: said here, not as the workspace's problem.
+    engine.storageFailure = const ErrorEvent(
+      code: 'not_enough_space',
+      message: 'the files need 40 GB on the card; only 32 GB is free',
+    );
+    await tap(tester, key('preview-storage'));
+    expect(key('run-error'), findsOneWidget);
+    expect(state.spaceProblem, isNull);
   });
 
   testWidgets('a same-size card swapped since the check is refused, '
@@ -257,6 +315,26 @@ void main() {
     await tap(tester, key('prepare-storage'));
     expect(state.linuxJobDone, isFalse);
     expect(state.storageRun.error?.code, 'drive_changed');
+  });
+
+  testWidgets('a card swapped in a USB reader since the check is refused, '
+      'though the reader reports one serial for both', (tester) async {
+    final engine = FakeEngine(step: Duration.zero)..cardSerial = 'READER';
+    final state = await toLinuxCard(tester, engine);
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    await tap(tester, key('card-erase-confirm'));
+    engine.cardSeq = '24';
+    await tap(tester, key('write-card'));
+    expect(state.cardRun.error?.code, 'drive_changed');
+    expect(key('card-written'), findsNothing);
+    expect(state.canWriteCard, isFalse);
+    expect(state.linuxJobDone, isFalse);
+    // Checked and ticked again, that card is written.
+    await tap(tester, key('check-card'));
+    await tap(tester, key('card-erase-confirm'));
+    await tap(tester, key('write-card'));
+    expect(key('card-written'), findsOneWidget);
   });
 
   testWidgets('preseed saves the chosen profile; a refusal is shown',
@@ -340,8 +418,13 @@ void main() {
     expect(find.text('ROMs/gb/lost50.gb'), findsNothing);
     expect(find.text('…and 2 more'), findsOneWidget);
     expect(find.text('ROMs/gb/notes.txt'), findsOneWidget);
-    // The rest did land, so the job may still be finished.
+    // The rest did land, so the job may still be finished; Done says again
+    // that files are missing.
     expect(state.linuxJobDone, isTrue);
+    await tap(tester, key('next'));
+    expect(state.step, WizardStep.done);
+    expect(key('linux-done-incomplete'), findsOneWidget);
+    expect(find.textContaining('missing: 52'), findsOneWidget);
   });
 
   testWidgets('ARC-S offers only the small profile', (tester) async {
@@ -358,7 +441,9 @@ void main() {
 
   testWidgets('no serial reported: the erase warning says the write is '
       'not bound to this card', (tester) async {
-    final engine = FakeEngine(step: Duration.zero)..cardSerial = null;
+    final engine = FakeEngine(step: Duration.zero)
+      ..cardSerial = null
+      ..cardSeq = null;
     final state = await toLinuxCard(tester, engine);
     await fillCard(tester);
     expect(key('card-swap-warning'), findsNothing);
@@ -371,6 +456,14 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('Do not swap cards'), findsOneWidget);
+    // "None" is repeated too, not left out: the engine then refuses a
+    // drive that does report one.
+    await tap(tester, key('card-erase-confirm'));
+    await tap(tester, key('write-card'));
+    expect(
+      engine.calls.last,
+      contains(' confirm-serial= confirm-seq= expect-sha256='),
+    );
   });
 
   testWidgets('a check reporting no image hash approves nothing',
@@ -414,6 +507,8 @@ void main() {
     expect(state.previewedStorageRootIdReported, isFalse);
     expect(key('storage-swap-warning'), findsOneWidget);
     expect(find.textContaining('Do not swap cards'), findsOneWidget);
+    await tap(tester, key('prepare-storage'));
+    expect(engine.calls.last, 'storage /media/card confirm-root-id=');
   });
 
   testWidgets('a failed re-check spends the erase approval', (tester) async {
@@ -435,5 +530,133 @@ void main() {
       tester.widget<FilledButton>(key('write-card')).onPressed,
       isNull,
     );
+  });
+
+  testWidgets('the profile is chosen beside the button that saves it', (
+    tester,
+  ) async {
+    // Writing a card or preparing storage saves no profile: at the top of
+    // the page the choice looked like part of both.
+    await toLinuxCard(tester, FakeEngine(step: Duration.zero));
+    double y(String k) => tester.getTopLeft(key(k)).dy;
+    expect(y('linux-profile-small'), greaterThan(y('write-card')));
+    expect(y('linux-profile-small'), greaterThan(y('prepare-storage')));
+    expect(y('linux-profile-small'), greaterThan(y('preseed-root')));
+    expect(y('linux-profile-medium'), lessThan(y('run-preseed')));
+  });
+
+  testWidgets("the fields' help is shown whole, not cut after a line", (
+    tester,
+  ) async {
+    await toLinuxCard(tester, FakeEngine(step: Duration.zero));
+    for (final help in [
+      'cannot check the image is for this device',
+      'drives with anything mounted are refused',
+      'so this can duplicate them',
+    ]) {
+      // One line of it is 16 high.
+      final size = tester.getSize(find.textContaining(help));
+      expect(size.height, greaterThan(24), reason: help);
+    }
+  });
+
+  testWidgets('another device drops the image chosen for the last one', (
+    tester,
+  ) async {
+    final state = await toLinuxCard(tester, FakeEngine(step: Duration.zero));
+    await fillCard(tester);
+    await tap(tester, key('back'));
+    await tap(tester, key('device-anbernic-rg-arc-s'));
+    await tap(tester, key('next'));
+    expect(state.step, WizardStep.linuxCard);
+    expect(state.cardImage, isEmpty);
+    expect(find.text('/dl/thimsy-linux.img'), findsNothing);
+    expect(
+      tester.widget<OutlinedButton>(key('check-card')).onPressed,
+      isNull,
+    );
+    // The card reader is still the same one.
+    expect(state.cardDrive, '/dev/sdb');
+  });
+
+  testWidgets('files put on a card after the erase tick need a new one', (
+    tester,
+  ) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(tester, engine);
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    await tap(tester, key('card-erase-confirm'));
+    await tester.enterText(key('storage-root'), '/media/card');
+    await tester.pumpAndSettle();
+    await tap(tester, key('preview-storage'));
+    // A preview writes nothing.
+    expect(state.canWriteCard, isTrue);
+    await tap(tester, key('prepare-storage'));
+    expect(state.storageRun.ok, isTrue);
+    expect(state.cardChecked, isFalse);
+    expect(state.cardEraseConfirmed, isFalse);
+    expect(state.canWriteCard, isFalse);
+  });
+
+  testWidgets('a size pasted with separators is the same size', (
+    tester,
+  ) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(tester, engine);
+    await fillCard(tester);
+    await tester.enterText(key('card-size'), '31,914,983,424');
+    await tester.pumpAndSettle();
+    await tap(tester, key('check-card'));
+    expect(engine.calls.last, contains('/dev/sdb 31914983424'));
+    expect(state.cardChecked, isTrue);
+    for (final size in [
+      '31.914.983.424',
+      '31 914 983 424',
+      '31\u202f914\u202f983\u202f424',
+      '31\u00a0914\u00a0983\u00a0424',
+      '31’914’983’424',
+      '31,91,49,83,424',
+    ]) {
+      state.setCardConfirmSize(size);
+      expect(state.cardConfirmBytes, 31914983424, reason: size);
+    }
+    for (final other in ['', '0', '31.9', '32,00', '32 GB', '-31914983424']) {
+      state.setCardConfirmSize(other);
+      expect(state.cardConfirmBytes, isNull, reason: other);
+    }
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Stop is in reach in a narrow window; a stopped preview does '
+      'not speak of copied files', (tester) async {
+    // Slow enough to press Stop while it runs.
+    final engine = FakeEngine(step: const Duration(seconds: 1));
+    final state = await toLinuxCard(tester, engine);
+    tester.view.physicalSize = const Size(800, 8000);
+    await tester.enterText(key('storage-root'), '/media/card');
+    await tester.pumpAndSettle();
+
+    Future<void> startAndStop(String button) async {
+      await tester.ensureVisible(key(button));
+      await tester.pumpAndSettle();
+      await tester.tap(key(button));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(state.storageRun.running, isTrue);
+      // A row that is too long fails the test by itself.
+      await tester.tap(key('stop-storage'));
+      await tester.pumpAndSettle();
+      expect(state.storageRun.running, isFalse);
+      expect(state.storageRun.error?.code, 'cancelled');
+    }
+
+    await startAndStop('preview-storage');
+    expect(key('run-error'), findsOneWidget);
+    expect(find.textContaining('Files already copied stay'), findsNothing);
+
+    await tap(tester, key('preview-storage'));
+    expect(state.canPrepareStorage, isTrue);
+    await startAndStop('prepare-storage');
+    expect(find.textContaining('Files already copied stay'), findsOneWidget);
   });
 }

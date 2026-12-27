@@ -252,8 +252,8 @@ class PortsImageModule : public Module {
         return "";
     }
 
-    Ms closeGame(Context&, bool now) override { return !now && job_ > 0 ? kCloseWaitMs : 0; }
-    bool stillClosing(Context&) override { return job_ > 0; }
+    Ms closeGame(Context&, bool now, bool* /*running*/) override { return !now && job_ > 0 ? kCloseWaitMs : 0; }
+    bool launchOpen(Context&) override { return job_ > 0; }
 
  private:
     // What changed about the drives.

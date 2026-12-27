@@ -74,6 +74,9 @@ static GLuint s_dead_textures[TP_FB_MAX * 2];
 static int s_dead_texture_count;
 static tp_scanout s_retired[TP_RING];          /* an old ring, freed after the next flip */
 static int s_retired_count;
+static EGLDisplay s_context_failed = EGL_NO_DISPLAY; /* no hook context on it: not tried again until a teardown */
+static int s_unknown_fbs;    /* path S1: the game's frames in a row whose framebuffer cannot be read */
+#define UNKNOWN_FBS_MAX 30
 /* The turned copy's old ring, in slots of its own: sharing the shader's, a size change with both on
  * found them full and removed the turned buffer the plane was still showing. */
 static tp_scanout s_turn_retired[TP_RING];
@@ -150,6 +153,17 @@ static void restore_current(const egl_saved* sv) {
     eglBindAPI(sv->api);
 }
 
+/* Nothing is left half made: every caller (the shader, the turned copy, a sample, a shot) may rely on a
+ * context that exists, with its entry points and caps. */
+static int context_failed(const char* why) {
+    if (tp_g.compile_ctx != EGL_NO_CONTEXT) eglDestroyContext(tp_g.gl_dpy, tp_g.compile_ctx);
+    if (tp_g.ctx != EGL_NO_CONTEXT) eglDestroyContext(tp_g.gl_dpy, tp_g.ctx);
+    tp_g.ctx = tp_g.compile_ctx = EGL_NO_CONTEXT;
+    s_context_failed = tp_g.gl_dpy;
+    tp_shade_demote(&tp_g.shade, TP_PATH_S2, why);
+    return 0;
+}
+
 /* ---- The hook's own display ------------------------------------------------------------------------
  *
  * A Vulkan program has no EGL display to share. Where the hook turns its frames by a copy, shades them or
@@ -219,6 +233,12 @@ static void own_gbm_free(void) {
     s_own_card = -1;
 }
 
+static void wake_thread(void) {
+    uint64_t one = 1;
+    if (tp_g.wake_fd >= 0 && write(tp_g.wake_fd, &one, sizeof(one)) < 0) {
+    }
+}
+
 static int ensure_context(void) {
     static const EGLint kAttribs3[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     static const EGLint kAttribs2[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
@@ -227,22 +247,27 @@ static int ensure_context(void) {
     egl_saved sv;
     if (tp_g.ctx != EGL_NO_CONTEXT) return 1;
     tp_g.gl_dpy = tp_g.dpy != EGL_NO_DISPLAY || !tp_g.own_gl ? tp_g.dpy : own_display();
-    if (tp_g.gl_dpy == EGL_NO_DISPLAY) return 0;
+    if (tp_g.gl_dpy == EGL_NO_DISPLAY || tp_g.gl_dpy == s_context_failed) return 0;
     exts = eglQueryString(tp_g.gl_dpy, EGL_EXTENSIONS);
-    if (!has_word(exts, "EGL_KHR_surfaceless_context") || !has_word(exts, "EGL_EXT_image_dma_buf_import")) {
-        tp_shade_demote(&tp_g.shade, TP_PATH_S2, "EGL lacks surfaceless contexts or dma-buf import");
-        return 0;
-    }
+    if (!has_word(exts, "EGL_KHR_surfaceless_context") || !has_word(exts, "EGL_EXT_image_dma_buf_import"))
+        return context_failed("EGL lacks surfaceless contexts or dma-buf import");
+    p_eglCreateImageKHR = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+    p_eglDestroyImageKHR = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+    p_glEGLImageTargetTexture2DOES =
+        (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+    p_glEGLImageTargetRenderbufferStorageOES =
+        (PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC)eglGetProcAddress("glEGLImageTargetRenderbufferStorageOES");
+    if (!p_eglCreateImageKHR || !p_eglDestroyImageKHR || !p_glEGLImageTargetTexture2DOES ||
+        !p_glEGLImageTargetRenderbufferStorageOES)
+        return context_failed("EGLImage entry points missing");
     s_have_modifiers = has_word(exts, "EGL_EXT_image_dma_buf_import_modifiers");
     if (has_word(exts, "EGL_KHR_no_config_context")) {
         tp_g.config = (EGLConfig)0; /* EGL_NO_CONFIG_KHR */
     } else {
         static const EGLint kChoose[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE};
         EGLint n = 0;
-        if (!eglChooseConfig(tp_g.gl_dpy, kChoose, &tp_g.config, 1, &n) || n < 1) {
-            tp_shade_demote(&tp_g.shade, TP_PATH_S2, "no EGL config for the hook's context");
-            return 0;
-        }
+        if (!eglChooseConfig(tp_g.gl_dpy, kChoose, &tp_g.config, 1, &n) || n < 1)
+            return context_failed("no EGL config for the hook's context");
     }
     api = eglQueryAPI();
     eglBindAPI(EGL_OPENGL_ES_API);
@@ -254,26 +279,15 @@ static int ensure_context(void) {
             tp_g.compile_ctx = eglCreateContext(tp_g.gl_dpy, tp_g.config, tp_g.ctx, kAttribs2);
     }
     eglBindAPI(api);
-    if (tp_g.ctx == EGL_NO_CONTEXT || tp_g.compile_ctx == EGL_NO_CONTEXT) {
-        if (tp_g.ctx != EGL_NO_CONTEXT) eglDestroyContext(tp_g.gl_dpy, tp_g.ctx);
-        tp_g.ctx = EGL_NO_CONTEXT;
-        tp_shade_demote(&tp_g.shade, TP_PATH_S2, "cannot create the hook's GLES context");
-        return 0;
-    }
-    p_eglCreateImageKHR = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
-    p_eglDestroyImageKHR = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
-    p_glEGLImageTargetTexture2DOES =
-        (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
-    p_glEGLImageTargetRenderbufferStorageOES =
-        (PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC)eglGetProcAddress("glEGLImageTargetRenderbufferStorageOES");
-    if (!p_eglCreateImageKHR || !p_eglDestroyImageKHR || !p_glEGLImageTargetTexture2DOES ||
-        !p_glEGLImageTargetRenderbufferStorageOES || !make_current(&sv)) {
-        tp_shade_demote(&tp_g.shade, TP_PATH_S2, "EGLImage entry points missing");
-        return 0;
-    }
+    if (tp_g.ctx == EGL_NO_CONTEXT || tp_g.compile_ctx == EGL_NO_CONTEXT)
+        return context_failed("cannot create the hook's GLES context");
+    if (!make_current(&sv)) return context_failed("cannot make the hook's context current");
     ts_gl_caps_query(&tp_g.caps);
     restore_current(&sv);
     tp_g.shade.resources_live = 1;
+    /* The game's first swap asked for the preset before there was a context to compile it in: the thread
+     * found none and went back to sleep, and a frame asks only once. */
+    if (tp_g.wanted_dir[0]) wake_thread();
     tp_log("context: GLES %d.%d", tp_g.caps.gles_major, tp_g.caps.gles_minor);
     return 1;
 }
@@ -348,10 +362,14 @@ static void wanted_dir(char* out, size_t cap) {
     }
 }
 
+/* The chain that draws the game's frames: S2's in the game's context, else S1's. NULL before it is
+ * built. */
+static const ts_chain* running_chain(void) { return tp_g.shade.path == TP_PATH_S2 ? tp_g.s2_chain : tp_g.chain; }
+
 /* The bundle's own target into the settings (the effective target's second place, 3.6), from the
  * chain that runs, or none. */
 static void apply_own_target_locked(void) {
-    const ts_chain* chain = tp_g.chain ? tp_g.chain : tp_g.s2_chain;
+    const ts_chain* chain = running_chain();
     gs_target_resolved own;
     if (gs_type_is_custom(tp_g.settings.type) && chain && ts_manifest_own_target(ts_chain_manifest(chain), &own))
         ts_settings_set_own_target(&tp_g.settings, &own);
@@ -398,24 +416,33 @@ static void report_locked(void) {
     }
 }
 
-static void update_params_locked(void) {
-    const ts_manifest* m;
-    if (tp_g.chain == NULL) return;
-    m = ts_chain_manifest(tp_g.chain);
-    ts_param_values_from_store(m, &tp_g.store, tp_g.param_values);
-    ts_param_file_apply(m, s_params, s_params_len, tp_g.param_values);
+/* chain draws the bundle that is chosen: an earlier failure is not its. */
+static void status_ok_locked(const ts_chain* chain) {
+    if (tp_g.shade.status == GS_STATUS_OK) return;
+    tp_g.shade.status = GS_STATUS_OK;
+    snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", ts_chain_note(chain));
 }
 
-static void wake_thread(void) {
-    uint64_t one = 1;
-    if (tp_g.wake_fd >= 0 && write(tp_g.wake_fd, &one, sizeof(one)) < 0) {
-    }
+/* A frame was drawn: a chain that was over the budget at another size is not any more. */
+static void budget_status_clear_locked(const ts_chain* chain) {
+    if (tp_g.shade.status != GS_STATUS_PASSES) return;
+    status_ok_locked(chain);
+    report_locked();
+}
+
+static void update_params_locked(void) {
+    const ts_chain* chain = running_chain();
+    const ts_manifest* m;
+    if (chain == NULL) return;
+    m = ts_chain_manifest(chain);
+    ts_param_values_from_store(m, &tp_g.store, tp_g.param_values);
+    ts_param_file_apply(m, s_params, s_params_len, tp_g.param_values);
 }
 
 int tp_shade_refresh_locked(void) {
     const char* why;
     char want[sizeof(tp_g.wanted_dir)];
-    int on;
+    int on, changed = 0;
     pthread_mutex_lock(&tp_g.settings_lock);
     if (tp_g.settings_used != tp_g.settings_gen) {
         tp_g.store = tp_g.store_staged;
@@ -427,6 +454,7 @@ int tp_shade_refresh_locked(void) {
         apply_own_target_locked();
         s_failed_dir[0] = '\0';
         update_params_locked();
+        changed = 1;
     } else {
         pthread_mutex_unlock(&tp_g.settings_lock);
     }
@@ -442,9 +470,17 @@ int tp_shade_refresh_locked(void) {
             snprintf(tp_g.wanted_dir, sizeof(tp_g.wanted_dir), "%s", want);
             if (want[0]) wake_thread();
         }
-    } else if (strcmp(want, tp_g.chain_dir) == 0) {
+    } else if (!want[0] || strcmp(want, tp_g.chain_dir) == 0) {
+        /* Off as well: "" is also the empty pending_dir and s_failed_dir, and a preset that failed would
+         * be compiled again at every wake of the thread. */
         tp_g.wanted_dir[0] = '\0';
     }
+    /* Back from a bundle that failed to the one that still draws. */
+    if (changed && want[0] && running_chain() != NULL &&
+        (tp_g.shade.status == GS_STATUS_COMPILE_FAIL || tp_g.shade.status == GS_STATUS_PARSE_FAIL ||
+         tp_g.shade.status == GS_STATUS_UNSUPPORTED) &&
+        strcmp(want, tp_g.shade.path == TP_PATH_S2 ? tp_g.s2_dir : tp_g.chain_dir) == 0)
+        status_ok_locked(running_chain());
     report_locked();
     return on;
 }
@@ -466,6 +502,15 @@ static void adopt_pending_locked(void) {
     update_params_locked();
 }
 
+/* tp_g.lock held: the settings still name dir, for path S1's chain. A bundle left behind while it
+ * compiled says nothing about the one chosen now. */
+static int still_wanted(const char* dir) {
+    char want[sizeof(tp_g.wanted_dir)];
+    if (tp_g.shade.path != TP_PATH_S1) return 0;
+    wanted_dir(want, sizeof(want));
+    return strcmp(want, dir) == 0;
+}
+
 void tp_shade_compile_on_thread(const char* dir) {
     EGLContext cctx;
     EGLDisplay dpy;
@@ -478,7 +523,7 @@ void tp_shade_compile_on_thread(const char* dir) {
     uint32_t gen;
     pthread_mutex_lock(&tp_g.lock);
     if (strcmp(dir, tp_g.chain_dir) == 0 || strcmp(dir, tp_g.pending_dir) == 0 || strcmp(dir, s_failed_dir) == 0 ||
-        tp_g.compile_ctx == EGL_NO_CONTEXT) {
+        tp_g.compile_ctx == EGL_NO_CONTEXT || tp_g.shade.path != TP_PATH_S1) { /* S2 builds its own at the swap */
         pthread_mutex_unlock(&tp_g.lock);
         return;
     }
@@ -495,7 +540,7 @@ void tp_shade_compile_on_thread(const char* dir) {
     b = ts_bundle_load_ex(dir, &load_status, err, sizeof(err));
     if (b == NULL) {
         pthread_mutex_lock(&tp_g.lock);
-        if (gen != tp_g.ctx_gen) { /* the contexts went meanwhile: the next frame asks again */
+        if (gen != tp_g.ctx_gen || !still_wanted(dir)) { /* the contexts went meanwhile: the next frame asks again */
             pthread_mutex_unlock(&tp_g.lock);
             return;
         }
@@ -525,6 +570,12 @@ void tp_shade_compile_on_thread(const char* dir) {
         ts_bundle_free(b);
         return;
     }
+    if (!still_wanted(dir)) {
+        bury_chain(chain);
+        pthread_mutex_unlock(&tp_g.lock);
+        ts_bundle_free(b);
+        return;
+    }
     if (chain == NULL) {
         snprintf(s_failed_dir, sizeof(s_failed_dir), "%s", dir);
         /* compile_fail, or unsupported: no GLSL ES variant this context runs (4.7). */
@@ -538,6 +589,7 @@ void tp_shade_compile_on_thread(const char* dir) {
         tp_g.shade.status_passes = ts_bundle_manifest(b)->sb.pass_count;
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", ts_chain_note(chain));
         if (strcmp(tp_g.wanted_dir, dir) == 0) tp_g.wanted_dir[0] = '\0';
+        tp_shade_note_compiled(&tp_g.shade, tp_g.settings_used);
     }
     report_locked();
     pthread_mutex_unlock(&tp_g.lock);
@@ -546,7 +598,12 @@ void tp_shade_compile_on_thread(const char* dir) {
 
 /* ---- Importing the game's framebuffers -------------------------------------------------------- */
 
-/* An EGLImage of a dma-buf layout. fds[p] < 0 ends the planes. */
+static int tiled(int has_modifier, uint64_t modifier) {
+    return has_modifier && modifier != DRM_FORMAT_MOD_LINEAR && modifier != DRM_FORMAT_MOD_INVALID;
+}
+
+/* An EGLImage of a dma-buf layout. fds[p] < 0 ends the planes. None for a tiled layout that this EGL
+ * cannot be told of: it would be read, or drawn, as linear. */
 static EGLImageKHR create_image(const int fds[4], uint32_t w, uint32_t h, uint32_t format, const uint32_t pitches[4],
                                 const uint32_t offsets[4], uint64_t modifier, int has_modifier) {
     static const EGLint kFd[4] = {EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE1_FD_EXT, EGL_DMA_BUF_PLANE2_FD_EXT,
@@ -561,6 +618,7 @@ static EGLImageKHR create_image(const int fds[4], uint32_t w, uint32_t h, uint32
                                      EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT};
     EGLint a[64];
     int n = 0, p;
+    if (tiled(has_modifier, modifier) && !s_have_modifiers) return EGL_NO_IMAGE_KHR;
     a[n++] = EGL_WIDTH;
     a[n++] = (EGLint)w;
     a[n++] = EGL_HEIGHT;
@@ -648,7 +706,7 @@ static tp_fb* lookup_fb(int fd, uint32_t fb_id) {
 /* The game framebuffer's texture in the frame context (current), importing it at first use. */
 static GLuint fb_texture(int fd, tp_fb* fb) {
     int fds[4] = {-1, -1, -1, -1};
-    int slot, p, q;
+    int slot, p, q, whole = 1;
     EGLImageKHR img;
     GLuint tex = 0;
     if (fb->cookie != 0) return tp_g.fb_textures[fb->cookie - 1];
@@ -663,14 +721,18 @@ static GLuint fb_texture(int fd, tp_fb* fb) {
         }
         if (info != NULL) drmModeFreeFB2(info);
     }
-    for (p = 0; p < 4 && fb->handles[p] != 0; p++) {
-        for (q = 0; q < p; q++) /* planes of one buffer share its fd */
-            if (fb->handles[q] == fb->handles[p]) fds[p] = dup(fds[q]);
+    for (p = 0; p < 4 && fb->handles[p] != 0 && whole; p++) {
+        for (q = 0; q < p; q++) { /* planes of one buffer share its fd */
+            if (fb->handles[q] != fb->handles[p]) continue;
+            fds[p] = dup(fds[q]);
+            break;
+        }
         if (fds[p] < 0 && drmPrimeHandleToFD(fd, fb->handles[p], DRM_CLOEXEC | DRM_RDWR, &fds[p]) != 0) fds[p] = -1;
-        if (fds[p] < 0) break;
+        whole = fds[p] >= 0; /* never a part of its planes */
     }
-    if (fds[0] < 0) return 0;
-    img = create_image(fds, fb->width, fb->height, fb->format, fb->pitches, fb->offsets, fb->modifier, fb->has_modifier);
+    img = whole && fds[0] >= 0 ? create_image(fds, fb->width, fb->height, fb->format, fb->pitches, fb->offsets,
+                                              fb->modifier, fb->has_modifier)
+                               : EGL_NO_IMAGE_KHR;
     for (p = 0; p < 4; p++)
         if (fds[p] >= 0) close(fds[p]); /* EGL holds its own reference */
     if (img == EGL_NO_IMAGE_KHR) return 0;
@@ -731,14 +793,27 @@ static void free_retired(void) {
     s_turn_retired_count = 0;
 }
 
+/* Keeps an old ring's buffer until the next flip. With the slots full (a paused game re-shaded at one
+ * size after another), the oldest that is not on screen goes at once. The context is current. */
+static void retire(tp_scanout* slots, int* count, const tp_scanout* s) {
+    if (*count == TP_RING) {
+        int i = 0;
+        while (i < TP_RING - 1 && slots[i].fb_id == tp_g.last_shown_fb) i++;
+        free_scanout(&slots[i]);
+        memmove(&slots[i], &slots[i + 1], sizeof(slots[0]) * (size_t)(TP_RING - 1 - i));
+        (*count)--;
+    }
+    slots[(*count)++] = *s;
+    s_retired_at = tp_now_ns();
+}
+
 static void free_ring(int keep_on_screen) {
     int i;
     for (i = 0; i < tp_g.ring_count; i++) {
-        if (keep_on_screen && tp_g.shade.ring_on_screen && s_retired_count < TP_RING) {
+        if (keep_on_screen && tp_g.shade.ring_on_screen) {
             /* One of them is on screen. Removing a framebuffer the plane shows would disable the
              * plane, so they go after the next flip has replaced it in the plane's state. */
-            s_retired[s_retired_count++] = tp_g.ring[i];
-            s_retired_at = tp_now_ns();
+            retire(s_retired, &s_retired_count, &tp_g.ring[i]);
         } else
             free_scanout(&tp_g.ring[i]);
         memset(&tp_g.ring[i], 0, sizeof(tp_g.ring[i]));
@@ -751,32 +826,35 @@ static void free_ring(int keep_on_screen) {
  * buffer that goes on another plane than the game's own would (the turned copy of a program whose turn the
  * hook owns, turn_kms.c). A buffer of the hook's own GBM device reaches the game's descriptor as a dma-buf. */
 static int make_scanout(int fd, const tp_fb* game, uint32_t w, uint32_t h, tp_scanout* s, const uint64_t* list, int count) {
-    struct gbm_device* gbm = gbm_for(fd);
+    /* On another screen's lease (Keep Running) the game's own device is left out: Mesa keeps a duplicate of the
+     * first lease's descriptor, so the handles of what it makes may be that file's. */
+    struct gbm_device* gbm = tp_g.moved.on ? NULL : gbm_for(fd);
     uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
     uint64_t mods[4] = {0, 0, 0, 0};
     uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
     int has_mod = 0;
     int fds[4] = {-1, -1, -1, -1};
-    int tiled = game->has_modifier && game->modifier != DRM_FORMAT_MOD_LINEAR &&
-                game->modifier != DRM_FORMAT_MOD_INVALID;
+    int game_tiled = tiled(game->has_modifier, game->modifier);
     int r, i, foreign = 0;
     memset(s, 0, sizeof(*s));
     if (gbm == NULL && (gbm = own_gbm(fd)) != NULL) foreign = 1;
     if (count > 0)
-        for (i = 0, tiled = 1; i < count; i++)
-            if (list[i] == DRM_FORMAT_MOD_LINEAR) tiled = 0; /* a linear one will do */
+        for (i = 0, game_tiled = 1; i < count; i++)
+            if (list[i] == DRM_FORMAT_MOD_LINEAR) game_tiled = 0; /* a linear one will do */
     if (gbm) {
         if (count > 0) {
             s->bo = gbm_bo_create_with_modifiers(gbm, w, h, game->format, list, (unsigned)count);
-            if (s->bo == NULL && !tiled)
+            if (s->bo == NULL && !game_tiled)
                 s->bo = gbm_bo_create(gbm, w, h, game->format,
                                       GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR);
-        } else if (tiled)
+        } else if (game_tiled)
             s->bo = gbm_bo_create_with_modifiers(gbm, w, h, game->format, &game->modifier, 1);
         else
             s->bo = gbm_bo_create(gbm, w, h, game->format,
                                   GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING |
-                                      (game->has_modifier && game->modifier == DRM_FORMAT_MOD_LINEAR ? GBM_BO_USE_LINEAR : 0));
+                                      (tp_g.moved.on || (game->has_modifier && game->modifier == DRM_FORMAT_MOD_LINEAR)
+                                           ? GBM_BO_USE_LINEAR
+                                           : 0));
         if (s->bo == NULL || gbm_bo_get_plane_count(s->bo) != 1) goto fail;
         handles[0] = gbm_bo_get_handle(s->bo).u32;
         pitches[0] = gbm_bo_get_stride(s->bo);
@@ -794,7 +872,7 @@ static int make_scanout(int fd, const tp_fb* game, uint32_t w, uint32_t h, tp_sc
         /* No GBM device seen: a dumb buffer on the game's fd, as overlay.md 2A.3 does for the menu.
          * Dumb buffers are linear, so a tiled game buffer cannot be matched. */
         struct drm_mode_create_dumb cd;
-        if (tiled) goto fail;
+        if (game_tiled) goto fail;
         memset(&cd, 0, sizeof(cd));
         cd.width = w;
         cd.height = h;
@@ -810,7 +888,7 @@ static int make_scanout(int fd, const tp_fb* game, uint32_t w, uint32_t h, tp_sc
     if (tp_real.drmModeAddFB2WithModifiers && has_mod)
         r = tp_real.drmModeAddFB2WithModifiers(fd, w, h, game->format, handles, pitches, offsets, mods, &s->fb_id,
                                                DRM_MODE_FB_MODIFIERS);
-    else if (tp_real.drmModeAddFB2)
+    else if (tp_real.drmModeAddFB2 && !tiled(has_mod, modifier))
         r = tp_real.drmModeAddFB2(fd, w, h, game->format, handles, pitches, offsets, &s->fb_id, 0);
     else
         r = -ENOSYS;
@@ -966,6 +1044,10 @@ static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geomet
     dst.y = (int)(int64_t)tp_g.plane_rect[5];
     dst.w = (int)tp_g.plane_rect[6];
     dst.h = (int)tp_g.plane_rect[7];
+    /* Beyond any mode (the kernel will refuse it): not a rectangle to calculate with. */
+    if (tp_g.plane_rect[6] > 0xffffu || tp_g.plane_rect[7] > 0xffffu || dst.x < -0xffff || dst.x > 0xffff ||
+        dst.y < -0xffff || dst.y > 0xffff)
+        return 0;
     plane_mode(fd, tp_g.plane_rect_plane, &mode_w, &mode_h);
     target = ts_target_effective(&tp_g.settings).target;
     /* Composition's canvas is the mode: until it is known, the frame is shaded whole, as before. */
@@ -1017,6 +1099,12 @@ static void fill_frame(ts_frame* f, unsigned int tex, int sw, int sh, int advanc
     f->crop_size = TS_CROP_SIZE_ANDROID; /* until question Q2 is answered */
     f->budget_px = gs_type_is_custom(tp_g.settings.type) ? budget_px() : 0;
     f->test_overlay = tp_g.settings.test_overlay;
+    /* Resolution Scale and Scanline Density are Whole Screen's, as in Nano's menu and on Android. The
+     * target is the one follow_target_locked settled for this frame. */
+    if (s_target_used == GS_TARGET_COMPOSITION) {
+        f->res_scale = tp_g.settings.res_scale;
+        f->scanline_density = tp_g.settings.scanline_density;
+    }
     f->present_ns = advance ? tp_now_ns() : 0; /* OriginalFPS and FrameTimeDelta follow new frames only */
 }
 
@@ -1229,8 +1317,11 @@ uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
     if (fb == NULL) fb = lookup_fb(fd, fb_id);
     if (fb == NULL) {
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "the game's framebuffer %u is unknown", fb_id);
+        if (advance && ++s_unknown_fbs >= UNKNOWN_FBS_MAX) /* not one lost to a video reinit: none can be read */
+            tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the game's framebuffers are unknown");
         return 0;
     }
+    s_unknown_fbs = 0;
     if (!make_current(&sv)) {
         tp_shade_demote(&tp_g.shade, TP_PATH_S2, "cannot make the hook's context current");
         return 0;
@@ -1293,6 +1384,7 @@ uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
     switch (rr) {
         case TS_RUN_OK:
             tp_g.shade.settings_shown = tp_g.settings_used;
+            budget_status_clear_locked(tp_g.chain);
             return out->fb_id;
         case TS_RUN_BUDGET:
             tp_g.shade.status = GS_STATUS_PASSES;
@@ -1373,10 +1465,9 @@ static int turn_program_locked(void) {
 static void turn_free_ring(int keep_on_screen) {
     int i;
     for (i = 0; i < tp_g.turn_ring_count; i++) {
-        if (keep_on_screen && s_turn_retired_count < TP_RING) {
-            s_turn_retired[s_turn_retired_count++] = tp_g.turn_ring[i];
-            s_retired_at = tp_now_ns();
-        } else
+        if (keep_on_screen)
+            retire(s_turn_retired, &s_turn_retired_count, &tp_g.turn_ring[i]);
+        else
             free_scanout(&tp_g.turn_ring[i]);
         memset(&tp_g.turn_ring[i], 0, sizeof(tp_g.turn_ring[i]));
     }
@@ -1535,24 +1626,26 @@ static void wait_fence(int fence) {
 /* Draws fb_id into the next of the turn's scanout buffers turned by degrees, the launch's turn (0: an
  * exact copy, for Black Frame Insertion), and by delta, the live turn on top (parity item 20). ask: a test
  * commit's question (tp_turn_ask_locked), answered with one of the ring's buffers and nothing drawn: its
- * image may never have been drawn itself, and the panel may be showing any of the three. */
+ * image may never have been drawn itself, and the panel may be showing any of the three. For a game on
+ * another screen (moved) the buffer is that screen's mode, linear, in the format every primary plane takes. */
 static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta, int ask) {
     egl_saved sv;
-    tp_fb like;
+    tp_fb like, other;
     tp_fb* fb;
+    const tp_fb* ring;
     tp_scanout* out;
     GLuint tex;
     uint32_t w, h, pic_w, pic_h;
     float m[9];
     const int effective = (degrees + delta) % 360;
-    const int live = delta != 0;
+    const int live = delta != 0 || tp_g.moved.on;
     tp_turn_box box;
     /* THIMSY_TURN_COPY's program may light the output before its first swap, which is where its display is
-     * learned (SDL3 does): the hook's own display then. */
-    if (degrees != 0 && tp_g.ctx == EGL_NO_CONTEXT && tp_g.dpy == EGL_NO_DISPLAY) tp_g.own_gl = 1;
+     * learned (SDL3 does): the hook's own display then. A game on another screen may never have one. */
+    if ((degrees != 0 || tp_g.moved.on) && tp_g.ctx == EGL_NO_CONTEXT && tp_g.dpy == EGL_NO_DISPLAY) tp_g.own_gl = 1;
     if (!ensure_context()) return turn_failed_locked("no GLES context with dma-buf import");
     if (!make_current(&sv)) return turn_failed_locked("cannot make the hook's context current");
-    if (!ask && tp_g.turn_must && tp_g.turn_fence >= 0) wait_fence(tp_g.turn_fence);
+    if (!ask && (tp_g.turn_must || tp_g.moved.on) && tp_g.turn_fence >= 0) wait_fence(tp_g.turn_fence);
     if ((s_retired_count || s_turn_retired_count) && tp_g.shade.last_flip_ns > s_retired_at) free_retired();
     tex = shade_ring_texture(fb_id, &like);
     fb = tex ? &like : NULL;
@@ -1572,7 +1665,18 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta,
     h = tp_turn_swaps(degrees) ? fb->width : fb->height;
     pic_w = fb->width;
     pic_h = fb->height;
-    if (live && (tp_g.plane_rect_mask & 0xffu) == 0xffu && tp_g.plane_rect[6] != 0 && tp_g.plane_rect[7] != 0) {
+    ring = fb;
+    if (tp_g.moved.on) {
+        w = tp_g.moved.mode.hdisplay;
+        h = tp_g.moved.mode.vdisplay;
+        if (tp_g.moved.pic_w != 0) {
+            pic_w = tp_g.moved.pic_w;
+            pic_h = tp_g.moved.pic_h;
+        }
+        memset(&other, 0, sizeof(other));
+        other.format = DRM_FORMAT_XRGB8888;
+        ring = &other;
+    } else if (live && (tp_g.plane_rect_mask & 0xffu) == 0xffu && tp_g.plane_rect[6] != 0 && tp_g.plane_rect[7] != 0) {
         /* The game's plane scales its frame: the buffer is the real mode's, and the picture has the
          * shape the plane showed it in. */
         int mode_w = 0, mode_h = 0;
@@ -1584,7 +1688,7 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta,
             pic_h = (uint32_t)tp_g.plane_rect[7];
         }
     }
-    if (!turn_program_locked() || !turn_ensure_ring(fd, fb, w, h)) {
+    if (!turn_program_locked() || !turn_ensure_ring(fd, ring, w, h)) {
         restore_current(&sv);
         return turn_failed_locked(tp_g.turn_program ? "no scanout buffer the plane accepts" : "the copy's program did not build");
     }
@@ -1802,8 +1906,12 @@ static int sample_target_wh(int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, s_sample_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_sample_tex, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        int i;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         sample_free_locked(1);
+        /* The refusal's own error (no memory, say) would fail the shader's next frame. */
+        for (i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {
+        }
         return 0;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -2277,6 +2385,22 @@ static void s2_alloc_copy(int es3, int w, int h, GLenum want, GLenum format, GLe
     tp_g.s2_h = h;
 }
 
+/* S2's chain, grid and copy were made in a game context that is gone, or going: their names mean
+ * nothing now, and only the memory is freed. */
+void tp_shade_s2_forget_locked(void) {
+    ts_chain_forget(tp_g.s2_chain);
+    tp_g.s2_chain = NULL;
+    ts_grid_forget(s_s2_grid);
+    s_s2_grid = NULL;
+    s_s2_grid_unavailable = 0;
+    tp_g.s2_dir[0] = '\0';
+    tp_g.s2_ctx = EGL_NO_CONTEXT;
+    tp_g.s2_copy_tex = tp_g.s2_copy_fbo = 0;
+    tp_g.s2_w = tp_g.s2_h = 0;
+    tp_g.s2_copy_format = 0;
+    tp_g.grid_gen++; /* the detector starts over */
+}
+
 void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
     EGLContext game_ctx = eglGetCurrentContext();
     EGLint w = 0, h = 0;
@@ -2284,7 +2408,9 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
     gl_saved saved;
     ts_frame f;
     ts_run_result rr;
+    int fresh;
     const char* want = tp_g.wanted_dir[0] ? tp_g.wanted_dir : tp_g.chain_dir;
+    if (tp_g.s2_chain == NULL && s_failed_dir[0] != '\0' && strcmp(want, s_failed_dir) == 0) return;
     if (game_ctx == EGL_NO_CONTEXT || !eglQuerySurface(dpy, surface, EGL_WIDTH, &w) ||
         !eglQuerySurface(dpy, surface, EGL_HEIGHT, &h) || w <= 0 || h <= 0)
         return;
@@ -2292,15 +2418,7 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
     }
     ts_gl_caps_query(&caps);
     if (tp_g.s2_ctx != game_ctx) { /* a new game context: the old one's objects went with it */
-        if (tp_g.s2_chain) ts_chain_forget(tp_g.s2_chain);
-        tp_g.s2_chain = NULL;
-        ts_grid_forget(s_s2_grid);
-        s_s2_grid = NULL;
-        s_s2_grid_unavailable = 0;
-        tp_g.s2_dir[0] = '\0';
-        tp_g.s2_copy_tex = tp_g.s2_copy_fbo = 0;
-        tp_g.s2_w = tp_g.s2_h = 0;
-        tp_g.s2_copy_format = 0;
+        tp_shade_s2_forget_locked();
         tp_g.s2_ctx = game_ctx;
     }
     if (want[0] == '\0') {
@@ -2309,45 +2427,56 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
         snprintf(tp_g.wanted_dir, sizeof(tp_g.wanted_dir), "%s", d);
         want = tp_g.wanted_dir;
     }
-    if (tp_g.s2_chain == NULL || strcmp(tp_g.s2_dir, want) != 0) {
+    if ((tp_g.s2_chain == NULL || strcmp(tp_g.s2_dir, want) != 0) && strcmp(want, s_failed_dir) != 0) {
         /* Built in the game's context, once per type: this is the fallback path, so the one
          * blocking compile is accepted here (3.3). */
         char err[512];
         gs_status load_status = GS_STATUS_OK, create_status = GS_STATUS_OK;
         ts_bundle* b = ts_bundle_load_ex(want, &load_status, err, sizeof(err));
+        ts_chain* made;
         gl_save(&saved, caps.gles_major >= 3);
         gl_neutral(&saved);
-        if (tp_g.s2_chain) ts_chain_destroy(tp_g.s2_chain);
-        tp_g.s2_chain = b ? ts_chain_create_ex(b, &caps, NULL, &create_status, err, sizeof(err)) : NULL;
+        made = b ? ts_chain_create_ex(b, &caps, NULL, &create_status, err, sizeof(err)) : NULL;
+        if (made != NULL && tp_g.s2_chain != NULL) ts_chain_destroy(tp_g.s2_chain);
         gl_restore(&saved);
-        if (tp_g.s2_chain == NULL) {
+        if (made == NULL) {
+            /* As on S1: this bundle is not tried again until the settings change, and the chain
+             * before it, if any, goes on drawing. */
             const gs_status why = b ? create_status : load_status;
             tp_g.shade.status = why == GS_STATUS_UNSUPPORTED ? GS_STATUS_UNSUPPORTED
                                 : b ? GS_STATUS_COMPILE_FAIL : GS_STATUS_PARSE_FAIL;
+            snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%.*s", (int)sizeof(tp_g.shade.reason) - 1, err);
+            snprintf(s_failed_dir, sizeof(s_failed_dir), "%s", want);
             ts_bundle_free(b);
-            tp_shade_demote(&tp_g.shade, TP_PATH_NONE, err);
             report_locked();
-            return;
+            if (tp_g.s2_chain == NULL) return;
+        } else {
+            tp_g.s2_chain = made;
+            status_ok_locked(made);
+            ts_bundle_free(b);
+            snprintf(tp_g.s2_dir, sizeof(tp_g.s2_dir), "%s", want);
+            update_params_locked();
+            apply_own_target_locked();
+            s_target_used =
+                gs_type_is_custom(tp_g.settings.type) ? ts_target_effective(&tp_g.settings).target : GS_TARGET_PRESET;
+            report_locked();
         }
-        ts_bundle_free(b);
-        snprintf(tp_g.s2_dir, sizeof(tp_g.s2_dir), "%s", want);
-        {
-            const ts_manifest* m = ts_chain_manifest(tp_g.s2_chain);
-            ts_param_values_from_store(m, &tp_g.store, tp_g.param_values);
-            ts_param_file_apply(m, s_params, s_params_len, tp_g.param_values);
-        }
-        apply_own_target_locked();
-        s_target_used = gs_type_is_custom(tp_g.settings.type) ? ts_target_effective(&tp_g.settings).target : GS_TARGET_PRESET;
     }
+    if (tp_g.s2_chain == NULL) return;
     gl_save(&saved, caps.gles_major >= 3);
     gl_neutral(&saved);
     follow_target_locked(tp_g.s2_chain);
     {
         GLenum internal, format, type;
+        fresh = 0;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         s2_copy_format(caps.gles_major >= 3, &internal, &format, &type);
-        if (tp_g.s2_copy_tex == 0 || tp_g.s2_w != w || tp_g.s2_h != h || tp_g.s2_copy_format != internal)
+        if (tp_g.s2_copy_tex == 0 || tp_g.s2_w != w || tp_g.s2_h != h || tp_g.s2_copy_format != internal) {
+            while (glGetError() != GL_NO_ERROR) { /* the check below is of the copy alone */
+            }
             s2_alloc_copy(caps.gles_major >= 3, w, h, internal, format, type);
+            fresh = 1;
+        }
     }
     /* framebuffer 0 into the copy: a blit (it also resolves MSAA) on ES 3, a copy on ES 2. */
     if (caps.gles_major >= 3) {
@@ -2360,6 +2489,14 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, tp_g.s2_copy_tex);
         glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+    }
+    /* Asked once per size and format, not per frame: a copy the driver refuses would be shaded empty
+     * over the game's picture. */
+    if (fresh && glGetError() != GL_NO_ERROR) {
+        gl_restore(&saved);
+        tp_shade_demote(&tp_g.shade, TP_PATH_NONE, "the game's picture cannot be copied");
+        report_locked();
+        return;
     }
     /* The pixel grid's passes on the copy, into framebuffer 0, in GL's rows (y_up); else the chain (the
      * test overlay: always the chain's runner, which multiplies). */
@@ -2376,6 +2513,7 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
     gl_restore(&saved);
     if (rr == TS_RUN_OK) {
         tp_g.shade.frame_count++;
+        budget_status_clear_locked(tp_g.s2_chain);
     } else if (rr == TS_RUN_BUDGET) {
         tp_g.shade.status = GS_STATUS_PASSES;
         tp_g.shade.status_passes = ts_chain_manifest(tp_g.s2_chain)->sb.pass_count;
@@ -2438,6 +2576,7 @@ void tp_shade_free_locked(void) {
     tp_g.chain_dir[0] = tp_g.pending_dir[0] = tp_g.wanted_dir[0] = '\0';
     s_geom_valid = 0;
     tp_g.rect_rewrite = 0;
+    tp_menu_quad_context_gone_locked(tp_g.ctx); /* path (c) under S1 draws in it */
     eglDestroyContext(tp_g.gl_dpy, tp_g.compile_ctx);
     eglDestroyContext(tp_g.gl_dpy, tp_g.ctx);
     tp_g.ctx = tp_g.compile_ctx = EGL_NO_CONTEXT;
@@ -2471,18 +2610,13 @@ void tp_shade_teardown_locked(const char* why) {
     tp_g.rect_on_plane = 0;
     s_mode_plane = 0;
     s_mode_retry_ns = 0;
-    /* S2's chain and grid were built in a game context that is going too: their names mean nothing
-     * now. */
-    ts_chain_forget(tp_g.s2_chain);
-    tp_g.s2_chain = NULL;
-    ts_grid_forget(s_s2_grid);
-    s_s2_grid = NULL;
-    s_s2_grid_unavailable = 0;
-    tp_g.s2_dir[0] = '\0';
-    tp_g.s2_ctx = EGL_NO_CONTEXT;
-    tp_g.s2_copy_tex = tp_g.s2_copy_fbo = 0;
-    tp_g.s2_w = tp_g.s2_h = 0;
-    tp_g.s2_copy_format = 0;
+    tp_shade_s2_forget_locked(); /* the game's context is going too */
+    /* What failed on the old device or display is tried again on the new one. */
+    s_failed_dir[0] = '\0';
+    s_context_failed = EGL_NO_DISPLAY;
+    s_unknown_fbs = 0;
+    tp_g.turn_failed = 0;
+    s_turn_logged_fail = 0;
     /* The fd may be closed, and its number given to something else, before the next flip. */
     tp_g.drm_fd = -1;
     tp_g.last_game_fb = 0;

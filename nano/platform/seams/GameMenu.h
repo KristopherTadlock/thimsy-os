@@ -32,7 +32,8 @@
 //     connection or a new one. padd runs the profile's menu action once intercept is off and the game
 //     has had kThawNs to thaw (HotkeyRouter::runAfterThaw).
 //   The host (platform/host/GameMenu.cpp): records "game-menu menu" (FakeSys.h's record and a
-//     {"ev":"sys"} event) and answers true; gameMenuActionPresent() is true.
+//     {"ev":"sys"} event) and answers true; gameMenuActionPresent() is true. A scenario can have the
+//     function button pressed right then (sys.thimsy.host.game_menu_raise).
 //
 // Beside it, Quick Menu > Controller's Mouse Mode row (CU-ARCD-PAD-MENUS-5): Linux offers it over any
 // app or game but its browser (padd's Browser Mode has the cursor there, and Mouse Mode is off). Android

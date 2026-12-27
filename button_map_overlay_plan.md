@@ -702,19 +702,20 @@ Install as `prebuilt_etc` `nano_xmb_buttonmap` → `/system/etc/nano_xmb/buttonm
 | Y (the button sending `BTN_WEST`) | table / drawing |
 
 - **Edge-triggered, with repeat.** A press acts once; held, it repeats after 350 ms every 90 ms. A second direction replaces the held one; releasing it stops the repeat.
-- **Stick.** It counts past a 0.5 deadzone and stops below 0.35 (hysteresis, so a resting stick near the edge doesn't chatter). The larger axis wins. Moving to a new direction acts at once.
+- **Stick.** It counts past a 0.5 deadzone and stops below 0.35 (hysteresis, so a resting stick near the edge doesn't chatter). The larger axis wins; held, it changes between up-down and across only about 7 degrees past the diagonal, so a thumb's wobble there is not a new push. Moving to a new direction acts at once.
 - **No movement past the ends.** Up at the top, down at the bottom, previous in the first section, next in the last do nothing (and report no movement, so the caller needn't redraw).
 - **Pages.** Each page is as many whole items as fit, starting at the first item that didn't fit on the previous one. Down by item stops at item tops; the last stop is the last page start, so the last page is always shown whole. The footer shows the page indicator "2/3" and scroll hints (an up / down arrow when there is more above / below).
 
 **Touch** (the NanoTouch conventions, scaled by `unit = min(W, H)`):
-- **Drag.** Past the slop (`max(10, unit / 60)`), a vertical drag scrolls the body, with the content following the finger. A drag that starts across (more horizontal than vertical) becomes a swipe instead.
-- **Fling.** On release, the finger's velocity (px / ms, over the last moves; stale after 80 ms) coasts on with friction `v *= exp(-dt / 325)`. It starts only above 0.3 px / ms, stops below 0.05, and stops at either end (clamped, no overscroll). A new touch stops a fling without counting as a tap.
+- **Drag.** Past the slop (`max(10, unit / 60)`), a vertical drag scrolls the body, with the content following the finger. A drag that starts across (more horizontal than vertical) becomes a swipe instead, unless it turns up or down before the lift: then it scrolls from there.
+- **Fling.** On release, the finger's velocity (px / ms, over the last moves; stale after 80 ms) coasts on with friction `v *= exp(-dt / 325)`. It starts only above 0.3 px / ms, stops below 0.05, and stops at either end (clamped, no overscroll). It ends at an item: the one nearest to where its speed would take it. A new touch stops a fling without counting as a tap; a button stops it and moves from there.
+- **Rest.** A drag let go between two items glides to the nearest one (an item taller than the body may rest anywhere inside), so the drawing is never left cut, which at rest means hidden. A touch that scrolls nothing, or a few pixels, leaves the view where it rested: in edit mode that can be between two items, with the selected row at the body's bottom edge. A new layout (turned, resized) is shown from the nearest item too.
 - **Swipe.** A horizontal drag of at least `unit * 0.08` that is more across than down: left is the next section, right the previous one.
 - **Tap.** A touch that never passes the slop: outside the panel it closes the map; inside it does nothing.
 - **Coordinates.** Touch positions are mapped through the layout transform (`setTouchSpace(touchW, touchH, layoutW, layoutH)`), so a touch panel in another orientation or resolution than the rendered frame lands right.
 - **More than one finger** cancels the gesture: the two- and three-finger taps stay Nano's.
 
-The frame is rendered at the scroll position. While moving (drag, fling), items cut by the body edge are drawn clipped; at rest they are hidden, so a still frame never shows a half row.
+The frame is rendered at the scroll position. While moving (drag, fling, the glide to an item), items cut by the body edge are drawn clipped; at rest they are hidden, so a still frame never shows a half row.
 
 ---
 
@@ -799,6 +800,7 @@ The chips on a drawing are laid out once when the panel opens (never per frame):
 4. Chips of one side whose lines cross trade places (`uncross`).
 5. At the chosen scale, neighbouring chips trade places, and each chip slides within the room its neighbours leave (at most two chip heights) to where its line crosses the fewest other lines, then runs over the fewest other controls (`unobstruct`). A line runs over a control when it touches its circle (a pixel of line width included; review 2026-12-16: half the radius let the DS's Y line cut through X). Two arrows of one D-pad or stick are one control.
 6. A chip that still overlaps another, whose line runs through a chip or crosses another line, goes to the strip under the drawing: system buttons first, then L3/R3, then shoulders and triggers, then face buttons, sticks and the D-pad.
+7. The drawing and its chips are put on whole pixels, which moves a line by up to one. A chip whose line runs over a control there, or which lies on another chip, moves one or two pixels along its side, the chips in its way along with it, where that leaves fewer such chips and no new crossing (`settle`).
 
 Chip text keeps the panel's own size (`bodyPxFor`) when the hotkeys' wrapping shrinks the rest; chips are 1.35 x the text high. A per-game label after the keys is shortened only as far as the drawing needs, the widest chips first: the chips' width is capped at 85 %, 70 %, then 55 % of the widest until the drawing keeps as many chips as with the shortest labels (4 characters and "…") and at least 75 % of that size. A control not mapped reads "ZL: —".
 
@@ -826,6 +828,7 @@ Built from the emulator's hotkey profile (`nanohotkeys::loadProfiles`, `nano/Nan
 
 - New strings go through `trDyn` (`nano/NanoI18n.h:31`): the title words ("Button Map", "Controls", "Hotkeys", "Browser Controls"), the badge texts, the hint words, the generic button names ("D-pad", "Left stick", "Right stick", "Start", "Select", "Up/Down/Left/Right"), the action names (Save state …) and the browser actions (§8).
 - Console button *letters and symbols* (A, B, C-Up, Cross, L2, Z) aren't translated. They are printed on the hardware.
+- A drawing's name that is a word (Touch screen, Left button, Analog nub) is translated: `tools/nano-tree/tests/test_i18n.py` reads `controllers.json` and names the printed ones that stay. With a direction ("Stick Up", "Analog nub Up"), `bmap::translate` puts the language's ending of "Left stick Up" after the name. A chip at a D-pad's arrow shows that ending alone (`bmap::directionWord`, from the English name: Japanese and Chinese have no space before it).
 - Every key goes into all 21 `nano/ps3xmb/i18n/*.json`. `gammaos_nano_i18n_check` enforces this (`nano/Android.bp:841-850`).
 - RTL (ar, he): the text goes through `NanoBidi` (already in `drastic_nano_shared_srcs` and the unit tests). In table mode the columns mirror. In drawing mode the gutters keep their side, because they point at physical places.
 - CJK, Thai, Arabic and Hebrew use the same face fallback chain Nano uses for `drawText` (`nano/NanoMenuRender.cpp:4700-4728`).

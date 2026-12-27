@@ -148,8 +148,9 @@ class FirstRunRoot(unittest.TestCase):
 
 @unittest.skipIf(SH is None, "no POSIX shell")
 class FirstRun(FirstRunRoot):
-    def run_seed(self, uid=None):
+    def run_seed(self, uid=None, stubs=""):
         script = "".join([
+            "fsync() { :; }\n", stubs,
             # id: the caller's uid (a test stand-in for root), as the shell's own id would answer.
             ("id() { echo %d; }\n" % uid) if uid is not None else "",
             ". '%s'\n. '%s'\n" % (SEED.as_posix(), FIRST_RUN.as_posix()),
@@ -229,7 +230,7 @@ class FirstRun(FirstRunRoot):
         for d in ("files", "files/controls", "files/datastore", "shared_prefs"):
             self.assertEqual(stat.S_IMODE(os.stat(self.home / d).st_mode), 0o771, d)
         self.assertEqual(stat.S_IMODE(os.stat(self.home).st_mode), 0o700)   # Joey64's own root rule
-        self.assertEqual([p.name for p in self.files.glob("datastore/*.thimsy-seed.*")], [])   # no temp left
+        self.assertEqual([p.name for p in self.home.rglob("*.thimsy-seed")], [])   # no temp left
 
     def test_nanos_video_file_does_not_stop_the_seed(self):
         # The sharp bilinear rule (mods/hotkeys/linux/joey64.json, owner54-6) runs before the first game,
@@ -280,6 +281,43 @@ class FirstRun(FirstRunRoot):
         self.boot_card(drive="/storage/1111-2222", part="mmcblk1p8")
         self.assertEqual(self.run_seed().returncode, 0)
         self.assertEqual(self.settings()["data_folder"], "/storage/1111-2222/emulator_config/joey64")
+
+    def test_a_run_cut_short_leaves_the_profile_unused(self):
+        """The settings say the data folder is answered, so they must not be there without it."""
+        self.boot_card()
+        prefs = self.home / "shared_prefs"
+        prefs.parent.mkdir(parents=True)
+        prefs.write_text("in the way", encoding="utf-8")
+        self.assertNotEqual(self.run_seed().returncode, 0)
+        self.assertFalse(self.ds.exists())
+        prefs.unlink()
+        proc = self.run_seed()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.ds.is_file())
+        self.assertTrue((prefs / "data_folder.xml").is_file())
+        self.assertEqual([p.name for p in self.ds.parent.iterdir()], [self.ds.name])
+
+    def test_a_controls_file_that_cannot_be_written_is_made_at_the_next_start(self):
+        """A failing card: no half-written file, which would count as the player's own, and the profile stays unused."""
+        self.boot_card()
+        full = "fsync() { case $1 in */hotkeys.json.thimsy-seed) return 1;; esac; }\n"
+        self.assertNotEqual(self.run_seed(stubs=full).returncode, 0)
+        self.assertFalse(self.ds.exists())
+        self.assertFalse((self.files / "controls/hotkeys.json").exists())
+        self.assertEqual([p.name for p in self.home.rglob("*.thimsy-seed")], [])
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertTrue(self.ds.is_file())
+        self.assertEqual(json.loads((self.files / "controls/hotkeys.json").read_text(encoding="utf-8"))["version"], 5)
+
+    def test_without_an_fsync_command_everything_is_synced(self):
+        """joey64_write asks the shell whether there is an fsync; here it answers no."""
+        self.boot_card()
+        log = self.root / "synced"
+        proc = self.run_seed(stubs="command() { return 1; }\nfsync() { return 127; }\n"
+                                   "sync() { echo x >>'%s'; }\n" % log.as_posix())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.ds.is_file())
+        self.assertEqual(len(log.read_text(encoding="utf-8").split()), 6)   # four controls files, settings, data folder
 
     def test_a_used_profile_is_never_touched(self):
         self.boot_card()

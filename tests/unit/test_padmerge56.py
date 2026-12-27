@@ -347,6 +347,15 @@ int main(int, char** argv) {
     bool internal = matchesBuiltInProfile(simple, "Xbox Wireless Controller",
                                           0x045e, 0x02fd, "usb-1/input0", "other");
     std::printf("BT_EXTERNAL %d INTERNAL %d\n", btExternal ? 1 : 0, internal ? 1 : 0);
+    // One case a line: property, tab, value, tab, property ...
+    std::ifstream cases(argv[2]);
+    for (std::string line; std::getline(cases, line);) {
+        std::map<std::string, std::string> props;
+        std::istringstream fields(line);
+        for (std::string prop, value; std::getline(fields, prop, '\t') && std::getline(fields, value, '\t');)
+            props[prop] = value;
+        std::printf("CASE %s\n", selectBuiltInProfile(json, props).profileId.c_str());
+    }
     return 0;
 }
 """)
@@ -355,9 +364,17 @@ int main(int, char** argv) {
             ["g++", "-std=c++17", "-fno-exceptions", "-Wall", "-Wextra", "-Werror", "-I", str(self.work),
              str(harness), "-o", str(exe)], capture_output=True, text=True)
         self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-        ran = subprocess.run([str(exe), str(ROOT / "mods/device-keys.json")],
+        # gammapad is the table's third reader and compares a value exactly as it is written, so every
+        # case Nano's and PhoneWindowManager's readers are held to is asked of it too.
+        cases = json.loads((ROOT / "tests/fixtures/device_keys/cases.json").read_text())["cases"]
+        listed = self.write("profile_cases.txt", "".join(
+            "\t".join(x for pair in case["props"].items() for x in pair) + "\n" for case in cases))
+        ran = subprocess.run([str(exe), str(ROOT / "mods/device-keys.json"), str(listed)],
                              capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        got = [line[len("CASE "):] for line in ran.stdout.splitlines() if line.startswith("CASE ")]
+        want = ["" if case["id"] == "default" else case["id"] for case in cases]
+        self.assertEqual(got, want, [case["name"] for case in cases])
         self.assertIn("CUBE anbernic-rgcube retrogame_joypad 18507 4353", ran.stdout)
         self.assertIn("SIMPLE allwinner-a133p Xbox Wireless Controller other", ran.stdout)
         self.assertIn("BT_EXTERNAL 1 INTERNAL 1", ran.stdout)

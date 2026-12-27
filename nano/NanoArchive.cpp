@@ -1,11 +1,15 @@
 #define LOG_TAG "NanoArchive"
 
 #include "NanoArchive.h"
+#include "NanoArchiveMem.h"
+#include "NanoLowMem.h"
 #include "NanoSharedFiles.h"
+#include "NanoZipCheck.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +43,14 @@ using android::base::unique_fd;
 
 constexpr uint64_t kSpaceMargin = 8ull << 20;   // the same spare room the folder copy keeps
 constexpr UInt32 k7zNoFolder = 0xFFFFFFFFu;
+
+// What an archive's list may hold, so that a small file made to declare a huge one cannot use up a
+// 1 GB device's memory: entries, all their names together, and all the folders one extraction makes.
+constexpr size_t kMaxEntries = 262144;
+constexpr size_t kMaxNameBytes = 32u << 20;
+constexpr size_t kMaxFolderBytes = 64u << 20;
+// Folders inside each other that Compress goes into (it calls itself for each).
+constexpr int kMaxZipDepth = 256;
 
 bool endsWithNoCase(const std::string& s, const char* suffix) {
     const size_t n = strlen(suffix);
@@ -178,6 +190,13 @@ int existsUnder(int rootFd, const std::vector<std::string>& comps) {
     return fstatat(dir.get(), comps.back().c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 ? 1 : 0;
 }
 
+// Removes a file (or with AT_REMOVEDIR an empty folder) under rootFd, never through a link.
+bool removeUnder(int rootFd, const std::string& path, int flags) {
+    const std::vector<std::string> comps = splitPath(path);
+    unique_fd dir(openSubdir(rootFd, comps, comps.size() - 1, false));
+    return dir.ok() && unlinkat(dir.get(), comps.back().c_str(), flags) == 0;
+}
+
 bool validUtf8(const std::string& s) {
     for (size_t i = 0; i < s.size();) {
         const unsigned char c = (unsigned char)s[i];
@@ -208,10 +227,14 @@ struct RawEntry {
 class Source {
   public:
     virtual ~Source() = default;
-    // prog (may be null) lets a long read be cancelled.
+    // prog (may be null) lets a long read be cancelled. Without one, the flag given to stopOn before open does.
     virtual Err open(const std::string& path, Progress* prog) = 0;
+    void stopOn(const std::atomic<bool>* stop) { mStop = stop; }
     // Bytes held in memory at once to produce this entry (7z: its whole solid block).
     virtual uint64_t blockSize(const RawEntry&) const { return 0; }
+    // The largest of them this archive may use, set when it was opened.
+    virtual uint64_t blockCap() const { return UINT64_MAX; }
+    virtual uint64_t readCap() const { return UINT64_MAX; }   // the same for readEntry
     // Writes the entry to fd; never more than e.size bytes. Method = skip this one, carry on.
     virtual Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) = 0;
     // The entry into memory, never more than e.size bytes (readEntry).
@@ -219,11 +242,29 @@ class Source {
     const std::vector<RawEntry>& entries() const { return mEntries; }
 
   protected:
+    // Adds an entry to the list; false when the list is over what is held (open gives TooBig then).
+    bool add(RawEntry e) {
+        mNameBytes += e.name.size();
+        if (mEntries.size() >= kMaxEntries || mNameBytes > kMaxNameBytes) return false;
+        mEntries.push_back(std::move(e));
+        return true;
+    }
+    const std::atomic<bool>* mStop = nullptr;
+
+  private:
     std::vector<RawEntry> mEntries;
+    size_t mNameBytes = 0;
 };
 
+// The SDK's CRC-32, which is zip's too: its table, made once.
+void needCrcTable() {
+    static std::once_flag once;
+    std::call_once(once, CrcGenerateTable);
+}
+
 // libziparchive keeps inflating until the deflate stream ends and checks the length only then, so
-// the cap has to be enforced here or a bomb would fill the disk first.
+// the cap has to be enforced here or a bomb would fill the disk first. Nor does it compare the CRC, so
+// that is summed here.
 class CappedFdWriter final : public zip_archive::Writer {
   public:
     CappedFdWriter(int fd, uint64_t cap, Progress& prog) : mFd(fd), mCap(cap), mProg(prog) {}
@@ -231,15 +272,18 @@ class CappedFdWriter final : public zip_archive::Writer {
         if (n > mCap - mWritten) return false;
         if (!writeAll(mFd, buf, n)) { sysErr = errno; return false; }
         mWritten += n;
+        mCrc = CrcUpdate(mCrc, buf, n);
         if (!step(mProg, n)) { cancelled = true; return false; }
         return true;
     }
+    uint32_t crc() const { return CRC_GET_DIGEST(mCrc); }
     int sysErr = 0;
     bool cancelled = false;
 
   private:
     int mFd;
     uint64_t mCap, mWritten = 0;
+    UInt32 mCrc = CRC_INIT_VAL;
     Progress& mProg;
 };
 
@@ -263,6 +307,11 @@ class ZipSource final : public Source {
     ~ZipSource() override { if (mHandle) CloseArchive(mHandle); }
 
     Err open(const std::string& path, Progress*) override {
+        needCrcTable();
+        if (zipFileListMissing(path)) {   // libziparchive would end Nano
+            ALOGW("zip: %s has files but no list of them", path.c_str());
+            return Err::Corrupt;
+        }
         // The handle exists even when opening fails, and must still be closed.
         const int32_t r0 = OpenArchive(path.c_str(), &mHandle);
         if (r0 == -10) return Err::NameEncoding;   // kInvalidEntryName (zip_error.h, not exported)
@@ -284,7 +333,7 @@ class ZipSource final : public Source {
             e.unsupported = ze.method != kCompressStored && ze.method != kCompressDeflated;
             e.ref = (uint32_t)mZips.size();
             mZips.push_back(ze);
-            mEntries.push_back(std::move(e));
+            if (!add(std::move(e))) { EndIteration(cookie); return Err::TooBig; }
         }
         EndIteration(cookie);
         return r == -1 ? Err::None : Err::Corrupt;
@@ -292,7 +341,9 @@ class ZipSource final : public Source {
 
     Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) override {
         CappedFdWriter w(fd, e.size, prog);
-        if (ExtractToWriter(mHandle, &mZips[e.ref], &w) == 0) return Err::None;
+        // A damaged file, above all a stored one, can come out whole in length and wrong in content.
+        if (ExtractToWriter(mHandle, &mZips[e.ref], &w) == 0)
+            return w.crc() == mZips[e.ref].crc32 ? Err::None : Err::Corrupt;
         if (w.cancelled) return Err::Cancelled;
         if (w.sysErr) { *sysErr = w.sysErr; return writeErr(w.sysErr); }
         return Err::Corrupt;   // also an entry that inflated past its declared size
@@ -314,17 +365,20 @@ class ZipSource final : public Source {
 
 // Every allocation the 7z decoder makes goes through here, and the live total is capped, so a header
 // that declares absurd sizes (or a BCJ2 folder's extra buffers on top of a big block) gets a clean
-// SZ_ERROR_MEM instead of an out-of-memory kill. The cap sits above k7zBlockCap so a block that
-// passes the up-front check still has room for the file list and the decoder state.
-constexpr uint64_t kSzMemCap = k7zBlockCap + (64ull << 20);
+// SZ_ERROR_MEM instead of an out-of-memory kill. The cap sits above the block's (solidBlockCap) so
+// a block that passes the up-front check still has room for the file list and the decoder state. While
+// the list is read there is no block yet, and the cap is far lower: the list is packed too, so a small
+// file can declare a huge one.
+constexpr uint64_t kSzOpenCap = 128ull << 20;
 constexpr size_t kSzHeader = 16;   // keeps malloc's 16-byte alignment for the caller
 struct SzMem {
     ISzAlloc vt;
     mutable uint64_t live = 0;
+    uint64_t cap = kSzOpenCap;
 };
 void* szAlloc(ISzAllocPtr p, size_t size) {
     const SzMem* m = reinterpret_cast<const SzMem*>(p);
-    if (size == 0 || size > kSzMemCap - m->live) return nullptr;
+    if (size == 0 || size > m->cap - m->live) return nullptr;
     uint8_t* b = static_cast<uint8_t*>(malloc(size + kSzHeader));
     if (!b) return nullptr;
     memcpy(b, &size, sizeof(size));
@@ -340,16 +394,35 @@ void szFree(ISzAllocPtr p, void* addr) {
     free(b);
 }
 
+// The start of /proc/meminfo (MemTotal is its first line, MemAvailable the third), "" when unreadable.
+std::string meminfo() {
+    FILE* f = fopen("/proc/meminfo", "re");
+    if (!f) return std::string();
+    char buf[1024];
+    const size_t n = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    return std::string(buf, n);
+}
+// In kB, -1 when not known.
+long memAvailableNow() {
+    const long test = testMemAvailableKb().load(std::memory_order_relaxed);
+    return test >= 0 ? test : android::lowmem::memAvailableKb(meminfo());
+}
+long memTotalNow() {
+    const long test = testMemTotalKb().load(std::memory_order_relaxed);
+    return test >= 0 ? test : android::lowmem::memTotalKb(meminfo());
+}
+
 // Sits under the look-ahead buffer so Cancel also stops a solid block mid-decode, which for a
 // large block is many seconds of work with no other point to check.
 struct CancelStream {
     ISeekInStream vt;
     const ISeekInStream* inner;
-    Progress* prog;
+    const std::atomic<bool>* cancel;
 };
 SRes cancelRead(const ISeekInStream* p, void* buf, size_t* size) {
     const CancelStream* s = reinterpret_cast<const CancelStream*>(p);
-    if (s->prog && s->prog->cancel.load(std::memory_order_relaxed)) return SZ_ERROR_PROGRESS;
+    if (s->cancel && s->cancel->load(std::memory_order_relaxed)) return SZ_ERROR_PROGRESS;
     return s->inner->Read(s->inner, buf, size);
 }
 SRes cancelSeek(const ISeekInStream* p, Int64* pos, ESzSeek origin) {
@@ -395,8 +468,7 @@ class SevenZSource final : public Source {
     }
 
     Err open(const std::string& path, Progress* prog) override {
-        static std::once_flag crcOnce;
-        std::call_once(crcOnce, CrcGenerateTable);
+        needCrcTable();
         File_Construct(&mFile.file);
         if (InFile_Open(&mFile.file, path.c_str()) != 0) return Err::Open;
         mFileOpen = true;
@@ -404,7 +476,7 @@ class SevenZSource final : public Source {
         mCancel.vt.Read = cancelRead;
         mCancel.vt.Seek = cancelSeek;
         mCancel.inner = &mFile.vt;
-        mCancel.prog = prog;
+        mCancel.cancel = prog ? &prog->cancel : mStop;
         LookToRead2_CreateVTable(&mLook, False);
         mLookBuf.resize(1 << 18);
         mLook.buf = mLookBuf.data();
@@ -418,9 +490,14 @@ class SevenZSource final : public Source {
             return r == SZ_ERROR_UNSUPPORTED ? Err::Unsupported
                  : r == SZ_ERROR_PROGRESS    ? Err::Cancelled
                  : r == SZ_ERROR_READ        ? Err::Open
+                 : r == SZ_ERROR_MEM         ? Err::TooBig
                                              : Err::Corrupt;
         }
         mDbOpen = true;
+        const long freeKb = memAvailableNow();
+        mBlockCap = solidBlockCap(freeKb);
+        mReadCap = readBlockCap(freeKb);
+        mMem.cap = mBlockCap + k7zBesideBlock;
         mFolderState.assign(mDb.db.NumFolders, -1);
         std::vector<UInt16> name;
         for (UInt32 i = 0; i < mDb.NumFiles; i++) {
@@ -443,7 +520,7 @@ class SevenZSource final : public Source {
                 e.unsupported = st == 2;
             }
             e.ref = i;
-            mEntries.push_back(std::move(e));
+            if (!add(std::move(e))) return Err::TooBig;
         }
         return Err::None;
     }
@@ -452,6 +529,8 @@ class SevenZSource final : public Source {
         const UInt32 fo = mDb.FileToFolder[e.ref];
         return fo == k7zNoFolder ? 0 : SzAr_GetFolderUnpackSize(&mDb.db, fo);
     }
+    uint64_t blockCap() const override { return mBlockCap; }
+    uint64_t readCap() const override { return mReadCap; }
 
     Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) override {
         // An empty file has no folder to decode, and asking for one would drop the cached block.
@@ -472,6 +551,7 @@ class SevenZSource final : public Source {
     Err load(const RawEntry& e, std::vector<uint8_t>* out) override {
         out->clear();
         if (e.size == 0) return Err::None;   // as write: no folder to decode
+        mMem.cap = mReadCap + k7zBesideBlock;
         const uint8_t* p = nullptr;
         const Err d = decode(e, &p);
         if (d != Err::None) return d;
@@ -542,6 +622,7 @@ class SevenZSource final : public Source {
     std::vector<Byte> mLookBuf;
     bool mFileOpen = false, mDbOpen = false;
     std::vector<int8_t> mFolderState;
+    uint64_t mBlockCap = 0, mReadCap = 0;
     UInt32 mBlockIndex = k7zNoFolder;
     Byte* mBlock = nullptr;
     size_t mBlockSize = 0;
@@ -558,9 +639,8 @@ class RarSource final : public Source {
         if (prog) return Err::Rar;
         std::vector<rar::Item> items;
         Err err = Err::Open;
-        mReader = rar::open(path, &items, &err);
+        mReader = rar::open(path, &items, &err, mStop);
         if (!mReader) return err == Err::None ? Err::Open : err;
-        mEntries.reserve(items.size());
         for (size_t i = 0; i < items.size(); i++) {
             RawEntry e;
             e.name = std::move(items[i].name);
@@ -570,7 +650,7 @@ class RarSource final : public Source {
             e.encrypted = items[i].encrypted;
             e.unsupported = items[i].unsupported;
             e.ref = (uint32_t)i;
-            mEntries.push_back(std::move(e));
+            if (!add(std::move(e))) return Err::TooBig;
         }
         return Err::None;
     }
@@ -599,13 +679,29 @@ Err makeSource(Format fmt, std::unique_ptr<Source>* out) {
 // ---- zip creation -------------------------------------------------------------------------------
 
 struct ZipItem {
-    std::string path, name;
+    std::string rel, name;   // where it is under the source ("": the source itself); its name in the zip
     bool isDir = false;
     uint64_t size = 0;
     time_t mtime = 0;
 };
 
-Err writeZip(FILE* f, const std::vector<ZipItem>& items, Progress& prog, std::string* detail) {
+std::string zipItemPath(const std::string& src, const std::string& rel) {
+    return rel.empty() ? src : src + "/" + rel;
+}
+
+// Opens a file of the source, whose folder is rootFd, one folder at a time as openSubdir does: a link
+// that took a folder's place since the tree was walked is not followed. O_NONBLOCK: nor does a FIFO
+// that took the file's hold the worker.
+int openZipItem(const std::string& src, int rootFd, const std::string& rel) {
+    const int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+    if (rel.empty()) return open(src.c_str(), flags);
+    const std::vector<std::string> comps = splitPath(rel);
+    unique_fd dir(openSubdir(rootFd, comps, comps.size() - 1, false));
+    return dir.ok() ? openat(dir.get(), comps.back().c_str(), flags) : -1;
+}
+
+Err writeZip(FILE* f, const std::string& src, int rootFd, const std::vector<ZipItem>& items, Progress& prog,
+             std::string* detail) {
     ZipWriter w(f);
     std::vector<uint8_t> buf(1 << 16);
     // ZipWriter fails with errno still set by the fwrite that failed.
@@ -616,20 +712,31 @@ Err writeZip(FILE* f, const std::vector<ZipItem>& items, Progress& prog, std::st
             if (w.StartEntryWithTime(it.name + "/", 0, it.mtime) != 0 || w.FinishEntry() != 0) return ioErr();
             continue;
         }
-        unique_fd in(open(it.path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
-        if (!in.ok()) { *detail = it.path; return Err::Read; }
+        unique_fd in(openZipItem(src, rootFd, it.rel));
+        struct stat st;
+        if (!in.ok() || fstat(in.get(), &st) != 0 || !S_ISREG(st.st_mode)) {
+            *detail = zipItemPath(src, it.rel);
+            return Err::Read;
+        }
         // Level 6 rather than ZipWriter's default 9: far faster on these cores for a few percent.
         if (w.StartEntryWithTime(it.name, ZipWriter::kCompress | ZipWriter::kDefaultCompression, it.mtime) != 0)
             return ioErr();
         // Stops at the size the limits were checked against, should the file grow meanwhile.
-        for (uint64_t left = it.size; left > 0;) {
+        uint64_t left = it.size;
+        while (left > 0) {
             const ssize_t n = read(in.get(), buf.data(), (size_t)std::min<uint64_t>(buf.size(), left));
             if (n < 0 && errno == EINTR) continue;
-            if (n < 0) { *detail = it.path; return Err::Read; }
+            if (n < 0) { *detail = zipItemPath(src, it.rel); return Err::Read; }
             if (n == 0) break;
             if (w.WriteBytes(buf.data(), (size_t)n) != 0) return ioErr();
             left -= (uint64_t)n;
             if (!step(prog, (uint64_t)n)) return Err::Cancelled;
+        }
+        // A file that grew or shrank would be in the zip cut short, and the player may delete the
+        // original next: no zip then, as File Explorer's Copy fails.
+        if (left > 0 || fstat(in.get(), &st) != 0 || (uint64_t)st.st_size != it.size) {
+            *detail = zipItemPath(src, it.rel);
+            return Err::Read;
         }
         if (w.FinishEntry() != 0) return ioErr();
     }
@@ -689,10 +796,11 @@ Index readIndex(const std::string& archive, Format fmt) {
     return idx;
 }
 
-Archive* openArchive(const std::string& archive, Format fmt, Index* idx) {
+Archive* openArchive(const std::string& archive, Format fmt, Index* idx, const std::atomic<bool>* stop) {
     *idx = Index();
     std::unique_ptr<Archive> a(new Archive());
     if ((idx->err = makeSource(fmt, &a->src)) != Err::None) return nullptr;
+    a->src->stopOn(stop);
     if ((idx->err = a->src->open(archive, nullptr)) != Err::None) return nullptr;
     for (const RawEntry& e : a->src->entries()) {
         Entry out;
@@ -722,8 +830,9 @@ EntryData readEntry(Archive* a, const std::string& inner, uint64_t maxBytes, uin
         else if (e.encrypted) res.err = Err::Encrypted;
         else if (e.unsupported) res.err = Err::Method;
         else if (e.size > maxBytes) res.err = Err::TooBig;
-        else if (src.blockSize(e) > std::min(maxBlock, k7zBlockCap)) res.err = Err::BlockTooBig;
+        else if (src.blockSize(e) > std::min(maxBlock, src.readCap())) res.err = Err::BlockTooBig;
         else if ((res.err = src.load(e, &res.data)) != Err::None) res.data.clear();
+        res.lowMemory = res.err == Err::NoMemory || (res.err == Err::BlockTooBig && src.blockSize(e) <= maxBlock);
         return res;
     }
     res.err = Err::Open;
@@ -750,7 +859,7 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
     if ((res.err = src->open(archive, &prog)) != Err::None) return res;
 
     // Pick what is extracted, and where each piece goes relative to the destination.
-    struct Item { const RawEntry* e; std::vector<std::string> comps; };
+    struct Item { const RawEntry* e; std::string path; };
     std::vector<Item> files, dirs;
     const size_t innerSlash = inner.find_last_of('/');
     const size_t strip = innerSlash == std::string::npos ? 0 : innerSlash + 1;
@@ -764,7 +873,9 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
         }
         if (!inner.empty() && clean != inner && clean.compare(0, inner.size() + 1, inner + "/") != 0) continue;
         if (e.isLink) { res.links++; continue; }
-        Item it{&e, splitPath(clean.substr(strip))};
+        // Folders could be made one by one past what a path can name, and then not be deleted again.
+        if (dest.size() + 1 + clean.size() - strip >= PATH_MAX) { res.badNames++; continue; }
+        Item it{&e, clean.substr(strip)};
         if (e.isDir) { dirs.push_back(std::move(it)); continue; }
         if (e.encrypted) { res.encrypted++; continue; }
         if (e.unsupported) { res.unsupported++; continue; }
@@ -774,50 +885,64 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
         res.err = res.encrypted >= res.unsupported ? Err::Encrypted : Err::Method;
         return res;
     }
+    if (files.empty() && dirs.empty()) { res.err = Err::Nothing; return res; }
     for (const Item& it : files) res.needBytes = std::max(res.needBytes, src->blockSize(*it.e));
-    if (res.needBytes > k7zBlockCap) { res.err = Err::BlockTooBig; return res; }
-    res.needBytes = 0;
-
-    if (!nanoshared::mayWriteIn(newFolder ? parentOf(dest) : dest)) {   // a link into Nano's own places
-        res.err = Err::Write;
-        res.detail = dest + ": " + strerror(errno);
+    if (res.needBytes > src->blockCap()) {
+        res.err = Err::BlockTooBig;
+        res.freeBytes = src->blockCap();
+        res.fitsWhenFree = res.needBytes <= solidBlockCap(memTotalNow());
         return res;
     }
-    unique_fd root;
-    if (!newFolder) {
-        root.reset(open(dest.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-        if (!root.ok()) { res.err = Err::Write; res.detail = dest + ": " + strerror(errno); return res; }
+    res.needBytes = 0;
+
+    // The folder extracted into, or the one the new folder goes in: looked up once, so that a link put in
+    // its place later leads nowhere. openFolder refuses one into Nano's own places.
+    const std::string spaceDir = newFolder ? parentOf(dest) : dest;
+    unique_fd parent, root;
+    {
+        unique_fd at(nanoshared::openFolder(spaceDir));
+        const int fd = at.ok() ? openat(at.get(), ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+        if (fd < 0) { res.err = Err::Write; res.detail = spaceDir + ": " + strerror(errno); return res; }
+        (newFolder ? parent : root).reset(fd);
     }
 
     // Room for everything that will be written, before anything is: each file rounded up to the
     // drive's cluster, a cluster per folder, and the margin. Files that are already there are not
     // counted, since they are skipped (a folder being created has none).
-    const std::string spaceDir = newFolder ? parentOf(dest) : dest;
     uint64_t cluster = 4096, avail = 0;
     struct statvfs vfs;
-    const bool known = statvfs(spaceDir.c_str(), &vfs) == 0;
+    const bool known = fstatvfs((newFolder ? parent : root).get(), &vfs) == 0;
     if (known) {
         if (vfs.f_bsize) cluster = (uint64_t)vfs.f_bsize;
         avail = (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize;
     }
     uint64_t need = kSpaceMargin, total = 0;
     std::set<std::string> folders;
+    size_t folderBytes = 0;
+    auto addFolder = [&](std::string f) {
+        const size_t n = f.size() + sizeof(f);
+        if (folders.insert(std::move(f)).second) folderBytes += n;
+        return folderBytes <= kMaxFolderBytes;
+    };
     std::vector<const Item*> todo;
     for (const Item& it : files) {
+        const std::vector<std::string> comps = splitPath(it.path);
         if (!newFolder) {
-            const int there = existsUnder(root.get(), it.comps);
+            const int there = existsUnder(root.get(), comps);
             if (there == 1) { res.existing++; continue; }
             if (there == 2) { res.unsafe++; continue; }
         }
         // A single entry declaring more than the drive has free is refused here, before its
         // rounding or the running sum can wrap (a zip64 size field is attacker-chosen).
         if (known && it.e->size > avail) { need = it.e->size; break; }
-        for (size_t i = 1; i < it.comps.size(); i++) folders.insert(joinComps(it.comps, i));
+        for (size_t i = 1; i < comps.size(); i++)
+            if (!addFolder(joinComps(comps, i))) { res.err = Err::TooBig; return res; }
         need = satAdd(need, satAdd(it.e->size / cluster * cluster, it.e->size % cluster ? cluster : 0));
         total = satAdd(total, it.e->size);
         todo.push_back(&it);
     }
-    for (const Item& it : dirs) folders.insert(joinComps(it.comps, it.comps.size()));
+    for (const Item& it : dirs)
+        if (!addFolder(it.path)) { res.err = Err::TooBig; return res; }
     need = satAdd(need, (uint64_t)folders.size() * cluster);
     ALOGI("extract %s: %llu bytes needed, %llu free", archive.c_str(), (unsigned long long)need,
           (unsigned long long)avail);
@@ -831,11 +956,8 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
     prog.total.store(total, std::memory_order_relaxed);
     if (prog.notify) prog.notify();
 
-    unique_fd parent;
     std::string madeName;
     if (newFolder) {
-        parent.reset(open(parentOf(dest).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-        if (!parent.ok()) { res.err = Err::Write; res.detail = parentOf(dest) + ": " + strerror(errno); return res; }
         for (int n = 1; n < 1000 && madeName.empty(); n++) {
             const std::string cand = n == 1 ? baseOf(dest) : baseOf(dest) + " (" + std::to_string(n) + ")";
             if (mkdirat(parent.get(), cand.c_str(), 0775) == 0) madeName = cand;
@@ -867,18 +989,19 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
     for (size_t i = 0; res.err == Err::None && i < todo.size(); i++) {
         const Item& it = *todo[i];
         if (prog.cancel.load(std::memory_order_relaxed)) { res.err = Err::Cancelled; break; }
-        unique_fd dir(openSubdir(root.get(), it.comps, it.comps.size() - 1, true, made));
+        const std::vector<std::string> comps = splitPath(it.path);
+        unique_fd dir(openSubdir(root.get(), comps, comps.size() - 1, true, made));
         if (!dir.ok()) {
-            if (dirFailed(it.comps, it.comps.size() - 1)) break;
+            if (dirFailed(comps, comps.size() - 1)) break;
             continue;
         }
-        const char* leaf = it.comps.back().c_str();
+        const char* leaf = comps.back().c_str();
         unique_fd out(openat(dir.get(), leaf, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0664));
         if (!out.ok()) {
             if (errno == EEXIST) { res.existing++; continue; }
             if (nameRefused(errno)) { res.badNames++; continue; }
             res.err = writeErr(errno);
-            res.detail = joinComps(it.comps, it.comps.size()) + ": " + strerror(errno);
+            res.detail = it.path + ": " + strerror(errno);
             break;
         }
         int sysErr = 0;
@@ -886,26 +1009,39 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
         if (close(out.release()) != 0 && w == Err::None) { sysErr = errno; w = writeErr(sysErr); }
         if (w == Err::None) {
             res.extracted++;
-            if (newFolder) madeFiles.push_back(joinComps(it.comps, it.comps.size()));
+            if (newFolder) madeFiles.push_back(it.path);
             continue;
         }
         unlinkat(dir.get(), leaf, 0);   // never leave a partial file behind
         if (w == Err::Method) { res.unsupported++; continue; }
         res.err = w;
-        if (w == Err::Write) res.detail = joinComps(it.comps, it.comps.size()) + ": " + strerror(sysErr);
+        if (w == Err::Write) res.detail = it.path + ": " + strerror(sysErr);
     }
+    // Every file was turned down: a link in the way, a name the drive refuses, a method the decoder
+    // lacks after all.
+    if (res.err == Err::None && !files.empty() && res.extracted == 0 && res.existing == 0)
+        res.err = res.unsupported ? Err::Method : Err::Nothing;
     // Folder entries last: files make their own folders, so this only adds the empty ones, and a
     // failure on the first file leaves no folder skeleton behind.
     for (size_t i = 0; res.err == Err::None && i < dirs.size(); i++) {
-        unique_fd d(openSubdir(root.get(), dirs[i].comps, dirs[i].comps.size(), true, made));
-        if (!d.ok() && dirFailed(dirs[i].comps, dirs[i].comps.size())) break;
+        const std::vector<std::string> comps = splitPath(dirs[i].path);
+        unique_fd d(openSubdir(root.get(), comps, comps.size(), true, made));
+        if (!d.ok() && dirFailed(comps, comps.size())) break;
+    }
+    // On its drive before it is called done, as File Explorer's Copy: a card often says only now that it
+    // did not take the data, and the player may delete the archive next.
+    if (res.err == Err::None && res.extracted > 0 && syncfs(root.get()) != 0) {
+        const int e = errno;
+        res.err = writeErr(e);
+        res.detail = res.dest + ": " + strerror(e);
     }
     // A failed or cancelled Extract Here takes back what it wrote: its files, then its folders
     // deepest first (each was made after its parent), then the folder it created. Only paths this
-    // run created are touched, so nothing that was there before can be removed.
+    // run created are touched, and no link is followed to them, so nothing that was there before can
+    // be removed.
     if (newFolder && res.err != Err::None) {
-        for (const std::string& f : madeFiles) unlinkat(root.get(), f.c_str(), 0);
-        for (auto d = madeDirs.rbegin(); d != madeDirs.rend(); ++d) unlinkat(root.get(), d->c_str(), AT_REMOVEDIR);
+        for (const std::string& f : madeFiles) removeUnder(root.get(), f, 0);
+        for (auto d = madeDirs.rbegin(); d != madeDirs.rend(); ++d) removeUnder(root.get(), *d, AT_REMOVEDIR);
         res.rolledBack = unlinkat(parent.get(), madeName.c_str(), AT_REMOVEDIR) == 0;
         if (res.rolledBack) res.extracted = 0;
     }
@@ -943,35 +1079,61 @@ CompressResult compressToZip(const std::string& srcPath, Progress& prog) {
     };
     std::set<std::pair<dev_t, ino_t>> seenDirs;   // a folder reached twice is a loop: zip it once
     seenDirs.insert({st.st_dev, st.st_ino});
-    std::function<bool(const std::string&, const std::string&)> walk =
-        [&](const std::string& dir, const std::string& name) {
-            std::vector<std::string> kids;
-            DIR* d = opendir(dir.c_str());
-            if (!d) { res.err = Err::Read; res.detail = dir; return false; }
+    const bool isDir = S_ISDIR(st.st_mode);
+    // The source folder, held open: everything in it is reached from here and never through a link, so
+    // one put in a folder's place meanwhile cannot bring files from elsewhere into the zip.
+    unique_fd root;
+    if (isDir) {
+        root.reset(open(srcPath.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        if (!root.ok()) { res.err = Err::Read; res.detail = srcPath; return res; }
+    }
+    struct Kid { std::string name; struct stat st; };
+    std::function<bool(const std::string&, const std::string&, int)> walk =
+        [&](const std::string& rel, const std::string& name, int depth) {
+            auto unreadable = [&](const std::string& r) {
+                res.err = Err::Read;
+                res.detail = zipItemPath(srcPath, r);
+                return false;
+            };
+            const std::vector<std::string> comps = rel.empty() ? std::vector<std::string>() : splitPath(rel);
+            const int dirFd = depth > kMaxZipDepth ? -1 : openSubdir(root.get(), comps, comps.size(), false);
+            DIR* d = dirFd < 0 ? nullptr : fdopendir(dirFd);
+            if (!d) {
+                if (dirFd >= 0) close(dirFd);
+                return unreadable(rel);
+            }
+            std::vector<Kid> kids;
             while (struct dirent* e = readdir(d)) {
-                if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) kids.push_back(e->d_name);
+                if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+                Kid k;
+                k.name = e->d_name;
+                const bool cancelled = prog.cancel.load(std::memory_order_relaxed);
+                if (cancelled || fstatat(dirfd(d), e->d_name, &k.st, AT_SYMLINK_NOFOLLOW) != 0) {
+                    closedir(d);
+                    if (!cancelled) return unreadable(rel.empty() ? k.name : rel + "/" + k.name);
+                    res.err = Err::Cancelled;
+                    return false;
+                }
+                kids.push_back(std::move(k));
             }
             closedir(d);
-            std::sort(kids.begin(), kids.end());
-            for (const std::string& k : kids) {
+            std::sort(kids.begin(), kids.end(), [](const Kid& a, const Kid& b) { return a.name < b.name; });
+            for (const Kid& k : kids) {
                 if (prog.cancel.load(std::memory_order_relaxed)) { res.err = Err::Cancelled; return false; }
-                const std::string path = dir + "/" + k, nm = name + "/" + k;
-                struct stat ks;
-                if (lstat(path.c_str(), &ks) != 0) { res.err = Err::Read; res.detail = path; return false; }
-                if (S_ISLNK(ks.st_mode)) {
+                const std::string r = rel.empty() ? k.name : rel + "/" + k.name, nm = name + "/" + k.name;
+                if (S_ISLNK(k.st.st_mode)) {
                     res.links++;
-                } else if (S_ISDIR(ks.st_mode)) {
-                    if (ks.st_ino != 0 && !seenDirs.insert({ks.st_dev, ks.st_ino}).second) { res.links++; continue; }
-                    if (!add({path, nm, true, 0, ks.st_mtime}) || !walk(path, nm)) return false;
-                } else if (S_ISREG(ks.st_mode)) {
-                    if (!add({path, nm, false, (uint64_t)ks.st_size, ks.st_mtime})) return false;
+                } else if (S_ISDIR(k.st.st_mode)) {
+                    if (k.st.st_ino != 0 && !seenDirs.insert({k.st.st_dev, k.st.st_ino}).second) { res.links++; continue; }
+                    if (!add({r, nm, true, 0, k.st.st_mtime}) || !walk(r, nm, depth + 1)) return false;
+                } else if (S_ISREG(k.st.st_mode)) {
+                    if (!add({r, nm, false, (uint64_t)k.st.st_size, k.st.st_mtime})) return false;
                 }
             }
             return true;
         };
-    const bool isDir = S_ISDIR(st.st_mode);
-    if (!add({srcPath, base, isDir, isDir ? 0 : (uint64_t)st.st_size, st.st_mtime})) return res;
-    if (isDir && !walk(srcPath, base)) return res;
+    if (!add({"", base, isDir, isDir ? 0 : (uint64_t)st.st_size, st.st_mtime})) return res;
+    if (isDir && !walk("", base, 1)) return res;
 
     int fd = -1;
     for (int n = 1; n < 1000; n++) {
@@ -994,7 +1156,12 @@ CompressResult compressToZip(const std::string& srcPath, Progress& prog) {
     }
     prog.total.store(total, std::memory_order_relaxed);
     if (prog.notify) prog.notify();
-    res.err = writeZip(f, items, prog, &res.detail);
+    res.err = writeZip(f, srcPath, root.get(), items, prog, &res.detail);
+    if (res.err == Err::None && (fflush(f) != 0 || fsync(fileno(f)) != 0)) {   // as extract's syncfs
+        const int e = errno;
+        res.err = writeErr(e);
+        res.detail = strerror(e);
+    }
     if (fclose(f) != 0 && res.err == Err::None) {
         res.err = writeErr(errno);
         res.detail = strerror(errno);

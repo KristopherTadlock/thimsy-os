@@ -177,29 +177,35 @@ wired_up() {
 # net_publish: /etc/resolv.conf and the proxy from the network in use. The
 # file is written in place: it is the one every program's own view links to.
 # The lock (fd 8) is only for this, never held while udhcpc is waited for,
-# whose script takes it too.
+# whose script takes it too. False when the file or the proxy could not be
+# written: wpa-action then does not count its network as applied.
 net_publish() {
 	(
 		exec 8> "$NET_RUN/publish.lock"
 		"$FLOCK" 8 || :
+		_bad=0
 		for _w in "$NET_RUN"/resolv.eth[0-9] "$NET_RUN/resolv.wifi"; do
 			[ -r "$_w" ] || continue
 			while IFS= read -r _l; do
-				printf '%s\n' "$_l"
-			done < "$_w" > "$RESOLV"
+				printf '%s\n' "$_l" || _bad=1
+			done < "$_w" > "$RESOLV" || _bad=1
+			[ $_bad = 0 ] || thimsy_log $TAG "could not write the name servers"
 			break
 		done
 		# A network's proxy is only Wi-Fi's (wpa-action's settings).
 		_proxy=
 		if ! wired_up; then
-			[ -r "$NET_RUN/active" ] || exit 0
+			[ -r "$NET_RUN/active" ] || exit $_bad
 			while IFS='=' read -r _k _v; do
 				[ "$_k" = proxy ] && _proxy=$_v
 			done < "$NET_RUN/active"
 		fi
 		thimsy_persist persist.thimsy.net.proxy ''
-		[ "$PERSIST_OUT" = "$_proxy" ] && exit 0
-		"$PROP" set persist.thimsy.net.proxy "$_proxy" > /dev/null 2>&1 ||
+		[ "$PERSIST_OUT" = "$_proxy" ] && exit $_bad
+		"$PROP" set persist.thimsy.net.proxy "$_proxy" > /dev/null 2>&1 || {
+			_bad=1
 			thimsy_log $TAG "could not set the proxy"
+		}
+		exit $_bad
 	)
 }

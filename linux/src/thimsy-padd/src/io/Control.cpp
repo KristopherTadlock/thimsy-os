@@ -3,6 +3,7 @@
 #include "io/Control.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <linux/input.h>
 #include <string.h>
 #include <sys/eventfd.h>
@@ -56,16 +57,7 @@ void Control::drain() {
     }
 }
 
-bool Control::intercept() const { return store_->get(kInterceptKey) == "1"; }
-
 void Control::setReady(bool ready) { store_->set(kReadyKey, ready ? "1" : ""); }
-
-bool Control::swap() const {
-    std::string v = store_->get(kSwapKey);
-    return v == "1" || v == "y" || v == "yes" || v == "true" || v == "on";
-}
-
-bool Control::gameRunning() const { return !store_->get(thimsy::padd::kStagePidKey).empty(); }
 
 std::unique_ptr<TapServer> TapServer::create(const std::string& path, std::string* err, gid_t group,
                                              std::string* warn) {
@@ -94,12 +86,14 @@ std::unique_ptr<TapServer> TapServer::create(const std::string& path, std::strin
         *warn = path + ": chown to group " + std::to_string(group) + ": " + strerror(errno);
     }
     t->path_ = path;
+    t->spareFd_ = open("/dev/null", O_RDONLY | O_CLOEXEC);
     return t;
 }
 
 TapServer::~TapServer() {
     for (int c : clients_) close(c);
     for (int c : gone_) close(c);
+    if (spareFd_ >= 0) close(spareFd_);
     if (listenFd_ >= 0) {
         close(listenFd_);
         unlink(path_.c_str());
@@ -108,20 +102,32 @@ TapServer::~TapServer() {
 
 std::vector<int> TapServer::acceptClients() {
     std::vector<int> added;
-    for (;;) {
+    if (spareFd_ < 0) spareFd_ = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    for (int i = 0; i < kPerCall; ++i) {
         int c = accept4(listenFd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (c < 0) {
             if (errno == EINTR) continue;
-            return added;
+            if ((errno != EMFILE && errno != ENFILE) || spareFd_ < 0) return added;
+            close(spareFd_);
+            c = accept4(listenFd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            if (c >= 0) close(c);
+            spareFd_ = open("/dev/null", O_RDONLY | O_CLOEXEC);
+            if (c < 0) return added;
+            continue;
+        }
+        if (clients_.size() >= kMaxClients) {
+            close(c);
+            continue;
         }
         clients_.push_back(c);
         added.push_back(c);
     }
+    return added;
 }
 
 bool TapServer::readRequests(int client, std::vector<std::string>* out) {
     char buf[128];
-    for (;;) {
+    for (int i = 0; i < kPerCall; ++i) {
         // One packet per request; a longer one is cut (MSG_TRUNC) and refused by its text.
         ssize_t n = recv(client, buf, sizeof buf, MSG_DONTWAIT);
         if (n < 0 && errno == EINTR) continue;
@@ -129,9 +135,11 @@ bool TapServer::readRequests(int client, std::vector<std::string>* out) {
         if (n <= 0) return false;  // 0: the client closed; an error: the connection failed
         out->push_back(std::string(buf, static_cast<size_t>(n)));
     }
+    return true;
 }
 
 void TapServer::dropClient(int client) {
+    behind_.erase(client);
     for (std::vector<int>* list : {&clients_, &gone_}) {
         for (size_t i = 0; i < list->size(); ++i) {
             if ((*list)[i] != client) continue;
@@ -153,16 +161,41 @@ std::vector<int> TapServer::takeGone() {
 
 void TapServer::sendPacket(const std::vector<TapRecord>& batch) {
     for (size_t i = 0; i < clients_.size();) {
-        ssize_t n = ::send(clients_[i], batch.data(), batch.size() * sizeof(TapRecord), MSG_DONTWAIT | MSG_NOSIGNAL);
+        const int client = clients_[i];
+        // What it missed is told before anything newer; with no room for that, it misses this one too.
+        if (!tellMissed(client)) {
+            ++i;
+            continue;
+        }
+        ssize_t n = ::send(client, batch.data(), batch.size() * sizeof(TapRecord), MSG_DONTWAIT | MSG_NOSIGNAL);
         if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             // Gone: no longer sent to; takeGone tells the daemon, which gives its lease back
             // (core/Router.h's tapGone), and closes it then.
-            gone_.push_back(clients_[i]);
+            gone_.push_back(client);
             clients_.erase(clients_.begin() + static_cast<long>(i));
             continue;
         }
+        if (n < 0) {
+            behind_.insert(client);
+            newlyBehind_.push_back(client);
+        }
         ++i;
     }
+}
+
+bool TapServer::tellMissed(int client) {
+    if (behind_.count(client) == 0) return true;
+    const TapRecord missed[] = {{kTapPadRecord, kTapKeyboardPlayer, 0}, {EV_SYN, SYN_DROPPED, 0}, {EV_SYN, SYN_REPORT, 0}};
+    const ssize_t n = ::send(client, missed, sizeof missed, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return false;
+    behind_.erase(client);  // told, or gone: the next packet for it finds that out
+    return true;
+}
+
+std::vector<int> TapServer::takeBehind() {
+    std::vector<int> b;
+    b.swap(newlyBehind_);
+    return b;
 }
 
 void TapServer::send(const std::vector<OutEvent>& events, int player, int codes) {

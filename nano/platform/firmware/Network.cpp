@@ -16,9 +16,9 @@
 
 // The firmware's nanoplat::Network (NanoPlatform.h; docs/linux/IMPLEMENTATION.md B.6, G7-net): the
 // Wi-Fi and Bluetooth commands of NanoMenuSettings.cpp's screens and NanoMenuNet.cpp's poll, and the
-// parsers of their output, moved verbatim with those files' LOG_TAG. The parsers build the
-// platform's entries (nanoplat::WifiNetEntry, BtDevEntry), which have NanoMenu's fields. The
-// Settings commands still go through NanoMenuSettings.cpp's runCmd and runCmdUnlocked (its lock
+// parsers of their output (the Wi-Fi status and scan are read by NanoNetLists.h, which has a host test).
+// The parsers build the platform's entries (nanoplat::WifiNetEntry, BtDevEntry), which have NanoMenu's
+// fields. The Settings commands still go through NanoMenuSettings.cpp's runCmd and runCmdUnlocked (its lock
 // and its timeouts), shellQuote and nanoNetBridgeCmd, declared here; the poll's through its own
 // runCmdShellout, which moved here with it.
 
@@ -39,6 +39,7 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "NanoNetLists.h"
 #include "NanoPlatform.h"
 #include "Network.h"
 
@@ -52,113 +53,12 @@ std::string shellQuote(const std::string& s);                               // N
 
 namespace {
 
-// popen() wrapper that caps total output at 16 KiB and total time at
-// about 4 s so a hung service call can't freeze the worker thread or
-// bloat memory. Returns the collected stdout; stderr is redirected
-// into it because a lot of the `cmd` shell-outs mix warnings into
-// stdout anyway.
+// The poll thread's shell-outs: runCmdUnlocked with 4 s, so a hung service call can't stop the poll
+// thread for good, and at most 16 KiB of its output.
 std::string runCmdShellout(const char* command) {
-    std::string out;
-    out.reserve(1024);
-    FILE* f = popen(command, "r");
-    if (!f) return out;
-    char buf[512];
-    const size_t kMax = 16 * 1024;
-    while (fgets(buf, sizeof(buf), f)) {
-        out.append(buf);
-        if (out.size() > kMax) {
-            out.resize(kMax);
-            break;
-        }
-    }
-    pclose(f);
+    std::string out = runCmdUnlocked(command, 4);
+    if (out.size() > 16 * 1024) out.resize(16 * 1024);
     return out;
-}
-
-bool strContainsCI(const std::string& hay, const char* needle) {
-    size_t n = strlen(needle);
-    if (hay.size() < n) return false;
-    for (size_t i = 0; i + n <= hay.size(); i++) {
-        size_t k = 0;
-        while (k < n
-               && tolower((unsigned char)hay[i + k]) ==
-                      tolower((unsigned char)needle[k])) {
-            k++;
-        }
-        if (k == n) return true;
-    }
-    return false;
-}
-
-// Parse the SSID and RSSI out of the free-form `cmd wifi status` output.
-// The relevant line looks like:
-//   mWifiInfo SSID: <name>, BSSID: ..., MAC: ..., Security type: ...,
-//       Supplicant state: COMPLETED, Rssi: -55, Link speed: ...
-// SSID can contain commas, so we stop at ", BSSID:". Rssi is a signed
-// integer; 0 or positive means uninitialised (treat as -127).
-void parseWifiInfo(const std::string& text,
-                   std::string* outSsid, int* outRssi) {
-    outSsid->clear();
-    *outRssi = -127;
-
-    // SSID
-    static const char* kSsidKey = "SSID:";
-    size_t p = text.find(kSsidKey);
-    while (p != std::string::npos) {
-        size_t s = p + strlen(kSsidKey);
-        while (s < text.size() && text[s] == ' ') s++;
-        size_t e = text.find(", BSSID:", s);
-        if (e == std::string::npos) e = text.find('\n', s);
-        if (e == std::string::npos) e = text.size();
-        std::string ssid = text.substr(s, e - s);
-        // Strip surrounding quotes if present.
-        if (ssid.size() >= 2 && ssid.front() == '"' && ssid.back() == '"') {
-            ssid = ssid.substr(1, ssid.size() - 2);
-        }
-        if (!ssid.empty()
-                && ssid != "<unknown ssid>"
-                && ssid != "<none>") {
-            *outSsid = ssid;
-            break;
-        }
-        p = text.find(kSsidKey, p + 1);
-    }
-
-    // RSSI
-    static const char* kRssiKey = "Rssi:";
-    p = text.find(kRssiKey);
-    if (p != std::string::npos) {
-        size_t s = p + strlen(kRssiKey);
-        while (s < text.size() && text[s] == ' ') s++;
-        int rssi = atoi(text.c_str() + s);
-        if (rssi < 0) *outRssi = rssi;
-    }
-}
-
-// Map an RSSI in dBm to a 0..4 bars level. Matches the Android stock
-// ScanResult.calculateSignalLevel thresholds closely enough for a HUD.
-int rssiToBars(int rssi) {
-    if (rssi >= -55) return 4;
-    if (rssi >= -66) return 3;
-    if (rssi >= -77) return 2;
-    if (rssi >= -88) return 1;
-    return 0;
-}
-
-
-int securityFromFlags(const std::string& flags) {
-    // Scan-result "flags" column looks like: [WPA2-PSK-CCMP][ESS] or [ESS] (open)
-    // We just pick the strongest hint.
-    std::string f = flags;
-    for (auto& c : f) c = (char)toupper((unsigned char)c);
-    if (f.find("WPA3") != std::string::npos
-            || f.find("SAE") != std::string::npos) return 3;
-    if (f.find("WPA2") != std::string::npos
-            || f.find("WPA") != std::string::npos
-            || f.find("PSK") != std::string::npos) return 2;
-    if (f.find("WEP") != std::string::npos) return 1;
-    if (f.find("OWE") != std::string::npos) return 4;
-    return 0;
 }
 
 // Parse `cmd wifi list-networks` tabular output.
@@ -214,107 +114,11 @@ std::vector<nanoplat::WifiNetEntry> parseSavedNetworks(
         e.ssid = ssid;
         e.savedNetId = id;
         e.rssi = -127;
-        std::string sec = secTok;
-        for (auto& c : sec) c = (char)toupper((unsigned char)c);
-        if (sec.find("SAE") != std::string::npos || sec == "WPA3_PSK") e.security = 3;
-        else if (sec.find("WPA") != std::string::npos || sec.find("PSK") != std::string::npos) e.security = 2;
-        else if (sec.find("WEP") != std::string::npos) e.security = 1;
-        else if (sec.find("OWE") != std::string::npos) e.security = 4;
-        else e.security = 0;
+        e.security = nanowifi::securityOfFlags(secTok);
         e.connected = false;
         out.push_back(std::move(e));
     }
     return out;
-}
-
-// Parse `cmd wifi list-scan-results` column output.
-// Header line:
-//    BSSID   Frequency       RSSI    Age(sec)        SSID    Flags
-std::vector<nanoplat::WifiNetEntry> parseScanResults(const std::string& text) {
-    std::vector<nanoplat::WifiNetEntry> out;
-    size_t p = 0;
-    bool sawHeader = false;
-    while (p < text.size()) {
-        size_t eol = text.find('\n', p);
-        if (eol == std::string::npos) eol = text.size();
-        std::string line = text.substr(p, eol - p);
-        p = eol + 1;
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
-            line.pop_back();
-        if (line.empty()) continue;
-        if (!sawHeader) {
-            if (line.find("BSSID") != std::string::npos
-                    && line.find("SSID") != std::string::npos) {
-                sawHeader = true;
-                continue;
-            }
-            // Allow parsing even without the header (some tools skip it).
-        }
-        // The SSID column can contain spaces (real examples: "EE WiFi",
-        // "SkyBox-5-Downstairs", "The Wireless Signal is a Lie"). A naive
-        // whitespace column-split takes only the first word as the SSID, so
-        // nano stored (and tried to connect to) "The" -- an SSID no AP
-        // broadcasts, which fails with "network not found" and reads to the
-        // user as a wrong password. The output is fixed-width: the first four
-        // fields (BSSID, Frequency, RSSI, Age) are always single tokens, and
-        // the trailing Flags column always begins with '[' (e.g.
-        // "[WPA2-PSK-CCMP][ESS]"). So read the four leading tokens, then take
-        // everything up to the Flags as the space-preserving SSID.
-        size_t i = 0;
-        std::string toks[4];
-        bool haveTok = true;
-        for (int t = 0; t < 4 && haveTok; t++) {
-            while (i < line.size() && isspace((unsigned char)line[i])) i++;
-            if (i >= line.size()) { haveTok = false; break; }
-            size_t j = i;
-            while (j < line.size() && !isspace((unsigned char)line[j])) j++;
-            toks[t] = line.substr(i, j - i);
-            i = j;
-        }
-        if (!haveTok) continue;
-        while (i < line.size() && isspace((unsigned char)line[i])) i++;
-        std::string rest = line.substr(i);          // "<SSID padding> <Flags>"
-        size_t fl = rest.find('[');                 // Flags always start with '['
-        if (fl == std::string::npos) continue;      // no flags column -> not a result row
-        std::string ssid  = rest.substr(0, fl);     // may be empty (hidden AP)
-        std::string flags = rest.substr(fl);
-        while (!ssid.empty() && isspace((unsigned char)ssid.back())) ssid.pop_back();
-        if (ssid.size() >= 2 && ssid.front() == '"' && ssid.back() == '"')
-            ssid = ssid.substr(1, ssid.size() - 2);  // strip quotes if the tool emitted them
-
-        nanoplat::WifiNetEntry e{};
-        e.bssid = toks[0];
-        e.rssi = atoi(toks[2].c_str());
-        if (e.rssi >= 0 || e.rssi < -120) e.rssi = -127;
-        e.ssid = ssid;
-        e.security = securityFromFlags(flags);
-        e.savedNetId = -1;
-        e.connected = false;
-        if (!e.ssid.empty() && e.ssid != "<unknown ssid>") {
-            out.push_back(std::move(e));
-        }
-    }
-    return out;
-}
-
-// Extract currently-connected SSID from `cmd wifi status`.
-std::string connectedSsidFromStatus(const std::string& text) {
-    const char* key = "SSID:";
-    size_t p = text.find(key);
-    while (p != std::string::npos) {
-        size_t s = p + strlen(key);
-        while (s < text.size() && text[s] == ' ') s++;
-        size_t e = text.find(", BSSID:", s);
-        if (e == std::string::npos) e = text.find('\n', s);
-        if (e == std::string::npos) e = text.size();
-        std::string ssid = text.substr(s, e - s);
-        if (ssid.size() >= 2 && ssid.front() == '"' && ssid.back() == '"')
-            ssid = ssid.substr(1, ssid.size() - 2);
-        if (!ssid.empty() && ssid != "<unknown ssid>" && ssid != "<none>")
-            return ssid;
-        p = text.find(key, p + 1);
-    }
-    return "";
 }
 
 // Parse `gammaos-net bt list-bonded` output. TSV lines:
@@ -322,7 +126,8 @@ std::string connectedSsidFromStatus(const std::string& text) {
 // The Connected column is "1" if the ACL link is live (reflected via
 // BluetoothDevice.isConnected()), "0" otherwise. Older output without
 // the 4th column is accepted for forward-compat; connected defaults
-// to false in that case.
+// to false in that case. A device chooses its own name, so a line may be the rest of a name with a
+// line break in it: only a whole address starts a device.
 std::vector<nanoplat::BtDevEntry> parseBondedDevices(const std::string& text) {
     std::vector<nanoplat::BtDevEntry> out;
     size_t p = 0;
@@ -334,11 +139,8 @@ std::vector<nanoplat::BtDevEntry> parseBondedDevices(const std::string& text) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
             line.pop_back();
         if (line.empty()) continue;
-        if (line.size() < 17) continue;
-        if (!isxdigit((unsigned char)line[0]) || !isxdigit((unsigned char)line[1]))
-            continue;
         size_t t1 = line.find('\t');
-        if (t1 == std::string::npos) continue;
+        if (t1 == std::string::npos || !nanonet::isMac(line.substr(0, t1))) continue;
         nanoplat::BtDevEntry d{};
         d.address = line.substr(0, t1);
         size_t t2 = line.find('\t', t1 + 1);
@@ -382,11 +184,8 @@ std::vector<nanoplat::BtDevEntry> parseBtScanResults(const std::string& text) {
         p = eol + 1;
         while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
             line.pop_back();
-        if (line.size() < 17) continue;
-        if (!isxdigit((unsigned char)line[0]) || !isxdigit((unsigned char)line[1]))
-            continue;
         size_t t1 = line.find('\t');
-        if (t1 == std::string::npos) continue;
+        if (t1 == std::string::npos || !nanonet::isMac(line.substr(0, t1))) continue;
         size_t t2 = line.find('\t', t1 + 1);
         size_t t3 = (t2 == std::string::npos) ? std::string::npos
                                               : line.find('\t', t2 + 1);
@@ -419,29 +218,6 @@ std::vector<nanoplat::BtDevEntry> parseBtScanResults(const std::string& text) {
     return out;
 }
 
-// Scan `dumpsys wifi` for a wrong-password disable reason co-located with the
-// given SSID. AOSP spells the reason a few ways across versions; match them all.
-static bool wifiDumpWrongPassword(const std::string& dump, const std::string& ssid) {
-    if (ssid.empty()) return false;
-    const std::string q = "\"" + ssid + "\"";
-    size_t p = dump.find(q);
-    while (p != std::string::npos) {
-        // Look within a window after the SSID (the per-network block that carries
-        // the NetworkSelectionStatus / recent-failure fields).
-        size_t win = 700;
-        size_t nl = dump.find("\n\n", p);
-        if (nl != std::string::npos && nl - p < win) win = nl - p;
-        std::string block = dump.substr(p, win);
-        if (block.find("WRONG_PASSWORD") != std::string::npos
-         || block.find("WRONG_PSWD")     != std::string::npos
-         || block.find("BY_WRONG_PASSWORD") != std::string::npos
-         || block.find("DISABLED_AUTHENTICATION_FAILURE") != std::string::npos)
-            return true;
-        p = dump.find(q, p + q.size());
-    }
-    return false;
-}
-
 // Trim leading/trailing whitespace + newlines from shell output.
 static std::string netTrim(std::string s) {
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r'
@@ -457,7 +233,7 @@ static std::string netTrim(std::string s) {
 // ConnectivityService's LinkProperties), and direct ip/ip route do not work in
 // nano's domain - but dumpsys (binder) does.
 static void netGwDnsFromDumpsys(std::string& gw, std::string& dns1, std::string& dns2) {
-    std::string d = runCmd("dumpsys connectivity 2>/dev/null");
+    std::string d = runCmdUnlocked("dumpsys connectivity 2>/dev/null", 3);   // wifiAddresses
     size_t at = d.find("InterfaceName: wlan0");
     if (at == std::string::npos) return;
     size_t end = d.find("}  nc{", at);
@@ -511,70 +287,37 @@ class FirmwareNetwork : public nanoplat::Network {
  public:
     // NanoMenuNet.cpp: netPollThreadFunc()'s start.
     void autoEnableWifi() override {
-        // Auto-enable Wi-Fi if it's off and we have saved networks -- mirrors
-        // the "remember last on/off" behaviour of stock Android. We only
-        // try this once at thread start so a user who explicitly disabled
-        // Wi-Fi from the settings screen isn't fought every 2 seconds.
-        // Never in Airplane Mode (nano-144 review 52): it stays as the player left it across a reboot.
-        const std::string airplane = runCmdShellout("settings get global airplane_mode_on 2>/dev/null");
-        const bool airplaneOn = airplane.compare(0, 1, "1") == 0;
-        std::string status = airplaneOn ? std::string() : runCmdShellout("cmd wifi status 2>/dev/null");
-        bool wifiOff = !airplaneOn && (status.empty()
-                    || strContainsCI(status, "Wifi is disabled")
-                    || strContainsCI(status, "is disabled"));
-        if (airplaneOn) ALOGI("Nano: Airplane Mode is on, Wi-Fi left off");
-        if (wifiOff) {
-            std::string saved = runCmdShellout(
-                    "cmd wifi list-networks 2>/dev/null");
-            // The header line itself ends with "Security type"; we want
-            // to know if there's at least one numeric network id row
-            // after the header.
-            bool anySaved = false;
-            size_t p = 0;
-            while (p < saved.size()) {
-                size_t eol = saved.find('\n', p);
-                if (eol == std::string::npos) eol = saved.size();
-                size_t q = p;
-                while (q < eol && isspace((unsigned char)saved[q])) q++;
-                if (q < eol && isdigit((unsigned char)saved[q])) {
-                    anySaved = true;
-                    break;
-                }
-                p = eol + 1;
-            }
-            if (anySaved) {
-                ALOGI("GammaOS Nano: auto-enabling Wi-Fi (saved networks present)");
-                (void)runCmdShellout(
-                        "cmd wifi set-wifi-enabled enabled 2>/dev/null");
-            }
+        // Once, at the start: Android brings the radio back by itself, this only helps it along when
+        // it is on by its own record (wifi_on), networks are saved and it is off all the same. A radio
+        // the player turned off stays off over a restart, as on Linux, and in Airplane Mode too
+        // (nano-144 review 52).
+        if (!nanowifi::mayStartRadio(runCmdShellout("settings get global airplane_mode_on 2>/dev/null"),
+                                     runCmdShellout("settings get global wifi_on 2>/dev/null"))) {
+            ALOGI("Nano: Wi-Fi is turned off or Airplane Mode is on: left as it is");
+            return;
         }
+        if (nanonet::parseWifiStatus(runCmdShellout("cmd wifi status 2>/dev/null")).on) return;
+        if (parseSavedNetworks(runCmdShellout("cmd wifi list-networks 2>/dev/null")).empty()) return;
+        ALOGI("GammaOS Nano: auto-enabling Wi-Fi (saved networks present)");
+        (void)runCmdShellout("cmd wifi set-wifi-enabled enabled 2>/dev/null");
     }
 
     // NanoMenuNet.cpp: netPollThreadFunc()'s shell fallback, when the bridge has not published.
     void pollState(WifiLevel& wifiLevel, int& wifiBars, std::string& wifiSsid, BtLevel& btLevel,
                    int& btConnected) override {
         // --- WiFi (shell fallback) --------------------------------
-        std::string status = runCmdShellout("cmd wifi status 2>/dev/null");
-        if (status.empty()) {
+        const nanonet::WifiStatus st = nanonet::parseWifiStatus(runCmdShellout("cmd wifi status 2>/dev/null"));
+        if (!st.known) {
             // Service missing or binder refused. Leave as Unknown.
-        } else if (strContainsCI(status, "Wifi is disabled")
-                || strContainsCI(status, "is disabled")) {
+        } else if (!st.on) {
             wifiLevel = kWifiLevel_Off;
+        } else if (!st.ssid.empty()) {
+            wifiLevel = kWifiLevel_Connected;
+            // A mid-strength 2-bar hint when no signal was given: the connection itself is real.
+            wifiBars = st.rssi > -127 ? nanowifi::barsOfRssi(st.rssi) : 2;
+            wifiSsid = st.ssid;
         } else {
-            std::string ssid;
-            int rssi = -127;
-            parseWifiInfo(status, &ssid, &rssi);
-            if (!ssid.empty()) {
-                wifiLevel = kWifiLevel_Connected;
-                // Fall back to a mid-strength 2-bar hint if the
-                // output didn't include a parsable Rssi line --
-                // the connection itself is real (SSID proves it),
-                // we just don't know how strong.
-                wifiBars = (rssi > -127) ? rssiToBars(rssi) : 2;
-                wifiSsid = ssid;
-            } else {
-                wifiLevel = kWifiLevel_Disconnected;
-            }
+            wifiLevel = kWifiLevel_Disconnected;
         }
 
         // --- Bluetooth (shell fallback) ---------------------------
@@ -585,7 +328,9 @@ class FirmwareNetwork : public nanoplat::Network {
         // also the source for the connected count, so one query covers both.
         std::string d = runCmdShellout("dumpsys bluetooth_manager 2>/dev/null");
         bool on = (d.find("enabled: true") != std::string::npos);
-        if (!on) {
+        if (d.empty()) {
+            // No answer (the service is not up, or too slow): not "off". Leave as Unknown.
+        } else if (!on) {
             btLevel = kBtLevel_Off;
         } else {
             btLevel = kBtLevel_On;
@@ -603,22 +348,16 @@ class FirmwareNetwork : public nanoplat::Network {
 
     // refreshWifiList()'s shell path.
     WifiRadio wifiListRadio() override {
-        std::string statusText = runCmd("cmd wifi status");
-        // Detect whether the Wi-Fi radio is currently on. When it is off,
-        // list-networks / list-scan-results return empty; we still want
-        // the toggle row visible so the user can flip it back on.
-        bool radioOn = !statusText.empty()
-                    && statusText.find("Wifi is disabled") == std::string::npos
-                    && statusText.find("is disabled") == std::string::npos;
-        std::string connSsid = connectedSsidFromStatus(statusText);
-        return {radioOn, connSsid};
+        // Off: list-networks and list-scan-results return nothing; the switch's row still shows.
+        const nanonet::WifiStatus st = nanonet::parseWifiStatus(runCmd("cmd wifi status"));
+        return {st.on, st.ssid};
     }
 
     WifiLists wifiLists() override {
         std::string savedText = runCmd("cmd wifi list-networks");
         std::string scanText = runCmd("cmd wifi list-scan-results");
         auto saved = parseSavedNetworks(savedText);
-        auto scanned = parseScanResults(scanText);
+        auto scanned = nanonet::parseWifiScan<nanoplat::WifiNetEntry>(scanText);
         return {std::move(saved), std::move(scanned)};
     }
 
@@ -667,7 +406,7 @@ class FirmwareNetwork : public nanoplat::Network {
         // force==true (an explicit "Change Password") always overwrites, even
         // while connected, so a deliberate key change is not silently dropped.
         std::string st = runCmd("cmd wifi status 2>/dev/null");
-        if (!force && connectedSsidFromStatus(st) == ssid) return false;
+        if (!force && nanonet::parseWifiStatus(st).ssid == ssid) return false;
         // The line it prints never holds the key, so it is safe to log.
         std::string out = runCmd(cmdline, 30);
         ALOGI("wifi connect-network: %.100s", out.c_str());
@@ -676,10 +415,8 @@ class FirmwareNetwork : public nanoplat::Network {
 
     // wifiConnectWatch(): one poll.
     JoinCheck checkWifiJoin(const std::string& ssid) override {
-        std::string st = runCmd("cmd wifi status 2>/dev/null");
-        if (connectedSsidFromStatus(st) == ssid) return JoinCheck::Connected;
-        std::string dump = runCmd("dumpsys wifi 2>/dev/null");
-        if (wifiDumpWrongPassword(dump, ssid)) return JoinCheck::WrongPassword;
+        if (nanonet::parseWifiStatus(runCmd("cmd wifi status 2>/dev/null")).ssid == ssid) return JoinCheck::Connected;
+        if (wifiNetState(ssid).reason == nanowifi::Fail::WrongPassword) return JoinCheck::WrongPassword;
         return JoinCheck::Pending;
     }
 
@@ -692,8 +429,6 @@ class FirmwareNetwork : public nanoplat::Network {
                 ssid);
     }
 
-    // nano-144 review50: without the shared lock (a worker's gammaos-net connect holds it for up to
-    // 30 s, and this runs on the input thread: the switch froze Nano), bounded to 2 s.
     // nano-144 review50's forget, as it was: the check and `cmd wifi forget-network` under the shared
     // helper lock, which the connect's runCmd takes too.
     bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) override {
@@ -702,12 +437,15 @@ class FirmwareNetwork : public nanoplat::Network {
         snprintf(cmd, sizeof(cmd), "cmd wifi forget-network %d 2>&1", savedNetId);
         std::lock_guard<std::mutex> lk(netHelperMutex());
         if (!stillCurrent()) return false;
-        (void)runCmdUnlocked(cmd, 3);
-        return true;
+        // It says "Forget successful", "Forget failed", or nothing when Android takes its time.
+        const std::string out = runCmdUnlocked(cmd, 3);
+        return out.find("Forget failed") == std::string::npos;
     }
 
+    // nano-144 review50: without the shared lock (a worker's gammaos-net connect holds it for up to
+    // 30 s, and this runs on the input thread: the switch froze Nano), bounded to 2 s.
     std::string wifiConnectedSsidNow() override {
-        return connectedSsidFromStatus(runCmdUnlocked("cmd wifi status 2>/dev/null", 2));
+        return nanonet::parseWifiStatus(runCmdUnlocked("cmd wifi status 2>/dev/null", 2)).ssid;
     }
 
     // nano-144 review50: a key Android refuses on this build's two paths (cmd wifi connect-network and
@@ -722,12 +460,10 @@ class FirmwareNetwork : public nanoplat::Network {
         return chars < (security == nanowifi::kSecWpa2 ? 8u : 1u) || chars > 63;
     }
 
+    // This, wifiAddresses, wifiMacAndIp and wifiLink run on the menu's thread, or it waits for them:
+    // without the shared lock (a connect holds it for up to 30 s), each bounded.
     bool wifiRadioEnabled() override {
-        std::string st = runCmd("cmd wifi status 2>/dev/null");
-        // "Wifi is enabled" / "Wifi is connected to ..." vs "Wifi is disabled".
-        if (st.find("Wifi is disabled") != std::string::npos) return false;
-        return st.find("Wifi is enabled") != std::string::npos
-            || st.find("is connected to") != std::string::npos;
+        return nanonet::parseWifiStatus(runCmdUnlocked("cmd wifi status 2>/dev/null", 2)).on;
     }
 
     // buildNetStatusBody().
@@ -735,15 +471,10 @@ class FirmwareNetwork : public nanoplat::Network {
         // IP from the framework status (binder); gateway + DNS from the connectivity
         // dump's LinkProperties (the legacy dhcp.*/net.dns* props are unset). MAC via
         // sysfs. Direct ip/ip route do not work in nano (see startNetTest).
-        std::string st = runCmd("cmd wifi status 2>/dev/null");
-        std::string ip;
-        { size_t p = st.find("IP: /");
-          if (p != std::string::npos) { p += 5; size_t e = p;
-            while (e < st.size() && (isdigit((unsigned char)st[e]) || st[e] == '.')) e++;
-            ip = st.substr(p, e - p); if (ip == "0.0.0.0") ip.clear(); } }
+        const std::string ip = nanonet::parseWifiStatus(runCmdUnlocked("cmd wifi status 2>/dev/null", 2)).ip;
         std::string gw, dns, dns2;
         if (connected) netGwDnsFromDumpsys(gw, dns, dns2);
-        std::string mac = netTrim(runCmd("cat /sys/class/net/wlan0/address 2>/dev/null"));
+        std::string mac = netTrim(runCmdUnlocked("cat /sys/class/net/wlan0/address 2>/dev/null", 1));
         return {ip, gw, dns, dns2, mac};
     }
 
@@ -751,13 +482,8 @@ class FirmwareNetwork : public nanoplat::Network {
     WifiMacAndIp wifiMacAndIp() override {
         // Wi-Fi MAC via sysfs; IPv4 from the framework status (binder), exactly like
         // buildNetStatusBody (direct ip/route do not work in nano's restricted runtime).
-        std::string mac = netTrim(runCmd("cat /sys/class/net/wlan0/address 2>/dev/null"));
-        std::string st  = runCmd("cmd wifi status 2>/dev/null");
-        std::string ip;
-        { size_t p = st.find("IP: /");
-          if (p != std::string::npos) { p += 5; size_t e = p;
-            while (e < st.size() && (isdigit((unsigned char)st[e]) || st[e] == '.')) e++;
-            ip = st.substr(p, e - p); if (ip == "0.0.0.0") ip.clear(); } }
+        std::string mac = netTrim(runCmdUnlocked("cat /sys/class/net/wlan0/address 2>/dev/null", 1));
+        const std::string ip = nanonet::parseWifiStatus(runCmdUnlocked("cmd wifi status 2>/dev/null", 2)).ip;
         return {mac, ip};
     }
 
@@ -770,20 +496,8 @@ class FirmwareNetwork : public nanoplat::Network {
         // both return empty and every test row read "Failed" even when online.
         // `cmd wifi status` reports the DHCP IP and Android's own INTERNET /
         // VALIDATED capability (VALIDATED = the OS confirmed reachability + DNS).
-        auto ipFromStatus = [](const std::string& st) -> std::string {
-            size_t p = st.find("IP: /");
-            if (p == std::string::npos) return "";
-            p += 5; size_t e = p;
-            while (e < st.size() && (isdigit((unsigned char)st[e]) || st[e] == '.')) e++;
-            std::string v = st.substr(p, e - p);
-            return (v == "0.0.0.0") ? std::string() : v;
-        };
-        std::string ip, st;
-        bool validated = false;
-        st = runCmd("cmd wifi status 2>/dev/null");
-        ip = ipFromStatus(st);
-        validated = st.find("VALIDATED") != std::string::npos;
-        return {ip, validated};
+        const std::string st = runCmdUnlocked("cmd wifi status 2>/dev/null", 2);
+        return {nanonet::parseWifiStatus(st).ip, st.find("VALIDATED") != std::string::npos};
     }
 
     // refreshBtList()'s shell path.
@@ -795,15 +509,10 @@ class FirmwareNetwork : public nanoplat::Network {
         // BluetoothManager has no public "is this one connected right now"
         // query for classic HID/A2DP profiles.
         //
-        // Detect radio state so the toggle row reflects reality. When BT is
+        // Detect radio state so the toggle row reflects reality (not from
+        // bluetooth_on, which can be stale: pollState). When BT is
         // off we still want the list to render with just the toggle row.
-        std::string btState = runCmd("settings get global bluetooth_on");
-        bool btOn = false;
-        for (char c : btState) {
-            if (c == '1') { btOn = true; break; }
-            if (c == '0') { btOn = false; break; }
-            if (c != ' ' && c != '\n' && c != '\r') break;
-        }
+        const bool btOn = btRadioOn();
         std::string bondText = btOn ? runCmd("gammaos-net bt list-bonded", 12)
                                     : std::string();
         auto devs = parseBondedDevices(bondText);
@@ -823,7 +532,7 @@ class FirmwareNetwork : public nanoplat::Network {
     // pairBtDevice()'s worker, without the bridge.
     bool pairBt(const std::string& macCopy) override {
         bool ok;
-        std::string cmd = "gammaos-net bt pair " + macCopy;
+        std::string cmd = "gammaos-net bt pair " + shellQuote(macCopy);
         std::string result = runCmd(cmd.c_str(), 80);   // a BT bond takes 30s+ (SSP + profiles); never a 3s cap
         ok = result.find("OK") != std::string::npos;
         if (!ok) ALOGW("pairBtDevice %s failed: %s",
@@ -834,7 +543,7 @@ class FirmwareNetwork : public nanoplat::Network {
     // unpairBtDevice(), without the bridge.
     bool unpairBt(const std::string& mac) override {
         bool ok;
-        std::string cmd = "gammaos-net bt unpair " + mac;
+        std::string cmd = "gammaos-net bt unpair " + shellQuote(mac);
         std::string result = runCmd(cmd.c_str(), 20);
         ok = result.find("OK") != std::string::npos;
         if (!ok) ALOGW("unpairBtDevice %s failed: %s",
@@ -876,8 +585,8 @@ class FirmwareNetwork : public nanoplat::Network {
 
     // btWizPairAsync()'s worker.
     bool btWizPair(const std::string& a, const std::string& p) override {
-        std::string cmd = "gammaos-net bt pair " + a;
-        if (!p.empty()) cmd += " " + p;           // a PIN, or --ask: the UI answers what the device asks
+        std::string cmd = "gammaos-net bt pair " + shellQuote(a);
+        if (!p.empty()) cmd += " " + shellQuote(p);   // a PIN, or --ask: the UI answers what the device asks
         // A BT bond blocks for the whole SSP + profile-connect exchange (5-30s+, worst case ~75s
         // with the transport fallback). runCmd's default 3s cap SIGTERMs it mid-bond, so the pair
         // returns no "OK" and the wizard shows "could not be registered" - the exact regression the
@@ -895,7 +604,7 @@ class FirmwareNetwork : public nanoplat::Network {
     void btConfirmInbound(const std::string& a, int v) override {
         // Apply the user's accept to the pending inbound request, then wait for
         // the bond to land (the BondStateMachine patch left it pending).
-        std::string cmd = "gammaos-net bt confirm " + a + " accept";
+        std::string cmd = "gammaos-net bt confirm " + shellQuote(a) + " accept";
         if (v == 0) cmd += " 0000";   // classic PIN inbound: default 0000
         runCmd(cmd.c_str(), 20);
     }
@@ -904,7 +613,7 @@ class FirmwareNetwork : public nanoplat::Network {
     bool btWizConnect(const std::string& a) override {
         // The helper waits until the device is really connected (about 36 s at most): without the
         // shared lock, which render-path helper calls need.
-        std::string r = runCmdUnlocked("gammaos-net bt connect " + a, 50);
+        std::string r = runCmdUnlocked("gammaos-net bt connect " + shellQuote(a), 50);
         return r.find("OK") != std::string::npos;
     }
 
@@ -912,13 +621,13 @@ class FirmwareNetwork : public nanoplat::Network {
     bool btWizDisconnect(const std::string& a) override {
         // The helper waits for the link to end (about 5 s for a classic pad, 8 s at most), so the list
         // read next no longer says connected: without the shared lock, as for connect.
-        std::string r = runCmdUnlocked("gammaos-net bt disconnect " + a, 25);
+        std::string r = runCmdUnlocked("gammaos-net bt disconnect " + shellQuote(a), 25);
         return r.find("OK") != std::string::npos;
     }
 
     // btWizUnpairAsync()'s worker.
     bool btWizUnpair(const std::string& a) override {
-        std::string r = runCmd(("gammaos-net bt unpair " + a).c_str(), 20);
+        std::string r = runCmd("gammaos-net bt unpair " + shellQuote(a), 20);
         return r.find("OK") != std::string::npos;
     }
 };

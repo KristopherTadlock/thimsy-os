@@ -112,6 +112,7 @@ const std::string kDeferredDoneMark = std::string(bootmarks::kDir) + "/" + bootm
 const std::string kDeferredStartMark = std::string(bootmarks::kDir) + "/" + bootmarks::kDeferredStart;
 constexpr const char* kKeyRequest = "sys.thimsy.session.request";
 constexpr const char* kKeyDone = "sys.thimsy.session.done";
+constexpr const char* kKeyTaken = "sys.thimsy.session.taken";
 constexpr const char* kKeyPowerctl = "sys.powerctl";
 constexpr const char* kKeyScrapeRun = "sys.gammaos.nano.scrape_run";
 // Android init's state of the scrape service, which Nano reads (nanoscraper::kServiceProp) to tell a
@@ -193,6 +194,27 @@ std::string baseName(const std::string& p) {
     return s == std::string::npos ? p : p.substr(s + 1);
 }
 
+// Whether a child has ended; reap() still collects it.
+bool childEnded(pid_t pid) {
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    return waitid(P_PID, static_cast<id_t>(pid), &si, WEXITED | WNOHANG | WNOWAIT) != 0 || si.si_pid == pid;
+}
+
+// Ends a drive's check (its process group) and sees it gone, 2 s at most: the next step may check or
+// mount the same device again, never under a check that still writes to it. False when it has not
+// ended (it waits for a card that does not answer).
+bool stopCheck(pid_t pid) {
+    for (int sig : {SIGTERM, SIGKILL}) {
+        kill(-pid, sig);
+        for (int i = 0; i < 100; ++i) {
+            if (childEnded(pid)) return true;
+            usleep(10000);
+        }
+    }
+    return false;
+}
+
 Ownership ownershipFor(NanoAccess a) {
     switch (a) {
         case NanoAccess::Owned: return Ownership::Nano;
@@ -213,21 +235,15 @@ class Session : public Services {
         pc.nanoRunsAsNano = kNanoRunsAsNano;
         vols_ = VolumeManager(pc);
         // The stage's ladder when a module takes the close (the Launch module, STAGE-2), else the
-        // game's group signalled here (pgid 0: none in front). Returns how long the shutdown waits, 0
-        // with nothing to wait for.
+        // game's group signalled here (pgid 0: none in front). Returns how long the shutdown waits for
+        // the game and every parked launch.
         closeGame_ = [this](int pgid) -> Ms {
-            const Ms wait = modules_.closeGame(/*now=*/false);
-            if (wait > 0) {
-                // The stage's close: the shutdown also waits for the launch's end (parity-07), when
-                // the Launch module has read the stage's `closed` report and recorded Quick Resume.
-                // With only apps parked behind the home closing there is no launch to end: tick() asks
-                // the modules about those (stillClosing).
-                closeWaitsForLaunch_ = sup_.launchActive();
-                return wait;
-            }
-            if (pgid <= 0) return 0;
-            runSup(sup_.quitGame(monoNow(), pgid));
-            return kGameCloseWaitMs;
+            bool running = false;
+            const Ms wait = modules_.closeGame(/*now=*/false, &running);
+            if (running) return wait;
+            // No stage closes the running game (a parked launch's wait may still be longer).
+            runSup(sup_.quitGame(monoNow(), pgid));   // nothing for no game
+            return std::max(wait, kGameCloseWaitMs);
         };
     }
     ~Session() override;
@@ -289,7 +305,7 @@ class Session : public Services {
     void ownNanoLogs();
     void applyNodePolicy();
     bool applyNodePolicyTo(const std::string& devname, bool quiet);
-    void addFd(int fd, Tag t);
+    bool addFd(int fd, Tag t);
     void delFd(int fd);
     // The evdev nodes (core/InputNodes.h): their owner and mode, and which of them this session reads.
     void updateInputNodes(bool settle);
@@ -304,6 +320,7 @@ class Session : public Services {
 
     void runSup(const std::vector<SupAction>& acts);
     void runVol(const std::vector<VolAction>& acts);
+    bool deviceHeld(const std::string& dev);
     void publishVolumes();
     void onKeyActions(const std::vector<KeyAction>& acts);
     void handleUevent(const Uevent& ev);
@@ -311,6 +328,7 @@ class Session : public Services {
     void drainStore();     // every property change waiting now, handled (reap's Nano, asking before it exits)
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
+    void takeRequest(const std::string& v);
     void handleRequest(const Request& r, bool wantsAnswer);
     void reap();
     void onSignal();
@@ -344,6 +362,7 @@ class Session : public Services {
     std::string setBrightness(int percent);
     void power(Verb v, const std::string& why = "requested");
     void finishShutdown();
+    void askInitToEnd(const std::string& why);
     void forceShutdown();
     bool shutdownUnderway();
     void runPowerWatch(Ms now);
@@ -358,6 +377,7 @@ class Session : public Services {
     Supervisor sup_;
     VolumeManager vols_;
     RequestFilter reqFilter_;
+    std::string lastRequest_;   // the last line of the request key as it was read (newRequests)
     Evdev evdev_;
     std::unique_ptr<UeventSource> uevents_;
     std::unique_ptr<UeventSink> udevSink_;   // null when it could not be opened
@@ -393,6 +413,7 @@ class Session : public Services {
     std::map<pid_t, Child> children_;
     std::map<int, pid_t> fsckPids_;
     std::map<int, std::string> fsckPidFiles_;   // job -> its file under kFsckDir
+    std::map<std::string, pid_t> stuckChecks_;  // by device: a check that did not end when stopped
     std::vector<std::string> nanoJail_;          // the eMMC nodes masked in the running Nano's namespace
     bool rootShared_ = false;                    // "/" was made shared: Nano's namespace sees later mounts
     bool jailRestartPending_ = false;            // checkNanoJail asked for a restart that has not spawned yet
@@ -426,15 +447,13 @@ class Session : public Services {
     bool shutdownWaiting_ = false;
     Ms shutdownWaitUntil_ = kNever;
     Ms shutdownPollAt_ = kNever;
-    // The shutdown's close went to the stage (closeGame_): it goes on only once the launch has ended
-    // (launchEnded), not when the game alone has, since the stage reports how the close ended after
-    // the game is gone and the Launch module writes Quick Resume's record from it at the launch's end
-    // (parity-07). shutdownWaitUntil_ still caps the wait.
-    bool closeWaitsForLaunch_ = false;
+    pid_t shutdownToolPid_ = 0;         // BusyBox poweroff or reboot, while it runs
     // The "close game" hook point of the shutdown (OA-17): the stage's ladder through the modules
-    // (STAGE-2, W40-D1); with no stage, the game's process group gets SIGCONT and SIGTERM, and
-    // SIGKILL 3 s later. Asked at the home too (pgid 0), for the apps parked behind it. Returns how long
-    // the shutdown waits, 0 with nothing to close.
+    // (STAGE-2, W40-D1), the parked launches' too; with no stage, the game's process group gets
+    // SIGCONT and SIGTERM, and SIGKILL 3 s later. Returns how long the shutdown waits. It goes on
+    // once no launch is open (ModuleHost::launchOpen), not when the game alone has gone: the stage
+    // reports how the close ended after that, and the Launch module writes Quick Resume's record from
+    // it at the launch's end (parity-07). shutdownWaitUntil_ caps the wait.
     std::function<Ms(int pgid)> closeGame_;
     // The marks of each sleep on the card, on a development image (io/SleepLog.h).
     bool devImage_ = false;
@@ -454,6 +473,7 @@ class Session : public Services {
     bool dozing_ = false;
     Ms dozeAt_ = 0;                 // when the doze began
     std::vector<Step> dozeWake_;    // the doze's wake, for the power key
+    bool dozeCheck_ = false;        // what held the doze has changed: tick() looks who still holds it
 
     // Session modules (core/Module.h; src/modules/). Declared last: built after evdev_, destroyed
     // first.
@@ -593,7 +613,13 @@ std::vector<std::string> Session::nanoEnvironment() {
     return env.entries();
 }
 
-void Session::dozeReasonsChanged() { finishDozeIfFree(); }
+// Only noted here: the rest of the sleep suspends, and the module that calls this is one of several that
+// hear the same event. Suspended inside the call, the modules after it would hear of it only after the
+// wake: an unplug that lets the docked doze go (Doze) must reach PlugWake first, which holds the doze
+// for its 10 s look. tick() finishes the doze.
+void Session::dozeReasonsChanged() {
+    if (dozing_) dozeCheck_ = true;
+}
 
 // SESSION-LAUNCH's Launch module (core/Supervisor.h, "launch"): Nano is held while the session's own
 // launch runs, and started again when it ends.
@@ -608,7 +634,6 @@ std::string Session::holdNanoForLaunch() {
 void Session::cancelLaunch() { sup_.cancelLaunch(); }
 
 void Session::launchEnded() {
-    closeWaitsForLaunch_ = false;
     clearAppState("the launch ended");
     runSup(sup_.launchEnded(monoNow()));
 }
@@ -725,8 +750,8 @@ void Session::loadDeviceFacts() {
 // AudioCard module (modules/AudioCard.h) chooses again on each change and publishes
 // sys.thimsy.audio.card; this choice is Nano's ALSA_CARD at its start. A plug-in or unplug at the
 // home starts Nano again (the DisplayRoute module, CU-DISP-OUT-3), so the card follows. The HDMI
-// card only while Docked shows Nano on the monitor (kKeyDisplayDocked, which the DisplayRoute
-// module sets): a TV with no picture gets no sound.
+// card only while Nano shows on the monitor, Docked (kKeyDisplayDocked, which the DisplayRoute module
+// sets) or as Dual Screen's main screen: a TV with no picture gets no sound.
 std::string Session::chooseAudioCard() {
     AudioRoute r = chooseAudioRoute(audioCards_, readAudioFacts(*store_, sysfs_, audioCards_));
     log("sound for Nano: card " + r.card + " (" + r.why + ")");
@@ -942,7 +967,11 @@ void Session::killOrphanNano() {
     kill(-pid, SIGTERM);
     kill(pid, SIGTERM);
     for (int i = 0; i < 40 && alive(pid); ++i) usleep(50000);
-    if (alive(pid)) kill(-pid, SIGKILL);
+    if (alive(pid)) {
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
+        for (int i = 0; i < 20 && alive(pid); ++i) usleep(50000);   // the card is free for the next one
+    }
 }
 
 // A check (fsck) started by an earlier session that died is still writing to its drive, and a
@@ -987,12 +1016,12 @@ void Session::checkNanoJail() {
     runSup(sup_.restartNano(monoNow()));
 }
 
-void Session::addFd(int fd, Tag t) {
+bool Session::addFd(int fd, Tag t) {
     struct epoll_event e;
     memset(&e, 0, sizeof e);
     e.events = EPOLLIN;
     e.data.u64 = tag(t, fd);
-    epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e);
+    return epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e) == 0;
 }
 
 void Session::delFd(int fd) { epoll_ctl(epfd_, EPOLL_CTL_DEL, fd, nullptr); }
@@ -1051,10 +1080,9 @@ void Session::registerEvdev() {
         if (!nowSet.count(fd)) delFd(fd);
     }
     for (int fd : now) {
-        if (!evdevFds_.count(fd)) {
-            addFd(fd, kTagEvdev);
-            log("reading input " + evdev_.nameOf(fd));
-        }
+        // Every one is offered: the scan closes a node that has gone and may open a new one under the
+        // same number, which epoll does not have yet. The ones it has are refused (EEXIST).
+        if (addFd(fd, kTagEvdev)) log("reading input " + evdev_.nameOf(fd));
     }
     evdevFds_ = nowSet;
 }
@@ -1064,11 +1092,26 @@ void Session::registerEvdev() {
 void Session::adoptMounts() {
     std::string text;
     if (!readFile(P("/proc/self/mountinfo"), &text)) return;
-    for (const MountInfo& m : parseMountInfo(text)) {
+    const std::vector<MountInfo> mounts = parseMountInfo(text);
+    for (size_t i = 0; i < mounts.size(); ++i) {
+        const MountInfo& m = mounts[i];
         if (m.mountPoint.compare(0, 9, "/storage/") != 0 || m.source.compare(0, 5, "/dev/") != 0) continue;
         std::string id = m.mountPoint.substr(9);
         if (id.empty() || id.find('/') != std::string::npos) continue;
         if (m.mountPoint == portsimage::kPortsDir) continue;   // the ports' image: the PortsImage module's
+        // A mount its device knows nothing of is of a card pulled while no session ran: the card, put
+        // in again, is another device. Taken for that card's, it would take saves and lose them.
+        if (!opts_.fakeHw && deviceHold(P(m.source)) == DeviceHold::Free) {
+            const bool top = std::none_of(mounts.begin() + static_cast<std::ptrdiff_t>(i) + 1, mounts.end(),
+                                          [&m](const MountInfo& o) { return o.mountPoint == m.mountPoint; });
+            std::string err;
+            if (top && mounter_->unmount(P(m.mountPoint), /*lazy=*/true, &err)) {
+                unlink(P(std::string(kMediaRwDir) + "/" + id).c_str());
+            }
+            log(m.source + " at " + m.mountPoint + " is of a card that was pulled" +
+                (err.empty() ? "" : "; detaching it failed: " + err));
+            continue;
+        }
         vols_.adoptMounted(baseName(m.source), id, ownershipOfMount(m.fsType, m.mountOptions, m.superOptions));
         log("found " + m.source + " mounted at " + m.mountPoint);
     }
@@ -1084,7 +1127,7 @@ bool Session::saveKeptReadOnly() {
 }
 
 void Session::coldplug() {
-    for (const std::string& name : sysfs_.blockNames()) handleBlock(name, nullptr);
+    for (const std::string& name : vols_.coldplugOrder(sysfs_.blockNames())) handleBlock(name, nullptr);
 }
 
 bool Session::init() {
@@ -1124,6 +1167,12 @@ bool Session::init() {
         for (const std::string& n : notes) log("node rules: " + n);
     }
     store_->set(kKeyScrapeSvc, "stopped");   // this session runs no scraper yet
+    // A shutdown an earlier session of this boot had begun ended with it: left at "1", Nano and the
+    // long Power hold would take this session for one that is powering off.
+    if (!store_->get(kKeyShutdownStarted).empty()) store_->set(kKeyShutdownStarted, "");
+    // What the key holds was an earlier session's to carry out: Nano is not to ask for it again.
+    lastRequest_ = lastRequest(store_->get(kKeyRequest));
+    store_->set(kKeyTaken, takenValue(lastRequest_));
 
     epfd_ = epoll_create1(EPOLL_CLOEXEC);
     if (epfd_ < 0 || sigfd_ < 0) {
@@ -1186,7 +1235,9 @@ bool Session::init() {
     bool deferredRan = stat(P(kDeferredMarker).c_str(), &st) == 0;
     if (!deferredRan) store_->set(kKeyDeferredDone, "0");   // rcD has not run this boot (above)
     pid_t padd = readPidFile(P("/run/thimsy/padd.pid"));
-    bool paddAlive = padd > 1 && alive(padd);
+    // Only when the pid is still padd's ("S02padd" too: its child before the exec). A pid file left
+    // by one that died can name another process, and taking that for padd leaves the pad dead.
+    bool paddAlive = padd > 1 && alive(padd) && cmdline(padd).find("padd") != std::string::npos;
     if (paddAlive) paddPid_ = padd;
     runSup(sup_.start(monoNow(), deferredRan, paddAlive));
     if (paddAlive) {
@@ -1432,11 +1483,8 @@ void Session::runSup(const std::vector<SupAction>& acts) {
 }
 
 void Session::publishVolumes() {
-    json::WriteOptions wo;
-    wo.indent = 2;
-    std::string text = json::write(vols_.toJson(), wo) + "\n";
     std::string err;
-    if (!writeFileAtomic(P(kVolumesJson), text, {0644, false}, &err)) {
+    if (!writeFileAtomic(P(kVolumesJson), vols_.toText(), {0644, false}, &err)) {
         log("cannot write volumes.json: " + err);
         return;
     }
@@ -1444,10 +1492,32 @@ void Session::publishVolumes() {
     store_->set(kKeyVolumesSerial, std::to_string(volumesSerial_));
 }
 
+// Whether the device must be neither checked nor mounted now. A USB card reader stays the same device
+// when its card is changed, so a mount of the card before, detached with a game's file still open,
+// would be repaired under its feet, or be handed out again as the new card's. Asked again for half a
+// second when it is held: a mount just detached takes a moment to end.
+bool Session::deviceHeld(const std::string& dev) {
+    const auto stuck = stuckChecks_.find(dev);
+    if (stuck != stuckChecks_.end()) {
+        if (!childEnded(stuck->second)) return true;
+        stuckChecks_.erase(stuck);
+    }
+    for (int i = 0; i < 25; ++i) {
+        if (deviceHold(P("/dev/" + dev)) != DeviceHold::Held) return false;
+        usleep(20000);
+    }
+    return true;
+}
+
 void Session::runVol(const std::vector<VolAction>& acts) {
     for (const VolAction& a : acts) {
         switch (a.kind) {
             case VolActKind::Fsck: {
+                if (deviceHeld(a.dev)) {
+                    log("not checking " + a.dev + ": " + kStillHeldText);
+                    runVol(vols_.onFsckDone(a.job, kDriveStillHeld));
+                    break;
+                }
                 std::string node = P("/dev/" + a.dev);
                 SpawnSpec s;
                 if (a.fs == "exfat") {
@@ -1466,7 +1536,7 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                     writeFileAtomic(pf, std::to_string(pid) + "\n", {0644, false});
                     fsckPidFiles_[a.job] = pf;
                 } else {
-                    runVol(vols_.onFsckDone(a.job, -1));
+                    runVol(vols_.onFsckDone(a.job, kCheckKilled));
                 }
                 break;
             }
@@ -1474,7 +1544,7 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                 auto it = fsckPids_.find(a.job);
                 if (it != fsckPids_.end()) {
                     log("stopping the check of " + a.dev);
-                    kill(-it->second, SIGTERM);
+                    if (!stopCheck(it->second)) stuckChecks_[a.dev] = it->second;
                     fsckPids_.erase(it);
                     auto pf = fsckPidFiles_.find(a.job);
                     if (pf != fsckPidFiles_.end()) {
@@ -1487,7 +1557,8 @@ void Session::runVol(const std::vector<VolAction>& acts) {
             case VolActKind::Mount: {
                 std::string mp = P(a.mountPoint);
                 std::string err;
-                bool ok = makeDirs(mp);
+                const bool held = deviceHeld(a.dev);
+                bool ok = !held && makeDirs(mp);
                 if (ok && !opts_.fakeHw && !setImmutable(mp, &err)) log("immutable flag on " + a.mountPoint + ": " + err);
                 err.clear();
                 Ownership own = Ownership::None;
@@ -1509,7 +1580,7 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                     if (symlink(a.mountPoint.c_str(), link.c_str()) != 0) log("link " + link + ": " + strerror(errno));
                     log("mounted " + a.dev + " at " + a.mountPoint + " (" + a.options + ")");
                 } else {
-                    if (err.empty()) err = "cannot make " + a.mountPoint;
+                    if (err.empty()) err = held ? std::string(kStillHeldText) : "cannot make " + a.mountPoint;
                     log("mounting " + a.dev + " failed: " + err);
                 }
                 runVol(vols_.onMountDone(a.dev, ok, err, own));
@@ -1563,10 +1634,15 @@ void Session::handleBlock(const std::string& name, const Uevent* ev) {
         std::string err;
         if (readPartTableFile(P("/dev/" + d.disk), sysfs_.logicalBlockSize(d.disk), &t, &err)) {
             d.table = t.scheme;
+            d.whereListed = partitionIsWhereListed(t, d.partn, d.startSector, d.sizeBytes / 512,
+                                                   sysfs_.logicalBlockSize(d.disk));
             if (const PartEntry* e = t.entry(d.partn)) {
                 d.partType = e->type;
                 if (d.partName.empty()) d.partName = e->name;
             }
+        } else {
+            d.tableUnread = t.unread;
+            log("the partition table of " + d.disk + " can't be read: " + err);
         }
     }
     Classification c = classify(d, boot_, vols_.config());
@@ -1908,9 +1984,12 @@ void Session::power(Verb v, const std::string& why) {
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
     shutdownVerb_ = v;
     const int pg = gamePgid();
-    if (pg > 0) log("closing the game (group " + std::to_string(pg) + ") before the " + what);
-    const Ms wait = closeGame_ ? closeGame_(pg) : 0;
-    if (wait > 0) {
+    // A launch with no game in front counts too: apps parked behind the home save as they close, and
+    // a stage between two games ends its launch.
+    if ((pg > 0 || modules_.launchOpen()) && closeGame_) {
+        log(pg > 0 ? "closing the game (group " + std::to_string(pg) + ") before the " + what
+                   : std::string("closing the open launches before the ") + what);
+        const Ms wait = closeGame_(pg);
         const Ms now = monoNow();
         shutdownWaiting_ = true;
         shutdownWaitUntil_ = now + wait;
@@ -1922,7 +2001,6 @@ void Session::power(Verb v, const std::string& why) {
 
 void Session::finishShutdown() {
     shutdownWaiting_ = false;
-    closeWaitsForLaunch_ = false;
     shutdownWaitUntil_ = kNever;
     shutdownPollAt_ = kNever;
     const char* what = shutdownVerb_ == Verb::Reboot ? "reboot" : "poweroff";
@@ -1931,7 +2009,18 @@ void Session::finishShutdown() {
     SpawnSpec s;
     s.argv = {tool(what)};
     s.logFile = P(std::string(kLogDir) + "/session-tools.log");
-    spawnChild(s, Role::Tool);
+    shutdownToolPid_ = spawnChild(s, Role::Tool);
+    if (shutdownToolPid_ <= 0) askInitToEnd("it did not start");
+}
+
+// BusyBox's poweroff and reboot only signal init. When the program could not (no memory for it, a
+// card that stopped answering), the session sends init the same signal: nothing starts again after
+// the shutdown's first step, so the device would stay up with a black screen.
+void Session::askInitToEnd(const std::string& why) {
+    const bool reboot = shutdownVerb_ == Verb::Reboot;
+    kmsg(std::string(reboot ? "reboot" : "poweroff") + " failed (" + why + "): asking init itself");
+    if (opts_.fakeHw || !opts_.root.empty()) return;
+    if (kill(1, reboot ? SIGTERM : SIGUSR2) != 0) log(std::string("signal init: ") + strerror(errno));
 }
 
 // 12 s into a hold and no shutdown under way (OA-17): power off at once, without the game's wait.
@@ -2088,6 +2177,7 @@ std::string Session::dozeHeldBy() {
 // nothing.
 void Session::doSleep() {
     if (sleeping_ || dozing_) return;
+    if (sup_.shuttingDown()) return;   // the game's close is under way: suspended, it would wait for the wake
     SleepContext ctx = sleepContext();
     const std::string held = dozeHeldBy();
     if (!held.empty()) {
@@ -2127,9 +2217,10 @@ void Session::finishDoze() {
     runSleep(planSleepAfterDoze(sleepContext()));
 }
 
-// The scraper exited, or a module's doze reason changed: finish the doze when nothing else holds it.
+// The scraper exited, or a module's doze reason changed (dozeReasonsChanged): finish the doze when
+// nothing else holds it. From the loop only, once every module has heard what changed.
 void Session::finishDozeIfFree() {
-    if (!dozing_) return;
+    if (!dozing_ || sup_.shuttingDown()) return;
     const std::string held = dozeHeldBy();
     if (!held.empty()) {
         log("doze: still held (" + held + ")");
@@ -2143,6 +2234,13 @@ void Session::runSleep(const SleepPlan& plan) {
     bool suspends = false;
     kmsg("sleep");
     for (const Step& s : plan.sleep) {
+        // The steps before it take seconds (Wi-Fi's stop). Nano's home has woken by then on a second Power
+        // press: suspended all the same, the device would go dark under the player.
+        if (s.kind == StepKind::Suspend && wakeWaits(store_->get(kKeyRequest), lastRequest_)) {
+            log("sleep: Nano woke meanwhile; no suspend");
+            suspends = true;
+            break;
+        }
         log("sleep: " + describe(s));
         execStep(s);
         if (s.kind == StepKind::Suspend) suspends = true;
@@ -2170,6 +2268,11 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
     std::string result = "ok";
     log(std::string("request: ") + (r.verb == Verb::Module ? r.name : std::string(toString(r.verb))) +
         (r.arg.empty() ? "" : " " + r.arg) + (r.seq.empty() ? "" : " (#" + r.seq + ")"));
+    if (sup_.shuttingDown() && r.verb != Verb::PowerOff && r.verb != Verb::Reboot) {
+        log("refused: a power-off or reboot is under way");
+        if (answer) store_->set(kKeyDone, doneValue(r, "error:shutting down"));
+        return;
+    }
     switch (r.verb) {
         case Verb::Module:
             // A module's verb (core/Module.h): its answer, or "" when it answers later
@@ -2207,8 +2310,10 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
                 result = "error:" + err;
             } else {
                 runVol(acts);
-                const Volume* v = vols_.byId(r.arg);
-                if (v && v->state != VolState::Ejected) result = "error:" + v->error;
+                const auto v = vols_.volumes().find(acts.front().dev);   // the drive itself, not a clone of it
+                if (v != vols_.volumes().end() && v->second.state != VolState::Ejected) {
+                    result = "error:" + v->second.error;
+                }
             }
             break;
         }
@@ -2224,9 +2329,11 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
                 result = "error:" + err;
             } else {
                 runVol(acts);
-                const Volume* v = vols_.byId(r.arg);
-                if (!v || v->ownership != Ownership::Nano) {
-                    result = "error:" + (v ? v->error : std::string("the drive went away"));
+                const auto v = vols_.volumes().find(acts.front().dev);   // the drive itself, not a clone of it
+                if (v == vols_.volumes().end()) {
+                    result = "error:the drive went away";
+                } else if (v->second.ownership != Ownership::Nano) {
+                    result = "error:" + v->second.error;
                 } else if (wasKept) {
                     saveKeptReadOnly();  // the earlier "keep read-only" is over
                 }
@@ -2248,32 +2355,40 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
     if (answer) store_->set(kKeyDone, doneValue(r, result));
 }
 
+// One request of the key's.
+void Session::takeRequest(const std::string& v) {
+    Request r;
+    std::string err;
+    // Anything but a numbered request starts Nano's numbers again (core/Requests.h
+    // RequestFilter), a value that is no request included.
+    if (!parseRequest(v, &r, &err, &modules_.verbs())) {
+        reqFilter_.forget();
+        log("bad request '" + v + "': " + err);
+        Request bad;
+        size_t colon = v.find(':');
+        if (colon != std::string::npos && colon > 0 && v.find_first_not_of("0123456789") == colon) {
+            bad.seq = v.substr(0, colon);
+            store_->set(kKeyDone, doneValue(bad, "error:" + err));
+        }
+        return;
+    }
+    if (!reqFilter_.accept(r)) return;
+    handleRequest(r, true);
+}
+
 void Session::onPropChanged(const std::string& key) {
     if (key == kKeyFirstFrame) {
         if (store_->get(key) == "1") runSup(sup_.firstFrame(monoNow()));
     } else if (key == kKeyRequest) {
-        std::string v = store_->get(key);
-        // Anything but a numbered request starts Nano's numbers again (core/Requests.h
-        // RequestFilter), a value that is no request included.
-        if (v.empty()) {
-            reqFilter_.forget();
-            return;
-        }
-        Request r;
-        std::string err;
-        if (!parseRequest(v, &r, &err, &modules_.verbs())) {
-            reqFilter_.forget();
-            log("bad request '" + v + "': " + err);
-            Request bad;
-            size_t colon = v.find(':');
-            if (colon != std::string::npos && colon > 0 && v.find_first_not_of("0123456789") == colon) {
-                bad.seq = v.substr(0, colon);
-                store_->set(kKeyDone, doneValue(bad, "error:" + err));
-            }
-            return;
-        }
-        if (!reqFilter_.accept(r)) return;
-        handleRequest(r, true);
+        const std::string v = store_->get(key);
+        const std::vector<std::string> asked = newRequests(v, lastRequest_);
+        lastRequest_ = lastRequest(v);
+        // Said before they are carried out: a sleep or a mount takes seconds, and what Nano asks
+        // meanwhile is to wait behind nothing that was read.
+        const std::string taken = takenValue(v);
+        if (store_->get(kKeyTaken) != taken) store_->set(kKeyTaken, taken);
+        if (v.empty()) reqFilter_.forget();
+        for (const std::string& one : asked) takeRequest(one);
     } else if (key == kKeyPowerctl) {
         Request r;
         if (parsePowerctl(store_->get(key), &r)) handleRequest(r, false);
@@ -2281,10 +2396,18 @@ void Session::onPropChanged(const std::string& key) {
         if (!store_->get(key).empty()) runSup(sup_.scrapeRequested(monoNow()));
     } else if (key == kKeyAudioCard || key == kKeyAudioHeadphones) {
         followVolumeOutput(true);   // AUDIO-BT: the level of the output that plays now, on its mixer
+    } else if (key == kKeyBtAudio) {
+        // AUDIO-BT: thimsy-btaudio writes "1" again when another sink takes the sound, a new one or the
+        // one left when one of two goes. The card stays the same, and that sink's mixer has a level of
+        // its own until this one is set on it.
+        if (store_->get(key) == "1" && volumeOutputNow() == VolumeOutput::Bluetooth) {
+            followVolumeOutput(false);
+            applyVolume();
+        }
     }
-    // The modules watching it (a value change only; core/Module.h). The request and done keys are
-    // the session's own and are not offered.
-    if (key != kKeyRequest && key != kKeyDone) modules_.keyChanged(key);
+    // The modules watching it (a value change only; core/Module.h). The request, taken and done
+    // keys are the session's own and are not offered.
+    if (key != kKeyRequest && key != kKeyDone && key != kKeyTaken) modules_.keyChanged(key);
 }
 
 void Session::drainUevents() {
@@ -2355,13 +2478,14 @@ void Session::reap() {
             }
             case Role::Padd:
                 log("thimsy-padd exited (" + how + ")");
+                if (pid == paddPid_) paddPid_ = 0;
                 runSup(sup_.paddExited(now));
                 break;
             case Role::Scrape:
                 log("scraper exited (" + how + ")");
                 store_->set(kKeyScrapeSvc, "stopped");
                 sup_.scrapeExited();
-                finishDozeIfFree();   // a sleep was waiting for it (SleepPlan.h's doze)
+                dozeReasonsChanged();   // a sleep was waiting for it (SleepPlan.h's doze)
                 break;
             case Role::Fsck: {
                 auto f = fsckPids_.find(c.job);
@@ -2386,6 +2510,9 @@ void Session::reap() {
                 store_->set(kKeyDeferredDone, "1");
                 break;
             case Role::Tool:
+                if (pid != shutdownToolPid_) break;
+                shutdownToolPid_ = 0;
+                if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) askInitToEnd(how);
                 break;
             case Role::Module: {
                 auto f = moduleExits_.find(pid);
@@ -2441,7 +2568,7 @@ void Session::tick() {
     runPowerWatch(now);
     runSup(sup_.onTick(now));
     if (shutdownWaiting_ && now >= shutdownPollAt_) {
-        if (gamePgid() <= 0 && !closeWaitsForLaunch_ && !modules_.stillClosing()) {
+        if (gamePgid() <= 0 && !modules_.launchOpen()) {
             log("the game has ended: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {
@@ -2450,6 +2577,10 @@ void Session::tick() {
         } else {
             shutdownPollAt_ = now + 100;
         }
+    }
+    if (dozeCheck_) {
+        dozeCheck_ = false;
+        finishDozeIfFree();
     }
     if (sleepAgain_ && !sleeping_) {
         sleepAgain_ = false;
@@ -2480,7 +2611,7 @@ int Session::loop() {
         deadline = earliest(deadline, inputNodes_.nextDeadline());
         deadline = earliest(deadline, modules_.nextDeadline());
         deadline = earliest(deadline, earliest(powerWatch_.nextDeadline(), shutdownPollAt_));
-        if (sleepAgain_) deadline = now;
+        if (sleepAgain_ || dozeCheck_) deadline = now;
         int timeout = deadline == kNever ? 60000 : static_cast<int>(std::max<Ms>(0, std::min<Ms>(deadline - now, 60000)));
         struct epoll_event evs[16];
         int n = epoll_wait(epfd_, evs, 16, timeout);
@@ -2505,6 +2636,9 @@ int Session::loop() {
                         delFd(fd);
                         evdevFds_.erase(fd);
                         evdev_.close(fd);
+                        // A device back under the same node name was passed over while the old one
+                        // was still open here.
+                        registerEvdev();
                     }
                     for (const KeyEvent& ev : list) {
                         KeyContext ctx;
@@ -2530,6 +2664,7 @@ int Session::loop() {
                     delFd(paddPidfd_);
                     close(paddPidfd_);
                     paddPidfd_ = -1;
+                    paddPid_ = 0;
                     log("thimsy-padd (started by S02padd) exited");
                     runSup(sup_.paddExited(monoNow()));
                     break;

@@ -21,19 +21,6 @@ TEST(Protocol, MacsAndPaths) {
     EXPECT_EQ(macOfPath("/org/bluez/hci0/dev_AA_BB"), "");
 }
 
-// Review round 2 (M10): the path was built with "/dev_" in upper case too ("/DEV_AA_..."), which is
-// no path of BlueZ's, so every pairing Nano asked for by address was answered "unknown device".
-TEST(Protocol, ADevicesPathFromItsAddress) {
-    EXPECT_EQ(devicePathOf("/org/bluez/hci0", "AA:BB:CC:DD:EE:0F"), "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_0F");
-    EXPECT_EQ(devicePathOf("/org/bluez/hci0", "aa:bb:cc:dd:ee:0f"), "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_0F");
-    EXPECT_EQ(devicePathOf("/org/bluez/hci1", "00:1a:7d:da:71:13"), "/org/bluez/hci1/dev_00_1A_7D_DA_71_13");
-    // The controller's own path is left as it is, and the path reads back as the address.
-    EXPECT_EQ(macOfPath(devicePathOf("/org/bluez/hci0", "aa:bb:cc:dd:ee:0f")), "AA:BB:CC:DD:EE:0F");
-    EXPECT_EQ(devicePathOf("/org/bluez/hci0", "AA:BB:CC:DD:EE"), "");
-    EXPECT_EQ(devicePathOf("/org/bluez/hci0", "AA-BB-CC-DD-EE-FF"), "");
-    EXPECT_EQ(devicePathOf("", "AA:BB:CC:DD:EE:FF"), "");
-}
-
 TEST(Protocol, Passkeys) {
     EXPECT_EQ(passkeyText(1234), "001234");
     EXPECT_EQ(passkeyText(999999), "999999");
@@ -127,4 +114,21 @@ TEST(Protocol, Errors) {
     EXPECT_EQ(seq, 12u);
     EXPECT_EQ(rest, "ok");
     EXPECT_FALSE(splitSeq("ok", &seq, &rest));
+}
+
+// The other ends write these names out themselves: Nano's wizard and its Linux Network, and
+// thimsy-session's BtSleep. A name that differs here would end every registration without a word.
+TEST(Protocol, TheKeysNanoAndTheSessionUse) {
+    EXPECT_STREQ(keys::kPairRequest, "sys.gammaos.bt.pair_request");
+    EXPECT_STREQ(keys::kPairReply, "sys.gammaos.bt.pair_reply");
+    EXPECT_STREQ(keys::kInboundOpen, "sys.gammaos.bt.inbound_open");
+    EXPECT_STREQ(keys::kInbound, "sys.gammaos.bt.inbound");
+    EXPECT_STREQ(keys::kPasskey, "sys.gammaos.bt.passkey");
+    EXPECT_STREQ(keys::kPkVariant, "sys.gammaos.bt.pk_variant");
+    EXPECT_STREQ(keys::kReady, "sys.thimsy.btagent.ready");
+    EXPECT_STREQ(keys::kPairCmd, "sys.thimsy.bt.pair_cmd");
+    EXPECT_STREQ(keys::kPairResult, "sys.thimsy.bt.pair_result");
+    EXPECT_STREQ(keys::kInboundReply, "sys.thimsy.bt.inbound_reply");
+    EXPECT_STREQ(keys::kResume, "sys.thimsy.bt.resume");
+    EXPECT_STREQ(keys::kPowerState, "sys.thimsy.power.state");
 }

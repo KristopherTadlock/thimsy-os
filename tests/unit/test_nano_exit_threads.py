@@ -58,8 +58,7 @@ class TestExitThreads(unittest.TestCase):
         return "\n".join(self.bodies[n] for n in sorted(seen))
 
     def test_the_sources_are_read(self) -> None:
-        self.assertGreaterEqual(len(self.members), 15)
-        self.assertIn("mPs3NetTestThread", self.members)
+        self.assertGreaterEqual(len(self.members), 10)
         self.assertIn("mEsdeDlThread", self.members)
 
     def test_every_thread_member_is_released(self) -> None:
@@ -67,21 +66,39 @@ class TestExitThreads(unittest.TestCase):
         left = [m for m in self.members if not re.search(r"\b%s\.(join|detach)\(\)" % m, text)]
         self.assertEqual(left, sorted(KNOWN))
 
-    def test_the_theme_download_is_released_with_its_siblings(self) -> None:
+    def test_the_theme_download_is_told_to_end_and_let_go_of(self) -> None:
         # Detached, not joined: a download can take minutes and the game is waiting.
-        body = self.bodies["~NanoMenu"]
-        for m in ("mPs3NetTestThread", "mEsdeDlThread"):
-            self.assertRegex(body, r"if \(%s\.joinable\(\)\)\s*%s\.detach\(\);" % (m, m))
+        self.assertIn("esdeDlStop();", self.bodies["~NanoMenu"])
+        body = self.bodies["esdeDlStop"]
+        self.assertIn("sEsdeDlRun.cancel = true;", body)
+        self.assertRegex(body, r"if \(mEsdeDlThread\.joinable\(\)\)\s*mEsdeDlThread\.detach\(\);")
+        self.assertNotIn(".join()", body)
+
+    def test_the_radio_scans_are_no_members(self) -> None:
+        # The Wi-Fi and Bluetooth scans and the connection test are detached where they start.
+        for m in ("mWifiScanThread", "mPs3NetTestThread", "mBtScanThread", "mBtDiscoveryThread"):
+            self.assertNotIn(m, self.members)
+
+    def test_the_net_poll_does_not_hold_up_a_game(self) -> None:
+        # Joined, and one look at Wi-Fi and Bluetooth can take seconds: told to end before anything else is
+        # waited for, and the Bluetooth list is read on the scan's thread.
+        end = self.bodies["~NanoMenu"]
+        self.assertLess(end.index("mNetPollExitRequested = true;"), end.index("mBios->closing"))
+        poll = self.bodies["netPollThreadFunc"]
+        self.assertNotIn("refreshBtList(", poll)
+        self.assertIn("startBtScanAsync();", poll)
+        self.assertRegex(poll, r"if \(mNetPollExitRequested\) break;")
 
     def test_a_scan_asked_for_by_two_threads_has_no_handle_to_share(self) -> None:
         # The render thread, the network poll and the connect workers all start these scans (CU-NANO-HEAP).
         # A std::thread member assigned by two of them at once ends the process or leaks a running thread;
-        # the flag's exchange lets one through, and its worker is detached at once.
+        # the flag's exchange (the scan's number, 0 = none) lets one through, and its worker is detached at once.
         for name, flag in (("startWifiScanAsync", "mWifiScanInProgress"), ("startBtScanAsync", "mBtScanInProgress"),
                            ("startBtDiscoveryAsync", "mBtDiscoveryInProgress")):
             body = self.bodies[name]
-            self.assertIn("if (%s.exchange(true)) return;" % flag, body)
-            self.assertRegex(body, r"std::thread\(\[this\]\(\) \{ \w+\(\); \}\)\.detach\(\);")
+            self.assertRegex(body, r"int idle = 0;\s*const int run = nextRun\(\);\s*"
+                                   r"if \(!%s\.compare_exchange_strong\(idle, run\)\) return;" % flag)
+            self.assertRegex(body, r"std::thread\(\[this, run\]\(\) \{ \w+\(run\); \}\)\.detach\(\);")
 
     def test_the_theme_download_never_touches_the_menu(self) -> None:
         # Let go of, it goes on past ~NanoMenu: its lambdas hold the shared state (EsdeDlShared) and

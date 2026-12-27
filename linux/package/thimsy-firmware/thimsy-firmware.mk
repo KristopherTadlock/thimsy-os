@@ -23,6 +23,10 @@
 # carries the overlay's bytes, as ROCKNIX's cp -L did. The regulatory database
 # is Buildroot's wireless-regdb (hw-<family>.fragment), built into the kernel.
 #
+# build.sh builds a package again when a path of ours its recipe names has
+# changed (tools/tree_changes.py), so the plan's file is named here in full:
+# $(BR2_EXTERNAL_THIMSY_PATH)/tools/thimsy-import/thimsy_import/fwinstall.py
+#
 # A card the installer writes later carries the device's own list on its info
 # FAT, which the kernel reads first (DEVICE-CATALOG.md 6.1, 6.2); these files
 # stay the fallback. Licences: recorded per file in firmware.json, never used

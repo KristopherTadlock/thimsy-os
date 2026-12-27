@@ -18,14 +18,17 @@
 //
 // Both services require user-supplied credentials (a ScreenScraper developer
 // account, or a TheGamesDB API key); the engine reports a clear error when they
-// are missing. The caller (NanoMenuScraper.cpp) runs scrapeRom() on worker
-// threads and consumes the written files on the render thread.
+// are missing. The scrape service (NanoScrapeWorker.cpp) runs scrapeRom() on its
+// threads: TheGamesDB games on one thread only, ScreenScraper's on as many as the
+// account allows. The homes only queue games and read what it wrote.
 
 #ifndef GAMMAOS_NANO_SCRAPER_H
 #define GAMMAOS_NANO_SCRAPER_H
 
+#include <cstring>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace android {
@@ -83,12 +86,14 @@ extern const int kExtraMediaCount;
 
 // One extra medium to fetch for a game: the kExtraMedia index and the destination path without its
 // extension (the service's file format picks it). scrapeRom sets offered, with the url and format,
-// when the service has the medium; fetchExtraMedia sets written when the file is saved.
+// when the service has the medium, and the others it has to try in turn when that one is not there;
+// fetchExtraMedia sets written when the file is saved.
 struct ExtraMediaJob {
     int type = 0;
     std::string stem;
     bool offered = false;
     std::string url, ext;
+    std::vector<std::pair<std::string, std::string>> others;   // url and format
     std::string written;
     bool offline = false;       // its download failed because the device has no connection
 };
@@ -102,6 +107,8 @@ struct ScrapeOutcome {
     bool unanswered = false;    // the lookup (networkFail too) or a picture's download got no answer
     bool offline = false;       // unanswered: because the device has no connection (noConnection)
     bool credMissing = false;   // required credentials are not configured
+    bool refused = false;       // the service takes no request from this account now (error says why)
+    int later = 0;              // 1 cover, 2 fan art: the service has it, but it could not be fetched or saved now
     std::string title;          // matched game title (best effort)
     std::string boxFile;        // written cover path, or empty
     std::string fanFile;        // written fanart path, or empty
@@ -136,14 +143,14 @@ struct ArtDest {
 // ("" = none, or keep is off).
 std::string existingArt(const std::string& to, bool keep);
 
-// /storage/<volume> or /mnt/media_rw/<volume>: never made by a mkdir (with the card out that would
-// put a folder where the card mounts).
+// /storage/<volume>, /mnt/media_rw/<volume> or a network share's /mnt/shares/<name>: never made by a mkdir
+// (with the card out or the share away that would put a folder where it mounts).
 inline bool isVolumeRoot(const std::string& p) {
-    for (const char* pre : {"/storage/", "/mnt/media_rw/"}) {
+    for (const char* pre : {"/storage/", "/mnt/media_rw/", "/mnt/shares/"}) {
         const size_t n = strlen(pre);
-        if (p.compare(0, n, pre) == 0 && p.find('/', n) == std::string::npos) return true;
+        if (p + "/" == pre || (p.compare(0, n, pre) == 0 && p.find('/', n) == std::string::npos)) return true;
     }
-    return p == "/storage" || p == "/mnt/media_rw";
+    return false;
 }
 ScrapeOutcome scrapeRom(Engine engine, const Credentials& cred,
                         const std::string& romPath, const std::string& displayName,

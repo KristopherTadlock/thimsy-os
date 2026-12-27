@@ -88,13 +88,35 @@ bool staleLocalKey(const std::string& pkg, const std::string& rel, const std::st
 
 // A file's state on one side: -1 when it is not there, else its modification time and size in one number.
 // haveBase: both sides as the last sync left them (none: never synced on this card, when the card's
-// copy wins, or with preferApp this device's).
+// copy wins, or with preferApp this device's). A file deleted on the card is deleted in the app
+// (DeleteApp) only while the app's copy is as synced; one changed since goes back to the card (ToCard).
 enum class Act { None, ToApp, ToCard, DeleteApp, DeleteCard };
+// That number, never negative (only a file that is not there is): the sum in 64 bits without its top bit.
+// Builds before kept the top bit, which a time from February 2017 to July 2026 sets (a clock that was
+// wrong, files copied with their times): such a file counted as not there. baseLoad reads theirs the same.
+inline int64_t fileStamp(int64_t sec, int64_t nsec, int64_t size) {
+    return (int64_t)((((uint64_t)sec * 1000000000ULL + (uint64_t)nsec) * 31 + (uint64_t)size) & (uint64_t)INT64_MAX);
+}
+// A settings file no emulator leaves empty (XML, JSON, INI, YAML): an empty copy is one a write or a card
+// lost, and never goes into an app.
+bool neverEmpty(const std::string& path);
+// An Android preferences file (shared_prefs/*.xml) without its end, cut short by a write or a card: Android
+// reads it as no settings at all, so it never goes into an app either. rel: below the app's data folder.
+bool prefsCutShort(const std::string& rel, const std::string& text);
+// A settings file (rel: below the app's data folder) its emulator could not read: empty (neverEmpty), an
+// Android preferences file without its end (prefsCutShort) or with a slip from an edit on a PC (a quote, a
+// '>' or a '/' missing, a bare '&', a number or a true/false that is none, an element Android does not
+// write there), or a .json file that is not one whole object or list (cut short, a ',' missing). Android,
+// Joey64, hakuX and WatermelonDS start with the defaults then, and the next save would go over the card's
+// copy too. So a card copy like that stays on the card and out of the app (cardRefused).
+// Of an .ini, .yml or other file only an empty one can be told.
+bool settingsBroken(const std::string& rel, const std::string& text);
 Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_t card, bool preferApp = false);
 
 // What the last sync left, per card, emulator and file ("<card>\x1f<emu>\x1f<rel>"): the app side's
 // state, the card side's, and the card copy's contents hash (0: not known), which tells a card file
-// whose time alone moved (a FAT card's times are local time) from one that was edited.
+// whose time alone moved (a FAT card's times are local time) from one that was edited. The hash is of the
+// text without its local keys (dropLocalKeys); builds before took it with them.
 struct State {
     int64_t app = -1, card = -1;
     uint64_t hash = 0;
@@ -104,8 +126,25 @@ struct State {
 using Base = std::map<std::string, State>;
 std::string baseKey(const std::string& cardId, const std::string& emu, const std::string& rel);
 std::string baseSave(const Base& b);
-Base baseLoad(const std::string& text);
+Base baseLoad(const std::string& text);   // without the lines that are not whole: those files count as never synced
 uint64_t hash(const std::string& data);   // never 0
+
+// The card's copy, read: with the contents last synced it is unchanged, whatever its time says.
+void cardContents(State* s, int64_t card, const std::string& text);
+// The app's copy, read: with the contents last synced it is unchanged, whatever its time says (an emulator
+// that saves its settings as they were). Asked before decide when the card's copy was deleted. Where the
+// app's copy was never the card's word for word (this card's id in it, a folder setting of the app's own),
+// one saved again reads as changed: it is kept, the safe side.
+void appContents(State* s, int64_t app, const std::string& text);
+// The card's copy was refused (settingsBroken). Its record keeps the app's state and the hash of what was
+// last synced, and says the card has no copy (card -1; no other record of a file has a hash then). So the
+// contents last synced, put back, are unchanged and do not go over what the emulator changed since, and
+// a mended file is an edit on the card. Without a record that counts (haveBase) none is left.
+void cardRefused(Base* b, const std::string& key, bool haveBase);
+// Whether a file's record counts with the card's copy as it is now (card: its state). Not when the refused
+// copy was deleted: the app's then goes to the card, rather than being deleted too. Nor a blank one (State{}):
+// a file still to be filled again on a side that was found empty, as never synced, but known to be the user's.
+bool recordCounts(const State& s, int64_t card);
 
 // A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the
 // Cube names its card: 00000000-0000-0000-0000-000000000001).
@@ -150,13 +189,15 @@ std::string mergeById(const std::string& card, const std::string& app, bool* rep
 // the card's copy.
 bool keepsAppEntries(const Item& it, bool haveBase, int64_t baseApp, int64_t app, bool fromOtherCard);
 
-// Whether t is one JSON list (spaces and a BOM around it aside). WatermelonDS reads anything else
-// in layouts.json as no layouts at all, and its next save writes only what is new.
+// Whether t is one JSON list of objects, every entry whole (spaces and a BOM around it aside).
+// WatermelonDS reads anything else in layouts.json as no layouts at all, and its next save writes only
+// what is new.
 bool isJsonList(const std::string& t);
 
 // For a file merged by id, a card copy (card) that is not a JSON list (empty, cut short, broken on
 // a PC) never goes into the app over a copy that is one (app): the app's goes to the card instead,
-// and the card's is kept beside it as <file>.bak. Else WatermelonDS would lose every layout.
+// and the card's is kept beside it as <file>.bak. Else WatermelonDS would lose every layout. While the
+// app has no list either, neither copy is touched and the file counts as never synced.
 bool cardListBroken(const Item& it, const std::string& card, const std::string& app);
 
 // The files of a folder an app filled from its own package in one go (RetroArch's controller

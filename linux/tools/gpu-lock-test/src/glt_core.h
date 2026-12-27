@@ -63,7 +63,7 @@ void glt_centre_note(uint8_t r, uint8_t g, uint8_t b, int tag, char* out, size_t
 
 /* PROBE: one draw per frame into a GLT_PROBE_SIZE square, its loop bound doubling from
  * GLT_PROBE_FIRST to 2^31 - 1, each one waited on and read back. */
-typedef enum { GLT_PROBE_NEXT, GLT_PROBE_STOPPED, GLT_PROBE_ALL_RAN } glt_probe_verdict;
+typedef enum { GLT_PROBE_NEXT, GLT_PROBE_STOPPED, GLT_PROBE_ALL_RAN, GLT_PROBE_NO_ANSWER } glt_probe_verdict;
 
 typedef struct {
     int n;                /* the next draw's loop bound */
@@ -74,11 +74,13 @@ typedef struct {
 
 void glt_probe_init(glt_probe* p);
 /* The draw of P->n took MS and wrote WRITTEN of TOTAL pixels; RESET is the context's reset status
- * (0: none). LOG gets the line to log for this draw. A draw that wrote fewer pixels, or a reset,
- * stops the probe (it was cut short); a complete draw much quicker than the rate predicts is only
- * noted (the GPU clock may have risen). */
-glt_probe_verdict glt_probe_draw(glt_probe* p, double ms, int written, int total, unsigned reset, char* log,
-                                 size_t log_len);
+ * (0: none) and ERROR the GL error of the draw or its readback (0: none). LOG gets the line to log
+ * for this draw. A draw that wrote fewer pixels, or a reset, stops the probe (it was cut short); fewer
+ * pixels with a GL error and no reset stop it with no answer, as the draw or the readback may have been
+ * refused; a complete draw much quicker than the rate predicts is only noted (the GPU clock may have
+ * risen). */
+glt_probe_verdict glt_probe_draw(glt_probe* p, double ms, int written, int total, unsigned reset, unsigned error,
+                                 char* log, size_t log_len);
 /* The line for a draw still running after MS (PROBE_LOCK_MS or more: a real lock). */
 void glt_probe_lock_note(const glt_probe* p, double ms, char* out, size_t len);
 

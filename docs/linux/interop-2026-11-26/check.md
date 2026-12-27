@@ -1,6 +1,6 @@
 > **Superseded where it differs (2026-11-27).** This is a raw report, a snapshot of 2026-11-26. `docs/linux/DECISIONS.md` OA-46 to OA-54 replaced its model: settings and picks are per device, saves, states and BIOS are shared on the card apart per core, and there is no `<emu>/linux/`, `retroarch/linux/` or `systems.linux.json`. The current contract is `LIBRARY-FORMAT.md`.
 
-OA-8 adversarial check of the interop contract and gap list (read-only; nothing edited, built or run). Repo: C:/Users/krist/code/thimsy-os-linux. "(inf)" marks inference. In this report, file:line is `nano/` unless another path is given.
+OA-8 adversarial check of the interop contract and gap list (read-only; nothing edited, built or run). Repo: thimsy-os-linux. "(inf)" marks inference. In this report, file:line is `nano/` unless another path is given.
 
 ## 1. Spot-checks (18 claims)
 
@@ -156,15 +156,15 @@ OA-8 adversarial check of the interop contract and gap list (read-only; nothing 
 - **T3:** exFAT serial `0000-0000`; leftover `*.nanotmp` and `.tmp.<pid>` files after a kill; RetroArch screenshots beside ROMs not listed as games.
 
 Key files:
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoEsdeStore.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoMenuScraper.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoMenuXmb.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoMenuPS3EmuCatalog.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoEmuSync.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoBiosWorker.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoScraper.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/Launcher.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/Volumes.cpp
-- C:/Users/krist/code/thimsy-os-linux/linux/src/thimsy-session/src/core/VolumePolicy.cpp
-- C:/Users/krist/code/thimsy-os-linux/linux/board/common/rootfs-overlay/etc/init.d/S00base
-- C:/Users/krist/code/thimsy-os-linux/nano/test/fixtures/retroarch/retroarch_shipped.cfg
+- nano/NanoEsdeStore.cpp
+- nano/NanoMenuScraper.cpp
+- nano/NanoMenuXmb.cpp
+- nano/NanoMenuPS3EmuCatalog.cpp
+- nano/NanoEmuSync.cpp
+- nano/NanoBiosWorker.cpp
+- nano/NanoScraper.cpp
+- nano/platform/linux/Launcher.cpp
+- nano/platform/linux/Volumes.cpp
+- linux/src/thimsy-session/src/core/VolumePolicy.cpp
+- linux/board/common/rootfs-overlay/etc/init.d/S00base
+- nano/test/fixtures/retroarch/retroarch_shipped.cfg

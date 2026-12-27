@@ -27,7 +27,7 @@ const char* const kShown[] = {
     // libthimsy-shade's store (ts_store_key_kept) and the plane hook's refresh rate.
     "persist.gammaos.shader.", "sys.thimsy.shader.", "persist.gammaos.bfi.enable", "persist.gammaos.bfi.mode",
     "persist.gammaos.bfi.black_floor", "persist.gammaos.refresh.lock", "persist.gammaos.refresh.rate",
-    "sys.gammaos.nano.launch_app", "sys.gammaos.nano.app_launched",
+    "sys.thimsy.game.package", "sys.gammaos.nano.app_launched",
     // libthimsy-audioroute (the card, Bluetooth) and thimsy-eq (EqProps.h).
     "sys.thimsy.audio.card", "sys.thimsy.audio.a2dp", "sys.thimsy.audio.headphones",
 };

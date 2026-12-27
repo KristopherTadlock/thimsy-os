@@ -22,8 +22,9 @@ slide, fade dims through black, instant/other themes cut unchanged, rapid enter/
 `NanoEsdeTheme` parses every `<transitions name="...">` profile (per-view-change animation:
 `systemToSystem` / `systemToGamelist` / `gamelistToGamelist` / `gamelistToSystem`, each `instant` /
 `slide` / `fade`) into `Capabilities::transitions`, and `Theme::load()` resolves the active profile
-exactly like ES-DE's `ThemeData::setThemeTransitions` under the default `ThemeTransitions=automatic`:
-the **first declared profile** (INSTANT when the theme declares none). The resolved enter/leave
+like ES-DE's `ThemeData::setThemeTransitions` under the default `ThemeTransitions=automatic`: the
+profile the active variant names (`<transitions>name</transitions>` in its block), else the **first
+declared profile** (INSTANT when the theme declares none). The resolved enter/leave
 animations are exposed as `Theme::xsSystemToGamelist()` and `Theme::xsGamelistToSystem()` and logged
 on the `esde: loaded` line (`xsSysToGl=` / `xsGlToSys=`).
 
@@ -31,9 +32,8 @@ Resolution is verified against the ES-DE source for the bundled themes: slate an
 `slide`, while adroit / carbon / art-book-next / modern / gameos / catppuccin resolve to `instant`
 (so nano's current cut already matches those six; only the slide themes diverge).
 
-Not yet modelled (follow-ups, all rare): `ThemeTransitions` set to an explicit profile name or
-`builtin-slide` / `builtin-fade`, and a variant-defined transition override
-(`sVariantDefinedTransitions`). The renderer should also read an optional
+Not yet modelled (a follow-up, rare): `ThemeTransitions` set to an explicit profile name or
+`builtin-slide` / `builtin-fade`. The renderer should also read an optional
 `persist.gammaos.nano.esde.transition` override (`automatic` / `instant` / `slide` / `fade`).
 
 ## The ES-DE model (reverse-engineered from es-app/src/views/ViewController.cpp)

@@ -5,10 +5,11 @@ logo) in white on the boot screen's background, Nano's "Midnight" #1a1a2e
 
   python3 tool/make_icons.py        (from installer/app)
 
-Writes the macOS AppIcon set, windows/runner/resources/app_icon.ico and
-linux/runner/resources/app_icon.png. Standard library only: the logo is one
-even-odd path of straight lines, drawn here with 16x16 supersampling and
-rendered separately at every size (small sizes are not scaled-down copies).
+Writes the macOS AppIcon set, windows/runner/resources/app_icon.ico,
+linux/runner/resources/app_icon.png and Android's ic_launcher.png. Standard
+library only: the logo is one even-odd path of straight lines, drawn here with
+16x16 supersampling and rendered separately at every size (small sizes are not
+scaled-down copies).
 """
 import os
 import re
@@ -136,6 +137,18 @@ def ico(images):
     return head + dirs + data
 
 
+def full(polys, size):
+    """The fuller tile Windows, Linux and Android use, as a PNG."""
+    return png(size, render(polys, size, 0.94, 0.2, 0.74))
+
+
+def android(polys):
+    for density, s in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)):
+        out = os.path.join(APP, f"android/app/src/main/res/mipmap-{density}/ic_launcher.png")
+        open(out, "wb").write(full(polys, s))
+        print("Android", density, file=sys.stderr)
+
+
 def main():
     polys = load_polygons(os.path.join(HERE, "thimsy.svg"))
     # macOS: Apple's grid, an 824 px tile in 1024 with a ~185 px corner.
@@ -143,14 +156,13 @@ def main():
     for s in (16, 32, 64, 128, 256, 512, 1024):
         open(os.path.join(mac, f"app_icon_{s}.png"), "wb").write(png(s, render(polys, s, 824 / 1024, 0.225, 0.72)))
         print("macOS", s, file=sys.stderr)
-    # Windows and Linux: a fuller tile.
-    full = lambda s: render(polys, s, 0.94, 0.2, 0.74)
-    images = [(s, png(s, full(s))) for s in (16, 24, 32, 48, 64, 128, 256)]
+    images = [(s, full(polys, s)) for s in (16, 24, 32, 48, 64, 128, 256)]
     open(os.path.join(APP, "windows/runner/resources/app_icon.ico"), "wb").write(ico(images))
     print("Windows ico", file=sys.stderr)
     os.makedirs(os.path.join(APP, "linux/runner/resources"), exist_ok=True)
-    open(os.path.join(APP, "linux/runner/resources/app_icon.png"), "wb").write(png(256, full(256)))
+    open(os.path.join(APP, "linux/runner/resources/app_icon.png"), "wb").write(full(polys, 256))
     print("Linux png", file=sys.stderr)
+    android(polys)
 
 
 if __name__ == "__main__":

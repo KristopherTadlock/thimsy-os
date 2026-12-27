@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoJson.h"
 #include "NanoOwnedFiles.h"
 #include "NanoTriggerPins.h"
 #include "nano_test_fs.h"
@@ -207,12 +208,29 @@ TEST(TriggerPinsRetroArch, LineEndsAndTheLastLineAreKept) {
     EXPECT_EQ(std::string("input_load_state_btn = \"nul\"\r\ninput_load_state_axis = \"+6\"\r\n"), crlf);
 }
 
-TEST(TriggerPinsRetroArch, TheConfigFolder) {
-    EXPECT_EQ(std::string("/storage/00000000-0000-0000-0000-000000000001/emulator_config/retroarch/config"),
-              trigpins::retroarchConfigDir("a = \"1\"\nrgui_config_directory = "
-                                           "\"/storage/00000000-0000-0000-0000-000000000001/emulator_config/retroarch/config\"\n"));
-    EXPECT_EQ(std::string(), trigpins::retroarchConfigDir("rgui_config_directory = \"default\"\n"));
-    EXPECT_EQ(std::string(), trigpins::retroarchConfigDir("video_driver = \"vulkan\"\n"));
+TEST(TriggerPinsRetroArch, AHandEditedConfigIsReadAsRetroArchReadsIt) {
+    // Indented, without quotes, a note after the value; a comment is no setting. Of two lines with one key
+    // the first counts: the later save_state line is dead, and moving it would put Save State on R2.
+    std::string t =
+        "  input_player1_l2_btn = 104\n"
+        "input_player1_a_btn = \"105\" # firm pull\n"
+        "# input_player1_r2_btn = \"105\"\n"
+        "input_save_state_btn = \"99\"\n"
+        "input_save_state_btn = \"105\"\n"
+        "input_load_state_btn = \"104\"\n"
+        "input_load_state_axis = \"nul\"\n"
+        "input_load_state_axis = \"+9\"\n";
+    EXPECT_TRUE(trigpins::retroarchPins(&t));
+    EXPECT_EQ(std::string("  input_player1_l2_btn = \"nul\"\n"
+                          "input_player1_a_btn = \"nul\" # firm pull\n"
+                          "input_player1_a_axis = \"+7\"\n"
+                          "# input_player1_r2_btn = \"105\"\n"
+                          "input_save_state_btn = \"99\"\n"
+                          "input_save_state_btn = \"105\"\n"
+                          "input_load_state_btn = \"nul\"\n"
+                          "input_load_state_axis = \"+6\"\n"
+                          "input_load_state_axis = \"+9\"\n"), t);
+    EXPECT_FALSE(trigpins::retroarchPins(&t));
 }
 
 // ---- Dolphin ----
@@ -484,6 +502,12 @@ TEST(TriggerPinsSeedless, LAndROnTheTriggerKeysAreCleared) {
     EXPECT_EQ(1u, left.size());
 }
 
+TEST(TriggerPinsSeedless, ACommentIsNoEntry) {
+    std::string t = "<map>\n    <!-- <int name=\"k_8\" value=\"104\" /> -->\n    <int name=\"k_8\" value=\"104\" />\n</map>\n";
+    EXPECT_TRUE(trigpins::seedlessPins(&t, nullptr));
+    EXPECT_EQ(std::string("<map>\n    <!-- <int name=\"k_8\" value=\"104\" /> -->\n    <int name=\"k_8\" value=\"-1\" />\n</map>\n"), t);
+}
+
 // ---- YabaSanshiro 2 ----
 
 TEST(TriggerPinsYaba, KeyCodesBecomeTheAxisCodes) {
@@ -547,7 +571,7 @@ TEST(TriggerPinsRun, OnceForEachEmulatorThenNever) {
     EXPECT_EQ(10u, r.changed.size());
     for (const std::string& id : {trigpins::retroarchStepId(t / "ra/files/retroarch.cfg"),
                                   trigpins::retroarchStepId(t / "card/retroarch/retroarch.cfg"),
-                                  std::string(trigpins::kDolphinId), std::string(trigpins::kPpssppId),
+                                  trigpins::dolphinStepId(t / "dolphin/Config"), std::string(trigpins::kPpssppId),
                                   std::string(trigpins::kSeedlessId), std::string(trigpins::kYabaId)})
         EXPECT_TRUE(nanoowned::migrationDone(p.sidecar, id)) << id;
     EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kRetroArchId));   // only per config
@@ -627,8 +651,9 @@ TEST(TriggerPinsRun, NothingMovesWhileThePadHasItsTriggerKeys) {
     EXPECT_EQ(std::string("<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"), slurp(t / "seedless/keymap.xml"));
     EXPECT_EQ(std::string("{\"BUTTON_LEFT_TRIGGER\":104}"), slurp(t / "yaba/keymap_v2.json"));
     EXPECT_EQ(std::string(kAzaharAutoMapped), slurp(t / "azahar/prefs.xml"));
-    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::retroarchStepId(t / "ra/files/retroarch.cfg")));
-    for (const char* id : {trigpins::kDolphinId, trigpins::kPpssppId, trigpins::kSeedlessId, trigpins::kYabaId})
+    for (const std::string& id : {trigpins::retroarchStepId(t / "ra/files/retroarch.cfg"),
+                                  trigpins::dolphinStepId(t / "dolphin/Config"), std::string(trigpins::kPpssppId),
+                                  std::string(trigpins::kSeedlessId), std::string(trigpins::kYabaId)})
         EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, id)) << id;
     // The pad made analog-only later (the default identity again): the steps run then.
     p.padAnalogOnly = true;
@@ -679,7 +704,7 @@ TEST(TriggerPinsRun, NoFileYetOrOneThatCannotBeWrittenIsTriedAgain) {
     EXPECT_TRUE(r.retroarch == trigpins::Ran::kNoFile);
     EXPECT_TRUE(r.dolphin == trigpins::Ran::kNoFile);
     EXPECT_TRUE(r.azahar == trigpins::Ran::kNoFile);
-    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kDolphinId));
+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::dolphinStepId(t / "dolphin/Config")));
     // A link in a settings file's place is never followed: not recorded, so tried again.
     put(t / "elsewhere.ini", kGcPad);
     put(t / "dolphin/Config/x", "");
@@ -687,7 +712,7 @@ TEST(TriggerPinsRun, NoFileYetOrOneThatCannotBeWrittenIsTriedAgain) {
     r = trigpins::run(p);
     EXPECT_TRUE(r.dolphin == trigpins::Ran::kFailed);
     EXPECT_EQ(kGcPad, slurp(t / "elsewhere.ini"));
-    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kDolphinId));
+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::dolphinStepId(t / "dolphin/Config")));
     // With nothing to change, a file that is there records the step (a fresh install's payload).
     put(t / "PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-4034\n");
     r = trigpins::run(p);
@@ -766,12 +791,121 @@ TEST(TriggerPinsRun, ARecordedStepReadsNothing) {
     EXPECT_EQ(0u, r.looked);
 }
 
-TEST(TriggerPinsSeedless, AnalogTriggersSwitchedOff) {
-    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff(""));
-    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n</map>\n"));
-    EXPECT_TRUE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n</map>\n"));
-    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"x_AnalogTriggers\" value=\"false\" />\n</map>\n"));
-    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"_Other\" value=\"false\" />\n</map>\n"));
+// The overrides are in a folder on a card, the config that names it is internal, and the first provisioning
+// came before the card was mounted: the config is done, the step is not recorded, so the overrides follow.
+TEST(TriggerPinsRun, OverridesOnACardThatIsOutAreWaitedFor) {
+    nanotest::TempDir t("trigpins");
+    trigpins::Places p = places(t);
+    p.raConfigs = {t / "ra/files/retroarch.cfg"};
+    const std::string id = trigpins::retroarchStepId(p.raConfigs[0]);
+    const std::string away = "rgui_config_directory = \"/storage/THIMSY-NO-CARD/retroarch/config\"\n";
+    put(p.raConfigs[0], kRaOwner + away);
+    trigpins::Result r = trigpins::run(p);
+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kFailed);
+    EXPECT_EQ(kRaOwnerAfter + away, slurp(p.raConfigs[0]));
+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, id));
+    r = trigpins::run(p);   // still out: looked at again, nothing written
+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kFailed);
+    EXPECT_TRUE(r.changed.empty());
+    // There (a folder the test can make stands in for the card's): the overrides are done and it is recorded.
+    put(p.raConfigs[0], kRaOwnerAfter + ("rgui_config_directory = \"" + (t / "card/config") + "\"\n"));
+    put(t / "card/config/mGBA/mGBA.cfg", "input_player1_l2_btn = \"104\"\n");
+    r = trigpins::run(p);
+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kDone);
+    EXPECT_EQ(std::string("input_player1_l2_btn = \"nul\"\n"), slurp(t / "card/config/mGBA/mGBA.cfg"));
+    EXPECT_TRUE(nanoowned::migrationDone(p.sidecar, id));
+    // A folder that is simply not there (nobody made an override yet) is no reason to wait.
+    nanotest::TempDir u("trigpins");
+    trigpins::Places q = places(u);
+    q.raConfigs = {u / "ra/files/retroarch.cfg"};
+    put(q.raConfigs[0], kRaOwner);
+    EXPECT_TRUE(trigpins::run(q).retroarch == trigpins::Ran::kDone);
+}
+
+// Move Emulator Files puts Dolphin's Config folder on the card; the old dolphin-emu/Config stays internal. With
+// the card out only the old one is there: the card's is done once it is back.
+TEST(TriggerPinsRun, EachDolphinFolderHasItsOwnStep) {
+    nanotest::TempDir t("trigpins");
+    trigpins::Places p = places(t);
+    p.dolphinConfigDirs = {t / "card/dolphin/Config", t / "dolphin-emu/Config"};
+    put(t / "dolphin-emu/Config/GCPadNew.ini", kGcPad);
+    trigpins::Result r = trigpins::run(p);
+    EXPECT_TRUE(r.dolphin == trigpins::Ran::kDone);
+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::dolphinStepId(p.dolphinConfigDirs[0])));
+    put(t / "card/dolphin/Config/GCPadNew.ini", kGcPad);
+    r = trigpins::run(p);
+    EXPECT_TRUE(r.dolphin == trigpins::Ran::kDone);
+    EXPECT_NE(std::string::npos, slurp(t / "card/dolphin/Config/GCPadNew.ini").find("Triggers/L = `Axis 17+`\n"));
+    EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kAlreadyDone);
+}
+
+// The one step for all folders of test 57 and before, and of test 58: a folder it did not see (the card out)
+// or whose files still named the old pad is under the same record, so every folder is done once more.
+TEST(TriggerPinsRun, DolphinsStepForAllFoldersIsDoneOnceMoreForEach) {
+    for (const char* recorded : {"xbox_triggers_dolphin", "xbox_triggers_dolphin_v2"}) {
+        SCOPED_TRACE(recorded);
+        nanotest::TempDir t("trigpins");
+        const trigpins::Places p = places(t);
+        const std::string file = t / "dolphin/Config/GCPadNew.ini";
+        put(file, kGcPad);
+        ASSERT_TRUE(nanoowned::recordMigration(p.sidecar, recorded, {}));
+        EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kDone);
+        EXPECT_NE(std::string::npos, slurp(file).find("Triggers/L = `Axis 17+`\n"));
+        put(file, kGcPad);   // put back by the player since: theirs
+        EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kAlreadyDone);
+        EXPECT_EQ(kGcPad, slurp(file));
+    }
+}
+
+// The pad's new name could not be written into Dolphin's files yet (slots56, a full card): the pins would not
+// be found by it, so the folder waits for the rename instead of being recorded.
+TEST(TriggerPinsRun, DolphinWaitsForThePadsNewName) {
+    nanotest::TempDir t("trigpins");
+    trigpins::Places p = places(t);
+    p.padName = "Thimsy Player 1";
+    p.dolphinRenameId = "slots56-dolphin:";
+    const std::string file = t / "dolphin/Config/GCPadNew.ini", dir = t / "dolphin/Config";
+    put(file, kGcPad);
+    EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kFailed);
+    EXPECT_EQ(kGcPad, slurp(file));
+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::dolphinStepId(dir)));
+    put(file, "[GCPad1]\nDevice = Android/1/Thimsy Player 1\nTriggers/L = `Button L2`\n");
+    ASSERT_TRUE(nanoowned::recordMigration(p.sidecar, p.dolphinRenameId + dir, {file}));
+    EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kDone);
+    EXPECT_EQ(std::string("[GCPad1]\nDevice = Android/1/Thimsy Player 1\nTriggers/L = `Axis 17+`\n"), slurp(file));
+}
+
+TEST(TriggerPinsSeedless, WhetherTheAnalogTriggersAreOn) {
+    using trigpins::AnalogTriggers;
+    auto of = [](const std::string& entry) { return trigpins::seedlessAnalogTriggers("<map>\n" + entry + "</map>\n"); };
+    EXPECT_TRUE(trigpins::seedlessAnalogTriggers("") == AnalogTriggers::kOn);   // the app's default
+    EXPECT_TRUE(of("    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n") == AnalogTriggers::kOn);
+    EXPECT_TRUE(of("    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n") == AnalogTriggers::kOff);
+    EXPECT_TRUE(of("    <boolean\n        name=\"_AnalogTriggers\"\n        value=\"false\" />\n") == AnalogTriggers::kOff);
+    EXPECT_TRUE(of("    <boolean name=\"x_AnalogTriggers\" value=\"false\" />\n") == AnalogTriggers::kOn);
+    EXPECT_TRUE(of("    <boolean name=\"_Other\" value=\"false\" />\n") == AnalogTriggers::kOn);
+    EXPECT_TRUE(of("    <string name=\"_AnalogTriggers\">off</string>\n") == AnalogTriggers::kUnknown);
+}
+
+TEST(TriggerPinsRun, SeedlessWaitsWhenItsSettingCannotBeRead) {
+    // The user may have turned the analog triggers off (D7 keeps the key binds then): nothing is cleared on a
+    // guess, and the step is not recorded. A folder in the file's place stands in for a read that fails.
+    nanotest::TempDir t("trigpins");
+    const trigpins::Places p = places(t);
+    const std::string keymap = "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n";
+    put(t / "seedless/keymap.xml", keymap);
+    put(t / "seedless/seedless_config.xml/x", "");
+    trigpins::Result r = trigpins::run(p);
+    EXPECT_TRUE(r.seedless == trigpins::Ran::kFailed);
+    EXPECT_EQ(keymap, slurp(t / "seedless/keymap.xml"));
+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kSeedlessId));
+    // Readable again, and off: kept and recorded.
+    ASSERT_EQ(0, unlink((t / "seedless/seedless_config.xml/x").c_str()));
+    ASSERT_EQ(0, rmdir((t / "seedless/seedless_config.xml").c_str()));
+    put(t / "seedless/seedless_config.xml", "<map>\n    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n</map>\n");
+    r = trigpins::run(p);
+    EXPECT_TRUE(r.seedless == trigpins::Ran::kDone);
+    EXPECT_EQ(keymap, slurp(t / "seedless/keymap.xml"));
 }
 
 TEST(TriggerPinsRun, SeedlessKeepsLAndRWhenItsAnalogTriggersAreOff) {
@@ -800,4 +934,117 @@ TEST(TriggerPinsRun, SeedlessKeepsLAndRWhenItsAnalogTriggersAreOff) {
     EXPECT_TRUE(r.seedless == trigpins::Ran::kDone);
     EXPECT_EQ(std::string("<map>\n    <int name=\"k_8\" value=\"-1\" />\n    <int name=\"k_9\" value=\"-1\" />\n</map>\n"),
               slurp(u / "seedless/keymap.xml"));
+}
+
+// Every file the steps are for, each with a trigger pin of its own: one whose name or folder is no longer looked
+// at keeps its pin for good, as the step is recorded all the same.
+TEST(TriggerPinsRun, EveryFileOfEveryEmulatorIsMoved) {
+    nanotest::TempDir t("trigpins");
+    const trigpins::Places p = places(t);
+    const std::string pad = "Device = Android/1/Xbox Wireless Controller\n";
+    const std::string ini = "[Controls]\nbutton_zl = engine:gamepad,code:104\n";
+    const std::string iniAfter = std::string("[Controls]\nbutton_zl = ") + kZlAxis + "\n";
+    struct File {
+        std::string path, before, after;
+    };
+    const std::vector<File> files = {   // in the order of the run
+        {"ra/files/retroarch.cfg", "input_player1_l2_btn = \"104\"\nrgui_config_directory = \"default\"\n",
+         "input_player1_l2_btn = \"nul\"\nrgui_config_directory = \"default\"\n"},
+        {"ra/config/mGBA/mGBA.cfg", "input_player1_r2_btn = \"105\"\n", "input_player1_r2_btn = \"nul\"\n"},
+        {"dolphin/Config/GCPadNew.ini", "[GCPad1]\n" + pad + "Triggers/L = `Button L2`\n",
+         "[GCPad1]\n" + pad + "Triggers/L = `Axis 17+`\n"},
+        {"dolphin/Config/WiimoteNew.ini", "[Wiimote1]\n" + pad + "Buttons/B = `Button R2`\n",
+         "[Wiimote1]\n" + pad + "Buttons/B = `Axis 18+`\n"},
+        {"dolphin/Config/Profiles/GCPad/Mine.ini", "[Profile]\n" + pad + "Triggers/R = `Button R2`\n",
+         "[Profile]\n" + pad + "Triggers/R = `Axis 18+`\n"},
+        {"dolphin/Config/Profiles/Wiimote/Mine.ini", "[Profile]\n" + pad + "Buttons/B = `Button L2`\n",
+         "[Profile]\n" + pad + "Buttons/B = `Axis 17+`\n"},
+        {"PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n", "[ControlMapping]\nPause = 10-4034\n"},
+        {"PSP/SYSTEM/ULUS10041_ppsspp.ini", "[ControlMapping]\nPause = 10-105\n", "[ControlMapping]\nPause = 10-4036\n"},
+        {"seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n",
+         "<map>\n    <int name=\"k_8\" value=\"-1\" />\n</map>\n"},
+        {"yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}", "{\"BUTTON_LEFT_TRIGGER\":-2147483631}"},
+        {"yaba/keymap_player2_v2.json", "{\"BUTTON_RIGHT_TRIGGER\":105}", "{\"BUTTON_RIGHT_TRIGGER\":-2147483630}"},
+        {"azahar/prefs.xml", kAzaharAutoMapped, kAzaharOnAxes},
+        {"azahar/user/config/config.ini", ini, iniAfter},
+        {"azahar/user/config/custom/0004000000055D00.ini", ini, iniAfter},
+    };
+    std::vector<std::string> paths;
+    for (const File& f : files) {
+        put(t / f.path, f.before);
+        paths.push_back(t / f.path);
+    }
+    const trigpins::Result r = trigpins::run(p);
+    for (const File& f : files) EXPECT_EQ(f.after, slurp(t / f.path)) << f.path;
+    EXPECT_EQ(paths, r.changed);
+}
+
+// An emulator that is open writes its settings back when it closes, over what was moved, and the step would be
+// recorded. The packages are those of its hotkey profile (mods/hotkeys).
+TEST(TriggerPinsRun, AStepWaitsForEveryPackageOfItsEmulator) {
+    const std::string repo = nanotest::buildRepo("mods/hotkeys/retroarch.json");
+    if (repo.empty()) GTEST_SKIP() << "the build repo's mods/hotkeys is not reachable (THIMSY_DIR)";
+    struct Step {
+        const char* profile;
+        trigpins::Ran trigpins::Result::*ran;
+        std::string file, before;
+    };
+    const std::vector<Step> steps = {
+        {"retroarch", &trigpins::Result::retroarch, "ra/files/retroarch.cfg", kRaOwner},
+        {"dolphin", &trigpins::Result::dolphin, "dolphin/Config/GCPadNew.ini", kGcPad},
+        {"ppsspp", &trigpins::Result::ppsspp, "PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n"},
+        {"seedlessds", &trigpins::Result::seedless, "seedless/keymap.xml",
+         "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"},
+        {"yabasanshiro2", &trigpins::Result::yaba, "yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}"},
+        {"azahar", &trigpins::Result::azahar, "azahar/prefs.xml", kAzaharAutoMapped},
+    };
+    for (const Step& s : steps) {
+        njson::Value profile;
+        ASSERT_TRUE(njson::parse(slurp(repo + "/mods/hotkeys/" + s.profile + ".json"), &profile)) << s.profile;
+        const njson::Value* packages = profile.find("packages");
+        ASSERT_TRUE(packages != nullptr) << s.profile;
+        ASSERT_FALSE(packages->arr.empty()) << s.profile;
+        for (const njson::Value& package : packages->arr) {
+            const std::string name = package.asString();
+            nanotest::TempDir t("trigpins");
+            trigpins::Places p = places(t);
+            put(t / s.file, s.before);
+            p.running = {name};
+            trigpins::Result r = trigpins::run(p);
+            EXPECT_TRUE(r.*s.ran == trigpins::Ran::kRunning) << name;
+            EXPECT_EQ(s.before, slurp(t / s.file)) << name;
+            p.running.clear();   // closed: the step was not recorded and is done now
+            r = trigpins::run(p);
+            EXPECT_TRUE(r.*s.ran == trigpins::Ran::kDone) << name;
+            EXPECT_EQ(1u, r.changed.size()) << name;
+        }
+    }
+}
+
+// The ids are on players' devices: with one renamed the step would run again and move the binds the player has
+// put back since. Written out here as the builds record them (Dolphin's older ids: the test above).
+TEST(TriggerPinsRun, WhatAnEarlierBuildRecordedIsNotRunAgain) {
+    nanotest::TempDir t("trigpins");
+    const trigpins::Places p = places(t);
+    std::string recorded = "{\"version\":1,\"migrations\":{";
+    for (const std::string& id : {"xbox_triggers_retroarch:" + (t / "ra/files/retroarch.cfg"),
+                                  "xbox_triggers_dolphin_v2:" + (t / "dolphin/Config"),
+                                  std::string("xbox_triggers_ppsspp"), std::string("xbox_triggers_seedlessds")})
+        recorded += "\"" + id + "\":{\"files\":[]},";
+    recorded += "\"xbox_triggers_yabasanshiro2\":{\"files\":[]}}}";
+    const std::vector<std::pair<std::string, std::string>> files = {
+        {"ra/files/retroarch.cfg", kRaOwner},
+        {"dolphin/Config/GCPadNew.ini", kGcPad},
+        {"PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n"},
+        {"seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"},
+        {"yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}"},
+        {"owned.json", recorded},
+    };
+    for (const auto& f : files) put(t / f.first, f.second);
+    bool usable = false;   // a sidecar that cannot be read counts as recording everything
+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, "xbox_triggers_other", &usable));
+    ASSERT_TRUE(usable);
+    const trigpins::Result r = trigpins::run(p);
+    EXPECT_TRUE(r.changed.empty());
+    for (const auto& f : files) EXPECT_EQ(f.second, slurp(t / f.first)) << f.first;
 }

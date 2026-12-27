@@ -1,4 +1,7 @@
-"""GammaOS's first-boot setup.sh, run in a chroot with fake Android commands (fixtures/setup_sandbox)."""
+"""The first-boot setup.sh, run in a chroot with fake Android commands (fixtures/setup_sandbox): GammaOS's
+own parts in its real script only, the build's inserted steps in that or in its stand-in."""
+import os
+
 from tests import util
 from tests.fixtures import setup_sandbox
 from tests.fixtures.setup_sandbox import Sandbox
@@ -9,13 +12,14 @@ ANCHOR = "mkdir -p /data/setupcompleted"
 
 
 class SetupSandboxCase(util.TestCase):
+    GAMMAOS = False   # True: checks GammaOS's own script, so its stand-in will not do
+
     def setUp(self):
         super().setUp()
-        if not util.have_userns():
-            self.skipTest("no user namespaces (unshare -Ur)")
-        if not setup_sandbox.available():
+        util.need_userns(self)
+        if self.GAMMAOS and not os.path.isfile(setup_sandbox.SETUP_SOURCE):
             self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
-        self.source = util.slurp(setup_sandbox.SETUP_SOURCE, text=True)
+        self.source = setup_sandbox.first_boot_script()
 
     def sandbox(self, name="box", setup_text=None):
         return Sandbox(self.path(name), setup_text)
@@ -28,6 +32,8 @@ class SetupSandboxCase(util.TestCase):
 
 
 class MemoryConditions(SetupSandboxCase):
+    GAMMAOS = True
+
     def test_minmem_and_maxmem(self):
         # MemTotal (kB, None: no /proc/meminfo) -> (Brave installed, Fulguris installed)
         cases = {1000000: (False, True), 1300000: (False, True), 1300001: (True, False),
@@ -75,6 +81,8 @@ class DefaultBrowser(SetupSandboxCase):
 
 
 class ReRun(SetupSandboxCase):
+    GAMMAOS = True
+
     def test_setupcompleted_keeps_roms_and_installed_apps(self):
         box = self.sandbox()
         box.apps([BRAVE, "Aurora Store|com.aurora.store|/system/etc/AuroraStore.apk||"])
@@ -95,6 +103,8 @@ class ReRun(SetupSandboxCase):
 
 
 class InstallFailures(SetupSandboxCase):
+    GAMMAOS = True
+
     def test_pm_failure_is_retried_then_skipped(self):
         box = self.sandbox()
         box.apps(["Aurora Store|com.aurora.store|/system/etc/AuroraStore.apk||post_aurora",

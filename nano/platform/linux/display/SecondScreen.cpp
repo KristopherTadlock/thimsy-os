@@ -148,7 +148,10 @@ int pickMode(const std::vector<thimsy::kms::Mode>& modes, bool monitor) {
             o.interlaced = m.interlaced;
             list.push_back(o);
         }
-        return nanolinux::display::pickOutputMode(list);
+        const int fits = nanolinux::display::pickOutputMode(list);
+        if (fits >= 0) return fits;
+        // None up to 1920x1080 (a portable 2560x1600 or an upright 1080x1920 screen can list its own size
+        // alone): the monitor's own mode, as the splash lights the main output then (drmOutputMode).
     }
     for (size_t i = 0; i < modes.size(); ++i) {
         if (modes[i].preferred) return static_cast<int>(i);
@@ -186,12 +189,14 @@ bool plan(int fd, const thimsy::kms::IoctlFn& io, const std::string& connector, 
     }
     const uint32_t crtc = thimsy::kms::freeCrtc(card, connector, lit, why);
     if (crtc == 0) return false;
-    std::vector<thimsy::kms::Mode> modes;
-    if (!thimsy::kms::readModes(fd, io, c->id, &modes, why)) return false;
+    // A monitor's list is read from the monitor now, as the main output's is (drmOutputMode): one that was
+    // plugged in while Nano holds the card has none yet, or the last monitor's. A panel's never changes.
     const bool monitor = isMonitor(connector);
+    std::vector<thimsy::kms::Mode> modes;
+    if (!thimsy::kms::readModes(fd, io, c->id, /*probe=*/monitor, &modes, why)) return false;
     const int pick = pickMode(modes, monitor);
     if (pick < 0) {
-        if (why) *why = connector + (modes.empty() ? " lists no mode" : " lists no mode that fits");
+        if (why) *why = connector + " lists no mode";
         return false;
     }
     Plan p;
@@ -219,6 +224,7 @@ int FlipChain::target() const {
 
 bool FlipChain::present(std::string* err) {
     const int slot = target();
+    waitSeenMs_ = -1;
     if (!lit_) {
         if (!thimsy::kms::setCrtc(fd_, io_, plan_.crtcId, plan_.connectorId, fbs_[slot], plan_.mode, err)) return false;
         lit_ = true;
@@ -229,7 +235,7 @@ bool FlipChain::present(std::string* err) {
     }
     const int e = thimsy::kms::pageFlip(fd_, io_, plan_.crtcId, fbs_[slot]);
     if (e == EBUSY) {
-        waiting_ = slot;   // the last flip is still queued: this frame goes with the next present
+        waiting_ = slot;   // the last flip is still queued: the next present or settle() sends it
         return true;
     }
     if (e != 0) {
@@ -242,6 +248,16 @@ bool FlipChain::present(std::string* err) {
     queued_ = slot;
     waiting_ = -1;
     return true;
+}
+
+bool FlipChain::settle(int64_t nowMs, std::string* err) {
+    if (waiting_ < 0) return true;
+    if (waitSeenMs_ < 0) {
+        waitSeenMs_ = nowMs;
+        return true;
+    }
+    if (nowMs - waitSeenMs_ < kSettleMs) return true;
+    return present(err);   // target() is the frame that waits
 }
 
 int removeFileFbs(int fd, const thimsy::kms::IoctlFn& io, std::string* err) {

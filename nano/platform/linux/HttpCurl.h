@@ -22,7 +22,8 @@
 // One easy handle per fetch (no shared connection cache: fetches are rare and on worker threads).
 // The options follow the curl program's defaults where the two differ, so a fetch behaves as the
 // same words did on Android: a "curl/<version>" User-Agent when none is given, up to 50 redirects
-// with followRedirects, no compressed encodings asked for, an error page delivered as body.
+// with followRedirects, no compressed encodings asked for, an error page delivered as body, and TCP
+// keepalive (libcurl's own default is off; the times are kKeepIdleSec and kKeepIntervalSec below).
 #pragma once
 
 #include <arpa/inet.h>
@@ -68,6 +69,15 @@ struct Transport {
 // full "http://host:port". Blank: no proxy. The rules are NanoProxyKey.h's, which thimsy-session
 // uses for the scraper's and the games' environment (CU-W40-D15-1).
 inline std::string proxyFromKey(const std::string& value) { return android::netproxy::urlFromKey(value); }
+
+// A connection whose other end is gone without a word (the router restarted, the address changed)
+// looks like a quiet one. The kernel asks after this much silence, then at this interval, and ends
+// the connection after its nine unanswered tries (tcp_keepalive_probes): about two minutes. Without
+// it an Internet Radio station stayed silent until the fetch's own limit, 6 h (NanoHls.cpp), instead
+// of being connected again. The curl program asks every 60 s; Android also ends the connections of a
+// network that goes away, which nothing does here, so these are shorter.
+constexpr long kKeepIdleSec = 30;
+constexpr long kKeepIntervalSec = 10;
 
 namespace detail {
 
@@ -185,6 +195,9 @@ inline Response perform(const Request& req, const Transport& t, const ChunkFn& s
     curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(h, CURLOPT_TCP_KEEPALIVE, 1L);
+    curl_easy_setopt(h, CURLOPT_TCP_KEEPIDLE, kKeepIdleSec);
+    curl_easy_setopt(h, CURLOPT_TCP_KEEPINTVL, kKeepIntervalSec);
     curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, req.followRedirects ? 1L : 0L);
     curl_easy_setopt(h, CURLOPT_MAXREDIRS, 50L);
     curl_easy_setopt(h, CURLOPT_USERAGENT,
@@ -194,6 +207,7 @@ inline Response perform(const Request& req, const Transport& t, const ChunkFn& s
     curl_easy_setopt(h, CURLOPT_HTTP09_ALLOWED, req.acceptIcy ? 1L : 0L);
     if (!range.empty()) curl_easy_setopt(h, CURLOPT_RANGE, range.c_str());
     if (req.headOnly) curl_easy_setopt(h, CURLOPT_NOBODY, 1L);
+    if (req.failOnError) curl_easy_setopt(h, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &detail::onWrite);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &x);
     curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &detail::onHeader);
@@ -213,6 +227,10 @@ inline Response perform(const Request& req, const Transport& t, const ChunkFn& s
     const CURLcode rc = curl_easy_perform(h);
     long code = 0;
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code);
+    if (req.wantFinalUrl) {
+        char* last = nullptr;   // the handle's own: copied before the cleanup
+        if (curl_easy_getinfo(h, CURLINFO_EFFECTIVE_URL, &last) == CURLE_OK && last) r.finalUrl = last;
+    }
     curl_easy_cleanup(h);
     curl_slist_free_all(headers);
 
@@ -240,14 +258,13 @@ inline Response get(const Request& req, const Transport& t, std::string* body, i
         r.status = Status::BadRequest;
         return r;
     }
-    std::string text;
+    std::string own;
+    std::string& text = body ? *body : own;
     const ChunkFn sink = [&text](const char* d, size_t n) {
         text.append(d, n);
         return true;
     };
-    Response r = perform(req, t, sink, maxBytes, cancel, ProgressFn());
-    if (body) body->swap(text);
-    return r;
+    return perform(req, t, sink, maxBytes, cancel, ProgressFn());
 }
 
 inline Response stream(const Request& req, const Transport& t, const ChunkFn& onChunk, int64_t maxBytes,
@@ -297,9 +314,7 @@ inline void logFailure(const std::string& log, const char* fn, const Request& re
     if (log.empty() || r.ok()) return;
     FILE* f = fopen(log.c_str(), "ae");
     if (f == nullptr) return;
-    const size_t s = req.url.find("://");
-    const size_t e = s == std::string::npos ? std::string::npos : req.url.find_first_of("/?#", s + 3);
-    const std::string host = e == std::string::npos ? req.url.substr(0, 64) : req.url.substr(0, e);
+    const std::string host = nanoseam::http::urlForLog(req.url);
     fprintf(f, "http: %s %s: %s (http %d, curl %d, %lld bytes)\n", fn, host.c_str(),
             nanoseam::http::statusName(r.status), r.httpCode, r.transportCode, static_cast<long long>(r.bytes));
     fclose(f);

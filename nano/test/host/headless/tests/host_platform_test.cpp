@@ -185,8 +185,17 @@ TEST(HostPlatform, CreateWiresTheChannel) {
     nanoplat::PlatformArgs args;
     args.argc = 3;
     args.argv = argv;
+    // A line written before Nano is up waits in the FIFO and is the first one read.
+    const int early = open(ctl.c_str(), O_RDWR | O_CLOEXEC);
+    ASSERT_GE(early, 0);
+    ASSERT_EQ(write(early, "feed 1 304 1\n", 13), 13);
     std::unique_ptr<nanoplat::Platform> p = nanoplat::createPlatform(args);
     ASSERT_TRUE(p != nullptr);
+    EXPECT_TRUE(waitFor([&] {
+        return headless_test::readFile(events).find("\"type\":1,\"code\":304,\"value\":1") != std::string::npos;
+    }));
+    EXPECT_EQ(headless_test::readFile(events).find("control_error"), std::string::npos);
+    close(early);
     EXPECT_TRUE(p->audio != nullptr);  // G7-audio: FakeAudio
     ASSERT_TRUE(p->volumes != nullptr);   // the config's drives (FakeVolumes.h)
     EXPECT_EQ(p->volumes->cardRoot(), "/storage/9602-C755");

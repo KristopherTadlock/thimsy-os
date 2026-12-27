@@ -35,6 +35,11 @@ FsCore* core() {
     return static_cast<FsCore*>(fuse_get_context()->private_data);
 }
 
+// libfuse has no path (NULL) for a call on an open file that has been removed: the handle says which.
+std::string nameOf(const char* path) {
+    return path != nullptr ? std::string(path) : std::string();
+}
+
 void* opInit(struct fuse_conn_info*, struct fuse_config* cfg) {
     // The kernel keeps attributes and names for 5 s (FsCore's own cache keeps them 10 s), and a name
     // that is not there for 1 s. The page cache stays while a file's size and time are unchanged.
@@ -49,7 +54,7 @@ void* opInit(struct fuse_conn_info*, struct fuse_config* cfg) {
 }
 
 int opGetattr(const char* path, struct stat* st, struct fuse_file_info* fi) {
-    return core()->getattr(path, fi != nullptr ? fi->fh : 0, st);
+    return core()->getattr(nameOf(path), fi != nullptr ? fi->fh : 0, st);
 }
 
 int opReaddir(const char* path, void* buf, fuse_fill_dir_t filler, off_t, struct fuse_file_info*,
@@ -94,7 +99,7 @@ int opWrite(const char*, const char* buf, size_t size, off_t off, struct fuse_fi
 
 int opTruncate(const char* path, off_t size, struct fuse_file_info* fi) {
     if (size < 0) return -EINVAL;
-    return core()->truncate(path, static_cast<uint64_t>(size), fi != nullptr ? fi->fh : 0);
+    return core()->truncate(nameOf(path), static_cast<uint64_t>(size), fi != nullptr ? fi->fh : 0);
 }
 
 int opFlush(const char*, struct fuse_file_info* fi) {

@@ -38,7 +38,8 @@
 // stage reports `parked` (the overlay's way home, the game frozen) the lease is revoked, master dropped
 // and Nano comes back while the launch stays: parked, frozen, its cgroups and processes kept, its
 // game at oom_score_adj 900. A `launch` of the same package brings it back with a new lease (passed with
-// `unpark`), or, for other content or a page, closes it by its ladder, waits for it to end, then starts
+// `unpark`) of the screen launch.json names now, which a TV plugged in or out meanwhile makes another one,
+// or, for other content or a page, closes it by its ladder, waits for it to end, then starts
 // launch.json (parkedChoice); Nano's request says neither. Before a launch with other content Nano asks
 // `launch:close:<n>` and writes the new game's settings once parked.json no longer lists the copy; a launch
 // that comes while one still closes waits for its end, so an app never runs twice. Any number may be parked
@@ -134,7 +135,8 @@ constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
 // "app" or "game": what Nano's switch is starting, by Nano's own rule, for the launch_failed notice's
 // argument if it never does. Read and cleared at the launch's end.
 constexpr const char* kKeyLaunchNextKind = "sys.thimsy.launch.next_kind";
-// The running launch's package (launch.json's "package"), for padd's Back hold (KEEPRUN).
+// The running launch's package (launch.json's "package"), for padd's Back hold (KEEPRUN) and the
+// shader hook's 4x3.exclude and 4x3.window.<package> (libthimsy-shade's settings.c).
 constexpr const char* kKeyGamePackage = "sys.thimsy.game.package";
 // Keep Running (parity item 19): the parked launches, "<n>:<package>" comma-separated, oldest first,
 // and the same with their definitions and content in parked.json, the closing ones too (Nano reads it).
@@ -180,6 +182,11 @@ constexpr int kNanoExitWaitMs = 5000;    // Nano exits right after its request
 // With the software GPU driver it ends the frame it draws first, seconds under QEMU (CU-FIRST-BOOT-7).
 constexpr int kNanoExitWaitSoftwareMs = 20000;
 constexpr int kSpawnWaitMs = 15000;      // the stage asks for its game soon after it starts
+// The stage's last word on a launch it is to end: its game has gone (it kills what is left in the
+// cgroup and gives up on that after 10 s), or it waits between two games (its own timer is 20 s). A
+// stage that hangs would leave the screen black for good, so the session ends the launch then.
+constexpr int kStageEndMs = 20000;
+constexpr int kStageBetweenMs = 30000;
 // With the software GPU driver the stage may hold the game back for its cardFreeMs (20 s; thimsy-stage's
 // core/StageCore.h, CU-FIRST-BOOT-3), so this is longer.
 constexpr int kSpawnWaitSoftwareMs = 35000;
@@ -203,6 +210,7 @@ constexpr const char* kPsiTrigger = "some 200000 1000000";
 // it). Fields not listed are kept in `extra` when they are strings.
 struct Spec {
     std::string definition;   // the emulator definition's id
+    std::string definitionFrom;   // the file Nano read it from: user or image; "" when not said
     std::string kind;         // retroarch, standalone, port or app ("" until the definition says)
     std::vector<std::string> argv;
     std::vector<std::pair<std::string, std::string>> env;   // launch.json's "env", in file order
@@ -218,13 +226,22 @@ struct Spec {
     std::string url;   // the page a browser launch opens; "" for a plain start of the browser
     bool browser = false;   // the definition says so (CU-BROWSER); launch.json alone never does
     bool userDefinition = false;   // the definition is the user's own, from kUserDefinitions
+    std::string userHome;          // its settings folder, when that is one to open to it (userEmulatorHome)
     std::map<std::string, std::string> extra;   // every top-level string field
     std::string text;                           // launch.json itself (writeSpecBack)
 };
 
+// A connector the device's own screen is on (DSI, eDP, LVDS, DPI), by the kernel's name for it.
+bool builtInConnector(std::string_view name);
+
+// A kept launch that comes back on another screen (`output`, "" for the built-in one): the spec, and
+// its launch.json text, name it from then on. `rotation` stays the one the program was started with,
+// which Nano's live turn counts from (GamePause.cpp), and the program no longer turns itself.
+void moveSpec(Spec* spec, const std::string& output);
+
 // Parses launch.json. False (with *err) for bad JSON, a version other than 1, no definition, an
 // empty or non-string argv, an env that is not an object of NAME: string, a bad rotation or
-// close_grace_ms (0 to 60000), or a display, hook or sdl value outside its set.
+// close_grace_ms (0 to 60000), or a definition_from, display, hook or sdl value outside its set.
 bool parseSpec(std::string_view text, Spec* out, std::string* err);
 
 // [a-z0-9][a-z0-9._-]{0,63}: a file name under the definition folders.
@@ -235,8 +252,9 @@ bool validDefinitionId(std::string_view id);
 std::string definitionKind(const json::Value& def);
 
 // The definition folders to search, in order: the user's then the shipped ones, or only the
-// shipped ones in safe mode (sys.thimsy.safe_mode=1; NanoEmuDefs does the same).
-std::vector<std::string> definitionDirs(bool safeMode);
+// shipped ones in safe mode (sys.thimsy.safe_mode=1; NanoEmuDefs does the same) and for a launch
+// from the image's file (from: launch.json's definition_from), whatever the user's folder holds.
+std::vector<std::string> definitionDirs(bool safeMode, const std::string& from = "");
 
 // Fills the spec's kind from the definition and checks it: a launch.json kind that the definition
 // contradicts is refused, a port needs a definition that says "port" (OA-45), safe mode starts no
@@ -293,7 +311,8 @@ std::vector<std::string> stageArgv(const std::string& program, const Spec& spec,
 //                      exited <pid> code <n> | exited <pid> signal <n> | freeze sleep | thaw sleep |
 //                      close | close save | close now (Module::closeGame; `close save` is a power-off's
 //                      or reboot's with Quick Resume on: RetroArch writes its auto state at this quit) |
-//                      unpark (with the game's new display lease, or none)
+//                      unpark [<output>|- <rotation>] (with the game's new display lease, or none;
+//                      the screen it comes back on, when that is another than it was on)
 
 constexpr int kChannelVersion = 1;
 // The session closes the game (STAGE-2, W40-D1): the stage's ladder, or Close Game's kill at once.
@@ -345,8 +364,9 @@ struct ParkedEntry {
     Ms parkedAt = 0;
     bool closing = false;   // its ladder runs: in parked.json until it has ended ("closing"), not in the key
 };
-// sys.thimsy.launch.parked's value (those that stay: one that closes is never resumed or replaced) and
-// parked.json's text (a JSON array, oldest first, the closing ones marked).
+// sys.thimsy.launch.parked's value (those that stay: one that closes is never resumed or replaced; the
+// newest that fit the store's 91 bytes, which is about three) and parked.json's text (a JSON array, all of
+// them, oldest first, the closing ones marked).
 std::string parkedKey(const std::vector<ParkedEntry>& entries);
 std::string parkedJson(const std::vector<ParkedEntry>& entries);
 // Whether the devices programs make are kept from Nano and the session: while a port lives, and from

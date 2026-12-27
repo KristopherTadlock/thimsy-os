@@ -54,6 +54,8 @@ bool start(const std::string& pkg, const std::string& amCmd, std::string* why, b
 
 void giveUp(const std::string& pkg) { nanohost::recordSys("overlayLaunch giveUp " + pkg); }
 
+void quit(const std::string& pkg) { nanohost::recordSys("overlayLaunch quit " + pkg); }
+
 // As Linux's: no app is waited for before it starts again.
 int cleanCloseMs(const std::string& /*pkg*/) { return 0; }
 

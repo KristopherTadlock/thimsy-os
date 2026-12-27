@@ -7,7 +7,9 @@
 #   docker compose run --rm build bash                         # a shell
 #
 # The image is .devcontainer/Dockerfile, the same one VS Code's Dev Containers
-# use, and work/ is the same Docker volume, so downloads are shared.
+# use, and work/ is the same Docker volume on every branch, so downloads are
+# shared, and so is YabaSanshiro's signing key, which lives only there: do not
+# rename or split the volume.
 name: thimsy-os-nano
 services:
   build:

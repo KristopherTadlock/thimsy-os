@@ -122,6 +122,36 @@ TEST_F(SharedFiles, ALinkUnderTheTemporaryNameIsNotFollowed) {
     EXPECT_EQ(slurp(settings_ + "/props"), "theirs");
     EXPECT_EQ(slurp(art_ + "/a.png"), "a game's bytes");
     EXPECT_TRUE(isFile(art_ + "/a.png"));
+    // A name that is known beforehand, for a file whose growth is looked at.
+    link(settings_ + "/props", art_ + "/b.png.part");
+    nanoshared::NewFile f(art_ + "/b.png", 0600, ".part");
+    ASSERT_TRUE(f.ok() && f.write("b") && f.commit(false));
+    EXPECT_EQ(slurp(settings_ + "/props"), "theirs");
+    EXPECT_EQ(slurp(art_ + "/b.png"), "b");
+}
+
+TEST_F(SharedFiles, TwoSavesOfOneFileDoNotShareATemporaryFile) {
+    put(art_ + "/gamelist.xml", "old");
+    nanoshared::NewFile one(art_ + "/gamelist.xml"), two(art_ + "/gamelist.xml");
+    ASSERT_TRUE(one.ok());
+    ASSERT_TRUE(two.ok());
+    EXPECT_TRUE(one.write("the first"));
+    EXPECT_TRUE(two.write("the second, longer"));
+    EXPECT_EQ(slurp(art_ + "/gamelist.xml"), "old");
+    ASSERT_TRUE(one.commit(true));
+    EXPECT_EQ(slurp(art_ + "/gamelist.xml"), "the first");
+    ASSERT_TRUE(two.commit(true, true));
+    EXPECT_EQ(slurp(art_ + "/gamelist.xml"), "the second, longer");
+}
+
+TEST_F(SharedFiles, TheModeIsTheOneAskedForWhateverTheUmask) {
+    const mode_t before = umask(077);
+    const bool good = nanoshared::replaceFile(art_ + "/shared", "x", 0664, false);
+    umask(before);
+    ASSERT_TRUE(good);
+    struct stat st;
+    ASSERT_EQ(stat((art_ + "/shared").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, (mode_t)0664);
 }
 
 TEST_F(SharedFiles, ALinkToNothingMakesNothingThere) {

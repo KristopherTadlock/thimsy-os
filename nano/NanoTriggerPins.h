@@ -25,9 +25,11 @@
 //    In both configs (default and launch) and every core/folder/game override under their
 //    rgui_config_directory. One step for each config (its id names the config's path, so the card's
 //    launch config is done once it is there, also when the first run found the card unmounted and
-//    only the internal default; another card's config gets its own step).
+//    only the internal default; another card's config gets its own step). A config whose overrides are
+//    on a card that is out is not recorded until they were seen.
 //  - Dolphin: `Button L2` / `Button R2` become `Axis 17+` / `Axis 18+` in sections whose Device is the
-//    pad (and in tokens qualified with it), in GCPadNew.ini, WiimoteNew.ini and Config/Profiles.
+//    pad (and in tokens qualified with it), in GCPadNew.ini, WiimoteNew.ini and Config/Profiles. One
+//    step for each Config folder: Move Emulator Files puts one on the card, which may be out.
 //  - PPSSPP: [ControlMapping] tokens 10-104 / 10-105 become 10-4034 / 10-4036 (the trigger axes), a
 //    token already in the list dropped (Fast-forward and Pause already hold the axes).
 //  - SeedlessDS: keymap.xml k_8 = 104 (DS L) / k_9 = 105 (DS R) cleared to -1 (its analog-trigger
@@ -35,6 +37,7 @@
 //    user turned that path off (_AnalogTriggers false in seedless_config.xml, kept by owner decision
 //    D7): then L/R keep their key binds, so persist.gammaos.gamepad.digital_triggers=1 still brings
 //    the old behaviour back (the step is still recorded: the binds are only kept, nothing is lost).
+//    When the file is there but does not say, nothing is cleared and the step waits.
 //  - YabaSanshiro 2: keymap_v2.json entries on 104/105 get the axis codes (0x80000000 | axis for a
 //    button, 0x90000000 | axis for the analog L/R). A fresh install needs no seed: the app's own
 //    default for an Xbox pad already puts L/R on AXIS_BRAKE/GAS (PadManagerV16.kt loadSettings).
@@ -47,7 +50,7 @@
 //    one-time: run at every provisioning, which is Nano's re-check after the user ran Auto-map (the
 //    home screen comes back before the next game).
 // Each one-time step is recorded in the ownership sidecar (NanoOwnedFiles.h) once its files were
-// there and none failed, so it never runs again and a later choice of the user's stays. Never while
+// there, all could be listed and none failed, so it never runs again and a later choice of the user's stays. Never while
 // the emulator runs (it writes its settings back when it closes). A recorded step costs only the
 // sidecar check: its files are not read or listed (provisioning runs at every overlay raise too).
 // Only while gammapad's virtual pad is really analog-only (padAnalogOnly: its node has no BTN_TL2 /
@@ -74,20 +77,21 @@ inline constexpr int kAxisR = 18;    // AXIS_RTRIGGER
 // path as root reaches it, Places::raConfigs), one for each config.
 inline constexpr const char* kRetroArchId = "xbox_triggers_retroarch";
 std::string retroarchStepId(const std::string& config);
-// v2: test 57 recorded the first id done on a Dolphin moved to the card whose files still named the old
-// pad (slots56 had passed the linked folder by), so its L2/R2 pins never moved. Done again: it changes
-// only pins on keys the pad does not have.
+// Dolphin's is a prefix too, "xbox_triggers_dolphin_v2:<Config folder>". Earlier builds had one step for all
+// the folders, and their records do not say which folders were there: up to test 57 "xbox_triggers_dolphin",
+// also recorded on a Dolphin moved to the card whose files still named the old pad (slots56 had passed the
+// linked folder by); in test 58 the bare "xbox_triggers_dolphin_v2". So neither counts, and each folder is
+// done once more: that changes only pins on keys the pad does not have.
 inline constexpr const char* kDolphinId = "xbox_triggers_dolphin_v2";
+std::string dolphinStepId(const std::string& configDir);
 inline constexpr const char* kPpssppId = "xbox_triggers_ppsspp";
 inline constexpr const char* kSeedlessId = "xbox_triggers_seedlessds";
 inline constexpr const char* kYabaId = "xbox_triggers_yabasanshiro2";
 
 // ---- the text steps: each returns whether it changed the text; line ends (LF or CRLF) are kept ----
 
-// A RetroArch config or override.
+// A RetroArch config or override, its lines read as RetroArch reads them (nanora::cfgLine).
 bool retroarchPins(std::string* text);
-// The rgui_config_directory a RetroArch config names, "" for none or "default".
-std::string retroarchConfigDir(const std::string& cfgText);
 // A Dolphin GCPadNew.ini / WiimoteNew.ini / profile; padName is the pad's Android name (gammapad's
 // persist.gammaos.gamepad.device_name, "Xbox Wireless Controller" by default).
 bool dolphinPins(std::string* text, const std::string& padName);
@@ -104,9 +108,11 @@ bool azaharIniPins(std::string* text, std::vector<std::string>* left);
 // SeedlessDS's keymap.xml. *left gets the other keys and specials on 104/105 (they cannot be pressed
 // any more, and SeedlessDS captures keys only).
 bool seedlessPins(std::string* text, std::vector<std::string>* left);
-// Whether SeedlessDS's seedless_config.xml turns its analog-trigger path off (_AnalogTriggers
-// false). Unset is on (the app's default; Nano's seedlessds.json rule sets it true when unset).
-bool seedlessAnalogTriggersOff(const std::string& configText);
+// Whether SeedlessDS's seedless_config.xml has its analog-trigger path on (_AnalogTriggers). Unset is on
+// (the app's default; Nano's seedlessds.json rule sets it true when unset); kUnknown when the file
+// names it in a form that is not read here.
+enum class AnalogTriggers : uint8_t { kOn, kOff, kUnknown };
+AnalogTriggers seedlessAnalogTriggers(const std::string& configText);
 // YabaSanshiro 2's keymap_v2.json / keymap_player2_v2.json.
 bool yabaPins(std::string* text);
 
@@ -117,6 +123,9 @@ struct Places {
     std::vector<std::string> raConfigs;    // RetroArch's default and launch configs, as root reaches them
     std::string raDefaultConfigDir;        // the config folder "default" names, as root reaches it
     std::vector<std::string> dolphinConfigDirs;   // Dolphin's Config folders (through Move Emulator Files' links)
+    // The sidecar's id, but for the Config folder, of the step that renames the old pad to padName in
+    // Dolphin's files (dolwii::kSlots56Id): a folder waits until it is recorded. "": no such step.
+    std::string dolphinRenameId;
     std::string ppssppSystemDir;           // PPSSPP's PSP/SYSTEM, where its memory stick is
     std::vector<std::string> seedlessKeymaps;     // SeedlessDS's shared_prefs/keymap.xml
     std::string seedlessConfig;            // SeedlessDS's shared_prefs/seedless_config.xml
@@ -145,11 +154,11 @@ enum class Ran : uint8_t {
     kAlreadyDone,   // recorded before
     kRunning,       // the emulator is open: tried at the next provisioning
     kNoFile,        // none of its files there yet: tried again
-    kFailed,        // a file could not be written: tried again
+    kFailed,        // a file could not be written, or not all of them be seen: tried again
 };
 
 struct Result {
-    // RetroArch's is the sum of its configs' steps: kFailed, then kRunning, kDone, kNoFile (a config
+    // RetroArch's is the sum of its configs' steps, Dolphin's of its folders': kFailed, then kRunning, kDone, kNoFile (a config
     // not there yet is tried again), kAlreadyDone.
     Ran retroarch = Ran::kNoFile, dolphin = Ran::kNoFile, ppsspp = Ran::kNoFile, seedless = Ran::kNoFile,
         yaba = Ran::kNoFile, azahar = Ran::kNoFile;

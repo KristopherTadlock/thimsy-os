@@ -5,7 +5,8 @@
  * the CPU Quick Menu's link to thimsy-rescue (W40-D13). The hook is the client, as on overlay.sock,
  * and only the hook's thread connects and reads: once the game has attached and its mode is known,
  * retrying once a second while the rescue is absent. A mode change or the display going hangs the
- * link up (tp_menu_kms.rescue_hang_up), so the rescue hears a new `hello` and asks for new buffers;
+ * link up (tp_menu_kms.rescue_hang_up), so the rescue hears a new `hello` and asks for new buffers,
+ * and so do buffers that could not be made, a second later (the rescue asks once per connection);
  * a new link waits until the last link's buffers are off screen and freed.
  *
  * The transport is seqpacket.c's; nothing is kept for a reconnect. Lock order as overlay_link.c:
@@ -95,10 +96,16 @@ static void close_link(int64_t now, int64_t retry_ns, const char* why) {
     pthread_mutex_unlock(&tp_g.lock);
 }
 
-void tp_rescue_hang_up(int64_t now) { close_link(now, 0, "the display changed"); }
+void tp_rescue_hang_up(int64_t now, int later) {
+    if (later)
+        close_link(now, RETRY_NS, "no buffers for it");
+    else
+        close_link(now, 0, "the display changed");
+}
 
 void tp_rescue_read(int64_t now) {
-    for (;;) {
+    int left = TP_READ_MAX;
+    while (left-- > 0) {
         char buf[TP_PROTO_LINE_MAX];
         int fds[TP_PROTO_MAX_FDS];
         int nfds, cut, i;

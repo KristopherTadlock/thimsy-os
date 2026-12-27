@@ -72,7 +72,10 @@ sync)
 	i=0
 	while kill -0 "$qpid" 2>/dev/null; do
 		if [ "$i" -ge "$THIMSY_NTP_SYNC_S" ]; then
-			kill "$qpid" 2>/dev/null
+			# Not TERM: ntpd acts on it only once it is done looking up a
+			# server's name, which can take long without an Internet
+			# connection, and a Sync Now asked meanwhile joins this run.
+			kill -9 "$qpid" 2>/dev/null
 			wait "$qpid" 2>/dev/null
 			thimsy_log $TAG "sync: no answer in $THIMSY_NTP_SYNC_S s"
 			exit 1

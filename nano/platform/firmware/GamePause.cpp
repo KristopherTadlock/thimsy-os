@@ -96,6 +96,7 @@ namespace android {
 namespace {
 
 using overlaypause::Choice;
+using overlaypause::ClosesUnderWay;
 using overlaypause::Driver;
 using overlaypause::Kind;
 using overlaypause::Outcome;
@@ -121,7 +122,8 @@ constexpr int kFrontWaitMs = 1500;   // the game back in front after the finish,
 constexpr int kGoneWaitMs = 3000;    // the closing game's processes ending, before the finish
 constexpr int kAbandonWaitMs = kGoneWaitMs + 3000;   // and the am calls around it
 constexpr int kAppCtlCallMs = 1500;  // one thimsy_app_control call (nano-144's client worker)
-constexpr int kCloseWaitMs = kAppCtlCallMs + 3000;   // a terminate, then a force-stop when it had no answer
+// A terminate, then a force-stop when it had no answer, and the game gone before another driver's pause ends.
+constexpr int kCloseWaitMs = kAppCtlCallMs + 3000 + kGoneWaitMs;
 
 // The hotkey profiles' "pause" objects, for overlaypause::choiceForPackage.
 std::vector<overlaypause::ProfilePause> pauseProfiles() {
@@ -239,7 +241,8 @@ RaStatus retroArchStatus() {
 }
 
 void writeFile(const char* path, const std::string& text) {
-    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    unlink(path);   // made new: the shell can leave a link in this folder
+    const int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
         ALOGW("pause: cannot write %s", path);
         return;
@@ -327,10 +330,19 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         r.target = target(package);
         if (!r.target.valid()) return;
         const int64_t madeNs = r.madeNs;
+        closing_.begin(package);   // a launch of the same app waits for it (waitClosed)
         postAndWait(std::move(r), kCloseWaitMs, "closeGame");
         // An app that saves as it ends takes up to kCleanCloseMs: waited for here, on the caller's
         // thread, so the pause of a game started meanwhile is not held up behind it on the worker.
         if (nanoappctl::closesCleanly(package)) terminate(package, madeNs);
+        closing_.end(package);
+    }
+    void closeBegins(const std::string& package) override { closing_.begin(package); }
+    void closeEnds(const std::string& package) override { closing_.end(package); }
+    bool waitClosed(const std::string& package, int timeoutMs) override {
+        if (closing_.waitEnded(package, timeoutMs)) return true;
+        ALOGW("pause: the close of %s is still under way after %d ms", package.c_str(), timeoutMs);
+        return false;
     }
     void recover() override { post(request(Kind::kRecover)); }
 
@@ -529,6 +541,16 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         return Sent::kOk;
     }
 
+    // Only system_server can leave an undo unanswered (sentOutcome's kUnknown). Its call may still land,
+    // or never have been sent (too many calls waiting already): the resume is sent again until
+    // system_server answers, so the game does not stay frozen with the menu gone. It carries when it was
+    // made, so a later suspend of the game wins over it.
+    void undoLater(Driver d, const Target& t, int64_t madeNs) override {
+        if (d != Driver::kAppCtl) return;
+        ALOGW("pause: no answer to the resume of %s; sent again until system_server answers", t.pkg.c_str());
+        nanoappctl::resumeWhenAnswering(t.pkg, madeNs);
+    }
+
     // Until ActivityManager reports the package's activity resumed again (it has focus, so an exit
     // key reaches it, and the next app starts over it rather than over the pause activity).
     void waitInFront(const std::string& pkg) override {
@@ -545,7 +567,10 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         }
     }
 
+    // Not for an app that closes cleanly: at Close Game nobody has told it to end yet (closeGame does,
+    // after this), and a force-stop of one has waited for its end already.
     void waitGone(const Target& t) override {
+        if (nanoappctl::closesCleanly(t.pkg)) return;
         const int64_t until = uptimeMillis() + kGoneWaitMs;
         while (!pidsOf(t.pkg).empty() && uptimeMillis() < until) usleep(50000);
     }
@@ -632,6 +657,7 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
     Target heldMenu_;             // guarded by mu_: publishHeld's snapshot, for held()
     Target heldClock_;            // guarded by mu_
     Target pending_;              // guarded by mu_: a suspend scheduled to be tried again
+    ClosesUnderWay closing_;      // has its own lock
     // The worker thread's alone (it reads core_.remembers() under mu_ for queue_.take).
     PauseWorker core_;
     bool toggled_ = false;        // retroarch_cmd: Nano sent PAUSE_TOGGLE

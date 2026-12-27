@@ -144,6 +144,44 @@ std::string nfsExportPath(const std::string& path) {
     return "/" + path;
 }
 
+// A port as typed after an address: its digits and nothing else; 0 when it is none.
+int portFrom(const std::string& s) {
+    if (s.empty() || s.size() > 5 || s.find_first_not_of("0123456789") != std::string::npos) return 0;
+    const long port = strtol(s.c_str(), nullptr, 10);
+    return port <= 65535 ? static_cast<int>(port) : 0;
+}
+
+// The server's address as people type it can hold its port ("nas:4455", "[fd00::5]:4455"), and an IPv6
+// address its brackets. The name lookup and the kernel take the bare address: the port goes to c->port
+// unless Nano's Port row has one. NFS has no port to give (the server's portmapper names it). What
+// stays in the address then is a configProblem.
+void splitAddress(Config* c) {
+    const std::string& h = c->host;
+    std::string bare;
+    std::string port;
+    if (!h.empty() && h[0] == '[') {
+        const size_t end = h.find(']');
+        if (end == std::string::npos) return;
+        bare = h.substr(1, end - 1);
+        if (end + 1 < h.size()) {
+            if (h[end + 1] != ':') return;
+            port = h.substr(end + 2);
+            if (portFrom(port) == 0) return;
+        }
+    } else {
+        const size_t colon = h.find(':');
+        if (colon == std::string::npos || h.find(':', colon + 1) != std::string::npos) return;   // none, or IPv6
+        bare = h.substr(0, colon);
+        port = h.substr(colon + 1);
+        if (portFrom(port) == 0) return;
+    }
+    if (!port.empty()) {
+        if (c->kind == Kind::Nfs) return;
+        if (c->port == 0) c->port = portFrom(port);
+    }
+    c->host = bare;
+}
+
 bool isIpv6(const std::string& address) {
     return address.find(':') != std::string::npos;
 }
@@ -276,6 +314,7 @@ Config readConfig(const Getter& get, int slot) {
     c.useTls = get(slotKey(slot, "tls")) == "1";
     c.allowSelfSigned = get(slotKey(slot, "insecure")) == "1";
     c.enabled = get(slotKey(slot, "enabled")) == "1";
+    splitAddress(&c);
     return c;
 }
 
@@ -303,8 +342,12 @@ std::string configProblem(const Config& c, bool fuseClient) {
         return std::string(kindName(c.kind)) + " shares need thimsy-sharefs, which this image does not have";
     if (c.host.empty()) return "the share has no server address";
     // The address goes into the mount's source (//host/share, host:/export) or the client's URL.
-    if (hasAny(c.host, "/\\, \t\n\r")) return "the server address has a character the mount cannot take";
-    if (usesFuseClient(c.kind) && hasAny(c.host, "@?#%"))
+    // A % is an IPv6 zone (fe80::1%wlan0), which the name lookup drops: the address then leads nowhere.
+    if (hasAny(c.host, "/\\, \t\n\r%")) return "the server address has a character the mount cannot take";
+    // One colon is no IPv6 address: a port splitAddress could not take (no number, or an NFS share's).
+    if (std::count(c.host.begin(), c.host.end(), ':') == 1 || c.host.find("]:") != std::string::npos)
+        return "the server address has a port this share cannot take";
+    if (usesFuseClient(c.kind) && hasAny(c.host, "@?#"))
         return "the server address has a character a URL cannot take";
     if (c.path.find('\n') != std::string::npos || c.path.find('\r') != std::string::npos)
         return "the path has a line break";
@@ -338,7 +381,7 @@ std::vector<MountCall> mountCalls(const Config& c, const std::string& address) {
     if (c.kind == Kind::Smb) {
         const std::string source = "//" + c.host + "/" + smbSharePath(c.path);
         // Owned by nano and group library, files 0664 and folders 0775, as Nano writes the drives; names in UTF-8.
-        std::string opts = "ip=" + address + ",port=" + std::to_string(c.port > 0 ? c.port : 445) +
+        std::string opts = "ip=" + address + ",port=" + std::to_string(servicePort(c)) +
                            ",uid=" + std::to_string(kNanoUid) + ",forceuid,gid=" + std::to_string(kLibraryGid) +
                            ",forcegid,file_mode=0664,dir_mode=0775,iocharset=utf8";
         if (!c.domain.empty()) opts += ",domain=" + c.domain;
@@ -379,6 +422,11 @@ std::vector<MountCall> mountCalls(const Config& c, const std::string& address) {
         out.push_back(v4);
     }
     return out;
+}
+
+int servicePort(const Config& c) {
+    if (c.kind == Kind::Nfs) return 2049;
+    return c.port > 0 ? c.port : 445;
 }
 
 std::string redactData(const std::string& data) {
@@ -448,19 +496,6 @@ bool clientProbed(const std::string& statusText) {
     }
 }
 
-std::vector<std::string> fuseSharesInMountInfo(const std::string& mountinfo) {
-    const std::string prefix = std::string(kSharesRoot) + "/";
-    std::vector<std::string> out;
-    for (const MountInfo& m : parseMountInfo(mountinfo)) {
-        if (m.fsType != kFuseFsType) continue;
-        const std::string p = decodeMountPoint(m.mountPoint);
-        if (p.size() <= prefix.size() || p.compare(0, prefix.size(), prefix) != 0) continue;
-        if (p.find('/', prefix.size()) != std::string::npos) continue;
-        if (std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
-    }
-    return out;
-}
-
 Error classifyMountErrno(Kind kind, int err) {
     switch (err) {
         case 0:
@@ -471,6 +506,7 @@ Error classifyMountErrno(Kind kind, int err) {
         case EHOSTDOWN:
         case ECONNREFUSED:
         case ETIMEDOUT:
+        case EINPROGRESS:   // cifs: nothing answered its connect in 5 s (a firewall that drops it)
             return Error::Unreachable;
         case ENOENT:
         case ENOTDIR:
@@ -525,11 +561,13 @@ Ms retryDelay(int failures) {
 
 // ---- What the system says --------------------------------------------------------------------------
 
+int mountCount(const std::string& mountinfo, const std::string& mp) {
+    const std::vector<std::string> all = mountPoints(mountinfo);
+    return static_cast<int>(std::count(all.begin(), all.end(), mp));
+}
+
 bool mountInfoHas(const std::string& mountinfo, const std::string& mp) {
-    for (const std::string& p : mountPoints(mountinfo)) {
-        if (p == mp) return true;
-    }
-    return false;
+    return mountCount(mountinfo, mp) > 0;
 }
 
 std::vector<std::string> sharesInMountInfo(const std::string& mountinfo) {
@@ -609,12 +647,31 @@ void Planner::unmountSlot(Slot& s) {
     unmounts_.push_back(s.mountedAt);
     s.mounted = false;
     s.mountedAt.clear();
-    s.mountedSig.clear();
     s.mountedConfig = Config();
 }
 
-bool Planner::remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now) {
-    return mountPoint(now.name) != mountedAt || now.readOnly != mounted.readOnly;
+bool Planner::nameTaken(int n) const {
+    if (n < 1 || n > kMaxShares) return false;
+    const Slot& s = slot(n);
+    const std::string mp = mountPoint(s.config.name);
+    if ((s.mounted && s.mountedAt == mp) || (s.busy && s.attemptAt == mp)) return false;   // it has it
+    bool taken = false;
+    for (int i = 1; i <= kMaxShares; i++) {
+        const Slot& o = slot(i);
+        if (i == n) continue;
+        if ((o.mounted && o.mountedAt == mp) || (o.busy && o.attemptAt == mp)) return true;
+        if (i < n && o.config.enabled && o.config.present() && !o.problem && o.config.name == s.config.name) taken = true;
+    }
+    return taken;
+}
+
+bool Planner::remountNeeded(const Config& mounted, const Config& now) {
+    Config was = mounted;
+    if (!usesFuseClient(now.kind)) {   // the kernel's clients take neither
+        was.useTls = now.useTls;
+        was.allowSelfSigned = now.allowSelfSigned;
+    }
+    return was.signature() != now.signature();
 }
 
 void Planner::update(const Config& c, Ms now) {
@@ -636,12 +693,10 @@ void Planner::update(const Config& c, Ms now) {
     if (!wasOn || changed) s.losses = 0;
     s.problem = !configProblem(c, fuseClient_).empty();
     if (s.mounted) {
-        // An edit of a share that is up waits for its next mount, as Android's daemon reads the
-        // keys when it starts. A new name is a new folder, and Read Only is a flag of the mount
-        // itself: down, and up again after the keys settle. Nano restarts a mounted share for a
-        // Read Only change by writing enabled 0 then 1, which the session can read as one
-        // unchanged value (CU-SHARES-7).
-        if (!remountNeeded(s.mountedConfig, s.mountedAt, c)) return;
+        // An edit of a share that is up is used at once: down, and up again after the keys settle.
+        // Nano writes the new keys between enabled 0 and 1, which the session can read as one
+        // unchanged value, so what the mount was made with decides (CU-SHARES-7).
+        if (!remountNeeded(s.mountedConfig, c)) return;
         unmountSlot(s);
     }
     if (s.problem) {
@@ -656,25 +711,6 @@ void Planner::update(const Config& c, Ms now) {
         s.failures = 0;
         s.nextTry = now + kSettleMs;
     }
-}
-
-void Planner::adopt(int n, const std::string& mp) {
-    if (n < 1 || n > kMaxShares) {
-        stray(mp);
-        return;
-    }
-    Slot& s = slot(n);
-    if (s.mounted || s.busy || !wanted(s) || mountPoint(s.config.name) != mp) {
-        stray(mp);
-        return;
-    }
-    s.mounted = true;
-    s.mountedAt = mp;
-    s.mountedSig = s.config.signature();
-    s.mountedConfig = s.config;
-    s.error = Error::None;
-    s.failures = 0;
-    s.nextTry = kNever;
 }
 
 void Planner::stray(const std::string& mp) {
@@ -722,12 +758,16 @@ void Planner::mountDone(int n, bool ok, Error error, Ms now) {
     if (ok) {
         s.mounted = true;
         s.mountedAt = s.attemptAt;
-        s.mountedSig = s.attemptSig;
         s.mountedConfig = s.attemptConfig;
-        if (!wanted(s) || remountNeeded(s.mountedConfig, s.mountedAt, s.config)) {
-            // Switched off, renamed, asleep or offline while it connected, or Read Only changed.
+        if (!wanted(s) || s.attemptSig != s.config.signature()) {
+            // Switched off, asleep or offline while it connected; or its keys changed, and what came
+            // up is the share as it was before (another server, another folder).
             unmountSlot(s);
-            if (wanted(s)) s.nextTry = now;
+            if (wanted(s)) {
+                s.error = Error::None;
+                s.failures = 0;
+                s.nextTry = now + kSettleMs;
+            }
             return;
         }
         s.error = Error::None;
@@ -753,6 +793,15 @@ void Planner::mountDone(int n, bool ok, Error error, Ms now) {
     s.nextTry = now + retryDelay(s.failures);
 }
 
+bool Planner::takeOutdatedAttempt(int n) {
+    if (n < 1 || n > kMaxShares) return false;
+    Slot& s = slot(n);
+    if (!s.busy || !s.config.enabled || !s.config.present()) return false;
+    if (s.attemptSig.empty() || s.attemptSig == s.config.signature()) return false;
+    s.attemptSig.clear();   // no config's signature: mountDone starts over, also when the keys change back
+    return true;
+}
+
 std::vector<ShareStep> Planner::due(Ms now) {
     std::vector<ShareStep> out;
     for (const std::string& mp : unmounts_) {
@@ -767,7 +816,7 @@ std::vector<ShareStep> Planner::due(Ms now) {
     unmounts_.clear();
     for (int n = 1; n <= kMaxShares; n++) {
         Slot& s = slot(n);
-        if (!wanted(s) || s.mounted || s.busy || s.nextTry > now) continue;
+        if (!wanted(s) || s.mounted || s.busy || s.nextTry > now || nameTaken(n)) continue;
         s.busy = true;
         s.attemptAt = mountPoint(s.config.name);
         s.attemptSig = s.config.signature();
@@ -798,15 +847,20 @@ void Planner::lost(int n, const std::string& mp, Error error, Ms now) {
 Ms Planner::nextDeadline() const {
     if (!unmounts_.empty()) return 0;
     Ms next = kNever;
-    for (const Slot& s : slots_) {
-        if (wanted(s) && !s.mounted && !s.busy) next = earliest(next, s.nextTry);
+    for (int n = 1; n <= kMaxShares; n++) {
+        const Slot& s = slot(n);
+        if (wanted(s) && !s.mounted && !s.busy && !nameTaken(n)) next = earliest(next, s.nextTry);
     }
     return next;
 }
 
 Error Planner::error(int n) const {
     if (n < 1 || n > kMaxShares) return Error::None;
-    return slot(n).error;
+    const Slot& s = slot(n);
+    if (s.error != Error::None || s.mounted || !s.config.enabled || !s.config.present()) return s.error;
+    // Down, and it stays down: edited into a config problem while it was mounted, or another share
+    // has its folder.
+    return s.problem || nameTaken(n) ? Error::Failed : Error::None;
 }
 
 bool Planner::mounted(int n) const {

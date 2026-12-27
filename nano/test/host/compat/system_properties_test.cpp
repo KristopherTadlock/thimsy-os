@@ -22,6 +22,7 @@
 #include <android-base/properties.h>
 #include <cutils/properties.h>
 
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -31,6 +32,7 @@
 #include <string>
 #include <thread>
 
+#include <thimsy/atomic_file.h>
 #include <thimsy/config.h>
 
 #include "compat_test_util.h"
@@ -49,6 +51,20 @@ struct timespec ms(long n) {
     ts.tv_sec = n / 1000;
     ts.tv_nsec = (n % 1000) * 1000000L;
     return ts;
+}
+
+// The file a set is about to put in place (its path and value), written ahead of it: the hook holds the
+// set until the store's watcher has read it, as happens when the watcher's thread is the quicker one.
+std::string gAheadPath, gAheadKey;
+bool gAheadSeen = false;
+
+void watcherReadsAhead(const char*) {
+    thimsy::setAtomicWriteTestHook(nullptr);
+    if (FILE* f = fopen(gAheadPath.c_str(), "wb")) {
+        fputs("1", f);
+        fclose(f);
+    }
+    gAheadSeen = compat_test::eventually([] { return nanocompat::store()->get(gAheadKey) == "1"; });
 }
 
 }  // namespace
@@ -273,5 +289,23 @@ TEST_F(WatchingProps, AnotherWriterWakesTheGlobalWaitAndObservers) {
     struct timespec to = ms(5000);
     EXPECT_TRUE(__system_property_wait(nullptr, serial, &out, &to));
     EXPECT_TRUE(compat_test::eventually([&] { return calls.load() == 1; }));
+    nanocompat::removePropertyObserver(id);
+}
+
+// Nano asks for sleep with one set of dosleep. Told of it twice, the control keys would send the session
+// two requests, and the second could put the device back to sleep as it wakes.
+TEST_F(WatchingProps, OneSetIsAnnouncedOnceThoughTheWatcherReadItFirst) {
+    std::atomic<int> calls{0};
+    const int id = nanocompat::addPropertyObserver("sys.gammaos.nano.dosleep",
+                                                   [&](std::string_view, std::string_view) { calls++; });
+    gAheadKey = "sys.gammaos.nano.dosleep";
+    gAheadPath = dir_ / "run/sys.gammaos.nano.dosleep";
+    gAheadSeen = false;
+    thimsy::setAtomicWriteTestHook(watcherReadsAhead);
+    EXPECT_EQ(property_set("sys.gammaos.nano.dosleep", "1"), 0);
+    thimsy::setAtomicWriteTestHook(nullptr);
+    EXPECT_TRUE(gAheadSeen);
+    nanocompat::store()->stopWatching();   // whatever the watcher's thread had to tell, it has told
+    EXPECT_EQ(calls.load(), 1);
     nanocompat::removePropertyObserver(id);
 }

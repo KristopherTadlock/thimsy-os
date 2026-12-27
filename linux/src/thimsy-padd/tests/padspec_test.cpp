@@ -3,6 +3,7 @@
 #include "core/PadSpec.h"
 #include "core/Chords.h"
 
+#include <glob.h>
 #include <linux/input.h>
 
 #include "gtest/gtest.h"
@@ -58,7 +59,7 @@ TEST(PadSpec, ArcDThreeSources) {
     EXPECT_EQ(s.quitCombo, (std::vector<uint16_t>{BTN_MODE, BTN_START}));
     EXPECT_FALSE(s.passThrough);
     EXPECT_TRUE(s.axes.empty());
-    // South and East swapped, C and Z to the stick clicks, the home key to BTN_MODE.
+    // South and East as they are, C and Z to the stick clicks, the home key to BTN_MODE.
     auto to = [&](int source, uint16_t code) {
         for (const ButtonMap& b : s.buttons) {
             if (b.source == source && b.code == code) return static_cast<int>(b.to.code);
@@ -106,6 +107,22 @@ TEST(PadSpec, OneFunctionButtonAndNoBackIsTheWayHome) {
         EXPECT_GE(s.back, 0) << d;
         EXPECT_FALSE(holdHome(s)) << d;   // Back held is
     }
+}
+
+// Every device file a card is built from, a new one too. `thimsy-padd --check` and the schema both pass a
+// hotkey no button gives, a source nothing is mapped from (each start waits for it) and no hotkey at all,
+// as every draft in linux/generated is.
+TEST(PadSpec, EveryBoardFileHasAHotkeyAndNoWarning) {
+    const std::string root = padd_test::linuxDir() + "/";
+    glob_t found{};
+    ASSERT_EQ(glob((root + "board/*/devices/*.json").c_str(), 0, nullptr, &found), 0);
+    for (size_t i = 0; i < found.gl_pathc; ++i) {
+        const std::string rel = std::string(found.gl_pathv[i]).substr(root.size());
+        SCOPED_TRACE(rel);
+        const PadSpec s = load(rel);
+        EXPECT_TRUE(s.hotkey >= 0 || s.backFallback) << "no button opens the Quick Menu";
+    }
+    globfree(&found);
 }
 
 TEST(PadSpec, TargetKinds) {
@@ -175,6 +192,11 @@ TEST(PadSpec, Errors) {
                          "\"match\": {\"name\": \"a\"}}], \"buttons\": [], \"triggers\": ["
                          "{\"source\": \"s\", \"code\": \"ABS_Z\", \"to\": \"ABS_X\"}]")
                   .find("not allowed"),
+              std::string::npos);
+    // A trigger on a source of keys alone would be a trigger that never moves.
+    EXPECT_NE(parseError(k + ", \"buttons\": [], \"triggers\": ["
+                             "{\"source\": \"k\", \"code\": \"ABS_Z\", \"to\": \"ABS_Z\"}]")
+                  .find("no sticks role"),
               std::string::npos);
     EXPECT_NE(parseError(k + ", \"buttons\": [], \"hotkey\": {\"button\": \"KEY_NOPE\"}").find("hotkey"),
               std::string::npos);

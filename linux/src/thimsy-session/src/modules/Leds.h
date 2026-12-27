@@ -25,7 +25,8 @@
 //
 // The LEDs go dark while sys.thimsy.power.state is "sleeping" (the screen off: a sleep or a doze),
 // and in a sleep step before the suspend (the key's change would come too late); a step after the
-// wake lights them again. They go dark when the session stops.
+// wake lights them again, but not after a wake kept dark (Services::keepScreenOff): the screen is
+// still off and the device sleeps again. They go dark when the session stops.
 //
 // Effects 1-5 are offered on every device with LEDs (Chase and Rainbow Wave need two LEDs or more):
 // at start the module writes persist.gammaos.rgb.effect<N>.supported, which Nano's Effect chooser

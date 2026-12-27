@@ -111,7 +111,7 @@ class WifiPassword(util.TestCase):
         # A network saved before the attempt is never forgotten (Android resets "ever connected" with a new key).
         self.assertIn("if (!keepProfile && o.block.found && nanowifi::shouldForget(v.fail, o.block.everConnected))", wait)
         self.assertIn("[this, gen] { return mWifiAttemptGen.load() == gen; }", wait)   # a newer attempt took over
-        self.assertIn("if (!forgotten) return;", wait)
+        self.assertIn("if (mWifiAttemptGen.load() != gen) return;   // a newer attempt took over: nothing to say", wait)
         self.assertIn("nanowifi::classify(o)", wait)
         self.assertIn("nanowifi::shouldForget(v.fail, o.block.everConnected)", wait)
         self.assertIn("nanoplat::get().net->forgetFailedJoin(", wait)
@@ -158,7 +158,7 @@ class WifiPassword(util.TestCase):
         self.assertIn("mPs3WizStack.pop_back();", retry)                           # Back must not resend the wrong key
         self.assertIn("wizEnter(WS_SAVE, 0);", retry)
         start = body(ps3, "void NanoMenu::wizStartNetWork(")
-        self.assertIn("addAndConnectWifi(mPs3WizSsid, mPs3WizSecTok, mPs3WizKey, false, true);", start)
+        self.assertIn("addAndConnectWifi(mPs3WizSsid, mPs3WizSecTok, mPs3WizKey, mPs3WizChangePwOnly, true);", start)
         self.assertIn("connectToSavedWifi(mPs3WizSavedNetId, true);", start)
         self.assertIn("if (id == WS_SAVE) wifiAttemptBegin(mPs3WizSsid, mPs3WizSecTok, true);", ps3)
 
@@ -176,7 +176,7 @@ class WifiPassword(util.TestCase):
         settings = self.src("NanoMenuSettings.cpp")
         self.assertIn("mWifiRadioOn = shownOn;", body(settings, "bool NanoMenu::refreshWifiList() {"))
         self.assertIn("plan.next(radioOn, wifiRadioAwaited(), wifiRealApCount())",
-                      body(settings, "void NanoMenu::wifiScanThreadFunc() {"))
+                      body(settings, "void NanoMenu::wifiScanThreadFunc(int run) {"))
         # Each connect's worker waits for the radio before it reads or joins anything.
         for name in ("connectToSavedWifi(", "addAndConnectWifi(", "connectWithWizardSettings("):
             worker = body(settings, "void NanoMenu::" + name)
@@ -186,9 +186,13 @@ class WifiPassword(util.TestCase):
 
     def test_back_and_cancel_stay_while_it_connects(self):
         ps3 = self.src("NanoMenuPS3Menu.cpp")
-        self.assertIn('ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap);   // connecting: Back only', ps3)
+        footer = body(ps3, "void NanoMenu::renderNetWizard() {").split("// ---- footer hints ----")[1]
+        waiting = footer.split("(mPs3WizId == WS_SAVE && wizSavePending())) {")[1].split("} else if")[0]   # connecting: Back only
+        self.assertIn('false, "Cancel", hintY', waiting)
+        self.assertNotIn("BTN_SOUTH", waiting)
         self.assertIn('(d.kind == WK_PROGRESS || (id == WS_SAVE && wizSavePending())) ? nullptr : "OK"', ps3)
-        self.assertIn('if (d.kind != WK_PROGRESS && !(id == WS_SAVE && wizSavePending())) legend(0, "OK"', ps3)
+        self.assertIn("okPill = d.kind != WK_PROGRESS && !(id == WS_SAVE && wizSavePending())", ps3)
+        self.assertIn('if (okPill) legend(0, "OK"', ps3)
         # Back skips a Save page that ended joined, so Manage > Connect then Back from the
         # connection-test prompt does not connect again.
         self.assertIn("const bool joinedSave = prev == WS_SAVE && mPs3WizId != WS_SAVE", ps3)
@@ -224,11 +228,11 @@ class WifiPassword(util.TestCase):
         self.assertIn("nanowifi::adbWifiToggleAllowed(true, wifiConnectedNow())", refused)
         self.assertIn('showXmbMessage(trDyn("Please connect to a Wi-Fi network")', refused)
         tree = self.src("NanoMenuSettingsTree.cpp")
-        self.assertLess(tree.index("adbWifiRefused(n.key.c_str(), newVal)"), tree.index("writeSettingValue(n.source, n.key, newVal);"))
+        self.assertLess(tree.index("adbWifiRefused(n.key.c_str(), newVal)"), tree.index("saveSetting(n.source, n.key, newVal)"))
         ps3 = self.src("NanoMenuPS3Menu.cpp")
         self.assertIn("adbWifiRefused(b->key, opts[mPs3DlgSel].value)", ps3)
         self.assertLess(ps3.index("adbWifiRefused(b->key, opts[mPs3DlgSel].value)"),
-                        ps3.index("hotkeyTakeButton(b, v);\n                    writeSettingValue(b->source, b->key, v);"))
+                        ps3.index("return !saveSetting(b->source, b->key, v);"))
         # Only the check writes nothing: it never calls writeSettingValue itself.
         self.assertNotIn("writeSettingValue", refused)
 

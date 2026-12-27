@@ -1,7 +1,7 @@
 """Thimsy's Wii Remote layouts for Dolphin (wiictl53): Dolphin bound no Wii Remote button on Android,
 so Wii games ignored the pad and the button map was blank.
 
-- The data (mods/dolphin-wii): 20 profiles and the per-game table, written by
+- The data (mods/dolphin-wii): 21 profiles and the per-game table, written by
   tools/dolphin-wii/wii_layouts.py (--check: the files, the history of shipped hashes and the unit
   tests' copy are what it writes); every owner game in the table.
 - Nano's step (NanoDolphinWii, all of test/unit/NanoDolphinWii_test.cpp, built with g++ as Soong
@@ -10,7 +10,7 @@ so Wii games ignored the pad and the button map was blank.
   the files Dolphin never writes while it runs; its calls in provisioning and before every Dolphin
   launch, and the Wii Layouts switch.
 - The image: 56-dolphin-wii.sh installs the data in /system/etc/nano_dolphin_wii.
-- The files for the owner's Cube now (wii_layouts.py --apply): 20 profiles and 116 game files.
+- The files for the owner's Cube now (wii_layouts.py --apply): 21 profiles and 116 game files.
 """
 import json
 import os
@@ -19,6 +19,7 @@ import sys
 
 from tests import util
 from tests.unit import test_nano_units as units
+from tests.unit.test_dolphin import BASH, needs_bash
 
 NANO = units.NANO
 TOOL = os.path.join(util.ROOT, "tools", "dolphin-wii", "wii_layouts.py")
@@ -37,8 +38,10 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.AnEarlierGalaxyCopyGetsTheCoStar", "DolphinWiiRun.Slots56GivesAUsersGalaxyFileTheCoStar",
          "DolphinWiiRun.EveryFileIsRecorded", "DolphinWiiRun.ARunCutShortIsRecordedByTheNext",
          "DolphinWiiRun.ASwitchOffCutShortLosesNoGame", "DolphinWiiRun.AMoveKeepsTheUsersDeletions",
+         "DolphinWiiRun.AGameOutOfTheTableAfterAMoveLosesItsFile",
          "DolphinWiiRun.ASwitchOffNotRecordedDeletesNothing", "DolphinWiiRun.AnUnusedCoStarCopyTakesNothing",
-         "DolphinWiiLint.MetroidPrime3", "DolphinWiiLint.MetroidOtherM", "DolphinWiiLint.Gestures",
+         "DolphinWiiLint.MetroidPrime3", "DolphinWiiLint.MetroidOtherM", "DolphinWiiLint.SuperPaperMario",
+         "DolphinWiiLint.Gestures",
          "DolphinWiiLint.NunchukPlus", "DolphinWiiLint.Sluggers", "DolphinWiiLint.ThePositionRule",
          "DolphinWiiRun.AMissingProfileIsWrittenWhole", "DolphinWiiRun.AProfileTheUserSavedIsKept",
          "DolphinWiiRun.AnEarlierShippedVersionIsUpdated", "DolphinWiiRun.TheProfileFoldersAreMadeLikeConfig",
@@ -62,8 +65,25 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.ALinkedConfigIsNotedNotDone",
          "DolphinWiiRun.ControllerEnableOffKeepsTheRealPad",
          "DolphinWiiRun.ControllerEnableOffAfterTheRenameUndoesNothing",
-         "DolphinWiiRun.Slots56CompletesAUsersOwnProfile", "DolphinWiiData.UserProfileCopyChangesOnlyTheDeviceLine")
+         "DolphinWiiRun.Slots56CompletesAUsersOwnProfile", "DolphinWiiData.UserProfileCopyChangesOnlyTheDeviceLine",
+         "DolphinWiiRun.ABindAddedToThimsysLayoutIsKept", "DolphinWiiRun.ALeakSavedWithTheRemotesSourceIsPutBack",
+         "DolphinWiiRun.ALaunchIntoACachedDolphinIsWatched",
+         "DolphinWiiRun.TheUsersOtherLinesStay",
+         "DolphinWiiRun.RumbleTheUserTookOutStaysOut",
+         "DolphinWiiRun.ALeakGivesTheUsersLinesBack",
+         "DolphinWiiRun.BindsInASecondSectionOrAfterAByteOrderMarkAreSeen",
+         "DolphinWiiData.DropCopiedLinesReadsTheFileAsDolphinDoes",
+         "DolphinWiiRun.ADeletedWiimoteNewIsFilledAgain",
+         "DolphinWiiRun.UnreadableRecordsBringNoDeletedFileBack",
+         "DolphinWiiRun.ASwitchOffThatCannotBeRecordedWaits",
+         "DolphinWiiRun.AFileDeletedBeforeTheSwitchStaysDeleted",
+         "DolphinWiiRun.TheFillIsDoneOnlyOnceRecorded",
+         "DolphinWiiRun.AGameOutOfTheTableLosesItsFile",
+         "DolphinWiiRun.TheSwitchTakesACopyOfAnEarlierLayoutBack",
+         "DolphinWiiRun.TheSwitchTakesAnEarlierCoStarCopyBack",
+         "DolphinWiiData.MoveToOthersReadsTheFileAsDolphinDoes")
 HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "NanoDolphinWii.h",
+           "NanoSharedFiles.h", "platform/seams/PrivatePlaces.h",
            "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoRaConfig.cpp", "NanoTriggerPins.cpp", "NanoDolphinWii.cpp")
 # The owner's Wii discs (their header ids, read on the Cube on 2026-12-16).
@@ -91,7 +111,7 @@ def load_tool():
 class NanoStep(util.TestCase):
     def test_dolphin_wii(self):
         """Every case of NanoDolphinWii_test.cpp (its comments have them), on the shipped data."""
-        # A run writes the 80 profile files and the game files, each fsynced: minutes in a loaded VM on its
+        # A run writes the 84 profile files and the game files, each fsynced: minutes in a loaded VM on its
         # disk, past the runner's 300 s. The scratch folders go to tmpfs where there is one; the one test
         # that needs a disk file system (a folder made unwritable) keeps its own folder on /var/tmp.
         env = {"TMPDIR": "/dev/shm"} if os.access("/dev/shm", os.W_OK) else None
@@ -131,7 +151,9 @@ class NanoStep(util.TestCase):
         # provision() is provisionWith the platform's Host (CU-SYNC54-4); the Android steps are gated on it.
         self.assertIn("void provision(const std::string& skipPkg) { provisionWith(platformHost(), skipPkg); }",
                       shipped("NanoHotkeysRun.cpp"))
-        self.assertLess(prov.find("if (host.androidSteps) {"), prov.find("dolphinWiiLocked(runningNow());"))
+        # In the Android steps' own block, which is there once.
+        android = re.findall(r"\n    if \(host\.androidSteps\) \{\n(.*?)\n    \}\n", prov, re.S)
+        self.assertEqual([("dolphinWiiLocked(runningNow());" in b) for b in android].count(True), 1, android)
         call = prov.find("dolphinWiiLocked(runningNow());")   # running looked at again (review53)
         # Before the trigger pins (padmerge56 review, Xm6): the pin step looks for "Thimsy Player 1" and
         # records itself done, so the slots56 rename of the old pad name has to be done first (the
@@ -203,7 +225,16 @@ class NanoStep(util.TestCase):
         self.assertIn('if (gpLeaf(out, "Wii Layouts", nullptr, 5))', ps3)
         self.assertIn('!strcmp(b->key, "persist.gammaos.dolphin.wii_layouts")', ps3)
         tree = shipped("NanoMenuSettingsTree.cpp")
-        self.assertIn('b.toggle("gp_wii_layouts", "Wii Layouts",', tree)
+        # Both menus, the change's handler and the step are on the one property and its default: a slip in
+        # any of them leaves a switch that does nothing.
+        prop = re.search(r'^inline constexpr const char\* kSwitchProp = "([^"]+)";', shipped("NanoDolphinWii.h"), re.M).group(1)
+        self.assertEqual(prop, "persist.gammaos.dolphin.wii_layouts")
+        self.assertRegex(tree, r'\n *b\.toggle\("gp_wii_layouts", "Wii Layouts",\n *SettingSource::kProp, "%s", "1"\);\n'
+                         % re.escape(prop))
+        self.assertRegex(ps3, r'\n *if \(!strcmp\(b->key, "%s"\)\)\n'
+                              r' *std::thread\(\[\] \{ nanohotkeys::provision\(""\); \}\)\.detach\(\);\n' % re.escape(prop))
+        self.assertRegex(shipped("NanoHotkeys.cpp"),
+                         r"\n *p\.gameLayouts = property_get_bool\(dolwii::kSwitchProp, true\);\n")
 
 
 class Data(util.TestCase):
@@ -258,6 +289,30 @@ class Data(util.TestCase):
         self.assertTrue(any("basis" in p for p in problems), problems)
         self.assertTrue(any("named twice" in p for p in problems), problems)
 
+    def test_profile_lint(self):
+        """The shipped profiles have nothing a player would find dead or the wrong way round
+        (profile_problems, run by --check and so by the image build too), and it sees each such mistake:
+        among them Metroid Prime 3 without its missile and Super Paper Mario without a pointer, both
+        shipped once."""
+        tool = load_tool()
+        good = {n: p[1] for n, p in tool.PROFILES.items()}
+        self.assertEqual(tool.profile_problems(good), [])
+        for name, key, value, want in (
+                ("Thimsy Gestures", "Buttons/A", "True", "names no button"),
+                ("Thimsy Gestures", "Buttons/A", None, "Buttons/A is not bound"),
+                ("Thimsy Metroid Prime 3", "D-Pad/Down", None, "D-Pad/Down is not bound"),
+                ("Thimsy Gestures", "IR/Dead Zone", "`Button A`", "not a value"),
+                ("Thimsy Nunchuk", "Extension", "Nunchuck", "Extension = Nunchuck"),
+                ("Thimsy Nunchuk", "Extension", "None", "the extension is None"),
+                ("Thimsy Nunchuk", "Nunchuk/Stick/Up", "`Axis 1+`", "points another way"),
+                ("Thimsy Skyward Sword", "Swing/Left", "`Axis 14-` & !`Button R1`", "points another way")):
+            lines = [(k, value if k == key else v) for k, v in good[name] if k != key or value is not None]
+            problems = tool.profile_problems({name: lines})
+            self.assertTrue(any(want in p for p in problems), (name, key, value, problems))
+        r8p = {"games": [{"id3": "R8P", "profile": "Thimsy Sideways", "actions": [
+            {"control": "IR", "action": "Tippi", "basis": "reason"}]}]}
+        self.assertTrue(any("never on the screen" in p for p in tool.action_problems(r8p)))
+
     def test_others_are_the_co_stars(self):
         """"others" (players 2-4 on a layout of their own) names a shipped profile, and the game's file
         names it for players 2-4 only; the earlier file, everyone on player 1's, stays in the history."""
@@ -278,6 +333,12 @@ class Data(util.TestCase):
         games = json.loads(util.slurp(os.path.join(DATA, "games.json"), text=True))
         names = {(e["name"], e["version"]) for e in games["history"]}
         self.assertEqual(len(names), len(games["history"]))
+        # A version lost in a merge: its file on a device would count as the player's own and never be
+        # updated again. The tool only ever adds, so the number changes with each new text, upwards.
+        self.assertEqual(len(names), 242)
+        for name in {n for n, _ in names}:
+            mine = sorted(v for n, v in names if n == name)
+            self.assertEqual(mine, list(range(1, len(mine) + 1)), name)
         tool = load_tool()
         for name, text in tool.files_of(games).items():
             self.assertIn(tool.sha(text), {e["sha256"] for e in games["history"] if e["name"] == name}, name)
@@ -290,13 +351,13 @@ class Data(util.TestCase):
             self.assertTrue(raw.startswith(b"# Thimsy profile v1\n[Profile]\nDevice = Android/1/@PAD@\n"), f)
 
     def test_apply_files(self):
-        """The files for the owner's Cube (design 4.3): 80 profiles (20 layouts x players 1-4) and 116 game files, each with its path
+        """The files for the owner's Cube (design 4.3): 84 profiles (21 layouts x players 1-4) and 116 game files, each with its path
         on the card, the pad's name filled in."""
         out = self.path("apply")
         proc = util.run([sys.executable, "-I", TOOL, "--apply", out, "1234-ABCD"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         lines = util.slurp(os.path.join(out, "manifest.txt"), text=True).splitlines()
-        self.assertEqual(len(lines), 196)
+        self.assertEqual(len(lines), 200)
         local, dev = lines[0].split("\t")
         self.assertEqual(dev, "/storage/1234-ABCD/emulator_config/dolphin/Config/Profiles/Wiimote/Thimsy Nunchuk.ini")
         # Player 1's profile names the slot device by default (the
@@ -343,19 +404,99 @@ class Data(util.TestCase):
         nodev = tool.fill_wiimote1(owner.replace("Device = Android/1/Xbox Wireless Controller\n", "", 1))
         self.assertIn("Device = Android/1/Thimsy Player 1\n", nodev)
         # A Wii Remote 1 with a bind of the user's is refused.
-        self.assertIsNone(tool.fill_wiimote1(owner.replace("Extension = Nunchuk", "Buttons/A = `Button B`\nExtension = Nunchuk")))
+        bound = owner.replace("Extension = Nunchuk", "Buttons/A = `Button B`\nExtension = Nunchuk")
+        self.assertIsNone(tool.fill_wiimote1(bound))
+        # So is one whose bind a file edited by hand hides from a plain look (NanoDolphinWii_test
+        # BindsInASecondSectionOrAfterAByteOrderMarkAreSeen): the layout would be put over it.
+        for name, text in (("byte order mark", "\ufeff" + bound),
+                           ("letter case", bound.replace("[Wiimote1]", "[wiimote1]").replace("Buttons/A", "buttons/a")),
+                           ("second section", owner + "[Wiimote1]\nButtons/A = `Button B`\n")):
+            self.assertIsNone(tool.fill_wiimote1(text), name)
+
+    def test_apply_refuses_before_it_writes(self):
+        """--wiimote with a Wii Remote 1 the player has bound: the folder of an earlier run stays whole, its
+        files and its manifest, and a new one is not begun."""
+        src = self.write("WiimoteNew.ini", "[Wiimote1]\nButtons/A = `Button B`\n")
+        old = self.write("earlier/manifest.txt", "the earlier run's\n")
+        for out in (os.path.dirname(old), self.path("new")):
+            proc = util.run([sys.executable, "-I", TOOL, "--apply", out, "1234-ABCD", "--wiimote", src])
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("nothing written", proc.stderr)
+        self.assertEqual(os.listdir(os.path.dirname(old)), ["manifest.txt"])
+        self.assertEqual(util.slurp(old, text=True), "the earlier run's\n")
+        self.assertFalse(os.path.exists(self.path("new")))
+
+    def test_a_misspelled_removal_is_refused(self):
+        """A layout made from another one by taking a control out: a misspelled name stops the tool, or the
+        control would stay bound with every check passing."""
+        tool = load_tool()
+        self.assertNotIn("Shake/X", dict(tool.variant(tool.NUNCHUK, remove=["Shake/X"])))
+        with self.assertRaises(AssertionError):
+            tool.variant(tool.NUNCHUK, remove=["Shake/x"])
 
 
 class Image(util.TestCase):
+    # The mod's root commands, done as the user: install without its owner and mode, the labels logged. In
+    # sudo itself, as Git's bash on Windows finds its own install before one on PATH.
+    SHIMS = {
+        "sudo": """#!/bin/sh
+cmd=$1
+shift
+case "$cmd" in
+  setfattr)
+    [ "$1 $2 $3" = "-n security.selinux -v" ] || exit 1
+    echo "$4 $5" >>"$SHIM_LOG" ;;
+  install)
+    dir=
+    while :; do
+      case "$1" in
+        -d) dir=1; shift ;;
+        -m|-o|-g) shift 2 ;;
+        *) break ;;
+      esac
+    done
+    if [ -n "$dir" ]; then mkdir -p "$@"; else cp "$1" "$2"; fi ;;
+  *) echo "sudo $cmd: not expected" >&2; exit 1 ;;
+esac
+""",
+        "python3": '#!/bin/sh\nexec "$THIMSY_TEST_PYTHON" "$@"\n',
+    }
+
+    def install(self, system):
+        """Runs the mod on self.tmp/SYSTEM; returns the labels it set, {path: label}."""
+        for name, text in self.SHIMS.items():
+            self.write("shims/" + name, text.encode(), 0o755)
+        # Relative, as Git's bash on Windows and Python write a full path differently.
+        proc = util.run([BASH, os.path.join(util.MODS, "56-dolphin-wii.sh").replace(os.sep, "/"), system, "cache"],
+                        cwd=self.tmp, path_prepend=[self.path("shims")],
+                        env={"SHIM_LOG": "labels", "THIMSY_TEST_PYTHON": sys.executable.replace(os.sep, "/")})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        if not os.path.exists(self.path("labels")):
+            return {}
+        return {path: label for label, path in
+                (line.split(" ", 1) for line in util.slurp(self.path("labels"), text=True).splitlines())}
+
+    @needs_bash
     def test_mod_installs_the_data(self):
-        """56-dolphin-wii.sh puts games.json and every profile it lists in /system/etc/nano_dolphin_wii
-        (where NanoDolphinWii.h's kDataDir is), keeping their folder."""
-        text = util.slurp(os.path.join(util.MODS, "56-dolphin-wii.sh"), text=True)
-        self.assertIn('DEST="$SYSTEM/etc/nano_dolphin_wii"', text)
-        self.assertIn('install_system_file "$SRC/games.json" "$DEST/games.json"', text)
-        self.assertIn('install_system_file "$f" "$DEST/profiles/$(basename "$f")"', text)
-        self.assertIn('inline constexpr const char* kDataDir = "/system/etc/nano_dolphin_wii";',
-                      shipped("NanoDolphinWii.h"))
+        """56-dolphin-wii.sh, run: games.json and every profile it lists are in /system/etc/nano_dolphin_wii,
+        where Nano reads them, labelled. One file missing and Nano's loadData refuses the whole table, so
+        no Wii game would have a layout."""
+        data_dir = re.search(r'^inline constexpr const char\* kDataDir = "/system/([^"]+)";',
+                             shipped("NanoDolphinWii.h"), re.M).group(1)
+        self.write("system/etc/gammaos/apps.list", "")   # what a GammaOS Nano base has
+        labels = self.install("system")
+        games = json.loads(util.slurp(os.path.join(DATA, "games.json"), text=True))
+        for rel in ["games.json"] + [p["file"] for p in games["profiles"]]:
+            self.assertEqual(util.slurp(self.path("system", data_dir, rel)), util.slurp(os.path.join(DATA, rel)), rel)
+            self.assertEqual(labels.get("system/%s/%s" % (data_dir, rel)), "u:object_r:system_file:s0", rel)
+        for folder in (data_dir, data_dir + "/profiles"):
+            self.assertEqual(labels.get("system/" + folder), "u:object_r:system_file:s0", folder)
+
+    @needs_bash
+    def test_a_base_without_nano_gets_nothing(self):
+        self.write("system/etc/hosts", "")
+        self.assertEqual(self.install("system"), {})
+        self.assertEqual(os.listdir(self.path("system", "etc")), ["hosts"])
 
 
 class Drawings(util.TestCase):

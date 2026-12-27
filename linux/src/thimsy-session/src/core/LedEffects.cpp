@@ -28,7 +28,7 @@ std::string trim(std::string_view s) {
 }
 
 // A whole decimal number in [lo, hi] (clamped); def when unset or not a number. Android's rows store
-// sliders with a scale of 0 as whole numbers; a decimal point is read up to it ("255.0" is 255).
+// sliders with a scale of 0 as whole numbers; a fraction is rounded ("255.0" is 255).
 int intOf(const std::string& text, int def, int lo, int hi) {
     const std::string t = trim(text);
     if (t.empty()) return def;

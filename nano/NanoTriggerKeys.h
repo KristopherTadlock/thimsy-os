@@ -19,9 +19,9 @@
 // own copy is pinned by a host test.
 //
 // No Android calls (only <linux/input.h>, ioctl and read): Android's Nano and the Linux build (nanoplat)
-// can share it. Work happens only on trigger axis events (no per-frame cost). Each fd is read by one
-// thread at a time (Nano's render thread; a native game's render loop and fast input thread open their
-// own fds).
+// can share it. Work happens only on trigger axis events, as a device opens and when the kernel dropped
+// its events (no per-frame cost). Each fd is read by one thread at a time (Nano's render thread; a
+// native game's render loop and fast input thread open their own fds).
 #pragma once
 
 #include <linux/input.h>
@@ -136,7 +136,7 @@ inline bool isPolicyKey(const input_event& ev) {
 class Gate {
 public:
     // A fresh device (or one whose fd number is reused): its capabilities are read again on its next
-    // trigger event, and nothing is pressed.
+    // trigger event or resync, and nothing is pressed.
     void forget() { *this = Gate(); }
 
     // Set the device's triggers directly (tests, or a caller that read the caps itself).
@@ -149,6 +149,8 @@ public:
     bool probed() const { return mProbed; }
     const Config& config() const { return mCfg; }
     bool down(int side) const { return mDown[side & 1]; }
+    // Whether SIDE's press is made here from its axis (down() is then its state); else the pad sends the key.
+    bool makesKey(int side) const { return mCfg.side[side & 1].synth; }
 
     // The trigger side (0 L2, 1 R2) whose axis CODE is, or -1.
     int sideOf(int code) const {
@@ -211,7 +213,7 @@ public:
         return true;
     }
 
-    // Reads the caps from FD the first time a trigger-like axis comes.
+    // Reads the caps from FD the first time a trigger-like axis comes, or its state is read.
     void probeOnce(int fd) {
         if (mProbed) return;
         configure(configFor(readCaps(fd)));
@@ -265,24 +267,30 @@ inline bool readEvent(int fd, input_event* ev) {
     return fd >= 0 && readEvent(fd, gateOf(fd), ev);
 }
 
+inline void resync(int fd);
+
 // A reader that drains FD's events raw and throws them away (an overlay raise, a pop-up, a sleep or
 // wake, a splash) passes each one here, so the trigger's state stays the device's: a release thrown
-// away is not still "held", and a pull thrown away is not a press when the trigger next moves. Work
-// only on trigger axis events (the same as readEvent).
+// away is not still "held", and a pull thrown away is not a press when the trigger next moves. A queue
+// nobody read for long (the overlay parked behind a game) has overflowed: at its SYN_DROPPED the
+// triggers are read from the device, or one held since before would press as it is let go. The events
+// after it are older than that reading or as old, and end at the same value. Work only on trigger axis
+// events (the same as readEvent) and on a drop.
 inline void observe(int fd, const input_event& ev) {
+    if (fd >= 0 && ev.type == EV_SYN && ev.code == SYN_DROPPED) resync(fd);
     if (fd < 0 || ev.type != EV_ABS || !isTriggerAxisCode(ev.code)) return;
     Gate& g = gateOf(fd);
     g.probeOnce(fd);
     g.observe(ev);
 }
 
-// FD's events were lost (SYN_DROPPED, at the SYN_REPORT that ends the drop): each trigger's state is
-// read again from the device (EVIOCGABS), as Android's InputReader does. A device not probed yet has
-// nothing held. A side that cannot be read is let go.
+// FD's events were lost (SYN_DROPPED, at the SYN_REPORT that ends the drop), or FD was just opened: each
+// trigger's state is read from the device (EVIOCGABS), as Android's InputReader does. One held now is
+// held without a press, also on a device not probed until now. A side that cannot be read is let go.
 inline void resync(int fd) {
     if (fd < 0) return;
     Gate& g = gateOf(fd);
-    if (!g.probed()) return;
+    g.probeOnce(fd);
     g.dropQueued();
     for (int t = 0; t < 2; t++) {
         const Side& s = g.config().side[t];

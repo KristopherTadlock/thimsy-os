@@ -72,12 +72,6 @@ bool validMac(const std::string& mac);
 // when the path is not a device's.
 std::string macOfPath(const std::string& path);
 
-// The BlueZ path of the device with that address on the controller at `adapter`
-// ("/org/bluez/hci0" and "aa:bb:cc:dd:ee:0f" give "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_0F"): the
-// address in upper case with '_' for ':', after the literal "/dev_", which stays lower case as BlueZ
-// writes it. "" when the address is not one (validMac) or there is no controller.
-std::string devicePathOf(const std::string& adapter, const std::string& mac);
-
 // A pass key as the wizard shows it: six digits, zero-padded.
 std::string passkeyText(uint32_t passkey);
 

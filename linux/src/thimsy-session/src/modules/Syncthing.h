@@ -45,7 +45,8 @@
 //   - A daemon left by a session before (its pid file names a live syncthing) is stopped first
 //     (SIGTERM, then SIGKILL after 10 s): a second one would find the database locked.
 //   - Its output goes to /run/thimsy/log/syncthing.log, cut back to nothing when it passes 1 MiB
-//     (looked at every 10 minutes while it runs); Nano's Logs screen reads the daemon's own buffer.
+//     (looked at before each start and every 10 minutes while it runs); Nano's Logs screen reads
+//     the daemon's own buffer.
 //   - nice 10, best-effort I/O at the lowest level, oom_score_adj 300: syncing gives way to a game.
 //
 // Nothing per frame, and no timer at all while Syncthing is off (OA-4 R3/R4: Nano shows the row

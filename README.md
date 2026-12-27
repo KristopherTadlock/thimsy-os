@@ -16,6 +16,14 @@ build, so you can rebuild it yourself.
 - Edition: Full (Android 14 / LineageOS 21, with Google Play)
 - Prebuilt firmware: none published at the moment; build it yourself (see Building)
 
+## Linux
+
+A Linux build of Thimsy OS for handhelds (Thimsy Base: Buildroot, no Android)
+is being written in [`linux/`](linux/README.md), from the same Nano source. No
+Linux image is released yet. [`linux/README.md`](linux/README.md) describes the
+tree and its build (`linux/build.sh`), and `docs/linux/` holds the design and
+the decisions.
+
 ## Changes from upstream
 
 Emulators updated to their latest releases (installed on first boot):
@@ -23,7 +31,7 @@ Emulators updated to their latest releases (installed on first boot):
 | Emulator | Upstream v1.2 | This build |
 |---|---|---|
 | RetroArch | 1.22.1 | 1.22.2 |
-| RetroArch cores | 152 cores, mixed 2023-2025 builds | one core per system (see `mods/retroarch-cores.txt`), latest buildbot nightlies at build time |
+| RetroArch cores | 152 cores, mixed 2023-2025 builds | one core per system (see `mods/retroarch-cores.txt`), the buildbot nightlies pinned in `mods/retroarch-cores.lock` |
 | Flycast | 2.5 | 2.7 |
 | PPSSPP | 1.19.2 | 2.0 |
 
@@ -550,10 +558,14 @@ hakuX reads only folders picked in Android's folder picker, so on the 1.4.4
 base first-boot setup gives it `ROMs/xbox` on internal storage that way, through
 system_server, with settings naming it: hakuX skips its first-start setup.
 After that Nano keeps hakuX's games folders to the Xbox system's folders in
-Game Settings (each `ROMs/<folder>` it scans, on internal storage or a
+Game Settings (in `ROMs` or anywhere else on internal storage or a
 microSD card) each time the systems are saved and when the home starts, while
 hakuX is closed. A card that is out keeps its folder; folders you add in
-hakuX stay, after Nano's.
+hakuX stay, after Nano's. Some places can't be given to hakuX: a whole card,
+anything in `Android`, `DCIM`, `Documents`, `Movies`, `Pictures`, `Recordings` or
+`Nano Backup`, an NTFS drive and a network share. If the Xbox system has only
+such a folder, hakuX asks for a games folder: move the games, for example to
+`ROMs/xbox`.
 
 [Shattered Pixel Dungeon](https://github.com/00-Evan/shattered-pixel-dungeon/tree/v4.0.2)
 4.0.2 (GPL-3.0), the full game, unmodified, is installed too, so Android Games
@@ -1466,14 +1478,26 @@ It also changes Nano:
   emulator just before it starts, never writing into one that is running.
   What changed on one side goes to the other, deletions included; changed on
   both, the card's copy wins, so editing a file on the card changes the
-  emulator. When the card's WatermelonDS layouts win over ones changed in
+  emulator. A file you delete on the card is deleted in the emulator too,
+  unless its contents changed there since the last sync: then the emulator's
+  copy is kept and comes back on the card. Delete it again once it is back,
+  and it goes in the emulator too. A setting that is one file (`scummvm.ini`,
+  `layouts.json`), and a folder of settings with nothing left in it, always
+  come back. When the card's WatermelonDS layouts win over ones changed in
   WatermelonDS too (or a card it never synced with), the layouts only
   WatermelonDS has are kept. Where the card's version of a layout goes over
   WatermelonDS's, WatermelonDS's copy as it was is saved beside the card's,
   as `layouts.json.bak` (an older `.bak` is never written over: a later copy
   gets a dated name beside it, `layouts.json.bak-<date>`). A card copy WatermelonDS can't read (empty, cut
   short) never goes over its layouts: WatermelonDS's copy goes to the card,
-  and the card's is kept as the `.bak`. Layout backgrounds are not kept: an
+  and the card's is kept as the `.bak`. Any other `.xml`, `.json`, `.ini` or
+  `.yml` settings file on the card that is empty stays there and is not used:
+  the emulator keeps its own. So does one of Android's preferences files or a
+  `.json` file that is cut short or broken by an edit on a PC (a quote or a
+  comma missing, or in the preferences a number or a `true`/`false` that isn't
+  one). Mend it or delete it, and the two are kept in step again.
+  Nano can't tell when a part of `scummvm.ini` or `config.yml` is missing, and
+  does not check other files: they go in as they are. Layout backgrounds are not kept: an
   image you picked can only be opened by the WatermelonDS that picked it. After
   a reinstall, or on another device, add each background again and pick it in
   its layout. Dolphin's note of which version unpacked its Sys folder (its
@@ -1602,7 +1626,9 @@ It also changes Nano:
   renamed `<name>.damaged-<date>` beside itself, and the move goes on. A file
   it cannot read at all is kept as it is, and the move stops. A scrape index
   that is damaged is set aside the same way when Nano loads it, and a new one
-  is started; it fills again as games are scraped.
+  is started; it fills again as games are scraped. A damaged file of the titles
+  you gave games (`names.json`) is set aside too, and your next title starts a
+  new one.
 - **BIOS dialog** (the last setup step with a card in, and **Install Your Own
   BIOS Files** in Game Settings at any time): Thimsy includes no BIOS files,
   and the dialog says so first; it copies files you have dumped from your own
@@ -1771,7 +1797,10 @@ games: the apps that declare themselves games, apart from the emulators and
 tools setup installs. A small helper app built into the image
 (`tools/android-games`) keeps one `.app` file per game in
 `/sdcard/ROMs/androidgames`, updated at boot and when an app is installed or
-removed, and starts the game when Nano opens its file. It keeps each game's app
+removed, and starts the game when Nano opens its file. A game's file goes when
+its app is uninstalled; a file for an app that was never installed here, such as
+one from a backup, stays. Picked while its app is not installed or is disabled,
+it says so and a running game stays open. The helper keeps each game's app
 icon in its own files
 (`/sdcard/Android/data/org.thimsy.androidgames/files/icons`), and Nano shows
 that icon where box art goes for a game that has no picture, wherever the ES-DE
@@ -1804,10 +1833,12 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   Classic Controller (by position as on a SNES pad: A right, B bottom, X top,
   Y left; ZL/ZR on L2/R2) for the games that support it, such as Mario Kart Wii,
   Xenoblade and Monster Hunter Tri; the remote held sideways (1 bottom, 2 right)
-  for Donkey Kong Country Returns, Kirby, Super Paper Mario and Pokémon Battle
-  Revolution; and special layouts for New Super Mario Bros. Wii, both Mario
-  Galaxy games, both Zeldas, the Metroid games, the Star Wars and Spider-Man
-  games, Tomb Raider, Silent Hill and Mario Super Sluggers. A Classic Controller
+  for Donkey Kong Country Returns, Kirby and Pokémon Battle Revolution; and
+  special layouts for New Super Mario Bros. Wii, Super Paper Mario (sideways;
+  hold R2 to point at the screen with the right stick, for Tippi), both Mario
+  Galaxy games, both Zeldas, the Metroid games (Prime 3 fires missiles with the
+  right face button and jumps with R1), the Star Wars and Spider-Man games, Tomb
+  Raider, Silent Hill and Mario Super Sluggers. A Classic Controller
   game also has the GameCube pad unplugged for that game only, so no press
   counts twice. Skyward Sword's layout is experimental (the sword can misfire).
 - **117 more games with multiplayer** are in the same table (2026-12-23), chosen
@@ -1849,8 +1880,9 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   Remotes 1 to 4 **and clears the Balance Board for good** (map it again if you
   use it). Thimsy puts the Nunchuk layout back on Wii Remote 1 (not 2 to 4) the
   next time it runs, but only after a game Nano launched and only that game's
-  layout; any other change of Wii Remote 1, a
-  Thimsy layout you chose there included, is yours from then on. Saving a
+  layout; any other change of Wii Remote 1's buttons, a Thimsy layout you chose
+  there included, makes it yours from then on. Its rumble, battery and
+  motion-sensor settings are yours all the time. Saving a
   per-game setting in Dolphin copies Thimsy's line for that game into the
   game's 6-letter file; Thimsy takes that copy out again when Wii Layouts is
   off or the profile it names is deleted. Motion the Cube cannot make (it has
@@ -1932,7 +1964,8 @@ then the hotkeys (the universal chords and the emulator's own).
   button puts Thimsy's back, Select resets every label of the game (it asks
   first, on No), and B leaves. Labels are kept per game (every disc of a game,
   every region of a Wii or GameCube game, and every arcade core share them;
-  renaming a ROM file starts it afresh) in `/data/system/nano_button_labels.json`,
+  renaming a ROM file starts it afresh; a file named `EBOOT.PBP` or `disc.gdi`
+  goes by its folder's name) in `/data/system/nano_button_labels.json`,
   or with the library moved to the card in its `ES-DE/nano/button_labels.json`
   (while the card is out they can't be changed).
 - **Layout:** a centred panel on 16:9 and wider screens (an HDMI TV), the full
@@ -1992,7 +2025,8 @@ then the hotkeys (the universal chords and the emulator's own).
   or core remap, never touches a file you changed, and writes nothing while
   RetroArch runs. A device type you set yourself (in RetroArch's settings or
   a core, folder or game override) wins over Thimsy's FinalBurn Neo and MAME
-  2003-Plus device types; Fight pad, which you pick in Nano, is still written.
+  2003-Plus device types, and over its button remaps where that type has the
+  buttons in other places; Fight pad, which you pick in Nano, is still written.
   RetroArch saves the remap in use again whenever a game closes; that copy,
   with nothing of yours changed, is still Thimsy's, also after Move Emulator
   Files takes RetroArch's folder to the microSD card and back. The map says "Thimsy's
@@ -2112,6 +2146,7 @@ scripts/build.sh
 This downloads the official release, applies each script in `mods/` to its
 system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
 (`..._v1.0a.pac` with `SYSTEM_IMG`, and `..._v1.0_ES-DE.pac` with `ESDE_APK`).
+The last line names the package, its version, release and commit.
 
 - `THIMSY_RELEASE` names the build within its version, for example
   `THIMSY_RELEASE="test 40"` (with Docker, `-e THIMSY_RELEASE="test 40"`). It
@@ -2122,9 +2157,13 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   underscores, in words split by single spaces; without it the build shows
   only the version.
 - The commit the build is made from is stored as `ro.thimsy.commit` (with
-  `-dirty` when tracked files have uncommitted changes), shown in System
-  Information with `SYSTEM_IMG` and only in `build.prop` on the 1.2 base.
-  `THIMSY_COMMIT` sets it instead; a checkout without git leaves it out.
+  `-dirty` when tracked files have uncommitted changes, `mods/`, `scripts/` or
+  one of the `tools/` folders the build uses has a file git doesn't know, or
+  `REFRESH_CORES=1` is set), shown in
+  System Information with `SYSTEM_IMG` and only in `build.prop` on the 1.2 base.
+  `THIMSY_COMMIT` sets it instead; a checkout without git leaves it out. When
+  those folders change while the build still reads them (a branch switched, a
+  file edited), the build stops.
 - The build puts the dock fix (External monitors, below) in the dtbo of both
   slots (`DTBO` and `DTBO_B`); `DOCK_FIX=1` is the default, and `DOCK_FIX=0`
   keeps the stock dtbo. The patched image must be, byte for byte, the one
@@ -2149,6 +2188,10 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   one must be, byte for byte, a composer that ran on the RG Cube in test 42
   (`SLEEP_CT4K_SHA256` or `CT4K_SHA256` in `scripts/patch_vendor.py`), or the
   build stops.
+- A build with `DOCK_FIX`, `CHARGE_FIX` or `COMPOSER_FIX` at another value than
+  its default says so in its name and in Settings, for example
+  `..._v1.0a_DOCK0.pac` or `..._v1.0a_COMPOSERCT4K.pac`, so it never replaces the
+  release's.
 - `REFRESH_MODES=1` (with `SYSTEM_IMG` only) puts a test copy of the
   DisplayPort driver in `vendor_dlkm`: the release's module plus 1080p50 and
   1080p100, each offered only to a monitor whose EDID lists it
@@ -2165,8 +2208,9 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   fix G, `47ad1bd2...` before it). Unset, the
   default, follows `EDID1440`, which is on by default in build 44
   (`3576c5d6...` with fix G, `a26a8f82...` before it): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
-  used instead, when the Cube can drive it. It has not run on an RG Cube yet
-  (TODO.md, 1440p from the EDID (build 44 test)). It is the default, so the
+  used instead, when the Cube can drive it. It was not stable on the owner's
+  RG Cube with the KTC H27S17 (2026-12-16; TODO.md, 1440p timing), where the
+  table's timing had been. It is the default, so the
   build keeps the release's name, with or without `EDID_1440=0`.
   With `REFRESH_MODES=1` the pins are `REFRESH_SHA256` and
   `REFRESH_TABLE1440_SHA256`. The build log names the module it must write.
@@ -2190,6 +2234,13 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
 - The release's PAC is checked against its own CRCs the first time it is used
   (`pactool.py verify`), and its sha256 is recorded next to it; later builds
   check that.
+- `SYSTEM_IMG` must have the sha256 the `manifest.txt` beside it gives (where
+  there is one, as in `out/aosp/`) and be as long as its filesystem: a damaged
+  or cut-off copy stops the build. So does one whose `manifest.txt` names another
+  version of the Thimsy patch than the checkout's.
+- A finished package that can't take its name, because a program still has the
+  last `.pac` open for example, stays in `out/` as `<name>.pac.partial`; the
+  build says so, and it only needs renaming.
 - The RetroArch cores, their info files and the PPSSPP core's
   assets are the libretro buildbot nightlies pinned, by sha256, in
   `mods/retroarch-cores.lock`. `scripts/refresh_cores.sh` (or the build with
@@ -2497,9 +2548,10 @@ keeps `keys/`, `key.properties` and keystores out of git. To ship a build:
    certificate's SHA-256 `589739e3c8c0e58cd57d8a27ce18abe781d32cdfc2d3ca05ff289210fe9752a1`):
    `docker compose run --rm -e KEY_PROPERTIES=keys/key.properties hakux`.
    Installed copies update only from an APK signed with the key they were
-   signed with. Back up the keystore and `keys/key.properties` outside the
-   checkout: losing them means the next build can't update installed copies,
-   as happened to the key before this one.
+   signed with, so the build stops when the APK has another certificate. Back
+   up the keystore and `keys/key.properties` outside the checkout: losing them
+   means the next build can't update installed copies, as happened to the key
+   before this one.
 2. Upload the APK, its `-source.tar.xz`, its `-build-manifest.json` and
    hakuX's license (its `LICENSE` and `COPYING` one after the other, as
    `hakuX-LICENSE.txt` in `app-mirror-1`) to a mirror release. The names carry the build, so they don't replace the
@@ -2649,7 +2701,8 @@ same key, or it will not update installed copies. To build: copy the key and
 its properties into a plain clone's `keys/` (gitignored; a git worktree does
 not work, as the source tarball step reads the checkout with git inside the
 container), run the release build with `KEY_PROPERTIES` (the build refuses a
-key inside `tools/dolphin`), then delete the copy. 2609-382 thimsy3 is in
+key inside `tools/dolphin`, and an APK whose certificate is not the one
+above), then delete the copy. 2609-382 thimsy3 is in
 `app-mirror-2`.
 
 Earlier Thimsy builds shipped upstream's 2609-197, signed with Dolphin's
@@ -2663,7 +2716,12 @@ uninstalls Dolphin, installs Thimsy's and puts everything back with the new
 install's owner and SELinux labels. It needs room on internal storage for
 the copy (plus 256 MB), else Dolphin is left as it is. A run cut off
 anywhere is finished by the next setup run; the copy is deleted only once
-everything is back. Android's own records for the app are not kept: a
+everything is back. If Dolphin was used in between, nothing in its
+`Android/data` folder (saves, states, settings) is overwritten: when the
+uninstall had deleted nothing yet, Dolphin goes on with its newer data;
+otherwise all of the data from before comes back and the newer folder is kept
+in `/data/thimsy_replace/org.dolphinemu.dolphinemu.new-<time>`. Android's own
+records for the app are not kept: a
 folder picked by hand in Dolphin must be picked again (Nano gives back the
 folders it set up), and so must permissions given by hand. Setup runs on a
 fresh install and when switching between Nano and Android mode, not after
@@ -2719,10 +2777,12 @@ The tests use only Python's standard library (`python3 -I -m unittest discover
 -s tests -t .` runs the quick ones). `tests/unit` covers the scripts in
 `scripts/` and lints the data in `mods/`; `tests/e2e` runs the mods on fake
 system trees as root in a user namespace (`unshare -Ur`, with `sudo` and
-`setfattr` shimmed and no network), runs each twice to check a second run
-changes nothing, packs a tree through ext4, a super image and a PAC and reads
-it back, and runs first-boot `setup.sh` (from `~/gammaos-src/gammaos`, or
-`AOSP=<tree>`) in a chroot with fake Android commands. `tests/fixtures` builds
+`setfattr` shimmed and no network), alone and all in the build's order, twice, to
+check a second run changes nothing, packs a tree through ext4, a super image and
+a PAC and reads it back, and runs first-boot `setup.sh` with the mods' steps in a chroot with fake
+Android commands: GammaOS's script where its tree is (`~/gammaos-src/gammaos`, or
+`AOSP=<tree>`), else a small stand-in of ours (`tests/fixtures/setup_nano.sh`),
+which leaves out only the tests of GammaOS's own parts. `tests/fixtures` builds
 the images they use. The ext4 tests need `mke2fs`, `debugfs`, `dumpe2fs` and
 `e2fsck` (on `PATH` or in the AOSP host build); the mod and `setup.sh` tests
 need user namespaces. Nano's host unit tests for the USB-C port and the
@@ -2730,7 +2790,14 @@ monitor's modes are built from the patch with `g++`
 (`tests/unit/test_nano_units.py`, with a small stand-in for GoogleTest), and
 the display arrangement's Java check from the patch with `javac`. The menu's
 screen timeout (`tests/unit/test_screen_timeout.py`) builds its two host gtests
-and its Java check the same way. Tests skip when what they need is missing.
+and its Java check the same way. Tests skip when what they need is missing; with
+`THIMSY_NEED_USERNS=1` (as on GitHub) the mod and `setup.sh` tests fail instead,
+with `THIMSY_NEED_JAVA=1` the Java checks do, and with `THIMSY_NEED_FONTS=1` the
+text width checks (`tests/unit/test_text_fit.py`; `scripts/ci_fonts.sh`). In the
+C++ suites `THIMSY_NEED_FFMPEG=1` does the same for the media tests (`media_test`,
+`media_apps_ffmpeg_test`), which need FFmpeg 6.1 or later with its encoders, and
+`THIMSY_NEED_SHARE_SERVERS=1` for the WebDAV and FTP requests' test, which starts
+Apache and ProFTPD on 127.0.0.1 (`linux/src/thimsy-sharefs/tests/servers`).
 
 Some tests read an AOSP tree: the NanoHotkeys engine fixture (it links
 NanoJson), the daemon compile, the policy and Settings Java, Nano host programs
@@ -3044,9 +3111,9 @@ and wake with a monitor attached at 1080p60 (eleven times), an unplug and a
 replug while asleep all came back right, with no interrupt storm. 4K at 30
 Hz, 4K at 60 Hz, 1080p at 120 Hz and 1440p haven't been run again with fix
 E yet. Fix F hasn't run on an RG Cube yet (TODO.md, Build 43 owner bug
-fixes); `IRQ_LOCK = False` in `scripts/sprd_drm.py` (with `EDID_1440=0`)
-builds MOD-Y1-E again. EDID1440 hasn't run on an RG Cube yet either (TODO.md,
-1440p from the EDID (build 44 test)).
+fixes); `IRQ_LOCK = False` and `DP_GONE = False` in `scripts/sprd_drm.py`,
+with `EDID_1440=0`, build MOD-Y1-E again. EDID1440's 2560x1440 was not stable on the owner's RG Cube
+with the KTC H27S17 (2026-12-16; TODO.md, 1440p timing).
 Build 53 adds fix G to every copy (`3576c5d6...` and recovery's `2af6bc5d...`;
 OWNER_DECISIONS_45.md dock53-3): a dock pulled while the screens sleep left the
 driver's state "connected" (no interrupt could tell it), so the platform kept
@@ -3279,8 +3346,8 @@ On the 1.2 base (a build without `SYSTEM_IMG`) a monitor comes up at 1080p
 at 60 Hz as before, and there is no Output Resolution or Audio Output: Android's own
 framework has only the up to three modes the composer lists. Of all this,
 only the driver's changes above apply there (the link check, the width limit,
-the interrupt guard, the hot-plug fix, fix E and fix F, the plain module
-`ffa6102f...`, which hasn't run on an RG Cube with the 1.2 system). The
+the interrupt guard, the hot-plug fix, fixes E, F and G, the plain module
+`2af6bc5d...`, which hasn't run on an RG Cube with the 1.2 system). The
 composer fix (SLEEP; CT4K has no effect there) and the charging fix are left
 out by default; `COMPOSER_FIX=1` or `CHARGE_FIX=1` puts them in, a
 combination never run on an RG Cube.

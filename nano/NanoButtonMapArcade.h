@@ -96,7 +96,11 @@ FbneoDevice fbneoDevice(int id);
 struct ArcadeLayout {
     bool ok = false;
     std::string name;                         // the header layout used
-    std::map<std::string, int> button;        // RetroPad id -> game button (1-based)
+    std::map<std::string, int> button;        // RetroPad id -> game button (1-based), its first
+    // A RetroPad button's further game buttons, in the layout's order: FinalBurn Neo puts two on one in
+    // a few games (Forgotten Worlds' "No Attack" and "Turn - (digital)" on B), and a player's own
+    // MAME settings can (applyMameCfg); MAME's tables never do.
+    std::vector<std::pair<std::string, int>> more;
     // The layout's numbered entries in order: the RetroPad id the core reads for its button 1, 2 ...
     // ("-" none), whatever the game has. libretro MAME's joystick button j (JOYCODE_1_BUTTONj) is
     // joy[j-1] (input_retro.cpp: items ITEM_ID_BUTTON1 + j read button_mapping[j], 7 and 8 L3 and R3).
@@ -163,25 +167,29 @@ struct SaveDirInputs {
 };
 std::string mameCfgFolder(const SaveDirInputs& in);
 
-// One P1 button's setting in a MAME cfg: the joystick button j (JOYCODE_1_BUTTONj) that presses game
-// button k, 0 when its sequence has none (NONE, a key, another pad: not on the pad in hand).
-using MameCfgButtons = std::map<int, int>;   // k -> j
+// One P1 button's setting in a MAME cfg: the joystick buttons j (JOYCODE_1_BUTTONj) that press game
+// button k on their own, one per "OR" alternative; none when its sequence has none (NONE, a key, another
+// pad: not on the pad in hand; two buttons held together: neither presses it alone).
+using MameCfgButtons = std::map<int, std::vector<int>>;   // k -> its j's
 // The <port type="P1_BUTTONk"> entries of a cfg's <system name="..."> (the game's set, or "default")
-// with a <newseq type="standard">: a bounded scan of the text, not an XML parser (this
-// file needs no tinyxml2). False when the text is not a MAME cfg (no <mameconfig>, a
-// tag that never closes, the system missing, or larger than kMaxMameCfg): then nothing changes.
+// with a <newseq type="standard">: a bounded scan of the text without its comments, not an XML parser
+// (this file needs no tinyxml2). Of two entries for one button the last counts. False when the text is
+// not a MAME cfg (no <mameconfig>, a tag that never closes, the system missing, or larger than
+// kMaxMameCfg): then nothing changes.
 bool parseMameCfg(const std::string& text, const std::string& system, MameCfgButtons* out);
-// The layout with the cfg's buttons applied: game button k is pressed by RetroPad joy[j-1] instead
-// (0: by nothing). buttons: the game's highest button when known (-1: not known); a P1_BUTTONk past it is
-// not the game's and changes nothing (default.cfg holds the changes for every game, so a 2-button
-// game must not get a "Button 3" over its button 1). True when anything changed.
+// The layout with the cfg's buttons applied: game button k is pressed by RetroPad joy[j-1] for each of
+// its j instead (none: by nothing). Two game buttons on one pad button are both kept (button and more):
+// MAME presses both, and saves only the port the player changed. buttons: the game's highest button when
+// known (-1: not known); a P1_BUTTONk past it is not the game's and changes nothing (default.cfg holds
+// the changes for every game, so a 2-button game must not get a "Button 3" over its button 1). True when
+// anything changed.
 bool applyMameCfg(const MameCfgButtons& cfg, ArcadeLayout* layout, int buttons = -1);
 
-// ---- build 44: a name for each RetroPad button (the Button Map's rows, RetroArch's Quick Menu) ----
+// ---- build 44: a name for each RetroPad button (RetroArch's Quick Menu) ----
 
 // What each RetroPad button does in the game with this layout, by RetroArch's names for the pad:
 // "b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3" -> the game button it presses by its name
-// (gameLabel), else "Button k"; a macro or a button with no number ("3x Punch", "AB", "Select"); an
+// (gameLabel; of two on one pad button the first), else "Button k"; a macro or a button with no number ("3x Punch", "AB", "Select"); an
 // extra on a pad (MAME's pedals: "r2" -> "Accelerate"). "select" -> "Coin", "start" -> "Start".
 // "up", "down", "left", "right" -> the stick's directions in words, or the class's control (a dial's
 // or a wheel's left and right: "Spinner", "Steering wheel"; a trackball's or a gun's four: "Trackball",

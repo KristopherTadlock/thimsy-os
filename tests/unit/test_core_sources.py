@@ -5,6 +5,7 @@ The real-cache test runs only with THIMSY_TEST_CACHE (the build's work/cache); e
 uses zips it writes itself."""
 import contextlib
 import hashlib
+import http.client
 import io
 import os
 import re
@@ -47,6 +48,26 @@ class TestHashCandidates(util.TestCase):
         data = so_bytes("deadbeef", "12345678", "0123456789abcdef0123456789abcdef", "Mesen 0.9.9",
                         "0x1234abcd")
         self.assertEqual(cs.commit_from_binary(data), "pending:no-hash")
+
+    def test_the_arcade_cores_own_forms(self):
+        # As the buildbot's binaries hold them (nightlies of 2026-11-30 and 2026-12-05), among
+        # the ROM names that look like bare hashes: FinalBurn Neo's and MAME's.
+        roms = ("1942c64", "2020bba", "763e08a", "12.27c1001")
+        self.assertEqual(cs.commit_from_binary(so_bytes(*roms, "GIT20b5525")), "short:20b5525")
+        self.assertEqual(cs.commit_from_binary(so_bytes(*roms, "v1.0.0.03 GIT20b5525")), "short:20b5525")
+        self.assertEqual(cs.commit_from_binary(so_bytes(*roms, "0.289 (cbcc8281)")), "short:cbcc8281")
+        # MAME 2003-Plus's names no commit: only --at can find it.
+        self.assertEqual(cs.commit_from_binary(so_bytes(*roms)), "pending:ambiguous")
+
+    def test_versions_that_are_no_number(self):
+        self.assertEqual(cs.commit_from_binary(so_bytes("r25 921faa0")), "short:921faa0")
+        self.assertEqual(cs.commit_from_binary(so_bytes("(SVN) fb919fb")), "short:fb919fb")
+
+    def test_a_hash_of_digits_only(self):
+        # gpSP's pin is 5819380c...: its short hash has no letter. Another string that looks like
+        # a hash must not be taken for it; a date after a version is none.
+        self.assertEqual(cs.commit_from_binary(so_bytes("v0.91 5819380", "7f3e2a1")), "short:5819380")
+        self.assertEqual(cs.commit_from_binary(so_bytes("1.2.13 20221013")), "pending:no-hash")
 
     def test_ambiguous(self):
         self.assertEqual(cs.commit_from_binary(so_bytes("1.0 abc1234", "2.0 def5678")), "pending:ambiguous")
@@ -150,14 +171,17 @@ class TestSourceLock(util.TestCase):
         self.assertEqual(calls, [("https://github.com/libretro/snes9x", "abc1234")])
         self.assertEqual(self.rows()["snes9x"][1], "abc1234" + "e" * 33)
 
-    def run_at(self, *cores, at="2026-12-05T05:00:00Z"):
-        """--resolve --at AT with a --core per name, GitHub replaced by fakes; returns the
-        commit_at calls."""
+    def run_at(self, *cores, at="2026-12-05T05:00:00Z", found="d" * 40):
+        """--resolve --at AT with a --core per name, GitHub replaced by fakes (FOUND: the commit
+        there, None, or what the request raises); returns the commit_at calls. What it printed is
+        in self.said."""
         calls = []
 
         def fake_at(repo, branch, when, timeout=20.0):
             calls.append((repo, branch, when))
-            return "d" * 40
+            if isinstance(found, Exception):
+                raise found
+            return found
 
         def fake_short(repo, short, timeout=20.0):
             return None
@@ -167,7 +191,11 @@ class TestSourceLock(util.TestCase):
             args = ["--resolve", "--at", at]
             for c in cores:
                 args += ["--core", c]
-            self.assertEqual(self.run_main(*args), 0)
+            out = io.StringIO()
+            with contextlib.redirect_stderr(out):
+                self.assertEqual(cs.main(["--lock", self.lock, "--cache", self.path("cache"),
+                                          "--out", self.out] + args), 0)
+            self.said = out.getvalue()
         finally:
             cs.commit_at, cs.resolve_short = orig
         return calls
@@ -221,6 +249,56 @@ class TestSourceLock(util.TestCase):
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.rows()["mgba"][1], "short:0123abc")
 
+    def test_a_short_hash_from_the_cache_confirms_a_time_lookup(self):
+        # The pinned binary turns up in the cache and names the commit found by time: the full
+        # commit stays, now read from the binary.
+        full = "0123abc" + "d" * 33
+        sha = self.make_zip("mgba_libretro_android.so.zip", so_bytes("0.10 0123abc"))
+        cached = self.path("cache/emulators/buildbot/" + sha)
+        os.rename(cached, cached + ".away")
+        with open(self.lock, encoding="utf-8") as f:
+            lock = f.read().replace("0" * 64, sha)
+        with open(self.lock, "w", encoding="utf-8") as f:
+            f.write(lock)
+        self.run_at("mgba", found=full)
+        self.assertIn("~at:", self.rows()["mgba"][2])
+        os.rename(cached + ".away", cached)
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.rows()["mgba"][1:], (full, "mgba_libretro_android.so.zip@" + sha))
+        # A commit the binary names is not looked up by time any more.
+        self.assertEqual(self.run_at("mgba", at="2026-12-05T08:00:00Z"), [])
+        self.assertIn("mgba: not looked up: its commit is read from the binary", self.said)
+        self.assertEqual(self.rows()["mgba"][1], full)
+
+    def test_a_time_lookup_is_corrected_with_another_time(self):
+        self.run_at("mgba")
+        # The same hour again: nothing is asked, so a run the rate limit cut short gets further.
+        self.assertEqual(self.run_at("mgba", found="e" * 40), [])
+        self.assertEqual(self.rows()["mgba"][1], "d" * 40)
+        # A lookup that fails keeps what is there and says so, a reply that breaks off too.
+        for found, said in ((None, "found no commit"), (OSError("down"), "cannot look up"),
+                            (http.client.IncompleteRead(b""), "cannot look up")):
+            with self.subTest(found=found):
+                self.assertEqual(len(self.run_at("mgba", at="2026-12-05T08:00:00Z", found=found)), 1)
+                self.assertIn(said, self.said)
+                self.assertEqual(self.rows()["mgba"][1], "d" * 40)
+        self.run_at("mgba", at="2026-12-05T08:00:00Z", found="e" * 40)
+        self.assertEqual(self.rows()["mgba"][1:], (
+            "e" * 40, "mgba_libretro_android.so.zip@%s~at:2026-12-05T08:00:00Z" % ("0" * 64)))
+
+    def test_at_says_which_named_cores_it_does_not_look_up(self):
+        self.assertEqual(self.run_at("snes9x", "fake08", "yabasanshiro", "melondsds"), [])
+        for core in ("snes9x", "fake08", "yabasanshiro", "melondsds"):
+            self.assertIn(core + ": not looked up", self.said)
+
+    def test_a_cached_file_that_is_not_the_pinned_one_is_not_read(self):
+        # The snes9x zip under mgba's sha256: its commit must not become mgba's.
+        with open(self.path("cache/emulators/buildbot/" + self.snes_sha), "rb") as f:
+            self.write("cache/emulators/buildbot/" + "0" * 64, f.read())
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.rows()["mgba"][1], "pending:unreadable")
+        self.assertEqual(self.rows()["snes9x"][1], "short:abc1234")
+
     def test_a_hand_picked_commit_of_a_linux_only_core_is_kept(self):
         self.assertEqual(self.run_main(), 0)
         with open(self.out, encoding="utf-8") as f:
@@ -235,6 +313,7 @@ class TestSourceLock(util.TestCase):
         for args in (["--at", "2026-12-05T05:00:00Z", "--core", "mgba"],
                      ["--resolve", "--at", "2026-12-05T05:00:00Z"],
                      ["--resolve", "--at", "2026-12-05", "--core", "mgba"],
+                     ["--resolve", "--at", "2026-12-05T25:00:00Z", "--core", "mgba"],
                      ["--resolve", "--at", "2026-12-05T05:00:00Z", "--core", "nosuch"]):
             with self.subTest(args=args):
                 with self.assertRaises(SystemExit) as cm:
@@ -316,7 +395,12 @@ class TestSourceLock(util.TestCase):
         self.assertFalse(os.path.exists(self.out))
 
     def test_unreadable_zip_is_pending(self):
-        self.write("cache/emulators/buildbot/" + "0" * 64, b"not a zip")
+        sha = hashlib.sha256(b"not a zip").hexdigest()
+        self.write("cache/emulators/buildbot/" + sha, b"not a zip")
+        with open(self.lock, encoding="utf-8") as f:
+            lock = f.read().replace("0" * 64, sha)
+        with open(self.lock, "w", encoding="utf-8") as f:
+            f.write(lock)
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.rows()["mgba"][1], "pending:unreadable")
 

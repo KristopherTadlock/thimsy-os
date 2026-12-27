@@ -13,6 +13,7 @@ the joystick, coin and start are read: {k: {("#n", mask)}, "up": ...}. button_or
 ports to MAME 0.289's by the joystick, coin and start, and then compares the buttons. No names are
 read: controls.c and the drivers' PORT_BITX names stay out (decision D5).
 """
+import collections
 import os
 import re
 import sys
@@ -20,9 +21,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mame_portnames  # noqa: E402
-from mame_portnames import calls, int_value, read_args, strip_comments  # noqa: E402
+from mame_portnames import MAX_DEPTH, calls, int_value, read_args, strip_comments  # noqa: E402
 
-MAX_DEPTH = 16
 WHERE = {"IPT_JOYSTICK_UP": "up", "IPT_JOYSTICK_DOWN": "down", "IPT_JOYSTICK_LEFT": "left",
          "IPT_JOYSTICK_RIGHT": "right", "IPT_COIN1": "coin", "IPT_START1": "start"}
 # Field macros: index of the mask and of the type argument.
@@ -32,21 +32,10 @@ FIELDS = {"PORT_BIT": (0, 2), "PORT_BITX": (0, 2), "PORT_BIT_IMPULSE": (0, 2), "
 GAME_INPUT = {"GAME": 4, "GAMEX": 4, "GAMEC": 4, "GAMECX": 4, "GAMEB": 5, "GAMEBX": 5}
 
 
-class Source:
-    def __init__(self):
-        self.blocks, self.macros, self.games = {}, {}, {}
-
+class Source(mame_portnames.Source):
     def add_file(self, rel, text):
         text = strip_comments(text)
-        for m in re.finditer(r"^[ \t]*#[ \t]*define[ \t]+(\w+)(\([^)]*\))?((?:[^\n\\]|\\.)*(?:\\\n(?:[^\n\\]|\\.)*)*)",
-                             text, re.M):
-            body = m.group(3).replace("\\\n", " ")
-            if "PORT_" not in body and "IPT_" not in body:
-                continue
-            params = None
-            if m.group(2) is not None:
-                params = [p.strip() for p in m.group(2)[1:-1].split(",") if p.strip()]
-            self.macros.setdefault(m.group(1), []).append((rel, params, body))
+        self.add_macros(rel, text)
         for m in re.finditer(r"\bINPUT_PORTS_START\s*\(\s*(\w+)\s*\)(.*?)\bINPUT_PORTS_END\b", text, re.S):
             self.blocks.setdefault(m.group(1), (rel, m.group(2)))
         for m in re.finditer(r"(?<![\w#])(GAME[A-Z]*)\s*\(", text):
@@ -65,15 +54,16 @@ class Evaluator:
         self.src = src
 
     def run(self, ports_name):
-        self.where, self.port, self.n, self.failed = {}, None, 0, False
+        self.where, self.port, self.n = {}, None, 0
         e = self.src.blocks.get(ports_name)
         if e is None:
-            self.failed = True
-            return self.where
+            raise mame_portnames.Unread("no ports " + ports_name)
         self.body(e[1], e[0], 0)
         return self.where
 
     def body(self, text, rel, depth):
+        if depth > MAX_DEPTH:
+            raise mame_portnames.Unread("macros that never end")
         for name, args in calls(text):
             self.statement(name, args, rel, depth)
 
@@ -86,7 +76,7 @@ class Evaluator:
             if self.port is None or not args or len(args) <= ti:
                 return
             mask = int_value(args[mi])
-            words = set(re.findall(r"\w+", args[ti]))
+            words = self.src.type_words(args[ti], rel)
             player = 1
             for w in words:
                 m = re.fullmatch(r"IPF_PLAYER(\d)", w)
@@ -99,27 +89,15 @@ class Evaluator:
                 key = int(m.group(1)) if m else WHERE.get(w)
                 if key is not None:
                     self.where.setdefault(key, set()).add((self.port, mask))
-        elif name.startswith(("PORT_", "IPT_", "IPF_", "IP_", "DEF_STR")):
-            return
         else:
-            entries = self.src.macros.get(name)
-            if not entries or depth > MAX_DEPTH:
-                return
-            e = mame_portnames.Source.pick(entries, rel)
-            if e is None:
-                return
-            _, params, mbody = e
-            if params is not None:
-                if args is None:
-                    return
-                for p, a in zip(params, args):
-                    mbody = re.sub(r"\b%s\b" % re.escape(p), lambda _m, a=a: a, mbody)
-                mbody = re.sub(r"\s*##\s*", "", mbody)
-            self.body(mbody, e[0], depth + 1)
+            e = self.src.expand(name, args, rel)
+            if e is not None:
+                self.body(e[0], e[1], depth + 1)
 
 
-def scan(src_root, sets=None):
-    """{set: {k or "up" ...: {("#n", mask)}}} for every game under src_root/src/drivers."""
+def scan(src_root, sets=None, report=None):
+    """{set: {k or "up" ...: {("#n", mask)}}} for every game under src_root/src/drivers whose ports could
+    be read; report (a Counter) gets the reasons for the others."""
     src = Source()
     base = os.path.join(src_root, "src", "drivers")
     for fn in sorted(os.listdir(base)):
@@ -131,9 +109,12 @@ def scan(src_root, sets=None):
     for name, (_, ports) in src.games.items():
         if sets is not None and name not in sets:
             continue
-        where = ev.run(ports)
-        if not ev.failed:
-            out[name] = where
+        try:
+            out[name] = src.settle(lambda: ev.run(ports))
+        except mame_portnames.Unread as e:
+            # merge.py cannot prove its order, so MAME 0.289's names go on by number (rr2-4).
+            if report is not None:
+                report["MAME 2003-Plus's ports not read: %s" % e] += 1
     return out
 
 
@@ -141,11 +122,14 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         sys.exit(__doc__.split("\n\n")[1])
-    res = scan(argv[0], set(argv[1:]) or None)
+    report = collections.Counter()
+    res = scan(argv[0], set(argv[1:]) or None, report)
     for name in sorted(res):
         w = res[name]
         keys = sorted(k for k in w if isinstance(k, int)) + [k for k in WHERE.values() if k in w]
         print("%s\t%s" % (name, " ".join("%s=%s" % (k, ",".join("%s/0x%x" % t for t in sorted(w[k]))) for k in keys)))
+    for key in sorted(report):
+        print("%s: %d" % (key, report[key]), file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -21,8 +21,8 @@
 // the firmware never sets it, so Android's splash is as before. So are DISPLAY-2's panel refresh
 // pick (sDrmPanelModePick, only while a lock is asked for) and frame hook (sDrmPlatformFrameHook).
 //
-// Written, not compiled here (NanoMenuDrm.h needs the EGL, GLES and libdrm headers): G10 runs
-// -fsyntax-only on it against them.
+// Not in the platform's tests (NanoMenuDrm.h needs the EGL, GLES and libdrm headers): CI compiles it
+// with Nano's Linux program, and only a device runs it.
 
 #define LOG_TAG "ThimsyDisplay"
 
@@ -159,6 +159,17 @@ bool leavePictureHook() {
     return fcntl(android::sDrmFd, F_DUPFD_CLOEXEC, 3) >= 0;
 }
 
+// The display's stop hook, and the one that was set before it: the second screen has its own
+// (SecondScreenSeam.cpp, which keeps this one in turn).
+void (*sStopHook)() = nullptr;
+void (*sStopBefore)() = nullptr;
+bool sStopChained = false;
+
+void stopChain() {
+    if (sStopHook) sStopHook();
+    if (sStopBefore) sStopBefore();
+}
+
 class DrmKms : public Kms {
  public:
     DrmKms() {
@@ -194,6 +205,7 @@ class DrmKms : public Kms {
         }
         lookedUp_ = output_;
         android::drmEarlySplash(fd);
+        if (!android::sDrmActive) return;  // nothing lit: no news of a monitor (Display.cpp may try again)
         if (android::sDrmOutputConnector == 0) {
             nanolinux::monitormodes::output().panels();
         } else {
@@ -208,7 +220,7 @@ class DrmKms : public Kms {
         const int idx = android::sDrmPrimaryIdx;
         const bool valid = idx >= 0 && idx < (int)android::sDrmDisplays.size();
         return valid ? panelMainConnector(android::sDrmFd, android::sDrmDisplays[idx].connId,
-                                          android::sDrmDisplays.size(), android::sDrmOutputConnector != 0, sysIoctl)
+                                          android::sDrmDisplays.size(), android::sDrmOutputConnector, sysIoctl)
                      : std::string();
     }
 
@@ -278,8 +290,8 @@ class DrmKms : public Kms {
             return false;
         }
         // The output named now (useOutput: the one found at the splash, or another the session named
-        // since, W40-D7c): looked up again on the card when it changed, as earlySplash does.
-        if (output_ != lookedUp_) {
+        // since, W40-D7c): looked up again on the card when it changed or was not found, as earlySplash does.
+        if (output_ != lookedUp_ || (!output_.empty() && android::sDrmOutputConnector == 0)) {
             const int fd = ::open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
             const uint32_t id = output_.empty() || fd < 0 ? 0 : findConnector(fd, output_, sysIoctl);
             if (fd >= 0) ::close(fd);
@@ -333,6 +345,14 @@ class DrmKms : public Kms {
         bootPicture().status(key, lit);
     }
     void bootPictureOver() override { bootPicture().finish(); }
+
+    void setStopHook(void (*hook)()) override {
+        sStopHook = hook;
+        if (sStopChained) return;
+        sStopChained = true;
+        sStopBefore = android::sDrmPlatformStopHook;
+        android::sDrmPlatformStopHook = stopChain;
+    }
 
  private:
     std::string output_;    // useOutput's connector name; "" for the panels

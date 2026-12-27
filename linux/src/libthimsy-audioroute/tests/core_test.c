@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Thimsy OS contributors
  *
  * libthimsy-audioroute's core tests (make check): the key's card, the slave's name, the mirrored
- * hardware pointer, the boundary and the rate limit. No alsa-lib.
+ * hardware pointer, the boundary, the poll's events, the restart level, the rate limit and the retries.
+ * No alsa-lib.
  */
 #include <limits.h>
 #include <poll.h>
@@ -126,6 +127,28 @@ static void test_due(void) {
     CHECK(tr_due(1100, &next, TR_CHECK_MS) && next == 1200, "due again");
 }
 
+static void test_retry(void) {
+    static const long long after[] = {1000, 2000, 4000, 8000, 16000};
+    tr_retry t = {0, 0, 0};
+    long long now = 5000;
+    size_t i;
+    CHECK(!tr_retry_due(&t, now) && tr_retry_may(&t, 0, now), "nothing failed");
+    for (i = 0; i < sizeof(after) / sizeof(after[0]); i++) {
+        tr_retry_failed(&t, 1, now);
+        CHECK(!tr_retry_due(&t, now + after[i] - 1) && !tr_retry_may(&t, 1, now + after[i] - 1), "wait %zu", i);
+        CHECK(tr_retry_may(&t, 2, now), "another card is tried at once (%zu)", i);
+        now += after[i];
+        CHECK(tr_retry_due(&t, now) && tr_retry_may(&t, 1, now), "tried again (%zu)", i);
+    }
+    /* A card that never opens is not tried for ever, however often the application prepares. */
+    tr_retry_failed(&t, 1, now);
+    CHECK(!tr_retry_due(&t, now + 3600000) && !tr_retry_may(&t, 1, now + 3600000), "given up");
+    tr_retry_failed(&t, 1, now);
+    CHECK(!tr_retry_due(&t, now + 3600000), "still given up");
+    tr_retry_failed(&t, 2, now);
+    CHECK(tr_retry_due(&t, now + 1000), "another card starts from 1 s");
+}
+
 int main(void) {
     test_card_parse();
     test_slave_name();
@@ -135,6 +158,7 @@ int main(void) {
     test_poll_events();
     test_restart_level();
     test_due();
+    test_retry();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

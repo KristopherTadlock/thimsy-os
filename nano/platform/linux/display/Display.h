@@ -52,9 +52,9 @@
 //   key Android's LogicalDisplayMapper writes and dockArrangeWaiting reads: "docked" on the monitor,
 //   "mirror" on the panel while the session is docked and the panel was asked for a dock notice,
 //   else "" (no monitor in Nano's arrangement).
-// - panelAskedForNotice, askPanelForNotice (the dock notices, W37-screen, D-10): the ask is kept in
-//   the process and in sys.thimsy.display.panel_notice ("1" or ""), so a Nano started again reads
-//   an ask an earlier one left. The session's DisplayRoute names the panel while the ask stands and
+// - panelAskedForNotice, askPanelForNotice (the dock notices, W37-screen, D-10): the ask is
+//   sys.thimsy.display.panel_notice ("1" or ""), read each time as Android's is, so an ask left by
+//   the home is seen, and given back, by the overlay's process or a Nano started again. The session's DisplayRoute names the panel while the ask stands and
 //   the monitor again once it is given back; Nano follows in place, as for any output change.
 // - The colour and the refresh lock (DISPLAY-2): "The colour" and "The refresh lock" below. The
 //   lock is read at startScanout and reacquire and handed to Kms before the splash.
@@ -105,7 +105,8 @@ namespace display {
 class Kms {
  public:
     virtual ~Kms() = default;
-    virtual void earlySplash(int fd) = 0;        // drmEarlySplash(fd): master, modeset, splash
+    // drmEarlySplash(fd): master, modeset, splash. It owns fd from here; -1: it opens the card itself.
+    virtual void earlySplash(int fd) = 0;
     virtual void finishGpu() = 0;                // glFinish, on Nano's current EGL context
     virtual bool active() const = 0;             // sDrmActive
     virtual void setRotationDeg(int deg) = 0;    // sDrmRotationDeg
@@ -149,13 +150,17 @@ class Kms {
     // The boot screen's picture in the first buffers (BootPicture.h): its status line, and its end.
     virtual void bootStatus(const char*) {}
     virtual void bootPictureOver() {}
+    // Called at drmStop's start with the card still Nano's (sDrmPlatformStopHook, beside the second
+    // screen's own); nullptr: none.
+    virtual void setStopHook(void (*hook)()) = 0;
 };
 
 // NanoMenuDrm.h's KMS code (DisplayKms.cpp).
 std::unique_ptr<Kms> createKms();
 
-// Republishes kPanelMainConnectorKey from what the home display has lit now: the
-// sDrmDisplaysChangedHook DisplayKms.cpp sets, called when drmRescanDisplays lights a late panel.
+// Republishes kPanelMainConnectorKey from what the home display has lit now, and gives the colour to
+// what it lit: the sDrmDisplaysChangedHook DisplayKms.cpp sets, called when drmRescanDisplays lights a
+// late panel.
 // Nothing when no home display holds the card (the overlay process, a child in front).
 void publishPanelMainNow();
 
@@ -165,6 +170,13 @@ using IoctlFn = int (*)(int fd, unsigned long request, void* arg);
 struct Options {
     std::string fbconRotatePath = "/sys/class/graphics/fbcon/rotate";
     int reacquireTimeoutMs = 8000;  // the home's panel reacquire bound
+    // A first splash that lights nothing is tried again for about this long, ten times a second (a panel
+    // whose driver comes up after Nano on a cold boot), as long as drmRescanDisplays looks for a second one.
+    int splashWaitMs = 5000;
+    // A named monitor that did not light is tried once more after this (followRoute), by this clock
+    // (nullptr: the monotonic one; the tests' own).
+    int outputRetryMs = 2000;
+    int64_t (*nowMs)() = nullptr;
     // DISPLAY-2 (the colour and DC Dimming Emulation): the CRTC property calls (nullptr: ::ioctl),
     // the backlight nodes as NanoBacklight.h finds them, the file the plane hook reads, and
     // device.json ("": THIMSY_DEVICE_JSON, else /usr/share/thimsy/device.json).
@@ -173,21 +185,35 @@ struct Options {
     std::string ledBacklightDir = "/sys/class/leds/lcd-backlight";
     std::string colourFile = "/run/thimsy/colour";
     std::string deviceJson;
+    bool overlayThread = true;  // the overlay's colour thread; false: the tests call overlayColourTick()
 };
 
 std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Options& options = Options());
 
 // The live retarget (W40-D7c, MONITOR-MODES; DECISIONS.md CU-W40-D7-3). Render thread, each frame
 // the home draws (the MonitorModes seam's renderTick). When the session has named another output
-// (sys.thimsy.display.output) since this display last lit one, and the home's display is up: gives
-// the display up and takes it back on the output named now, then true, for the caller to take the
-// new size. Nothing while the device sleeps (sys.thimsy.power.state "sleeping": the move waits for
+// (sys.thimsy.display.output) since this display last lit one, or the one it names came or went
+// (sys.thimsy.display.connected; a named monitor that is not connected is a ghost: the panel), or a
+// named monitor that did not light is due its second try (Options::outputRetryMs), and the home's
+// display is up (or the same output went and came back while the device slept: perhaps another
+// monitor): gives the display up and takes it back on the output named now, then true, for the
+// caller to take the new size. Nothing while the device sleeps (sys.thimsy.power.state "sleeping": the move waits for
 // the wake), in the overlay process, while a child holds the card (the take-back reads the output
 // itself) or when the display is not up. A key's change only raises a flag and wakes the render loop;
-// with none, this costs one atomic load.
+// with none, this costs one atomic load and a comparison. Also true when the display was given up and
+// three tries did not take it back: homeScreen().shown is false then, and nothing here tries again.
 bool followRoute();
-// Whether followRoute has a move waiting (the render loop keeps a frame coming for it).
+// Whether followRoute has a move waiting, or a try that is due (the render loop keeps a frame coming for it).
 bool routePending();
+// Whether a colour change waits for its rest at the home (kTableRestMs): the render loop keeps a frame
+// coming for it too, since a present is what sets it.
+bool colourSettling();
+// The overlay process: whether a game's plane hook is linked now (main_linux.cpp sets the question).
+// Without one nothing would dim the picture, so the backlight is not raised to the floor. None: yes.
+void setHookLinked(bool (*linked)());
+// One look of the overlay's colour thread, for the tests (Options::overlayThread false): the
+// milliseconds until the next one, or -1 until something changes.
+int overlayColourTick();
 // The home's screen, for Dual Screen's second screen (DUAL-1b2; platform/linux/SecondScreenSeam.cpp),
 // on the render thread: whether the home shows (it splashed and holds the card: not the overlay
 // process, not released for a child), whether on the named output (a monitor) rather than the panel,
@@ -197,7 +223,9 @@ struct HomeScreen {
     bool shown = false;
     bool onOutput = false;
     uint64_t splashes = 0;
-    bool overlay = false;   // this is the overlay process (`nano --overlay`): the game holds the card
+    bool overlay = false;   // this is the overlay process (`nano --overlay`): the game holds the card,
+                            // and the second screen is drawn on the overlay's lease (true from its
+                            // startScanout on)
 };
 HomeScreen homeScreen();
 using thimsy::padd::kPowerStateKey;  // the session's: "sleeping", "awake"
@@ -211,7 +239,8 @@ constexpr const char kRotationSourceKey[] = "ro.thimsy.device.panel.rotation_sou
 int rotationFromPanelOrientation(const std::string& enumName);  // the kernel's names, e.g. "Right Side Up"
 int rotationFromFbcon(const std::string& text);                  // /sys/class/graphics/fbcon/rotate: 0 to 3
 int rotationFromDegrees(const std::string& text);                // "0", "90", "180" or "270"
-int rotationFromSfOrientation(const std::string& text);          // "ORIENTATION_90" ... (drmEarlySplash's)
+// "ORIENTATION_90" ..., as drmEarlySplash reads it: 0, never -1, for any other text.
+int rotationFromSfOrientation(const std::string& text);
 // The contract's pick: the first source, in the order device.json's rotation_source names (`wanted`,
 // that key's text), that names a rotation, each source's text read only when its turn comes ("" for
 // none). *source names the one used ("no source", and 0, when none does). Display's own panel
@@ -230,6 +259,8 @@ std::string readPanelOrientation(int drmFd, uint32_t connectorId, IoctlFn ioctlF
 // The keys (linux/docs/session.md, "Docked output").
 constexpr const char kOutputKey[] = "sys.thimsy.display.output";             // the session: what to show on
 constexpr const char kDockedKey[] = "sys.thimsy.display.docked";             // the session: "1" while docked
+// The session: the listed outputs whose connector reads connected, "-" for none (platform/seams/Dock.h).
+constexpr const char kConnectedKey[] = "sys.thimsy.display.connected";
 // The session's DualScreen module (nano-144's key): the main screen while the screens are arranged as
 // Dual Screen, kMainMonitor or kMainPanel; "" otherwise. Never docked then: with the monitor as the
 // main screen kOutputKey names its connector while kDockedKey stays "0" (session core/DisplayRoute.h).
@@ -295,10 +326,11 @@ std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn);
 bool leavePicture(int drmFd, uint32_t crtcId, IoctlFn ioctlFn);
 
 // The main panel of a two-panel device, for the session (DUAL-PANEL-b, CU-DUAL-PANEL-5): the
-// connector Nano lit its menu on when it lit two or more panels and no output, else "". The session's
-// DualScreen module leases that panel to a game and the other to the overlay.
+// connector Nano lit its menu on when it lit two or more panels and not the output, else "". The
+// session's DualScreen module leases that panel to a game and the other to the overlay. outputConnectorId:
+// the output named for the splash (0: none); one that could not be lit left the panels lit in its place.
 constexpr const char kPanelMainConnectorKey[] = "sys.thimsy.display.panel_main";
-std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, bool onOutput,
+std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, uint32_t outputConnectorId,
                                IoctlFn ioctlFn);
 
 // One mode of a connector's list, as the output's pick needs it.
@@ -310,16 +342,17 @@ struct OutputMode {
     bool interlaced = false;  // DRM_MODE_FLAG_INTERLACE or DBLSCAN
 };
 
-// The largest output Nano draws its home at until MONITOR-MODES' Auto rule picks the mode: a 4K TV's
-// preferred mode would quadruple the fill of every frame, which neither the H700 nor the RK3566 has
-// to spare (owner rule: no performance regressions). DECISIONS.md CU-DISP-OUT-4.
+// The largest mode pickOutputMode takes: a 4K TV's preferred mode would quadruple the fill of every
+// frame, which neither the H700 nor the RK3566 has to spare (owner rule: no performance regressions).
+// DECISIONS.md CU-DISP-OUT-4.
 constexpr uint32_t kMaxOutputWidth = 1920;
 constexpr uint32_t kMaxOutputHeight = 1080;
 
-// The output's mode from its list (sDrmOutputModePick): the preferred mode when it fits
+// A monitor's mode from its list, where no held mode decides (MonitorModes.h, CU-W40-D7-2): the main
+// output's when none was held, and Dual Screen's second screen's. The preferred mode when it fits
 // kMaxOutputWidth x kMaxOutputHeight; else, of the progressive modes that fit, the one with the most
-// pixels, then the highest refresh up to 60 Hz, then the lowest above it. -1 when none fits (the
-// splash then takes the preferred mode). MONITOR-MODES replaces this with the held mode and Auto.
+// pixels, then the highest refresh up to 60 Hz, then the lowest above it. -1 when none fits: every
+// caller then takes the monitor's preferred mode, so that it still shows a picture.
 int pickOutputMode(const std::vector<OutputMode>& modes);
 
 // --- The refresh lock (DISPLAY-2, S-25b) ----------------------------------------------------------
@@ -349,9 +382,27 @@ int pickLockedMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_
 // (PLANE-DISPLAY), which sets them on a game's CRTC at its first modeset: data, so the MIT hook takes
 // nothing of Nano's (I5).
 //
-// The rows show only where the CRTC Nano shows on has a CTM (Cap::DisplayColour, kColourCapKey;
-// DECISIONS.md CU-DISPLAY-2-2). Elsewhere Nano still clears what an earlier client left in the
-// CRTC's CTM and GAMMA_LUT, and applies nothing.
+// Saturation and Reading Mode mix the channels, so their rows show only where the CRTC Nano shows on
+// has a CTM (Cap::DisplayColour, kColourCapKey; DECISIONS.md CU-DISPLAY-2-2). Night Light, the
+// calibration and DC Dimming Emulation are a gain per channel, which a gamma table can hold too: their
+// rows also show where the CRTC has a gamma table alone and device.json's panels.gamma_table says it
+// may be used (Cap::DisplayGains, kGainsCapKey; the RG ARCs), DC Dimming Emulation's only on the built-in
+// panel (Cap::DcDimming, kDimmingCapKey). Elsewhere Nano still clears what an
+// earlier client left in the CRTC's CTM and GAMMA_LUT, and applies nothing.
+//
+// A gamma table alone (the RK3566) cannot be rewritten while it is on without the picture showing it, and
+// one table serves all the CRTCs. So there a change waits until the rows have rested for kTableRestMs, a
+// new table replaces an old one in two steps (off, then the new one: one frame without it), a table that
+// is already right is left alone, and the other CRTCs' tables are cleared first. With DC Dimming
+// Emulation the backlight only goes up to the floor once the table that dims the picture is on the
+// screen, and down to the level before that table goes: a change can show a darker frame, never a brighter
+// one. Before Nano gives the card away the DC dim goes (the backlight to the level, then the picture
+// undimmed), as the next program may have no hook to follow a brightness change with; Night Light and the
+// rest stay on the CRTC. Linux 7.3.5's rockchip_drm_vop2.c is read frame by frame in linux/docs/display-colour.md.
+//
+// Over a game the overlay process keeps the file (and the DC dim's backlight) up to date from a thread
+// of its own that sleeps until a row or the brightness changes; the plane hook puts it on the screen. While
+// the device sleeps that thread touches nothing: the session has turned the backlight off.
 
 // The rows' keys. Night Light is Android's secure night_display_*; Linux keeps it in these two
 // properties (settings.d/colour.inc). The others are kept under their own names.
@@ -368,6 +419,22 @@ constexpr const char kDcDimmingKey[] = "persist.gammaos.dcdimmingemulation";
 constexpr const char kBacklightKey[] = "sys.thimsy.display.backlight";
 // Cap::DisplayColour's runtime key: "1" while the CRTC Nano shows on has a CTM, else "0".
 constexpr const char kColourCapKey[] = "sys.thimsy.display.colour";
+// Cap::DisplayGains' runtime key: "1" while that CRTC has a CTM or a gamma table that may be used, else
+// "0"; also "0" from the moment the kernel refuses the table (another CRTC holds it) to the next splash.
+constexpr const char kGainsCapKey[] = "sys.thimsy.display.gains";
+// Cap::DcDimming's runtime key: "1" while kGainsCapKey is and Nano shows on the built-in panel, else "0": a
+// monitor has no backlight of ours to hold at the floor.
+constexpr const char kDimmingCapKey[] = "sys.thimsy.display.dcdimming";
+
+// A gamma table alone: how long the rows and the brightness rest before a change is set.
+constexpr int kTableRestMs = 300;
+// Over a game: from the file's write to the backlight's rise to the floor, for the hook to have set the
+// table. *(guess: a file event, two commits of a frame each and some room; an RG ARC tells)*
+constexpr int kHookTableMs = 100;
+// Over a game: how long a change that needs the hook waits for it to be linked, and how long after the
+// overlay's start the backlight is looked at (NanoMenu's own start sets the level, below the floor).
+constexpr int kOverlayWaitMs = 15000;
+constexpr int kOverlayLookMs = 500;
 
 // The PWM floor used when device.json's panels block gives none, as a fraction of the backlight's
 // maximum. *(guess: a level under about a fifth is where PWM backlights of this class flicker at
@@ -377,6 +444,10 @@ constexpr double kPwmFloorGuess = 0.20;
 // device.json's panels.pwm_floor (a fraction, above 0 and at most 1) at `path`; -1 when the file,
 // the block or the field is missing or out of range.
 double readPwmFloor(const std::string& path);
+
+// device.json's panels.gamma_table at `path`: whether a gamma table without a CTM may carry the gains.
+// False when the file, the block or the field is missing: a device says so once it is known.
+bool readGammaTable(const std::string& path);
 
 // --- Two built-in panels (DUAL-PANEL, CU-DUAL-PANEL-1) -----------------------------------------------
 // device.json's panels.main and panels.mount_rotation, flattened by thimsy-prop: which panel takes
@@ -400,6 +471,7 @@ struct CrtcProps {
     uint32_t ctmProp = 0;
     uint32_t gammaProp = 0;
     uint32_t lutSize = 0;  // GAMMA_LUT_SIZE's value
+    uint32_t gammaBlob = 0;  // GAMMA_LUT's value when it was read: the table on the CRTC, 0 for none
     android::nanocolour::CrtcColour colour() const {
         android::nanocolour::CrtcColour c;
         c.hasCtm = ctmProp != 0;
@@ -410,6 +482,13 @@ struct CrtcProps {
 
 // CRTC `crtcId`'s CTM, GAMMA_LUT and GAMMA_LUT_SIZE on `drmFd`, read through `ioctlFn`.
 CrtcProps readCrtcProps(int drmFd, uint32_t crtcId, IoctlFn ioctlFn);
+
+// The CRTCs of the card, lit or not; empty when they cannot be read.
+std::vector<uint32_t> cardCrtcs(int drmFd, IoctlFn ioctlFn);
+
+// Whether the table `props` found on the CRTC is already `plan`'s, entry by entry (one step of 65535
+// apart counts as the same: the hook works from the file's rounded numbers).
+bool tableHolds(int drmFd, const CrtcProps& props, const android::nanocolour::Plan& plan, IoctlFn ioctlFn);
 
 // Sets `plan` on CRTC `crtcId`: each part it touches as a new property blob (CTM, GAMMA_LUT) or
 // blob 0 for the identity; the blob is destroyed once set (the CRTC's state keeps it). False when

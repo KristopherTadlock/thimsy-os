@@ -211,7 +211,7 @@ Evidence is file:line at `linux` HEAD. "Row" means a settings-table row: it is w
 
 | Setting | Key(s) | Read | Written | Class |
 |---|---|---|---|---|
-| IPTV and radio on/off and playlist URLs; search engine | `nano.iptv(.url)`, `nano.radio(.url)`, `nano.search_engine` | `NanoMenuIptv.cpp:61`, `:340`; `NanoMenuRadio.cpp:68`, `:351`; `NanoMenuPS3Menu.cpp:5928` | rows `NanoMenuPS3Menu.cpp:9643`, `:10037-10040` | **P** |
+| IPTV and radio on/off and playlist URLs; search engine | `nano.iptv(.url)`, `nano.radio(.url)`, `nano.search_engine` | `NanoMenuIptv.cpp:61`, `:340`; `NanoMenuRadio.cpp:68`, `:351`; `NanoMenuPS3Menu.cpp:5928` | rows `NanoMenuPS3Menu.cpp:9643`, `:10037-10040` | **P**; the two playlist URLs **S** (a provider's address holds the account's name and password) |
 | IPTV and radio disclaimers accepted | `nano.iptv.agreed`, `nano.radio.agreed` | `NanoMenuPS3Menu.cpp:6574`, `:6601` | `NanoMenuPS3Menu.cpp:6138`, `:6145` | **D** (asked once per device) |
 | System (network) name | `nano.system_name` | `NanoMenuPS3Menu.cpp:10638`, `:10763` | row `NanoMenuPS3Menu.cpp:9640` | **D** (two devices with one name collide on the network) |
 | Kiosk Mode | `nano.kiosk` | `NanoMenuPS3Menu.cpp:2337`, `:12675` | row `NanoMenuPS3Menu.cpp:9875` | **D** (a restriction the card must not be able to lift) |
@@ -608,7 +608,7 @@ Values are resolved per key, lowest first:
 - **Two copies drift.** The device store and the card file can disagree after a bug. Mitigation: the card is re-read on every appearance and every return from a game; **Save to microSD now** and the problems row exist; the sync state is plain JSON and is logged.
 - **Hot-path reads.** Some prefs are read every frame (font scale, `NanoMenuRender.cpp:6257-6282`). `Prefs::get` must be a cache hit with no lock on the read path. Measured in step 2 against the property-call baseline.
 - **Values set underneath Nano.** SystemUI tiles, Android Settings and gammapad write device-store keys directly. Missing one means a change that never reaches the card. Mitigation: the watch covers every P, M and A key's legacy name, not just the ones Nano writes.
-- **The 91-byte property limit on Android.** A URL or a category list over 91 bytes cannot live in one property. Long values (IPTV and radio URLs, `categories`) keep a device-side file in `PrefStore`, as `nanoPkgListRead` already splits package lists.
+- **The 91-byte property limit on Android.** A URL or a category list over 91 bytes cannot live in one property. Long values (`categories`) keep a device-side file in `PrefStore`, as `nanoPkgListRead` already splits package lists. IPTV and radio URLs have theirs since 2026-12-26 (`NanoStreamList.h`): a longer one is in a private file under `/data/system`, and the setting holds that file's path.
 - **Surprise on adoption.** A borrowed card changes the language. Mitigation: the notice with Undo, the Always/Ask/Never switch, and language changes shown in their own line of the notice.
 - **User edits that break things.** For example a font scale that makes the menu unusable. Every value is range-checked, and M keys have tight ranges. Deleting the line or the file always restores the defaults, and the header says so.
 - **TextEdit, Notepad and other editors.** Smart quotes, RTF saving, BOMs, `._` files. Covered by the format rules and by step 8's device check; RTF is detected (`{\rtf`) and reported, not parsed.

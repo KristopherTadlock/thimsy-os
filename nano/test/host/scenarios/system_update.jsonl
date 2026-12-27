@@ -1,0 +1,35 @@
+# System Update from storage media, on the host's fake Updater (nano/platform/host/Updater.cpp): choose a
+# file, go back from the confirm (the prepared package is dropped), choose it again, install. The fake is
+# ready at once and leaves the restart to Nano, as Linux does. The fake power action does not restart
+# anything: the screen has no buttons, so Nano must ask again (every 15 s).
+# The path is the home (the Game column) to Settings > System Update, the row below User Guide.
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1"}, "files": {"/storage/1234-ABCD/thimsy-linux-0.2.0.update.tar": "an update"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 2000, "note": "the storage is found and the ROMs are scanned"}
+{"press": "DPAD_LEFT", "note": "from the Game column to Settings: Video, Music, Photo, Settings"}
+{"wait_ms": 400}
+{"press": "DPAD_LEFT"}
+{"wait_ms": 400}
+{"press": "DPAD_LEFT"}
+{"wait_ms": 400}
+{"press": "DPAD_LEFT"}
+{"wait_ms": 400}
+{"press": "DPAD_DOWN", "note": "System Update"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 1500, "note": "the list of one file"}
+{"press": "A", "note": "that file"}
+{"expect_file": {"path": "/data/local/tmp/nano-host-update/manifest.json", "exists": true}, "note": "prepared"}
+{"wait_ms": 1000, "note": "the confirm"}
+{"press": "B", "note": "back to the list"}
+{"expect_file": {"path": "/data/local/tmp/nano-host-update/manifest.json", "exists": false}, "note": "dropped"}
+{"expect_no_event": {"ev": "power", "op": "action"}}
+{"wait_ms": 500}
+{"press": "A", "note": "the file again"}
+{"expect_file": {"path": "/data/local/tmp/nano-host-update/manifest.json", "exists": true}}
+{"wait_ms": 1000}
+{"press": "DPAD_RIGHT", "note": "from Cancel to Install"}
+{"wait_ms": 300}
+{"press": "A"}
+{"expect_order": [{"ev": "power", "op": "action", "action": "reboot"}, {"ev": "power", "op": "action", "action": "reboot"}], "within_ms": 40000, "note": "asked for, and asked for again"}
+{"quit": true}

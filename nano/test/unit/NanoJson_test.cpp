@@ -123,3 +123,50 @@ TEST(NanoJson, RoundTrip) {
     o.set("b") = Value::makeString("x");
     EXPECT_EQ(serialize(o, false), "{\"b\":\"x\",\"a\":2}");
 }
+
+// Another app's file can be 16 MB of "[0,0,...": the reader says how many values it takes.
+TEST(NanoJson, ValueLimit) {
+    Value v;
+    const std::string text = "{\"a\":[1,2],\"b\":null}";   // the object, the list, 1, 2, null
+    EXPECT_TRUE(parse(text, &v, 5));
+    EXPECT_FALSE(parse(text, &v, 4));
+    EXPECT_FALSE(parse("1", &v, 0));
+    std::string many = "[0";
+    for (int i = 0; i < 200000; i++) many += ",0";
+    many += "]";
+    EXPECT_FALSE(parse(many, &v, 100000));
+    EXPECT_TRUE(parse(many, &v));   // no limit unless asked for
+}
+
+// An emulator definition or hotkey profile saved by a Windows editor.
+TEST(NanoJson, AByteOrderMarkIsSkipped) {
+    Value v;
+    ASSERT_TRUE(parse("\xEF\xBB\xBF{\"id\":\"x\"}\r\n", &v));
+    EXPECT_EQ(v.getString("id"), "x");
+    EXPECT_FALSE(parses("\xEF\xBB\xBF"));
+    EXPECT_FALSE(parses("\xEF\xBB\xBF\xEF\xBB\xBF{}"));
+}
+
+// launch.json and Nano's own lists: a ROM's Latin-1 name must stay the name of its file.
+TEST(NanoJson, AFileNameKeepsItsBytes) {
+    const std::string rom = "/r/Pok\xe9mon.gb";
+    EXPECT_EQ(serialize(Value::makeString(rom), false), "\"" + rom + "\"");
+    Value v;
+    ASSERT_TRUE(parse("\"" + rom + "\"", &v));
+    EXPECT_EQ(v.str, rom);
+}
+
+// A song's tag on its way to the headphone's or car's display.
+TEST(NanoJson, Utf8TextReplacesOnlyWhatIsNoUtf8) {
+    using android::njson::utf8Text;
+    const std::string bad = "\xEF\xBF\xBD";
+    const std::string good = "caf\xC3\xA9 \xE3\x83\x86 \xF0\x9F\x98\x80 \xF4\x8F\xBF\xBF \xED\x9F\xBF";
+    EXPECT_EQ(utf8Text(good), good);
+    EXPECT_EQ(utf8Text(""), "");
+    EXPECT_EQ(utf8Text("Beyonc\xe9"), "Beyonc" + bad);
+    EXPECT_EQ(utf8Text("\xe9t\xe9"), bad + "t" + bad);
+    EXPECT_EQ(utf8Text("a\xe3\x83"), "a" + bad + bad);            // cut in the middle of a letter
+    EXPECT_EQ(utf8Text("\xC0\x80"), bad + bad);                  // longer than needed
+    EXPECT_EQ(utf8Text("\xED\xA0\x80"), bad + bad + bad);        // half a surrogate pair
+    EXPECT_EQ(utf8Text("\xF4\x90\x80\x80"), bad + bad + bad + bad);   // above U+10FFFF
+}

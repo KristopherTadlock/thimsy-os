@@ -8,13 +8,13 @@
 namespace android {
 namespace nanoscraper {
 
-// /storage/<volume> or /mnt/media_rw/<volume>: never made by a mkdir (NanoScraper.h's).
+// NanoScraper.h's own, line for line (FileJobWiring holds them equal).
 inline bool isVolumeRoot(const std::string& p) {
-    for (const char* pre : {"/storage/", "/mnt/media_rw/"}) {
+    for (const char* pre : {"/storage/", "/mnt/media_rw/", "/mnt/shares/"}) {
         const size_t n = strlen(pre);
-        if (p.compare(0, n, pre) == 0 && p.find('/', n) == std::string::npos) return true;
+        if (p + "/" == pre || (p.compare(0, n, pre) == 0 && p.find('/', n) == std::string::npos)) return true;
     }
-    return p == "/storage" || p == "/mnt/media_rw";
+    return false;
 }
 
 }  // namespace nanoscraper

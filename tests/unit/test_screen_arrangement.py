@@ -9,6 +9,7 @@ is in (a tree synced to an older patch would otherwise test the old code and pas
 and generates the patch's Nano block from them.
 """
 import hashlib
+import json
 import os
 import re
 import tempfile
@@ -22,6 +23,9 @@ REL_CHECK = "frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangemen
 NANO = "frameworks/base/cmds/gammaos-nano"
 NANO_FILES = os.path.join(util.ROOT, "nano")
 SOURCES = (REL_DISPLAY + "/GammaosScreenArrangement.java", REL_DISPLAY + "/GammaosEdid.java", REL_CHECK)
+# How many checks GammaosScreenArrangementCheck runs at least: fewer means some were lost, in a merge or
+# by a main that ends early. Raise it when checks are added.
+MIN_CHECKS = 429
 
 
 def new_file(patch, rel):
@@ -73,16 +77,58 @@ def nano_file(rel):
     return util.slurp(path).decode("utf-8")
 
 
+def section(patch, rel):
+    """REL's section of PATCH, from its `diff --git` line to the next one, or None."""
+    head = f"diff --git a/{rel} b/{rel}\n"
+    at = 0 if patch.startswith(head) else patch.find("\n" + head) + 1
+    if at == 0 and not patch.startswith(head):
+        return None
+    end = patch.find("\ndiff --git ", at)
+    return patch[at:] if end < 0 else patch[at:end + 1]
+
+
+_FROM_BASE = {}
+
+
+def from_base(patch, rel):
+    """The text of REL, a file AOSP has in one of upstream.json's test_dirs, as PATCH leaves it: the base's file
+    from the cache `nano_tree.py fetch` makes (work/nano-base; GitHub's jobs have it, but no AOSP tree) with
+    PATCH's section applied. None without the cache or the file, or when PATCH deletes it; a section that does
+    not apply to the base is an error."""
+    util.thimsy_patch()   # puts tools/nano-tree on sys.path
+    from nanotree.compose import patched_file
+    from nanotree.config import Layout, Upstream
+    from nanotree.gitcache import Cache
+    from nanotree.patchfile import Section
+    cfg = Upstream.load(util.ROOT)
+    if not rel.startswith(tuple(d + "/" for d in cfg.test_dirs)):
+        return None
+    cache = Cache(Layout(util.ROOT).cache)
+    text = section(patch, rel)
+    key = (cache.path, rel, text)
+    if key not in _FROM_BASE:
+        made = None
+        if cache.exists() and cache.has_commit(cfg.base):
+            blob = cache.ls_tree(f"{cfg.base}:{os.path.dirname(rel)}").get(os.path.basename(rel))
+            if blob is not None and cache.has_object(blob[1]):
+                made = patched_file(cfg, cache, rel, Section(rel, text.encode("utf-8")) if text else None)
+        _FROM_BASE[key] = None if made is None else made[1].decode("utf-8")
+    return _FROM_BASE[key]
+
+
 def shipped_text(patch, rel):
     """The text of REL (relative to the AOSP tree) as the release ships it: nano/'s copy of one of
-    Nano's files (nano_file, the fork's linux branch); else the file PATCH creates; else the AOSP
-    tree's copy, but only when it is exactly what PATCH leaves there (its git blob matches the
+    Nano's files (nano_file, the fork's linux branch); else the file PATCH creates; else the base's
+    file with PATCH's section applied (from_base); else the AOSP tree's copy, but only when it is exactly what PATCH leaves there (its git blob matches the
     section's index line) or PATCH doesn't touch REL; else None. A tree synced to an older patch,
     or edited since, is never used in place of the patch."""
     text = nano_file(rel)
     if text is not None:
         return text
     text = new_file(patch, rel)
+    if text is not None:
+        return text
+    text = from_base(patch, rel)
     if text is not None:
         return text
     path = os.path.join(util.AOSP, rel)
@@ -117,7 +163,9 @@ class ScreenArrangement(util.TestCase):
                                    + sources, timeout=300))
             proc = self.assertOk(util.run([java, "-cp", classes,
                                            "com.android.server.display.GammaosScreenArrangementCheck"]))
-            self.assertIn("all passed", proc.stdout)
+            ran = re.search(r"all passed, (\d+) checks", proc.stdout)
+            self.assertIsNotNone(ran, proc.stdout)
+            self.assertGreaterEqual(int(ran.group(1)), MIN_CHECKS)
         finally:
             util.rmtree(work)
 
@@ -186,6 +234,41 @@ class ScreenArrangement(util.TestCase):
         finally:
             NANO_FILES = old_files
             util.rmtree(files)
+
+    def test_from_base_applies_the_hunks_whatever_the_index_line_says(self):
+        """A file of gammapad's that AOSP has is read from the base cache with the patch's section applied:
+        GitHub has no AOSP tree, and a section edited by hand keeps its old index line (GamepadManager.cpp's
+        did, so every check that reads the whole file skipped, with a synced AOSP tree too)."""
+        util.thimsy_patch()   # nanotree on sys.path
+        from nanotree import config, gitcache
+        rel = "x/pad/Mod.cpp"
+        root = tempfile.mkdtemp(prefix="thimsy-base-")
+        old_root, old_aosp = util.ROOT, util.AOSP
+        try:
+            cache = gitcache.init_cache(config.Layout(root).cache)
+            blob = cache.git("hash-object", "-w", "--stdin", input=b"one\ntwo\nthree\n").decode().strip()
+            index = cache.temp_index()
+            cache.index_info(index, [("100644", blob, rel), ("100644", blob, "x/other/Mod.cpp")])
+            tree = cache.git("write-tree", index=index).decode().strip()
+            cache.cleanup()
+            base = cache.git("commit-tree", tree, "-m", "base").decode().strip()
+            os.makedirs(os.path.join(root, "tools", "nano-tree"))
+            with open(os.path.join(root, "tools", "nano-tree", "upstream.json"), "w") as f:
+                json.dump({"repo": "none", "base": base, "path": "x/nano", "test_dirs": ["x/pad"]}, f)
+            util.ROOT, util.AOSP = root, os.path.join(root, "no-aosp")
+
+            def patch(path, old="two"):
+                return (f"diff --git a/{path} b/{path}\nindex 2222222..3333333 100644\n--- a/{path}\n"
+                        f"+++ b/{path}\n@@ -1,3 +1,3 @@\n one\n-{old}\n+2\n three\n")
+            other = patch("x/pad/Else.cpp")
+            self.assertEqual(shipped_text(other + patch(rel) + other, rel), "one\n2\nthree\n")
+            self.assertEqual(shipped_text(other, rel), "one\ntwo\nthree\n")   # not in the patch: the base's
+            self.assertIsNone(shipped_text(patch("x/other/Mod.cpp"), "x/other/Mod.cpp"))
+            with self.assertRaises(config.NanoTreeError):
+                shipped_text(patch(rel, old="not there"), rel)
+        finally:
+            util.ROOT, util.AOSP = old_root, old_aosp
+            util.rmtree(root)
 
 
 def section_post(patch, rel):
@@ -313,3 +396,71 @@ class CrashGuardWiring(util.TestCase):
                  "--- a/x/B.java\n+++ b/x/B.java\n@@ -1,2 +1,2 @@\n keep\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n")
         self.assertEqual(section_post(patch, "x/B.java"), "\nkeep\nb\n\nd\n")
         self.assertIsNone(section_post(patch, "x/C.java"))
+
+
+class NanoSide(util.TestCase):
+    """What Nano keeps a copy of by itself: the names it reads and the times it waits by. On Linux, Nano
+    holds the monitor's mode itself with the copy in NanoMonitorPolicy.h (its answers are held to the
+    Java's by tools/nano-tree/tests/test_monitor_policy.py; the times are in no answer)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.patch = util.thimsy_patch(text=True)
+        cls.java = new_file(cls.patch, SOURCES[0])
+
+    def nano(self, name):
+        text = shipped_text(self.patch, f"{NANO}/{name}")
+        self.assertIsNotNone(text, name)
+        return text
+
+    def value(self, text, pattern):
+        m = re.search(pattern, text)
+        self.assertIsNotNone(m, pattern)
+        return m.group(1)
+
+    def java_number(self, name):
+        return float(self.value(self.java, r"static final (?:long|int|float) %s = ([\d.]+)f?;" % name))
+
+    def cpp_number(self, text, name):
+        return float(self.value(text, r"constexpr \w+ %s = ([\d.]+)f?;" % name))
+
+    def test_nano_reads_the_names_system_server_writes(self):
+        # The dock notice's two names are in test_dual_switch.py.
+        def prop(name):
+            return self.value(self.java, r'static final String %s = "([^"]+)";' % name)
+        screens = self.nano("NanoMenuMonitorMode.cpp")
+        self.assertIn(f'constexpr const char* kMonitorModeProp = "{prop("MONITOR_MODE_PROP")}";', screens)
+        self.assertIn(f'constexpr const char* kMainNowProp = "{prop("MAIN_NOW_PROP")}";', screens)
+        # External Display > Mode writes the value LogicalDisplayMapper arranges the screens by.
+        self.assertIn(f'SettingSource::kProp, "{prop("MODE_PROP")}", "docked",',
+                      self.nano("NanoMenuSettingsTree.cpp"))
+
+    def test_linux_holds_a_monitor_by_the_same_times(self):
+        policy = self.nano("NanoMonitorPolicy.h")
+        for java, cpp in (("TRIAL_MS", "kTrialMs"), ("VERIFY_MS", "kVerifyMs"), ("APPLYING_MS", "kApplyingMs"),
+                          ("CRASH_KEEPS", "kCrashKeeps"), ("MIN_DUAL_HZ", "kMinDualHz")):
+            self.assertEqual(self.java_number(java), self.cpp_number(policy, cpp), java)
+
+    def test_nano_waits_as_long_as_system_server_takes(self):
+        # Keep This Resolution? and Keep This Main Screen? count down system_server's trial.
+        self.assertEqual(self.java_number("TRIAL_MS"),
+                         1000 * self.cpp_number(self.nano("NanoMenuMonitorMode.cpp"), "kTrialSecs"))
+        # A revert right after a swap is applied once SWAP_GAP_MS is over, by a watch that looks once a
+        # second: the game stays held until then, or the screens swap under it while it draws.
+        self.assertLessEqual(self.java_number("SWAP_GAP_MS") + 1000,
+                             self.cpp_number(self.nano("NanoScreenChoice.h"), "kSwapAfterRevertMs"))
+
+    def test_the_texts_name_the_seconds_of_the_trial(self):
+        # Output Resolution's and Main Screen's descriptions say how long the change shows: the number
+        # is part of the text, so in every language it has to follow TRIAL_MS.
+        said = r"(?<!\d)%d(?!\d)" % (self.java_number("TRIAL_MS") / 1000)
+        folder = os.path.join(util.ROOT, "nano", "ps3xmb", "i18n")
+        files = [n for n in sorted(os.listdir(folder)) if n.endswith(".json")]
+        self.assertTrue(files)
+        for name in files:
+            table = json.loads(util.slurp(os.path.join(folder, name), text=True))
+            keys = [k for k in table if re.search(r"shows for \d+ s; choose Keep", k)]
+            self.assertEqual(len(keys), 2, name)
+            for key in keys:
+                self.assertRegex(key, said, name)
+                self.assertRegex(table[key], said, (name, key))

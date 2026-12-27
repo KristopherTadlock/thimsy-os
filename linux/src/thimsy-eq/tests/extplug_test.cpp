@@ -25,6 +25,8 @@
 //   - headphones in with Speaker Only on: unchanged; with force: the chain again;
 //   - a stream on another card than the built-in one: unchanged unless Speaker Only is off;
 //   - Enable EQ turned on while a stream plays: a later period is processed (the store watch).
+//   - the session moves a playing stream to the TV or to Bluetooth headphones and back, or a plug goes
+//     into the jack and out: Speaker Only follows it in the same stream.
 
 #include <alsa/asoundlib.h>
 
@@ -258,4 +260,50 @@ TEST_F(ExtplugTest, AChangeReachesAPlayingStream) {
     ASSERT_EQ(got.size(), a.size() + b.size());
     EXPECT_TRUE(std::vector<int16_t>(got.begin(), got.begin() + static_cast<long>(a.size())) == a);
     EXPECT_TRUE(std::vector<int16_t>(got.begin() + static_cast<long>(a.size()), got.end()) == processed(gains, b));
+}
+
+TEST_F(ExtplugTest, SpeakerOnlyFollowsAPlayingStreamToOtherOutputs) {
+    if (skipped()) GTEST_SKIP();
+    // A game started on the handheld plays on through all of these, in one stream. Gains only, so
+    // each part can be checked on its own.
+    const std::map<std::string, std::string> gains = {{"persist.sys.gammaeq.enable", "1"},
+                                                      {"persist.sys.gammaeq.preamp_db", "-6"}};
+    struct Step {
+        const char* key;
+        const char* value;
+        bool processed;
+        const char* what;
+    };
+    const Step steps[] = {
+        {kKeyAudioCard, "1", true, "on the speaker"},
+        {kKeyAudioCard, "0", false, "docked: the HDMI card"},
+        {kKeyAudioCard, "1", true, "undocked"},
+        {kKeyAudioCard, "7", false, "Bluetooth headphones: the loopback card"},
+        {kKeyAudioCard, "1", true, "Bluetooth headphones gone"},
+        {kKeyHeadphones, "1", false, "headphones in the jack"},
+        {kKeyHeadphones, "0", true, "headphones out"},
+    };
+    for (const auto& kv : gains) set(kv.first.c_str(), kv.second.c_str());
+    set(kKeyAudioCard, "1");
+    setenv("THIMSY_AUDIO_ROUTE", "live", 1);   // as the session starts a game; read at the open
+    snd_pcm_t* pcm = open("eq_builtin");
+    unsetenv("THIMSY_AUDIO_ROUTE");
+    ASSERT_TRUE(pcm != nullptr);
+    std::vector<std::vector<int16_t>> want;
+    int seed = 6;
+    for (const Step& s : steps) {
+        set(s.key, s.value);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // as in AChangeReachesAPlayingStream
+        const std::vector<int16_t> in = testSignal(kFrames, seed++);
+        EXPECT_TRUE(write(pcm, in)) << s.what;
+        want.push_back(s.processed ? processed(gains, in) : in);
+    }
+    snd_pcm_drain(pcm);
+    snd_pcm_close(pcm);
+    const std::vector<int16_t> got = card();
+    ASSERT_EQ(got.size(), want.size() * kFrames * 2);
+    for (size_t i = 0; i < want.size(); i++) {
+        const auto from = got.begin() + static_cast<long>(i * kFrames * 2);
+        EXPECT_TRUE(std::vector<int16_t>(from, from + static_cast<long>(kFrames * 2)) == want[i]) << steps[i].what;
+    }
 }

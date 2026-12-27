@@ -21,6 +21,7 @@
 #include <algorithm>
 
 #include "NanoBitmapFont.h"
+#include "NanoTextWrap.h"
 
 namespace android {
 namespace nanoraster {
@@ -128,6 +129,10 @@ std::u32string decodeUtf8(const std::string& s) {
             if (i + k >= n || ((unsigned char)s[i + k] & 0xC0) != 0x80) { ok = false; break; }
             cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
         }
+        // Too long for its code point (C0 AF is no '/'), a surrogate, or past the last one: malformed.
+        if (ok && extra > 0)
+            ok = cp >= (extra == 1 ? 0x80u : extra == 2 ? 0x800u : 0x10000u) && cp <= 0x10FFFF &&
+                 !(cp >= 0xD800 && cp <= 0xDFFF);
         if (!ok) { out.push_back(0xFFFD); i++; continue; }
         out.push_back(cp);
         i += extra + 1;
@@ -137,7 +142,10 @@ std::u32string decodeUtf8(const std::string& s) {
 
 AlphaImage BitmapText::render(const std::string& utf8, int pxHeight) {
     const int k = scaleFor(pxHeight);
-    const std::u32string cps = decodeUtf8(utf8);
+    std::u32string cps = decodeUtf8(utf8);
+    // Wider than any panel is enough: the rescue process locks its memory, and a name can be any length.
+    const size_t most = (size_t)std::max(1, 65536 / (nanofont::kGlyphW * k));
+    if (cps.size() > most) cps.resize(most);
     AlphaImage img;
     img.w = (int)cps.size() * nanofont::kGlyphW * k;
     img.h = nanofont::kGlyphH * k;
@@ -159,60 +167,19 @@ AlphaImage BitmapText::render(const std::string& utf8, int pxHeight) {
 }
 
 int BitmapText::measure(const std::string& utf8, int pxHeight) {
-    return (int)decodeUtf8(utf8).size() * nanofont::kGlyphW * scaleFor(pxHeight);
+    // Capped only so that the product fits.
+    return (int)std::min<size_t>(decodeUtf8(utf8).size(), 1u << 20) * nanofont::kGlyphW * scaleFor(pxHeight);
 }
 
 std::vector<std::string> wrap(TextRasterizer& tr, const std::string& text, int maxW, int pxHeight, int maxLines) {
-    std::vector<std::string> words;
-    {
-        std::string cur;
-        for (char ch : text) {
-            if (ch == ' ' || ch == '\n') {
-                if (!cur.empty()) words.push_back(cur);
-                cur.clear();
-            } else {
-                cur.push_back(ch);
-            }
-        }
-        if (!cur.empty()) words.push_back(cur);
-    }
-    std::vector<std::string> lines;
-    std::string line;
-    size_t used = 0;
-    for (size_t i = 0; i < words.size(); i++) {
-        const std::string cand = line.empty() ? words[i] : line + " " + words[i];
-        if (line.empty() || tr.measure(cand, pxHeight) <= maxW) {
-            line = cand;
-            used = i + 1;
-            continue;
-        }
-        lines.push_back(line);
-        if (maxLines > 0 && (int)lines.size() >= maxLines) break;
-        line = words[i];
-        used = i + 1;
-    }
-    if (!line.empty() && (maxLines <= 0 || (int)lines.size() < maxLines)) {
-        lines.push_back(line);
-    }
-    if (used < words.size() && !lines.empty()) {
-        // Something was left out: end the last line with "..." and make it fit.
-        std::string& last = lines.back();
-        std::string trial = last + "...";
-        while (tr.measure(trial, pxHeight) > maxW && !last.empty()) {
-            const size_t sp = last.find_last_of(' ');
-            if (sp == std::string::npos) {
-                // One long word: drop whole code points from its end.
-                size_t cut = last.size() - 1;
-                while (cut > 0 && ((unsigned char)last[cut] & 0xC0) == 0x80) cut--;
-                last.erase(cut);
-            } else {
-                last.erase(sp);
-            }
-            trial = last + "...";
-        }
-        last = trial;
-    }
-    return lines;
+    // A message is a few lines; the rest of a text of megabytes would be measured word by word.
+    size_t end = std::min<size_t>(text.size(), 8192);
+    while (end < text.size() && end > 0 && ((unsigned char)text[end] & 0xC0) == 0x80) end--;
+    std::string flat = text.substr(0, end);
+    std::replace(flat.begin(), flat.end(), '\n', ' ');
+    const textwrap::Measure meas = [&tr, pxHeight](const std::string& s) { return (float)tr.measure(s, pxHeight); };
+    const std::vector<std::string> lines = textwrap::wrap(flat, (float)maxW, meas);
+    return maxLines > 0 ? textwrap::clip(lines, (size_t)maxLines, (float)maxW, meas) : lines;
 }
 
 int scaleFor(int lw, int lh) {

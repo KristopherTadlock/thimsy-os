@@ -26,8 +26,10 @@ tests of `ThimsyBorderGrid` with `nano/shade/BorderGrid.c` run beside it, equal 
 `DECISIONS.md` CU-BORDER59-2, -4, -5) and
 `android_crop_test` (Android's `gammaCropScale` against `tests/fixtures/crop_scale_cases.txt`);
 `make check-gl` runs the runner's GL tests and `grid_gl_test` (the pixel grid's passes on llvmpipe
-against `dump_reference.cpp`, and frames with a border ring, drawn by `tests/border_frame.h`, from the
-line pass to the picture on the screen, against the native pixels they were made of); `make bench-grid` times build 47's detector against today's, and
+against `dump_reference.cpp`, the crops and a preset's place on straight, turned and S2 buffers
+against the rule itself, and frames with a border ring, drawn by `tests/border_frame.h`, from the line
+pass to the picture on the screen, against the native pixels they were made of); `make bench-grid`
+times build 47's detector against today's, and
 `make bench-grid-gl` the grid's GPU passes on llvmpipe (build 47's four Pass A rows and two-tap Pass
 B against the raw lines and the tap tables).
 
@@ -36,4 +38,5 @@ The pixel grid runs on path S1 in the hook's own context and on path S2 in the g
 the raw lines for grids under 1.5 texels per pixel only while the tracker asks, and Pass B reads tap
 tables for them (nano-144 3ba12d96). A border ring is read in both paths, and never on GLES 2
 (CU-BORDER59-6).
-Builds are paused (OA-36): the C is written, not compiled.
+GitHub compiles the core and runs `make check` with every pull request into linux-next
+(`tests/run.sh cxx`) and `make check-gl` (a step of its own in `host-tests.yml`).

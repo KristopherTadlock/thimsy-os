@@ -44,6 +44,8 @@ void giveUp(const std::string& pkg) {
     }
 }
 
+void quit(const std::string& pkg) { nanoseam::apps::forceStop(pkg); }
+
 int cleanCloseMs(const std::string& pkg) {
     return android::nanoappctl::closesCleanly(pkg) ? android::nanoappctl::kCleanCloseMs : 0;
 }

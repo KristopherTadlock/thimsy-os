@@ -14,7 +14,7 @@ Owner request, in short:
 5. Add a System Settings toggle that forces the CPU menu on, write unit tests for the GPU-lock case, and write a small app that forces a GPU lock so the fallback can be checked on a device.
 
 Trees:
-- This repo: `/home/michaeltadlock/thimsy`, branch `nano-144`. The plan is written against the current head (`ed72365`), which contains the requested base `4e054dc` (322 commits on top of it). The local branch is also 5 commits ahead of `origin/nano-144`. Nothing was reset or rebased.
+- This repo, branch `nano-144`. The plan is written against the current head (`ed72365`), which contains the requested base `4e054dc` (322 commits on top of it). The local branch is also 5 commits ahead of `origin/nano-144`. Nothing was reset or rebased.
 - AOSP: `~/aosp-gammaos` (GammaOS Next 1.4.4 base). Its `.thimsy-patch.sha256` doesn't match the current patch, so it must be synced first (`scripts/aosp/system.sh` / `sync_patch.py`). The code is edited there and the patch regenerated, as for every other plan.
 
 Paths:
@@ -343,9 +343,9 @@ The `UiOnPanel` flag (dual screen) follows where the overlay's UI draws (`swapUi
 | A Quick Menu summon (`show_overlay` 0→1 with `qs_summon`=1; the controller view, 3, stays on the GPU) and `persist.gammaos.nano.rescue.always=1` | **Rescue at once.** The overlay ignores that summon (section 5). |
 | A summon, and the overlay's `frameSeq` hasn't advanced within **800 ms** of it | Stall: rescue |
 | Shown, and `gpuOpStartNs` older than **750 ms** | Stall: rescue |
-| `state == GPU_UNAVAILABLE`, or the overlay pid is dead or not running at a summon | Rescue at once |
+| `state == GPU_UNAVAILABLE`, or the overlay pid is dead or not running, at a summon or while it is up | Rescue at once |
 | Function button held **2 s** and `show_overlay` unchanged in that time (system_server isn't raising anything) | Rescue at once (D5) |
-| Screen off, or `sys.gammaos.nano.setup_active` | Never |
+| Screen off, or `sys.gammaos.nano.setup_active` | Never. A summon that came meanwhile waits for its frame from the moment that ends |
 | The GPU section, or the summon's wait for a frame, began within **2 s** after a display-change mark, or one came during it (`kDisplayChangeWindowMs`) | The 750 / 800 ms above become **5 s** (`kDisplayChangeCapMs`), counted from the section's or the summon's own start |
 
 **A display change is a pause, not a stall** (test 47). With the overlay up, a monitor connected at the wake: the dock's USB came up at once, but the DisplayPort link trained 7 s later and held the panel's frames for 1.5 s, and the CPU menu opened for that (`stall`) on a panel that went off half a second later. The marks the rescue counts: the overlay's (`displayChangeNs`, section 4.2), the displays its own layer saw change (`AsyncSurface::displayChanges`: one added or gone, a layer stack moved), and the screen coming on (`sys.gammaos.nano.screenoff` 1→0: the panel's power-on can take 0.7 s). Marks never stretch the 5 s, since it counts from the section's start: a GPU locked during a monitor connect is still caught 5 s after the frame began. The rescue logs `nano-rescue: the display is changing` once per change.
@@ -416,8 +416,11 @@ Each row below acts only after **Yes** in its confirm dialog (section 4.5), exce
 
 After a Close:
 - Killing the app closes its GPU context. Mali, PowerVR and Adreno drivers then stop that context's jobs, which releases a GPU the app was holding. The overlay's blocked GL call returns.
-- The rescue watches the overlay's `frameSeq` for 5 s. If it still doesn't advance, it restarts the overlay service (`ctl.restart gammaos-nano-overlay`). Init SIGKILLs a process that ignores SIGTERM, so a process stuck in the driver goes away once the driver lets go. The overlay's existing start-up path then raises the home.
+- The rescue watches the overlay's `frameSeq` for 5 s. If it still doesn't advance, it restarts the overlay service (`ctl.restart gammaos-nano-overlay`) and gives the new process 10 s. Meanwhile the CPU menu doesn't open by itself (`show_overlay` is still up and the blocked GPU call still old, so it would come back the moment it was closed); a new summon opens it. If the overlay isn't back after that, the menu opens again, for Restart and Power Off. Init SIGKILLs a process that ignores SIGTERM, so a process stuck in the driver goes away once the driver lets go. The overlay's existing start-up path then raises the home.
 - `killing=1` and the launch properties are cleared the same way as in section 2.3, so the home comes back rather than a crash prompt.
+- The rescue clears `qs_summon`, so an overlay that leaves Quick Menu summons to it (section 5) raises the home. `show_overlay` is the framework's to raise; when system_server didn't answer the close and the overlay was down, the rescue raises the home itself, as Resume does.
+
+After a Resume over a home that crashed (the overlay's process is gone, or a new one has not written the heartbeat yet), init is starting it again: the new process gets the same 10 s before the menu opens by itself again. The heartbeat still there is the dead process's, often with the GPU section it died in left open.
 
 ### 4.8 The overlay's own watchdog
 
@@ -443,7 +446,7 @@ A full-screen activity with five buttons (the fifth, `probe`, measures how long 
 | Mode | What it does | What it shows |
 |---|---|---|
 | `hog` | Every frame draws a full-screen quad whose fragment shader loops N times. N is a uniform, auto-tuned up so one draw takes about 300 ms. It submits without waiting, so the GPU queue is always full. | GPU contention. The overlay must still raise and run smoothly (the freeze takes the app's work off the queue). |
-| `hang` | A shader whose loop bound is a uniform set to 2^31 - 1 with a data-dependent exit the compiler can't remove. The job runs until the driver's hard-stop or reset. On context loss it creates a new context and does it again. | A GPU that stays wedged or keeps resetting. The CPU menu must appear and Close must end it. On the RG Cube (test 47) the `hang` and `stall` draws ended within milliseconds and Nano's own Quick Menu opened over them, so they did not reach the CPU menu: `probe` measures where a draw stops (tools/gpu-lock-test/README.md). |
+| `hang` | A shader whose loop bound is a uniform set to 2^31 - 1 with a data-dependent exit the compiler can't remove. The job runs until the driver's hard-stop or reset. On context loss it creates a new context and does it again. | A GPU that stays wedged or keeps resetting. The CPU menu must appear and Close must end it. On the RG Cube (test 47) the `hang` and `stall` draws ended within milliseconds and Nano's own Quick Menu opened over them, so they did not reach the CPU menu. That app's loop counter could be 16 bits wide, so the loop itself may have been short: measure again with a newer build, where `probe` shows where a draw stops (tools/gpu-lock-test/README.md). |
 | `stall` | After a `hang` draw, the GL thread waits on `glClientWaitSync(…, GL_TIMEOUT_IGNORED)`, and the UI thread waits on the GL thread (`queueEvent` plus a latch). | An app that never answers, with its GL thread stuck. |
 | `ui-freeze` | The UI thread sleeps forever. No GPU. | The baseline "unresponsive app". The GPU overlay must handle it with the suspend, and Close must end it. |
 | `probe` | Offscreen (64x64), one draw per frame with a loop bound that doubles from 1024 up to 2^31 - 1. Each draw is waited on and read back: how long it took and how many of its pixels it wrote. A draw that writes fewer of its pixels, or a context reset, was cut short: the probe stops there and logs it. A draw still running after 30 s is a real lock, and the GL thread keeps waiting on it. | How long the driver lets one draw run before it ends the job, so `hang` can be made to outlast it. Not a lock-up by itself unless a draw passes 30 s. |

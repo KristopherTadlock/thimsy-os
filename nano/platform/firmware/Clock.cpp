@@ -16,7 +16,8 @@
 
 // The firmware's clock and time zone (platform/seams/Clock.h): the commands System Settings > Date
 // and Time and the setup wizard ran (NanoMenuPS3Menu.cpp's Set Manually, Daylight Saving, Set via
-// Internet, setClockFromInternet and closeTimezoneGlobe), as they were.
+// Internet, setClockFromInternet and closeTimezoneGlobe), as they were, but for the zone's quotes: its name
+// comes from a file or a stored setting.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +26,7 @@
 
 #include <string>
 
+#include "NanoLaunch.h"   // shellQuote
 #include "platform/seams/Clock.h"
 
 namespace nanoseam {
@@ -76,22 +78,21 @@ bool setFromInternet() {
 void setTimeZoneManually(const std::string& tz) {
     if (tz.empty()) return;
     run("settings put global auto_time_zone 0 2>/dev/null");
-    std::string c = "cmd alarm set-timezone " + tz + " 2>/dev/null";
+    std::string c = "cmd alarm set-timezone " + nanolaunch::shellQuote(tz) + " 2>/dev/null";
     run(c.c_str());
 }
 
 // Set via Internet: automatic zone on, and back to the real zone Daylight Saving Off stood in for.
 void setAutoTimeZone(const std::string& olson) {
     run("settings put global auto_time_zone 1 2>/dev/null");
-    if (!olson.empty()) run(("cmd alarm set-timezone " + olson + " 2>/dev/null").c_str());
+    if (!olson.empty())
+        run(("cmd alarm set-timezone " + nanolaunch::shellQuote(olson) + " 2>/dev/null").c_str());
 }
 
 // The time zone globe's apply.
 void setTimeZone(const std::string& tz) {
     if (tz.empty()) return;
-    char cmd[256];
-    snprintf(cmd, sizeof(cmd), "setprop persist.sys.timezone %s", tz.c_str());
-    run(cmd);
+    run(("setprop persist.sys.timezone " + nanolaunch::shellQuote(tz)).c_str());
 }
 
 }  // namespace sysclock

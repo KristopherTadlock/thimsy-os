@@ -211,6 +211,10 @@ void Context::prepareLaunchFiles(const GameInfo& game) {
 
 void Context::launchFilesDone(const std::string& err) { host_->launchFilesDone(err); }
 
+void Context::launchScreen(const std::string& output) {
+    if (host_->launchOwner_ == index_) host_->launchScreen(output);
+}
+
 LaunchFds Context::launchFds(const GameInfo& game) {
     if (host_->launchOwner_ != index_) return {};
     return host_->launchFds(game);
@@ -477,24 +481,25 @@ void ModuleHost::fdReady(int fd) {
     call(i, "descriptor", [&] { entries_[i].module->onFdReady(*entries_[i].ctx, fd, id); });
 }
 
-Ms ModuleHost::closeGame(bool now) {
+Ms ModuleHost::closeGame(bool now, bool* running) {
+    bool taken = false;
     for (size_t i = 0; i < entries_.size(); ++i) {
         if (!entries_[i].running) continue;
         Ms wait = 0;
-        call(i, "close game", [&] { wait = entries_[i].module->closeGame(*entries_[i].ctx, now); });
+        call(i, "close game", [&] { wait = entries_[i].module->closeGame(*entries_[i].ctx, now, &taken); });
+        if (running) *running = taken;
         if (wait > 0) return wait;
     }
     return 0;
 }
 
-bool ModuleHost::stillClosing() {
-    for (size_t i = 0; i < entries_.size(); ++i) {
+bool ModuleHost::launchOpen() {
+    bool open = false;
+    for (size_t i = 0; i < entries_.size() && !open; ++i) {
         if (!entries_[i].running) continue;
-        bool closing = false;
-        call(i, "still closing", [&] { closing = entries_[i].module->stillClosing(*entries_[i].ctx); });
-        if (closing) return true;
+        call(i, "open launch", [&] { open = entries_[i].module->launchOpen(*entries_[i].ctx); });
     }
-    return false;
+    return open;
 }
 
 std::string ModuleHost::releaseDrive(const std::string& id) {
@@ -550,6 +555,12 @@ void ModuleHost::launchFilesDone(const std::string& err) {
     const size_t i = launchOwner_;
     if (i == kNoOwner || i >= entries_.size()) return;   // the launch was called off meanwhile
     call(i, "launch files done", [&] { entries_[i].module->onLaunchFiles(*entries_[i].ctx, err); });
+}
+
+void ModuleHost::launchScreen(const std::string& output) {
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        call(i, "launch screen", [&] { entries_[i].module->onLaunchScreen(*entries_[i].ctx, output); });
+    }
 }
 
 LaunchFds ModuleHost::launchFds(const GameInfo& game) {

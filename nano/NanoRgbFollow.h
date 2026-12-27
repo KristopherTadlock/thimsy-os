@@ -149,7 +149,7 @@ inline gammargb::GammaRgbParams readParams(float screenLevel) {
     P.clusterMinShare     = propFloat("persist.gammaos.rgb.cluster_min_share",  0.03f);
     P.colorShareOverWhite = propFloat("persist.gammaos.rgb.color_share_over_white", 0.03f);
     P.bestSatGrayShareMax = propFloat("persist.gammaos.rgb.best_sat_gray_share_max", 0.05f);
-    P.scaleWithBrightness = propBool ("persist.gammaos.rgb.scale_with_brightness", false);
+    P.scaleWithBrightness = propBool ("persist.gammaos.rgb.scale_with_brightness", true);
     P.brightOverrideThresh= propInt  ("persist.gammaos.rgb.brightness_override_threshold", 3);
     P.backlightExp        = propFloat("persist.gammaos.rgb.brightness_curve_exp", 1.0f);
     P.minLedFloor         = propInt  ("persist.gammaos.rgb.min_led_brightness",     3);

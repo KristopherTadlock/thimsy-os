@@ -207,6 +207,45 @@ std::string doneValue(const Request& r, std::string_view result) {
     return v;
 }
 
+std::vector<std::string> newRequests(std::string_view value, std::string_view last) {
+    std::vector<std::string> lines;
+    for (size_t pos = 0; pos < value.size();) {
+        size_t end = value.find('\n', pos);
+        if (end == std::string_view::npos) end = value.size();
+        if (end > pos) lines.emplace_back(value.substr(pos, end - pos));
+        pos = end + 1;
+    }
+    if (lines.size() < 2) return lines;
+    if (lines.back() == last) return {};
+    const unsigned long long read = std::stoull(takenValue(last));
+    if (std::stoull(takenValue(lines.back())) <= read) return lines;   // begun again at 1
+    std::vector<std::string> fresh;
+    for (const std::string& line : lines) {
+        if (std::stoull(takenValue(line)) > read) fresh.push_back(line);
+    }
+    return fresh;
+}
+
+std::string lastRequest(std::string_view value) {
+    const std::string_view s = trim(value);
+    const size_t nl = s.rfind('\n');
+    return std::string(nl == std::string_view::npos ? s : s.substr(nl + 1));
+}
+
+std::string takenValue(std::string_view value) {
+    const std::string line = lastRequest(value);
+    const std::string seq = line.substr(0, line.find(':'));
+    return seq.size() < line.size() && allDigits(seq) ? seq : "0";
+}
+
+bool wakeWaits(std::string_view value, std::string_view last) {
+    if (lastRequest(value) == last) return false;
+    for (const std::string& line : newRequests(value, last)) {
+        if (line == takenValue(line) + ":wake") return true;
+    }
+    return false;
+}
+
 bool RequestFilter::accept(const Request& r) {
     if (r.seq.empty()) {
         forget();   // the next numbered request starts again at 1

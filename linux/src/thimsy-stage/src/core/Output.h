@@ -8,7 +8,9 @@
 // disconnected, the stage runs the close ladder after delayMs (2 s) without it connected, and the
 // session brings the home back on the panel. A reconnect within the 2 s cancels it (a loose cable,
 // a monitor that renegotiates). A plug during a game changes nothing in v1. A launch on the panel
-// (DSI, eDP, LVDS, DPI) is never watched, so the stage opens no uevent socket for it.
+// (DSI, eDP, LVDS, DPI) is never watched, so the stage opens no uevent socket for it. A game kept
+// behind the home (Keep Running) is on no screen: the watch is off until its unpark, which names the
+// screen it comes back on, the panel or a TV, and sets the watch by it (reset).
 #pragma once
 
 #include <string>

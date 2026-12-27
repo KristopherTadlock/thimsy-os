@@ -91,8 +91,10 @@ unit and never redistributed; rkbin's BL31 is the fallback. The path:
    `firmware`/`loadables` follow, hashes are recomputed, U-Boot and its DTB
    (and any OP-TEE) are kept byte for byte, and the result is read back and
    must fit the 8 MiB partition. A FIT read as the source must vouch for its
-   BL31: each BL31 image carries a hash node and every hash verifies, or it is
-   refused. `bl31_fit.py extract` checks the same, then writes the segments to
+   BL31: each BL31 image carries a hash node, every hash verifies and the
+   default configuration loads it, or it is refused. So is a BL31 whose
+   addresses cannot be right: segments over each other or over U-Boot, or an
+   entry point outside them. `bl31_fit.py extract` checks the same, then writes the segments to
    a directory (`bl31.json` plus `atf-N.bin`, recording `source_kind` and
    `source_hashes_verified`; `swap` refuses an extract directory without that
    record) for a developer making a card by hand; that directory is the user's own firmware and is never committed or
@@ -151,7 +153,9 @@ TODO items). Nothing on the device reads or writes a BL31.
   is `audio.hdmi_card_index` 0 in both files: External Display > Audio Output
   gives Nano that card while HDMI is connected (`thimsy-session`, W38-audio).
   `audio.hdmi_card` (its id) is left out until the same Phase 0 check reads
-  it; set it then, and the session also checks the id. Mainline names
+  it; set it then, and the session also checks the id. A USB sound card never
+  gets number 0 or 1 (`snd_usb_audio.index` in `tools/fit.py`'s bootargs), so
+  one that is plugged in at power-on does not move these two. Mainline names
   the output selector `Playback Mux` (`HP` or `SPK`); `Playback Path` is the
   vendor kernel's. The ARCs use `HP` for both, their speaker amplifier being
   on the headphone output *(from the driver; check on the unit)*.

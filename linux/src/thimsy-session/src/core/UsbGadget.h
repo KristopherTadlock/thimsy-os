@@ -69,6 +69,7 @@ constexpr const char kNcmName[] = "usb0";            // functions/ncm.usb0
 constexpr const char kDebugAddress[] = "10.73.0.1/30";   // the device; the computer gets .2
 constexpr const char kDebugPeer[] = "10.73.0.2";
 constexpr const char kUdhcpdConf[] = "/run/thimsy/usb/udhcpd.conf";
+constexpr const char kUdhcpdPid[] = "/run/thimsy/usb/udhcpd.pid";
 constexpr unsigned kCompositeProductId = 0x0104;     // Multifunction Composite Gadget, while NCM is linked
 
 constexpr const char kUdhcpdLeases[] = "/run/thimsy/usb/udhcpd.leases";
@@ -218,6 +219,7 @@ struct Drive {
     // Read-only for Nano: "read_only" (the device), or "ownership" needs_decision, declined or
     // fs_error (an ext4 drive mounted read-only for nano). The computer gets no more than Nano.
     bool readOnly = false;
+    std::string dev{};    // its block device, /dev/<name>; "" when volumes.json gives none
 };
 std::vector<Drive> mountedDrives(const json::Value& volumes);
 // The boot card's drive is the game card; another sd drive is an SD card; anything else a USB drive.
@@ -242,7 +244,10 @@ class SlotTable {
     // The drives mounted now: a drive still mounted (same id, path and read-only flag) keeps its
     // slot, one that went empties its slot, a new one takes the lowest free slot of its kind. The
     // changes in slot order, emptyings before fillings; *unplaced gets the ids that found no slot.
-    std::vector<Change> update(const std::vector<Drive>& drives, std::vector<std::string>* unplaced = nullptr);
+    // replaced: the slots whose drive is mounted anew at the same path (a card pulled and put in
+    // again unseen, UsbIo::slotIsCurrent): a new filling, though nothing in volumes.json differs.
+    std::vector<Change> update(const std::vector<Drive>& drives, std::vector<std::string>* unplaced = nullptr,
+                               const std::array<bool, kSlotCount>& replaced = {});
     const SlotFill& at(size_t slot) const { return fill_[slot]; }
     // A session that adopts a live connection puts back what the slot held (renderKept): the
     // filling's new generation.
@@ -326,7 +331,7 @@ std::string renderConf(const ConfInfo& info, const std::array<bool, kSlotCount>&
 // character. "" stays "".
 std::string confString(std::string_view s);
 
-// The gadget's serial number: a hash of the unit's serial (FNV-1a, 64 bits, 16 upper-case hex
+// The gadget's serial number: a hash of the unit's serial (FNV-1a's steps, 64 bits, 16 upper-case hex
 // digits), so a computer keeps one identity per unit without the chip's serial going to it. ""
 // for "" (no serial: the gadget has none).
 std::string serialFor(std::string_view unitSerial);

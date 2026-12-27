@@ -65,6 +65,8 @@ CORE_NAMES += io/SleepLog
 CORE_NAMES += core/InputNodes
 # CU-ARCD-PAD-MENUS-4: input devices that join or leave, told to the running programs.
 CORE_NAMES += core/InputRepeater
+# The drivers a plugged-in USB Wi-Fi stick may load (core/UsbWifi.h).
+CORE_NAMES += core/UsbWifi
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
 ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)

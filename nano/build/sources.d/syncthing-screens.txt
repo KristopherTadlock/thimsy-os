@@ -1,0 +1,5 @@
+# What the Syncthing screens decide without the daemon (NanoSyncthingRules.h) and the thread that talks
+# to it (NanoSyncthingWorker.h).
+[test-unit]
+test/unit/NanoSyncthingRules_test.cpp
+test/unit/NanoSyncthingWorker_test.cpp

@@ -88,10 +88,15 @@ THIMSY_NANO_PRE_DOWNLOAD_HOOKS += THIMSY_NANO_CHECK_SOURCE
 # (and so legal-info) never holds it, and nothing installs it. Without it any
 # earlier copy is removed and Nano builds without built-in credentials. The
 # consumers are touched, as gen_ss_creds.py does, because a header found by
-# __has_include is not in their recorded dependencies until it exists.
+# __has_include is not in their recorded dependencies until it exists. ccache
+# has the same gap: it would answer with the object of an earlier build without
+# credentials, whose recorded files are all unchanged. So NanoScraperDevCreds.h
+# itself gets one more line when there is a header, in the extracted source.
 define THIMSY_NANO_SS_CREDS
 	rm -f $(@D)/NanoScraperDevCreds.gen.h
+	sed -i '/^\/\/ Built with NanoScraperDevCreds/d' $(@D)/NanoScraperDevCreds.h
 	$(if $(THIMSY_NANO_SS_CREDS_H),install -m 0600 $(THIMSY_NANO_SS_CREDS_H) $(@D)/NanoScraperDevCreds.gen.h)
+	$(if $(THIMSY_NANO_SS_CREDS_H),echo '// Built with NanoScraperDevCreds.gen.h' >>$(@D)/NanoScraperDevCreds.h)
 	grep -l 'NanoScraperDevCreds\.h' $(@D)/*.cpp | xargs -r touch
 endef
 THIMSY_NANO_PRE_CONFIGURE_HOOKS += THIMSY_NANO_SS_CREDS

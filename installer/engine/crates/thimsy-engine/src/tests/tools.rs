@@ -1,10 +1,8 @@
-use crate::error::Code;
+use crate::error::{Code, EngineError};
 #[cfg(unix)]
-use crate::error::EngineError;
-#[cfg(unix)]
-use crate::events::{Event, MemorySink, Reporter};
+use crate::events::Event;
+use crate::events::{MemorySink, Reporter};
 use crate::tools::{self, Invocation};
-#[cfg(unix)]
 use std::sync::Arc;
 
 fn inv(tool: &str, args: &[&str], stdin: &[&str], prompt: Option<&str>) -> Invocation {
@@ -39,7 +37,6 @@ fn script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
     p
 }
 
-#[cfg(unix)]
 fn quiet() -> (Reporter, Arc<MemorySink>) {
     let sink = Arc::new(MemorySink::default());
     (Reporter::new(sink.clone()), sink)
@@ -154,7 +151,9 @@ fn a_refused_answer_closes_stdin_and_returns_the_reason() {
             lines.push(l.to_string());
             Ok(())
         },
-        |_| Err(EngineError::new(Code::WrongDevice, "not this one").into()),
+        |_| -> anyhow::Result<()> {
+            Err(EngineError::new(Code::WrongDevice, "not this one").into())
+        },
     )
     .unwrap_err();
     assert_eq!(crate::error::code_of(&err).0, Code::WrongDevice);
@@ -236,7 +235,11 @@ fn flashing_tools_never_come_from_path() {
             "{tool} must only be the bundled one"
         );
     }
-    assert!(tools::search_dirs("fastboot", Some(path)).contains(&on_path));
+    // The installer's own folders come first.
+    assert_eq!(
+        tools::search_dirs("fastboot", Some(path)).last(),
+        Some(&on_path)
+    );
 }
 
 #[test]
@@ -488,19 +491,112 @@ fn the_app_going_away_after_the_first_answer_lets_the_tool_finish() {
         dir.path(),
         &rep,
         |l| {
+            if l == "got1:yes" {
+                tools::test::PARENT_GONE.with(|g| g.set(true));
+            }
             lines.push(l.to_string());
             Ok(())
         },
-        |n| {
-            if n == 0 {
-                tools::test::PARENT_GONE.with(|g| g.set(true));
-            }
-            Ok(())
-        },
+        |_| Ok(()),
     );
     tools::test::PARENT_GONE.with(|g| g.set(false));
     r.unwrap();
     assert!(lines.contains(&"got2:yes".to_string()), "{lines:?}");
+}
+
+/// The checks before the first answer read whole partitions: an app that
+/// goes away meanwhile must not get its first write confirmed.
+#[cfg(unix)]
+#[test]
+fn the_app_going_away_during_the_checks_gets_no_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = script(dir.path(), "asker", ASKS_TWICE_SLOWLY);
+    let (rep, _) = quiet();
+    let mut lines = Vec::new();
+    let i = inv(
+        "asker",
+        &[],
+        &["yes", "yes"],
+        Some(crate::flash::SPD_PROMPT),
+    );
+    let r = tools::run_exe(
+        &exe,
+        &i,
+        dir.path(),
+        &rep,
+        |l| {
+            lines.push(l.to_string());
+            Ok(())
+        },
+        |_| {
+            tools::test::PARENT_GONE.with(|g| g.set(true));
+            Ok(())
+        },
+    );
+    tools::test::PARENT_GONE.with(|g| g.set(false));
+    let err = r.unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::Cancelled, "{err:#}");
+    assert!(!lines.iter().any(|l| l.starts_with("got")), "{lines:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_answer_may_take_the_place_of_the_planned_one() {
+    let dir = tempfile::tempdir().unwrap();
+    // Told "more", it asks twice more than it was going to.
+    let exe = script(
+        dir.path(),
+        "asker",
+        r#"#!/usr/bin/env bash
+ask() { printf 'Answer "yes" to go on: '; read -r a || exit 1; echo "got:$a"; }
+ask
+[ "$a" = "more please" ] && { ask; ask; }
+exit 0
+"#,
+    );
+    let (rep, _) = quiet();
+    let i = inv("asker", &[], &["yes"], Some(crate::flash::SPD_PROMPT));
+    let run = |first: tools::Answer| {
+        let mut got = Vec::new();
+        let mut asked = Vec::new();
+        let ran = tools::run_exe(
+            &exe,
+            &i,
+            dir.path(),
+            &rep,
+            |l| {
+                if let Some((_, answer)) = l.split_once("got:") {
+                    got.push(answer.to_string());
+                }
+                Ok(())
+            },
+            |n| {
+                asked.push(n);
+                Ok(if n == 0 {
+                    first.clone()
+                } else {
+                    tools::Answer::Planned
+                })
+            },
+        );
+        (ran, got, asked)
+    };
+    let (ran, got, asked) = run(tools::Answer::Planned);
+    ran.unwrap();
+    assert_eq!((got, asked), (vec!["yes".to_string()], vec![0]));
+    let instead = |more| tools::Answer::Instead {
+        line: "more please".to_string(),
+        more,
+    };
+    // Each further question is approved and answered too.
+    let (ran, got, asked) = run(instead(2));
+    ran.unwrap();
+    assert_eq!(got, ["more please", "yes", "yes"]);
+    assert_eq!(asked, [0, 1, 2]);
+    // One question more than was said: it isn't answered.
+    let (ran, got, _) = run(instead(1));
+    assert!(ran.is_err());
+    assert_eq!(got, ["more please", "yes"]);
 }
 
 #[cfg(unix)]
@@ -572,4 +668,213 @@ fn ticks_wait_until_the_tools_lines_are_handled() {
     assert!(err.to_string().contains("stop now"), "{err}");
     // Never between the two lines: a tick waits for the tool to go quiet.
     assert!(!seen.contains(&1), "{seen:?}");
+}
+
+/// Set to have [`pretend_tool`] play the tool.
+const PRETEND: &str = "THIMSY_PRETEND_TOOL";
+
+/// The local port the "waits" tool connects to, so that a test sees it end.
+const PRETEND_PORT: &str = "THIMSY_PRETEND_PORT";
+
+/// Has this test program run only [`pretend_tool`].
+const PRETEND_ARGS: [&str; 3] = ["--exact", "tests::tools::pretend_tool", "--nocapture"];
+
+/// Not a test itself: the tool of the tests below, which run this test
+/// program again. The scripts above only run on Unix; this runs on Windows
+/// too, where most people install from and a tool is started suspended, in
+/// a job. Like spd_dump it logs on stderr, asks on stdout without a newline,
+/// and gives up with exit code 1 when a question gets no answer.
+#[test]
+fn pretend_tool() {
+    use std::io::Write;
+    let Ok(what) = std::env::var(PRETEND) else {
+        return;
+    };
+    if what == "engine" {
+        // Not a tool but an engine running one, for the test that stops it.
+        let _ = run_pretend("waits", &["yes"], |_| Ok(()), |_| Ok(()));
+        return;
+    }
+    if what == "waits" {
+        let port: u16 = std::env::var(PRETEND_PORT).unwrap().parse().unwrap();
+        let _open = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        return;
+    }
+    if what == "breaks" {
+        eprintln!("unexpected response (0x00fe)");
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    }
+    let question = "Answer \"yes\" to confirm the \"write partition\" command: ";
+    for n in 1..=2 {
+        let mut out = std::io::stdout();
+        out.write_all(question.as_bytes()).unwrap();
+        out.flush().unwrap();
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer).unwrap();
+        if answer.trim_end() != "yes" {
+            eprintln!("operation is not confirmed");
+            std::process::exit(1);
+        }
+        eprintln!("written {n}");
+    }
+    std::process::exit(0);
+}
+
+/// Runs [`pretend_tool`], which asks twice. Returns how that went and what
+/// it logged.
+fn run_pretend(
+    what: &str,
+    answers: &[&str],
+    on_line: impl Fn(&str) -> anyhow::Result<()>,
+    approve: impl FnMut(usize) -> anyhow::Result<()>,
+) -> (anyhow::Result<()>, Vec<String>) {
+    let exe = std::env::current_exe().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (rep, _) = quiet();
+    let i = inv(
+        "pretend",
+        &PRETEND_ARGS,
+        answers,
+        Some(crate::flash::SPD_PROMPT),
+    );
+    let env = vec![(PRETEND.to_string(), what.to_string())];
+    tools::test::ENV.with(|e| *e.borrow_mut() = env);
+    let mut lines = Vec::new();
+    let ran = tools::run_exe(
+        &exe,
+        &i,
+        dir.path(),
+        &rep,
+        |l| {
+            lines.push(l.to_string());
+            on_line(l)
+        },
+        approve,
+    );
+    tools::test::ENV.with(|e| e.borrow_mut().clear());
+    (ran, lines)
+}
+
+fn written(lines: &[String]) -> usize {
+    lines.iter().filter(|l| l.starts_with("written")).count()
+}
+
+#[test]
+fn every_system_answers_each_question() {
+    let mut asked = Vec::new();
+    let (ran, lines) = run_pretend(
+        "asks",
+        &["yes", "yes"],
+        |_| Ok(()),
+        |n| {
+            asked.push(n);
+            Ok(())
+        },
+    );
+    ran.unwrap();
+    assert_eq!(written(&lines), 2, "{lines:?}");
+    assert_eq!(asked, [0, 1]);
+}
+
+#[test]
+fn every_system_leaves_a_question_too_many_unanswered() {
+    let (ran, lines) = run_pretend("asks", &["yes"], |_| Ok(()), |_| Ok(()));
+    let err = ran.unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::ToolFailed);
+    assert_eq!(written(&lines), 1, "{lines:?}");
+}
+
+#[test]
+fn every_system_ends_the_tool_when_an_answer_is_refused() {
+    let (ran, lines) = run_pretend(
+        "asks",
+        &["yes", "yes"],
+        |_| Ok(()),
+        |_| Err(EngineError::new(Code::WrongDevice, "not this one").into()),
+    );
+    let err = ran.unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::WrongDevice);
+    assert_eq!(written(&lines), 0, "{lines:?}");
+    assert!(
+        lines.iter().any(|l| l == "operation is not confirmed"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn every_system_kills_the_tool_at_a_fatal_line() {
+    let started = std::time::Instant::now();
+    let (ran, lines) = run_pretend(
+        "breaks",
+        &["yes", "yes"],
+        |l| {
+            if l.contains("unexpected response") {
+                return Err(EngineError::new(Code::ToolFailed, "the write broke off").into());
+            }
+            Ok(())
+        },
+        |_| Ok(()),
+    );
+    let err = ran.unwrap_err();
+    assert!(err.to_string().contains("broke off"), "{err}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "killed, not waited for"
+    );
+    assert_eq!(written(&lines), 0, "{lines:?}");
+}
+
+/// Stop in the app ends the engine: with SIGTERM, and on Windows outright,
+/// where only the job the tool was put in ends the tool too. One left behind
+/// would keep the device's port, with nobody to check what it does.
+#[test]
+fn every_system_ends_the_tool_when_the_engine_is_stopped() {
+    use std::io::{ErrorKind, Read};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // The stopped engine can't remove its temporary folder: keep it in ours.
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = Command::new(std::env::current_exe().unwrap())
+        .args(PRETEND_ARGS)
+        .env(PRETEND, "engine")
+        .env(PRETEND_PORT, port.to_string())
+        .env("TMPDIR", dir.path())
+        .env("TMP", dir.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let tool = loop {
+        match listener.accept() {
+            Ok((tool, _)) => break Some(tool),
+            Err(_) if started.elapsed() < Duration::from_secs(30) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => break None,
+        }
+    };
+    #[cfg(unix)]
+    // SAFETY: the engine isn't waited for yet, so the ID is still its own.
+    unsafe {
+        libc::kill(engine.id() as libc::pid_t, libc::SIGTERM);
+    }
+    #[cfg(not(unix))]
+    engine.kill().unwrap();
+    engine.wait().unwrap();
+    let mut tool = tool.expect("the tool was started");
+    tool.set_nonblocking(false).unwrap();
+    let limit = Duration::from_secs(20);
+    tool.set_read_timeout(Some(limit)).unwrap();
+    // It sends nothing: this returns when the tool is gone, or in 20 s.
+    let end = tool.read(&mut [0u8; 1]).map_err(|e| e.kind());
+    assert!(
+        matches!(end, Ok(0) | Err(ErrorKind::ConnectionReset)),
+        "the tool outlived the engine: {end:?}"
+    );
 }

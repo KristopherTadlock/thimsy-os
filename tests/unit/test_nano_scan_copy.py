@@ -65,7 +65,7 @@ class TestMediaScanCopies(unittest.TestCase):
                 self.assertTrue(run and begin)
                 for name in lists:
                     self.assertNotRegex(run, r"\b%s\b" % name)
-                    self.assertRegex(begin, r"std::thread\(&NanoMenu::%s, this,[^;]*\b%s\b" % (worker, name))
+                    self.assertRegex(begin, r"std::thread\(\[this,[^;{]*\b%s\b[^;{]*\] \{\s*%s\(" % (name, worker))
 
 
 if __name__ == "__main__":

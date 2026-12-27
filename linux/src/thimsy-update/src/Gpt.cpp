@@ -113,8 +113,8 @@ bool Gpt::readCopy(const Disk& disk, uint64_t headerLba, Header* h, std::vector<
     h->entryCount = get32(p + 80);
     h->entrySize = get32(p + 84);
     h->entriesCrc = get32(p + 88);
-    if (h->myLba != headerLba || h->entrySize < 128 || h->entrySize % 8 || h->entryCount == 0 ||
-        h->entryCount > 1024) {
+    if (h->myLba != headerLba || h->entrySize < 128 || h->entrySize > 4096 || h->entrySize % 8 ||
+        h->entryCount == 0 || h->entryCount > 1024) {
         if (err) *err = "a GPT header with impossible fields at LBA " + std::to_string(headerLba);
         return false;
     }

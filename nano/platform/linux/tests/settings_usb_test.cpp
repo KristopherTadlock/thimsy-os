@@ -17,7 +17,7 @@
 // Parity-14's settings fragment (settings.d/usb.inc): USB Debugging and
 // Wireless Debugging are SSH. USB hides without the usb-debugging marker or
 // where the port is not a USB device (sys.thimsy.usb.supported); Wireless
-// hides without Wi-Fi (sys.thimsy.net.wifi). Values land where the session's
+// hides without Wi-Fi (sys.thimsy.net.wifi 0). Values land where the session's
 // Debug and Usb modules read them.
 
 #include "Capabilities.h"
@@ -96,12 +96,38 @@ TEST_F(UsbSettingsTest, WirelessHidesWithoutWifi) {
     ASSERT_TRUE(touch(features + "/usb-debugging"));
     std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(nullptr);
     ASSERT_TRUE(s != nullptr);
+    EXPECT_TRUE(s->supports(SettingSource::kGlobal, "adb_wifi_enabled"));   // not known yet
+    property_set("sys.thimsy.net.wifi", "0");
     EXPECT_FALSE(s->supports(SettingSource::kGlobal, "adb_wifi_enabled"));
     property_set("sys.thimsy.net.wifi", "1");
     EXPECT_TRUE(s->supports(SettingSource::kGlobal, "adb_wifi_enabled"));
     EXPECT_TRUE(s->write(SettingSource::kGlobal, "adb_wifi_enabled", "1"));
     EXPECT_EQ(prop("persist.thimsy.ssh.enabled"), "1");
     EXPECT_EQ(prop("adb_wifi_enabled"), "<unset>");
+}
+
+// SSH is on in a dev image until it is turned off (D50ssh): there the unset row says On.
+TEST_F(UsbSettingsTest, WirelessUnsetIsOffOutsideADevImage) {
+    ASSERT_TRUE(touch(features + "/usb-debugging"));
+    property_set("sys.thimsy.net.wifi", "1");
+    std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(nullptr);
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->read(SettingSource::kGlobal, "adb_wifi_enabled", "0"), "0");
+    property_set("ro.thimsy.build.type", "release");
+    EXPECT_EQ(s->read(SettingSource::kGlobal, "adb_wifi_enabled", "0"), "0");
+}
+
+TEST_F(UsbSettingsTest, WirelessUnsetIsOnInADevImageUntilTurnedOff) {
+    ASSERT_TRUE(touch(features + "/usb-debugging"));
+    property_set("sys.thimsy.net.wifi", "1");
+    property_set("sys.thimsy.usb.supported", "1");
+    property_set("ro.thimsy.build.type", "dev");
+    std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(nullptr);
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->read(SettingSource::kGlobal, "adb_wifi_enabled", "0"), "1");
+    EXPECT_EQ(s->read(SettingSource::kGlobal, "adb_enabled", "0"), "0");   // USB Debugging stays off
+    EXPECT_TRUE(s->write(SettingSource::kGlobal, "adb_wifi_enabled", "0"));
+    EXPECT_EQ(s->read(SettingSource::kGlobal, "adb_wifi_enabled", "0"), "0");
 }
 
 }  // namespace

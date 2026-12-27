@@ -80,5 +80,11 @@ inline bool processOfPackage(int procUid, const std::string& name, const std::st
                            name[pkg.size()] == ':');
 }
 
+// Whether the package counts as running, by whether a process of it was found (uid: its own, -1 not
+// listed). Only a uid of the apps' says no: on a system uid (Android's Settings) none is ever looked
+// for, and a package not listed cannot be. Taken as gone, the CPU Quick Menu's Resume would leave the
+// app for Nano's home.
+inline bool countsAsRunning(int uid, bool processFound) { return uid < kFirstApplicationUid || processFound; }
+
 }  // namespace nanoprocs
 }  // namespace android

@@ -11,7 +11,9 @@ touch while its own pass registered touch zones there, mapped to the panel's siz
 the host (NanoDisplayTarget_test.cpp, NanoScreenChoice_test.cpp); this file pins the wiring a host build
 cannot run. There is no Dual Screen on Linux, so nothing to match there.
 """
+from tests import util
 from tests.unit import test_dual_screen as dual
+from tests.unit import test_screen_arrangement as arrangement
 
 NANO = dual.NANO
 MODE = NANO + "NanoMenuMonitorMode.cpp"
@@ -61,6 +63,50 @@ class MainScreenTrial(dual.Sections):
         ps3 = self.left(PS3)
         self.assertIn("if (mPs3DlgThemeKey == 72) mainScreenAnswer(false);", ps3)
         self.assertIn("case 72: mainScreenAnswer(sel == 0); break;", ps3)
+
+
+class ChangesAskedOnce(util.TestCase):
+    """PR 160, 8006356557: a swap or a resolution whose answer never came, came late, or came while the
+    other one's prompt was due left the player with a changed screen and nobody asked to keep it."""
+
+    def mode(self):
+        return arrangement.shipped_text(util.thimsy_patch(text=True), MODE)
+
+    def test_a_try_with_no_answer_is_reverted_where_the_answer_was_awaited(self):
+        mode = self.mode()
+        call = dual.function(mode, "bool NanoMenu::mainScreenCall(int call, const std::string& args) {")
+        self.assertIn("if (call == MSC_TRY && !answered) {", call)
+        # In the worker, before the game's hold is set and the answer is published: the overlay may be down.
+        revert = call.index('displayCommand("gammaos-main", "revert", &back);')
+        self.assertLess(revert, call.index("const long doneMs"))
+        self.assertLess(revert, call.index("mMainDone = true;"))
+        # The game stays held: the screens may be swapping back.
+        self.assertIn("mSwapHoldUntilMs.store((int64_t)(doneMs + nanoscreen::kSwapAfterRevertMs));", call)
+        result = dual.function(mode, "void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long doneMs) {")
+        self.assertIn("if (answered) swapRefused();", result)
+        call = dual.function(mode, "bool NanoMenu::monitorModeCall(int call, const std::string& args) {")
+        self.assertLess(call.index('displayCommand("gammaos-monitor-mode", "revert", &back);'),
+                        call.index("mMonModeDone = true;"))
+
+    def test_the_resolution_prompt_counts_from_the_answer(self):
+        mode = self.mode()
+        result = dual.function(mode, "void NanoMenu::monitorModeResult(int call, bool ok, const std::string& out, long doneMs) {")
+        self.assertIn("nanoscreen::swapPromptEndMs(trial.seconds, doneMs, kTrialSecs);", result)
+        late = result.index("if (mPs3DlgActive || end - (long)android::uptimeMillis() <= kGuardMs) {")
+        self.assertLess(late, result.index("monitorModeAsk(trial, end);"))
+
+    def test_the_two_changes_exclude_each_other(self):
+        mode = self.mode()
+        # Output Resolution and Forget, both before anything is asked.
+        opened = dual.function(mode, "void NanoMenu::monitorModeOpen(int row) {")
+        self.assertLess(opened.index("if (mainScreenChanging()) {"), opened.index("monitorModeCall("))
+        opened = dual.function(mode, "void NanoMenu::mainScreenOpen() {")
+        self.assertLess(opened.index("if (monitorModeChanging()) {"), opened.index("mPs3DlgActive = true;"))
+
+    def test_a_resolution_is_picked_against_what_the_monitor_runs_at_now(self):
+        chosen = dual.function(self.mode(), "void NanoMenu::monitorModeChosen(int themeKey, int sel) {")
+        self.assertLess(chosen.index("monmode::parseProp(v, &held, &why)"), chosen.index("monmode::sameMode(m, held)"))
+        self.assertLess(chosen.index('mainScreenNow() == "panel"'), chosen.index("monitorModeCall("))
 
 
 class PanelTouch(dual.Sections):

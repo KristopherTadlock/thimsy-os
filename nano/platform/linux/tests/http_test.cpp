@@ -19,13 +19,17 @@
 // redirect followed or not, a range, a chunked body, a timeout, a cancel, a stream's cap and its
 // chunk callback, a Shoutcast answer with and without acceptIcy, the request headers and the default
 // User-Agent, HEAD, a TLS failure, the proxy key (and loopback past it), downloads (whole, failed,
-// cancelled, never over the old file until done), the loopback-only transport the host uses, and
+// cancelled, stopped half way and tried again, never over the old file until done), the keepalive
+// that ends a dead connection, the loopback-only transport the host uses, and
 // the shared rules (urlAllowed, requestAllowed, statusForCurlCode, the header parser, the proxy key's forms).
 
 #include "platform/seams/Http.h"
 
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -50,6 +54,24 @@ namespace {
 bool exists(const std::string& path) {
     struct stat st;
     return stat(path.c_str(), &st) == 0;
+}
+
+// This process's socket connected to 127.0.0.1:`port` (the fetch's own: the server's ends have the
+// fetch's port as their peer), or -1.
+int socketTo(int port) {
+    for (int fd = 0; fd < 1024; fd++) {
+        sockaddr_storage peer{};
+        socklen_t len = sizeof peer;
+        if (getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &len) != 0 || peer.ss_family != AF_INET) continue;
+        if (ntohs(reinterpret_cast<const sockaddr_in*>(&peer)->sin_port) == port) return fd;
+    }
+    return -1;
+}
+
+int socketOption(int fd, int level, int name) {
+    int value = -1;
+    socklen_t len = sizeof value;
+    return getsockopt(fd, level, name, &value, &len) == 0 ? value : -1;
 }
 
 class HttpTest : public compat_test::StoreTest {
@@ -115,6 +137,7 @@ TEST(HttpRules, RequestAllowed) {
 
 TEST(HttpRules, StatusForCurlCode) {
     EXPECT_EQ(http::statusForCurlCode(0), Status::Ok);
+    EXPECT_EQ(http::statusForCurlCode(22), Status::HttpError);   // failOnError
     EXPECT_EQ(http::statusForCurlCode(28), Status::Timeout);
     EXPECT_EQ(http::statusForCurlCode(35), Status::Tls);
     EXPECT_EQ(http::statusForCurlCode(60), Status::Tls);
@@ -215,6 +238,39 @@ TEST_F(HttpTest, Redirects) {
     EXPECT_EQ(r.httpCode, 302);
     EXPECT_EQ(r.header("Location"), "/hello");
     EXPECT_TRUE(body.empty());
+}
+
+TEST_F(HttpTest, FailOnErrorBringsNoErrorPage) {
+    std::string body = "old";
+    Request q = req("/missing");
+    q.failOnError = true;
+    const Response r = http::get(q, &body, 4096);
+    EXPECT_EQ(r.status, Status::HttpError);
+    EXPECT_EQ(r.httpCode, 404);
+    EXPECT_EQ(r.transportCode, 22);   // as the curl program's exit status with -f
+    EXPECT_TRUE(body.empty());
+    q = req("/hello");
+    q.failOnError = true;
+    EXPECT_EQ(http::get(q, &body, 4096).status, Status::Ok);
+    EXPECT_EQ(body, "hello world");
+}
+
+TEST_F(HttpTest, FinalUrlIsWhereTheRedirectsLed) {
+    std::string body;
+    Request q = req("/redirect");
+    EXPECT_EQ(http::get(q, &body, 4096).finalUrl, "");   // not asked for
+    q.wantFinalUrl = true;
+    EXPECT_EQ(http::get(q, &body, 4096).finalUrl, server.url("/hello"));
+    q = req("/hello");
+    q.wantFinalUrl = true;
+    EXPECT_EQ(http::get(q, &body, 4096).finalUrl, q.url);
+}
+
+TEST_F(HttpTest, CancelMayLookAtTheBodySoFar) {
+    std::string body;
+    const Response r = http::get(req("/big"), &body, 64 << 20, [&body] { return !body.empty(); });
+    EXPECT_EQ(r.status, Status::Cancelled);
+    EXPECT_FALSE(body.empty());
 }
 
 TEST_F(HttpTest, Range) {
@@ -376,6 +432,24 @@ TEST_F(HttpTest, StreamIcy) {
     EXPECT_NE(r.status, Status::Ok);  // curl without --http0.9 refuses it too
 }
 
+// PR 160: a radio station whose connection dies without a word (the router restarted) is given up by
+// the kernel within minutes, so NanoHls connects again. Without keepalive it stayed silent for 6 h.
+TEST_F(HttpTest, AConnectionThatDiesSilentlyIsNoticed) {
+    int fd = -1, on = -1, idle = -1, interval = -1;
+    const Response r = http::stream(req("/endless"), [&](const char*, size_t) {
+        fd = socketTo(server.port());
+        on = socketOption(fd, SOL_SOCKET, SO_KEEPALIVE);
+        idle = socketOption(fd, IPPROTO_TCP, TCP_KEEPIDLE);
+        interval = socketOption(fd, IPPROTO_TCP, TCP_KEEPINTVL);
+        return false;
+    }, -1);
+    EXPECT_EQ(r.status, Status::Cancelled);
+    ASSERT_GE(fd, 0);
+    EXPECT_EQ(on, 1);
+    EXPECT_EQ(idle, 30);
+    EXPECT_EQ(interval, 10);
+}
+
 TEST_F(HttpTest, StreamNeedsACallback) {
     EXPECT_EQ(http::stream(req("/hello"), http::ChunkFn(), -1).status, Status::BadRequest);
 }
@@ -410,6 +484,23 @@ TEST_F(HttpTest, FailedDownloadKeepsTheOldFile) {
     r = http::download(req("/big"), path, http::ProgressFn(), http::CancelFn(), 1000);
     EXPECT_EQ(r.status, Status::CapReached);
     EXPECT_EQ(compat_test::readFile(path), "#EXTM3U old\n");
+    EXPECT_FALSE(exists(path + ".part"));
+}
+
+// PR 160: a download that stops after some of its bytes leaves the old file, and the next try is whole.
+TEST_F(HttpTest, DownloadThatStopsHalfWayIsTriedAgain) {
+    const std::string path = dir_ / "list.m3u";
+    ASSERT_EQ(http::download(req("/chunked"), path).status, Status::Ok);
+    ASSERT_EQ(compat_test::readFile(path), "abcdefgh");
+    Request q = req("/slow");  // ten seconds long
+    q.timeoutSec = 1;
+    const Response r = http::download(q, path);
+    EXPECT_EQ(r.status, Status::Timeout);
+    EXPECT_GT(r.bytes, 0);
+    EXPECT_EQ(compat_test::readFile(path), "abcdefgh");
+    EXPECT_FALSE(exists(path + ".part"));
+    EXPECT_EQ(http::download(req("/hello"), path).status, Status::Ok);
+    EXPECT_EQ(compat_test::readFile(path), "hello world");
     EXPECT_FALSE(exists(path + ".part"));
 }
 
@@ -457,4 +548,13 @@ TEST_F(HttpTest, LoopbackOnlyTransport) {
     EXPECT_EQ(r.status, Status::Network);
     EXPECT_EQ(r.transportCode, 7);
     EXPECT_LT(msSince(t0), 2000);
+}
+
+// PR 160 N2: no user name or password in a log line, whatever part of the URL is there.
+TEST(HttpRules, UrlForLogIsSchemeAndHost) {
+    EXPECT_EQ(http::urlForLog("https://user:p@ss@host.lan:8080/live/token?x=1"), "https://host.lan:8080");
+    EXPECT_EQ(http::urlForLog("http://user:secret@host.lan"), "http://host.lan");
+    EXPECT_EQ(http::urlForLog("http://host.lan?token=a@b"), "http://host.lan");
+    EXPECT_EQ(http::urlForLog("http://host.lan/a@b"), "http://host.lan");
+    EXPECT_EQ(http::urlForLog("not a url"), "?");
 }

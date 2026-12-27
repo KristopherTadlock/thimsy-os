@@ -10,7 +10,8 @@ the package that adds it (CU-REG-BUILD, docs/linux/DECISIONS.md).
 - A comment line `# tiers: TOKEN ...` before the first setting limits a
   fragment to the tier targets one token matches: a tier (`v8_0`, `v8_2`), a
   target name (`thimsy_v8_0_release`) or a flavour (`dev`, `release`).
-  Without it the fragment goes into every tier.
+  Without it the fragment goes into every tier. A file here that is not
+  `<feature>.fragment`, or in a folder below, is refused by `--check`.
 - The usual merge rule holds: a value another fragment set may change only on
   a line marked `# override: <why>`; a release target still meets the
   release policy (decision I37).

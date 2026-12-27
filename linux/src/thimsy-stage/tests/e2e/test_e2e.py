@@ -16,7 +16,8 @@ log, answers GET_STATUS like RetroArch 1.22.2 on stdout, and pauses and quits on
 QUIT. As RetroArch does with its own defaults, one QUIT only shows "press again" and a second within
 3 s quits; THIMSY_SAVE_ON_QUIT makes that quit print "THIMSY_STATE saved" (Thimsy's patch 0009), or
 "THIMSY_STATE none" in "nostate" mode (a core without states). In "contentless" mode its first answer is RetroArch's "GET_STATUS CONTENTLESS", which has
-no newline (command_get_status in command.c), and later answers are PLAYING or PAUSED. What it does on
+no newline (command_get_status in command.c), and later answers are PLAYING or PAUSED. A game that is not
+RetroArch never stops writing on stderr in "spew" mode. What it does on
 SIGTERM is its last argument: "obey" (ends), "ignore", "save" (works for 3 s, then writes the end of its
 save and ends, as Flycast's memory card) or "spin" (never ends, and looks busy). No root is
 needed (the cgroup.freeze failure test skips as root, where a read-only file can still be written).
@@ -74,6 +75,8 @@ def fake_game(log_path: str, retroarch: bool, on_term: str, modes=()) -> None:
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGCONT, on_signal)
     note("started %d" % os.getpid())
+    while "spew" in modes:
+        os.write(2, b"a line of a game that never stops writing\n" * 1500)
     if not retroarch:
         while True:
             time.sleep(1)
@@ -130,6 +133,11 @@ def read_text(path: str) -> str:
         return ""
 
 
+def proc_state(pid: int):
+    """["T"] stopped, ["Z"] ended and not yet reaped, [] gone."""
+    return read_text("/proc/%d/stat" % pid).rpartition(")")[2].split()[:1]
+
+
 def write_in_place(path: str, text: str) -> None:
     # cgroupfs changes a file in place; a rename would replace the inode the stage watches.
     with open(path, "r+") as f:
@@ -140,12 +148,13 @@ def write_in_place(path: str, text: str) -> None:
 
 class Stage:
     def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True,
-                 ra_modes=(), rescue=True, lease=False, close_grace_ms=None, clean=False,
-                 on_term="obey", software=False):
+                 ra_modes=(), rescue=True, lease=False, close_grace_ms=None, spew=False, clean=False,
+                 on_term="obey", tv=None, software=False):
         self.test = test
         self.retroarch = retroarch
         self.ra_modes = ra_modes
         self.on_term = "ignore" if ignore_term else on_term
+        self.spew = spew
         self.tmp = tempfile.TemporaryDirectory(prefix="thimsy-stage-e2e-")
         d = self.tmp.name
         self.cg = os.path.join(d, "cgroup", "game")
@@ -196,7 +205,15 @@ class Stage:
                 "--channel-fd", str(child.fileno()), "--cgroup", self.cg, "--launch", self.launch,
                 "--overlay", overlay_script if overlay else "none",
                 "--rescue", rescue_script if rescue else "none", "--sock", self.sock,
-                "--log-dir", self.log_dir, "--no-uevents", "--verbose"]
+                "--log-dir", self.log_dir, "--verbose"]
+        if tv is None:
+            args.append("--no-uevents")
+        else:   # HDMI-A-1's status in a sysfs of the test's own: "connected" or "disconnected"
+            connector = os.path.join(d, "sys", "class", "drm", "card0-HDMI-A-1")
+            os.makedirs(connector)
+            with open(os.path.join(connector, "status"), "w") as f:
+                f.write(tv + "\n")
+            args += ["--sysfs", os.path.join(d, "sys")]
         passed = [child.fileno()]
         lease_fd = -1
         if lease:
@@ -222,9 +239,14 @@ class Stage:
         else:
             self.chan.send(text.encode())
 
-    def spawn(self, hello=True):
+    def join_cgroup(self):
+        write_in_place(os.path.join(self.cg, "cgroup.procs"), "%d\n" % self.game.pid)
+        write_in_place(os.path.join(self.cg, "cgroup.events"), "populated 1\nfrozen 0\n")
+
+    def spawn(self, hello=True, joins_late=False):
         """Plays the session at a spawn: the launch's first (after "hello 1"), or, with hello False, a
-        switch's next game (parity item 4), whose kind self.retroarch says."""
+        switch's next game (parity item 4), whose kind self.retroarch says. With joins_late the test calls
+        join_cgroup itself, after `spawned`."""
         if hello:
             hello_msg, _ = self.recv()
             self.test.assertEqual(hello_msg, "hello 1")
@@ -239,7 +261,10 @@ class Stage:
             self.test.assertEqual(names, ["stderr"])
         stdin = got.get("stdin", subprocess.DEVNULL)
         stdout = got.get("stdout", got["stderr"])
-        mode = "+".join(("ra",) + tuple(self.ra_modes)) if self.retroarch else "sdl"
+        if self.retroarch:
+            mode = "+".join(("ra",) + tuple(self.ra_modes))
+        else:
+            mode = "sdl+spew" if self.spew else "sdl"
         self.game = subprocess.Popen(
             [sys.executable, "-B", os.path.abspath(__file__), "--game", self.game_log,
              mode, self.on_term],
@@ -247,8 +272,8 @@ class Stage:
         for fd in fds:
             os.close(fd)
         wait_for(lambda: "started" in read_text(self.game_log), what="the fake game")
-        write_in_place(os.path.join(self.cg, "cgroup.procs"), "%d\n" % self.game.pid)
-        write_in_place(os.path.join(self.cg, "cgroup.events"), "populated 1\nfrozen 0\n")
+        if not joins_late:
+            self.join_cgroup()
         pidfd = os.pidfd_open(self.game.pid)
         self.send("spawned %d" % self.game.pid, [pidfd])
         os.close(pidfd)
@@ -281,6 +306,13 @@ class Stage:
         reply = c.recv(512).decode()
         c.close()
         return reply
+
+    def park(self):
+        """Keep Running: the overlay's `park`. The kernel's `frozen 1` is there before it: the stage waits
+        500 ms for it at most, less than a busy machine may take to run this test again."""
+        write_in_place(os.path.join(self.cg, "cgroup.events"), "populated 1\nfrozen 1\n")
+        self.test.assertEqual(self.verb("park"), "ok")
+        self.recv_until("parked")
 
     def kill_game_as_the_kernel(self):
         """cgroup.kill was written: what the kernel does then."""
@@ -504,6 +536,20 @@ class StageE2E(unittest.TestCase):
         self.end_the_game_from_outside(s)
         self.assertEqual(s.wait_exit(), 5)
 
+    def test_a_game_that_joins_its_cgroup_after_spawned_runs_on(self):
+        # The session moves the game in before it answers `spawned`; where that write failed, the child joins
+        # once its jail is set up.
+        s = self.start()
+        s.spawn(joins_late=True)
+        self.assertEqual(s.verb("path a"), "ok")   # its first frame
+        time.sleep(0.2)
+        self.assertIn("state=running", s.verb("status"))
+        s.join_cgroup()
+        time.sleep(0.2)
+        self.assertIn("state=running", s.verb("status"))
+        write_in_place(os.path.join(s.cg, "cgroup.events"), "populated 0\nfrozen 0\n")
+        self.assertEqual(s.wait_exit(), 0)
+
     def test_freeze_and_thaw_sleep_on_the_channel(self):
         s = self.start()
         s.spawn()
@@ -665,6 +711,57 @@ class StageE2E(unittest.TestCase):
         wait_for(lambda: len(s.rescue_list()) >= 2, timeout=3, what="the rescue's restart")
         wait_for(lambda: s.key("init.svc.nano-rescue") == "running", what="the restart's service state")
 
+    def test_what_a_child_sent_before_it_died_is_taken_before_its_end(self):
+        # The rescue pauses the game for its menu and crashes before the stage runs again. The stage is
+        # stopped meanwhile, so it finds the verbs and the exit together.
+        s = self.start()
+        s.spawn()
+        (first, _sock), = wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
+        wait_for(lambda: s.key("init.svc.nano-rescue") == "running", what="the rescue's service state")
+        s.proc.send_signal(signal.SIGSTOP)
+        wait_for(lambda: proc_state(s.proc.pid) == ["T"], what="the stage to stop")
+        for verb in ("rescue-active 1", "pause rescue"):
+            c = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            c.connect(s.sock)
+            c.send(verb.encode())
+            c.close()   # as GamePause.cpp's sendStageVerb: no wait for the answer
+        os.kill(first, signal.SIGKILL)
+        wait_for(lambda: proc_state(first) == ["Z"], what="the rescue's end")
+        s.proc.send_signal(signal.SIGCONT)
+        wait_for(lambda: len(s.rescue_list()) >= 2, timeout=3, what="the rescue's restart")
+        status = s.verb("status")
+        self.assertIn("reasons=none", status)   # no hold is left with no menu to end it
+        self.assertNotIn("rescue-active=1", status)
+
+    def test_a_client_that_sends_many_verbs_and_goes_loses_none(self):
+        # More than the stage takes at one wake (kMaxPerWake), all there with the client's end.
+        s = self.start()
+        s.spawn()
+        s.proc.send_signal(signal.SIGSTOP)
+        wait_for(lambda: proc_state(s.proc.pid) == ["T"], what="the stage to stop")
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        c.connect(s.sock)
+        c.setblocking(False)   # with a timeout Python waits for the kernel's "writable" first, which ends at a quarter of the buffer
+        for verb in ["status"] * 80 + ["pause"]:
+            c.send(verb.encode())
+        c.close()
+        s.proc.send_signal(signal.SIGCONT)
+        wait_for(lambda: "reasons=menu" in s.verb("status"), what="the last verb")
+
+    def test_a_game_that_never_stops_writing_is_closed_and_its_log_stays_small(self):
+        s = self.start(spew=True)
+        s.spawn()
+        logs = [os.path.join(s.log_dir, name) for name in ("game.log", "game.log.1")]
+        wait_for(lambda: os.path.exists(logs[1]), timeout=20, what="the log's older half")
+        self.assertEqual(s.verb("close"), "ok")
+        wait_for(lambda: "signal %d" % signal.SIGTERM in s.game_events(), what="the ladder's SIGTERM")
+        s.game.wait(timeout=5)
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+        for path in logs:
+            self.assertLess(os.path.getsize(path), 1024 * 1024 + 4096)
+
     def test_no_rescue_without_the_overlay(self):
         s = self.start(overlay=False)
         s.spawn()
@@ -818,11 +915,12 @@ class StageE2E(unittest.TestCase):
     def test_the_first_frame_and_the_start_reach_the_launch_guards_keys(self):
         # C3 (DECISIONS.md CU-W40-C3): the start on CLOCK_BOOTTIME, then the definition once the
         # hook's first `path` came; Nano's Linux LaunchWatch reads them.
+        before_ms = int(time.clock_gettime(time.CLOCK_BOOTTIME) * 1000)
         s = self.start()
         s.spawn()
         start_ms = int(s.key("sys.thimsy.game.start_ms"))
         boot_ms = int(time.clock_gettime(time.CLOCK_BOOTTIME) * 1000)
-        self.assertGreater(start_ms, 0)
+        self.assertGreaterEqual(start_ms, before_ms)
         self.assertLessEqual(start_ms, boot_ms)
         self.assertEqual(s.key("sys.thimsy.game.drawn"), "")
         self.assertEqual(s.verb("path none no-hook"), "ok")   # the overlay's own report: no frame
@@ -893,6 +991,78 @@ class StageE2E(unittest.TestCase):
         s.recv_until("between")
         self.assertEqual(s.verb("close"), "ok")   # in Between, a close ends the launch at once
         self.assertEqual(s.wait_exit(timeout=10), 4)
+
+    # ---- Keep Running (parity item 19): park, unpark, lease ----
+
+    def test_a_parked_game_comes_back_with_its_new_lease_and_its_menus(self):
+        s = self.start()
+        s.spawn()
+        overlay = wait_for(lambda: s.overlay_pid_list(), what="the overlay")[0]
+        (rescue, _sock), = wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
+        s.park()
+        freeze = os.path.join(s.cg, "cgroup.freeze")
+        self.assertEqual(read_text(freeze).strip(), "1")
+        self.assertFalse(os.path.exists(s.sock))   # the next launch's stage serves it
+        self.assertEqual(s.key("sys.thimsy.stage.display"), "")
+        wait_for(lambda: self.gone(overlay) and self.gone(rescue), timeout=2, what="both menus' ends")
+
+        lease = os.open(s.lease_file, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+        s.send("unpark HDMI-A-1 90", [lease])
+        os.close(lease)
+        s.recv_until("unparked")
+        write_in_place(os.path.join(s.cg, "cgroup.events"), "populated 1\nfrozen 0\n")
+        self.assertEqual(read_text(freeze).strip(), "0")
+        self.assertEqual(s.key("sys.thimsy.stage.display").strip(), "kms")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as c:   # as the game's plane hook
+            c.settimeout(5)
+            c.connect(s.sock)
+            c.send(b"lease")
+            msg, fds, _flags, _addr = socket.recv_fds(c, 512, 4)
+        files = [os.readlink("/proc/self/fd/%d" % fd) for fd in fds]
+        for fd in fds:
+            os.close(fd)
+        self.assertEqual(msg.decode(), "lease 90")
+        self.assertEqual(files, [s.lease_file])
+        self.assertEqual(s.verb("lease shown"), "ok")
+        wait_for(lambda: len(s.overlay_pid_list()) == 2 and len(s.rescue_list()) == 2, what="both menus' new starts")
+        self.assertFalse([e for e in s.game_events() if e.startswith("signal")])
+        self.assertEqual(s.verb("close now"), "ok")
+        wait_for(lambda: self.killed(s), what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_a_parked_game_that_is_closed_leaves_the_next_launch_its_stage_sock(self):
+        # Without it the game in front would have no Quick Menu that can pause or close it.
+        s = self.start()
+        s.spawn()
+        s.park()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as front:
+            front.bind(s.sock)   # the next launch's stage
+            front.listen(1)
+            s.send("close")      # the session closes the parked one
+            wait_for(lambda: "signal %d" % signal.SIGTERM in s.game_events(), what="the ladder's SIGTERM")
+            self.assertEqual(read_text(os.path.join(s.cg, "cgroup.freeze")).strip(), "0")   # thawed: it can save
+            s.game.wait(timeout=5)
+            wait_for(lambda: self.killed(s), what="the sweep-up kill")
+            s.kill_game_as_the_kernel()
+            self.assertEqual(s.wait_exit(), 0)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as c:
+                c.connect(s.sock)
+
+    def test_a_game_resumed_on_a_tv_that_is_gone_is_closed_with_its_save(self):
+        # The TV was pulled after the session leased it: no uevent comes any more, only its state says so.
+        s = self.start(tv="disconnected")
+        s.spawn()
+        s.park()
+        t0 = time.monotonic()
+        s.send("unpark HDMI-A-1 0")
+        s.recv_until("unparked")
+        wait_for(lambda: "signal %d" % signal.SIGTERM in s.game_events(), what="the unplug's SIGTERM")
+        self.assertGreaterEqual(time.monotonic() - t0, 1.9)
+        s.game.wait(timeout=5)
+        wait_for(lambda: self.killed(s), what="the sweep-up kill")
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
 
 
 if __name__ == "__main__":

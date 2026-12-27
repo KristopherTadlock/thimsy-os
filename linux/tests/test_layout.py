@@ -290,6 +290,28 @@ class LayoutTest(unittest.TestCase):
         rep = self.mutated("rk3566", "size = 8160K", "size = 8161K")
         self.assertTrue(any("runs into entry 1" in e for e in rep.errors), rep.errors)
 
+    def test_refuses_what_genimage_reads_otherwise(self):
+        """Options that change the card but that gpt_check does not read, and values and
+        sections genimage itself stops at."""
+        table = 'partition-table-type = "gpt"'
+        cases = [
+            ('image = "info.vfat"', 'image = "info.vfat"\n\t\thidden = "true"',
+             "partition 'info': gpt_check does not know the option 'hidden'"),
+            (table, table + '\n\t\tgpt-no-backup = "true"',
+             "hdimage: gpt_check does not know the option 'gpt-no-backup'"),
+            ("\thdimage {", '\thdimage {\n\t\tpartition-table-type = "mbr"\n\t}\n\thdimage {',
+             "2 hdimage sections"),
+            ("\thdimage {", "\tvfat {\n\t}\n\thdimage {", "does not know the option 'vfat'"),
+            ('in-partition-table = "false"', 'in-partition-table = "0"', "not true or false: '0'"),
+            ("size = 1G", "size = 1T", "not a size: '1T'"),
+            (table, table + '\n\t\tgpt-location = "banana"', "not a size: 'banana'"),
+            (table, table + "\n\t\tgpt-location = 2K", "gpt-location moved from LBA 2"),
+        ]
+        for old, new, needle in cases:
+            with self.subTest(new=new):
+                rep = self.mutated("rk3566", old, new)
+                self.assertTrue(any(needle in e for e in rep.errors), rep.errors)
+
     def test_refuses_implicit_offset(self):
         rep = self.mutated("rk3566", "offset = 104M\n", "")
         self.assertTrue(any("no explicit offset" in e for e in rep.errors), rep.errors)

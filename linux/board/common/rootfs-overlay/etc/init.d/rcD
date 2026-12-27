@@ -7,8 +7,8 @@
 # stops them in reverse order. A failing script does not stop the others.
 #
 # S03modules loads the Wi-Fi and Bluetooth drivers in the background, so D30net
-# and what follows it wait here until that is done: D30net looks for a wlan
-# interface once, and D35bluetooth takes a kernel without Bluetooth for a
+# and what follows it wait here until that is done: D30net waits only 5 s
+# for a wlan interface, and D35bluetooth takes a kernel without Bluetooth for a
 # device without it. The scripts before D30net do not wait.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 

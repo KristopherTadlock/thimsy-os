@@ -42,6 +42,8 @@ std::vector<std::string> splitPath(const std::string& path);
 std::string parentPath(const std::string& path);     // "/a/b" -> "/a"; "/a" and "/" -> "/"
 std::string baseName(const std::string& path);       // "/a/b" -> "b"; "/" -> ""
 std::string childPath(const std::string& dir, const std::string& name);   // ("/", "x") -> "/x"
+// Where new content for a file goes until it is whole: "/a/b" -> "/a/.b.thimsy-part".
+std::string partPath(const std::string& path);
 
 std::string percentEncodeSegment(const std::string& segment);
 // %XX to its byte (either case); a '%' not followed by two hex digits stays as it is.
@@ -52,6 +54,11 @@ std::string urlOf(const Endpoint& ep, const std::string& path, bool dir);
 // The decoded server path of a mounted path, "/" first, no "/" at the end (but "/" alone): what a
 // WebDAV href is compared with.
 std::string serverPathOf(const Endpoint& ep, const std::string& path);
+// Whether a server path (serverPathOf) is Nextcloud's, ownCloud's or OpenCloud's, which put a whole file
+// in place themselves and keep its older versions. Below /remote.php/ or, for a folder shared by a
+// link, /public.php/; the newer ones also /dav/spaces/, /dav/public-files/ and /dav/files/<user>/ (that
+// one only with the share's own user: a folder named so on another server is nothing special).
+bool keepsVersions(const std::string& serverPath, const std::string& user);
 // FTP: a command's argument (MKD, DELE, RMD, RNFR, RNTO) for a mounted path, decoded, relative to
 // the sign-in folder; "." for that folder itself.
 std::string ftpCommandPath(const Endpoint& ep, const std::string& path);

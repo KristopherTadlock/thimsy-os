@@ -76,8 +76,9 @@ Lines of the list: "keep<TAB>PATTERN<TAB>WHY", "deny<TAB>PATTERN<TAB>WHY" and
 /system/etc in which '*' stays inside one folder and "**/" stands for any
 number of folders. "install" copies a file only if a keep pattern matches it
 and no deny pattern does, or a keep-sha256 line names it with its sha256; it
-lists in --report every file it left out, and refuses a symlink or a path
-that leaves SRC.
+lists in --report every file it left out, and refuses a symlink, or a SRC that
+is missing or has no asset in it. Names that start with a dot at the top of SRC
+are Buildroot's and this tool's own and are skipped.
 
 Some replaced assets have a free replacement that Android installs under the
 same name (mods/50-nano.sh): Nano's two Akrobat files become Barlow Semi
@@ -191,8 +192,6 @@ def replaced_by(inst: str) -> Optional[str]:
             return by
     return None
 
-CHANGES_HEADING = "changes since the audit"
-COUNTS_AS_RE = re.compile(r"\b([A-Z][A-Za-z0-9-]+) counts as (REPLACE|ASK)\b")
 TOKEN_RE = re.compile(r"`([^`]+)`")
 RANGE_RE = re.compile(r"(\d+)\.\.(\d+)")
 BRACE_RE = re.compile(r"\{([^{}]*)\}")
@@ -309,21 +308,15 @@ class Row:
         self.archive = archive
 
 
-def read_assets(text: str) -> Tuple[List[Row], List[Tuple[str, str, int]]]:
-    """The table rows with a KEEP, REPLACE or ASK verdict, and the "counts as" changes."""
+def read_assets(text: str) -> List[Row]:
+    """The table rows with a KEEP, REPLACE or ASK verdict."""
     rows: List[Row] = []
-    changes: List[Tuple[str, str, int]] = []
-    section = ""
     cols: Optional[Tuple[int, int]] = None
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip()
         if line.startswith("#"):
-            section = line.lstrip("#").strip().lower()
             cols = None
             continue
-        if section == CHANGES_HEADING:
-            for mo in COUNTS_AS_RE.finditer(line):
-                changes.append((mo.group(1), mo.group(2), n))
         if not line.lstrip().startswith("|"):
             cols = None
             continue
@@ -343,7 +336,7 @@ def read_assets(text: str) -> Tuple[List[Row], List[Tuple[str, str, int]]]:
         tokens = TOKEN_RE.findall(path_cell)
         archive = bool(re.search(r"`[^`]+\.zip`\s*:", path_cell))
         rows.append(Row(n, kind, cells[cols[1]].split(" ", 1)[0].strip("*").upper(), tokens, archive))
-    return rows, changes
+    return rows
 
 
 def row_paths(row: Row, zips: Dict[str, str]) -> List[str]:
@@ -466,7 +459,7 @@ def generate(assets_text: str, mapper: Mapper,
              repo: Optional[Path] = None) -> Tuple[List[Entry], List[str]]:
     """The list's entries and ASSETS.md's unmapped paths; with repo, the
     keep-sha256 lines of THIMSY_PICTURES too."""
-    rows, _changes = read_assets(assets_text)
+    rows = read_assets(assets_text)
     entries: List[Entry] = [Entry("keep", EVERYTHING[0], EVERYTHING[1])]
     unmapped: List[str] = []
     zips: Dict[str, str] = {}
@@ -562,27 +555,10 @@ class Allowlist:
         return False, "not on the list"
 
 
-def overlaps(entries: Sequence[Entry]) -> List[str]:
-    """Deny paths without a glob that a keep glob would match (the deny wins; listed for review)."""
-    al = Allowlist(entries)
-    out = []
-    for r, e in al.deny:
-        if has_glob(e.pattern):
-            continue
-        for kr, ke in al.keep:
-            if kr.match(e.pattern):
-                out.append("%s: keep %s, deny wins (%s)" % (e.pattern, ke.pattern, e.why))
-    return out
-
-
 # -- install -----------------------------------------------------------------
 
 LEFT_OUT = ".thimsy-left-out.txt"
 LICENCES = ".thimsy-licences"
-# Files at the top of the source that are not the export's: this tool's, and those Buildroot keeps in
-# a package's build directory (.files-list*.before and .txt, .stamp_*: package/pkg-generic.mk;
-# .applied_patches_list: support/scripts/apply-patches.sh).
-NOT_ASSETS = (".thimsy-", ".stamp_", ".files-list", ".applied_patches_list")
 
 
 def install(list_path: Path, src: Path, dest: Path, report: Optional[Path],
@@ -602,8 +578,9 @@ def install(list_path: Path, src: Path, dest: Path, report: Optional[Path],
         for name in sorted(files) + [d for d in dirs if os.path.islink(os.path.join(dirpath, d))]:
             p = Path(dirpath) / name
             rel = p.relative_to(src).as_posix()
-            if rel.startswith(NOT_ASSETS):
-                continue  # Buildroot's and this tool's own files in the build dir
+            if rel.startswith("."):
+                continue  # no asset is named so: this tool's (LEFT_OUT) and Buildroot's own (package/pkg-generic.mk's
+                #           .stamp_* and .files-list*, support/scripts/apply-patches.sh's .applied_patches_list)
             if p.is_symlink():
                 print("assets_allowlist: refusing the symlink %s" % rel, file=sys.stderr)
                 return 1
@@ -617,6 +594,12 @@ def install(list_path: Path, src: Path, dest: Path, report: Optional[Path],
             shutil.copyfile(str(p), str(target))
             os.chmod(str(target), 0o644)
             installed.append(rel)
+    if not installed and not denied:
+        print("assets_allowlist: no assets in %s" % src, file=sys.stderr)
+        return 1
+    for rel in denied:   # an earlier build's copy, from before the list denied it
+        if (dest / rel).is_file():
+            (dest / rel).unlink()
     if replacements is not None:
         todo = [(rel, f) for rel, f in REPLACEMENTS if rel in denied]
         if todo:

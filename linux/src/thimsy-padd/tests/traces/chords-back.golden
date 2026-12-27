@@ -52,4 +52,6 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 15000 tap EV_KEY KEY_BACK 0
 15000 tap EV_SYN SYN_REPORT 0
 15000 set sys.thimsy.padd.intercept="0"
+15000 set sys.gammaos.nano.qs_summon="0"
+15000 set sys.gammaos.nano.show_overlay="0"
 15000 stage overlay-reset

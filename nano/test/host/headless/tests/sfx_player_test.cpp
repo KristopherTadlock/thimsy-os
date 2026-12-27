@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -43,12 +44,11 @@
 namespace android {
 NanoAc3::~NanoAc3() {}
 bool NanoAc3::init() { return false; }
-void NanoAc3::reset() {}
 int NanoAc3::decode(const uint8_t*, int, std::vector<int16_t>&, int&) { return 0; }
-NanoHls::NanoHls(const std::string&, bool) {}
+NanoHls::NanoHls(const std::string&, bool, bool) {}
 NanoHls::~NanoHls() {}
 bool NanoHls::start() { return false; }
-NanoIcyDemux::Codec NanoIcyDemux::probe(const std::string&) { return kUnknown; }
+NanoIcyDemux::Codec NanoIcyDemux::probe(const std::string&, const std::function<bool()>&, std::string*) { return kUnknown; }
 NanoIcyDemux::NanoIcyDemux(const std::string&, NanoAudioPlayer*, Codec) {}
 NanoIcyDemux::~NanoIcyDemux() {}
 bool NanoIcyDemux::start() { return false; }
@@ -127,7 +127,7 @@ TEST_F(SfxPlayer, TakesANewClipWhileTheOldOnePlays) {
         ASSERT_TRUE(eventually([&] { return gAudio->fills > before; }));
         ASSERT_TRUE(player.load(next, 0.8f));
     }
-    player.shutdown();
+    player.release();
     EXPECT_EQ(gAudio->fake.streamsLive(), 0);
 }
 
@@ -140,5 +140,5 @@ TEST_F(SfxPlayer, PlaysTheNewClipAtItsOwnRate) {
     ASSERT_TRUE(player.load(b, 0.8f));
     player.trigger();
     EXPECT_TRUE(eventually([&] { return gAudio->rate == 22050; }));   // it kept the old clip's stream
-    player.shutdown();
+    player.release();
 }

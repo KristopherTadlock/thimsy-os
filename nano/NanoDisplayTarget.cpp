@@ -141,6 +141,10 @@ LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bo
     return p;
 }
 
+bool followStack(uint32_t applied, uint32_t shown) {
+    return shown != applied && shown != kBlankLayerStack;
+}
+
 bool secondSurfaceStale(int createdW, int createdH, int shownW, int shownH, int seenW, int seenH) {
     if (createdW <= 0 || createdH <= 0 || shownW <= 0 || shownH <= 0) return false;
     if (shownW == createdW && shownH == createdH) return false;

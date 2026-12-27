@@ -38,6 +38,7 @@ HAVE_ALSA := $(shell $(PKG_CONFIG) --exists alsa 2>/dev/null && echo yes)
 ALSA_CFLAGS = $(shell $(PKG_CONFIG) --cflags alsa)
 ALSA_LIBS = $(shell $(PKG_CONFIG) --libs alsa)
 PLUGIN := libasound_module_pcm_thimsy_route.so
+SLEEPER := libasound_module_pcm_thimsy_test_sleeper.so
 BTAUDIO := thimsy-btaudio
 # tests/chain_test.c: the image's ALSA configuration, and the EQ in it (a stand-in unless given).
 CONF_D ?= $(abspath $(SRC)/../../board/common/rootfs-overlay/etc/alsa/conf.d)
@@ -90,6 +91,11 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(O)/asan/route_core.o | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -o $@
 
+# The card that sleeps, for ioplug_test: an alsa-lib plugin of the tests' own.
+$(O)/test/$(SLEEPER): $(SRC)/tests/sleeper_pcm.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) -shared $< $(ALSA_LIBS) -o $@
+
 $(O)/test/ioplug_test: $(SRC)/tests/ioplug_test.c | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) $< $(ALSA_LIBS) -o $@
@@ -111,11 +117,13 @@ $(O)/test/stub_eq.so: $(SRC)/tests/stub_eq.c | guard
 	$(CC_RUN) $(CC) -shared $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) $< $(ALSA_LIBS) -o $@
 
 ifeq ($(HAVE_ALSA),yes)
-check: guard $(O)/test/core_test $(O)/test/btaudio_test $(O)/test/ioplug_test $(O)/test/chain_test $(EQ_PLUGIN) \
-		$(O)/test/underrun_test $(O)/test/stub_card.so $(O)/asan/$(PLUGIN) $(O)/rel/$(BTAUDIO)
+check: guard $(O)/test/core_test $(O)/test/btaudio_test $(O)/test/ioplug_test $(O)/test/$(SLEEPER) \
+		$(O)/test/chain_test $(EQ_PLUGIN) $(O)/test/underrun_test $(O)/test/stub_card.so $(O)/asan/$(PLUGIN) \
+		$(O)/rel/$(BTAUDIO)
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
-	$(TEST_ENV) $(TEST_RUN) $(O)/test/btaudio_test
-	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) $(TEST_RUN) $(O)/test/ioplug_test
+	$(TEST_ENV) THIMSY_BTAUDIO=$(O)/rel/$(BTAUDIO) $(TEST_RUN) $(O)/test/btaudio_test
+	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) THIMSY_SLEEPER_PLUGIN=$(O)/test/$(SLEEPER) \
+		$(TEST_RUN) $(O)/test/ioplug_test
 	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) THIMSY_EQ_PLUGIN=$(EQ_PLUGIN) THIMSY_CONF_D=$(CONF_D) \
 		$(TEST_RUN) $(O)/test/chain_test
 	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) THIMSY_STUB_CARD=$(O)/test/stub_card.so \

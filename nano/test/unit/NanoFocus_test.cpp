@@ -95,6 +95,87 @@ TEST(Focus, SystemPackagesNeverHaveFocus) {
     }
 }
 
+TEST(Focus, ThePhotoPickerIsNeverSuspendedOrClosed) {
+    // A browser Nano launched opened Android's photo picker: fg_pkg names MediaProvider, whose process
+    // serves /storage to every app.
+    for (const char* pkg : {"com.android.providers.media.module", "com.google.android.providers.media.module"}) {
+        SCOPED_TRACE(pkg);
+        FocusInputs in;
+        in.fgPkg = pkg;
+        in.launchedPkg = kBrave;
+        in.appLaunched = true;
+        EXPECT_FALSE(resolve(in).any());
+        EXPECT_TRUE(resolve(in).pkg.empty());
+        // Resume still shows the picker again, not Nano's home, whoever started the app under it (the
+        // overlay is up over it, not as the home: the next test).
+        ReturnInputs r;
+        r.fgPkg = pkg;
+        r.fgPublished = true;
+        EXPECT_TRUE(appToReturnTo(r));
+        r.appLaunched = true;
+        EXPECT_TRUE(appToReturnTo(r));
+    }
+}
+
+TEST(Focus, TheMenuGoesOverThePhotoPicker) {
+    // An app Nano launched (a browser) or one it did not (a USB attach, adb) opened the picker: the menu
+    // goes over it as over an app, with nothing to suspend or close, and Resume goes back to it.
+    for (bool launched : {true, false}) {
+        SCOPED_TRACE(launched);
+        FocusInputs in;
+        in.fgPkg = "com.google.android.providers.media.module";
+        in.appLaunched = launched;
+        if (launched) in.launchedPkg = kBrave;
+        const Focus f = resolve(in);
+        EXPECT_TRUE(f.storageUi);
+        EXPECT_TRUE(f.shownKind() == FocusKind::App);
+        EXPECT_FALSE(f.any());
+        EXPECT_FALSE(f.game());
+        EXPECT_TRUE(f.pkg.empty());
+        ReturnInputs r;
+        r.fgPkg = in.fgPkg;
+        r.fgPublished = true;
+        r.appLaunched = launched;
+        r.raisePkg = f.pkg;
+        r.asLauncher = !launched && f.shownKind() == FocusKind::None;   // overlayShow's appBehind
+        EXPECT_TRUE(appToReturnTo(r));
+    }
+}
+
+TEST(Focus, AtNanosHomeThePhotoPickerIsNotInFront) {
+    FocusInputs in;
+    in.fgPkg = "com.google.android.providers.media.module";
+    FocusInputs home = in;
+    home.nanoShownAsHome = true;
+    FocusInputs cold = in;
+    cold.coldBootHome = true;
+    FocusInputs gone = in;   // closed: fg_pkg still names it, with no task or no process
+    gone.fgGone = true;
+    for (const FocusInputs& i : {home, cold, gone}) {
+        const Focus f = resolve(i);
+        EXPECT_FALSE(f.storageUi);
+        EXPECT_TRUE(f.shownKind() == FocusKind::None);
+    }
+    // Up as the home, nothing is returned to, whatever fg_pkg names.
+    ReturnInputs r;
+    r.fgPkg = in.fgPkg;
+    r.fgPublished = true;
+    r.asLauncher = true;
+    EXPECT_FALSE(appToReturnTo(r));
+}
+
+TEST(Focus, WhatIsShownIsTheFocusForEverythingElse) {
+    for (FocusKind k : {FocusKind::None, FocusKind::App, FocusKind::Game, FocusKind::NativeGame}) {
+        Focus f;
+        f.kind = k;
+        EXPECT_TRUE(f.shownKind() == k);
+    }
+    // SystemUI in front is Nano's home, not a screen to go over.
+    FocusInputs in;
+    in.fgPkg = "com.android.systemui";
+    EXPECT_TRUE(resolve(in).shownKind() == FocusKind::None);
+}
+
 TEST(Focus, RetroArchFromItsOwnIconIsAnApp) {
     FocusInputs in;
     in.fgPkg = kRetroArch;

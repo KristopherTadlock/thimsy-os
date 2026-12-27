@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2026 The Thimsy OS Project
+//
+// What Nano tells a Bluetooth headphone or car about its player, and how it takes their buttons
+// (NanoMenuMedia.cpp, NanoMenuInput.cpp): the parts with no player and no properties in them, for the
+// host tests.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "NanoJson.h"
+
+namespace android {
+namespace mediakeys {
+
+// Takes the command a button left in its key, "" when there is none. `seen` is the key's serial at the
+// last look. It is read before the value: read after the clear, a press that came in between was counted
+// as seen, stayed in the key, and the same button did nothing more, as writing a value a key already has
+// is no change in another program (Linux). The key is cleared before the command is run, not after, or a
+// second press while the first one runs is wiped.
+template <class Serial, class Read, class Clear>
+std::string takeCommand(uint32_t& seen, Serial serial, Read read, Clear clear) {
+    const uint32_t now = serial();
+    if (now == seen) return std::string();
+    seen = now;
+    std::string cmd = read();
+    if (!cmd.empty()) clear();
+    return cmd;
+}
+
+// A song's title as Now Playing shows it: the file's tag, else the library's title, else the file's name.
+inline std::string songTitle(const std::string& tag, const std::string& library, const std::string& file) {
+    if (!tag.empty()) return tag;
+    if (!library.empty()) return library;
+    const std::string name = file.substr(file.rfind('/') + 1);   // npos + 1 is 0
+    const size_t dot = name.rfind('.');
+    return dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
+}
+
+// What the remote is told of a track: all of it from one moment, as a remote still busy with one change
+// can miss the next (thimsy-btagent's MediaBridge.h).
+struct Track {
+    std::string title, artist, album;
+    double dur = 0.0;   // seconds; 0: none
+};
+
+// Makes `t`, which holds what the player says, what the remote is told of a song. False: tell nothing,
+// what was told last stands. While the player opens a song (`opened` false), and after one it could not
+// open, its tags and length still are those of the song before, but the queue's place has moved on: a
+// song without tags then went out by its name with that song's artist and length.
+inline bool songTrack(Track& t, bool opened, bool failed, const std::string& library, const std::string& file) {
+    if (!opened || failed) return false;
+    if (t.title.empty()) t.title = songTitle(t.title, library, file);
+    return true;
+}
+
+// A station is told at once, by its own name. It has no length: the player's is the last song's until
+// the station answers, and for good when it does not.
+inline Track stationTrack(const std::string& name, const std::string& group) {
+    Track t;
+    t.title = name;
+    t.artist = group;
+    return t;
+}
+
+// The metadata file. Valid JSON whatever the tag or file name holds: Linux's reader (thimsy-btagent)
+// refuses the whole file for one Latin-1 letter or control character, and the headphone or car then
+// shows no title.
+inline std::string metaJson(const std::string& title, const std::string& artist, const std::string& album,
+                            const std::string& kind, double dur) {
+    auto line = [](std::string s) {
+        for (char& c : s)
+            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+        return njson::Value::makeString(njson::utf8Text(s));
+    };
+    njson::Value meta = njson::Value::makeObject();
+    meta.set("title") = line(title);
+    meta.set("artist") = line(artist);
+    meta.set("album") = line(album);
+    meta.set("kind") = line(kind);
+    meta.set("dur") = njson::Value::makeNumber((int)(dur + 0.5));
+    return njson::serialize(meta, false);
+}
+
+}  // namespace mediakeys
+}  // namespace android

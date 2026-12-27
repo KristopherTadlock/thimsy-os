@@ -6,6 +6,7 @@
 //! detection and running the bundled flashing tools.
 
 pub mod archive;
+mod awake;
 pub mod bl31;
 pub mod bundle;
 pub mod catalog;

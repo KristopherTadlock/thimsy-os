@@ -14,15 +14,15 @@
 
 # Nano for Linux, the host and (later) the app (docs/linux/IMPLEMENTATION.md C.2). Android.bp stays
 # the only build of the Android firmware (decision I4): there is no nano_platform_firmware here.
-# Fork-only (tools/nano-tree/upstream.json): never in the patch. Written, not configured: the
-# machine it was written on has no CMake (nano/test/host/Makefile is the host build that runs today);
-# tools/nano-tree/tests/test_nano_cmake.py checks it statically.
+# Fork-only (tools/nano-tree/upstream.json): never in the patch. The image's build runs it, and
+# GitHub's host-tests.yml, which builds the Linux program and configures the image's options; the host
+# build is nano/test/host/Makefile. tools/nano-tree/tests/test_nano_cmake.py checks it without CMake.
 #
 # The lists come from nano/build/sources.txt (cmake/sources.cmake reads it with file(STRINGS)) and
 # nano/build/unit-closure.txt; the flags from nano/Android.bp (cmake/androidbp_flags.cmake). No file
 # list is written here.
 #
-# Targets (C.2's table; a target whose sources are not in the tree yet is not defined, and says so):
+# Targets (C.2's table; a platform whose files are not in the tree is refused at configure):
 #   nano_compat          static   compat/src/*.cpp (B.2's shims) but the media back end's NDK files;
 #                                 links libthimsy and the image libraries whose headers exist (the
 #                                 probe imagedecoder.cpp makes), and FFmpeg's for HEIF with
@@ -72,6 +72,7 @@
 #                       the photo viewer quietly lacks (the Buildroot recipe turns it on; AVIF is
 #                       libavif, which linux/package/thimsy-nano/deps.d/img.mk adds, CU-IMG)
 #   NANO_USE_SYSTEM_GTEST, NANO_UNIT_SANITIZE, NANO_DATA, NANO_TEST_LAUNCHER   for the unit tests
+#   NANO_TEST_FONTS     the folder with the image's fonts, for the button map's layout test
 #   NANO_LIBTHIMSY_SOURCE_DIR   build libthimsy from this tree (default: a parent's thimsy::thimsy,
 #                       else find_package(thimsy) as in Buildroot, else the repository's libthimsy/)
 cmake_minimum_required(VERSION 3.16)
@@ -108,6 +109,8 @@ else()
 endif()
 set(NANO_DATA "${_nano_data_default}" CACHE PATH
     "Unit tests: a tree with the base's asset folders (nano_tree.py compose); empty disables the tests that need them")
+set(NANO_TEST_FONTS "" CACHE PATH
+    "Unit tests: a folder with the image's Roboto-Regular.ttf and NotoSansHebrew-Regular.ttf (scripts/ci_fonts.sh); empty leaves out the button map's layout test")
 set(NANO_TEST_LAUNCHER "" CACHE STRING "Unit tests: a command list each test program runs under (e.g. setarch;x86_64;-R)")
 set(NANO_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "Build libthimsy from this source tree")
 
@@ -147,6 +150,9 @@ endforeach()
 # The files of [core] each OFF feature leaves out (cmake/features.cmake), and with [dropped-linux]
 # the files whose definitions the Linux and host links stub.
 set(NANO_LEFT_OUT "")
+# Of those, the files of the features this build does not offer at all. A feature another file
+# provides (AC-3 through FFmpeg: NANO_FEATURE_AC3 is defined) must not end up as stubs.
+set(NANO_SWITCHED_OFF "")
 foreach(_f IN LISTS NANO_FEATURES)
     foreach(_file IN LISTS NANO_FEATURE_FILES_${_f})
         if(NOT _file IN_LIST NANO_SRC_core)
@@ -155,6 +161,9 @@ foreach(_f IN LISTS NANO_FEATURES)
     endforeach()
     if(NOT NANO_WITH_${_f})
         list(APPEND NANO_LEFT_OUT ${NANO_FEATURE_FILES_${_f}})
+        if(NOT "NANO_FEATURE_${_f}" IN_LIST NANO_FEATURE_DEFINES)
+            list(APPEND NANO_SWITCHED_OFF ${NANO_FEATURE_FILES_${_f}})
+        endif()
     endif()
 endforeach()
 set(NANO_CORE_SOURCES ${NANO_SRC_core})
@@ -235,6 +244,12 @@ function(nano_wrap target)
     foreach(_s IN LISTS ARGN)
         target_link_options(${target} PRIVATE "LINKER:--wrap=${_s}")
     endforeach()
+endfunction()
+# For the small programs: the archives they take a few files from name every library Nano uses (Mesa,
+# FFmpeg, libcurl). Buildroot's linker makes a program load each library on its link line, used or not
+# (Ubuntu's does not, so GitHub's build never showed it); with this only those its own code calls.
+function(nano_link_only_used target)
+    target_link_options(${target} PRIVATE "LINKER:--as-needed")
 endfunction()
 
 # --- libthimsy -------------------------------------------------------------------------------------
@@ -324,7 +339,7 @@ check_include_files("webp/demux.h" NANO_HAVE_HEADER_webp_demux_h LANGUAGE CXX)
 if(NANO_HAVE_HEADER_webp_demux_h)
     nano_image_format(WEBP webp/decode.h "webp;webpdemux")
 elseif(NANO_REQUIRE_IMAGE_LIBS)
-    # The image's build (thimsy-nano selects BR2_PACKAGE_LIBWEBP_DEMUX): without the demuxer an
+    # The image's build (thimsy-nano selects BR2_PACKAGE_WEBP_DEMUX): without the demuxer an
     # animated WebP would quietly show its first frame only.
     message(FATAL_ERROR "nano: NANO_REQUIRE_IMAGE_LIBS: <webp/demux.h> not found (animated WEBP)")
 else()
@@ -474,6 +489,7 @@ if(NANO_BUILD_LINUX)
 
     nano_dropped_stubs(_linux_stubs linux
         ARCHIVES nano_linux_main nano_platform_linux nano_shellgate nano_core nano_stubs nano_compat
+        EXPECTED "${NANO_DIR}/build/linux-stubs.txt" SWITCHED_OFF ${NANO_SWITCHED_OFF}
         FROM ${NANO_STUBGEN_FROM})
     add_executable(thimsy-nano "${_linux_stubs}")
     target_link_libraries(thimsy-nano PRIVATE nano_linux_main nano_flags)
@@ -482,8 +498,9 @@ if(NANO_BUILD_LINUX)
     install(TARGETS thimsy-nano RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
     # thimsy-rescue (RESCUE, CU-W40-D13-1): the CPU Quick Menu, [rescue] (nano-rescue's shared core)
-    # over the platform's rescue/ files. Its code calls no EGL, GLES or GBM, so a GPU the game
-    # wedged cannot stop it; the archives give it only the objects it reaches.
+    # over the platform's rescue/ files. It loads no EGL, GLES or GBM, so a GPU the game wedged
+    # cannot stop it, and its mlockall does not hold Mesa and FFmpeg in memory beside every game:
+    # nano_link_only_used, and no_gpu_libs.cmake stops the build when the program needs one again.
     if(NOT NANO_LINUX_RESCUE_MAIN IN_LIST NANO_SRC_linux)
         message(FATAL_ERROR "nano: sources.txt's [linux] lacks ${NANO_LINUX_RESCUE_MAIN} (W40-D13a)")
     endif()
@@ -494,6 +511,15 @@ if(NANO_BUILD_LINUX)
     add_executable(thimsy-rescue "${NANO_DIR}/${NANO_LINUX_RESCUE_MAIN}")
     target_link_libraries(thimsy-rescue PRIVATE nano_rescue nano_flags)
     nano_link_group(thimsy-rescue nano_platform_linux nano_core)
+    nano_wrap(thimsy-rescue ${NANO_SHELL_WRAPS})
+    nano_link_only_used(thimsy-rescue)
+    if(NOT CMAKE_OBJDUMP)
+        message(FATAL_ERROR "nano: thimsy-rescue's check needs objdump (CMAKE_OBJDUMP is not set)")
+    endif()
+    add_custom_command(TARGET thimsy-rescue POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" "-DOBJDUMP=${CMAKE_OBJDUMP}" "-DPROGRAM=$<TARGET_FILE:thimsy-rescue>"
+                -P "${NANO_DIR}/cmake/no_gpu_libs.cmake"
+        VERBATIM)
     install(TARGETS thimsy-rescue RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
     # thimsy-pad-shell (PADD-ACTIONS, CU-W40-D5-10): Run Shell Command's program, which thimsy-session
@@ -508,6 +534,7 @@ if(NANO_BUILD_LINUX)
     target_include_directories(thimsy-pad-shell PRIVATE "${NANO_DIR}/platform/linux")
     target_link_libraries(thimsy-pad-shell PRIVATE nano_compat nano_shellgate nano_flags)
     nano_wrap(thimsy-pad-shell ${NANO_SHELL_WRAPS})
+    nano_link_only_used(thimsy-pad-shell)
     install(TARGETS thimsy-pad-shell RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
     # thimsy-splash: the boot screen until Nano shows its menu (S00base starts it first of all, so it
@@ -580,6 +607,7 @@ if(NANO_BUILD_SCRAPE)
     target_link_libraries(thimsy-nano-scrape PRIVATE nano_compat nano_shellgate nano::curl nano::ssl
                                                      nano::crypto nano::zlib nano_scrape_flags)
     nano_wrap(thimsy-nano-scrape ${NANO_SHELL_WRAPS})
+    nano_link_only_used(thimsy-nano-scrape)
     install(TARGETS thimsy-nano-scrape RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
@@ -635,8 +663,6 @@ if(NANO_BUILD_TESTS)
             set(${out} crypto PARENT_SCOPE)
         elseif(header STREQUAL "tinyxml2.h")
             set(${out} tinyxml2 PARENT_SCOPE)
-        elseif(header MATCHES "^ziparchive/")
-            set(${out} ziparchive PARENT_SCOPE)
         elseif(header STREQUAL "ft2build.h")
             set(${out} freetype PARENT_SCOPE)
         else()
@@ -663,11 +689,7 @@ if(NANO_BUILD_TESTS)
                 list(APPEND _missing "${_h} (no rule in nano_unit_header_dep)")
                 continue()
             endif()
-            if(_d STREQUAL "ziparchive")
-                nano_dep(ziparchive LIBS ziparchive HEADER ziparchive/zip_archive.h)
-            else()
-                nano_dep_standard(${_d})
-            endif()
+            nano_dep_standard(${_d})
             if(TARGET nano::${_d})
                 list(APPEND _deps nano::${_d})
             else()
@@ -700,13 +722,54 @@ if(NANO_BUILD_TESTS)
                  WORKING_DIRECTORY "${NANO_UNIT_DIR}/run")
         set_tests_properties(${_p} PROPERTIES
             FIXTURES_REQUIRED nano_unit_data
-            ENVIRONMENT "NANO_TEST_FIXTURES=${NANO_UNIT_DIR}/data/test/fixtures;NANO_DAIJISHOU_DIR=${NANO_UNIT_DIR}/data/ps3xmb/daijishou;TMPDIR=${NANO_UNIT_DIR}/tmp;ASAN_OPTIONS=detect_leaks=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
+            ENVIRONMENT "NANO_TEST_FIXTURES=${NANO_UNIT_DIR}/data/test/fixtures;NANO_DAIJISHOU_DIR=${NANO_UNIT_DIR}/data/ps3xmb/daijishou;TMPDIR=${NANO_UNIT_DIR}/tmp;THIMSY_DIR=${NANO_DIR}/..;ASAN_OPTIONS=detect_leaks=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
         if(NANO_UNIT_ASSETS_${_p} AND NOT NANO_DATA)
             # Needs the base's asset folders (nano_tree.py compose; set NANO_DATA).
             set_tests_properties(${_p} PROPERTIES DISABLED TRUE)
         endif()
         list(APPEND _unit_targets nano_unit_${_p})
     endforeach()
+
+    # The button map's layout test (Android.bp's gammaos_nano_buttonmap_tests): the drawings and scenes of
+    # this folder laid out with the image's own fonts. Other fonts' widths move the chips and lines it
+    # checks, so it is built only where those are given.
+    if(NANO_TEST_FONTS)
+        foreach(_f Roboto-Regular.ttf NotoSansHebrew-Regular.ttf)
+            if(NOT EXISTS "${NANO_TEST_FONTS}/${_f}")
+                message(FATAL_ERROR "nano: NANO_TEST_FONTS: no ${_f} in ${NANO_TEST_FONTS} (scripts/ci_fonts.sh fetches it)")
+            endif()
+        endforeach()
+        foreach(_d freetype crypto zlib)
+            nano_dep_standard(${_d} REQUIRED)
+        endforeach()
+        set(_deps nano::freetype nano::crypto nano::zlib nano_nanosvg)
+        nano_bp_list("${NANO_DIR}/Android.bp" gammaos_nano_buttonmap_tests srcs NANO_BP_BUTTONMAP_TEST_SRCS)
+        set(_objs "")
+        foreach(_src IN LISTS NANO_BP_BUTTONMAP_TEST_SRCS)
+            if(_src MATCHES "^test/")
+                list(APPEND _objs "${NANO_DIR}/${_src}")
+                continue()
+            endif()
+            string(MAKE_C_IDENTIFIER "nano_unit_obj_${_src}" _o)
+            if(NOT TARGET ${_o})
+                add_library(${_o} OBJECT "${NANO_DIR}/${_src}")
+                target_link_libraries(${_o} PRIVATE nano_unit_flags)
+            endif()
+            target_link_libraries(${_o} PRIVATE ${_deps})
+            list(APPEND _objs "$<TARGET_OBJECTS:${_o}>")
+        endforeach()
+        add_executable(nano_unit_buttonmap_layout ${_objs})
+        target_link_libraries(nano_unit_buttonmap_layout PRIVATE nano_unit_flags ${NANO_GTEST} ${_deps})
+        add_test(NAME NanoButtonMapLayout_test
+                 COMMAND ${NANO_TEST_LAUNCHER} "$<TARGET_FILE:nano_unit_buttonmap_layout>"
+                 WORKING_DIRECTORY "${NANO_UNIT_DIR}/run")
+        set_tests_properties(NanoButtonMapLayout_test PROPERTIES
+            ENVIRONMENT "NANO_SRC=${NANO_DIR};NANO_TEST_FONTS=${NANO_TEST_FONTS};TMPDIR=${NANO_UNIT_DIR}/tmp;ASAN_OPTIONS=detect_leaks=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
+        list(APPEND _unit_targets nano_unit_buttonmap_layout)
+    else()
+        message(STATUS "nano: SKIP NanoButtonMapLayout_test: NANO_TEST_FONTS is not set")
+    endif()
+
     add_custom_target(nano_unit_tests)
     if(_unit_targets)
         add_dependencies(nano_unit_tests ${_unit_targets})
@@ -716,7 +779,7 @@ endif()
 # --- summary ---------------------------------------------------------------------------------------
 set(_built "nano_compat nano_stubs")
 foreach(_t nano_core nano_platform_linux nano_shellgate nano_platform_host nano_glstub thimsy-nano
-           thimsy-rescue thimsy-nano-scrape nano-headless nano_unit_tests)
+           thimsy-rescue thimsy-pad-shell thimsy-nano-scrape nano-headless nano_unit_tests)
     if(TARGET ${_t})
         string(APPEND _built " ${_t}")
     endif()

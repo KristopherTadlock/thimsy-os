@@ -98,6 +98,8 @@ const char* const kGameDefinitionKey = ::thimsy::padd::kGameDefinitionKey;
 namespace {
 
 constexpr const char kKeyPrefix[] = "sys.gammaos.nano.";
+constexpr const char kLaunchAppKey[] = "sys.gammaos.nano.launch_app";
+constexpr const char kLaunchedPkgKey[] = "sys.gammaos.nano.launched_pkg";   // an app's launch, not a game's
 constexpr const char kLocaleKey[] = "persist.sys.locale";
 constexpr const char kPanelRotationKey[] = "ro.thimsy.device.panel.rotation";
 constexpr const char kSticksKey[] = "ro.thimsy.device.sticks";
@@ -507,7 +509,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // startQueued()) starts it once Nano's menu has ended.
     bool launch(const nanoplat::LaunchRequest& request, std::string* error) override {
         const PlanContext context = contextNow();   // may read the card's state: outside mu_
-        std::lock_guard<std::mutex> lock(mu_);
+        std::unique_lock<std::mutex> lock(mu_);
         requested_ = true;
         if (pid_ > 0) return fail(error, "a game is already running (pid " + std::to_string(pid_) + ")");
         if (queued_) return fail(error, "a launch is already queued: " + joined(queued_->plan.argv));
@@ -530,7 +532,10 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
         ALOGI("launch (%s %s, by %s) queued until Nano's menu has ended: %s", plan.definition.c_str(),
               plan.kind.c_str(), request.trigger.c_str(), joined(plan.argv).c_str());
+        const std::string package = plan.package;
         queued_.reset(new Queued{request, std::move(plan)});
+        lock.unlock();   // an observer of the key may run
+        takePlanName(kLaunchedPkgKey, request.package, package);
         return true;
     }
 
@@ -615,6 +620,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
             setGamePid(started);
             ALOGI("pid %d left running: Nano exits, thimsy-session watches it (%s)", (int)started, kGamePidKey);
         }
+        if (end == Leave::NotStarted && start_ == Start::HandOff) reportNotStarted();
         if (end != Leave::NoLaunch) clearHandshake();
         if (pidOut) *pidOut = started;
         return end;
@@ -665,6 +671,8 @@ class LinuxLauncherImpl : public LinuxLauncher {
             if (!parkOld) stageClose();
             return fail(error, why);
         }
+        // Nothing clears launch_app after a switch, as the home's hand-off does.
+        takePlanName(kLaunchAppKey, q->request.package, q->plan.package);
         ALOGI("switch: %s (%s) %s", q->plan.definition.c_str(), q->plan.kind.c_str(),
               parkOld ? "starts once the kept app is parked" : "started as the next game");
         return true;
@@ -779,6 +787,13 @@ class LinuxLauncherImpl : public LinuxLauncher {
             if (!applyRotationSettings(q.plan, launchRotation(*facts), lock, &why))
                 ALOGW("rotation settings for %s: %s; the picture may be turned wrong", q.plan.definition.c_str(),
                       why.c_str());
+        }
+        // An emulator that starts in its own settings folder (the sample a user copies from
+        // mods/emulators/README.md): before its first game there is none, and the session could not enter it.
+        if (q.plan.cwdIsHome) {
+            std::string why;
+            if (!makeDirs(q.plan.cwd, &why))
+                ALOGW("%s's settings folder, which it starts in: %s", q.plan.definition.c_str(), why.c_str());
         }
         if (!q.plan.retroarch) return true;
         std::string cfg;
@@ -978,6 +993,18 @@ class LinuxLauncherImpl : public LinuxLauncher {
         return true;
     }
 
+    // A launch refused here ends Nano's menu like any other, and the home that starts next has nothing to
+    // say it with: the session, which can write Nano's notices as root, leaves the launch_failed one.
+    void reportNotStarted() {
+        const std::string prefix = kKeyPrefix;
+        property_set(kLaunchNextKindKey, nanolaunchguard::launchIsGame(getProp((prefix + "launch_app").c_str()),
+                                                                       getProp((prefix + "launch_game").c_str()))
+                                             ? "game" : "app");
+        const std::string verb = std::string(kLaunchVerb) + ":failed";
+        if (options_.sessionRequest) options_.sessionRequest(verb);
+        else controlkeys::sessionRequest(verb);
+    }
+
     void stageClose() {
         if (options_.stageVerb) {
             options_.stageVerb("close");
@@ -1001,6 +1028,13 @@ class LinuxLauncherImpl : public LinuxLauncher {
             case sysseams::Answer::Unanswered: break;
         }
         return fail(error, "no answer to " + verb);
+    }
+
+    // The Quick Menu keeps the running program's Screen Orientation under the package in launched_pkg, else
+    // launch_app: the plan's name there, which the next launch reads (orientTokenFor). A key that no longer
+    // holds what the launch asked for is another's. Outside mu_, as an observer may run.
+    static void takePlanName(const char* key, const std::string& asked, const std::string& name) {
+        if (!asked.empty() && asked != name && getProp(key) == asked) property_set(key, name.c_str());
     }
 
     void note(const char* name, const std::string& full) {
@@ -1350,6 +1384,16 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         if (url.empty()) return fail(error, def->id + ": " + why);
         vars["url"] = url;
         plan->url = url;
+        // A page goes to an entry that takes one: a user's browser may have an "app" entry for its own
+        // start, or another first, and would open without the page.
+        if (!usesPlaceholder(*entry, "{url}")) {
+            for (const emudefs::LinuxLaunch& e : def->launch) {
+                if (usesPlaceholder(e, "{url}")) {
+                    entry = &e;
+                    break;
+                }
+            }
+        }
     }
     const std::string& rom = request.rom;
     if (!rom.empty()) {
@@ -1415,11 +1459,16 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
                 return fail(error, def->id + ": cwd: " + why);
             plan->cwd.clear();   // no game: the folder it would name is not there
         }
+        plan->cwdIsHome = !plan->cwd.empty() && plan->cwd == def->configHome;
     }
 
     plan->definition = def->id;
+    plan->userDefinition = def->origin == emudefs::Origin::User;
     plan->kind = emudefs::kindName(def->kind);
-    plan->package = request.package.empty() ? definitionId(def) : request.package;
+    // One name for one emulator, whatever the launch called it (another of its packages, or the id a button
+    // action's Launch App has): padd's player limits, the app's settings from Applications and a parked copy
+    // are all found by it.
+    plan->package = request.package == kRetroarchPackage ? request.package : definitionId(def);
     plan->entry = entry->id;
     // An entry that names no hook gets the session's default for its kind (W40-D15c, CU-W40-D15-3).
     plan->hook = entry->hookStated ? hookName(entry->hook) : std::string();
@@ -1691,6 +1740,9 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     njson::Value v = njson::Value::makeObject();
     v.set("version") = njson::Value::makeNumber(1);
     v.set("definition") = njson::Value::makeString(plan.definition);
+    // Which of two files with this id: one of the user's that Nano refused still lies in the user's folder,
+    // where the session looks first.
+    v.set("definition_from") = njson::Value::makeString(plan.userDefinition ? "user" : "image");
     v.set("kind") = njson::Value::makeString(plan.kind);
     njson::Value argv = njson::Value::makeArray();
     for (const std::string& a : plan.argv) argv.arr.push_back(njson::Value::makeString(a));

@@ -122,7 +122,13 @@ TEST(ButtonMapPads, TableIsTheBuiltInPad) {
         EXPECT_EQ(fixture.buttons[i].evdev, s.buttons[i].evdev);
         EXPECT_EQ(fixture.buttons[i].android, s.buttons[i].android);
     }
-    EXPECT_EQ(fixture.axes.size(), s.axes.size());
+    ASSERT_EQ(fixture.axes.size(), s.axes.size());
+    for (size_t i = 0; i < s.axes.size(); i++) {
+        EXPECT_EQ(fixture.axes[i].neg, s.axes[i].neg);
+        EXPECT_EQ(fixture.axes[i].pos, s.axes[i].pos);
+        EXPECT_EQ(fixture.axes[i].evdev, s.axes[i].evdev);
+        EXPECT_EQ(fixture.axes[i].android, s.axes[i].android);
+    }
     EXPECT_TRUE(padSpecsFromJson("[]").empty());
     EXPECT_TRUE(padSpecsFromJson("{\"pads\": [{\"id\": \"x\"}]}").empty());   // no buttons
     EXPECT_TRUE(padSpecsFromJson("not json").empty());
@@ -155,6 +161,14 @@ TEST(ButtonMapPads, ModelPerDevice) {
     EXPECT_EQ(97, southKeycode(m));
     EXPECT_EQ("generic", padModelFor(dev(0x1234, 0x5678), specs(), gamepad(false)).id);
     EXPECT_EQ("generic", padModelFor(dev(0x1234, 0x5678), {}, gamepad(false)).id);
+    // A Bluetooth pad that tells no id is 0000:0000 with a name. It was taken for the built-in pad: the RG
+    // Cube's letters, and the chord's bottom button wanted at the Cube's code, which is this pad's right one.
+    m = padModelFor(dev(0, 0, "Bluetooth Gamepad"), specs(), gamepad(false));
+    EXPECT_EQ("generic", m.id);
+    EXPECT_EQ("Bluetooth Gamepad", m.name);
+    EXPECT_EQ("Bottom", m.labelOf(Phys::South));
+    EXPECT_EQ(304, buttonMapEvdev("FACE_SOUTH", m));
+    EXPECT_EQ(96, buttonMapKeycode("FACE_SOUTH", m));
 }
 
 // PhoneWindowManager's ThimsyDeviceKeys.buttonMapKeycode runs the same cases (tests/unit/
@@ -249,6 +263,23 @@ TEST(ButtonMapTake, HotkeysAmongThemselvesAndTheMapsOnlyButtons) {
     EXPECT_TRUE(takeButton(hotkeyRows("FACE_SOUTH"), 5, "NONE", m).empty());
     EXPECT_TRUE(takeButton(hotkeyRows("NONE"), 0, "BUTTON_A", m).empty());
     EXPECT_TRUE(takeButton(hotkeyRows("FACE_SOUTH"), 9, "BUTTON_A", m).empty());
+}
+
+// ABXY Swap moves the hotkeys, which are keycodes, and not the rows by position: Save set to the right
+// button is on the bottom one, the Button Map's, once the swap is on.
+TEST(ButtonMapTake, RowsTheSwapPutOnOneButtonPartWays) {
+    const PadModel m = builtin(true, true);
+    const auto rows = hotkeyRows("FACE_SOUTH", "BUTTON_B");
+    ASSERT_TRUE(sameButton(rows[0].value, rows[5].value, m));
+    using Takes = std::vector<std::pair<int, std::string>>;
+    // Load takes that button: Save gets Load's L1, and the map a free face button, not L1 too.
+    EXPECT_EQ((Takes{{0, "BUTTON_L1"}, {5, "FACE_EAST"}}), takeButton(rows, 1, "BUTTON_B", m));
+    // Save leaves it for Load's L1: Load gets it, and the map moves off it.
+    EXPECT_EQ((Takes{{1, "BUTTON_B"}, {5, "FACE_EAST"}}), takeButton(rows, 0, "BUTTON_L1", m));
+    // The map leaves it for Load's L1: Save has it still, so Load is off.
+    EXPECT_EQ((Takes{{1, "NONE"}}), takeButton(rows, 5, "BUTTON_L1", m));
+    // Neither for a button nothing holds.
+    EXPECT_TRUE(takeButton(rows, 0, "BUTTON_THUMBL", m).empty());
 }
 
 TEST(ButtonMapTake, MigrationAtStart) {
@@ -622,6 +653,103 @@ TEST(ButtonMapTranslate, EveryRetropadLabelIsTranslatable) {
     EXPECT_EQ("<C-Up (hold R2)>", translate("C-Up (hold R2)", marker));
 }
 
+// The drawings' names for a D-pad and the two sticks are the words the pad's side of the panel uses
+// ("D-pad", not "D-Pad"): keys, so both columns are in the user's language.
+TEST(ButtonMapTranslate, DrawingsNameTheDpadAndSticksAsThePadDoes) {
+    auto lower = [](std::string v) {
+        for (char& c : v) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        return v;
+    };
+    std::set<std::string> found;
+    for (const auto& kv : cat().drawings) {
+        for (const auto& a : kv.second.anchors) {
+            for (const char* word : {"D-pad", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Left stick",
+                                     "Right stick"}) {
+                const std::string k = word;
+                if (lower(a.name) != lower(k)) continue;
+                EXPECT_EQ(k, a.name) << kv.first;
+                EXPECT_EQ("<" + k + ">", translate(a.name, marker)) << kv.first;
+                found.insert(k);
+            }
+        }
+    }
+    EXPECT_EQ(7u, found.size());
+}
+
+// A drawing's stick or D-pad with a direction ("Analog nub Up", which makeRows puts together) is said as the
+// language says "Left stick Up": with its word for the direction there, after a space or without.
+TEST(ButtonMapTranslate, DirectionsOfADrawingsStick) {
+    const Translator french = [](const char* s) -> const char* {
+        static const std::map<std::string, const char*> t = {
+            {"Left stick", "Stick gauche"}, {"Left stick Up", "Stick gauche Haut"}, {"Up", "En haut"},
+            {"Stick", "Manche"}, {"Analog nub", "Stick analogique"}, {"Left D-pad", "Croix gauche"},
+            {"Stick / disc", "Manche ou disque"}, {"Wheel / middle", "Molette"}, {"Wheel", "Volant"}};
+        const auto it = t.find(s);
+        return it == t.end() ? s : it->second;
+    };
+    EXPECT_EQ("Manche Haut", translate("Stick Up", french));
+    EXPECT_EQ("Stick analogique Haut", translate("Analog nub Up", french));
+    EXPECT_EQ("Croix gauche Haut", translate("Left D-pad Up", french));
+    // A name with " / " in it is one name, not two texts.
+    EXPECT_EQ("Manche ou disque", translate("Stick / disc", french));
+    EXPECT_EQ("Manche ou disque Haut", translate("Stick / disc Up", french));
+    EXPECT_EQ("Molette", translate("Wheel / middle", french));
+    // The C-Stick is called so in every language; a printed name or a key of the keyboard has no direction.
+    EXPECT_EQ("C-Stick Haut", translate("C-Stick Up", french));
+    EXPECT_EQ("C Up", translate("C Up", french));
+    EXPECT_EQ("Page Up", translate("Page Up", french));
+
+    const Translator japanese = [](const char* s) -> const char* {
+        if (!strcmp(s, "Left stick")) return "\xE5\xB7\xA6stick";
+        if (!strcmp(s, "Left stick Up")) return "\xE5\xB7\xA6stick\xE4\xB8\x8A";
+        if (!strcmp(s, "Stick")) return "stick";
+        return s;
+    };
+    EXPECT_EQ("stick\xE4\xB8\x8A", translate("Stick Up", japanese));
+
+    // A language whose "Left stick Up" does not begin with its "Left stick": the direction's own word.
+    EXPECT_EQ("<Stick> <Up>", translate("Stick Up", marker));
+    // Every stick and D-pad of the drawings, all four ways.
+    for (const auto& kv : cat().drawings)
+        for (const auto& a : kv.second.anchors)
+            if (a.kind == "stick" || a.kind == "dpad")
+                for (const char* dir : {" Up", " Down", " Left", " Right"})
+                    EXPECT_NE(a.name + dir, translate(a.name + dir, marker)) << kv.first;
+}
+
+// A chip at one of a D-pad's arrows shows the direction alone. It is not the translated name's last word:
+// Japanese and Chinese have no space there (the chip said the whole name), Polish has two words.
+TEST(ButtonMapTranslate, DirectionAlone) {
+    const Translator japanese = [](const char* s) -> const char* {
+        static const std::map<std::string, const char*> t = {
+            {"Left stick", "\xE5\xB7\xA6stick"}, {"Left stick Up", "\xE5\xB7\xA6stick\xE4\xB8\x8A"},
+            {"D-pad", "pad"}, {"D-pad Up", "pad\xE4\xB8\x8A"}, {"Right D-pad", "\xE5\x8F\xB3pad"}};
+        const auto it = t.find(s);
+        return it == t.end() ? s : it->second;
+    };
+    for (const char* name : {"Right D-pad Up", "D-pad Up", "Left stick Up", "C-Stick Up"})
+        EXPECT_EQ("\xE4\xB8\x8A", directionWord(name, japanese)) << name;
+
+    const Translator polish = [](const char* s) -> const char* {
+        static const std::map<std::string, const char*> t = {
+            {"Left stick", "Lewa"}, {"Left stick Up", "Lewa w g\xC3\xB3r\xC4\x99"}, {"Up", "W g\xC3\xB3r\xC4\x99"},
+            {"D-pad Up", "D-pad w g\xC3\xB3r\xC4\x99"}, {"Right D-pad", "Prawy D-pad"}};
+        const auto it = t.find(s);
+        return it == t.end() ? s : it->second;
+    };
+    for (const char* name : {"Right D-pad Up", "D-pad Up", "Left stick Up"})
+        EXPECT_EQ("w g\xC3\xB3r\xC4\x99", directionWord(name, polish)) << name;
+
+    // The Switch's left buttons are called only "Up": the whole name.
+    EXPECT_EQ("W g\xC3\xB3r\xC4\x99", directionWord("Up", polish));
+
+    // No common beginning: the direction's own word. English, and a name without a direction.
+    EXPECT_EQ("<Up>", directionWord("D-pad Up", marker));
+    EXPECT_EQ("Up", directionWord("Right D-pad Up", nullptr));
+    EXPECT_EQ("", directionWord("Touch screen", marker));
+    EXPECT_EQ("", directionWord("", marker));
+}
+
 TEST(ButtonMapTranslate, EveryChordRowIsTranslatable) {
     ReaderEnv env;
     const std::map<std::string, std::string> actions = {{"save_state", "retroarch"}, {"load_state", "retroarch"},
@@ -639,4 +767,20 @@ TEST(ButtonMapTranslate, EveryChordRowIsTranslatable) {
             || r.keys.find("Hold") != std::string::npos)
             EXPECT_NE(r.keys, k) << r.keys;
     }
+}
+
+// Linux has no Switch Screen Button: its row holds no button (hotkeyTakeButton and bmapMigrateSetting
+// give "NONE" for it), so the Disc Swap Button may be the top one and stays there at the next start.
+TEST(ButtonMapTake, DiscSwapKeepsTheTopButtonWithoutASwitchScreenRow) {
+    const PadModel m = builtin(false);
+    EXPECT_TRUE(takeButton(rowsWithDisc("FACE_WEST", "BUTTON_R1", "NONE"), 7, "FACE_NORTH", m).empty());
+    const std::vector<std::string> others = {"BUTTON_R1", "BUTTON_L1", "BUTTON_R2", "BUTTON_L2", "NONE", "FACE_SOUTH"};
+    std::string log;
+    EXPECT_EQ("NONE", migrateButtonMap("NONE", others, m, &log));
+    std::vector<std::string> rows = others;
+    rows.push_back("NONE");
+    EXPECT_EQ("FACE_NORTH", migrateButtonMap("FACE_NORTH", rows, m, &log));
+    // With the row, as on Android, it is moved off the top button.
+    rows.back() = "FACE_NORTH";
+    EXPECT_EQ("FACE_EAST", migrateButtonMap("FACE_NORTH", rows, m, &log));
 }

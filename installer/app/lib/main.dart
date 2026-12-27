@@ -87,11 +87,10 @@ class ThimsyInstallerApp extends StatelessWidget {
             AppLocalizations.delegate,
             ...GlobalMaterialLocalizations.delegates,
           ],
-          localeListResolutionCallback: (preferred, supported) {
-            final resolved = s.locale ?? resolveLocale(preferred, supported);
-            s.useEffectiveLocale(resolved);
-            return resolved;
-          },
+          // Flutter keeps the answer for the system's languages and uses it
+          // whenever `locale` is null, without asking again: it must not
+          // depend on the language chosen now. HomeShell tells the engine.
+          localeListResolutionCallback: resolveLocale,
           home: s.onAndroid
               ? const AndroidNotice()
               : HomeShell(guardWindowClose: guardWindowClose),

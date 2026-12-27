@@ -4,7 +4,7 @@
 // The ShaderCompile module (modules/ShaderCompile.h; SHADER-CUSTOM, W40-D6b): a job read and run
 // with the session's own paths and limits, the result under the job's id, a newer job replacing a
 // running one, the 60 s timeout, the RSS watch without a memory cgroup, a cgroup oom_kill,
-// SCHED_IDLE while a game runs, and the helper cgroup itself (io/Cgroup.h) on the fake tree.
+// SCHED_IDLE while a game runs, a killed compile that does not go, one a crashed session left, and the helper cgroup itself (io/Cgroup.h) on the fake tree.
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -297,6 +297,98 @@ TEST(ShaderCompile, ANewerJobReplacesTheRunningOne) {
     EXPECT_FALSE(r.mod->queued());
     r.end(1, exitStatus(1));
     EXPECT_EQ(r.result(), "9 exited 1");
+}
+
+// A preset on a drive or share that stops answering: shaderc waits in the kernel, where SIGKILL does
+// not reach it. Its job still ends as timed out, and the next preset compiles.
+TEST(ShaderCompile, AKilledCompileThatDoesNotGoStillEndsItsJob) {
+    ShadercRig r;
+    r.begin();
+    r.ask("shaderc");
+    r.advance(60000);
+    ASSERT_EQ(r.io.killed.size(), 1u);
+    r.advance(ShaderCompileModule::kKillWaitMs - 1);
+    EXPECT_EQ(r.result(), "");
+    r.advance(1000);
+    EXPECT_EQ(r.result(), "7 timed_out 0");
+    EXPECT_EQ(r.mod->pid(), -1);
+
+    r.io.job = "id 8\npreset /a.slangp\n";
+    EXPECT_EQ(r.ask("shaderc"), "ok");
+    ASSERT_EQ(r.io.started.size(), 2u);
+    EXPECT_EQ(r.mod->pid(), 901);
+    // The first one goes at last: that says nothing about the job that runs now.
+    r.end(0, signalled(SIGKILL));
+    EXPECT_EQ(r.result(), "7 timed_out 0");
+    EXPECT_EQ(r.mod->pid(), 901);
+    r.end(1, exitStatus(0));
+    EXPECT_EQ(r.result(), "8 exited 0");
+}
+
+// The same, with the next preset picked by a Nano that restarted while the first one hung.
+TEST(ShaderCompile, AJobThatWaitsForAKilledCompileStartsWithoutIt) {
+    ShadercRig r;
+    r.begin();
+    r.ask("shaderc");
+    r.io.job = "id 8\npreset /a.slangp\n";
+    EXPECT_EQ(r.ask("shaderc"), "ok");
+    ASSERT_EQ(r.io.killed.size(), 1u);
+    r.advance(1000);
+    EXPECT_EQ(r.io.started.size(), 1u);
+    r.advance(ShaderCompileModule::kKillWaitMs);
+    ASSERT_EQ(r.io.started.size(), 2u);
+    EXPECT_EQ(r.io.started[1].preset, "/a.slangp");
+    EXPECT_FALSE(r.mod->queued());
+    EXPECT_EQ(r.result(), "7 signalled 9");
+    r.end(1, exitStatus(0));
+    EXPECT_EQ(r.result(), "8 exited 0");
+}
+
+// Each one left keeps its memory: with two of them a job is refused at once, until one has gone.
+TEST(ShaderCompile, WithTwoKilledCompilesLeftAJobIsNotStarted) {
+    ShadercRig r;
+    r.begin();
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_EQ(r.ask("shaderc"), "ok");
+        r.advance(60000);
+        r.advance(ShaderCompileModule::kKillWaitMs);
+    }
+    ASSERT_EQ(r.io.started.size(), 2u);
+    r.io.job = "id 9\npreset /a.slangp\n";
+    EXPECT_EQ(r.ask("shaderc"), "ok");
+    EXPECT_EQ(r.result(), "9 not_started 0");
+    EXPECT_EQ(r.io.started.size(), 2u);
+    r.end(0, signalled(SIGKILL));
+    r.io.job = "id 10\npreset /a.slangp\n";
+    EXPECT_EQ(r.ask("shaderc"), "ok");
+    ASSERT_EQ(r.io.started.size(), 3u);
+    r.end(2, exitStatus(0));
+    EXPECT_EQ(r.result(), "10 exited 0");
+}
+
+// The module's own system side, on the fake tree. A session that crashed left a compile running,
+// with nobody to end it after 60 s: the next session kills what is in its cgroup.
+TEST(ShaderCompile, ACompileAnEarlierSessionLeftIsKilledAtStart) {
+    Rig r;
+    ASSERT_TRUE(r.svc.write("/sys/fs/cgroup/thimsy/shaderc/cgroup.kill", ""));
+    r.start(makeShaderCompileModule());
+    ASSERT_TRUE(r.running("ShaderCompile"));
+    EXPECT_EQ(r.svc.read("/sys/fs/cgroup/thimsy/shaderc/cgroup.kill"), "1");
+}
+
+// While a killed compile still holds the first cgroup (here: a file that rmdir cannot remove), the
+// next one gets the second, with its memory limit.
+TEST(ShaderCompile, TheNextCompileKeepsItsMemoryLimitBesideAKilledOne) {
+    Rig r;
+    ASSERT_TRUE(r.svc.write("/sys/fs/cgroup/cgroup.controllers", "cpu io memory pids\n"));
+    ASSERT_TRUE(r.svc.write("/sys/fs/cgroup/thimsy/shaderc", "in use"));
+    r.start(makeShaderCompileModule());
+    ASSERT_TRUE(r.svc.write(ls::kJobFile, "id 7\npreset /a.slangp\n"));
+    EXPECT_EQ(r.ask("shaderc"), "ok");
+    ASSERT_EQ(r.svc.spawned.size(), 1u);
+    const std::string max = r.svc.read("/sys/fs/cgroup/thimsy/shaderc-2/memory.max");
+    EXPECT_TRUE(max == std::to_string(256ULL << 20) || max == std::to_string(128ULL << 20)) << max;
+    EXPECT_FALSE(r.svc.logged("watching its RSS"));
 }
 
 TEST(ShaderCompile, StopKillsTheRunningCompile) {

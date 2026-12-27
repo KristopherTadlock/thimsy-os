@@ -224,10 +224,15 @@ def expand_globs(patterns: List[str], files: List[str], excludes: Optional[List[
 
 
 def etc_installs(bp: Blueprint, files: List[str]) -> List[Tuple[str, str, str]]:
-    """(module, source path, installed path under /system/etc) for every prebuilt_etc module."""
+    """(module, source path, installed path under /system/etc) for every prebuilt_etc module.
+    A src, or an entry of srcs, that names no file is an error, as a missing file is to Soong:
+    else the image would lack the asset and the build would pass."""
     result = []
     for m in bp.of_type("prebuilt_etc"):
         sub = m.get("sub_dir") or m.get("relative_install_path") or ""
+        for src in m.strings("srcs") + ([m["src"]] if isinstance(m.get("src"), str) else []):
+            if not expand_globs([src], files):
+                raise NanoTreeError("Android.bp: %s installs %s, and there is no such file" % (m.name, src))
         if isinstance(m.get("src"), str):
             src = m["src"]
             name = m.get("filename") or os.path.basename(src)

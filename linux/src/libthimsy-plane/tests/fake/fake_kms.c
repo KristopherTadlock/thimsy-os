@@ -62,14 +62,16 @@ static const char* const kNames[P_COUNT] = {"",       "FB_ID",  "CRTC_ID",      
 typedef struct {
     fk_plane d;
     uint64_t val[P_COUNT];
-    int refuse;
+    int refuse, refuse_off;
 } plane_t;
 
 #define MAX_GAMMA 4096
+#define GAMMA_BLOB_BASE 0x40000000u /* + a CRTC's id: the blob that names the table on it */
 
 typedef struct {
     uint32_t id, w, h, vrefresh;
     int colour;          /* has CTM, GAMMA_LUT and GAMMA_LUT_SIZE */
+    int no_ctm;          /* and no CTM after all (fk_crtc_gamma_only) */
     uint32_t gamma_size;
     int has_ctm;
     uint64_t ctm[9];
@@ -109,10 +111,18 @@ typedef struct {
 } fb_t;
 
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
-/* fk_revoke_file: the revoked lease's file (s_revoked: one is set). */
-static int s_revoked;
-static dev_t s_revoked_dev;
-static ino_t s_revoked_ino;
+/* A file whose lease is gone (fk_revoke_file), by its device and inode: a lease's stand-in is a plain
+ * file. */
+typedef struct {
+    dev_t dev;
+    ino_t ino;
+    int revoked;
+    uint32_t crtc, conn; /* fk_lease_objects; 0: every one */
+} file_t;
+
+#define MAX_FILES 8
+static file_t s_files[MAX_FILES];
+static int s_nfiles;
 static char s_driver[32] = "fake";
 static plane_t s_planes[MAX_PLANES];
 static int s_nplanes;
@@ -152,10 +162,16 @@ static int64_t s_vbl_base;
 static fk_event s_events[MAX_EVENTS];
 static int s_nevents;
 static int s_strict; /* fk_strict_flips */
+static int s_refuse_vblank; /* fk_refuse_vblank */
+static uint32_t s_refuse_hz; /* fk_refuse_refresh */
+static int s_dumb_after, s_dumb_fail; /* fk_refuse_dumb */
+static int s_refuse_mods; /* fk_refuse_modifiers */
+
 /* ---- The log and the violations --------------------------------------------------------------- */
 
 static pthread_mutex_t s_log_lock = PTHREAD_MUTEX_INITIALIZER;
-static char s_log[1 << 18];
+static char s_log[1 << 20];
+static int s_log_full; /* a line did not fit: the checks would read a log with a hole */
 static size_t s_log_len;
 static char s_viol[8192];
 static size_t s_viol_len;
@@ -164,6 +180,7 @@ static int s_nviol;
 void fk_logf(const char* fmt, ...) {
     va_list ap;
     int n;
+    int full = 0;
     pthread_mutex_lock(&s_log_lock);
     if (s_log_len + 2 < sizeof(s_log)) {
         va_start(ap, fmt);
@@ -171,12 +188,20 @@ void fk_logf(const char* fmt, ...) {
         va_end(ap);
         if (n > 0) {
             s_log_len += (size_t)n;
-            if (s_log_len > sizeof(s_log) - 2) s_log_len = sizeof(s_log) - 2;
+            if (s_log_len > sizeof(s_log) - 2) {
+                s_log_len = sizeof(s_log) - 2;
+                full = 1;
+            }
             s_log[s_log_len++] = '\n';
             s_log[s_log_len] = '\0';
         }
+    } else {
+        full = 1;
     }
+    if (s_log_full) full = 0; /* said once */
+    if (full) s_log_full = 1;
     pthread_mutex_unlock(&s_log_lock);
+    if (full) fk_violation("the fake's log is full: the scenario has to clear it");
 }
 
 void fk_violation(const char* fmt, ...) {
@@ -267,9 +292,11 @@ int fk_log_count(const char* op) {
 /* ---- The device ------------------------------------------------------------------------------- */
 
 void fk_reset(const char* driver) {
-    s_revoked = 0;
     pthread_mutex_lock(&s_lock);
+    memset(s_files, 0, sizeof(s_files));
+    s_nfiles = 0;
     s_check_viewport = 0;
+    __atomic_store_n(&s_log_full, 0, __ATOMIC_RELAXED);
     snprintf(s_driver, sizeof(s_driver), "%s", driver ? driver : "fake");
     memset(s_planes, 0, sizeof(s_planes));
     memset(s_crtcs, 0, sizeof(s_crtcs));
@@ -281,6 +308,9 @@ void fk_reset(const char* driver) {
     pthread_mutex_unlock(&s_caps_lock);
     s_nevents = 0;
     s_strict = 0;
+    s_refuse_vblank = 0;
+    s_refuse_hz = 0;
+    s_dumb_after = s_dumb_fail = s_refuse_mods = 0;
     {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -299,9 +329,14 @@ void fk_reset(const char* driver) {
     fk_log_clear();
 }
 
+static plane_t* plane_by_id(uint32_t id);
+static crtc_t* crtc_by_id(uint32_t id);
+
 void fk_add_crtc(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh) {
+    int ok;
     pthread_mutex_lock(&s_lock);
-    if (s_ncrtcs < MAX_CRTCS) {
+    ok = s_ncrtcs < MAX_CRTCS && crtc_by_id(id) == NULL;
+    if (ok) {
         memset(&s_crtcs[s_ncrtcs], 0, sizeof(s_crtcs[s_ncrtcs]));
         s_crtcs[s_ncrtcs].id = id;
         s_crtcs[s_ncrtcs].w = w;
@@ -311,11 +346,14 @@ void fk_add_crtc(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh) {
         s_ncrtcs++;
     }
     pthread_mutex_unlock(&s_lock);
+    if (!ok) fk_violation("CRTC %u not added: one too many, or there already", id);
 }
 
 void fk_add_plane(const fk_plane* p) {
+    int ok;
     pthread_mutex_lock(&s_lock);
-    if (s_nplanes < MAX_PLANES) {
+    ok = s_nplanes < MAX_PLANES && plane_by_id(p->id) == NULL;
+    if (ok) {
         plane_t* pl = &s_planes[s_nplanes++];
         memset(pl, 0, sizeof(*pl));
         pl->d = *p;
@@ -325,6 +363,7 @@ void fk_add_plane(const fk_plane* p) {
         pl->val[P_ROTATION] = DRM_MODE_ROTATE_0;
     }
     pthread_mutex_unlock(&s_lock);
+    if (!ok) fk_violation("plane %u not added: one too many, or there already", p->id);
 }
 
 static plane_t* plane_by_id(uint32_t id) {
@@ -375,6 +414,14 @@ void fk_refuse_plane(uint32_t plane_id, int refuse) {
     pthread_mutex_unlock(&s_lock);
 }
 
+void fk_refuse_off(uint32_t plane_id, int refuse) {
+    plane_t* p;
+    pthread_mutex_lock(&s_lock);
+    p = plane_by_id(plane_id);
+    if (p) p->refuse_off = refuse;
+    pthread_mutex_unlock(&s_lock);
+}
+
 void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id) {
     plane_t* p;
     pthread_mutex_lock(&s_lock);
@@ -411,6 +458,31 @@ void fk_strict_flips(int on) {
     pthread_mutex_unlock(&s_lock);
 }
 
+void fk_refuse_vblank(int on) {
+    pthread_mutex_lock(&s_lock);
+    s_refuse_vblank = on;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_refuse_refresh(uint32_t vrefresh) {
+    pthread_mutex_lock(&s_lock);
+    s_refuse_hz = vrefresh;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_refuse_dumb(int after, int count) {
+    pthread_mutex_lock(&s_lock);
+    s_dumb_after = after;
+    s_dumb_fail = count;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_refuse_modifiers(int on) {
+    pthread_mutex_lock(&s_lock);
+    s_refuse_mods = on;
+    pthread_mutex_unlock(&s_lock);
+}
+
 int fk_events_queued(void) {
     int n;
     pthread_mutex_lock(&s_lock);
@@ -419,22 +491,63 @@ int fk_events_queued(void) {
     return n;
 }
 
-void fk_revoke_file(int fd) {
+/* With s_lock held: fd's entry in s_files, made when make is set; NULL for the one card. */
+static file_t* file_of(int fd, int make) {
     struct stat st;
-    s_revoked = 0;
-    if (fd < 0 || fstat(fd, &st) != 0) return;
-    s_revoked_dev = st.st_dev;
-    s_revoked_ino = st.st_ino;
-    s_revoked = 1;
+    int i;
+    if ((s_nfiles == 0 && !make) || fd < 0 || fstat(fd, &st) != 0) return NULL;
+    for (i = 0; i < s_nfiles; i++)
+        if (s_files[i].dev == st.st_dev && s_files[i].ino == st.st_ino) return &s_files[i];
+    if (!make || s_nfiles == MAX_FILES) return NULL;
+    memset(&s_files[s_nfiles], 0, sizeof(s_files[0]));
+    s_files[s_nfiles].dev = st.st_dev;
+    s_files[s_nfiles].ino = st.st_ino;
+    return &s_files[s_nfiles++];
 }
 
-/* fd names the revoked lease's file: the call fails as a revoked lessee's does. */
+void fk_revoke_file(int fd) {
+    file_t* f;
+    pthread_mutex_lock(&s_lock);
+    f = file_of(fd, 1);
+    if (f != NULL) f->revoked = 1;
+    pthread_mutex_unlock(&s_lock);
+    if (f == NULL) fk_violation("fk_revoke_file: descriptor %d is not open, or one too many", fd);
+}
+
+void fk_lease_objects(int fd, uint32_t crtc_id, uint32_t connector_id) {
+    file_t* f;
+    pthread_mutex_lock(&s_lock);
+    f = file_of(fd, 1);
+    if (f != NULL) {
+        f->crtc = crtc_id;
+        f->conn = connector_id;
+    }
+    pthread_mutex_unlock(&s_lock);
+    if (f == NULL) fk_violation("fk_lease_objects: descriptor %d is not open, or one too many", fd);
+}
+
+/* fd's lease does not hold this CRTC, or (conn not 0) this connector. */
+static int unleased(int fd, uint32_t crtc, uint32_t conn, const char* op) {
+    file_t* f;
+    int r;
+    pthread_mutex_lock(&s_lock);
+    f = file_of(fd, 0);
+    r = f != NULL && f->crtc != 0 && (f->crtc != crtc || (conn != 0 && f->conn != conn));
+    pthread_mutex_unlock(&s_lock);
+    if (r) fk_logf("unleased %s", op);
+    return r;
+}
+
+/* fd names a revoked lease's file: the call fails as a revoked lessee's does. */
 static int revoked(int fd, const char* op) {
-    struct stat st;
-    if (!s_revoked || fd < 0 || fstat(fd, &st) != 0) return 0;
-    if (st.st_dev != s_revoked_dev || st.st_ino != s_revoked_ino) return 0;
-    fk_logf("revoked %s", op);
-    return 1;
+    file_t* f;
+    int r;
+    pthread_mutex_lock(&s_lock);
+    f = file_of(fd, 0);
+    r = f != NULL && f->revoked;
+    pthread_mutex_unlock(&s_lock);
+    if (r) fk_logf("revoked %s", op);
+    return r;
 }
 
 void fk_check_viewport(int on) {
@@ -571,8 +684,10 @@ static conn_t* conn_by_id(uint32_t id) {
 }
 
 void fk_add_connector(uint32_t id, uint32_t type, uint32_t type_id, int connected) {
+    int ok;
     pthread_mutex_lock(&s_lock);
-    if (s_nconns < MAX_CONNS) {
+    ok = s_nconns < MAX_CONNS && conn_by_id(id) == NULL;
+    if (ok) {
         conn_t* c = &s_conns[s_nconns++];
         memset(c, 0, sizeof(*c));
         c->id = id;
@@ -581,13 +696,16 @@ void fk_add_connector(uint32_t id, uint32_t type, uint32_t type_id, int connecte
         c->connected = connected;
     }
     pthread_mutex_unlock(&s_lock);
+    if (!ok) fk_violation("connector %u not added: one too many, or there already", id);
 }
 
 void fk_add_connector_mode(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh, int preferred) {
     conn_t* c;
+    int ok;
     pthread_mutex_lock(&s_lock);
     c = conn_by_id(id);
-    if (c != NULL && c->nmodes < MAX_CONN_MODES) {
+    ok = c != NULL && c->nmodes < MAX_CONN_MODES;
+    if (ok) {
         drmModeModeInfo* m = &c->modes[c->nmodes++];
         memset(m, 0, sizeof(*m));
         m->hdisplay = (uint16_t)w;
@@ -604,6 +722,18 @@ void fk_add_connector_mode(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefres
         m->type = DRM_MODE_TYPE_DRIVER | (preferred ? DRM_MODE_TYPE_PREFERRED : 0);
         snprintf(m->name, sizeof(m->name), "%ux%u", w, h);
     }
+    pthread_mutex_unlock(&s_lock);
+    if (!ok) fk_violation("mode %ux%u not added: no connector %u, or one too many", w, h, id);
+}
+
+void fk_drop_connector_mode(uint32_t id, uint32_t w, uint32_t h) {
+    conn_t* c;
+    int i, kept = 0;
+    pthread_mutex_lock(&s_lock);
+    c = conn_by_id(id);
+    for (i = 0; c != NULL && i < c->nmodes; i++)
+        if (c->modes[i].hdisplay != w || c->modes[i].vdisplay != h) c->modes[kept++] = c->modes[i];
+    if (c != NULL) c->nmodes = kept;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -636,7 +766,14 @@ void fk_crtc_colour(uint32_t crtc_id, uint32_t gamma_size) {
     pthread_mutex_unlock(&s_lock);
 }
 
-static crtc_t* crtc_by_id(uint32_t id);
+void fk_crtc_gamma_only(uint32_t crtc_id, uint32_t gamma_size) {
+    crtc_t* c;
+    fk_crtc_colour(crtc_id, gamma_size);
+    pthread_mutex_lock(&s_lock);
+    c = crtc_by_id(crtc_id);
+    if (c != NULL) c->no_ctm = 1;
+    pthread_mutex_unlock(&s_lock);
+}
 
 int fk_crtc_ctm(uint32_t crtc_id, uint64_t m[9]) {
     crtc_t* c;
@@ -691,7 +828,7 @@ static ublob_t* blob_by_id(uint64_t id) {
 /* With s_lock held: whether a CRTC takes prop = v (flags: the commit's; 0 for a property set). */
 static int crtc_item_ok(const crtc_t* c, uint32_t prop, uint64_t v, uint32_t flags) {
     const ublob_t* b = v != 0 ? blob_by_id(v) : NULL;
-    if (prop == FK_PROP_CTM) return c->colour && (v == 0 || (b != NULL && b->len == sizeof(uint64_t) * 9u));
+    if (prop == FK_PROP_CTM) return c->colour && !c->no_ctm && (v == 0 || (b != NULL && b->len == sizeof(uint64_t) * 9u));
     if (prop == FK_PROP_GAMMA_LUT) {
         if (!c->colour) return 0;
         if (v == 0) return 1;
@@ -703,6 +840,7 @@ static int crtc_item_ok(const crtc_t* c, uint32_t prop, uint64_t v, uint32_t fla
         if (v == 0) return (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) != 0;
         if (b == NULL || b->len != sizeof(m)) return 0;
         memcpy(&m, b->data, sizeof(m));
+        if (s_refuse_hz != 0 && m.vrefresh == s_refuse_hz) return 0;
         /* A change of mode needs ALLOW_MODESET (drm_atomic_helper_check_modeset). */
         if ((m.hdisplay != c->w || m.vdisplay != c->h || m.vrefresh != c->vrefresh) &&
             !(flags & DRM_MODE_ATOMIC_ALLOW_MODESET))
@@ -710,7 +848,7 @@ static int crtc_item_ok(const crtc_t* c, uint32_t prop, uint64_t v, uint32_t fla
         return 1;
     }
     if (prop == FK_PROP_OUT_FENCE_PTR) return (flags & DRM_MODE_ATOMIC_TEST_ONLY) == 0; /* no fence for a test */
-    return prop == FK_PROP_ACTIVE;
+    return prop == FK_PROP_ACTIVE && v <= 1;
 }
 
 /* With s_lock held, after crtc_item_ok. */
@@ -824,7 +962,7 @@ static void queue_event(int vblank, int64_t due, unsigned seq, uint32_t crtc, vo
 static int latch(crtc_t* c, int ci, int nonblock) {
     int64_t t = now_ns();
     if (c == NULL || !s_strict) return 0;
-    if (c->latch_ns > t) {
+    while (c->latch_ns > t) { /* again after the wait: another commit may have gone in meanwhile */
         if (nonblock) return -EBUSY;
         pthread_mutex_unlock(&s_lock);
         sleep_until(c->latch_ns);
@@ -885,9 +1023,21 @@ int drmIoctl(int fd, unsigned long request, void* arg) {
     (void)fd;
     if (request == DRM_IOCTL_MODE_CREATE_DUMB) {
         struct drm_mode_create_dumb* cd = (struct drm_mode_create_dumb*)arg;
+        int refused = 0;
         pthread_mutex_lock(&s_lock);
-        cd->handle = new_handle();
+        if (s_dumb_after > 0) {
+            s_dumb_after--;
+        } else if (s_dumb_fail > 0) {
+            s_dumb_fail--;
+            refused = 1;
+        }
+        cd->handle = refused ? 0 : new_handle();
         pthread_mutex_unlock(&s_lock);
+        if (refused) {
+            fk_logf("no-dumb %ux%u", cd->width, cd->height);
+            errno = ENOMEM;
+            return -1;
+        }
         if (cd->handle == 0) return -1;
         cd->pitch = cd->width * ((cd->bpp + 7) / 8);
         cd->size = (uint64_t)cd->pitch * cd->height;
@@ -927,6 +1077,7 @@ int drmHandleEvent(int fd, drmEventContextPtr evctx) {
     return 0;
 }
 
+/* As libdrm's: -1 with errno, unlike the drmMode calls' -errno. */
 int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
     if (capability == DRM_CLIENT_CAP_UNIVERSAL_PLANES) {
         pthread_mutex_lock(&s_caps_lock);
@@ -941,7 +1092,8 @@ int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
         prctl(PR_GET_NAME, comm, 0, 0, 0);
         if (comm[0] == 'X') { /* drm_ioctl.c refuses it to such a process (old X servers) */
             fk_logf("cap atomic refused");
-            return -EOPNOTSUPP;
+            errno = EOPNOTSUPP;
+            return -1;
         }
         pthread_mutex_lock(&s_caps_lock);
         caps_of(fd)->atomic = value != 0;
@@ -991,13 +1143,15 @@ int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int* prime_fd) {
     pthread_mutex_unlock(&s_lock);
     if (!open_) {
         fk_violation("exported GEM handle %u, which is not open", handle);
-        return -ENOENT;
+        errno = ENOENT;
+        return -1;
     }
     mfd = memfd_create("fk-dmabuf", MFD_CLOEXEC);
-    if (mfd < 0) return -errno;
+    if (mfd < 0) return -1;
     if (ftruncate(mfd, 4096) != 0) {
         close(mfd);
-        return -EIO;
+        errno = EIO;
+        return -1;
     }
     *prime_fd = mfd;
     return 0;
@@ -1005,12 +1159,17 @@ int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int* prime_fd) {
 
 int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t* handle) {
     (void)fd;
-    if (prime_fd < 0) return -EBADF;
+    if (prime_fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
     pthread_mutex_lock(&s_lock);
     *handle = new_handle();
     pthread_mutex_unlock(&s_lock);
     fk_logf("import handle=%u", *handle);
-    return *handle ? 0 : -ENOMEM;
+    if (*handle != 0) return 0;
+    errno = ENOMEM;
+    return -1;
 }
 
 int drmWaitVBlank(int fd, drmVBlankPtr vbl) {
@@ -1018,13 +1177,28 @@ int drmWaitVBlank(int fd, drmVBlankPtr vbl) {
     const int ci = (type & DRM_VBLANK_SECONDARY) ? 1 : (int)((type & DRM_VBLANK_HIGH_CRTC_MASK) >> DRM_VBLANK_HIGH_CRTC_SHIFT);
     int64_t cur, target, due;
     uint32_t crtc;
-    (void)fd;
+    if (revoked(fd, "vblank")) {
+        errno = EINVAL;
+        return -1;
+    }
     pthread_mutex_lock(&s_lock);
+    if (ci >= s_ncrtcs) {
+        pthread_mutex_unlock(&s_lock);
+        fk_logf("vblank refused: no CRTC %d", ci);
+        errno = EINVAL;
+        return -1;
+    }
+    if (s_refuse_vblank) {
+        pthread_mutex_unlock(&s_lock);
+        fk_logf("no-vblank type=0x%x", type);
+        errno = EINVAL;
+        return -1;
+    }
     cur = vbl_at(ci, now_ns());
     target = (type & DRM_VBLANK_RELATIVE) ? cur + (int64_t)vbl->request.sequence : (int64_t)vbl->request.sequence;
     if (target <= cur) target = cur + 1;
     due = s_vbl_base + target * period_of(ci);
-    crtc = ci >= 0 && ci < s_ncrtcs ? s_crtcs[ci].id : 0;
+    crtc = s_crtcs[ci].id;
     if (type & DRM_VBLANK_EVENT) {
         queue_event(1, due, (unsigned)target, crtc, (void*)(uintptr_t)vbl->request.signal);
         pthread_mutex_unlock(&s_lock);
@@ -1045,8 +1219,8 @@ int drmWaitVBlank(int fd, drmVBlankPtr vbl) {
 
 drmModeResPtr drmModeGetResources(int fd) {
     drmModeResPtr r = (drmModeResPtr)calloc(1, sizeof(*r));
+    const file_t* f;
     int i;
-    (void)fd;
     if (r == NULL) return NULL;
     pthread_mutex_lock(&s_lock);
     r->count_crtcs = s_ncrtcs;
@@ -1054,6 +1228,12 @@ drmModeResPtr drmModeGetResources(int fd) {
     for (i = 0; i < s_ncrtcs && r->crtcs; i++) r->crtcs[i] = s_crtcs[i].id;
     r->connectors = (uint32_t*)calloc((size_t)(s_nconns ? s_nconns : 1), sizeof(uint32_t));
     for (i = 0; i < s_nconns && r->connectors; i++) r->connectors[r->count_connectors++] = s_conns[i].id;
+    f = file_of(fd, 0);
+    if (f != NULL && f->crtc != 0 && r->crtcs && r->connectors && s_ncrtcs > 0 && s_nconns > 0) {
+        r->count_crtcs = r->count_connectors = 1;
+        r->crtcs[0] = f->crtc;
+        r->connectors[0] = f->conn;
+    }
     pthread_mutex_unlock(&s_lock);
     return r;
 }
@@ -1078,7 +1258,10 @@ static drmModeConnectorPtr get_connector(uint32_t id, int probe) {
             if (c->modes != NULL && k->nmodes) memcpy(c->modes, k->modes, sizeof(drmModeModeInfo) * (size_t)k->nmodes);
         }
         c->encoders = (uint32_t*)calloc(1, sizeof(uint32_t));
-        c->count_encoders = 0;
+        if (c->encoders != NULL) {
+            c->encoders[0] = c->encoder_id = k->id + 1000u;
+            c->count_encoders = 1;
+        }
     }
     pthread_mutex_unlock(&s_lock);
     if (c != NULL) fk_logf("%s id=%u", probe ? "getconnector" : "getconnector-current", id);
@@ -1148,7 +1331,6 @@ void drmModeFreeCrtc(drmModeCrtcPtr c) { free(c); }
 drmModePlaneResPtr drmModeGetPlaneResources(int fd) {
     drmModePlaneResPtr r = (drmModePlaneResPtr)calloc(1, sizeof(*r));
     int i;
-    (void)fd;
     if (r == NULL) return NULL;
     pthread_mutex_lock(&s_lock);
     r->planes = (uint32_t*)calloc((size_t)(s_nplanes ? s_nplanes : 1), sizeof(uint32_t));
@@ -1167,7 +1349,6 @@ void drmModeFreePlaneResources(drmModePlaneResPtr r) {
 drmModePlanePtr drmModeGetPlane(int fd, uint32_t plane_id) {
     drmModePlanePtr pl;
     plane_t* p;
-    (void)fd;
     pthread_mutex_lock(&s_lock);
     p = plane_by_id(plane_id);
     if (p == NULL || (p->d.type != 0 && !cap_universal(fd))) {
@@ -1205,8 +1386,7 @@ void fk_in_fence(int on) { s_in_fence = on; }
 drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id, uint32_t object_type) {
     drmModeObjectPropertiesPtr o = (drmModeObjectPropertiesPtr)calloc(1, sizeof(*o));
     plane_t* p;
-    int k, slot;
-    (void)fd;
+    int k, slot, known;
     if (o == NULL) return NULL;
     o->props = (uint32_t*)calloc(P_COUNT + 1, sizeof(uint32_t));
     o->prop_values = (uint64_t*)calloc(P_COUNT + 1, sizeof(uint64_t));
@@ -1215,6 +1395,7 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
         crtc_t* c;
         pthread_mutex_lock(&s_lock);
         c = crtc_by_id(object_id);
+        known = c != NULL;
         if (c != NULL && cap_atomic(fd)) { /* DRM_MODE_PROP_ATOMIC: atomic clients only */
             o->props[o->count_props] = FK_PROP_MODE_ID;
             o->prop_values[o->count_props++] = 0;
@@ -1222,17 +1403,21 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
             o->prop_values[o->count_props++] = 1;
         }
         if (c != NULL && c->colour) {
-            o->props[o->count_props] = FK_PROP_CTM;
-            o->prop_values[o->count_props++] = 0;
+            if (!c->no_ctm) {
+                o->props[o->count_props] = FK_PROP_CTM;
+                o->prop_values[o->count_props++] = 0;
+            }
             o->props[o->count_props] = FK_PROP_GAMMA_LUT;
-            o->prop_values[o->count_props++] = 0;
+            o->prop_values[o->count_props++] = c->gamma_n > 0 ? GAMMA_BLOB_BASE + c->id : 0;
             if (c->gamma_size) {
                 o->props[o->count_props] = FK_PROP_GAMMA_LUT_SIZE;
                 o->prop_values[o->count_props++] = c->gamma_size;
             }
         }
         pthread_mutex_unlock(&s_lock);
-        return o;
+        if (known) return o;
+        drmModeFreeObjectProperties(o); /* the kernel knows no such object */
+        return NULL;
     }
     if (object_type == DRM_MODE_OBJECT_CONNECTOR && cap_atomic(fd)) {
         o->props[o->count_props++] = P_CRTC_ID; /* the same property as a plane's, as in the kernel */
@@ -1241,6 +1426,7 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
     if (object_type != DRM_MODE_OBJECT_PLANE) return o;
     pthread_mutex_lock(&s_lock);
     p = plane_by_id(object_id);
+    known = p != NULL;
     if (p) {
         slot = (int)(p - s_planes);
         for (k = 1; k < P_COUNT; k++) {
@@ -1265,7 +1451,9 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
         }
     }
     pthread_mutex_unlock(&s_lock);
-    return o;
+    if (known) return o;
+    drmModeFreeObjectProperties(o);
+    return NULL;
 }
 
 void drmModeFreeObjectProperties(drmModeObjectPropertiesPtr o) {
@@ -1390,6 +1578,28 @@ drmModePropertyBlobPtr drmModeGetPropertyBlob(int fd, uint32_t blob_id) {
     pthread_mutex_lock(&s_lock);
     {
         const ublob_t* u = blob_by_id(blob_id);
+        const crtc_t* c = blob_id >= GAMMA_BLOB_BASE ? crtc_by_id(blob_id - GAMMA_BLOB_BASE) : NULL;
+        if (c != NULL && c->gamma_n > 0) { /* the CRTC's own reference to its table */
+            struct drm_color_lut* e = (struct drm_color_lut*)calloc((size_t)c->gamma_n, sizeof(*e));
+            uint32_t i;
+            b = (drmModePropertyBlobPtr)calloc(1, sizeof(*b));
+            if (b == NULL || e == NULL) {
+                free(b);
+                free(e);
+                pthread_mutex_unlock(&s_lock);
+                return NULL;
+            }
+            for (i = 0; i < (uint32_t)c->gamma_n; i++) {
+                e[i].red = c->gamma[i * 3u];
+                e[i].green = c->gamma[i * 3u + 1];
+                e[i].blue = c->gamma[i * 3u + 2];
+            }
+            b->id = blob_id;
+            b->length = (uint32_t)(sizeof(*e) * (size_t)c->gamma_n);
+            b->data = e;
+            pthread_mutex_unlock(&s_lock);
+            return b;
+        }
         if (u != NULL) { /* one drmModeCreatePropertyBlob made */
             b = (drmModePropertyBlobPtr)calloc(1, sizeof(*b));
             data = (unsigned char*)malloc(u->len ? u->len : 1);
@@ -1407,7 +1617,7 @@ drmModePropertyBlobPtr drmModeGetPropertyBlob(int fd, uint32_t blob_id) {
             return b;
         }
     }
-    if (blob_id >= BLOB_BASE && (int)(blob_id - BLOB_BASE) < s_nplanes) p = &s_planes[blob_id - BLOB_BASE];
+    if (blob_id >= BLOB_BASE && blob_id - BLOB_BASE < (uint32_t)s_nplanes) p = &s_planes[blob_id - BLOB_BASE];
     if (p == NULL) {
         pthread_mutex_unlock(&s_lock);
         return NULL;
@@ -1461,7 +1671,10 @@ int drmModeCreatePropertyBlob(int fd, const void* data, size_t size, uint32_t* i
     for (i = 0; i < MAX_BLOBS; i++) {
         if (s_blobs[i].live) continue;
         s_blobs[i].data = (unsigned char*)malloc(size);
-        if (s_blobs[i].data == NULL) break;
+        if (s_blobs[i].data == NULL) {
+            pthread_mutex_unlock(&s_lock);
+            return -ENOMEM;
+        }
         memcpy(s_blobs[i].data, data, size);
         s_blobs[i].len = (uint32_t)size;
         s_blobs[i].live = 1;
@@ -1495,7 +1708,7 @@ int drmModeDestroyPropertyBlob(int fd, uint32_t id) {
 int drmModeObjectSetProperty(int fd, uint32_t object_id, uint32_t object_type, uint32_t property_id, uint64_t value) {
     crtc_t* c;
     int ok = 0;
-    (void)fd;
+    if (revoked(fd, "setprop")) return -ENOENT;
     pthread_mutex_lock(&s_lock);
     c = object_type == DRM_MODE_OBJECT_CRTC ? crtc_by_id(object_id) : NULL;
     /* A legacy property set is a blocking commit of that one property: never a mode change. */
@@ -1515,6 +1728,14 @@ int drmModeObjectSetProperty(int fd, uint32_t object_id, uint32_t object_type, u
 
 /* ---- Framebuffers ----------------------------------------------------------------------------- */
 
+/* With s_lock held: a plane still shows fb. */
+static int fb_shown(uint32_t fb) {
+    int i;
+    for (i = 0; i < s_nplanes; i++)
+        if (s_planes[i].val[P_FB_ID] == fb) return 1;
+    return 0;
+}
+
 static int add_fb(uint32_t w, uint32_t h, uint32_t format, uint32_t handle, uint32_t pitch, uint64_t mod,
                   uint32_t* id) {
     int i;
@@ -1525,7 +1746,7 @@ static int add_fb(uint32_t w, uint32_t h, uint32_t format, uint32_t handle, uint
         return -EINVAL;
     }
     for (i = 0; i < MAX_FBS; i++) {
-        if (s_fbs[i].live) continue;
+        if (s_fbs[i].live || fb_shown(FB_BASE + (uint32_t)i)) continue; /* a closed one lives on while shown */
         s_fbs[i].live = 1;
         s_fbs[i].w = w;
         s_fbs[i].h = h;
@@ -1561,13 +1782,18 @@ int drmModeAddFB2(int fd, uint32_t width, uint32_t height, uint32_t pixel_format
 int drmModeAddFB2WithModifiers(int fd, uint32_t width, uint32_t height, uint32_t pixel_format,
                                const uint32_t bo_handles[4], const uint32_t pitches[4], const uint32_t offsets[4],
                                const uint64_t modifier[4], uint32_t* buf_id, uint32_t flags) {
+    int refused;
     (void)fd;
     (void)offsets;
+    pthread_mutex_lock(&s_lock);
+    refused = s_refuse_mods && (flags & DRM_MODE_FB_MODIFIERS) && modifier[0] != DRM_FORMAT_MOD_LINEAR;
+    pthread_mutex_unlock(&s_lock);
+    if (refused) return -EINVAL;
     return add_fb(width, height, pixel_format, bo_handles[0], pitches[0],
                   (flags & DRM_MODE_FB_MODIFIERS) ? modifier[0] : DRM_FORMAT_MOD_LINEAR, buf_id);
 }
 
-static int rm_fb(uint32_t id, const char* op) {
+static int rm_fb(uint32_t id, const char* op, int off_planes) {
     int i;
     pthread_mutex_lock(&s_lock);
     if (!fb_live(id)) {
@@ -1576,7 +1802,7 @@ static int rm_fb(uint32_t id, const char* op) {
         return -ENOENT;
     }
     s_fbs[id - FB_BASE].live = 0;
-    for (i = 0; i < s_nplanes; i++) {
+    for (i = 0; i < s_nplanes && off_planes; i++) {
         if (s_planes[i].val[P_FB_ID] == id) { /* removing a shown framebuffer disables its plane */
             s_planes[i].val[P_FB_ID] = 0;
             s_planes[i].val[P_CRTC_ID] = 0;
@@ -1589,12 +1815,12 @@ static int rm_fb(uint32_t id, const char* op) {
 
 int drmModeRmFB(int fd, uint32_t buffer_id) {
     (void)fd;
-    return rm_fb(buffer_id, "rmfb");
+    return rm_fb(buffer_id, "rmfb", 1);
 }
 
 int drmModeCloseFB(int fd, uint32_t buffer_id) {
     (void)fd;
-    return rm_fb(buffer_id, "closefb");
+    return rm_fb(buffer_id, "closefb", 0); /* the planes keep what they show (drm_mode_closefb_ioctl) */
 }
 
 drmModeFB2Ptr drmModeGetFB2(int fd, uint32_t fb_id) {
@@ -1722,6 +1948,29 @@ static int prop_slot(uint32_t id) {
     return -1;
 }
 
+/* With s_lock held: whether plane p takes property id = v, as the kernel checks a commit's items: the
+ * plane has the property, and the value is in its range. */
+static int plane_item_ok(const plane_t* p, uint32_t id, uint64_t v) {
+    const int slot = prop_slot(id);
+    switch (slot) {
+        case P_FB_ID: return v == 0 ? !p->refuse_off : fb_live((uint32_t)v) && !p->refuse;
+        case P_CRTC_ID: {
+            const int ci = crtc_index((uint32_t)v);
+            return v == 0 || (ci >= 0 && (p->d.possible_crtcs & (1u << ci)) != 0);
+        }
+        case P_ZPOS:
+            if (p->d.zpos == 0 || id != P_ZPOS_BASE + (uint32_t)(p - s_planes)) return 0;
+            if (p->d.zpos == 2) return v == p->d.zpos_value; /* immutable */
+            return v >= p->d.zpos_min && v <= p->d.zpos_max;
+        case P_ALPHA: return p->d.alpha && v <= 0xffff;
+        case P_BLEND: return p->d.blend && v <= 2;
+        case P_ROTATION: /* a bitmask of what the plane has, with one angle in it */
+            if (p->d.rotations == 0 || id != P_ROTATION_BASE + (uint32_t)(p - s_planes)) return 0;
+            return (v & DRM_MODE_ROTATE_MASK) != 0 && (v & ~(uint64_t)p->d.rotations) == 0;
+        default: return slot > 0 || (id == FK_PROP_IN_FENCE_FD && s_in_fence); /* the rectangle; nothing else */
+    }
+}
+
 /* With s_lock held: a strict plane's state after a commit (fake.h), as a driver's atomic_check takes it. */
 static int strict_ok(const fk_plane* d, const uint64_t v[P_COUNT]) {
     const uint32_t rot = (uint32_t)v[P_ROTATION] & 0xfu;
@@ -1770,22 +2019,20 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, v
     for (i = 0; i < n && len + 64 < sizeof(text); i++)
         len += (size_t)snprintf(text + len, sizeof(text) - len, " %u.%s=%llu", items[i].obj, prop_name(items[i].prop),
                                 (unsigned long long)items[i].value);
+    pthread_mutex_lock(&s_lock); /* the line and the state it says change together */
     fk_logf("%s flags=0x%x ud=%p%s", test ? "test" : "atomic", flags, user_data, text);
-    pthread_mutex_lock(&s_lock);
     if (!cap_atomic(fd)) bad = 1;
     if (test && (flags & DRM_MODE_PAGE_FLIP_EVENT)) bad = 1; /* the kernel refuses an event with TEST_ONLY */
     for (i = 0; i < n && !bad; i++) {
-        plane_t* p = plane_by_id(items[i].obj);
-        const int slot = prop_slot(items[i].prop);
-        crtc_t* c = crtc_by_id(items[i].obj);
+        const plane_t* p = plane_by_id(items[i].obj);
+        const crtc_t* c = crtc_by_id(items[i].obj);
         if (c != NULL) { /* a CRTC's property: colour, mode, active */
             if (!crtc_item_ok(c, items[i].prop, items[i].value, flags)) bad = 1;
-            continue;
+        } else if (conn_by_id(items[i].obj) != NULL) {
+            if (items[i].prop != FK_PROP_CRTC_ID) bad = 1;
+        } else if (p == NULL || !plane_item_ok(p, items[i].prop, items[i].value)) {
+            bad = 1;
         }
-        if (p == NULL || slot < 0) continue;
-        if (slot == P_FB_ID && items[i].value != 0 && !fb_live((uint32_t)items[i].value)) bad = 1;
-        if (slot == P_FB_ID && items[i].value != 0 && p->refuse) bad = 1;
-        if (slot == P_ZPOS && p->d.zpos == 2 && items[i].value != p->d.zpos_value) bad = 1; /* immutable */
     }
     for (j = 0; j < s_nplanes && !bad; j++) {
         uint64_t v[P_COUNT];
@@ -1844,9 +2091,9 @@ int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, vo
     plane_t* p;
     crtc_t* c;
     int ok, busy = 0;
-    if (revoked(fd, "flip")) return -ENOENT;
-    fk_logf("flip crtc=%u fb=%u flags=0x%x ud=%p", crtc_id, fb_id, flags, user_data);
+    if (revoked(fd, "flip") || unleased(fd, crtc_id, 0, "flip")) return -ENOENT;
     pthread_mutex_lock(&s_lock);
+    fk_logf("flip crtc=%u fb=%u flags=0x%x ud=%p", crtc_id, fb_id, flags, user_data);
     p = primary_of(crtc_id);
     c = crtc_by_id(crtc_id);
     ok = p != NULL && fb_live(fb_id);
@@ -1876,19 +2123,19 @@ int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uin
     plane_t* p;
     crtc_t* c;
     int ok;
-    (void)connectors;
-    (void)count;
-    if (revoked(fd, "setcrtc")) return -ENOENT;
+    if (revoked(fd, "setcrtc") || unleased(fd, crtc_id, connectors != NULL && count > 0 ? connectors[0] : 0, "setcrtc"))
+        return -ENOENT;
+    pthread_mutex_lock(&s_lock);
     if (y)
         fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u y=%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0,
                 mode ? mode->vdisplay : 0, mode ? mode->vrefresh : 0, y);
     else
         fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0,
                 mode ? mode->vdisplay : 0, mode ? mode->vrefresh : 0);
-    pthread_mutex_lock(&s_lock);
     c = crtc_by_id(crtc_id);
     p = primary_of(crtc_id);
     ok = c != NULL && p != NULL && (buffer_id == 0 || fb_live(buffer_id));
+    if (mode && s_refuse_hz != 0 && mode->vrefresh == s_refuse_hz) ok = 0;
     /* The kernel refuses a viewport that runs off the buffer (drm_crtc_check_viewport). */
     if (ok && s_check_viewport && buffer_id && mode) {
         const fb_t* f = &s_fbs[buffer_id - FB_BASE];
@@ -1915,21 +2162,26 @@ int drmModeSetPlane(int fd, uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id,
                     uint32_t src_h) {
     plane_t* p;
     int ok;
-    (void)fd;
     (void)flags;
-    (void)crtc_x;
-    (void)crtc_y;
-    (void)src_x;
-    (void)src_y;
+    if (revoked(fd, "setplane")) return -ENOENT;
+    pthread_mutex_lock(&s_lock);
     fk_logf("setplane plane=%u crtc=%u fb=%u %ux%u src=%ux%u", plane_id, crtc_id, fb_id, crtc_w, crtc_h, src_w >> 16,
             src_h >> 16);
-    pthread_mutex_lock(&s_lock);
     p = plane_by_id(plane_id);
     /* Without the universal-planes cap a cursor or primary plane cannot be named (2A.4 b). */
-    ok = p != NULL && (p->d.type == 0 || cap_universal(fd)) && (fb_id == 0 || fb_live(fb_id)) && !(fb_id && p->refuse);
+    ok = p != NULL && (p->d.type == 0 || cap_universal(fd)) && (fb_id == 0 || fb_live(fb_id)) &&
+         !(fb_id ? p->refuse : p->refuse_off);
     if (ok) {
         p->val[P_FB_ID] = fb_id;
         p->val[P_CRTC_ID] = fb_id ? crtc_id : 0;
+        p->val[P_SRC_X] = src_x;
+        p->val[P_SRC_Y] = src_y;
+        p->val[P_SRC_W] = src_w;
+        p->val[P_SRC_H] = src_h;
+        p->val[P_CRTC_X] = (uint64_t)(int64_t)crtc_x;
+        p->val[P_CRTC_Y] = (uint64_t)(int64_t)crtc_y;
+        p->val[P_CRTC_W] = crtc_w;
+        p->val[P_CRTC_H] = crtc_h;
     }
     pthread_mutex_unlock(&s_lock);
     return ok ? 0 : -EINVAL;

@@ -176,11 +176,12 @@ def other_entry(text):
 
 def dt_table(blobs, ids, short=48, tail=b""):
     """A dt_table image of BLOBS (back to back after the entry table), whose header's total size is
-    SHORT bytes less than where the entries end, as the RG Cube's is."""
+    SHORT bytes less than where the entries end, as the RG Cube's is. Each entry has a revision and custom
+    words of its own, which no patch may change."""
     pos = 32 + 32 * len(blobs)
     entries = b""
-    for blob, board in zip(blobs, ids):
-        entries += struct.pack(">8I", len(blob), pos, board, 0, 0, 0, 0, 0)
+    for k, (blob, board) in enumerate(zip(blobs, ids)):
+        entries += struct.pack(">8I", len(blob), pos, board, 0x100 + k, *[0x10 * k + i for i in range(1, 5)])
         pos += len(blob)
     header = struct.pack(">8I", 0xD7B7AB1E, pos - short, 32, 32, len(blobs), 32, 2048, 0)
     return header + entries + b"".join(blobs) + tail

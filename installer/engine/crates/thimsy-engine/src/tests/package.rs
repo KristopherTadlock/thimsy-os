@@ -66,6 +66,8 @@ fn refused_tampered(
     assert!(h.contains(hint), "{name}: hint {h:?}");
     assert!(format!("{err:#}").contains(msg), "{name}: {err:#}");
     nothing_downloaded(&ws);
+    let picked = fx.dir.path().join(format!("{name}.tar"));
+    assert!(picked.exists(), "{name}: the user's file is gone");
 }
 
 fn without(m: &Value, keys: &[&str]) -> Value {
@@ -453,6 +455,82 @@ fn a_damaged_download_is_refused_and_downloaded_again_next_time() {
         "{err}"
     );
     assert!(!ws2.join("cache").join(PACKAGE).exists());
+}
+
+/// A downloaded package that needs a newer installer stays in the cache: the
+/// user is told to get the latest installer, and that one finds it there.
+/// Until then, trying again doesn't download it again.
+#[test]
+fn a_download_for_a_newer_installer_is_kept() {
+    let fx = fixture(None);
+    for (name, key, value) in [
+        ("min", "min_installer", json!("0.1.0-test999")),
+        ("format", "format", json!(2)),
+    ] {
+        let newer = with(&fx.manifest, key, value);
+        write_package(fx.dir.path(), &newer, &fx.package, &[]);
+        let bytes = std::fs::read(&fx.package).unwrap();
+        let ws = fx.dir.path().join(format!("ws-{name}"));
+        let cached = ws.join("cache").join(PACKAGE);
+        // The second try has no server to download from.
+        for server in [true, false] {
+            if !server {
+                std::fs::remove_file(&fx.package).unwrap();
+            }
+            let (rep, _) = quiet();
+            let err = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap_err();
+            let (code, hint) = crate::error::code_of(&err);
+            assert_eq!(code, Code::BadPackage, "{name}: {err:#}");
+            assert!(hint.unwrap().contains("needs a newer Thimsy Installer"));
+            assert!(std::fs::read(&cached).unwrap() == bytes, "{name}");
+            assert!(!ws.join("cache/fw.7z.001").exists(), "{name}");
+        }
+    }
+}
+
+/// What `dev pack` makes of the official firmware and a Thimsy image, the
+/// installer accepts and builds into that same image.
+#[test]
+fn a_package_made_by_dev_pack_builds_the_image_it_was_made_from() {
+    let fx = good_fixture();
+    let d = fx.dir.path();
+    let (rep, _) = quiet();
+    let reference = job::build(&fx.catalog, &opts(&d.join("ws-ref"), false), &rep).unwrap();
+    let source = d.join("stock.pac");
+    std::fs::write(&source, &fx.src_pac).unwrap();
+    let out = d.join("package");
+    let target = crate::pack::Target {
+        device: "testdev".into(),
+        profile: "heavy".into(),
+        release: "Thimsy Packed".into(),
+    };
+    crate::pack::make(
+        &source,
+        &reference.image,
+        &out,
+        "testdev",
+        "packed-system",
+        &target,
+        &rep,
+    )
+    .unwrap();
+
+    // Bundled as make-thimsy-build.sh does: the files pack.json lists.
+    let written = std::fs::read(out.join("pack.json")).unwrap();
+    let m: Value = serde_json::from_slice(&written).unwrap();
+    let mut files = vec![out.join("pack.json")];
+    for member in std::iter::once(&m["system"]).chain(m["artifacts"].as_array().unwrap()) {
+        files.push(out.join(member["file"].as_str().unwrap()));
+    }
+    let refs: Vec<&Path> = files.iter().map(|p| p.as_path()).collect();
+    let picked = d.join("packed.tar");
+    crate::bundle::write(&picked, &refs, &mut |_, _| {}).unwrap();
+
+    let mut o = opts(&d.join("ws-packed"), false);
+    o.imports = vec![picked];
+    let rec = job::build(&fx.catalog, &o, &rep).unwrap();
+    assert_eq!(rec.sha256, fx.expected_sha);
+    assert_eq!(rec.release.as_deref(), Some("Thimsy Packed"));
 }
 
 /// `dev pack` with a reference whose DTBO and DTBO_B were patched (the RG

@@ -84,6 +84,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
+#include "NanoTextDirection.h"   // textForDisplay's cache per reading direction
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
@@ -105,6 +106,12 @@ namespace android {
 
 using ui::DisplayMode;
 
+// A property's number, or def for text that is none. "nan" is told by its first letter: -ffast-math
+// folds a NaN check away.
+static float numberOr(const char* s, float def) {
+    return (*s >= '0' && *s <= '9') || *s == '.' ? (float)atof(s) : def;
+}
+
 // Alpha for the SECONDARY (bottom) panel clear. In an in-game overlay (an app is running,
 // no overlay wallpaper) the primary panel clears to a BLACK scrim baked into the alpha
 // (persist.gammaos.nano.overlay.dim, default 0.90) so SurfaceFlinger shows the live app at
@@ -118,7 +125,7 @@ static float nanoSecondaryClearAlpha(bool overlayMode, bool overlayWallpaper) {
     if (sSecDim < 0.0f) {
         char d[PROPERTY_VALUE_MAX] = {};
         property_get("persist.gammaos.nano.overlay.dim", d, "0.90");
-        sSecDim = (float)atof(d);
+        sSecDim = numberOr(d, 0.9f);
         if (sSecDim < 0.0f) sSecDim = 0.0f;
         if (sSecDim > 1.0f) sSecDim = 1.0f;
     }
@@ -165,6 +172,7 @@ static bool decodePngToRGBA(png_structp png, png_infop info,
                             bool monoWhite = true) {
     int width = png_get_image_width(png, info);
     int height = png_get_image_height(png, info);
+    if (width > 4096 || height > 4096) return false;   // 64 MB as RGBA; icons are far smaller
     png_byte colorType = png_get_color_type(png, info);
     png_byte bitDepth = png_get_bit_depth(png, info);
 
@@ -2351,10 +2359,17 @@ void NanoMenu::renderNds() {
         // Fill the hinge gap with the SAME background the bottom screen uses (the light DSi field,
         // or the custom wallpaper) so the two screens read as one continuous surface rather than the
         // wave showing through. Skipped in an in-game scrim so the dimmed app shows through the gap.
-        if (gap > 0.5f && !overAppScrim()) {
-            if (wallpaperActive(mRenderingPanel)) {
-                drawWallpaperFill(mRenderingPanel);
-            } else {
+        // An effect and a wallpaper cover the whole panel, so they are drawn once, here, before both
+        // halves: drawn by the lower half they would paint over the upper one.
+        mNdsBackdropDone = false;
+        if (!overAppScrim()) {
+            if (ndsEffectActive()) {
+                drawNdsEffectBackdrop();
+                mNdsBackdropDone = true;
+            } else if (wallpaperActive(mRenderingPanel)) {
+                if (!(mRenderingPanel == 0 && drawTopVideoWallpaper())) drawWallpaperFill(mRenderingPanel);
+                mNdsBackdropDone = true;
+            } else if (gap > 0.5f) {
                 NdsPal gp = ndsPal();
                 drawQuad(0.0f, half, W, gap, gp.field, gp.field, gp.field, 1.0f);       // #f3 light field
                 const float ec = 1.0f;
@@ -2364,6 +2379,7 @@ void NanoMenu::renderNds() {
         }
         renderNdsTop(0.0f, 0.0f, W, half);
         renderNdsCarousel(crx, cry, crw, crh, /*singleFull=*/false);
+        mNdsBackdropDone = false;
     } else {
         renderNdsCarousel(0.0f, 0.0f, W, H, /*singleFull=*/true);
     }
@@ -2487,7 +2503,7 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
     // darkened live app shows through (the overlay's own sOvDim clear provides the scrim, exactly
     // like the PS3 XMB in-game overlay) instead of the DSi stripe bg covering it (user request).
     const bool ndsInGameScrim = overAppScrim();
-    if (!ndsInGameScrim) {
+    if (!ndsInGameScrim && !mNdsBackdropDone) {
         if (ndsEffectActive()) {
             // Background Effect (Theme Settings): the effect replaces the wallpaper / flat field.
             drawNdsEffectBackdrop();
@@ -3111,8 +3127,10 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
           {79,126,178},{79,127,130},{79,128,178},
         };
         float pw = S(1.0f) + 0.6f;
+        const bool lb = !mSolidBatchActive; if (lb) beginSolidBatch();   // one draw, not one a pixel
         for (const TP& p : tab) { float v = (float)p.v / 255.0f;
           drawQuad(X((float)p.x), Y((float)p.y), pw, pw, v, v, v, ca); }
+        if (lb) endSolidBatch();
       }
 
       // Back button (top-left) when inside a category/submenu: a favColour arrow pill with a
@@ -3142,8 +3160,10 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
           {87,126,105},{87,127,105},{87,128,105},
         };
         float pw = S(1.0f) + 0.6f;
+        const bool lb = !mSolidBatchActive; if (lb) beginSolidBatch();   // one draw, not one a pixel
         for (const NP& p : notch) { float v = (float)p.v / 255.0f;
           drawQuad(X((float)p.x), Y((float)p.y), pw, pw, v, v, v, ca); }
+        if (lb) endSolidBatch();
       }
     }
 
@@ -3875,8 +3895,7 @@ void NanoMenu::drawNdsStatusBar(float cx, float offY, float scale) {
       // Optional battery percentage (Theme Settings > Battery Percentage, shared with the Minima
       // toggle): a small number just left of the battery icon; the clock shifts left to make room.
       char battPb[8] = {};
-      { char v[PROPERTY_VALUE_MAX] = {}; property_get("persist.gammaos.nano.battpct", v, "0");
-        if ((v[0] == '1' || v[0] == 't' || v[0] == 'o') && mBatteryPercent >= 0) {
+      { if (property_get_bool("persist.gammaos.nano.battpct", false) && mBatteryPercent >= 0) {
             int p = mBatteryPercent; if (p > 100) p = 100; snprintf(battPb, sizeof(battPb), "%d%%", p); } }
       const float battPbW = battPb[0] ? measureText(battPb, fs) : 0.0f;
       if (battPb[0]) drawText(battPb, X(234.0f) - battPbW, cy, fs, sp2.ink, sp2.ink, sp2.ink, 1.0f);
@@ -3958,7 +3977,7 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
     // like the PS3 XMB overlay (user request); the opaque post-game launcher + home keep it.
     const bool ndsTopScrim = overAppScrim();
     NdsPal tpal = ndsTopPal();
-    if (!ndsTopScrim) {
+    if (!ndsTopScrim && !mNdsBackdropDone) {
         if (ndsEffectActive()) {
             // Background Effect (Theme Settings): the effect replaces the wallpaper / flat field.
             drawNdsEffectBackdrop();
@@ -4232,7 +4251,8 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
     // handlers in NanoMenuInput.cpp, so the legend never implies an action that is not live here.
     {
         const bool ndsModal = mPs3OptActive || mPs3DlgActive || mOskActive || mMpActive
-                              || mPvActive || mVidActive || mPs3WizActive || mPs3TzActive;
+                              || mPvActive || mVidActive || mPs3WizActive || mPs3TzActive
+                              || mPs3LangActive;
         const int tsk = ps3TopScreenKind();
         const char* catNm = (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size())
                           ? mPs3Cats[mPs3CatIdx].name.c_str() : "";
@@ -4394,6 +4414,11 @@ bool NanoMenu::captureGlass(float /*x*/, float /*y*/, float /*w*/, float /*h*/) 
     if (mGlassTex == 0) { glGenTextures(1, &mGlassTex); mGlassTexW = mGlassTexH = 0; }
     glBindTexture(GL_TEXTURE_2D, mGlassTex);
     if (mGlassTexW != fbW || mGlassTexH != fbH) {
+        // A new texture's own filter wants mipmaps: without these it samples black.
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, fbW, fbH, 0,
                      GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         mGlassTexW = fbW; mGlassTexH = fbH;
@@ -4995,7 +5020,7 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
         if (it != mGlyphCache.end()) return &it->second;
     }
     const uint64_t colorKey = ((uint64_t)(uint32_t)mFontSize << 32) | cp;
-    if (rasterPx != mFontSize) {
+    if (monoKey != colorKey) {
         auto it = mGlyphCache.find(colorKey);
         if (it != mGlyphCache.end() && it->second.color) return &it->second;
     }
@@ -5006,7 +5031,8 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
     bool isColorFace = false;
     // ES-DE theme font: try the element's typeface first (it covers Latin), so CJK/Arabic/emoji
     // still fall through to the Noto faces below.
-    if (preferFace >= 0) {
+    // A theme font of pictures only (an emoji font) has no outlines to draw text with: the faces below.
+    if (preferFace >= 0 && FT_IS_SCALABLE(mFtFaces[preferFace])) {
         gi = FT_Get_Char_Index(mFtFaces[preferFace], cp);
         if (gi != 0) face = mFtFaces[preferFace];
     }
@@ -5062,7 +5088,9 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
     }
 
     FT_Int32 loadFlags = FT_LOAD_RENDER;
-    if (isColorFace) loadFlags |= FT_LOAD_COLOR;
+    // Outlines only for a text face: a built-in black-and-white bitmap has 8 pixels to a byte, and the
+    // copy below reads one byte a pixel.
+    loadFlags |= isColorFace ? FT_LOAD_COLOR : FT_LOAD_NO_BITMAP;
     // Light hinting snaps only vertically (baseline, x-height), so small text stays sharp without
     // full hinting's stair-stepped horizontal edges; advances stay whole pixels either way. The
     // DSi theme's DSVec faces are pixel-grid designs and keep full hinting.
@@ -5194,15 +5222,17 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
 // (nanoBidiVisual in NanoBidi.cpp) runs once per distinct string, not per
 // frame. Returned pointers stay valid across rehash (values are node-stable);
 // the wholesale clear() only runs between lookups, never while a caller still
-// holds the pointer within one draw call.
+// holds the pointer within one draw call. A text can read differently in an Arabic or Hebrew Nano,
+// so these languages have a cache of their own (the language picker switches between the two).
 const char* NanoMenu::textForDisplay(const char* str) {
     const unsigned char* p = (const unsigned char*)str;
     while (*p && *p < 0xD6) p++;
     if (!*p) return str;
-    auto it = mBidiCache.find(str);
-    if (it == mBidiCache.end()) {
-        if (mBidiCache.size() > 4096) mBidiCache.clear();   // OSK user text backstop
-        it = mBidiCache.emplace(str, nanoBidiVisual(str)).first;
+    auto& cache = mBidiCache[nanoLanguageIsRtl() ? 1 : 0];
+    auto it = cache.find(str);
+    if (it == cache.end()) {
+        if (cache.size() > 4096) cache.clear();   // OSK user text backstop
+        it = cache.emplace(str, nanoBidiVisual(str)).first;
     }
     return it->second.c_str();
 }
@@ -5232,7 +5262,8 @@ float NanoMenu::measureText(const char* str, float scale, int preferFace) {
     // like mTextWidthCache itself.
     static std::string key;
     key.assign(1, (char)rasterPx);
-    key += (char)(mNdsFontPref ? 1 : 0);   // DSVec advances differ; keep a separate cache slot
+    // DSVec advances differ, and ES-DE's are measured at the fractional size: separate slots.
+    key += (char)((mNdsFontPref ? 1 : 0) | (mEsdeTheme ? 2 : 0));
     key += (char)(preferFace + 1);         // ES-DE theme font advances differ; separate slot per face
     key += str;
     auto cached = mTextWidthCache.find(key);
@@ -5613,7 +5644,7 @@ static bool nanoInternalDisplay(const PhysicalDisplayId& id) {
            !nanodisplay::isGhostMonitor(external, connected, hasInfo, two);
 }
 
-bool NanoMenu::hasSecondaryDisplay() {
+bool NanoMenu::hasSecondaryDisplay() const {
     // A platform that knows its built-in panels says so (Linux: device.json's panels.count, whose
     // compositor stubs list no displays); the firmware answers -1 and SurfaceFlinger decides as before
     // (DUAL-PANEL, CU-DUAL-PANEL-2).
@@ -5875,7 +5906,7 @@ void NanoMenu::setupSecondaryEglSurfaces() {
 // bright and elongated, the other a dim dot; both cross-fade with mCcPageOffset so the indicator
 // tracks the horizontal slide 1:1. Device-pixel sized so it adapts to any panel resolution.
 void NanoMenu::renderCcPageDots() {
-    const int nPages = 3;
+    const int nPages = ccHasAppsPage() ? 3 : 2;
     float dotR = (float)mHeight * 0.0105f;          // ~5px tall at 480; scales with the panel
     if (dotR < 2.0f) dotR = 2.0f;
     float gap  = dotR * 3.6f;                        // centre-to-centre spacing
@@ -6566,13 +6597,14 @@ void NanoMenu::renderControlCenterFrame() {
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         int lo = (int)floorf(mCcPageOffset);
-        if (lo < 0) lo = 0; else if (lo > 1) lo = 1;   // the last transition starts at page 1 (1->2)
+        const int last = ccHasAppsPage() ? 1 : 0;      // the last transition starts at page 1 (1->2)
+        if (lo < 0) lo = 0; else if (lo > last) lo = last;
         float f = mCcPageOffset - (float)lo;
         float e = f * f * (3.0f - 2.0f * f);           // smoothstep slide within this segment
         auto drawCcPage = [&](int idx, float xoff) {
             mCcPassXoff = xoff;
             if      (idx == 0) renderControlCenterUI();   // dashboard
-            else if (idx == 1) renderCcApps(true, true);  // app grid
+            else if (idx == 1 && ccHasAppsPage()) renderCcApps(true, true);  // app grid
             else               renderCcSettings();        // screen options
         };
         if (e < 0.999f) drawCcPage(lo,     -e * (float)mWidth);
@@ -6844,7 +6876,7 @@ void NanoMenu::refreshUserFontScale() {
             sFsHave = true;
             char b[PROPERTY_VALUE_MAX] = {};
             property_get("persist.gammaos.nano.fontscale", b, "1.0");
-            float f = (float)atof(b);
+            float f = numberOr(b, 1.0f);
             if (f < 0.5f) f = 0.5f;
             if (f > 1.6f) f = 1.6f;
             sFsVal = f;
@@ -6978,6 +7010,7 @@ void NanoMenu::render() {
     wpVideoTick();   // video wallpaper: adopt a finished open + loop / re-open, once per frame (both themes)
     vidPreviewTick();   // Video Wallpaper picker: manage the focused-cell live preview (owns the single decoder there)
     videoThumbTick();   // auto-thumbnail: decode one frame per fresh video into the 'v' poster cache (hard-gated on a free HW decoder)
+    if (mMpArtStarted) mpDrainAlbumArt();   // covers and share wallpapers read off this thread: upload what finished (every look)
     wallpaperRetryIfNeeded();   // cold boot may run the theme load before /storage is ready; retry until it loads
 
     // GammaOS: Helper lambda that uploads the DRM rotation matrix to all
@@ -7231,7 +7264,7 @@ void NanoMenu::render() {
         if (sOvDim < 0.0f) {
             char d[PROPERTY_VALUE_MAX] = {};
             property_get("persist.gammaos.nano.overlay.dim", d, "0.90");
-            sOvDim = atof(d);
+            sOvDim = numberOr(d, 0.9f);
             if (sOvDim < 0.0f) sOvDim = 0.0f;
             if (sOvDim > 1.0f) sOvDim = 1.0f;
         }
@@ -7403,6 +7436,7 @@ void NanoMenu::render() {
     } else if (mPs3Xmb) {
         externalDisplayTick();   // every theme: the DSi and Minima homes skip renderPs3Xmb
         extPadsTick();           // External Controllers: lights, answers, list (same reason)
+        musicWriterTick();       // the music library and playlists: what became of a save (same reason)
         // PS3 XMB layout (NanoMenuPS3Menu.cpp). renderPs3Xmb() draws the Wi-Fi /
         // Bluetooth sub-screens itself when mMenuState is MENU_WIFI / MENU_BT.
         // The DSi System Menu theme (persist.gammaos.nano.ndstheme) swaps the home
@@ -7608,6 +7642,7 @@ void NanoMenu::render() {
         // Live controller Test / Calibration screens draw over the menu when open.
         // The HSV colour picker draws here too (after every theme branch) so it is available
         // and looks identical in the XMB, DSi and Minima homes.
+        mGlassUniformsSet = false;   // for the glass buttons of these screens: the other looks' homes skip renderPs3Xmb
         if (mGpTestActive) renderGamepadTest();
         else if (mGpCalibActive) renderGamepadCalib();
         else if (mGpCaptureActive) renderGamepadCapture();
@@ -8010,7 +8045,7 @@ if (sRingPrimedCount >= 2) {
                     sRingPrimedCount++;
                 }
             } else {
-                drmFlipAll(); // includes glFinish + CPU blit + page flip
+                drmFrameEnd(mDisplay, mSurface);   // a turned panel's copy, glFinish, slot 0's flip
             }
         } else {
             drmPushFrame(mWidth, mHeight);
@@ -8061,22 +8096,7 @@ if (sRingPrimedCount >= 2) {
             // (RK3576 DSI command-mode) also skip WAIT_VBLANK.
             if (sDrmFd >= 0 && !sDrmDisplays.empty() &&
                 !sDrmVblankBroken && sDrmDisplays.size() <= 1) {
-                int64_t vblT0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL;
-                union drm_wait_vblank vbl = {};
-                vbl.request.type = (enum drm_vblank_seq_type)(
-                        _DRM_VBLANK_RELATIVE
-                        | ((sDrmPrimaryIdx & 0x1f)
-                           << _DRM_VBLANK_HIGH_CRTC_SHIFT));
-                vbl.request.sequence = 1;
-                ioctl(sDrmFd, DRM_IOCTL_WAIT_VBLANK, &vbl);
-                int64_t vblElapsed =
-                        systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL - vblT0;
-                if (vblElapsed > 100000) {
-                    sDrmVblankBroken = true;
-                    ALOGW("NanoMenu: DRM_IOCTL_WAIT_VBLANK took %lld us -- "
-                          "switching to page-flip-event pacing",
-                          (long long)vblElapsed);
-                }
+                drmWaitPrimaryVblank();
             }
             // Drain pending events. No-op when no events were requested
             // (single-display + working vblank). Sync gate for broken-vblank

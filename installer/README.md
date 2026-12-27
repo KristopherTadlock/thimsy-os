@@ -18,7 +18,7 @@ on a Linux computer (below). Design:
 | `tools/make-thimsy-build.sh` | Turns a firmware from `scripts/build.sh` into the Thimsy package the installer takes (system image + patches + `pack.json`), checking the rebuild is byte-identical |
 | `tools/gen_systems.py` | Writes `catalog/systems.yaml` (the `ROMs/` folders and the extensions that place a ROM) from `mods/nano-systems.txt`; CI runs it with `--check` |
 | `tools/apply_pack.py` | Points a device's default package download at a new file name or release (rarely needed) |
-| `tools/spd_dump.patch` | Applied to `spd_dump` on every platform: FDL2's raw data writes and larger reads, progress during reads and writes, and the one-byte first message to FDL1. On the 32-bit Windows build it also opens the device through Unisoc's own driver (`Channel9.dll` the way Unisoc's tools use it, then Windows serial I/O done the same way) or WinUSB, and logs what Windows has for Unisoc USB devices |
+| `tools/spd_dump.patch` | Applied to `spd_dump` on every platform: FDL2's raw data writes and larger reads, progress during reads and writes, the one-byte first message to FDL1, and `ask`, which lets the engine check what was written before the device restarts. On the 32-bit Windows build it also opens the device through Unisoc's own driver (`Channel9.dll` the way Unisoc's tools use it, then Windows serial I/O done the same way) or WinUSB, and logs what Windows has for Unisoc USB devices |
 
 ## Status (0.1.0 test 1)
 
@@ -29,6 +29,9 @@ on a Linux computer (below). Design:
   (one permission prompt) when it's missing. The Windows build bundles
   Unisoc's driver and `Channel9.dll` from GammaOS's UnisocTools (see
   `UNISOC-NOTICE.txt` next to the tools).
+- The Linux download needs a desktop with GTK 3 and glibc 2.35 or newer
+  (Ubuntu 22.04, Debian 12, Fedora 36 and later): on an older one the app
+  doesn't start. It brings its own libusb.
 - Light and Medium are defined but their system images aren't published yet.
 - Other devices are listed as candidates. Devices that need Windows-only
   vendor tools say so on other computers.
@@ -122,7 +125,7 @@ byte-identity check for published firmware releases.
 
 ```sh
 thimsy-installer dev pack --source official.pac --reference thimsy.pac \
-  --out pack/ --device anbernic-rg-cube --profile heavy --system-name thimsy-system-1.0a-heavy
+  --out pack/ --device anbernic-rg-cube --profile heavy --system-name thimsy-system-1.0a-heavy &&
 (cd pack && thimsy-installer dev bundle --out ../Thimsy-1.0a-anbernic-rg-cube-heavy.tar \
   pack.json thimsy-system-1.0a-heavy.img.zst rgcube-*.bsdiff)
 ```
@@ -130,7 +133,8 @@ thimsy-installer dev pack --source official.pac --reference thimsy.pac \
 The package is the shared system image (zstd) plus bsdiff deltas for each
 other changed partition, each checked by input and output sha256, and the
 typed build steps that rebuild the reference exactly. `dev pack` refuses
-official firmware other than the catalog's for the device.
+official firmware other than the catalog's for the device, before it writes
+anything.
 
 ## Translations
 

@@ -37,10 +37,18 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   two-finger tap over a game opens the Quick Menu as the function button does, with nano-144's rule
   (`nano/NanoTwoFingerTap.h`). With the switch off nothing reads the touchscreen.
 - **Mouse Mode** (PADD-MOUSE, `docs/linux/DECISIONS.md` CU-PADD-MOUSE-1 to 6): while
-  `sys.gammaos.gamepad.mouse_active` is on and a game is in front, `core/MouseMode` takes the sticks,
-  the d-pad, R2, L2 and the bottom and left face buttons from player 1 and drives "Thimsy Virtual
-  Mouse", made on demand, at Nano's Mouse Mode speeds (`persist.gammaos.gamepad.mouse_*`). Select +
-  R1 held 2 s toggles it; Controller Bindings off and padd's start turn it off.
+  `sys.gammaos.gamepad.mouse_active` is on and a game is in front, `core/MouseMode` takes player 1's
+  whole pad and drives "Thimsy Virtual Mouse", made on demand, with Android's controls: the left stick
+  and the d-pad point, the right stick scrolls (without one nothing does), the bottom face button
+  clicks, the top one right-clicks, the right one is Back (`KEY_BACK` on Thimsy Keys, as in Browser
+  Mode) and the left one held is Boost. Nothing else reaches the game; the function button, the
+  device's own Back button, the hotkeys, Custom Button Actions (a gamepad button one taps is the
+  game's, not a click), volume, the menu and the keyboard work as ever. The speeds are Nano's Mouse
+  Mode rows (`persist.gammaos.gamepad.mouse_*`), and Global Sensitivity, Analog to D-Pad, D-Pad to
+  Analog and Axis to Button wait meanwhile, as in gammapad. Select + R1 held 2 s toggles
+  it, not while Nano's menu or keyboard has the pad; Controller Bindings off and padd's start turn it
+  off. A change over a game asks the session for Nano's banner (`mouse-mode:on`, `mouse-mode:off`), once
+  the Quick Menu has closed; the game's end, the browser and Controller Bindings off say nothing.
 - **The hotkey router** (`overlay.md` 5.2, PADD-ROUTER): Android's ThimsyHotkeyController ported.
   Save, load, fast forward, rewind, quit and the menu action run the running definition's hotkey
   profile (`sys.thimsy.game.definition`; `mods/hotkeys/*.json`'s format, from
@@ -57,7 +65,7 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   change every device releases what it holds and centres its axes in one batch; player 1's events go
   to the tap, each batch led by a pad record. Keyboards are grabbed while it is on (their
   held keys let go for the game first) and their keys go to the tap too. The 10 s emergency drops
-  every lease and sends the stage `overlay-reset`. A tap client's `key <code>` is tapped on Thimsy
+  every lease, clears the summon keys and sends the stage `overlay-reset`. A tap client's `key <code>` is tapped on Thimsy
   Keys for the game, intercept on or off.
 - **Force feedback**: player 1's goes to the vibrator node, the pad pressed last or the Vibration
   Device; another player's rumble to every pad of that player. The kernel gives each such command back
@@ -102,7 +110,9 @@ Source layout:
   drivers, with a fake clock in its tests), `Router`
   (what the daemon does with each pad, key and setting, and its store writes), `Players`,
   `Mappings`, `Replay` (the trace runner, which drives the Router), `InputCodes` (names, generated
-  by `tools/gen-input-codes.py` from `linux/input-event-codes.h`).
+  by `tools/gen-input-codes.py` from `linux/input-event-codes.h`), and three small rules of the daemon's:
+  `ScanPlan` (when it looks for nodes again), `NodeAccess` (the rights a hidden node is given back
+  with) and `HeldKeys` (a grabbed keyboard's keys the menu must be told are up).
 - The hotkey rules are Nano's own (OA-73): `NanoHotkeyCombo.h`, `NanoDeviceKeysRules.h` and
   `NanoPadStandard.h`, Merge Controllers' `NanoPadMerge.h` and `NanoRumbleRoute.h`, the player
   LEDs' `NanoPadLights.h`, and the pad settings' `NanoPadTransform.h` and `NanoPadRemap.h` (these two
@@ -128,7 +138,8 @@ deliberate change of behaviour, `make golden` rewrites the goldens; review the d
 committing. The trace format is described in `src/core/Replay.h`.
 
 `tests/daemon_e2e.py` runs the daemon as root on a kernel's own uinput and uhid devices: grabbing,
-hiding, 16 players, a pad that drops out in a game, a restart. CI runs it; `make check` does not.
+hiding, 16 players, a pad that drops out in a game, a restart, a keyboard as the menu opens and closes.
+CI runs it; `make check` does not.
 
 Not testable without the hardware: force feedback on a vibrator or a pad, LEDs, Bluetooth, and what
 emulators make of the devices (controls.md device checks C-1 to C-17).

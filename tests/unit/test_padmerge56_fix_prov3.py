@@ -313,7 +313,7 @@ class ControllerEnableStartsProvisioning(util.TestCase):
         self.assertTrue(m, "writeSettingValue no longer starts nanohotkeys::provision for enable=1")
         # Inside writeSettingValue, after the platform stored the value (platform/firmware/Settings.cpp, which
         # bumps gammapad's config_version with it): provisionState reads the stored value.
-        stored = text.index("if (!nanoplat::get().settings->write(platformSource(src), key, val)) return;")
+        stored = text.index("if (!nanoplat::get().settings->write(platformSource(src), key, val)) return false;")
         self.assertLess(stored, m.start())
         self.assertLess(m.start() - stored, 1200)
         firmware = patched_text(self.patch, f"{NANO}/platform/firmware/Settings.cpp")

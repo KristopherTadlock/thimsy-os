@@ -4,7 +4,7 @@
 // padd's control plane:
 //   - sys.thimsy.padd.intercept: padd's mirror of its intercept state ("1" or "0"). Since
 //     PADD-ROUTER intercept is a lease held by tap connections (core/Router.h; overlay.md section 8,
-//     guard 3), so writing the key changes nothing; intercept() still reads it, for the tests.
+//     guard 3), so writing the key changes nothing.
 //   - sys.thimsy.padd.ready, set to "1" once the pad exists and cleared on exit.
 //   - the intercept tap: a SOCK_SEQPACKET socket (default /run/thimsy/padd-tap.sock) on which
 //     every client gets, while intercept is on, one packet per batch of the pad's events, each
@@ -36,6 +36,7 @@
 #include <sys/types.h>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -77,13 +78,9 @@ class Control {
     int fd() const { return eventFd_; }
     // Clears fd()'s readiness; call when it is readable.
     void drain();
-    bool intercept() const;
     void setReady(bool ready);
-    // ABXY Swap (persist.gammaos.gamepad.abxy_swap, Android's boolean values).
-    bool swap() const;
-    // A game's stage runs (sys.thimsy.stage.pid is set): the hotkey layer acts.
-    bool gameRunning() const;
-    // Any key: the hotkey layer's settings, and the keys padd publishes.
+    // Any key: the settings the Router reads (ABXY Swap, the hotkeys, the stage's pid), and the keys
+    // padd publishes.
     std::string get(std::string_view key, std::string_view def = {}) const { return store_->get(key, def); }
     bool set(std::string_view key, std::string_view value) { return store_->set(key, value); }
 
@@ -127,10 +124,17 @@ class TapServer {
     TapServer& operator=(const TapServer&) = delete;
 
     int listenFd() const { return listenFd_; }
-    // Accepts every pending client (non-blocking); returns the new connections' fds, each a client's
-    // handle (the daemon polls them for requests and for their close).
+    // The connections served at once (Nano, its overlay, a game's plane hooks): one more is closed as
+    // it comes, so no program can take every descriptor padd may open.
+    static constexpr size_t kMaxClients = 32;
+    // The packets taken from the listening socket or a client in one call. What is left keeps the
+    // descriptor readable, so the pads are served in between.
+    static constexpr int kPerCall = 64;
+    // Accepts the pending clients (non-blocking); returns the new connections' fds, each a client's
+    // handle (the daemon polls them for requests and for their close). With no descriptor left the
+    // client is turned away, so the listening socket does not stay readable and spin the loop.
     std::vector<int> acceptClients();
-    // Reads every request queued on a client's connection (one packet each, its text). False when
+    // Reads the requests queued on a client's connection (one packet each, its text). False when
     // the connection closed or failed: the caller then calls dropClient.
     bool readRequests(int client, std::vector<std::string>* out);
     // Closes a client's connection (one still served, or one a send found gone).
@@ -140,10 +144,20 @@ class TapServer {
     std::vector<int> takeGone();
     // Sends the Dev::Tap events as packets, one per SYN_REPORT-ended batch, each starting with
     // the pad record for player, with codes (the device's PadCodes number) as its value. A client
-    // that is too slow misses the packet; a client that is gone is dropped.
+    // that is too slow misses the packet (padd never waits for one) and is told so before anything
+    // else it gets (tellMissed); a client that is gone is dropped.
     void send(const std::vector<OutEvent>& events, int player = 1, int codes = 0);
     // A summon batch (see above).
     void sendSummon(int player, int which, int32_t seq);
+    // Tells a client that missed packets so, as the kernel tells a reader whose queue overflowed: a batch
+    // of player kTapKeyboardPlayer (no pad) with SYN_DROPPED, then SYN_REPORT. The menu then lets go
+    // what it held, as the release may be among what was missed. False while its connection has no room
+    // even for that; true, sending nothing, for a client that missed nothing.
+    bool tellMissed(int client);
+    // The clients that began to miss packets since the last call. The daemon calls tellMissed when their
+    // connection has room again: nothing else may follow that would tell them (a stick let go is the last
+    // event for a while).
+    std::vector<int> takeBehind();
     size_t clients() const { return clients_.size(); }
 
  private:
@@ -151,8 +165,11 @@ class TapServer {
     void sendPacket(const std::vector<TapRecord>& batch);
     std::string path_;
     int listenFd_ = -1;
+    int spareFd_ = -1;  // given up to turn a client away when there is no other descriptor
     std::vector<int> clients_;
     std::vector<int> gone_;
+    std::set<int> behind_;          // missed a packet and not told yet
+    std::vector<int> newlyBehind_;  // takeBehind's
 };
 
 }  // namespace padd

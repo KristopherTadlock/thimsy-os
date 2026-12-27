@@ -6,6 +6,7 @@
 // change needs, umtprd.conf, the hashed serial, and the connection's life: after Nano's first
 // frame, one responder per connection, the bind window, the back-off, unplug, chargers and sleep.
 #include <algorithm>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -123,6 +124,17 @@ TEST(UsbSlots, OnlyMountedDrivesAreOffered) {
     EXPECT_TRUE(bad.empty());
 }
 
+TEST(UsbSlots, ADrivesBlockDeviceIsReadFromVolumesJson) {
+    const std::vector<Drive> d = mountedDrives(parsed(
+        R"({"volumes":[{"id":"A","state":"mounted","path":"/storage/A","dev":"/dev/mmcblk1p6"},)"
+        R"({"id":"B","state":"mounted","path":"/storage/B","dev":"/dev/../etc/x"},)"
+        R"({"id":"C","state":"mounted","path":"/storage/C"}]})"));
+    ASSERT_EQ(d.size(), 3u);
+    EXPECT_EQ(d[0].dev, "/dev/mmcblk1p6");
+    EXPECT_EQ(d[1].dev, "");
+    EXPECT_EQ(d[2].dev, "");
+}
+
 TEST(UsbSlots, EachKindTakesTheLowestFreeSlotAndKeepsIt) {
     SlotTable t;
     std::vector<std::string> unplaced;
@@ -186,6 +198,24 @@ TEST(UsbSlots, ARemountedDriveIsANewFilling) {
     EXPECT_EQ(ch[0].before.gen, first);
     EXPECT_NE(ch[0].after.gen, first);
     EXPECT_TRUE(t.at(5).readOnly);
+}
+
+// A card pulled and put in again unseen reads the same in volumes.json; its new mount is a new filling
+// in the same slot, and the other drives keep theirs.
+TEST(UsbSlots, ADriveMountedAnewAtTheSamePathIsANewFilling) {
+    SlotTable t;
+    const std::vector<Drive> d = drives({volume("G", "sd", true), volume("S", "sd", false)});
+    t.update(d);
+    const uint64_t game = t.at(0).gen, card = t.at(1).gen;
+    std::array<bool, kSlotCount> replaced{};
+    replaced[1] = true;
+    const auto ch = t.update(d, nullptr, replaced);
+    ASSERT_EQ(ch.size(), 1u);
+    EXPECT_EQ(ch[0].slot, 1u);
+    EXPECT_EQ(ch[0].before.gen, card);
+    EXPECT_EQ(ch[0].after.id, "S");
+    EXPECT_NE(ch[0].after.gen, card);
+    EXPECT_EQ(t.at(0).gen, game);
 }
 
 // OA-29: an ext4 drive the session mounted read-only for nano (no decision yet, declined, or a
@@ -323,6 +353,7 @@ TEST(UsbConf, TheSerialIsAHash) {
     EXPECT_EQ(a, serialFor(std::string("c3d9b8674f4b94f6") + '\0'));   // the device tree's NUL
     EXPECT_NE(a, serialFor("c3d9b8674f4b94f7"));
     EXPECT_EQ(a.find("c3d9"), std::string::npos);
+    EXPECT_EQ(a, "F01D8ECA70FDE889");   // written out: another value makes every unit new to its computers
     EXPECT_EQ(serialFor(""), "");
     EXPECT_EQ(serialFor(" \n"), "");
 }
@@ -454,6 +485,38 @@ TEST(UsbConnection, AResponderThatEndsIsStartedAgain) {
     k.c.started(0, k.t + retryDelay(1));   // it could not even start
     EXPECT_EQ(k.c.state(), "failed:start");
     EXPECT_EQ(k.c.nextDeadline(), k.t + retryDelay(1) + retryDelay(2));
+}
+
+// The likeliest failure on a new unit: the responder ends at its start, or the kernel refuses the bind.
+TEST(UsbConnection, AFailureBeforeTheBindIsTriedAgainToo) {
+    Connection c(true);
+    c.setReady(0);
+    c.setCable(Cable::Sdp, 0);
+    c.take();
+    c.started(500, 0);
+    c.exited(500, 50);   // never bound: nothing to unbind, no connection to report
+    EXPECT_TRUE(c.take().empty());
+    EXPECT_EQ(c.state(), "failed:responder");
+    c.tick(50 + retryDelay(1));
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+
+    c.started(501, 2000);
+    c.tick(2000 + kBindFirstMs);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Bind}));
+    c.bindDone(BindResult::Error, 2100);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StopResponder}));
+    EXPECT_EQ(c.state(), "failed:bind");
+    EXPECT_EQ(c.nextDeadline(), 2100 + retryDelay(2));
+
+    // Unplugged and plugged in again: tried at once, and the back-off starts over.
+    c.setCable(Cable::None, 2200);
+    EXPECT_EQ(c.state(), "unplugged");
+    EXPECT_EQ(c.nextDeadline(), session::kNever);
+    c.setCable(Cable::Sdp, 2300);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+    c.started(-1, 2300);
+    EXPECT_EQ(c.state(), "failed:start");
+    EXPECT_EQ(c.nextDeadline(), 2300 + retryDelay(1));
 }
 
 TEST(UsbConnection, TransferOnRetriesAFailureNowAndKeepsAConnection) {

@@ -4,9 +4,9 @@ Status: proposed design for review; implementation has not started.
 
 Date: 2026-11-09
 
-Project: `/home/michaeltadlock/thimsy`
+Project: this repository
 
-Android source: `/home/michaeltadlock/gammaos-src`
+Android source: the GammaOS checkout (`gammaos-src`)
 
 ## Intended behavior
 

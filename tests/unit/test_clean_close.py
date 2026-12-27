@@ -199,6 +199,9 @@ class Wiring(util.TestCase):
         # On the caller's thread, not on the pause worker, which every other pause and resume waits for.
         close = body(pause, "void close(")
         self.assertLess(close.index("nanoappctl::closesCleanly(t.pkg)) return;"), close.index("terminate(t.pkg, madeNs);"))
+        # The worker does not wait for the end of an app that is told to end only after it.
+        gone = body(pause, "void waitGone(")
+        self.assertLess(gone.index("nanoappctl::closesCleanly(t.pkg)) return;"), gone.index("pidsOf(t.pkg)"))
         self.assertIn("nanoappctl::call(nanoappctl::kTerminate, f.pkg, nanoappctl::closeTimeoutMs(f.pkg, 1000))", rescue)
 
 

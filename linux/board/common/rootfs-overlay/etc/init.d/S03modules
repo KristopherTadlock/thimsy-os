@@ -4,7 +4,8 @@
 #
 # ro.thimsy.modules (from device.json's "modules", a space-separated list)
 # names modules the kernel does not load by itself (nothing loads modules on
-# hotplug): on RK3566 the RG ARC-D's rtw88_8821cs and hci_uart (BUILD-14);
+# hotplug, but for the drivers of USB Wi-Fi sticks, which thimsy-session's Wlan
+# module loads): on RK3566 the RG ARC-D's rtw88_8821cs and hci_uart (BUILD-14);
 # modprobe brings their dependencies and /etc/modprobe.d's options. Then the
 # family's hook runs with THIMSY_HOOK=boot (sourced: no fork), for example to
 # hold the CPU at full clock until Nano's first frame.
