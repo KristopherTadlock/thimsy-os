@@ -4017,6 +4017,7 @@
     "nano:platform/linux/ShellGate.h",
     "nano:platform/linux/SysSeams.h",
     "nano:platform/linux/display/Display.h",
+    "nano:platform/seams/PerfMode.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
