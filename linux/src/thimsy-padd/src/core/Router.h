@@ -99,7 +99,7 @@
 // and lets it go when it turns off. Select + R1 held 2 s on player 1's pad toggles the switch (with
 // Controller Bindings on and a game in front); Controller Bindings going off, and padd starting with
 // it on, write it "0", as gammapad does. Each change over a game or app is said in a banner the session
-// writes (kMouseModeVerb), after the menu it was made in has closed: Nano draws none over its menus.
+// writes (for kMouseSaidKey), after the menu it was made in has closed: Nano draws none over its menus.
 //
 // Dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4): while the session's sys.thimsy.dock.idle is "1"
 // and a launch is in front (or at the home, unless Nano's own sleep loop reads the buttons), each

@@ -558,12 +558,14 @@ TEST(RouterMouseMode, ControllerBindingsOffTurnsItOff) {
     EXPECT_TRUE(a.router->mouse().active());
 }
 
-// The session's banner (CU-ARCD-PAD-MENUS-5): what each case wrote to its request key, in order.
+// The session's banner (CU-ARCD-PAD-MENUS-5): what each case wrote to kMouseSaidKey, in order, without the
+// empty values that say nothing. Never by the request key: a write there replaces what Nano asked for.
 std::vector<std::string> told(const Host& h) {
-    const std::string start = std::string("set ") + pp::kSessionRequestKey + "=" + pp::kMouseModeVerb + ":";
+    const std::string start = std::string("set ") + pp::kMouseSaidKey + "=";
     std::vector<std::string> out;
     for (const std::string& c : h.calls) {
-        if (c.compare(0, start.size(), start) == 0) out.push_back(c.substr(start.size()));
+        EXPECT_EQ(c.find(std::string("set ") + pp::kSessionRequestKey), std::string::npos) << c;
+        if (c.size() > start.size() && c.compare(0, start.size(), start) == 0) out.push_back(c.substr(start.size()));
     }
     return out;
 }
@@ -606,6 +608,7 @@ TEST(RouterMouseMode, TheEndOfTheGameIsNotAnnounced) {
     a.set(pp::kMouseActiveKey, "1", 2);
     a.set(pp::kStagePidKey, "", 3);
     EXPECT_FALSE(a.router->mouse().active());
+    EXPECT_EQ(a.host.store[pp::kMouseSaidKey], "");   // else the next "on" is no change, and is not heard
     a.set(pp::kMouseActiveKey, "0", 4);   // the home's own guard
     a.set(pp::kStagePidKey, "4343", 5);
     EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
@@ -620,6 +623,9 @@ TEST(RouterMouseMode, BindingsOffAndTheBrowserSayNothing) {
     a.set(pp::kBindingsKey, "0", 3);   // that row's own text says that Mouse Mode stops
     a.set(pp::kBindingsKey, "1", 4);
     EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
+    EXPECT_EQ(a.host.store[pp::kMouseSaidKey], "");
+    a.set(pp::kMouseActiveKey, "1", 5);
+    EXPECT_EQ(told(a.host), (std::vector<std::string>{"on", "on"}));
     Arc b;
     b.set(pp::kStagePidKey, "4242", 1);
     b.set(pp::kMouseActiveKey, "1", 2);

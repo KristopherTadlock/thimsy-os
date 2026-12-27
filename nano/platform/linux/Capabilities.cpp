@@ -156,7 +156,7 @@ constexpr Rule kRules[] = {
     {Cap::WebBrowser, marker("web-browser"), kNone, "BROWSER"},
     {Cap::BrowserTabs, marker("web-browser"), memAbove(android::lowmem::kLowMemKb), "BROWSER"},
     {Cap::ScreenMap, marker("screen-map"), kNone, "SCREENMAP: not built, not installed (FEATURE-GAPS C-6)"},
-    {Cap::MouseMode, marker(thimsy::padd::kMouseModeVerb), kNone, "PADD-MOUSE"},
+    {Cap::MouseMode, marker("mouse-mode"), kNone, "PADD-MOUSE"},
     {Cap::CpuQuickMenu, marker("cpu-quick-menu"), kNone, "RESCUE: not installed, no row reads it; the CPU Quick Menu row is a preference thimsy-rescue reads"},
     {Cap::ChargingSounds, marker("charging-sounds"), kNone, "SESSION-POWER: the common overlay ships charging.wav and the marker (parity-12)"},
     {Cap::LockSounds, marker("lock-sounds"), kNone, "SESSION-POWER: not installed, Android's Nano mode plays no lock sounds (parity-12)"},

@@ -1834,7 +1834,7 @@ TEST_F(EndTest, AProgramThatWasClosedDidNotFail) {
     r = run("retroarch");
     services.store().set("sys.thimsy.game.closing", "1");
     end(r, 1000, 1, 0);
-    services.store().set("sys.thimsy.game.closing", "");
+    EXPECT_EQ(services.store().get("sys.thimsy.game.closing"), "");   // also when its stage did not clear it
     r = run("ppsspp");          // a power-off
     host->closeGame(false);
     end(r, 1000, 1, 0);
@@ -3330,19 +3330,27 @@ TEST_F(KeepRunningTest, TheBrowsersCursorModeIsSaidInABanner) {
 TEST_F(KeepRunningTest, MouseModeIsSaidInANotice) {
     writeAt(services.root() + "/run/thimsy/launch.json", kPpssppLaunch);
     startKeep();
-    EXPECT_EQ(send("mouse-mode:on"), "error:no game or app runs");
-    const Run a = run("1");
-    EXPECT_EQ(send("mouse-mode:on"), "ok");
     const std::string toast = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    const auto say = [&](const char* v) {
+        services.store().set("sys.thimsy.padd.mouse_mode", v);
+        host->keyChanged("sys.thimsy.padd.mouse_mode");
+    };
+    say("on");   // nothing runs
+    EXPECT_EQ(readAt(toast), "");
+    say("");
+    const Run a = run("1");
+    say("on");
     json::Value v;
     ASSERT_TRUE(json::parse(readAt(toast), &v));
     EXPECT_EQ(v["kind"].asString(), "notice");
     EXPECT_EQ(v["key"].asString(), "mouse_mode");
     EXPECT_EQ(v["arg"].asString(), "on");
-    EXPECT_EQ(send("mouse-mode:off"), "ok");
+    say("off");
     ASSERT_TRUE(json::parse(readAt(toast), &v));
     EXPECT_EQ(v["arg"].asString(), "off");
-    EXPECT_EQ(send("mouse-mode"), "error:mouse-mode takes on or off");
+    say("");   // a change without a word
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["arg"].asString(), "off");
     services.endChild(a.game, SIGTERM);
     stageRecvOn(a.end);
     services.endChild(a.stage, SIGTERM);

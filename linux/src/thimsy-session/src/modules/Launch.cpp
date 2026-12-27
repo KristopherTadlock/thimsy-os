@@ -686,11 +686,11 @@ class LaunchModule : public Module {
     const char* name() const override { return "Launch"; }
 
     void declare(Declarations& d) override {
-        d.verb(padd::kMouseModeVerb);
         d.verb("launch");
         d.verb("next");
         d.verb(padd::kBrowserCursorVerb);
         d.watch(kKeyNanoOnCard);
+        d.watch(padd::kMouseSaidKey);
         d.sleepStep(SleepPhase::PreSuspend, kFreezeRank, "freeze");
         d.sleepStep(SleepPhase::PostWake, kThawRank, "thaw");
     }
@@ -937,6 +937,12 @@ bool LaunchModule::start(Context& ctx) {
 // its first frame. This file is not the master and must not become it, or no program could light the
 // screen: with Nano there it is not, and it is dropped in case Nano has just gone.
 void LaunchModule::onKeyChanged(Context& ctx, const std::string& key, const std::string& value) {
+    if (key == padd::kMouseSaidKey) {
+        // padd's Mouse Mode over a game or app; a notice, so it is in Nano's language.
+        if (phase_ == Phase::Running && (value == "on" || value == "off"))
+            writeNanoNotice(ctx, "mouse_mode", value, kToastMs);
+        return;
+    }
     if (key != kKeyNanoOnCard || value != "1" || held_ >= 0 || !io_.open || !io_.ioctl) return;
     held_ = io_.open(ctx.path(kms::kLeaseCardPath));
     if (held_ < 0) return;   // no card here
@@ -1307,12 +1313,6 @@ std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
         if (phase_ != Phase::Running || !a_.spec.browser) return "error:no browser runs";
         return writeNanoToast(ctx, r.arg == "on" ? "Cursor mode ON" : "Cursor mode OFF") ? "ok"
                                                                                         : "error:not written";
-    }
-    if (r.name == padd::kMouseModeVerb) {
-        // padd's Mouse Mode over a game or app; a notice, so it is in Nano's language.
-        if (r.arg != "on" && r.arg != "off") return "error:mouse-mode takes on or off";
-        if (phase_ != Phase::Running) return "error:no game or app runs";
-        return writeNanoNotice(ctx, "mouse_mode", r.arg, kToastMs) ? "ok" : "error:not written";
     }
     if (const int n = parkedCloseArg(r.arg)) return closeForLaunch(ctx, n);
     if (!r.arg.empty() && r.arg != "failed") return "error:launch takes no argument";   // but close:<n> and failed
@@ -2342,6 +2342,9 @@ void LaunchModule::clearKeys(Context& ctx) {
     if (!s.get(kKeyGameDefinition).empty()) s.set(kKeyGameDefinition, "");
     if (!s.get(kKeyGameBrowser).empty()) s.set(kKeyGameBrowser, "");
     if (!s.get(kKeyGamePackage).empty()) s.set(kKeyGamePackage, "");
+    // Its stage clears it, but not one that crashed or was killed: a kept game that comes back next would
+    // run on under every menu.
+    if (!s.get(kKeyGameClosing).empty()) s.set(kKeyGameClosing, "");
 }
 
 // The running launch's keys (padd's Chords and Router read the pids; the overlay and padd the rest):

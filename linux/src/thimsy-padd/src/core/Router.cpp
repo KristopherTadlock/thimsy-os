@@ -114,14 +114,19 @@ void Router::updateMouse() {
 }
 
 void Router::tellMouse() {
+    // The session hears a changed value only, so a change without a word empties the key: the next is heard.
+    const auto tell = [this](bool on, const char* said) {
+        if (mouseTold_ == on) return;
+        mouseTold_ = on;
+        host_->set(pp::kMouseSaidKey, said);
+    };
     if (hot_.launch().empty()) {
-        mouseTold_ = false;   // the game went, and Mouse Mode with it: nothing to say at the home
+        tell(false, "");   // the game went, and Mouse Mode with it: nothing to say at the home
         return;
     }
-    if (!chords_.config().bindings) mouseTold_ = mouse_.active();   // the Controller Bindings row says it
-    if (intercept_ || browserInFront_ || mouseTold_ == mouse_.active()) return;
-    mouseTold_ = mouse_.active();
-    host_->set(pp::kSessionRequestKey, std::string(pp::kMouseModeVerb) + (mouseTold_ ? ":on" : ":off"));
+    if (!chords_.config().bindings) tell(mouse_.active(), "");   // the Controller Bindings row says it
+    if (intercept_ || browserInFront_) return;
+    tell(mouse_.active(), mouse_.active() ? "on" : "off");
 }
 
 void Router::updateBrowser() {
@@ -779,6 +784,8 @@ void Router::begin(int64_t nowNs, bool scanning) {
     settling_ = scanning;
     // Mouse mode is off when padd starts (gammapad's main): a switch left on by an earlier padd goes.
     if (mouseWanted(host_->get(pp::kMouseActiveKey))) host_->set(pp::kMouseActiveKey, "0");
+    // What that padd said must not hide this one's first word.
+    if (!host_->get(pp::kMouseSaidKey).empty()) host_->set(pp::kMouseSaidKey, "");
     const std::string players = host_->playersTable();
     for (size_t at = 0; at < players.size();) {
         size_t end = players.find('\n', at);
