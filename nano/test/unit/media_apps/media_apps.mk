@@ -72,7 +72,7 @@ MA_LEFT_OUT := media_apps_ffmpeg_test
 $(info nano media-apps: media_apps_ffmpeg_test left out (no FFmpeg 6.1 development files: pkg-config $(MA_MEDIA_PKGS)))
 endif
 
-.PHONY: check check-media-apps media-apps-clean
+.PHONY: check-programs check check-media-apps media-apps-clean
 
 # Each test's objects in a folder of its own, so its defines reach only its files.
 define MA_TEST_RULE
@@ -94,6 +94,10 @@ $(MA_O)/bin/$(1): $(MA_O)/$(1)/test.o $(MA_NANO_SRCS_$(1):%.cpp=$(MA_O)/$(1)/nan
 	$$(COMPAT_CC_RUN) $$(CXX) $$(COMPAT_ASAN_FLAGS) $$(filter %.o,$$^) $$(MA_LIBS_$(1)) $$(NANOCOMPAT_ASAN_LIBS) -o $$@
 endef
 $(foreach t,$(MA_TESTS),$(eval $(call MA_TEST_RULE,$(t))))
+
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: compat-guard $(MA_TESTS:%=$(MA_O)/bin/%)
 
 # Runs every test program; fails if one fails or runs another number of tests than its source has, or
 # if one that is needed was left out.

@@ -62,7 +62,7 @@ RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) timeout $(TEST_TIMEOUT)
 
-.PHONY: all check check-shell check-vkms vkms-programs clean guard
+.PHONY: check-programs check-shell-programs all check check-shell check-vkms vkms-programs clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -113,6 +113,10 @@ $(O)/test/osk_test: $(SRC)/tests/osk_test.c $(O)/asan/core/osk.o $(O)/asan/shell
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -lpthread -o $@
 
+# Everything check (or check-shell) runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: guard $(O)/test/core_test $(O)/test/menu_test $(O)/test/osk_test
+
 check: guard $(O)/test/core_test $(O)/test/menu_test $(O)/test/osk_test
 	THIMSY_PLANE_FIXTURES=$(SRC)/tests/fixtures $(TEST_RUN) $(O)/test/core_test
 	$(TEST_RUN) $(O)/test/menu_test
@@ -159,9 +163,13 @@ $(SHELL_DIR)/shell_test: $(SRC)/tests/shell_test.c $(SHELL_TEST_SRC) $(SHADE)/te
 		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -ldl -lpthread -lm -o $@
 
 ifeq ($(HAVE_SYS),yes)
+check-shell-programs: guard $(SHELL_DIR)/shell_test
+
 check-shell: guard $(SHELL_DIR)/shell_test
 	THIMSY_SHADERS_DIR=$(abspath $(SRC)/../thimsy-shaders/builtin) $(TEST_RUN) $(SHELL_DIR)/shell_test
 else
+check-shell-programs: guard
+
 check-shell: guard
 	@echo "libthimsy-plane: no libdrm, GBM, EGL or GLES headers (pkg-config libdrm gbm egl glesv2): the shell test is skipped" >&2
 	@[ "$$GITHUB_ACTIONS" != true ] || { echo "libthimsy-plane: a CI runner must run it" >&2; exit 1; }

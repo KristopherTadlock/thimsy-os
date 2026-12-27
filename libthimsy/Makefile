@@ -50,7 +50,7 @@ TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = THIMSY_PROP=$(O)/asan/thimsy-prop THIMSY_READFILE=$(O)/asan/thimsy-readfile THIMSY_GTEST_SELFCHECK=$(O)/test/gtest_selfcheck_cases \
 	ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check clean guard
+.PHONY: check-programs all check clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -112,6 +112,10 @@ $(O)/test/%: $(SRC)/tests/%.cpp $(O)/asan/libthimsy.a | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) -I$(SRC)/testing -I$(SRC)/tests -MMD -MP \
 		$< $(O)/asan/libthimsy.a $(LIBS) -o $@
+
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: guard all $(TEST_BINS) $(O)/asan/thimsy-prop $(O)/asan/thimsy-readfile
 
 # Runs every test program, prints its output and a total; fails if any program fails.
 check: guard all $(TEST_BINS) $(O)/asan/thimsy-prop $(O)/asan/thimsy-readfile

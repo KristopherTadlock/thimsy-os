@@ -7,6 +7,7 @@ a refused suite does, what cxx says and returns when the guard holds check-unit 
 refuses it, and only then plays the scenarios, required. Nothing is built.
 """
 import os
+import re
 import shutil
 import sys
 
@@ -84,20 +85,24 @@ class RunCxx(util.TestCase):
         shutil.copy(os.path.join(util.TESTS, "run.sh"), self.write("root/tests/run.sh", ""))
         self.log = self.path("log")
 
-    def cxx(self, refuse="", github="", pkgs=""):
+    def cxx(self, refuse="", github="", pkgs="", jobs="", part=""):
+        self.write("log", "")
         proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "cxx"],
                         env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
-                             "REFUSE": refuse, "GITHUB_ACTIONS": github, "HAVE_PKGS": pkgs})
+                             "REFUSE": refuse, "GITHUB_ACTIONS": github, "HAVE_PKGS": pkgs,
+                             "THIMSY_CXX_JOBS": jobs, "THIMSY_CXX_PART": part})
         with open(self.log, encoding="utf-8") as f:
             return proc, f.read().splitlines()
 
-    def scenarios(self, refuse="", creates="1", python_exit="0", composed=False, assets="", only=""):
+    def scenarios(self, refuse="", creates="1", python_exit="0", composed=False, assets="", only="",
+                  jobs=""):
+        self.write("log", "")
         if composed:
             os.makedirs(self.path("root/work/nano-composed"), exist_ok=True)
         proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "scenarios"],
                         env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
                              "REFUSE": refuse, "MAKE_CREATES": creates, "PYTHON_EXIT": python_exit,
-                             "THIMSY_SCENARIO": only,
+                             "THIMSY_SCENARIO": only, "THIMSY_CXX_JOBS": jobs,
                              "THIMSY_NANO_ASSETS": assets, "THIMSY_NANO_HEADLESS": "",
                              "THIMSY_SHADE_SETTINGS": "", "THIMSY_SCENARIOS_REQUIRED": "",
                              "THIMSY_TEST_MODE": ""})
@@ -134,6 +139,62 @@ class RunCxx(util.TestCase):
                     self.guard_of(log, f"-C linux/{parent}/{name} check")
                     found += 1
         self.assertGreater(found, 2)
+
+    def test_several_compilers_build_every_program_before_one_make_runs_the_tests(self):
+        """THIMSY_CXX_JOBS: the tests themselves still run from the same make -j1 as without it."""
+        _, one = self.cxx(pkgs="dbus-1 sdl2")
+        proc, log = self.cxx(pkgs="dbus-1 sdl2", jobs="4")
+        self.assertOk(proc)
+        parallel = "make --no-print-directory -k -j4 --output-sync=target "
+        self.assertEqual([line for line in log if not line.startswith(parallel)], one)
+        makes = [line for line in log if line.startswith("make ")]
+        self.assertEqual(len(makes), 2 * len([line for line in one if line.startswith("make ")]))
+        for build, run in zip(makes[::2], makes[1::2]):
+            args = run.removeprefix("make --no-print-directory -j1 ").split()
+            self.assertEqual(build, parallel + " ".join(a + "-programs" if a.startswith("check") else a for a in args))
+        _, log = self.scenarios(jobs="4")
+        self.assertTrue(log[1].startswith(parallel + "-C nano/test/host headless "), log)
+
+    def test_every_check_goal_has_its_programs_goal(self):
+        """make -k would only say that it has no such rule, and cxx would build one file at a time again."""
+        _, log = self.cxx(pkgs="dbus-1 sdl2")
+        goals = 0
+        for line in log:
+            words = line.split()
+            if words[0] != "make":
+                continue
+            where = [words[i + 1] for i, w in enumerate(words) if w in ("-C", "-f")][0]
+            path = os.path.join(util.ROOT, *where.split("/"))
+            files = [path] if os.path.isfile(path) else [os.path.join(path, "Makefile")]
+            if where == "nano/test/host":
+                files += [os.path.join(path, "compat", "compat.mk"),
+                          os.path.join(util.ROOT, "nano", "compat", "stubs", "stubs.mk")]
+            text = "\n".join(util.slurp(f, text=True) for f in files)
+            for goal in [w for w in words if w.startswith("check")]:
+                self.assertRegex(text, r"(?m)^%s-programs:" % re.escape(goal), where)
+                goals += 1
+        self.assertGreater(goals, 15)
+
+    def test_the_parts_are_the_whole_and_github_runs_each(self):
+        """THIMSY_CXX_PART: no suite is in none of the parts or in two, and host-tests.yml has a job for each."""
+        workflow = util.slurp(os.path.join(util.ROOT, ".github", "workflows", "host-tests.yml"), text=True)
+        parts = re.findall(r"^ +THIMSY_CXX_PART: (\S+)$", workflow, re.M)
+        script = util.slurp(os.path.join(util.TESTS, "run.sh"), text=True)
+        self.assertEqual(sorted(parts), sorted(re.findall(r"^    part (\w+) ", script, re.M)))
+
+        def suites(log):
+            return sorted(line for line in log if line.startswith("make "))
+        _, whole = self.cxx(pkgs="dbus-1 sdl2", github="true")
+        found = []
+        for part in parts:
+            proc, log = self.cxx(pkgs="dbus-1 sdl2", github="true", part=part)
+            self.assertOk(proc)
+            self.assertEqual(proc.stdout.splitlines()[-1], f"tests/run.sh cxx: every suite passed of the part {part}")
+            self.assertTrue(suites(log), part)
+            found += suites(log)
+        self.assertEqual(sorted(found), suites(whole))
+        proc, log = self.cxx(part="nanno")
+        self.assertFails(proc, "FAILED: no part nanno", "nano", "services", "screen")
 
     def test_the_agents_program_builds_only_where_libdbus_is(self):
         proc, log = self.cxx()

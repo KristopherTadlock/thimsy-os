@@ -52,7 +52,7 @@ TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = THIMSY_PADD_TRACES=$(SRC)/tests/traces THIMSY_NANO_FIXTURES=$(NANO)/test/fixtures ASAN_OPTIONS=detect_leaks=1 \
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check clean golden guard
+.PHONY: check-programs all check clean golden guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -106,6 +106,10 @@ $(O)/test/%: $(SRC)/tests/%.cpp $(O)/asan/libpadd.a | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) -I$(LIBTHIMSY)/testing -I$(SRC)/tests -MMD -MP \
 		$< $(O)/asan/libpadd.a $(LIBS) -o $@
+
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: guard all $(TESTS:%=$(O)/test/%) $(O)/asan/padd-replay $(O)/asan/thimsy-padd
 
 # Runs every test program, then padd-replay on every trace against its golden output; prints a
 # total; fails if anything failed.

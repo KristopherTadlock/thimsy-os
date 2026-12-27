@@ -379,13 +379,14 @@ def slurp(path, text=False):
 
 
 _THIMSY_PATCH = None
+_THIMSY_PATCH_TEXT = None
 
 
 def thimsy_patch(text=False):
     """The logical Thimsy patch's bytes (the patches/thimsy/ series
     concatenated, or the old single file on nano-144), cached; str decoded
     as UTF-8 with TEXT, like slurp."""
-    global _THIMSY_PATCH
+    global _THIMSY_PATCH, _THIMSY_PATCH_TEXT
     if _THIMSY_PATCH is None:
         tool_dir = os.path.join(ROOT, "tools", "nano-tree")
         if tool_dir not in sys.path:
@@ -394,7 +395,11 @@ def thimsy_patch(text=False):
         _THIMSY_PATCH = read_series_dir(os.path.join(ROOT, "patches", "thimsy"))
         if _THIMSY_PATCH is None:
             raise AssertionError("no Thimsy patch under patches/thimsy/")
-    return _THIMSY_PATCH.decode("utf-8") if text else _THIMSY_PATCH
+    if not text:
+        return _THIMSY_PATCH
+    if _THIMSY_PATCH_TEXT is None:   # 32 MB: decoded once, not for each test that reads it
+        _THIMSY_PATCH_TEXT = _THIMSY_PATCH.decode("utf-8")
+    return _THIMSY_PATCH_TEXT
 
 
 def thimsy_patch_file(directory):

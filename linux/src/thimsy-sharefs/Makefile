@@ -52,7 +52,7 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check unit servers clean guard
+.PHONY: check-programs all check unit servers clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -105,8 +105,14 @@ servers: guard $(O)/test/servers/servers_test
 	@echo "== servers_test"
 	@$(TEST_ENV) $(TEST_RUN) $(O)/test/servers/servers_test
 
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: guard all $(TEST_BINS) $(O)/test/servers/servers_test
+
 check: guard all unit servers
 else
+check-programs: guard $(TEST_BINS)
+
 check: guard unit
 	@echo "thimsy-sharefs: no libcurl or libfuse3 headers (pkg-config libcurl fuse3): the program is not built" >&2
 	@if [ "$${THIMSY_NEED_SHARE_SERVERS:-}" = 1 ]; then \

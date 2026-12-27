@@ -306,9 +306,15 @@ def object_key(rel, texts, command):
 
 
 def object_path(key):
+    """The object KEY names, in the folder tests/parallel.py's processes share (THIMSY_TEST_OBJECTS), else in
+    one of this run's own. Both go with the run."""
     if not _OBJECT_DIR:
-        _OBJECT_DIR.append(tempfile.mkdtemp(prefix="thimsy-nano-objects-"))
-        atexit.register(util.rmtree, _OBJECT_DIR[0])
+        shared = os.environ.get("THIMSY_TEST_OBJECTS")
+        if shared:
+            _OBJECT_DIR.append(shared)
+        else:
+            _OBJECT_DIR.append(tempfile.mkdtemp(prefix="thimsy-nano-objects-"))
+            atexit.register(util.rmtree, _OBJECT_DIR[0])
     return os.path.join(_OBJECT_DIR[0], key + ".o")
 
 
@@ -413,9 +419,14 @@ class HostTests(util.TestCase):
                            + [a for i in includes for a in ("-I", i)] + ["-I", FILEJOB_STUBS])
                 key = object_key(rel, texts, command)
                 if key not in _OBJECTS:
-                    self.assertOk(util.run(command + ["-I", work, "-c", os.path.join(work, rel),
-                                                      "-o", object_path(key)], timeout=300))
-                    _OBJECTS[key] = object_path(key)
+                    made = object_path(key)
+                    if not os.path.isfile(made):
+                        # Renamed into place whole: another process may be making or reading the same one.
+                        part = "%s.%d" % (made, os.getpid())
+                        self.assertOk(util.run(command + ["-I", work, "-c", os.path.join(work, rel),
+                                                          "-o", part], timeout=300))
+                        os.replace(part, made)
+                    _OBJECTS[key] = made
                 objs.append(_OBJECTS[key])
             exe = os.path.join(work, name)
             extra = ["-Wno-deprecated-declarations"] if test in deprecated else []

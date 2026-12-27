@@ -1892,10 +1892,10 @@ index 00000000000..823362a0deb
 +}  // namespace thimsy
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Makefile b/frameworks/base/cmds/gammaos-nano/shaderc/Makefile
 new file mode 100644
-index 00000000000..323536960f8
+index 00000000000..0cb086044a1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Makefile
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,145 @@
 +# SPDX-License-Identifier: Apache-2.0 OR MIT
 +# Copyright (C) 2026 The Thimsy OS Project
 +#
@@ -1958,11 +1958,15 @@ index 00000000000..323536960f8
 +	THIMSY_SHADERC_CORPUS_LIST=$(TESTS)/corpus/expected.tsv \
 +	ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 +
-+.PHONY: check check-bundle check-front check-tool check-corpus tool fuzz clean guard
++.PHONY: check-programs check check-bundle check-front check-tool check-corpus tool fuzz clean guard
 +.SUFFIXES:
 +.SECONDARY:
 +
 +check: check-bundle check-front
++
++# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
++# (THIMSY_CXX_JOBS), then has check run the tests one after another.
++check-programs: guard $(O)/bin/shade_bundle_tests $(O)/bin/shaderc_front_tests
 +
 +guard:
 +	@avail=$$(awk '/^MemAvailable:/ {print $$2}' /proc/meminfo 2>/dev/null); \
