@@ -5373,30 +5373,25 @@ private:
     // ---- DSi theme: DS ROM banner icon + title (NanoMenuNdsBanner.cpp) ----
     // The banner every DS cartridge carries (32x32 icon + title) stands in for the
     // generic cartridge glyph and the file name on the DSi carousel when nothing scraped
-    // exists. Parsed once per ROM (disk cache keyed by path/size/mtime), titles by the
-    // scan thread before the list is sorted, icons uploaded lazily on first draw.
-    struct NdsBannerTexEntry { GLuint tex = 0; };
-    std::unordered_map<std::string, NdsBannerTexEntry> mNdsBannerTex;   // render thread only
-    std::mutex mNdsBannerMu;                                             // guards the three below
-    std::unordered_map<std::string, std::string> mNdsBannerTitle;        // path -> title ("" = none/failed)
-    std::unordered_map<std::string, std::vector<uint8_t>> mNdsBannerPix; // path -> RGBA awaiting upload
-    std::deque<std::string> mNdsBannerQueue;                             // draw-time requests for the worker
-    std::unordered_map<std::string, uint64_t> mNdsBannerIdent;           // path -> size/mtime the result belongs to
-    std::unordered_map<std::string, int64_t> mNdsBannerRetryAt;          // path unreachable: uptime ms of the next try
-    std::vector<std::string> mNdsBannerTexDrop;                          // paths whose uploaded icon is stale (render thread drains)
+    // exists. Parsed once per ROM (disk cache keyed by path/size/mtime) by a worker; the list is
+    // sorted again when its titles land, icons are uploaded lazily on first draw.
+    struct NdsBannerTexEntry { GLuint tex = 0; uint64_t used = 0; };     // tex 0: no usable banner
+    std::unordered_map<std::string, NdsBannerTexEntry> mNdsBannerTex;    // render thread only
+    uint64_t mNdsBannerDraws = 0;                                        // counts draws, for `used`
+    std::mutex mNdsBannerMu;                                             // guards the book
+    NdsBannerBook mNdsBannerBook;                                        // titles, icons to upload, the worker's queue
     std::condition_variable mNdsBannerCv;
     bool mNdsBannerWorkerUp = false;
-    std::atomic<bool> mNdsBannerLanded{false};                            // worker finished something: names may change
+    std::atomic<bool> mNdsBannerLanded{false};                           // a title changed: names are to be derived again
+    std::atomic<bool> mNdsBannerStale{false};                            // an uploaded icon is an old one
     void ndsBannerStartWorkerLocked();                                   // mNdsBannerMu held
-    bool ndsBannerWantsParseLocked(const std::string& rom);              // mNdsBannerMu held
     void ndsBannerTick();                                                // render thread, per frame
+    bool ndsTitlesShown();                                               // the DSi theme with Titles From ROM
     bool ndsRomTitleEnabled();                                           // persist.gammaos.nano.nds.romtitle (default on)
     bool ndsIsDsRomItem(const Ps3Item& it, std::string* romPath);        // DS system ROM or DS recent entry
-    void ndsBannerLoad(const std::string& romPath);                      // sync parse via disk cache (any thread)
-    void ndsBannerPrefetch(const std::vector<std::string>& roms);        // scan thread: titles before sorting
+    void ndsBannerPrefetch(const std::vector<std::string>& roms);        // queues them for the worker
     std::string ndsBannerTitleFor(const std::string& romPath);           // "" if unknown or none
     GLuint ndsBannerTex(const std::string& romPath);                     // render thread; 0 until ready
-    void ndsBannerFreeAll();                                             // drop GL textures (theme/GL teardown)
     bool scraperFanartEnabled();           // persist.gammaos.scraper.fanart
     nanoscraper::Credentials scraperCredsFor(int sysIdx);   // global + per-system override
     nanoscraper::Engine scraperEngineFor(int sysIdx, const nanoscraper::Credentials& cred);
