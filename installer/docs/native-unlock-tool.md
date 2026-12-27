@@ -4,7 +4,8 @@ Status: design + first implementation, pending device validation on every
 host. Owner direction 2026-12-26: "We are going to build a native unlock
 tool in c for Linux Mac and windows", clarified same evening: just the
 unlock tool is ported (no installer/engine/app rework beyond minimal
-component-contract wiring), and just for the single T820 chipset.
+component-contract wiring), and just for the single T820 chipset, supporting all six T820 Anbernic
+devices in the catalog (owner direction same evening).
 
 This supersedes shipping Gamma's `spd_dump.exe` as the Windows unlock
 component and building the Unix tool in CI from TomKing062's fork. It does
@@ -17,7 +18,35 @@ locked-Cube validation run; today that is no host, so `hosts: [windows]`
 stays as the bundled slice left it and flips per platform only with
 evidence (section 8).
 
-## 1. Scope: one chipset, one sequence
+## 1. Scope: one chipset, six devices, one sequence
+
+Supported devices (all Unisoc T820 / ums9620_2h10): RG Cube, RG Slide,
+RG406H, RG406V, RG476H, RG556. Evidence the sequence is shared, not
+per-device: GammaOS Next's installation guide has one unlock section
+and one `UnlockBootloader` package for all six (Back button on each;
+on the RG Slide it is the button on the right side of the screen);
+lojaya's macOS T820 flasher states all six are the same SoC, the flow
+is identical, and only the firmware PAC differs per device. So one
+payload set, one exec address, one load-address table for all six;
+per-device differences are the download-mode button wording (catalog
+guides, already per device) and the firmware installed afterwards
+(not this tool). Payload provenance is therefore single-source (the
+published package) for all six, still pending extraction/pinning.
+
+Identity: in download mode all six enumerate identically
+(`1782:4d00`, no model-distinguishing descriptor known), so neither
+tool nor engine can detect that the plugged device is a different
+model than selected. The tool takes `--device <catalog-id>`, refuses
+ids outside the six, and logs the selected device; identity-bound
+consent in the engine names the selected device, and exactly-one-
+device checks remain. Model mismatch is a user-selection risk the
+consent copy carries, stated here rather than papered over.
+
+Validated labeling: catalog `unlock.validated` (default false) is
+true only after a locked-unit end-to-end run for that device. All six
+ship `validated: false` today; the engine surfaces it and the app
+labels the automated route unvalidated for that device. Support in
+code/catalog is not a validation claim.
 
 The tool does exactly one thing: run the T820 unlock sequence the
 published UnlockBootloader package runs, on hardware the user owns, when
