@@ -209,6 +209,7 @@
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoOsk.h",
+    "nano:NanoPlatform.h",
     "nano:bootscreen/NanoBootArt.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -2165,6 +2166,7 @@
     "nano:NanoManual.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
+    "nano:NanoPlatform.h",
     "nano:NanoScraper.h",
     "nano:NanoUtf8Case.h",
     "nano:nanosvg/nanosvg.h",
@@ -2285,6 +2287,16 @@
   "bootscreen/nano_bootlogo.cpp": {
    "includes": [
     "nano:bootscreen/NanoBootArt.h"
+   ]
+  },
+  "bootscreen/nano_bootpack_tool.cpp": {
+   "includes": [
+    "lib:freetype:ft2build.h",
+    "missing:splash/NanoBootPack.h",
+    "nano:NanoBidi.h",
+    "nano:NanoI18n.h",
+    "nano:bootscreen/NanoBootArt.h",
+    "nano:bootscreen/NanoBootStatus.h"
    ]
   },
   "compat/src/RefBase.cpp": {
@@ -4165,6 +4177,21 @@
     "nano:NanoWifiResult.h"
    ]
   },
+  "platform/linux/display/BootPicture.cpp": {
+   "includes": [
+    "nano:NanoLocaleCode.h",
+    "nano:bootscreen/NanoBootStatus.h",
+    "nano:platform/linux/display/BootPicture.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/display/BootPicture.h": {
+   "includes": [
+    "missing:splash/NanoBootPack.h",
+    "nano:platform/linux/display/Display.h"
+   ]
+  },
   "platform/linux/display/Display.cpp": {
    "includes": [
     "lib:libdrm:drm.h",
@@ -4197,6 +4224,7 @@
     "nano:NanoCanvasTurn.h",
     "nano:NanoMenuDrm.h",
     "nano:platform/linux/MonitorModes.h",
+    "nano:platform/linux/display/BootPicture.h",
     "nano:platform/linux/display/Display.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -4521,6 +4549,30 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/linux/splash/NanoBootPack.cpp": {
+   "includes": [
+    "missing:splash/NanoBootPack.h"
+   ]
+  },
+  "platform/linux/splash/SplashCore.cpp": {
+   "includes": [
+    "missing:splash/SplashCore.h",
+    "nano:NanoJson.h",
+    "nano:NanoLocaleCode.h",
+    "nano:bootscreen/NanoBootStatus.h"
+   ]
+  },
+  "platform/linux/splash/SplashCore.h": {
+   "includes": [
+    "missing:splash/NanoBootPack.h"
+   ]
+  },
+  "platform/linux/splash/splash_main.cpp": {
+   "includes": [
+    "missing:splash/SplashCore.h",
+    "nano:NanoBacklight.h"
+   ]
+  },
   "platform/linux/tests/ac3frame_test.cpp": {
    "includes": [
     "android:media/Ac3Frame.h",
@@ -4562,6 +4614,22 @@
     "missing:Boot.h",
     "missing:compat_test_util.h",
     "nano:NanoPlatform.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/bootpack_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:splash/NanoBootPack.h"
+   ]
+  },
+  "platform/linux/tests/bootpicture_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "lib:libdrm:drm.h",
+    "lib:libdrm:drm_mode.h",
+    "missing:compat_test_util.h",
+    "missing:display/BootPicture.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -5118,6 +5186,13 @@
     "missing:ShellGate.h",
     "missing:compat_test_util.h",
     "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/linux/tests/splash_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:compat_test_util.h",
+    "missing:splash/SplashCore.h"
    ]
   },
   "platform/linux/tests/storage_names_test.cpp": {

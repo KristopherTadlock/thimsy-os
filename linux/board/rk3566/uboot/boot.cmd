@@ -20,7 +20,12 @@
 # tests/test_post_image.py fails while the two differ).
 #
 # Needs CMD_MMC, CMD_PART, PARTITION_UUIDS, CMD_SETEXPR, CMD_FDT, FIT,
-# CMD_POWEROFF.
+# CMD_POWEROFF, CMD_BLOCK_CACHE.
+# "blkcache" comes before the card is first looked at: each "part" reads the
+# 128-entry partition table (32 blocks), and U-Boot's cache keeps reads of up to
+# 8 blocks only, so the table came from the card again every time (FlipBase
+# measured 0.15 s for its script). A block write empties the cache, so the update
+# record's write is not affected.
 # Charging while off (below) also needs gpl/board/rk3566/uboot/patches/0900-*
 # and ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON unset: mainline's rgxx3 defconfig
 # sets it, and the PMIC then switches the device off at once on a charger's
@@ -88,6 +93,7 @@
 setenv thimsy_dev 1
 setenv thimsy_hdr 0x0c000000
 setenv thimsy_fit 0x0a000000
+blkcache configure 32 32
 if mmc dev ${thimsy_dev}; then echo "thimsy: mmc ${thimsy_dev}"; else echo "thimsy: no SD card at mmc ${thimsy_dev}"; exit; fi
 setenv thimsy_chg 0
 if test "${boot_mode_raw}" = "0" && test -n "${pmic_on_source}"; then setexpr thimsy_x ${pmic_on_source} / 40; setexpr thimsy_x ${thimsy_x} % 2; if test "${thimsy_x}" = "1"; then setenv thimsy_chg 1; fi; fi

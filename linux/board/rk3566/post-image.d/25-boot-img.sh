@@ -36,6 +36,24 @@ for k in "$BIN/Image" "$BIN/Image.zst"; do
 done
 [ -n "$kernel" ] || card_die "no kernel (Image or Image.zst) in $BIN"
 
+# THIMSY_PANEL_CONSOLE=1 (linux/build.sh hands it in): a test card for a start
+# that stops before init, such as a root the kernel does not find ("rootwait"
+# waits for it for ever, with a black panel and no log on the card). It shows
+# the kernel's text on the panel: tty0 as well, and fbcon takes the panel at
+# once instead of at the first text (linux.d/bootscreen.fragment). The serial
+# port stays last, so /dev/console and the login stay there. Release cards
+# never do this.
+PANEL_BOOTARGS=
+if [ "${THIMSY_PANEL_CONSOLE:-0}" = 1 ]; then
+	case $BUILD_TARGET in
+	*_hw_dev)
+		PANEL_BOOTARGS="fbcon=nodefer console=tty0 console=ttyS2,1500000n8"
+		card_say "THIMSY_PANEL_CONSOLE=1: the kernel's text shows on the panel"
+		;;
+	*) card_say "THIMSY_PANEL_CONSOLE=1 is for *_hw_dev targets only: not used for $BUILD_TARGET" ;;
+	esac
+fi
+
 for id in $DEVICES; do
 	json=$BOARD/devices/$id.json
 	dtb=$(card_json "$json" dtb)
@@ -65,6 +83,7 @@ for id in $DEVICES; do
 	case $BUILD_TARGET in
 	*_hw_dev) set -- "$@" --bootargs-append "$DEV_BOOTARGS" ;;
 	esac
+	[ -z "$PANEL_BOOTARGS" ] || set -- "$@" --bootargs-append "$PANEL_BOOTARGS"
 	card_say "$id: fit.py build ($base)"
 	$PY "$TOOLS/fit.py" build "$@" \
 		--kernel "$kernel" --dtb-file "$dtb_file" --out-dir "$out/fit" ||

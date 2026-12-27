@@ -20,6 +20,7 @@
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoScraper.h"       // cacheKey (the ES-DE return position)
 #include "NanoManual.h"        // nanomanual::kManualExts
+#include "NanoPlatform.h"      // Display::bootStatus
 #include "NanoArchive.h"       // nanoarc: whether a comic book manual's format can be read
 #include <tinyxml2.h>          // parse ES-DE gamelist.xml for per-game metadata (matches the control)
 #include "nanosvg.h"           // vendored SVG parser (declarations; impl in libnanosvg_nano)
@@ -657,6 +658,7 @@ void NanoMenu::ensureEsdeTheme() {
         }
     }
 
+    nanoplat::get().display->bootStatus("theme");   // at a start on Linux, under the boot screen's picture
     mEsdeSetName = want;
     mEsdeLoaded = true;   // latch even on failure so we don't retry every frame
     { nanoesde::Theme none; mEsdeAltDoc.swap(none); }   // the other aspect's parse of the old files

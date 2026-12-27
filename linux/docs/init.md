@@ -19,7 +19,7 @@ linux/board/common/rootfs-overlay/
   etc/init.d/S03modules            the device's modules (radios in the background), the boot hook
   etc/init.d/S04board              the board check: the card starts only on its own device
   etc/init.d/rcD                   the deferred runner: D[0-9][0-9]* start, or stop in reverse
-  etc/init.d/deferred/D05family    the family's hook after the first frame
+  etc/init.d/deferred/D05family    the family's hook, first of the deferred scripts
   etc/init.d/deferred/D10cards     coldplug: re-send "add" for block devices
   etc/init.d/deferred/D15swap      Virtual Memory's swap file on the data partition
   etc/init.d/deferred/D20sound     alsactl restore (and store on stop)
@@ -60,10 +60,12 @@ kernel (mounts devtmpfs) -> /init, a link to busybox init
   ::sysinit:   rcS -> S00base, S01props, S02padd, S03modules, S04board  (synchronous)
   ::respawn:   /usr/libexec/thimsy/session  (thimsy-session: starts Nano at once, or first the
                charge screen when a charger switched the device on)
-               ... Nano sets sys.thimsy.nano.first_frame=1 ...
+               ... Nano sets sys.thimsy.nano.first_frame=1 (its splash is on the panel) ...
                session runs "rcD start" in the background:
                D05family, D10cards, D20sound, D30net, D35bluetooth, D40time, D50ssh,
                D60firstboot, D62fwcheck
+               ... Nano sets sys.thimsy.nano.menu_shown=1 (its menu is on the panel) ...
+               the boot screen ends; the session ends the full CPU clock and commits an update
   ::shutdown:  rcK
 ```
 
@@ -146,7 +148,7 @@ folder is missing, and it stops 300 s after `deferred-start` while
   sourced; family hooks are sourced too;
 - the forks are: one process per S script, the mounts (`/run`, `/tmp`,
   `/dev/shm`, `/dev/pts`, `/storage`, and `/run/thimsy/info` read-only with
-  one `mkdir -p` for it), one `mkdir -p`, `thimsy-prop boot`,
+  one `mkdir -p` for it), one `mkdir -p`, `thimsy-splash &`, `thimsy-prop boot`,
   `thimsy-padd &`; the first boot adds a few `mkdir`, `ln` and `chmod`;
 - `check_rcs.py` refuses, on the synchronous path (rcS, S*, lib.sh, family
   hooks), every program in its `FORBIDDEN_SYNC` list: network and time
@@ -169,6 +171,93 @@ interface to publish `sys.thimsy.net.wifi`, and `D35bluetooth` takes a missing
 `/sys/class/bluetooth` for a device without Bluetooth. So the scripts from
 `D30net` on still find every module loaded, unless a driver hangs (a warning).
 modprobe's messages are in `/run/thimsy/log/modules.log`.
+
+### The kernel's text and the panel
+
+The kernel writes to the serial port only (`console=ttyS2,1500000n8`, `tools/fit.py`), on release and
+test cards alike, so nothing of it shows on the panel, at the start or between Nano and a game. The
+whole log is still there: `dmesg`, the serial port, and on a test card the record of a crash in RAM
+(`crashlog.fragment`). The text console leaves the panel alone until something writes to it
+(`linux.d/bootscreen.fragment`), and the kernel wakes the panel beside the rest of the start (patch
+`0106-drm-fbdev-client-commit-at-bind.patch`).
+
+A card that stops before `init` therefore shows a black panel and leaves no log on the card: a root
+the kernel does not find is one, as `rootwait` waits for it for ever. Without a serial cable, make a
+test card that shows the text:
+
+    THIMSY_PANEL_CONSOLE=1 linux/build.sh card --dev anbernic-rg-arc-d
+
+It adds `fbcon=nodefer console=tty0` to a `*_hw_dev` card's command line
+(`post-image.d/25-boot-img.sh`); release targets ignore it and say so.
+
+### Measuring a start
+
+A test card keeps each start's logs in `/storage/.bootlog/<n>` (S00devlog). From a PC:
+
+    python3 linux/tools/boot_times.py <a copy of .bootlog, or of one start's folder>
+
+prints one table from U-Boot's first mark to Nano's first picture. U-Boot's stages come from
+`/proc/device-tree/bootstage` (`CONFIG_BOOTSTAGE_FDT`), and `boot-clock` (`tools/boot-clock`, test
+images only) reads the counter they are on beside the kernel's clock into `/run/thimsy/boot/clock`.
+Compare cold starts with nothing on the USB port. The time before the counter runs, about 0.3 to
+0.5 s after power-on, needs a film.
+
+## The boot screen
+
+From rcS to the menu the panel shows what Android's boot screen shows: "Thimsy" over the logo on dark
+blue, with a line below that says what the start is doing. Three programs share it.
+
+| Who | When | What |
+|---|---|---|
+| `thimsy-splash` (`nano/platform/linux/splash/`) | from `S00base`, in the background, until `sys.thimsy.nano.menu_shown` is `1` | Writes the picture into `/dev/fb0`, which the kernel shows whenever no program holds the display. |
+| the init scripts | rcS | Write the line's key: `thimsy_status KEY` in `lib.sh`, one file, builtins only. |
+| Nano (`nano/platform/linux/display/BootPicture.h`) | from its first buffer to the menu's first frame | Paints the same picture and line there, so the change of hands does not show. |
+
+**The picture** is ready-made: `/usr/share/thimsy/boot/<width>x<height>.pack` (640x480: 593 KB, 184 KB
+compressed), drawn at the image build by Android's own functions (`nano/bootscreen/NanoBootArt.cpp`) from
+the same logo, with the fonts and every line in all 22 languages (`nano-bootpack`,
+`package/thimsy-nano/thimsy-nano.mk`). The build fails when a language lacks a line or a font lacks
+a letter. The device needs no font and no FreeType for it. A screen of another size shows `default.pack` centred;
+a new panel size is a word in `THIMSY_NANO_BOOT_SIZES`.
+
+**The lines** are `nano/bootscreen/NanoBootStatus.h`'s:
+
+| Key | Written by | English |
+|---|---|---|
+| `starting` | `S00base`, after the base mounts | Starting up |
+| `storage-check` | `S00base`, before `e2fsck` | Checking the storage |
+| `reset` | `S00base`, a factory reset | Restoring default settings |
+| `update` | `S00base`: a trial boot (`thimsy.slot=next`), or trees to give to nano again | Finishing the update |
+| `services` | rcS, at its end | Starting system services |
+| `menu` | Nano's first buffer | Getting the menu ready |
+| `theme` | Nano, as it loads the theme | Loading your theme |
+| `failed` | `thimsy-splash`, 60 s after `services` without the menu | Thimsy could not start. Hold Power to switch off. |
+
+`storage-check` and `reset` are always English: the language is not known yet. `S00base` writes it to
+`/run/thimsy/boot/lang` once `nano_owner` has seen to `persist.props`; that file also tells
+`thimsy-splash` that the settings are final. Holding Power is `thimsy-session`'s own watch
+(`linux/docs/session.md`, "Keys"), which needs no Nano.
+
+**Rules.**
+
+- Nothing waits for `thimsy-splash`. A missing program, pack or panel means no picture, no more.
+- `thimsy-splash` sets the backlight to the saved brightness (Nano's `persist.gammaos.nano.brightness`,
+  else its 128) before the picture shows, waiting at most 0.3 s for the settings.
+- The panel's turn is `device.json`'s in `thimsy-splash`; Nano reads it from the connector it lights.
+- Nano paints the picture only at a start: `menu_shown` is not `1` when it opens the display, looked
+  at once. A Nano back from a game shows no logo; one started again after a crash before the menu does.
+- `menu_shown` is `1` for the rest of the boot. Its writer is Nano's second present, which has waited
+  for the first one's flip, or Nano stopping its display after one present: a Quick Resume may draw a
+  single frame before its game. An overlay does not write it.
+- A start by the charger shows the charge screen and starts no `thimsy-splash`; when Power is held,
+  Nano shows the picture itself.
+- The board check's message and the first start's wizard are Nano's menu here: they end the picture.
+- A Nano that hangs before its menu keeps the display, so its own last line stays on the panel;
+  `failed` shows when it has gone.
+- On a monitor plugged in at power-on, `/dev/fb0` has the panel's turn, so the logo is small or
+  sideways there until Nano's first buffer.
+
+`/run/thimsy/log/splash.log` says what `thimsy-splash` did and when.
 
 ## The charge screen (FEATURE-GAPS Y-10; DECISIONS.md CU-CHARGE-SCREEN)
 
@@ -548,7 +637,7 @@ point the tests elsewhere.
 | Action | Caller | RK3566 |
 |---|---|---|
 | `boot` | `S03modules` (sourced) | CPU and devfreq governors `performance` |
-| `deferred` | `D05family` (sourced) | the profile `thimsy-session` published in `sys.thimsy.perf.action` (a file in `/run/thimsy/props`), else `schedutil`, `simple_ondemand` |
+| `deferred` | `D05family` (sourced) | nothing: the menu is not up yet, and `thimsy-session`'s Perf module ends the boot's clocks when it is (`linux/docs/session.md`) |
 | `sound-defaults` | `D20sound`, first boot only | `Playback Mux` = `HP`, `Master` 60% (`-M`), on `$CARD` |
 | `sleep-pre`, `sleep-post` | `thimsy-session` (run) | `deep` into `mem_sleep` |
 | `fixedperf-on`, `fixedperf-off` | `thimsy-session`'s Perf module (run; Nano's `sys.gammaos.nano.fixedperf=1`/`0`, G9-13, through SEAM-SYS's `perf:fixed-on`/`off`, CU-SEAM-SYS-5) | `performance` with every clock limit lifted; then `schedutil`, `simple_ondemand` (the session then runs the profile again) |
@@ -926,7 +1015,8 @@ is checked against the sources of util-linux 2.41.5 and Linux 6.12, and has
 not run in an image yet: `linux/tests/qemu/test_qemu_boot.py` checks it.
 Also open: that `PARTUUID=` appears in partition uevents on the pinned kernel
 (only the fallback after the mounted root needs it); the RK817 control names;
-the time `rcS` takes on a device. For SSH: BusyBox's `TCPREMOTEADDR` format (`[v6]:port`, with
+the time `rcS` takes on a device; the boot screen on a panel (only its host tests ran), and QEMU's
+`/dev/fb0`, which may have another pixel layout: `thimsy-splash` then ends and says so. For SSH: BusyBox's `TCPREMOTEADDR` format (`[v6]:port`, with
 `%interface` on link-local peers), dropbear's inetd mode and password logins
 in Buildroot's recipe, and `cryptpw -m sha512` reading the password from a
 pipe are written from memory of their sources (guess), not checked against

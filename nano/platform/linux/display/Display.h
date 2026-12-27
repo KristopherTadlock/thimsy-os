@@ -146,6 +146,9 @@ class Kms {
     // Hz (sDrmPanelModePick and the output's pick); 0: no lock, the modes as before.
     virtual void lockRefresh(uint32_t hz) = 0;
     virtual void setFrameHook(void (*hook)()) = 0;      // sDrmPlatformFrameHook; nullptr: none
+    // The boot screen's picture in the first buffers (BootPicture.h): its status line, and its end.
+    virtual void bootStatus(const char*) {}
+    virtual void bootPictureOver() {}
 };
 
 // NanoMenuDrm.h's KMS code (DisplayKms.cpp).
@@ -202,6 +205,9 @@ using thimsy::padd::kPowerStateKey;  // the session's: "sleeping", "awake"
 // The rotation contract's sources, as degrees (0, 90, 180, 270) in device.json's convention, or -1
 // when the text names no rotation. *(guess, checked on the ARC in G10: Nano's sDrmRotationDeg, from
 // SurfaceFlinger's ORIENTATION_<n> on Android, turns the same way as the device tree's rotation)*
+constexpr const char kSfOrientationKey[] = "ro.surface_flinger.primary_display_orientation";
+constexpr const char kDeviceRotationKey[] = "ro.thimsy.device.panel.rotation";
+constexpr const char kRotationSourceKey[] = "ro.thimsy.device.panel.rotation_source";
 int rotationFromPanelOrientation(const std::string& enumName);  // the kernel's names, e.g. "Right Side Up"
 int rotationFromFbcon(const std::string& text);                  // /sys/class/graphics/fbcon/rotate: 0 to 3
 int rotationFromDegrees(const std::string& text);                // "0", "90", "180" or "270"
@@ -259,6 +265,17 @@ constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
 constexpr const char kHomeTurnKey[] = "sys.thimsy.display.home_turn";
 constexpr const char kPanelNoticeKey[] = "sys.thimsy.display.panel_notice";  // Nano: "1" while it asks
 constexpr const char kPanelOutput[] = "panel";                               // the built-in panel(s)
+
+// Nano: "1" from the moment the first frame of its menu (or of whatever it shows first, such as the
+// board message or the setup) has reached the screen, for the rest of the boot. Raised once, at the
+// second present: a present waits for the flip before it, so the first one has landed by then
+// (NanoMenuDrm.cpp drmFlipRingSlot); or as Nano stops its display after one present (kDrmActiveKey "0":
+// a Quick Resume may draw a single frame before its game). thimsy-splash ends at it (linux/docs/init.md,
+// "The boot screen"), and the session's Update keeps a trial system and its Perf ends the start's full
+// CPU clock at it. Not
+// sys.thimsy.nano.first_frame, which is the splash's modeset and starts the deferred services.
+constexpr const char kMenuShownKey[] = "sys.thimsy.nano.menu_shown";
+constexpr const char kDrmActiveKey[] = "sys.gammaos.nano.drm_active";  // NanoMenuDrm.cpp: "0" as it stops
 
 // The kernel's name of a connector type (drm_connector.c's drm_connector_enum_list): "HDMI-A",
 // "DSI", "DP" ...; "Unknown" for a type it does not list.

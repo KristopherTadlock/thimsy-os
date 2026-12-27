@@ -16,6 +16,10 @@
 #   NotoSansHebrew-Regular.ttf  the notofonts releases below (OFL-1.1)
 #   NotoColorEmoji.ttf          Noto Emoji 2.047 (OFL-1.1)
 #
+# The staging folder also gets the text fonts the boot screen's picture is drawn
+# with on the build machine (thimsy-nano.mk), and
+# Roboto-Bold.ttf for its title, which the image does not carry.
+#
 # Downloaded, hashed and unpacked for the first time on 2026-12-22
 # (CU-FIRST-IMAGE-9).
 THIMSY_FONTS_VERSION = 2.138
@@ -55,12 +59,24 @@ define THIMSY_FONTS_EXTRACT_CMDS
 	$(UNZIP) -o $(THIMSY_FONTS_DL_DIR)/NotoSansHebrew-v$(THIMSY_FONTS_NOTO_SANS_HEBREW_VERSION).zip -d $(@D)/hebrew
 endef
 
-# THIMSY_FONTS_INSTALL_ONE DIR NAME: installs the one file called NAME found under
-# DIR (archive layouts differ between releases), or fails.
+THIMSY_FONTS_INSTALL_STAGING = YES
+
+# THIMSY_FONTS_INSTALL_ONE DIR NAME [ROOT]: installs the one file called NAME found
+# under DIR (archive layouts differ between releases) into ROOT (the target when
+# not given), or fails.
 define THIMSY_FONTS_INSTALL_ONE
 	f=$$(find $(1) -name '$(2)' -type f | sort | head -n 1); \
 	test -n "$$f" || { echo "thimsy-fonts: no $(2) under $(1)"; exit 1; }; \
-	$(INSTALL) -D -m 0644 "$$f" $(TARGET_DIR)$(THIMSY_FONTS_INSTALL_DIR)/$(2)
+	$(INSTALL) -D -m 0644 "$$f" $(or $(3),$(TARGET_DIR))$(THIMSY_FONTS_INSTALL_DIR)/$(2)
+endef
+
+define THIMSY_FONTS_INSTALL_STAGING_CMDS
+	$(call THIMSY_FONTS_INSTALL_ONE,$(@D)/roboto,Roboto-Regular.ttf,$(STAGING_DIR))
+	$(call THIMSY_FONTS_INSTALL_ONE,$(@D)/roboto,Roboto-Bold.ttf,$(STAGING_DIR))
+	$(call THIMSY_FONTS_INSTALL_ONE,$(@D)/noto-cjk,NotoSansCJK-Regular.ttc,$(STAGING_DIR))
+	$(call THIMSY_FONTS_INSTALL_ONE,$(@D)/arabic,NotoNaskhArabic-Regular.ttf,$(STAGING_DIR))
+	$(call THIMSY_FONTS_INSTALL_ONE,$(@D)/thai,NotoSansThai-Regular.ttf,$(STAGING_DIR))
+	$(call THIMSY_FONTS_INSTALL_ONE,$(@D)/hebrew,NotoSansHebrew-Regular.ttf,$(STAGING_DIR))
 endef
 
 define THIMSY_FONTS_INSTALL_TARGET_CMDS

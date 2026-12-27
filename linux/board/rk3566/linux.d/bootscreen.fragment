@@ -1,0 +1,20 @@
+# The boot screen: the logo in /dev/fb0, and no text console on the panel.
+# SPDX-License-Identifier: MIT
+#
+# FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER: fbcon takes the panel at the first text
+# written to a virtual terminal, not when the display is found. Nothing writes
+# there (tools/fit.py's bootargs name the serial port as the only console), so
+# /dev/fb0 stays the boot screen's. It also held the start: fbcon's first mode set
+# ran inside the display's probe, and the panel's wake-up takes about 0.6 s
+# (st7701: 0.777 to 1.381 s in the ARC-D's first run). The patch
+# 0106-drm-fbdev-client-commit-at-bind.patch wakes the panel from a worker
+# instead, beside the rest of the start.
+# "fbcon=nodefer" on the command line gives the old way back for one card
+# (THIMSY_PANEL_CONSOLE=1, post-image.d/25-boot-img.sh).
+#
+# The rest is what /dev/fb0 needs, stated so that a change of ROCKNIX's config
+# cannot drop it. fbcon stays built in for that card.
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_FB_DEVICE=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER=y

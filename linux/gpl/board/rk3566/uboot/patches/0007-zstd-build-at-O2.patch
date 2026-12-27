@@ -1,0 +1,21 @@
+SPDX-License-Identifier: GPL-2.0+
+Thimsy-Provenance: FlipBase board/my355/uboot/patches/0007-zstd-build-at-O2.patch (https://github.com/apommel/FlipBase at 42cd8557, MIT, Copyright (c) 2026 Aurélien Pommel; its text and diff unchanged), copied 2026-12-26; needs 0003
+Build the zstd decoder at -O2.
+
+U-Boot builds everything with -Os (CONFIG_CC_OPTIMIZE_FOR_SIZE). For the
+decoder that is 13% slower on the kernel at 1800 MHz, measured with
+U-Boot's own objects on the device (tools/decomp-bench/), for about
+10 KB of code.
+
+--- a/lib/zstd/Makefile
++++ b/lib/zstd/Makefile
+@@ -43,3 +43,9 @@
+ $(foreach o,$(zstd_decompress-y) $(zstd_common-y),\
+ 	$(eval CFLAGS_REMOVE_$(o) += -mstrict-align))
+ endif
++
++# -Os costs the decoder 13% (228 against 196 ms for the kernel at 1800 MHz)
++# for 10 KB of code; bootm is the only caller.
++ccflags-y += -O2
++$(foreach o,$(zstd_decompress-y) $(zstd_common-y),\
++	$(eval CFLAGS_REMOVE_$(o) += -Os))

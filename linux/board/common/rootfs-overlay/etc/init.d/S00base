@@ -200,11 +200,12 @@ boot_reason() {
 	if [ -r "$R/proc/cmdline" ]; then
 		read -r _cmd < "$R/proc/cmdline" || :
 	fi
-	_why=
+	_why= SLOT=
 	set -f
 	for _w in $_cmd; do
 		case $_w in
 		thimsy.boot_reason=*) _why=${_w#thimsy.boot_reason=} ;;
+		thimsy.slot=*) SLOT=${_w#thimsy.slot=} ;;
 		esac
 	done
 	set +f
@@ -219,6 +220,24 @@ boot_reason() {
 	printf '%s' "$_why" > "$R/run/thimsy/props/sys.thimsy.boot.reason" || return 1
 	thimsy_kmsg "boot reason: $_why"
 	thimsy_log $TAG "boot reason $_why: thimsy-session shows the charge screen"
+}
+
+# The boot screen (docs/init.md): thimsy-splash in the background, as early as
+# its folder is there. Nothing waits for it, and it reads what the scripts
+# write in /run/thimsy/boot: status (thimsy_status) and lang. Not on a
+# charger's start, whose screen is the charge screen; the status stays for
+# Nano, which shows the picture itself when Power is held there.
+boot_screen() {
+	thimsy_status starting
+	[ "$_why" != charger ] || return 0
+	"$SPLASH" < /dev/null >> "$R/run/thimsy/log/splash.log" 2>&1 &
+}
+
+# The boot screen's language, once persist_files has seen to persist.props.
+# The file being there also tells thimsy-splash that the settings are final.
+boot_language() {
+	thimsy_persist_rcs persist.sys.locale ''
+	printf '%s\n' "$PERSIST_OUT" > "$R/run/thimsy/boot/lang"
 }
 
 mount_data() {
@@ -248,6 +267,7 @@ mount_storage() {
 			return 0
 		fi
 		thimsy_warn $TAG "mounting $DATA_PART failed; checking it"
+		thimsy_status storage-check
 		"$FSCK_EXT4" -p "$R/dev/$DATA_PART" > /dev/null 2>&1 # rcs-allow: FSCK_EXT4 (only after a failed mount)
 		if mount_data; then
 			return 0
@@ -362,6 +382,7 @@ factory_reset() {
 		;;
 	esac
 	thimsy_warn $TAG "factory reset: erasing the settings and state on the data partition"
+	thimsy_status reset
 	_left=
 	for _e in "$R"/storage/* "$R"/storage/.[!.]* "$R"/storage/..?*; do
 		[ -e "$_e" ] || [ -L "$_e" ] || continue
@@ -635,13 +656,17 @@ old_names() {
 nano_owner() {
 	[ -d "$THIMSY_CONFIG" ] || return 0
 	persist_files || return 1
+	boot_language
 	# -h: the lock's own name, whatever it is. persist_files just made it.
 	"$CHOWN" -h "0:$NANO_ID" "$THIMSY_CONFIG" "$THIMSY_CONFIG/persist.lock" &&
 		chmod 1770 "$THIMSY_CONFIG" || return 1
 	_stamp=$THIMSY_CONFIG/.owner
 	_v=
 	[ -r "$_stamp" ] && { read -r _v < "$_stamp" || :; }
+	# A new system's first start, or an earlier one's trees to give (long).
+	[ "$SLOT" != next ] || thimsy_status update
 	[ "$_v" = "$OWNER_VERSION" ] && return 0
+	[ -z "$_v" ] || thimsy_status update
 	thimsy_log $TAG "giving Nano's trees on /storage to nano (version $OWNER_VERSION)"
 	set --
 	# The config folders Nano writes (W40-D14b): saved networks (net), the
@@ -732,6 +757,7 @@ start)
 	mount_base
 	thimsy_mark s00-mounts
 	boot_reason || thimsy_warn $TAG "the boot reason was not recorded"
+	boot_screen
 	write_buffer 2>/dev/null || thimsy_warn $TAG "the write buffer stays the kernel's"
 	mount_storage
 	mount_info
@@ -739,6 +765,7 @@ start)
 	first_boot_tree || thimsy_warn $TAG "the /storage tree is incomplete"
 	android_folder || thimsy_warn $TAG "/storage/emulated/0/Android is not made: Nano starts no game"
 	nano_owner || thimsy_warn $TAG "Nano's trees on /storage stay root's"
+	[ -e "$R/run/thimsy/boot/lang" ] || boot_language
 	retroarch_config || thimsy_warn $TAG "RetroArch's first settings file is not made: its saves stay on this partition"
 	config_names || thimsy_warn $TAG "root's names in the config folder were not all made"
 	old_names || thimsy_warn $TAG "an earlier image's names in the config folder were not all removed"

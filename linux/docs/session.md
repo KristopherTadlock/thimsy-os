@@ -129,7 +129,8 @@ listed under System modules.
 | Key | Who writes it | Meaning |
 |---|---|---|
 | `sys.thimsy.nano.first_frame` | Nano | `1` once its first frame is on screen: the session starts the deferred services (once per boot) and notes when that Nano was first on screen (the launch-loop hold-back). The session sets it to `0` before each Nano start. |
-| `sys.boot_completed` | Nano | `1` at the same moment (its control keys, G9-11): Nano gates sleep and its idle work on it. The session never writes it. |
+| `sys.thimsy.nano.menu_shown` | Nano | `1` once the first frame of its menu is on the panel, a second or more after `first_frame` (whose frame is Nano's splash); also as Nano gives the display up after a single frame, as a Quick Resume start may. Written once per boot and never cleared, so a Nano back from a game does not write it. The boot screen ends (`linux/docs/init.md`), Perf ends the boot's clocks and Update commits or settles. |
+| `sys.boot_completed` | Nano | `1` at the same moment as `first_frame` (its control keys, G9-11): Nano gates sleep and its idle work on it. The session never writes it. |
 | `sys.thimsy.game.pid` | the session (Launches); Nano only through LAUNCH-NANO's test switch, for images whose launcher still forks | The pid of the running game (its process group leader), written when the game starts and cleared when it ends. The session stops, continues and quits that group; when Nano has exited and left a game of its own running, the session clears the key once that game ends. |
 | `sys.thimsy.stage.pid` | the session (Launches) | The pid of the launch's `thimsy-stage` while it runs; empty otherwise, and on a launch with no stage. padd's hotkey layer acts while it is set (`controls.md` 6). |
 | `sys.thimsy.game.definition` | the session (Launches) | The running launch's emulator definition id (`retroarch`, `ppsspp`, a port's definition), from Nano's launch until the launch has ended; empty otherwise. padd's per-emulator action sets read it (PADD-ACTIONS). |
@@ -1195,7 +1196,7 @@ factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-
 | Key | Module | Meaning |
 |---|---|---|
 | `sys.thimsy.perf.mode` | Perf | The kept mode. A fresh boot starts from Nano's `persist.gammaos.performance_mode`; a respawned session from this key. |
-| `sys.thimsy.perf.action` | Perf | The hook action in force (`perf-max`, `perf-powersave`, `fixedperf-on` ...), or empty when the hook lacks it. The hook's `deferred` action (D05family) runs it. |
+| `sys.thimsy.perf.action` | Perf | The hook action in force (`perf-max`, `perf-powersave`, `fixedperf-on` ...), or empty when the hook lacks it. The module runs it once the menu shows. |
 | `sys.thimsy.perf.fixed` | Perf | `1` while the fixed mode is on. |
 | `persist.thimsy.power.saver` | Perf | `0` when a charger comes online, or when the saver is turned on while one is. |
 | `sys.thimsy.safe_mode` | SafeMode | `1` for the boot after `reboot:safe` (Shared runtime keys, above). |
@@ -1208,9 +1209,10 @@ factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-
 that is on, else `perf-powersave` while Battery Saver is on, else `perf-<mode>`. Hook runs are
 children (`sh /usr/share/thimsy/family/<family>/hook <action>`, logged to `session-tools.log`), one
 at a time, in order; a newer profile replaces one still waiting. The boot keeps the hook's `boot`
-clocks (full speed) until the first frame; D05family then sources the hook's `deferred` action,
-which runs `sys.thimsy.perf.action`, so the user's profile applies right after it with no race. A
-session started after the deferred services ran (a respawn) applies the action at once. After each
+clocks (full speed) until the menu is on the panel (`sys.thimsy.nano.menu_shown`), or for 30 s after
+Nano was started when it does not come; then the module applies the action. The charge screen starts no
+Nano, so the 30 s do not run there. A verb or Battery Saver before that applies at once. A session
+started again after the menu showed applies the action at its start. After each
 wake a step at rank 220 (just after the hook's `sleep-post`) runs it again, as Android's
 `nanoRestorePerfClock` does. A charger is a `power_supply` (not a battery) whose `online` reads `1`;
 the module re-reads them at each `power_supply` uevent. Quick Menu > Device > Performance Mode shows
@@ -1401,7 +1403,8 @@ uncompiled (OA-36).
   `ready` or a `failed:` state of its own leaves `failed:crashed`.
 - **A doze while it writes:** its doze reason is "a system update is being written", so a sleep
   turns the screen off and keeps writing.
-- **Nano's first frame**, once per session (also when the session starts again after it): on a trial
+- **Once the menu shows** (`sys.thimsy.nano.menu_shown`), once per session (also when the session
+  starts again after it), and never without it: on a trial
   boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) `thimsy-update commit`
   makes the new system the card's; on any other boot `thimsy-update settle` clears a trial that
   failed or never started and writes `sys.thimsy.update.result`. While either runs, `update` is

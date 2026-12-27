@@ -241,12 +241,15 @@ class Rk3566CardTest(unittest.TestCase):
         cards = bin_ / "cards"
         for dev in ARC:
             self.assertTrue((bin_ / ("thimsy-%s.img" % dev)).is_file())
-            # The update file holds the card's own images (CU-UPDATER).
+            # The update file holds the card's own images (CU-UPDATER), and no U-Boot: a trial start
+            # never runs a new one, so nothing could go back (card.conf's CARD_UPDATE_LOADER).
             upd = bin_ / ("thimsy-linux-%s-%s.update.tar" % (RELEASE, dev))
             self.assertTrue(upd.is_file(), upd)
             with tarfile.open(str(upd)) as tar:
-                self.assertEqual(["manifest", "uboot.itb", "boot.img", "root.erofs"], tar.getnames())
+                self.assertEqual(["manifest", "boot.img", "root.erofs"], tar.getnames())
                 man = tar.extractfile("manifest").read().decode()
+                self.assertNotIn("uboot", man)
+                self.assertIn("update file %s, without U-Boot" % upd.name, out)
                 self.assertIn("device=%s" % dev, man.splitlines())
                 self.assertEqual((cards / dev / "rootfs.erofs").read_bytes(),
                                  tar.extractfile("root.erofs").read())
@@ -551,6 +554,51 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         # A device without Bluetooth never takes the pack, so nothing clashes.
         r = run("anbernic-rg-arc-s")
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_the_loader_goes_into_an_update_only_when_card_conf_says_so(self) -> None:
+        """CARD_UPDATE_LOADER: only 1 packs u-boot.itb; 0, nothing at all and any other word leave it
+        out. The card itself has the new U-Boot either way."""
+        board = self.rig.tmp / "linux"
+        for d in ("board", "configs", "tools", "src/thimsy-update/tools"):
+            shutil.copytree(str(LINUX / d), str(board / d))
+        conf = board / "board/rk3566/card.conf"
+        base = conf.read_text(encoding="utf-8")
+        self.assertEqual(base.count("\nCARD_UPDATE_LOADER=0\n"), 1)
+        dev = "anbernic-rg-arc-s"
+        for line, packed in (("CARD_UPDATE_LOADER=1", True), ("", False), ("CARD_UPDATE_LOADER=yes", False)):
+            with self.subTest(line=line):
+                write_lf(conf, base.replace("CARD_UPDATE_LOADER=0", line))
+                r = subprocess.run(SH + [posix(board / "board/common/post-image.sh"), posix(self.rig.bin),
+                                         "hw", "--family=rk3566"],
+                                   env=dict(self.rig.env, BR2_EXTERNAL_THIMSY_PATH=posix(board),
+                                            THIMSY_DEVICES=dev),
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   universal_newlines=True, timeout=600)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                itb = (self.rig.bin / "cards" / dev / "u-boot.itb").read_bytes()
+                with tarfile.open(str(self.rig.bin / ("thimsy-linux-%s-%s.update.tar" % (RELEASE, dev)))) as tar:
+                    self.assertEqual("uboot.itb" in tar.getnames(), packed)
+                    if packed:
+                        self.assertEqual(tar.extractfile("uboot.itb").read(), itb)
+                self.assertEqual("without U-Boot" in r.stdout, not packed)
+
+    def bootargs_words(self, target: str, **env: str) -> List[str]:
+        """What 25-boot-img.sh appends to the family's bootargs for TARGET."""
+        self.rig.log.write_text("", encoding="utf-8")
+        self.run_ok("hw", "--family=rk3566", THIMSY_DEVICES="anbernic-rg-arc-s", THIMSY_BUILD_TARGET=target,
+                    THIMSY_TIER_DIR=posix(self.rig.tier), **env)
+        argv = [c for c in self.rig.calls() if c["tool"] == "fit.py"][0]["argv"]
+        return " ".join(argv[i + 1] for i, a in enumerate(argv) if a == "--bootargs-append").split()
+
+    def test_the_kernels_text_on_the_panel_is_a_test_cards_switch(self) -> None:
+        """THIMSY_PANEL_CONSOLE=1 (linux/build.sh): the way to see why a card stops before init."""
+        panel = ["fbcon=nodefer", "console=tty0", "console=ttyS2,1500000n8"]
+        plain = self.bootargs_words("thimsy_rk3566_hw_dev")
+        self.assertIn("loglevel=7", plain)
+        self.assertEqual([w for w in plain if w in panel], [])
+        self.assertEqual(self.bootargs_words("thimsy_rk3566_hw_dev", THIMSY_PANEL_CONSOLE="0"), plain)
+        self.assertEqual(self.bootargs_words("thimsy_rk3566_hw_dev", THIMSY_PANEL_CONSOLE="1"), plain + panel)
+        self.assertEqual(self.bootargs_words("thimsy_rk3566_hw", THIMSY_PANEL_CONSOLE="1"), [])
 
     @fake_coreutils
     def test_bluetooth_pack_copy_failure_fails_the_build(self) -> None:
@@ -942,8 +990,22 @@ class BootCmdTest(unittest.TestCase):
         self.assertIn("CONFIG_USE_BOOTCOMMAND=y", frag.split("\n"))
         # The commands the script runs, on whatever mainline's defconfig says.
         for opt in ("CMD_MMC", "CMD_PART", "PARTITION_UUIDS", "CMD_SETEXPR", "CMD_FDT", "FIT",
-                    "CMD_POWEROFF", "CMD_MEMORY", "MMC_WRITE", "HUSH_PARSER"):
+                    "CMD_POWEROFF", "CMD_MEMORY", "MMC_WRITE", "HUSH_PARSER", "CMD_BLOCK_CACHE"):
             self.assertIn("CONFIG_%s=y" % opt, frag.split("\n"), opt)
+
+    def test_uboot_notes_its_boot_times(self) -> None:
+        # linux/tools/boot_times.py reads them from the kernel's device tree; CMD_FDT keeps the tree
+        # they go into the kernel's (boot_relocate_fdt sets working_fdt only with it).
+        frag = (LINUX / "board/rk3566/uboot/uboot.fragment").read_text(encoding="utf-8").split("\n")
+        for opt in ("BOOTSTAGE", "BOOTSTAGE_FDT", "CMD_FDT"):
+            self.assertIn("CONFIG_%s=y" % opt, frag, opt)
+        # The SPL records nothing: its marks would need the stash, and it has no room to spare.
+        self.assertNotIn("CONFIG_SPL_BOOTSTAGE=y", frag)
+
+    def test_the_block_cache_grows_before_the_card_is_looked_at(self) -> None:
+        at = self.lines.index("blkcache configure 32 32")   # 32 blocks: a 128-entry partition table
+        first = next(i for i, x in enumerate(self.lines) if re.search(r"\b(mmc|part) ", x))
+        self.assertLess(at, first)
 
     def test_bootcmd_quotes_survive_the_kconfig_string(self) -> None:
         sys.path.insert(0, str(LINUX / "tools"))

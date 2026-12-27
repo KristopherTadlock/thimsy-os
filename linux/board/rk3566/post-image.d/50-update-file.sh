@@ -6,9 +6,11 @@
 # SPDX-License-Identifier: MIT
 #
 # For each device: linux/src/thimsy-update/tools/mkupdate.py packs the same
-# three images the card holds (genimage.cfg's uboot, boot and root entries):
-# cards/<id>/u-boot.itb (the family's, 22-uboot.sh), cards/<id>/boot.img
-# (25-boot-img.sh) and cards/<id>/rootfs.erofs (10-erofs.sh), each checked
+# images the card holds (genimage.cfg's boot and root entries): cards/<id>/boot.img
+# (25-boot-img.sh) and cards/<id>/rootfs.erofs (10-erofs.sh); with
+# CARD_UPDATE_LOADER=1 in the family's card.conf also the uboot entry's,
+# cards/<id>/u-boot.itb (the family's, 22-uboot.sh), which is left out by
+# default because a trial start never runs the new U-Boot. Each is checked
 # against its entry's size, with the device id and family thimsy-update
 # compares with ro.thimsy.device.id and ro.thimsy.family. The version is
 # card_release's (the GPT GUIDs' release), the release name THIMSY_RELEASE
@@ -42,16 +44,20 @@ for id in $DEVICES; do
 	for f in boot.img rootfs.erofs; do
 		[ -f "$in/$f" ] || card_die "$id: no $in/$f"
 	done
-	uboot=$in/u-boot.itb
-	[ -f "$uboot" ] || uboot=$CARDS/.family/u-boot.itb
-	[ -f "$uboot" ] || card_die "$id: no u-boot.itb in $in or $CARDS/.family"
+	# "$@": the loader's arguments, or none (card.conf's CARD_UPDATE_LOADER).
+	set --
+	if [ "$CARD_UPDATE_LOADER" = 1 ]; then
+		uboot=$in/u-boot.itb
+		[ -f "$uboot" ] || uboot=$CARDS/.family/u-boot.itb
+		[ -f "$uboot" ] || card_die "$id: no u-boot.itb in $in or $CARDS/.family"
+		set -- --uboot "$uboot" --max-uboot "$max_uboot"
+	fi
 	out=$BIN/thimsy-linux-$version-$id.update.tar
 	rm -f "$out"
-	card_say "$id: update file $(basename "$out")"
+	card_say "$id: update file $(basename "$out")$([ $# -gt 0 ] || echo ', without U-Boot (card.conf: CARD_UPDATE_LOADER)')"
 	SOURCE_DATE_EPOCH=$(card_epoch) $PY "$mk" --device "$id" --family "$FAMILY" \
 		--version "$version" --release "$release" --commit "$commit" \
-		--uboot "$uboot" --max-uboot "$max_uboot" \
-		--boot "$in/boot.img" --max-boot "$max_boot" \
+		"$@" --boot "$in/boot.img" --max-boot "$max_boot" \
 		--root "$in/rootfs.erofs" --max-root "$max_root" -o "$out" ||
 		card_die "$id: mkupdate.py failed"
 	$PY "$mk" --read "$out" > /dev/null || card_die "$id: the update file does not read back"

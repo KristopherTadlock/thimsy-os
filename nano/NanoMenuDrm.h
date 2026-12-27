@@ -253,6 +253,10 @@ extern int (*sDrmPanelMountTurnHook)(int port);
 // publish what is lit now (Linux: sys.thimsy.display.panel_main, which the splash wrote when only
 // one panel was up and nothing rewrote until the next take-back).
 extern void (*sDrmDisplaysChangedHook)();
+// The platform's splash picture (never set by the firmware): paints the first buffer of a display
+// drmTryAddDisplay is about to light, w x h XRGB8888, in place of its plain dark fill (Linux: the boot
+// screen's picture at a start, display/BootPicture.h). sDrmDisplays does not hold the display yet.
+extern void (*sDrmPlatformSplashPaint)(int fd, uint32_t connId, const DrmBuffer& buffer, uint32_t w, uint32_t h);
 
 // ---------------------------------------------------------------------------
 // DRM function declarations

@@ -12,6 +12,7 @@ for s in "$R"/etc/init.d/S[0-9][0-9]*; do
 	"$s" start || thimsy_warn rcS "${s##*/} failed ($?)"
 done
 
+thimsy_status services
 thimsy_mark rcs-done
 thimsy_log rcS done
 thimsy_kmsg "rcS done"

@@ -80,6 +80,31 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-HELP-ROW: Android build of the shared files.
 - [ ] CU-HELP-ROW, ES-DWEE theme on the Cube: the help row still shows text and glow as in the last build, in the game list and the system view.
 
+- [ ] RG ARC-D, the new loader: at least four different SD cards, 10 cold starts, 5 restarts and 3 charger starts each, and the new `u-boot.itb` behind an older card's SPL. Then `CARD_UPDATE_LOADER=1` in `linux/board/rk3566/card.conf`. Until then update files carry no U-Boot, so an updated card does not get the faster loader. If cards fail to start, take out patch 0004 first.
+- [ ] RG ARC-D, the start: five cold starts with nothing on USB, `boot_times.py` on the `.bootlog` folder, and one film from the LED to the menu (the time before the counter runs, about 0.3 to 0.5 s).
+- [ ] RG ARC-D: no kernel text at the start or between Nano and a game; a card built with `THIMSY_PANEL_CONSOLE=1` shows it and the serial login still works; a forced panic leaves its record in `.bootlog/<n>/crash`.
+- [ ] How often "tuning execution failed" appears in ten starts (once in arcd-run1's two starts); patch 0046 only shortens each failed step.
+- [ ] Release images keep no record of a crash (only test cards reserve the memory for it).
+- [ ] `thimsy_import`'s `test_generated_matches_hand_written_pad_facts` fails since the ARC-D's A and B were corrected (887e3c16c): the importer still gives ROCKNIX's swap.
+- [ ] A cold start shows the logo, upright, until the menu, with no black gap or jump when Nano takes over. Note the time of the first picture (`/run/thimsy/log/splash.log`, and a film).
+- [ ] The status line changes: Starting up, Starting system services, Getting the menu ready, Loading your theme.
+- [ ] Compare `linux/tools/boot_times.py` with and without `thimsy-splash`: rcS and the menu must not come later.
+- [ ] Brightness set low: the logo is never brighter than the menu. The same after a factory reset (the default level).
+- [ ] Another language, Arabic and Chinese included: the lines from "Starting system services" on are in it.
+- [ ] Back from a game, and after the overlay: no logo.
+- [ ] Nano made to fail on a test card: the "could not start" line after 60 s, and holding Power switches off.
+- [ ] A start by the charger: only the charge screen; holding Power then shows the logo, then the menu.
+- [ ] An update: "Finishing the update", and the commit only after the menu shows (`/run/thimsy/log/update.log`).
+- [ ] A new card's first start: the logo until the wizard.
+- [ ] HDMI plugged in at power-on: what the monitor shows before Nano.
+- [ ] QEMU: whether `/dev/fb0` exists with 32-bit pixels (`splash.log`).
+- [ ] A device with another panel size: add it to `THIMSY_NANO_BOOT_SIZES` (`test_boot_screen.py` fails until then).
+- [ ] Owner: crash records on release images, yes or no.
+- [ ] Boot screen, cold start with Quick Resume into a game: `menu_shown` is 1, no logo and no "could not start" after leaving the game, a trial update is committed, the clocks go down.
+- [ ] Boot screen, an HDMI output that refuses its mode: Nano still reaches the menu.
+- [ ] With patch 0106 look for a dark or flickering panel in all 10 cold starts and after a sleep (the kernel switches unused clocks off meanwhile).
+- [ ] CU-ARCD-15: Power held over a game opens the Quick Menu, on the ARC-D and on a Cube with an ES-DE theme.
+
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 
 Checks on the corrected card:
@@ -98,7 +123,7 @@ Left to do:
 - [ ] Android: the Wi-Fi checks with Wi-Fi off, and one scan with it on. `functionIsHome` in `ThimsyDeviceKeys.java` when an Android device needs it; confirm that gamemt-e6max and mangmi-airx have a Back key. How long the home waits before `mlockall done` on a Cube.
 - [ ] Kill All Apps on Linux: from reading, the row may stop nothing.
 - [ ] Do other RK3566 devices need s2idle? None has been tested.
-- [ ] Boot time, next steps by expected saving: rockchip-drm's fbdev setup from a work item (about 0.45 s); U-Boot timed over serial, then `MMC_IO_VOLTAGE` and `MMC_UHS_SUPPORT` (about 0.35 s); fewer kernel messages on ttyS2 on development images (up to 0.29 s); Nano's emulator catalogue on the preload worker (0.11 s), its systems set-up (0.21 s) and the 0.31 s before its first line; thimsy-session's DualScreen and Jack work after Nano's start (0.08 s); `driver_async_probe=Goodix-TS` (up to 0.09 s). Nano's locked memory on Linux (`MCL_FUTURE` and thread stacks).
+- [ ] Boot time, next steps by expected saving: done in code, to be seen on the device: the panel's wake-up from a worker (patch 0106) and the SD card's real clock in U-Boot (patch 0004, instead of `MMC_IO_VOLTAGE` and `MMC_UHS_SUPPORT`, which FlipBase tried twice and dropped); then, with `linux/tools/boot_times.py`'s table of five cold starts in hand: the data cache before relocation (FlipBase 0005, on a second card), `init_on_free`, a smaller kernel, the panel's waits; the 1.0 to 1.6 s between Nano's 'entering main loop' and its first flip; fewer kernel messages on ttyS2 on development images (up to 0.29 s); Nano's emulator catalogue on the preload worker (0.11 s), its systems set-up (0.21 s) and the 0.31 s before its first line; thimsy-session's DualScreen and Jack work after Nano's start (0.08 s); `driver_async_probe=Goodix-TS` (up to 0.09 s). Nano's locked memory on Linux (`MCL_FUTURE` and thread stacks).
 
 For the owner:
 - [ ] Should Close Game let a game save first, as holding F does?
