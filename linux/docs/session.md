@@ -718,9 +718,23 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    `port` needs a definition that says `port` (OA-45), and safe mode starts no port. A refusal is
    answered `<seq>:error:<why>` and Nano's exit is handled as any exit 0 (it comes back at once).
 2. The session holds Nano: its exit, whatever the status, does not start it again. If Nano has not
-   exited 5 s after the request (20 s with the software GPU driver), the launch is dropped
-   (`error:Nano did not exit`). The request always
+   exited 20 s after the request, its process group gets SIGKILL and the launch starts: Nano handed
+   everything over before it asked, and then takes its menu down, which can wait 10 s for a BIOS
+   install to stop, and without a limit for a share whose server has stopped answering. A Nano whose
+   core is being written (`CoreDumping` in `/proc/<pid>/status`) is waited for instead. The request always
    counts as made before the exit: as the session reaps Nano it first reads what Nano wrote.
+   A Nano that crashes between the player's choice and the request does not lose the launch
+   (CU-NANO-HEAP-2). It noted what it queued in `/run/thimsy/launch-pending.json`, with its pid and the
+   time (`CLOCK_BOOTTIME`), and removes the note once the request is out or the launch is refused; the
+   session removes it as it reads the request, whatever its answer. When
+   Nano ends by a signal with its own note there, the session starts the next Nano as after any crash
+   (logged, back-off counted) with `THIMSY_LAUNCH_AGAIN=<the dead Nano's pid>`, and leaves
+   `app_launched` and the first-frame key alone. That Nano shows nothing: it removes the note, queues the
+   launch, does steps 1 and 2 and exits 0. It writes no note of its own, so there is one second try.
+   The note is dropped, and the home shows, when it is another Nano's, when more than 30 s have passed
+   since the choice (90 s when the kernel wrote the crashed Nano's core), after an exit that was no crash,
+   after a `restart-nano`, and at a session's start. The session's own restart of Nano for an eMMC that
+   appears late keeps it.
 3. Once Nano has gone (its card is closed, so master is free), the session makes
    `/sys/fs/cgroup/thimsy/launch-<n>/` with `stage/` and `game/` below it (cgroup v2, mounted by the
    session when init has not; `<n>` counts up from 1) and writes `sys.thimsy.game.definition`.
@@ -2117,6 +2131,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file); Nano's own output is `log/nano/nano.log` |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
 | `/run/thimsy/launch.json` | read: the launch Nano asked for (Launches); written back, still its writer's file, when a parked launch comes back or a waiting one is dropped, so it names the running game |
+| `/run/thimsy/launch-pending.json` | read, then removed: what a Nano that crashed had queued (Launches, 2); Nano writes it |
 | `/run/thimsy/usb/umtprd.conf`, `umtprd.pid`, `ffs/` | USB file transfer: the responder's config and pid, and FunctionFS (USB file transfer, above); `/run/thimsy/log/umtprd.log` its output |
 | `/run/thimsy/mtp/<slot>` | the 16 drive slots the responder serves, a read-only shared tmpfs with each mounted drive bound into its slot while a computer is connected |
 | `/run/thimsy/log/pad-shell.log` | a button action's shell command's output (Button actions' shell commands) |
@@ -2193,7 +2208,9 @@ as libthimsy's Makefile, and runs:
   the spawn with the stage's stderr pipe and the pidfd, a sleep's freeze and thaw through the stage
   in rank order, and the end (quit-game, `exited`, cgroup.kill, the cgroups removed, Nano back).
   Without the stage: the direct path. A launch of a definition that does not exist: refused, and
-  Nano back at once.
+  Nano back at once. A Nano that dies of SIGSEGV before and after its request, after a refused one, at
+  every launch, and with another Nano's note; one that hangs after its request; a `restart-nano` and
+  the session's own restart with a launch queued (CU-NANO-HEAP-2).
 
 `--root R` puts every path under `R`. `--fake-hw` reads uevents from the FIFO
 `R/run/fake-hw/uevent` (and once from `R/run/fake-hw/uevent.replay`) as text records

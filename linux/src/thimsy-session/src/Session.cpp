@@ -34,6 +34,7 @@
 #include "core/InputNodes.h"
 #include "core/InputRepeater.h"
 #include "core/KeyMachine.h"
+#include "core/LaunchAgain.h"
 #include "core/LaunchViews.h"
 #include "core/Module.h"
 #include "core/NanoJail.h"
@@ -278,6 +279,7 @@ class Session : public Services {
     std::vector<std::string> gpuEnvironment() const override { return gpuEnv_; }
     std::string holdNanoForLaunch() override;
     void cancelLaunch() override;
+    bool killNano() override;
     void launchEnded() override;
     bool watchFd(int fd, bool priorityOnly = false) override;
     void unwatchFd(int fd) override;
@@ -344,6 +346,7 @@ class Session : public Services {
     int gamePid() const;
     void gameEnded(Ms now);
     void clearAppState(const char* why);
+    void notePendingLaunch(pid_t nano, bool crashed, bool wroteCore);
     void clearNanoState(const char* why);
     std::vector<std::string> nanoEnvironment();
     void addProxyEnvironment(Env& env);
@@ -384,6 +387,8 @@ class Session : public Services {
     std::unique_ptr<ConfigStore> store_;
     KeyMachine keys_;
     Supervisor sup_;
+    PendingLaunch launchAgain_;   // what the Nano that crashed last had queued, until the next one starts
+    bool homeAsked_ = false;      // restart-nano: the next Nano is the home, whatever this one has queued
     VolumeManager vols_;
     RequestFilter reqFilter_;
     std::string lastRequest_;   // the last line of the request key as it was read (newRequests)
@@ -644,6 +649,15 @@ std::string Session::holdNanoForLaunch() {
 }
 
 void Session::cancelLaunch() { sup_.cancelLaunch(); }
+
+bool Session::killNano() {
+    const pid_t pid = sup_.nanoPid();
+    if (pid <= 1) return true;
+    std::string status;
+    if (readFile("/proc/" + std::to_string(pid) + "/status", &status) && writingCore(status)) return false;
+    kill(-pid, SIGKILL);
+    return true;
+}
 
 void Session::launchEnded() {
     clearAppState("the launch ended");
@@ -1025,7 +1039,7 @@ void Session::checkNanoJail() {
     log("eMMC nodes appeared after Nano started (" + list + "): starting Nano again so its namespace masks them");
     kmsg("restarting nano: eMMC nodes appeared after it started");
     jailRestartPending_ = true;
-    runSup(sup_.restartNano(monoNow()));
+    runSup(sup_.restartNano(monoNow()));   // not homeAsked_: a launch this Nano has queued goes on
 }
 
 bool Session::addFd(int fd, Tag t) {
@@ -1353,13 +1367,20 @@ void Session::runSup(const std::vector<SupAction>& acts) {
         Ms now = monoNow();
         switch (a.kind) {
             case SupKind::SpawnNano: {
+                // The Nano before this one crashed with a launch queued: this one hands it over and exits
+                // (core/LaunchAgain.h). Once, and any other note is stale.
+                const PendingLaunch again = launchAgain_.stands(bootNow()) ? launchAgain_ : PendingLaunch();
+                launchAgain_ = PendingLaunch();
+                homeAsked_ = false;
+                if (again.pid <= 0) unlink(P(kPendingLaunchJson).c_str());
                 // Nano starts only with no game of its own running (the supervisor holds it until
                 // the game ends), so an app_launched left at 1 (a crash, an earlier session) is stale.
-                if (gamePid() == 0) clearAppState("before Nano starts");
+                // With a launch to hand over it is not: the keys stay as after a clean exit.
+                if (gamePid() == 0 && again.pid <= 0) clearAppState("before Nano starts");
                 clearNanoState("before Nano starts");   // left by a Nano an earlier session had
                 // Each Nano sets it to 1 at its own first frame (once per process): from 0, the
                 // change is seen, and the supervisor knows when this Nano was first on screen.
-                store_->set(kKeyFirstFrame, "0");
+                if (again.pid <= 0) store_->set(kKeyFirstFrame, "0");
                 SpawnSpec s;
                 s.argv = {tool(opts_.nanoPath)};
                 // The GPU pack's environment (the games Nano starts inherit it), the card
@@ -1367,6 +1388,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 // card, or the HDMI card by External Display > Audio Output), and the modules'
                 // contributions.
                 s.env = nanoEnvironment();
+                if (again.pid > 0) s.env.push_back(std::string(kLaunchAgainVar) + "=" + std::to_string(again.pid));
                 s.logFile = P(std::string(kLogDir) + "/nano/nano.log");
                 s.logMustExist = giveNanoLog("nano.log");   // root never makes it in nano's folder
                 std::vector<std::string> plan = jailPlan();
@@ -1488,6 +1510,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 break;
             }
             case SupKind::BeginLaunch:
+                launchAgain_ = PendingLaunch();
                 log("Nano has gone: the launch starts");
                 modules_.launchReady();
                 break;
@@ -1725,6 +1748,20 @@ void Session::gameEnded(Ms now) {
     gameWatchPid_ = 0;
     clearAppState("the game ended");
     runSup(sup_.gameExited(now));
+}
+
+// Nano has ended, and what it asked for has been read (reap), which takes the note away (handleRequest). A
+// note that is still there after a crash: the next Nano asks (core/LaunchAgain.h). After any other end it goes.
+void Session::notePendingLaunch(pid_t nano, bool crashed, bool wroteCore) {
+    launchAgain_ = PendingLaunch();
+    const std::string path = P(kPendingLaunchJson);
+    std::string text;
+    if (crashed && !homeAsked_ && readFile(path, &text)) launchAgain_ = pendingLaunchOf(text, nano, wroteCore);
+    if (launchAgain_.pid > 0) {
+        kmsg("nano had a launch queued: the next one hands it over");
+    } else {
+        unlink(path.c_str());
+    }
 }
 
 // What Android's framework does when an app returns to the home: app_launched (and app_drawn) back
@@ -2364,6 +2401,9 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
     }
     switch (r.verb) {
         case Verb::Module:
+            // Nano has asked for its launch, or says there is none: taken or refused, no other Nano asks again.
+            // Not for launch:close:<n>, which comes before it asks.
+            if (r.name == "launch" && (r.arg.empty() || r.arg == "failed")) unlink(P(kPendingLaunchJson).c_str());
             // A module's verb (core/Module.h): its answer, or "" when it answers later
             // (Context::answer, which writes the done key only for a request Nano is waiting on).
             result = modules_.request(r);
@@ -2407,7 +2447,11 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
             break;
         }
         case Verb::Scrape: runSup(sup_.scrapeRequested(monoNow())); break;
-        case Verb::RestartNano: runSup(sup_.restartNano(monoNow())); break;
+        case Verb::RestartNano:
+            homeAsked_ = true;
+            launchAgain_ = PendingLaunch();
+            runSup(sup_.restartNano(monoNow()));
+            break;
         case Verb::Brightness: result = setBrightness(std::stoi(r.arg)); break;
         case Verb::Volume: setVolumeLevel(std::stoi(r.arg)); break;
         case Verb::TakeOwnership: {
@@ -2561,6 +2605,7 @@ void Session::reap() {
                 kmsg("nano exited (" + how + ")" +
                      (WIFSIGNALED(st) && WCOREDUMP(st) ? std::string(", its memory is in ") + kNanoCoreDir : ""));
                 clearNanoState("Nano exited");
+                notePendingLaunch(pid, WIFSIGNALED(st) && game == 0, WIFSIGNALED(st) && WCOREDUMP(st));
                 // Exit 0: its menu ended for a launch (thimsy-nano's kExitLaunchOver), not a crash.
                 runSup(sup_.nanoExited(now, game, WIFEXITED(st) && WEXITSTATUS(st) == 0));
                 break;

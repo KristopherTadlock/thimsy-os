@@ -50,6 +50,11 @@
 //   the start fails. A started child's pid is sys.thimsy.game.pid (kGamePidKey,
 //   linux/docs/session.md), which the session watches (CU-SESSION-LAUNCH-9); pollChild clears it
 //   when it reports the child's end. startQueued() (the resident contract, below) always forks.
+// - A Nano that crashes on its way out (CU-NANO-HEAP-2): launch() also notes the queued request in
+//   /run/thimsy/launch-pending.json (kPendingLaunchFile), which goes once the launch is handed over or did
+//   not start. When Nano ends by a signal with the note still there, thimsy-session starts the next Nano
+//   with kLaunchAgainVar, and main_linux.cpp then only hands that launch over (launchAgain): no menu, no
+//   screen. Once: the note is taken before it is used, and that Nano makes none.
 // - pollChild: waitpid(WNOHANG) on the child. requestChildQuit: SIGTERM to its process group.
 // - The launch's end (a hand-off made, pollChild reports the child's end, or a requested launch did
 //   not start): the launcher clears launch_app, launch_intent, launch_core and launch_rom, as
@@ -115,6 +120,12 @@ extern const char kLaunchVerb[];
 // 4.17) and the autoconfig folder the append config names (prepareAutoconfig).
 extern const char kLaunchJsonFile[];
 extern const char kAppendFile[];
+// Under Options::runDir: the launch queued here and not handed over yet, for the Nano after a crash
+// (linux/docs/session.md, "Launches", is the contract): version 1, pid (this Nano's), queued_ms
+// (CLOCK_BOOTTIME), the request's fields, resume (the boot's Quick Resume launch) and state_settled.
+extern const char kPendingLaunchFile[];
+// In Nano's environment, from the session: the pid of the crashed Nano whose noted launch this one hands over.
+inline constexpr char kLaunchAgainVar[] = "THIMSY_LAUNCH_AGAIN";
 // Thimsy's SDL turns the picture for the panel unless this is 0 (the SDL patch): set for a config
 // rotation, whose emulator turns its own picture (W40-D2e).
 extern const char kSdlRotateVar[];
@@ -573,6 +584,11 @@ class LinuxLauncher : public nanoplat::Launcher {
     // child is left running (pollChild() no longer reports it; sys.thimsy.game.pid stays set for the
     // session) and *pid is its pid. Either way the launch is over for Nano: the handshake is cleared.
     virtual Leave startAndLeave(int* pid, std::string* error) = 0;
+    // Queues the launch the Nano with this pid had noted (kPendingLaunchFile) when it crashed. The note is
+    // removed first, whatever it holds, and none is made for this one, so a launch is tried again once at
+    // most. With a note, what the menu's exit leaves behind is made sure of too: app_launched, the card
+    // given up (drm_active), the user's performance mode. False with *error: no note of that Nano's, or launch() would refuse it.
+    virtual bool queueAgain(const std::string& fromPid, std::string* error) = 0;
     // How this launcher starts a launch (Options::start with Auto resolved).
     virtual Start start() const = 0;
     // Parity item 4: start the committed launch as the running launch's next game (the overlay
@@ -617,9 +633,14 @@ std::optional<nanoplat::ChildExit> runQueued(int pollMs = 100);
 // workers) read NanoMenu until the process ends, so nothing may wait for seconds once it is freed.
 void settleParked();
 
-// main_linux.cpp, after settleParked(), when NanoMenu is gone: the installed launcher's
+// main_linux.cpp, after settleParked(): the installed launcher's
 // startAndLeave() (a launch that does not start is logged); *pid is the child left running, or -1.
 LinuxLauncher::Leave leaveQueued(int* pid);
+
+// main_linux.cpp, in a Nano started with kLaunchAgainVar=fromPid, in place of the menu: the launch that
+// Nano had queued when it crashed (queueAgain), handed over as leaveQueued() does. NotStarted, with its
+// notice, when it is refused now; NoLaunch when there is no note of that Nano's.
+LinuxLauncher::Leave launchAgain(const std::string& fromPid);
 
 }  // namespace launcher
 }  // namespace nanolinux

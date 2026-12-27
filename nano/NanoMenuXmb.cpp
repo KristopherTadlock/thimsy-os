@@ -1836,7 +1836,7 @@ void NanoMenu::splitFoldersHealTick() {
         const std::map<std::string, std::string> exts = emuPlatformExts();
         const std::vector<std::string> ids = mSplitHealIds, shares = mountedShareNames();
         mSplitHealScan.store(1, std::memory_order_release);
-        std::thread([this, ids, exts, shares]() {
+        std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), ids, exts, shares]() {
             std::vector<std::string> roots = {"/storage/emulated/0/ROMs"};
             if (DIR* d = opendir("/storage")) {
                 for (struct dirent* e; (e = readdir(d)) != nullptr;) {
@@ -1855,6 +1855,7 @@ void NanoMenu::splitFoldersHealTick() {
                 const auto it = exts.find(ids[pi]);
                 return it == exts.end() ? std::string() : it->second;
             });
+            if (quit()) return;   // ~NanoMenu: what is written next is going
             { std::lock_guard<std::mutex> lk(mSplitHealLock); mSplitHealFound = std::move(found); }
             mSplitHealScan.store(2, std::memory_order_release);
             FrameFlag::wake();
@@ -2012,7 +2013,7 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
     }
     const std::map<std::string, std::string> exts = emuPlatformExts();
 
-    std::thread([this, root, catIds, exts]() {
+    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), root, catIds, exts]() {
         std::vector<BulkAddCand> cands;
         std::vector<std::string> ids;
         for (const auto& kv : catIds) ids.push_back(kv.first);
@@ -2020,7 +2021,7 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
         if (d) {
             struct dirent* de;
             int examined = 0;
-            while ((de = readdir(d)) != nullptr && examined < 4000) {
+            while (!quit() && (de = readdir(d)) != nullptr && examined < 4000) {
                 if (de->d_name[0] == '.') continue;
                 examined++;
                 std::string name = de->d_name;
@@ -2041,6 +2042,7 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
             }
             closedir(d);
         }
+        if (quit()) return;   // ~NanoMenu: what is written next is going
         {
             std::lock_guard<std::mutex> lk(mBulkAddLock);
             mBulkAddResults = std::move(cands);
@@ -2668,7 +2670,9 @@ void NanoMenu::forceRescanAllSystems() {
         to.deviceSources = from.deviceSources;
         to.disabledDefaultFolders = from.disabledDefaultFolders;
     }
-    std::thread(&NanoMenu::bgScanThreadFunc, this, std::move(systems)).detach();
+    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), systems = std::move(systems)]() mutable {
+        bgScanThreadFunc(std::move(systems), quit);
+    }).detach();
 }
 
 // Re-scan the whole ROM library after a scan-behaviour toggle (Scan ROM
@@ -2686,11 +2690,14 @@ void NanoMenu::romRescanFromSettings() {
 // Background thread: scans all systems and stores results for the render
 // thread to pick up. Never touches mXmbSystems, which is the render thread's: it reads
 // forceRescanAllSystems's copy of what a scan needs, and writes to mBgScanResults behind a mutex.
-void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems) {
+// quit is true once ~NanoMenu runs (a launch while a scan is on): the scan ends without its results,
+// since what it would write them to is going (CU-NANO-HEAP).
+void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems, const std::function<bool()>& quit) {
     int numSys = (int)systems.size();
     std::vector<BgScanResult> results(numSys);
 
     for (int si = 0; si < numSys; si++) {
+        if (quit()) return;
         const XmbSystem& sys = systems[si];
         auto& res = results[si];
         res.valid = false;
@@ -2749,6 +2756,7 @@ void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems) {
     }
 
     // Publish results for the render thread
+    if (quit()) return;
     {
         std::lock_guard<std::mutex> lock(mBgScanMutex);
         mBgScanResults = std::move(results);

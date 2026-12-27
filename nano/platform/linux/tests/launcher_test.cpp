@@ -34,11 +34,13 @@
 #include "Launcher.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -192,6 +194,7 @@ class ForwardingLauncher : public LinuxLauncher {
     bool startQueued(std::string* error) override { return to->startQueued(error); }
     void settleParked() override { to->settleParked(); }
     Leave startAndLeave(int* pid, std::string* error) override { return to->startAndLeave(pid, error); }
+    bool queueAgain(const std::string& fromPid, std::string* error) override { return to->queueAgain(fromPid, error); }
     nanolinux::launcher::Start start() const override { return to->start(); }
     bool switchFromHandshake(std::string* error, bool parkOld) override { return to->switchFromHandshake(error, parkOld); }
     LinuxLauncher* to = nullptr;
@@ -2874,6 +2877,243 @@ TEST_F(LauncherTest, ARefusedLaunchIsNotHandedOver) {
     EXPECT_EQ(get(nanolinux::launcher::kLaunchNextKindKey), "app");
     EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NoLaunch);
     EXPECT_EQ(requests, (std::vector<std::string>{"launch:failed"}));
+}
+
+// A launch survives a crash of Nano on its way out (CU-NANO-HEAP-2): noted as it is queued, handed over by
+// the next Nano, once.
+class LauncherAgainTest : public LauncherTest {
+ protected:
+    using Leave = LinuxLauncher::Leave;
+    void SetUp() override {
+        LauncherTest::SetUp();
+        script("exit 0\n");
+        options.start = nanolinux::launcher::Start::HandOff;
+        note = options.runDir + "/launch-pending.json";
+    }
+    void commit(const std::string& rom) {
+        android::commitLaunch(LaunchTuple()
+                                      .romPath(rom)
+                                      .game("snes", rom, "/c/snes9x_libretro_android.so")
+                                      .core("/c/snes9x_libretro_android.so")
+                                      .app("com.retroarch.aarch64")
+                                      .doLaunch("1"));
+    }
+    // A Nano that queues a launch of `rom` and is killed before it has handed it over. Its pid.
+    std::string nanoThatDies(const std::string& rom, int sig = SIGKILL) {
+        const pid_t pid = fork();
+        if (pid == 0) {
+            signal(sig, SIG_DFL);
+            if (installPlatform() != nullptr) commit(rom);
+            kill(getpid(), sig);
+            _exit(0);
+        }
+        int status = 0;
+        EXPECT_EQ(waitpid(pid, &status, 0), pid);
+        EXPECT_TRUE(WIFSIGNALED(status));
+        return std::to_string(pid);
+    }
+    bool noted() const { return access(note.c_str(), F_OK) == 0; }
+    android::njson::Value json(const std::string& path) const {
+        android::njson::Value v;
+        EXPECT_TRUE(android::njson::parse(compat_test::readFile(path), &v)) << path;
+        return v;
+    }
+    std::string note;
+};
+
+TEST_F(LauncherAgainTest, TheNoteStandsUntilTheSessionHasTheRequest) {
+    bool notedAtRequest = false, writtenAtRequest = false;
+    options.sessionRequest = [&](const std::string& verb) {
+        requests.push_back(verb);
+        notedAtRequest = noted();
+        writtenAtRequest = access((options.runDir + "/launch.json").c_str(), F_OK) == 0;
+    };
+    ASSERT_TRUE(installPlatform() != nullptr);
+    EXPECT_FALSE(noted());
+    commit("/r/a.sfc");
+    ASSERT_TRUE(noted());
+    const android::njson::Value v = json(note);
+    EXPECT_EQ(v.getInt("version"), 1);
+    EXPECT_EQ(v.getInt("pid"), (int)getpid());
+    EXPECT_EQ(v.getString("rom"), "/r/a.sfc");
+    // The session reads it as a whole number, on this clock.
+    const std::string text = compat_test::readFile(note);
+    const size_t at = text.find("\"queued_ms\": ");
+    ASSERT_NE(at, std::string::npos) << text;
+    struct timespec ts;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    const long long now = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    char* end = nullptr;
+    const long long queued = strtoll(text.c_str() + at + 13, &end, 10);
+    EXPECT_TRUE(*end == ',' || *end == '\n') << text;
+    EXPECT_LE(queued, now);
+    EXPECT_GT(queued, now - 10000);
+    int pid = 0;
+    ASSERT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::HandedOff);
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(notedAtRequest);
+    EXPECT_TRUE(writtenAtRequest);
+    EXPECT_FALSE(noted());
+}
+
+TEST_F(LauncherAgainTest, AKilledNanosLaunchIsHandedOverOnce) {
+    // Too long for a property, and not UTF-8: the note has the name whole.
+    const std::string rom = "/storage/1234-ABCD/ROMs/snes/" + std::string(100, 'x') + " \xe9.sfc";
+    const std::string dead = nanoThatDies(rom);
+    ASSERT_TRUE(noted());
+    EXPECT_NE(access((options.runDir + "/launch.json").c_str(), F_OK), 0);
+    property_set("sys.gammaos.nano.drm_active", "1");   // it died with the card
+    property_set("persist.gammaos.performance_mode", "powersave");
+    ASSERT_TRUE(installPlatform() != nullptr);
+    EXPECT_EQ(nanolinux::launcher::launchAgain(dead), Leave::HandedOff);
+    EXPECT_EQ(requests, (std::vector<std::string>{"perf:powersave", "launch"}));
+    const android::njson::Value v = json(options.runDir + "/launch.json");
+    EXPECT_EQ(v.getString("rom"), rom);
+    EXPECT_EQ(v.getString("definition"), "retroarch");
+    EXPECT_EQ(access(append.c_str(), F_OK), 0);
+    // As after a clean exit.
+    EXPECT_EQ(get(nanolinux::launcher::kAppLaunchedKey), "1");
+    EXPECT_EQ(get("sys.gammaos.nano.drm_active"), "0");
+    EXPECT_EQ(get("sys.gammaos.nano.launch_app"), "");
+    EXPECT_EQ(get("sys.gammaos.nano.launch_rom"), "");
+    // Never twice.
+    EXPECT_FALSE(noted());
+    EXPECT_EQ(nanolinux::launcher::launchAgain(dead), Leave::NoLaunch);
+    EXPECT_EQ(requests.size(), 2u);
+}
+
+// The Nano that hands it over crashes too: nothing is left for a third.
+TEST_F(LauncherAgainTest, TheSecondTryLeavesNoNote) {
+    const std::string dead = nanoThatDies("/r/a.sfc", SIGSEGV);
+    ASSERT_TRUE(noted());
+    LinuxLauncher* launcher = installPlatform();
+    ASSERT_TRUE(launcher != nullptr);
+    std::string err;
+    ASSERT_TRUE(launcher->queueAgain(dead, &err)) << err;
+    EXPECT_TRUE(launcher->queued());
+    EXPECT_FALSE(noted());
+}
+
+TEST_F(LauncherAgainTest, AnotherNanosNoteIsNotUsed) {
+    const std::string dead = nanoThatDies("/r/a.sfc");
+    ASSERT_TRUE(noted());
+    property_set(nanolinux::launcher::kAppLaunchedKey, "0");   // the dead one had set it
+    ASSERT_TRUE(installPlatform() != nullptr);
+    EXPECT_EQ(nanolinux::launcher::launchAgain(std::to_string(atoi(dead.c_str()) + 1)), Leave::NoLaunch);
+    EXPECT_FALSE(noted());
+    putFile(note, "{\"version\": 1, \"pid\": ");
+    EXPECT_EQ(nanolinux::launcher::launchAgain(dead), Leave::NoLaunch);
+    EXPECT_FALSE(noted());
+    EXPECT_TRUE(requests.empty());
+    EXPECT_EQ(get(nanolinux::launcher::kAppLaunchedKey), "0");
+}
+
+// What Nano refused is refused for good, whether at the queue or at the hand-off.
+TEST_F(LauncherAgainTest, ARefusedLaunchIsNotNoted) {
+    ASSERT_TRUE(installPlatform() != nullptr);
+    android::commitLaunch(LaunchTuple().romPath("/r/a.sfc").core("/c/nosuch_libretro_android.so")
+                                  .app("com.retroarch.aarch64").doLaunch("1"));
+    EXPECT_FALSE(noted());
+    EXPECT_EQ(nanolinux::launcher::leaveQueued(nullptr), Leave::NotStarted);
+}
+
+TEST_F(LauncherAgainTest, ALaunchThatFailedAtTheHandOffLeavesNoNote) {
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    ASSERT_TRUE(l->launch(core(), &err)) << err;
+    ASSERT_TRUE(noted());
+    ASSERT_EQ(mkdir(append.c_str(), 0755), 0);   // the append config cannot be written
+    EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NotStarted);
+    EXPECT_FALSE(noted());
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:failed"}));
+}
+
+// The game went away between the two: said as for any launch that did not start.
+TEST_F(LauncherAgainTest, RefusedByTheNextNanoIsSaid) {
+    const std::string dead = nanoThatDies("/r/a.sfc");
+    ASSERT_EQ(unlink((dir_ / "snes9x_libretro.so").c_str()), 0);
+    ASSERT_TRUE(installPlatform() != nullptr);
+    EXPECT_EQ(nanolinux::launcher::launchAgain(dead), Leave::NotStarted);
+    EXPECT_EQ(requests.back(), "launch:failed");
+    EXPECT_FALSE(noted());
+    EXPECT_NE(access((options.runDir + "/launch.json").c_str(), F_OK), 0);
+}
+
+// A switch over a game is the overlay's, and its end the stage's: no home starts it again.
+TEST_F(LauncherAgainTest, ASwitchIsNotNoted) {
+    bool notedAtNext = false;
+    options.sessionRequestAndWait = [&](const std::string&, std::string*) {
+        notedAtNext = noted();
+        return true;
+    };
+    std::unique_ptr<LinuxLauncher> l = make();
+    l->commit(LaunchTuple().romPath("/r/a.sfc").core("/c/snes9x_libretro_android.so").app("com.retroarch.aarch64"));
+    std::string err;
+    EXPECT_TRUE(l->switchFromHandshake(&err, false)) << err;
+    EXPECT_FALSE(notedAtNext);
+    EXPECT_FALSE(noted());
+}
+
+// The boot's Quick Resume launch loads its state in the second try too: the flag is taken at the queue.
+TEST_F(LauncherAgainTest, TheResumeLaunchStaysOne) {
+    property_set(nanolinux::launcher::kLaunchResumeKey, "1");
+    std::string err;
+    {
+        std::unique_ptr<LinuxLauncher> l = make();
+        ASSERT_TRUE(l->launch(core(), &err)) << err;
+    }
+    EXPECT_EQ(get(nanolinux::launcher::kLaunchResumeKey), "");
+    ASSERT_TRUE(json(note).getBool("resume"));
+    std::unique_ptr<LinuxLauncher> next = make();
+    ASSERT_TRUE(next->queueAgain(std::to_string(getpid()), &err)) << err;
+    EXPECT_EQ(next->startAndLeave(nullptr, &err), Leave::HandedOff);
+    EXPECT_NE(compat_test::readFile(append).find("savestate_auto_load = \"true\""), std::string::npos);
+    EXPECT_EQ(get(nanolinux::launcher::kLaunchResumeKey), "");
+}
+
+// The user's Auto Load State loads Quick Resume's state once. A Nano that dies after it has counted that load,
+// here as it writes the append config, must not have the next one take the state for one a launch had, and put
+// it aside.
+TEST_F(LauncherAgainTest, AStateTheDeadNanoCountedStaysInPlace) {
+    const std::string rom = dir_ / "a.sfc", state = dir_ / "a.state.auto";
+    putFile(rom, "x");
+    putFile(options.retroarchConfig, "savestate_auto_load = \"true\"\nsavestates_in_content_dir = \"true\"\n");
+    std::string err;
+    std::unique_ptr<LinuxLauncher> game = make();
+    ASSERT_TRUE(game->launch(core(rom), &err)) << err;
+    const rlim_t limit = compat_test::readFile(note).size() + 60;
+    ASSERT_EQ(game->startAndLeave(nullptr, &err), Leave::HandedOff);
+    ASSERT_GT(compat_test::readFile(append).size(), limit);   // the first file past it
+    putFile(state, "state");   // the power off that saved the game
+    property_set(nanolinux::launcher::kQrClosedKey, "saved");
+    const pid_t dead = fork();
+    if (dead == 0) {
+        const int null = open("/dev/null", O_WRONLY);
+        dup2(null, 1);
+        dup2(null, 2);
+        signal(SIGXFSZ, SIG_DFL);
+        const struct rlimit files = {limit, limit};
+        setrlimit(RLIMIT_FSIZE, &files);
+        std::unique_ptr<LinuxLauncher> l = make();
+        if (l->launch(core(rom), &err)) l->startAndLeave(nullptr, &err);
+        _exit(0);
+    }
+    int status = 0;
+    ASSERT_EQ(waitpid(dead, &status, 0), dead);
+    ASSERT_TRUE(WIFSIGNALED(status));
+    ASSERT_TRUE(noted());
+    EXPECT_TRUE(json(note).getBool("state_settled"));
+    EXPECT_EQ(access(state.c_str(), F_OK), 0);
+    property_set(nanolinux::launcher::kQrClosedKey, "");   // that Nano took it
+    std::unique_ptr<LinuxLauncher> next = make();
+    ASSERT_TRUE(next->queueAgain(std::to_string(dead), &err)) << err;
+    EXPECT_EQ(next->startAndLeave(nullptr, &err), Leave::HandedOff);
+    EXPECT_EQ(access(state.c_str(), F_OK), 0);
+    // It was counted all the same: the launch after this one starts the game from its beginning.
+    std::unique_ptr<LinuxLauncher> later = make();
+    ASSERT_TRUE(later->launch(core(rom), &err)) << err;
+    EXPECT_EQ(later->startAndLeave(nullptr, &err), Leave::HandedOff);
+    EXPECT_NE(access(state.c_str(), F_OK), 0);
 }
 
 // The test switch's fork gives the child the definition's environment, the game's variables and

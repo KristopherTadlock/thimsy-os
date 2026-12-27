@@ -207,6 +207,9 @@ class Services {
     virtual std::string holdNanoForLaunch() { return "launches are not supported here"; }
     // The held launch will not start after all (before launchReady).
     virtual void cancelLaunch() {}
+    // The Nano held for a launch does not exit: SIGKILL, and launchReady follows as after any exit. False
+    // while the kernel writes its core file, which ends by itself: ask again later.
+    virtual bool killNano() { return true; }
     // The launch launchReady started has ended (its cgroup is empty): Nano is started again.
     virtual void launchEnded() {}
     // Adds fd to the session's epoll loop (readable, hang-up, error); ModuleHost::fdReady follows.
@@ -294,6 +297,7 @@ class Context {
     // onLaunchReady, launchEnded (Nano comes back). One module holds Nano at a time.
     std::string holdNanoForLaunch();
     void cancelLaunch();
+    bool killNano();   // Services::killNano, for the Nano this module holds
     void launchEnded();
     // The launch has ended (or parked) and this module starts another at once: what the modules gave it
     // goes back (Module::onLaunchEnded), but Nano stays held. Then launchFds for the next one.
