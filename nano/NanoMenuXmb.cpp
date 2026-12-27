@@ -548,9 +548,11 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
     }
     if (displayNames.empty()) buildRomDisplayNames(roms, displayNames);
     size_t n = roms.size() < displayNames.size() ? roms.size() : displayNames.size();
+    const bool banners = mNdsTheme && ndsRomTitleEnabled();
     for (size_t i = 0; i < n; i++) {
         // Priority: a manual Rename/Edit Title wins; otherwise, once a game has been scraped, show its
-        // matched title instead of the ROM filename; otherwise keep the scanned basename. Games with
+        // matched title instead of the ROM filename; otherwise the basename, also in place of a title
+        // that no longer applies (the DSi theme left, Titles From ROM off, an edit undone). Games with
         // no Display Name therefore keep the file name and sort alongside the named ones below.
         const std::string* ov = romNameOverrideFor(roms[i]);
         if (ov && !ov->empty()) { displayNames[i] = *ov; continue; }
@@ -562,10 +564,9 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
         if (se && !se->title.empty()) { displayNames[i] = se->title; continue; }
         // DSi theme: the title from the DS cartridge's own banner, when the user has not
         // named the game and it has not been scraped (persist.gammaos.nano.nds.romtitle).
-        if (mNdsTheme && ndsRomTitleEnabled()) {
-            const std::string bt = ndsBannerTitleFor(roms[i]);
-            if (!bt.empty()) displayNames[i] = bt;
-        }
+        std::string bt;
+        if (banners) bt = ndsBannerTitleFor(roms[i]);
+        displayNames[i] = bt.empty() ? romDisplayName(roms[i]) : bt;
     }
     sortRomEntriesByDisplayName(roms, displayNames);
     favoritesFirst(roms, displayNames);
@@ -629,6 +630,7 @@ void NanoMenu::applyRomNameOverrides(XmbSystem& sys) {
 // keep the old name in Recently Played + search until it is played again; this re-derives
 // them from the override map. Called at load and after a rename.
 void NanoMenu::applyRomNameOverridesToRecents() {
+    const bool banners = ndsTitlesShown();
     for (auto& e : mXmbRecent) {
         // Match the game list: with Display Names off, Recently Played shows the raw file name too.
         if (!mShowDisplayNames) { e.displayName = romDisplayName(e.romPath); continue; }
@@ -640,8 +642,8 @@ void NanoMenu::applyRomNameOverridesToRecents() {
         }
         const ScrapeEntry* se = scrapeEntryFor(e.romPath);
         if (se && !se->title.empty()) { e.displayName = se->title; continue; }
-        if (mNdsTheme && ndsRomTitleEnabled() && e.systemName == "NDS") {
-            const std::string bt = ndsBannerTitleFor(e.romPath);
+        if (e.systemName == "NDS") {   // without banner titles, the one saved at the launch goes too
+            const std::string bt = banners ? ndsBannerTitleFor(e.romPath) : romDisplayName(e.romPath);
             if (!bt.empty()) e.displayName = bt;
         }
     }
@@ -2604,23 +2606,26 @@ static std::map<std::string, int> folderScanDepths(const NanoMenu::XmbSystem& sy
 // A ScummVM system's game files brought up to ScummVM's game list, before the system is scanned
 // (NanoScummvmList.h). A list that can't be read (ScummVM not started yet) or is caught while
 // ScummVM rewrites it leaves them as they are; with ScummVM gone, there are none. Where its settings
-// file is, and whether it is gone, is the platform's (the EmulatorPaths seam; E-24).
-static void syncScummvmList(const NanoMenu::XmbSystem& sys) {
-    if (!scummvmListed(sys.romDir, sys.launchPkg)) return;
+// file is, and whether it is gone, is the platform's (the EmulatorPaths seam; E-24). True when the files
+// are now exactly that list, read whole: a game that is not among them was removed in ScummVM.
+static bool syncScummvmList(const NanoMenu::XmbSystem& sys) {
+    if (!scummvmListed(sys.romDir, sys.launchPkg)) return false;
     const std::string dir = nanoscummvm::mirrorDir(sys.launchPkg);
     const std::string iniPath = nanoseam::scummvmIniPath(sys.launchPkg);
     std::string ini;
     if (!iniPath.empty() && nanobios::appFileRead(iniPath, &ini)) {
         // ScummVM rewrites the whole file in place (it does on quitting): one changed in the last
-        // seconds, or cut off before its [scummvm] section, may be half written, so its games are
-        // added but none taken away until a scan reads it whole.
+        // seconds, or cut short (iniComplete), may be half written, so its games are added but none
+        // taken away until a scan reads it whole.
         struct stat ist;
         const bool settled = stat(iniPath.c_str(), &ist) == 0
                              && time(nullptr) - ist.st_mtime >= 3;
-        nanoscummvm::syncDir(dir, nanoscummvm::parseGames(ini), settled && nanoscummvm::iniComplete(ini));
-        return;
+        const bool whole = settled && nanoscummvm::iniComplete(ini);
+        const bool written = nanoscummvm::syncDir(dir, nanoscummvm::parseGames(ini), whole);
+        if (!written) ALOGW("NanoMenu: ScummVM's games could not all be written to %s", dir.c_str());
+        return whole && written;
     }
-    if (nanoseam::scummvmGone(sys.launchPkg)) nanoscummvm::syncDir(dir, {});
+    return nanoseam::scummvmGone(sys.launchPkg) && nanoscummvm::syncDir(dir, {});
 }
 
 static bool romM3uGroupEnabled() {
@@ -2693,7 +2698,7 @@ void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems) {
         res.id = sys.id;
         if (!sys.enabled) continue;   // disabled systems are never scanned
 
-        syncScummvmList(sys);
+        res.wholeList = syncScummvmList(sys);
         std::vector<std::string> scanPaths = buildScanCandidates(sys);
         const std::map<std::string, int> folderDepths = folderScanDepths(sys);
 

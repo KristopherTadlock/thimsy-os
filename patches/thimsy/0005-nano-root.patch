@@ -2931,7 +2931,7 @@ index 0fa4e98c671..cfce073cd80 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..4251ced5a00 100644
+index a0824b29e6e..67d0dc076a3 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -3379,7 +3379,7 @@ index a0824b29e6e..4251ced5a00 100644
      }
      // If cache had ROMs, mark as scanned so early boot does not clear them.
      if (!sys.roms.empty()) sys.scanned = true;
-@@ -469,6 +543,7 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
+@@ -469,26 +543,76 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
      if (!mShowDisplayNames) {
          buildRomDisplayNames(roms, displayNames);
          sortRomEntriesByDisplayName(roms, displayNames);
@@ -3387,7 +3387,13 @@ index a0824b29e6e..4251ced5a00 100644
          return;
      }
      if (displayNames.empty()) buildRomDisplayNames(roms, displayNames);
-@@ -479,6 +554,10 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
+     size_t n = roms.size() < displayNames.size() ? roms.size() : displayNames.size();
++    const bool banners = mNdsTheme && ndsRomTitleEnabled();
+     for (size_t i = 0; i < n; i++) {
+         // Priority: a manual Rename/Edit Title wins; otherwise, once a game has been scraped, show its
+-        // matched title instead of the ROM filename; otherwise keep the scanned basename. Games with
++        // matched title instead of the ROM filename; otherwise the basename, also in place of a title
++        // that no longer applies (the DSi theme left, Titles From ROM off, an edit undone). Games with
          // no Display Name therefore keep the file name and sort alongside the named ones below.
          const std::string* ov = romNameOverrideFor(roms[i]);
          if (ov && !ov->empty()) { displayNames[i] = *ov; continue; }
@@ -3398,8 +3404,14 @@ index a0824b29e6e..4251ced5a00 100644
          const ScrapeEntry* se = scrapeEntryFor(roms[i]);
          if (se && !se->title.empty()) { displayNames[i] = se->title; continue; }
          // DSi theme: the title from the DS cartridge's own banner, when the user has not
-@@ -489,6 +568,50 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
-         }
+         // named the game and it has not been scraped (persist.gammaos.nano.nds.romtitle).
+-        if (mNdsTheme && ndsRomTitleEnabled()) {
+-            const std::string bt = ndsBannerTitleFor(roms[i]);
+-            if (!bt.empty()) displayNames[i] = bt;
+-        }
++        std::string bt;
++        if (banners) bt = ndsBannerTitleFor(roms[i]);
++        displayNames[i] = bt.empty() ? romDisplayName(roms[i]) : bt;
      }
      sortRomEntriesByDisplayName(roms, displayNames);
 +    favoritesFirst(roms, displayNames);
@@ -3449,7 +3461,13 @@ index a0824b29e6e..4251ced5a00 100644
  }
  
  void NanoMenu::applyRomNameOverrides(XmbSystem& sys) {
-@@ -511,6 +634,10 @@ void NanoMenu::applyRomNameOverridesToRecents() {
+@@ -506,15 +630,20 @@ void NanoMenu::applyRomNameOverrides(XmbSystem& sys) {
+ // keep the old name in Recently Played + search until it is played again; this re-derives
+ // them from the override map. Called at load and after a rename.
+ void NanoMenu::applyRomNameOverridesToRecents() {
++    const bool banners = ndsTitlesShown();
+     for (auto& e : mXmbRecent) {
+         // Match the game list: with Display Names off, Recently Played shows the raw file name too.
          if (!mShowDisplayNames) { e.displayName = romDisplayName(e.romPath); continue; }
          const std::string* ov = romNameOverrideFor(e.romPath);
          if (ov && !ov->empty()) { e.displayName = *ov; continue; }
@@ -3459,8 +3477,14 @@ index a0824b29e6e..4251ced5a00 100644
 +        }
          const ScrapeEntry* se = scrapeEntryFor(e.romPath);
          if (se && !se->title.empty()) { e.displayName = se->title; continue; }
-         if (mNdsTheme && ndsRomTitleEnabled() && e.systemName == "NDS") {
-@@ -568,14 +695,54 @@ static int launchTypeFromStr(const std::string& s) {
+-        if (mNdsTheme && ndsRomTitleEnabled() && e.systemName == "NDS") {
+-            const std::string bt = ndsBannerTitleFor(e.romPath);
++        if (e.systemName == "NDS") {   // without banner titles, the one saved at the launch goes too
++            const std::string bt = banners ? ndsBannerTitleFor(e.romPath) : romDisplayName(e.romPath);
+             if (!bt.empty()) e.displayName = bt;
+         }
+     }
+@@ -568,14 +697,54 @@ static int launchTypeFromStr(const std::string& s) {
      return NanoMenu::XLT_LIBRETRO_CORE;
  }
  
@@ -3519,7 +3543,7 @@ index a0824b29e6e..4251ced5a00 100644
      o.set("shortname") = njson::Value::makeString(sys.shortname);
      o.set("romDir") = njson::Value::makeString(sys.romDir);
      o.set("launchType") = njson::Value::makeString(launchTypeToStr(sys.launchType));
-@@ -583,15 +750,7 @@ static njson::Value systemToJson(const NanoMenu::XmbSystem& sys) {
+@@ -583,15 +752,7 @@ static njson::Value systemToJson(const NanoMenu::XmbSystem& sys) {
      o.set("package") = njson::Value::makeString(sys.packageName);
      o.set("launchArgs") = njson::Value::makeString(sys.launchArgs);
      o.set("intentTemplate") = njson::Value::makeString(sys.launchIntent);
@@ -3536,7 +3560,7 @@ index a0824b29e6e..4251ced5a00 100644
      if (!sys.disabledDefaultFolders.empty()) {
          njson::Value dd = njson::Value::makeArray();
          for (const auto& d : sys.disabledDefaultFolders) dd.arr.push_back(njson::Value::makeString(d));
-@@ -626,7 +785,13 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
+@@ -626,7 +787,13 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
      sys.id = o.getString("id");
      sys.builtin = o.getBool("builtin", false);
      sys.enabled = o.getBool("enabled", true);
@@ -3551,7 +3575,7 @@ index a0824b29e6e..4251ced5a00 100644
      sys.name = o.getString("displayName");
      sys.shortname = o.getString("shortname");
      sys.romDir = o.getString("romDir", sys.id);
-@@ -635,18 +800,8 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
+@@ -635,18 +802,8 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
      sys.packageName = o.getString("package");
      sys.launchArgs = o.getString("launchArgs");
      sys.launchIntent = o.getString("intentTemplate");
@@ -3572,7 +3596,7 @@ index a0824b29e6e..4251ced5a00 100644
      sys.disabledDefaultFolders.clear();
      if (const njson::Value* dd = o.find("disabledDefaultFolders")) {
          if (dd->isArray())
-@@ -681,6 +836,46 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
+@@ -681,6 +838,46 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
      return sys;
  }
  
@@ -3619,7 +3643,7 @@ index a0824b29e6e..4251ced5a00 100644
  // Nanosecond mtime stamp of nano_systems.json, or -1 when absent. The resident
  // overlay and the DRM home are separate processes sharing the file; each tracks
  // the stamp of its own last load/save (mSystemsCfgStamp) and reloads when an
-@@ -692,52 +887,41 @@ int64_t NanoMenu::systemsConfigStamp() const {
+@@ -692,52 +889,41 @@ int64_t NanoMenu::systemsConfigStamp() const {
  }
  
  bool NanoMenu::loadSystemsConfig() {
@@ -3695,7 +3719,7 @@ index a0824b29e6e..4251ced5a00 100644
      mXmbSystems.clear();
      mXmbSystems.reserve(kNumXmbSystemDefs);
      for (int i = 0; i < kNumXmbSystemDefs; i++) {
-@@ -769,309 +953,1132 @@ void NanoMenu::seedSystemsConfig() {
+@@ -769,309 +955,1132 @@ void NanoMenu::seedSystemsConfig() {
      saveSystemsConfig();
  }
  
@@ -3931,6 +3955,9 @@ index a0824b29e6e..4251ced5a00 100644
 -        "scummvm", "ports", "dos,pc", "fds", "naomi", "atomiswave", "pokemini",
 -        "channelf", "odyssey2,videopac", "x68000,x68k",
 -        "supervision,watara", "gameandwatch,gw", "3do",
+-    };
+-    auto low = [](const std::string& in) {
+-        std::string o; for (char c : in) o += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c); return o;
 +// W40-D10 (CU-W40-D10-2): the systems the platform brings (nanoplat::Emulators::platformSystems;
 +// Linux's PortMaster playlist, Nano's counterpart of Android Games) are added to this device's systems
 +// once each: nano_systems.json's "platformAdded" remembers the folders added, so a system the user
@@ -3948,9 +3975,6 @@ index a0824b29e6e..4251ced5a00 100644
 +        for (char& c : v) c = (char)tolower((unsigned char)c);
 +        return v;
      };
--    auto low = [](const std::string& in) {
--        std::string o; for (char c : in) o += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c); return o;
--    };
 -    std::string lower = low(romDir);
 -    std::vector<std::string> out; out.push_back(romDir);
 -    for (const char* g : kGroups) {
@@ -4223,7 +4247,6 @@ index a0824b29e6e..4251ced5a00 100644
 +}
  
 -    std::vector<BulkAddCand> cands;
--    { std::lock_guard<std::mutex> lk(mBulkAddLock); cands.swap(mBulkAddResults); }
 +static void esdeReplaceAll(std::string& s, const std::string& from, const std::string& to) {
 +    if (from.empty()) return;
 +    for (size_t p = s.find(from); p != std::string::npos; p = s.find(from, p + to.size())) s.replace(p, from.size(), to);
@@ -5081,7 +5104,7 @@ index a0824b29e6e..4251ced5a00 100644
 +    }
 +
 +    std::vector<BulkAddCand> cands;
-+    { std::lock_guard<std::mutex> lk(mBulkAddLock); cands.swap(mBulkAddResults); }
+     { std::lock_guard<std::mutex> lk(mBulkAddLock); cands.swap(mBulkAddResults); }
      mBulkAddDone.store(false, std::memory_order_release);
      mBulkAddScanning.store(false, std::memory_order_release);
 +    std::string next, nextQuiet;
@@ -5097,7 +5120,7 @@ index a0824b29e6e..4251ced5a00 100644
              for (const auto& a : getRomFolderAliases(mXmbSystems[i].romDir)) {
                  std::string la = autoAddLower(a);
                  if (la == folderLower || la == platformIdLower) return i;
-@@ -1080,7 +2087,22 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1080,7 +2089,22 @@ void NanoMenu::gsAutoAddTick() {
          return -1;
      };
  
@@ -5120,7 +5143,7 @@ index a0824b29e6e..4251ced5a00 100644
      for (const auto& c : cands) {
          if (c.catIdx < 0 || c.catIdx >= (int)mEmuCatalog.size()) continue;
          const std::string full = c.folder;
-@@ -1089,56 +2111,121 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1089,56 +2113,121 @@ void NanoMenu::gsAutoAddTick() {
          nameLower = autoAddLower(nameLower);
          std::string platformId = mEmuCatalog[c.catIdx].platformId;
          std::string platformIdLower = autoAddLower(platformId);
@@ -5264,7 +5287,7 @@ index a0824b29e6e..4251ced5a00 100644
  }
  
  // Build the ordered, de-duplicated list of directories to scan for a system's
-@@ -1147,7 +2234,9 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1147,7 +2236,9 @@ void NanoMenu::gsAutoAddTick() {
  // empty scanSources behave as before), expanded across the system's ES-DE /
  // libretro folder-name aliases minus any the user removed (disabledDefaultFolders).
  // A persist.gammaos.nano.xmb.<id>.path override is always prepended at the front.
@@ -5275,7 +5298,7 @@ index a0824b29e6e..4251ced5a00 100644
      std::vector<std::string> scanPaths;
  
      // 0. User-chosen scan sources (highest priority). safuri sources scan via
-@@ -1158,6 +2247,14 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+@@ -1158,6 +2249,14 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
          else if (src.type == 1 && !src.rawHint.empty())
              scanPaths.push_back(src.rawHint);
      }
@@ -5290,7 +5313,7 @@ index a0824b29e6e..4251ced5a00 100644
  
      const std::string romDir = sys.romDir;
      // Default folder aliases to scan. scanSources are authoritative when set (documented contract):
-@@ -1200,7 +2297,7 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+@@ -1200,7 +2299,7 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
              if (!directDir.empty()) scanPaths.push_back(directDir);
          }
      };
@@ -5299,7 +5322,7 @@ index a0824b29e6e..4251ced5a00 100644
          // A share is bind-mounted into /storage as well as /mnt/shares, so without this it gets
          // scanned twice for the same ROMs. Over a network that is slow rather than merely
          // redundant, and it produces duplicate entries; the share pass covers it once.
-@@ -1230,11 +2327,8 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+@@ -1230,11 +2329,8 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
      }
  
      // 3. Prop-overridden custom path (highest priority): prepend at front.
@@ -5313,7 +5336,7 @@ index a0824b29e6e..4251ced5a00 100644
  
      // Deduplicate candidate paths (preserve order; exact string match).
      {
-@@ -1268,6 +2362,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
+@@ -1268,6 +2364,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
      return "";
  }
  
@@ -5335,7 +5358,7 @@ index a0824b29e6e..4251ced5a00 100644
  // Lowercase a string in place (ASCII only) -- the scanners already do this inline
  // per site; the recursive helpers below reuse this single copy.
  static std::string romLower(const std::string& in) {
-@@ -1388,10 +2497,11 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
+@@ -1388,10 +2499,11 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
          std::string nameLower = name;
          for (size_t i = 0; i < nameLower.size(); i++)
              if (nameLower[i] >= 'A' && nameLower[i] <= 'Z') nameLower[i] += 32;
@@ -5349,7 +5372,7 @@ index a0824b29e6e..4251ced5a00 100644
  
          outRoms.push_back(child);
          if (isM3u) outM3u.push_back(child);
-@@ -1409,31 +2519,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
+@@ -1409,31 +2521,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
          scanSystemDir(s, depth + 1, maxDepth, exts, seenNames, outRoms, outM3u, cnt);
  }
  
@@ -5387,7 +5410,7 @@ index a0824b29e6e..4251ced5a00 100644
  }
  
  // Fold multi-disc entries under their .m3u playlist. For every scanned .m3u, parse
-@@ -1493,328 +2586,84 @@ static int romScanMaxDepth() {
+@@ -1493,328 +2588,87 @@ static int romScanMaxDepth() {
      bool on = (buf[0] == '1' || strcasecmp(buf, "true") == 0);
      return on ? kRomScanMaxDepth : 0;
  }
@@ -5584,32 +5607,35 @@ index a0824b29e6e..4251ced5a00 100644
 -                close(cfd);
 -            }
 -        }
--    }
--    // Only mark scan complete if all systems were scanned
--    bool allScanned = true;
--    for (const auto& s : mXmbSystems) {
--        if (!s.scanned) { allScanned = false; break; }
 +// A ScummVM system's game files brought up to ScummVM's game list, before the system is scanned
 +// (NanoScummvmList.h). A list that can't be read (ScummVM not started yet) or is caught while
 +// ScummVM rewrites it leaves them as they are; with ScummVM gone, there are none. Where its settings
-+// file is, and whether it is gone, is the platform's (the EmulatorPaths seam; E-24).
-+static void syncScummvmList(const NanoMenu::XmbSystem& sys) {
-+    if (!scummvmListed(sys.romDir, sys.launchPkg)) return;
++// file is, and whether it is gone, is the platform's (the EmulatorPaths seam; E-24). True when the files
++// are now exactly that list, read whole: a game that is not among them was removed in ScummVM.
++static bool syncScummvmList(const NanoMenu::XmbSystem& sys) {
++    if (!scummvmListed(sys.romDir, sys.launchPkg)) return false;
 +    const std::string dir = nanoscummvm::mirrorDir(sys.launchPkg);
 +    const std::string iniPath = nanoseam::scummvmIniPath(sys.launchPkg);
 +    std::string ini;
 +    if (!iniPath.empty() && nanobios::appFileRead(iniPath, &ini)) {
 +        // ScummVM rewrites the whole file in place (it does on quitting): one changed in the last
-+        // seconds, or cut off before its [scummvm] section, may be half written, so its games are
-+        // added but none taken away until a scan reads it whole.
++        // seconds, or cut short (iniComplete), may be half written, so its games are added but none
++        // taken away until a scan reads it whole.
 +        struct stat ist;
 +        const bool settled = stat(iniPath.c_str(), &ist) == 0
 +                             && time(nullptr) - ist.st_mtime >= 3;
-+        nanoscummvm::syncDir(dir, nanoscummvm::parseGames(ini), settled && nanoscummvm::iniComplete(ini));
-+        return;
++        const bool whole = settled && nanoscummvm::iniComplete(ini);
++        const bool written = nanoscummvm::syncDir(dir, nanoscummvm::parseGames(ini), whole);
++        if (!written) ALOGW("NanoMenu: ScummVM's games could not all be written to %s", dir.c_str());
++        return whole && written;
      }
+-    // Only mark scan complete if all systems were scanned
+-    bool allScanned = true;
+-    for (const auto& s : mXmbSystems) {
+-        if (!s.scanned) { allScanned = false; break; }
+-    }
 -    mXmbRomScanDone = allScanned;
-+    if (nanoseam::scummvmGone(sys.launchPkg)) nanoscummvm::syncDir(dir, {});
++    return nanoseam::scummvmGone(sys.launchPkg) && nanoscummvm::syncDir(dir, {});
  }
  
 -// Scan a single system's ROM paths into temp buffers. Only updates
@@ -5780,7 +5806,7 @@ index a0824b29e6e..4251ced5a00 100644
  }
  
  // Re-scan the whole ROM library after a scan-behaviour toggle (Scan ROM
-@@ -1824,28 +2673,29 @@ void NanoMenu::forceRescanAllSystems() {
+@@ -1824,28 +2678,29 @@ void NanoMenu::forceRescanAllSystems() {
  // the scanned flags so the fresh bg scan re-derives the library with the new
  // settings and republishes it to the render thread.
  void NanoMenu::romRescanFromSettings() {
@@ -5813,13 +5839,13 @@ index a0824b29e6e..4251ced5a00 100644
 +        res.id = sys.id;
          if (!sys.enabled) continue;   // disabled systems are never scanned
  
-+        syncScummvmList(sys);
++        res.wholeList = syncScummvmList(sys);
          std::vector<std::string> scanPaths = buildScanCandidates(sys);
 +        const std::map<std::string, int> folderDepths = folderScanDepths(sys);
  
          // Build extension set
          std::set<std::string> exts;
-@@ -1874,7 +2724,9 @@ void NanoMenu::bgScanThreadFunc() {
+@@ -1874,7 +2729,9 @@ void NanoMenu::bgScanThreadFunc() {
  
          for (const auto& cp : scanPaths) {
              int cnt = 0;
@@ -5830,7 +5856,7 @@ index a0824b29e6e..4251ced5a00 100644
              if (cnt > 0) {
                  res.activePaths.push_back(cp);
                  res.valid = true;
-@@ -1921,30 +2773,17 @@ void NanoMenu::loadXmbRecent() {
+@@ -1921,30 +2778,17 @@ void NanoMenu::loadXmbRecent() {
      if (rd <= 0) return;
      content.resize(rd);
  
@@ -5870,7 +5896,7 @@ index a0824b29e6e..4251ced5a00 100644
          mXmbRecent.push_back(std::move(e));
      }
      if (dropHiddenRecents()) saveXmbRecent();   // a game hidden by the other nano process
-@@ -1952,23 +2791,33 @@ void NanoMenu::loadXmbRecent() {
+@@ -1952,23 +2796,33 @@ void NanoMenu::loadXmbRecent() {
      ALOGD("NanoMenu: loaded %zu recent XMB entries", mXmbRecent.size());
  }
  
@@ -5912,7 +5938,7 @@ index a0824b29e6e..4251ced5a00 100644
      mXmbCollections.clear();
      FILE* f = fopen(kCollectionsFile, "r");
      if (!f) return;
-@@ -1990,21 +2839,23 @@ void NanoMenu::loadCollections() {
+@@ -1990,21 +2844,23 @@ void NanoMenu::loadCollections() {
  }
  
  void NanoMenu::saveCollections() {
@@ -5944,7 +5970,7 @@ index a0824b29e6e..4251ced5a00 100644
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          const XmbSystem& sys = mXmbSystems[s];
          for (size_t r = 0; r < sys.roms.size(); r++) {
-@@ -2013,17 +2864,27 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
+@@ -2013,17 +2869,27 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
                  if (romIdx) *romIdx = (int)r;
                  return true;
              }
@@ -5975,7 +6001,7 @@ index a0824b29e6e..4251ced5a00 100644
          Ps3Item it;
          it.label = mXmbCollections[i].name;
          it.kind = PS3_COLLECTION; it.a = (int)i;
-@@ -2043,9 +2904,11 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+@@ -2043,9 +2909,11 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
      const XmbCollection& c = mXmbCollections[colIdx];
      out.title = c.name;
@@ -5990,7 +6016,7 @@ index a0824b29e6e..4251ced5a00 100644
          const XmbSystem& sys = mXmbSystems[s];
          Ps3Item it;
          it.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : romPath;
-@@ -2065,7 +2928,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+@@ -2065,7 +2933,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
  int NanoMenu::collectionCreate(const std::string& name) {
      if (name.empty()) return -1;
      for (size_t i = 0; i < mXmbCollections.size(); i++)
@@ -6001,7 +6027,7 @@ index a0824b29e6e..4251ced5a00 100644
      XmbCollection c; c.name = name;
      mXmbCollections.push_back(c);
      saveCollections();
-@@ -2075,7 +2940,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
+@@ -2075,7 +2945,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
  void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size() || romPath.empty()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -6011,7 +6037,7 @@ index a0824b29e6e..4251ced5a00 100644
      roms.push_back(romPath);
      saveCollections();
  }
-@@ -2083,50 +2949,98 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
+@@ -2083,50 +2954,98 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
  void NanoMenu::collectionRemoveRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -6129,7 +6155,7 @@ index a0824b29e6e..4251ced5a00 100644
      saveFavorites();
  }
  
-@@ -2135,9 +3049,11 @@ void NanoMenu::toggleFavorite(const std::string& romPath) {
+@@ -2135,9 +3054,11 @@ void NanoMenu::toggleFavorite(const std::string& romPath) {
  // collection's game list. Games whose system is gone/disabled are skipped.
  void NanoMenu::buildFavoritesSubmenu(Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.title = "Favorites";
@@ -6144,7 +6170,7 @@ index a0824b29e6e..4251ced5a00 100644
          const XmbSystem& sys = mXmbSystems[s];
          Ps3Item it;
          it.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : romPath;
-@@ -2160,27 +3076,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
+@@ -2160,27 +3081,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
  // One key per game whichever mount path it was reached through: the primary storage is seen as
  // /data/media/0, /storage/emulated/0 and /sdcard, and a card as /mnt/media_rw/X or /storage/X
  // (Recently Played stores the app-visible form, the scan the raw one).
@@ -6208,7 +6234,7 @@ index a0824b29e6e..4251ced5a00 100644
          char line[4096];
          while (fgets(line, sizeof(line), f)) {
              size_t n = strlen(line);
-@@ -2196,6 +3140,10 @@ bool NanoMenu::loadHiddenGames() {
+@@ -2196,6 +3145,10 @@ bool NanoMenu::loadHiddenGames() {
  }
  
  void NanoMenu::saveHiddenGames() {
@@ -6219,7 +6245,7 @@ index a0824b29e6e..4251ced5a00 100644
      // Written beside the real file and renamed over it, so a power cut mid-write can never leave
      // a truncated list that brings every hidden game back (or a half path that hides nothing).
      const std::string tmp = std::string(kHiddenGamesFile) + ".tmp";
-@@ -2232,32 +3180,272 @@ void NanoMenu::refreshListsAfterHide() {
+@@ -2232,32 +3185,272 @@ void NanoMenu::refreshListsAfterHide() {
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          XmbSystem& sys = mXmbSystems[s];
          const size_t before = sys.roms.size();
@@ -6513,7 +6539,7 @@ index a0824b29e6e..4251ced5a00 100644
  }
  
  void NanoMenu::unhideGame(const std::string& key) {
-@@ -2297,7 +3485,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
+@@ -2297,7 +3490,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
              }
              if (!mine) continue;
              it.value = sys.shortname;
@@ -6523,7 +6549,7 @@ index a0824b29e6e..4251ced5a00 100644
              GLuint tex = 0, nmap = 0; resolveSystemIcon(sys.iconRef, &tex, &nmap);
              if (tex) { it.iconTex = tex; it.nmapTex = nmap; it.iconR = sys.iconR; it.iconG = sys.iconG; it.iconB = sys.iconB; }
              break;
-@@ -2382,54 +3571,55 @@ void NanoMenu::recentRemoveAt(int idx) {
+@@ -2382,54 +3576,55 @@ void NanoMenu::recentRemoveAt(int idx) {
  }
  
  // Tell the user why nothing launched. Kept in one place so every launch path says the same thing.
@@ -6619,7 +6645,7 @@ index a0824b29e6e..4251ced5a00 100644
  }
  
  // Tell the user a game's emulator/core is not on the device, instead of launching into a black
-@@ -2437,18 +3627,29 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
+@@ -2437,18 +3632,29 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
  void NanoMenu::showEmuMissingMsg(const std::string& displayName, bool standalone) {
      ALOGW("NanoMenu: refusing to launch, emulator missing (%s, standalone=%d)",
            displayName.c_str(), standalone ? 1 : 0);
@@ -6655,7 +6681,7 @@ index a0824b29e6e..4251ced5a00 100644
          else it = mXmbRecent.erase(it);
      }
      if (mXmbRecent.size() != before) {
-@@ -2472,13 +3673,13 @@ void NanoMenu::gamesRefresh() {
+@@ -2472,13 +3678,13 @@ void NanoMenu::gamesRefresh() {
      // "had to refresh twice" report). The running scan's results then prune without the guard.
      mRecentPrunePending = true;
      if (mBgScanThreadRunning) {
@@ -6671,7 +6697,7 @@ index a0824b29e6e..4251ced5a00 100644
      mDisplayDirty = true;
  }
  
-@@ -2486,28 +3687,12 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2486,28 +3692,12 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      const auto& sys = mXmbSystems[sysIdx];
      if (gameIdx < 0 || gameIdx >= (int)sys.roms.size()) return;
@@ -6703,7 +6729,7 @@ index a0824b29e6e..4251ced5a00 100644
              mXmbRecent.erase(it);
              break;
          }
-@@ -2521,16 +3706,80 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2521,16 +3711,80 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      saveXmbRecent();
  }
  
@@ -6786,7 +6812,7 @@ index a0824b29e6e..4251ced5a00 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2542,6 +3791,7 @@ void NanoMenu::handleLeft() {
+@@ -2542,6 +3796,7 @@ void NanoMenu::handleLeft() {
          // the root, else the category/submenu cards). A modal (chooser/dialog) keeps XMB nav.
          // A settings LIST level: LEFT walks up to the parent (a vertical list has no horizontal move).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) ndsNavBack(); else ndsNavHoriz(-1); }
@@ -6794,7 +6820,7 @@ index a0824b29e6e..4251ced5a00 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(-6);   // Minima: LEFT jumps up a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(-1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(-1, 0);       // ES-DE: previous system
-@@ -2564,11 +3814,22 @@ void NanoMenu::handleLeft() {
+@@ -2564,11 +3819,22 @@ void NanoMenu::handleLeft() {
  }
  
  void NanoMenu::handleRight() {
@@ -6819,7 +6845,7 @@ index a0824b29e6e..4251ced5a00 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2581,6 +3842,7 @@ void NanoMenu::handleRight() {
+@@ -2581,6 +3847,7 @@ void NanoMenu::handleRight() {
          // (the ">" chevron rows); on a leaf (toggle / action) RIGHT does NOTHING, so a
          // drifting stick / temperamental d-pad diagonal cannot confirm it (confirm is X/A).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) { if (ps3FocusOpensSubmenu()) ndsNavSelect(false); } else ndsNavHoriz(+1); }
@@ -6827,7 +6853,7 @@ index a0824b29e6e..4251ced5a00 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +3864,580 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +3869,580 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -7408,7 +7434,7 @@ index a0824b29e6e..4251ced5a00 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4449,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4454,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -7416,7 +7442,7 @@ index a0824b29e6e..4251ced5a00 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4472,8 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4477,8 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -7425,7 +7451,7 @@ index a0824b29e6e..4251ced5a00 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,128 +4485,130 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,128 +4490,130 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -7645,7 +7671,7 @@ index a0824b29e6e..4251ced5a00 100644
                  property_set("persist.gammaos.nano.qr_prepared", "0");
                  android::base::SetProperty("persist.gammaos.nano.qr_core", "");
              }
-@@ -2776,10 +4617,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4622,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -7658,7 +7684,7 @@ index a0824b29e6e..4251ced5a00 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4630,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4635,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -7671,7 +7697,7 @@ index a0824b29e6e..4251ced5a00 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4642,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4647,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -7710,7 +7736,7 @@ index a0824b29e6e..4251ced5a00 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2822,170 +4678,114 @@ void NanoMenu::launchXmbGame() {
+@@ -2822,170 +4683,114 @@ void NanoMenu::launchXmbGame() {
      // fetched, or an uninstalled standalone app). Warn instead of launching into a black screen.
      if (sys.isStandalone()) {
          if (!packageInstalled(sys.launchPkg)) { showEmuMissingMsg(sys.name, true); return; }
@@ -7947,7 +7973,7 @@ index a0824b29e6e..4251ced5a00 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +4795,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +4800,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -7960,7 +7986,7 @@ index a0824b29e6e..4251ced5a00 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3010,29 +4810,6 @@ void NanoMenu::launchXmbGame() {
+@@ -3010,29 +4815,6 @@ void NanoMenu::launchXmbGame() {
      mWaitForRelease = true;
  }
  
@@ -7990,7 +8016,7 @@ index a0824b29e6e..4251ced5a00 100644
  // ---------------------------------------------------------------------------
  // XMB Rendering
  // ---------------------------------------------------------------------------
-@@ -3110,8 +4887,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +4892,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -8001,7 +8027,7 @@ index a0824b29e6e..4251ced5a00 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5021,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5026,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -8014,7 +8040,7 @@ index a0824b29e6e..4251ced5a00 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5034,17 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5039,17 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -10306,6 +10332,463 @@ index 00000000000..16e0b779b1d
 +
 +}  // namespace nanomovegate
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoNdsBanner.cpp b/frameworks/base/cmds/gammaos-nano/NanoNdsBanner.cpp
+index 7e6d67d687d..f24d27d54a2 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoNdsBanner.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoNdsBanner.cpp
+@@ -1,15 +1,21 @@
++#ifndef LOG_TAG
++#define LOG_TAG "GammaOSNano"   // before log.h, which else sets none
++#endif
++
+ #include "NanoNdsBanner.h"
+ 
++#include <algorithm>
++#include <cstdio>
+ #include <cstring>
+ #include <cerrno>
++#include <utility>
+ #include <fcntl.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+ #include <zlib.h>
+ #include <log/log.h>
+-#ifndef LOG_TAG
+-#define LOG_TAG "GammaOSNano"
+-#endif
++
++#include "NanoAtomicFile.h"
+ 
+ namespace {
+ 
+@@ -41,17 +47,6 @@ bool endsWithNoCase(const std::string& s, const char* suf) {
+     return true;
+ }
+ 
+-// Reads `len` bytes at `off` from an fd; false unless the whole range was read.
+-bool preadAll(int fd, uint8_t* dst, size_t len, off_t off) {
+-    size_t got = 0;
+-    while (got < len) {
+-        ssize_t r = pread(fd, dst + got, len - got, off + (off_t)got);
+-        if (r <= 0) return false;
+-        got += (size_t)r;
+-    }
+-    return true;
+-}
+-
+ // A source of ROM bytes: raw file, stored zip entry, or a deflated zip entry that is
+ // inflated sequentially (no seeking backwards) up to the highest offset asked for.
+ struct RomSource {
+@@ -66,13 +61,27 @@ struct RomSource {
+     uint64_t outPos = 0;       // ROM bytes produced so far
+     uint64_t inPos = 0;        // compressed bytes consumed
+     std::vector<uint8_t> inBuf;
++    bool failed = false;       // the file could not be read: no verdict on the game
++
++    // Reads `len` bytes at `off` of the file; false unless the whole range was read.
++    bool at(uint8_t* dst, size_t len, off_t off) {
++        size_t got = 0;
++        while (got < len) {
++            const ssize_t r = pread(fd, dst + got, len - got, off + (off_t)got);
++            if (r < 0 && errno == EINTR) continue;
++            if (r < 0) failed = true;
++            if (r <= 0) return false;
++            got += (size_t)r;
++        }
++        return true;
++    }
+ 
+     ~RomSource() { if (zinit) inflateEnd(&zs); if (fd >= 0) close(fd); }
+ 
+     // Fill dst with ROM bytes [off, off+len). For deflate, off must not go backwards.
+     bool read(uint8_t* dst, size_t len, uint64_t off) {
+         if (off + len > size) return false;
+-        if (!deflated) return preadAll(fd, dst, len, base + (off_t)off);
++        if (!deflated) return at(dst, len, base + (off_t)off);
+         if (off < outPos) return false;                          // backwards: unsupported by design
+         if (off + len > kNdsBannerMaxInflate) return false;      // too deep into the stream: not worth it
+         if (!zinit) {
+@@ -87,7 +96,7 @@ struct RomSource {
+                 if (inPos >= compSize) return false;
+                 size_t want = inBuf.size();
+                 if ((uint64_t)want > compSize - inPos) want = (size_t)(compSize - inPos);
+-                if (!preadAll(fd, inBuf.data(), want, base + (off_t)inPos)) return false;
++                if (!at(inBuf.data(), want, base + (off_t)inPos)) return false;
+                 zs.next_in = inBuf.data(); zs.avail_in = (uInt)want; inPos += want;
+             }
+             // Route the output either into dst (inside the wanted window) or a discard buffer.
+@@ -113,7 +122,7 @@ bool openZipEntry(RomSource& src, uint64_t fileSize) {
+     if (fileSize < 22) return false;
+     const size_t tail = (size_t)((fileSize < 66 * 1024) ? fileSize : 66 * 1024);
+     std::vector<uint8_t> t(tail);
+-    if (!preadAll(src.fd, t.data(), tail, (off_t)(fileSize - tail))) return false;
++    if (!src.at(t.data(), tail, (off_t)(fileSize - tail))) return false;
+     size_t eocd = std::string::npos;
+     for (size_t i = tail - 22 + 1; i-- > 0;) {
+         if (t[i] == 0x50 && t[i+1] == 0x4b && t[i+2] == 0x05 && t[i+3] == 0x06) { eocd = i; break; }
+@@ -124,7 +133,7 @@ bool openZipEntry(RomSource& src, uint64_t fileSize) {
+     const uint32_t cdOff = rd32(&t[eocd + 16]);
+     if (entries == 0 || entries > 64 || cdSize < 46 || cdSize > 1u << 20 || (uint64_t)cdOff + cdSize > fileSize) return false;
+     std::vector<uint8_t> cd(cdSize);
+-    if (!preadAll(src.fd, cd.data(), cdSize, (off_t)cdOff)) return false;
++    if (!src.at(cd.data(), cdSize, (off_t)cdOff)) return false;
+     size_t p = 0;
+     for (int e = 0; e < entries && p + 46 <= cd.size(); e++) {
+         if (rd32(&cd[p]) != 0x02014b50) return false;
+@@ -140,7 +149,7 @@ bool openZipEntry(RomSource& src, uint64_t fileSize) {
+         if (usize == 0xFFFFFFFFu || csize == 0xFFFFFFFFu) return false;   // zip64: not handled
+         if (method != 0 && method != 8) return false;
+         uint8_t lh[30];
+-        if ((uint64_t)lho + 30 > fileSize || !preadAll(src.fd, lh, 30, (off_t)lho)) return false;
++        if ((uint64_t)lho + 30 > fileSize || !src.at(lh, 30, (off_t)lho)) return false;
+         if (rd32(lh) != 0x04034b50) return false;
+         const uint64_t data = (uint64_t)lho + 30 + rd16(&lh[26]) + rd16(&lh[28]);
+         if (data + csize > fileSize) return false;
+@@ -189,19 +198,20 @@ std::string titleFromBannerText(const std::string& text) {
+     if (keep.size() >= 2) keep.pop_back();
+     std::string out;
+     for (size_t i = 0; i < keep.size(); i++) { if (i) out += ' '; out += keep[i]; }
+-    if (out.size() > 120) out.resize(120);
++    if (out.size() > 120) {   // never in the middle of a character
++        size_t end = 120;
++        while (end > 0 && ((unsigned char)out[end] & 0xC0) == 0x80) end--;
++        out.resize(end);
++    }
+     return out;
+ }
+ 
+-} // namespace
+-
+-bool ndsReadBanner(const std::string& path, NdsBannerInfo& out) {
+-    out.title.clear(); out.rgba.clear();
+-    RomSource src;
++bool readBannerFrom(RomSource& src, const std::string& path, NdsBannerInfo& out) {
+     src.fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+-    if (src.fd < 0) { ALOGW("ndsbanner: %s: open failed (%d)", path.c_str(), errno); return false; }
++    if (src.fd < 0) { ALOGW("ndsbanner: %s: open failed (%d)", path.c_str(), errno); src.failed = true; return false; }
+     struct stat st{};
+-    if (fstat(src.fd, &st) != 0 || !S_ISREG(st.st_mode)) return false;
++    if (fstat(src.fd, &st) != 0) { src.failed = true; return false; }
++    if (!S_ISREG(st.st_mode)) return false;
+     const uint64_t fileSize = (uint64_t)st.st_size;
+     if (endsWithNoCase(path, ".zip")) {
+         if (!openZipEntry(src, fileSize)) { ALOGW("ndsbanner: %s: no usable .nds zip entry", path.c_str()); return false; }
+@@ -254,3 +264,214 @@ bool ndsReadBanner(const std::string& path, NdsBannerInfo& out) {
+     }
+     return true;
+ }
++
++constexpr size_t kIconBytes = 32 * 32 * 4;
++constexpr size_t kTitleMax = 256;   // of a record; the parser's are 120 at most
++
++// Names the record files and tells icons apart. Another basis than FNV's own, by an old slip: a change
++// would leave every record on every device behind.
++uint64_t hashOf(const void* data, size_t size) {
++    uint64_t h = 1469598103934665603ULL;
++    const uint8_t* p = (const uint8_t*)data;
++    for (size_t i = 0; i < size; i++) { h ^= p[i]; h *= 1099511628211ULL; }
++    return h;
++}
++std::string recordPath(const std::string& dir, const char* prefix, const std::string& key) {
++    char hex[24];
++    snprintf(hex, sizeof(hex), "%016llx", (unsigned long long)hashOf(key.data(), key.size()));
++    return dir + "/" + prefix + hex + ".bin";
++}
++
++// The file a result is from, not just its path: a copy that finished after the first scan, or a
++// replaced game, has another size or mtime and is looked at again. The records are keyed the same way.
++uint64_t identOf(const struct stat& st) { return ((uint64_t)st.st_size << 20) ^ (uint64_t)st.st_mtime; }
++
++// A record: "NDSB" + u32 title length + title + 4096 bytes RGBA, or "NDSX" for a ROM that did not
++// validate, so a bad file is not parsed at every start. True for both; a cut one is none.
++bool readRecord(const std::string& path, NdsBannerInfo& out) {
++    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return false;
++    std::vector<uint8_t> b(8 + kTitleMax + kIconBytes);
++    size_t n = 0;
++    while (n < b.size()) {
++        const ssize_t r = read(fd, b.data() + n, b.size() - n);
++        if (r < 0 && errno == EINTR) continue;
++        if (r <= 0) break;
++        n += (size_t)r;
++    }
++    close(fd);
++    out = NdsBannerInfo{};
++    if (n >= 4 && !memcmp(b.data(), "NDSX", 4)) return true;
++    if (n < 8 || memcmp(b.data(), "NDSB", 4) != 0) return false;
++    uint32_t len = 0;
++    memcpy(&len, b.data() + 4, 4);
++    if (len > kTitleMax || n < 8 + len + kIconBytes) return false;
++    out.title.assign((const char*)b.data() + 8, len);
++    out.rgba.assign(b.begin() + 8 + len, b.begin() + 8 + len + kIconBytes);
++    return true;
++}
++
++// Not synced: after a power cut a record is whole or is read as none.
++bool writeRecord(const std::string& path, const NdsBannerInfo& info) {
++    std::string b = "NDSX";
++    if (info.rgba.size() == kIconBytes) {
++        const uint32_t len = (uint32_t)info.title.size();
++        b = "NDSB";
++        b.append((const char*)&len, 4);
++        b += info.title;
++        b.append((const char*)info.rgba.data(), info.rgba.size());
++    }
++    return android::atomicfile::writeFile(path, b, 0644, android::atomicfile::Sync::None);
++}
++
++} // namespace
++
++bool ndsReadBanner(const std::string& path, NdsBannerInfo& out, bool* unread) {
++    out.title.clear(); out.rgba.clear();
++    RomSource src;
++    const bool ok = readBannerFrom(src, path, out);
++    if (unread) *unread = !ok && src.failed;
++    return ok;
++}
++
++NdsBannerLoaded ndsBannerLoad(const std::string& dir, const NdsBannerJob& job) {
++    NdsBannerLoaded got;
++    struct stat st{};
++    const bool there = stat(job.rom.c_str(), &st) == 0;
++    const uint64_t ident = there ? identOf(st) : 0;
++    // The file it is known from, or one whose storage is away: what is shown stays.
++    if (job.known && !job.wantIcon && (!there || ident == job.ident)) return got;
++
++    // The copy per path: on a fresh start the ROM's storage (a card, the shared view of internal
++    // storage) comes up well after Nano, so the size and mtime of the record's key are not known yet.
++    const std::string copyPath = recordPath(dir, "p_", job.rom);
++    NdsBannerInfo copy;
++    const bool haveCopy = readRecord(copyPath, copy);
++    bool unread = !there;
++    if (there) {
++        const std::string path = recordPath(dir, "", job.rom + "|" + std::to_string((long long)st.st_size) + "|" +
++                                                         std::to_string((long long)st.st_mtime));
++        if (!readRecord(path, got.info) && S_ISREG(st.st_mode)) {
++            const bool ok = ndsReadBanner(job.rom, got.info, &unread);
++            if (!ok) got.info = NdsBannerInfo{};
++            if (!unread) {
++                mkdir(dir.substr(0, dir.find_last_of('/')).c_str(), 0755);
++                mkdir(dir.c_str(), 0755);
++                const bool kept = writeRecord(path, got.info);
++                ALOGD("ndsbanner: %s -> %s title='%s'%s", job.rom.c_str(), ok ? "ok" : "rejected",
++                      got.info.title.c_str(), kept ? "" : " (no record written)");
++            }
++        }
++    }
++    if (!unread) {
++        got.from = NdsBannerLoaded::File;
++        got.ident = ident;
++        if (S_ISREG(st.st_mode) && (!haveCopy || copy.title != got.info.title || copy.rgba != got.info.rgba))
++            writeRecord(copyPath, got.info);
++        return got;
++    }
++    if (haveCopy) {
++        got.from = NdsBannerLoaded::Copy;
++        got.info = std::move(copy);
++        return got;
++    }
++    got.from = NdsBannerLoaded::Unread;
++    got.retryMs = there ? 60000 : 5000;   // a bad spot on a card is slow to read; storage may be up any moment
++    return got;
++}
++
++bool NdsBannerBook::look(const std::string& rom, int64_t nowMs) {
++    Game& g = mGames[rom];
++    if (g.waiting || nowMs < g.retryAt) return false;
++    g.waiting = true;
++    if (g.wanted) mQueue.push_front(rom);   // drawn while it was too early to try again
++    else mQueue.push_back(rom);
++    return true;
++}
++
++NdsBannerBook::Icon NdsBannerBook::icon(const std::string& rom, int64_t nowMs, std::vector<uint8_t>* px, bool* queued) {
++    *queued = false;
++    Game& g = mGames[rom];
++    if (!g.px.empty()) {
++        *px = std::move(g.px);
++        g.px.clear();
++        mHeld--;
++        return Icon::Pixels;
++    }
++    if (g.known && g.iconHash == 0) return Icon::None;
++    const bool first = !g.wanted;
++    g.wanted = true;
++    // It is on the screen: before the games that are only looked at for their titles.
++    if (!g.waiting && nowMs >= g.retryAt) {
++        g.waiting = true;
++        mQueue.push_front(rom);
++        *queued = true;
++    } else if (g.waiting && first) {   // searched for once, not at every frame
++        const auto at = std::find(mQueue.begin(), mQueue.end(), rom);
++        if (at != mQueue.end()) std::rotate(mQueue.begin(), at, at + 1);   // else the worker has it: see land()
++    }
++    return Icon::Later;
++}
++
++bool NdsBannerBook::next(NdsBannerJob* job) {
++    if (mQueue.empty()) return false;
++    job->rom = std::move(mQueue.front());
++    mQueue.pop_front();
++    const Game& g = mGames[job->rom];
++    job->known = g.known;
++    job->ident = g.ident;
++    job->wantIcon = g.wanted && g.px.empty();
++    return true;
++}
++
++NdsBannerBook::News NdsBannerBook::land(const std::string& rom, NdsBannerLoaded got, int64_t nowMs) {
++    News news;
++    Game& g = mGames[rom];
++    const bool wanted = g.wanted;
++    g.waiting = g.wanted = false;
++    if (got.from == NdsBannerLoaded::Same) {
++        if (wanted) {   // drawn while the worker only looked whether the file is the same
++            g.wanted = g.waiting = true;
++            mQueue.push_front(rom);
++        }
++        return news;
++    }
++    if (got.from == NdsBannerLoaded::Unread) {
++        g.retryAt = nowMs + got.retryMs;
++        return news;
++    }
++    const bool icon = !got.info.rgba.empty();
++    const uint64_t hash = icon ? (hashOf(got.info.rgba.data(), got.info.rgba.size()) | 1) : 0;
++    const bool another = !g.known || hash != g.iconHash;
++    news.names = got.info.title != g.title;
++    if (g.known && another) {
++        mStale.push_back(rom);
++        news.stale = true;
++    }
++    if (another && !g.px.empty()) {
++        g.px.clear();
++        mHeld--;
++    }
++    if (icon && g.px.empty() && (wanted || (another && mHeld < kIconsHeld))) {
++        g.px = std::move(got.info.rgba);
++        mHeld++;
++        news.repaint = wanted;
++    }
++    g.known = true;
++    g.title = std::move(got.info.title);
++    g.iconHash = hash;
++    g.retryAt = 0;
++    if (got.from == NdsBannerLoaded::File) g.ident = got.ident;
++    return news;
++}
++
++std::string NdsBannerBook::title(const std::string& rom) const {
++    const auto it = mGames.find(rom);
++    return it == mGames.end() ? std::string() : it->second.title;
++}
++
++std::vector<std::string> NdsBannerBook::takeStale() {
++    std::vector<std::string> out;
++    out.swap(mStale);
++    return out;
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoNdsBanner.h b/frameworks/base/cmds/gammaos-nano/NanoNdsBanner.h
+index 041c0d5dce2..ca4331d2d5a 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoNdsBanner.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoNdsBanner.h
+@@ -3,8 +3,11 @@
+ // carousel icon and game name when nothing scraped exists. Pure, bounded and
+ // exception-free: a bad file just returns false.
+ #pragma once
++#include <cstddef>
+ #include <cstdint>
++#include <deque>
+ #include <string>
++#include <unordered_map>
+ #include <vector>
+ 
+ struct NdsBannerInfo {
+@@ -15,5 +18,82 @@ struct NdsBannerInfo {
+ // path: a raw .nds, or a .zip whose (first .nds) entry is the ROM. Reads at most the
+ // header and the banner; a deflated zip entry is inflated only as far as the banner
+ // (capped at kNdsBannerMaxInflate bytes). Returns false for anything that does not
+-// validate (header CRC, banner CRC, offsets, sizes).
+-bool ndsReadBanner(const std::string& path, NdsBannerInfo& out);
++// validate (header CRC, banner CRC, offsets, sizes). *unread: false says nothing about the
++// game, the file could not be read (its card was pulled out, its share stopped answering).
++bool ndsReadBanner(const std::string& path, NdsBannerInfo& out, bool* unread = nullptr);
++
++// One look at a game's banner, for the worker.
++struct NdsBannerJob {
++    std::string rom;
++    bool known = false;      // looked at before: `ident` says from which file
++    uint64_t ident = 0;      // 0: only the last record kept for the path was seen, not the file
++    bool wantIcon = false;   // known, but the pixels are gone: read them again
++};
++struct NdsBannerLoaded {
++    enum From {
++        Same,     // nothing new about a known game
++        File,     // the file `ident`; empty rgba: it has no usable banner
++        Copy,     // the file cannot be read now: the last record kept for its path
++        Unread,   // nor is there a record: try again after retryMs
++    };
++    From from = Same;
++    NdsBannerInfo info;
++    uint64_t ident = 0;
++    int64_t retryMs = 0;
++};
++
++// Reads through the record files in `dir` (about 4 KB each, made when missing), so a ROM is parsed
++// once: one record per path, size and mtime, and a copy per path for a start before the storage is
++// up. Blocks on the ROM's storage: never on the render thread.
++NdsBannerLoaded ndsBannerLoad(const std::string& dir, const NdsBannerJob& job);
++
++// What is known of the games' banners, and which are to be looked at. No files, threads or GL: the
++// caller holds one lock around every call. At most kIconsHeld icons (4 KB each) wait here for their
++// first draw; any other is read again from its record when it is drawn.
++class NdsBannerBook {
++public:
++    static constexpr size_t kIconsHeld = 512;
++    enum class Icon { Pixels, None, Later };
++    struct News {
++        bool names = false;    // a title is another one than before
++        bool stale = false;    // takeStale() has an icon to drop
++        bool repaint = false;  // a drawn tile was waiting for this icon
++        bool any() const { return names || stale || repaint; }
++    };
++
++    // Have the worker look at this game, for the first time or again (its file may be another one now).
++    // False: it is queued already, or could not be read a moment ago.
++    bool look(const std::string& rom, int64_t nowMs);
++    // The icon of a game that is being drawn. Pixels: in *px, to be uploaded, not kept here. Later: the
++    // worker brings it, before the games that are not drawn; *queued when this call asked for it.
++    Icon icon(const std::string& rom, int64_t nowMs, std::vector<uint8_t>* px, bool* queued);
++    bool next(NdsBannerJob* job);   // false: nothing to do
++    News land(const std::string& rom, NdsBannerLoaded got, int64_t nowMs);
++    bool queued() const { return !mQueue.empty(); }
++    std::string title(const std::string& rom) const;   // "" if unknown or none
++    std::vector<std::string> takeStale();              // games whose uploaded icon is an old one
++    size_t iconsHeld() const { return mHeld; }
++
++private:
++    struct Game {
++        std::string title;
++        std::vector<uint8_t> px;   // waiting for the upload
++        uint64_t ident = 0;
++        uint64_t iconHash = 0;     // 0: no icon
++        int64_t retryAt = 0;
++        bool known = false, waiting = false, wanted = false;
++    };
++    std::unordered_map<std::string, Game> mGames;
++    std::deque<std::string> mQueue;
++    std::vector<std::string> mStale;
++    size_t mHeld = 0;
++};
++
++// The entry drawn longest ago, to make room in a full texture cache (entries have `used`, a counter).
++template <class Map>
++typename Map::iterator ndsLeastUsed(Map& m) {
++    auto old = m.begin();
++    for (auto it = m.begin(); it != m.end(); ++it)
++        if (it->second.used < old->second.used) old = it;
++    return old;
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoNetLists.h b/frameworks/base/cmds/gammaos-nano/NanoNetLists.h
 new file mode 100644
 index 00000000000..83385fa9fd7
@@ -35548,10 +36031,10 @@ index 00000000000..34c1f1cd73f
 +}  // namespace nanoroles
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScummvmList.cpp b/frameworks/base/cmds/gammaos-nano/NanoScummvmList.cpp
 new file mode 100644
-index 00000000000..2c86076e3f4
+index 00000000000..bcc8a819b34
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScummvmList.cpp
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,353 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35818,6 +36301,7 @@ index 00000000000..2c86076e3f4
 +}
 +
 +bool iniComplete(const std::string& iniText) {
++    if (iniText.empty() || iniText.back() != '\n') return false;   // cut off inside a line
 +    size_t pos = iniText.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
 +    while (pos < iniText.size()) {
 +        size_t end = iniText.find('\n', pos);
@@ -35870,15 +36354,20 @@ index 00000000000..2c86076e3f4
 +    }
 +    const std::vector<std::string> names = fileNames(games, current);
 +    std::set<std::string> want;
++    bool written = true;
 +    for (size_t i = 0; i < games.size(); i++) {
 +        want.insert(names[i]);
 +        const std::string text = fileText(games[i]);
 +        std::string have;
 +        if (readSmall(dir + "/" + names[i], 4096, &have) && have == text) continue;
-+        android::atomicfile::writeFile(dir + "/" + names[i], text, 0644, android::atomicfile::Sync::None);
++        if (android::atomicfile::writeFile(dir + "/" + names[i], text, 0644, android::atomicfile::Sync::None)) continue;
++        // No room, say: a renamed game keeps the file it has until the new one can be made.
++        written = false;
++        const auto had = current.find(games[i].target);
++        if (had != current.end()) want.insert(had->second);
 +    }
 +    DIR* d = opendir(dir.c_str());
-+    if (!d) return true;
++    if (!d) return written;
 +    const time_t now = time(nullptr);
 +    while (struct dirent* e = readdir(d)) {
 +        const std::string name = e->d_name;
@@ -35894,17 +36383,17 @@ index 00000000000..2c86076e3f4
 +        }
 +    }
 +    closedir(d);
-+    return true;
++    return written;
 +}
 +
 +}  // namespace nanoscummvm
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScummvmList.h b/frameworks/base/cmds/gammaos-nano/NanoScummvmList.h
 new file mode 100644
-index 00000000000..ec40b141ee0
+index 00000000000..1b87918c165
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScummvmList.h
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,85 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35962,8 +36451,9 @@ index 00000000000..ec40b141ee0
 +// repeated section adds to the first.
 +std::vector<Game> parseGames(const std::string& iniText);
 +
-+// Whether the text is a whole scummvm.ini: ScummVM always writes its [scummvm] section, so a file
-+// without one is empty or caught while ScummVM rewrites it, and the list is left as it is.
++// Whether the text is a whole scummvm.ini: ScummVM always writes its [scummvm] section and ends every
++// line, so a file without one, or cut off inside a line (storage full, ScummVM stopped while it wrote),
++// is only part of the list, and no game is taken away for it.
 +bool iniComplete(const std::string& iniText);
 +
 +// The file name of each game (parallel to games): its description without the trailing
@@ -35983,7 +36473,8 @@ index 00000000000..ec40b141ee0
 +
 +// Make dir hold exactly the games' files: written when missing or different (so an unchanged game
 +// keeps its file and its mtime), names kept as fileNames allows, other .scummvm files removed unless
-+// removeStale is false (a list that may be only part of ScummVM's). False when dir cannot be made.
++// removeStale is false (a list that may be only part of ScummVM's). False when dir or a game's file
++// cannot be written: a game whose new file fails keeps the one it had.
 +bool syncDir(const std::string& dir, const std::vector<Game>& games, bool removeStale = true);
 +
 +}  // namespace nanoscummvm
@@ -61099,366 +61590,3 @@ index 00000000000..790aa8d6a96
 +
 +}  // namespace writebuf
 +}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.h b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.h
-new file mode 100644
-index 00000000000..d886f7f3833
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.h
-@@ -0,0 +1,154 @@
-+// The kernel's write buffer sized for the storage being written (NanoWriteBuffer.cpp has why).
-+#pragma once
-+
-+#include <cstdint>
-+#include <vector>
-+
-+#include "NanoWriteBufferCap.h"   // kMiB, kIdleCap, kMinCap, kMaxCap: shared with thimsy-session
-+
-+namespace android {
-+namespace writebuf {
-+
-+constexpr int64_t kSectorBytes = 512;            // the stat file counts 512-byte sectors on every device
-+
-+constexpr int64_t kStep = 4 * kMiB;              // a grow, and what a shrink rounds up to
-+constexpr int64_t kInternalStart = 32 * kMiB;    // the disk behind /data (UFS, eMMC)
-+constexpr int64_t kRemovableStart = 4 * kMiB;    // an SD card, a USB drive, any other vold volume
-+
-+constexpr int kGrowUtilPct = 80;      // busy less than this with the buffer over half full: it waited for data
-+constexpr int kShrinkUtilPct = 90;    // busy at least this: down to kShrinkMs of what it writes
-+constexpr int64_t kShrinkMs = 500;
-+
-+constexpr int64_t kLookMs = 100;          // looks while something is written
-+constexpr int64_t kLightLookMs = 1000;    // looks otherwise
-+constexpr int64_t kMaxGapMs = 2000;       // two looks further apart measure nothing (a suspend, a stall)
-+
-+constexpr int64_t kWrittenRate = 4 * kMiB;   // writing this many bytes a second (averaged): being written
-+constexpr int kWrittenUtilPct = 50;          // or kKeepRate while this busy (averaged; a card crawling)
-+constexpr int64_t kKeepRate = 1 * kMiB;      // once written, it stays written down to this rate
-+constexpr int64_t kWrittenHoldMs = 1500;     // being written this long after the last look that said so
-+constexpr int64_t kIdleBackMs = 3000;        // nothing written this long: 32 MB and light looks again
-+
-+constexpr int64_t kWakeBytes = 1 * kMiB;        // a light look: a device wrote this much since the last one
-+constexpr int64_t kWakeDirtyBytes = 4 * kMiB;   // or the buffer grew this much since the last one
-+
-+constexpr int kBusyUtilPct = 50;          // storage this busy, for the MTP stall watch
-+constexpr int64_t kBusyInFlightMs = 500;  // or requests in flight at every look for this long
-+constexpr int64_t kBusyHoldMs = 2000;     // busy this long after the look that saw it
-+
-+// The device behind /data, or a card or drive vold mounts (its scaling starts at kRemovableStart).
-+enum class Kind { Internal, Removable };
-+
-+int64_t startCap(Kind kind);
-+int64_t roundUpStep(int64_t bytes);   // up to a multiple of kStep
-+int64_t clampCap(int64_t bytes);      // into kMinCap..kMaxCap
-+
-+// What a block device's stat file (/sys/dev/block/<maj:min>/stat) says. -1 where it says nothing.
-+struct DiskStat {
-+    int64_t sectorsWritten = -1;   // field 7
-+    int64_t inFlight = -1;         // field 9: requests at the device now (reads and writes)
-+    int64_t ioTicksMs = -1;        // field 10: ms the device had requests in flight (reads and writes)
-+    int64_t writesInFlight = -1;   // its inflight file's second number: writes at the device now
-+};
-+bool parseDiskStat(const char* text, DiskStat& out);
-+// /sys/dev/block/<maj:min>/inflight ("reads writes"): sets out.writesInFlight (-1 when unreadable).
-+bool parseInflight(const char* text, DiskStat& out);
-+
-+// One storage device's controller. Each look measures how busy the device is (io_ticks over the
-+// time between looks), what it writes (sectors written, averaged 0.7 old and 0.3 new) and, when
-+// steered, moves the cap it wants:
-+//   busy under kGrowUtilPct with Dirty+Writeback over half the cap: kStep more (it waited for data);
-+//   else busy kShrinkUtilPct or more: down to kShrinkMs of its rate at once (never up), rounded up
-+//   to kStep; always kMinCap..kMaxCap.
-+class Device {
-+public:
-+    explicit Device(Kind kind = Kind::Removable);
-+    // One look: its stat (fromParent: io_ticks and in_flight are the whole disk's, parentWanted),
-+    // Dirty+Writeback in bytes (-1 unread), and whether the cap moves (a fast look). Returns the bytes
-+    // written since the look before (0 at the first look, or after a gap).
-+    int64_t look(const DiskStat& s, bool fromParent, int64_t dirtyBytes, bool steer, int64_t nowMs);
-+    // Being written (kWrittenRate, kKeepRate, writes in flight, kWrittenHoldMs). By what it writes,
-+    // never by io_ticks or in_flight alone: both count reads too, and a device read hard (a game
-+    // loading, dexopt, a scan of the card) while it writes a few KB is not being written.
-+    bool written(int64_t nowMs) const;
-+    bool busy(int64_t nowMs) const;      // the stall watch's storage busy (kBusyUtilPct, kBusyInFlightMs)
-+    int64_t busyMs() const { return busyMs_; }
-+    int64_t wroteMs() const { return wroteMs_; }
-+    int64_t cap() const { return cap_; }
-+    int64_t rate() const { return rate_; }   // bytes a second, averaged
-+    int utilPct() const { return util_; }    // at the last look
-+    Kind kind() const { return kind_; }
-+    // A partition whose own io_ticks never moved while it wrote: its disk's are read instead.
-+    bool parentWanted() const { return parentTicks_; }
-+    bool started() const { return started_; }
-+    void start() { started_ = true; }
-+    void restart();   // not written for a while: the next write starts from startCap again
-+
-+private:
-+    Kind kind_;
-+    int64_t cap_;
-+    DiskStat last_;
-+    bool have_ = false, fromParent_ = false, parentTicks_ = false, started_ = false;
-+    int silent_ = 0;   // looks in a row that wrote with the io_ticks still
-+    int util_ = 0, utilAvg_ = 0;
-+    int64_t lastMs_ = 0, rate_ = 0, wroteMs_ = 0, busyMs_ = 0, inFlightMs_ = 0;
-+};
-+
-+// A device at one look: its id (st_dev), kind and stat; parent: its disk's stat when it is a
-+// partition and parentWanted (sectorsWritten -1 when not read).
-+struct DeviceLook {
-+    uint64_t dev = 0;
-+    Kind kind = Kind::Removable;
-+    DiskStat stat;
-+    DiskStat parent;
-+};
-+
-+// What a look asks of the caller.
-+struct Step {
-+    int64_t nextMs = kLightLookMs;    // until the next look
-+    int64_t cap = -1;                 // write vm.dirty_bytes = cap and vm.dirty_background_bytes = cap / 2 (-1: nothing)
-+    std::vector<uint64_t> started;    // devices that started being written (logged)
-+    bool ended = false;               // all writing ended: back to kIdleCap (logged, with the range used)
-+    int64_t usedMin = 0, usedMax = 0; // the caps written since scaling started
-+    uint64_t slowest = 0;             // the device the cap follows (0: none written)
-+};
-+
-+// The stall watch's view of a device: busy at busyMs (0 never).
-+struct BusyMark {
-+    uint64_t dev = 0;
-+    int64_t busyMs = 0;
-+};
-+// Whether the storage a copy goes to is busy: one of devs (the devices of the files being received)
-+// busy in the last kBusyHoldMs; with no file known, any storage device.
-+bool storageBusy(const std::vector<BusyMark>& marks, const std::vector<uint64_t>& devs, int64_t nowMs);
-+
-+// The one write buffer of the whole system (kernel 5.4 has one limit, no per-device one), from
-+// every storage device's controller. Looks once a second (kLightLookMs) while nothing is written;
-+// every kLookMs while something is, back to light looks and kIdleCap after kIdleBackMs with nothing
-+// written. With several devices being written, the cap follows the slowest: the smallest cap their
-+// controllers want (ties: the lower write rate).
-+class Controller {
-+public:
-+    // One look: every storage device and Dirty+Writeback (bytes, -1 unread). The first look asks
-+    // for kIdleCap whatever is set (a Nano that died mid-write may have left another cap).
-+    Step look(const std::vector<DeviceLook>& devices, int64_t dirtyBytes, int64_t nowMs);
-+    void writeFailed() { applied_ = -1; }   // the sysctls were not written: again at the next look
-+    bool fast() const { return fast_; }
-+    int64_t applied() const { return applied_; }
-+    bool parentWanted(uint64_t dev) const;
-+    std::vector<BusyMark> busyMarks() const;
-+    const Device* device(uint64_t dev) const;
-+
-+private:
-+    struct Entry {
-+        uint64_t dev;
-+        Device d;
-+    };
-+    Entry* find(uint64_t dev);
-+    std::vector<Entry> devices_;
-+    bool fast_ = false, session_ = false;
-+    int64_t applied_ = -1, lastDirty_ = -1, activeMs_ = 0, usedMin_ = 0, usedMax_ = 0;
-+};
-+
-+}  // namespace writebuf
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoWriteBufferCap.h b/frameworks/base/cmds/gammaos-nano/NanoWriteBufferCap.h
-new file mode 100644
-index 00000000000..74109cb954a
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoWriteBufferCap.h
-@@ -0,0 +1,61 @@
-+// SPDX-License-Identifier: Apache-2.0 OR MIT
-+// Copyright (C) 2026 The Thimsy OS Project
-+//
-+// NanoWriteBufferCap: the kernel write buffer's size, as both builds set it (nano-144 wbuf-1 to wbuf-6;
-+// docs/linux/DECISIONS.md CU-W40-D8-6).
-+//
-+// NanoWriteBuffer.h's controller decides the size (vm.dirty_bytes, with half of it as
-+// vm.dirty_background_bytes) while storage is written; NanoMenu's writeBufferLoop asks the WriteBuffer
-+// seam (platform/seams/WriteBuffer.h) to set it. Android's Nano writes the two files itself. On Linux
-+// Nano runs as user nano (OA-27), which cannot write /proc/sys, so it asks the session, which runs as
-+// root, through kCapRequestKey; the session's WriteBuffer module applies the same rules from this
-+// header and answers in kCapAppliedKey. Header-only and dual-licensed, as shade/ShadeCompile.h is, so
-+// the MIT thimsy-session compiles the same rules (linux/package/thimsy-session's nano headers; I5).
-+#pragma once
-+
-+#include <stdint.h>
-+
-+namespace android {
-+namespace writebuf {
-+
-+constexpr int64_t kMiB = 1024 * 1024;
-+constexpr int64_t kIdleCap = 32 * kMiB;   // nothing being written (gammaos-nano.rc and S00base set it at boot)
-+constexpr int64_t kMinCap = 4 * kMiB;
-+constexpr int64_t kMaxCap = 64 * kMiB;
-+
-+// The sysctls. Writing a *_bytes one sets its *_ratio to 0.
-+constexpr const char* kDirtyBytes = "/proc/sys/vm/dirty_bytes";
-+constexpr const char* kDirtyBackgroundBytes = "/proc/sys/vm/dirty_background_bytes";
-+
-+// Linux: Nano's request (the cap in bytes, a whole number) and the session's answer: the cap it last
-+// wrote to both files, or kCapError and the cap ("error:<cap>") when a write failed.
-+constexpr const char* kCapRequestKey = "sys.thimsy.wbuf.cap";
-+constexpr const char* kCapAppliedKey = "sys.thimsy.wbuf.applied";
-+constexpr const char* kCapError = "error:";
-+
-+// A cap either side may set: kMinCap..kMaxCap (the controller clamps to it; the idle size is inside).
-+inline bool capOk(int64_t cap) { return cap >= kMinCap && cap <= kMaxCap; }
-+
-+// The background part: half the cap, before the kernel starts writing back.
-+inline int64_t backgroundFor(int64_t cap) { return cap / 2; }
-+
-+// Which file goes first: the one that must stay the smaller, so the background part is never over the
-+// limit between the two writes. Going down (from `was`, -1 unknown): the background part first.
-+inline bool backgroundFirst(int64_t cap, int64_t was) { return was >= 0 && cap < was; }
-+
-+// A whole number of bytes, as the keys and the files hold it; false for anything else.
-+inline bool parseCap(const char* s, int64_t* out) {
-+    if (!s || !*s) return false;
-+    int64_t v = 0;
-+    for (const char* p = s; *p; ++p) {
-+        if (*p == '\n' && p[1] == 0) break;   // a /proc file's newline
-+        if (*p < '0' || *p > '9') return false;
-+        if (v > (INT64_MAX - (*p - '0')) / 10) return false;
-+        v = v * 10 + (*p - '0');
-+    }
-+    *out = v;
-+    return true;
-+}
-+
-+}  // namespace writebuf
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoZipCheck.h b/frameworks/base/cmds/gammaos-nano/NanoZipCheck.h
-new file mode 100644
-index 00000000000..5b99e898317
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoZipCheck.h
-@@ -0,0 +1,107 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// Asked before libziparchive opens a zip. A zip that says it has files, in a list ("central directory") of
-+// no bytes, ends the program there: the library maps the empty list, gets address 0 for it and reads its
-+// first record from there. On Android it is the system's own library, so Nano refuses such a file first,
-+// on both builds. Everything else, damaged or not understood here, is left to the library, so that a zip
-+// it opens is never refused.
-+#pragma once
-+
-+#include <errno.h>
-+#include <fcntl.h>
-+#include <stddef.h>
-+#include <stdint.h>
-+#include <sys/stat.h>
-+#include <unistd.h>
-+
-+#include <algorithm>
-+#include <string>
-+#include <vector>
-+
-+namespace nanoarc {
-+
-+constexpr size_t kZipEndBytes = 22;                       // the end record, without its comment
-+constexpr size_t kZipTailBytes = kZipEndBytes + 65535;    // where the library looks for it
-+constexpr size_t kZip64LocatorBytes = 20;                 // right before the end record, names the zip64 one
-+constexpr size_t kZip64EndBytes = 56;
-+constexpr size_t kZipListRecordBytes = 46;                // the least one file takes in the list
-+
-+inline uint64_t zipNumber(const uint8_t* p, size_t bytes) {
-+    uint64_t v = 0;
-+    for (size_t i = bytes; i-- > 0;) v = v << 8 | p[i];
-+    return v;
-+}
-+
-+// Whether a zip of fileBytes bytes says it has files and has no room for one in its list. The library
-+// refuses every such list itself but the one of no bytes. readAt(offset, buffer, bytes) reads all the bytes
-+// or returns false.
-+template <typename ReadAt>
-+bool zipListMissing(uint64_t fileBytes, ReadAt readAt) {
-+    if (fileBytes < kZipEndBytes) return false;
-+    std::vector<uint8_t> tail((size_t)std::min<uint64_t>(fileBytes, kZipTailBytes));
-+    const uint64_t tailAt = fileBytes - tail.size();
-+    if (!readAt(tailAt, tail.data(), tail.size())) return false;
-+    // The last one in the file counts, also when it is in a comment.
-+    size_t i = tail.size() - kZipEndBytes;
-+    while (zipNumber(&tail[i], 4) != 0x06054b50) {
-+        if (i-- == 0) return false;
-+    }
-+    const uint8_t* end = &tail[i];
-+    uint64_t filesHere = zipNumber(end + 8, 2), files = zipNumber(end + 10, 2);
-+    uint64_t listBytes = zipNumber(end + 12, 4);
-+    if (filesHere == UINT16_MAX || files == UINT16_MAX || listBytes == UINT32_MAX ||
-+        zipNumber(end + 16, 4) == UINT32_MAX || zipNumber(end + 20, 2) == UINT16_MAX) {
-+        const uint64_t endAt = tailAt + i;
-+        uint8_t locator[kZip64LocatorBytes] = {}, end64[kZip64EndBytes] = {};
-+        if (endAt < sizeof(locator) || !readAt(endAt - sizeof(locator), locator, sizeof(locator)) ||
-+            zipNumber(locator, 4) != 0x07064b50) return false;
-+        const uint64_t end64At = zipNumber(locator + 8, 8);
-+        if (fileBytes < sizeof(end64) || end64At > fileBytes - sizeof(end64) ||
-+            !readAt(end64At, end64, sizeof(end64)) || zipNumber(end64, 4) != 0x06064b50) return false;
-+        filesHere = zipNumber(end64 + 24, 8);
-+        files = zipNumber(end64 + 32, 8);
-+        listBytes = zipNumber(end64 + 40, 8);
-+    }
-+    return (filesHere != 0 || files != 0) && listBytes < kZipListRecordBytes;
-+}
-+
-+// The same for a file. false when it can't be read: the library then says what is wrong. It reads the end
-+// of the file once, which the library reads again from memory.
-+inline bool zipFileListMissing(const std::string& path) {
-+    // O_NONBLOCK: a FIFO of that name must not hang the caller.
-+    const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-+    if (fd < 0) return false;
-+    struct stat st;
-+    bool missing = false;
-+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
-+        missing = zipListMissing((uint64_t)st.st_size, [fd](uint64_t at, uint8_t* buf, size_t bytes) {
-+            while (bytes > 0) {
-+                const ssize_t n = pread(fd, buf, bytes, (off_t)at);
-+                if (n < 0 && errno == EINTR) continue;
-+                if (n <= 0) return false;
-+                buf += n;
-+                at += (uint64_t)n;
-+                bytes -= (size_t)n;
-+            }
-+            return true;
-+        });
-+    }
-+    close(fd);
-+    return missing;
-+}
-+
-+}  // namespace nanoarc
-diff --git a/frameworks/base/cmds/gammaos-nano/TEST_MAPPING b/frameworks/base/cmds/gammaos-nano/TEST_MAPPING
-new file mode 100644
-index 00000000000..71a97d6e812
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/TEST_MAPPING
-@@ -0,0 +1,17 @@
-+{
-+  "presubmit": [
-+    { "name": "gammaos_nano_unit_tests", "host": true },
-+    { "name": "gammaos_nano_json_fastmath_tests", "host": true },
-+    { "name": "gammaos_nano_archive_tests", "host": true },
-+    { "name": "gammaos_nano_filejob_tests", "host": true },
-+    { "name": "gammaos_nano_rescue_e2e_tests", "host": true },
-+    { "name": "gammaos_nano_bios_e2e_tests", "host": true },
-+    { "name": "gammaos_nano_i18n_check", "host": true },
-+    { "name": "nano_bootlogo_golden_test", "host": true },
-+    { "name": "gammaos_nano_buttonmap_tests", "host": true },
-+    { "name": "nano_buttonmap_golden_test", "host": true }
-+  ],
-+  "imports": [
-+    { "path": "frameworks/base/cmds/gammaos-sharefs" }
-+  ]
-+}

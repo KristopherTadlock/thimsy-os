@@ -80,7 +80,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoSoc.h"   // isUnisoc: nanoForceSfPath
 // Shared utility functions (path helpers, containsInsensitive)
 #include "NanoMenuUtils.h"
-#include "NanoListMove.h"   // listmove::gained, highlightedRow
+#include "NanoListMove.h"   // listmove::gained, highlightedRow, keepsList
 
 #include <aidl/android/hardware/light/ILights.h>
 #include <aidl/android/hardware/light/HwLight.h>
@@ -4287,14 +4287,15 @@ bool NanoMenu::threadLoop() {
                                     }
                                     curPaths = dirs.size();
                                 }
-                                bool fewerPaths = res.activePaths.size() < curPaths;
                                 // Block only a genuine partial mount: a source dir that held ROMs is
                                 // no longer accessible, or the very-first post-boot scan of a system
                                 // that had ROMs came back completely empty (the classic mount race).
                                 // The scan runs only after storage is mounted (mStorageReady), so a
                                 // non-empty result with every source dir present is trustworthy - a
                                 // smaller count is a real deletion and drops immediately, even at boot.
-                                if (fewerPaths || (earlyBoot && res.roms.empty())) continue;
+                                // So is the last game removed in ScummVM, whose list has no other folder.
+                                if (listmove::keepsList(curPaths, res.activePaths.size(), earlyBoot,
+                                                        res.roms.empty(), res.wholeList)) continue;
                             }
                             const bool rawRomsChanged = (res.roms != sys.roms);
                             if (rawRomsChanged || !sys.scanned) {

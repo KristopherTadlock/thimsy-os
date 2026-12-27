@@ -2,8 +2,8 @@
   "_about": [
     "Ceilings for what OA-4 says Nano's Linux-compiled shared code must not hold (docs/linux/DECISIONS.md",
     "OA-4, docs/linux/ARCHITECTURE-AUDIT.md migration step 0, IMPLEMENTATION.md H.4). Counted by",
-    "tools/nano-tree/nanotree/ratchets.py over linux_shared_sources(): sources.txt [core] + [drm] + [scrape]",
-    "(less the feature-switch files, off on Linux) and the top-level nano/*.h and *.inc; never platform/**.",
+    "tools/nano-tree/nanotree/ratchets.py over linux_shared_sources(): sources.txt [core] + [drm] + [scrape] + [rescue]",
+    "(less the files of the feature switches Linux leaves off), the top-level nano/*.h and *.inc, and the headers in subfolders these include; never platform/**.",
     "Each ceiling may only shrink, towards 0. tools/nano-tree/tests/test_linux_ratchets.py fails when a",
     "count goes over its ceiling (move the new code behind nanoplat instead) and when it drops under it",
     "(lower the ceiling: py -3.12 tools/nano-tree/tests/test_linux_ratchets.py --lower, which never raises one).",
@@ -36,7 +36,8 @@
     "Raised once at the SYNC57 merge of padmerge56 (1db06f9f to 9b9f5ade) into linux-next (CU-SYNC57-4): padmerge56's own new shared code added android_paths[/config] 12 to 13 and [/storage] 170 to 171 (NanoSlots.h's RetroArch config folder for the per-game multitap files), [/data] 351 to 354 (NanoHotkeys.cpp's ${ra_autoconfig}, NanoRaConfig.h kMultitapLock, NanoSlots.h kSlotsFile) and [/system] 80 to 82 (NanoRaConfig.h kMultitapTable, NanoSlots.h kPlayersFile). gammapad's slots file is read by platform/firmware/ExternalPads.cpp, the Button Map and the launch session (NanoMenuInput.cpp), all without an answer on Linux, and the multitap table is Android's only until CU-SYNC57-6; that work lowers them behind the ExternalPads and HotkeyPaths seams.",
     "Lowered by CU-DRASTIC-REMOVE: the DS player and its handling left the shared code, so android_tool_literals[total] 76 to 75, android_includes[total] 105 to 99, android_paths[/data] 347 to 330, [/mnt] to 57, [/sdcard] to 25, [/storage] to 153 and [/system] to 80 (with #166's lowerings, merged in).",
     "The merge of linux-next (b9d9665c) into refactoring keeps SYNC57's raise of android_paths[/config] to 13 (NanoSlots.h's RetroArch config folder, see its note above); every other ceiling is the merged tree's own count.",
-    "Lowered by the PR #160 follow-ups in NanoButtonMap.cpp: sameRomPath uses the button map readers' rawPath, so android_paths[/sdcard] 23 to 22 and [/storage] 147 to 145."
+    "Lowered by the PR #160 follow-ups in NanoButtonMap.cpp: sameRomPath uses the button map readers' rawPath, so android_paths[/sdcard] 23 to 22 and [/storage] 147 to 145.",
+    "Raised once by the review of ratchets.py (PR #160): the counters now see what they missed, and no code changed. Every Linux image compiles the files behind the ARCHIVE and PDF switches, and shared files include six headers in shade/ and bootscreen/, so android_includes[total] 91 to 94 (NanoArchive.cpp's android-base/unique_fd.h, NanoMenuPdf.cpp's android/bitmap.h and android/imagedecoder.h: compat/ has all three) and android_paths[/data] and [/storage] one more each (shade/ShadeCompile.h's Linux folders for global shaders). A tool inside a longer shell line counts, so android_tool_literals[total] 70 to 74 (the start of an app's own screen, two in NanoLaunch.cpp; the second screen's start and its app watch, two in NanoMenuOverlay.cpp: Linux runs none of them). A path with a blank counts, so android_paths[/data] and [/storage] one more each (NanoMaliSx2Upgrade.cpp's GPU Drivers, NanoAppFiles.h's Nano Backup): [/data] 313 to 315, [/storage] 145 to 147."
   ],
   "spawners": {
     "execv": 1,
@@ -45,17 +46,17 @@
     "system": 22
   },
   "android_tool_literals": {
-    "total": 70
+    "total": 74
   },
   "android_includes": {
-    "total": 91
+    "total": 94
   },
   "android_paths": {
     "/config": 13,
-    "/data": 310,
+    "/data": 311,
     "/mnt": 56,
     "/sdcard": 22,
-    "/storage": 145,
+    "/storage": 147,
     "/system": 80
   },
   "device_literals": {
