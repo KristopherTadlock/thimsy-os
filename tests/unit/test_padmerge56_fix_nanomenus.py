@@ -23,6 +23,7 @@ import tempfile
 import unittest
 
 from tests import util
+from tests.unit import test_nano_units as units
 from tests.unit.test_padmerge56 import live_patch
 from tests.unit.test_screen_arrangement import new_file
 from tests.unit.padmerge56_tier import slow_tier
@@ -133,6 +134,9 @@ class Compiled(unittest.TestCase):
         shutil.rmtree(cls.work, ignore_errors=True)
 
     def build_and_run(self, test_rel, headers):
+        ran = units.ran_in_cxx(test_rel.removeprefix(f"{NANO}/"))
+        if ran:
+            return ran.stdout
         if not shutil.which("g++"):
             self.skipTest("g++ isn't on PATH")
         d = self.work / test_rel.replace("/", "_")

@@ -19,7 +19,15 @@ on:
             "mods/**", "scripts/**", "docs/**", "installer/**", ".devcontainer/**", "compose.yaml",
             "*.md", "NOTICE", ".gitignore", ".gitattributes",
             ".github/workflows/host-tests.yml"]
+  # By hand, one image's tests alone or both's (tests/run.sh image-android, image-linux, image-both). A push
+  # and a pull request run both's.
   workflow_dispatch:
+    inputs:
+      image:
+        description: Which image's tests
+        type: choice
+        options: [both, android, linux]
+        default: both
 
 # Read-only token: nothing here pushes, comments or releases.
 permissions:
@@ -34,6 +42,7 @@ concurrency:
 env:
   THIMSY_TEST_JOBS: 4
   THIMSY_CXX_JOBS: 4
+  THIMSY_IMAGE: ${{ inputs.image || 'both' }}   # the other image's own tests are left out (tests/images.txt)
 
 # Jobs beside one another, each a part of the suite, so that a run takes as long as the longest of them. Each
 # fetches the base Nano's patch is made against (a partial clone of the GammaOS tree), so the patch checks
@@ -45,7 +54,7 @@ env:
 jobs:
   # The image's text width tests measure with its own Roboto and Noto fonts, fetched here.
   python:
-    name: Quick and player slot tests
+    name: Quick tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -76,20 +85,12 @@ jobs:
           THIMSY_NEED_USERNS: 1   # the mod tests fail, not skip, without them or a tool they need
           THIMSY_NEED_JAVA: 1     # the Java checks fail, not skip, without the runner image's JDK
           THIMSY_NEED_NANO_BASE: 1   # gammapad's checks fail, not skip, without its base files (fetched above)
+          THIMSY_TEST_PART: rest   # all but the files that read Nano's unit programs (the nano job)
         run: tests/run.sh quick
-
-      # The player slots' heavy tests (gammapad's and Nano's code cut from the patch and built with g++, the
-      # framework's Java with javac), which quick skips and nothing else runs.
-      - name: Player slot tests (slow tier)
-        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
-        env:
-          THIMSY_NEED_JAVA: 1
-          THIMSY_NEED_NANO_BASE: 1
-        run: tests/run.sh slow -k padmerge56
 
   # tests/run.sh cxx in three parts, a job each; every suite is in one of them (tests/run.sh, part).
   nano:
-    name: Nano's suites, Nano tree and Linux tests
+    name: Nano's suites, player slot, Nano tree and Linux tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -125,6 +126,28 @@ jobs:
           THIMSY_NEED_SHARE_SERVERS: 1   # the WebDAV and FTP requests' test fails, not skips, without its servers
         run: tests/run.sh cxx
 
+      # The quick tests that hold what those programs printed to more: they read it, and build again only the
+      # programs that they give an environment or stand-ins of their own (tests/unit/test_nano_units.py).
+      - name: Quick tests of Nano's unit programs
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          THIMSY_NEED_USERNS: 1
+          THIMSY_NEED_JAVA: 1
+          THIMSY_NEED_NANO_BASE: 1
+          THIMSY_NANO_UNIT_LOGS: cxx
+          THIMSY_TEST_PART: nano-units
+        run: tests/run.sh quick
+
+      # The player slots' heavy tests (gammapad's and Nano's code cut from the patch and built with g++, the
+      # framework's Java with javac), which quick skips and nothing else runs.
+      - name: Player slot tests (slow tier)
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          THIMSY_NEED_JAVA: 1
+          THIMSY_NEED_NANO_BASE: 1
+          THIMSY_NANO_UNIT_LOGS: cxx
+        run: tests/run.sh slow -k padmerge56
+
       - name: Nano tree tests
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
@@ -138,7 +161,8 @@ jobs:
         run: tests/run.sh linux
 
   services:
-    name: The image's programs
+    name: The Linux image's programs
+    if: ${{ inputs.image != 'android' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -198,7 +222,7 @@ jobs:
           done
 
   screen:
-    name: Shaders, plane and archives
+    name: Linux platform, shaders, plane and archives
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -218,7 +242,7 @@ jobs:
       - name: Allow the tests' user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: C++ suites (shaders, plane and screen tools)
+      - name: C++ suites (Linux platform, shaders, plane and screen tools)
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
           THIMSY_CXX_PART: screen
@@ -231,26 +255,45 @@ jobs:
       # Every built-in shader compiled and drawn, the runner's rules and the pixel grid's passes, on Mesa's
       # llvmpipe: no GPU and no display.
       - name: The global shaders on Mesa's software driver
-        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.base.outcome == 'success' && inputs.image != 'android' }}
         run: make -C linux/src/libthimsy-shade -j4 check-gl O="$HOME/.cache/thimsy/shade-gl"
 
-      # The File Explorer's zip and 7z: nothing of the player's lost or overwritten, whatever the archive. On
-      # the two libraries Android's Nano has, which the suites above lack. A SKIP is a failure here.
       - name: Zip and 7z archives
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
-        run: |
-          set -o pipefail
-          bash scripts/ci_archive_sources.sh work/archive-src
-          make -C nano/test/host -j4 O="$HOME/.cache/thimsy/nano-archive" ARCHIVE_FUZZ_SECONDS=60 \
-            check-archive check-archive-rar check-archive-fuzz | tee "$RUNNER_TEMP/archive.log"
-          if grep -q '^SKIP' "$RUNNER_TEMP/archive.log"; then
-            echo "an archive suite was skipped" >&2
-            exit 1
-          fi
+        run: tests/archives.sh
 
-  # The button map's layout test, in the CMake step, holds for the image's own fonts.
+  # What CMake builds of the Linux image (tests/cmake.sh).
   cmake:
     name: Nano's Linux program (CMake)
+    if: ${{ inputs.image != 'android' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the build and test libraries
+        run: bash scripts/ci_host_libraries.sh
+
+      - name: Fetch and compose the Nano base
+        id: base
+        run: |
+          python3 tools/nano-tree/nano_tree.py fetch
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+
+      - name: Nano's Linux program (CMake, the image's switches but zip/7z)
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: tests/cmake.sh program
+
+      - name: The image's CMake projects, configured as Buildroot does
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: tests/cmake.sh projects
+
+  # The button map's layout test, here, holds for the image's own fonts.
+  units:
+    name: Nano's unit tests, optimised (CMake)
+    if: ${{ inputs.image != 'android' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -270,46 +313,9 @@ jobs:
       - name: Fetch the image's fonts for the text tests
         run: bash scripts/ci_fonts.sh work/test-fonts
 
-      - name: Nano's Linux program (CMake, the image's switches but zip/7z)
+      - name: Nano's unit tests, optimised, against GoogleTest
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
-        run: |
-          cmake -S nano -B build/nano -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNANO_PLATFORM=linux \
-            -DNANO_WITH_MEDIA=ON -DNANO_WITH_PDF=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
-            -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=ON -DNANO_DATA="$PWD/work/nano-composed" \
-            -DNANO_TEST_FONTS="$PWD/work/test-fonts"
-          cmake --build build/nano -j"$(nproc)" -- -k
-          ctest --test-dir build/nano --output-on-failure -j"$(nproc)"
-
-      # Buildroot builds the image's own programs with CMake; the suites above use their Makefiles.
-      # Here CMake only configures them (libthimsy apart, a few files), as Buildroot does: against an
-      # installed libthimsy, never the repository's folder, and Nano with exactly the image's options
-      # (tools/nano-tree/tests/test_nano_cmake.py holds the two lists together). libziparchive and the
-      # LZMA SDK are not in Ubuntu: a pkg-config file with their name stands in, which is enough to
-      # configure. Last, nano-headless and liba52, which the image never builds.
-      - name: The image's CMake projects, configured as Buildroot does
-        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
-        run: |
-          stage="$PWD/build/stage"
-          cmake -S libthimsy -B build/image/libthimsy -DCMAKE_INSTALL_PREFIX="$stage" -DTHIMSY_BUILD_TESTS=OFF
-          cmake --build build/image/libthimsy -j"$(nproc)"
-          cmake --install build/image/libthimsy
-          mkdir -p "$stage/pkgconfig"
-          for lib in ziparchive lzma-sdk; do
-            printf 'Name: %s\nDescription: stand-in\nVersion: 0\nCflags: -I%s/include\n' "$lib" "$stage" \
-              > "$stage/pkgconfig/$lib.pc"
-          done
-          export CMAKE_PREFIX_PATH="$stage" PKG_CONFIG_PATH="$stage/pkgconfig"
-          installed() { grep -F "thimsy_DIR:PATH=$stage/" "$1/CMakeCache.txt"; }
-          for f in linux/src/*/CMakeLists.txt; do
-            d=$(dirname "$f"); b="build/image/$(basename "$d")"
-            cmake -S "$d" -B "$b" -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR="$PWD/nano"
-            if grep -q 'find_package(thimsy ' "$f"; then installed "$b"; fi
-          done
-          cmake -S nano -B build/image/nano -DNANO_PLATFORM=linux -DNANO_WITH_AC3=OFF -DNANO_WITH_PDF=ON \
-            -DNANO_WITH_ARCHIVE=ON -DNANO_WITH_MEDIA=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
-            -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=OFF -DNANO_BUILD_SCRAPE=ON
-          installed build/image/nano
-          cmake -S nano -B build/image/nano-host -DNANO_PLATFORM=host -DNANO_WITH_AC3=ON
+        run: tests/cmake.sh units
 
   # Nano's real code booted in a jail and driven by key presses: tests/run.sh scenarios, which fails
   # rather than skips where nano-headless or the jail is missing. Its own job: it runs beside the other

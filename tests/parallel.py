@@ -7,6 +7,9 @@ test*.py runs in a process of its own with the interpreter's options passed on, 
 order and share nothing with another file's. The few files that would hold a run up run in several (SPLIT).
 It also counts what one discover over the whole folder finds, and fails when the processes together ran
 another number of tests: none can be lost here unseen.
+
+THIMSY_IMAGE=android or linux leaves out the files that tests/images.txt gives to the other image alone.
+THIMSY_TEST_PART=nano-units runs only the files of NANO_UNITS, and rest all others (GitHub's two jobs).
 """
 from __future__ import annotations
 
@@ -27,7 +30,7 @@ SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*?skipped=(\d+)", re.M)
 # n, the first has the tests 1, n + 1, 2n + 1 ... of the file. Only the time depends on this list: a file missing
 # here, or a name here without a file, changes nothing else.
 SPLIT = {
-    "test_nano_units.py": 8,         # builds and runs some 80 of Nano's test programs
+    "test_nano_units.py": 8,         # builds and runs some 80 of Nano's test programs, unless it reads cxx's results
     "test_nano_host.py": 1,          # make check-unit-0
     "test_nano_rescue.py": 4,        # 23 programs
     "test_nano_tree.py": 4,
@@ -36,6 +39,51 @@ SPLIT = {
     "test_dolphin_replace.py": 2,
     "test_build_guard.py": 3,
 }
+
+# The files that read what Nano's unit programs printed in tests/run.sh cxx (THIMSY_NANO_UNIT_LOGS,
+# tests/unit/test_nano_units.py), where it ran before them, and build those programs themselves elsewhere.
+NANO_UNITS = {"test_nano_units.py", "test_nano_rescue.py", "test_dolphin_wii.py", "test_ds_layouts.py",
+              "test_sysinfo.py", "test_trigger_pins.py", "test_screen_timeout.py",
+              "test_padmerge56_fix_nanoslots.py", "test_padmerge56_fix_nanomenus.py"}
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+IMAGES = ("android", "linux")
+
+
+def images() -> dict[str, str]:
+    """tests/images.txt: what (a file, a folder with its last /, suite:NAME or program:NAME) -> android,
+    linux or shared. What it does not name is shared."""
+    found: dict[str, str] = {}
+    with open(os.path.join(HERE, "images.txt"), encoding="utf-8") as f:
+        for number, line in enumerate(f, 1):
+            words = line.split("#", 1)[0].split()
+            if not words:
+                continue
+            if len(words) < 2 or words[0] not in (*IMAGES, "shared") or words[1] in found:
+                raise ValueError("tests/images.txt:%d: %s" % (number, line.strip()))
+            found[words[1]] = words[0]
+    return found
+
+
+def image_of(path: str, table: dict[str, str]) -> str:
+    """The image a test file is for: its own line's, else that of the nearest folder with one, else shared."""
+    rel = os.path.relpath(os.path.abspath(path), os.path.dirname(HERE)).replace(os.sep, "/")
+    while rel not in table and "/" in rel.rstrip("/"):
+        rel = rel.rstrip("/").rsplit("/", 1)[0] + "/"
+    return table.get(rel, "shared")
+
+
+def wanted(found: list[str]) -> list[str]:
+    """Those of the files FOUND that THIMSY_IMAGE and THIMSY_TEST_PART ask for."""
+    image, part = os.environ.get("THIMSY_IMAGE") or "both", os.environ.get("THIMSY_TEST_PART") or "all"
+    if image not in (*IMAGES, "both") or part not in ("nano-units", "rest", "all"):
+        raise SystemExit("tests/parallel.py: THIMSY_IMAGE=%s THIMSY_TEST_PART=%s: no such image or part" % (image, part))
+    if image != "both":
+        table = images()
+        found = [p for p in found if image_of(p, table) in (image, "shared")]
+    if part != "all":
+        found = [p for p in found if (os.path.basename(p) in NANO_UNITS) == (part == "nano-units")]
+    return found
 
 
 def files(start: str) -> list[str]:
@@ -84,10 +132,13 @@ class PartLoader(unittest.TestLoader):
         return self.suiteClass(list(tests(super().discover(*args, **kwargs)))[self.part::self.of])
 
 
-def count(start: str, top: str, options: list[str]) -> int:
-    loader = unittest.TestLoader()
-    loader.testNamePatterns = patterns(options)
-    return loader.discover(start, top_level_dir=top).countTestCases()
+def count(start: str, top: str, options: list[str], leave_out: list[str]) -> int:
+    """How many tests one discover finds, less those of the files to LEAVE_OUT."""
+    def found(folder: str, pattern: str) -> int:
+        loader = unittest.TestLoader()
+        loader.testNamePatterns = patterns(options)
+        return loader.discover(folder, pattern, top).countTestCases()
+    return found(start, "test*.py") - sum(found(os.path.dirname(p), os.path.basename(p)) for p in leave_out)
 
 
 def main(argv: list[str]) -> int:
@@ -98,6 +149,8 @@ def main(argv: list[str]) -> int:
     python, lock, began = interpreter(), threading.Lock(), time.monotonic()
     ran = skipped = 0
     bad: list[str] = []
+    every = files(start)
+    chosen = wanted(every)
 
     def run(path: str, part: int, of: int) -> None:
         nonlocal ran, skipped
@@ -125,13 +178,18 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="thimsy-test-objects-") as objects:
         os.environ["THIMSY_TEST_OBJECTS"] = objects
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-            work = [(path, part, of) for path in files(start) for of in [SPLIT.get(os.path.basename(path), 1)]
+            work = [(path, part, of) for path in chosen for of in [SPLIT.get(os.path.basename(path), 1)]
                     for part in range(of)]
             for done in [pool.submit(run, *w) for w in work]:
                 done.result()
     print("-" * 70)
     print("%s: ran %d tests in %.0f s, %d at once (skipped=%d)" % (start, ran, time.monotonic() - began, jobs, skipped))
-    want = count(start, top, options)
+    leave_out = [p for p in every if p not in chosen]
+    if leave_out:
+        print("%s: left out %d of %d files (THIMSY_IMAGE=%s THIMSY_TEST_PART=%s): %s" % (
+            start, len(leave_out), len(every), os.environ.get("THIMSY_IMAGE", ""), os.environ.get("THIMSY_TEST_PART", ""),
+            " ".join(sorted(os.path.basename(p) for p in leave_out))))
+    want = count(start, top, options, leave_out)
     if ran != want:
         bad.append("(ran %d tests, but the folder has %d)" % (ran, want))
     if bad or not ran:

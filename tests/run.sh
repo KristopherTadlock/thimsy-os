@@ -47,8 +47,21 @@
 #           work/nano-composed when that exists; fonts: THIMSY_NANO_FONTS as given.
 #           THIMSY_SCENARIO=<name>.jsonl plays one scenario, without those tests.
 #
-# Usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios] [unittest options, such as -v or -k NAME]
+#   image-android  every test the Android image needs, and none that is only the Linux image's
+#   image-linux    every test the Linux image needs, and none that is only the Android image's
+#   image-both     every test, each once, for a release of both. GitHub runs these, in jobs side by side.
+#           Each runs the modes above, tests/archives.sh and, for Linux, tests/cmake.sh and libthimsy-shade's
+#           check-gl, all of them even when one fails, and neither single one relies on the other. The Python
+#           tests read the results of Nano's unit programs from cxx instead of building them again. A test is
+#           both images' unless tests/images.txt says otherwise. Left to GitHub: what needs root (padd on the
+#           kernel's input devices, how the session gives up root).
 #
+# Usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios|image-android|image-linux|image-both]
+#        [unittest options, such as -v or -k NAME; not with image-*]
+#
+# THIMSY_IMAGE=android|linux leaves the other image's own tests out of any mode (default both).
+# THIMSY_NANO_UNIT_LOGS=cxx has the Python tests read what the last cxx run of this checkout printed; only for a
+# run right after it, on the same files. THIMSY_TEST_PART=nano-units runs the files that do, rest the others.
 # THIMSY_TEST_CACHE=<the build's work/cache> adds the tests of the mods that
 # need its downloads; they copy what they use and never write to it.
 # THIMSY_NEED_VENDOR_MODULES=1 fails the tests that need the vendor's own modules and images under out/
@@ -75,16 +88,37 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mode="${1:-quick}"
 case "$mode" in
   quick | slow | all | nano | linux | cxx | scenarios) ;;
-  *) echo "usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios] [unittest options]" >&2; exit 2 ;;
+  image-android | image-linux | image-both) exec bash "$ROOT/tests/image.sh" "${mode#image-}" ;;
+  *) echo "usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios|image-android|image-linux|image-both] [unittest options]" >&2
+     exit 2 ;;
 esac
 shift $(($# ? 1 : 0))
 cd "$ROOT"
 test_jobs="${THIMSY_TEST_JOBS:-1}"
+image="${THIMSY_IMAGE:-both}"
+images_txt="$ROOT/tests/images.txt"
+case "$image" in
+  android | linux | both) ;;
+  *) echo "tests/run.sh: THIMSY_IMAGE=$image: android, linux or both" >&2; exit 2 ;;
+esac
+# tests/parallel.py also picks one image's files, and one part's.
+if [ "$image" != both ] || [ -n "${THIMSY_TEST_PART:-}" ]; then by_file=1; else by_file=""; fi
+# left_out WHAT: tests/images.txt gives WHAT to the other image alone.
+left_out() {
+  [ "$image" != both ] || return 1
+  local of what _
+  while read -r of what _; do
+    if [ "$what" = "$1" ]; then
+      case "$of" in "$image" | shared) return 1 ;; *) return 0 ;; esac
+    fi
+  done <"$images_txt"
+  return 1
+}
 
 case "$mode" in
   nano)
     # shellcheck disable=SC2086 # THIMSY_PYTHON may carry arguments
-    if [ "$test_jobs" -gt 1 ]; then
+    if [ "$test_jobs" -gt 1 ] || [ -n "$by_file" ]; then
       exec ${THIMSY_PYTHON:-python3} -I -B -W ignore::ResourceWarning tests/parallel.py "$test_jobs" \
         tools/nano-tree/tests tools/nano-tree/tests "$@"
     fi
@@ -138,7 +172,7 @@ case "$mode" in
         # tests hold its catalogues to, and the emulator definitions emulators_test loads.
         tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy tests/fixtures/nano_gtest \
           tests/__init__.py tests/util.py tests/e2e tools/nano-tree \
-          mods/hotkeys mods/emulators mods/buttonmap-arcade mods/retroarch-cores.txt mods/nano-systems.txt |
+          mods/hotkeys mods/emulators mods/buttonmap-arcade mods/retroarch-multitap mods/retroarch-cores.txt mods/nano-systems.txt |
           tar -C "$copy" -xf -
         cd "$copy"
         ROOT="$copy" ;;
@@ -158,6 +192,10 @@ case "$mode" in
       local name="$1" target="$2" arg
       shift 2
       in_part || return 0
+      if left_out "suite:$name"; then
+        echo "=== $name: left out, only the other image's (THIMSY_IMAGE=$image)"
+        return 0
+      fi
       echo "=== $name"
       if ! sh "$guard" --light --target "$target"; then
         echo "=== $name: refused by the memory guard" >&2
@@ -246,18 +284,27 @@ case "$mode" in
     # Android build and its job is there for the whole set, so there the suite asks for check-unit
     # whatever the guard says, and a refusal is reported and fails the mode like any other suite's.
     reduced=""
+    # The unit programs that are this image's: all but the other's.
+    programs=()
+    if [ "$image" != both ]; then
+      while IFS=$'\t' read -r name _; do
+        case "$name" in "" | \#*) continue ;; esac
+        left_out "program:$name" || programs+=("$name")
+      done <nano/build/unit-closure.txt
+      programs=("PROGRAMS=${programs[*]}")
+    fi
     if ! in_part; then
       :
     elif [ "${GITHUB_ACTIONS:-}" = true ] || sh "$guard" --light --target check-unit >/dev/null 2>&1; then
-      suite nano-unit check-unit -C nano/test/host check-unit "$host" ${nano_data:+NANO_DATA="$nano_data"}
+      suite nano-unit check-unit -C nano/test/host check-unit "$host" ${nano_data:+NANO_DATA="$nano_data"} \
+        "${programs[@]}"
     else
       echo "=== nano-unit: the guard holds check-unit back now; running check-unit-0"
       reduced=1
-      suite nano-unit-0 check-unit-0 -C nano/test/host check-unit-0 "$host" ${nano_data:+NANO_DATA="$nano_data"}
+      suite nano-unit-0 check-unit-0 -C nano/test/host check-unit-0 "$host" ${nano_data:+NANO_DATA="$nano_data"} \
+        "${programs[@]}"
     fi
     suite nano-headless-0 check-unit-0 -C nano/test/host check-headless-0 "$host"
-    suite nano-platform-linux check-compat -f nano/platform/linux/tests/platform.mk check COMPAT_WITH_LIBTHIMSY=0 \
-      PLAT_O="$out/nano-host/platform-linux" COMPAT_O="$out/nano-host/compat"
     suite nano-media-apps check-compat -f nano/test/unit/media_apps/media_apps.mk check COMPAT_WITH_LIBTHIMSY=0 \
       MA_O="$out/nano-host/media-apps" COMPAT_O="$out/nano-host/compat"
     suite thimsy-shaderc check-unit-0 -C nano/shaderc check O="$out/shaderc"
@@ -288,7 +335,9 @@ case "$mode" in
     suite thimsy-sharefs thimsy-session -C linux/src/thimsy-sharefs check O="$out/thimsy-sharefs"
     # thimsy-stage: thimsy-session's pattern and size (its unit tests and the Python E2E).
     suite thimsy-stage thimsy-session -C linux/src/thimsy-stage check O="$out/thimsy-stage"
-    part screen   # the shaders' and the plane's libraries and the screen tools
+    part screen   # the Linux platform's half of Nano, the shaders' and the plane's libraries, the screen tools
+    suite nano-platform-linux check-compat -f nano/platform/linux/tests/platform.mk check COMPAT_WITH_LIBTHIMSY=0 \
+      PLAT_O="$out/nano-host/platform-linux" COMPAT_O="$out/nano-host/compat"
     # libthimsy-shade and libthimsy-plane are C, about thimsy-padd's size. check-gl (llvmpipe) is
     # not run here: host-tests.yml has a step for it. The plane's check-shell builds the hook against
     # the fakes of tests/fake and needs the libdrm, GBM, EGL and GLES headers; without them the
@@ -359,7 +408,11 @@ if [[ -z "${AOSP:-}" && ! -d "$HOME/gammaos-src/frameworks" ]]; then
 fi
 # The scripts under test leave files to the garbage collector when they exit early.
 export THIMSY_TEST_MODE="$mode"
-if [ "$test_jobs" -gt 1 ]; then
+if [ "${THIMSY_NANO_UNIT_LOGS:-}" = cxx ]; then
+  THIMSY_NANO_UNIT_LOGS="$HOME/.cache/thimsy/cxx-$(printf '%s' "$ROOT" | cksum | cut -d' ' -f1)/nano-host/unit/log"
+  export THIMSY_NANO_UNIT_LOGS
+fi
+if [ "$test_jobs" -gt 1 ] || [ -n "$by_file" ]; then
   exec python3 -I -W ignore::ResourceWarning tests/parallel.py "$test_jobs" tests "$ROOT" "$@"
 fi
 exec python3 -I -W ignore::ResourceWarning -m unittest discover -s tests -t "$ROOT" "$@"
