@@ -61,6 +61,8 @@ NOTICES = ("Screen capture isn't available in Nano mode", "Not available in Nano
            "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.",
            "The app did not start", "The game did not start",
            "All 16 players are taken. This controller waits for a free player.")
+# "Mouse Mode: On" over a game or app (CU-ARCD-PAD-MENUS-5), of words the menus have already.
+MOUSE = ("Mouse Mode", "On", "Off")
 NEW_KEYS = USBPERM + SAVER + SCHEDULE + BRIGHT + NOTICES
 # Keys Nano had before (their translations are checked where they were added).
 OLD_KEYS = ("App", "Cancel", "Done", "Brightness")
@@ -197,7 +199,8 @@ class Fit(textfit.TextCase):
         added = monaudio.added(self.sections[f"{NANO}/NanoMenuPrompt.cpp"])
         calls = re.findall(r'\btrDyn\(((?:"(?:[^"\\\n]|\\.)*"|[^")])*)\)', added)
         shown = {text for call in calls for text in textfit.literals(call)}
-        self.assertEqual(shown - {"app"}, set(WIFI + USBT + COMMON + NEW_KEYS))   # "app": launch_failed's arg
+        # "app" and "on": the arguments of launch_failed and mouse_mode.
+        self.assertEqual(shown - {"app", "on"}, set(WIFI + USBT + COMMON + NEW_KEYS + MOUSE))
 
     def test_it_fits(self):
         gxx = shutil.which("g++")
@@ -207,7 +210,7 @@ class Fit(textfit.TextCase):
         exe, work = build_driver(self, gxx)
         try:
             langs = {}
-            for key in WIFI + USBT + COMMON + NEW_KEYS:
+            for key in WIFI + USBT + COMMON + NEW_KEYS + MOUSE:
                 for lang, text in self.texts(key):
                     langs.setdefault(lang, {})[key] = text
             cases = []
@@ -235,6 +238,8 @@ class Fit(textfit.TextCase):
                     cases.append((f"{lang}-bright-{w}x{h}",
                                   [("TITLE", g("Brightness")), ("BAR", "0.5"), ("DENY", g("Done")),
                                    ("FOOT", g("Left and Right change it"))], w, h))
+                    for state in MOUSE[1:]:
+                        cases.append((f"{lang}-mouse{state}-{w}x{h}", [("BANNER", f"{g(MOUSE[0])}: {g(state)}")], w, h))
                     for i, key in enumerate(NOTICES):
                         cases.append((f"{lang}-notice{i}-{w}x{h}",
                                       [("BANNER", g(key).replace("%d%%", "100%").replace("%%%d", "%100"))], w, h))
