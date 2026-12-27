@@ -107,6 +107,21 @@ the game's own project. [PACK-IN-GAMES.txt](PACK-IN-GAMES.txt) and
 | Atari 5200 | Curse of the Lost Miner, by BAHA Software (Michael Kalouš) | public domain | https://github.com/baktragh/culomin_sources |
 | Atari 7800 | robotfindskitten, by Thomas Mathys | GPL-2.0 or later | https://robotfindskitten.org/download/Atari7800/ |
 
+## Linux apps' icons
+
+The pictures Nano's Applications list shows on Linux (`/usr/share/thimsy/app-icons/`). None
+is in this repository: each program's package takes its project's own icon from the source
+it is built from and `linux/tools/app_icon.py` fits it into 256 x 256.
+
+| app | picture | author | source | license |
+|---|---|---|---|---|
+| PPSSPP | `icons/hicolor/256x256/apps/ppsspp.png` | the PPSSPP project | https://github.com/hrydgard/ppsspp | GPL-2.0 or later |
+| Flycast | `shell/linux/flycast.png` | the Flycast project | https://github.com/flyinghead/flycast | GPL-2.0 |
+| ScummVM | `dists/snap/snap/gui/scummvm.png` | the ScummVM Team (logo by Jean Marc Gimenez, SVG by David Jensen: its AUTHORS) | https://github.com/scummvm/scummvm | GPL-3.0 or later |
+| Joey64 | `branding/joey64/out/joey64-icon-512.png` | Joey64; its letters are traced from Rubik (The Rubik Project Authors) | https://github.com/KristopherTadlock/Joey64 | GPL-3.0 or later; Rubik SIL Open Font License 1.1 |
+| PortMaster | `PortMaster/trimui/icon.png` | the PortMaster project | https://github.com/PortsMaster/PortMaster-GUI | MIT |
+| Cog | `data/cog.png` | Igalia and the Cog contributors | https://github.com/Igalia/cog | MIT |
+
 ## GammaOS Nano
 
 | work | files | author | source | license |

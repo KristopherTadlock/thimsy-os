@@ -28,6 +28,12 @@ inline float shrink(float room, float width) {
     return room > 0.0f && width > room ? room / width : 1.0f;
 }
 
+// The same for one line of hints across a screen or a panel: untouched while all of it shows, else small
+// enough to leave a margin.
+inline float shrinkLine(float room, float width) {
+    return width > room ? shrink(room * 0.96f, width) : 1.0f;
+}
+
 struct Scales { float name = 1.0f, detail = 1.0f; };
 
 // room: from the name's left edge to the detail's right edge. Both keep their size when they fit with

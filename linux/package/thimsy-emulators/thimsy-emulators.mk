@@ -16,6 +16,8 @@ THIMSY_EMULATORS_SITE_METHOD = file
 THIMSY_EMULATORS_SOURCE = emulators-$(THIMSY_EMULATORS_VERSION).tar.gz
 THIMSY_EMULATORS_LICENSE = Apache-2.0
 THIMSY_EMULATORS_LICENSE_FILES = README.md
+# For the check of the apps' icons below.
+THIMSY_EMULATORS_DEPENDENCIES = host-python3
 
 define THIMSY_EMULATORS_CHECK_SOURCE
 	@test -n "$(THIMSY_GIT_SHA)" || { \
@@ -30,5 +32,13 @@ define THIMSY_EMULATORS_INSTALL_TARGET_CMDS
 		$(INSTALL) -m 0644 "$$f" $(TARGET_DIR)/usr/share/thimsy/emulators/ || exit 1; \
 	done
 endef
+
+# Every app Nano's Applications list shows has its own icon in the image
+# (CU-APP-ICONS): each program's package installs it, so this waits for the whole
+# target and stops the build for a listed program without one.
+define THIMSY_EMULATORS_CHECK_APP_ICONS
+	$(HOST_DIR)/bin/python3 -B -I $(BR2_EXTERNAL_THIMSY_PATH)/tools/app_icon.py --check $(TARGET_DIR)
+endef
+THIMSY_EMULATORS_TARGET_FINALIZE_HOOKS += THIMSY_EMULATORS_CHECK_APP_ICONS
 
 $(eval $(generic-package))

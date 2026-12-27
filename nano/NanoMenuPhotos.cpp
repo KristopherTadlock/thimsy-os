@@ -30,6 +30,7 @@
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for the wallpaper crop scissor
 #include "NanoJson.h"
 
@@ -2623,6 +2624,7 @@ void NanoMenu::drawPvWallpaperSel() {
     float hs = PFS(24.0f);
     const char* enter = trDyn("Enter");
     const char* back = trDyn("Back");
+    hs *= rowfit::shrink(W * 0.145f, measureText(enter, hs));   // Back starts 0.16 W further on
     const float hy = ps3::baselineToTopY(H * 0.935f, hs);
     drawText(enter, W * 0.42f, hy, hs, 1, 1, 1, 0.95f);
     drawText(back, W * 0.58f, hy, hs, 1, 1, 1, 0.95f);
@@ -3028,9 +3030,10 @@ void NanoMenu::renderPhotoMulti() {
         drawText(btnLabels[b], bx + (bw - lw) * 0.5f, by + bh * 0.5f - 12.0f * ls, ls, 1, 1, 1, 0.96f);
     }
     // footer hints
-    drawText(trDyn("Enter: Toggle / Select    Back: Cancel"), W * 0.10f, (float)H - 34.0f * ts, 0.9f * ts, 0.78f, 0.82f, 0.9f, 0.95f);
-    if (touch) touchHintText(trDyn("Enter: Toggle / Select    Back: Cancel"), W * 0.10f, (float)H - 34.0f * ts, 0.9f * ts,
-                             {BTN_SOUTH, BTN_EAST});
+    const char* foot = trDyn("Enter: Toggle / Select    Back: Cancel");
+    const float footSc = 0.9f * ts * rowfit::shrinkLine(W * 0.9f, measureText(foot, 0.9f * ts));
+    drawText(foot, W * 0.10f, (float)H - 34.0f * ts, footSc, 0.78f, 0.82f, 0.9f, 0.95f);
+    if (touch) touchHintText(foot, W * 0.10f, (float)H - 34.0f * ts, footSc, {BTN_SOUTH, BTN_EAST});
     drawPhotoMsg();
 }
 

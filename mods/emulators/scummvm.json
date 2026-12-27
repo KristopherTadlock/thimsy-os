@@ -3,6 +3,7 @@
   "id": "scummvm",
   "name": "ScummVM",
   "kind": "standalone",
+  "icon": "/usr/share/thimsy/app-icons/scummvm.png",
   "packages": ["org.scummvm.scummvm", "org.scummvm.scummvm.debug"],
   "systems": ["scummvm"],
   "defaults": [{"system": "scummvm"}],

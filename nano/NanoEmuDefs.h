@@ -145,6 +145,8 @@ struct Definition {
     Devices devices;
     bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser
                            // and its argv may hold {url} as a whole item (CU-BROWSER)
+    std::string icon;      // its picture for Applications, an absolute path to a PNG; "" for none
+                           // (CU-APP-ICONS): the image's under /usr, a user's there or in its own folder
     std::vector<LinuxLaunch> launch;
     std::vector<std::string> notes;  // what a user definition named that this build does not know, left out
 };

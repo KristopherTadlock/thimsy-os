@@ -48,6 +48,7 @@
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuShaders.h"
 #include "NanoPlatform.h"
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoWifiRadio.h"   // the radio just switched on, and the scan that waits for it
 #include "NanoSysInfo.h"   // System Information's System Software lines
 #include "platform/seams/DeviceInfo.h"   // System Information's system lines and storage places
@@ -2282,6 +2283,7 @@ void NanoMenu::renderWifiScreen() {
         std::string footer = themeButtonText(trDyn(selSaved
                 ? "Cross: Connect | Square: Forget | Triangle: Rescan | Circle: Back"
                 : "Cross: Connect | Triangle: Rescan | Circle: Back"));
+        footScale *= rowfit::shrinkLine(mWidth, measureText(footer.c_str(), footScale));
         float fw = measureText(footer.c_str(), footScale);
         drawText(footer.c_str(), (mWidth - fw) / 2.0f,
                  mHeight - FONT_CHAR_H * footScale - 12.0f * sf,
@@ -2421,6 +2423,7 @@ void NanoMenu::renderBtScreen() {
         std::string footer = themeButtonText(trDyn(selBonded
                 ? "Cross: Connect | Square: Unpair | Triangle: Scan | Circle: Back"
                 : "Cross: Pair/Connect | Triangle: Scan | Circle: Back"));
+        footScale *= rowfit::shrinkLine(mWidth, measureText(footer.c_str(), footScale));
         float fw = measureText(footer.c_str(), footScale);
         drawText(footer.c_str(), (mWidth - fw) / 2.0f,
                  mHeight - FONT_CHAR_H * footScale - 12.0f * sf,

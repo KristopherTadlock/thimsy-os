@@ -900,6 +900,7 @@ struct PadActionApp {
 struct ListedApp {
     std::string package;  // what launchInstalledApp starts: an Android package, or Linux's "emu:<id>"
     std::string label;    // its name in the list
+    std::string icon = std::string();   // its picture's file, a PNG; "" for none (Nano's placeholder)
 };
 
 // A browser the platform lists itself (CU-BROWSER): nano_browsers.txt's three fields.

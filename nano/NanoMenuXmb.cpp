@@ -46,6 +46,7 @@
 #include "NanoHotkeys.h"   // nanohotkeys::arcadeRemap before a RetroArch launch
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoMenuShaders.h"
 #include "NanoJson.h"
 #include "NanoLaunch.h"
@@ -5213,9 +5214,10 @@ void NanoMenu::renderXmb() {
     const char* footer = mSearchActive
         ? trDyn("Up/Dn: Browse | A: Launch | B: Clear | Y: Refine")
         : trDyn("L/R: System | Up/Dn: Game | A: Play | Y: Search | X: FX | L1: List | R1: QR");
-    float fW = measureText(footer, footScale);
+    const float fSc = footScale * rowfit::shrinkLine(mWidth, measureText(footer, footScale));
+    float fW = measureText(footer, fSc);
     if (!mOskActive)   // the OSK draws its own footer on top
-        drawText(footer, (mWidth - fW) / 2.0f, footY, footScale, 0.35f, 0.35f, 0.4f, 0.8f);
+        drawText(footer, (mWidth - fW) / 2.0f, footY, fSc, 0.35f, 0.35f, 0.4f, 0.8f);
 
     // Search indicator
     if (mSearchActive && !mOskActive) {

@@ -363,24 +363,27 @@ static GLuint loadPs3IconTex(const char* file, int maxSize = 0) {
     return tex;
 }
 
-// libpng loader -> full-COLOUR RGBA texture from an ABSOLUTE path. Used for the
-// real APK icons cached at /data/system/nano_app_icons/<pkg>.png. Same as
-// loadPs3IconTex but keeps the original RGB (no silvery-white force) and takes an
-// absolute path. Returns 0 on any failure (missing file / decode error).
-GLuint NanoMenu::loadColorIconTexAbs(const char* absPath) {
+// The pixels of a PNG as RGBA, 8 bits a channel; false on any failure. maxSide: larger is refused (0: any
+// size). The vectors are the caller's: libpng leaves a broken file by longjmp, which runs no destructor, so
+// ones made here would leak at every try.
+static bool readColorPng(const char* absPath, int maxSide, std::vector<unsigned char>& pixels,
+                         std::vector<png_bytep>& rows, int& w, int& h) {
     FILE* fp = fopen(absPath, "rb");
-    if (!fp) return 0;
+    if (!fp) return false;
     png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-    if (!png) { fclose(fp); return 0; }
+    if (!png) { fclose(fp); return false; }
     png_infop info = png_create_info_struct(png);
-    if (!info) { png_destroy_read_struct(&png, nullptr, nullptr); fclose(fp); return 0; }
-    if (setjmp(png_jmpbuf(png))) { png_destroy_read_struct(&png, &info, nullptr); fclose(fp); return 0; }
+    if (!info) { png_destroy_read_struct(&png, nullptr, nullptr); fclose(fp); return false; }
+    if (setjmp(png_jmpbuf(png))) { png_destroy_read_struct(&png, &info, nullptr); fclose(fp); return false; }
     png_init_io(png, fp);
     png_read_info(png, info);
-    int w = png_get_image_width(png, info);
-    int h = png_get_image_height(png, info);
+    w = png_get_image_width(png, info);
+    h = png_get_image_height(png, info);
     int color = png_get_color_type(png, info);
     int depth = png_get_bit_depth(png, info);
+    if (maxSide > 0 && (w > maxSide || h > maxSide)) {
+        png_destroy_read_struct(&png, &info, nullptr); fclose(fp); return false;
+    }
     if (depth == 16) png_set_strip_16(png);
     if (color == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
     if (color == PNG_COLOR_TYPE_GRAY && depth < 8) png_set_expand_gray_1_2_4_to_8(png);
@@ -390,20 +393,55 @@ GLuint NanoMenu::loadColorIconTexAbs(const char* absPath) {
         png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
     png_read_update_info(png, info);
     size_t rowbytes = png_get_rowbytes(png, info);
-    std::vector<unsigned char> pixels(rowbytes * (size_t)h);
-    std::vector<png_bytep> rows((size_t)h);
+    pixels.resize(rowbytes * (size_t)h);
+    rows.resize((size_t)h);
     for (int y = 0; y < h; y++) rows[(size_t)y] = pixels.data() + (size_t)y * rowbytes;
     png_read_image(png, rows.data());
     png_destroy_read_struct(&png, &info, nullptr);
     fclose(fp);
+    return true;
+}
+
+// libpng loader -> full-COLOUR RGBA texture from an ABSOLUTE path. Used for the
+// real APK icons cached at /data/system/nano_app_icons/<pkg>.png. Same as
+// loadPs3IconTex but keeps the original RGB (no silvery-white force) and takes an
+// absolute path. Returns 0 on any failure (missing file / decode error).
+// listed: an icon the platform's own app list names (CU-APP-ICONS). It is one size for
+// every screen, so it gets mipmaps, and a user's definition may name it, so a picture
+// larger than an icon is refused.
+GLuint NanoMenu::loadColorIconTexAbs(const char* absPath, bool listed) {
+    constexpr int kMaxListedIcon = 1024;
+    std::vector<unsigned char> pixels;
+    std::vector<png_bytep> rows;
+    int w = 0, h = 0;
+    if (!readColorPng(absPath, listed ? kMaxListedIcon : 0, pixels, rows, w, h)) return 0;
     GLuint tex = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    // OpenGL ES 2 has mipmaps for power-of-two sizes only: the image's icons are 256, a user's may not be.
+    const bool mips = listed && w > 0 && h > 0 && (w & (w - 1)) == 0 && (h & (h - 1)) == 0;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (mips) glGenerateMipmap(GL_TEXTURE_2D);
+    return tex;
+}
+
+// An app's own icon, cached per package (successes only). The menus ask when they build their rows, so a
+// missing one is looked for at each open; a view drawn every frame says so and looks again after a while.
+GLuint NanoMenu::appIconTex(const std::string& pkg, bool everyFrame) {
+    auto cached = mPs3AppIcons.find(pkg);
+    if (cached != mPs3AppIcons.end()) return cached->second;
+    const std::string file = mAppIconSource.file(pkg);
+    if (file.empty()) return 0;
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (everyFrame && !mAppIconMisses.due(pkg, now)) return 0;
+    const GLuint tex = loadColorIconTexAbs(file.c_str(), mAppIconSource.listed);
+    if (tex) mPs3AppIcons[pkg] = tex;
+    else     mAppIconMisses.missed(pkg, now);
     return tex;
 }
 
@@ -1303,15 +1341,8 @@ void NanoMenu::buildAppSubmenu(Ps3Level& out) {
         // (nmapTex=0 -> drawIconTex colour path, no glass). Only successes are
         // cached, so a cache that is not populated yet retries on the next open.
         const std::string& pkg = mAppEntries[i].packageName;
-        GLuint appTex = 0;
-        auto cached = mPs3AppIcons.find(pkg);
-        if (cached != mPs3AppIcons.end()) {
-            appTex = cached->second;
-        } else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
-            appTex = loadColorIconTexAbs(path.c_str());
-            if (appTex != 0) mPs3AppIcons[pkg] = appTex;   // cache successes only
-        }
+        // Linux's list names each icon's file (appIconTex, CU-APP-ICONS).
+        const GLuint appTex = appIconTex(pkg);
         if (appTex != 0) {
             it.iconTex = appTex; it.nmapTex = 0;          // flat, full-colour app icon
         } else {
@@ -1340,15 +1371,7 @@ void NanoMenu::buildPinnedAppsSubmenu(Ps3Level& out) {
         it.kind = PS3_APP; it.a = appIdx; it.payloadStr = pkg;
         it.iconR = it.iconG = it.iconB = 1.0f;
         // Same real-icon resolution as buildAppSubmenu (DE cache -> disk -> bevelled placeholder).
-        GLuint appTex = 0;
-        auto cached = mPs3AppIcons.find(pkg);
-        if (cached != mPs3AppIcons.end()) {
-            appTex = cached->second;
-        } else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
-            appTex = loadColorIconTexAbs(path.c_str());
-            if (appTex != 0) mPs3AppIcons[pkg] = appTex;
-        }
+        const GLuint appTex = appIconTex(pkg);
         if (appTex != 0) { it.iconTex = appTex; it.nmapTex = 0; }
         else { it.iconTex = mIconTextures[16]; it.nmapTex = bevel; }
         out.items.push_back(it);
@@ -4186,8 +4209,10 @@ void NanoMenu::renderColorPicker() {
     // Footer: confirm / cancel glyph hints + the hold-SELECT exit prompt & progress.
     float hintY = Y(905.0f);
     mTouch.block({0.0f, 0.0f, (float)mWidth, (float)mHeight});   // its hints are its only touch input
-    touchButtonZone(BTN_SOUTH, ps3DlgHint(XC(VW * 0.40f), true,  trDyn("Select"), hintY, S, ap));
-    touchButtonZone(BTN_EAST, ps3DlgHint(XC(VW * 0.60f), false, trDyn("Back"),   hintY, S, ap));
+    FooterHint foot[2] = {{XC(VW * 0.40f), 0, "Select", {}}, {XC(VW * 0.60f), 1, "Back", {}}};
+    ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+    touchButtonZone(BTN_SOUTH, foot[0].r);
+    touchButtonZone(BTN_EAST, foot[1].r);
     ps3DlgText(trDyn("Hold SELECT to exit"), XC(VW * 0.5f), Y(955.0f), FS(18.0f), 1.0f, 1.0f, 1.0f, 0.8f * ap, 1);
     if (mGpSelectDownMs) {
         float held = (float)((long)android::uptimeMillis() - mGpSelectDownMs) / 1000.0f;
@@ -4551,8 +4576,10 @@ void NanoMenu::renderGamepadCalib() {
         touchButtonZone(BTN_SOUTH, ps3DlgHint(XC(VW * 0.5f), true, "Done", hintY, S, ap));
     } else {
         float enterCX = XC(VW * 0.401f), cancelCX = XC(VW * 0.629f);
-        touchButtonZone(BTN_SOUTH, ps3DlgHint(enterCX, true, "Enter", hintY, S, ap));
-        touchButtonZone(BTN_EAST, ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap));
+        FooterHint foot[2] = {{enterCX, 0, "Enter", {}}, {cancelCX, 1, "Cancel", {}}};
+        ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+        touchButtonZone(BTN_SOUTH, foot[0].r);
+        touchButtonZone(BTN_EAST, foot[1].r);
     }
 }
 
@@ -5145,14 +5172,7 @@ void NanoMenu::buildLaunchTargetAppSubmenu(Ps3Level& out) {
         Ps3Item it; it.kind = PS3_QUICK; it.a = QA_LAUNCH_PICK_APP;
         it.value = pkg; it.label = a.label;
         it.iconR = it.iconG = it.iconB = 1.0f;
-        GLuint appTex = 0;
-        auto cached = mPs3AppIcons.find(pkg);
-        if (cached != mPs3AppIcons.end()) appTex = cached->second;
-        else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
-            appTex = loadColorIconTexAbs(path.c_str());
-            if (appTex != 0) mPs3AppIcons[pkg] = appTex;
-        }
+        const GLuint appTex = appIconTex(pkg);
         if (appTex != 0) { it.iconTex = appTex; it.nmapTex = 0; }
         else { it.iconTex = mIconTextures[16]; it.nmapTex = bevel; }
         out.items.push_back(it);
@@ -12262,7 +12282,7 @@ TouchRect NanoMenu::ps3DlgHintG(float slotCxDev, int glyph, const char* label,
     // drawFaceGlyph opens its own solid batch for the vector glyphs so the feathered
     // primitives anti-alias even when the footer is drawn outside one.
     refreshFaceButtonPrefs();
-    if (glyph == 0 || glyph == 1) {
+    if (glyph != 2) {
         drawFaceGlyph(glyph, gcx, yDev, glyphR, lw, ap);
     } else {                     // Start: the real PlayStation Start glyph - a
                                  // right-pointing filled "play" triangle.
@@ -12278,6 +12298,18 @@ TouchRect NanoMenu::ps3DlgHintG(float slotCxDev, int glyph, const char* label,
     drawText(label, left + glyphR * 2.0f + gap, topY, fs, 1.0f, 1.0f, 1.0f, 0.95f * ap);
     const float h = fmaxf(glyphR * 2.0f, 16.0f * fs);
     return {left, yDev - h * 0.5f, groupW, h};
+}
+
+void NanoMenu::ps3DlgHintRow(FooterHint* h, int n, float frameCx, float yDev, float baseScale, float ap) {
+    const float sb = baseScale * ps3DlgFontBoost();   // ps3DlgHintG's sizes: glyph 24, gap 12, 22 px text
+    std::vector<float> cx, w;
+    for (int i = 0; i < n; i++) {
+        cx.push_back(h[i].cx);
+        w.push_back(sb * 36.0f + measureText(trDyn(h[i].label), sb * 22.0f / 16.0f));
+    }
+    const float half = ps3::gFrameW * 0.48f;
+    const float k = nanohelprow::fitSlots(cx, w, sb * 6.0f, frameCx - half, frameCx + half);
+    for (int i = 0; i < n; i++) h[i].r = ps3DlgHintG(cx[i], h[i].glyph, h[i].label, yDev, baseScale * k, ap);
 }
 
 // PS3 "diagram-style" vector illustrations (1:1 with web drawIllustration),
@@ -17094,12 +17126,16 @@ void NanoMenu::renderPs3Dialog() {
             if (!mPs3DlgNotice.empty() && mPs3DlgType == 2) {
                 touchButtonZone(BTN_EAST, ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap));
             } else {
-                touchButtonZone(BTN_SOUTH, ps3DlgHint(enterCX, true, "Enter", hintY, S, ap));
-                touchButtonZone(BTN_EAST, ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap));
+                FooterHint foot[2] = {{enterCX, 0, "Enter", {}}, {cancelCX, 1, "Cancel", {}}};
+                ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+                touchButtonZone(BTN_SOUTH, foot[0].r);
+                touchButtonZone(BTN_EAST, foot[1].r);
             }
         } else if (mPs3DlgType == 3) {
-            touchButtonZone(BTN_SOUTH, ps3DlgHint(enterCX, true, "Enter", hintY, S, ap));
-            touchButtonZone(BTN_EAST, ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap));
+            FooterHint foot[2] = {{enterCX, 0, "Enter", {}}, {cancelCX, 1, "Cancel", {}}};
+            ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+            touchButtonZone(BTN_SOUTH, foot[0].r);
+            touchButtonZone(BTN_EAST, foot[1].r);
         }
     }
 }
@@ -18865,28 +18901,18 @@ void NanoMenu::renderNetWizard() {
         // Three slots: Enter (Confirm) / Cancel / Search. Search re-scans the list
         // and is bound to the top face button (BTN_NORTH = X / Triangle, wizRescan).
         float e3 = XC(VW * 0.34f), c3 = XC(VW * 0.5f), s3 = XC(VW * 0.66f);
-        const TouchRect enter = ps3DlgHint(e3, true, "Enter", hintY, S, ap);
-        const TouchRect cancel = ps3DlgHint(c3, false, "Cancel", hintY, S, ap);
-        if (wizTouch) { touchButtonZone(BTN_SOUTH, enter); touchButtonZone(BTN_EAST, cancel); }
-        // Search badge: route through drawFaceGlyph(3) so it follows the Button
-        // Prompts theme (letters "X" / PlayStation triangle) and gets the same ring
-        // + anti-aliasing as the Enter/Cancel badges (was a hand-rolled raw square).
-        {
-            refreshFaceButtonPrefs();
-            const char* searchTxt = trDyn("Search");
-            float sb = S * fb;   // small-panel boost, matching ps3DlgHint
-            float fs = sb * 22.0f / 16.0f, glyphR = sb * 12.0f, gap = sb * 12.0f;
-            float lw = fmaxf(sb * 2.0f, 1.5f), tw = measureText(searchTxt, fs);
-            float groupW = glyphR * 2.0f + gap + tw, left = s3 - groupW * 0.5f, gcx = left + glyphR;
-            drawFaceGlyph(3, gcx, hintY, glyphR, lw, ap);
-            drawText(searchTxt, left + glyphR * 2.0f + gap, hintY - 0.45f * 16.0f * fs, fs, 1, 1, 1, 0.95f * ap);
-            const float h = fmaxf(glyphR * 2.0f, 16.0f * fs);
-            if (wizTouch) touchButtonZone(BTN_NORTH, {left, hintY - h * 0.5f, groupW, h});
+        // The Search badge follows the Button Prompts theme (letter X / PlayStation triangle) like the others.
+        FooterHint foot[3] = {{e3, 0, "Enter", {}}, {c3, 1, "Cancel", {}}, {s3, 3, "Search", {}}};
+        ps3DlgHintRow(foot, 3, XC(VW * 0.5f), hintY, S, ap);
+        if (wizTouch) {
+            touchButtonZone(BTN_SOUTH, foot[0].r);
+            touchButtonZone(BTN_EAST, foot[1].r);
+            touchButtonZone(BTN_NORTH, foot[2].r);
         }
     } else {
-        const TouchRect enter = ps3DlgHint(enterCX, true, "Enter", hintY, S, ap);
-        const TouchRect cancel = ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap);
-        if (wizTouch) { touchButtonZone(BTN_SOUTH, enter); touchButtonZone(BTN_EAST, cancel); }
+        FooterHint foot[2] = {{enterCX, 0, "Enter", {}}, {cancelCX, 1, "Cancel", {}}};
+        ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+        if (wizTouch) { touchButtonZone(BTN_SOUTH, foot[0].r); touchButtonZone(BTN_EAST, foot[1].r); }
     }
 }
 
@@ -19820,14 +19846,21 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
     if (d.kind != WK_TEXT) {
         const float ph = rowH, py = g.footerTop, gap = 5.0f * sc, glyphR = MW_FONT_S * sc * 0.70f, lw = fmaxf(1.5f, 2.0f * sc);
         auto legend = [&](int role, const char* label, int align, uint16_t code){
-            const char* lbl = trDyn(label); float lblW = measureText(lbl, fsHint);
-            float pw = glyphR * 2.0f + gap + lblW + btnPad * 2.0f;
+            const char* lbl = trDyn(label); float lfs = fsHint, lblW = measureText(lbl, lfs);
+            const float fixedW = glyphR * 2.0f + gap + btnPad * 2.0f;
+            if (align == 2) {   // between Back and OK: a long translation shrinks, as in the Minima list
+                const float side = fmaxf(measureText(trDyn("Back"), fsHint), measureText(trDyn("OK"), fsHint)) + fixedW;
+                const float room = rw - pad * 2.0f - side * 2.0f - btnPad * 2.0f;
+                lfs *= fmaxf(0.5f, rowfit::shrink(room - fixedW, lblW));
+                lblW = measureText(lbl, lfs);
+            }
+            float pw = fixedW + lblW;
             float pxx = (align == 1) ? (rx + rw - pad - pw) : (align == 2) ? (cx - pw * 0.5f) : (rx + pad);
             drawRoundedRect(pxx, py, pw, ph, ph * 0.5f, ar, ag, ab, 1.0f);
             if (touchWiz) touchButtonZone(code, {pxx, py, pw, ph});
             float gcx = pxx + btnPad + glyphR, gcy = py + ph * 0.5f;
             drawFaceGlyph(role, gcx, gcy, glyphR, lw, 1.0f, atc, atc, atc);   // contrast the accent pill, like the label
-            drawText(lbl, gcx + glyphR + gap, py + (ph - MW_FONT_S * sc) * 0.5f, fsHint, atc, atc, atc, 1.0f);
+            drawText(lbl, gcx + glyphR + gap, py + (ph - MW_FONT_S * sc * (lfs / fsHint)) * 0.5f, lfs, atc, atc, atc, 1.0f);
         };
         legend(1, "Back", 0, BTN_EAST);                                // B Back (left)
         if (d.kind != WK_PROGRESS && !(id == WS_SAVE && wizSavePending())) legend(0, "OK", 1, BTN_SOUTH);   // A OK (right)
@@ -20086,9 +20119,9 @@ void NanoMenu::renderLanguageList(const char* title, float alpha) {
 
     // Footer hints (X Enter / O Cancel).
     float hintY = Y(909.0f);
-    const TouchRect enterHint = ps3DlgHint(XC(VW * 0.401f), true,  "Enter",  hintY, S, alpha);
-    const TouchRect cancelHint = ps3DlgHint(XC(VW * 0.629f), false, "Cancel", hintY, S, alpha);
-    if (touch) { touchButtonZone(BTN_SOUTH, enterHint); touchButtonZone(BTN_EAST, cancelHint); }
+    FooterHint foot[2] = {{XC(VW * 0.401f), 0, "Enter", {}}, {XC(VW * 0.629f), 1, "Cancel", {}}};
+    ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, alpha);
+    if (touch) { touchButtonZone(BTN_SOUTH, foot[0].r); touchButtonZone(BTN_EAST, foot[1].r); }
 
     mTextOutlineMode = savedMode;
     mTextOutlineRatio = savedRatio;
@@ -20230,9 +20263,9 @@ void NanoMenu::renderTimezoneGlobe() {
 
     // Footer hints: Enter (select) / Cancel (back), same slots as the wizard.
     float hintY = Y(909.0f);
-    const TouchRect enterHint = ps3DlgHint(XC(VW * 0.401f), true, "Enter", hintY, S, ap);
-    const TouchRect cancelHint = ps3DlgHint(XC(VW * 0.629f), false, "Cancel", hintY, S, ap);
-    if (touch) { touchButtonZone(BTN_SOUTH, enterHint); touchButtonZone(BTN_EAST, cancelHint); }
+    FooterHint foot[2] = {{XC(VW * 0.401f), 0, "Enter", {}}, {XC(VW * 0.629f), 1, "Cancel", {}}};
+    ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+    if (touch) { touchButtonZone(BTN_SOUTH, foot[0].r); touchButtonZone(BTN_EAST, foot[1].r); }
 }
 
 } // namespace android

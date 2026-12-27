@@ -17,6 +17,7 @@
 #include "NanoHls.h"
 #include "NanoJson.h"
 #include "shade/GlobalShaderModel.h"   // the Global Shaders list (gs_menu_type), as the Quick Menu's
+#include "NanoRowFit.h"     // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
 
 #include <algorithm>
@@ -4890,6 +4891,7 @@ void NanoMenu::drawVideoGoTo() {
     }
     float fs = ps3::fontScale(20.0f);
     const char* foot = trDyn("Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back");
+    fs *= rowfit::shrinkLine(W, measureText(foot, fs));   // a long translation on a narrow screen
     float fw = measureText(foot, fs);
     const float footY = ps3::baselineToTopY(H * 0.66f, fs);
     drawText(foot, (W - fw) * 0.5f, footY, fs, 1, 1, 1, 0.85f * et);
@@ -4974,12 +4976,9 @@ void NanoMenu::drawVideoResume(float et) {
 
     // Footer button hints (X selects the highlight, O resumes by default).
     float hintY = Y(909.0f);
-    ps3DlgHint(XC(VW * 0.401f), true,  "Select", hintY, S, A);
-    ps3DlgHint(XC(VW * 0.629f), false, "Resume", hintY, S, A);
-    if (touch) {   // each hint's slot in the footer
-        touchButtonZone(BTN_SOUTH, {XC(VW * 0.401f) - DS(VW * 0.1f), hintY - DS(28.0f), DS(VW * 0.2f), DS(56.0f)});
-        touchButtonZone(BTN_EAST,  {XC(VW * 0.629f) - DS(VW * 0.1f), hintY - DS(28.0f), DS(VW * 0.2f), DS(56.0f)});
-    }
+    FooterHint foot[2] = {{XC(VW * 0.401f), 0, "Select", {}}, {XC(VW * 0.629f), 1, "Resume", {}}};
+    ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, A);
+    if (touch) { touchButtonZone(BTN_SOUTH, foot[0].r); touchButtonZone(BTN_EAST, foot[1].r); }
 }
 
 // Video-player modal dialog (info / confirm / busy), drawn in the same XMB message-dialog
@@ -5078,18 +5077,13 @@ void NanoMenu::drawVideoDialog(float et) {
     }
 
     float hintY = Y(909.0f);
-    // Each hint's slot in the footer presses its button.
-    auto hintZone = [&](float slotCx, uint16_t code) {
-        if (touch) touchButtonZone(code, {slotCx - DS(VW * 0.1f), hintY - DS(28.0f), DS(VW * 0.2f), DS(56.0f)});
-    };
     if (mVidDlgKind == 0) {
-        ps3DlgHint(XC(VW * 0.629f), false, "OK", hintY, S, A);
-        hintZone(XC(VW * 0.629f), BTN_EAST);
+        const TouchRect ok = ps3DlgHint(XC(VW * 0.629f), false, "OK", hintY, S, A);
+        if (touch) touchButtonZone(BTN_EAST, ok);
     } else if (mVidDlgKind == 1) {
-        ps3DlgHint(XC(VW * 0.401f), true,  "Enter", hintY, S, A);
-        ps3DlgHint(XC(VW * 0.629f), false, "Back", hintY, S, A);
-        hintZone(XC(VW * 0.401f), BTN_SOUTH);
-        hintZone(XC(VW * 0.629f), BTN_EAST);
+        FooterHint foot[2] = {{XC(VW * 0.401f), 0, "Enter", {}}, {XC(VW * 0.629f), 1, "Back", {}}};
+        ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, A);
+        if (touch) { touchButtonZone(BTN_SOUTH, foot[0].r); touchButtonZone(BTN_EAST, foot[1].r); }
     }
     // busy (kind 2): no button hint (web busy dialogs)
 }

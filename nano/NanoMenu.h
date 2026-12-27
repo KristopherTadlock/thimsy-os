@@ -71,6 +71,8 @@
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
+#include "NanoAppIcons.h"    // which file an app's icon is (CU-APP-ICONS)
+#include "NanoHelpRow.h"     // which prompts a row of button hints shows, and how it fits (CU-HELP-ROW)
 #include "NanoDebugGate.h"   // USB / Wireless Debugging's credential gate and copy notice (parity-14)
 #include "NanoFocus.h"       // who has focus when the overlay is raised
 #include "NanoCloseLabel.h"  // nanoclose::LiveFacts, closeLiveFacts's answer
@@ -2474,7 +2476,8 @@ private:
     void drawEsdeInfoPanel(float a, bool inViewer);   // mEsdeInfoRom's details (the viewer's first page too)
     bool esdeOverlayKey(int code);        // a key while the viewer or info panel is up; true = consumed
     bool esdeOverlayNav(NavDir dir);      // a direction while one is up; true = consumed
-    void esdeDrawPlainHelp(const std::vector<std::pair<std::string, std::string>>& prompts, float a);
+    void esdeDrawPlainHelp(const std::vector<std::pair<std::string, std::string>>& prompts, float a,
+                           float rightEdge = 0.0f);
     void esdeViewerMediaHelp(std::vector<std::pair<std::string, std::string>>& prompts) const;
     // PDF reader (NanoMenuPdf.cpp) for game manuals, over the media viewer.
     struct PdfShared;
@@ -2633,7 +2636,7 @@ private:
     void esdeOpenNanoSettings();
     void renderEsdeMenu();
     // ES-DE menu help prompts (icon id, label) for the focused row - rendered as glyphs by
-    // esdeDrawHelp at the bottom help bar when the menu is open, matching the control's help bar.
+    // esdeDrawMenuHelp at the bottom help bar when the menu is open, matching the control's help bar.
     void esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::string>>& out) const;
     // Theme downloader: fetch a themes list, install a chosen theme (zip archive of the repo)
     // under the data theme root, on a worker polled per frame. See NanoMenuEsdeMenu.cpp.
@@ -2735,17 +2738,35 @@ private:
     // helpsystem / systemstatus element renderers (see NanoThemeEngine.cpp).
     void esdeDrawPlate(const nanoesde::Element* e, float cx, float cy, float cw, float ch);
     std::string esdeHelpIconPath(const std::string& id);
-    // menuOverlayPass=false is the normal home element pass. When the options menu is open the
-    // menu's help bar must draw ON TOP of the dim/blur, so that pass only caches the matching
-    // helpsystem element + view context (mEsdeHelp*) and renderEsdeMenu calls back with
-    // menuOverlayPass=true to actually draw the menu legend over the panel.
+    // The home element pass. When the options menu is open the menu's help bar must draw ON TOP of
+    // the dim/blur, so that pass only caches the matching helpsystem element + view context
+    // (mEsdeHelp*) and renderEsdeMenu draws the menu legend over the panel with esdeDrawMenuHelp.
+    // A theme may split its prompts over several elements: the first one drawn lays them all out, so
+    // that none shows a prompt twice or runs into another (NanoHelpRow.h).
     void esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
-                      const nanoesde::Element* primary, bool menuOverlayPass = false);
+                      const nanoesde::Element* primary, const nanoesde::View* view);
+    void esdeDrawMenuHelp();
+    void esdeViewPrompts(bool gamelist, const nanoesde::Element* primary, nanohelprow::Prompts& prompts);
+    void esdeHelpLayout(const std::vector<const nanoesde::Element*>& elems, bool gamelist,
+                        const nanoesde::Element* primary, const nanoesde::View* view, bool menu);
+    void esdeDrawHelpBar(size_t i, bool zones);
+    struct EsdeHelpBar {   // one element's row; its places are in mEsdeHelpRows
+        struct Entry { std::string id, label; GLuint tex = 0; float iw = 0.0f, ih = 0.0f; };
+        const nanoesde::Element* e = nullptr;
+        std::vector<Entry> entries;
+        bool echo = false;     // repeats an earlier element's row (a glow or a shadow)
+        int face = -1;
+        float sc = 0.0f, glyphH = 0.0f, iconBox = 0.0f, posY = 0.0f, originY = 0.0f;
+        float iconC[4] = {}, textC[4] = {};
+    };
+    std::vector<EsdeHelpBar> mEsdeHelpBars;       // the view being drawn; cleared by each renderEsde
+    std::vector<nanohelprow::Row> mEsdeHelpRows;
     const nanoesde::Element* mEsdeHelpElem = nullptr;     // helpsystem matching the current view
     const nanoesde::Element* mEsdeHelpPrimary = nullptr;  // its view primary (icon selection)
     bool mEsdeHelpGamelist = false;                       // cached view flag for the deferred draw
-    void esdeDrawSystemStatus(const nanoesde::Element* e);
-    void esdeDrawClock(const nanoesde::Element* e);
+    // measure: say where it would be drawn, and draw nothing.
+    void esdeDrawSystemStatus(const nanoesde::Element* e, TouchRect* measure = nullptr);
+    void esdeDrawClock(const nanoesde::Element* e, TouchRect* measure = nullptr);
     // The theme's clock and status icons over Nano's own menus, as ES-DE draws them over its menus.
     void esdeDrawStatusBar();
     void esdeNav(int dx, int dy);
@@ -3606,10 +3627,14 @@ private:
     TouchRect ps3DlgHint(float slotCxDev, bool cross, const char* label,   // returns where it drew
                          float yDev, float baseScale, float ap);
     // Like ps3DlgHint but selects the button glyph: 0 = cross (X)/Confirm,
-    // 1 = ring (O)/Cancel, 2 = Start (pill + play arrow). ps3DlgHint forwards to
+    // 1 = ring (O)/Cancel, 2 = Start (pill + play arrow), 3 = Triangle (X). ps3DlgHint forwards to
     // this. The Confirm/Cancel glyphs follow the user's Button Prompts theme.
     TouchRect ps3DlgHintG(float slotCxDev, int glyph, const char* label,
                           float yDev, float baseScale, float ap);
+    // A footer's hints on their slots, moved apart (then smaller) when long labels would run into each
+    // other on a narrow screen. frameCx: the dialog's middle. r: where each was drawn.
+    struct FooterHint { float cx; int glyph; const char* label; TouchRect r; };
+    void ps3DlgHintRow(FooterHint* h, int n, float frameCx, float yDev, float baseScale, float ap);
     // Draw one themed face-button badge centred on (gcx,yDev): a letter (A/B/X/Y)
     // in the default theme, or a PlayStation glyph (cross/ring/square/triangle)
     // in the PlayStation theme. role: 0 = Confirm, 1 = Cancel, 2 = Square,
@@ -3842,6 +3867,10 @@ private:
     // lazily when the Applications submenu is built; only successes are cached so a
     // not-yet-populated cache is retried on the next open.
     std::map<std::string, GLuint> mPs3AppIcons;
+    // Where those files are (loadInstalledApps sets it from the platform's list, else Android's folder
+    // above), and the ones that did not load, for the views drawn every frame.
+    nanoappicons::Source mAppIconSource;
+    nanoappicons::Misses mAppIconMisses;
     // Icon-glass shader (distinct from the frosted-glass blur chain's mGlass*).
     GLuint mIconGlassProgram = 0;
     GLint  mIconGlassLocPos = -1, mIconGlassLocIconUV = -1, mIconGlassLocBgUV = -1, mIconGlassLocRot = -1;
@@ -6709,7 +6738,12 @@ private:
     void   ccOnSettingsTap(float px, float py);  // options-page hit-test (design space) -> toggle the prop
     void   renderCcPageDots();             // pagination dots (dashboard <-> apps <-> options) at the CC bottom edge
     void   ccEnsureAppList();              // (re)load the installed-app list + apps_generation gate
-    GLuint loadColorIconTexAbs(const char* absPath);  // full-colour PNG -> GL texture (real APK icons)
+    // Full-colour PNG -> GL texture (real APK icons). listed: an icon the platform's own app list names
+    // (mipmaps for the small places it is drawn in, and no picture larger than an icon).
+    GLuint loadColorIconTexAbs(const char* absPath, bool listed = false);
+    // An app's own icon, loaded once per package; 0 for none (the caller draws its placeholder).
+    // everyFrame: the caller draws each frame, so a file that did not load is not opened each time.
+    GLuint appIconTex(const std::string& pkg, bool everyFrame = false);
     int    ccAppAt(float px, float py);    // app-grid hit-test (design space) -> app index or -1
     void   ccLaunchBottomApp(const std::string& pkg);  // launch on the bottom panel (or dual-stack branch)
     void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
