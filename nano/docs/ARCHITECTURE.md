@@ -172,7 +172,8 @@ notes):
   - the scraper sends ScreenScraper the game ID as `romnom` (`nanoscummvm::mirrorGameId`);
   - games are added and removed in ScummVM (Add Game, Mass Add, Remove Game), never in Nano:
     Delete Game says so, the system's Scan Folders screen has no folders, and the ROM folder
-    auto-add leaves the system alone. New games appear with the next periodic rescan.
+    auto-add leaves the system alone. New games appear, and removed ones leave, with the next
+    periodic rescan.
   With another player (RetroArch's ScummVM core reads `.scummvm` files), the system scans its
   folders like any other. The ini is ScummVM's: Nano reads it and never writes it.
 - `scrapeEntryFor(romPath)` / `romBoxartTex(romPath)` — box-art, fan-art, and metadata

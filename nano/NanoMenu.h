@@ -7130,6 +7130,7 @@ private:
         bool valid;              // true if scan found at least one path
         uint32_t scanInputsGen = 0;  // the system's scanInputsGen when the scan read it
         std::string id;              // the system scanned (a delete or reorder moves systems)
+        bool wholeList = false;      // the games are ScummVM's own list, read whole (syncScummvmList)
     };
     std::mutex mBgScanMutex;
     std::vector<BgScanResult> mBgScanResults; // one per system, guarded by mutex
