@@ -3693,6 +3693,8 @@
  "The game list changed. Select the game again.": "تغيّرت قائمة الألعاب. اختر اللعبة مرة أخرى.",
  "The game did not start": "لم تبدأ اللعبة",
  "The app did not start": "لم يبدأ التطبيق",
+ "PortMaster needs at least 1 GB of free space on the card": "يحتاج PortMaster إلى 1 غيغابايت على الأقل من المساحة الخالية على البطاقة",
+ "PortMaster's files on the card could not be repaired": "تعذّر إصلاح ملفات PortMaster على البطاقة",
  "It was stopped. You can try again.": "تم إيقافه. يمكنك المحاولة مرة أخرى.",
  "Incompatible (this device)": "غير متوافق (هذا الجهاز)",
  "Native pixels not available on this GPU": "البكسلات الأصلية غير متاحة على وحدة معالجة الرسومات هذه",

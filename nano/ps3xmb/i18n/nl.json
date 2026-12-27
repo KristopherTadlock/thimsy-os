@@ -3693,6 +3693,8 @@
  "The game list changed. Select the game again.": "De gamelijst is gewijzigd. Selecteer de game opnieuw.",
  "The game did not start": "De game is niet gestart",
  "The app did not start": "De app is niet gestart",
+ "PortMaster needs at least 1 GB of free space on the card": "PortMaster heeft minstens 1 GB vrije ruimte op de kaart nodig",
+ "PortMaster's files on the card could not be repaired": "De bestanden van PortMaster op de kaart konden niet worden hersteld",
  "It was stopped. You can try again.": "Hij is gestopt. Je kunt het opnieuw proberen.",
  "Incompatible (this device)": "Incompatibel (dit apparaat)",
  "Native pixels not available on this GPU": "Native pixels niet beschikbaar op deze GPU",

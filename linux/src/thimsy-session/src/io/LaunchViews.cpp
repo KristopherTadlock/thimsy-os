@@ -330,6 +330,7 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
         if (e != 0) return refuse(v.path + ": " + strerror(e));
         PreparedViews::Tree t;
         t.path = v.path;
+        for (const MountInfo& m : ctx.mountInfo) t.mounted = t.mounted || m.mountPoint == v.path;
         if (v.access != ViewAccess::Hidden) {
             const unsigned long ro = v.access == ViewAccess::ReadOnly ? static_cast<unsigned long>(MS_RDONLY) : 0ul;
             const unsigned long flags = viewFlags | ro;
@@ -409,6 +410,14 @@ bool applyLaunchViews(const PreparedViews& v, bool inNamespace, std::string* err
     auto step = [err](int e, const std::string& what) { return e == 0 || fail(err, what + ": " + strerror(e)); };
     if (!inNamespace && !step(sys.newNamespace(), "the launch's mount namespace")) return false;
     for (const PreparedViews::Tree& t : v.views) {
+        // Not under the view: an unmount in the session's namespace takes the mount at this place in every
+        // other one, and one that lay below the view would leave the view, and its file system, in use.
+        // EINVAL: it was unmounted (its card was pulled) since the view was made, and stays so here.
+        if (t.mounted) {
+            const int gone = sys.detach(t.path);
+            if (gone == EINVAL || gone == ENOENT) continue;
+            if (!step(gone, t.path + "'s own mount")) return false;
+        }
         const int e = t.fd >= 0 ? sys.attach(t.fd, t.path) : sys.mountTmpfs(t.path, kEmptyFlags, kEmptyOptions);
         if (!step(e, t.path)) return false;
     }

@@ -3693,6 +3693,8 @@
  "The game list changed. Select the game again.": "Pelilista muuttui. Valitse peli uudelleen.",
  "The game did not start": "Peli ei käynnistynyt",
  "The app did not start": "Sovellus ei käynnistynyt",
+ "PortMaster needs at least 1 GB of free space on the card": "PortMaster tarvitsee vähintään 1 Gt vapaata tilaa kortilla",
+ "PortMaster's files on the card could not be repaired": "PortMasterin tiedostoja kortilla ei voitu korjata",
  "It was stopped. You can try again.": "Se pysäytettiin. Voit yrittää uudelleen.",
  "Incompatible (this device)": "Ei yhteensopiva (tämä laite)",
  "Native pixels not available on this GPU": "Alkuperäiset pikselit eivät ole käytettävissä tällä näytönohjaimella",

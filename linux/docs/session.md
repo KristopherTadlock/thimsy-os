@@ -749,7 +749,8 @@ reads, writes, renames and deletes everything there, and what it makes is `nano`
 An ext drive made on a PC, which is mounted idmapped for Nano already, is mapped from a second mount of
 the device at the session's private staging point. A drive that cannot be mapped keeps its plain mount
 and a line in the log; any other failure refuses the launch. An ejected drive goes from a running
-launch too.
+launch too. A folder of the table that is a mount of its own (`/storage/ports` with the ports' image) is
+detached in the launch's namespace before its view is attached, so an unmount in the session's reaches it.
 
 **What a launch reads of the settings (ROOT-ORDERS-3, the GameStore module).** The plane hook, the
 equalizer and the ALSA plugin read a few keys inside the game. The session copies those, and no
@@ -948,7 +949,8 @@ partition:
   making (typed Linux reserved) and every card's `data` partition (Linux home) are never mounted;
 - on the boot disk only the partition named `games` typed basic data. `D60firstboot` retypes it and
   writes `change` to its uevent; the session reads the GPT again on that event and mounts it;
-- with a table it can't read, partitions named `uboot`, `boot`, `root` or `data` are not drives.
+- with a table it can't read, partitions named `uboot`, `boot`, `root` or `data` are not drives;
+- never what is mounted at `/storage/ports` (the ports' image file, below).
 
 A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 
@@ -1012,6 +1014,80 @@ A check that exits above 1 (above 3 for `e2fsck`) leaves the drive `check_failed
 being checked stops the check and is never mounted; one pulled while mounted is detached
 (`umount -l`). Filesystem serials and labels are read from the superblocks by the session itself
 (`src/io/Blkid.cpp`): there is no libblkid.
+
+### The ports' image file
+
+PortMaster and its ports need links and execute bits, which exFAT and FAT do not keep, and more room than the
+256 MB data partition has. So `/storage/ports` is an ext4 image file on the drive with the games,
+`<drive>/Thimsy/PortMaster.img` (OA-55 Q22, DECISIONS.md CU-PORTS-IMAGE; `core/PortsImage.h` has the rules and
+the steps, `io/PortsImageIo.h` the device's side, `modules/PortsImage.h` when they run). Without one it is the
+plain folder on the data partition, as before.
+
+| When | What |
+|---|---|
+| Boot | Nothing before Nano's first frame. Then, in a child at low priority: the image a drive has is checked and mounted. None is made, and a drive without one costs one look for the file |
+| PortMaster starts | No image: it is made, and what the plain folder has moves in. Nearly full: it grows. The launch waits meanwhile (`Module::launchFilesReady`), with Nano's start picture on the screen |
+| A port starts | A mount that still runs is waited for, and a damaged image is repaired. With no image on any drive the port is in the plain folder, and starts there |
+| A port or PortMaster has ended | What the image still has in memory is written to the card (`syncfs`, in a child) |
+| "Safely remove" | The image is unmounted first. While a port, PortMaster or a job uses it, the eject is refused with the reason |
+| The card is pulled | The image is detached at once; ports that run lose their files, as games on that card do |
+| Sleep | Nothing of its own: the sleep's `sync` covers it, and the drives stay mounted |
+| Power off | A job is waited for at most 15 s. Then init's `rcK` unmounts everything under `/storage`, the last mounted first, so the image before its drive |
+| A session that starts again | The image stays mounted and is taken over. `/run/thimsy-ports.lock` keeps a job that still runs and a new one apart |
+
+**Which drive.** Of the writable drives that have an image, the emulator files' card
+(`persist.gammaos.nano.emu_sd_card`), else the boot card, else the first; a new image goes by the same order.
+`sys.thimsy.ports.image` has the drive's id, "" for the plain folder; Syncthing's views follow it.
+
+**Size.** 4 GB, but at most a quarter of what the card has free, at least 512 MB, and 256 MB stay free on the
+card. It grows at PortMaster's start, back to that much free room, once a quarter of it is used up and there
+are 256 MB to gain. On FAT 1 GB at a time and never 4 GB in all. With no room for an image PortMaster uses the
+plain folder while that has 160 MB free or PortMaster in it already; else the home says "PortMaster needs at
+least 1 GB of free space on the card" (the `launch_failed` notice with `ports_room`). One install larger than
+what is free fails in PortMaster; its next start grows the image.
+
+**Why it is not an ordinary ext4 image.** exFAT has no sparse files: giving a file its size is quick, but the
+first write past a file's valid length writes zeros up to there, with the file locked. An ordinary ext4 file
+system writes at its middle and end, which would write the whole image once. This one has one flex group, its
+metadata and journal at the front and no backup superblocks (`mke2fsArgs`), and is mounted with
+`mb_optimize_scan=0`, so it fills from the front. It is made as a sparse file in `/run`, and only the blocks
+that hold something go to the card. Such a file system grows only while it is unmounted. FAT has no valid
+length: the kernel writes zeros over all of a new file.
+
+**Moving in.** The new image is `PortMaster.img.new` until it is complete: the plain folder's files are copied
+into it and synced, and only then does it get its name. Then `/storage/ports` is renamed to
+`/storage/.ports-moved-<the image's UUID>`, a new `/storage/ports` is made, the image is mounted there, and the
+old folder is removed. A cut at any step leaves the files whole in one of the two places, and the next mount of
+that image finishes the removal. Set aside in one step, the old folder is never one that is in use again: ports
+installed in the plain folder while the card was out stay there, under the image. A cut in the moment between
+the two renames leaves the old folder under the image for good, which costs room and no file. Nothing moves
+while a port or PortMaster is parked behind the home (`parked.json`), since it would go on saving in the old
+folder: PortMaster then starts in the plain folder, and a later start moves it.
+
+**Checks.** `e2fsck -p` before every mount, all of it (`-f`) for an image this device did not make or check
+before (`/storage/.config/thimsy/ports-images`). What `-p` leaves is repaired (`-y`) only when the user starts
+PortMaster or a port, since it can take files away; an image that stays damaged is never mounted or replaced:
+"PortMaster's files on the card could not be repaired" (`ports_damaged`). To start again, delete the file on a
+computer. The image has no backup superblock, and `resize2fs` writes the superblock in pieces, so a copy of it is
+kept in `/storage/.config/thimsy/ports-image-head` while the image grows, and put back if `e2fsck` cannot open
+the image afterwards. A file cut short, or an ext4 with features ours lacks (all three feature words), is refused
+before any program reads it. While a loop device still has the file, whatever namespace has it mounted, it is neither
+checked nor grown, and mounted through that same device: two devices would be two file systems over each other.
+
+**Security.** The image is where a computer, and any game that sees the drive, can write, and the kernel's ext4
+code reads it as root: a made-up image could reach a fault in that code, as an ext4 card can that is put in
+the slot. Taken against it: `nosuid`, `nodev`, `errors=remount-ro`, the checks above, and only the features our
+own image has. `noexec` cannot be set: ports are programs. Not closed: a game run as `game` can write into the
+file on exFAT, where files have no owners. Hiding the folder from launches would need a mount inside the
+drive's view, which an eject would not take along, so the card would stay in use after "Safely remove".
+
+**On a computer.** Copied to another card the image works there. Overwritten or deleted over USB while the
+device runs, the old file stays in use until it is unmounted. Restore Default Settings keeps it, as all on the
+games drive, and erases the plain folder.
+
+A job writes `/run/thimsy/log/ports.log` and is stopped after 15 minutes. It closes the session's descriptors
+first, so the display and the drives are not held by it. Nano finds the ports at its next scan of the lists,
+within half a minute of the mount.
 
 ## Modules
 

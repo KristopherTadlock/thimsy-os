@@ -666,11 +666,15 @@ class LaunchModule : public Module {
     Ms closeGame(Context& ctx, bool now) override;
     bool stillClosing(Context& ctx) override;
     void gameEnvironment(Context& ctx, const GameInfo& game, Env& env) override;
+    void onLaunchFiles(Context& ctx, const std::string& err) override;
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override;
 
  private:
     // WaitingForReplace: Nano has gone for a launch that replaces a parked one, whose ladder runs.
-    enum class Phase { Idle, WaitingForNano, Starting, Running, Between, StartingNext, Ending, WaitingForReplace };
+    // WaitingForFiles: Nano has gone, and a module gets the launch's files ready (the ports' image).
+    enum class Phase {
+        Idle, WaitingForNano, Starting, Running, Between, StartingNext, Ending, WaitingForReplace, WaitingForFiles
+    };
     enum class Answer { Ok, Failed, None };
 
     struct Active {
@@ -701,6 +705,7 @@ class LaunchModule : public Module {
         bool nextAnswered = true;
         bool switchFailed = false;  // stage status 4: home with launch_failed notice
         bool chained = false;       // started by startThen, its request long answered: a failure is a notice
+        bool filesReady = false;    // the modules have been asked for its files
         // Keep Running (parity item 19).
         bool keep = false;        // its own lease of the panel: it may park behind the home
         std::string keepWhy;      // why it is not kept ("" when it was never asked for)
@@ -941,6 +946,7 @@ void LaunchModule::stop(Context& ctx) {
             a_ = Active();
             return;
         case Phase::WaitingForReplace:
+        case Phase::WaitingForFiles:
             answer(ctx, "error:the session is stopping");
             phase_ = Phase::Idle;
             a_ = Active();
@@ -1063,10 +1069,13 @@ std::string LaunchModule::onNextRequest(Context& ctx, const Request& r) {
         refuseNext(ctx, err);
         return "";
     }
-    if (choiceFor(spec).use != ParkedUse::Launch || closingOfPackage(packageOf(spec)) >= 0) {
+    const bool files = ctx.launchFilesReady(gameInfoOf(spec));
+    if (!files || choiceFor(spec).use != ParkedUse::Launch || closingOfPackage(packageOf(spec)) >= 0) {
         // Keep Running: the app is parked behind the home. Another copy of it over the same settings
         // would not do, and its own stage has it frozen: this launch ends, then that one comes back.
-        ctx.log("next game " + spec.definition + " is parked: this launch ends and it comes back");
+        // The same way for a launch whose files take time: the stage would not wait for them.
+        ctx.log("next game " + spec.definition + (files ? " is parked: this launch ends and it comes back"
+                                                        : " needs its files first: this launch ends, then it starts"));
         then_.on = true;
         then_.spec = spec;
         answerNext(ctx, "ok");
@@ -1390,6 +1399,16 @@ void LaunchModule::onLaunchReady(Context& ctx) {
 }
 
 void LaunchModule::startLaunch(Context& ctx) {
+    if (!a_.filesReady) {
+        a_.filesReady = true;
+        const GameInfo game = gameInfoOf(a_.spec);
+        if (!ctx.launchFilesReady(game)) {
+            phase_ = Phase::WaitingForFiles;
+            ctx.log("the launch of " + a_.spec.definition + " waits for its files");
+            ctx.prepareLaunchFiles(game);   // onLaunchFiles may run inside it
+            return;
+        }
+    }
     phase_ = Phase::Starting;
     a_.n = nextN_++;
     std::string err;
@@ -1430,6 +1449,16 @@ void LaunchModule::startLaunch(Context& ctx) {
     }
     phase_ = Phase::Running;
     answer(ctx, "ok");
+}
+
+void LaunchModule::onLaunchFiles(Context& ctx, const std::string& err) {
+    if (phase_ != Phase::WaitingForFiles) return;
+    if (err.empty()) {
+        startLaunch(ctx);
+        return;
+    }
+    a_.chained = false;   // the module has said why, which failStart's own notice would replace
+    failStart(ctx, err);
 }
 
 // A parked launch comes back (section 4): Nano has gone, so the module takes master again, makes the
@@ -1965,8 +1994,9 @@ Ms LaunchModule::closeGame(Context& ctx, bool now) {
         a_ = Active();
         if (asked.resume) backToParked(ctx, asked);
     }
-    if (phase_ == Phase::WaitingForReplace) {
-        // The launch that waits for a parked one's ladder does not start any more; the ladder goes on.
+    if (phase_ == Phase::WaitingForReplace || phase_ == Phase::WaitingForFiles) {
+        // The launch that waits for a parked one's ladder, or for its files, does not start any more; the
+        // ladder goes on.
         answer(ctx, "error:the session closes everything");
         ctx.cancelTimer(kTimerReplace);
         phase_ = Phase::Idle;
@@ -2024,7 +2054,7 @@ void LaunchModule::killLaunchOf(Context& ctx, const Active& a) {
 
 void LaunchModule::endLaunch(Context& ctx, const std::string& why) {
     if (phase_ == Phase::Idle || phase_ == Phase::Ending || phase_ == Phase::WaitingForNano ||
-        phase_ == Phase::WaitingForReplace)
+        phase_ == Phase::WaitingForReplace || phase_ == Phase::WaitingForFiles)
         return;
     ctx.log("launch " + std::to_string(a_.n) + " ends: " + why);
     phase_ = Phase::Ending;

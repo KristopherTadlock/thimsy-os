@@ -3693,6 +3693,8 @@
  "The game list changed. Select the game again.": "ゲームリストが変わりました。もう一度ゲームを選択してください。",
  "The game did not start": "ゲームを起動できませんでした",
  "The app did not start": "アプリを起動できませんでした",
+ "PortMaster needs at least 1 GB of free space on the card": "PortMasterにはカードに1 GB以上の空き容量が必要です",
+ "PortMaster's files on the card could not be repaired": "カード上のPortMasterのファイルを修復できませんでした",
  "It was stopped. You can try again.": "停止しました。もう一度お試しください。",
  "Incompatible (this device)": "互換性なし (このデバイス)",
  "Native pixels not available on this GPU": "このGPUではネイティブピクセルを使用できません",

@@ -14,6 +14,8 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
     self-update or an older copy left there, and only logged when the image lacks it; sourced,
     it sets PM_CAN_MOUNT=N, the Godot options from the panel size, and pm_platform_helper;
   * a /roms/ports that is a link to a folder not made yet gets the folder;
+  * the package brings what thimsy-session makes, checks and grows the ports' image file with, and
+    the kernels have the loop device it is mounted through;
   * start sets harbourmaster's folders and runs PortMaster.sh in the control folder; --prepare
     stops after preparing;
   * run-port runs the port's script with bash in its own folder, and refuses anything but one file;
@@ -480,6 +482,32 @@ class PortMasterScripts(unittest.TestCase):
             self.assertEqual(r.returncode, 2, args)
             self.assertIn("usage: run-port", r.stderr)
         self.assertFalse(self.control.exists())
+
+
+class PortsImage(unittest.TestCase):
+    """The image file thimsy-session mounts at /storage/ports (its core/PortsImage.h) needs these."""
+
+    def test_the_package_brings_the_programs(self) -> None:
+        config = (PKG / "Config.in").read_text(encoding="utf-8")
+        self.assertIn("select BR2_PACKAGE_E2FSPROGS\n", config)              # mke2fs, e2fsck
+        self.assertIn("select BR2_PACKAGE_E2FSPROGS_RESIZE2FS\n", config)    # off by default
+
+    def test_every_kernel_has_the_loop_device_and_ext4(self) -> None:
+        board = HERE.parent / "board"
+        for name in ("rk3566", "qemu-aarch64-virt"):
+            text = "\n".join(p.read_text(encoding="utf-8") for p in sorted((board / name / "linux.d").glob("*.fragment")))
+            self.assertIn("\nCONFIG_BLK_DEV_LOOP=y\n", text, name)
+        self.assertIn("\nCONFIG_EXT4_FS=y\n", text)
+
+    def test_the_session_and_nano_name_the_same_things(self) -> None:
+        root = HERE.parent.parent
+        module = (HERE.parent / "src" / "thimsy-session" / "src" / "modules" / "PortsImage.h").read_text(encoding="utf-8")
+        prompt = (root / "nano" / "NanoPrompt.h").read_text(encoding="utf-8")
+        for arg in ("ports_room", "ports_damaged"):
+            self.assertIn('"%s"' % arg, module)
+            self.assertIn('b.arg == "%s"' % arg, prompt)
+        self.assertIn('kBrowserDefinition = "portmaster-gui"', module)
+        self.assertTrue((root / "mods" / "emulators" / "portmaster-gui.json").is_file())
 
 
 class GamelistMerge(unittest.TestCase):

@@ -3693,6 +3693,8 @@
  "The game list changed. Select the game again.": "Oyun listesi değişti. Oyunu yeniden seçin.",
  "The game did not start": "Oyun başlamadı",
  "The app did not start": "Uygulama başlamadı",
+ "PortMaster needs at least 1 GB of free space on the card": "PortMaster için kartta en az 1 GB boş alan gerekiyor",
+ "PortMaster's files on the card could not be repaired": "Karttaki PortMaster dosyaları onarılamadı",
  "It was stopped. You can try again.": "Durduruldu. Tekrar deneyebilirsiniz.",
  "Incompatible (this device)": "Uyumsuz (bu cihaz)",
  "Native pixels not available on this GPU": "Bu GPU'da yerel pikseller kullanılamıyor",

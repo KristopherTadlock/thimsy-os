@@ -3693,6 +3693,8 @@
  "The game list changed. Select the game again.": "Spillisten er endret. Velg spillet på nytt.",
  "The game did not start": "Spillet startet ikke",
  "The app did not start": "Appen startet ikke",
+ "PortMaster needs at least 1 GB of free space on the card": "PortMaster trenger minst 1 GB ledig plass på kortet",
+ "PortMaster's files on the card could not be repaired": "PortMasters filer på kortet kunne ikke repareres",
  "It was stopped. You can try again.": "Den ble stoppet. Du kan prøve igjen.",
  "Incompatible (this device)": "Inkompatibel (denne enheten)",
  "Native pixels not available on this GPU": "Opprinnelige piksler er ikke tilgjengelige på denne GPU-en",

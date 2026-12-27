@@ -3693,6 +3693,8 @@
  "The game list changed. Select the game again.": "Список игр изменился. Выберите игру ещё раз.",
  "The game did not start": "Игра не запустилась",
  "The app did not start": "Приложение не запустилось",
+ "PortMaster needs at least 1 GB of free space on the card": "PortMaster требуется не менее 1 ГБ свободного места на карте",
+ "PortMaster's files on the card could not be repaired": "Не удалось восстановить файлы PortMaster на карте",
  "It was stopped. You can try again.": "Оно остановлено. Можно попробовать снова.",
  "Incompatible (this device)": "Несовместимо (это устройство)",
  "Native pixels not available on this GPU": "Исходные пиксели недоступны на этом GPU",

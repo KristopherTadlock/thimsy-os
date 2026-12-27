@@ -353,7 +353,11 @@ and is kept (OQ-RESET, OA-83; `linux/docs/session.md`, System modules).
                         the standalone emulators' config homes
 /storage/.local/share/  XDG's data home (Flycast's BIOS and VMUs, saves)
 /storage/.cache/        XDG's cache home (thimsy/shaders, the shares' spool)
-/storage/ports/         PortMaster's folder (/roms/ports links here)
+/storage/ports/         PortMaster's folder (/roms/ports links here): plain, or the
+                        mount point of <drive>/Thimsy/PortMaster.img, which
+                        thimsy-session mounts after Nano's first frame and rcK
+                        unmounts before its drive (session.md, "The ports'
+                        image file"). The owner is set on the plain folder only
 ```
 
 The last four entries are the game folders (`.tree-v2`; SeedlessDS's since
