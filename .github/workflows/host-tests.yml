@@ -76,7 +76,7 @@ jobs:
           THIMSY_NEED_USERNS: 1   # the mod tests fail, not skip, without them or a tool they need
           THIMSY_NEED_JAVA: 1     # the Java checks fail, not skip, without the runner image's JDK
           THIMSY_NEED_NANO_BASE: 1   # gammapad's checks fail, not skip, without its base files (fetched above)
-        run: tests/run.sh quick
+        run: tests/run.sh quick --durations 0 -v
 
       # The player slots' heavy tests (gammapad's and Nano's code cut from the patch and built with g++, the
       # framework's Java with javac), which quick skips and nothing else runs.
@@ -85,7 +85,7 @@ jobs:
         env:
           THIMSY_NEED_JAVA: 1
           THIMSY_NEED_NANO_BASE: 1
-        run: tests/run.sh slow -k padmerge56
+        run: tests/run.sh slow -k padmerge56 --durations 0 -v
 
   # tests/run.sh cxx in three parts, a job each; every suite is in one of them (tests/run.sh, part).
   # The C++ suites first: the Nano tree tests then find check-unit-0's programs built.
@@ -131,11 +131,11 @@ jobs:
         env:
           THIMSY_NEED_JAVA: 1
           THIMSY_NEED_HISTORY: 1   # the check of the android-surface lines fails, not skips, without the commits
-        run: tests/run.sh nano
+        run: tests/run.sh nano --durations 0 -v
 
       - name: Linux tests
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
-        run: tests/run.sh linux
+        run: tests/run.sh linux --durations 0 -v
 
   services:
     name: The image's programs
