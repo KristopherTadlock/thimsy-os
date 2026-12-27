@@ -183,6 +183,12 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Joey64 on the ARC-D: a touch lands on the row under the finger, in the library and in the pause menu.
 - [ ] Joey64: a close in the first 4 s, while the menu layer is built, still waits for it.
 
+- [ ] ARC-D: sleep and wake with a real press of Power, after a game, in a game, and for an hour; note the battery before and after (kernel 0107, CU-ARCD-SLEEP-2).
+- [ ] ARC-D: `thimsy-sleep-test -n 20 s2idle` with both governors at `performance` on a card with patches 0102, 0107 and 0108; then `deep` once (the RK817's sleep pin polarity, register 0xf4).
+- [ ] Run the session's end-to-end classes `SleepWithoutASuspend`, `SessionBackWithTheScreenOff`, `S2idleOnATestCard`, `DockedDozeWake` and `TwoBacklights` where `sync()` does not hang (in WSL it does).
+- [ ] A doze while the scraper runs leaves Nano live behind the dark screen when Power was tapped at the home (every Linux device; `sys.thimsy.power.held` is not set in a doze).
+- [ ] A restart after a sleep took about 111 s once instead of about 4 s. Time one.
+
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 
 Checks on the corrected card:

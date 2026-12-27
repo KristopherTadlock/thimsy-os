@@ -41,10 +41,11 @@ to use (decision 18; Phase 0 measures it). When the BL31 offers no system
 suspend, the kernel lists no `deep`, the write is refused and `s2idle` stays.
 Nothing is needed after resume yet (`sleep-post`).
 
-The ARC-D and ARC-S do not suspend for now (`power.mem_sleep` is `none` in their
-device files, CU-ARCD-SLEEP-1; `docs/session.md`, "Sleep"): the first ARC-D did
-not wake from `deep`, and from `s2idle` once of two times. The cause is open.
-`thimsy-sleep-test` on a test card looks for it: `thimsy-sleep-test` alone runs
+The ARC-D and ARC-S sleep in `s2idle` (`power.mem_sleep` in their device files,
+CU-ARCD-SLEEP-1). The first ARC-D froze on its way into a sleep because the USB
+2.0 hosts' PHY clock went off under them; kernel patch 0107 names it
+(CU-ARCD-SLEEP-2). `deep` has not been tried on it since.
+`thimsy-sleep-test` on a test card checks a device: `thimsy-sleep-test` alone runs
 the parts of a suspend one after the other (tasks, devices, platform, then a
 real `s2idle`), three rounds each, with the screen on, an RTC alarm that ends
 each sleep and the SoC's watchdog that restarts a device that hangs. Each step
@@ -52,13 +53,13 @@ is on the card (`/storage/.bootlog/sleep-test.txt`) before it starts, and the
 kernel's last words are in the next start's `/storage/.bootlog/<n>/crash`.
 `thimsy-sleep-test report` prints what the last run found. `-u` takes the USB
 host controllers out first; `-n 20` does twenty rounds; `deep` is tried only
-when named. To sleep for real with Power: `thimsy-prop set
-persist.thimsy.power.mem_sleep s2idle`, and `""` to go back.
+when named. The freeze above came with the CPU and the GPU at full speed, so set
+both governors to `performance` first.
 
 Under its Android, the RK817's register 0xf4 reads 0x18
 (the sleep pin's function is reset, its polarity low); mainline's rk8xx suspend
 sets the function and never the polarity, so `deep` may leave the PMIC asleep.
-To try it on a test card, once `s2idle` is reliable: `thimsy-prop set
+To try it on a test card: `thimsy-prop set
 persist.thimsy.power.mem_sleep deep`, sleep once, and read `/storage/.bootlog`
 after the next start. Test cards also have `linux-dev.fragment` (the kernel's sleep debugging, and each sound device's
 set-up in `/proc/asound`, which `S00devlog` keeps in `sound.txt`).

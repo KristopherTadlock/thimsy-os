@@ -1473,10 +1473,12 @@ class SessionBackWithTheScreenOff(SessionCase):
     @classmethod
     def prepare(cls, r: Root) -> None:
         r.write("/run/thimsy/props/sys.thimsy.power.state", "sleeping")
+        r.write("/run/thimsy/props/sys.thimsy.power.held", "1")
         r.write("/sys/class/backlight/backlight/brightness", "0\n")
         r.write("/storage/.config/thimsy/persist.props", "persist.gammaos.nano.brightness=128\n", 0o600)
 
     def test_it_lights_the_screen(self):
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
         self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")
         self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness").strip(), "128")
 
@@ -1509,12 +1511,14 @@ class SleepWithoutASuspend(SessionCase):
         wait_for(lambda: self.log().count("the screen is off and the kernel stays up") > n, what="the sleep")
         self.sync()
         self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "1")   # Nano stops taking input
         self.assertEqual(self.light(), "0")
 
     def awake(self) -> None:
         wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
         type(self).woke = time.monotonic()
         self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
         self.assertEqual(self.light(), "100")
 
     def test_01_everything_off_and_a_tap_wakes_it(self):

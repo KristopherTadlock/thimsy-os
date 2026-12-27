@@ -30,6 +30,7 @@
 
 #include "ControlKeys.h"
 #include "Power.h"
+#include "SessionKeyWatch.h"
 #include "compat_test_util.h"
 #include "display/Display.h"  // display::kBacklightKey (DISPLAY-2)
 
@@ -404,4 +405,64 @@ TEST_F(PowerTest, PowerHoldCountCreatedAfterTheStartIsAHold) {
     ASSERT_EQ(property_set("sys.thimsy.shutdown_started", "1"), 0);
     EXPECT_TRUE(p->shutdownStarted());
     EXPECT_TRUE(p->shutdownStarted());  // unchanged: the cached answer
+}
+
+// The home's sleep loop (NanoMenuInput.cpp enterDrmSleep) and the session's keys, CU-ARCD-SLEEP-8.
+TEST_F(PowerTest, HeldDarkFollowsTheSessionsSleepWithoutASuspend) {
+    nanolinux::power::Options o;
+    o.root = root();
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create(o);
+    EXPECT_TRUE(p->sessionSleeps());   // no sys.screen.state to wait for at the wake
+    EXPECT_FALSE(p->heldDark());       // no such key yet
+    property_set("sys.thimsy.power.held", "1");
+    EXPECT_TRUE(p->heldDark());
+    p->sleepBegins();
+    EXPECT_FALSE(p->sleepEnded());
+    property_set("sys.thimsy.power.held", "0");
+    EXPECT_FALSE(p->heldDark());
+    EXPECT_TRUE(p->sleepEnded());      // at once: the session's wake steps go on behind it
+}
+
+TEST_F(PowerTest, TheSleepLoopEndsWhenTheSessionWokeTheDevice) {
+    const char* kState = "sys.thimsy.power.state";
+    nanolinux::sessionkeys::SleepWatch w(kState, "sys.thimsy.power.held");
+    property_set(kState, "awake");
+    w.begin();
+    EXPECT_FALSE(w.ended(1000));   // awake still: the session has not heard of the sleep yet
+    EXPECT_FALSE(w.ended(9000));
+    property_set(kState, "sleeping");
+    EXPECT_FALSE(w.ended(9300));
+    property_set(kState, "awake");   // a charger woke it
+    EXPECT_FALSE(w.ended(20000));
+    EXPECT_TRUE(w.ended(20300));
+
+    // A wake that stays dark says "awake" for a moment and sleeps again: the panel stays off.
+    w.begin();
+    property_set(kState, "sleeping");
+    EXPECT_FALSE(w.ended(30000));
+    property_set(kState, "awake");
+    EXPECT_FALSE(w.ended(30300));
+    property_set(kState, "sleeping");
+    EXPECT_FALSE(w.ended(30600));
+    property_set(kState, "awake");
+    EXPECT_FALSE(w.ended(40000));
+    // The same between two looks: another "awake", not the one seen.
+    property_set(kState, "sleeping");
+    property_set(kState, "awake");
+    EXPECT_FALSE(w.ended(40300));
+    EXPECT_TRUE(w.ended(40600));
+}
+
+// The screen timeout: the home is in its loop before the session holds the device.
+TEST_F(PowerTest, TheSleepLoopEndsWhenAHoldThatBeganLaterIsOver) {
+    nanolinux::sessionkeys::SleepWatch w("sys.thimsy.power.state", "sys.thimsy.power.held");
+    w.begin();
+    EXPECT_FALSE(w.ended(1000));
+    property_set("sys.thimsy.power.held", "1");
+    property_set("sys.thimsy.power.state", "sleeping");
+    EXPECT_FALSE(w.ended(1300));
+    property_set("sys.thimsy.power.held", "0");
+    EXPECT_TRUE(w.ended(1600));
+    w.begin();   // the next one starts anew
+    EXPECT_FALSE(w.ended(1900));
 }

@@ -62,8 +62,9 @@ class SleepTestTool(unittest.TestCase):
         p = self.root / path
         return p.read_text(encoding="utf-8") if p.exists() else ""
 
-    def run_tool(self, *args):
+    def run_tool(self, *args, extra=None):
         env = dict(os.environ, THIMSY_ROOT=self.root.as_posix(), THIMSY_SLEEP_TEST_PAUSE="0")
+        env.update(extra or {})
         env["PATH"] = str(self.bin) + os.pathsep + env["PATH"]
         return subprocess.run([SH, str(TOOL), *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, timeout=120)
@@ -113,6 +114,28 @@ class SleepTestTool(unittest.TestCase):
         self.assertTrue(fed.startswith("."), fed)
         self.assertTrue(fed.endswith("V"), fed)
 
+    def test_a_stopped_test_leaves_the_device_healthy(self):
+        # Killed half way: the watchdog closed with its V (else the SoC restarts the device), Wi-Fi back.
+        self.stub("sleep", 'kill -TERM "$PPID"')
+        env = {"THIMSY_SLEEP_TEST_PAUSE": "1"}
+        r = self.run_tool("-f", "-n", "2", "freezer", extra=env)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("done", self.steps()[-1])
+        self.assertTrue(self.read("dev/watchdog0").endswith("V"))
+        self.assertEqual(self.read("sys/power/pm_test"), "none\n")
+        self.assertEqual(self.read("proc/sys/kernel/panic"), "5\n")
+        self.assertIn("D30net start", self.read("calls"))
+
+    def test_not_over_a_running_game(self):
+        # A hang ends with the power cut: what the game has not saved would be lost.
+        self.write("run/thimsy/props/sys.thimsy.game.pid", "4242")
+        r = self.run_tool("-f", "-n", "1", "freezer")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("a game is running", r.stderr)
+        self.assertEqual(self.read("sys/power/state"), "freeze mem\n")
+        self.write("run/thimsy/props/sys.thimsy.game.pid", "")
+        self.assertEqual(self.run_tool("-f", "-n", "1", "freezer").returncode, 0)
+
     def test_no_alarm_no_sleep(self):
         # Without an RTC alarm nothing would end a real sleep.
         shutil.rmtree(str(self.root / "sys/class/rtc"))
@@ -129,7 +152,7 @@ class SleepTestTool(unittest.TestCase):
         self.assertIn("RESULT: it stopped in: devices 2/3.", self.run_tool("report").stdout)
 
     def test_a_wrong_word_starts_nothing(self):
-        for args in (("core",), ("-n", "0"), ("-n", "x"), ("-z",)):
+        for args in (("core",), ("-n", "0"), ("-n", "x"), ("-s", "5"), ("-z",)):
             with self.subTest(args=args):
                 self.assertEqual(self.run_tool("-f", *args).returncode, 2)
         self.assertEqual(self.read("sys/power/state"), "freeze mem\n")

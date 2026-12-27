@@ -21,12 +21,13 @@
 // and every reason are gone.
 //
 // The sleep without a suspend (device.json's power.mem_sleep "none"): for a board that has not been
-// seen to wake from a suspend. Everything the sleep does happens (the game frozen, the shares, the
-// radios and the screen off, the module steps, sync), and in place of the hook's sleep-pre, mem_sleep
-// and the suspend the hook caps the clocks (perf-powersave, where it offers it). The session then
-// waits in its loop as in a doze, until Power, the lid or a module wakes it; the wake is the whole
+// seen to wake from a suspend. Everything the sleep does happens, the screen going off first (the
+// game frozen, the shares, the radios, the module steps, sync), and in place of the hook's sleep-pre,
+// mem_sleep and the suspend the hook caps the clocks (perf-powersave, where it offers it). The session
+// then waits in its loop as in a doze, until Power, the lid or a module wakes it; the wake is the whole
 // wake, and Perf's own step puts the user's clocks back. It draws more than a suspend, but the kernel
-// never leaves the programs that light the screen again.
+// never leaves the programs that light the screen again. Nano runs on too: sys.thimsy.power.held is
+// "1" meanwhile, and Nano takes no input and draws nothing (NanoPlatform.h, Power::heldDark).
 //
 // Module steps (core/Module.h): a session module adds a step before the suspend (PreSuspend) or
 // after the wake (PostWake) at a rank. Every built-in step has a rank (sleeprank below); a module

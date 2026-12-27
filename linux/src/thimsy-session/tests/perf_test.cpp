@@ -228,6 +228,26 @@ TEST_F(PerfTest, FixedModeRunsFixedperfThenTheModeAgain) {
     EXPECT_EQ(key(perf::kActionKey), "perf-max");
 }
 
+// Close Game in Nano's menu ends the menu with the game, so nobody lets the fixed mode go (CU-ARCD-SLEEP-9).
+TEST_F(PerfTest, TheFixedModeEndsWithTheProgram) {
+    menuShown();
+    start();
+    finishAll();
+    rig.setKey(perf::kGamePidKey, "4711");
+    rig.setKey(perf::kGameDrawnKey, "retroarch");
+    finishAll();
+    EXPECT_EQ(rig.ask("perf:fixed-on"), "ok");
+    finishAll();
+    rig.setKey(perf::kGamePidKey, "");
+    finishAll();
+    EXPECT_EQ(key(perf::kFixedKey), "");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    const std::vector<std::string> ran = actions(rig.svc);
+    ASSERT_GE(ran.size(), 2u);
+    EXPECT_EQ(ran[ran.size() - 2], "fixedperf-off");
+    EXPECT_EQ(ran.back(), "perf-stock");
+}
+
 TEST_F(PerfTest, BatterySaverOverridesTheModeAndGivesItBack) {
     menuShown();
     start();

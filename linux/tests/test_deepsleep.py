@@ -205,14 +205,14 @@ class BuildSettingsTest(unittest.TestCase):
         self.assertIn("echo deep >", sleep_pre)
         self.assertIn("/sys/power/mem_sleep", sleep_pre)
 
-    def test_the_arcs_do_not_suspend_until_a_suspend_is_seen_to_wake_them(self):
-        # The first ARC-D did not come back from deep, nor every time from s2idle (CU-ARCD-SLEEP-1). The
-        # session then sleeps without a suspend (sleep_plan_test.cpp, NoneTurnsEverythingOffWithoutASuspend)
-        # and caps the clocks with the hook's profile, which has to be there.
+    def test_the_arcs_sleep_in_s2idle_until_deep_is_seen_to_wake_them(self):
+        # The first ARC-D wakes from s2idle with kernel patch 0107 (CU-ARCD-SLEEP-1 and 2). "none", for a
+        # device that no suspend wakes (sleep_plan_test.cpp, NoneTurnsEverythingOffWithoutASuspend), caps
+        # the clocks with the hook's profile, which has to be there.
         self.assertIn("perf-powersave", HOOK.read_text(encoding="utf-8").split("# thimsy-hook-actions:")[1].split("\n")[0])
         for dev in ("anbernic-rg-arc-d", "anbernic-rg-arc-s"):
             doc = json.loads((LINUX / "board/rk3566/devices" / (dev + ".json")).read_text(encoding="utf-8"))
-            self.assertEqual(doc["power"].get("mem_sleep"), "none", dev)
+            self.assertEqual(doc["power"].get("mem_sleep"), "s2idle", dev)
 
 
 if __name__ == "__main__":

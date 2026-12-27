@@ -174,7 +174,10 @@ SleepPlan planScreenOff(const SleepContext& ctx) {
             if (!ctx.hookSavesPower) continue;
             s.value = "perf-powersave";
         }
-        held.push_back(std::move(s));
+        // Right after the power state. Before a suspend the screen waits for Wi-Fi to stop, about 2 s; a
+        // second, impatient tap in that time would wake a device that hears every tap.
+        const bool off = s.kind == StepKind::BacklightOff && !held.empty();
+        held.insert(off ? held.begin() + 1 : held.end(), std::move(s));
     }
     p.sleep = std::move(held);
     return p;

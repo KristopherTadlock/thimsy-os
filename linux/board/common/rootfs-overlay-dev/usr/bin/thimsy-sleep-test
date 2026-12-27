@@ -42,13 +42,19 @@ put() {	# FILE VALUE: false when the kernel has no such file or refuses the valu
 
 # set_for_the_test FILE VALUE: put back by restore.
 set_for_the_test() {
-	[ -r "$1" ] && read -r _old < "$1" || return 0
+	# Not "read": it takes one byte at a time, and a file of /proc/sys gives only its first.
+	[ -r "$1" ] && _old=$(cat "$1") || return 0
 	put "$1" "$2" && RESTORE="$1 $_old
 $RESTORE"
 }
 
 restore() {
 	put "$P/pm_test" none
+	if [ -n "$DOG" ]; then
+		printf V >&9	# the magic close: without it the SoC restarts a healthy device
+		exec 9>&-
+		DOG=
+	fi
 	while read -r _f _v; do
 		[ -z "$_f" ] || put "$_f" "$_v"
 	done <<EOF
@@ -60,6 +66,11 @@ EOF
 	done
 	UNBOUND=
 	put "$R/sys/class/rtc/rtc0/wakealarm" 0
+	if [ -n "$RADIOS_OFF" ]; then	# after the USB hosts
+		RADIOS_OFF=
+		"$R/etc/init.d/deferred/D30net" start > /dev/null 2>&1
+		bluetoothctl power on > /dev/null 2>&1
+	fi
 }
 
 pet() {	# the SoC's watchdog: opened by run, on descriptor 9
@@ -106,7 +117,7 @@ one() {	# PART ROUND
 }
 
 run() {
-	RESTORE= UNBOUND= DOG= REFUSED=0
+	RESTORE= UNBOUND= DOG= RADIOS_OFF= REFUSED=0
 	trap restore EXIT
 	trap 'exit 1' INT TERM HUP
 	_rel=
@@ -114,6 +125,7 @@ run() {
 	say "start: $PARTS, $ROUNDS rounds, $SECS s, kernel $_rel, options:$OPTS"
 	if [ "$RADIOS" = 0 ]; then
 		say "Wi-Fi and Bluetooth off"
+		RADIOS_OFF=1
 		"$R/etc/init.d/deferred/D30net" stop > /dev/null 2>&1
 		bluetoothctl power off > /dev/null 2>&1
 	fi
@@ -143,15 +155,7 @@ run() {
 			n=$((n + 1))
 		done
 	done
-	if [ -n "$DOG" ]; then
-		printf V >&9	# the magic close: the kernel looks after it again
-		exec 9>&-
-	fi
 	restore
-	if [ "$RADIOS" = 0 ]; then
-		"$R/etc/init.d/deferred/D30net" start > /dev/null 2>&1
-		bluetoothctl power on > /dev/null 2>&1
-	fi
 	say "done: every round came back, $REFUSED refused"
 }
 
@@ -191,6 +195,8 @@ for v in "$ROUNDS" "$SECS"; do
 	'' | *[!0-9]* | 0) usage ;;
 	esac
 done
+# An alarm that rings before the device is down would not wake it.
+[ "$SECS" -ge 10 ] || { echo "thimsy-sleep-test: -s needs 10 seconds or more" >&2; exit 2; }
 [ "${1:-}" != report ] || { report; exit; }
 PARTS=${*:-freezer devices platform s2idle}
 for part in $PARTS; do
@@ -200,6 +206,10 @@ for part in $PARTS; do
 	esac
 done
 [ -w "$P/state" ] || { echo "thimsy-sleep-test: run it as root, on a device that can suspend" >&2; exit 1; }
+# A device that hangs here is cut off: nothing may be unsaved.
+_game=
+[ -r "$R/run/thimsy/props/sys.thimsy.game.pid" ] && read -r _game < "$R/run/thimsy/props/sys.thimsy.game.pid"
+[ -z "$_game" ] || { echo "thimsy-sleep-test: a game is running: save, close it and try again" >&2; exit 1; }
 [ -d "$DIR" ] || { echo "thimsy-sleep-test: no $DIR (a development image's)" >&2; exit 1; }
 if [ "$FG" = 1 ]; then
 	run

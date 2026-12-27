@@ -7,7 +7,8 @@
 //
 //   perf:stock|max|powersave   the user's mode: the hook's perf-<mode>, and the mode is kept
 //   perf:fixed-on|off          a game's fixed performance mode (sys.gammaos.nano.fixedperf, G9-13):
-//                              fixedperf-on; off runs fixedperf-off, then the kept mode again
+//                              fixedperf-on; off runs fixedperf-off, then the kept mode again. It ends
+//                              with the program too: the menu that asked for it may be gone by then
 //
 // While Battery Saver is on (persist.thimsy.power.saver=1, Android's global low_power through
 // SEAM-SYS's alias) the hook runs perf-powersave whatever the mode, and the mode comes back when it

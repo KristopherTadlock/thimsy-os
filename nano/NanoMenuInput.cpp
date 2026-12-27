@@ -1390,7 +1390,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
     // PowerManager.goToSleep dozes (display off via the framework) but the SoC stays
     // up and the decode/AAudio threads keep running. Without engaging the framework
     // the lights HAL re-asserts the backlight and the panel never actually turns off.
-    bool pmSleep = property_get_bool("sys.boot_completed", false);
+    bool pmSleep = alreadyAsleep || property_get_bool("sys.boot_completed", false);
     if (keepAudio) {
         int wl = open("/sys/power/wake_lock", O_WRONLY | O_CLOEXEC);
         ssize_t n = (wl >= 0) ? write(wl, "nano_music", 10) : -1;
@@ -1496,6 +1496,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
         for (int dfd : mInputFds) {
             while (read(dfd, &d, sizeof(d)) == sizeof(d)) { ssReleaseTaken(d); nanotrig::observe(dfd, d); }
         }
+        navRelease(NavDir::None);   // a direction held at the tap: its release is read, and dropped, here
     }
     while (asleep) {
         // Block on the input fds so the CPU can idle / suspend (a busy poll
@@ -1622,7 +1623,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
                 if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
                 ALOGI("NanoMenu: music finished -> releasing wakelock, system sleep");
                 keepAudio = false;
-                pmSleep = property_get_bool("sys.boot_completed", false);
+                pmSleep = alreadyAsleep || property_get_bool("sys.boot_completed", false);
                 if (pmSleep) {
                     if (!alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
                     releaseBtLpm();

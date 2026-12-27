@@ -116,9 +116,9 @@ TEST(SleepPlan, NoneTurnsEverythingOffWithoutASuspend) {
     SleepPlan p = planScreenOff(c);
     std::vector<std::string> want = {
         "set sys.thimsy.power.state=sleeping",
+        "backlight off",   // before Wi-Fi's 2 s: a second tap would wake it again
         "signal group 1234 STOP",
         "script D30net stop",
-        "backlight off",
         "sync",
         "hook perf-powersave",
     };

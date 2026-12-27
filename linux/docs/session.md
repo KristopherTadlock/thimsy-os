@@ -161,6 +161,7 @@ listed under System modules.
 | `sys.thimsy.hud.volume.n`, `sys.thimsy.hud.brightness.n` | session | Each kind's step count, written just after its level at every step (parity-08). A step at a limit (Volume Up at 100) rewrites the same level, which the store does not count as a change in another process; the count does, so Nano's bar shows on every press, as Android's does. It goes on from the key's value when the session starts again in the same boot. |
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each 0.5 s power-key hold while Nano or a game is in front: at the home Nano shows Quick Menu > Power; over a game the overlay toggles the Quick Menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
+| `sys.thimsy.power.held` | session | `1` while the device sleeps without a suspend (`device.json`'s `power.mem_sleep` `none`; Sleep, below), `0` once it wakes. Nano reads it: it takes no input and draws nothing meanwhile. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. With Multi-Volume on, the level an output without its own starts from. |
 | `persist.thimsy.audio.volume.speaker`, `.headphones`, `.hdmi`, `.a2dp` | session (AUDIO-BT) | While Multi-Volume (`persist.gammaos.audio.multivolume`) is on, each output's own level, saved as the shared one is, and brought back when that output plays again (Volume per output, below). |
 | `persist.gammaos.nano.volume`, `persist.gammaos.nano.volmax` | session | The index and range Nano's volume bar reads (Android's PhoneWindowManager publishes them): the level / 5, out of 20. Written at start and 1 s after the volume keys rest, when they change (Y-2b). |
@@ -571,20 +572,34 @@ is before them. The family hook is run as `sh /usr/share/thimsy/family/<family>/
 hook or script that is stuck in the kernel, and so survives its SIGKILL, is given up on after 1 s
 more (`io/Proc.h`'s `waitChild`), so it cannot keep the screen dark.
 
-**A sleep without a suspend: `"mem_sleep": "none"`, the ARC-D and ARC-S (CU-ARCD-SLEEP-1).** The first
-ARC-D did not come back from its sleep in `deep`, nor from one of two in `s2idle`, which suspends the
-drivers too. Until a suspend is seen to wake it every time, its sleep runs all the steps above and the
-modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but
+**`s2idle` on the ARC-D and ARC-S.** Their `device.json` says `"mem_sleep": "s2idle"`: the first ARC-D
+wakes from it (kernel patch 0107, CU-ARCD-SLEEP-2), and `deep` (the RK3566's BL31 turning the rails off)
+has not been seen to wake one. The session writes the mode after the hook, whose `deep` it replaces.
+
+**A sleep without a suspend: `"mem_sleep": "none"` (CU-ARCD-SLEEP-1).** For a device that no suspend is
+seen to wake; none uses it now. Its sleep runs all the steps above and the modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but
 in place of `sleep-pre`, `mem_sleep` and `state` it runs the hook's `perf-powersave` where the hook
 offers it, and the session goes back to its loop. Power wakes it, by a tap or a long press, as do the
 lid, the charger (PlugWake) and Nano's home; the wake is the whole wake above, and the Perf module puts
-the user's clocks back. The press that asked for the sleep never wakes it, however late its release is
+the user's clocks back. The screen goes off first here, right after the power state: before a suspend
+it waits for Wi-Fi to stop, about 2 s, and a second tap in that time would wake a device that hears
+every tap. The press that asked for the sleep never wakes it, however late its release is
 read (`KeyMachine::noteScreenOff`), and for 1 s after the wake a second tap is not a sleep. The volume
 keys do nothing meanwhile, and padd drops a button pressed over the frozen game, which would otherwise
-read it at the wake. An empty battery powers off in order, as with the screen on. The scraper and a dock
+read it at the wake. Nano runs on too, so `sys.thimsy.power.held` is `1` meanwhile: the home stops in
+its own sleep loop on it (a button or a touch in a bag starts nothing, and nothing is drawn), and the
+overlay drops its input. An empty battery powers off in order, as with the screen on. The scraper and a dock
 hold a doze first (below); when that ends this sleep follows. A session started again while the key
 still says `sleeping` lights the screen at Nano's level, as the levels it would give back are lost.
 It draws more than a suspend: how much is not measured.
+
+**Nano's own sleep loop and the session (CU-ARCD-SLEEP-8), every device.** Nano's screen timeout blanks
+the panel, asks for `sleep` and waits in its loop for Power, the lid or a dock's button. Android's
+framework tells it of the wake by `sys.screen.state`; nothing writes that key on Linux, so there Nano
+does not wait for it (it was 8 s of a lit, black screen after each such sleep). It looks a few times a
+second instead whether the session has woken the device for something else, as a charger, and then
+leaves the loop: `sys.thimsy.power.held` back to `0`, or `sys.thimsy.power.state` changed since the loop
+began and `awake` on two looks 250 ms apart, so a wake that PlugWake keeps dark does not light it.
 
 **A development image keeps where a sleep stopped** (`io/SleepLog.h`; `ro.thimsy.build.type` `dev`):
 three lines in `/storage/.bootlog/sleep.txt`, each fsynced: `suspend:` with the state and
