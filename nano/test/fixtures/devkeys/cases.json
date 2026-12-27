@@ -88,6 +88,12 @@
     {"home": true, "hotkeys": true, "want": "home"},
     {"home": true, "hotkeys": false, "want": "home"}
   ],
+  "function_is_home": [
+    {"name": "Android's HOME key, a Back button too", "android_home": true, "back": true, "want": true},
+    {"name": "Android's HOME key alone", "android_home": true, "back": false, "want": true},
+    {"name": "a function button and a Back button: Back's hold goes home", "android_home": false, "back": true, "want": false},
+    {"name": "a single function button (RG ARC-D, RG ARC-S)", "android_home": false, "back": false, "want": true}
+  ],
   "button_map": [
     {"name": "bottom on the built-in pad, gammapad off", "setting": "FACE_SOUTH", "vendor": "484b", "product": "1101", "gammapad": false, "swap": false, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 96},
     {"name": "right on the built-in pad", "setting": "FACE_EAST", "vendor": "484b", "product": "1101", "gammapad": false, "swap": false, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 97},

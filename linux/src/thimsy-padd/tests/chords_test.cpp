@@ -929,6 +929,156 @@ TEST_F(ChordsTest, TheEmergencyEndsTheCleanHold) {
     key(kPad, BTN_MODE, false, 10100);
 }
 
+// A device with a function button and no Back button (the ARC-D): held 3 s on its own it goes Home.
+class HoldHomeTest : public ChordsTest {
+ protected:
+    void SetUp() override {
+        ChordsTest::SetUp();
+        ChordConfig c = chords.config();
+        c.holdHome = true;
+        chords.setConfig(c);
+    }
+};
+
+TEST_F(HoldHomeTest, HeldThreeSecondsOverAGameItGoesHomeNotQuit) {
+    EXPECT_TRUE(key(kPad, BTN_MODE, true, 0));
+    EXPECT_EQ(chords.nextDeadlineNs(), 3000 * kMs);
+    tick(2999);
+    EXPECT_EQ(actions, Strings{});
+    tick(3000);
+    EXPECT_EQ(actions, Strings{"go-home"});   // no quit sent yet: the router's go-home quits the game
+    key(kPad, BTN_MODE, false, 3200);         // and its release opens no Quick Menu
+    EXPECT_EQ(actions, Strings{"go-home"});
+}
+
+TEST_F(HoldHomeTest, ATapIsStillTheQuickMenu) {
+    key(kPad, BTN_MODE, true, 0);
+    key(kPad, BTN_MODE, false, 200);
+    key(kPad, BTN_MODE, true, 1000);
+    key(kPad, BTN_MODE, false, 3900);   // 2.9 s: short of the hold
+    EXPECT_EQ(actions, (Strings{"summon 1 -1", "summon 1 -1"}));
+}
+
+TEST_F(HoldHomeTest, WhateverTheHotkeySettingsSay) {
+    for (const bool hotkeys : {false, true}) {
+        for (const bool quitHold : {false, true}) {
+            actions.clear();
+            ChordConfig c = chords.config();
+            c.hotkeysEnabled = hotkeys;
+            c.quitHold = quitHold;
+            chords.setConfig(c);
+            key(kPad, BTN_MODE, true, 0);
+            tick(3000);
+            key(kPad, BTN_MODE, false, 3100);
+            EXPECT_EQ(actions, Strings{"go-home"}) << hotkeys << quitHold;
+        }
+    }
+}
+
+TEST_F(HoldHomeTest, WithTheMenuShownTooAndWithNoGameBehindIt) {
+    chords.setMenuShown(true);
+    key(kPad, BTN_MODE, true, 0);
+    tick(3000);
+    key(kPad, BTN_MODE, false, 3100);
+    EXPECT_EQ(actions, Strings{"go-home"});
+    actions.clear();
+    chords.setGameRunning(false);   // an overlay that crashed left the pad with the menu
+    key(kPad, BTN_MODE, true, 5000);
+    tick(8000);
+    key(kPad, BTN_MODE, false, 8100);
+    EXPECT_EQ(actions, Strings{"go-home"});
+    actions.clear();
+    chords.setMenuShown(false);     // the home: Nano's own button there
+    EXPECT_FALSE(key(kPad, BTN_MODE, true, 9000));
+    tick(20000);
+    EXPECT_EQ(actions, Strings{});
+}
+
+TEST_F(HoldHomeTest, AChordNeverGoesHome) {
+    const struct {
+        uint16_t key;
+        const char* want;
+    } cases[] = {{BTN_START, "summon 2 -1"}, {BTN_SELECT, "shader -1"}, {BTN_TR, "hotkey save_state -1"},
+                 {BTN_SOUTH, "summon 3 -1"}, {BTN_NORTH, ""}};
+    for (const bool shown : {false, true}) {
+        chords.setMenuShown(shown);
+        for (const auto& c : cases) {
+            actions.clear();
+            key(kPad, BTN_MODE, true, 0);
+            key(kPad, c.key, true, 2900);
+            tick(3500);
+            key(kPad, c.key, false, 3600);
+            tick(9000);
+            key(kPad, BTN_MODE, false, 9100);
+            Strings want;
+            if (*c.want && !(shown && c.key == BTN_TR)) want.push_back(c.want);
+            EXPECT_EQ(actions, want) << c.key << (shown ? " shown" : "");
+        }
+    }
+    // Held with another button already down (a grip on the shoulder): not a hold on its own.
+    chords.setMenuShown(false);
+    actions.clear();
+    key(kPad, BTN_NORTH, true, 10000);
+    key(kPad, BTN_MODE, true, 10100);
+    tick(14000);
+    key(kPad, BTN_MODE, false, 14100);
+    key(kPad, BTN_NORTH, false, 14200);
+    EXPECT_EQ(actions, Strings{});
+}
+
+TEST_F(HoldHomeTest, VolumeAsBrightnessIsAChordToo) {
+    key(kPad, BTN_MODE, true, 0);
+    ChordConfig c = chords.config();
+    c.fnUsed = "7";
+    chords.setConfig(c);
+    tick(3500);
+    key(kPad, BTN_MODE, false, 3600);
+    EXPECT_EQ(actions, Strings{});
+}
+
+// thimsy-rescue's CPU menu coming up at 2 s over a stuck overlay, or any menu: the hold was the way there.
+TEST_F(HoldHomeTest, AMenuOpeningUnderTheHoldCancelsIt) {
+    key(kPad, BTN_MODE, true, 0);
+    tick(2000);
+    chords.setMenuShown(true);
+    tick(3500);
+    key(kPad, BTN_MODE, false, 3600);
+    EXPECT_EQ(actions, Strings{});
+}
+
+TEST_F(HoldHomeTest, TheEmergencyIsStillTheWayOut) {
+    key(kPad, BTN_MODE, true, 0);
+    tick(3000);
+    chords.setMenuShown(true);   // the router's raise, which nothing answers
+    EXPECT_EQ(chords.nextDeadlineNs(), 10000 * kMs);
+    tick(10000);
+    EXPECT_EQ(actions, (Strings{"go-home", "emergency -1"}));
+}
+
+TEST_F(HoldHomeTest, AGameEndingOrThePadGoingEndsTheHold) {
+    key(kPad, BTN_MODE, true, 0);
+    chords.setGameRunning(false);
+    chords.setGameRunning(true);
+    tick(3500);
+    key(kPad, BTN_MODE, false, 3600);
+    EXPECT_EQ(actions, Strings{});
+    key(kPad, BTN_MODE, true, 5000);
+    chords.controllerGone(kPad);
+    tick(9000);
+    EXPECT_EQ(actions, Strings{});
+}
+
+// Toolbox's switch cannot give the only way to the menus and Home to the game.
+TEST(ChordConfig, ALoneFunctionButtonStaysTheSystems) {
+    const auto off = [](const std::string& k) {
+        return k == "persist.gammaos.nano.mode_quick_settings" ? std::string("0") : std::string();
+    };
+    EXPECT_TRUE(chordConfigFrom(off, BTN_MODE, true).holdHome);
+    EXPECT_TRUE(chordConfigFrom(off, BTN_MODE, true).fnToSystem);
+    EXPECT_FALSE(chordConfigFrom(off, BTN_MODE, true, KEY_BACK).fnToSystem);
+    EXPECT_FALSE(chordConfigFrom(off, -1, true).holdHome);   // no function button at all
+}
+
 // Back (P-31, HOTKEYS.md "Back acts when it is let go") on a device that declares it: KEY_BACK on
 // the built-in pad, next to its function button.
 class BackTest : public ChordsTest {

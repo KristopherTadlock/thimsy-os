@@ -19,15 +19,16 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   button, and a phys starting `thimsy-padd/`, so Nano's `NanoAbxy` reads each pad by its print.
 - **The hotkey layer** while a game runs (the stage's `sys.thimsy.stage.pid`, or with no stage the
   session's `sys.thimsy.game.pid`) or the menu is shown: the function button (`pad.hotkey.button`,
-  or `BTN_MODE` on any of player 1's pads), chords across them, the hotkey combo, the 3 s hold to quit and the 10 s
-  emergency. Summons are written to Android's `sys.gammaos.nano.qs_summon`, `show_overlay` and
+  or `BTN_MODE` on any of player 1's pads), chords across them, the hotkey combo, the 3 s hold to quit (on a
+  device with no Back button the hold goes Home instead, as Back's does: `go_home`, the overlay up, the
+  game's quit) and the 10 s emergency. Summons are written to Android's `sys.gammaos.nano.qs_summon`, `show_overlay` and
   `bmap_dev` and sent on the tap; with no Nano menu over the game (`sys.thimsy.overlay.path` unset
   or `none`) the tap runs the profile's `menu` action instead. Function + Select flips the global shader
   (`persist.gammaos.shader.enable`, on a worker thread). The function button's state goes to
   `sys.thimsy.padd.fn` for the session's function + Volume, and a clean hold of it (on its own
   over a game with a Nano menu over it) to `sys.thimsy.padd.fn_hold`, its CLOCK_MONOTONIC start,
   for thimsy-rescue's 2 s no-summon take-over (CU-W40-D13-4). Toolbox's "%s Button Opens Quick Menu"
-  off gives the button to games. Back (`pad.hotkey.back`) acts on release, and doubles as the
+  off gives the button to games, except where there is no Back button. Back (`pad.hotkey.back`) acts on release, and doubles as the
   function button on devices with none (`pad.hotkey.fallback`). PADD-CHORDS
   (`docs/linux/DECISIONS.md`).
 - **The two-finger tap over a game** (W40-D3d, `docs/linux/DECISIONS.md` CU-W40-D3-7): while

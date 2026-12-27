@@ -8858,6 +8858,119 @@ index 00000000000..e4da78617d8
 +    EXPECT_EQ(padxform::intValue("", -1), -1);
 +    EXPECT_EQ(padxform::calAxisKey(3), std::string(padxform::kCalAxisPrefix) + "3");
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPageLock_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPageLock_test.cpp
+new file mode 100644
+index 00000000000..539aa76bb2b
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPageLock_test.cpp
+@@ -0,0 +1,107 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoPageLock.h: the home's start-up page lock on its own thread. No page is locked here; the calls
++// are the tests' own.
++#include <gtest/gtest.h>
++
++#include <errno.h>
++#include <pthread.h>
++#include <sched.h>
++
++#include <chrono>
++#include <condition_variable>
++#include <functional>
++#include <mutex>
++#include <thread>
++
++#include "NanoPageLock.h"
++
++namespace {
++
++// The process's lock, with a gate to hold the thread inside it.
++struct Kernel {
++    std::mutex mu;
++    std::condition_variable cv;
++    bool hold = false, inLock = false, locked = false;
++    int rc = 0, waitedMs = -1, policy = -1, doneErr = -1;
++    int dones = 0;
++    pthread_t locker = {};
++
++    nanopagelock::Calls calls() {
++        nanopagelock::Calls c;
++        c.wait = [this](int ms) {
++            std::lock_guard<std::mutex> l(mu);
++            waitedMs = ms;
++        };
++        c.lock = [this] {
++            std::unique_lock<std::mutex> l(mu);
++            sched_param sp = {};
++            pthread_getschedparam(pthread_self(), &policy, &sp);
++            locker = pthread_self();
++            inLock = true;
++            cv.notify_all();
++            cv.wait(l, [this] { return !hold; });
++            locked = rc == 0;
++            if (rc != 0) errno = EPERM;
++            return rc;
++        };
++        return c;
++    }
++    std::function<void(int, long)> done() {
++        return [this](int err, long) {
++            std::lock_guard<std::mutex> l(mu);
++            doneErr = err;
++            dones++;
++            cv.notify_all();
++        };
++    }
++    bool until(const std::function<bool()>& f) {
++        std::unique_lock<std::mutex> l(mu);
++        return cv.wait_for(l, std::chrono::seconds(10), f);
++    }
++};
++
++}  // namespace
++
++// The RG ARC-D's 1.4 s between "entering main loop" and the menu: the render thread is not held.
++TEST(NanoPageLock, TheCallerDoesNotWaitForTheLock) {
++    static Kernel k;   // static: the detached thread may still be returning when the test ends
++    k.hold = true;
++    ASSERT_TRUE(nanopagelock::lockLater(nanopagelock::kAfterMenuMs, k.done(), k.calls()));
++    ASSERT_TRUE(k.until([] { return k.inLock; }));   // here while the lock is held up
++    {
++        std::lock_guard<std::mutex> l(k.mu);
++        EXPECT_EQ(k.waitedMs, nanopagelock::kAfterMenuMs);   // after the menu's first pictures
++        EXPECT_EQ(k.dones, 0);
++        EXPECT_FALSE(pthread_equal(k.locker, pthread_self()));
++        EXPECT_EQ(k.policy, SCHED_OTHER);
++        k.hold = false;
++        k.cv.notify_all();
++    }
++    ASSERT_TRUE(k.until([] { return k.dones == 1; }));
++    EXPECT_TRUE(k.locked);
++    EXPECT_EQ(k.doneErr, 0);
++}
++
++TEST(NanoPageLock, ARefusedLockIsReported) {
++    static Kernel k;
++    k.rc = -1;
++    ASSERT_TRUE(nanopagelock::lockLater(0, k.done(), k.calls()));
++    ASSERT_TRUE(k.until([] { return k.dones == 1; }));
++    EXPECT_EQ(k.doneErr, EPERM);
++    EXPECT_FALSE(k.locked);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp
 new file mode 100644
 index 00000000000..6f8f55bd514
@@ -23927,6 +24040,182 @@ index 00000000000..1d3e250f754
 +    (void)nanoUtf8Capitalize(s);
 +  }
 +  EXPECT_EQ(nanoUtf8Upper(std::string("a\0b", 3)), std::string("A\0B", 3));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiRadio_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiRadio_test.cpp
+new file mode 100644
+index 00000000000..3e711c2ec4e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiRadio_test.cpp
+@@ -0,0 +1,170 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The Wi-Fi radio just switched on and the scan the player asked for (NanoWifiRadio.h): the first
++// setup on the RG ARC-D scanned with the radio off and showed an empty "Wi-Fi is off" list.
++
++#include <gtest/gtest.h>
++
++#include <vector>
++
++#include "NanoWifiRadio.h"
++
++using namespace nanowifi;
++
++TEST(WifiRadio, ASwitchedRadioIsShownAsAskedUntilItsTimeIsUp) {
++    EXPECT_TRUE(radioShown(false, 1, 1000, 13000));    // still coming on: not "Wi-Fi is off"
++    EXPECT_TRUE(radioPending(1, 1000, 13000));
++    EXPECT_FALSE(radioShown(false, 1, 13000, 13000));  // it never came: the truth
++    EXPECT_FALSE(radioPending(1, 13000, 13000));
++    EXPECT_FALSE(radioShown(true, 0, 1000, 13000));    // the same for off
++}
++
++TEST(WifiRadio, NothingAskedShowsWhatIsReported) {
++    EXPECT_TRUE(radioShown(true, -1, 1000, 13000));
++    EXPECT_FALSE(radioShown(false, -1, 1000, 13000));
++    EXPECT_FALSE(radioPending(-1, 1000, 13000));
++}
++
++TEST(WifiRadio, TheScanPageWaitsForTheFirstNetworksOfARadioItTurnedOn) {
++    EXPECT_FALSE(scanPageDone(2500, 2500, true, 0, true));   // the empty list the player saw
++    EXPECT_FALSE(scanPageDone(9000, 2500, true, 0, true));
++    EXPECT_TRUE(scanPageDone(6000, 2500, true, 4, true));
++    EXPECT_FALSE(scanPageDone(1000, 2500, true, 4, true));   // never shorter than its dwell
++}
++
++TEST(WifiRadio, TheScanPageEndsWhenNothingComes) {
++    EXPECT_TRUE(scanPageDone(kScanPageMaxMs, 2500, true, 0, true));
++    EXPECT_TRUE(scanPageDone(2500, 2500, true, 0, false));   // the scan is over
++}
++
++TEST(WifiRadio, ARadioThatWasOnKeepsTheShortDwell) {
++    EXPECT_FALSE(scanPageDone(2499, 2500, false, 0, true));
++    EXPECT_TRUE(scanPageDone(2500, 2500, false, 0, true));
++}
++
++TEST(WifiRadio, AScanWithTheRadioOnRunsAsBefore) {
++    // A scan, 3 s, a look; then 30 looks 3 s apart with a scan at the first and every fifth after it.
++    ScanPlan p;
++    std::vector<int> scans;
++    int n = 0;
++    for (;; n++) {
++        const ScanPlan::Step s = p.next(true, false, 0);
++        if (s.done) break;
++        EXPECT_EQ(s.tenths, 30);
++        if (s.scan) scans.push_back(n);
++        ASSERT_LT(n, 100);
++    }
++    EXPECT_EQ(n, 31);
++    EXPECT_EQ(scans, (std::vector<int>{0, 1, 6, 11, 16, 21, 26}));
++}
++
++TEST(WifiRadio, NetworksEndTheScanAfterOneRound) {
++    ScanPlan p;
++    ScanPlan::Step s = p.next(true, false, 5);   // the last known list: a scan is still sent
++    EXPECT_FALSE(s.done);
++    EXPECT_TRUE(s.scan);
++    EXPECT_TRUE(p.next(true, false, 5).done);
++}
++
++TEST(WifiRadio, ARadioThatComesOnIsScannedAtOnce) {
++    ScanPlan p;
++    EXPECT_TRUE(p.next(false, true, 0).scan);   // lost on Linux: nothing runs yet
++    for (int i = 0; i < 4; i++) {
++        const ScanPlan::Step s = p.next(false, true, 0);
++        EXPECT_FALSE(s.done);
++        EXPECT_FALSE(s.scan);
++        EXPECT_EQ(s.tenths, 10);
++    }
++    ScanPlan::Step s = p.next(true, false, 0);
++    EXPECT_TRUE(s.scan);
++    EXPECT_EQ(s.tenths, 30);
++    EXPECT_TRUE(p.next(true, false, 0).scan);   // and once more 3 s later
++    EXPECT_TRUE(p.next(true, false, 3).done);
++}
++
++TEST(WifiRadio, SavedNetworksDoNotReplaceTheFirstScan) {
++    // The radio comes on and the list has saved networks at once: the air is still looked at.
++    ScanPlan p;
++    (void)p.next(false, true, 0);
++    ScanPlan::Step s = p.next(true, false, 2);
++    EXPECT_FALSE(s.done);
++    EXPECT_TRUE(s.scan);
++    EXPECT_TRUE(p.next(true, false, 2).done);
++}
++
++TEST(WifiRadio, SavedNetworksOfARadioStillOffDoNotEndTheScan) {
++    // Android's bridge may list the saved networks before the radio is on.
++    ScanPlan p;
++    (void)p.next(false, true, 2);
++    for (int i = 0; i < 3; i++) {
++        const ScanPlan::Step s = p.next(false, true, 2);
++        EXPECT_FALSE(s.done);
++        EXPECT_FALSE(s.scan);
++    }
++    EXPECT_TRUE(p.next(true, false, 2).scan);
++    EXPECT_TRUE(p.next(true, false, 2).done);
++    // The hold is over and the radio never came: the list stands as it is.
++    ScanPlan q;
++    (void)q.next(false, true, 2);
++    EXPECT_TRUE(q.next(false, false, 2).done);
++}
++
++namespace {
++
++// A connect's wait on a pretend clock: the radio comes on at ONAT, the hold ends at HOLD, a newer
++// attempt takes over at NEWER.
++struct Wait {
++    int now = 0;
++    bool waited;
++    Wait(int onAt, int hold, int newer) {
++        waited = waitForRadio([&] { return now < hold; }, [&] { return now >= onAt; },
++                              [&] { return now < newer; }, [&](int ms) { now += ms; });
++    }
++};
++constexpr int kNever = 1 << 30;
++
++}  // namespace
++
++TEST(WifiRadio, AConnectWaitsForARadioStillComingOn) {
++    // The setup, a network entered by hand with Wi-Fi off.
++    const Wait w(3000, (int)kRadioHoldMs, kNever);
++    EXPECT_TRUE(w.waited);
++    EXPECT_EQ(w.now, 3000);
++}
++
++TEST(WifiRadio, AConnectWithTheRadioOnDoesNotWait) {
++    EXPECT_FALSE(Wait(0, (int)kRadioHoldMs, kNever).waited);
++    EXPECT_FALSE(Wait(kNever, 0, kNever).waited);   // nobody switched it: no wait, the platform says why
++}
++
++TEST(WifiRadio, AConnectsWaitEnds) {
++    EXPECT_EQ(Wait(kNever, (int)kRadioHoldMs, kNever).now, kRadioHoldMs);   // no Wi-Fi adapter
++    EXPECT_EQ(Wait(kNever, (int)kRadioHoldMs, 2000).now, 2000);             // a newer attempt
++}
++
++TEST(WifiRadio, ARadioThatNeverComesEndsTheScan) {
++    ScanPlan p;
++    int n = 0;
++    while (!p.next(false, n < 12, 0).done) ASSERT_LT(++n, 100);
++    EXPECT_LE(n, 12 + 31);
++}
++
++TEST(WifiRadio, ARadioThatComesAndGoesEndsTheScan) {
++    ScanPlan p;
++    int n = 0;
++    while (!p.next(n % 2 == 1, false, 0).done) ASSERT_LT(++n, 200);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp
 new file mode 100644

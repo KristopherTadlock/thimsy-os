@@ -25,6 +25,7 @@
 #include "NanoMenu.h"
 #include "NanoAbxy.h"
 #include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
+#include "platform/seams/LaunchWatch.h"  // the launch that runs in front (Linux)
 
 #include <GLES2/gl2.h>
 #include <fcntl.h>
@@ -497,6 +498,9 @@ static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPla
     bmap::OverAppState s;
     s.fgPkg = fgPkg;
     bmap::launchStateFrom(prop, &s, readPathFile(kLaunchGameFile));
+    // Linux's launcher clears launch_app at the hand-off: the launch that runs is the app Nano launched, so
+    // the map shows its console and game.
+    if (s.launchApp.empty()) s.launchApp = nanoseam::launchwatch::runningPackage();
     if (fgPkg == "com.retroarch.aarch64") {
         const std::string history = raHistoryPath(places);
         bmap::ReaderEnv env;

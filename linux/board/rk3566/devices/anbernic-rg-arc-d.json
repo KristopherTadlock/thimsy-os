@@ -66,13 +66,13 @@
     "buttons": [
       {
         "source": "gpio-keys-control",
-        "code": "BTN_EAST",
+        "code": "BTN_SOUTH",
         "to": "BTN_SOUTH",
         "label": "B"
       },
       {
         "source": "gpio-keys-control",
-        "code": "BTN_SOUTH",
+        "code": "BTN_EAST",
         "to": "BTN_EAST",
         "label": "A"
       },
@@ -235,7 +235,8 @@
     },
     "wake_sources": [
       "rk805 pwrkey"
-    ]
+    ],
+    "mem_sleep": "s2idle"
   },
   "usb": {
     "gadget": {
@@ -265,8 +266,8 @@
     "/ram_mb": "plan 5.4 (ram_gb 2)",
     "/panel": "st7701 rg_arc_mode is 480x640 (ROCKNIX 0014's context) with width_mm 63 and height_mm 84; the dtsi sets rotation = <90>, from which the DRM panel-orientation property comes",
     "/touch": "size from rk3566-anbernic-rg-arc-d.dts (ROCKNIX 0025's context); the kernel applies touchscreen-swapped-x-y (0025) itself, so Thimsy rotates touch by panel.rotation only (guess); the evdev name is the goodix driver's default (guess)",
-    "/pad/buttons": "ROCKNIX's InputPlumber map (anbernic_arc): South and East swapped, Z and C as the stick clicks. ROCKNIX maps BTN_BACK to KEY_F1 and Select also to Guide; Thimsy maps the home key (adc-keys-home, ROCKNIX 0029) to BTN_MODE instead",
-    "/pad/labels": "printed labels from the dtsi's gpio-keys labels; the home key's 'F' follows InputPlumber's 'F Button' (guess)",
+    "/pad/buttons": "the kernel's own codes: the button printed A sends BTN_EAST and the one printed B BTN_SOUTH, so both pass through and land where a Nintendo-layout pad has them (P-10: printed A confirms). mainline's rk3566-anbernic-rg-arc.dtsi labels the two lines the other way round (button-a on GPIO3 C3), and the stock Android's device tree gives C2 BTN_SOUTH, its A, and C3 BTN_EAST, its B; ROCKNIX swaps them for an Xbox-style layout, which Thimsy copied until an RG ARC-D showed A and B crossed (CU-ARCD-2). Z and C as the stick clicks, as ROCKNIX. ROCKNIX maps BTN_BACK to KEY_F1 and Select also to Guide; Thimsy maps the home key (adc-keys-home, ROCKNIX 0029) to BTN_MODE instead",
+    "/pad/labels": "printed labels; the dtsi has A and B the other way round (see /pad/buttons); the home key's 'F' follows InputPlumber's 'F Button' (guess)",
     "/pad/hotkey": "guess: the home key (BTN_MODE) as hotkey; the quit combo is a placeholder for Nano's setting",
     "/audio": "card name from the dtsi (simple-audio-card,name); index and paths from ROCKNIX's RK3566 050-audio_path (ALSA_PRIMARY_CARD=1). Index 1, not 0: the dtsi includes rk3566-anbernic-rgxx3.dtsi, which turns on hdmi_sound, and the HDMI card usually registers first (board/rk3566/common/README.md). Phase 0 check: /proc/asound/cards on the unit (D20sound warns when card 1 is not rk817ext); unverified on mainline (plan open question 25). hdmi_card_index 0 is that HDMI card (the README's expected '0 [hdmisound]'), for External Display > Audio Output (W38-audio); hdmi_card is left out until Phase 0 reads its id, so the session checks only that card 0 exists",
     "/bluetooth": "the ARC-D's RTL8821CS (BUILD-14): Wi-Fi on SDIO (sdmmc2) and Bluetooth on uart1, both in mainline's rk3566-anbernic-rgxx3.dtsi at 7.3.5, which the ARC's dtsi includes (the node is \"realtek,rtl8821cs-bt\", taken by hci_uart's H5 driver with btrtl). Its card gets BlueZ, D-Bus and D35bluetooth (decision OA-15); the firmware (rtl_bt/rtl8821cs_fw.bin, rtl_bt/rtl8821cs_config.bin) is thimsy-firmware's. Unverified on a unit: hci0 appearing before D35bluetooth runs",

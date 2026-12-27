@@ -127,3 +127,22 @@ TEST_F(LinuxLaunchWatch, LiveFactsFollowTheSessionsGamePid) {
     ASSERT_EQ(property_set("sys.thimsy.game.pid", "12x"), 0);
     EXPECT_TRUE(watch::liveFacts("com.game").frontGone);
 }
+
+// The overlay's focus over a game (Close Game, the pause): nothing publishes fg_pkg on Linux, so the raise
+// asks for the launch the session runs.
+TEST_F(LinuxLaunchWatch, TheRunningPackageIsTheSessionsWhileItsGameLives) {
+    EXPECT_EQ(watch::runningPackage(), "");
+    ASSERT_EQ(property_set("sys.thimsy.game.definition", "retroarch"), 0);
+    ASSERT_EQ(property_set("sys.thimsy.game.package", "com.retroarch.aarch64"), 0);
+    EXPECT_EQ(watch::runningPackage(), "");   // written before the pid: not running yet
+    ASSERT_EQ(property_set("sys.thimsy.game.pid", std::to_string(getpid()).c_str()), 0);
+    EXPECT_EQ(watch::runningPackage(), "com.retroarch.aarch64");
+    ASSERT_EQ(property_set("sys.thimsy.game.package", "emu:prboom"), 0);   // an emulator with no package
+    EXPECT_EQ(watch::runningPackage(), "emu:prboom");
+    ASSERT_EQ(property_set("sys.thimsy.game.package", ""), 0);   // padd's fallback too
+    EXPECT_EQ(watch::runningPackage(), "retroarch");
+    for (const char* gone : {"999999", "12x", "1", ""}) {
+        ASSERT_EQ(property_set("sys.thimsy.game.pid", gone), 0);
+        EXPECT_EQ(watch::runningPackage(), "") << gone;
+    }
+}

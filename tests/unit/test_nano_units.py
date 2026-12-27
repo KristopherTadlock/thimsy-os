@@ -75,6 +75,7 @@ PROGRAMS = {
     "returnplace": ("NanoReturnPlace.h", None, "test/unit/NanoReturnPlace_test.cpp"),
     "searchhome": ("NanoSearchHome.h", None, "test/unit/NanoSearchHome_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
+    "wifiradio": ("NanoWifiRadio.h", None, "test/unit/NanoWifiRadio_test.cpp"),
     "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
     "rowfit": ("NanoRowFit.h", None, "test/unit/NanoRowFit_test.cpp"),
     "triggerkeys": ("NanoTriggerKeys.h", None, "test/unit/NanoTriggerKeys_test.cpp"),
@@ -1509,6 +1510,21 @@ class HostTests(util.TestCase):
                      "EveryFailureHasItsOwnWords", "APasswordAndroidWouldRefuseIsCaughtBeforeTheTry",
                      "WpaSupplicantEventsMapToTheSameCauses", "WirelessDebuggingNeedsANetworkToTurnOn"):
             self.assertIn("[       OK ] WifiResult." + name + "\n", proc.stdout)
+
+    def test_wifi_radio(self):
+        """The setup's Wi-Fi scan with the radio off (RG ARC-D, first start, 2026-12-26), all of
+        test/unit/NanoWifiRadio_test.cpp: what the screens show while the radio follows its switch, when the
+        scan page goes on, when the scan thread scans again, and how long a connect waits for the radio."""
+        proc = self.build_and_run("wifiradio")
+        for name in ("ASwitchedRadioIsShownAsAskedUntilItsTimeIsUp", "NothingAskedShowsWhatIsReported",
+                     "TheScanPageWaitsForTheFirstNetworksOfARadioItTurnedOn", "TheScanPageEndsWhenNothingComes",
+                     "ARadioThatWasOnKeepsTheShortDwell", "AScanWithTheRadioOnRunsAsBefore",
+                     "NetworksEndTheScanAfterOneRound", "ARadioThatComesOnIsScannedAtOnce",
+                     "SavedNetworksDoNotReplaceTheFirstScan", "SavedNetworksOfARadioStillOffDoNotEndTheScan",
+                     "AConnectWaitsForARadioStillComingOn", "AConnectWithTheRadioOnDoesNotWait",
+                     "AConnectsWaitEnds", "ARadioThatNeverComesEndsTheScan",
+                     "ARadioThatComesAndGoesEndsTheScan"):
+            self.assertIn("[       OK ] WifiRadio." + name + "\n", proc.stdout)
 
     def test_glyph_pack(self):
         """Item text (2026-12-10, hairlines around menu glyphs at 1440p): the glyph atlas arithmetic (NanoGlyphPack, a

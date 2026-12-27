@@ -50,13 +50,13 @@ caps event7 abs ABS_HAT0Y -1 1
 1000 event3 EV_KEY BTN_BACK 0
 1000 event3 EV_SYN SYN_REPORT 0
 # The Button Map Button (the bottom button) is matched by position, whatever ABXY Swap says: the
-# ARC's printed B (the kernel's BTN_EAST) is the bottom one.
+# ARC's printed B (the kernel's BTN_SOUTH) is the bottom one.
 1100 swap 1
 1200 event3 EV_KEY BTN_BACK 1
 1200 event3 EV_SYN SYN_REPORT 0
-1300 event2 EV_KEY BTN_EAST 1
+1300 event2 EV_KEY BTN_SOUTH 1
 1300 event2 EV_SYN SYN_REPORT 0
-1350 event2 EV_KEY BTN_EAST 0
+1350 event2 EV_KEY BTN_SOUTH 0
 1350 event2 EV_SYN SYN_REPORT 0
 1400 event3 EV_KEY BTN_BACK 0
 1400 event3 EV_SYN SYN_REPORT 0
@@ -69,9 +69,9 @@ caps event7 abs ABS_HAT0Y -1 1
 # Another key during the hold cancels it, and that key runs nothing.
 5000 event3 EV_KEY BTN_BACK 1
 5000 event3 EV_SYN SYN_REPORT 0
-5100 event2 EV_KEY BTN_SOUTH 1
+5100 event2 EV_KEY BTN_EAST 1
 5100 event2 EV_SYN SYN_REPORT 0
-5200 event2 EV_KEY BTN_SOUTH 0
+5200 event2 EV_KEY BTN_EAST 0
 5200 event2 EV_SYN SYN_REPORT 0
 9000 event3 EV_KEY BTN_BACK 0
 9000 event3 EV_SYN SYN_REPORT 0
@@ -108,12 +108,13 @@ caps event7 abs ABS_HAT0Y -1 1
 9700 event3 EV_SYN SYN_REPORT 0
 9800 event3 EV_KEY BTN_BACK 0
 9800 event3 EV_SYN SYN_REPORT 0
-9810 event2 EV_KEY BTN_SOUTH 1
+9810 event2 EV_KEY BTN_EAST 1
 9810 event2 EV_SYN SYN_REPORT 0
-9820 event2 EV_KEY BTN_SOUTH 0
+9820 event2 EV_KEY BTN_EAST 0
 9820 event2 EV_SYN SYN_REPORT 0
 9900 intercept 0
-# Menu shown, the function button held 10 s: the emergency, never a quit.
+# Menu shown, the function button held (no Back button here): Home at 3 s, asked again and given up
+# with nobody to answer, then the emergency at 10 s.
 9950 intercept 1
 10000 event3 EV_KEY BTN_BACK 1
 10000 event3 EV_SYN SYN_REPORT 0

@@ -656,6 +656,12 @@ class Boot {
     // only then).
     virtual bool savedSettingsLoaded() = 0;
 
+    // Render thread, once at start-up: true when the home locks its pages in memory (mlockall) before
+    // the menu's first frame, on the render thread, as nano-144 does (the firmware). False (Linux): on
+    // a thread of its own once the menu is up, since reading every mapped file in from a card held the
+    // menu back for 1.4 s (NanoPageLock.h). The overlay instance does not ask.
+    virtual bool locksPagesBeforeMenu() = 0;
+
     // Non-blocking, any thread: the system service Nano's sound output goes through is up
     // (bootSoundStart's thread waits for it before it opens the boot sound; the firmware's is
     // Android's AudioService, which unmutes the streams). A platform whose output needs no such

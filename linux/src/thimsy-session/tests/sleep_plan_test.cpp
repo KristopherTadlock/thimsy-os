@@ -47,8 +47,8 @@ TEST(SleepPlan, EverythingInOrder) {
     };
     EXPECT_EQ(lines(p.sleep), want);
     std::vector<std::string> wake = {
+        "backlight restore",   // before the hook, which may be slow
         "hook sleep-post",
-        "backlight restore",
         "signal group 1234 CONT",
         "script D30net start",
         "set sys.thimsy.power.state=awake",
@@ -80,6 +80,42 @@ TEST(SleepPlan, ChoosesTheModes) {
     EXPECT_EQ(chooseState("freeze mem disk"), "mem");
     EXPECT_EQ(chooseState("freeze"), "freeze");
     EXPECT_EQ(chooseState(""), "");
+}
+
+// The ARCs' device.json says s2idle (deep did not wake on the first unit). The family hook asks for
+// deep, so the session's own write comes after it and right before the suspend.
+TEST(SleepPlan, S2idleFromDeviceJsonIsTheLastWordOnMemSleep) {
+    SleepContext c = full();
+    c.preferredMemSleep = "s2idle";
+    const std::vector<std::string> l = lines(planSleep(c).sleep);
+    ASSERT_GE(l.size(), 3u);
+    EXPECT_EQ(l[l.size() - 3], "hook sleep-pre");
+    EXPECT_EQ(l[l.size() - 2], "write /sys/power/mem_sleep s2idle");
+    EXPECT_EQ(l[l.size() - 1], "suspend /sys/power/state mem");
+}
+
+TEST(SleepPlan, OnlyADevelopmentImageTakesTheTestMode) {
+    EXPECT_EQ(preferredMemSleep("s2idle", "deep", true), "deep");
+    EXPECT_EQ(preferredMemSleep("s2idle", "deep", false), "s2idle");
+    EXPECT_EQ(preferredMemSleep("s2idle", "", true), "s2idle");
+    EXPECT_EQ(preferredMemSleep("s2idle", "disk", true), "s2idle");   // no mode of ours
+    EXPECT_EQ(preferredMemSleep("", "", true), "");                   // deep, by chooseMemSleep
+}
+
+// PlugWake's check decides whether a wake stays dark, so it alone is before the backlight.
+TEST(SleepPlan, ADarkWakeIsDecidedBeforeTheBacklight) {
+    SleepContext c = full();
+    ModuleStep m;
+    m.phase = SleepPhase::PostWake;
+    m.rank = 150;
+    m.module = "PlugWake";
+    m.id = "plug-check";
+    c.moduleSteps = {m};
+    const std::vector<std::string> l = lines(planSleep(c).wake);
+    ASSERT_GE(l.size(), 3u);
+    EXPECT_EQ(l[0], "module PlugWake plug-check");
+    EXPECT_EQ(l[1], "backlight restore");
+    EXPECT_EQ(l[2], "hook sleep-post");
 }
 
 TEST(SleepPlan, AKernelWithoutSleepStatesGetsNoSuspendStep) {

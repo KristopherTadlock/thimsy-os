@@ -53,6 +53,10 @@ struct FocusInputs {
     // that does not run.
     bool fgGone = false;
     std::string leftPkg;      // sys.gammaos.nano.left_pkg: the app Nano left running behind its home
+    // The launch the platform itself runs in front (LaunchWatch's runningPackage): on Linux nothing
+    // publishes fg_pkg and one launch runs at a time. "" on Android. Not always a package name: a game
+    // whose emulator has none is "emu:<id>".
+    std::string runningPkg;
 };
 
 struct Focus {
@@ -108,6 +112,8 @@ inline bool leftBehind(const std::string& fgPkg, const std::string& leftPkg, boo
 // Rules, in order (PLAN.md section 2.0):
 //   1. the cold-boot home, or the overlay already up as the launcher: Nano's menus have focus;
 //   2. a native session: the native game;
+//   2b. the platform names the launch it runs (Linux): the game for a ROM launch, else an app. Before
+//      rule 3, whose package names it need not have;
 //   3. no focused package, or one of the system's: nothing;
 //   3b. a package that is not really there (task not in front, process gone) or one Nano left behind
 //      its home: nothing;
@@ -118,6 +124,11 @@ inline Focus resolve(const FocusInputs& in) {
     if (in.coldBootHome || in.nanoShownAsHome) return f;
     if (in.nativeSession) {
         f.kind = FocusKind::NativeGame;
+        return f;
+    }
+    if (!in.runningPkg.empty()) {
+        f.pkg = in.runningPkg;
+        f.kind = in.romLaunch ? FocusKind::Game : FocusKind::App;
         return f;
     }
     if (isSystemPkg(in.fgPkg)) return f;

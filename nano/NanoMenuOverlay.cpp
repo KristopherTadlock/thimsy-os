@@ -1296,7 +1296,10 @@ void NanoMenu::overlayFocusTick() {
         mRaiseFocusPidSeen = pid;
         gone = overlayFgGone();
     } else if (fg.empty()) {
-        gone = overlayFgPublished();
+        // Where nothing publishes fg_pkg (Linux), the platform's own facts say whether the launch still
+        // runs. Not while a switch to another launch is under way: the old game is meant to go then.
+        gone = overlayFgPublished() ||
+               (!mOverlayLaunchPending && nanoclose::focusGone(mRaiseFocus, closeLiveFacts()));
     } else {
         gone = android::base::GetProperty("sys.gammaos.gamepad.fg_prev_gone", "") == mRaiseFocus.pkg ||
                (mRaiseFocusPid > 1 && kill(mRaiseFocusPid, 0) != 0);
@@ -1412,6 +1415,9 @@ nanofocus::Focus NanoMenu::overlayResolveFocus(bool launcherRaise) {
     in.fgPkg = nanofocus::frontPkg(in.fgPkg, overlayFgPublished(),
                                    property_get_bool("sys.gammaos.nano.app_launched", false),
                                    android::base::GetProperty("sys.gammaos.nano.launch_app", ""));
+    // Linux has no fg_pkg, and its launcher clears launch_app at the hand-off: the launch the session runs.
+    // Without it the raise had no focus over a game: no Close Game, and the game not paused.
+    in.runningPkg = nanoseam::launchwatch::runningPackage();
     return nanofocus::resolve(in);
 }
 
@@ -1610,7 +1616,14 @@ void NanoMenu::overlayShow() {
         // Global Actions taking input for its own menu. nano reads evdev directly for
         // the XMB. No EVIOCGRAB (which fought PhoneWindowManager's power gesture).
         property_set("sys.gammaos.nano.drop_input", treat.dropInput ? "1" : "0");
-        if (treat.freeze &&
+        // Raised to go home (Linux, where thimsy-padd has already asked the stage to close the game): no
+        // hold, or the game could not save before the stage ends it. Android's raise holds as before.
+        bool goingHome = false;
+        if (!nanoseam::launchwatch::runningPackage().empty()) {
+            overlayReadGoHome();   // it can have come since this poll read it
+            goingHome = mGoHomePending;
+        }
+        if (treat.freeze && !goingHome &&
             overlaypause::raiseHolds(property_get_bool(overlaypause::kSettingKey, overlaypause::kSettingDefault),
                                      mOverlayWallpaper, kind, mRaiseFocus.kind))
             overlayGameHold(overlaypause::kReasonMenu, true);
@@ -2096,6 +2109,34 @@ void NanoMenu::overlayGoToLauncher() {
     mOverlayCloseKilling = true;
     property_set("sys.gammaos.nano.drop_input", "1");   // Nano owns the input
     mDisplayDirty = true;
+}
+
+// Thimsy: Back held 3 s (on Linux also the function button of a device with no Back) asks for Nano's
+// menu on top with nothing open on it (go_home, a number PhoneWindowManager or thimsy-padd raises;
+// home_ack answers it). Read by serial: a pointer read per tick, no lookup. The first sight only records
+// the serial, so a request left over from before this process started closes nothing.
+void NanoMenu::overlayReadGoHome() {
+    static const prop_info* sGhPi = nullptr;
+    static uint32_t sGhSer = 0;
+    static bool sGhLooked = false;
+    const bool firstLook = !sGhLooked;
+    sGhLooked = true;
+    if (!sGhPi) sGhPi = __system_property_find("sys.gammaos.nano.go_home");
+    if (!sGhPi) return;
+    const uint32_t ser = __system_property_serial(sGhPi);
+    if (ser == sGhSer) return;
+    sGhSer = ser;
+    char gh[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.gammaos.nano.go_home", gh, "");
+    if (firstLook || !gh[0]) return;
+    mGoHomeSeq = gh;
+    mGoHomePending = true;
+    mGoHomeCount.fetch_add(1);   // a launch worker still closing the old app starts nothing
+    mGoHomeStartMs = uptimeMillis();
+    // A launch the menu was waiting on is over: Nano stays up.
+    mOverlayLaunchPending = false;
+    mOverlayLaunchWatch = false;
+    mOverlayLaunchTarget.clear();
 }
 
 // The go_home request seen: with the layer up, close everything and answer; without it, the raise
@@ -3606,36 +3647,7 @@ void NanoMenu::overlayPoll() {
     }
     overlayOskPoll();
     overlayTouchOnlyReconcile();
-    // Thimsy: Back held 3 s asks for Nano's menu on top with nothing open on it (go_home, a number
-    // PhoneWindowManager raises; home_ack answers it). Read by serial: a pointer read per tick, no
-    // lookup. The first sight only records the serial, so a request left over from before this
-    // process started closes nothing.
-    {
-        static const prop_info* sGhPi = nullptr;
-        static uint32_t sGhSer = 0;
-        static bool sGhLooked = false;
-        const bool firstLook = !sGhLooked;
-        sGhLooked = true;
-        if (!sGhPi) sGhPi = __system_property_find("sys.gammaos.nano.go_home");
-        if (sGhPi) {
-            const uint32_t ser = __system_property_serial(sGhPi);
-            if (ser != sGhSer) {
-                sGhSer = ser;
-                char gh[PROPERTY_VALUE_MAX] = {};
-                property_get("sys.gammaos.nano.go_home", gh, "");
-                if (!firstLook && gh[0]) {
-                    mGoHomeSeq = gh;
-                    mGoHomePending = true;
-                    mGoHomeCount.fetch_add(1);   // a launch worker still closing the old app starts nothing
-                    mGoHomeStartMs = uptimeMillis();
-                    // A launch the menu was waiting on is over: Nano stays up.
-                    mOverlayLaunchPending = false;
-                    mOverlayLaunchWatch = false;
-                    mOverlayLaunchTarget.clear();
-                }
-            }
-        }
-    }
+    overlayReadGoHome();
     if (mGoHomePending) overlayGoHomeStep();
     if (mSwitchRefused.exchange(false)) {
         mOverlayLaunchPending = false;

@@ -112,6 +112,11 @@ constexpr const char kPidFile[] = "/run/thimsy/usb/umtprd.pid";
 constexpr const char kKeptFile[] = "/run/thimsy/usb/slots";
 constexpr const char kSlotRoot[] = "/run/thimsy/mtp";
 constexpr const char kQueueName[] = "/umtprd";       // umtprd's POSIX message queue
+// The queue holds 20 messages (umtprd 1.8.1, src/msgqueue.c; 128 bytes each, well under msgsize_max's
+// 8192), and the kernel lets a process that is not root ask for at most msg_max, 10 by default:
+// umtprd, as nano, got EINVAL and ended at once.
+constexpr const char kQueueMaxSysctl[] = "/proc/sys/fs/mqueue/msg_max";
+constexpr long long kQueueMessages = 20;
 // Buildroot's umtprd.mk installs it here [guess until the first image; the E2E's tool directory
 // stands in for it].
 constexpr const char kResponderPath[] = "/usr/sbin/umtprd";

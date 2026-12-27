@@ -67,6 +67,7 @@ THIMSY_FW_PATH_PARAM=/sys/module/firmware_class/parameters/path
 THIMSY_NTP_SERVERS="0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org"
 THIMSY_SOUND_WAIT_S=5
 THIMSY_BT_WAIT_S=5
+THIMSY_MODULES_WAIT_S=10
 THIMSY_EMMC_WAIT_CS=200
 THIMSY_EMMC_WAIT_POLLS=100000
 if [ -r "$R/etc/thimsy/init.conf" ]; then

@@ -32,6 +32,7 @@
 #include "core/GpuEnv.h"
 #include "core/InputNodes.h"
 #include "core/KeyMachine.h"
+#include "core/LaunchViews.h"
 #include "core/Module.h"
 #include "core/NanoJail.h"
 #include "core/NodePolicy.h"
@@ -49,6 +50,7 @@
 #include "io/Privileges.h"
 #include "io/Proc.h"
 #include "io/RunPaths.h"
+#include "io/SleepLog.h"
 #include "io/Sysfs.h"
 #include "modules/Launch.h"
 #include "thimsy/atomic_file.h"
@@ -427,6 +429,9 @@ class Session : public Services {
     // SIGKILL 3 s later. Asked at the home too (pgid 0), for the apps parked behind it. Returns how long
     // the shutdown waits, 0 with nothing to close.
     std::function<Ms(int pgid)> closeGame_;
+    // The marks of each sleep on the card, on a development image (io/SleepLog.h).
+    bool devImage_ = false;
+    SleepLog sleepLog_;
     // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
     int brightnessStep_ = kAndroidBrightnessStep;
     // A wake kept dark (PlugWake, Services::keepScreenOff): keepDark_ while the wake runs,
@@ -571,6 +576,7 @@ void Session::addProxyEnvironment(Env& env) {
 std::vector<std::string> Session::nanoEnvironment() {
     Env env;
     for (const std::string& kv : gpuEnv_) env.setEntry(kv);
+    for (const std::string& kv : nanoHomeEnvironment(opts_.root)) env.setEntry(kv);
     env.unset("ALSA_CARD");   // the session's choice, not the GPU pack's
     modules_.nanoEnvironment(env);
     const bool moduleCard = env.has("ALSA_CARD");
@@ -677,6 +683,8 @@ void Session::loadDeviceFacts() {
     }
     device_ = dj;
     memSleepPref_ = dj["power"]["mem_sleep"].asString("");
+    devImage_ = store_->get("ro.thimsy.build.type") == "dev";
+    sleepLog_.start(sysfs_, devImage_);
     audioCards_ = audioCardsFromDevice(dj);
     // The family: S01props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
@@ -1334,6 +1342,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                     s.preExec = [creds](std::string* err) { return dropToUser(creds, err); };
                 }
                 Env env;
+                for (const std::string& kv : nanoHomeEnvironment(opts_.root)) env.setEntry(kv);
                 addProxyEnvironment(env);   // its libcurl reads the proxy variables (CU-W40-D15-1)
                 s.env = env.entries();
                 pid_t pid = spawnChild(s, Role::Scrape);
@@ -1950,7 +1959,9 @@ void Session::execStep(const Step& s) {
             sp.argv = {P("/etc/init.d/deferred/" + s.target), s.value};
             sp.env = childEnv();
             sp.logFile = P(std::string(kLogDir) + "/deferred.log");
-            runWait(sp, 10000);
+            std::string err;
+            runWait(sp, 10000, &err);
+            if (!err.empty()) log("  " + s.target + " " + s.value + ": " + err);
             break;
         }
         case StepKind::Hook: {
@@ -1958,7 +1969,9 @@ void Session::execStep(const Step& s) {
             sp.argv = {"sh", P("/usr/share/thimsy/family/" + family_ + "/hook"), s.value};
             sp.env = childEnv();
             sp.logFile = P(std::string(kLogDir) + "/session-tools.log");
-            runWait(sp, 5000);
+            std::string err;
+            runWait(sp, 5000, &err);
+            if (!err.empty()) log("  hook " + s.value + ": " + err);
             break;
         }
         case StepKind::BacklightOff: {
@@ -1979,18 +1992,32 @@ void Session::execStep(const Step& s) {
         case StepKind::BacklightRestore: {
             if (keepDark_) {   // this wake stays dark (keepScreenOff); the level stays saved
                 screenDark_ = true;
+                sleepLog_.screen("kept dark");
                 break;
             }
             for (const auto& saved : savedBrightness_) sysfs_.write(saved.first + "/brightness", saved.second);
             screenDark_ = false;
+            sleepLog_.screen("");
             break;
         }
         case StepKind::Sync: sync(); break;
         case StepKind::Module: modules_.runSleepStep(s.hook); break;
-        case StepKind::WriteSysfs:
-        case StepKind::Suspend: {
+        case StepKind::WriteSysfs: {
             std::string err;
             if (!sysfs_.write(s.target, s.value, &err)) log("  " + s.target + ": " + err);
+            break;
+        }
+        case StepKind::Suspend: {
+            std::string err;
+            sleepLog_.beforeSuspend(s.value);
+            if (!sysfs_.write(s.target, s.value, &err)) {
+                const std::string where = suspendFailure(sysfs_);
+                log("  " + s.target + ": " + err + (where.empty() ? "" : ", " + where));
+            } else {
+                const std::string why = wakeReason(sysfs_);
+                if (!why.empty()) log("  woken by " + why);
+            }
+            sleepLog_.resumed(err);
             break;
         }
     }
@@ -2005,7 +2032,8 @@ SleepContext Session::sleepContext() {
     ctx.hasBacklight = !sysfs_.backlight().empty();
     sysfs_.readLine("/sys/power/mem_sleep", &ctx.memSleepOffered);
     sysfs_.readLine("/sys/power/state", &ctx.stateOffered);
-    ctx.preferredMemSleep = memSleepPref_;
+    ctx.preferredMemSleep =
+        preferredMemSleep(memSleepPref_, devImage_ ? store_->get(kTestMemSleepKey) : std::string(), devImage_);
     ctx.moduleSteps = modules_.sleepSteps();
     return ctx;
 }
@@ -2089,6 +2117,7 @@ void Session::runSleep(const SleepPlan& plan) {
         log("wake: " + describe(s));
         execStep(s);
     }
+    sleepLog_.screen("the device has no backlight");   // nothing when the backlight's step wrote it
     kmsg("awake");
     sleeping_ = false;
     if (keepDark_) {   // a module kept this wake dark: the device sleeps again from the loop

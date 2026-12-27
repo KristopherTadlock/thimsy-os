@@ -70,6 +70,12 @@ struct LiveFacts {
 };
 LiveFacts liveFacts(const std::string& pkg);
 
+// The launch that runs in front, where the platform itself runs the launches, for the overlay's focus
+// (NanoFocus.h's runningPkg) and the over-game Button Map. Linux: sys.thimsy.game.package while the
+// game's pid lives, else its definition, as thimsy-padd's Router::frontPackage has it; "" with no
+// game. "" on Android and the host, where fg_pkg names the app in front.
+std::string runningPackage();
+
 // current().drawn alone: one key read, for the overlay's launch check, which runs while a start is
 // watched.
 std::string drawn();

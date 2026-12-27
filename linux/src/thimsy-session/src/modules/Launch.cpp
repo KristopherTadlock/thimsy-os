@@ -269,6 +269,9 @@ void setEntry(std::vector<std::string>* entries, const std::string& name, const 
 
 std::vector<std::string> mergeGameEnvironment(const Spec& spec, const Env& session) {
     Env e;
+    // Init's HOME is "/", which is read-only: the game's caches and its "~" are under /storage, in the
+    // folders its view opens to it (core/LaunchViews.h). A definition's own HOME wins.
+    e.set("HOME", kStorageDir);
     for (const auto& kv : spec.env) e.set(kv.first, kv.second);
     for (const std::string& entry : session.entries()) {
         const size_t eq = entry.find('=');
@@ -1472,6 +1475,8 @@ bool LaunchModule::startStage(Context& ctx, std::string* err) {
     s.env = {"THIMSY_LAUNCH_ID=" + std::to_string(a_.n), "THIMSY_LAUNCH_KIND=" + a_.spec.kind, "THIMSY_LAUNCH_FD=3",
              std::string("THIMSY_LAUNCH_CGROUP=") +
                  (a_.hasCgroup ? std::string(kCgroupMount) + "/thimsy/launch-" + std::to_string(a_.n) : "")};
+    // The overlay and the rescue screen are Nano's too.
+    for (const std::string& kv : nanoHomeEnvironment(ctx.path(""))) s.env.push_back(kv);
     // The overlay's Nano draws with the pack's driver too and has only what the stage passes on.
     for (const std::string& kv : ctx.gpuEnvironment()) s.env.push_back(kv);
     s.logFile = ctx.path(kStageLog);

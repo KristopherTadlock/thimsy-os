@@ -693,6 +693,7 @@
     "nano:NanoMenuSysRules.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPadTransform.h",
+    "nano:NanoPageLock.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
@@ -833,6 +834,7 @@
     "nano:NanoOwnedFiles.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/ButtonMapPaths.h",
+    "nano:platform/seams/LaunchWatch.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -1367,6 +1369,7 @@
     "nano:NanoShadeCompile.h",
     "nano:NanoTextWrap.h",
     "nano:NanoVideo.h",
+    "nano:NanoWifiRadio.h",
     "nano:platform/seams/BtPairing.h",
     "nano:platform/seams/Clock.h",
     "nano:platform/seams/Debug.h",
@@ -1563,6 +1566,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoPlatform.h",
     "nano:NanoSysInfo.h",
+    "nano:NanoWifiRadio.h",
     "nano:platform/seams/Debug.h",
     "nano:platform/seams/DeviceInfo.h",
     "nano:platform/seams/WifiConfig.h",
@@ -1861,6 +1865,11 @@
   "NanoPadTransform.h": {
    "includes": [
     "nano:NanoPadRemap.h"
+   ]
+  },
+  "NanoPageLock.h": {
+   "includes": [
+    "nano:NanoThreadPriority.h"
    ]
   },
   "NanoPkgList.cpp": {
@@ -3380,7 +3389,9 @@
   },
   "platform/linux/Apps.cpp": {
    "includes": [
-    "nano:platform/seams/Apps.h"
+    "nano:platform/linux/GamePause.h",
+    "nano:platform/seams/Apps.h",
+    "nano:platform/seams/LaunchWatch.h"
    ]
   },
   "platform/linux/ArchiveRar.cpp": {
@@ -4514,8 +4525,10 @@
   "platform/linux/tests/apps_keyboards_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "missing:compat_test_util.h",
     "nano:platform/seams/Apps.h",
-    "nano:platform/seams/Keyboards.h"
+    "nano:platform/seams/Keyboards.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/archiverar_test.cpp": {
@@ -6396,6 +6409,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoPageLock_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoPageLock.h"
+   ]
+  },
   "test/unit/NanoPowerHold_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6665,6 +6684,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoUtf8Case.h"
+   ]
+  },
+  "test/unit/NanoWifiRadio_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoWifiRadio.h"
    ]
   },
   "test/unit/NanoWifiResult_test.cpp": {
@@ -10251,6 +10276,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoPageLock_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoPowerHold_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10492,6 +10523,12 @@
    "needs": {}
   },
   "test/unit/NanoUtf8Case_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoWifiRadio_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

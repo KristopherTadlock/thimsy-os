@@ -761,10 +761,11 @@ private:
     // Wi-Fi screen state + helpers
     void openWifiScreen();
     void closeWifiScreen();
-    void refreshWifiList();              // blocking: list-networks + scan + list-scan-results
+    bool refreshWifiList();              // blocking: list-networks + scan + list-scan-results; true: the radio is on
     void startWifiScanAsync();           // kick a background scan thread
     void wifiScanThreadFunc();
-    int  wifiRealApCount();              // count of real (non-toggle) Wi-Fi entries in the live list
+    // count of real (non-toggle) Wi-Fi entries in the live list; inRange: not the saved ones out of range
+    int  wifiRealApCount(bool inRange = false);
     void renderWifiScreen();
     void handleWifiScreenSelect();
     void handleWifiScreenUp();
@@ -785,6 +786,7 @@ private:
     // nothing is new); the wizard's Save page reads it while it draws.
     enum WifiAttemptState { WAS_IDLE = 0, WAS_PENDING, WAS_CONNECTED, WAS_FAILED };
     int  wifiAttemptBegin(const std::string& ssid, int security, bool wizard);
+    bool wifiConnectReady(int gen);     // on a connect's worker: waits for a radio still coming on; false: a newer attempt took over
     void wifiAttemptPublish(int gen, bool connected, nanowifi::Fail fail, bool forgotten);
     void wifiAttemptApply();
     // Look at the attempt until it connects, fails or runs out of time, then publish it. Runs on the
@@ -823,7 +825,11 @@ private:
     void wifiManageClose();
     bool wifiTouchStep(int dir);        // a drag along the Wi-Fi list moves the selection
     void renderWifiManage();            // themed overlay (XMB dark panel / DSi glossy card)
-    void toggleWifiRadio(bool on);
+    void toggleWifiRadio(bool on, bool scan = true);   // scan: look for networks once it is on
+    // The state to show while the radio follows its switch (NanoWifiRadio.h), from the one just read.
+    // With mNetStateMutex held, so that a switch made meanwhile is not undone by an older look.
+    bool wifiRadioShown(bool reported);
+    bool wifiRadioAwaited();             // switched on, and not on yet
     bool wifiRadioEnabled();   // live Wi-Fi radio state (for the Internet Connection toggle)
     // Network Settings dialogs backed by the live system state:
     std::string buildNetStatusBody();    // real SSID/IP/gateway/DNS/MAC for the status list
@@ -1430,6 +1436,7 @@ private:
     overlaypause::RaiseKind mRaiseKind = overlaypause::RaiseKind::PowerHold;   // this raise's kind
     int64_t mImeAwayCheckMs = 0;
     // Back held 3 s (PhoneWindowManager's go_home request): Nano's menu on top with nothing open on it.
+    void overlayReadGoHome();         // reads the request (go_home) by its serial
     void overlayGoHomeStep();         // the request seen: close everything now, or once the layer is up
     void overlayGoToLauncher();       // every pop-up, keyboard, dialog and menu closed, the app thawed
     void overlayCancelAppOsk();       // answers an app's keyboard request with a cancel
@@ -1849,6 +1856,10 @@ private:
     std::mutex mNetStateMutex;
     WifiLevel mWifiLevel;
     bool mWifiRadioOn = true;      // cached radio on/off for the Internet Connection row (no per-frame query)
+    // Wi-Fi just switched on (1) or off (0): shown at once, and kept until the radio reports it or
+    // mWifiWantUntilMs (steady clock ms) passes, as Bluetooth below.
+    std::atomic<int> mWifiWant{-1};
+    std::atomic<int64_t> mWifiWantUntilMs{0};
     int mWifiBars;                 // 0..4 signal strength, meaningful only if Connected
     std::string mWifiSsid;         // connected SSID, empty otherwise
     BtLevel mBtLevel;
@@ -6989,6 +7000,8 @@ private:
     float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
     int    mPs3WizBootDeferred = 0;   // the scan / connect / test screen (id) waiting for sys.boot_completed
     void   wizStartNetWork(int id);
+    bool   wizNeedWifi(bool scan);    // turns Wi-Fi on when it is off (true), then scans if SCAN
+    bool   mPs3WizScanTurnedOn = false;   // the scan page's scan had to turn Wi-Fi on
     int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
     std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
     // Collected values (mirror web wizState.values):

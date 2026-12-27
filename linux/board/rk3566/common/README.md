@@ -41,6 +41,15 @@ to use (decision 18; Phase 0 measures it). When the BL31 offers no system
 suspend, the kernel lists no `deep`, the write is refused and `s2idle` stays.
 Nothing is needed after resume yet (`sleep-post`).
 
+The ARC-D and ARC-S use `s2idle` (`power.mem_sleep` in their device files, which
+the session writes after the hook): the first ARC-D did not wake from its first
+sleep on this image. Under its Android, the RK817's register 0xf4 reads 0x18
+(the sleep pin's function is reset, its polarity low); mainline's rk8xx suspend
+sets the function and never the polarity, so `deep` may leave the PMIC asleep.
+To try it on a test card: `thimsy-prop set persist.thimsy.power.mem_sleep deep`,
+sleep once, and read `/storage/.bootlog` after the next start. Test cards also
+have `linux-dev.fragment` (the kernel's sleep debugging).
+
 The pieces (catch-up package DEEPSLEEP, item Y-1c; written, uncompiled, not
 yet run on a unit; docs/linux/DECISIONS.md CU-DEEPSLEEP-1 to 7):
 

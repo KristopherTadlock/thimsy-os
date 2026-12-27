@@ -5,6 +5,7 @@ checked as text (licence and provenance lines, hunk line counts) and against eac
 """
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -169,6 +170,13 @@ class BuildSettingsTest(unittest.TestCase):
         sleep_pre = text[text.index("sleep-pre)"):text.index("sleep-post)")]
         self.assertIn("echo deep >", sleep_pre)
         self.assertIn("/sys/power/mem_sleep", sleep_pre)
+
+    def test_the_arcs_use_s2idle_until_deep_wakes_them(self):
+        # The first ARC-D did not come back from its first sleep. The session writes this after the
+        # hook (sleep_plan_test.cpp, S2idleFromDeviceJsonIsTheLastWordOnMemSleep).
+        for dev in ("anbernic-rg-arc-d", "anbernic-rg-arc-s"):
+            doc = json.loads((LINUX / "board/rk3566/devices" / (dev + ".json")).read_text(encoding="utf-8"))
+            self.assertEqual(doc["power"].get("mem_sleep"), "s2idle", dev)
 
 
 if __name__ == "__main__":

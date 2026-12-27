@@ -162,6 +162,28 @@ class WifiPassword(util.TestCase):
         self.assertIn("connectToSavedWifi(mPs3WizSavedNetId, true);", start)
         self.assertIn("if (id == WS_SAVE) wifiAttemptBegin(mPs3WizSsid, mPs3WizSecTok, true);", ps3)
 
+    def test_a_scan_or_a_join_in_the_wizard_turns_wifi_on(self):
+        """RG ARC-D, first start (2026-12-26): the setup scanned with Wi-Fi off. The setup and the Quick Menu
+        turn the radio on in one place, and what the radio reports meanwhile goes through the hold."""
+        ps3 = self.src("NanoMenuPS3Menu.cpp")
+        start = body(ps3, "void NanoMenu::wizStartNetWork(")
+        self.assertIn("if (id == WS_SCANNING) mPs3WizScanTurnedOn = wizNeedWifi(true);", start)
+        self.assertLess(start.index("wizNeedWifi(false);"), start.index("connectToSavedWifi("))
+        self.assertIn("if (!radioOn) toggleWifiRadio(true, scan);", body(ps3, "bool NanoMenu::wizNeedWifi("))
+        self.assertNotIn("toggleWifiRadio", body(ps3, "void NanoMenu::startWifiScanWizard() {"))
+        self.assertIn("nanowifi::scanPageDone(", ps3)
+        self.assertIn("mWifiRadioOn = wifiRadioShown(wifiLevel != kWifiLevel_Off);", self.src("NanoMenuNet.cpp"))
+        settings = self.src("NanoMenuSettings.cpp")
+        self.assertIn("mWifiRadioOn = shownOn;", body(settings, "bool NanoMenu::refreshWifiList() {"))
+        self.assertIn("plan.next(radioOn, wifiRadioAwaited(), wifiRealApCount())",
+                      body(settings, "void NanoMenu::wifiScanThreadFunc() {"))
+        # Each connect's worker waits for the radio before it reads or joins anything.
+        for name in ("connectToSavedWifi(", "addAndConnectWifi(", "connectWithWizardSettings("):
+            worker = body(settings, "void NanoMenu::" + name)
+            worker = worker[worker.index("std::thread("):]
+            self.assertLess(worker.index("if (!wifiConnectReady(gen)) return;"), worker.index("nanoplat::get()")
+                            if "nanoplat::get()" in worker else worker.index("joinWifiWithConfig("), name)
+
     def test_back_and_cancel_stay_while_it_connects(self):
         ps3 = self.src("NanoMenuPS3Menu.cpp")
         self.assertIn('ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap);   // connecting: Back only', ps3)

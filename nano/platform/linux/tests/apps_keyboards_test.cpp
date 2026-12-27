@@ -15,17 +15,64 @@
  */
 
 // The Linux Apps and Keyboards (CU-W40-C1; ../Apps.cpp, ../Keyboards.cpp). Linux has no Android
-// apps to force-stop or grant, and its on-screen keyboard is Nano's own, so each call changes
+// apps to force-stop or grant (the launch in front aside), and its on-screen keyboard is Nano's own, so each call changes
 // nothing and answers what Nano's callers take as "done": the stop finished (0), the keyboard was
 // known (true), no current or enabled input method (empty).
 
 #include <chrono>
 #include <string>
 
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
 #include <gtest/gtest.h>
 
+#include <cutils/properties.h>
+
+#include "compat_test_util.h"
 #include "platform/seams/Apps.h"
 #include "platform/seams/Keyboards.h"
+
+// The launch in front is stopped through its stage; any other name, or no launch, sends nothing.
+TEST(LinuxApps, ForceStopClosesOnlyTheLaunchInFront) {
+    compat_test::ScratchDir dir;
+    std::string err;
+    ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir), &err)) << err;
+    const std::string sock = dir / "stage.sock";
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    ASSERT_LT(sock.size(), sizeof addr.sun_path);
+    memcpy(addr.sun_path, sock.c_str(), sock.size());
+    const int l = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    ASSERT_EQ(bind(l, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr), 0);
+    ASSERT_EQ(listen(l, 4), 0);
+    setenv("THIMSY_STAGE_SOCK", sock.c_str(), 1);
+    const auto verb = [l]() -> std::string {
+        const int c = accept(l, nullptr, nullptr);
+        if (c < 0) return "";
+        char buf[64];
+        const ssize_t n = recv(c, buf, sizeof buf, 0);
+        close(c);
+        return std::string(buf, n > 0 ? static_cast<size_t>(n) : 0);
+    };
+    property_set("sys.thimsy.game.package", "org.ppsspp.ppsspp");
+    nanoseam::apps::forceStop("org.ppsspp.ppsspp");   // no pid: nothing runs
+    EXPECT_EQ(verb(), "");
+    property_set("sys.thimsy.game.pid", std::to_string(getpid()).c_str());
+    nanoseam::apps::forceStop("com.retroarch.aarch64");
+    nanoseam::apps::forceStop("");
+    EXPECT_EQ(verb(), "");
+    nanoseam::apps::forceStop("org.ppsspp.ppsspp");
+    EXPECT_EQ(verb(), "close");
+    unsetenv("THIMSY_STAGE_SOCK");
+    close(l);
+    property_set("sys.thimsy.game.pid", "");
+    property_set("sys.thimsy.game.package", "");
+}
 
 TEST(LinuxApps, ForceStopsAndGrantsChangeNothing) {
     nanoseam::apps::forceStop("com.retroarch.aarch64");

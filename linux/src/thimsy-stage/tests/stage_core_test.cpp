@@ -909,6 +909,7 @@ TEST(StageCore, TheLaunchGuardKeysAreTheOnesNanoReads) {
     // nano/platform/linux/LaunchWatch.cpp reads these names; a rename on one side alone breaks the guard.
     EXPECT_STREQ(kKeyGameDrawn, "sys.thimsy.game.drawn");
     EXPECT_STREQ(kKeyGameStartMs, "sys.thimsy.game.start_ms");
+    EXPECT_STREQ(kKeyGameClosing, "sys.thimsy.game.closing");   // GamePause.h's kClosingKey
     EXPECT_STREQ(kNoHookWhy, "no-hook");
 }
 
@@ -1195,6 +1196,55 @@ TEST(StageCore, CloseKeepSendsQuitAndHoldsNoReasonForTheGate) {
     EXPECT_EQ(r.reply(160, "close keep"), "error no game");   // a second one while the ladder runs
 }
 
+// ---- A menu raised while the game is asked to end (the 3 s way home) ---------------------------------
+
+namespace {
+
+// The last value a list of acts gives a key; "-" when it sets none.
+std::string lastValue(const Acts& acts, const char* key) {
+    std::string v = "-";
+    for (const Act& a : acts)
+        if (a.kind == ActKind::SetKey && a.text == key) v = a.value;
+    return v;
+}
+
+}  // namespace
+
+TEST(StageCore, EveryCloseSaysSoFirst) {
+    for (const char* how : {"close", "close save", "close now", "close keep"}) {
+        for (const bool retroarch : {true, false}) {
+            Running r(retroarch);
+            // `close save` is the session's alone, on the channel.
+            const Acts a = std::string(how) == "close save" ? r.channel(100, how) : r.verb(100, how);
+            EXPECT_EQ(lastValue(a, kKeyGameClosing), "1") << how;
+            for (const ActKind asks : {ActKind::WriteRa, ActKind::SignalGame, ActKind::CgroupKill}) {
+                if (indexOf(a, asks) < 0) continue;
+                EXPECT_LT(indexOf(a, ActKind::SetKey, kKeyGameClosing), indexOf(a, asks)) << how;
+            }
+        }
+    }
+    StageCore c(StageConfig(), setupFor(true));
+    EXPECT_EQ(lastValue(c.start(0), kKeyGameClosing), "");
+}
+
+TEST(StageCore, AMenuRaisedWhileTheGameClosesDoesNotPauseIt) {
+    Running r(true);
+    ASSERT_EQ(count(r.verb(100, "close"), ActKind::WriteRa, "QUIT"), 1);
+    EXPECT_EQ(r.reply(150, "pause"), "error the game is closing");
+    EXPECT_EQ(count(r.verb(160, "pause clock"), ActKind::WriteRa, "PAUSE_TOGGLE"), 0);
+    EXPECT_FALSE(r.core.runState().held());
+    // Once it has gone the keys are clean for the home and the next launch: the menu that stayed up as the
+    // home would else be raised over them.
+    Acts end = r.core.gameExited(400);
+    const auto add = [&end](const Acts& a) { end.insert(end.end(), a.begin(), a.end()); };
+    add(r.core.cgroupEmptied(410));
+    add(r.core.overlayExited(450));
+    ASSERT_EQ(count(end, ActKind::Exit), 1);
+    EXPECT_EQ(lastValue(end, kKeyGameClosing), "");
+    EXPECT_EQ(lastValue(end, "sys.gammaos.nano.show_overlay"), "0");
+    EXPECT_EQ(lastValue(end, "sys.gammaos.nano.qs_summon"), "0");
+}
+
 // ---- Keep Running (parity item 19): the park --------------------------------------------------------
 
 namespace {
@@ -1332,6 +1382,7 @@ TEST(StageCore, AParkedLaunchThatEndsLeavesTheNextLaunchsKeys) {
         EXPECT_EQ(count(p, ActKind::SetKey, kKeyStageDisplay), 1);   // cleared once, at the park
         EXPECT_EQ(count(p, ActKind::SetKey, kKeyGameDrawn), 1);
         EXPECT_EQ(count(p, ActKind::SetKey, kKeyGameStartMs), 1);
+        EXPECT_EQ(count(p, ActKind::SetKey, kKeyGameClosing), 0);
         c.overlayExited(20);
         c.rescueExited(20);
         Acts end;
@@ -1581,7 +1632,8 @@ TEST(StageCoreMenus, AKillAtOnceLeavesTheMenusToTheLaunchsEnd) {
         EXPECT_EQ(count(a, ActKind::CgroupKill), 1);
         EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
         EXPECT_EQ(count(a, ActKind::SignalRescue), 0);
-        EXPECT_EQ(count(a, ActKind::SetKey), 0);
+        EXPECT_EQ(count(a, ActKind::SetKey), 1);   // the closing key alone: no menu key is touched
+        EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameClosing), 1);
     }
 }
 
@@ -1595,7 +1647,8 @@ TEST(StageCoreMenus, TheOverlaysOwnMenuIsLeftToTheOverlay) {
         EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
         EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
         EXPECT_EQ(count(a, ActKind::SignalRescue), 0);
-        EXPECT_EQ(count(a, ActKind::SetKey), 0);
+        EXPECT_EQ(count(a, ActKind::SetKey), 1);   // the closing key alone: no menu key is touched
+        EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameClosing), 1);
     }
 }
 

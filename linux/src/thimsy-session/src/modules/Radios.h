@@ -14,7 +14,9 @@
 //
 // Each request is answered when its script ends ("ok" or "error:<why>"; core/RadioVerbs.h). The
 // scripts run one at a time, in the order asked, as Nano's own worker ran them; one still running
-// after 30 s is ended and answered error:timed out. Nothing runs unless Nano asks.
+// after 30 s is ended and answered error:timed out. Nothing runs unless Nano asks, but for one thing:
+// a wlan interface that appears after Nano's first frame while the Wi-Fi switch is on runs D30net
+// start, which had given up waiting for it (or finds Wi-Fi running and does nothing).
 #pragma once
 
 #include <memory>

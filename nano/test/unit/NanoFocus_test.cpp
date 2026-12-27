@@ -273,6 +273,44 @@ TEST(FocusLive, AnAppNanoLeftRunningBehindTheHomeHasNoFocus) {
     EXPECT_TRUE(resolve(in).any());
 }
 
+// ---- the launch the platform runs (Linux: nothing publishes fg_pkg) ----------------------------------
+
+TEST(FocusRunning, ALinuxGameHasFocusSoItCanBeClosedAndPaused) {
+    FocusInputs in;   // what the first ARC-D run had: app_launched and no package at all
+    in.appLaunched = true;
+    EXPECT_FALSE(resolve(in).any());
+    in.runningPkg = "com.retroarch.aarch64";
+    in.romLaunch = true;
+    Focus f = resolve(in);
+    EXPECT_TRUE(f.kind == FocusKind::Game);
+    EXPECT_EQ(f.pkg, "com.retroarch.aarch64");
+    in.romLaunch = false;   // a port or an app with no ROM
+    EXPECT_TRUE(resolve(in).kind == FocusKind::App);
+}
+
+TEST(FocusRunning, AnEmulatorWithNoPackageCountsToo) {
+    FocusInputs in;
+    in.romLaunch = true;
+    in.runningPkg = "emu:prboom";   // no dot: rule 3 would call it the system's
+    ASSERT_TRUE(isSystemPkg(in.runningPkg));
+    const Focus f = resolve(in);
+    EXPECT_TRUE(f.kind == FocusKind::Game);
+    EXPECT_EQ(f.pkg, "emu:prboom");
+}
+
+TEST(FocusRunning, TheHomeAndANativeGameStillComeFirst) {
+    FocusInputs in;
+    in.runningPkg = "com.retroarch.aarch64";
+    in.nanoShownAsHome = true;
+    EXPECT_FALSE(resolve(in).any());
+    in.nanoShownAsHome = false;
+    in.coldBootHome = true;
+    EXPECT_FALSE(resolve(in).any());
+    in.coldBootHome = false;
+    in.nativeSession = true;
+    EXPECT_TRUE(resolve(in).kind == FocusKind::NativeGame);
+}
+
 TEST(FocusLive, ANativeSessionIsNotAffectedByTheTaskList) {
     // A native session has no package and no task: fg_live says nothing about it.
     FocusInputs in;

@@ -48,7 +48,8 @@ class PropTool : public ::testing::Test {
             "panel": {"width": 480, "height": 640, "rotation": 90},
             "audio": {"card": "rk817_ext", "card_index": 1, "playback": {"control": "Playback Mux"}},
             "bluetooth": true,
-            "pad": {"face_buttons": 6}, "modules": ["joypad", "rumble"],
+            "pad": {"face_buttons": 6, "hotkey": {"button": "BTN_MODE"}, "labels": {"BTN_MODE": "F"}},
+            "modules": ["joypad", "rumble"],
             "product": {"manufacturer": "Anbernic", "model": "RG ARC-D"},
             "props": {"ro.gammaos.device": "arc-d"}
         })");
@@ -123,6 +124,9 @@ TEST_F(PropTool, BootWritesReadOnlyKeysAndSeals) {
     EXPECT_EQ(s->get("ro.thimsy.device.ram_mb"), "2048");
     EXPECT_EQ(s->get("ro.thimsy.device.panel.rotation"), "90");
     EXPECT_EQ(s->list("ro.thimsy.device.pad").size(), 0u);  // only top-level, panel, audio and touch scalars
+    // The ARC-D's one function button, printed F, with no Back button.
+    EXPECT_EQ(s->get("ro.thimsy.device.function_label"), "F");
+    EXPECT_EQ(s->get("ro.thimsy.device.function_only"), "1");
     // D20sound's card (linux/docs/init.md) and D35bluetooth's switch.
     EXPECT_EQ(s->get("ro.thimsy.device.audio.card"), "rk817_ext");
     EXPECT_EQ(s->get("ro.thimsy.device.audio.card_index"), "1");
@@ -141,6 +145,34 @@ TEST_F(PropTool, BootWritesReadOnlyKeysAndSeals) {
     EXPECT_NE(again.err.find("already sealed"), std::string::npos);
     EXPECT_EQ(run({"set", "ro.thimsy.late", "1"}).code(), 1);
     EXPECT_EQ(run({"get", "ro.product.model"}).out, "RG ARC-D\n");
+}
+
+TEST_F(PropTool, BootFunctionButtonFacts) {
+    const struct {
+        const char* pad;
+        const char* label;
+        const char* only;
+    } cases[] = {
+        {R"({"hotkey": {"button": "BTN_MODE", "back": "KEY_BACK"}, "labels": {"BTN_MODE": "M"}})", "M", ""},
+        {R"({"hotkey": {"button": "BTN_MODE"}})", "", "1"},   // the QEMU machine: no printed name
+        {R"({"hotkey": {"back": "KEY_BACK", "fallback": "back"}})", "", ""},
+        {R"({"face_buttons": 4})", "", ""},
+    };
+    int n = 0;
+    for (const auto& c : cases) {
+        ScratchDir d;
+        thimsy_test::spit(d / "device.json", std::string(R"({"id": "x", "pad": )") + c.pad + "}");
+        const std::vector<std::string> env2 = {
+            "THIMSY_PERSIST_FILE=" + (d / "persist.props"), "THIMSY_RUN_DIR=" + (d / "run"),
+            "THIMSY_DEVICE_JSON=" + (d / "device.json"),    "THIMSY_BUILD_PROPS=" + (d / "build.props"),
+            "THIMSY_INSTALL_JSON=" + (d / "install.json"),  "THIMSY_SERIAL_DT=" + (d / "dt-serial-number"),
+            "THIMSY_NVMEM_DIR=" + (d / "nvmem")};
+        thimsy_test::runTool({tool, "boot"}, env2);
+        const auto get = [&](const char* k) { return thimsy_test::runTool({tool, "get", k}, env2).out; };
+        EXPECT_EQ(get("ro.thimsy.device.function_label"), std::string(c.label) + "\n") << n;
+        EXPECT_EQ(get("ro.thimsy.device.function_only"), std::string(c.only) + "\n") << n;
+        ++n;
+    }
 }
 
 // S-16 and S-12 (CU-REG-BUILD): the kernel's release and the unit's serial, from the running

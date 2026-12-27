@@ -149,33 +149,72 @@ int exitCodeOf(int st) {
     return -1;
 }
 
-int runWait(const SpawnSpec& spec, int timeoutMs, std::string* err) {
-    pid_t pid = spawn(spec, err);
-    if (pid < 0) return -1;
+bool waitChild(pid_t pid, int timeoutMs, int* status) {
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
     for (;;) {
         int st = 0;
         pid_t r = waitpid(pid, &st, WNOHANG);
-        if (r == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
-        if (r < 0 && errno != EINTR) return -1;
+        if (r == pid) {
+            *status = st;
+            return true;
+        }
+        if (r < 0 && errno != EINTR) {
+            *status = -1;
+            return true;
+        }
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         long ms = (now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000;
-        if (timeoutMs >= 0 && ms > timeoutMs) {
-            kill(spec.newSession ? -pid : pid, SIGKILL);
-            waitpid(pid, &st, 0);
-            if (err) *err = "timed out";
-            return 128 + SIGKILL;
-        }
+        if (timeoutMs >= 0 && ms > timeoutMs) return false;
         poll(nullptr, 0, 5);
     }
+}
+
+int runWait(const SpawnSpec& spec, int timeoutMs, std::string* err) {
+    pid_t pid = spawn(spec, err);
+    if (pid < 0) return -1;
+    int st = 0;
+    if (waitChild(pid, timeoutMs, &st)) {
+        if (st == -1) return -1;
+        return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+    }
+    // The group is there only once the child has called setsid().
+    if (!spec.newSession || kill(-pid, SIGKILL) != 0) kill(pid, SIGKILL);
+    if (err) *err = "timed out";
+    if (!waitChild(pid, kKillWaitMs, &st) && err) *err = "timed out, and it does not end";
+    return 128 + SIGKILL;
 }
 
 bool alive(pid_t pid) {
     if (pid <= 0) return false;
     if (kill(pid, 0) == 0) return true;
     return errno == EPERM;
+}
+
+std::string lastLogLine(const std::string& path) {
+    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return "";
+    char buf[4096];
+    struct stat st;
+    ssize_t n = -1;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        const off_t size = static_cast<off_t>(sizeof buf);
+        n = pread(fd, buf, sizeof buf, st.st_size > size ? st.st_size - size : 0);
+    }
+    close(fd);
+    if (n <= 0) return "";
+    std::string text(buf, static_cast<size_t>(n));
+    const size_t end = text.find_last_not_of(" \t\r\n");
+    if (end == std::string::npos) return "";
+    text.resize(end + 1);
+    const size_t nl = text.find_last_of('\n');
+    if (nl != std::string::npos) text.erase(0, nl + 1);
+    if (text.size() > 300) text.resize(300);
+    for (char& c : text) {
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
+    }
+    return text;
 }
 
 pid_t readPidFile(const std::string& path) {

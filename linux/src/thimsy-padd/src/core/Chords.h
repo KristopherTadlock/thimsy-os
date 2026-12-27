@@ -36,10 +36,12 @@
 // intercept off (HOTKEYS.md step 4).
 //
 // The function button is pad.hotkey.button on the built-in pad, or BTN_MODE on any padd device (an
-// external pad's guide button, as BUTTON_MODE from any gamepad is on Android). No function button
-// is Android's HOME key on Linux. "Held" is the union over every pad, so the function button on one
-// pad and R1 on another is a chord. On a device with no function button (device.json
-// pad.hotkey.fallback "back") the built-in pad's Back button (pad.hotkey.back) doubles as it.
+// external pad's guide button, as BUTTON_MODE from any gamepad is on Android). On a device with a
+// function button and no Back button (device.json: pad.hotkey.button, no pad.hotkey.back) holding it is
+// the way Home (devkeys::functionIsHome, ChordConfig::holdHome), as Android's HOME key is. "Held" is
+// the union over every pad, so the function button on one pad and R1 on another is a chord. On a device
+// with no function button (device.json pad.hotkey.fallback "back") the built-in pad's Back button
+// (pad.hotkey.back) doubles as it.
 //
 // Menu hidden (a game in front):
 //   function tapped (devkeys::functionRelease: let go within 3 s, 10 s with Universal Hotkeys off,
@@ -57,7 +59,10 @@
 //     the keycode gammapad gives); the Quit Game Button held 1 s: quit.
 //   function held 3 s on its own (devkeys::functionHold, with Hold to Quit on): quit. Any other key
 //     during the hold cancels it until the function button is let go.
-//   function held 10 s with no hold to quit (Universal Hotkeys or Hold to Quit off): the emergency.
+//     With no Back button (holdHome) it goes Home instead (the GoHome action below), whatever Universal
+//     Hotkeys and Hold to Quit say.
+//   function held 10 s with no hold to quit (Universal Hotkeys or Hold to Quit off, or holdHome): the
+//     emergency.
 //   Every key pressed while the function button is held, and the function button itself, is kept
 //   from the game (press and release): the game never sees half a chord. A key already held when
 //   the function button went down passes untouched.
@@ -87,9 +92,9 @@
 //   it, as does the function button held when Back went down (a chord, not where Back is that
 //   button). Its release then sends nothing. The 10 s emergency stays the last resort.
 // Menu shown (intercept on):
-//   function tapped: summon 1 (the overlay closes); held 10 s: the emergency; no hold to quit and
-//   no hotkeys: a key pressed with the function button goes to the menu as a normal press, except
-//   Select (the shader). The function button never reaches the menu itself. With the Toolbox switch
+//   function tapped: summon 1 (the overlay closes); held 3 s with holdHome: Home, every menu closed;
+//   held 10 s: the emergency; no hold to quit and no hotkeys: a key pressed with the function button
+//   goes to the menu as a normal press, except Select (the shader). The function button never reaches the menu itself. With the Toolbox switch
 //   off the tap closes nothing, as Nano's own menu does not arm the button then.
 //   Back goes to the menu as a normal press (Nano acts on its release), and held 10 s it is the
 //   emergency, as the function button is.
@@ -174,6 +179,9 @@ struct ChordConfig {
     // it (-1: none); pad.hotkey.fallback "back": it doubles as the function button.
     int back = -1;
     bool backFallback = false;
+    // A function button and no Back button (devkeys::functionIsHome): held 3 s it goes Home, and it is
+    // never the game's.
+    bool holdHome = false;
     // A game runs with no stage: sys.thimsy.game.pid is set (C-7a). The stage's pid comes through
     // Chords::setGameRunning; either one makes padd act.
     bool gameWithoutStage = false;
@@ -204,7 +212,8 @@ struct ChordAction {
     // Select. Back: send the game a Back press and release (key). Function: the function button's
     // state changed (down). FunctionHold: a clean hold started or ended (down; holdSinceMs is when
     // it began, for thimsy-rescue). Menu: ask for the game's own menu (no Nano menu over it).
-    // GoHome: Back held 3 s (quitSent: this hold's long press already quit the game).
+    // GoHome: Back held 3 s (quitSent: this hold's long press already quit the game), or the function
+    // button with holdHome.
     enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, FunctionHold, Menu, GoHome };
     Kind kind = Kind::Summon;
     int summon = 0;       // Summon: 1 Quick Menu, 2 Applications, 3 button map
@@ -348,7 +357,7 @@ class Chords {
     bool fnSystem_ = true;    // Toolbox's switch when it was armed: off, its tap opens nothing
     int64_t fnDownAt_ = 0;
     int fnController_ = 0;
-    int64_t holdAt_ = -1;       // the 3 s hold to quit
+    int64_t holdAt_ = -1;       // the 3 s hold to quit, or Home with holdHome
     int64_t emergencyAt_ = -1;  // the 10 s emergency
     int64_t quitButtonAt_ = -1; // the Quit Game Button's 1 s
     int quitButtonController_ = 0;

@@ -256,6 +256,22 @@ TEST(LaunchViewPlan, AParentComesBeforeItsChildrenAndTheConfigFolderIsNoView) {
     }
 }
 
+// Nano loads what is in its caches, so a game may read them and never write one.
+TEST(LaunchViewPlan, NanosHomeIsStorageAndItsCacheIsReadOnlyToAGame) {
+    EXPECT_EQ(nanoHomeEnvironment(""),
+              (std::vector<std::string>{"HOME=/storage", "XDG_CACHE_HOME=/storage/.cache/thimsy"}));
+    EXPECT_EQ(nanoHomeEnvironment("/r")[0], "HOME=/r/storage");
+    LaunchViewPlan p;
+    ASSERT_TRUE(planLaunchViews("retroarch", "retroarch", false, &p));
+    bool seen = false;
+    for (const LaunchView& v : p.views) {
+        if (v.path != kNanoCacheFolder) continue;
+        seen = true;
+        EXPECT_TRUE(v.access == ViewAccess::ReadOnly);
+    }
+    EXPECT_TRUE(seen);
+}
+
 TEST(LaunchViewPlan, OnlyTheUsersOwnDefinitionOpensItsFolder) {
     EXPECT_EQ(Bench::plan("standalone", "mine", true).emulatorId, "mine");
     EXPECT_EQ(Bench::plan("standalone", "mine", false).emulatorId, "");

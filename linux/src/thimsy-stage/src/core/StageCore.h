@@ -87,6 +87,9 @@ constexpr const char* kKeyRescueSvc = "init.svc.nano-rescue";
 // LaunchWatch (nano/platform/linux/LaunchWatch.cpp) reads them with sys.thimsy.game.definition.
 constexpr const char* kKeyGameStartMs = "sys.thimsy.game.start_ms";
 constexpr const char* kKeyGameDrawn = "sys.thimsy.game.drawn";
+// "1" from when the game is asked to end until it is gone: a menu raised meanwhile leaves the game running
+// (nano/platform/linux/GamePause.cpp), or it could not save before the ladder kills it.
+constexpr const char* kKeyGameClosing = "sys.thimsy.game.closing";
 // The overlay's own `path none no-hook`: no hook connected by first_frame_timeout_s, so no frame.
 // Any other `path` comes from the hook, which connects at the game's first flip.
 constexpr const char* kNoHookWhy = "no-hook";
@@ -215,6 +218,8 @@ class StageCore {
     // Menu, and the overlay when it holds the game under that or at a close of the stage's own). They are
     // not started again for this game. Call it before the holds are dropped.
     void endMenus(bool own, Acts* out);
+    // kKeyGameClosing, before anything else of a close.
+    void sayClosing(Acts* out);
     Acts closeKeep(Ms now);
     Acts enterBetween(Ms now);
     // The launch is over (or given up): stop the overlay and the rescue, then exit with status.

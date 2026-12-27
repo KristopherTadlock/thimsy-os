@@ -41,9 +41,9 @@ struct Map {
     // A key that makes a chord while held: the function button, or Back where it doubles as one.
     bool isModifier(int linuxCode) const { return isFunction(linuxCode) || (sharedBack && isBack(linuxCode)); }
     std::vector<int> modifierCodes() const;
-    // A function key that is Android's HOME (an "android": "HOME" entry). Android can't hand HOME to
-    // an app, so such a key stays the system's whatever Toolbox says: a tap opens the Quick Menu and
-    // a 3 s hold goes Home.
+    // A function key whose hold is the way Home (functionIsHome): Android's HOME (an "android": "HOME"
+    // entry), which can't be handed to an app, or any function key where the device has no Back button.
+    // It stays the system's whatever Toolbox says: a tap opens the Quick Menu and a 3 s hold goes Home.
     bool isHomeFunction(int linuxCode) const;
     bool hasHomeFunction() const;   // Toolbox can't give this device's function button back to apps
     // The button's name in hotkey prompts ("%s + R1"): the first function key's prompt or label, or
@@ -66,11 +66,16 @@ inline bool switchAfterKiosk(bool kiosk, bool switchOn) { return kiosk || switch
 // The keys with no table: the RG Cube's (F10 from its pad, the gamepad mode button, Back).
 Map builtin();
 
+// The keys with no table where thimsy-prop has written what device.json declares (Linux, whose padd
+// sends the function button as BTN_MODE): ro.thimsy.device.function_label, the name printed on it, and
+// ro.thimsy.device.function_only, "1" with no Back button. With neither set (Android) this is builtin().
+Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop);
+
 // Picks the table entry for this device. prop returns a system property's value ("" when unset).
 // Malformed JSON gives builtin().
 Map resolve(const std::string& json, const std::function<std::string(const std::string&)>& prop);
 
-// This device's keys, read once from kTablePath.
+// This device's keys, read once: from kTablePath, else fromDeviceProps.
 const Map& current();
 
 inline bool isFunctionCode(int code) { return current().isFunction(code); }

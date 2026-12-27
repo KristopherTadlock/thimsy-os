@@ -9,8 +9,8 @@
 // Sleep: tell Nano (sys.thimsy.power.state=sleeping); SIGSTOP the game's process group; stop Wi-Fi
 // (the deferred D30net script, when wpa_supplicant runs); backlight to 0; sync; the family hook's
 // sleep-pre; mem_sleep; state.
-// Wake, the reverse: the hook's sleep-post; backlight back; SIGCONT the game; Wi-Fi again; tell
-// Nano (awake).
+// Wake: backlight back first, so a slow or stuck hook never leaves the screen dark; the hook's
+// sleep-post; SIGCONT the game; Wi-Fi again; tell Nano (awake).
 //
 // The doze (W37-screen): a sleep asked for while the scraper runs. On Android the scraper holds the
 // nano_scrape wakelock, so the screen goes off, the scrape goes on, and the device suspends once it
@@ -49,8 +49,8 @@ constexpr int kFamilyHook = 600;   // the hook's sleep-pre
 constexpr int kMemSleep = 700;     // /sys/power/mem_sleep
 constexpr int kSuspend = 800;      // /sys/power/state; always the last step
 // After the wake, in this order.
-constexpr int kWakeFamilyHook = 100;   // the hook's sleep-post
-constexpr int kWakeBacklight = 200;    // backlight restore
+constexpr int kWakeBacklight = 200;    // backlight restore; only PlugWake's dark-wake check is before it
+constexpr int kWakeFamilyHook = 210;   // the hook's sleep-post
 constexpr int kWakeGame = 300;         // SIGCONT to the game's group
 constexpr int kWakeWifi = 400;         // D30net start
 constexpr int kWakePowerState = 900;   // sys.thimsy.power.state=awake; always the last step
@@ -124,6 +124,11 @@ SleepPlan planSleepAfterDoze(const SleepContext& ctx);
 // The mem_sleep mode to write: the preferred one ("deep" by default) if the kernel offers it, else
 // "s2idle" if offered, else empty (leave the file alone).
 std::string chooseMemSleep(const std::string& offered, const std::string& preferred);
+// The preferred mode: device.json's power.mem_sleep, or on a development image kTestMemSleepKey's when
+// it names a mode, so a sleep state can be tried on a device without a new image. A release image
+// never reads the key: a mode the device does not wake from must not be one setting away.
+constexpr const char* kTestMemSleepKey = "persist.thimsy.power.mem_sleep";
+std::string preferredMemSleep(const std::string& device, const std::string& test, bool devImage);
 // "mem" if /sys/power/state offers it, else "freeze", else empty (the device can't sleep).
 std::string chooseState(const std::string& offered);
 

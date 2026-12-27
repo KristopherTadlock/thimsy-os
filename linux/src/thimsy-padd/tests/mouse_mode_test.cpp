@@ -362,9 +362,9 @@ TEST(RouterMouseMode, OnlyWithALaunchInFront) {
     EXPECT_TRUE(a.router->mouse().active());
     EXPECT_TRUE(a.host.has("mouse made"));
     a.host.calls.clear();
-    // The ARC's bottom button (labelled B, BTN_EAST on its driver) is Thimsy Gamepad's BTN_SOUTH by
+    // The ARC's bottom button (printed B, BTN_SOUTH on its driver) is Thimsy Gamepad's BTN_SOUTH by
     // position: the left button.
-    a.key(BTN_EAST, 1, 10);
+    a.key(BTN_SOUTH, 1, 10);
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
     EXPECT_FALSE(a.host.has("pad BTN_SOUTH 1"));
     a.key(BTN_NORTH, 1, 20);
@@ -437,8 +437,8 @@ TEST(RouterMouseMode, TheBrowserKeepsTheSharedDeviceWhenMouseModeStepsAside) {
     // Browser Mode's pointer still goes out: Select+A turns cursor mode on, the d-pad moves it.
     a.host.calls.clear();
     a.key(BTN_SELECT, 1, 10);
-    a.key(BTN_EAST, 1, 11);   // the ARC's bottom button: BTN_SOUTH by position
-    a.key(BTN_EAST, 0, 12);
+    a.key(BTN_SOUTH, 1, 11);   // the ARC's bottom button
+    a.key(BTN_SOUTH, 0, 12);
     a.key(BTN_SELECT, 0, 13);
     ASSERT_TRUE(a.router->browser().cursorMode());
     EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "browser-cursor:on");   // the session's banner
@@ -460,8 +460,8 @@ TEST(RouterMouseMode, CursorModeOutlivesTheMenuOverTheBrowser) {
     a.set(pp::kStagePidKey, "4242", 1);
     a.set(pp::kGameBrowserKey, "1", 2);
     a.key(BTN_SELECT, 1, 10);
-    a.key(BTN_EAST, 1, 11);   // the ARC's bottom button
-    a.key(BTN_EAST, 0, 12);
+    a.key(BTN_SOUTH, 1, 11);   // the ARC's bottom button
+    a.key(BTN_SOUTH, 0, 12);
     a.key(BTN_SELECT, 0, 13);
     ASSERT_TRUE(a.router->browser().cursorMode());
     a.host.store[pp::kSessionRequestKey] = "";

@@ -106,6 +106,11 @@ TEST_F(LinuxBootTest, SettingsAreLoadedAndNothingWaits) {
     EXPECT_EQ(prop("ro.persistent_properties.ready"), "<unset>");   // nothing is faked either
 }
 
+// The RG ARC-D's menu waited 1.4 s for the lock.
+TEST_F(LinuxBootTest, ThePageLockDoesNotHoldTheMenu) {
+    EXPECT_FALSE(boot->locksPagesBeforeMenu());
+}
+
 TEST_F(LinuxBootTest, SoundSystemNeedsNoService) {
     EXPECT_TRUE(boot->soundSystemReady());
 }

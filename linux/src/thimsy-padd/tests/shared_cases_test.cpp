@@ -8,7 +8,9 @@
 // shared headers are right:
 //   function_release   the function button pressed at t and let go at t + held ("used": another key
 //                      between); want quick_menu is a summon 1
-//   function_hold      the function button held on its own for devkeys::kFunctionHoldMs; want quit
+//   function_hold      the function button held on its own for devkeys::kFunctionHoldMs; want quit or
+//                      home (go-home)
+//   function_is_home   whether that hold is the way Home, from the buttons the device declares
 //   hotkey_combo       the store's values through chordConfigFrom to the combo in effect
 //   combo_step         key sequences through the combo over a game; start_hold is the hold to quit
 //                      pending 3 s on, stop_hold a hold cancelled, hotkey a hotkey run and its key
@@ -22,8 +24,9 @@
 // nano/test/fixtures/players/cases.json, the player slots' cases (nano/NanoPadMerge.h, which gammapad and
 // Nano's host tests run as well), through the Router; and the drivers' code families (OA-76 Q10):
 // nano/test/fixtures/padcodes/drivers.json through the hotkey layer and another player's device.
-// Cases about an Android HOME function key, repeats or key-ups that went missing are Android's
-// alone: padd has no HOME key, and hears every edge of every pad. They are counted, not run.
+// The home cases run on a device with no Back button (ChordConfig::holdHome). Cases about repeats or
+// key-ups that went missing are Android's alone: padd hears every edge of every pad. They are counted,
+// not run.
 #include <linux/input.h>
 #include <stdlib.h>
 
@@ -133,23 +136,21 @@ ChordConfig withFunction() {
 TEST(SharedCases, TheFileLoads) {
     ASSERT_TRUE(cases().isObject()) << fixturesDir() << "/devkeys/cases.json";
     for (const char* section :
-         {"function_release", "function_hold", "hotkey_combo", "combo_step", "combo_other_buttons", "chords"}) {
+         {"function_release", "function_hold", "function_is_home", "hotkey_combo", "combo_step", "combo_other_buttons", "chords"}) {
         EXPECT_GT(cases()[section].size(), 0u) << section;
     }
 }
 
 TEST(SharedCases, FunctionRelease) {
-    int run = 0, androidOnly = 0;
+    int run = 0;
     for (const Value& c : cases()["function_release"].elements()) {
-        if (c["home"].asBool()) {
-            ++androidOnly;  // Android's HOME key: no function key on Linux is one
-            continue;
-        }
         const int64_t held = c["held"].asInt();
-        SCOPED_TRACE("hotkeys " + std::to_string(c["hotkeys"].asBool()) + " used " +
+        SCOPED_TRACE("home " + std::to_string(c["home"].asBool()) + " hotkeys " +
+                     std::to_string(c["hotkeys"].asBool()) + " used " +
                      std::to_string(c["used"].asBool()) + " held " + std::to_string(held));
         ChordConfig cfg = withFunction();
         cfg.hotkeysEnabled = c["hotkeys"].asBool();
+        cfg.holdHome = c["home"].asBool();
         Chords chords(cfg);
         chords.setGameRunning(true);
         std::vector<ChordAction> out;
@@ -164,27 +165,45 @@ TEST(SharedCases, FunctionRelease) {
         EXPECT_EQ(menu ? std::string("quick_menu") : std::string("nothing"), c["want"].asString());
         ++run;
     }
-    EXPECT_GE(run, 7);
-    EXPECT_GE(androidOnly, 1);
+    EXPECT_GE(run, 14);
 }
 
 TEST(SharedCases, FunctionHold) {
     int run = 0;
     for (const Value& c : cases()["function_hold"].elements()) {
-        if (c["home"].asBool()) continue;  // Android's HOME key
-        SCOPED_TRACE("hotkeys " + std::to_string(c["hotkeys"].asBool()));
+        SCOPED_TRACE("home " + std::to_string(c["home"].asBool()) + " hotkeys " +
+                     std::to_string(c["hotkeys"].asBool()));
         ChordConfig cfg = withFunction();
+        cfg.holdHome = c["home"].asBool();
         cfg.hotkeysEnabled = c["hotkeys"].asBool();
         Chords chords(cfg);
         chords.setGameRunning(true);
         std::vector<ChordAction> out;
         chords.keys(kPad, {{BTN_MODE, true}}, 0, &out);
         chords.tick(android::devkeys::kFunctionHoldMs * kMs, &out);
-        const bool quit = has(out, ChordAction::Kind::Quit);
-        EXPECT_EQ(quit ? std::string("quit") : std::string("nothing"), c["want"].asString());
+        const std::string got = has(out, ChordAction::Kind::GoHome) ? "home"
+                                : has(out, ChordAction::Kind::Quit) ? "quit"
+                                                                    : "nothing";
+        EXPECT_EQ(got, c["want"].asString());
         ++run;
     }
-    EXPECT_EQ(run, 2);
+    EXPECT_EQ(run, 4);
+}
+
+TEST(SharedCases, FunctionIsHome) {
+    int run = 0;
+    for (const Value& c : cases()["function_is_home"].elements()) {
+        SCOPED_TRACE(c["name"].asString());
+        EXPECT_EQ(android::devkeys::functionIsHome(c["android_home"].asBool(), c["back"].asBool()),
+                  c["want"].asBool());
+        if (!c["android_home"].asBool()) {
+            const auto none = [](const std::string&) { return std::string(); };
+            EXPECT_EQ(chordConfigFrom(none, BTN_MODE, false, c["back"].asBool() ? KEY_BACK : -1).holdHome,
+                      c["want"].asBool());
+        }
+        ++run;
+    }
+    EXPECT_EQ(run, 4);
 }
 
 TEST(SharedCases, HotkeyComboFromTheStore) {
@@ -386,7 +405,8 @@ TEST(SharedCases, Chords) {
             auto it = p.find(k);
             return it == p.end() ? std::string() : it->second;
         };
-        Chords chords(chordConfigFrom(prop, BTN_MODE, true));
+        // A device with a Back button, as every Android one has: without it holding the button goes Home.
+        Chords chords(chordConfigFrom(prop, BTN_MODE, true, KEY_BACK));
         chords.setGameRunning(c["game"].asBool(true));
         chords.setMenuShown(c["menu"].asBool(false));
         std::vector<ChordAction> out;

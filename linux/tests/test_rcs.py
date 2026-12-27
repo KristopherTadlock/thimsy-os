@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -187,6 +188,17 @@ mount)
 	*" mount-ext4 "*) [ "$1 $2" = "-t ext4" ] && exit 32 ;;
 	*" mount-vfat "*) [ "$1 $2" = "-t vfat" ] && exit 32 ;;
 	*" mount-exfat "*) [ "$1 $2" = "-t exfat" ] && exit 32 ;;
+	esac
+	;;
+modprobe)
+	# .hold-MODULE: the driver's load hangs while the file is there (10 s at most).
+	n=0
+	while [ -e "$R/.hold-$1" ] && [ "$n" -lt 100 ]; do
+		sleep 0.1
+		n=$((n + 1))
+	done
+	case " ${THIMSY_FAKE_FAIL:-} " in
+	*" $1 "*) exit 1 ;;
 	esac
 	;;
 chattr)
@@ -2332,6 +2344,88 @@ class TestPropsAndFamily(WorldCase):
         self.assertEqual(self.w.read("sys/class/devfreq/fde60000.gpu/governor").strip(),
                          "simple_ondemand")
 
+    BOOT = "run/thimsy/boot/"
+
+    def modprobes(self) -> List[str]:
+        return [c["args"][0] for c in self.w.calls() if c["tool"] == "modprobe"]
+
+    def wait_for(self, rel: str) -> None:
+        end = time.monotonic() + 20
+        while not (self.w.root / rel).exists():
+            self.assertLess(time.monotonic(), end, "%s did not appear" % rel)
+            time.sleep(0.02)
+
+    def test_radio_modules_load_in_the_background(self) -> None:
+        # The ARC-D's list (0.9 s of rcS in its first starts): the GPU's driver is loaded when
+        # S03modules returns, the radios' are not waited for, and they load in the list's order.
+        self.w.run(INITD + "/S01props", "start",
+                   env={"THIMSY_FAKE_MODULES": "rtw88_8821cs panfrost hci_uart"})
+        self.w.write(".hold-rtw88_8821cs", "")
+        self.w.run(INITD + "/S03modules", "start")
+        self.assertIn("panfrost", self.modprobes())
+        self.assertNotIn("hci_uart", self.modprobes())
+        self.assertTrue((self.w.root / self.BOOT / "s03-done").exists())
+        self.assertTrue((self.w.root / self.BOOT / "late-modules").exists())
+        self.assertFalse((self.w.root / self.BOOT / "late-modules-done").exists())
+        (self.w.root / ".hold-rtw88_8821cs").unlink()
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertEqual([m for m in self.modprobes() if m != "panfrost"], ["rtw88_8821cs", "hci_uart"])
+
+    def test_a_radio_that_does_not_load_is_said(self) -> None:
+        self.w.run(INITD + "/S01props", "start",
+                   env={"THIMSY_FAKE_MODULES": "panfrost rtw88_8821cs hci_uart"})
+        self.w.run(INITD + "/S03modules", "start", env={"THIMSY_FAKE_FAIL": "rtw88_8821cs"})
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertIn("modprobe rtw88_8821cs failed", self.w.boot_log())
+        self.assertEqual(self.modprobes()[-1], "hci_uart")
+
+    def test_no_radio_module_leaves_no_mark(self) -> None:
+        # btrfs: a file system, though bt* are Bluetooth drivers.
+        self.w.run(INITD + "/S01props", "start", env={"THIMSY_FAKE_MODULES": "panfrost btrfs"})
+        self.w.run(INITD + "/S03modules", "start")
+        self.assertEqual(self.modprobes(), ["panfrost", "btrfs"])
+        self.assertFalse((self.w.root / self.BOOT / "late-modules").exists())
+
+    def stub_deferred(self) -> None:
+        # Each writes its name, and "early" when the radios' modules are not loaded yet.
+        d = self.w.root / INITD / "deferred"
+        for p in d.glob("D*"):
+            p.unlink()
+        for name in ("D05family", "D20sound", "D30net", "D35bluetooth"):
+            write_lf(d / name, '#!/bin/sh\n'
+                     'e=\n[ -e "$THIMSY_ROOT/run/thimsy/boot/late-modules-done" ] || e=" early"\n'
+                     'echo "${0##*/}$e" >> "$THIMSY_ROOT/order"\n')
+            os.chmod(str(d / name), 0o755)
+
+    def test_rcd_waits_for_the_radio_modules_before_d30net(self) -> None:
+        self.stub_deferred()
+        self.w.write(self.BOOT + "late-modules", "2.08\n")
+        timer = threading.Timer(0.6, lambda: self.w.write(self.BOOT + "late-modules-done", "2.94\n"))
+        timer.start()
+        try:
+            self.w.run(INITD + "/rcD", "start")
+        finally:
+            timer.join()
+        order = self.w.read("order").splitlines()
+        self.assertEqual([o.split()[0] for o in order], ["D05family", "D20sound", "D30net", "D35bluetooth"])
+        self.assertEqual(order[2:], ["D30net", "D35bluetooth"])   # neither was early
+        self.assertNotIn("still loading", self.w.boot_log())
+
+    def test_rcd_does_not_wait_without_radio_modules(self) -> None:
+        self.stub_deferred()
+        self.w.run(INITD + "/rcD", "start")
+        self.assertEqual(len(self.w.read("order").splitlines()), 4)
+        self.assertNotIn("still loading", self.w.boot_log())   # what a wait here would end in
+
+    def test_rcd_goes_on_when_a_radio_module_hangs(self) -> None:
+        self.stub_deferred()
+        self.w.write("etc/thimsy/init.conf", "THIMSY_MODULES_WAIT_S=1\n")
+        self.w.write(self.BOOT + "late-modules", "2.08\n")
+        self.w.run(INITD + "/rcD", "start")
+        self.assertEqual(self.w.read("order").splitlines()[2:], ["D30net early", "D35bluetooth early"])
+        self.assertEqual(self.w.boot_log().count("still loading after 1 s"), 1)   # one wait, not one a script
+        self.assertTrue((self.w.root / self.BOOT / "deferred-done").exists())
+
     @unittest.skipUnless(os.name == "posix", "signals a real process")
     def test_s02padd_stop(self) -> None:
         for comm, killed in (("thimsy-padd", True), ("sleep", False)):
@@ -2466,7 +2560,8 @@ class TestSshStatic(unittest.TestCase):
         bb = (LINUX / "board/common/busybox.fragment").read_text(encoding="utf-8")
         for opt in ("CONFIG_TCPSVD=y", "CONFIG_FEATURE_IPV6=y", "CONFIG_CRYPTPW=y",
                     "CONFIG_USE_BB_CRYPT=y", "CONFIG_USE_BB_CRYPT_SHA=y", "CONFIG_STTY=y",
-                    "CONFIG_MV=y", "CONFIG_FLOCK=y", "CONFIG_CP=y", "CONFIG_CHATTR=y", "CONFIG_FSYNC=y"):
+                    "CONFIG_MV=y", "CONFIG_FLOCK=y", "CONFIG_CP=y", "CONFIG_CHATTR=y", "CONFIG_FSYNC=y",
+                    "CONFIG_TAIL=y"):
             self.assertIn(opt, bb.splitlines())
 
     def test_helpers_checked_and_made_executable(self) -> None:
@@ -3276,6 +3371,29 @@ class DevLogTest(WorldCase):
         self.once()
         self.assertEqual(self.w.read("sys/class/block/mmcblk0/force_ro"), "1\n")
         self.assertEqual(self.w.read("sys/class/block/mmcblk1/force_ro"), "0\n")
+
+    def test_a_sleep_that_did_not_come_back_is_said_at_the_next_start(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        marks = "40.900 suspend: mem, mem_sleep [s2idle] deep\n"
+        self.w.write("storage/.bootlog/sleep.txt", marks)
+        self.once()
+        self.assertEqual(self.w.read("storage/.bootlog/1/last-sleep.txt"), marks)
+        self.assertFalse((self.w.root / "storage/.bootlog/sleep.txt").exists())
+        self.assertIn("did not come back from its sleep; it stopped at: 40.900 suspend: mem", self.w.read("dev/kmsg"))
+
+    def test_a_line_cut_short_by_the_power_still_counts(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("storage/.bootlog/sleep.txt", "41.1 screen: backlight at 128\n90.2 suspend: me")
+        self.once()
+        self.assertIn("it stopped at: 90.2 suspend: me", self.w.read("dev/kmsg"))
+
+    def test_a_sleep_that_came_back_is_kept_without_a_warning(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("storage/.bootlog/sleep.txt", "40.9 suspend: mem, mem_sleep [s2idle] deep\n"
+                     "41.0 resumed after 9.0 s: woken by irq 35 (rk817)\n41.1 screen: backlight at 128\n")
+        self.once()
+        self.assertIn("screen: backlight", self.w.read("storage/.bootlog/1/last-sleep.txt"))
+        self.assertNotIn("did not come back", self.w.read("dev/kmsg"))
 
     def test_a_crash_record_is_kept_once(self) -> None:
         self.mounts("/dev/mmcblk1p4 /storage ext4")

@@ -71,6 +71,11 @@ std::string chooseMemSleep(const std::string& offered, const std::string& prefer
     return "";
 }
 
+std::string preferredMemSleep(const std::string& device, const std::string& test, bool devImage) {
+    if (devImage && (test == "deep" || test == "s2idle" || test == "shallow")) return test;
+    return device;
+}
+
 std::string chooseState(const std::string& offered) {
     if (offers(offered, "mem")) return "mem";
     if (offers(offered, "freeze")) return "freeze";
@@ -100,8 +105,8 @@ SleepPlan planSleep(const SleepContext& ctx) {
     if (!state.empty()) add(&sleep, kSuspend, Step(StepKind::Suspend, "/sys/power/state", state));
 
     std::vector<Ranked> wake;
-    if (ctx.hasFamilyHook) add(&wake, kWakeFamilyHook, Step(StepKind::Hook, "", "sleep-post"));
     if (ctx.hasBacklight) add(&wake, kWakeBacklight, Step(StepKind::BacklightRestore));
+    if (ctx.hasFamilyHook) add(&wake, kWakeFamilyHook, Step(StepKind::Hook, "", "sleep-post"));
     if (ctx.gamePgid > 0) {
         Step s(StepKind::SignalGroup);
         s.pgid = ctx.gamePgid;

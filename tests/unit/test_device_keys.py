@@ -111,6 +111,14 @@ class Table(util.TestCase):
             if entry.get("fallback") == "back":
                 self.assertNotEqual(entry.get("back", doc["default"]["back"]), [], where)
 
+    def test_every_android_device_has_a_back_button(self):
+        """Nano makes holding the function button the way Home on a device with no Back key
+        (devkeys::functionIsHome). ThimsyDeviceKeys.java does not follow that rule yet, so an entry with an
+        empty "back" would behave one way in Nano and another over a game."""
+        doc = load_table()
+        for entry in [doc["default"]] + doc["devices"]:
+            self.assertNotEqual(entry.get("back", doc["default"]["back"]), [], entry.get("id", "default"))
+
     def test_prompts_are_printed_names(self):
         """Every device's prompt name is a short button name, not a description like "Anbernic / Home"."""
         doc = load_table()

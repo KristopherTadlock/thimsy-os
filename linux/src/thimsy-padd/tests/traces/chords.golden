@@ -103,8 +103,18 @@ set sys.thimsy.padd.pads="2:2"
 9950 intercept on
 9950 set sys.thimsy.padd.intercept="1"
 10000 set sys.thimsy.padd.fn="1"
+13000 chord go-home player 1
+13000 set sys.gammaos.nano.go_home="1"
+13000 set sys.gammaos.nano.show_overlay="1"
+13000 route quit fallback: exit
+13000 stage close
+14500 route go-home: no answer from Nano's overlay, asking again
+14500 set sys.gammaos.nano.go_home="2"
+14500 set sys.gammaos.nano.show_overlay="1"
+16000 route go-home: still no answer, every intercept lease dropped, overlay-reset
+16000 set sys.thimsy.padd.intercept="0"
+16000 stage overlay-reset
 20000 chord emergency player 1
-20000 set sys.thimsy.padd.intercept="0"
 20000 stage overlay-reset
 20100 set sys.thimsy.padd.fn="0"
 20200 intercept off

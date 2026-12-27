@@ -25,6 +25,11 @@ bool validNetId(const std::string& id) {
     return true;
 }
 
+bool wifiName(const std::string& name) {
+    return name.size() > 4 && name.compare(0, 4, "wlan") == 0 &&
+           name.find_first_not_of("0123456789", 4) == std::string::npos;
+}
+
 bool parse(const std::string& prefix, const std::string& arg, Job* job, std::string* err) {
     Job j;
     if (prefix == "wifi:") {

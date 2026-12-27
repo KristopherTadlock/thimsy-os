@@ -54,7 +54,8 @@ caps event3 keys BTN_BACK
 1370 tap 2 intercept on
 1380 tap 1 close
 1390 tap 2 close
-# The 3 s hold: the profile's quit, exit, the stage's close.
+# The 3 s hold, with no Back button: Home (go_home, then the overlay up), and in it the profile's quit,
+# exit, the stage's close. Nobody answers go_home in a replay, so it is asked again and given up.
 1400 event3 EV_KEY BTN_BACK 1
 1400 event3 EV_SYN SYN_REPORT 0
 4500 event3 EV_KEY BTN_BACK 0

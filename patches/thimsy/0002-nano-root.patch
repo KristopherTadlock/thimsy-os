@@ -46723,10 +46723,10 @@ index 00000000000..80d3cdb7dc1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h b/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h
 new file mode 100644
-index 00000000000..d6a91a7b896
+index 00000000000..90bed07ee48
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,227 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46903,6 +46903,17 @@ index 00000000000..d6a91a7b896
 +    if (home == 0) return false;
 +    const bool reversed = swapsAxes(panel) ^ flipH ^ flipV ^ (panel != 0);
 +    return effectHalfTurn(reversed ? -home : home);
++}
++
++// The full-screen effects' whole fragment-space sampling, read from the matrix the picture is drawn with
++// (a signed permutation of the axes): the shader samples (x, y), or (y, 1 - x) with the swap, and then
++// mirrors each axis. It gives every logical point the same colour whatever the panel's install, the
++// Screen Orientation turn and the flips are, where the tables above leave a turned install as nano-144
++// has it. A platform that sets sDrmSampleByMatrix uses this one (Linux, CU-ARCD-1).
++struct EffectSampling { bool swap, xFlip, yFlip; };
++inline EffectSampling effectSamplingFor(const float m[4]) {
++    if (m[0] == 0.0f && m[3] == 0.0f) return EffectSampling{true, m[1] < 0.0f, m[2] > 0.0f};
++    return EffectSampling{false, m[0] < 0.0f, m[3] < 0.0f};
 +}
 +
 +// The home's Screen Orientation row (persist.gammaos.nano.orientation; ORIENT W40-D4b, D-6a) as the
@@ -48881,10 +48892,10 @@ index 00000000000..92f81836f5b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
 new file mode 100644
-index 00000000000..285536754a0
+index 00000000000..c97c97b5df2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,200 @@
 +#define LOG_TAG "NanoDeviceKeys"
 +
 +#include "NanoDeviceKeys.h"
@@ -48990,13 +49001,14 @@ index 00000000000..285536754a0
 +}
 +
 +bool Map::isHomeFunction(int linuxCode) const {
-+    return linuxCode >= 0 && std::any_of(function.begin(), function.end(), [linuxCode](const Key& k) {
-+        return k.linuxCode == linuxCode && k.android == "HOME";
++    return linuxCode >= 0 && std::any_of(function.begin(), function.end(), [this, linuxCode](const Key& k) {
++        return k.linuxCode == linuxCode && functionIsHome(k.android == "HOME", !back.empty());
 +    });
 +}
 +
 +bool Map::hasHomeFunction() const {
-+    return std::any_of(function.begin(), function.end(), [](const Key& k) { return k.android == "HOME"; });
++    return std::any_of(function.begin(), function.end(),
++                       [this](const Key& k) { return functionIsHome(k.android == "HOME", !back.empty()); });
 +}
 +
 +std::string Map::functionPrompt() const {
@@ -49011,6 +49023,20 @@ index 00000000000..285536754a0
 +    Map m;
 +    m.function = builtinFunction();
 +    m.back = builtinBack();
++    return m;
++}
++
++Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop) {
++    Map m = builtin();
++    const std::string label = prop("ro.thimsy.device.function_label");
++    if (!label.empty()) {
++        // First, so the prompts name it ("F + Start"). F10 stays for a keyboard.
++        m.function.erase(std::remove_if(m.function.begin(), m.function.end(),
++                                        [](const Key& k) { return k.linuxCode == 316; }),
++                         m.function.end());
++        m.function.insert(m.function.begin(), Key{label, 316, "BUTTON_MODE", false, ""});
++    }
++    if (prop("ro.thimsy.device.function_only") == "1") m.back.clear();
 +    return m;
 +}
 +
@@ -49047,8 +49073,10 @@ index 00000000000..285536754a0
 +    static const Map map = [] {
 +        std::string json;
 +        if (!base::ReadFileToString(kTablePath, &json)) {
-+            ALOGI("devkeys: no %s, using the RG Cube's keys", kTablePath);
-+            return builtin();
++            Map m = fromDeviceProps([](const std::string& name) { return base::GetProperty(name, ""); });
++            ALOGI("devkeys: no %s, function button %s%s", kTablePath, m.functionPrompt().c_str(),
++                  m.back.empty() ? ", no Back button: held it goes Home" : "");
++            return m;
 +        }
 +        Map m = resolve(json, [](const std::string& name) { return base::GetProperty(name, ""); });
 +        std::string fn;
@@ -49070,10 +49098,10 @@ index 00000000000..285536754a0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
 new file mode 100644
-index 00000000000..0f5246fe63a
+index 00000000000..5f4ffdaeedc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,93 @@
 +// The device's function button (the Anbernic button on the RG Cube) and Back button, from the
 +// per-device table /system/etc/gammaos/device_keys.json (HOTKEYS.md, Devices). Nano
 +// read the keys as evdev codes; PhoneWindowManager reads the same table through ThimsyDeviceKeys.java,
@@ -49117,9 +49145,9 @@ index 00000000000..0f5246fe63a
 +    // A key that makes a chord while held: the function button, or Back where it doubles as one.
 +    bool isModifier(int linuxCode) const { return isFunction(linuxCode) || (sharedBack && isBack(linuxCode)); }
 +    std::vector<int> modifierCodes() const;
-+    // A function key that is Android's HOME (an "android": "HOME" entry). Android can't hand HOME to
-+    // an app, so such a key stays the system's whatever Toolbox says: a tap opens the Quick Menu and
-+    // a 3 s hold goes Home.
++    // A function key whose hold is the way Home (functionIsHome): Android's HOME (an "android": "HOME"
++    // entry), which can't be handed to an app, or any function key where the device has no Back button.
++    // It stays the system's whatever Toolbox says: a tap opens the Quick Menu and a 3 s hold goes Home.
 +    bool isHomeFunction(int linuxCode) const;
 +    bool hasHomeFunction() const;   // Toolbox can't give this device's function button back to apps
 +    // The button's name in hotkey prompts ("%s + R1"): the first function key's prompt or label, or
@@ -49142,11 +49170,16 @@ index 00000000000..0f5246fe63a
 +// The keys with no table: the RG Cube's (F10 from its pad, the gamepad mode button, Back).
 +Map builtin();
 +
++// The keys with no table where thimsy-prop has written what device.json declares (Linux, whose padd
++// sends the function button as BTN_MODE): ro.thimsy.device.function_label, the name printed on it, and
++// ro.thimsy.device.function_only, "1" with no Back button. With neither set (Android) this is builtin().
++Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop);
++
 +// Picks the table entry for this device. prop returns a system property's value ("" when unset).
 +// Malformed JSON gives builtin().
 +Map resolve(const std::string& json, const std::function<std::string(const std::string&)>& prop);
 +
-+// This device's keys, read once from kTablePath.
++// This device's keys, read once: from kTablePath, else fromDeviceProps.
 +const Map& current();
 +
 +inline bool isFunctionCode(int code) { return current().isFunction(code); }
@@ -49164,10 +49197,10 @@ index 00000000000..0f5246fe63a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
 new file mode 100644
-index 00000000000..bdfecf5b300
+index 00000000000..9a2fec290ab
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,65 @@
 +// The function button's tap and hold (HOTKEYS.md, Devices): what a press of it does when let go, and
 +// what holding it on its own does; Back's release; whether the button is the system's. Header only and plain C++, with none of NanoDeviceKeys.cpp's table
 +// reading, so Nano, the host tests and Linux's thimsy-padd (its hotkey layer,
@@ -49186,6 +49219,11 @@ index 00000000000..bdfecf5b300
 +// The recovery hold: the function button (or Back) held this long always gives the pad back.
 +constexpr long kRecoveryHoldMs = 10000;
 +
++// Holding the function button is the way Home: the key is Android's HOME, or the device has no Back
++// button, whose own 3 s hold is the way Home elsewhere (NanoBackHold.h). Decided from the buttons the
++// device declares, never its name. It is the `home` of the rules below.
++inline bool functionIsHome(bool androidHome, bool hasBack) { return androidHome || !hasBack; }
++
 +// What the function button does when let go after heldMs (used: another key went down while it
 +// was held), over an app or a native game. A press shorter than the 3 s hold opens the Quick Menu,
 +// and with Universal Hotkeys off, where a non-HOME key has no hold, anything short of the 10 s
@@ -49197,8 +49235,8 @@ index 00000000000..bdfecf5b300
 +    return heldMs < limit ? FunctionRelease::QuickMenu : FunctionRelease::Nothing;
 +}
 +
-+// What the function button held on its own for kFunctionHoldMs does: Home where it is Android's HOME
-+// key, Universal Hotkeys or not, so Home is always reachable; else the hold to quit, with hotkeys on.
++// What the function button held on its own for kFunctionHoldMs does: Home where that is the way Home
++// (functionIsHome), Universal Hotkeys or not, so Home is always reachable; else the hold to quit, with hotkeys on.
 +// ThimsyDeviceKeys.functionHold is the same.
 +enum class FunctionHold { Nothing, Quit, Home };
 +inline FunctionHold functionHold(bool home, bool hotkeys) {
@@ -49223,7 +49261,7 @@ index 00000000000..bdfecf5b300
 +}
 +
 +// The function button is the system's rather than the app's: Toolbox's "Anbernic Button Opens Quick
-+// Menu" is on (switchOn), or the key is HOME, which can't be given to an app (never on Linux).
++// Menu" is on (switchOn), or it is the way Home (functionIsHome), which can't be given to an app.
 +inline bool functionToSystem(bool home, bool switchOn) { return home || switchOn; }
 +
 +}  // namespace devkeys

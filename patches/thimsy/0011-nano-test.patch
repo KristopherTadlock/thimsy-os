@@ -20037,10 +20037,10 @@ index 00000000000..4e401487212
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
-index 00000000000..c100fb88018
+index 00000000000..a67df58276c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,219 @@
 +{
 +  "table": "table.json",
 +  "cases": [
@@ -20130,6 +20130,12 @@ index 00000000000..c100fb88018
 +    {"home": false, "hotkeys": false, "want": "nothing"},
 +    {"home": true, "hotkeys": true, "want": "home"},
 +    {"home": true, "hotkeys": false, "want": "home"}
++  ],
++  "function_is_home": [
++    {"name": "Android's HOME key, a Back button too", "android_home": true, "back": true, "want": true},
++    {"name": "Android's HOME key alone", "android_home": true, "back": false, "want": true},
++    {"name": "a function button and a Back button: Back's hold goes home", "android_home": false, "back": true, "want": false},
++    {"name": "a single function button (RG ARC-D, RG ARC-S)", "android_home": false, "back": false, "want": true}
 +  ],
 +  "button_map": [
 +    {"name": "bottom on the built-in pad, gammapad off", "setting": "FACE_SOUTH", "vendor": "484b", "product": "1101", "gammapad": false, "swap": false, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 96},
@@ -48667,10 +48673,10 @@ index 00000000000..6b975edfe80
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
 new file mode 100644
-index 00000000000..22c82a65310
+index 00000000000..dc744a4408d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
-@@ -0,0 +1,453 @@
+@@ -0,0 +1,510 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -49123,6 +49129,63 @@ index 00000000000..22c82a65310
 +    EXPECT_EQ(ct::contentTurn(90, ct::homeTurnFor("rev_portrait")), 180);
 +    EXPECT_EQ(ct::contentTurn(90, ct::homeTurnFor("rev_landscape")), 270);
 +    EXPECT_EQ(ct::contentTurn(0, ct::homeTurnFor("portrait")), 270);
++}
++
++// The RG ARC-D's first start (CU-ARCD-1): the picture was upright and mirrored, text reading backwards.
++// A frame is scanned out from its first row, NDC y -1, at the top, so the panel's top-right corner is
++// NDC (1, -1). Where the picture's corners must land is linux/src/libthimsy-plane/tests/fixtures/
++// panel_rotation.txt's: top-left at the top right of a panel turned 90 (the ARC's 480,0 of 480x640) and
++// at the bottom left of one turned 270 (320x480's 0,480). A turned install takes flip_v (Linux's
++// Display adds it, turnedPanelFlipsV), a panel at 0 has the flip in the matrix already.
++TEST(CanvasTurn, ATurnedPanelsPictureIsNotMirroredWithTheScanoutFlip) {
++    const Ndc topLeft{-1.0f, 1.0f}, topRight{1.0f, 1.0f};
++    struct { int deg; Ndc tl, tr; } rows[] = {
++            {0, {-1.0f, -1.0f}, {1.0f, -1.0f}},
++            {90, {1.0f, -1.0f}, {1.0f, 1.0f}},     // the ARC-D and the ARC-S
++            {180, {1.0f, 1.0f}, {-1.0f, 1.0f}},
++            {270, {-1.0f, 1.0f}, {-1.0f, -1.0f}},
++    };
++    for (const auto& r : rows) {
++        float m[4];
++        install(r.deg, m, false, r.deg != 0);
++        const Ndc tl = times(m, topLeft), tr = times(m, topRight);
++        EXPECT_FLOAT_EQ(tl.x, r.tl.x) << r.deg;
++        EXPECT_FLOAT_EQ(tl.y, r.tl.y) << r.deg;
++        EXPECT_FLOAT_EQ(tr.x, r.tr.x) << r.deg;
++        EXPECT_FLOAT_EQ(tr.y, r.tr.y) << r.deg;
++    }
++}
++
++// The full-screen effects sampled by the matrix: a logical point gets the colour the unturned picture
++// has there, (x + 1) / 2 and (y + 1) / 2, at every install, home turn and flip, on the home and on the
++// overlay's canvas.
++TEST(CanvasTurn, EffectSamplingForTheMatrixIsTheUnturnedPictures) {
++    auto check = [](const float m[4], const char* what, int deg, int home) {
++        const ct::EffectSampling s = ct::effectSamplingFor(m);
++        for (const Ndc& p : {Ndc{-0.8f, -0.6f}, Ndc{0.25f, 0.75f}, Ndc{1.0f, 0.0f}}) {
++            const Ndc t = times(m, p);
++            const float u = (t.x + 1.0f) / 2.0f, v = (t.y + 1.0f) / 2.0f;   // gl_FragCoord
++            float x = s.swap ? v : u, y = s.swap ? 1.0f - u : v;            // NanoMenuShaders.cpp
++            if (s.xFlip) x = 1.0f - x;
++            if (s.yFlip) y = 1.0f - y;
++            EXPECT_FLOAT_EQ(x, (p.x + 1.0f) / 2.0f) << what << " " << deg << "+" << home;
++            EXPECT_FLOAT_EQ(y, (p.y + 1.0f) / 2.0f) << what << " " << deg << "+" << home;
++        }
++    };
++    for (int deg : {0, 90, 180, 270}) {
++        for (int home : {0, 90, 180, 270}) {
++            for (bool flipH : {false, true}) {
++                for (bool flipV : {false, true}) {
++                    float m[4], c[4] = {1.0f, 0.0f, 0.0f, 1.0f};
++                    install(deg, m, flipH, flipV);
++                    ct::turnedFirst(m, home, m);
++                    check(m, "home", deg, home);
++                    ct::canvasMatrixFor(deg, home, flipH, flipV, c);
++                    check(c, "canvas", deg, home);
++                }
++            }
++        }
++    }
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
 new file mode 100644
@@ -50208,10 +50271,10 @@ index 00000000000..367b6a91f9c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
 new file mode 100644
-index 00000000000..b844376cf65
+index 00000000000..63be1273e99
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,269 @@
 +#include <gtest/gtest.h>
 +
 +#include <map>
@@ -50314,10 +50377,18 @@ index 00000000000..b844376cf65
 +        EXPECT_EQ(backLinux, ints(c, "back_linux")) << name;
 +        EXPECT_EQ(m.sharedBack, c.getBool("shared_back")) << name;
 +        EXPECT_EQ(m.modifierCodes(), ints(c, "modifiers")) << name;
-+        EXPECT_EQ(m.hasHomeFunction(), c.getBool("home_function")) << name;
-+        std::vector<int> homeLinux;
++        // The cases name Android's HOME keys, which ThimsyDeviceKeys.java is held to. Nano also takes every
++        // function key as the way Home where the device has no Back (functionIsHome).
++        std::vector<int> homeLinux, wantHome = ints(c, "home_linux");
++        bool wantHasHome = c.getBool("home_function");
++        if (m.back.empty()) {
++            wantHasHome = !m.function.empty();
++            wantHome.clear();
++            for (int code : fnLinux) if (code >= 0) wantHome.push_back(code);
++        }
++        EXPECT_EQ(m.hasHomeFunction(), wantHasHome) << name;
 +        for (int code : fnLinux) if (m.isHomeFunction(code)) homeLinux.push_back(code);
-+        EXPECT_EQ(homeLinux, ints(c, "home_linux")) << name;
++        EXPECT_EQ(homeLinux, wantHome) << name;
 +        ASSERT_TRUE(c.find("function_prompt")) << name;
 +        EXPECT_EQ(m.functionPrompt(), c.getString("function_prompt")) << name;
 +        EXPECT_EQ(m.stickClicks, c.getBool("stick_clicks", true)) << name;   // a device without L3 and R3
@@ -50359,6 +50430,45 @@ index 00000000000..b844376cf65
 +        "back": [{"linux": 172, "android": "HOME"}]}})", props({}));
 +    EXPECT_FALSE(back.hasHomeFunction());
 +    EXPECT_FALSE(back.isHomeFunction(172));
++}
++
++// The owner's rule: a single function button and no Back button, so holding it is the way Home.
++TEST(DeviceKeys, WithNoBackButtonTheFunctionButtonIsTheWayHome) {
++    njson::Value doc;
++    ASSERT_TRUE(njson::parse(slurp(nanotest::fixture("devkeys/cases.json")), &doc));
++    const njson::Value* cases = doc.find("function_is_home");
++    ASSERT_TRUE(cases && cases->isArray() && !cases->arr.empty());
++    for (const auto& c : cases->arr) {
++        EXPECT_EQ(devkeys::functionIsHome(c.getBool("android_home"), c.getBool("back")), c.getBool("want"))
++                << c.getString("name");
++    }
++    const devkeys::Map one = devkeys::resolve(
++            R"({"default": {"function": [{"label": "F", "linux": 316, "android": "BUTTON_MODE"}], "back": []}})",
++            props({}));
++    EXPECT_TRUE(one.hasHomeFunction());
++    EXPECT_TRUE(one.isHomeFunction(316));
++    EXPECT_FALSE(one.isHomeFunction(158));
++}
++
++// Linux has no table: thimsy-prop's word on device.json's pad.
++TEST(DeviceKeys, LinuxTakesTheFunctionButtonFromDeviceJson) {
++    const devkeys::Map arc = devkeys::fromDeviceProps(
++            props({{"ro.thimsy.device.function_label", "F"}, {"ro.thimsy.device.function_only", "1"}}));
++    EXPECT_EQ(arc.functionPrompt(), "F");
++    EXPECT_TRUE(arc.isHomeFunction(316));
++    EXPECT_TRUE(arc.isFunction(68));   // a keyboard's F10
++    EXPECT_FALSE(arc.isBack(158));
++    EXPECT_EQ(arc.modifierCodes(), (std::vector<int>{316, 68}));
++    const devkeys::Map withBack = devkeys::fromDeviceProps(props({{"ro.thimsy.device.function_label", "M"}}));
++    EXPECT_EQ(withBack.functionPrompt(), "M");
++    EXPECT_FALSE(withBack.hasHomeFunction());
++    EXPECT_TRUE(withBack.isBack(158));
++    // Neither key (Android with no table): the RG Cube's, as before.
++    const devkeys::Map none = devkeys::fromDeviceProps(props({}));
++    EXPECT_EQ(none.modifierCodes(), devkeys::builtin().modifierCodes());
++    EXPECT_EQ(none.functionPrompt(), "Anbernic");
++    EXPECT_FALSE(none.hasHomeFunction());
++    EXPECT_TRUE(none.isBack(158));
 +}
 +
 +// The function button let go, and held 3 s; the same cases hold ThimsyDeviceKeys.
@@ -57973,10 +58083,10 @@ index 00000000000..8cac4aef894
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp
 new file mode 100644
-index 00000000000..dce3af7f6ba
+index 00000000000..8254cc18dce
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,335 @@
 +// Who has focus when an overlay is raised (NanoFocus.h, PLAN.md section 2.0, D13): the app really in
 +// front, however it got there, decides the Close row, what is suspended and what is closed. Nano's
 +// own launch flag only knows the apps Nano started.
@@ -58250,6 +58360,44 @@ index 00000000000..dce3af7f6ba
 +    in.fgPkg = kBrave;
 +    in.leftPkg.clear();
 +    EXPECT_TRUE(resolve(in).any());
++}
++
++// ---- the launch the platform runs (Linux: nothing publishes fg_pkg) ----------------------------------
++
++TEST(FocusRunning, ALinuxGameHasFocusSoItCanBeClosedAndPaused) {
++    FocusInputs in;   // what the first ARC-D run had: app_launched and no package at all
++    in.appLaunched = true;
++    EXPECT_FALSE(resolve(in).any());
++    in.runningPkg = "com.retroarch.aarch64";
++    in.romLaunch = true;
++    Focus f = resolve(in);
++    EXPECT_TRUE(f.kind == FocusKind::Game);
++    EXPECT_EQ(f.pkg, "com.retroarch.aarch64");
++    in.romLaunch = false;   // a port or an app with no ROM
++    EXPECT_TRUE(resolve(in).kind == FocusKind::App);
++}
++
++TEST(FocusRunning, AnEmulatorWithNoPackageCountsToo) {
++    FocusInputs in;
++    in.romLaunch = true;
++    in.runningPkg = "emu:prboom";   // no dot: rule 3 would call it the system's
++    ASSERT_TRUE(isSystemPkg(in.runningPkg));
++    const Focus f = resolve(in);
++    EXPECT_TRUE(f.kind == FocusKind::Game);
++    EXPECT_EQ(f.pkg, "emu:prboom");
++}
++
++TEST(FocusRunning, TheHomeAndANativeGameStillComeFirst) {
++    FocusInputs in;
++    in.runningPkg = "com.retroarch.aarch64";
++    in.nanoShownAsHome = true;
++    EXPECT_FALSE(resolve(in).any());
++    in.nanoShownAsHome = false;
++    in.coldBootHome = true;
++    EXPECT_FALSE(resolve(in).any());
++    in.coldBootHome = false;
++    in.nativeSession = true;
++    EXPECT_TRUE(resolve(in).kind == FocusKind::NativeGame);
 +}
 +
 +TEST(FocusLive, ANativeSessionIsNotAffectedByTheTaskList) {

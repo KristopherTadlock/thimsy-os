@@ -48,6 +48,7 @@
 #include "NanoMenuShaders.h" // kEffectNames/kActiveEffects/sActiveEffectIdx for the Wallpaper picker
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
+#include "NanoWifiRadio.h" // how long the wizard's scan page waits for a radio it turned on
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "NanoKeepRule.h"  // Keep Running in Background's list, shared with thimsy-padd and thimsy-session
 #include "NanoPkgList.h"   // the per-app package lists (Dual-Stack Display's and the rest)
@@ -17428,11 +17429,9 @@ void NanoMenu::startNetWizard() {
     wizEnter(WS_INTRO, 1);
 }
 
-// Straight to the wizard's Wi-Fi scan (Quick Menu: Wi-Fi > Scan, or the network row), turning the
-// radio on first. Back from the network list closes the wizard.
+// Straight to the wizard's Wi-Fi scan (Quick Menu: Wi-Fi > Scan, or the network row), which turns
+// the radio on first (wizNeedWifi). Back from the network list closes the wizard.
 void NanoMenu::startWifiScanWizard() {
-    bool radioOn; { std::lock_guard<std::mutex> lk(mNetStateMutex); radioOn = mWifiRadioOn; }
-    if (!radioOn) toggleWifiRadio(true);
     startNetWizard();
     mPs3WizConn = "Wireless";
     mPs3WizWlanMode = "Scan";
@@ -17644,11 +17643,25 @@ void NanoMenu::wizSaveRetry(nanowifi::Fail fail) {
     wizEnter(WS_SAVE, 0);
 }
 
+// A scan or a connect the player asked for needs the radio: a new Linux card has Wi-Fi off, and the
+// setup's scan then showed an empty list. Until the first poll has landed the cached state is only a
+// guess, so the radio is turned on then too (harmless when it is on).
+bool NanoMenu::wizNeedWifi(bool scan) {
+    bool radioOn;
+    { std::lock_guard<std::mutex> lk(mNetStateMutex); radioOn = mNetPollInitialised && mWifiRadioOn; }
+    if (!radioOn) toggleWifiRadio(true, scan);
+    else if (scan) startWifiScanAsync();
+    return !radioOn;
+}
+
 // The Wi-Fi work a network wizard screen starts: the scan, the connect, the connectivity test.
 void NanoMenu::wizStartNetWork(int id) {
-    if (id == WS_SCANNING) startWifiScanAsync();
+    if (id == WS_SCANNING) mPs3WizScanTurnedOn = wizNeedWifi(true);
     if (id == WS_SAVE) {                                       // real connect (Wi-Fi only)
         if (mPs3WizConn == "Wireless" && !mPs3WizSsid.empty()) {
+            // A network entered by hand comes here without a scan. No scan beside the connect: it
+            // can end the association. The connect waits for the radio (wifiConnectReady).
+            wizNeedWifi(false);
             // Connect on a saved network (Manage > Connect): its saved key, no new profile.
             if (mPs3WizSavedNetId >= 0) {
                 connectToSavedWifi(mPs3WizSavedNetId, true);
@@ -18293,9 +18306,15 @@ void NanoMenu::renderNetWizard() {
         if (property_get_bool("sys.boot_completed", false)) { mPs3WizBootDeferred = 0; wizStartNetWork(mPs3WizId); }
         mPs3WizScreenStart = mEffectTime;   // the dwell starts with the work
     }
-    // Auto-advance for the timed progress screens (scan / wired check).
+    // Auto-advance for the timed progress screens (scan / wired check). A scan that had to turn the
+    // radio on also waits for its first networks (NanoWifiRadio.h), within a limit.
+    float shownS = mEffectTime - mPs3WizScreenStart;
+    if (shownS < 0.0f) shownS += 500.0f;   // the effect clock starts over at 500 s
     if (d.kind == WK_PROGRESS && d.autoMs > 0 &&
-        (mEffectTime - mPs3WizScreenStart) * 1000.0f >= (float)d.autoMs) {
+        (mPs3WizId == WS_SCANNING
+             ? nanowifi::scanPageDone((int64_t)(shownS * 1000.0f), d.autoMs, mPs3WizScanTurnedOn,
+                                      mPs3WizScanTurnedOn ? wifiRealApCount(true) : 0, mWifiScanInProgress)
+             : shownS * 1000.0f >= (float)d.autoMs)) {
         mPs3WizStack.push_back(mPs3WizId);
         wizEnter(d.autoNext, 1);
         wizDesc(mPs3WizId, d);

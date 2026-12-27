@@ -517,11 +517,14 @@ class BackHoldWiring(util.TestCase):
         self.assertIn('"sys.gammaos.nano.home_ack"', overlay)
 
     def test_nano_reads_the_request_by_serial_and_ignores_one_from_before_it_started(self):
-        poll = arrangement.block(self.post(NANO_REL + "NanoMenuOverlay.cpp"), "void NanoMenu::overlayPoll() {",
+        overlay = self.post(NANO_REL + "NanoMenuOverlay.cpp")
+        poll = arrangement.block(overlay, "void NanoMenu::overlayPoll() {",
                                  "    if (mGoHomePending) overlayGoHomeStep();")
-        self.assertIn('__system_property_find("sys.gammaos.nano.go_home")', poll)
-        self.assertIn("__system_property_serial(sGhPi)", poll)
-        self.assertIn("!firstLook", poll)
+        self.assertIn("overlayReadGoHome();", poll)
+        read = arrangement.block(overlay, "void NanoMenu::overlayReadGoHome() {", "\n}\n")
+        self.assertIn('__system_property_find("sys.gammaos.nano.go_home")', read)
+        self.assertIn("__system_property_serial(sGhPi)", read)
+        self.assertLess(read.index("if (firstLook || !gh[0]) return;"), read.index("mGoHomePending = true;"))
 
     def test_nano_closes_everything_then_stays_as_the_launcher(self):
         overlay = self.post(NANO_REL + "NanoMenuOverlay.cpp")

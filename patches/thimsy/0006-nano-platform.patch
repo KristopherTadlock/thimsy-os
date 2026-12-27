@@ -11270,10 +11270,10 @@ index 00000000000..ef347bf5f20
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp
 new file mode 100644
-index 00000000000..560a05a8f33
+index 00000000000..c793d233414
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,237 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + * Copyright (C) 2026 The Thimsy OS Project
@@ -11488,6 +11488,9 @@ index 00000000000..560a05a8f33
 +        property_get("ro.persistent_properties.ready", ready, "");
 +        return strcmp(ready, "true") == 0;
 +    }
++
++    // nano-144's order. What it costs there has not been measured.
++    bool locksPagesBeforeMenu() override { return true; }
 +
 +    bool soundSystemReady() override {
 +        auto audioUp = []() { return defaultServiceManager()->checkService(String16("audio")) != nullptr; };
@@ -14856,10 +14859,10 @@ index 00000000000..40eddc609e4
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/LaunchWatch.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/LaunchWatch.cpp
 new file mode 100644
-index 00000000000..74f5de7711d
+index 00000000000..07795a87e4a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/LaunchWatch.cpp
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,62 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14917,6 +14920,8 @@ index 00000000000..74f5de7711d
 +    f.prevGone = android::base::GetProperty("sys.gammaos.gamepad.fg_prev_gone", "");
 +    return f;
 +}
++
++std::string runningPackage() { return ""; }   // system_server's fg_pkg names the app in front
 +
 +}  // namespace launchwatch
 +}  // namespace nanoseam
@@ -20084,10 +20089,10 @@ index 00000000000..7fdba6f96c7
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/LaunchWatch.h b/frameworks/base/cmds/gammaos-nano/platform/seams/LaunchWatch.h
 new file mode 100644
-index 00000000000..9c430409d5f
+index 00000000000..4c237e46b4d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/LaunchWatch.h
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,84 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -20159,6 +20164,12 @@ index 00000000000..9c430409d5f
 +    std::string prevGone;
 +};
 +LiveFacts liveFacts(const std::string& pkg);
++
++// The launch that runs in front, where the platform itself runs the launches, for the overlay's focus
++// (NanoFocus.h's runningPkg) and the over-game Button Map. Linux: sys.thimsy.game.package while the
++// game's pid lives, else its definition, as thimsy-padd's Router::frontPackage has it; "" with no
++// game. "" on Android and the host, where fg_pkg names the app in front.
++std::string runningPackage();
 +
 +// current().drawn alone: one key read, for the overlay's launch check, which runs while a start is
 +// watched.

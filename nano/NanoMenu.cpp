@@ -106,6 +106,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/Updater.h"   // updateDropStale at startup (CU-UPDATER)
 #include "NanoBtStable.h"
 #include "NanoMenuPS3Bg.h"   // ps3bg::themeFading() for the adaptive idle frame-rate
+#include "NanoPageLock.h"   // threadLoop's mlockall, on a thread of its own on Linux
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunch.h"         // nanolaunch::resumableCore
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
@@ -1484,8 +1485,17 @@ bool NanoMenu::threadLoop() {
     // unlock them. Paired with the mallopt above for the scudo/Mali calloc fix.
     // persist.gammaos.nano.mlockall=0 skips the lock (A/B on 1 GB devices, where the
     // ~370 MB locked home leaves the rest of the system in zram).
+    // The up-front cost is what reading every mapped file in takes: 1.4 s on the RG ARC-D's card, so
+    // Linux's home locks on a thread of its own once the menu is up (locksPagesBeforeMenu,
+    // NanoPageLock.h). The overlay locks here everywhere: it unlocks as soon as it parks.
     if (!property_get_bool("persist.gammaos.nano.mlockall", true)) {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
+    } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu() &&
+               nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
+                   if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
+                   else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
+               })) {
+        ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
     } else if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {
         ALOGW("NanoMenu: mlockall done (scudo secondary cache disabled)");
     } else {

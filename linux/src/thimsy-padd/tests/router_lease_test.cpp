@@ -229,7 +229,7 @@ TEST(RouterLease, TheLastHoldersCloseTurnsInterceptOff) {
 TEST(RouterLease, HeldButtonsAreLetGoInOneBatch) {
     // Q4's pass rule: a button held as the menu opens is released within one frame.
     Arc a;
-    a.key(a.buttons, BTN_EAST, 1, 10);  // the ARC's B: BTN_SOUTH on Thimsy Gamepad
+    a.key(a.buttons, BTN_SOUTH, 1, 10);  // the ARC's B, the bottom button
     a.key(a.buttons, BTN_TR, 1, 20);
     a.host.padBatches.clear();
     ASSERT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 30 * kMs));
@@ -246,6 +246,10 @@ TEST(RouterLease, TheEmergencyDropsEveryLeaseAndResetsTheOverlay) {
     a.router->tapRequest(1, pp::kTapLeaseOn, 0);
     a.router->tapRequest(2, pp::kTapLeaseOn, 0);
     a.fn(1, 1000);
+    a.router->tick(4000 * kMs);  // 3 s: Home, answered by an overlay that hangs after it
+    a.host.store[pp::kHomeAckKey] = a.host.store[pp::kGoHomeKey];
+    a.router->tick(5500 * kMs);
+    EXPECT_EQ(a.router->leases(), 2u);
     a.host.calls.clear();
     a.router->tick(11000 * kMs);  // the function button held 10 s with the menu shown
     EXPECT_EQ(a.router->leases(), 0u);
@@ -253,7 +257,7 @@ TEST(RouterLease, TheEmergencyDropsEveryLeaseAndResetsTheOverlay) {
     EXPECT_EQ(a.host.store[pp::kInterceptKey], "0");
     EXPECT_TRUE(a.host.called("stage overlay-reset"));
     EXPECT_LT(a.host.at("set sys.thimsy.padd.intercept=0"), a.host.at("stage overlay-reset"));
-    EXPECT_FALSE(a.host.called("stage close"));  // never a quit
+    EXPECT_FALSE(a.host.called("stage close"));  // never a quit of its own
 }
 
 TEST(RouterLease, TheOverlaysKeyRequestsTapThimsyKeys) {
@@ -491,7 +495,8 @@ TEST(RouterBackHold, HeldThreeSecondsTheOverlayComesUpAndIsAskedToGoHome) {
     EXPECT_TRUE(d.router->leased(7));
     EXPECT_EQ(d.host.store[pp::kShowOverlayKey], "1");
     EXPECT_EQ(d.host.store[pp::kGoHomeKey], "5");
-    EXPECT_LT(d.host.at("set sys.gammaos.nano.show_overlay=1"), d.host.at("set sys.gammaos.nano.go_home=5"));
+    // The request first: the overlay's raise reads it and leaves the game running, so it can save.
+    EXPECT_LT(d.host.at("set sys.gammaos.nano.go_home=5"), d.host.at("set sys.gammaos.nano.show_overlay=1"));
     EXPECT_FALSE(d.host.called("stage close"));  // the long press already quit it
     EXPECT_EQ(d.router->nextDeadlineNs(), 5500 * kMs);  // the check that Nano answered
     // The overlay answers: nothing more.
@@ -529,6 +534,70 @@ TEST(RouterBackHold, UnansweredItAsksAgainThenRecovers) {
     EXPECT_EQ(d.router->leases(), 0u);
     EXPECT_TRUE(d.host.called("stage overlay-reset"));
     EXPECT_NE(d.router->nextDeadlineNs(), 6000 * kMs);  // nothing more to check
+}
+
+// The game (and the overlay with it) ended before the answer: Nano's home comes up by itself.
+TEST(RouterBackHold, NothingIsAskedAgainOnceTheGameHasEnded) {
+    BackDev d;
+    d.back(1, 0);
+    d.router->tick(3000 * kMs);
+    d.back(0, 3100);
+    d.host.store[pp::kStagePidKey] = "";
+    d.host.store[pp::kShowOverlayKey] = "0";   // the stage's, as it exits
+    d.router->applySettings(3800 * kMs);
+    d.host.calls.clear();
+    d.router->tick(4500 * kMs);
+    EXPECT_EQ(d.host.store[pp::kGoHomeKey], "1");
+    EXPECT_EQ(d.host.store[pp::kShowOverlayKey], "0");
+    EXPECT_FALSE(d.router->intercept());
+}
+
+// The ARC-D's F, held 3 s: the same way home, with the game's own quit in it.
+TEST(RouterHoldHome, TheLoneFunctionButtonHeldGoesHome) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}, {pp::kHotkeysEnableKey, "0"}});
+    a.router->tapConnected(7, 0);
+    a.host.calls.clear();
+    a.fn(1, 1000);
+    a.router->tick(3999 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+    a.router->tick(4000 * kMs);
+    EXPECT_TRUE(a.router->intercept());
+    EXPECT_EQ(a.host.store[pp::kGoHomeKey], "1");
+    EXPECT_EQ(a.host.store[pp::kShowOverlayKey], "1");
+    EXPECT_LT(a.host.at("set sys.gammaos.nano.go_home=1"), a.host.at("set sys.gammaos.nano.show_overlay=1"));
+    EXPECT_LT(a.host.at("set sys.gammaos.nano.show_overlay=1"), a.host.at("stage close"));
+    EXPECT_FALSE(a.host.called("summon 1 player 1"));
+    a.fn(0, 4100);
+    EXPECT_FALSE(a.host.called("summon 1 player 1"));
+}
+
+// The game and its overlay ended with the intercept left on: the home is in front, so nothing is raised
+// and the pad is given back.
+TEST(RouterHoldHome, WithNoGameRunningNoMenuIsRaisedAndThePadIsGivenBack) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.router->tapConnected(7, 0);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 10 * kMs));
+    a.host.store[pp::kStagePidKey] = "";
+    a.host.store[pp::kShowOverlayKey] = "0";
+    a.router->applySettings(500 * kMs);
+    ASSERT_TRUE(a.router->intercept());
+    a.fn(1, 1000);
+    a.router->tick(4000 * kMs);
+    EXPECT_EQ(a.host.store[pp::kGoHomeKey], "");
+    EXPECT_EQ(a.host.store[pp::kShowOverlayKey], "0");
+    EXPECT_FALSE(a.host.called("stage close"));
+    EXPECT_FALSE(a.router->intercept());
+}
+
+TEST(RouterHoldHome, AKeptAppIsLeftRunning) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}, {"sys.thimsy.keep_running", "1"},
+           {"sys.thimsy.game.package", "org.ppsspp.ppsspp"},
+           {"persist.gammaos.nano.background_pkgs", "org.ppsspp.ppsspp"}});
+    a.router->tapConnected(7, 0);
+    a.fn(1, 1000);
+    a.router->tick(4000 * kMs);
+    EXPECT_EQ(a.host.store[pp::kGoHomeKey], "1");
+    EXPECT_FALSE(a.host.called("stage close"));
 }
 
 TEST(RouterBackHold, WithNoNanoMenuOverTheGameQuittingItIsWhatBringsNanoBack) {
@@ -743,9 +812,7 @@ TEST(RouterButtonActions, ARuleIsLookedUpByTheCodeThePadSends) {
                                                 {"persist.gammaos.gamepad.act0_code", "305"},
                                                 {"persist.gammaos.gamepad.act0_s", "key=310"}};
     const std::vector<std::string> l1Down = {"pad BTN_TL 1", "pad SYN_REPORT 0"};
-    // The ARC's keys report their print and device.json puts them at their positions: its bottom
-    // button is the source's BTN_EAST (to BTN_SOUTH), its right one the source's BTN_SOUTH.
-    const uint16_t bottom = BTN_EAST, right = BTN_SOUTH;
+    const uint16_t bottom = BTN_SOUTH, right = BTN_EAST;  // the ARC's B and A, at their positions
     {
         Arc a(store);  // Swap off: the right button is sent as 305
         a.key(a.buttons, right, 1, 100);
@@ -796,9 +863,8 @@ TEST(RouterButtonActions, TappedAgainWhileDownItIsLetGoFirst) {
 // The device has one state per key. A tap's release must not let go, for the game, a button the
 // player holds themselves: the merger has it down and would never press it again.
 TEST(RouterButtonActions, ATapsReleaseLeavesAButtonThePlayerHolds) {
-    // R1 taps A (kR1TapsA). The ARC's bottom button (A's position, BTN_SOUTH on the pad) is the
-    // source's BTN_EAST.
-    const uint16_t bottom = BTN_EAST;
+    // R1 taps BTN_SOUTH (kR1TapsA), the ARC's bottom button.
+    const uint16_t bottom = BTN_SOUTH;
     const std::vector<std::string> none;
     {
         Arc a(kR1TapsA);  // held before the tap

@@ -129,9 +129,18 @@ class CommittedTree(unittest.TestCase):
         self.assertIn("generated/rk3566/defconfig.fragment", t["thimsy_rk3566_hw"].fragments)
 
     def test_the_dev_hardware_pack_is_the_release_ones_twin(self):
-        # CU-FIRST-BOOT-15: a test card differs from a release card in its tier only.
+        # CU-FIRST-BOOT-15: a test card differs from a release card in its tier, and in one kernel
+        # fragment (sleep debugging) after the release's own.
         dev, rel = self.tree.targets["thimsy_rk3566_hw_dev"], self.tree.targets["thimsy_rk3566_hw"]
-        self.assertEqual(dev.fragments, rel.fragments)
+        self.assertEqual(dev.fragments, rel.fragments + ["hw-rk3566-dev"])
+        d, r = self.merges["thimsy_rk3566_hw_dev"], self.merges["thimsy_rk3566_hw"]
+        differ = {s for s in set(d.settings) | set(r.settings) if d.value(s) != r.value(s)}
+        key = "BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES"
+        self.assertEqual(differ, {key})
+        self.assertEqual(d.value(key).strip('"').split(), r.value(key).strip('"').split() +
+                         ["$(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/linux-dev.fragment"])
+        have = kconfig_values(LINUX / "board/rk3566/linux-dev.fragment")
+        self.assertEqual((have.get("CONFIG_PM_DEBUG"), have.get("CONFIG_DPM_WATCHDOG")), ("y", "y"))
         self.assertEqual((dev.sdk_from + "_release", dev.publish), (rel.sdk_from, False))
 
     def board_devices(self):

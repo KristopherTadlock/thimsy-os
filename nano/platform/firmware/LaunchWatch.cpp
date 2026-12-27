@@ -56,5 +56,7 @@ LiveFacts liveFacts(const std::string& /*pkg*/) {
     return f;
 }
 
+std::string runningPackage() { return ""; }   // system_server's fg_pkg names the app in front
+
 }  // namespace launchwatch
 }  // namespace nanoseam

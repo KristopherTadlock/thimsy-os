@@ -37,6 +37,10 @@ const std::vector<std::string>& emulatorConfigFolders() {
     return folders;
 }
 
+std::vector<std::string> nanoHomeEnvironment(const std::string& root) {
+    return {"HOME=" + root + kStorageDir, "XDG_CACHE_HOME=" + root + kNanoCacheFolder};
+}
+
 bool planLaunchViews(const std::string& kind, const std::string& definition, bool userDefinition,
                      LaunchViewPlan* plan) {
     LaunchViewPlan p;
@@ -57,7 +61,8 @@ bool planLaunchViews(const std::string& kind, const std::string& definition, boo
     if (!app) add("/storage/.local/share/cog", ViewAccess::Hidden, 0700);   // the browser's sign-ins
     add("/storage/.cache", ViewAccess::ReadWrite, 0755);
     if (!app) add("/storage/.cache/cog", ViewAccess::Hidden, 0700);
-    // The compiled shaders, which Nano loads too, and the shares' spool, which its helpers write.
+    // The compiled shaders and Mesa's cache of Nano's own, which Nano loads, and the shares' spool,
+    // which its helpers write.
     add("/storage/.cache/thimsy", ViewAccess::ReadOnly, 0755);
     add("/storage/.cache/thimsy-sharefs", ViewAccess::Hidden, 0700);
     add("/storage/ports", ViewAccess::ReadWrite, 0755);

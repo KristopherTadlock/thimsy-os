@@ -531,7 +531,7 @@ void Daemon::chord(const ChordAction& a, int player) {
             say("hotkey tap (player %d): no Nano menu over this game, the profile's menu action", player);
             break;
         case ChordAction::Kind::GoHome:
-            say("Back held 3 s: Nano's menu in front%s", a.quitSent ? " (the long press already quit the game)" : "");
+            say("Back (or a lone function button) held 3 s: Nano's menu in front%s", a.quitSent ? " (the long press already quit the game)" : "");
             break;
     }
 }

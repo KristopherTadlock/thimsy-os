@@ -8,10 +8,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <string>
@@ -332,6 +334,46 @@ TEST(Proc, SpawnWaitAndPidFiles) {
     EXPECT_TRUE(processUid(getpid(), &uid));
     EXPECT_EQ(uid, getuid());
     EXPECT_FALSE(processUid(0, &uid));
+}
+
+// A child that does not end (stuck in a driver after a bad resume) is given up on, not waited for:
+// runWait's own last wait, after its SIGKILL, is this one.
+TEST(Proc, AChildThatDoesNotEndIsLeftToTheReaper) {
+    SpawnSpec s;
+    s.argv = {"sleep", "60"};
+    const pid_t pid = spawn(s);
+    ASSERT_GT(pid, 0);
+    int st = 0;
+    EXPECT_FALSE(waitChild(pid, 50, &st));
+    EXPECT_TRUE(alive(pid));
+    kill(pid, SIGKILL);
+    ASSERT_TRUE(waitChild(pid, 5000, &st));   // still ours to collect
+    EXPECT_TRUE(WIFSIGNALED(st));
+    EXPECT_TRUE(waitChild(pid, 5000, &st));   // gone: no wait at all
+    EXPECT_EQ(st, -1);
+}
+
+TEST(Proc, ATimeoutIsSaid) {
+    SpawnSpec s;
+    s.argv = {"sleep", "60"};
+    std::string err;
+    EXPECT_EQ(runWait(s, 50, &err), 128 + 9);
+    EXPECT_EQ(err, "timed out");
+}
+
+TEST(Proc, TheLastLineOfALog) {
+    Tree t;
+    EXPECT_EQ(lastLogLine(t.root() + "/none"), "");
+    t.file("/empty", "\n \n");
+    EXPECT_EQ(lastLogLine(t.root() + "/empty"), "");
+    t.file("/one", "only\n");
+    EXPECT_EQ(lastLogLine(t.root() + "/one"), "only");
+    t.file("/log", "[uMTPrd - Info] Version\n[uMTPrd - Error] mq_open error 22 (Invalid argument)\n\n");
+    EXPECT_EQ(lastLogLine(t.root() + "/log"), "[uMTPrd - Error] mq_open error 22 (Invalid argument)");
+    t.file("/long", std::string(10000, 'x') + "\nlast\tone\n");   // only the end is read
+    EXPECT_EQ(lastLogLine(t.root() + "/long"), "last one");
+    t.file("/wide", std::string(10000, 'x'));
+    EXPECT_EQ(lastLogLine(t.root() + "/wide").size(), 300u);
 }
 
 // SpawnSpec::logMustExist (Nano's nano.log and the direct path's game.log, in nano's own folder):

@@ -295,6 +295,15 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
     if (d["touch"]["present"].asBool()) addUnique(&src, "ro.thimsy.device.touch", "1");
     if (!d["sensors"]["accel"].isNull()) addUnique(&src, "ro.thimsy.device.accelerometer", "1");
     if (d["slide"].isObject()) addUnique(&src, "ro.thimsy.device.slide", "1");
+    // The function button's printed name, and that no Back button goes with it: Nano names it in its
+    // prompts, and holding it is then the way Home (NanoDeviceKeys.cpp fromDeviceProps), as thimsy-padd
+    // decides from the same block.
+    const json::Value& hotkey = d["pad"]["hotkey"];
+    if (hotkey["button"].isString()) {
+        const json::Value& label = d["pad"]["labels"][hotkey["button"].asString()];
+        if (label.isString()) addUnique(&src, "ro.thimsy.device.function_label", label.asString());
+        if (hotkey["back"].isNull()) addUnique(&src, "ro.thimsy.device.function_only", "1");
+    }
     const json::Value& panelCount = d["panels"]["count"];
     if (panelCount.isInt() && panelCount.asInt() >= 1)
         addUnique(&src, "ro.thimsy.device.panels", std::to_string(panelCount.asInt()));

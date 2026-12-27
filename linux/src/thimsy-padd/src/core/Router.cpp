@@ -1037,7 +1037,7 @@ int64_t Router::nextDeadlineNs() const {
     return next;
 }
 
-// ---- Back held 3 s (nano/NanoBackHold.h; ThimsyBackHold.java on Android) ----
+// ---- Back held 3 s, or a lone function button (nano/NanoBackHold.h; ThimsyBackHold.java on Android) ----
 
 void Router::goHome(bool quitSent) {
     namespace backhold = android::backhold;
@@ -1057,14 +1057,22 @@ void Router::goHome(bool quitSent) {
                         android::keeprule::listHas(get, pp::kKeepRunningPkgsKey, pkg);
     }
     const backhold::Plan p = backhold::plan(s);
-    if (p.raise) {
+    if (p.raise && !s.gameRunning) {
+        // Intercept left on after the game and its overlay ended: Nano's home is in front already. A raise
+        // would show a menu nobody draws; the pad goes back to the home.
+        host_->route("go-home: no game is running, Nano's home is in front");
+        leases_.clear();
+        setIntercept(false);
+    } else if (p.raise) {
         // RAISE_NANO: the overlay up and holding the pad, then the request; the overlay closes every
         // pop-up and menu on it and answers in home_ack (NanoMenuOverlay.cpp overlayGoHomeStep).
         for (int c : tapClients_) leases_.insert(c);
         if (!leases_.empty()) setIntercept(true);
-        host_->set(pp::kShowOverlayKey, "1");
+        // The request before the raise: a raise that finds it does not hold the game, which has to run
+        // to save as it closes (NanoMenuOverlay.cpp overlayShow).
         goHomeFails_ = 0;
         sendGoHome();
+        host_->set(pp::kShowOverlayKey, "1");
     }
     // ESC and STOP in one: the profile's quit (the emulator's own quit key, then the stage's close).
     if (p.quit) hot_.run("quit", now_, &hotOut_);
@@ -1082,12 +1090,20 @@ void Router::checkGoHome() {
     if (goHomeCheckAt_ < 0 || now_ < goHomeCheckAt_) return;
     goHomeCheckAt_ = -1;
     if (backhold::nanoUp(goHomeSeq_, host_->get(pp::kHomeAckKey))) return;
+    if (!chords_.gameRunning()) {
+        // The game ended, and its overlay with it, before the answer: Nano's home is what comes up. Asking
+        // again would raise a menu nobody draws.
+        host_->route("go-home: the game has ended, Nano's home is in front");
+        leases_.clear();
+        setIntercept(false);
+        return;
+    }
     switch (backhold::fallbackFor(++goHomeFails_)) {
         case backhold::Fallback::None: break;
         case backhold::Fallback::Reassert:
             host_->route("go-home: no answer from Nano's overlay, asking again");
-            host_->set(pp::kShowOverlayKey, "1");
             sendGoHome();
+            host_->set(pp::kShowOverlayKey, "1");
             break;
         case backhold::Fallback::Recover:
             // As the 10 s emergency: the pad back to the game and the overlay reset by the stage.

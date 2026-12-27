@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/PadSpec.h"
+#include "core/Chords.h"
 
 #include <linux/input.h>
 
@@ -64,8 +65,8 @@ TEST(PadSpec, ArcDThreeSources) {
         }
         return -1;
     };
-    EXPECT_EQ(to(0, BTN_EAST), BTN_SOUTH);
-    EXPECT_EQ(to(0, BTN_SOUTH), BTN_EAST);
+    EXPECT_EQ(to(0, BTN_SOUTH), BTN_SOUTH);  // printed B, the bottom one
+    EXPECT_EQ(to(0, BTN_EAST), BTN_EAST);    // printed A: Nano confirms with it (CU-ARCD-2)
     EXPECT_EQ(to(0, BTN_C), BTN_THUMBR);
     EXPECT_EQ(to(0, BTN_Z), BTN_THUMBL);
     EXPECT_EQ(to(1, BTN_BACK), BTN_MODE);
@@ -84,6 +85,27 @@ TEST(PadSpec, ArcSAndQemuAndTheGeneratedH700) {
     EXPECT_TRUE(h.passThrough);
     EXPECT_EQ(h.axes.size(), 4u);
     EXPECT_TRUE(h.sources[0].required);  // the schema's default
+}
+
+// The owner's rule: with a single function button and no Back button a long press of it is the way Home.
+// From what the device declares, whatever the device is.
+TEST(PadSpec, OneFunctionButtonAndNoBackIsTheWayHome) {
+    const auto none = [](const std::string&) { return std::string(); };
+    const auto holdHome = [&](const PadSpec& s) {
+        return chordConfigFrom(none, s.hotkey, true, s.back, s.backFallback).holdHome;
+    };
+    for (const char* d : {"board/rk3566/devices/anbernic-rg-arc-d.json", "board/rk3566/devices/anbernic-rg-arc-s.json",
+                          "board/qemu-aarch64-virt/devices/qemu-virt.json"}) {
+        const PadSpec s = load(d);
+        ASSERT_GE(s.hotkey, 0) << d;
+        ASSERT_LT(s.back, 0) << d;
+        EXPECT_TRUE(holdHome(s)) << d;
+    }
+    for (const char* d : {"back-device.json", "fallback-device.json"}) {
+        const PadSpec s = load(std::string("src/thimsy-padd/tests/traces/") + d);
+        EXPECT_GE(s.back, 0) << d;
+        EXPECT_FALSE(holdHome(s)) << d;   // Back held is
+    }
 }
 
 TEST(PadSpec, TargetKinds) {

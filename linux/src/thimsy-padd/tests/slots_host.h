@@ -329,7 +329,7 @@ struct Bench {
         press(p, code);
         release(p, code);
     }
-    // The handheld's own node: B is BTN_EAST there and BTN_SOUTH on Thimsy Gamepad.
+    // The handheld's own node: B is BTN_SOUTH there and on Thimsy Gamepad.
     void own(int source, uint16_t type, uint16_t code, int32_t value) {
         padd::SourceEvent e;
         e.source = source;

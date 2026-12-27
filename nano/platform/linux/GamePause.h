@@ -53,9 +53,10 @@
 // Every verb goes out without waiting, from the caller's thread (the render thread), so a busy stage
 // never stalls a frame: a stage connect or send that would wait (its backlog is full) drops the
 // request with a log line. A dropped `pause` leaves the game running, ungated, as it does with no
-// stage at all: the gate is closed only after the stage took the `pause`. A dropped `resume` leaves the
-// game held, the gate closed again and the hold kept, and the next hide sends it again, as the
-// firmware's failed resume does. So pause and resume stay paired.
+// stage at all: the gate is closed only after the stage took the `pause`. `resume` alone may wait: it is
+// tried again for up to 100 ms, since the menu has just closed and a game left frozen is worse. One still
+// dropped leaves the game held, the gate closed again and the hold kept, and the next hide sends it
+// again, as the firmware's failed resume does. So pause and resume stay paired.
 #pragma once
 
 #include <functional>
@@ -70,6 +71,10 @@ namespace gamepause {
 
 constexpr const char* kDefaultStagePath = "/run/thimsy/stage.sock";
 constexpr const char* kStageEnv = "THIMSY_STAGE_SOCK";
+// thimsy-stage's: "1" once the game was asked to end, "" from the next launch or the stage's exit
+// (linux/src/thimsy-stage/src/core/StageCore.h kKeyGameClosing; stage_core_test pins the name). A menu
+// raised meanwhile does not hold the game.
+constexpr const char* kClosingKey = "sys.thimsy.game.closing";
 
 // The stage's socket: Options::stagePath when set, else $THIMSY_STAGE_SOCK, else kDefaultStagePath.
 std::string stagePath(const std::string& configured = std::string());

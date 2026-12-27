@@ -80,6 +80,7 @@ class FakeUsbIo : public usb::UsbIo {
         return svc_->spawn(std::move(s), std::move(onExit));
     }
     void stopResponder(pid_t pid) override { calls.push_back("stop " + std::to_string(pid)); }
+    std::string responderLastLine() override { return lastLine; }
     usb::SendResult send(const std::string& text) override {
         if (sendAgain > 0) {
             --sendAgain;
@@ -115,6 +116,7 @@ class FakeUsbIo : public usb::UsbIo {
     pid_t live = 0;
     int exitWrite = -1;
     std::string kept;
+    std::string lastLine;
     std::string prepared;
     std::string conf;
     std::vector<std::string> calls;
@@ -288,6 +290,18 @@ TEST(UsbModule, TheCableConnectsWithoutAFirstFrame) {
     r.setKey(bootmarks::kDeferredDoneKey, "1");
     EXPECT_EQ(r.key(usb::kSupportedKey), "1");
     EXPECT_EQ(r.svc.spawned.size(), 1u);
+}
+
+// The first ARC-D: umtprd ended at once at each start, and the session's log said only "exited 1".
+TEST(UsbModule, AResponderThatFailsSaysWhy) {
+    UsbRig r;
+    r.startModule();
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.cable("USB=1\nSDP=1\n");
+    ASSERT_EQ(r.svc.spawned.size(), 1u);
+    r.io->lastLine = "mq_open error 22 (Invalid argument)";
+    r.svc.finish(0, 1);
+    EXPECT_TRUE(r.svc.logged("exited 1: mq_open error 22 (Invalid argument)"));
 }
 
 TEST(UsbModule, ALateUdcBecomesSupportedOnTheWake) {

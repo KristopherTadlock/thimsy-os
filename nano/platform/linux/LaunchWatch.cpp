@@ -56,6 +56,14 @@ int64_t millisOf(const std::string& v) {
     return static_cast<int64_t>(n);
 }
 
+// Whether the session's game runs: its pid key names a live process.
+bool gameRuns() {
+    const std::string v = android::base::GetProperty(kPidKey, "");
+    char* end = nullptr;
+    const long pid = v.empty() ? 0 : strtol(v.c_str(), &end, 10);
+    return pid > 1 && end != nullptr && *end == '\0' && (kill((pid_t)pid, 0) == 0 || errno == EPERM);
+}
+
 }  // namespace
 
 Signals current() {
@@ -76,13 +84,18 @@ std::string drawn() { return android::base::GetProperty(kDrawnKey, ""); }
 LiveFacts liveFacts(const std::string& pkg) {
     LiveFacts f;
     f.published = true;
-    const std::string v = android::base::GetProperty(kPidKey, "");
-    char* end = nullptr;
-    const long gamePid = v.empty() ? 0 : strtol(v.c_str(), &end, 10);
-    const bool running = gamePid > 1 && end != nullptr && *end == '\0' && (kill((pid_t)gamePid, 0) == 0 || errno == EPERM);
+    const bool running = gameRuns();
     f.front = running ? pkg : std::string();
     f.frontGone = !running;
     return f;
+}
+
+// The session writes the package before the pids and clears the pids first (Launch.cpp's setGameKeys and
+// clearKeys), so with a live pid the package is this launch's.
+std::string runningPackage() {
+    if (!gameRuns()) return "";
+    const std::string pkg = android::base::GetProperty(::thimsy::padd::kGamePackageKey, "");
+    return pkg.empty() ? android::base::GetProperty(kAppKey, "") : pkg;
 }
 
 }  // namespace launchwatch

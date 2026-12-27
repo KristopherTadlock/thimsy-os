@@ -92,9 +92,12 @@ class UsbIo {
     virtual void pause(Ms ms) = 0;
 
     // Writes conf, removes the old queue, starts umtprd; onExit runs on the session's loop when it
-    // is reaped. Its pid, or -1.
+    // is reaped. Its pid, or -1. The kernel's limit on a queue's length is raised for it first
+    // (kQueueMaxSysctl).
     virtual pid_t startResponder(const std::string& conf, Services::ExitFn onExit) = 0;
     virtual void stopResponder(pid_t pid) = 0;
+    // The last line of the responder's log, "" when there is none: why it ended by itself.
+    virtual std::string responderLastLine() { return std::string(); }
     virtual SendResult send(const std::string& text) = 0;
 
     // At start: a connection a session before left whole, its umtprd's pid (0: none).

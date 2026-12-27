@@ -151,6 +151,39 @@ TEST_F(GamePauseTest, PauseClosesTheGateAndResumeOpensItFirst) {
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off", "stage resume"}));
 }
 
+// Back (or a lone function button) held 3 s: the stage was asked to close the game, then the menu comes up
+// as the home. A hold there would keep the game from saving until the ladder kills it.
+TEST_F(GamePauseTest, AGameThatIsClosingIsNotHeld) {
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    ASSERT_EQ(property_set("sys.thimsy.game.closing", "1"), 0);
+    p->pause("retroarch", kMenu);
+    EXPECT_FALSE(p->paused());
+    EXPECT_TRUE(wire.events().empty());
+    ASSERT_EQ(property_set("sys.thimsy.game.closing", ""), 0);   // the next game
+    p->pause("ppsspp", kMenu);
+    EXPECT_TRUE(p->paused());
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on"}));
+}
+
+// The close begins just after the first look at the key: the gate it closed is opened again.
+TEST_F(GamePauseTest, AGameThatBeginsToCloseAsItIsHeldIsLetGo) {
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    std::vector<std::string> gated;
+    std::unique_ptr<LinuxGamePause> p = make([&gated](bool on) {
+        gated.push_back(on ? "on" : "off");
+        if (on) property_set("sys.thimsy.game.closing", "1");
+        return true;
+    });
+    p->pause("retroarch", kMenu);
+    EXPECT_FALSE(p->paused());
+    EXPECT_FALSE(p->held("retroarch"));
+    EXPECT_EQ(gated, (std::vector<std::string>{"on", "off"}));
+}
+
 TEST_F(GamePauseTest, ResumeTargetResumesOnlyThatGame) {
     // The package filter alone (single-threaded): the race the one-lock
     // resumeTarget fixes is the next test's.
@@ -411,6 +444,33 @@ TEST_F(GamePauseTest, ADroppedResumeKeepsTheHoldForARetry) {
     EXPECT_FALSE(p->paused());
     EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"resume"}));
     EXPECT_EQ(gated, (std::vector<std::string>{"on", "off", "on", "off"}));
+}
+
+TEST_F(GamePauseTest, AResumeIsTriedAgainWhileTheStageIsBusy) {
+    // The stage's backlog is full as the menu closes and has room a moment later: the game goes on
+    // with that same close of the menu.
+    Stage stage(stagePath, 0);
+    ASSERT_TRUE(stage.ok());
+    std::vector<std::string> gated;
+    std::unique_ptr<LinuxGamePause> p = make([&gated](bool on) {
+        gated.push_back(on ? "on" : "off");
+        return true;
+    });
+    p->pause("retroarch", kMenu);
+    ASSERT_TRUE(p->paused());
+    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"pause"}));
+    std::vector<int> fillers;
+    ASSERT_NO_FATAL_FAILURE(fillBacklog(stagePath, &fillers));
+    std::thread room([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        for (int fd : fillers) close(fd);
+        EXPECT_TRUE(stage.verbs().empty());   // takes the closed fillers off the backlog
+    });
+    p->resume();
+    room.join();
+    EXPECT_FALSE(p->paused());
+    EXPECT_EQ(gated, (std::vector<std::string>{"on", "off"}));
+    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"resume"}));
 }
 
 TEST_F(GamePauseTest, ATooLongPathIsRefused) {

@@ -785,6 +785,13 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     EXPECT_EQ(envValue(env, "ALSA_CARD"), "1");
     EXPECT_EQ(envValue(env, "X"), "1");
     EXPECT_EQ(envValue(env, "LD_PRELOAD"), "/usr/lib/thimsy/libthimsy-plane.so:/own.so");
+    // Never init's HOME=/, which is read-only: /storage unless the definition names its own. The
+    // caches stay the game's (~/.cache), not Nano's.
+    EXPECT_EQ(envValue(env, "HOME"), "/storage");
+    EXPECT_EQ(envValue(env, "XDG_CACHE_HOME"), "<unset>");
+    launch::Spec own = s;
+    own.env.emplace_back("HOME", "/storage/ports/x");
+    EXPECT_EQ(envValue(launch::mergeGameEnvironment(own, session), "HOME"), "/storage/ports/x");
 }
 
 TEST(LaunchSpec, TheStagesArgv) {
@@ -987,6 +994,8 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     EXPECT_TRUE(hasEntry(st.env, "LIBGL_ALWAYS_SOFTWARE=1"));
     EXPECT_EQ(envValue(st.env, "LD_PRELOAD"), "<unset>");
     EXPECT_EQ(envValue(st.env, "SDL_VIDEODRIVER"), "<unset>");
+    EXPECT_TRUE(hasEntry(st.env, "HOME=" + services.root() + "/storage"));   // the overlay is Nano too
+    EXPECT_TRUE(hasEntry(st.env, "XDG_CACHE_HOME=" + services.root() + "/storage/.cache/thimsy"));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_KIND=retroarch"));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_CGROUP=/sys/fs/cgroup/thimsy/launch-1"));
     EXPECT_EQ(st.logFile, services.root() + "/run/thimsy/log/stage.log");

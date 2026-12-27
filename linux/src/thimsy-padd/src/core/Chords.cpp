@@ -46,8 +46,9 @@ ChordConfig chordConfigFrom(const std::function<std::string(const std::string&)>
     c.combo = hkcombo::resolve(prop(pp::kHotkeyComboKey), prop(pp::kHotkeyStartSelectKey), stickClicks);
     c.bindings = hkcombo::boolValue(prop(pp::kBindingsKey), true);
     c.swap = hkcombo::boolValue(prop(pp::kSwapKey), false);
+    c.holdHome = hotkey >= 0 && devkeys::functionIsHome(false, back >= 0);
     // The switch's default is on, as Nano's row and PhoneWindowManager read it.
-    c.fnToSystem = functionToSystem(false, hkcombo::boolValue(prop(pp::kFunctionToSystemKey), true));
+    c.fnToSystem = functionToSystem(c.holdHome, hkcombo::boolValue(prop(pp::kFunctionToSystemKey), true));
     c.back = back;
     c.backFallback = backFallback && back >= 0;
     c.gameWithoutStage = !prop(pp::kGamePidKey).empty();
@@ -411,12 +412,14 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
             fnHoldClean_ = !others;
             fnDownAt_ = now;
             fnController_ = controller;
-            // Held on its own: devkeys::functionHold (never Android's HOME here), with Hold to Quit
-            // on and the menu hidden; otherwise only the recovery hold gives the pad back.
-            const bool canHold = !shown_ && cfg_.quitHold &&
-                                 devkeys::functionHold(false, cfg_.hotkeysEnabled) == devkeys::FunctionHold::Quit;
+            // Held on its own: devkeys::functionHold. Home is always reachable; the hold to quit needs
+            // Hold to Quit on and the menu hidden. Without a quit the recovery hold gives the pad back,
+            // after a Home that nothing answered too.
+            const devkeys::FunctionHold hold = devkeys::functionHold(cfg_.holdHome, cfg_.hotkeysEnabled);
+            const bool quit = !shown_ && cfg_.quitHold && hold == devkeys::FunctionHold::Quit;
+            const bool canHold = quit || hold == devkeys::FunctionHold::Home;
             holdAt_ = canHold && !others ? now + devkeys::kFunctionHoldMs * kMs : -1;
-            emergencyAt_ = canHold ? -1 : now + devkeys::kRecoveryHoldMs * kMs;
+            emergencyAt_ = quit ? -1 : now + devkeys::kRecoveryHoldMs * kMs;
             comboHoldAt_ = -1;
             // A Back that doubles as the function button, alone over a game: its 3 s guarantee runs
             // after the function button's own hold (backhold::guaranteeDelayMs).
@@ -489,10 +492,10 @@ void Chords::release(int controller, uint16_t code, int64_t now, std::vector<Cho
         return;
     }
     if (!wasFunction || functionHeld()) return;
-    // The last function button let go: devkeys::functionRelease decides (never Android's HOME here).
+    // The last function button let go: devkeys::functionRelease decides.
     if (acting() && armed_ && fnSystem_) {
         const long heldMs = static_cast<long>((now - fnDownAt_) / kMs);
-        if (devkeys::functionRelease(false, cfg_.hotkeysEnabled, chordUsed_, heldMs) ==
+        if (devkeys::functionRelease(cfg_.holdHome, cfg_.hotkeysEnabled, chordUsed_, heldMs) ==
             devkeys::FunctionRelease::QuickMenu) {
             if (!shown_ && isBack(controller, code) && backRelease(true, false, heldMs) == BackRelease::Back) {
                 // A Back that doubles as the function button, tapped on its own: Back, as the game
@@ -626,8 +629,9 @@ void Chords::tick(int64_t nowNs, std::vector<ChordAction>* out) {
         *at = -1;
         return true;
     };
-    if (due(&holdAt_) && game_ && armed_ && !chordUsed_ && functionHeld()) {
-        action(ChordAction::Kind::Quit, fnController_, out);
+    if (due(&holdAt_) && (game_ || (cfg_.holdHome && shown_)) && armed_ && !chordUsed_ && functionHeld()) {
+        // With no Back button: Nano's menu in front, as Back's own 3 s below; the router quits the game.
+        action(cfg_.holdHome ? ChordAction::Kind::GoHome : ChordAction::Kind::Quit, fnController_, out);
         chordUsed_ = true;
         if (goHomeAt_ >= 0) backQuitSent_ = true;  // a shared Back's own hold to quit
     }

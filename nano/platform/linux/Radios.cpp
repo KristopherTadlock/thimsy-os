@@ -16,8 +16,8 @@
 
 // Linux's radios (platform/seams/Radios.h), through the platform's SystemActions: each switch is
 // written at once and its script runs on the actions' own worker, in the order asked
-// (actions/SystemActions.h). A switch is turned only when it is not already there: D30net start is
-// not idempotent (a second wpa_supplicant fails on the control socket).
+// (actions/SystemActions.h). A switch is turned only when it is not already there: a second start does
+// nothing (D30net keeps the wpa_supplicant that runs), so it would only take time.
 
 #define LOG_TAG "ThimsyRadios"
 

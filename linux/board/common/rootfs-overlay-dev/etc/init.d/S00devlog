@@ -8,6 +8,11 @@
 #   /storage/.bootlog/<n>/   the last five starts: the kernel's log, Thimsy's
 #                            logs, what was probed, and pstore's records of a
 #                            crash before this start. Root's, 0700.
+#   /storage/.bootlog/sleep.txt  where each sleep of this start is: thimsy-session
+#                            writes and fsyncs a line before the suspend, after
+#                            it and once the screen is back. The next start takes
+#                            it into its own folder (last-sleep.txt), so a device
+#                            that did not wake says where it stopped.
 #   thimsy-boot-log.tar.gz   this start's folder where Windows can read it: on
 #                            the games drive once it is mounted, until then on
 #                            the info drive, which Windows shows until the
@@ -45,6 +50,22 @@ new_folder() {
 	(umask 077 && mkdir "$OUT") && printf '%s\n' "$n" > "$BASE/last"
 }
 
+# last_sleep: the start before this one's sleep.txt, and a warning when its last
+# sleep has no "screen:" line.
+last_sleep() {
+	[ -f "$BASE/sleep.txt" ] || return 0
+	_last=
+	# The last line may be cut short, without its newline.
+	while read -r _line || [ -n "$_line" ]; do
+		[ -n "$_line" ] && _last=$_line
+	done < "$BASE/sleep.txt"
+	mv "$BASE/sleep.txt" "$OUT/last-sleep.txt"
+	case $_last in
+	'' | *" screen:"*) ;;
+	*) thimsy_warn $TAG "the last start did not come back from its sleep; it stopped at: $_last" ;;
+	esac
+}
+
 crash_records() {
 	[ -d "$PSTORE" ] || return 0
 	"$MOUNT" -t pstore pstore "$PSTORE" 2>/dev/null
@@ -67,6 +88,7 @@ protect_emmc() {
 copy_logs() {
 	dmesg > "$OUT/dmesg.new" 2>/dev/null && mv "$OUT/dmesg.new" "$OUT/dmesg.txt"
 	cp -R "$R/run/thimsy/log" "$OUT/" 2>/dev/null
+	[ -f "$BASE/sleep.txt" ] && cp "$BASE/sleep.txt" "$OUT/sleep.txt"
 	# boot/'s files only: D60firstboot mounts the new games drive on a folder in
 	# it while it copies the pack-in games there. Copying that folder too kept the
 	# drive in use, so it was not unmounted and not used until the next start
@@ -120,6 +142,7 @@ run() {
 	# rcK's TERM: the last lines of this start, before /storage goes.
 	trap 'copy_logs; exit 0' TERM
 	thimsy_log $TAG "keeping this start's logs in ${OUT#"$R"}"
+	last_sleep
 	crash_records
 	if [ "$1" = once ]; then
 		protect_emmc

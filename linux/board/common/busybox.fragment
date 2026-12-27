@@ -12,6 +12,9 @@ CONFIG_FEATURE_IP_LINK=y
 CONFIG_FEATURE_IP_ROUTE=y
 CONFIG_UDHCPC=y
 CONFIG_FEATURE_UDHCPC_ARPING=y
+# and what wpa_supplicant said when it fails ("tail -n 5").
+CONFIG_TAIL=y
+CONFIG_FEATURE_FANCY_TAIL=y
 # USB Debugging (parity-14): the session's Usb module serves the one computer
 # on the gadget's NCM link (10.73.0.2) with udhcpd.
 CONFIG_UDHCPD=y
@@ -19,7 +22,7 @@ CONFIG_UDHCPD=y
 # D40time: "ntpd -n -p SERVER ...".
 CONFIG_NTPD=y
 
-# D35bluetooth and D50ssh: one start or stop at a time ("flock 9" on their
+# D30net, D35bluetooth and D50ssh: one start or stop at a time ("flock 9" on their
 # lock files).
 CONFIG_FLOCK=y
 

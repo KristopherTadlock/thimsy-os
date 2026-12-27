@@ -76,7 +76,7 @@ TEST(Replay, GoldensMatch) {
 TEST(Replay, LabelsBindBySourceIdWithoutNodeLines) {
     std::string err;
     std::string got = replay(kArc +
-                                 "10 gpio-keys-control EV_KEY BTN_EAST 1\n"
+                                 "10 gpio-keys-control EV_KEY BTN_SOUTH 1\n"
                                  "10 gpio-keys-control EV_SYN SYN_REPORT 0\n",
                              &err);
     EXPECT_EQ(err, "");
@@ -378,7 +378,7 @@ TEST(Replay, TheEmergencyHoldDropsEveryLease) {
 TEST(Replay, InterceptIsALeaseNotTheKey) {
     std::string err;
     std::string got = replay(kArc +
-                                 "10 gpio-keys-control EV_KEY BTN_EAST 1\n"
+                                 "10 gpio-keys-control EV_KEY BTN_SOUTH 1\n"
                                  "10 gpio-keys-control EV_SYN SYN_REPORT 0\n"
                                  "20 set sys.thimsy.padd.intercept=1\n"
                                  "30 tap 4 intercept on\n"

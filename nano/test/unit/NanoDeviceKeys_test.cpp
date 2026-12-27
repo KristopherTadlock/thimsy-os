@@ -100,10 +100,18 @@ TEST(DeviceKeys, SharedCases) {
         EXPECT_EQ(backLinux, ints(c, "back_linux")) << name;
         EXPECT_EQ(m.sharedBack, c.getBool("shared_back")) << name;
         EXPECT_EQ(m.modifierCodes(), ints(c, "modifiers")) << name;
-        EXPECT_EQ(m.hasHomeFunction(), c.getBool("home_function")) << name;
-        std::vector<int> homeLinux;
+        // The cases name Android's HOME keys, which ThimsyDeviceKeys.java is held to. Nano also takes every
+        // function key as the way Home where the device has no Back (functionIsHome).
+        std::vector<int> homeLinux, wantHome = ints(c, "home_linux");
+        bool wantHasHome = c.getBool("home_function");
+        if (m.back.empty()) {
+            wantHasHome = !m.function.empty();
+            wantHome.clear();
+            for (int code : fnLinux) if (code >= 0) wantHome.push_back(code);
+        }
+        EXPECT_EQ(m.hasHomeFunction(), wantHasHome) << name;
         for (int code : fnLinux) if (m.isHomeFunction(code)) homeLinux.push_back(code);
-        EXPECT_EQ(homeLinux, ints(c, "home_linux")) << name;
+        EXPECT_EQ(homeLinux, wantHome) << name;
         ASSERT_TRUE(c.find("function_prompt")) << name;
         EXPECT_EQ(m.functionPrompt(), c.getString("function_prompt")) << name;
         EXPECT_EQ(m.stickClicks, c.getBool("stick_clicks", true)) << name;   // a device without L3 and R3
@@ -145,6 +153,45 @@ TEST(DeviceKeys, HomeFunctionIsTheAndroidHomeKeyOnly) {
         "back": [{"linux": 172, "android": "HOME"}]}})", props({}));
     EXPECT_FALSE(back.hasHomeFunction());
     EXPECT_FALSE(back.isHomeFunction(172));
+}
+
+// The owner's rule: a single function button and no Back button, so holding it is the way Home.
+TEST(DeviceKeys, WithNoBackButtonTheFunctionButtonIsTheWayHome) {
+    njson::Value doc;
+    ASSERT_TRUE(njson::parse(slurp(nanotest::fixture("devkeys/cases.json")), &doc));
+    const njson::Value* cases = doc.find("function_is_home");
+    ASSERT_TRUE(cases && cases->isArray() && !cases->arr.empty());
+    for (const auto& c : cases->arr) {
+        EXPECT_EQ(devkeys::functionIsHome(c.getBool("android_home"), c.getBool("back")), c.getBool("want"))
+                << c.getString("name");
+    }
+    const devkeys::Map one = devkeys::resolve(
+            R"({"default": {"function": [{"label": "F", "linux": 316, "android": "BUTTON_MODE"}], "back": []}})",
+            props({}));
+    EXPECT_TRUE(one.hasHomeFunction());
+    EXPECT_TRUE(one.isHomeFunction(316));
+    EXPECT_FALSE(one.isHomeFunction(158));
+}
+
+// Linux has no table: thimsy-prop's word on device.json's pad.
+TEST(DeviceKeys, LinuxTakesTheFunctionButtonFromDeviceJson) {
+    const devkeys::Map arc = devkeys::fromDeviceProps(
+            props({{"ro.thimsy.device.function_label", "F"}, {"ro.thimsy.device.function_only", "1"}}));
+    EXPECT_EQ(arc.functionPrompt(), "F");
+    EXPECT_TRUE(arc.isHomeFunction(316));
+    EXPECT_TRUE(arc.isFunction(68));   // a keyboard's F10
+    EXPECT_FALSE(arc.isBack(158));
+    EXPECT_EQ(arc.modifierCodes(), (std::vector<int>{316, 68}));
+    const devkeys::Map withBack = devkeys::fromDeviceProps(props({{"ro.thimsy.device.function_label", "M"}}));
+    EXPECT_EQ(withBack.functionPrompt(), "M");
+    EXPECT_FALSE(withBack.hasHomeFunction());
+    EXPECT_TRUE(withBack.isBack(158));
+    // Neither key (Android with no table): the RG Cube's, as before.
+    const devkeys::Map none = devkeys::fromDeviceProps(props({}));
+    EXPECT_EQ(none.modifierCodes(), devkeys::builtin().modifierCodes());
+    EXPECT_EQ(none.functionPrompt(), "Anbernic");
+    EXPECT_FALSE(none.hasHomeFunction());
+    EXPECT_TRUE(none.isBack(158));
 }
 
 // The function button let go, and held 3 s; the same cases hold ThimsyDeviceKeys.
