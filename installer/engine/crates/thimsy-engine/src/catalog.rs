@@ -681,10 +681,13 @@ impl Catalog {
                         }
                     }
                     // Per-file pins: plain names, listed once, hashes
-                    // well-formed. A pinned component must pin
-                    // everything the unlock loads — a partial pin list
-                    // would let an unpinned payload run beside a
-                    // pinned executable.
+                    // well-formed. A pinned component must pin every
+                    // payload the unlock loads — a partial pin list
+                    // would let an unpinned payload run. The
+                    // executable itself may be unpinned when it is
+                    // built from source in CI (the native T820 tool);
+                    // its provenance is the source tree, and the
+                    // payloads it loads are what must not drift.
                     let mut pinned = std::collections::BTreeSet::new();
                     for f in &c.files {
                         if !plain(&f.name) || !pinned.insert(f.name.to_ascii_lowercase()) {
@@ -708,7 +711,7 @@ impl Catalog {
                         }
                     }
                     if !c.files.is_empty() {
-                        let mut needed: Vec<String> = vec![format!("{}.exe", c.file)];
+                        let mut needed: Vec<String> = Vec::new();
                         needed.extend(c.requires.iter().cloned());
                         let mut args = c.args.iter();
                         while let Some(a) = args.next() {

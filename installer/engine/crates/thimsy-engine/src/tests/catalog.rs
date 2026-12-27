@@ -414,11 +414,34 @@ fn bundled_unlock_component_pins_match_sha256sums() {
             (name, hash)
         })
         .collect();
-    assert_eq!(
-        listed, pins,
-        "SHA256SUMS and the catalog pins disagree; update both (and the \
-         folder's README) together"
-    );
+    // Catalog pins are the payloads the native tool loads; SHA256SUMS
+    // also covers the committed Gamma executable/Channel9.dll, which
+    // the native packaging does not ship. Every catalog pin must
+    // agree with SHA256SUMS.
+    for (name, pin) in &pins {
+        assert_eq!(
+            listed.get(name),
+            Some(pin),
+            "catalog pin for {name} disagrees with SHA256SUMS"
+        );
+    }
+    // All six T820 devices pin the same payload set.
+    for id in crate::catalog::T820_UNLOCK_DEVICE_IDS {
+        let comp = c
+            .device(id)
+            .unwrap()
+            .guides
+            .unlock
+            .component
+            .as_ref()
+            .unwrap();
+        let theirs: BTreeMap<&str, &str> = comp
+            .files
+            .iter()
+            .map(|f| (f.name.as_str(), f.sha256.as_str()))
+            .collect();
+        assert_eq!(theirs, pins, "{id} payload pins differ from the Cube's");
+    }
 
     // The committed files hash to their pins, and the folder holds
     // nothing else besides the pins and the provenance README.
@@ -433,12 +456,12 @@ fn bundled_unlock_component_pins_match_sha256sums() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     present.sort();
-    let mut expected: Vec<String> = pins.keys().map(|n| n.to_string()).collect();
+    let mut expected: Vec<String> = listed.keys().map(|n| n.to_string()).collect();
     expected.extend(["README.md".into(), "SHA256SUMS".into()]);
     expected.sort();
     assert_eq!(
         present, expected,
-        "unlock-t820/ holds exactly the pinned files"
+        "unlock-t820/ holds exactly the SHA256SUMS files"
     );
 }
 
