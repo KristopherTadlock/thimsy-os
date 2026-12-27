@@ -547,9 +547,11 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
     }
     if (displayNames.empty()) buildRomDisplayNames(roms, displayNames);
     size_t n = roms.size() < displayNames.size() ? roms.size() : displayNames.size();
+    const bool banners = mNdsTheme && ndsRomTitleEnabled();
     for (size_t i = 0; i < n; i++) {
         // Priority: a manual Rename/Edit Title wins; otherwise, once a game has been scraped, show its
-        // matched title instead of the ROM filename; otherwise keep the scanned basename. Games with
+        // matched title instead of the ROM filename; otherwise the basename, also in place of a title
+        // that no longer applies (the DSi theme left, Titles From ROM off, an edit undone). Games with
         // no Display Name therefore keep the file name and sort alongside the named ones below.
         const std::string* ov = romNameOverrideFor(roms[i]);
         if (ov && !ov->empty()) { displayNames[i] = *ov; continue; }
@@ -561,10 +563,9 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
         if (se && !se->title.empty()) { displayNames[i] = se->title; continue; }
         // DSi theme: the title from the DS cartridge's own banner, when the user has not
         // named the game and it has not been scraped (persist.gammaos.nano.nds.romtitle).
-        if (mNdsTheme && ndsRomTitleEnabled()) {
-            const std::string bt = ndsBannerTitleFor(roms[i]);
-            if (!bt.empty()) displayNames[i] = bt;
-        }
+        std::string bt;
+        if (banners) bt = ndsBannerTitleFor(roms[i]);
+        displayNames[i] = bt.empty() ? romDisplayName(roms[i]) : bt;
     }
     sortRomEntriesByDisplayName(roms, displayNames);
     favoritesFirst(roms, displayNames);
@@ -628,6 +629,7 @@ void NanoMenu::applyRomNameOverrides(XmbSystem& sys) {
 // keep the old name in Recently Played + search until it is played again; this re-derives
 // them from the override map. Called at load and after a rename.
 void NanoMenu::applyRomNameOverridesToRecents() {
+    const bool banners = ndsTitlesShown();
     for (auto& e : mXmbRecent) {
         // Match the game list: with Display Names off, Recently Played shows the raw file name too.
         if (!mShowDisplayNames) { e.displayName = romDisplayName(e.romPath); continue; }
@@ -639,8 +641,8 @@ void NanoMenu::applyRomNameOverridesToRecents() {
         }
         const ScrapeEntry* se = scrapeEntryFor(e.romPath);
         if (se && !se->title.empty()) { e.displayName = se->title; continue; }
-        if (mNdsTheme && ndsRomTitleEnabled() && e.systemName == "NDS") {
-            const std::string bt = ndsBannerTitleFor(e.romPath);
+        if (e.systemName == "NDS") {   // without banner titles, the one saved at the launch goes too
+            const std::string bt = banners ? ndsBannerTitleFor(e.romPath) : romDisplayName(e.romPath);
             if (!bt.empty()) e.displayName = bt;
         }
     }

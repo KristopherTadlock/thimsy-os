@@ -14207,7 +14207,10 @@ void NanoMenu::closePs3Dialog(bool apply) {
                             mNdsTheme = wantDsi;
                             mMinimaTheme = wantMin;
                             mEsdeTheme = wantEsde;
-                            for (auto& sys : mXmbSystems) applyRomNameOverrides(sys);   // ES-DE favourites count only there
+                            // ES-DE favourites and DS banner titles count only in their theme.
+                            for (int i = 0; i < (int)mXmbSystems.size(); i++) resortGames(i);
+                            applyRomNameOverridesToRecents();
+                            mPs3CatsStale = true;
                             if (wantDsi) ensureNdsAssets();
                             if (wantEsde) {   // force a (re)load of the ES-DE theme set, reset its view
                                 mEsdeLoaded = false; mEsdeInGamelist = false;
