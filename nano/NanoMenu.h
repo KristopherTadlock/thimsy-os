@@ -4075,7 +4075,7 @@ private:
     void bmapEditKeyboardDrop();                     // that keyboard gone at once, nothing submitted (bmapClose)
     std::string bmapGameTitle(const std::string& romPath);   // the title Nano's lists show for a game
     bool bmapQuickRowShown();                        // the Quick Menu's Button Map row shows (over a game, emulator or browser)
-    // The Quick Menu's "<Emulator> Menu" row (parity item 21, NanoQuickEmuMenu.h): shown over a game whose
+    // The Quick Menu's "<Emulator> Menu" row (parity item 21, NanoQuickEmuMenu.h): shown over an emulator whose
     // hotkey profile says menu_row (*name: the profile's name); chosen, the Quick Menu closes and the
     // platform runs the profile's menu action (nanoseam::runGameMenuAction).
     bool emuMenuRowShown(std::string* name);

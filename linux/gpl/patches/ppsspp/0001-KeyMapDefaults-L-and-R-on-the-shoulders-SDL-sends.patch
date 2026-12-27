@@ -1,0 +1,32 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+Thimsy-Provenance: written for Thimsy (2026-12-26) against PPSSPP 30ac244e064748164c2ea4a135a597761aa1ab63; docs/linux/DECISIONS.md CU-ARCD-PAD-MENUS-3
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] KeyMapDefaults: L and R on the buttons SDL's shoulders send
+
+SDL/SDLJoystick.cpp sends NKCODE_BUTTON_5 for the right shoulder and
+NKCODE_BUTTON_6 for the left one. The default map for SDL's controllers
+(defaultPadMap) has the PSP's L on NKCODE_BUTTON_7 and its R on
+NKCODE_BUTTON_8, which SDLJoystick.cpp never sends, so neither shoulder did
+anything until the user mapped it by hand.
+
+Upstream: not sent yet
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ Core/KeyMapDefaults.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/Core/KeyMapDefaults.cpp b/Core/KeyMapDefaults.cpp
+index db649c8..6a0fd1b 100644
+--- a/Core/KeyMapDefaults.cpp
++++ b/Core/KeyMapDefaults.cpp
+@@ -287,8 +287,8 @@ static const DefMappingStruct defaultPadMap[] = {
+ 	{CTRL_LEFT           , NKCODE_DPAD_LEFT},
+ 	{CTRL_START          , NKCODE_BUTTON_10},
+ 	{CTRL_SELECT         , NKCODE_BUTTON_9},
+-	{CTRL_LTRIGGER       , NKCODE_BUTTON_7},
+-	{CTRL_RTRIGGER       , NKCODE_BUTTON_8},
++	{CTRL_LTRIGGER       , NKCODE_BUTTON_6},
++	{CTRL_RTRIGGER       , NKCODE_BUTTON_5},
+ 	{VIRTKEY_AXIS_X_MIN, JOYSTICK_AXIS_X, -1},
+ 	{VIRTKEY_AXIS_X_MAX, JOYSTICK_AXIS_X, +1},
+ 	{VIRTKEY_AXIS_Y_MIN, JOYSTICK_AXIS_Y, +1},

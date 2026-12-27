@@ -63,6 +63,8 @@ CORE_NAMES += core/PortsImage io/PortsImageIo io/Loop
 CORE_NAMES += io/SleepLog
 # ROOT-ORDERS-5: who may read and write an evdev node (core/InputNodes.h).
 CORE_NAMES += core/InputNodes
+# CU-ARCD-PAD-MENUS-4: input devices that join or leave, told to the running programs.
+CORE_NAMES += core/InputRepeater
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
 ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)

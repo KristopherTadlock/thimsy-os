@@ -1424,6 +1424,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "כבוי: Nano מתעלם ממסך המגע ומקבל קלט מהבקר (ומהעכבר) בלבד. משחקים ואפליקציות עדיין מקבלים מגע.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "כבוי עד הפעלה מחדש: המשחקים מקבלים %2$s. קיצורים, החזקה ליציאה, פקדי דפדפן ומצב עכבר נעצרים. %1$s פותח תפריט זה.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "כבוי עד הפעלה מחדש: פקדי דפדפן ומצב עכבר נעצרים. %s פותח תפריט זה.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "ה-D-Pad או סטיק מזיז סמן עכבר, לתוכניות שצריכות אותו. החזקת Select + R1 למשך 2 שניות גם מפעילה או מכבה אותו.",
  "Games get %s": "המשחקים מקבלים %s",
  "On": "מופעל",
  "On Slide Down": "בהחלקה למטה",

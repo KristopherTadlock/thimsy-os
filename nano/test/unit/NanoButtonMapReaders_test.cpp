@@ -3662,7 +3662,12 @@ TEST(ButtonMapLinux, PpssppSdlDefaults) {
     auto m = rows(r, pad);
     EXPECT_EQ("Bottom", m["btn-cross"]);
     EXPECT_EQ("Top", m["btn-triangle"]);
-    EXPECT_EQ("Home", hotkeys(r)["Pause menu"]);
+    // The shoulders as gpl/patches/ppsspp 0001 has them, by the codes SDL's build sends (192 is R1).
+    EXPECT_EQ("L1", m["btn-l"]);
+    EXPECT_EQ("R1", m["btn-r"]);
+    std::set<std::string> menu;
+    for (const auto& h : r.hotkeys) if (h.action == "Pause menu") menu.insert(h.keys);
+    EXPECT_EQ((std::set<std::string>{"L2", "Home"}), menu);
 }
 
 // ScummVM's SDL backend: the same JOY_* names by SDL's positions; the Android backend's keymap is
@@ -3681,6 +3686,30 @@ TEST(ButtonMapLinux, ScummvmSdlKeymap) {
     EXPECT_EQ("\xE2\x80\x94", m["Virtual keyboard"]);
     EXPECT_EQ("Left stick", m["Move the pointer"]);
     EXPECT_EQ(0u, m.count("Slow mouse"));
+}
+
+// On a handheld without a stick the D-pad moves ScummVM's pointer (gpl/patches/scummvm 0001), a
+// connected controller's stick too; a direction the user bound shows the user's.
+TEST(ButtonMapLinux, ScummvmPointerWithoutAStick) {
+    const PadModel pad = thimsyPad();
+    {
+        ReaderEnv e = linuxEnv("scummvm");
+        e.paths.scummvmDpadPointer = true;
+        auto m = rows(build(e, game("scummvm", "scummvm"), pad, cat()), pad);
+        EXPECT_NE(std::string::npos, m["Move the pointer"].find("D-pad")) << m["Move the pointer"];
+        EXPECT_NE(std::string::npos, m["Move the pointer"].find("Left stick")) << m["Move the pointer"];
+    }
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    writeFile(r + "/storage/.config/scummvm/scummvm.ini",
+              "[keymapper]\nkeymap_global_VMOUSEUP=JOY_Y\nkeymap_global_VMOUSEDOWN=JOY_A\n"
+              "keymap_global_VMOUSELEFT=JOY_X\nkeymap_global_VMOUSERIGHT=JOY_B\n");
+    ReaderEnv e = linuxEnvAt(r);
+    e.paths.scummvmDpadPointer = true;
+    auto m = rows(build(e, game("scummvm", "scummvm"), pad, cat()), pad);
+    EXPECT_EQ(std::string::npos, m["Move the pointer"].find("D-pad")) << m["Move the pointer"];
+    EXPECT_EQ(std::string::npos, m["Move the pointer"].find("stick")) << m["Move the pointer"];
+    EXPECT_NE(std::string::npos, m["Move the pointer"].find("Top")) << m["Move the pointer"];
 }
 
 // SeedlessDS's Linux frontend (parity-17, CU-SEEDLESS-LINUX-3): keymap.xml holds Android key codes on

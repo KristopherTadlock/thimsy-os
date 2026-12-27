@@ -160,6 +160,29 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] SeedlessDS: run its test programs once through CMake on a fast machine, and the whole-program scripts (Xvfb, xdotool).
 - [ ] SeedlessDS: C pressed while F is held may count as C alone and turn the pointer on. Not checked.
 
+### Menus with the controller alone (CU-ARCD-PAD-MENUS): written and host-tested, on no device
+- [ ] The device checks on the ARC-D (ScummVM's D-pad pointer, the six menu rows, Mouse Mode, PPSSPP's L and R, a mouse and keyboard plugged in during a game, a PortMaster port).
+- [ ] Run the session's sleep and power end-to-end classes and launch_e2e.py after a WSL restart or in CI; here sync() hangs.
+- [ ] A visible mouse cursor for SDL programs on RK3566, which has no cursor plane (audit step 8).
+- [ ] Scrolling in Mouse Mode on a device without sticks (audit step 7).
+- [ ] SeedlessDS: take a mouse on its touch screen.
+- [ ] Native readers for the Mouse Mode description's 21 translations.
+- [ ] On the ARC-D: ScummVM launcher, a SCUMM game, and one game of an engine with its own shortcuts (Simon the Sorcerer or Flight of the Amazon Queen): the D-pad moves the pointer, also in the right direction on the turned panel, and A clicks.
+- [ ] On the ARC-D: RetroArch: start a game first, then Quick Menu > Controller > Mouse Mode On; the pointer moves in RetroArch's menu. Turn it off; touch works again.
+- [ ] On the ARC-D: PPSSPP: L1 and R1 are L and R, on a new install and with a `controls.ini` saved by the old build.
+- [ ] On the ARC-D: With Controller Bindings off, the Mouse Mode row is not shown.
+- [ ] PPSSPP: the older hotkey rules ("append") write a `[ControlMapping]` with only their own keys into a controls.ini that has none (one emptied by a power cut); PPSSPP then reads every other button as unbound. Android has the same kind of rule.
+- [ ] ScummVM: games that use directions and a pointer (Eye of the Beholder, Lands of Lore): try them with the D-pad on the pointer.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Start GoldenEye 64 from Nano's list. Expected: no card, the game plays. In the log the four "input added" lines come before "game: running", and there is no "isn't connected at the start".
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Press Select + Y, then use the Quick Menu's "Joey64 Menu" row. Each time the pause menu must be VISIBLE over the game and usable with the D-pad and A. This is the real test of the black-screen fix, because every pause took the faulty path. Close the menu; the game must go on.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Go home with Nano while the menu is up, and again while playing. Expected: saved, exit 0, gone within about 2 s, no "no answer in" lines, no signal 6.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Play for some minutes in a slow scene. The picture must keep moving after "pacing ... off while the game runs behind". The owner's first run stopped there at 79 frames in 91 s.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Make a card on purpose: give player 2 a Bluetooth pad by name, switch it off, start the game. The card must be visible and answerable with the built-in buttons, and it must close by itself when the pad connects.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Look for "vulkan: the display gives no image back". It should not appear. If it does, the display still holds pictures back and the log is needed.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Compare the time of "game: first picture ... ms after the start" with the 10.6 s of today; it should not be longer.
+- [ ] Joey64 on the ARC-D: a touch lands on the row under the finger, in the library and in the pause menu.
+- [ ] Joey64: a close in the first 4 s, while the menu layer is built, still waits for it.
+
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 
 Checks on the corrected card:
@@ -2002,7 +2025,8 @@ Design `docs/linux/design/parity-17-seedlessds-linux.md`; DECISIONS.md CU-SEEDLE
 - [ ] Before a whole image can build (found with `linux/build.sh --fetch thimsy_v8_0` on two runners, 2026-12-22): 49 other packages still have placeholder hashes, which a real build refuses (`--fetch` fills them; both runners computed the same values, listed in the pin's pull request); and the pack-in games' build stops when www.smspower.org refuses the download (403 on GitHub's runners). `--fetch` also stopped at `joey64`, whose release was not public yet; v0.2.18-linux1 is public since the same day and every hash of it is pinned (CU-JOEY64-LINUX-11).
 - [ ] Merge the forks' pull requests (`SeedlessDS-Core` #2, `SeedlessDS` #2 and #3) without squashing or rebasing (the pin names #3's head and the core's #2), or pin again.
 - [x] Pads that join or leave during an SDL game: `SDL_JOYSTICK_DISABLE_UDEV=1` in every game's environment (CU-SEEDLESS-PIN-5). *Tried with SDL and libudev-zero on a GitHub runner; no device has shown it: see that player 2 can join a running YabaSanshiro 2 game.*
-- [ ] Pads that join or leave during a RetroArch game, and a keyboard, mouse or touch screen connected during any game: RetroArch's udev driver and SDL's keyboard and mouse code hear of them only through `libudev-zero`'s monitor, which listens to the netlink group a helper repeats the kernel's messages to, and nothing in the image does (its README: `mdevd -O 4`, or its own helper from mdev). Until then they are found at the next start. Add the repeater (after the node's owner and mode are set, and with controls.md 4.3's guard, or RetroArch counts the nodes thimsy-padd hides), then check on a device.
+- [x] A keyboard, mouse or touch screen connected during any game: thimsy-session repeats the kernel's messages for libudev-zero's monitor (CU-ARCD-PAD-MENUS-4). *Proved on the host with SDL2, SDL3 and RetroArch's own code; on no device.*
+- [ ] Controllers that join or leave during a RetroArch game: the repeater leaves joysticks out, because RetroArch would count the nodes thimsy-padd hides (CU-PLAYERS57-11, controls.md 4.3).
 - [ ] Device checks on the RG ARC-D and ARC-S (design, Testing): 1 the DS pack-in starts in SeedlessDS with no BIOS installed; 2 Auto's stacked layout at 640x480, Side by Side and Swap applied at the next start (`ds layouts: com.seedlessds.app written` in `nano.log`); 3 frame rate in two 3D games against melonDS DS; 4 Function + R1 / L1 / R2 save, load and fast forward, L2/R2 press L/R while the key map binds them to nothing; L2 bound to Fast forward in the program's Key map only runs the game faster, and the Button Map says so; with "Analog triggers" off a bound L2/R2 works and an unbound one does nothing; 5 ARC-D touch on the bottom screen with and without swap; 6 `.dsv` saves and `.dss` states beside the game cross between an Android card and Linux both ways; 6b Android 1.0.1's `.dsv` and `.dss` (core 51443c7f) load on Linux, one 8 KiB EEPROM game included; 7 Install Your Own BIOS Files fills `/storage/.config/seedlessds/system` and a game boots with them; 8 Quick Menu pauses, Close Game writes the `.dsv`; 9 Button Map shows the bindings by position (X left, Y top).
 
 ### Catch-up MEDIA-CORE: the Linux media back end on FFmpeg (2026-12-08): written, uncompiled

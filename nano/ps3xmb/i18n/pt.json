@@ -2430,6 +2430,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Desligado: o Nano ignora a tela sensível ao toque e aceita só entrada de controle (e mouse). Jogos e apps ainda recebem o toque.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Desligado até reiniciar: os jogos recebem %2$s. Atalhos, segurar para sair, controles do navegador e modo mouse param. %1$s abre este menu.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Desligado até reiniciar: controles do navegador e modo mouse param. %s abre este menu.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "O D-Pad ou um analógico move um ponteiro de mouse, para programas que precisam dele. Segurar Select + R1 por 2 segundos também o liga ou desliga.",
  "Games get %s": "Os jogos recebem %s",
  "On Slide Down": "Ao deslizar para baixo",
  "On Slide Up": "Ao deslizar para cima",

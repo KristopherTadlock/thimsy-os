@@ -20,6 +20,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import struct
@@ -2170,6 +2171,57 @@ class JackSense(SessionCase):
         self.headphones_become("0", "headphones out by the poll")
         wait_for(lambda: "Jack: headphones out, after the poll" in self.log(), what="the poll's log line")
         self.assertIsNone(self.proc.poll())
+
+
+class InputDevicesTold(SessionCase):
+    """CU-ARCD-PAD-MENUS-4: a mouse that joins or leaves is told to the running programs (the udev
+    group; on fake hardware a file), once its node may be opened, with what it can do."""
+
+    CAPS = "PRODUCT=3/46d/c077/111\nNAME=\"A Mouse\"\nPROP=0\nEV=17\nKEY=70000 0 0 0 0\nREL=903\n"
+
+    def input_uevent(self, action: str, devpath: str) -> None:
+        node = devpath.rsplit("/", 1)[1]
+        msg = "%s@%s\nACTION=%s\nDEVPATH=%s\nSUBSYSTEM=input\nDEVNAME=input/%s\nSEQNUM=9\n\n" % (
+            action, devpath, action, devpath, node)
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, msg.encode())
+        os.close(fd)
+
+    def plug(self, devpath: str, caps: str) -> None:
+        node = devpath.rsplit("/", 1)[1]
+        self.r.write("/sys" + devpath.rsplit("/", 1)[0] + "/uevent", caps)
+        self.r.write("/sys" + devpath + "/dev", "13:71\n")
+        os.makedirs(self.r.p("/sys/class/input"), exist_ok=True)
+        os.symlink(self.r.p("/sys" + devpath), self.r.p("/sys/class/input/" + node))
+        self.input_uevent("add", devpath)
+
+    def told(self):
+        text = self.r.read("/run/fake-hw/udev") or ""
+        return [dict(l.split("=", 1) for l in rec.splitlines()[1:]) for rec in text.split("\n\n") if rec]
+
+    def test_a_mouse_joins_and_leaves(self):
+        usb = "/devices/platform/usb/input/input12/event12"
+        self.plug(usb, self.CAPS)
+        wait_for(lambda: len(self.told()) == 1, what="the mouse to be told")
+        ev = self.told()[0]
+        self.assertEqual((ev["ACTION"], ev["DEVNAME"], ev["SEQNUM"]), ("add", "input/event12", "9"))
+        self.assertEqual((ev["KEY"], ev["REL"]), ("70000 0 0 0 0", "903"))
+        # A controller is not told: padd hides its node.
+        self.plug("/devices/platform/usb/input/input13/event13",
+                  "EV=20000b\nKEY=7fff000000000000 0 0 0 0\nABS=3003f\n")
+        # One made by a program waits until the session knows whose it is.
+        self.plug("/devices/virtual/input/input14/event14", self.CAPS)
+        self.uevent_barrier()
+        self.assertEqual(len(self.told()), 1)
+        wait_for(lambda: len(self.told()) == 2, what="the made mouse to be told")
+        self.assertEqual(self.told()[1]["DEVNAME"], "input/event14")
+        # Gone from sysfs before the removal is read, as with a real one.
+        os.unlink(self.r.p("/sys/class/input/event12"))
+        shutil.rmtree(self.r.p("/sys/devices/platform/usb/input/input12"))
+        self.input_uevent("remove", usb)
+        wait_for(lambda: len(self.told()) == 3, what="the removal to be told")
+        ev = self.told()[2]
+        self.assertEqual((ev["ACTION"], ev["DEVNAME"], ev["REL"]), ("remove", "input/event12", "903"))
 
 
 class MultiVolume(PersistKeys, SessionCase):

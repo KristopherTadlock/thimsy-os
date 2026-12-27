@@ -31,6 +31,11 @@ A Linux file holds:
                  whose own menu opens with a key the handheld lacks (SeedlessDS: Android's Back). A
                  JSON boolean, and only with a "menu" action (the Linux file's or the shared one's).
                  Linux only: a shared profile never carries it, so Android's Quick Menu is unchanged
+  "no_menu"      {definition: why}: a definition the profile serves whose program has no menu of its own to
+                 open. Every definition has "menu_row" or a reason here, so an emulator whose menu a
+                 handheld's buttons cannot open is not shipped by oversight (DECISIONS.md
+                 CU-ARCD-PAD-MENUS-2): --check with --emulators, and the tests, refuse one that has
+                 neither. For them and the reader only: it is not in the output
 The output is one profile per Linux file: the shared profile with those members applied, and
 without the shared "provision" when the Linux file gives neither "provision" nor "provision_paths".
 """
@@ -40,7 +45,8 @@ import json
 import os
 import sys
 
-LINUX_KEYS = {"id", "name", "note", "definitions", "actions", "provision", "provision_paths", "menu_row"}
+LINUX_KEYS = {"id", "name", "note", "definitions", "actions", "provision", "provision_paths", "menu_row",
+              "no_menu"}
 # Where every Linux emulator keeps its settings (LIBRARY-FORMAT.md 4.15): a moved rule lands there.
 LINUX_CONFIG_ROOT = "/storage/.config/"
 
@@ -123,6 +129,14 @@ def merge(base, linux, where, homes=None):
     menu_row = linux.get("menu_row")
     if menu_row is not None and not isinstance(menu_row, bool):
         raise Error(f"{where}: \"menu_row\" is not true or false")
+    no_menu = linux.get("no_menu", {})
+    if not isinstance(no_menu, dict) or not all(isinstance(w, str) and w.strip() for w in no_menu.values()):
+        raise Error(f"{where}: \"no_menu\" is not an object of reasons")
+    if no_menu and menu_row:
+        raise Error(f"{where}: \"menu_row\" and \"no_menu\" together")
+    strangers = sorted(set(no_menu) - set(defs))
+    if strangers:
+        raise Error(f"{where}: \"no_menu\" names {', '.join(strangers)}, not among its \"definitions\"")
     if base is not None and "menu_row" in base:
         raise Error(f"{where}: the shared profile has \"menu_row\"; it is Linux's only (Android's Quick Menu has no such row)")
     if base is None:
@@ -150,6 +164,19 @@ def merge(base, linux, where, homes=None):
         if menu_row:
             out["menu_row"] = True
     return out
+
+
+def without_menu(linux_dir, emulators_dir):
+    """The emulator definitions (mods/emulators/<id>.json) that neither a Linux profile's "menu_row" nor a
+    reason in its "no_menu" covers, sorted: none may ship (CU-ARCD-PAD-MENUS-2)."""
+    covered = set()
+    for n in sorted(os.listdir(linux_dir)):
+        if not n.endswith(".json") or n.startswith("."):
+            continue
+        linux = load(os.path.join(linux_dir, n))
+        covered.update(linux.get("definitions", []) if linux.get("menu_row") is True else linux.get("no_menu", {}))
+    every = {load(os.path.join(emulators_dir, n)).get("id") for n in os.listdir(emulators_dir) if n.endswith(".json")}
+    return sorted(every - covered)
 
 
 def config_homes(emulators_dir, ids, where):
@@ -201,6 +228,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         profiles = build(args.base, args.linux, args.emulators)
+        bare = without_menu(args.linux, args.emulators) if args.check and args.emulators else []
+        if bare:
+            raise Error(f"no \"menu_row\" and no \"no_menu\" reason for {', '.join(bare)}")
     except Error as e:
         print(f"hotkey_profiles: {e}", file=sys.stderr)
         return 1

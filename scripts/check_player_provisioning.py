@@ -62,7 +62,7 @@ KNOWN_MODES = {"add", "append", "ifUnset", "set", "once", "onceIfDefault"}
 RULE_KEYS = {"file", "format", "mode", "values", "defaults", "section",
              "type", "template", "mkdir", "always", "onceFile", "requires",
              "binds", "separator", "assign", "freeKey", "stickClicks",
-             "unique", "players", "slots"}
+             "unique", "players", "slots", "onlyDefaults"}
 PROFILE_KEYS = {"id", "name", "note", "packages", "actions", "provision",
                 "pause"}   # the menu's pause of a RetroArch-family app (OA-71)
 

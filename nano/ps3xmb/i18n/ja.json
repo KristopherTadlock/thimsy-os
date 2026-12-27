@@ -2430,6 +2430,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "オフ: Nano はタッチスクリーンを無視し、コントローラー (とマウス) の入力のみを受け付けます。ゲームやアプリにはタッチが引き続き届きます。",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "再起動までオフ: ゲームが %2$s を受け取ります。ショートカット、長押しで終了、ブラウザー操作、マウスモードは停止。%1$s でこのメニューを開きます。",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "再起動までオフ: ブラウザー操作とマウスモードは停止。%s でこのメニューを開きます。",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "マウスが必要なプログラムのために、十字キーまたはスティックでポインターを動かします。Select + R1 を2秒間押し続けてもオン/オフできます。",
  "Games get %s": "%s をゲームへ",
  "On Slide Down": "スライドを下げたとき",
  "On Slide Up": "スライドを上げたとき",

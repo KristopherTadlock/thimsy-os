@@ -100,6 +100,7 @@ namespace {
 constexpr const char kKeyPrefix[] = "sys.gammaos.nano.";
 constexpr const char kLocaleKey[] = "persist.sys.locale";
 constexpr const char kPanelRotationKey[] = "ro.thimsy.device.panel.rotation";
+constexpr const char kSticksKey[] = "ro.thimsy.device.sticks";
 // The marker prepareAutoconfig leaves once the shipped set is linked (the folder is on tmpfs).
 constexpr const char kLinkedMarker[] = ".thimsy-linked";
 
@@ -1114,6 +1115,8 @@ GameFacts gameFactsNow() {
     }
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
+    const std::string sticks = trimmed(getProp(kSticksKey));
+    if (sticks == "0" || sticks == "1" || sticks == "2") f.sticks = sticks[0] - '0';
     f.accelTurn = atoi(trimmed(getProp(display::kAccelTurnKey)).c_str());   // Auto's turn (parity item 20)
     for (int n = 1; n <= kPlayers; n++)
         f.players.push_back(getProp((std::string(thimsy::padd::kPlayerKeyPrefix) + std::to_string(n)).c_str()));
@@ -1187,6 +1190,7 @@ std::vector<EnvVar> gameVariables(const GameFacts& facts, const std::string& sdl
     std::vector<EnvVar> v = padVariables(sdlMappings);
     const std::string order = sdlDeviceOrder(facts.players);
     if (!order.empty()) v.emplace_back("SDL_JOYSTICK_DEVICE", order);
+    if (facts.sticks >= 0) v.emplace_back("THIMSY_PAD_STICKS", std::to_string(facts.sticks));
     const std::string loc = posixLocale(facts.locale);
     if (!loc.empty()) {
         const std::string ll_rr = loc.substr(0, loc.find('.'));

@@ -281,7 +281,7 @@ Nano applies every profile's `provision` rules on a background thread when it st
 | `append` | Like `add`, and also adds the value to a setting bound to something else, joined with `"separator"`. Use it where the emulator takes several bindings for one action |
 | `ifUnset` | Only sets a missing setting. The DS emulators' display defaults use it, so an owner's choice stays |
 | `set` | Always sets it |
-| `onceIfDefault` | Player bindings (`player_slots_plan.md` §15): sets it once, only where the key is missing, empty or still a listed default (`"defaults": {key: [default, ...]}`), and records it either way in the same `<file>#once` sidecar, so a value the user set is never replaced and a recorded key is never written again. With Controller Enable stored Off there are no Thimsy Player slot devices, so player-binding rules (these, the section/player/slot formats, and YabaSanshiro 2's player-1 `once`) neither write nor record; turning it on provisions them then |
+| `onceIfDefault` | Player bindings (`player_slots_plan.md` §15): sets it once, only where the key is missing, empty or still a listed default (`"defaults": {key: [default, ...]}`), and records it either way in the same `<file>#once` sidecar, so a value the user set is never replaced and a recorded key is never written again. With Controller Enable stored Off there are no Thimsy Player slot devices, so player-binding rules (these, the section/player/slot formats, and YabaSanshiro 2's player-1 `once`) neither write nor record; turning it on provisions them then. With `"onlyDefaults": true` (`ini`) only a value that is still a listed default is written: a missing key or section is left to the emulator, an empty value is the user's |
 | `once` | Sets it whatever it holds, once (owner54-6: the emulators' sharp-bilinear shader settings). Recorded in Nano's ownership sidecar under `<file>#once` before the file is written (a setting that can't be recorded is not written), and never set again, so a pick the user makes later, or a key the app removes when the option goes off, stays. A missing file never clears the record (at boot app data and storage are not mounted yet), so after a Clear Data or a reinstall the app keeps its own default. With no sidecar nothing is set, and a write that fails puts the record back |
 
 **Formats:**
@@ -572,6 +572,15 @@ Kiosk Mode (Quick Menu, `persist.gammaos.nano.kiosk`) changes only the ES-DE hom
 - Nano treats Kiosk Mode as off while the button doesn't open the Quick Menu (`devkeys::kioskInEffect`), whatever the properties say, so an `adb setprop` or an old saved state can't lock the menus away either. Where the function button is `HOME`, the button always opens the Quick Menu, so Kiosk Mode is unaffected there.
 
 Other routes to the Quick Menu in Nano's menus, which no setting turns off: Start + Select (Universal Hotkeys, *Hotkey Combo* and Controller Bindings only affect games), and the two-finger tap on the touchscreen (unless *Touch Input* is off). Over a game, Power held raises it and a long press of Back closes the game. When the game holds the GPU, the CPU Quick Menu takes the press instead ([below](#when-a-game-locks-up-the-graphics-the-cpu-quick-menu)). Universal Hotkeys off only removes the chords and the hold to quit; the Anbernic button still opens the Quick Menu.
+
+### An emulator's own menu, and a mouse, on Linux
+
+Android's Back opens an emulator's own menu; handhelds on the Linux build often have no Back button. So on Linux the Quick Menu has two rows Android does not (docs/linux/DECISIONS.md CU-ARCD-PAD-MENUS):
+
+- **"<Emulator> Menu"**, after Power and Button Map, over RetroArch, PPSSPP, Flycast, ScummVM, Joey64 and SeedlessDS, with a game or opened from Applications: the Quick Menu closes, the game runs on, and half a second later the emulator's menu opens (its profile's `menu` action). Mupen64Plus and YabaSanshiro 2 have no menu to open there.
+- **Controller → Mouse Mode**, over any game or app but the browser: the D-pad or a stick moves a mouse pointer until it is turned off or the game ends. *Select + R1 held for 2 seconds* does the same without the menu. A short message says when it turns on or off. Needs *Controller Bindings*: with it off the row is not shown.
+
+ScummVM needs neither on a handheld without sticks: the D-pad moves its own pointer there and A clicks. Games played with directions (Grim Fandango, Little Big Adventure, Full Throttle's bike fights and others) keep the D-pad for that; Mouse Mode is there for them.
 
 ### When a game locks up the graphics: the CPU Quick Menu
 

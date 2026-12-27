@@ -107,6 +107,8 @@ list(APPEND _core_sources src/core/PortsImage.cpp src/io/PortsImageIo.cpp src/io
 list(APPEND _core_sources src/io/SleepLog.cpp)
 # ROOT-ORDERS-5: who may read and write an evdev node (core/InputNodes.h).
 list(APPEND _core_sources src/core/InputNodes.cpp)
+# CU-ARCD-PAD-MENUS-4: input devices that join or leave, told to the running programs.
+list(APPEND _core_sources src/core/InputRepeater.cpp)
 # W40-D8c: USB file transfer's rules and its system calls (core/UsbGadget.h, io/UsbIo.h).
 list(APPEND _core_sources src/core/UsbGadget.cpp src/io/UsbIo.cpp)
 

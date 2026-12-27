@@ -17,10 +17,11 @@ the design is `docs/linux/overlay.md` 2A.2, 3.3 and 5.3, and the decisions are
 | `0008` | `input/drivers_joypad/udev_joypad.c` | A pad RetroArch's user may read and not write is opened for reading (ROOT-ORDERS-5: only padd's pads are writable, for their rumble), and one connected during a game is tried for 300 ms until the session has opened its node to the input group. |
 | `0009` | `command.c`, `command.h`, `content.h`, `retroarch.c`, `tasks/task_save.c` | Quick Resume with Auto Save State off (DECISIONS.md CU-AUTOSAVE-OFF-2): `THIMSY_SAVE_ON_QUIT` on stdin sets a flag, and the quit that follows writes `<content>.state.auto` as if `savestate_auto_save` were on. The setting is never touched, so nothing of it reaches the user's `retroarch.cfg`. The quit prints `THIMSY_STATE saved` once the file is closed and reads back whole, `THIMSY_STATE none` for a core without states, no game, a failed write, a game other than the one on the command line or a state that was still loading and did not reach the core, and nothing when no state was asked for. thimsy-stage sends the command at a power off and reads the answer. |
 | `0010` | `command.c` | `GET_STATUS` answers with the core's library name when RetroArch has no information on the core (DECISIONS.md CU-ARCD-7). Upstream copied the missing system id, a NULL, and crashed; thimsy-stage asks at every Quick Menu, and the question was read as the menu closed. |
+| `0011` | `input/drivers/udev_input.c` | A mouse that joins while RetroArch runs (Mouse Mode turned on in a game, CU-ARCD-PAD-MENUS-4) is numbered before the touch screens, as at RetroArch's start; behind them it was the second pointer, which no port reads. |
 
 Nothing here is per frame: `0001` changes the link, `0002` runs when a core sets its rotation,
 `0003`, `0005` and `0007` once at video init, `0004` once at start, and `0006` only when the overlay sends
-`THIMSY_ROTATION`. `0008` runs once for each pad connected, and `0009` once as a game starts, at a state load and at a quit that writes a state. With `video_rotation` 0 (every output that
+`THIMSY_ROTATION`. `0008` runs once for each pad connected, and `0009` once as a game starts, at a state load and at a quit that writes a state. `0011` runs when an input device joins or leaves. With `video_rotation` 0 (every output that
 is not turned) `0007` changes nothing.
 
 **Not compiled (OA-36).** Each hunk's context lines were read from RetroArch's `v1.22.2` tag

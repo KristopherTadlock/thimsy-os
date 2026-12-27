@@ -93,7 +93,7 @@ key (it watches the file, so writing the same text twice is two requests), excep
 request that repeats the last one handled (the same `<seq>`, verb and argument) is ignored: that is
 one write seen twice. Nano takes its next `<seq>` from the key's value (that number plus one, or 1
 when the value has none), so the last request is remembered only while the key has held nothing
-else: an unnumbered request (padd's `pad-shell`, `quit-game`, `dock-wake` and `browser-cursor`), a value that is no
+else: an unnumbered request (padd's `pad-shell`, `quit-game`, `dock-wake`, `browser-cursor` and `mouse-mode`), a value that is no
 request, or an empty key forgets it, and the `1:` that Nano then writes is acted on. Without a
 `<seq>` the answer starts with the verb instead (`quit-game:error:no game`). Values follow the
 store's limit of 91 bytes.
@@ -106,6 +106,7 @@ store's limit of 91 bytes.
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s. Nano has exited by then; the answer is for the log and for other requesters |
 | `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). `next:park` instead starts it once the running, kept launch has parked ("Parked launches"). | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
 | `browser-cursor:<on\|off>` | Shows Nano's banner "Cursor mode on" or "Cursor mode off" over the browser, as gammapad does on Android; thimsy-padd asks for it, unnumbered, when Select + A changes the mode (CU-GROUP-PARITY-B-5). Nothing is done to the launch. | `ok`; `error:no browser runs` when the running launch is not a browser; `error:browser-cursor takes on or off` |
+| `mouse-mode:<on\|off>` | Shows Nano's notice "Mouse Mode: On" or "Mouse Mode: Off" over the game or app; thimsy-padd asks for it, unnumbered, when the pointer turns on or off, once the menu it was changed in has closed (CU-ARCD-PAD-MENUS-5). | `ok`; `error:no game or app runs` with none in front |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once (Nano's ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2). | `ok` |
@@ -331,6 +332,13 @@ padd's list is `/run/thimsy/input/devices` (`thimsy/input_devices.h`): a line `i
 `mouse` for each device padd has made. An unlisted virtual device waits 250 ms for it, root's own
 meanwhile. The session's Launch module says when a port may live: from before its first process until its
 cgroup is empty, parked ones included.
+
+**Devices that join or leave, told to the running programs (CU-ARCD-PAD-MENUS-4, `src/core/InputRepeater.h`).**
+SDL and RetroArch hear of a keyboard, mouse or touch screen from libudev's monitor, and libudev-zero's listens to
+a netlink group (4) that only a udev daemon would send to. The session repeats the kernel's `add` and `remove` of
+each `input/eventN` there, with the capabilities (`EV`, `KEY`, `REL`, `ABS`, `PROP`) of the device above it: an
+`add` once the node's owner and mode are set, a `remove` at once. A device libudev-zero calls a joystick is left out
+(padd hides those, `docs/linux/controls.md` 4.3). On fake hardware the messages go to `/run/fake-hw/udev`.
 
 **The game pid.** Before the session signals `sys.thimsy.game.pid` (Quit Game, sleep's stop), it
 checks that the process's real uid is the games' user (root until the switch, then `nano`) and that

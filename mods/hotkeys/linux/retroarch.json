@@ -1,6 +1,7 @@
 {
   "id": "retroarch",
   "definitions": ["retroarch", "bsnes", "doublecherrygb", "gpsp", "mednafen-psx-hw", "mednafen-saturn", "swanstation"],
+  "menu_row": true,
   "actions": {
     "menu": {"driver": "retroarch_cmd", "command": "MENU_TOGGLE"}
   },

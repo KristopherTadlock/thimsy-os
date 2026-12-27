@@ -103,6 +103,9 @@ struct RuleState {
 // A default of kPadIdsDefault stands for every "vid:pid name" (RetroArch's reserved devices as Thimsy's own
 // Linux launcher wrote them at each start before the players had devices of their own): a value that names
 // one physical pad, which no game sees any more. A name alone is the user's and stays.
+// "onlyDefaults": true (ini): only a value that is still a listed default is written. A missing section or
+// key is left to the emulator and an empty value is the user's: PPSSPP reads a [ControlMapping] that lacks
+// a button as that button unbound.
 constexpr const char* kPadIdsDefault = "<vid:pid name>";
 bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st);
 

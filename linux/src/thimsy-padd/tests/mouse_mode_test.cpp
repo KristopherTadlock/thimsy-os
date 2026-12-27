@@ -417,6 +417,76 @@ TEST(RouterMouseMode, ControllerBindingsOffTurnsItOff) {
     EXPECT_TRUE(a.router->mouse().active());
 }
 
+// The session's banner (CU-ARCD-PAD-MENUS-5): what each case wrote to its request key, in order.
+std::vector<std::string> told(const Host& h) {
+    const std::string start = std::string("set ") + pp::kSessionRequestKey + "=" + pp::kMouseModeVerb + ":";
+    std::vector<std::string> out;
+    for (const std::string& c : h.calls) {
+        if (c.compare(0, start.size(), start) == 0) out.push_back(c.substr(start.size()));
+    }
+    return out;
+}
+
+TEST(RouterMouseMode, TheComboSaysOnAndOff) {
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    EXPECT_TRUE(told(a.host).empty());
+    for (int64_t at : {10, 5000}) {
+        a.key(BTN_SELECT, 1, at);
+        a.key(BTN_TR, 1, at + 10);
+        a.router->tick((at + 2100) * kMs);
+        a.key(BTN_TR, 0, at + 2200);
+        a.key(BTN_SELECT, 0, at + 2210);
+    }
+    EXPECT_EQ(told(a.host), (std::vector<std::string>{"on", "off"}));
+}
+
+TEST(RouterMouseMode, TheRowIsSaidOnceTheMenuHasClosed) {
+    // The Quick Menu has the pad: Nano draws no banner over it, so it is asked for when the menu goes.
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.router->tapConnected(7, 2 * kMs);
+    ASSERT_TRUE(a.router->tapRequest(7, "intercept on", 3 * kMs));
+    a.set(pp::kMouseActiveKey, "1", 4);
+    EXPECT_TRUE(told(a.host).empty());
+    a.router->tapRequest(7, "intercept off", 5 * kMs);
+    EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
+    // On and off again in one visit to the menu: nothing changed, nothing is said.
+    a.router->tapRequest(7, "intercept on", 6 * kMs);
+    a.set(pp::kMouseActiveKey, "0", 7);
+    a.set(pp::kMouseActiveKey, "1", 8);
+    a.router->tapRequest(7, "intercept off", 9 * kMs);
+    EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
+}
+
+TEST(RouterMouseMode, TheEndOfTheGameIsNotAnnounced) {
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kMouseActiveKey, "1", 2);
+    a.set(pp::kStagePidKey, "", 3);
+    EXPECT_FALSE(a.router->mouse().active());
+    a.set(pp::kMouseActiveKey, "0", 4);   // the home's own guard
+    a.set(pp::kStagePidKey, "4343", 5);
+    EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
+    a.set(pp::kMouseActiveKey, "1", 6);   // the next game's own
+    EXPECT_EQ(told(a.host), (std::vector<std::string>{"on", "on"}));
+}
+
+TEST(RouterMouseMode, BindingsOffAndTheBrowserSayNothing) {
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kMouseActiveKey, "1", 2);
+    a.set(pp::kBindingsKey, "0", 3);   // that row's own text says that Mouse Mode stops
+    a.set(pp::kBindingsKey, "1", 4);
+    EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
+    Arc b;
+    b.set(pp::kStagePidKey, "4242", 1);
+    b.set(pp::kMouseActiveKey, "1", 2);
+    b.set(pp::kGameBrowserKey, "1", 3);
+    b.set(pp::kGameBrowserKey, "0", 4);
+    EXPECT_EQ(told(b.host), std::vector<std::string>{"on"});
+}
+
 TEST(RouterMouseMode, TheBrowserKeepsTheSharedDeviceWhenMouseModeStepsAside) {
     // Mouse Mode on, then the browser comes to the front: Browser Mode takes over the one Thimsy
     // Virtual Mouse, and Mouse Mode turning off must not take the device away from it (CU-BROWSER).

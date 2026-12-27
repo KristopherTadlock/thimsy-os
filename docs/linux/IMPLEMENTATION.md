@@ -566,6 +566,7 @@ Everything but a runtime key is read once, when the object is made: what the ima
 | `ro.thimsy.device.slide` | the `slide` block is present | `1` | PADD-ACTIONS |
 | `ro.thimsy.device.function_label` | `pad.labels` of `pad.hotkey.button` | the name printed on the function button (`F`) | thimsy-padd's `pad` block; `NanoDeviceKeys.cpp` reads it, no capability |
 | `ro.thimsy.device.function_only` | `pad.hotkey.button` is declared and `pad.hotkey.back` is not | `1` | the same: holding the function button is then the way Home (`devkeys::functionIsHome`) |
+| `ro.thimsy.device.sticks` | `pad.sticks`, an empty array too | the count, `0` on the ARC | thimsy-padd's `pad` block; the launcher tells every program (`THIMSY_PAD_STICKS`, `Launcher.h`), no capability |
 | `ro.thimsy.device.panels` | `panels.count` | the count | DISPLAY-2, DUAL-PANEL (DISPLAY-2 added `panels.pwm_floor`, which Nano reads from device.json itself, CU-DISPLAY-2-6) |
 | `ro.thimsy.device.panels.main` | `panels.main`, a video port 0 to 3 | the port | DUAL-PANEL (CU-DUAL-PANEL-1: the menu's panel, nano-144's `persist.gammaos.nano.primary_display`; Nano's display reads it, no capability) |
 | `ro.thimsy.device.panels.mount_rotation.<port>` | `panels.mount_rotation`, a port to 0 or 180 | the turn | DUAL-PANEL (CU-DUAL-PANEL-1: nano-144's `persist.gsf.rot.<port>`) |

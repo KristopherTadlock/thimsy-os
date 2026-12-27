@@ -22,6 +22,7 @@
 
 #include "InputPolicy.h"
 
+#include <cutils/properties.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -109,6 +110,24 @@ TEST(LinuxGameMenuKeys, PaddsRequestWord) {
 
 TEST_F(GameMenuTest, LinuxCanRunTheAction) {
     EXPECT_TRUE(nanoseam::gameMenuActionPresent());
+}
+
+// The Quick Menu's Mouse Mode row (CU-ARCD-PAD-MENUS-5): not over the browser, which has a pointer of
+// its own; thimsy-padd refuses the same (Router::updateMouse).
+TEST_F(GameMenuTest, MouseModeIsNotOfferedOverTheBrowser) {
+    EXPECT_TRUE(nanoseam::mouseModeRowOffered());
+    property_set("sys.thimsy.game.browser", "1");
+    EXPECT_FALSE(nanoseam::mouseModeRowOffered());
+    property_set("sys.thimsy.game.browser", "0");
+    EXPECT_TRUE(nanoseam::mouseModeRowOffered());
+}
+
+// With Controller Bindings off padd runs no Mouse Mode, so a row set On would do nothing.
+TEST_F(GameMenuTest, MouseModeIsNotOfferedWithControllerBindingsOff) {
+    property_set("sys.gammaos.bindings.enabled", "0");
+    EXPECT_FALSE(nanoseam::mouseModeRowOffered());
+    property_set("sys.gammaos.bindings.enabled", "1");
+    EXPECT_TRUE(nanoseam::mouseModeRowOffered());
 }
 
 TEST_F(GameMenuTest, TheLeaseGoesBackThenTheActionOnTheSameConnection) {

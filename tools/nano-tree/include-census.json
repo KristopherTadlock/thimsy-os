@@ -3646,8 +3646,10 @@
   },
   "platform/linux/GameMenu.cpp": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:platform/linux/InputPolicy.h",
     "nano:platform/seams/GameMenu.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -4764,7 +4766,8 @@
     "missing:InputPolicy.h",
     "missing:compat_test_util.h",
     "nano:platform/seams/GameMenu.h",
-    "nano:platform/seams/MenuFeed.h"
+    "nano:platform/seams/MenuFeed.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/gamepause_test.cpp": {

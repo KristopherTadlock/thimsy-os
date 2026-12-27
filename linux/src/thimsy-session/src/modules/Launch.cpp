@@ -658,6 +658,7 @@ class LaunchModule : public Module {
     const char* name() const override { return "Launch"; }
 
     void declare(Declarations& d) override {
+        d.verb(padd::kMouseModeVerb);
         d.verb("launch");
         d.verb("next");
         d.verb(padd::kBrowserCursorVerb);
@@ -1241,6 +1242,12 @@ std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
         if (phase_ != Phase::Running || !a_.spec.browser) return "error:no browser runs";
         return writeNanoToast(ctx, r.arg == "on" ? "Cursor mode ON" : "Cursor mode OFF") ? "ok"
                                                                                         : "error:not written";
+    }
+    if (r.name == padd::kMouseModeVerb) {
+        // padd's Mouse Mode over a game or app; a notice, so it is in Nano's language.
+        if (r.arg != "on" && r.arg != "off") return "error:mouse-mode takes on or off";
+        if (phase_ != Phase::Running) return "error:no game or app runs";
+        return writeNanoNotice(ctx, "mouse_mode", r.arg, kToastMs) ? "ok" : "error:not written";
     }
     if (const int n = parkedCloseArg(r.arg)) return closeForLaunch(ctx, n);
     if (!r.arg.empty()) return "error:launch takes no argument";   // but close:<n>

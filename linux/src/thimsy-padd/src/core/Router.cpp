@@ -82,14 +82,27 @@ void Router::updateMouse() {
     // A launch in front: the stage's pid, else the game's (followGame), as the hotkey router has it.
     const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty() &&
                     !browser_.active();   // CU-BROWSER: Mouse Mode is off over the browser
-    if (on == mouse_.active()) return;
-    std::vector<OutEvent> out;
-    // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
-    if (on && !browser_.active()) host_->mouseDevice(true);
-    mouse_.setActive(on, now_, &out);
-    if (!out.empty()) host_->padEvents(out);
-    if (!on && !browser_.active()) host_->mouseDevice(false);
-    host_->route(on ? "mouse mode on" : "mouse mode off");
+    if (on != mouse_.active()) {
+        std::vector<OutEvent> out;
+        // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
+        if (on && !browser_.active()) host_->mouseDevice(true);
+        mouse_.setActive(on, now_, &out);
+        if (!out.empty()) host_->padEvents(out);
+        if (!on && !browser_.active()) host_->mouseDevice(false);
+        host_->route(on ? "mouse mode on" : "mouse mode off");
+    }
+    tellMouse();
+}
+
+void Router::tellMouse() {
+    if (hot_.launch().empty()) {
+        mouseTold_ = false;   // the game went, and Mouse Mode with it: nothing to say at the home
+        return;
+    }
+    if (!chords_.config().bindings) mouseTold_ = mouse_.active();   // the Controller Bindings row says it
+    if (intercept_ || browserInFront_ || mouseTold_ == mouse_.active()) return;
+    mouseTold_ = mouse_.active();
+    host_->set(pp::kSessionRequestKey, std::string(pp::kMouseModeVerb) + (mouseTold_ ? ":on" : ":off"));
 }
 
 void Router::updateBrowser() {

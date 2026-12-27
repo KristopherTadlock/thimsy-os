@@ -2430,6 +2430,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Kapalı: Nano dokunmatik ekranı yok sayar ve yalnızca kontrolcü (ve fare) girişini alır. Oyunlar ve uygulamalar dokunmayı yine alır.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Yeniden başlatana dek kapalı: oyunlar %2$s alır. Kısayollar, basılı tutarak çıkış, tarayıcı kontrolleri ve fare modu durur. %1$s bu menüyü açar.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Yeniden başlatana dek kapalı: tarayıcı kontrolleri ve fare modu durur. %s bu menüyü açar.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "D-Tuş veya bir çubuk, gerektiren programlar için fare imlecini hareket ettirir. Select + R1'i 2 saniye basılı tutmak da açar veya kapatır.",
  "Games get %s": "Oyunlar %s alır",
  "On Slide Down": "Aşağı Kaydırıldığında",
  "On Slide Up": "Yukarı Kaydırıldığında",
