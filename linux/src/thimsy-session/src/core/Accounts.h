@@ -61,6 +61,7 @@ struct UserLimits {
     int rtprio = -1;               // RLIMIT_RTPRIO: SCHED_FIFO up to this priority
     int nice = -1;                 // RLIMIT_NICE: nice down to 20 - nice
     long long memlockBytes = -1;   // RLIMIT_MEMLOCK: what mlockall may lock; kNoLimit for no limit
+    long long coreBytes = -1;      // RLIMIT_CORE: how much of it a crash may leave in a file
 };
 // A limit's value for "unlimited" (RLIM_INFINITY; io/Privileges.cpp applyLimits).
 constexpr long long kNoLimit = 0x7fffffffffffffffLL;
@@ -73,6 +74,17 @@ constexpr long long kNoLimit = 0x7fffffffffffffffLL;
 // in full), and Nano then only logs it and runs unpinned; had it passed, every later mapping over
 // the limit would fail instead. No limit is what the capability gave Nano on Android.
 constexpr UserLimits kNanoLimits{80, 40, kNoLimit};
+
+// A crash of Nano kept whole (CU-NANO-HEAP): a damaged heap shows only in the memory itself, not in
+// the registers the kernel logs. Development images only: their S00devlog sets core_pattern to this,
+// in a folder of nano's on the data partition. %E is the program's path: what Nano starts itself (the
+// PDF helper, a hook) inherits the limit, and a crash of it must not replace Nano's file. What the
+// kernel's core_pattern allows Nano's RLIMIT_CORE to be: kNanoCoreBytes where it is this one, else -1
+// (as inherited: none).
+constexpr const char* kNanoCorePattern = "/storage/.nano-core/core.%E";
+constexpr const char* kNanoCoreDir = "/storage/.nano-core";
+constexpr long long kNanoCoreBytes = 512LL << 20;   // the heaps come first in it, the libraries last
+long long nanoCoreBytes(std::string_view corePattern);
 
 // The supplementary groups of Nano's user: the GPU (video, render), input, sound and the library
 // group. Never uinput (padd owns /dev/uinput's pads).

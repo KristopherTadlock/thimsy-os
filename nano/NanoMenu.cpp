@@ -189,11 +189,10 @@ NanoMenu::NanoMenu()
       mSettingsSelectedIndex(0),
       mWifiEntrySelected(0), mWifiScrollTop(0),
       mWifiLastScanMs(0), mWifiScanInProgress(false), mWifiListDirty(false),
-      mWifiStatusMsgUntilMs(0), mWifiPendingSecurity(2),
+      mWifiPendingSecurity(2),
       mBtEntrySelected(0), mBtScrollTop(0),
       mBtLastScanMs(0), mBtScanInProgress(false),
       mBtDiscoveryInProgress(false), mBtListDirty(false),
-      mBtStatusMsgUntilMs(0),
       mOskPasswordMode(false),
       mOskActive(false),
       mSearchSelectedIndex(0), mSearchActive(false),
@@ -358,24 +357,20 @@ NanoMenu::~NanoMenu() {
     mBios->closing = true;
     mBios->cancel = true;
     for (int i = 0; i < 100 && mBios->running.load(); i++) usleep(100000);
-    // Background workers that are only cleaned up "before the next operation" (a Wi-Fi
-    // rescan detaches the previous scan thread, a net test joins the previous one, etc.)
-    // are left JOINABLE for the rest of the session once used. This home instance exits
+    // Background workers that are only cleaned up "before the next operation" (a net test
+    // joins the previous one) are left JOINABLE for the rest of the session once used. This home instance exits
     // on EVERY app hand-off (the SF-composited cold-boot home hands off to the resident
     // --overlay instance), and a std::thread member that is still joinable when the object
     // is destroyed calls std::terminate() -> SIGABRT. That is exactly the "System Settings
-    // crashes nano" report: opening the Wi-Fi screen earlier in the session left
-    // mWifiScanThread joinable, then the Quick Menu -> System Settings hand-off tore the
+    // crashes nano" report: opening the Wi-Fi screen earlier in the session left its scan
+    // thread joinable (it is detached at its start now), then the Quick Menu -> System Settings hand-off tore the
     // object down and the still-joinable scan thread aborted the process mid-exit (tombstone
     // ~NanoMenu -> std::thread::~thread -> std::terminate). Detach every such member here so
     // the hand-off exit is always clean. Detach (not join): the process exits immediately
     // after, these workers do filesystem/binder/network work (no GL state being torn down),
-    // and a slow net-test/BT-inquiry join would otherwise stall the app hand-off. This is the
+    // and a slow net-test join would otherwise stall the app hand-off. This is the
     // same detach the rescan paths already use, just also applied on the way out.
-    if (mWifiScanThread.joinable())     mWifiScanThread.detach();
     if (mPs3NetTestThread.joinable())   mPs3NetTestThread.detach();
-    if (mBtScanThread.joinable())       mBtScanThread.detach();
-    if (mBtDiscoveryThread.joinable())  mBtDiscoveryThread.detach();
     // The theme download too (CU-FIRST-IMAGE-7): it is joined only while the ES-DE menu is open, so
     // leaving the Theme Downloader while it worked and then starting a game ended Nano here. An
     // install cut short leaves no half theme: it is moved into place last (NanoEsdeThemeDownload.h).
@@ -4475,8 +4470,8 @@ bool NanoMenu::threadLoop() {
                     // extraction for the scarce MemAvailable and the slow SD I/O. finishSetupWizard() already
                     // re-runs loadInstalledApps() + mPs3CatsStale + forceRescanAllSystems() when setup ends,
                     // so all content is discovered/loaded then instead of during the memory-critical window.
-                    // The reload waits out a running scan thread (it reads
-                    // mXmbSystems unlocked) and Nano's own gamelist edits (it
+                    // The reload waits out a running scan thread (its result
+                    // is for the systems as they were) and Nano's own gamelist edits (it
                     // reads the gamelists: until they are written, the lists
                     // would come back as before them); the stamp stays unequal
                     // so the next tick retries. Pending scan results are

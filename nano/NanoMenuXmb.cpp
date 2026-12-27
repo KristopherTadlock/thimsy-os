@@ -1899,8 +1899,8 @@ void NanoMenu::splitFoldersHealTick() {
         }).detach();
         return;
     }
-    // bgScanThreadFunc reads mXmbSystems unlocked; and a save by the other process since this one
-    // loaded is applied first (it may have healed).
+    // Not under a running scan, whose result is for the systems as they were; and a save by the other
+    // process since this one loaded is applied first (it may have healed).
     if (mBgScanThreadRunning || systemsConfigStamp() != mSystemsCfgStamp) return;
     std::vector<nanosys::FoundFolder> found;
     { std::lock_guard<std::mutex> lk(mSplitHealLock); found.swap(mSplitHealFound); }
@@ -2100,7 +2100,8 @@ void NanoMenu::gsAutoAddTick() {
     systemsHealTick();   // the same render paths, and the same rule for changing mXmbSystems
     if (!mBulkAddScanning.load(std::memory_order_acquire)) return;
     if (!mBulkAddDone.load(std::memory_order_acquire)) return;
-    // bgScanThreadFunc reads mXmbSystems unlocked: apply once it is done (it never waits on this).
+    // A running scan's result is for the systems as they were: apply once it is done (it never waits
+    // on this).
     if (mBgScanThreadRunning) return;
 
     std::vector<BulkAddCand> cands;
@@ -2894,7 +2895,23 @@ void NanoMenu::forceRescanAllSystems() {
     if (!mLibraryRead.known()) mLibraryRead.scanStarted(nanoseam::romFoldersReady());
     mBgScanThreadRunning = true;
     ALOGI("NanoMenu: launching background scan thread");
-    std::thread(&NanoMenu::bgScanThreadFunc, this).detach();
+    // What the scan reads of each system, copied here: a system added, removed, moved or edited in
+    // the menu meanwhile would otherwise be read half changed, or from freed memory (CU-NANO-HEAP).
+    std::vector<XmbSystem> systems(mXmbSystems.size());
+    for (size_t i = 0; i < systems.size(); i++) {
+        const XmbSystem& from = mXmbSystems[i];
+        XmbSystem& to = systems[i];
+        to.id = from.id;
+        to.enabled = from.enabled;
+        to.scanInputsGen = from.scanInputsGen;
+        to.romDir = from.romDir;
+        to.launchPkg = from.launchPkg;
+        to.acceptExts = from.acceptExts;
+        to.scanSources = from.scanSources;
+        to.deviceSources = from.deviceSources;
+        to.disabledDefaultFolders = from.disabledDefaultFolders;
+    }
+    std::thread(&NanoMenu::bgScanThreadFunc, this, std::move(systems)).detach();
 }
 
 // Re-scan the whole ROM library after a scan-behaviour toggle (Scan ROM
@@ -2910,14 +2927,14 @@ void NanoMenu::romRescanFromSettings() {
 }
 
 // Background thread: scans all systems and stores results for the render
-// thread to pick up. Never touches sys.roms/displayNames directly -- only
-// writes to mBgScanResults behind a mutex.
-void NanoMenu::bgScanThreadFunc() {
-    int numSys = (int)mXmbSystems.size();
+// thread to pick up. Never touches mXmbSystems, which is the render thread's: it reads
+// forceRescanAllSystems's copy of what a scan needs, and writes to mBgScanResults behind a mutex.
+void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems) {
+    int numSys = (int)systems.size();
     std::vector<BgScanResult> results(numSys);
 
     for (int si = 0; si < numSys; si++) {
-        const auto& sys = mXmbSystems[si];
+        const XmbSystem& sys = systems[si];
         auto& res = results[si];
         res.valid = false;
         res.scanInputsGen = sys.scanInputsGen;

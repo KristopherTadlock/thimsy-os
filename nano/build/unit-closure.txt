@@ -141,3 +141,4 @@ NanoRowFit_test	-	-
 NanoTriggerGate_test	NanoJson.cpp	-
 NanoWorkerExit_test	-	-
 NanoWriteBufferCap_test	NanoWriteBuffer.cpp	-
+NanoRelaxed_test	-	-

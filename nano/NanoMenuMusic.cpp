@@ -366,7 +366,10 @@ void NanoMenu::musicScanAsync() {
     }
     mMusicScanPending = false;
     mMusicScanRunning = true;
-    std::thread(&NanoMenu::musicScanThreadFunc, this).detach();
+    // Copied here, not by the worker: the render thread replaces both lists meanwhile (a drain, a
+    // folder added or removed), and the copy would read freed memory (CU-NANO-HEAP).
+    std::thread(&NanoMenu::musicScanThreadFunc, this, nanoMediaScanDirs(2, mMusicFolders), mMusicTracks,
+                mMusicCfgVersion < kMusicMetaVersion).detach();
 }
 
 // User-triggered rescan (the Refresh row in the Music Folders screen).
@@ -377,14 +380,12 @@ void NanoMenu::musicRefresh() {
         buildMusicFoldersScreen(mPs3Stack.back());
 }
 
-void NanoMenu::musicScanThreadFunc() {
-    // Snapshot the inputs so the worker never races the render thread.
-    std::vector<std::string> folders = nanoMediaScanDirs(2, mMusicFolders);   // user folders + default media dirs
+// folders: the user's and the default media dirs. cacheVec: the library as it was at the start.
+void NanoMenu::musicScanThreadFunc(std::vector<std::string> folders, std::vector<MusicTrack> cacheVec,
+                                   bool forceReprobe) {
     // mtime cache: path -> existing track (carry metadata over if unchanged). When
     // the on-disk library predates the current metadata-parser version, drop the
     // cache so every track re-probes once and picks up the real container tags.
-    bool forceReprobe = (mMusicCfgVersion < kMusicMetaVersion);
-    std::vector<MusicTrack> cacheVec = mMusicTracks;
     std::map<std::string, const MusicTrack*> cache;
     if (!forceReprobe) for (const auto& t : cacheVec) cache[t.file] = &t;
 

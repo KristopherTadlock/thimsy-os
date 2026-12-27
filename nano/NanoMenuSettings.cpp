@@ -327,9 +327,7 @@ void NanoMenu::openWifiScreen() {
     // take ~300 ms cold and would visibly freeze the XMB. The existing
     // scan thread does a refresh at the end of its cycle so we get a
     // populated list with a "Scanning..." status in the meantime.
-    mWifiStatusMsg = trDyn("Loading...");
-    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 4000;
+    mWifiStatus.set(trDyn("Loading..."), 4000);
     mDisplayDirty = true;
     startWifiScanAsync();
 }
@@ -337,10 +335,7 @@ void NanoMenu::openWifiScreen() {
 void NanoMenu::closeWifiScreen() {
     mWifiManageActive = false;
     mWifiRepromptPending.store(false, std::memory_order_relaxed);
-    if (mWifiScanThread.joinable()) {
-        mWifiScanInProgress = false;
-        mWifiScanThread.detach();
-    }
+    mWifiScanInProgress = false;   // the scan's worker ends at its next look
     if (!mSettingsNavStack.empty()) {
         mMenuState = MENU_SETTINGS;
     } else {
@@ -415,12 +410,8 @@ bool NanoMenu::refreshWifiList() {
                     std::lock_guard<std::mutex> lk(mWifiListMutex);
                     mWifiEntries.swap(merged);
                     mWifiListDirty = true;
+                    mWifiEntrySelected = std::clamp((int)mWifiEntrySelected, 0, std::max(0, (int)mWifiEntries.size() - 1));
                 }
-                if (mWifiEntrySelected >= (int)mWifiEntries.size()) {
-                    mWifiEntrySelected = mWifiEntries.empty() ? 0
-                                       : (int)mWifiEntries.size() - 1;
-                }
-                if (mWifiEntrySelected < 0) mWifiEntrySelected = 0;
                 mDisplayDirty = true;
                 return radioOn;
             }
@@ -467,12 +458,8 @@ bool NanoMenu::refreshWifiList() {
         std::lock_guard<std::mutex> lk(mWifiListMutex);
         mWifiEntries.swap(merged);
         mWifiListDirty = true;
+        mWifiEntrySelected = std::clamp((int)mWifiEntrySelected, 0, std::max(0, (int)mWifiEntries.size() - 1));
     }
-    if (mWifiEntrySelected >= (int)mWifiEntries.size()) {
-        mWifiEntrySelected = mWifiEntries.empty() ? 0
-                           : (int)mWifiEntries.size() - 1;
-    }
-    if (mWifiEntrySelected < 0) mWifiEntrySelected = 0;
     // Force the render pipeline to pick up the fresh list. Without this
     // the Wi-Fi screen keeps drawing stale entries (old "(Connected)"
     // marker, missing toggle-row state flip, etc.) until the next input
@@ -527,14 +514,11 @@ void NanoMenu::wifiScanThreadFunc() {
             std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// From any thread: the render thread, the network poll and the connect workers all ask for one.
 void NanoMenu::startWifiScanAsync() {
-    if (mWifiScanInProgress) return;
-    if (mWifiScanThread.joinable()) mWifiScanThread.detach();
-    mWifiScanInProgress = true;
-    mWifiStatusMsg = trDyn("Scanning...");
-    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 4000;
-    mWifiScanThread = std::thread([this]() { wifiScanThreadFunc(); });
+    if (mWifiScanInProgress.exchange(true)) return;
+    mWifiStatus.set(trDyn("Scanning..."), 4000);
+    std::thread([this]() { wifiScanThreadFunc(); }).detach();
 }
 
 void NanoMenu::connectToSavedWifi(int savedNetId, bool wizard) {
@@ -557,9 +541,7 @@ void NanoMenu::connectToSavedWifi(int savedNetId, bool wizard) {
     // The outcome is published (wifiAttemptPublish): the Wi-Fi list says why a switch failed (a
     // saved key that was refused, a network out of range), and the wizard's Save page shows it.
     const int gen = wifiAttemptBegin(std::string(), nanowifi::kSecWpa2, wizard);
-    mWifiStatusMsg = trDyn("Connecting...");
-    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 35000;
+    mWifiStatus.set(trDyn("Connecting..."), 35000);
     mDisplayDirty = true;
     std::thread([this, savedNetId, gen]() {
         if (!wifiConnectReady(gen)) return;
@@ -614,9 +596,7 @@ void NanoMenu::addAndConnectWifi(const std::string& ssid, int security,
         wifiAttemptPublish(gen, false, nanowifi::Fail::BadPassword, false);
         return;
     }
-    mWifiStatusMsg = trDyn("Connecting...");
-    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 22000;
+    mWifiStatus.set(trDyn("Connecting..."), 22000);
     mDisplayDirty = true;
     std::thread([this, ssid, security, password, force, gen]() {
         if (!wifiConnectReady(gen)) return;   // before the saved networks are read
@@ -667,9 +647,7 @@ void NanoMenu::connectWithWizardSettings() {
     const std::string ssid = mPs3WizSsid;
     const std::string key = mPs3WizKey;
     const int security = mPs3WizSecTok;
-    mWifiStatusMsg = trDyn("Applying settings...");
-    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 20000;
+    mWifiStatus.set(trDyn("Applying settings..."), 20000);
     mDisplayDirty = true;
     // The same outcome as the plain connect (the wizard's Save page waits for it, nano-144
     // wifipw48): the platform applies the settings and associates; the look afterwards says
@@ -738,21 +716,21 @@ void NanoMenu::toggleWifiRadio(bool on, bool scan) {
         mWifiRadioOn = on;
     }
     nanoplat::get().actions->setWifiEnabled(on);
-    mWifiStatusMsg = trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi...");
-    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
+    mWifiStatus.set(trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi..."), 2000);
     if (on && scan) startWifiScanAsync();
 }
 
 void NanoMenu::handleWifiScreenUp() {
+    std::lock_guard<std::mutex> lk(mWifiListMutex);
     if (mWifiEntries.empty()) return;
-    if (mWifiEntrySelected > 0) mWifiEntrySelected--;
+    if (mWifiEntrySelected > 0) mWifiEntrySelected = mWifiEntrySelected - 1;
     mDisplayDirty = true;
 }
 
 void NanoMenu::handleWifiScreenDown() {
+    std::lock_guard<std::mutex> lk(mWifiListMutex);
     if (mWifiEntries.empty()) return;
-    if (mWifiEntrySelected + 1 < (int)mWifiEntries.size()) mWifiEntrySelected++;
+    if (mWifiEntrySelected + 1 < (int)mWifiEntries.size()) mWifiEntrySelected = mWifiEntrySelected + 1;
     mDisplayDirty = true;
 }
 
@@ -792,9 +770,7 @@ void NanoMenu::handleWifiScreenSelect() {
     if (e.connected) {
         // Connected but not in the saved list (rare transient during a fresh
         // association) -- nothing to manage yet.
-        mWifiStatusMsg = trDyn("Already connected");
-        mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
+        mWifiStatus.set(trDyn("Already connected"), 2000);
         return;
     }
     if (e.security == 0 || e.security == 4) {
@@ -811,9 +787,7 @@ void NanoMenu::handleWifiScreenSelect() {
     openOskForPassword(prompt,
         [this](const std::string& pw) {
             if (pw.empty()) {
-                mWifiStatusMsg = trDyn("Cancelled");
-                mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
+                mWifiStatus.set(trDyn("Cancelled"), 2000);
                 return;
             }
             addAndConnectWifi(mWifiPendingSsid, mWifiPendingSecurity, pw);
@@ -835,18 +809,15 @@ void NanoMenu::handleWifiScreenY() {
                 || mWifiEntrySelected >= (int)mWifiEntries.size()) return;
         e = mWifiEntries[mWifiEntrySelected];
     }
-    int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
     if (e.bssid == "__TOGGLE__") return;
     if (e.savedNetId >= 0) {
         // forget-network removes the saved config (and disconnects if it is the
         // currently associated network), then a rescan repopulates the list.
         forgetWifiNetwork(e.savedNetId);
-        mWifiStatusMsg = trDyn(e.connected ? "Disconnected and removed" : "Removed saved network");
+        mWifiStatus.set(trDyn(e.connected ? "Disconnected and removed" : "Removed saved network"), 2500);
     } else {
-        mWifiStatusMsg = trDyn("Network is not saved");
+        mWifiStatus.set(trDyn("Network is not saved"), 2500);
     }
-    mWifiStatusMsgUntilMs = nowMs + 2500;
     mDisplayDirty = true;
 }
 
@@ -909,16 +880,14 @@ void NanoMenu::wifiAttemptApply() {
     }
     if (wizard) return;
     if (state == WAS_CONNECTED) {
-        mWifiStatusMsg.clear();   // "Connecting..." is over
-        mWifiStatusMsgUntilMs = 0;
+        mWifiStatus.clear();   // "Connecting..." is over
         mDisplayDirty = true;
         return;
     }
     if (state != WAS_FAILED) return;
     std::string msg = trDyn(nanowifi::messageFor(fail, forgotten));
     if (!forgotten && !ssid.empty()) msg += ": " + ssid;
-    mWifiStatusMsg = msg;
-    mWifiStatusMsgUntilMs = wifiSteadyMs() + 9000;
+    mWifiStatus.set(msg, 9000);
     // Ask for the password again, with the network's name kept, when the list is what the user is
     // looking at (a prompt armed for later would pop up out of nowhere).
     if (nanowifi::shouldReprompt(fail) && mMenuState == MENU_WIFI && !ssid.empty()) {
@@ -1128,8 +1097,6 @@ void NanoMenu::wifiManageActivate() {
     const std::string  ssid = mWifiManageSsid;
     const int security = mWifiManageSecurity;
     const bool wasConnected = mWifiManageConnected;
-    int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
     ps3Sfx(PS3_SFX_OK);
     ndsSfxPlay(NDS_SFX_SET_ENTER);
     mWifiManageActive = false;   // close the overlay; each action drives its own HUD
@@ -1147,10 +1114,7 @@ void NanoMenu::wifiManageActivate() {
         std::string prompt = promptBuf;
         openOskForPassword(prompt, [this](const std::string& pw) {
             if (pw.empty()) {
-                int64_t t = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now().time_since_epoch()).count();
-                mWifiStatusMsg = trDyn("Cancelled");
-                mWifiStatusMsgUntilMs = t + 2000;
+                mWifiStatus.set(trDyn("Cancelled"), 2000);
                 return;
             }
             // connect-network overwrites the saved profile with the new key;
@@ -1162,9 +1126,8 @@ void NanoMenu::wifiManageActivate() {
     case WMA_FORGET:
         if (netId >= 0) {
             forgetWifiNetwork(netId);
-            mWifiStatusMsg = trDyn(wasConnected ? "Disconnected and removed"
-                                                : "Removed saved network");
-            mWifiStatusMsgUntilMs = now + 2500;
+            mWifiStatus.set(trDyn(wasConnected ? "Disconnected and removed"
+                                               : "Removed saved network"), 2500);
         }
         break;
     default:
@@ -1462,21 +1425,13 @@ void NanoMenu::openBtScreen() {
     // `dumpsys bluetooth_manager` is slow (sometimes > 500 ms) so we
     // never run it inline. Show a loading state and let the scan
     // thread populate the list.
-    mBtStatusMsg = trDyn("Loading...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 3000;
+    mBtStatus.set(trDyn("Loading..."), 3000);
     mDisplayDirty = true;
     startBtScanAsync();
 }
 
 void NanoMenu::closeBtScreen() {
-    if (mBtScanThread.joinable()) {
-        mBtScanInProgress = false;
-        mBtScanThread.detach();
-    }
-    if (mBtDiscoveryThread.joinable()) {
-        mBtDiscoveryThread.detach();
-    }
+    mBtScanInProgress = false;   // the worker ends at its next look; a discovery runs to its end
     if (!mSettingsNavStack.empty()) {
         mMenuState = MENU_SETTINGS;
     } else {
@@ -1563,12 +1518,8 @@ void NanoMenu::refreshBtList() {
                     std::lock_guard<std::mutex> lk(mBtListMutex);
                     mBtEntries.swap(merged);
                     mBtListDirty = true;
+                    mBtEntrySelected = std::clamp((int)mBtEntrySelected, 0, std::max(0, (int)mBtEntries.size() - 1));
                 }
-                if (mBtEntrySelected >= (int)mBtEntries.size()) {
-                    mBtEntrySelected = mBtEntries.empty() ? 0
-                                     : (int)mBtEntries.size() - 1;
-                }
-                if (mBtEntrySelected < 0) mBtEntrySelected = 0;
                 mDisplayDirty = true;
                 return;
             }
@@ -1614,12 +1565,8 @@ void NanoMenu::refreshBtList() {
         std::lock_guard<std::mutex> lk(mBtListMutex);
         mBtEntries.swap(merged);
         mBtListDirty = true;
+        mBtEntrySelected = std::clamp((int)mBtEntrySelected, 0, std::max(0, (int)mBtEntries.size() - 1));
     }
-    if (mBtEntrySelected >= (int)mBtEntries.size()) {
-        mBtEntrySelected = mBtEntries.empty() ? 0
-                         : (int)mBtEntries.size() - 1;
-    }
-    if (mBtEntrySelected < 0) mBtEntrySelected = 0;
     // Force render redraw; see refreshWifiList() for rationale.
     mDisplayDirty = true;
 }
@@ -1668,13 +1615,9 @@ void NanoMenu::btScanThreadFunc() {
 }
 
 void NanoMenu::startBtScanAsync() {
-    if (mBtScanInProgress) return;
-    if (mBtScanThread.joinable()) mBtScanThread.detach();
-    mBtScanInProgress = true;
-    mBtStatusMsg = trDyn("Refreshing...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
-    mBtScanThread = std::thread([this]() { btScanThreadFunc(); });
+    if (mBtScanInProgress.exchange(true)) return;
+    mBtStatus.set(trDyn("Refreshing..."), 2000);
+    std::thread([this]() { btScanThreadFunc(); }).detach();
 }
 
 void NanoMenu::btDiscoveryThreadFunc() {
@@ -1696,28 +1639,20 @@ void NanoMenu::btDiscoveryThreadFunc() {
     mBtDiscoveryInProgress = false;
     mBtLastScanMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-    mBtStatusMsg = trDyn("Scan complete");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2500;
+    mBtStatus.set(trDyn("Scan complete"), 2500);
     mDisplayDirty = true;
 }
 
 void NanoMenu::startBtDiscoveryAsync() {
-    if (mBtDiscoveryInProgress) return;
-    if (mBtDiscoveryThread.joinable()) mBtDiscoveryThread.detach();
-    mBtDiscoveryInProgress = true;
-    mBtStatusMsg = trDyn("Scanning for devices...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 10000;
+    if (mBtDiscoveryInProgress.exchange(true)) return;
+    mBtStatus.set(trDyn("Scanning for devices..."), 10000);
     mDisplayDirty = true;
-    mBtDiscoveryThread = std::thread([this]() { btDiscoveryThreadFunc(); });
+    std::thread([this]() { btDiscoveryThreadFunc(); }).detach();
 }
 
 void NanoMenu::toggleBtRadio(bool on) {
     nanoplat::get().actions->setBluetoothEnabled(on);
-    mBtStatusMsg = trDyn(on ? "Enabling Bluetooth..." : "Disabling Bluetooth...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
+    mBtStatus.set(trDyn(on ? "Enabling Bluetooth..." : "Disabling Bluetooth..."), 2000);
     if (on) startBtScanAsync();
 }
 
@@ -1727,9 +1662,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
     // variants (the set Settings' BluetoothPairingController handles
     // without user input). Classic gamepads / headsets typically use
     // just-works or 0000, so this works without any extra UI from us.
-    mBtStatusMsg = trDyn("Pairing...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 30000;
+    mBtStatus.set(trDyn("Pairing..."), 30000);
     mDisplayDirty = true;
     // createBond() blocks for up to ~30 s on the pairing confirmation,
     // so run it on a thread and refresh the list when it resolves so
@@ -1751,9 +1684,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
         } else {
             ok = nanoplat::get().net->pairBt(macCopy);
         }
-        mBtStatusMsg = trDyn(ok ? "Paired" : "Pair failed");
-        mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count() + 3000;
+        mBtStatus.set(trDyn(ok ? "Paired" : "Pair failed"), 3000);
         refreshBtList();
         mDisplayDirty = true;
     }).detach();
@@ -1766,18 +1697,14 @@ void NanoMenu::unpairBtDevice(const std::string& mac) {
     } else {
         ok = nanoplat::get().net->unpairBt(mac);
     }
-    mBtStatusMsg = trDyn(ok ? "Removed" : "Unpair failed");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2500;
+    mBtStatus.set(trDyn(ok ? "Removed" : "Unpair failed"), 2500);
     startBtScanAsync();
 }
 
 void NanoMenu::connectBtDevice(const std::string& mac) {
     nanoplat::get().actions->connectBluetooth(mac);
     (void)mac;
-    mBtStatusMsg = trDyn("Reconnecting...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 3000;
+    mBtStatus.set(trDyn("Reconnecting..."), 3000);
     startBtScanAsync();
 }
 
@@ -2007,14 +1934,16 @@ void NanoMenu::btWizUnpairAsync(const std::string& addr) {
 }
 
 void NanoMenu::handleBtScreenUp() {
+    std::lock_guard<std::mutex> lk(mBtListMutex);
     if (mBtEntries.empty()) return;
-    if (mBtEntrySelected > 0) mBtEntrySelected--;
+    if (mBtEntrySelected > 0) mBtEntrySelected = mBtEntrySelected - 1;
     mDisplayDirty = true;
 }
 
 void NanoMenu::handleBtScreenDown() {
+    std::lock_guard<std::mutex> lk(mBtListMutex);
     if (mBtEntries.empty()) return;
-    if (mBtEntrySelected + 1 < (int)mBtEntries.size()) mBtEntrySelected++;
+    if (mBtEntrySelected + 1 < (int)mBtEntries.size()) mBtEntrySelected = mBtEntrySelected + 1;
     mDisplayDirty = true;
 }
 
@@ -2155,11 +2084,9 @@ void NanoMenu::renderWifiScreen() {
     }
 
     // Status message (scan in progress, connecting, etc.)
-    int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
     float statusY = pad + FONT_CHAR_H * titleScale + 4.0f * sf;
-    if (!mWifiStatusMsg.empty() && nowMs < mWifiStatusMsgUntilMs) {
-        drawText(mWifiStatusMsg.c_str(), pad, statusY,
+    if (const std::string status = mWifiStatus.shown(); !status.empty()) {
+        drawText(status.c_str(), pad, statusY,
                  footScale, 0.80f, 0.75f, 0.15f, 0.95f);
     } else if (mWifiScanInProgress) {
         drawText(trDyn("Scanning..."), pad, statusY,
@@ -2276,8 +2203,9 @@ void NanoMenu::renderWifiScreen() {
     if (!mSetupWizardActive) {
         // Offer "Y: Forget" only when a saved network is selected.
         bool selSaved = false;
-        if (mWifiEntrySelected >= 0 && mWifiEntrySelected < (int)mWifiEntries.size()) {
-            const WifiNetEntry& se = mWifiEntries[mWifiEntrySelected];
+        // This frame's copy: a worker may put a fresh list in place at any time.
+        if (const int cur = mWifiEntrySelected; cur >= 0 && cur < (int)entries.size()) {
+            const WifiNetEntry& se = entries[cur];
             selSaved = (se.bssid != "__TOGGLE__" && se.savedNetId >= 0);
         }
         std::string footer = themeButtonText(trDyn(selSaved
@@ -2328,11 +2256,9 @@ void NanoMenu::renderBtScreen() {
         devs = mBtEntries;
     }
 
-    int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
     float statusY = pad + FONT_CHAR_H * titleScale + 4.0f * sf;
-    if (!mBtStatusMsg.empty() && nowMs < mBtStatusMsgUntilMs) {
-        drawText(mBtStatusMsg.c_str(), pad, statusY,
+    if (const std::string status = mBtStatus.shown(); !status.empty()) {
+        drawText(status.c_str(), pad, statusY,
                  footScale, 0.80f, 0.75f, 0.15f, 0.95f);
     } else if (mBtDiscoveryInProgress) {
         drawText(trDyn("Scanning for devices..."), pad, statusY,
@@ -2413,10 +2339,8 @@ void NanoMenu::renderBtScreen() {
     }
 
     bool selBonded = false;
-    if (!devs.empty()
-            && mBtEntrySelected >= 0
-            && mBtEntrySelected < (int)devs.size()) {
-        const auto& sel = devs[mBtEntrySelected];
+    if (const int cur = mBtEntrySelected; cur >= 0 && cur < (int)devs.size()) {
+        const auto& sel = devs[cur];
         selBonded = sel.bonded && sel.address != "__TOGGLE__";
     }
     if (!mSetupWizardActive) {

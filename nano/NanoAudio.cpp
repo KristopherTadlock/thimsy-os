@@ -1000,17 +1000,17 @@ bool NanoSfxPlayer::load(const std::string& wavPath, float master) {
     }
     int g = (int)(master * 32768.0f + 0.5f); if (g < 0) g = 0; else if (g > 32768) g = 32768;
     auto sat = [](int v) -> int16_t { return (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v)); };
+    std::vector<int16_t> out;
     if (ch == 1) {                              // mono -> stereo
-        mPcm.resize(raw.size() * 2);
-        for (size_t i = 0; i < raw.size(); i++) { int16_t s = sat(((int)raw[i] * g) >> 15); mPcm[i * 2] = mPcm[i * 2 + 1] = s; }
+        out.resize(raw.size() * 2);
+        for (size_t i = 0; i < raw.size(); i++) { int16_t s = sat(((int)raw[i] * g) >> 15); out[i * 2] = out[i * 2 + 1] = s; }
     } else {                                    // already interleaved (2ch expected); keep channels
-        mPcm.resize(raw.size());
-        for (size_t i = 0; i < raw.size(); i++) mPcm[i] = sat(((int)raw[i] * g) >> 15);
+        out.resize(raw.size());
+        for (size_t i = 0; i < raw.size(); i++) out[i] = sat(((int)raw[i] * g) >> 15);
     }
-    mRate = rate;
-    for (int v = 0; v < kVoices; v++) { mVoiceOn[v].store(false); mVoicePos[v].store(0); }
-    mLoaded.store(true);
-    ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu samp, master %.2f)", wavPath.c_str(), rate, ch, mPcm.size(), master);
+    const size_t samples = out.size();
+    setClip(std::move(out), rate);
+    ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu samp, master %.2f)", wavPath.c_str(), rate, ch, samples, master);
     return true;
 }
 
@@ -1106,15 +1106,22 @@ bool NanoSfxPlayer::loadMedia(const std::string& path, float master, int maxMs) 
             out[i * 2 + c] = (int16_t)lrintf((float)std::clamp(v, -32768, 32767) * f);
         }
     }
-    {
-        std::lock_guard<std::mutex> lk(mStreamM);
-        mPcm.swap(out);
-        mRate = rate;
-        for (int v = 0; v < kVoices; v++) { mVoiceOn[v].store(false); mVoicePos[v].store(0); }
-    }
-    mLoaded.store(true);
+    setClip(std::move(out), rate);
     ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu frames of it, master %.2f)", path.c_str(), rate, ch, frames, master);
     return true;
+}
+
+// The clip's samples, put in place of the old ones. The output's thread reads them without a lock
+// (fillCb), so a stream left open by the old clip is closed first, which waits for that thread; it
+// also ran at the old clip's rate. The next trigger opens one again.
+void NanoSfxPlayer::setClip(std::vector<int16_t> pcm, int rate) {
+    std::lock_guard<std::mutex> lk(mStreamM);
+    if (mStream) { delete static_cast<nanoplat::AudioStream*>(mStream); mStream = nullptr; }
+    mRunning.store(false);
+    mPcm = std::move(pcm);
+    mRate = rate;
+    for (int v = 0; v < kVoices; v++) { mVoiceOn[v].store(false); mVoicePos[v].store(0); }
+    mLoaded.store(true);
 }
 
 bool NanoSfxPlayer::prepare() {

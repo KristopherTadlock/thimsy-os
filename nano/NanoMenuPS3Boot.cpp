@@ -256,6 +256,7 @@ void NanoMenu::bootSoundPlay() {
 void NanoMenu::bootSoundDrop() {
     if (gBootSfxState.exchange(2) == 1) gBootSfx.release();
 }
+// The file each slot has: the loader's while its gEsdeSfxOpening is set, the render thread's otherwise.
 static std::string       gEsdeSfxPath[7];
 static std::atomic<bool> gEsdeSfxOpening[7];
 
@@ -264,8 +265,9 @@ void NanoMenu::esdeSfx(int which) {
     if (which < 0 || which >= 7) return;
     const std::string path = mEsdeSoundPath[which];   // cached at load; no live-doc race
     if (path.empty()) return;
+    if (gEsdeSfxOpening[which].load()) return;   // one decode in flight per clip; it plays the clip itself
     if (gEsdeSfx[which].loaded() && gEsdeSfxPath[which] == path) { gEsdeSfx[which].trigger(); return; }
-    if (gEsdeSfxOpening[which].exchange(true)) return;    // one decode in flight per clip
+    gEsdeSfxOpening[which].store(true);
     std::thread([which, path]() {
         if (gEsdeSfx[which].load(path, 0.8f)) { gEsdeSfxPath[which] = path; gEsdeSfx[which].trigger(); }
         gEsdeSfxOpening[which].store(false);

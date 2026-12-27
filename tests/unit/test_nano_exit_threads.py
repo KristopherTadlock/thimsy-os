@@ -59,7 +59,7 @@ class TestExitThreads(unittest.TestCase):
 
     def test_the_sources_are_read(self) -> None:
         self.assertGreaterEqual(len(self.members), 15)
-        self.assertIn("mWifiScanThread", self.members)
+        self.assertIn("mPs3NetTestThread", self.members)
         self.assertIn("mEsdeDlThread", self.members)
 
     def test_every_thread_member_is_released(self) -> None:
@@ -70,8 +70,18 @@ class TestExitThreads(unittest.TestCase):
     def test_the_theme_download_is_released_with_its_siblings(self) -> None:
         # Detached, not joined: a download can take minutes and the game is waiting.
         body = self.bodies["~NanoMenu"]
-        for m in ("mWifiScanThread", "mPs3NetTestThread", "mBtScanThread", "mBtDiscoveryThread", "mEsdeDlThread"):
+        for m in ("mPs3NetTestThread", "mEsdeDlThread"):
             self.assertRegex(body, r"if \(%s\.joinable\(\)\)\s*%s\.detach\(\);" % (m, m))
+
+    def test_a_scan_asked_for_by_two_threads_has_no_handle_to_share(self) -> None:
+        # The render thread, the network poll and the connect workers all start these scans (CU-NANO-HEAP).
+        # A std::thread member assigned by two of them at once ends the process or leaks a running thread;
+        # the flag's exchange lets one through, and its worker is detached at once.
+        for name, flag in (("startWifiScanAsync", "mWifiScanInProgress"), ("startBtScanAsync", "mBtScanInProgress"),
+                           ("startBtDiscoveryAsync", "mBtDiscoveryInProgress")):
+            body = self.bodies[name]
+            self.assertIn("if (%s.exchange(true)) return;" % flag, body)
+            self.assertRegex(body, r"std::thread\(\[this\]\(\) \{ \w+\(\); \}\)\.detach\(\);")
 
     def test_the_theme_download_never_touches_the_menu(self) -> None:
         # Let go of, it goes on past ~NanoMenu: its lambdas hold the shared state (EsdeDlShared) and

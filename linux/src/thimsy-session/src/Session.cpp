@@ -1293,7 +1293,11 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                     // The jail as root, then Nano's user (io/Privileges.h); either failing stops the
                     // start (the child exits 126, and the supervisor's back-off applies).
                     const bool asNano = kNanoRunsAsNano;
-                    const UserCreds creds = nanoCredsLogged("Nano");
+                    UserCreds creds = nanoCredsLogged("Nano");
+                    std::string corePattern;
+                    if (readFile(P("/proc/sys/kernel/core_pattern"), &corePattern)) {
+                        creds.limits.coreBytes = nanoCoreBytes(corePattern);
+                    }
                     s.preExec = [plan, dirs, asNano, creds](std::string* err) {
                         return applyJail(plan, dirs, err) && (!asNano || dropToUser(creds, err));
                     };
@@ -2309,7 +2313,8 @@ void Session::reap() {
                 unlink(P("/run/thimsy/nano.pid").c_str());
                 int game = gamePid();
                 if (game == pid) game = 0;
-                kmsg("nano exited (" + how + ")");
+                kmsg("nano exited (" + how + ")" +
+                     (WIFSIGNALED(st) && WCOREDUMP(st) ? std::string(", its memory is in ") + kNanoCoreDir : ""));
                 clearNanoState("Nano exited");
                 // Exit 0: its menu ended for a launch (thimsy-nano's kExitLaunchOver), not a crash.
                 runSup(sup_.nanoExited(now, game, WIFEXITED(st) && WEXITSTATUS(st) == 0));

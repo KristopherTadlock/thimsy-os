@@ -247,7 +247,8 @@ private:
 // with the per-voice master baked into the PCM so it matches the DSi effects.
 class NanoSfxPlayer {
 public:
-    bool    load(const std::string& wavPath, float master);   // decode once (mono upmixed); cheap, bg-callable
+    // Decode a clip (mono upmixed), in place of the one there; cheap, bg-callable.
+    bool    load(const std::string& wavPath, float master);
     // Any audio file Android decodes (MP3, AAC, WAV...), at most maxMs of it, faded out over its last
     // 150 ms when cut short. Blocking; call it off the render thread.
     bool    loadMedia(const std::string& path, float master, int maxMs);
@@ -258,6 +259,7 @@ public:
     bool    loaded() const { return mLoaded.load(); }
     int32_t fillCb(void* audioData, int32_t numFrames);       // AAudio data callback (public for the trampoline)
 private:
+    void setClip(std::vector<int16_t> pcm, int rate);
     bool openStreamLocked();
     void recoverStream();               // reopen on the new device after a route-change disconnect
     std::vector<int16_t> mPcm;          // stereo interleaved S16, master gain baked in

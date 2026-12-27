@@ -678,13 +678,13 @@ void NanoMenu::photoScanAsync() {
     if (!photoStorageReady()) { mPhotoScanPending = true; return; }
     mPhotoScanPending = false;
     mPhotoScanRunning = true;
-    std::thread([this]() { photoScanThreadFunc(); }).detach();
+    // Copied here, not by the worker, as in musicScanAsync (CU-NANO-HEAP).
+    std::thread(&NanoMenu::photoScanThreadFunc, this, nanoMediaScanDirs(0, mPhotoFolders), mPhotos,
+                mPhotoCfgVersion < kPhotoMetaVersion).detach();
 }
 
-void NanoMenu::photoScanThreadFunc() {
-    std::vector<std::string> folders = nanoMediaScanDirs(0, mPhotoFolders);   // user folders + default media dirs
-    bool forceReprobe = (mPhotoCfgVersion < kPhotoMetaVersion);
-    std::vector<PhotoItem> cacheVec = mPhotos;
+void NanoMenu::photoScanThreadFunc(std::vector<std::string> folders, std::vector<PhotoItem> cacheVec,
+                                   bool forceReprobe) {
     std::map<std::string, const PhotoItem*> cache;
     if (!forceReprobe) for (const auto& it : cacheVec) cache[it.file] = &it;
 

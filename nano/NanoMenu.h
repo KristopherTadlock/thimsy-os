@@ -41,6 +41,7 @@
 
 #include "NanoFrameFlag.h"
 #include "NanoLibraryRead.h"
+#include "NanoRelaxed.h"     // what a worker reads or writes beside the render thread (CU-NANO-HEAP)
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
 #include "NanoThreadPriority.h"   // nanoThreadNormalPriority
@@ -1756,7 +1757,7 @@ private:
     bool mDrmBootPath; // headless EGL + DRM direct (SF deferred until app launch)
 
     // Submenu state
-    MenuState mMenuState;
+    NanoRelaxed<MenuState> mMenuState;   // the network poll reads it too
     std::vector<RecentEntry> mRecentEntries;
     int mRecentSelectedIndex;
     bool mRecentLoaded;  // true if playlist file was readable
@@ -1831,7 +1832,7 @@ private:
     // uptimeMillis() of the last user input (any button event, a dpad/stick
     // direction press, or a scripted nav injection). The PS3 XMB idle frame-
     // rate drop in threadLoop only engages a full minute after this stamp.
-    int64_t mLastInputMs = 0;
+    NanoRelaxed<int64_t> mLastInputMs{0};   // the network poll reads it too
     int64_t mLastPressMs = 0;     // a button, D-pad or touch press (not a release or focus change)
     int mLastKeyDownFd = -1;      // the device of the last pad key pressed (not touch): the pad a menu row that
                                   // opens the Button Map was pressed with (wiibmap53)
@@ -1870,17 +1871,18 @@ private:
     int mVolumePollTicks = 0;  // frames until next volume-prop resync (DSi status-bar icon)
 
     // Network state (cached, refreshed from netPollThreadFunc at ~0.5 Hz).
-    // All fields are guarded by mNetStateMutex; copy into locals before use.
+    // All fields are guarded by mNetStateMutex; copy into locals before use. The two a theme's status
+    // icons read at each frame (mWifiRadioOn, mBtLevel) may be read without it.
     std::mutex mNetStateMutex;
     WifiLevel mWifiLevel;
-    bool mWifiRadioOn = true;      // cached radio on/off for the Internet Connection row (no per-frame query)
+    NanoRelaxed<bool> mWifiRadioOn{true};   // cached radio on/off for the Internet Connection row (no per-frame query)
     // Wi-Fi just switched on (1) or off (0): shown at once, and kept until the radio reports it or
     // mWifiWantUntilMs (steady clock ms) passes, as Bluetooth below.
     std::atomic<int> mWifiWant{-1};
     std::atomic<int64_t> mWifiWantUntilMs{0};
     int mWifiBars;                 // 0..4 signal strength, meaningful only if Connected
     std::string mWifiSsid;         // connected SSID, empty otherwise
-    BtLevel mBtLevel;
+    NanoRelaxed<BtLevel> mBtLevel;
     int mBtConnectedCount;         // bonded AND currently connected devices
     // Bluetooth just turned on (1) or off (0) from the chooser: shown at once, and kept until the
     // radio reports it or mBtWantUntilMs (uptime ms) passes.
@@ -1891,7 +1893,7 @@ private:
     // after mSession is wired up; joined from the dtor.
     std::thread mNetPollThread;
     bool mNetPollThreadRunning;
-    bool mNetPollExitRequested;
+    std::atomic<bool> mNetPollExitRequested;
 
     // Frame timing
     int64_t mLastFrameNs;  // monotonic clock from previous frame
@@ -3154,7 +3156,7 @@ private:
     // action='dialog' DATA leaves open either a side-panel chooser (Theme
     // Settings: Theme/Colour/Background/Font/Day-Night) or a fullscreen message
     // dialog (System Update, System Information, Format Utility, ...).
-    bool   mPs3DlgActive = false;
+    NanoRelaxed<bool> mPs3DlgActive{false};   // with mPs3DlgBtRows: the network poll reads them too
     bool   mPs3DlgKeepOpen = false; // set by an accept handler that reconfigured the dialog in place (uninstall progress); closePs3Dialog then leaves it up
     int    mPs3DlgKind = 0;        // 0 = fullscreen message/chooser, 1 = side-panel theme chooser
     int    mPs3DlgThemeKey = 0;    // 0 none, 1 theme, 2 colour, 3 background, 4 font, 5 day/night
@@ -4007,7 +4009,7 @@ private:
     // Bluetooth chooser: Off / On, then the paired devices, connected first (mPs3DlgBtDevs, from mPs3DlgBtBase),
     // then "Pair Device" (both only while the radio is on). ps3DlgBtSync rebuilds the device rows
     // when the bonded list refreshes.
-    bool mPs3DlgBtRows = false;
+    NanoRelaxed<bool> mPs3DlgBtRows{false};
     int mPs3DlgBtBase = 0, mPs3DlgBtGen = -1;
     std::vector<BtDevEntry> mPs3DlgBtDevs;
     void ps3DlgBtAppendRows();
@@ -4942,9 +4944,9 @@ private:
     std::mutex mMusicScanMutex;
     std::vector<MusicTrack> mMusicScanResults;
     std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
-    bool mMusicScanReady = false;
-    bool mMusicScanRunning = false;
-    bool mMusicScanPending = false;        // scan deferred until external storage is mounted
+    std::atomic<bool> mMusicScanReady{false};
+    std::atomic<bool> mMusicScanRunning{false};
+    std::atomic<bool> mMusicScanPending{false};        // scan deferred until external storage is mounted
     bool musicStorageReady() const;        // true when the imported folders are reachable
     void musicRefresh();                   // user-triggered rescan of the imported folders
     // Default media directories: nano always scans the standard media folders that
@@ -5517,7 +5519,8 @@ private:
     void musicOnCatFocus();                // lazy-load the library when the Music category is focused
     // scan
     void musicScanAsync();                 // detached worker over mMusicFolders
-    void musicScanThreadFunc();            // the worker body
+    // The worker body: its own copy of the folders and the library, taken by musicScanAsync.
+    void musicScanThreadFunc(std::vector<std::string> folders, std::vector<MusicTrack> cacheVec, bool forceReprobe);
     static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist
     void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
     // folder import (Search for Media Servers)
@@ -5623,9 +5626,9 @@ private:
     int  mVideoSortDir = 1;                 // 0 = desc, 1 = asc (name forced asc)
     std::mutex mVideoScanMutex;
     std::vector<VideoItem> mVideoScanResults;
-    bool mVideoScanReady = false;
-    bool mVideoScanRunning = false;
-    bool mVideoScanPending = false;
+    std::atomic<bool> mVideoScanReady{false};
+    std::atomic<bool> mVideoScanRunning{false};
+    std::atomic<bool> mVideoScanPending{false};
     bool videoStorageReady() const;
     int64_t videoConfigStamp() const;
     bool loadVideoConfig();
@@ -5633,7 +5636,7 @@ private:
     void videoEnsureLoaded();               // parse JSON + kick a stale scan (guarded)
     void videoOnCatFocus();                 // lazy-load when the Video category is focused
     void videoScanAsync();
-    void videoScanThreadFunc();
+    void videoScanThreadFunc(std::vector<std::string> folders, std::vector<VideoItem> cacheVec, bool forceReprobe);
     void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
     void videoRefresh();                    // user-triggered rescan
     void videoOpenFolders();                // push the video folders screen (import)
@@ -6484,9 +6487,9 @@ private:
     // scan worker
     std::mutex mPhotoScanMutex;
     std::vector<PhotoItem> mPhotoScanResults;
-    bool mPhotoScanReady = false;
-    bool mPhotoScanRunning = false;
-    bool mPhotoScanPending = false;       // scan deferred until external storage is mounted
+    std::atomic<bool> mPhotoScanReady{false};
+    std::atomic<bool> mPhotoScanRunning{false};
+    std::atomic<bool> mPhotoScanPending{false};       // scan deferred until external storage is mounted
     bool photoStorageReady() const;
     void photoRefresh();
     // persistence + lazy load
@@ -6497,7 +6500,7 @@ private:
     void photoOnCatFocus();
     // scan
     void photoScanAsync();
-    void photoScanThreadFunc();
+    void photoScanThreadFunc(std::vector<std::string> folders, std::vector<PhotoItem> cacheVec, bool forceReprobe);
     void photoDrainScanResults();
     // image decode (AImageDecoder scaled-on-decode; NanoMenuPhotos.cpp)
     static bool photoProbeDims(const std::string& path, int* w, int* h, int64_t* sz);
@@ -6967,11 +6970,11 @@ private:
     };
     std::mutex mBgScanMutex;
     std::vector<BgScanResult> mBgScanResults; // one per system, guarded by mutex
-    bool mBgScanResultReady;                  // set by thread, cleared by render loop
-    bool mBgScanThreadRunning;                // true while thread is active
+    std::atomic<bool> mBgScanResultReady;     // set by thread, cleared by render loop
+    std::atomic<bool> mBgScanThreadRunning;   // true while thread is active
     bool mBgScanAgain = false;                // a rescan was asked for while one was running
     LibraryRead mLibraryRead;                 // whether "no games" can be said yet (NanoLibraryRead.h)
-    void bgScanThreadFunc();                  // the thread entry point
+    void bgScanThreadFunc(std::vector<XmbSystem> systems);   // the thread entry point: its own copy
 
     // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
     // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.
@@ -6982,15 +6985,13 @@ private:
 
     // Wi-Fi sub-screen state
     std::vector<WifiNetEntry> mWifiEntries;
-    int mWifiEntrySelected;
+    NanoRelaxed<int> mWifiEntrySelected;   // a fresh list, from a worker, clamps it
     int mWifiScrollTop;
     int64_t mWifiLastScanMs;
-    bool mWifiScanInProgress;       // scan thread is running
+    std::atomic<bool> mWifiScanInProgress;   // scan thread is running
     bool mWifiListDirty;            // bg thread produced a fresh list; render should re-read
     std::mutex mWifiListMutex;
-    std::thread mWifiScanThread;
-    std::string mWifiStatusMsg;
-    int64_t mWifiStatusMsgUntilMs;
+    NanoStatusText mWifiStatus;
     // Pending new-network add: when the user picks an unsaved SSID we pop
     // the OSK password prompt, and stash the SSID+security here so the
     // callback can finish the `cmd wifi connect-network` invocation.
@@ -7111,16 +7112,14 @@ private:
 
     // Bluetooth sub-screen state
     std::vector<BtDevEntry> mBtEntries;
-    int mBtEntrySelected;
+    NanoRelaxed<int> mBtEntrySelected;   // a fresh list, from a worker, clamps it
     int mBtScrollTop;
     int64_t mBtLastScanMs;
-    bool mBtScanInProgress;
-    bool mBtDiscoveryInProgress;
+    std::atomic<bool> mBtScanInProgress;
+    std::atomic<bool> mBtDiscoveryInProgress;
     bool mBtListDirty;
     std::mutex mBtListMutex;
-    std::thread mBtScanThread;
-    std::thread mBtDiscoveryThread;
-    std::string mBtStatusMsg;
+    NanoStatusText mBtStatus;
 
     // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
     // screen machinery (WS_BT_* screens, renderNetWizard, wizConfirm/Nav/Back)
@@ -7155,7 +7154,6 @@ private:
     void btWizStartReceive();                 // discoverable + open inbound bridge
     void btWizStopReceive();                  // stop discoverable + close inbound bridge
     void btWizInboundAcceptAsync(const std::string& addr, int variant);  // confirm + await bond
-    int64_t mBtStatusMsgUntilMs;
 
     // OSK password mode: when active, keystrokes append to mOskQuery, but
     // the HUD renders masked chars. On Enter, mOskPasswordCallback fires
@@ -7567,8 +7565,8 @@ private:
     int   mSetupLogRowsForLines = -1;
     float mSetupLogRowsForW = -1.0f;
     int mSetupLogScrollTop;
-    bool mSetupScriptRunning;
-    bool mSetupScriptDone;
+    std::atomic<bool> mSetupScriptRunning;   // with mSetupScriptDone: set by the log-tail thread too
+    std::atomic<bool> mSetupScriptDone;
     // Defer startSetupScript() until the enter-transition into the installing step
     // has fully faded in AND a short grace period has passed, so setup.sh's CPU
     // spike does not stutter the animation or its final presented frame.
@@ -7577,7 +7575,7 @@ private:
     int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
     std::thread mSetupLogThread;
     std::mutex mSetupLogMutex;
-    bool mSetupLogExitRequested;
+    std::atomic<bool> mSetupLogExitRequested;
 
     // Setup's microSD and BIOS steps, and Game Settings > Install Your Own BIOS Files (NanoBiosUi.cpp).
     // The BIOS dialog lists the files the emulators use (biosDialogRows), each row's other versions
