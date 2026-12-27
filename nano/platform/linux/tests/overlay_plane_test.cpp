@@ -1085,7 +1085,8 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
     ASSERT_TRUE(compat_test::eventually([&] { return stage.has("heartbeat"); }));
     // Parity item 20: the live turn goes to the hook on the same connection, through the verb sender
     // the layer handed the pause with its gate. A config program (ScummVM) launched unturned on this
-    // landscape panel, turned Portrait over it: the hook's copy turns it 270.
+    // landscape panel, turned Portrait over it: the hook's copy turns it 90, counter-clockwise
+    // as every program's turn (CU-APPS-TURN-1).
     const std::string launch = dir_ / "launch.json";
     {
         FILE* f = fopen(launch.c_str(), "w");
@@ -1094,7 +1095,7 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
         fclose(f);
         setenv("THIMSY_LAUNCH_JSON", launch.c_str(), 1);
         EXPECT_TRUE(nanoplat::get().pause->turnLive("portrait"));
-        EXPECT_EQ(hook.next(), "turn 270\n");
+        EXPECT_EQ(hook.next(), "turn 90\n");
         EXPECT_TRUE(nanoplat::get().pause->turnLive("landscape"));   // the launch's own: the copy off
         EXPECT_EQ(hook.next(), "turn 0\n");
     }

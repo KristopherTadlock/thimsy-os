@@ -461,16 +461,18 @@ TEST_F(GamePauseTest, AResumeIsTriedAgainWhileTheStageIsBusy) {
     EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"pause"}));
     std::vector<int> fillers;
     ASSERT_NO_FATAL_FAILURE(fillBacklog(stagePath, &fillers));
+    std::vector<std::string> heard;
     std::thread room([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         for (int fd : fillers) close(fd);
-        EXPECT_TRUE(stage.verbs().empty());   // takes the closed fillers off the backlog
+        heard = stage.verbs();   // takes the closed fillers off the backlog, and maybe the resume already
     });
     p->resume();
     room.join();
     EXPECT_FALSE(p->paused());
     EXPECT_EQ(gated, (std::vector<std::string>{"on", "off"}));
-    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"resume"}));
+    for (const std::string& verb : stage.verbs()) heard.push_back(verb);
+    EXPECT_EQ(heard, (std::vector<std::string>{"resume"}));   // once, whoever read it
 }
 
 TEST_F(GamePauseTest, ATooLongPathIsRefused) {
