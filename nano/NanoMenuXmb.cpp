@@ -2603,23 +2603,26 @@ static std::map<std::string, int> folderScanDepths(const NanoMenu::XmbSystem& sy
 // A ScummVM system's game files brought up to ScummVM's game list, before the system is scanned
 // (NanoScummvmList.h). A list that can't be read (ScummVM not started yet) or is caught while
 // ScummVM rewrites it leaves them as they are; with ScummVM gone, there are none. Where its settings
-// file is, and whether it is gone, is the platform's (the EmulatorPaths seam; E-24).
-static void syncScummvmList(const NanoMenu::XmbSystem& sys) {
-    if (!scummvmListed(sys.romDir, sys.launchPkg)) return;
+// file is, and whether it is gone, is the platform's (the EmulatorPaths seam; E-24). True when the files
+// are now exactly that list, read whole: a game that is not among them was removed in ScummVM.
+static bool syncScummvmList(const NanoMenu::XmbSystem& sys) {
+    if (!scummvmListed(sys.romDir, sys.launchPkg)) return false;
     const std::string dir = nanoscummvm::mirrorDir(sys.launchPkg);
     const std::string iniPath = nanoseam::scummvmIniPath(sys.launchPkg);
     std::string ini;
     if (!iniPath.empty() && nanobios::appFileRead(iniPath, &ini)) {
         // ScummVM rewrites the whole file in place (it does on quitting): one changed in the last
-        // seconds, or cut off before its [scummvm] section, may be half written, so its games are
-        // added but none taken away until a scan reads it whole.
+        // seconds, or cut short (iniComplete), may be half written, so its games are added but none
+        // taken away until a scan reads it whole.
         struct stat ist;
         const bool settled = stat(iniPath.c_str(), &ist) == 0
                              && time(nullptr) - ist.st_mtime >= 3;
-        nanoscummvm::syncDir(dir, nanoscummvm::parseGames(ini), settled && nanoscummvm::iniComplete(ini));
-        return;
+        const bool whole = settled && nanoscummvm::iniComplete(ini);
+        const bool written = nanoscummvm::syncDir(dir, nanoscummvm::parseGames(ini), whole);
+        if (!written) ALOGW("NanoMenu: ScummVM's games could not all be written to %s", dir.c_str());
+        return whole && written;
     }
-    if (nanoseam::scummvmGone(sys.launchPkg)) nanoscummvm::syncDir(dir, {});
+    return nanoseam::scummvmGone(sys.launchPkg) && nanoscummvm::syncDir(dir, {});
 }
 
 static bool romM3uGroupEnabled() {
@@ -2693,7 +2696,7 @@ void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems) {
         res.id = sys.id;
         if (!sys.enabled) continue;   // disabled systems are never scanned
 
-        syncScummvmList(sys);
+        res.wholeList = syncScummvmList(sys);
         std::vector<std::string> scanPaths = buildScanCandidates(sys);
         const std::map<std::string, int> folderDepths = folderScanDepths(sys);
 

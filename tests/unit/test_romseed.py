@@ -587,6 +587,17 @@ class ScummvmGone(util.TestCase):
         self.assertLess(body.index('if (!property_get_bool("sys.user.0.ce_available", false)) return false;'),
                         body.index("errno == ENOENT"))
 
+    def test_the_last_game_removed_in_scummvm_leaves_the_list(self):
+        """PR 160 (comment 8125436898): with its last game gone, ScummVM's folder looked like a card that is out,
+        so the game stayed in Nano's list, over restarts too, and could not start. The rule: NanoListMove_test."""
+        def read(name):
+            return util.slurp(os.path.join(util.ROOT, "nano", name), text=True)
+        xmb = read("NanoMenuXmb.cpp")
+        body = function_body(xmb, "static bool syncScummvmList(const NanoMenu::XmbSystem& sys) {")
+        self.assertIn("return whole && written;", body)
+        self.assertIn("res.wholeList = syncScummvmList(sys);", xmb)
+        self.assertIn("res.roms.empty(), res.wholeList)) continue;", read("NanoMenu.cpp"))
+
 
 class RomSeedBuildAndDocs(util.TestCase):
     def test_android_bp_lists_the_sources_and_the_test_runs(self):
