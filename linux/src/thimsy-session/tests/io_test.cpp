@@ -376,6 +376,26 @@ TEST(Proc, TheLastLineOfALog) {
     EXPECT_EQ(lastLogLine(t.root() + "/wide").size(), 300u);
 }
 
+// What one launch wrote to game.log, which many launches share.
+TEST(Proc, LogSince) {
+    Tree t;
+    const std::string log = t.root() + "/log";
+    EXPECT_EQ(logSize(log), 0);
+    EXPECT_EQ(logSince(log, 0, 100), "");
+    t.file("/log", "before\n");
+    const off_t at = logSize(log);
+    EXPECT_EQ(at, 7);
+    EXPECT_EQ(logSince(log, at, 100), "");
+    t.file("/log", "before\nafter\n");
+    EXPECT_EQ(logSince(log, at, 100), "after\n");
+    EXPECT_EQ(logSince(log, at, 3), "er\n");
+    t.file("/log", "new\n");   // started anew meanwhile
+    EXPECT_EQ(logSince(log, at, 100), "new\n");
+    t.link("/linked", log);
+    EXPECT_EQ(logSize(t.root() + "/linked"), 0);
+    EXPECT_EQ(logSince(t.root() + "/linked", 0, 100), "");
+}
+
 // SpawnSpec::logMustExist (Nano's nano.log and the direct path's game.log, in nano's own folder):
 // the child opens the log without O_CREAT, so a name removed after the session gave it is never
 // made again by root. The output goes to /dev/null instead; a log that is there is appended to.

@@ -18,6 +18,7 @@ bool validMode(const std::string& mode) { return mode == "stock" || mode == "max
 std::string actionFor(const State& s) {
     if (s.fixed) return "fixedperf-on";
     if (s.saver) return "perf-powersave";
+    if (s.starting && (s.mode == "stock" || !validMode(s.mode))) return "perf-max";
     return "perf-" + (validMode(s.mode) ? s.mode : std::string("stock"));
 }
 
@@ -72,6 +73,8 @@ class PerfModule : public Module {
         d.verb("perf:")
             .uevents("power_supply")
             .watch(perf::kSaverKey)
+            .watch(perf::kGamePidKey)
+            .watch(perf::kGameDrawnKey)
             // Just after the hook's sleep-post: the clocks the user chose come back with the screen.
             .sleepStep(SleepPhase::PostWake, sleeprank::kWakeFamilyHook + 10, "reapply");
     }
@@ -136,6 +139,14 @@ class PerfModule : public Module {
     }
 
     void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override {
+        if (key == perf::kGamePidKey) {
+            setStarting(ctx, !value.empty() && ctx.store().get(perf::kGameDrawnKey).empty());
+            return;
+        }
+        if (key == perf::kGameDrawnKey) {
+            if (!value.empty()) setStarting(ctx, false);
+            return;
+        }
         if (key != perf::kSaverKey) return;
         const bool on = value == "1";
         if (on == state_.saver) return;
@@ -147,6 +158,10 @@ class PerfModule : public Module {
         ctx.log(std::string("Battery Saver ") + (on ? "on" : "off"));
         publish(ctx);
         apply(ctx);
+    }
+
+    void onTimer(Context& ctx, int id) override {
+        if (id == kTimerStarting) setStarting(ctx, false);
     }
 
     void onUevent(Context& ctx, const Uevent&) override {
@@ -168,6 +183,22 @@ class PerfModule : public Module {
     }
 
  private:
+    static constexpr int kTimerStarting = 2;
+
+    // A program starts, or it has drawn, ended or taken too long. The hook runs only when that changes
+    // the action: not in max, powersave, Battery Saver or the fixed mode.
+    void setStarting(Context& ctx, bool on) {
+        if (on && actions_.count("perf-max") == 0) return;
+        if (on) ctx.setTimerIn(kTimerStarting, perf::kStartBoostMs);
+        if (on == state_.starting) return;
+        if (!on) ctx.cancelTimer(kTimerStarting);
+        const std::string before = perf::actionFor(state_);
+        state_.starting = on;
+        if (perf::actionFor(state_) == before) return;
+        publish(ctx);
+        apply(ctx);
+    }
+
     // Battery Saver off, as Android's PowerManagerService does while powered. The key's change comes
     // back through the watch and finds the state already off.
     void refuseSaver(Context& ctx, const std::string& why) {

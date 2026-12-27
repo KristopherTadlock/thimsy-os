@@ -275,6 +275,7 @@ Acts StageCore::setRescueActive(bool on) {
 Acts StageCore::gameSpawned(Ms now, int pid) {
     if (done_ || state_ != GameState::Starting) return {};
     gamePid_ = pid;
+    gameSince_ = now;
     state_ = GameState::Running;
     Acts out{Act::log("game running, pid " + std::to_string(pid))};
     const Pending p = pending_;
@@ -334,6 +335,7 @@ Acts StageCore::enterBetween(Ms now) {
     state_ = GameState::Between;
     betweenUntil_ = now + config_.betweenMs;
     gamePid_ = 0;
+    gameSince_ = kNever;
     mainExited_ = false;
     stateSaved_ = false;
     drawn_ = false;
@@ -479,15 +481,24 @@ Acts StageCore::closeKeep(Ms now) {
     return out;
 }
 
+// The overlay reports the first frame (the hook talks to it), so without a running one nothing is known.
+// It still waits for that frame while the path is unknown (first_frame_timeout_s, 60 s for PortMaster,
+// which unpacks itself first); after its "no-hook" a program may have shown what no hook saw.
+bool StageCore::neverDrew(Ms now) const {
+    const bool starting = now - gameSince_ < config_.startWatchMs || path_ == "unknown";
+    return gameSince_ != kNever && starting && !drawn_ && !parked_ && closedStep_ == Ladder::Step::Idle &&
+           overlay_.running();
+}
+
 Acts StageCore::finish(Ms now, int status) {
     if (stopping_ || done_) return {};
-    exitStatus_ = status;
+    if (!mainExited_) closedStep_ = ladder_.step();   // else gameExited() kept it
+    exitStatus_ = status == kExitDone && neverDrew(now) ? kExitNeverDrew : status;
     betweenUntil_ = kNever;
     gameHeldUntil_ = kNever;
     keepOverlay_ = false;
     state_ = GameState::Gone;
     stopping_ = true;
-    if (!mainExited_) closedStep_ = ladder_.step();   // else gameExited() kept it
     if (status != kExitUnkillable) ladder_.finished();
     runState_.dropHolds(false);
     watchdog_.disarm();

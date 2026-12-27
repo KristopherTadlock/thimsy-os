@@ -1,0 +1,560 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] 0006 pointer: draw it with the page; and an empty start
+
+The browser had no pointer: Cog makes one only when COG_PLATFORM_DRM_CURSOR
+is set and the display controller has a cursor plane, which the RK3566's
+VOP2 has not, and without one it drops every movement and click. So Thimsy
+Gamepad's sticks and a mouse did nothing (Thimsy's docs/linux/DECISIONS.md
+CU-APPS-TURN-4).
+
+The GLES renderer now draws an arrow over the page as it draws the tab bar,
+turned with it, for four seconds after the last movement. The pointer's
+place is in the page's pixels, so what libinput would turn is not turned. A
+still page sends no frames, so its last image is held until the next one and
+painted again when the pointer moves.
+
+And a start with no page and no home page built in keeps its empty address,
+for tabs_init to restore the tabs or open the search engine's home: guessed
+at as typed text it became file:///, and neither was ever opened. Tabs saved
+as file:/// by the images before this open the home page.
+
+SPDX-License-Identifier: MIT
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ core/cog-browser.c                       | 41
+ core/cog-browser.h                       | 11
+ launcher/cog-launcher.c                  | 9
+ platform/common/cog-gl-utils.c           | 119
+ platform/common/cog-gl-utils.h           | 6
+ platform/drm/cog-drm-gles-renderer.c     | 70
+ platform/drm/cog-platform-drm.c          | 30
+ 7 files changed, 249 insertions(+), 37 deletions(-)
+
+diff --git a/core/cog-browser.c b/core/cog-browser.c
+--- a/core/cog-browser.c
++++ b/core/cog-browser.c
+@@ -228,3 +228,44 @@
+ {
+     return s_tab_bar_version;
+ }
++
++static double s_pointer_x, s_pointer_y;
++static gint64 s_pointer_until;
++static CogBrowserPointerChanged s_pointer_changed;
++static void *s_pointer_data;
++
++void
++cog_browser_pointer_show(double x, double y, gint64 now_us)
++{
++    gboolean moved = x != s_pointer_x || y != s_pointer_y || now_us >= s_pointer_until;
++    s_pointer_x = x;
++    s_pointer_y = y;
++    s_pointer_until = now_us + COG_BROWSER_POINTER_SHOW_US;
++    if (moved && s_pointer_changed)
++        s_pointer_changed(s_pointer_data);
++}
++
++void
++cog_browser_pointer_hide(void)
++{
++    if (!s_pointer_until)
++        return;
++    s_pointer_until = 0;
++    if (s_pointer_changed)
++        s_pointer_changed(s_pointer_data);
++}
++
++gboolean
++cog_browser_pointer_get(gint64 now_us, double *x, double *y)
++{
++    *x = s_pointer_x;
++    *y = s_pointer_y;
++    return now_us < s_pointer_until;
++}
++
++void
++cog_browser_pointer_listen(CogBrowserPointerChanged changed, void *data)
++{
++    s_pointer_changed = changed;
++    s_pointer_data = data;
++}
+diff --git a/core/cog-browser.h b/core/cog-browser.h
+--- a/core/cog-browser.h
++++ b/core/cog-browser.h
+@@ -63,4 +63,15 @@
+ gboolean cog_browser_tab_bar_visible(void);
+ guint cog_browser_tab_bar_version(void);
+ 
++/* The pointer the GLES renderer draws (patch 0006), in the page's own pixels,
++ * y down, whatever way the panel sits. It shows when a mouse (or Thimsy
++ * Gamepad's sticks) moves or clicks and goes COG_BROWSER_POINTER_SHOW_US later,
++ * or at a touch. The renderer listens: a still page draws no frame of its own. */
++#define COG_BROWSER_POINTER_SHOW_US (4 * G_USEC_PER_SEC)
++void cog_browser_pointer_show(double x, double y, gint64 now_us);
++void cog_browser_pointer_hide(void);
++gboolean cog_browser_pointer_get(gint64 now_us, double *x, double *y); /* TRUE while it shows */
++typedef void (*CogBrowserPointerChanged)(void *data);
++void cog_browser_pointer_listen(CogBrowserPointerChanged changed, void *data);
++
+ G_END_DECLS
+diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
+--- a/launcher/cog-launcher.c
++++ b/launcher/cog-launcher.c
+@@ -786,6 +786,10 @@
+     const char *home = g_getenv("THIMSY_HOME_URL");
+     if (!home || !*home)
+         home = "about:blank";
++    /* Tabs the first images saved for a start with no page. */
++    for (guint i = 0; restored && i < cog_tabs_count(self->tabs); i++)
++        if (g_strcmp0(cog_tabs_at(self->tabs, i)->uri, "file:///") == 0)
++            cog_tab_set_uri(cog_tabs_at(self->tabs, i), home);
+     if (self->pending_uri && *self->pending_uri) {
+         /* A launch URL opens in a new tab beside the restored ones. */
+         if (restored && !self->tabs->low_memory) {
+@@ -2028,7 +2032,10 @@
+     }
+ 
+     g_autoptr(GError) error = NULL;
+-    g_autofree char  *utf8_uri = cog_uri_guess_from_user_input(uri, TRUE, &error);
++    /* No page asked for and no home built in: "" stays "", for tabs_init to restore
++     * the tabs or open the search engine's home. Guessed at, it is the folder Cog
++     * was started in, file:/// (patch 0006). */
++    g_autofree char  *utf8_uri = *uri ? cog_uri_guess_from_user_input(uri, TRUE, &error) : g_strdup("");
+     if (!utf8_uri) {
+         g_printerr("%s: URI '%s' is invalid UTF-8: %s\n", g_get_prgname(), uri, error->message);
+         return EXIT_FAILURE;
+diff --git a/platform/common/cog-gl-utils.c b/platform/common/cog-gl-utils.c
+--- a/platform/common/cog-gl-utils.c
++++ b/platform/common/cog-gl-utils.c
+@@ -204,6 +204,10 @@
+         glDeleteTextures(1, &self->tab_bar_texture);
+         self->tab_bar_texture = 0;
+     }
++    if (self->pointer_texture) {
++        glDeleteTextures(1, &self->pointer_texture);
++        self->pointer_texture = 0;
++    }
+ 
+     if (self->program) {
+         glDeleteProgram(self->program);
+@@ -231,13 +235,22 @@
+     g_assert(self);
+     g_assert(image != EGL_NO_IMAGE);
+     g_assert(eglGetCurrentContext() != EGL_NO_CONTEXT);
++
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, self->texture);
++    glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
++    cog_gl_renderer_repaint(self, rotation);
++}
++
++void
++cog_gl_renderer_repaint(CogGLRenderer *self, CogGLRendererRotation rotation)
++{
+     g_assert(rotation == COG_GL_RENDERER_ROTATION_0 || rotation == COG_GL_RENDERER_ROTATION_90 ||
+              rotation == COG_GL_RENDERER_ROTATION_180 || rotation <= COG_GL_RENDERER_ROTATION_270);
+ 
+     glUseProgram(self->program);
+     glActiveTexture(GL_TEXTURE0);
+     glBindTexture(GL_TEXTURE_2D, self->texture);
+-    glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
+     glUniform1i(self->uniform_texture, 0);
+ 
+     if (self->vao > 0)
+@@ -375,40 +388,36 @@
+     return true;
+ }
+ 
+-void
+-cog_gl_renderer_paint_tab_bar(CogGLRenderer *self, CogGLRendererRotation rotation,
+-                              unsigned logical_width, unsigned logical_height)
+-{
+-    if (!cog_browser_tab_bar_visible() || !logical_width || !logical_height)
+-        return;
+-    unsigned version = cog_browser_tab_bar_version();
+-    if (version != self->tab_bar_version || logical_width != self->tab_bar_width) {
+-        if (!tab_bar_render_texture(self, cog_browser_tab_bar_text(NULL), logical_width))
+-            return;
+-        self->tab_bar_version = version;
+-    }
+-
+-    /* Logical corners of the top strip, as unrotated NDC, then rotated the
+-     * same way the page quad's UV mapping rotates the image. */
+-    float strip = (float) TAB_BAR_HEIGHT / (float) logical_height * 2.0f;
+-    float corners[4][2] = {{-1, 1}, {1, 1}, {-1, 1 - strip}, {1, 1 - strip}};
++/* A point of the upright page, in clip space, to where the panel shows it: the
++ * turn the page quad's UV mapping makes, counter-clockwise by rotation. */
++static void
++cog_gl_rotate_ndc(CogGLRendererRotation rotation, float x, float y, GLfloat out[2])
++{
++    switch (rotation) {
++    case COG_GL_RENDERER_ROTATION_90: out[0] = -y; out[1] = x; break;
++    case COG_GL_RENDERER_ROTATION_180: out[0] = -x; out[1] = -y; break;
++    case COG_GL_RENDERER_ROTATION_270: out[0] = y; out[1] = -x; break;
++    default: out[0] = x; out[1] = y; break;
++    }
++}
++
++/* texture over the page at left, top, right, bottom of its clip space. */
++static void
++paint_over_page(CogGLRenderer *self, GLuint texture, CogGLRendererRotation rotation, float left, float top,
++                float right, float bottom)
++{
++    const float corners[4][2] = {{left, top}, {right, top}, {left, bottom}, {right, bottom}};
++    static const GLfloat uv[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+     GLfloat vertices[16];
+-    static const GLfloat uv[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+     for (int i = 0; i < 4; i++) {
+-        float x = corners[i][0], y = corners[i][1];
+-        switch (rotation) {
+-        case COG_GL_RENDERER_ROTATION_90: vertices[i * 4 + 0] = -y; vertices[i * 4 + 1] = x; break;
+-        case COG_GL_RENDERER_ROTATION_180: vertices[i * 4 + 0] = -x; vertices[i * 4 + 1] = -y; break;
+-        case COG_GL_RENDERER_ROTATION_270: vertices[i * 4 + 0] = y; vertices[i * 4 + 1] = -x; break;
+-        default: vertices[i * 4 + 0] = x; vertices[i * 4 + 1] = y; break;
+-        }
++        cog_gl_rotate_ndc(rotation, corners[i][0], corners[i][1], vertices + i * 4);
+         vertices[i * 4 + 2] = uv[i][0];
+         vertices[i * 4 + 3] = uv[i][1];
+     }
+ 
+     glUseProgram(self->program);
+     glActiveTexture(GL_TEXTURE0);
+-    glBindTexture(GL_TEXTURE_2D, self->tab_bar_texture);
++    glBindTexture(GL_TEXTURE_2D, texture);
+     glUniform1i(self->uniform_texture, 0);
+     glEnable(GL_BLEND);
+     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+@@ -426,3 +435,59 @@
+         glBindVertexArray(0);
+     glDisable(GL_BLEND);
+ }
++
++/* The pointer: '#' black, '.' white, a space clear; its tip is the first pixel. */
++#define POINTER_WIDTH 12
++#define POINTER_HEIGHT 19
++#define POINTER_SCALE 1.5
++static const char s_pointer[POINTER_HEIGHT][POINTER_WIDTH + 1] = {
++    "#           ", "##          ", "#.#         ", "#..#        ", "#...#       ",
++    "#....#      ", "#.....#     ", "#......#    ", "#.......#   ", "#........#  ",
++    "#.........# ", "#......#####", "#...#..#    ", "#..# #..#   ", "#.#  #..#   ",
++    "##    #..#  ", "#     #..#  ", "       #..# ", "       ###  ",
++};
++
++void
++cog_gl_renderer_paint_pointer(CogGLRenderer *self, CogGLRendererRotation rotation, double x, double y,
++                              unsigned logical_width, unsigned logical_height)
++{
++    if (!logical_width || !logical_height)
++        return;
++    if (!self->pointer_texture) {
++        unsigned char pixels[POINTER_WIDTH * POINTER_HEIGHT * 4] = {0};
++        for (unsigned i = 0; i < POINTER_WIDTH * POINTER_HEIGHT; i++) {
++            char c = s_pointer[i / POINTER_WIDTH][i % POINTER_WIDTH];
++            pixels[i * 4 + 0] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = (c == '.') ? 255 : 0;
++            pixels[i * 4 + 3] = (c == ' ') ? 0 : 255;
++        }
++        glGenTextures(1, &self->pointer_texture);
++        glBindTexture(GL_TEXTURE_2D, self->pointer_texture);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, POINTER_WIDTH, POINTER_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
++    }
++    float left = (float) (2.0 * x / logical_width - 1.0);
++    float top = (float) (1.0 - 2.0 * y / logical_height);
++    paint_over_page(self, self->pointer_texture, rotation, left, top,
++                    left + (float) (2.0 * POINTER_WIDTH * POINTER_SCALE / logical_width),
++                    top - (float) (2.0 * POINTER_HEIGHT * POINTER_SCALE / logical_height));
++}
++
++void
++cog_gl_renderer_paint_tab_bar(CogGLRenderer *self, CogGLRendererRotation rotation,
++                              unsigned logical_width, unsigned logical_height)
++{
++    if (!cog_browser_tab_bar_visible() || !logical_width || !logical_height)
++        return;
++    unsigned version = cog_browser_tab_bar_version();
++    if (version != self->tab_bar_version || logical_width != self->tab_bar_width) {
++        if (!tab_bar_render_texture(self, cog_browser_tab_bar_text(NULL), logical_width))
++            return;
++        self->tab_bar_version = version;
++    }
++
++    paint_over_page(self, self->tab_bar_texture, rotation, -1, 1, 1,
++                    1 - (float) TAB_BAR_HEIGHT / (float) logical_height * 2.0f);
++}
+diff --git a/platform/common/cog-gl-utils.h b/platform/common/cog-gl-utils.h
+--- a/platform/common/cog-gl-utils.h
++++ b/platform/common/cog-gl-utils.h
+@@ -75,6 +75,7 @@
+     GLuint tab_bar_texture;
+     unsigned tab_bar_version;
+     unsigned tab_bar_width;
++    GLuint pointer_texture; /* the pointer (patch 0006) */
+ } CogGLRenderer;
+ 
+ typedef enum {
+@@ -87,6 +88,11 @@
+ bool cog_gl_renderer_initialize(CogGLRenderer *self, GError **error);
+ void cog_gl_renderer_finalize(CogGLRenderer *self);
+ void cog_gl_renderer_paint(CogGLRenderer *self, EGLImage *image, CogGLRendererRotation rotation);
++/* The page as it was last painted: the image given then must still be held. */
++void cog_gl_renderer_repaint(CogGLRenderer *self, CogGLRendererRotation rotation);
++/* The pointer with its tip at x, y of a page of logical_width x logical_height, y down. */
++void cog_gl_renderer_paint_pointer(CogGLRenderer *self, CogGLRendererRotation rotation, double x, double y,
++                                   unsigned logical_width, unsigned logical_height);
+ /* Draw the tab bar strip over the page when it is showing; logical size is
+  * the unrotated view size. No-op when hidden. */
+ void cog_gl_renderer_paint_tab_bar(CogGLRenderer *self, CogGLRendererRotation rotation,
+diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-renderer.c
+--- a/platform/drm/cog-drm-gles-renderer.c
++++ b/platform/drm/cog-drm-gles-renderer.c
+@@ -55,6 +55,13 @@
+     unsigned tab_bar_seen_version;
+     gboolean tab_bar_seen_visible;
+ 
++    /* The page's image on the screen, held until its next one, so the pointer
++     * can move over a page that draws nothing (patch 0006). */
++    struct wpe_fdo_egl_exported_image      *shown_image;
++    struct wpe_view_backend_exportable_fdo *shown_exportable;
++    gboolean repaint; /* the pointer changed while a flip was on its way */
++    gboolean pointer_seen;
++
+     drmEventContext drm_context;
+     unsigned        drm_fd_source;
+     uint32_t        crtc_id;
+@@ -87,6 +94,15 @@
+            wpe_view_backend_exportable_fdo_get_view_backend(data->exportable) == active;
+ }
+ 
++static void
++release_shown_image(CogDrmGlesRenderer *self)
++{
++    if (self->shown_image)
++        wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(self->shown_exportable, self->shown_image);
++    self->shown_image = NULL;
++    self->shown_exportable = NULL;
++}
++
+ /* The view is closed or discarded, its exportable about to be destroyed. */
+ static void
+ exportable_gone(void *data)
+@@ -96,6 +112,8 @@
+     if (self) {
+         self->exportables = g_list_remove(self->exportables, gone);
+         cog_browser_flip_forget(&self->flip, gone->exportable);
++        if (self->shown_exportable == gone->exportable)
++            release_shown_image(self);
+         if (self->exportable == gone->exportable)
+             self->exportable = NULL;
+     }
+@@ -108,10 +126,13 @@
+ finish_pending_flip(CogDrmGlesRenderer *self)
+ {
+     GPollFD events = {.fd = gbm_device_get_fd(self->gbm_device), .events = G_IO_IN};
++    self->repaint = FALSE; /* the frame about to be shown has the pointer */
+     while (self->flip.pending && g_poll(&events, 1, 100) > 0 && !drmHandleEvent(events.fd, &self->drm_context))
+         continue;
+     self->flip.pending = FALSE;
+ }
++
++static void present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_of);
+ 
+ static void
+ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_image *image)
+@@ -130,6 +151,18 @@
+     finish_pending_flip(self);
+     self->exportable = exportable_data->exportable;
+ 
++    release_shown_image(self);
++    self->shown_image = image;
++    self->shown_exportable = exportable_data->exportable;
++    present(self, exportable_data->exportable);
++}
++
++/* Draws the held page, the tab bar and the pointer, and flips to it. frame_of is
++ * the view whose new frame this is, told when it is on the screen; NULL when only
++ * what lies over the page changed. */
++static void
++present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_of)
++{
+     if (!eglMakeCurrent(self->egl_display, self->egl_surface, self->egl_surface, self->egl_context)) {
+         g_critical("%s: Cannot activate EGL context for rendering (%#04x)", __func__, eglGetError());
+         return;
+@@ -139,21 +172,28 @@
+     glClearColor(0, 0, 0, 0);
+     glClear(GL_COLOR_BUFFER_BIT);
+ 
+-    cog_gl_renderer_paint(&self->gl_render, wpe_fdo_egl_exported_image_get_egl_image(image), self->rotation);
++    if (frame_of)
++        cog_gl_renderer_paint(&self->gl_render, wpe_fdo_egl_exported_image_get_egl_image(self->shown_image),
++                              self->rotation);
++    else
++        cog_gl_renderer_repaint(&self->gl_render, self->rotation);
+     {
+         uint32_t logical_width, logical_height;
+         cog_drm_gles_renderer_transformed_logical_size(self, &logical_width, &logical_height);
+         cog_gl_renderer_paint_tab_bar(&self->gl_render, self->rotation, logical_width, logical_height);
+         self->tab_bar_seen_version = cog_browser_tab_bar_version();
+         self->tab_bar_seen_visible = cog_browser_tab_bar_visible();
++
++        double x, y;
++        self->pointer_seen = cog_browser_pointer_get(g_get_monotonic_time(), &x, &y);
++        if (self->pointer_seen)
++            cog_gl_renderer_paint_pointer(&self->gl_render, self->rotation, x, y, logical_width, logical_height);
+     }
+ 
+     if (G_UNLIKELY(!eglSwapBuffers(self->egl_display, self->egl_surface))) {
+         g_critical("%s: eglSwapBuffers failed (%#04x)", __func__, eglGetError());
+         return;
+     }
+-
+-    wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable_data->exportable, image);
+ 
+     int drm_fd = gbm_device_get_fd(self->gbm_device);
+ 
+@@ -207,7 +247,7 @@
+     }
+ 
+     self->next_bo = bo;
+-    cog_browser_flip_start(&self->flip, exportable_data->exportable);
++    cog_browser_flip_start(&self->flip, frame_of);
+ 
+     if (drmModePageFlip(drm_fd, self->crtc_id, fb_id, DRM_MODE_PAGE_FLIP_EVENT, self)) {
+         self->flip = (CogBrowserFlip){0}; /* no flip, so no event */
+@@ -231,6 +271,22 @@
+     struct wpe_view_backend_exportable_fdo *flipped = cog_browser_flip_done(&self->flip);
+     if (flipped)
+         wpe_view_backend_exportable_fdo_dispatch_frame_complete(flipped);
++
++    if (self->repaint && self->shown_image && !self->flip.pending) {
++        self->repaint = FALSE;
++        present(self, NULL);
++    }
++}
++
++/* The pointer moved, came or went: drawn now, or at the end of the flip on its way. */
++static void
++pointer_changed(void *data)
++{
++    CogDrmGlesRenderer *self = data;
++    if (self->flip.pending)
++        self->repaint = TRUE;
++    else if (self->shown_image)
++        present(self, NULL);
+ }
+ 
+ static gboolean
+@@ -256,6 +312,9 @@
+     gboolean visible = cog_browser_tab_bar_visible();
+     unsigned version = cog_browser_tab_bar_version();
+     ExportableData *active = cog_browser_active_frames();
++    double x, y;
++    if (self->pointer_seen && !cog_browser_pointer_get(g_get_monotonic_time(), &x, &y))
++        pointer_changed(self);
+     if ((visible != self->tab_bar_seen_visible || (visible && version != self->tab_bar_seen_version)) && active) {
+         uint32_t width, height;
+         cog_drm_gles_renderer_transformed_logical_size(self, &width, &height);
+@@ -398,6 +457,7 @@
+     self->drm_fd_source =
+         g_unix_fd_add(gbm_device_get_fd(self->gbm_device), G_IO_IN, cog_drm_gles_renderer_dispatch_drm_events, self);
+     self->tab_bar_source = g_timeout_add(250, tab_bar_repaint_poll, self);
++    cog_browser_pointer_listen(pointer_changed, self);
+ 
+     return ok;
+ }
+@@ -409,6 +469,8 @@
+ 
+     g_clear_handle_id(&self->drm_fd_source, g_source_remove);
+     g_clear_handle_id(&self->tab_bar_source, g_source_remove);
++    cog_browser_pointer_listen(NULL, NULL);
++    release_shown_image(self);
+     for (GList *item = self->exportables; item; item = item->next)
+         ((ExportableData *) item->data)->renderer = NULL;
+     g_clear_pointer(&self->exportables, g_list_free);
+diff --git a/platform/drm/cog-platform-drm.c b/platform/drm/cog-platform-drm.c
+--- a/platform/drm/cog-platform-drm.c
++++ b/platform/drm/cog-platform-drm.c
+@@ -164,11 +164,12 @@
+ 
+ static struct {
+     gboolean enabled;
++    gboolean drawn; /* by the GLES renderer, in the page's pixels (patch 0006) */
+     struct kms_device *device;
+     struct kms_plane *plane;
+     struct kms_framebuffer *cursor;
+-    unsigned int x;
+-    unsigned int y;
++    double x; /* signed, and part of a pixel: a slow stick moves less than one */
++    double y;
+     unsigned int screen_width;
+     unsigned int screen_height;
+ } cursor = {
+@@ -609,6 +610,7 @@
+ 
+ static void
+ clear_cursor (void) {
++    cursor.enabled = cursor.drawn = false;
+     g_clear_pointer(&cursor.cursor, kms_framebuffer_free);
+     g_clear_pointer(&cursor.device, kms_device_free);
+     cursor.plane = NULL;
+@@ -898,6 +900,8 @@
+             return;
+     }
+ 
++    cog_browser_pointer_hide();
++
+     int id = libinput_event_touch_get_seat_slot (touch_event);
+     if (id < 0 || id >= G_N_ELEMENTS (input_data.touch_points))
+         return;
+@@ -956,7 +960,10 @@
+     };
+ 
+     wpe_view_backend_dispatch_pointer_event(cog_browser_active_backend() ?: wpe_view_data.backend, &event);
+-    kms_plane_set(cursor.plane, cursor.cursor, cursor.x, cursor.y);
++    if (cursor.drawn)
++        cog_browser_pointer_show(cursor.x, cursor.y, g_get_monotonic_time());
++    else
++        kms_plane_set(cursor.plane, cursor.cursor, cursor.x, cursor.y);
+ }
+ 
+ static void
+@@ -1077,7 +1084,10 @@
+ static void
+ input_configure_device(struct libinput_device *device, CogDrmPlatform *platform)
+ {
+-    enum libinput_config_status status = libinput_device_config_rotation_set_angle(device, platform->rotation * 90);
++    /* libinput's rotation is for a relative device turned with the panel. The drawn
++     * pointer is in the page's own axes, as a mouse's and the sticks' movements are. */
++    enum libinput_config_status status =
++        libinput_device_config_rotation_set_angle(device, cursor.drawn ? 0 : platform->rotation * 90);
+ 
+     const char *name = libinput_device_get_name(device);
+     const int   id_vendor = libinput_device_get_id_vendor(device);
+@@ -1310,6 +1320,12 @@
+         input_data.input_height = drm_data.mode->hdisplay;
+         break;
+     }
++    if (cursor.drawn) {
++        cursor.screen_width = input_data.input_width;
++        cursor.screen_height = input_data.input_height;
++        cursor.x = cursor.screen_width / 2;
++        cursor.y = cursor.screen_height / 2;
++    }
+ }
+ 
+ static gboolean
+@@ -1499,7 +1515,11 @@
+         return FALSE;
+     }
+ 
+-    if (g_getenv ("COG_PLATFORM_DRM_CURSOR")) {
++    /* The GLES renderer draws the pointer itself (patch 0006): it turns with the
++     * page, and a display controller without a cursor plane (VOP2) has one too. */
++    if (self->use_gles) {
++        cursor.enabled = cursor.drawn = true;
++    } else if (g_getenv ("COG_PLATFORM_DRM_CURSOR")) {
+         if (!init_cursor ()) {
+             g_warning ("Failed to initialize cursor");
+         }

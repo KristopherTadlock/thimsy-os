@@ -217,6 +217,27 @@ std::string lastLogLine(const std::string& path) {
     return text;
 }
 
+off_t logSize(const std::string& path) {
+    struct stat st;
+    return lstat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) ? st.st_size : 0;
+}
+
+std::string logSince(const std::string& path, off_t from, size_t max) {
+    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return "";
+    std::string text;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        if (from < 0 || from > st.st_size) from = 0;
+        if (st.st_size - from > static_cast<off_t>(max)) from = st.st_size - static_cast<off_t>(max);
+        text.resize(static_cast<size_t>(st.st_size - from));
+        const ssize_t n = text.empty() ? 0 : pread(fd, &text[0], text.size(), from);
+        text.resize(n > 0 ? static_cast<size_t>(n) : 0);
+    }
+    close(fd);
+    return text;
+}
+
 pid_t readPidFile(const std::string& path) {
     std::string s;
     if (!readFile(path, &s)) return 0;

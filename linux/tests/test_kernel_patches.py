@@ -45,6 +45,8 @@ class SeriesTest(unittest.TestCase):
         # folders in order and each folder in C-locale order; Thimsy's patches come last.
         self.assertEqual(rel, want)
         self.assertEqual(board, ["0102-soc-rockchip-pm-config.patch",
+                                 "0103-drm-rockchip-vop2-turn-planes-counter-clockwise.patch",
+                                 "0104-arm64-dts-rockchip-rg-arc-d-touch-in-the-picture.patch",
                                  "0900-arm64-dts-rockchip-rg-arc-bl31-suspend.patch"])
 
     def test_uboot_series(self):

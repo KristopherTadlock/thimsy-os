@@ -1003,6 +1003,43 @@ TEST_F(FindConnectorTest, ByTheKernelsName) {
     EXPECT_FALSE(card.probed);  // never an EDID read for a name
 }
 
+// "Starting..." outlives Nano (CU-ARCD-JOEY64-3): the framebuffer on the CRTC, and no other, stops being
+// the file's. Without one there, or on a kernel without CLOSEFB, nothing is left.
+namespace leavepicture {
+uint32_t gShown = 0, gClosed = 0;
+bool gKernelHasIt = true;
+int card(int fd, unsigned long request, void* arg) {
+    if (fd != 9) return -1;
+    if (request == DRM_IOCTL_MODE_GETCRTC) {
+        auto* c = static_cast<drm_mode_crtc*>(arg);
+        if (c->crtc_id != 85) return -1;
+        c->fb_id = gShown;
+        return 0;
+    }
+    if (request == _IOWR(DRM_IOCTL_BASE, 0xD0, uint64_t) && gKernelHasIt) {   // DRM_IOCTL_MODE_CLOSEFB
+        gClosed = static_cast<uint32_t*>(arg)[0];
+        return static_cast<uint32_t*>(arg)[1] == 0 ? 0 : -1;   // its padding must be zero
+    }
+    return -1;
+}
+}  // namespace leavepicture
+
+TEST(LeavePicture, OnlyWhatTheScreenShowsStays) {
+    using namespace leavepicture;
+    gShown = 101;
+    EXPECT_TRUE(leavePicture(9, 85, card));
+    EXPECT_EQ(gClosed, 101u);
+    gClosed = 0;
+    EXPECT_FALSE(leavePicture(9, 86, card));   // another CRTC
+    EXPECT_FALSE(leavePicture(-1, 85, card));
+    gShown = 0;
+    EXPECT_FALSE(leavePicture(9, 85, card));   // a dark screen
+    gShown = 101;
+    gKernelHasIt = false;
+    EXPECT_FALSE(leavePicture(9, 85, card));
+    EXPECT_EQ(gClosed, 0u);
+}
+
 // DUAL-PANEL-b (CU-DUAL-PANEL-5): the main panel's connector, named for the session only when Nano
 // lit two panels and no output.
 TEST_F(FindConnectorTest, TheMainPanelOfTwo) {

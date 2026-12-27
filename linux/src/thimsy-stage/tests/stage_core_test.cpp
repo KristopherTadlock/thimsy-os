@@ -6,6 +6,7 @@
 
 #include <string>
 
+#include "NanoLaunchGuard.h"
 #include "core/StageCore.h"
 #include "gtest/gtest.h"
 #include "stage_test_util.h"
@@ -420,6 +421,7 @@ TEST(StageCore, ACloseBeforeTheSpawnWaitsForIt) {
 
 TEST(StageCore, TheGameEndingEndsTheLaunch) {
     Running r(false);
+    r.verb(100, "path a");
     Acts a = r.core.gameExited(1000);
     EXPECT_EQ(count(a, ActKind::CgroupKill), 1);   // its helpers go with it
     EXPECT_EQ(r.core.state(), StageCore::GameState::Ending);
@@ -849,6 +851,7 @@ TEST(StageCore, ARescueThatKeepsCrashingIsGivenUpAndTheOverlayStays) {
 TEST(StageCore, TheLaunchsEndStopsBothAndWaitsForBoth) {
     Rescued x;
     Running& r = x.r;
+    r.verb(0, "path a");
     Acts a = r.core.cgroupEmptied(0);
     EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGTERM), 1);
     EXPECT_EQ(count(a, ActKind::SignalRescue, SIGTERM), 1);
@@ -975,6 +978,61 @@ TEST(StageCore, TheExitClearsTheLaunchGuardKeys) {
     EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameDrawn)].value, "");
     ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameStartMs), 1);
     EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameStartMs)].value, "");
+}
+
+// CU-ARCD-APPS-PM-2: the user is told of a program that ended by itself and never showed anything.
+namespace {
+
+int statusAfterTheEnd(Running& r, Ms ended) {
+    r.core.gameExited(ended);
+    r.core.cgroupEmptied(ended + 10);
+    const Acts a = r.core.overlayExited(ended + 20);
+    const int i = indexOf(a, ActKind::Exit);
+    return i < 0 ? -1 : a[static_cast<size_t>(i)].num;
+}
+
+}  // namespace
+
+TEST(StageCore, AGameThatEndsWithoutAFrameDidNotStart) {
+    EXPECT_EQ(StageConfig().startWatchMs, nanolaunchguard::kStartWatchMs);
+    for (const bool ra : {false, true}) {
+        Running r(ra);
+        EXPECT_EQ(statusAfterTheEnd(r, 2000), kExitNeverDrew);
+    }
+    // The overlay's own word that no hook came is no frame.
+    Running none(false);
+    none.verb(20000, "path none no-hook");
+    EXPECT_EQ(statusAfterTheEnd(none, 21000), kExitNeverDrew);
+    // A slow start whose frame the overlay still waits for.
+    Running slow(false);
+    EXPECT_EQ(statusAfterTheEnd(slow, 45000), kExitNeverDrew);
+}
+
+TEST(StageCore, AGameThatDrewWasAskedOrRanAWhileDidStart) {
+    Running drew(false);
+    drew.verb(100, "path a");
+    EXPECT_EQ(statusAfterTheEnd(drew, 2000), kExitDone);
+    Running closed(false);
+    closed.verb(1500, "close");
+    EXPECT_EQ(statusAfterTheEnd(closed, 2000), kExitDone);
+    Running killed(false);
+    killed.verb(1500, "close now");
+    EXPECT_EQ(statusAfterTheEnd(killed, 2000), kExitDone);
+    Running power(false);
+    power.channel(1500, "close");
+    EXPECT_EQ(statusAfterTheEnd(power, 2000), kExitDone);
+    Running unseen(false);   // a program with no hook, played and closed in its own menu
+    unseen.verb(20000, "path none no-hook");
+    EXPECT_EQ(statusAfterTheEnd(unseen, 30000), kExitDone);
+}
+
+// The overlay reports the frame, so without one the stage does not know.
+TEST(StageCore, WithoutAnOverlayAnEndSaysNothingOfAFrame) {
+    StageCore c(StageConfig(), setupFor(false, false));
+    c.start(0);
+    c.gameSpawned(0, 100);
+    c.gameExited(1000);
+    EXPECT_EQ(count(c.cgroupEmptied(1010), ActKind::Exit, kExitDone), 1);
 }
 
 // ---- Parity item 4: close keep, Between, next ----

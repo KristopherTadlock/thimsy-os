@@ -1,0 +1,76 @@
+SPDX-License-Identifier: GPL-2.0+ OR MIT
+Thimsy-Provenance: written for Thimsy (step CU-APPS-TURN, 2026-12-26)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] drm/rockchip: vop2: turn planes counter-clockwise, as DRM asks
+
+DRM's rotation property is an angle counter-clockwise (drm_blend.c,
+drm_plane_create_rotation_property), and drm_client_rotation answers a
+panel mounted right side up with DRM_MODE_ROTATE_270. The VOP2's Cluster
+windows count the other way: the transform offsets written for "90" start
+at the source's bottom line and its left column, which is a turn of 90
+degrees clockwise. The driver hands DRM_MODE_ROTATE_90 to the window's
+ROTATE_90 bit and DRM_MODE_ROTATE_270 to its ROTATE_270 bit, so both come
+out half a turn wrong. On the RG ARC-D a program whose picture a plane
+turned was upright only because it had been given the panel's rotation the
+wrong way round as well.
+
+Swap the two where the property becomes the window's bits and its
+transform offsets. Reflections come before the rotation in DRM and in the
+window, so the mirrored forms swap the same way. The debugfs summary keeps
+showing the property.
+
+---
+ drivers/gpu/drm/rockchip/rockchip_drm_vop2.c | 14 ++++++++------
+ 1 file changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c b/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
+--- a/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
++++ b/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
+@@ -454,6 +454,7 @@
+ 
+ 	bottom_crop_line_num = align16_crop + align64_crop;
+ 
++	/* DRM's angles are counter-clockwise: ROTATE_270 is the window's 90. */
+ 	switch (pstate->rotation &
+ 		(DRM_MODE_REFLECT_X | DRM_MODE_REFLECT_Y |
+ 		 DRM_MODE_ROTATE_90 | DRM_MODE_ROTATE_270)) {
+@@ -461,11 +462,11 @@
+ 		tx = 16 - ((act_xoffset + width) & 0xf);
+ 		ty = bottom_crop_line_num - act_yoffset;
+ 		break;
+-	case DRM_MODE_REFLECT_X | DRM_MODE_ROTATE_90:
++	case DRM_MODE_REFLECT_X | DRM_MODE_ROTATE_270:
+ 		tx = bottom_crop_line_num - act_yoffset;
+ 		ty = vir_width - width - act_xoffset;
+ 		break;
+-	case DRM_MODE_REFLECT_X | DRM_MODE_ROTATE_270:
++	case DRM_MODE_REFLECT_X | DRM_MODE_ROTATE_90:
+ 		tx = act_yoffset;
+ 		ty = act_xoffset;
+ 		break;
+@@ -477,11 +478,11 @@
+ 		tx = act_xoffset;
+ 		ty = bottom_crop_line_num - act_yoffset;
+ 		break;
+-	case DRM_MODE_ROTATE_90:
++	case DRM_MODE_ROTATE_270:
+ 		tx = bottom_crop_line_num - act_yoffset;
+ 		ty = act_xoffset;
+ 		break;
+-	case DRM_MODE_ROTATE_270:
++	case DRM_MODE_ROTATE_90:
+ 		tx = act_yoffset;
+ 		ty = vir_width - width - act_xoffset;
+ 		break;
+@@ -1268,8 +1269,9 @@
+ 	bool dither_up;
+ 	bool xmirror = pstate->rotation & DRM_MODE_REFLECT_X ? true : false;
+ 	bool ymirror = pstate->rotation & DRM_MODE_REFLECT_Y ? true : false;
+-	bool rotate_270 = pstate->rotation & DRM_MODE_ROTATE_270;
+-	bool rotate_90 = pstate->rotation & DRM_MODE_ROTATE_90;
++	/* The window turns clockwise, DRM's rotation property counter-clockwise. */
++	bool rotate_270 = pstate->rotation & DRM_MODE_ROTATE_90;
++	bool rotate_90 = pstate->rotation & DRM_MODE_ROTATE_270;
+ 	struct rockchip_gem_object *rk_obj;
+ 	unsigned long offset;
+ 	bool half_block_en;

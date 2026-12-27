@@ -3845,6 +3845,13 @@ TEST(ButtonMapSeedlessTriggers, OneBoundToAFunctionIsNotR) {
     EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
 }
 
+TEST(ButtonMapSeedlessTriggers, OneBoundToTheTouchPointerIsNotR) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("s_10", 105), kAnalogOn);
+    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
+    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);   // the app has no touch pointer
+}
+
 TEST(ButtonMapSeedlessTriggers, BoundToLAndRTheyAreShownOnce) {
     SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_8", 104) + seedlessInt("k_9", 105), kAnalogOn);
     EXPECT_EQ("L2", t.linuxRows["btn-l"]);

@@ -26,7 +26,10 @@
       "name": "Goodix Capacitive TouchScreen"
     },
     "size_x": 640,
-    "size_y": 480
+    "size_y": 480,
+    "swap_xy": false,
+    "invert_x": false,
+    "invert_y": false
   },
   "pad": {
     "producer": "padd",
@@ -265,7 +268,7 @@
     "": "Hand-written for Phase 2a from mainline rk3566-anbernic-rg-arc.dtsi, ROCKNIX next 0f4806b (quirks, InputPlumber map, patches 0014, 0025, 0029) and linux_handheld_plan.md; a note starting with 'guess' marks a value unverified on a unit",
     "/ram_mb": "plan 5.4 (ram_gb 2)",
     "/panel": "st7701 rg_arc_mode is 480x640 (ROCKNIX 0014's context) with width_mm 63 and height_mm 84; the dtsi sets rotation = <90>, from which the DRM panel-orientation property comes",
-    "/touch": "size from rk3566-anbernic-rg-arc-d.dts (ROCKNIX 0025's context); the kernel applies touchscreen-swapped-x-y (0025) itself, so Thimsy rotates touch by panel.rotation only (guess); the evdev name is the goodix driver's default (guess)",
+    "/touch": "size from rk3566-anbernic-rg-arc-d.dts (ROCKNIX 0025's context); the kernel reports touches in the picture's own axes (Thimsy's kernel patch 0104 puts mainline's touchscreen-inverted-y back in place of ROCKNIX's swap, CU-APPS-TURN-3), so nothing turns them: the three false flags say so to Nano, and programs read them as they are (one that turns touches itself must be started with that off, CU-APPS-TURN-5). If a tap lands a quarter turn away, the image has these flags without the kernel patch, or the other way round. The evdev name is the goodix driver's default, as the unit's logs show it",
     "/pad/buttons": "the kernel's own codes: the button printed A sends BTN_EAST and the one printed B BTN_SOUTH, so both pass through and land where a Nintendo-layout pad has them (P-10: printed A confirms). mainline's rk3566-anbernic-rg-arc.dtsi labels the two lines the other way round (button-a on GPIO3 C3), and the stock Android's device tree gives C2 BTN_SOUTH, its A, and C3 BTN_EAST, its B; ROCKNIX swaps them for an Xbox-style layout, which Thimsy copied until an RG ARC-D showed A and B crossed (CU-ARCD-2). Z and C as the stick clicks, as ROCKNIX. ROCKNIX maps BTN_BACK to KEY_F1 and Select also to Guide; Thimsy maps the home key (adc-keys-home, ROCKNIX 0029) to BTN_MODE instead",
     "/pad/labels": "printed labels; the dtsi has A and B the other way round (see /pad/buttons); the home key's 'F' follows InputPlumber's 'F Button' (guess)",
     "/pad/hotkey": "guess: the home key (BTN_MODE) as hotkey; the quit combo is a placeholder for Nano's setting",

@@ -62,6 +62,7 @@
 #include "NanoProvisionFile.h"  // a config rotation's settings (W40-D2e)
 #include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
 #include "NanoSearchEngines.h"  // nanosearch: the browser's search engine (CU-BROWSER)
+#include "PanelTurn.h"        // programRotation: the turn as programs are given it
 #include "ShellGate.h"        // platformExecve
 #include "SysSeams.h"         // requestAndWait: the switch's "next"
 #include "display/Display.h"  // the docked keys (DISP-OUT)
@@ -770,7 +771,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         // parity-07: whether a power off in this launch saves it for Quick Resume (thimsy-session asks).
         property_set(kLaunchAutosaveKey, q.plan.retroarch && q.plan.quickResume ? "1" : "0");
         facts->orientToken = orientTokenFor(q.plan.package, q.plan.kind == "app" || q.plan.rom.empty());
-        if (q.plan.rotationMode == "config" && filesFree) {
+        if (!q.plan.rotationValues.empty() && filesFree) {
             std::string why;
             const std::string lock = options_.provisionLock.empty() ? std::string(android::nanora::kRaConfigLock)
                                                                     : options_.provisionLock;
@@ -1387,14 +1388,15 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         ALOGW("%s: rotation mode %s ignored: RetroArch turns its own picture (video_rotation)", def->id.c_str(),
               entry->rotation.mode.c_str());
     const std::string rotationMode = isRetroarch ? std::string("none") : entry->rotation.mode;
-    if (rotationMode == "config") {
+    if (!isRetroarch && !entry->rotation.values.empty()) {
         // W40-D2e: the emulator turns its own picture from its settings, so Thimsy's SDL must not
-        // turn it again (the hook still reads the panel's rotation for its shader pass).
+        // turn it again (the hook still reads the panel's rotation for its shader pass). With mode
+        // sdl it is the other way round: SDL turns it, and the settings keep its own turn off.
         std::string why;
         if (!emudefs::expand(entry->rotation.file, vars, &plan->rotationFile, &why))
             return fail(error, def->id + ": rotation file: " + why);
         plan->rotationValues = entry->rotation.values;
-        if (entry->sdl) plan->env.emplace_back(kSdlRotateVar, "0");
+        if (rotationMode == "config" && entry->sdl) plan->env.emplace_back(kSdlRotateVar, "0");
     }
     if (rotationMode == "hook" && entry->sdl) {
         // ORIENT D4d (CU-W40-D4-4): the plane hook turns this game's frames (the session's
@@ -1515,7 +1517,8 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 
 int launchRotation(const GameFacts& facts) {
     if (onMonitor(facts)) return 0;   // a monitor is never turned
-    return android::orienttoken::gameTurn(facts.panelRotation, facts.orientToken, facts.accelTurn);
+    return programRotation(
+        android::orienttoken::gameTurn(facts.panelRotation, facts.orientToken, facts.accelTurn));
 }
 
 std::string orientTokenFor(const std::string& package, bool appLaunch) {
@@ -1543,7 +1546,6 @@ std::string orientTokenFor(const std::string& package, bool appLaunch) {
 
 std::vector<njson::Value> rotationRules(const LaunchPlan& plan, int rotation) {
     std::vector<njson::Value> rules;
-    if (plan.rotationMode != "config") return rules;
     const auto it = plan.rotationValues.find(rotation);
     if (it == plan.rotationValues.end()) return rules;
     // One rule a section, in the order the definition first names each.

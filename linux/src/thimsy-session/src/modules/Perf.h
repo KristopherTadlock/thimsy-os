@@ -15,6 +15,11 @@
 // uevent) and cannot be turned on while one is (PowerManagerService refuses low power mode while
 // powered). The fixed mode wins over both while it is on.
 //
+// While a launched program starts (its process is there, its first frame is not, kStartBoostMs at most)
+// the everyday mode "stock" runs perf-max: a start is seconds of work on one core after another, which
+// schedutil answers late. "powersave", Battery Saver and the fixed mode are kept as they are
+// (CU-ARCD-JOEY64-4).
+//
 // The action in force is published as sys.thimsy.perf.action, the mode as sys.thimsy.perf.mode and
 // the fixed mode as sys.thimsy.perf.fixed. The boot keeps the hook's "boot" clocks until the first
 // frame; then D05family runs the hook's "deferred" action, which runs the published action (the
@@ -44,17 +49,22 @@ constexpr const char* kFixedKey = "sys.thimsy.perf.fixed";      // "1" while the
 constexpr const char* kSaverKey = "persist.thimsy.power.saver"; // Battery Saver ("1" on)
 // The user's mode as Nano keeps it on both builds; the mode a fresh boot starts from.
 constexpr const char* kUserModeKey = "persist.gammaos.performance_mode";
+constexpr const char* kGamePidKey = "sys.thimsy.game.pid";      // Launch: the program's process
+constexpr const char* kGameDrawnKey = "sys.thimsy.game.drawn";  // the stage: set at its first frame
+// A program whose first frame nobody reports gets the full clocks no longer than this.
+constexpr Ms kStartBoostMs = 30000;
 
 struct State {
     std::string mode = "stock";
     bool fixed = false;
     bool saver = false;
+    bool starting = false;   // a program was started and has not drawn yet
 };
 
 // stock, max or powersave (Android's setclock_<mode>.sh names).
 bool validMode(const std::string& mode);
 // The hook action for a state: fixedperf-on while fixed, else perf-powersave while the saver is on,
-// else perf-<mode>.
+// else perf-<mode>, with perf-max for stock while a program starts.
 std::string actionFor(const State& s);
 // The actions a hook lists on its "# thimsy-hook-actions:" header line (linux/docs/init.md), in
 // its first 64 lines; empty when it has none.

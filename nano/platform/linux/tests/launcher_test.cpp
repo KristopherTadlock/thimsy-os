@@ -1191,7 +1191,7 @@ TEST(LauncherPlan, ARetroArchLaunchIsNeverTurnedByAnythingElse) {
         EXPECT_EQ(json.find("\"rotation_mode\": \"hook\""), std::string::npos) << json;
         // The one turn: RetroArch's own.
         EXPECT_NE(nanolinux::launcher::retroarchAppend(plan, facts, "/run/thimsy/autoconfig")
-                          .find("video_rotation = \"1\""),
+                          .find("video_rotation = \"3\""),
                   std::string::npos);
     }
 }
@@ -1294,6 +1294,35 @@ TEST(LauncherPlan, AConfigRotationWritesTheEmulatorsOwnSetting) {
     EXPECT_TRUE(sdl.rotationFile.empty());
     EXPECT_EQ(sdl.env, (std::vector<EnvVar>{{"HOME", "/storage"}}));
     EXPECT_FALSE(nanolinux::launcher::applyRotationSettings(sdl, 270, lock, &err));
+}
+
+// CU-APPS-TURN-5: the image's own ScummVM definition. Thimsy's SDL turns the window (no THIMSY_SDL_ROTATE=0),
+// and a turn an earlier image left in scummvm.ini is taken out at every launch, so nothing turns it twice.
+TEST(LauncherPlan, ScummvmIsTurnedBySdlAloneAndItsOwnTurnIsTakenOut) {
+    compat_test::ScratchDir d;
+    ASSERT_FALSE(d.path().empty());
+    const std::string home = d / "scummvm";
+    ASSERT_EQ(0, mkdir(home.c_str(), 0755));
+    std::string def = compat_test::readFile(THIMSY_EMULATORS_DIR "/scummvm.json");
+    ASSERT_FALSE(def.empty());
+    const std::string real = "/storage/.config/scummvm";
+    for (size_t at; (at = def.find(real)) != std::string::npos;) def.replace(at, real.size(), home);
+    const std::vector<emudefs::Definition> defs = {parseDef(def)};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.scummvm.scummvm", ""), defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.rotationMode, "sdl");
+    for (const EnvVar& e : plan.env) EXPECT_NE(e.first, "THIMSY_SDL_ROTATE");
+    for (int rotation : {270, 0, 90, 180}) {
+        FILE* f = fopen((home + "/scummvm.ini").c_str(), "w");
+        ASSERT_TRUE(f != nullptr);
+        fputs("[scummvm]\ngfx_mode=opengl\nrotation_mode=90\n", f);
+        fclose(f);
+        ASSERT_TRUE(nanolinux::launcher::applyRotationSettings(plan, rotation, d / "provision.lock", &err)) << err;
+        EXPECT_EQ(compat_test::readFile(home + "/scummvm.ini"), "[scummvm]\ngfx_mode=opengl\nrotation_mode = 0\n")
+                << rotation;
+    }
 }
 
 // A port: bash on its script, in the script's folder; a close by key goes to the stage as sigterm
@@ -1572,14 +1601,14 @@ TEST_F(LauncherTest, DualScreenFactsFollowTheMainScreen) {
     EXPECT_FALSE(f.dualMonitor);
     EXPECT_EQ(f.output, "");
     EXPECT_FALSE(nanolinux::launcher::onMonitor(f));
-    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 270);
     // The two keys are two modules' and can disagree for a moment: a connector with no Dual Screen
     // arranged, or with the panel as the main screen, is not the game's monitor.
     property_set("sys.thimsy.display.output", "HDMI-A-1");
     EXPECT_FALSE(nanolinux::launcher::onMonitor(nanolinux::launcher::gameFactsNow()));
     property_set("sys.gammaos.display.main_now", "");
     EXPECT_FALSE(nanolinux::launcher::onMonitor(nanolinux::launcher::gameFactsNow()));
-    EXPECT_EQ(nanolinux::launcher::launchRotation(nanolinux::launcher::gameFactsNow()), 90);
+    EXPECT_EQ(nanolinux::launcher::launchRotation(nanolinux::launcher::gameFactsNow()), 270);
     // Docked stays docked, whatever the Dual Screen key holds.
     property_set("sys.thimsy.display.docked", "1");
     f = nanolinux::launcher::gameFactsNow();
@@ -1608,13 +1637,13 @@ TEST_F(LauncherTest, ALaunchDuringAMainScreenTrialIsTheMonitors) {
     f = nanolinux::launcher::gameFactsNow();
     EXPECT_FALSE(f.dualMonitor);
     EXPECT_EQ(f.output, "");
-    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 270);
     // A trial with no second screen named is no monitor to launch on.
     property_set("persist.gammaos.display.main", "");
     property_set("sys.thimsy.display.second", "");
     f = nanolinux::launcher::gameFactsNow();
     EXPECT_FALSE(f.dualMonitor);
-    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 270);
 }
 
 // SDL's list starts with the players' devices, player 1 first, whatever their event numbers (OA-86): Flycast
@@ -1677,11 +1706,11 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     EXPECT_TRUE(has("video_driver = \"gl\""));
     EXPECT_TRUE(has("video_rotation = \"0\""));
     usersOwn();
-    facts.panelRotation = 270;
-    EXPECT_TRUE(has("video_rotation = \"3\""));
+    facts.panelRotation = 270;   // clockwise in device.json; video_rotation turns the other way (PanelTurn.h)
+    EXPECT_TRUE(has("video_rotation = \"1\""));
     usersOwn();
     facts.panelRotation = 90;
-    EXPECT_TRUE(has("video_rotation = \"1\""));
+    EXPECT_TRUE(has("video_rotation = \"3\""));
     usersOwn();
     facts.panelRotation = 180;
     EXPECT_TRUE(has("video_rotation = \"2\""));
@@ -1696,8 +1725,8 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     usersOwn();
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 0);
     facts.output.clear();   // docked with no connector named: the panel
-    EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 90);
-    EXPECT_TRUE(has("video_rotation = \"1\""));
+    EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 270);
+    EXPECT_TRUE(has("video_rotation = \"3\""));
     usersOwn();
     facts.docked = false;
     facts.panelRotation = -90;   // not a quarter turn the launcher knows: none
@@ -1714,7 +1743,7 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 0);
     facts.dualMonitor = false;
     facts.output.clear();
-    EXPECT_TRUE(has("video_rotation = \"1\""));
+    EXPECT_TRUE(has("video_rotation = \"3\""));
     usersOwn();
 }
 
@@ -2164,7 +2193,7 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     EXPECT_EQ(env->find("ALSA_CARD"), nullptr);
     EXPECT_EQ(env->find("THIMSY_OUTPUT"), nullptr);
     EXPECT_EQ(v.find("output"), nullptr);   // the stage's default connector
-    EXPECT_EQ(v.getInt("rotation", -1), 270);
+    EXPECT_EQ(v.getInt("rotation", -1), 90);   // counter-clockwise for programs (PanelTurn.h)
     EXPECT_EQ(v.getString("hook"), "preload");
     EXPECT_EQ(v.getString("display"), "kms");
     EXPECT_EQ(v.getString("rom"), rom);
@@ -2204,7 +2233,7 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     ASSERT_TRUE(android::njson::parse(
             nanolinux::launcher::launchJson(plan, facts, nanolinux::launcher::gameVariables(facts)), &v));
     EXPECT_EQ(v.find("output"), nullptr);
-    EXPECT_EQ(v.getInt("rotation", -1), 270);
+    EXPECT_EQ(v.getInt("rotation", -1), 90);   // counter-clockwise for programs (PanelTurn.h)
     EXPECT_EQ(v.find("env")->find("THIMSY_OUTPUT"), nullptr);
     facts.docked = true;   // the RetroArch launch below is the docked one, as before
     facts.output = "HDMI-A-1";
@@ -3002,8 +3031,8 @@ TEST_F(LauncherTest, OrientTokenTurnsTheLaunch) {
     GameFacts f;
     f.panelRotation = 90;
     const struct { const char* token; int deg; } cases[] = {
-        {"", 90}, {"landscape", 90}, {"none", 90}, {"auto", 90},
-        {"rev_landscape", 270}, {"portrait", 0}, {"rev_portrait", 180},
+        {"", 270}, {"landscape", 270}, {"none", 270}, {"auto", 270},
+        {"rev_landscape", 90}, {"portrait", 0}, {"rev_portrait", 180},
     };
     for (const auto& c : cases) {
         f.orientToken = c.token;
@@ -3017,7 +3046,7 @@ TEST_F(LauncherTest, OrientTokenTurnsTheLaunch) {
     f.accelTurn = 270;
     EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);
     f.accelTurn = 0;
-    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 270);
     f.orientToken = "portrait";
     f.accelTurn = 90;   // only Auto reads it
     EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);

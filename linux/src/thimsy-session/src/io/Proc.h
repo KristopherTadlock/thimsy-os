@@ -56,6 +56,11 @@ bool alive(pid_t pid);
 // The last line with text in it of a log a child wrote (its end is read, 4 KiB at most), cut to 300
 // characters and without control characters; "" when there is none.
 std::string lastLogLine(const std::string& path);
+// A log's length now, 0 without one; and what was written to it since it had that length, the last max
+// bytes of it at most (all of it when the log is shorter now: it was started anew). Neither follows a
+// link nor waits on a FIFO: the log may be in nano's own folder.
+off_t logSize(const std::string& path);
+std::string logSince(const std::string& path, off_t from, size_t max);
 // A pid read from a file ("123\n"); 0 when missing or malformed.
 pid_t readPidFile(const std::string& path);
 // /proc/<pid>/cmdline with NULs as spaces; empty if gone.

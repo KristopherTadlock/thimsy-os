@@ -818,6 +818,17 @@ std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn) {
     return connectorName(conn.connector_type, conn.connector_type_id);
 }
 
+bool leavePicture(int drmFd, uint32_t crtcId, IoctlFn ioctlFn) {
+    if (drmFd < 0 || crtcId == 0 || ioctlFn == nullptr) return false;
+    struct drm_mode_crtc crtc;
+    memset(&crtc, 0, sizeof(crtc));
+    crtc.crtc_id = crtcId;
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETCRTC, &crtc) != 0 || crtc.fb_id == 0) return false;
+    // struct drm_mode_closefb and its ioctl, which libdrm has from 2.4.117.
+    struct { uint32_t fb_id, pad; } close = {crtc.fb_id, 0};
+    return ioctlFn(drmFd, DRM_IOWR(0xD0, close), &close) == 0;
+}
+
 std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, bool onOutput,
                                IoctlFn ioctlFn) {
     if (onOutput || panelsLit < 2) return "";
