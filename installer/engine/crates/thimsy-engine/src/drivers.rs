@@ -1170,7 +1170,7 @@ impl Process {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 impl Drop for Process {
     fn drop(&mut self) {
         // SAFETY: the handle is open and closed once, here.
