@@ -1518,10 +1518,32 @@ TEST(LauncherEnvironment, TheGamesVariables) {
     for (const EnvVar& e : v) EXPECT_NE(e.first, "ALSA_CARD");
     facts.docked = false;
     facts.locale = "id-ID";
-    EXPECT_EQ(nanolinux::launcher::gameVariables(facts).size(), 4u);   // no language, no output
+    EXPECT_EQ(nanolinux::launcher::gameVariables(facts).size(), 4u);   // no language, no output, no stick count
     // Later values win, in first-seen order.
     EXPECT_EQ(nanolinux::launcher::mergeVariables({{"HOME", "/storage"}, {"LANG", "C"}}, {{"LANG", "fr_FR.UTF-8"}}),
               (std::vector<EnvVar>{{"HOME", "/storage"}, {"LANG", "fr_FR.UTF-8"}}));
+}
+
+// How many sticks the handheld has, told to every program: ScummVM's D-pad moves its pointer with 0
+// (gpl/patches/scummvm 0001), and PortMaster picks its ports' files by it. Not known: nothing is said.
+TEST_F(LauncherTest, TheStickCountReachesTheProgram) {
+    const auto said = []() {
+        std::string out;
+        for (const EnvVar& e : nanolinux::launcher::gameVariables(nanolinux::launcher::gameFactsNow()))
+            if (e.first == "THIMSY_PAD_STICKS") out += "=" + e.second;
+        return out;
+    };
+    EXPECT_EQ(said(), "");
+    // An ro.* key is set once: a fresh store for each value.
+    const auto saidWith = [&said](const char* value) -> std::string {
+        compat_test::ScratchDir store;
+        std::string err;
+        if (!nanocompat::init(compat_test::storeOptions(store, false), &err)) return err;
+        if (property_set("ro.thimsy.device.sticks", value) != 0) return "not set";
+        return said();
+    };
+    for (const char* n : {"0", "1", "2"}) EXPECT_EQ(saidWith(n), std::string("=") + n);
+    for (const char* bad : {"3", "-1", "none"}) EXPECT_EQ(saidWith(bad), "") << bad;
 }
 
 // The facts come from the store: the docked keys (DISP-OUT), the panel's rotation, padd's players.

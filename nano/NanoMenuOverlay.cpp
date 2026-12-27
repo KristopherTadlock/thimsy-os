@@ -905,7 +905,9 @@ bool NanoMenu::pointerPresent() const {
         // gammapad's own uinput devices (phys "gammapad-..."): its Thimsy Virtual Mouse is made the first
         // time a browser is in front and stays; nothing moves it while a menu is up, so it is no mouse.
         char phys[64] = {0};
-        if (ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0 && strncmp(phys, "gammapad-", 9) == 0) continue;
+        // thimsy-padd's (phys "thimsy-padd/..."), made for Mouse Mode and the browser on Linux, the same.
+        if (ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0 &&
+            (strncmp(phys, "gammapad-", 9) == 0 || strncmp(phys, "thimsy-padd/", 12) == 0)) continue;
         unsigned long rel[(REL_CNT + kBits - 1) / kBits] = {};
         unsigned long key[(KEY_CNT + kBits - 1) / kBits] = {};
         if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) < 0 || ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) < 0)

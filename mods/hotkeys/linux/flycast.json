@@ -3,6 +3,7 @@
   "definitions": [
     "flycast"
   ],
+  "menu_row": true,
   "actions": {
     "menu": {
       "driver": "key",

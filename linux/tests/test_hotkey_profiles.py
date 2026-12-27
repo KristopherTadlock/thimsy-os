@@ -100,7 +100,8 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual([r["file"] for r in rules],
                          ["/storage/.config/ppsspp/PSP/SYSTEM/controls.ini",
                           "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini",
-                          "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"])
+                          "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini",
+                          "/storage/.config/ppsspp/PSP/SYSTEM/controls.ini"])
         self.assertNotIn("template", rules[0])   # PPSSPP's own defaults until it writes the file
         shader = rules[1]
         self.assertEqual(shader["format"], "ini")
@@ -116,6 +117,31 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual(len(android), 1)
         self.assertEqual({k: v for k, v in android[0].items() if k != "file"},
                          {k: v for k, v in shader.items() if k != "file"})
+
+    def test_ppsspp_shoulders_are_the_ones_sdl_sends(self):
+        # CU-ARCD-PAD-MENUS-3: PPSSPP's default map had the PSP's L and R on button codes its SDL build
+        # never sends. gpl/patches/ppsspp 0001 corrects the default; a controls.ini PPSSPP saved with the
+        # old one (it writes every key) is corrected once, and only where it still says exactly that.
+        patch, = (LINUX / "gpl/patches/ppsspp").glob("0001-*.patch")
+        text = patch.read_text(encoding="utf-8")
+        codes = {"NKCODE_BUTTON_5": "192", "NKCODE_BUTTON_6": "193",       # Common/Input/KeyCodes.h
+                 "NKCODE_BUTTON_7": "194", "NKCODE_BUTTON_8": "195"}
+        rule, = [r for r in self.profiles["ppsspp.json"]["provision"] if r["mode"] == "onceIfDefault"]
+        self.assertEqual((rule["format"], rule["section"]), ("ini", "ControlMapping"))
+        self.assertIs(rule["always"], True)
+        self.assertIs(rule["onlyDefaults"], True)   # a cleared L, or a file without the section, is left alone
+        self.assertNotIn("template", rule)   # a new install gets the corrected default itself
+        self.assertEqual(sorted(rule["values"]), ["L", "R"])
+        for key, name, keyboard in (("L", "CTRL_LTRIGGER", "1-45"), ("R", "CTRL_RTRIGGER", "1-51")):
+            was, = re.findall(r"^-\t\{%s +, (\w+)\},$" % name, text, re.M)
+            now, = re.findall(r"^\+\t\{%s +, (\w+)\},$" % name, text, re.M)
+            self.assertEqual(rule["defaults"][key], ["%s,10-%s" % (keyboard, codes[was])])
+            self.assertEqual(rule["values"][key], "%s,10-%s" % (keyboard, codes[now]))
+        # By position, as Nano's Button Map reads the same codes: 192 is the right shoulder.
+        self.assertTrue(rule["values"]["L"].endswith("-193") and rule["values"]["R"].endswith("-192"))
+        reader = (REPO / "nano/NanoButtonMapReaders.cpp").read_text(encoding="utf-8")
+        self.assertIn("case 192: return sdlInputs(Sdl::RShoulder);", reader)
+        self.assertIn("case 193: return sdlInputs(Sdl::LShoulder);", reader)
 
     def test_ppsspp_does_not_offer_a_download(self):
         # CU-IMAGE-APPS-4: with a version string PPSSPP looks for a newer one, and its banner's
@@ -333,9 +359,10 @@ class ShippedProfiles(unittest.TestCase):
     def test_the_other_emulators_have_no_player_rules(self):
         """PPSSPP, ScummVM and SeedlessDS play with player 1 alone (thimsy-padd's limits), and YabaSanshiro 2's
         frontend reads each player's number from the device."""
-        for name in ("ppsspp.json", "scummvm.json", "seedlessds.json", "yabasanshiro2.json",
-                     "fallback.json"):
+        for name in ("scummvm.json", "seedlessds.json", "yabasanshiro2.json", "fallback.json"):
             self.assertEqual(self._player_rules(name), [], name)
+        for rule in self._player_rules("ppsspp.json"):   # its shoulders, not a player's device
+            self.assertEqual(sorted(rule["values"]), ["L", "R"])
 
     def test_no_shared_profile_has_menu_row(self):
         # Android's Quick Menu has no "<Emulator> Menu" row: Back opens an app's menu there. Only a
@@ -343,6 +370,55 @@ class ShippedProfiles(unittest.TestCase):
         for f in sorted(BASE.glob("*.json")):
             with self.subTest(profile=f.name):
                 self.assertNotIn("menu_row", json.loads(f.read_text(encoding="utf-8")))
+
+    def test_every_emulator_has_a_menu_row_or_a_reason(self):
+        """CU-ARCD-PAD-MENUS-2: every emulator definition in the image has a menu action with a Quick Menu
+        row, or a written reason why its program has no menu. A new one without either fails here."""
+        self.assertEqual(hp.without_menu(str(OVERLAY), str(DEFS)), [])
+        rows = {d for p in self.profiles.values() if p.get("menu_row") for d in p.get("definitions", [])}
+        reasons = {}
+        for f in OVERLAY.glob("*.json"):
+            reasons.update(json.loads(f.read_text(encoding="utf-8")).get("no_menu", {}))
+        self.assertEqual(rows & set(reasons), set())
+        self.assertEqual(rows, {"retroarch", "bsnes", "doublecherrygb", "gpsp", "mednafen-psx-hw",
+                                "mednafen-saturn", "swanstation", "ppsspp", "flycast", "scummvm", "joey64",
+                                "seedlessds"})
+        self.assertEqual(set(reasons), {"mupen64plus", "yabasanshiro2", "portmaster", "portmaster-gui", "cog"})
+        for name, p in self.profiles.items():
+            self.assertNotIn("no_menu", p, name)   # for readers and tests, not shipped
+
+    def test_the_row_finds_each_emulators_profile(self):
+        """nano/NanoQuickEmuMenu.h's rule on what the image ships: over a program Nano has its definition's
+        first package in front, or "emu:<id>" with none (NanoFocus.h). Each with a row must reach the
+        profile that serves it."""
+        def profile_of(pkg):
+            named = [p for p in self.profiles.values() if "*" not in p.get("packages", [])]
+            if pkg.startswith("emu:"):
+                own = [p for p in named if p["id"] == pkg[4:]]
+                return (own + [p for p in named if pkg[4:] in p.get("definitions", [])] + [None])[0]
+            return ([p for p in named if pkg in p.get("packages", [])] + [None])[0]
+        for f in sorted(DEFS.glob("*.json")):
+            d = json.loads(f.read_text(encoding="utf-8"))
+            served, = [p for p in self.profiles.values() if d["id"] in p.get("definitions", [])]
+            with self.subTest(definition=d["id"]):
+                found = profile_of((d.get("packages") or ["emu:" + d["id"]])[0])
+                self.assertEqual(found, served if "*" not in served.get("packages", []) else None)
+
+    def test_the_menu_actions_are_the_emulators_own(self):
+        """The key that opens each program's menu, from its pinned source: RetroArch's command, PPSSPP's
+        Escape (VIRTKEY_PAUSE), Flycast's Tab (EMU_BTN_MENU), ScummVM's Ctrl+F5 (the global menu), Joey64's
+        PauseMenu (Android's Back, mods/joey64/seed.sh) and SeedlessDS's Escape."""
+        key = lambda k, *mods: dict({"driver": "key", "key": k}, **({"mods": list(mods)} if mods else {}))
+        want = {"retroarch": {"driver": "retroarch_cmd", "command": "MENU_TOGGLE"}, "ppsspp": key("ESCAPE"),
+                "flycast": key("TAB"), "scummvm": key("F5", "CTRL"), "joey64": key("BACK"),
+                "seedlessds": key("ESCAPE")}
+        self.assertEqual({p["id"]: p["actions"]["menu"] for p in self.profiles.values() if p.get("menu_row")}, want)
+        # Each key is one thimsy-padd can press (a name it does not know makes the action do nothing).
+        router = (LINUX / "src/thimsy-padd/src/core/HotkeyRouter.cpp").read_text(encoding="utf-8")
+        for a in want.values():
+            for name in [a["key"]] if "key" in a else []:
+                self.assertIn('{"%s", KEY_' % name, router)
+        self.assertIn('"PauseMenu": 4', (REPO / "mods/joey64/seed.sh").read_text(encoding="utf-8"))
 
     def test_every_menu_row_has_a_menu_action(self):
         for name, p in self.profiles.items():
@@ -525,6 +601,33 @@ class MergeRules(unittest.TestCase):
                 with self.assertRaisesRegex(hp.Error, "menu_row"):
                     hp.build(str(self.base), str(self.linux))
 
+    # "no_menu": the reason a definition has no row, checked and left out of the image.
+    def test_no_menu_is_checked_and_left_out(self):
+        _write(self.linux, "emu.json", {"id": "emu", "definitions": ["emu"], "no_menu": {"emu": "it draws none"}})
+        self.assertNotIn("no_menu", hp.build(str(self.base), str(self.linux))["emu.json"])
+        for bad in ("it draws none", ["emu"], {"emu": ""}, {"emu": 1}, {"other": "it draws none"}):
+            with self.subTest(bad=bad):
+                _write(self.linux, "emu.json", {"id": "emu", "definitions": ["emu"], "no_menu": bad})
+                with self.assertRaisesRegex(hp.Error, "no_menu"):
+                    hp.build(str(self.base), str(self.linux))
+        _write(self.linux, "emu.json", {"id": "emu", "definitions": ["emu"], "no_menu": {"emu": "none"},
+                                        "menu_row": True, "actions": {"menu": {"driver": "key", "key": "TAB"}}})
+        with self.assertRaisesRegex(hp.Error, "together"):
+            hp.build(str(self.base), str(self.linux))
+
+    def test_a_definition_with_neither_is_named(self):
+        emus = Path(self.tmp.name) / "defs"
+        emus.mkdir()
+        for d in ("emu", "core", "bare"):
+            _write(emus, d + ".json", {"id": d})
+        _write(self.linux, "emu.json", {"id": "emu", "definitions": ["emu"], "menu_row": True,
+                                        "actions": {"menu": {"driver": "key", "key": "TAB"}}})
+        self.assertEqual(hp.without_menu(str(self.linux), str(emus)), ["bare", "core"])
+        _write(self.linux, "emu.json", {"id": "emu", "definitions": ["emu", "core"], "no_menu": {"core": "none"}})
+        self.assertEqual(hp.without_menu(str(self.linux), str(emus)), ["bare", "emu"])
+        args = ["--base", str(self.base), "--linux", str(self.linux), "--emulators", str(emus)]
+        self.assertEqual(hp.main(args + ["--check"]), 1)
+
     def test_menu_row_in_a_shared_profile_is_refused(self):
         _write(self.base, "emu.json", {"id": "emu", "name": "Emu", "packages": ["com.emu"], "menu_row": True,
                                        "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})
@@ -599,7 +702,8 @@ class Standalones(unittest.TestCase):
         self.assertEqual(a["load_state"], {"driver": "key", "key": "F4"})
         self.assertEqual(a["fast_forward"], {"driver": "key_toggle", "key": "F6"})
         self.assertEqual(a["quit"], {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000})
-        self.assertNotIn("actions", json.loads((OVERLAY / "joey64.json").read_text(encoding="utf-8")))
+        # Linux adds its pause menu alone (CU-ARCD-PAD-MENUS-2); Android's Back opens it there.
+        self.assertEqual(sorted(json.loads((OVERLAY / "joey64.json").read_text(encoding="utf-8"))["actions"]), ["menu"])
         self.assertNotIn("Setup", p["note"])   # Linux's first start seeds the keys, not Android's setup
 
 

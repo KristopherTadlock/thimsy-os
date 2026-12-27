@@ -1424,6 +1424,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Pois: Nano ohittaa kosketusnäytön ja ottaa vastaan vain ohjaimen (ja hiiren) syötteen. Pelit ja sovellukset saavat silti kosketuksen.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Pois uudelleenkäynnistykseen asti: %2$s menee peleille. Pikanäppäimet, pito poistumiseen, selainohjaimet ja hiiritila lakkaavat. %1$s avaa tämän valikon.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Pois uudelleenkäynnistykseen asti: selainohjaimet ja hiiritila lakkaavat. %s avaa tämän valikon.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "D-Pad tai sauva liikuttaa hiiren osoitinta ohjelmissa, jotka tarvitsevat sitä. Select + R1 pidettynä 2 sekuntia kytkee sen myös päälle tai pois.",
  "Games get %s": "Peleille: %s",
  "On": "Päällä",
  "On Slide Down": "Liu'ussa alas",

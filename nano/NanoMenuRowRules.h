@@ -35,6 +35,7 @@ struct RowCaps {
     bool webBrowser = true;      // nanoplat::Cap::WebBrowser
     bool appOrientation = true;  // nanoplat::Cap::AppOrientation
     bool slideSwitch = true;     // nanoplat::Cap::SlideSwitch
+    bool mouseMode = true;       // nanoplat::Cap::MouseMode
 };
 
 // The platform's answers for these rows, from anything with has(Cap): nanoplat::Platform (the menu's
@@ -48,6 +49,7 @@ inline RowCaps rowCapsFrom(const Caps& caps) {
     r.webBrowser = caps.has(Cap::WebBrowser);
     r.appOrientation = caps.has(Cap::AppOrientation);
     r.slideSwitch = caps.has(Cap::SlideSwitch);
+    r.mouseMode = caps.has(Cap::MouseMode);
     return r;
 }
 
@@ -85,6 +87,13 @@ inline bool backgroundKept(bool listed, const RowCaps& caps) { return listed && 
 // a real package (appBehind = the package is not empty), with Cap::AppOrientation.
 inline bool appOrientationRowShown(bool appBehind, const RowCaps& caps) {
     return appBehind && caps.appOrientation;
+}
+
+// Quick Menu > Controller's Mouse Mode row (CU-ARCD-PAD-MENUS-5): over an app or game, where something
+// answers the switch (Cap::MouseMode) and the platform offers it here (nanoseam::mouseModeRowOffered:
+// Linux, but not over its browser, which has a cursor of its own).
+inline bool mouseModeRowShown(bool appBehind, bool offered, const RowCaps& caps) {
+    return appBehind && offered && caps.mouseMode;
 }
 
 // Settings' Slide Behaviour submenu: the build does not say the device has no slide

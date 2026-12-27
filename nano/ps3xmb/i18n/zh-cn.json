@@ -2430,6 +2430,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "关闭：Nano忽略触摸屏，仅接受控制器(和鼠标)输入。游戏和应用仍可使用触摸。",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "关闭至重启：游戏获得 %2$s。快捷键、按住退出、浏览器控制和鼠标模式停止。%1$s 键打开此菜单。",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "关闭至重启：浏览器控制和鼠标模式停止。%s 键打开此菜单。",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "十字键或摇杆可移动鼠标指针，适用于需要鼠标的程序。按住 Select + R1 2 秒也可开启或关闭。",
  "Games get %s": "游戏获得 %s",
  "On Slide Down": "向下滑动时",
  "On Slide Up": "向上滑动时",

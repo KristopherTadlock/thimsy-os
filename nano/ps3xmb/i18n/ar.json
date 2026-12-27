@@ -2432,6 +2432,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "إيقاف: يتجاهل Nano شاشة اللمس ويقبل إدخال جهاز التحكم (والماوس) فقط. تظل الألعاب والتطبيقات تستقبل اللمس.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "إيقاف حتى إعادة التشغيل: تحصل الألعاب على %2$s. تتوقف الاختصارات والضغط المطول للخروج وتحكم المتصفح ووضع الماوس. يفتح %1$s هذه القائمة.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "إيقاف حتى إعادة التشغيل: يتوقف تحكم المتصفح ووضع الماوس. يفتح %s هذه القائمة.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "يحرك D-Pad أو العصا مؤشر الماوس للبرامج التي تحتاج إليه. الضغط المطول على Select + R1 لمدة ثانيتين يشغله أو يوقفه أيضًا.",
  "Games get %s": "الألعاب تحصل على %s",
  "On Slide Down": "عند الانزلاق لأسفل",
  "On Slide Up": "عند الانزلاق لأعلى",

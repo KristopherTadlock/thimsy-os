@@ -2430,6 +2430,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "끄기: Nano가 터치스크린을 무시하고 컨트롤러(및 마우스) 입력만 받습니다. 게임과 앱에는 터치가 계속 전달됩니다.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "다시 시작할 때까지 끄기: 게임이 %2$s 버튼을 받습니다. 단축키, 길게 눌러 종료, 브라우저 조작, 마우스 모드가 멈춥니다. %1$s 버튼으로 이 메뉴를 엽니다.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "다시 시작할 때까지 끄기: 브라우저 조작과 마우스 모드가 멈춥니다. %s 버튼으로 이 메뉴를 엽니다.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "마우스가 필요한 프로그램에서 D-Pad나 스틱으로 포인터를 움직입니다. Select + R1을 2초 동안 눌러도 켜거나 끌 수 있습니다.",
  "Games get %s": "게임이 %s 버튼을 받음",
  "On Slide Down": "슬라이드를 내렸을 때",
  "On Slide Up": "슬라이드를 올렸을 때",

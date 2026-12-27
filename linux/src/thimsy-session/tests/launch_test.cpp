@@ -2644,6 +2644,28 @@ TEST_F(KeepRunningTest, TheBrowsersCursorModeIsSaidInABanner) {
     services.endChild(a.stage, SIGTERM);
 }
 
+// Mouse Mode turned on or off over any game or app: a notice, which Nano words in the user's language.
+TEST_F(KeepRunningTest, MouseModeIsSaidInANotice) {
+    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppLaunch);
+    startKeep();
+    EXPECT_EQ(send("mouse-mode:on"), "error:no game or app runs");
+    const Run a = run("1");
+    EXPECT_EQ(send("mouse-mode:on"), "ok");
+    const std::string toast = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    json::Value v;
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["kind"].asString(), "notice");
+    EXPECT_EQ(v["key"].asString(), "mouse_mode");
+    EXPECT_EQ(v["arg"].asString(), "on");
+    EXPECT_EQ(send("mouse-mode:off"), "ok");
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["arg"].asString(), "off");
+    EXPECT_EQ(send("mouse-mode"), "error:mouse-mode takes on or off");
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    services.endChild(a.stage, SIGTERM);
+}
+
 // A page that follows a kept game (next:park), with the browser parked: the same rule.
 TEST_F(KeepRunningTest, APageThatFollowsAGameReplacesTheParkedBrowserToo) {
     const std::string launchJson = services.root() + "/run/thimsy/launch.json";

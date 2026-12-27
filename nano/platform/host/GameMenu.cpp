@@ -26,6 +26,8 @@ namespace nanoseam {
 
 bool gameMenuActionPresent() { return true; }
 
+bool mouseModeRowOffered() { return true; }
+
 bool runGameMenuAction() {
     nanohost::recordSys("game-menu menu");
     return true;

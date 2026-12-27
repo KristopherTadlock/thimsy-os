@@ -37,6 +37,15 @@ case "${DISPLAY_WIDTH:-}x${DISPLAY_HEIGHT:-}" in
 	;;
 esac
 
+# How many analog sticks the handheld has, for the .gptk.<n> file a port takes
+# and the ports a device cannot play. device_info.txt knows the handhelds
+# PortMaster lists and says 2 for any other; device.json knows this one, and the
+# launch says so in THIMSY_PAD_STICKS (nano/platform/linux/Launcher.h). Without
+# it, or with anything else in it, device_info.txt's own answer stands.
+case "${THIMSY_PAD_STICKS:-}" in
+[0-2]) export ANALOG_STICKS="$THIMSY_PAD_STICKS" ;;
+esac
+
 # Called by a port just before it runs its program. Thimsy has no compositor
 # and no fullscreen helper to run (ROCKNIX's sway one has no counterpart
 # here), so this only closes PortMaster's message/dialog, as funcs.txt's

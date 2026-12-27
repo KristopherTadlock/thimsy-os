@@ -237,6 +237,7 @@ struct GameFacts {
     // .output names a connector): never docked, but the game takes Nano's place on that monitor
     // (the session leases it the main screen, core/DualScreen.h), so it is launched as a docked one is.
     bool dualMonitor = false;
+    int sticks = -1;             // the handheld's analog sticks (ro.thimsy.device.sticks); -1 not known
     std::string output;          // that connector ("HDMI-A-1") while docked or dualMonitor, else ""
     int panelRotation = 0;       // device.json's panel.rotation (ro.thimsy.device.panel.rotation)
     std::vector<std::string> players;   // sys.thimsy.padd.player.1 to .kPlayers, "" where unset
@@ -281,6 +282,11 @@ std::string posixLocale(const std::string& androidLocale);
 //   SDL_GAMECONTROLLERCONFIG_FILE=<sdlMappings>   the players' mappings, which thimsy-padd writes;
 //   SDL_JOYSTICK_DEVICE=<nodes>               the players' devices that stand now, player 1 first
 //                                             (sdlDeviceOrder); left out when padd publishes none;
+//   THIMSY_PAD_STICKS=<0, 1 or 2>             how many analog sticks the handheld has (device.json's
+//                                             pad.sticks), for a program whose own defaults need one:
+//                                             with 0 ScummVM's D-pad moves its pointer (its patch 0001)
+//                                             and PortMaster's ports take their files for no stick
+//                                             (mod_Thimsy.txt); left out when not known;
 //   LANG, LANGUAGE, LC_MESSAGES               System Language (posixLocale; S-17); left out when it
 //                                             has no image locale;
 //   THIMSY_OUTPUT=<connector>                 on a monitor (onMonitor: docked, or Dual Screen's main

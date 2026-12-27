@@ -367,6 +367,38 @@ TEST(ProvisionFilePlayers, OnceIfDefaultKeepsTheUsersValue) {
     EXPECT_EQ("b = \"5\"\n", slurp(cfg));
 }
 
+// "onlyDefaults" (PPSSPP's L and R, CU-ARCD-PAD-MENUS-3): the wrong default is corrected and nothing else. A key
+// the user cleared stays cleared, and a missing key or section is left for PPSSPP, which reads a
+// [ControlMapping] without a button as that button unbound.
+TEST(ProvisionFilePlayers, OnlyDefaultsLeavesWhatIsMissingOrCleared) {
+    nanotest::TempDir dir("provision");
+    const njson::Value r = rule(R"({"format": "ini", "section": "ControlMapping", "mode": "onceIfDefault",
+        "onlyDefaults": true, "defaults": {"L": ["1-45,10-194"], "R": ["1-51,10-195"]},
+        "values": {"L": "1-45,10-193", "R": "1-51,10-192"}})");
+    const struct { const char* name; const char* before; const char* after; size_t recorded; } cases[] = {
+        {"both", "[ControlMapping]\nL = 1-45,10-194\nR = 1-51,10-195\n", "[ControlMapping]\nL = 1-45,10-193\nR = 1-51,10-192\n", 2},
+        {"right", "[ControlMapping]\nL = 1-45,10-193\nR = 1-51,10-192\n", nullptr, 2},
+        {"own", "[ControlMapping]\nL = 10-100\nR = 1-51,10-195\n", "[ControlMapping]\nL = 10-100\nR = 1-51,10-192\n", 2},
+        {"cleared", "[ControlMapping]\nL = \nR = 1-51,10-192\n", nullptr, 2},
+        {"missing", "[ControlMapping]\nUp = 1-19\nR = 1-51,10-192\n", nullptr, 1},
+        {"nosection", "[Other]\nx = 1\n", nullptr, 0},
+        {"empty", "", nullptr, 0},
+    };
+    for (const auto& c : cases) {
+        const std::string sc = dir / (std::string(c.name) + ".json"), ini = dir / (std::string(c.name) + ".ini");
+        spit(ini, c.before);
+        EXPECT_TRUE(prov::provisionFile(ini, r, withSidecar(sc))) << c.name;
+        EXPECT_EQ(c.after ? c.after : c.before, slurp(ini)) << c.name;
+        EXPECT_EQ(c.recorded, onceKeys(sc, ini).size()) << c.name;
+    }
+    // Any other mode or format with it is a profile bug and is refused whole.
+    const std::string file = R"({"file": "/storage/x.ini", "onlyDefaults": true, "values": {"L": "1"}, )";
+    const std::string defaults = R"("defaults": {"L": ["2"]}, )";
+    EXPECT_TRUE(prov::validRule(rule(file + defaults + R"("format": "ini", "mode": "onceIfDefault"})")));
+    EXPECT_FALSE(prov::validRule(rule(file + R"("format": "ini", "mode": "set"})")));
+    EXPECT_FALSE(prov::validRule(rule(file + defaults + R"("format": "retroarch_cfg", "mode": "onceIfDefault"})")));
+}
+
 // RetroArch ports an older Linux launcher reserved for one physical pad ("vid:pid name") go to the player's
 // device; a name the user wrote, and one that only looks like ids, stay; without the token so does the pad.
 TEST(ProvisionFilePlayers, APadByItsIdsIsAnOldDefault) {

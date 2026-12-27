@@ -175,6 +175,34 @@ TEST_F(PropTool, BootFunctionButtonFacts) {
     }
 }
 
+// How many sticks the handheld has: "0" is an answer, and a pad block that does not say writes nothing.
+TEST_F(PropTool, BootStickCount) {
+    const struct {
+        const char* pad;
+        const char* sticks;
+    } cases[] = {
+        {R"({"sticks": []})", "0"},   // the ARC-D, the ARC-S
+        {R"({"sticks": [{"name": "left"}]})", "1"},
+        {R"({"sticks": [{"name": "left"}, {"name": "right"}]})", "2"},
+        {R"({"face_buttons": 4})", ""},
+        {R"({"sticks": "none"})", ""},
+    };
+    int n = 0;
+    for (const auto& c : cases) {
+        ScratchDir d;
+        thimsy_test::spit(d / "device.json", std::string(R"({"id": "x", "pad": )") + c.pad + "}");
+        const std::vector<std::string> env2 = {
+            "THIMSY_PERSIST_FILE=" + (d / "persist.props"), "THIMSY_RUN_DIR=" + (d / "run"),
+            "THIMSY_DEVICE_JSON=" + (d / "device.json"),    "THIMSY_BUILD_PROPS=" + (d / "build.props"),
+            "THIMSY_INSTALL_JSON=" + (d / "install.json"),  "THIMSY_SERIAL_DT=" + (d / "dt-serial-number"),
+            "THIMSY_NVMEM_DIR=" + (d / "nvmem")};
+        thimsy_test::runTool({tool, "boot"}, env2);
+        EXPECT_EQ(thimsy_test::runTool({tool, "get", "ro.thimsy.device.sticks"}, env2).out,
+                  std::string(c.sticks) + "\n") << n;
+        ++n;
+    }
+}
+
 // S-16 and S-12 (CU-REG-BUILD): the kernel's release and the unit's serial, from the running
 // system. The device tree's serial-number comes first (NUL-terminated, as the kernel shows it).
 TEST_F(PropTool, BootWritesTheKernelAndTheDeviceTreeSerial) {

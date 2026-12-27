@@ -60,6 +60,7 @@
     "{file.content} is the game's target, the first line of its .scummvm file (NanoScummvmList.h).",
     "Rotation (W40-D2e): ScummVM turns its own picture, menus and GMM included, by scummvm.ini's rotation_mode (clockwise degrees, Common::RotationMode), written before each launch as 360 minus the launch's counter-clockwise rotation; Thimsy's SDL is told not to turn it again. A game's own rotation_mode in its section still wins (ScummVM's engine reads it).",
     "The settings file is Linux's live scummvm.ini (LIBRARY-FORMAT.md 4.19; OA-46 replaced OA-39's shared file); its savepath is pointed at the card's scummvm/saves/ by the per-device sync (PCFG-B).",
+    "On a handheld without sticks (THIMSY_PAD_STICKS=0, from device.json's pad.sticks) the D-pad moves the pointer by default and A clicks, in the launcher, its dialogs and the pointer games; games played with directions keep it (linux/gpl/patches/scummvm 0001, CU-ARCD-PAD-MENUS-1); a binding of the user's own is kept.",
     "The \"app\" entry starts ScummVM's launcher with no game, for its Applications entry (parity item 19, Q6)."
   ]
 }

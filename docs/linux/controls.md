@@ -240,6 +240,7 @@ A restart re-opens unlinked nodes through the private `mknod` path (`EvdevSource
 **The hot-plug window.** The image has devtmpfs and libudev-zero, and no udev daemon (`linux/configs/fragments/common.fragment`). So a node is in `/dev/input` from the moment the kernel adds it until padd unlinks it. A game that is running and watching for hot-plug may open it in that window.
 
 - The grab keeps every event from it. But the game may still count the dead node as a joystick, and that dead joystick can take a player slot.
+- Since CU-ARCD-PAD-MENUS-4 the session tells the running programs of new keyboards, mice and touch screens (`linux/docs/session.md`), never of a joystick, so this window is no wider for a program that asks libudev.
 - Guard 1: the window is one inotify wake of padd *(guess: a few ms)*.
 - Guard 2, if check C-2 shows games counting the node: padd lists the nodes it has hidden in `/run/thimsy/padd/hidden`, and a small libudev-zero patch skips them. This is the fallback DECISIONS already names for the built-in pad (Q4, line 673).
 

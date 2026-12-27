@@ -305,6 +305,18 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), ["godot=unset"])
 
+    def test_mod_thimsy_says_how_many_sticks_the_handheld_has(self) -> None:
+        """device_info.txt says 2 for a handheld PortMaster does not list; device.json's count, which
+        the launch gives as THIMSY_PAD_STICKS, replaces it. Not known, or not a count: its own stands."""
+        script = 'set -eu\nexport ANALOG_STICKS=2\n. "$1"\nenv | grep "^ANALOG_STICKS="\n'
+        for given, sticks in (("0", "0"), ("1", "1"), ("2", "2"), (None, "2"), ("", "2"), ("3", "2"), ("0 x", "2")):
+            env = {k: v for k, v in os.environ.items() if k not in ("THIMSY_PAD_STICKS", "PM_PIPE")}
+            if given is not None:
+                env["THIMSY_PAD_STICKS"] = given
+            r = subprocess.run([BASH, "-c", script, "bash", str(PKG / "mod_Thimsy.txt")], env=env,
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual((r.returncode, r.stdout), (0, "ANALOG_STICKS=%s\n" % sticks), (given, r.stderr))
+
     def test_the_package_ships_mod_thimsy_beside_the_scripts(self) -> None:
         mk = (PKG / "thimsy-portmaster.mk").read_text()
         self.assertIn("$(INSTALL) -D -m 0644 $(THIMSY_PORTMASTER_PKGDIR)/mod_Thimsy.txt", mk)

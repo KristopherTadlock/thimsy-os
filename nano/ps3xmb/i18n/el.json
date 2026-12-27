@@ -1424,6 +1424,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Ανενεργό: το Nano αγνοεί την οθόνη αφής και δέχεται μόνο είσοδο από χειριστήριο (και ποντίκι). Τα παιχνίδια και οι εφαρμογές εξακολουθούν να λαμβάνουν αφή.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Ανενεργό ως την επανεκκίνηση: τα παιχνίδια παίρνουν %2$s. Συντομεύσεις, κράτημα για έξοδο, περιήγηση, ποντίκι σταματούν. Το %1$s ανοίγει το μενού.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Ανενεργό ως την επανεκκίνηση: περιήγηση και ποντίκι σταματούν. Το %s ανοίγει το μενού.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "Το D-Pad ή ένας μοχλός κινεί δείκτη ποντικιού, για προγράμματα που τον χρειάζονται. Το Select + R1 για 2 δευτερόλεπτα το ανοίγει ή το κλείνει επίσης.",
  "Games get %s": "%s στα παιχνίδια",
  "On": "Ενεργό",
  "On Slide Down": "Στο σύρσιμο προς τα κάτω",

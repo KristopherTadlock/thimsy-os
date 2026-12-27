@@ -1,0 +1,55 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (2026-12-27) against RetroArch v1.22.2 with 0001-0009; docs/linux/DECISIONS.md CU-ARCD-PAD-MENUS-4
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] udev_input: a mouse that joins comes before the touch screens
+
+At its start RetroArch opens keyboards, mice, touchpads and then touch
+screens, and a port's Mouse Index (0 by default) is a place in that
+order. When a device joins or leaves it numbers them again in the order
+they arrived, so on a handheld with a touch screen a mouse that joins
+during a game is the second pointer, which nothing reads. Mouse Mode
+turned on in a game made such a mouse, and it did nothing.
+
+The touch screens are numbered last then too. The touch screen is the
+first pointer again when the mouse leaves.
+
+Upstream: not sent
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ input/drivers/udev_input.c | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/input/drivers/udev_input.c b/input/drivers/udev_input.c
+--- a/input/drivers/udev_input.c
++++ b/input/drivers/udev_input.c
+@@ -3402,6 +3402,8 @@
+    /* Add what devices we have now */
+    for (i = 0; i < (int)udev->num_devices; i++)
+    {
++      if (udev->devices[i]->type == UDEV_INPUT_TOUCHSCREEN)
++         continue; /* Thimsy: after the mice, below */
+       if (udev->devices[i]->type != UDEV_INPUT_KEYBOARD)
+       {
+          /* Pointers */
+@@ -3417,6 +3419,19 @@
+       }
+    }
+ 
++   /* Thimsy: the touch screens last, as udev_input_init() opens them. A
++    * mouse that joins later is then the first pointer too, not dead behind
++    * the handheld's own touch screen. */
++   for (i = 0; i < (int)udev->num_devices && mouse < MAX_USERS; i++)
++   {
++      if (udev->devices[i]->type == UDEV_INPUT_TOUCHSCREEN)
++      {
++         input_config_set_mouse_display_name(mouse, udev->devices[i]->ident);
++         udev->pointers[mouse]     = i;
++         mouse++;
++      }
++   }
++
+ end:
+    udev_device_unref(dev);
+ }
+-- 
+2.43.0

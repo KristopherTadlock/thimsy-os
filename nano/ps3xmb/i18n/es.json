@@ -2430,6 +2430,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Desactivado: Nano ignora la pantalla táctil y solo acepta entrada del mando (y del ratón). Los juegos y las apps siguen recibiendo el toque.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Desactivado hasta reiniciar: los juegos reciben %2$s. Se detienen atajos, mantener para salir, navegador y modo ratón. %1$s abre este menú.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Desactivado hasta reiniciar: se detienen el navegador y el modo ratón. %s abre este menú.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "La cruceta o un stick mueve un puntero de ratón, para programas que lo necesitan. Mantener Select + R1 durante 2 segundos también lo activa o desactiva.",
  "Games get %s": "%s para los juegos",
  "On Slide Down": "Al deslizar hacia abajo",
  "On Slide Up": "Al deslizar hacia arriba",

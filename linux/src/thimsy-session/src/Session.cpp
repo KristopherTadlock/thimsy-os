@@ -31,6 +31,7 @@
 #include "core/DeferredWatch.h"
 #include "core/GpuEnv.h"
 #include "core/InputNodes.h"
+#include "core/InputRepeater.h"
 #include "core/KeyMachine.h"
 #include "core/LaunchViews.h"
 #include "core/Module.h"
@@ -291,6 +292,9 @@ class Session : public Services {
     void delFd(int fd);
     // The evdev nodes (core/InputNodes.h): their owner and mode, and which of them this session reads.
     void updateInputNodes(bool settle);
+    // The uevent file of the input device above an event node ("/devices/.../input12/event7").
+    std::map<std::string, std::string> inputDeviceOf(const std::string& eventDevpath) const;
+    void tellPrograms(const std::string& msg);   // core/InputRepeater.h; "" sends nothing
     void readInputList();
     void registerEvdev();
     void adoptMounts();
@@ -355,6 +359,8 @@ class Session : public Services {
     RequestFilter reqFilter_;
     Evdev evdev_;
     std::unique_ptr<UeventSource> uevents_;
+    std::unique_ptr<UeventSink> udevSink_;   // null when it could not be opened
+    InputRepeater repeater_;
     // The device-node policy (core/NodePolicy.h): /etc/mdev.d's rules and the root's accounts.
     std::vector<NodeRule> nodeRules_;
     Accounts accounts_;
@@ -1014,8 +1020,21 @@ void Session::updateInputNodes(bool settle) {
             log("input " + n.event + " (" + n.input + ") is the port's own: Nano and the session do not read it");
         }
         applyNodePolicyTo("input/" + n.event, settle);
+        if (use != NodeUse::Later) tellPrograms(repeater_.ready("input/" + n.event));
     }
     registerEvdev();
+}
+
+std::map<std::string, std::string> Session::inputDeviceOf(const std::string& eventDevpath) const {
+    const size_t slash = eventDevpath.rfind('/');
+    if (slash == std::string::npos || eventDevpath.find("..") != std::string::npos) return {};
+    return sysfs_.readUevent("/sys" + eventDevpath.substr(0, slash) + "/uevent");
+}
+
+void Session::tellPrograms(const std::string& msg) {
+    std::string err;
+    if (msg.empty() || !udevSink_ || udevSink_->send(msg, &err)) return;
+    log("telling the programs of " + msg.substr(0, msg.find('\0')) + ": " + err);
 }
 
 void Session::portRuns(bool on) {
@@ -1178,8 +1197,12 @@ bool Session::init() {
     if (opts_.fakeHw) {
         makeDirs(P("/run/fake-hw"));
         uevents_ = openUeventFifo(P("/run/fake-hw/uevent"), &uerr);
+        udevSink_ = openTextSink(P("/run/fake-hw/udev"));
     } else {
         uevents_ = openNetlink(&uerr);
+        std::string serr;
+        udevSink_ = openUdevSink(&serr);
+        if (!udevSink_) log("running programs hear of no new input device: " + serr);
     }
     if (uevents_) {
         // The session's own subsystems and the modules' (io/Netlink.h): the rest are dropped unread.
@@ -1194,6 +1217,9 @@ bool Session::init() {
         log("no uevents: " + uerr);
     }
     updateInputNodes(/*settle=*/true);
+    for (const InputNode& n : inputNodes(sysfs_)) {
+        repeater_.present("input/" + n.event, sysfs_.readUevent("/sys/class/input/" + n.event + "/device/uevent"));
+    }
     checkNanoJail();   // an eMMC that appeared between Nano's start and the uevent socket
 
     // The volumes file exists from the start, so Nano can read it at once.
@@ -1571,6 +1597,11 @@ void Session::handleUevent(const Uevent& ev) {
             }
         }
     } else if (ev.subsystem == "input") {
+        if (ev.action == "add" && InputRepeater::isEventNode(ev.devname)) {
+            repeater_.added(ev, inputDeviceOf(ev.devpath));
+        } else if (ev.action == "remove") {
+            tellPrograms(repeater_.removed(ev));
+        }
         updateInputNodes(false);
     }
     modules_.uevent(ev);   // the modules that declared its subsystem

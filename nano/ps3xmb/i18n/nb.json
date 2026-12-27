@@ -1424,6 +1424,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Av: Nano ignorerer berøringsskjermen og tar bare imot inndata fra kontroller (og mus). Spill og apper får fortsatt berøring.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Av til omstart: spill får %2$s. Hurtigtaster, hold for å avslutte, nettleserkontroller og musemodus stopper. %1$s åpner denne menyen.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Av til omstart: nettleserkontroller og musemodus stopper. %s åpner denne menyen.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "D-Pad eller en spak flytter en musepeker for programmer som trenger det. Select + R1 holdt i 2 sekunder slår det også av eller på.",
  "Games get %s": "Spill får %s",
  "On": "På",
  "On Slide Down": "Ved skyv ned",

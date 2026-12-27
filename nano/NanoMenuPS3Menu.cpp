@@ -1492,6 +1492,7 @@ enum {
     QA_BUTTON_MAP,       // over a game: closes the Quick Menu and opens the Button Map over the game alone (wiibmap53, single53)
     QA_EMU_MENU,         // over a game whose profile says menu_row: closes the Quick Menu and runs its menu action (parity item 21)
     QA_EXT_PADS_MERGE,   // the Merge Controllers row in External Controllers: toggle it
+    QA_MOUSE_MODE,       // Quick Menu > Controller over an app: Mouse Mode On/Off (CU-ARCD-PAD-MENUS-5)
 };
 
 // Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
@@ -2106,7 +2107,7 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     // (OWNER_DECISIONS_45.md wiibmap53-8).
     if (bmapQuickRowShown()) out.push_back(quickActionItem("Button Map", QA_BUTTON_MAP, 5));
     // The emulator's own menu (parity item 21, NanoQuickEmuMenu.h; DECISIONS.md CU-SEEDLESS-SCREENS-2):
-    // "SeedlessDS Menu" over a game whose profile says menu_row (Linux's only; Android opens it with
+    // "SeedlessDS Menu" over an emulator whose profile says menu_row (Linux's only; Android opens it with
     // Back). After Power and Button Map, so the cursor still lands where it did (D11, wiibmap53-8). The
     // label is translated here: "%s Menu" with the profile's name filled in, which the draw passes as is.
     {
@@ -2156,15 +2157,14 @@ bool NanoMenu::quickCloseRowShown() const {
 }
 
 // The Quick Menu's "<Emulator> Menu" row shows (parity item 21; NanoQuickEmuMenu.h): where Close shows,
-// over a game whose hotkey profile says menu_row and has a menu action, on a platform that can run that
+// over an emulator whose hotkey profile says menu_row and has a menu action, on a platform that can run that
 // action from here (nanoseam::gameMenuActionPresent: Linux). *name gets the profile's name for the label.
 // Read when the Quick Menu's rows are built, as bmapQuickRowShown is.
 bool NanoMenu::emuMenuRowShown(std::string* name) {
     if (!nanoseam::gameMenuActionPresent() || !quickCloseRowShown()) return false;
     const std::vector<nanohotkeys::Profile> profiles = nanohotkeys::loadProfiles();
-    if (!nanoquick::emuMenuRowShown(true, mRaiseFocus.game(), mRaiseFocus.pkg, profiles)) return false;
+    if (!nanoquick::emuMenuRowShown(true, mRaiseFocus.pkg, profiles)) return false;
     const nanohotkeys::Profile* p = nanoquick::emuMenuProfile(mRaiseFocus.pkg, profiles);
-    if (p == nullptr) return false;
     if (name) *name = nanoquick::emuMenuName(*p);
     return true;
 }
@@ -2176,7 +2176,7 @@ bool NanoMenu::emuMenuRowShown(std::string* name) {
 // not a Nano overlay: the Anbernic button opens the Quick Menu over it as over any game.
 void NanoMenu::emuMenuOpenFromQuickMenu() {
     const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
-    if (!overGame) {   // the row shows only over a game; nothing to send the action to
+    if (!overGame) {   // the row shows only over a live app; nothing to send the action to
         showXmbMessage(trDyn("Unavailable"), std::string(), 200);
         return;
     }
@@ -2314,6 +2314,10 @@ static const char* const kControllerEnableDesc =
 static const char* const kMergeControllersDesc =
     "On: the built-in controls and one external controller play together as player 1, and other controllers are players 2 and up. Off: the built-in controls are player 1 alone and every external controller is its own player. Applies in every display mode.";
 
+// Quick Menu > Controller's Mouse Mode row: what it is for, and the way without the menu.
+static const char* const kMouseModeDesc =
+    "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.";
+
 // Quick Menu > Controller.
 void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Controller";
@@ -2324,6 +2328,15 @@ void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
                         "mode stop. %1$s opens this menu.")
             : fnText("Off until restart: browser controls and mouse mode stop. %s opens this menu.");
     quickLeafItem(out.items, "Controller Bindings", nullptr, 5, "bindings", bindingsDesc.c_str());
+    // Mouse Mode over an app or game, the Control Center tile's switch: that tile needs a second screen,
+    // and a device without sticks has no other pointer (CU-ARCD-PAD-MENUS-5). The value is read as the
+    // rows are built; the daemon turns the pointer on and off by the property.
+    if (menurows::mouseModeRowShown(quickAppBehind(), nanoseam::mouseModeRowOffered(), mRowCaps)) {
+        Ps3Item mm = quickActionItem("Mouse Mode", QA_MOUSE_MODE, 53);
+        mm.desc = kMouseModeDesc;
+        mm.value = property_get_int32("sys.gammaos.gamepad.mouse_active", 0) != 0 ? "On" : "Off";
+        out.items.push_back(mm);
+    }
     quickLeafItem(out.items, "ABXY Swap",          nullptr, 5, "abxy", kAbxySwapDesc);
     // External Controllers (player_slots_plan.md section 10): Merge
     // Controllers, the built-in row, and each controller's player.
@@ -8287,6 +8300,9 @@ void NanoMenu::ps3XmbSelect() {
                     // settings) instead of flipping blind. applyThemeSetting case 33 commits it.
                     openOnOffChooser("Quick Resume", 8, mQuickResumeEnabled, 33);
                     return;
+                case QA_MOUSE_MODE:   // applyThemeSetting case 37 commits it
+                    openOnOffChooser("Mouse Mode", 53, property_get_int32("sys.gammaos.gamepad.mouse_active", 0) != 0, 37);
+                    return;
                 case QA_SECONDARY_DISPLAY:
                     // On/Off chooser (consistent with the other Quick Settings tiles, which are
                     // choosers). applyThemeSetting case 34 runs enable/disable-display 2.
@@ -11630,6 +11646,7 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
     // External Controllers' rows carry their value (a player number, a controller's name): a pad's
     // name never matches a row below by chance.
     if (it.kind == PS3_QUICK && (it.a == QA_EXT_PAD || it.a == QA_EXT_PAD_SET)) return it.value;
+    if (it.kind == PS3_QUICK && it.a == QA_MOUSE_MODE) return it.value;   // read as the row was built
     const std::string& n = it.label;
     // Folder rows: show the current override (its folder name) or "Default" when unset. Read live
     // (no binding/cache) so it reflects a just-picked folder immediately.
@@ -13675,6 +13692,15 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
         case 33: {  // Quick Resume On/Off (sel 0 = On). Mirrors the old in-place QA_QUICK_RESUME_TOGGLE.
             mQuickResumeEnabled = menurows::quickResumeOn(sel == 0, mRowCaps);   // the row shows only with the Cap
             property_set("persist.gammaos.nano.quick_resume", mQuickResumeEnabled ? "1" : "0");
+            mDisplayDirty = true;
+            break;
+        }
+        case 37: {  // Mouse Mode On/Off (sel 0 = On). The switch the Control Center tile writes.
+            const bool on = sel == 0;
+            property_set("sys.gammaos.gamepad.mouse_active", on ? "1" : "0");
+            for (auto& lvl : mPs3Stack)
+                for (auto& r : lvl.items)
+                    if (r.kind == PS3_QUICK && r.a == QA_MOUSE_MODE) r.value = on ? "On" : "Off";
             mDisplayDirty = true;
             break;
         }

@@ -1,6 +1,7 @@
 {
   "id": "ppsspp",
   "definitions": ["ppsspp"],
+  "menu_row": true,
   "actions": {
     "menu": {"driver": "key", "key": "ESCAPE"}
   },
@@ -28,6 +29,16 @@
       "mode": "once",
       "always": true,
       "values": {"CheckForNewVersion": "False"}
+    },
+    {
+      "file": "/storage/.config/ppsspp/PSP/SYSTEM/controls.ini",
+      "format": "ini",
+      "section": "ControlMapping",
+      "mode": "onceIfDefault",
+      "onlyDefaults": true,
+      "always": true,
+      "defaults": {"L": ["1-45,10-194"], "R": ["1-51,10-195"]},
+      "values": {"L": "1-45,10-193", "R": "1-51,10-192"}
     }
   ]
 }

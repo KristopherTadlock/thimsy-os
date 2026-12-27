@@ -2430,6 +2430,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Выключено: Nano игнорирует сенсорный экран и принимает ввод только с контроллера (и мыши). Игры и приложения по-прежнему получают касания.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Выключено до перезапуска: %2$s получают игры. Не работают горячие клавиши, выход удержанием, браузер и мышь. %1$s открывает это меню.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Выключено до перезапуска: не работают браузер и мышь. %s открывает это меню.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "D-Pad или стик двигает указатель мыши для программ, которым он нужен. Удержание Select + R1 в течение 2 секунд тоже включает и выключает его.",
  "Games get %s": "Игры получают %s",
  "On Slide Down": "При сдвиге вниз",
  "On Slide Up": "При сдвиге вверх",

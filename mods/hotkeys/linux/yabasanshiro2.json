@@ -1,6 +1,9 @@
 {
   "id": "yabasanshiro2",
   "definitions": ["yabasanshiro2"],
+  "no_menu": {
+    "yabasanshiro2": "its Linux front end draws no menu: only the game and its hotkeys (tools/yabasanshiro2/linux/main.cpp)"
+  },
   "provision": [
     {
       "file": "/storage/.config/yabasanshiro2/yabasanshiro2.ini",

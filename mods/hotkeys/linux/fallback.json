@@ -1,4 +1,9 @@
 {
   "id": "fallback",
-  "definitions": ["portmaster", "portmaster-gui", "cog"]
+  "definitions": ["portmaster", "portmaster-gui", "cog"],
+  "no_menu": {
+    "portmaster": "each port is a program of its own, with its own menus on the buttons it gives them",
+    "portmaster-gui": "PortMaster's program is itself a set of menus, used with the controller",
+    "cog": "the browser's controls are Browser Mode's buttons, not a menu (linux/src/thimsy-padd/src/core/BrowserMode.h)"
+  }
 }

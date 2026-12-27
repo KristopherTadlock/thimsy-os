@@ -62,6 +62,9 @@ EXPECTED_PATCHES = {
                                                                 "ROOT-ORDERS-5"),
     "0009-command-THIMSY_SAVE_ON_QUIT.patch": (
         ("command.c", "command.h", "content.h", "retroarch.c", "tasks/task_save.c"), "CU-AUTOSAVE-OFF-2"),
+    # 0010 is the first image's (CU-ARCD-7), on its own branch
+    "0011-udev_input-a-mouse-that-joins-before-the-touch-screens.patch": ("input/drivers/udev_input.c",
+                                                                          "CU-ARCD-PAD-MENUS-4"),
 }
 
 HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
@@ -434,6 +437,13 @@ class Patches(unittest.TestCase):
         self.assertLess(added.index("O_RDWR"), added.index("O_RDONLY"))   # rumble where it may
         self.assertIn("errno != EACCES", added)   # any other failure ends the wait at once
         self.assertIn("#include <errno.h>", added)
+
+    def test_a_mouse_that_joins_comes_before_the_touch_screens(self):
+        # CU-ARCD-PAD-MENUS-4: Mouse Mode's mouse joins during a game; behind the handheld's touch screen it is
+        # the second pointer, which no port reads. The first pass leaves the touch screens to a second one.
+        added = self.added("0011-udev_input-a-mouse-that-joins-before-the-touch-screens.patch")
+        self.assertRegex(added, r"(?s)== UDEV_INPUT_TOUCHSCREEN\)\s+continue;.*mouse < MAX_USERS"
+                                r".*== UDEV_INPUT_TOUCHSCREEN\)\s+\{.*udev->pointers\[mouse\]")
 
     def test_save_on_quit(self):
         # CU-AUTOSAVE-OFF-2: the command only sets a flag (it is read inside the core's own run), the user's

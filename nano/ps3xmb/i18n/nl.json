@@ -2430,6 +2430,7 @@
  "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Uit: Nano negeert het touchscreen en accepteert alleen invoer van controller (en muis). Games en apps krijgen nog wel aanraking.",
  "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Uit tot herstart: games krijgen %2$s. Sneltoetsen, vasthouden om te stoppen, browserbediening en muismodus staan uit. %1$s opent dit menu.",
  "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Uit tot herstart: browserbediening en muismodus staan uit. %s opent dit menu.",
+ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "De D-Pad of een stick beweegt een muisaanwijzer, voor programma's die er een nodig hebben. Select + R1 2 seconden ingedrukt houden zet het ook aan of uit.",
  "Games get %s": "Games krijgen %s",
  "On Slide Down": "Bij omlaag schuiven",
  "On Slide Up": "Bij omhoog schuiven",
