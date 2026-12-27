@@ -83,14 +83,17 @@ class RunCxx(util.TestCase):
         self.write("bin/python3", PYTHON, mode=0o755)
         self.write("root/linux/tools/build_guard.sh", GUARD)
         shutil.copy(os.path.join(util.TESTS, "run.sh"), self.write("root/tests/run.sh", ""))
+        shutil.copy(os.path.join(util.TESTS, "images.txt"), self.path("root/tests/images.txt"))
+        shutil.copy(os.path.join(util.ROOT, "nano", "build", "unit-closure.txt"),
+                    self.write("root/nano/build/unit-closure.txt", ""))
         self.log = self.path("log")
 
-    def cxx(self, refuse="", github="", pkgs="", jobs="", part=""):
+    def cxx(self, refuse="", github="", pkgs="", jobs="", part="", image=""):
         self.write("log", "")
         proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "cxx"],
                         env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
                              "REFUSE": refuse, "GITHUB_ACTIONS": github, "HAVE_PKGS": pkgs,
-                             "THIMSY_CXX_JOBS": jobs, "THIMSY_CXX_PART": part})
+                             "THIMSY_CXX_JOBS": jobs, "THIMSY_CXX_PART": part, "THIMSY_IMAGE": image})
         with open(self.log, encoding="utf-8") as f:
             return proc, f.read().splitlines()
 
@@ -105,7 +108,7 @@ class RunCxx(util.TestCase):
                              "THIMSY_SCENARIO": only, "THIMSY_CXX_JOBS": jobs,
                              "THIMSY_NANO_ASSETS": assets, "THIMSY_NANO_HEADLESS": "",
                              "THIMSY_SHADE_SETTINGS": "", "THIMSY_SCENARIOS_REQUIRED": "",
-                             "THIMSY_TEST_MODE": ""})
+                             "THIMSY_TEST_MODE": "", "THIMSY_IMAGE": ""})
         with open(self.log, encoding="utf-8") as f:
             return proc, f.read().splitlines()
 
@@ -195,6 +198,32 @@ class RunCxx(util.TestCase):
         self.assertEqual(sorted(found), suites(whole))
         proc, log = self.cxx(part="nanno")
         self.assertFails(proc, "FAILED: no part nanno", "nano", "services", "screen")
+
+    def test_one_images_suites(self):
+        """THIMSY_IMAGE: the other image's own suites and unit programs stay out, the shared ones run in both."""
+        def suites(image):
+            proc, log = self.cxx(pkgs="dbus-1 sdl2", github="true", image=image)
+            self.assertOk(proc)
+            return [line for line in log if line.startswith("make ")]
+        both, linux, android = suites("both"), suites("linux"), suites("android")
+        self.assertEqual(both, suites(""))
+
+        def names(log):
+            return [re.sub(r" PROGRAMS=.*", "", line).rstrip() for line in log]
+        self.assertEqual(names(linux), names(both))   # Android has no suite of its own
+        for goal in ("-C nano/test/host check-unit ", "-C nano/test/host check-headless-0 "):
+            self.assertTrue([line for line in android if goal in line], goal)
+        self.assertFalse([line for line in android if "linux/" in line or "libthimsy check" in line], android)
+
+        def programs(log):
+            line = [line for line in log if " check-unit " in line][0]
+            return set(line.split(" PROGRAMS=")[1].split()) if "PROGRAMS=" in line else set()
+        closure = util.slurp(os.path.join(util.ROOT, "nano", "build", "unit-closure.txt"), text=True)
+        every = set(re.findall(r"^(\w+)\t", closure, re.M))
+        self.assertEqual(programs(both), set())
+        self.assertEqual(programs(linux) | programs(android), every)
+        self.assertEqual(every - programs(linux), {"NanoAppRefresh_test"})
+        self.assertIn("NanoProxyKey_test", every - programs(android))
 
     def test_the_agents_program_builds_only_where_libdbus_is(self):
         proc, log = self.cxx()
