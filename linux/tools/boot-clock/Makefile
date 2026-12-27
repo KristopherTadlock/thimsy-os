@@ -34,7 +34,7 @@ TEST_RUN = $(RUN) timeout $(TEST_TIMEOUT)
 
 HDR := $(SRC)/src/boot_clock.h
 
-.PHONY: all check install guard
+.PHONY: check-programs all check install guard
 .SUFFIXES:
 
 all: $(O)/boot-clock
@@ -55,6 +55,9 @@ $(O)/boot-clock: $(SRC)/src/boot_clock.c $(SRC)/src/bc_core.c $(HDR) | guard
 $(O)/test/core_test: $(SRC)/tests/core_test.c $(SRC)/src/bc_core.c $(HDR) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) -I$(SRC)/src $(filter %.c,$^) -o $@
+
+# Everything check runs, built and not run (tests/run.sh cxx).
+check-programs: $(O)/test/core_test
 
 check: $(O)/test/core_test
 	$(TEST_RUN) $(O)/test/core_test
