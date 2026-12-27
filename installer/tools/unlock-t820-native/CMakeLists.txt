@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.16)
+project(thimsy-unlock-t820 C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+if(NOT MSVC)
+  add_compile_options(-Wall -Wextra -Werror)
+endif()
+
+add_library(unlock-core STATIC src/protocol.c)
+target_include_directories(unlock-core PUBLIC src)
+
+if(WIN32)
+  add_executable(thimsy-unlock-t820 src/main.c src/transport_winserial.c)
+  target_link_libraries(thimsy-unlock-t820 PRIVATE unlock-core setupapi)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
+  add_executable(thimsy-unlock-t820 src/main.c src/transport_libusb.c)
+  target_include_directories(thimsy-unlock-t820 PRIVATE ${LIBUSB_INCLUDE_DIRS})
+  target_link_directories(thimsy-unlock-t820 PRIVATE ${LIBUSB_LIBRARY_DIRS})
+  target_link_libraries(thimsy-unlock-t820 PRIVATE unlock-core ${LIBUSB_LIBRARIES})
+endif()
+
+enable_testing()
+add_executable(test_protocol tests/test_protocol.c)
+target_link_libraries(test_protocol PRIVATE unlock-core)
+add_test(NAME protocol COMMAND test_protocol)
