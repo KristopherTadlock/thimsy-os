@@ -411,6 +411,7 @@ jobs:
           mkdir -p "$ENG/tools"
           cp dl/engine/* "$ENG/" && cp -R dl/tools/. "$ENG/tools/"
           chmod +x "$ENG"/thimsy-installer* "$ENG"/tools/* 2>/dev/null || true
+          [ "$RUNNER_OS" = Windows ] && chmod +x "$ENG/tools/unlock-t820/spd_dump.exe" 2>/dev/null || true
           cp ../../LICENSE ../../NOTICE "$ENG/" 2>/dev/null || true
           # Everything the engine runs must be there and executable.
           X=""; [ "$RUNNER_OS" = Windows ] && X=.exe

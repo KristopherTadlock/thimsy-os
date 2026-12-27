@@ -599,6 +599,7 @@ exit $code
 /// Removes the scoped WinUSB packages and installs sprdvcom per `plan`,
 /// behind one elevated run, then re-reads the store. `packages` and
 /// `run` are seams for tests. Nothing runs without `consent`.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 fn fix_drivers(
     d: &Device,
     consent: bool,
@@ -1318,6 +1319,7 @@ fn test_packages() -> Vec<(String, String)> {
 }
 
 #[cfg(not(windows))]
+#[allow(clippy::needless_return)]
 fn test_fix(d: &Device, consent: bool, rep: &Reporter) -> Result<()> {
     #[cfg(test)]
     {

@@ -238,7 +238,6 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
         .as_ref()
         .expect("catalog validation requires a component for spd-t820");
     let exe_name = format!("{}{}", c.file, opts.host.exe_suffix());
-    let choose_hint = "Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.";
     let (dir, user_supplied) = match &opts.component_dir {
         Some(dir) => (dir.clone(), true),
         None if c.pinned() => match tools::locate_dir(tools::UNLOCK_T820_DIR) {
@@ -268,7 +267,7 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
                     d.name
                 ),
             )
-            .hint(choose_hint)
+            .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
             .into());
         }
     };
@@ -296,26 +295,26 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
     for name in &names {
         let path = dir.join(name);
         if !path.is_file() {
-            let (what, hint) = if user_supplied {
-                (
+            return Err(if user_supplied {
+                EngineError::new(
+                    Code::UnlockComponentMissing,
                     format!(
                         "{name} isn't in {}; the unlock tool needs it beside {exe_name}, and nothing was erased",
                         dir.display()
                     ),
-                    "Choose the whole UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.",
                 )
+                .hint("Choose the whole UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
             } else {
-                (
+                EngineError::new(
+                    Code::UnlockComponentMissing,
                     format!(
                         "{name} is missing from the unlock tool bundled with this installer ({}); nothing was erased",
                         dir.display()
                     ),
-                    "Reinstall Thimsy Installer: one of its tools is missing.",
                 )
-            };
-            return Err(EngineError::new(Code::UnlockComponentMissing, what)
-                .hint(hint)
-                .into());
+                .hint("Reinstall Thimsy Installer: one of its tools is missing.")
+            }
+            .into());
         }
         let sha256 = util::sha256_file(&path, |_, _| {})?;
         if let Some(pin) = c.pin_for(name) {
@@ -323,17 +322,16 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
             // folder must too, unless the user explicitly allowed an
             // unpinned component (logged by the caller).
             if pin != sha256 && !(user_supplied && opts.allow_unpinned_component) {
-                return Err(EngineError::new(
-                    Code::HashMismatch,
-                    format!(
-                        "{name} doesn't match the version this installer expects (sha256 {sha256}, expected {pin}); nothing was erased"
-                    ),
-                )
-                .hint(if user_supplied {
-                    "Use the unlock tool version the installer expects, obtained from its public upstream."
+                let what = format!(
+                    "{name} doesn't match the version this installer expects (sha256 {sha256}, expected {pin}); nothing was erased"
+                );
+                return Err(if user_supplied {
+                    EngineError::new(Code::HashMismatch, what)
+                        .hint("Use the unlock tool version the installer expects, obtained from its public upstream.")
                 } else {
-                    "Reinstall Thimsy Installer: one of its tools doesn't match the version it expects."
-                })
+                    EngineError::new(Code::HashMismatch, what)
+                        .hint("Reinstall Thimsy Installer: one of its tools doesn't match the version it expects.")
+                }
                 .into());
             }
         }
