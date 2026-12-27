@@ -108,7 +108,7 @@ class RunCxx(util.TestCase):
                              "THIMSY_SCENARIO": only, "THIMSY_CXX_JOBS": jobs,
                              "THIMSY_NANO_ASSETS": assets, "THIMSY_NANO_HEADLESS": "",
                              "THIMSY_SHADE_SETTINGS": "", "THIMSY_SCENARIOS_REQUIRED": "",
-                             "THIMSY_TEST_MODE": ""})
+                             "THIMSY_TEST_MODE": "", "THIMSY_IMAGE": ""})
         with open(self.log, encoding="utf-8") as f:
             return proc, f.read().splitlines()
 

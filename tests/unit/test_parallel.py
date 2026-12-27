@@ -31,7 +31,7 @@ class Parallel(util.TestCase):
 
     def run_it(self, *options, jobs="3"):
         return util.run([sys.executable, "-I", os.path.join(util.TESTS, "parallel.py"), jobs, self.path("top"),
-                         self.tmp, *options])
+                         self.tmp, *options], env={"THIMSY_IMAGE": "", "THIMSY_TEST_PART": ""})
 
     def test_it_runs_every_test_of_every_file(self):
         proc = self.run_it("-v")
