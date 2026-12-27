@@ -60,7 +60,7 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check bench clean guard
+.PHONY: check-programs all check bench clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -115,13 +115,21 @@ $(O)/bench/eq_bench: $(SRC)/tests/bench.cpp $(REL_CORE) | guard
 
 PY_CHECKS = $(PYTHON) -B $(SRC)/tests/test_golden.py && $(PYTHON) -B $(SRC)/tests/test_eq_conf.py
 
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+CHECK_PROGRAMS := $(O)/test/eq_test
 ifeq ($(HAVE_ALSA),yes)
-check: guard $(O)/test/eq_test $(O)/test/extplug_test $(O)/asan/$(PLUGIN)
+CHECK_PROGRAMS += $(O)/test/extplug_test $(O)/asan/$(PLUGIN)
+endif
+check-programs: guard $(CHECK_PROGRAMS)
+
+ifeq ($(HAVE_ALSA),yes)
+check: guard $(CHECK_PROGRAMS)
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/eq_test
 	$(TEST_ENV) THIMSY_EQ_PLUGIN=$(O)/asan/$(PLUGIN) $(TEST_RUN) $(O)/test/extplug_test
 	$(PY_CHECKS)
 else
-check: guard $(O)/test/eq_test
+check: guard $(CHECK_PROGRAMS)
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/eq_test
 	$(PY_CHECKS)
 	@echo "thimsy-eq: no alsa-lib headers (pkg-config alsa): the extplug test is skipped" >&2

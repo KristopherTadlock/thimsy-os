@@ -44,7 +44,7 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) timeout $(TEST_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check clean guard
+.PHONY: check-programs all check clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -93,14 +93,22 @@ $(O)/test/ioplug_test: $(SRC)/tests/ioplug_test.c | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) $< $(ALSA_LIBS) -o $@
 
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+CHECK_PROGRAMS := $(O)/test/core_test $(O)/test/btaudio_test
 ifeq ($(HAVE_ALSA),yes)
-check: guard $(O)/test/core_test $(O)/test/btaudio_test $(O)/test/ioplug_test $(O)/test/$(SLEEPER) $(O)/asan/$(PLUGIN) $(O)/rel/$(BTAUDIO)
+CHECK_PROGRAMS += $(O)/test/ioplug_test $(O)/test/$(SLEEPER) $(O)/asan/$(PLUGIN) $(O)/rel/$(BTAUDIO)
+endif
+check-programs: guard $(CHECK_PROGRAMS)
+
+ifeq ($(HAVE_ALSA),yes)
+check: guard $(CHECK_PROGRAMS)
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
 	$(TEST_ENV) THIMSY_BTAUDIO=$(O)/rel/$(BTAUDIO) $(TEST_RUN) $(O)/test/btaudio_test
 	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) THIMSY_SLEEPER_PLUGIN=$(O)/test/$(SLEEPER) \
 		$(TEST_RUN) $(O)/test/ioplug_test
 else
-check: guard $(O)/test/core_test $(O)/test/btaudio_test
+check: guard $(CHECK_PROGRAMS)
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/btaudio_test
 	@echo "libthimsy-audioroute: no alsa-lib headers (pkg-config alsa): the ioplug test is skipped" >&2

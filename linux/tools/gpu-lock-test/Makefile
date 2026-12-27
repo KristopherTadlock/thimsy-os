@@ -37,7 +37,7 @@ RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) timeout $(TEST_TIMEOUT)
 
-.PHONY: all check clean install guard
+.PHONY: check-programs all check clean install guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -70,6 +70,9 @@ $(O)/asan/glt_core.o: $(SRC)/src/glt_core.c | guard
 $(O)/test/core_test: $(SRC)/tests/core_test.c $(O)/asan/glt_core.o | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) -I$(SRC)/src $^ -lm -o $@
+
+# Everything check runs, built and not run (tests/run.sh cxx).
+check-programs: $(O)/test/core_test
 
 check: $(O)/test/core_test
 	$(TEST_RUN) $(O)/test/core_test

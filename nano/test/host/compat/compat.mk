@@ -106,7 +106,7 @@ COMPAT_TEST_RUN = $(COMPAT_RUN) setarch $$(uname -m) -R timeout $(COMPAT_TEST_TI
 COMPAT_TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 COMPAT_GUARD := compat-guard
 
-.PHONY: check check-compat compat-guard compat-libthimsy-check nanocompat-libs compat-clean compat-force \
+.PHONY: check-compat-programs check check-compat compat-guard compat-libthimsy-check nanocompat-libs compat-clean compat-force \
 	compat-libthimsy-asan compat-libthimsy-rel
 
 # The default goal only when this file is the makefile itself.
@@ -130,8 +130,12 @@ compat-libthimsy-asan: | compat-guard
 	@$(MAKE) --no-print-directory -C $(COMPAT_LIBTHIMSY_DIR) O=$(COMPAT_LIBTHIMSY_O) $(COMPAT_LIBTHIMSY_ASAN)
 compat-libthimsy-rel: | compat-guard
 	@$(MAKE) --no-print-directory -C $(COMPAT_LIBTHIMSY_DIR) O=$(COMPAT_LIBTHIMSY_O) $(COMPAT_LIBTHIMSY_REL)
+# An empty recipe, so that make looks at the archive again: with none it took it for new every time, and
+# linked every program that has it anew.
 $(COMPAT_LIBTHIMSY_ASAN): compat-libthimsy-asan
+	@:
 $(COMPAT_LIBTHIMSY_REL): compat-libthimsy-rel
+	@:
 
 compat-libthimsy-check: | compat-guard
 	@$(MAKE) --no-print-directory -C $(COMPAT_LIBTHIMSY_DIR) O=$(COMPAT_LIBTHIMSY_O) check
@@ -166,6 +170,9 @@ $(COMPAT_O)/test/$(1): $(COMPAT_O)/test-obj/$(1).o $(patsubst %.c,$(COMPAT_O)/te
 	$$(COMPAT_CC_RUN) $$(CXX) $$(COMPAT_ASAN_FLAGS) $$(filter %.o,$$^) $$(NANOCOMPAT_ASAN_LIBS) -o $$@
 endef
 $(foreach t,$(COMPAT_TESTS),$(eval $(call COMPAT_TEST_RULE,$(t))))
+
+# Everything check-compat runs of its own, built and not run (tests/run.sh cxx, THIMSY_CXX_JOBS).
+check-compat-programs: compat-guard $(COMPAT_TEST_BINS)
 
 # Runs every test program, prints its output and a total; fails if any program fails.
 check-compat: compat-guard $(if $(filter 1,$(COMPAT_WITH_LIBTHIMSY)),compat-libthimsy-check) $(COMPAT_TEST_BINS)

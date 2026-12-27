@@ -74,7 +74,7 @@ SOURCES_TXT := $(NANO)/build/sources.txt
 SOURCES_D := $(sort $(wildcard $(NANO)/build/sources.d/*.txt))
 CLOSURE_TXT := $(NANO)/build/unit-closure.txt
 
-.PHONY: check check-unit-0 check-unit syntax-core headless check-headless-0 list-unit clean host-guard check-stubs
+.PHONY: check-unit-0-programs check-unit-programs check-headless-0-programs check check-unit-0 check-unit syntax-core headless check-headless-0 list-unit clean host-guard check-stubs
 .SUFFIXES:
 .DEFAULT_GOAL := check
 
@@ -114,8 +114,10 @@ NANO_DATA_ABS := $(if $(NANO_DATA),$(abspath $(NANO_DATA)))
 UNIT_NODATA := $(if $(NANO_DATA_ABS),,$(foreach p,$(UNIT_PROGRAMS),$(if $(strip $(UNIT_ASSETS_$(p))),$(p))))
 
 # --- the guard -------------------------------------------------------------------------------------
-HEAVY_GOALS := headless syntax-core check-unit
-GUARD_GOAL := $(firstword $(filter $(HEAVY_GOALS),$(MAKECMDGOALS)) $(filter check-unit-0 check-compat,$(MAKECMDGOALS)) check-unit-0)
+HEAVY_GOALS := headless syntax-core check-unit check-unit-programs
+# (<goal>-programs, which builds a goal's programs, is of the goal's class.)
+GUARD_GOAL := $(patsubst %-programs,%,$(firstword $(filter $(HEAVY_GOALS),$(MAKECMDGOALS)) \
+	$(filter check-unit-0 check-compat check-unit-0-programs check-compat-programs,$(MAKECMDGOALS)) check-unit-0))
 host-guard:
 ifneq ($(GUARD),)
 	@sh $(GUARD) --light --target $(GUARD_GOAL)
@@ -247,18 +249,24 @@ nodata_skips = $(foreach p,$(filter $(UNIT_NODATA),$(1)),echo "SKIP $(p): needs 
 
 UNIT0_RUN := $(UNIT0_RUNNABLE) $(call fastmath_of,$(UNIT0_RUNNABLE))
 
+# Every program check-unit-0 (check-unit, check-headless-0) runs, built and not run: tests/run.sh cxx builds
+# them with several compilers at once (THIMSY_CXX_JOBS), then has the goal run the tests one after another.
+check-unit-0-programs: host-guard $(foreach p,$(UNIT0_RUN),$(call unit_bin,$(p)))
+
 check-unit-0: host-guard $(foreach p,$(UNIT0_RUN),$(call unit_bin,$(p)))
 	@$(foreach p,$(filter-out $(UNIT0_SELECTED),$(UNIT_SELECTED)),echo "not in check-unit-0: $(p) (needs $(UNIT_NEEDS_$(p)))";)
 	@$(call nodata_skips,$(UNIT0_SELECTED))
 	@$(call UNIT_RUN,$(UNIT0_RUN),check-unit-0)
 
-ifneq ($(filter check-unit,$(MAKECMDGOALS)),)
+ifneq ($(filter check-unit check-unit-programs,$(MAKECMDGOALS)),)
 $(call probe_headers,$(sort $(foreach p,$(UNIT_SELECTED),$(UNIT_NEEDS_$(p)))))
 endif
 UNIT_HEADERS_OK := $(foreach p,$(UNIT_SELECTED),$(if $(call missing_of,$(UNIT_NEEDS_$(p))),,$(p)))
 UNIT_RUNNABLE := $(filter-out $(UNIT_NODATA),$(UNIT_HEADERS_OK))
 
 UNIT_RUN_ALL := $(UNIT_RUNNABLE) $(call fastmath_of,$(UNIT_RUNNABLE))
+
+check-unit-programs: host-guard $(foreach p,$(UNIT_RUN_ALL),$(call unit_bin,$(p)))
 
 check-unit: host-guard $(foreach p,$(UNIT_RUN_ALL),$(call unit_bin,$(p)))
 	@$(foreach p,$(filter-out $(UNIT_HEADERS_OK),$(UNIT_SELECTED)),echo "SKIP $(p): missing $(call missing_of,$(UNIT_NEEDS_$(p)))";)
@@ -463,7 +471,7 @@ hl_extra_fake_overlaylayer_test := $(HL_O)/obj/platform/host/FakeOverlayLayer.o
 # keys and the canvas matrix (PR #93). NanoMenuDrm.h needs the EGL, GLES and libdrm headers, so
 # drm_host_test is built only where they are; every GL and EGL call is the GL stub's.
 HL_DRM_HEADERS := EGL/egl.h EGL/eglext.h GLES2/gl2.h GLES2/gl2ext.h drm.h drm_mode.h
-ifneq ($(filter check check-headless-0,$(or $(MAKECMDGOALS),check)),)
+ifneq ($(filter check check-headless-0 check-headless-0-programs,$(or $(MAKECMDGOALS),check)),)
 $(call probe_headers,$(HL_DRM_HEADERS))
 HL_DRM_MISSING := $(call missing_of,$(HL_DRM_HEADERS))
 ifeq ($(HL_DRM_MISSING),)
@@ -542,6 +550,8 @@ $(call hl_bin,$(1)): $(HL_O)/obj/test/host/headless/tests/$(1).o $(or $(hl_objs_
 	$$(COMPAT_CC_RUN) $$(CXX) $$(UNIT_FLAGS) $$(HEADLESS_WRAP) $$(filter %.o,$$^) $$(NANOCOMPAT_ASAN_LIBS) -o $$@
 endef
 $(foreach t,$(HL_TESTS),$(eval $(call HL_RULE,$(t))))
+
+check-headless-0-programs: host-guard $(foreach t,$(HL_TESTS),$(call hl_bin,$(t)))
 
 check-headless-0: host-guard $(foreach t,$(HL_TESTS),$(call hl_bin,$(t)))
 	@$(if $(HL_DRM_MISSING),echo "SKIP drm_host_test: missing $(HL_DRM_MISSING)";)

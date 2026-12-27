@@ -54,7 +54,7 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check check-bus unit clean guard
+.PHONY: check-programs check-bus-programs all check check-bus unit clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -120,6 +120,11 @@ unit: guard $(TEST_BINS)
 
 # The tests need no libdbus, so check does not build the binary (a host without libdbus-1-dev can
 # still run them); `make all` does.
+# Everything check (or check-bus) runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: guard $(TEST_BINS)
+check-bus-programs: guard $(O)/rel/bus_test
+
 check: guard unit
 
 check-bus: guard $(O)/rel/bus_test

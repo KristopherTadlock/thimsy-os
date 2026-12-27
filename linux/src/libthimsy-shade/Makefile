@@ -90,7 +90,7 @@ GRID_GL_WRAP := -Wl,--wrap=glTexImage2D,--wrap=glFenceSync,--wrap=glGetError
 GL_TEST_ENV = THIMSY_SHADE_BUILTIN=$(SRC)/../thimsy-shaders/builtin LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe EGL_PLATFORM=surfaceless ASAN_OPTIONS=detect_leaks=0 \
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check check-grid check-border check-core check-crop check-gl bench-grid bench-grid-gl clean guard tools
+.PHONY: check-programs all check check-grid check-border check-core check-crop check-gl bench-grid bench-grid-gl clean guard tools
 
 CXX ?= c++
 # The Thimsy patch is a series (CU-SYNC54-18): the parts patches/thimsy/series
@@ -145,6 +145,12 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(NA
 # Each part has its own target, in this order, so a part that fails to build does not stop the ones
 # before it. make -k check runs every part.
 check: check-grid check-border check-core check-crop
+
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: guard $(O)/test/PixelGrid_cxx.o $(O)/test/pixel_grid_parity $(O)/test/ThimsyGridBorder_cxx.o \
+		$(O)/test/BorderGrid_cxx.o $(O)/test/grid_border_test $(O)/test/border_grid_test $(O)/test/border_steps_test \
+		$(O)/test/core_test $(O)/test/shade_chain_cxx.o $(O)/test/android_crop_test
 
 check-grid: guard $(O)/test/PixelGrid_cxx.o $(O)/test/pixel_grid_parity
 	$(TEST_RUN) $(O)/test/pixel_grid_parity

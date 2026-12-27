@@ -29,36 +29,43 @@ concurrency:
   group: host-tests-${{ github.ref }}
   cancel-in-progress: true
 
+# The runner's four processors: files of Python tests run side by side (tests/parallel.py), and C++ files
+# compiled at once (tests/run.sh cxx). The C++ tests themselves run one after another, as elsewhere.
+env:
+  THIMSY_TEST_JOBS: 4
+  THIMSY_CXX_JOBS: 4
+
+# Jobs beside one another, each a part of the suite, so that a run takes as long as the longest of them. Each
+# fetches the base Nano's patch is made against (a partial clone of the GammaOS tree), so the patch checks
+# run and the programs that read the base's assets get NANO_DATA; and each lets the tests make user
+# namespaces, which Ubuntu 24.04's AppArmor refuses: the mods and the first-boot script run in them
+# (tests/e2e/modrun.py, tests/fixtures/setup_sandbox.py), and the network shares' mount test.
+# A suite that failed does not hold the next ones back: one run names every fault. The job fails either way.
+# Actions are pinned to a full commit SHA, as installer.yml's "Pinned actions" job checks for every workflow.
 jobs:
-  host:
-    name: Host tests (Ubuntu 24.04, GCC 13)
+  # The image's text width tests measure with its own Roboto and Noto fonts, fetched here.
+  python:
+    name: Quick and player slot tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
-      # Pinned to a full commit SHA, as installer.yml's "Pinned actions" job checks for every workflow.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: 0   # test_android_surface.py reads the commits, not only the files
+          fetch-depth: 0   # as below: some tests read the commits
 
       - name: Install the build and test libraries
         run: bash scripts/ci_host_libraries.sh
 
-      # The base Nano's patch is made against (a partial clone of the GammaOS tree), so the patch
-      # checks run and check-unit's programs that read the base's assets get NANO_DATA.
       - name: Fetch and compose the Nano base
         id: base
         run: |
           python3 tools/nano-tree/nano_tree.py fetch
           python3 tools/nano-tree/nano_tree.py compose work/nano-composed
 
-      # Ubuntu 24.04 lets AppArmor refuse unprivileged user namespaces, in which the mods and the
-      # first-boot script run (tests/e2e/modrun.py, tests/fixtures/setup_sandbox.py).
-      - name: Allow the mod tests' user namespaces
+      - name: Allow the tests' user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # The image's own Roboto and Noto fonts: the text width tests measure with them, and the button
-      # map's layout test, in the CMake step below, holds for those files.
       - name: Fetch the image's fonts for the text tests
         run: bash scripts/ci_fonts.sh work/test-fonts
 
@@ -71,9 +78,6 @@ jobs:
           THIMSY_NEED_NANO_BASE: 1   # gammapad's checks fail, not skip, without its base files (fetched above)
         run: tests/run.sh quick
 
-      # A suite that failed does not hold the next ones back: one run names every fault. The job fails
-      # either way.
-
       # The player slots' heavy tests (gammapad's and Nano's code cut from the patch and built with g++, the
       # framework's Java with javac), which quick skips and nothing else runs.
       - name: Player slot tests (slow tier)
@@ -82,6 +86,45 @@ jobs:
           THIMSY_NEED_JAVA: 1
           THIMSY_NEED_NANO_BASE: 1
         run: tests/run.sh slow -k padmerge56
+
+  # tests/run.sh cxx in three parts, a job each; every suite is in one of them (tests/run.sh, part).
+  # The C++ suites first: the Nano tree tests then find check-unit-0's programs built.
+  nano:
+    name: Nano's suites, Nano tree and Linux tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # test_android_surface.py reads the commits, not only the files
+
+      - name: Install the build and test libraries
+        run: bash scripts/ci_host_libraries.sh
+
+      - name: Fetch and compose the Nano base
+        id: base
+        run: |
+          python3 tools/nano-tree/nano_tree.py fetch
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+
+      - name: Allow the tests' user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # build_guard.sh notes, and does not refuse, the WSL-only checks on a runner (CU-W40-A3-1), so
+      # cxx runs the whole unit set (check-unit) here; if the guard's memory or load check held it
+      # back, the mode would fail under GITHUB_ACTIONS instead of running check-unit-0 in its place.
+      # -k: a suite that does not compile still reports every other file that does not (it fails either
+      # way), so one run names them all.
+      - name: C++ suites (Nano)
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          THIMSY_CXX_PART: nano
+          MAKEFLAGS: -k
+          THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
+          THIMSY_NEED_FFMPEG: 1   # the media tests fail, not skip, without FFmpeg 6.1 or an encoder they need
+          THIMSY_NEED_SHARE_SERVERS: 1   # the WebDAV and FTP requests' test fails, not skips, without its servers
+        run: tests/run.sh cxx
 
       - name: Nano tree tests
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
@@ -94,33 +137,36 @@ jobs:
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: tests/run.sh linux
 
-      # build_guard.sh notes, and does not refuse, the WSL-only checks on a runner (CU-W40-A3-1), so
-      # cxx runs the whole unit set (check-unit) here; if the guard's memory or load check held it
-      # back, the mode would fail under GITHUB_ACTIONS instead of running check-unit-0 in its place.
-      # -k: a suite that does not compile still reports every other file that does not (it fails either
-      # way), so one run names them all.
-      - name: C++ suites
+  services:
+    name: The image's programs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the build and test libraries
+        run: bash scripts/ci_host_libraries.sh
+
+      - name: Fetch and compose the Nano base
+        id: base
+        run: |
+          python3 tools/nano-tree/nano_tree.py fetch
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+
+      - name: Allow the tests' user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: C++ suites (the image's programs)
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
+          THIMSY_CXX_PART: services
           MAKEFLAGS: -k
           THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
           THIMSY_NEED_FFMPEG: 1   # the media tests fail, not skip, without FFmpeg 6.1 or an encoder they need
           THIMSY_NEED_SHARE_SERVERS: 1   # the WebDAV and FTP requests' test fails, not skips, without its servers
         run: tests/run.sh cxx
-
-      # The File Explorer's zip and 7z: nothing of the player's lost or overwritten, whatever the archive. On
-      # the two libraries Android's Nano has, which the suites above lack. A SKIP is a failure here.
-      - name: Zip and 7z archives
-        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
-        run: |
-          set -o pipefail
-          bash scripts/ci_archive_sources.sh work/archive-src
-          make -C nano/test/host -j2 O="$HOME/.cache/thimsy/nano-archive" ARCHIVE_FUZZ_SECONDS=60 \
-            check-archive check-archive-rar check-archive-fuzz | tee "$RUNNER_TEMP/archive.log"
-          if grep -q '^SKIP' "$RUNNER_TEMP/archive.log"; then
-            echo "an archive suite was skipped" >&2
-            exit 1
-          fi
 
       # thimsy-padd as a program, on input devices the runner's kernel makes (uinput, uhid): the players'
       # devices, a pad that drops out in a game, a restart. After the C++ suites, which build it.
@@ -128,16 +174,10 @@ jobs:
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: |
           sudo modprobe -a uinput uhid hid-generic
-          make -C libthimsy -j2 all
-          make -C linux/src/thimsy-padd -j2 all
+          make -C libthimsy -j4 all
+          make -C linux/src/thimsy-padd -j4 all
           sudo python3 linux/src/thimsy-padd/tests/daemon_e2e.py \
             "$HOME/.cache/thimsy/thimsy-padd/rel/thimsy-padd" "$HOME/.cache/thimsy/libthimsy/rel/thimsy-prop"
-
-      # Every built-in shader compiled and drawn, the runner's rules and the pixel grid's passes, on Mesa's
-      # llvmpipe: no GPU and no display.
-      - name: The global shaders on Mesa's software driver
-        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
-        run: make -C linux/src/libthimsy-shade -j1 check-gl O="$HOME/.cache/thimsy/shade-gl"
 
       # How the session gives up root for Nano, a game and the helpers can only be tested by root, so the
       # suite above skips those cases. Each drops its rights in a child of its own; nothing is mounted
@@ -156,6 +196,79 @@ jobs:
               exit 1
             fi
           done
+
+  screen:
+    name: Shaders, plane and archives
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the build and test libraries
+        run: bash scripts/ci_host_libraries.sh
+
+      - name: Fetch and compose the Nano base
+        id: base
+        run: |
+          python3 tools/nano-tree/nano_tree.py fetch
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+
+      - name: Allow the tests' user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: C++ suites (shaders, plane and screen tools)
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          THIMSY_CXX_PART: screen
+          MAKEFLAGS: -k
+          THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
+          THIMSY_NEED_FFMPEG: 1   # the media tests fail, not skip, without FFmpeg 6.1 or an encoder they need
+          THIMSY_NEED_SHARE_SERVERS: 1   # the WebDAV and FTP requests' test fails, not skips, without its servers
+        run: tests/run.sh cxx
+
+      # Every built-in shader compiled and drawn, the runner's rules and the pixel grid's passes, on Mesa's
+      # llvmpipe: no GPU and no display.
+      - name: The global shaders on Mesa's software driver
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: make -C linux/src/libthimsy-shade -j4 check-gl O="$HOME/.cache/thimsy/shade-gl"
+
+      # The File Explorer's zip and 7z: nothing of the player's lost or overwritten, whatever the archive. On
+      # the two libraries Android's Nano has, which the suites above lack. A SKIP is a failure here.
+      - name: Zip and 7z archives
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          bash scripts/ci_archive_sources.sh work/archive-src
+          make -C nano/test/host -j4 O="$HOME/.cache/thimsy/nano-archive" ARCHIVE_FUZZ_SECONDS=60 \
+            check-archive check-archive-rar check-archive-fuzz | tee "$RUNNER_TEMP/archive.log"
+          if grep -q '^SKIP' "$RUNNER_TEMP/archive.log"; then
+            echo "an archive suite was skipped" >&2
+            exit 1
+          fi
+
+  # The button map's layout test, in the CMake step, holds for the image's own fonts.
+  cmake:
+    name: Nano's Linux program (CMake)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the build and test libraries
+        run: bash scripts/ci_host_libraries.sh
+
+      - name: Fetch and compose the Nano base
+        id: base
+        run: |
+          python3 tools/nano-tree/nano_tree.py fetch
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+
+      - name: Fetch the image's fonts for the text tests
+        run: bash scripts/ci_fonts.sh work/test-fonts
 
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}

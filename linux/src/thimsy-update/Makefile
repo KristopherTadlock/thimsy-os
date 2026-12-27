@@ -44,7 +44,7 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = THIMSY_UPDATE_SRC=$(SRC) THIMSY_PYTHON='$(PYTHON)' ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check unit pytest clean guard
+.PHONY: check-programs all check unit pytest clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -95,6 +95,10 @@ unit: guard $(TEST_BINS)
 
 pytest:
 	$(PYTHON) -B -m unittest discover -s $(SRC)/tests -p "test_*.py"
+
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: guard all $(TEST_BINS)
 
 check: guard all unit pytest
 

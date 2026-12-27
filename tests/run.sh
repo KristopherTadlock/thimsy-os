@@ -61,6 +61,11 @@
 # (tools/nano-tree/nano_tree.py fetch gets them); without it those tests are skipped.
 # THIMSY_NEED_HISTORY=1 (as on GitHub) fails nano where the clone lacks the commits that
 # test_android_surface.py reads (a shallow clone); without it that test is skipped.
+# THIMSY_TEST_JOBS=<n> (as on GitHub) runs n test files at once in quick, slow, all, nano and linux
+# (tests/parallel.py), and fails where they ran another number of tests than one after another would.
+# THIMSY_CXX_JOBS=<n> (as on GitHub) compiles n files at once in cxx, scenarios and nano's check-unit-0; the
+# C++ tests still run one after another. Both default to 1: elsewhere an Android build may share the machine.
+# THIMSY_CXX_PART=nano|services|screen runs one part of cxx's suites; GitHub runs each in a job of its own.
 # THIMSY_PYTHON picks the interpreter of the nano and linux modes (default python3; "py -3.12" on
 # Windows).
 # AOSP=<tree>, THIMSY_TEST_AOSP=1, AOSP_GIT=<checkout>, THIMSY_REQUIRE_AOSP=1: the AOSP tree some tests read, see below.
@@ -74,10 +79,16 @@ case "$mode" in
 esac
 shift $(($# ? 1 : 0))
 cd "$ROOT"
+test_jobs="${THIMSY_TEST_JOBS:-1}"
 
 case "$mode" in
   nano)
     # shellcheck disable=SC2086 # THIMSY_PYTHON may carry arguments
+    if [ "$test_jobs" -gt 1 ]; then
+      exec ${THIMSY_PYTHON:-python3} -I -B -W ignore::ResourceWarning tests/parallel.py "$test_jobs" \
+        tools/nano-tree/tests tools/nano-tree/tests "$@"
+    fi
+    # shellcheck disable=SC2086
     exec ${THIMSY_PYTHON:-python3} -I -B -W ignore::ResourceWarning -m unittest discover \
       -s tools/nano-tree/tests -t tools/nano-tree/tests "$@" ;;
   linux)
@@ -136,14 +147,32 @@ case "$mode" in
     [ -d "$nano_data" ] || nano_data=""
     guard="$ROOT/linux/tools/build_guard.sh"
     failed=""
+    jobs="${THIMSY_CXX_JOBS:-1}"
+    only="${THIMSY_CXX_PART:-}"
+    parts=""
+    part=""
+    # part NAME: the suites from here to the next part belong to it (THIMSY_CXX_PART).
+    part() { part="$1"; parts="$parts $1"; }
+    in_part() { [ -z "$only" ] || [ "$only" = "$part" ]; }
     suite() {  # suite NAME GUARD-TARGET MAKE-ARGS...
-      local name="$1" target="$2"
+      local name="$1" target="$2" arg
       shift 2
+      in_part || return 0
       echo "=== $name"
       if ! sh "$guard" --light --target "$target"; then
         echo "=== $name: refused by the memory guard" >&2
         failed="$failed $name(refused)"
         return 0
+      fi
+      if [ "$jobs" -gt 1 ]; then
+        # First every program, with several compilers at once: a check goal's come from its
+        # <goal>-programs, which runs no test. What does not compile is reported by the make below, which
+        # tries it again and then runs the tests as ever: one after another, nothing else running.
+        local build=()
+        for arg; do
+          case "$arg" in check | check-*) build+=("$arg-programs") ;; *) build+=("$arg") ;; esac
+        done
+        nice -n 19 make --no-print-directory -k -j"$jobs" --output-sync=target "${build[@]}" || true
       fi
       nice -n 19 make --no-print-directory -j1 "$@" || failed="$failed $name"
     }
@@ -205,6 +234,7 @@ case "$mode" in
       echo "tests/run.sh scenarios: FAILED: scenarios" >&2
       exit 1
     fi
+    part nano   # libthimsy, and what Nano's own Makefiles build
     suite libthimsy libthimsy -C libthimsy check O="$out/libthimsy"
     # check-compat would run libthimsy's tests again; they ran just above.
     suite nano-compat check-compat -C nano/test/host check-compat COMPAT_WITH_LIBTHIMSY=0 "$host"
@@ -216,7 +246,9 @@ case "$mode" in
     # Android build and its job is there for the whole set, so there the suite asks for check-unit
     # whatever the guard says, and a refusal is reported and fails the mode like any other suite's.
     reduced=""
-    if [ "${GITHUB_ACTIONS:-}" = true ] || sh "$guard" --light --target check-unit >/dev/null 2>&1; then
+    if ! in_part; then
+      :
+    elif [ "${GITHUB_ACTIONS:-}" = true ] || sh "$guard" --light --target check-unit >/dev/null 2>&1; then
       suite nano-unit check-unit -C nano/test/host check-unit "$host" ${nano_data:+NANO_DATA="$nano_data"}
     else
       echo "=== nano-unit: the guard holds check-unit back now; running check-unit-0"
@@ -229,6 +261,7 @@ case "$mode" in
     suite nano-media-apps check-compat -f nano/test/unit/media_apps/media_apps.mk check COMPAT_WITH_LIBTHIMSY=0 \
       MA_O="$out/nano-host/media-apps" COMPAT_O="$out/nano-host/compat"
     suite thimsy-shaderc check-unit-0 -C nano/shaderc check O="$out/shaderc"
+    part services   # the image's programs
     suite thimsy-padd thimsy-padd -C linux/src/thimsy-padd check O="$out/thimsy-padd"
     suite libthimsy-audioroute libthimsy-audioroute -C linux/src/libthimsy-audioroute check O="$out/libthimsy-audioroute"
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
@@ -237,7 +270,9 @@ case "$mode" in
     # Its check builds the cores' tests only, which need no libdbus. The program itself, with
     # io/DbusBus.cpp, builds where pkg-config finds libdbus-1's development files (as on CI), and
     # check-bus then runs that file against a bus and a bluetoothd of the test's own.
-    if pkg-config --exists dbus-1 2>/dev/null; then
+    if ! in_part; then
+      :
+    elif pkg-config --exists dbus-1 2>/dev/null; then
       suite thimsy-btagent-program thimsy-padd -C linux/src/thimsy-btagent all check-bus O="$out/thimsy-btagent"
     else
       echo "=== thimsy-btagent-program: skipped: no libdbus-1 development files (pkg-config dbus-1)"
@@ -253,6 +288,7 @@ case "$mode" in
     suite thimsy-sharefs thimsy-session -C linux/src/thimsy-sharefs check O="$out/thimsy-sharefs"
     # thimsy-stage: thimsy-session's pattern and size (its unit tests and the Python E2E).
     suite thimsy-stage thimsy-session -C linux/src/thimsy-stage check O="$out/thimsy-stage"
+    part screen   # the shaders' and the plane's libraries and the screen tools
     # libthimsy-shade and libthimsy-plane are C, about thimsy-padd's size. check-gl (llvmpipe) is
     # not run here: host-tests.yml has a step for it. The plane's check-shell builds the hook against
     # the fakes of tests/fake and needs the libdrm, GBM, EGL and GLES headers; without them the
@@ -266,15 +302,25 @@ case "$mode" in
     suite gpu-lock-test thimsy-padd -C linux/tools/gpu-lock-test check O="$out/gpu-lock-test" MEM_FLOOR_KB=0
     # The programs themselves are only compiled and linked, where SDL 2's and the graphics libraries'
     # development files are (as on CI): they need a device's screen, and gpu-lock-test locks up the GPU.
-    if pkg-config --exists sdl2 libdrm gbm egl glesv2 2>/dev/null; then
+    if ! in_part; then
+      :
+    elif pkg-config --exists sdl2 libdrm gbm egl glesv2 2>/dev/null; then
       suite overlay-z-programs thimsy-padd -C linux/tools/overlay-z all O="$out/overlay-z" MEM_FLOOR_KB=0
     else
       echo "=== overlay-z-programs: skipped: no SDL 2, libdrm, GBM, EGL and GLES development files (pkg-config sdl2 libdrm gbm egl glesv2)"
     fi
-    if pkg-config --exists sdl2 egl glesv2 2>/dev/null; then
+    if ! in_part; then
+      :
+    elif pkg-config --exists sdl2 egl glesv2 2>/dev/null; then
       suite gpu-lock-test-program thimsy-padd -C linux/tools/gpu-lock-test all O="$out/gpu-lock-test" MEM_FLOOR_KB=0
     else
       echo "=== gpu-lock-test-program: skipped: no SDL 2, EGL and GLES development files (pkg-config sdl2 egl glesv2)"
+    fi
+    if [ -n "$only" ]; then
+      case "$parts " in
+        *" $only "*) ;;
+        *) echo "tests/run.sh cxx: FAILED: no part $only (THIMSY_CXX_PART); the parts:$parts" >&2; exit 1 ;;
+      esac
     fi
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
@@ -283,7 +329,7 @@ case "$mode" in
     if [ -n "$reduced" ]; then
       echo "tests/run.sh cxx: every suite passed, with the reduced unit set: the guard held check-unit back, so check-unit-0 ran in its place"
     else
-      echo "tests/run.sh cxx: every suite passed"
+      echo "tests/run.sh cxx: every suite passed${only:+ of the part $only}"
     fi
     exit 0 ;;
 esac
@@ -312,4 +358,8 @@ if [[ -z "${AOSP:-}" && ! -d "$HOME/gammaos-src/frameworks" ]]; then
   fi
 fi
 # The scripts under test leave files to the garbage collector when they exit early.
-THIMSY_TEST_MODE="$mode" exec python3 -I -W ignore::ResourceWarning -m unittest discover -s tests -t "$ROOT" "$@"
+export THIMSY_TEST_MODE="$mode"
+if [ "$test_jobs" -gt 1 ]; then
+  exec python3 -I -W ignore::ResourceWarning tests/parallel.py "$test_jobs" tests "$ROOT" "$@"
+fi
+exec python3 -I -W ignore::ResourceWarning -m unittest discover -s tests -t "$ROOT" "$@"
