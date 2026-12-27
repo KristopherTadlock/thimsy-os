@@ -104,7 +104,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] With patch 0106 look for a dark or flickering panel in all 10 cold starts and after a sleep (the kernel switches unused clocks off meanwhile).
 - [ ] CU-ARCD-15: Power held over a game opens the Quick Menu, on the ARC-D and on a Cube with an ES-DE theme.
 
-- [ ] CU-PORTS-IMAGE: run ports_image_test as root on a Linux host with a loop device (PortsImageReal.MountedAndUsed is skipped without), and once on an exFAT partition.
+- [ ] CU-PORTS-IMAGE: run ports_image_test as root once on an exFAT partition (the real mount passed on ext4 on 2026-12-27; this PC's WSL kernel has no exFAT).
 - [ ] Restore Default Settings says PortMaster's ports are erased; with the image file they stay. Correct the text in 21 languages, or keep the stronger warning (owner).
 - [ ] A game can write into PortMaster.img on exFAT. Find a way to hide `Thimsy/` from launches that does not keep the card in use after "Safely remove".
 - [ ] H700: its kernel fragment needs CONFIG_BLK_DEV_LOOP=y when that board is added.
