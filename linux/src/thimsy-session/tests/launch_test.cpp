@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "NanoLaunchGuard.h"
+#include "core/LaunchAgain.h"
 #include "core/LaunchEnd.h"
 #include "core/Module.h"
 #include "core/Requests.h"
@@ -264,6 +265,10 @@ class FakeServices : public Services {
         return "";
     }
     void cancelLaunch() override { ++cancels; }
+    bool killNano() override {
+        ++kills;
+        return !nanoWritesCore;
+    }
     void launchEnded() override {
         ++ended;
         // What the home that starts next would read (parity-07: the prime is settled before).
@@ -333,7 +338,8 @@ class FakeServices : public Services {
     std::string holdRefusal;
     bool spawnFails = false;   // no memory for a fork
     bool watchFails = false;
-    int holds = 0, cancels = 0, ended = 0, jailCalls = 0;
+    int holds = 0, cancels = 0, ended = 0, jailCalls = 0, kills = 0;
+    bool nanoWritesCore = false;
     std::vector<std::string> jailMask{"/dev/mmcblk0", "/dev/mmcblk0p1"};
     std::vector<std::string> jailDirs{"/sys/class/typec"};
     std::vector<SpawnSpec> spawned;
@@ -1540,29 +1546,86 @@ TEST(LaunchPortDevices, GuardedUntilNoLaunchedProgramIsLeft) {
     EXPECT_FALSE(launch::guardsPortDevices(true, false, false));
 }
 
-TEST_F(LaunchTest, NanoIsGivenTimeToEndASoftwareFrame) {
-    startHost();   // with the software driver's environment
-    EXPECT_EQ(send("1:launch"), "");
-    services.clock += launch::kNanoExitWaitSoftwareMs - 1;
-    host->tick();
-    EXPECT_EQ(services.cancels, 0);
-    services.clock += 1;
-    host->tick();
-    EXPECT_EQ(services.cancels, 1);
+// A Nano that crashed with a launch queued (core/LaunchAgain.h): which note the next Nano may act on.
+TEST(LaunchAgain, OnlyTheDeadNanosOwnNoteAndOnlyForAWhile) {
+    const std::string text = R"({"version": 1, "pid": 236, "queued_ms": 3918733, "rom": "/r/a.bin"})";
+    const PendingLaunch p = pendingLaunchOf(text, 236, false);
+    EXPECT_EQ(p.pid, 236);
+    EXPECT_EQ(p.queuedAt, 3918733);
+    EXPECT_TRUE(p.stands(3918733));
+    EXPECT_TRUE(p.stands(3918733 + kLaunchAgainMs));
+    EXPECT_FALSE(p.stands(3918733 + kLaunchAgainMs + 1));   // the back-off held the next Nano too long
+    EXPECT_FALSE(p.stands(3918732));                        // noted later than now: another boot's
+    EXPECT_EQ(pendingLaunchOf(text, 237, false).pid, 0);           // an earlier Nano's
+    EXPECT_EQ(pendingLaunchOf(text, 0, false).pid, 0);
+    for (const char* bad : {"", "{", "[]", R"({"version": 2, "pid": 236, "queued_ms": 1})", R"({"version": 1, "pid": 236})",
+                            R"({"version": 1, "pid": "236", "queued_ms": 1})",
+                            R"({"version": 1, "pid": 236, "queued_ms": -1})"}) {
+        EXPECT_EQ(pendingLaunchOf(bad, 236, false).pid, 0) << bad;
+        EXPECT_FALSE(pendingLaunchOf(bad, 236, false).stands(1)) << bad;
+    }
+    // A file name with bytes that are no UTF-8, as Nano writes it.
+    EXPECT_EQ(pendingLaunchOf("{\"version\": 1, \"pid\": 236, \"queued_ms\": 1, \"rom\": \"/r/Pok\xe9mon.gba\"}", 236, false).pid, 236);
 }
 
-TEST_F(LaunchTest, NanoThatDoesNotExitDropsTheLaunch) {
-    services.gpuEnv.clear();   // a hardware driver
+TEST(LaunchAgain, TheTimeTheCoreTookIsAllowedFor) {
+    const std::string text = R"({"version": 1, "pid": 236, "queued_ms": 1000})";
+    EXPECT_FALSE(pendingLaunchOf(text, 236, false).stands(1000 + kLaunchAgainMs + 1));
+    EXPECT_TRUE(pendingLaunchOf(text, 236, true).stands(1000 + kLaunchAgainCoreMs));
+    EXPECT_FALSE(pendingLaunchOf(text, 236, true).stands(1000 + kLaunchAgainCoreMs + 1));
+}
+
+TEST(LaunchAgain, ACoreBeingWrittenIsSeen) {
+    EXPECT_TRUE(writingCore("Name:\tthimsy-nano\nCoreDumping:\t1\nTHP_enabled:\t1\n"));
+    EXPECT_FALSE(writingCore("Name:\tthimsy-nano\nCoreDumping:\t0\nTHP_enabled:\t1\n"));
+    EXPECT_FALSE(writingCore(""));
+}
+
+TEST_F(LaunchTest, NanoThatDoesNotExitIsKilledAndTheLaunchStarts) {
     startHost();
     EXPECT_EQ(send("1:launch"), "");
-    services.clock += 4999;
+    services.clock += launch::kNanoExitWaitMs - 1;   // its menu goes after the request (CU-NANO-HEAP-2)
     host->tick();
-    EXPECT_EQ(services.cancels, 0);
+    EXPECT_EQ(services.kills, 0);
     services.clock += 1;
     host->tick();
+    EXPECT_EQ(services.kills, 1);
+    EXPECT_EQ(services.cancels, 0);
+    EXPECT_TRUE(services.spawned.empty());   // not before it has gone
+    services.clock += 60000;
+    host->tick();
+    EXPECT_EQ(services.kills, 1);
+    host->launchReady();
+    ASSERT_EQ(services.spawned.size(), 1u);
+    EXPECT_EQ(services.answers.back(), "1:ok");
+    EXPECT_EQ(toast(), "");
+}
+
+TEST_F(LaunchTest, ANanoWhoseCoreIsWrittenIsWaitedFor) {
+    startHost();
+    EXPECT_EQ(send("1:launch"), "");
+    services.nanoWritesCore = true;
+    services.clock += launch::kNanoExitWaitMs;
+    host->tick();
+    for (int i = 0; i < 80; ++i) {
+        services.clock += launch::kNanoCoreLookMs;
+        host->tick();
+    }
+    EXPECT_EQ(services.kills, 81);
+    EXPECT_FALSE(services.logged("it is killed"));
+    host->launchReady();   // written: it has gone
+    ASSERT_EQ(services.spawned.size(), 1u);
+    services.clock += launch::kNanoCoreLookMs;
+    host->tick();
+    EXPECT_EQ(services.kills, 81);
+}
+
+TEST_F(LaunchTest, APowerOffWhileNanoGoesDropsTheLaunch) {
+    startHost();
+    EXPECT_EQ(send("1:launch"), "");
+    host->closeGame(false);
     EXPECT_EQ(services.cancels, 1);
-    ASSERT_EQ(services.answers.size(), 1u);
-    EXPECT_EQ(services.answers[0], "1:error:Nano did not exit");
+    EXPECT_EQ(services.answers.back(), "1:error:the session closes everything");
     // A late BeginLaunch finds nothing to start and lets Nano go.
     host->launchReady();
     EXPECT_TRUE(services.spawned.empty());
@@ -3147,16 +3210,15 @@ TEST_F(KeepRunningTest, AResumeOfACopyThatHasWhollyGoneStartsTheAppAtOnce) {
     EXPECT_EQ(services.answers.back(), "2:ok");
 }
 
-// The same, and Nano never goes: the launch is dropped, and the dead copy is not listed as parked again.
-TEST_F(KeepRunningTest, ACopyThatDiesAsNanoStaysIsNotListedAgain) {
+// The same, and the device goes off before Nano has gone: the dead copy is not listed as parked again.
+TEST_F(KeepRunningTest, ACopyThatDiesBeforeAPowerOffIsNotListedAgain) {
     startKeep();
     const Run a = run("1");
     parkIt(a);
     EXPECT_EQ(send("2:launch"), "");
     services.endChild(a.game, SIGKILL);
-    services.clock += launch::kNanoExitWaitSoftwareMs;
-    host->tick();
-    EXPECT_EQ(services.answers.back(), "2:error:Nano did not exit");
+    host->closeGame(false);
+    EXPECT_EQ(services.answers.back(), "2:error:the session closes everything");
     EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
     services.reportKilled(a.stage);
     EXPECT_EQ(parkedJson().size(), 0u);

@@ -192,6 +192,8 @@ void Context::cancelLaunch() {
     services().cancelLaunch();
 }
 
+bool Context::killNano() { return host_->launchOwner_ != index_ || services().killNano(); }
+
 void Context::launchEnded() {
     if (host_->launchOwner_ != index_) return;
     host_->launchOwner_ = ModuleHost::kNoOwner;

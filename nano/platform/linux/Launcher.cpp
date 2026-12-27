@@ -66,6 +66,7 @@
 #include "ShellGate.h"        // platformExecve
 #include "SysSeams.h"         // requestAndWait: the switch's "next"
 #include "display/Display.h"  // the docked keys (DISP-OUT)
+#include "platform/seams/PerfMode.h"  // the performance mode's name (queueAgain)
 
 extern char** environ;
 
@@ -85,6 +86,7 @@ const char kParkedJsonFile[] = "parked.json";
 // How often endParkedCopy looks at parked.json, only while a parked launch closes for the next one.
 constexpr int kParkedPollMs = 50;
 const char kAppendFile[] = "ra-append.cfg";
+const char kPendingLaunchFile[] = "launch-pending.json";
 const char kAutoconfigDir[] = "ra-autoconfig";
 const char kSdlRotateVar[] = "THIMSY_SDL_ROTATE";
 const char kQuickResumeKey[] = "persist.gammaos.nano.quick_resume";
@@ -506,8 +508,52 @@ class LinuxLauncherImpl : public LinuxLauncher {
     bool inCommit() const override { return tCommitting == this; }
 
     // Builds the launch from the definitions, checks it and queues it: startAndLeave() (or
-    // startQueued()) starts it once Nano's menu has ended.
+    // startQueued()) starts it once Nano's menu has ended. From here on it survives Nano's own end.
     bool launch(const nanoplat::LaunchRequest& request, std::string* error) override {
+        if (!queue(request, error)) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        if (start_ == Start::HandOff && queued_) {
+            queued_->noted = true;
+            writePending(*queued_);
+        }
+        return true;
+    }
+
+    bool queueAgain(const std::string& fromPid, std::string* error) override {
+        const std::string path = pendingPath();
+        std::string text;
+        const bool there = readSmallFile(path, &text);
+        dropPending();
+        njson::Value v;
+        if (!there || !njson::parse(text, &v) || v.getInt("version") != 1)
+            return fail(error, "no launch is noted in " + path);
+        if (std::to_string(v.getInt("pid")) != fromPid)
+            return fail(error, "the launch noted in " + path + " is not of Nano " + fromPid);
+        nanoplat::LaunchRequest request;
+        request.kind = v.getString("core").empty() ? nanoplat::LaunchRequest::Kind::Package
+                                                   : nanoplat::LaunchRequest::Kind::Core;
+        request.package = v.getString("package");
+        request.core = v.getString("core");
+        request.rom = v.getString("rom");
+        request.system = v.getString("system");
+        request.intent = v.getString("intent");
+        request.trigger = v.getString("trigger");
+        // What the menu's exit path leaves behind (NanoMenu::threadLoop), which that Nano may not have reached.
+        if (getProp(kAppLaunchedKey) != "1") property_set(kAppLaunchedKey, "1");
+        property_set("sys.gammaos.nano.menu_active", "0");
+        property_set("sys.gammaos.nano.drm_active", "0");
+        namespace perf = nanoseam::perf;
+        sendRequest(std::string("perf:") +
+                    perf::modeName(perf::parseMode(getProp("persist.gammaos.performance_mode").c_str())));
+        if (v.getBool("resume")) property_set(kLaunchResumeKey, "1");   // the first try took it
+        if (!queue(request, error)) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        if (queued_) queued_->stateSettled = v.getBool("state_settled");
+        return true;
+    }
+
+    // launch() without the note: a switch, whose end is the overlay's and the stage's, takes this too.
+    bool queue(const nanoplat::LaunchRequest& request, std::string* error) {
         const PlanContext context = contextNow();   // may read the card's state: outside mu_
         std::unique_lock<std::mutex> lock(mu_);
         requested_ = true;
@@ -534,6 +580,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
               plan.kind.c_str(), request.trigger.c_str(), joined(plan.argv).c_str());
         const std::string package = plan.package;
         queued_.reset(new Queued{request, std::move(plan)});
+        queued_->resume = context.resumeLoad;
         lock.unlock();   // an observer of the key may run
         takePlanName(kLaunchedPkgKey, request.package, package);
         return true;
@@ -620,6 +667,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
             setGamePid(started);
             ALOGI("pid %d left running: Nano exits, thimsy-session watches it (%s)", (int)started, kGamePidKey);
         }
+        if (end == Leave::NotStarted) dropPending();   // refused is refused, also for the next Nano
         if (end == Leave::NotStarted && start_ == Start::HandOff) reportNotStarted();
         if (end != Leave::NoLaunch) clearHandshake();
         if (pidOut) *pidOut = started;
@@ -646,7 +694,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
                                              ? "game" : "app");
         const nanoplat::LaunchRequest request = requestFor(handshake);
         std::string why;
-        if (!launch(request, &why)) {
+        if (!queue(request, &why)) {
             if (!parkOld) stageClose();
             return fail(error, why);
         }
@@ -737,6 +785,9 @@ class LinuxLauncherImpl : public LinuxLauncher {
         nanoplat::LaunchRequest request;
         LaunchPlan plan;
         std::optional<bool> filesFree = std::nullopt;   // endParkedCopy's answer, once settleParked has it
+        bool resume = false;         // the boot's Quick Resume launch (kLaunchResumeKey, cleared by now)
+        bool stateSettled = false;   // settleQuickResumeState has run for this launch
+        bool noted = false;          // it is in kPendingLaunchFile
     };
     struct Written {
         std::string full;    // the value commit() wrote
@@ -771,11 +822,37 @@ class LinuxLauncherImpl : public LinuxLauncher {
 
     std::string sdlMappingPath() const { return options_.inputDir + "/" + thimsy::padd::kSdlMappingFile; }
 
+    // ---- The launch noted for the Nano after a crash (kPendingLaunchFile) ----
+
+    std::string pendingPath() const { return options_.runDir + "/" + kPendingLaunchFile; }
+
+    void writePending(const Queued& q) const {
+        struct timespec ts = {};
+        clock_gettime(CLOCK_BOOTTIME, &ts);   // the session's clock for it (core/LaunchAgain.h)
+        njson::Value v = njson::Value::makeObject();
+        v.set("version") = njson::Value::makeNumber(1);
+        v.set("pid") = njson::Value::makeNumber(getpid());
+        v.set("queued_ms") = njson::Value::makeNumber((double)ts.tv_sec * 1000 + (double)(ts.tv_nsec / 1000000));
+        v.set("package") = njson::Value::makeString(q.request.package);
+        v.set("core") = njson::Value::makeString(q.request.core);
+        v.set("rom") = njson::Value::makeString(q.request.rom);
+        v.set("system") = njson::Value::makeString(q.request.system);
+        v.set("intent") = njson::Value::makeString(q.request.intent);
+        v.set("trigger") = njson::Value::makeString(q.request.trigger);
+        v.set("resume") = njson::Value::makeBool(q.resume);
+        v.set("state_settled") = njson::Value::makeBool(q.stateSettled);
+        std::string error;
+        if (!writeFileAtomic(pendingPath(), njson::serialize(v, true) + "\n", &error))
+            ALOGW("the launch is not noted (%s): a crash before the hand-off would lose it", error.c_str());
+    }
+
+    void dropPending() const { unlink(pendingPath().c_str()); }
+
     // What every start needs, outside mu_: the facts read now, a config rotation's settings (W40-D2e),
     // and for RetroArch the append config and its autoconfig folder (RA-PADS, P-56). filesFree: no parked
     // copy of the app has its settings open (endParkedCopy); with one, the config rotation is left as it is,
     // since that program would write its own over it.
-    bool prepareRun(const Queued& q, bool filesFree, GameFacts* facts, std::string* error) {
+    bool prepareRun(Queued& q, bool filesFree, GameFacts* facts, std::string* error) {
         *facts = gameFactsNow();
         // parity-07: whether a power off in this launch saves it for Quick Resume (thimsy-session asks).
         property_set(kLaunchAutosaveKey, q.plan.retroarch && q.plan.quickResume ? "1" : "0");
@@ -798,7 +875,12 @@ class LinuxLauncherImpl : public LinuxLauncher {
         if (!q.plan.retroarch) return true;
         std::string cfg;
         facts->userAutoState = keepUserAutoState(q.plan, &cfg);
-        settleQuickResumeState(q.plan, facts->userAutoState, cfg);
+        // Once per launch: a second run would take the state this launch loads for one a launch had already.
+        if (!q.stateSettled) {
+            settleQuickResumeState(q.plan, facts->userAutoState, cfg);
+            q.stateSettled = true;
+            if (q.noted) writePending(q);
+        }
         std::string why;
         if (!q.plan.core.empty() && !q.plan.systemDirectory.empty() &&
             !copySystemFiles(options_.shippedSystemDir + "/" + q.plan.core, q.plan.systemDirectory, &why))
@@ -987,6 +1069,9 @@ class LinuxLauncherImpl : public LinuxLauncher {
         // KEEPRUN (parity item 19): the same request when this app is parked behind the home. The session
         // brings it back, closes it first, or waits for its end, by its own list at the request.
         sendRequest(kLaunchVerb);
+        // Only now: until the session has the request the note is what a crash leaves it, and with the request
+        // it no longer looks at the note.
+        dropPending();
         ALOGI("launch (%s %s, by %s) handed to thimsy-session (%s%s): %s", q.plan.definition.c_str(),
               q.plan.kind.c_str(), q.request.trigger.c_str(), path.c_str(),
               onMonitor(facts) ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
@@ -1943,6 +2028,19 @@ LinuxLauncher::Leave leaveQueued(int* pid) {
     if (end == LinuxLauncher::Leave::NotStarted && !error.empty())
         ALOGW("the queued launch did not start: %s", error.c_str());
     return end;
+}
+
+LinuxLauncher::Leave launchAgain(const std::string& fromPid) {
+    LinuxLauncher* launcher = linuxLauncher();
+    if (!launcher) return LinuxLauncher::Leave::NoLaunch;
+    std::string error;
+    if (launcher->queueAgain(fromPid, &error)) {
+        ALOGI("Nano %s crashed with this launch queued: handed over now", fromPid.c_str());
+    } else {
+        ALOGW("the launch of Nano %s, which crashed, is not started: %s", fromPid.c_str(), error.c_str());
+    }
+    int pid = -1;
+    return leaveQueued(&pid);
 }
 
 std::optional<nanoplat::ChildExit> runQueued(int pollMs) {

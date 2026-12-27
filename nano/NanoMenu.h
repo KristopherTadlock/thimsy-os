@@ -7205,7 +7205,7 @@ private:
     bool mBgScanAgain = false;                // a rescan was asked for while one was running
     LibraryRead mLibraryRead;                 // whether "no games" can be said yet (NanoLibraryRead.h)
     int64_t mBgScanLastMs = 0;                // when the last scan's results were taken (elapsedRealtime), 0 = none yet
-    void bgScanThreadFunc(std::vector<XmbSystem> systems);   // the thread entry point, on copies of the systems
+    void bgScanThreadFunc(std::vector<XmbSystem> systems, const std::function<bool()>& quit);   // the thread entry point, on copies of the systems
 
     // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
     // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.

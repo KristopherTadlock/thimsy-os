@@ -1374,7 +1374,7 @@ std::string LaunchModule::holdNano(Context& ctx) {
         ctx.log("launch refused: " + why);
         return "error:" + why;
     }
-    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, softwareGpu(ctx) ? kNanoExitWaitSoftwareMs : kNanoExitWaitMs);
+    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, kNanoExitWaitMs);
     return "";
 }
 
@@ -1404,7 +1404,7 @@ std::string LaunchModule::resumeParked(Context& ctx, const Request& r, size_t i,
         ctx.log("resume refused: " + why);
         return "error:" + why;
     }
-    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, softwareGpu(ctx) ? kNanoExitWaitSoftwareMs : kNanoExitWaitMs);
+    if (phase_ == Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit, kNanoExitWaitMs);
     return "";
 }
 
@@ -2730,8 +2730,12 @@ void LaunchModule::onTimer(Context& ctx, int id) {
     switch (id) {
         case kTimerNanoExit:
             if (phase_ != Phase::WaitingForNano) return;
-            ctx.log("Nano did not exit in time after its launch request: the launch is dropped");
-            dropWaiting(ctx, "Nano did not exit");
+            // A worker of its menu may wait for a share that has stopped answering. Its exit starts the launch.
+            if (ctx.killNano()) {
+                ctx.log("Nano did not exit in time after its launch request: it is killed, and the launch starts");
+            } else {
+                ctx.setTimerIn(kTimerNanoExit, kNanoCoreLookMs);
+            }
             return;
         case kTimerReplace: {
             // The parked launch's ladder took too long: what is left of it is killed, and the new

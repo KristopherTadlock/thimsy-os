@@ -67,14 +67,24 @@ class MainLinux(unittest.TestCase):
 
     def test_nothing_waits_once_the_menu_is_freed(self):
         # Threads ~NanoMenu leaves behind read the menu until the process ends. A parked copy can take
-        # 15 s to close: that wait goes before nano.clear(), and only the hand-off after it.
+        # 15 s to close: that wait goes before nano.clear(). So does the hand-off, which a crash in
+        # ~NanoMenu would lose (CU-NANO-HEAP-2); only the end comes after it.
         text = _read(MAIN_LINUX)
         body = text[text.index("int main("):]
-        order = ["nano->join();", "nanolinux::launcher::settleParked();", "nano.clear();",
-                 "nanolinux::launcher::leaveQueued(&gamePid);", "nanocompat::endProcess("]
+        order = ["nano->join();", "nanolinux::launcher::settleParked();",
+                 "nanolinux::launcher::leaveQueued(&gamePid);", "\n    nano.clear();", "nanocompat::endProcess(end =="]
         pos = [body.find(s) for s in order]
         self.assertNotIn(-1, pos, "main_linux.cpp lacks one of %s" % order)
         self.assertEqual(pos, sorted(pos), "main_linux.cpp must end the menu in this order: %s" % order)
+
+    def test_a_crashed_nanos_launch_is_handed_over_without_a_menu(self):
+        text = _read(MAIN_LINUX)
+        body = text[text.index("int main("):]
+        order = ["nanoplat::install(", "if (envSet(nanolinux::launcher::kLaunchAgainVar))",
+                 "nanolinux::launcher::launchAgain(", "nanocompat::endProcess(again ==", "nanoBootSequence(nullptr)"]
+        pos = [body.find(s) for s in order]
+        self.assertNotIn(-1, pos, "main_linux.cpp lacks one of %s" % order)
+        self.assertEqual(pos, sorted(pos), "main_linux.cpp must do this in this order: %s" % order)
 
     def test_a_launch_is_an_orderly_end_for_the_monitors_mode(self):
         # endProcess() is _exit: no atexit handler runs, so the running marker (MonitorModes.h) goes here,
@@ -82,7 +92,7 @@ class MainLinux(unittest.TestCase):
         text = _read(MAIN_LINUX)
         body = text[text.index("int main("):]
         order = ["nano->join();", "nanolinux::monitormodes::output().cleanExit();",
-                 "nanolinux::launcher::settleParked();", "nanocompat::endProcess("]
+                 "nanolinux::launcher::settleParked();", "nanocompat::endProcess(end =="]
         pos = [body.find(s) for s in order]
         self.assertNotIn(-1, pos, "main_linux.cpp lacks one of %s" % order)
         self.assertEqual(pos, sorted(pos), "main_linux.cpp must end the menu in this order: %s" % order)

@@ -43,6 +43,8 @@
 //             of its own, a shutdown) and Nano then restarts as it would have. A restart-nano asked
 //             for while one is pending does not drop it: the launch starts, and the Nano after it is
 //             the fresh one that was asked for.
+//             A Nano that crashes before it could ask is started again by the back-off, as after any
+//             crash; what it had queued is the next Nano's to ask for (core/LaunchAgain.h).
 //             restart-nano while a launch runs is ignored: the launch's game holds the card.
 //             A launch a module holds before start() (the Charge module's charge screen,
 //             CU-CHARGE-SCREEN-3) keeps Nano from starting at all: start() spawns no Nano, and
@@ -118,7 +120,7 @@ class Supervisor {
     // already pending or running, or Nano left a game of its own running (the session refuses
     // those first). BeginLaunch at once when Nano has already gone, else when it exits.
     std::vector<SupAction> launchRequested(Ms now);
-    // The pending launch will not start (refused, timed out): Nano's exit is handled as before.
+    // The pending launch will not start (refused, or a power-off came first): Nano's exit is handled as before.
     void cancelLaunch();
     // The launch BeginLaunch started is over: Nano is started again, as after a game ends.
     std::vector<SupAction> launchEnded(Ms now);
