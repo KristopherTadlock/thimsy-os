@@ -79,8 +79,12 @@ pub enum Command {
         identity: Option<String>,
         /// locked | unlocked | unknown, as the user/app established it.
         lock_state: String,
-        /// Folder holding the external SPD unlock tool, user-chosen.
+        /// Folder holding the SPD unlock tool, user-chosen. Without
+        /// it, the bundled catalog-pinned component is run.
         component_dir: Option<PathBuf>,
+        /// Run a user-chosen component folder that doesn't match the
+        /// catalog pins (development/recovery; logged).
+        allow_unpinned_component: bool,
         dry_run: bool,
     },
     Drivers {
@@ -333,6 +337,7 @@ fn dispatch(
             identity,
             lock_state,
             component_dir,
+            allow_unpinned_component,
             dry_run,
         } => {
             let opts = unlock::UnlockOptions {
@@ -343,6 +348,7 @@ fn dispatch(
                 identity,
                 lock_state: unlock::LockState::parse(&lock_state)?,
                 component_dir,
+                allow_unpinned_component,
                 dry_run,
             };
             let r = unlock::unlock(&cat, &opts, rep)?;

@@ -4,12 +4,15 @@
 //! docs/unlock-integration.md for the design and the external-component
 //! contract this implements.
 //!
-//! The T820 unlock tool itself is an external component: the published
-//! UnlockBootloader package (its `spd_dump.exe`, `Channel9.dll` and
-//! payload files), obtained from its public upstream; this repo neither
-//! bundles it nor reproduces it. The contract below is that package as
-//! inspected on the owner's machine on 2026-12-26 — its
-//! `UnlockBootloader.bat` runs one `spd_dump` sequence and nothing else:
+//! The T820 unlock tool itself is the published UnlockBootloader
+//! package (its `spd_dump.exe`, `Channel9.dll` and payload files),
+//! bundled with the installer: its files are committed under
+//! `installer/tools/unlock-t820/`, pinned per file by sha256 in the
+//! catalog, and shipped in the Windows artifact's
+//! `engine/tools/unlock-t820/` (provenance in that folder's README).
+//! The contract below is that package as inspected on the owner's
+//! machine on 2026-12-26 — its `UnlockBootloader.bat` runs one
+//! `spd_dump` sequence and nothing else:
 //!
 //! - started with the catalog's args (the bat's `--wait N exec_addr ...
 //!   fdl ... exec` sequence, with a longer wait) *before* the device is
@@ -81,10 +84,15 @@ pub struct UnlockOptions {
     /// its name as shown to the user. Required for spd-t820.
     pub identity: Option<String>,
     pub lock_state: LockState,
-    /// Folder holding the external unlock tool, chosen by the user.
-    /// Without it, only a catalog-pinned component bundled with the
-    /// installer is run.
+    /// Folder holding the unlock tool, chosen by the user (command
+    /// line only; the app never passes one). Without it, the bundled
+    /// catalog-pinned component is run. A chosen folder must match the
+    /// catalog pins unless `allow_unpinned_component` is set.
     pub component_dir: Option<PathBuf>,
+    /// Run a user-chosen component folder even when it doesn't match
+    /// the catalog pins (development/recovery escape hatch; logged).
+    /// Never set by the app, and never applies to the bundled copy.
+    pub allow_unpinned_component: bool,
     pub dry_run: bool,
 }
 
@@ -225,102 +233,109 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
         .as_ref()
         .expect("catalog validation requires a component for spd-t820");
     let exe_name = format!("{}{}", c.file, opts.host.exe_suffix());
-    if opts.component_dir.is_none() && c.sha256.is_none() {
-        // Unpinned means user-supplied only. Refuse before looking in
-        // the tools folder: the installer's own flashing spd_dump
-        // lives there under the same name and must never be mistaken
-        // for the unlock package's copy.
-        return Err(EngineError::new(
-            Code::UnlockComponentMissing,
-            format!(
-                "the {} unlock tool ({exe_name}) isn't bundled with this installer yet, and no folder holding it was chosen; nothing was erased",
-                d.name
-            ),
-        )
-        .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
-        .into());
-    }
-    let (exe, dir, user_supplied) = match &opts.component_dir {
-        Some(dir) => (dir.join(&exe_name), dir.clone(), true),
-        None => match tools::locate(&c.file) {
-            Ok(exe) => {
-                let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
-                (exe, dir, false)
-            }
+    let choose_hint = "Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.";
+    let (dir, user_supplied) = match &opts.component_dir {
+        Some(dir) => (dir.clone(), true),
+        None if c.pinned() => match tools::locate_dir(tools::UNLOCK_T820_DIR) {
+            Ok(dir) => (dir, false),
             Err(_) => {
                 return Err(EngineError::new(
                     Code::UnlockComponentMissing,
                     format!(
-                        "the {} unlock tool ({exe_name}) isn't bundled with this installer yet, and no folder holding it was chosen; nothing was erased",
-                        d.name
+                        "the {} unlock tool bundled with this installer ({}/{exe_name}) is missing; nothing was erased",
+                        d.name,
+                        tools::UNLOCK_T820_DIR
                     ),
                 )
-                .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
+                .hint("Reinstall Thimsy Installer: one of its tools is missing.")
                 .into());
             }
         },
+        None => {
+            // Unpinned means user-supplied only. Refuse before looking
+            // in the tools folder: the installer's own flashing
+            // spd_dump lives there under the same name and must never
+            // be mistaken for the unlock package's copy.
+            return Err(EngineError::new(
+                Code::UnlockComponentMissing,
+                format!(
+                    "the {} unlock tool ({exe_name}) isn't bundled with this installer yet, and no folder holding it was chosen; nothing was erased",
+                    d.name
+                ),
+            )
+            .hint(choose_hint)
+            .into());
+        }
     };
-    if !exe.is_file() {
-        return Err(EngineError::new(
-            Code::UnlockComponentMissing,
-            format!(
-                "{} isn't in {}; nothing was erased",
-                exe_name,
-                dir.display()
-            ),
-        )
-        .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
-        .into());
-    }
     // Absolute, so running it with its folder as cwd can't resolve a
     // relative --component-dir against itself.
-    let exe = std::path::absolute(&exe).unwrap_or(exe);
     let dir = std::path::absolute(&dir).unwrap_or(dir);
-    // The companion files the sequence loads (payloads, Channel9.dll)
-    // must be beside the exe; refuse before any device step, naming
-    // the missing file, rather than failing halfway through.
-    let mut companions = Vec::new();
+    let exe = dir.join(&exe_name);
+    // Every file the component needs, in check order: the executable,
+    // the companions its command line loads, and any other pinned file
+    // (the exec_addr payload). All are checked — present, and matching
+    // their pin — before any device step, naming the file, rather than
+    // failing halfway through the sequence.
+    let mut names: Vec<String> = vec![exe_name.clone()];
     for name in &c.requires {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            names.push(name.clone());
+        }
+    }
+    for f in &c.files {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(&f.name)) {
+            names.push(f.name.clone());
+        }
+    }
+    let mut hashes: Vec<(String, String)> = Vec::new();
+    for name in &names {
         let path = dir.join(name);
         if !path.is_file() {
-            return Err(EngineError::new(
-                Code::UnlockComponentMissing,
-                format!(
-                    "{name} isn't in {}; the unlock tool needs it beside {exe_name}, and nothing was erased",
-                    dir.display()
-                ),
-            )
-            .hint("Choose the whole UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
-            .into());
+            let (what, hint) = if user_supplied {
+                (
+                    format!(
+                        "{name} isn't in {}; the unlock tool needs it beside {exe_name}, and nothing was erased",
+                        dir.display()
+                    ),
+                    "Choose the whole UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.",
+                )
+            } else {
+                (
+                    format!(
+                        "{name} is missing from the unlock tool bundled with this installer ({}); nothing was erased",
+                        dir.display()
+                    ),
+                    "Reinstall Thimsy Installer: one of its tools is missing.",
+                )
+            };
+            return Err(EngineError::new(Code::UnlockComponentMissing, what)
+                .hint(hint)
+                .into());
         }
-        companions.push((name.clone(), util::sha256_file(&path, |_, _| {})?));
+        let sha256 = util::sha256_file(&path, |_, _| {})?;
+        if let Some(pin) = c.pin_for(name) {
+            // The bundled copy always matches its pins; a user-chosen
+            // folder must too, unless the user explicitly allowed an
+            // unpinned component (logged by the caller).
+            if pin != sha256 && !(user_supplied && opts.allow_unpinned_component) {
+                return Err(EngineError::new(
+                    Code::HashMismatch,
+                    format!(
+                        "{name} doesn't match the version this installer expects (sha256 {sha256}, expected {pin}); nothing was erased"
+                    ),
+                )
+                .hint(if user_supplied {
+                    "Use the unlock tool version the installer expects, obtained from its public upstream."
+                } else {
+                    "Reinstall Thimsy Installer: one of its tools doesn't match the version it expects."
+                })
+                .into());
+            }
+        }
+        hashes.push((name.clone(), sha256));
     }
-    let sha256 = util::sha256_file(&exe, |_, _| {})?;
-    match &c.sha256 {
-        Some(pin) if pin != &sha256 => {
-            return Err(EngineError::new(
-                Code::HashMismatch,
-                format!(
-                    "{exe_name} doesn't match the version this installer expects (sha256 {sha256}, expected {pin}); nothing was erased"
-                ),
-            )
-            .hint("Use the unlock tool version the installer expects, obtained from its public upstream.")
-            .into());
-        }
-        None if !user_supplied => {
-            // A bundled-but-unpinned tool is never run: what ships with
-            // the installer must be pinned in the catalog first.
-            return Err(EngineError::new(
-                Code::UnlockComponentMissing,
-                format!(
-                    "the bundled {exe_name} isn't pinned in the catalog yet, so it won't be run; nothing was erased"
-                ),
-            )
-            .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
-            .into());
-        }
-        _ => {}
-    }
+    let sha256 = hashes[0].1.clone();
+    let companions = hashes[1..].to_vec();
     Ok(Component {
         invocation: component_invocation(d, c, &dir, &exe_name),
         exe,
@@ -482,24 +497,35 @@ fn spd_unlock(
         });
     }
     let component = component.expect("resolved above when not a dry run");
-    if component.user_supplied {
+    {
         let companions = component
             .companions
             .iter()
             .map(|(n, h)| format!("{n} sha256 {h}"))
             .collect::<Vec<_>>()
             .join(", ");
-        rep.warn(format!(
-            "Running the unlock tool you chose ({}), sha256 {}; companions: {}{}",
-            component.exe.display(),
-            component.sha256,
-            companions,
-            if u.component.as_ref().is_some_and(|c| c.sha256.is_none()) {
-                "; no version is pinned in the catalog yet"
-            } else {
-                ""
-            }
-        ));
+        if component.user_supplied {
+            rep.warn(format!(
+                "Running the unlock tool you chose ({}), sha256 {}; companions: {}{}",
+                component.exe.display(),
+                component.sha256,
+                companions,
+                if opts.allow_unpinned_component {
+                    "; unpinned component explicitly allowed"
+                } else if u.component.as_ref().is_some_and(|c| !c.pinned()) {
+                    "; no version is pinned in the catalog yet"
+                } else {
+                    "; matches the catalog pins"
+                }
+            ));
+        } else {
+            rep.info(format!(
+                "Running the unlock tool bundled with this installer ({}), sha256 {}; companions: {}",
+                component.exe.display(),
+                component.sha256,
+                companions
+            ));
+        }
     }
 
     // Same lock as flashing: an unlock and a flash never run at once.
@@ -713,6 +739,8 @@ mod tests {
             identity: Some("Anbernic RG Cube".into()),
             lock_state: LockState::Locked,
             component_dir: Some(dir.join("component")),
+            // The fake folder's files can't match the catalog pins.
+            allow_unpinned_component: true,
             dry_run: false,
         }
     }
@@ -818,7 +846,26 @@ mod tests {
         o.component_dir = None;
         let e = unlock(&cat, &o, &rep()).unwrap_err();
         assert_eq!(crate::error::code_of(&e).0, Code::UnlockComponentMissing);
-        assert!(e.to_string().contains("no folder"), "{e}");
+        assert!(
+            e.to_string().contains("no folder") || e.to_string().contains("bundled"),
+            "{e}"
+        );
+        // A user-chosen folder that doesn't match the catalog pins is
+        // refused (the fake's files can't match) unless the unpinned
+        // override is explicit — which the helper sets, so clear it.
+        if cat
+            .device("anbernic-rg-cube")
+            .unwrap()
+            .guides
+            .unlock
+            .component
+            .as_ref()
+            .is_some_and(|c| c.pinned())
+        {
+            let mut o = opts(dir.path());
+            o.allow_unpinned_component = false;
+            assert_eq!(code(&o), Code::HashMismatch);
+        }
         // Missing component folder contents: guided refusal, not a crash.
         let mut o = opts(dir.path());
         o.component_dir = Some(dir.path().join("empty"));

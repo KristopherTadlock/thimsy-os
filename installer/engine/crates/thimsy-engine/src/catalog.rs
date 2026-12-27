@@ -240,30 +240,66 @@ pub struct Step {
     pub link: Option<String>,
 }
 
-/// The external tool an `spd-t820` unlock runs: the published
-/// UnlockBootloader package's `spd_dump`, obtained from its public
-/// upstream and never bundled from this repo (see
-/// docs/unlock-integration.md). `file` is the executable's plain name in
-/// the folder the user supplies (or, once a version is pinned and
-/// bundled, in the installer's tools folder). `requires` names the
+/// One file of the unlock component, pinned by sha256.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnlockComponentFile {
+    pub name: String,
+    pub sha256: String,
+}
+
+/// The tool an `spd-t820` unlock runs: the published UnlockBootloader
+/// package's `spd_dump`, bundled with the installer (its files are
+/// committed under `installer/tools/unlock-t820/`; provenance in that
+/// folder's README, design in docs/unlock-integration.md). `file` is
+/// the executable's plain name (without the host's `.exe` suffix) in
+/// the bundled `unlock-t820` tools folder, or in a folder the user
+/// explicitly chose on the command line. `requires` names the
 /// companion files that must sit beside it (the payloads its command
 /// line loads, and the serial-transport DLL): the engine refuses,
-/// naming the file, when one is missing. `sha256` pins the executable
-/// when set; without a pin the engine only runs a copy from a folder
-/// the user explicitly chose, and says so. `args` is the command line,
-/// with `{wait_seconds}`, `{component_dir}` and `{device}` filled in by
-/// the engine.
+/// naming the file, when one is missing. `files` pins every file of
+/// the component by sha256 — the executable (named with its `.exe`
+/// suffix, as bundled), each companion, and any payload the tool loads
+/// by a name derived from its arguments (the `exec_addr` payload).
+/// When `files` covers all of those the component is pinned: the
+/// engine runs the bundled copy with no folder asked for, and a
+/// user-chosen folder must match the pins unless the user explicitly
+/// allows an unpinned component. Without full pins the engine only
+/// runs a copy from a folder the user explicitly chose, and says so.
+/// `args` is the command line, with `{wait_seconds}`,
+/// `{component_dir}` and `{device}` filled in by the engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnlockComponent {
     pub file: String,
     #[serde(default)]
-    pub sha256: Option<String>,
-    #[serde(default)]
     pub args: Vec<String>,
     /// Companion files that must be in the same folder as `file`.
     #[serde(default)]
     pub requires: Vec<String>,
+    /// Per-file sha256 pins (see above).
+    #[serde(default)]
+    pub files: Vec<UnlockComponentFile>,
+}
+
+impl UnlockComponent {
+    /// The pin for `name` (Windows file names compare without case).
+    pub fn pin_for(&self, name: &str) -> Option<&str> {
+        self.files
+            .iter()
+            .find(|f| f.name.eq_ignore_ascii_case(name))
+            .map(|f| f.sha256.as_str())
+    }
+
+    /// Whether every file the unlock needs is pinned: the executable
+    /// (with its Windows `.exe` name, the bundled form), each required
+    /// companion, each payload file the command line loads with `fdl`,
+    /// and the payload `exec_addr` derives from its address. Catalog
+    /// validation guarantees a non-empty `files` covers all of these,
+    /// so this is also the bundled-component test.
+    pub fn pinned(&self) -> bool {
+        !self.files.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -612,14 +648,66 @@ impl Catalog {
                             );
                         }
                     }
-                    if let Some(h) = &c.sha256 {
-                        if h.len() != 64
-                            || !h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                    // Per-file pins: plain names, listed once, hashes
+                    // well-formed. A pinned component must pin
+                    // everything the unlock loads — a partial pin list
+                    // would let an unpinned payload run beside a
+                    // pinned executable.
+                    let mut pinned = std::collections::BTreeSet::new();
+                    for f in &c.files {
+                        if !plain(&f.name) || !pinned.insert(f.name.to_ascii_lowercase()) {
+                            bail!(
+                                "device {}: unlock component files {:?} must be a plain name, listed once",
+                                d.id,
+                                f.name
+                            );
+                        }
+                        if f.sha256.len() != 64
+                            || !f
+                                .sha256
+                                .bytes()
+                                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
                         {
                             bail!(
-                                "device {}: the unlock component's sha256 must be 64 lowercase hex digits",
-                                d.id
+                                "device {}: the unlock component file {:?} sha256 must be 64 lowercase hex digits",
+                                d.id,
+                                f.name
                             );
+                        }
+                    }
+                    if !c.files.is_empty() {
+                        let mut needed: Vec<String> = vec![format!("{}.exe", c.file)];
+                        needed.extend(c.requires.iter().cloned());
+                        let mut args = c.args.iter();
+                        while let Some(a) = args.next() {
+                            match a.as_str() {
+                                // `fdl <file> <addr>` loads <file>.
+                                "fdl" => {
+                                    if let Some(file) = args.next() {
+                                        needed.push(file.clone());
+                                    }
+                                }
+                                // `exec_addr <addr>` makes the tool load
+                                // custom_exec_no_verify_<addr>.bin beside
+                                // itself.
+                                "exec_addr" => {
+                                    if let Some(addr) = args.next() {
+                                        needed.push(format!(
+                                            "custom_exec_no_verify_{}.bin",
+                                            addr.trim_start_matches("0x")
+                                        ));
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        for name in &needed {
+                            if c.pin_for(name).is_none() {
+                                bail!(
+                                    "device {}: the pinned unlock component doesn't pin {name:?}; every file it loads must be pinned",
+                                    d.id
+                                );
+                            }
                         }
                     }
                     for a in &c.args {

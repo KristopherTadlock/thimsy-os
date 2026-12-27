@@ -210,9 +210,50 @@ fn unlock_routes_are_validated() {
         "plain name",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: x, args: [exec], sha256: xyz } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: x, args: [exec], files: [{ name: x.exe, sha256: xyz }] } }",
         spd,
         "64 lowercase hex",
+    );
+    // A pinned component pins everything it loads: the executable, the
+    // companions, each fdl payload and the exec_addr payload. A partial
+    // pin list refuses the catalog.
+    let h = "a".repeat(64);
+    let pinned = |files: &str| {
+        format!(
+            "{{ route: automated, method: spd-t820, hosts: [windows], component: {{ file: spd_dump, args: ['exec_addr', '0x65012f48', 'fdl', 'fdl1-boot.bin', '0x65000800', 'exec'], requires: [Channel9.dll, fdl1-boot.bin], files: [{files}] }} }}"
+        )
+    };
+    let pin = |name: &str| format!("{{ name: {name}, sha256: {h} }}");
+    ok(
+        &pinned(
+            &[
+                pin("spd_dump.exe"),
+                pin("Channel9.dll"),
+                pin("fdl1-boot.bin"),
+                pin("custom_exec_no_verify_65012f48.bin"),
+            ]
+            .join(", "),
+        ),
+        spd,
+    );
+    bad(
+        &pinned(&[pin("spd_dump.exe"), pin("Channel9.dll")].join(", ")),
+        spd,
+        "doesn't pin",
+    );
+    bad(
+        &pinned(
+            &[
+                pin("spd_dump.exe"),
+                pin("Channel9.dll"),
+                pin("fdl1-boot.bin"),
+                pin("fdl1-boot.bin"),
+                pin("custom_exec_no_verify_65012f48.bin"),
+            ]
+            .join(", "),
+        ),
+        spd,
+        "listed once",
     );
     bad(
         "{ route: automated, method: spd-t820, hosts: [windows], component: { file: x, args: ['{payload}'] } }",

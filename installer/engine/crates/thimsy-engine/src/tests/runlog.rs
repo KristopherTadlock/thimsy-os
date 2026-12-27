@@ -164,6 +164,7 @@ fn where_each_command_logs() {
         identity: None,
         lock_state: "unknown".into(),
         component_dir: None,
+        allow_unpinned_component: false,
         dry_run: false,
     })
     .unwrap();

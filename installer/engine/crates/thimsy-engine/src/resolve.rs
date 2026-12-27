@@ -51,9 +51,10 @@ pub struct UnlockOut {
     /// The automated unlock runs on this computer. When false for an
     /// automated device, the guided `steps` are this host's route.
     pub automated_here: bool,
-    /// An spd-t820 unlock whose external tool is pinned by sha256 in the
-    /// catalog. When false, the app asks the user for the folder holding
-    /// the tool; the engine refuses clearly without one.
+    /// An spd-t820 unlock whose tool is bundled with the installer and
+    /// pinned per file by sha256 in the catalog. When false, the app
+    /// asks the user for the folder holding the tool; the engine
+    /// refuses clearly without one.
     pub component_pinned: bool,
     pub steps: Vec<Step>,
 }
@@ -440,7 +441,7 @@ pub fn resolve(
                     .unlock
                     .component
                     .as_ref()
-                    .is_some_and(|c| c.sha256.is_some()),
+                    .is_some_and(|c| c.pinned()),
                 steps: trs(&d.guides.unlock.steps, &d.name),
             },
             download_mode: trs(&d.guides.download_mode, &d.name),

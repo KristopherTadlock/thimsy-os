@@ -122,8 +122,9 @@ enum Cmd {
     /// Unlock the bootloader (devices with an automated unlock). The
     /// Unisoc T820 unlock prompts through the plug-in sequence over the
     /// same USB driver as flashing, and erases the device: it needs
-    /// --consent-erase, --identity, --lock-state locked, --workspace and
-    /// --component-dir (the UnlockBootloader folder holding the external unlock tool).
+    /// --consent-erase, --identity, --lock-state locked and --workspace.
+    /// The unlock tool is bundled with the installer and pinned in the
+    /// catalog; --component-dir overrides it with a folder you chose.
     Unlock {
         #[arg(long)]
         device: String,
@@ -142,9 +143,15 @@ enum Cmd {
         /// Unknown refuses: unlocking an unlocked device erases it again.
         #[arg(long, value_parser = ["locked", "unlocked", "unknown"], default_value = "unknown")]
         lock_state: String,
-        /// Folder holding the external SPD unlock tool, chosen by you.
+        /// Folder holding the SPD unlock tool, chosen by you instead of
+        /// the bundled copy. It must match the catalog pins unless
+        /// --allow-unpinned-component is also given.
         #[arg(long)]
         component_dir: Option<PathBuf>,
+        /// Run a --component-dir folder that doesn't match the catalog
+        /// pins (development/recovery; logged).
+        #[arg(long)]
+        allow_unpinned_component: bool,
         /// Show the unlock tool command line without running it.
         #[arg(long)]
         dry_run: bool,
@@ -356,6 +363,7 @@ fn main() {
             identity,
             lock_state,
             component_dir,
+            allow_unpinned_component,
             dry_run,
         } => cli::Command::Unlock {
             device,
@@ -364,6 +372,7 @@ fn main() {
             identity,
             lock_state,
             component_dir,
+            allow_unpinned_component,
             dry_run,
         },
         Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },

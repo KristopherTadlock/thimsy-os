@@ -187,6 +187,7 @@ fn unlock_routes() {
         identity: None,
         lock_state: crate::unlock::LockState::Unknown,
         component_dir: None,
+        allow_unpinned_component: false,
         dry_run: false,
     };
     // The Cube's automated SPD unlock is Windows-only: elsewhere guided.
