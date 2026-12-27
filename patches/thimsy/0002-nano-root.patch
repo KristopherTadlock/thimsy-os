@@ -24349,7 +24349,7 @@ index 00000000000..42f144f3a9c
 +
 +}  // namespace nanoarc
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
-index e989710f4fa..2b1c8bb7134 100644
+index e989710f4fa..b218aef3649 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
 @@ -21,8 +21,8 @@
@@ -24481,10 +24481,28 @@ index e989710f4fa..2b1c8bb7134 100644
  }
  
  void NanoAudioPlayer::getBands(Bands& out) {
-@@ -1028,6 +1014,115 @@ bool NanoSfxPlayer::load(const std::string& wavPath, float master) {
-     return true;
- }
- 
+@@ -1014,18 +1000,134 @@ bool NanoSfxPlayer::load(const std::string& wavPath, float master) {
+     }
+     int g = (int)(master * 32768.0f + 0.5f); if (g < 0) g = 0; else if (g > 32768) g = 32768;
+     auto sat = [](int v) -> int16_t { return (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v)); };
++    std::vector<int16_t> out;
+     if (ch == 1) {                              // mono -> stereo
+-        mPcm.resize(raw.size() * 2);
+-        for (size_t i = 0; i < raw.size(); i++) { int16_t s = sat(((int)raw[i] * g) >> 15); mPcm[i * 2] = mPcm[i * 2 + 1] = s; }
++        out.resize(raw.size() * 2);
++        for (size_t i = 0; i < raw.size(); i++) { int16_t s = sat(((int)raw[i] * g) >> 15); out[i * 2] = out[i * 2 + 1] = s; }
+     } else {                                    // already interleaved (2ch expected); keep channels
+-        mPcm.resize(raw.size());
+-        for (size_t i = 0; i < raw.size(); i++) mPcm[i] = sat(((int)raw[i] * g) >> 15);
++        out.resize(raw.size());
++        for (size_t i = 0; i < raw.size(); i++) out[i] = sat(((int)raw[i] * g) >> 15);
+     }
++    const size_t samples = out.size();
++    setClip(std::move(out), rate);
++    ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu samp, master %.2f)", wavPath.c_str(), rate, ch, samples, master);
++    return true;
++}
++
 +bool NanoSfxPlayer::loadMedia(const std::string& path, float master, int maxMs) {
 +    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
 +    if (fd < 0) return false;
@@ -24577,27 +24595,34 @@ index e989710f4fa..2b1c8bb7134 100644
 +            out[i * 2 + c] = (int16_t)lrintf((float)std::clamp(v, -32768, 32767) * f);
 +        }
 +    }
-+    {
-+        std::lock_guard<std::mutex> lk(mStreamM);
-+        mPcm.swap(out);
-+        mRate = rate;
-+        for (int v = 0; v < kVoices; v++) { mVoiceOn[v].store(false); mVoicePos[v].store(0); }
-+    }
-+    mLoaded.store(true);
++    setClip(std::move(out), rate);
 +    ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu frames of it, master %.2f)", path.c_str(), rate, ch, frames, master);
 +    return true;
++}
++
++// The clip's samples, put in place of the old ones. The output's thread reads them without a lock
++// (fillCb), so a stream left open by the old clip is closed first, which waits for that thread; it
++// also ran at the old clip's rate. The next trigger opens one again.
++void NanoSfxPlayer::setClip(std::vector<int16_t> pcm, int rate) {
++    std::lock_guard<std::mutex> lk(mStreamM);
++    if (mStream) { delete static_cast<nanoplat::AudioStream*>(mStream); mStream = nullptr; }
++    mRunning.store(false);
++    mPcm = std::move(pcm);
+     mRate = rate;
+     for (int v = 0; v < kVoices; v++) { mVoiceOn[v].store(false); mVoicePos[v].store(0); }
+     mLoaded.store(true);
+-    ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu samp, master %.2f)", wavPath.c_str(), rate, ch, mPcm.size(), master);
+-    return true;
 +}
 +
 +bool NanoSfxPlayer::prepare() {
 +    if (!mLoaded.load() || mShutdown.load()) return false;
 +    std::lock_guard<std::mutex> lk(mStreamM);
 +    return openStreamLocked();
-+}
-+
+ }
+ 
  int32_t NanoSfxPlayer::fillCb(void* audioData, int32_t numFrames) {
-     int16_t* out = (int16_t*)audioData;
-     const int16_t* pcm = mPcm.data(); const size_t len = mPcm.size();
-@@ -1046,36 +1141,28 @@ int32_t NanoSfxPlayer::fillCb(void* audioData, int32_t numFrames) {
+@@ -1046,36 +1148,28 @@ int32_t NanoSfxPlayer::fillCb(void* audioData, int32_t numFrames) {
          out[i * 2 + 1] = (int16_t)(r > 32767 ? 32767 : (r < -32768 ? -32768 : r));
      }
      if (any) mIdleCb = 0;
@@ -24649,7 +24674,7 @@ index e989710f4fa..2b1c8bb7134 100644
      mStream = s;
      return true;
  }
-@@ -1088,14 +1175,12 @@ void NanoSfxPlayer::recoverStream() {
+@@ -1088,14 +1182,12 @@ void NanoSfxPlayer::recoverStream() {
      if (mShutdown.load()) return;
      const bool wasRunning = mRunning.load();
      if (mStream) {
@@ -24666,7 +24691,7 @@ index e989710f4fa..2b1c8bb7134 100644
          mRunning.store(true);
      ALOGI("NanoSfx: stream recovered after route change (playing=%d)", (int)mRunning.load());
  }
-@@ -1110,7 +1195,7 @@ void NanoSfxPlayer::trigger() {
+@@ -1110,7 +1202,7 @@ void NanoSfxPlayer::trigger() {
          std::thread([this]() {
              std::lock_guard<std::mutex> lk(mStreamM);
              if (!mStream) openStreamLocked();
@@ -24675,7 +24700,7 @@ index e989710f4fa..2b1c8bb7134 100644
              mStarting.store(false);
          }).detach();
      }
-@@ -1125,7 +1210,7 @@ void NanoSfxPlayer::release() {
+@@ -1125,7 +1217,7 @@ void NanoSfxPlayer::release() {
      // awake. Wait for it, bounded.
      for (int i = 0; i < 40 && mStarting.load(); i++) usleep(5000);
      std::lock_guard<std::mutex> lk(mStreamM);
@@ -24684,7 +24709,7 @@ index e989710f4fa..2b1c8bb7134 100644
      mRunning.store(false); mStarting.store(false);
      for (int v = 0; v < kVoices; v++) mVoiceOn[v].store(false);
  }
-@@ -1133,7 +1218,7 @@ void NanoSfxPlayer::release() {
+@@ -1133,7 +1225,7 @@ void NanoSfxPlayer::release() {
  void NanoSfxPlayer::shutdown() {
      mShutdown.store(true);
      std::lock_guard<std::mutex> lk(mStreamM);
@@ -24694,13 +24719,16 @@ index e989710f4fa..2b1c8bb7134 100644
  }
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.h b/frameworks/base/cmds/gammaos-nano/NanoAudio.h
-index b07b02c0759..fa6bfa336cb 100644
+index b07b02c0759..30ca1a96145 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAudio.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudio.h
-@@ -248,6 +248,10 @@ private:
+@@ -247,13 +247,19 @@ private:
+ // with the per-voice master baked into the PCM so it matches the DSi effects.
  class NanoSfxPlayer {
  public:
-     bool    load(const std::string& wavPath, float master);   // decode once (mono upmixed); cheap, bg-callable
+-    bool    load(const std::string& wavPath, float master);   // decode once (mono upmixed); cheap, bg-callable
++    // Decode a clip (mono upmixed), in place of the one there; cheap, bg-callable.
++    bool    load(const std::string& wavPath, float master);
 +    // Any audio file Android decodes (MP3, AAC, WAV...), at most maxMs of it, faded out over its last
 +    // 150 ms when cut short. Blocking; call it off the render thread.
 +    bool    loadMedia(const std::string& path, float master, int maxMs);
@@ -24708,6 +24736,13 @@ index b07b02c0759..fa6bfa336cb 100644
      void    trigger();                                        // fire one playback; non-blocking (render-thread safe)
      void    shutdown();
      void    release();                                        // stop and close the stream; the clip stays loaded and a later trigger reopens it
+     bool    loaded() const { return mLoaded.load(); }
+     int32_t fillCb(void* audioData, int32_t numFrames);       // AAudio data callback (public for the trampoline)
+ private:
++    void setClip(std::vector<int16_t> pcm, int rate);
+     bool openStreamLocked();
+     void recoverStream();               // reopen on the new device after a route-change disconnect
+     std::vector<int16_t> mPcm;          // stereo interleaved S16, master gain baked in
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAutoState.h b/frameworks/base/cmds/gammaos-nano/NanoAutoState.h
 new file mode 100644
 index 00000000000..ffe1b939016

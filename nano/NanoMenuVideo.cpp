@@ -380,7 +380,9 @@ void NanoMenu::videoScanAsync() {
     if (!videoStorageReady()) { mVideoScanPending = true; return; }
     mVideoScanPending = false;
     mVideoScanRunning = true;
-    std::thread(&NanoMenu::videoScanThreadFunc, this).detach();
+    // Copied here, not by the worker, as in musicScanAsync (CU-NANO-HEAP).
+    std::thread(&NanoMenu::videoScanThreadFunc, this, nanoMediaScanDirs(1, mVideoFolders), mVideos,
+                mVideoCfgVersion < kVideoMetaVersion).detach();
 }
 
 void NanoMenu::videoRefresh() {
@@ -390,10 +392,8 @@ void NanoMenu::videoRefresh() {
         buildVideoFoldersScreen(mPs3Stack.back());
 }
 
-void NanoMenu::videoScanThreadFunc() {
-    std::vector<std::string> folders = nanoMediaScanDirs(1, mVideoFolders);   // user folders + default media dirs
-    bool forceReprobe = (mVideoCfgVersion < kVideoMetaVersion);
-    std::vector<VideoItem> cacheVec = mVideos;
+void NanoMenu::videoScanThreadFunc(std::vector<std::string> folders, std::vector<VideoItem> cacheVec,
+                                   bool forceReprobe) {
     std::map<std::string, const VideoItem*> cache;
     if (!forceReprobe) for (const auto& v : cacheVec) cache[v.file] = &v;
     // Resume positions must survive a re-probe / metaVersion bump (cache is empty

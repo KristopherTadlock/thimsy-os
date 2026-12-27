@@ -36,6 +36,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -3356,6 +3357,29 @@ class DevLogTest(WorldCase):
             self.once()
             self.assertEqual(self.w.read("proc/sys/debug/exception-trace"), "1\n", storage)
         self.assertIn("CONFIG_SYSCTL_EXCEPTION_TRACE=y\n",
+                      (LINUX / "gpl/generated/rk3566/linux/config").read_text(encoding="utf-8"))
+
+    def test_a_crash_of_nano_is_kept_whole_and_in_no_copy(self) -> None:
+        # CU-NANO-HEAP: the file thimsy-session allows Nano (core/Accounts.h), in a folder of nano's.
+        accounts = (LINUX / "src/thimsy-session/src/core/Accounts.h").read_text(encoding="utf-8")
+        core = re.search(r'kNanoCorePattern = "([^"]+)"', accounts).group(1)
+        self.assertIn("%E", core)   # by program: a helper Nano starts inherits the limit
+        self.w.write("proc/sys/kernel/core_pattern", "core\n")
+        self.mounts("tmpfs /storage tmpfs")
+        self.once()
+        self.assertEqual(self.w.read("proc/sys/kernel/core_pattern"), "core\n")   # never into RAM
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        (self.w.root / "run/thimsy/info").mkdir(parents=True)
+        self.w.write(core.lstrip("/"), "a password\n")
+        self.once()
+        self.assertEqual(self.w.read("proc/sys/kernel/core_pattern"), core + "\n")
+        folder = self.w.root / os.path.dirname(core).lstrip("/")
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertIn(["1000:1000", os.path.dirname(core)],
+                      [c["args"] for c in self.w.calls() if c["tool"] == "chown"])
+        with tarfile.open(self.w.root / "run/thimsy/info/thimsy-boot-log.tar.gz") as copy:
+            self.assertEqual([n for n in copy.getnames() if "core" in n], [])
+        self.assertIn("CONFIG_COREDUMP=y\n",
                       (LINUX / "gpl/generated/rk3566/linux/config").read_text(encoding="utf-8"))
 
     def test_the_new_games_drive_is_not_copied(self) -> None:

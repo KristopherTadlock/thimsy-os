@@ -28,6 +28,15 @@
 # the module, the offset of the pc in it and where it is mapped, the fault's kind
 # (ESR) and every register. A core_pattern helper would not run: the kernel starts
 # /sbin/usermode-helper in its place, and there is none (STATIC_USERMODEHELPER).
+# Nano's own crash is kept whole in a plain file (CU-NANO-HEAP):
+#   /storage/.nano-core/core.<program>  the memory of the Nano that crashed last,
+#                            which thimsy-session allows it (core/Accounts.h
+#                            nanoCoreBytes; never a game or an app the session
+#                            starts). The kernel puts the program's path in the
+#                            name, "!" for "/": the helpers Nano starts itself
+#                            inherit the limit, and theirs must not replace
+#                            Nano's. Nano's, 0700, and in none of the copies
+#                            above: Wi-Fi and scraper passwords can be in it.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=S00devlog
@@ -236,6 +245,16 @@ crash_lines() {
 	echo 1 > "$R/proc/sys/debug/exception-trace"
 }
 
+# nano_core: before the session starts Nano, which looks at core_pattern then.
+# The folder is on nano's own partition only, never a tmpfs.
+nano_core() {
+	storage_kept && [ -w "$R/proc/sys/kernel/core_pattern" ] || return 0
+	_d=$R/storage/.nano-core
+	[ -L "$_d" ] && rm -f "$_d"
+	mkdir -p "$_d" && "$CHOWN" 1000:1000 "$_d" && chmod 0700 "$_d" || return 0
+	echo /storage/.nano-core/core.%E > "$R/proc/sys/kernel/core_pattern"
+}
+
 run() {
 	crash_lines
 	storage_kept && new_folder || {
@@ -279,8 +298,12 @@ run() {
 }
 
 case ${1:-start} in
-start) run "$1" < /dev/null > /dev/null 2>&1 & ;;
-once) run once ;; # one copy, in the foreground, in a folder of its own
+start)
+	nano_core
+	run "$1" < /dev/null > /dev/null 2>&1 & ;;
+once)
+	nano_core
+	run once ;; # one copy, in the foreground, in a folder of its own
 stop) ;;
 *)
 	echo "usage: $0 start|once" >&2

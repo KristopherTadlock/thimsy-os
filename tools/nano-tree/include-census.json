@@ -774,6 +774,7 @@
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPrompt.h",
+    "nano:NanoRelaxed.h",
     "nano:NanoRescueShm.h",
     "nano:NanoReturnPlace.h",
     "nano:NanoScrapePlan.h",
@@ -5939,6 +5940,18 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/sfx_player_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAc3.h",
+    "nano:NanoAudio.h",
+    "nano:NanoHls.h",
+    "nano:NanoIcyDemux.h",
+    "nano:NanoPlatform.h",
+    "nano:NanoTsDescramble.h",
+    "nano:platform/host/FakeAudio.h"
+   ]
+  },
   "test/host/headless/tests/shell_gate_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6582,6 +6595,12 @@
     "nano:NanoRaConfig.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoRelaxed_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRelaxed.h"
    ]
   },
   "test/unit/NanoRescueInput_test.cpp": {
@@ -10445,6 +10464,12 @@
    "needs": {}
   },
   "test/unit/NanoRaMultitap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRelaxed_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

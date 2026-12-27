@@ -183,6 +183,15 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Joey64 on the ARC-D: a touch lands on the row under the finger, in the library and in the pause menu.
 - [ ] Joey64: a close in the first 4 s, while the menu layer is built, still waits for it.
 
+- [ ] CU-NANO-HEAP: The cause of the RG ARC-D heap crash is still open. On a development image, repeat in one Nano process (ES-DE mode, minui-menu-es-de): 20 minutes idle in the Nintendo DS list; N64, Select, "Scrape This Game" on a game that gets a new name, B, B; Y, right, B on it; Start, N64 Settings, "Scrape This System", B; B, B, B, Nintendo DS, A, A on a game during the scrape. Run heapchk.py once a second beside it; at the same BROKEN line twice in a row, `kill -SEGV` Nano's pid as root.
+- [ ] CU-NANO-HEAP: Read /storage/.nano-core/core.* with an aarch64 gdb and that image's own binaries: the arena, the free chunk next to the bad bin, all thread stacks. Delete the file afterwards (it can hold passwords).
+- [ ] CU-NANO-HEAP: On the ARC-D, development image: `kill -SEGV` Nano once and check that the core is written, its size, how long Nano's restart takes, and that session.log names the file. Then check that a release image writes none.
+- [ ] CU-NANO-HEAP: Check that CONFIG_COREDUMP=y is in the kernels of the other SoCs (only RK3566 was checked).
+- [ ] CU-NANO-HEAP: If it crashes again with these fixes, look next at Mesa, KMS and ALSA on the device and at the real theme minui-menu-es-de. Host runs used a GL stub.
+- [ ] CU-NANO-HEAP: On a device, Android and Linux: Wi-Fi screen (scan, connect, wrong password, forget, radio off and on) and Bluetooth screen (scan, pair, remove): messages and selection as before. Change the ES-DE theme while its sounds play.
+- [ ] CU-NANO-HEAP: Add or remove a game system while a library scan runs. This is fixed by code and was not driven.
+- [ ] tests/unit/test_setup_footer fails: it looks for a line that is no longer in drawSetupFooter. The test needs updating (not caused by CU-NANO-HEAP).
+
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 
 Checks on the corrected card:

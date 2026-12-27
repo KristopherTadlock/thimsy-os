@@ -85,6 +85,11 @@ Accounts readAccounts(const std::string& root) {
     return a;
 }
 
+long long nanoCoreBytes(std::string_view corePattern) {
+    while (!corePattern.empty() && corePattern.back() == '\n') corePattern.remove_suffix(1);
+    return corePattern == kNanoCorePattern ? kNanoCoreBytes : -1;
+}
+
 std::vector<std::string> nanoGroupNames() { return {"video", "render", "input", "audio", kLibraryName}; }
 
 std::vector<std::string> launchGroupNames(const std::string& kind) {
