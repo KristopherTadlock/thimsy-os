@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "UnlockBootloader-mappen",
-  "unlockComponentBody": "Upplåsningsverktyget kommer från dess offentliga upstream och ingår inte ännu. Välj UnlockBootloader-mappen från det paketet (den innehåller spd_dump och dess payload-filer); installationsprogrammet kör bara den kopian, med flash-drivrutinen.",
+  "unlockBundledTitle": "Upplåsningsverktyget ingår",
+  "unlockBundledBody": "Upplåsningsverktyget ingår i det här installationsprogrammet och kontrolleras mot den förväntade versionen — inget att ladda ner eller välja. Det körs med flash-drivrutinen.",
+  "unlockConsentDriverFix": "Om en inkompatibel WinUSB-drivrutin är installerad för nedladdningsläget, ta bort den och installera Unisocs drivrutin (Windows ber om administratörsbehörighet)",
+  "driverConflictTitle": "USB-drivrutinskonflikt",
+  "fixDriver": "Åtgärda drivrutinen",
   "unlockConsentErase": "Jag förstår att upplåsning raderar min {device} och att den visar en upplåsningsvarning vid varje start",
   "@unlockConsentErase": {
     "placeholders": {

@@ -227,13 +227,19 @@ Built, following the three-round design review of this document:
   refused (the route hazard), guided/none carry no executable parts.
   The RG Cube is `automated` / `spd-t820` / Windows-only; siblings stay
   guided. Guided steps remain the fallback on other hosts.
-- **Driver conflict detection** (`drivers.rs`): published infs for
-  `1782:4d00` are classified sprdvcom-only / WinUSB-only / both /
-  neither. Both (the §4.2 flapping machine) and WinUSB-only are
-  detect-and-instruct refusals (`unlock_driver_conflict`, and
-  `drivers` status `conflict`); the installer never silently removes
-  another program's driver package. Neither installs the bundled
-  Unisoc package as flashing does, then re-checks.
+- **Driver conflict detection and fix** (`drivers.rs`): published infs
+  for `1782:4d00` are classified sprdvcom-only / WinUSB-only / both /
+  neither (`drivers` status `conflict` for the middle two). With the
+  user's explicit consent (app checkbox / `--consent-driver-fix` /
+  `drivers --install --fix-winusb`) and one administrator prompt, WinUSB
+  packages scoped strictly to Unisoc hardware IDs are deleted
+  (`pnputil /delete-driver oem*.inf /uninstall /force`, stale instances
+  included), Unisoc's driver is installed if absent, Windows re-scans,
+  and the store is re-read: sprdvcom alone must remain. A package shared
+  with non-Unisoc devices is never removed. Nothing is removed silently;
+  a declined prompt or a failed stage is a named refusal. Neither
+  installs the bundled Unisoc package as flashing does, then re-checks.
+  Flashing refuses the flapping conflict instead of starting.
 - **Engine flow** (`unlock.rs`): host check, lock-state gate (locked /
   already-unlocked success-noop / unknown refuses), engine-side erase
   consent bound to the consented identity (USB serial when reported,
@@ -245,14 +251,18 @@ Built, following the three-round design review of this document:
   started), and a clean exit is `unlocked_unverified` — the tool
   prints no lock-flag signal — confirmed by the user on screen after
   the reboot and wipe prompt. `--dry-run` shows the tool invocation.
-- **Component boundary**: the unlock tool is external (§5), obtained
-  from its public upstream. No version is pinned yet — the upstream
-  source carries no licence Thimsy can redistribute under and the FDL
-  payloads are proprietary — so the engine runs only a copy from a
-  folder the user explicitly chose, reports the exe and companion
-  sha256s, and refuses clearly (`unlock_component_missing`, guided
-  steps) without one. A bundled copy is run only once the catalog pins
-  its sha256, and then only on a hash match. The contract is the
+- **Component boundary**: the unlock tool is the published
+  UnlockBootloader package, bundled with the installer by the owner's
+  decision (2026-12-26, knowing the payloads are proprietary and the
+  upstream carries no redistribution licence): its files are committed
+  under `installer/tools/unlock-t820/` with provenance recorded there,
+  shipped in the Windows artifact's `engine/tools/unlock-t820/`, and
+  pinned per file by sha256 in the catalog (exe, `Channel9.dll`, every
+  payload including the `exec_addr` one; a partial pin list refuses the
+  catalog). The engine verifies every pin before any device step and
+  reports the sha256s; no folder is asked for. A command-line
+  `--component-dir` override must match the pins unless
+  `--allow-unpinned-component` is explicit. The contract is the
   published UnlockBootloader package as inspected on the owner's
   machine on 2026-12-26: `spd_dump.exe` with `Channel9.dll` and the
   payload files beside it, run with the exact sequence its
@@ -262,27 +272,24 @@ Built, following the three-round design review of this document:
   lock-flag signal; a WinUSB connection line, if one appears, is
   stopped and reported after the fact.
 - **App**: the unlock screen prompts through consent (erase + permanent
-  boot warning, naming the device), UnlockBootloader-folder choice,
-  plug-in sequence, progress, and the reboot/charging-screen/wipe
-  verification steps; automated devices on a host where their unlock
-  doesn't run get the guided steps.
-- **Policy**: `universal_installer.md` amended in all four places the
-  old rule appeared, describing this external-component reality.
+  boot warning, naming the device; driver-fix consent when a conflict
+  is detected), plug-in sequence, progress, and the
+  reboot/charging-screen/wipe verification steps; no folder choice.
+  Automated devices on a host where their unlock doesn't run get the
+  guided steps.
+- **Policy**: `universal_installer.md` amended, describing the bundled,
+  hash-pinned component and the consented driver fix.
 
 Still open:
 
-- **Device validation** (owner + Cube + his UnlockBootloader folder):
-  one locked Cube end-to-end over sprdvcom, one already-unlocked
-  re-run, one cable-pull mid-sequence. Nothing here has run against a
-  real device yet; the tool's actual output wording is unconfirmed, so
+- **Device validation** (owner + Cube): one locked Cube end-to-end over
+  sprdvcom with the bundled component, one already-unlocked re-run, one
+  cable-pull mid-sequence. Nothing here has run against a real device
+  yet; the tool's actual output wording is unconfirmed, so
   connection/sequence detection is best-effort.
-- **Component pin**: a specific upstream version pinned by sha256 (and
-  the licensing/provenance call that allows bundling or fetching it).
-  The owner's copy alone is not provenance for all users, so nothing
-  is pinned yet; until then the flow needs the user-supplied
-  UnlockBootloader folder.
-- **Windows driver behaviour** on a machine with both infs, UAC-decline
-  and reboot-required paths.
+- **Windows driver behaviour** on a machine with both infs (removal,
+  re-enumeration, UAC-decline and reboot-required paths) and a clean-VM
+  packaged-artifact run: fixture-tested logic, not yet run on Windows.
 - **Siblings** (RG556, RG406H/V, RG476H, RG Slide): guided until each
   is validated; **Linux/macOS** unlock: guided (Windows-only v1).
 - **Relock / restore-stock**: not offered; the boot warning is

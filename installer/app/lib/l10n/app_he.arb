@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "תיקיית UnlockBootloader",
-  "unlockComponentBody": "כלי פתיחת הנעילה מגיע מהמקור הציבורי שלו ועדיין אינו כלול. בחר את תיקיית UnlockBootloader מאותה חבילה (היא מכילה את spd_dump ואת קובצי ה־payload שלו); המתקין מריץ רק את העותק הזה, דרך מנהל ההתקן של הצריבה.",
+  "unlockBundledTitle": "כלי פתיחת הנעילה כלול",
+  "unlockBundledBody": "כלי פתיחת הנעילה כלול במתקין זה ונבדק מול הגרסה הצפויה — אין מה להוריד או לבחור. הוא פועל דרך מנהל ההתקן של הצריבה.",
+  "unlockConsentDriverFix": "אם מותקן מנהל התקן WinUSB לא תואם למצב הורדה, הסר אותו והתקן את מנהל ההתקן של Unisoc (Windows יבקש הרשאת מנהל)",
+  "driverConflictTitle": "התנגשות מנהל התקן USB",
+  "fixDriver": "תקן מנהל התקן",
   "unlockConsentErase": "אני מבין שפתיחת הנעילה מוחקת את {device} שלי ושהוא יציג אזהרת פתיחה בכל הפעלה",
   "@unlockConsentErase": {
     "placeholders": {

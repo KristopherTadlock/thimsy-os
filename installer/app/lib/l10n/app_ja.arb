@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "UnlockBootloader フォルダー",
-  "unlockComponentBody": "ロック解除ツールは公開アップストリームのもので、まだ同梱されていません。そのパッケージの UnlockBootloader フォルダー（spd_dump とそのペイロードファイルが入っています）を選んでください。インストーラーはそのコピーだけを書き込み用ドライバーで実行します。",
+  "unlockBundledTitle": "アンロックツール同梱",
+  "unlockBundledBody": "アンロックツールはこのインストーラーに含まれており、想定バージョンと照合されます。ダウンロードや選択は不要です。フラッシュ用ドライバーで動作します。",
+  "unlockConsentDriverFix": "ダウンロードモード用に互換性のない WinUSB ドライバーがインストールされている場合は、それを削除して Unisoc のドライバーをインストールする（Windows が管理者権限を求めます）",
+  "driverConflictTitle": "USB ドライバーの競合",
+  "fixDriver": "ドライバーを修正",
   "unlockConsentErase": "ロック解除で私の {device} が消去され、起動のたびに警告が表示されることを理解しています",
   "@unlockConsentErase": {
     "placeholders": {

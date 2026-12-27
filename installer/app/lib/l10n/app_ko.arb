@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "UnlockBootloader 폴더",
-  "unlockComponentBody": "잠금 해제 도구는 공개 업스트림에서 가져오며 아직 포함되어 있지 않습니다. 해당 패키지의 UnlockBootloader 폴더(spd_dump와 페이로드 파일이 들어 있음)를 선택하세요. 설치 프로그램은 그 복사본만 플래싱 드라이버로 실행합니다.",
+  "unlockBundledTitle": "잠금 해제 도구 포함",
+  "unlockBundledBody": "잠금 해제 도구는 이 설치 프로그램에 포함되어 있으며 예상 버전과 대조됩니다. 다운로드하거나 선택할 것이 없습니다. 플래싱 드라이버로 실행됩니다.",
+  "unlockConsentDriverFix": "다운로드 모드에 호환되지 않는 WinUSB 드라이버가 설치되어 있으면 제거하고 Unisoc 드라이버를 설치합니다(Windows에서 관리자 권한을 요청합니다)",
+  "driverConflictTitle": "USB 드라이버 충돌",
+  "fixDriver": "드라이버 수정",
   "unlockConsentErase": "잠금 해제가 제 {device}를 지우고 시작할 때마다 잠금 해제 경고가 표시됨을 이해합니다",
   "@unlockConsentErase": {
     "placeholders": {

@@ -1,5 +1,7 @@
 use crate::catalog::{Catalog, InstallSupport};
 use crate::host::Host;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 const ROOT: &str = "version: t\nrelease: R\n";
 const PROFILE: &str = "id: heavy\nname: Heavy\nsummary: s\n";
@@ -210,9 +212,50 @@ fn unlock_routes_are_validated() {
         "plain name",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: x, args: [exec], sha256: xyz } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: x, args: [exec], files: [{ name: x.exe, sha256: xyz }] } }",
         spd,
         "64 lowercase hex",
+    );
+    // A pinned component pins everything it loads: the executable, the
+    // companions, each fdl payload and the exec_addr payload. A partial
+    // pin list refuses the catalog.
+    let h = "a".repeat(64);
+    let pinned = |files: &str| {
+        format!(
+            "{{ route: automated, method: spd-t820, hosts: [windows], component: {{ file: spd_dump, args: ['exec_addr', '0x65012f48', 'fdl', 'fdl1-boot.bin', '0x65000800', 'exec'], requires: [Channel9.dll, fdl1-boot.bin], files: [{files}] }} }}"
+        )
+    };
+    let pin = |name: &str| format!("{{ name: {name}, sha256: {h} }}");
+    ok(
+        &pinned(
+            &[
+                pin("spd_dump.exe"),
+                pin("Channel9.dll"),
+                pin("fdl1-boot.bin"),
+                pin("custom_exec_no_verify_65012f48.bin"),
+            ]
+            .join(", "),
+        ),
+        spd,
+    );
+    bad(
+        &pinned(&[pin("spd_dump.exe"), pin("Channel9.dll")].join(", ")),
+        spd,
+        "doesn't pin",
+    );
+    bad(
+        &pinned(
+            &[
+                pin("spd_dump.exe"),
+                pin("Channel9.dll"),
+                pin("fdl1-boot.bin"),
+                pin("fdl1-boot.bin"),
+                pin("custom_exec_no_verify_65012f48.bin"),
+            ]
+            .join(", "),
+        ),
+        spd,
+        "listed once",
     );
     bad(
         "{ route: automated, method: spd-t820, hosts: [windows], component: { file: x, args: ['{payload}'] } }",
@@ -257,6 +300,7 @@ fn unlock_routes_are_validated() {
         comp.requires,
         [
             "Channel9.dll",
+            "custom_exec_no_verify_65012f48.bin",
             "fdl1-boot.bin",
             "fdl2-cboot.bin",
             "trustos_a.bin",
@@ -275,6 +319,65 @@ fn unlock_routes_are_validated() {
             "{sibling} stays guided until validated"
         );
     }
+}
+
+#[test]
+fn bundled_unlock_component_pins_match_sha256sums() {
+    // The bundled T820 unlock component is pinned in three places that
+    // must agree: the catalog (what the engine verifies at runtime),
+    // installer/tools/unlock-t820/SHA256SUMS (what CI verifies before
+    // shipping the folder), and the committed files themselves. The
+    // workflow comment promises a test keeps them in step; this is it.
+    let c = Catalog::bundled().unwrap();
+    let cube = c.device("anbernic-rg-cube").unwrap();
+    let comp = cube.guides.unlock.component.as_ref().unwrap();
+    assert!(comp.pinned(), "the bundled Cube component is pinned");
+    let pins: BTreeMap<&str, &str> = comp
+        .files
+        .iter()
+        .map(|f| (f.name.as_str(), f.sha256.as_str()))
+        .collect();
+    assert_eq!(pins.len(), comp.files.len(), "each file pinned once");
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/unlock-t820");
+    let sums = std::fs::read_to_string(dir.join("SHA256SUMS"))
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.join("SHA256SUMS").display()));
+    let listed: BTreeMap<&str, &str> = sums
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let (hash, name) = l
+                .split_once("  ")
+                .unwrap_or_else(|| panic!("SHA256SUMS line isn't '<sha256>  <name>': {l:?}"));
+            (name, hash)
+        })
+        .collect();
+    assert_eq!(
+        listed, pins,
+        "SHA256SUMS and the catalog pins disagree; update both (and the \
+         folder's README) together"
+    );
+
+    // The committed files hash to their pins, and the folder holds
+    // nothing else besides the pins and the provenance README.
+    for (name, pin) in &pins {
+        let path = dir.join(name);
+        let hash = crate::util::sha256_file(&path, |_, _| {})
+            .unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
+        assert_eq!(&hash, pin, "{name} doesn't hash to its catalog pin");
+    }
+    let mut present: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    present.sort();
+    let mut expected: Vec<String> = pins.keys().map(|n| n.to_string()).collect();
+    expected.extend(["README.md".into(), "SHA256SUMS".into()]);
+    expected.sort();
+    assert_eq!(
+        present, expected,
+        "unlock-t820/ holds exactly the pinned files"
+    );
 }
 
 #[test]

@@ -77,6 +77,8 @@ pub fn target(cmd: &Command, user_dir: &dyn Fn() -> Option<PathBuf>) -> Option<T
         Command::Drivers {
             device,
             install: true,
+            dry_run: false,
+            ..
         } => (user_dir(), "drivers", Some(device.clone())),
         _ => return None,
     };

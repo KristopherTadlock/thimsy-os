@@ -27,7 +27,9 @@ class ConnectScreen extends StatelessWidget {
         ],
         // Windows: Unisoc's USB driver; Linux: a udev rule for USB access.
         // macOS needs neither and never shows this.
-        if (s.checksDriver && s.driverStatus == 'missing') DriverNotice(s),
+        if (s.checksDriver &&
+            (s.driverStatus == 'missing' || s.driverStatus == 'conflict'))
+          DriverNotice(s),
         if (match != null)
           Notice(
             key: const ValueKey('device-connected'),

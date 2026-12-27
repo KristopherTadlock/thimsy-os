@@ -11,3 +11,9 @@ mods/buttonmap-arcade/LICENSE.fbneo.txt -text
 # The Thimsy patch is applied to AOSP files, some with CRLF lines
 # (LineageParts GamepadTestFragment.java): keep its bytes as they are.
 patches/thimsy/0001-thimsy.patch -text
+# The bundled T820 unlock component is hash-pinned per file (catalog +
+# SHA256SUMS): its binaries must check out byte for byte everywhere,
+# including Windows, or the pins stop matching.
+installer/tools/unlock-t820/*.exe binary
+installer/tools/unlock-t820/*.dll binary
+installer/tools/unlock-t820/*.bin binary

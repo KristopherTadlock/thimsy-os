@@ -88,10 +88,10 @@ guides:
   unlock:
     # Automated on Windows: the installer prompts through the unlock over
     # the same Unisoc (sprdvcom) USB driver flashing uses, running the
-    # external unlock tool below (obtained from its public upstream, not
-    # bundled; no version is pinned yet, so the installer asks for the
-    # folder holding it and refuses clearly without one). Everywhere else
-    # the guided steps are the route. See docs/unlock-integration.md.
+    # bundled unlock tool below (committed in installer/tools/unlock-t820/,
+    # shipped in the Windows artifact, pinned per file by sha256; no
+    # folder is asked for). Everywhere else the guided steps are the
+    # route. See docs/unlock-integration.md.
     route: automated
     method: spd-t820
     hosts: [windows]
@@ -111,8 +111,23 @@ guides:
              "fdl", "trustos_a.bin", "0xbd05fe00",
              "fdl", "teecfg_a.bin", "0xbd03fe00",
              "fdl", "sml_a.bin", "0xbcfffe00", "exec"]
-      requires: ["Channel9.dll", "fdl1-boot.bin", "fdl2-cboot.bin",
+      requires: ["Channel9.dll", "custom_exec_no_verify_65012f48.bin",
+                 "fdl1-boot.bin", "fdl2-cboot.bin",
                  "trustos_a.bin", "teecfg_a.bin", "sml_a.bin"]
+      # Per-file pins for the bundled copy in
+      # installer/tools/unlock-t820/ (provenance and the same hashes
+      # in that folder's README.md and SHA256SUMS; an engine test
+      # keeps all three in step). With every file pinned, the engine
+      # runs the bundled component and asks for no folder.
+      files:
+        - { name: spd_dump.exe, sha256: "0124a60d2a9590cf82d9cd320cb891a3a51c48209581a3c09076bdeadb08700d" }
+        - { name: Channel9.dll, sha256: "2ea32417ee9d81751d936d318b1147c1ba5066bfdba84bfad1136254a4f33c20" }
+        - { name: custom_exec_no_verify_65012f48.bin, sha256: "a22242fd44ee4c9139168b92e3d3cb963a1ab21730ae599b5468c29d40b5228e" }
+        - { name: fdl1-boot.bin, sha256: "e756cd06a373a029f45862c4f0f9a3b9d5bdfedfa0958e3f0aa131aeac8fdae8" }
+        - { name: fdl2-cboot.bin, sha256: "eee2924d01d9e20256b4482958355c645079c6725095033d536772bdb3c12c0e" }
+        - { name: trustos_a.bin, sha256: "b74f31ddd275ef2fadf9d918d5348c23d99591aa133673c1018b6c64f25f0807" }
+        - { name: teecfg_a.bin, sha256: "a465bfb2785dadf652504cd04f193e1f955bdca1d0335282048ee4e0f8d3fadc" }
+        - { name: sml_a.bin, sha256: "f3f2fcfa3a18905f61a77436023d977a3ed0391c4c68fb8e4ca29c20a498e14e" }
     steps:
       - title: "Unlock with GammaOS's own steps"
         body: "The manual route: the {device} is unlocked once, on a Windows PC, with the UnlockBootloader tool from GammaOS Next's installation guide (Unisoc T820, Steps 1 and 2). Install the Unisoc USB driver from the guide's UnisocTools first. Then turn the {device} off and unplug it, start UnlockBootloader.bat and, within 30 seconds, hold the Back button and, still holding it, connect the USB cable. Let go when text appears on the screen. Unlocking erases the {device}. Follow the guide, then come back and continue."

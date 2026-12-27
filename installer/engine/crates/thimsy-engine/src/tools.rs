@@ -16,10 +16,15 @@ use std::sync::mpsc::Sender;
 /// every write.
 const FROM_PATH: &[&str] = &["fastboot"];
 
+/// The bundled T820 unlock component's folder in the tools layout
+/// (`engine/tools/unlock-t820/` in the Windows artifact).
+pub const UNLOCK_T820_DIR: &str = "unlock-t820";
+
 /// What only ever comes from the installer's own folders: never from
 /// THIMSY_TOOLS_DIR, even in test builds (the driver package is installed
-/// with admin rights).
-const BUNDLED_ONLY: &[&str] = &[crate::drivers::UNISOC_DRIVER_DIR];
+/// with admin rights; the unlock payloads are hash-pinned in the
+/// catalog, and a test-hooks override must not substitute them).
+const BUNDLED_ONLY: &[&str] = &[crate::drivers::UNISOC_DRIVER_DIR, UNLOCK_T820_DIR];
 
 /// Looks for `name` next to the engine (`tools/`), one level up
 /// (`../tools/`, the app bundle layout), and then PATH only for the tools

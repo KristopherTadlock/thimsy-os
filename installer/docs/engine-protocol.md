@@ -174,7 +174,7 @@ One line:
  "guides":{
    "backup":[{"title":"…","body":"…","link":null}],
    "unlock":{"route":"automated|guided|none","method":"fastboot|spd-t820|null",
-             "hosts":["windows"],"automated_here":true,"component_pinned":false,
+             "hosts":["windows"],"automated_here":true,"component_pinned":true,
              "steps":[{"title":"…","body":"…","link":null}]},
    "download_mode":[{"title":"…","body":"…","link":null}],
    "first_boot":[{"title":"…","body":"…","link":null}]}}
@@ -548,7 +548,7 @@ partitions and are kept even when flashing fails; one of the wrong size gets
 `device-partitions.xml` and `device.json` (`device`, `device_name`,
 `partition_table_sha256`, `time`, `mode`, `engine`).
 
-### `unlock --device ID [--workspace DIR] [--consent-erase] [--identity S] [--lock-state locked|unlocked|unknown] [--component-dir DIR] [--dry-run] --json`
+### `unlock --device ID [--workspace DIR] [--consent-erase] [--identity S] [--lock-state locked|unlocked|unknown] [--consent-driver-fix] [--component-dir DIR] [--allow-unpinned-component] [--dry-run] --json`
 For devices whose unlock is `automated` on this host (`guides.unlock`
 `method`/`hosts`/`automated_here` in the plan). For `guided` devices — and
 automated devices on a host where their unlock doesn't run — it returns
@@ -565,23 +565,27 @@ the on-screen flag before installing; exit code alone is never success.
 - `method: fastboot`: `flashing unlock`, confirmed on the device.
 - `method: spd-t820` (RG Cube, Windows): the installer prompts through the
   unlock over the same Unisoc USB driver (sprdvcom) as flashing, running
-  the published UnlockBootloader package's `spd_dump.exe` from
-  `--component-dir` (the UnlockBootloader folder the user chose; until a
-  version is pinned by sha256 in the catalog, `component_pinned:false`,
-  that is the only copy it runs), with the exact sequence its
-  `UnlockBootloader.bat` runs and a longer `--wait` for the prompted
-  flow. The catalog's `requires` companion files (`Channel9.dll` and
-  the payloads) must sit beside the exe; a missing one is refused by
-  name (`unlock_component_missing`) before any device step, and the
-  exe and companion sha256s are reported in the log. It refuses
+  the published UnlockBootloader package's `spd_dump.exe` bundled with
+  the installer (`engine/tools/unlock-t820/`, `component_pinned:true`),
+  with the exact sequence its `UnlockBootloader.bat` runs and a longer
+  `--wait` for the prompted flow. Every file the tool loads (exe,
+  `Channel9.dll`, the `fdl` payloads and the `exec_addr` payload) is
+  pinned per file by sha256 in the catalog and verified before any
+  device step; a missing or mismatched file is refused by name
+  (`unlock_component_missing` / `hash_mismatch`), and all sha256s are
+  reported in the log. `--component-dir` (command line only; the app
+  never passes it) overrides the bundled copy with a user-chosen
+  folder, which must match the pins unless `--allow-unpinned-component`
+  is also given (logged). It refuses
   without `--consent-erase` and `--identity` (USB serial when known, else
   the device name shown; `unlock_consent_missing`), with
   `--lock-state unknown` (`unlock_lock_unknown`; `unlocked` is a
-  success that runs nothing), when both sprdvcom and WinUSB packages are
-  published for the download-mode port or only WinUSB is
-  (`unlock_driver_conflict`, detect-and-instruct: the installer never
-  removes another program's driver), when the tool is absent or doesn't
-  match its pin (`unlock_component_missing` / `hash_mismatch`), and when
+  success that runs nothing), when an incompatible WinUSB package is
+  published for the download-mode port without `--consent-driver-fix`
+  (`unlock_consent_missing`; with consent the scoped package is removed
+  and Unisoc's driver installed behind one administrator prompt, then
+  verified — see `drivers` below; a package shared with non-Unisoc
+  devices is never removed, `unlock_driver_conflict`), and when
   more than one download-mode device is connected or its serial isn't the
   consented identity (`wrong_device`). It holds the workspace lock
   (`--workspace`, required) and pre-arms the tool before prompting the
@@ -594,18 +598,20 @@ the on-screen flag before installing; exit code alone is never success.
   but isn't flashed yet (`unlock_failed`). A clean exit is
   `unlocked_unverified` (the tool prints no lock-flag signal): the app
   walks the reboot/charging-screen/wipe steps and the user confirms
-  the on-screen flag. `--dry-run` prints the tool command line and
-  runs nothing. See `docs/unlock-integration.md`.
+  the on-screen flag. `--dry-run` prints the driver-fix plan (what
+  would be removed/installed) and the tool command line, changing
+  nothing. See `docs/unlock-integration.md`.
 
-### `drivers --device ID [--install] --json`
+### `drivers --device ID [--install] [--fix-winusb] [--dry-run] --json`
 ```json
 {"type":"result","ok":true,"status":"ok|missing|conflict|not_required","detail":"…"}
 ```
 `detail` is translated.
-- Windows: `conflict` when both Unisoc's driver (`AddService=sprdvcom`)
-  and a WinUSB package are published for a download-mode ID — Windows can
-  flap between them while the device connects, which breaks unlocking and
-  flashing; `detail` says to remove the WinUSB package. Otherwise `ok`
+- Windows: `conflict` when a WinUSB package is published for a
+  download-mode ID (alone, or beside Unisoc's driver
+  `AddService=sprdvcom`, when Windows can flap between them while the
+  device connects) — incompatible with unlocking and flashing;
+  `detail` explains the fix. Otherwise `ok`
   when, for every download-mode ID of the device, Windows' published
   driver packages (`INF\oem*.inf`) include Unisoc's driver or a WinUSB
   package; `missing` otherwise.
@@ -618,7 +624,18 @@ the on-screen flag before installing; exit code alone is never success.
   installed) and removes the folder; afterwards every ID must be covered.
   The ProgramData folder must be a plain folder owned by Administrators or
   SYSTEM: an existing one is never taken over (exit code 6). `flash` does
-  the same in its `driver` stage when needed.
+  the same in its `driver` stage when needed, and refuses the flapping
+  conflict instead of starting. `--install --fix-winusb` is the consented
+  driver fix (giving the flag is the confirmation; the app's button click
+  likewise): WinUSB packages whose hardware IDs are all Unisoc's are
+  deleted with `pnputil /delete-driver oem*.inf /uninstall /force`
+  (stale/not-present instances included), a package also covering
+  non-Unisoc devices is refused untouched, Unisoc's driver is installed
+  if absent, Windows re-scans (`pnputil /scan-devices`), and the store is
+  re-read — sprdvcom alone must remain, or the command fails staged
+  (`unlock_driver_conflict`: declined prompt, removal failed, install
+  failed, or still not sprdvcom-only). `--dry-run` prints the plan and
+  changes nothing.
 - Linux: `ok` when the engine runs as root or a udev rule in
   `/etc/udev/rules.d`, `/usr/lib/udev/rules.d` or `/lib/udev/rules.d`
   matches each ID (vendor and product on one line); `missing` otherwise.

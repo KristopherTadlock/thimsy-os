@@ -187,7 +187,7 @@ class ProcessEngine extends Engine {
     bool consentErase = false,
     String? identity,
     String lockState = 'unknown',
-    String? componentDir,
+    bool consentDriverFix = false,
   }) => _start([
     'unlock',
     '--device',
@@ -200,20 +200,21 @@ class ProcessEngine extends Engine {
     if (identity != null && identity.isNotEmpty) ...['--identity', identity],
     '--lock-state',
     lockState,
-    if (componentDir != null && componentDir.isNotEmpty) ...[
-      '--component-dir',
-      componentDir,
-    ],
+    if (consentDriverFix) '--consent-driver-fix',
   ]);
 
   @override
-  Future<ResultEvent> drivers({required String device, bool install = false}) =>
-      _one<ResultEvent>([
-        'drivers',
-        '--device',
-        device,
-        if (install) '--install',
-      ]);
+  Future<ResultEvent> drivers({
+    required String device,
+    bool install = false,
+    bool fixWinusb = false,
+  }) => _one<ResultEvent>([
+    'drivers',
+    '--device',
+    device,
+    if (install) '--install',
+    if (fixWinusb) '--fix-winusb',
+  ]);
 }
 
 class _ProcessRun implements EngineRun {
