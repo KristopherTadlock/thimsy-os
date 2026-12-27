@@ -133,7 +133,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Offer patch 0103 upstream once it is confirmed (owner's decision; nothing was sent).
 - [ ] Host tests: panelturn_test and others hang under AddressSanitizer on this WSL unless run with `setarch x86_64 -R`; the makefile could do that itself.
 - [ ] CU-APPS-TURN-5: ScummVM's frame rate on the ARC-D, on SDL's plane or copy path; a ScummVM game with its own rotation_mode in its section still overrides the 0.
-- [ ] R1. In Joey64's fork: apply the four patches from G:/thimsy-linux-logs/joey64-fixes, let its CI pass, release v0.2.18-linux2 (the owner publishes the draft), then move the pin here. Until then Joey64's touch on the ARC-D is a quarter turn off with kernel patch 0104 (CU-ARCD-JOEY64-2).
+- [x] ~~R1. Joey64 v0.2.18-linux2 with the four fixes: published by the owner's yes and pinned here on 2026-12-27.~~
 - [ ] 22. RG ARC-D: Joey64's library, a GLideN64 game and a parallel-RDP game are upright; docked, upright on the monitor. After R1, a tap in each of the four corners hits what is there.
 - [ ] 23. Start Joey64, PPSSPP and PortMaster from the home: "Starting..." is up until each one's first frame, with no console and no black gap; after each, Nano comes back. Repeat on a monitor.
 - [ ] 24. Time Joey64's start before and after CU-ARCD-JOEY64-4 and R1: first start with a new ROM folder, a second start, and library to game.

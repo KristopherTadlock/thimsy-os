@@ -94,7 +94,7 @@ GAMES_READ = "NanoMenu: background scan thread complete"
 SYSTEM_SHOWN = "esde: adopted system theme (sys='"
 # Settings > Display > Screen Timeout; its "Never" is INT_MAX.
 SCREEN_TIMEOUT = "persist.thimsy.system.screen_off_timeout"
-E9_APPEND = "root=/dev/vda3 rootfstype=erofs ro gpt init=/init console=ttyAMA0"
+E9_APPEND = "root=/dev/vda3 rootfstype=erofs ro gpt init=/init console=ttyAMA0 vt.global_cursor_default=0"
 
 
 # --- what is read from the console and the screen ------------------------------------
