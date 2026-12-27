@@ -4,6 +4,7 @@
 
 #include "NanoNdsBanner.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cerrno>
@@ -383,7 +384,8 @@ bool NdsBannerBook::look(const std::string& rom, int64_t nowMs) {
     Game& g = mGames[rom];
     if (g.waiting || nowMs < g.retryAt) return false;
     g.waiting = true;
-    mQueue.push_back(rom);
+    if (g.wanted) mQueue.push_front(rom);   // drawn while it was too early to try again
+    else mQueue.push_back(rom);
     return true;
 }
 
@@ -397,11 +399,16 @@ NdsBannerBook::Icon NdsBannerBook::icon(const std::string& rom, int64_t nowMs, s
         return Icon::Pixels;
     }
     if (g.known && g.iconHash == 0) return Icon::None;
+    const bool first = !g.wanted;
     g.wanted = true;
+    // It is on the screen: before the games that are only looked at for their titles.
     if (!g.waiting && nowMs >= g.retryAt) {
         g.waiting = true;
-        mQueue.push_front(rom);   // it is on the screen
+        mQueue.push_front(rom);
         *queued = true;
+    } else if (g.waiting && first) {   // searched for once, not at every frame
+        const auto at = std::find(mQueue.begin(), mQueue.end(), rom);
+        if (at != mQueue.end()) std::rotate(mQueue.begin(), at, at + 1);   // else the worker has it: see land()
     }
     return Icon::Later;
 }

@@ -486,6 +486,35 @@ TEST(NdsBannerBook, DrawnDuringALook) {
   EXPECT_TRUE(b.take().wantIcon);
 }
 
+// A scan has queued the whole library, and the player looks at a game at its end.
+TEST(NdsBannerBook, DrawnGameGoesBeforeTheQueue) {
+  Book b;
+  for (const char* rom : {"a", "b", "c", "d"}) b.look(rom, 0);
+  EXPECT_EQ(b.draw("c"), Icon::Later);
+  EXPECT_FALSE(b.asked);               // it was in the queue already
+  EXPECT_EQ(b.draw("d"), Icon::Later);
+  EXPECT_EQ(b.draw("c"), Icon::Later);   // moved once, not at every frame
+  for (const char* rom : {"d", "c", "a", "b"}) EXPECT_EQ(b.take().rom, rom);
+  EXPECT_FALSE(b.queued());            // each of them once
+}
+
+// The same for one that could not be read, was drawn before its next try and is then queued by a scan.
+TEST(NdsBannerBook, DrawnUnreadGameGoesBeforeTheQueue) {
+  Book b;
+  b.look("b", 0);
+  b.take();
+  NdsBannerLoaded unread;
+  unread.from = NdsBannerLoaded::Unread;
+  unread.retryMs = 5000;
+  b.land("b", unread, 0);
+  EXPECT_EQ(b.draw("b", 100), Icon::Later);
+  EXPECT_FALSE(b.queued());
+  b.look("a", 5000);
+  ASSERT_TRUE(b.look("b", 5000));
+  EXPECT_EQ(b.take().rom, "b");
+  EXPECT_EQ(b.take().rom, "a");
+}
+
 TEST(NdsBannerBook, LeastUsedMakesRoom) {
   struct Tex { uint64_t used; };
   std::unordered_map<std::string, Tex> m{{"a", {5}}, {"b", {2}}, {"c", {9}}};

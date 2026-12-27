@@ -65,7 +65,7 @@ public:
     // False: it is queued already, or could not be read a moment ago.
     bool look(const std::string& rom, int64_t nowMs);
     // The icon of a game that is being drawn. Pixels: in *px, to be uploaded, not kept here. Later: the
-    // worker brings it; *queued when this call asked for it.
+    // worker brings it, before the games that are not drawn; *queued when this call asked for it.
     Icon icon(const std::string& rom, int64_t nowMs, std::vector<uint8_t>* px, bool* queued);
     bool next(NdsBannerJob* job);   // false: nothing to do
     News land(const std::string& rom, NdsBannerLoaded got, int64_t nowMs);
