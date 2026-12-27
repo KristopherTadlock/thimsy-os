@@ -88,10 +88,10 @@ guides:
   unlock:
     # Automated on Windows: the installer prompts through the unlock over
     # the same Unisoc (sprdvcom) USB driver flashing uses, running the
-    # external unlock tool below (obtained from its public upstream, not
-    # bundled; no version is pinned yet, so the installer asks for the
-    # folder holding it and refuses clearly without one). Everywhere else
-    # the guided steps are the route. See docs/unlock-integration.md.
+    # bundled unlock tool below (committed in installer/tools/unlock-t820/,
+    # shipped in the Windows artifact, pinned per file by sha256; no
+    # folder is asked for). Everywhere else the guided steps are the
+    # route. See docs/unlock-integration.md.
     route: automated
     method: spd-t820
     hosts: [windows]
@@ -111,7 +111,8 @@ guides:
              "fdl", "trustos_a.bin", "0xbd05fe00",
              "fdl", "teecfg_a.bin", "0xbd03fe00",
              "fdl", "sml_a.bin", "0xbcfffe00", "exec"]
-      requires: ["Channel9.dll", "fdl1-boot.bin", "fdl2-cboot.bin",
+      requires: ["Channel9.dll", "custom_exec_no_verify_65012f48.bin",
+                 "fdl1-boot.bin", "fdl2-cboot.bin",
                  "trustos_a.bin", "teecfg_a.bin", "sml_a.bin"]
     steps:
       - title: "Unlock with GammaOS's own steps"

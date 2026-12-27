@@ -298,6 +298,7 @@ fn unlock_routes_are_validated() {
         comp.requires,
         [
             "Channel9.dll",
+            "custom_exec_no_verify_65012f48.bin",
             "fdl1-boot.bin",
             "fdl2-cboot.bin",
             "trustos_a.bin",

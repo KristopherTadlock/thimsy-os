@@ -771,6 +771,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("ws")).unwrap();
         for name in [
             "Channel9.dll",
+            "custom_exec_no_verify_65012f48.bin",
             "fdl1-boot.bin",
             "fdl2-cboot.bin",
             "trustos_a.bin",
