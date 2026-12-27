@@ -14280,9 +14280,9 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     const std::string v = opts[mPs3DlgSel].value;
                     noteDeveloperOptionWrite(b->key, v);   // parity-13: applies at once
                     bindingsOff = !strcmp(b->key, "sys.gammaos.bindings.enabled") && v == "0";
-                    // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3,
-                    // and the DS and 3DS apps' L3/R3 screen keys come off (dslayout53-8): provisioning
-                    // runs raComboSync first, then the rules.
+                    // RetroArch's own menu combo, where it is L3 + R3, moves off it while the hotkey combo
+                    // is L3 + R3, and the DS and 3DS apps' L3/R3 screen keys come off (dslayout53-8):
+                    // provisioning runs the rules, then raComboSync.
                     if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))
                         std::thread([] { nanohotkeys::provision(""); }).detach();
                     // Wii Layouts: Thimsy's game files written or removed now (provisioning runs the step).

@@ -45,12 +45,12 @@ const char* kSeedlessLinux = R"({
 })";
 
 // Linux's merged RetroArch profile, which serves its cores' definitions too: a core definition with no
-// Android package is "emu:<id>" to Nano (NanoFocus.h).
+// Android package is "emu:<id>" to Nano (NanoFocus.h). It has a menu action and no row: RetroArch's menu has
+// its own button combination, and Applications lists RetroArch (CU-ARCD-RA-MENU).
 const char* kRetroArch = R"({
   "id": "retroarch", "name": "RetroArch", "packages": ["com.retroarch.aarch64", "com.retroarch"],
   "definitions": ["retroarch", "bsnes", "swanstation"],
-  "actions": {"menu": {"driver": "retroarch_cmd", "command": "MENU_TOGGLE"}},
-  "menu_row": true
+  "actions": {"menu": {"driver": "retroarch_cmd", "command": "MENU_TOGGLE"}}
 })";
 
 const char* kPpsspp = R"({
@@ -101,13 +101,13 @@ TEST(QuickEmuMenu, ShownOverASeedlessGameWithMenuRow) {
     EXPECT_EQ(nanoquick::emuMenuName(*p), "SeedlessDS");
 }
 
-// Each emulator with a menu of its own, by what Nano has in front: its definition's first package.
-TEST(QuickEmuMenu, ShownOverEveryEmulatorWithAMenu) {
+// Each emulator whose menu a handheld's buttons do not open, by what Nano has in front: its definition's first package.
+TEST(QuickEmuMenu, ShownOverEveryEmulatorThatNeedsIt) {
     const std::vector<Profile> set = linuxSet();
     const struct { const char* pkg; const char* name; } cases[] = {
-        {"com.retroarch.aarch64", "RetroArch"}, {"org.ppsspp.ppsspp", "PPSSPP"},
-        {"com.flycast.emulator", "Flycast"},    {"org.scummvm.scummvm", "ScummVM"},
-        {"com.joeysretro.joey64", "Joey64"},    {"com.seedlessds.app", "SeedlessDS"},
+        {"org.ppsspp.ppsspp", "PPSSPP"},     {"com.flycast.emulator", "Flycast"},
+        {"org.scummvm.scummvm", "ScummVM"},  {"com.joeysretro.joey64", "Joey64"},
+        {"com.seedlessds.app", "SeedlessDS"},
     };
     for (const auto& c : cases) {
         // Over a game and over the emulator opened from Applications alike: the focus's kind is not asked.
@@ -119,20 +119,34 @@ TEST(QuickEmuMenu, ShownOverEveryEmulatorWithAMenu) {
     EXPECT_FALSE(nanoquick::emuMenuRowShown(true, "org.mupen64plusae.v3.fzurita", set));   // draws no menu
 }
 
+// CU-ARCD-RA-MENU: over a RetroArch game, RetroArch's own menu and a single core's game alike.
+TEST(QuickEmuMenu, NotShownOverRetroArch) {
+    const std::vector<Profile> set = linuxSet();
+    for (const char* pkg : {"com.retroarch.aarch64", "com.retroarch", "emu:retroarch", "emu:bsnes", "emu:swanstation"}) {
+        EXPECT_FALSE(nanoquick::emuMenuRowShown(true, pkg, set)) << pkg;
+        const Profile* p = nanoquick::emuProfileOf(pkg, set);
+        ASSERT_NE(p, nullptr) << pkg;
+        EXPECT_EQ(p->id, "retroarch") << pkg;   // its profile is found, and asks for no row
+    }
+}
+
 // A definition with no Android package: thimsy-padd's rule, the profile's id, else its "definitions".
 TEST(QuickEmuMenu, ADefinitionWithNoPackageFindsTheProfileThatServesIt) {
-    const std::vector<Profile> set = linuxSet();
-    for (const char* core : {"emu:swanstation", "emu:bsnes"}) {
-        EXPECT_TRUE(nanoquick::emuMenuRowShown(true, core, set)) << core;
-        const Profile* p = nanoquick::emuMenuProfile(core, set);
-        ASSERT_NE(p, nullptr) << core;
-        EXPECT_EQ(p->id, "retroarch") << core;
+    std::vector<Profile> set = linuxSet();
+    set.push_back(profile(R"({"id": "suite", "name": "Suite", "packages": ["org.example.suite"],
+      "definitions": ["suite-gb", "suite-md"],
+      "actions": {"menu": {"driver": "key", "key": "TAB"}}, "menu_row": true})"));
+    for (const char* def : {"emu:suite-gb", "emu:suite-md"}) {
+        EXPECT_TRUE(nanoquick::emuMenuRowShown(true, def, set)) << def;
+        const Profile* p = nanoquick::emuMenuProfile(def, set);
+        ASSERT_NE(p, nullptr) << def;
+        EXPECT_EQ(p->id, "suite") << def;
     }
     EXPECT_TRUE(nanoquick::emuMenuRowShown(true, "emu:ppsspp", set));   // by its id
     // A profile with the definition's own id comes before one that lists it.
     std::vector<Profile> own = set;
-    own.push_back(profile(R"({"id": "bsnes", "packages": [], "actions": {}})"));
-    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, "emu:bsnes", own));
+    own.push_back(profile(R"({"id": "suite-gb", "packages": [], "actions": {}})"));
+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, "emu:suite-gb", own));
     // Not served, the fallback's, and no id at all.
     for (const char* none : {"emu:mednafen-psx-hw", "emu:portmaster", "emu:cog", "emu:fallback", "emu:", "emu:mupen64plus"})
         EXPECT_FALSE(nanoquick::emuMenuRowShown(true, none, set)) << none;

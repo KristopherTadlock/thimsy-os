@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 """The apps' icons (CU-APP-ICONS): every program Nano's Applications lists ships its own.
 
-  * every shipped definition Applications lists (kind app, or a standalone with an "app" launch entry)
-    names an icon, and one package's recipe installs exactly that file from the program's own source;
+  * every shipped definition Applications lists (kind app, a standalone with an "app" launch entry, or
+    RetroArch itself) names an icon, and one package's recipe installs exactly that file from the program's own source;
   * tools/app_icon.py makes a 256 x 256 RGBA picture of every kind of PNG it takes, without the
     source's clear border and with its shape and colours, and refuses the rest;
   * its --check, which stops the image's build, finds a listed program without its icon.
@@ -61,7 +61,8 @@ class ShippedApps(unittest.TestCase):
                 self.assertEqual(d["icon"], "/usr/share/thimsy/app-icons/%s.png" % d["id"])
                 listed[d["icon"]] = d["id"]
         # The list a device shows today (PA-227): a new app is added here with its icon.
-        self.assertEqual(sorted(listed.values()), ["cog", "flycast", "joey64", "portmaster-gui", "ppsspp", "scummvm"])
+        self.assertEqual(sorted(listed.values()), ["cog", "flycast", "joey64", "portmaster-gui", "ppsspp", "retroarch",
+                                                   "scummvm"])
         installed = {}
         for mk in sorted(LINUX.glob("package/*/*.mk")) + sorted(LINUX.glob("gpl/package/*/*.mk")):
             text = mk.read_text(encoding="utf-8")
@@ -74,6 +75,14 @@ class ShippedApps(unittest.TestCase):
                 self.assertIn("%s_POST_INSTALL_TARGET_HOOKS += %s_INSTALL_APP_ICON\n" % (prefix, prefix), text)
                 self.assertRegex(text, r"(?m)^%s_DEPENDENCIES = .*\bhost-python3\b" % prefix)
         self.assertEqual(sorted(installed), sorted(listed))
+
+    def test_retroarch_is_listed_once(self):
+        """CU-ARCD-RA-MENU: RetroArch's own definition, not those of single cores, which start the same program."""
+        ra = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(DEFS.glob("*.json"))]
+        ra = [d for d in ra if d["kind"] == "retroarch"]
+        self.assertGreater(len(ra), 1)
+        self.assertEqual([d["id"] for d in ra if app_icon.listed(d)], ["retroarch"])
+        self.assertEqual([d["id"] for d in ra if "icon" in d], ["retroarch"])
 
     def test_every_icon_is_credited(self):
         section = (LINUX.parent / "ATTRIBUTION.md").read_text(encoding="utf-8").split("## Linux apps' icons\n", 1)[1]
@@ -245,7 +254,14 @@ class Check(unittest.TestCase):
     def test_an_image_with_every_icon_passes(self):
         code, out, err = self.check()
         self.assertEqual(code, 0, err)
-        self.assertIn("6 apps have their icon", out)
+        self.assertIn("7 apps have their icon", out)
+
+    def test_retroarch_without_its_icon_stops_the_build(self):
+        (self.target / "usr/share/thimsy/app-icons/retroarch.png").unlink()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("retroarch: /usr/share/thimsy/app-icons/retroarch.png is not in the image", err)
+        self.assertNotIn("bsnes", err)   # the same program, and not an app of its own
 
     def test_an_icon_that_is_not_installed_stops_the_build(self):
         (self.target / "usr/share/thimsy/app-icons/scummvm.png").unlink()
@@ -273,7 +289,7 @@ class Check(unittest.TestCase):
         (self.target / "usr/share/thimsy/app-icons/cog.png").unlink()
         code, out, err = self.check()
         self.assertEqual(code, 0, err)
-        self.assertIn("5 apps have their icon", out)
+        self.assertIn("6 apps have their icon", out)
 
 
 if __name__ == "__main__":

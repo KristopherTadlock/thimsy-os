@@ -20,15 +20,15 @@ set sys.thimsy.padd.pads="2:1"
 100 game on
 110 set sys.thimsy.padd.fn="1"
 110 set sys.thimsy.padd.fn_hold="110"
-120 chord hotkey fast_forward player 1
 120 set sys.thimsy.padd.fn_hold="0"
-120 route fast_forward fallback: none
+130 chord hotkey fast_forward player 1
+130 route fast_forward fallback: none
 140 set sys.thimsy.padd.fn="0"
 200 set sys.thimsy.padd.fn="1"
 200 set sys.thimsy.padd.fn_hold="200"
-210 chord hotkey rewind player 1
 210 set sys.thimsy.padd.fn_hold="0"
-210 route rewind fallback: none
+220 chord hotkey rewind player 1
+220 route rewind fallback: none
 230 set sys.thimsy.padd.fn="0"
 300 pad EV_ABS ABS_RZ 200
 300 pad EV_SYN SYN_REPORT 0
@@ -37,9 +37,9 @@ set sys.thimsy.padd.pads="2:1"
 320 pad EV_SYN SYN_REPORT 0
 330 pad EV_ABS ABS_RZ 0
 330 pad EV_SYN SYN_REPORT 0
-340 chord hotkey fast_forward player 1
-340 route fast_forward fallback: none
 350 set sys.thimsy.padd.fn="0"
+360 chord hotkey fast_forward player 1
+360 route fast_forward fallback: none
 400 pad EV_ABS ABS_RZ 76
 400 pad EV_SYN SYN_REPORT 0
 410 set sys.thimsy.padd.fn="1"
@@ -58,15 +58,15 @@ set sys.thimsy.padd.pads="2:1"
 430 pad EV_SYN SYN_REPORT 0
 500 set sys.thimsy.padd.fn="1"
 500 set sys.thimsy.padd.fn_hold="500"
-510 chord hotkey fast_forward player 1
 510 set sys.thimsy.padd.fn_hold="0"
-510 route fast_forward fallback: none
 520 set sys.thimsy.padd.fn="0"
+540 chord hotkey fast_forward player 1
+540 route fast_forward fallback: none
 550 pad EV_ABS ABS_RZ 200
 550 pad EV_SYN SYN_REPORT 0
 560 pad EV_ABS ABS_RZ 0
 560 pad EV_SYN SYN_REPORT 0
-600 chord hotkey fast_forward player 1
 600 set sys.thimsy.padd.fn="1"
-600 route fast_forward fallback: none
+610 chord hotkey fast_forward player 1
+610 route fast_forward fallback: none
 620 set sys.thimsy.padd.fn="0"

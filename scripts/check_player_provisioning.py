@@ -520,6 +520,21 @@ def expected_player_rules():
     return exp
 
 
+RA_MENU_COMBO = "input_menu_toggle_gamepad_combo"
+
+
+def check_retroarch_menu_combo(root):
+    """Android's RetroArch keeps its shipped menu combo, L3 + R3. Linux's, L1 + R1 + Start +
+    Select (3), would not open the menu here: Select is RetroArch's hotkey button in the shipped
+    config, and RetroArch stops reading the pad's buttons while it is held (docs/linux/DECISIONS.md
+    CU-ARCD-RA-MENU-3). A change must free Select in the same step."""
+    for rel in ("mods/hotkeys/retroarch.json", "mods/10-update-emulators.sh"):
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            if RA_MENU_COMBO in f.read():
+                return fail("%s sets RetroArch's menu combo; see CU-ARCD-RA-MENU-3" % rel)
+    return 0
+
+
 def is_player_rule(pid, rule):
     # The same set NanoHotkeys.cpp's playerRule gates on Controller
     # Enable; keep the two in step. YabaSanshiro 2's player 1 is "once"
@@ -849,6 +864,7 @@ def main(argv):
     bad += check_players_cover_image(root)
     bad += check_hotkeys(root)
     bad += check_retroarch_autoconfig(root)
+    bad += check_retroarch_menu_combo(root)
     bad += check_hook(root)
     bad += check_multitap(root)
     print("player provisioning: %s" % ("OK" if not bad else "%d failures" % bad))

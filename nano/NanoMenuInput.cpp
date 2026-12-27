@@ -1948,6 +1948,31 @@ void NanoMenu::menuSummon(int which) {
     }
 }
 
+// A chord's button was let go, the Anbernic button still held or not: what the chord does.
+void NanoMenu::menuChordRun(int hotkey, int fd) {
+    if (hotkey == hkcombo::kSwitchScreen) {
+        screenSwap();
+    } else if (hotkey == hkcombo::kButtonMap) {
+        bmapChordRun(fd);
+    } else if (hotkey == hkcombo::kShader) {
+        const bool on = property_get_bool("persist.gammaos.shader.enable", false);
+        // A persist write waits for init's fsync: not on the render thread.
+        std::thread([on] { property_set("persist.gammaos.shader.enable", on ? "0" : "1"); }).detach();
+        ALOGI("NanoMenu: Anbernic+Select -> display shader %s", on ? "off" : "on");
+        mDisplayDirty = true;
+    } else if (hotkey == hkcombo::kApplications && mPs3Xmb && !bmapActive() && !mWaitForRelease
+               && mLaunchFadeStart == 0 && !(mPspClockOn || mPspClockReveal > 0.0f)) {
+        // One overlay at a time over a game (single53): Applications never opens over the Quick Menu (or
+        // the keyboard); its own chord still closes it. The home is unchanged.
+        const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
+        const nanogate::Verdict v = overGame ? overlayGate(nanogate::Chord::Applications)
+                                             : nanogate::Verdict::Open;
+        if (v == nanogate::Verdict::Swallow) return;   // nothing opens, nothing closes
+        if (applicationsViewOpen()) closeApplicationsView();
+        else openApplicationsView();
+    }
+}
+
 // The pairs that open the Quick Menu now: Start + Select always, and the hotkey combo when it is
 // another pair (read on each of their buttons' keys). A pair that changed starts over.
 void NanoMenu::pairsRefresh() {
@@ -2065,6 +2090,7 @@ void NanoMenu::inputEventsLost(int fd) {
         mNavFd = -1;
     }
     if (mAnbernicFd == fd) mAnbernicHeld = mAnbernicArmed = false;
+    mChordWaits.dropDevice(fd);   // the release may be among those lost: nothing runs
     if (mTouchFromPointer && mTouchDown && mPointerFd == fd) {   // a held click whose release may be lost: let go unless still held
         constexpr size_t kBits = 8 * sizeof(unsigned long);
         unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
@@ -3989,6 +4015,13 @@ void NanoMenu::pollInput() {
             }
             // The feed's buttons were read by each pad's print already (LinuxInputPolicy::readTap).
             if (!mKeyReplaying && fd != mMenuFeedFd) nanoabxy::unswap(fd, ev);   // the capture above records the raw code
+            // A chord's button let go: the chord acts now, below what takes every key (a pop-up that came up
+            // meanwhile takes this release and nothing runs). Pressed again, an old wait is over.
+            int chordLetGo = hkcombo::kNoHotkey;
+            if (!mKeyReplaying && ev.type == EV_KEY && !mChordWaits.empty()) {
+                if (ev.value == 0) chordLetGo = mChordWaits.letGo(fd, ev.code);
+                else if (ev.value == 1) mChordWaits.drop(fd, ev.code);
+            }
             // A Nano pop-up takes every key while it is up, power and volume aside, and the releases of
             // the presses it took (NanoMenuPrompt.cpp). The device's function and Back buttons read as
             // KEY_F10 and KEY_BACK, as below.
@@ -4030,6 +4063,10 @@ void NanoMenu::pollInput() {
             const bool homeFnKey = ev.type == EV_KEY && devkeys::isHomeFunctionCode(ev.code);
             if (ev.type == EV_KEY && ev.code != KEY_F10 && devkeys::isFunctionCode(ev.code)) ev.code = KEY_F10;
             else if (ev.type == EV_KEY && ev.code != KEY_BACK && devkeys::current().isBack(ev.code)) ev.code = KEY_BACK;
+            if (chordLetGo != hkcombo::kNoHotkey) {
+                menuChordRun(chordLetGo, fd);
+                continue;
+            }
             // The button map takes every key while it is up, power and volume aside (NanoMenuButtonMap.cpp).
             if (mBmap && bmapKey(fd, ev.type, ev.code, ev.value)) continue;
             if (!mKeyReplaying) {
@@ -4046,7 +4083,7 @@ void NanoMenu::pollInput() {
             if (!mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value == 1 && (!mOverlayMode || mOverlayShown)
                 && anbernicPhysicallyDown() && screenChordKey(fd, ev.code)) {
                 mAnbernicArmed = false;
-                screenSwap();
+                mChordWaits.add({ev.code, fd, hkcombo::kSwitchScreen, -1});
                 continue;
             }
             // Anbernic + the Button Map Button (the bottom button) opens the button map.
@@ -4056,33 +4093,14 @@ void NanoMenu::pollInput() {
                 continue;
             }
             // Anbernic + Select turns the display shader on or off (the selected shader is kept), and
-            // Anbernic + Start opens or closes the Applications view. The Quick Menu does not open on
-            // the Anbernic button's release; the button's release is taken by pairButtonKey.
+            // Anbernic + Start opens or closes the Applications view, each as Select or Start is let go
+            // (menuChordRun). The Quick Menu does not open on the Anbernic button's release.
             if (!mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value != 0
                 && (ev.code == BTN_SELECT || ev.code == BTN_START)
                 && anbernicPhysicallyDown()) {
                 mAnbernicArmed = false;
-                if (ev.value == 1 && ev.code == BTN_SELECT) {
-                    const bool on = property_get_bool("persist.gammaos.shader.enable", false);
-                    // A persist write waits for init's fsync: not on the render thread.
-                    std::thread([on] { property_set("persist.gammaos.shader.enable", on ? "0" : "1"); }).detach();
-                    ALOGI("NanoMenu: Anbernic+Select -> display shader %s", on ? "off" : "on");
-                    mDisplayDirty = true;
-                } else if (ev.value == 1 && mPs3Xmb && !mWaitForRelease && mLaunchFadeStart == 0
-                           && !(mPspClockOn || mPspClockReveal > 0.0f)) {
-                    // One overlay at a time over a game (single53): Applications never opens over the
-                    // Quick Menu (or the keyboard); its own chord still closes it. The home is unchanged.
-                    const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
-                    const nanogate::Verdict v = overGame ? overlayGate(nanogate::Chord::Applications)
-                                                         : nanogate::Verdict::Open;
-                    if (v == nanogate::Verdict::Swallow) {
-                        // taken: nothing opens, nothing closes
-                    } else if (applicationsViewOpen()) {
-                        closeApplicationsView();
-                    } else {
-                        openApplicationsView();
-                    }
-                }
+                if (ev.value == 1)
+                    mChordWaits.add({ev.code, fd, ev.code == BTN_SELECT ? hkcombo::kShader : hkcombo::kApplications, -1});
                 continue;
             }
             // A button pressed while the Anbernic button is held makes it a chord: the Quick Menu does

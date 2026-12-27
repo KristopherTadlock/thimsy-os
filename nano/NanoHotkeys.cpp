@@ -208,7 +208,7 @@ void raComboSyncLocked(const std::set<std::string>& running, const RaFiles& ra, 
     for (size_t f = 0; f < files.size(); f++) {
         if (pass.write[f].empty()) {
             if (active && !cur[f].empty() && cur[f] != hkcombo::kRaComboMoved)
-                ALOGI("hotkeys: %s: RetroArch's menu combo %s is the user's; left", files[f].c_str(), cur[f].c_str());
+                ALOGI("hotkeys: %s: RetroArch's menu combo %s needs no move; left", files[f].c_str(), cur[f].c_str());
             continue;
         }
         lines[f][at[f]] = std::string(hkcombo::kRaComboKey) + " = \"" + pass.write[f] + "\"";
@@ -670,7 +670,6 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
     const std::string& raConfig = ra.launchCfg;
     const std::vector<Profile> profiles = loadProfilesFrom(host.profileDirs);
     if (ra.ready) {
-        raComboSyncLocked(skip, ra, profiles);     // also with hotkeys off: that puts RetroArch's back
         const bool raRunning = retroarchRuns(skip, profiles);
         mameProfilesOnce(raRunning, ra, host.sidecar);  // not a hotkey: with hotkeys off too
         if (host.coreOptions) coreOptionsIfUnset(raRunning, ra, host.coreOptions());   // nor these
@@ -711,6 +710,11 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
         }
         provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);
     }
+    // RetroArch's menu combo, also with hotkeys off: that puts RetroArch's back. After the rules, which
+    // bring Linux's config Thimsy's default once ("3", which never moves): before them, a "2" that is about
+    // to be replaced would first be moved, and a "7" Nano moved is replaced as well, not put back to "2".
+    // The marker is cleared here once no file holds Nano's "7".
+    if (ra.ready) raComboSyncLocked(runningNow(), ra, profiles);
     // Per-game multitap files, once: with hotkeys off too. Last: the lock is let go between its passes, so
     // what was read above under it (the running apps, the moved folders) no longer holds after it.
     // The table's core folders are the cores' library names, the same on both builds (OA-86).
@@ -989,6 +993,9 @@ ProvisionState provisionState() {
     property_get("persist.gammaos.gamepad.enable", enable, "");
     // On where unset, a stored Off kept (nanoslots::enableOn, section 14).
     s.controllerEnable = enable[0] == '\0' || std::string(enable) == "1";
+    char moved[PROPERTY_VALUE_MAX] = {};
+    property_get(hkcombo::kRaComboMovedProp, moved, "0");
+    s.raComboMoved = atoi(moved) != 0;
     s.sidecar = nanoowned::kOwnedFile;
     return s;
 }
@@ -1032,6 +1039,7 @@ void provisionFile(const std::string& path, const njson::Value& rule, const Prov
     nanoprovision::RuleState st;
     st.comboOnSticks = state.comboOnSticks;
     st.controllerEnable = state.controllerEnable;
+    st.raComboMoved = state.raComboMoved;
     st.sidecar = state.sidecar;
     const bool raw = state.rawRequires;
     st.expandPath = [raw](const std::string& p) {

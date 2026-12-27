@@ -15,27 +15,27 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 200 game on
 300 set sys.thimsy.padd.fn="1"
 300 set sys.thimsy.padd.fn_hold="300"
-400 chord hotkey save_state player 1
 400 set sys.thimsy.padd.fn_hold="0"
-400 route save_state retroarch: key
-400 keys EV_KEY KEY_F2 1
-400 keys EV_SYN SYN_REPORT 0
-500 keys EV_KEY KEY_F2 0
-500 keys EV_SYN SYN_REPORT 0
-500 chord hotkey load_state player 1
-500 route load_state retroarch: retroarch_cmd
-500 stage ra LOAD_STATE
-600 chord hotkey rewind player 1
-600 route rewind retroarch: key_hold
-600 keys EV_KEY KEY_R 1
-600 keys EV_SYN SYN_REPORT 0
-700 chord hotkey fast_forward player 1
-700 route fast_forward retroarch: key_toggle
-700 keys EV_KEY KEY_SPACE 1
-700 keys EV_SYN SYN_REPORT 0
-800 keys EV_KEY KEY_SPACE 0
-800 keys EV_SYN SYN_REPORT 0
+450 chord hotkey save_state player 1
+450 route save_state retroarch: key
+450 keys EV_KEY KEY_F2 1
+450 keys EV_SYN SYN_REPORT 0
+550 keys EV_KEY KEY_F2 0
+550 keys EV_SYN SYN_REPORT 0
+550 chord hotkey load_state player 1
+550 route load_state retroarch: retroarch_cmd
+550 stage ra LOAD_STATE
+650 chord hotkey rewind player 1
+650 route rewind retroarch: key_hold
+650 keys EV_KEY KEY_R 1
+650 keys EV_SYN SYN_REPORT 0
+750 chord hotkey fast_forward player 1
+750 route fast_forward retroarch: key_toggle
+750 keys EV_KEY KEY_SPACE 1
+750 keys EV_SYN SYN_REPORT 0
 800 set sys.thimsy.padd.fn="0"
+850 keys EV_KEY KEY_SPACE 0
+850 keys EV_SYN SYN_REPORT 0
 900 tap 1 connect
 1000 set sys.thimsy.padd.fn="1"
 1000 set sys.thimsy.padd.fn_hold="1000"

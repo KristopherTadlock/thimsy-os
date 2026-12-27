@@ -386,6 +386,35 @@ TEST_F(DefinitionsTest, ApplicationsListsStandalonesThatStartWithoutAGame) {
                                              "org.scummvm.scummvm=ScummVM"}));
 }
 
+// CU-ARCD-RA-MENU: RetroArch is in Applications under its package, once, with its icon. The definitions of
+// single cores start the same program and are not apps of their own.
+TEST_F(DefinitionsTest, ApplicationsListsRetroArchOnce) {
+    const std::string text = R"({"schema": 1, "id": "retroarch", "name": "RetroArch", "kind": "retroarch",
+  "icon": "/usr/share/thimsy/app-icons/retroarch.png", "packages": ["com.retroarch.aarch64", "com.retroarch"],
+  "systems": ["snes"], "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "launch": {"linux": [{"id": "retroarch", "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"],
+                        "core_file": "{core}_libretro.so", "frontend": "libretro"}]}})";
+    define(emudefs::kImageDir, "retroarch", text);
+    for (const char* id : {"bsnes", "swanstation"})
+        define(emudefs::kImageDir, id, R"({"schema": 1, "id": ")" + std::string(id) + R"(", "name": ")" + id +
+                                               R"(", "kind": "retroarch", "systems": ["snes"], "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "launch": {"linux": [{"id": ")" + id + R"(", "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"],
+                        "core": ")" + id + R"(", "core_file": "{core}_libretro.so"}]}})");
+    std::optional<std::vector<nanoplat::ListedApp>> apps = make({"rk3566", 1024})->applications();
+    ASSERT_TRUE(apps.has_value());
+    EXPECT_TRUE(apps->empty());   // its program is not in this image
+    install("/usr/bin/retroarch");
+    install("/usr/share/thimsy/app-icons/retroarch.png");
+    apps = make({"rk3566", 1024})->applications();
+    ASSERT_TRUE(apps.has_value());
+    ASSERT_EQ(apps->size(), 1u);
+    EXPECT_EQ((*apps)[0].package, "com.retroarch.aarch64");
+    EXPECT_EQ((*apps)[0].label, "RetroArch");
+    EXPECT_EQ((*apps)[0].icon, root + "/usr/share/thimsy/app-icons/retroarch.png");
+}
+
 TEST_F(DefinitionsTest, APortDefinitionBringsThePortMasterPlaylist) {
     define(emudefs::kImageDir, "portmaster", kPortsDef);
     EXPECT_TRUE(make({"rk3566", 1024})->platformSystems().empty());   // run-port is not installed
@@ -1711,7 +1740,8 @@ TEST_F(ShippedDefinitions, TheMenusListTheSameAppsOnEveryDevice) {
         for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
         EXPECT_EQ(got, (std::vector<std::string>{"com.flycast.emulator=Flycast", "com.joeysretro.joey64=Joey64",
                                                  "emu:portmaster-gui=PortMaster", "org.ppsspp.ppsspp=PPSSPP",
-                                                 "org.scummvm.scummvm=ScummVM", "emu:cog=Web Browser"}))
+                                                 "com.retroarch.aarch64=RetroArch", "org.scummvm.scummvm=ScummVM",
+                                                 "emu:cog=Web Browser"}))
             << f.family;
         got.clear();
         std::set<std::string> labels;   // no two rows alike

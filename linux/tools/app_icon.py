@@ -6,9 +6,9 @@ Usage:
   app_icon.py SOURCE.png OUT.png   make OUT from a program's own icon
   app_icon.py --check TARGET_DIR   fail when an app the image lists has no icon
 
-A package that Applications lists (an emulator definition of kind app, or a standalone with an "app"
-launch entry: Emulators.cpp's applicationsFor) installs its program's own picture, from its own source,
-as /usr/share/thimsy/app-icons/<id>.png, the path its definition's "icon" names. The first form makes
+A package that Applications lists (an emulator definition of kind app, a standalone with an "app" launch
+entry, or RetroArch, the "frontend": "libretro" definition: Emulators.cpp's applicationsFor) installs its
+program's own picture, from its own source, as /usr/share/thimsy/app-icons/<id>.png, the path its definition's "icon" names. The first form makes
 that file: SOURCE without its transparent border, fitted into SIZE x SIZE and centred. One size for all
 is what lets Nano draw them alike, and a power of two lets it use mipmaps on OpenGL ES 2.
 
@@ -236,8 +236,11 @@ def convert(source: str, out: str) -> None:
 def listed(definition: Dict[str, Any]) -> bool:
     """Emulators.cpp's applicationsFor: Applications shows this definition."""
     entries = definition.get("launch", {}).get("linux", [])
-    return bool(entries) and (definition.get("kind") == "app" or (
-        definition.get("kind") == "standalone" and any(e.get("id") == "app" for e in entries)))
+    kind = definition.get("kind")
+    return bool(entries) and (
+        kind == "app"
+        or (kind == "standalone" and any(e.get("id") == "app" for e in entries))
+        or (kind == "retroarch" and any(e.get("frontend") == "libretro" for e in entries)))
 
 
 def check(target: str) -> Tuple[List[str], List[str]]:

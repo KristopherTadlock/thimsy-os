@@ -212,6 +212,20 @@ bool readSmallFile(const std::string& path, std::string* out, size_t maxBytes = 
     return true;
 }
 
+// The names of the folders in dir; none when it is not there.
+std::vector<std::string> foldersIn(const std::string& dir) {
+    std::vector<std::string> names;
+    if (DIR* d = opendir(dir.c_str())) {
+        while (dirent* e = readdir(d)) {
+            const std::string n = e->d_name;
+            struct stat st;
+            if (n != "." && n != ".." && stat((dir + "/" + n).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) names.push_back(n);
+        }
+        closedir(d);
+    }
+    return names;
+}
+
 // RetroArch's main config is read whole (nanoprovision's limit is 16 MB too; a real one is ~100 KB).
 constexpr size_t kMaxRetroarchConfig = 16u << 20;
 // A file the image ships for a core's system folder (copySystemFiles); C-BIOS's largest is 32 KB.
@@ -800,9 +814,14 @@ class LinuxLauncherImpl : public LinuxLauncher {
         facts->userAutoState = keepUserAutoState(q.plan, &cfg);
         settleQuickResumeState(q.plan, facts->userAutoState, cfg);
         std::string why;
-        if (!q.plan.core.empty() && !q.plan.systemDirectory.empty() &&
-            !copySystemFiles(options_.shippedSystemDir + "/" + q.plan.core, q.plan.systemDirectory, &why))
-            ALOGW("%s's own system files: %s; the game may not start", q.plan.core.c_str(), why.c_str());
+        // RetroArch in its own menu (CU-ARCD-RA-MENU) may load any core: each core's files then.
+        const std::vector<std::string> cores =
+                q.plan.core.empty() ? foldersIn(options_.shippedSystemDir) : std::vector<std::string>{q.plan.core};
+        for (const std::string& core : cores) {
+            if (!q.plan.systemDirectory.empty() &&
+                !copySystemFiles(options_.shippedSystemDir + "/" + core, q.plan.systemDirectory, &why))
+                ALOGW("%s's own system files: %s; its games may not start", core.c_str(), why.c_str());
+        }
         const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         if (!prepareAutoconfig(autoconfig, options_.shippedAutoconfigDir,
                                options_.inputDir + "/" + thimsy::padd::kRetroarchAutoconfigDir, &why))

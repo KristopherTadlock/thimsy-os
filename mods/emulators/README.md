@@ -47,8 +47,9 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   other definition of kind `app` that runs on the device (W40-D10; docs/linux/DECISIONS.md
   CU-W40-D10-1, -2). Both start through package thimsy-portmaster's scripts.
 
-A definition Applications lists (kind `app`, or a standalone with an `app` launch entry)
-names its picture in `icon`: `/usr/share/thimsy/app-icons/<id>.png`, which the program's own
+A definition Applications lists (kind `app`, a standalone with an `app` launch entry, or
+RetroArch's own, `"frontend": "libretro"`, which opens RetroArch's menu; the definitions of
+single cores are not listed) names its picture in `icon`: `/usr/share/thimsy/app-icons/<id>.png`, which the program's own
 package installs from its own source with `linux/tools/app_icon.py`. The image's build stops
 at one without it, and `linux/tests/test_app_icons.py` finds it first; credit the picture in
 `ATTRIBUTION.md` (docs/linux/DECISIONS.md CU-APP-ICONS).

@@ -2076,6 +2076,7 @@
   },
   "NanoProvisionFile.cpp": {
    "includes": [
+    "nano:NanoHotkeyCombo.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoProvisionFile.h",
     "shim:compat/include/utils/Log.h"

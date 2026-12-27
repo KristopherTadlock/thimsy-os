@@ -81,6 +81,7 @@ static ssize_t fakeRead(int fd, void* out, size_t n) {
 #define ioctl fakeIoctl
 #include "NanoAbxy.h"
 #include "NanoButtonMap.h"
+#include "NanoHotkeyCombo.h"
 #include "PadSlots.h"
 #include "NanoSystemsHeal.h"
 
@@ -184,7 +185,10 @@ struct NanoMenu {
     int fdPlayer(int fd) { return fd == kFd ? 1 : 0; }
     int padModelCode(int fd, int code) const;
     bool screenChordKey(int fd, int code);
+    hkcombo::Waits mChordWaits;
+    bool mBmapChordPair = false;
     bool bmapChordKey(int fd, int code, int value);
+    void bmapChordRun(int fd);
     void bmapOpenForChord(int fd, int code, const bmap::DeviceId& dev, bool notAnbernic);
     bool bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic, bool overGame);
     void bmapOpenOverApp(const bmap::DeviceId* rowDev = nullptr);
@@ -271,11 +275,18 @@ static void chords(bool swap, const Pad& p, int i) {
         NanoMenu menu;
         check(menu.screenChordKey(kFd, code) == (i == want), "the Switch Screen Button is by position");
         check(menu.bmapChordKey(kFd, code, 1) == (i == want), "the Button Map Button is by position");
-        if (i == want && menu.mBmap) {
-            check(menu.mBmap->pad.labelOf(kPhys[i]) == p.label[i], "the map is the pad's that pressed the chord");
-            check(menu.bmapChordKey(kFd, code, 1) && !menu.bmapActive(), "the chord again closes it");
+        check(!menu.bmapActive(), "nothing opens at the press");
+        check(readKey(p, i, swap, 0) == code, "the release is the same button's");
+        check(menu.mChordWaits.letGo(kFd, code) == (i == want ? hkcombo::kButtonMap : hkcombo::kNoHotkey), "its release runs it");
+        if (i == want) {
+            menu.bmapChordRun(kFd);
+            check(menu.bmapActive() && menu.mBmap->pad.labelOf(kPhys[i]) == p.label[i], "the map is the pad's that pressed the chord");
+            readKey(p, i, swap, 1);
+            check(menu.bmapChordKey(kFd, code, 1) && menu.bmapActive(), "the chord again, not yet at the press");
+            readKey(p, i, swap, 0);
+            menu.bmapChordRun(kFd);
+            check(!menu.bmapActive(), "the chord again closes it");
         }
-        readKey(p, i, swap, 0);
     }
 }
 
@@ -408,6 +419,7 @@ class SlotOneWithTwoPads(unittest.TestCase):
                 "int NanoMenu::padModelCode(int fd, int code) const {",
                 "bool NanoMenu::screenChordKey(int fd, int code) {",
                 "bool NanoMenu::bmapChordKey(int fd, int code, int value) {",
+                "void NanoMenu::bmapChordRun(int fd) {",
                 "void NanoMenu::bmapOpenForChord(int fd,",
                 "bool NanoMenu::bmapOpenHere(int fd,",
                 "void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {")),

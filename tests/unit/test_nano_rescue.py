@@ -150,7 +150,7 @@ class Programs(util.TestCase):
         # so pause53's "the map asks again" is gone: the chord (bmapChordKey and its body bmapOpenHere,
         # wiibmap53) neither suspends nor raises anything.
         bmap_src = arrangement.shipped_text(patch, NANO + "/NanoMenuButtonMap.cpp")
-        for fn in ("bool NanoMenu::bmapChordKey(", "bool NanoMenu::bmapOpenHere("):
+        for fn in ("bool NanoMenu::bmapChordKey(", "void NanoMenu::bmapChordRun(", "bool NanoMenu::bmapOpenHere("):
             bmap_open = bmap_src[bmap_src.index(fn):]
             bmap_open = bmap_open[:bmap_open.index("\n}\n")]
             self.assertNotIn("overlayPauseApp(", bmap_open, fn)

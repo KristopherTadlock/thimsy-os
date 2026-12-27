@@ -288,7 +288,7 @@ TEST_F(ChordsTest, TheFunctionButtonUnderTheComboHasItsOwnHoldToQuit) {
     EXPECT_EQ(actions, Strings{"quit -1"});
 }
 
-// Hold to Quit is the Quit Game Button's setting: off, its press quits at once, with the function button
+// Hold to Quit is the Quit Game Button's setting: off, its release quits, with the function button
 // and with the combo. The 3 s holds stay (PhoneWindowManager's nanoHotkey and mNanoHoldQuit).
 TEST_F(ChordsTest, HoldToQuitOffIsTheQuitGameButtonsAlone) {
     ChordConfig c = chords.config();
@@ -297,9 +297,10 @@ TEST_F(ChordsTest, HoldToQuitOffIsTheQuitGameButtonsAlone) {
     chords.setConfig(c);
     key(kPad, BTN_MODE, true, 0);
     EXPECT_TRUE(key(kPad, BTN_NORTH, true, 100));
-    EXPECT_EQ(actions, Strings{"quit -1"});
+    EXPECT_TRUE(actions.empty());
     EXPECT_EQ(chords.nextDeadlineNs(), -1);
     key(kPad, BTN_NORTH, false, 150);
+    EXPECT_EQ(actions, Strings{"quit -1"});
     key(kPad, BTN_MODE, false, 200);  // a chord: no Quick Menu
     EXPECT_EQ(actions, Strings{"quit -1"});
 
@@ -308,8 +309,9 @@ TEST_F(ChordsTest, HoldToQuitOffIsTheQuitGameButtonsAlone) {
     key(kPad, BTN_SELECT, true, 1010);
     EXPECT_EQ(chords.nextDeadlineNs(), 4010 * kMs);  // the combo's own hold
     EXPECT_TRUE(key(kPad, BTN_NORTH, true, 1100));
-    EXPECT_EQ(actions, Strings{"quit -1"});
+    EXPECT_TRUE(actions.empty());
     key(kPad, BTN_NORTH, false, 1150);
+    EXPECT_EQ(actions, Strings{"quit -1"});
     key(kPad, BTN_SELECT, false, 1200);
     key(kPad, BTN_START, false, 1210);
 
@@ -406,7 +408,7 @@ TEST_F(ChordsTest, MenuShownChords) {
     key(kPad, BTN_SOUTH, false, 400);
     key(kPad, BTN_START, false, 500);
     key(kPad, BTN_MODE, false, 600);                // a chord: no summon 1
-    EXPECT_EQ(actions, (Strings{"summon 2 -1", "summon 3 -1"}));
+    EXPECT_EQ(actions, (Strings{"summon 3 -1", "summon 2 -1"}));  // each as its button is let go
 
     actions.clear();
     c.fnToSystem = false;
@@ -496,6 +498,7 @@ TEST_F(ChordsTest, TheComboPressedInOneReport) {
     EXPECT_TRUE(report(kPad, {{BTN_SELECT, true}, {BTN_START, true}}, 0).empty());  // both the game's
     EXPECT_EQ(chords.nextDeadlineNs(), 3000 * kMs);
     EXPECT_TRUE(key(kPad, BTN_TR, true, 100));
+    key(kPad, BTN_TR, false, 200);
     EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
 }
 
@@ -523,6 +526,107 @@ TEST_F(ChordsTest, TheComboIsNoChordAcrossPadsOrWithAnotherButtonHeld) {
     EXPECT_TRUE(actions.empty());
 }
 
+// ---- hotkeys run as their button is let go: what drops one, and L1 + R1 on Start + Select. What both
+// builds share is in cases.json ("combo_step", "chords") ----
+
+TEST_F(ChordsTest, TheMenuOpeningDropsAWaitingHotkey) {
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 100));
+    chords.setMenuShown(true);
+    key(kPad, BTN_TR, false, 200);
+    key(kPad, BTN_MODE, false, 300);
+    chords.setMenuShown(false);
+    // The combo's the same.
+    key(kPad, BTN_START, true, 1000);
+    key(kPad, BTN_SELECT, true, 1010);
+    EXPECT_TRUE(key(kPad, BTN_TL, true, 1100));
+    chords.setMenuShown(true);
+    key(kPad, BTN_TL, false, 1200);
+    chords.setMenuShown(false);
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(ChordsTest, TheGameEndingDropsAWaitingHotkey) {
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    EXPECT_TRUE(key(kPad, BTN_TL, true, 100));
+    key(kPad, BTN_MODE, true, 150);
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 200));
+    chords.setGameRunning(false);
+    chords.setGameRunning(true);
+    key(kPad, BTN_TL, false, 300);
+    key(kPad, BTN_TR, false, 310);
+    key(kPad, BTN_MODE, false, 320);
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(ChordsTest, AnotherGamesStageDropsAWaitingHotkey) {
+    chords.setGame("100");
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    EXPECT_TRUE(key(kPad, BTN_TL, true, 100));
+    chords.setGame("100");  // any other setting changed: the same game
+    key(kPad, BTN_TL, false, 200);
+    EXPECT_EQ(actions, Strings{"hotkey load_state -1"});
+    actions.clear();
+    EXPECT_TRUE(key(kPad, BTN_TL, true, 300));
+    chords.setGame("200");  // the end of the first was never seen
+    EXPECT_TRUE(chords.gameRunning());
+    key(kPad, BTN_TL, false, 400);
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(ChordsTest, UniversalHotkeysTurnedOffDropsAWaitingHotkey) {
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 100));
+    ChordConfig c = chords.config();
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    key(kPad, BTN_TR, false, 200);
+    EXPECT_TRUE(actions.empty());
+    // Applications works with them off, and another setting's change in between does not lose it.
+    EXPECT_TRUE(key(kPad, BTN_START, true, 300));
+    c.swap = true;
+    chords.setConfig(c);
+    key(kPad, BTN_START, false, 400);
+    EXPECT_EQ(actions, Strings{"summon 2 -1"});
+}
+
+TEST_F(ChordsTest, ThePadGoingDropsItsWaitingHotkeys) {
+    key(2, BTN_START, true, 0);
+    key(2, BTN_SELECT, true, 10);
+    EXPECT_TRUE(key(2, BTN_TL, true, 100));
+    chords.controllerGone(2);
+    key(2, BTN_TL, false, 200);
+    // One pad's keys leave the merged controller: only what they held is dropped.
+    key(kPad, BTN_MODE, true, 1000);
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 1100));
+    EXPECT_TRUE(key(kPad, BTN_TL, true, 1110));
+    chords.keysGone(kPad, {BTN_TR});
+    key(kPad, BTN_TL, false, 1200);
+    EXPECT_EQ(actions, Strings{"hotkey load_state -1"});
+}
+
+TEST_F(ChordsTest, TheFourButtonsInOneReportAreTheGames) {
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    EXPECT_EQ(report(kPad, {{BTN_TL, true}, {BTN_TR, true}}, 100), Codes{});
+    EXPECT_EQ(chords.takeGiven(kPad), Codes{});  // neither was ever kept
+    report(kPad, {{BTN_TL, false}, {BTN_TR, false}}, 200);
+    tick(20000);
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(ChordsTest, AGivenBackPressIsSaidOnce) {
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    EXPECT_TRUE(key(kPad, BTN_TL, true, 100));
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 400));
+    EXPECT_EQ(chords.takeGiven(2), Codes{});
+    EXPECT_EQ(chords.takeGiven(kPad), Codes{BTN_TL});
+    EXPECT_EQ(chords.takeGiven(kPad), Codes{});
+}
+
 TEST_F(ChordsTest, AStickClickComboNeedsItsWindow) {
     ChordConfig c = chords.config();
     ASSERT_TRUE(android::hkcombo::parse("BUTTON_THUMBL+BUTTON_THUMBR", &c.combo));
@@ -536,6 +640,7 @@ TEST_F(ChordsTest, AStickClickComboNeedsItsWindow) {
     key(kPad, BTN_THUMBL, true, 1000);
     key(kPad, BTN_THUMBR, true, 1150);
     EXPECT_TRUE(key(kPad, BTN_TR, true, 1200));
+    key(kPad, BTN_TR, false, 1300);
     EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
 }
 
@@ -703,7 +808,9 @@ TEST(ChordConfig, YIsTheTopButton) {
     chords.keys(Chords::kBuiltIn, {{BTN_MODE, true}}, 0, &out);
     out.clear();  // the function button's own state (Kind::Function)
     EXPECT_TRUE(chords.keys(Chords::kBuiltIn, {{BTN_WEST, true}}, 10 * kMs, &out).count(BTN_WEST));
+    chords.keys(Chords::kBuiltIn, {{BTN_WEST, false}}, 15 * kMs, &out);
     chords.keys(Chords::kBuiltIn, {{BTN_NORTH, true}}, 20 * kMs, &out);
+    chords.keys(Chords::kBuiltIn, {{BTN_NORTH, false}}, 25 * kMs, &out);
     ASSERT_EQ(out.size(), 2u);
     EXPECT_EQ(out[0].hotkey, "load_state");  // the left button: X
     EXPECT_EQ(out[1].hotkey, "save_state");  // the top button: Y
@@ -1707,6 +1814,7 @@ TEST_F(ChordsTest, AHoldFromUnderTheMenuIsNoChordOnceItCloses) {
     key(kPad, BTN_MODE, true, 600);
     EXPECT_TRUE(chords.triggerChord());
     EXPECT_TRUE(key(kPad, BTN_TR, true, 700));
+    key(kPad, BTN_TR, false, 750);
     EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
 }
 

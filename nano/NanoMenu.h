@@ -2595,7 +2595,14 @@ private:
     bool pairLive(int i) const { return mPairs[0].has(i) || mPairs[1].has(i); }
     bool pairAnyHeld() const;
     void pairMarkUsed(int except);      // another key went down: every pair with a held button (but one with button `except`)
-    void pairHeldReset() { for (bool& h : mPairHeld) h = false; }
+    void pairHeldReset() { for (bool& h : mPairHeld) h = false; mChordWaits.clear(); }
+    // A chord with the Anbernic button (or a pair, for the button map) acts when its button is let go, in
+    // the menus as over a game (hkcombo::Waits; the owner, 2026-12-27: "hotkeys are always on key
+    // release"). dev: the input device. Forgotten wherever a release can be missed (pairHeldReset,
+    // inputEventsLost), and by the same button pressed again.
+    hkcombo::Waits mChordWaits;
+    bool mBmapChordPair = false;        // the button map's waiting chord is a pair's, not Anbernic's
+    void menuChordRun(int hotkey, int fd);   // the waiting chord's button was let go
     // Back acts when it is let go, so a Back that becomes a chord or a hold never also goes back.
     bool mBackHeld = false;             // down, with the press held back
     bool mBackUsed = false;             // another key went down while it was held
@@ -4132,10 +4139,11 @@ private:
     void bmapOpenOverApp(const bmap::DeviceId* rowDev = nullptr);   // rowDev: the Quick Menu row's pad
     // Over an app the map alone was up: resume it. why: what closed it (logged).
     void bmapClose(bool resumeApp = true, const char* why = "the overlay");
-    bool bmapChordKey(int fd, int code, int value);  // the chords in the menus; true = taken
+    bool bmapChordKey(int fd, int code, int value);  // the chords in the menus; true = taken (it acts on release)
+    void bmapChordRun(int fd);                       // that chord's button let go: the map opens, or closes
     // bmapChordKey's open, once its button matched: fd is the device it came from (-1: a chord the
-    // compositor saw), for which of its slot's members pressed; code the chord's button (its release is
-    // swallowed; 0: none to swallow), dev the device's id, notAnbernic a pair's chord.
+    // compositor saw), for which of its slot's members pressed; code a button whose release is still to be
+    // swallowed (0: none), dev the device's id, notAnbernic a pair's chord.
     void bmapOpenForChord(int fd, int code, const bmap::DeviceId& dev, bool notAnbernic);
     bool screenChordKey(int fd, int code);           // the Switch Screen Button on this pad
     bool bmapKey(int fd, int type, int code, int value);   // while open: every key; true = taken

@@ -463,8 +463,8 @@ TEST(RouterLease, ASummonWithNoTapClientLetsASequenceGoOn) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     runWithProfile(&a);
     a.fn(1, 1000);
-    a.key(a.buttons, BTN_TR, 1, 1010);  // function + R1: save_state, Page Up tapped
-    a.key(a.buttons, BTN_TR, 0, 1020);
+    a.key(a.buttons, BTN_TR, 1, 1000);
+    a.key(a.buttons, BTN_TR, 0, 1010);  // function + R1 let go: save_state, Page Up tapped
     a.fn(0, 1030);
     ASSERT_TRUE(a.host.called("keys KEY_PAGEUP 1"));
     a.router->tick(1110 * kMs);
@@ -477,6 +477,75 @@ TEST(RouterLease, ASummonWithNoTapClientLetsASequenceGoOn) {
     a.host.calls.clear();
     a.router->tick(1160 * kMs);
     EXPECT_TRUE(a.host.called("keys KEY_PAGEDOWN 1"));
+}
+
+// ---- hotkeys run on release, and L1 + R1 + Start + Select is the game's (NanoHotkeyCombo.h) ----
+
+// What the game's device was sent for one key, in order: "BTN_TL 1", "BTN_TL 0".
+std::vector<std::string> gameGot(const Arc& a, const std::set<std::string>& keys) {
+    std::vector<std::string> l;
+    for (const std::string& c : a.host.calls) {
+        for (const std::string& k : keys) {
+            if (c == "pad " + k + " 1" || c == "pad " + k + " 0") l.push_back(c.substr(4));
+        }
+    }
+    return l;
+}
+
+TEST(RouterHotkeyRelease, TheComboRunsAsTheButtonIsLetGoAndTheGameNeverSeesIt) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.key(a.buttons, BTN_START, 1, 1000);
+    a.key(a.buttons, BTN_SELECT, 1, 1050);
+    a.key(a.buttons, BTN_TR, 1, 1100);
+    EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
+    a.key(a.buttons, BTN_START, 0, 1200);
+    a.key(a.buttons, BTN_SELECT, 0, 1210);
+    EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
+    a.key(a.buttons, BTN_TR, 0, 1300);
+    EXPECT_TRUE(a.host.called("keys KEY_PAGEUP 1"));
+    EXPECT_EQ(gameGot(a, {"BTN_TL", "BTN_TR"}), std::vector<std::string>{});
+}
+
+TEST(RouterHotkeyRelease, TheFourButtonsRunNothingAndTheGameGetsThemAll) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.key(a.buttons, BTN_START, 1, 1000);
+    a.key(a.buttons, BTN_SELECT, 1, 1050);
+    a.key(a.buttons, BTN_TR, 1, 1100);
+    EXPECT_EQ(gameGot(a, {"BTN_TL", "BTN_TR"}), std::vector<std::string>{});
+    a.key(a.buttons, BTN_TL, 1, 1900);
+    EXPECT_EQ(gameGot(a, {"BTN_TR"}), std::vector<std::string>{"BTN_TR 1"});
+    EXPECT_EQ(gameGot(a, {"BTN_TL"}), std::vector<std::string>{"BTN_TL 1"});
+    a.router->tick(6000 * kMs);  // no hold to quit, no Mouse Mode
+    a.key(a.buttons, BTN_TR, 0, 6100);
+    a.key(a.buttons, BTN_TL, 0, 6200);
+    a.key(a.buttons, BTN_START, 0, 6300);
+    a.key(a.buttons, BTN_SELECT, 0, 6400);
+    EXPECT_EQ(gameGot(a, {"BTN_TR"}), (std::vector<std::string>{"BTN_TR 1", "BTN_TR 0"}));
+    EXPECT_EQ(gameGot(a, {"BTN_TL"}), (std::vector<std::string>{"BTN_TL 1", "BTN_TL 0"}));
+    EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
+    EXPECT_FALSE(a.host.called("stage quit"));
+    EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
+}
+
+// The menu raised with one shoulder button held: neither its hotkey nor the button, stuck, reaches anything.
+TEST(RouterHotkeyRelease, AWaitDroppedByTheMenuLeavesNoButtonDown) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.key(a.buttons, BTN_START, 1, 1000);
+    a.key(a.buttons, BTN_SELECT, 1, 1050);
+    a.key(a.buttons, BTN_TR, 1, 1100);
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 1200 * kMs));
+    a.key(a.buttons, BTN_TR, 0, 1300);
+    a.key(a.buttons, BTN_START, 0, 1310);
+    a.key(a.buttons, BTN_SELECT, 0, 1320);
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOff, 1400 * kMs));
+    EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
+    EXPECT_EQ(gameGot(a, {"BTN_TR"}), std::vector<std::string>{});
+    a.key(a.buttons, BTN_TR, 1, 1500);
+    a.key(a.buttons, BTN_TR, 0, 1600);
+    EXPECT_EQ(gameGot(a, {"BTN_TR"}), (std::vector<std::string>{"BTN_TR 1", "BTN_TR 0"}));
 }
 
 // ---- Back held 3 s (nano/NanoBackHold.h; ThimsyBackHold on Android, DECISIONS.md CU-W40-C4-2) ----

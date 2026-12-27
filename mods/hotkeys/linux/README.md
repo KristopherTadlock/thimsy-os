@@ -33,9 +33,15 @@ an Android emulator's and is not installed on Linux.
   `menu` action, here or in the shared profile. Linux only: a shared profile
   never has it, so Android's Quick Menu is unchanged.
 - `no_menu`: `{definition: why}`, for a program with no menu of its own to open
-  (Mupen64Plus). Every definition has `menu_row` or a reason here, which
-  `linux/tests/test_hotkey_profiles.py` checks (CU-ARCD-PAD-MENUS-2); it is not in
-  the image's profiles.
+  (Mupen64Plus). Not in the image's profiles.
+- `menu_elsewhere`: `{definition: how}`, for a program with a menu that the
+  handheld's buttons open without Nano: the Quick Menu has no row for it.
+  RetroArch's opens with its own L1 + R1 + Start + Select, over a game and in
+  RetroArch started from Applications (docs/linux/DECISIONS.md CU-ARCD-RA-MENU).
+  Not in the image's profiles.
+
+Every definition has `menu_row` or a line in `no_menu` or `menu_elsewhere`, which
+`linux/tests/test_hotkey_profiles.py` checks (CU-ARCD-PAD-MENUS-2).
 
 A Linux rule may carry `"always"` (applied with Universal Hotkeys off too) or
 `"requires"` only when it is set once (`"mode": "once"` or `"onceIfDefault"`,

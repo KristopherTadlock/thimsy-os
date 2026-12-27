@@ -163,7 +163,8 @@ struct Options {
     std::string inputDir = thimsy::padd::kInputDir;
     std::string shippedAutoconfigDir = kShippedAutoconfigDir;
     // What the image has for RetroArch's system folder: <core>/ holds that core's files (C-BIOS for
-    // bluemsx, linux/package/cbios), copied where they are missing (copySystemFiles).
+    // bluemsx, linux/package/cbios), copied where they are missing (copySystemFiles); every core's when
+    // RetroArch starts in its own menu, with no core named.
     std::string shippedSystemDir = "/usr/share/thimsy/retroarch-system";
     // The emulator definitions; nullptr: the process's own (Emulators.h emulatorDefinitions()). Must
     // outlive the launcher.

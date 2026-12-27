@@ -328,8 +328,8 @@ TEST(Replay, TheMergedPadIsPlayerOne) {
                                      "50 xbox EV_SYN SYN_REPORT 0\n",
                              &err);
     EXPECT_EQ(err, "");
-    EXPECT_NE(got.find("30 chord summon 3 player 1\n"
-                       "30 set sys.gammaos.nano.bmap_dev=\"5448:0001::Thimsy Gamepad\"\n"),
+    EXPECT_NE(got.find("40 chord summon 3 player 1\n"
+                       "40 set sys.gammaos.nano.bmap_dev=\"5448:0001::Thimsy Gamepad\"\n"),
               std::string::npos)
             << got;
     EXPECT_NE(got.find("50 pad EV_KEY BTN_TR2 1\n50 pad EV_ABS ABS_RX 32767\n50 pad EV_SYN SYN_REPORT 0\n"),

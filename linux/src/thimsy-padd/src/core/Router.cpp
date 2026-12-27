@@ -198,6 +198,8 @@ KeyHook Router::builtInHook() {
         startSelect_.keys(Chords::kBuiltIn, rest);  // published after the call (runActions)
         const std::set<uint16_t> chordKeep = chords_.keys(Chords::kBuiltIn, rest, now_, &actions_);
         keep.insert(chordKeep.begin(), chordKeep.end());
+        const std::set<uint16_t> given = chords_.takeGiven(Chords::kBuiltIn);
+        if (!given.empty()) merger_->giveBack(given);
         return keep;
     };
 }
@@ -1037,7 +1039,7 @@ void Router::applySettings(int64_t nowNs) {
     motor_ = motorLevelFrom(get);
     chords_.setConfig(chordConfigFrom([this](const std::string& k) { return host_->get(k); }, spec_.hotkey,
                                       stickClicks(), spec_.back, spec_.backFallback));
-    chords_.setGameRunning(!host_->get(pp::kStagePidKey).empty());
+    chords_.setGame(host_->get(pp::kStagePidKey));
     chords_.setMenuShown(on);
     // Mouse Mode's rows and switch. Controller Bindings turning off turns it off (gammapad's
     // setAllowed); the tile can still turn it on, and it then waits for Bindings.

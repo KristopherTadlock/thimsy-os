@@ -49,6 +49,11 @@
 //     (sys.thimsy.overlay.path unset or "none", overlay.md 4.5) the tap asks for the game's own menu
 //     instead (a Menu action: the router runs the profile's "menu"), and function + Start and the
 //     button map open nothing.
+//   Every hotkey below runs as its button is let go, once, never at the press (the owner, 2026-12-27:
+//     "hotkeys are always on key release"; hkcombo::Waits), the function button or the combo still held
+//     or let go before it. Only the holds act while held. The menu opening or closing, the game ending or
+//     changing, Universal Hotkeys turned off and the pad going drop it: nothing runs, and the button's
+//     release still stays from the game.
 //   function + Start: summon 2 (Applications); function + the Button Map Button (by position, before
 //     the swap): summon 3 with the controller. These work with Universal Hotkeys off.
 //   function + Select: the global shader on or off (a Shader action; the daemon flips
@@ -58,8 +63,8 @@
 //   function + a hotkey button (Universal Hotkeys on): its action (save_state, load_state,
 //     fast_forward, rewind), matched by the position games see (after ABXY Swap, as Android matches
 //     the keycode gammapad gives); the Disc Swap Button: disc_next, matched before the swap and ahead
-//     of the others; the Quit Game Button held 1 s: quit, or at once with Hold to Quit off, which
-//     is that button's setting alone.
+//     of the others; the Quit Game Button held 1 s: quit (that one hold acts while held), or as it is
+//     let go with Hold to Quit off, which is that button's setting alone.
 //   function held 3 s on its own (devkeys::functionHold): quit. Any other key pressed during the hold
 //     cancels it until the function button is let go; one already held when it went down does not.
 //     With no Back button (holdHome) it goes Home instead (the GoHome action below), after 2 s
@@ -76,6 +81,9 @@
 //   The hotkey combo (hkcombo::step): Start + Select by default, or L3 + R3; both still reach the
 //   game. The combo + a hotkey button runs that hotkey (the button is withheld); the combo held 3 s
 //   on its own quits. It never opens the Quick Menu over a game.
+//   Start + Select + L1 + R1 runs nothing: it is RetroArch's own menu combo. The second of L1 and R1
+//   pressed while the first is held gives the game both (takeGiven), and no hotkey runs again until
+//   Start and Select are let go. That holds for every game, whatever hotkeys L1 and R1 have.
 // Toolbox's "%s Button Opens Quick Menu" off (persist.gammaos.nano.mode_quick_settings, S-9): over a
 //   game the function button is the game's. It reaches the game and arms nothing (no tap, no hold, no
 //   hotkeys, no summons); function + Select still turns the shader, and the hotkey combo still works.
@@ -128,6 +136,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "NanoDeviceKeysRules.h"
@@ -174,7 +183,7 @@ struct ChordConfig {
     Phys rewind = Phys::L2;          // persist.gammaos.hotkeys.rewind
     Phys quitButton = Phys::kCount;  // persist.gammaos.hotkeys.quit (Quit Game Button, off by default)
     // persist.gammaos.hotkeys.quithold (Hold to Quit): the Quit Game Button must be held 1 s; off, its
-    // press quits. The 3 s holds of the function button and the combo do not read it, as on Android.
+    // release quits. The 3 s holds of the function button and the combo do not read it, as on Android.
     bool quitHold = true;
     Phys buttonMap = Phys::South;    // persist.gammaos.hotkeys.buttonmap
     // persist.gammaos.hotkeys.disc (the Disc Swap Button): by position before ABXY Swap, like the
@@ -265,6 +274,9 @@ class Chords {
     const ChordConfig& config() const { return cfg_; }
     // The stage runs (its pid is set). A change of whether a game runs forgets every chord and timer.
     void setGameRunning(bool on);
+    // The same by the stage's pid ("" for none): another stage's pid forgets every chord and timer too,
+    // even when the end of the one before was never seen.
+    void setGame(const std::string& stage);
     // A game runs: the stage's, or one with no stage (ChordConfig::gameWithoutStage).
     bool gameRunning() const { return game_; }
     // The menu is shown (intercept on). A change cancels the holds that quit, not the 10 s emergency
@@ -275,6 +287,10 @@ class Chords {
     // presses to keep from that device; the caller keeps their releases too. Runs tick() first.
     std::set<uint16_t> keys(int controller, const std::vector<KeyEdge>& edges, int64_t nowNs,
                             std::vector<ChordAction>* out);
+    // Presses kept from this controller's device until now that the game gets after all, by the device's
+    // codes (L1 + R1 + Start + Select, hkcombo::kGiveBack), once. The caller stops keeping them in the same
+    // batch, so their press goes out with the key that gave them back and their release when it comes.
+    std::set<uint16_t> takeGiven(int controller);
     // The controller went away: forgets it. Call it before the device reports its
     // releases, so they count as the pad going, not as keys let go.
     void controllerGone(int controller);
@@ -335,9 +351,17 @@ class Chords {
     Phys seenAs(uint16_t code) const;
     // The Disc Swap Button (cfg_.disc), by position before ABXY Swap.
     bool isDiscButton(uint16_t code) const;
-    bool isHotkeyButton(uint16_t code) const;
-    void runHotkey(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
-    // One key edge through hkcombo::step; returns whether to keep it from the game (a hotkey ran).
+    // The universal hotkey a button has (hkcombo::Hotkey): the Disc Swap Button before the swap and ahead
+    // of the rest, the others as games see them.
+    int hotkeyOf(uint16_t code) const;
+    // A key pressed with the function button held: its hotkey waits for its release.
+    void waitFor(int controller, uint16_t code, int hotkey);
+    // The Quit Game Button's own 1 s, from its press (Hold to Quit).
+    void startQuitHold(int controller, uint16_t code, int hotkey, int64_t now);
+    void runHotkey(int hotkey, int controller, std::vector<ChordAction>* out);
+    // The keys whose hotkeys wait run nothing when they are let go.
+    void dropWaits();
+    // One key edge through hkcombo::step; returns whether to keep it from the game (its hotkey waits).
     bool comboKey(int controller, uint16_t code, bool down, int64_t now, std::vector<ChordAction>* out);
     // A view to open; with the menu hidden and no Nano menu over the game, the tap's Menu instead.
     void summon(int which, int controller, std::vector<ChordAction>* out);
@@ -361,6 +385,7 @@ class Chords {
     ChordConfig cfg_;
     std::map<int, android::bmap::PadCodes> codes_;  // controller -> its code family (Standard unset)
     bool stage_ = false;  // the stage's pid is set
+    std::string stageId_;  // that pid (setGame)
     bool game_ = false;   // a game runs (the stage's, or one without a stage)
     bool shown_ = false;
     std::map<int, std::set<uint16_t>> held_;  // controller -> keys physically held
@@ -381,6 +406,13 @@ class Chords {
 
     android::hkcombo::ChordState combo_;  // downDev: the controller each combo button came from
     int64_t comboHoldAt_ = -1;            // the combo's hold to quit
+
+    android::hkcombo::Waits fnWaits_;  // pressed with the function button held (combo_.waits: with the combo)
+    // The presses kept from a device: (controller, gamepad.rst code) -> the device's own code. given_: those
+    // hkcombo gave back in this batch; giveBack_: by controller, for takeGiven.
+    std::map<std::pair<int, uint16_t>, uint16_t> kept_;
+    std::set<std::pair<int, uint16_t>> given_;
+    std::map<int, std::set<uint16_t>> giveBack_;
 
     // Back on its own path (the built-in pad's).
     bool backDown_ = false;   // held, and its press took Back's path

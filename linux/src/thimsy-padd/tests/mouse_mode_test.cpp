@@ -349,6 +349,27 @@ TEST(MouseMode, TheComboHeldTwoSeconds) {
     EXPECT_FALSE(m.takeToggle(7000 * kMs));
 }
 
+// Start + Select + R1 is Save State's, and with L1 RetroArch's own menu combo: no Mouse Mode for either,
+// Start pressed before or after, nor by letting Start go.
+TEST(MouseMode, StartHeldTooIsNoComboOfMouseModes) {
+    MouseMode m;
+    m.configure(twoSticks());
+    m.comboKeys({{BTN_START, true}, {BTN_SELECT, true}}, true, 0);
+    m.comboKeys({{BTN_TR, true}}, true, 100 * kMs);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    EXPECT_FALSE(m.takeToggle(5000 * kMs));
+    m.comboKeys({{BTN_START, false}}, true, 5100 * kMs);
+    EXPECT_FALSE(m.takeToggle(9000 * kMs));
+    m.comboKeys({{BTN_TR, false}}, true, 9100 * kMs);
+    m.comboKeys({{BTN_TR, true}}, true, 9200 * kMs);
+    EXPECT_EQ(m.nextDeadlineNs(), 11200 * kMs);
+    m.comboKeys({{BTN_START, true}}, true, 10000 * kMs);
+    EXPECT_FALSE(m.takeToggle(20000 * kMs));
+    m.keysGone({BTN_START, BTN_TR});
+    m.comboKeys({{BTN_TR, true}}, true, 21000 * kMs);
+    EXPECT_TRUE(m.takeToggle(23000 * kMs));
+}
+
 // Another button's press or release neither starts the hold again nor ends it.
 TEST(MouseMode, OtherButtonsLeaveTheComboAlone) {
     MouseMode m;

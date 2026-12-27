@@ -345,24 +345,28 @@ TEST(ButtonMapRetroArch, LinkedAutoconfigFolderIsNotUsed) {
     for (const auto& n : rr.notes) EXPECT_EQ(std::string::npos, n.find("Pad profile")) << n;
 }
 
-// While the hotkey combo is L3 + R3, Nano moves RetroArch's own menu combo to Hold Start (7), which
-// the map shows as such (hotkey_combo_plan.md D6).
-TEST(ButtonMapRetroArch, HoldStartMenuCombo) {
-    nanotest::TempDir t("bmaphold");
-    const std::string r = realDir(t);
-    copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
-    const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
-    std::string cfg = slurp(path);
-    const std::string shipped = "input_menu_toggle_gamepad_combo = \"2\"";
-    const size_t at = cfg.find(shipped);
-    ASSERT_NE(std::string::npos, at);
-    cfg.replace(at, shipped.size(), "input_menu_toggle_gamepad_combo = \"7\"");
-    writeFile(path, cfg);
-    ReaderEnv e;
-    e.root = r;
-    e.dev = cubeDev();
-    auto h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
-    EXPECT_EQ("Hold Start", h["RetroArch menu"]);
+// What the map shows for RetroArch's menu besides the shipped L3 + R3: Linux's default, L1 + R1 + Start +
+// Select (3); and Hold Start (7), where Nano moves L3 + R3 while the hotkey combo is L3 + R3 too
+// (hotkey_combo_plan.md D6). None (0) has no line.
+TEST(ButtonMapRetroArch, MenuCombos) {
+    for (const auto& [value, want] : std::vector<std::pair<std::string, std::string>>{
+             {"3", "L1 + R1 + Start + Select"}, {"7", "Hold Start"}, {"0", ""}}) {
+        nanotest::TempDir t("bmapmenu");
+        const std::string r = realDir(t);
+        copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
+        const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
+        std::string cfg = slurp(path);
+        const std::string shipped = "input_menu_toggle_gamepad_combo = \"2\"";
+        const size_t at = cfg.find(shipped);
+        ASSERT_NE(std::string::npos, at);
+        cfg.replace(at, shipped.size(), "input_menu_toggle_gamepad_combo = \"" + value + "\"");
+        writeFile(path, cfg);
+        ReaderEnv e;
+        e.root = r;
+        e.dev = cubeDev();
+        auto h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
+        EXPECT_EQ(want, h["RetroArch menu"]) << value;
+    }
 }
 
 // RetroArch's folder moved to the card: launches pass the card's retroarch.cfg, so the map reads it

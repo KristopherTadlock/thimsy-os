@@ -69,7 +69,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] The importer copies ROCKNIX's swapped A and B for every other `gpio-keys` device; on the RG ARC-D that was wrong (CU-ARCD-2). Check the printed buttons on the first device of each family.
 - [ ] `rockchip-drm ... POST_BUF_EMPTY irq err at vp1` comes at starts of programs on the RG ARC-D: find out whether it shows as a flicker, and which mode set causes it.
 
-- [ ] CU-APP-ICONS: On the ARC-D: all six icons in Applications in XMB, Minima and ES-DE (theme and its own menu), Function+Start over a game, Pinned Apps, Launch Target and the Control Center grid; edges clean at small sizes.
+- [ ] CU-APP-ICONS: On the ARC-D: all seven icons (RetroArch's is new) in Applications in XMB, Minima and ES-DE (theme and its own menu), Function+Start over a game, Pinned Apps, Launch Target and the Control Center grid; edges clean at small sizes.
 - [ ] CU-APP-ICONS: On the ARC-D: a user definition without an icon shows the placeholder, and one with icon.png in its own folder shows it.
 - [ ] CU-APP-ICONS: Owner decision: icons on Android's ES-DE Applications page too, or text only on both.
 - [ ] CU-HELP-ROW, RG ARC-D 640x480, minui-menu-es-de: game list shows OPTIONS MENU left and SELECT VIEW MEDIA FAVORITES right; system view shows SEARCH once; the options menu's bar is whole; tapping each prompt does what it says.
@@ -161,7 +161,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] SeedlessDS: C pressed while F is held may count as C alone and turn the pointer on. Not checked.
 
 ### Menus with the controller alone (CU-ARCD-PAD-MENUS): written and host-tested, on no device
-- [ ] The device checks on the ARC-D (ScummVM's D-pad pointer, the six menu rows, Mouse Mode, PPSSPP's L and R, a mouse and keyboard plugged in during a game, a PortMaster port).
+- [ ] The device checks on the ARC-D (ScummVM's D-pad pointer, the five menu rows, Mouse Mode, PPSSPP's L and R, a mouse and keyboard plugged in during a game, a PortMaster port).
 - [ ] Run the session's sleep and power end-to-end classes and launch_e2e.py after a WSL restart or in CI; here sync() hangs.
 - [ ] A visible mouse cursor for SDL programs on RK3566, which has no cursor plane (audit step 8).
 - [ ] Scrolling in Mouse Mode on a device without sticks (audit step 7).
@@ -182,6 +182,28 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Joey64 0.2.18-linux2 on the ARC-D: Compare the time of "game: first picture ... ms after the start" with the 10.6 s of today; it should not be longer.
 - [ ] Joey64 on the ARC-D: a touch lands on the row under the finger, in the library and in the pause menu.
 - [ ] Joey64: a close in the first 4 s, while the menu layer is built, still waits for it.
+
+### RetroArch's own menu and hotkeys on release (CU-ARCD-RA-MENU): written and host-tested, on no device
+- [ ] **Owner decision (Android):** make L1 + R1 + Start + Select RetroArch's menu combo there too? It works only if RetroArch's own Select hotkeys go (Select + L2 load, + R2 save, + R1 fast forward, + the right face button rewind), in new and existing configs (CU-ARCD-RA-MENU-3). If yes, in one step: `input_enable_hotkey_btn` and those four pad binds cleared where they still have the shipped values (or the trigger axes `NanoTriggerPins` moved them to) and the combo set to 3, in `mods/10-update-emulators.sh` and by a once-only rule. Two faults of the first draft of that rule to avoid, both with RetroArch's folder on a microSD card: with the card out at the first run, the marker `ra_combo_moved` was cleared while the card's config still had Nano's 7; and a config moved to a card, or a card in another device, got the 3 again over the user's own pick (the once-only record is kept by path).
+- [ ] Linux: in a RetroArch game L1 + R1 + Start + Select opens and closes RetroArch's menu, in any order of pressing. No state is saved or loaded, the game does not quit, and no button stays pressed in the game afterwards. The same with L2 or R2 caught on the way.
+- [ ] Android and Linux: the same four buttons in PPSSPP and in a DS game run no hotkey. Android, RetroArch: they run no Thimsy hotkey; L3 + R3 still opens its menu.
+- [ ] Android and Linux: Start + Select + R1 saves and + L1 loads as the shoulder button is let go, once, also when Start and Select are let go first. Function + R1, L1, R2, L2 the same.
+- [ ] Android and Linux: function + Start, + Select and + the Button Map Button act on the release, over a game and in Nano's menus; the function button's lone tap, its hold and Start + Select held 3 s are as before.
+- [ ] Android and Linux: Quit Game Button set, Hold to Quit on: quits after 1 s held; off: quits as it is let go.
+- [ ] Android, Dual Screen: function + the Switch Screen Button acts on the release.
+- [ ] Android: with Hotkey Combo L3 + R3 RetroArch's menu still moves to Hold Start, and back (that step now runs after the profiles' rules).
+- [ ] Linux: update over an install whose retroarch.cfg has "0" or "2": it has "3", and `menu_swap_ok_cancel_buttons` "false", at the next home start with RetroArch closed. Then None, picked in RetroArch, stays over a restart.
+- [ ] Linux: the button map over a RetroArch game shows "L1 + R1 + Start + Select" for RetroArch's menu.
+- [ ] ARC-D: Applications lists RetroArch once, with its icon. It opens RetroArch's own menu, upright, with the D-pad working; the printed A confirms and the printed B goes back, with ABXY Swap on they change places, and an external controller's right button confirms.
+- [ ] ARC-D: Load Content > Start Directory shows the ROMs folder; load a game from there and play it, and an MSX cartridge with blueMSX.
+- [ ] ARC-D: the Quick Menu over RetroArch's menu opens and closes, has no RetroArch Menu row, and Button Map opens. The other five emulators still have their row.
+- [ ] ARC-D: leave by Quit RetroArch, by Close App and by the function button's hold: each returns to Nano with no "did not start" message. Sleep and wake in RetroArch's menu, then turn the device off from it: nothing resumes at the next start.
+- [ ] H700, RK3326, S922X with a turned panel: RetroArch's menu, now an entry in Applications, lies on its side (CU-TURN-5). Settle it before those images ship.
+- [ ] Cube (Android): RetroArch is in Applications as before and opens its menu; the Quick Menu has no new row.
+- [ ] Android: does the printed A confirm in RetroArch's menu? A device's copied settings have `menu_swap_ok_cancel_buttons = "true"`, which makes it the bottom button. Decide whether to set it there as on Linux (CU-ARCD-RA-MENU-5).
+- [ ] Android: gammapad's Mouse Mode hold, Select + R1 for 2 s, still counts with Start held; Linux's does not. Decide and match.
+- [ ] If RetroArch opened from Applications fails to start, Nano says "The game did not start" (`launchIsGame` counts every RetroArch start as a game, on Android too).
+- [ ] The button map over RetroArch's own menu with nothing loaded shows the last played game's console, on both builds.
 
 - [ ] CU-NANO-HEAP: The cause of the RG ARC-D heap crash is still open. On a development image, repeat in one Nano process (ES-DE mode, minui-menu-es-de): 20 minutes idle in the Nintendo DS list; N64, Select, "Scrape This Game" on a game that gets a new name, B, B; Y, right, B on it; Start, N64 Settings, "Scrape This System", B; B, B, B, Nintendo DS, A, A on a game during the scrape. Run heapchk.py once a second beside it; at the same BROKEN line twice in a row, `kill -SEGV` Nano's pid as root.
 - [ ] CU-NANO-HEAP: Read /storage/.nano-core/core.* with an aarch64 gdb and that image's own binaries: the arena, the free chunk next to the bad bin, all thread stacks. Delete the file afterwards (it can hold passwords).

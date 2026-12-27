@@ -1144,6 +1144,30 @@ TEST(LauncherPlan, AnApplicationsStartTakesTheAppEntry) {
     EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/ppsspp", "--fullscreen", rom}));
 }
 
+// CU-ARCD-RA-MENU: RetroArch from Applications. It has no "app" entry: its own one starts without the core
+// and the game, so RetroArch opens its menu, closed as every RetroArch is and with a game's BIOS folder.
+TEST(LauncherPlan, RetroArchFromApplicationsOpensItsMenu) {
+    const std::vector<emudefs::Definition> defs = {parseDef(retroarchDef("")), parseDef(ppssppDef())};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("com.retroarch.aarch64", ""), defs,
+                                             context("/storage/9602-C755"), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/retroarch", "--config",
+                                                   "/storage/.config/retroarch/retroarch.cfg", "--appendconfig",
+                                                   "/run/thimsy/ra-append.cfg"}));
+    EXPECT_EQ(plan.definition, "retroarch");
+    EXPECT_EQ(plan.kind, "retroarch");
+    EXPECT_EQ(plan.package, "com.retroarch.aarch64");
+    EXPECT_EQ(plan.hook, "linked");
+    EXPECT_EQ(plan.close, "retroarch");
+    EXPECT_TRUE(plan.retroarch);
+    EXPECT_EQ(plan.core, "");
+    EXPECT_EQ(plan.corePath, "");
+    EXPECT_EQ(plan.rom, "");
+    EXPECT_EQ(plan.systemDirectory, "/storage/9602-C755/emulator_config/retroarch/system");
+}
+
 // ScummVM's {file.content}: the game's ID on its file's first line (nanolaunch::readLaunchFileId).
 TEST(LauncherPlan, ScummvmTakesTheGamesId) {
     compat_test::ScratchDir d;
@@ -2226,6 +2250,25 @@ TEST_F(LauncherTest, ACoresSystemFilesArePutInItsFolderAtItsLaunch) {
     ASSERT_TRUE(launchNow(*l, r, &err)) << err;
     ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
     EXPECT_EQ(compat_test::readFile(copied), "shipped");
+}
+
+// CU-ARCD-RA-MENU: RetroArch started from Applications names no core, and its menu can load any.
+TEST_F(LauncherTest, EveryCoresSystemFilesAreThereForRetroArchsOwnMenu) {
+    script("exit 0\n");
+    for (const char* n : {"shipped-system", "shipped-system/bluemsx", "shipped-system/bluemsx/Machines",
+                          "shipped-system/other", "system"})
+        ASSERT_EQ(mkdir((dir_ / n).c_str(), 0755), 0);
+    putFile(dir_ / "shipped-system/bluemsx/Machines/config.ini", "shipped");
+    putFile(dir_ / "shipped-system/other/bios.bin", "shipped too");
+    putFile(dir_ / "shipped-system/README", "no core's");
+    putFile(dir_ / "system/bios.bin", "mine");
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    ASSERT_TRUE(launchNow(*l, packageRequest("com.retroarch.aarch64", ""), &err)) << err;
+    ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    EXPECT_EQ(compat_test::readFile(dir_ / "system/Machines/config.ini"), "shipped");
+    EXPECT_EQ(compat_test::readFile(dir_ / "system/bios.bin"), "mine");
+    EXPECT_NE(access((dir_ / "system/README").c_str(), F_OK), 0);
 }
 
 // launch.json as linux/docs/session.md "Launches" reads it.

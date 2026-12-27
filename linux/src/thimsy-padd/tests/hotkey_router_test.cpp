@@ -689,6 +689,7 @@ TEST(HotkeyRouter, AnActionAskedAsTheMenuClosesWaitsForTheThaw) {
 
 // Each emulator's own menu as mods/hotkeys/linux/<id>.json gives it (CU-ARCD-PAD-MENUS-2; that the image
 // ships these is linux/tests/test_hotkey_profiles.py's): what the row sends, once the game has thawed.
+// RetroArch has no row (CU-ARCD-RA-MENU); its action is the function tap's while no Nano menu reaches the game.
 TEST(HotkeyRouter, EveryEmulatorsMenuActionReachesIt) {
     const struct {
         const char* id;

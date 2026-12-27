@@ -17,6 +17,7 @@
 
 #include <utils/Log.h>
 
+#include "NanoHotkeyCombo.h"
 #include "NanoOwnedFiles.h"
 
 namespace android {
@@ -447,7 +448,7 @@ static bool namesPadByIds(const std::string& v) {
 }
 
 // The decision for one key of a "onceIfDefault" rule (player bindings,
-// padmerge56 section 15): recorded either way, written only where the key
+// padmerge56 section 15, and RetroArch's menu combo): recorded either way, written only where the key
 // is missing, empty, or still one of the rule's listed defaults for it, so
 // a value the user set is never replaced and a recorded key is never
 // written again. False to leave it (recorded before, no sidecar, or the
@@ -475,7 +476,8 @@ static bool onceIfDefaultValue(const RuleState& st, const std::set<std::string>&
             const std::string dv = valueText(d);
             // XML values are compared as they sit in the file (escaped) and
             // as the rule lists them (raw): either spelling is the default.
-            if (cur == dv || cur == xmlEscape(dv) || (dv == kPadIdsDefault && namesPadByIds(cur))) {
+            if (cur == dv || cur == xmlEscape(dv) || (dv == kPadIdsDefault && namesPadByIds(cur)) ||
+                (dv == kRaMovedDefault && st.raComboMoved && cur == hkcombo::kRaComboMoved)) {
                 *out = want;
                 return true;
             }
@@ -614,10 +616,11 @@ bool validRule(const njson::Value& rule) {
 // and record nothing (ProvisionState::controllerEnable).
 bool playerRule(const njson::Value& rule) {
     const std::string format = rule.getString("format", "ini");
+    const njson::Value* values = rule.find("values");
+    if (values && values->isObject() && values->find(hkcombo::kRaComboKey)) return false;
     if (rule.getString("mode", "add") == "onceIfDefault" || format == "ini_section" ||
         format == "json_players" || format == "json_slots")
         return true;
-    const njson::Value* values = rule.find("values");
     return format == "xml_prefs" && values && values->isObject() &&
            (values->find("pref_player1_inputdevice") != nullptr || values->find("playerMap") != nullptr);
 }

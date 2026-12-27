@@ -34,6 +34,8 @@ What the owner gets:
 - In Nano's menus Start + Select still opens the Quick Menu whatever the setting, and the chosen combo opens it too.
 - With L3 + R3 chosen, RetroArch's own menu moves off L3 + R3 (where RetroArch ships it) to holding Start, so a hotkey chord doesn't also open RetroArch's menu (D6).
 
+> **Since 2026-12-27 (owner):** every hotkey runs when its button is let go, not at its press; L1 + R1 + Start + Select together run no hotkey; and on Linux those four are RetroArch's menu combo by default (3), set once in existing configs, so D6's move there concerns only an L3 + R3 the user picks in RetroArch. Android's RetroArch keeps L3 + R3 and D6 as below, because Select is its hotkey button (section 1.3; docs/linux/DECISIONS.md CU-ARCD-RA-MENU-3). The text below is the plan as it was written; HOTKEYS.md describes what is built.
+
 | Decision | Recommended | Alternative |
 |---|---|---|
 | D1. Which combos to offer | **Start + Select, L3 + R3, Off.** Each pair has its own clashes (§3) and needs its own device checks. The stored value is two key names (`BUTTON_THUMBL+BUTTON_THUMBR`), and the code handles any pair from {Start, Select, L3, R3}, so more pairs later are menu entries plus checks. **Asked first (Q1)**, before phase 1. | (b) Any two of Start, Select, L3, R3 (six pairs plus Off). Same code; adds the §3.1 checks for the mixed pairs. (c) Press-to-capture any two buttons: not recommended (§3.2). |
@@ -433,8 +435,8 @@ With `adb logcat -s GammaHotkeys WindowManager GammaOSNano DrasticNano` running:
    - L3 + R3 held 3 s quits; a key during the hold cancels; release before 3 s does nothing.
    - L3 held, R3 clicked a second later, then R1: no save (D10).
    - Start + Select + R1 now does not save, and Start + Select held 3 s does not quit.
-   - RetroArch's menu does not open on L3 + R3, and opens on holding Start (D6); `retroarch.cfg` shows `input_menu_toggle_gamepad_combo = "7"`. Back to Start + Select in Settings, or Universal Hotkeys Off, puts back `"2"`.
-   - The first RetroArch launch right after choosing L3 + R3 already has `"7"`.
+   - RetroArch's menu does not open on L3 + R3 (on Linux only when L3 + R3 was picked in RetroArch; its default there is L1 + R1 + Start + Select, which stays), and opens on holding Start (D6); `retroarch.cfg` shows `input_menu_toggle_gamepad_combo = "7"`. Back to Start + Select in Settings, or Universal Hotkeys Off, puts back `"2"`.
+   - The first RetroArch launch right after choosing L3 + R3 already has `"7"` (from a `"2"`).
    - With L3 + R3 on, Move Emulator Files to microSD (RetroArch's folder to the card), then back to Start + Select: the card's `retroarch.cfg` and the default one both show `"2"`.
 4. PPSSPP, Dolphin, ARMSX2, Flycast, Azahar, Vita3K and M64Plus FZ: L3 + R3 + R1 saves. In ARMSX2 a lone L3 still reaches the game with no delay (getevent beside the game). Note what each emulator does with L3 + R3 itself.
 5. A DS game (drastic-nano): L3 + R3 + R1 saves, held 3 s exits, a D-pad hotkey works; D-pad held, then L3 + R3: no chord.

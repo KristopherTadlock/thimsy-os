@@ -478,6 +478,37 @@ TEST(ProvisionFilePlayers, JsonSlots) {
     EXPECT_EQ("off", v.find("slots")->arr[1].getString("mode"));
 }
 
+// RetroArch's menu combo (CU-ARCD-RA-MENU), Linux's rule: L1 + R1 + Start + Select (3) once, over RetroArch's
+// own values, and over a 7 only when Nano moved it there. It binds no player: Controller Enable off or on.
+TEST(ProvisionFile, RetroArchsMenuComboOnce) {
+    const std::string kKey = "input_menu_toggle_gamepad_combo";
+    const njson::Value r = rule(R"({"format": "retroarch_cfg", "mode": "onceIfDefault", "always": true,
+        "defaults": {")" + kKey + R"(": ["0", "2", ")" + prov::kRaMovedDefault + R"("]}, "values": {")" + kKey + R"(": "3"}})");
+    const struct {
+        const char* before;
+        bool moved;
+        const char* after;
+    } kCases[] = {{"0", false, "3"}, {"2", false, "3"}, {"2", true, "3"}, {"", false, "3"}, {"7", true, "3"},
+                  {"7", false, "7"}, {"4", false, "4"}, {"4", true, "4"}, {"3", false, "3"}, {"3", true, "3"}};
+    for (const auto& c : kCases) {
+        for (bool enable : {true, false}) {
+            nanotest::TempDir dir("provision");
+            const std::string sc = dir / "owned.json", cfg = dir / "retroarch.cfg";
+            spit(cfg, "a = \"1\"\n" + kKey + " = \"" + c.before + "\"\nz = \"2\"\n");
+            prov::RuleState st = withSidecar(sc);
+            st.raComboMoved = c.moved;
+            st.controllerEnable = enable;
+            EXPECT_TRUE(prov::provisionFile(cfg, r, st));
+            EXPECT_EQ("a = \"1\"\n" + kKey + " = \"" + c.after + "\"\nz = \"2\"\n", slurp(cfg)) << c.before << c.moved;
+            EXPECT_EQ((std::vector<std::string>{"retroarch_cfg|" + kKey}), onceKeys(sc, cfg)) << c.before << c.moved;
+            const std::string none = kKey + " = \"0\"\n";   // None, picked by the user afterwards
+            spit(cfg, none);
+            EXPECT_TRUE(prov::provisionFile(cfg, r, st));
+            EXPECT_EQ(none, slurp(cfg)) << c.before << c.moved;
+        }
+    }
+}
+
 // Controller Enable off: a player rule does and records nothing (true), so it runs once it is on.
 TEST(ProvisionFilePlayers, ControllerEnableOffWaits) {
     nanotest::TempDir dir("provision");

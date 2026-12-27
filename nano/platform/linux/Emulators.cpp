@@ -504,8 +504,11 @@ std::string iconFile(const emudefs::Definition& def, const std::string& root) {
 std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<emudefs::Definition>& defs,
                                                  const emudefs::DeviceFacts& facts, const std::string& root) {
     std::vector<nanoplat::ListedApp> out;
+    // RetroArch starts in its own menu when no game is named (CU-ARCD-RA-MENU), and is there once: the
+    // definitions of single cores (bsnes, gpsp, SwanStation) start the same program.
+    const emudefs::Definition* retroarch = emudefs::libretroFrontend(defs);
     for (const emudefs::Definition& def : defs) {
-        const bool listed = def.kind == emudefs::Kind::App ||
+        const bool listed = def.kind == emudefs::Kind::App || &def == retroarch ||
                             (def.kind == emudefs::Kind::Standalone && startsWithoutContent(def));
         if (!listed || !runnableHere(def, facts, root)) continue;
         out.push_back({def.packages.empty() ? "emu:" + def.id : def.packages[0], def.name.empty() ? def.id : def.name,
