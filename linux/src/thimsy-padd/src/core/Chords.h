@@ -7,7 +7,7 @@
 //
 // The rules are Nano's own, shared with Android (OA-73), not copied here:
 //   - the function button's tap and hold: nano/NanoDeviceKeysRules.h (devkeys::functionRelease,
-//     functionHold, kFunctionHoldMs, kRecoveryHoldMs), as Nano and
+//     functionHold, functionHoldMs, kRecoveryHoldMs), as Nano and
 //     ThimsyDeviceKeys.java decide them;
 //   - the hotkey combo: nano/NanoHotkeyCombo.h (hkcombo::resolve, boolValue, step, kHoldMs and
 //     kWindowMs), as Nano and PhoneWindowManager run it;
@@ -44,8 +44,8 @@
 // (pad.hotkey.back) doubles as it.
 //
 // Menu hidden (a game in front):
-//   function tapped (devkeys::functionRelease: let go within 3 s, 10 s with Universal Hotkeys off,
-//     no key between): summon 1. With no Nano menu over this game (sys.thimsy.overlay.path unset or
+//   function tapped (devkeys::functionRelease: let go within 3 s, 2 s with holdHome, 10 s with neither
+//     holdHome nor Universal Hotkeys, no key between): summon 1. With no Nano menu over this game (sys.thimsy.overlay.path unset or
 //     "none", overlay.md 4.5) the tap asks for the game's own menu instead (a Menu action, which the
 //     daemon writes as a request), and function + Start and the button map open nothing.
 //   function + Start: summon 2 (Applications); function + the Button Map Button (by position, before
@@ -59,8 +59,8 @@
 //     the keycode gammapad gives); the Quit Game Button held 1 s: quit.
 //   function held 3 s on its own (devkeys::functionHold, with Hold to Quit on): quit. Any other key
 //     during the hold cancels it until the function button is let go.
-//     With no Back button (holdHome) it goes Home instead (the GoHome action below), whatever Universal
-//     Hotkeys and Hold to Quit say.
+//     With no Back button (holdHome) it goes Home instead (the GoHome action below), after 2 s
+//     (devkeys::functionHoldMs), whatever Universal Hotkeys and Hold to Quit say.
 //   function held 10 s with no hold to quit (Universal Hotkeys or Hold to Quit off, or holdHome): the
 //     emergency.
 //   Every key pressed while the function button is held, and the function button itself, is kept
@@ -92,7 +92,7 @@
 //   it, as does the function button held when Back went down (a chord, not where Back is that
 //   button). Its release then sends nothing. The 10 s emergency stays the last resort.
 // Menu shown (intercept on):
-//   function tapped: summon 1 (the overlay closes); held 3 s with holdHome: Home, every menu closed;
+//   function tapped: summon 1 (the overlay closes); held 2 s with holdHome: Home, every menu closed;
 //   held 10 s: the emergency; no hold to quit and no hotkeys: a key pressed with the function button
 //   goes to the menu as a normal press, except Select (the shader). The function button never reaches the menu itself. With the Toolbox switch
 //   off the tap closes nothing, as Nano's own menu does not arm the button then.
@@ -108,7 +108,8 @@
 // a game with the menu hidden and a Nano menu over it, from the press until a chord, the menu
 // opening, the hold to quit or the emergency ends it. thimsy-rescue reads it for PLAN D5's
 // take-over (the button held 2 s with no summon answered), which on Android nano-rescue times
-// from evdev itself; on Linux padd owns the button, so padd publishes the hold.
+// from evdev itself; on Linux padd owns the button, so padd publishes the hold. With holdHome the same
+// 2 s go Home, which closes the game, so there the take-over is left to a tap that nothing answers.
 #pragma once
 
 #include <linux/input.h>
@@ -179,9 +180,11 @@ struct ChordConfig {
     // it (-1: none); pad.hotkey.fallback "back": it doubles as the function button.
     int back = -1;
     bool backFallback = false;
-    // A function button and no Back button (devkeys::functionIsHome): held 3 s it goes Home, and it is
+    // A function button and no Back button (devkeys::functionIsHome): held it goes Home, and it is
     // never the game's.
     bool holdHome = false;
+    // How long the function button's hold is (devkeys::functionHoldMs): 3 s, or 2 s with holdHome.
+    long functionHoldMs = android::devkeys::kFunctionHoldMs;
     // A game runs with no stage: sys.thimsy.game.pid is set (C-7a). The stage's pid comes through
     // Chords::setGameRunning; either one makes padd act.
     bool gameWithoutStage = false;
@@ -357,7 +360,7 @@ class Chords {
     bool fnSystem_ = true;    // Toolbox's switch when it was armed: off, its tap opens nothing
     int64_t fnDownAt_ = 0;
     int fnController_ = 0;
-    int64_t holdAt_ = -1;       // the 3 s hold to quit, or Home with holdHome
+    int64_t holdAt_ = -1;       // the 3 s hold to quit, or the 2 s one Home with holdHome
     int64_t emergencyAt_ = -1;  // the 10 s emergency
     int64_t quitButtonAt_ = -1; // the Quit Game Button's 1 s
     int quitButtonController_ = 0;

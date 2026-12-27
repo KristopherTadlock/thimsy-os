@@ -902,8 +902,23 @@ class BootCmdTest(unittest.TestCase):
         self.assertTrue(cfg["bootargs"].startswith(self.fam["bootargs"] + " "))
         args = cfg["bootargs"].split()
         self.assertGreater(args.index("loglevel=7"), args.index("loglevel=3"))
-        # The serial port last, so /dev/console and the login stay there.
-        self.assertEqual([a for a in args if a.startswith("console=")], ["console=tty0", "console=ttyS2,1500000n8"])
+        # A panic is found on the serial port and, after the warm restart, in RAM.
+        self.assertIn("panic=30", args)
+        self.assertIn("ramoops.mem_name=oops", args)
+        self.assertIn("ramoops.console_size=0x80000", args)
+
+    def test_the_kernel_never_writes_on_the_panel(self) -> None:
+        # The RG ARC-D's second run: the kernel's text showed for a moment between Nano and each game, as
+        # the panel goes back to the text screen (tty0) when the last program on it ends. A console= other
+        # than tty0 keeps the kernel off it, on a release card and a test card alike.
+        sh = (LINUX / "board/rk3566/post-image.d/25-boot-img.sh").read_text(encoding="utf-8")
+        dev = re.findall(r'(?m)^DEV_BOOTARGS="(.*)"$', sh)[0]
+        for family in fit.FAMILIES:
+            for append in (None, dev):
+                args = fit.resolve(family, "x", "x.dtb", None, append)["bootargs"].split()
+                with self.subTest(family=family, dev=append is not None):
+                    self.assertEqual([a for a in args if a.startswith("console=")], ["console=ttyS2,1500000n8"])
+                    self.assertIn("vt.global_cursor_default=0", args)
 
     def test_lines_join_into_one_bootcmd(self) -> None:
         for line in self.lines:

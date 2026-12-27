@@ -7,7 +7,9 @@
 #                   Bluetooth output's forwarder) (need alsa-lib's headers: pkg-config alsa)
 #   make check      the core tests (no alsa-lib needed: tests/core_test.c, tests/btaudio_test.c),
 #                   and, when alsa-lib's headers are there, the plugin against alsa-lib's null PCM
-#                   (tests/ioplug_test.c), all with AddressSanitizer and UBSan
+#                   (tests/ioplug_test.c) and under the image's own "default" (tests/chain_test.c;
+#                   EQ_PLUGIN=<thimsy-eq's library> for the EQ itself), and over a card that underruns
+#                   when told to (tests/underrun_test.c), all with AddressSanitizer and UBSan
 #   make clean
 #
 # Builds out of tree (O, default ~/.cache/thimsy/libthimsy-audioroute), behind the same memory guard
@@ -37,10 +39,15 @@ ALSA_CFLAGS = $(shell $(PKG_CONFIG) --cflags alsa)
 ALSA_LIBS = $(shell $(PKG_CONFIG) --libs alsa)
 PLUGIN := libasound_module_pcm_thimsy_route.so
 BTAUDIO := thimsy-btaudio
+# tests/chain_test.c: the image's ALSA configuration, and the EQ in it (a stand-in unless given).
+CONF_D ?= $(abspath $(SRC)/../../board/common/rootfs-overlay/etc/alsa/conf.d)
+EQ_PLUGIN ?= $(O)/test/stub_eq.so
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
-TEST_RUN = $(RUN) timeout $(TEST_TIMEOUT)
+# setarch -R: GCC 9's ASan hangs at random on WSL2's kernel with address space randomisation on
+# (libthimsy/Makefile).
+TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
 .PHONY: all check clean guard
@@ -87,11 +94,32 @@ $(O)/test/ioplug_test: $(SRC)/tests/ioplug_test.c | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) $< $(ALSA_LIBS) -o $@
 
+$(O)/test/chain_test: $(SRC)/tests/chain_test.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) $< $(ALSA_LIBS) -o $@
+
+$(O)/test/underrun_test: $(SRC)/tests/underrun_test.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) $< $(ALSA_LIBS) -ldl -o $@
+
+$(O)/test/stub_card.so: $(SRC)/tests/stub_card.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) -shared $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) $< $(ALSA_LIBS) -o $@
+
+$(O)/test/stub_eq.so: $(SRC)/tests/stub_eq.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) -shared $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) $< $(ALSA_LIBS) -o $@
+
 ifeq ($(HAVE_ALSA),yes)
-check: guard $(O)/test/core_test $(O)/test/btaudio_test $(O)/test/ioplug_test $(O)/asan/$(PLUGIN) $(O)/rel/$(BTAUDIO)
+check: guard $(O)/test/core_test $(O)/test/btaudio_test $(O)/test/ioplug_test $(O)/test/chain_test $(EQ_PLUGIN) \
+		$(O)/test/underrun_test $(O)/test/stub_card.so $(O)/asan/$(PLUGIN) $(O)/rel/$(BTAUDIO)
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/btaudio_test
 	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) $(TEST_RUN) $(O)/test/ioplug_test
+	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) THIMSY_EQ_PLUGIN=$(EQ_PLUGIN) THIMSY_CONF_D=$(CONF_D) \
+		$(TEST_RUN) $(O)/test/chain_test
+	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) THIMSY_STUB_CARD=$(O)/test/stub_card.so \
+		$(TEST_RUN) $(O)/test/underrun_test
 else
 check: guard $(O)/test/core_test $(O)/test/btaudio_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test

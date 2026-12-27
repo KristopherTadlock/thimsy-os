@@ -47,6 +47,7 @@ ChordConfig chordConfigFrom(const std::function<std::string(const std::string&)>
     c.bindings = hkcombo::boolValue(prop(pp::kBindingsKey), true);
     c.swap = hkcombo::boolValue(prop(pp::kSwapKey), false);
     c.holdHome = hotkey >= 0 && devkeys::functionIsHome(false, back >= 0);
+    c.functionHoldMs = devkeys::functionHoldMs(!c.holdHome);
     // The switch's default is on, as Nano's row and PhoneWindowManager read it.
     c.fnToSystem = functionToSystem(c.holdHome, hkcombo::boolValue(prop(pp::kFunctionToSystemKey), true));
     c.back = back;
@@ -418,7 +419,7 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
             const devkeys::FunctionHold hold = devkeys::functionHold(cfg_.holdHome, cfg_.hotkeysEnabled);
             const bool quit = !shown_ && cfg_.quitHold && hold == devkeys::FunctionHold::Quit;
             const bool canHold = quit || hold == devkeys::FunctionHold::Home;
-            holdAt_ = canHold && !others ? now + devkeys::kFunctionHoldMs * kMs : -1;
+            holdAt_ = canHold && !others ? now + cfg_.functionHoldMs * kMs : -1;
             emergencyAt_ = quit ? -1 : now + devkeys::kRecoveryHoldMs * kMs;
             comboHoldAt_ = -1;
             // A Back that doubles as the function button, alone over a game: its 3 s guarantee runs
@@ -495,8 +496,8 @@ void Chords::release(int controller, uint16_t code, int64_t now, std::vector<Cho
     // The last function button let go: devkeys::functionRelease decides.
     if (acting() && armed_ && fnSystem_) {
         const long heldMs = static_cast<long>((now - fnDownAt_) / kMs);
-        if (devkeys::functionRelease(cfg_.holdHome, cfg_.hotkeysEnabled, chordUsed_, heldMs) ==
-            devkeys::FunctionRelease::QuickMenu) {
+        if (devkeys::functionRelease(cfg_.holdHome, cfg_.hotkeysEnabled, chordUsed_, heldMs,
+                                     cfg_.functionHoldMs) == devkeys::FunctionRelease::QuickMenu) {
             if (!shown_ && isBack(controller, code) && backRelease(true, false, heldMs) == BackRelease::Back) {
                 // A Back that doubles as the function button, tapped on its own: Back, as the game
                 // would have had it.

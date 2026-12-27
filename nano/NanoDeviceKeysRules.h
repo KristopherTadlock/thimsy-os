@@ -11,7 +11,7 @@ namespace android {
 namespace devkeys {
 
 // The hold on its own that quits (or goes Home where the key is Android's HOME); a press let go
-// sooner opens the Quick Menu.
+// sooner opens the Quick Menu. functionHoldMs, below, is this device's.
 constexpr long kFunctionHoldMs = 3000;
 // The recovery hold: the function button (or Back) held this long always gives the pad back.
 constexpr long kRecoveryHoldMs = 10000;
@@ -21,18 +21,25 @@ constexpr long kRecoveryHoldMs = 10000;
 // device declares, never its name. It is the `home` of the rules below.
 inline bool functionIsHome(bool androidHome, bool hasBack) { return androidHome || !hasBack; }
 
+// How long the function button is held on its own on this device: 2 s with no Back button, where it is
+// the one way Home (the owner, 2026-12-26, after the RG ARC-D's second run); 3 s with one, as Back's
+// own hold. Every Android device has a Back button, so ThimsyDeviceKeys.java knows only the 3 s.
+constexpr long kLoneFunctionHoldMs = 2000;
+inline long functionHoldMs(bool hasBack) { return hasBack ? kFunctionHoldMs : kLoneFunctionHoldMs; }
+
 // What the function button does when let go after heldMs (used: another key went down while it
-// was held), over an app or a native game. A press shorter than the 3 s hold opens the Quick Menu,
-// and with Universal Hotkeys off, where a non-HOME key has no hold, anything short of the 10 s
-// recovery hold does. ThimsyDeviceKeys.functionRelease is the same.
+// was held), over an app or a native game. A press shorter than the hold (holdMs: functionHoldMs)
+// opens the Quick Menu, and with Universal Hotkeys off, where a non-HOME key has no hold, anything
+// short of the 10 s recovery hold does. ThimsyDeviceKeys.functionRelease is the same, at 3 s.
 enum class FunctionRelease { Nothing, QuickMenu };
-inline FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs) {
+inline FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs,
+                                       long holdMs = kFunctionHoldMs) {
     if (used || heldMs < 0) return FunctionRelease::Nothing;
-    const long limit = home || hotkeys ? kFunctionHoldMs : kRecoveryHoldMs;
+    const long limit = home || hotkeys ? holdMs : kRecoveryHoldMs;
     return heldMs < limit ? FunctionRelease::QuickMenu : FunctionRelease::Nothing;
 }
 
-// What the function button held on its own for kFunctionHoldMs does: Home where that is the way Home
+// What the function button held on its own for functionHoldMs does: Home where that is the way Home
 // (functionIsHome), Universal Hotkeys or not, so Home is always reachable; else the hold to quit, with hotkeys on.
 // ThimsyDeviceKeys.functionHold is the same.
 enum class FunctionHold { Nothing, Quit, Home };

@@ -67,6 +67,8 @@ bool available() { return true; }
 
 bool needsComposer() { return true; }
 
+AppBehind appBehind() { return AppBehind::NotAsked; }   // the overlay lives across launches
+
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;
     *out = Created();

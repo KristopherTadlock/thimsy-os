@@ -43,17 +43,27 @@ struct Map {
     std::vector<int> modifierCodes() const;
     // A function key whose hold is the way Home (functionIsHome): Android's HOME (an "android": "HOME"
     // entry), which can't be handed to an app, or any function key where the device has no Back button.
-    // It stays the system's whatever Toolbox says: a tap opens the Quick Menu and a 3 s hold goes Home.
+    // It stays the system's whatever Toolbox says: a tap opens the Quick Menu and the hold goes Home.
     bool isHomeFunction(int linuxCode) const;
     bool hasHomeFunction() const;   // Toolbox can't give this device's function button back to apps
+    // How long that hold is: 3 s, or 2 s with no Back button.
+    long functionHoldMs() const { return devkeys::functionHoldMs(!back.empty()); }
     // The button's name in hotkey prompts ("%s + R1"): the first function key's prompt or label, or
     // Back's where Back doubles as the function button, since the chords are made with it there.
     std::string functionPrompt() const;
 };
 
 // Back's release (backRelease, BackRelease, kSharedBackTapMs, kSharedBackMenuMs), the function
-// button's tap and hold (functionRelease, functionHold, kFunctionHoldMs) and whether the button is the
+// button's tap and hold (functionRelease, functionHold, functionHoldMs) and whether the button is the
 // system's (functionToSystem) are in NanoDeviceKeysRules.h, which thimsy-padd shares on Linux.
+
+// A text that names the function button's 3 s hold, in any language (each names it with the digit, once;
+// i18n_check holds them to that), with the seconds this device holds it for.
+inline std::string withHoldSeconds(std::string text, long holdMs) {
+    const size_t at = text.find('3');
+    if (at != std::string::npos) text.replace(at, 1, std::to_string(holdMs / 1000));
+    return text;
+}
 
 // Kiosk Mode takes Start's ES-DE menu away, which leaves the Quick Menu, raised by the function
 // button, as the way to every setting. So it holds only while the button opens the Quick Menu

@@ -82,14 +82,12 @@ static std::string extsFromRegex(const std::string& rx) {
     return out;
 }
 
-void NanoMenu::loadEmuCatalog() {
-    if (!mEmuCatalog.empty()) return;
+std::vector<std::string> NanoMenu::emuCatalogFiles() {
     const char* dirs[2] = {
         "/data/system/nano_xmb/daijishou",
         "/system/etc/nano_xmb/daijishou",
     };
     std::vector<std::string> files;
-    std::string base;
     for (const char* d : dirs) {
         DIR* dp = opendir(d);
         if (!dp) continue;
@@ -102,8 +100,15 @@ void NanoMenu::loadEmuCatalog() {
             files.push_back(std::string(d) + "/" + n);
         }
         closedir(dp);
-        if (!files.empty()) { base = d; break; }
+        if (!files.empty()) break;
     }
+    return files;
+}
+
+void NanoMenu::loadEmuCatalog() {
+    if (!mEmuCatalog.empty()) return;
+    const std::vector<std::string> files = emuCatalogFiles();
+    const std::string base = files.empty() ? std::string() : files[0].substr(0, files[0].rfind('/'));
     for (const auto& f : files) {
         std::string text = readWholeFile(f, 2 * 1024 * 1024);
         if (text.empty()) continue;

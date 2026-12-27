@@ -604,6 +604,8 @@ void NanoMenu::startupPreloadStart() {
                 }
                 closedir(d);
             }
+            // The players' catalogue (loadEmuCatalog): 112 ms from the RG ARC-D's card, 27 ms once read.
+            for (auto& f : emuCatalogFiles()) files.push_back(std::move(f));
             std::vector<char> buf(64 * 1024);
             for (const auto& f : files) {
                 int fd = open(f.c_str(), O_RDONLY | O_CLOEXEC);
@@ -8146,6 +8148,13 @@ if (sRingPrimedCount >= 2) {
             ALOGI("overlay: first frame %lld ms after the raise began (suspended=%d)",
                   (long long)(uptimeMillis() - mRaiseStartMs),
                   mGameHold.holds(overlaypause::kReasonMenu) ? 1 : 0);
+            // Where that time went. What comes after it is the layer's: on Linux its "shown" line says how
+            // long the frame's GPU work and the game's hook took.
+            ALOGI("overlay: raise: menu %s; lists %lld ms, menu %lld ms, wave %lld ms, rows %lld ms, the rest and "
+                  "the first frame %lld ms",
+                  mRaiseFound, (long long)mRaiseReadMs, (long long)mRaiseMenuMs, (long long)mRaiseWaveMs,
+                  (long long)mRaiseRowsMs,
+                  (long long)(uptimeMillis() - mRaiseStartMs - mRaiseReadMs - mRaiseMenuMs - mRaiseWaveMs - mRaiseRowsMs));
         }
         // A2: deferred overlay show. overlayShow() does NOT t.show() the layer;
         // it sets mOverlayPendingShow so the FIRST composited frame is already the

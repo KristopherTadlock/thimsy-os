@@ -40,5 +40,84 @@ inline bool catchUp(bool deferred, bool shown, bool mapAloneUp) { return deferre
 // the parked GPU working set: drawing it would reload it, unfrozen, on the map's first frame.
 inline bool scrimWave(bool waveOn, bool musicWaves, bool mapAloneUp) { return (waveOn || musicWaves) && !mapAloneUp; }
 
+// The Quick Menu built ahead, behind a running app, where the platform asks for it (the overlay layer
+// seam's appBehind; Linux). There the overlay is a new process at every launch, so every game's first
+// raise was the one that builds the menu: 1.6 to 1.9 s on the RG ARC-D, then 0.4 to 0.7 s until the GPU
+// was through with it (2.25 s from the summon to the picture, 2026-12-26). The parked overlay builds it
+// in small parts instead, once the app is up and has settled, each part followed by a rest at least as
+// long, at a low priority; the raise then finds it built, and a raise that comes early builds only what
+// is left. Kept while the app runs as long as the device has the memory (free RAM, not the device's
+// size: the set is about 60 to 100 MB), and given back when it runs short.
+class Ahead {
+ public:
+    static constexpr int kSettleMs = 2000;       // after the app's picture is up (its own loading is over)
+    static constexpr int kSliceMs = 8;           // parts are run until this is used up, then a rest
+    static constexpr int kRestMs = 16;           // the shortest rest
+    static constexpr int kExtraRest = 4;         // what no raise waits for rests this many times its work
+    static constexpr int kRamCheckMs = 1000;     // free RAM is looked at this often while building
+    static constexpr int kRamCheckKeptMs = 5000; // and this often once built
+    static constexpr long kBuildMb = 300;        // free RAM to start building
+    static constexpr long kKeepMb = 200;         // free RAM at a park to keep what is built
+    static constexpr long kDropMb = 120;         // below this the set is given back
+
+    enum class Do { Nothing, Part, Drop };
+
+    // A park: whether the set stays (freeMb -1: not known, so no).
+    static bool keep(long freeMb) { return freeMb >= kKeepMb; }
+
+    // The overlay parked (again): the app settles anew, and a set given back may be built again.
+    void parked() { *this = Ahead(); }
+
+    // What the parked loop does now. appUp: the app's picture is up. left: something is still to be
+    // built. freeMb() is asked only when a look is due.
+    template <typename FreeMb>
+    Do next(long long nowMs, bool appUp, bool left, FreeMb freeMb) {
+        if (gone_) return Do::Nothing;
+        if (!appUp) {
+            readyMs_ = -1;
+            return Do::Nothing;
+        }
+        if (readyMs_ < 0) readyMs_ = nowMs + kSettleMs;
+        if (nowMs < readyMs_) return Do::Nothing;
+        if (nowMs >= ramMs_) {
+            const long mb = freeMb();
+            ramMs_ = nowMs + (left && begun_ ? kRamCheckMs : kRamCheckKeptMs);
+            if (mb < kDropMb) {
+                gone_ = true;
+                return Do::Drop;
+            }
+            if (left && !begun_) {
+                if (mb < kBuildMb) return Do::Nothing;   // looked at again later
+                begun_ = true;
+                ramMs_ = nowMs + kRamCheckMs;
+            }
+        }
+        return left && begun_ && nowMs >= partMs_ ? Do::Part : Do::Nothing;
+    }
+
+    // A slice of parts ran from startMs to endMs: as long a rest, so the build has half of one core at most.
+    // extra: the slice was of the text pre-warm, which a raise does without and which is the GPU's biggest
+    // share (a job for each glyph): the game keeps four fifths of the time.
+    void ran(long long startMs, long long endMs, bool extra = false) {
+        const long long took = (endMs > startMs ? endMs - startMs : 0) * (extra ? kExtraRest : 1);
+        partMs_ = endMs + (took > kRestMs ? took : kRestMs);
+    }
+
+    // How long the parked loop may sleep (idleMs: what it sleeps by itself).
+    long long waitMs(long long nowMs, bool left, long long idleMs) const {
+        // No picture (the hook went): next() has nothing until it is back, so no waking up for it.
+        if (gone_ || !left || !begun_ || readyMs_ < 0) return idleMs;
+        const long long w = (partMs_ > readyMs_ ? partMs_ : readyMs_) - nowMs;
+        return w < 1 ? 1 : w < idleMs ? w : idleMs;
+    }
+
+ private:
+    long long readyMs_ = -1;   // when the app has settled; -1: its picture is not up yet
+    long long ramMs_ = 0;      // the next look at the free RAM
+    long long partMs_ = 0;     // the next slice
+    bool begun_ = false;       // there was RAM to build
+    bool gone_ = false;        // given back: nothing more until the next park
+};
+
 }  // namespace overlayraise
 }  // namespace android

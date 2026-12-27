@@ -1656,6 +1656,34 @@ TEST(LauncherPads, TheAppendConfig) {
     EXPECT_EQ(nanolinux::launcher::retroarchAppend(plan, facts, "/x").find("system_directory"), std::string::npos);
 }
 
+// CU-ARCD-7: the RG ARC-D's own retroarch.cfg, saved by an image whose games had HOME=/. With HOME=/storage its
+// "~/usr/share/libretro/info" is /storage/usr/share/libretro/info: no core information, and RetroArch crashed at
+// the first GET_STATUS.
+TEST(LauncherPads, FoldersSavedWithTheOldHomeAreGivenAgain) {
+    const std::string append = "joypad_autoconfig_dir = \"/run/thimsy/ra-autoconfig\"\n";
+    const std::string cfg =
+            "assets_directory = \"~/usr/share/retroarch/assets\"\n"
+            "content_history_path = \"~/.config/retroarch/playlists/builtin/content_history.lpl\"\n"
+            "joypad_autoconfig_dir = \"~/run/thimsy/ra-autoconfig\"\n"
+            "libretro_directory = \"~/usr/lib/libretro\"\n"
+            "libretro_info_path = \"~/usr/share/libretro/info\"\n"
+            "rgui_browser_directory = \"~/storage/7DF7-E3A0/ROMs\"\n"
+            "# video_shader_dir = \"~/usr/share/x\"\n"
+            "savefile_directory = \"~/7DF7-E3A0/saves\"\n"   // saved with HOME=/storage: right as it is
+            "video_shader_dir = \"~/usr/share/retroarch/shaders\"";
+    EXPECT_EQ(nanolinux::launcher::retroarchOldHomeFolders(cfg, append),
+              "assets_directory = \"/usr/share/retroarch/assets\"\n"
+              "libretro_directory = \"/usr/lib/libretro\"\n"
+              "libretro_info_path = \"/usr/share/libretro/info\"\n"
+              "rgui_browser_directory = \"/storage/7DF7-E3A0/ROMs\"\n"
+              "video_shader_dir = \"/usr/share/retroarch/shaders\"\n");
+    // A file of now, and none.
+    EXPECT_EQ(nanolinux::launcher::retroarchOldHomeFolders(
+                      "libretro_info_path = \"/usr/share/libretro/info\"\nsystem_directory = \"~/.config/x\"\n", append),
+              "");
+    EXPECT_EQ(nanolinux::launcher::retroarchOldHomeFolders("", append), "");
+}
+
 // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, and the turned panel's. RetroArch's
 // widgets, messages and input overlays are never written, turned or not: RetroArch leaves them out itself where
 // it turns the picture and no plane does (CU-TURN-5), so a user's own setting stands.
@@ -1849,6 +1877,20 @@ TEST_F(LauncherTest, TheUsersAutoSaveAndLoadHoldAcrossLaunches) {
     // And off again.
     cfg("false", "false");
     launchOnce("false", "false");
+}
+
+// CU-ARCD-7: a launch gives RetroArch the folders its settings file names wrongly, and leaves the file alone.
+TEST_F(LauncherTest, FoldersOfTheOldHomeAreInTheLaunchsConfig) {
+    script("exit 0\n");
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    const std::string cfg = "libretro_info_path = \"~/usr/share/libretro/info\"\n";
+    ASSERT_TRUE(writeExecutable(options.retroarchConfig, cfg, 0644));
+    ASSERT_TRUE(launchNow(*l, core(), &err)) << err;
+    ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    const std::string text = compat_test::readFile(append);
+    EXPECT_NE(text.find("\nlibretro_info_path = \"/usr/share/libretro/info\"\n"), std::string::npos) << text;
+    EXPECT_EQ(compat_test::readFile(options.retroarchConfig), cfg);
 }
 
 // CU-AUTOSAVE-OFF-1: an older image turned auto save on at every launch for Quick Resume, and RetroArch wrote

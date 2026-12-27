@@ -929,25 +929,29 @@ TEST_F(ChordsTest, TheEmergencyEndsTheCleanHold) {
     key(kPad, BTN_MODE, false, 10100);
 }
 
-// A device with a function button and no Back button (the ARC-D): held 3 s on its own it goes Home.
+// A device with a function button and no Back button (the ARC-D): held 2 s on its own it goes Home
+// (devkeys::functionHoldMs, the owner's wish after its second run; 3 s with a Back button).
 class HoldHomeTest : public ChordsTest {
  protected:
     void SetUp() override {
         ChordsTest::SetUp();
+        const auto none = [](const std::string&) { return std::string(); };
+        const ChordConfig lone = chordConfigFrom(none, BTN_MODE, true);
         ChordConfig c = chords.config();
-        c.holdHome = true;
+        c.holdHome = lone.holdHome;
+        c.functionHoldMs = lone.functionHoldMs;
         chords.setConfig(c);
     }
 };
 
-TEST_F(HoldHomeTest, HeldThreeSecondsOverAGameItGoesHomeNotQuit) {
+TEST_F(HoldHomeTest, HeldTwoSecondsOverAGameItGoesHomeNotQuit) {
     EXPECT_TRUE(key(kPad, BTN_MODE, true, 0));
-    EXPECT_EQ(chords.nextDeadlineNs(), 3000 * kMs);
-    tick(2999);
+    EXPECT_EQ(chords.nextDeadlineNs(), 2000 * kMs);
+    tick(1999);
     EXPECT_EQ(actions, Strings{});
-    tick(3000);
+    tick(2000);
     EXPECT_EQ(actions, Strings{"go-home"});   // no quit sent yet: the router's go-home quits the game
-    key(kPad, BTN_MODE, false, 3200);         // and its release opens no Quick Menu
+    key(kPad, BTN_MODE, false, 2200);         // and its release opens no Quick Menu
     EXPECT_EQ(actions, Strings{"go-home"});
 }
 
@@ -955,7 +959,7 @@ TEST_F(HoldHomeTest, ATapIsStillTheQuickMenu) {
     key(kPad, BTN_MODE, true, 0);
     key(kPad, BTN_MODE, false, 200);
     key(kPad, BTN_MODE, true, 1000);
-    key(kPad, BTN_MODE, false, 3900);   // 2.9 s: short of the hold
+    key(kPad, BTN_MODE, false, 2900);   // 1.9 s: short of the hold
     EXPECT_EQ(actions, (Strings{"summon 1 -1", "summon 1 -1"}));
 }
 
@@ -968,8 +972,8 @@ TEST_F(HoldHomeTest, WhateverTheHotkeySettingsSay) {
             c.quitHold = quitHold;
             chords.setConfig(c);
             key(kPad, BTN_MODE, true, 0);
-            tick(3000);
-            key(kPad, BTN_MODE, false, 3100);
+            tick(2000);
+            key(kPad, BTN_MODE, false, 2100);
             EXPECT_EQ(actions, Strings{"go-home"}) << hotkeys << quitHold;
         }
     }
@@ -978,14 +982,14 @@ TEST_F(HoldHomeTest, WhateverTheHotkeySettingsSay) {
 TEST_F(HoldHomeTest, WithTheMenuShownTooAndWithNoGameBehindIt) {
     chords.setMenuShown(true);
     key(kPad, BTN_MODE, true, 0);
-    tick(3000);
-    key(kPad, BTN_MODE, false, 3100);
+    tick(2000);
+    key(kPad, BTN_MODE, false, 2100);
     EXPECT_EQ(actions, Strings{"go-home"});
     actions.clear();
     chords.setGameRunning(false);   // an overlay that crashed left the pad with the menu
     key(kPad, BTN_MODE, true, 5000);
-    tick(8000);
-    key(kPad, BTN_MODE, false, 8100);
+    tick(7000);
+    key(kPad, BTN_MODE, false, 7100);
     EXPECT_EQ(actions, Strings{"go-home"});
     actions.clear();
     chords.setMenuShown(false);     // the home: Nano's own button there
@@ -1005,7 +1009,7 @@ TEST_F(HoldHomeTest, AChordNeverGoesHome) {
         for (const auto& c : cases) {
             actions.clear();
             key(kPad, BTN_MODE, true, 0);
-            key(kPad, c.key, true, 2900);
+            key(kPad, c.key, true, 1900);
             tick(3500);
             key(kPad, c.key, false, 3600);
             tick(9000);
@@ -1036,10 +1040,11 @@ TEST_F(HoldHomeTest, VolumeAsBrightnessIsAChordToo) {
     EXPECT_EQ(actions, Strings{});
 }
 
-// thimsy-rescue's CPU menu coming up at 2 s over a stuck overlay, or any menu: the hold was the way there.
+// A menu opening under the hold (thimsy-rescue's CPU menu after a tap nothing answered, say): the hold
+// was the way there.
 TEST_F(HoldHomeTest, AMenuOpeningUnderTheHoldCancelsIt) {
     key(kPad, BTN_MODE, true, 0);
-    tick(2000);
+    tick(1900);
     chords.setMenuShown(true);
     tick(3500);
     key(kPad, BTN_MODE, false, 3600);
@@ -1048,7 +1053,7 @@ TEST_F(HoldHomeTest, AMenuOpeningUnderTheHoldCancelsIt) {
 
 TEST_F(HoldHomeTest, TheEmergencyIsStillTheWayOut) {
     key(kPad, BTN_MODE, true, 0);
-    tick(3000);
+    tick(2000);
     chords.setMenuShown(true);   // the router's raise, which nothing answers
     EXPECT_EQ(chords.nextDeadlineNs(), 10000 * kMs);
     tick(10000);
@@ -1076,6 +1081,7 @@ TEST(ChordConfig, ALoneFunctionButtonStaysTheSystems) {
     EXPECT_TRUE(chordConfigFrom(off, BTN_MODE, true).holdHome);
     EXPECT_TRUE(chordConfigFrom(off, BTN_MODE, true).fnToSystem);
     EXPECT_FALSE(chordConfigFrom(off, BTN_MODE, true, KEY_BACK).fnToSystem);
+    EXPECT_EQ(chordConfigFrom(off, BTN_MODE, true, KEY_BACK).functionHoldMs, 3000);   // Back's own stays 3 s too
     EXPECT_FALSE(chordConfigFrom(off, -1, true).holdHome);   // no function button at all
 }
 

@@ -1037,7 +1037,7 @@ int64_t Router::nextDeadlineNs() const {
     return next;
 }
 
-// ---- Back held 3 s, or a lone function button (nano/NanoBackHold.h; ThimsyBackHold.java on Android) ----
+// ---- Back held 3 s, or a lone function button 2 s (nano/NanoBackHold.h; ThimsyBackHold.java on Android) ----
 
 void Router::goHome(bool quitSent) {
     namespace backhold = android::backhold;

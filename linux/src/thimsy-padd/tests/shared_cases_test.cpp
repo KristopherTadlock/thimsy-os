@@ -10,7 +10,8 @@
 //                      between); want quick_menu is a summon 1
 //   function_hold      the function button held on its own for devkeys::kFunctionHoldMs; want quit or
 //                      home (go-home)
-//   function_is_home   whether that hold is the way Home, from the buttons the device declares
+//   function_is_home   whether that hold is the way Home, and how long it is, from the buttons the device
+//                      declares
 //   hotkey_combo       the store's values through chordConfigFrom to the combo in effect
 //   combo_step         key sequences through the combo over a game; start_hold is the hold to quit
 //                      pending 3 s on, stop_hold a hold cancelled, hotkey a hotkey run and its key
@@ -24,7 +25,8 @@
 // nano/test/fixtures/players/cases.json, the player slots' cases (nano/NanoPadMerge.h, which gammapad and
 // Nano's host tests run as well), through the Router; and the drivers' code families (OA-76 Q10):
 // nano/test/fixtures/padcodes/drivers.json through the hotkey layer and another player's device.
-// The home cases run on a device with no Back button (ChordConfig::holdHome). Cases about repeats or
+// The home cases run with ChordConfig::holdHome and Android's HOME key's 3 s; the 2 s of a device with no
+// Back button are chords_test.cpp's (HoldHomeTest). Cases about repeats or
 // key-ups that went missing are Android's alone: padd hears every edge of every pad. They are counted,
 // not run.
 #include <linux/input.h>
@@ -180,7 +182,7 @@ TEST(SharedCases, FunctionHold) {
         chords.setGameRunning(true);
         std::vector<ChordAction> out;
         chords.keys(kPad, {{BTN_MODE, true}}, 0, &out);
-        chords.tick(android::devkeys::kFunctionHoldMs * kMs, &out);
+        chords.tick(cfg.functionHoldMs * kMs, &out);
         const std::string got = has(out, ChordAction::Kind::GoHome) ? "home"
                                 : has(out, ChordAction::Kind::Quit) ? "quit"
                                                                     : "nothing";
@@ -198,8 +200,9 @@ TEST(SharedCases, FunctionIsHome) {
                   c["want"].asBool());
         if (!c["android_home"].asBool()) {
             const auto none = [](const std::string&) { return std::string(); };
-            EXPECT_EQ(chordConfigFrom(none, BTN_MODE, false, c["back"].asBool() ? KEY_BACK : -1).holdHome,
-                      c["want"].asBool());
+            const ChordConfig cfg = chordConfigFrom(none, BTN_MODE, false, c["back"].asBool() ? KEY_BACK : -1);
+            EXPECT_EQ(cfg.holdHome, c["want"].asBool());
+            EXPECT_EQ(cfg.functionHoldMs, c["hold_ms"].asInt());
         }
         ++run;
     }

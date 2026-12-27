@@ -3333,6 +3333,16 @@ class DevLogTest(WorldCase):
         self.assertIn("rcS: done", (log / "7/log/boot.log").read_text(encoding="utf-8"))
         self.assertIn("loglevel=7", (log / "7/state.txt").read_text(encoding="utf-8"))
 
+    def test_the_kernel_says_where_a_program_crashed(self) -> None:
+        # CU-ARCD-7: also with no data partition, for the serial console and a shell.
+        for storage in ("/dev/mmcblk1p4 /storage ext4", "tmpfs /storage tmpfs"):
+            self.mounts(storage)
+            self.w.write("proc/sys/debug/exception-trace", "0\n")
+            self.once()
+            self.assertEqual(self.w.read("proc/sys/debug/exception-trace"), "1\n", storage)
+        self.assertIn("CONFIG_SYSCTL_EXCEPTION_TRACE=y\n",
+                      (LINUX / "gpl/generated/rk3566/linux/config").read_text(encoding="utf-8"))
+
     def test_the_new_games_drive_is_not_copied(self) -> None:
         # CU-FIRST-BOOT-20: D60firstboot has it mounted on a folder in boot/ while it fills it.
         self.mounts("/dev/mmcblk1p4 /storage ext4")
@@ -3361,7 +3371,7 @@ class DevLogTest(WorldCase):
         self.w.clear_calls()
         self.once()
         self.assertTrue((self.w.root / "storage/1234-ABCD/thimsy-boot-log.tar.gz").is_file())
-        self.assertEqual([c for c in self.w.calls() if c["tool"] == "mount"], [])
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "mount" and "debugfs" not in c["args"]], [])
 
     def test_the_emmc_is_write_protected_and_the_card_is_not(self) -> None:
         self.mounts("/dev/mmcblk1p4 /storage ext4")
@@ -3394,6 +3404,69 @@ class DevLogTest(WorldCase):
         self.once()
         self.assertIn("screen: backlight", self.w.read("storage/.bootlog/1/last-sleep.txt"))
         self.assertNotIn("did not come back", self.w.read("dev/kmsg"))
+
+    def test_the_open_sound_device_and_the_mixer_are_kept(self) -> None:
+        # The RG ARC-D's silent first start: nothing on the card said whether a stream was open.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        pcm = "proc/asound/card1/pcm0p/sub0/"
+        self.w.write("proc/uptime", "41.25 100.00\n")
+        self.w.write("proc/asound/card0/pcm0p/sub0/hw_params", "closed\n")
+        self.w.write(pcm + "hw_params", "access: MMAP_INTERLEAVED\nformat: S16_LE\nrate: 48000 (48000/1)\n")
+        self.w.write(pcm + "status", "state: RUNNING\nhw_ptr      : 9600\n")
+        # The codec's widgets (sysfs); the card's ends and the amplifier (debugfs).
+        self.w.write("sys/devices/platform/sound/fe410000.i2s-rk817-hifi/dapm_widget", "DAC L: On\n")
+        debug = "sys/kernel/debug/"
+        self.w.write(debug + "asoc/rk817_ext/dapm/Internal Speakers", "Internal Speakers: On  in 1 out 1\n more\n")
+        self.w.write(debug + "asoc/rk817_ext/audio-amplifier/dapm/Speaker Amp DRV", "Speaker Amp DRV: Off  in 0 out 1\n")
+        self.w.write(debug + "gpio", " gpio-146 (                    |enable              ) out hi\n"
+                     " gpio-7   (                    |other               ) out lo\n")
+        self.w.write("run/thimsy/props/sys.thimsy.audio.card", "1")
+        self.once()
+        sound = self.w.read("storage/.bootlog/1/sound.txt")
+        for want in ("== 41.25\n", "-- /proc/asound/card0/pcm0p/sub0/hw_params\nclosed\n",
+                     "-- /proc/asound/card1/pcm0p/sub0/hw_params\naccess: MMAP_INTERLEAVED\n",
+                     "hw_ptr      : 9600\n", "-- amixer -c 1\n", "DAC L: On\n",
+                     "Internal Speakers: On  in 1 out 1\n",
+                     "Speaker Amp DRV: Off  in 0 out 1\n", "|enable              ) out hi\n",
+                     "sys.thimsy.audio.card=1\n"):
+            self.assertIn(want, sound)
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "amixer"],
+                         [["-c", "0"], ["-c", "1"]])
+        self.assertNotIn("|other", sound)
+        self.assertNotIn("debugfs", [a for c in self.w.calls() if c["tool"] == "mount" for a in c["args"]])
+
+    def test_debugfs_is_mounted_for_the_look_only(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("proc/uptime", "41.25 100.00\n")
+        self.w.write("proc/asound/card1/pcm0p/sub0/hw_params", "closed\n")
+        self.once()
+        calls = [(c["tool"], c["args"]) for c in self.w.calls() if c["tool"] in ("mount", "umount")]
+        at = [i for i, (tool, args) in enumerate(calls) if tool == "mount" and "debugfs" in args]
+        self.assertEqual(len(at), 1, calls)
+        self.assertEqual(calls[at[0] + 1][0], "umount", calls)
+        self.assertTrue(calls[at[0] + 1][1][-1].endswith("/sys/kernel/debug"), calls)
+
+    def test_sound_is_written_when_it_changes_and_no_more(self) -> None:
+        # sound_log as run() calls it, once a pass: an entry, the positions once more, silence, an
+        # entry for a game that opens the device.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        pcm = "proc/asound/card1/pcm0p/sub0/"
+        self.w.write("proc/uptime", "41.25 100.00\n")
+        self.w.write(pcm + "hw_params", "closed\n")
+        script = (LINUX / "board/common/rootfs-overlay-dev/etc/init.d/S00devlog").read_text(encoding="utf-8")
+        body, _, tail = script.partition('\ncase ${1:-start} in\n')
+        self.assertTrue(tail)
+        self.w.write("etc/init.d/devlog-test", body + '\nOUT=$R/out\nmkdir -p "$OUT"\n'
+                     "sound_log; sound_log; sound_log; sound_log\n"
+                     'printf "rate: 48000\\n" > "$R/%shw_params"\n'
+                     'printf "state: RUNNING\\nhw_ptr      : 512\\n" > "$R/%sstatus"\n'
+                     "sound_log; sound_log; sound_log\n" % (pcm, pcm))
+        os.chmod(self.w.root / "etc/init.d/devlog-test", 0o755)
+        self.w.run("etc/init.d/devlog-test")
+        sound = self.w.read("out/sound.txt")
+        self.assertEqual((sound.count("== 41.25"), sound.count("-- the same, at the next look")), (2, 2), sound)
+        self.assertEqual(sound.count("hw_ptr      : 512"), 2, sound)
+        self.assertEqual(sum(1 for c in self.w.calls() if c["tool"] == "amixer"), 2)
 
     def test_a_crash_record_is_kept_once(self) -> None:
         self.mounts("/dev/mmcblk1p4 /storage ext4")

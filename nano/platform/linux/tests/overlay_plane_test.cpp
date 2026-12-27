@@ -897,10 +897,12 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
     EXPECT_TRUE(ol::available());
     PlaneLayer* p = processPlane();
     ASSERT_NE(p, nullptr);
+    EXPECT_EQ(ol::appBehind(), ol::AppBehind::Starting);   // the game loads: the menu is not built yet
     FakeHook hook(sock);
     ASSERT_TRUE(hook.send("hello 1 4242\n"));
     ASSERT_TRUE(hook.send("buffers 0 3 0x34325241 0x0 480 640 1920 premult\n", 3));
     ASSERT_TRUE(compat_test::eventually([&] { return p->bufferSize().w == 480; }));
+    EXPECT_EQ(ol::appBehind(), ol::AppBehind::Up);         // its picture is up
 
     ol::Spec spec;
     spec.width = 1920;   // readyToRun's guess: the layer's own size wins

@@ -217,6 +217,9 @@ bool transferHoldsScreen(const std::string& usbState, const std::string& transfe
     return trimmed(usbState) == "connected" && trimmed(transfer) == "1";
 }
 
+// The lowest charge at which a charger that has finished may still rest.
+constexpr int kRestingFullPct = 95;
+
 BatteryReading readBattery(const std::string& root) {
     BatteryReading r;
     const std::string dir = root + kSupplyDir;
@@ -245,6 +248,10 @@ BatteryReading readBattery(const std::string& root) {
         if (hasStatus) r.charging = status == "Charging" || status == "Full";
     }
     if (r.found && !hasStatus) r.charging = externalOnline;
+    // A charger rests a full battery and starts again some percent lower (the RK817 at about 96 %),
+    // and the battery gives a little meanwhile ("Discharging"): with the cable in, that is full, as
+    // Android shows it. Lower down, a battery that empties on a weak cable says so.
+    if (r.found && externalOnline && r.percent >= kRestingFullPct) r.charging = true;
     return r;
 }
 

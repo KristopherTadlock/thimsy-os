@@ -4,6 +4,7 @@
 #include "route_core.h"
 
 #include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 
 int tr_card_parse(const char* text, size_t len) {
@@ -47,6 +48,19 @@ unsigned long tr_boundary(unsigned long buffer) {
     if (b == 0) return 0;
     while (b * 2 <= (unsigned long)LONG_MAX - buffer) b *= 2;
     return b;
+}
+
+unsigned short tr_poll_events(unsigned short revents, int slave_lost) {
+    if (!slave_lost || !(revents & (POLLERR | POLLNVAL | POLLHUP))) return revents;
+    return POLLOUT;
+}
+
+unsigned long tr_restart_level(unsigned long start_threshold, unsigned long avail_min, unsigned long buffer) {
+    unsigned long level = buffer / 2;
+    if (start_threshold < level) level = start_threshold;
+    if (avail_min >= buffer) return 1;
+    if (buffer - avail_min < level) level = buffer - avail_min;
+    return level ? level : 1;
 }
 
 int tr_due(long long now_ms, long long* next_ms, long long interval_ms) {

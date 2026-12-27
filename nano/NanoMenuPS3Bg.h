@@ -39,7 +39,9 @@ namespace ps3bg {
 // Compile shaders, load wave geometry/sequence + month textures, create FBOs.
 // Returns true once everything is ready to render. Cheap to call every frame
 // until ready (it retries asset loads that have not yet succeeded).
-bool init();
+// onePart: at most one of its three parts (shaders, geometry, sequence) in this call, for the overlay's
+// build behind a running game (NanoMenu::overlayAheadPart); three calls do the whole.
+bool init(bool onePart = false);
 
 // Free all GL objects and CPU keyframe buffers.
 void shutdown();

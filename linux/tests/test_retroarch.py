@@ -62,6 +62,7 @@ EXPECTED_PATCHES = {
                                                                 "ROOT-ORDERS-5"),
     "0009-command-THIMSY_SAVE_ON_QUIT.patch": (
         ("command.c", "command.h", "content.h", "retroarch.c", "tasks/task_save.c"), "CU-AUTOSAVE-OFF-2"),
+    "0010-command-GET_STATUS-without-core-info.patch": ("command.c", "CU-ARCD-7"),
 }
 
 HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
@@ -318,6 +319,35 @@ int main(void)
 """
 
 
+# command_get_status()'s own lines around patch 0010, with stand-ins: the reply for a core with its .info file
+# (argument "info"), for RetroArch's empty core_info when there is none ("empty"), and for no core_info ("none").
+GET_STATUS_PROGRAM = r"""
+#include <stdio.h>
+#include <string.h>
+#define RUNLOOP_FLAG_PAUSED 1
+typedef struct { const char *system_id; } core_info_t;
+static struct { int flags; struct { struct { const char *library_name; } info; } system; }
+   state = {0, {{"FCEUmm"}}}, *runloop_st = &state;
+static size_t copy(char *s, const char *source, size_t len)
+{
+   size_t n = 0;
+   while (n + 1 < len && source[n]) { s[n] = source[n]; n++; }
+   s[n] = '\0';
+   return n;
+}
+#define strlcpy copy
+int main(int argc, char **argv)
+{
+   core_info_t known = {"nes"}, empty = {NULL};
+   core_info_t *core_info = !strcmp(argv[1], "info") ? &known : !strcmp(argv[1], "empty") ? &empty : NULL;
+   char reply[4096];
+   size_t _len;
+@REPLY@
+   return puts(reply) < 0 || _len == 0;
+}
+"""
+
+
 class Patches(unittest.TestCase):
     def test_the_series(self):
         names = sorted(p.name for p in PATCHES.glob("*.patch"))
@@ -506,6 +536,19 @@ class Patches(unittest.TestCase):
         block = self.added_block("0009-command-THIMSY_SAVE_ON_QUIT.patch", "tasks/task_save.c",
                                  "static bool content_state_file_holds")
         self.assertEqual(0, self.run_c(READ_BACK_PROGRAM.replace("@HOLDS@", block)).returncode)
+
+    @unittest.skipUnless(shutil.which("cc"), "no C compiler here")
+    def test_get_status_answers_without_core_info(self):
+        # CU-ARCD-7: closing the Quick Menu crashed the game on the RG ARC-D: RetroArch had no information on the
+        # core, and upstream's lines (the patch's old side) copy a NULL then. The answer keeps the form the stage reads.
+        ((_, ((*_, body),)),) = parse_patch(read(PATCHES / "0010-command-GET_STATUS-without-core-info.patch"))
+        old, new = (GET_STATUS_PROGRAM.replace("@REPLY@", "\n".join(ln[1:] for ln in body if ln[0] in side))
+                    for side in (" -", " +"))
+        for info, said in (("info", "nes"), ("empty", "FCEUmm"), ("none", "FCEUmm")):
+            with self.subTest(info=info):
+                done = self.run_c(new, info)
+                self.assertEqual((0, "GET_STATUS PLAYING %s,\n" % said), (done.returncode, done.stdout))
+        self.assertNotEqual(0, self.run_c(old, "empty").returncode)
 
     def test_link_line_puts_the_hook_first(self):
         added = self.added("0001-Makefile-link-the-plane-hook-first.patch")

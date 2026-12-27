@@ -2351,7 +2351,7 @@ void NanoMenu::functionHomeTick() {
     // still opens the Quick Menu, which the pop-up yields to; NanoMenuPrompt.cpp promptKey).
     if (mPromptUp) mAnbernicHomeDownMs = 0;
     if (!mAnbernicArmed || mAnbernicHomeDownMs == 0
-        || android::uptimeMillis() - mAnbernicHomeDownMs < devkeys::kFunctionHoldMs) return;
+        || android::uptimeMillis() - mAnbernicHomeDownMs < devkeys::current().functionHoldMs()) return;
     mAnbernicArmed = false;
     mAnbernicHomeDownMs = 0;
     if (!anbernicPhysicallyDown()) return;   // its release was read elsewhere
@@ -4507,7 +4507,8 @@ void NanoMenu::pollInput() {
                         const long held = (long)(android::uptimeMillis() - mAnbernicHomeDownMs);
                         mAnbernicHomeDownMs = 0;
                         // Past the hold, Home still runs if functionHomeTick has not got to it yet.
-                        if (devkeys::functionRelease(true, false, false, held) == devkeys::FunctionRelease::Nothing) {
+                        if (devkeys::functionRelease(true, false, false, held, devkeys::current().functionHoldMs())
+                            == devkeys::FunctionRelease::Nothing) {
                             functionHomeHeld();
                             break;
                         }

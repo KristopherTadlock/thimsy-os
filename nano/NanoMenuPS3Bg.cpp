@@ -797,7 +797,7 @@ static void drawFullQuad(GLint posLoc, GLint uvLoc) {
 // ---------------------------------------------------------------------------
 // init / shutdown
 // ---------------------------------------------------------------------------
-bool init() {
+bool init(bool onePart) {
     if (sReady) return true;
     // Defer the heavy home GL assets (wave geometry + the 85-keyframe wave sequence ~21MB of GPU
     // memory + shaders) while the first-boot SetupWizard runs. The wizard only draws text/globe, and
@@ -861,8 +861,12 @@ bool init() {
             sCompExposure = glGetUniformLocation(sCompProg, "uExposure");
             sCompWhite = glGetUniformLocation(sCompProg, "uWhiteLevel");
         }
+        if (onePart) return false;
     }
-    if (!sWaveGeoReady) loadWaveGeo();
+    if (!sWaveGeoReady) {
+        loadWaveGeo();
+        if (onePart) return false;
+    }
     if (!sSeqReady) loadWaveSeq();
     sReady = sBgProg && sWaveProg && sBlitProg && sCompProg &&
              sWaveGeoReady && sSeqReady;

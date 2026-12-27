@@ -505,7 +505,8 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
 void Daemon::chord(const ChordAction& a, int player) {
     switch (a.kind) {
         case ChordAction::Kind::Summon:
-            say("summon %d (player %d)", a.summon, player);
+            // With the time overlay.log counts in, so a raise can be measured from the button on.
+            say("summon %d (player %d) at %lld ms", a.summon, player, static_cast<long long>(nowNs() / 1000000));
             break;
         case ChordAction::Kind::Hotkey:
             // The router runs the profile's action (its "router:" lines say what it did).
@@ -531,7 +532,7 @@ void Daemon::chord(const ChordAction& a, int player) {
             say("hotkey tap (player %d): no Nano menu over this game, the profile's menu action", player);
             break;
         case ChordAction::Kind::GoHome:
-            say("Back (or a lone function button) held 3 s: Nano's menu in front%s", a.quitSent ? " (the long press already quit the game)" : "");
+            say("Back (3 s) or a lone function button (2 s) held: Nano's menu in front%s", a.quitSent ? " (the long press already quit the game)" : "");
             break;
     }
 }

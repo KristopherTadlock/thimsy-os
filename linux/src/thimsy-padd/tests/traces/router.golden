@@ -66,39 +66,39 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 1390 set sys.thimsy.padd.intercept="0"
 1400 set sys.thimsy.padd.fn="1"
 1400 set sys.thimsy.padd.fn_hold="1400"
-4400 chord go-home player 1
-4400 set sys.gammaos.nano.go_home="1"
-4400 set sys.gammaos.nano.show_overlay="1"
-4400 set sys.thimsy.padd.fn_hold="0"
-4400 route quit retroarch: exit
-4400 stage close
+3400 chord go-home player 1
+3400 set sys.gammaos.nano.go_home="1"
+3400 set sys.gammaos.nano.show_overlay="1"
+3400 set sys.thimsy.padd.fn_hold="0"
+3400 route quit retroarch: exit
+3400 stage close
 4500 set sys.thimsy.padd.fn="0"
+4900 route go-home: no answer from Nano's overlay, asking again
+4900 set sys.gammaos.nano.go_home="2"
+4900 set sys.gammaos.nano.show_overlay="1"
 5100 set sys.thimsy.padd.fn="1"
 5100 set sys.thimsy.padd.fn_hold="5100"
-5900 route go-home: no answer from Nano's overlay, asking again
-5900 set sys.gammaos.nano.go_home="2"
-5900 set sys.gammaos.nano.show_overlay="1"
-7400 route go-home: still no answer, every intercept lease dropped, overlay-reset
-7400 stage overlay-reset
-8100 chord go-home player 1
-8100 set sys.gammaos.nano.go_home="3"
-8100 set sys.gammaos.nano.show_overlay="1"
-8100 set sys.thimsy.padd.fn_hold="0"
-8100 route quit scummvm: key
-8100 keys EV_KEY KEY_LEFTCTRL 1
-8100 keys EV_KEY KEY_Q 1
-8100 keys EV_SYN SYN_REPORT 0
-8200 keys EV_KEY KEY_Q 0
-8200 keys EV_KEY KEY_LEFTCTRL 0
-8200 keys EV_SYN SYN_REPORT 0
+6400 route go-home: still no answer, every intercept lease dropped, overlay-reset
+6400 stage overlay-reset
+7100 chord go-home player 1
+7100 set sys.gammaos.nano.go_home="3"
+7100 set sys.gammaos.nano.show_overlay="1"
+7100 set sys.thimsy.padd.fn_hold="0"
+7100 route quit scummvm: key
+7100 keys EV_KEY KEY_LEFTCTRL 1
+7100 keys EV_KEY KEY_Q 1
+7100 keys EV_SYN SYN_REPORT 0
+7200 keys EV_KEY KEY_Q 0
+7200 keys EV_KEY KEY_LEFTCTRL 0
+7200 keys EV_SYN SYN_REPORT 0
 8200 set sys.thimsy.padd.fn="0"
-9600 route go-home: no answer from Nano's overlay, asking again
-9600 set sys.gammaos.nano.go_home="4"
-9600 set sys.gammaos.nano.show_overlay="1"
-11100 route go-home: still no answer, every intercept lease dropped, overlay-reset
-11100 stage overlay-reset
-11100 route quit scummvm: then exit
-11100 stage close
+8600 route go-home: no answer from Nano's overlay, asking again
+8600 set sys.gammaos.nano.go_home="4"
+8600 set sys.gammaos.nano.show_overlay="1"
+10100 route go-home: still no answer, every intercept lease dropped, overlay-reset
+10100 stage overlay-reset
+10100 route quit scummvm: then exit
+10100 stage close
 11600 set sys.thimsy.padd.fn="1"
 11700 chord menu player 1
 11700 set sys.thimsy.padd.fn="0"

@@ -576,6 +576,27 @@ class I18nCheck(unittest.TestCase):
                 probs.append('%r (%s): %s' % (k, where, conv))
         self.assertFalse(probs, report(probs, 'fnText keys without one %s (or %1$s throughout)'))
 
+    def test_hold_texts_name_the_seconds_once(self):
+        """fnText(key, holdMs) names the function button's hold: the digit 3, once, in English and in every
+        translation, since devkeys::withHoldSeconds puts this device's seconds in its place."""
+        nano = find_source_dir(NANO_ARG)
+        if not nano:
+            self.skipTest('Nano sources not reachable')
+        keys, probs = set(), []
+        for f in source_files(nano):
+            src = stripped_source(nano, f)
+            for m in re.finditer(r'\bfnText\s*\(\s*(?=")', src):
+                arg = first_arg(src, src.index('(', m.start()))
+                rest = src[src.index('(', m.start()) + 1 + len(arg):]
+                if rest.startswith(','):
+                    keys.update(literal_groups(arg))
+        self.assertTrue(keys, 'no fnText(key, holdMs) found')
+        for k in sorted(keys):
+            for lang, text in [('en', k)] + [(lang, self.t.tables[lang].get(k) or '3') for lang in self.t.langs]:
+                if text.count('3') != 1:
+                    probs.append('%s: %r' % (lang, text))
+        self.assertFalse(probs, report(probs, 'texts that do not name the 3 s hold once, with the digit'))
+
     def test_combo_placeholders(self):
         """comboName names the hotkey combo (one %s, or %1$s throughout); comboText the function button
         as %1$s and the combo as %2$s, both numbered, each at least once."""

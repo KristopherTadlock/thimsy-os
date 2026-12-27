@@ -37,6 +37,38 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] 6. Sharp bilinear (owner54-6): after the update, go to the home once, then `adb shell ls /sdcard/GammaShader/thimsy` lists the two presets and `shaders/`. YabaSanshiro 2: Settings shows Filter Custom shader with sharp-bilinear-simple.glslp, and a game is sharp (log: `adb logcat -s yabause | grep "Thimsy: custom shader"`). RetroArch: a game shows the shader (Quick Menu > Shaders lists the global preset); turn shaders off and back at the home: they stay off. Dolphin: Graphics > Enhancements > Output Resampling is Sharp Bilinear. PPSSPP: the post-processing shader is Sharp Bilinear Upscaler. Joey64: Video > Shader is Sharp pixels. WatermelonDS: the picture uses Thimsy's sharp-bilinear (frame rate as before: the no-performance-regression check of dslayout53-5). Change one in an app, go home and back: it stays.
 - [ ] 7. YabaSanshiro 2 build 7 after an Update (owner54-7): from a Cube with build 6, Update, go to the home and wait a minute. Pass: `adb logcat -d -s NanoMenu | grep "apps:"` says it was brought to the image's build; `adb shell dumpsys package org.devmiyax.yabasanshioro2 | grep -E "versionName|lastUpdateTime"` shows a new lastUpdateTime; its saves and settings are kept; its list plays every game.
 
+## RG ARC-D, after its second run (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-7 to 14)
+
+- [ ] CU-ARCD-7, on the RG ARC-D with the same card (do not erase its data partition, it has the old `~/usr/...` lines): open and close the Quick Menu five times in a RetroArch game. The game goes on each time, and session.log has no "signal 11".
+- [ ] CU-ARCD-7: after leaving that game, `libretro_info_path` in `/storage/.config/retroarch/retroarch.cfg` is `/usr/share/libretro/info`, and RetroArch's own menu has its icons and shaders.
+- [ ] CU-ARCD-7: on a development image, `/proc/sys/debug/exception-trace` reads 1; after `kill -SEGV` of a test program, or a real crash, look in `dmesg.txt` for the module and pc lines.
+- [ ] Offer patch 0010 to RetroArch upstream; the fault is upstream's own.
+- [ ] Optional: thimsy-session copies the kernel's crash lines into session.log when a game ends by a signal, so that they are beside "ended (signal 11)".
+- [ ] RG ARC-D, next image: read the Quick Menu's times. In overlay.log, `overlay: menu built behind the app` (longest part, GPU waits, RAM before and after), `overlay: raise: menu ready; ...` and `overlay: shown, ... which waited ... ms`; in padd.log, `summon 1 (player 1) at ... ms`. Goal: under 300 ms from padd's line to `shown`, the first raise of a game included. Try one raise about 15 s into a game, one within 3 s of its start, and one after closing the menu.
+- [ ] Same run: watch and listen to a heavy game (Dreamcast, N64) while the menu is built behind it. If it stutters from 2 to 5 s after its picture is up, raise `Ahead::kSettleMs` or `kRestMs` in `nano/NanoOverlayRaise.h`; if from about 5 to 15 s, it is the text pre-warm: raise `Ahead::kExtraRest`.
+- [ ] If the log shows the wave data as the longest part (0.15 to 0.27 s in the 2026-12-26 logs), split `loadWaveSeq` so a tap during it does not wait for the whole.
+- [ ] Menu icons are loaded at 512x512 with mipmaps (about 1.3 MB of GPU memory each) even on a 640x480 panel (`iconTexForIcon`). Sizing them to the panel, as the category icons and bevel maps are, would cut most of the kept memory and build time. Shared with Android, so check the DSi theme's cards. For memory: the logs do not support it as the cause of the GPU wait.
+- [ ] The RAM limits (300 / 200 / 120 MB) are chosen, not measured. Check them on a 1 GB Linux device (H700).
+- [ ] ARC-D sound: the volume keys and headphones on the next image (games were heard on test3 with the new plugin). If it is silent, read `sound.txt` in the start's folder of `/storage/.bootlog`: `hw_params` closed means that no stream opened; open with a moving `hw_ptr` means the mixer, the codec's path or the amplifier ('Speaker Amp DRV: Off').
+- [ ] ARC-D headphones: from reading the code, nothing turns the "Internal Speakers" switch off when headphones are plugged in, so both may play. Check on the unit, then switch it in the session's Jack module.
+- [ ] Device: cold start. `nano.log` has "mlockall in ... ms, on its own thread" and later "mlockall done in ... ms, beside the menu"; the first menu frame is near 3.75 s (was 5.16 s). Note any stutter while the lock runs.
+- [ ] Device: F held 2 s goes home from a game and from Nano's menus; let go before 2 s it opens the Quick Menu. The fixed-On row and the Universal Hotkeys text say 2 seconds.
+- [ ] Device: no text on the panel from Nano to a game and back, on release and development images; `cat /proc/consoles` lists ttyS2 alone.
+- [ ] Device: a forced panic on a development image shows on serial, restarts after 30 s, and is in `/storage/.bootlog/<n>/crash`.
+- [ ] Look at the other SoC families' boot arguments (H700 first) for the same console on the panel.
+- [ ] Way home after the hold (about 0.98 s): the stage's teardown takes 183 ms. The overlay ends at once at SIGTERM, so it is the kernel freeing its memory or thimsy-rescue's exit: give `stage.log` times, then look.
+- [ ] Launch: Nano's exit takes 430 to 650 ms; cause not read.
+- [ ] Cold start, not moved yet: the 21 icon textures (97 ms, used in about 15 places), reading the EGL libraries ahead (about 200 ms cold), shaders (225 ms cold, 34 warm), `initXmbSystems`' small files (203 ms cold, 48 warm).
+- [ ] Threads with the default 8 MB stack are fully resident after `mlockall(MCL_FUTURE)`: measure, and give Nano's own threads a stack size if it matters.
+- [ ] A test for `NanoMenu::emuCatalogFiles` (the user's folder used alone when it has any file, else the image's).
+- [ ] `player_slots_test.cpp` does not compile on g++ 9.4 (ambiguous `Bench({{...}})`): spell out the map, or state a newer compiler as needed.
+- [ ] In overlay.log compare `waits for the GPU` in the `menu built behind the app` line with the `shown ... which waited` time. If the GPU time is mostly the pre-warm's, collect glyphs and upload them together (shared with Android: measure there too).
+- [ ] DSi theme on Linux: launch a game from a system's list, play for 30 s, quit. The home must return to that game's card. Repeat with the Quick Menu opened once.
+- [ ] Listen in a heavy game on the RK3566 and the H700: the sound's restart level is tested on the host only.
+- [ ] Bluetooth on the RG ARC-D from Nano's own menu (CU-ARCD-13): scan, pair a controller, headphones.
+- [ ] The importer copies ROCKNIX's swapped A and B for every other `gpio-keys` device; on the RG ARC-D that was wrong (CU-ARCD-2). Check the printed buttons on the first device of each family.
+- [ ] `rockchip-drm ... POST_BUF_EMPTY irq err at vp1` comes at starts of programs on the RG ARC-D: find out whether it shows as a flicker, and which mode set causes it.
+
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 
 Checks on the corrected card:

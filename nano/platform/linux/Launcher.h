@@ -414,6 +414,13 @@ bool acceptsContent(const android::nanoemudefs::Definition& def, const android::
 // (nanoautostate::appendedAutoState).
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir);
 
+// More lines for the append config: the folders in retroarch.cfg's text that were saved while a game's HOME was
+// "/" (images before CU-ARCD-5). RetroArch saves a path under its HOME as "~/...", so "/usr/share/libretro/info"
+// went into the user's file as "~/usr/share/libretro/info" and, with HOME=/storage, names a folder that is not
+// there: no core information, no menu assets, no shaders (CU-ARCD-7). Each is given as the folder it was;
+// RetroArch saves it so at its next exit. "" for a file with none, and never a key `append` already sets.
+std::string retroarchOldHomeFolders(const std::string& cfgText, const std::string& append);
+
 // Fills <dir>/udev with links to every *.cfg of shippedDir (once per boot: a marker file
 // .thimsy-linked records it) and to each player's profile in paddDir ("<playerDeviceName(N)>.cfg", made
 // again each time, so a profile padd wrote later is seen). RetroArch reads one autoconfig folder, and its udev subfolder

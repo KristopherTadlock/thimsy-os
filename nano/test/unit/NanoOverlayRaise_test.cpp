@@ -23,6 +23,94 @@ TEST(OverlayRaise, CatchesUpOnceSomethingButTheMapShows) {
     EXPECT_FALSE(catchUp(false, true, false));   // already prepared
 }
 
+// The RG ARC-D's Quick Menu took 2.25 s at every game's first raise: built ahead behind the game.
+TEST(OverlayAhead, WaitsForTheAppAndLetsItSettle) {
+    Ahead a;
+    auto ram = [] { return 1200L; };
+    EXPECT_EQ(a.next(1000, false, true, ram), Ahead::Do::Nothing);   // still loading, no picture
+    EXPECT_EQ(a.next(9000, false, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.next(10000, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.next(10000 + Ahead::kSettleMs - 1, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.next(10000 + Ahead::kSettleMs, true, true, ram), Ahead::Do::Part);
+    EXPECT_EQ(a.waitMs(10000 + Ahead::kSettleMs, true, 250), 1);     // begun: the loop comes back at once
+    EXPECT_EQ(a.next(12100, false, true, ram), Ahead::Do::Nothing);  // the picture went (a new game's video)
+    EXPECT_EQ(a.waitMs(12100, true, 250), 250);                      // no spinning at 1 ms without a picture
+    EXPECT_EQ(a.next(12200, true, true, ram), Ahead::Do::Nothing);   // it settles again
+    EXPECT_EQ(a.waitMs(12200, true, 250), 250);                      // nor while it settles
+    EXPECT_EQ(a.waitMs(12200 + Ahead::kSettleMs - 40, true, 250), 40);
+    EXPECT_EQ(a.next(12200 + Ahead::kSettleMs, true, true, ram), Ahead::Do::Part);
+}
+
+TEST(OverlayAhead, RestsAsLongAsItWorked) {
+    Ahead a;
+    auto ram = [] { return 1200L; };
+    a.next(0, true, true, ram);
+    ASSERT_EQ(a.next(2000, true, true, ram), Ahead::Do::Part);
+    a.ran(2000, 2040);                                               // one 512x512 icon
+    EXPECT_EQ(a.next(2079, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.waitMs(2050, true, 250), 30);
+    EXPECT_EQ(a.next(2080, true, true, ram), Ahead::Do::Part);
+    a.ran(2080, 2083);                                               // short parts: a frame's rest at least
+    EXPECT_EQ(a.next(2083 + Ahead::kRestMs - 1, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.next(2083 + Ahead::kRestMs, true, true, ram), Ahead::Do::Part);
+    a.ran(2100, 2900);                                               // never past the loop's own sleep
+    EXPECT_EQ(a.waitMs(2900, true, 250), 250);
+    EXPECT_EQ(a.waitMs(2900, false, 250), 250);                      // built: the loop sleeps as before
+    EXPECT_EQ(a.next(9000, true, false, ram), Ahead::Do::Nothing);
+}
+
+// The text pre-warm: no raise waits for it, and it is the GPU's biggest share.
+TEST(OverlayAhead, WhatNoRaiseWaitsForRestsLonger) {
+    Ahead a;
+    auto ram = [] { return 1200L; };
+    a.next(0, true, true, ram);
+    ASSERT_EQ(a.next(2000, true, true, ram), Ahead::Do::Part);
+    a.ran(2000, 2030, true);
+    EXPECT_EQ(a.next(2030 + 30 * Ahead::kExtraRest - 1, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.waitMs(2030, true, 250), 30 * Ahead::kExtraRest);
+    EXPECT_EQ(a.next(2030 + 30 * Ahead::kExtraRest, true, true, ram), Ahead::Do::Part);
+    a.ran(2200, 2202, true);
+    EXPECT_EQ(a.waitMs(2202, true, 250), Ahead::kRestMs);
+}
+
+TEST(OverlayAhead, BuildsOnlyWithRoomAndGivesItBackWhenShort) {
+    Ahead a;
+    long mb = 250;                                                   // not enough to start
+    int looks = 0;
+    auto ram = [&] { looks++; return mb; };
+    a.next(0, true, true, ram);
+    EXPECT_EQ(looks, 0);                                             // not read before it is needed
+    EXPECT_EQ(a.next(2000, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.waitMs(2000, true, 250), 250);
+    EXPECT_EQ(a.next(2250, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(looks, 1);                                             // not at every pass of the loop
+    mb = 600;
+    EXPECT_EQ(a.next(2000 + Ahead::kRamCheckKeptMs, true, true, ram), Ahead::Do::Part);
+    mb = 130;                                                        // the game took more: still built on
+    EXPECT_EQ(a.next(8100, true, true, ram), Ahead::Do::Part);
+    mb = 100;
+    EXPECT_EQ(a.next(9200, true, true, ram), Ahead::Do::Drop);
+    mb = 900;
+    EXPECT_EQ(a.next(60000, true, true, ram), Ahead::Do::Nothing);   // not built and dropped in turns
+    a.parked();
+    EXPECT_EQ(a.next(61000, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.next(63000, true, true, ram), Ahead::Do::Part);      // the next park may
+}
+
+TEST(OverlayAhead, AKeptMenuIsGivenBackToo) {
+    Ahead a;
+    long mb = 500;
+    auto ram = [&] { return mb; };
+    a.next(0, true, false, ram);
+    EXPECT_EQ(a.next(2000, true, false, ram), Ahead::Do::Nothing);
+    mb = 60;
+    EXPECT_EQ(a.next(3000, true, false, ram), Ahead::Do::Nothing);   // looked at every 5 s
+    EXPECT_EQ(a.next(7000, true, false, ram), Ahead::Do::Drop);
+    EXPECT_TRUE(Ahead::keep(1200));
+    EXPECT_FALSE(Ahead::keep(150));
+    EXPECT_FALSE(Ahead::keep(-1));                                   // /proc/meminfo not read
+}
+
 TEST(OverlayRaise, TheMapAloneDrawsNoScrimWave) {
     EXPECT_TRUE(scrimWave(true, false, false));
     EXPECT_TRUE(scrimWave(false, true, false));

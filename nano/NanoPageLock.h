@@ -41,6 +41,7 @@ static constexpr int kAfterMenuMs = 1000;
 struct Calls {   // the tests replace these
     std::function<int()> lock = [] { return mlockall(MCL_CURRENT | MCL_FUTURE); };
     std::function<void(int ms)> wait = [](int ms) { usleep((useconds_t)ms * 1000); };
+    int (*create)(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*) = pthread_create;
 };
 
 struct Job {
@@ -64,20 +65,30 @@ inline void* run(void* arg) {
     return nullptr;
 }
 
-// Locks after `delayMs` on a thread of its own, then runs `done` there (err 0: locked). False when no
-// thread could be made: nothing is locked, and the caller does it itself. For the home only: the
-// overlay unlocks as soon as it parks (threadLoop), and a lock that came after that would stay.
-inline bool lockLater(int delayMs, std::function<void(int err, long tookMs)> done, Calls calls = Calls()) {
+// Locks after `delayMs` on a thread of its own, then runs `done` there (err 0: locked). 0, or why no
+// thread could be made: nothing is locked then, and the caller leaves it so (the lock keeps frame
+// times even, and is never worth holding the menu back for). For the home only: the overlay unlocks
+// as soon as it parks (threadLoop), and a lock that came after that would stay.
+inline int lockLater(int delayMs, std::function<void(int err, long tookMs)> done, Calls calls = Calls()) {
+    const auto create = calls.create;   // not from the job: a thread made has it, and may be done with it
     auto* job = new Job{delayMs, std::move(done), std::move(calls)};
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, 256 * 1024);   // it is locked in memory too
-    pthread_t t;
-    const int rc = pthread_create(&t, &attr, run, job);
-    pthread_attr_destroy(&attr);
-    if (rc != 0) delete job;
-    return rc == 0;
+    // A small stack, as it is locked in memory too. glibc cuts the program's thread_local variables out
+    // of it and refuses (EINVAL) one they do not fit in: with 384 KB of them (NanoFileJob.cpp's copy
+    // buffers, since moved) 256 KB was refused on the RG ARC-D. So a refused size is not the end: the
+    // system's own (0) comes last.
+    int rc = EINVAL;
+    for (const size_t stack : {(size_t)256 * 1024, (size_t)1024 * 1024, (size_t)0}) {
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (stack != 0) pthread_attr_setstacksize(&attr, stack);
+        pthread_t t;
+        rc = create(&t, &attr, run, job);
+        pthread_attr_destroy(&attr);
+        if (rc == 0) return 0;
+    }
+    delete job;
+    return rc;
 }
 
 }  // namespace nanopagelock

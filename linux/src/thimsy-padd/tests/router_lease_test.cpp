@@ -12,6 +12,7 @@
 #include <linux/input.h>
 
 #include <algorithm>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -91,7 +92,10 @@ struct Arc {
     std::unique_ptr<Router> router;
     int buttons = -1, home = -1;
 
-    explicit Arc(const std::map<std::string, std::string>& store = {}) {
+    using Store = std::map<std::string, std::string>;
+    // Arc a({{key, value}, ...}): with the map alone, g++ 9 finds that ambiguous.
+    explicit Arc(std::initializer_list<Store::value_type> store) : Arc(Store(store)) {}
+    explicit Arc(const Store& store = {}) {
         host.store = store;
         router.reset(new Router(arcSpec(), &host));
         const PadSpec& spec = router->spec();
@@ -552,22 +556,22 @@ TEST(RouterBackHold, NothingIsAskedAgainOnceTheGameHasEnded) {
     EXPECT_FALSE(d.router->intercept());
 }
 
-// The ARC-D's F, held 3 s: the same way home, with the game's own quit in it.
+// The ARC-D's F, held 2 s: the same way home, with the game's own quit in it.
 TEST(RouterHoldHome, TheLoneFunctionButtonHeldGoesHome) {
     Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}, {pp::kHotkeysEnableKey, "0"}});
     a.router->tapConnected(7, 0);
     a.host.calls.clear();
     a.fn(1, 1000);
-    a.router->tick(3999 * kMs);
+    a.router->tick(2999 * kMs);
     EXPECT_FALSE(a.host.called("stage close"));
-    a.router->tick(4000 * kMs);
+    a.router->tick(3000 * kMs);
     EXPECT_TRUE(a.router->intercept());
     EXPECT_EQ(a.host.store[pp::kGoHomeKey], "1");
     EXPECT_EQ(a.host.store[pp::kShowOverlayKey], "1");
     EXPECT_LT(a.host.at("set sys.gammaos.nano.go_home=1"), a.host.at("set sys.gammaos.nano.show_overlay=1"));
     EXPECT_LT(a.host.at("set sys.gammaos.nano.show_overlay=1"), a.host.at("stage close"));
     EXPECT_FALSE(a.host.called("summon 1 player 1"));
-    a.fn(0, 4100);
+    a.fn(0, 3100);
     EXPECT_FALSE(a.host.called("summon 1 player 1"));
 }
 

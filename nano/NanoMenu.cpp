@@ -1490,12 +1490,13 @@ bool NanoMenu::threadLoop() {
     // NanoPageLock.h). The overlay locks here everywhere: it unlocks as soon as it parks.
     if (!property_get_bool("persist.gammaos.nano.mlockall", true)) {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
-    } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu() &&
-               nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
-                   if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
-                   else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
-               })) {
-        ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
+    } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu()) {
+        const int rc = nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
+            if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
+            else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
+        });
+        if (rc == 0) ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
+        else ALOGE("NanoMenu: no thread for mlockall (%s): the pages stay unlocked", strerror(rc));
     } else if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {
         ALOGW("NanoMenu: mlockall done (scudo secondary cache disabled)");
     } else {
@@ -2697,6 +2698,7 @@ bool NanoMenu::threadLoop() {
                 // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                 // thrash. overlayGpuUnpark rebuilds it before the next raise.
                 if (!mOverlayGpuParked) overlayGpuPark();
+                overlayAheadTick();   // the menu built behind the app, for its first raise (Linux)
                 // Show Touches / Pointer Location's settings (parity-13): parked, idleSleepTick does not run,
                 // so a row changed at the home or in an earlier Quick Menu is read here (once a second;
                 // nothing where Nano does not draw them, as on Android).
@@ -3017,7 +3019,9 @@ bool NanoMenu::threadLoop() {
                 // The wait's timeout: 250 ms, or sooner for a live bar's deadline or a draw the
                 // 30/s cap holds back (parity-08, NanoHudPark.h), so the bar goes on time and a
                 // held step shows. A draw blocked by anything else never shortens it.
-                const int64_t hudWaitMs = mHudPark.waitMs(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000);
+                // Shorter too while the menu is being built behind the app: to its next slice.
+                const int64_t hudWaitMs =
+                        overlayAheadWaitMs(mHudPark.waitMs(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000));
                 // Show Touches / Pointer Location (parity-13, Linux only: Android never opens the
                 // touchscreen here) add the touchscreen to the wait, beside the properties, never in
                 // their place: a property wait can't join a poll set, so a helper thread waits on them

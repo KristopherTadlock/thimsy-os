@@ -62,7 +62,13 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
         # gpt: a primary GPT torn by a cut-off write (D60firstboot's repartition) makes the
         # kernel read the backup at the card's end, as U-Boot does, instead of finding no
         # partitions and waiting for root forever (device-safety-1).
-        "bootargs": "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3",
+        # console, vt.global_cursor_default: the kernel writes to the serial port and never to the panel.
+        # Without a console= it takes the text screen (tty0) whatever the DT's stdout-path says, and
+        # the panel shows that text screen again each time the last program on it ends, between Nano and
+        # a game too (drm_lastclose, the RG ARC-D's second run). Nothing writes there now and its cursor
+        # is off, so what shows between two programs is black. Never add console=tty0.
+        "bootargs": "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3 "
+                    "vt.global_cursor_default=0 console=ttyS2,1500000n8",
         "magic": b"THIMSFIT",
     },
 }

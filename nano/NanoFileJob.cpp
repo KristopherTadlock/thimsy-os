@@ -40,6 +40,7 @@
 #include <condition_variable>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -51,6 +52,16 @@ namespace android {
 namespace nanofilejob {
 
 namespace {
+
+// The calling thread's copy buffer, made the first time it copies and kept until it ends. Never a
+// thread_local array: that is part of every thread's block, copying or not (384 KB in each of Nano's,
+// locked in memory by the home), and glibc then refuses a thread with a small stack (NanoPageLock.h).
+constexpr size_t kCopyBuffer = 256 * 1024;
+char* copyBuffer() {
+    static thread_local std::unique_ptr<char[]> buf;
+    if (!buf) buf.reset(new char[kCopyBuffer]);
+    return buf.get();
+}
 
 std::string dirOf(const std::string& p) {
     const size_t sl = p.find_last_of('/');
@@ -96,10 +107,13 @@ bool sameContent(int in, const std::string& b) {
     if (fstat(in, &sa) != 0 || stat(b.c_str(), &sb) != 0 || sa.st_size != sb.st_size) return false;
     const int fb = open(b.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fb < 0) return false;
-    static thread_local char ba[64 * 1024], bb[64 * 1024];
+    constexpr size_t kPart = 64 * 1024;
+    char* const ba = copyBuffer();
+    char* const bb = ba + kPart;
+    static_assert(2 * kPart <= kCopyBuffer, "both parts fit");
     bool same = true;
     for (off_t off = 0; same;) {
-        const ssize_t ra = pread(in, ba, sizeof(ba), off), rb = pread(fb, bb, sizeof(bb), off);
+        const ssize_t ra = pread(in, ba, kPart, off), rb = pread(fb, bb, kPart, off);
         if (ra != rb || ra < 0) { same = false; break; }
         if (ra == 0) break;
         same = memcmp(ba, bb, (size_t)ra) == 0;
@@ -317,12 +331,12 @@ bool copyFd(int in, const std::string& dst, int flags, const CopyIo* io) {
         out = open(target.c_str(), oflags, perm);
     }
     if (out < 0) return false;
-    static thread_local char buf[256 * 1024];
+    char* const buf = copyBuffer();
     bool ok = true;
     int err = 0;
     uint64_t total = 0;
     for (off_t off = 0; ok;) {
-        const ssize_t rd = pread(in, buf, sizeof(buf), off);
+        const ssize_t rd = pread(in, buf, kCopyBuffer, off);
         if (rd < 0 && errno == EINTR) continue;
         if (rd < 0) { ok = false; err = errno; break; }
         if (rd == 0) break;

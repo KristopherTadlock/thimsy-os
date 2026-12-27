@@ -896,7 +896,9 @@ void PlaneLayer::onMessageLocked(const Msg& m, std::vector<int>& fds, int64_t t,
             freeCv_.notify_all();
             break;
         case Kind::Shown:
-            if (showSentMs_ > 0) ALOGI("overlay: shown, %lld ms after `show` (Z9)", static_cast<long long>(t - showSentMs_));
+            if (showSentMs_ > 0)
+                ALOGI("overlay: shown, %lld ms after `show` (Z9), which waited %lld ms for the first frame's GPU work",
+                      static_cast<long long>(t - showSentMs_), static_cast<long long>(showWaitedMs_));
             showSentMs_ = 0;
             break;
         case Kind::Hidden:
@@ -1001,7 +1003,10 @@ void PlaneLayer::linkLoop() {
                     if (!sent) freeCv_.notify_all();
                 } else if (connected_) {
                     if (sendLocked(o.line, o.fds)) {
-                        if (o.line == "show\n") showSentMs_ = t;
+                        if (o.line == "show\n") {
+                            showSentMs_ = t;
+                            showWaitedMs_ = t - o.queuedMs;   // behind its first frame's GPU work
+                        }
                         if (o.line == "hide\n") hideSentMs_ = t;
                     }
                 }
@@ -1357,6 +1362,7 @@ bool PlaneLayer::sendVerb(const std::string& verb) {
         if (!connected_) return false;
         std::unique_ptr<Out> o(new Out());
         o->line = verb + "\n";
+        o->queuedMs = now();
         outbox_.push_back(std::move(o));
     }
     wake();

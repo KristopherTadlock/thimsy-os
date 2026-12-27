@@ -113,7 +113,7 @@ caps event7 abs ABS_HAT0Y -1 1
 9820 event2 EV_KEY BTN_EAST 0
 9820 event2 EV_SYN SYN_REPORT 0
 9900 intercept 0
-# Menu shown, the function button held (no Back button here): Home at 3 s, asked again and given up
+# Menu shown, the function button held (no Back button here): Home at 2 s, asked again and given up
 # with nobody to answer, then the emergency at 10 s.
 9950 intercept 1
 10000 event3 EV_KEY BTN_BACK 1

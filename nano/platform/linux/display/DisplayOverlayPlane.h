@@ -402,6 +402,7 @@ class PlaneLayer {
     bool beating_ = false;        // the stage has had a `heartbeat` since the last `heartbeat off`
     int64_t nextBeatMs_ = 0;
     int64_t showSentMs_ = 0, hideSentMs_ = 0;
+    int64_t showWaitedMs_ = 0;    // how long the last `show` waited in the outbox
     std::deque<std::unique_ptr<Job>> jobs_;   // for pump()
     std::deque<std::unique_ptr<Out>> outbox_; // for the link thread, in order
     bool hasFrozen_ = false;      // render thread's copy is in gpu_; this one is for the form

@@ -32,6 +32,11 @@
 
 namespace {
 
+// As Nano had on the RG ARC-D's second image (384 KB of thread_local buffers): glibc cuts this block out
+// of each thread's stack and refuses a 256 KB one with EINVAL, so the lock fell back onto the render
+// thread, before the menu. Every test here runs with it.
+thread_local volatile char gBig[384 * 1024];
+
 // The process's lock, with a gate to hold the thread inside it.
 struct Kernel {
     std::mutex mu;
@@ -81,7 +86,8 @@ struct Kernel {
 TEST(NanoPageLock, TheCallerDoesNotWaitForTheLock) {
     static Kernel k;   // static: the detached thread may still be returning when the test ends
     k.hold = true;
-    ASSERT_TRUE(nanopagelock::lockLater(nanopagelock::kAfterMenuMs, k.done(), k.calls()));
+    gBig[0] = 1;   // keeps the block in the program
+    ASSERT_EQ(nanopagelock::lockLater(nanopagelock::kAfterMenuMs, k.done(), k.calls()), 0);
     ASSERT_TRUE(k.until([] { return k.inLock; }));   // here while the lock is held up
     {
         std::lock_guard<std::mutex> l(k.mu);
@@ -100,8 +106,40 @@ TEST(NanoPageLock, TheCallerDoesNotWaitForTheLock) {
 TEST(NanoPageLock, ARefusedLockIsReported) {
     static Kernel k;
     k.rc = -1;
-    ASSERT_TRUE(nanopagelock::lockLater(0, k.done(), k.calls()));
+    ASSERT_EQ(nanopagelock::lockLater(0, k.done(), k.calls()), 0);
     ASSERT_TRUE(k.until([] { return k.dones == 1; }));
     EXPECT_EQ(k.doneErr, EPERM);
     EXPECT_FALSE(k.locked);
+}
+
+// No thread at all: the caller hears why, and nothing is locked, on its own thread or any other.
+TEST(NanoPageLock, WithNoThreadNothingIsLocked) {
+    static Kernel k;
+    static int tries = 0;
+    nanopagelock::Calls c = k.calls();
+    c.create = [](pthread_t*, const pthread_attr_t*, void* (*)(void*), void*) { tries++; return EAGAIN; };
+    EXPECT_EQ(nanopagelock::lockLater(0, k.done(), c), EAGAIN);
+    EXPECT_GT(tries, 1);
+    std::lock_guard<std::mutex> l(k.mu);
+    EXPECT_FALSE(k.inLock);
+    EXPECT_EQ(k.waitedMs, -1);
+    EXPECT_EQ(k.dones, 0);
+}
+
+// Only the system's own stack size is taken (more thread_local memory than any small one holds).
+TEST(NanoPageLock, ARefusedStackSizeIsNotTheEnd) {
+    static Kernel k;
+    nanopagelock::Calls c = k.calls();
+    c.create = [](pthread_t* t, const pthread_attr_t* a, void* (*run)(void*), void* arg) {
+        size_t own = 0, asked = 0;
+        pthread_attr_t def;
+        pthread_attr_init(&def);
+        pthread_attr_getstacksize(&def, &own);
+        pthread_attr_destroy(&def);
+        pthread_attr_getstacksize(a, &asked);
+        return asked < own ? EINVAL : pthread_create(t, a, run, arg);
+    };
+    ASSERT_EQ(nanopagelock::lockLater(0, k.done(), c), 0);
+    ASSERT_TRUE(k.until([] { return k.dones == 1; }));
+    EXPECT_TRUE(k.locked);
 }

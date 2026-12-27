@@ -125,6 +125,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/Debug.h"         // the debugging rows' help text (parity-14)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
 #include "platform/seams/GameMenu.h"      // the Quick Menu's "<Emulator> Menu" row (parity item 21)
+#include "platform/seams/OverlayLayer.h"  // appBehind: the return place is the home's where the overlay ends with the game
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
 #include "platform/seams/ShaderCompile.h"  // the shader browser's roots (W40-D6c)
@@ -148,10 +149,13 @@ static std::string ps3Fmt(const char* fmt, ...) {
 
 // english names the function button with one %s, or %1$s each time: translated, with the name this
 // device's button has (devkeys::functionPrompt), so prompts read "Mode + R1" on a device with a Mode
-// button. i18n_check holds each fnText key to that.
-static std::string fnText(const char* english) {
+// button. i18n_check holds each fnText key to that. holdMs: the text names the button's 3 s hold, shown
+// with this device's (devkeys::withHoldSeconds).
+static std::string fnText(const char* english, long holdMs = devkeys::kFunctionHoldMs) {
     const std::string name = devkeys::functionPrompt();
     const char* fmt = trDyn(english);
+    std::string held;
+    if (holdMs != devkeys::kFunctionHoldMs) fmt = (held = devkeys::withHoldSeconds(fmt, holdMs)).c_str();
     const int n = snprintf(nullptr, 0, fmt, name.c_str());
     if (n <= 0) return english;
     std::string out((size_t)n + 1, '\0');
@@ -737,7 +741,8 @@ NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string
         it.action = 0;
         it.value = "On";
         it.desc = fnText("On this device the %s button is the Home button, which can't be given to games. "
-                         "It always opens the Quick Menu, and holding it for 3 seconds returns to the home screen.");
+                         "It always opens the Quick Menu, and holding it for 3 seconds returns to the home screen.",
+                         devkeys::current().functionHoldMs());
     } else if (it.binding && !strcmp(it.binding->key, "persist.gammaos.nano.mode_quick_settings")
                && devkeys::current().sharedBack) {
         // Back is the button there: a tap stays Back, and the switch off leaves it plain Back.
@@ -754,24 +759,58 @@ NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string
 // normal maps come back through nmapForIcon's cache (refilled on a miss). Callers that
 // copied the old handles into Ps3Cat/Ps3Item entries must rebuild them (buildPs3Cats).
 void NanoMenu::ps3LoadCatIcons() {
-    static const char* kCatIconFiles[6] = {
-        "xmb_icon_001.png", "xmb_icon_002.png", "xmb_icon_003.png",
-        "xmb_icon_004.png", "xmb_icon_005.png", "xmb_icon_006.png",
-    };
-    const int catCap = ps3::iconTexCap(mWidth, mHeight, ps3::CAT_ICON_ACTIVE, 512);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         if (mPs3CatTex[i]) glDeleteTextures(1, &mPs3CatTex[i]);
-        mPs3CatTex[i] = loadPs3IconTex(kCatIconFiles[i], catCap);
-        mPs3CatNmap[i] = nmapForIcon(i + 1);   // category icons are xmb_icon 1..6
+        mPs3CatTex[i] = 0;
+        ps3LoadCatIcon(i);
     }
-    // Quick Menu category icon (free slot 6): the xmb_icon_054 power glyph + its
-    // glass normal map, so the new category renders the live-wave glass effect.
-    if (mPs3CatTex[6]) glDeleteTextures(1, &mPs3CatTex[6]);
-    mPs3CatTex[6]  = loadPs3IconTex("xmb_icon_054.png", catCap);
-    mPs3CatNmap[6] = nmapForIcon(54);
 }
 
-void NanoMenu::initPs3Menu() {
+void NanoMenu::ps3LoadCatIcon(int i) {
+    // Category icons are xmb_icon 1..6. The Quick Menu category icon (free slot 6) is the
+    // xmb_icon_054 power glyph + its glass normal map, so the new category renders the live-wave
+    // glass effect.
+    static const int kCatIcons[7] = {1, 2, 3, 4, 5, 6, 54};
+    if (i < 0 || i >= 7 || mPs3CatTex[i]) return;
+    char file[32];
+    snprintf(file, sizeof(file), "xmb_icon_%03d.png", kCatIcons[i]);
+    mPs3CatTex[i] = loadPs3IconTex(file, ps3::iconTexCap(mWidth, mHeight, ps3::CAT_ICON_ACTIVE, 512));
+    mPs3CatNmap[i] = nmapForIcon(kCatIcons[i]);
+}
+
+// The icons buildPs3Cats asks for, one at a time (512x512 PNGs, 10 to 30 ms each on an A55): the
+// overlay's build ahead fills the icon caches with them, and the build itself then finds them there.
+// An icon missing here is only loaded by the build instead.
+bool NanoMenu::ps3MenuIconAhead(int at) {
+    static const std::vector<int> icons = [] {
+        std::vector<int> v = {83, 5, 54, 3, 16, 71, 85, 86, 73, 81};   // buildQuickMenuItems' rows
+        for (int c = 0; c < kPs3DataCatCount; c++)
+            for (int i = 0; i < kPs3DataCats[c].itemCount; i++) {
+                const int icon = kPs3DataCats[c].items[i].icon >= 0 ? kPs3DataCats[c].items[i].icon : 5;
+                if (std::find(v.begin(), v.end(), icon) == v.end()) v.push_back(icon);
+            }
+        return v;
+    }();
+    if (at < 0) return false;
+    if (at < (int)icons.size()) {
+        (void)iconTexForIcon(icons[at]);
+        (void)nmapForIcon(icons[at]);
+        return true;
+    }
+    at -= (int)icons.size();
+    static const int kBevels[] = {15, 16, 19, 20};   // Recently Played, a system without its own, Applications, Pinned Apps
+    if (at < 4) {
+        (void)bevelForIconIdx(kBevels[at]);
+        return true;
+    }
+    at -= 4;
+    if (at >= (int)mXmbSystems.size()) return false;
+    const XmbSystem& sys = mXmbSystems[at];
+    if (sys.enabled && !(sys.roms.empty() && sys.builtin)) resolveSystemIcon(sys.iconRef, nullptr, nullptr);
+    return true;
+}
+
+void NanoMenu::initPs3Menu(bool warmText) {
     if (mPs3MenuBuilt) return;
     // Clear any stale BT receive-mode flag left by a prior session that exited
     // mid-receive, so the BondStateMachine inbound branch can't suppress Settings
@@ -785,8 +824,31 @@ void NanoMenu::initPs3Menu() {
     if (mPs3UiScale < 0.5f || mPs3UiScale > 2.0f) mPs3UiScale = 1.12f;
     loadCatOrder();   // home category order + visibility (before buildPs3Cats below)
     initGlassIcons();
-    ps3LoadCatIcons();
+    for (int i = 0; i < 7; i++) ps3LoadCatIcon(i);
     buildPs3Cats();
+    if (warmText)
+        for (int part = 0; ps3MenuWarmText(part); part++) {}
+    loadPs3ThemeSettings();   // apply any saved Theme Settings (colour / day-night)
+    buildTimezoneList();      // populate mTzEntries + pre-select the current zone so
+                              // Settings -> Date and Time shows the live "Time Zone" value
+    mPs3MenuBuilt = true;
+    ALOGI("ps3menu: built %zu categories", mPs3Cats.size());
+    // DSi theme: after an app exit this is a fresh process, so replay the saved nav path to
+    // return to the exact card we launched from (one-shot; no-op when the prop is empty). Not in an
+    // overlay that ends with its game (Linux): the home that starts then is the one to return there, and
+    // the menu built behind the game would have taken the place away from it at every launch.
+    if (!mOverlayMode || mOverlayWallpaper ||
+        nanoseam::overlaylayer::appBehind() == nanoseam::overlaylayer::AppBehind::NotAsked)
+        ndsRestoreReturnPath();
+    returnPlaceReadProp();   // XMB and Minima: the place a search launch left (item searchret)
+}
+
+// initPs3Menu's pre-warm, a part at a time: a root row of the static tree with all below it, then a
+// built category, then a quarter of the keyboard at one size. Each part is a few milliseconds to a few
+// tens (on Mesa's Panfrost every new glyph is a GPU job of its own, so a part is kept small). The
+// overlay's build ahead runs them with rests between; everywhere else they run in one go.
+bool NanoMenu::ps3MenuWarmText(int part) {
+    if (part < 0) return false;
     // Pre-warm everything the first draw of any submenu would otherwise build
     // lazily inside a single frame: the glass normal maps for every icon in
     // the static DATA tree, and the glyph-atlas entries (+ width cache) for
@@ -831,19 +893,24 @@ void NanoMenu::initPs3Menu() {
                 }
             };
         for (int ci = 0; ci < kPs3DataCatCount; ci++) {
-            warmStr(kPs3DataCats[ci].name, sCat, 0.0f);
-            warm(kPs3DataCats[ci].items, kPs3DataCats[ci].itemCount);
+            const int n = kPs3DataCats[ci].itemCount > 0 ? kPs3DataCats[ci].itemCount : 1;
+            if (part >= n) { part -= n; continue; }
+            if (part == 0) warmStr(kPs3DataCats[ci].name, sCat, 0.0f);
+            if (part < kPs3DataCats[ci].itemCount) warm(kPs3DataCats[ci].items + part, 1);
+            return true;
         }
         // (b) Dynamically-built rows (console/system tiles, Recently Played,
         // Applications, Game Systems): their labels/values are NOT in the static
         // DATA tree, so without this they rasterize on demand on first scroll.
         for (const auto& cat : mPs3Cats) {
+            if (part-- > 0) continue;
             warmStr(cat.name.c_str(), sCat, 0.0f);
             for (const auto& it : cat.items) {
                 warmStr(it.label.c_str(), sLabel, sActive);
                 warmStr(it.desc.c_str(),  sDesc, 0.0f);
                 warmStr(it.value.c_str(), sLabel, 0.0f);
             }
+            return true;
         }
         // (c) On-screen keyboard glyphs. The OSK was the one screen NOT warmed
         // here, so opening it cold-rasterized ~95 printable ASCII at its own
@@ -861,26 +928,24 @@ void NanoMenu::initPs3Menu() {
             // keys 1.85/1.35, candidate 1.7, action 1.6, lang 1.5, superscript
             // 1.0/0.85).
             static const float oskMul[] = {2.0f, 1.85f, 1.7f, 1.6f, 1.5f, 1.35f, 1.0f, 0.85f};
-            char ch[2] = {0, 0};
-            for (float m : oskMul) {
-                const float sc = m * osf;
-                for (int c = 0x20; c < 0x7f; c++) { ch[0] = (char)c; (void)measureText(ch, sc); }
-            }
+            auto keysAt = [&](float sc) {   // true: it was this part's
+                for (int from = 0x20; from < 0x7f; from += 24) {
+                    if (part-- > 0) continue;
+                    char ch[2] = {0, 0};
+                    for (int c = from; c < from + 24 && c < 0x7f; c++) { ch[0] = (char)c; (void)measureText(ch, sc); }
+                    return true;
+                }
+                return false;
+            };
+            for (float m : oskMul)
+                if (keysAt(m * osf)) return true;
             const float tks = oskTouchKeyScale();   // the touch keyboard's keys
             if (tks != osf)
                 for (float m : {1.85f, 1.7f, 1.35f, 1.0f, 0.85f})
-                    for (int c = 0x20; c < 0x7f; c++) { ch[0] = (char)c; (void)measureText(ch, m * tks); }
+                    if (keysAt(m * tks)) return true;
         }
     }
-    loadPs3ThemeSettings();   // apply any saved Theme Settings (colour / day-night)
-    buildTimezoneList();      // populate mTzEntries + pre-select the current zone so
-                              // Settings -> Date and Time shows the live "Time Zone" value
-    mPs3MenuBuilt = true;
-    ALOGI("ps3menu: built %zu categories", mPs3Cats.size());
-    // DSi theme: after an app exit this is a fresh process, so replay the saved nav path to
-    // return to the exact card we launched from (one-shot; no-op when the prop is empty).
-    ndsRestoreReturnPath();
-    returnPlaceReadProp();   // XMB and Minima: the place a search launch left (item searchret)
+    return false;
 }
 
 // Theme Settings appearance rows that only affect one home theme are hidden in the others,
@@ -3745,7 +3810,7 @@ void NanoMenu::buildGpHotkeys(Ps3Level& out) {
     if (gpLeaf(out, "Universal Hotkeys", nullptr, 5))
         out.items.back().desc = devkeys::current().sharedBack
             ? fnText("In a game, hold the %s button and press another button to save, load, fast forward or rewind. On its own, a tap is still Back, holding it for a second opens the Quick Menu, and holding it for 3 seconds closes the game.")
-            : fnText("In a game, hold the %1$s button and press another button to save, load, fast forward or rewind. Pressing the %1$s button on its own still opens the Quick Menu. Holding it on its own for 3 seconds closes the game.");
+            : fnText("In a game, hold the %1$s button and press another button to save, load, fast forward or rewind. Pressing the %1$s button on its own still opens the Quick Menu. Holding it on its own for 3 seconds closes the game.", devkeys::current().functionHoldMs());
     if (gpLeaf(out, "Hotkey Combo", nullptr, 5))
         out.items.back().desc = fnText("In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.");
     if (gpLeaf(out, "Save State Button", nullptr, 5))
@@ -3757,7 +3822,8 @@ void NanoMenu::buildGpHotkeys(Ps3Level& out) {
     if (gpLeaf(out, "Rewind Button", nullptr, 5))
         out.items.back().desc = fnText("%s + this button turns rewind on or off. Works where the emulator can rewind and rewind is turned on in its settings.");
     if (gpLeaf(out, "Quit Game Button", nullptr, 5))
-        out.items.back().desc = fnText("%1$s + this button closes the game and returns to the menu, as holding the %1$s button for 3 seconds does. The emulator saves first where it can. Off by default.");
+        out.items.back().desc = fnText("%1$s + this button closes the game and returns to the menu, as holding the %1$s button for 3 seconds does. The emulator saves first where it can. Off by default.",
+                                         devkeys::current().functionHoldMs());
     if (gpLeaf(out, "Hold to Quit", nullptr, 5))
         out.items.back().desc = "On: the quit button must be held for a second, so a slip cannot close the game.";
     if (gpLeaf(out, "Disc Swap Button", nullptr, 5))

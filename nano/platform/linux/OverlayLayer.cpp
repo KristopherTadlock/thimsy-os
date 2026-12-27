@@ -147,6 +147,12 @@ bool available() { return planeIfAny() != nullptr; }
 
 bool needsComposer() { return false; }
 
+// Each launch starts a new overlay process, so each game's first raise would build the whole menu.
+AppBehind appBehind() {
+    plane::PlaneLayer* p = planeIfAny();
+    return p != nullptr && p->connected() && p->bufferSize().w > 0 ? AppBehind::Up : AppBehind::Starting;
+}
+
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;
     *out = Created();

@@ -5,6 +5,7 @@
  * hardware pointer, the boundary and the rate limit. No alsa-lib.
  */
 #include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -88,6 +89,36 @@ static void test_boundary(void) {
     CHECK(tr_boundary(0) == 0, "no buffer");
 }
 
+/* Found with the RG ARC-D's silent start: a waiting stream ended with an I/O error at the slave's
+ * first underrun. */
+static void test_poll_events(void) {
+    CHECK(tr_poll_events(POLLOUT, 0) == POLLOUT, "a period was played");
+    CHECK(tr_poll_events(0, 0) == 0, "nothing yet");
+    CHECK(tr_poll_events(POLLERR, 1) == POLLOUT, "the slave underran: write again");
+    CHECK(tr_poll_events(POLLOUT | POLLERR, 1) == POLLOUT, "underran with room: no error left");
+    CHECK(tr_poll_events(POLLNVAL, 1) == POLLOUT && tr_poll_events(POLLERR | POLLHUP, 1) == POLLOUT,
+          "the slave is gone: the next write replaces it");
+    CHECK(tr_poll_events(POLLERR, 0) == POLLERR, "an error of a slave that plays is an error");
+    CHECK(tr_poll_events(0, 1) == 0, "nothing to tell yet");
+}
+
+static void test_restart_level(void) {
+    unsigned long avail_min;
+    CHECK(tr_restart_level(1024, 512, 2048) == 1024, "RetroArch: half its buffer");
+    CHECK(tr_restart_level(2048, 512, 2048) == 1024, "snd_pcm_set_params asks for a full buffer: half");
+    CHECK(tr_restart_level(1UL << 62, 512, 2048) == 1024, "a program that starts by itself");
+    CHECK(tr_restart_level(1, 512, 2048) == 1, "start on the first frame");
+    CHECK(tr_restart_level(0, 512, 2048) == 1, "no threshold");
+    CHECK(tr_restart_level(1024, 1536, 2048) == 512, "waits for three periods of room");
+    CHECK(tr_restart_level(1024, 2048, 2048) == 1 && tr_restart_level(1024, 9999, 2048) == 1, "waits for an empty buffer");
+    CHECK(tr_restart_level(0, 0, 0) == 1, "no buffer");
+    /* One frame below the level there is still the room a waiting program asked for. */
+    for (avail_min = 1; avail_min < 2048; avail_min++) {
+        if (2048 - (tr_restart_level(2048, avail_min, 2048) - 1) < avail_min) break;
+    }
+    CHECK(avail_min == 2048, "no wait on a stopped slave (avail_min %lu)", avail_min);
+}
+
 static void test_due(void) {
     long long next = 0;
     CHECK(tr_due(1000, &next, TR_CHECK_MS) && next == 1000 + TR_CHECK_MS, "first look");
@@ -101,6 +132,8 @@ int main(void) {
     test_queued();
     test_hw_pointer();
     test_boundary();
+    test_poll_events();
+    test_restart_level();
     test_due();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;

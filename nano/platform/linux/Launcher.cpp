@@ -790,9 +790,9 @@ class LinuxLauncherImpl : public LinuxLauncher {
         if (!prepareAutoconfig(autoconfig, options_.shippedAutoconfigDir,
                                options_.inputDir + "/" + thimsy::padd::kRetroarchAutoconfigDir, &why))
             ALOGW("RetroArch's autoconfig folder: %s; pads use RetroArch's defaults", why.c_str());
-        if (!writeFileAtomic(options_.runDir + "/" + kAppendFile, retroarchAppend(q.plan, *facts, autoconfig), error))
-            return false;
-        return true;
+        std::string append = retroarchAppend(q.plan, *facts, autoconfig);
+        append += retroarchOldHomeFolders(cfg, append);
+        return writeFileAtomic(options_.runDir + "/" + kAppendFile, append, error);
     }
 
     // The user's own savestate_auto_save and _load for this launch, and the record the next launch reads
@@ -1510,6 +1510,29 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     // side: its widgets, messages and input overlays (gpl/patches/retroarch 0007, CU-TURN-5). It decides, not
     // this file, so the user's own settings for the three stand at every launch.
     cfgLine(&out, "video_rotation", std::to_string(launchRotation(facts) / 90));
+    return out;
+}
+
+std::string retroarchOldHomeFolders(const std::string& cfgText, const std::string& append) {
+    std::string out;
+    size_t at = 0;
+    while (at < cfgText.size()) {
+        const size_t end = std::min(cfgText.find('\n', at), cfgText.size());
+        const std::string line = cfgText.substr(at, end - at);
+        at = end + 1;
+        const size_t tilde = line.find("\"~/");
+        const size_t eq = line.find('=');
+        if (tilde == std::string::npos || eq == std::string::npos || eq > tilde) continue;
+        const std::string key = trimmed(line.substr(0, eq));
+        const std::string path = line.substr(tilde + 2, line.find('"', tilde + 1) - tilde - 2);
+        // The image's folders and the drives' own. Under HOME=/storage none of the three names is a real folder:
+        // a drive's is its volume id.
+        bool old = false;
+        for (const char* root : {"/usr/", "/run/", "/storage/"}) old = old || path.compare(0, strlen(root), root) == 0;
+        if (!old || key.empty() || key[0] == '#') continue;
+        if (!android::nanoautostate::valueIn(append, key).empty()) continue;
+        cfgLine(&out, key, path);
+    }
     return out;
 }
 

@@ -70,6 +70,7 @@
 #include "NanoWifiResult.h"  // how a Wi-Fi connect attempt ended (wrong password, not found, timeout)
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
+#include "NanoOverlayRaise.h" // the menu built ahead behind a running app (overlayraise::Ahead)
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
 #include "NanoDebugGate.h"   // USB / Wireless Debugging's credential gate and copy notice (parity-14)
 #include "NanoFocus.h"       // who has focus when the overlay is raised
@@ -1160,6 +1161,21 @@ private:
                            const std::string& contentUri, bool tabbed, std::string& out);
     static bool overlayRoomy();       // 3 GB or more: the park keeps the XMB GPU working set
     void overlayGpuPark();            // drop the XMB GPU working set while an app is in front
+    void overlayGpuDrop();            // its drop, also when RAM runs short behind a kept set
+    // The menu built behind the running app, ahead of its first raise, where the platform asks for it
+    // (NanoOverlayRaise.h's Ahead; OverlayLayer.h's appBehind). Render thread, the parked loop only.
+    void overlayAheadTick();
+    bool overlayAheadPart();          // the next part; false once all is built
+    int64_t overlayAheadWaitMs(int64_t idleMs) const;
+    overlayraise::Ahead mAhead;
+    int mAheadPhase = 0;              // which kind of part is next (overlayAheadPart); -1: all built
+    int mAheadAt = 0;                 // and which one of them
+    int mAheadParts = 0;              // for the log line at the end: parts run, their time, the GPU's
+    int64_t mAheadCpuMs = 0, mAheadGpuMs = 0, mAheadLongestMs = 0, mAheadStartMs = 0;
+    long mAheadFreeMb = 0;            // free RAM at its first part
+    // This raise's parts, for its one log line (after its first frame).
+    int64_t mRaiseReadMs = 0, mRaiseMenuMs = 0, mRaiseWaveMs = 0, mRaiseRowsMs = 0;
+    const char* mRaiseFound = "";     // what the raise found: built ahead, kept, partly built, nothing
     void overlayGpuUnpark();          // rebuild it (lazily where possible) before the overlay draws
     // A raise for the button map alone (qs_summon=3) leaves the XMB unread and unbuilt: on the T820
     // that work took most of a second before the map's first frame. overlayPrepareXmb catches up
@@ -3856,7 +3872,9 @@ private:
     bool   mIconGlassReady = false;
     bool   mIconGlassTried = false;
 
-    void initPs3Menu();
+    void initPs3Menu(bool warmText = true);   // warmText false: the glyphs come as drawn, or by ps3MenuWarmText
+    bool ps3MenuWarmText(int part);           // one part of that pre-warm; false: there is no such part
+    bool ps3MenuIconAhead(int at);            // one icon of the menu's columns, for overlayAheadPart; false: past the last
     void buildPs3Cats();
     // Rebuild the cats after a background rescan changed ROM lists, re-finding
     // each category's selected item by label (no selection yank). Driven by
@@ -4461,6 +4479,7 @@ private:
     std::vector<EmuCatEntry> mEmuCatalog;      // all players across all bundled platforms (loaded once)
     std::string mEmuPickFilter;                // current emulator-picker substring filter
     void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
+    static std::vector<std::string> emuCatalogFiles();   // their paths: the user's, else the image's
     void buildEmulatorPicker(Ps3Level& out);   // build the filtered emulator list screen
     void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
     std::string emuPlatformFor(const XmbSystem& sys);   // the catalog platform a system plays ("" = none)
@@ -7135,6 +7154,7 @@ private:
     // Icon rendering
     void initIconTextures();
     void ps3LoadCatIcons();          // (re)load the 7 category icon textures + their glass normal maps
+    void ps3LoadCatIcon(int i);      // one of them, if it is not loaded yet
     void drawIcon(int iconIdx, float x, float y, float size,
                   float r, float g, float b, float a);
     // Draw an arbitrary GL texture handle (PS3 category icons live outside

@@ -48,7 +48,8 @@ sleep on this image. Under its Android, the RK817's register 0xf4 reads 0x18
 sets the function and never the polarity, so `deep` may leave the PMIC asleep.
 To try it on a test card: `thimsy-prop set persist.thimsy.power.mem_sleep deep`,
 sleep once, and read `/storage/.bootlog` after the next start. Test cards also
-have `linux-dev.fragment` (the kernel's sleep debugging).
+have `linux-dev.fragment` (the kernel's sleep debugging, and each sound device's
+set-up in `/proc/asound`, which `S00devlog` keeps in `sound.txt`).
 
 The pieces (catch-up package DEEPSLEEP, item Y-1c; written, uncompiled, not
 yet run on a unit; docs/linux/DECISIONS.md CU-DEEPSLEEP-1 to 7):

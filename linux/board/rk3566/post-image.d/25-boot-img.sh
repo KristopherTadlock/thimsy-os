@@ -25,7 +25,7 @@ if [ -z "$BUILD_TARGET" ]; then
 	BUILD_TARGET=${BASE_DIR:-}
 	BUILD_TARGET=${BUILD_TARGET##*/output-}
 fi
-DEV_BOOTARGS="loglevel=7 panic=30 reserve_mem=2M:4096:oops ramoops.mem_name=oops ramoops.record_size=0x40000 ramoops.console_size=0x80000 console=tty0 console=ttyS2,1500000n8"
+DEV_BOOTARGS="loglevel=7 panic=30 reserve_mem=2M:4096:oops ramoops.mem_name=oops ramoops.record_size=0x40000 ramoops.console_size=0x80000"
 
 kernel=
 for k in "$BIN/Image" "$BIN/Image.zst"; do
@@ -57,10 +57,11 @@ for id in $DEVICES; do
 	if [ -f "$BOARD/devices/$id.board-id" ]; then
 		set -- "$@" --board-id "$BOARD/devices/$id.board-id"
 	fi
-	# A test card (thimsy_<family>_hw_dev) shows what the kernel does, on the
-	# panel and the serial port, stays 30 s at a panic instead of one, and
-	# keeps the kernel's log in RAM through the restart, where S00devlog finds
-	# it (CU-FIRST-BOOT-17). Later words win over the family's.
+	# A test card (thimsy_<family>_hw_dev) shows what the kernel does on the
+	# serial port, stays 30 s at a panic instead of one, and keeps the kernel's
+	# log in RAM through the restart, where S00devlog finds it
+	# (CU-FIRST-BOOT-17). Later words win over the family's. Not on the panel:
+	# that text came back between Nano and every game (fit.py's bootargs).
 	case $BUILD_TARGET in
 	*_hw_dev) set -- "$@" --bootargs-append "$DEV_BOOTARGS" ;;
 	esac

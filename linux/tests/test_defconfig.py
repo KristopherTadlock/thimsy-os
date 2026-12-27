@@ -141,6 +141,8 @@ class CommittedTree(unittest.TestCase):
                          ["$(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/linux-dev.fragment"])
         have = kconfig_values(LINUX / "board/rk3566/linux-dev.fragment")
         self.assertEqual((have.get("CONFIG_PM_DEBUG"), have.get("CONFIG_DPM_WATCHDOG")), ("y", "y"))
+        # S00devlog's sound.txt reads /proc/asound/card*/pcm*p/sub*/hw_params.
+        self.assertEqual(have.get("CONFIG_SND_VERBOSE_PROCFS"), "y")
         self.assertEqual((dev.sdk_from + "_release", dev.publish), (rel.sdk_from, False))
 
     def board_devices(self):

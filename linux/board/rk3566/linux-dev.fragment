@@ -1,5 +1,6 @@
 # Test cards only (thimsy_rk3566_hw_dev; configs/fragments/hw-rk3566-dev.fragment):
-# what a device that does not come back from sleep leaves behind.
+# what a device that does not come back from sleep, or plays no sound, leaves
+# behind.
 # SPDX-License-Identifier: MIT
 #
 # Not in linux.d, which every image takes. PM_DEBUG brings pm_wakeup_irq (what
@@ -9,7 +10,10 @@
 # keeps that through the restart and S00devlog copies it to the card. 30 s, not
 # the kernel's 120; a test card then stays at the panic for 30 s more (panic=30,
 # post-image.d/25-boot-img.sh). The record is in RAM until that restart, so wait
-# a minute before cutting the power.
+# a minute before cutting the power. SND_VERBOSE_PROCFS gives each sound device
+# its /proc/asound/card*/pcm*/sub*/hw_params and status, which S00devlog keeps
+# in sound.txt; ROCKNIX's configuration has it off, and so has a release card.
 CONFIG_PM_DEBUG=y
 CONFIG_DPM_WATCHDOG=y
 CONFIG_DPM_WATCHDOG_TIMEOUT=30
+CONFIG_SND_VERBOSE_PROCFS=y

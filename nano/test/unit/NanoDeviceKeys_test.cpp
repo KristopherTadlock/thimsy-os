@@ -164,6 +164,7 @@ TEST(DeviceKeys, WithNoBackButtonTheFunctionButtonIsTheWayHome) {
     for (const auto& c : cases->arr) {
         EXPECT_EQ(devkeys::functionIsHome(c.getBool("android_home"), c.getBool("back")), c.getBool("want"))
                 << c.getString("name");
+        EXPECT_EQ(devkeys::functionHoldMs(c.getBool("back")), c.getInt("hold_ms")) << c.getString("name");
     }
     const devkeys::Map one = devkeys::resolve(
             R"({"default": {"function": [{"label": "F", "linux": 316, "android": "BUTTON_MODE"}], "back": []}})",
@@ -171,6 +172,32 @@ TEST(DeviceKeys, WithNoBackButtonTheFunctionButtonIsTheWayHome) {
     EXPECT_TRUE(one.hasHomeFunction());
     EXPECT_TRUE(one.isHomeFunction(316));
     EXPECT_FALSE(one.isHomeFunction(158));
+    EXPECT_EQ(one.functionHoldMs(), 2000);
+}
+
+// The owner, after the RG ARC-D's second run: 2 s is enough there. Back's own hold, and the hold of a
+// function button beside a Back button, stay 3 s, and the recovery hold 10 s.
+TEST(DeviceKeys, TheLoneFunctionButtonsHoldIsTwoSeconds) {
+    using R = devkeys::FunctionRelease;
+    const long lone = devkeys::functionHoldMs(false);
+    for (const bool hotkeys : {false, true}) {
+        EXPECT_EQ(devkeys::functionRelease(true, hotkeys, false, 1999, lone), R::QuickMenu);
+        EXPECT_EQ(devkeys::functionRelease(true, hotkeys, false, 2000, lone), R::Nothing);
+        EXPECT_EQ(devkeys::functionRelease(true, hotkeys, true, 100, lone), R::Nothing);
+    }
+    EXPECT_EQ(devkeys::functionHoldMs(true), devkeys::kFunctionHoldMs);
+    EXPECT_EQ(devkeys::kFunctionHoldMs, 3000);
+    EXPECT_EQ(devkeys::kSharedBackMenuMs, 3000);
+    EXPECT_EQ(devkeys::kRecoveryHoldMs, 10000);
+    EXPECT_EQ(devkeys::builtin().functionHoldMs(), 3000);   // the RG Cube's
+}
+
+// The menu's texts name the hold; a device that holds it for less says so, in every language.
+TEST(DeviceKeys, TheTextsNameThisDevicesHold) {
+    EXPECT_EQ(devkeys::withHoldSeconds("holding it for 3 seconds", 2000), "holding it for 2 seconds");
+    EXPECT_EQ(devkeys::withHoldSeconds("%1$s 3\xe7\xa7\x92", 2000), "%1$s 2\xe7\xa7\x92");
+    EXPECT_EQ(devkeys::withHoldSeconds("holding it for 3 seconds", 3000), "holding it for 3 seconds");
+    EXPECT_EQ(devkeys::withHoldSeconds("no hold here", 2000), "no hold here");
 }
 
 // Linux has no table: thimsy-prop's word on device.json's pad.
@@ -181,6 +208,7 @@ TEST(DeviceKeys, LinuxTakesTheFunctionButtonFromDeviceJson) {
     EXPECT_TRUE(arc.isHomeFunction(316));
     EXPECT_TRUE(arc.isFunction(68));   // a keyboard's F10
     EXPECT_FALSE(arc.isBack(158));
+    EXPECT_EQ(arc.functionHoldMs(), 2000);
     EXPECT_EQ(arc.modifierCodes(), (std::vector<int>{316, 68}));
     const devkeys::Map withBack = devkeys::fromDeviceProps(props({{"ro.thimsy.device.function_label", "M"}}));
     EXPECT_EQ(withBack.functionPrompt(), "M");

@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <link.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -115,6 +116,19 @@ protected:
 };
 
 }  // namespace
+
+// The copy buffers were thread_local arrays: 384 KB in every thread of Nano's, and no thread with a
+// small stack could start (the home's page lock ran before the menu on the RG ARC-D). What each thread
+// is given for this program's thread_local variables stays small.
+TEST(FileJobThreads, NoCopyBufferInEveryThread) {
+  size_t block = 0;
+  dl_iterate_phdr([](dl_phdr_info* info, size_t, void* out) {
+    for (int i = 0; i < info->dlpi_phnum; i++)
+      if (info->dlpi_phdr[i].p_type == PT_TLS) *static_cast<size_t*>(out) = info->dlpi_phdr[i].p_memsz;
+    return 1;   // the first is the program itself
+  }, &block);
+  EXPECT_LT(block, 16u * 1024);
+}
 
 // ---- never overwrites ----
 

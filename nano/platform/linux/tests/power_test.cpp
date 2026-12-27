@@ -101,6 +101,24 @@ TEST_F(PowerTest, ReadsCapacityAndStatus) {
     EXPECT_FALSE(charging);
 }
 
+// The RG ARC-D's RK817 (CU-ARCD, 2026-12-26): done at 100 %, it let the battery go to 96 % with the
+// cable in, "Discharging" all the way, and then charged again.
+TEST_F(PowerTest, AFullBatteryRestingOnTheCableIsShownCharging) {
+    put(supply("battery/type"), "Battery\n");
+    put(supply("battery/capacity"), "97\n");
+    put(supply("battery/status"), "Discharging\n");
+    put(supply("charger/type"), "USB\n");
+    put(supply("charger/online"), "1\n");
+    EXPECT_TRUE(nanolinux::power::readBattery(root()).charging);
+    put(supply("battery/capacity"), "95\n");
+    EXPECT_TRUE(nanolinux::power::readBattery(root()).charging);
+    put(supply("battery/capacity"), "94\n");   // a cable too weak for the game says so
+    EXPECT_FALSE(nanolinux::power::readBattery(root()).charging);
+    put(supply("battery/capacity"), "97\n");
+    put(supply("charger/online"), "0\n");
+    EXPECT_FALSE(nanolinux::power::readBattery(root()).charging);
+}
+
 TEST_F(PowerTest, ClampsAndFallsBackToChargeOrEnergy) {
     put(supply("BAT0/type"), "Battery\n");
     put(supply("BAT0/capacity"), "104\n");
