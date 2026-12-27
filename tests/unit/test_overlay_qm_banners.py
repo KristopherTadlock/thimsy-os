@@ -66,7 +66,7 @@ class OverlayBanners(unittest.TestCase):
         self.assertIn("promptBusy(d.req.id, d.seq);", aside)
         self.assertNotIn("answer(", aside)
         # The panel Nano turns off itself: its loop stands still there, so the pop-up goes first.
-        sleep = self.body("NanoMenuInput.cpp", "bool NanoMenu::enterDrmSleep() {", "videoHardFree();")
+        sleep = self.body("NanoMenuInput.cpp", "bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {", "videoHardFree();")
         self.assertIn('promptSetAside("screen off");', sleep)
 
     def test_the_cpu_quick_menus_presses_answer_no_pop_up(self):
