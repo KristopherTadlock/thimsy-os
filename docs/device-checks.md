@@ -143,6 +143,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **ScummVM's games in the list (R-423, Android and Linux).** Rename a game in ScummVM and quit it: Nano shows one entry with the new name within about half a minute. Remove ScummVM's only game: it leaves Nano's list within about half a minute and stays gone after a restart.
 - [ ] **Typing Japanese, Chinese and Korean (R-420, Android and Linux).** Japanese keyboard: "ra-men" gives ラーメン in the candidates, "." after it 。; "matcha" まっちゃ or 抹茶. Rename a copy of a .gb file: clear the name, "mario", pick マリオ, ".gb", Done: the file is マリオ.gb. Chinese: "henan" offers 河, then 南; "fanguan" 饭, 馆. Korean: 과, backspace: 고.
 - [ ] **Downloads on Android that are stopped (R-419, Android).** Start a theme download and turn Wi-Fi off: it reports failure after some minutes and a retry works. During a download `ps -A -o PID,PGID,CLS,NI,NAME` shows the helper at normal priority. Play an IPTV channel with `[...]` in its address.
 - [ ] **An interrupted theme install (R-417, Android and Linux).** Start a theme download, start a game during it, return and open the downloader: `/data/system/nano_esde_themes/.dl_stage` is gone, and the next install is whole.
