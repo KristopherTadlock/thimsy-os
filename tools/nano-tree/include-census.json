@@ -742,6 +742,7 @@
     "lib:egl:EGL/egl.h",
     "lib:freetype:ft2build.h",
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoAppIcons.h",
     "nano:NanoArchive.h",
     "nano:NanoAudio.h",
     "nano:NanoAviDemux.h",
@@ -756,6 +757,7 @@
     "nano:NanoFileJob.h",
     "nano:NanoFocus.h",
     "nano:NanoFrameFlag.h",
+    "nano:NanoHelpRow.h",
     "nano:NanoHotkeyCombo.h",
     "nano:NanoHudPark.h",
     "nano:NanoJson.h",
@@ -769,6 +771,7 @@
     "nano:NanoOsk.h",
     "nano:NanoOverlayGate.h",
     "nano:NanoOverlayPause.h",
+    "nano:NanoOverlayRaise.h",
     "nano:NanoPrompt.h",
     "nano:NanoRescueShm.h",
     "nano:NanoReturnPlace.h",
@@ -1150,6 +1153,7 @@
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
+    "nano:NanoLowMem.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
@@ -1303,6 +1307,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
+    "nano:NanoRowFit.h",
     "nano:NanoSystemsHeal.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -1375,6 +1380,7 @@
     "nano:platform/seams/Debug.h",
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/GameMenu.h",
+    "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/PadOpen.h",
     "nano:platform/seams/Radios.h",
     "nano:platform/seams/ShaderCompile.h",
@@ -1420,6 +1426,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
+    "nano:NanoRowFit.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",
     "shim:compat/include/android/rect.h",
@@ -1476,6 +1483,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:NanoRowFit.h",
     "nano:platform/seams/Hud.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/Panels.h",
@@ -1565,6 +1573,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoPlatform.h",
+    "nano:NanoRowFit.h",
     "nano:NanoSysInfo.h",
     "nano:NanoWifiRadio.h",
     "nano:platform/seams/Debug.h",
@@ -1581,6 +1590,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMenuShaders.h",
+    "nano:NanoRowFit.h",
     "nano:NanoSettingRows.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1614,6 +1624,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
+    "nano:NanoRowFit.h",
     "nano:NanoSetupTzLookup.h",
     "nano:platform/seams/Keyboards.h",
     "nano:platform/seams/SetupInstall.h",
@@ -1720,6 +1731,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
+    "nano:NanoRowFit.h",
     "nano:NanoTextWrap.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVideo.h",
@@ -1750,6 +1762,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
+    "nano:NanoRowFit.h",
     "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",
     "nano:NanoSharedFiles.h",
@@ -1806,6 +1819,7 @@
     "nano:NanoOskInput.h",
     "nano:NanoOskLayouts.h",
     "nano:NanoOskLayoutsExtra.h",
+    "nano:NanoRowFit.h",
     "nano:NanoUtf8Case.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
@@ -5868,6 +5882,12 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoAppIcons_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAppIcons.h"
+   ]
+  },
   "test/unit/NanoAppLaunch_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6158,6 +6178,12 @@
     "gtest:gtest/gtest.h",
     "nano:NanoHakuxSetup.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoHelpRow_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoHelpRow.h"
    ]
   },
   "test/unit/NanoHotkeyCombo_test.cpp": {
@@ -9778,6 +9804,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoAppIcons_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoAppLaunch_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10036,6 +10068,12 @@
    "needs": {}
   },
   "test/unit/NanoHakuxSetup_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoHelpRow_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

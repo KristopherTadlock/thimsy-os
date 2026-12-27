@@ -69,6 +69,17 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] The importer copies ROCKNIX's swapped A and B for every other `gpio-keys` device; on the RG ARC-D that was wrong (CU-ARCD-2). Check the printed buttons on the first device of each family.
 - [ ] `rockchip-drm ... POST_BUF_EMPTY irq err at vp1` comes at starts of programs on the RG ARC-D: find out whether it shows as a flicker, and which mode set causes it.
 
+- [ ] CU-APP-ICONS: On the ARC-D: all six icons in Applications in XMB, Minima and ES-DE (theme and its own menu), Function+Start over a game, Pinned Apps, Launch Target and the Control Center grid; edges clean at small sizes.
+- [ ] CU-APP-ICONS: On the ARC-D: a user definition without an icon shows the placeholder, and one with icon.png in its own folder shows it.
+- [ ] CU-APP-ICONS: Owner decision: icons on Android's ES-DE Applications page too, or text only on both.
+- [ ] CU-HELP-ROW, RG ARC-D 640x480, minui-menu-es-de: game list shows OPTIONS MENU left and SELECT VIEW MEDIA FAVORITES right; system view shows SEARCH once; the options menu's bar is whole; tapping each prompt does what it says.
+- [ ] CU-HELP-ROW, same theme with a long language (German or Greek) and with the theme's x-large font: nothing cut or overlapped.
+- [ ] CU-HELP-ROW, 480x640 upright: theme help rows, Enter / Cancel / Search in a list dialog, setup footer, video resume, on-screen keyboard footer.
+- [ ] CU-HELP-ROW, RG Cube 720x720: the default theme's help row and the XMB footers are pixel for pixel as in the last build (compare screenshots); minui-menu's two pills are smaller but whole.
+- [ ] CU-HELP-ROW, media viewer and manual reader: hints stop before the counter or page number.
+- [ ] CU-HELP-ROW: Android build of the shared files.
+- [ ] CU-HELP-ROW, ES-DWEE theme on the Cube: the help row still shows text and glow as in the last build, in the game list and the system view.
+
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 
 Checks on the corrected card:
