@@ -1,6 +1,10 @@
 # Bootloader unlock integration (Unisoc T820 / RG Cube)
 
-Status: design. Owner-approved direction (2026-12-23). Not implemented.
+Status: implemented in the installer (engine, CLI and app) on top of this
+design, pending device validation. Owner-approved direction (2026-12-23);
+owner direction 2026-12-25: prompt the user through the unlock using the
+same USB drivers as the firmware installer. Section 9 records what was
+built and what remains open.
 
 ## 1. Scope
 
@@ -208,3 +212,78 @@ Not yet done:
 ---
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+## 9. Implementation status (2026-12-26)
+
+Built, following the three-round design review of this document:
+
+- **Catalog** (`guides.unlock`): `method` (`fastboot` | `spd-t820`,
+  required iff `route: automated`), `hosts`, `wait_seconds` and the
+  external `component` (`file`, optional `sha256` pin, `args` with
+  `{wait_seconds}` / `{component_dir}` / `{device}` placeholders, and
+  `requires` companion files that must sit beside the exe), all
+  validated in `catalog.rs`: unknown route/method refused, `spd-t820`
+  requires `flash.method: spd`, a fastboot unlock on an spd device is
+  refused (the route hazard), guided/none carry no executable parts.
+  The RG Cube is `automated` / `spd-t820` / Windows-only; siblings stay
+  guided. Guided steps remain the fallback on other hosts.
+- **Driver conflict detection** (`drivers.rs`): published infs for
+  `1782:4d00` are classified sprdvcom-only / WinUSB-only / both /
+  neither. Both (the §4.2 flapping machine) and WinUSB-only are
+  detect-and-instruct refusals (`unlock_driver_conflict`, and
+  `drivers` status `conflict`); the installer never silently removes
+  another program's driver package. Neither installs the bundled
+  Unisoc package as flashing does, then re-checks.
+- **Engine flow** (`unlock.rs`): host check, lock-state gate (locked /
+  already-unlocked success-noop / unknown refuses), engine-side erase
+  consent bound to the consented identity (USB serial when reported,
+  else the device name shown), workspace lock, exactly-one
+  download-mode device, and pre-arm prompt then plug-in. The real tool
+  has no confirmation prompt, so every refusal happens before launch;
+  staged errors distinguish "nothing was erased" (never connected)
+  from "may already be erased but isn't flashed yet" (connected and
+  started), and a clean exit is `unlocked_unverified` — the tool
+  prints no lock-flag signal — confirmed by the user on screen after
+  the reboot and wipe prompt. `--dry-run` shows the tool invocation.
+- **Component boundary**: the unlock tool is external (§5), obtained
+  from its public upstream. No version is pinned yet — the upstream
+  source carries no licence Thimsy can redistribute under and the FDL
+  payloads are proprietary — so the engine runs only a copy from a
+  folder the user explicitly chose, reports the exe and companion
+  sha256s, and refuses clearly (`unlock_component_missing`, guided
+  steps) without one. A bundled copy is run only once the catalog pins
+  its sha256, and then only on a hash match. The contract is the
+  published UnlockBootloader package as inspected on the owner's
+  machine on 2026-12-26: `spd_dump.exe` with `Channel9.dll` and the
+  payload files beside it, run with the exact sequence its
+  `UnlockBootloader.bat` runs (`--wait N exec_addr ... fdl ... exec`;
+  the catalog's 300 s wait instead of the bat's 60 s, because the
+  installer prompts first). It asks no confirmation and prints no
+  lock-flag signal; a WinUSB connection line, if one appears, is
+  stopped and reported after the fact.
+- **App**: the unlock screen prompts through consent (erase + permanent
+  boot warning, naming the device), UnlockBootloader-folder choice,
+  plug-in sequence, progress, and the reboot/charging-screen/wipe
+  verification steps; automated devices on a host where their unlock
+  doesn't run get the guided steps.
+- **Policy**: `universal_installer.md` amended in all four places the
+  old rule appeared, describing this external-component reality.
+
+Still open:
+
+- **Device validation** (owner + Cube + his UnlockBootloader folder):
+  one locked Cube end-to-end over sprdvcom, one already-unlocked
+  re-run, one cable-pull mid-sequence. Nothing here has run against a
+  real device yet; the tool's actual output wording is unconfirmed, so
+  connection/sequence detection is best-effort.
+- **Component pin**: a specific upstream version pinned by sha256 (and
+  the licensing/provenance call that allows bundling or fetching it).
+  The owner's copy alone is not provenance for all users, so nothing
+  is pinned yet; until then the flow needs the user-supplied
+  UnlockBootloader folder.
+- **Windows driver behaviour** on a machine with both infs, UAC-decline
+  and reboot-required paths.
+- **Siblings** (RG556, RG406H/V, RG476H, RG Slide): guided until each
+  is validated; **Linux/macOS** unlock: guided (Windows-only v1).
+- **Relock / restore-stock**: not offered; the boot warning is
+  permanent while unlocked.

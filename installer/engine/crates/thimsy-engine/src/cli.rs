@@ -6,7 +6,7 @@
 use crate::catalog::{Catalog, InstallSupport};
 use crate::host::Host;
 use crate::i18n::tr;
-use crate::{detect, drivers, flash, job, resolve, runlog, Reporter};
+use crate::{detect, drivers, flash, job, resolve, runlog, unlock, Reporter};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -70,6 +70,18 @@ pub enum Command {
     },
     Unlock {
         device: String,
+        /// Install workspace (the SPD unlock holds its lock, like flash).
+        workspace: Option<PathBuf>,
+        /// The user confirmed unlocking erases this device.
+        consent_erase: bool,
+        /// Who the consent is for: USB serial when known, else the
+        /// device name as shown to the user.
+        identity: Option<String>,
+        /// locked | unlocked | unknown, as the user/app established it.
+        lock_state: String,
+        /// Folder holding the external SPD unlock tool, user-chosen.
+        component_dir: Option<PathBuf>,
+        dry_run: bool,
     },
     Drivers {
         device: String,
@@ -314,9 +326,28 @@ fn dispatch(
             let r = flash::flash(&cat, &opts, rep)?;
             out(json!({"type": "result", "ok": true, "backup": r.backup, "commands": r.commands}));
         }
-        Command::Unlock { device } => {
-            flash::unlock(&cat, &device, rep)?;
-            out(json!({"type": "result", "ok": true}));
+        Command::Unlock {
+            device,
+            workspace,
+            consent_erase,
+            identity,
+            lock_state,
+            component_dir,
+            dry_run,
+        } => {
+            let opts = unlock::UnlockOptions {
+                device,
+                host,
+                workspace,
+                consent_erase,
+                identity,
+                lock_state: unlock::LockState::parse(&lock_state)?,
+                component_dir,
+                dry_run,
+            };
+            let r = unlock::unlock(&cat, &opts, rep)?;
+            out(json!({"type": "result", "ok": true, "outcome": r.outcome,
+                "verified": r.verified, "method": r.method, "commands": r.commands}));
         }
         Command::Drivers { device, install } => {
             let d = cat.device(&device)?;

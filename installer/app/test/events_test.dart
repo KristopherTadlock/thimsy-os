@@ -121,6 +121,10 @@ void main() {
           ],
           'unlock': {
             'route': 'automated',
+            'method': 'spd-t820',
+            'hosts': ['windows'],
+            'automated_here': true,
+            'component_pinned': false,
             'steps': [
               {'title': 'u', 'body': 'v', 'link': 'https://x'},
             ],
@@ -132,6 +136,9 @@ void main() {
       expect(plan.excluded.single.reason, 'needs ARMv8.2');
       expect(plan.wipesData, isFalse);
       expect(plan.guides.unlockRoute, 'automated');
+      expect(plan.guides.unlockMethod, 'spd-t820');
+      expect(plan.guides.unlockAutomatedHere, isTrue);
+      expect(plan.guides.unlockComponentPinned, isFalse);
       expect(plan.guides.unlock.single.link, 'https://x');
       expect(plan.guides.firstBoot, isEmpty);
     });

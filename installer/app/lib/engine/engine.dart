@@ -94,7 +94,20 @@ abstract class Engine {
     FlashMode mode = FlashMode.full,
   });
 
-  EngineRun unlock({required String device});
+  /// `unlock`: fastboot devices confirm on the device; the Unisoc
+  /// T820 (spd-t820) unlock needs [consentErase] for [identity] (USB
+  /// serial when known, else the device name shown), [lockState]
+  /// ('locked' from the first-time journey), the install [workspace]
+  /// and, until its tool is pinned in the catalog, [componentDir], the
+  /// folder holding the external unlock tool.
+  EngineRun unlock({
+    required String device,
+    String? workspace,
+    bool consentErase = false,
+    String? identity,
+    String lockState = 'unknown',
+    String? componentDir,
+  });
 
   /// `clean`: with [dryRun], lists what can be removed (`items`); otherwise
   /// removes the chosen kinds, or only the listed [paths] (`--path`, items

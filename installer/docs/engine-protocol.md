@@ -173,7 +173,9 @@ One line:
  "connect_first":false,
  "guides":{
    "backup":[{"title":"…","body":"…","link":null}],
-   "unlock":{"route":"automated|guided|none","steps":[{"title":"…","body":"…","link":null}]},
+   "unlock":{"route":"automated|guided|none","method":"fastboot|spd-t820|null",
+             "hosts":["windows"],"automated_here":true,"component_pinned":false,
+             "steps":[{"title":"…","body":"…","link":null}]},
    "download_mode":[{"title":"…","body":"…","link":null}],
    "first_boot":[{"title":"…","body":"…","link":null}]}}
 ```
@@ -343,7 +345,8 @@ Final:
 {"type":"devices","devices":[{"vidpid":"1782:4d00","mode":"download","device":null,"label":"Unisoc download mode"}]}
 ```
 `device` is set only when exactly one catalog device uses the ID (the RG Cube
-and RG556 share Unisoc's). With `--watch`, a new line is printed whenever the
+and RG556 share Unisoc's). `serial` is present when the device reports a USB
+serial number without being opened; it is what an unlock consent binds to. With `--watch`, a new line is printed whenever the
 list changes; runs until killed, or until an `error` line ends it.
 
 ### `prepare --job DIR --mode full|update --json`
@@ -545,20 +548,67 @@ partitions and are kept even when flashing fails; one of the wrong size gets
 `device-partitions.xml` and `device.json` (`device`, `device_name`,
 `partition_table_sha256`, `time`, `mode`, `engine`).
 
-### `unlock --device ID --json`
-For devices whose unlock is `automated` (fastboot `flashing unlock` with
-on-device confirmation). For `guided` devices it returns
+### `unlock --device ID [--workspace DIR] [--consent-erase] [--identity S] [--lock-state locked|unlocked|unknown] [--component-dir DIR] [--dry-run] --json`
+For devices whose unlock is `automated` on this host (`guides.unlock`
+`method`/`hosts`/`automated_here` in the plan). For `guided` devices — and
+automated devices on a host where their unlock doesn't run — it returns
 `{"type":"result","ok":false,...}` with code `unlock_guided`; the app shows
-`guides.unlock` instead.
+`guides.unlock` steps instead. Success ends with
+```json
+{"type":"result","ok":true,"outcome":"unlocked_unverified","verified":false,"method":"spd-t820","commands":["spd_dump.exe --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]}
+```
+`outcome` is `not_needed`, `already_unlocked`, `unlocked`,
+`unlocked_unverified` or `dry_run`. `verified:false` means the tool
+finished but no lock-flag signal was seen: the app asks the user to confirm
+the on-screen flag before installing; exit code alone is never success.
+
+- `method: fastboot`: `flashing unlock`, confirmed on the device.
+- `method: spd-t820` (RG Cube, Windows): the installer prompts through the
+  unlock over the same Unisoc USB driver (sprdvcom) as flashing, running
+  the published UnlockBootloader package's `spd_dump.exe` from
+  `--component-dir` (the UnlockBootloader folder the user chose; until a
+  version is pinned by sha256 in the catalog, `component_pinned:false`,
+  that is the only copy it runs), with the exact sequence its
+  `UnlockBootloader.bat` runs and a longer `--wait` for the prompted
+  flow. The catalog's `requires` companion files (`Channel9.dll` and
+  the payloads) must sit beside the exe; a missing one is refused by
+  name (`unlock_component_missing`) before any device step, and the
+  exe and companion sha256s are reported in the log. It refuses
+  without `--consent-erase` and `--identity` (USB serial when known, else
+  the device name shown; `unlock_consent_missing`), with
+  `--lock-state unknown` (`unlock_lock_unknown`; `unlocked` is a
+  success that runs nothing), when both sprdvcom and WinUSB packages are
+  published for the download-mode port or only WinUSB is
+  (`unlock_driver_conflict`, detect-and-instruct: the installer never
+  removes another program's driver), when the tool is absent or doesn't
+  match its pin (`unlock_component_missing` / `hash_mismatch`), and when
+  more than one download-mode device is connected or its serial isn't the
+  consented identity (`wrong_device`). It holds the workspace lock
+  (`--workspace`, required) and pre-arms the tool before prompting the
+  user to plug in (`unlock_prearm` prompt). The tool has no
+  confirmation prompt — once it connects it runs the whole sequence —
+  so all refusals happen before launch; a WinUSB connection line is
+  stopped and reported after the fact, without promising nothing ran.
+  Failure before the tool connects says nothing was erased; failure
+  after it connected and started says the device may already be erased
+  but isn't flashed yet (`unlock_failed`). A clean exit is
+  `unlocked_unverified` (the tool prints no lock-flag signal): the app
+  walks the reboot/charging-screen/wipe steps and the user confirms
+  the on-screen flag. `--dry-run` prints the tool command line and
+  runs nothing. See `docs/unlock-integration.md`.
 
 ### `drivers --device ID [--install] --json`
 ```json
-{"type":"result","ok":true,"status":"ok|missing|not_required","detail":"…"}
+{"type":"result","ok":true,"status":"ok|missing|conflict|not_required","detail":"…"}
 ```
 `detail` is translated.
-- Windows: `ok` when, for every download-mode ID of the device, Windows'
-  published driver packages (`INF\oem*.inf`) include Unisoc's driver
-  (`AddService=sprdvcom`) or a WinUSB package; `missing` otherwise.
+- Windows: `conflict` when both Unisoc's driver (`AddService=sprdvcom`)
+  and a WinUSB package are published for a download-mode ID — Windows can
+  flap between them while the device connects, which breaks unlocking and
+  flashing; `detail` says to remove the WinUSB package. Otherwise `ok`
+  when, for every download-mode ID of the device, Windows' published
+  driver packages (`INF\oem*.inf`) include Unisoc's driver or a WinUSB
+  package; `missing` otherwise.
   `--install` installs the bundled Unisoc driver package
   (`tools/unisoc-driver`, from GammaOS's UnisocTools; signed by
   Microsoft) behind one UAC prompt: an elevated, hidden Windows PowerShell
@@ -587,8 +637,10 @@ A failed `drivers` ends with the current state:
 ## Error codes
 `device_not_found`, `wrong_device`, `full_install_needed`, `download_failed`,
 `hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
-`unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
-`bad_input`, `bad_package`, `internal`.
+`unsupported_host`, `profile_unavailable`, `unlock_guided`,
+`unlock_consent_missing`, `unlock_driver_conflict`,
+`unlock_component_missing`, `unlock_lock_unknown`, `unlock_failed`,
+`cancelled`, `bad_input`, `bad_package`, `internal`.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.

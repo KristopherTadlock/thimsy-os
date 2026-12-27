@@ -311,12 +311,26 @@ class GuideStep {
 class Guides {
   final List<GuideStep> backup;
   final String unlockRoute;
+
+  /// 'fastboot' or 'spd-t820' for an automated unlock, else null.
+  final String? unlockMethod;
+
+  /// The automated unlock runs on this computer; when false for an
+  /// automated device, [unlock] holds this host's guided steps.
+  final bool unlockAutomatedHere;
+
+  /// An spd-t820 unlock whose external tool is pinned in the catalog.
+  /// When false, the user chooses the folder holding the tool.
+  final bool unlockComponentPinned;
   final List<GuideStep> unlock;
   final List<GuideStep> downloadMode;
   final List<GuideStep> firstBoot;
   const Guides({
     this.backup = const [],
     this.unlockRoute = 'none',
+    this.unlockMethod,
+    this.unlockAutomatedHere = false,
+    this.unlockComponentPinned = false,
     this.unlock = const [],
     this.downloadMode = const [],
     this.firstBoot = const [],
@@ -331,6 +345,9 @@ class Guides {
     return Guides(
       backup: _steps(j['backup']),
       unlockRoute: _s(unlock['route'], 'none'),
+      unlockMethod: unlock['method'] as String?,
+      unlockAutomatedHere: unlock['automated_here'] == true,
+      unlockComponentPinned: unlock['component_pinned'] == true,
       unlock: _steps(unlock['steps']),
       downloadMode: _steps(j['download_mode']),
       firstBoot: _steps(j['first_boot']),
@@ -584,17 +601,23 @@ class DetectedDevice {
   final String mode;
   final String? device;
   final String label;
+
+  /// USB serial, when the device reports one (download-mode IDs are
+  /// shared across a family; the serial is what consent binds to).
+  final String? serial;
   const DetectedDevice({
     required this.vidpid,
     required this.mode,
     this.device,
     required this.label,
+    this.serial,
   });
   factory DetectedDevice.fromJson(Map<String, dynamic> j) => DetectedDevice(
     vidpid: _s(j['vidpid']),
     mode: _s(j['mode'], 'unknown'),
     device: j['device'] as String?,
     label: _s(j['label'], _s(j['vidpid'])),
+    serial: j['serial'] as String?,
   );
 }
 

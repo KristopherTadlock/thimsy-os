@@ -14,6 +14,20 @@ pub enum Code {
     UnsupportedHost,
     ProfileUnavailable,
     UnlockGuided,
+    /// An automated unlock was asked to run without the explicit
+    /// erase consent bound to the device.
+    UnlockConsentMissing,
+    /// Windows has both sprdvcom and WinUSB (or only WinUSB) for the
+    /// download-mode port; the SPD unlock needs sprdvcom alone.
+    UnlockDriverConflict,
+    /// The external spd-t820 unlock tool isn't present (or doesn't match
+    /// its catalog pin); the guided steps are the route until it is.
+    UnlockComponentMissing,
+    /// The device's lock state couldn't be established; nothing was run.
+    UnlockLockUnknown,
+    /// The unlock tool ran and failed; the message says at which stage
+    /// and whether anything was erased.
+    UnlockFailed,
     Cancelled,
     BadInput,
     /// A Thimsy package that can't be used: not a package, a malformed
@@ -41,6 +55,11 @@ impl Code {
             Code::UnsupportedHost => "unsupported_host",
             Code::ProfileUnavailable => "profile_unavailable",
             Code::UnlockGuided => "unlock_guided",
+            Code::UnlockConsentMissing => "unlock_consent_missing",
+            Code::UnlockDriverConflict => "unlock_driver_conflict",
+            Code::UnlockComponentMissing => "unlock_component_missing",
+            Code::UnlockLockUnknown => "unlock_lock_unknown",
+            Code::UnlockFailed => "unlock_failed",
             Code::Cancelled => "cancelled",
             Code::BadInput => "bad_input",
             Code::BadPackage => "bad_package",

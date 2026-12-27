@@ -64,7 +64,16 @@ pub fn target(cmd: &Command, user_dir: &dyn Fn() -> Option<PathBuf>) -> Option<T
         ),
         Command::Prepare { job, .. } => (existing(job, job_logs(job)), "prepare", job_name(job)),
         Command::Flash { job, .. } => (existing(job, job_logs(job)), "flash", job_name(job)),
-        Command::Unlock { device } => (user_dir(), "unlock", Some(device.clone())),
+        Command::Unlock {
+            device, workspace, ..
+        } => (
+            match workspace {
+                Some(w) if w.is_dir() => Some(absolute(w).join("logs")),
+                _ => user_dir(),
+            },
+            "unlock",
+            Some(device.clone()),
+        ),
         Command::Drivers {
             device,
             install: true,

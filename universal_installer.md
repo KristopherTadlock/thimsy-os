@@ -36,7 +36,7 @@ installer are all versioned and released together.
 | Profiles | Light/Medium/Heavy are prebuilt **system image variants** in v1, with an optional post-boot add-on pack. Building a custom system from a tree comes later |
 | Base firmware | The device's **official GammaOS Next release**, downloaded from upstream GitHub and checked against pinned hashes, as `scripts/fetch.sh` does today. Manufacturer stock firmware is a per-device input only where qualified. Nothing vendor-made is rehosted |
 | Recipes | **Declarative YAML** device recipes in the spirit of UBports' `installer-configs`, with a fixed set of typed actions. Catalog updates can't run code |
-| Unlock | Only routes the vendor or upstream documents. Thimsy never ships or automates signature bypasses, BootROM exploits or leaked keys. A device whose only route needs one of those is **guided** (the user follows upstream's own instructions) or unsupported |
+| Unlock | Only routes the vendor or upstream documents. Thimsy never ships signature bypasses, BootROM exploits or leaked keys. One owner-approved exception (2026-12-23): the **RG Cube's** T820 unlock is automated in the installer over the same sprdvcom driver as flashing, running an external unlock tool obtained from its public upstream (user-supplied until a version is pinned by hash in the catalog; never bundled from this repo), opt-in, gated on a locked device and an explicit erase consent. Every other device whose only route needs such a mechanism is **guided** (the user follows upstream's own instructions) or unsupported; T820 siblings stay guided until each is validated |
 | Update trust | **minisign**-signed release manifests with an expiry, a monotonic version and two embedded public keys. Move to TUF (`tough`) if signing ever grows past one maintainer |
 | Thimsy builds | Each build ships as a **Thimsy package**, a tar whose `pack.json` describes it. The installer accepts any well-formed package for the selected device and official firmware; nothing pins a build, and packages are unsigned (section 10.1) |
 | Linux packaging | Flatpak (`--device=usb`, USB portal when available) plus an AppImage that can install udev rules |
@@ -75,7 +75,7 @@ installs, from upstream's installation wiki and release pages ([wiki][goswiki]):
 
 | Family | Devices | Upstream flashing tool | Unlock | Data wipe | Installer route |
 |---|---|---|---|---|---|
-| **Unisoc T820** | RG Cube, RG556, RG406H, RG406V, RG476H, RG Slide | ResearchDownload (Windows) with the full `.pac`. An upgrade flashes only FDL1/FDL2/super | Upstream ships an unlock script. Its mechanism isn't documented | Unlock and full flash wipe. Super-only upgrade keeps data | Bundled `spd_dump` on Windows and Linux (macOS to test). Unlock: see 8.6 |
+| **Unisoc T820** | RG Cube, RG556, RG406H, RG406V, RG476H, RG Slide | ResearchDownload (Windows) with the full `.pac`. An upgrade flashes only FDL1/FDL2/super | RG Cube: automated in the installer on Windows (external unlock tool from its public upstream, over the sprdvcom flashing driver; see `installer/docs/unlock-integration.md`). Siblings: upstream's unlock script, guided | Unlock and full flash wipe. Super-only upgrade keeps data | Bundled `spd_dump` on Windows and Linux (macOS to test). Unlock: RG Cube automated on Windows, guided elsewhere and for siblings |
 | **Unisoc T618** | RG405M, RG405V, RG505 | fastboot. UpgradeDownload only to unbrick | An upstream-hosted unlock tool | Yes | Bundled `fastboot` on all desktops after a **guided** unlock (link out to upstream) |
 | **Unisoc (other)** | RG Vita, RG Rotate | UpgradeDownload `.pac` | Not stated | Yes | As T820 |
 | **MediaTek, fastboot** | Retroid Pocket 4 Pro, AYANEO Pocket Micro, KT-R1, ZPG A1 | Upstream's `FlashPartitions.bat`/`.sh` | `fastboot flashing unlock`, then Vol Up on the device | Yes | Bundled `fastboot` on all desktops, the first fully automated family |
@@ -969,7 +969,7 @@ upgrade:
 
 | Step | Why it leaves the app | Plan to remove it |
 |---|---|---|
-| **T820 unlock** (RG Cube family), if units need it | Upstream's unlock script doesn't document its mechanism. Thimsy doesn't bundle or run tooling that bypasses signature checks or uses leaked keys | Ask upstream what it does and whether units need it at all. If a vendor-sanctioned method exists, automate it. Meanwhile the app shows upstream's steps in an embedded page and continues as soon as it sees the device unlocked |
+| **T820 unlock tool** (RG Cube) | The unlock tool is an external component from its public upstream (CVE-2022-38694 lineage); its payloads are proprietary and its source carries no licence Thimsy can redistribute under, so Thimsy doesn't bundle it. The installer prompts through the unlock and runs the user's copy over the sprdvcom flashing driver, hash-checked once a version is pinned | Pin a specific upstream version by sha256 in the catalog once provenance/licensing allows bundling or fetching it; validate each T820 sibling before offering it automated unlock (guided until then) |
 | **T618 unlock** (RG405M/405V/505) | Upstream's web unlock tool, as above | Same |
 | **E6 MAX flash stage** | PhoenixSuit is GUI-only | Look for a command-line or open route. Until then, an embedded walkthrough and USB watch |
 | **Nano SD-card devices** | Vendor card tools are GUI-only, and their images aren't raw | Write each card format natively in Thimsy's SD writer (later) |
@@ -1098,12 +1098,20 @@ does too, except MediaTek on macOS.
   never stands in for another.
 - **No code from the network.** Catalog updates add data (devices, URLs,
   hashes, guides), never scripts.
-- **No exploits, no leaked keys.**
-  - The installer only automates unlock commands the vendor's bootloader
-    offers and confirms on the device.
-  - Where upstream's only route depends on something else, Thimsy links to
-    upstream's instructions as a guided step and doesn't bundle or run that
-    tooling.
+- **No exploits, no leaked keys — one named exception.**
+  - The installer automates unlock commands the vendor's bootloader offers
+    and confirms on the device.
+  - The RG Cube's T820 unlock is the exception (owner decision 2026-12-23):
+    the installer prompts through it and runs an external unlock tool
+    obtained from its public upstream — user-supplied until a version is
+    pinned by hash, never bundled from this repo, no payloads or keys in
+    the repo — over the same sprdvcom driver as flashing, only for a
+    locked device, only after explicit erase consent bound to that
+    device, with driver-conflict detection and post-unlock verification.
+  - Everywhere else, where upstream's only route depends on something
+    else, Thimsy links to upstream's instructions as a guided step and
+    doesn't bundle or run that tooling. T820 siblings stay guided until
+    each is validated.
 - **Logs.** The diagnostic bundle (for issue reports) holds the job lock,
   stage timings, USB events and error codes. It holds no personal files,
   account data or serial numbers unless the user includes them.

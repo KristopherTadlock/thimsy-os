@@ -1744,45 +1744,6 @@ impl SpdRun<'_> {
     }
 }
 
-/// Automated bootloader unlock (fastboot devices only).
-pub fn unlock(cat: &Catalog, device: &str, rep: &Reporter) -> Result<()> {
-    let d = cat.device(device)?;
-    match d.guides.unlock.route.as_str() {
-        "none" => {
-            rep.info(format!("{} doesn't need unlocking", d.name));
-            Ok(())
-        }
-        "automated" => {
-            // The device's own confirmation step (its last unlock step) when
-            // the catalog has one: the keys differ between devices.
-            let own = crate::resolve::trs(&d.guides.unlock.steps, &d.name).pop();
-            rep.prompt(
-                "confirm_unlock",
-                own.as_ref()
-                    .map_or("Confirm on the device", |s| s.title.as_str()),
-                own.as_ref().map_or(
-                    "Use the volume keys to choose Unlock, then press Power.",
-                    |s| s.body.as_str(),
-                ),
-                None,
-            );
-            let inv = Invocation {
-                tool: "fastboot".into(),
-                args: vec!["flashing".into(), "unlock".into()],
-                stdin: vec![],
-                answer_prompt: None,
-            };
-            tools::run(&inv, Path::new("."), rep, |_| Ok(()))
-        }
-        _ => Err(EngineError::new(
-            Code::UnlockGuided,
-            format!("{} is unlocked with upstream's own steps", d.name),
-        )
-        .hint("Follow the unlock steps shown in the installer, then continue.")
-        .into()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1959,8 +1920,8 @@ mod tests {
         use crate::detect::test::{DEVICES, SCANS};
         let cat = crate::catalog::Catalog::bundled().unwrap();
         let d = cat.device("anbernic-rg-cube").unwrap();
-        let cube = (0x1782u16, 0x4d00u16, None::<String>);
-        let other = (0x1234u16, 0x0001u16, None::<String>);
+        let cube = (0x1782u16, 0x4d00u16, None::<String>, None::<String>);
+        let other = (0x1234u16, 0x0001u16, None::<String>, None::<String>);
         let wait = |scans: Vec<Vec<crate::detect::UsbDevice>>,
                     then: Vec<crate::detect::UsbDevice>| {
             SCANS.with(|s| *s.borrow_mut() = scans.into());

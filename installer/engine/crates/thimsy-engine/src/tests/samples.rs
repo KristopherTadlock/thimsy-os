@@ -265,7 +265,8 @@ fn samples_catalog_resolve_space_detect_drivers() {
         sample(name, &normalise(l, &[(&ws, "<workspace>")]));
     }
 
-    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![(0x1782, 0x4d00, None)]));
+    crate::detect::test::DEVICES
+        .with(|d| *d.borrow_mut() = Some(vec![(0x1782, 0x4d00, None, None)]));
     let (code, l) = run(&g, Command::Detect { watch: false });
     assert_eq!(code, 0);
     sample("detect.jsonl", &normalise(l, &[]));
