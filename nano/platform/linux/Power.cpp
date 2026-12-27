@@ -40,6 +40,7 @@
 #include "ControlKeys.h"
 #include "SessionKeyWatch.h"  // takePowerHold, shutdownStarted: read on a serial change
 #include "display/Display.h"  // display::kBacklightKey (DISPLAY-2), a constant only
+#include "thimsy/padd_protocol.h"  // kPowerStateKey: the session's sleep, "sleeping" or "awake"
 
 namespace nanolinux {
 namespace power {
@@ -52,7 +53,6 @@ namespace {
 const char kSupplyDir[] = "/sys/class/power_supply";
 const char kBrightnessKey[] = "persist.gammaos.nano.brightness";
 const char kPowerLongKey[] = "sys.thimsy.key.power_long";        // thimsy-session's hold count
-const char kPowerStateKey[] = "sys.thimsy.power.state";          // its sleep: "sleeping", "awake"
 const char kPowerHeldKey[] = "sys.thimsy.power.held";            // "1": asleep without a suspend
 const char kShutdownStartedKey[] = "sys.thimsy.shutdown_started";  // its 7 s shutdown, under way
 
@@ -219,7 +219,7 @@ class LinuxPower : public nanoplat::Power {
     sessionkeys::CountWatch powerHold_{kPowerLongKey};               // takePowerHold
     sessionkeys::FlagWatch shutdownStarted_{kShutdownStartedKey};    // shutdownStarted
     sessionkeys::FlagWatch held_{kPowerHeldKey};                     // heldDark
-    sessionkeys::SleepWatch sleep_{kPowerStateKey, kPowerHeldKey};   // sleepBegins, sleepEnded
+    sessionkeys::SleepWatch sleep_{thimsy::padd::kPowerStateKey, kPowerHeldKey};   // sleepBegins, sleepEnded
 };
 
 }  // namespace

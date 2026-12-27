@@ -3530,14 +3530,14 @@ class TriggerKeysWiring(util.TestCase):
     def test_every_raw_drain_of_a_pad_keeps_the_trigger_state(self):
         """Review finding (2026-12-16): the loops that read the pads raw and throw their events away (overlay raise
         and qs_summon raise, pop-up, Quick Resume splash, launch wait,
-        boot screen, sleep and wake, power hold, the Control Center's All Apps poll)
+        boot screen, a sleep that began outside Nano, sleep and wake, power hold, the Control Center's All Apps poll)
         pass each event to nanotrig::observe, so a trigger let go during one is not still held and the next
         pull is one press; the SYN_REPORT that ends a kernel drop reads the triggers again (nanotrig::resync)."""
         wants = {
             f"{NANO}/NanoMenuOverlay.cpp": 2,
             f"{NANO}/NanoMenuPrompt.cpp": 1,
             f"{NANO}/NanoMenu.cpp": 2,
-            f"{NANO}/NanoMenuInput.cpp": 4,
+            f"{NANO}/NanoMenuInput.cpp": 5,
             f"{NANO}/NanoControlCenter.cpp": 1,
         }
         for rel, count in wants.items():

@@ -54,7 +54,9 @@ HELPERS = [OVERLAY + "/usr/libexec/thimsy/ssh-gate", OVERLAY + "/usr/sbin/thimsy
            OVERLAY + "/usr/share/thimsy/net/wpa-action", OVERLAY + "/usr/share/thimsy/net/udhcpc.script",
            OVERLAY + "/usr/share/thimsy/net/wired-action",
            # Development images only. rcS starts it, but it works in the background: rcS does not wait.
-           "board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]
+           "board/common/rootfs-overlay-dev/etc/init.d/S00devlog",
+           # Development images only; run by hand.
+           "board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"]
 
 # E.5's order, refined in docs/init.md (D05family added; S04board and D62fwcheck,
 # docs/linux/DEVICE-CATALOG.md 6.2 and 7).
