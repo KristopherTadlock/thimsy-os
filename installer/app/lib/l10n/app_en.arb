@@ -410,8 +410,11 @@
       }
     }
   },
-  "unlockComponentTitle": "UnlockBootloader folder",
-  "unlockComponentBody": "The unlock tool comes from its public upstream and isn't bundled yet. Choose the UnlockBootloader folder from that package (it holds spd_dump and its payload files); the installer runs only that copy, over the flashing driver.",
+  "unlockBundledTitle": "Unlock tool included",
+  "unlockBundledBody": "The unlock tool is included with this installer and checked against the version it expects — nothing to download or choose. It runs over the flashing driver.",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, remove it and install Unisoc's driver (Windows will ask for administrator permission)",
+  "driverConflictTitle": "USB driver conflict",
+  "fixDriver": "Fix driver",
   "unlockConsentErase": "I understand unlocking erases my {device} and it will show an unlocked warning at every start-up",
   "@unlockConsentErase": {
     "placeholders": {

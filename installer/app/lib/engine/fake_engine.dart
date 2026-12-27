@@ -43,6 +43,10 @@ class FakeEngine extends Engine {
   /// Windows: whether Unisoc's USB driver is installed (after `drivers --install`).
   bool _driverInstalled = false;
 
+  /// Windows: an incompatible WinUSB package is published for download
+  /// mode (`drivers` says `conflict` until the fix removes it).
+  bool driverConflict = false;
+
   /// Stand-in stderr log.
   @override
   final List<String> stderrLog = [];
@@ -451,7 +455,7 @@ class FakeEngine extends Engine {
               ? ['windows', 'linux', 'macos']
               : <String>[],
           'automated_here': spdUnlock ? host == 'windows' : automatedUnlock,
-          'component_pinned': false,
+          'component_pinned': true,
           'steps': [
             {
               'title': 'Follow the upstream unlock steps',
@@ -791,9 +795,9 @@ class FakeEngine extends Engine {
     bool consentErase = false,
     String? identity,
     String lockState = 'unknown',
-    String? componentDir,
+    bool consentDriverFix = false,
   }) {
-    calls.add('unlock $device');
+    calls.add('unlock $device${consentDriverFix ? ' driver-fix' : ''}');
     final spd = device == 'anbernic-rg-cube';
     return _script(
       () => [
@@ -831,8 +835,11 @@ class FakeEngine extends Engine {
   Future<ResultEvent> drivers({
     required String device,
     bool install = false,
+    bool fixWinusb = false,
   }) async {
-    calls.add('drivers $device${install ? ' install' : ''}');
+    calls.add(
+      'drivers $device${install ? ' install' : ''}${fixWinusb ? ' fix-winusb' : ''}',
+    );
     await _tick();
     if (install && host != 'macos') {
       final failure = driversFailure;
@@ -840,11 +847,18 @@ class FakeEngine extends Engine {
       if (failure != null) {
         throw EngineException(failure, logPath: _logPath('drivers', device));
       }
-      if (host == 'windows') _driverInstalled = true;
+      if (host == 'windows') {
+        _driverInstalled = true;
+        if (fixWinusb) driverConflict = false;
+      }
       if (host == 'linux') linuxRuleMissing = false;
     }
     final status = switch (host) {
-      'windows' => _driverInstalled ? 'ok' : 'missing',
+      'windows' => driverConflict
+          ? 'conflict'
+          : _driverInstalled
+          ? 'ok'
+          : 'missing',
       'linux' => linuxRuleMissing ? 'missing' : 'ok',
       _ => 'not_required',
     };
@@ -852,7 +866,9 @@ class FakeEngine extends Engine {
       'type': 'result',
       'ok': true,
       'status': status,
-      'detail': status != 'missing'
+      'detail': status == 'conflict'
+          ? 'Both Unisoc\'s USB driver and a WinUSB driver are installed for 1782:4d00. The installer can remove the WinUSB driver package for the device and keep Unisoc\'s driver; Windows will ask for administrator permission.'
+          : status != 'missing'
           ? ''
           : host == 'windows'
           ? "Unisoc's USB driver will be installed for 1782:4d00 the first time you flash"

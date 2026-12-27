@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "Dossier UnlockBootloader",
-  "unlockComponentBody": "L'outil de déverrouillage provient de son amont public et n'est pas encore inclus. Choisissez le dossier UnlockBootloader de ce paquet (il contient spd_dump et ses fichiers payload) ; l'installateur n'exécute que cette copie, via le pilote de flash.",
+  "unlockBundledTitle": "Outil de déverrouillage inclus",
+  "unlockBundledBody": "L'outil de déverrouillage est inclus dans cet installateur et vérifié par rapport à la version attendue — rien à télécharger ni à choisir. Il fonctionne avec le pilote de flash.",
+  "unlockConsentDriverFix": "Si un pilote WinUSB incompatible est installé pour le mode téléchargement, le supprimer et installer le pilote Unisoc (Windows demandera l'autorisation d'administrateur)",
+  "driverConflictTitle": "Conflit de pilote USB",
+  "fixDriver": "Réparer le pilote",
   "unlockConsentErase": "Je comprends que le déverrouillage efface mon {device} et qu'il affichera un avertissement à chaque démarrage",
   "@unlockConsentErase": {
     "placeholders": {

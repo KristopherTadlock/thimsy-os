@@ -342,9 +342,11 @@ class AppState extends ChangeNotifier {
   /// screen for this device. The engine refuses without it.
   bool unlockConsentErase = false;
 
-  /// Folder holding the external spd-t820 unlock tool, chosen by the
-  /// user until a version is pinned in the catalog.
-  String unlockComponentDir = '';
+  /// Consent to remove an incompatible WinUSB driver package for
+  /// download mode and install Unisoc's driver, ticked on the unlock
+  /// screen. The engine refuses a driver conflict without it and
+  /// removes nothing silently.
+  bool unlockConsentDriverFix = false;
 
   /// Who the unlock consent is for: the connected download-mode
   /// device's USB serial when it reports one, else the device name
@@ -595,6 +597,10 @@ class AppState extends ChangeNotifier {
     }
     plansLoading = false;
     notifyListeners();
+    // The unlock step needs the driver state (a WinUSB conflict gates
+    // it on the driver-fix consent), and Unisoc devices skip Connect,
+    // where the check otherwise runs.
+    if (checksDriver && driverStatus == null) checkDriver();
   }
 
   Future<void> selectProfile(String id) async {
@@ -822,8 +828,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setUnlockComponentDir(String v) {
-    unlockComponentDir = v;
+  void setUnlockConsentDriverFix(bool v) {
+    unlockConsentDriverFix = v;
     notifyListeners();
   }
 
@@ -844,9 +850,7 @@ class AppState extends ChangeNotifier {
       lockState: spd
           ? (journeyId == 'first_time' ? 'locked' : 'unknown')
           : 'unknown',
-      componentDir: spd && unlockComponentDir.trim().isNotEmpty
-          ? unlockComponentDir.trim()
-          : null,
+      consentDriverFix: spd && unlockConsentDriverFix,
     );
     _unlockHandle = run;
     _follow(
@@ -932,7 +936,13 @@ class AppState extends ChangeNotifier {
     String? status, detail, logPath;
     ErrorEvent? error;
     try {
-      final r = await engine.drivers(device: d, install: install);
+      // Installing from a conflict is the consented driver fix: the
+      // notice explained what is removed, and the click confirms it.
+      final r = await engine.drivers(
+        device: d,
+        install: install,
+        fixWinusb: install && driverStatus == 'conflict',
+      );
       status = r.str('status');
       detail = r.str('detail');
     } on EngineException catch (e) {

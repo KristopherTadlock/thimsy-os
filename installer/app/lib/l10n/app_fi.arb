@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "UnlockBootloader-kansio",
-  "unlockComponentBody": "Avaustyökalu tulee julkisesta upstreamistaan eikä ole vielä mukana. Valitse kyseisen paketin UnlockBootloader-kansio (siinä on spd_dump ja sen payload-tiedostot); asennusohjelma ajaa vain sen kopion flashausajurilla.",
+  "unlockBundledTitle": "Avaustyökalu sisältyy",
+  "unlockBundledBody": "Avaustyökalu sisältyy tähän asennusohjelmaan ja tarkistetaan odotettua versiota vasten — ei mitään ladattavaa tai valittavaa. Se toimii flash-ajurilla.",
+  "unlockConsentDriverFix": "Jos lataustilalle on asennettu yhteensopimaton WinUSB-ajuri, poista se ja asenna Unisocin ajuri (Windows pyytää järjestelmänvalvojan lupaa)",
+  "driverConflictTitle": "USB-ajuriristiriita",
+  "fixDriver": "Korjaa ajuri",
   "unlockConsentErase": "Ymmärrän, että avaaminen tyhjentää {device}-laitteeni ja se näyttää avausvaroituksen joka käynnistyksessä",
   "@unlockConsentErase": {
     "placeholders": {

@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "UnlockBootloader-Ordner",
-  "unlockComponentBody": "Das Entsperr-Tool stammt aus seinem öffentlichen Upstream und ist noch nicht enthalten. Wähle den UnlockBootloader-Ordner aus diesem Paket (er enthält spd_dump und seine Payload-Dateien); der Installer führt nur diese Kopie aus, über den Flash-Treiber.",
+  "unlockBundledTitle": "Entsperr-Tool enthalten",
+  "unlockBundledBody": "Das Entsperr-Tool ist in diesem Installer enthalten und wird gegen die erwartete Version geprüft — nichts herunterzuladen oder auszuwählen. Es läuft über den Flash-Treiber.",
+  "unlockConsentDriverFix": "Falls ein inkompatibler WinUSB-Treiber für den Download-Modus installiert ist, ihn entfernen und Unisocs Treiber installieren (Windows fragt nach Administratorrechten)",
+  "driverConflictTitle": "USB-Treiberkonflikt",
+  "fixDriver": "Treiber reparieren",
   "unlockConsentErase": "Mir ist klar, dass das Entsperren mein {device} löscht und es bei jedem Start eine Entsperr-Warnung zeigt",
   "@unlockConsentErase": {
     "placeholders": {

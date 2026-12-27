@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "UnlockBootloader-map",
-  "unlockComponentBody": "De ontgrendeltool komt van de openbare upstream en is nog niet ingebouwd. Kies de UnlockBootloader-map uit dat pakket (daarin staan spd_dump en de payloadbestanden); het installatieprogramma voert alleen die kopie uit, via de flashdriver.",
+  "unlockBundledTitle": "Ontgrendeltool inbegrepen",
+  "unlockBundledBody": "De ontgrendeltool zit in dit installatieprogramma en wordt gecontroleerd tegen de verwachte versie — niets te downloaden of te kiezen. Hij werkt via het flashstuurprogramma.",
+  "unlockConsentDriverFix": "Als er een incompatibel WinUSB-stuurprogramma voor de downloadmodus is geïnstalleerd, verwijder het en installeer het Unisoc-stuurprogramma (Windows vraagt om beheerdersrechten)",
+  "driverConflictTitle": "USB-stuurprogrammaconflict",
+  "fixDriver": "Stuurprogramma herstellen",
   "unlockConsentErase": "Ik begrijp dat ontgrendelen mijn {device} wist en dat het bij elke start een ontgrendelwaarschuwing toont",
   "@unlockConsentErase": {
     "placeholders": {

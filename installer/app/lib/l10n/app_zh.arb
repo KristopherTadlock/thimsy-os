@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "UnlockBootloader 文件夹",
-  "unlockComponentBody": "解锁工具来自其公开上游，尚未随附。请选择该软件包中的 UnlockBootloader 文件夹（其中包含 spd_dump 及其载荷文件）；安装程序只会通过刷机驱动运行该副本。",
+  "unlockBundledTitle": "已包含解锁工具",
+  "unlockBundledBody": "解锁工具已包含在此安装程序中，并会与预期版本核对——无需下载或选择。它通过刷机驱动运行。",
+  "unlockConsentDriverFix": "如果为下载模式安装了不兼容的 WinUSB 驱动，请将其移除并安装 Unisoc 驱动（Windows 会请求管理员权限）",
+  "driverConflictTitle": "USB 驱动冲突",
+  "fixDriver": "修复驱动",
   "unlockConsentErase": "我了解解锁会抹除我的 {device}，且每次开机都会显示已解锁警告",
   "@unlockConsentErase": {
     "placeholders": {

@@ -105,7 +105,7 @@ class ControlledEngine extends FakeEngine {
     bool consentErase = false,
     String? identity,
     String lockState = 'unknown',
-    String? componentDir,
+    bool consentDriverFix = false,
   }) {
     if (!holdUnlock) {
       return super.unlock(
@@ -114,7 +114,7 @@ class ControlledEngine extends FakeEngine {
         consentErase: consentErase,
         identity: identity,
         lockState: lockState,
-        componentDir: componentDir,
+        consentDriverFix: consentDriverFix,
       );
     }
     calls.add('unlock $device');
@@ -127,9 +127,14 @@ class ControlledEngine extends FakeEngine {
   Future<ResultEvent> drivers({
     required String device,
     bool install = false,
+    bool fixWinusb = false,
   }) async {
     await driverGate?.future;
-    return super.drivers(device: device, install: install);
+    return super.drivers(
+      device: device,
+      install: install,
+      fixWinusb: fixWinusb,
+    );
   }
 
   @override

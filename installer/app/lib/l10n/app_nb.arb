@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "UnlockBootloader-mappen",
-  "unlockComponentBody": "Opplåsingsverktøyet kommer fra sin offentlige upstream og er ikke innebygd ennå. Velg UnlockBootloader-mappen fra den pakken (den inneholder spd_dump og payload-filene); installasjonsprogrammet kjører bare den kopien, med flash-driveren.",
+  "unlockBundledTitle": "Opplåsingsverktøyet er inkludert",
+  "unlockBundledBody": "Opplåsingsverktøyet er inkludert i dette installasjonsprogrammet og kontrolleres mot den forventede versjonen — ingenting å laste ned eller velge. Det kjører med flash-driveren.",
+  "unlockConsentDriverFix": "Hvis en inkompatibel WinUSB-driver er installert for nedlastingsmodus, fjern den og installer Unisocs driver (Windows ber om administratortilgang)",
+  "driverConflictTitle": "USB-driverkonflikt",
+  "fixDriver": "Reparer driveren",
   "unlockConsentErase": "Jeg forstår at opplåsing sletter min {device} og at den viser en opplåsingsadvarsel ved hver oppstart",
   "@unlockConsentErase": {
     "placeholders": {

@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "Cartella UnlockBootloader",
-  "unlockComponentBody": "Lo strumento di sblocco proviene dal suo upstream pubblico e non è ancora incluso. Scegli la cartella UnlockBootloader di quel pacchetto (contiene spd_dump e i suoi file payload); il programma esegue solo quella copia, tramite il driver di flashing.",
+  "unlockBundledTitle": "Strumento di sblocco incluso",
+  "unlockBundledBody": "Lo strumento di sblocco è incluso in questo programma di installazione e verificato rispetto alla versione prevista: niente da scaricare o scegliere. Funziona con il driver di flashing.",
+  "unlockConsentDriverFix": "Se per la modalità download è installato un driver WinUSB incompatibile, rimuovilo e installa il driver Unisoc (Windows chiederà l'autorizzazione di amministratore)",
+  "driverConflictTitle": "Conflitto driver USB",
+  "fixDriver": "Correggi driver",
   "unlockConsentErase": "Capisco che lo sblocco cancella il mio {device} e mostrerà un avviso a ogni avvio",
   "@unlockConsentErase": {
     "placeholders": {

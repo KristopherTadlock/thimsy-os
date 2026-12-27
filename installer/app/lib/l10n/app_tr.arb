@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "UnlockBootloader klasörü",
-  "unlockComponentBody": "Kilit açma aracı herkese açık upstream'inden gelir ve henüz dahil değildir. O paketteki UnlockBootloader klasörünü seçin (içinde spd_dump ve payload dosyaları bulunur); yükleyici yalnızca o kopyayı flash sürücüsüyle çalıştırır.",
+  "unlockBundledTitle": "Kilit açma aracı dahil",
+  "unlockBundledBody": "Kilit açma aracı bu yükleyiciye dahildir ve beklenen sürümle karşılaştırılır — indirilecek veya seçilecek bir şey yok. Flash sürücüsü üzerinden çalışır.",
+  "unlockConsentDriverFix": "İndirme modu için uyumsuz bir WinUSB sürücüsü yüklüyse kaldırın ve Unisoc sürücüsünü yükleyin (Windows yönetici izni isteyecek)",
+  "driverConflictTitle": "USB sürücü çakışması",
+  "fixDriver": "Sürücüyü düzelt",
   "unlockConsentErase": "Kilidi açmanın {device} cihazımı sileceğini ve her açılışta kilit açık uyarısı göstereceğini anlıyorum",
   "@unlockConsentErase": {
     "placeholders": {

@@ -732,9 +732,11 @@ class DetectErrorNotice extends StatelessWidget {
   }
 }
 
-/// The missing USB driver (Windows) or device rule (Linux), with its
-/// install button; a failed install keeps it up with the hint. Shown on
-/// Connect, and on Review for Linux devices that skip Connect.
+/// The missing or conflicting USB driver (Windows) or device rule
+/// (Linux), with its install/fix button; a failed install keeps it up
+/// with the hint. Shown on Connect, and on Review for Linux devices
+/// that skip Connect. The detail text (from the engine) explains what
+/// the fix removes before the button is clicked.
 class DriverNotice extends StatelessWidget {
   final AppState state;
   const DriverNotice(this.state, {super.key});
@@ -752,7 +754,11 @@ class DriverNotice extends StatelessWidget {
     return Notice(
       key: const ValueKey('driver-notice'),
       icon: Icons.usb,
-      title: s.host == 'linux' ? l.driverNeededLinux : l.driverNeeded,
+      title: s.driverStatus == 'conflict'
+          ? l.driverConflictTitle
+          : s.host == 'linux'
+          ? l.driverNeededLinux
+          : l.driverNeeded,
       body: [
         if (s.host == 'linux') l.driverLinuxBody,
         ?s.driverDetail,
@@ -775,7 +781,13 @@ class DriverNotice extends StatelessWidget {
           FilledButton(
             key: const ValueKey('install-driver'),
             onPressed: s.driverBusy ? null : () => s.checkDriver(install: true),
-            child: Text(s.host == 'linux' ? l.installButton : l.installDriver),
+            child: Text(
+              s.driverStatus == 'conflict'
+                  ? l.fixDriver
+                  : s.host == 'linux'
+                  ? l.installButton
+                  : l.installDriver,
+            ),
           ),
           if (logPath != null) OpenLogFolderButton(logPath),
         ],

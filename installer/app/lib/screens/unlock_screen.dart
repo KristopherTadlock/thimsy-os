@@ -5,31 +5,13 @@ import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 
-class UnlockScreen extends StatefulWidget {
+class UnlockScreen extends StatelessWidget {
   const UnlockScreen({super.key});
-
-  @override
-  State<UnlockScreen> createState() => _UnlockScreenState();
-}
-
-class _UnlockScreenState extends State<UnlockScreen> {
-  final _componentDir = TextEditingController();
-  bool _componentDirSeeded = false;
-
-  @override
-  void dispose() {
-    _componentDir.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final s = context.watch<AppState>();
-    if (!_componentDirSeeded) {
-      _componentDirSeeded = true;
-      _componentDir.text = s.unlockComponentDir;
-    }
     final guides = s.plan?.guides;
     final route = s.unlockRoute;
     final explain = Notice(
@@ -38,17 +20,17 @@ class _UnlockScreenState extends State<UnlockScreen> {
       body: l.unlockExplainBody,
     );
     // The Unisoc T820 unlock: prompted here, run by the engine over the
-    // same USB driver as flashing, once the user consents to the erase
-    // for this device and (until the tool is pinned) chooses the folder
-    // holding the external unlock tool.
+    // same USB driver as flashing with the bundled, catalog-pinned
+    // unlock tool, once the user consents to the erase for this device
+    // (and, when a driver conflict is known, to the driver fix).
     if (s.unlockAutomatedHere && s.unlockMethod == 'spd-t820') {
       final deviceName = s.device?.name ?? '';
-      final pinned = guides?.unlockComponentPinned ?? false;
+      final driverConflict = s.driverStatus == 'conflict';
       final canRun =
           !s.unlockRun.running &&
           !s.unlockRun.ok &&
           s.unlockConsentErase &&
-          (pinned || s.unlockComponentDir.trim().isNotEmpty);
+          (!driverConflict || s.unlockConsentDriverFix);
       return StepPage(
         title: l.unlockTitle,
         children: [
@@ -59,41 +41,19 @@ class _UnlockScreenState extends State<UnlockScreen> {
             title: l.unlockSpdTitle,
             body: l.unlockSpdBody(deviceName),
           ),
-          if (!pinned) ...[
+          const SizedBox(height: 12),
+          Notice(
+            icon: Icons.inventory_2_outlined,
+            title: l.unlockBundledTitle,
+            body: l.unlockBundledBody,
+          ),
+          if (driverConflict) ...[
             const SizedBox(height: 12),
-            Text(
-              l.unlockComponentTitle,
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            const SizedBox(height: 4),
-            Text(l.unlockComponentBody),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const ValueKey('unlock-component-dir'),
-                    controller: _componentDir,
-                    decoration: InputDecoration(
-                      labelText: l.unlockComponentTitle,
-                      border: const OutlineInputBorder(),
-                    ),
-                    onChanged: s.setUnlockComponentDir,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  key: const ValueKey('unlock-component-choose'),
-                  onPressed: () async {
-                    final dir = await pickDirectory();
-                    if (dir != null) {
-                      _componentDir.text = dir;
-                      s.setUnlockComponentDir(dir);
-                    }
-                  },
-                  child: Text(l.changeFolder),
-                ),
-              ],
+            Notice(
+              icon: Icons.usb_off,
+              title: l.driverConflictTitle,
+              body: s.driverDetail ?? '',
+              color: Theme.of(context).colorScheme.error,
             ),
           ],
           CheckboxListTile(
@@ -104,6 +64,15 @@ class _UnlockScreenState extends State<UnlockScreen> {
                 ? null
                 : (v) => s.setUnlockConsentErase(v ?? false),
             title: Text(l.unlockConsentErase(deviceName)),
+          ),
+          CheckboxListTile(
+            key: const ValueKey('unlock-consent-driver-fix'),
+            contentPadding: EdgeInsets.zero,
+            value: s.unlockConsentDriverFix,
+            onChanged: s.unlockRun.running
+                ? null
+                : (v) => s.setUnlockConsentDriverFix(v ?? false),
+            title: Text(l.unlockConsentDriverFix),
           ),
           const SizedBox(height: 12),
           FilledButton.icon(

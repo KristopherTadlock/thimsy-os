@@ -97,16 +97,18 @@ abstract class Engine {
   /// `unlock`: fastboot devices confirm on the device; the Unisoc
   /// T820 (spd-t820) unlock needs [consentErase] for [identity] (USB
   /// serial when known, else the device name shown), [lockState]
-  /// ('locked' from the first-time journey), the install [workspace]
-  /// and, until its tool is pinned in the catalog, [componentDir], the
-  /// folder holding the external unlock tool.
+  /// ('locked' from the first-time journey) and the install
+  /// [workspace]. Its tool is bundled with the installer, pinned in
+  /// the catalog — no folder is asked for. [consentDriverFix] confirms
+  /// removing an incompatible WinUSB driver package for download mode
+  /// and installing Unisoc's driver if one is found.
   EngineRun unlock({
     required String device,
     String? workspace,
     bool consentErase = false,
     String? identity,
     String lockState = 'unknown',
-    String? componentDir,
+    bool consentDriverFix = false,
   });
 
   /// `clean`: with [dryRun], lists what can be removed (`items`); otherwise
@@ -124,8 +126,15 @@ abstract class Engine {
   });
 
   /// USB access check (or install): Unisoc's USB driver on Windows, the udev
-  /// rule on Linux (`status` `ok` or `missing`); `not_required` on macOS.
+  /// rule on Linux (`status` `ok`, `missing` or `conflict`);
+  /// `not_required` on macOS. With [install] and [fixWinusb] (Windows),
+  /// an incompatible WinUSB package scoped to download mode is removed
+  /// and Unisoc's driver installed — the user's click is the consent.
   /// Returns the `result` event; throws [EngineException] when the engine
   /// reports a failure (a declined or failed install).
-  Future<ResultEvent> drivers({required String device, bool install = false});
+  Future<ResultEvent> drivers({
+    required String device,
+    bool install = false,
+    bool fixWinusb = false,
+  });
 }

@@ -224,8 +224,11 @@
       }
     }
   },
-  "unlockComponentTitle": "Carpeta UnlockBootloader",
-  "unlockComponentBody": "La herramienta de desbloqueo procede de su upstream público y aún no viene incluida. Elige la carpeta UnlockBootloader de ese paquete (contiene spd_dump y sus archivos payload); el instalador ejecuta solo esa copia, con el controlador de flasheo.",
+  "unlockBundledTitle": "Herramienta de desbloqueo incluida",
+  "unlockBundledBody": "La herramienta de desbloqueo está incluida en este instalador y se comprueba con la versión esperada: nada que descargar ni elegir. Funciona con el controlador de flasheo.",
+  "unlockConsentDriverFix": "Si hay un controlador WinUSB incompatible instalado para el modo de descarga, elimínalo e instala el controlador de Unisoc (Windows pedirá permiso de administrador)",
+  "driverConflictTitle": "Conflicto de controlador USB",
+  "fixDriver": "Reparar controlador",
   "unlockConsentErase": "Entiendo que desbloquear borra mi {device} y mostrará un aviso de desbloqueo en cada inicio",
   "@unlockConsentErase": {
     "placeholders": {
