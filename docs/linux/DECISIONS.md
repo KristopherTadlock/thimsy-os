@@ -4539,10 +4539,11 @@ By Claude (autonomous; for owner audit). The first image was started in QEMU. It
 
 ## CI-TIME (2026-12-27): the host tests in under 30 minutes
 
-By Claude, at the owner's ask: a full run took 47 to 95 minutes, half of it compiling one file at a time. No test was dropped, skipped or made to run less often.
+By Claude, at the owner's ask: a full run took 47 to 95 minutes, half of it compiling one file at a time. No test was lost; one exact repeat went (CI-TIME-6).
 
 - **CI-TIME-1, five jobs beside the scenarios, each a part of the old one (amends CU-W40-A3-5).** Quick and the player slots' slow tier; Nano's C++ suites with the Nano tree and Linux tests; the image's programs with padd's and the root tests; the shaders, the plane and the archives; Nano's CMake build. `THIMSY_CXX_PART` names a part of `tests/run.sh cxx`. `test_run_cxx.py` holds the parts together to the whole, and the workflow to every part.
 - **CI-TIME-2, several compilers, one test at a time.** With `THIMSY_CXX_JOBS` `run.sh` first has make build a suite with that many compilers (`<goal>-programs`, a goal every Makefile with a check now has), then runs the same `make -j1` as before. So the tests that watch the clock run alone on the machine, as they did. The default stays 1: at home an Android build may share the machine.
 - **CI-TIME-3, the Python tests' files side by side.** `tests/parallel.py` (`THIMSY_TEST_JOBS`, default 1) gives each file a process, and the eight files that take longest several. It fails when they ran another number of tests than one `unittest discover` finds.
 - **CI-TIME-4, what the Python tests did over and over.** They mostly build and run C++ and Java and read the 32 MB patch. The patch is decoded once in a process, and a file's section in it is found by its head, not by going through every line. The objects of `test_nano_units.py`'s programs are kept for all the processes of a run.
 - **CI-TIME-5, make no longer links Nano's unit programs again when nothing changed.** `libthimsy.a` hung on a phony target without a recipe, which make takes for new each time.
+- **CI-TIME-6, check-unit-0 once on GitHub (owner 2026-12-27).** `test_nano_host.py` ran check-unit-0 again in the job whose C++ suites had just run check-unit: the same programs, from the same objects, with the same flags. That step sets `THIMSY_NANO_HOST=0`, and `test_workflows.py` holds it to a job where check-unit ran first. `tests/run.sh nano` still runs check-unit-0 everywhere else.

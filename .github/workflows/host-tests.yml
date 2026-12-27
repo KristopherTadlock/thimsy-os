@@ -88,7 +88,6 @@ jobs:
         run: tests/run.sh slow -k padmerge56
 
   # tests/run.sh cxx in three parts, a job each; every suite is in one of them (tests/run.sh, part).
-  # The C++ suites first: the Nano tree tests then find check-unit-0's programs built.
   nano:
     name: Nano's suites, Nano tree and Linux tests
     runs-on: ubuntu-24.04
@@ -131,6 +130,7 @@ jobs:
         env:
           THIMSY_NEED_JAVA: 1
           THIMSY_NEED_HISTORY: 1   # the check of the android-surface lines fails, not skips, without the commits
+          THIMSY_NANO_HOST: 0      # not check-unit-0 again: the step above ran its programs, in check-unit (CI-TIME-6)
         run: tests/run.sh nano
 
       - name: Linux tests
