@@ -271,4 +271,7 @@ end-to-end with the owner (erases); already-unlocked no-op via the
 engine gate; mid-sequence unplug staging. Locked-unit sequencing is
 the owner's call (Windows validation unlocks his Cube; later hosts may
 need a second locked unit or connect-only evidence). Until then the
-tool is built and tested but no host is newly claimed.
+tool is built and tested but no host is newly claimed. The first
+locked-unit run follows `docs/unlock-test-plan.md` (pre-flight ADB
+verification, go/no-go gates, per-stage contingencies; erasing data
+is accepted, bricking or an unrecoverable state is not).
