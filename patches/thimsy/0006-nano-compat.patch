@@ -9755,7 +9755,7 @@ index 00000000000..4bcea952e64
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
-index 6ea9728fdc3..2596545baa8 100644
+index 6ea9728fdc3..0f6e1ba996f 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 @@ -1,7 +1,7 @@
@@ -9837,7 +9837,7 @@ index 6ea9728fdc3..2596545baa8 100644
  ## Adaptive layout
  
  `NanoMenuPS3Layout.cpp` (`ps3::layoutComputeNative`, the `LAYOUT_*` model) maps a virtual
-@@ -103,6 +157,24 @@ notes):
+@@ -103,6 +157,25 @@ notes):
    selection, so nav code works the same at any depth.
  - `mXmbSystems` (`XmbSystem`) — the game systems (id, rom dir, launch routing, icon,
    scan sources, ROM paths + display names). This is the ES-DE "system".
@@ -9856,13 +9856,14 @@ index 6ea9728fdc3..2596545baa8 100644
 +  - the scraper sends ScreenScraper the game ID as `romnom` (`nanoscummvm::mirrorGameId`);
 +  - games are added and removed in ScummVM (Add Game, Mass Add, Remove Game), never in Nano:
 +    Delete Game says so, the system's Scan Folders screen has no folders, and the ROM folder
-+    auto-add leaves the system alone. New games appear with the next periodic rescan.
++    auto-add leaves the system alone. New games appear, and removed ones leave, with the next
++    periodic rescan.
 +  With another player (RetroArch's ScummVM core reads `.scummvm` files), the system scans its
 +  folders like any other. The ini is ScummVM's: Nano reads it and never writes it.
  - `scrapeEntryFor(romPath)` / `romBoxartTex(romPath)` — box-art, fan-art, and metadata
    for a ROM, resolved by path with storage-alias normalization. Art decode is async and
    the texture cache is bounded (~96 covers) to protect VRAM on low-RAM devices.
-@@ -113,8 +185,8 @@ delegate into them.
+@@ -113,8 +186,8 @@ delegate into them.
  
  ## Subsystem map
  
@@ -9873,7 +9874,7 @@ index 6ea9728fdc3..2596545baa8 100644
  file management, i18n/strings, support). See [SUBSYSTEMS.md](SUBSYSTEMS.md) for the full
  file-by-file index and per-subsystem docs.
  
-@@ -133,8 +205,8 @@ file-by-file index and per-subsystem docs.
+@@ -133,8 +206,8 @@ file-by-file index and per-subsystem docs.
    (SurfaceFlinger/fbdev capture is black on the DRM-direct path).
  
  `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`

@@ -3241,10 +3241,10 @@ index 00000000000..a3e1b818b14
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
 new file mode 100644
-index 00000000000..b980fdc7929
+index 00000000000..80f7da47350
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,109 @@
 +// Whatever points at a game by its place in a list follows the game when the list changes (NanoListMove.h):
 +// the lists open in the home, those kept behind the Quick Menu, the option menu. What NanoMenu does with it
 +// is played by the host scenarios games_moved_*.jsonl.
@@ -3258,6 +3258,7 @@ index 00000000000..b980fdc7929
 +
 +using android::listmove::gained;
 +using android::listmove::highlightedRow;
++using android::listmove::keepsList;
 +using android::listmove::Moved;
 +
 +namespace {
@@ -3338,6 +3339,18 @@ index 00000000000..b980fdc7929
 +    EXPECT_FALSE(gained({in, card}, {in}));
 +    EXPECT_FALSE(gained({in}, {}));
 +    EXPECT_FALSE(gained({}, {}));
++}
++
++// Fewer games than the list has. A card not there yet keeps its games; a game deleted from a folder that has
++// others goes. PR 160 (comment 8125436898): the only game removed in ScummVM stayed, and could not start.
++TEST(ListMove, AShorterListIsTakenOrNot) {
++    EXPECT_TRUE(keepsList(2, 1, false, false, false));    // the card's folder is not there
++    EXPECT_TRUE(keepsList(1, 0, false, true, false));
++    EXPECT_FALSE(keepsList(1, 1, false, false, false));   // one game fewer in the same folder
++    EXPECT_FALSE(keepsList(1, 1, true, false, false));
++    EXPECT_TRUE(keepsList(0, 0, true, true, false));      // the first moments: nothing is up yet
++    EXPECT_FALSE(keepsList(1, 0, false, true, true));     // ScummVM's last game removed there
++    EXPECT_FALSE(keepsList(1, 0, true, true, true));
 +}
 +
 +}  // namespace
@@ -23341,10 +23354,10 @@ index 00000000000..1fce9ee3bff
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScummvmList_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScummvmList_test.cpp
 new file mode 100644
-index 00000000000..d83cb492e23
+index 00000000000..2bef2f72e9d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScummvmList_test.cpp
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,334 @@
 +// ScummVM's games as ScummVM lists them (NanoScummvmList): which scummvm.ini sections are games, the
 +// file each gets, and the folder kept to the list.
 +
@@ -23486,6 +23499,9 @@ index 00000000000..d83cb492e23
 +    EXPECT_FALSE(iniComplete(""));                              // truncated for a rewrite
 +    EXPECT_FALSE(iniComplete("[sky]\ngameid=sky\n"));          // cut off before [scummvm]
 +    EXPECT_FALSE(iniComplete("[scummvmx]\n"));
++    // ScummVM writes [scummvm] first and its games last: cut off among them.
++    EXPECT_FALSE(iniComplete("[scummvm]\ngfx_mode=opengl\n\n[sky]\ngameid=sky\n\n[queen]\ngame"));
++    EXPECT_FALSE(iniComplete("[scummvm]"));
 +}
 +
 +TEST(ScummvmList, FileNames) {
@@ -23650,6 +23666,24 @@ index 00000000000..d83cb492e23
 +    // A list read while ScummVM rewrites it: the first game only, and a new one.
 +    ASSERT_TRUE(syncDir(dir, {game("sky", "sky", "Beneath a Steel Sky"), game("dig", "dig", "The Dig")}, false));
 +    EXPECT_EQ((std::set<std::string>{"Beneath a Steel Sky.scummvm", "Queen.scummvm", "The Dig.scummvm"}), listDir(dir));
++}
++
++// PR 160 (comment 8125436898): a game renamed in ScummVM whose new file could not be written lost its old one
++// too, and left the list. A folder of that name stands in for a full storage: it fails for root as well.
++TEST(ScummvmList, SyncDirKeepsTheOldFileUntilTheNewOneIsWritten) {
++    TempDir t("scummvmlist");
++    const std::string dir = t / "scummvm";
++    ASSERT_TRUE(syncDir(dir, {game("sky", "sky", "Old Name"), game("queen", "queen", "Queen")}));
++    ASSERT_EQ(0, mkdir((dir + "/New Name.scummvm").c_str(), 0755));
++    const Game renamed = game("sky", "sky", "New Name");
++    EXPECT_FALSE(syncDir(dir, {renamed}));   // Queen was removed: that still happens
++    EXPECT_EQ((std::set<std::string>{"New Name.scummvm", "Old Name.scummvm"}), listDir(dir));
++    EXPECT_EQ("sky\nsky\n", slurp(dir + "/Old Name.scummvm"));
++    // The next scan, with room again.
++    ASSERT_EQ(0, rmdir((dir + "/New Name.scummvm").c_str()));
++    EXPECT_TRUE(syncDir(dir, {renamed}));
++    EXPECT_EQ((std::set<std::string>{"New Name.scummvm"}), listDir(dir));
++    EXPECT_EQ("sky\nsky\n", slurp(dir + "/New Name.scummvm"));
 +}
 +
 +TEST(ScummvmList, SyncDirFailsWhenTheFolderCannotBeMade) {
