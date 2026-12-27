@@ -1315,7 +1315,9 @@ void NanoMenu::publishOwnTimeout(bool own) {
     nanoplat::get().power->setOwnTimeout(own);
 }
 
-bool NanoMenu::enterDrmSleep() {
+bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
+    nanoplat::Power& platformPower = *nanoplat::get().power;
+    platformPower.sleepBegins();
     // The render thread is about to block in the wait loop below, so the render
     // heartbeat stops. Tell the watchdog this is intentional: otherwise it aborts
     // the oneshot home process after ~8s, the panel never relights, the power
@@ -1398,10 +1400,10 @@ bool NanoMenu::enterDrmSleep() {
         else
             ALOGI("NanoMenu: screen off, music playing -- staying awake, audio continues");
         // Engage framework standby too (wakelock already held -> doze, not suspend).
-        if (pmSleep) property_set("sys.gammaos.nano.dosleep", "1");
+        if (pmSleep && !alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
     } else if (pmSleep) {
         ALOGI("NanoMenu: services up -> PowerManager system sleep");
-        property_set("sys.gammaos.nano.dosleep", "1");
+        if (!alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
         releaseBtLpm();   // BT off: drop the bluesleep wakelock so suspend-to-RAM works
     }
 
@@ -1489,6 +1491,12 @@ bool NanoMenu::enterDrmSleep() {
         ev.data.fd = ueventFd;
         epoll_ctl(wakeEpoll, EPOLL_CTL_ADD, ueventFd, &ev);
     }
+    if (alreadyAsleep) {
+        struct input_event d;
+        for (int dfd : mInputFds) {
+            while (read(dfd, &d, sizeof(d)) == sizeof(d)) { ssReleaseTaken(d); nanotrig::observe(dfd, d); }
+        }
+    }
     while (asleep) {
         // Block on the input fds so the CPU can idle / suspend (a busy poll
         // would keep it awake and defeat the suspend). With PowerManager
@@ -1510,7 +1518,8 @@ bool NanoMenu::enterDrmSleep() {
             }
             timeoutMs = (int)left;
         }
-        if (timeoutMs < 0 || timeoutMs > 5000) timeoutMs = 5000;   // the dock look, at least this often
+        const int lookMs = platformPower.sessionSleeps() ? 300 : 5000;   // sleepEnded, or the dock look
+        if (timeoutMs < 0 || timeoutMs > lookMs) timeoutMs = lookMs;   // at least this often
         if (wakeEpoll >= 0) {
             struct epoll_event evs[16];
             epoll_wait(wakeEpoll, evs, 16, timeoutMs);
@@ -1563,6 +1572,12 @@ bool NanoMenu::enterDrmSleep() {
                 }
             }
         }
+        // Linux: the session woke the device for something this loop does not see (a charger).
+        if (asleep && platformPower.sleepEnded()) {
+            ALOGI("NanoMenu: the session woke the device -> waking");
+            asleep = false;
+            mLastInputMs = android::uptimeMillis();
+        }
         // Docks: looked at on a Type-C or DRM uevent, and every few seconds.
         bool dockEvent = false;
         if (ueventFd >= 0) {
@@ -1608,7 +1623,10 @@ bool NanoMenu::enterDrmSleep() {
                 ALOGI("NanoMenu: music finished -> releasing wakelock, system sleep");
                 keepAudio = false;
                 pmSleep = property_get_bool("sys.boot_completed", false);
-                if (pmSleep) { property_set("sys.gammaos.nano.dosleep", "1"); releaseBtLpm(); }
+                if (pmSleep) {
+                    if (!alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
+                    releaseBtLpm();
+                }
                 sleepStart = android::uptimeMillis();   // restart the legacy 60s budget if PM is unavailable
             }
         } else {
@@ -1670,7 +1688,9 @@ bool NanoMenu::enterDrmSleep() {
     // framework SystemSuspend AND the vendor forced-suspend handshake, so keep it
     // until sys.screen.state=on, re-injecting the wake key once if it stalls, with
     // a hard cap so a truly stuck framework can't pin the render thread forever.
-    if (pmSleep && wokeWakelock) {
+    // On Linux no framework publishes the key: the wait would be the whole cap, 8 s of a lit, black
+    // panel after each sleep of the screen timeout.
+    if (pmSleep && wokeWakelock && !platformPower.sessionSleeps()) {
         const int64_t waitStart = android::uptimeMillis();
         const int64_t maxWaitMs = 8000;
         bool reinjected = false;
@@ -3324,6 +3344,15 @@ void NanoMenu::powerHoldTick() {
 }
 
 void NanoMenu::pollInput() {
+    // Asleep without a suspend (Linux; NanoPlatform.h heldDark): the home stops in its sleep loop, so
+    // a button or a touch in a bag starts nothing, and nothing is drawn behind the dark screen. The
+    // overlay, over a frozen game, drops its input below.
+    const bool heldDark = nanoplat::get().power->heldDark();
+    if (heldDark && !mOverlayMode && sDrmActive && !mInDrmSleep.load(std::memory_order_relaxed)) {
+        ALOGI("NanoMenu: the session sleeps without a suspend -> waiting in the sleep loop");
+        enterDrmSleep(/*alreadyAsleep=*/true);
+        return;
+    }
     menuFeedPoll();
     if (!mOverlayMode) promptPoll();   // Nano mode's pop-ups; the overlay polls in overlayPoll
     powerHoldTick();
@@ -3336,7 +3365,7 @@ void NanoMenu::pollInput() {
     // The boot screen covers a home that is already live: nothing may drive it unseen.
     // The power button still works there, on a home that handles it itself (it grabs the input): its
     // press ends the boot screen and is handled as usual, its release left queued for that.
-    if ((mOverlayMode && mOverlayLaunchPending) || mBootScreenActive) {
+    if ((mOverlayMode && (mOverlayLaunchPending || heldDark)) || mBootScreenActive) {
         const bool bootPower = mBootScreenActive && !mOverlayMode
                                && android::base::GetBoolProperty("persist.gammaos.nano.grab_input", false);
         bool powerPressed = false;

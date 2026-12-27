@@ -571,10 +571,20 @@ is before them. The family hook is run as `sh /usr/share/thimsy/family/<family>/
 hook or script that is stuck in the kernel, and so survives its SIGKILL, is given up on after 1 s
 more (`io/Proc.h`'s `waitChild`), so it cannot keep the screen dark.
 
-**`s2idle` on the ARC-D and ARC-S.** Their `device.json` says `"mem_sleep": "s2idle"`: the first
-ARC-D did not come back from its sleep, and `deep` (the RK3566's BL31 turning the rails off) has not
-been seen to wake one. The session writes the mode after the hook, whose `deep` it replaces. `s2idle`
-suspends the drivers too, so a driver that does not resume would still be a fault.
+**A sleep without a suspend: `"mem_sleep": "none"`, the ARC-D and ARC-S (CU-ARCD-SLEEP-1).** The first
+ARC-D did not come back from its sleep in `deep`, nor from one of two in `s2idle`, which suspends the
+drivers too. Until a suspend is seen to wake it every time, its sleep runs all the steps above and the
+modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but
+in place of `sleep-pre`, `mem_sleep` and `state` it runs the hook's `perf-powersave` where the hook
+offers it, and the session goes back to its loop. Power wakes it, by a tap or a long press, as do the
+lid, the charger (PlugWake) and Nano's home; the wake is the whole wake above, and the Perf module puts
+the user's clocks back. The press that asked for the sleep never wakes it, however late its release is
+read (`KeyMachine::noteScreenOff`), and for 1 s after the wake a second tap is not a sleep. The volume
+keys do nothing meanwhile, and padd drops a button pressed over the frozen game, which would otherwise
+read it at the wake. An empty battery powers off in order, as with the screen on. The scraper and a dock
+hold a doze first (below); when that ends this sleep follows. A session started again while the key
+still says `sleeping` lights the screen at Nano's level, as the levels it would give back are lost.
+It draws more than a suspend: how much is not measured.
 
 **A development image keeps where a sleep stopped** (`io/SleepLog.h`; `ro.thimsy.build.type` `dev`):
 three lines in `/storage/.bootlog/sleep.txt`, each fsynced: `suspend:` with the state and
@@ -582,9 +592,14 @@ three lines in `/storage/.bootlog/sleep.txt`, each fsynced: `suspend:` with the 
 woke it (`/sys/power/pm_wakeup_irq`) or why it did not sleep, straight after; `screen:` once the
 backlight is back or is kept dark. No first line: a step before the suspend is stuck (session.log
 says which). Only the first: the suspend never returned. No third: a wake step is stuck. `S00devlog`
-gives the file to the next start's folder and warns when it ends early. On these images
-`persist.thimsy.power.mem_sleep` (`deep`, `s2idle` or `shallow`) replaces `device.json`'s mode at the
-next sleep, so `deep` can be tried without a new image; a release image does not read it.
+gives the file to the next start's folder and warns when it ends early. The same lines go to
+`/dev/kmsg`, and so into the RAM record that survives a warm restart, for a card that does not come
+back. The backlight waits for none of them, and before the suspend the session locks its own code in
+memory (`mlockall`), so a dead card cannot keep the screen dark. On these images
+`persist.thimsy.power.mem_sleep` (`deep`, `s2idle`, `shallow` or `none`) replaces `device.json`'s mode at
+the next sleep, so a suspend can be tried without a new image; a release image does not read it.
+`thimsy-sleep-test` (these images only) tries the suspend a part at a time, over SSH or from the game
+menu's shell, with an alarm that ends each round (`linux/board/rk3566/common/README.md`, "Sleep").
 
 The backlights are every device under `/sys/class/backlight` (`Sysfs::backlights`): a two-panel
 device has one for each panel, and they are blanked and lit together, as the `brightness` request

@@ -9,8 +9,14 @@
 // release image, nothing is written.
 //
 // Each line is written and fsynced by a child the session waits for only so long: after a bad resume
-// the card may not answer, and the line must not keep the screen dark.
+// the card may not answer, and the line must not keep the screen dark. The resume's line is not waited
+// for at all before the backlight is back; the screen's line waits for it, so they stay in order.
+//
+// Each line goes to the kernel's log as well (/dev/kmsg), which pstore keeps in RAM through a warm
+// restart: a record that does not need the card.
 #pragma once
+
+#include <sys/types.h>
 
 #include <string>
 
@@ -40,11 +46,13 @@ class SleepLog {
     void screen(const std::string& keptDark);
 
  private:
-    void mark(const std::string& text, int waitMs);
+    pid_t mark(const std::string& text);   // the child that writes it, 0 when there is none
+    static void waitFor(pid_t pid, int waitMs);
 
     Sysfs sysfs_;
     bool on_ = false;
     bool open_ = false;          // a sleep whose last line is not written yet
+    pid_t resumedChild_ = 0;     // still writing the resume's line
     double beganBoot_ = 0;       // CLOCK_BOOTTIME, which counts the time asleep
 };
 

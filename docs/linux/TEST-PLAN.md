@@ -871,6 +871,6 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] No kernel text shows on the panel at all, on a test card as on a release card: not while starting, not between Nano and a game either way, not at power-off (`cat /proc/consoles` lists `ttyS2` alone; the messages are on the serial port and in the card's logs). `ls -l /sys/class/drm`: card0 has the connectors (`card0-DSI-1`), card1 is Panfrost.
 - [ ] `cat /proc/asound/cards`, `amixer -c 1 scontrols`: the first boot's level is comfortable, the volume keys change it evenly, and headphones silence the speaker (if not, `Internal Speakers` off on the jack).
 - [ ] A computer on the cable: `ssh root@10.73.0.1` answers, also with `S95nano` kept from drawing.
-- [ ] `echo c > /proc/sysrq-trigger`: the panic is on the serial port, the device restarts after 30 s, and the next start has it in `/storage/.bootlog/<n>/crash`.
+- [ ] `echo c > /proc/sysrq-trigger`: the panic is on the serial port, the device restarts after 5 s, and the next start has it in `/storage/.bootlog/<n>/crash`.
 - [ ] `cat /sys/class/block/mmcblk*/force_ro`: 1 for the eMMC, 0 for the card.
 - [ ] After setup, the home says "Scanning for games..." and then shows the first system by itself, without a button press (CU-FIRST-BOOT-19).

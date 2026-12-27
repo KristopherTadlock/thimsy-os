@@ -334,6 +334,7 @@ TEST_F(PowerTest, ScreenHoldsWriteNothing) {
     p->setScreenHold(false, true);
     p->setScreenHold(true, true);
     p->setOwnTimeout(true);
+    EXPECT_TRUE(p->countsGivenUpSuspends());   // a tap while the device falls asleep: the mode is set again
     for (const char* key : {"sys.gammaos.nano.screen_hold", "sys.gammaos.nano.overlay.screen_hold",
                             "sys.gammaos.nano.own_timeout"}) {
         char v[PROPERTY_VALUE_MAX] = {};

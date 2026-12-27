@@ -12,15 +12,16 @@ suspend to "mem" stays on BL31's default path and draws more.
 Add a small platform driver for a "rockchip,pm-rk3568" node that sends
 rockchip,sleep-mode-config, rockchip,wakeup-config and the optional
 rockchip,sleep-debug-en at probe, and again with pm_suspend_target_state
-from its prepare callback. A BL31 that does not know the call (upstream
+from its prepare callback when the target is suspend to RAM (not s2idle,
+which never enters BL31's system suspend). A BL31 that does not know the call (upstream
 TF-A) leaves the driver idle. A refusal is logged, and the suspend goes
 ahead with BL31's own settings.
 
 ---
  drivers/soc/rockchip/Kconfig              |  11 ++
  drivers/soc/rockchip/Makefile             |   1 +
- drivers/soc/rockchip/rockchip-pm-config.c | 194 ++++++++++++++++++++++
- 3 files changed, 206 insertions(+)
+ drivers/soc/rockchip/rockchip-pm-config.c | 197 ++++++++++++++++++++++
+ 3 files changed, 209 insertions(+)
 
 diff --git a/drivers/soc/rockchip/Kconfig b/drivers/soc/rockchip/Kconfig
 --- a/drivers/soc/rockchip/Kconfig
@@ -54,7 +55,7 @@ diff --git a/drivers/soc/rockchip/rockchip-pm-config.c b/drivers/soc/rockchip/ro
 new file mode 100644
 --- /dev/null
 +++ b/drivers/soc/rockchip/rockchip-pm-config.c
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,197 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Rockchip RK3566/RK3568 BL31 suspend configuration
@@ -70,8 +71,8 @@ new file mode 100644
 + * 26.6 mA before).
 + *
 + * This driver reads the values from a "rockchip,pm-rk3568" node, sends
-+ * them at probe and again from the prepare callback of every system
-+ * sleep, followed by the target state. Its behaviour follows FlipBase's
++ * them at probe and again from the prepare callback of every suspend
++ * to RAM, followed by the target state. Its behaviour follows FlipBase's
 + * board/my355/linux/hardware/0102-soc-rockchip-pm-config.patch (adapted
 + * there from zlyme's Miyoo Flip work) and Rockchip's vendor driver; this
 + * file was written for Thimsy from that behaviour, with two changes: the
@@ -167,8 +168,11 @@ new file mode 100644
 +
 +	if (!pc || pc->unsupported)
 +		return 0;
-+	/* Hibernation's freeze phase runs prepare too; BL31 has no part in it. */
-+	if (state == PM_SUSPEND_ON)
++	/*
++	 * Only "mem" with mem_sleep "deep" ends in BL31. Suspend-to-idle and
++	 * hibernation's freeze phase run prepare too: nothing to tell it then.
++	 */
++	if (state != PM_SUSPEND_MEM)
 +		return 0;
 +
 +	ret = rk_pm_config_send(pc);

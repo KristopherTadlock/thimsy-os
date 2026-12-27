@@ -63,7 +63,7 @@ void SleepLog::beforeSuspend(const std::string& state) {
     std::string mode;
     sysfs_.readLine("/sys/power/mem_sleep", &mode);
     open_ = true;
-    mark("suspend: " + state + ", mem_sleep " + (mode.empty() ? "unknown" : mode), kBeforeWaitMs);
+    waitFor(mark("suspend: " + state + ", mem_sleep " + (mode.empty() ? "unknown" : mode)), kBeforeWaitMs);
     beganBoot_ = seconds(CLOCK_BOOTTIME);   // after the line, whose fsync is no sleep
 }
 
@@ -77,7 +77,7 @@ void SleepLog::resumed(const std::string& error) {
         const std::string why = wakeReason(sysfs_);
         text += why.empty() ? "the kernel does not say what woke it" : "woken by " + why;
     }
-    mark(text, kAfterWaitMs);
+    resumedChild_ = mark(text);   // not waited for: the backlight is next
 }
 
 void SleepLog::screen(const std::string& keptDark) {
@@ -93,18 +93,32 @@ void SleepLog::screen(const std::string& keptDark) {
             text += " " + bl.substr(bl.rfind('/') + 1) + " at " + (level.empty() ? "?" : level);
         }
     }
-    mark(text, kAfterWaitMs);
+    waitFor(resumedChild_, kAfterWaitMs);
+    resumedChild_ = 0;
+    waitFor(mark(text), kAfterWaitMs);
 }
 
-void SleepLog::mark(const std::string& text, int waitMs) {
+void SleepLog::waitFor(pid_t pid, int waitMs) {
+    int status = 0;
+    if (pid > 0) waitChild(pid, waitMs, &status);   // one that takes longer is the session's reap's
+}
+
+pid_t SleepLog::mark(const std::string& text) {
+    const int k = open(sysfs_.path("/dev/kmsg").c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
+    if (k >= 0) {
+        const std::string line = "thimsy-session: sleep: " + text + "\n";
+        const ssize_t n = write(k, line.data(), line.size());
+        (void)n;
+        close(k);
+    }
     const std::string dir = sysfs_.path(kSleepLogDir);
     struct stat st;
-    if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) return;
+    if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) return 0;
     const std::string path = dir + "/" + kSleepLogName;
     // The clock of session.log and of the kernel's log.
     const std::string line = decimal(seconds(CLOCK_MONOTONIC), 3) + " " + text + "\n";
     const pid_t pid = fork();
-    if (pid < 0) return;
+    if (pid < 0) return 0;
     if (pid == 0) {
         // System calls only from here. A child stuck on the card must not hold the session's sockets.
         for (int fd = 3; fd < 1024; ++fd) close(fd);
@@ -115,8 +129,7 @@ void SleepLog::mark(const std::string& text, int waitMs) {
         if (d >= 0) fsync(d);
         _exit(ok ? 0 : 1);
     }
-    int status = 0;
-    waitChild(pid, waitMs, &status);   // one that takes longer is the session's reap's
+    return pid;
 }
 
 }  // namespace session

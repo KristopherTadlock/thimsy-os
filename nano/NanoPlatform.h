@@ -360,6 +360,28 @@ class Power {
     virtual void setScreenHold(bool overlay, bool hold) = 0;
     virtual void setOwnTimeout(bool own) = 0;
 
+    // Whether a suspend the kernel gave up half way counts as a resume for the panel's mode
+    // (NanoMenuDrm.cpp drmSuspendCycleDetected): the drivers it had already suspended come back as
+    // from a whole one, the display with no picture. Linux: yes, each one was asked for by the
+    // session, and a tap of Power while the device falls asleep gives it up. The firmware: no, its
+    // autosleep tries and gives up all the time with the screen on.
+    virtual bool countsGivenUpSuspends() const { return false; }
+
+    // Who sleeps the device, for the home's sleep loop (NanoMenuInput.cpp enterDrmSleep; render thread,
+    // CU-ARCD-SLEEP-8). The firmware keeps the defaults: PowerManager sleeps it, publishes
+    // sys.screen.state, and Nano reads the power key itself. Linux: thimsy-session does, and owns the key.
+    // sessionSleeps: true: nothing publishes sys.screen.state, so the loop does not wait for it at the
+    // wake, and it asks sleepEnded a few times a second.
+    virtual bool sessionSleeps() const { return false; }
+    // heldDark: the session holds the device asleep without a suspend (device.json power.mem_sleep
+    // "none"), so Nano runs on behind a dark screen: it must take no input and draw nothing. Asked at
+    // every input poll; an unchanged key is one compare.
+    virtual bool heldDark() { return false; }
+    // sleepBegins: the loop starts. sleepEnded: the session has woken the device since, by a charger,
+    // the lid or a key Nano did not see; the loop ends then, or the panel would stay dark.
+    virtual void sleepBegins() {}
+    virtual bool sleepEnded() { return false; }
+
     // idleSleepTick, every menu frame: a computer is using USB file transfer (MTP), so the screen
     // stays on and the timeout counts again from its end (fix-sto-4). The firmware's is
     // sys.gammaos.nano.mtp_active, which mtpActivityTick sets while files move. Linux's is the
