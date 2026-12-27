@@ -79,6 +79,8 @@ TEST(NanoStatusText, IsShownUntilItsTimeIsOver) {
     EXPECT_EQ(s.shown(5999), "Paired");
     s.clear();
     EXPECT_EQ(s.shown(4000), "");
+    s.set("Scan complete", 2000, 4500);   // a worker that ends after the clear still says so
+    EXPECT_EQ(s.shown(5000), "Scan complete");
 }
 
 // The pairing worker's "Pair failed", the discovery worker's "Scan complete" and the frame that draws.

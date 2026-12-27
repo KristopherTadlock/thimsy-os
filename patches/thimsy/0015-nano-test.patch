@@ -19840,10 +19840,10 @@ index 00000000000..8a8b811010a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRelaxed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRelaxed_test.cpp
 new file mode 100644
-index 00000000000..459021556cd
+index 00000000000..38a2a9f604f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRelaxed_test.cpp
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,102 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19925,6 +19925,8 @@ index 00000000000..459021556cd
 +    EXPECT_EQ(s.shown(5999), "Paired");
 +    s.clear();
 +    EXPECT_EQ(s.shown(4000), "");
++    s.set("Scan complete", 2000, 4500);   // a worker that ends after the clear still says so
++    EXPECT_EQ(s.shown(5000), "Scan complete");
 +}
 +
 +// The pairing worker's "Pair failed", the discovery worker's "Scan complete" and the frame that draws.

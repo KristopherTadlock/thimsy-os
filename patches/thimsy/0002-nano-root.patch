@@ -27031,10 +27031,10 @@ index b07b02c0759..8f69223adf4 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h b/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h
 new file mode 100644
-index 00000000000..0c8a717aa49
+index 00000000000..14b3cc82b07
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,321 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -27113,6 +27113,7 @@ index 00000000000..0c8a717aa49
 +// The callback reads the ring and the clock without a lock, and a paused stream may still be
 +// inside its last callback (AAudio's requestPause only asks). So whoever changes them holds this gate:
 +// once Hold exists no callback is inside, and one that comes meanwhile is turned away and plays silence.
++// The menu's clips need no Hold: setClip closes the old clip's stream first, which waits for its callback.
 +// The callback never waits; a Hold waits for one callback at most, so well under a millisecond.
 +class CallbackGate {
 + public:
