@@ -287,16 +287,12 @@ void NanoMenu::ndsBannerTick() {
     mNdsBannerLanded.store(false);
     if (!ndsRomTitleEnabled()) return;
     for (size_t s = 0; s < mXmbSystems.size(); s++) {
-        XmbSystem& sys = mXmbSystems[s];
+        const XmbSystem& sys = mXmbSystems[s];
         std::string dir = sys.romDir; for (auto& c : dir) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
         if (dir != "nds" && sys.shortname != "NDS") continue;
-        // The titles re-sort the list. An OPEN DS list (the Startup Menu can boot straight
-        // into it) kept its pre-sort labels and indices until the user backed out and
-        // re-entered (wrong title on every tile after a reboot); rebuild it in place with
-        // the highlight kept on the same game. mPs3CatsStale only refreshes the root.
-        const std::string keep = openRomLevelSelectedPath((int)s);
-        applyRomNameOverrides(sys);
-        rebuildOpenRomLevels((int)s, keep);
+        // The titles re-sort the list, and an open DS list (the Startup Menu can boot straight into
+        // it) with it. mPs3CatsStale only refreshes the root.
+        resortGames((int)s);
     }
     applyRomNameOverridesToRecents();
     mPs3CatsStale = true;

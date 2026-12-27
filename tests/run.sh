@@ -13,11 +13,13 @@
 #           thimsy-session, thimsy-update (its unit tests and tools/mkupdate.py's), thimsy-eq,
 #           thimsy-btagent (and its program, where pkg-config finds dbus-1; skipped and said so
 #           elsewhere), thimsy-pdf-render, thimsy-charge, thimsy-sharefs, thimsy-stage,
-#           libthimsy-shade (check: the grid, the border ring, the core and the crop; not check-gl), libthimsy-plane
+#           libthimsy-shade (check: the grid, the border ring, the core and the crop; host-tests.yml
+#           runs check-gl), libthimsy-plane
 #           (check, and check-shell, the hook over its fake libdrm, GBM, EGL and GLES, which its
-#           Makefile skips where pkg-config finds none of their headers) and overlay-z (check: the
-#           core's tests, no libdrm, GL or SDL; MEM_FLOOR_KB=0, as the guard replaces its own
-#           memory floor). The stubs, headless and
+#           Makefile skips where pkg-config finds none of their headers), overlay-z and gpu-lock-test
+#           (check: the core's tests, no libdrm, GL or SDL; MEM_FLOOR_KB=0, as the guard replaces their
+#           own memory floor; and both tools' programs, compiled and not run, where pkg-config finds
+#           SDL 2 and the graphics libraries; skipped and said so elsewhere). The stubs, headless and
 #           shaderc suites run under check-unit-0's guard class, the platform one under
 #           check-compat's, thimsy-btagent's, thimsy-pdf-render's, thimsy-charge's, libthimsy-shade's,
 #           libthimsy-plane's and overlay-z's under thimsy-padd's, thimsy-update, thimsy-sharefs and
@@ -34,19 +36,31 @@
 #           libthimsy-shade's thimsy-shade-settings (the expect_shader steps read through it), then
 #           plays every scenario (but scenarios/pending.json's, which cannot pass yet) through
 #           tests/e2e/test_nano_headless.py's NanoHeadless, as slow
-#           mode does where the binary happens to be built. Unlike slow, this mode never skips:
+#           mode does where the binary happens to be built. That file's tests of the jail and of the
+#           runner (with a stand-in for Nano: a crash, a hang, a sanitizer report must each fail) run
+#           beside them. Unlike slow, this mode never skips:
 #           a guard refusal, a headless build the Makefile SKIPs for missing headers
 #           (nano/test/host/DEPS.md), or a jail the machine cannot make (unprivileged user
 #           namespaces) fails it, so a green run means the scenarios ran. It shares cxx's lock,
 #           build trees and WSL copy, and holds the lock while playing, so no other run rebuilds
 #           the binary under a scenario. Assets: THIMSY_NANO_ASSETS as given, else exported from
 #           work/nano-composed when that exists; fonts: THIMSY_NANO_FONTS as given.
-#           THIMSY_SCENARIO=<name>.jsonl plays one scenario.
+#           THIMSY_SCENARIO=<name>.jsonl plays one scenario, without those tests.
 #
 # Usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios] [unittest options, such as -v or -k NAME]
 #
 # THIMSY_TEST_CACHE=<the build's work/cache> adds the tests of the mods that
 # need its downloads; they copy what they use and never write to it.
+# THIMSY_NEED_VENDOR_MODULES=1 fails the tests that need the vendor's own modules and images under out/
+# (not in git) where they are missing; without it they are skipped, and the last line names the files.
+# THIMSY_NEED_FFMPEG=1 (as on GitHub) fails cxx where the media tests cannot be built (FFmpeg 6.1's
+# development files) or lack an encoder; without it they are left out or skipped.
+# THIMSY_NEED_SHARE_SERVERS=1 (as on GitHub) fails cxx where thimsy-sharefs's requests cannot be tried
+# against real servers (Ubuntu's apache2-bin and proftpd-core); without it that test is skipped.
+# THIMSY_NEED_NANO_BASE=1 (as on GitHub) fails gammapad's tests where a file of its base is missing
+# (tools/nano-tree/nano_tree.py fetch gets them); without it those tests are skipped.
+# THIMSY_NEED_HISTORY=1 (as on GitHub) fails nano where the clone lacks the commits that
+# test_android_surface.py reads (a shallow clone); without it that test is skipped.
 # THIMSY_PYTHON picks the interpreter of the nano and linux modes (default python3; "py -3.12" on
 # Windows).
 # AOSP=<tree>, THIMSY_TEST_AOSP=1, AOSP_GIT=<checkout>, THIMSY_REQUIRE_AOSP=1: the AOSP tree some tests read, see below.
@@ -109,9 +123,11 @@ case "$mode" in
         rm -rf "$copy" && mkdir -p "$copy"
         # libthimsy-shade's check also reads Android's files out of the patch and the GoogleTest
         # stand-in under tests/fixtures. The scenarios mode also plays from the copy: its runner
-        # (tests/e2e, tests/util.py) and the asset exporter (tools/nano-tree).
+        # (tests/e2e, tests/util.py) and the asset exporter (tools/nano-tree). mods/: the lists Nano's unit
+        # tests hold its catalogues to, and the emulator definitions emulators_test loads.
         tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy tests/fixtures/nano_gtest \
-          tests/__init__.py tests/util.py tests/e2e tools/nano-tree |
+          tests/__init__.py tests/util.py tests/e2e tools/nano-tree \
+          mods/hotkeys mods/emulators mods/buttonmap-arcade mods/retroarch-cores.txt mods/nano-systems.txt |
           tar -C "$copy" -xf -
         cd "$copy"
         ROOT="$copy" ;;
@@ -173,13 +189,16 @@ case "$mode" in
         fi
       fi
       echo "=== playing nano/test/host/scenarios/*.jsonl"
-      # THIMSY_SCENARIOS_REQUIRED: NanoHeadless fails instead of skipping where the binary or
+      # What tells a failed scenario from a passed one, tested in the same jail.
+      own=(-k JailRun -k RunnerWithAFakeNano)
+      if [ -n "${THIMSY_SCENARIO:-}" ]; then own=(); fi
+      # THIMSY_SCENARIOS_REQUIRED: these classes fail instead of skipping where the binary or
       # the jail is missing, so this mode cannot pass with no scenario played.
       if THIMSY_TEST_MODE=slow THIMSY_SCENARIOS_REQUIRED=1 \
           THIMSY_NANO_HEADLESS="$out/nano-host/headless/nano-headless" \
           THIMSY_SHADE_SETTINGS="$out/libthimsy-shade/rel/thimsy-shade-settings" \
           nice -n 19 python3 -I -B -W ignore::ResourceWarning -m unittest discover \
-            -s tests/e2e -t "$ROOT" -p test_nano_headless.py -k NanoHeadless -v "$@"; then
+            -s tests/e2e -t "$ROOT" -p test_nano_headless.py -k NanoHeadless "${own[@]}" -v "$@"; then
         echo "tests/run.sh scenarios: every scenario played passed"
         exit 0
       fi
@@ -216,9 +235,10 @@ case "$mode" in
     suite thimsy-eq thimsy-eq -C linux/src/thimsy-eq check O="$out/thimsy-eq"
     suite thimsy-btagent thimsy-padd -C linux/src/thimsy-btagent check O="$out/thimsy-btagent"
     # Its check builds the cores' tests only, which need no libdbus. The program itself, with
-    # io/DbusBus.cpp, builds where pkg-config finds libdbus-1's development files (as on CI).
+    # io/DbusBus.cpp, builds where pkg-config finds libdbus-1's development files (as on CI), and
+    # check-bus then runs that file against a bus and a bluetoothd of the test's own.
     if pkg-config --exists dbus-1 2>/dev/null; then
-      suite thimsy-btagent-program thimsy-padd -C linux/src/thimsy-btagent all O="$out/thimsy-btagent"
+      suite thimsy-btagent-program thimsy-padd -C linux/src/thimsy-btagent all check-bus O="$out/thimsy-btagent"
     else
       echo "=== thimsy-btagent-program: skipped: no libdbus-1 development files (pkg-config dbus-1)"
     fi
@@ -228,14 +248,15 @@ case "$mode" in
     suite thimsy-charge thimsy-padd -C linux/src/thimsy-charge check O="$out/thimsy-charge"
     # thimsy-update (CU-UPDATER) is about thimsy-session's size and runs under its guard class.
     suite thimsy-update thimsy-session -C linux/src/thimsy-update check O="$out/thimsy-update"
-    # thimsy-sharefs (CU-WEBDAV) likewise: its cores' tests, and the program where libcurl's and
-    # libfuse3's headers are installed.
+    # thimsy-sharefs (CU-WEBDAV) likewise: its cores' tests, and where libcurl's and libfuse3's headers
+    # are installed the program, and its requests against servers of the test's own.
     suite thimsy-sharefs thimsy-session -C linux/src/thimsy-sharefs check O="$out/thimsy-sharefs"
     # thimsy-stage: thimsy-session's pattern and size (its unit tests and the Python E2E).
     suite thimsy-stage thimsy-session -C linux/src/thimsy-stage check O="$out/thimsy-stage"
     # libthimsy-shade and libthimsy-plane are C, about thimsy-padd's size. check-gl (llvmpipe) is
-    # not run here. The plane's check-shell builds the hook against the fakes of tests/fake and
-    # needs the libdrm, GBM, EGL and GLES headers; without them the Makefile says so and skips it.
+    # not run here: host-tests.yml has a step for it. The plane's check-shell builds the hook against
+    # the fakes of tests/fake and needs the libdrm, GBM, EGL and GLES headers; without them the
+    # Makefile says so and skips it.
     suite libthimsy-shade thimsy-padd -C linux/src/libthimsy-shade check O="$out/libthimsy-shade"
     suite libthimsy-plane thimsy-padd -C linux/src/libthimsy-plane check O="$out/libthimsy-plane"
     suite libthimsy-plane-shell thimsy-padd -C linux/src/libthimsy-plane check-shell O="$out/libthimsy-plane"
@@ -243,6 +264,18 @@ case "$mode" in
     # own memory floor.
     suite overlay-z thimsy-padd -C linux/tools/overlay-z check O="$out/overlay-z" MEM_FLOOR_KB=0
     suite gpu-lock-test thimsy-padd -C linux/tools/gpu-lock-test check O="$out/gpu-lock-test" MEM_FLOOR_KB=0
+    # The programs themselves are only compiled and linked, where SDL 2's and the graphics libraries'
+    # development files are (as on CI): they need a device's screen, and gpu-lock-test locks up the GPU.
+    if pkg-config --exists sdl2 libdrm gbm egl glesv2 2>/dev/null; then
+      suite overlay-z-programs thimsy-padd -C linux/tools/overlay-z all O="$out/overlay-z" MEM_FLOOR_KB=0
+    else
+      echo "=== overlay-z-programs: skipped: no SDL 2, libdrm, GBM, EGL and GLES development files (pkg-config sdl2 libdrm gbm egl glesv2)"
+    fi
+    if pkg-config --exists sdl2 egl glesv2 2>/dev/null; then
+      suite gpu-lock-test-program thimsy-padd -C linux/tools/gpu-lock-test all O="$out/gpu-lock-test" MEM_FLOOR_KB=0
+    else
+      echo "=== gpu-lock-test-program: skipped: no SDL 2, EGL and GLES development files (pkg-config sdl2 egl glesv2)"
+    fi
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
       exit 1

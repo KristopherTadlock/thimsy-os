@@ -10,7 +10,9 @@
 # "missing <path>" or "differs <path>" line per file, goes to
 # /storage/.config/thimsy/firmware-check, which Nano shows later (C++,
 # later). It never changes the card. firmware.json is one line, keys sorted:
-# each file entry has "path" before "sha256".
+# each file entry has "path" before "sha256". A firmware.json that is cut
+# short, or lists no file without saying "files":[], is itself reported, as
+# "differs firmware.json": no file could be checked by it.
 #
 # The result is in the config folder, which Nano's user may write
 # (1770; CU-REVIEW-48, what CU-REVIEW-2 left), where Nano reads it:
@@ -135,6 +137,8 @@ check_pack() {
 	make_new "$tmp" || return 1
 	n=0
 	bad=0
+	whole=1
+	[ -n "$rel" ] || whole=0 # the keys are sorted: release is the last one read
 	rest=$_j
 	while :; do
 		case $rest in
@@ -145,7 +149,10 @@ check_pack() {
 		p=${rest%%'"'*}
 		case $rest in
 		*'"sha256":"'*) ;;
-		*) break ;;
+		*)
+			whole=0
+			break
+			;;
 		esac
 		rest=${rest#*'"sha256":"'}
 		want=${rest%%'"'*}
@@ -163,6 +170,16 @@ check_pack() {
 			bad=$((bad + 1))
 		fi
 	done
+	if [ "$n" -eq 0 ]; then
+		case $_j in
+		*'"files":[]'*) ;;
+		*) whole=0 ;;
+		esac
+	fi
+	if [ "$whole" -eq 0 ]; then
+		printf 'differs firmware.json\n' >> "$tmp"
+		bad=$((bad + 1))
+	fi
 	if [ "$bad" -eq 0 ]; then
 		printf 'ok\n' > "$tmp"
 	fi

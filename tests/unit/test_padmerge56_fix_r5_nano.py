@@ -30,7 +30,7 @@ LOG_STUBS = pathlib.Path(util.TESTS) / "fixtures" / "nano_filejob" / "stubs"
 SHIPPED = [f"{NANO}/{n}" for n in (
     "NanoButtonMap.h", "NanoButtonMap.cpp", "NanoButtonMapReaders.h", "NanoAppFiles.h", "NanoButtonLabels.h", "NanoHotkeyCombo.h",
     "NanoJson.h", "NanoJson.cpp", "NanoSystemsHeal.h", "NanoSlots.h", "NanoAbxy.h",
-    "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadStandard.h",
+    "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadRemap.h", "NanoPadStandard.h", "NanoPadTransform.h",
 )] + ["frameworks/native/services/gammapad/PadSlots.h"]
 
 PROPERTIES = """
@@ -88,6 +88,11 @@ static ssize_t fakeRead(int fd, void* out, size_t n) {
 namespace android::nanosys {
 std::vector<std::string> romFolderAliases(const std::string&) { return {}; }
 }
+// Nor which file in an archive, or under which of its names, a game is.
+namespace android::bmap {
+std::string rawPath(const std::string& p) { return p; }
+namespace labels { std::string withoutMember(const std::string& path) { return path; } }
+}  // namespace android::bmap
 
 static std::map<std::string, std::string> gProps;
 int32_t property_get_int32(const char* key, int32_t def) {
@@ -128,21 +133,15 @@ nanoslots::Slots readSlots() { return gSlots; }
 const std::vector<bmap::PadSpec>& padSpecs() { return gSpecs; }
 @PADFOR@
 
-namespace bmap {
-struct NavConfig {};
-struct NavInput { explicit NavInput(const NavConfig&) {} };
-}  // namespace bmap
 struct NanoBmapUi {
     bool open = false, overApp = false, editing = false, editClosesMap = false;
     bmap::Catalog cat;
     bmap::PadModel pad;
     bmap::GamepadState gp;
     std::map<std::pair<int, int>, bmap::PadModel> fdPads;
-    std::map<int, int> absRange;
-    float stickX = 0, stickY = 0;
-    bmap::NavInput input{bmap::NavConfig()};
     std::set<int> swallowUp;
     std::string romPath, gameTitle;
+    void startInput() { fdPads.clear(); }   // every pad read again; the sticks and the scrolling are not here
 };
 void bmapLoadAssets(NanoBmapUi*) {}
 std::vector<bmap::ProfileRef> profileRefs(int) { return {}; }
@@ -412,7 +411,7 @@ class SlotOneWithTwoPads(unittest.TestCase):
                 "void NanoMenu::bmapOpenForChord(int fd,",
                 "bool NanoMenu::bmapOpenHere(int fd,",
                 "void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {")),
-            "@KEYPAD@": between(menu, "    const std::pair<int, int> from(fd,", "    mDisplayDirty = true;",
+            "@KEYPAD@": between(menu, "    const std::pair<int, int> from(fd,", "    if (type == EV_KEY) {",
                                 after="bool NanoMenu::bmapKey("),
             "@DRAIN_SHOW@": "        struct input_event ev;\n" + drains[0],
             "@DRAIN_RAISED@": drains[1],

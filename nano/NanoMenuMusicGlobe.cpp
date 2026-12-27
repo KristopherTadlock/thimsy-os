@@ -79,13 +79,20 @@ static const char* SCENE_FS =
     "uniform vec3 uSun;\n"
     "uniform sampler2D uDay, uNight, uClouds;\n"
     "uniform float uStars, uNightBri, uRim, uHalo, uSunBri, uSunHalo, uNightLift, uHaloFall, uDayK, uGlint;\n"
+    "uniform vec2 uCut;\n"
     "const float PI = 3.14159265;\n"
+    // atan() jumps by a whole turn along one meridian. The maps repeat, but the GPU takes the jump for a
+    // picture shrunk to a dot and draws a line in the map's average colour there. uCut.x = -1 puts that
+    // meridian on the other side of the earth; uCut.y keeps the map where it is.
     "vec2 erUV(vec3 n){\n"
-    "  float u = atan(n.z, n.x) * (0.1591549) + 0.5;\n"
+    "  float u = atan(n.z * uCut.x, n.x * uCut.x) * (0.1591549) + uCut.y;\n"
     "  float v = acos(clamp(n.y, -1.0, 1.0)) * (0.3183099);\n"
     "  return vec2(u, v);\n"
     "}\n"
     "float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,37.719))) * 43758.5453); }\n"
+    // smoothstep(hi, lo, x) by its own formula: GLSL ES leaves it undefined with the higher edge first.
+    "float fallstep(float hi, float lo, float x){ float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);\n"
+    "  return t * (t * (3.0 - 2.0 * t)); }\n"
     "void main(){\n"
     "  vec3 rd = normalize(uFwd + (vUV.x * uAspect * uRight + vUV.y * uUp) * uTanHF);\n"
     "  vec3 ro = uEye;\n"
@@ -105,14 +112,14 @@ static const char* SCENE_FS =
     "      float cloud = clamp(texture2D(uClouds, uv).r, 0.0, 1.0);\n"
     "      vec3 ntex = texture2D(uNight, uv).rgb;\n"
     "      float ndl = dot(N, uSun);\n"
-    "      float day = 1.0 - smoothstep(0.62, -0.30, ndl);\n"
+    "      float day = 1.0 - fallstep(0.62, -0.30, ndl);\n"
     "      vec3 dayC = mix(alb, vec3(1.0), cloud * 0.5) * uDayK * vec3(0.98,1.0,1.04);\n"  // neutral-to-slightly-cool lit side to match the web earth (was a warm golden cast)
     "      vec3 nightC = ntex * uNightBri + uNightLift * (vec3(0.020,0.042,0.072)\n"  // city lights + per-scene cool ambient (darker/less blue so the lit crescents pop, matches web night)
     "                  + cloud * vec3(0.010,0.014,0.020));\n"
     "      vec3 termGlow = vec3(0.11,0.06,0.035) *\n"
-    "         (smoothstep(0.32,-0.02,ndl) * (1.0 - smoothstep(-0.02,-0.42,ndl)));\n"  // wider twilight band
+    "         (fallstep(0.32,-0.02,ndl) * (1.0 - fallstep(-0.02,-0.42,ndl)));\n"  // wider twilight band
     "      col = mix(nightC, dayC, day) + termGlow * 0.7 * uNightLift;\n"
-    "      vec3 V = normalize(uEye - p);\n"
+    "      vec3 V = -rd;\n"                // p lies on the ray from the eye
     "      vec3 H = normalize(V + uSun);\n"
     "      float lum = dot(alb, vec3(0.299,0.587,0.114));\n"
     "      float wmask = clamp((alb.b - lum) * 4.0 + (0.22 - lum) * 2.5, 0.0, 1.0);\n"  // rough ocean
@@ -150,7 +157,7 @@ static const char* SCENE_FS =
     "      if (h > 0.94) {\n"                              // more cells -> many faint stars (was a sparse few large blobs)
     "        vec3 fc = fract(g) - 0.5;\n"
     "        float d2 = dot(fc, fc);\n"
-    "        float star = smoothstep(0.045, 0.0, d2) * (0.25 + 0.75 * hash(cell + 3.1));\n"  // small crisp points
+    "        float star = fallstep(0.045, 0.0, d2) * (0.25 + 0.75 * hash(cell + 3.1));\n"  // small crisp points
     "        col += star * 0.65 * vec3(0.85,0.92,1.0);\n"  // faint, slightly cool
     "      }\n"
     "    }\n"
@@ -214,7 +221,7 @@ static const char* COMP_FS =
 // ---------------------------------------------------------------------------
 static bool sReady = false, sTried = false;
 static GLuint sSceneProg = 0, sBrightProg = 0, sBlurProg = 0, sCompProg = 0;
-static GLint scAPos, scEye, scFwd, scRight, scUp, scTanHF, scAspect, scSun,
+static GLint scAPos, scEye, scFwd, scRight, scUp, scTanHF, scAspect, scSun, scCut,
              scDay, scNight, scClouds, scStars, scNightBri, scRim, scHalo, scSunBri, scSunHalo, scNightLift, scHaloFall, scDayK, scGlint;
 static GLint brAPos, brTex, brThresh;
 static GLint blAPos, blTex, blStep;
@@ -373,6 +380,7 @@ bool init() {
     scTanHF   = glGetUniformLocation(sSceneProg, "uTanHF");
     scAspect  = glGetUniformLocation(sSceneProg, "uAspect");
     scSun     = glGetUniformLocation(sSceneProg, "uSun");
+    scCut     = glGetUniformLocation(sSceneProg, "uCut");
     scDay     = glGetUniformLocation(sSceneProg, "uDay");
     scNight   = glGetUniformLocation(sSceneProg, "uNight");
     scClouds  = glGetUniformLocation(sSceneProg, "uClouds");
@@ -515,7 +523,7 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     float aspect = (float)fw / (float)fh;
     float starsOn = 1.0f;   // stars in every scene (user request; was off on scene 0)
 
-    // ---- pass 1: ray-march the scene -> sScene (full-res, display-toned) ----
+    // ---- pass 1: ray-march the scene -> sScene (half-res, display-toned) ----
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glBindFramebuffer(GL_FRAMEBUFFER, sScene.fb);
@@ -529,6 +537,9 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     glUniform1f(scAspect, aspect);
     const float* sun = kGlobeSceneSun[sScn];   // the real per-scene sun/light direction
     glUniform3f(scSun, sun[0], sun[1], sun[2]);
+    // The meridian where atan() jumps goes to the side of the earth away from the eye (see erUV).
+    const bool flip = eye[0] < 0.0f;
+    glUniform2f(scCut, flip ? -1.0f : 1.0f, flip ? 0.0f : 0.5f);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, sTexDay);    glUniform1i(scDay, 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, sTexNight);  glUniform1i(scNight, 1);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, sTexClouds); glUniform1i(scClouds, 2);
@@ -548,7 +559,7 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     glUniform1f(scSunHalo, TUNE_SUNHALO * (1.0f + bass * 0.30f));
     fullQuad(scAPos);
 
-    // ---- pass 2: bright-pass -> sHalfA (half-res) ----
+    // ---- pass 2: bright-pass -> sHalfA (half the scene, a quarter of the frame) ----
     glBindFramebuffer(GL_FRAMEBUFFER, sHalfA.fb);
     glViewport(0, 0, sHalfA.w, sHalfA.h);
     glUseProgram(sBrightProg);
@@ -585,7 +596,9 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
     glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // The overlay's own blending (setUiBlend): the alpha of what is drawn here, and of the menu's text and
+    // panels drawn after it, adds up to 1, or a game running behind shines through them.
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(sCompProg);
     float fx0 = ps3::gFrameX, fy0 = ps3::gFrameY;
     float fx1 = fx0 + ps3::gFrameW, fy1 = fy0 + ps3::gFrameH;

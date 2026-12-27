@@ -338,13 +338,20 @@ mount_info() {
 # drive is mounted under /storage (none is, this early) or while the mounts
 # cannot be read, so a drive's files are never reached; that order is dropped as
 # well, not kept for a day the user no longer expects it.
+#
+# The order is the file's first line, or a link's target: a full data
+# partition has no room for a file's text, but a link that short needs none.
 RESET_ORDER=erase-2
 factory_reset() {
 	flag=$R/storage/.factory-reset
 	[ -e "$flag" ] || [ -L "$flag" ] || return 0
 	[ "$STORAGE_VOLATILE" = 0 ] || return 0
 	_order=
-	[ -f "$flag" ] && [ ! -L "$flag" ] && { IFS= read -r _order < "$flag" || :; }
+	if [ -L "$flag" ]; then
+		_order=$(readlink "$flag") || :
+	elif [ -f "$flag" ]; then
+		IFS= read -r _order < "$flag" || :
+	fi
 	if [ "$_order" != "$RESET_ORDER" ]; then
 		reset_dropped "the order is an earlier image's"
 		return 0
@@ -429,7 +436,7 @@ android_folder() {
 # which are root's.
 first_boot_tree() {
 	stamp=$THIMSY_CONFIG/.tree-v3
-	[ -e "$stamp" ] && return 0
+	thimsy_own_file "$stamp" && return 0
 	thimsy_log $TAG "first boot: making the /storage tree"
 	d=$THIMSY_CONFIG/data
 	set --
@@ -472,6 +479,8 @@ first_boot_tree() {
 	# goes first, so it does that even when an earlier boot, which left this
 	# tree incomplete, recorded the owners' version already.
 	rm -f "$THIMSY_CONFIG/.owner"
+	# Not through a link nano left under the name on an earlier image.
+	rm -f "$stamp"
 	: > "$stamp" || return 1
 	# The stamps of the trees before this one.
 	rm -f "$THIMSY_CONFIG/.tree-v1" "$THIMSY_CONFIG/.tree-v2"
@@ -496,6 +505,9 @@ first_boot_tree() {
 # owning it is right. A name there that is a link or not a regular file (nano
 # can put a FIFO there, which held a reader) holds no settings: it is removed,
 # and the file is made again as nano's, so the store works from this boot on.
+# One that is root's is given back to nano with what is in it: root made it new
+# (a backup put back over SSH, or an editor on a PC), and Nano could then read
+# no setting and store none, at any boot.
 persist_files() {
 	_p=$THIMSY_CONFIG/persist.lock
 	rm -rf "$_p" && (umask 117 && : > "$_p") || return 1
@@ -504,7 +516,10 @@ persist_files() {
 		thimsy_warn $TAG "${_p#"$R"} is not a regular file: removed, the settings start from their defaults"
 		rm -rf "$_p" || return 1
 	fi
-	[ -e "$_p" ] && return 0
+	if [ -e "$_p" ]; then
+		[ ! -O "$_p" ] || "$CHOWN" -h "$NANO_ID:$NANO_ID" "$_p"
+		return
+	fi
 	(umask 077 && : > "$_p") && "$CHOWN" -h "$NANO_ID:$NANO_ID" "$_p"
 }
 
@@ -538,7 +553,7 @@ retroarch_config() {
 	rm -rf "$_d/.retroarch.cfg.new"
 	cp "$_s" "$_d/.retroarch.cfg.new" && chmod 0644 "$_d/.retroarch.cfg.new" &&
 		"$CHOWN" -h "$NANO_ID:$NANO_ID" "$_d/.retroarch.cfg.new" &&
-		"$FSYNC" "$_d/.retroarch.cfg.new" &&
+		"$FSYNC" "$_d/.retroarch.cfg.new" && # rcs-allow: FSYNC (only when the file is made)
 		mv "$_d/.retroarch.cfg.new" "$_d/retroarch.cfg" || return 1
 	thimsy_log $TAG "RetroArch's first settings file made"
 }
@@ -640,7 +655,8 @@ nano_owner() {
 		chmod 1770 "$THIMSY_CONFIG" || return 1
 	_stamp=$THIMSY_CONFIG/.owner
 	_v=
-	[ -r "$_stamp" ] && { read -r _v < "$_stamp" || :; }
+	# Nano may write in this folder: a FIFO under the name would hold the boot for good.
+	thimsy_own_file "$_stamp" && { read -r _v < "$_stamp" || :; }
 	[ "$_v" = "$OWNER_VERSION" ] && return 0
 	thimsy_log $TAG "giving Nano's trees on /storage to nano (version $OWNER_VERSION)"
 	set --
@@ -669,7 +685,7 @@ nano_owner() {
 	# zone file it names.
 	[ ! -L "$THIMSY_CONFIG/localtime" ] ||
 		"$CHOWN" -h "$NANO_ID:$NANO_ID" "$THIMSY_CONFIG/localtime" || return 1
-	printf '%s\n' "$OWNER_VERSION" > "$_stamp"
+	rm -f "$_stamp" && printf '%s\n' "$OWNER_VERSION" > "$_stamp"
 }
 
 # /root is an empty 0700 directory of the read-only root. Root's home is

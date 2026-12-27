@@ -25,7 +25,6 @@
 #include <log/log.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -37,8 +36,13 @@ namespace nanohakux {
 
 namespace {
 
+// A volume whose folders system_server gives (NanoUriGrant.parse, as NanoRomSeed's grantVolume): 1234-ABCD,
+// 32 hex digits or a UUID. An NTFS drive's sixteen are refused every time, which held back every other folder.
 bool isVolumeUuid(const std::string& v) {
-    return !v.empty() && v.find_first_not_of("0123456789ABCDEFabcdef-") == std::string::npos;
+    std::string form;
+    for (char c : v) form += c == '-' ? '-' : 'x';
+    return v.find_first_not_of("0123456789ABCDEFabcdef-") == std::string::npos
+           && (form == "xxxx-xxxx" || form == std::string(32, 'x') || form == "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
 }
 
 // One folder name, as the ROM-folder seeding takes them (NanoRomSeed allowedRel, NanoUriGrant): any
@@ -70,7 +74,37 @@ bool isFolderName(const std::string& s) {
     return true;
 }
 
+// A folder below a volume's root whose every name isFolderName takes, not in one system_server never gives
+// (NanoUriGrant.PROTECTED, as NanoRomSeed's allowedRel): asked for, it is refused every time, and hakuX got none
+// of its folders. A first name ROMs, in any case, becomes "ROMs", as before, so the folders earlier builds gave
+// hakuX keep their grants (drives52 review: another spelling of the same folder would be granted anew and the
+// old one taken back).
+bool givenRel(std::string* rel) {
+    const size_t top = std::min(rel->find('/'), rel->size());
+    for (size_t a = 0; a <= rel->size();) {
+        const size_t b = std::min(rel->find('/', a), rel->size());
+        if (!isFolderName(rel->substr(a, b - a))) return false;
+        a = b + 1;
+    }
+    const std::string first = nanobios::lowerStr(rel->substr(0, top));
+    for (const char* p : {"android", "dcim", "pictures", "movies", "recordings", "documents", "nano backup"})
+        if (first == p) return false;
+    if (first == "roms") rel->replace(0, top, "ROMs");
+    return true;
+}
+
 std::string folderKey(const Folder& f) { return f.volume + ":" + nanobios::lowerStr(f.rel); }
+
+// The same for a folder as hakuX lists it, a user's pick included.
+std::string uriKey(const std::string& uri) { return nanobios::lowerStr(sdUriDecode(uri)); }
+
+// child is a folder somewhere in parent. A whole volume's URI ends with its ':'.
+bool isInside(const std::string& child, const std::string& parent) {
+    std::string p = uriKey(parent);
+    if (p.empty()) return false;
+    if (p.back() != ':') p += '/';
+    return uriKey(child).compare(0, p.size(), p) == 0;
+}
 
 bool contains(const std::vector<std::string>& v, const std::string& s) {
     return std::find(v.begin(), v.end(), s) != v.end();
@@ -107,14 +141,9 @@ bool folderOf(const std::string& path, Folder* out) {
         }
         if (!isVolumeUuid(volume)) return false;
     }
-    const size_t sl = rest.find('/');
-    if (sl == std::string::npos || strcasecmp(rest.substr(0, sl).c_str(), "roms") != 0) return false;
-    const std::string name = rest.substr(sl + 1);
-    if (!isFolderName(name)) return false;
-    // Any length: a grant too long for the command property goes in a file (sdUriCommand). The parent is
-    // spelled "ROMs/" as before, so the folders earlier builds gave hakuX keep their grants (drives52
-    // review: another spelling of the same folder would be granted anew and the old one taken back).
-    *out = Folder{volume, "ROMs/" + name};
+    // Any length: a grant too long for the command property goes in a file (sdUriCommand).
+    if (!givenRel(&rest)) return false;
+    *out = Folder{volume, rest};
     return true;
 }
 
@@ -127,8 +156,8 @@ bool uriFolder(const std::string& uri, Folder* out) {
     const size_t colon = id.find(':');
     if (colon == std::string::npos) return false;
     const Folder f{id.substr(0, colon), id.substr(colon + 1)};
-    if ((f.volume != "primary" && !isVolumeUuid(f.volume)) || f.rel.compare(0, 5, "ROMs/") != 0
-        || !isFolderName(f.rel.substr(5)) || folderUri(f) != uri)
+    std::string rel = f.rel;
+    if ((f.volume != "primary" && !isVolumeUuid(f.volume)) || !givenRel(&rel) || rel != f.rel || folderUri(f) != uri)
         return false;
     *out = f;
     return true;
@@ -152,8 +181,10 @@ std::vector<Folder> resolveFolders(const Settings& s, const std::vector<Folder>&
         if (folderOf(c, &f) && mounted(f.volume) && (exists(c) || contains(s.makeable, c))) add(f);
     }
     for (const auto& p : previous) {
+        // A card's default folders: ROMs/<alias>, and <alias> beside ROMs.
+        const std::string rel = p.rel.find('/') == std::string::npos ? "ROMs/" + p.rel : p.rel;
         if (named.count(folderKey(p))
-            || (s.defaultScan && !mounted(p.volume) && named.count(folderKey(Folder{"primary", p.rel}))))
+            || (s.defaultScan && !mounted(p.volume) && named.count(folderKey(Folder{"primary", rel}))))
             add(p);
     }
     std::stable_sort(out.begin(), out.end(), [](const Folder& a, const Folder& b) {
@@ -239,12 +270,26 @@ bool prefsSetText(std::string* prefs, const std::string& name, const std::string
 }
 
 Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsyIn) {
-    std::vector<std::string> thimsy;
-    for (const auto& t : thimsyIn)
-        if (!contains(thimsy, t)) thimsy.push_back(t);
     const std::vector<std::string> before = prefsLines(prefs, kThimsyKey);
     std::vector<std::string> listed = prefsLines(prefs, "gamesFolders");
     if (listed.empty()) listed = prefsLines(prefs, "gamesFolderUri");   // as hakuX reads them
+    // A folder the user picked in hakuX is named in the picker's spelling, the card's own ("Roms/Xbox", where
+    // folderOf says "ROMs/Xbox"). hakuX compares spellings: listed in both, every game in it shows twice.
+    // So it does with a folder above it picked (the card's "Roms"): hakuX lists what is in that one too, in
+    // the card's spelling of every name below it, which can't be told from the URIs. Thimsy's is left out.
+    std::vector<std::string> thimsy;
+    for (std::string t : thimsyIn) {
+        bool inside = false;
+        for (const auto& g : listed) {
+            if (contains(before, g)) continue;
+            if (uriKey(g) == uriKey(t)) {
+                t = g;
+                break;
+            }
+            inside = inside || isInside(t, g);
+        }
+        if (!inside && !contains(thimsy, t)) thimsy.push_back(t);
+    }
     std::vector<std::string> next = thimsy;
     for (const auto& g : listed)
         if (!contains(before, g) && !contains(next, g)) next.push_back(g);
@@ -257,7 +302,7 @@ Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsyIn
     Plan plan;
     const std::string first = next.empty() ? std::string() : next[0];
     plan.write = prefsText(prefs, "gamesFolders") != joinLines(next) || prefsText(prefs, "gamesFolderUri") != first
-                 || before != owned || (!thimsy.empty() && nanobios::prefsGetBool(prefs, "setup_complete") != 1);
+                 || before != owned || (!thimsyIn.empty() && nanobios::prefsGetBool(prefs, "setup_complete") != 1);
     if (!plan.write) return plan;
     for (const auto& t : owned)
         if (!contains(before, t) || !contains(listed, t)) plan.grant.push_back(t);
@@ -278,6 +323,31 @@ Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsyIn
         plan.revoke.clear();
     }
     return plan;
+}
+
+namespace {
+
+// What of a run's work hakuX's settings show: Thimsy's list (an empty one too), the setup done and a folder
+// listed (with none, hakuX asks for one). Not which folders: one of several that the user removed in hakuX
+// stays away until something else changes.
+std::string runMark(const std::string& prefs) {
+    return std::string(prefs.find(std::string("<string name=\"") + kThimsyKey + "\"") != std::string::npos ? "folders" : "")
+           + (nanobios::prefsGetBool(prefs, "setup_complete") == 1 ? "+setup" : "")
+           + (prefsLines(prefs, "gamesFolders").empty() ? "" : "+listed");
+}
+
+}  // namespace
+
+bool LastRun::covers(const std::string& key, const std::string& prefs) {
+    if (mDone && key == mKey && runMark(prefs) == mMark) return true;
+    mDone = false;
+    return false;
+}
+
+void LastRun::finished(const std::string& key, const std::string& prefs) {
+    mDone = true;
+    mKey = key;
+    mMark = runMark(prefs);
 }
 
 bool packageRunning(const std::string& pkg, const std::string& procRoot) {
@@ -307,12 +377,14 @@ Outcome sync(const Env& env, const Settings& settings) {
     pk.load(env.root + "/data/system/packages.list");
     if (!pk.readable || !pk.uid.count(kPkg) || nanobios::appOwnerUid(prefsPath, env.root) < 0)
         return Outcome::kNotInstalled;
+    // hakuX's settings; "" when it has none yet, false when they can't be read.
+    auto readPrefs = [&](std::string* out) {
+        return (!nanobios::pathExists(prefsPath) && !nanobios::pathExists(prefsPath + ".bak"))
+               || env.read(prefsPath, out);
+    };
     std::string prefs;
-    if (nanobios::pathExists(prefsPath) || nanobios::pathExists(prefsPath + ".bak")) {
-        // Unreadable, or text that is not a settings file: never replaced by one holding only the folders.
-        if (!env.read(prefsPath, &prefs) || (!prefs.empty() && prefs.find("<map") == std::string::npos))
-            return Outcome::kWait;
-    }
+    // Unreadable, or text that is not a settings file: never replaced by one holding only the folders.
+    if (!readPrefs(&prefs) || (!prefs.empty() && prefs.find("<map") == std::string::npos)) return Outcome::kWait;
     std::vector<Folder> previous;
     for (const auto& u : prefsLines(prefs, kThimsyKey)) {
         Folder f;
@@ -337,37 +409,46 @@ Outcome sync(const Env& env, const Settings& settings) {
     if (!plan.write) return Outcome::kDone;
     if (env.running(kPkg)) return Outcome::kWait;   // it writes its settings back from memory
 
+    // Without the settings written, the folders given so far are taken back: the settings don't list them as
+    // Thimsy's, so nothing would take them back later. Those hakuX's settings (text) name stay.
     std::vector<Folder> given;
+    auto takeBack = [&](const std::string& text) {
+        const std::vector<std::string> before = prefsLines(text, kThimsyKey), listed = prefsLines(text, "gamesFolders");
+        for (const auto& g : given)
+            if (!contains(before, folderUri(g)) && !contains(listed, folderUri(g))) env.revoke(g);
+    };
     for (const auto& u : plan.grant) {
         Folder f;
         if (!uriFolder(u, &f) || !env.grant(f)) {
             ALOGW("hakux: %s was not given to hakuX", u.c_str());
-            // The ones given so far are taken back: the settings, not written, don't list them as
-            // Thimsy's, so nothing would take them back later. Those hakuX had before stay.
-            for (const auto& g : given)
-                if (!contains(prefsLines(prefs, kThimsyKey), folderUri(g))) env.revoke(g);
+            takeBack(prefs);
             return Outcome::kFailed;
         }
         given.push_back(f);
     }
-    // Started while the folders were being given: its settings are its own again, and the ones just
-    // given are taken back, as after a failure.
-    if (env.running(kPkg)) {
-        for (const auto& g : given)
-            if (!contains(prefsLines(prefs, kThimsyKey), folderUri(g))) env.revoke(g);
+    // Giving a folder can take seconds. hakuX started meanwhile, or opened, used and closed again (or its
+    // settings came back from the card): plan.prefs, made from the settings as they were before, would undo what
+    // the player set there. The ones just given are taken back, as after a failure, and it is planned anew later.
+    std::string now;
+    const bool same = readPrefs(&now) && now == prefs;
+    if (env.running(kPkg) || !same) {
+        takeBack(now.empty() ? prefs : now);
         return Outcome::kWait;
     }
     if (!env.write(prefsPath, plan.prefs)) {
         ALOGW("hakux: %s could not be written", kPrefs);
+        takeBack(prefs);
         return Outcome::kFailed;
     }
+    // Started during the write, it may hold the old settings and write them back: looked at again later.
+    const bool started = env.running(kPkg);
     for (const auto& u : plan.revoke) {
         Folder f;
         if (!uriFolder(u, &f) || !env.revoke(f)) ALOGW("hakux: %s could not be taken back", u.c_str());
     }
     ALOGI("hakux: %zu games folder(s) of Game Settings, %zu given, %zu taken back", uris.size(), plan.grant.size(),
           plan.revoke.size());
-    return Outcome::kDone;
+    return started ? Outcome::kWait : Outcome::kDone;
 }
 
 }  // namespace nanohakux

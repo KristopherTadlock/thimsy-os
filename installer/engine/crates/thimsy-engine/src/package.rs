@@ -8,7 +8,9 @@
 //! matches the selected device: the catalog pins no build. A package isn't
 //! signed; what protects the device is that the build only takes typed steps,
 //! every patch checks the firmware it is applied to, and the result must be
-//! the reference firmware the manifest names before it can be flashed.
+//! the reference firmware the manifest names before it can be flashed. That
+//! catches damage, mix-ups and other firmware, not a package made in bad
+//! faith (`universal_installer.md`, section 10.1).
 
 use crate::archive::{MultiVolume, Span};
 use crate::bundle::Bundle;
@@ -200,9 +202,18 @@ fn for_other_firmware(what: &str, reason: String) -> anyhow::Error {
 }
 
 fn needs_newer_installer(what: &str, reason: String) -> anyhow::Error {
-    EngineError::new(Code::BadPackage, format!("{what} {reason}"))
-        .hint("This package needs a newer Thimsy Installer. Download the latest installer, then try again.")
-        .into()
+    let mut e = EngineError::new(Code::BadPackage, format!("{what} {reason}"))
+        .hint("This package needs a newer Thimsy Installer. Download the latest installer, then try again.");
+    e.newer_installer = true;
+    e.into()
+}
+
+/// Whether a package was refused only because this installer is too old for
+/// it: the latest installer can use the same file.
+pub fn is_for_newer_installer(err: &anyhow::Error) -> bool {
+    err.chain()
+        .filter_map(|c| c.downcast_ref::<EngineError>())
+        .any(|e| e.newer_installer)
 }
 
 fn sha256_ok(s: &str) -> bool {

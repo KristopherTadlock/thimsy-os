@@ -49,11 +49,13 @@ def _label(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", s)
 
 
-def source_dirs(tree, family: str, version: str, patch_dirs: list, arch: str) -> list:
-    """[(label, Path)] in scripts/unpack's order; directories that do not exist included."""
-    pkg = tree.linux_pkg_dir() / "patches"
-    prj = tree.project / "patches" / "linux"
-    dev = tree.device_dir(family) / "patches" / "linux"
+def source_dirs(tree, family: str, version: str, patch_dirs: list, arch: str,
+                name: str = "linux", pkg_dir=None) -> list:
+    """[(label, Path)] in scripts/unpack's order; directories that do not exist included. For
+    the linux package, or the package NAME in PKG_DIR."""
+    pkg = (pkg_dir or tree.linux_pkg_dir()) / "patches"
+    prj = tree.project / "patches" / name
+    dev = tree.device_dir(family) / "patches" / name
     out = [("common", pkg), ("common-" + arch, pkg / arch)]
     for d in patch_dirs:
         if d.startswith("/"):

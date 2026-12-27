@@ -11,7 +11,7 @@ W7-BT-1 to -12, CU-BT-AGENT-1 to -11, CU-AUDIO-BT-1 to -10 and CU-BT-MEDIA-1. Fe
 | Piece | Where | Licence | What it does |
 |---|---|---|---|
 | `D35bluetooth` | `board/common/rootfs-overlay/etc/init.d/deferred/` | MIT | Starts D-Bus, `bluetoothd` and `thimsy-btagent` when the device has Bluetooth and the switch is on; stops them in reverse order (`init.md`). |
-| BlueZ (`bluetoothd`, `bluetoothctl`) | Buildroot's `bluez5_utils` | GPL-2.0+ / LGPL-2.1+ | The stack. Nano's Network runs `bluetoothctl` for the state, scans, pairing without the agent, trust, connect and remove. |
+| BlueZ (`bluetoothd`, `bluetoothctl`) | Buildroot's `bluez5_utils` | GPL-2.0+ / LGPL-2.1+ | The stack. Nano's Network runs `bluetoothctl` for the state, scans, trust, connect and remove. |
 | `thimsy-btagent` | `src/thimsy-btagent/` | MIT, links libdbus | BlueZ's default pairing agent: takes pairing questions to the wizard and answers with the user's choice; reconnects pads after a wake. Also the media player BlueZ's AVRCP target calls for a headphone's or car's buttons (Media buttons, below). |
 | Nano's Linux Network | `nano/platform/linux/actions/Network.cpp` | Apache-2.0 | The wizard's and the legacy screen's Bluetooth calls (`nanoplat::Network`). |
 | The `BtPairing` seam | `nano/platform/seams/BtPairing.h` | Apache-2.0 | The wizard's discoverable window, its answer to a registration request, a pairing with a PIN. |
@@ -35,7 +35,11 @@ code could not be registered, and no other device could register with the handhe
 
 `thimsy-btagent` registers at `/org/thimsy/btagent` with capability `KeyboardDisplay` (Nano can show
 a code and the user can type one), as Android's stack offers. It waits for `org.bluez` on the system
-bus and registers again whenever bluetoothd restarts. It handles three kinds of request:
+bus and registers again whenever bluetoothd restarts; a registration that fails is tried again after
+2 s, then after twice as long each time, 30 s at most. The registrations and the long calls wait for
+no answer, so a bluetoothd that hangs stops neither the media buttons nor a shutdown. Only
+bluetoothd's own connection is listened to: any program may send the agent a signal. It handles three
+kinds of request:
 
 1. **Nano's own pairing.** The wizard's Register (`btWizPairAsync(addr, "--ask")`) reaches
    `Network::btWizPair` on a worker thread. While the agent runs (`sys.thimsy.btagent.ready=1`),
@@ -46,17 +50,28 @@ bus and registers again whenever bluetoothd restarts. It handles three kinds of 
    the other device is shown through `sys.gammaos.bt.passkey` and `pk_variant`. This is the
    protocol gammaos-net speaks on Android, so the wizard is unchanged. When the pairing ends the
    agent writes `sys.thimsy.bt.pair_result`, and Nano trusts and connects the device as before.
+   An agent that ends first (Bluetooth switched off) writes `<seq> error:Stopped`; for one that was
+   killed, the next agent does. Nano waits for the result and starts no other pairing meanwhile.
+   The device is looked for on every controller, one it is not paired with yet first: with a USB
+   stick beside the built-in controller, `bluetoothctl` scans with the one BlueZ lists first, which
+   is the one that came last.
 2. **Another device asking to pair** (a phone, a PC, a pad in pairing mode that connects itself).
    Only while Receive Registration Request is open (`sys.gammaos.bt.inbound_open=1`): the request
    goes to `sys.gammaos.bt.inbound` (`<mac>\t<name>\t<variant>\t<key>`), the wizard asks "Accept
    this device?", and its Yes or No comes back in `sys.thimsy.bt.inbound_reply`. A PIN request is
-   answered 0000, as Android's accept does. At other times the request is refused at once.
+   answered 0000, as Android's accept does. At other times the request is refused at once. A device
+   that wants a code typed on it (a keyboard) keeps its pairing while the player types after the Yes:
+   BlueZ gives the agent the code again for every key.
 3. **A profile of a device** (`AuthorizeService`, an untrusted device connecting a service):
    allowed for a paired device, the one being paired and one the user just accepted; refused
-   otherwise.
+   otherwise. The Yes only bridges the time until BlueZ says the device is paired: it ends then, when
+   Receive is opened again, or a minute after it (or after the last key typed on the device). A device
+   that was deleted is refused.
 
 A question waits a minute for its answer (Android's prompt gives up then too), then is refused. One
-question at a time: a second device asking meanwhile is refused as busy.
+question at a time: a second device asking meanwhile is refused as busy, Nano's own pairing too when
+Receive shows another device's question. After Back, every later question of that pairing is refused. A
+code of a request that was refused or withdrawn leaves the screen with it.
 
 ### The variants
 
@@ -90,8 +105,10 @@ in the run directory (tmpfs) for the pairing, as Android's `pair_reply` property
 ### Without the agent
 
 An image without the package, or an agent that died: `sys.thimsy.btagent.ready` is not `1`, or the
-agent does not take a pair command within 3 s. Nano then pairs as before (no questions, logged), and
-registration requests from other devices cannot be accepted.
+agent does not take a pair command within 3 s. The wizard's Register then fails with its own message
+and nothing is paired (logged): bluetoothctl's pairing would accept the device without showing or
+asking for a code. Switching Bluetooth off and on starts the agent again. Registration requests from
+other devices cannot be accepted either.
 
 ## The `BtPairing` seam
 
@@ -110,7 +127,7 @@ Android the firmware runs gammaos-net's commands as the wizard did before.
 
 ## The list, Connect and Disconnect
 
-The menu's list, its rows and its pages are shared with Android (`nano/NanoBtRows.h`, `NanoRowFit.h`).
+The menu's list, its rows and its pages are shared with Android (`nano/NanoBtRows.h`, `NanoWizText.h`).
 Linux's part is `nano/platform/linux/actions/Network.cpp`:
 
 - **The list** is every device `bluetoothctl devices Paired` names, connected or not. One whose `info`
@@ -128,8 +145,9 @@ Linux's part is `nano/platform/linux/actions/Network.cpp`:
 - **Leaving with Back** ends nothing that a later attempt needs. A Connect that was left goes on
   looking and its answer is ignored. A scan that was left runs out after its 15 s; each `bluetoothctl`
   is a client of its own, and BlueZ scans while any client asks. Back while a pairing still looks for
-  the device cancels that pairing and no other. A pairing without the agent cannot be cancelled: it
-  ends after 60 s at most.
+  the device cancels that pairing and no other. The wizard's Register needs the agent (above); a
+  pairing that asks nothing (the older Settings list's) can run without it, cannot be cancelled then,
+  and ends after 60 s at most.
 
 ## How many controllers, and how fast
 
@@ -154,8 +172,12 @@ measured on a device.
 Android's stack turns the controller off for a suspend and back on after it, and registered pads
 come back. On Linux, thimsy-session's `BtSleep` module does the same: before the suspend (after Wi-Fi
 stops) `bluetoothctl power off`, bounded at 900 ms; after the wake (after Wi-Fi comes back) the agent
-powers the controller on and connects the paired, trusted input devices that are not connected, one
-at a time, at most 16 (as many as players), 8 s each, 40 s in all, and stops if the device sleeps again. The agent counts
+powers every controller on and connects the paired, trusted input devices that are not connected, one
+at a time, at most 16 (as many as players), then the headphones or speaker that were connected when the
+device went to sleep (Android's stack brings back the last ones too), 8 s each, 40 s in all. With many
+pads switched off, the headphones' 8 s are kept for them. It stops if the device sleeps again; an answer that
+comes later is not taken for the next wake's. A controller of the device's own that is not back yet is asked again every 2 s,
+five times in all. The agent counts
 when `sys.thimsy.btagent.ready` is 1 and `/run/thimsy-btagent.pid` names a live `thimsy-btagent` (a
 killed agent leaves its key at 1). Without it the session runs `bluetoothctl power on` alone. With Bluetooth off nothing runs. The doze (a sleep
 during a scrape) leaves Bluetooth on, as the screen-off wakelock does on Android.
@@ -183,14 +205,18 @@ while a game opens its own. So the Bluetooth output is a sound card of its own:
   bluealsa that exits at once is started again with SBC only. Stop ends them first and removes the
   key.
 - `thimsy-btaudio` watches bluez-alsa's control device: an `A2DP` control means a sink is
-  connected. It then opens the loopback's capture side and the sink's PCM (`thimsy_bt`, plug over
+  connected. It then opens the sink's PCM (`thimsy_bt`, plug over
   `bluealsa:DEV=00:00:00:00:00:00,PROFILE=a2dp`, the sink connected last;
-  `/etc/alsa/conf.d/25-bluealsa.conf`) and sets `sys.thimsy.audio.a2dp=1`. After 3 s of silence it
+  `/etc/alsa/conf.d/25-bluealsa.conf`) and the loopback's capture side, and sets `sys.thimsy.audio.a2dp=1`. After 3 s of silence it
   closes the sink so the link can suspend; the first sound opens it again.
 - thimsy-session's card rule picks card 7 while the key is `1` and the forwarder runs, before
   Audio Output and the dock (`session.md`, Sound card). The routing PCM moves open streams there;
   when the sink goes, the key goes and the streams move back. A forwarder that dies leaves the key
   at `1`: the session's check every 5 s, while the key says `1`, moves the streams back then.
+- A second pair of headphones takes the sound when it connects; when it goes, the first has it again
+  within a second. Both times the volume that is set goes to the pair that plays now.
+- Headphones that stay connected but fail, or take no sound (out of range), keep the streams for 3 to
+  5 s; then the wired card plays until they have worked for a second again.
 - The volume keys set bluez-alsa's `A2DP` control of the sink (`session.md`, Volume per output);
   with Multi-Volume on the sink keeps a level of its own.
 
@@ -198,7 +224,7 @@ while a game opens its own. So the Bluetooth output is a sound card of its own:
 
 | Key | Written by | Read by | Value |
 |---|---|---|---|
-| `sys.thimsy.audio.a2dp` | `thimsy-btaudio` | thimsy-session's `AudioCard` module | `1` while a sink is connected and forwarded to; removed otherwise |
+| `sys.thimsy.audio.a2dp` | `thimsy-btaudio` | thimsy-session's `AudioCard` module | `1` while a sink is connected and takes the sound; removed otherwise. Written again, still `1`, when another sink takes over or one of two goes |
 
 ### Limits
 
@@ -219,14 +245,12 @@ Android, `NanoMediaBridge` in system_server does this; on Linux `thimsy-btagent`
 same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
 
 - The agent exports an MPRIS player (`org.mpris.MediaPlayer2.Player`) at
-  `/org/thimsy/btagent/player` and registers it with `org.bluez.Media1.RegisterPlayer` on the
-  controller, after the agent registers, again when bluetoothd comes back, and when a controller's
-  media interface appears while bluetoothd stays (ObjectManager's `InterfacesAdded`): a controller
-  attached after the agent started, or the controller's own object gone and back (CU-REVIEW-20).
-  While BlueZ says no controller is there, nothing is asked on a timer (review round 2, B3: the
-  2 s retry never stopped on a device whose controller is gone for good). A controller that goes
-  between being found and the registration ("unknown object") is waited for the same way; only a
-  controller without `org.bluez.Media1` is logged as having no media interface.
+  `/org/thimsy/btagent/player` and registers it with `org.bluez.Media1.RegisterPlayer` on every
+  controller that has the interface, after the agent registers, again when bluetoothd comes back, and
+  when a controller's media interface appears while bluetoothd stays (ObjectManager's
+  `InterfacesAdded`): a controller attached after the agent started, or the controller's own object
+  gone and back (CU-REVIEW-20). While BlueZ says no controller is there, nothing is asked on a timer
+  (review round 2, B3: the 2 s retry never stopped on a device whose controller is gone for good).
 - BlueZ's AVRCP target calls the player's `Play`, `Pause`, `Stop`, `Next` and `Previous` for the
   remote's buttons (`PlayPause` too); each becomes one command in `sys.gammaos.nano.media`, which
   Nano runs and clears. `Seek`, `SetPosition` and `OpenUri` are not supported. While Nano has
@@ -238,9 +262,17 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
   registration's properties, `Get`, `GetAll`) gets the position as it is at that moment, counted on
   the same way from the last one sent (`MediaBridge::stateNow`), so a player registered late does
   not leave the remote behind.
+- A track's title and length are told together. Nano writes the keys in one frame and the title from
+  another thread, so the length comes first; told at once, it went out with the old title, and a remote
+  still asking about that first change missed the second and kept the old title. A length that comes
+  alone waits for the title, 1 s at most (`MediaBridge::kTitleWaitMs`).
+  Nano tells neither while it opens a song: until then its player has the last song's tags and length.
+  A radio station is told at once, with no length.
+- The title is what Now Playing shows: a song without tags has its file's name, a radio station its
+  own (`nano/NanoMediaKeys.h`, Android too).
 - The generation in `.meta` counts from 1 again in every Nano process, and Nano exits at each game
-  launch. The agent forgets the number it read whenever nothing is loaded (`kind` `none`), so the
-  first track after a game is read even under a number seen before.
+  launch. The file of the first track after "nothing loaded" (`kind` `none`) is read whatever its
+  number: at once when the number has moved, after the same 1 s when it has not.
 - The agent is root and `/data/system` is user `nano`'s, so it does not trust the name: the file
   is opened without waiting and not through a link at the name, only a regular file is read, and at
   most 64 KiB of it (`readMetaFile`). A FIFO left there once stopped the agent's only thread, and

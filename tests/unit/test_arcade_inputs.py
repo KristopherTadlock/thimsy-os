@@ -36,13 +36,16 @@ def fixture(name):
 
 
 def parse_table(text):
-    """(headers, layouts, rows) of a table, checking its shape as Nano's reader does."""
+    """(headers, layouts, rows) of a table, sorted and with no header twice (the reader would take the last).
+    Whether Nano's reader takes every line is checked by the reader itself: ArcadeTable.EveryShippedLineIsRead
+    in nano/test/unit/NanoButtonMapArcade_test.cpp."""
     headers, layouts, rows = {}, {}, {}
     last = None
     for line in text.split("\n")[:-1]:
         if line.startswith("#"):
             assert last is None, "a header line after a game line: %r" % line
             parts = line[1:].split("\t")
+            assert parts[0] not in headers and (parts[0] != "layout" or parts[1] not in layouts), "twice: %r" % line
             if parts[0] == "layout":
                 layouts[parts[1]] = parts[2].split(",")
             else:
@@ -265,9 +268,43 @@ class Committed(util.TestCase):
         self.assertEqual(["y", "x", "a", "b", "l", "r"], on("samsho4"))
         self.assertEqual(["y", "l", "x", "b", "a", "r"], on("mk2"))
         self.assertEqual(["y", "x", "b", "a", "l", "r"], on("tekken3"))
+        self.assertEqual(["b", "a", "y", "x", "l", "r"], on("tmnt"))   # no profile of its own, as most games
         self.assertEqual(["=puckman"], rows["pacman"])
         self.assertEqual("4", rows["puckman"][3])
         self.assertEqual("neogeo", rows["kof98"][1])
+
+    # The popular games (survey/popular.txt) a core's table gives no button names. One that joins them has
+    # lost its names; one that leaves is a gain (take it off the list).
+    NAMELESS = {
+        "mamearcade": {"rbff2", "ddragon", "asteroid"},
+        "fbneo": {"kinst", "rbff2", "simpsons", "ddragon", "ddragon2", "nbajam"},
+        # Its RetroArch names use Capcom's punch and kick words otherwise, so FinalBurn Neo's stay out.
+        "mame2003_plus": {"ssf2t", "sfa", "sfa2", "sfa3", "xmcota", "msh", "xmvsf", "mshvsf", "mvsc", "vsav", "dstlk",
+                          "rbff2", "simpsons", "ddragon", "ddragon2", "goldnaxe", "snowbros", "rtype", "asteroid",
+                          "outrun"},
+    }
+
+    def test_popular_games_are_there_with_their_names(self):
+        """A regenerated table that lost a game people play, or its names, shows "Button 1" on the map."""
+        cov = load(os.path.join("survey", "names_coverage"))
+        games = re.sub(r"#.*", "", util.slurp(os.path.join(TOOLS, "survey", "popular.txt"), text=True)).split()
+        found = cov.popular(TABLES, games)
+        for core, known in self.NAMELESS.items():
+            with self.subTest(core):
+                self.assertEqual([], [g for g in games if found[(core, g)] == "-"], "not in the table")
+                self.assertEqual(set(), {g for g in games if found[(core, g)] in ("generic", "count only")} - known)
+
+    # The games MAME 2003-Plus numbers otherwise than MAME 0.289, with the names on its own buttons
+    # (OWNER_DECISIONS_44.md rr2-4; hiryuken is shangkid's set and sformula tail2nos's). A game that joins
+    # them gets its line here once its order was looked at.
+    RENUMBERED = {
+        **dict.fromkeys(("mk", "mk2"), "Low Punch|Low Kick|High Punch|High Kick|Block|Block 2"),
+        "mk3": "Low Punch|Low Kick|High Punch|High Kick|Block|Run",
+        **dict.fromkeys(("blitz", "blitz2k", "blitz99"), "Turbo|A|B"),
+        "shangkid": "Kick|Punch",
+        "tail2nos": "Accelerate (standard BD)|Brake (standard BD)",
+        "wrally": "Gear Shift|",
+    }
 
     def test_only_allowed_files_from_allowed_sources(self):
         """D4-D6: nothing from controls.ini / controls.xml / colors.ini, ArcadeDB, ScreenScraper,
@@ -294,7 +331,7 @@ class Committed(util.TestCase):
         self.assertNotIn("B1: ", text)
         _, _, m2003_rows = self.table("mame2003_plus.tsv")
         _, _, mame_rows = self.table("mame.tsv")
-        both, renumbered = 0, []
+        both, renumbered = 0, {}
         thimsy = lambda f: len(f) > 7 and "names=thimsy" in f[7].split(";")  # noqa: E731
         for set_, fields in m2003_rows.items():
             if thimsy(fields) or thimsy(mame_rows.get(set_, [])):
@@ -305,11 +342,10 @@ class Committed(util.TestCase):
                     # Put on MAME 2003-Plus's own button numbers where it numbers them differently, proven
                     # by position (review44 round 2, rr2-4: mk, mk2, mk3 ...): the same names.
                     self.assertEqual(sorted(mame_rows[set_][6].split("|")), sorted(mine.split("|")), set_)
-                    renumbered.append(set_)
+                    renumbered[set_] = fields[6]
                 both += 1
         self.assertGreater(both, 200)
-        self.assertIn("mk2", renumbered)
-        self.assertLess(len(renumbered), 20, renumbered)
+        self.assertEqual(self.RENUMBERED, renumbered)
 
     def test_generator_pins_match_the_headers(self):
         pins = merge.read_pins(os.path.join(TOOLS, "pins.txt"))
@@ -318,7 +354,9 @@ class Committed(util.TestCase):
             self.assertEqual(["%s %s" % (pins[core]["repo"], pins[core]["commit"])], headers["upstream"])
             self.assertEqual([pins[core]["soSize"]], headers["soSize"])
         text = util.slurp(os.path.join(TOOLS, "fetch_sources.sh"), text=True)
-        self.assertEqual(8, len(re.findall(r"\|[0-9a-f]{64}\"$", text, re.M)))
+        files = re.search(r"^FILES=\(\n(.*?)^\)$", text, re.M | re.S).group(1).splitlines()
+        for line in files:   # each with the hash it is checked by
+            self.assertRegex(line, r"^  \"[^|]+\|https://[^|]+\|[0-9a-f]{64}\"$")
 
     @util.slow
     def test_regenerated_tables_match(self):
@@ -343,6 +381,9 @@ class Committed(util.TestCase):
             merge.main([core, src, out, "--lock", LOCK, "--fbneo-table", os.path.join(TABLES, "fbneo.tsv")])
             self.assertEqual(hashlib.sha256(util.slurp(out)).hexdigest(),
                              hashlib.sha256(util.slurp(os.path.join(TABLES, name))).hexdigest(), name)
+        if len(cores) < len(TABLE_CORES):
+            self.skipTest("the MAME tables match; fbneo.tsv was not compared: no work/arcade-inputs/fbneo_dump.txt "
+                          "(tools/arcade-inputs/fbneo/build_fbneo_dump.sh)")
 
 
 def fb_layouts():
@@ -438,12 +479,13 @@ class FbneoTable(util.TestCase):
         self.assertEqual("cb9529c145dd1f0cab2b0bd708edf6b3d1ba6e48c4d667ffadb9e2014933b648",
                          hashlib.sha256(data).hexdigest())
         notice = util.slurp(os.path.join(util.ROOT, "NOTICE"), text=True)
-        for raw in data.split(b"\n"):
+
+        def text_of(raw):   # the licence mixes the two encodings
             try:
-                line = raw.decode("utf-8")
+                return raw.decode("utf-8")
             except UnicodeDecodeError:
-                line = raw.decode("latin-1")
-            self.assertIn(line, notice)
+                return raw.decode("latin-1")
+        self.assertIn("\n".join(map(text_of, data.split(b"\n"))).strip("\n"), notice)   # whole and in order
         self.assertIn("fbneo.tsv", notice)
         links = re.compile(r"https?://\S*(patreon|ko-fi|paypal|buymeacoffee|liberapay|opencollective|donat)", re.I)
         for name in ("README.md", "NOTICE", "ATTRIBUTION.md"):
@@ -597,6 +639,100 @@ class PortNames(util.TestCase):
             self.assertEqual("|".join(want), m2003[name][7], name)
             self.assertEqual("|".join(mame_labels), mame[name][7], name)
         self.assertEqual("Low Punch|Low Kick|High Punch|High Kick|Block|Run", m2003["mk3"][7])
+
+    def ports_of(self, text, report=None, **files):
+        """summarise() of set "game", from a driver x/game.cpp with this text; files: other sources."""
+        self.write("src/mame/x/game.cpp", text + 'GAME( 1990, game, 0, x, game, x, x, ROT0, "X", "Game", 0 )\n')
+        for name, body in files.items():
+            self.write("src/mame/" + name.replace("__", "/") + (".h" if name.endswith("_h") else ".cpp"), body)
+        return ports.scan(self.path(""), report=report).get("game")
+
+    @staticmethod
+    def block(*fields, name="game"):
+        return 'INPUT_PORTS_START( %s )\nPORT_START("IN0")\n%s\nINPUT_PORTS_END\n' % (name, "\n".join(fields))
+
+    ONE = 'PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Shot")'
+    TWO = 'PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("Bomb")'
+
+    def test_a_macro_made_of_other_macros(self):
+        """konami/konamipt.h's shape: the macro a driver names holds only another macro."""
+        header = ("#define INNER(p, b2) \\\n\tPORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_PLAYER(p) \\\n"
+                  "\tPORT_BIT( 0x02, IP_ACTIVE_LOW, b2 ) PORT_PLAYER(p)\n"
+                  "#define OUTER(p) INNER(p, IPT_BUTTON2)\n")
+        r = self.ports_of(self.block("OUTER(1)"), x__pt_h=header)
+        self.assertEqual((2, 2), (r["highest"], r["count"]))
+        self.assertEqual({1: [("IN0", 1)], 2: [("IN0", 2)]}, r["bits"])
+
+    def test_a_macro_that_could_be_two_leaves_the_set_out_and_says_so(self):
+        report = merge.collections.Counter()
+        macro = "#define FIELD PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_BUTTON%d )\n"
+        self.assertIsNone(self.ports_of(self.block(self.ONE, "FIELD"), report, y__a_h=macro % 2, z__b_h=macro % 3))
+        self.assertEqual({"MAME's ports not read: several different macros FIELD": 1}, dict(report))
+
+    DIPS = ("#ifdef X\n#define DIPS PORT_DIPNAME( 0x0%d, 0, 0 )\n"
+            "#else\n#define DIPS PORT_DIPNAME( 0x0%d, 0, 0 )\n#endif\n")
+
+    def test_a_dip_switch_macro_that_could_be_two_changes_nothing(self):
+        report = merge.collections.Counter()
+        r = self.ports_of(self.DIPS % (4, 8) + self.block(self.ONE, self.TWO, "DIPS"), report)
+        self.assertEqual((["Shot", "Bomb"], {}), (r["labels"], dict(report)))
+
+    def test_a_dip_switch_macro_that_may_take_a_buttons_bit_leaves_the_set_out(self):
+        report = merge.collections.Counter()
+        parent = self.block(self.ONE, self.TWO, name="parent")
+        game = 'INPUT_PORTS_START( game )\nPORT_INCLUDE( parent )\nPORT_MODIFY("IN0")\nDIPS\nINPUT_PORTS_END\n'
+        self.assertIsNone(self.ports_of(self.DIPS % (2, 4) + parent + game, report))
+        self.assertEqual({"MAME's ports not read: several different macros DIPS": 1}, dict(report))
+
+    def test_a_button_behind_a_macro_of_any_name(self):
+        """The type alone, one with an argument, and a whole field whose macro is named PORT_*."""
+        field = 'PORT_BIT( 0x02, IP_ACTIVE_LOW, %s ) PORT_NAME("Bomb")'
+        for define, use in (("FIRE2 IPT_BUTTON2", field % "FIRE2"), ("FIRE(n) IPT_BUTTON##n", field % "FIRE(2)"),
+                            ("PORT_FIRE2 " + self.TWO, "PORT_FIRE2")):
+            with self.subTest(define):
+                r = self.ports_of("#define %s\n" % define + self.block(self.ONE, use))
+                self.assertEqual((2, ["Shot", "Bomb"]), (r["count"], r["labels"]))
+
+    def test_a_field_of_an_unknown_type_leaves_the_set_out(self):
+        report = merge.collections.Counter()
+        self.assertIsNone(self.ports_of(self.block(self.ONE, "PORT_BIT( 0x02, IP_ACTIVE_LOW, FIRE2 )"), report))
+        self.assertEqual({"MAME's ports not read: a field of an unknown type: FIRE2": 1}, dict(report))
+
+    def test_a_macros_argument_is_not_put_into_a_string(self):
+        r = self.ports_of('#define FIRE(a) PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_BUTTON##a ) PORT_NAME("Fire a shot")\n'
+                          + self.block("FIRE(1)"))
+        self.assertEqual(["Fire a shot"], r["labels"])
+
+    def test_code_under_if_0_is_not_read(self):
+        dead = 'PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Dead")'
+        r = self.ports_of("#if 0\n" + self.block(dead) + "#endif\n"
+                          + self.block("#if 0", dead, "#else", self.ONE, "#endif", "#if 1", self.TWO, "#else", dead, "#endif"))
+        self.assertEqual(["Shot", "Bomb"], r["labels"])
+
+    def test_the_cocktail_side_is_not_player_1(self):
+        r = self.ports_of(self.block(self.ONE, self.TWO + " PORT_COCKTAIL"))
+        self.assertEqual((1, 1, ["Shot"]), (r["highest"], r["count"], r["labels"]))
+
+    def test_pedals_that_disagree_are_generic(self):
+        pedal = 'PORT_BIT( 0xff, 0x00, IPT_PEDAL ) PORT_NAME("%s") PORT_CONDITION("DSW", 0x01, EQUALS, 0x0%d)'
+        r = self.ports_of(self.block(pedal % ("Gas", 0), pedal % ("Boost", 1)))
+        self.assertEqual({"IPT_PEDAL": ""}, r["pedals"])
+
+    def test_a_tag_that_is_no_text_leaves_out_only_its_set(self):
+        report = merge.collections.Counter()
+        other = self.block(self.ONE, name="fine") + 'GAME( 1990, fine, 0, x, fine, x, x, ROT0, "X", "Fine", 0 )\n'
+        self.assertIsNone(self.ports_of(self.block(self.ONE, "PORT_START(TAG)", self.ONE), report, x__fine=other))
+        self.assertEqual({"MAME's ports not read: a port tag that is no text: TAG": 1}, dict(report))
+        self.assertIn("fine", ports.scan(self.path("")))
+
+    def test_a_comment_after_a_digit_separator_is_still_a_comment(self):
+        r = self.ports_of("static constexpr int CLOCK = 384'000;\n" + self.block(self.ONE, "// " + self.TWO))
+        self.assertEqual(["Shot"], r["labels"])
+
+    def test_a_tree_without_drivers_is_refused(self):
+        os.makedirs(self.path("mamesrc", "src", "mame"))
+        with self.assertRaisesRegex(merge.MergeError, "no driver"):
+            merge.portnames_for(self.path(""))
 
     def test_default_names_from_inpttype(self):
         self.assertEqual({"BUTTON1": "%p Button 1", "BUTTON2": "%p Button 2"}, ports.default_names(
@@ -867,6 +1003,41 @@ class SourceReaders(util.TestCase):
                           2: {("#1", 0x10)}}, res["foo"])
         self.assertIn("bar", res)
 
+    def m2003_labels(self, defines, *fields):
+        """(sf2's names in MAME 2003-Plus's table, the reader's report): MAME 0.289 has its buttons 1 to 6
+        on bits 4 to 9 of the joystick's port, this driver has these fields beside 3 to 6."""
+        joy = ["PORT_BIT( 0x%x, IP_ACTIVE_LOW, IPT_JOYSTICK_%s )" % (1 << i, d)
+               for i, d in enumerate(("UP", "DOWN", "LEFT", "RIGHT"))]
+        rest = ["PORT_BIT( 0x%x, IP_ACTIVE_LOW, IPT_BUTTON%d )" % (8 << k, k) for k in range(3, 7)]
+        self.write("src/drivers/sf2.c", defines + "INPUT_PORTS_START( sf2 )\nPORT_START\n%s\nINPUT_PORTS_END\n"
+                   % "\n".join(joy + rest + list(fields)) + 'GAME( 1991, sf2, 0, x, sf2, 0, ROT0, "X", "Y" )\n')
+        bits = {k: [("IN0", 8 << k)] for k in range(1, 7)}
+        bits.update({d: [("IN0", 1 << i)] for i, d in enumerate(("up", "down", "left", "right"))})
+        names = {"sf2": {"highest": 6, "count": 6, "labels": list("ABCDEF"), "pedals": {}, "analog": [], "bits": bits}}
+        report = merge.collections.Counter()
+        rows, _, _ = merge.mame2003_rows(fixture("controls.c"), fixture("mame2003.c"),
+                                         os.path.join(FIX, "mame2003-plus.xml"), names,
+                                         m078=m078.scan(self.path(""), report=report))
+        return rows["sf2"]["labels"], dict(report)
+
+    B1, B2 = "PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_BUTTON1 )", "PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_BUTTON2 )"
+
+    def test_mame078_a_dip_switch_macro_that_could_be_two_keeps_the_order_proven(self):
+        """Buttons 1 and 2 are swapped against MAME 0.289: without the proof the names go on by number."""
+        dips = ("#ifdef MESS\n#define DIPS PORT_DIPNAME( 1, 1, 0 )\n"
+                "#else\n#define DIPS PORT_DIPNAME( 1, 0, 0 )\n#endif\n")
+        self.assertEqual(("B|A|C|D|E|F", {}), self.m2003_labels(dips, self.B1, self.B2, "DIPS"))
+
+    def test_mame078_a_button_behind_a_macro_of_any_name(self):
+        self.assertEqual(("B|A|C|D|E|F", {}), self.m2003_labels(
+            "#define FIRE IPT_BUTTON1\n#define PORT_FIRE2 %s\n" % self.B2,
+            "PORT_BIT( 0x20, IP_ACTIVE_LOW, FIRE | IPF_PLAYER1 )", "PORT_FIRE2"))
+
+    def test_mame078_a_button_macro_that_could_be_two_is_reported(self):
+        two = "#ifdef MESS\n#define FIRE %s\n#else\n#define FIRE %s\n#endif\n" % (self.B2, self.B1)
+        self.assertEqual(("A|B|C|D|E|F", {"MAME 2003-Plus's ports not read: several different macros FIRE": 1}),
+                         self.m2003_labels(two, self.B1, "FIRE"))
+
 
 def thimsy_row(cls="stick", buttons="2", labels="", extras="", parent=""):
     return {"parent": parent, "class": cls, "players": "2", "ways": "8", "buttons": buttons, "layout": "dev",
@@ -1043,6 +1214,16 @@ class NamesInTheTables(util.TestCase):
         self.assertIn("names=fbneo:ffight", t["mame2003_plus.tsv"]["ffight"][7])
         self.assertNotIn("names=fbneo", "\t".join(t["mame2003_plus.tsv"]["ssf2t"]))   # Capcom's punch group
 
+    # Where a core numbers a game's buttons otherwise than MAME 0.289, by where each reads them
+    # (button_order.py). Any other order is a mistake, or a line for here once it was looked at.
+    OTHER_ORDER = {
+        ("mame2003_plus.tsv", "nemesis"): "Missile|Shoot|Power-Up",
+        ("fbneo.tsv", "goldnaxe"): "Magic|Attack|Jump",
+        ("fbneo.tsv", "shinobi"): "Magic|Attack|Jump",
+        ("fbneo.tsv", "wboysys2"): "Jump|Attack",
+        ("fbneo.tsv", "wboysys2a"): "Jump|Attack",
+    }
+
     def test_thimsys_names_in_each_core(self):
         t = self.tables()
         names = merge.read_thimsy_names()
@@ -1058,7 +1239,77 @@ class NamesInTheTables(util.TestCase):
                 e = names.get(set_) or names.get(f[0])
                 with self.subTest(table=name, set=set_):
                     self.assertIsNotNone(e)
-                    if name == "mame.tsv":
-                        self.assertEqual(e["labels"], f[6].split("|"))
-                    else:
-                        self.assertEqual(sorted(e["labels"]), sorted(f[6].split("|")))
+                    want = "|".join(e["labels"])
+                    if name != "mame.tsv":
+                        want = self.OTHER_ORDER.get((name, set_), want)
+                    self.assertEqual(want, f[6])
+
+
+class RefusedByTheTool(util.TestCase):
+    """What merge.py must stop at: Nano shows a wrong or empty map for it without a word."""
+
+    LAYOUTS = [("two", "b,a"), ("one", "b")]
+    GOOD = {"class": "stick", "players": "2", "ways": "8", "buttons": "2", "layout": "on:two;off:one",
+            "labels": "Shot|Bomb", "extras": "r2=Gas Pedal;names=thimsy"}
+
+    def render(self, layouts=None, head=None, **changes):
+        row = {k: v for k, v in dict(self.GOOD, **changes).items() if v is not None}
+        return merge.render("mamearcade", {"game": row}, self.LAYOUTS if layouts is None else layouts,
+                            header(**(head or {})))
+
+    def test_the_shipped_tables_pass_unchanged(self):
+        for name, core in TABLE_CORES:
+            with self.subTest(name):
+                text = util.slurp(os.path.join(TABLES, name), text=True)
+                headers, _, games = parse_table(text)
+                layouts = [tuple(line.split("\t")[1:]) for line in text.splitlines() if line.startswith("#layout\t")]
+                rows = {}
+                for set_, f in games.items():
+                    parent = f[0].lstrip("=-")
+                    full = [f[0]] + games[parent][1:] if f[0].startswith("=") else f
+                    rows[set_] = dict(zip(merge.COLUMNS[2:], full[1:]), parent=parent)
+                self.assertEqual(text, merge.render(core, rows, layouts, {k: v[0] for k, v in headers.items()}))
+
+    def test_game_lines(self):
+        self.assertIn("game\t-\tstick\t2\t8\t2\ton:two;off:one\tShot|Bomb\tr2=Gas Pedal;names=thimsy\n", self.render())
+        for change in ({"class": "sti\tck"}, {"class": "Stick"}, {"players": "17"}, {"ways": "x"},
+                       {"buttons": "999", "labels": None}, {"labels": "Shot"}, {"buttons": "~2"},
+                       {"layout": "on:two;off:gone"}, {"layout": "dev"}, {"parent": "No Set"},
+                       {"extras": "r9=Gas Pedal"}, {"extras": "r2=Gas\nother\t-\tstick"}, {"labels": "Shot|\x1bBomb"}):
+            with self.subTest(change), self.assertRaises(merge.MergeError):
+                self.render(**change)
+
+    def test_header_lines(self):
+        for layouts in (self.LAYOUTS + [("two", "a,b")], self.LAYOUTS + [("bad", "b,z")],
+                        self.LAYOUTS + [("bad", "b,l=")], self.LAYOUTS + [("bad", ",".join(["b"] * 33))]):
+            with self.subTest(layouts[-1]), self.assertRaises(merge.MergeError):
+                self.render(layouts)
+        for head in ({"licence": "x\r"}, {"licence": "x" * 1100}):
+            with self.subTest(head), self.assertRaises(merge.MergeError):
+                self.render(head=head)
+
+    def test_the_dumps_records(self):
+        text = fixture("fbneo_dump.txt")
+        fire = "I\t6\t1\tp1 fire 1\tP1 Weak Punch\n"
+        for new in (fire + fire, fire + "Q\t1\n", "I\t6\n", "I\tsix\t1\tp1 fire 1\tP1 Weak Punch\n",
+                    fire + "V\tGIT85c89235d\t9\n", fire + "D\t5\t0\t1\t0\t1\tIsix\tWeak Punch\n"):
+            with self.subTest(new), self.assertRaisesRegex(merge.MergeError, r"dump\.txt:\d+: "):
+                merge.fbneo_rows(self.write("dump.txt", text.replace(fire, new, 1)))
+
+    def test_a_game_that_is_left_out_is_said(self):
+        report = merge.collections.Counter()
+        merge.fbneo_rows(self.write("dump.txt", fixture("fbneo_dump.txt") + "X\tlostgame\tsignal 11\n"), None, report)
+        self.assertEqual(1, report["left out, its driver failed in the dump: lostgame"])
+        merge.apply_thimsy("mamearcade", {}, {"renamed": {"buttons": 1, "labels": ["Shot"], "check": "one"}}, None, report)
+        self.assertEqual(1, report["not a set of this core: renamed"])
+
+    def test_a_fire_0_does_not_take_the_last_buttons_place(self):
+        text = fixture("fbneo_dump.txt").replace("p1 fire 1\tP1 Weak Punch", "p1 fire 0\tP1 Weak Punch", 1)
+        rows, layouts, _ = merge.fbneo_rows(self.write("dump.txt", text))
+        entries = dict(layouts)[re.match(r"c:(\w+)", rows["sf2"]["layout"]).group(1)].split(",")
+        self.assertEqual(["-", "x", "l", "b", "a", "r", "y=Weak Punch"], entries[:7])
+
+    def test_a_core_without_a_locked_file(self):
+        lock = self.write("lock", "fbneo_libretro_android.so.zip  bundled\n")
+        with self.assertRaises(merge.MergeError):
+            merge.lock_sha(lock, "fbneo")

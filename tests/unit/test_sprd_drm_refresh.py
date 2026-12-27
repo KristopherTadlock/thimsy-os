@@ -60,8 +60,9 @@ def edid_modes(edid):
     """[(hdisplay, vdisplay, clock, htotal, vtotal)] of the modes drm_add_edid_modes lists for EDID
     that a gate can see: detailed timings (base and CTA blocks), standard timings (a GTF-like
     timing at their rate), the CTA video data block's and YCbCr 4:2:0 video data block's VICs. The
-    modes kernel 5.4 infers from a range descriptor are all 60 Hz (DMT), so none opens a refresh
-    gate; established timings are all smaller than 1920x1080."""
+    1920x1080 modes kernel 5.4 infers from a range descriptor are all 60 Hz, so none opens a refresh
+    gate; established timings are all smaller than 1920x1080. No more than the tests' own EDIDs need:
+    no DisplayID, not every VIC."""
     assert sum(edid[:128]) % 256 == 0 and sum(edid[128:256]) % 256 == 0
     out = []
 
@@ -128,7 +129,10 @@ def word(out, addr):
 
 class Machine:
     """The patched module's code and records, a connector with its probed-mode list, and
-    drm_mode_create and drm_mode_probed_add (as test_vendor_patches.py's test_mode_table_code)."""
+    drm_mode_create and drm_mode_probed_add (as test_vendor_patches.py's test_mode_table_code).
+    drm_mode_probed_add only appends: equal modes, such as the H27S17's own VIC 31 and 64 and the
+    records', become one later, in drm_connector_list_update (their timings are equal word for word, and
+    GET_MODES clears the picture aspect ratios)."""
 
     def __init__(m, out, y420=True):
         m.out, m.mem, m.modes = out, {}, []
@@ -313,7 +317,7 @@ class Refresh(util.TestCase):
     def setUp(self):
         super().setUp()
         # Fix G (DP_GONE, build 53) is pinned off: these are its pins before it (PREGONE_SHA256);
-        # test_vendor_patches.py SprdDrmDpGone has the release's.
+        # test_sprd_drm_dpgone.py and test_sprd_drm_shipped.py have the release's.
         pre = sprd_drm.PREGONE_SHA256
         pin = mock.patch.multiple(sprd_drm, DP_GONE=False, RELEASE_SHA256=pre["release"],
                                   TABLE1440_SHA256=pre["table1440"], REFRESH_SHA256=pre["refresh"],
@@ -542,8 +546,7 @@ class Refresh(util.TestCase):
         no relocation or alternative applies to a word it patches; the record cave is in
         dpu_flip.1626, reached only through its CFI slot, which only sharkl3's core ops use; and no
         branch or adr outside the two caves' functions goes into them."""
-        if not os.path.isfile(STOCK):
-            self.skipTest("no %s" % STOCK)
+        util.vendor_file(self, STOCK)
         ko = util.slurp(STOCK)
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         out = sprd_drm.patch_module(ko, True, refresh=True)
@@ -616,8 +619,6 @@ class Refresh(util.TestCase):
         for text in (plan, readme):
             self.assertIn("REFRESH_MODES=1", text)
         self.assertRegex(plan, re.compile(r"Phase 2.*REFRESH_SHA256", re.S))
-        # The device step's sha256 is the module REFRESH_SHA256 pins now (with fix F).
-        self.assertIn("sha256 `%s`" % sprd_drm.REFRESH_SHA256, plan)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@
 //
 //   persist.*  one file (Roots::persistFile, mode 0600): sorted "key=value" lines, values escaped
 //              (\n, \\); read-modify-write under flock on "persist.lock" beside it, then an
-//              atomic, durable replace.
+//              atomic, durable replace. A set that changes nothing leaves the file alone.
 //   ro.*       <runDir>/ro/<key>, written once at boot (thimsy-prop boot), then sealed: any later
 //              set is refused, as on Android.
 //   others     <runDir>/<key>, one file per key (tmpfs), replaced atomically, no lock; mode 0660,
@@ -41,8 +41,9 @@ bool isValidKey(std::string_view key);
 constexpr size_t kMaxValueLength = 91;
 
 // The largest persist file the store reads (1 MiB: thousands of keys at kMaxValueLength). The file
-// is nano's and root reads it (review round 2, what CU-REVIEW-26 left); a bigger one reads like a link
-// or a FIFO at its name: get() gives the defaults and a write returns IoError, until it is smaller.
+// is nano's and root reads it (review round 2, what CU-REVIEW-26 left); a bigger one is not read, like
+// a link or a FIFO at its name: a store opened then gives the defaults, one that was open before keeps
+// the values it read last, and a write returns IoError, until the file is smaller.
 constexpr size_t kMaxPersistFileBytes = 1u << 20;
 
 // The largest file a runtime or read-only key's value is read from. Values are at most kMaxValueLength
@@ -51,7 +52,9 @@ constexpr size_t kMaxPersistFileBytes = 1u << 20;
 constexpr size_t kMaxKeyFileBytes = 64u << 10;
 
 // Keys whose values must not be printed: their lower-cased name contains "pw", "pass", "token",
-// "secret", "ssdev", "psk", "apikey" or "credential". Errs on the side of redacting.
+// "secret", "ssdev", "psk", "apikey", "tgdbkey" (the user's TheGamesDB key), "credential", or
+// "iptv.url" or "radio.url" (a provider's playlist address holds the account's name and password).
+// Errs on the side of redacting. test_prefs.py holds this list to prefs.json's secret rows.
 bool isSecretKey(std::string_view key);
 
 // The mode of a runtime key's file (not persist.*, not ro.*): 0660, or 0640 for a secret key, which
@@ -122,11 +125,11 @@ class ConfigStore {
     bool waitChange(std::string_view key, uint32_t oldSerial, int timeoutMs) const;
 
     // Observers see each change after it is stored; they can't veto it (a throwing observer is
-    // ignored). They see this process's own sets always, and other processes' writes while watching
-    // (on the watcher thread); a read-through get() that finds a change bumps the serial but calls
-    // no observer. keyOrPrefix is a key, a prefix ending in '.' or '*' (the '*' is dropped), or empty
-    // for every key. The value is empty when the key was removed. An observer must not call
-    // stopWatching(). Returns an id for removeObserver.
+    // ignored). They see this process's own sets always, each once and on the thread that set the key,
+    // and other processes' writes while watching (on the watcher thread); a read-through get() that
+    // finds a change bumps the serial but calls no observer. keyOrPrefix is a key, a prefix ending in
+    // '.' or '*' (the '*' is dropped), or empty for every key. The value is empty when the key was
+    // removed. An observer must not call stopWatching(). Returns an id for removeObserver.
     using Observer = std::function<void(std::string_view key, std::string_view value)>;
     int addObserver(std::string_view keyOrPrefix, Observer observer);
     void removeObserver(int id);

@@ -5,9 +5,6 @@
 
 #include <gtest/gtest.h>
 
-#include <stdlib.h>
-#include <unistd.h>
-
 #include <string>
 #include <vector>
 
@@ -15,6 +12,7 @@
 #include "NanoHotkeys.h"
 #include "NanoJson.h"
 #include "NanoQuickEmuMenu.h"
+#include "nano_test_util.h"
 
 using android::nanohotkeys::Profile;
 namespace nanoquick = android::nanoquick;
@@ -145,14 +143,7 @@ TEST(QuickEmuMenu, TheLandingRowIsUnchanged) {
 // Android's profiles (mods/hotkeys/*.json, installed as they are by mods/55-hotkeys.sh) never show the
 // row: none says menu_row, so Android's Quick Menu is unchanged.
 TEST(QuickEmuMenu, AndroidsShippedProfilesNeverShowIt) {
-    std::string thimsy;
-    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
-                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
-        if (!d.empty() && access((d + "/mods/hotkeys/seedlessds.json").c_str(), R_OK) == 0) {
-            thimsy = d;
-            break;
-        }
-    }
+    const std::string thimsy = nanotest::buildRepo("mods/hotkeys/seedlessds.json");
     if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/hotkeys is not reachable (THIMSY_DIR)";
     const std::vector<Profile> shipped = android::nanohotkeys::loadProfilesFrom({thimsy + "/mods/hotkeys"});
     ASSERT_FALSE(shipped.empty());

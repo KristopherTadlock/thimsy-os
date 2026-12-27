@@ -44,8 +44,8 @@
 // Menu hidden (a game in front):
 //   function tapped (devkeys::functionRelease: let go within 3 s, 10 s with Universal Hotkeys off,
 //     no key between): summon 1. With no Nano menu over this game (sys.thimsy.overlay.path unset or
-//     "none", overlay.md 4.5) the tap asks for the game's own menu instead (a Menu action, which the
-//     daemon writes as a request), and function + Start and the button map open nothing.
+//     "none", overlay.md 4.5) the tap asks for the game's own menu instead (a Menu action: the router
+//     runs the profile's "menu"), and function + Start and the button map open nothing.
 //   function + Start: summon 2 (Applications); function + the Button Map Button (by position, before
 //     the swap): summon 3 with the controller. These work with Universal Hotkeys off.
 //   function + Select: the global shader on or off (a Shader action; the daemon flips
@@ -54,19 +54,23 @@
 //     physical state for this one chord (global-shaders.md 8).
 //   function + a hotkey button (Universal Hotkeys on): its action (save_state, load_state,
 //     fast_forward, rewind), matched by the position games see (after ABXY Swap, as Android matches
-//     the keycode gammapad gives); the Quit Game Button held 1 s: quit.
-//   function held 3 s on its own (devkeys::functionHold, with Hold to Quit on): quit. Any other key
-//     during the hold cancels it until the function button is let go.
-//   function held 10 s with no hold to quit (Universal Hotkeys or Hold to Quit off): the emergency.
+//     the keycode gammapad gives); the Disc Swap Button: disc_next, matched before the swap and ahead
+//     of the others; the Quit Game Button held 1 s: quit, or at once with Hold to Quit off, which
+//     is that button's setting alone.
+//   function held 3 s on its own (devkeys::functionHold): quit. Any other key pressed during the hold
+//     cancels it until the function button is let go; one already held when it went down does not.
+//   function held 10 s with no hold to quit (Universal Hotkeys off): the emergency.
 //   Every key pressed while the function button is held, and the function button itself, is kept
-//   from the game (press and release): the game never sees half a chord. A key already held when
-//   the function button went down passes untouched.
+//   from the game (press and release): the game never sees half a chord. With Universal Hotkeys off
+//   only Start, Select and the Button Map Button make one; any other key is the game's, and the
+//   function button's release still opens nothing. A key already held when the function button went
+//   down passes untouched.
 //   A function button that went down with the menu shown and is still held once it has closed makes no
 //   chord over the game: Start and the Button Map Button open nothing (and stay from the game), any
 //   other key runs no hotkey and is the game's, and no trigger chord is on. Its 10 s emergency stays.
 //   The hotkey combo (hkcombo::step): Start + Select by default, or L3 + R3; both still reach the
 //   game. The combo + a hotkey button runs that hotkey (the button is withheld); the combo held 3 s
-//   on its own quits (with Hold to Quit on). It never opens the Quick Menu over a game.
+//   on its own quits. It never opens the Quick Menu over a game.
 // Toolbox's "%s Button Opens Quick Menu" off (persist.gammaos.nano.mode_quick_settings, S-9): over a
 //   game the function button is the game's. It reaches the game and arms nothing (no tap, no hold, no
 //   hotkeys, no summons); function + Select still turns the shader, and the hotkey combo still works.
@@ -87,14 +91,19 @@
 //   it, as does the function button held when Back went down (a chord, not where Back is that
 //   button). Its release then sends nothing. The 10 s emergency stays the last resort.
 // Menu shown (intercept on):
-//   function tapped: summon 1 (the overlay closes); held 10 s: the emergency; no hold to quit and
-//   no hotkeys: a key pressed with the function button goes to the menu as a normal press, except
-//   Select (the shader). The function button never reaches the menu itself. With the Toolbox switch
-//   off the tap closes nothing, as Nano's own menu does not arm the button then.
+//   function tapped: summon 1 (Nano opens or closes the Quick Menu); function + Start: summon 2;
+//   function + the Button Map Button: summon 3; function + Select: the shader. Those keys are kept
+//   from the menu. Any other goes to it as a normal press: no hotkeys run, and nothing quits.
+//   Pressed with the menu shown and held 10 s: the emergency. The function button never reaches the
+//   menu itself. With the Toolbox switch off the tap closes nothing, as Nano's own menu does not arm
+//   the button then.
 //   Back goes to the menu as a normal press (Nano acts on its release), and held 10 s it is the
 //   emergency, as the function button is.
-// A hold timer is cancelled whenever the menu opens or closes, and every chord is forgotten when a
-// game starts or ends.
+// The menu opening or closing cancels the holds that quit (the function button's, the combo's, the
+// Quit Game Button's, Back's long press), and opening under a held function button also a shared
+// Back's 4.5 s guarantee. It neither starts nor stops a 10 s emergency: a hold to quit the menu opened
+// under has none, so the button is let go and held again. Plain Back's 3 s guarantee goes on. Every
+// chord is forgotten when a game starts or ends.
 //
 // The function button's state goes out too (a Function action on each change, C-9b): down while a
 // function button is physically held and padd acts. The session reads it to turn Volume into
@@ -158,7 +167,9 @@ struct ChordConfig {
     Phys fastForward = Phys::R2;     // persist.gammaos.hotkeys.fastforward
     Phys rewind = Phys::L2;          // persist.gammaos.hotkeys.rewind
     Phys quitButton = Phys::kCount;  // persist.gammaos.hotkeys.quit (Quit Game Button, off by default)
-    bool quitHold = true;            // persist.gammaos.hotkeys.quithold (Hold to Quit)
+    // persist.gammaos.hotkeys.quithold (Hold to Quit): the Quit Game Button must be held 1 s; off, its
+    // press quits. The 3 s holds of the function button and the combo do not read it, as on Android.
+    bool quitHold = true;
     Phys buttonMap = Phys::South;    // persist.gammaos.hotkeys.buttonmap
     // persist.gammaos.hotkeys.disc (the Disc Swap Button): by position before ABXY Swap, like the
     // Button Map Button, but a hotkey: the profile's disc_next (nano-144's nanoIsDiscButton).
@@ -224,13 +235,15 @@ class Chords {
  public:
     static constexpr int kBuiltIn = -1;
     static constexpr int64_t kMs = 1000000;
-    // The Quit Game Button held this long quits (ThimsyHotkeyController's rule; cases.json "chords").
+    // With Hold to Quit on, the Quit Game Button held this long quits (PhoneWindowManager's nanoHotkey;
+    // cases.json "chords").
     static constexpr int64_t kQuitButtonNs = 1000 * kMs;
 
     explicit Chords(ChordConfig config = ChordConfig()) : cfg_(config), game_(config.gameWithoutStage) {}
 
-    // A combo change drops a chord made with the old one (hkcombo::step's rule, applied at once). A
-    // change of fnUsed while the function button is held counts as a chord. A change of
+    // A combo change drops a chord made with the old one (hkcombo::step's rule, applied at once).
+    // Universal Hotkeys turned off ends a hold to quit under way. A change of fnUsed while
+    // the function button is held counts as a chord, and as another key for a held Back. A change of
     // gameWithoutStage that changes whether a game runs forgets every chord and timer.
     void setConfig(const ChordConfig& config);
     // Which codes a controller's pad sends for its positions (core/PadClass.h's padCodesOf). Unset, and
@@ -242,7 +255,8 @@ class Chords {
     void setGameRunning(bool on);
     // A game runs: the stage's, or one with no stage (ChordConfig::gameWithoutStage).
     bool gameRunning() const { return game_; }
-    // The menu is shown (intercept on). A change cancels the hold timers.
+    // The menu is shown (intercept on). A change cancels the holds that quit, not the 10 s emergency
+    // nor plain Back's 3 s guarantee.
     void setMenuShown(bool shown);
 
     // One batch of key edges from one controller (KeyHook's edges). Returns the codes among the
@@ -295,8 +309,7 @@ class Chords {
     // (cfg_.backFallback: 4.5 s wherever Back doubles as the function button, whatever the menu's
     // state or Toolbox's switch), as Android's NanoKeys.sharedBack is.
     void armGoHome(int64_t now, bool sharedBack);
-    // Any key held on any pad, other than code on controller (a key pressed during the function
-    // button's hold cancels it).
+    // Any key held on any pad, other than code on controller (fnHoldClean_).
     bool otherHeld(int controller, uint16_t code) const;
     // A key on controller that, held, keeps the hotkey combo from chording: Android's
     // ThimsyDeviceKeys.comboOtherButtons (cases.json combo_other_buttons) by the code padd hears.

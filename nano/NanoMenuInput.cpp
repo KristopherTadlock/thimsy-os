@@ -67,8 +67,10 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuShaders.h"
 #include "NanoMenuUtils.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
+#include "NanoMediaKeys.h"   // takeCommand: a Bluetooth remote's buttons
 #include "NanoOverlayRaise.h"   // menuSummon: the summons (kSummon*)
 #include "NanoPowerHold.h"     // homePowerMenu: the power hold at the home (parity plan item 5)
+#include "NanoOskText.h"   // wipe: the typed text may be a password
 #include "platform/seams/Hud.h"         // who steps the volume over a game (hudpark::stepsOwnBar)
 #include "platform/seams/MenuFeed.h"   // menuFeedPoll: the menu feed (CU-W40-D3-1)
 #include "platform/seams/Dock.h"        // heldAwakeForDock: the platform's docked doze (CU-W40-D7-4)
@@ -102,12 +104,15 @@ void NanoMenu::openInputDevices() {
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         nanoabxy::forget(fd);
         nanotrig::forget(fd);
+        nanotrig::resync(fd);   // a trigger held as it opens presses nothing when it is let go
         mFdPlayer.erase(fd); mFdStick.erase(fd);
         if (fd >= 0) fdPlayer(fd);   // classify at open: player, for the menu filter
         if (fd >= 0) {
             // The grab (EVIOCGRAB): NanoPlatform.h's InputPolicy, platform/firmware/InputPolicy.cpp.
             nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::AtStart);
             mInputFds.push_back(fd);
+            // Not into the helper processes Nano starts: one still running as Nano hands off would keep the grab.
+            fcntl(fd, F_SETFD, FD_CLOEXEC);
             mOpenedDevices.insert(entry->d_name);
             // Cache the device name per-fd so the Control Center can route the BOTTOM touch
             // digitizer (RG DS: gt9xx-0 = secondary/bottom panel) distinctly from the top.
@@ -129,9 +134,9 @@ void NanoMenu::openInputDevices() {
 }
 
 void NanoMenu::checkInputHotplug() {
-    if (mInotifyFd < 0) return;
     char buf[512] __attribute__((aligned(__alignof__(struct inotify_event))));
-    ssize_t len = read(mInotifyFd, buf, sizeof(buf));
+    // With no inotify (openInputDevices could not start it) the sweep below still finds devices.
+    ssize_t len = mInotifyFd >= 0 ? read(mInotifyFd, buf, sizeof(buf)) : -1;
     if (len > 0) {
         for (char* ptr = buf; ptr < buf + len; ) {
             auto* ev = reinterpret_cast<struct inotify_event*>(ptr);
@@ -199,11 +204,13 @@ void NanoMenu::checkInputHotplug() {
                     int fd = open(path, O_RDONLY | O_NONBLOCK);
                     nanoabxy::forget(fd);
                     nanotrig::forget(fd);
+                    nanotrig::resync(fd);   // as openInputDevices
                     mFdPlayer.erase(fd); mFdStick.erase(fd);
                     if (fd >= 0) fdPlayer(fd);   // classify at open: player, for the menu filter
                     if (fd >= 0) {
                         nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::Hotplugged);
                         mInputFds.push_back(fd);
+                        fcntl(fd, F_SETFD, FD_CLOEXEC);   // as openInputDevices
                         mOpenedDevices.insert(ev->name);
                         char nm[128] = {0};   // re-cache the device name so CC pollers keep routing by name
                         if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0) mInputFdNames[fd] = nm;
@@ -284,11 +291,13 @@ void NanoMenu::checkInputHotplug() {
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         nanoabxy::forget(fd);
         nanotrig::forget(fd);
+        nanotrig::resync(fd);   // a trigger held as it opens presses nothing when it is let go
         mFdPlayer.erase(fd); mFdStick.erase(fd);   // a reused fd number is a new player
         if (fd >= 0) fdPlayer(fd);   // classify at open, as the other paths do
         if (fd >= 0) {
             nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::Swept);
             mInputFds.push_back(fd);
+            fcntl(fd, F_SETFD, FD_CLOEXEC);   // as openInputDevices
             mOpenedDevices.insert(entry->d_name);
             char nm[128] = {0};   // re-cache the device name so CC pollers keep routing by name
             if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0) mInputFdNames[fd] = nm;
@@ -415,6 +424,7 @@ void NanoMenu::handleSelect() {
     // to ps3XmbSelect -> wizConfirm; otherwise it falls through to the legacy text
     // menu below and "selects" item 0 (RetroArch), wrongly launching it.
     if (mPs3Xmb || mPs3WizActive) {
+        if (gsearchLaunchWaits() && !ndsInModal()) return;   // the launch that waits is a search result's, not this row's
         // DSi carousel: A enters/drills the focused card (buttons navigate only; launch is touch-only).
         // Minima list: A OPENS the row - enters a category / drills a submenu / LAUNCHES a leaf, matching
         // NextUI's "A OPEN" paradigm (a discrete button press, so stick drift is not a concern here).
@@ -818,6 +828,12 @@ void NanoMenu::tickNavRepeat() {
     // through the handle* functions, so they benefit from auto-repeat
     // just like the XMB list.
     if (mWaitForRelease || mNavRepeatHold) return;
+    // These took the screen while the direction was held, and the first four take its release too: it
+    // would go on stepping the menu behind them. (Pop-ups, notices and the button map end it as they open.)
+    if (mGpCaptureActive || mGpTestActive || mGpCalibActive || mCpActive || mPspClockOn || mPspClockReveal > 0.0f) {
+        navRelease(NavDir::None);
+        return;
+    }
 
     const int64_t now = android::uptimeMillis();
 
@@ -918,7 +934,7 @@ void NanoMenu::ndsBumperSkip(int dir) {
 // tickNavRepeat, seeding the item ease each step so it scrolls smoothly (not a snap).
 void NanoMenu::tickAutoScroll() {
     if (mPs3AutoScrollTarget < 0) return;
-    if (mPs3Stack.empty() || mPs3Stack.back().title != "Applications") { mPs3AutoScrollTarget = -1; return; }
+    if (!applicationsViewOpen()) { mPs3AutoScrollTarget = -1; return; }
     if (mNavHeldDir != NavDir::None) { mPs3AutoScrollTarget = -1; return; }   // user takes over
     int n = (int)mPs3Stack.back().items.size();
     if (n <= 0) { mPs3AutoScrollTarget = -1; return; }
@@ -1042,7 +1058,8 @@ void NanoMenu::idleSleepTick() {
     st.otaInProgress = otaInProgress();  // an update being checked, downloaded or prepared
     st.otaCopying = otaCopying();        // or its package being copied
     st.mtpActive = nanoplat::get().power->fileTransferActive();   // a computer copying (MTP)
-    st.videoPlaying = mVidActive && mVidPlaying && !mVidStopped;               // in-process video
+    // In-process video, also while a long .avi is read before it starts: a sleep would cancel that.
+    st.videoPlaying = mVidActive && ((mVidPlaying && !mVidStopped) || mVidOpenReading);
     // A direction held to scroll, once tickNavRepeat has started stepping it (each step stamps
     // mLastInputMs). The dispatcher reported only its first press: no repeat or new event follows
     // a held key, hat or stick while drop_input hides the pad. A tap is no hold: its press was
@@ -1322,16 +1339,17 @@ bool NanoMenu::enterDrmSleep() {
     // button looks dead, and any background music is torn down (see the watchdog
     // in NanoMenuRender.cpp).
     mInDrmSleep.store(true, std::memory_order_relaxed);
+    // A pop-up does not stay up, armed, behind the dark panel: it comes back after the wake.
+    promptSetAside("screen off");
     // A video player session does not survive sleep (the decoder is silent and a running
     // codec/worker through standby just wastes power); tear it fully down before parking.
     videoHardFree();
     // The DSi home BGM (menu_ambiance) must NOT keep playing behind the blanked panel
-    // (user: suspend properly). Fully release it before parking, not just stop() it:
+    // (user: suspend properly). Fully close it before parking, not just stop() it:
     // a stop() only pauses the AAudio stream, which keeps AudioFlinger's mixer
     // thread out of standby so it holds the AudioMix wakelock and blocks the suspend
     // below. It reopens on demand; the home restarts the ambiance on wake.
-    if (mAmbiancePlaying) { mAmbiancePlayer.stop(); mAmbiancePlaying = false; }
-    if (!mAmbianceOpening) mAmbiancePlayer.release();
+    ambianceRest();
     // If music is actively playing, keep it playing with the screen off: blank the
     // panel but do NOT drive a full system suspend (which would freeze the decoder
     // and AAudio threads), and hold a kernel wakelock so the SoC stays up. The
@@ -1450,13 +1468,24 @@ bool NanoMenu::enterDrmSleep() {
     // press (or two) was lost and the user had to mash power 3+ times. nano runs
     // as root so it has CAP_BLOCK_SUSPEND, the capability EPOLLWAKEUP requires.
     int wakeEpoll = epoll_create1(EPOLL_CLOEXEC);
-    if (wakeEpoll >= 0) {
+    auto watchInputs = [&]() {   // every open device; one already watched is refused, which changes nothing
         for (int fd : mInputFds) {
             if (fd < 0) continue;
             struct epoll_event ev = {};
             ev.events = EPOLLIN | EPOLLWAKEUP;
             ev.data.fd = fd;
             epoll_ctl(wakeEpoll, EPOLL_CTL_ADD, fd, &ev);
+        }
+    };
+    if (wakeEpoll >= 0) {
+        watchInputs();
+        // A controller that connects during the sleep is opened and watched too (below): docked, its
+        // button must wake the console.
+        if (mInotifyFd >= 0) {
+            struct epoll_event ev = {};
+            ev.events = EPOLLIN | EPOLLWAKEUP;
+            ev.data.fd = mInotifyFd;
+            epoll_ctl(wakeEpoll, EPOLL_CTL_ADD, mInotifyFd, &ev);
         }
     } else {
         ALOGE("NanoMenu: epoll_create1 failed (errno %d) - wake may need extra presses", errno);
@@ -1489,6 +1518,7 @@ bool NanoMenu::enterDrmSleep() {
         ev.data.fd = ueventFd;
         epoll_ctl(wakeEpoll, EPOLL_CTL_ADD, ueventFd, &ev);
     }
+    int64_t plugLookMs = android::uptimeMillis();
     while (asleep) {
         // Block on the input fds so the CPU can idle / suspend (a busy poll
         // would keep it awake and defeat the suspend). With PowerManager
@@ -1511,9 +1541,11 @@ bool NanoMenu::enterDrmSleep() {
             timeoutMs = (int)left;
         }
         if (timeoutMs < 0 || timeoutMs > 5000) timeoutMs = 5000;   // the dock look, at least this often
+        bool plugEvent = false;   // an input device came or went
         if (wakeEpoll >= 0) {
             struct epoll_event evs[16];
-            epoll_wait(wakeEpoll, evs, 16, timeoutMs);
+            const int got = epoll_wait(wakeEpoll, evs, 16, timeoutMs);
+            for (int i = 0; i < got; i++) plugEvent = plugEvent || evs[i].data.fd == mInotifyFd;
         } else {
             // Fallback if epoll setup failed: the legacy poll() wait (no
             // EPOLLWAKEUP, so the multi-press hazard above can recur).
@@ -1523,6 +1555,11 @@ bool NanoMenu::enterDrmSleep() {
                 if (fd >= 0 && nf < 16) { pfds[nf].fd = fd; pfds[nf].events = POLLIN; nf++; }
             }
             poll(pfds, nf, timeoutMs);
+        }
+        if (plugEvent || android::uptimeMillis() - plugLookMs >= 5000) {
+            plugLookMs = android::uptimeMillis();
+            checkInputHotplug();
+            if (wakeEpoll >= 0) watchInputs();
         }
         struct input_event wake;
         for (int wfd : mInputFds) {
@@ -1588,14 +1625,8 @@ bool NanoMenu::enterDrmSleep() {
         // wake handling below relights the panel and the framework takes over.
         if (!asleep) holdWakeWakelock();
         // Keep the album playing through track changes while the screen is off
-        // (audio-only, no GL touched). Mirrors musicTick's auto-advance + the
-        // mMpAdvancing gate (async open keeps ended() true until the next track loads).
-        if (mMpAdvancing && !mMusicPlayer.ended()) mMpAdvancing = false;
-        if (keepAudio && !mMpQueue.empty() && mMusicPlayer.ended() && !mMpAdvancing) {
-            mMpAdvancing = true;
-            if (mMpRepeat == 2) mpPlayCurrent();
-            else mpStep(1, true);
-        }
+        // (audio-only, no GL touched), as musicTick does.
+        if (keepAudio) mpAutoAdvance();
         // No more audio to play: at the end of the queue (repeat off) mpStep issues a
         // Pause, so the player settles into isPaused() (it is never paused during a
         // track-to-track advance, which calls mpPlayCurrent). When that holds for a
@@ -1641,6 +1672,7 @@ bool NanoMenu::enterDrmSleep() {
     usleep(200000);
     { struct input_event d; for (int dfd : mInputFds) {
         while (read(dfd, &d, sizeof(d)) == sizeof(d)) { ssReleaseTaken(d); nanotrig::observe(dfd, d); } } }
+    inputDrained();   // a direction or button held as the sleep began may have been let go in it
     touchResync(-1, true);
     // Kernel resume re-enables the CRTCs with NO planes attached (rockchip
     // vop2 confirmed; every legacy page flip then EBUSYs forever and both
@@ -1676,7 +1708,8 @@ bool NanoMenu::enterDrmSleep() {
         bool reinjected = false;
         char ss[PROP_VALUE_MAX];
         for (;;) {
-            property_get("sys.screen.state", ss, "off");
+            // Never set: no framework here to wait for (Linux), and the panel is already back.
+            property_get("sys.screen.state", ss, "on");
             if (strcmp(ss, "on") == 0) {
                 ALOGI("NanoMenu: framework awake (screen on) after %lldms",
                       (long long)(android::uptimeMillis() - waitStart));
@@ -2004,6 +2037,8 @@ void NanoMenu::inputEventsLost(int fd) {
     mInputResync.erase(fd);
     nanoabxy::forget(fd);
     mPromptSwallowUp.clear();   // a release a closed pop-up waited for may be among those lost
+    bmapInputLost(fd);
+    if (mLastKeyDownFd == fd) mLastKeyDownFd = -1;   // gone, or soon another device's number
     if (mNavFd == fd) {
         navRelease(NavDir::None);
         mStickXTriggered = mStickYTriggered = false;
@@ -2027,9 +2062,20 @@ void NanoMenu::inputEventsLost(int fd) {
         }
     }
     if (mBackHeld && mBackFd == fd) mBackHeld = false;
+    // A keyboard unplugged with Shift down would leave every letter typed after it a capital.
+    if (mKbdShiftHeld) mKbdShiftHeld = keyHeld(KEY_LEFTSHIFT) || keyHeld(KEY_RIGHTSHIFT);
     // A lift lost with the queue must not hold a gesture: the panel is read once its queue is empty.
     if (mTouchPanels.count(fd) && std::find(mTouchResyncFds.begin(), mTouchResyncFds.end(), fd) == mTouchResyncFds.end())
         mTouchResyncFds.push_back(fd);
+}
+
+// Every device's queue was read and thrown away (the power press's wait, the sleep), and a release may
+// have been in it: a held direction must not go on scrolling, nor a press kept for later act now.
+void NanoMenu::inputDrained() {
+    for (int fd : mInputFds) inputEventsLost(fd);
+    mKeyReplay.clear();
+    mTouchPressAct = nullptr;
+    mSelectSearchArmed = false;
 }
 
 // A device sending touch events: whether it is a touchscreen (direct, or at least not a pointer or
@@ -2076,13 +2122,36 @@ void NanoMenu::touchPanelsMirror() {
         return;
     }
     const TouchPanel& p = it->second;
+    const bool landing = touchContacts() == 0;   // none was down at the last look
     std::copy(p.id, p.id + kTouchSlots, mTouchId);
     std::copy(p.sx, p.sx + kTouchSlots, mTouchSX);
     std::copy(p.sy, p.sy + kTouchSlots, mTouchSY);
     if (!mTouchFromPointer) {
-        mTouchDown = isDown(p);
-        mTouchRawX = p.sx[0]; mTouchRawY = p.sy[0];   // slot 0 = primary finger
+        // The primary finger: the lowest slot down as it lands (slot 0; a slotless panel's only one).
+        if (!p.mt) mTouchLead = 0;
+        else if (landing)
+            for (int i = kTouchSlots - 1; i >= 0; i--) if (p.id[i] >= 0) mTouchLead = i;
+        // Two thumbs on the keyboard: the one followed lifted, so its key is let go though the other is
+        // still down (touchLeadNext follows that one next). No handler sees any other two-finger gesture.
+        const bool leadLifted = mTouchGestureOsk && p.mt && p.id[mTouchLead] < 0 && p.contacts() > 0;
+        mTouchDown = isDown(p) && !leadLifted;
+        mTouchRawX = p.sx[mTouchLead]; mTouchRawY = p.sy[mTouchLead];
     }
+}
+
+bool NanoMenu::touchLeadNext() {
+    auto it = mTouchPanels.find(mTouchPanelFd);
+    if (!mTouchGestureOsk || mTouchFromPointer || it == mTouchPanels.end() || !it->second.mt) return false;
+    const TouchPanel& p = it->second;
+    if (p.id[mTouchLead] >= 0) return false;   // still down
+    for (int i = 0; i < kTouchSlots; i++) {
+        if (p.id[i] < 0) continue;
+        mTouchLead = i;
+        mTouchDown = true;
+        mTouchRawX = p.sx[i]; mTouchRawY = p.sy[i];
+        return true;
+    }
+    return false;
 }
 
 // What is down after a resync or a removal: when it changed, the gesture under way is let go without
@@ -2369,13 +2438,17 @@ void NanoMenu::functionHomeHeld() {
         overlayQuitToHome();
         return;
     }
+    // A dialog is cancelled as Back cancels it, not just hidden: a slider or colour goes back to its saved
+    // value, a question gets its No. Twice, as an update package's confirm goes back to its list first.
+    // An update being downloaded or prepared keeps its dialog, and Home does nothing, as Back does.
+    for (int i = 0; i < 2 && mPs3DlgActive; i++) closePs3Dialog(false);
+    if (mPs3DlgActive && otaInProgress()) return;
     if (mVidActive) closeVideoPlayer();
     if (mMpActive) { if (mpIsOpening()) closeMusicPlayer(); else minimizeMusicPlayer(); }
     if (mPvActive) closePhotoViewer();
     if (mPhotoMultiActive) photoMultiClose();
     if (mPdfActive) pdfClose();
-    if (mPs3TzActive) closeTimezoneGlobe(false);
-    if (mPs3LangActive) closeLanguagePicker(false);
+    cancelFullScreenPickers();
     if (mBiosDlgActive) biosDialogClose();
     if (mWifiManageActive) wifiManageClose();
     // What leaving these levels with Back frees.
@@ -2392,10 +2465,10 @@ void NanoMenu::functionHomeHeld() {
     if (mOskActive) {
         mOskActive = false; mOsk.closing = false; mOsk.anim = 0.0f;
         mOskPasswordMode = false; mOskPlaintext = false;
-        mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr; mOskQuery.clear();
+        mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr; nanoosk::wipe(mOskQuery);
     }
     mPs3DlgActive = mPs3OptActive = mPs3DlgClosing = mPs3OptClosing = false;
-    mPs3WizActive = mPs3TzActive = mPs3LangActive = mPs3BrightSlider = false;
+    mPs3WizActive = mPs3BrightSlider = false;
     if (mGSearchActive) gsearchClose();
     if (mMenuState == MENU_WIFI) closeWifiScreen();
     else if (mMenuState == MENU_BT) closeBtScreen();
@@ -3620,14 +3693,19 @@ void NanoMenu::pollInput() {
         static const prop_info* sMedPi = nullptr;
         static uint32_t sMedSerial = 0;
         if (!sMedPi) sMedPi = __system_property_find("sys.gammaos.nano.media");
-        if (sMedPi && __system_property_serial(sMedPi) != sMedSerial) {
-            char mbuf[PROPERTY_VALUE_MAX];
-            if (property_get("sys.gammaos.nano.media", mbuf, "") > 0 && mbuf[0]) {
+        if (sMedPi) {
+            const std::string cmd = mediakeys::takeCommand(sMedSerial,
+                [] { return __system_property_serial(sMedPi); },
+                [] {
+                    char mbuf[PROPERTY_VALUE_MAX];
+                    property_get("sys.gammaos.nano.media", mbuf, "");
+                    return std::string(mbuf);
+                },
+                [] { property_set("sys.gammaos.nano.media", ""); });
+            if (!cmd.empty()) {
                 mLastInputMs = android::uptimeMillis();   // AVRCP press counts as activity
-                nanoMediaDispatch(mbuf);
-                property_set("sys.gammaos.nano.media", "");
+                nanoMediaDispatch(cmd.c_str());
             }
-            sMedSerial = __system_property_serial(sMedPi);
         }
     }
     // Publish now-playing state + metadata for the bridge (change-gated, zero writes when idle).
@@ -3729,10 +3807,9 @@ void NanoMenu::pollInput() {
             if (!mKeyReplaying && ev.type == EV_KEY && ev.value == 1) {
                 mLastKeyDownCode = ev.code;
                 mLastKeyDownMs = mLastPressMs;
-                // The pad pressed last (a touch is not a pad): the Button Map opened from a menu row is
-                // drawn for it (wiibmap53).
-                if (ev.code != BTN_TOUCH && ev.code != BTN_TOOL_FINGER && ev.code != BTN_TOOL_DOUBLETAP)
-                    mLastKeyDownFd = fd;
+                // The pad pressed last (not a touch, a mouse, a keyboard, Power or Volume): the Button Map
+                // opened from a menu row is drawn for it (wiibmap53).
+                if (ev.code >= BTN_MISC && overlaypause::isPadEvent(ev.type, ev.code)) mLastKeyDownFd = fd;
             }
             // The Anbernic button's own state, for Anbernic + Volume (brightness). Its release can be
             // missed (inputEventsLost, the overlay raise and hide clear it).
@@ -3763,14 +3840,16 @@ void NanoMenu::pollInput() {
             // switch, EV_SW SW_TABLET_MODE. The defaults match the KEY_F12 devices exactly.
             // slideVal: 1 = engaged (rotated / clock open), 0 = released. EV_KEY auto-repeat
             // (value 2) is not a state change and is ignored; an EV_SW switch has no repeat.
-            const int trigType = property_get_int32("persist.gammaos.rotate.key_type", EV_KEY);
-            const int trigCode = property_get_int32("persist.gammaos.rotate.key_code", 88);
-            const int trigActive = property_get_int32("persist.gammaos.rotate.key_active", 1);
+            // Asked for a key or a switch only: sticks and touch report hundreds of times a second.
             bool slideTrigger = false; int slideVal = 0;
-            if (ev.type == trigType && ev.code == trigCode
-                && !(trigType == EV_KEY && ev.value == 2)) {
-                slideTrigger = true;
-                slideVal = (ev.value == trigActive) ? 1 : 0;
+            if ((ev.type == EV_KEY && ev.value != 2) || ev.type == EV_SW) {
+                const int trigType = property_get_int32("persist.gammaos.rotate.key_type", EV_KEY);
+                const int trigCode = property_get_int32("persist.gammaos.rotate.key_code", 88);
+                const int trigActive = property_get_int32("persist.gammaos.rotate.key_active", 1);
+                if (ev.type == trigType && ev.code == trigCode) {
+                    slideTrigger = true;
+                    slideVal = (ev.value == trigActive) ? 1 : 0;
+                }
             }
             // Device filter: when persist.gammaos.rotate.dev_name names a specific
             // input device, only honour the slide from the fd whose EVIOCGNAME matches.
@@ -4134,7 +4213,7 @@ void NanoMenu::pollInput() {
                     // One list step per detent, driven directly so a concurrently held d-pad
                     // direction's auto-repeat is not disturbed. Respect the PSP-clock input block.
                     // The touch keyboard has nothing to scroll (a step would swap in the controller one).
-                    if (!(mPspClockOn || mPspClockReveal > 0.0f) && !(mOskActive && mOsk.touch)) {
+                    if (!(mPspClockOn || mPspClockReveal > 0.0f) && !(mOskActive && mOsk.touch) && !dockNoticeShowing()) {
                         if (ev.value > 0) handleUp(); else handleDown();
                     }
                     mCursorVisible = true;
@@ -4164,7 +4243,8 @@ void NanoMenu::pollInput() {
                     if (ev.code == BTN_RIGHT) {
                         if (mSetupWizardActive) handleSetupBack(); else handleBack();
                     } else if (mPs3Xmb && !mOskActive && !mSetupWizardActive && !mBiosDlgActive
-                               && !mEsdeViewerActive && !mEsdeInfoActive) {
+                               && !mEsdeViewerActive && !mEsdeInfoActive && !bmapActive()
+                               && !(mPspClockOn || mPspClockReveal > 0.0f)) {
                         openXmbOpt();   // middle = options
                     }
                 }
@@ -4218,7 +4298,13 @@ void NanoMenu::pollInput() {
                                      { pspClockTouchDrag(); touchZonesFrame(); }
                 // The keyboard on the secondary (bottom) panel keeps its own hit-test; on the primary its
                 // keys are zones.
-                else if (mOskActive) { if (mOskOnSecondary) oskTouchFrame(); else touchZonesFrame(); }
+                else if (mOskActive) {
+                    if (mOskOnSecondary) oskTouchFrame(); else touchZonesFrame();
+                    // The first of two thumbs lifted: the other, still down, presses its key now.
+                    if (mOskActive && !mOsk.closing && touchLeadNext()) {
+                        if (mOskOnSecondary) oskTouchFrame(); else touchZonesFrame();
+                    }
+                }
                 // The Game Settings BIOS dialog: its zones (on the RG DS it is on the top panel, button-driven).
                 else if (mBiosDlgActive) { if (!hasSecondaryDisplay()) touchZonesFrame(); }
                 else if (mPdfActive) { pdfTouchPan(); touchZonesFrame(); }   // a game's manual: drag pans, the rest are zones
@@ -4283,7 +4369,12 @@ void NanoMenu::pollInput() {
                 // per-handler sites already do this (the DSi carousel, dialogs); this is the catch-all
                 // for the rest (the PS3 XMB direct tap, the option-menu Start). The overlay instance
                 // hands off differently (overlayLaunchGame, no fade-then-exit), so it is exempt.
-                if (mWaitForRelease && !mOverlayMode && mLaunchFadeStart == 0)
+                // Not while the key that launched is still down: this is then the SYN_REPORT of its own
+                // press, and the hand-off waits for its release (below), or the game starts with A pressed.
+                // Either face button, as the confirm button may be swapped; a release seen here (Enter on
+                // the number pad, a swapped button) starts it too.
+                if (mWaitForRelease && !mOverlayMode && mLaunchFadeStart == 0
+                    && !keyHeld(BTN_SOUTH) && !keyHeld(BTN_EAST) && !keyHeld(KEY_ENTER) && !keyHeld(KEY_KPENTER))
                     mLaunchFadeStart = uptimeMillis();
                 continue;
             }
@@ -4314,6 +4405,15 @@ void NanoMenu::pollInput() {
                 if (ev.value == 1) biosDlgKey(ev.code);
                 continue;
             }
+            // The PSP clock covers the menu, so no press reaches what is behind it (navPress and
+            // handleSelect refuse theirs too): Back popped a level, L1 and R1 paged, Select searched,
+            // all unseen. The function button, Power and Volume go on, and Back where it lowers the
+            // overlay the clock itself raised over a game.
+            if ((mPspClockOn || mPspClockReveal > 0.0f) && ev.type == EV_KEY && ev.value == 1
+                && ev.code != KEY_POWER && ev.code != KEY_VOLUMEUP && ev.code != KEY_VOLUMEDOWN
+                && ev.code != KEY_F10 && ev.code != BTN_MODE
+                && !(mPspClockRaisedOverlay && (ev.code == KEY_BACK || ev.code == BTN_EAST || ev.code == KEY_ESC)))
+                continue;
             // Track SELECT button state; in XMB mode, press refreshes game lists
             if (ev.type == EV_KEY && ev.code == BTN_SELECT) {
                 if (ev.value == 1) {
@@ -4448,6 +4548,7 @@ void NanoMenu::pollInput() {
                             break;
                         }
                     }
+                    inputDrained();
                     if (powerHold) {
                         mPowerHoldMs = mPowerPressTime;   // still held at 7 s: shut down (powerHoldTick)
                         mPowerPressTime = 0;
@@ -4465,7 +4566,8 @@ void NanoMenu::pollInput() {
                     }
                     otaCancelCopy();   // an update package being copied can be picked again later
                     ALOGI("NanoMenu: power short press, sleeping");
-                    if (!enterDrmSleep()) return;
+                    enterDrmSleep();
+                    return;   // the sleep read every queue and may have opened or closed devices: this walk is over
                 }
                 continue;
             }
@@ -4485,7 +4587,8 @@ void NanoMenu::pollInput() {
                 } else if (ev.value != 0) {   // lid closed
                     otaCancelCopy();
                     ALOGI("NanoMenu: lid closed, sleeping");
-                    if (!enterDrmSleep()) return;
+                    enterDrmSleep();
+                    return;   // as above
                 }
                 continue;
             }
@@ -4499,7 +4602,8 @@ void NanoMenu::pollInput() {
                 case KEY_LEFT:  navRelease(NavDir::Left);  break;
                 case KEY_RIGHT: navRelease(NavDir::Right); break;
                 case BTN_SOUTH: if (mOskActive) oskARelease(); break;
-                case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: mKbdShiftHeld = false; break;
+                case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT:   // the other one may still be down
+                    mKbdShiftHeld = keyHeld(KEY_LEFTSHIFT) || keyHeld(KEY_RIGHTSHIFT); break;
                 case KEY_F10: case BTN_MODE:
                     if (!mAnbernicArmed) break;
                     mAnbernicArmed = false;
@@ -4859,6 +4963,9 @@ void NanoMenu::pollInput() {
                         // Pure PS3 XMB: L1 fast page-skips up through the focused item list.
                         if (mPs3Xmb && ps3TopScreenKind() == 0 && !mPs3OptActive && !mPs3DlgActive
                             && !mGSearchActive && !mMpActive && !mPvActive && !mVidActive) { ps3XmbBumperSkip(-1); break; }
+                        // The rest is the old text menus' own: on the themes only a dialog, an option menu or
+                        // a player reaches it, and it changed the saved menu mode behind that.
+                        if (mPs3Xmb) break;
                         // Shut any open Settings sub-screen before leaving XMB
                         // so its scan thread exits instead of churning in bg.
                         if (mMenuState == MENU_WIFI) closeWifiScreen();
@@ -4907,6 +5014,7 @@ void NanoMenu::pollInput() {
                         // Pure PS3 XMB: R1 fast page-skips down through the focused item list.
                         if (mPs3Xmb && ps3TopScreenKind() == 0 && !mPs3OptActive && !mPs3DlgActive
                             && !mGSearchActive && !mMpActive && !mPvActive && !mVidActive) { ps3XmbBumperSkip(+1); break; }
+                        if (mPs3Xmb) break;   // as L1: it turned Quick Resume on or off behind a dialog or a video
                         // Quick Resume's R1 toggle, only where the platform has it
                         // (Cap::QuickResume, as its rows); elsewhere R1 does nothing here.
                         if (menurows::quickResumeSwitchShown(mRowCaps)) {

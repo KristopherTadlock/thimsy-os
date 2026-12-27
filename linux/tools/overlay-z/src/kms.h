@@ -59,11 +59,16 @@ typedef struct {
     uint32_t fb_id, crtc_id, src_x, src_y, src_w, src_h, crtc_x, crtc_y, crtc_w, crtc_h;
     uint32_t zpos, rotation, blend, alpha, type;
     int zpos_mutable;
-    uint64_t zpos_min, zpos_max;
+    uint64_t zpos_now, zpos_min, zpos_max;
     uint64_t type_value;
 } ovz_plane_props;
 
+/* FD needs the atomic cap: the kernel shows FB_ID, CRTC_ID and the rectangles to no other. 0, or -1
+ * without FB_ID or CRTC_ID. */
 int ovz_plane_props_load(int fd, uint32_t plane_id, ovz_plane_props* p);
+/* The same on K's card, also while K has no atomic cap yet: read through a descriptor of its own, so
+ * K's stays a legacy game's until ovz_kms_enable_atomic. */
+int ovz_kms_plane_props(const ovz_kms* k, uint32_t plane_id, ovz_plane_props* p);
 /* DRM_PLANE_TYPE_PRIMARY, _OVERLAY or _CURSOR; -1 if unknown. */
 int ovz_plane_type(int fd, uint32_t plane_id);
 /* The primary plane of the CRTC (universal planes cap needed); 0 if none. */
@@ -94,11 +99,12 @@ typedef struct {
     uint32_t w, h;       /* on the CRTC */
     uint32_t src_w, src_h; /* of the buffer (pixels) */
     int64_t zpos;        /* -1: leave */
-    uint64_t rotation;   /* 0: leave */
+    uint64_t rotation;   /* 0: upright */
     int blend;           /* -1 leave, 0 straight ("Coverage"), 1 premultiplied ("Pre-multiplied") */
 } ovz_plane_state;
 
-/* Adds the plane's properties to REQ. Returns 0, or -1 when a needed property is missing. */
+/* Adds the plane's properties to REQ. Returns 0, or -1 when a needed property is missing, or the
+ * plane has a blend mode property that does not offer the blend asked for. */
 int ovz_atomic_plane(drmModeAtomicReq* req, int fd, const ovz_plane_props* p, const ovz_plane_state* s,
                      uint32_t crtc_id);
 /* Adds the mode set: MODE_ID (a new blob, returned in BLOB so the caller frees it), ACTIVE and the

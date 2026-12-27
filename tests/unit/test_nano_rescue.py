@@ -25,7 +25,7 @@ NANO = units.NANO
 HEADERS = ("NanoFocus.h", "NanoCloseLabel.h", "NanoConfirm.h", "NanoOverlayPause.h", "NanoPackageMatch.h",
            "NanoRetroArchCmd.h", "NanoRescueShm.h", "NanoGpuStall.h", "NanoRescueMenu.h", "NanoRescueInput.h",
            "NanoCpuRaster.h", "NanoBitmapFont.h", "NanoRescueCore.h", "NanoRescueAsyncSurface.h",
-           "NanoRescueProcs.h")
+           "NanoRescueProcs.h", "NanoTextWrap.h")
 PROGRAMS = {
     "focus": ((), "test/unit/NanoFocus_test.cpp"),
     "closelabel": ((), "test/unit/NanoCloseLabel_test.cpp"),
@@ -36,8 +36,9 @@ PROGRAMS = {
     "rescuemenu": ((), "test/unit/NanoRescueMenu_test.cpp"),
     "rescueinput": ((), "test/unit/NanoRescueInput_test.cpp"),
     "rescueprocs": ((), "test/unit/NanoRescueProcs_test.cpp"),
-    "cpuraster": (("NanoCpuRaster.cpp",), "test/unit/NanoCpuRaster_test.cpp"),
-    "rescue_e2e": (("NanoCpuRaster.cpp", "NanoRescueCore.cpp"), "test/e2e/NanoRescue_e2e_test.cpp"),
+    "cpuraster": (("NanoCpuRaster.cpp", "NanoTextWrap.cpp"), "test/unit/NanoCpuRaster_test.cpp"),
+    "rescue_e2e": (("NanoCpuRaster.cpp", "NanoRescueCore.cpp", "NanoTextWrap.cpp"),
+                   "test/e2e/NanoRescue_e2e_test.cpp"),
 }
 RC = NANO + "/gammaos-nano.rc"
 BP = NANO + "/Android.bp"
@@ -202,7 +203,8 @@ class Programs(util.TestCase):
 
     def test_rescue_input(self):
         """Every way a pad reports the D-pad and face buttons, and the function button's hold."""
-        self.run_program("rescueinput")
+        self.expect_passed(self.run_program("rescueinput"),
+                           "RescueInput.AHeldBackIsTheFunctionHoldWhereBackDoublesAsThatButton")
 
     def test_rescue_processes(self):
         """Without system_server, nano-rescue acts on the package's own processes only: on a uid other
@@ -225,18 +227,26 @@ class Programs(util.TestCase):
                            "RescueE2E.SystemServerStuckTooKillsTheGameDirectly",
                            "RescueE2E.AnOverlayThatStaysStuckAfterTheCloseIsRestarted",
                            "RescueE2E.BlindModeStillClosesWithARightA", "RescueE2E.AHealthyOverlayIsNeverReplaced",
-                           "RescueE2E.TheSmallestPanelFitsTheMenuAndDialog")
+                           "RescueE2E.TheSmallestPanelFitsTheMenuAndDialog",
+                           "RescueE2E.RestartAndPowerOffAskAndThenGoThroughInit",
+                           "RescueE2E.AnOverlayThatNeverComesBackLeavesTheMenu",
+                           "RescueE2E.ACloseWithSystemServerStuckAndTheOverlayDownRaisesTheHome",
+                           "RescueE2E.AfterTheSettingsCloseTheOverlayCanRaiseTheHome",
+                           "RescueE2E.AHomeRaisedDuringTheSleepIsNoStallAtTheWake",
+                           "RescueE2E.ResumeOverAHomeThatCrashedWaitsForTheNewOverlay")
 
     def test_a_stuck_display_never_stops_the_recovery_controls(self):
         """SurfaceFlinger stuck inside the menu's buffer call (dequeue or post): only the render thread
         waits; input, the blind timer and Close go on (and with no buffer at all)."""
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.ADisplayStuckInABufferCallStillTakesTheClose",
                            "RescueE2E.AHealthyDisplayGetsTheMenuFromTheRenderThread",
-                           "RescueE2E.NoBufferAtAllStillGoesBlind")
+                           "RescueE2E.NoBufferAtAllStillGoesBlind",
+                           "RescueE2E.ASurfaceFlingerStuckAsTheRescueStartsStillTakesTheClose")
 
     def test_suspend_timeouts_and_refusals(self):
         """A suspend with no answer is still resumed; a refused close kills nothing."""
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.ASuspendWithNoAnswerIsStillResumed",
+                           "RescueE2E.ASuspendThatFrozeNothingIsAskedAgainWhileTheMenuIsUp",
                            "RescueE2E.ARefusedCloseKillsNothing")
 
     def test_a_display_change_is_no_stall(self):
@@ -449,7 +459,13 @@ class Wiring(util.TestCase):
         the loop that reads the controller and closes the app holds no layer of its own."""
         src = arrangement.new_file(self.patch, RESCUE)
         self.assertIn("class SfBackend : public nanorescuecore::SurfaceBackend", src)
-        self.assertIn("nanorescuecore::AsyncSurface surface(backend, backend.geometry(), [] {", src)
+        self.assertIn("nanorescuecore::AsyncSurface surface(backend, nanorescuecore::Geometry(), [&backend] {", src)
+        # The connection too, which a stuck SurfaceFlinger holds up: made on the render thread, once.
+        main = src[src.index("int main()"):]
+        self.assertEqual(main.count("backend."), 1)
+        self.assertLess(main.index("AsyncSurface surface("), main.index("backend.connect();"))
+        # SurfaceFlinger's death ends the process (its layer is gone for good), and init starts a new one.
+        self.assertIn("mClient->linkToComposerDeath(mDeath)", src)
         self.assertNotIn("public nanorescuecore::Surface {", src)
         loop = src[src.index("for (;;) {", src.index("int main()")):]
         self.assertNotIn("backend.", loop)
@@ -470,6 +486,15 @@ class Wiring(util.TestCase):
         pause = self.shipped(NANO + "/platform/firmware/GamePause.cpp")
         self.assertIn("if (nanoappctl::closeFallbackAllowed(st)) {", pause)
 
+    def test_whether_the_app_still_runs_is_the_rule_the_programs_test(self):
+        """Android's Settings run on a system uid, whose processes are never looked for: taken as gone,
+        Resume would put Nano's home over them. NanoRescueProcs.h's rule decides, not one written here."""
+        src = self.shipped(RESCUE)
+        alive = src[src.index("bool targetAlive("):]
+        alive = alive[:alive.index("\n    }\n")]
+        self.assertEqual(re.findall(r"mAlive = (.*);", alive),
+                         ["nanoprocs::countsAsRunning(mPackages.uidOf(f.pkg), !pidsOfPackage(mPackages, f.pkg).empty())"])
+
     def test_the_unit_tests_build_the_rescue_sources(self):
         bp = self.shipped(BP)
         unit = self.module(bp, "gammaos_nano_unit_tests")
@@ -477,6 +502,11 @@ class Wiring(util.TestCase):
             self.assertIn(f'"{src}"', unit)
         e2e = self.module(bp, "gammaos_nano_rescue_e2e_tests")
         self.assertIn('"test/e2e/NanoRescue_e2e_test.cpp"', e2e)
+        # NanoCpuRaster.cpp breaks its lines with NanoTextWrap.cpp: each module that builds one needs both.
+        for name in ("nano-rescue", "gammaos_nano_rescue_e2e_tests", "gammaos_nano_unit_tests"):
+            body = self.module(bp, name)
+            self.assertIn('"NanoCpuRaster.cpp"', body, name)
+            self.assertIn('"NanoTextWrap.cpp"', body, name)
 
     def test_init_starts_it_in_nano_mode(self):
         rc = self.shipped(RC)
@@ -490,6 +520,19 @@ class Wiring(util.TestCase):
         self.assertRegex(rc, r"(?m)^on property:sys\.boot_completed=1 && property:sys\.gammaos\.minimal_boot=1 && "
                              r"property:persist\.gammaos\.nano\.overlay=1\n    start nano-rescue$")
         self.assertRegex(rc, r"(?m)^    mkdir /dev/nano 0755 root graphics$")
+
+    def test_a_rescue_that_dies_with_its_menu_up_gives_the_game_its_input_back(self):
+        """Its two keys go at once, before init starts it again: drop_input unless the overlay is up, and
+        rescue_active, which keeps the function button and the overlay from raising anything."""
+        rc = self.shipped(RC)
+        died = "on property:init.svc.nano-rescue=restarting"
+        shown = died + " && property:sys.gammaos.nano.rescue_active=1"
+        # In this order: show_overlay may be unset, so no trigger can ask for an overlay that is not up.
+        at = [rc.index(shown + "\n    setprop sys.gammaos.nano.drop_input 0\n"),
+              rc.index(shown + " && property:sys.gammaos.nano.show_overlay=1\n"
+                       "    setprop sys.gammaos.nano.drop_input 1\n"),
+              rc.index(died + "\n    setprop sys.gammaos.nano.rescue_active 0\n")]
+        self.assertEqual(at, sorted(at))
 
     def test_the_overlay_writes_the_heartbeat_and_hands_raises_over(self):
         overlay = self.shipped(OVERLAY)
@@ -543,7 +586,8 @@ class Wiring(util.TestCase):
 
     def test_phone_window_manager_summons_over_any_app(self):
         """An app opened outside Nano gets the Quick Menu too (section 2.0, D13), not only app_launched."""
-        text = self.shipped(PWM)
+        from tests.unit import test_nano_app_control as appctl
+        text = appctl.added(util.thimsy_patch(text=True), PWM)   # AOSP's own file, which the patch changes
         self.assertIn("NanoAppSuspendPolicy.appHasFocus(", text)
         self.assertIn("sys.gammaos.nano.rescue_active", text)
 

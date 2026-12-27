@@ -15,6 +15,7 @@
 {"expect_order": [{"ev": "pause", "op": "pause"}, {"ev": "pause", "op": "park"}, {"ev": "pause", "op": "resume"}, {"ev": "overlay", "op": "hide", "applied": true}], "within_ms": 10000, "note": "parked, its pause let go (it comes back ungated), and the menu goes"}
 {"expect_prop": {"key": "sys.gammaos.nano.home_ack", "equals": "1"}, "within_ms": 5000}
 {"expect_no_event": {"ev": "sys", "call": "forceStop org.ppsspp.ppsspp"}}
+{"expect_no_event": {"ev": "sys", "call": "overlayLaunch quit org.ppsspp.ppsspp"}}
 {"expect_no_event": {"ev": "pause", "op": "abandon"}, "note": "never dropped as a closed app's is"}
 # 2. A game from the XMB over it.
 {"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
@@ -30,6 +31,7 @@
 {"expect_order": [{"ev": "pause", "op": "pause"}, {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}, {"ev": "sys", "call": "overlayLaunch parkOld com.retroarch.aarch64"}, {"ev": "pause", "op": "resume"}], "within_ms": 15000, "note": "the start parks it; its pause is let go after"}
 {"expect_no_event": {"ev": "sys", "call": "overlayLaunch closeForSwitch gone"}, "note": "not closed for the launch"}
 {"expect_no_event": {"ev": "sys", "call": "forceStop org.ppsspp.ppsspp"}}
+{"expect_no_event": {"ev": "sys", "call": "overlayLaunch quit org.ppsspp.ppsspp"}}
 {"expect_file": {"path": "/data/system/nano_xmb_recent.list", "contains": "#nano-recent v2\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\t"}}
 {"set_prop": {"sys.gammaos.nano.win_drawn_pkg": "com.retroarch.aarch64", "sys.thimsy.host.overlay_launch_front": "com.retroarch.aarch64"}, "note": "its first frame, and it is in front"}
 {"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show"}}, "within_ms": 15000, "note": "the menu drops onto the new game"}

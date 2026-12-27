@@ -8,7 +8,8 @@
 //
 // Before anything else it makes itself cheap to lose: its address space is capped at
 // kAddressSpaceBytes, the OOM killer is asked to take it first, and a broken pipe is an error, not a
-// signal. A damaged or hostile PDF can then cost this process, never Nano.
+// signal. A damaged PDF can then cost this process, never Nano. It is no sandbox: it runs as Nano's
+// user, with that user's files; a page that takes too long is Nano's to end (PdfLinux.h's limits).
 
 #include <errno.h>
 #include <fcntl.h>

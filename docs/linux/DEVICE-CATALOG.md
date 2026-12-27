@@ -100,8 +100,9 @@ library), OA-56.
   them together.
 - G8-2: each device's root gets the hardware pack's `usr/lib/firmware`
   (the files that passed D24).
-- The image has no uevent module loading: `S03modules` loads device.json's
-  `modules` after `S00base`.
+- The image has no uevent module loading but for USB Wi-Fi sticks, whose
+  drivers thimsy-session loads (`linux/docs/session.md`, "USB Wi-Fi
+  sticks"): `S03modules` loads device.json's `modules` after `S00base`.
 
 ## 3. What ROCKNIX does (tag 20261101)
 
@@ -767,7 +768,12 @@ one that does not fit.
   `firmware.json`'s `patch_files_not_installed` and the import's report. So
   ROCKNIX's two Broadcom `.txt` files are left out, as ROCKNIX's images
   leave them out. A patch that changes an existing binary, deletes or
-  renames a file, or removes a WHENCE entry stops the import.
+  renames a file, or removes a WHENCE entry or licence line stops the import;
+  so does a patch in any other folder `scripts/unpack` applies.
+- **Links.** A WHENCE link whose target is not in the lists is a copy of that
+  target, with ROCKNIX's overlay's bytes when the overlay replaces the target.
+  A chosen link that leads to no file, and a symbolic link among ROCKNIX's own
+  files, stop the import.
 - **Licences recorded, never enforced.** `apply_policy` becomes
   `record_licence`: no `decision`, `reason` or `fetch_candidate` fields;
   `licence` and `licence_note` instead. `firmware.json` gets `"format": 2`
@@ -912,8 +918,8 @@ sector dumps, with and without firmware, at 1, 64 and 96 MiB; info-fat.md
 10), is the contract: `card_image.py`'s tests (`FwpackFixtureTest`) and the
 engine's `fatpack` tests must both reproduce it byte for byte. The installer
 keeps a copy under its engine's test data with the same sha256s, and a test
-on each side checks it; the installer's copy and test are the installer
-lane's, not written yet.
+on each side checks it; the installer's copy and test are on its branch
+`step/linux-cfw`.
 
 Why this place, against the alternatives:
 
@@ -967,7 +973,8 @@ Rules this adds:
 `deferred/D62fwcheck` (new, after D60): once per pack (keyed by
 `firmware.json`'s release and `manifest_version`), `sha256sum` every file
 against `firmware.json` and write the result to
-`/storage/.config/thimsy/firmware-check` (`ok`, or the files that differ).
+`/storage/.config/thimsy/firmware-check` (`ok`, or the files that differ; `differs firmware.json` for a list that is
+cut short or names no file).
 Nano shows it later (C++, later). It never changes the card.
 
 Kernel options added to `kernel-critical.conf`'s `[all]` section, so the

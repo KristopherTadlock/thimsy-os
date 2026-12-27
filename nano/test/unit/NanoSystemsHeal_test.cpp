@@ -26,16 +26,20 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <fstream>
 #include <functional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "NanoEsdeSystemName.h"
 #include "NanoJson.h"
 #include "nano_test_fs.h"
+#include "nano_test_util.h"
 
 using namespace android::nanosys;
 
@@ -273,6 +277,12 @@ TEST(NanoSystemsHeal, NumberedCatalogSystemMatchesByItsFolder) {
     EXPECT_EQ(std::count(ids.begin(), ids.end(), "colecovision"), 0);
 }
 
+// A handheld card's short folder name: only ES-DE's names say that FC is the NES.
+TEST(NanoSystemsHeal, AShortFolderNameIsItsConsole) {
+    EXPECT_TRUE(sameSystem(catalogMade("fc", "FC", "FC"), core("nes", "mesen_libretro_android.so")));
+    EXPECT_FALSE(sameSystem(catalogMade("fc", "FC", "FC"), core("snes", "snes9x_libretro_android.so")));
+}
+
 TEST(NanoSystemsHeal, OverlappingFoldersAreOneSystem) {
     SysCore a = core("mine", "fceumm_libretro_android.so", false);
     a.folders = {"/storage/1234-ABCD/Games/Retro"};
@@ -309,6 +319,11 @@ TEST(NanoSystemsHeal, AliasesKeepTheGivenFolderFirst) {
     ASSERT_FALSE(a.empty());
     EXPECT_EQ(a.front(), "N3DS");
     EXPECT_NE(std::find(a.begin(), a.end(), "3ds"), a.end());
+}
+
+TEST(NanoSystemsHeal, SystemFoldersAreWholeNamesOfAGroup) {
+    for (const char* f : {"gbc", "MegaDrive", "n3ds", "wii", "microvsn", "neogeo"}) EXPECT_TRUE(isSystemFolder(f)) << f;
+    for (const char* f : {"", "Hacks", "ROMs", "gb,gameboy", "mega", "drive", "eogeo"}) EXPECT_FALSE(isSystemFolder(f)) << f;
 }
 
 namespace {
@@ -416,6 +431,93 @@ TEST(NanoSystemsHeal, PlayerLabel) {
     EXPECT_EQ(playerLabel("RetroArch 64 - mgba"), "mgba (RetroArch)");
     EXPECT_EQ(playerLabel("com.explusalpha.SwanEmu"), "com.explusalpha.SwanEmu");
     EXPECT_EQ(playerLabel("Retroarch 64 - Beetle Cygne"), "Beetle Cygne (RetroArch)");
+}
+
+// The file types a system lists with a catalog player: the player's, less those its platform leaves out.
+TEST(NanoSystemsHeal, CatalogExtsLeaveOutThePlatforms) {
+    const std::string any = R"(^(?!(?:\._|\.).*).*$)";   // every file that is not hidden
+    // DuckStation opens a .bin, but PlayStation's list leaves the tracks beside a .cue out.
+    EXPECT_EQ(catalogExts("^(.*).(?:bin|chd|cue|psexe)$", R"(^(?!(?:\._|\.).*).*(?<!bin)$)"), ".chd,.cue,.psexe");
+    EXPECT_EQ(catalogExts("^(.*).(?:lst|chd|zip|bin)$", R"(^(?!(?:\._|\.).*).*(?<!bin|chd)$)"), ".lst,.zip");
+    // Never a system that lists nothing.
+    EXPECT_EQ(catalogExts("^(.*).(?:bin)$", R"(^(?!(?:\._|\.).*).*(?<!bin)$)"), ".bin");
+    // A platform that leaves none out: a Mega Drive .bin is a game.
+    EXPECT_EQ(catalogExts("^(.*).(?:md|bin)$", any), ".md,.bin");
+    // A name with a regex in it is no file type; an empty one, or no list, gives none.
+    EXPECT_EQ(catalogExts(R"(^(.*).(?:gb|z\.ip||gbc)$)", any), ".gb,.gbc");
+    EXPECT_EQ(catalogExts("^(.*)$", any), "");
+    EXPECT_EQ(catalogExts("^(.*).(?:gb", any), "");
+    EXPECT_EQ(catalogExts("", ""), "");
+}
+
+namespace {
+
+SeededLaunch coreLaunch(const std::string& so) {
+    SeededLaunch l;
+    l.coreSo = so;
+    return l;
+}
+
+SeededLaunch appLaunch(const std::string& package, const std::string& intent) {
+    SeededLaunch l;
+    l.libretro = false;
+    l.packageName = l.launchPkg = package;
+    l.launchIntent = intent;
+    return l;
+}
+
+}  // namespace
+
+// A system's extra arguments stay when its emulator is picked again, and go with another one.
+TEST(NanoSystemsHeal, SameEmulatorIsTheSameCoreOrApp) {
+    const SeededLaunch duck = appLaunch("com.github.stenzek.duckstation", "-e bootPath {file.uri}");
+    EXPECT_TRUE(sameEmulator(duck, appLaunch("com.github.stenzek.duckstation", "-e bootPath {file.path}")));
+    EXPECT_FALSE(sameEmulator(duck, appLaunch("com.epsxe.ePSXe", "-e bootPath {file.uri}")));
+    EXPECT_TRUE(sameEmulator(coreLaunch("a.so"), coreLaunch("a.so")));
+    EXPECT_FALSE(sameEmulator(coreLaunch("a.so"), coreLaunch("b.so")));
+    EXPECT_FALSE(sameEmulator(coreLaunch(""), appLaunch("", "")));
+}
+
+// Recently Played after the system's emulator was changed: the new one, an app or a core.
+TEST(NanoSystemsHeal, ARecentGameStartsWithItsSystemsEmulatorAsItIsNow) {
+    const SeededLaunch played = coreLaunch("snes9x.so");
+    const SeededLaunch core = coreLaunch("bsnes.so"), app = appLaunch("com.explusalpha.Snes9xPlus", "-d {file.uri}");
+    EXPECT_EQ(recentLaunch(played, &core, nullptr).coreSo, "bsnes.so");
+    EXPECT_EQ(recentLaunch(played, &app, nullptr).launchPkg, "com.explusalpha.Snes9xPlus");
+    EXPECT_EQ(recentLaunch(played, &app, nullptr).launchIntent, "-d {file.uri}");
+    EXPECT_EQ(recentLaunch(app, &core, nullptr).coreSo, "bsnes.so");
+    EXPECT_EQ(recentLaunch(app, &core, nullptr).launchPkg, "");
+}
+
+// A game with an emulator of its own keeps it, whatever its system's is now.
+TEST(NanoSystemsHeal, ARecentGameKeepsItsOwnEmulator) {
+    const SeededLaunch played = coreLaunch("snes9x.so"), system = coreLaunch("bsnes.so"), own = coreLaunch("mesen-s.so");
+    EXPECT_EQ(recentLaunch(played, &system, &own).coreSo, "mesen-s.so");
+    EXPECT_EQ(recentLaunch(played, nullptr, &own).coreSo, "mesen-s.so");
+}
+
+// A game whose system is gone, or has no emulator on this device, starts with what it was played with.
+TEST(NanoSystemsHeal, ARecentGameWithoutItsSystemStartsAsItWasPlayed) {
+    const SeededLaunch played = coreLaunch("snes9x.so"), none = coreLaunch("");
+    EXPECT_EQ(recentLaunch(played, nullptr, nullptr).coreSo, "snes9x.so");
+    EXPECT_EQ(recentLaunch(played, &none, nullptr).coreSo, "snes9x.so");
+}
+
+// One row of the picker is Active, also where the catalog starts one app in two ways.
+TEST(NanoSystemsHeal, ActiveRowIsTheOneThatWasPicked) {
+    const std::string duck = "com.github.stenzek.duckstation";
+    const std::vector<SeededLaunch> rows = {coreLaunch("mednafen_psx_hw.so"), coreLaunch("swanstation.so"),
+                                            appLaunch(duck, "-e bootPath {file.uri}"),
+                                            appLaunch(duck, "-e bootPath {file.path}")};
+    EXPECT_EQ(activeRow(rows, rows[2]), 2);
+    EXPECT_EQ(activeRow(rows, rows[3]), 3);
+    EXPECT_EQ(activeRow(rows, appLaunch(duck, "typed by hand")), 2);
+    // A core has no intent; one left from an app before it does not count.
+    SeededLaunch swan = coreLaunch("swanstation.so");
+    swan.launchIntent = "-e bootPath {file.uri}";
+    EXPECT_EQ(activeRow(rows, swan), 1);
+    EXPECT_EQ(activeRow(rows, appLaunch("com.epsxe.ePSXe", "")), -1);
+    EXPECT_EQ(activeRow(rows, coreLaunch("")), -1);   // a system with no emulator here
 }
 
 // Neo Geo CD discs need a CD core: a neogeocd folder is not FBNeo's Neo Geo system.
@@ -561,6 +663,73 @@ TEST(NanoSystemsSplitHeal, FolderHasRom) {
     EXPECT_TRUE(folderHasRom(t / "deep", ".cue"));
     EXPECT_TRUE(folderHasRom(t / "zipped", ".gb"));
     EXPECT_FALSE(folderHasRom(t / "missing", ".bs"));
+}
+
+// Only the first 12 subfolders were looked in, in the file system's order.
+TEST(NanoSystemsSplitHeal, FolderHasRomLooksInEverySubfolder) {
+    nanotest::TempDir t("splitheal");
+    for (int i = 10; i < 50; i++) {
+        const std::string dir = t / ("psx/Game " + std::to_string(i));
+        mkdirs(dir);
+        touch(dir + "/readme.txt");
+    }
+    EXPECT_FALSE(folderHasRom(t / "psx", ".cue"));
+    // In each in turn: which 12 come first is the file system's choice.
+    for (int i = 10; i < 50; i++) {
+        const std::string game = t / ("psx/Game " + std::to_string(i) + "/Game.cue");
+        touch(game);
+        EXPECT_TRUE(folderHasRom(t / "psx", ".cue")) << game;
+        unlink(game.c_str());
+    }
+}
+
+// Disc games sorted by region or letter, each in a folder of its own.
+TEST(NanoSystemsSplitHeal, FolderHasRomTwoFoldersDown) {
+    nanotest::TempDir t("splitheal");
+    mkdirs(t / "psx/Europe");
+    mkdirs(t / "psx/USA/Game");
+    touch(t / "psx/USA/Game/Game.cue");
+    EXPECT_TRUE(folderHasRom(t / "psx", ".cue"));
+    mkdirs(t / "saturn/USA/Game/Extras");
+    touch(t / "saturn/USA/Game/Extras/Demo.cue");
+    EXPECT_FALSE(folderHasRom(t / "saturn", ".cue"));
+}
+
+// A Linux handheld's ports: scripts, each port's files in a folder beside its script. Two folders down only
+// the platform's own types count, or the port's data would make a Ports system.
+TEST(NanoSystemsSplitHeal, FolderHasRomTakesNoGamesDataForGames) {
+    nanotest::TempDir t("splitheal");
+    mkdirs(t / "ports/port/data");
+    touch(t / "ports/Port.sh");
+    touch(t / "ports/port/data/x.bin");
+    touch(t / "ports/port/data/x.zip");
+    EXPECT_FALSE(folderHasRom(t / "ports", ".port", autoAddExts(".port")));
+    touch(t / "ports/port/data/x.port");
+    EXPECT_TRUE(folderHasRom(t / "ports", ".port", autoAddExts(".port")));
+    // An archive two folders down is a game where the platform's games come in archives.
+    mkdirs(t / "nes/USA/A");
+    touch(t / "nes/USA/A/Game.zip");
+    EXPECT_TRUE(folderHasRom(t / "nes", ".nes,.zip", autoAddExts(".nes,.zip")));
+    // One folder down both count, as before.
+    mkdirs(t / "gb/USA");
+    touch(t / "gb/USA/Game.zip");
+    EXPECT_TRUE(folderHasRom(t / "gb", ".gb", autoAddExts(".gb")));
+    mkdirs(t / "saturn/Game");
+    touch(t / "saturn/Game/Game.bin");
+    EXPECT_TRUE(folderHasRom(t / "saturn", ".cue", autoAddExts(".cue")));
+}
+
+// What the ROM scan would not list makes no system.
+TEST(NanoSystemsSplitHeal, FolderHasRomCountsWhatTheScanLists) {
+    nanotest::TempDir t("splitheal");
+    mkdirs(t / "psx/Game.cue");             // a folder named like a game
+    touch(t / "psx/Game.cue/readme.txt");
+    mkdirs(t / "psx/.hidden");
+    touch(t / "psx/.hidden/Game.cue");
+    touch(t / "real.cue");
+    ASSERT_EQ(symlink((t / "real.cue").c_str(), (t / "psx/Link.cue").c_str()), 0);
+    ASSERT_EQ(symlink(t.path().c_str(), (t / "psx/Loop").c_str()), 0);
+    EXPECT_FALSE(folderHasRom(t / "psx", ".cue"));
 }
 
 TEST(NanoSystemsSplitHeal, FindsSplitOffFoldersWithGames) {
@@ -1139,6 +1308,193 @@ TEST(ImageDefaultPlayer, ThePlatformsDefaultAmongItsPlayers) {
     EXPECT_EQ(imageDefaultPlayer({{"x", {"", "a", ""}}}, "x", {core("a")}), -1);
 }
 
+// ---- the folders the auto-add takes for systems ----
+
+// ROMs/wiiu holding only .wua files was passed over as empty: the common types have none of Wii U's.
+TEST(NanoSystemsAutoAdd, AFolderWithOnlyItsOwnPlatformsTypesIsFound) {
+    nanotest::TempDir t("autoadd");
+    mkdirs(t / "wiiu");
+    touch(t / "wiiu/Game.WUA");
+    mkdirs(t / "psx/Game");
+    touch(t / "psx/Game/Game.bin");
+    mkdirs(t / "n3ds");
+    touch(t / "n3ds/systeminfo.txt");
+    EXPECT_TRUE(folderHasRom(t / "wiiu", autoAddExts(".iso,.wua,.wux")));
+    EXPECT_FALSE(folderHasRom(t / "wiiu", autoAddExts("")));
+    // The common types still count beside the platform's.
+    EXPECT_TRUE(folderHasRom(t / "psx", autoAddExts(".chd,.cue")));
+    // ES-DE's note in a folder it made is no game.
+    EXPECT_FALSE(folderHasRom(t / "n3ds", autoAddExts(".3ds,.cci")));
+}
+
+TEST(NanoSystemsAutoAdd, MergeExtsKeepsEachTypeOnce) {
+    EXPECT_EQ(mergeExts(".gb,.gbc", ".gbc,.sgb,.gb"), ".gb,.gbc,.sgb");
+    EXPECT_EQ(mergeExts("", ".bs,.bs"), ".bs");
+    EXPECT_EQ(mergeExts(".gbc", ".gb"), ".gbc,.gb");   // no part of another
+    EXPECT_EQ(mergeExts(".gb", ""), ".gb");
+    EXPECT_EQ(mergeExts("", ""), "");
+}
+
+// The folder's own platform before one that comes earlier with its alias.
+TEST(NanoSystemsAutoAdd, AFoldersOwnPlatformComesBeforeItsAliases) {
+    const std::vector<std::string> ids = {"arcade", "mame"};
+    EXPECT_EQ(platformForFolder("MAME", ids), 1);
+    EXPECT_EQ(platformForFolder("mame2003", ids), 0);
+    EXPECT_EQ(platformForFolder("bios", ids), -1);
+}
+
+// The names of handheld cards and of ES-DE's variants that no alias group has.
+TEST(NanoSystemsAutoAdd, ShortAndVariantFolderNamesAreTheirConsoles) {
+    const std::vector<std::string> ids = {"amiga", "amigacd32", "cps1", "cps2", "cps3", "fbneo", "fds", "gc", "mame",
+                                          "master", "nes", "ps2", "ps3", "psp", "psx", "sg-1000", "snes"};
+    auto platform = [&](const char* folder) {
+        const int i = autoAddPlatform(folder, ids);
+        return i < 0 ? std::string() : ids[i];
+    };
+    for (const auto& [folder, want] : std::vector<std::pair<const char*, const char*>>{
+             {"PS", "psx"}, {"ps", "psx"}, {"FC", "nes"}, {"SFC", "snes"}, {"amiga600", "amiga"},
+             {"Amiga1200", "amiga"}, {"mark3", "master"}, {"cps", "mame"}})
+        EXPECT_EQ(platform(folder), want) << folder;
+    // A name that is another system's stays that one's.
+    for (const char* own : {"ps2", "ps3", "psp", "cps1", "cps2", "cps3", "fds", "gc", "amigacd32", "fbneo", "sg-1000"})
+        EXPECT_EQ(platform(own), own);
+    EXPECT_EQ(platform("media"), "");
+    EXPECT_EQ(platform(""), "");
+    // A platform the catalog calls by the name itself comes first; one it has not is not made up.
+    EXPECT_EQ(autoAddPlatform("PS", {"psx", "ps"}), 1);
+    EXPECT_EQ(autoAddPlatform("PS", {"nes"}), -1);
+    // A system does not begin to scan these folders by itself.
+    for (const auto& a : romFolderAliases("psx")) EXPECT_NE(a, "ps");
+    for (const auto& a : romFolderAliases("nes")) EXPECT_NE(a, "fc");
+}
+
+// A system the player made for such a folder keeps it: its games are not listed under PlayStation too.
+TEST(NanoSystemsAutoAdd, APlayersSystemKeepsItsFolder) {
+    SysCore psx = core("psx", "mednafen_psx_hw_libretro_android.so");
+    SysCore mine = core("my_playstation", "pcsx_rearmed_libretro_android.so", false);
+    mine.folders = {"/mnt/media_rw/1234-ABCD/Roms/PS/"};
+    EXPECT_EQ(systemOfFolder({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // cards ignore case
+    EXPECT_EQ(systemOfFolder({psx, mine}, "/data/media/0/ROMs/PS"), -1);            // another PS folder
+    EXPECT_EQ(systemOfFolder({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS/Disc 1"), -1);
+    const SysCore named = catalogMade("ps", "PS", "PS");   // by its name, with no folder chosen
+    EXPECT_EQ(systemOfFolder({psx, named}, "/data/media/0/ROMs/PS"), 1);
+    EXPECT_EQ(systemOfFolder({named, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // the chosen one first
+    EXPECT_EQ(systemOfFolder({psx}, "/"), -1);
+}
+
+// The picker's order among cores and among apps is by name, and the first that runs is taken from it.
+TEST(NanoSystemsHeal, PlayerChoicesAreByNameWithinCoresAndApps) {
+    auto player = [](const char* name, const char* so, const char* package) {
+        Player p;
+        p.name = name;
+        p.libretro = *so != 0;
+        p.coreSo = so;
+        p.package = package;
+        return p;
+    };
+    const std::vector<Player> players = {player("Zed", "", "org.zed"), player("RetroArch 64 - zeta", "zeta.so", ""),
+                                         player("Retroarch 64 - Alpha", "alpha.so", ""), player("an app", "", "org.an")};
+    bool noneReady = true;
+    EXPECT_EQ(playerChoices(players, [](const Player&) { return true; }, &noneReady), (std::vector<size_t>{2, 1, 3, 0}));
+    const auto all = [](const std::string&) { return true; };
+    EXPECT_EQ(firstPlayerThatRuns(players, all, all), 2);
+}
+
+// ---- the systems the build really ships ----
+
+namespace {
+
+struct Shipped {
+    SysCore system;
+    std::string platform;   // its player's platform in the emulator catalog, "" for a launch written out
+};
+
+// mods/nano-systems.txt: "<folder>  name=...  player=<platform>.ra64.<core>", or player=<platform>.<app>, or package=<app>.
+std::vector<Shipped> shippedSystems(const std::string& repo) {
+    std::vector<Shipped> out;
+    std::ifstream f(repo + "/mods/nano-systems.txt");
+    for (std::string line; std::getline(f, line);) {
+        const std::string folder = line.substr(0, line.find(' '));
+        if (folder.empty() || folder[0] == '#') continue;
+        Shipped s;
+        s.system = app(folder.c_str());
+        const size_t at = line.find("  player=");
+        if (at != std::string::npos) {
+            std::string player = line.substr(at + 9);
+            player = player.substr(0, player.find_first_of(" \r"));
+            const size_t dot = player.find('.');
+            s.platform = player.substr(0, dot);
+            if (dot != std::string::npos && player.compare(dot, 6, ".ra64.") == 0)
+                s.system = core(folder.c_str(), (player.substr(dot + 6) + "_libretro_android.so").c_str());
+        }
+        out.push_back(s);
+    }
+    return out;
+}
+
+// mods/retroarch-cores.txt: "<core>  # ..." or "D - <core>  # ...".
+std::set<std::string> shippedCores(const std::string& repo) {
+    std::set<std::string> out;
+    std::ifstream f(repo + "/mods/retroarch-cores.txt");
+    for (std::string line; std::getline(f, line);) {
+        std::istringstream words(line.substr(0, line.find('#')));
+        std::string word;
+        while (words >> word)
+            if (word != "D" && word != "-") out.insert(word + "_libretro_android.so");
+    }
+    return out;
+}
+
+}  // namespace
+
+// The repair with the lists the image is made from: every system of Nano's own table ends on a core
+// that is there, and exactly the build's other systems come back.
+TEST(NanoSystemsShipped, NanosOwnTableIsRepairedToTheImages) {
+    const std::string repo = nanotest::buildRepo("mods/nano-systems.txt");
+    if (repo.empty()) GTEST_SKIP() << "the build repo's mods/nano-systems.txt is not reachable (THIMSY_DIR)";
+    std::vector<SysCore> bundled;
+    for (const auto& s : shippedSystems(repo)) bundled.push_back(s.system);
+    const std::set<std::string> cores = shippedCores(repo);
+    ASSERT_FALSE(bundled.empty());
+    ASSERT_FALSE(cores.empty());
+    auto systems = nanoSeed();
+    const auto installed = [&cores](const std::string& so) { return cores.count(so) > 0; };
+    for (const auto& r : staleCoreRepairs(systems, bundled, kNanoCores, installed)) systems[r.index].coreSo = r.coreSo;
+    std::set<std::string> had;
+    for (const auto& s : systems) {
+        had.insert(s.id);
+        if (s.libretro) {
+            EXPECT_TRUE(cores.count(s.coreSo)) << s.id << " " << s.coreSo;
+        }
+    }
+    std::vector<std::string> others, back;
+    for (const auto& b : bundled)
+        if (!had.count(b.id)) others.push_back(b.id);
+    for (size_t i : missingBundledSystems(systems, bundled)) back.push_back(bundled[i].id);
+    EXPECT_EQ(back, others);
+}
+
+// Arcade's Emulator screen searched for "ARC", which every RetroArch core's name has: its folder was not
+// known for the catalog's MAME platform. Each system's folder names the platform its player is from, for
+// the picker and the image defaults (emuCatalogPlatformOf) and for the auto-add (platformForFolder).
+TEST(NanoSystemsShipped, EachIsItsPlayersPlatform) {
+    const std::string repo = nanotest::buildRepo("mods/nano-systems.txt");
+    if (repo.empty()) GTEST_SKIP() << "the build repo's mods/nano-systems.txt is not reachable (THIMSY_DIR)";
+    const auto shipped = shippedSystems(repo);
+    std::vector<std::string> platforms;
+    for (const auto& s : shipped)
+        if (!s.platform.empty()) platforms.push_back(s.platform);
+    ASSERT_FALSE(platforms.empty());
+    for (const auto& s : shipped) {
+        if (s.platform.empty()) continue;
+        SCOPED_TRACE(s.system.id + " played as " + s.platform);
+        EXPECT_TRUE(android::esdesys::emuCatalogPlatformOf(s.system.id, s.platform));
+        const int i = platformForFolder(s.system.id, platforms);
+        ASSERT_GE(i, 0);
+        EXPECT_EQ(platforms[i], s.platform);
+    }
+}
+
 // The emulator of a system Nano adds by itself (PARITY.md PA-313), one rule on Android and Linux.
 
 namespace {
@@ -1228,7 +1584,7 @@ TEST(AutoAddPlayer, TheCatalogsNameIsNotTheFolders) {
     // esdesys::emuCatalogAlias's pair.
     EXPECT_EQ(autoAddPlayer(d, "tg16", {autoAddCore("mednafen_pce_libretro_android.so"),
                                         autoAddCore("mednafen_pce_fast_libretro_android.so")}), 1);
-    // The folder "arcade" is the catalog's "mame", which only the folders' alias groups know.
+    // The folder "arcade" is the catalog's "mame", by emuCatalogAlias and by the folders' alias groups.
     const std::vector<Player> mame = {autoAddCore("mame2003_plus_libretro_android.so"),
                                       autoAddCore("mamearcade_libretro_android.so")};
     EXPECT_EQ(autoAddPlayer(d, "mame", mame), 1);

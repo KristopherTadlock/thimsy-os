@@ -152,6 +152,8 @@ struct GamepadState {
     bool l2Key = false, r2Key = false;
     // With gammapad stopped, the platform's hotkeys still take L2 and R2 from a pad whose triggers are
     // axes only (nanoseam::axisTriggerHotkeys: Linux's padd does, Android has nothing that would).
+    // That is also the platform where padd stands in front of every pad with no gammapad running: games
+    // get its buttons after ABXY Swap and Button Remap, and its hotkeys go by position after the swap.
     bool axisHotkeys = false;
 };
 
@@ -386,20 +388,24 @@ struct Context {
     bool browserNoBookmarks = false;
 };
 Context resolveContext(const ContextInputs& in, const Catalog& cat);
-// Whether two ROM paths name the same file as RetroArch and Nano write them: /sdcard and
-// /storage/self/primary are /storage/emulated/0, and an archive member ("x.zip#a.bin") is its archive.
+// Whether two ROM paths name the same file as RetroArch and Nano write them: /sdcard, /storage/self/primary
+// and the lists' /data/media/0 are /storage/emulated/0, a card's /mnt/media_rw/X is /storage/X, and an
+// archive member ("x.zip#a.bin") is its archive.
 bool sameRomPath(const std::string& a, const std::string& b);
 // Whether the Quick Menu over what has focus gets its "Button Map" row (wiibmap53): a game (Nano's
 // launch with its package in front), an emulator's app (a profile names its package),
-// or a browser the map covers. Not over other apps, where the map only says "Nothing to map here".
+// or a browser the map covers (browserPkgs and defaultBrowserPkgs as in ContextInputs). Not over other
+// apps, where the map only says "Nothing to map here".
 bool quickMenuMapRow(bool focusIsGame, const std::string& fgPkg, const std::vector<ProfileRef>& profiles,
-                     const std::string& browserPkgs);
+                     const std::string& browserPkgs, const std::string& defaultBrowserPkgs = std::string());
 // A system id as the catalogue knows it: itself, else the first of its ROM-folder aliases it has
 // (systems made from the emulator catalogue are named by its platform, "ws", or by their folder,
 // "gamecube"). "" when it knows none.
 std::string knownSystem(const Catalog& cat, const std::string& systemId);
 // The core's own id for a system (one of cm.systems, by the same aliases); "" when it plays none.
 std::string coreSystem(const CoreMap& cm, const std::string& systemId);
+// The nearest folder above the file at path that is(name) takes, its name in lowercase; "" for none.
+std::string nearestFolder(const std::string& path, const std::function<bool(const std::string&)>& is);
 std::string coreFromSo(const std::string& soPath);   // ".../snes9x_libretro_android.so" -> "snes9x"
 bool packageMatches(const std::string& entry, const std::string& pkg);   // gammapad's rule (NanoPackageMatch.h)
 bool isBrowserPackage(const std::string& list, const std::string& pkg,
@@ -489,7 +495,9 @@ struct ReaderPaths {
     // folder). Set, it wins over retroarch.cfg's joypad_autoconfig_dir: the platform's launches pass
     // it in an append config (Linux: padd's /run/thimsy/input/autoconfig, CU-BMAP-2).
     std::string raAutoconfigDir;
-    std::string raJoypadDriver;   // input_joypad_driver when retroarch.cfg leaves it out ("": "android")
+    // The joypad driver the platform's launches set ("": retroarch.cfg's input_joypad_driver, else
+    // "android"). Set, it wins over retroarch.cfg's, as raAutoconfigDir does.
+    std::string raJoypadDriver;
     std::string raCoreDir;        // the cores the launches load ("": Android's app folder)
     std::string raCoreSuffix;     // a core's file name after its name ("": "_libretro_android.so")
     std::string raSavesDir;       // savefile_directory "default" ("": Android's RetroArch/saves)
@@ -596,8 +604,8 @@ std::vector<PadSpec> loadPadSpecsFrom(const std::string& dataDir);   // <dataDir
 GamepadState gamepadStateFrom(const std::function<std::string(const std::string&)>& prop);
 // The pad that sent an event: the built-in pad by its own codes (gammapad grabs it while running),
 // gammapad's virtual device as the built-in pad through gammapad (swap, remap_btn, Generic.kl), any
-// other pad by the Linux convention and its own labels. An unknown device (no bmap_dev) is the
-// built-in pad as apps see it now.
+// other pad by the Linux convention and its own labels, one with a name and no id (0000:0000) too. An
+// unknown device (no bmap_dev: no id and no name) is the built-in pad as apps see it now.
 // The chords (Button Map, Switch Screen) take their wanted code from this model, not
 // from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
 // pad's codes, whichever of the slot's members pressed.
@@ -653,7 +661,9 @@ int buttonMapEvdev(const std::string& setting, const PadModel& m);
 // Setting rows[row] to value: the rows that held the same button and the value each takes now, the
 // changed row's old button in that row's own words (a FACE_* becomes the keycode it sends, a face
 // keycode its FACE_*). A button the Button Map row can't take (a D-pad direction) leaves it the first
-// face button no hotkey holds.
+// face button no hotkey holds. Two rows on one button (a hotkey on the right button, then ABXY Swap
+// switched on: it is the bottom one now, the Button Map's) never both move to the same button: the
+// hotkey takes the old one and the Button Map row a free face button.
 struct ButtonRow { std::string value; bool buttonMap = false; };
 std::vector<std::pair<int, std::string>> takeButton(const std::vector<ButtonRow>& rows, int row,
                                                     const std::string& value, const PadModel& m);
@@ -703,6 +713,10 @@ constexpr const char* kContentHistoryPath =
 // "D-pad / Left stick" part by part. Text no key matches is returned as it is.
 using Translator = std::function<const char*(const char*)>;
 std::string translate(const std::string& english, const Translator& tr);
+// Only the direction of a control's English name, as the language says it in the whole name: "Up" for
+// "Right D-pad Up" (a chip that stands at the D-pad's arrow). From the English name, as a translation need
+// not have a space before the direction. "" for a name with none.
+std::string directionWord(const std::string& english, const Translator& tr);
 
 // Every English string this module and NanoButtonMapArt can show, for the translation pass.
 const std::vector<const char*>& uiStrings();

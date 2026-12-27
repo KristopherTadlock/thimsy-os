@@ -196,6 +196,13 @@ Bytes vorbisEmptyComment() {
     return Bytes{0x03, 'v', 'o', 'r', 'b', 'i', 's', 0, 0, 0, 0, 0, 0, 0, 0, 0x01};
 }
 
+size_t vorbisPacketSize(const uint8_t* data, size_t size) {
+    if (size <= 4) return size;
+    for (size_t i = size - 4; i < size; i++)
+        if (data[i] != 0xFF) return size;
+    return size - 4;
+}
+
 Bytes flacCsd(const uint8_t* streaminfo, size_t size) {
     Bytes out;
     if (!streaminfo || size != 34) return out;

@@ -7,6 +7,7 @@
 #define THIMSY_SHADERC_TEST_UTIL_H
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,7 @@ struct Run {
     thimsy::shaderc::Fail fail = thimsy::shaderc::Fail::Parse;
     std::string error;
     std::vector<std::string> warnings;
+    std::set<std::string> missing;  // Reader::missing()
     thimsy::shaderc::FrontResult front;
 };
 
@@ -79,6 +81,7 @@ inline Run runFront(const Files& files, const std::string& preset, const std::st
         r.error = e.what();
     }
     r.warnings = diag.warnings;
+    r.missing = reader.missing();
     return r;
 }
 

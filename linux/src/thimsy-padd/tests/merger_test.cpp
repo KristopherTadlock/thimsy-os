@@ -608,6 +608,21 @@ TEST(MergeRoom, RoutesByEachFamilysPositions) {
               (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
 }
 
+// A HORIPAD S numbers its left button first, so its codes from 308 on are gamepad.rst's for other places,
+// and its Capture button (317, gamepad.rst's left stick click) has no place: it presses nothing.
+TEST(MergeRoom, ADirectInputPadsCaptureButtonIsNoStickClick) {
+    Merger room(spec(), caps(), true);
+    SourceCaps hori;
+    for (uint16_t k = 304; k <= 317; ++k) hori.keys.insert(k);
+    const MergedRoutes r = mergedRoutes(hori, room.layout(), 4, android::bmap::PadCodes::DirectInput);
+    std::map<uint16_t, Target> to(r.buttons.begin(), r.buttons.end());
+    EXPECT_EQ(to[304], (Target{TargetKind::PadKey, BTN_WEST}));
+    EXPECT_EQ(to[307], (Target{TargetKind::PadKey, BTN_NORTH}));
+    EXPECT_EQ(to[308], (Target{TargetKind::PadKey, BTN_TL}));
+    EXPECT_EQ(to[314], (Target{TargetKind::PadKey, BTN_THUMBL}));
+    EXPECT_EQ(to.count(317), 0u);
+}
+
 // A pad merged in with a button held (merge turned on, or a reassignment, made with that pad's
 // buttons): the button is no press on Thimsy Gamepad, to the game or to the hotkey layer, until it
 // is let go and pressed again. Its stick goes on where it is.
@@ -712,6 +727,24 @@ TEST_F(MergerTest, AKeptTriggerKeyHoldsTheAxisAtRest) {
     // Not kept: the same pull is the game's.
     keepIt = false;
     EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 1100}}), (Strings{"pad ABS_Z 255", "pad SYN_REPORT 0"}));
+}
+
+// A trigger held as its source goes is no release of L2 to the hook: it is reported with the keys gone.
+TEST_F(MergerTest, ATriggerHeldAsItsSourceGoesIsNotLetGo) {
+    std::vector<KeyEdge> seen;
+    m->setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    feed(*m, kSticks, {{EV_ABS, ABS_Z, 1100}});
+    ASSERT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL2, true}}));
+    seen.clear();
+    std::vector<OutEvent> out;
+    std::set<uint16_t> gone;
+    m->dropSource(kSticks, &out, &gone);
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(gone, (std::set<uint16_t>{BTN_TL2}));
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_Z 0", "pad SYN_REPORT 0"}));  // the game has it at rest
 }
 
 // The ARC-like layout has no trigger axes: the gate has no sides and nothing changes (a
@@ -898,4 +931,76 @@ TEST(MergeRoom, AJoysticksButtonsAreInTheCommonOrder) {
     // A gamepad that has some of them besides its own buttons is read by its own.
     joy.keys.insert(BTN_SOUTH);
     EXPECT_EQ(mergedRoutes(joy, room.layout(), 4).buttons.size(), 1u);
+}
+
+// ---- Keep Running: a parked game coming back ----
+
+// The Router's tests hold one button of the device's own across a resume; here an external pad's analog R2
+// (a key on this layout) and its stick too. Every key is let go and the stick comes back where it is, so the
+// game neither keeps a button down nor loses a direction still held; R2 is no press until it is let go.
+TEST(MergeRoom, AResumeLetsKeysAndTriggersGoAndShowsTheStick) {
+    Merger m(spec(), caps(), true);
+    const int x = m.attachMember(xpadCaps(), 2);
+    feed(m, kKeys, {{EV_KEY, BTN_EAST, 1}});
+    feed(m, x, {{EV_ABS, ABS_X, 32767}, {EV_ABS, ABS_RZ, 255}});
+    std::vector<OutEvent> out;
+    m.releaseHeld(&out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad BTN_SOUTH 0", "pad BTN_TR2 0", "pad ABS_X 0", "pad SYN_REPORT 0",
+                                            "pad ABS_X 32767", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 200}}), Strings{});  // still pulled
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_EAST, 0}}), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 255}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+}
+
+// ---- a resync (the kernel dropped events) with an external pad's analog trigger held ----
+
+// R2 let up to between the two points is still down: a resync there is no release in the game.
+TEST(MergeRoom, AResyncKeepsATriggerDownBetweenItsPoints) {
+    Merger m(spec(), caps(), true);
+    std::vector<OutEvent> out;
+    const int x = m.attachMember(xpadCaps(), 2);
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 200}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+    m.syncSource(x, {}, {{ABS_RZ, 100}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 50}}), (Strings{"pad BTN_TR2 0", "pad SYN_REPORT 0"}));
+}
+
+// R2 held as the menu opens or closes stays no press through a resync, until it is let go and pulled again.
+TEST(MergeRoom, AResyncIsNoPressOfATriggerHeldAcrossTheMenu) {
+    Merger m(spec(), caps(), true);
+    std::vector<OutEvent> out;
+    const int x = m.attachMember(xpadCaps(), 2);
+    feed(m, x, {{EV_ABS, ABS_RZ, 255}});
+    m.setIntercept(true, &out);
+    out.clear();
+    m.syncSource(x, {}, {{ABS_RZ, 255}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 255}}), (Strings{"tap BTN_TR2 1", "tap SYN_REPORT 0"}));
+    m.setIntercept(false, &out);
+    out.clear();
+    m.syncSource(x, {}, {{ABS_RZ, 255}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 255}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+}
+
+// R2 held as its pad joined stays unheard by the hotkey layer, and by the game, through a resync.
+TEST(MergeRoom, AResyncIsNoPressOfATriggerHeldAsItsPadJoined) {
+    Merger m(spec(), caps(), true);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    const int x = m.attachMember(xpadCaps(), 2);
+    m.syncSource(x, {}, {{ABS_RZ, 255}}, &out, /*adopt=*/true);
+    m.syncSource(x, {}, {{ABS_RZ, 255}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 255}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}}));
 }

@@ -42,6 +42,31 @@ fn each_new_label_shows_at_once() {
 }
 
 #[test]
+fn a_hint_shows_with_its_placeholder_filled_in() {
+    use crate::error::{Code, EngineError};
+    let sink = Arc::new(MemorySink::default());
+    let rep = Reporter::new(sink.clone());
+    let err = EngineError::new(Code::InstallNotVerified, "m")
+        .hint("{partition} was read")
+        .fill("{partition}", "boot_a, dtb_a");
+    rep.error(&anyhow::Error::from(err).context("while checking"));
+    rep.error(&EngineError::new(Code::Busy, "m").hint("Wait a bit").into());
+    rep.error(&anyhow::anyhow!("no hint"));
+    let ev = sink.0.lock().unwrap();
+    let hints: Vec<Option<&str>> = ev
+        .iter()
+        .filter_map(|e| match e {
+            Event::Error { hint, .. } => Some(hint.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        hints,
+        [Some("boot_a, dtb_a was read"), Some("Wait a bit"), None]
+    );
+}
+
+#[test]
 fn events_serialize_to_the_protocol_shape() {
     let e = Event::Error {
         code: "hash_mismatch".into(),

@@ -46,6 +46,10 @@ EPOCH = 1700000000            # 2023-11-14T22:13:20Z
 MIB = 1024 * 1024
 INFO_LBA = 2408 * MIB // 512   # info's offset in sectors, both boards
 FWPACK = os.path.join(HERE, "fixtures", "fwpack")
+ENGINE = os.path.join(os.path.dirname(LINUX), "installer", "engine", "crates", "thimsy-engine", "src")
+# spec.json's sha256 in the installer's copy of the fixture (branch step/linux-cfw), which its
+# fatpack test makes byte for byte. spec.json holds the hash of every input and every image.
+INSTALLER_SPEC = "776ad62ee74a5b0de42077fd7e607d809b756903bc7070760e9d7fa9def2f793"
 HS = card_image.ATTR_HIDDEN | card_image.ATTR_SYSTEM
 
 
@@ -522,6 +526,18 @@ def fwpack_image(spec: Dict[str, Any], case: Dict[str, Any]) -> bytes:
                                     manifest=manifest, label=spec["label"])
 
 
+def tree_hashes(top: str) -> Dict[str, str]:
+    """Every file under top: its path from there and its sha256."""
+    out: Dict[str, str] = {}
+    for folder, _dirs, names in os.walk(top):
+        for name in names:
+            path = os.path.join(folder, name)
+            with open(path, "rb") as f:
+                out[os.path.relpath(path, top).replace(os.sep, "/")] = hashlib.sha256(
+                    f.read()).hexdigest()
+    return out
+
+
 def hex_dump(blob: bytes, lba: int) -> str:
     sec = blob[lba * 512:(lba + 1) * 512]
     lines = ["sector %d" % lba]
@@ -624,6 +640,19 @@ class FwpackFixtureTest(unittest.TestCase):
             packs=spec["packs"], files=listed))
         self.assertTrue(readme.startswith(b"Thimsy OS Linux %s for the %s\r\n"
                                           % (spec["release"].encode(), spec["model"].encode())))
+
+    def test_the_installer_holds_the_same_fixture(self) -> None:
+        """This module writes the expected files from the writer it tests; what checks them is
+        the installer's own writer, against its copy. So the two copies are one fixture: the
+        files compared where the installer's writer is in this tree, else spec.json's hash."""
+        with open(os.path.join(FWPACK, "spec.json"), "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(digest, INSTALLER_SPEC, "the fixture changed: the installer's copy and "
+                         "INSTALLER_SPEC change with it (docs/linux/info-fat.md 10)")
+        if not os.path.exists(os.path.join(ENGINE, "fatpack.rs")):
+            return
+        self.assertEqual(tree_hashes(os.path.join(ENGINE, "tests", "data", "fwpack")),
+                         tree_hashes(FWPACK))
 
     def test_each_case_byte_for_byte(self) -> None:
         sizes = set()

@@ -11,7 +11,9 @@
  *                  filter and wrap each pass really gets, and whether the context can run the bundle
  *                  at all ("unsupported");
  *   per size       each pass's size for the four scale types, "original" included, and the bytes the
- *                  chain's targets take, against the device's budget (7.6);
+ *                  chain's targets take, against the device's budget (7.6),
+ *                  and, for a preset on the whole screen, what Resolution Scale and Scanline Density
+ *                  make of Original;
  *   per frame      FrameCount with frame_count_mod, the history ring's slots, OriginalFPS and
  *                  FrameTimeDelta from the present times, the vec4 sizes and the MVP of the 0..1 quad
  *                  (5.4), for the plain targets and for a final target turned to the panel;
@@ -118,7 +120,8 @@ typedef struct {
     int version;        /* the GLSL ES version the pass is compiled at: 100, 300 or 310 */
     unsigned variant;   /* format 2: the SB_VARIANT_* file to load; format 1: 0 (its one file) */
     sb_format format;   /* the target format after the fallbacks */
-    int filter_linear;  /* the pass samples its inputs linearly (unspec is linear) */
+    int filter_linear;  /* the pass samples its inputs linearly (unspec is linear), whatever it draws into;
+                         * scp_input_linear says which inputs can be */
     sb_wrap wrap;       /* after the border fallback */
     int mipmap;         /* mipmap_input, kept when the context has glGenerateMipmap (ES 3) */
 } scp_pass_load;
@@ -206,8 +209,9 @@ static inline unsigned scp_pick_variant(unsigned bits, const scp_caps* c) {
 
 /* Plans m for the context c. Returns 1 when the chain can run (out->status GS_STATUS_OK, possibly
  * with notes), 0 with GS_STATUS_UNSUPPORTED (no variant for this context: "needs GLES 3.0" or "needs
- * GLES 3.1") or GS_STATUS_COMPILE_FAIL (an integer target the context cannot render) and the
- * reason. The same notes and reasons on both builds. */
+ * GLES 3.1"; or a preset's texture larger than the context takes, which would read black with no word
+ * of why) or GS_STATUS_COMPILE_FAIL (an integer target the context cannot render) and the reason. The
+ * same notes and reasons on both builds. */
 static inline int scp_plan_load(const sb_manifest* m, const scp_caps* c, scp_load* out) {
     int i;
     char what[96];
@@ -225,6 +229,15 @@ static inline int scp_plan_load(const sb_manifest* m, const scp_caps* c, scp_loa
         if (m->needs == SB_NEEDS_ES310 && !es31) {
             out->status = GS_STATUS_UNSUPPORTED;
             snprintf(out->reason, sizeof(out->reason), "needs GLES 3.1");
+            return 0;
+        }
+    }
+    for (i = 0; i < m->lut_count; i++) {
+        const sb_lut* l = &m->luts[i];
+        if (c->max_texture_size > 0 && (l->width > c->max_texture_size || l->height > c->max_texture_size)) {
+            out->status = GS_STATUS_UNSUPPORTED;
+            snprintf(out->reason, sizeof(out->reason), "texture %s is %dx%d, this GPU takes %d", l->name, l->width,
+                     l->height, c->max_texture_size);
             return 0;
         }
     }
@@ -256,7 +269,6 @@ static inline int scp_plan_load(const sb_manifest* m, const scp_caps* c, scp_loa
             pl->format = SB_FMT_RGBA8;
         }
         pl->filter_linear = p->filter != SB_FILTER_NEAREST; /* unspec is linear (4.5.3) */
-        if (scp_format_family(pl->format) == SCP_FAM_INT) pl->filter_linear = 0;
         pl->wrap = p->wrap;
         if (p->wrap == SB_WRAP_BORDER && !c->border_clamp) {
             snprintf(what, sizeof(what), "pass %d: no border clamp, edge used", i);
@@ -349,6 +361,80 @@ static inline long long scp_budget_bytes(long long mem_total_kb) {
     return (mem_total_kb > 0 && mem_total_kb <= 1572864LL) ? (32LL << 20) : (128LL << 20);
 }
 
+/* ---- Resolution Scale and Scanline Density (global-shaders.md 5.3) ---------------------------- */
+
+/* Whether the preset at path draws the lines or the grid of a low-resolution screen: Android's own
+ * list of words, found anywhere in the path in either case (GammaGLSLShaderChain.cpp, and the two that
+ * GammaVulkanShaderChain.cpp adds). Once per chain, not per frame. */
+static inline int scp_low_res_preset(const char* path) {
+    static const char* const kWords[] = {"crt",      "scanline", "aperture",   "lottes",  "geom",     "easymode",
+                                         "royale",   "ntsc",     "slotmask",   "dotmask", "trinitron", "hyllian",
+                                         "zfast",    "phosphor", "handheld",   "lcd",     "dot-matrix", "gameboy",
+                                         "dmg",      "gba",      "gbc",        "cyclon",  "consumer"};
+    size_t w;
+    const char* p;
+    if (path == NULL) return 0;
+    for (p = path; *p; p++) {
+        for (w = 0; w < sizeof(kWords) / sizeof(kWords[0]); w++) {
+            const char* word = kWords[w];
+            size_t i = 0;
+            while (word[i] && (p[i] >= 'A' && p[i] <= 'Z' ? p[i] - 'A' + 'a' : p[i]) == word[i]) i++;
+            if (word[i] == '\0') return 1;
+        }
+    }
+    return 0;
+}
+
+/* The rows of a picture h rows tall at Resolution Scale res_scale. Auto (*is_auto) leaves every preset
+ * at the full size but a low-resolution one: half up to 480 rows, a quarter from 1080, between the two
+ * in proportion, 384 at most. */
+static inline int scp_base_height(const char* res_scale, int low_res, int h, int* is_auto) {
+    float f = gs_res_scale_parse(res_scale, is_auto);
+    int base;
+    if (*is_auto && low_res) f = h <= 480 ? 0.5f : (h >= 1080 ? 0.25f : 0.5f - 0.25f * (float)(h - 480) / 600.0f);
+    if (f >= 1.0f) return h;
+    base = (int)((float)h * f + 0.5f);
+    if (*is_auto && base > 384) base = 384;
+    return base < 1 ? 1 : base;
+}
+
+typedef struct {
+    scp_size picture; /* the size Original is drawn at: smaller than the picture means a copy */
+    scp_size told;    /* the size the passes are told it has: Original's, pass 0's Source's, the history's */
+} scp_original;
+
+/* w for a height of to in place of from. */
+static inline int scp_width_for_(int w, int from, int to) {
+    const int v = from > 0 ? (int)((double)w * (double)to / (double)from + 0.5) : w;
+    return v < 1 ? 1 : v;
+}
+
+/* What a preset on the whole screen gets for a picture of size whole, shown on view_h rows. Resolution
+ * Scale makes the picture itself smaller. Scanline Density tells a low-resolution preset fewer rows than
+ * that, so its lines are wide enough to see; Off tells the picture's own. The passes keep the sizes of
+ * the whole picture, as Android's do.
+ *
+ * copied: Original is a copy anyway (a turned panel, a scaled plane, history). Auto shrinks that copy,
+ * which costs less than the full one. Where the preset reads the game's own frame Auto makes no copy
+ * for it: it is what a player has who never opened the menu, and they pay for no pass of theirs. The
+ * lines are the same there, as they come from the size told; the picture between them is sampled from
+ * the full frame. */
+static inline scp_original scp_original_plan(const char* res_scale, const char* density, int low_res, scp_size whole,
+                                             int view_h, int copied) {
+    scp_original o;
+    int is_auto = 0;
+    const int lines = low_res ? gs_effect_height(density, view_h) : 0;
+    const int base = scp_base_height(res_scale, low_res, whole.h, &is_auto);
+    o.told.h = base;
+    o.told.w = base == whole.h ? whole.w : scp_width_for_(whole.w, whole.h, base);
+    o.picture = is_auto && !copied ? whole : o.told;
+    if (lines > 0) {
+        o.told.h = lines;
+        o.told.w = scp_width_for_(whole.w, whole.h, lines);
+    }
+    return o;
+}
+
 /* ---- Per frame -------------------------------------------------------------------------------- */
 
 /* FrameCount as pass p sees it: the count modulo the pass's frame_count_mod when it has one. */
@@ -419,7 +505,9 @@ static inline void scp_history_push(scp_history* h, int slot) {
 
 /* OriginalFPS and FrameTimeDelta (4.5.2): the game's present rate as an average over windows of at
  * least a second (60 until the first window closes), and the microseconds between its last two
- * presents (0 before the second). Fed once per new game frame, never per re-run of the chain. */
+ * presents (0 before the second). Fed once per new game frame, never per re-run of the chain. A gap of a
+ * second or more is the game standing still (the Quick Menu, sleep), not its rate: the window starts over
+ * after it and the rate stays. */
 typedef struct {
     int64_t last_ns;
     int64_t window_start_ns;
@@ -434,12 +522,14 @@ static inline void scp_timing_init(scp_timing* t) {
 }
 
 static inline void scp_timing_present(scp_timing* t, int64_t now_ns) {
+    int paused;
     if (t->last_ns > 0 && now_ns > t->last_ns) {
         const int64_t d = (now_ns - t->last_ns) / 1000;
         t->delta_us = d > 0xffffffffLL ? 0xffffffffu : (uint32_t)d;
     }
+    paused = t->last_ns > 0 && now_ns - t->last_ns >= 1000000000LL;
     t->last_ns = now_ns;
-    if (t->window_start_ns == 0 || now_ns < t->window_start_ns) {
+    if (t->window_start_ns == 0 || now_ns < t->window_start_ns || paused) {
         t->window_start_ns = now_ns;
         t->window_frames = 0;
         return;

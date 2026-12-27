@@ -4,7 +4,8 @@
 // A small, strict JSON (RFC 8259) reader and writer for device.json, install.json and volumes.json.
 // Objects keep their members in file order. The reader rejects what the RFC does not allow:
 // comments, trailing commas, single quotes, control characters in strings, invalid UTF-8, lone
-// surrogates in \u escapes, leading zeros, duplicate keys, and nesting deeper than 256.
+// surrogates in \u escapes, leading zeros, duplicate keys, and nesting deeper than 256. A UTF-8 byte
+// order mark before the document is skipped: Windows editors put one into files people edit.
 #pragma once
 
 #include <cstddef>
@@ -90,16 +91,22 @@ struct Member {
     Value value;
 };
 
+struct ParseOptions {
+    // Strings may hold bytes that are no UTF-8, and keep them. For launch.json, whose strings are file
+    // names as the file system has them (an ext4 drive or a network share can hold a Latin-1 name).
+    bool anyBytes = false;
+};
+
 // Parses a whole document. On failure returns false and sets *err to "line L, column C: why".
-bool parse(std::string_view text, Value* out, std::string* err = nullptr);
+bool parse(std::string_view text, Value* out, std::string* err = nullptr, const ParseOptions& opts = {});
 
 struct WriteOptions {
     int indent = 0;          // 0: compact; n: pretty, n spaces per level, "key": value
     bool asciiOnly = false;  // \u-escape everything outside ASCII (surrogate pairs above U+FFFF)
 };
 
-// Writes a document. Non-finite numbers are written as null. Strings are expected to be UTF-8;
-// with asciiOnly, invalid bytes are written as U+FFFD.
+// Writes a document. Non-finite numbers are written as null. Strings are expected to be UTF-8: other
+// bytes are written as they are, which only a reader with anyBytes takes; with asciiOnly, as U+FFFD.
 std::string write(const Value& v, const WriteOptions& opts = {});
 
 }  // namespace json

@@ -162,7 +162,8 @@ class LedsModule : public Module {
             return;
         }
         if (key == leds::kKeyPowerState) {
-            screenOn_ = value != "sleeping";
+            // A wake kept dark also ends in "awake", with the screen still off.
+            screenOn_ = value != "sleeping" && !ctx.screenKeptOff();
             apply(ctx, false);
             return;
         }
@@ -195,8 +196,10 @@ class LedsModule : public Module {
         }
         // The wake: the screen is coming back (sys.thimsy.power.state turns "awake" after this
         // step, and the module would not hear of it as a change: the value it last saw is "awake").
+        // Not when PlugWake keeps this wake dark (a charger pulled or put back): the device sleeps
+        // again, and the next wake step or "awake" with the screen lit turns the LEDs on.
         asleep_ = false;
-        screenOn_ = true;
+        screenOn_ = !ctx.screenKeptOff();
         written_ = false;
         apply(ctx, false);
     }
@@ -284,6 +287,11 @@ class LedsModule : public Module {
             fade_.stop();
         } else {
             const Frame target = leds::steadyFrame(settings_, dev_.layout, follow_);
+            // The next fade starts from where this one stands now, not from the last tick's frame.
+            // Follow Screen's samples can come faster than the tick (Sampling FPS over 25, or over
+            // Fade FPS), and each puts the tick off: the LEDs would stay at the first frame for as
+            // long as the picture moves.
+            if (fade_.started()) base_ = fade_.at(now);
             fade_.start(base_, target, now, mayFade ? leds::fadeLengthMs(settings_) : 0);
         }
         render(ctx);

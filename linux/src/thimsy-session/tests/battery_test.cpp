@@ -5,7 +5,7 @@
 // supplies read, the 20 % and 10 % warnings once each while discharging (re-armed by outside power
 // or the level back over 25 %), the notice in toast.json and sys.gammaos.prompt.toast, the empty
 // battery (0 %, or under device.json power.shutdown_mv) read again 10 s later, then the notice and the
-// orderly power-off 3 s after it, and outside power stopping it.
+// orderly power-off 3 s after it, outside power stopping it, and a charger too weak to.
 #include <memory>
 #include <string>
 
@@ -160,6 +160,56 @@ TEST(BatteryModule, OutsidePowerStopsTheEmptyShutdown) {
     r.advance(10000);
     EXPECT_TRUE(r.services.requests.empty());
     EXPECT_TRUE(r.services.logged("outside power came"));
+}
+
+// An RG ARC in a game on a computer's port: the charger is online, yet RK817's driver says "Discharging"
+// (the battery's current is under 0) and the level reaches 0 %. The game is closed in order.
+TEST(BatteryModule, AChargerTooWeakForTheGameStillPowersOffWhenEmpty) {
+    Rig r(makeBatteryModule());
+    battery(&r, 3, "Discharging");
+    charger(&r, true);
+    r.start();
+    r.advance(60000);
+    EXPECT_EQ(toast(&r), "");   // plugged in: no low-battery warning, as on Android
+    battery(&r, 0, "Discharging");
+    r.uevent();
+    r.advance(10000);
+    EXPECT_NE(toast(&r).find("\"arg\":\"0\""), std::string::npos);
+    r.uevent();   // another read of the same: the power-off stays
+    r.advance(3000);
+    ASSERT_EQ(r.services.requests.size(), 1u);
+    EXPECT_EQ(r.services.requests[0], "poweroff");
+}
+
+// 0 % on a charger that does charge it, or holds it: nothing to do.
+TEST(BatteryModule, AnEmptyBatteryThatChargesStaysOn) {
+    for (const char* status : {"Charging", "Not charging"}) {
+        Rig r(makeBatteryModule());
+        battery(&r, 0, status);
+        charger(&r, true);
+        r.start();
+        r.advance(120000);
+        EXPECT_TRUE(r.services.requests.empty()) << status;
+        EXPECT_EQ(toast(&r), "") << status;
+    }
+}
+
+// Plugged in during the notice. RK817's driver still says "Discharging" for up to 8 s: the 10 s start
+// again, and by then the battery charges.
+TEST(BatteryModule, APlugInWhoseStatusComesLateStopsTheEmptyShutdown) {
+    Rig r(makeBatteryModule());
+    battery(&r, 0, "Discharging");
+    charger(&r, false);
+    r.start();
+    r.advance(12000);   // confirmed at 10 s; power-off due at 13 s
+    charger(&r, true);
+    r.uevent();
+    EXPECT_TRUE(r.services.logged("outside power came"));
+    r.advance(8000);
+    battery(&r, 0, "Charging");
+    r.uevent();
+    r.advance(120000);
+    EXPECT_TRUE(r.services.requests.empty());
 }
 
 TEST(BatteryModule, UnderShutdownMvIsEmpty) {

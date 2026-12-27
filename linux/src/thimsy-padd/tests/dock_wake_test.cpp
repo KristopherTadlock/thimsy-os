@@ -236,3 +236,19 @@ TEST(RouterDockWake, WhenNanoDiesInItsSleepLoopPaddWakes) {
     EXPECT_EQ(a.host.requests(pp::kDockWakeVerb), 1);
     EXPECT_EQ(a.host.padEventCalls, 0);
 }
+
+// The button that woke the device, read again as held (its events were lost, or its node came back): the
+// game has it down then, so its release must reach the game too.
+TEST(RouterDockWake, AWakingButtonReadAgainIsLetGo) {
+    Arc a;
+    a.set(pp::kGamePidKey, "4242", 1);
+    a.set(pp::kDockIdleKey, "1", 3);
+    a.key(BTN_NORTH, 1, 10);
+    ASSERT_EQ(a.host.requests(pp::kDockWakeVerb), 1);
+    a.set(pp::kDockIdleKey, "0", 20);
+    a.host.calls.clear();
+    a.router->syncSource(a.buttons, {BTN_NORTH}, {}, 30 * kMs);
+    a.key(BTN_NORTH, 0, 40);
+    EXPECT_EQ(std::count(a.host.calls.begin(), a.host.calls.end(), "pad BTN_NORTH 1"), 1);
+    EXPECT_EQ(std::count(a.host.calls.begin(), a.host.calls.end(), "pad BTN_NORTH 0"), 1);
+}

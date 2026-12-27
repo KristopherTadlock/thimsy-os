@@ -349,6 +349,19 @@ TEST_F(SysTest, AirplaneModeTurnsTheRadiosOffAndBack) {
     EXPECT_EQ(actions.calls.size(), 2u);
 }
 
+// Radios that were off before airplane mode are off after it.
+TEST_F(SysTest, AirplaneModeLeavesRadiosThatWereOffAlone) {
+    ASSERT_EQ(property_set("ro.thimsy.device.bluetooth", "true"), 0);
+    ASSERT_EQ(property_set("persist.thimsy.wifi.enabled", "0"), 0);
+    ASSERT_EQ(property_set("persist.thimsy.bluetooth.enabled", "0"), 0);
+    nanoseam::radios::setAirplaneMode(true);
+    nanoseam::radios::setAirplaneMode(false);
+    EXPECT_TRUE(actions.calls.empty());
+    EXPECT_EQ(prop("persist.thimsy.airplane"), "0");
+    EXPECT_EQ(prop("persist.thimsy.wifi.enabled"), "0");
+    EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "0");
+}
+
 // The settings row (or a write before the seam) may have set persist.thimsy.airplane already: the
 // seam still remembers and turns the radios off. A radio turned on while it is on stays on.
 TEST_F(SysTest, AirplaneModeAfterTheRowsWriteAndARadioTurnedOnMeanwhile) {
@@ -408,6 +421,21 @@ TEST_F(SysTest, AnAnswerOverwrittenAtOnceIsStillSeen) {
     EXPECT_EQ(written, (std::vector<std::string>{"1:sync-time"}));
     EXPECT_EQ(prop("sys.thimsy.session.done"), "99:error:another request");
     EXPECT_TRUE(slept.empty());   // found on the first look: no poll
+}
+
+// The request waits behind one the session has not read yet: its own number, on the last line, is the one
+// whose answer counts.
+TEST_F(SysTest, AWaitingRequestBeforeItDoesNotHideTheAnswer) {
+    ASSERT_EQ(property_set("sys.thimsy.session.taken", "3"), 0);
+    ASSERT_EQ(property_set("sys.thimsy.session.request", "4:perf:max"), 0);
+    answerer = nanocompat::addPropertyObserver(
+        "sys.thimsy.session.request", [this](std::string_view, std::string_view value) {
+            written.push_back(std::string(value));
+            property_set("sys.thimsy.session.done", "4:error:no family hook");
+            property_set("sys.thimsy.session.done", "5:ok");
+        });
+    EXPECT_TRUE(nanoseam::sysclock::setFromInternet());
+    EXPECT_EQ(written, (std::vector<std::string>{"4:perf:max\n5:sync-time"}));
 }
 
 // No answer: it gives up after kSyncWaitMs (the polls are the hooks' sleeps here, so no real wait).

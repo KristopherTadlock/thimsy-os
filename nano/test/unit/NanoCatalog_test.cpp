@@ -122,6 +122,30 @@ TEST(Catalog, EachPlatformIsMadeFromItsFolders) {
     }
 }
 
+// The short and variant names only the auto-add knows, over the catalogue itself.
+TEST(Catalog, TheAutoAddKnowsShortFolderNames) {
+    const std::vector<std::string> ids = platformIds();
+    for (const auto& [folder, want] : std::map<std::string, std::string>{
+             {"PS", "psx"}, {"FC", "nes"}, {"SFC", "snes"}, {"amiga600", "amiga"}, {"amiga1200", "amiga"},
+             {"mark3", "master"}, {"cps", "mame"}}) {
+        const int i = android::nanosys::autoAddPlatform(folder, ids);
+        ASSERT_GE(i, 0) << folder;
+        EXPECT_EQ(ids[i], want) << folder;
+    }
+    for (size_t i = 0; i < ids.size(); i++) EXPECT_EQ((int)i, android::nanosys::autoAddPlatform(ids[i], ids)) << ids[i];
+}
+
+// A folder name is one platform's: a system scans every name of its folder's group, so a name in two of
+// them would list one console's games under the other too.
+TEST(Catalog, NoFolderNameIsTwoPlatforms) {
+    std::map<std::string, std::string> owner;
+    for (const auto& id : platformIds())
+        for (const auto& name : android::nanosys::romFolderAliases(id)) {
+            const auto had = owner.emplace(name, id);
+            EXPECT_TRUE(had.second) << name << " is a folder of " << had.first->second << " and of " << id;
+        }
+}
+
 // Every player starts a valid component; a placeholder other than {file.*} (Daijisho's {tags.*}) is
 // one Nano cannot fill, so only the players that had one before Nano knew of them keep it.
 TEST(Catalog, PlayersLaunch) {
@@ -155,6 +179,28 @@ TEST(Catalog, PlayersLaunch) {
             EXPECT_TRUE(std::regex_search(rx, m, exts)) << "no extension list in " << rx;
         }
     }
+}
+
+// A disc's .bin tracks are not listed as games of their own beside its .cue, whichever player is picked,
+// and every player still has file types to list.
+TEST(Catalog, DiscTracksAreNotGames) {
+    const std::set<std::string> kDiscs = {"psx", "saturn", "segacd", "dreamcast", "atomiswave"};
+    std::set<std::string> seen;
+    for (const auto& p : catalog()) {
+        const njson::Value* pf = p.root.find("platform");
+        ASSERT_NE(nullptr, pf);
+        const std::string platform = pf->getString("acceptedFilenameRegex");
+        for (const njson::Value* v : p.players) {
+            SCOPED_TRACE(v->getString("uniqueId"));
+            const std::string exts =
+                android::nanosys::catalogExts(v->getString("acceptedFilenameRegex"), platform);
+            EXPECT_FALSE(exts.empty());
+            if (!kDiscs.count(p.uid)) continue;
+            seen.insert(p.uid);
+            EXPECT_EQ(std::string::npos, (exts + ",").find(".bin,")) << exts;
+        }
+    }
+    EXPECT_EQ(kDiscs, seen);
 }
 
 // The button map draws every platform's controller (or none, for the book reader and the like).
@@ -300,7 +346,7 @@ TEST(Catalog, Mame4droidSystems) {
                 const std::string dir = "/storage/1234-ABCD/ROMs/" + p.uid;
                 nanolaunch::LaunchVars lv;
                 lv.filePath = "/mnt/media_rw/1234-ABCD/ROMs/" + p.uid + "/" + name;
-                lv.fileUri = nanolaunch::safContentUri(lv.filePath, "");
+                lv.fileUri = nanolaunch::safContentUri(lv.filePath);
                 std::vector<std::string> toks;
                 ASSERT_TRUE(nanolaunch::buildLaunchIntent(am, "", lv, toks));
                 const std::vector<std::string> head = {"-n", "com.seleuco.mame4d2024/com.seleuco.mame4droid.MAME4droid",

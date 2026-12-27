@@ -1,0 +1,3 @@
+# When the DSi home's Menu Music opens and closes, and a theme's sounds load, header-only (NanoMenuSounds.h).
+[test-unit]
+test/unit/NanoMenuSounds_test.cpp

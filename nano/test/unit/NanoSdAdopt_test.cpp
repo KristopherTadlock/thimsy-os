@@ -8,7 +8,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "NanoJson.h"
@@ -214,9 +216,9 @@ TEST(SdAdopt, IndexVerdict) {
 }
 
 TEST(SdAdopt, SetupUsesTheCardsFolderWhenItsMoveFails) {
-    EXPECT_EQ(sdadopt::afterSetupMove(false, true), Act::UseAsIs);
-    EXPECT_EQ(sdadopt::afterSetupMove(true, true), Act::None);    // moved (or used) already
-    EXPECT_EQ(sdadopt::afterSetupMove(false, false), Act::None);  // nothing on the card: tried at the home
+    EXPECT_EQ(sdadopt::afterSetupMove(false, true, false), Act::UseAsIs);
+    EXPECT_EQ(sdadopt::afterSetupMove(true, true, false), Act::None);    // moved (or used) already
+    EXPECT_EQ(sdadopt::afterSetupMove(false, false, false), Act::None);  // nothing on the card: tried at the home
 }
 
 TEST(SdAdopt, TheChoiceWaitsForItsCard) {
@@ -269,13 +271,13 @@ TEST(SdAdopt, ADeviceSetUpBeforeTakesOnlyACardOfNanosStore) {
 
 TEST(SdAdopt, AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder) {
     // Did not start or failed (a gamelist it could not read, no room, a card file not readable).
-    EXPECT_EQ(sdadopt::afterHomeMove(false, true, true), Act::UseAsIs);
-    EXPECT_EQ(sdadopt::afterHomeMove(false, true, false), Act::None);   // no folder there: tried again
-    EXPECT_EQ(sdadopt::afterHomeMove(false, false, true), Act::None);   // the card went: tried again
+    EXPECT_EQ(sdadopt::afterHomeMove(false, true, true, false), Act::UseAsIs);
+    EXPECT_EQ(sdadopt::afterHomeMove(false, true, false, false), Act::None);   // no folder there: tried again
+    EXPECT_EQ(sdadopt::afterHomeMove(false, false, true, false), Act::None);   // the card went: tried again
     // Cancelled: the user said no. Nothing changes, and it is never tried again.
-    EXPECT_EQ(sdadopt::afterHomeMove(true, true, true), Act::Forget);
-    EXPECT_EQ(sdadopt::afterHomeMove(true, true, false), Act::Forget);
-    EXPECT_EQ(sdadopt::afterHomeMove(true, false, false), Act::Forget);
+    EXPECT_EQ(sdadopt::afterHomeMove(true, true, true, false), Act::Forget);
+    EXPECT_EQ(sdadopt::afterHomeMove(true, true, false, false), Act::Forget);
+    EXPECT_EQ(sdadopt::afterHomeMove(true, false, false, false), Act::Forget);
     // Setup chose this card, which had no ES-DE folder then: the move fails (the folders it made
     // are removed again), so the next insertion tries again.
     sdadopt::EsdeCard s;
@@ -284,7 +286,7 @@ TEST(SdAdopt, AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder) {
     s.slotCard = true;
     s.internalHasFiles = true;
     ASSERT_EQ(sdadopt::esdeDecide(s), Act::Move);
-    EXPECT_EQ(sdadopt::afterHomeMove(false, true, false), Act::None);
+    EXPECT_EQ(sdadopt::afterHomeMove(false, true, false, false), Act::None);
     s.triedThisMount = true;
     EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
 }
@@ -410,4 +412,243 @@ TEST(SdAdopt, ButtonLabelsMergeByGame) {
     EXPECT_EQ(out.find("\"Other\""), std::string::npos);
     EXPECT_NE(out.find("\"arcade:sf2\""), std::string::npos);
     EXPECT_TRUE(sdadopt::itemsReadable(out));
+    // The labels left out are said, so that the move keeps a copy of them; none is when nothing was.
+    bool gaveWay = false;
+    ASSERT_EQ(sdadopt::mergeItems(card, mine, "game", &out, &gaveWay), sdadopt::Merge::Merged);
+    EXPECT_TRUE(gaveWay);
+    ASSERT_EQ(sdadopt::mergeItems(card, card, "game", &out, &gaveWay), sdadopt::Merge::Merged);
+    EXPECT_FALSE(gaveWay);
+}
+
+// Two entries with one key field can be two games (every disc.gdi was once "dreamcast:disc"): keyOf tells them
+// apart. Nano's go first, so that the labels' reader, which takes the last, has the card's win.
+TEST(SdAdopt, EntriesOfOneNameAndTwoGamesAreBothKept) {
+    const std::string card = "{\"items\":[{\"game\":\"dreamcast:disc\",\"rom\":\"shenmue\",\"labels\":{\"a\":\"Card\"}}]}";
+    const std::string mine = "{\"items\":[{\"game\":\"dreamcast:disc\",\"rom\":\"crazy taxi\",\"labels\":{\"a\":\"Drive\"}},"
+                             "{\"game\":\"dreamcast:shenmue\",\"rom\":\"shenmue\",\"labels\":{\"a\":\"Mine\"}}]}";
+    std::string out;
+    bool gaveWay = false;
+    ASSERT_EQ(sdadopt::mergeItems(card, mine, "game", &out, &gaveWay,
+                                  [](const njson::Value& it) { return it.getString("rom"); }),
+              sdadopt::Merge::Merged);
+    EXPECT_TRUE(gaveWay);   // the one game both have
+    njson::Value root;
+    ASSERT_TRUE(njson::parse(out, &root));
+    const njson::Value* items = root.find("items");
+    ASSERT_TRUE(items && items->isArray());
+    ASSERT_EQ(items->arr.size(), 2u);
+    EXPECT_EQ(items->arr[0].getString("rom"), "crazy taxi");
+    EXPECT_EQ(items->arr[1].getString("rom"), "shenmue");
+    EXPECT_EQ(out.find("\"Mine\""), std::string::npos);
+}
+
+// The card's ES-DE folder is what a move from this device left there when the power went: half of it, or
+// torn. The whole one on internal storage stays in use, and the move is tried again.
+TEST(SdAdopt, HalfOfAMoveThatWasCutShortIsNotUsedAsItIs) {
+    EXPECT_EQ(sdadopt::afterSetupMove(false, true, true), Act::None);
+    EXPECT_EQ(sdadopt::afterHomeMove(false, true, true, true), Act::None);
+    EXPECT_EQ(sdadopt::afterHomeMove(true, true, true, true), Act::Forget);
+    // A device set up before build 43, whose move from the menu was cut short.
+    sdadopt::EsdeCard s;
+    s.cardId = "1234-ABCD";
+    s.slotCard = s.emuSd = s.cardHasEsde = s.cardHasNanoSystems = true;
+    s.internalHasFiles = true;
+    s.cardCut = true;
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
+    s.internalHasFiles = false;   // nothing better is left
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::UseAsIs);
+    // Chosen in setup: tried again.
+    s.want = s.cardId;
+    s.internalHasFiles = true;
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::Move);
+}
+
+// A card's file whose "items" is not a list (edited by hand, or damaged and still JSON): what it holds is not
+// written over, as with one that is not JSON. One without "items" holds no entries and takes Nano's.
+TEST(SdAdopt, ACardFileWhoseItemsAreNoListIsDamaged) {
+    const std::string card = "{\"version\": 1, \"items\": {\"/a.nes\": \"Card A\"}}";
+    const std::string mine = "{\"version\": 1, \"items\": [{\"rom\": \"/b.nes\", \"name\": \"Mine B\"}]}";
+    std::string out = "untouched";
+    EXPECT_EQ(sdadopt::mergeItems(card, mine, "rom", &out), sdadopt::Merge::CardDamaged);
+    EXPECT_EQ(sdadopt::mergeItems("{\"items\": null}", mine, "rom", &out), sdadopt::Merge::CardDamaged);
+    EXPECT_EQ(out, "untouched");
+    EXPECT_FALSE(sdadopt::itemsReadable(card));
+    EXPECT_TRUE(sdadopt::itemsReadable("{\"version\": 1}"));
+    EXPECT_EQ(sdadopt::mergeItems("{\"version\": 1}", mine, "rom", &out), sdadopt::Merge::Merged);
+    EXPECT_NE(out.find("\"Mine B\""), std::string::npos);
+}
+
+// The card's index comes from a device that scraped less often than this one. With the card's journal kept,
+// this device's last scrape counted as not yet in the index and was applied again, over the card's entries
+// and with the covers where they were before the move. Of the two journals the later one stays, so neither
+// device applies a scrape again.
+TEST(SdAdopt, AMergedIndexHoldsTheLaterScrape) {
+    auto index = [](const std::string& run, int offset) {
+        return "{\"version\": 2, \"items\": [], \"journal\": {\"run\": \"" + run + "\", \"offset\": " +
+               std::to_string(offset) + "}}";
+    };
+    const std::string none = "{\"version\": 2, \"items\": []}";
+    auto merged = [](const std::string& card, const std::string& mine) {
+        std::string out;
+        njson::Value root;
+        if (sdadopt::mergeItems(card, mine, "rom", &out) != sdadopt::Merge::Merged || !njson::parse(out, &root))
+            return std::string("not merged");
+        const njson::Value* j = root.find("journal");
+        return j ? j->getString("run") + "@" + std::to_string(j->getInt("offset")) : std::string("none");
+    };
+    EXPECT_EQ(merged(index("9", 500), index("20", 100)), "20@100");    // by number, not as text
+    EXPECT_EQ(merged(index("57", 100), index("20", 500)), "57@100");
+    EXPECT_EQ(merged(index("20", 100), index("20", 500)), "20@500");   // two devices' scrapes of one number
+    EXPECT_EQ(merged(index("20", 500), index("20", 100)), "20@500");
+    EXPECT_EQ(merged(none, index("20", 100)), "20@100");
+    EXPECT_EQ(merged(index("9", 500), none), "9@500");
+    EXPECT_EQ(merged(none, none), "none");
+}
+
+// A Boxart Folder on a card that another device has filled is chosen here (scraperAdoptMove): the other
+// device's scrape 57 stays in the index, or that device applies it again when the card is back.
+TEST(SdAdopt, TheLaterOfTwoScrapesIsToldByNumberThenByHowMuchIsHeld) {
+    EXPECT_TRUE(sdadopt::journalLater("57", 100, "20", 500));
+    EXPECT_FALSE(sdadopt::journalLater("20", 500, "57", 100));
+    EXPECT_FALSE(sdadopt::journalLater("9", 500, "20", 100));    // by number, not as text
+    EXPECT_TRUE(sdadopt::journalLater("20", 500, "20", 100));
+    EXPECT_FALSE(sdadopt::journalLater("20", 500, "20", 500));
+    EXPECT_TRUE(sdadopt::journalLater("57", 0, "", 0));          // nothing scraped here yet
+}
+
+// Setup offers Keep ES-DE on the microSD card for a USB drive too (sdCardRoot: the slot's card first), so a
+// drive that was chosen is used like a card; one that was not is left alone.
+TEST(SdAdopt, AUsbDriveChosenInSetupIsUsedLikeACard) {
+    sdadopt::EsdeCard s;
+    s.cardId = "1234-ABCD";
+    s.slotCard = false;
+    s.cardHasEsde = s.cardHasNanoSystems = s.emuSd = s.internalHasFiles = true;
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);   // never chosen
+    s.want = s.cardId;
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::Move);
+    s.triedThisMount = true;
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
+    s.internalHasFiles = false;                     // moved by hand meanwhile: nothing left to move
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::UseAsIs);
+}
+
+namespace {
+
+constexpr size_t kNamesMax = 64 * 1024;
+const char kGoodNames[] = "{\"version\": 1, \"items\": [{\"rom\": \"/a.nes\", \"name\": \"A\"}]}";
+
+// names.json holding text, loaded: a damaged one is beside itself with its bytes, and a title typed next
+// is saved and read again.
+void expectSetAside(const std::string& text) {
+    Utc utc;
+    nanotest::TempDir dir("sdadopt");
+    ASSERT_FALSE(dir.path().empty());
+    const std::string path = dir / "names.json";
+    ASSERT_TRUE(writeFile(path, text));
+    njson::Value root;
+    std::string note;
+    ASSERT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::SetAside);
+    EXPECT_EQ(note, path + ".damaged-20261128-101500");
+    EXPECT_EQ(readFile(note), text);
+    EXPECT_FALSE(exists(path));
+    ASSERT_TRUE(writeFile(path, kGoodNames));
+    ASSERT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::Read);
+    EXPECT_EQ(root.find("items")->arr.size(), 1u);
+    EXPECT_EQ(names(dir.path()).size(), 2u);   // the new one and the one set aside
+}
+
+}  // namespace
+
+// The titles typed in Nano: a damaged names.json made every later rename end in "Save failed".
+TEST(SdAdopt, ADamagedNamesFileIsSetAsideAndTitlesCanBeSaved) {
+    expectSetAside(damagedIndex());
+    expectSetAside(std::string(200, '\0'));                       // a write the power cut left as zeros
+    expectSetAside(std::string(kGoodNames).substr(0, 40));        // cut short
+    expectSetAside("{\"version\": 1, \"items\": {}}");            // JSON, but items is no list
+    expectSetAside("[]");
+}
+
+TEST(SdAdopt, ANamesFileThatReadsIsLeftAsItIs) {
+    nanotest::TempDir dir("sdadopt");
+    ASSERT_FALSE(dir.path().empty());
+    const std::string path = dir / "names.json";
+    njson::Value root;
+    std::string note;
+    EXPECT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::None);   // none yet
+    ASSERT_TRUE(writeFile(path, ""));
+    EXPECT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::None);
+    ASSERT_TRUE(writeFile(path, "{\"version\": 1}"));
+    EXPECT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::Read);   // no items yet
+    ASSERT_TRUE(writeFile(path, kGoodNames));
+    ASSERT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::Read);
+    EXPECT_EQ(root.find("items")->arr[0].getString("name"), "A");
+    EXPECT_EQ(readFile(path), kGoodNames);
+    EXPECT_EQ(names(dir.path()).size(), 1u);
+}
+
+// Only unread, whatever it holds: kept under its name, so no title is saved over it.
+TEST(SdAdopt, ANamesFileThatCannotBeReadNowIsKept) {
+    nanotest::TempDir dir("sdadopt");
+    ASSERT_FALSE(dir.path().empty());
+    njson::Value root;
+    std::string note;
+    // Too big to be read.
+    const std::string big = dir / "big.json";
+    ASSERT_TRUE(writeFile(big, damagedIndex()));
+    EXPECT_EQ(sdadopt::loadItems(big, damagedIndex().size(), kWhen, &root, &note), sdadopt::Load::Unread);
+    EXPECT_EQ(readFile(big), damagedIndex());
+    // There, but it does not open (a link to itself: ELOOP, for root too).
+    const std::string shut = dir / "shut.json";
+    ASSERT_EQ(symlink(shut.c_str(), shut.c_str()), 0);
+    EXPECT_EQ(sdadopt::loadItems(shut, kNamesMax, kWhen, &root, &note), sdadopt::Load::Unread);
+    EXPECT_FALSE(note.empty());
+    // It opens, and each read fails (EISDIR here, EIO from a card being pulled).
+    const std::string failing = dir / "failing.json";
+    ASSERT_EQ(mkdir(failing.c_str(), 0700), 0);
+    ASSERT_TRUE(writeFile(failing + "/x", "x"));
+    EXPECT_EQ(sdadopt::loadItems(failing, kNamesMax, kWhen, &root, &note), sdadopt::Load::Unread);
+    EXPECT_EQ(names(dir.path()).size(), 3u);   // nothing renamed
+}
+
+// Damaged, and it cannot be renamed (here it is reached through a link): kept, not started again.
+TEST(SdAdopt, ADamagedNamesFileThatCannotBeSetAsideIsKept) {
+    nanotest::TempDir dir("sdadopt");
+    ASSERT_FALSE(dir.path().empty());
+    const std::string real = dir / "real.json", path = dir / "names.json";
+    ASSERT_TRUE(writeFile(real, damagedIndex()));
+    ASSERT_EQ(symlink(real.c_str(), path.c_str()), 0);
+    njson::Value root;
+    std::string note;
+    EXPECT_EQ(sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note), sdadopt::Load::Unread);
+    EXPECT_EQ(readFile(real), damagedIndex());
+    EXPECT_EQ(names(dir.path()).size(), 2u);
+}
+
+// The home and the Quick Menu's Nano load the same damaged file at once: one sets it aside, the other
+// finds none, and neither is left refusing titles.
+TEST(SdAdopt, TwoNanosSetADamagedNamesFileAsideOnce) {
+    for (int round = 0; round < 50; round++) {
+        nanotest::TempDir dir("sdadopt");
+        ASSERT_FALSE(dir.path().empty());
+        const std::string path = dir / "names.json";
+        ASSERT_TRUE(writeFile(path, damagedIndex()));
+        std::atomic<int> ready{0};
+        sdadopt::Load got[2] = {sdadopt::Load::Unread, sdadopt::Load::Unread};
+        auto load = [&](int i) {
+            njson::Value root;
+            std::string note;
+            ready++;
+            while (ready.load() < 2) std::this_thread::yield();
+            got[i] = sdadopt::loadItems(path, kNamesMax, kWhen, &root, &note);
+        };
+        std::thread other(load, 1);
+        load(0);
+        other.join();
+        EXPECT_EQ((got[0] == sdadopt::Load::SetAside) + (got[1] == sdadopt::Load::SetAside), 1);
+        EXPECT_EQ((got[0] == sdadopt::Load::None) + (got[1] == sdadopt::Load::None), 1);
+        EXPECT_FALSE(exists(path));
+        const std::vector<std::string> left = names(dir.path());
+        ASSERT_EQ(left.size(), 1u);
+        EXPECT_EQ(readFile(dir / left[0]), damagedIndex());
+    }
 }

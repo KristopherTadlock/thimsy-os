@@ -42,11 +42,38 @@ namespace nanorescuecore {
 
 // After a Close, the overlay must come back within this long, or it is restarted.
 constexpr int64_t kRecoverMs = 5000;
+// And a restarted one this long to be up, before a menu is opened over it again.
+constexpr int64_t kRestartMs = 10000;
 // After the menu's first frame is posted, it must be presented within this long, or the menu runs
 // blind (SurfaceFlinger is stuck too): input still works, with the same fixed layout.
 constexpr int64_t kPresentMs = 1000;
-// How often tick() wants calling while something is watched.
+// How long after the overlay's process ended the app is suspended again (system_server resumed it for
+// the overlay's death by then).
+constexpr int64_t kOverlayGoneMs = 500;
+// How often tick() wants calling while something is watched, and the rest of the time.
 constexpr int64_t kTickMs = 50;
+constexpr int64_t kIdleTickMs = 1000;
+
+// When a loop calls tick(). nano-rescue's wakes for every controller event, and a stick moved in a
+// game sends hundreds a second: those wakes only read the event, and the system is looked at on time.
+class Pace {
+public:
+    // How long to wait for an event at most.
+    int waitMs(int64_t nowMs, bool watching) const {
+        const int64_t every = watching ? kTickMs : kIdleTickMs;
+        const int64_t left = mLastMs + every - nowMs;
+        return (int)(left < 0 ? 0 : left > every ? every : left);
+    }
+    // Whether to call tick() now. asked: something it reads changed (a property, a key, the hold).
+    bool due(int64_t nowMs, bool watching, bool asked) {
+        if (!asked && nowMs - mLastMs < (watching ? kTickMs : kIdleTickMs)) return false;
+        mLastMs = nowMs;
+        return true;
+    }
+
+private:
+    int64_t mLastMs = -kIdleTickMs;
+};
 
 class Clock {
 public:
@@ -116,7 +143,8 @@ public:
 
 // How a call to system_server ended. TimedOut: no answer (stuck, restarting, or the call failed on the
 // way), and a suspend may still land later. Refused: an explicit no (the app may not be closed, the
-// caller may not ask): final, nothing else is tried.
+// caller may not ask): final, nothing else is tried. Failed, for a suspend: nothing was frozen (the
+// app was busy); it is asked again.
 enum class CallResult { Ok, Failed, TimedOut, Refused };
 
 class Actions {
@@ -152,6 +180,15 @@ using Translate = std::function<std::string(const char*)>;
 // Replaces the first %s (or %1$s) in fmt with arg.
 std::string format1(const std::string& fmt, const std::string& arg);
 
+// The lines of a dialog's body: fmt with name in it, wrapped to maxW. When that takes more than
+// kDialogBodyLines, the name is shortened with "...", never the sentence: it says that unsaved
+// progress is lost. A sentence too long for that by itself (Power Off at 720x720, 24 characters a line)
+// gets up to kDialogBodyLinesMost: a dialog of that many fits every screen.
+constexpr int kDialogBodyLines = 3;
+constexpr int kDialogBodyLinesMost = 5;
+std::vector<std::string> dialogBody(nanoraster::TextRasterizer& text, const std::string& fmt,
+                                    const std::string& name, int maxW, int pxHeight);
+
 class Core {
 public:
     Core(Clock& clock, Surface& surface, Env& env, Actions& actions, nanoraster::TextRasterizer& text,
@@ -174,11 +211,13 @@ public:
     const nanoraster::Layout& layout() const { return mLayout; }
     const nanoraster::DialogLayout& dialogLayout() const { return mDialog; }
     nanostall::Verdict reason() const { return mMenu.context().reason; }
-    // A Close sent and the overlay not back yet.
+    // A Close sent, or Resume pressed over a home that crashed, and the overlay not back yet.
     bool watchingRecovery() const { return mRecoverUntilMs != 0; }
 
 private:
     void open(nanostall::Verdict why, const Inputs& in);
+    void suspendApp();
+    void followOverlay(int64_t now, const Inputs& in, const nanorescue::Snapshot& hb);
     void followDisplays(int64_t now, const Inputs& in, const nanorescue::Snapshot& hb);
     void close(bool resumeApp);
     void doClose();
@@ -203,6 +242,9 @@ private:
     bool mLastShow = false;
     int mNativePid = 0;
     bool mSuspended = false;   // the app may be frozen (a suspend took, or had no answer)
+    int mSuspendTry = 0;            // suspends that froze nothing since the menu opened
+    int64_t mSuspendAgainMs = 0;    // when to ask again (0: not)
+    uint32_t mOverlayPid = 0;       // the overlay's process while the menu is up (0: none runs)
     bool mOverHome = false;    // opened while the overlay was up as Nano's home
     nanofocus::Focus mGone;    // the app the menu was for, found not running (at the open, or since)
     int64_t mPostedMs = 0;
@@ -211,6 +253,8 @@ private:
     int64_t mRecoverUntilMs = 0;
     uint64_t mRecoverFrame = 0, mRecoverProgress = 0;
     uint32_t mRecoverPid = 0;
+    bool mRestartSent = false;   // the overlay was restarted (by init too), its new process is waited for
+    bool mLetComeBack = false;   // the overlay is not judged until it is back or the user summons
     // Display changes (NanoGpuStall.h): the newest mark, the surface's count seen, the screen's state.
     int64_t mDisplayChangeMs = 0;
     uint64_t mDisplayChangesSeen = 0;

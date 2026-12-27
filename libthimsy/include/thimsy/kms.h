@@ -110,9 +110,13 @@ struct Mode {
     std::vector<uint8_t> info;    // the kernel's struct drm_mode_modeinfo, as listed: what setCrtc sets
 };
 
-// Connector connectorId's modes, in the kernel's order, as it last listed them: no probe (no EDID
-// read), as readCard. False with *err when a call fails.
-bool readModes(int fd, const IoctlFn& io, uint32_t connectorId, std::vector<Mode>* out, std::string* err);
+// Connector connectorId's modes, in the kernel's order. Without probe: as it last listed them (no EDID
+// read), as readCard. With probe the kernel asks the connector first, as for a monitor about to be lit:
+// at a hotplug it notes only that one is there while a program is the card's master, so the list is
+// still empty, or the last monitor's. The caller is the card's master then, or holds a lease of the
+// connector. False with *err when a call fails.
+bool readModes(int fd, const IoctlFn& io, uint32_t connectorId, bool probe, std::vector<Mode>* out,
+               std::string* err);
 
 // Whether the CRTC shows anything now (DRM_IOCTL_MODE_GETCRTC: a valid mode). False with *err when
 // the call fails.

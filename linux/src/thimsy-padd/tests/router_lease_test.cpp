@@ -179,6 +179,22 @@ TEST(RouterLease, ASummonGivesTheLeaseBeforeItsRecord) {
     EXPECT_EQ(a.host.store[pp::kInterceptKey], "0");
 }
 
+// Two clients at a summon each hold a lease of their own (CU-PADD-ROUTER-8): one giving its lease back
+// leaves the other's menu its pad, and the other dying gives the pad to the game.
+TEST(RouterLease, ASummonLeasesEveryClientAndTheLastOneOutFreesThePad) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.router->tapConnected(7, 0);
+    a.router->tapConnected(8, 0);
+    a.fn(1, 100);
+    a.fn(0, 200);
+    EXPECT_EQ(a.router->leases(), 2u);
+    ASSERT_TRUE(a.router->tapRequest(8, pp::kTapLeaseOff, 300 * kMs));
+    EXPECT_TRUE(a.router->intercept());
+    a.router->tapGone(7, 400 * kMs);
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_EQ(a.host.store[pp::kInterceptKey], "0");
+}
+
 TEST(RouterLease, WithNoTapClientASummonLeavesThePadToTheGame) {
     // No overlay connected (it crashed): nothing could give the pad back, so intercept stays off.
     Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
@@ -254,6 +270,25 @@ TEST(RouterLease, TheEmergencyDropsEveryLeaseAndResetsTheOverlay) {
     EXPECT_TRUE(a.host.called("stage overlay-reset"));
     EXPECT_LT(a.host.at("set sys.thimsy.padd.intercept=0"), a.host.at("stage overlay-reset"));
     EXPECT_FALSE(a.host.called("stage close"));  // never a quit
+}
+
+// The summon keys stay set until someone clears them: left at 1, the overlay the stage starts again
+// raised the menu at once and took the pad back from the game.
+TEST(RouterLease, TheEmergencyLeavesNoSummonForTheNextOverlay) {
+    Arc a({{pp::kStagePidKey, "100"}, {pp::kOverlayPathKey, "a"}});
+    a.router->tapConnected(1, 0);
+    a.fn(1, 1000);
+    a.fn(0, 1100);  // a tap: the menu opens, and hangs
+    ASSERT_EQ(a.host.store[pp::kShowOverlayKey], "1");
+    ASSERT_TRUE(a.router->intercept());
+    a.fn(1, 2000);
+    a.host.calls.clear();
+    a.router->tick(12000 * kMs);
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_EQ(a.host.store[pp::kShowOverlayKey], "0");
+    EXPECT_EQ(a.host.store[pp::kSummonKey], "0");
+    ASSERT_TRUE(a.host.called("set sys.gammaos.nano.show_overlay=0"));
+    EXPECT_LT(a.host.at("set sys.gammaos.nano.show_overlay=0"), a.host.at("stage overlay-reset"));
 }
 
 TEST(RouterLease, TheOverlaysKeyRequestsTapThimsyKeys) {
@@ -529,6 +564,23 @@ TEST(RouterBackHold, UnansweredItAsksAgainThenRecovers) {
     EXPECT_EQ(d.router->leases(), 0u);
     EXPECT_TRUE(d.host.called("stage overlay-reset"));
     EXPECT_NE(d.router->nextDeadlineNs(), 6000 * kMs);  // nothing more to check
+}
+
+// The game's quit ends it before the check: the home is in front, and a show_overlay asked for now would
+// keep it from drawing.
+TEST(RouterBackHold, NothingIsAskedAgainOnceTheGameHasEnded) {
+    BackDev d;
+    d.back(1, 0);
+    d.router->tick(3000 * kMs);
+    ASSERT_EQ(d.host.store[pp::kGoHomeKey], "1");
+    d.host.store[pp::kStagePidKey] = "";
+    d.router->applySettings(3500 * kMs);
+    d.host.calls.clear();
+    d.router->tick(4500 * kMs);
+    EXPECT_FALSE(d.host.called("set sys.gammaos.nano.show_overlay=1"));
+    EXPECT_EQ(d.host.store[pp::kGoHomeKey], "1");
+    EXPECT_FALSE(d.router->intercept());  // no lease is left behind either
+    EXPECT_FALSE(d.host.called("stage overlay-reset"));
 }
 
 TEST(RouterBackHold, WithNoNanoMenuOverTheGameQuittingItIsWhatBringsNanoBack) {
@@ -877,4 +929,79 @@ TEST(RouterLease, ASwitchReadsTheProfilesOncePerGame) {
     EXPECT_EQ(a.router->hotkeys().launch(), "stage 100");
     a.set(pp::kStagePidKey, "300", 30);  // another launch
     EXPECT_EQ(a.host.profileLoads, 3);
+}
+
+// ---- a device that goes with its buttons held ----
+
+// One of the built-in pad's devices failing (a driver reload) is the player letting go of nothing: no Quick
+// Menu, no hold to quit, no button action. The game sees its buttons let go.
+TEST(RouterSourceGone, AHeldFunctionButtonOpensNothing) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.router->tapConnected(7, 0);
+    a.key(a.buttons, BTN_TL, 1, 50);
+    a.router->dropSource(a.buttons, 60 * kMs);
+    EXPECT_EQ(l1Calls(a.host), (std::vector<std::string>{"pad BTN_TL 1", "pad BTN_TL 0"}));
+    a.fn(1, 100);
+    a.router->dropSource(a.home, 200 * kMs);
+    EXPECT_FALSE(a.host.called("summon 1 player 1"));
+    EXPECT_FALSE(a.router->intercept());
+    a.router->tick(4000 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+}
+
+TEST(RouterSourceGone, AHeldActionButtonFiresNothing) {
+    std::map<std::string, std::string> store = kR1TapsA;
+    store["persist.gammaos.gamepad.act0_l"] = "key=305";  // a long action too: the short one waits for the release
+    Arc a(store);
+    a.key(a.buttons, BTN_TR, 1, 100);
+    a.router->dropSource(a.buttons, 150 * kMs);
+    a.router->tick(5000 * kMs);
+    EXPECT_EQ(padCalls(a.host), std::vector<std::string>{});
+}
+
+namespace {
+
+class HeldPadHost : public LeaseHost {
+ public:
+    bool padState(int, std::set<uint16_t>* keys, std::map<uint16_t, int32_t>*) override {
+        *keys = {BTN_TL};
+        return true;
+    }
+};
+
+}  // namespace
+
+// The daemon's order at boot: an external pad is found, and may be played, before Thimsy Gamepad stands.
+TEST(RouterStart, APadThereBeforeThimsyGamepadJoinsItWithoutAPress) {
+    HeldPadHost host;
+    Router router(arcSpec(), &host);
+    router.begin(0);
+    NodeInfo n;
+    n.name = "Pad";
+    n.bus = BUS_USB;
+    n.vendor = 0x1234;
+    n.product = 1;
+    SourceCaps c;
+    c.keys = {BTN_SOUTH, BTN_EAST, BTN_TL, BTN_TR};
+    const auto l1 = [&router](int value, int64_t ms) {
+        SourceEvent e;
+        e.type = EV_KEY;
+        e.code = BTN_TL;
+        e.value = value;
+        router.externalEvent(0, e, ms * kMs);
+        SourceEvent syn;
+        syn.type = EV_SYN;
+        syn.code = SYN_REPORT;
+        router.externalEvent(0, syn, ms * kMs);
+    };
+    router.padArrived(0, n, c, 0);
+    l1(1, 10);
+    EXPECT_TRUE(host.padBatches.empty());
+    router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
+    router.padReady("event9", 20 * kMs);
+    EXPECT_EQ(router.playerOf(0), Players::kBuiltIn);
+    l1(0, 30);
+    EXPECT_TRUE(l1Calls(host).empty());  // held since before: neither its press nor its release
+    l1(1, 40);
+    EXPECT_EQ(l1Calls(host), kL1Down);
 }

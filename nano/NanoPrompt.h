@@ -20,7 +20,8 @@
 //
 // Nothing is allowed without a fresh press: the dialog arms kArmMs after its first fully visible
 // frame, focus starts on Deny and the box unticked, and Allow needs a key press and its release
-// (or a touch and its lift) both after arming, with Allow focused. B, Back or a timeout deny.
+// (or a touch and its lift) both after arming and before its time is up, with Allow focused. The box
+// takes no press before arming either. B, Back or a timeout deny.
 #pragma once
 
 #include <cstdint>
@@ -45,6 +46,9 @@ constexpr int64_t kArmMs = 600;
 // Nano closes a pop-up itself, as a deny, this long after its timeout: a lost system_server never
 // leaves the layer up.
 constexpr int64_t kOwnExpiryGraceMs = 2000;
+// A request answered busy is looked at again this long after. system_server publishes it again each
+// second, sooner than this; thimsy-session asks once, and without this its question never came up.
+constexpr int64_t kBusyAgainMs = 1500;
 // Untrusted text is cut to this many code points.
 constexpr size_t kMaxText = 64;
 // A toast's text, in code points.
@@ -79,22 +83,30 @@ struct Banner {
     std::string key, arg;  // the notice
     int64_t durationMs = 0;
 };
-// The one notice that is about the start of the Nano that reads it: thimsy-session writes launch_failed
-// as it starts the home again after a switch whose next game never started, so the home finds it already
-// there. kToastStartProp holds the generation of the last one shown, so a later start does not say it
-// again.
+// The notices that are about the start of the Nano that reads them, so the home finds them already there.
+// thimsy-session writes launch_failed as it starts the home again after a switch whose next game never
+// started, storage_volatile before the boot's first Nano, when internal storage did not mount, and
+// wrong_table when a card or drive shows nothing because of its partition table: one that is in at boot is
+// found about when the home first looks.
+// kToastStartProp holds the generation of the last one shown, so a later start does not say it again.
 constexpr const char* kLaunchFailedKey = "launch_failed";
+constexpr const char* kStorageVolatileKey = "storage_volatile";
+constexpr const char* kWrongTableKey = "wrong_table";
 constexpr const char* kToastStartProp = "sys.gammaos.prompt.toast_start";
-// Whether a banner found at the first look is shown: only that notice, by the home, once. Anything else
+inline bool startNotice(const Banner& b) {
+    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey);
+}
+// Whether a banner found at the first look is shown: only those notices, by the home, once. Anything else
 // there is from before.
 inline bool shownAtStart(const Banner& b, bool overlay, const std::string& lastShown) {
-    return !overlay && b.notice && b.key == kLaunchFailedKey && std::to_string((long long)b.gen) != lastShown;
+    return !overlay && startNotice(b) && std::to_string((long long)b.gen) != lastShown;
 }
 // sys.gammaos.prompt.toast: "<gen>" (show) or "<gen>|hide" (gone before its time). False if bad.
 bool parseToastProp(const std::string& v, int64_t* gen, bool* hide);
 
-// One banner on screen at a time: the same text again while it shows is dropped, and a new one
-// starts at least kBannerGapMs after the one before (the newest waiting one wins).
+// One banner on screen at a time: the same text again while it shows keeps that banner up, under the
+// newer generation (a toast that waited goes, a notice still comes), and a new one starts at least
+// kBannerGapMs after the one before (the newest waiting one wins).
 constexpr int64_t kBannerGapMs = 2000;
 struct BannerSlot {
     Banner cur;            // text: what is drawn (a notice's resolved text)
@@ -157,6 +169,7 @@ enum class Target { None, Checkbox, Deny, Allow };
 struct Dialog {
     Request req;
     int64_t seq = 0;
+    int64_t openedMs = 0;  // when it was opened (the caller sets it): the expiry of one never shown
     int64_t shownMs = 0;   // the first fully visible frame; 0 until then
     bool checked = false;
     Focus focus = Focus::Deny;
@@ -170,8 +183,16 @@ struct Dialog {
 
     void open(const Request& r, int64_t s);
     bool armed(int64_t now) const { return shownMs > 0 && now - shownMs >= kArmMs; }
+    // Allow counts from arming until its time is up ("0 s left"): what asked may have given up by then,
+    // and Nano's own expiry comes kOwnExpiryGraceMs later.
+    bool mayAllow(int64_t now) const { return armed(now) && now - shownMs < req.timeoutMs; }
     float armFraction(int64_t now) const;
-    bool expired(int64_t now) const { return shownMs > 0 && now - shownMs >= req.timeoutMs + kOwnExpiryGraceMs; }
+    // Its time counts from its first frame, or from its opening while it has none: a pop-up that never
+    // reaches the screen must not hold the controller for good.
+    bool expired(int64_t now) const {
+        const int64_t from = shownMs > 0 ? shownMs : openedMs;
+        return from > 0 && now - from >= req.timeoutMs + kOwnExpiryGraceMs;
+    }
     int secondsLeft(int64_t now) const;
     // A key: value 1 press, 0 release, 2 repeat (ignored). code tells keys apart for the press and
     // release pairing. True when the dialog was answered by it.

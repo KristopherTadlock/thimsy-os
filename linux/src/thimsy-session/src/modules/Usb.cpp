@@ -17,6 +17,16 @@ namespace session {
 
 using namespace usb;
 
+namespace {
+
+// Written only on a change: a write of the same value still wakes every reader of the folder, and a
+// connection is looked at once a second.
+void putKey(Context& ctx, const char* key, const std::string& value) {
+    if (ctx.store().get(key) != value) ctx.store().set(key, value);
+}
+
+}  // namespace
+
 void UsbModule::declare(Declarations& d) {
     d.verb(kVerbPrefix)
         .uevents("extcon")
@@ -64,17 +74,13 @@ bool UsbModule::ensureSupported(Context& ctx, bool event) {
             retryable_ = true;
         }
     }
-    // Written only on a change: a write of the same value still wakes every reader of the folder.
-    const auto put = [&ctx](const char* key, const std::string& value) {
-        if (ctx.store().get(key) != value) ctx.store().set(key, value);
-    };
-    put(kSupportedKey, supported ? "1" : "0");
+    putKey(ctx, kSupportedKey, supported ? "1" : "0");
     conn_ = Connection(supported, gadget_.cable == "udc");
     if (!supported) {
         if (why != unsupportedWhy_) ctx.log("no file transfer: " + why);
         unsupportedWhy_ = why;
-        put(kStateKey, "");
-        put(kResponderKey, "");
+        putKey(ctx, kStateKey, "");
+        putKey(ctx, kResponderKey, "");
         if (retryable_ && retriesLeft_ > 0) {
             --retriesLeft_;
             ctx.setTimerIn(kTick, kSupportedRetryMs);
@@ -108,7 +114,10 @@ void UsbModule::adopt(Context& ctx, pid_t pid) {
     }
     sync_.adopt(have, bound_);
     conn_.adopt(pid, ctx.now());
+    shown_ = true;   // that session's computer may have gone since
     conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
+    // The debug link of that session too: run() keeps it, or ends it when USB Debugging went off.
+    debugLinkUp_ = io_->adoptDebugLink();
     pid_ = pid;
     exitFd_ = io_->watchExit(pid);
     if (exitFd_ >= 0 && !ctx.watchFd(exitFd_, kAdoptedExit)) {
@@ -173,6 +182,7 @@ std::string UsbModule::releaseDrive(Context& ctx, const std::string& id) {
 
 void UsbModule::stop(Context& ctx) {
     conn_.stop(ctx.now());
+    shown_ = false;   // no child at a shutdown: rcK writes everything
     run(ctx);
 }
 
@@ -242,6 +252,7 @@ void UsbModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string& i
     if (phase == SleepPhase::PreSuspend && id == kStepOff) {
         // The computer sees an unplug, before the sync; umtprd is never frozen while bound.
         conn_.sleep(ctx.now());
+        shown_ = false;   // that sync writes the drives out
     } else if (phase == SleepPhase::PostWake && id == kStepOn) {
         readCable(ctx);
         conn_.wake(ctx.now());
@@ -273,9 +284,19 @@ void UsbModule::readDrives(Context& ctx) {
 }
 
 void UsbModule::applyDrives(Context& ctx) {
+    // A card pulled and put in again before this module looked (the session was busy, or was started
+    // again meanwhile) reads the same in volumes.json, but its slot still shows the filesystem of the
+    // card that was pulled: what a computer copied there would be lost without an error.
+    std::array<bool, kSlotCount> replaced{};
+    for (size_t s = 0; s < kSlotCount; ++s) {
+        replaced[s] = bound_[s] != 0 && !io_->slotIsCurrent(s, table_.at(s).path);
+    }
     std::vector<std::string> unplaced;
-    const std::vector<SlotTable::Change> changes = table_.update(drives_, &unplaced);
+    const std::vector<SlotTable::Change> changes = table_.update(drives_, &unplaced, replaced);
     for (const std::string& id : unplaced) ctx.log("drive " + id + " is not offered: every slot of its kind is full");
+    for (const SlotTable::Change& c : changes) {
+        if (replaced[c.slot] && c.after.id == c.before.id) ctx.log("drive " + c.after.id + " was put in again");
+    }
     if (pid_ <= 0) return;   // no connection: the next one binds from the table
     // Emptyings first: the computer is told, then the bind is detached (lazily: the drive may be gone).
     for (const SlotTable::Change& c : changes) {
@@ -303,6 +324,10 @@ void UsbModule::startResponder(Context& ctx) {
     const std::string model = ctx.device()["model"].asString();
     if (!io_->prepare(gadget_, confString(model), serialFor(io_->unitSerial()), debug_, &why))
         ctx.log("gadget prepare: " + why);
+    // USB Debugging's restart stops the old responder and starts this one in one go, so the old
+    // connection's binds are still there. A second bind over one would leave the first in place when
+    // the slot is let go: an ejected card would stay mounted.
+    detachAll();
     std::array<bool, kSlotCount> filled{};
     std::array<bool, kSlotCount> readOnly{};
     for (size_t s = 0; s < kSlotCount; ++s) {
@@ -336,6 +361,34 @@ void UsbModule::detachAll() {
         io_->unbindSlot(s);
         bound_[s] = 0;
     }
+}
+
+// The drives a computer could write to, each in a child of its own: a drive that stopped answering
+// does not keep the others waiting.
+void UsbModule::writeOutDrives(Context& ctx) {
+    for (const Drive& d : drives_) {
+        if (d.readOnly || d.dev.empty() || table_.slotOf(d.id) >= kSlotCount) continue;
+        const auto running = writing_.find(d.dev);
+        if (running != writing_.end()) {
+            running->second = true;   // it may have passed what was copied since it started
+        } else {
+            writeOut(ctx, d.dev);
+        }
+    }
+}
+
+void UsbModule::writeOut(Context& ctx, const std::string& dev) {
+    writing_[dev] = false;
+    Context* c = &ctx;
+    const pid_t pid = io_->writeOut(dev, [this, c, dev](pid_t, int status) {
+        const bool again = writing_[dev];
+        writing_.erase(dev);
+        const int code = exitCodeOf(status);
+        if (code != 0) c->log(dev + " was not written out (exit " + std::to_string(code) + ")");
+        const bool there = std::any_of(drives_.begin(), drives_.end(), [&](const Drive& d) { return d.dev == dev; });
+        if (again && there) writeOut(*c, dev);
+    });
+    if (pid <= 0) writing_.erase(dev);   // the kernel writes it by itself, later
 }
 
 void UsbModule::flush(Context& ctx) {
@@ -385,6 +438,12 @@ void UsbModule::run(Context& ctx) {
         io_->debugLink(wantLink);
     }
     if (!conn_.active() && pid_ <= 0) detachAll();
+    if (conn_.configured()) {
+        shown_ = true;
+    } else if (shown_) {
+        shown_ = false;
+        writeOutDrives(ctx);
+    }
     if (conn_.configured()) flush(ctx);
     // What a session that restarts needs to take the connection over.
     const std::string kept = pid_ > 0 ? renderKept(table_, bound_, sync_.have()) : "";
@@ -404,16 +463,16 @@ void UsbModule::run(Context& ctx) {
 
 void UsbModule::publish(Context& ctx) {
     if (!conn_.supported()) {
-        ctx.store().set(kStateKey, "");
-        ctx.store().set(kResponderKey, "");
-        ctx.store().set(kDebugStateKey, "off");
+        putKey(ctx, kStateKey, "");
+        putKey(ctx, kResponderKey, "");
+        putKey(ctx, kDebugStateKey, "off");
         return;
     }
     // The responder first: whoever sees the state change then reads the pid that goes with it
     // (Nano's transfer counters; a reader that saw "unplugged" must not find the old pid).
-    ctx.store().set(kResponderKey, conn_.responder() > 0 ? std::to_string(conn_.responder()) : "");
-    ctx.store().set(kStateKey, conn_.state());
-    ctx.store().set(kDebugStateKey, debugState(debug_, conn_.configured()));
+    putKey(ctx, kResponderKey, conn_.responder() > 0 ? std::to_string(conn_.responder()) : "");
+    putKey(ctx, kStateKey, conn_.state());
+    putKey(ctx, kDebugStateKey, debugState(debug_, conn_.configured()));
 }
 
 std::unique_ptr<Module> makeUsbModule() { return std::unique_ptr<Module>(new UsbModule()); }

@@ -14,7 +14,8 @@ What it checks in an image:
   - each entry: type GUID (mixed-endian on disk), UTF-16LE name, range inside
     the usable area, no overlaps, 1 MiB alignment;
   - the raw idbloader region (RK3566: sector 64) after the primary entry array
-    and ending before the first partition;
+    and ending before the first partition, with the "RKNS" header the RK3566
+    boot ROM needs;
   - the Thimsy layout (E.6): entries 1 to 5 named uboot, boot, root, data,
     info with their types, uboot to root tiled from LBA 16384 with a spare as
     large as each region, data right behind root's spare and info right
@@ -33,7 +34,10 @@ What it checks in an image:
     entry 7 or lower, and it carries a filesystem. In a written image it is
     info, entry 5, a FAT, so Android mounts something and never offers
     to set up (format) the card before its first boot (OA-2); on a card that
-    has booted it is games, and info is retyped Linux reserved;
+    has booted it is games, and info is retyped Linux reserved, so a card with
+    info retyped and no games fails: Android would offer to format it;
+  - no entry has a GPT attribute set (G2b-10): hidden, read-only or no drive
+    letter would keep a PC from showing or writing info or games;
   - the GUIDs (OA-9): the disk GUID and every entry's unique GUID are set and
     unique. With --release and --device, a written image's GUIDs are the ones
     pinned for that release and device (pinned_guid(), name-based, so a
@@ -60,7 +64,7 @@ import re
 import struct
 import sys
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 MIB = 1024 * 1024
 
@@ -145,7 +149,7 @@ INFO_RULE = ("1 MiB (no firmware pack, QEMU) or a multiple of %d MiB up to %d Mi
 
 # Per family: where the raw first-stage loader sits (in 512-byte sectors).
 FAMILIES: Dict[str, Dict[str, Any]] = {
-    "rk3566": {"idbloader_lba": 64},
+    "rk3566": {"idbloader_lba": 64, "idbloader_magic": b"RKNS"},
     "qemu-aarch64-virt": {"idbloader_lba": None},
 }
 
@@ -313,6 +317,13 @@ def check_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
             if p.sectors % align and p.last_lba != last_usable:
                 rep.error("%s is %d bytes, not a whole number of MiB"
                           % (p.label(), p.sectors * ss))
+
+    if thimsy:
+        for p in parts + nexts:
+            if p.attrs:
+                rep.error("%s has GPT attributes 0x%016x; Thimsy's entries have none (hidden, "
+                          "read-only or no drive letter would keep a PC from using it)"
+                          % (p.label(), p.attrs))
 
     # The raw idbloader: after the primary entry array, before every entry.
     fam = FAMILIES.get(family or "", {})
@@ -523,6 +534,10 @@ def check_vold(parts: List[Part], rep: Report, *, mode: str, thimsy: bool = True
     elif len(public) > 1:
         rep.error("%d entries have a type vold mounts (%s); a card has exactly one"
                   % (len(public), ", ".join(p.label() for p in public)))
+    elif not public:
+        rep.error("no entry has a type vold mounts; a card has exactly one, games (or info "
+                  "until games is ready): with none, Android offers to set up (format) the "
+                  "card (OA-2)")
     for p in public:
         if p.index is not None and p.index > VOLD_MAX_ENTRY:
             rep.error("%s: vold only sees entries 1 to %d" % (p.label(), VOLD_MAX_ENTRY))
@@ -600,6 +615,8 @@ class Image:
         self.f.close()
 
     def read(self, lba: int, count: int = 1) -> bytes:
+        if lba * self.ss >= self.size:   # a damaged header may name any LBA
+            return b""
         self.f.seek(lba * self.ss)
         return self.f.read(count * self.ss)
 
@@ -697,9 +714,12 @@ def parse_entries(raw: bytes, h: Dict[str, Any], rep: Report) -> List[Part]:
 
 def find_idbloader(img: Image, start_lba: int, limit_lba: int,
                    size_bytes: Optional[int]) -> Optional[Part]:
-    """The raw loader's extent: its size if given, else its last non-zero sector."""
+    """The raw loader's extent: its size if given, else its last non-zero sector.
+    None if there is no loader: an empty file, or nothing but zeros."""
     if size_bytes is not None:
-        n = max(1, (size_bytes + img.ss - 1) // img.ss)
+        if size_bytes <= 0:
+            return None
+        n = (size_bytes + img.ss - 1) // img.ss
         return Part(None, "idbloader", "", start_lba, start_lba + n - 1)
     end = None
     lba = start_lba
@@ -806,16 +826,18 @@ def _check_image(img: Image, rep: Report, *, mode: str, family: Optional[str],
     fam = FAMILIES.get(family or "", {})
     if fam.get("idbloader_lba") is not None:
         start = fam["idbloader_lba"] * 512 // ss
-        limit = min([p.first_lba for p in parts] + [n_sectors])
+        # uboot's place bounds it too, so a damaged table never has the whole card read.
+        limit = min([p.first_lba for p in parts] + [n_sectors, LAYOUT_BASE_LBA * 512 // ss])
         idb = find_idbloader(img, start, limit, idbloader_size)
         if idb is not None:
             head = img.read(start, 1)
             magic = head[:4]
             rep.info["idbloader"] = {"first_lba": idb.first_lba, "last_lba": idb.last_lba,
                                      "magic": magic.decode("latin-1")}
-            if magic != b"RKNS":
-                rep.warn("idbloader at LBA %d does not start with Rockchip's 'RKNS' "
-                         "header (an older RC4 header is possible)" % start)
+            if magic != fam["idbloader_magic"]:
+                rep.error("the idbloader at LBA %d does not start with Rockchip's %r header: "
+                          "the %s boot ROM takes nothing else, so the card never starts"
+                          % (start, fam["idbloader_magic"].decode("ascii"), family))
 
     rep.info["gpt"] = {k: v for k, v in prim.items() if not k.startswith("_")}
     rep.info["entries"] = [p.as_dict(ss) for p in parts]
@@ -904,7 +926,8 @@ def parse_genimage(text: str) -> List[Tuple[str, Optional[str], Any]]:
     return block(None)
 
 
-_SIZE = re.compile(r"^(0x[0-9a-fA-F]+|\d+)\s*([kKMGT]?)$")
+# genimage's own sizes (its strtoul_suffix) take no other letter but "s" (sectors).
+_SIZE = re.compile(r"^(0x[0-9a-fA-F]+|\d+)([kKMG]?)$")
 
 
 def parse_size(text: str) -> int:
@@ -912,34 +935,61 @@ def parse_size(text: str) -> int:
     if not m:
         raise ValueError("genimage.cfg: not a size: %r" % text)
     n = int(m.group(1), 0)
-    return n * {"": 1, "k": 1024, "K": 1024, "M": MIB, "G": 1024 * MIB,
-                "T": 1024 * 1024 * MIB}[m.group(2)]
+    return n * {"": 1, "k": 1024, "K": 1024, "M": MIB, "G": 1024 * MIB}[m.group(2)]
 
 
 def _truth(val: str) -> bool:
-    return val.lower() in ("true", "yes", "on", "1")
+    """libconfuse's booleans; genimage stops at any other word."""
+    low = val.lower()
+    if low in ("true", "yes", "on"):
+        return True
+    if low in ("false", "no", "off"):
+        return False
+    raise ValueError("genimage.cfg: not true or false: %r" % val)
 
 
-def genimage_layout(text: str, ss: int = 512) -> Tuple[List[Dict[str, Any]], List[str]]:
+# The options this reader knows the meaning of. genimage has more, and some change the
+# card (bootable, read-only, hidden and no-automount set GPT attributes; gpt-no-backup
+# leaves out the backup GPT), so any other is a problem until it is read here too.
+IMAGE_OPTIONS = {"size", "hdimage", "partition"}
+HDIMAGE_OPTIONS = {"partition-table-type", "gpt-location", "disk-uuid"}
+PARTITION_OPTIONS = {"offset", "size", "image", "in-partition-table", "partition-type-uuid",
+                     "partition-uuid"}
+
+
+def genimage_layout(text: str) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Every hdimage image in the file, with its partitions, in file order.
 
     Returns (images, problems). A partition without an explicit offset and
-    size is a problem: the layout is fixed by E.6, not left to genimage.
+    size is a problem: the layout is fixed by E.6, not left to genimage. So
+    are a second hdimage section, which genimage refuses, and any option
+    outside the lists above.
     """
     problems: List[str] = []
     images: List[Dict[str, Any]] = []
+
+    def known(where: str, body: List[Tuple[str, Optional[str], Any]], names: Set[str]) -> None:
+        for k, _, _ in body:
+            if k not in names:
+                problems.append("%s: gpt_check does not know the option %r" % (where, k))
+
     for key, title, body in parse_genimage(text):
         if key != "image" or not isinstance(body, list):
             continue
         hd = [b for k, _, b in body if k == "hdimage"]
         if not hd:
             continue
+        if len(hd) > 1:
+            problems.append("%s: %d hdimage sections; genimage takes one" % (title, len(hd)))
+        known("%s" % title, body, IMAGE_OPTIONS)
+        known("%s: hdimage" % title, hd[0], HDIMAGE_OPTIONS)
         opts = {k: v for k, _, v in hd[0] if not isinstance(v, list)}
         image_opts = {k: v for k, _, v in body if not isinstance(v, list)}
         parts: List[Dict[str, Any]] = []
         for k, ptitle, pbody in body:
             if k != "partition":
                 continue
+            known("%s: partition %r" % (title, ptitle), pbody, PARTITION_OPTIONS)
             p = {kk: vv for kk, _, vv in pbody if not isinstance(vv, list)}
             entry: Dict[str, Any] = {"name": ptitle or "", "raw": p}
             for need in ("offset", "size"):
@@ -953,22 +1003,25 @@ def genimage_layout(text: str, ss: int = 512) -> Tuple[List[Dict[str, Any]], Lis
             entry["uuid"] = p.get("partition-uuid", "").upper()
             parts.append(entry)
         images.append({"name": title, "hdimage": opts, "partitions": parts,
+                       "gpt_location": (parse_size(opts["gpt-location"])
+                                        if "gpt-location" in opts else None),
                        "size": parse_size(image_opts["size"]) if "size" in image_opts else None})
     return images, problems
 
 
 def check_genimage(path: str, *, family: Optional[str] = None, thimsy: bool = True,
-                   ss: int = 512, release: Optional[str] = None,
-                   device: Optional[str] = None, info_mib: Optional[int] = None) -> Report:
+                   release: Optional[str] = None, device: Optional[str] = None,
+                   info_mib: Optional[int] = None) -> Report:
     """A board's genimage.cfg, or with release and device the cfg
     tools/card_image.py wrote for that device: a board's has no GUIDs (they
     are pinned per device, OA-9), a device's has exactly the pinned ones.
     info_mib: the board's CARD_INFO_MIB, info's size in MiB."""
     rep = Report()
+    ss = 512   # genimage writes no other sector size
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
     try:
-        images, problems = genimage_layout(text, ss)
+        images, problems = genimage_layout(text)
     except ValueError as exc:
         rep.error(str(exc))
         return rep
@@ -981,7 +1034,7 @@ def check_genimage(path: str, *, family: Optional[str] = None, thimsy: bool = Tr
         opts = im["hdimage"]
         if opts.get("partition-table-type", "").lower() != "gpt":
             rep.error("image %s: partition-table-type is not \"gpt\"" % im["name"])
-        if "gpt-location" in opts and parse_size(opts["gpt-location"]) != 2 * ss:
+        if im["gpt_location"] not in (None, 2 * ss):
             rep.error("image %s: gpt-location moved from LBA 2" % im["name"])
         parts: List[Part] = []
         raw: List[Part] = []
@@ -1069,7 +1122,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                          "formatted, and after an update either half of each pair and "
                          "a waiting trial's entries 7 to 9")
     ap.add_argument("--family", choices=sorted(FAMILIES) + ["none"],
-                    help="the SoC family (idbloader rules); from the path if omitted")
+                    help="the SoC family (idbloader rules); from a board's genimage.cfg path "
+                         "if omitted. An image needs it; none leaves the idbloader unchecked")
     ap.add_argument("--layout", choices=("thimsy", "none"), default="thimsy",
                     help="check E.6's names, types and tiling (default) or only GPT rules")
     ap.add_argument("--release", metavar="VERSION",
@@ -1085,6 +1139,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
     if bool(args.release) != bool(args.device):
         ap.error("--release and --device go together")
+    if args.genimage and (args.mode == "card" or args.idbloader_size is not None):
+        ap.error("--mode card and --idbloader-size go with an image, not with --genimage")
+    if args.mode == "card" and args.release:
+        ap.error("--release and --device go with a written image: a card's GUIDs are random")
+    if args.genimage and args.sector_size != 512:
+        ap.error("--sector-size goes with an image: genimage writes 512-byte sectors only")
     if args.info_mib is not None and not info_mib_allowed(args.info_mib):
         ap.error("--info-mib %d is not an info size the layout allows: %s"
                  % (args.info_mib, INFO_RULE))
@@ -1092,20 +1152,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     family = args.family
     if family is None:
         family = family_from_path(args.path)
+        if family is None and not args.genimage and args.layout == "thimsy":
+            ap.error("--family is needed to check the idbloader: %s, or none to leave it "
+                     "unchecked" % ", ".join(sorted(FAMILIES)))
     if family == "none":
         family = None
     try:
         if args.genimage:
             rep = check_genimage(args.path, family=family, thimsy=args.layout == "thimsy",
-                                 ss=args.sector_size, release=args.release,
-                                 device=args.device, info_mib=args.info_mib)
+                                 release=args.release, device=args.device,
+                                 info_mib=args.info_mib)
         else:
             rep = check_image(args.path, mode=args.mode, family=family,
                               thimsy=args.layout == "thimsy", ss=args.sector_size,
                               idbloader_size=args.idbloader_size, release=args.release,
                               device=args.device, info_mib=args.info_mib)
-    except OSError as exc:
-        print("gpt_check: %s" % exc, file=sys.stderr)
+    except (OSError, UnicodeDecodeError) as exc:
+        print("gpt_check: %s: %s" % (args.path, exc), file=sys.stderr)
         return 2
     rep.info["family"] = family
     if args.json:

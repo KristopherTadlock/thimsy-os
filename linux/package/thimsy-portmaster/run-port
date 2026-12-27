@@ -10,6 +10,7 @@ if [ $# -ne 1 ] || [ ! -f "$1" ]; then
 	echo "usage: run-port <port script>" >&2
 	exit 2
 fi
-prepare || exit 1
+# Not PortMaster.sh: a port never runs it.
+prepare control.txt || exit 1
 cd "$(dirname "$1")" || exit 1
 exec /bin/bash "$1"

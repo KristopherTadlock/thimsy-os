@@ -37,7 +37,7 @@ TEST(GameStoreKeys, WhatRunsInsideAGameReads) {
     for (const char* key : {"persist.gammaos.shader.enable", "sys.thimsy.shader.bundle", "persist.gammaos.bfi.enable",
                             "persist.gammaos.bfi.mode", "persist.gammaos.bfi.black_floor",
                             "persist.gammaos.refresh.lock", "persist.gammaos.refresh.rate",
-                            "sys.gammaos.nano.launch_app", "sys.gammaos.nano.app_launched", "sys.thimsy.audio.card",
+                            "sys.thimsy.game.package", "sys.gammaos.nano.app_launched", "sys.thimsy.audio.card",
                             "sys.thimsy.audio.a2dp", "sys.thimsy.audio.headphones", "persist.sys.gammaeq.enable",
                             "persist.sys.spk.peq.pregain"}) {
         EXPECT_TRUE(gs::shown(key)) << key;
@@ -133,15 +133,15 @@ TEST(GameStore, ALaunchIsGivenItWithTheNewestValues) {
     rig.start(makeGameStoreModule());
     // Written by Nano just before its launch request: no change was told yet.
     rig.svc.store().set("persist.gammaos.refresh.rate", "120");
-    rig.svc.store().set("sys.gammaos.nano.launch_app", "retroarch");
+    rig.svc.store().set("sys.thimsy.game.package", "retroarch");
     const Env env = launchEnv(rig);
     EXPECT_EQ(env.get("THIMSY_RUN_DIR"), rig.svc.root() + gs::kRunDir);
     EXPECT_EQ(env.get("THIMSY_PERSIST_FILE"), rig.svc.root() + gs::kPersistFile);
     EXPECT_EQ(rig.svc.read(gs::kPersistFile), "persist.gammaos.refresh.rate=120\n");
-    EXPECT_EQ(rig.svc.read(kRun + "sys.gammaos.nano.launch_app"), "retroarch");
-    rig.svc.store().set("sys.gammaos.nano.launch_app", "");
+    EXPECT_EQ(rig.svc.read(kRun + "sys.thimsy.game.package"), "retroarch");
+    rig.svc.store().set("sys.thimsy.game.package", "");
     launchEnv(rig);
-    EXPECT_FALSE(rig.svc.exists(kRun + "sys.gammaos.nano.launch_app"));
+    EXPECT_FALSE(rig.svc.exists(kRun + "sys.thimsy.game.package"));
 }
 
 TEST(GameStore, WhatIsWrittenThereNeverComesBack) {

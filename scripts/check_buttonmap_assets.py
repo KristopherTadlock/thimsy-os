@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks that a system image carries the files Nano's button map reads.
+"""Checks that a system image, Android's or Linux's, carries the files Nano's button map reads.
 
 usage: check_buttonmap_assets.py [--arcade] SYSTEM_IMG
        check_buttonmap_assets.py --callouts CONTROLLERS_JSON
@@ -12,11 +12,12 @@ and the button map's chord moves to the wrong button; without the rest the map h
 --arcade checks the image the mods made instead (build.sh runs it after them): it must also carry
 the arcade cores' per-game tables in /system/etc/nano_xmb/buttonmap/arcade, each table and licence
 mods/buttonmap-arcade holds (51-buttonmap-arcade.sh installs them), and controllers.json must name the
-arcade panels the tables' classes are drawn on (arcade_controls_plan.md 7.4: arcade1..4, twinstick,
-dial, trackball, lightgun, driving, flight), each SVG present. Without them every arcade game shows
-the generic row, or its class's panel falls back to the table.
+arcade panels the tables' classes are drawn on (ARCADE_PANELS; arcade_controls_plan.md 7.4), each SVG
+present. Without them every arcade game shows the generic row, or its class's panel falls back to the
+table.
 
-SYSTEM_IMG is an ext4 image with the system as root. Needs debugfs on PATH.
+SYSTEM_IMG is an ext4 image with the system as root (needs debugfs on PATH), or a folder that becomes the
+image's /system/etc: linux/build.sh checks the assets it packs for the Linux image that way.
 
 --callouts checks each drawing's callouts instead (the chips joined to the controls by leader lines,
 NanoButtonMapArt's buildDrawing): laid out the way Nano lays them out, at the screen sizes Thimsy meets
@@ -31,6 +32,7 @@ chips, and lists the rest as approximate. The layout test (NanoButtonMapLayout_t
 the real font and code, also with "not mapped" chips and eight hotkeys) is the one that decides.
 """
 
+import glob
 import json
 import math
 import os
@@ -45,7 +47,10 @@ BUTTONMAP_FILES = ("pads.json", "retropad.json", "browser.json")
 CATALOG = "controllers.json"
 ARCADE = BUTTONMAP + "/arcade"
 ARCADE_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "buttonmap-arcade")
-# The arcade panels (NanoButtonMapArcade.cpp drawingFor), in controllers.json with their SVGs.
+# What 51-buttonmap-arcade.sh installs of it, by the same patterns (neither takes a hidden file).
+ARCADE_FILES = ("*.tsv", "LICENSE.*.txt")
+# The arcade panels (every drawing NanoButtonMapArcade.cpp's drawingFor names; the unit test holds the two
+# together), in controllers.json with their SVGs.
 ARCADE_PANELS = ("arcade1", "arcade2", "arcade3", "arcade4", "arcade6", "neogeo", "twinstick", "dial", "trackball",
                  "lightgun", "driving", "flight")
 
@@ -53,10 +58,8 @@ ARCADE_PANELS = ("arcade1", "arcade2", "arcade3", "arcade4", "arcade6", "neogeo"
 def arcade_tables(src=ARCADE_SRC):
     """The file names mods/buttonmap-arcade holds (what 51-buttonmap-arcade.sh installs): the tables,
     and the licence texts that must sit beside them (LICENSE.fbneo.txt beside fbneo.tsv, D4)."""
-    try:
-        return sorted(n for n in os.listdir(src) if n.endswith(".tsv") or re.fullmatch(r"LICENSE\.\w+\.txt", n))
-    except OSError:
-        return []
+    return sorted(os.path.basename(p) for pattern in ARCADE_FILES
+                  for p in glob.glob(os.path.join(glob.escape(src), pattern)))
 
 
 def debugfs(image, request):
@@ -72,8 +75,20 @@ def debugfs(image, request):
     return proc.stdout
 
 
+def in_tree(tree, path):
+    """Where TREE, a folder laid out as /system/etc, has the image's PATH."""
+    return os.path.join(tree, posixpath.relpath(path, "/system/etc"))
+
+
 def listing(image, folder):
     """{name: size} of the non-empty regular files in FOLDER, None when FOLDER is missing."""
+    if os.path.isdir(image):
+        try:
+            with os.scandir(in_tree(image, folder)) as entries:
+                sizes = {e.name: e.stat().st_size for e in entries if e.is_file(follow_symlinks=False)}
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        return {name: size for name, size in sizes.items() if size}
     out = debugfs(image, "ls -p " + folder).decode("utf-8", "replace")
     files, seen = {}, False
     for line in out.splitlines():
@@ -86,6 +101,16 @@ def listing(image, folder):
         if mode.startswith("100") and size.isdigit() and int(size) > 0:
             files[name] = int(size)
     return files if seen else None
+
+
+def content(image, path):
+    """The text of the image's file PATH."""
+    if os.path.isdir(image):
+        with open(in_tree(image, path), "rb") as f:
+            data = f.read()
+    else:
+        data = debugfs(image, "cat " + path)
+    return data.decode("utf-8", "replace")
 
 
 def drawings(catalog_text):
@@ -143,7 +168,7 @@ def check(image, arcade=()):
         listings[ARCADE] = listing(image, ARCADE)
     catalog = None
     if CATALOG in (listings[CONTROLLERS] or {}):
-        catalog = debugfs(image, "cat " + posixpath.join(CONTROLLERS, CATALOG)).decode("utf-8", "replace")
+        catalog = content(image, posixpath.join(CONTROLLERS, CATALOG))
         for path in drawings(catalog)[0]:
             folder = posixpath.dirname(path)
             if folder not in listings:
@@ -171,6 +196,7 @@ LABEL_MIN_CHARS = 4   # kChipLabelMinChars
 CAP_STEPS = (0.85, 0.7, 0.55)   # kChipCapSteps: the chips' width capped at these parts of the widest
 KEEP_SCALE = 0.75     # kChipLabelKeepScale
 OVER_PX = 1.0         # kLeaderOverPx: a line's width
+SETTLE_PX = 2         # kSettlePx: how far a chip moves on the whole pixels it is drawn on
 # Leaders that may graze a control (its outer half, never its middle): NanoButtonMapLayout_test's kGrazes.
 GRAZES = {("dualshock", "btn-square", "btn-cross"), ("n3ds", "btn-y", "stick-r"), ("jaguar", "btn-c", "btn-a"),
           ("jaguar", "btn-c", "btn-b"), ("phone", "btn-fire", "dpad-up"), ("wii", "btn-home", "btn-plus"),
@@ -179,7 +205,7 @@ GRAZES = {("dualshock", "btn-square", "btn-cross"), ("n3ds", "btn-y", "stick-r")
 
 
 def text_w(text, px):
-    return len(text) * px * EM
+    return math.ceil(len(text) * px * EM)   # whole pixels, as measure()
 
 
 def chip_text(keys, label, px, max_w, cpad):
@@ -200,6 +226,8 @@ class Lab:
         self.a, self.text, self.cw, self.ch, self.prio = a, text, cw, ch, prio
         self.side = (a.get("side") or "e")[0]
         self.x = self.y = 0.0
+        self.at = self.line = None   # leader()'s last answer, and the place and scale it is for
+        self.near = (None, ())       # others()'s, and the scale
 
 
 def prio_of(a):
@@ -245,15 +273,12 @@ def centre(a, vb, s):
 
 def segs_cross(p, q, r, t):
     """Whether segments pq and rt cross (a shared end does not count)."""
-    def orient(a, b, c):
-        v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-        return 0 if abs(v) < 1e-6 else (1 if v > 0 else -1)
-    if max(p[0], q[0]) < min(r[0], t[0]) or max(r[0], t[0]) < min(p[0], q[0]):
-        return False
-    if max(p[1], q[1]) < min(r[1], t[1]) or max(r[1], t[1]) < min(p[1], q[1]):
-        return False
-    o1, o2, o3, o4 = orient(p, q, r), orient(p, q, t), orient(r, t, p), orient(r, t, q)
-    return o1 * o2 < 0 and o3 * o4 < 0
+    def apart(a, b, c, d):   # both ends of one on the same side of the other's line, or on it
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        u = dx * (c[1] - a[1]) - dy * (c[0] - a[0])
+        v = dx * (d[1] - a[1]) - dy * (d[0] - a[0])
+        return not (u >= 1e-6 and v <= -1e-6 or u <= -1e-6 and v >= 1e-6)
+    return not apart(p, q, r, t) and not apart(r, t, p, q)
 
 
 def uncross(g, vertical, vb, s, gap):
@@ -295,22 +320,38 @@ def clamp(g, vertical, lo, hi):
         setattr(l, k, getattr(l, k) + shift)
 
 
-def overs_of(l, d, s):
-    """How many other controls a chip's leader runs over (oversOf)."""
-    vb = d["viewBox"]
-    (sx, sy), (ex, ey) = leader(l, vb, s)
-    ax, ay = centre(l.a, vb, s)
-    n = 0
-    for b in d["anchors"]:
-        if b is l.a or b.get("kind") == "touch" or same_control(l.a, b):
-            continue
-        bx, by = centre(b, vb, s)
-        br = b.get("r", 0) * s
-        if math.hypot(bx - ax, by - ay) < br + l.a.get("r", 0) * s:
-            continue
-        if seg_dist((ex, ey), (sx, sy), (bx, by)) < br + OVER_PX:
+def overs_of(l, d, s, middle=False):
+    """How many other controls a chip's leader runs over, or only through the MIDDLE half of (oversOf)."""
+    return overs_on(l, leader(l, d["viewBox"], s), d, s, (0.0, 0.0), middle)[0]
+
+
+def others(l, d, s):
+    """The controls the leader of L may not run over, as (x, y, r, whether both are keys of a keypad): not a
+    touch screen, an arrow of the same D-pad or one that overlaps L's own control."""
+    if l.near[0] != s:
+        own, vb = l.a, d["viewBox"]
+        ax, ay = centre(own, vb, s)
+        near = []
+        for b in d["anchors"]:
+            if b is own or b.get("kind") == "touch" or same_control(own, b):
+                continue
+            bx, by = centre(b, vb, s)
+            br = b.get("r", 0) * s
+            if math.hypot(bx - ax, by - ay) >= br + own.get("r", 0) * s:
+                near.append((bx, by, br, own.get("kind") == "key" and b.get("kind") == "key"))
+        l.near = s, near
+    return l.near[1]
+
+
+def overs_on(l, line, d, s, at, middle):
+    """(controls, keys): how many other controls LINE, the leader of L, runs over, the drawing's corner AT, and
+    how many of them are keys of a number keypad under a key's line (oversOn)."""
+    n = keys = 0
+    for bx, by, br, key in others(l, d, s):
+        if seg_dist(line[1], line[0], (at[0] + bx, at[1] + by)) < (br * 0.5 if middle else br + OVER_PX):
             n += 1
-    return n
+            keys += key
+    return n, keys
 
 
 def crossings_of(g, vb, s):
@@ -325,12 +366,14 @@ def crossings_of(g, vb, s):
 
 def crossings_with(l, everyone, vb, s):
     """How many other leaders a chip's leader crosses."""
-    return sum(crossings_of([l, o], vb, s) for o in everyone if o is not l)
+    line, own = leader(l, vb, s), centre(l.a, vb, s)
+    return sum(o is not l and segs_cross(*line, *leader(o, vb, s)) and centre(o.a, vb, s) != own for o in everyone)
 
 
 def unobstruct(g, everyone, vertical, d, s, gap):
-    """Leaders kept off each other and off the other controls: neighbours trade places when that
-    helps, then each chip slides within its room to the fewest crossings, then controls (unobstruct)."""
+    """Leaders kept off each other and off the other controls: a column's neighbours trade places when
+    that helps, then each chip slides within its room to the fewest crossings, then controls; a row's
+    neighbours trade places only to take a leader out of a control's middle (unobstruct)."""
     if not g:
         return
     vb = d["viewBox"]
@@ -348,7 +391,35 @@ def unobstruct(g, everyone, vertical, d, s, gap):
                 g[i], g[i + 1] = b, a
             else:
                 a.y, b.y = b.y, a.y
-    extent = (vb[3] if vertical else vb[2]) * s
+    slide(g, cost, k, size, (vb[3] if vertical else vb[2]) * s, gap)
+    if vertical:
+        return
+
+    def through():
+        return sum(overs_of(l, d, s, True) for l in g)
+
+    def total():
+        return sum(cost(l) for l in g)
+    best = (through(), total())
+    for i in range(len(g) - 1):
+        if best[0] == 0:
+            break
+        order, at = list(g), [l.x for l in g]
+        a, b = g[i], g[i + 1]
+        a.x, b.x = b.x + b.cw - a.cw, a.x
+        g[i], g[i + 1] = b, a
+        slide(g, cost, k, size, vb[2] * s, gap)
+        now = (through(), total())
+        if now[0] < best[0] and now[1] < best[1]:
+            best = now
+            continue
+        g[:] = order
+        for l, x in zip(g, at):
+            l.x = x
+
+
+def slide(g, cost, k, size, extent, gap):
+    """Each chip of G slid within the room its neighbours leave it to where its COST is least."""
     for i, l in enumerate(g):
         cur = getattr(l, k)
         best = cost(l)
@@ -400,6 +471,76 @@ def place(labs, d, s, gap, polish=False):
     return box
 
 
+def drawn_line(l, chip, vb, s, origin):
+    """The leader of L with its CHIP where it is drawn, the drawing's unrounded corner at ORIGIN (drawnLine)."""
+    there = Lab(l.a, l.text, chip[2], chip[3], l.prio)
+    there.x, there.y = chip[0] - origin[0], chip[1] - origin[1]
+    return tuple((x + origin[0], y + origin[1]) for x, y in leader(there, vb, s))
+
+
+def settle(labs, chips, d, s, origin, box, band, gap, labelled):
+    """CHIPS, the rects (x, y, w, h) of LABS on whole pixels, with those moved whose line runs over a control
+    or which lie on another chip now: at most SETTLE_PX along their side, the chips in the way along with
+    them, within BAND, and only where that leaves fewer such chips and no more lines that cross a line or a
+    chip (settle). ORIGIN is the drawing's corner before the rounding, BOX the one it is drawn at."""
+    vb = d["viewBox"]
+    chips = [list(c) for c in chips]
+
+    def line(i):
+        return drawn_line(labs[i], chips[i], vb, s, origin)
+
+    def wrong(i):
+        n, keys = overs_on(labs[i], line(i), d, s, box, labelled)
+        n -= keys > 0   # a number keypad's key line may pass one other key
+        return n + sum(j != i and rects_meet(chips[i], chips[j]) for j in range(len(labs)))
+
+    def all_wrong():
+        return sum(wrong(i) for i in range(len(labs)))
+
+    def clashes():
+        lines = [line(i) for i in range(len(labs))]
+        n = 0
+        for i in range(len(labs)):
+            for j in range(len(labs)):
+                n += j != i and seg_hits_rect(*lines[i], chips[j])
+                n += (j > i and centre(labs[i].a, vb, s) != centre(labs[j].a, vb, s)
+                      and segs_cross(*lines[i], *lines[j]))
+        return n
+    now = all_wrong()
+    if now == 0:
+        return chips
+    clash = clashes()
+    for side in "wens":
+        k, size = (1, 3) if side in "we" else (0, 2)
+        lo, hi = band[k], band[k] + band[size]
+        g = sorted((i for i in range(len(labs)) if labs[i].side == side), key=lambda i: chips[i][k])
+
+        def shove(p, by):
+            """Chip P of the side moved, and the ones in its way; False when one would leave the band."""
+            chips[g[p]][k] += by
+            q = p
+            while by > 0 and q + 1 < len(g) and chips[g[q + 1]][k] < chips[g[q]][k] + chips[g[q]][size] + gap:
+                chips[g[q + 1]][k] = chips[g[q]][k] + chips[g[q]][size] + gap
+                q += 1
+            while by < 0 and q > 0 and chips[g[q - 1]][k] > chips[g[q]][k] - gap - chips[g[q - 1]][size]:
+                chips[g[q - 1]][k] = chips[g[q]][k] - gap - chips[g[q - 1]][size]
+                q -= 1
+            return lo <= chips[g[q]][k] and chips[g[q]][k] + chips[g[q]][size] <= hi
+        for p in range(len(g)):
+            if wrong(g[p]) == 0:
+                continue
+            was = best = [list(c) for c in chips]
+            for step in range(1, SETTLE_PX + 1):
+                for by in (-step, step):
+                    if shove(p, by):
+                        n = all_wrong()
+                        if n < now and clashes() <= clash:
+                            now, best = n, [list(c) for c in chips]
+                    chips = [list(c) for c in was]
+            chips = best
+    return chips
+
+
 def rect(l):
     return (math.floor(l.x), math.floor(l.y), l.cw, l.ch)
 
@@ -438,12 +579,17 @@ def seg_dist(p, q, c):
 
 
 def leader(l, vb, s):
-    """The leader as drawn: from the chip to the control's edge."""
+    """The leader as drawn: from the chip to the control's edge. Kept until the chip or the scale changes: the
+    layout asks for the same lines over and over."""
+    if l.at == (l.x, l.y, s):
+        return l.line
+    l.at = (l.x, l.y, s)
     sx, sy = attach(l)
     ax, ay = centre(l.a, vb, s)
     d = math.hypot(sx - ax, sy - ay)
     rr = min(l.a.get("r", 0) * s, d)
-    return (sx, sy), ((ax + (sx - ax) / d * rr, ay + (sy - ay) / d * rr) if d > 0 else (ax, ay))
+    l.line = (sx, sy), ((ax + (sx - ax) / d * rr, ay + (sy - ay) / d * rr) if d > 0 else (ax, ay))
+    return l.line
 
 
 def chip_rows(d):
@@ -453,8 +599,9 @@ def chip_rows(d):
 
 
 def callout_layout(d, w, h, px, labelled):
-    """(labs, stripped, scale, avail): the chips buildDrawing would place on drawing D for a WxH screen at
-    body size PX, with the in-game label when LABELLED, and the controls sent to the strip."""
+    """(labs, stripped, scale, at): the chips buildDrawing would place on drawing D for a WxH screen at body
+    size PX, with the in-game label when LABELLED, the controls sent to the strip, and how far from the labs'
+    origin the drawing is drawn (it stands on whole pixels, as the chips do)."""
     title = round(px * 1.3)
     small = max(13, round(px * 0.85))
     pad = round(px * 0.75)
@@ -495,15 +642,22 @@ def callout_layout(d, w, h, px, labelled):
         if not good(fit):
             fit = next((f for f in (fit_chips(labs_for(widest * k), d, iw, avail_h) for k in CAP_STEPS) if good(f)),
                        shortest)
-    return fit[0], fit[1], fit[2], (iw, avail_h)
+    labs, stripped, s, p = fit
+    origin = ((iw - (p[2] - p[0])) / 2 - p[0], -p[1])
+    box = [math.floor(v + 0.5) for v in origin]
+    chips = [(math.floor(origin[0] + l.x + 0.5), math.floor(origin[1] + l.y + 0.5), l.cw, l.ch) for l in labs]
+    band = (0, 0, iw, math.ceil(p[3] - p[1]))
+    for l, c in zip(labs, settle(labs, chips, d, s, origin, box, band, GAP, labelled)):
+        l.x, l.y = c[0] - origin[0], c[1] - origin[1]
+    return labs, stripped, s, (box[0] - origin[0], box[1] - origin[1])
 
 
 def fit_chips(labs, d, iw, avail_h):
-    """(labs, stripped, scale): the largest scale at which drawing D and its chips fit IW x AVAIL_H; a
+    """(labs, stripped, scale, bounds): the largest scale at which drawing D and its chips fit IW x AVAIL_H; a
     chip that collides, or whose leader crosses a chip or another leader, goes to the strip (fitChips)."""
     vb = d["viewBox"]
     stripped = []
-    s = 0.0
+    s, bounds = 0.0, [0.0, 0.0, 0.0, 0.0]
     for _ in range(64):
         lo, hi = 0.01, min(iw / vb[2], avail_h / vb[3])
         for _ in range(24):
@@ -514,7 +668,7 @@ def fit_chips(labs, d, iw, avail_h):
             else:
                 hi = mid
         s = lo
-        place(labs, d, s, GAP, True)
+        bounds = place(labs, d, s, GAP, True)
         worst = None
 
         def consider(i):
@@ -542,30 +696,35 @@ def fit_chips(labs, d, iw, avail_h):
         if worst is None:
             break
         stripped.append(labs.pop(worst))
-    return labs, stripped, s
+    return labs, stripped, s, bounds
 
 
 def callout_problems(d, w, h, px, labelled):
     """What makes drawing D's callouts hard to read at WxH, body PX (see the module's --callouts)."""
-    labs, stripped, s, _ = callout_layout(d, w, h, px, labelled)
-    return placed_problems(d, labs, stripped, s, labelled)
+    labs, stripped, s, at = callout_layout(d, w, h, px, labelled)
+    return placed_problems(d, labs, stripped, s, labelled, at)
 
 
-def placed_problems(d, labs, stripped, s, labelled):
-    """The problems of chips LABS placed on drawing D at scale S (STRIPPED: those sent to the strip)."""
+def placed_problems(d, labs, stripped, s, labelled, at=(0.0, 0.0)):
+    """The problems of chips LABS placed on drawing D at scale S, its corner AT (STRIPPED: the chips sent to
+    the strip)."""
     vb = d["viewBox"]
     # With in-game labels a crowded drawing may send chips to the strip, where the label is whole.
     out = [] if labelled else ["%s leaves the drawing (the strip under it)" % l.a["id"] for l in stripped]
     lines = [leader(l, vb, s) for l in labs]
+
+    def placed(a):
+        x, y = centre(a, vb, s)
+        return at[0] + x, at[1] + y
     for i, a in enumerate(labs):
         for j in range(i + 1, len(labs)):
             b = labs[j]
-            if centre(a.a, vb, s) != centre(b.a, vb, s) and segs_cross(lines[i][0], lines[i][1], lines[j][0], lines[j][1]):
+            if centre(a.a, vb, s) != centre(b.a, vb, s) and lines_cross(lines[i], lines[j]):
                 out.append("the leaders of %s and %s cross" % (a.a["id"], b.a["id"]))
             if rects_meet(rect(a), rect(b)):
                 out.append("the chips of %s and %s overlap" % (a.a["id"], b.a["id"]))
     for i, l in enumerate(labs):
-        mine = centre(l.a, vb, s)
+        mine = placed(l.a)
         for j, o in enumerate(labs):
             if j != i and seg_hits_rect(lines[i][0], lines[i][1], rect(o)):
                 out.append("the leader of %s runs through the chip of %s" % (l.a["id"], o.a["id"]))
@@ -573,7 +732,7 @@ def placed_problems(d, labs, stripped, s, labelled):
         for b in d["anchors"]:   # every control, with a chip or not
             if b["id"] == l.a["id"] or b.get("kind") == "touch" or same_control(l.a, b):
                 continue
-            c, r = centre(b, vb, s), b.get("r", 0) * s
+            c, r = placed(b), b.get("r", 0) * s
             # A control that overlaps it is part of it (the D-pad's arrows, a stick's directions).
             if math.hypot(c[0] - mine[0], c[1] - mine[1]) < r + l.a.get("r", 0) * s:
                 continue
@@ -589,6 +748,12 @@ def placed_problems(d, labs, stripped, s, labelled):
             if math.hypot(nx - c[0], ny - c[1]) < r * 0.75:
                 out.append("the chip of %s covers %s" % (l.a["id"], b["id"]))
     return out
+
+
+def lines_cross(m, n):
+    """Whether two leaders cross as the eye sees it: one that ends within half a pixel of the other only
+    touches it (the chips stand on whole pixels; the layout test's cross)."""
+    return segs_cross(*m, *n) and min(seg_dist(*m, n[0]), seg_dist(*m, n[1]), seg_dist(*n, m[0]), seg_dist(*n, m[1])) >= 0.5
 
 
 def hard(problem):

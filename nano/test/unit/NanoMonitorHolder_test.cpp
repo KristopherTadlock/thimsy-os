@@ -45,15 +45,18 @@ class FakePlatform : public monhold::Platform {
     std::vector<std::string> published;
     std::atomic<int> applies{0};
     bool uhdOn = false;
+    std::atomic<bool> full{false};   // the store cannot be written
 
     int64_t nowMs() override { return now.load(); }
     std::string readStore() override {
         std::lock_guard<std::mutex> lk(mu);
         return store;
     }
-    void writeStore(const std::string& text) override {
+    bool writeStore(const std::string& text) override {
+        if (full) return false;
         std::lock_guard<std::mutex> lk(mu);
         store = text;
+        return true;
     }
     void publish(const std::string& value) override {
         std::lock_guard<std::mutex> lk(mu);
@@ -319,4 +322,92 @@ TEST(NanoMonitorHolder, NativeStep) {
     EXPECT_EQ(2, next.heldIndex());
     int status = -1;
     EXPECT_NE(std::string::npos, run(next, "list", &status).find("\nnativeauto off\n"));
+}
+
+// A 1366 x 768 TV that takes 1080p too: Auto runs it at its own size, under the applying marker as every
+// native pick; a kept mode wins.
+TEST(NanoMonitorHolder, A768pPanelRunsAtItsOwnSize) {
+    FakePlatform p;
+    Holder h(&p);
+    h.start(true);
+    Monitor m = monitor(kKey);
+    m.modes = {mode(1920, 1080, 60), mode(1366, 768, 59.79f), mode(1280, 720, 60)};
+    m.atConnect = 1;
+    m.nativeWidth = 1366;
+    m.nativeHeight = 768;
+    h.connected(m);
+    EXPECT_EQ(1, h.heldIndex());
+    EXPECT_EQ("1366x768@59.79;auto", h.propValue());
+    EXPECT_EQ("applying " + kKey + "\n", p.stored());
+
+    // A crash before it got through: 1080p from then on.
+    Holder next(&p);
+    next.start(false);
+    next.connected(m);
+    EXPECT_EQ(0, next.heldIndex());
+    next.activeChanged(next.heldIndex());
+    int status = -1;
+    // The list names the TV's own size, for Output Resolution to offer it; tried and kept, it is back.
+    EXPECT_NE(std::string::npos, run(next, "list", &status).find("\nnative 1366x768\nnativeauto off\n"));
+    EXPECT_EQ("trial 1366x768@59.79 15 1920x1080@60\n", tryOn(next, p, "1366 768 59.79", true, &status));
+    EXPECT_EQ("kept 1366x768@59.79\n", run(next, "keep", &status));
+    EXPECT_EQ("1366x768@59.79;user", next.propValue());
+
+    FakePlatform kept;
+    kept.store = "mode " + kKey + " 1280x720@60\n";
+    Holder user(&kept);
+    user.start(true);
+    user.connected(m);
+    EXPECT_EQ("1280x720@60;user", user.propValue());
+}
+
+// The store cannot be written (a full card): the verbs that change a stored mode say so and change nothing,
+// as the next Nano reads the old store.
+TEST(NanoMonitorHolder, AStoreThatCannotBeWritten) {
+    FakePlatform p;
+    p.store = "mode " + kKey + " 1280x720@60\n";
+    Holder h(&p);
+    h.start(true);
+    h.connected(monitor(kKey));
+    h.activeChanged(h.heldIndex());
+    p.now += monpolicy::kApplyingMs;
+    h.tick();
+    p.full = true;
+    int status = -1;
+    EXPECT_EQ("trial 1920x1080@120 15 1280x720@60\n", tryOn(h, p, "1920 1080 120", true, &status));
+    EXPECT_EQ("Error: 1920x1080@120 could not be saved; back at 1280x720@60;user\n", run(h, "keep", &status));
+    EXPECT_EQ(1, status);
+    EXPECT_EQ(4, h.heldIndex());
+    EXPECT_EQ("Error: the change could not be saved; still at 1280x720@60;user\n", run(h, "auto", &status));
+    EXPECT_EQ(1, status);
+    EXPECT_EQ(4, h.heldIndex());
+    EXPECT_EQ("Error: the change could not be saved\n", run(h, "forget", &status));
+    EXPECT_EQ(1, status);
+    EXPECT_EQ("1280x720@60;user", h.propValue());
+    EXPECT_EQ("mode " + kKey + " 1280x720@60\n", p.stored());
+    // Room again: Auto goes through.
+    p.full = false;
+    EXPECT_EQ("auto 1920x1080@60;auto\n", run(h, "auto", &status));
+    EXPECT_EQ("", p.stored());
+}
+
+// A crash on a full card: start() drops the mode in memory, but the file keeps it, and a Nano that starts
+// after a clean end would hold it again. Forget says that it could not be saved.
+TEST(NanoMonitorHolder, ForgetAfterACrashOnAFullCard) {
+    const std::string left = "mode " + kKey + " 1280x720@60\napplying " + kKey + "\n";
+    FakePlatform p;
+    p.store = left;
+    p.full = true;
+    Holder h(&p);
+    h.start(false);
+    h.connected(monitor(kKey));
+    int status = -1;
+    EXPECT_EQ("Error: the change could not be saved\n", run(h, "forget", &status));
+    EXPECT_EQ(1, status);
+    EXPECT_EQ(left, p.stored());
+    // Room again: Forget goes through, and Auto still skips the native step.
+    p.full = false;
+    EXPECT_EQ("forgot 0 monitors\n", run(h, "forget", &status));
+    EXPECT_EQ(0, status);
+    EXPECT_EQ("nonative " + kKey + "\n", p.stored());
 }

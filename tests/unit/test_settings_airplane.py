@@ -36,8 +36,8 @@ class SettingsTreeAirplaneMode(util.TestCase):
 
     def test_the_toggle_runs_the_quick_menus_command_after_its_write(self):
         body = self.toggle()
-        # The write (writeSettingValue) comes first; then the shared helper turns the radios.
-        self.assertLess(body.index("writeSettingValue(n.source, n.key, newVal);"),
+        # The write (saveSetting) comes first; then the shared helper turns the radios.
+        self.assertLess(body.index("saveSetting(n.source, n.key, newVal)"),
                         body.index("if (effect == settingrows::ToggleEffect::AirplaneMode) airplaneModeApply(!isOn);"))
         self.assertIn("nanoseam::radios::setAirplaneMode(on);", self.apply())
 

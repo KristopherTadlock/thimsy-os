@@ -51,7 +51,9 @@ namespace nrc = android::nanorescuecore;
 
 constexpr const char* kRescueSock = "/run/thimsy/rescue.sock";
 constexpr int kBufferCount = 2;
-// How long lock() waits for the hook's buffers after an alloc.
+// How long lock() waits for the hook's buffers after an alloc. The hook can take longer (its thread
+// waits behind a commit of the game's, or for contiguous memory): that frame is dropped, and follow()
+// asks for another once the buffers are here.
 constexpr int kAllocWaitMs = 250;
 
 // ---- The wire, pure --------------------------------------------------------------------------------
@@ -104,6 +106,9 @@ private:
     uint64_t mConnections = 0, mConnectionsSeen = 0;
     nrc::Geometry mGeometry, mGeometrySeen;
     bool mAllocSent = false;
+    // A frame was dropped because the hook's buffers had not come within kAllocWaitMs: when they do,
+    // follow() says so, and the core paints the menu again.
+    bool mFrameMissed = false;
     bool mShown = false;
     int mFd[kBufferCount] = {-1, -1};
     void* mMap[kBufferCount] = {nullptr, nullptr};

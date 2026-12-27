@@ -91,8 +91,17 @@ void uninstall();
 void setLaunchHandler(std::function<void(const LaunchRequest&)> launch);
 
 // The request the default sessionRequest writes: "<seq>:<verb>", seq one past the number in the
-// key's current value (Nano is its only writer; the session ignores a repeated seq).
+// key's current value (its last line; the session ignores a repeated seq).
 std::string nextRequest(const std::string& current, const std::string& verb);
+
+// What the default sessionRequest puts in the key: nextRequest, behind the requests in it that the
+// session has not read yet, one a line, oldest first. The key holds one value, and the session is away
+// from it for a second or more after a wake (Wi-Fi comes back) or while it mounts a card: the mode
+// Nano asks back at the wake was lost to the launch after it, and the game ran on the sleep's clocks.
+// `taken` is sys.thimsy.session.taken, the number of the last request the session read. An older one
+// that the new one replaces is left out (a volume, a mode, a sleep before a wake), and the oldest go
+// when the value would be longer than the store takes.
+std::string requestValue(const std::string& current, const std::string& taken, const std::string& verb);
 
 // One thimsy-session request from elsewhere in the Linux platform (the power actions, G7-power),
 // through the installed handlers' sessionRequest (the default before install()), so every request

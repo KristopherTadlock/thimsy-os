@@ -70,6 +70,10 @@ void tp_shade_note_settings(tp_shade_state* s, int64_t now, int on) {
     else if (s->disabled_since_ns == 0) s->disabled_since_ns = now;
 }
 
+void tp_shade_note_compiled(tp_shade_state* s, uint32_t settings_generation) {
+    s->settings_shown = settings_generation - 1;
+}
+
 int tp_shade_should_reshade(const tp_shade_state* s, int64_t now, uint32_t settings_generation, int on) {
     if (s->path != TP_PATH_S1 || s->owned_by_sdl) return 0;
     if (s->last_flip_ns == 0) return 0;                      /* no game frame yet */
@@ -77,7 +81,7 @@ int tp_shade_should_reshade(const tp_shade_state* s, int64_t now, uint32_t setti
     if (now - s->last_flip_ns < 2 * s->frame_period_ns) return 0; /* the game's flips will show it */
     if (s->last_reshade_ns != 0 && now - s->last_reshade_ns < s->reshade_interval_ns) return 0;
     /* Off, with the game's own frame on screen: nothing to show and nothing to put back, so no
-     * modeset (a launch_app or 4x3.exclude write while shaders are off changes nothing on screen,
+     * modeset (a game.package or 4x3.exclude write while shaders are off changes nothing on screen,
      * and once O2 exists the primary may hold Nano's frame under the Quick Menu). Turning the
      * shader off while a hook buffer is on screen still needs a commit: the game's frame goes back. */
     if (!on && !s->ring_on_screen) return 0;

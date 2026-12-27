@@ -198,6 +198,21 @@ TEST_F(ShaderCompileTest, TheResultIsTheOneWithThisJobsId) {
     EXPECT_TRUE(end.stderrTail.empty());
 }
 
+// shaderc could not be started (no memory for the fork, say), so nothing opened the stderr file: what
+// the preset before left in it is not shown as this one's error.
+TEST_F(ShaderCompileTest, TheErrorTextOfTheJobBeforeIsNotThisOnes) {
+    sc::SessionShadeIo io = make();
+    writeText(paths_.stderrFile, "other.slang:12: syntax error\n");
+    ASSERT_TRUE(io.spawn(job("/p.slangp")));
+    ts::CompileEnd notStarted;
+    notStarted.how = ts::Ended::NotStarted;
+    property_set(ls::kResultKey, ls::resultValue(io.jobId(), notStarted).c_str());
+    ts::CompileEnd end;
+    ASSERT_TRUE(io.pollEnd(&end));
+    EXPECT_EQ(end.how, ts::Ended::NotStarted);
+    EXPECT_EQ(end.stderrTail, "");
+}
+
 // A session that never answers: not started, once its own limit and the grace have passed.
 TEST_F(ShaderCompileTest, ASessionThatNeverAnswersEndsTheJobAsNotStarted) {
     sc::SessionShadeIo io = make();

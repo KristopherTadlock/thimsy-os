@@ -44,6 +44,7 @@ TEST(FakeAppsKeyboards, RecordsEveryCall) {
     nanoseam::apps::launchReplacing("com.old.app", "com.new.app");
     nanoseam::apps::launchOnDisplay("", "com.new.app", 2);
     EXPECT_TRUE(nanoseam::apps::appPresent("com.new.app"));
+    EXPECT_FALSE(nanoseam::apps::nothingToOpen("com.new.app"));
     EXPECT_TRUE(nanoseam::keyboards::select("com.example/.Ime"));
     EXPECT_EQ(nanoseam::keyboards::currentLine(), "");
     EXPECT_EQ(nanoseam::keyboards::enabledList(), "");
@@ -53,7 +54,7 @@ TEST(FakeAppsKeyboards, RecordsEveryCall) {
     const std::vector<std::string> want = {
         "forceStop com.retroarch.aarch64", "forceStopWithin org.ppsspp.ppsspp",
         "allowAllFilesAccess com.flycast.emulator", "launchReplacing com.old.app com.new.app",
-        "launchOnDisplay  com.new.app 2", "appPresent com.new.app",
+        "launchOnDisplay  com.new.app 2", "appPresent com.new.app", "nothingToOpen com.new.app",
         "keyboard select com.example/.Ime", "keyboard reset",
     };
     EXPECT_EQ(sysRecord(), want);

@@ -111,7 +111,7 @@ Tags: **[V]** checked in this repository's code or in a cited upstream source; *
   Lines: rc:175-402.
 - **The SELinux domain is `bootanim`:**
   - `system/sepolicy/private/file_contexts` labels `/system/bin/gammaos-nano` `bootanim_exec` (patch `patches/thimsy/0001-thimsy.patch`, lines 194638-194640).
-  - The logs show `scontext=u:r:bootanim:s0 ... permissive=1` (`nano/sync.txt:9`).
+  - The logs show it, for example (a Cube's logcat, 09-23): `avc: denied { read } for name="comm" dev="proc" scontext=u:r:bootanim:s0 tcontext=u:r:tee:s0 tclass=file permissive=1`.
   - The build is permissive device-wide (`androidboot.selinux=permissive`, recorded in the nano repository's `dp_dock_findings.md:721` and `plan.md:210`).
 - **Display:**
   - Nano opens `card0` and takes `SET_MASTER` early (`nano/main.cpp:1180-1195`) unless the device is force-SurfaceFlinger, as the Cube's Unisoc SoC is (`main.cpp:1137-1158`).
@@ -435,7 +435,7 @@ Further points:
 **SELinux.**
 - Give Nano its own domains, `thimsy_nano` and `thimsy_nanod`, in place of reusing `bootanim`: `file_contexts`, `init_daemon_domain`, `set_prop` for `persist_gammaos_prop` and `gammaos_private_prop`, and `unix_socket_connect(thimsy_nano, thimsy_nanod, thimsy_nanod)`.
 - Mark both `permissive` while the device is permissive.
-- Collect the denials (they already appear in logcat, as `nano/sync.txt` shows) and fold them in.
+- Collect the denials (they already appear in logcat) and fold them in. In the one log looked at, Nano's were `read`, `open` and `getattr` of `/proc/<pid>/comm` (class `file`) of the domains `init`, `ueventd`, `vold`, `tee`, `hal_audio_default`, `hal_health_default`, `hal_gatekeeper_default`, `hal_keymint_default` and `hal_drm_clearkey`, `search` of some `/proc/<pid>` folders (`keystore`, `system_suspend`) and `search` of sysfs `suspend_stats` (`sysfs_suspend_stats`).
 - Enforcing mode is a separate decision (open question 6).
 
 **What stays root on Android:** init, vold, sharefs, the `su` helper services, `nano-powerwatch` and `thimsy-nanod`. Launched apps already run under their own uids.

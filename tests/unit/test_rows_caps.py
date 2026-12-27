@@ -40,7 +40,7 @@ class Rules(util.TestCase):
         test builds on both builds."""
         rules = read(RULES)
         includes = re.findall(r'^#include\s+[<"]([^>"]+)[>"]', rules, re.M)
-        self.assertEqual(includes, ["string.h"])
+        self.assertEqual(includes, ["string.h", "string"])
         self.assertIn("namespace menurows {", rules)
 
     def test_unit_test_registered(self):
@@ -61,7 +61,7 @@ class Rules(util.TestCase):
         rules = dual.function(read(RULES), "inline RowCaps rowCapsFrom(const Caps& caps) {")
         for field, cap in (("quickResume", "QuickResume"), ("keepRunning", "KeepRunning"),
                            ("webBrowser", "WebBrowser"), ("appOrientation", "AppOrientation"),
-                           ("slideSwitch", "SlideSwitch")):
+                           ("slideSwitch", "SlideSwitch"), ("wifi", "Wifi")):
             self.assertIn("r.%s = caps.has(Cap::%s);" % (field, cap), rules)
         headless = read(os.path.join(NANO, "test", "host", "headless", "tests", "fake_settings_test.cpp"))
         self.assertIn("TEST(RowCapsFrom, EachCapClearsOnlyItsRow) {", headless)

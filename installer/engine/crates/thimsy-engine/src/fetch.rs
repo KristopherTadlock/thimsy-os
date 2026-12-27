@@ -7,6 +7,8 @@ use crate::events::Reporter;
 use crate::util;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,7 +16,8 @@ use std::time::Duration;
 
 /// Where verified files live: `<workspace>/cache/<file>`, with a
 /// `<file>.ok` marker recording the hash it was verified against (or, for
-/// a downloaded package, that its download finished).
+/// a downloaded package, that its download finished and which file of the
+/// server's it is).
 /// `imports` are folders to look in, or files the user picked.
 pub struct Cache {
     pub dir: PathBuf,
@@ -25,12 +28,19 @@ pub struct Cache {
     /// Pause before retrying a download that made no progress (times the
     /// attempt number).
     pub retry_delay: Duration,
+    /// Whether a server answered a download already: the connection worked
+    /// in this run.
+    connected: Cell<bool>,
 }
 
-/// A file called `name` of `size` bytes among `imports`: picked directly,
+/// The files called `name` of `size` bytes among `imports`: picked directly,
 /// or inside an import folder.
-pub fn find_in(imports: &[PathBuf], name: &str, size: u64) -> Option<PathBuf> {
-    imports.iter().find_map(|imp| {
+fn matches_in<'a>(
+    imports: &'a [PathBuf],
+    name: &'a str,
+    size: u64,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    imports.iter().filter_map(move |imp| {
         let cand = if imp.is_dir() {
             imp.join(name)
         } else if imp.file_name().is_some_and(|n| n == name) {
@@ -42,6 +52,11 @@ pub fn find_in(imports: &[PathBuf], name: &str, size: u64) -> Option<PathBuf> {
             .is_ok_and(|m| m.is_file() && m.len() == size)
             .then_some(cand)
     })
+}
+
+/// The first file called `name` of `size` bytes among `imports`.
+pub fn find_in(imports: &[PathBuf], name: &str, size: u64) -> Option<PathBuf> {
+    matches_in(imports, name, size).next()
 }
 
 /// Files the user picked (not folders), in the order given.
@@ -134,6 +149,26 @@ pub fn next_part(parts: &[PathBuf]) -> Option<String> {
 /// How many missing part names an error lists before "and N more".
 const MISSING_LISTED: usize = 5;
 
+/// The parts of `stem` missing below the highest of `parts`: the first few
+/// names and how many more, or `None` when none is.
+fn missing_parts(stem: &str, parts: &BTreeMap<u32, PathBuf>) -> Option<String> {
+    let last = *parts.keys().next_back()?;
+    let gaps = last as usize - parts.len();
+    if gaps == 0 {
+        return None;
+    }
+    let names: Vec<String> = (1..last)
+        .filter(|n| !parts.contains_key(n))
+        .take(MISSING_LISTED)
+        .map(|n| format!("{stem}.{n:03}"))
+        .collect();
+    let more = match gaps.saturating_sub(names.len()) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Some(format!("{}{more}", names.join(", ")))
+}
+
 /// The Thimsy package among the picked files: every picked file that isn't
 /// the official firmware (see [`is_source_file`]; a numbered part with the
 /// name of a picked package part is the firmware only by its name). One
@@ -152,7 +187,7 @@ pub fn picked_package(src: Option<&Source>, imports: &[PathBuf]) -> Result<Vec<P
     let picked = picked_files(imports);
     // Names of picked parts that are surely package parts: other parts of
     // those names are the firmware only by name, whatever their size.
-    let package_stems: std::collections::BTreeSet<String> = picked
+    let package_stems: BTreeSet<String> = picked
         .iter()
         .filter(|p| part_number(p).is_some() && !is_source_file(src, p))
         .map(|p| part_stem(p))
@@ -187,7 +222,7 @@ pub fn picked_package(src: Option<&Source>, imports: &[PathBuf]) -> Result<Vec<P
             ),
         )
     };
-    let mut parts: std::collections::BTreeMap<u32, PathBuf> = Default::default();
+    let mut parts: BTreeMap<u32, PathBuf> = Default::default();
     for (n, p) in nums.into_iter().zip(&files) {
         match parts.get(&n) {
             Some(q) if q != p => {
@@ -201,7 +236,7 @@ pub fn picked_package(src: Option<&Source>, imports: &[PathBuf]) -> Result<Vec<P
         }
     }
     // The parts of a name in the picked parts' folders, by number.
-    let dirs: std::collections::BTreeSet<PathBuf> = files
+    let dirs: BTreeSet<PathBuf> = files
         .iter()
         .map(|p| match p.parent() {
             Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
@@ -209,7 +244,7 @@ pub fn picked_package(src: Option<&Source>, imports: &[PathBuf]) -> Result<Vec<P
         })
         .collect();
     let next_to = |stem: &str| {
-        let mut found = std::collections::BTreeMap::new();
+        let mut found = BTreeMap::new();
         for dir in &dirs {
             for e in fs::read_dir(dir).into_iter().flatten().flatten() {
                 let path = e.path();
@@ -242,27 +277,12 @@ pub fn picked_package(src: Option<&Source>, imports: &[PathBuf]) -> Result<Vec<P
                 parts.entry(n).or_insert(p);
             }
         }
-        let gaps = last as usize - parts.len();
-        if gaps > 0 {
-            let missing: Vec<String> = (1..last)
-                .filter(|n| !parts.contains_key(n))
-                .take(MISSING_LISTED)
-                .map(|n| format!("{stem}.{n:03}"))
-                .collect();
-            let more = gaps.saturating_sub(missing.len());
-            let more = if more > 0 {
-                format!(" and {more} more")
-            } else {
-                String::new()
-            };
-            return Err(bad(format!(
-                "not all of them are there; missing: {}{more}",
-                missing.join(", ")
-            ))
-            .hint(
+        if let Some(missing) = missing_parts(&stem, &parts) {
+            let what = format!("not all of them are there; missing: {missing}");
+            let err = bad(what).hint(
                 "Put every part of the Thimsy package in the same folder, then choose them again.",
-            )
-            .into());
+            );
+            return Err(err.into());
         }
     }
     // The parts after the highest one picked, while the next one is there.
@@ -286,16 +306,19 @@ fn package_name(name: &str, device: &str, profile: &str, pkg: Option<&Package>) 
 /// A package for `device` and `profile` in one of `folders` (import folders,
 /// then the `thimsy-build` folder next to the app), by name: the `.tar`, or
 /// its `.tar.001`, `.tar.002`, ... parts. The first folder that has one
-/// wins; a folder with two different ones is an error (`bad_input`).
+/// wins; a folder with two different ones is an error (`bad_input`). So are
+/// parts with others missing before them, unless another folder has a
+/// package.
 pub fn package_in_folders(
     folders: &[PathBuf],
     device: &str,
     profile: &str,
     pkg: Option<&Package>,
 ) -> Result<Option<Vec<PathBuf>>> {
+    let mut cut = None;
     for dir in folders.iter().filter(|d| d.is_dir()) {
         let mut wholes: Vec<PathBuf> = Vec::new();
-        let mut parts: std::collections::BTreeMap<String, Vec<(u32, PathBuf)>> = Default::default();
+        let mut parts: BTreeMap<String, BTreeMap<u32, PathBuf>> = Default::default();
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = e.path();
             if !path.is_file() {
@@ -311,31 +334,28 @@ pub fn package_in_folders(
                     .to_string_lossy()
                     .to_string();
                 if package_name(&stem, device, profile, pkg) {
-                    parts.entry(stem).or_default().push((n, path));
+                    parts.entry(stem).or_default().insert(n, path);
                 }
             }
         }
         let mut found: Vec<Vec<PathBuf>> = wholes.iter().map(|p| vec![p.clone()]).collect();
-        for (stem, mut ps) in parts {
+        let mut incomplete = None;
+        for (stem, ps) in parts {
             if wholes
                 .iter()
                 .any(|w| w.file_name().is_some_and(|n| n.to_string_lossy() == stem))
             {
                 continue;
             }
-            ps.sort_by_key(|(n, _)| *n);
-            // Parts 001.. with none missing; anything else isn't a package.
-            if ps
-                .iter()
-                .enumerate()
-                .all(|(i, (n, _))| *n as usize == i + 1)
-            {
-                found.push(ps.into_iter().map(|(_, p)| p).collect());
-            }
+            incomplete = incomplete.or(missing_parts(&stem, &ps));
+            found.push(ps.into_values().collect());
         }
         match found.len() {
             0 => continue,
-            1 => return Ok(found.pop()),
+            1 => match incomplete {
+                None => return Ok(found.pop()),
+                Some(missing) => cut = cut.or(Some((dir, missing))),
+            },
             _ => {
                 found.sort();
                 let names: Vec<String> = found
@@ -360,25 +380,59 @@ pub fn package_in_folders(
             }
         }
     }
-    Ok(None)
+    let Some((dir, missing)) = cut else {
+        return Ok(None);
+    };
+    Err(EngineError::new(
+        Code::BadInput,
+        format!(
+            "{} holds only some parts of a Thimsy package; missing: {missing}",
+            dir.display()
+        ),
+    )
+    .hint("Put every part of the Thimsy package in the same folder, then choose them again.")
+    .into())
+}
+
+/// The files the package `pkg` is downloaded as, itself or its parts, each
+/// with its addresses.
+fn package_pieces(pkg: &Package) -> Vec<(&str, &[String])> {
+    if pkg.parts.is_empty() {
+        vec![(pkg.file.as_str(), pkg.urls.as_slice())]
+    } else {
+        pkg.parts
+            .iter()
+            .map(|p| (p.file.as_str(), p.urls.as_slice()))
+            .collect()
+    }
+}
+
+/// The names of the files the package `pkg` is downloaded as.
+pub(crate) fn package_files(pkg: &Package) -> Vec<&str> {
+    package_pieces(pkg).into_iter().map(|(f, _)| f).collect()
+}
+
+/// What is known of the package file `file` in `cache_dir`, if its download
+/// finished: which file of the server's it is, or nothing about that (an
+/// empty record) when an earlier engine downloaded it.
+fn download_record(cache_dir: &Path, file: &str) -> Option<PartialInfo> {
+    let marker = fs::read_to_string(cache_dir.join(format!("{file}.ok"))).ok()?;
+    let (done, record) = marker.split_once('\n').unwrap_or((marker.as_str(), ""));
+    let here = done.trim() == DOWNLOADED && cache_dir.join(file).is_file();
+    here.then(|| serde_json::from_str(record).unwrap_or_default())
+}
+
+/// The package file `file` in `cache_dir`, if its download finished.
+pub(crate) fn downloaded(cache_dir: &Path, file: &str) -> Option<PathBuf> {
+    download_record(cache_dir, file).map(|_| cache_dir.join(file))
 }
 
 /// The package `pkg` (or each of its parts) as an earlier run downloaded
 /// it into `cache_dir`, if that download finished.
 pub fn cached_package(cache_dir: &Path, pkg: &Package) -> Option<Vec<PathBuf>> {
-    let files: Vec<&str> = if pkg.parts.is_empty() {
-        vec![pkg.file.as_str()]
-    } else {
-        pkg.parts.iter().map(|p| p.file.as_str()).collect()
-    };
-    files
+    package_files(pkg)
         .into_iter()
-        .map(|f| {
-            let path = cache_dir.join(f);
-            let done = fs::read_to_string(cache_dir.join(format!("{f}.ok")))
-                .is_ok_and(|m| m.trim() == DOWNLOADED);
-            (done && path.is_file()).then_some(path)
-        })
+        .map(|f| downloaded(cache_dir, f))
         .collect()
 }
 
@@ -388,16 +442,43 @@ pub fn cached_package(cache_dir: &Path, pkg: &Package) -> Option<Vec<PathBuf>> {
 struct Fetch {
     file: String,
     size: Option<u64>,
+    /// The most it may be when `size` isn't known.
+    max: u64,
     sha256: Option<String>,
     urls: Vec<String>,
     note: Option<String>,
 }
 
-/// What a finished package download's marker holds.
+/// The most a package file (or one part) may be, given the catalog's
+/// estimate of the whole package: ample for one that has grown, and an end
+/// to a download that has none.
+fn package_max(approx_size: u64) -> u64 {
+    approx_size.saturating_mul(2).saturating_add(16 << 20)
+}
+
+/// What a finished package download's marker starts with. The next line, when
+/// there is one, is its [`PartialInfo`].
 const DOWNLOADED: &str = "downloaded";
 
+/// The longest wait for the server to say which package it has. Without a
+/// connection the package that is here is used, and nobody should wait long
+/// for that.
+const ASK_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// How many attempts in a row may get nothing new before a download that
+/// got nothing yet is given up.
+const TRIES: u32 = 3;
+
+/// The same once it got something, or when no server answers any more in a
+/// run where one did (between two files): the connection worked, so it's
+/// given about a minute to come back (a laptop that woke up, a router that
+/// starts again).
+const TRIES_UNDER_WAY: u32 = 8;
+
 /// What `<file>.partial.json` records about a download in progress, so a
-/// resume only ever continues the same file from the same server.
+/// resume only ever continues the same file from the same server. A finished
+/// package keeps it in its marker, to be compared with what the server has
+/// later.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct PartialInfo {
     url: String,
@@ -405,6 +486,36 @@ struct PartialInfo {
     size: u64,
     etag: Option<String>,
     last_modified: Option<String>,
+}
+
+/// Whether the server's file is the package that was downloaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnServer {
+    /// It is, as far as can be told.
+    Same,
+    /// It's another one, of this many bytes.
+    Newer(u64),
+    /// The server didn't say (no connection, or the file isn't public).
+    Unknown,
+}
+
+/// Whether the server's file `now` is another one than the finished download
+/// `known`, which is `len` bytes long. One of the same size counts as the
+/// same unless what the server calls it (its `ETag`, its date) has changed
+/// altogether: a file only moved to another store may get a new `ETag`.
+fn differs(len: u64, known: &PartialInfo, now: &PartialInfo) -> bool {
+    if len != now.size {
+        return true;
+    }
+    if known.url != now.url {
+        return false;
+    }
+    let same = |a: &Option<String>, b: &Option<String>| Some(a.as_ref()? == b.as_ref()?);
+    let told = [
+        same(&known.etag, &now.etag),
+        same(&known.last_modified, &now.last_modified),
+    ];
+    told.contains(&Some(false)) && !told.contains(&Some(true))
 }
 
 impl Cache {
@@ -415,13 +526,8 @@ impl Cache {
             imports,
             read_timeout: Duration::from_secs(60),
             retry_delay: Duration::from_secs(2),
+            connected: Cell::new(false),
         })
-    }
-
-    /// A file called `name` of `size` bytes among the imports: picked
-    /// directly, or inside an import folder.
-    pub fn find_import(&self, name: &str, size: u64) -> Option<PathBuf> {
-        find_in(&self.imports, name, size)
     }
 
     fn marker_for(&self, file: &str) -> PathBuf {
@@ -438,20 +544,34 @@ impl Cache {
         fs::read_to_string(self.marker_for(&a.file)).is_ok_and(|m| m.trim() == a.sha256)
     }
 
-    fn verify(&self, a: &Artifact, path: &Path, rep: &Reporter) -> Result<()> {
+    /// Checks the file at `path`, called `name` in messages, against `a`'s
+    /// sha256.
+    fn verify(&self, a: &Artifact, path: &Path, name: &str, rep: &Reporter) -> Result<()> {
         let got = util::sha256_file(path, |d, t| {
             rep.progress_for("Checking {file}", &a.file, d, t)
         })?;
         if got != a.sha256 {
             return Err(EngineError::new(
                 Code::HashMismatch,
-                format!("{} has sha256 {got}, expected {}", a.file, a.sha256),
+                format!("{name} has sha256 {got}, expected {}", a.sha256),
             )
             .hint("The file is damaged or a different version. Delete it and download again.")
             .into());
         }
-        util::write_atomic(&self.marker_for(&a.file), a.sha256.as_bytes())?;
         Ok(())
+    }
+
+    /// Records that the cache's own copy of `a` was checked. Only once the
+    /// checked file has its final name: were it marked before, a move that
+    /// fails would leave an older file there marked as checked.
+    fn mark(&self, a: &Artifact) -> Result<()> {
+        util::write_atomic(&self.marker_for(&a.file), a.sha256.as_bytes())
+    }
+
+    /// Forgets that `a` was checked: the next [`Cache::get`] hashes the
+    /// file again, and replaces it when it's damaged.
+    pub fn recheck(&self, a: &Artifact) {
+        let _ = fs::remove_file(self.marker_for(&a.file));
     }
 
     /// Returns the path of a verified copy of `a`, fetching it if needed.
@@ -461,89 +581,269 @@ impl Cache {
             rep.info(format!("{} already downloaded", a.file));
             return Ok(dest);
         }
-        let tmp = self.dir.join(format!("{}.import", a.file));
-        // A file the user picked or a folder of downloads.
-        if let Some(cand) = self.find_import(&a.file, a.size) {
-            rep.info(format!("Importing {} from {}", a.file, cand.display()));
-            copy_with_progress(&cand, &tmp, &a.file, Some(a.size), rep)?;
-            self.verify(a, &tmp, rep)?;
-            fs::rename(&tmp, &dest)?;
-            return Ok(dest);
-        }
-        if dest.exists() && fs::metadata(&dest)?.len() == a.size {
-            // Present but never verified (e.g. copied in by hand).
-            if self.verify(a, &dest, rep).is_ok() {
+        // Here, but not known to be good (copied in by hand, or to be
+        // checked again).
+        if file_len(&dest) == Some(a.size) {
+            if self.verify(a, &dest, &a.file, rep).is_ok() {
+                self.mark(a)?;
                 return Ok(dest);
             }
             fs::remove_file(&dest)?;
         }
+        // A file the user picked, or one in a folder of downloads: the first
+        // good one.
+        let tmp = self.dir.join(format!("{}.import", a.file));
+        let mut damaged = None;
+        for cand in matches_in(&self.imports, &a.file, a.size) {
+            rep.info(format!("Importing {} from {}", a.file, cand.display()));
+            copy_with_progress(&cand, &tmp, &a.file, Some(a.size), rep)?;
+            match self.verify(a, &tmp, &cand.display().to_string(), rep) {
+                Ok(()) => {
+                    fs::rename(&tmp, &dest)?;
+                    self.mark(a)?;
+                    return Ok(dest);
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&tmp);
+                    damaged = damaged.or(Some(e));
+                }
+            }
+        }
+        if let Some(e) = damaged {
+            return Err(e);
+        }
         let f = Fetch {
             file: a.file.clone(),
             size: Some(a.size),
+            max: a.size,
             sha256: Some(a.sha256.clone()),
             urls: a.urls.clone(),
             note: a.note.clone(),
         };
-        self.fetch(&f, rep, &|p| self.verify(a, p, rep))
+        let (dest, _) = self.fetch(&f, rep, &|p| self.verify(a, p, &a.file, rep))?;
+        self.mark(a)?;
+        Ok(dest)
     }
 
     /// Downloads the package `pkg` (or each of its parts) into the cache.
     /// Its size and contents aren't known in advance: the caller opens it
-    /// and checks it against its own manifest.
+    /// and checks it against its own manifest. Parts an earlier run finished
+    /// are kept unless the server has others by now: the missing ones come
+    /// from there, and parts of two releases don't make a package.
     pub fn download_package(&self, pkg: &Package, rep: &Reporter) -> Result<Vec<PathBuf>> {
-        let pieces: Vec<(&str, &[String])> = if pkg.parts.is_empty() {
-            vec![(pkg.file.as_str(), pkg.urls.as_slice())]
-        } else {
-            pkg.parts
-                .iter()
-                .map(|p| (p.file.as_str(), p.urls.as_slice()))
-                .collect()
-        };
+        let pieces = package_pieces(pkg);
         let mut out = Vec::new();
-        for (file, urls) in pieces {
-            let marker = self.marker_for(file);
-            let dest = self.dir.join(file);
-            if fs::read_to_string(&marker).is_ok_and(|m| m.trim() == DOWNLOADED) && dest.is_file() {
-                rep.info(format!("{file} already downloaded"));
-                out.push(dest);
-                continue;
+        for (file, urls) in &pieces {
+            if let Some(known) = download_record(&self.dir, file) {
+                let dest = self.dir.join(file);
+                let len = file_len(&dest).unwrap_or(0);
+                let now = match pieces.len() {
+                    1 => None,
+                    _ => self.ask_server(urls, &known, pkg).ok(),
+                };
+                if now.is_none_or(|now| !differs(len, &known, &now)) {
+                    rep.info(format!("{file} already downloaded"));
+                    out.push(dest);
+                    continue;
+                }
+                rep.info(format!(
+                    "{file} is from another release than the server has now; downloading it again"
+                ));
             }
-            let _ = fs::remove_file(&marker);
-            let f = Fetch {
-                file: file.to_string(),
-                size: None,
-                sha256: None,
-                urls: urls.to_vec(),
-                note: pkg.note.clone(),
-            };
-            let path = self.fetch(&f, rep, &|_| Ok(()))?;
-            util::write_atomic(&marker, DOWNLOADED.as_bytes())?;
-            out.push(path);
+            let _ = fs::remove_file(self.marker_for(file));
+            out.push(self.download_piece(pkg, file, urls, rep, &|_| Ok(()))?);
         }
         Ok(out)
     }
 
-    /// Removes a downloaded package (or its parts) from the cache, so the
-    /// next try downloads it again.
-    pub fn forget_package(&self, pkg: &Package) {
-        let files: Vec<&str> = std::iter::once(pkg.file.as_str())
-            .chain(pkg.parts.iter().map(|p| p.file.as_str()))
-            .collect();
-        for f in files {
-            let _ = fs::remove_file(self.dir.join(f));
-            let _ = fs::remove_file(self.marker_for(f));
+    /// Downloads the package `pkg` although one is here. That one stays until
+    /// the new one is complete and `check` accepts it: a download that fails,
+    /// or a package this installer can't use, takes nothing away. (One for a
+    /// newer installer stays beside it, as a finished `.partial`.) One in parts
+    /// goes first, so that parts of two releases never lie here as one package.
+    pub fn replace_package(
+        &self,
+        pkg: &Package,
+        rep: &Reporter,
+        check: &dyn Fn(&Path) -> Result<()>,
+    ) -> Result<Vec<PathBuf>> {
+        if pkg.parts.is_empty() {
+            let path = self.download_piece(pkg, &pkg.file, &pkg.urls, rep, check)?;
+            return Ok(vec![path]);
         }
+        self.forget_package(pkg)
+            .context("removing the package that is replaced")?;
+        self.download_package(pkg, rep)
+    }
+
+    /// Downloads one file of the package `pkg`, once `check` accepts it, and
+    /// records which file of the server's it is.
+    fn download_piece(
+        &self,
+        pkg: &Package,
+        file: &str,
+        urls: &[String],
+        rep: &Reporter,
+        check: &dyn Fn(&Path) -> Result<()>,
+    ) -> Result<PathBuf> {
+        // All of it may be here from a try that ended because it needs a
+        // newer installer. It's used unless the server has another by now:
+        // that one may be for this installer.
+        let partial = self.dir.join(format!("{file}.partial"));
+        let known = read_sidecar(&partial);
+        let complete = known.size > 0 && file_len(&partial) == Some(known.size);
+        let another = |now: PartialInfo| differs(known.size, &known, &now);
+        if complete && self.ask_server(urls, &known, pkg).is_ok_and(another) {
+            rep.info(format!(
+                "{file} is from another release than the server has now; downloading it again"
+            ));
+            discard(&partial);
+        }
+        let f = Fetch {
+            file: file.to_string(),
+            size: None,
+            max: package_max(pkg.approx_size),
+            sha256: None,
+            urls: urls.to_vec(),
+            note: pkg.note.clone(),
+        };
+        let (path, info) = self.fetch(&f, rep, check)?;
+        let record = serde_json::to_string(&info)?;
+        let marker = format!("{DOWNLOADED}\n{record}\n");
+        util::write_atomic(&self.marker_for(file), marker.as_bytes())?;
+        Ok(path)
+    }
+
+    /// Whether the server has another package than `pkg` as it is here, from
+    /// its answers' headers alone: nothing is downloaded. Not finding out is
+    /// no error, and ends the asking.
+    pub fn compare_with_server(&self, pkg: &Package, rep: &Reporter) -> OnServer {
+        let mut newer = false;
+        let mut size = 0;
+        for (file, urls) in package_pieces(pkg) {
+            let Some(known) = download_record(&self.dir, file) else {
+                return OnServer::Unknown;
+            };
+            let now = match self.ask_server(urls, &known, pkg) {
+                Ok(now) => now,
+                Err(e) => {
+                    rep.info(format!(
+                        "couldn't find out whether there is a newer {file}: {e:#}"
+                    ));
+                    return OnServer::Unknown;
+                }
+            };
+            let len = file_len(&self.dir.join(file)).unwrap_or(0);
+            newer |= differs(len, &known, &now);
+            size += now.size;
+        }
+        if newer {
+            OnServer::Newer(size)
+        } else {
+            OnServer::Same
+        }
+    }
+
+    /// What the server has now for a file of the package `pkg`, without
+    /// downloading it: asked once, at the address the finished download
+    /// `known` came from, else at the first of `urls`.
+    fn ask_server(
+        &self,
+        urls: &[String],
+        known: &PartialInfo,
+        pkg: &Package,
+    ) -> Result<PartialInfo> {
+        let url = urls
+            .iter()
+            .find(|u| **u == known.url)
+            .or(urls.first())
+            .context("it has no download address")?;
+        let mut now = PartialInfo {
+            url: url.clone(),
+            ..Default::default()
+        };
+        if let Some(local) = url.strip_prefix("file://") {
+            now.size = fs::metadata(local)?.len();
+            return Ok(now);
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(self.read_timeout.min(ASK_TIMEOUT)))
+            .http_status_as_error(false)
+            .user_agent(format!("thimsy-installer/{}", crate::VERSION))
+            .build()
+            .into();
+        // One byte, asked for as a download is: an address signed for
+        // downloading may refuse a HEAD request. A server that sends the
+        // whole file instead isn't read further than its headers.
+        let resp = agent
+            .get(url)
+            .header("Accept-Encoding", "identity")
+            .header("Range", "bytes=0-0")
+            .call()
+            .with_context(|| format!("connecting to {url}"))?;
+        let header = |name: &str| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        let size = match resp.status().as_u16() {
+            206 => header("content-range")
+                .and_then(|v| content_range_start(&v))
+                .and_then(|(_, total)| total),
+            200 => header("content-length").and_then(|v| v.trim().parse().ok()),
+            404 | 410 => return Err(NotPublished.into()),
+            status => anyhow::bail!("server answered HTTP {status}"),
+        };
+        // A login page of a hotel's network, say, is no package.
+        if header("content-type").is_some_and(|t| t.starts_with("text/html")) {
+            anyhow::bail!("the server answered with a web page");
+        }
+        now.size = size
+            .filter(|&n| n > 0 && n <= package_max(pkg.approx_size))
+            .context("the server didn't say a size a package can have")?;
+        now.etag = header("etag");
+        now.last_modified = header("last-modified");
+        Ok(now)
+    }
+
+    /// Removes the finished download `file` from the cache, and says whether
+    /// it was there. Its marker goes first: a file that then can't be removed
+    /// is at least not taken for a checked one.
+    pub fn forget(&self, file: &str) -> std::io::Result<bool> {
+        let removed = |r: std::io::Result<()>| match r {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        };
+        removed(fs::remove_file(self.marker_for(file)))?;
+        removed(fs::remove_file(self.dir.join(file)))
+    }
+
+    /// Removes a downloaded package (or its parts) from the cache, so the
+    /// next try downloads it again. Goes on after a file that can't be
+    /// removed, and returns the last such error.
+    pub fn forget_package(&self, pkg: &Package) -> std::io::Result<()> {
+        let mut result = Ok(());
+        let parts = pkg.parts.iter().map(|p| p.file.as_str());
+        for f in std::iter::once(pkg.file.as_str()).chain(parts) {
+            if let Err(e) = self.forget(f) {
+                result = Err(e);
+            }
+        }
+        result
     }
 
     /// Downloads `a` into the cache from the first of its addresses that
     /// works, resuming interrupted attempts, and returns its path once
-    /// `check` accepts it.
+    /// `check` accepts it, with what the server said it is (nothing for a
+    /// file on this computer). An older file of its name stays until then.
     fn fetch(
         &self,
         a: &Fetch,
         rep: &Reporter,
         check: &dyn Fn(&Path) -> Result<()>,
-    ) -> Result<PathBuf> {
+    ) -> Result<(PathBuf, PartialInfo)> {
         let dest = self.dir.join(&a.file);
         if a.urls.is_empty() {
             return Err(EngineError::new(
@@ -558,9 +858,11 @@ impl Cache {
         let partial = self.dir.join(format!("{}.partial", a.file));
         let mut last_err = None;
         for url in &a.urls {
-            // Attempts that got nothing; one that made progress doesn't
-            // count (a long download may stall many times).
+            // Attempts in a row that got nothing new: a long download may
+            // stall many times. Bytes fetched again after starting over
+            // aren't new.
             let mut fruitless = 0u32;
+            let mut furthest = 0u64;
             let mut tries = 0u32;
             let mut restarted = false;
             loop {
@@ -569,12 +871,27 @@ impl Cache {
                 match self.download(url, &partial, a, rep) {
                     Ok(resumed) => match check(&partial) {
                         Ok(()) => {
+                            let info = Some(read_sidecar(&partial))
+                                .filter(|i| i.url == *url)
+                                .unwrap_or_default();
+                            // An older file's marker isn't this one's.
+                            let _ = fs::remove_file(self.marker_for(&a.file));
                             fs::rename(&partial, &dest)?;
                             let _ = fs::remove_file(sidecar(&partial));
-                            return Ok(dest);
+                            return Ok((dest, info));
                         }
                         Err(e) => {
+                            // Nothing is wrong with one for a newer
+                            // installer: that one goes on from what is here.
+                            if crate::package::is_for_newer_installer(&e) {
+                                return Err(e);
+                            }
                             discard(&partial);
+                            // Not one this installer can use: the same bytes
+                            // again won't be either.
+                            if crate::error::code_of(&e).0 == Code::BadPackage {
+                                return Err(e);
+                            }
                             if resumed && !restarted {
                                 // The file may have changed on the server
                                 // between the pieces: once more from zero.
@@ -589,17 +906,28 @@ impl Cache {
                             break;
                         }
                     },
+                    Err(e) if drive_full(&e) => return Err(self.no_room(&a.file)),
                     Err(e) => {
                         let missing = e.downcast_ref::<NotPublished>().is_some();
                         let after = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
                         if after <= before {
                             fruitless += 1;
+                        } else if after > furthest {
+                            furthest = after;
+                            fruitless = 0;
                         }
+                        // An answer that refuses the file is no outage.
+                        let outage = self.connected.get() && e.is::<ureq::Error>();
+                        let most = if furthest > 0 || outage {
+                            TRIES_UNDER_WAY
+                        } else {
+                            TRIES
+                        };
                         rep.warn(format!(
-                            "{url}: {e:#} (attempt {tries}; {fruitless} of 3 without progress)"
+                            "{url}: {e:#} (attempt {tries}; {fruitless} of {most} without progress)"
                         ));
                         last_err = Some(e);
-                        if missing || fruitless >= 3 || tries >= 100 {
+                        if missing || fruitless >= most || tries >= 100 {
                             break; // asking again won't help
                         }
                         std::thread::sleep(self.retry_delay * fruitless.max(1));
@@ -621,6 +949,20 @@ impl Cache {
         .into())
     }
 
+    /// The drive filled up during the download of `file`. What is here of it
+    /// stays, for the next try to go on from.
+    fn no_room(&self, file: &str) -> anyhow::Error {
+        EngineError::new(
+            Code::NotEnoughSpace,
+            format!(
+                "the drive of {} is full; {file} isn't downloaded completely",
+                self.dir.display()
+            ),
+        )
+        .hint("Choose a workspace on a drive with more free space (not FAT32), or free some space.")
+        .into()
+    }
+
     /// Downloads `url` to `partial`, resuming from its current length when
     /// its `.partial.json` shows it's the same file from the same server
     /// (else starting over). Returns whether it continued earlier bytes.
@@ -630,10 +972,7 @@ impl Cache {
             return Ok(false);
         }
         let info_path = sidecar(partial);
-        let mut info: PartialInfo = fs::read(&info_path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let mut info = read_sidecar(partial);
         let mut have = fs::metadata(partial).map(|m| m.len()).unwrap_or(0);
         let sha = a.sha256.clone().unwrap_or_default();
         let same = info.url == url && info.sha256 == sha && a.size.is_none_or(|s| info.size == s);
@@ -676,6 +1015,7 @@ impl Cache {
             }
         }
         let resp = req.call().with_context(|| format!("connecting to {url}"))?;
+        self.connected.set(true);
         let status = resp.status().as_u16();
         let header = |name: &str| {
             resp.headers()
@@ -688,9 +1028,17 @@ impl Cache {
         let resumed = match status {
             206 => {
                 let range = header("content-range").unwrap_or_default();
-                let changed = info.etag.is_some() && etag.is_some() && info.etag != etag;
+                let changed = match (&info.etag, &etag) {
+                    (Some(old), Some(new)) => old != new,
+                    _ => {
+                        info.last_modified.is_some()
+                            && last_modified.is_some()
+                            && info.last_modified != last_modified
+                    }
+                };
                 match content_range_start(&range) {
-                    Some((start, total))
+                    Some((start, None)) if start == have && !changed => {}
+                    Some((start, Some(total)))
                         if start == have && (info.size == 0 || total == info.size) && !changed =>
                     {
                         info.size = total;
@@ -706,10 +1054,18 @@ impl Cache {
                 true
             }
             200 => {
-                if a.size.is_none() {
-                    info.size = header("content-length")
-                        .and_then(|v| v.trim().parse().ok())
-                        .unwrap_or(0);
+                let len: Option<u64> = header("content-length").and_then(|v| v.trim().parse().ok());
+                match (a.size, len) {
+                    (None, _) => info.size = len.unwrap_or(0),
+                    // Another file: said now, not after downloading it, and
+                    // what is here of the right one stays. (A compressed
+                    // answer's length says nothing.)
+                    (Some(size), Some(len))
+                        if len != size && header("content-encoding").is_none() =>
+                    {
+                        anyhow::bail!("the server's file is {len} bytes, expected {size}")
+                    }
+                    _ => {}
                 }
                 false
             }
@@ -724,14 +1080,20 @@ impl Cache {
             info.etag = etag;
             info.last_modified = last_modified;
         }
-        util::write_atomic(&info_path, &serde_json::to_vec(&info)?)?;
+        // 0 when neither the catalog nor the server said how large it is.
+        let total = info.size;
+        if total > a.max {
+            anyhow::bail!("the server's file is {total} bytes, far more than expected");
+        }
+        let limit = if total > 0 { total } else { a.max };
         let (mut file, mut done) = if resumed {
             (OpenOptions::new().append(true).open(partial)?, have)
         } else {
             (File::create(partial)?, 0)
         };
-        // 0 when neither the catalog nor the server said how large it is.
-        let total = info.size;
+        // Only now that an older version's bytes are gone: they must never
+        // be continued as this one's.
+        util::write_atomic(&info_path, &serde_json::to_vec(&info)?)?;
         let mut body = resp.into_body().into_reader();
         let mut buf = vec![0u8; 1 << 20];
         loop {
@@ -739,7 +1101,7 @@ impl Cache {
             if n == 0 {
                 break;
             }
-            if total > 0 && done + n as u64 > total {
+            if done + n as u64 > limit {
                 drop(file);
                 discard(partial);
                 anyhow::bail!("{} is larger than expected", a.file);
@@ -763,18 +1125,39 @@ fn sidecar(partial: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// What is recorded about a partial download; an empty record when nothing is.
+fn read_sidecar(partial: &Path) -> PartialInfo {
+    fs::read(sidecar(partial))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
 /// Removes a partial download and what's recorded about it.
 fn discard(partial: &Path) {
     let _ = fs::remove_file(partial);
     let _ = fs::remove_file(sidecar(partial));
 }
 
-/// (start, total) of a `Content-Range: bytes START-END/TOTAL` header.
-fn content_range_start(v: &str) -> Option<(u64, u64)> {
+/// (start, total) of a `Content-Range: bytes START-END/TOTAL` header; no
+/// total when the server doesn't say (`*`).
+fn content_range_start(v: &str) -> Option<(u64, Option<u64>)> {
     let rest = v.trim().strip_prefix("bytes ")?;
     let (range, total) = rest.split_once('/')?;
     let (start, _) = range.split_once('-')?;
-    Some((start.trim().parse().ok()?, total.trim().parse().ok()?))
+    let total = match total.trim() {
+        "*" => None,
+        t => Some(t.parse().ok()?),
+    };
+    Some((start.trim().parse().ok()?, total))
+}
+
+/// Whether `e` came from a drive (or the user's share of it) being full.
+fn drive_full(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<std::io::Error>())
+        .any(|c| matches!(c.kind(), StorageFull | QuotaExceeded))
 }
 
 /// Copies `src` to `dst`: exactly `size` bytes when that's known, else the
@@ -794,7 +1177,8 @@ fn copy_with_progress(
     let mut o = File::create(dst)?;
     util::copy_exact(&mut i, &mut o, n, &mut |d| {
         rep.progress_for("Importing {file}", file, d, n)
-    })?;
+    })
+    .with_context(|| format!("copying {} to {}", src.display(), dst.display()))?;
     o.sync_all()?;
     Ok(())
 }
@@ -1036,6 +1420,33 @@ mod tests {
         assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
     }
 
+    /// Parts that don't start at 001 or have a gap are neither passed over
+    /// for a download nor for an older package in the same folder.
+    #[test]
+    fn package_parts_missing_from_a_folder_are_named() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_path_buf();
+        let find = || package_in_folders(std::slice::from_ref(&dir), "dev-x", "heavy", None);
+        let put = |name: &str| std::fs::write(dir.join(name), b"x").unwrap();
+        put("Thimsy-1.0b-dev-x-heavy.tar.003");
+        put("Thimsy-1.0b-dev-x-heavy.tar.001.crdownload");
+        let err = find().unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
+        let want = "missing: Thimsy-1.0b-dev-x-heavy.tar.001, Thimsy-1.0b-dev-x-heavy.tar.002";
+        assert!(err.to_string().ends_with(want), "{err}");
+        // A package in another folder is used.
+        let other = tempfile::tempdir().unwrap();
+        let whole = other.path().join("Thimsy-1.0b-dev-x-heavy.tar");
+        std::fs::write(&whole, b"x").unwrap();
+        let both = [dir.clone(), other.path().to_path_buf()];
+        let got = package_in_folders(&both, "dev-x", "heavy", None).unwrap();
+        assert_eq!(got, Some(vec![whole]));
+        // An older package next to them isn't used in their place.
+        put("Thimsy-1.0a-dev-x-heavy.tar");
+        let msg = find().unwrap_err().to_string();
+        assert!(msg.contains("more than one"), "{msg}");
+    }
+
     #[test]
     fn import_then_cache_hit_and_bad_hash() {
         let ws = tempfile::tempdir().unwrap();
@@ -1061,5 +1472,76 @@ mod tests {
         let none = art("c.bin", b"x", vec![]);
         let err = cache.get(&none, &rep).unwrap_err();
         assert_eq!(crate::error::code_of(&err).0, Code::DownloadFailed);
+    }
+
+    /// A folder stands for a file on a drive that stops reading: Windows
+    /// refuses to open it, the others to read it.
+    #[test]
+    fn an_import_that_cannot_be_read_is_named() {
+        let ws = tempfile::tempdir().unwrap();
+        let rep = Reporter::new(Arc::new(MemorySink::default()));
+        let src = ws.path().join("fw.7z.001");
+        std::fs::create_dir(&src).unwrap();
+        let dst = ws.path().join("copy");
+        let err = copy_with_progress(&src, &dst, "fw.7z.001", Some(100), &rep).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains(&src.display().to_string()), "{msg}");
+        assert!(!msg.contains("unexpected end of input"), "{msg}");
+    }
+
+    /// The mark that a file was checked is for the file under its final
+    /// name: a checked file that can't be moved there leaves none.
+    #[test]
+    fn a_checked_file_that_cannot_be_moved_into_place_is_not_marked() {
+        let ws = tempfile::tempdir().unwrap();
+        let rep = Reporter::new(Arc::new(MemorySink::default()));
+        let src = ws.path().join("a.bin");
+        std::fs::write(&src, b"good").unwrap();
+        // Something the file can't replace is in its place.
+        let dir = ws.path().join("cache");
+        std::fs::create_dir_all(dir.join("a.bin").join("x")).unwrap();
+        let a = art("a.bin", b"good", vec![]);
+        let picked = Cache::new(dir.clone(), vec![src.clone()]).unwrap();
+        picked.get(&a, &rep).unwrap_err();
+        assert!(!dir.join("a.bin.ok").exists());
+        let downloads = Cache::new(dir.clone(), vec![]).unwrap();
+        let a = art("a.bin", b"good", vec![format!("file://{}", src.display())]);
+        downloads.get(&a, &rep).unwrap_err();
+        assert!(!dir.join("a.bin.ok").exists());
+    }
+
+    /// A damaged copy doesn't hide a good one, in the cache or in another
+    /// folder; when there is no good one, the damaged file is named.
+    #[test]
+    fn a_damaged_import_is_passed_over_or_named() {
+        let ws = tempfile::tempdir().unwrap();
+        let rep = Reporter::new(Arc::new(MemorySink::default()));
+        let put = |dir: &str, data: &[u8]| {
+            let dir = ws.path().join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a.bin"), data).unwrap();
+            dir
+        };
+        let bad = put("bad", b"evil");
+        let good = put("good", b"good");
+        let a = art("a.bin", b"good", vec![]);
+        // Two folders, the damaged copy in the first.
+        let cache = Cache::new(ws.path().join("c1"), vec![bad.clone(), good]).unwrap();
+        let p = cache.get(&a, &rep).unwrap();
+        assert_eq!(std::fs::read(p).unwrap(), b"good");
+        // A good copy in the cache that was never checked.
+        let cache = Cache::new(put("c2", b"good"), vec![bad.clone()]).unwrap();
+        let p = cache.get(&a, &rep).unwrap();
+        assert_eq!(std::fs::read(p).unwrap(), b"good");
+        // Only the damaged one: named, and no copy of it stays.
+        let cache = Cache::new(ws.path().join("c3"), vec![bad.clone()]).unwrap();
+        let err = cache.get(&a, &rep).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch);
+        let file = bad.join("a.bin");
+        assert!(
+            err.to_string().contains(&file.display().to_string()),
+            "{err}"
+        );
+        assert_eq!(std::fs::read_dir(&cache.dir).unwrap().count(), 0);
     }
 }

@@ -4,10 +4,12 @@
 // The ShaderPreload module (modules/ShaderPreload.h; SHADER-PKG): the plane hook in a game's
 // environment per ABI, none for a definition's "hook: none" or a linked hook, none in safe mode
 // (sys.thimsy.safe_mode=1, S-26b), only when the copy is installed, one copy whatever an earlier
-// module added, and the launch's rotation for the hook. The pure parts directly; the module through
-// ModuleHost with a fake Services, a temporary root for the installed files and a temporary store.
+// module added, and the launch's rotation for whatever turns the picture, the hook in the game or not.
+// The pure parts directly; the module through ModuleHost with a fake Services, a temporary root for
+// the installed files and a temporary store.
 #include <dirent.h>
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -21,6 +23,7 @@
 #include "core/Module.h"
 #include "gtest/gtest.h"
 #include "io/Sysfs.h"
+#include "modules/Launch.h"
 #include "modules/ShaderPreload.h"
 #include "thimsy/config.h"
 #include "thimsy/json.h"
@@ -53,7 +56,11 @@ std::string tempDir() {
     std::string tmpl = std::string(t && *t ? t : "/tmp") + "/thimsy-shader-preload-test-XXXXXX";
     std::vector<char> buf(tmpl.begin(), tmpl.end());
     buf.push_back('\0');
-    return mkdtemp(buf.data()) ? std::string(buf.data()) : std::string();
+    if (!mkdtemp(buf.data())) {
+        perror("shader_preload_test: mkdtemp");
+        abort();   // an empty root would point every fake path at the real one
+    }
+    return std::string(buf.data());
 }
 
 // mkdir -p of path's directory, then an empty file at path.
@@ -77,6 +84,15 @@ GameInfo game(const std::string& definition, const std::string& kind, const std:
     g.display = "kms";
     if (!hookField.empty()) g.extra["hook"] = hookField;
     return g;
+}
+
+// The launch as the session makes it from Nano's launch.json (Launch's own parser and gameInfoOf).
+GameInfo launched(const std::string& json, const std::string& kind, bool safeMode) {
+    launch::Spec s;
+    std::string err;
+    EXPECT_TRUE(launch::parseSpec(json, &s, &err));
+    EXPECT_TRUE(launch::checkAgainstDefinition(&s, kind, false, safeMode, &err));
+    return launch::gameInfoOf(s);
 }
 
 // Both copies installed.
@@ -239,6 +255,7 @@ TEST(ShaderPreload, WithHookKeepsOneCopyAndTheOrder) {
 TEST(ShaderPreload, PlanPerAbiAndDefinition) {
     Plan p = plan(game("ppsspp", "standalone", "aarch64", "preload"), false, both);
     EXPECT_EQ(p.preload, kHookLib);
+    EXPECT_TRUE(p.runs);
     EXPECT_TRUE(p.rotation);
     p = plan(game("port32", "port", "armhf", "preload"), false, both);
     EXPECT_EQ(p.preload, kHookLib32);
@@ -246,7 +263,8 @@ TEST(ShaderPreload, PlanPerAbiAndDefinition) {
     p = plan(game("port32", "port", "armhf", "preload"), false, only64);
     EXPECT_EQ(p.preload, "");
     EXPECT_EQ(p.why, std::string("not installed: ") + kHookLib32);
-    EXPECT_FALSE(p.rotation);
+    EXPECT_FALSE(p.runs);
+    EXPECT_TRUE(p.rotation);   // its SDL turns the picture without the hook
     // Nothing installed at all.
     p = plan(game("ppsspp", "standalone", "aarch64", "preload"), false, [](const std::string&) { return false; });
     EXPECT_EQ(p.preload, "");
@@ -256,16 +274,19 @@ TEST(ShaderPreload, PlanPerAbiAndDefinition) {
     p = plan(game("static-port", "port", "aarch64", "none"), false, both);
     EXPECT_EQ(p.preload, "");
     EXPECT_EQ(p.why, "hook off");
+    EXPECT_FALSE(p.runs);
     EXPECT_FALSE(p.rotation);
-    // Linked: no preload, but the hook is in the program and gets the rotation.
-    p = plan(game("retroarch", "retroarch", "aarch64", "linked"), false, both);
+    // Linked: no preload, but the hook is in the program and gets the rotation, whatever is installed.
+    p = plan(game("retroarch", "retroarch", "aarch64", "linked"), false, nullptr);
     EXPECT_EQ(p.preload, "");
+    EXPECT_TRUE(p.runs);
     EXPECT_TRUE(p.rotation);
     // A Wayland launch gets nothing.
     GameInfo w = game("dolphin", "standalone", "aarch64", "preload");
     w.display = "wayland";
     p = plan(w, false, both);
     EXPECT_EQ(p.preload, "");
+    EXPECT_FALSE(p.runs);
     EXPECT_FALSE(p.rotation);
 }
 
@@ -273,12 +294,14 @@ TEST(ShaderPreload, SafeModePreloadsNothing) {
     Plan p = plan(game("ppsspp", "standalone", "aarch64", "preload"), true, both);
     EXPECT_EQ(p.preload, "");
     EXPECT_EQ(p.why, "safe mode");
-    EXPECT_FALSE(p.rotation);
+    EXPECT_FALSE(p.runs);
+    EXPECT_TRUE(p.rotation);   // the panel is still mounted turned
     p = plan(game("port32", "port", "armhf", "preload"), true, both);
     EXPECT_EQ(p.preload, "");
     // The linked hook is part of the program and stays, told to stay unused (THIMSY_HOOK=none).
     p = plan(game("retroarch", "retroarch", "aarch64", "linked"), true, both);
     EXPECT_EQ(p.preload, "");
+    EXPECT_FALSE(p.runs);
     EXPECT_TRUE(p.rotation);
     EXPECT_TRUE(p.hookOff);
 }
@@ -311,25 +334,31 @@ TEST(ShaderPreload, HookOffForLinkedCopies) {
 TEST(ShaderPreload, RotationOnlyFromTheLaunch) {
     GameInfo g = game("ppsspp", "standalone", "aarch64", "preload");
     EXPECT_EQ(rotationOf(g), "");
-    g.extra["rotation"] = "270";
-    EXPECT_EQ(rotationOf(g), "270");
+    for (const char* r : {"0", "90", "180", "270"}) {
+        g.extra["rotation"] = r;
+        EXPECT_EQ(rotationOf(g), r);
+    }
     g.extra["rotation"] = "45";
     EXPECT_EQ(rotationOf(g), "");
-    g.extra["rotation"] = "0";
-    EXPECT_EQ(rotationOf(g), "0");
 
     Env env;
     g.extra["rotation"] = "90";
     contribute(g, plan(g, false, both), &env);
     EXPECT_EQ(env.get("THIMSY_PANEL_ROTATION"), "90");
     EXPECT_EQ(env.get("LD_PRELOAD"), kHookLib);
-    // No hook in the game: no rotation either, and no LD_PRELOAD left behind.
+    // "hook: none" and no turn asked of SDL: no rotation, and no LD_PRELOAD left behind.
     Env off;
     off.set("LD_PRELOAD", kHookLib);
     GameInfo n = game("static-port", "port", "aarch64", "none");
     n.extra["rotation"] = "90";
     contribute(n, plan(n, false, both), &off);
     EXPECT_FALSE(off.has("THIMSY_PANEL_ROTATION"));
+    EXPECT_FALSE(off.has("LD_PRELOAD"));
+    // The same definition with rotation mode "sdl": Thimsy's SDL turns it, so it is told by how much.
+    n.extra["rotation_mode"] = "sdl";
+    contribute(n, plan(n, false, both), &off);
+    EXPECT_EQ(off.get("THIMSY_PANEL_ROTATION"), "90");
+    EXPECT_EQ(off.get("THIMSY_HOOK"), "none");
     EXPECT_FALSE(off.has("LD_PRELOAD"));
 }
 
@@ -388,6 +417,29 @@ TEST_F(ShaderPreloadModuleTest, SafeModeKeepsTheHookOut) {
     ASSERT_TRUE(services.store().set(kKeySafeMode, "0"));
     env = services.gameEnvironment(game("ppsspp", "standalone", "aarch64", "preload"));
     EXPECT_EQ(env.get("LD_PRELOAD"), kHookLib);
+}
+
+// Both RG ARCs' panels are mounted turned. Safe mode takes the hook out of a game, not the turn: PPSSPP,
+// Flycast and the browser lay on their side there. From Nano's launch.json through Launch's own parser,
+// with the key written out as SafeMode writes it.
+TEST_F(ShaderPreloadModuleTest, AGameIsUprightOnATurnedPanelInSafeModeToo) {
+    ASSERT_TRUE(services.install(kHookLib));
+    start(true);
+    const std::string ppsspp = R"({"definition": "ppsspp", "argv": ["/usr/bin/ppsspp"], "rotation": 90,
+        "hook": "preload", "rotation_mode": "sdl"})";
+    const std::string retroarch = R"({"definition": "retroarch", "argv": ["/usr/bin/retroarch"], "rotation": 90,
+        "rotation_mode": "none"})";
+    for (const bool safe : {false, true}) {
+        ASSERT_TRUE(services.store().set("sys.thimsy.safe_mode", safe ? "1" : ""));
+        Env env = services.gameEnvironment(launched(ppsspp, "standalone", safe));
+        EXPECT_EQ(env.get("THIMSY_PANEL_ROTATION"), "90");
+        EXPECT_EQ(env.get("LD_PRELOAD"), safe ? "" : kHookLib);
+        EXPECT_EQ(env.get("THIMSY_HOOK"), safe ? "none" : "");
+        env = services.gameEnvironment(launched(retroarch, "retroarch", safe));   // the hook is linked in
+        EXPECT_EQ(env.get("THIMSY_PANEL_ROTATION"), "90");
+        EXPECT_FALSE(env.has("LD_PRELOAD"));
+        EXPECT_EQ(env.get("THIMSY_HOOK"), safe ? "none" : "");
+    }
 }
 
 TEST_F(ShaderPreloadModuleTest, OneCopyAfterLaunchAndSdlStaysAhead) {

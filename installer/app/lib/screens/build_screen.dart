@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
+import '../engine/engine.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
@@ -42,7 +43,11 @@ class _BuildScreenState extends State<BuildScreen> {
   }
 
   Future<void> _changeFolder(AppState s) async {
-    final dir = await pickDirectory();
+    final dir = await tryOrSay(
+      context,
+      AppLocalizations.of(context).pickerFailed,
+      pickDirectory,
+    );
     if (dir != null) {
       _workspace.text = dir;
       s.setWorkspace(dir);
@@ -57,8 +62,42 @@ class _BuildScreenState extends State<BuildScreen> {
 
   /// Opens the file picker; nothing chosen keeps the current source.
   Future<void> _chooseFiles(AppState s) async {
-    final files = await pickPackFiles(AppLocalizations.of(context));
-    s.setImportFiles(files);
+    final l = AppLocalizations.of(context);
+    final files = await tryOrSay(
+      context,
+      l.pickerFailed,
+      () => pickPackFiles(l),
+    );
+    if (files != null) s.setImportFiles(files);
+  }
+
+  /// The server has a newer package than the one downloaded earlier: which
+  /// one to build with. The engine's hint says how large the download is.
+  Widget _newerPackage(AppLocalizations l, AppState s, ErrorEvent question) {
+    VoidCallback? answer(PackageChoice package) =>
+        s.spaceChecking ? null : () => s.startBuild(package: package);
+    return Notice(
+      key: const ValueKey('newer-package'),
+      icon: Icons.help_outline,
+      title: l.errTitleNewerPackage,
+      body: question.hint ?? question.message,
+      action: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          FilledButton(
+            key: const ValueKey('package-newest'),
+            onPressed: answer(PackageChoice.newest),
+            child: Text(l.packageNewest),
+          ),
+          OutlinedButton(
+            key: const ValueKey('package-cached'),
+            onPressed: answer(PackageChoice.cached),
+            child: Text(l.packageCached),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -66,8 +105,9 @@ class _BuildScreenState extends State<BuildScreen> {
     final l = AppLocalizations.of(context);
     final s = context.watch<AppState>();
     final run = s.buildRun;
+    final newerPackage = s.newerPackage;
     final space = s.space;
-    final downloadsSize = space?.downloads ?? 0;
+    final downloadsSize = space?.deletableDownloads ?? 0;
     return StepPage(
       title: l.buildTitle,
       subtitle: l.buildSubtitle,
@@ -229,7 +269,11 @@ class _BuildScreenState extends State<BuildScreen> {
                   ? null
                   : s.startBuild,
               icon: const Icon(Icons.build),
-              label: Text(run.result == null ? l.startBuild : l.buildAgain),
+              label: Text(
+                run.result == null || newerPackage != null
+                    ? l.startBuild
+                    : l.buildAgain,
+              ),
             ),
             const SizedBox(width: 12),
             if (run.running)
@@ -237,8 +281,11 @@ class _BuildScreenState extends State<BuildScreen> {
           ],
         ),
         const SizedBox(height: 20),
-        RunView(run),
-        if (run.ok)
+        if (newerPackage != null)
+          _newerPackage(l, s, newerPackage)
+        else
+          RunView(run),
+        if (s.buildCurrent)
           Notice(
             key: const ValueKey('build-complete'),
             icon: Icons.check_circle,

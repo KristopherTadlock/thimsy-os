@@ -11,6 +11,7 @@
 namespace android {
 namespace dolwii {
 inline constexpr const char* kDataDir = "/system/etc/nano_dolphin_wii";
+inline constexpr const char* kSlots56Id = "slots56-dolphin:";
 inline constexpr const char* kSwitchProp = "persist.gammaos.dolphin.wii_layouts";
 struct Data {};
 struct Root {

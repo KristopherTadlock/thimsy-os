@@ -23,6 +23,7 @@
 
 #include "Capabilities.h"
 #include "Settings.h"
+#include "actions/SystemActions.h"   // radioStartFailed
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,6 +172,37 @@ TEST_F(LinuxSettingsTest, WifiSwitchIsTheSystemActionsSwitch) {
     EXPECT_FALSE(settings->supports(SettingSource::kProp, "wifi_on"));
     EXPECT_FALSE(settings->write(SettingSource::kProp, "wifi_on", "1"));
     EXPECT_EQ(radios.calls.size(), 2u);
+}
+
+// No Wi-Fi on the device (Cap::Wifi): unsupported, so the switch hides, until a USB stick is plugged in.
+TEST_F(LinuxSettingsTest, WifiSwitchNeedsADeviceWithWifi) {
+    ASSERT_EQ(property_set("sys.thimsy.net.wifi", "0"), 0);
+    EXPECT_FALSE(settings->supports(SettingSource::kGlobal, "wifi_on"));
+    EXPECT_EQ(settings->read(SettingSource::kGlobal, "wifi_on", "def"), "def");
+    EXPECT_FALSE(settings->write(SettingSource::kGlobal, "wifi_on", "1"));
+    EXPECT_TRUE(radios.calls.empty());
+    ASSERT_EQ(property_set("sys.thimsy.net.wifi", "1"), 0);
+    EXPECT_TRUE(settings->supports(SettingSource::kGlobal, "wifi_on"));
+    EXPECT_TRUE(settings->write(SettingSource::kGlobal, "wifi_on", "1"));
+    EXPECT_EQ(radios.calls, std::vector<std::string>({"wifi on"}));
+}
+
+// The switch says on after a start that failed: On chosen again tries again.
+TEST_F(LinuxSettingsTest, OnTriesAgainAfterAFailedStart) {
+    ASSERT_EQ(property_set("ro.thimsy.device.bluetooth", "true"), 0);
+    ASSERT_EQ(property_set("persist.thimsy.wifi.enabled", "1"), 0);
+    ASSERT_EQ(property_set("persist.thimsy.bluetooth.enabled", "1"), 0);
+    nanolinux::actions::radioStartFailed(false) = true;
+    EXPECT_TRUE(settings->write(SettingSource::kGlobal, "bluetooth_on", "1"));   // Bluetooth is on
+    EXPECT_TRUE(radios.calls.empty());
+    EXPECT_TRUE(settings->write(SettingSource::kGlobal, "wifi_on", "1"));
+    EXPECT_EQ(radios.calls, std::vector<std::string>({"wifi on"}));
+    nanolinux::actions::radioStartFailed(false) = false;
+    nanolinux::actions::radioStartFailed(true) = true;
+    EXPECT_TRUE(settings->write(SettingSource::kGlobal, "wifi_on", "1"));
+    EXPECT_TRUE(settings->write(SettingSource::kGlobal, "bluetooth_on", "1"));
+    nanolinux::actions::radioStartFailed(true) = false;
+    EXPECT_EQ(radios.calls, std::vector<std::string>({"wifi on", "bluetooth on"}));
 }
 
 TEST_F(LinuxSettingsTest, BluetoothSwitchNeedsADeviceWithBluetooth) {
@@ -409,9 +441,12 @@ TEST(LinuxCapabilities, ClaimsNothingLinuxDoesNotImplement) {
         // Not a feature but how Linux's shader runner behaves: it publishes the status for every
         // custom type (W26-shaders).
         if (cap == nanoplat::Cap::ShaderStatusEveryCustomType) continue;
+        // Shown until the session says that the device has none.
+        if (cap == nanoplat::Cap::Wifi) continue;
         EXPECT_FALSE(caps->has(cap)) << "Cap " << i;
     }
     EXPECT_TRUE(caps->has(nanoplat::Cap::ShaderStatusEveryCustomType));
+    EXPECT_TRUE(caps->has(nanoplat::Cap::Wifi));
     EXPECT_FALSE(caps->has(nanoplat::Cap::GlobalShaders));
     EXPECT_FALSE(caps->has(nanoplat::Cap::CustomShaders));   // no thimsy-shaderc (CU-W40-D6-3)
     EXPECT_FALSE(caps->has(nanoplat::Cap::FactoryReset));
@@ -439,12 +474,12 @@ TEST(LinuxCapabilities, EveryCapHasALinuxRule) {
         for (const nanolinux::caps::Condition* c : {&rule->first, &rule->second}) {
             const bool named = c->source == Source::Define || c->source == Source::Marker ||
                                c->source == Source::DeviceFlag || c->source == Source::DeviceCount ||
-                               c->source == Source::RuntimeKey || c->source == Source::HookAction;
+                               nanolinux::caps::followsKey(c->source) || c->source == Source::HookAction;
             EXPECT_EQ(named, c->name != nullptr && *c->name) << "Cap " << i;
             if (c->source == Source::Marker) {
                 EXPECT_NE(nanolinux::caps::markerPath(c->name), "") << c->name;
             }
-            if (c->source == Source::RuntimeKey) {
+            if (nanolinux::caps::followsKey(c->source)) {
                 EXPECT_EQ(std::string(c->name).rfind("sys.thimsy.", 0), 0u) << c->name;
             }
             if (c->source == Source::Define) {

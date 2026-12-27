@@ -10,7 +10,8 @@
 //     for the panel (sys.thimsy.display.panel_notice) changes. core/DisplayRoute.h decides.
 //   - It publishes sys.thimsy.display.hdmi and .external at once, and .docked and .output when the
 //     route changes, except while a game runs: a plug-in during a game keeps the game's output (the
-//     game opened the card itself), and the route is applied when the game ends. An unplug during a
+//     game opened the card itself), and the route is applied when the game ends. A game that is only
+//     starting holds it too, on the screen it was asked for (Module::onLaunchScreen). An unplug during a
 //     game is the stage's to handle (STAGE-2's ladder reads .hdmi "0" with .docked "1").
 //   - Nano reads .output at each start and shows there (its Linux Display, Display.h), and while it
 //     runs at its home it follows a new .output in place: it splashes again on the named connector and

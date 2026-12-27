@@ -14,13 +14,13 @@ namespace textwrap {
 // The width of a text in pixels, as NanoMenu::measureText gives it at one size.
 using Measure = std::function<float(const std::string&)>;
 
-// An XMB item description uses at most kDescLines lines, and up to kDescLinesTall on a portrait
-// screen with room for them (descLineCap).
+// An XMB item description always has kDescLines lines, and up to kDescLinesMax where the screen has
+// room for them (descLineCap).
 constexpr int kDescLines = 4;
-constexpr int kDescLinesTall = 6;
-// On a portrait screen a description line beyond kDescLines must end within this part of the
-// screen's height, from the top (a 4th line ends at about 0.61 on a 4:3 or 16:9 screen).
-constexpr float kDescTallBottom = 0.65f;
+constexpr int kDescLinesMax = 14;
+// A description line beyond kDescLines must end within this part of the screen's height, from the top:
+// the next item of the list, which moves down with it, stays on the screen.
+constexpr float kDescBottom = 0.82f;
 
 // Whether a line may break between two characters with no space between them: never inside a
 // cluster (before a combining mark or a joiner's partner) nor next to a Thai leading or following
@@ -47,11 +47,10 @@ std::vector<std::string> wrap(const std::string& text, float maxW, const Measure
 std::vector<std::string> clip(std::vector<std::string> lines, size_t maxLines, float maxW,
                               const Measure& meas);
 
-// How many lines an XMB item description may use on a screenW x screenH screen, its first line's
+// How many lines an XMB item description may use on a screen screenH high, its first line's
 // baseline at firstBaseline, lineH apart, each reaching descent below its baseline (device pixels):
-// kDescLines, or on a portrait screen up to kDescLinesTall while the last one ends within
-// kDescTallBottom of the screen's height.
-int descLineCap(float screenW, float screenH, float firstBaseline, float lineH, float descent);
+// kDescLines, and up to kDescLinesMax while the last one ends within kDescBottom of the height.
+int descLineCap(float screenH, float firstBaseline, float lineH, float descent);
 
 }  // namespace textwrap
 }  // namespace android

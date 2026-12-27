@@ -1,0 +1,4 @@
+# The folder browser's and the File Explorer's folder reads (NanoFolderLister.h): header-only, reached from
+# NanoMenu.h in [core].
+[test-unit]
+test/unit/NanoFolderLister_test.cpp

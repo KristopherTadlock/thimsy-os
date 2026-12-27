@@ -102,17 +102,7 @@ int main() {
         struct pollfd p = {input.silenced() ? input.tapFd() : -1, POLLIN, 0};
         const int timeout = core.wantsTick() ? (int)nrc::kTickMs : kIdleMs;
         (void)poll(&p, 1, timeout);  // an fd of -1 is skipped: a plain wait
-        const int64_t now = clock.nowMs();
-        events.clear();
-        const bool leased = input.silenced();
-        tapKeys.leased(leased);  // a new lease starts from a forgotten tap (TapKeys)
-        if (leased) input.readTap(&events);
-        for (const struct input_event& e : events) {
-            // Not an event from before the menu opened, nor the release of the press that opened it.
-            const int64_t evMs = (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000;
-            const auto key = tapKeys.key(e.type, e.code, e.value, now, evMs, core.shown(), core.openedAtMs());
-            if (key) core.key(*key);
-        }
+        readMenuKeys(input, tapKeys, core, clock.nowMs(), &events);
         core.tick();
         if (!core.shown()) {
             // A language change: its translations and fonts, while nothing is on screen (as

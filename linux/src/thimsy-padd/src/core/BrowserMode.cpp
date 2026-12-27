@@ -145,6 +145,9 @@ void BrowserMode::releaseOutputs(std::vector<OutEvent>* out) {
 // Both of the combo's buttons are down: the hotkey layer's (system hotkeys, hold to quit) until both
 // are let go. What they were waiting to do on release is dropped (gammapad's startChord).
 void BrowserMode::startChord(std::vector<OutEvent>* out) {
+    // A Select held from before (the stick clicks' combo) lets the tab bar go below, so it is no
+    // modifier either until it is pressed again.
+    if (ours(BTN_SELECT)) chordDown_.insert(BTN_SELECT);
     chord_ = true;
     chordDown_.insert(static_cast<uint16_t>(combo_.linuxCode(0)));
     chordDown_.insert(static_cast<uint16_t>(combo_.linuxCode(1)));
@@ -178,9 +181,10 @@ void BrowserMode::press(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out
     if (slot >= 0) {
         const uint16_t partner = static_cast<uint16_t>(combo_.linuxCode(1 - slot));
         const bool partnerThumb = partner == BTN_THUMBL || partner == BTN_THUMBR;
-        bool partnerDown = partner == BTN_START    ? startArmed_
-                           : partner == BTN_SELECT ? selectHeld()
-                           : partnerThumb && thumbArmed_[partner == BTN_THUMBL ? 0 : 1];
+        // By what is held, as the hotkey layer has it (hkcombo::step), not by what still waits for its
+        // release: after a pair that came too late, one pressed again while the other stays down is
+        // the chord, or nothing, but never a tab closed.
+        bool partnerDown = ours(partner);
         if (partnerDown && partnerThumb) {
             const int p = partner == BTN_THUMBL ? 0 : 1;
             partnerDown = nowNs - thumbAt_[p] <= android::hkcombo::kWindowMs * 1000000;
@@ -343,10 +347,10 @@ void BrowserMode::setActive(bool on, int64_t nowNs, std::vector<OutEvent>* out) 
 bool BrowserMode::moving() const {
     if (!active_ || chord_) return false;
     if ((hatX_ || hatY_) && (cursor_ || selectHeld())) return true;
-    const uint16_t cx = rightStick_ ? ABS_RX : ABS_X, cy = rightStick_ ? ABS_RY : ABS_Y;
-    if (std::hypot(stickPart(cx), stickPart(cy)) > kCursorDeadZone) return true;
-    return rightStick_ &&
-           (std::fabs(stickPart(ABS_X)) > kScrollDeadZone || std::fabs(stickPart(ABS_Y)) > kScrollDeadZone);
+    if (std::hypot(stickPart(ABS_RX), stickPart(ABS_RY)) > kCursorDeadZone) return true;
+    const double lx = stickPart(ABS_X), ly = stickPart(ABS_Y);
+    if (!rightStick_) return std::hypot(lx, ly) > kCursorDeadZone;
+    return std::fabs(lx) > kScrollDeadZone || std::fabs(ly) > kScrollDeadZone;
 }
 
 void BrowserMode::filter(std::vector<OutEvent>* evs, int64_t nowNs) {
@@ -441,18 +445,19 @@ void BrowserMode::tick(int64_t nowNs, std::vector<OutEvent>* out) {
         nextStep_ = -1;   // filter() starts the steps again
         return;
     }
-    // The cursor: the right stick (the left where there is none), on a square curve for precision near
-    // the centre.
-    const uint16_t cx = rightStick_ ? ABS_RX : ABS_X;
-    const uint16_t cy = rightStick_ ? ABS_RY : ABS_Y;
+    // The cursor: the right stick, on a square curve for precision near the centre. On a device whose one
+    // stick is the left, that one too: a right stick is then a controller's.
     double dx = 0, dy = 0, sx = 0, sy = 0;
-    const double px = stickPart(cx), py = stickPart(cy);
-    const double mag = std::hypot(px, py);
-    if (mag > kCursorDeadZone) {
-        dx = px * mag * kCursorSpeed;
-        dy = py * mag * kCursorSpeed;
-    }
-    // The wheel: the left stick (where the right moves the cursor), on the same curve per axis.
+    const auto cursor = [&](uint16_t x, uint16_t y) {
+        const double px = stickPart(x), py = stickPart(y);
+        const double mag = std::hypot(px, py);
+        if (mag <= kCursorDeadZone) return;
+        dx += px * mag * kCursorSpeed;
+        dy += py * mag * kCursorSpeed;
+    };
+    cursor(ABS_RX, ABS_RY);
+    if (!rightStick_) cursor(ABS_X, ABS_Y);
+    // The wheel: the left stick, where it is not the cursor's, on the same curve per axis.
     if (rightStick_) {
         const double wx = stickPart(ABS_X), wy = stickPart(ABS_Y);
         if (std::fabs(wx) > kScrollDeadZone) sx = wx * std::fabs(wx) * kScrollSpeed;

@@ -20,6 +20,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     int region = 0;
     ps2RomverLabel(ps2Romver(path), &region);
     uint32_t fw = 0;
-    isVitaPup(path, &fw);
+    bool cutShort = false;
+    isVitaPup(path, &fw, &cutShort);
     return 0;
 }

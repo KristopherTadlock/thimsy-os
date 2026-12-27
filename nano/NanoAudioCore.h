@@ -1,0 +1,320 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// NanoAudioCore: the parts of NanoAudio that need neither a decoder nor an output: which formats are
+// played, the sample ring, the position clock, the gate that keeps the audio callback out while they
+// change, the menu sounds' voices, and WAV files. Header only, host-tested
+// (test/unit/NanoAudioCore_test.cpp).
+#pragma once
+
+#include <stdint.h>
+#include <string.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <vector>
+
+namespace nanoaudio {
+
+// The formats an output is asked for. A damaged or made-up file can name any rate and channel count,
+// and the ring's size comes from them.
+constexpr int kMinRate = 1000;
+constexpr int kMaxRate = 768000;
+constexpr int kMaxChannels = 8;
+
+inline bool formatOk(int rate, int channels) {
+    return rate >= kMinRate && rate <= kMaxRate && channels >= 1 && channels <= kMaxChannels;
+}
+
+// Three seconds of a format that formatOk() takes.
+inline size_t ringSamples(int rate, int channels) { return (size_t)rate * (size_t)channels * 3; }
+
+// ---- samples ----
+
+// A float sample as 16-bit. Inf and NaN are told by their bits: Nano is built with -ffast-math, where a
+// comparison says nothing about them.
+inline int16_t pcmFromFloat(float v) {
+    uint32_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    if ((bits & 0x7F800000u) == 0x7F800000u) {
+        if (bits & 0x007FFFFFu) return 0;
+        return (bits >> 31) ? (int16_t)-32768 : (int16_t)32767;
+    }
+    if (v >= 1.0f) return 32767;
+    if (v <= -32768.0f / 32767.0f) return -32768;
+    return (int16_t)(v * 32767.0f);
+}
+
+// One little-endian sample of 16, 24 or 32 bits (32: whole numbers, or float) as 16-bit.
+inline int16_t pcmFromBytes(const uint8_t* p, int bits, bool isFloat) {
+    if (bits == 16) return (int16_t)(uint16_t)(p[0] | (p[1] << 8));
+    if (bits == 24) return (int16_t)(uint16_t)(p[1] | (p[2] << 8));
+    if (!isFloat) return (int16_t)(uint16_t)(p[2] | (p[3] << 8));
+    const uint32_t u = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    float v;
+    memcpy(&v, &u, sizeof v);
+    return pcmFromFloat(v);
+}
+
+// ---- the audio callback's gate ----
+
+// The callback reads the ring, the clock and the clips without a lock, and a paused stream may still be
+// inside its last callback (AAudio's requestPause only asks). So whoever changes them holds this gate:
+// once Hold exists no callback is inside, and one that comes meanwhile is turned away and plays silence.
+// The callback never waits; a Hold waits for one callback at most, so well under a millisecond.
+class CallbackGate {
+ public:
+    bool enter() {
+        mInside.fetch_add(1);
+        if (mHeld.load() == 0) return true;
+        mInside.fetch_sub(1);
+        return false;
+    }
+    void leave() { mInside.fetch_sub(1); }
+
+    class Hold {
+     public:
+        explicit Hold(CallbackGate& gate) : mGate(gate) {
+            mGate.mHeld.fetch_add(1);
+            while (mGate.mInside.load() != 0) std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+        ~Hold() { mGate.mHeld.fetch_sub(1); }
+        Hold(const Hold&) = delete;
+        Hold& operator=(const Hold&) = delete;
+
+     private:
+        CallbackGate& mGate;
+    };
+
+ private:
+    std::atomic<int> mHeld{0};
+    std::atomic<int> mInside{0};
+};
+
+// ---- the sample ring ----
+
+// One writer (a decoder) and one reader (the callback). reserve(), clear() and release() are for when
+// neither runs.
+class PcmRing {
+ public:
+    // At least this many samples; what was stored goes when it grows.
+    void reserve(size_t samples) {
+        if (mBuf.size() >= samples) return;
+        clear();
+        mBuf.assign(samples, 0);
+    }
+    void clear() {
+        mHead.store(0);
+        mTail.store(0);
+    }
+    void release() {
+        clear();
+        std::vector<int16_t>().swap(mBuf);
+    }
+
+    size_t capacity() const { return mBuf.size(); }
+    size_t readable() const {
+        const size_t tail = mTail.load(std::memory_order_acquire);   // first: the head is never behind it
+        return mHead.load(std::memory_order_acquire) - tail;
+    }
+
+    // Stores what fits of `n` samples and returns how many that was.
+    size_t write(const int16_t* s, size_t n) {
+        const size_t cap = mBuf.size();
+        const size_t head = mHead.load(std::memory_order_relaxed);
+        const size_t used = head - mTail.load(std::memory_order_acquire);
+        if (used >= cap) return 0;
+        const size_t count = std::min(n, cap - used);
+        if (count == 0) return 0;
+        const size_t at = head % cap;
+        const size_t first = std::min(count, cap - at);
+        memcpy(&mBuf[at], s, first * sizeof(int16_t));
+        if (count > first) memcpy(&mBuf[0], s + first, (count - first) * sizeof(int16_t));
+        mHead.store(head + count, std::memory_order_release);
+        return count;
+    }
+
+    // Takes `n` samples (at most readable()) into `dst`, times `vol` (0 to 1).
+    void read(int16_t* dst, size_t n, float vol) {
+        if (n == 0) return;
+        const size_t cap = mBuf.size();
+        const size_t tail = mTail.load(std::memory_order_relaxed);
+        size_t at = tail % cap;
+        for (size_t i = 0; i < n; i++) {
+            const int v = (int)((float)mBuf[at] * vol);
+            dst[i] = (int16_t)std::min(32767, std::max(-32768, v));
+            if (++at >= cap) at = 0;
+        }
+        mTail.store(tail + n, std::memory_order_release);
+    }
+    // Drops `n` samples (at most readable()).
+    void skip(size_t n) { mTail.store(mTail.load(std::memory_order_relaxed) + n, std::memory_order_release); }
+
+ private:
+    std::vector<int16_t> mBuf;
+    std::atomic<size_t> mHead{0};   // samples written since clear()
+    std::atomic<size_t> mTail{0};   // samples read since clear()
+};
+
+// ---- the position ----
+
+// Where playback is: the place of the last seek plus the frames played since. The place is kept in
+// seconds, so a new output rate leaves the position alone. add() is the callback's; the rest is for when
+// no callback counts.
+class PlayClock {
+ public:
+    void reset(double sec) {
+        mFrames.store(0);
+        mBaseSec.store(sec);
+    }
+    // 0: no output, and nothing is counted.
+    void setRate(int rate) {
+        if (rate == mRate.load()) return;
+        reset(seconds());
+        mRate.store(rate);
+    }
+    int rate() const { return mRate.load(std::memory_order_relaxed); }
+    void add(int64_t frames) { mFrames.fetch_add(frames, std::memory_order_relaxed); }
+    double seconds() const {
+        const int r = mRate.load();
+        return mBaseSec.load() + (r > 0 ? (double)mFrames.load() / (double)r : 0.0);
+    }
+
+ private:
+    std::atomic<double> mBaseSec{0.0};
+    std::atomic<int64_t> mFrames{0};
+    std::atomic<int> mRate{0};
+};
+
+// ---- the menu sounds' voices ----
+
+// Up to kVoices plays of one stereo clip at once. start() may come from any thread at any time.
+class SfxVoices {
+ public:
+    static constexpr int kVoices = 8;
+
+    SfxVoices() { stopAll(); }
+
+    // One more play of the clip from its start; nothing when all voices are busy.
+    void start() {
+        for (std::atomic<int>& pos : mPos) {
+            int off = kOff;
+            if (pos.compare_exchange_strong(off, 0)) return;
+        }
+    }
+    void stopAll() {
+        for (std::atomic<int>& pos : mPos) pos.store(kOff);
+    }
+    bool active() const {
+        for (const std::atomic<int>& pos : mPos)
+            if (pos.load() != kOff) return true;
+        return false;
+    }
+
+    // Writes `frames` stereo frames of what plays (silence when nothing does) from the clip's `len`
+    // samples. True when a voice sounded.
+    bool mix(int16_t* out, int frames, const int16_t* pcm, size_t len) {
+        bool any = false;
+        for (int i = 0; i < frames; i++) {
+            int l = 0, r = 0;
+            for (std::atomic<int>& pos : mPos) {
+                const int p = pos.load(std::memory_order_relaxed);
+                if (p == kOff) continue;
+                if ((size_t)p + 1 < len) {
+                    l += pcm[p];
+                    r += pcm[p + 1];
+                    pos.store(p + 2, std::memory_order_relaxed);
+                    any = true;
+                } else {
+                    pos.store(kOff, std::memory_order_relaxed);
+                }
+            }
+            out[i * 2] = (int16_t)std::min(32767, std::max(-32768, l));
+            out[i * 2 + 1] = (int16_t)std::min(32767, std::max(-32768, r));
+        }
+        return any;
+    }
+
+ private:
+    static constexpr int kOff = -1;
+    // The next sample of each voice, or kOff. One value: a voice that is on always has its place.
+    std::atomic<int> mPos[kVoices];
+};
+
+// ---- WAV files ----
+
+// What is read of a WAV file at most: over 40 s of 48 kHz stereo float, and a menu sound is short.
+constexpr size_t kMaxWavBytes = 16u * 1024 * 1024;
+
+struct WavClip {
+    int rate = 0;
+    int channels = 0;           // the file's
+    std::vector<int16_t> pcm;   // stereo, interleaved
+};
+
+// A WAV file's bytes (possibly cut short) as a stereo clip, times `gain` (0 to 1): whole numbers of 16,
+// 24 or 32 bits and 32-bit float. Mono goes to both sides; of more than two channels the first two are
+// kept. The data chunk may claim more than there is: a writer that could not go back leaves 0xFFFFFFFF.
+inline bool wavToStereo(const uint8_t* d, size_t n, float gain, WavClip& out) {
+    auto le16 = [d](size_t at) { return (int)d[at] | ((int)d[at + 1] << 8); };
+    auto le32 = [d](size_t at) {
+        return (uint32_t)d[at] | ((uint32_t)d[at + 1] << 8) | ((uint32_t)d[at + 2] << 16) | ((uint32_t)d[at + 3] << 24);
+    };
+    if (n < 12 || memcmp(d, "RIFF", 4) != 0 || memcmp(d + 8, "WAVE", 4) != 0) return false;
+    int tag = 0, channels = 0, bits = 0;
+    uint32_t rate = 0;
+    size_t data = 0, dataLen = 0;
+    for (size_t pos = 12; n - pos >= 8;) {
+        const uint32_t size = le32(pos + 4);
+        const size_t body = pos + 8, left = n - body;
+        if (memcmp(d + pos, "fmt ", 4) == 0) {
+            if (size < 16 || left < 16) return false;
+            tag = le16(body);
+            channels = le16(body + 2);
+            rate = le32(body + 4);
+            bits = le16(body + 14);
+            if (tag == 0xFFFE && size >= 26 && left >= 26) tag = le16(body + 24);   // extensible: the real one
+        } else if (memcmp(d + pos, "data", 4) == 0) {
+            data = body;
+            dataLen = std::min((size_t)size, left);
+            break;
+        }
+        const uint64_t step = (uint64_t)size + (size & 1);   // chunks start on even places
+        if (step >= left) break;
+        pos = body + (size_t)step;
+    }
+    const bool isFloat = tag == 3 && bits == 32;
+    if (!isFloat && !(tag == 1 && (bits == 16 || bits == 24 || bits == 32))) return false;
+    if (rate > (uint32_t)kMaxRate || !formatOk((int)rate, channels)) return false;
+    const size_t sample = (size_t)bits / 8, frame = sample * (size_t)channels, frames = dataLen / frame;
+    if (frames == 0) return false;
+    const int g = std::min(32768, std::max(0, (int)(gain * 32768.0f + 0.5f)));
+    out.rate = (int)rate;
+    out.channels = channels;
+    out.pcm.resize(frames * 2);
+    for (size_t i = 0; i < frames; i++) {
+        const uint8_t* p = d + data + i * frame;
+        const int l = pcmFromBytes(p, bits, isFloat);
+        const int r = channels > 1 ? pcmFromBytes(p + sample, bits, isFloat) : l;
+        out.pcm[i * 2] = (int16_t)((l * g) >> 15);
+        out.pcm[i * 2 + 1] = (int16_t)((r * g) >> 15);
+    }
+    return true;
+}
+
+}  // namespace nanoaudio

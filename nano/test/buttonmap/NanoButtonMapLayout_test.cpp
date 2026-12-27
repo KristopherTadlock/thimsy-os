@@ -68,8 +68,14 @@ const Assets& assets() {
         EXPECT_TRUE(loadCatalogFrom(nanoDir() + "/ps3xmb/controllers", nanoDir() + "/ps3xmb/buttonmap", &cat));
         x.catalog = &cat;
         x.artDir = nanoDir() + "/ps3xmb/controllers";
-        x.fontPath = firstFile({exeDir() + "/Roboto-Regular.ttf", top() + "/external/roboto-fonts/Roboto-Regular.ttf"});
-        const std::string he = firstFile({exeDir() + "/notosanshebrew/NotoSansHebrew-Regular.ttf", exeDir() + "/NotoSansHebrew-Regular.ttf",
+        // NANO_TEST_FONTS: a folder with the image's fonts (nano/CMakeLists.txt sets it). The callouts'
+        // rules hold for those exact files: a font one hundredth wider moves chips and lines.
+        const char* dir = getenv("NANO_TEST_FONTS");
+        const std::string given = dir ? std::string(dir) + "/" : std::string();
+        x.fontPath = firstFile({given.empty() ? given : given + "Roboto-Regular.ttf", exeDir() + "/Roboto-Regular.ttf",
+                                top() + "/external/roboto-fonts/Roboto-Regular.ttf"});
+        const std::string he = firstFile({given.empty() ? given : given + "NotoSansHebrew-Regular.ttf",
+                                          exeDir() + "/notosanshebrew/NotoSansHebrew-Regular.ttf", exeDir() + "/NotoSansHebrew-Regular.ttf",
                                           top() + "/external/noto-fonts/notosanshebrew/NotoSansHebrew-Regular.ttf"});
         if (!he.empty()) x.fallbackFonts.push_back(he);
         return x;
@@ -91,7 +97,9 @@ std::vector<std::pair<std::string, Scene>> scenes() {
     std::sort(names.begin(), names.end());
     for (const auto& n : names) {
         Scene s;
-        if (sceneFromJson(slurp(dir + "/" + n), &s)) out.emplace_back(n.substr(0, n.size() - 5), s);
+        const bool parsed = sceneFromJson(slurp(dir + "/" + n), &s);
+        EXPECT_TRUE(parsed) << n << " does not parse";
+        if (parsed) out.emplace_back(n.substr(0, n.size() - 5), s);
     }
     return out;
 }
@@ -128,7 +136,8 @@ bool segHits(const Leader& l, const Rect& r) {
 
 TEST(ButtonMapLayout, AssetsPresent) {
     ASSERT_FALSE(assets().fontPath.empty()) << "Roboto-Regular.ttf not found";
-    ASSERT_GE(scenes().size(), 10u);
+    EXPECT_FALSE(assets().fallbackFonts.empty()) << "NotoSansHebrew-Regular.ttf not found";
+    ASSERT_GE(scenes().size(), 30u);
 }
 
 TEST(ButtonMapLayout, FontSizeFormula) {
@@ -298,6 +307,7 @@ TEST(ButtonMapNav, PagingAtEverySize) {
 }
 
 TEST(ButtonMapNav, SectionsWithTheDpad) {
+    int checked = 0;
     for (const auto& sc : scenes()) {
         if (sc.second.hotkeys.empty()) continue;
         Layout L;
@@ -306,20 +316,27 @@ TEST(ButtonMapNav, SectionsWithTheDpad) {
         nav.setModel(L.nav());
         ASSERT_EQ(2u, L.sections.size()) << sc.first;
         EXPECT_EQ(0, nav.section());
-        const bool moved = nav.nextSection();
-        if (moved) EXPECT_EQ(std::min((float)L.items[L.sections[1]].y, nav.maxScroll()), nav.scroll()) << sc.first;
-        EXPECT_FALSE(nav.nextSection() && nav.nextSection()) << sc.first;
+        // To the hotkeys, or as far as the panel scrolls; there, or with all of it on one page, no further.
+        const float hotkeys = std::min((float)L.items[L.sections[1]].y, nav.maxScroll());
+        EXPECT_EQ(hotkeys > 0.5f, nav.nextSection()) << sc.first;
+        EXPECT_EQ(hotkeys, nav.scroll()) << sc.first;
+        EXPECT_FALSE(nav.nextSection()) << sc.first;
+        EXPECT_EQ(hotkeys, nav.scroll()) << sc.first;
         nav.prevSection();
         nav.prevSection();
         EXPECT_EQ(0.0f, nav.scroll()) << sc.first;
         EXPECT_FALSE(nav.prevSection());
+        checked++;
     }
+    EXPECT_GT(checked, 0);
 }
 
 // ---- touch, on real layouts ----
 
 TEST(ButtonMapNav, TapOutsideClosesTapInsideDoesNothing) {
-    Scene s = scenes().front().second;
+    const auto all = scenes();
+    ASSERT_FALSE(all.empty());
+    const Scene s = all.front().second;
     for (const Size sz : {Size{640, 480}, Size{1920, 1080}}) {
         Layout L;
         ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L));
@@ -379,7 +396,8 @@ TEST(ButtonMapNav, ScrollBoundsAndPages) {
     EXPECT_EQ(1, small.pageCount());
     EXPECT_FALSE(small.lineDown());
     EXPECT_FALSE(small.pageDown());
-    EXPECT_FALSE(small.nextSection() && small.scroll() > 0);
+    EXPECT_FALSE(small.nextSection());
+    EXPECT_EQ(0.0f, small.scroll());
 }
 
 TEST(ButtonMapNav, DragFollowsTheFinger) {
@@ -432,7 +450,8 @@ TEST(ButtonMapNav, FlingDecaysAndStopsAtTheEnds) {
     nav.touchMove(300, 300, 70010);
     nav.touchMove(300, 100, 70020);
     nav.touchUp(70025);
-    ASSERT_TRUE(nav.flinging() || nav.scroll() == nav.maxScroll());
+    EXPECT_EQ(200.0f, nav.scroll());   // the drag's 200 px, short of the end
+    ASSERT_TRUE(nav.flinging());
     nav.touchDown(5, 5, 70030);
     EXPECT_FALSE(nav.flinging());
     EXPECT_EQ(NavAction::kNone, nav.touchUp(70040));
@@ -480,9 +499,13 @@ TEST(ButtonMapNavInput, ButtonsByPositionThroughThePadModel) {
     const NavConfig c = navConfigFor(padModel(s, off));
     EXPECT_EQ(Phys::South, c.back);    // Nano's Back is BTN_EAST, the bottom button on the Cube
     EXPECT_EQ(Phys::West, c.toggle);
+    EXPECT_EQ(Phys::East, c.ok);       // BTN_SOUTH, the right button
+    EXPECT_EQ(Phys::North, c.edit);    // BTN_NORTH, the top one
     GamepadState swap;
     swap.running = swap.swap = true;
-    EXPECT_EQ(Phys::East, navConfigFor(padModel(s, swap)).back);
+    // With gammapad running and ABXY Swap on, the bottom button still sends BTN_EAST to Nano (the swap
+    // reaches the game's pad only: NanoButtonMap_test's southEvdev(cube(true, true))).
+    EXPECT_EQ(Phys::South, navConfigFor(padModel(s, swap)).back);
     NavInput in(c);
     EXPECT_EQ(NavAction::kClose, in.button(Phys::South, true, 0));
     EXPECT_EQ(NavAction::kClose, in.button(Phys::Start, true, 0));
@@ -684,6 +707,7 @@ Scene labelledScene(bool table) {
     Scene base;
     for (const auto& sc : scenes())
         if (sc.first == "wii_nunchuk") base = sc.second;
+    EXPECT_FALSE(base.rows.empty()) << "test/buttonmap/scenes/wii_nunchuk.json";
     base.table = table;
     static const char* const kLabels[] = {"Jump", "Shoot Star Bits", "Spin", "", "Abcdefghijklmnopqrstuvwx",
                                           "Star Pointer", "Tilt mode", "Camera"};
@@ -762,6 +786,7 @@ TEST(ButtonMapLabelsLayout, ThreeColumnTable) {
 // Case 22: edit mode: one row a line, the selected row marked, "Default: ..." under the user's label.
 TEST(ButtonMapLabelsLayout, EditModeHighlightAndDefault) {
     Scene s = labelledScene(true);
+    ASSERT_GE(s.rows.size(), 3u);
     s.editing = true;
     s.selRow = 2;
     s.rows[2].label = "Spin attack";
@@ -828,6 +853,46 @@ TEST(ButtonMapLabelsLayout, ConfirmBox) {
     }
 }
 
+// The answer the box is on shows in every look: its button in the accent colour, the other not (the DSi
+// and Minima looks draw their chips in the accent too, and both answers were drawn as chips).
+TEST(ButtonMapLabelsLayout, ConfirmAnswerShows) {
+    Scene s = labelledScene(true);
+    s.editing = s.confirm = true;
+    s.selRow = 0;
+    for (const Palette& pal : {paletteXmb(), paletteDsi(), paletteMinima()}) {
+        s.pal = pal;
+        for (bool yes : {false, true}) {
+            s.confirmYes = yes;
+            Layout L;
+            ASSERT_TRUE(layout(s, assets(), 720, 720, &L));
+            std::vector<uint8_t> px;
+            ASSERT_TRUE(render(s, assets(), L, 0, &px));
+            // Beside the word, inside the button's round end.
+            auto isAccent = [&](const Rect& b) {
+                const uint8_t* p = &px[((size_t)(b.y + b.h / 2) * L.w + b.x + b.h / 2) * 4];
+                return p[0] == pal.accent.r && p[1] == pal.accent.g && p[2] == pal.accent.b;
+            };
+            EXPECT_EQ(yes, isAccent(L.yesBox));
+            EXPECT_EQ(!yes, isAccent(L.noBox));
+        }
+    }
+}
+
+// A name cut in the middle of a character is drawn, not thrown on; the fallback fonts are enough.
+TEST(ButtonMapLabelsLayout, CutCharacterAndFallbackFontAlone) {
+    Scene s = labelledScene(true);
+    ASSERT_FALSE(s.rows.empty());
+    s.rows[0].console = std::string(200, 'w') + "\xE3\x81";
+    Layout L;
+    EXPECT_TRUE(layout(s, assets(), 640, 480, &L));
+    Assets a = assets();
+    a.fallbackFonts = {a.fontPath};
+    a.fontPath = "/nonexistent.ttf";
+    EXPECT_TRUE(layout(s, a, 640, 480, &L));
+    a.fallbackFonts.clear();
+    EXPECT_FALSE(layout(s, a, 640, 480, &L));
+}
+
 // Cases 23, 24: a chip says what the button does after its keys, clipped at 14 characters; a crowded
 // drawing sends chips to the strip, every row still shown once.
 TEST(ButtonMapLabelsLayout, ChipsWithLabels) {
@@ -848,7 +913,7 @@ TEST(ButtonMapLabelsLayout, ChipsWithLabels) {
         for (const auto& it : L.items)
             for (const auto& t : it.texts)
                 if (t.role == Role::kChip && t.text.find(" \xC2\xB7 ") != std::string::npos) labelledChip = true;
-        EXPECT_TRUE(labelledChip || L.labelled == 0) << d;
+        EXPECT_TRUE(labelledChip) << d;
         for (const auto& it : L.items) {
             const Rect band{L.body.x, it.y, L.body.w, it.h};
             for (const auto& c : it.chips) EXPECT_TRUE(c.inside(band)) << d;
@@ -883,6 +948,36 @@ TEST(ButtonMapLabelsLayout, TranslateLabels) {
     EXPECT_EQ("Pause", s.rows[3].label);          // the user's, over an arcade name
     EXPECT_EQ("Springen", s.rows[3].labelDefault);
     EXPECT_EQ("Im Spiel", s.labelHeader);
+}
+
+// The Virtual Boy's right D-pad has a chip at each arrow (RetroArch puts other controls on each): the
+// direction alone, also in a language that writes it without a space ("RPADue: L2" had the whole name).
+TEST(ButtonMapLabelsLayout, ArrowChipsSayTheDirectionAlone) {
+    Scene s;
+    s.title = "Virtual Boy";
+    s.drawing = "virtualboy";
+    s.rows.push_back({"rpad-up", "Right D-pad Up", "L2"});
+    s.rows.push_back({"rpad-down", "Right D-pad Down", "L3"});
+    const Translator tr = [](const char* k) -> const char* {
+        if (!strcmp(k, "Left stick")) return "STICK";
+        if (!strcmp(k, "Left stick Up")) return "STICKue";
+        if (!strcmp(k, "Left stick Down")) return "STICKshita";
+        if (!strcmp(k, "Right D-pad")) return "RPAD";
+        return k;
+    };
+    auto chips = [](const Scene& scene) {
+        Layout L;
+        EXPECT_TRUE(layout(scene, assets(), 720, 720, &L));
+        std::set<std::string> texts;
+        for (const auto& it : L.items)
+            for (const auto& t : it.texts)
+                if (t.role == Role::kChip) texts.insert(t.text);
+        return texts;
+    };
+    EXPECT_EQ((std::set<std::string>{"Up: L2", "Down: L3"}), chips(s));
+    translateScene(&s, tr);
+    EXPECT_EQ("RPADue", s.rows[0].console);   // the table has the whole name
+    EXPECT_EQ((std::set<std::string>{"ue: L2", "shita: L3"}), chips(s));
 }
 
 // ---- callouts (the owner's 3DS map, 2026-12-16: "unreadable") ----
@@ -945,18 +1040,23 @@ Scene calloutScene(const Drawing& dr, bool labelled) { return calloutScene(dr, l
 
 struct Pt { float x, y; };
 
+float segDist(Pt p, Pt q, Pt c) {
+    const float dx = q.x - p.x, dy = q.y - p.y, n = dx * dx + dy * dy;
+    const float t = n == 0 ? 0 : std::max(0.0f, std::min(1.0f, ((c.x - p.x) * dx + (c.y - p.y) * dy) / n));
+    return hypotf(p.x + t * dx - c.x, p.y + t * dy - c.y);
+}
+
 bool cross(Pt p0, Pt p1, Pt q0, Pt q1) {
     auto orient = [](Pt a, Pt b, Pt c) {
         const float v = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
         return fabsf(v) < 1e-3f ? 0 : v > 0 ? 1 : -1;
     };
-    return orient(p0, p1, q0) * orient(p0, p1, q1) < 0 && orient(q0, q1, p0) * orient(q0, q1, p1) < 0;
-}
-
-float segDist(Pt p, Pt q, Pt c) {
-    const float dx = q.x - p.x, dy = q.y - p.y, n = dx * dx + dy * dy;
-    const float t = n == 0 ? 0 : std::max(0.0f, std::min(1.0f, ((c.x - p.x) * dx + (c.y - p.y) * dy) / n));
-    return hypotf(p.x + t * dx - c.x, p.y + t * dy - c.y);
+    if (orient(p0, p1, q0) * orient(p0, p1, q1) >= 0 || orient(q0, q1, p0) * orient(q0, q1, p1) >= 0) return false;
+    // A line that ends within half a pixel of the other only touches it: the chips are set on whole pixels
+    // after the layout's own check, which moves a line's end by up to that much (the Switch's R and ZR,
+    // whose edges meet, overlap by less than a tenth of a pixel on two monitors).
+    const float end = std::min({segDist(p0, p1, q0), segDist(p0, p1, q1), segDist(q0, q1, p0), segDist(q0, q1, p1)});
+    return end >= 0.5f;
 }
 
 // Leaders that may graze a control (pass its outer half, never its middle half), each looked at in a
@@ -1058,10 +1158,8 @@ const Exception kCalloutExceptions[] = {
     // With in-game labels the Cube's chips are wide; these lines pass a neighbour's middle (never
     // another line or chip).
     {"n3ds", 720, 720, Variant::kLabels, "%sbtn-x runs over btn-r"},
-    {"wii_classic", 720, 720, Variant::kLabels, "%sbtn-l runs over btn-zl"},
     {"jaguar", 720, 720, Variant::kLabels, "%skey-2 runs over btn-pause"},
     {"jaguar", 2560, 1440, Variant::kLabels, "%skey-2 runs over btn-pause"},
-    {"gamecube", 640, 480, Variant::kLabels, "%sbtn-start runs over btn-l"},
     {"gamecube", 1024, 768, Variant::kLabels, "%sbtn-start runs over btn-l"},
     // Not mapped on the Cube (the owner's Azahar map): the top row is full of "Name: —" chips, so L
     // goes to the row under the drawing, where it reads "L —"; the Jaguar's two widest keys likewise.
@@ -1077,8 +1175,6 @@ const Exception kCalloutExceptions[] = {
     {"n3ds", 0, 0, Variant::kNotMapped, "%sbtn-x runs over btn-r"},
     {"n3ds", 0, 0, Variant::kHotkeys, "%sbtn-b runs over btn-a"},
     {"n3ds", 0, 0, Variant::kHotkeys, "%stouch runs over stick-l"},
-    {"n3ds", 0, 0, Variant::kHotkeys, "%stouch runs over btn-zl"},
-    {"n64", 0, 0, Variant::kNotMapped, "%sbtn-start runs over dpad"},
     {"xbox", 0, 0, Variant::kNotMapped, "%sbtn-x runs over btn-a"},
     {"jaguar", 0, 0, Variant::kNotMapped, "%sbtn-c runs over btn-b"},
     // Number keypads (ColecoVision / Atari 5200 style): a key's line passes the side buttons beside the keys.
@@ -1103,32 +1199,41 @@ bool excepted(const std::string& id, Size sz, Variant v, const std::string& prob
 // Cases 28-30 and 33: every drawing's callouts at every size, in four scenes (keys; an in-game label on
 // every chip; not mapped; eight hotkeys): no crossing leaders, no overlapping chips, no leader through a
 // chip or over another control (kGrazes: the outer half of a listed control allowed), no chip in the
-// strip where stripAllowed says so; kCalloutExceptions lists any other accepted problem.
-// NANO_CALLOUTS_ALL=1 lists every problem (for tuning controllers.json).
+// strip where stripAllowed says so; kCalloutExceptions lists any other accepted problem. Every control
+// has one chip or a row in the strip. The keyboards are left out: they label only the keys a game uses.
 TEST(ButtonMapLayout, CalloutsReadable) {
     const Catalog& cat = *assets().catalog;
-    const bool all = getenv("NANO_CALLOUTS_ALL") != nullptr;
     int checked = 0;
+    std::set<std::string> keyboards;
     for (const auto& kv : cat.drawings) {
         const Drawing& dr = kv.second;
-        if (dr.dynamicLabels || dr.anchors.empty()) continue;
+        if (dr.dynamicLabels) { keyboards.insert(kv.first); continue; }
+        EXPECT_FALSE(dr.anchors.empty()) << kv.first;
         for (const Variant v : {Variant::kKeys, Variant::kLabels, Variant::kNotMapped, Variant::kHotkeys})
             for (const Size sz : kCalloutSizes) {
                 const std::string where = dr.id + " " + std::to_string(sz.w) + "x" + std::to_string(sz.h) + variantName(v);
                 Layout L;
-                ASSERT_TRUE(layout(calloutScene(dr, v), assets(), sz.w, sz.h, &L)) << where;
+                const Scene s = calloutScene(dr, v);
+                ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L)) << where;
+                std::set<std::string> shown;
+                size_t chips = 0;
+                for (const auto& it : L.items) {
+                    shown.insert(it.anchors.begin(), it.anchors.end());
+                    chips += it.chips.size();
+                }
+                EXPECT_EQ(chips, shown.size()) << where << ": a control with two chips";
+                EXPECT_EQ(s.rows.size(), chips + (size_t)L.stripRows) << where;
                 if (getenv("NANO_CALLOUTS_SCALE"))
                     for (const auto& it : L.items)
                         if (it.drawing) printf("SCALE %s: %.4f body %dx%d px %d strip %d\n", where.c_str(), it.drawScale, L.body.w, L.body.h, L.bodyPx, L.stripRows);
                 for (const auto& p : calloutProblems(L, dr, v == Variant::kLabels, stripAllowed(sz, v))) {
-                    if (excepted(dr.id, sz, v, p)) continue;
-                    if (all) printf("CALLOUT %s: %s\n", where.c_str(), p.c_str());
-                    else EXPECT_TRUE(false) << where << ": " << p;
+                    if (!excepted(dr.id, sz, v, p)) ADD_FAILURE() << where << ": " << p;
                 }
                 checked++;
             }
     }
-    EXPECT_GE(checked, 50 * 4 * 7);
+    EXPECT_EQ((std::set<std::string>{"keyboard", "keyboard_mouse"}), keyboards);
+    EXPECT_GE(checked, 52 * 4 * 7);   // the drawings shipped now
 }
 
 // Case 34: the checks themselves (review 2026-12-16): a leader that cuts the outer half of another
@@ -1169,6 +1274,53 @@ TEST(ButtonMapLayout, CalloutRulesCatchALineThroughAButton) {
     L.items[0].chips = {Rect{340, 785, 60, 30}};
     p = calloutProblems(L, dr, false);
     for (const auto& q : p) EXPECT_EQ(std::string::npos, q.find("runs over")) << q;
+    // Two lines that cross are caught; one that ends a fifth of a pixel past the other is not a crossing,
+    // two pixels past it is.
+    EXPECT_TRUE(cross({0, 0}, {100, 100}, {0, 100}, {100, 0}));
+    EXPECT_FALSE(cross({0, 0}, {100, 0}, {50, 80}, {50, -0.2f}));
+    EXPECT_TRUE(cross({0, 0}, {100, 0}, {50, 80}, {50, -2}));
+}
+
+// The Classic Controller on the Cube with a label on every chip: the line of + ran across L. L's chip and
+// +'s trade places: neither line comes near another control's middle, and no chip is lost for it.
+TEST(ButtonMapLayout, ClassicControllerPlusKeepsOffL) {
+    const Drawing* dr = assets().catalog->drawing("wii_classic");
+    ASSERT_TRUE(dr != nullptr);
+    Layout L;
+    ASSERT_TRUE(layout(calloutScene(*dr, true), assets(), 720, 720, &L));
+    EXPECT_EQ(std::vector<std::string>(), calloutProblems(L, *dr, true)) << dump(L);
+    std::set<std::string> shown;
+    for (const auto& it : L.items) shown.insert(it.anchors.begin(), it.anchors.end());
+    EXPECT_EQ(1u, shown.count("btn-l")) << dump(L);
+    EXPECT_EQ(1u, shown.count("btn-plus")) << dump(L);
+}
+
+// Chips on whole pixels: up to a pixel from where the layout weighed their lines, which put these on another
+// control. The chip moves one or two pixels, those in its way along with it (the Xbox's Y, B and White), and
+// none goes to the strip for it.
+TEST(ButtonMapLayout, ChipsSettleOffAControl) {
+    struct Case { const char* drawing; Size sz; int strip; };
+    const Case cases[] = {
+        {"jaguar", {960, 544}, 7},    // 7 over 0
+        {"modern", {720, 720}, 0},    // Back over the left stick
+        {"wiiu", {720, 720}, 0},      // Touch screen over -
+        {"xbox", {640, 480}, 0},      // A over Black
+        {"xbox", {1280, 720}, 1},     // A over Black
+        {"n64", {960, 544}, 0},       // Start over the D-pad
+    };
+    for (const Case& c : cases) {
+        const Drawing* dr = assets().catalog->drawing(c.drawing);
+        ASSERT_TRUE(dr != nullptr) << c.drawing;
+        const std::string where = std::string(c.drawing) + " " + std::to_string(c.sz.w) + "x" + std::to_string(c.sz.h);
+        Layout L;
+        ASSERT_TRUE(layout(calloutScene(*dr, Variant::kNotMapped), assets(), c.sz.w, c.sz.h, &L)) << where;
+        EXPECT_EQ(std::vector<std::string>(), calloutProblems(L, *dr, false, -1)) << where << "\n" << dump(L);
+        EXPECT_EQ(c.strip, L.stripRows) << where;
+        for (const auto& it : L.items) {
+            const Rect band{L.body.x, it.y, L.body.w, it.h};
+            for (const auto& chip : it.chips) EXPECT_TRUE(chip.inside(band)) << where << "\n" << dump(L);
+        }
+    }
 }
 
 // Case 31: the 3DS (the owner's report): nothing under the drawing, each side's chips in the order of

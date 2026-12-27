@@ -76,6 +76,12 @@ int main(int argc, char** argv) {
 
     sp<NanoMenu> nano = new NanoMenu();
     if (overlayMode) nano->setOverlayMode(true);
+    if (nano->run(overlayMode ? "GammaOSNanoOverlay" : "GammaOSNano", android::PRIORITY_DISPLAY) != android::OK) {
+        ALOGE("nano-headless: NanoMenu's thread did not start");
+        nanohost::event("exit", "\"code\":3");
+        return 3;
+    }
+    // After run(), which clears an exit asked for before it. A quit that came earlier is handed over here.
     wp<NanoMenu> weak(nano);
     nanohost::setQuitHandler([weak]() {
         sp<NanoMenu> strong = weak.promote();
@@ -83,12 +89,6 @@ int main(int argc, char** argv) {
         // threadLoop's exit path waits up to 10 s for the app it left for; a quit has none.
         property_set("sys.gammaos.nano.app_launched", "1");
     });
-
-    if (nano->run(overlayMode ? "GammaOSNanoOverlay" : "GammaOSNano", android::PRIORITY_DISPLAY) != android::OK) {
-        ALOGE("nano-headless: NanoMenu's thread did not start");
-        nanohost::event("exit", "\"code\":3");
-        return 3;
-    }
     ALOGI("nano-headless: NanoMenu running");
     const android::status_t st = nano->join();
     nanohost::event("exit", "\"code\":0,\"thread_status\":" + std::to_string((int)st));

@@ -29,7 +29,8 @@
 //             gammaos-nano.rc's oneshot service: a request while it runs does nothing (it reads the
 //             queue itself).
 //   quit      the game's group gets SIGCONT (it may be stopped) and SIGTERM, then SIGKILL after
-//             quitKillMs.
+//             quitKillMs. Asked again meanwhile, the SIGKILL keeps its time.
+//   restart   restart-nano sends Nano SIGTERM, and SIGKILL after restartKillMs if it is still there.
 //   shutdown  after poweroff or reboot is asked for, nothing is started again.
 //   launch    a launch the session starts itself (SESSION-LAUNCH; overlay.md 4.4; the Launch module).
 //             Nano writes /run/thimsy/launch.json and the request "launch", then exits. The request
@@ -39,7 +40,9 @@
 //             is read, BeginLaunch comes at once. Nano is started again when the module says the
 //             launch has ended (launchEnded), subject to the launch-loop hold-back as after a game
 //             Nano left running. A pending launch is dropped (cancelLaunch, or Nano leaving a game
-//             of its own, a restart-nano, a shutdown) and Nano then restarts as it would have.
+//             of its own, a shutdown) and Nano then restarts as it would have. A restart-nano asked
+//             for while one is pending does not drop it: the launch starts, and the Nano after it is
+//             the fresh one that was asked for.
 //             restart-nano while a launch runs is ignored: the launch's game holds the card.
 //             A launch a module holds before start() (the Charge module's charge screen,
 //             CU-CHARGE-SCREEN-3) keeps Nano from starting at all: start() spawns no Nano, and
@@ -60,6 +63,7 @@ struct SupervisorConfig {
     Ms backoffMaxMs = 30000;
     Ms deferredFallbackMs = 30000;
     Ms quitKillMs = 3000;
+    Ms restartKillMs = 5000;
     Ms launchLoopWindowMs = 10000;  // a launch cycle shorter than this is quick...
     Ms launchLoopActMs = 2000;      // ...when Nano was on screen less than this before the launch
     int launchLoopFreeRestarts = 3;  // quick cycles in a row started again at once
@@ -159,6 +163,7 @@ class Supervisor {
     bool launchPending_ = false;   // a launch request waits for Nano's exit
     bool launchActive_ = false;    // Nano is held for a launch the session started (BeginLaunch)
     bool restartRequested_ = false;
+    Ms restartKillAt_ = kNever;  // a Nano that ignores the restart's SIGTERM gets SIGKILL then
     int quickLaunches_ = 0;  // quick launch cycles in a row
     Ms nanoShownAt_ = kNever;  // the running Nano's first frame (kNever: none yet)
     Ms launchActMs_ = 0;  // how long the last Nano to exit was on screen before it did (0: never)

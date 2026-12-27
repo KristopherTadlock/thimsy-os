@@ -156,6 +156,60 @@ TEST(BrowserMode, StickClickComboTooLateForTheChordDropsBoth) {
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
 }
 
+TEST(BrowserMode, AStickClickAgainWhileTheOtherIsHeldClosesNoTab) {
+    // The combo came too late, and one of the two is clicked again while the other stays down.
+    for (const uint16_t again : {uint16_t(BTN_THUMBL), uint16_t(BTN_THUMBR)}) {
+        const uint16_t other = again == BTN_THUMBL ? BTN_THUMBR : BTN_THUMBL;
+        // Soon after the other: the chord, as the hotkey layer has it (hkcombo::step).
+        BrowserMode m = on();
+        m.setCombo(stickCombo());
+        feed(m, batch({key(again, 1)}), 0);
+        feed(m, batch({key(other, 1)}), 500);
+        EXPECT_FALSE(anyTab(feed(m, batch({key(again, 0)}), 560)));
+        EXPECT_FALSE(anyTab(feed(m, batch({key(again, 1)}), 620)));
+        auto evs = feed(m, batch({key(BTN_SOUTH, 1)}), 650);
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1)) << again;
+        feed(m, batch({key(BTN_SOUTH, 0)}), 660);
+        EXPECT_FALSE(anyTab(feed(m, batch({key(again, 0)}), 700)));
+        EXPECT_FALSE(anyTab(feed(m, batch({key(other, 0)}), 750)));
+        // Later: no chord, and no shortcut from either.
+        BrowserMode n = on();
+        n.setCombo(stickCombo());
+        feed(n, batch({key(again, 1)}), 0);
+        feed(n, batch({key(other, 1)}), 500);
+        EXPECT_FALSE(anyTab(feed(n, batch({key(again, 0)}), 600)));
+        EXPECT_FALSE(anyTab(feed(n, batch({key(again, 1)}), 900)));
+        evs = feed(n, batch({key(BTN_SOUTH, 1)}), 950);
+        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1)) << again;
+        feed(n, batch({key(BTN_SOUTH, 0)}), 960);
+        EXPECT_FALSE(anyTab(feed(n, batch({key(again, 0)}), 1000)));
+        EXPECT_FALSE(anyTab(feed(n, batch({key(other, 0)}), 1100)));
+        // Both up: one alone acts again.
+        feed(n, batch({key(again, 1)}), 1200);
+        EXPECT_TRUE(anyTab(feed(n, batch({key(again, 0)}), 1300)));
+    }
+}
+
+TEST(BrowserMode, SelectHeldIntoTheStickClickComboIsNoModifierAfterIt) {
+    BrowserMode m = on();
+    m.setCombo(stickCombo());
+    feed(m, batch({key(BTN_SELECT, 1)}), 0);
+    feed(m, batch({key(BTN_THUMBL, 1)}), 100);
+    auto evs = feed(m, batch({key(BTN_THUMBR, 1)}), 150);
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_F13, 0));   // the tab bar goes
+    feed(m, batch({key(BTN_THUMBL, 0), key(BTN_THUMBR, 0)}), 400);
+    // With the tab bar gone, L1 is the previous tab and not Select + L1, which closes this one.
+    evs = feed(m, batch({key(BTN_TL, 1)}), 500);
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_TAB, 1));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_W, 1));
+    feed(m, batch({key(BTN_TL, 0), key(BTN_SELECT, 0)}), 600);
+    // Pressed again it is Select.
+    evs = feed(m, batch({key(BTN_SELECT, 1)}), 700);
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_F13, 1));
+    evs = feed(m, batch({key(BTN_TL, 1)}), 800);
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_W, 1));
+}
+
 TEST(BrowserMode, StartSelectComboNeverOpensTheAddressBar) {
     BrowserMode m = on();   // the default combo, Start + Select
     // Start alone: Ctrl+L on its release, not its press.
@@ -319,6 +373,20 @@ TEST(BrowserMode, TheDeadZonesAreRoundForTheCursorAndPerAxisForTheWheel) {
     feed(m, batch({absEv(ABS_Y, 20000)}), 48);
     EXPECT_EQ(m.nextDeadlineNs(), 48 * 1000000);
     EXPECT_EQ(sum(m, REL_HWHEEL, 48, 48 + 200 * 16), 0);   // X alone is inside its own dead zone
+}
+
+TEST(BrowserMode, WithOnlyALeftStickOfItsOwnAControllersRightStickIsTheCursorToo) {
+    BrowserMode m;
+    m.configure(layout(), /*rightStick=*/false, false);
+    std::vector<OutEvent> out;
+    m.setActive(true, 0, &out);
+    feed(m, batch({absEv(ABS_X, kStickMax)}), 0);
+    EXPECT_EQ(sum(m, REL_X, 0, 9 * 16), 120);
+    feed(m, batch({absEv(ABS_X, 0), absEv(ABS_RX, kStickMax)}), 160);
+    EXPECT_EQ(sum(m, REL_X, 160, 160 + 9 * 16), 120);
+    feed(m, batch({absEv(ABS_RX, 0)}), 320);
+    sum(m, REL_X, 320, 320);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
 }
 
 TEST(BrowserMode, TheWheelIsHalfAStepATickAndForgetsAPartStep) {

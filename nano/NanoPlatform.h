@@ -75,10 +75,11 @@ class Display {
     virtual int startScanout(int earlyDrmFd, bool overlayMode, bool (*forceSfPath)()) = 0;
 
     // The hand-off to a child process that becomes DRM master itself (a game), and back. Only
-    // Linux's launch test switch uses it (THIMSY_LAUNCH_FORK=1, where Nano forks the game itself);
-    // by then threadLoop's exit path has usually stopped the display, so releaseForChild returns
-    // false. Linux's default launch hands over to thimsy-session and Nano exits, and the
-    // firmware's home exits on a launch, so the firmware's versions do nothing and return false.
+    // platform/linux calls it: its display and its monitor modes light the screen anew with it (a new
+    // output, a new mode), and its launch test switch hands over with it (THIMSY_LAUNCH_FORK=1, where
+    // Nano forks the game itself; by then threadLoop's exit path has usually stopped the display, so
+    // releaseForChild returns false). Linux's default launch hands over to thimsy-session and Nano
+    // exits, and the firmware's home exits on a launch, so the firmware's versions do nothing and return false.
     // releaseForChild: finishes the GPU's work, waits for the flip in flight, disables Nano's
     // overlay planes, frees the scanout ring and drops master; false when the panel was not Nano's.
     // reacquire: takes master back (retrying while the child's file is still being closed),
@@ -95,11 +96,10 @@ class Display {
     // The firmware's is the system property nanodisplay::kPanelNoticeProp, which system_server's
     // screen arrangement applies; the home and the overlay acting as the home read the same property
     // back, so neither undoes the other's ask, and an ask left by a Nano that stopped is seen and
-    // cleared. Linux's keeps the ask in the process and in sys.thimsy.display.panel_notice, which a
-    // Nano started again reads back: Nano draws one screen at a time there, so while the ask stands
-    // and the device is docked, thimsy-session starts Nano again on the panel, and on the monitor
-    // once it is given back (DECISIONS.md CU-DISP-OUT-8, -11). The host's keeps the ask and records
-    // each one.
+    // cleared. Linux's is sys.thimsy.display.panel_notice, read and written the same way: Nano draws
+    // one screen at a time there, so while the ask stands and the device is docked, thimsy-session
+    // names the panel as its screen, and the monitor once it is given back (DECISIONS.md
+    // CU-DISP-OUT-8, CU-W40-D7-3). The host's keeps the ask and records each one.
     virtual bool panelAskedForNotice() = 0;
     virtual void askPanelForNotice(bool want) = 0;
 };
@@ -176,11 +176,10 @@ class Launcher {
     // while it runs, as it writes them back when it closes. Any thread; reads /proc or the store and
     // never blocks. The firmware's is the scan of /proc's command lines that NanoHotkeys.cpp made
     // (runningPackages), moved: each process's name, "com.app:service" counted as com.app. Linux's
-    // is the game sys.thimsy.game.pid names while its process is there, its executable mapped to an
-    // id through the launcher's table (RetroArch only today). Nano's Linux launcher writes that key
-    // today, so only games it started are seen; the session or the stage writes it for every game
-    // with overlay.md 4.4. childRunning() cannot serve, as Nano exits at every launch and the overlay
-    // is another process (REV4-1). The host's is the fake child's from its launch until pollChild()
+    // is the game sys.thimsy.game.pid names while its process is there, by the definition the session
+    // started (sys.thimsy.game.definition) or its executable, and the apps kept running behind it.
+    // childRunning() cannot serve, as Nano exits at every launch and the overlay is another process
+    // (REV4-1). The host's is the fake child's from its launch until pollChild()
     // reports its end, a child asked to quit included.
     virtual std::set<std::string> runningEmulators() const = 0;
     // RetroArch's settings files as this platform's launches use them. The firmware's are Android's,
@@ -210,8 +209,12 @@ class AudioStream {
  public:
     virtual ~AudioStream() = default;
     virtual bool start() = 0;               // true when the output accepted the start
+    // Linux's and the host's return once no Fill runs; the firmware's (AAudio) only asks, and a Fill
+    // may still run for a moment after it.
     virtual void pause() = 0;
-    virtual int sampleRate() const = 0;     // what the output agreed to (may differ from the request)
+    // What the output agreed to: the firmware's may differ from the request, Linux's and the host's
+    // is the request (ALSA converts).
+    virtual int sampleRate() const = 0;
     virtual int channelCount() const = 0;
 };
 
@@ -244,10 +247,12 @@ class Volumes {
     // The volume at storagePath (/storage/<id>) is the microSD slot's (an MMC disk), not a USB
     // drive's (NanoSdMove.cpp's sdIsSlot).
     virtual bool isSlot(const std::string& storagePath) = 0;
-    // The volume `id` is in: its /storage/<id> is there (NanoMenu::esdeStoreFollowCard).
+    // The volume `id` is in: its /storage/<id> is there.
     virtual bool present(const std::string& id) = 0;
     // The volume `id` is not in: neither its raw mount nor /storage/<id> is there (NanoSdMove.cpp's
-    // sdVolumeAbsent).
+    // sdVolumeAbsent, NanoMenu::esdeStoreFollowCard). One being checked is not absent; nor is it present
+    // on Linux, while Android's vold makes its folders before the check. A card whose check failed is
+    // absent on Linux; on Android it is not while vold's empty folder for it stays.
     virtual bool absent(const std::string& id) = 0;
     // /storage/<id><rel> for each removable volume but `vol` where that is a folder Nano can write
     // to, in no set order (NanoMenu::esdeStoreFollowCard: the ES-DE folder on another card).
@@ -318,7 +323,8 @@ class Power {
     // prepareShutdown, before powerAction and only where powerActionClosesGame is false: closes an app that
     // writes the end of a save only as it ends, and waits for it (a few seconds at most, on the caller's
     // thread, as the wait for RetroArch's save does). The firmware: Flycast, through thimsy_app_control's
-    // terminate (ThimsyCleanClose). Elsewhere nothing.
+    // terminate (ThimsyCleanClose), and a language list still being written (platform/firmware/SystemLocale.h).
+    // Elsewhere nothing.
     virtual void closeBeforePowerAction() {}
 
     // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no
@@ -421,8 +427,8 @@ class SystemActions {
 //
 // Threads. Each call blocks for as long as its commands run: seconds, a pairing up to minutes. The
 // callers make them from their own worker threads, except wifiRadioEnabled, wifiAddresses and
-// wifiMacAndIp (the menu's render thread) and unpairBt (its input handling), as on the firmware,
-// where a timeout bounds each command; every platform bounds those to a few seconds.
+// wifiMacAndIp (the menu's render thread) and wifiConnectedSsidNow (the input thread): every platform
+// bounds each command of those to 1 to 3 seconds.
 
 // A Wi-Fi network as the screens list it (NanoMenu::WifiNetEntry's fields).
 struct WifiNetEntry {
@@ -462,7 +468,8 @@ class Network {
     };
 
     // The net poll thread (NanoMenuNet.cpp). autoEnableWifi: once at its start, turns the radio on
-    // when it is off and networks are saved (the firmware's "remember last on/off"). pollState:
+    // when it is off though it should be on and networks are saved; never one the player turned off, nor in
+    // Airplane Mode (the firmware: nanowifi::mayStartRadio; Linux's boot script follows the switch). pollState:
     // each tick the bridge did not answer, the state written in place over the caller's
     // Unknown/0/"" (wifiBars 0-4, wifiSsid the connected network's, btConnected the devices
     // connected); what can't be read is left as it was.
@@ -510,7 +517,7 @@ class Network {
     // wifiAwaitOutcome() (nano-144 review50): forgets the saved network savedNetId after a failed join,
     // but only if stillCurrent() says so when it is asked, under the lock the platform's joins take,
     // so a newer attempt's join (which may re-add the name) cannot slip between the check and the
-    // forget. True when it was forgotten.
+    // forget. True when it was forgotten; false when it was not asked for, or the platform refused.
     virtual bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) = 0;
     // wifiConnectedNow(): one live look at the connected network's SSID ("" for none), without the
     // shared helper lock and bounded to about 2 s (review50: it runs on the input thread).
@@ -690,7 +697,8 @@ class Boot {
 // not implemented, so it is never attempted. The firmware's answers true for every capability
 // (Android does all of these today) except ShaderStatusEveryCustomType, which says how Android's
 // shaders behave rather than what it can do (platform/firmware/Capabilities.cpp). Linux's answers
-// true only for what it really implements (platform/linux/Capabilities.cpp); the host's answers as
+// true only for what it really implements (platform/linux/Capabilities.cpp: what the image and the
+// device have is read once as Nano starts, a key the session writes is followed); the host's answers as
 // the firmware's unless its config answers otherwise, so a scenario can run with either platform's
 // (platform/host/FakeCapabilities.cpp). Any thread; never blocks. Adding a capability: append it
 // before Count, and give each platform's answer (the firmware's and Linux's switches have no
@@ -747,7 +755,9 @@ enum class Cap {
     LedFollow,           // RGB Follow Screen: the LEDs sample the game's picture
     Accelerometer,       // an accelerometer (Auto rotation, the PSP clock's Parallax)
     SlideSwitch,         // a slide or swivel sensor (Slide Behaviour)
-    DisplayColour,       // the panel's colour controls (night light, saturation, calibration)
+    DisplayColour,       // the panel's colour controls that mix the channels (saturation, reading mode)
+    DisplayGains,        // those that scale each channel (night light, calibration)
+    DcDimming,           // DC dimming emulation: a low level drawn in the picture, on the built-in panel
     MonitorModes,        // an external monitor's modes (resolution and refresh choices)
     MirrorMode,          // the same picture on both screens (External Display > Mirror)
     NetworkShares,       // SMB and NFS shares mounted as folders
@@ -806,10 +816,9 @@ enum class Cap {
     // device check of OQ-LEASES; DECISIONS.md CU-DUAL-15).
     SecondScreenApps,
     // The Control Center: the dashboard on a two-panel device's bottom panel while an app runs on the
-    // top (NanoControlCenter.cpp) and its rows (Control Centre Double Tap, Control Centre Timeout).
-    // The firmware: the overlay draws it on the second panel's SurfaceFlinger surface. Linux: not yet;
-    // it needs the overlay on the bottom panel's lease while a game holds the top (DUAL-PANEL-b;
-    // DECISIONS.md CU-DUAL-PANEL-3).
+    // top (NanoControlCenter.cpp) and its rows (Control Centre, Control Centre Double Tap and Timeout).
+    // The firmware: the overlay draws it on the second panel's SurfaceFlinger surface. Linux: on the
+    // bottom panel's lease, while the session splits the panels (DECISIONS.md CU-DUAL-PANEL-5, -7).
     ControlCenter,
     // Per-app Screen Orientation (Quick Menu > Display over a game, and an app's options): the
     // system turns an app's output to the orientation Nano picks for it (appOrientSet's file and
@@ -818,6 +827,14 @@ enum class Cap {
     // Launcher and overlay turn the output); without it the rows hide, since nothing would apply it.
     AppOrientation,
     WirelessDebugging,   // Wireless Debugging (Android: adb over Wi-Fi; Linux: SSH, parity-14)
+    // The device has Wi-Fi: the Wi-Fi switch, screen and tile, the Internet Connection settings and the
+    // setup's Wi-Fi page. A radio that is off still counts. The firmware: every device has it. Linux:
+    // sys.thimsy.net.wifi, unset until the session knows (shown); it changes while Nano runs, as a USB
+    // Wi-Fi stick comes and goes, so ask when a menu is built and never keep the answer.
+    Wifi,
+    // The device has Bluetooth (off still counts): the menus' Bluetooth device screens. The firmware: every
+    // device has it. Linux: ro.thimsy.device.bluetooth, as the Bluetooth switch (bluetooth_on).
+    Bluetooth,
     Count                // not a capability: how many there are
 };
 
@@ -864,8 +881,8 @@ class Settings {
 // way on every platform, as its launch fields do: a libretro core by its Android file name
 // (<core>_libretro_android.so) and a standalone emulator by its Android package. The firmware's
 // answers are NanoMenu::coreSoExists and packageInstalled, moved (platform/firmware/Emulators.cpp);
-// Linux's come from the image's core folder and fail closed for every app, since it starts none yet
-// (platform/linux/Emulators.cpp); the host's from the config's scripted lists
+// Linux's come from the image's core folder and the emulator definitions, which are read once, at the
+// first question (platform/linux/Emulators.cpp); the host's from the config's scripted lists
 // (platform/host/FakeEmulators.cpp). Any thread; each call may touch the filesystem.
 
 // One system's emulator in the launch fields' terms (NanoMenu::XmbSystem's): a core, or an app.
@@ -1041,15 +1058,16 @@ class GamePause {
     // save before a launch over it, a quit or a power-off, a Quick Resume save, laying itself out for
     // an orientation or a screen move; Kill All thaws it before its force-stop, as nano-144 does).
     // Blocks, at most timeoutMs, until it can; true when it could in time. The firmware thaws an
-    // `appctl` freeze and waits for system_server's answer (nano-144's resume-and-wait); its other
+    // `appctl` freeze and waits for system_server's answer (nano-144's resume-and-wait), and
+    // continues a `sigstop`; its other
     // drivers' pauses leave the app able to act (their exits go through abandon), and so does Linux's
     // gate (abandon and stopping lift it before the game is sent anything), so they return true at
     // once. The hold itself stays: the menu's close or the exit's release still follows.
     virtual bool letRun(int timeoutMs) = 0;
 
     // Blocks, at most timeoutMs, until every pause request made so far has been carried out
-    // (nano-144's client waitSent, CU-SYNC54): before a main screen revert swaps the screens
-    // under a game that was just suspended. True when nothing waits or is in flight in time.
+    // (nano-144's client waitSent, CU-SYNC54): before a main screen swap or revert changes
+    // the screens under a game that was just suspended. True when nothing waits or is in flight in time.
     virtual bool waitSent(int timeoutMs) = 0;
 
     // Close Game / Close App (the Quick Menu's first row) closes at once on both builds (DECISIONS.md
@@ -1063,6 +1081,15 @@ class GamePause {
     // game's cgroup; no QUIT, Esc or SIGTERM, so no save; not the ladder the other exits use). Blocks
     // until it is sent (the firmware: a few seconds at most), so call it off the render thread.
     virtual void closeGame(const std::string& package) = 0;
+    // A close of `package` that does not go through closeGame, around all of it: the overlay's quit to
+    // its launcher (overlayQuitToHome). waitClosed waits for it too. Linux: nothing.
+    virtual void closeBegins(const std::string& /*package*/) {}
+    virtual void closeEnds(const std::string& /*package*/) {}
+    // Before `package` is started: blocks, at most timeoutMs, while a close of it is still under way
+    // (the home is up before the close is through), or that close would end the game just started. True
+    // when none is, at once as a rule. Off the render thread. Linux: always true, its switch joins the
+    // stage's close (nanoseam::overlaylaunch::closeForSwitch).
+    virtual bool waitClosed(const std::string& /*package*/, int /*timeoutMs*/) { return true; }
 
     // Keep Running in Background (KEEPRUN, parity item 19): freeze the kept app behind the home
     // instead of leaving it running. True once the stage says it is frozen (Linux: the stage's `park`,

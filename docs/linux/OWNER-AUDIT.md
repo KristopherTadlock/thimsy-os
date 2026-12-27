@@ -1,6 +1,6 @@
 # Owner audit list: decisions made for you, not yet confirmed
 
-Compiled 2026-11-29 from the `linux` branch of `C:/Users/krist/code/thimsy-os-linux` (read only). Line numbers are for that checkout. Paths without a folder are at the repository root; `DECISIONS.md` and `AUDIT.md` are in `docs/linux/`, and `portmaster.md`, `media-decode.md` and `archive-and-manuals.md` are in `docs/linux/research/`.
+Compiled 2026-11-29 from the `linux` branch of `thimsy-os-linux` (read only). Line numbers are for that checkout. Paths without a folder are at the repository root; `DECISIONS.md` and `AUDIT.md` are in `docs/linux/`, and `portmaster.md`, `media-decode.md` and `archive-and-manuals.md` are in `docs/linux/research/`.
 
 **Groups 1 to 5 are answered** (owner, 2026-11-29, `DECISIONS.md` OA-64): each of their items now opens with its answer. Groups 6 to 13 and the appendix are still open.
 

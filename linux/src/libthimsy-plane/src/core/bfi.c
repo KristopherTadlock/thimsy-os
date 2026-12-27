@@ -3,8 +3,9 @@
  */
 #include "core/bfi.h"
 
-#include <stdlib.h>
 #include <string.h>
+
+#include "thimsy/shade_core.h"
 
 static int truthy(const char* v) {
     return v && (strcmp(v, "true") == 0 || strcmp(v, "1") == 0 || strcmp(v, "yes") == 0 || strcmp(v, "on") == 0);
@@ -12,20 +13,17 @@ static int truthy(const char* v) {
 
 tp_bfi_settings tp_bfi_parse(const char* enable, const char* mode, const char* black_floor) {
     tp_bfi_settings s;
-    char* end = NULL;
-    double floor_v;
+    int is_number;
     s.enabled = truthy(enable);
     s.mode = TP_BFI_MODE_CTM;
     if (mode && strcmp(mode, "layer") == 0)
         s.mode = TP_BFI_MODE_LAYER;
     else if (mode && strcmp(mode, "gamma") == 0)
         s.mode = TP_BFI_MODE_GAMMA;
-    s.black_floor = 0.0;
-    if (black_floor && *black_floor) {
-        floor_v = strtod(black_floor, &end);
-        if (end != black_floor) s.black_floor = floor_v;
-    }
-    if (!(s.black_floor >= 0.0)) s.black_floor = 0.0; /* NaN and negatives */
+    /* Not strtod: a game may have set a locale with a decimal comma, and "0.2" would then be 0. No number
+     * (unset, text, NaN) is 0. */
+    s.black_floor = (double)gs_parse_float(black_floor, &is_number);
+    if (s.black_floor < 0.0) s.black_floor = 0.0;
     if (s.black_floor > 1.0) s.black_floor = 1.0;
     return s;
 }
@@ -47,8 +45,7 @@ void tp_bfi_init(tp_bfi* b, int64_t refresh_period_ns) {
 
 int tp_bfi_active(const tp_bfi* b) { return b->enabled && !b->menu_up && !b->disabled_for_launch; }
 
-/* The cadence starts again at the next flip: nothing held, nothing shown. */
-static void restart(tp_bfi* b) {
+void tp_bfi_restart(tp_bfi* b) {
     b->pending_id = 0;
     b->pending_at_ns = 0;
     b->shown_id = 0;
@@ -60,14 +57,14 @@ static void restart(tp_bfi* b) {
 void tp_bfi_set_enabled(tp_bfi* b, int enabled) {
     if (b->enabled == !!enabled) return;
     b->enabled = !!enabled;
-    restart(b);
+    tp_bfi_restart(b);
     if (!b->enabled) b->started_logged = 0;
 }
 
 void tp_bfi_set_menu_up(tp_bfi* b, int menu_up) {
     if (b->menu_up == !!menu_up) return;
     b->menu_up = !!menu_up;
-    restart(b);
+    tp_bfi_restart(b);
 }
 
 void tp_bfi_set_periods(tp_bfi* b, int64_t refresh_period_ns, int64_t content_period_ns) {

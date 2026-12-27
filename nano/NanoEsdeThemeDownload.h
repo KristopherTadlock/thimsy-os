@@ -100,9 +100,11 @@ struct Ops {
 // --- the shared rules ------------------------------------------------------------------------------
 
 // Candidate zip URLs for a theme's git repository (Nano has no git; GitHub and GitLab serve a
-// branch as a zip): master, then main, since the default branch varies.
+// branch as a zip): master, then main, since the default branch varies. A slash at the end of the
+// repository's address is no part of its name.
 inline std::vector<std::string> zipUrls(const std::string& git) {
     std::string u = git;
+    while (!u.empty() && u.back() == '/') u.pop_back();
     if (u.size() > 4 && u.compare(u.size() - 4, 4, ".git") == 0) u = u.substr(0, u.size() - 4);
     const size_t slash = u.find_last_of('/');
     const std::string repo = (slash == std::string::npos) ? u : u.substr(slash + 1);
@@ -179,7 +181,8 @@ inline bool installedIn(const std::string& reponame, const std::vector<std::stri
     return false;
 }
 
-// The working folder an install uses under root, and the list's file.
+// The working folder an install uses under root, and the list's file. One folder for the home and the
+// overlay: they never run at once (but for a developer's switch), and what one left the next one removes.
 inline std::string stagingDir(const std::string& root) { return root + "/.dl_stage"; }
 inline std::string listFile(const std::string& root) { return root + "/.themes.json"; }
 
@@ -214,8 +217,11 @@ struct ListFetch {
 // install nothing had made it, and gammaos-net's FileOutputStream(dest.part) failed with ENOENT
 // (rc 5), so the list came back empty with Wi-Fi connected. An old list is removed first, so a failed
 // fetch never shows it. The file is trusted when it parses, whatever the download's code.
+// What an install left in the working folder when Nano ended under it (a game started) goes first: it
+// can be hundreds of MB, and only another install removed it.
 inline ListFetch fetchList(const std::string& url, const std::string& root, const Ops& o) {
     ListFetch r;
+    o.removeTree(stagingDir(root));
     o.makeDirs(root);
     const std::string tmp = listFile(root);
     o.removeFile(tmp);
@@ -232,21 +238,23 @@ inline ListFetch fetchList(const std::string& url, const std::string& root, cons
 enum class Failure {
     None,
     BadName,   // the reponame is not a plain folder name: nothing was touched
-    Download,  // neither zip URL gave a file over kMinZipBytes
+    Download,  // no empty working folder, or neither zip URL gave a file over kMinZipBytes
     Extract,   // the zip could not be unpacked
     NoTheme,   // no capabilities.xml at the top or one level down
-    Move,      // the set could not be moved into place (the old set is already gone)
+    Move,      // the old set could not be removed, or the new one not moved into place
 };
 
 // Installs the set `reponame` from its repository `gitUrl` into root/<reponame>:
-//   1. root/.dl_stage is removed and root/.dl_stage/tree made;
+//   1. root/.dl_stage is removed and root/.dl_stage/tree made. When either fails nothing is downloaded:
+//      extract keeps files that are there, so an old set's files would mix with the new one's;
 //   2. each zip URL in turn is downloaded to .dl_stage/theme.zip until one is over kMinZipBytes;
 //   3. the zip is unpacked into .dl_stage/tree (beside the zip, never into the folder that holds it,
 //      so a set with capabilities.xml at the zip's top does not carry the zip along);
-//   4. the set's folder is found, the old root/<reponame> removed and the set moved there;
+//   4. the set's folder is found, the old root/<reponame> removed and the set moved there. Not when the
+//      old one could not be removed: Android's mv would put the new set inside it and report success;
 //   5. .dl_stage is removed and the set given the bundled sets' owner and label.
-// Any failure removes .dl_stage and leaves an installed set as it was, except a failed move (step 4),
-// which has removed it already, as before the seams.
+// Any failure removes .dl_stage and leaves an installed set as it was, except Failure::Move (step 4),
+// which has removed it, or part of it, already, as before the seams.
 inline Failure install(const std::string& reponame, const std::string& gitUrl, const std::string& root,
                        const Ops& o) {
     if (!nanolaunch::isValidRepoName(reponame)) return Failure::BadName;
@@ -256,8 +264,10 @@ inline Failure install(const std::string& reponame, const std::string& gitUrl, c
     const std::string staging = stagingDir(root);
     const std::string zip = staging + "/theme.zip";
     const std::string tree = staging + "/tree";
-    o.removeTree(staging);
-    o.makeDirs(tree);
+    if (!o.removeTree(staging) || !o.makeDirs(tree)) {
+        o.removeTree(staging);
+        return Failure::Download;
+    }
     report(kProgressStart);
     bool got = false;
     for (const std::string& url : zipUrls(gitUrl)) {
@@ -283,8 +293,7 @@ inline Failure install(const std::string& reponame, const std::string& gitUrl, c
         return Failure::NoTheme;
     }
     const std::string target = root + "/" + reponame;
-    o.removeTree(target);
-    if (!o.moveTo(themeDir, target)) {
+    if (!o.removeTree(target) || !o.moveTo(themeDir, target)) {
         o.removeTree(staging);
         return Failure::Move;
     }

@@ -1,0 +1,3 @@
+# Where the texts of the Bluetooth and Wi-Fi setup pages go, header-only (NanoWizText.h).
+[test-unit]
+test/unit/NanoWizText_test.cpp

@@ -302,6 +302,7 @@ class Engine(util.TestCase):
                      "WatermelonDsKeyOnAnAlternateOrChordStays", "NeverTheAppsOwnFolder", "LaunchRunsTheAppsRules",
                      "LaunchWaitsForABusyLockThenRuns", "LaunchLockStaysBusy", "LaunchOfARunningAppTouchesNothing",
                      "LaunchOfAKeptAppTouchesNothing", "LaunchWithHotkeysOffRunsOnlyAlwaysRules",
+                     "M64PlayersHaveTheirProfileWithHotkeysOff", "M64DeletedProfileComesBackWithHotkeysOff",
                      "LaunchOfAnAppWithoutPrivateRulesDoesNothing", "LaunchMarkCovers"):
             self.assertIn("[       OK ] FirstGame." + name + "\n", proc.stdout)
         self.assertFalse(re.search(r"FAILED", proc.stdout))

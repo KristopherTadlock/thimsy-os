@@ -154,6 +154,9 @@ Answer requestAndWait(const std::string& verb, int timeoutMs, std::string* error
     const int id = nanocompat::addPropertyObserver(
         kRequestKey, [seen, me, suffix](std::string_view, std::string_view value) {
             if (std::this_thread::get_id() != me) return;
+            // This one is the last line, behind what the session has not read yet (requestValue).
+            const std::size_t nl = value.rfind('\n');
+            if (nl != std::string_view::npos) value.remove_prefix(nl + 1);
             if (value.size() <= suffix.size() ||
                 value.compare(value.size() - suffix.size(), suffix.size(), suffix) != 0)
                 return;

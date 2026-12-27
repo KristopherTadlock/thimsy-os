@@ -17,8 +17,9 @@ struct Parser {
     const char* p;
     const char* end;
     int depth = 0;
+    size_t left;   // values still allowed
 
-    explicit Parser(const std::string& s) : p(s.c_str()), end(s.c_str() + s.size()) {}
+    Parser(const std::string& s, size_t maxValues) : p(s.c_str()), end(s.c_str() + s.size()), left(maxValues) {}
 
     void skipWs() {
         while (p < end) {
@@ -113,7 +114,8 @@ struct Parser {
 
     bool parseValue(Value* out) {
         skipWs();
-        if (p >= end) return false;
+        if (p >= end || left == 0) return false;
+        left--;
         char c = *p;
         switch (c) {
             case '{':
@@ -296,10 +298,11 @@ void serializeTo(std::string& out, const Value& v, bool pretty, int depth) {
 
 } // namespace
 
-bool parse(const std::string& text, Value* out) {
+bool parse(const std::string& text, Value* out, size_t maxValues) {
     if (!out) return false;
     *out = Value();
-    Parser parser(text);
+    Parser parser(text, maxValues);
+    if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) parser.p += 3;   // a UTF-8 byte order mark
     if (!parser.parseValue(out)) return false;
     // Allow trailing whitespace only.
     parser.skipWs();
@@ -310,6 +313,25 @@ std::string serialize(const Value& v, bool pretty) {
     std::string out;
     serializeTo(out, v, pretty, 0);
     if (pretty) out.push_back('\n');
+    return out;
+}
+
+std::string utf8Text(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = (unsigned char)s[i];
+        const size_t n = c < 0x80 ? 1 : c >= 0xC2 && c <= 0xDF ? 2 : (c & 0xF0) == 0xE0 ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+        bool ok = n > 0 && s.size() - i >= n;
+        for (size_t k = 1; ok && k < n; k++) ok = ((unsigned char)s[i + k] & 0xC0) == 0x80;
+        if (ok && n > 2) {
+            // Longer than needed, half a surrogate pair, or above the last code point.
+            const unsigned char d = (unsigned char)s[i + 1];
+            ok = !((c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F) || (c == 0xF0 && d < 0x90) || (c == 0xF4 && d > 0x8F));
+        }
+        if (ok) { out.append(s, i, n); i += n; }
+        else { out += "\xEF\xBF\xBD"; i++; }
+    }
     return out;
 }
 

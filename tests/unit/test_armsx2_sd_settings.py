@@ -49,13 +49,13 @@ class Armsx2SdSettings(util.TestCase):
         relocate = body(self.move, "bool NanoMenu::fileJobRelocate(int group)")
         arm = relocate[relocate.index("case kGroupArmsx2: {"):relocate.index("case kGroupScummvm: {")]
         self.assertIn('sdPrefsSet(&prefs, "systemDir", it->second)', arm)
-        self.assertIn("sdArmsx2IniFollow(mSdMoveEmuDirs);", arm)
+        self.assertLess(arm.index("if (!sdArmsx2IniFollow(mSdMoveEmuDirs)"), arm.index('"systemDir"'))   # its files first
         self.assertIn("was kept", arm)
-        follow = body(self.move, "static void sdArmsx2IniFollow(")
+        follow = body(self.move, "static bool sdArmsx2IniFollow(")
         self.assertIn("armsx2RewriteIni(*t, from, to, bios, twin)", follow)
         self.assertIn("armsx2RewriteJson(*t, from, to)", follow)
         self.assertIn('to + "/armsx2-settings.json"', follow)
-        self.assertLess(follow.index("if (!twin) return;"), follow.index("armsx2RewriteJson"))
+        self.assertLess(follow.index("if (!twin) return ok;"), follow.index("armsx2RewriteJson"))
 
     def test_the_card_copy_is_looked_at_after_each_game(self):
         """No new trigger: the look after a game and a card's adoption already run emuMoveStart."""

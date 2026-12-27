@@ -6,10 +6,11 @@
 #
 #   make            thimsy-btagent (-O2; needs libdbus-1's headers and library, through pkg-config)
 #   make check      the core's tests (AddressSanitizer and UBSan), which need no libdbus, and runs them
+#   make check-bus  io/DbusBus.cpp's test on a bus of its own (libdbus; skipped without dbus-daemon)
 #   make clean
 #
 # Every tests/<name>_test.cpp is a test program, linked with the core (src/core/) and libthimsy;
-# io/DbusBus.cpp and main.cpp are only in the binary.
+# io/DbusBus.cpp is in the binary and in tests/bus/bus_test.cpp, main.cpp only in the binary.
 #
 # Builds out of tree (O, default ~/.cache/thimsy/thimsy-btagent). The machine may be running an AOSP
 # build in the same VM, so every target first checks MemAvailable (MEM_FLOOR_KB) and refuses below
@@ -53,7 +54,7 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check unit clean guard
+.PHONY: all check check-bus unit clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -92,6 +93,11 @@ $(O)/asan/%.o: $(SRC)/src/%.cpp | guard
 $(O)/rel/thimsy-btagent: $(REL_OBJS)
 	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(DBUS_LIBS) $(LIBS) -o $@
 
+$(O)/rel/bus_test: $(SRC)/tests/bus/bus_test.cpp $(filter-out $(O)/rel/main.o,$(REL_OBJS)) | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) $(STD) $(WARN) $(REL_FLAGS) $(INC) -I$(LIBTHIMSY)/testing $(DBUS_CFLAGS) -MMD -MP \
+		$(filter %.cpp %.o,$^) $(DBUS_LIBS) $(LIBS) -o $@
+
 $(O)/test/%: $(SRC)/tests/%.cpp $(ASAN_LIB_OBJS) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) -I$(LIBTHIMSY)/testing -I$(SRC)/tests -MMD -MP \
@@ -115,6 +121,13 @@ unit: guard $(TEST_BINS)
 # The tests need no libdbus, so check does not build the binary (a host without libdbus-1-dev can
 # still run them); `make all` does.
 check: guard unit
+
+check-bus: guard $(O)/rel/bus_test
+	@if command -v dbus-daemon >/dev/null 2>&1; then \
+		$(TEST_RUN) $(O)/rel/bus_test; \
+	else \
+		echo "thimsy-btagent: check-bus not run: no dbus-daemon"; \
+	fi
 
 # Removes only this Makefile's own output directories.
 clean:

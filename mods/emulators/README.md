@@ -9,8 +9,9 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
 
 - These are the shipped definitions. The Linux image installs them in
   `/usr/share/thimsy/emulators/` (package thimsy-emulators). A user's own
-  definitions go in `/storage/.config/thimsy/emulators/`; they never replace a
-  shipped one, and safe mode sets them aside with every port.
+  definitions go in `/storage/.config/thimsy/emulators/`; one with a
+  shipped id is used in the shipped one's place (never RetroArch's, which starts
+  the cores), and safe mode sets them all aside, with every port.
 - The Android build does not install these files yet. Android's hotkey profiles
   stay in `mods/hotkeys/`; the two merge when Android reads definitions
   (user_emulators_plan.md phase 1).
@@ -20,8 +21,11 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   optional `devices` block for a device-specific default. Linux's platform reads them at
   Nano's first start (OA-38; docs/linux/DECISIONS.md CU-CORES-1), and only for an emulator
   installed on that image (parity-03): a core default whose core is not shipped is skipped
-  for the standalone default after it (n64, dreamcast, naomi, atomiswave). Today they are
+  for the standalone default after it (dreamcast, naomi, atomiswave). Today they are
   OA-67's light defaults as the owner settled them 2026-12-20, on every device.
+  What all of them together come to on each device, with the cores hidden there, is
+  `linux/tests/fixtures/shipped-emulators.json`: `test_emulator_defs.py` and Nano's own
+  `emulators_test.cpp` both check it, so a changed default changes that file too.
 - Each of Android's other RetroArch cores has a definition of its own (`bsnes.json`,
   `doublecherrygb.json`, `gpsp.json`, `mednafen-psx-hw.json`, `mednafen-saturn.json`,
   `swanstation.json`): its systems and the devices that show it (OA-22). A core its
@@ -46,16 +50,17 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
 ## An emulator you install yourself
 
 An emulator Thimsy does not ship runs like any other from a definition of its
-own. Put its aarch64 program in a folder of its own under
+own. Put its aarch64 program (executable: `chmod +x`) in a folder of its own under
 `/storage/.config/thimsy/emulators/<id>/` and the definition beside that folder,
-`/storage/.config/thimsy/emulators/<id>.json`. For a program called `exampleds`:
+`/storage/.config/thimsy/emulators/<id>.json` (the file's name is the definition's
+`id`). For a program called `exampleds`:
 
     {
       "schema": 1,
       "id": "exampleds",
       "name": "Example DS",
       "kind": "standalone",
-      "packages": ["com.example.exampleds"],
+      "packages": ["me.magnum.melonds"],
       "systems": ["nds"],
       "extensions": [".nds", ".zip"],
       "config": {"home": "/storage/.config/exampleds",
@@ -75,17 +80,40 @@ own. Put its aarch64 program in a folder of its own under
       }]}
     }
 
-A user definition runs a program under its own folder; it may not set
-`LD_PRELOAD` (the session preloads the hook itself, `hook: preload`). `cwd` is
-the folder the program starts in, for one that reads and writes beside itself.
+A user definition runs a program under its own folder
+(`/storage/.config/thimsy/emulators/<id>/`); it may not set `LD_PRELOAD`
+(the session preloads the hook itself, `hook: preload`). `cwd` is the folder
+the program starts in, for one that reads and writes beside itself. Its
+`defaults` are never read (one in a shipped definition's place keeps the
+shipped `defaults`), so pick the emulator in Game Systems once. `packages` is
+the Android name it stands for in the library's files, and Game Systems offers
+it in that app's place: name an app its list has for the system (melonDS's
+`me.magnum.melonds` for `nds`), as the list has no row for any other name. A name a
+shipped emulator already stands for stays that one's. The program keeps
+its settings and saves under its own `config.home`: a folder directly in
+`/storage/.config`, which is made at the first launch, or one in
+`/storage/.local/share`. It can write those, its program folder,
+`/storage/.cache` and the games' storage; anywhere else in `/storage` it cannot
+make a file. Over SSH you are root. A settings folder in `/storage/.config` that
+you made yourself is given to `nano` at the next launch, with what is in it, so
+the program can write there. Files you copy into it later, and those in the
+program folder, stay root's: the program can read them but not change them until
+you run `chown -R nano:nano` on the folder.
+BIOS files an emulator needs are yours to put in its folder: Install Your Own
+BIOS Files knows the shipped emulators' folders only.
+
+A web browser of your own has `"kind": "app"` and `"browser": true`, and an
+entry whose `argv` has the item `"{url}"`: Internet Browser and Internet Search
+open their page in that entry. An entry with the id `app` is its start from
+Applications, with no page.
 
 `close.clean: true` is for a program that writes the end of a finished save
 only as it ends (Flycast's memory card). Close Game stops every other program
 at once; this one is asked to end and waited for while it works, 6 s at most.
-Its `defaults` are never read, so pick the emulator in Game Systems once.
-`packages` is the Android name it stands for in the library's files, and the
-program keeps its settings and saves under its own config home. BIOS files an
-emulator needs are yours to put in its folder: Install Your Own BIOS Files
-knows the shipped emulators' folders only.
+
+If it does not show up, or a shipped emulator stays where yours should be, look
+for `emulator definition` in `/run/thimsy/log/nano/nano.log` after Nano has
+started: each file that was refused is there with the reason, and so is
+anything in it that has no effect.
 
 Licence: Apache-2.0, as the rest of this repository (LICENSE, NOTICE).

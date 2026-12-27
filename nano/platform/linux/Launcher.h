@@ -132,7 +132,8 @@ extern const char kLaunchAutosaveKey[];
 // The user's own savestate_auto_save and _load, and what the last RetroArch launch appended over them
 // (nanoautostate::AutoStateRecord; CU-GROUP-PARITY-A-2). Kept: RetroArch may have saved the appended values.
 extern const char kRetroarchAutoStateKey[];
-// "game" or "app": what a switch (switchFromHandshake) is starting, by Nano's rule
+// "game" or "app": what a switch (switchFromHandshake) is starting, or what startAndLeave could not hand
+// over, by Nano's rule
 // (nanolaunchguard::launchIsGame). thimsy-session passes it on in the launch_failed notice and clears it.
 extern const char kLaunchNextKindKey[];
 // Where the retroarch-joypad-autoconfig package installs the udev profiles for common pads (P-56).
@@ -314,12 +315,14 @@ std::vector<std::string> gameEnvironment(char* const* base,
 // One launch as a definition's launch.linux entry describes it.
 struct LaunchPlan {
     std::string definition;           // the definition's id
+    bool userDefinition = false;      // it is the user's own file, not the image's
     std::string kind;                 // retroarch, standalone, port or app (nanoemudefs::kindName)
-    std::string package;              // Nano's id for it: the request's package, else the definition's
+    std::string package;              // Nano's id for it (definitionId), however the request named it
     std::string entry;                // the launch.linux entry's id
     std::vector<std::string> argv;    // the template filled (planFor)
     std::vector<EnvVar> env;          // the entry's environment, filled
     std::string cwd;                  // filled; "" leaves the session's
+    bool cwdIsHome = false;           // it is the definition's config.home: made at the launch when missing
     std::string hook = "preload";     // preload, linked or none; "" when the entry names none (left out)
     std::string display = "kms";      // kms or wayland
     std::string close = "sigterm";    // the stage's graceful step: sigterm or retroarch
@@ -377,7 +380,8 @@ struct PlanContext {
 // ("-L"). Any other placeholder with no value refuses the launch. False with *error: no definition,
 // not shown here, a core path that names no core, a placeholder with no value. A browser
 // definition with intent "file" reads the intent file's -d URL into {url} (http, https and about
-// only, at most 8 KB, no control characters; anything else refuses the launch), and its env gains
+// only, at most 8 KB, no control characters; anything else refuses the launch) and takes the entry
+// that has {url} when the one above has none, and its env gains
 // THIMSY_SEARCH_URL and THIMSY_HOME_URL (the rotation is the session's THIMSY_PANEL_ROTATION,
 // from launch.json). Reads no keys; reads
 // the ROM's first 4 KB only when the template uses {file.content}.
@@ -454,8 +458,8 @@ std::string parkedCloseVerb(int n);
 
 // /run/thimsy/launch.json's text (linux/docs/session.md, "Launches": version 1, definition, kind, argv,
 // env, output and rotation, hook, display, cwd, rom; and the fields the stage reads: close,
-// close_grace_ms, close_clean, first_frame_timeout_s; and, kept by the session as strings for the
-// modules: system, core, package, entry, exit_key, close_key, rotation_mode, sdl_program, dual_stack).
+// close_grace_ms, close_clean; the overlay's first_frame_timeout_s; and, kept by the session as strings for
+// the modules: system, core, package, entry, exit_key, close_key, rotation_mode, sdl_program, dual_stack).
 // env is the plan's, then `variables`, whose values win. On a monitor (onMonitor: docked, or Dual Screen with the monitor as
 // the main screen): output is the connector and rotation 0; else no output (the stage's default
 // connector) and the panel's rotation. dual_stack is "1" when the plan's package is
@@ -544,7 +548,8 @@ class LinuxLauncher : public nanoplat::Launcher {
     enum class Leave {
         NoLaunch,    // no launch was asked for since the last one ended
         Started,     // the test switch: the child started and is left running
-        NotStarted,  // a launch was asked for and refused, or it could not start (*error says why)
+        NotStarted,  // a launch was asked for and refused, or it could not start (*error says why); with
+                     // the hand-off the session is asked for the notice (launch:failed)
         HandedOff,   // launch.json is written and the session asked to start it
     };
     // The queued launch for a Nano that exits after it (main_linux.cpp, through leaveQueued()). With

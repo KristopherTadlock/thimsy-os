@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/VolumePolicy.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace thimsy {
@@ -11,6 +12,8 @@ const char kTypeBasicData[] = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7";
 const char kTypeLinuxData[] = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
 const char kTypeLinuxReserved[] = "8DA63339-0007-60C0-C436-083AC8230908";
 const char kTypeLinuxHome[] = "933AC7E1-2EB4-4F13-B844-0E14E2AEF915";
+
+const char kStillHeldText[] = "still in use by an earlier mount or check; take it out and put it in again";
 
 namespace {
 
@@ -69,6 +72,9 @@ bool allZeroHex(const std::string& s) {
     return any;
 }
 
+// Its check or its mount failed: it stays listed with its reason and holds no place among its clones.
+bool hasFailed(const Volume& v) { return v.state == VolState::CheckFailed || v.state == VolState::MountFailed; }
+
 // Splits at spaces; empty fields are dropped.
 std::vector<std::string> fieldsOf(const std::string& line) {
     std::vector<std::string> out;
@@ -96,6 +102,13 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
     if (dev.partition && dev.partName == "info" && dev.sizeBytes <= kInfoStubMaxBytes) {
         return ignore("a Thimsy card's info stub (named info, 2 MiB or less)");
     }
+    if (dev.partition && (dev.table.empty() || !dev.whereListed)) {
+        Classification c = ignore(dev.table.empty()
+                                      ? "on a disk whose partition table can't be read"
+                                      : "not where the card's partition table has it (left over from an older table)");
+        c.wrongTable = !dev.tableUnread && !boot.disk.empty() && dev.disk != boot.disk;
+        return c;
+    }
     if (dev.table == "gpt" && dev.partition) {
         if (dev.partType == kTypeLinuxReserved) return ignore("typed Linux reserved");
         if (dev.partType != kTypeBasicData && dev.partType != kTypeLinuxData) {
@@ -105,6 +118,16 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
     } else if (dev.table == "mbr" && dev.partition) {
         if (dev.partType == "05" || dev.partType == "0f" || dev.partType == "85") return ignore("an extended partition");
         if (dev.partType == "ee") return ignore("a protective MBR entry");
+        static const char* const kNotData[][2] = {{"00", "a partition with no type (an ISO image's)"},
+                                                  {"ef", "an EFI system partition"},
+                                                  {"12", "a PC maker's recovery partition"},
+                                                  {"27", "a Windows recovery partition"},
+                                                  {"82", "a swap partition"},
+                                                  {"8e", "part of an LVM set"},
+                                                  {"fd", "part of a RAID set"}};
+        for (const auto& t : kNotData) {
+            if (dev.partType == t[0]) return ignore(t[1]);
+        }
     }
     if (!boot.disk.empty() && dev.disk == boot.disk) {
         if (dev.partition && dev.partName == cfg.gamesName && dev.table == "gpt" && dev.partType == kTypeBasicData) {
@@ -113,12 +136,6 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
             return c;
         }
         return ignore("on the boot disk (only its basic-data '" + cfg.gamesName + "' partition is a drive)");
-    }
-    if (dev.table.empty() && dev.partition) {
-        static const char* const kSystem[] = {"uboot", "boot", "root", "data"};
-        for (const char* n : kSystem) {
-            if (dev.partName == n) return ignore("named like a system partition, with an unread table");
-        }
     }
     Classification c;
     c.disposition = Disposition::Drive;
@@ -157,8 +174,8 @@ std::string mountOptions(const std::string& fsType, bool readOnly) {
 
 bool fsckNeeded(const FsInfo& fs, bool readOnly) {
     if (readOnly) return false;
-    if (fs.type == "vfat") return fs.dirty;
-    return fs.type == "exfat" || fs.type == "ext4";
+    if (fs.type == "vfat" || fs.type == "exfat") return fs.dirty;
+    return fs.type == "ext4";   // e2fsck looks at the state itself, and returns at once on a clean one
 }
 
 bool mountsForNano(const std::string& fsType, bool readOnly) { return fsType == "ext4" && !readOnly; }
@@ -200,10 +217,14 @@ bool hasMountOption(const std::string& options, const std::string& opt) {
     return false;
 }
 
+bool superblockTakesNoWrites(const std::string& superOptions) {
+    return hasMountOption(superOptions, "ro") || hasMountOption(superOptions, "emergency_ro");
+}
+
 Ownership ownershipOfMount(const std::string& fsType, const std::string& mountOptions,
                            const std::string& superOptions) {
     if (fsType != "ext4") return Ownership::None;
-    if (hasMountOption(superOptions, "ro")) return Ownership::FsError;
+    if (superblockTakesNoWrites(superOptions)) return Ownership::FsError;
     if (hasMountOption(mountOptions, "idmapped")) return Ownership::Idmapped;
     return hasMountOption(mountOptions, "ro") ? Ownership::NeedsDecision : Ownership::Nano;
 }
@@ -236,7 +257,7 @@ bool superblockReadOnlyAt(const std::vector<MountInfo>& mounts, const std::strin
     for (const MountInfo& m : mounts) {
         if (m.mountPoint == mountPoint) top = &m;
     }
-    return top && hasMountOption(top->superOptions, "ro");
+    return top && superblockTakesNoWrites(top->superOptions);
 }
 
 std::set<std::string> parseKeptReadOnly(const std::string& text) {
@@ -282,13 +303,39 @@ Ownership VolumeManager::decided(const std::string& id, Ownership own) const {
 }
 
 const Volume* VolumeManager::byId(const std::string& id) const {
+    const Volume* best = nullptr;
+    int bestRank = -1;
     for (const auto& kv : vols_) {
-        if (kv.second.id == id) return &kv.second;
+        const Volume& v = kv.second;
+        if (v.id != id) continue;
+        const int rank = v.state == VolState::Duplicate ? 0 : hasFailed(v) ? 1 : 2;
+        if (rank > bestRank) {
+            best = &v;
+            bestRank = rank;
+        }
     }
-    return nullptr;
+    return best;
+}
+
+std::vector<std::string> VolumeManager::coldplugOrder(std::vector<std::string> names) const {
+    std::stable_partition(names.begin(), names.end(),
+                          [this](const std::string& n) { return adopted_.count(n) > 0; });
+    return names;
+}
+
+std::vector<std::string> VolumeManager::wrongTableDisks() const {
+    std::set<std::string> disks;
+    for (const auto& kv : wrongTable_) disks.insert(kv.second);
+    for (const auto& kv : vols_) disks.erase(kv.second.disk);
+    return std::vector<std::string>(disks.begin(), disks.end());
 }
 
 bool VolumeManager::takeChanged() {
+    std::vector<std::string> wrong = wrongTableDisks();
+    if (wrong != shownWrongTable_) {
+        shownWrongTable_ = std::move(wrong);
+        changed_ = true;
+    }
     bool c = changed_;
     changed_ = false;
     return c;
@@ -359,8 +406,10 @@ std::vector<VolAction> VolumeManager::resolveDuplicates() {
         std::vector<Volume*>& group = kv.second;
         // Clones (OA-64 A54): one card. The one used is the one attached first: a mounted drive
         // (a mount a respawned session adopted included), then one being checked, then the earliest
-        // to arrive; the rest wait as duplicates until it goes.
+        // to arrive; the rest wait as duplicates until it goes. One that failed gives way to any
+        // other, and keeps its own state and reason.
         auto rank = [this](const Volume* v) {
+            if (hasFailed(*v)) return -1;
             const Extra& x = extra_[v->dev];
             return x.mounted ? 2 : x.started ? 1 : 0;
         };
@@ -370,7 +419,7 @@ std::vector<VolAction> VolumeManager::resolveDuplicates() {
             if (rv > ru || (rv == ru && extra_[v->dev].seq < extra_[used->dev].seq)) used = v;
         }
         for (Volume* v : group) {
-            if (v == used || v->state == VolState::Duplicate) continue;
+            if (v == used || v->state == VolState::Duplicate || hasFailed(*v)) continue;
             std::vector<VolAction> r = release(v, false);
             out.insert(out.end(), r.begin(), r.end());
             v->state = VolState::Duplicate;
@@ -388,6 +437,11 @@ std::vector<VolAction> VolumeManager::resolveDuplicates() {
 std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDisk& boot) {
     std::vector<VolAction> out;
     Classification c = classify(dev, boot, cfg_);
+    if (c.wrongTable) {
+        wrongTable_[dev.name] = dev.disk;
+    } else {
+        wrongTable_.erase(dev.name);
+    }
     auto it = vols_.find(dev.name);
     if (c.disposition == Disposition::Ignore) {
         if (it != vols_.end()) {
@@ -423,9 +477,12 @@ std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDi
     if (it != vols_.end()) {
         Volume& old = it->second;
         if (!nv.id.empty() && old.id == nv.id && old.fs == nv.fs) {
-            if (old.label != nv.label || old.sizeBytes != nv.sizeBytes) {
+            // A USB stick can turn itself read-only while it is in. One mounted read-only stays so.
+            const bool readOnly = nv.readOnly || (old.readOnly && extra_[dev.name].mounted);
+            if (old.label != nv.label || old.sizeBytes != nv.sizeBytes || old.readOnly != readOnly) {
                 old.label = nv.label;
                 old.sizeBytes = nv.sizeBytes;
+                old.readOnly = readOnly;
                 changed_ = true;
             }
             return out;  // the same drive again (D10cards' coldplug, a change event)
@@ -460,6 +517,7 @@ std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDi
 std::vector<VolAction> VolumeManager::onRemoved(const std::string& dev) {
     std::vector<VolAction> out;
     adopted_.erase(dev);
+    wrongTable_.erase(dev);
     auto it = vols_.find(dev);
     if (it == vols_.end()) return out;
     out = release(&it->second, true);
@@ -482,9 +540,11 @@ std::vector<VolAction> VolumeManager::onFsckDone(int job, int exitCode) {
         int okMax = v.fs == "ext4" ? 3 : 1;  // e2fsck 2: fixed, reboot advised (only matters for root)
         if (exitCode < 0 || exitCode > okMax) {
             v.state = VolState::CheckFailed;
-            v.error = exitCode < 0 ? "the check was killed" : "the check failed (exit " + std::to_string(exitCode) + ")";
+            v.error = exitCode == kDriveStillHeld ? std::string(kStillHeldText)
+                      : exitCode < 0              ? std::string("the check was killed")
+                                                  : "the check failed (exit " + std::to_string(exitCode) + ")";
             changed_ = true;
-            return out;
+            return resolveDuplicates();  // a clone that waits is used instead
         }
         out.push_back(mountAction(v));
         return out;
@@ -509,6 +569,7 @@ std::vector<VolAction> VolumeManager::onMountDone(const std::string& dev, bool o
         v.error = err.empty() ? "mount failed" : err;
     }
     changed_ = true;
+    if (!ok) return resolveDuplicates();  // a clone that waits is used instead
     return {};
 }
 
@@ -584,6 +645,8 @@ std::vector<VolAction> VolumeManager::onTakeOwnershipDone(const std::string& dev
         extra_[dev].mounted = false;
         v.state = VolState::MountFailed;
         v.ownership = Ownership::None;
+        changed_ = true;
+        return resolveDuplicates();  // a clone that waits is used instead
     } else if (fsError) {
         v.ownership = Ownership::FsError;
         v.error = kFsErrorText;
@@ -647,7 +710,20 @@ json::Value VolumeManager::toJson() const {
         list.push(o);
     }
     root.set("volumes", list);
+    const std::vector<std::string> wrong = wrongTableDisks();
+    if (!wrong.empty()) {
+        json::Value disks = json::Value::array();
+        for (const std::string& d : wrong) disks.push(d);
+        root.set("wrong_table", disks);
+    }
     return root;
+}
+
+std::string VolumeManager::toText() const {
+    json::WriteOptions wo;
+    wo.indent = 2;
+    wo.asciiOnly = true;   // bytes that are no UTF-8 become U+FFFD
+    return json::write(toJson(), wo) + "\n";
 }
 
 }  // namespace session

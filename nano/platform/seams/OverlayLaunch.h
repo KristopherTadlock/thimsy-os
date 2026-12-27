@@ -28,7 +28,9 @@
 //     the stage took it, the held game is let through to its QUIT or SIGTERM (GamePause::stopping:
 //     the hook's gate opens; a gated game reads neither), then `status` is polled until
 //     state=between (Gone). Refused on an error or no stage (nothing was sent to the game, which
-//     stays held); Ended when the stage finishes instead. start is launcher::switchFromHandshake
+//     stays held); a stage that only answers late is asked for its `status` first, which says whether it
+//     took the close. Ended when the stage finishes instead (10 s after the kill of a game that does
+//     not go) or no longer answers. start is launcher::switchFromHandshake
 //     (amCmd ignored); giveUp sends stage `close now`, so the launch ends and the home starts with
 //     the launch_failed notice. No package is ever drawn or in front on Linux, so the start watch
 //     reads the stage's keys: drawn when sys.thimsy.game.drawn names the running definition with a
@@ -70,6 +72,11 @@ Closed closeForSwitch(std::string* why);
 // not called: the platform parks it and starts `pkg` over it. False: nothing was started or parked.
 bool start(const std::string& pkg, const std::string& amCmd, std::string* why, bool parkOld = false);
 void giveUp(const std::string& pkg);
+// Quit to the home: the app under the overlay is closed with nothing started after it. Android: the
+// force-stop (blocks for it, as before). Linux: the stage's `close`, whose ladder lets the game save; it
+// does not wait, and the session brings the home back once the game has gone. The caller has let a held
+// game through first (GamePause::stopping).
+void quit(const std::string& pkg);
 
 // How long `pkg` may still be ending itself after it was told to close (it writes the end of a save
 // only then); 0: it is stopped at once. The launch worker waits for such an app before it starts it

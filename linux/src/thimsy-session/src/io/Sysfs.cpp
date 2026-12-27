@@ -167,6 +167,9 @@ bool Sysfs::blockDev(const std::string& name, BlockDev* out) const {
     }
     if (ue.count("PARTNAME")) d.partName = ue["PARTNAME"];
     if (readLine(base + "/size", &s) && parseInt64(s, &v) && v > 0) d.sizeBytes = static_cast<uint64_t>(v) * 512;
+    if (d.partition && readLine(base + "/start", &s) && parseInt64(s, &v) && v > 0) {
+        d.startSector = static_cast<uint64_t>(v);
+    }
     if (readLine(base + "/ro", &s)) d.readOnly = s == "1";
     d.emmc = isEmmc(d.disk);
     if (!d.partition) {

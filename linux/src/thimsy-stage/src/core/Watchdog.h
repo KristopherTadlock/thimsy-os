@@ -9,7 +9,8 @@
 // back), kills the overlay, which drops its intercept lease with its tap connection, and starts it
 // again parked. Time is CLOCK_MONOTONIC, which does not advance in suspend; while the session's
 // sleep holds the game the watch does not fire at all (the overlay idles with the panel off), and
-// the thaw restarts it from zero, so a wake with the menu open never fires it.
+// the thaw restarts it from zero, so a wake with the menu open never fires it. A park's wait holds it
+// the same way: refused, the watch goes on from zero; done, the stage disarms it.
 #pragma once
 
 #include "core/Types.h"
@@ -32,14 +33,21 @@ class Watchdog {
         if (!asleep) last_ = now;
     }
 
+    // A park is awaited: no firing meanwhile, and its end counts as a fresh beat.
+    void hold(bool on, Ms now) {
+        held_ = on;
+        if (!on) last_ = now;
+    }
+
     bool armed() const { return armed_; }
-    bool due(Ms now) const { return armed_ && !asleep_ && now - last_ >= timeoutMs_; }
-    Ms nextDeadline() const { return armed_ && !asleep_ ? last_ + timeoutMs_ : kNever; }
+    bool due(Ms now) const { return armed_ && !asleep_ && !held_ && now - last_ >= timeoutMs_; }
+    Ms nextDeadline() const { return armed_ && !asleep_ && !held_ ? last_ + timeoutMs_ : kNever; }
 
  private:
     Ms timeoutMs_;
     bool armed_ = false;
     bool asleep_ = false;
+    bool held_ = false;
     Ms last_ = 0;
 };
 

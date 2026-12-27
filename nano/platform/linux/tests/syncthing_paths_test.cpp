@@ -132,6 +132,32 @@ TEST(SyncthingRules, WhereTheDaemonMaySync) {
     EXPECT_FALSE(rules::isRemovableFolderPath("/storage/"));
 }
 
+// A path that climbs out of the place the rules allowed is refused on every platform
+// (nanost::isSupportedFolderPath asks this first). Dots inside a name are a name.
+TEST(SyncthingFolderNames, APathThatClimbs) {
+    EXPECT_TRUE(sp::climbs("/storage/9602-C755/../.config"));
+    EXPECT_TRUE(sp::climbs("/storage/9602-C755/.."));
+    EXPECT_TRUE(sp::climbs("../x"));
+    EXPECT_FALSE(sp::climbs("/storage/9602-C755/Vol..2/...a/.stfolder"));
+    EXPECT_FALSE(sp::climbs(""));
+}
+
+// The name of a new folder is made from what another device sent.
+TEST(SyncthingFolderNames, AnOfferedLabel) {
+    EXPECT_EQ(sp::folderNameFor("Saves (GBA)", "abc-1"), "Saves (GBA)");
+    EXPECT_EQ(sp::folderNameFor("../../.config/thimsy", "abc-1"), "_.._.config_thimsy");
+    EXPECT_EQ(sp::folderNameFor("a/b\\c:d\n", "abc-1"), "a_b_c_d_");
+    EXPECT_EQ(sp::folderNameFor(".ssh", "abc-1"), "ssh");
+    EXPECT_EQ(sp::folderNameFor("Notes. ", "abc-1"), "Notes");
+    EXPECT_EQ(sp::folderNameFor("", "abc-1"), "abc-1");
+    EXPECT_EQ(sp::folderNameFor("..", "abc-1"), "abc-1");
+    EXPECT_EQ(sp::folderNameFor(" . ", "../x"), "_x");
+    EXPECT_EQ(sp::folderNameFor("..", ".."), "folder");
+    EXPECT_EQ(sp::folderNameFor(std::string(200, 'x'), "abc-1"), std::string(120, 'x'));
+    // 119 letters and a two-byte character over the limit: the character goes whole.
+    EXPECT_EQ(sp::folderNameFor(std::string(119, 'x') + "\xC3\xA9" + "y", "abc-1"), std::string(119, 'x'));
+}
+
 // The seam's Linux file forwards to the rules, names the session's places, and reads the session's
 // error key.
 TEST_F(SyncthingPathsTest, TheSeamsLinuxFile) {

@@ -1,0 +1,3 @@
+# What Quick Resume's preview may load and write back, header-only (NanoPreviewRules.h).
+[test-unit]
+test/unit/NanoPreviewRules_test.cpp

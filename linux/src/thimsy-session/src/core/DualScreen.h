@@ -28,7 +28,8 @@
 //     sys.gammaos.display.second, which nano-144's system_server sets to the second screen's display
 //     id, is "1" while arranged and "-1" otherwise, so Nano's Main Screen row shows.
 // While a game runs arranged so, the module leases the main screen to the game and the second to
-// the overlay (kms::planLeases), and gives both back when the launch ends.
+// the overlay (kms::planLeases), and gives both back when the launch ends. The arrangement is the
+// launch's until then (heldDualArrangement): a monitor that comes meanwhile waits for the game's end.
 #pragma once
 
 #include <map>
@@ -167,6 +168,25 @@ inline DualArrangement chooseDualArrangement(const DualFacts& f) {
     return a;
 }
 
+// What stands while a game runs: `now` is the rule's answer, `atLaunch` what stood as the game took the
+// screen. A game cannot change its screen, and the overlay has the lease of that launch or none, so an
+// arrangement goes with an unplug or the mode, but no other one takes its place before the game's end
+// (as DisplayRoute holds Nano's output). Otherwise a monitor plugged in beside a game on the built-in
+// screen would be named the main screen, and the Quick Menu on that game would ignore the touchscreen.
+inline DualArrangement heldDualArrangement(const DualArrangement& now, const DualArrangement& atLaunch,
+                                           const std::map<std::string, bool>& connected) {
+    if (!now.active || now == atLaunch) return now;
+    const auto on = [&connected](const std::string& name) {
+        const auto it = connected.find(name);
+        return it != connected.end() && it->second;
+    };
+    if (atLaunch.active && on(atLaunch.mainOutput) && on(atLaunch.secondOutput)) return atLaunch;
+    DualArrangement a;
+    a.cap = now.cap;
+    a.why = "the screens the game started with are gone";
+    return a;
+}
+
 // A two-panel device's panels, outside Dual Screen (DUAL-PANEL-b, CU-DUAL-PANEL-5): the panel Nano's
 // menu is on is the game's, the other the overlay's, as nano-144's RG DS has an app on the top panel
 // and the Control Center on the bottom one. Not Dual Screen: no Main Screen, no Cap::DualScreen.
@@ -256,7 +276,8 @@ inline MainCommand parseMainCommand(std::string_view args) {
 
 // What the module does for a command, and its answer.
 struct MainAnswer {
-    std::string answer;         // "ok", or "error:<why>" (why: "game", "trial", "dual", "bad request")
+    std::string answer;         // "ok", or "error:<why>" (why: "game", "trial", "dual", "bad request";
+                                // the module's own "save": persist could not be stored)
     bool trialStarts = false;   // the built-in screen is main for kMainTrialSeconds
     bool trialEnds = false;     // the trial is over (kept or given back)
     std::string persist;        // persist.gammaos.display.main's new value, "" for none

@@ -156,6 +156,8 @@ class ActionsTest : public compat_test::StoreTest {
         mkdirs(dir_ / "root/tmp");
         mkdirs(dir_ / "root/storage/.config/thimsy");
         o.root = dir_ / "root";
+        nanolinux::actions::radioStartFailed(false) = false;
+        nanolinux::actions::radioStartFailed(true) = false;
         o.background = false;  // on this thread: the checks below follow each call
         o.run = [this](const std::vector<std::string>& argv, int timeoutMs) {
             runs.push_back(argv);
@@ -344,6 +346,49 @@ TEST_F(ActionsTest, WifiOnAndOffAskTheSession) {
     EXPECT_EQ(runs[0], (std::vector<std::string>{"ask", "wifi:on"}));
     EXPECT_EQ(runs[1], (std::vector<std::string>{"ask", "wifi:off"}));
     EXPECT_GT(timeouts[0], 30000);   // past the session's own 30 s for the script
+}
+
+// A start that failed is remembered, and the next one first stops what it may have left running.
+TEST_F(ActionsTest, WifiOnAfterAFailedStartStopsFirst) {
+    using nanolinux::actions::radioStartFailed;
+    auto a = make();
+    for (const SessionReply& failed : {SessionReply{SessionReply::State::Error, "exit 1"},
+                                       SessionReply{SessionReply::State::Unanswered, ""}}) {
+        askReply = failed;
+        a->setWifiEnabled(true);
+        EXPECT_TRUE(radioStartFailed(false));
+        EXPECT_EQ(prop("persist.thimsy.wifi.enabled"), "1");
+        askReply = SessionReply{SessionReply::State::Ok, ""};
+        runs.clear();
+        a->setWifiEnabled(true);
+        EXPECT_EQ(runs, (std::vector<std::vector<std::string>>{{"ask", "wifi:off"}, {"ask", "wifi:on"}}));
+        EXPECT_FALSE(radioStartFailed(false));
+    }
+    askReply = SessionReply{SessionReply::State::Error, "exit 1"};
+    a->setWifiEnabled(true);
+    a->setWifiEnabled(false);   // a failed stop is not a failed start
+    EXPECT_FALSE(radioStartFailed(false));
+    EXPECT_FALSE(radioStartFailed(true));   // Bluetooth's is its own
+}
+
+TEST_F(ActionsTest, AFailedBluetoothStartIsRemembered) {
+    using nanolinux::actions::radioStartFailed;
+    o.pause = [](int) {};
+    auto a = make();
+    askReply = SessionReply{SessionReply::State::Error, "exit 1"};
+    a->setBluetoothEnabled(true);
+    EXPECT_TRUE(radioStartFailed(true));
+    askReply = SessionReply{SessionReply::State::Ok, ""};
+    next = RunResult{1, false, ""};   // the daemons run, the controller does not come on
+    a->setBluetoothEnabled(true);
+    EXPECT_TRUE(radioStartFailed(true));
+    next = RunResult{0, false, ""};
+    a->setBluetoothEnabled(true);
+    EXPECT_FALSE(radioStartFailed(true));
+    askReply = SessionReply{SessionReply::State::Error, "none"};   // no Bluetooth here: the switch is off again
+    a->setBluetoothEnabled(true);
+    EXPECT_FALSE(radioStartFailed(true));
+    EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "0");
 }
 
 TEST_F(ActionsTest, ForgetRemovesAndSaves) {
@@ -605,4 +650,160 @@ TEST_F(ActionsTest, TimeZoneRefusesUnknownAndBadIds) {
     EXPECT_TRUE(nanolinux::actions::validZoneId("America/Argentina/Buenos_Aires"));
     EXPECT_TRUE(nanolinux::actions::validZoneId("Etc/GMT-14"));
     EXPECT_FALSE(nanolinux::actions::validZoneId(std::string(65, 'a')));
+}
+
+// --- WpaCtrl.cpp with a daemon that is slow or stuck (PR 160) ---------------------------------------
+
+namespace {
+
+int boundDatagram(const std::string& path) {
+    const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    strncpy(a.sun_path, path.c_str(), sizeof(a.sun_path) - 1);
+    if (fd >= 0 && bind(fd, (struct sockaddr*)&a, sizeof(a)) == 0) return fd;
+    if (fd >= 0) close(fd);
+    return -1;
+}
+
+}  // namespace
+
+// The reply to a request that timed out is never taken for the next request's.
+TEST(WpaCtrl, ALateReplyIsNotTheNextOnes) {
+    compat_test::ScratchDir dir;
+    const int daemon = boundDatagram(dir / "wlan0");
+    ASSERT_GE(daemon, 0);
+    nanolinux::wpa::Ctrl c;
+    std::string err, reply;
+    ASSERT_TRUE(c.open(dir / "wlan0", dir.path(), &err)) << err;
+    EXPECT_FALSE(c.request("STATUS", &reply, 50, &err));
+    char buf[64];
+    struct sockaddr_un from;
+    socklen_t len = sizeof(from);
+    ASSERT_EQ(recvfrom(daemon, buf, sizeof(buf), 0, (struct sockaddr*)&from, &len), 6);
+    ASSERT_EQ(sendto(daemon, "LATE\n", 5, 0, (struct sockaddr*)&from, len), 5);
+    std::thread answers([daemon] {
+        struct pollfd p = {daemon, POLLIN, 0};
+        if (poll(&p, 1, 5000) <= 0) return;
+        char b[64];
+        struct sockaddr_un to;
+        socklen_t l = sizeof(to);
+        if (recvfrom(daemon, b, sizeof(b), 0, (struct sockaddr*)&to, &l) > 0)
+            (void)sendto(daemon, "3\n", 2, 0, (struct sockaddr*)&to, l);
+    });
+    const bool ok = c.request("ADD_NETWORK", &reply, 5000, &err);
+    answers.join();
+    close(daemon);
+    ASSERT_TRUE(ok) << err;
+    EXPECT_EQ(reply, "3\n");
+}
+
+// A daemon that no longer reads: once its queue is full a request still ends at its deadline.
+TEST(WpaCtrl, AFullQueueEndsAtTheDeadline) {
+    compat_test::ScratchDir dir;
+    const std::string path = dir / "wlan0";
+    const int daemon = boundDatagram(path);
+    ASSERT_GE(daemon, 0);
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    strncpy(a.sun_path, path.c_str(), sizeof(a.sun_path) - 1);
+    // Each sender fills its own send buffer, so several of them fill the queue.
+    std::vector<int> senders;
+    bool full = false;
+    while (!full && senders.size() < 64) {
+        const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        if (fd < 0) break;
+        senders.push_back(fd);
+        ssize_t n = 0;
+        int sent = 0;
+        while ((n = sendto(fd, "x", 1, MSG_DONTWAIT, (struct sockaddr*)&a, sizeof(a))) == 1) sent++;
+        full = n < 0 && errno == EAGAIN && sent == 0;
+    }
+    EXPECT_TRUE(full);
+    nanolinux::wpa::Ctrl c;
+    std::string err, reply;
+    const bool opened = c.open(path, dir.path(), &err);
+    EXPECT_TRUE(opened) << err;
+    if (full && opened) {
+        const auto t0 = std::chrono::steady_clock::now();
+        EXPECT_FALSE(c.request("STATUS", &reply, 100, &err));
+        EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(),
+                  3000);
+        EXPECT_NE(err.find("no reply"), std::string::npos);
+    }
+    for (int fd : senders) close(fd);
+    close(daemon);
+}
+
+// A wpa_supplicant too busy to answer REMOVE_NETWORK in time still removes the network when it comes to
+// it: without the SAVE_CONFIG after it the network would be back after a restart.
+TEST(WpaText, ARemovalAnsweredTooLateIsStillSaved) {
+    using nanolinux::wpa::Forgot;
+    const std::string header = "network id / ssid / bssid / flags\n", cafe = "4\tCafe\tany\t\n";
+    struct {
+        const char* name;
+        bool saveAnswered, removed;
+        Forgot want;
+    } cases[] = {
+        {"late", true, true, Forgot::Yes},
+        {"never taken", true, false, Forgot::No},
+        {"silent", false, false, Forgot::No},
+    };
+    for (const auto& t : cases) {
+        compat_test::ScratchDir dir;
+        const std::string settings = dir / (nanolinux::wpa::hexOf("Cafe") + ".conf");
+        put(settings, "ip=static\n");
+        std::vector<std::string> sent;
+        const Forgot got = nanolinux::wpa::forgetNetwork(
+            [&](const std::string& c, std::string* reply) {
+                sent.push_back(c);
+                if (c == "REMOVE_NETWORK 4") return false;   // no reply in time
+                if (c == "SAVE_CONFIG") {
+                    if (t.saveAnswered) *reply = "OK\n";
+                    return t.saveAnswered;
+                }
+                *reply = header + (sent.size() > 1 && t.removed ? std::string() : cafe);
+                return true;
+            },
+            4, dir.path());
+        EXPECT_EQ((int)got, (int)t.want) << t.name;
+        ASSERT_GE(sent.size(), 3u) << t.name;
+        EXPECT_EQ(sent[2], "SAVE_CONFIG") << t.name;
+        EXPECT_EQ(access(settings.c_str(), F_OK) != 0, t.want == Forgot::Yes) << t.name;
+    }
+}
+
+// SELECT_NETWORK disables every network but the one being connected. Forgetting that one enables the others
+// before the save; forgetting another one leaves the choice of the connect under way alone.
+TEST(WpaText, ForgettingTheNetworkBeingConnectedEnablesTheOthers) {
+    using Commands = std::vector<std::string>;
+    const Commands plain = {"LIST_NETWORKS", "REMOVE_NETWORK 4", "SAVE_CONFIG"};
+    struct {
+        const char* name;
+        const char* others;
+        Commands want;
+    } cases[] = {
+        {"being connected", "1\tHome\tany\t[DISABLED]\n2\tWork\tany\t[DISABLED]\n",
+         {"LIST_NETWORKS", "REMOVE_NETWORK 4", "ENABLE_NETWORK all", "SAVE_CONFIG"}},
+        {"another is being connected", "1\tHome\tany\t[DISABLED]\n2\tWork\tany\t\n", plain},
+        {"a refused key is not disabled", "1\tHome\tany\t[TEMP-DISABLED]\n", plain},
+        {"the only one", "", plain},
+    };
+    for (const auto& t : cases) {
+        compat_test::ScratchDir dir;
+        Commands sent;
+        const auto got = nanolinux::wpa::forgetNetwork(
+            [&](const std::string& c, std::string* reply) {
+                sent.push_back(c);
+                *reply = c == "LIST_NETWORKS"
+                             ? std::string("network id / ssid / bssid / flags\n4\tCafe\tany\t\n") + t.others
+                             : std::string("OK\n");
+                return true;
+            },
+            4, dir.path());
+        EXPECT_EQ((int)got, (int)nanolinux::wpa::Forgot::Yes) << t.name;
+        EXPECT_EQ(sent, t.want) << t.name;
+    }
 }

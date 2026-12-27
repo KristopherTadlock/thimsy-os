@@ -12,9 +12,9 @@ from typing import Dict, List, Optional, Tuple
 from .compose import (MARKER, Entries, composed_entries, dirty_nano, files_problems,
                       tracked_entries, worktree_entries, write_file)
 from .config import PATCH_REL, Layout, NanoTreeError, Upstream, base_from_fetch_script
-from .gitcache import Cache, Fork, posix
-from .patchfile import Patch, sha256
-from .series import (SERIES_REL, manifest_text, parse_manifest, patch_at_rev,
+from .gitcache import ZERO, Cache, Fork, posix
+from .patchfile import Patch, merge_outside, sha256
+from .series import (SERIES_REL, manifest_text, parse_manifest, part_bodies, patch_at_rev,
                      split_patch)
 
 Entry = Tuple[str, str]  # (mode, blob)
@@ -65,6 +65,9 @@ class Plan:
         self.write: Dict[str, Tuple[str, bytes]] = {}   # rel -> (mode, data)
         self.delete: List[str] = []
         self.conflicts: List[Tuple[str, str]] = []      # (rel, reason)
+        # rel -> (mode, data) of the old, nano/'s and the incoming version (None: there is none) of
+        # each file written with conflict markers in it
+        self.unmerged: Dict[str, List[Optional[Tuple[str, bytes]]]] = {}
 
 
 def merge_file(cache: Cache, ours: bytes, base: bytes, theirs: bytes, labels=("nano/", "old", "new")
@@ -94,17 +97,27 @@ def three_way(cache: Cache, O: Entries, T: Entries, M: Entries, labels=("nano/",
         o, t, m = O.get(rel), T.get(rel), M.get(rel)
         if o == t or m == t:
             continue
+        if t is not None and t[0] not in ("100644", "100755"):
+            # write_file would make an ordinary file holding the link's target.
+            plan.conflicts.append((rel, "a symbolic link on the incoming side; nano/ holds only files"))
+            continue
         if m == o:
             if t is None:
                 plan.delete.append(rel)
             else:
                 todo.append((rel, "take", o, t, m))
             continue
+        if m is not None and m[0] not in ("100644", "100755"):
+            plan.conflicts.append((rel, "a symbolic link in nano/, a file on the incoming side"
+                                   if t is not None else "deleted on the incoming side, a symbolic link in nano/"))
+            continue
         if o is not None and t is not None and m is not None and o[1] == m[1] and o[0] != m[0]:
             todo.append((rel, "take-content", o, t, m))  # only our mode changed
             continue
         if o is not None and t is not None and m is not None and o[1] == t[1]:
-            continue  # only their mode changed and ours changed too: keep ours
+            if o[0] == m[0]:  # only their mode changed, only our content
+                todo.append((rel, "take-mode", o, t, m))
+            continue
         if t is None:
             plan.conflicts.append((rel, "deleted on the incoming side, changed in nano/"))
             continue
@@ -123,6 +136,9 @@ def three_way(cache: Cache, O: Entries, T: Entries, M: Entries, labels=("nano/",
         if kind == "take-content":
             plan.write[rel] = (m[0], blobs[t[1]])
             continue
+        if kind == "take-mode":
+            plan.write[rel] = (t[0], blobs[m[1]])
+            continue
         od = blobs[o[1]] if o else b""
         td, md = blobs[t[1]], blobs[m[1]]
         mode = t[0] if (o is None or o[0] == m[0]) else m[0]
@@ -133,6 +149,7 @@ def three_way(cache: Cache, O: Entries, T: Entries, M: Entries, labels=("nano/",
         plan.write[rel] = (mode, merged)
         if nconf:
             plan.conflicts.append((rel, "%d conflicting hunk(s), markers left in the file" % nconf))
+            plan.unmerged[rel] = [(o[0], od) if o else None, (mode, md), (t[0], td)]
     return plan
 
 
@@ -144,6 +161,15 @@ def apply_plan(layout: Layout, cfg: Upstream, plan: Plan, base_tree: Entries, na
     touched: List[str] = []
     modes: Dict[str, str] = {}
     deleted = set(cfg.deleted)
+    # Deletions first: a file may have become a folder, or a folder a file.
+    for rel in plan.delete:
+        dest = os.path.join(layout.nano, *rel.split("/"))
+        if os.path.lexists(dest):
+            os.remove(dest)
+            _prune_dirs(layout.nano, os.path.dirname(dest))
+        touched.append(rel)
+        if cfg.is_asset(rel) and rel in base_tree:
+            deleted.add(rel)
     for rel, (mode, data) in sorted(plan.write.items()):
         dest = os.path.join(layout.nano, *rel.split("/"))
         if cfg.is_asset(rel):
@@ -157,14 +183,6 @@ def apply_plan(layout: Layout, cfg: Upstream, plan: Plan, base_tree: Entries, na
         write_file(dest, data, mode)
         touched.append(rel)
         modes[rel] = mode
-    for rel in plan.delete:
-        dest = os.path.join(layout.nano, *rel.split("/"))
-        if os.path.exists(dest):
-            os.remove(dest)
-            _prune_dirs(layout.nano, os.path.dirname(dest))
-        touched.append(rel)
-        if cfg.is_asset(rel) and rel in base_tree:
-            deleted.add(rel)
     if deleted != set(cfg.deleted):
         cfg.deleted = sorted(deleted)
         cfg.save()
@@ -182,11 +200,26 @@ def _prune_dirs(top: str, d: str) -> None:
         d = os.path.dirname(d)
 
 
-def stage(fork: Fork, touched: List[str], modes: Dict[str, str]) -> None:
-    """Stage TOUCHED (paths relative to nano/) and set the index modes MODES."""
+def stage(fork: Fork, touched: List[str], modes: Dict[str, str], unmerged=None) -> None:
+    """Stage TOUCHED (paths relative to nano/) and set the index modes MODES. The files of UNMERGED
+    (Plan.unmerged) become unmerged entries instead, as git's own merge leaves them, so that
+    nothing is committed until they are settled and added again."""
+    unmerged = unmerged or {}
+    touched = [r for r in touched if r not in unmerged]
+    modes = {r: m for r, m in modes.items() if r not in unmerged}
+    recs = []
+    for rel, versions in sorted(unmerged.items()):
+        recs.append("0 %s\tnano/%s" % (ZERO, rel))
+        for number, version in enumerate(versions, 1):
+            if version is not None:
+                sha = fork.git("hash-object", "-w", "--no-filters", "--stdin", input=version[1])
+                recs.append("%s %s %d\tnano/%s" % (version[0], sha.decode().strip(), number, rel))
+    if recs:
+        fork.git("update-index", "-z", "--index-info",
+                 input=b"\0".join(r.encode("utf-8", "surrogateescape") for r in recs) + b"\0")
     if touched:
         paths = ["nano/" + r for r in sorted(set(touched))]
-        fork.git("update-index", "--add", "--remove", "-z", "--stdin",
+        fork.git("update-index", "--add", "--remove", "--replace", "-z", "--stdin",
                  input=b"\0".join(p.encode("utf-8", "surrogateescape") for p in paths) + b"\0")
     current = tracked_entries(fork)
     plus = [r for r, m in modes.items() if m == "100755" and current.get(r, ("",))[0] != "100755"]
@@ -214,10 +247,30 @@ def check_files(layout: Layout, cfg: Upstream, fork: Fork, cache: Optional[Cache
 # import-tree
 
 
+def _work_in_the_way(layout: Layout, cfg: Upstream, fork: Fork, src: str, keep: set) -> List[str]:
+    """The nano/ files whose content is only in the working tree (git has no copy) and which an
+    import of SRC, taking the files KEEP from it, would overwrite or remove. SRC holds fork-only
+    files too when compose wrote it."""
+    lost = []
+    tracked = tracked_entries(fork)
+    for rel in _unstaged_nano(fork):
+        path = os.path.join(layout.nano, *rel.split("/"))
+        if not os.path.isfile(path):
+            continue
+        if rel in keep:
+            with open(path, "rb") as f, open(os.path.join(src, *rel.split("/")), "rb") as g:
+                if f.read() != g.read():
+                    lost.append(rel)
+        elif rel in tracked and not cfg.is_fork_only(rel):
+            lost.append(rel)
+    return lost
+
+
 def import_tree(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, src: str, log=print) -> int:
     src = os.path.abspath(src)
-    if not os.path.isdir(src):
-        raise NanoTreeError("%s is not a directory" % src)
+    if not os.path.isfile(os.path.join(src, "Android.bp")):
+        # Any other folder would be copied into nano/ whole, and nano/'s own files removed.
+        raise NanoTreeError("%s is not an applied Nano folder (it has no Android.bp)" % src)
     if not cache.has_commit(cfg.base):
         raise NanoTreeError("the cache lacks the base commit %s: run nano_tree.py fetch" % cfg.base)
     cache.alternates = [fork.objects_dir()]
@@ -236,14 +289,21 @@ def import_tree(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, src: st
                 continue
             files.append(rel)
     files.sort()
-    ignored = {p[len("nano/"):] for p in fork.ignored(["nano/" + r for r in files])}
+    present = set(files)
+    tracked = tracked_entries(fork)
+    # A tracked file that a rule matches is Nano's: left out, it would be removed below.
+    ignored = {p[len("nano/"):] for p in fork.ignored(["nano/" + r for r in files])} - set(tracked)
     for r in sorted(ignored):
         log("import-tree: skipped (ignored): %s" % r)
     files = [r for r in files if r not in ignored]
     assets = [r for r in files if cfg.is_asset(r)]
     ids = dict(zip(assets, cache.hash_files([os.path.join(src, *r.split("/")) for r in assets])))
     keep = [r for r in files if not cfg.is_asset(r) or base_tree.get(r, ("", ""))[1] != ids[r]]
-    tracked = tracked_entries(fork)
+    lost = _work_in_the_way(layout, cfg, fork, src, set(keep))
+    if lost:
+        raise NanoTreeError("nano/ has unstaged changes or untracked files that the import would overwrite "
+                            "or remove (%s%s); stage, commit or stash them, then import again"
+                            % (", ".join(lost[:5]), ", ..." if len(lost) > 5 else ""))
     patch_modes = {}
     for s in Patch.parse(layout.read_patch()).block_sections(cfg.prefix):
         m = s.new_mode()
@@ -278,11 +338,17 @@ def import_tree(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, src: st
         if rel in keep_set or cfg.is_fork_only(rel):
             continue
         dp = os.path.join(layout.nano, *rel.split("/"))
-        if os.path.exists(dp):
+        if os.path.lexists(dp):
             os.remove(dp)
             _prune_dirs(layout.nano, os.path.dirname(dp))
         touched.append(rel)
         log("import-tree: removed %s" % rel)
+    deleted = sorted(r for r in base_tree if cfg.is_asset(r) and r not in present)
+    if deleted != sorted(cfg.deleted):
+        for rel in sorted(set(deleted) - set(cfg.deleted)):
+            log("import-tree: the base's %s is deleted (upstream.json \"deleted\")" % rel)
+        cfg.deleted = deleted
+        cfg.save()
     stage(fork, touched, modes)
     log("import-tree: %d files from %s (%d assets that differ from the base)"
         % (len(keep), src, len([r for r in keep if cfg.is_asset(r)])))
@@ -317,7 +383,7 @@ def import_blocks(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, old_b
                                                            else "changes")))
     touched, modes = apply_plan(layout, cfg, plan, base_tree, nano, cache)
     if stage_result:
-        stage(fork, touched, modes)
+        stage(fork, touched, modes, plan.unmerged)
     log("import: %d file(s) written, %d deleted, %d conflict(s)"
         % (len(plan.write), len(plan.delete), len(plan.conflicts)))
     return plan, touched
@@ -326,6 +392,9 @@ def import_blocks(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, old_b
 def import_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, ref: Optional[str],
                  old: Optional[str], log=print) -> int:
     from .regen import regen_bytes
+    # The patch is regenerated from nano/ as it is on disk, so uncommitted nano/ files must not ride
+    # along (android-safety-4, as the merge driver held it).
+    _refuse_unsaved(fork, cfg)
     if ref:
         new_data = patch_at_rev(fork, ref)
         if new_data is None:
@@ -349,14 +418,6 @@ def import_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, ref: O
             new_data = fork.show(incoming, PATCH_REL)
         else:
             new_data = layout.read_patch()
-        # This form finishes a merge: the regenerated block goes into the
-        # merge commit, so uncommitted nano/ files must not ride along
-        # (android-safety-4, as the merge driver held it).
-        dirty = _unstaged_nano(fork, cfg)
-        if dirty:
-            raise NanoTreeError(
-                "nano/ has unstaged changes or untracked files (%s); stage, stash or "
-                "remove them, then import again" % ", ".join(dirty[:5]))
     if old is None:
         if not ref:
             raise NanoTreeError("import-patch without REF needs --old REV (the commit whose patch "
@@ -428,6 +489,15 @@ def _incoming_candidates(fork: Fork) -> List[str]:
     revs += out.decode().split()
     seen = set()
     return [r for r in revs if not (r in seen or seen.add(r))]
+
+
+def _merging_commit(fork: Fork) -> Optional[str]:
+    """The commit being merged: the GITHEAD_<sha> variable git sets for its drivers, or MERGE_HEAD."""
+    heads = [k[len("GITHEAD_"):].lower() for k in os.environ
+             if k.upper().startswith("GITHEAD_") and len(k) == len("GITHEAD_") + 40]
+    head = fork.rev_parse("HEAD")
+    others = [h for h in heads if h != head]
+    return others[0] if len(others) == 1 else fork.rev_parse("MERGE_HEAD")
 
 
 def _blobs_at(fork: Fork, revs: List[str], path: str) -> List[Optional[str]]:
@@ -505,18 +575,6 @@ def identify_fork_merge(fork: Fork, path: str, o_data: bytes, a_data: bytes, b_d
     return ForkMerge(ours, theirs, bases[0]), ""
 
 
-MARK = b"@@@ nano_tree.py: the Nano block @@@\n"
-
-
-def _merge_outside(cache: Cache, o: bytes, a: bytes, b: bytes) -> Optional[bytes]:
-    if a == o or a == b:
-        return b
-    if b == o:
-        return a
-    merged, nconf = merge_file(cache, a, o, b, ("ours", "base", "theirs"))
-    return None if nconf else merged
-
-
 def compute_fork_merge(layout: Layout, fork: Fork, cache: Cache, fm: ForkMerge, log=_err
                        ) -> Optional[Tuple[bytes, str]]:
     """(merged patch, its block's sha256), or None (with the reasons logged) when nano/ or the
@@ -556,13 +614,15 @@ def compute_fork_merge(layout: Layout, fork: Fork, cache: Cache, fm: ForkMerge, 
         return None
     parts = [Patch.parse(p).split_block(cfg.prefix) for p in patches]
     cache.alternates = [fork.objects_dir()]
-    outside = _merge_outside(cache, *[p[0] + MARK + p[2] for p in parts])
-    if outside is None or outside.count(MARK) != 1:
+    outside, clash = merge_outside(*[(p[0], p[2]) for p in parts], cfg.prefix)
+    if outside is None:
         log("nanopatch: both sides changed the same framework sections of the patch (outside the "
-            "Nano block)")
+            "Nano block): %s" % ", ".join(clash[:5]))
         return None
-    before, after = outside.split(MARK)
-    O, M, T = (_nano_entries_at(fork, r) for r in (fm.base, fm.ours, fm.theirs))
+    before, after = outside
+    # Fork-only files are not in the patch: git merges them, and may stop at one, by itself.
+    O, M, T = ({rel: e for rel, e in _nano_entries_at(fork, r).items() if not cfg.is_fork_only(rel)}
+               for r in (fm.base, fm.ours, fm.theirs))
     plan = three_way(cache, O, T, M, labels=("ours", "base", "theirs"))
     if plan.conflicts:
         for rel, why in plan.conflicts:
@@ -590,10 +650,73 @@ def compute_fork_merge(layout: Layout, fork: Fork, cache: Cache, fm: ForkMerge, 
     return new_data, digest
 
 
+def framework_of_running_merge(layout: Layout, cfg: Upstream, fork: Fork, on_disk: Optional[bytes],
+                               warn=_err) -> Optional[Tuple[bytes, bytes, List[bytes]]]:
+    """What regen puts around the Nano block while a merge runs: (before, after, blocks whose binary
+    sections may be kept), or None for what the patch on disk has. ON_DISK is that patch, None when
+    its parts do not make one.
+
+    A merge of two fork commits that stops (a conflict in nano/, or part boundaries that moved)
+    leaves the series as this side's, or as a mixture of both sides' parts, so the other side's
+    framework sections would be missing from what regen writes. They are merged here from the
+    commits instead. A patch edited by hand is kept, with a warning; so is this side's in a merge
+    of nano-144, which import-patch or --framework-of finishes."""
+    theirs = fork.rev_parse("MERGE_HEAD")
+    if not theirs:
+        return None
+    ours_data, theirs_data = patch_at_rev(fork, "HEAD"), patch_at_rev(fork, theirs)
+    if ours_data is None or theirs_data is None:
+        return None
+    ob, ours_block, oa = Patch.parse(ours_data).split_block(cfg.prefix)
+    tb, theirs_block, ta = Patch.parse(theirs_data).in_path_order().split_block(cfg.prefix)
+    disk = None
+    if on_disk is not None:
+        d = Patch.parse(on_disk).split_block(cfg.prefix)
+        disk = (d[0], d[2])
+    theirs_cfg = fork.show(theirs, UPSTREAM_REL)
+    if theirs_cfg is None:
+        if disk == (ob, oa) and disk != (tb, ta):
+            warn("regen: warning: the patch keeps this side's framework sections (outside the Nano "
+                 "block); MERGE_HEAD's differ. `regen --force --framework-of MERGE_HEAD` takes them.")
+        return None
+    bases = fork.git("merge-base", "--all", "HEAD", theirs, check=False, ok_codes=(0, 1)).decode().split()
+    base_data = patch_at_rev(fork, bases[0]) if len(bases) == 1 else None
+    if (ob, oa) == (tb, ta):
+        merged, why = (ob, oa), ""
+    elif base_data is None:
+        merged, why = None, "%d merge bases" % len(bases)
+    elif base_of_commit(fork, "HEAD") != Upstream.from_text(theirs_cfg.decode("utf-8")).base:
+        merged, why = None, "the sides are on different GammaOS bases"
+    else:
+        bb, _block, ba = Patch.parse(base_data).split_block(cfg.prefix)
+        merged, clash = merge_outside((bb, ba), (ob, oa), (tb, ta), cfg.prefix)
+        why = "both sides changed %s" % ", ".join(clash[:5])
+    if disk is not None and disk == merged:
+        return None
+    if merged is None:
+        if disk is not None and disk != (ob, oa):
+            return None  # one side was chosen, or they were merged by hand
+        raise NanoTreeError("the two sides of this merge have different framework sections (outside the "
+                            "Nano block), and they can't be merged here (%s). Merge them by hand in "
+                            "patches/thimsy, or take one side's with `regen --force --framework-of HEAD` "
+                            "or `--framework-of MERGE_HEAD`" % why)
+    known = set()
+    for data in (ours_data, theirs_data, merged[0] + ours_block + merged[1]):
+        known.update(body for _name, body in split_patch(data, cfg.prefix))
+    if any(body not in known and any(not s.path.startswith(cfg.prefix) for s in Patch.parse(body).sections)
+           for body in part_bodies(layout.patch_dir)):
+        warn("regen: warning: the framework sections (outside the Nano block) were edited by hand and are "
+             "not the merge of HEAD's and MERGE_HEAD's; they are kept as they are")
+        return None
+    warn("regen: the framework sections (outside the Nano block) are HEAD's and MERGE_HEAD's merged; "
+         "--framework-of takes one side's")
+    return merged[0], merged[1], [ours_block, theirs_block]
+
+
 _dirty_nano = dirty_nano
 
 
-def _unstaged_nano(fork: Fork, cfg: Upstream) -> List[str]:
+def _unstaged_nano(fork: Fork) -> List[str]:
     """nano/ paths whose working-tree state is not what a merge commit would
     hold: unstaged changes and untracked files (staged changes are fine --
     they are in the commit the regenerated patch joins)."""
@@ -605,11 +728,20 @@ def _unstaged_nano(fork: Fork, cfg: Upstream) -> List[str]:
             continue
         x, y = chr(rec[0]), chr(rec[1])
         path = rec[3:].decode("utf-8", "surrogateescape")
-        if not path.startswith("nano/") or cfg.is_fork_only(path[len("nano/"):]):
+        if not path.startswith("nano/"):
             continue
         if (x, y) == ("?", "?") or y not in " !":
             dirty.append(path[len("nano/"):])
     return sorted(dirty)
+
+
+def _refuse_unsaved(fork: Fork, cfg: Upstream) -> None:
+    """Stop when nano/ holds work that git has no copy of (fork-only files, which no import writes,
+    aside). An import that then fails halfway is undone with git and run again."""
+    dirty = [r for r in _unstaged_nano(fork) if not cfg.is_fork_only(r)]
+    if dirty:
+        raise NanoTreeError("nano/ has unstaged changes or untracked files (%s%s); stage, stash or remove "
+                            "them, then import again" % (", ".join(dirty[:5]), ", ..." if len(dirty) > 5 else ""))
 
 
 def _prune_store(store: str, age: float = 86400.0) -> None:
@@ -667,7 +799,9 @@ def merge_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, o_path:
         a_data = f.read()
     with open(b_path, "rb") as f:
         b_data = f.read()
-    theirs = _commit_with_blob(fork, _hash(fork, b_data), name)
+    # The commit git names, whatever it has under NAME: git may have paired this part with one of
+    # another name (the numbers moved), and another branch can hold the same bytes under this one.
+    theirs = _merging_commit(fork) or _commit_with_blob(fork, _hash(fork, b_data), name)
     if theirs and fork.show(theirs, UPSTREAM_REL) is not None:
         # Both sides are the fork: git merges nano/ itself, and the patch is regenerated from the
         # merge of the two nano/ trees. The driver runs per series file; each
@@ -677,8 +811,8 @@ def merge_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, o_path:
         if result is None:
             if not fm:
                 log("nanopatch: can't regenerate the patch for this merge (%s)." % why)
-            log("nanopatch: %s was left as this side's. Once nano/ and %s are merged, run "
-                "`nano_tree.py regen --force` and `git add patches/thimsy %s`."
+            log("nanopatch: %s was left as this side's. Once nano/ and %s are merged, and before the "
+                "merge is committed, run `nano_tree.py regen --force` and `git add -A patches/thimsy %s`."
                 % (name, UPSTREAM_REL, BLOCK_SHA_REL))
             return 1
         merged = result[0]
@@ -689,8 +823,8 @@ def merge_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, o_path:
         else:
             part = dict(split_patch(merged, cfg.prefix)).get(os.path.basename(name))
             if part is None:
-                log("nanopatch: %s is not a part of the merged series. Once the merge "
-                    "finishes, run `nano_tree.py regen --force` and "
+                log("nanopatch: %s is not a part of the merged series. Before the merge is "
+                    "committed, run `nano_tree.py regen --force` and "
                     "`git add -A patches/thimsy %s`." % (name, BLOCK_SHA_REL))
                 return 1
             out = part
@@ -702,8 +836,8 @@ def merge_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, o_path:
                 "%s may conflict; its merged value is %s" % (BLOCK_SHA_REL, result[1]))
         if name == PATCH_REL or _series_merge_is_exact(fork, fm, merged, cfg.prefix):
             return 0
-        log("nanopatch: the merged series' part boundaries moved. Once the merge finishes, "
-            "run `nano_tree.py regen --force` and `git add -A patches/thimsy %s`, then commit."
+        log("nanopatch: the merged series' part boundaries moved. Before the merge is committed, "
+            "run `nano_tree.py regen --force` and `git add -A patches/thimsy %s`."
             % BLOCK_SHA_REL)
         return 1
     if name != PATCH_REL:
@@ -806,6 +940,7 @@ def import_base(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, new: st
     from .regen import regen
     if not cache.has_commit(new):
         raise NanoTreeError("the cache lacks %s: run `nano_tree.py fetch --base %s` first" % (new, new))
+    new = cache.git("rev-parse", "--verify", new).decode().strip()  # upstream.json holds the full id
     cache.alternates = [fork.objects_dir()]
     old_tree = cache.ls_tree("%s:%s" % (cfg.base, cfg.path))
     new_tree = cache.ls_tree("%s:%s" % (new, cfg.path))
@@ -813,22 +948,23 @@ def import_base(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, new: st
     if missing:
         raise NanoTreeError("%d blob(s) of %s's Nano folder are missing from the cache: run "
                             "`nano_tree.py fetch --base %s`" % (len(missing), new[:12], new))
+    _refuse_unsaved(fork, cfg)
     nano = worktree_entries(fork, cache, layout.root)
     M = composed_entries(cfg, old_tree, nano)
     O = {r: e for r, e in old_tree.items() if not cfg.is_fork_only(r)}
     T = {r: e for r, e in new_tree.items() if not cfg.is_fork_only(r)}
     M = {r: e for r, e in M.items() if not cfg.is_fork_only(r)}
     plan = three_way(cache, O, T, M, labels=("nano/", "old base", "new base"))
-    old_base = cfg.base
-    cfg.base = new
-    cfg.save()
     touched, modes = apply_plan(layout, cfg, plan, new_tree, nano, cache)
     # Overlay asset files that the new base now carries unchanged are no longer needed in nano/.
     for rel, ent in sorted(nano.items()):
         if cfg.is_asset(rel) and rel not in plan.write and new_tree.get(rel) == ent:
             os.remove(os.path.join(layout.nano, *rel.split("/")))
             touched.append(rel)
-    stage(fork, touched, modes)
+    stage(fork, touched, modes, plan.unmerged)
+    # Only now: run again after a failure above, the merge must still start from the old base.
+    old_base, cfg.base = cfg.base, new
+    cfg.save()
     log("import-base: %s -> %s: %d written, %d deleted, %d conflict(s)"
         % (old_base[:12], new[:12], len(plan.write), len(plan.delete), len(plan.conflicts)))
     if plan.conflicts:

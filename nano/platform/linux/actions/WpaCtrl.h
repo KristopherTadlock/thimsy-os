@@ -11,6 +11,7 @@
 // skipped. Not thread-safe: one Ctrl per thread.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -29,7 +30,9 @@ class Ctrl {
     bool open(const std::string& path, const std::string& localDir, std::string* err);
 
     // Sends `command` and waits up to `timeoutMs` for its reply, in *reply (as the daemon sent it,
-    // newline included). false and *err on a send or receive failure or the timeout.
+    // newline included). false and *err on a send or receive failure or the timeout, which covers a
+    // daemon that no longer reads. After a timeout the next request goes out on a new socket (an ATTACH
+    // is then gone), so that a late reply is never taken for its answer.
     bool request(const std::string& command, std::string* reply, int timeoutMs, std::string* err);
 
     // One message the daemon sent unasked (an event, "<3>CTRL-EVENT-..." once ATTACH was sent on this
@@ -43,6 +46,8 @@ class Ctrl {
  private:
     int fd_ = -1;
     std::string local_;
+    std::string path_, localDir_;   // open()'s, to connect again
+    bool unanswered_ = false;       // a request on this socket had no reply in time
 };
 
 // The control sockets in `dir` (one per interface), by name with P2P devices' ("p2p-dev-wlan0")
@@ -77,6 +82,19 @@ bool removeNetworkSettings(const std::string& dir, const std::string& ssid);
 // "" when `id` was not listed, or when another saved network keeps the same SSID (its settings are
 // by name, so they stay for it).
 std::string forgottenSsid(const std::vector<Saved>& before, int id);
+
+// Forgets network `id`: REMOVE_NETWORK and SAVE_CONFIG through `request` (Ctrl::request's result and
+// reply), then its settings in `settingsDir`, unless another saved network has its SSID. A removal not
+// answered in time is still saved: wpa_supplicant takes its requests in order, and without the save the
+// network would be back after a restart. It then counts as forgotten once the network is listed no more.
+// Forgetting the network that is being connected first enables the others, which SELECT_NETWORK disabled.
+enum class Forgot {
+    No,         // refused, or no answer: nothing is known to have been removed
+    NotSaved,   // removed, but the saved configuration still has it: its settings stay too
+    Yes,
+};
+Forgot forgetNetwork(const std::function<bool(const std::string& command, std::string* reply)>& request, int id,
+                     const std::string& settingsDir);
 
 }  // namespace wpa
 }  // namespace nanolinux

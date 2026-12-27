@@ -10,6 +10,7 @@ build.sh is run only with --help, --dry-run and refusals, never a build.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,9 +51,11 @@ class Guard(unittest.TestCase):
         self.set_load("1.50 1.20 1.00 2/300 1234")
         self.set_wsl(["Ubuntu (Default)", "docker-desktop"])
         self.set_docker(["buildroot-cache", "registry"])
-        self.fake("wsl.exe", 'cat "%s"\nexit "$(cat "%s")"\n'
+        # Called in any other way they fail, as the real docker does over a mistyped --format, which
+        # the guard only notes: it would then never see a build's container.
+        self.fake("wsl.exe", '[ "$*" = "-l --running" ] || exit 64\ncat "%s"\nexit "$(cat "%s")"\n'
                   % (self.dir / "wsl.out", self.dir / "wsl.rc"))
-        self.fake("docker", '[ "$1" = ps ] || exit 64\ncat "%s"\nexit "$(cat "%s")"\n'
+        self.fake("docker", '[ "$*" = "ps --format {{.Names}}" ] || exit 64\ncat "%s"\nexit "$(cat "%s")"\n'
                   % (self.dir / "docker.out", self.dir / "docker.rc"))
         self.write("wsl.rc", "0")
         self.write("docker.rc", "0")
@@ -191,6 +194,14 @@ class Guard(unittest.TestCase):
         self.set_docker(["buildroot-cache", "thimsy-aosp-build-1"])
         self.assertRefused(self.guard(), "docker container thimsy-aosp-build-1 is running")
 
+    def test_the_linux_builds_own_container(self):
+        # It can outlive build.sh, and the lock goes with the script: its name keeps the next build away.
+        text = BUILD.read_text(encoding="utf-8")
+        name = text.split('\nCONTAINER="', 1)[1].split('"', 1)[0]
+        self.assertIn('docker run --rm --init --name "$CONTAINER"', text)
+        self.set_docker([name])
+        self.assertRefused(self.guard(FORCE), "docker container %s is running" % name)
+
     def test_docker_that_does_not_answer_is_only_noted(self):
         self.write("docker.rc", "1")
         code, _, err = self.guard()
@@ -293,6 +304,7 @@ class Guard(unittest.TestCase):
         code, out, _ = self.guard("--help")
         self.assertEqual(code, 0)
         self.assertIn("--light", out)
+        self.assertIn("Exit status", out)  # the last line of the header
 
 
 def posix(path):
@@ -306,17 +318,23 @@ class BuildSh(unittest.TestCase):
         self.addCleanup(shutil.rmtree, str(self.dir), True)
         self.work = self.dir / "work"
 
+    def files(self):
+        """What lies in the work and build folders."""
+        return {p: p.is_file() and p.read_bytes() for d in (self.work, self.dir / "build") if d.exists()
+                for p in (d, *d.rglob("*"))}
+
     def build(self, *args, env=None, script=None):
-        base = dict(os.environ)
-        for k in ("THIMSY_RELEASE", "THIMSY_COMMIT", "THIMSY_OS_VERSION"):
-            base.pop(k, None)
+        base = {k: v for k, v in os.environ.items() if not k.startswith("THIMSY_")}
         base.update({"THIMSY_PYTHON": posix(sys.executable), "THIMSY_WORK": posix(self.work),
                      "THIMSY_BUILD_DIR": posix(self.dir / "build")})
         base.update(env or {})
         env = base
+        before = self.files()
         p = subprocess.run([SH, posix(script or BUILD)] + list(args), env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            universal_newlines=True, timeout=120)
+        if "--dry-run" in args:
+            self.assertEqual(self.files(), before, "a dry run must write and remove nothing")
         return p.returncode, p.stdout, p.stderr
 
     def test_publish_refused_for_a_target_not_marked_publish(self):
@@ -329,6 +347,10 @@ class BuildSh(unittest.TestCase):
         self.assertFalse(self.work.exists())
 
     def test_dry_run_puts_the_guard_before_any_work(self):
+        # The last release's images, which a real --publish run removes first (build() compares).
+        old = self.work / "images/thimsy_v8_0_release/thimsy-linux-old.img.gz"
+        old.parent.mkdir(parents=True)
+        old.write_text("old")
         code, out, err = self.build("--dry-run", "--publish", "thimsy_v8_0_release")
         self.assertEqual(code, 0, err)
         steps = [line.split(":", 1)[0] for line in out.splitlines()]
@@ -338,7 +360,6 @@ class BuildSh(unittest.TestCase):
         self.assertTrue(all(s == "check" for s in steps[:steps.index("guard")]))
         self.assertIn("make all sdk legal-info", out)
         self.assertIn("(the whole repository, I41)", out)
-        self.assertFalse(self.work.exists(), "a dry run must not write")
 
     def test_dry_run_of_a_hardware_pack(self):
         code, out, err = self.build("--dry-run", "thimsy_qemu_aarch64_hw")
@@ -366,7 +387,6 @@ class BuildSh(unittest.TestCase):
                 self.assertIn("tools/pin_hashes.py --check --dl dl --build $THIMSY_BUILD_DIR/output-%s-fetch/build"
                               % target, out)
                 self.assertNotIn("then make all", out)
-                self.assertFalse(self.work.exists(), "a dry run must not write")
         # A real build's tree and log stay as they were.
         code, out, err = self.build("--dry-run", "thimsy_v8_0")
         self.assertIn("make O=/build/output-thimsy_v8_0 thimsy_v8_0_defconfig, tools/defconfig.py "
@@ -429,7 +449,6 @@ class BuildSh(unittest.TestCase):
         self.assertLess(steps.index("guard"), steps.index("card"))
         self.assertNotIn("archive", steps)  # nothing is rebuilt, so no sources
         self.assertNotIn("buildroot", steps)
-        self.assertFalse(self.work.exists(), "a dry run must not write")
         code, out, err = self.build("--dry-run", "card", "anbernic-rg-arc-s", "anbernic-rg-arc-d",
                                     "anbernic-rg-arc-s")
         self.assertEqual(code, 0, err)
@@ -559,6 +578,66 @@ class BuildSh(unittest.TestCase):
                                         lambda a: seen.setdefault("out", a.out) and 0):
             nano_tree.main(["export-assets"] + [a.strip('"') for a in args])
         self.assertEqual(seen["out"], args[0].strip('"'))
+
+    def stamp(self, target, sha):
+        d = self.dir / "build" / ("output-" + target) / "images"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "thimsy-build.stamp").write_text("sha=%s\nversion=v\ntarget=%s\npublish=0\ndirty=0\n" % (sha, target))
+
+    def test_cards_need_a_finished_tier(self):
+        # A failed tier build leaves the older root in its images folder and no stamp.
+        refused = "check: would refuse: thimsy_v8_0 has no finished build"
+        for args in (("thimsy_qemu_aarch64_hw",), ("card", "qemu-virt")):
+            with self.subTest(args=args):
+                self.assertIn(refused, self.build("--dry-run", *args)[1])
+        # One package of the pack makes no card; a fetch run only downloads.
+        self.assertNotIn(refused, self.build("--dry-run", "thimsy_qemu_aarch64_hw", "linux-rebuild")[1])
+        self.assertNotIn(refused, self.build("--dry-run", "--fetch", "thimsy_qemu_aarch64_hw")[1])
+        self.stamp("thimsy_v8_0", "a" * 40)
+        self.assertNotIn(refused, self.build("--dry-run", "thimsy_qemu_aarch64_hw")[1])
+
+    def test_card_needs_a_pack_finished_at_this_commit(self):
+        self.stamp("thimsy_v8_0", "a" * 40)
+        out = self.build("--dry-run", "card", "qemu-virt")[1]
+        self.assertIn("last finished build is from no commit", out)
+        head = out.split("HEAD is ", 1)[1].split(":", 1)[0]
+        self.stamp("thimsy_qemu_aarch64_hw", "b" * 40)
+        self.assertIn("last finished build is from " + "b" * 40, self.build("--dry-run", "card", "qemu-virt")[1])
+        self.stamp("thimsy_qemu_aarch64_hw", head)
+        self.assertNotIn("last finished build", self.build("--dry-run", "card", "qemu-virt")[1])
+
+    def test_a_tree_of_unknown_origin_needs_clean(self):
+        # Built before build.sh recorded what its packages are made from: going on would call it up to date.
+        refused = "check: would refuse: output-thimsy_v8_0 has no record of what its packages were built from"
+        out = self.dir / "build/output-thimsy_v8_0"
+        out.mkdir(parents=True)
+        (out / ".config").write_text("")     # a run that stopped before it built anything
+        self.assertNotIn(refused, self.build("--dry-run", "thimsy_v8_0")[1])
+        (out / "per-package").mkdir()
+        self.assertIn(refused, self.build("--dry-run", "thimsy_v8_0")[1])
+        for args in (("--clean", "thimsy_v8_0"), ("--fetch", "thimsy_v8_0")):
+            with self.subTest(args=args):
+                self.assertNotIn(refused, self.build("--dry-run", *args)[1])
+        # Buildroot's version moved: what it changed in its own packages is followed by nothing.
+        (out / "thimsy-tree.json").write_text('{\n "buildroot": "2026.08.1",\n "packages": {}\n}\n')
+        other = "check: would refuse: output-thimsy_v8_0 was built with another Buildroot"
+        now = self.build("--dry-run", "thimsy_v8_0")[1]
+        self.assertNotIn(refused, now)
+        self.assertIn(other, now)
+        self.assertNotIn(other, self.build("--dry-run", "--clean", "thimsy_v8_0")[1])
+        version = re.search(r'(?m)^BR_VERSION="(.*)"$', BUILD.read_text(encoding="utf-8")).group(1)
+        archives = self.dir / "archives"
+        archives.write_text("")
+        subprocess.run([sys.executable, str(LINUX / "tools/tree_changes.py"), "--linux", str(self.dir), "--archives",
+                        str(archives), "--buildroot", version, "--out", str(out / "thimsy-tree.json")], check=True)
+        now = self.build("--dry-run", "thimsy_v8_0")[1]
+        self.assertNotIn(refused, now)
+        self.assertNotIn(other, now)
+
+    def test_words_that_only_set_variables_keep_the_default_targets(self):
+        self.assertIn("then make BR2_JLEVEL=4 all sdk (log:", self.build("--dry-run", "thimsy_v8_0", "BR2_JLEVEL=4")[1])
+        self.assertIn("then make BR2_JLEVEL=4 linux-rebuild (log:",
+                      self.build("--dry-run", "thimsy_v8_0", "BR2_JLEVEL=4", "linux-rebuild")[1])
 
     def test_help(self):
         code, out, _ = self.build("--help")

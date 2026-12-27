@@ -124,14 +124,24 @@ TEST_F(FirmwareSysTest, ClockRunsTheAndroidCommands) {
 
     nanoseam::sysclock::setTimeZoneManually("Etc/GMT-1");
     EXPECT_TRUE(ran("settings put global auto_time_zone 0 2>/dev/null"));
-    EXPECT_TRUE(ran("cmd alarm set-timezone Etc/GMT-1 2>/dev/null"));
+    EXPECT_TRUE(ran("cmd alarm set-timezone 'Etc/GMT-1' 2>/dev/null"));
     nanoseam::sysclock::setAutoTimeZone("Europe/London");
     EXPECT_TRUE(ran("settings put global auto_time_zone 1 2>/dev/null"));
-    EXPECT_TRUE(ran("cmd alarm set-timezone Europe/London 2>/dev/null"));
+    EXPECT_TRUE(ran("cmd alarm set-timezone 'Europe/London' 2>/dev/null"));
     nanoseam::sysclock::setAutoTimeZone("");   // only the automatic zone
     EXPECT_EQ(shells(), 7u);
     nanoseam::sysclock::setTimeZone("Europe/Berlin");
-    EXPECT_TRUE(ran("setprop persist.sys.timezone Europe/Berlin"));
+    EXPECT_TRUE(ran("setprop persist.sys.timezone 'Europe/Berlin'"));
+}
+
+// The zone's name comes from a file or a stored setting: it stays one word.
+TEST_F(FirmwareSysTest, AZoneNameNeverRunsAsACommand) {
+    nanoseam::sysclock::setTimeZoneManually("UTC; reboot");
+    EXPECT_TRUE(ran("cmd alarm set-timezone 'UTC; reboot' 2>/dev/null"));
+    nanoseam::sysclock::setAutoTimeZone("$(reboot)");
+    EXPECT_TRUE(ran("cmd alarm set-timezone '$(reboot)' 2>/dev/null"));
+    nanoseam::sysclock::setTimeZone("a'b");
+    EXPECT_TRUE(ran("setprop persist.sys.timezone 'a'\\''b'"));
 }
 
 TEST_F(FirmwareSysTest, SetFromInternetSetsTheClockFromTheDateHeader) {

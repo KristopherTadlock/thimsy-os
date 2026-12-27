@@ -91,6 +91,9 @@ class Upstream:
         self.deleted: List[str] = list(data.get("deleted", []))
         self.fork_only: List[str] = list(data.get("fork_only", []))
         self.siblings: List[str] = list(data.get("siblings", []))
+        # Folders outside Nano's whose base files `fetch` also gets: tests read them as the patch leaves them
+        # (tests/unit/test_screen_arrangement.py from_base).
+        self.test_dirs: List[str] = list(data.get("test_dirs", []))
 
     @classmethod
     def load(cls, root: str) -> "Upstream":

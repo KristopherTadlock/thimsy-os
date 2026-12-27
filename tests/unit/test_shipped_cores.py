@@ -70,7 +70,7 @@ class ShippedCores(unittest.TestCase):
             os.remove(out)
         env = dict(os.environ, LOCK=f"{self.root}/mods/retroarch-cores.lock",
                    SHIPPED=f"{self.root}/mods/retroarch-cores-shipped.lock", CACHE=f"{self.cache}/emulators")
-        r = subprocess.run(["bash", "-euo", "pipefail", "-c", mod_function() +
+        r = subprocess.run(["bash", "-euo", "pipefail", "-c", f'source "{util.SCRIPTS}/modlib.sh"\n' + mod_function() +
                             f'if shipped_copy {name} "{out}"; then echo used; else echo no; fi'],
                            env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -92,6 +92,13 @@ class ShippedCores(unittest.TestCase):
         self.take("--write")
         shutil.copy(self.zip, f"{self.cache}/emulators/buildbot/{sha(self.zip)}")
         self.assertIsNone(self.copy(self.core + ".zip"))
+
+    def test_a_damaged_zip_does_not_hide_the_copy(self):
+        """The buildbot may no longer have the nightly, so the build would stop with the core in its cache."""
+        self.take("--write")
+        with open(f"{self.cache}/emulators/buildbot/{sha(self.zip)}", "wb") as f:
+            f.write(util.slurp(self.zip)[:-10])
+        self.assertEqual(self.copy(self.core + ".zip"), b"the nightly's core")
 
     def test_a_new_lock_ends_it(self):
         self.take("--write")

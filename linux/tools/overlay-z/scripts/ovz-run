@@ -61,6 +61,8 @@ running() {
 }
 
 nano=$(cat "$NANO_PID_FILE" 2>/dev/null || true)
+# A file an earlier session left behind may name another program by now.
+[ "$(cat "/proc/$nano/comm" 2>/dev/null)" = nano ] || nano=
 if [ -n "$nano" ] && running "$nano"; then
 	kill -TERM -- "-$nano" 2>/dev/null
 	kill -TERM "$nano" 2>/dev/null

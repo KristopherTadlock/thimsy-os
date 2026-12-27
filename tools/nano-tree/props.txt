@@ -148,6 +148,7 @@ persist.gammaos.launch.guard.enabled
 persist.gammaos.launch.guard.targets
 persist.gammaos.multidisplay.dual_focus
 persist.gammaos.multidisplay.split_brightness
+persist.gammaos.multidisplay.split_brightness.d1.last
 persist.gammaos.nano.accel_seeded
 persist.gammaos.nano.apps.showall
 persist.gammaos.nano.background_pkgs
@@ -343,6 +344,7 @@ persist.gammaos.nano.screencal.top.saturation
 persist.gammaos.nano.search_engine
 persist.gammaos.nano.setup_done
 persist.gammaos.nano.setup_prev_perf
+persist.gammaos.nano.setup_provision
 persist.gammaos.nano.swap_settle_ms
 persist.gammaos.nano.system_name
 persist.gammaos.nano.touch_input
@@ -562,6 +564,7 @@ ro.gammaos.device
 ro.gammaos.kernel.version
 ro.gammaos.nano.no_slide
 ro.gammaos.variant
+ro.hardware
 ro.input_flinger.primary_touch_orientation
 ro.lineage.build.version
 ro.lineage.releasetype
@@ -603,6 +606,7 @@ sys.gammaos.gamepad.fg_prev_gone
 sys.gammaos.gamepad.mouse_active
 sys.gammaos.gamepad.session
 sys.gammaos.gamepad.slots_gen
+sys.gammaos.multidisplay.split_brightness.d1.override
 sys.gammaos.nano.activities_generation
 sys.gammaos.nano.adb_usb_pause
 sys.gammaos.nano.app_action
@@ -708,7 +712,6 @@ sys.gammaos.nano.pending_exit
 sys.gammaos.nano.prswap
 sys.gammaos.nano.pspclock.appsrc
 sys.gammaos.nano.pspclock_summon
-sys.gammaos.nano.qr_send_esc
 sys.gammaos.nano.qs_summon
 sys.gammaos.nano.rescue_active
 sys.gammaos.nano.restart
@@ -722,7 +725,6 @@ sys.gammaos.nano.scrape_run
 sys.gammaos.nano.screen_swap
 sys.gammaos.nano.screenoff
 sys.gammaos.nano.setup_active
-sys.gammaos.nano.setup_step_jump
 sys.gammaos.nano.shot
 sys.gammaos.nano.shot2
 sys.gammaos.nano.show_overlay
@@ -739,6 +741,8 @@ sys.gammaos.nano.win_drawn_pkg
 sys.gammaos.nano.xmb_color_phase
 sys.gammaos.nano.xmb_return_game
 sys.gammaos.nano.xmb_return_sys
+sys.gammaos.ota.prestage
+sys.gammaos.ota.staged
 sys.gammaos.power_hold
 sys.gammaos.prompt.ready
 sys.gammaos.prompt.reply
@@ -750,6 +754,7 @@ sys.gammaos.retroarch.healed
 sys.gammaos.rotate.state
 sys.gammaos.screenmap.active
 sys.gammaos.shader.custom.target_now
+sys.gammaos.shader.preset_files
 sys.gammaos.shader.status
 sys.gammaos.shutdown_started
 sys.gammaos.syncthing.restart

@@ -22,12 +22,16 @@ What it does:
   `sys.thimsy.game.drawn`, which it sets to the launch's definition at the hook's first `path` (the
   game's first frame; the overlay's `path none no-hook` is not one). Both are cleared at its exit
   (or at a park, after which they are the next launch's and a parked launch's end leaves them alone).
+  `sys.thimsy.game.ending` is `1` while a game that was asked to end is still there: the Quick Menu then
+  opens without holding it, and a CPU Quick Menu opened over it is ended, so that the game can save.
 - **Supervises the game** through the pidfd the session sends with `spawned`, and its cgroup
   (`/sys/fs/cgroup/thimsy/launch-<n>/game`, found as the sibling of the stage's own cgroup):
   `cgroup.events` is watched with inotify, `cgroup.freeze` and `cgroup.kill` are written. When the
   game's main process ends, `cgroup.kill` sweeps up its helpers (gptokeyb, scripts, anything that
-  called `setsid`). When the cgroup is empty, the overlay and `thimsy-rescue` get SIGTERM (SIGKILL
-  after 1 s) and the stage exits 0.
+  called `setsid`). A game counts as ended by an empty cgroup only once it has been in it: the
+  session moves the game in before it sends `spawned`, but where that write failed the child joins by
+  itself, after its jail is set up. When the cgroup is empty, the overlay and `thimsy-rescue` get
+  SIGTERM (SIGKILL after 1 s) and the stage exits 0.
 - **Lets the overlay leave the card first** (CU-FIRST-BOOT-3). With `LIBGL_ALWAYS_SOFTWARE=1` in its
   environment (the software GPU pack, QEMU) the overlay's EGL opens the card itself. The game is then
   asked for only at the overlay's `card-free`, when the overlay is given up, or after 20 s.
@@ -72,22 +76,23 @@ What it does:
   `sys.gammaos.nano.rescue_active=0` first, since a key left at 1 keeps the overlay from raising.
   While the rescue says its menu is up (`rescue-active 1`, sent with the key), the overlay's restart
   waits, so a crash under a wedged GPU does not use up the overlay's five; at `rescue-active 0` it
-  goes on. A rescue that exits with its menu up has the stage write the key back to 0. The stage
-  is the rescue's init, so it keeps the service state the overlay reads before it leaves a raise to
-  the CPU menu, Android init's `init.svc.nano-rescue`: `stopped` at its own start and at the
-  rescue's exit, `running` from the fork (as thimsy-session keeps the scraper's, W37-docs-1). The
+  goes on. At the rescue's exit the stage writes the key back to 0. What a child sent before it died
+  is always taken before its exit. The stage is the rescue's init, so it keeps the service state the
+  overlay reads before it leaves a raise to the CPU menu, Android init's `init.svc.nano-rescue`: `stopped` at its own start and at the
+  rescue's exit (or at a park, after which the key is the next launch's), `running` from the fork (as
+  thimsy-session keeps the scraper's, W37-docs-1). The
   rescue holds the game with a reason of its own (`pause rescue`): an exit or reset of the overlay
   drops only `menu` and `clock`, so the game stays held under the CPU menu, and an exit of the
   rescue drops `rescue`, so no game stays held with no menu to resume it from. The launch's
   end stops both children (SIGTERM, SIGKILL after 1 s) and the stage exits once both have gone.
 - **Watches the heartbeat.** While the menu is shown the overlay sends `heartbeat` every 500 ms
   and `heartbeat off` when it hides. 2 s without one (on `CLOCK_MONOTONIC`; never while the
-  session's sleep holds the game; restarted from zero by `thaw sleep`) drops the overlay's reasons,
+  session's sleep holds the game; restarted from zero by `thaw sleep`; held while a park is awaited) drops the overlay's reasons,
   kills the overlay and starts it again at once. padd's 10 s emergency, `overlay-reset`, does the
-  same. The game keeps running.
+  same, and also starts an overlay that waits after a crash or was given up. The game keeps running.
 - **The HDMI unplug.** For a launch on an external output (HDMI, DP, ...), the stage reads the
   connector's sysfs `status` at each drm uevent; 2 s without it connected runs `close`. A launch on
-  the panel opens no uevent socket.
+  the panel opens no uevent socket, and a parked game is not watched (below).
 - **The hook's miss.** `path none <why>` (the overlay passes on the hook's path) logs the record
   `persist.thimsy.overlay.miss.<key>` would hold (`src/core/MissRecord.h`); STAGE-2 writes it.
 - **Dual Screen's second screen** (DUAL-1; `docs/linux/DECISIONS.md` CU-DUAL-3). With `--lease-fd N`
@@ -99,9 +104,9 @@ What it does:
 
 ## stage.sock
 
-`/run/thimsy/stage.sock` (`--sock`, `$THIMSY_STAGE_SOCK`), `SOCK_SEQPACKET`, mode 0660; peers must be
-root or the stage's own uid. When the session passes an already bound listening socket
-(`--sock-fd N`), the stage serves that instead. One verb per packet; each gets one answer packet
+`/run/thimsy/stage.sock` (`--sock`, `$THIMSY_STAGE_SOCK`), `SOCK_SEQPACKET`, mode 0666; peers must be
+root, the stage's own uid, or a launched game or app, which may send `lease` and its two reports only.
+When the session passes an already bound listening socket (`--sock-fd N`), the stage serves that instead. One verb per packet; each gets one answer packet
 (`ok`, `error <why>`, or the `status` line), sent without waiting, so a client that sends and closes
 (as `nanoplat::GamePause` does) loses nothing.
 
@@ -116,11 +121,13 @@ root or the stage's own uid. When the session passes an already bound listening 
 | `card-free` | the overlay, with a software GPU driver | the game that waited for it is started |
 | `heartbeat`, `heartbeat off` | the overlay | the watchdog |
 | `overlay-reset` | padd (the 10 s hold), `thimsy-rescue` | as the watchdog firing |
-| `rescue-active <0\|1>` | `thimsy-rescue` | the CPU Quick Menu is up (1): the overlay's restart waits; down (0) |
+| `rescue-active <0\|1>` | `thimsy-rescue` | the CPU Quick Menu is up (1; `error no rescue` when none runs): the overlay's restart waits; down (0) |
 | `path <a\|b\|c\|d\|none> [why]` | the overlay | the hook's path, for `status` and the miss record |
 | `status` | anyone allowed | `status state=... game=... reasons=... ra=... toggled=... ladder=... close_ms=<the ladder's length> overlay=... [rescue=... rescue-active=1] path=... heartbeat=... [parked=1\|pending]` |
 | `park` | the overlay (`GamePause::park`, Keep Running) | reason `park`; the answer waits for `frozen 1`: `ok`, or `error frozen` after 500 ms; `error no game`, `error no cgroup`, `error already parked` |
-| `lease` | the kept game's plane hook, after a resume | `lease` with the game's new display lease (`SCM_RIGHTS`), or `error no lease` |
+| `lease` | the kept game's plane hook, after a resume | `lease`, or `lease <rotation>` of the screen the `unpark` named, with the game's new display lease (`SCM_RIGHTS`); or `error no lease` |
+| `lease shown` | the hook | the game's picture is on that lease's screen: a move to another screen is over |
+| `lease refused` | the hook | it is another screen and the game cannot be shown there: the ladder, then status 4 |
 
 ## The launch channel
 
@@ -130,7 +137,7 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | Direction | Packet | Meaning |
 |---|---|---|
 | stage to session | `hello 1` | the protocol's version, first |
-| stage to session | `spawn [stdin] [stdout] stderr` + one fd per name | fork the game. `stdin`: the read end of RetroArch's command pipe; `stdout`: the write end of its reply pipe (RetroArch answers stdin commands on stdout); `stderr`: the write end of the log pipe (copied to `/run/thimsy/log/nano/game.log`). Without `stdin` the game's stdin is `/dev/null`; without `stdout` its stdout is the `stderr` fd |
+| stage to session | `spawn [stdin] [stdout] stderr` + one fd per name | fork the game. `stdin`: the read end of RetroArch's command pipe; `stdout`: the write end of its reply pipe (RetroArch answers stdin commands on stdout); `stderr`: the write end of the log pipe (copied to `/run/thimsy/log/nano/game.log`, which at 1 MiB becomes `game.log.1`: `/run` is RAM). Without `stdin` the game's stdin is `/dev/null`; without `stdout` its stdout is the `stderr` fd |
 | session to stage | `spawned <pid>` + the game's pidfd | the game runs (no fd: the stage opens a pidfd itself) |
 | session to stage | `spawn-failed <why>` | the stage exits 1 |
 | session to stage | `exited <pid> code <n>` or `exited <pid> signal <n>` | the game's wait status (the pidfd usually told the stage first) |
@@ -138,7 +145,7 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | session to stage | `close`, `close now` | the session closes the game (power, STAGE-2); a parked game is thawed first (`close`) |
 | session to stage | `close save` | `close` at a power off with Quick Resume on: RetroArch writes its auto state at this quit. A close already under way still gets the request; for any other program it is `close`. Refused on stage.sock |
 | stage to session | `parked` | Keep Running: the game is frozen behind the home, the overlay and the rescue stopped |
-| session to stage | `unpark` + the game's new display lease (or no fd) | a parked launch comes back: stage.sock served again, reason `park` removed, both children started; answered `unparked`, or `unpark-failed <why>` |
+| session to stage | `unpark [<output>\|- <rotation>]` + the game's new display lease (or no fd) | a parked launch comes back: stage.sock served again, reason `park` removed, both children started; answered `unparked`, or `unpark-failed <why>`. The output is the screen it comes back on (an external connector, `-` for the built-in screen), left out for the one it was on |
 | stage to session | `between` | the old game is gone, the overlay kept (a switch); 20 s timer |
 | session to stage | `next` | start the new game `launch.json` names (Between only) |
 | stage to session | `next-failed <why>` | `next` refused: `not-between` (the game still runs or ends: nothing of it is touched, launch.json is not read), `launch.json`, `display`; a refusal in Between leaves the stage Between |
@@ -151,7 +158,8 @@ its pidfd and cgroup.
 
 `/run/thimsy/launch.json` (`--launch`), which Nano's launcher writes (LAUNCH-NANO): the stage reads
 `definition`, `kind`, `argv`, `rom`, `display`, `close` (`retroarch` or `sigterm`),
-`close_grace_ms` (0 to 60000, default 3000), `output` and `first_frame_timeout_s`; other fields are ignored. Without it the launch is `--def` alone.
+`close_grace_ms` (0 to 60000, default 3000), `close_clean` (true: `close now` asks the program to end
+first, CU-CLOSE58-1) and `output`; other fields are ignored. Without it the launch is `--def` alone.
 RetroArch (QUIT and the pause commands on stdin) is `close: retroarch`, else kind `retroarch`, else
 an `argv[0]` named `retroarch`.
 
@@ -170,13 +178,25 @@ an `argv[0]` named `retroarch`.
   `-DTHIMSY_BUILD_TESTS=ON`.
 
 
+## Coming back on another screen (Keep Running and the TV)
+
+A parked game is on no screen, so an unplug does nothing to it: its park drops the unplug watch, and a
+countdown that had begun with it. Its `unpark` names the screen it comes back on and sets the watch by
+that: off on the built-in screen, on for a TV, whose state is read at once (gone already: the 2 s run).
+When that screen is not the one the game was on, the launch is moving until the plane hook says `lease
+shown`. `lease refused`, 10 s of the game running with no word (held under a menu it draws nothing, and
+that time does not count), or the game ending by itself first, ends the launch by the ladder, so the
+game saves, with exit status **4**: the session starts the home with its notice. A park during the move
+stops the count, and the next `unpark` starts it again.
+
 ## Between games (parity item 4)
 
 `close keep` runs the save ladder and, when the game is gone, enters `Between` instead of
 finishing: holds dropped, `sys.thimsy.game.drawn`/`.start_ms` and
 `sys.thimsy.overlay.path`/`.layout` cleared, overlay and rescue kept, `between` sent on the launch
 channel, 20 s timer. In Between, an overlay exit (no respawn), `close`, `close now` or the timer
-ends the launch with exit status **4**. `next` re-reads `launch.json`, takes definition, kind,
+ends the launch with exit status **4**; so does an overlay that exits while `close keep` is still
+closing the old game, as soon as that game is gone. `next` re-reads `launch.json`, takes definition, kind,
 output and rotation, refuses only a different `display` (`next-failed display`), resets the ladder,
 run state, unplug watch and drawn state, writes `start_ms`, and sends `spawn` with new pipes. A
 `next` outside Between is answered `next-failed not-between` before the shell reads `launch.json` or

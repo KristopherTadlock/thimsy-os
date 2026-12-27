@@ -18,6 +18,7 @@
  * back, so a zero would send it down a failure path or leave its variables unset. An EGL display,
  * configs, pbuffer surfaces and contexts exist and can be made current; object names count up;
  * shaders compile and programs link; framebuffers are complete; glReadPixels returns zeros;
+ * glTexImage2D and glTexSubImage2D read the picture they are given;
  * glGetError returns 0 and eglGetError EGL_SUCCESS; the glGet* queries write plausible limits.
  * Everything else is a generic stub that gen.py writes from the link's undefined symbols.
  *
@@ -477,15 +478,49 @@ static size_t bytesOf(GLenum type) {
     }
 }
 
+static size_t pixelOf(GLenum format, GLenum type) {
+    /* Packed types hold a whole pixel in one value. */
+    if (type == 0x8033 || type == 0x8034 || type == 0x8363) return 2; /* 4444, 5551, 565 */
+    return componentsOf(format) * bytesOf(type);
+}
+
+/* The bytes from one row to the next. */
+static size_t strideOf(size_t row, GLint alignment) {
+    const size_t align = alignment > 0 ? (size_t)alignment : 1;
+    return (row + align - 1) / align * align;
+}
+
 void glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void* pixels) {
     UNUSED(x), UNUSED(y);
     if (!pixels || w <= 0 || h <= 0) return;
-    size_t pixel = componentsOf(format) * bytesOf(type);
-    /* Packed types hold a whole pixel in one value. */
-    if (type == 0x8033 || type == 0x8034 || type == 0x8363) pixel = 2; /* 4444, 5551, 565 */
-    const size_t align = tPackAlignment > 0 ? (size_t)tPackAlignment : 1;
-    const size_t row = ((size_t)w * pixel + align - 1) / align * align;
-    memset(pixels, 0, row * (size_t)(h - 1) + (size_t)w * pixel);
+    const size_t row = (size_t)w * pixelOf(format, type);
+    memset(pixels, 0, strideOf(row, tPackAlignment) * (size_t)(h - 1) + row);
+}
+
+/* A driver reads the whole picture, and one shorter than its size says can crash it. So the stub reads
+ * it too, for AddressSanitizer to report: the last byte of each row, and one in 16 before it (the
+ * least AddressSanitizer guards after a block). */
+static void readPicture(GLsizei w, GLsizei h, GLenum format, GLenum type, const void* pixels) {
+    if (!pixels || w <= 0 || h <= 0) return;
+    const size_t row = (size_t)w * pixelOf(format, type);
+    const size_t stride = strideOf(row, tUnpackAlignment);
+    const volatile unsigned char* p = (const volatile unsigned char*)pixels;
+    for (size_t y = 0; y < (size_t)h; y++) {
+        for (size_t i = 0; i < row; i += 16) (void)p[y * stride + i];
+        (void)p[y * stride + row - 1];
+    }
+}
+
+void glTexImage2D(GLenum target, GLint level, GLint internalFormat, GLsizei w, GLsizei h, GLint border,
+                  GLenum format, GLenum type, const void* pixels) {
+    UNUSED(target), UNUSED(level), UNUSED(internalFormat), UNUSED(border);
+    readPicture(w, h, format, type, pixels);
+}
+
+void glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format,
+                     GLenum type, const void* pixels) {
+    UNUSED(target), UNUSED(level), UNUSED(x), UNUSED(y);
+    readPicture(w, h, format, type, pixels);
 }
 
 static void drew(void) { __atomic_add_fetch(&sDraws, 1, __ATOMIC_RELAXED); }

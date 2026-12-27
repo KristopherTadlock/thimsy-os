@@ -18,6 +18,7 @@
 #pragma once
 
 #include <dirent.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -58,7 +59,11 @@ class ScratchDir {
         std::string tmpl = std::string(t && *t ? t : "/tmp") + "/nanocompat-test-XXXXXX";
         std::vector<char> buf(tmpl.begin(), tmpl.end());
         buf.push_back('\0');
-        if (mkdtemp(buf.data())) path_ = buf.data();
+        if (!mkdtemp(buf.data())) {  // an empty path would put the test's files at the root
+            perror(tmpl.c_str());
+            abort();
+        }
+        path_ = buf.data();
     }
     ~ScratchDir() {
         if (!path_.empty()) removeTree(path_);
@@ -101,6 +106,14 @@ inline std::string readFile(const std::string& path) {
         fclose(f);
     }
     return out;
+}
+
+// A fixture that this host's FFmpeg has no encoder or muxer for. The test skips itself; with
+// THIMSY_NEED_FFMPEG=1 (as on GitHub, where they are installed) it fails instead.
+inline void cannotEncode(const std::string& path) {
+    const char* need = getenv("THIMSY_NEED_FFMPEG");
+    if (need && strcmp(need, "1") == 0)
+        ADD_FAILURE() << "THIMSY_NEED_FFMPEG=1, and this FFmpeg has no encoder or muxer for " << path;
 }
 
 // Polls cond every millisecond for up to timeoutMs.

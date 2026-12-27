@@ -30,7 +30,7 @@ OA-16 (DECISIONS.md) puts two features into the Linux alpha: archive browsing in
 - **Behaviour Linux must keep** (NanoArchive.h:1-11): archives are treated as untrusted input.
   - Entries with absolute names or `..` are skipped, and so are links.
   - Files are created with `O_CREAT|O_EXCL|O_NOFOLLOW` through directories opened without following links, and never written past their declared size.
-  - A 7z solid block over `k7zBlockCap` = **512 MiB** is refused before anything is written (NanoArchive.h:48). The decoder's total memory is capped at that plus 64 MiB (NanoArchive.cpp:292).
+  - (Since 2026-12-23 the limit follows the free memory: `NanoArchiveMem.h`; a comic book manual's page keeps its 128 MiB from 256 MiB free.) A 7z solid block over `k7zBlockCap` = **512 MiB** is refused before anything is written (NanoArchive.h:48). The decoder's total memory is capped at that plus 64 MiB (NanoArchive.cpp:292).
 - **Formats it does not support:**
   - RAR is refused by extension (`makeSource`, :508; the explorer checks again at NanoMenuFileExplorer.cpp:348, message "RAR archives aren't supported.").
   - Zips whose names are not UTF-8 get `Err::NameEncoding` (NanoArchive.h:29).

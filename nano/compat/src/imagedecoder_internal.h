@@ -31,17 +31,18 @@ const char* mimeType(Format f);
 // The format from the first bytes; Unknown when none matches.
 Format sniff(const uint8_t* data, size_t size);
 
-// Whether this build has the library for the format (decided by __has_include when it was built).
+// Whether this build has the library for the format (decided by __has_include when it was built);
+// BMP needs none.
 bool libraryAvailable(Format f);
 
 struct Header {
     Format format = Format::Unknown;
-    int width = 0;   // as displayed: after a JPEG's EXIF orientation, a HEIF or AVIF clap and irot
+    int width = 0;   // as displayed: after a JPEG's or WebP's EXIF orientation, a HEIF or AVIF clap and irot
     int height = 0;
     bool hasAlpha = false;
     bool animated = false;
-    // The EXIF orientation (1 to 8): a JPEG's own, or the one a HEIF or AVIF image's irot and imir
-    // properties make (heifOrientation); 1 for the other formats.
+    // The EXIF orientation (1 to 8): a JPEG's or a still WebP's own, or the one a HEIF or AVIF image's
+    // irot and imir properties make (heifOrientation); 1 for the other formats.
     int orientation = 1;
     // HEIF and AVIF only: the primary image's stored size (its ispe) and the clean aperture (clap)
     // in it; cropWidth is 0 without one. The decoded picture is cropped, then oriented.
@@ -65,6 +66,10 @@ HeaderResult readHeader(const uint8_t* data, size_t size, Header* out);
 // anti-clockwise (angle 0 to 3) and an imir about axis 0 (top and bottom exchanged) or 1 (left and
 // right exchanged), or no mirror (mirrorAxis -1), in that order unless mirrorFirst.
 int heifOrientation(int angle, int mirrorAxis, bool mirrorFirst);
+
+// By how much (8, 4, 2 or 1) a w x h picture can be shrunk while it is decoded and still be at least
+// wantW x wantH, for the resampler to finish from there. The shrunk sides are rounded down.
+int decodeShrink(int w, int h, int wantW, int wantH);
 
 // Resamples RGBA8 (straight alpha) src (sw x sh, sstride bytes per row) to dst (dw x dh), area
 // averaging when shrinking and bilinear when growing, filtered in premultiplied space when

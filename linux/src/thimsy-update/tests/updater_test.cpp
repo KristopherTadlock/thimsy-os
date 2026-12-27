@@ -6,7 +6,8 @@
 // /run, /sys and /proc files the updater reads under a fake root. Covers the checksums, the record
 // (with the check word boot.cmd computes), the GPT's two copies, the manifest's refusals, apply,
 // U-Boot unchanged or new, commit on a trial boot, settle after three failed boots, and A/B
-// alternation over two updates.
+// alternation over two updates. Two tests hold it to the programs it shares a format with: the boot
+// script (fixtures/trial.txt) and tools/mkupdate.py, which it runs.
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -15,6 +16,8 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -79,6 +82,12 @@ void writeText(const std::string& path, const std::string& text) {
     fclose(f);
 }
 
+// linux/src/thimsy-update (THIMSY_UPDATE_SRC, set by the Makefile and CTest).
+std::string sourceDir() {
+    const char* d = getenv("THIMSY_UPDATE_SRC");
+    return d && *d ? d : ".";
+}
+
 std::vector<uint8_t> pattern(size_t len, uint8_t seed) {
     std::vector<uint8_t> v(len);
     uint32_t x = 0x9e3779b9u * (seed + 1);
@@ -97,6 +106,12 @@ GptEntry entry(const char* name, const char* type, uint64_t firstMiB, uint64_t m
     e.firstLba = lba(firstMiB);
     e.lastLba = lba(firstMiB + mib) - 1;
     return e;
+}
+
+// Everything the table says about an entry.
+std::string entryText(const GptEntry& e) {
+    return e.name + " " + guidToText(e.type) + " " + guidToText(e.unique) + " " + std::to_string(e.firstLba) + "-" +
+           std::to_string(e.lastLba) + " " + std::to_string(e.attributes);
 }
 
 // A ustar archive of (name, bytes) members, as tools/mkupdate.py writes one.
@@ -241,7 +256,31 @@ class UpdaterTest : public testing::Test {
         return r;
     }
 
-    // What boot.cmd does on each boot of a trial: take a try, or mark it failed when none is left.
+    std::string sectorHex(uint64_t sector) {
+        Disk d;
+        std::string err;
+        EXPECT_TRUE(d.open(disk_, false, &err)) << err;
+        std::vector<uint8_t> sec(kSs);
+        EXPECT_TRUE(d.read(sector * kSs, sec.data(), sec.size(), &err)) << err;
+        std::string out;
+        for (uint8_t b : sec) {
+            out.push_back("0123456789abcdef"[b >> 4]);
+            out.push_back("0123456789abcdef"[b & 15]);
+        }
+        return out;
+    }
+
+    // Damages the table's first copy, as a write that a power cut tore.
+    void tearPrimaryTable() {
+        Disk d;
+        std::string err;
+        ASSERT_TRUE(d.open(disk_, true, &err)) << err;
+        const uint8_t junk[4] = {1, 2, 3, 4};
+        ASSERT_TRUE(d.write(kSs + 20, junk, sizeof junk, &err)) << err;
+    }
+
+    // What boot.cmd does on each boot of a trial: take a try, or mark it failed when none is left
+    // (TheTrialIsTheOneTheBootScriptReads holds it to the script's own results).
     bool ubootBoot() {
         Disk d;
         std::string err;
@@ -258,6 +297,17 @@ class UpdaterTest : public testing::Test {
         const std::vector<uint8_t> out = r.encode();
         EXPECT_TRUE(d.write(kRecordOffset, out.data(), out.size(), &err));
         return r.state == RecordState::Trial;
+    }
+
+    // What D60firstboot's "sfdisk --part-type" does to an entry, while an update is at work.
+    void retype(size_t number, const char* type) {
+        Disk d;
+        std::string err;
+        ASSERT_TRUE(d.open(disk_, true, &err)) << err;
+        Gpt g;
+        ASSERT_TRUE(g.load(d, &err)) << err;
+        ASSERT_TRUE(guidFromText(type, &g.entry(number).type));
+        ASSERT_TRUE(g.save(d, &err)) << err;
     }
 
     std::string sha(uint64_t offset, size_t len) {
@@ -344,12 +394,7 @@ TEST_F(UpdaterTest, GptKeepsTwoCopiesAndFallsBackToTheBackup) {
     EXPECT_EQ(lba(10), g.entry(2).firstLba);
     EXPECT_EQ(kTypeRoot, guidToText(g.entry(3).type));
     // Damage the primary header: the backup still has the table.
-    Disk d;
-    std::string err;
-    ASSERT_TRUE(d.open(disk_, true, &err));
-    const uint8_t junk[4] = {1, 2, 3, 4};
-    ASSERT_TRUE(d.write(kSs + 20, junk, sizeof junk, &err));
-    d.close();
+    tearPrimaryTable();
     Gpt b = table();
     EXPECT_TRUE(b.fromBackup());
     EXPECT_EQ(lba(12), b.entry(3).firstLba);
@@ -394,6 +439,10 @@ TEST_F(UpdaterTest, ApplyWritesTheSpareHalvesAndStartsATrial) {
     EXPECT_EQ(lba(14), g.entry(kRootNextEntry).firstLba);
     EXPECT_EQ(lba(16) - 1, g.entry(kRootNextEntry).lastLba);
     EXPECT_EQ(kTypeRoot, guidToText(g.entry(kRootNextEntry).type));
+    // The trial boot finds its root by this GUID: never one that names the running root.
+    EXPECT_FALSE(guidIsZero(g.entry(kRootNextEntry).unique));
+    EXPECT_NE(guidToText(g.entry(3).unique), guidToText(g.entry(kRootNextEntry).unique));
+    EXPECT_NE(guidToText(g.entry(kBootNextEntry).unique), guidToText(g.entry(kRootNextEntry).unique));
     const Record r = record();
     EXPECT_EQ(RecordState::Trial, r.state);
     EXPECT_EQ(kTrialBoots, r.tries);
@@ -465,6 +514,94 @@ TEST_F(UpdaterTest, CommitOnTheTrialBootMakesItTheCardsSystem) {
     EXPECT_EQ("0.2.0", record().version);
     // Committing again does nothing.
     EXPECT_EQ("none", commit(opt_).reason);
+    // Both copies of the table name the new system: the next update writes over the old one.
+    tearPrimaryTable();
+    g = table();
+    EXPECT_TRUE(g.fromBackup());
+    EXPECT_EQ(lba(14), g.entry(3).firstLba);
+}
+
+TEST_F(UpdaterTest, TheTrialIsTheOneTheBootScriptReads) {
+    // fixtures/trial.txt; linux/tests/test_update_trial.py runs the real boot.cmd on the same lines.
+    std::ifstream in(sourceDir() + "/tests/fixtures/trial.txt");
+    ASSERT_TRUE(in.good()) << sourceDir();
+    const Images im = newImages(47, false);
+    ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(im, false, manifest(im, false))).ok);
+    uint64_t sector = 0;
+    int entries = 0, args = 0, records = 0;
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream words(line);
+        std::string word;
+        words >> word;
+        if (word == "sector") {
+            words >> sector;
+        } else if (word == "entry") {
+            size_t number = 0;
+            std::string name;
+            words >> number >> name;
+            ASSERT_TRUE(number > 0) << line;
+            EXPECT_EQ(name, table().entry(number).name);
+            entries++;
+        } else if (word == "arg") {
+            words >> word;
+            EXPECT_TRUE(bootedTrial("quiet " + word + " panic=5"));
+            args++;
+        } else if (word == "record") {
+            unsigned state = 0, tries = 0;
+            std::string hex;
+            words >> state >> tries >> hex;
+            hex.resize(2 * kSs, '0');
+            if (records > 0) ubootBoot();
+            EXPECT_EQ(hex, sectorHex(sector)) << line;
+            EXPECT_EQ(state, (unsigned)record().state);
+            EXPECT_EQ(tries, record().tries);
+            records++;
+        }
+    }
+    EXPECT_EQ(2, entries);
+    EXPECT_EQ(1, args);
+    EXPECT_EQ(5, records);
+}
+
+TEST_F(UpdaterTest, AFileThatMkupdateWroteInstalls) {
+    // The release's update file is mkupdate.py's; the other tests read archives of their own making.
+    Images im = newImages(48, false);
+    // Sizes that do not end on the archive's 512-byte blocks.
+    im.uboot.push_back(1);
+    im.boot.push_back(2);
+    im.root.push_back(3);
+    const std::string images = root_ + "/images";
+    writeText(images + "/uboot", std::string(im.uboot.begin(), im.uboot.end()));
+    writeText(images + "/boot", std::string(im.boot.begin(), im.boot.end()));
+    writeText(images + "/root", std::string(im.root.begin(), im.root.end()));
+    const std::string file = root_ + "/storage/THIMSY/thimsy-linux-0.2.0-anbernic-rg-arc-d.update.tar";
+    mkdirs(root_ + "/storage/THIMSY");
+    const char* python = getenv("THIMSY_PYTHON");
+    const std::string cmd = std::string(python && *python ? python : "python3") + " -B '" + sourceDir() +
+                            "/tools/mkupdate.py' --device anbernic-rg-arc-d --family rk3566 --version 0.2.0" +
+                            " --release 'test 49' --commit abcdef1 --uboot '" + images + "/uboot' --boot '" + images +
+                            "/boot' --root '" + images + "/root' -o '" + file + "'";
+    ASSERT_EQ(0, system(cmd.c_str())) << cmd;
+    Manifest m;
+    Outcome out = check(opt_, file, true, &m);
+    ASSERT_TRUE(out.ok) << out.reason << ": " << out.detail;
+    EXPECT_EQ("0.2.0", m.version);
+    EXPECT_EQ("test 49", m.release);
+    EXPECT_EQ("abcdef1", m.commit);
+    out = thimsy::update::apply(opt_, file);
+    ASSERT_TRUE(out.ok) << out.reason << ": " << out.detail;
+    EXPECT_EQ(sha256Hex(im.uboot.data(), im.uboot.size()), sha(9 * kMiB, im.uboot.size()));
+    EXPECT_EQ(sha256Hex(im.boot.data(), im.boot.size()), sha(11 * kMiB, im.boot.size()));
+    EXPECT_EQ(sha256Hex(im.root.data(), im.root.size()), sha(14 * kMiB, im.root.size()));
+    // One byte of the root changed: "thimsy-update check" says so.
+    ASSERT_TRUE(m.image("root") != nullptr);
+    std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
+    f.seekp((std::streamoff)(m.image("root")->offset + 10));
+    f.put((char)(im.root[10] ^ 0xff));
+    f.close();
+    ASSERT_TRUE(f.good());
+    EXPECT_EQ("damaged", check(opt_, file, true).reason);
 }
 
 TEST_F(UpdaterTest, APowerCutAfterTheUbootCopyCommitsOnTheNextTrialBoot) {
@@ -535,6 +672,19 @@ TEST_F(UpdaterTest, ThreeFailedBootsRollBack) {
     EXPECT_EQ("none", settle(opt_).reason);
 }
 
+TEST_F(UpdaterTest, ATrialThatWasNeverBootedIsRolledBack) {
+    // U-Boot does not try an update whose count it cannot write back: it boots the card's system.
+    const Images im = newImages(55, false);
+    ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(im, false, manifest(im, false))).ok);
+    setBootId("45444444-2222-3333-4444-555555555555");
+    Outcome out = settle(opt_);
+    ASSERT_TRUE(out.ok) << out.detail;
+    EXPECT_EQ("rolled-back", out.reason);
+    EXPECT_EQ("0.2.0", out.version);
+    EXPECT_FALSE(table().entry(kRootNextEntry).used());
+    EXPECT_EQ(RecordState::None, record().state);
+}
+
 TEST_F(UpdaterTest, TwoUpdatesAlternateTheHalves) {
     const Images first = newImages(60, false);
     ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(first, false, manifest(first, false))).ok);
@@ -573,4 +723,133 @@ TEST_F(UpdaterTest, AStaleRecordFromAnEarlierCardIsClearedQuietly) {
     EXPECT_TRUE(out.ok);
     EXPECT_EQ("none", out.reason);
     EXPECT_EQ(RecordState::None, record().state);
+}
+
+TEST_F(UpdaterTest, AGamesEntryFinishedWhileTheUpdateIsWrittenStaysFinished) {
+    // D60firstboot makes the games drive while the player already starts an update from a USB drive.
+    // Its entry is Linux reserved until it has its filesystem; one that is reserved again at a later
+    // boot is formatted, with whatever the player has put there.
+    retype(6, kTypeReserved);
+    const Images im = newImages(80, false);
+    bool finished = false;
+    opt_.progress = [&](const std::string& state, int) {
+        if (state != "verifying" || finished) return;
+        finished = true;
+        retype(6, kTypeBasic);
+    };
+    Outcome out = thimsy::update::apply(opt_, updateFile(im, true, manifest(im, true)));
+    ASSERT_TRUE(out.ok) << out.reason << ": " << out.detail;
+    ASSERT_TRUE(finished);
+    Gpt g = table();
+    EXPECT_EQ(kTypeBasic, guidToText(g.entry(6).type));
+    EXPECT_EQ(lba(14), g.entry(kRootNextEntry).firstLba);
+}
+
+TEST_F(UpdaterTest, AGamesEntryFinishedBeforeAWaitingUpdateIsDroppedStaysFinished) {
+    // The same with an earlier update still waiting: dropping it writes the table too.
+    retype(6, kTypeReserved);
+    const Images im = newImages(82, true);
+    const std::string file = updateFile(im, true, manifest(im, true));
+    ASSERT_TRUE(thimsy::update::apply(opt_, file).ok);
+    bool finished = false;
+    opt_.log = [&](const std::string& line) {
+        if (line.find("U-Boot is unchanged") == std::string::npos) return;
+        finished = true;
+        retype(6, kTypeBasic);
+    };
+    Outcome out = thimsy::update::apply(opt_, file);
+    ASSERT_TRUE(out.ok) << out.reason << ": " << out.detail;
+    ASSERT_TRUE(finished);
+    Gpt g = table();
+    EXPECT_EQ(kTypeBasic, guidToText(g.entry(6).type));
+    EXPECT_EQ(lba(14), g.entry(kRootNextEntry).firstLba);
+}
+
+TEST_F(UpdaterTest, AGamesEntryFinishedDuringTheCommitStaysFinished) {
+    // The same at the trial boot: D60firstboot and the commit both start at Nano's first frame.
+    retype(6, kTypeReserved);
+    const Images im = newImages(85, false);
+    ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(im, true, manifest(im, true))).ok);
+    setBootId("77777777-2222-3333-4444-555555555555");
+    ASSERT_TRUE(ubootBoot());
+    bootFrom(lba(14), true);
+    opt_.progress = [&](const std::string& state, int) {
+        if (state == "committing") retype(6, kTypeBasic);
+    };
+    EXPECT_EQ("installed", commit(opt_).reason);
+    Gpt g = table();
+    EXPECT_EQ(kTypeBasic, guidToText(g.entry(6).type));
+    EXPECT_EQ(lba(14), g.entry(3).firstLba);
+}
+
+TEST_F(UpdaterTest, AFileThatIsGoneCostsNoWaitingTrial) {
+    const Images im = newImages(90, true);
+    const std::string file = updateFile(im, true, manifest(im, true));
+    ASSERT_TRUE(thimsy::update::apply(opt_, file).ok);
+    // The drive is pulled after the file was checked: U-Boot is compared in between.
+    opt_.log = [&](const std::string& line) {
+        if (line.find("U-Boot is unchanged") != std::string::npos) unlink(file.c_str());
+    };
+    EXPECT_EQ("nofile", thimsy::update::apply(opt_, file).reason);
+    EXPECT_EQ(RecordState::Trial, record().state);
+    EXPECT_TRUE(table().entry(kRootNextEntry).used());
+}
+
+TEST_F(UpdaterTest, TwoProgramsNeverWriteTheCardAtOnce) {
+    // The session ended while an update was written; its successor settles, and the player asks again.
+    const Images im = newImages(95, false);
+    const std::string file = updateFile(im, true, manifest(im, true));
+    Options second = opt_;
+    second.progress = nullptr;
+    std::string applied, settled;
+    opt_.progress = [&](const std::string& state, int) {
+        if (state != "writing" || !applied.empty()) return;
+        applied = thimsy::update::apply(second, file).reason;
+        settled = settle(second).reason;
+    };
+    Outcome out = thimsy::update::apply(opt_, file);
+    EXPECT_EQ("busy", applied);
+    EXPECT_EQ("none", settled);
+    ASSERT_TRUE(out.ok) << out.reason << ": " << out.detail;
+    EXPECT_EQ(RecordState::Trial, record().state);
+}
+
+TEST_F(UpdaterTest, AGrownCardKeepsItsOtherPartitionsThroughTwoUpdates) {
+    // The image on a larger card: D60firstboot moved the backup table to the card's end and made the
+    // games entry over the rest. Two updates, each with a new U-Boot, write nothing behind root's halves.
+    const uint64_t mib = 32;
+    ASSERT_EQ(0, truncate(disk_.c_str(), (off_t)(mib * kMiB)));
+    const std::vector<uint8_t> theirs = pattern((mib - 1 - 16) * kMiB, 99);
+    {
+        const Gpt image = table();
+        Gpt grown;
+        Guid diskGuid{};
+        diskGuid[0] = 0x43;
+        grown.makeNew(mib * kMiB / kSs, kSs, diskGuid);
+        for (size_t n = 1; n <= 6; n++) grown.entry(n) = image.entry(n);
+        grown.entry(6).lastLba = lba(mib - 1) - 1;
+        Disk d;
+        std::string err;
+        ASSERT_TRUE(d.open(disk_, true, &err)) << err;
+        ASSERT_TRUE(grown.save(d, &err)) << err;
+        ASSERT_TRUE(d.write(16 * kMiB, theirs.data(), theirs.size(), &err)) << err;
+    }
+    const Gpt before = table();
+    const uint64_t rootAt[2] = {lba(14), lba(12)};
+    for (int i = 0; i < 2; i++) {
+        const Images im = newImages((uint8_t)(100 + 10 * i), false);
+        ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(im, true, manifest(im, true))).ok);
+        setBootId("8888888" + std::to_string(i) + "-2222-3333-4444-555555555555");
+        ASSERT_TRUE(ubootBoot());
+        bootFrom(rootAt[i], true);
+        ASSERT_EQ("installed", commit(opt_).reason);
+        setBootId("9999999" + std::to_string(i) + "-2222-3333-4444-555555555555");
+        bootFrom(rootAt[i], false);
+        EXPECT_EQ("none", settle(opt_).reason);
+        EXPECT_EQ(sha256Hex(im.uboot.data(), im.uboot.size()), sha(8 * kMiB, im.uboot.size()));
+        const Gpt after = table();
+        EXPECT_EQ(rootAt[i], after.entry(3).firstLba);
+        for (size_t n = 4; n <= 6; n++) EXPECT_EQ(entryText(before.entry(n)), entryText(after.entry(n)));
+    }
+    EXPECT_EQ(sha256Hex(theirs.data(), theirs.size()), sha(16 * kMiB, theirs.size()));
 }

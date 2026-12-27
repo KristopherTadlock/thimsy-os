@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/PadSpec.h"
 
+#include <glob.h>
 #include <linux/input.h>
 
 #include "gtest/gtest.h"
@@ -86,6 +87,22 @@ TEST(PadSpec, ArcSAndQemuAndTheGeneratedH700) {
     EXPECT_TRUE(h.sources[0].required);  // the schema's default
 }
 
+// Every device file a card is built from, a new one too. `thimsy-padd --check` and the schema both pass a
+// hotkey no button gives, a source nothing is mapped from (each start waits for it) and no hotkey at all,
+// as every draft in linux/generated is.
+TEST(PadSpec, EveryBoardFileHasAHotkeyAndNoWarning) {
+    const std::string root = padd_test::linuxDir() + "/";
+    glob_t found{};
+    ASSERT_EQ(glob((root + "board/*/devices/*.json").c_str(), 0, nullptr, &found), 0);
+    for (size_t i = 0; i < found.gl_pathc; ++i) {
+        const std::string rel = std::string(found.gl_pathv[i]).substr(root.size());
+        SCOPED_TRACE(rel);
+        const PadSpec s = load(rel);
+        EXPECT_TRUE(s.hotkey >= 0 || s.backFallback) << "no button opens the Quick Menu";
+    }
+    globfree(&found);
+}
+
 TEST(PadSpec, TargetKinds) {
     EXPECT_EQ(targetFor(BTN_SOUTH).kind, TargetKind::PadKey);
     EXPECT_EQ(targetFor(BTN_THUMBR).kind, TargetKind::PadKey);
@@ -153,6 +170,11 @@ TEST(PadSpec, Errors) {
                          "\"match\": {\"name\": \"a\"}}], \"buttons\": [], \"triggers\": ["
                          "{\"source\": \"s\", \"code\": \"ABS_Z\", \"to\": \"ABS_X\"}]")
                   .find("not allowed"),
+              std::string::npos);
+    // A trigger on a source of keys alone would be a trigger that never moves.
+    EXPECT_NE(parseError(k + ", \"buttons\": [], \"triggers\": ["
+                             "{\"source\": \"k\", \"code\": \"ABS_Z\", \"to\": \"ABS_Z\"}]")
+                  .find("no sticks role"),
               std::string::npos);
     EXPECT_NE(parseError(k + ", \"buttons\": [], \"hotkey\": {\"button\": \"KEY_NOPE\"}").find("hotkey"),
               std::string::npos);

@@ -34,12 +34,15 @@ namespace setupinstall {
 void reset() { nanohost::recordSys("setup reset"); }
 bool ready() { return true; }
 void start() { nanohost::recordSys("setup start"); }
-bool done() { return true; }
+Result result() { return Result::Done; }
 std::string logPath() {
     const char* p = getenv("NANO_HOST_SETUP_LOG");
     return p && *p ? p : "/run/thimsy/boot/setup.log";
 }
-void markProvisioned() { nanohost::recordSys("setup provisioned"); }
+bool markProvisioned() {
+    nanohost::recordSys("setup provisioned");
+    return true;
+}
 void markProvisionedEarly() { nanohost::recordSys("setup provisioned-early"); }
 
 }  // namespace setupinstall

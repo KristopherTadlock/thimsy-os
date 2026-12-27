@@ -221,3 +221,18 @@ TEST(RescueInput, ForgettingTheDeviceEndsAHoldAndADirectionItsReaderMissed) {
     EXPECT_TRUE(is(menuKey(d, 0, kEvKey, kFn, 0, 5300, 5300, true, opened), Key::Function));
     EXPECT_EQ(d.releasedPressMs(), 5200);
 }
+
+TEST(RescueInput, AHeldBackIsTheFunctionHoldWhereBackDoublesAsThatButton) {
+    // The RG Vita Pro, the GKD 350H Ultra and the Retroid Pocket Duo have no function button.
+    Decoder d([](int) { return false; }, [](int c) { return c == kKeyBack; }, true);
+    EXPECT_TRUE(is(d.feed(5, kEvKey, kKeyBack, 1, 1000), Key::B));
+    EXPECT_TRUE(d.functionHeld());
+    EXPECT_EQ(d.functionHeldMs(3000), 2000);
+    EXPECT_FALSE(d.feed(5, kEvKey, kKeyBack, 2, 3000).has_value());
+    EXPECT_FALSE(d.feed(5, kEvKey, kKeyBack, 0, 3100).has_value());   // the menu it opened stays
+    EXPECT_FALSE(d.functionHeld());
+    // Everywhere else Back is only Back.
+    Decoder own = decoder();
+    EXPECT_TRUE(is(own.feed(5, kEvKey, kKeyBack, 1, 1000), Key::B));
+    EXPECT_FALSE(own.functionHeld());
+}

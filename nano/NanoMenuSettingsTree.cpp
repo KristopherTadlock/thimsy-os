@@ -8,9 +8,8 @@
  * uses a parent-index stack; the render thread reads cached property
  * values that a background thread refreshes.
  *
- * All user-visible strings are in English. The string table approach
- * (id-based lookup) is designed so a future translation layer can
- * override labels by id without changing the tree structure.
+ * Labels are in English here and translated as they are drawn (trDyn);
+ * test/i18n_check.py checks that every language has them.
  */
 
 #define LOG_TAG "GammaOSNano"
@@ -40,6 +39,7 @@
 #include "NanoPlatform.h"   // the settings dispatcher's stores and the capabilities (W6-caps, W26-shaders)
 #include "NanoPadMerge.h"   // Merge Controllers: its two keys and the one reader (padmerge56 section 14)
 #include "NanoSettingRows.h"   // what a row stores and does (CU-W40-C8-1 to 3)
+#include "NanoStreamList.h"    // a playlist address too long for its property
 #include "platform/seams/FactoryReset.h"   // Factory Reset (CU-MENU-A-3)
 #include "platform/seams/Radios.h"         // Reset Wi-Fi & Bluetooth (CU-MENU-A-3), Airplane Mode (CU-W40-C8-2)
 
@@ -252,8 +252,9 @@ void NanoMenu::buildSettingsTree() {
              "15000:15 seconds,30000:30 seconds,60000:1 minute,"
              "120000:2 minutes,300000:5 minutes,600000:10 minutes,"
              "1800000:30 minutes,-1:Never");
-      b.toggle("dark_theme", "Dark Theme",
-               SettingSource::kSecure, "ui_night_mode", "2");
+      // A list, as the XMB row: Android's values are 1 (off) and 2 (on), not a toggle's 0 and 1.
+      b.list("dark_theme", "Dark Theme",
+             SettingSource::kSecure, "ui_night_mode", "1", "1:Off,2:On");
       // Screen Orientation is the single control for accelerometer_rotation (its
       // "Auto" value enables the sensor), so no separate Auto-Rotate toggle - two
       // controls on the same key desync (Auto-Rotate On silently overrides a fixed
@@ -513,7 +514,7 @@ void NanoMenu::buildSettingsTree() {
         b.toggle("dual_focus", "Dual Focus",
                  SettingSource::kProp, "persist.gammaos.multidisplay.dual_focus", "false");
         b.toggle("split_brightness", "Split Brightness",
-                 SettingSource::kProp, "persist.gammaos.multidisplay.split_brightness", "false");
+                 SettingSource::kProp, "persist.gammaos.multidisplay.split_brightness", "0");
       b.endCategory();
 
       // -- IME --
@@ -642,17 +643,17 @@ void NanoMenu::buildSettingsTree() {
         b.text("rgb_brightness", "LED Brightness",
                SettingSource::kProp, "persist.gammaos.rgb.led_brightness", "255");
         b.toggle("rgb_scale", "Scale with Display Brightness",
-                 SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "false");
+                 SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "1");
         b.toggle("rgb_fade", "Fade Enable",
-                 SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "true");
+                 SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "1");
         b.text("rgb_fade_fps", "Fade FPS",
                SettingSource::kProp, "persist.gammaos.rgb.fade.fps", "60");
         b.toggle("rgb_pre_fx", "Pre-FX Sampling",
-                 SettingSource::kProp, "persist.gammaos.rgb.sample.pre_fx", "true");
+                 SettingSource::kProp, "persist.gammaos.rgb.sample.pre_fx", "1");
         b.text("rgb_effect", "Effect Name",
                SettingSource::kProp, "persist.gammaos.rgb.effect", "");
         b.toggle("rgb_split", "Split LEDs",
-                 SettingSource::kProp, "persist.gammaos.rgb.split", "false");
+                 SettingSource::kProp, "persist.gammaos.rgb.split", "0");
         b.text("rgb_sat_boost", "Saturation Boost",
                SettingSource::kProp, "persist.gammaos.rgb.saturation_boost", "1.4");
       b.endCategory();
@@ -818,6 +819,10 @@ static bool settingsActionAvailable(const std::string& id) {
 static bool settingsHintAvailable(const std::string& id) {
     // Apps > "Manage apps from full Android Settings": only where that settings app exists.
     if (id == "apps_info") return nanoplat::get().has(nanoplat::Cap::SystemSettingsApp);
+    // Network & Internet > Wi-Fi: only where the device has Wi-Fi.
+    if (id == "wifi") return nanoplat::get().has(nanoplat::Cap::Wifi);
+    // Connected Devices > Bluetooth: only where the device has Bluetooth.
+    if (id == "bt") return nanoplat::get().has(nanoplat::Cap::Bluetooth);
     return true;
 }
 
@@ -848,13 +853,13 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
 
 void NanoMenu::openSettingsTree() {
     mMenuState = MENU_SETTINGS;
+    (void)mSettingsConfirm.cancel(nanoconfirm::Cancel::OverlayDismissed);   // a question left open means No
     mSettingsNavStack.clear();
     settingsExtPadsDrop();   // External Controllers' rows from a last visit
     mSettingsNavStack.push_back(-1);
     settingsTreeGetChildren(-1, mSettingsTreeVisible);
     mSettingsTreeSelected = 0;
     mSettingsTreeScrollTop = 0;
-    mSettingsValuesDirty = true;
     mDisplayDirty = true;
     startSettingsValueRefresh();
 }
@@ -869,7 +874,6 @@ void NanoMenu::settingsTreePushCategory(int nodeIdx) {
     settingsTreeGetChildren(nodeIdx, mSettingsTreeVisible);
     mSettingsTreeSelected = 0;
     mSettingsTreeScrollTop = 0;
-    mSettingsValuesDirty = true;
     mDisplayDirty = true;
     startSettingsValueRefresh();
 }
@@ -889,7 +893,6 @@ bool NanoMenu::settingsTreePop() {
     if (popped >= 0 && popped < (int)mSettingsBuiltNodes && mSettingsNodes[popped].id == kSettingsExtPadsId)
         settingsExtPadsDrop();
     mSettingsTreeScrollTop = 0;
-    mSettingsValuesDirty = true;
     mDisplayDirty = true;
     startSettingsValueRefresh();
     return true;
@@ -901,7 +904,8 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
         int idx = mSettingsNavStack[i];
         if (idx >= 0 && idx < (int)mSettingsNodes.size()) {
             if (!trail.empty()) trail += " > ";
-            trail += trDyn(mSettingsNodes[idx].label.c_str());
+            const SettingNode& n = mSettingsNodes[idx];
+            trail += n.type == SettingNodeType::kExtPad ? n.label.c_str() : trDyn(n.label.c_str());   // a controller's own name
         }
     }
     if (settingsExtPadsShown() == 2) trail += std::string(" > ") + trDyn("Player Number");   // the page under the controller's name
@@ -1174,13 +1178,23 @@ std::string readSettingValue(SettingSource src, const std::string& key,
             [src](const std::string& k) { return nanoplat::get().settings->read(platformSource(src), k, ""); },
             def);
     }
-    return nanoplat::get().settings->read(platformSource(src), key, def);
+    const std::string value = nanoplat::get().settings->read(platformSource(src), key, def);
+    // A playlist address too long for a property is in a file the value names (NanoStreamList.h).
+    const streamlist::AddressSetting* address =
+            src == SettingSource::kProp ? streamlist::addressSetting(key) : nullptr;
+    return address ? streamlist::addressOf(*address, value) : value;
 }
 
-void writeSettingValue(SettingSource src, const std::string& key,
+bool writeSettingValue(SettingSource src, const std::string& key,
                        const std::string& val) {
-    // A write the platform did not take (an unsupported setting) changes nothing more.
-    if (!nanoplat::get().settings->write(platformSource(src), key, val)) return;
+    if (const streamlist::AddressSetting* address =
+                src == SettingSource::kProp ? streamlist::addressSetting(key) : nullptr) {
+        nanoplat::Settings& store = *nanoplat::get().settings;
+        return streamlist::saveAddress(*address, store.read(platformSource(src), key, ""), val,
+                [&](const std::string& v) { return store.write(platformSource(src), key, v); });
+    }
+    // A write the platform did not take (an unsupported setting, a value too long) changes nothing more.
+    if (!nanoplat::get().settings->write(platformSource(src), key, val)) return false;
     // Controller Enable going on: the player-binding rules (Dolphin, Flycast, RetroArch's reservations, ARMSX2's
     // pins, ...) write nothing while it is Off, so the background run provisions them now instead of at the next
     // home start. This one function is where every Nano front-end (the PS3 screens, the Settings tree, Gamepad
@@ -1222,6 +1236,20 @@ void writeSettingValue(SettingSource src, const std::string& key,
         snprintf(cal, sizeof(cal), "%.4g,%d,%d,%d", gain, rot, sx, sy);
         property_set("persist.gammaos.nano.pspclock.tilt.cal", cal);
     }
+    return true;
+}
+
+bool NanoMenu::saveSetting(SettingSource source, const std::string& key, const std::string& val) {
+    if (writeSettingValue(source, key, val)) return true;
+    if (!settingSupported(source, key)) return true;   // nothing to keep here; its row is not shown
+    settingNotSaved(val, streamlist::textLimit(key));
+    return false;
+}
+
+void NanoMenu::settingNotSaved(const std::string& val, size_t limit) {
+    showXmbMessage(trDyn("Cannot Save"), trDyn(val.size() > limit
+                                                   ? "This is too long to be saved."
+                                                   : "The setting could not be saved."), 240);
 }
 
 std::string settingsListOptions(const SettingNode& n) {
@@ -1241,26 +1269,55 @@ bool ps3BindingSupported(const Ps3SettingBinding* b) {
     return b == nullptr || settingSupported(b->source, b->key);
 }
 
+// A row with a stored value this platform keeps: what the refresh below reads.
+static bool settingsRowStored(const SettingNode& n) {
+    return n.source != SettingSource::kNone && n.type != SettingNodeType::kCategory && settingSupported(n.source, n.key);
+}
+
+// The shown rows' stored values, read on a thread (a Settings-provider read takes a command each) and
+// shown row by row as they come. Until its first value comes a row shows "..." and a press on it does
+// nothing (settingsValueKnown).
 void NanoMenu::startSettingsValueRefresh() {
-    std::vector<int> visible = mSettingsTreeVisible;
-    std::vector<SettingNode> nodes = mSettingsNodes;
-    std::thread([this, visible, nodes]() {
-        std::unordered_map<int, std::string> cache;
-        for (int idx : visible) {
-            if (idx < 0 || idx >= (int)nodes.size()) continue;
-            const auto& n = nodes[idx];
-            if (n.source == SettingSource::kNone) continue;
-            if (n.type == SettingNodeType::kCategory) continue;
-            if (!settingSupported(n.source, n.key)) continue;   // hidden: shows its default (W6-caps)
-            cache[idx] = readSettingValue(n.source, n.key, n.defaultVal);
+    struct Row {
+        int idx;
+        SettingSource source;
+        std::string key, def;
+    };
+    std::vector<Row> rows;
+    for (int idx : mSettingsTreeVisible) {
+        if (idx < 0 || idx >= (int)mSettingsNodes.size()) continue;
+        const SettingNode& n = mSettingsNodes[idx];
+        if (settingsRowStored(n)) rows.push_back({idx, n.source, n.key, n.defaultVal});
+    }
+    if (rows.empty()) return;
+    unsigned began;
+    {
+        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
+        began = mSettingsValueWrites;
+    }
+    std::thread([this, running = mWorkerExit.enter(), rows, began] {
+        for (const Row& r : rows) {
+            if (mWorkerExit.quitting()) return;   // ~NanoMenu: the cache is its member
+            std::string val = readSettingValue(r.source, r.key, r.def);
+            if (mWorkerExit.quitting()) return;
+            {
+                std::lock_guard<std::mutex> lk(mSettingsValueMutex);
+                // A row changed since this read began keeps what was saved: the read may be older.
+                const auto w = mSettingsValueWritten.find(r.idx);
+                if (w == mSettingsValueWritten.end() || w->second <= began)
+                    mSettingsValueCache[r.idx] = std::move(val);
+            }
+            mDisplayDirty = true;
         }
-        {
-            std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-            for (auto& kv : cache) mSettingsValueCache[kv.first] = std::move(kv.second);
-        }
-        mSettingsValuesDirty = false;
-        mDisplayDirty = true;
     }).detach();
+}
+
+bool NanoMenu::settingsValueKnown(int nodeIdx) const {
+    {
+        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
+        if (mSettingsValueCache.count(nodeIdx) != 0) return true;
+    }
+    return nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size() || !settingsRowStored(mSettingsNodes[nodeIdx]);
 }
 
 std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
@@ -1270,6 +1327,12 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
     if (nodeIdx >= 0 && nodeIdx < (int)mSettingsNodes.size())
         return mSettingsNodes[nodeIdx].defaultVal;
     return "";
+}
+
+void NanoMenu::settingsCacheSaved(int nodeIdx, const std::string& val) {
+    std::lock_guard<std::mutex> lk(mSettingsValueMutex);
+    mSettingsValueCache[nodeIdx] = val;
+    mSettingsValueWritten[nodeIdx] = ++mSettingsValueWrites;
 }
 
 // Airplane Mode, from either row (the Settings tree's toggle and the XMB menu's): the radios
@@ -1289,6 +1352,7 @@ void NanoMenu::airplaneModeApply(bool on) {
 
 void NanoMenu::settingsToggleValue(int nodeIdx) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
+    if (!settingsValueKnown(nodeIdx)) return;   // not read yet: there is nothing to turn round
     const auto& n = mSettingsNodes[nodeIdx];
     std::string cur = getSettingsCachedValue(nodeIdx);
     const bool isOn = settingrows::toggleIsOn(n.key, cur);
@@ -1313,12 +1377,12 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
     // Use 24-Hour Format sets the clock's format as Setup's Time Format does: Nano's clocks, the XMB's
     // Time Format row and the system's time_12_24 (PARITY PA-85, CU-W40-C8-1).
     if (effect == settingrows::ToggleEffect::TimeFormat) applyTimeFormat(newVal == values.off);
-    else writeSettingValue(n.source, n.key, newVal);
-    noteDeveloperOptionWrite(n.key, newVal);   // Stay Awake / touches apply at once (parity-13)
-    {
-        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-        mSettingsValueCache[nodeIdx] = newVal;
+    else if (!saveSetting(n.source, n.key, newVal)) {   // the user was told: the row keeps its value
+        mDisplayDirty = true;
+        return;
     }
+    noteDeveloperOptionWrite(n.key, newVal);   // Stay Awake / touches apply at once (parity-13)
+    settingsCacheSaved(nodeIdx, newVal);
     // Airplane Mode turns the radios off and back as the Quick Menu's toggle does
     // (airplaneModeApply, shared with the XMB row).
     if (effect == settingrows::ToggleEffect::AirplaneMode) airplaneModeApply(!isOn);
@@ -1339,37 +1403,37 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
 
 void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
+    if (!settingsValueKnown(nodeIdx)) return;   // not read yet: no place to step from
     const auto& n = mSettingsNodes[nodeIdx];
     auto opts = parseListOptions(settingsListOptions(n));
     if (opts.empty()) return;
-    std::string cur = getSettingsCachedValue(nodeIdx);
-    int curIdx = -1;
-    for (int i = 0; i < (int)opts.size(); i++) {
-        if (opts[i].value == cur) { curIdx = i; break; }
+    const std::string cur = getSettingsCachedValue(nodeIdx);
+    std::vector<std::string> values, every;
+    for (const SettingListOption& o : opts) values.push_back(o.value);
+    for (const SettingListOption& o : parseListOptions(n.options)) every.push_back(o.value);
+    // A value that is none of the row's choices stays one more choice (settingrows::steppedChoice), but
+    // not one this platform leaves out (settingsListOptions).
+    if (!cur.empty() && settingrows::choiceIndex(every, cur) < 0) mSettingsUnlisted[nodeIdx] = cur;
+    const auto kept = mSettingsUnlisted.find(nodeIdx);
+    const std::string newVal = settingrows::steppedChoice(
+        values, kept == mSettingsUnlisted.end() ? std::string() : kept->second, cur, direction);
+    if (!saveSetting(n.source, n.key, newVal)) {
+        mDisplayDirty = true;
+        return;
     }
-    int newIdx = curIdx + direction;
-    if (newIdx < 0) newIdx = (int)opts.size() - 1;
-    if (newIdx >= (int)opts.size()) newIdx = 0;
-    writeSettingValue(n.source, n.key, opts[newIdx].value);
-    {
-        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-        mSettingsValueCache[nodeIdx] = opts[newIdx].value;
-    }
+    settingsCacheSaved(nodeIdx, newVal);
     if (n.key == "persist.sys.locale") {
         nanoInitLocaleFromSystem();
         buildMenu();
     }
+    if (n.key == "ui_night_mode") darkThemeApply(newVal);   // as the PS3 menus' row
     mDisplayDirty = true;
 }
 
 void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
     const auto& n = mSettingsNodes[nodeIdx];
-    writeSettingValue(n.source, n.key, val);
-    {
-        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-        mSettingsValueCache[nodeIdx] = val;
-    }
+    if (saveSetting(n.source, n.key, val)) settingsCacheSaved(nodeIdx, val);
     mDisplayDirty = true;
 }
 
@@ -1377,7 +1441,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
 // Input handling for MENU_SETTINGS
 // ---------------------------------------------------------------------------
 
+// A key while the page asks before an action that cannot be undone (Factory Reset): the shared
+// No / Yes question (NanoConfirm.h), which opens on No. Only Yes does it.
+void NanoMenu::settingsConfirmKey(nanoconfirm::Key k) {
+    if (mSettingsConfirm.key(k) == nanoconfirm::Result::Yes && mSettingsConfirm.target() == "factory_reset")
+        nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1
+    mDisplayDirty = true;
+}
+
 void NanoMenu::handleSettingsTreeSelect() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::A); return; }
     if (mSettingsTreeVisible.empty()) return;
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
@@ -1397,6 +1470,7 @@ void NanoMenu::handleSettingsTreeSelect() {
         settingsCycleListValue(nodeIdx, 1);
         break;
     case SettingNodeType::kText: {
+        if (!settingsValueKnown(nodeIdx)) break;   // not read yet: the keyboard opens on the stored text
         mSettingsEditNodeIdx = nodeIdx;
         std::string prompt = node.label;
         std::string cur = getSettingsCachedValue(nodeIdx);
@@ -1423,7 +1497,8 @@ void NanoMenu::handleSettingsTreeSelect() {
             // worker, not the render thread (CU-MENU-A-3).
             std::thread([] { nanoseam::radios::resetRadios(); }).detach();
         } else if (node.id == "factory_reset") {
-            nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1, as before
+            mSettingsConfirm.open(node.id);   // it erases everything: it asks first (settingsConfirmKey)
+            mDisplayDirty = true;
         } else if (node.id == "usb_mtp") {
             setUsbMode("mtp");    // kept up while a computer is connected (usbModeTick)
         } else if (node.id == "usb_charge") {
@@ -1444,18 +1519,26 @@ void NanoMenu::handleSettingsTreeSelect() {
 }
 
 void NanoMenu::handleSettingsTreeBack() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::B); return; }
+    const int left = mSettingsNavStack.empty() ? -1 : mSettingsNavStack.back();
     if (!settingsTreePop()) {
         mMenuState = MENU_MAIN;
         mDisplayDirty = true;
+        return;
     }
+    // The cursor on the category just left (settingsTreePop puts a Player Number page's on its controller).
+    for (size_t i = 0; left < (int)mSettingsBuiltNodes && i < mSettingsTreeVisible.size(); i++)
+        if (mSettingsTreeVisible[i] == left) mSettingsTreeSelected = (int)i;
 }
 
 void NanoMenu::handleSettingsTreeUp() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Up); return; }
     if (mSettingsTreeSelected > 0) mSettingsTreeSelected--;
     mDisplayDirty = true;
 }
 
 void NanoMenu::handleSettingsTreeDown() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Down); return; }
     int maxIdx = (int)mSettingsTreeVisible.size() - 1;
     if (mSettingsTreeSelected < maxIdx) mSettingsTreeSelected++;
     mDisplayDirty = true;
@@ -1464,6 +1547,7 @@ void NanoMenu::handleSettingsTreeDown() {
 void NanoMenu::handleSettingsTreeLeft() {
     if (settingsExtPadStep(-1)) return;   // External Controllers: a number steps, Merge toggles
     if (mSettingsTreeVisible.empty()) return;
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Left); return; }
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
     int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
@@ -1477,6 +1561,7 @@ void NanoMenu::handleSettingsTreeLeft() {
 void NanoMenu::handleSettingsTreeRight() {
     if (settingsExtPadStep(1)) return;   // External Controllers: a number steps, Merge toggles
     if (mSettingsTreeVisible.empty()) return;
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Right); return; }
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
     int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];

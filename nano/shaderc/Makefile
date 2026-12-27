@@ -3,10 +3,13 @@
 #
 # thimsy-shaderc's host build (c++ and make only), for its tests (docs/linux/slang-global-shaders.md 12).
 #
-#   make check          check-bundle and check-front (no glslang needed)
+#   make check          check-bundle and check-front (no glslang needed); GitHub runs these
+#                       (tests/run.sh cxx), the targets after them are by hand
 #   make check-bundle     test 12.3: ShadeBundle.h's writer against its parser, ShadeBundle.h and
 #                       GlobalShaderModel.h also compiled as C11; reads the shipped format-1 built-ins.
-#                       And test 12.7: the per-preset override file (9.6) in GlobalShaderModel.h
+#                       And test 12.7: the per-preset override file (9.6) in GlobalShaderModel.h,
+#                       the bundle cache on a real folder (Cache.cpp), and the fuzz target over a
+#                       few thousand damaged copies of real files, the same ones every run
 #   make check-front      tests 12.1 and 12.6 and the semantic table, over in-memory files
 #   make check-tool     the tool end to end with the host's glslang and SPIRV-Cross (TOOL_LIBS)
 #   make check-corpus   test 12.2: CORPUS=<RetroArch's slang shaders> (the list: corpus/expected.tsv)
@@ -17,7 +20,7 @@
 #
 # Same rules as libthimsy-shade's Makefile: out of tree (O, default ~/.cache/thimsy/shaderc), a
 # MemAvailable floor, compilers at nice 19 under a 3 GiB address space limit, tests under a timeout.
-# Builds are paused (OA-36): this file is written, not yet run. Run it as
+# Run it as
 #   nice -n 19 make -C nano/shaderc -j1 check
 
 O ?= $(HOME)/.cache/thimsy/shaderc
@@ -86,9 +89,10 @@ $(O)/test/%.o: $(TESTS)/%.cpp | guard
 # ShadeBundle.h as C11, as libthimsy-shade compiles it.
 $(O)/test/ShadeBundle_c11.o: $(TESTS)/ShadeBundle_c11.c | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) -std=c11 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes $(ASAN) -I$(NANO) -c $< -o $@
+	$(CC_RUN) $(CC) -std=c11 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes $(ASAN) -I$(NANO) -MMD -MP -c $< -o $@
 
 $(O)/bin/shade_bundle_tests: $(O)/test/ShadeBundle_test.o $(O)/test/ShaderOverride_test.o \
+		$(O)/test/ShaderCache_test.o $(O)/asan/Cache.o $(O)/test/shade_bundle_fuzzer.o \
 		$(O)/test/ShadeBundle_c11.o | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(ASAN) $^ -o $@

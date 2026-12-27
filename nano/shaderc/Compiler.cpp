@@ -78,7 +78,7 @@ CompileOutcome compilePreset(const SourceFs& fs, SlangBackend& slang, const Comp
         out.key = cacheKey(reader.files(), compiler);
         if (!o.dryRun && cacheHas(o.cache, out.key)) {
             // A rerun whose hash matches only rewrites deps (4.9).
-            cacheRewriteDeps(o.cache, out.key, depsText(reader.files()));
+            cacheRewriteDeps(o.cache, out.key, depsText(reader.files(), reader.missing()));
             cacheStamp(o.cache, out.key);
             cacheWriteIndex(o.cache, preset, out.key);
             cacheEvict(o.cache, out.key);
@@ -108,6 +108,9 @@ CompileOutcome compilePreset(const SourceFs& fs, SlangBackend& slang, const Comp
             // The format-2 manifest (5.2).
             size_t bindCount = 0;
             for (const PassBuild& b : builds) bindCount += b.binds.size();
+            if (bindCount > SB_MAX_BINDS)
+                compileFail("the preset is too big: its passes use " + std::to_string(bindCount) + " shader inputs, at most " +
+                            std::to_string(SB_MAX_BINDS) + " can be set");
             std::vector<sb_param> params(std::max<size_t>(1, f.params.size()));
             std::vector<sb_bind> binds(std::max<size_t>(1, bindCount));
             std::unique_ptr<sb_manifest> m(new sb_manifest);
@@ -199,7 +202,7 @@ CompileOutcome compilePreset(const SourceFs& fs, SlangBackend& slang, const Comp
                 if (!(b.variants & SB_VARIANT_ES100)) out.everyPassEs100 = false;
 
             files.push_back(std::make_pair(std::string("manifest"), manifest));
-            files.push_back(std::make_pair(std::string("deps"), depsText(reader.files())));
+            files.push_back(std::make_pair(std::string("deps"), depsText(reader.files(), reader.missing())));
             files.push_back(std::make_pair(std::string("param_meta"), paramMetaText(f.params)));
             files.push_back(std::make_pair(std::string("atime"), std::to_string(static_cast<long long>(time(nullptr))) + "\n"));
             for (int i = 0; i < n; i++) {
@@ -216,7 +219,11 @@ CompileOutcome compilePreset(const SourceFs& fs, SlangBackend& slang, const Comp
                 }
             }
             size_t total = 0;
-            for (const auto& fl : files) total += fl.second.size();
+            for (const auto& fl : files) {
+                total += fl.second.size();
+                if ((fl.first == "manifest" || extLower(fl.first) == "glsl") && fl.second.size() > SB_MAX_SOURCE_BYTES)
+                    compileFail("the preset is too big: its " + fl.first + " is over " + std::to_string(SB_MAX_SOURCE_BYTES >> 20) + " MB");
+            }
             if (total > o.maxBundleBytes) compileFail("the bundle is over " + std::to_string(o.maxBundleBytes >> 20) + " MB");
 
             if (!o.dryRun) {

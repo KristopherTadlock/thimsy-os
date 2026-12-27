@@ -56,6 +56,11 @@ std::vector<Disc> readPlaylist(const std::string& m3uPath, const std::string& re
 // A disc's label: its file name without the extension.
 std::string discLabel(const std::string& path);
 
+// Whether a disc's line is a file's name and no more, so that a file that is not there is a missing disc.
+// Some cores (Amiga, C64) take more in a line, "Game 2.adf|Save disk" or "Game.zip#disk2.adf": whether
+// those are there only the core can tell. Any other # is part of the name ("Game #2.chd").
+bool namesAFile(const Disc& disc);
+
 // ---- RetroArch's disc index file (.ldci) ----
 
 // The folder RetroArch saves a content's files in, which holds its disc index file too
@@ -82,7 +87,8 @@ std::string ldciText(int index, const std::string& imagePath);
 // The image_path to write for disc `index` of discs (parsed for the path RetroArch is handed): its
 // corePath, or, when RetroArch's own disc index file (ldciText, from a game it ran) names one of these
 // discs under another spelling of their folder (/storage/emulated/0/... for /sdcard/...), that
-// spelling, as RetroArch and the core named it.
+// spelling, as RetroArch and the core named it. A file that names another place (the game was moved
+// with it) changes nothing.
 std::string ldciImagePath(const std::string& ldciText, const std::vector<Disc>& discs, int index);
 // The 0-based disc index in a disc index file's text; -1 when it is not one.
 int ldciIndex(const std::string& text);
@@ -203,7 +209,8 @@ enum class StateStep { None, Resume, RestoreOwn, StashThenFresh, StashThenRestor
 // What to do with the state for a pick: autoExists, the disc it is on (-1 unknown), the chosen disc
 // and whether that disc has a state put aside.
 StateStep planState(bool autoExists, int stateDisc, int chosen, bool chosenStashed);
-// Does it on autoPath (and its ".png" thumbnail when there is one): renames only. stashedAs: the
+// Does it on autoPath (and its ".png" thumbnail when there is one): renames only, but that the thumbnail
+// of a state that is replaced goes with it. stashedAs: the
 // disc the old state went to (-1 unknown, -2 nothing put aside). ok false when a rename failed (then
 // nothing is lost; the state may still be where it was).
 // With discs given, the states are read first (stateFileDisc): the auto state's real disc replaces

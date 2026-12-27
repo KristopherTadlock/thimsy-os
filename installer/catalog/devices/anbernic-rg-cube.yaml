@@ -54,6 +54,16 @@ flash:
                  VBMETA, VBMETA_B, VBMETA_SYSTEM, VBMETA_SYSTEM_B, VBMETA_VENDOR, VBMETA_VENDOR_B,
                  VBMETA_SYSTEM_EXT, VBMETA_SYSTEM_EXT_B, VBMETA_PRODUCT, VBMETA_PRODUCT_B,
                  VBMETA_ODM, VBMETA_ODM_B]
+  # Read back and compared once everything is written, before the restart
+  # (those of them the mode writes: 388 MB in a full install, 216 MB in an
+  # update). What the RG Cube starts from, and the loader stores exactly as
+  # sent: an update compares most of them with the firmware, too. The
+  # bootloaders (splloader, uboot, sml, trustos) aren't here, as nobody has
+  # seen yet whether they read back as they were sent.
+  read_back: [BOOT, BOOT_B, VENDORBOOT, VENDORBOOT_B, INITBOOT, INITBOOT_B, DTB, DTB_B, DTBO, DTBO_B,
+              VBMETA, VBMETA_B, VBMETA_SYSTEM, VBMETA_SYSTEM_B, VBMETA_VENDOR, VBMETA_VENDOR_B,
+              VBMETA_SYSTEM_EXT, VBMETA_SYSTEM_EXT_B, VBMETA_PRODUCT, VBMETA_PRODUCT_B,
+              VBMETA_ODM, VBMETA_ODM_B]
   # The partitions each mode writes, as plans show them (flashing refuses
   # to start if the firmware would write anything else).
   writes_full: [misc, trustos_a, trustos_b, sml_a, sml_b, uboot_a, uboot_b, logo, fbootlogo,

@@ -105,6 +105,8 @@ list(APPEND _core_sources src/core/LaunchViews.cpp src/io/LaunchViews.cpp)
 list(APPEND _core_sources src/core/InputNodes.cpp)
 # W40-D8c: USB file transfer's rules and its system calls (core/UsbGadget.h, io/UsbIo.h).
 list(APPEND _core_sources src/core/UsbGadget.cpp src/io/UsbIo.cpp)
+# The drivers a plugged-in USB Wi-Fi stick may load (core/UsbWifi.h).
+list(APPEND _core_sources src/core/UsbWifi.cpp)
 
 # A static library: Session.cpp's makeModules() call pulls ModuleList.o, which pulls every module.
 add_library(thimsy_session_core STATIC ${_core_sources})
@@ -129,7 +131,7 @@ if(THIMSY_BUILD_TESTS)
     foreach(_src IN LISTS _test_sources)
         get_filename_component(_t "${_src}" NAME_WE)
         add_executable(${_t} ${_src} ${_core_sources})
-        target_include_directories(${_t} PRIVATE src tests ${_generated_dir})
+        target_include_directories(${_t} PRIVATE src tests ${THIMSY_NANO_DIR} ${_generated_dir})
         target_compile_options(${_t} PRIVATE -Wall -Wextra -Werror ${_sanitize})
         target_link_options(${_t} PRIVATE ${_sanitize})
         target_link_libraries(${_t} PRIVATE thimsy::gtest_standin ${_thimsy_lib} Threads::Threads)

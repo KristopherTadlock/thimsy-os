@@ -29,6 +29,7 @@
 
 #include <map>
 
+#include "NanoAtomicFile.h"
 #include "NanoJson.h"
 
 namespace android {
@@ -145,6 +146,17 @@ bool extsAccept(const std::string& exts, const std::string& path) {
 
 std::string discLabel(const std::string& path) {
     return stem(path);
+}
+
+bool namesAFile(const Disc& disc) {
+    if (disc.line.find('|') != std::string::npos) return false;
+    // A file's name may hold a # ("Game #2.chd"): only one right after an archive's extension splits the
+    // line, as RetroArch reads it.
+    for (size_t at = disc.line.find('#'); at != std::string::npos; at = disc.line.find('#', at + 1)) {
+        const std::string ext = extOf(disc.line.substr(0, at));
+        if (ext == "zip" || ext == "7z" || ext == "apk") return false;
+    }
+    return true;
 }
 
 std::vector<Disc> parsePlaylist(const std::string& text, const std::string& m3uPath) {
@@ -382,10 +394,12 @@ static bool fileExists(const std::string& p) {
 }
 
 // Renames from -> to, and the thumbnail beside it when there is one. The state first: a failure
-// leaves the thumbnail alone.
+// leaves the thumbnail alone. With none to move, a thumbnail left at the new place goes: it showed the
+// state that was replaced there.
 static bool moveState(const std::string& from, const std::string& to) {
     if (rename(from.c_str(), to.c_str()) != 0) return false;
-    if (fileExists(from + ".png")) rename((from + ".png").c_str(), (to + ".png").c_str());
+    const std::string png = from + ".png", toPng = to + ".png";
+    if (!fileExists(png) || rename(png.c_str(), toPng.c_str()) != 0) unlink(toPng.c_str());
     return true;
 }
 
@@ -493,7 +507,11 @@ std::string ldciImagePath(const std::string& ldciText, const std::vector<Disc>& 
         if (d.line.empty() || d.line[0] == '/') continue;
         const std::string tail = "/" + d.line;
         if (seen == d.corePath) return want.corePath;
-        if (seen.size() > tail.size() && seen.compare(seen.size() - tail.size(), tail.size(), tail) == 0)
+        // The same file under another name of its storage only: a disc index file that came along when the
+        // game was moved (internal storage to a card) names the old place, and a core that is given a path
+        // that is not its disc's starts on disc 1.
+        if (seen.size() > tail.size() && seen.compare(seen.size() - tail.size(), tail.size(), tail) == 0 &&
+            recordKey(seen) == recordKey(d.corePath))
             return seen.substr(0, seen.size() - tail.size()) + "/" + want.line;
     }
     return want.corePath;
@@ -601,16 +619,7 @@ bool writeRecord(const std::string& recordFile, const std::string& m3uPath, int 
     readSmall(recordFile, kMaxSmallFile, &text);   // none yet, or unreadable: a new record
     const std::string next = withDisc(text, m3uPath, index, time < 0 ? (long long)::time(nullptr) : time, stateDisc,
                                    ldciTime);
-    const std::string tmp = recordFile + ".tmp";
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return false;
-    const bool ok = write(fd, next.data(), next.size()) == (ssize_t)next.size() && fsync(fd) == 0;
-    close(fd);
-    if (!ok || rename(tmp.c_str(), recordFile.c_str()) != 0) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    return true;
+    return android::atomicfile::writeFile(recordFile, next, 0600);
 }
 
 int preselect(int ldci, long long ldciTime, const Recorded& recorded, size_t discs) {

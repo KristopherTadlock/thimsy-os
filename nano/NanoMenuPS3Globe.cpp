@@ -52,34 +52,40 @@ static const char* VS_GLOBE =
     "attribute vec2 p;\n"
     "void main(){ gl_Position = vec4(p, 0.0, 1.0); }\n";
 
-// Ray-marched Earth. VERBATIM translation of the web fragment shader
+// Ray-marched Earth. Translation of the web fragment shader
 // (index.html 10303-10337): per-pixel unit-sphere intersection from uCenter/uR/
 // uRes, normal rotated by rotY(uLon)*rotX(-uLat), day/night/clouds equirect
 // sampling, day-night terminator, fresnel atmosphere rim, and the space +
-// atmosphere halo outside the disc.
+// atmosphere halo outside the disc. One difference: rotY(uLon) is an addition to
+// the longitude. atan() jumps by a whole turn along one meridian, where the GPU
+// takes the smallest mipmap (the web has none) and draws a line in the map's
+// average colour; so that meridian lies opposite the middle of the picture, and
+// not on the date line, which is in view for the zones around the Pacific.
 static const char* FS_GLOBE =
     "precision highp float;\n"
     "uniform vec2 uRes; uniform vec2 uCenter; uniform float uR; uniform float uLon; uniform float uLat;\n"
     "uniform sampler2D uDay, uNight, uClouds;\n"
     "const float PI=3.14159265;\n"
-    "mat3 rotY(float a){ float s=sin(a),c=cos(a); return mat3(c,0.,-s, 0.,1.,0., s,0.,c); }\n"
     "mat3 rotX(float a){ float s=sin(a),c=cos(a); return mat3(1.,0.,0., 0.,c,s, 0.,-s,c); }\n"
+    // smoothstep(hi, lo, x) by its own formula: GLSL ES leaves it undefined with the higher edge first.
+    "float fallstep(float hi, float lo, float x){ float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);\n"
+    "  return t * (t * (3.0 - 2.0 * t)); }\n"
     "void main(){\n"
     "  vec2 fc=vec2(gl_FragCoord.x, uRes.y-gl_FragCoord.y);\n"
     "  vec2 d=(fc-uCenter)/uR;\n"
     "  float r2=dot(d,d);\n"
     "  vec3 L=normalize(vec3(-0.55,-0.32,0.77));\n"
     "  if(r2>1.0){\n"
-    "     float g=smoothstep(1.30,1.0,sqrt(r2));\n"
+    "     float g=fallstep(1.30,1.0,sqrt(r2));\n"
     "     float lit=clamp(dot(normalize(vec3(d.x,-d.y,0.001)),vec3(-0.7,0.4,0.))*0.5+0.5,0.,1.);\n"
     "     vec3 space=vec3(0.012,0.022,0.05);\n"
     "     gl_FragColor=vec4(space + vec3(0.27,0.5,0.92)*g*0.6*lit, 1.0); return;\n"
     "  }\n"
     "  float z=sqrt(max(0.,1.0-r2));\n"
     "  vec3 N=vec3(d.x,-d.y,z);\n"
-    "  vec3 G=rotY(uLon)*rotX(-uLat)*N;\n"
+    "  vec3 G=rotX(-uLat)*N;\n"
     "  float lat=asin(clamp(G.y,-1.,1.));\n"
-    "  float lon=atan(G.x,G.z);\n"
+    "  float lon=atan(G.x,G.z)+uLon;\n"
     "  vec2 tuv=vec2(lon/(2.0*PI)+0.5, 0.5 - lat/PI);\n"
     "  vec3 day=texture2D(uDay,tuv).rgb;\n"
     "  vec3 night=texture2D(uNight,tuv).rgb;\n"
@@ -299,8 +305,7 @@ bool init() {
             sCAlpha = glGetUniformLocation(sCompProg, "uAlpha");
         }
     }
-    // (Re)try the map loads until they succeed (assets may mount slightly after
-    // first render on a cold boot). Keep the fallback for any that fail.
+    // A map that does not load stays the fallback until shutdown().
     if (!sTexDay)    { GLuint t = loadEarthMap("earth_day.png");    sTexDay    = t ? t : makeFallbackTex(); }
     if (!sTexNight)  { GLuint t = loadEarthMap("earth_night.png");  sTexNight  = t ? t : makeFallbackTex(); }
     if (!sTexClouds) { GLuint t = loadEarthMap("earth_clouds.png"); sTexClouds = t ? t : makeFallbackTex(); }
@@ -392,7 +397,9 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha) {
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
     glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // The overlay's own blending (setUiBlend): the alpha of what is drawn here, and of the menu's text and
+    // panels drawn after it, adds up to 1, or a game running behind shines through them.
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(sCompProg);
     float fx0 = ps3::gFrameX, fy0 = ps3::gFrameY;
     float fx1 = fx0 + ps3::gFrameW, fy1 = fy0 + ps3::gFrameH;

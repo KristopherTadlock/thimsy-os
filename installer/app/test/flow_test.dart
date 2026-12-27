@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:thimsy_installer/engine/engine.dart';
@@ -88,10 +90,11 @@ class _HostRefusingEngine extends FakeEngine {
   }
 }
 
-/// A fake whose engine process dies during build, and whose catalog
-/// can be made to fail.
+/// A fake whose engine process dies during build (while [failBuild]), and
+/// whose catalog can be made to fail.
 class _CrashingEngine extends FakeEngine {
   bool failCatalog;
+  bool failBuild = true;
   _CrashingEngine({this.failCatalog = false}) : super(step: Duration.zero);
 
   @override
@@ -111,16 +114,29 @@ class _CrashingEngine extends FakeEngine {
     required String workspace,
     List<String> imports = const [],
     bool deleteDownloads = false,
-  }) => _Run([
-    const StageEvent('fetch', 'Downloading'),
-    const ErrorEvent(
-      code: 'engine_crashed',
-      message: 'exit code 3',
-      local: true,
-      args: {'exit': '3'},
-    ),
-    ResultEvent(false, {'type': 'result', 'ok': false}),
-  ]);
+    PackageChoice package = PackageChoice.ask,
+  }) {
+    if (!failBuild) {
+      return super.build(
+        device: device,
+        profile: profile,
+        workspace: workspace,
+        imports: imports,
+        deleteDownloads: deleteDownloads,
+        package: package,
+      );
+    }
+    return _Run([
+      const StageEvent('fetch', 'Downloading'),
+      const ErrorEvent(
+        code: 'engine_crashed',
+        message: 'exit code 3',
+        local: true,
+        args: {'exit': '3'},
+      ),
+      ResultEvent(false, {'type': 'result', 'ok': false}),
+    ]);
+  }
 }
 
 class _Run implements EngineRun {
@@ -174,6 +190,77 @@ void main() {
     expect(find.text('First boot'), findsWidgets);
     await next(tester);
     expect(find.text('Thimsy is installed'), findsOneWidget);
+  });
+
+  testWidgets('a double-click on Next or Back moves one step', (tester) async {
+    final s = await start(tester, FakeEngine(step: Duration.zero));
+    Future<void> doubleClick(String button) async {
+      await tester.tap(key(button));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(key(button));
+      await tester.pumpAndSettle();
+    }
+
+    await tap(tester, key('device-anbernic-rg-cube'));
+    await next(tester);
+    await tap(tester, key('back'));
+    // The package is chosen already: Next is on there at once.
+    expect(s.canProceed(WizardStep.profile), isTrue);
+    await doubleClick('next');
+    expect(s.step, WizardStep.profile);
+
+    await next(tester);
+    expect(s.step, WizardStep.journey);
+    await doubleClick('back');
+    expect(s.step, WizardStep.profile);
+  });
+
+  testWidgets('a double-click on Next leaves the needs-Windows dialog up', (
+    tester,
+  ) async {
+    final s = await start(
+      tester,
+      FakeEngine(step: Duration.zero, host: 'macos'),
+    );
+    await tap(tester, key('device-anbernic-rg557'));
+    final at = tester.getCenter(key('next'));
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(key('needs-windows-dialog'), findsOneWidget);
+    await tester.tapAt(at); // beside the dialog
+    await tester.pumpAndSettle();
+    expect(key('needs-windows-dialog'), findsOneWidget);
+    expect(s.step, WizardStep.device);
+
+    await tap(tester, key('needs-windows-ok'));
+    expect(key('needs-windows-dialog'), findsNothing);
+  });
+
+  testWidgets('a problem found while a dialog is up is shown after it', (
+    tester,
+  ) async {
+    final s = await start(tester, FakeEngine(step: Duration.zero));
+    await tap(tester, key('device-anbernic-rg-cube'));
+    const none = ErrorEvent(code: 'unsupported_host', message: 'x');
+    const full = SpaceProblem(SpaceProblemKind.build, need: 2, free: 1);
+
+    s.hostError = none;
+    s.clearSpaceProblem(); // rebuilds the window
+    await tester.pumpAndSettle();
+    expect(key('needs-windows-dialog'), findsOneWidget);
+    s.spaceProblem = full;
+    s.clearHostError();
+    await tester.pumpAndSettle();
+    expect(key('space-dialog'), findsNothing);
+    await tap(tester, key('needs-windows-ok'));
+    expect(key('space-dialog'), findsOneWidget);
+
+    s.hostError = none;
+    await tap(tester, key('space-cancel'));
+    expect(key('space-dialog'), findsNothing);
+    expect(key('needs-windows-dialog'), findsOneWidget);
+    await tap(tester, key('needs-windows-ok'));
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets('profile step shows unpublished profiles disabled', (
@@ -269,6 +356,22 @@ void main() {
     expect(key('finish-on-windows'), findsOneWidget);
   });
 
+  testWidgets('the refusal stays on the page once its dialog is closed', (
+    tester,
+  ) async {
+    await start(tester, _HostRefusingEngine());
+    await pickAndBuild(tester, 'anbernic-rg-cube', journey: 'returning');
+    await tap(tester, key('backed-up'));
+    await next(tester);
+    await next(tester);
+    await tap(tester, key('install-button'));
+    await tap(tester, key('confirm-install-yes'));
+    await tap(tester, key('needs-windows-ok'));
+    expect(key('needs-windows-dialog'), findsNothing);
+    expect(key('run-error'), findsOneWidget);
+    expect(find.text('Use a Windows PC'), findsOneWidget);
+  });
+
   testWidgets('returning journey skips unlock and installs full by default', (
     tester,
   ) async {
@@ -338,7 +441,7 @@ void main() {
 
   testWidgets('dry run without a device', (tester) async {
     final engine = FakeEngine(step: Duration.zero, detectDevice: 'other');
-    await start(tester, engine);
+    final s = await start(tester, engine);
     await pickAndBuild(tester, 'anbernic-rg-cube');
     await tap(tester, key('backed-up'));
     await next(tester);
@@ -351,6 +454,8 @@ void main() {
     await tap(tester, key('confirm-install-yes'));
     expect(engine.calls, contains('flash full dry'));
     expect(find.text('Dry run complete'), findsOneWidget);
+    // Only the build was checked: nothing asked for the device.
+    expect(s.flashRun.stage, 'check');
 
     // A dry run can't turn into a real install from the install screen:
     // no switch there, and "Run again" repeats the dry run.
@@ -468,7 +573,7 @@ void main() {
         find.descendant(
           of: key('space-notice'),
           matching: find.textContaining(
-            'needs 19.0 GB, 5.0 GB available on D:',
+            'needs 20.5 GB, 5.0 GB available on D:',
           ),
         ),
         findsOneWidget,
@@ -480,7 +585,7 @@ void main() {
         find.descendant(
           of: key('space-dialog'),
           matching: find.text(
-            'Not enough free space: needs 19.0 GB, 5.0 GB available on D:. '
+            'Not enough free space: needs 20.5 GB, 5.0 GB available on D:. '
             'Choose another folder or free up space.',
           ),
         ),
@@ -493,9 +598,13 @@ void main() {
       expect(key('space-dialog'), findsNothing);
       expect(engine.calls.any((c) => c.startsWith('build')), isFalse);
 
-      // Check again after freeing space: the build goes ahead.
+      // Check again with still too little: asked again.
       await tap(tester, key('start-build'));
+      await tap(tester, key('space-check-again'));
       expect(key('space-dialog'), findsOneWidget);
+      expect(engine.calls.any((c) => c.startsWith('build')), isFalse);
+
+      // Check again after freeing space: the build goes ahead.
       engine.freeBytes = 50000000000;
       await tap(tester, key('space-check-again'));
       expect(key('space-dialog'), findsNothing);
@@ -525,6 +634,40 @@ void main() {
       expect(engine.calls.any((c) => c.startsWith('build')), isFalse);
     });
 
+    testWidgets('the space dialog stays away while a folder is chosen', (
+      tester,
+    ) async {
+      final engine = FakeEngine(step: Duration.zero, freeBytes: 1000000000);
+      final chooser = Completer<String?>();
+      pickDirectory = () => chooser.future;
+      addTearDown(() => pickDirectory = () async => null);
+      final s = await start(tester, engine);
+      await tap(tester, key('device-anbernic-rg-cube'));
+      await next(tester);
+      await next(tester);
+      await tap(tester, key('journey-first_time'));
+      await next(tester);
+      await tester.enterText(key('workspace-field'), '/small');
+      await tester.pumpAndSettle();
+      await tap(tester, key('start-build'));
+      await tap(tester, key('space-choose-folder'));
+
+      // The window is drawn again meanwhile. A dialog here would offer to
+      // check, and then build, a folder that is being replaced.
+      s.setDeleteDownloads(true);
+      await tester.pumpAndSettle();
+      expect(key('space-dialog'), findsNothing);
+
+      engine.freeBytes = 90000000000;
+      chooser.complete('/mnt/big');
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 1)); // the field's delay
+      await tester.pumpAndSettle();
+      expect(key('space-dialog'), findsNothing);
+      expect(s.workspace, '/mnt/big');
+      expect(engine.calls.any((c) => c.startsWith('build')), isFalse);
+    });
+
     testWidgets('delete downloads is passed to space and build', (
       tester,
     ) async {
@@ -537,7 +680,7 @@ void main() {
       await next(tester);
       await tester.enterText(key('workspace-field'), '/ws');
       await tester.pumpAndSettle();
-      expect(find.textContaining('saves about 2.7 GB'), findsOneWidget);
+      expect(find.textContaining('saves about 4.6 GB'), findsOneWidget);
       await tap(tester, key('delete-downloads'));
       expect(engine.calls, contains('space /ws delete'));
       await tap(tester, key('start-build'));
@@ -560,11 +703,20 @@ void main() {
       expect(key('space-dialog'), findsOneWidget);
       // The engine's (translated) hint; its English message under Details.
       expect(
-        find.textContaining('Free up space on the workspace drive'),
+        find.descendant(
+          of: key('space-dialog'),
+          matching: find.textContaining('Free up space on the workspace drive'),
+        ),
         findsOneWidget,
       );
       expect(find.textContaining('prepare the partitions'), findsNothing);
-      await tap(tester, key('error-details'));
+      await tap(
+        tester,
+        find.descendant(
+          of: key('space-dialog'),
+          matching: key('error-details'),
+        ),
+      );
       expect(find.textContaining('prepare the partitions'), findsOneWidget);
       expect(key('space-choose-folder'), findsNothing);
       await tap(tester, key('space-check-again'));
@@ -634,6 +786,58 @@ void main() {
       await tap(tester, key('lang-system'));
       expect(find.text('Choose your device'), findsOneWidget);
       expect(store.value, isNull);
+      // The engine's texts go back too, not only the app's own.
+      expect(engine.language, 'en');
+      expect(engine.calls.where((c) => c == 'catalog'), hasLength(3));
+    });
+
+    testWidgets('tapping the current language closes the picker', (
+      tester,
+    ) async {
+      final engine = FakeEngine(step: Duration.zero);
+      final store = MemoryStore();
+      await start(tester, engine, store: store);
+      await tap(tester, key('language-button'));
+      await tap(tester, key('lang-system'));
+      expect(key('language-dialog'), findsNothing);
+
+      await tap(tester, key('language-button'));
+      await tap(tester, key('lang-de'));
+      await tap(tester, key('language-button'));
+      await tap(tester, key('lang-de'));
+      expect(key('language-dialog'), findsNothing);
+      expect(store.value, 'de');
+      expect(engine.language, 'de');
+      // Only the real change fetched the engine's texts again.
+      expect(engine.calls.where((c) => c == 'catalog'), hasLength(2));
+    });
+
+    testWidgets('from a saved language back to the system one', (tester) async {
+      final system = tester.platformDispatcher;
+      system.localesTestValue = const [Locale('fr', 'CA')];
+      addTearDown(system.clearLocalesTestValue);
+      final engine = FakeEngine(step: Duration.zero);
+      await start(tester, engine, store: MemoryStore('de'));
+      Finder title(String code) =>
+          find.text(lookupAppLocalizations(Locale(code)).deviceTitle);
+      expect(title('de'), findsOneWidget);
+
+      // A change of the system's language leaves the chosen one alone.
+      system.localesTestValue = const [Locale('es')];
+      await tester.pumpAndSettle();
+      expect(title('de'), findsOneWidget);
+      expect(engine.language, 'de');
+
+      await tap(tester, key('language-button'));
+      await tap(tester, key('lang-system'));
+      expect(title('es'), findsOneWidget);
+      expect(engine.language, 'es');
+
+      // Now the system's language is followed.
+      system.localesTestValue = const [Locale('fr', 'CA')];
+      await tester.pumpAndSettle();
+      expect(title('fr'), findsOneWidget);
+      expect(engine.language, 'fr');
     });
 
     testWidgets('a saved language is used at start (zh-tw)', (tester) async {
@@ -717,6 +921,12 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    // The same page builds again, and the error is gone.
+    engine.failBuild = false;
+    await tap(tester, key('start-build'));
+    expect(key('run-error'), findsNothing);
+    expect(key('build-complete'), findsOneWidget);
   });
 
   testWidgets('Android shows the later-version notice', (tester) async {

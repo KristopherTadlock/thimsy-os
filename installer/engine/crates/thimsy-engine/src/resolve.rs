@@ -354,7 +354,9 @@ pub fn resolve(
     }
 
     let install = d.install_on(host);
-    let (available, unavailable_reason) = if !d.buildable() {
+    let (available, unavailable_reason) = if !d.buildable() && d.linux.is_some() {
+        (false, Some(linux_card_text(d)))
+    } else if !d.buildable() {
         (
             false,
             Some(
@@ -429,8 +431,18 @@ pub fn resolve(
     })
 }
 
-/// The "use Windows" message for a device this computer can't install.
+/// For a device that gets Thimsy as a Linux card and not over USB.
+fn linux_card_text(d: &Device) -> String {
+    tr("{device} runs Thimsy from a card. Writing the boot card needs a Linux computer.")
+        .replace("{device}", &d.name)
+}
+
+/// The "use Windows" message for a device this computer can't install. A
+/// device Windows can't install either (a Linux card) names Linux.
 pub fn host_text(d: &Device, host: Host) -> String {
+    if d.linux.is_some() && d.install_on(Host::Windows) == InstallSupport::None {
+        return linux_card_text(d);
+    }
     let t = d
         .host_message
         .as_deref()
@@ -483,7 +495,7 @@ mod tests {
         assert_eq!(returning.modes, ["update", "full"]);
         let light = resolve(&cat, "anbernic-rg-cube", "light", &[], Host::Linux).unwrap();
         assert!(!light.available);
-        // A user override of a device-fixed setting is reported, not applied.
+        // The RG Cube fixes no theme, so the user's choice is used.
         let p = resolve(
             &cat,
             "anbernic-rg-cube",
@@ -503,6 +515,35 @@ mod tests {
             Host::Linux
         )
         .is_err());
+    }
+
+    #[test]
+    fn no_text_names_a_computer_that_cannot_install_the_device() {
+        let cat = Catalog::bundled().unwrap();
+        let hosts = [Host::Windows, Host::Macos, Host::Linux, Host::Android];
+        let mut cards = 0;
+        for d in &cat.devices {
+            let card = d.linux.is_some() && !d.buildable();
+            cards += usize::from(card);
+            for host in hosts {
+                let plan = resolve(&cat, &d.id, "heavy", &[], host).unwrap();
+                let at = format!("{} on {}", d.id, host.display());
+                let texts = [plan.host_message, plan.unavailable_reason];
+                for text in texts.into_iter().flatten() {
+                    assert!(!text.contains('{'), "{at}: {text}");
+                    if text.contains("Windows PC") {
+                        assert_ne!(host, Host::Windows, "{at}: {text}");
+                        let on_windows = d.install_on(Host::Windows);
+                        assert_ne!(on_windows, InstallSupport::None, "{at}: {text}");
+                    }
+                    if card {
+                        assert!(text.contains("needs a Linux computer"), "{at}: {text}");
+                    }
+                }
+            }
+        }
+        // The RG ARC-D and ARC-S.
+        assert!(cards >= 2, "{cards}");
     }
 
     #[test]

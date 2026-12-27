@@ -26,9 +26,10 @@
 //
 // Each platform:
 //   Android (platform/firmware/Http.cpp): the commands Nano ran before, with the same program and
-//     the same arguments: /system/bin/curl for get and stream and for a download, and
-//     /system/bin/gammaos-net download for a download with Request::systemNetwork. The proxy is
-//     the system's (gammaos-net follows the Wi-Fi network's proxy; curl uses none).
+//     the same arguments (and -g, so [] and {} in a URL are sent as they are): /system/bin/curl
+//     for get and stream and for a download, and /system/bin/gammaos-net download for a download
+//     with Request::systemNetwork. The proxy is the system's (gammaos-net follows the Wi-Fi
+//     network's proxy; curl uses none).
 //   Linux (platform/linux/Http.cpp): libcurl, TLS verified against the image's CA bundle, the
 //     proxy from persist.thimsy.net.proxy (read at each fetch's start).
 //   Host (platform/host/Http.cpp): libcurl to loopback addresses only. A URL to any other host is
@@ -71,6 +72,10 @@ struct Request {
     int64_t rangeFirst = -1;           // >= 0: ask for bytes rangeFirst..rangeLast (curl -r)
     int64_t rangeLast = -1;            // -1 with rangeFirst >= 0: to the end
     bool headOnly = false;             // HEAD: no body, Response::headers filled (get only)
+    // An answer of 400 or more brings no body and is Status::HttpError on every build (curl -f), so a
+    // server's error page is never taken for what was asked.
+    bool failOnError = false;
+    bool wantFinalUrl = false;         // fill Response::finalUrl (get only)
     // Android: a download goes through the system's network helper (gammaos-net), which uses the
     // validated network and the Wi-Fi proxy. Linux and the host: no difference. download only.
     bool systemNetwork = false;
@@ -90,6 +95,9 @@ struct Response {
     // their numbers.
     int transportCode = -1;
     int64_t bytes = 0;  // body bytes delivered to the caller (written, for a download)
+    // With Request::wantFinalUrl: the address that answered, after every redirect. "" when it is not
+    // known (Android: a fetch that was stopped).
+    std::string finalUrl;
     // The final answer's headers, in order (names as sent). Linux and the host fill them for every
     // fetch, Android for headOnly only.
     std::vector<std::pair<std::string, std::string>> headers;
@@ -109,7 +117,8 @@ using ChunkFn = std::function<bool(const char* data, size_t len)>;
 using ProgressFn = std::function<void(int64_t done, int64_t total)>;
 
 // The body into *body (replaced). maxBytes must be >= 0: a longer body stops at maxBytes with
-// Status::CapReached. With headOnly the body stays empty and Response::headers is filled.
+// Status::CapReached. With headOnly the body stays empty and Response::headers is filled. *body grows
+// as the bytes arrive and `cancel` runs on the same thread, so it may look at what is there so far.
 Response get(const Request& req, std::string* body, int64_t maxBytes, const CancelFn& cancel = {});
 
 // The body to onChunk, piece by piece. maxBytes < 0: no cap; otherwise at most maxBytes are
@@ -155,6 +164,8 @@ inline Status statusForCurlCode(int code) {
             return Status::Ok;
         case 3:  // URL malformed
             return Status::BadRequest;
+        case 22:  // 400 or more, with failOnError
+            return Status::HttpError;
         case 23:  // write error: the receiving side refused the data
             return Status::Io;
         case 28:  // operation timed out
@@ -212,6 +223,16 @@ inline std::string Response::header(const std::string& name) const {
         if (same) return h.second;
     }
     return std::string();
+}
+
+// A URL's scheme and host, for a log line: a URL the user typed may carry a user name, a password or
+// a token.
+inline std::string urlForLog(const std::string& url) {
+    const size_t s = url.find("://");
+    if (s == std::string::npos) return "?";
+    const std::string rest = url.substr(s + 3, url.find_first_of("/?#", s + 3) - (s + 3));
+    const size_t at = rest.rfind('@');
+    return url.substr(0, s + 3) + (at == std::string::npos ? rest : rest.substr(at + 1));
 }
 
 // Adds one header line (a raw line of the answer, CR LF stripped or not) to *headers: a status line

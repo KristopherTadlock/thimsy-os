@@ -50,6 +50,27 @@ class StoreTest : public ::testing::Test {
 
 void killSelf(const char*) { raise(SIGKILL); }
 
+// Lets the watcher see a set's new file before the set goes on, as it does on a device while the set
+// waits for the folder's fsync: the value is put in place, and the hook waits until the cache has it.
+struct WatcherFirst {
+    ConfigStore* store;
+    thimsy::FakeWatcher* watcher;
+    std::string dir, key, value;
+    bool cached;
+};
+WatcherFirst* gWatcherFirst = nullptr;
+
+void watcherSeesItFirst(const char*) {
+    thimsy::setAtomicWriteTestHook(nullptr);  // spit() writes the same way
+    WatcherFirst& f = *gWatcherFirst;
+    thimsy_test::spit(f.dir + "/" + f.key, f.value);
+    f.watcher->push({f.dir, f.key, thimsy::Watcher::kWritten});
+    for (int i = 0; i < 5000 && !f.cached; ++i) {
+        f.cached = f.store->get(f.key) == f.value;
+        if (!f.cached) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
 }  // namespace
 
 TEST_F(StoreTest, GetAndSet) {
@@ -176,6 +197,56 @@ TEST_F(StoreTest, PersistFileToleratesHandEdits) {
     ASSERT_TRUE(s != nullptr);
     EXPECT_EQ(s->get("persist.ok"), "1");
     EXPECT_EQ(s->list().size(), 1u);
+}
+
+// Nano clears its Quick Resume keys at every launch and exit, mostly when they are clear already:
+// that must not cost a new file and its fsyncs each time.
+TEST_F(StoreTest, ASetThatChangesNothingLeavesThePersistFileAlone) {
+    // No file yet, and nothing to remove from it: none is made.
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.qr_core", ""), ConfigStore::SetResult::Ok);
+    struct stat before, after;
+    EXPECT_NE(stat(roots.persistFile.c_str(), &before), 0);
+
+    ASSERT_TRUE(store->set("persist.gammaos.nano.qr_prepared", "0"));
+    // Held open, so its inode number cannot be given to a new file.
+    const int held = ::open(roots.persistFile.c_str(), O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(held, 0);
+    ASSERT_EQ(fstat(held, &before), 0);
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.qr_prepared", "0"), ConfigStore::SetResult::Ok);
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.qr_core", ""), ConfigStore::SetResult::Ok);
+    ASSERT_EQ(stat(roots.persistFile.c_str(), &after), 0);
+    EXPECT_EQ(after.st_ino, before.st_ino);
+    EXPECT_EQ(store->get("persist.gammaos.nano.qr_prepared"), "0");
+
+    // A change is still written, and so is a removal.
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.qr_prepared", "1"), ConfigStore::SetResult::Ok);
+    ASSERT_EQ(stat(roots.persistFile.c_str(), &after), 0);
+    EXPECT_NE(after.st_ino, before.st_ino);
+    ::close(held);
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.qr_prepared", ""), ConfigStore::SetResult::Ok);
+    auto fresh = open();
+    ASSERT_TRUE(fresh != nullptr);
+    EXPECT_FALSE(fresh->has("persist.gammaos.nano.qr_prepared"));
+}
+
+// Nano's home, which watches the store, sets a key to the value its overlay stored a moment ago,
+// before the watcher told of it: there is nothing to write, but get() must not go on giving the old one.
+TEST_F(StoreTest, ASetOfAValueAnotherProcessJustStoredIsSeenAtOnce) {
+    ASSERT_TRUE(store->set("persist.gammaos.nano.quick_resume", "0"));
+    int calls = 0;
+    store->addObserver("persist.gammaos.nano.quick_resume", [&](std::string_view, std::string_view v) {
+        EXPECT_EQ(v, "1");
+        ++calls;
+    });
+    ASSERT_TRUE(store->startWatching(std::make_unique<thimsy::FakeWatcher>()));
+    auto overlay = open();
+    ASSERT_TRUE(overlay != nullptr);
+    ASSERT_TRUE(overlay->set("persist.gammaos.nano.quick_resume", "1"));
+    ASSERT_EQ(store->get("persist.gammaos.nano.quick_resume"), "0");  // no event has come
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.quick_resume", "1"), ConfigStore::SetResult::Ok);
+    EXPECT_EQ(store->get("persist.gammaos.nano.quick_resume"), "1");
+    EXPECT_EQ(calls, 1);
+    store->stopWatching();
 }
 
 TEST_F(StoreTest, WriterKilledBeforeRenameLeavesTheOldFile) {
@@ -505,6 +576,36 @@ TEST_F(StoreTest, WatcherSeamDeliversOtherWritersChanges) {
     EXPECT_EQ(seen, want);
 }
 
+// A set is told of by the thread that made it, once, also when the watcher saw the file first.
+TEST_F(StoreTest, ASetTheWatcherSawFirstIsToldOnceByItsOwnThread) {
+    auto fake = std::make_unique<thimsy::FakeWatcher>();
+    WatcherFirst first{store.get(), fake.get(), roots.runDir, "sys.own", "1", false};
+    gWatcherFirst = &first;
+    std::mutex mu;
+    std::vector<std::string> seen;
+    std::vector<std::thread::id> by;
+    store->addObserver("", [&](std::string_view k, std::string_view v) {
+        std::lock_guard<std::mutex> lock(mu);
+        seen.push_back(std::string(k) + "=" + std::string(v));
+        by.push_back(std::this_thread::get_id());
+    });
+    ASSERT_TRUE(store->startWatching(std::move(fake)));
+    const uint32_t before = store->serial("sys.own");
+    thimsy::setAtomicWriteTestHook(watcherSeesItFirst);
+    EXPECT_TRUE(store->set("sys.own", "1"));
+    EXPECT_TRUE(first.cached);
+    EXPECT_EQ(store->serial("sys.own"), before + 1);
+    // The next set is an ordinary one again.
+    EXPECT_TRUE(store->set("sys.own", "2"));
+    store->stopWatching();  // whatever the watcher's thread had to tell, it has told
+    gWatcherFirst = nullptr;
+
+    std::lock_guard<std::mutex> lock(mu);
+    const std::vector<std::string> want = {"sys.own=1", "sys.own=2"};
+    EXPECT_EQ(seen, want);
+    for (const std::thread::id& id : by) EXPECT_TRUE(id == std::this_thread::get_id());
+}
+
 TEST_F(StoreTest, InotifySeesAnotherProcess) {
     // The child is forked before the watcher thread starts, then released through a pipe.
     int go[2];
@@ -614,14 +715,17 @@ TEST(Secrets, KeysThatLookSecretAreRedacted) {
     for (const char* k : {"persist.gammaos.scraper.ssdevid", "persist.gammaos.scraper.ssdevpw",
                           "persist.gammaos.scraper.sspassword", "persist.thimsy.share.smb_pw",
                           "persist.thimsy.wifi.psk", "persist.x.api_TOKEN", "sys.x.Secret",
-                          "persist.x.apikey", "persist.x.credentials"}) {
+                          "persist.x.apikey", "persist.x.credentials", "persist.gammaos.scraper.sspass",
+                          "persist.gammaos.scraper.tgdbkey", "persist.gammaos.share.0.pass",
+                          "persist.gammaos.nano.iptv.url", "persist.gammaos.nano.radio.url"}) {
         SCOPED_TRACE(k);
         EXPECT_TRUE(thimsy::isSecretKey(k));
         EXPECT_EQ(thimsy::redactValue(k, "hunter2"), "<redacted>");
         EXPECT_EQ(thimsy::redactValue(k, ""), "");
     }
     for (const char* k : {"persist.gammaos.volume", "sys.thimsy.nano.first_frame", "ro.product.model",
-                          "persist.gammaos.scraper.user_lang"}) {
+                          "persist.gammaos.scraper.user_lang", "persist.gammaos.nano.iptv",
+                          "persist.gammaos.nano.radio"}) {
         SCOPED_TRACE(k);
         EXPECT_FALSE(thimsy::isSecretKey(k));
         EXPECT_EQ(thimsy::redactValue(k, "v"), "v");

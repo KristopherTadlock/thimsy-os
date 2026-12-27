@@ -21,7 +21,10 @@
 // awake while it runs (kScrapeWakeLock).
 #pragma once
 
-#include <cerrno>
+#include <errno.h>
+#include <sys/stat.h>
+
+#include <algorithm>
 #include <cstddef>
 #include <string>
 
@@ -67,17 +70,32 @@ inline bool appFile(const std::string& rom) {
     return rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0;
 }
 
+// The package such a file names on its first line, read as the Android Games helper reads it
+// (GameFiles.packageOf): without the byte order mark a Windows editor puts first, and without the activity
+// that may follow the package after a slash.
+inline std::string appFilePackage(const std::string& line) {
+    size_t from = line.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+    size_t to = std::min(line.find('/', from), line.size());
+    while (from < to && (unsigned char)line[from] <= ' ') from++;
+    while (to > from && (unsigned char)line[to - 1] <= ' ') to--;
+    return line.substr(from, to - from);
+}
+
+// ".../androidgames/<name>.app": a file of the Android Games folder, on internal storage or a card.
+inline bool androidGamesFile(const std::string& rom) {
+    static const std::string kFolder = "/androidgames";
+    const size_t name = rom.find_last_of('/');
+    return appFile(rom) && name != std::string::npos && name >= kFolder.size() && rom.size() > name + 5 &&
+           rom.compare(name - kFolder.size(), kFolder.size(), kFolder) == 0;
+}
+
 // The Android Games helper (tools/android-games) keeps the app icon of each game it lists in a folder of
 // its own (dir; "" on a platform without the helper): "<name>.png" for ".../androidgames/<name>.app".
 // "" for any other game. The icon is no picture of the game's: it is shown only by androidGamesIconTurn.
 inline std::string androidGamesIconFile(const std::string& dir, const std::string& rom) {
-    static const std::string kFolder = "/androidgames", kExt = ".app";
+    if (dir.empty() || !androidGamesFile(rom)) return std::string();
     const size_t name = rom.find_last_of('/');
-    if (dir.empty() || name == std::string::npos || name < kFolder.size() || rom.size() <= name + 1 + kExt.size() ||
-        rom.compare(name - kFolder.size(), kFolder.size(), kFolder) != 0 ||
-        rom.compare(rom.size() - kExt.size(), kExt.size(), kExt) != 0)
-        return std::string();
-    return dir + rom.substr(name, rom.size() - kExt.size() - name) + ".png";
+    return dir + rom.substr(name, rom.size() - 4 - name) + ".png";
 }
 
 // Whether a game for which none of these ES-DE image types (separated by commas or spaces; none = the
@@ -108,6 +126,59 @@ inline std::string scrapeWakeLockLine() {
 // or when the clock went back.
 inline bool scrapeWakeRearm(long long lastMs, long long nowMs) {
     return lastMs <= 0 || nowMs < lastMs || nowMs - lastMs >= kScrapeWakeRearmMs;
+}
+
+// A game's file is surely gone: no such file, in a folder that is there. With its card out, its share not
+// mounted or the folder itself away, the game may come back, and what the user set for it stays. volumeRoot
+// (isVolumeRoot) tells a card's own top folder, which can stay there empty while the card is out.
+inline bool romGone(const std::string& path, bool (*volumeRoot)(const std::string&)) {
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0 || errno != ENOENT) return false;
+    const size_t slash = path.find_last_of('/');
+    if (slash == std::string::npos || slash == 0) return false;
+    const std::string dir = path.substr(0, slash);
+    return !volumeRoot(dir) && stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// A picture by its name: the only kind of file deleting art may take. An index on a card can name any file.
+inline bool isPictureName(const std::string& path) {
+    const size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos || dot + 1 == path.size()) return false;
+    std::string ext = path.substr(dot + 1);
+    for (char& c : ext)
+        if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+    return ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "bmp" || ext == "gif";
+}
+
+// The pictures (1 cover, 2 fan art) a scrape still fetches for a game that has art: those the service had
+// when last asked but that did not arrive (later: the network, a full card, a cancel) and that no one has
+// put there since. A picture the service did not have is not among them.
+inline int artStillToGet(int later, bool hasBox, bool hasFan) {
+    return (hasBox ? 0 : later & 1) | (hasFan ? 0 : later & 2);
+}
+
+// The search name a scrape with Overwrite off asks for a game under ("" = its file name). title: the one the
+// user typed (Rename / Edit Title). search: what the lookup that wrote the game's entry was asked under, which
+// may be a name typed for that scrape only (Scrape with Custom Name). What the game still lacks is asked for
+// under it, as another name may be another game; a title typed after it has cleared it (forgetSearch). later
+// with no search: the file name found the game. An entry of an older build has neither, so the title counts.
+inline std::string searchName(bool hasArt, int later, const std::string& search, const std::string& title) {
+    return !search.empty() || (hasArt && later) ? search : title;
+}
+
+// The user typed or cleared the game's title, or reset its cover: the next scrape goes by the title or the
+// file name again. Not while the game has art, which is only added to under the name that found it.
+inline void forgetSearch(bool hasArt, std::string* search, int* later) {
+    if (hasArt) return;
+    search->clear();
+    *later = 0;
+}
+
+// Joins what a lookup said about extra media (tried: those it asked for, gotMissing: those the service did not
+// have) to the entry's note: media it did not ask for keep waiting.
+inline void noteExtras(int* missing, long long* checkedAt, int tried, int gotMissing, long long when) {
+    *missing = (*missing & ~tried) | gotMissing;
+    if (tried) *checkedAt = when;
 }
 
 struct ScrapePlan {
@@ -211,7 +282,7 @@ constexpr const char* kNoConnectionText = "No network connection. Connect to the
 // Why games of a scrape failed, as its window and its notice say it. With no game that got art they
 // show the reason in place of the counts.
 struct ScrapeReason {
-    bool service = false;    // text is what the service itself said: a bad login, a used-up quota
+    bool service = false;    // text stays: what the service itself said (a bad login, a used-up quota), or stopped()
     bool offline = false;    // the device had no connection when last seen
     bool answered = false;   // the service has answered since the last request that got no answer
     int lost = 0;            // requests that got no answer
@@ -237,9 +308,20 @@ struct ScrapeReason {
         if (text.empty()) text = why;
     }
 
-    // The service knew a game or said it does not, or a download came: the connection is there.
-    void reached() {
+    // No more games are asked for (why: the service refuses the account, the art cannot be saved). It takes
+    // the place of anything before it, since it is why the rest is missing.
+    void stopped(const std::string& why) {
+        service = true;
         offline = false;
+        text = why;
+    }
+
+    // The service answered about a game that then failed for its picture: the connection is there.
+    void connected() { offline = false; }
+
+    // The service knew a game or said it does not, or a download came.
+    void reached() {
+        connected();
         answered = true;
         got++;
     }
@@ -280,6 +362,12 @@ struct NotFoundNote {
 inline void noteLookup(NotFoundNote* note, const NotFoundNote& result, bool matched) {
     if (result.at > 0) *note = result;
     else if (matched) *note = NotFoundNote();
+}
+
+// The entry's note of missing extra media (noteExtras) is about the game a lookup under the name asked found:
+// not when the entry was found under another name, or its last lookup found no game.
+inline bool sameGameAsked(const std::string& search, const NotFoundNote& notFound, const std::string& asked) {
+    return notFound.at <= 0 && search == asked;
 }
 
 // A home leaves a game out of a scrape while the service, asked the same way (sameAsk), said it

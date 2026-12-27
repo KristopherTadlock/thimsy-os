@@ -18,7 +18,7 @@
 //   thimsy-padd [--device FILE] [--wait-ms N] [--no-hide] [--verbose]
 //   thimsy-padd --check [--device FILE]     read device.json's pad section and exit
 //
-// S02padd starts it in the background at boot; it runs until SIGTERM or SIGINT.
+// S02padd starts it in the background at boot; it runs until SIGTERM, SIGINT or SIGHUP.
 
 #include <dirent.h>
 #include <errno.h>
@@ -45,21 +45,25 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
 #include "NanoLowMem.h"   // the low-memory rule (CU-BROWSER)
 #include "NanoPadLights.h"
 #include "core/Chords.h"
+#include "core/HeldKeys.h"
 #include "core/HotkeyRouter.h"
 #include "core/Mappings.h"
 #include "core/Merger.h"
+#include "core/NodeAccess.h"
 #include "core/PadClass.h"
 #include "core/PadSlots.h"
 #include "core/PadSpec.h"
 #include "core/Players.h"
 #include "core/Router.h"
 #include "core/Rumble.h"
+#include "core/ScanPlan.h"
 #include "core/TouchTap.h"
 #include "io/Control.h"
 #include "io/EvdevSource.h"
@@ -154,10 +158,6 @@ enum Kind : uint32_t {
 };
 uint64_t tag(Kind k, uint32_t i = 0) { return (static_cast<uint64_t>(k) << 32) | i; }
 
-// How long a pad whose node failed a read waits before padd takes it again, so a node that keeps
-// failing cannot spin the loop.
-constexpr int64_t kRetryNs = 1000 * 1000000LL;
-
 // A hidden pad's /dev/input node, as it was before padd unlinked it, so it can be put back.
 struct HiddenNode {
     std::string event;
@@ -179,12 +179,16 @@ bool restoreNode(const std::string& sysDir, const std::string& devInputDir, cons
         return false;
     }
     const std::string path = devInputDir + "/" + h.event;
-    if (mknod(path.c_str(), S_IFCHR | (h.mode & 07777), makedev(h.major, h.minor)) != 0) {
+    // As it was, or with the node policy's rights where padd was quicker than the policy
+    // (core/NodeAccess.h), so games can open it.
+    const struct group* gr = getgrnam(kInputNodeGroup);
+    const NodeAccess a = givenBack({h.mode, h.uid, h.gid}, gr ? gr->gr_gid : static_cast<gid_t>(-1));
+    if (mknod(path.c_str(), S_IFCHR | (a.mode & 07777), makedev(h.major, h.minor)) != 0) {
         return errno == EEXIST;  // already back (the kernel, or someone else): left as it is
     }
-    if (chown(path.c_str(), h.uid, h.gid) != 0) say("%s: chown: %s", path.c_str(), strerror(errno));
+    if (chown(path.c_str(), a.uid, a.gid) != 0) say("%s: chown: %s", path.c_str(), strerror(errno));
     // chmod past the umask.
-    if (chmod(path.c_str(), h.mode & 07777) != 0) say("%s: chmod: %s", path.c_str(), strerror(errno));
+    if (chmod(path.c_str(), a.mode & 07777) != 0) say("%s: chmod: %s", path.c_str(), strerror(errno));
     return true;
 }
 
@@ -207,6 +211,7 @@ constexpr int64_t kBuzzSlackNs = 100 * 1000000LL;
 struct PadSlot {
     std::string event;
     HiddenNode node;      // its /dev/input node as it was, for restoreNode
+    NodeClassInput cls;   // what it was taken by, asked again when Devices to Capture changes
     bool hidden = false;  // padd unlinked it (or an earlier padd had)
     int player = 0;       // the player it feeds, 0 while it waits for a number
     std::string sysPath;  // its node's real sysfs path, from which its LEDs are found
@@ -320,17 +325,15 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     // Mouse Mode (core/MouseMode.h): the pointer exists only while it is on, as gammapad makes its
     // virtual mouse on demand.
     void mouseDevice(bool on) override {
+        mouseWanted_ = on;
+        mouseRetryAt_ = 0;
         if (!on) {
             mouse_.reset();
             publishDevices();
             say("%s gone", kMouseName);
             return;
         }
-        std::string err;
-        mouse_ = UinputSink::create(opt_.uinput, mouseSetup(), &err);
-        publishDevices();
-        if (mouse_) say("%s made", kMouseName);
-        else say("can't create %s: %s", kMouseName, err.c_str());
+        makeMouse();
     }
     bool stage(const std::string& verb) override {
         std::string answer, err;
@@ -351,8 +354,8 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
         return true;
     }
     // Function + Select (C-9a): the flip is queued for the shader worker, as Nano and
-    // PhoneWindowManager keep it off their input threads. Each queued flip reads the switch again,
-    // so two quick presses end where they began.
+    // PhoneWindowManager keep it off their input threads. A flip reads the switch again, and a second
+    // press before the first was written takes it back, so quick presses never queue up.
     void toggleShader() override;
 
  private:
@@ -403,8 +406,11 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void scan();
     bool takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std::vector<bool>* taken);
     void openPad(const NodeEntry& n, const EvdevSource::Paths& paths);
+    // A node padd has open and hid may turn up after that (EvdevSource::hide): hidden now, or games count a
+    // controller that never sends anything.
+    void hideAgain(const std::string& event);
     // restore: the pad is still there (a read error, not its removal): its node is put back and it
-    // is taken again after kRetryNs.
+    // is taken again after ScanPlan::kRetryNs.
     void closePad(size_t i, const char* why, bool restore = false);
     // Writes a pad's LEDs for the player it is (nano/NanoPadLights.h through its sysfs path), and the
     // timer that writes them once more.
@@ -414,15 +420,21 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void padTimer();
     // Where Thimsy Gamepad's rumble goes now (core/Router.h's rumbleTarget), and that device's node.
     EvdevSource* rumbleNode(const Router::RumbleTarget& t);
-    void armRescan();
+    // A device padd is about to close, or that is another player's now, is no longer the one the last rumble
+    // went to.
+    void forgetRumble(const EvdevSource* s);
+    void armRescan() { armTimer(rescanTimer_, scans_.nextNs()); }
     void syncPad(size_t i);
     // The other nodes of the pads that are not player 1's (io/EvdevSource.h's companionOf) grabbed, and let go
     // again when a pad is: their keys and touches would act as player 1's keyboard and mouse.
     void syncCompanions();
     void present(bool timedOut);
     void syncFrom(int i);
-    void closeSource(int i, const char* why);
+    // gone: the device went; otherwise its node failed a read and is opened again after
+    // ScanPlan::kRetryNs.
+    void closeSource(int i, const char* why, bool gone);
     void emit(const std::vector<OutEvent>& evs);
+    void makeMouse();
     void vibrate(const std::vector<VibCommand>& cmds);
     void vibratePlayer(int player, const std::vector<VibCommand>& cmds);
     void rearmRumble();
@@ -435,11 +447,16 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void acceptTap();
     void tapClient(int fd, uint32_t events);
     void reapTap();
+    // Wakes the loop for a client's requests and its close and, while it is behind (it missed packets),
+    // once its connection has room again.
+    void watchTap(int fd, bool behind);
     // Keyboards grabbed while intercept is on (EvdevSource's isKeyboardNode): every one not taken
     // yet, its held keys let go for the game first; and all let go again.
     void grabKeyboards();
     void releaseKeyboards();
     void keyboardEvents(size_t i);
+    // The menu's keys of a keyboard padd is about to close, let go on the tap (core/HeldKeys.h).
+    void letGoOnTap(HeldKeys* held);
     // Touchscreens watched for the two-finger tap (core/TouchTap.h) while its switch is on: opened,
     // never grabbed or hidden (the game reads every touch); closed when the switch goes off.
     void syncTouchscreens();
@@ -454,6 +471,8 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     bool devicesWritten_ = false;
     std::unique_ptr<UinputSink> pad_, keys_;
     std::unique_ptr<UinputSink> mouse_;  // Thimsy Virtual Mouse, while Mouse Mode is on
+    bool mouseWanted_ = false;           // Mouse Mode is on, whether or not the device could be made
+    int64_t mouseRetryAt_ = 0;           // when it is tried again after a failure, 0 none failed
     Rumble rumble_;
     std::unique_ptr<Control> control_;
     std::unique_ptr<TapServer> tap_;
@@ -463,13 +482,14 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     bool booting_ = false;  // the boot's pads are still being gathered (kBootSettleNs)
     EvdevSource* rumbleLast_ = nullptr;  // the node the last rumble command went to
     bool rumbleOn_ = false;              // and whether it left the motor running
+    ScanPlan scans_;                     // when to look for nodes again
+    bool failed_ = false;                // padd cannot go on: run() cleans up and returns 1
 
     // External pads (controls.md 4).
     // Index = the epoll tag's and the Router's id. An empty slot is reused, so Nano never sees it:
     // sys.thimsy.padd.pads carries the Router's handle (Router::handleOf).
     std::vector<std::unique_ptr<PadSlot>> pads_;
     std::map<std::string, size_t> padEvents_;           // eventN -> pads_ index
-    std::map<std::string, int64_t> retryAt_;            // eventN -> when it may be taken again
     std::unique_ptr<PlayerDevice> players_[kMaxPublishedPlayers + 1];  // 2 to 16
     std::map<std::string, std::unique_ptr<EvdevSource>> companions_;   // eventN, grabbed and never read
     bool companionsDue_ = false;                        // a pad or a node changed: syncCompanions, after the call
@@ -479,6 +499,7 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     struct Keyboard {
         std::string event;
         std::unique_ptr<EvdevSource> src;
+        HeldKeys held;
     };
     std::vector<Keyboard> keyboards_;
 
@@ -494,7 +515,7 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     std::thread shaderThread_;
     std::mutex shaderMu_;
     std::condition_variable shaderCv_;
-    int shaderPending_ = 0;
+    bool shaderPending_ = false;
     bool shaderStop_ = false;
 
     // The pads, the hotkey layer and the store writes (controls.md 4 to 6). Declared last: it calls
@@ -540,17 +561,25 @@ void Daemon::toggleShader() {
     if (!control_) return;
     std::lock_guard<std::mutex> lock(shaderMu_);
     if (shaderStop_) return;
-    ++shaderPending_;
-    if (!shaderThread_.joinable()) shaderThread_ = std::thread(&Daemon::shaderWorker, this);
+    shaderPending_ = !shaderPending_;
+    if (!shaderThread_.joinable()) {
+        try {
+            shaderThread_ = std::thread(&Daemon::shaderWorker, this);
+        } catch (const std::system_error& e) {
+            shaderPending_ = false;
+            say("the global shader's switch: no thread: %s", e.what());
+            return;
+        }
+    }
     shaderCv_.notify_one();
 }
 
 void Daemon::shaderWorker() {
     std::unique_lock<std::mutex> lock(shaderMu_);
     for (;;) {
-        shaderCv_.wait(lock, [this] { return shaderStop_ || shaderPending_ > 0; });
-        if (shaderPending_ == 0) return;  // stopping, nothing left to write
-        --shaderPending_;
+        shaderCv_.wait(lock, [this] { return shaderStop_ || shaderPending_; });
+        if (!shaderPending_) return;  // stopping, nothing left to write
+        shaderPending_ = false;
         lock.unlock();
         // The store is safe from any thread (thimsy/config.h); the type is never written.
         const std::string now = control_->get(thimsy::padd::kShaderEnableKey);
@@ -589,12 +618,12 @@ bool Daemon::takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std
     if (src.grab && src.role != Role::Rumble && !s->grab()) {
         say("%s: EVIOCGRAB failed: %s", n.event.c_str(), strerror(errno));
     }
-    if (src.hide && opt_.hide && !s->hide()) {
-        say("%s: can't hide: %s", s->path().c_str(), strerror(errno));
-    }
     if (!add(s->fd(), tag(kSource, static_cast<uint32_t>(i)))) {
         say("%s: epoll: %s", n.event.c_str(), strerror(errno));
         return false;
+    }
+    if (src.hide && opt_.hide && !s->hide()) {
+        say("%s: can't hide: %s", s->path().c_str(), strerror(errno));
     }
     if (opt_.verbose) say("%s -> %s", n.event.c_str(), src.id.c_str());
     (*taken)[i] = true;
@@ -608,6 +637,7 @@ bool Daemon::takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std
 }
 
 void Daemon::scan() {
+    scans_.scanning();
     std::vector<bool> taken(spec_.sources.size());
     for (size_t i = 0; i < open_.size(); ++i) taken[i] = open_[i] != nullptr;
     EvdevSource::Paths paths;
@@ -616,14 +646,17 @@ void Daemon::scan() {
     const std::vector<std::string> capture = parseDeviceList(devicesToCapture_);
     std::vector<NodeEntry> found;
     for (const NodeEntry& n : listNodes(opt_.sysDir)) {
-        if (openEvents_.count(n.event) || padEvents_.count(n.event)) continue;
+        if (openEvents_.count(n.event) || padEvents_.count(n.event)) {
+            hideAgain(n.event);
+            continue;
+        }
         // device.json's sources first, by a cheap match on the sysfs name.
         bool candidate = false;
         for (size_t i = 0; i < spec_.sources.size(); ++i) {
             if (!taken[i] && spec_.sources[i].match.name == n.name) candidate = true;
         }
         candidate = candidate && mayBeSource(n.cls, router_.merger() != nullptr);
-        if (candidate && takeSource(n, paths, &taken)) continue;
+        if (candidate && !scans_.waits(n.event) && takeSource(n, paths, &taken)) continue;
         // Any other gamepad is an external pad (controls.md 4.1), decided from sysfs, so nothing
         // else (keyboards, the power key, padd's own devices, a port's uinput pad) is opened.
         Classified c = classifyNode(n.cls, capture);
@@ -634,7 +667,7 @@ void Daemon::scan() {
             continue;
         }
         // Its node failed a moment ago: the rescan timer retries it.
-        if (retryAt_.count(n.event)) continue;
+        if (scans_.waits(n.event)) continue;
         found.push_back(n);
     }
     // The pads found together are placed together, in an order of their own (bootsBefore).
@@ -654,6 +687,21 @@ void Daemon::scan() {
         }
         if (all) present(false);
     }
+}
+
+void Daemon::hideAgain(const std::string& event) {
+    if (!opt_.hide) return;
+    // Only while the device padd has open is still there: the number may be a new device's by now.
+    const auto source = openEvents_.find(event);
+    if (source != openEvents_.end()) {
+        EvdevSource* s = open_[source->second].get();
+        if (s && spec_.sources[source->second].hide && s->connected()) s->hide();
+        return;
+    }
+    const auto pad = padEvents_.find(event);
+    if (pad == padEvents_.end()) return;
+    PadSlot& p = *pads_[pad->second];
+    if (p.src->connected() && p.src->hide()) p.hidden = true;
 }
 
 void Daemon::openPad(const NodeEntry& n, const EvdevSource::Paths& paths) {
@@ -676,6 +724,7 @@ void Daemon::openPad(const NodeEntry& n, const EvdevSource::Paths& paths) {
     m->node.major = n.major;
     m->node.minor = n.minor;
     m->sysPath = n.sysPath;
+    m->cls = n.cls;
     m->src = std::move(s);
 
     size_t i = 0;
@@ -746,10 +795,7 @@ void Daemon::padMoved(int id, int player) {
     m->player = player;
     // What a game had it play was the old player's: an endless one would run on.
     m->src->endRumble();
-    if (rumbleLast_ == m->src.get()) {
-        rumbleLast_ = nullptr;
-        rumbleOn_ = false;
-    }
+    forgetRumble(m->src.get());
     companionsDue_ = true;
 }
 
@@ -836,10 +882,7 @@ void Daemon::syncPad(size_t i) {
 
 void Daemon::closePad(size_t i, const char* why, bool restore) {
     say("%s (player %d): %s", pads_[i]->event.c_str(), pads_[i]->player, why);
-    if (rumbleLast_ == pads_[i]->src.get()) {
-        rumbleLast_ = nullptr;
-        rumbleOn_ = false;
-    }
+    forgetRumble(pads_[i]->src.get());
     // Its held buttons let go on its player's device, its number free (nobody else moves), its id never
     // given again, the players published.
     router_.padLeft(static_cast<int>(i), nowNs());
@@ -851,13 +894,16 @@ void Daemon::closePad(size_t i, const char* why, bool restore) {
     rejected_.clear();
     companionsDue_ = true;
     // The pad is still there: games get its node back at once (nothing rescans until the next inotify wake
-    // otherwise), and padd takes it again after kRetryNs (the rescan timer; the inotify wake the node's
+    // otherwise), and padd takes it again after a second (the rescan timer; the inotify wake the node's
     // return makes skips it until then).
     if (putBack && !restoreNode(opt_.sysDir, opt_.devInputDir, node)) {
         say("%s: its node was not put back (gone, or mknod failed)", node.event.c_str());
     }
-    if (!restore) return;
-    retryAt_[node.event] = nowNs() + kRetryNs;
+    if (!restore) {
+        scans_.gone();
+        return;
+    }
+    scans_.failed(node.event, nowNs());
     armRescan();
 }
 
@@ -901,12 +947,10 @@ void Daemon::syncCompanions() {
     if (freed && router_.intercept()) grabKeyboards();  // player 1's now: the menu's while it is shown
 }
 
-void Daemon::armRescan() {
-    int64_t next = -1;
-    for (const auto& r : retryAt_) {
-        if (next < 0 || r.second < next) next = r.second;
-    }
-    armTimer(rescanTimer_, next);
+void Daemon::forgetRumble(const EvdevSource* s) {
+    if (rumbleLast_ != s) return;
+    rumbleLast_ = nullptr;
+    rumbleOn_ = false;
 }
 
 void Daemon::present(bool timedOut) {
@@ -921,8 +965,10 @@ void Daemon::present(bool timedOut) {
     std::string err;
     pad_ = UinputSink::create(opt_.uinput, padSetup(layout, rumble_.maxEffects()), &err);
     if (!pad_) {
+        // Not from here: the pads grabbed and hidden so far are given back first (the end of run()).
         say("can't create the pad: %s", err.c_str());
-        exit(1);
+        failed_ = true;
+        return;
     }
     add(pad_->fd(), tag(kPad));
     // Thimsy Keys always stands (PADD-ROUTER): the router's keys and the overlay's key requests, with
@@ -952,19 +998,39 @@ void Daemon::syncFrom(int i) {
     router_.syncSource(i, keys, abs, nowNs());
 }
 
-void Daemon::closeSource(int i, const char* why) {
+void Daemon::closeSource(int i, const char* why, bool gone) {
     say("%s: %s", spec_.sources[i].id.c_str(), why);
+    forgetRumble(open_[i].get());
     epoll_ctl(ep_, EPOLL_CTL_DEL, open_[i]->fd(), nullptr);
     for (auto it = openEvents_.begin(); it != openEvents_.end();) {
-        it = it->second == i ? openEvents_.erase(it) : std::next(it);
+        if (it->second != i) {
+            ++it;
+            continue;
+        }
+        if (gone) scans_.gone();
+        else scans_.failed(it->first, nowNs());
+        it = openEvents_.erase(it);
     }
+    if (!gone) armRescan();
     open_[i].reset();
     rejected_.clear();
     router_.dropSource(i, nowNs());
 }
 
+void Daemon::makeMouse() {
+    std::string err;
+    mouse_ = UinputSink::create(opt_.uinput, mouseSetup(), &err);
+    publishDevices();
+    if (mouse_) say("%s made", kMouseName);
+    else if (mouseRetryAt_ == 0) say("can't create %s: %s; tried again every second", kMouseName, err.c_str());
+    mouseRetryAt_ = mouse_ ? 0 : nowNs() + ScanPlan::kRetryNs;
+}
+
 void Daemon::emit(const std::vector<OutEvent>& evs) {
     if (evs.empty()) return;
+    // Mouse Mode takes the pad's controls from the game whether or not its device stands: without
+    // another try they would do nothing until the mode is turned off and on.
+    if (mouseWanted_ && !mouse_ && nowNs() >= mouseRetryAt_) makeMouse();
     if (pad_ && !pad_->write(evs, Dev::Pad)) say("pad write: %s", strerror(errno));
     if (keys_ && !keys_->write(evs, Dev::Keys)) say("keyboard write: %s", strerror(errno));
     if (mouse_ && !mouse_->write(evs, Dev::Mouse)) say("mouse write: %s", strerror(errno));
@@ -1040,7 +1106,8 @@ void Daemon::rearmRumble() {
 }
 
 // Every setting the controls follow, read again on any change (Control's fd): the router applies
-// them; a pad newly named in Devices to Capture is taken at once.
+// them; a pad newly named in Devices to Capture is taken at once, and one only its name there had taken is
+// let go when it is named no more.
 void Daemon::applyControl() {
     const MotorLevel motor = router_.motorLevel();
     router_.applySettings(nowNs());
@@ -1052,6 +1119,11 @@ void Daemon::applyControl() {
     std::string devices = control_->get(kDevicesKey);
     if (devices != devicesToCapture_) {
         devicesToCapture_ = devices;
+        const std::vector<std::string> capture = parseDeviceList(devices);
+        for (size_t i = 0; i < pads_.size(); ++i) {
+            if (!pads_[i] || classifyNode(pads_[i]->cls, capture).cls == NodeClass::External) continue;
+            closePad(i, "no longer in Devices to Capture: left to games", /*restore=*/true);
+        }
         if (router_.merger()) scan();
     }
 }
@@ -1114,7 +1186,11 @@ void Daemon::tapClient(int fd, uint32_t events) {
     for (const std::string& r : requests) {
         if (!router_.tapRequest(fd, r, nowNs()) && opt_.verbose) say("tap client %d: refused \"%s\"", fd, r.c_str());
     }
-    if (open) return;
+    if (open) {
+        // Room again for a client that missed packets: it is told so now, whether or not more follow.
+        if ((events & EPOLLOUT) && tap_->tellMissed(fd)) watchTap(fd, false);
+        return;
+    }
     // Closed (the overlay quit, crashed or was killed): its lease goes at once (guard 3).
     epoll_ctl(ep_, EPOLL_CTL_DEL, fd, nullptr);
     tap_->dropClient(fd);
@@ -1124,6 +1200,16 @@ void Daemon::tapClient(int fd, uint32_t events) {
 void Daemon::reapTap() {
     if (!tap_) return;
     for (int fd : tap_->takeGone()) router_.tapGone(fd, nowNs());  // closed by takeGone (out of epoll)
+    for (int fd : tap_->takeBehind()) watchTap(fd, true);
+}
+
+void Daemon::watchTap(int fd, bool behind) {
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.events = EPOLLIN | EPOLLRDHUP;
+    if (behind) ev.events |= EPOLLOUT;
+    ev.data.u64 = tag(kTapClient, static_cast<uint32_t>(fd));
+    epoll_ctl(ep_, EPOLL_CTL_MOD, fd, &ev);  // fails for one that closed meanwhile: nothing to watch
 }
 
 void Daemon::grabKeyboards() {
@@ -1162,6 +1248,7 @@ void Daemon::grabKeyboards() {
         if (opt_.verbose) say("%s (%s): keyboard grabbed for the menu (%d keys let go)", n.event.c_str(), n.name.c_str(),
                             released < 0 ? 0 : released);
         keyboards_[i].event = n.event;
+        keyboards_[i].held = HeldKeys();
         keyboards_[i].src = std::move(s);
     }
 }
@@ -1169,6 +1256,10 @@ void Daemon::grabKeyboards() {
 void Daemon::releaseKeyboards() {
     for (Keyboard& k : keyboards_) {
         if (!k.src) continue;
+        // A key still held (the Enter that closed the menu) is no key of the game's: let go in the
+        // node while the grab stands, so the game gets neither its repeats nor its release.
+        k.src->releaseHeld();
+        letGoOnTap(&k.held);
         epoll_ctl(ep_, EPOLL_CTL_DEL, k.src->fd(), nullptr);
         k.src.reset();  // closing ends the grab: the game reads it again
     }
@@ -1222,10 +1313,14 @@ void Daemon::touchEvents(size_t i) {
         }
     }
     if (r != EvdevSource::Read::Ok) {
-        say("%s: touchscreen %s", t.event.c_str(), r == EvdevSource::Read::Gone ? "gone" : "read failed");
+        const bool gone = r == EvdevSource::Read::Gone;
+        say("%s: touchscreen %s", t.event.c_str(), gone ? "gone" : "read failed");
         epoll_ctl(ep_, EPOLL_CTL_DEL, t.src->fd(), nullptr);
         t.src.reset();
         t.tap.reset();
+        if (gone) scans_.gone();
+        else scans_.failed(t.event, nowNs());
+        armRescan();
     }
 }
 
@@ -1238,14 +1333,25 @@ void Daemon::keyboardEvents(size_t i) {
     for (const SourceEvent& e : in) {
         if (e.type == EV_KEY || (e.type == EV_SYN && e.code == SYN_REPORT)) {
             evs.push_back(OutEvent{Dev::Tap, e.type, e.code, e.value});
+            k.held.sent(evs.back());
         }
     }
     if (tap_ && !evs.empty()) tap_->send(evs, kTapKeyboardPlayer, 0);
     if (r != EvdevSource::Read::Ok) {
-        say("%s: keyboard %s", k.event.c_str(), r == EvdevSource::Read::Gone ? "gone" : "read failed");
+        const bool gone = r == EvdevSource::Read::Gone;
+        say("%s: keyboard %s", k.event.c_str(), gone ? "gone" : "read failed");
+        letGoOnTap(&k.held);
         epoll_ctl(ep_, EPOLL_CTL_DEL, k.src->fd(), nullptr);
         k.src.reset();
+        if (gone) scans_.gone();
+        else scans_.failed(k.event, nowNs());
+        armRescan();
     }
+}
+
+void Daemon::letGoOnTap(HeldKeys* held) {
+    const std::vector<OutEvent> up = held->letGo();
+    if (tap_ && !up.empty()) tap_->send(up, kTapKeyboardPlayer, 0);
 }
 
 int Daemon::run() {
@@ -1285,6 +1391,7 @@ int Daemon::run() {
         // Intercept is a lease (overlay.md section 8, guard 3): padd starts with it off whatever an
         // earlier padd or Nano left in the key, which is only its mirror now.
         control_->set(kInterceptKey, "0");
+        control_->setReady(false);  // an earlier padd that was killed left it "1"
         // An earlier padd may have stopped with the function button held: the session would turn
         // every Volume press into brightness (sys.thimsy.padd.fn, C-9b), and thimsy-rescue would
         // time a hold nobody is making (sys.thimsy.padd.fn_hold, CU-W40-D13-4).
@@ -1320,15 +1427,16 @@ int Daemon::run() {
     if (companionsDue_) syncCompanions();
 
     bool running = true;
-    while (running) {
+    while (running && !failed_) {
         struct epoll_event evs[16];
         int n = epoll_wait(ep_, evs, 16, -1);
         if (n < 0) {
             if (errno == EINTR) continue;
             say("epoll_wait: %s", strerror(errno));
+            failed_ = true;
             break;
         }
-        for (int k = 0; k < n; ++k) {
+        for (int k = 0; k < n && !failed_; ++k) {
             Kind kind = static_cast<Kind>(evs[k].data.u64 >> 32);
             uint32_t idx = static_cast<uint32_t>(evs[k].data.u64);
             uint64_t ticks;
@@ -1370,10 +1478,7 @@ int Daemon::run() {
                 case kRescanTimer: {
                     while (read(rescanTimer_, &ticks, sizeof ticks) > 0) {
                     }
-                    const int64_t now = nowNs();
-                    for (auto it = retryAt_.begin(); it != retryAt_.end();) {
-                        it = it->second <= now ? retryAt_.erase(it) : std::next(it);
-                    }
+                    scans_.expire(nowNs());
                     scan();
                     armRescan();
                     break;
@@ -1423,8 +1528,8 @@ int Daemon::run() {
                             if (router_.padNeedsSync(i)) syncFrom(i);
                         }
                     }
-                    if (r == EvdevSource::Read::Gone) closeSource(i, "gone");
-                    else if (r == EvdevSource::Read::Error) closeSource(i, strerror(readErr));
+                    if (r == EvdevSource::Read::Gone) closeSource(i, "gone", true);
+                    else if (r == EvdevSource::Read::Error) closeSource(i, strerror(readErr), false);
                     break;
                 }
                 case kExternal: {
@@ -1449,8 +1554,10 @@ int Daemon::run() {
                 }
             }
         }
-        // Tap clients a send found gone: their leases go too.
+        // Tap clients a send found gone: their leases go too. Those that missed packets: watched.
         reapTap();
+        // A node went: its number may be another device's by now (core/ScanPlan.h).
+        if (scans_.due() && !failed_) scan();
         if (companionsDue_) syncCompanions();
     }
 
@@ -1458,7 +1565,6 @@ int Daemon::run() {
     rumble_.stopAll(nowNs(), &c);
     vibrate(c);
     router_.clearPlayers();
-    stopShaderWorker();
     releaseKeyboards();
     touches_.clear();
     if (control_) control_->set(thimsy::padd::kFnKey, "");
@@ -1479,7 +1585,9 @@ int Daemon::run() {
         if (!restoreNode(opt_.sysDir, opt_.devInputDir, h)) say("%s: its node was not put back", h.event.c_str());
     }
     if (control_) control_->setReady(false);
-    return 0;
+    // Last: a flip still being written waits for the disk, and S02padd kills padd after 2 s.
+    stopShaderWorker();
+    return failed_ ? 1 : 0;
 }
 
 void usage() {

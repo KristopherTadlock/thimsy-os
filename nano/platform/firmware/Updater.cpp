@@ -15,21 +15,37 @@
  */
 
 // The firmware Updater (platform/seams/Updater.h; CU-UPDATER): System Update's Android half, moved
-// out of NanoMenuOta.cpp unchanged. The storage-media folders and *.zip, NanoOtaCheck.cpp's unpack
+// out of NanoMenuOta.cpp. The storage-media folders and *.zip, NanoOtaCheck.cpp's unpack
 // into kOtaPackageDir and its online check and download, the gammaos-ota hand-off (its properties
 // in the same order, sys.gammaos.ota.prestage last, which init's rule turns into the flasher's
-// start), the flasher's staging progress, and the nano_ota wakelock.
+// start), the flasher's staging progress and its end (NanoOtaRules.h), and the nano_ota wakelock.
 
 #define LOG_TAG "GammaOSNano"
 
 #include "platform/seams/Updater.h"
 
 #include <fcntl.h>
+#include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cutils/properties.h>
 
+#include "NanoOtaRules.h"
+
 namespace nanoseam {
+
+namespace {
+
+nanoota::FlasherWatch sFlasher;   // render thread only
+
+int64_t monotonicMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+}  // namespace
 
 UpdateSource updateSource() {
     UpdateSource s;
@@ -72,16 +88,28 @@ void updateStage(const char* theme, const char* package) {
     // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
     // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
     // flasher stages without touching the display and waits for nano to release DRM before drawing.
+    sFlasher.start(monotonicMs());
     property_set("sys.gammaos.ota.prestage", "1");
 }
 
-UpdateStageState updateStageState(int* percent, std::string* /*error*/) {
+UpdateStageState updateStageState(int* percent, std::string* error) {
     // The flasher is staging in the background; it signals when it is ready to take the panel.
     if (property_get_bool("sys.gammaos.ota.staged", false)) return UpdateStageState::Ready;
     int pct = property_get_int32("sys.gammaos.ota.stageprog", 0);
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
     if (percent) *percent = pct;
+    // A flasher that ended before it was ready has changed nothing: it writes only once Nano has given
+    // it the panel. Without this the "Preparing" screen, which has no buttons and keeps the device
+    // awake, would stay for good.
+    char svc[PROPERTY_VALUE_MAX] = {};
+    property_get("init.svc.gammaos-ota", svc, "");
+    if (sFlasher.gone(strcmp(svc, "running") == 0, pct, monotonicMs())) {
+        if (error) {
+            *error = sFlasher.seen() ? "The updater stopped unexpectedly." : "The system did not start the update.";
+        }
+        return UpdateStageState::Failed;
+    }
     return UpdateStageState::Running;
 }
 

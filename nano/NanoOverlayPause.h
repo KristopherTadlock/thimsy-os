@@ -40,9 +40,12 @@
 
 #include <stdint.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <set>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -377,6 +380,9 @@ inline const char* driverName(Driver d) {
     return "none";
 }
 
+// Whether d stops the app's processes: it can do nothing itself (save, lay itself out) until let run.
+inline bool freezes(Driver d) { return d == Driver::kAppCtl || d == Driver::kSigStop; }
+
 // `name` as a driver; `otherwise` for "" and for a name it does not know.
 inline Driver driverFromName(const std::string& name, Driver otherwise) {
     if (name == "appctl") return Driver::kAppCtl;
@@ -407,10 +413,10 @@ inline Choice choiceFrom(const std::string& driver, const std::string& fallback)
 
 // The PSP clock's choice from the profile's: never a freeze. Freeze App Under Clock pauses the game
 // through its own lifecycle, as nano-144 does (pspClockFreezeApp: "NOT SIGSTOP or the cgroup
-// freezer"), so appctl becomes lifecycle; a profile's other drivers stay.
+// freezer"), so appctl and sigstop become lifecycle; a profile's other drivers stay.
 inline Choice clockChoice(Choice c) {
-    if (c.first == Driver::kAppCtl) c.first = Driver::kLifecycle;
-    if (c.fallback == Driver::kAppCtl) c.fallback = Driver::kLifecycle;
+    if (freezes(c.first)) c.first = Driver::kLifecycle;
+    if (freezes(c.fallback)) c.fallback = Driver::kLifecycle;
     if (c.fallback == c.first) c.fallback = Driver::kNone;
     return c;
 }
@@ -559,6 +565,8 @@ struct Target {
 enum class Sent {
     kOk,        // it took effect
     kFailed,    // it did not (a definite answer)
+    kNoNeed,    // a suspend of an app that has ended, or that a later request already let run: nothing
+                // to pause, so the profile's fallback is not tried either
     kUnknown,   // no answer in time: system_server may still carry it out (a binder call cannot be
                 // cancelled), so a suspend with no answer may freeze the app later
     kRetry,     // a suspend that froze nothing because the app's binder was busy (nano-144
@@ -595,6 +603,7 @@ inline Sent sentOutcome(AppCtlOp op, int st) {
     switch (op) {
     case AppCtlOp::kSuspend:
         if (st == status::kNotFrozen) return Sent::kRetry;
+        if (st == status::kNotRunning || st == status::kSuperseded) return Sent::kNoNeed;
         return st == status::kOk || st == status::kPartial ? Sent::kOk : Sent::kFailed;
     case AppCtlOp::kResume:
         return st == status::kOk || st == status::kNotRunning || st == status::kSuperseded ? Sent::kOk
@@ -661,6 +670,8 @@ struct Request {
     int64_t madeNs = 0;        // when the overlay made the call (0: when the driver sends it)
     int attempt = 0;           // kPause: which try this is (0 first; suspendRetryDelayMs between)
     int64_t dueMs = 0;         // kPause retry: not before this uptime ms (0: at once)
+    Target closing;            // kResume of every game, kLetRun (set by PauseQueue::take): the game
+                               // whose close waits behind it, left as it is; any other game runs
 };
 
 // The worker's queue, with tickets for the calls that wait (abandon, resumeKept, letRun, closeGame,
@@ -698,26 +709,10 @@ class PauseQueue {
             if (isRetry(e.request)) return e.request.target;
         return Target();
     }
-    // When the front request may run: 0 when it may now (or nothing waits), else its due time.
-    // A request behind a waiting retry that may run now (its canceller was already taken with it,
-    // or a recover) makes this 0: take() reaches it.
+    // When a request may run: 0 when take() has one for now (or nothing waits), else the time the
+    // scheduled retry in front is due.
     int64_t nextDueMs(int64_t nowMs) const {
-        for (size_t i = 0; i < mQueue.size(); i++) {
-            const Request& r = mQueue[i].request;
-            if (!isRetry(r) || r.dueMs <= nowMs) return 0;
-            // A waiting retry: only a request behind it that neither cancels it (post() removed
-            // it then) nor waits for it may run first: a recover, or a resume/close of another
-            // game. A waitSent behind it waits.
-            for (size_t j = i + 1; j < mQueue.size(); j++) {
-                const Request& b = mQueue[j].request;
-                if (b.kind == Kind::kRecover) return 0;
-                if ((b.kind == Kind::kResume || b.kind == Kind::kClose) && b.target.valid() &&
-                    b.target != r.target)
-                    return 0;
-            }
-            return r.dueMs;
-        }
-        return 0;
+        return mQueue.empty() || runnableAt(nowMs) < mQueue.size() ? 0 : mQueue.front().request.dueMs;
     }
 
     // One step of the worker: the request to carry out (run), and the tickets it settles (its own,
@@ -730,29 +725,31 @@ class PauseQueue {
         uint64_t count = 1;          // requests settled, as before (for logs and old tests)
     };
     // The front request that may run at nowMs; call only when !empty() and nextDueMs(nowMs) == 0.
-    //   - A close waiting behind it: a pause, resume or letRun is not carried out. The game is closed
-    //     as it is, frozen or not, never thawed first (a frozen or hung app closes the same).
+    //   - A close waiting behind it: a pause or resume of the game it closes is not carried out. The
+    //     game is closed as it is, frozen or not, never thawed first (a frozen or hung app closes the
+    //     same). A request for another game is carried out: dropped, that game would stay frozen with
+    //     nothing left to wake it (or run on under the menu). A resume of every game and a letRun name
+    //     none, so they run, told which game to leave alone (Request::closing).
     //   - A pause with its resume right behind it while the worker holds nothing (the menu opened and
     //     closed before the pause reached the game) is taken with that resume, and neither runs.
     //     While a game is held the pair is not skipped: the pause does nothing then, and the resume
     //     must still undo the hold. `held` is PauseWorker::remembers(), which counts a menu hold let
     //     run and a scheduled retry too: its resume must still forget it. A resume of another game
     //     does not pair with this pause.
-    //   - A scheduled retry not yet due is stepped over only by a request that cancels it (post()
-    //     already removed it then) or a recover; a waitSent behind it waits, so the caller must not
-    //     take while nextDueMs says the retry is the next thing due.
+    //   - A scheduled retry not yet due is stepped over by what runnableAt says may go first.
     Next take(bool held, int64_t nowMs = 0) {
-        size_t at = 0;
-        while (at < mQueue.size() && isRetry(mQueue[at].request) && mQueue[at].request.dueMs > nowMs) at++;
+        const size_t at = runnableAt(nowMs);
         Next n;
         n.request = std::move(mQueue[at].request);
         n.ticket = mQueue[at].ticket;
         mQueue.erase(mQueue.begin() + (long)at);
         const Kind k = n.request.kind;
-        if ((k == Kind::kPause || k == Kind::kResume || k == Kind::kLetRun) && closeWaits()) {
+        if ((k == Kind::kPause || k == Kind::kResume) && closeWaitsFor(n.request.target)) {
             n.run = false;
             return n;
         }
+        if ((k == Kind::kResume && !n.request.target.valid()) || k == Kind::kLetRun)
+            n.request.closing = nextClosed();
         if (k == Kind::kPause && !held && !mQueue.empty() && mQueue.front().request.kind == Kind::kResume &&
             (!mQueue.front().request.target.valid() || mQueue.front().request.target == n.request.target)) {
             n.pairedTicket = mQueue.front().ticket;
@@ -788,6 +785,23 @@ class PauseQueue {
         uint64_t ticket;
     };
     static bool isRetry(const Request& r) { return r.kind == Kind::kPause && r.attempt > 0; }
+    // The request that may run at nowMs: the front one, unless it is a scheduled retry not due yet
+    // (scheduleRetry puts it in front). Then the first behind it that has nothing to do with it: a
+    // recover, or a resume or close of another game. What cancels it has removed it (post()), and a
+    // waitSent behind it waits, whatever comes after that. mQueue.size() when nothing may run.
+    size_t runnableAt(int64_t nowMs) const {
+        if (mQueue.empty()) return 0;
+        const Request& front = mQueue.front().request;
+        if (!isRetry(front) || front.dueMs <= nowMs) return 0;
+        for (size_t i = 1; i < mQueue.size(); i++) {
+            const Request& r = mQueue[i].request;
+            if (r.kind == Kind::kRecover) return i;
+            if ((r.kind == Kind::kResume || r.kind == Kind::kClose) && r.target.valid() &&
+                r.target != front.target)
+                return i;
+        }
+        return mQueue.size();
+    }
     // Whether posting `r` cancels a scheduled retry of `t`: the game is let go (a resume of it or
     // of every game, an abandon, a letRun, its close), or a new pause supersedes the old ask (the
     // same game with a new set of reasons, or another game raised over it).
@@ -828,16 +842,91 @@ class PauseQueue {
             mSettledAhead.insert(ticket);
         }
     }
-    bool closeWaits() const {
+    // Whether a close of `t` waits.
+    bool closeWaitsFor(const Target& t) const {
         for (const Entry& e : mQueue)
-            if (e.request.kind == Kind::kClose) return true;
+            if (e.request.kind == Kind::kClose && e.request.target == t) return true;
         return false;
+    }
+    // The game of the first close waiting, or an invalid Target.
+    Target nextClosed() const {
+        for (const Entry& e : mQueue)
+            if (e.request.kind == Kind::kClose) return e.request.target;
+        return Target();
     }
 
     std::deque<Entry> mQueue;
     std::set<uint64_t> mSettledAhead;   // settled out of order (a cancelled retry ahead of its resume)
     uint64_t mPosted = 0;
     uint64_t mDoneWatermark = 0;
+};
+
+// How long the launch of an app waits for a close of the same app that is still under way. Longer than the
+// two waits a quit to the launcher can hold: 10 s for RetroArch's save (kEscWaitMs), and dumpsys' own 10 s.
+constexpr int kCloseBeforeLaunchMs = 12000;
+
+// The apps being ended now, off the render thread, while the home is up already: by Close Game
+// (GamePause::closeGame) or a quit to the overlay launcher (overlayQuitToHome). The next game picked there
+// is often one of the same app (RetroArch): started before the close is through, it would be ended by it,
+// so its launch waits (GamePause::waitClosed). Any thread.
+class ClosesUnderWay {
+ public:
+    void begin(const std::string& pkg) {
+        std::lock_guard<std::mutex> lk(mMutex);
+        mPkgs.insert(pkg);
+    }
+    void end(const std::string& pkg) {
+        std::lock_guard<std::mutex> lk(mMutex);
+        const auto it = mPkgs.find(pkg);
+        if (it != mPkgs.end()) mPkgs.erase(it);   // one of them: a second close of pkg still counts
+        mEnded.notify_all();
+    }
+    // True once no close of pkg is under way, at once when there is none; false after timeoutMs.
+    bool waitEnded(const std::string& pkg, int timeoutMs) {
+        std::unique_lock<std::mutex> lk(mMutex);
+        return mEnded.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] { return mPkgs.count(pkg) == 0; });
+    }
+
+ private:
+    std::mutex mMutex;
+    std::condition_variable mEnded;
+    std::multiset<std::string> mPkgs;   // guarded by mMutex
+};
+
+// The app's input (sys.gammaos.nano.drop_input) while a game that is being closed saves on its Esc. The gate
+// drops an injected Esc like any key, so a close opens it and keeps it open until the game has gone: the Esc
+// is sent again at 1.5 s and 3.5 s, and a game that never gets one is force-stopped without its save.
+// Meanwhile Nano's menu is still up, and whatever takes the pad back for it (the once a second look while an
+// app is on the second screen, a touch-only menu that ends) must not shut the gate. The property is written
+// under the mutex, so a take cannot land just after the open. Any thread.
+class EscGate {
+ public:
+    explicit EscGate(std::function<void(bool shut)> write) : mWrite(std::move(write)) {}
+
+    void open() {   // before the first Esc
+        std::lock_guard<std::mutex> lk(mMutex);
+        mWaits++;
+        mWrite(false);
+    }
+    void close(bool shut) {   // the game has gone, or its time is up; shut: Nano's menu keeps the pad
+        std::lock_guard<std::mutex> lk(mMutex);
+        if (mWaits > 0) mWaits--;
+        if (shut && mWaits == 0) mWrite(true);
+    }
+    // Nano takes the pad from the app. False, and nothing written, while a game still saves.
+    bool take() {
+        std::lock_guard<std::mutex> lk(mMutex);
+        if (mWaits > 0) return false;
+        mWrite(true);
+        return true;
+    }
+
+ private:
+    std::mutex mMutex;
+    std::function<void(bool shut)> mWrite;
+    // Guarded by mMutex: a quit can wait for the same game as the next launch or as a file move. The last to
+    // end decides, so each says for itself whether the menu keeps the pad.
+    int mWaits = 0;
 };
 
 // What the worker does to the game, one driver at a time: the firmware's binder calls, am start,
@@ -848,6 +937,9 @@ class Drivers {
     virtual Choice choiceFor(const std::string& pkg) = 0;                 // the game's hotkey profile
     virtual Sent engage(Driver d, const Target& t, int64_t madeNs) = 0;   // never kNone
     virtual Sent undo(Driver d, const Target& t, int64_t madeNs) = 0;     // engage's pause, undone as a menu close does
+    // undo had no answer (Sent::kUnknown): sent again off the worker, as made at madeNs, until it is
+    // answered (bounded). A later engage of t wins over it. Returns at once.
+    virtual void undoLater(Driver d, const Target& t, int64_t madeNs) = 0;
     virtual void waitInFront(const std::string& pkg) = 0;                 // bounded
     virtual void waitGone(const Target& t) = 0;                           // bounded
     virtual void close(const Target& t, int64_t madeNs) = 0;              // Close Game: the firmware's terminate
@@ -890,8 +982,10 @@ struct Outcome {
 //   - a pause of a game already held does nothing, and so does a resume of one that is not;
 //   - a pause with no answer (Sent::kUnknown) counts as held, so its resume still goes out; a definite
 //     failure leaves the game running, and the driver's fallback is tried;
-//   - a resume that failed or had no answer leaves it held: the next hide tries again;
-//   - Close Game closes the game as it is, never resumed first, and the menu's freeze ends with it;
+//   - a resume with no answer is sent again until it is answered (Drivers::undoLater), so the game does
+//     not stay frozen until the next menu. A resume that failed or had no answer leaves it held: the
+//     next hide tries again. It may have run meanwhile, so the next raise over it pauses it again;
+//   - Close Game closes the game as it is, never resumed first, and every hold on it ends with it;
 //   - a raise over another app lets the earlier hold go before it holds the new one;
 //   - a menu hold let run (letRun) is not taken again until a new raise: a change of the clock's
 //     reason while the menu is up leaves the app running (nano-144's overlayEnsureAppRunning forgot
@@ -910,14 +1004,15 @@ class PauseWorker {
         case Kind::kPause:
             return hold(r);
         case Kind::kResume: {
-            if (!r.target.valid() || mLetRun == r.target) mLetRun = Target();
-            if (!r.target.valid() || mPending == r.target) mPending = Target();
-            const Outcome m = (!r.target.valid() || mMenu.target == r.target)
-                                      ? letGo(mMenu, r.madeNs, Outcome::kResumed)
-                                      : Outcome();
-            const Outcome c = (!r.target.valid() || mClock.target == r.target)
-                                      ? letGo(mClock, r.madeNs, Outcome::kResumed)
-                                      : Outcome();
+            // The game it names, or every game but the one about to be closed.
+            const auto meant = [&r](const Target& t) {
+                if (r.target.valid()) return t == r.target;
+                return !r.closing.valid() || t != r.closing;
+            };
+            if (meant(mLetRun)) mLetRun = Target();
+            if (meant(mPending)) mPending = Target();
+            const Outcome m = meant(mMenu.target) ? letGo(mMenu, r.madeNs, Outcome::kResumed) : Outcome();
+            const Outcome c = meant(mClock.target) ? letGo(mClock, r.madeNs, Outcome::kResumed) : Outcome();
             return m.what != Outcome::kNothing ? m : c;
         }
         case Kind::kAbandon: {
@@ -942,7 +1037,8 @@ class PauseWorker {
             mPending = Target();
             // Only a frozen app cannot do its part (its Esc save, a Quick Resume save, laying itself
             // out again). The other drivers' pauses leave it able to: their exits go through abandon.
-            if (mMenu.driver != Driver::kAppCtl) return Outcome();
+            if (!freezes(mMenu.driver)) return Outcome();
+            if (r.closing.valid() && mMenu.target == r.closing) return Outcome();   // closed as it is
             return letRun(r.madeNs);
         case Kind::kClose: {
             mLetRun = Target();
@@ -951,9 +1047,15 @@ class PauseWorker {
             Outcome o;
             o.what = Outcome::kClosed;
             o.target = r.target;
-            // The terminate ends the freeze: no resume follows. Another driver's pause is cleared by
-            // the abandon(false) after the close, once the game has gone.
-            if (mMenu.driver == Driver::kAppCtl && mMenu.target == r.target) drop(mMenu);
+            // The terminate ends the freeze: no resume follows. Another driver's pause is cleared once
+            // the game has gone, as abandon(false) does; not left to the abandon after the close, which
+            // comes only when the overlay still held the game (its resume may be the one this close
+            // took over), or the pause activity would be started again every 30 s for a closed game.
+            for (Layer* l : {&mMenu, &mClock}) {
+                if (!l->held() || l->target != r.target) continue;
+                if (l->driver == Driver::kAppCtl) drop(*l);
+                else leave(*l, r);
+            }
             return o;
         }
         case Kind::kRecover: {
@@ -970,10 +1072,10 @@ class PauseWorker {
 
     bool held() const { return mMenu.held() || mClock.held(); }
     // The worker's read-back for one game (GamePause::held): held now, or a suspend of it is
-    // scheduled to be tried again, so the ask still stands (needsSuspend's clientEffective).
+    // scheduled to be tried again, so the ask still stands (needsSuspend's clientEffective). Not a
+    // game whose resume failed or had no answer: it may be running.
     bool heldTarget(const Target& t) const {
-        return t.valid() && ((mMenu.held() && mMenu.target == t) || (mClock.held() && mClock.target == t) ||
-                             mPending == t);
+        return t.valid() && (menuTarget() == t || clockTarget() == t || mPending == t);
     }
     const Target& pending() const { return mPending; }
     // What PauseQueue::take asks: the worker holds the game, or remembers a menu hold it let run.
@@ -984,8 +1086,9 @@ class PauseWorker {
     Driver menuDriver() const { return mMenu.driver; }
     Driver clockDriver() const { return mClock.driver; }
     const Target& target() const { return mMenu.held() ? mMenu.target : mClock.target; }
-    const Target& menuTarget() const { return mMenu.target; }    // invalid while not held
-    const Target& clockTarget() const { return mClock.target; }  // invalid while not held
+    // Invalid while not held, and once a resume of it failed or had no answer (heldTarget).
+    Target menuTarget() const { return mMenu.undoOwed ? Target() : mMenu.target; }
+    Target clockTarget() const { return mClock.undoOwed ? Target() : mClock.target; }
     // While idle and holding the game through lifecycle, the worker starts the pause activity again
     // every 30 s, half its 60 s watchdog.
     bool rearmDue() const { return mMenu.driver == Driver::kLifecycle || mClock.driver == Driver::kLifecycle; }
@@ -994,6 +1097,7 @@ class PauseWorker {
     struct Layer {
         Driver driver = Driver::kNone;
         Target target;
+        bool undoOwed = false;   // its undo failed or had no answer: the game may run, or not
         bool held() const { return driver != Driver::kNone; }
     };
 
@@ -1002,12 +1106,11 @@ class PauseWorker {
     bool shared(const Layer& l, Driver d) const { return d != Driver::kNone && other(l).driver == d; }
 
     // The menu's freeze thawed so the app can act: forgotten as a resume forgets it, and remembered
-    // as let run, so the hold's later changes do not freeze it again.
+    // as let run, so the hold's later changes do not freeze it again (nor when the thaw had no answer
+    // yet: it may land while the app saves).
     Outcome letRun(int64_t madeNs) {
-        const Target t = mMenu.target;
-        const Outcome o = letGo(mMenu, madeNs, Outcome::kLetRun);
-        if (!mMenu.held()) mLetRun = t;
-        return o;
+        mLetRun = mMenu.target;
+        return letGo(mMenu, madeNs, Outcome::kLetRun);
     }
 
     Outcome hold(const Request& r) {
@@ -1026,11 +1129,17 @@ class PauseWorker {
             undoLayer(mMenu, r.madeNs);
             drop(mMenu);
         }
+        // A new raise over the game whose resume failed or had no answer: that resume may have run since,
+        // so the pause is asked for again rather than taken as still there. When it cannot be, the old
+        // hold stays, for its resume.
+        Layer owed;
+        if (menu && mMenu.undoOwed && !wasLetRun) std::swap(owed, mMenu);
         if (menu && !mMenu.held()) {
             if (r.target.valid() && !wasLetRun) o = take(mMenu, r, mDrivers.choiceFor(r.target.pkg));
         } else if (!menu && mMenu.held()) {
             o = letGo(mMenu, r.madeNs, Outcome::kResumed);
         }
+        if (owed.held() && !mMenu.held() && !o.retry) mMenu = owed;
         if (o.retry) return o;   // the clock stands aside while the menu's ask is scheduled again
         Outcome c;
         if (clock && !mClock.held() && !mMenu.held()) {
@@ -1059,8 +1168,8 @@ class PauseWorker {
             d = c.fallback;
             sent = engage(l, d, t, r.madeNs);
             if (sent == Sent::kRetry) return retryOutcome(o, r, d);
-            if (sent == Sent::kFailed) d = Driver::kNone;
         }
+        if (sent == Sent::kFailed || sent == Sent::kNoNeed) d = Driver::kNone;
         mPending = Target();
         if (d != Driver::kNone) {
             l.driver = d;
@@ -1096,7 +1205,9 @@ class PauseWorker {
 
     Sent undoLayer(const Layer& l, int64_t madeNs) {
         if (shared(l, l.driver)) return Sent::kOk;   // the other hold keeps it: only this one ends
-        return mDrivers.undo(l.driver, l.target, madeNs);
+        const Sent sent = mDrivers.undo(l.driver, l.target, madeNs);
+        if (sent == Sent::kUnknown) mDrivers.undoLater(l.driver, l.target, madeNs);
+        return sent;
     }
 
     // As a menu close: undone, and forgotten once undone; a resume that failed or had no answer
@@ -1104,34 +1215,43 @@ class PauseWorker {
     Outcome letGo(Layer& l, int64_t madeNs, Outcome::What what) {
         if (!l.held()) return Outcome();
         Outcome o = outcome(l, what);
-        if (undoLayer(l, madeNs) == Sent::kOk) drop(l);
-        else o.what = Outcome::kStillPaused;
+        if (undoLayer(l, madeNs) == Sent::kOk) {
+            drop(l);
+        } else {
+            l.undoOwed = true;
+            o.what = Outcome::kStillPaused;
+        }
         return o;
     }
 
     // The game is closing (never resumed as a menu close resumes it), or kept running under the next
-    // app (resumed as a menu close resumes it): abandonUndo. Forgotten either way.
+    // app (resumed as a menu close resumes it): abandonUndo. Forgotten either way, but for a kept game
+    // whose resume failed or had no answer: it stays held, so the next raise or hide tries again.
     Outcome leave(Layer& l, const Request& r) {
         if (!l.held()) return Outcome();
         Outcome o = outcome(l, r.keptRunning ? Outcome::kResumedKept : Outcome::kLeftForClose);
         o.exitKey = r.exitKey;
         const bool mine = !shared(l, l.driver);
+        Sent sent = Sent::kOk;
         switch (abandonUndo(l.driver, r.exitKey, r.keptRunning)) {
         case Undo::kNothing:
             break;
         case Undo::kBeforeExitKey:
         case Undo::kResume:
-            if (mine) {
-                mDrivers.undo(l.driver, l.target, r.madeNs);
-                if (l.driver == Driver::kLifecycle) mDrivers.waitInFront(l.target.pkg);
-            }
+            sent = undoLayer(l, r.madeNs);
+            if (mine && l.driver == Driver::kLifecycle) mDrivers.waitInFront(l.target.pkg);
             break;
         case Undo::kAfterGameGone:
             if (mine) {
                 mDrivers.waitGone(l.target);
-                mDrivers.undo(l.driver, l.target, r.madeNs);
+                undoLayer(l, r.madeNs);
             }
             break;
+        }
+        if (r.keptRunning && sent != Sent::kOk) {
+            l.undoOwed = true;
+            o.what = Outcome::kStillPaused;
+            return o;
         }
         drop(l);
         return o;

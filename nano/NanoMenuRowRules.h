@@ -20,10 +20,12 @@
 // row. Header only, plain C++, no Android headers, no global state, so the unit tests
 // (test/unit/menu_rows_caps_test.cpp) hold them on both builds. The callers fill RowCaps from
 // nanoplat::get() (NanoPlatform.h), as NanoSettingRows.h's ListCaps; the firmware answers true for
-// all five, so Android's rows are unchanged.
+// all of them, so Android's rows are unchanged.
 #pragma once
 
 #include <string.h>
+
+#include <string>
 
 namespace android {
 namespace menurows {
@@ -35,6 +37,9 @@ struct RowCaps {
     bool webBrowser = true;      // nanoplat::Cap::WebBrowser
     bool appOrientation = true;  // nanoplat::Cap::AppOrientation
     bool slideSwitch = true;     // nanoplat::Cap::SlideSwitch
+    // nanoplat::Cap::Wifi. It changes while Nano runs (a USB stick), so only featureRowShown asks it,
+    // with fresh answers; mRowCaps keeps the construction's.
+    bool wifi = true;
 };
 
 // The platform's answers for these rows, from anything with has(Cap): nanoplat::Platform (the menu's
@@ -48,6 +53,7 @@ inline RowCaps rowCapsFrom(const Caps& caps) {
     r.webBrowser = caps.has(Cap::WebBrowser);
     r.appOrientation = caps.has(Cap::AppOrientation);
     r.slideSwitch = caps.has(Cap::SlideSwitch);
+    r.wifi = caps.has(Cap::Wifi);
     return r;
 }
 
@@ -55,13 +61,17 @@ inline RowCaps rowCapsFrom(const Caps& caps) {
 
 // A static settings row whose backend is a capability (ps3FeatureRowAvailable): Quick Resume (Game
 // Settings) needs Cap::QuickResume; the Network column's Internet Browser, Internet Search and
-// Default Browser need Cap::WebBrowser. Every other row: true (its own checks decide).
+// Default Browser need Cap::WebBrowser; Network Settings' Internet Connection (the Wi-Fi switch) and
+// Internet Connection Settings (its networks) need Cap::Wifi. The connection's test and status stay: a
+// device without Wi-Fi may have a wired network. Every other row: true (its own checks decide).
 inline bool featureRowShown(const char* name, const RowCaps& caps) {
     if (!name) return true;
     if (!strcmp(name, "Quick Resume")) return caps.quickResume;
     if (!strcmp(name, "Internet Browser") || !strcmp(name, "Internet Search") ||
         !strcmp(name, "Default Browser"))
         return caps.webBrowser;
+    if (!strcmp(name, "Internet Connection") || !strcmp(name, "Internet Connection Settings"))
+        return caps.wifi;
     return true;
 }
 
@@ -97,6 +107,24 @@ inline bool slideBehaviourShown(bool noSlideProp, const RowCaps& caps) {
 inline bool browserActions(const RowCaps& caps) { return caps.webBrowser; }
 
 // ---- Home Categories ----
+
+// The id of a row the user hid ("<category>/<submenu>/<row>", in English: hiddenItems in
+// nano_categories.json) as the row is named today: an id saved before a row was renamed names the old
+// row. A new name for a row goes here too, or the row comes back for everyone who hid it.
+inline std::string currentRowId(std::string id) {
+    static const char* const kRenamedRows[][2] = {
+        {"/GammaOS Toolbox", "/Thimsy Toolbox"},
+        {"/Saved Data Utility (GammaOS)", "/Saved Data Utility (Thimsy)"},
+        {"/Anbernic Button Opens Quick Menu", "/%s Button Opens Quick Menu"},
+        {"/Search for Media Servers", "/Media Folders"},   // in Photo, Music and Video
+    };
+    for (const auto& row : kRenamedRows) {
+        const size_t n = strlen(row[0]);
+        const size_t at = id.find(row[0]);
+        if (at != std::string::npos && (at + n == id.size() || id[at + n] == '/')) id.replace(at, n, row[1]);
+    }
+    return id;
+}
 
 // Whether the platform leaves the static data category `id` no row at all. `itemCount` is its static
 // rows; `rowLeft(i)` answers whether the platform checks (ps3DataRowAvailable, a supported binding, a

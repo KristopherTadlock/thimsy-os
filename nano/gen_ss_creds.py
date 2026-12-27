@@ -23,7 +23,9 @@ def read_creds(path):
     if not os.path.exists(path):
         sys.exit("error: %s not found. Copy the values into it first." % path)
     vals = {}
-    with open(path, "r", encoding="utf-8") as f:
+    # -sig: Windows editors and PowerShell may start the file with a byte order mark,
+    # which would become part of the first line's name.
+    with open(path, "r", encoding="utf-8-sig") as f:
         for line in f:
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
@@ -78,14 +80,18 @@ def main():
         f.write("\n".join(lines))
     os.chmod(OUT, 0o600)
 
-    # Force a recompile of the translation unit that consumes the credentials.
+    # Force a recompile of the translation units that consume the credentials.
     # The generated header is pulled in via __has_include, which the build's
     # dependency tracker does not record when the file was previously absent, so
     # without this touch a rebuild would keep the stale object and ignore the
     # (re)generated credentials.
-    consumer = os.path.join(HERE, "NanoMenuScraper.cpp")
-    if os.path.exists(consumer):
-        os.utime(consumer, None)
+    for name in sorted(os.listdir(HERE)):
+        if not name.endswith(".cpp"):
+            continue
+        consumer = os.path.join(HERE, name)
+        with open(consumer, "rb") as f:
+            if b'#include "NanoScraperDevCreds.h"' in f.read():
+                os.utime(consumer, None)
 
     print("wrote %s (softname=%s, devid %d bytes, devpassword %d bytes)"
           % (OUT, softname, len(devid), len(devpw)))

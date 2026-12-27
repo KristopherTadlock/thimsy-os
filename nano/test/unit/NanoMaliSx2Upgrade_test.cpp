@@ -26,13 +26,49 @@ namespace {
 const char kNewVersion[] = "0.7.1+11f03ca291";
 const char kNewZip[] = "malisx2-0.7.1.zip";
 const char kNewLib[] = "\x7f" "ELF malisx2 0.7.1";
-const char kOldLib[] = "\x7f" "ELF malisx2 0.6.1";
+
+uint32_t crc32Of(const std::string& s) { return (uint32_t)crc32(0L, (const Bytef*)s.data(), (uInt)s.size()); }
+
+// s with four bytes added that make its CRC-32 want: a few bytes stand for a release's 13 MB library.
+std::string withCrc(std::string s, uint32_t want) {
+    uint32_t c = ~want;   // CRC-32's 32 steps for those four bytes, backwards
+    for (int k = 0; k < 32; k++) c = (c & 0x80000000u) ? ((c ^ 0xedb88320u) << 1) | 1u : c << 1;
+    c ^= ~crc32Of(s);
+    for (int k = 0; k < 4; k++) s += (char)(uint8_t)(c >> (8 * k));
+    return s;
+}
+
+// The earlier releases' libraries, by the CRC-32s of the real zips' (OWNER_DECISIONS_45.md, malisx2up53-2),
+// written out here so that a slip in the table shows.
+const std::string kOldLib = withCrc("\x7f" "ELF malisx2 0.6.1", 0x4fe7b5fcu);
+const std::string kOlderLib = withCrc("\x7f" "ELF malisx2 0.4.0", 0x80638fbau);
+const char kUsersLib[] = "\x7f" "ELF the user's own build";
 
 std::string metaOf(const std::string& version, const std::string& vendor = "malisx2",
                    const std::string& lib = "libvulkan_malisx2.so") {
     return "{\n  \"schemaVersion\": 1,\n  \"name\": \"malisx2 " + version + "\",\n  \"author\": \"malisx2\",\n"
            "  \"packageVersion\": \"" + version + "\",\n  \"vendor\": \"" + vendor + "\",\n"
            "  \"driverVersion\": \"44.1.0\",\n  \"minApi\": 29,\n  \"libraryName\": \"" + lib + "\"\n}\n";
+}
+
+const char kDesc061[] = "Clean-room Vulkan driver for Arm Mali on kbase (malisx2 VER): Mali-G620/G720 (v12), Mali-G615/G715 "
+                        "(v11), Mali-G310/G510/G610/G710 (v10), Mali-G57/G68/G77/G78/G78AE (v9) and Mali-G31/G51/G52/G76 (v7).";
+
+// The meta.json a release zip holds, byte for byte (unzip -p of the published zips).
+std::string realMeta(const std::string& ver, const std::string& hash, const std::string& desc) {
+    std::string d = desc;
+    d.replace(d.find("VER"), 3, ver + "+" + hash);
+    return "{\n  \"schemaVersion\": 1,\n  \"name\": \"malisx2 " + ver + " (" + hash + ")\",\n  \"description\": \"" + d +
+           "\",\n  \"author\": \"malisx2\",\n  \"packageVersion\": \"" + ver + "+" + hash +
+           "\",\n  \"vendor\": \"malisx2\",\n  \"driverVersion\": \"44.1.0\",\n  \"minApi\": 29,\n"
+           "  \"libraryName\": \"libvulkan_malisx2.so\"\n}\n";
+}
+
+std::string realMeta061() { return realMeta("0.6.1", "9fbc7da290", kDesc061); }
+std::string realMeta040() {
+    return realMeta("0.4.0", "63e307e63a",
+        "Clean-room Vulkan driver for Arm Mali on kbase (malisx2 VER): Mali-G615/G715 (v11), Mali-G57/G68/G77/G78/G78AE "
+        "(v9) and Mali-G52/G76 (v7).");
 }
 
 void mkdirs(const std::string& p) {
@@ -66,21 +102,19 @@ bool exists(const std::string& p) {
 
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
-// A driver zip: meta.json and the library (deflated, as MaliSX2's), with real CRC-32s unless given.
-void zipAt(const std::string& path, const std::string& meta, const std::string& lib, const Release* fake = nullptr,
-           bool extra = false) {
+// A driver zip: meta.json and the library (deflated, as MaliSX2's), with their real CRC-32s.
+void zipAt(const std::string& path, const std::string& meta, const std::string& lib, bool extra = false) {
     mkdirs(path.substr(0, path.rfind('/')));
-    nanotest::ZipMember m{"meta.json", bytes(meta), 8, fake != nullptr, fake ? fake->metaCrc : 0};
-    nanotest::ZipMember l{"libvulkan_malisx2.so", bytes(lib), 8, fake != nullptr, fake ? fake->libCrc : 0};
-    std::vector<nanotest::ZipMember> members = {m, l};
+    std::vector<nanotest::ZipMember> members;
+    members.push_back({"meta.json", bytes(meta), 8});
+    members.push_back({"libvulkan_malisx2.so", bytes(lib), 8});
     if (extra) members.push_back({"README.md", bytes("x"), 0});
     ASSERT_TRUE(nanotest::writeFile(path, nanotest::makeZip(members)));
 }
 
-// Thimsy's earlier zip as its directory has it (the CRC-32s of the real release).
-void oldZipAt(const std::string& path, const char* version = "0.6.1+9fbc7da290") {
-    zipAt(path, metaOf(version), kOldLib, releaseByVersion(version));
-}
+// Thimsy's earlier zips: the real meta.json and a library with the real one's CRC-32.
+void oldZipAt(const std::string& path) { zipAt(path, realMeta061(), kOldLib); }
+void olderZipAt(const std::string& path) { zipAt(path, realMeta040(), kOlderLib); }
 
 std::string newZipBytes(const TempDir& t) { return get(t / "system/etc/malisx2-0.7.1.zip"); }
 
@@ -121,7 +155,7 @@ const char kOlderId[] = "armsx2libmali-v0.4.0-malisx2-0.4.0-63e307e63a";
 
 void unpackOld(const std::string& dir, const char* version = "0.6.1+9fbc7da290") {
     put(dir + "/meta.json", metaOf(version));
-    put(dir + "/libvulkan_malisx2.so", kOldLib);
+    put(dir + "/libvulkan_malisx2.so", std::string(version) == "0.4.0+63e307e63a" ? kOlderLib : kOldLib);
 }
 
 void expectNew(const std::string& dir) {
@@ -150,7 +184,10 @@ TEST(MaliSx2Meta, EarlierReleasesAreThimsysShippedOnes) {
     EXPECT_EQ(0x4fe7b5fcu, r->libCrc);
     r = releaseByVersion("0.4.0+63e307e63a");
     ASSERT_TRUE(r != nullptr);
+    EXPECT_EQ(r, releaseByZip("malisx2-0.4.0.zip"));
     EXPECT_STREQ(kOlderId, r->armsx2Id);
+    EXPECT_EQ(0xb2e475bdu, r->metaCrc);
+    EXPECT_EQ(0x80638fbau, r->libCrc);
     EXPECT_TRUE(releaseByVersion(kNewVersion) == nullptr);
     EXPECT_TRUE(releaseByVersion("0.7.0+7ff78affed") == nullptr);   // never shipped: a user's own
     EXPECT_TRUE(releaseByZip(kNewZip) == nullptr);
@@ -170,7 +207,7 @@ TEST(MaliSx2Package, TheImagesOneNewRelease) {
     EXPECT_FALSE(findPackage(d.t / "system/etc").ok);
     unlink((d.t / "system/etc/malisx2-0.8.0.zip").c_str());
     // A zip with more than the driver, or a meta.json that is not MaliSX2's: none.
-    zipAt(d.t / "system/etc/malisx2-0.7.1.zip", metaOf(kNewVersion), kNewLib, nullptr, true);
+    zipAt(d.t / "system/etc/malisx2-0.7.1.zip", metaOf(kNewVersion), kNewLib, true);
     EXPECT_FALSE(findPackage(d.t / "system/etc").ok);
     zipAt(d.t / "system/etc/malisx2-0.7.1.zip", metaOf(kNewVersion, "Mesa"), kNewLib);
     EXPECT_FALSE(findPackage(d.t / "system/etc").ok);
@@ -293,7 +330,7 @@ TEST(MaliSx2Upgrade, HakuxOnAnotherDriverKeepsIt) {
     EXPECT_TRUE(exists(d.hakuxStore() + "/malisx2-0.7.1.zip"));
     // A zip of that name that is not Thimsy's release (the user's own build): left, and so is its driver.
     Device u;
-    zipAt(u.hakuxStore() + "/malisx2-0.6.1.zip", metaOf("0.6.1+9fbc7da290"), "\x7f" "ELF someone else's build");
+    zipAt(u.hakuxStore() + "/malisx2-0.6.1.zip", realMeta061(), kUsersLib);
     put(u.hakuxDrv() + "/meta.json", metaOf("0.6.1-custom"));
     put(u.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
     EXPECT_EQ(Outcome::kNothing, u.run().outcome);
@@ -389,44 +426,25 @@ TEST(MaliSx2Upgrade, AWriteThatFailsIsTriedAgain) {
     EXPECT_EQ(Outcome::kFailed, d.run().outcome);
     EXPECT_EQ(metaOf("0.6.1+9fbc7da290"), get(d.dolphin() + "/meta.json"));   // meta.json last: still the old
     expectNew(d.armsx2(kOldId));                                               // the others still move
+    // With an app running as well it is still a failure: maliSx2UpgradeFollow stops after three of those, and
+    // tries a waiting one after every game.
+    unpackOld(d.hakuxDrv());
+    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
+    mkdirs(d.hakuxStore());
+    d.running = {kHakux};
+    EXPECT_EQ(Outcome::kFailed, d.run().outcome);
+    d.running.clear();
     rmdir((d.dolphin() + "/libvulkan_malisx2.so").c_str());
     EXPECT_EQ(Outcome::kDone, d.run().outcome);
     expectNew(d.dolphin());
+    expectNew(d.hakuxDrv());
 }
-
-namespace {
-
-uint32_t crc32Of(const std::string& s) {
-    uint32_t c = 0xffffffffu;
-    for (unsigned char b : s) {
-        c ^= b;
-        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
-    }
-    return ~c;
-}
-
-const char kDesc061[] = "Clean-room Vulkan driver for Arm Mali on kbase (malisx2 VER): Mali-G620/G720 (v12), Mali-G615/G715 "
-                        "(v11), Mali-G310/G510/G610/G710 (v10), Mali-G57/G68/G77/G78/G78AE (v9) and Mali-G31/G51/G52/G76 (v7).";
-
-// The meta.json a release zip holds, byte for byte (unzip -p of the published zips).
-std::string realMeta(const std::string& ver, const std::string& hash, const std::string& desc) {
-    std::string d = desc;
-    d.replace(d.find("VER"), 3, ver + "+" + hash);
-    return "{\n  \"schemaVersion\": 1,\n  \"name\": \"malisx2 " + ver + " (" + hash + ")\",\n  \"description\": \"" + d +
-           "\",\n  \"author\": \"malisx2\",\n  \"packageVersion\": \"" + ver + "+" + hash +
-           "\",\n  \"vendor\": \"malisx2\",\n  \"driverVersion\": \"44.1.0\",\n  \"minApi\": 29,\n"
-           "  \"libraryName\": \"libvulkan_malisx2.so\"\n}\n";
-}
-
-}  // namespace
 
 TEST(MaliSx2Meta, RealReleasesMetaText) {
     // The real meta.json of each release: its version read, and (for the earlier ones) its CRC-32 the table's,
     // which shows the text here is the zip's own.
-    const std::string m040 = realMeta("0.4.0", "63e307e63a",
-        "Clean-room Vulkan driver for Arm Mali on kbase (malisx2 VER): Mali-G615/G715 (v11), Mali-G57/G68/G77/G78/G78AE "
-        "(v9) and Mali-G52/G76 (v7).");
-    const std::string m061 = realMeta("0.6.1", "9fbc7da290", kDesc061);
+    const std::string m040 = realMeta040();
+    const std::string m061 = realMeta061();
     const std::string m071 = realMeta("0.7.1", "11f03ca291", kDesc061);
     EXPECT_EQ("0.4.0+63e307e63a", metaVersion(m040));
     EXPECT_EQ("0.6.1+9fbc7da290", metaVersion(m061));
@@ -498,13 +516,13 @@ TEST(MaliSx2Upgrade, Armsx2RunningIsLeftForTheNextRun) {
 TEST(MaliSx2Upgrade, GpuDriversOlderZipIsReplaced) {
     // Builds before 2026-11-23 put malisx2-0.4.0.zip in /sdcard/GPU Drivers.
     Device d;
-    oldZipAt(d.gpuDrivers() + "/malisx2-0.4.0.zip", "0.4.0+63e307e63a");
+    olderZipAt(d.gpuDrivers() + "/malisx2-0.4.0.zip");
     EXPECT_EQ(Outcome::kDone, d.run().outcome);
     EXPECT_FALSE(exists(d.gpuDrivers() + "/malisx2-0.4.0.zip"));
     EXPECT_EQ(newZipBytes(d.t), get(d.gpuDrivers() + "/malisx2-0.7.1.zip"));
     // Both earlier zips there: both go, one new zip.
     Device b;
-    oldZipAt(b.gpuDrivers() + "/malisx2-0.4.0.zip", "0.4.0+63e307e63a");
+    olderZipAt(b.gpuDrivers() + "/malisx2-0.4.0.zip");
     oldZipAt(b.gpuDrivers() + "/malisx2-0.6.1.zip");
     EXPECT_EQ(Outcome::kDone, b.run().outcome);
     EXPECT_FALSE(exists(b.gpuDrivers() + "/malisx2-0.4.0.zip"));
@@ -564,7 +582,7 @@ TEST(MaliSx2Upgrade, HakuxInUseMovesOnlyWithTheNewZipInItsList) {
     Device f;
     unpackOld(f.hakuxDrv());
     put(f.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
-    zipAt(f.hakuxStore() + "/malisx2-0.6.1.zip", metaOf("0.6.1+9fbc7da290"), "\x7f" "ELF someone else's build");
+    zipAt(f.hakuxStore() + "/malisx2-0.6.1.zip", realMeta061(), kUsersLib);
     EXPECT_EQ(Outcome::kDone, f.run().outcome);
     expectNew(f.hakuxDrv());
     EXPECT_EQ(kNewZip, get(f.hakuxDrv() + "/.hakux_package"));
@@ -580,4 +598,48 @@ TEST(MaliSx2Upgrade, HakuxInUseMovesOnlyWithTheNewZipInItsList) {
     EXPECT_EQ("malisx2-0.6.1.zip", get(u.hakuxDrv() + "/.hakux_package"));
     EXPECT_EQ(std::string(kOldLib), get(u.hakuxDrv() + "/libvulkan_malisx2.so"));
     EXPECT_EQ("the user's own", get(u.hakuxStore() + "/malisx2-0.7.1.zip"));
+}
+
+TEST(MaliSx2Upgrade, AUsersOwnBuildOfAnEarlierReleaseStays) {
+    // Built from 0.6.1's source, so with its very meta.json, and imported: it is nowhere replaced.
+    Device d;
+    auto unpackUsers = [](const std::string& dir) {
+        put(dir + "/meta.json", realMeta061());
+        put(dir + "/libvulkan_malisx2.so", kUsersLib);
+    };
+    unpackUsers(d.dolphin());
+    unpackUsers(d.armsx2(kOldId));
+    unpackUsers(d.hakuxDrv());
+    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
+    zipAt(d.hakuxStore() + "/malisx2-0.6.1.zip", realMeta061(), kUsersLib);
+    zipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip", realMeta061(), kUsersLib);
+    const std::string zip = get(d.gpuDrivers() + "/malisx2-0.6.1.zip");
+    const Result r = d.run();
+    EXPECT_EQ(Outcome::kNothing, r.outcome);
+    EXPECT_TRUE(r.changed.empty());
+    for (const std::string& dir : {d.dolphin(), d.armsx2(kOldId), d.hakuxDrv()}) {
+        EXPECT_EQ(realMeta061(), get(dir + "/meta.json")) << dir;
+        EXPECT_EQ(std::string(kUsersLib), get(dir + "/libvulkan_malisx2.so")) << dir;
+    }
+    EXPECT_EQ("malisx2-0.6.1.zip", get(d.hakuxDrv() + "/.hakux_package"));
+    EXPECT_EQ(zip, get(d.hakuxStore() + "/malisx2-0.6.1.zip"));
+    EXPECT_EQ(zip, get(d.gpuDrivers() + "/malisx2-0.6.1.zip"));
+    EXPECT_FALSE(exists(d.hakuxStore() + "/malisx2-0.7.1.zip"));
+    EXPECT_FALSE(exists(d.gpuDrivers() + "/malisx2-0.7.1.zip"));
+    // Built with its debug information, so larger than Nano reads (64 MiB): left too.
+    const off_t big = (off_t)64 << 20;
+    for (const std::string& dir : {d.dolphin(), d.armsx2(kOldId), d.hakuxDrv()})
+        ASSERT_EQ(0, truncate((dir + "/libvulkan_malisx2.so").c_str(), big)) << dir;   // sparse: no real bytes written
+    EXPECT_EQ(Outcome::kNothing, d.run().outcome);
+    for (const std::string& dir : {d.dolphin(), d.armsx2(kOldId), d.hakuxDrv()}) {
+        struct stat st;
+        ASSERT_EQ(0, stat((dir + "/libvulkan_malisx2.so").c_str(), &st)) << dir;
+        EXPECT_EQ(big, st.st_size) << dir;
+        EXPECT_EQ(realMeta061(), get(dir + "/meta.json")) << dir;
+    }
+    EXPECT_EQ("malisx2-0.6.1.zip", get(d.hakuxDrv() + "/.hakux_package"));
+    // The release's own library packed again with a changed meta.json: the user's too.
+    zipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip", metaOf("0.6.1+9fbc7da290"), kOldLib);
+    EXPECT_EQ(Outcome::kNothing, d.run().outcome);
+    EXPECT_TRUE(exists(d.gpuDrivers() + "/malisx2-0.6.1.zip"));
 }

@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Tuple
 
 from .config import Layout, NanoTreeError, Upstream
 from .gitcache import Cache, Fork
-from .patchfile import Patch
+from .patchfile import Patch, Section
 
 Entries = Dict[str, Tuple[str, str]]  # path relative to nano/ -> (mode, blob id)
 MARKER = ".nano-compose.json"
@@ -61,11 +61,12 @@ def worktree_entries(fork: Fork, cache: Cache, root: str, nano_dir: str = "nano"
         if xy == "??":
             dirty.append(rel)
             entries.setdefault(rel, ("100644", ""))
-        elif y == "D" or (x == "D" and y == " "):
+        elif (y == "D" and x != "U") or (x == "D" and y == " "):
             entries.pop(rel, None)
-        elif y in "MTUA" or x == "U" or xy in ("AA", "DU", "UD"):
+        elif y in "MTUA" or x == "U":
             # " A" is an intent-to-add entry (`git add -N`): the index holds the empty blob, so
-            # the file on disk is what counts.
+            # the file on disk is what counts. So it is for "UD", a file the other side of a merge
+            # deleted and this side changed: git leaves it on disk until the conflict is settled.
             if os.path.isfile(os.path.join(root, nano_dir, *rel.split("/"))):
                 dirty.append(rel)
                 entries.setdefault(rel, ("100644", ""))
@@ -105,6 +106,8 @@ def composed_entries(cfg: Upstream, base_tree: Entries, nano: Entries) -> Entrie
 
 def write_file(path: str, data: bytes, mode: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.islink(path):
+        os.remove(path)  # else the file it points at would be written
     with open(path, "wb") as f:
         f.write(data)
     if os.name == "posix":
@@ -152,6 +155,35 @@ def compose(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, out: str,
     return want
 
 
+def patched_file(cfg: Upstream, cache: Cache, path: str, sec: Optional[Section]
+                 ) -> Optional[Tuple[str, bytes]]:
+    """(mode, contents) of PATH, a path in the AOSP tree, as the base plus its section of the patch (SEC,
+    None without one) leave it; None when the patch deletes it. NanoTreeError when it can't be made: the
+    base file is not in the cache, or the section does not apply to it. The section's index line is not
+    looked at: only the hunks count."""
+    code, out_ls, _ = cache.git_rc("ls-tree", "-z", cfg.base, "--", path)
+    index = cache.temp_index()
+    try:
+        if code == 0 and out_ls.strip(b"\0"):
+            mode, _typ, sha = out_ls.strip(b"\0").partition(b"\t")[0].decode().split()
+            if not cache.has_object(sha):
+                raise NanoTreeError("%s of the base is not in the cache" % path)
+            cache.index_info(index, [(mode, sha, path)])
+        elif sec is None or not sec.added:
+            raise NanoTreeError("neither the base nor the patch has %s" % path)
+        if sec is not None:
+            ok, err = cache.apply_cached(index, sec.data)
+            if not ok:
+                raise NanoTreeError("the patch does not apply to %s: %s" % (path, err.strip()))
+        ent = cache.index_tree(index, "")
+        if path not in ent:
+            return None
+        mode, sha = ent[path]
+        return mode, cache.cat_blobs([sha])[sha]
+    finally:
+        cache.cleanup()
+
+
 def export_siblings(layout: Layout, cfg: Upstream, cache: Cache, out: str) -> List[str]:
     """Write each sibling file (a path in the AOSP tree outside Nano's folder) as the base plus the
     patch's section leave it, under OUT/<path>. Returns the siblings that could not be made."""
@@ -159,35 +191,13 @@ def export_siblings(layout: Layout, cfg: Upstream, cache: Cache, out: str) -> Li
     sections = {s.path: s for s in patch.sections}
     missing = []
     for path in cfg.siblings:
-        code, out_ls, _ = cache.git_rc("ls-tree", "-z", cfg.base, "--", path)
-        index = cache.temp_index()
         try:
-            entry = None
-            if code == 0 and out_ls.strip(b"\0"):
-                meta, _, _p = out_ls.strip(b"\0").partition(b"\t")
-                mode, _typ, sha = meta.decode().split()
-                entry = (mode, sha)
-            sec = sections.get(path)
-            if entry is None and (sec is None or not sec.added):
-                missing.append(path)
-                continue
-            if entry is not None:
-                if not cache.has_object(entry[1]):
-                    missing.append(path)
-                    continue
-                cache.index_info(index, [(entry[0], entry[1], path)])
-            if sec is not None:
-                ok, err = cache.apply_cached(index, sec.data)
-                if not ok:
-                    missing.append(path)
-                    continue
-            ent = cache.index_tree(index, "")
-            if path not in ent:
-                continue  # deleted by the patch
-            mode, sha = ent[path]
-            write_file(os.path.join(out, *path.split("/")), cache.cat_blobs([sha])[sha], mode)
-        finally:
-            cache.cleanup()
+            made = patched_file(cfg, cache, path, sections.get(path))
+        except NanoTreeError:
+            missing.append(path)
+            continue
+        if made is not None:   # None: the patch deletes it
+            write_file(os.path.join(out, *path.split("/")), made[1], made[0])
     return missing
 
 

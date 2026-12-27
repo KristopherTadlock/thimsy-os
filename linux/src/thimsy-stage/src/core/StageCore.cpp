@@ -76,6 +76,8 @@ Acts StageCore::start(Ms now) {
     // The launch guard's start (C3): nothing drawn yet, and when this launch began.
     out.push_back(Act::setKey(kKeyGameDrawn, ""));
     if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
+    // A "1" left by a stage that was killed would leave this game running under every menu.
+    out.push_back(Act::setKey(kKeyGameEnding, ""));
     // overlay.md 4.4 step 4: the overlay first, parked, then the game.
     if (setup_.overlay) {
         // The overlay leaves a raise to the CPU Quick Menu only while this reads "running": a value
@@ -174,6 +176,13 @@ Acts StageCore::overlayExited(Ms now) {
         return out;
     }
     Acts out;
+    if (keepOverlay_) {
+        // It died while the old game was closing for its switch, and only that overlay knew the next one:
+        // the game still ends by its ladder, then the launch does, not after 20 s of an empty Between.
+        out.push_back(Act::log("the overlay exited while a switch was closing the game: no next game comes"));
+        keepOverlay_ = false;
+        exitStatus_ = kExitSwitchFailed;
+    }
     watchdog_.disarm();
     // A dead overlay holds nothing: its hook lifts the gate when the socket closes, and padd drops
     // its intercept lease with its tap connection (guard 3). The stage drops its reasons, and
@@ -200,6 +209,9 @@ Acts StageCore::resetOverlay(Ms now, const std::string& why) {
     if (overlay_.running()) {
         killPending_ = true;
         out.push_back(Act::signalOverlay(SIGKILL));
+    } else if (setup_.overlay) {
+        // Between two crashes, or given up: a player who asks for the menu gets another try at once.
+        overlay_.startNow(now);
     }
     return out;
 }
@@ -229,13 +241,14 @@ Acts StageCore::rescueStarted(Ms now, int pid) {
 Acts StageCore::rescueExited(Ms now) {
     if (done_) return {};
     // A rescue that died with its menu up left rescue_active at 1: nothing else clears it, and the
-    // overlay never raises while it is set.
+    // overlay never raises while it is set. Cleared whatever the stage heard: the rescue writes the key
+    // before it sends `rescue-active 1`. After a park the key is the next launch's.
     Acts out = setRescueSvc(false);
     if (rescueActive_) {
-        out.push_back(Act::log("thimsy-rescue exited with its menu up: rescue_active is cleared"));
-        out.push_back(Act::setKey(kKeyRescueActive, "0"));
+        out.push_back(Act::log("thimsy-rescue exited with its menu up"));
         append(&out, setRescueActive(false));
     }
+    if (!keysGivenUp_) out.push_back(Act::setKey(kKeyRescueActive, "0"));
     // A dead rescue holds nothing either: the game it paused under its menu would stay held with
     // no menu to resume it from.
     if (runState_.has(kReasonRescue)) {
@@ -294,6 +307,7 @@ Acts StageCore::spawnFailed(Ms now, const std::string& why) {
 Acts StageCore::gameExited(Ms now) {
     if (done_ || mainExited_ || state_ == GameState::Starting || state_ == GameState::Gone) return {};
     if (state_ == GameState::Between) return {};
+    if (moving()) exitStatus_ = kExitSwitchFailed;   // it ended itself over its new screen
     mainExited_ = true;
     // parity-07: the step the game's main process ended in, before mainExited() moves the ladder on
     // to sweep up what is left of the cgroup (that kill is not how the game ended).
@@ -311,10 +325,20 @@ Acts StageCore::gameExited(Ms now) {
     return ladder_.mainExited(now);
 }
 
+Acts StageCore::cgroupPopulated(Ms) {
+    // In Starting too: the game may be in before the session's `spawned` is read.
+    if (done_ || inCgroup_) return {};
+    inCgroup_ = true;
+    if (state_ == GameState::Gone || ladder_.step() != Ladder::Step::Killed) return {};
+    return {Act::log("the game joined its cgroup after the kill: cgroup.kill again"), Act::cgroupKill()};
+}
+
 Acts StageCore::cgroupEmptied(Ms now) {
     if (done_ || state_ == GameState::Starting || state_ == GameState::Gone ||
         state_ == GameState::Between)
         return {};
+    if (!inCgroup_ && !mainExited_) return {};   // the game has not joined yet
+    if (moving()) exitStatus_ = kExitSwitchFailed;   // as in gameExited, which may come second
     Acts out{Act::log("the game's cgroup is empty")};
     if (keepOverlay_) {
         append(&out, enterBetween(now));
@@ -357,10 +381,12 @@ Acts StageCore::nextGame(Ms now, const LaunchInfo& info, long long bootMs) {
     setup_.launch = info;
     if (bootMs > 0) setup_.bootMs = bootMs;
     switched_ = true;
+    moveLeft_ = 0;
     betweenUntil_ = kNever;
     state_ = GameState::Starting;
     gamePid_ = 0;
     mainExited_ = false;
+    inCgroup_ = false;
     stateSaved_ = false;
     drawn_ = false;
     path_ = "unknown";
@@ -369,6 +395,7 @@ Acts StageCore::nextGame(Ms now, const LaunchInfo& info, long long bootMs) {
     runState_.resetForNext(info.retroarch());
     unplug_.reset(isExternalConnector(info.output));
     Acts out{Act::log("next game: " + info.definition + " (rotation " + std::to_string(info.rotation) + ")")};
+    setEnding(false, &out);
     out.push_back(Act::setKey(kKeyGameDrawn, ""));
     if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
     out.push_back(Act::setKey(kKeyOverlayPath, ""));
@@ -400,6 +427,12 @@ void StageCore::endMenus(bool own, Acts* out) {
     }
 }
 
+void StageCore::setEnding(bool on, Acts* out) {
+    if (on == ending_ || (on && keysGivenUp_)) return;
+    ending_ = on;
+    out->push_back(Act::setKey(kKeyGameEnding, on ? "1" : ""));
+}
+
 Acts StageCore::close(Ms now, bool own, bool save) {
     if (state_ == GameState::Between) return finish(now, kExitSwitchFailed);
     keepOverlay_ = false;
@@ -412,6 +445,7 @@ Acts StageCore::close(Ms now, bool own, bool save) {
         case GameState::Running: {
             Acts out;
             if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
+            setEnding(true, &out);
             endMenus(own, &out);
             if (parked_) out.push_back(Act::log("a parked launch closes: thawed for its ladder"));
             parked_ = false;   // dropHolds thaws it: QUIT or SIGTERM must reach it
@@ -439,7 +473,10 @@ Acts StageCore::closeNow(Ms now, bool own) {
         case GameState::Ending: {
             Acts out;
             if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
-            if (ladder_.clean()) endMenus(own, &out);   // a kill needs nobody's leave
+            if (ladder_.clean()) {   // a kill needs nobody's leave
+                setEnding(true, &out);
+                endMenus(own, &out);
+            }
             parked_ = false;
             // cgroup.kill kills a frozen cgroup too; a program that is asked first must run to end itself.
             append(&out, runState_.dropHolds(ladder_.clean()));
@@ -462,7 +499,9 @@ Acts StageCore::closeKeep(Ms now) {
         exitStatus_ = kExitDone;
         return {Act::log("close keep: the game is ending itself; the next one starts once it has")};
     }
-    Acts out = runState_.dropHolds(true);
+    Acts out;
+    setEnding(true, &out);
+    append(&out, runState_.dropHolds(true));
     ladder_.hold(now, false);
     append(&out, ladder_.close(now));
     return out;
@@ -520,6 +559,7 @@ Acts StageCore::exitNow() {
         out.push_back(Act::setKey(kKeyGameDrawn, ""));
         if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, ""));
     }
+    setEnding(false, &out);
     if (rescueActive_) {   // the stage stopped waiting for the rescue to exit
         rescueActive_ = false;
         out.push_back(Act::setKey(kKeyRescueActive, "0"));
@@ -581,6 +621,10 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             }
             break;
         case VerbKind::Heartbeat:
+            // The overlay beats on while it waits for the park's answer, and its `heartbeat off` finds no
+            // stage.sock any more: a watch armed here would keep a parked stage awake and kill the
+            // overlay of the unpark.
+            if (parked_ || parkPending_) break;
             if (!watchdog_.armed()) a.acts.push_back(Act::log("heartbeat: the menu is shown, the watch is armed"));
             watchdog_.beat(now);
             break;
@@ -600,7 +644,13 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts = resetOverlay(now, "overlay-reset");
             break;
         case VerbKind::RescueActive:
+            if (v.arg == "1" && !rescue_.running()) {   // no rescue would ever say 0
+                a.reply = "error no rescue";
+                break;
+            }
             a.acts = setRescueActive(v.arg == "1");
+            // Opened over a game that was asked to end: it would hold it in the gate (endMenus).
+            if (rescueActive_ && ladder_.waiting()) endMenus(false, &a.acts);
             break;
         case VerbKind::Path:
             if (state_ == GameState::Between) break;  // no game: nothing drew
@@ -637,7 +687,7 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
                 parkPending_ = true;
                 parkDeadline_ = now + kParkFreezeMs;
                 parkPollAt_ = now + kParkPollMs;
-                watchdog_.disarm();
+                watchdog_.hold(true, now);
                 a.acts.push_back(Act::log("park: the game is frozen behind the home"));
                 append(&a.acts, runState_.add(now, kReasonPark));
                 a.acts.push_back(Act::checkCgroup());   // the fake tree, and a fast kernel, are frozen at once
@@ -648,8 +698,15 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
         case VerbKind::Lease:
             if (!hasLease_ || parked_) {
                 a.reply = "error no lease";
+            } else if (v.arg == "shown") {
+                if (moveLeft_ > 0) a.acts.push_back(Act::log("the game shows on its new screen"));
+                moveLeft_ = 0;
+            } else if (v.arg == "refused") {
+                if (state_ == GameState::Running && ladder_.step() == Ladder::Step::Idle)
+                    a.acts = moveFailed(now, "the plane hook cannot show it there");
             } else {
                 a.reply = "lease";
+                if (leaseRotation_ >= 0) a.reply += " " + std::to_string(leaseRotation_);
                 a.withLease = true;
             }
             break;
@@ -667,11 +724,30 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             parkKillAt_ = kNever;
             overlay_.park(false);
             rescue_.park(false);
+            {
+                // Still moving from an earlier unpark: parked again before the game had shown there.
+                bool moved = moveLeft_ > 0;
+                std::string& output = setup_.launch.output;
+                if (!v.arg.empty()) {
+                    const std::string to = v.arg == "-" ? std::string() : v.arg;
+                    moved = moved || to != output;
+                    output = to;
+                    leaseRotation_ = v.rotation;
+                }
+                moveLeft_ = moved ? kMoveSteps : 0;
+                moveTickAt_ = moved ? now + kMoveStepMs : kNever;
+                if (moved)
+                    a.acts.push_back(Act::log("the game moves to " + (output.empty() ? "the built-in screen" : output)));
+            }
+            unplug_.reset(isExternalConnector(setup_.launch.output));
             // stage.sock first: the game's hook asks it for the lease as soon as the game runs.
             a.acts.push_back(Act::serveSock(true));
             a.acts.push_back(Act::setKey(kKeyStageDisplay, setup_.display));
             if (drawn_) a.acts.push_back(Act::setKey(kKeyGameDrawn, setup_.launch.definition));
-            append(&a.acts, runState_.remove(now, kReasonPark));
+            // The sleep's hold too: a sleep that met the park left it here, and its thaw went to no launch (the
+            // session wakes the one in front only). The device is awake, or nobody could start the game.
+            append(&a.acts, runState_.remove(now, kReasonPark | kReasonSleep));
+            watchdog_.setAsleep(false, now);
             if (setup_.overlay && !overlay_.running() && !overlay_.isStarting() && !overlay_.gaveUp())
                 append(&a.acts, startOverlay(now));
             if (rescueOn() && !rescue_.running() && !rescue_.isStarting() && !rescue_.gaveUp())
@@ -724,6 +800,9 @@ Acts StageCore::parkDone(Ms now) {
     parkPollAt_ = kNever;
     parked_ = true;
     keysGivenUp_ = true;
+    watchdog_.disarm();   // the overlay goes
+    watchdog_.hold(false, now);
+    unplug_.reset(false);   // nothing of it is on a screen: the unpark names the next one
     Acts out{Act::reply("ok"), Act::log("parked: the game's cgroup is frozen; the overlay and the rescue stop")};
     overlay_.park(true);
     rescue_.park(true);
@@ -734,6 +813,12 @@ Acts StageCore::parkDone(Ms now) {
     out.push_back(Act::setKey(kKeyStageDisplay, ""));
     out.push_back(Act::setKey(kKeyGameDrawn, ""));
     if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, ""));
+    // The rescue's keys too, now: at its exit the next launch's rescue may run already.
+    if (rescueActive_) {
+        append(&out, setRescueActive(false));
+        out.push_back(Act::setKey(kKeyRescueActive, "0"));
+    }
+    append(&out, setRescueSvc(false));
     out.push_back(Act::channel("parked"));
     return out;
 }
@@ -742,9 +827,25 @@ Acts StageCore::parkFailed(Ms now, const std::string& why) {
     parkPending_ = false;
     parkDeadline_ = kNever;
     parkPollAt_ = kNever;
+    // The menu is still up. What kept the game from freezing (the GPU's driver) may have hung the overlay too.
+    watchdog_.hold(false, now);
     Acts out{Act::log("park failed (" + why + "): the game runs on")};
     append(&out, runState_.remove(now, kReasonPark));
     out.push_back(Act::reply(why));
+    return out;
+}
+
+bool StageCore::moving() const {
+    return moveLeft_ > 0 && state_ == GameState::Running && !parked_ && ladder_.step() == Ladder::Step::Idle;
+}
+
+// The game saves as at any close; status 4 has the session bring the home up with its notice. The stage's
+// own close: the overlay does not know of it, and a menu it just opened would hold the game in the gate.
+Acts StageCore::moveFailed(Ms now, const std::string& why) {
+    moveLeft_ = 0;
+    exitStatus_ = kExitSwitchFailed;
+    Acts out{Act::log("the game cannot move to the other screen (" + why + "): closing it")};
+    append(&out, close(now, true));
     return out;
 }
 
@@ -831,7 +932,7 @@ Acts StageCore::onTick(Ms now) {
             out.push_back(Act::signalRescue(SIGKILL));
         }
     }
-    if (!parked_ && !parkPending_ && watchdog_.due(now)) {
+    if (watchdog_.due(now)) {
         if (state_ == GameState::Between || (switched_ && state_ == GameState::Starting)) {
             append(&out, finish(now, kExitSwitchFailed));
             return out;
@@ -840,7 +941,13 @@ Acts StageCore::onTick(Ms now) {
     }
     if (overlay_.due(now)) append(&out, startOverlay(now));
     if (rescue_.due(now)) append(&out, startRescue(now));
-    if (state_ != GameState::Between && unplug_.fire(now)) {
+    if (moving() && now >= moveTickAt_) {
+        moveTickAt_ = now + kMoveStepMs;
+        // Held (a menu over it, a sleep, a park) it draws nothing: only its own time counts.
+        if (runState_.reasons() == 0 && --moveLeft_ == 0) append(&out, moveFailed(now, "no picture in time"));
+    }
+    // Not while a park is awaited: done, it drops the watch; refused, the unplug closes the game then.
+    if (state_ != GameState::Between && !parkPending_ && unplug_.fire(now)) {
         out.push_back(Act::log("the game's output has been disconnected for 2 s: closing the game"));
         append(&out, close(now, true));
     }
@@ -856,7 +963,8 @@ Ms StageCore::nextDeadline() const {
     d = earliest(d, watchdog_.nextDeadline());
     d = earliest(d, overlay_.nextDeadline());
     d = earliest(d, rescue_.nextDeadline());
-    d = earliest(d, unplug_.nextDeadline());
+    if (state_ != GameState::Between && !parkPending_) d = earliest(d, unplug_.nextDeadline());   // as onTick
+    if (moving()) d = earliest(d, moveTickAt_);
     if (parkPending_) d = earliest(d, earliest(parkDeadline_, parkPollAt_));
     d = earliest(d, parkKillAt_);
     return d;

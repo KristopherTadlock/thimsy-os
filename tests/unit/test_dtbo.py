@@ -6,12 +6,14 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 from unittest import mock
 
 from tests import util
 from tests.fixtures import dtbo as fx
+from tests.fixtures import pac
 
 pd = util.load_script("patch_dtbo")
 avb = util.load_script("avb_footer")
@@ -134,6 +136,13 @@ def vbus_ref(t):
     return refs(t, "usb3")[0].replace(":target:0", "/__overlay__:extcon:0")
 
 
+def at(t, path):
+    """The node at PATH in fixture tree T (normed), to change in place."""
+    for part in path.strip("/").split("/"):
+        t = [k for k in t[2] if k[0] == part][0]
+    return t
+
+
 def fix_a(t):
     """Fixture tree T with dock fix A: usb3's VBUS extcon reference moved from __fixups__/extcon_gpio
     to the end of __fixups__/pmic_typec."""
@@ -193,8 +202,9 @@ class Fdt(util.TestCase):
         # the root's 8) becomes three.
         off = struct.unpack_from(">I", blob, 8)[0]
         nop = blob[:off + 8] + struct.pack(">3I", 4, 4, 4) + blob[off + 20:]
-        cases = [(blob[:-1], "FDT version 17, size"), (b"x" * 64, "not an FDT"), (b"\xd0\x0d", "too short"),
-                 (nop, "unexpected FDT token 4")]
+        newer = blob[:24] + struct.pack(">I", 18) + blob[28:]   # last_comp_version: libfdt reads up to 17
+        cases = [(blob[:-1], "FDT version 17 (compatible with 16), size"), (b"x" * 64, "not an FDT"),
+                 (b"\xd0\x0d", "too short"), (nop, "unexpected FDT token 4"), (newer, "(compatible with 18)")]
         for data, message in cases:
             with self.assertRaises(SystemExit) as e:
                 pd.parse_fdt(data)
@@ -395,12 +405,48 @@ class Edits(util.TestCase):
         for k in usb_elsewhere[2]:
             if k[0] == "fragment@2":
                 k[2][0][1][:] = [p for p in k[2][0][1] if p[0] != "vbus-supply"]
+        def connectors(change):
+            """The overlay with CHANGE(the PD overlay's subnodes) made."""
+            t = norm(fx.overlay())
+            change([k for k in t[2] if k[0] == "fragment@5"][0][2][0][2])
+            return t
+
+        def sink_only(kids):
+            kids[0][1][:] = [(n, fx.strs("sink") if n == "power-role" else v) for n, v in kids[0][1]]
+
+        bare_typec = norm(t)   # a fragment of the Type-C controller's that is not this patch's
+        bare_typec[2].insert(1, norm(fx.frag(8, [])))
+        set_refs(bare_typec, "pmic_typec", refs(bare_typec, "pmic_typec") + ["/fragment@8:target:0"])
         cases = [(no_vbus, "no node with a phandle for vddvbus"), (two_pd, "2 fragments target pmic_pd"),
-                 (usb_elsewhere, "the usb overlay's vbus-supply is not vddvbus")]
+                 (usb_elsewhere, "the usb overlay's vbus-supply is not vddvbus"),
+                 (connectors(sink_only), "the USB-C connector is not dual-role"),
+                 (connectors(lambda kids: kids.clear()), "0 usb-c-connector nodes"),
+                 (connectors(lambda kids: kids.append(("other",) + kids[0][1:])), "2 usb-c-connector nodes"),
+                 (bare_typec, "a fragment already targets pmic_typec")]
         for t, message in cases:
             with self.assertRaises(SystemExit) as e:
                 self.patch(t)
             self.assertIn(message, str(e.exception))
+
+
+    def test_makes_local_fixups_where_there_are_none(self):
+        """An entry without __local_fixups__ gets the node, or the loader would not renumber vbus-supply."""
+        t = norm(fx.overlay())
+        t[2][:] = [k for k in t[2] if k[0] != "__local_fixups__"]
+        local = parsed(self.patch(t)[0]).child("__local_fixups__")
+        self.assertEqual(tree(local), ("__local_fixups__", [], [
+            ("fragment@5", [], [("__overlay__", [("vbus-supply", fx.u32(0))], [])])]))
+
+    def test_refuses_what_it_would_lay_out_differently(self):
+        """An FDT that does not rebuild byte for byte (here: a gap before its strings) is refused, by check too."""
+        for t, call in ((fx.overlay(), pd.patch_entry), (patched(), pd.check_entry)):
+            blob = fx.fdt(t)
+            total, struct_off, strings_off = struct.unpack_from(">3I", blob, 4)
+            gap = bytearray(blob[:strings_off] + bytes(4) + blob[strings_off:])
+            struct.pack_into(">3I", gap, 4, total + 4, struct_off, strings_off + 4)
+            with self.assertRaises(SystemExit) as e:
+                call(bytes(gap))
+            self.assertIn("does not rebuild byte for byte", str(e.exception))
 
 
 class Table(util.TestCase):
@@ -415,6 +461,12 @@ class Table(util.TestCase):
         self.assertEqual(len(new), entries2[-1][1] + entries2[-1][0])
         self.assertEqual(header2[1], len(new) - 48)
         self.assertEqual(header2[:1] + header2[2:], header[:1] + header[2:])
+        # The entry's own words after its size and place (board id, revision, custom) stay too.
+        self.assertEqual([e[2:] for e in entries2], [e[2:] for e in entries])
+        # The difference is the image's, not a constant.
+        exact = fx.dt_table([fx.other_entry("a"), fx.other_entry("b"), fx.fdt(fx.overlay())], [1, 2, 0x2100], short=0)
+        new = pd.replace_entry(exact, 2, blob)
+        self.assertEqual(pd.parse_table(new)[0][1], len(new))
 
     def test_other_entries_unchanged(self):
         image = fx.dt_table([fx.other_entry("a"), fx.other_entry("b"), fx.fdt(fx.overlay()), fx.other_entry("c")],
@@ -436,6 +488,10 @@ class Table(util.TestCase):
         image = bytearray(fx.cube_dtbo(fx.fdt(fx.overlay())))
         struct.pack_into(">I", image, 32 + 32 + 4, struct.unpack_from(">I", image, 32 + 32 + 4)[0] + 4)
         cases = [(bytes(image), "entry 1 is not where the previous one ends"), (b"\0" * 64, "not a dt_table")]
+        for word, value in ((2, 64), (3, 48), (4, 0), (5, 64)):   # header size, entry size, count, where they start
+            other = bytearray(fx.cube_dtbo(fx.fdt(fx.overlay())))
+            struct.pack_into(">I", other, 4 * word, value)
+            cases.append((bytes(other), "unexpected dt_table header"))
         for data, message in cases:
             with self.assertRaises(SystemExit) as e:
                 pd.parse_table(data)
@@ -450,6 +506,8 @@ class Check(util.TestCase):
         self.assertEqual(pd.pdo_limits(0x04019028), (5000, 400))
         self.assertEqual(pd.pdo_limits(0xC0DC213C), (11000, 3000))   # PPS 3.3-11 V 3 A
         self.assertEqual(pd.pdo_limits(0x0002D0C8)[0], 9000)   # fixed 9 V 2 A
+        self.assertEqual(pd.pdo_limits(1 << 30 | 180 << 20 | 100 << 10), (9000, None))   # battery 5-9 V
+        self.assertEqual(pd.pdo_limits(2 << 30 | 240 << 20 | 100 << 10), (12000, None))   # variable 5-12 V
 
     def test_patched_passes(self):
         pd.check_entry(fx.fdt(patched()))
@@ -472,7 +530,11 @@ class Check(util.TestCase):
             ([("sink-pdos", fx.u32(0x0002D0C8))], "sink-pdos has 0x0002d0c8, above 5000 mV"),
             ([("source-pdos", fx.u32(0x04019064 + 1))], "source-pdos has 0x04019065, above 5000 mV or 1000 mA"),
             ([("source-pdos", fx.u32(0x0002D05A))], "above 5000 mV or 1000 mA"),
-        ] + [([(name, b"")], "has " + name) for name in pd.FORBIDDEN]
+            # The vendor's fast-charging switches.
+            ([("sprd,support-fchg", b"")], "has sprd,support-fchg"),
+            ([("sprd,support-pd-pps", b"")], "has sprd,support-pd-pps"),
+            ([("sprd,support-sfcp", b"")], "has sprd,support-sfcp"),
+        ]
         for props, message in cases:
             # On the fast charger's node, not the connector: the edits themselves still check out.
             t = patched()
@@ -482,6 +544,126 @@ class Check(util.TestCase):
             with self.assertRaises(SystemExit) as e:
                 pd.check_entry(fx.fdt(t))
             self.assertIn(message, str(e.exception), props)
+
+    def test_a_name_twice(self):
+        """A second property or subnode of the same name is refused: only the first would be checked, and
+        here the second offers 9 V."""
+        second = ("source-pdos", fx.u32(0x0002D0C8))
+        t = patched()
+        [k for k in t[2] if k[0] == "fragment@5"][0][2][0][2][0][1].append(second)
+        node = patched()
+        [k for k in node[2] if k[0] == "fragment@5"][0][2][0][2].append(("connector", [second], []))
+        for t, message in ((t, "/fragment@5/__overlay__/connector/source-pdos is there twice"),
+                           (node, "/fragment@5/__overlay__/connector is there twice")):
+            with self.assertRaises(SystemExit) as e:
+                pd.check_entry(fx.fdt(t))
+            self.assertIn(message, str(e.exception))
+
+    def refused(self, t, message):
+        with self.assertRaises(SystemExit) as e:
+            pd.check_entry(fx.fdt(t))
+        self.assertIn(message, str(e.exception))
+
+    def test_references_over_checked_values(self):
+        """A reference that would make the loader write over a value the check read is refused: the values as
+        stored are right, what the kernel gets is not."""
+        connector = "/fragment@5/__overlay__/connector"
+        for path, name in ((connector, "sink-pdos"), (connector, "source-pdos"), (connector, "data-role"),
+                           (connector, "power-role"), ("/fragment@5/__overlay__", "status"),
+                           ("/fragment@5/__overlay__", "vbus-supply"), ("/fragment@2/__overlay__", "vbus-supply"),
+                           ("/fragment@3/__overlay__", "vbus-supply"), (BATTERY, "dcp-jeita-temp-table")):
+            t = patched()
+            fixups(t).append(("evil", fx.strs("%s:%s:0" % (path, name))))
+            self.refused(t, "__fixups__/evil writes a phandle over %s %s" % (path, name))
+        # The loader adds the base tree's highest phandle to a cell named in __local_fixups__.
+        for name in ("sink-pdos", "source-pdos"):
+            t = patched()
+            at(t, "__local_fixups__/fragment@5/__overlay__")[2].append(("connector", [(name, fx.u32(0))], []))
+            self.refused(t, "__local_fixups__ changes /fragment@5/__overlay__/connector " + name)
+        t = patched()
+        at(t, "__local_fixups__")[2].append(("fragment", [], [("__overlay__", [], [
+            ("battery", [("dcp-jeita-temp-table", fx.u32(8))], [])])]))
+        self.refused(t, "__local_fixups__ changes %s dcp-jeita-temp-table" % BATTERY)
+        # The last label wins: the PD controller's edits would go to another node.
+        t = patched()
+        fixups(t).append(("evil", fx.strs("/fragment@5:target:0")))
+        self.refused(t, "/fragment@5:target:0 is in __fixups__ pmic_pd and evil")
+        # Another node's supply may come from the base tree.
+        t = patched()
+        at(t, "fragment@4/__overlay__")[1].append(("vbus-supply", fx.u32(fx.MISSING)))
+        fixups(t).append(("ldo", fx.strs("/fragment@4/__overlay__:vbus-supply:0")))
+        pd.check_entry(fx.fdt(t))
+
+    def test_port_switched_off(self):
+        for path, what in (("/fragment@5/__overlay__", "pmic_pd overlay"), ("/fragment@2/__overlay__", "usb overlay"),
+                           ("/fragment@3/__overlay__", "usb3 overlay"),
+                           ("/fragment@7/__overlay__", "pmic_typec overlay"),
+                           ("/fragment@5/__overlay__/connector", "USB-C connector")):
+            t = patched()
+            props = at(t, path)[1]
+            props[:] = [p for p in props if p[0] != "status"] + [("status", fx.strs("disabled"))]
+            self.refused(t, 'the %s\'s status is "disabled"' % what)
+            props[-1] = ("status", fx.strs("ok"))
+            if what != "pmic_typec overlay":
+                pd.check_entry(fx.fdt(t))
+
+    def test_typec_overlay_is_the_patchs(self):
+        """The Type-C controller's fragment is the patch's own: anything else in it is not from the patch."""
+        t = patched()
+        at(t, "/fragment@7/__overlay__")[1].append(("extcon-x", fx.u32(1)))
+        at(t, "/fragment@7/__overlay__")[2].append(("child", [], []))
+        self.refused(t, "the pmic_typec overlay has extcon-x, child, which the patch does not put there")
+
+    def test_supply_with_no_phandle(self):
+        """0 and 0xffffffff are not phandles, even when every vbus-supply agrees with them."""
+        for bad in (0, fx.MISSING):
+            t = patched()
+            for path, name in (("/fragment@1/__overlay__/charger@6a/otg-vbus", "phandle"),
+                               ("/fragment@2/__overlay__", "vbus-supply"), ("/fragment@3/__overlay__", "vbus-supply"),
+                               ("/fragment@5/__overlay__", "vbus-supply")):
+                props = at(t, path)[1]
+                props[:] = [(n, fx.u32(bad) if n == name else v) for n, v in props]
+            self.refused(t, "no node with a phandle for vddvbus")
+
+    def test_says_what_it_did_not_check(self):
+        """Of an image it does not know by its sha256, only the one entry's edits were checked, and without
+        vendor_boot not what other fragments do; a known image is known whole."""
+        image = self.write("dtbo.img", fx.cube_dtbo(fx.fdt(patched())))
+        base = self.write("vendor_boot.img", fx.vendor_boot(fx.base_dt()))
+        sha = hashlib.sha256(util.slurp(image)).hexdigest()
+        unknown = ("not an image this script knows: entry 2's other properties and the 2 other entries were not "
+                   "checked\n")
+        unmerged = "merge check skipped: no VENDOR_BOOT given"
+
+        def check(*args, inputs=None, **change):
+            out = io.StringIO()
+            devices = {k: d._replace(**change) for k, d in pd.DEVICES.items()}
+            with mock.patch.object(pd, "DEVICES", devices), mock.patch.object(pd, "PATCHED_INPUTS", inputs or {}), \
+                    mock.patch.object(pd, "merge_check", return_value=True), contextlib.redirect_stdout(out):
+                pd.cmd_check(image, *args)
+            return out.getvalue()
+
+        out = check()
+        self.assertIn(unknown, out)
+        self.assertIn(unmerged, out)
+        self.assertNotIn(unmerged, check(base))
+        for kw in (dict(tested_sha256=sha), dict(prswap_sha256=sha), dict(inputs={sha: ("", "test 42 DK1")})):
+            self.assertNotIn("not an image this script knows", check(**kw), kw)
+        self.assertIn("%s: test 42 DK1\n" % image, check(inputs={sha: ("", "test 42 DK1")}))
+
+    def test_table_size(self):
+        """The dt_table's total size may be a little short, as the RG Cube's; not past the entries' end, and
+        not so short that it leaves out a whole one."""
+        good = fx.cube_dtbo(fx.fdt(patched()))
+        end = len(good)
+        last = pd.parse_table(good)[1][-1][1]
+        for total, ok in ((end, True), (last + 1, True), (end + 1, False), (last, False), (0, False)):
+            image = self.write("t.img", good[:4] + struct.pack(">I", total) + good[8:])
+            proc = util.run_script("patch_dtbo", "check", image)
+            if ok:
+                self.assertOk(proc)
+            else:
+                self.assertFails(proc, "the dt_table's total size is %d; its entries end at %d" % (total, end))
 
     def test_source_ma_images(self):
         """A test image's source PDO: up to 1 A it checks out; above, only with --allow-over-rating (up to
@@ -564,14 +746,72 @@ class Check(util.TestCase):
         fails(t, "/soc/aon/usb@a00000 extcon is <0x00000011 0x00000022>, cell at byte 0 is not extcon_gpio's "
                  "phandle <0x00000007>")
 
+        def other(target, props, kids=()):
+            """The patched overlay with one more fragment, of TARGET, after the others."""
+            t = patched()
+            t[2].insert([k[0] for k in t[2]].index("__symbols__"), (
+                "fragment@9", [("target-path", fx.strs(target))], [("__overlay__", props, list(kids))]))
+            return t
+
+        # A later fragment that switches the PD controller off, or what it hangs on; one that takes the
+        # connector's second role.
+        controller, off = "/soc/aon/spi@400000/pmic@0/pd@e00", [("status", fx.strs("disabled"))]
+        fails(other(controller, off), '%s is switched off (status "disabled")' % controller)
+        fails(other("/soc/aon/spi@400000", off), '/soc/aon/spi@400000 is switched off (status "disabled")')
+        fails(other(controller, [], [("connector", [("power-role", fx.strs("source"))], [])]),
+              '%s/connector power-role is "source"' % controller)
+        # Switching off another node is that fragment's business.
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(pd.merge_check(fx.fdt(other("/soc/ion", off)), base))
+
+    def test_target_comes_before_target_path(self):
+        """A fragment with both goes where its target says, as libfdt has it; the merge check looks there."""
+        t = patched()
+        at(t, "fragment@5")[1].append(("target-path", fx.strs("/soc/ion")))
+        self.assertEqual(pd.live_path(parsed(fx.base_dt()), parsed(fx.fdt(t)), "/fragment@5/__overlay__/connector"),
+                         "/soc/aon/spi@400000/pmic@0/pd@e00/connector")
+        self.assertEqual(pd.live_path(parsed(fx.base_dt()), parsed(fx.fdt(t)), BATTERY), "/battery")
+
+    def test_what_the_merge_check_looks_for(self):
+        """Every edit but the jeita tables, by its place and name: one left out would not be looked for."""
+        root = pd.parse_fdt(fx.fdt(patched()), "t").root
+        pd_node, connector = "/fragment@5/__overlay__", "/fragment@5/__overlay__/connector"
+        self.assertEqual([(path, name) for path, name, _ in pd.expected_edits(root) if "jeita" not in name],
+                         [(connector, "data-role"), (connector, "sink-pdos"), (connector, "source-pdos"),
+                          ("/fragment@7/__overlay__", "use_pdhub_c2c"), ("/fragment@3/__overlay__", "use_pdhub_c2c"),
+                          ("/fragment@2/__overlay__", "use_pdhub_c2c"), (pd_node, "vbus-supply"),
+                          ("/fragment@3/__overlay__", "extcon")])
+
     def test_merge_check_skipped_without_fdtoverlay(self):
         base = self.write("vendor_boot.img", fx.vendor_boot(fx.base_dt()))
         image = self.write("dtbo.img", fx.cube_dtbo(fx.fdt(patched())))
         proc = self.assertOk(util.run_script("patch_dtbo", "check", image, base, env={"PATH": "/nonexistent"}))
         self.assertIn("merge check skipped: no fdtoverlay on PATH", proc.stdout)
 
+    def test_vendor_boot_with_a_bare_fdt(self):
+        """The dtb section may be the FDT itself, with padding after it: the FDT's own size is taken."""
+        dtb = fx.base_dt()
+        table = 32 + 32   # what fx.vendor_boot() puts before the FDT
+        image = bytearray(fx.vendor_boot(dtb))
+        start = image.index(dtb)
+        self.assertEqual(start % 4096, table)
+        for pad in (0, 512):
+            bare = image[:start - table] + dtb + bytes(pad)
+            struct.pack_into("<I", bare, 2100, len(dtb) + pad)
+            self.assertEqual(pd.vendor_boot_dtb(bytes(bare)), dtb, pad)
+
     def test_vendor_boot_dtb_errors(self):
-        for data, message in ((b"NOTVNDR!" + bytes(4096), "not a vendor boot image"),):
+        good = fx.vendor_boot(fx.base_dt())
+        self.assertEqual(pd.vendor_boot_dtb(good), fx.base_dt())   # without fdtoverlay too
+        self.assertEqual(pd.vendor_boot_dtb(fx.vendor_boot(fx.base_dt(), page=2048)), fx.base_dt())
+
+        def words(at, *values):
+            return good[:at] + struct.pack("<%dI" % len(values), *values) + good[at + 4 * len(values):]
+
+        dtb_size = struct.unpack_from("<I", good, 2100)[0]
+        for data, message in ((b"NOTVNDR!" + bytes(4096), "not a vendor boot image"),
+                              (words(8, 2), "header version 2"), (words(12, 0), "header version 4"),
+                              (words(2100, dtb_size - 4), "the base FDT runs past the dtb section")):
             with self.assertRaises(SystemExit) as e:
                 pd.vendor_boot_dtb(data)
             self.assertIn(message, str(e.exception))
@@ -975,8 +1215,28 @@ class Footer(util.TestCase):
                                        "rollback_index_location": "0"})
         self.assertEqual((footer.partition_name, footer.image_size, footer.original_size), ("dtbo", 8388608, 538536))
 
+    def test_each_value_goes_to_its_own_option(self):
+        """A footer whose values all differ (the RG Cube's are mostly 0), with a second property: each is
+        given back under its own name, and the image's Flags, not the hash descriptor's."""
+        text = DTBO_INFO
+        for old, new in (("Rollback Index:           0", "Rollback Index:           5"),
+                         ("\nFlags:                    0", "\nFlags:                    2"),
+                         ("Rollback Index Location:  0", "Rollback Index Location:  3"),
+                         (SALT, "ab" * 32)):
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        with open(self.info, "w") as f:
+            f.write(text + "    Prop: second -> 'two'\n")
+        with mock.patch.dict(os.environ, self.env):
+            avb.add_footer("out.img", avb.footer_info("dtbo.img"), "dtbo", 8388608)
+        call, = [c for c in util.slurp(self.log, text=True).splitlines() if c.startswith("avbtool add_hash_footer")]
+        for option in ("--rollback_index 5", "--flags 2", "--rollback_index_location 3", "--salt " + "ab" * 32,
+                       "--prop " + FINGERPRINT, "--prop second:two"):
+            self.assertIn(" %s " % option, call + " ")
+
     def test_footer_info_needs_every_field(self):
-        for line in ("Salt:", "Image size:", "Original image size:", "Partition Name:", "Flags:"):
+        for line in ("Salt:", "Image size:", "Original image size:", "Partition Name:", "Flags:", "Algorithm:",
+                     "Rollback Index:", "Rollback Index Location:"):
             text = "\n".join(i for i in DTBO_INFO.splitlines() if not i.strip().startswith(line))
             with open(self.info, "w") as f:
                 f.write(text)
@@ -1018,8 +1278,9 @@ class Patch(util.TestCase):
     def sign(self, name, raw, **env):
         path = self.write(name, raw)
         cmd = ["avbtool", "add_hash_footer", "--image", path, "--partition_name", "dtbo", "--partition_size",
-               str(PARTITION), "--key", self.env["AVB_KEY"], "--salt", SALT, "--algorithm", "SHA256_RSA4096",
-               "--rollback_index", "0", "--rollback_index_location", "0", "--flags", "0", "--prop", FINGERPRINT]
+               str(PARTITION), "--key", self.env["AVB_KEY"], "--salt", "ab" * 32, "--algorithm", "SHA256_RSA4096",
+               "--rollback_index", "5", "--rollback_index_location", "3", "--flags", "2", "--prop", FINGERPRINT,
+               "--prop", "second:two"]   # no two alike, so none can pass for another
         self.assertOk(util.run(cmd, env=dict(self.env, **env)))
         return path
 
@@ -1053,6 +1314,46 @@ class Patch(util.TestCase):
         calls = [c for c in util.slurp(self.log, text=True).splitlines() if "add_hash_footer" in c]
         self.assertEqual(len(calls), 2 + 2)   # setUp's and the test's own signing, then the patch's two
         self.assertOk(util.run_script("patch_dtbo", "check", self.dst))
+
+    def test_a_failed_run_leaves_no_output(self):
+        """An earlier run's output goes before a run that fails, or it would pass for this one's."""
+        for kw, message in ((dict(tested=True), "is not the image approved"), (dict(source_ma=905), "--source-ma 905")):
+            self.write("out.img", b"an earlier run's image")
+            with self.assertRaises(SystemExit) as e:
+                self.patch(**kw)
+            self.assertIn(message, str(e.exception))
+            self.assertFalse(os.path.exists(self.dst), message)
+        self.write("out.img", b"an earlier run's image")
+        self.patch()
+        self.assertEqual(len(util.slurp(self.dst)), PARTITION)
+        self.assertFalse(os.path.exists(self.dst + ".part"))
+
+    def test_the_stock_image_is_never_overwritten(self):
+        """The output may not be the input, nor any image the patch starts from (the arguments swapped)."""
+        stock = util.slurp(self.src)
+        other = self.write("other.img", b"x")
+        for src, message in ((self.src, "is the input too"), (other, "is an image this patch starts from")):
+            sha = hashlib.sha256(stock).hexdigest()
+            device = pd.Device("RG Cube", 2, 0x2100, "dtbo", PARTITION, "")
+            with mock.patch.dict(os.environ, self.env), mock.patch.object(pd, "DEVICES", {sha: device}), \
+                    self.assertRaises(SystemExit) as e:
+                pd.cmd_patch(src, self.src, False)
+            self.assertIn(message, str(e.exception))
+            self.assertEqual(util.slurp(self.src), stock)
+
+    def test_the_device_must_match(self):
+        """An image the table knows, but for another partition, size, entry or board, is refused."""
+        for change, message in ((dict(partition="dtbo_a"), "the footer is for dtbo, %d bytes" % PARTITION),
+                                (dict(partition_size=PARTITION * 2), "the footer is for dtbo, %d bytes" % PARTITION),
+                                (dict(dtbo_idx=1), "entry 1 is not the RG Cube's board"),
+                                (dict(board_id=0x2101), "entry 2 is not the RG Cube's board")):
+            device = pd.Device("RG Cube", 2, 0x2100, "dtbo", PARTITION, "")._replace(**change)
+            sha = hashlib.sha256(util.slurp(self.src)).hexdigest()
+            with mock.patch.dict(os.environ, self.env), mock.patch.object(pd, "DEVICES", {sha: device}), \
+                    self.assertRaises(SystemExit) as e:
+                pd.cmd_patch(self.src, self.dst, False)
+            self.assertIn(message, str(e.exception), change)
+            self.assertFalse(os.path.exists(self.dst))
 
     def test_unknown_image(self):
         with mock.patch.dict(os.environ, self.env), self.assertRaises(SystemExit) as e:
@@ -1313,6 +1614,22 @@ class Patch(util.TestCase):
             run(self.path("approved.img"), self.path("x.img"))
         self.assertIn("is not a dtbo this patch knows", str(e.exception))
 
+    def test_patched_input_has_the_stock_tables(self):
+        """A PATCHED_INPUTS image with thermal2 tables is refused, listed by mistake: patched without --jeita
+        it would keep them."""
+        stock_sha = hashlib.sha256(util.slurp(self.src)).hexdigest()
+        self.patch(jeita="thermal2")
+        made = self.path("made.img")
+        os.replace(self.dst, made)
+        device = pd.Device("RG Cube", 2, 0x2100, "dtbo", PARTITION, "", "thermal2")
+        inputs = {hashlib.sha256(util.slurp(made)).hexdigest(): (stock_sha, "a listed image")}
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(pd, "DEVICES", {stock_sha: device}), \
+                mock.patch.object(pd, "PATCHED_INPUTS", inputs), self.assertRaises(SystemExit) as e:
+            pd.cmd_patch(made, self.dst, False)
+        self.assertIn("(a listed image) has thermal2 tables; PATCHED_INPUTS takes images with the stock ones only",
+                      str(e.exception))
+        self.assertFalse(os.path.exists(self.dst))
+
     def test_already_patched_input(self):
         """An image the patch already made is not a known input unless PATCHED_INPUTS lists it."""
         self.patch()
@@ -1329,6 +1646,8 @@ class Patch(util.TestCase):
         self.assertOk(util.run_script("patch_dtbo", "tested"))
         self.assertEqual([(d.name, d.tested_sha256, d.tested_jeita) for d in pd.DEVICES.values()],
                          [("RG Cube", TH2_SHA256, "thermal2")])
+        # Which entry and board, and where it is written (usb_c_dock_plan.md): the dtbo partition, 8 MiB.
+        self.assertEqual([d[1:5] for d in pd.DEVICES.values()], [(2, 0x2100, "dtbo", 8 << 20)])
         # PATCHED_INPUTS: images made from a DEVICES image, never an approved one.
         approved = {d.tested_sha256 for d in pd.DEVICES.values()}
         self.assertEqual(set(pd.PATCHED_INPUTS) & approved, set())
@@ -1417,6 +1736,66 @@ class RealAvbtool(util.TestCase):
 
 
 class Build(util.TestCase):
+    def dtbo_step(self, status=(0, 0), pr_swap="0", patch_text=None):
+        """Runs build.sh's dtbo step (PATCH_TEXT: with those replacements) on a small PAC, with the real
+        pactool.py and a stand-in patch_dtbo.py whose `patch` and `check` end with STATUS. Returns (exit
+        status, {slot: contents}, the calls)."""
+        text = util.slurp(os.path.join(util.SCRIPTS, "build.sh"), text=True)
+        step = text.index('if [[ "$DOCK_FIX" == 1 ]]; then\n')
+        block = text[step:text.index("\nfi\n", step) + 4]
+        for old, new in patch_text or ():
+            self.assertEqual(block.count(old), 1, old)
+            block = block.replace(old, new)
+        root = self.path("root")
+        os.makedirs(os.path.join(root, "scripts"), exist_ok=True)
+        os.makedirs(os.path.join(root, "images"), exist_ok=True)
+        shutil.copyfile(os.path.join(util.SCRIPTS, "pactool.py"), os.path.join(root, "scripts", "pactool.py"))
+        log = os.path.join(root, "calls")
+        with open(os.path.join(root, "scripts", "patch_dtbo.py"), "w") as f:
+            f.write("import sys\nargs = sys.argv[1:]\nopen(%r, 'a').write(' '.join(args) + '\\n')\n"
+                    "if args[0] == 'patch':\n    open(args[-1], 'wb').write(b'patched!')\n    sys.exit(%d)\n"
+                    "sys.exit(%d)\n" % (log, *status))
+        base, made = os.path.join(root, "base.pac"), os.path.join(root, "made.pac")
+        entries = [("DTBO", "dtbo.img", b"stock..!"), ("DTBO_B", "dtbo_b.img", b"stock..!")]
+        layout = pac.build(base, entries, with_crcs=False)
+        shutil.copyfile(base, made + ".partial")
+        proc = util.run(["bash", "-c", "set -euo pipefail\n" + block], env={
+            "ROOT": root, "WORK": root, "DOCK_FIX": "1", "PR_SWAP": pr_swap, "base_pac": base, "pac": made,
+            "vendor_boot": "vendor_boot"})
+        data = util.slurp(made + ".partial")
+        calls = [c.replace(root + "/images/", "") for c in util.slurp(log, text=True).splitlines()]
+        return proc, {slot: data[o:o + n] for slot, (o, n) in layout.items()}, calls
+
+    def test_dtbo_step_writes_the_checked_image_to_both_slots(self):
+        for pr_swap, options in (("0", "--tested"), ("1", "--tested --pr-swap")):
+            proc, slots, calls = self.dtbo_step(pr_swap=pr_swap)
+            self.assertOk(proc)
+            self.assertEqual(slots, {"DTBO": b"patched!", "DTBO_B": b"patched!"})
+            self.assertEqual(calls[-2:], ["patch %s dtbo.img dtbo.img.patched" % options,
+                                          "check dtbo.img.patched vendor_boot.patched"])
+
+    def test_dtbo_step_stops_the_build(self):
+        """A patch or a check that fails, or a package that does not hold the checked image, ends the build."""
+        stock = {"DTBO": b"stock..!", "DTBO_B": b"stock..!"}
+        for status in ((1, 0), (0, 1)):
+            proc, slots, _ = self.dtbo_step(status)
+            self.assertNotEqual(proc.returncode, 0, status)
+            self.assertEqual(slots, stock)
+        wrong = [('replace "$pac.partial" "$slot" "$dtbo.patched"', 'replace "$pac.partial" "$slot" "$dtbo"')]
+        self.assertNotEqual(self.dtbo_step(patch_text=wrong)[0].returncode, 0)
+
+    def test_dock_fix_values(self):
+        """0 and 1 only: any other value ends the build, not the stock dtbo without a word."""
+        text = util.slurp(os.path.join(util.SCRIPTS, "build.sh"), text=True)
+        start = text.index('DOCK_FIX="${DOCK_FIX:-1}"\n')
+        block = "set -euo pipefail\n" + text[start:text.index("\nesac\n", start) + 6]
+        for value, ok in (("0", True), ("1", True), ("", True), ("2", False), ("yes", False)):
+            proc = util.run(["bash", "-c", block], env={"DOCK_FIX": value, "ROOT": util.ROOT})
+            if ok:
+                self.assertOk(proc)
+            else:
+                self.assertFails(proc, "DOCK_FIX must be 0 or 1")
+
     def test_build_sh(self):
         """DOCK_FIX defaults to 1 (test 40, DOCK_FIX=0 opts out); with 1, build.sh refuses early
         without an approved image or fdtoverlay, and later patches DTBO from the base PAC into both
@@ -1462,7 +1841,9 @@ class Build(util.TestCase):
         # The .pac's name comes after it.
         self.assertGreater(text.index('pac="$OUT/RG_Cube_Thimsy_OS_v$VERSION$VARIANT.pac"'), start)
         b144 = util.slurp(os.path.join(util.SCRIPTS, "build_144.sh"), text=True)
-        self.assertRegex(b144, r"for v in [A-Z_0-9 ]* PR_SWAP [A-Z_0-9 ]*; do")
+        self.assertRegex(b144, r"for v in [A-Z_0-9 ]* DOCK_FIX [A-Z_0-9 ]* PR_SWAP [A-Z_0-9 ]*; do\n"
+                               r' +\[\[ -n \$\{!v\+x\} \]\] && env_args\+=\(-e "\$v"\)\n')
+        self.assertIn('\n    "${env_args[@]}" \\\n    build bash', b144)
 
     def test_all_modes_only_with_the_1_4_4_system(self):
         text = util.slurp(os.path.join(util.SCRIPTS, "build.sh"), text=True)

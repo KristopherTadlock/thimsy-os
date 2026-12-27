@@ -37,6 +37,7 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "NanoAtomicFile.h"
 
 namespace nanolinux {
 namespace monitormodes {
@@ -107,27 +108,11 @@ class RealEnv : public Env {
     }
     bool writeFile(const std::string& path, const std::string& text) override {
         makeParent(path);
-        const std::string tmp = path + ".tmp";
-        const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-        if (fd < 0) {
-            ALOGW("%s: %s", tmp.c_str(), strerror(errno));
-            return false;
-        }
-        size_t done = 0;
-        while (done < text.size()) {
-            const ssize_t w = ::write(fd, text.data() + done, text.size() - done);
-            if (w < 0 && errno == EINTR) continue;
-            if (w <= 0) break;
-            done += (size_t)w;
-        }
-        const bool ok = done == text.size() && ::fsync(fd) == 0;
-        ::close(fd);
-        if (!ok || ::rename(tmp.c_str(), path.c_str()) != 0) {
-            ALOGW("%s: not written: %s", path.c_str(), strerror(errno));
-            ::unlink(tmp.c_str());
-            return false;
-        }
-        return true;
+        // The folder too: a mode that hangs the device at once is what the applying mark is for, and ext4
+        // writes a rename up to 5 s later. A few writes for each monitor, none while it just runs.
+        if (android::atomicfile::writeFile(path, text, 0644, android::atomicfile::Sync::Folder)) return true;
+        ALOGW("%s: not written: %s", path.c_str(), strerror(errno));
+        return false;
     }
     void removeFile(const std::string& path) override { ::unlink(path.c_str()); }
     void removeAtTerm(const std::string& path) override {
@@ -199,14 +184,15 @@ class Output::HolderPlatform : public android::monhold::Platform {
         std::string text;
         return env_->readFile(kStoreFile, &text) ? text : std::string();
     }
-    void writeStore(const std::string& text) override {
-        if (text.empty()) {
-            env_->removeFile(kStoreFile);
-        } else {
-            env_->writeFile(kStoreFile, text);
-        }
+    bool writeStore(const std::string& text) override {
+        if (!text.empty()) return env_->writeFile(kStoreFile, text);
+        env_->removeFile(kStoreFile);
+        std::string left;
+        return !env_->readFile(kStoreFile, &left);
     }
-    void publish(const std::string& value) override { env_->setProp(kMonitorModeProp, value); }
+    void publish(const std::string& value) override {
+        if (!quiet) env_->setProp(kMonitorModeProp, value);
+    }
     void apply() override { applyAsked = true; }
     // ro.gammaos.display.uhd as nano-144's SystemProperties.getBoolean reads it.
     bool uhd() override {
@@ -218,6 +204,7 @@ class Output::HolderPlatform : public android::monhold::Platform {
     bool dual() override { return env_->prop(kDisplayModeProp) == "dual" && env_->prop(kDualCapProp) == "1"; }
 
     std::atomic<bool> applyAsked{false};
+    bool quiet = false;   // the store alone is wanted (forgetStoredLocked): the property stays as it is
 
  private:
     Env* env_;
@@ -287,6 +274,7 @@ int Output::pick(const std::string& connector, const std::vector<DrmMode>& modes
 
 void Output::lit(bool onOutput) {
     std::lock_guard<std::mutex> lk(mu_);
+    onPanels_ = false;
     if (!started_ || !connected_) return;
     // Not lit: the monitor stays known, at no mode of its own (a trial then fails its verify and goes
     // back; Nano is on the panels until the session starts it again).
@@ -326,6 +314,7 @@ bool Output::command(const std::string& verb, const std::string& args, std::stri
         std::lock_guard<std::mutex> lk(mu_);
         if (!started_) {
             // The overlay (it never splashes), or a home whose splash named no output.
+            if (args == "forget") return forgetStoredLocked(out);
             *out = "Error: no monitor\n";
             return false;
         }
@@ -337,6 +326,21 @@ bool Output::command(const std::string& verb, const std::string& args, std::stri
     return status == 0;
 }
 
+// A Holder for this one command, on the store as the Nano before left it: its marks are settled first, as
+// the first pick would. This process's own Holder is not started, so the running marker stays as it is.
+bool Output::forgetStoredLocked(std::string* out) {
+    HolderPlatform platform(env_);
+    platform.quiet = true;
+    android::monhold::Holder holder(&platform);
+    std::string running;
+    holder.start(!env_->readFile(kRunningFile, &running));
+    int status = 1;
+    *out = holder.command("forget", &status);
+    if (status != 0) return false;
+    env_->removeFile(kSessionFile);
+    return true;
+}
+
 bool Output::tick() {
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -346,7 +350,10 @@ bool Output::tick() {
     if (!platform_->applyAsked.exchange(false)) return false;
     // nano-144 applies the choice after every verb, and SurfaceFlinger ignores a mode the display
     // already runs at; a re-splash would blank the monitor, so the same lit mode is not set again.
+    // On the panels because no output is named (the built-in screen is Dual Screen's main one, a dock notice)
+    // it would only blank them: the next splash on the monitor asks for the held mode anyway.
     std::lock_guard<std::mutex> lk(mu_);
+    if (onPanels_) return false;
     return !(lit_ && picked_ >= 0 && holder_->heldIndex() == picked_);
 }
 
@@ -360,6 +367,7 @@ bool Output::busy() {
 
 void Output::panels() {
     std::lock_guard<std::mutex> lk(mu_);
+    onPanels_ = true;
     // A connector still reads connected: its monitor is plugged in.
     auto plugged = [this](const std::string& uniqueId) {
         std::string status;
@@ -420,11 +428,7 @@ void Output::saveSessionLocked() {
 }
 
 Output& output() {
-    static Output* o = [] {
-        Output* made = new Output(Env::real());   // never deleted: the exit path and threads use it
-        std::atexit([] { output().cleanExit(); });
-        return made;
-    }();
+    static Output* o = new Output(Env::real());   // never deleted: the exit path and threads use it
     return *o;
 }
 

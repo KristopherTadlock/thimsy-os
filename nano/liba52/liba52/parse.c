@@ -23,6 +23,7 @@
 
 #include "config.h"
 
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
@@ -51,12 +52,24 @@ typedef struct {
 
 static uint8_t halfrate[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3};
 
+/*
+ * Thimsy: once per process. The tables are shared by all states, and while they are made the window
+ * holds values up to 5e7: a decoder started beside one that plays gave that one a burst of noise.
+ * mm_accel would only choose djbfft, which is not built.
+ */
+static pthread_once_t imdct_once = PTHREAD_ONCE_INIT;
+
+static void imdct_init_once (void)
+{
+    a52_imdct_init (0);
+}
+
 a52_state_t * a52_init (uint32_t mm_accel)
 {
     a52_state_t * state;
     int i;
 
-    state = malloc (sizeof (a52_state_t));
+    state = calloc (1, sizeof (a52_state_t));	/* Thimsy: was malloc */
     if (state == NULL)
 	return NULL;
 
@@ -73,7 +86,7 @@ a52_state_t * a52_init (uint32_t mm_accel)
 
     state->lfsr_state = 1;
 
-    a52_imdct_init (mm_accel);
+    pthread_once (&imdct_once, imdct_init_once);	/* Thimsy */
 
     return state;
 }
@@ -135,6 +148,33 @@ int a52_frame (a52_state_t * state, uint8_t * buf, int * flags,
     static sample_t slev[4] = {LEVEL_3DB, LEVEL_6DB, 0, LEVEL_6DB};
     int chaninfo;
     int acmod;
+
+    /*
+     * Thimsy: the last block may have left the overlap samples in the channels of its own frame. Mix
+     * them down to the output's as a52_block does, while that frame's channels and levels are still
+     * known: this frame may have others.
+     */
+    if (!state->downmixed) {
+	state->downmixed = 1;
+	a52_downmix (state->samples + 1536 + ((state->output & A52_LFE) ? 256 : 0),
+		     state->acmod, state->output, 0,
+		     state->clev, state->slev);
+    }
+
+    /*
+     * Thimsy: a frame's first block sends everything the later ones may reuse, so nothing of an
+     * earlier frame, whole or damaged, is kept but the overlap samples and the dither.
+     */
+    {
+	sample_t * samples = state->samples;
+	int downmixed = state->downmixed;
+	uint16_t lfsr_state = state->lfsr_state;
+
+	memset (state, 0, sizeof (a52_state_t));
+	state->samples = samples;
+	state->downmixed = downmixed;
+	state->lfsr_state = lfsr_state;
+    }
 
     state->fscod = buf[4] >> 6;
     state->halfrate = halfrate[buf[5] >> 3];

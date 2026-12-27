@@ -81,6 +81,9 @@ bool SessionShadeIo::spawn(const ts::CompileJob& job) {
               paths_.jobFile.c_str(), strerror(errno));
         return false;
     }
+    // What the job before wrote: a shaderc that never gets as far as opening the file leaves it, and
+    // pollEnd would show it as this preset's error.
+    removeFile(paths_.stderrFile);
     id_ = id;
     waiting_ = true;
     sentMs_ = clock_();

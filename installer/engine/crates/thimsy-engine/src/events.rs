@@ -2,7 +2,7 @@
 //! for a terminal.
 
 use serde::Serialize;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,6 +19,17 @@ pub fn parent_gone() -> bool {
 /// Records that the app is gone (see [`parent_gone`]).
 pub fn set_parent_gone() {
     PARENT_GONE.store(true, Ordering::SeqCst);
+}
+
+/// For a command with nothing to say for a long time: writes an empty line,
+/// so that a closed pipe is noticed (see [`parent_gone`]). On Windows
+/// nothing else tells that the app is gone. The app skips empty lines; a
+/// terminal gets none.
+pub fn check_app() {
+    let mut out = std::io::stdout().lock();
+    if !out.is_terminal() && writeln!(out).and_then(|_| out.flush()).is_err() {
+        set_parent_gone();
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -240,7 +251,7 @@ impl Reporter {
         });
     }
     pub fn error(&self, err: &anyhow::Error) {
-        let (code, hint) = crate::error::code_of(err);
+        let (code, _) = crate::error::code_of(err);
         let message = err
             .chain()
             .map(|c| c.to_string())
@@ -249,7 +260,7 @@ impl Reporter {
         self.emit(Event::Error {
             code: code.as_str().into(),
             message,
-            hint: hint.map(|h| crate::i18n::tr(&h)),
+            hint: crate::error::shown_hint(err),
         });
     }
 }

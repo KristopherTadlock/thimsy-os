@@ -84,6 +84,8 @@ def disassemble(addr, w):
         return "%s %s, [%s], #%d" % (name, _reg(rd, wide), _reg(rn, True, sp=True), _signed((w >> 12) & 0x1ff, 9))
     if w & 0x1f800000 == 0x12800000:                       # movn, movz, movk
         opc, hw, imm = (w >> 29) & 3, (w >> 21) & 3, (w >> 5) & 0xffff
+        if hw > 1 and not sf:                              # reserved
+            return "? %08x" % w
         if opc == 0 and (imm or not hw) and (sf or imm != 0xffff):   # movn, as its mov alias
             return "mov %s, #0x%x" % (_reg(rd, sf), ~(imm << (16 * hw)) & ((1 << (64 if sf else 32)) - 1))
         if opc == 2:
@@ -92,6 +94,8 @@ def disassemble(addr, w):
             return "movk %s, #0x%x" % (_reg(rd, sf), imm) + (", lsl #%d" % (16 * hw) if hw else "")
     if w & 0x1f800000 == 0x12000000:                       # and, orr, eor, ands (immediate)
         opc = (w >> 29) & 3
+        if w & (1 << 22) and not sf:                       # N, reserved
+            return "? %08x" % w
         value = _bitmask((w >> 22) & 1, (w >> 16) & 63, (w >> 10) & 63, 64 if sf else 32)
         if value is not None and opc == 1 and rn == 31 and not _move_wide(value, 64 if sf else 32):
             return "mov %s, #0x%x" % (_reg(rd, sf, sp=True), value)
@@ -99,6 +103,8 @@ def disassemble(addr, w):
             return "%s %s, %s, #0x%x" % (["and", "orr", "eor"][opc], _reg(rd, sf, sp=True), _reg(rn, sf), value)
     if w & 0x1f000000 == 0x0a000000:                       # and, orr, eor, ands (shifted register)
         opc, n, shift, amount = (w >> 29) & 3, (w >> 21) & 1, (w >> 22) & 3, (w >> 10) & 63
+        if amount > 31 and not sf:                         # reserved
+            return "? %08x" % w
         if opc == 1 and n == 0 and rn == 31 and amount == 0:
             return "mov %s, %s" % (_reg(rd, sf), _reg(rm, sf))
         if n == 0 and opc in (0, 1, 2):
@@ -115,6 +121,8 @@ def disassemble(addr, w):
         return "%s %s, %s, #0x%x%s" % (name, _reg(rd, sf, sp=not s), _reg(rn, sf, sp=True), imm, tail)
     if w & 0x1f200000 == 0x0b000000:                       # add, adds, sub, subs (shifted register)
         op, s, shift, amount = (w >> 30) & 1, (w >> 29) & 1, (w >> 22) & 3, (w >> 10) & 63
+        if shift == 3 or (amount > 31 and not sf):         # reserved
+            return "? %08x" % w
         tail = ", %s #%d" % (SHIFTS[shift], amount) if amount else ""
         if s == 1 and rd == 31:
             return "%s %s, %s%s" % ("cmp" if op else "cmn", _reg(rn, sf), _reg(rm, sf), tail)
@@ -163,3 +171,27 @@ def disassemble(addr, w):
             return "%sxt%s %s, %s" % ("u" if unsigned else "s", {7: "b", 15: "h", 31: "w"}[imms], d, _reg(rn, False))
         return "%s %s, %s, #%d, #%d" % ("ubfx" if unsigned else "sbfx", d, n, immr, imms - immr + 1)
     return "? %08x" % w
+
+
+def fixed_access(w):
+    """(first byte, one past the last, is a store) of the load or store W, from its base register, for
+    the forms whose offset can be over 255: one register at an unsigned offset, and a pair. Every width,
+    and sign-extending, floating-point and vector ones too. None for any other word, a prefetch, and an
+    access to the stack."""
+    size, vector, opc = w >> 30, (w >> 26) & 1, (w >> 22) & 3
+    if (w >> 5) & 31 == 31:
+        return None
+    if w & 0x3b000000 == 0x39000000:                       # unsigned offset
+        if size == 3 and opc == 2 and not vector:          # prfm
+            return None
+        if vector:
+            size, store = size | (opc >> 1) << 2, not opc & 1
+        else:
+            store = opc == 0
+        off = ((w >> 10) & 0xfff) << size
+        return off, off + (1 << size), store
+    if w & 0x3a000000 == 0x28000000 and (w >> 23) & 3 != 1:   # pair, but post-index (its offset comes after)
+        size = size + 2 if vector else 3 if size == 2 else 2
+        off = _signed((w >> 15) & 0x7f, 7) << size
+        return off, off + (2 << size), not opc & 1
+    return None

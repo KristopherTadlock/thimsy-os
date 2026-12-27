@@ -18,7 +18,7 @@ int ts_store_key_kept(const char* key) {
     return starts_with(key, "persist.gammaos.shader.") || starts_with(key, "sys.thimsy.shader.") ||
            strcmp(key, "persist.gammaos.bfi.enable") == 0 || strcmp(key, "persist.gammaos.bfi.mode") == 0 ||
            strcmp(key, "persist.gammaos.bfi.black_floor") == 0 ||
-           strcmp(key, "sys.gammaos.nano.launch_app") == 0 || strcmp(key, "sys.gammaos.nano.app_launched") == 0;
+           strcmp(key, "sys.thimsy.game.package") == 0 || strcmp(key, "sys.gammaos.nano.app_launched") == 0;
 }
 
 void ts_store_clear(ts_store* st) {

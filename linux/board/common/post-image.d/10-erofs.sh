@@ -20,7 +20,8 @@
 # The GPU driver (CU-GPU-LINUX-3): before any root is made, lib/gpu_check.py
 # checks that the root has every part of the family's driver set (for panfrost:
 # Mesa's Gallium, EGL, GLES and GBM libraries, PanVK, its ICD file and the
-# Vulkan loader) and names what is missing.
+# Vulkan loader) and names what is missing. lib/emulators_check.py does the
+# same for the programs and cores the emulator definitions start.
 #
 # Bluetooth (decision OA-15): only a device whose JSON says "bluetooth": true
 # gets the tier's bluetooth.erofs (BlueZ, D-Bus and D35bluetooth, from
@@ -31,6 +32,11 @@
 # is then copied over the stage once with cp -a, before the first device with
 # it (owners do not matter: mkfs.erofs runs with --all-root). A device with
 # Bluetooth on a tier with no pack fails the build.
+#
+# As the first part, it also removes what an earlier build in this tree left for
+# the devices it makes: cards/<id>/, cards/.family/, the card and its update
+# file. 30-genimage.sh and 50-update-file.sh take what is in cards/<id>/, and a
+# build that fails half way must not leave the last one's card to be taken.
 #
 # (guess) fsck.erofs of the pinned erofs-utils (1.7 or later) has --extract
 # and --overwrite; unpacking as root keeps owners and modes.
@@ -80,6 +86,12 @@ if [ "$ROLE" != hw ]; then
 fi
 
 card_device_list
+rm -rf "$CARDS/.family"
+for id in $DEVICES; do
+	rm -rf "${CARDS:?}/$id"
+	rm -f "$BIN/thimsy-$id.img" "$BIN/thimsy-$id.img.bmap" \
+		"$BIN"/thimsy-linux-*"-$id.update.tar"
+done
 card_tier_images
 tier_root=$TIER_IMAGES/rootfs.erofs
 card_is_erofs "$tier_root" || card_die "$tier_root is missing or not an EROFS image"
@@ -129,11 +141,20 @@ else
 	card_say "TARGET_DIR is not set: no modules or firmware"
 fi
 
-# The family's overlay (its rcS hook).
+# The family's overlay (its rcS hook). Folders 0755 and files 0644 (0755 with an
+# x bit) whatever the checkout's umask, as Buildroot copies the overlays it is
+# given: cp -a gives the root's /, /etc and /usr the overlay folders' modes, and
+# Nano, which is not root, must be able to enter them.
 overlay=$BOARD/common/rootfs-overlay
 if [ -d "$overlay" ]; then
 	card_say "family overlay board/$FAMILY/common/rootfs-overlay"
-	cp -a "$overlay/." "$stage/"
+	overlay_tree=$CARDS/.overlay
+	rm -rf "$overlay_tree"
+	mkdir -p "$overlay_tree"
+	cp -a "$overlay/." "$overlay_tree/"
+	chmod -R u=rwX,go=rX "$overlay_tree"
+	cp -a "$overlay_tree/." "$stage/"
+	rm -rf "$overlay_tree"
 	for h in "$stage"/usr/share/thimsy/family/*/hook; do
 		if [ -f "$h" ]; then chmod 0755 "$h"; fi
 	done
@@ -145,6 +166,10 @@ if [ -n "${CARD_GPU_PACK:-}" ]; then
 	$PY "$(dirname "$0")/lib/gpu_check.py" "$stage" "$CARD_GPU_PACK" ||
 		card_die "the root has no working $CARD_GPU_PACK driver set (named above): check the tier's Mesa and gpu-$CARD_GPU_PACK.erofs"
 fi
+
+# So are the emulators: Nano says nothing of a definition whose program is not there.
+$PY "$(dirname "$0")/lib/emulators_check.py" "$stage" ||
+	card_die "the root lacks emulators its definitions start (named above): check the package's install path against mods/emulators"
 
 # Bluetooth (decision OA-15): devices without it first, then the pack, then
 # the devices with it. Checked before any root is made.
@@ -198,6 +223,10 @@ for id in $plain ${with_bt:+--bluetooth} $with_bt; do
 		chmod 0644 "$stage/usr/share/thimsy/board-id"
 	else
 		card_say "$id: no board-id: its card boots without the board check"
+	fi
+	# What this root says about its build, for 50-update-file.sh's manifest.
+	if [ -f "$stage/usr/share/thimsy/build.props" ]; then
+		cp "$stage/usr/share/thimsy/build.props" "$out/build.props"
 	fi
 	rm -f "$out/rootfs.erofs"
 	uuid=$(card_uuid "$id:root:$epoch")

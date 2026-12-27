@@ -28,7 +28,7 @@ BOOT_SEQUENCE = os.path.join(ROOT, "nano", "NanoBootSequence.cpp")
 
 # sha256 of nano/main.cpp from firmwareBootSteps() to the end (main() included), whitespace collapsed,
 # when main_linux.cpp's list was last checked.
-MAIN_FINGERPRINT = "e0aceb68beeb438b40d603e2c27246ac94666a5d57f0c39da36a2cc7f73c3937"
+MAIN_FINGERPRINT = "a2dd67463e49dd52db6ac2131d07ce446a584cbb915e83cb12b464c19d6fe977"
 
 
 def fingerprint(text: str) -> str:
@@ -72,6 +72,17 @@ class MainLinux(unittest.TestCase):
         body = text[text.index("int main("):]
         order = ["nano->join();", "nanolinux::launcher::settleParked();", "nano.clear();",
                  "nanolinux::launcher::leaveQueued(&gamePid);", "nanocompat::endProcess("]
+        pos = [body.find(s) for s in order]
+        self.assertNotIn(-1, pos, "main_linux.cpp lacks one of %s" % order)
+        self.assertEqual(pos, sorted(pos), "main_linux.cpp must end the menu in this order: %s" % order)
+
+    def test_a_launch_is_an_orderly_end_for_the_monitors_mode(self):
+        # endProcess() is _exit: no atexit handler runs, so the running marker (MonitorModes.h) goes here,
+        # before the wait for a parked copy.
+        text = _read(MAIN_LINUX)
+        body = text[text.index("int main("):]
+        order = ["nano->join();", "nanolinux::monitormodes::output().cleanExit();",
+                 "nanolinux::launcher::settleParked();", "nanocompat::endProcess("]
         pos = [body.find(s) for s in order]
         self.assertNotIn(-1, pos, "main_linux.cpp lacks one of %s" % order)
         self.assertEqual(pos, sorted(pos), "main_linux.cpp must end the menu in this order: %s" % order)

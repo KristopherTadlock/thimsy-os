@@ -5,7 +5,7 @@
 // only through a SourceFs, so its tests feed it an in-memory map of path to text (MemoryFs) with
 // no mocks (slang-global-shaders.md 12.1), and the tool reads the disk (DiskFs). Reader adds the
 // rules of 4.3 (allowed roots, checked after realpath) and records every file read, in order, for
-// the cache key and the deps file (4.9).
+// the cache key and the deps file, and every path looked for in vain, for the deps file (4.9).
 #ifndef THIMSY_SHADERC_SOURCEFS_H
 #define THIMSY_SHADERC_SOURCEFS_H
 
@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -109,15 +110,21 @@ public:
     // Every file read, in the order of the first read. A deque, so the references read() returns
     // stay valid while more files are read.
     const std::deque<ReadFile>& files() const { return mFiles; }
+    // Every path resolve and exists found nothing at, absolute: an optional include, a wildcard's
+    // path, a #reference that brings values. A file that is put there later changes the outcome.
+    const std::set<std::string>& missing() const { return mMissing; }
     const SourceFs& fs() const { return mFs; }
 
 private:
     bool allowed(const std::string& canonical) const;
+    // The canonical path of what is at path, "" (and path recorded as missing) when nothing is.
+    std::string look(const std::string& fromDir, const std::string& path) const;
 
     const SourceFs& mFs;
     std::vector<std::string> mRoots;
     std::deque<ReadFile> mFiles;
     std::map<std::string, size_t> mIndex;
+    mutable std::set<std::string> mMissing;  // a record of the looks, which are const
 };
 
 }  // namespace shaderc

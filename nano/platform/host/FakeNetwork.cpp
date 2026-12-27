@@ -42,14 +42,6 @@ void record(const std::string& call) {
     event("net", "\"call\":" + jsonQuote(call));
 }
 
-int bars(int rssi) {
-    if (rssi >= -55) return 4;
-    if (rssi >= -66) return 3;
-    if (rssi >= -77) return 2;
-    if (rssi >= -88) return 1;
-    return 0;
-}
-
 class FakeNetwork : public nanoplat::Network {
  public:
     explicit FakeNetwork(FakeNetConfig c) : c_(std::move(c)) {
@@ -57,16 +49,8 @@ class FakeNetwork : public nanoplat::Network {
         gRecord.clear();
     }
 
-    void autoEnableWifi() override {
-        std::lock_guard<std::mutex> l(mu_);
-        if (c_.wifiOn) return;
-        for (const FakeWifiNet& n : c_.networks) {
-            if (n.savedId < 0) continue;
-            c_.wifiOn = true;
-            record("wifi auto-enable");
-            return;
-        }
-    }
+    // Off in the script is off by the player, which both platforms leave so (nanowifi::mayStartRadio).
+    void autoEnableWifi() override {}
 
     void pollState(WifiLevel& wifiLevel, int& wifiBars, std::string& wifiSsid, BtLevel& btLevel,
                    int& btConnected) override {
@@ -75,7 +59,7 @@ class FakeNetwork : public nanoplat::Network {
             wifiLevel = kWifiLevel_Off;
         } else if (const FakeWifiNet* n = connectedNet()) {
             wifiLevel = kWifiLevel_Connected;
-            wifiBars = bars(n->rssi);
+            wifiBars = nanowifi::barsOfRssi(n->rssi);
             wifiSsid = n->ssid;
         } else {
             wifiLevel = kWifiLevel_Disconnected;
@@ -156,6 +140,7 @@ class FakeNetwork : public nanoplat::Network {
             wrongKey_.erase(ssid);
         } else if (n->inRange) {
             wrongKey_.insert(ssid);
+            if (c_.connected == ssid) c_.connected.clear();   // a changed key is tried at once
         }
         return false;
     }

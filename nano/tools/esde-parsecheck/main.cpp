@@ -28,9 +28,6 @@ static std::map<std::string, std::string> sysVars(const std::string& theme) {
     v["system.theme"] = theme;
     v["system.name"] = theme;
     v["system.fullName"] = theme;
-    v["system.fullName.noCollections"] = theme;
-    v["system.fullName.autoCollections"] = theme;
-    v["system.fullName.customCollections"] = theme;
     return v;
 }
 

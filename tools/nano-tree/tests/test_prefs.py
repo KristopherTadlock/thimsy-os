@@ -253,13 +253,36 @@ class Prefs(unittest.TestCase):
             if r["match"].startswith("persist.gammaos.scraper.") and r["class"] == "E" and not r["match"].endswith("."):
                 self.assertTrue(r.get("es_de"), r["match"])
 
+    def store_words(self):
+        """The parts of a key's name for which Linux's settings store hides the value (isSecretKey)."""
+        with open(os.path.join(ROOT, "libthimsy", "src", "config.cpp"), encoding="utf-8") as f:
+            words = re.findall(r'"([^"]+)"', f.read().split("kWords[] = {", 1)[1].split("};", 1)[0])
+        self.assertIn("pass", words)
+        return words
+
     def test_no_secret_key_is_portable(self):
         # Belt and braces for plan §7.2's safety tests: a key that looks like a credential is S.
+        # Any part of the name counts (password_hash), at its start or end (doubletapwake is no "pw").
+        words = tuple(self.store_words())
         for key in self.found:
-            last = re.split(r"[._:]", key.lower())[-1]
-            if key.startswith("persist.") and re.search(r"(pass|password|pw|user|token|key|devid)\Z", last):
+            parts = re.split(r"[._:]", key.lower())
+            if any(p.startswith(words) or p.endswith(words) for p in parts) \
+                    or re.search(r"(user|key|devid)\Z", parts[-1]):
                 c = self.cls_of(key)
                 self.assertIn(c, ("S", "D", "R"), "%s looks like a credential but is class %s" % (key, c))
+
+    def test_a_stored_sign_in_is_secret_and_hidden(self):
+        """A masked settings row, and a playlist address (an IPTV provider's is
+        get.php?username=...&password=...), is class S, and `thimsy-prop list` does not print it."""
+        urls = {"persist.gammaos.nano.iptv.url", "persist.gammaos.nano.radio.url"}
+        masked = {k for k, u in self.found.items() if "@password" in u.options}
+        self.assertIn("persist.gammaos.scraper.sspass", masked)
+        words = self.store_words()
+        for key in sorted(masked | urls):
+            self.assertIn(key, self.found)
+            self.assertEqual(self.cls_of(key), "S", key)
+            self.assertTrue(any(w in key.lower() for w in words), "%s: add it to isSecretKey "
+                            "(libthimsy/src/config.cpp)" % key)
 
 
 class Unit(unittest.TestCase):
@@ -301,6 +324,39 @@ class Unit(unittest.TestCase):
         self.assertEqual(f["persist.sys.locale"].ops, {"set"})
         self.assertEqual(f["secure:ui_night_mode"].ops, {"set"})
         self.assertIn("persist.gammaos.gamepad.pa%d_pkg", f)
+
+    def test_a_written_value_is_no_default(self):
+        f = self.scan('''
+            writeSettingValue(SettingSource::kProp, "persist.gammaos.nano.a", "0");
+            if (saveSetting(SettingSource::kGlobal, "wifi_on", "1")) {}
+            v = readSettingValue(SettingSource::kProp, "persist.gammaos.nano.b", "2");
+            {SettingSource::kSystem, "font_scale", "persist.gammaos.nano.fontscale"},
+        ''')
+        self.assertEqual((f["persist.gammaos.nano.a"].ops, f["persist.gammaos.nano.a"].defaults), ({"set"}, set()))
+        self.assertEqual((f["global:wifi_on"].ops, f["global:wifi_on"].defaults), ({"set"}, set()))
+        self.assertEqual(f["persist.gammaos.nano.b"].defaults, {"2"})
+        self.assertEqual(f["system:font_scale"].defaults, set())
+        self.assertIn("persist.gammaos.nano.fontscale", f)
+
+    def test_a_row_and_its_reader_share_a_default(self):
+        """The EQ rows showed 0.5 where the sound used 4.0, under a glob row nothing compared."""
+        f = self.scan('''
+            {"Amount", SettingSource::kProp, "persist.sys.spk.amount", "0.5", "slider:0:4:0.1:1"},
+            {"Mix", SettingSource::kProp, "persist.sys.spk.mix", "0.95", "slider:0:1:0.05:2"},
+            {"On", SettingSource::kProp, "persist.sys.spk.on", "1", "0:Off,1:On"},
+            {"Mode", SettingSource::kProp, "persist.sys.spk.mode", "auto", "auto:Auto,max:Max"},
+            {"Level", SettingSource::kProp, "persist.sys.spk.level", "128", "slider:0:255:1:0"},
+            c.amount.store(rf("persist.sys.spk.amount", 4.0f)); c.mix.store(rf("persist.sys.spk.mix", 0.950f));
+            property_get_bool("persist.sys.spk.on", true); property_get("persist.sys.spk.mode", b, "");
+            property_get_int32("persist.sys.spk.level", -1);
+            property_get_int32("persist.sys.spk.rowless", 1); property_get_int32("persist.sys.spk.rowless", 2);
+        ''')
+        rows = [{"match": "persist.sys.spk.*", "class": "D", "note": "n"},
+                {"match": "persist.sys.spk.level", "class": "D", "note": "n", "default_note": "-1 is unset"}]
+        problems = check_table({"rows": rows, "unclassified": []}, f)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("persist.sys.spk.amount: its settings row and its readers use different defaults (0.5, 4.0f",
+                      problems[0])
 
     def test_packed_spec(self):
         out = Found()
@@ -618,6 +674,17 @@ class Unit(unittest.TestCase):
         self.assertIn("persist.m_%d: class D, but it is part of persist.l, class A", text)
         self.assertIn("persist.n_%d: part_of persist.gone, which has no row", text)
         self.assertIn("persist.n_%d: part of persist.gone, whose ini key covers it", text)
+
+    def test_part_of_ends_at_a_whole_row(self):
+        """A portable row that is part of itself, or of another part, would never need an ini key."""
+        rows = [{"match": "persist.a", "class": "P", "part_of": "persist.a", "note": "n"},
+                {"match": "persist.b", "class": "P", "ini": "home.b", "type": "string", "default": "", "note": "n"},
+                {"match": "persist.b_*", "class": "P", "part_of": "persist.b", "note": "n"}]
+        found = {k: Use() for k in ("persist.a", "persist.b", "persist.b_1")}
+        problems = check_table({"rows": rows, "unclassified": []}, found)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("persist.a: part_of persist.a, which is itself part of persist.a", problems[0])
+        self.assertIn("persist.b_*: a class P row must name one key, not a glob", problems[1])
 
     def test_covering_row(self):
         rows = [{"match": "a.*"}, {"match": "a.b.*"}, {"match": "a.b.c"}]

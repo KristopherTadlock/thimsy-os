@@ -25,7 +25,8 @@ from tests.unit import test_nano_units as units
 NANO = units.NANO
 TESTS = ("TriggerPinsRetroArch.TheOwnersPinsAndStateHotkeys", "TriggerPinsRetroArch.TheUsersOwnBindsStay",
          "TriggerPinsRetroArch.OtherBindsOnTheTriggerKeysMoveToTheAxis",
-         "TriggerPinsRetroArch.LineEndsAndTheLastLineAreKept", "TriggerPinsRetroArch.TheConfigFolder",
+         "TriggerPinsRetroArch.LineEndsAndTheLastLineAreKept",
+         "TriggerPinsRetroArch.AHandEditedConfigIsReadAsRetroArchReadsIt",
          "TriggerPinsDolphin.TheOwnersGameCubePad", "TriggerPinsDolphin.QualifiedTokensAndOtherDevices",
          "TriggerPinsPpsspp.FastForwardAndPauseKeepOnlyTheAxes", "TriggerPinsPpsspp.AUsersOwnKeyBindMovesToTheAxis",
          "TriggerPinsAzahar.AutoMappedZlZrGoToTheAxes", "TriggerPinsAzahar.ASetKeepsItsOtherButtons",
@@ -40,10 +41,16 @@ TESTS = ("TriggerPinsRetroArch.TheOwnersPinsAndStateHotkeys", "TriggerPinsRetroA
          "TriggerPinsRun.OnceForEachEmulatorThenNever", "TriggerPinsRun.NotWhileTheEmulatorRuns",
          "TriggerPinsRun.NoFileYetOrOneThatCannotBeWrittenIsTriedAgain",
          "TriggerPinsRun.TheCardsLaunchConfigIsDoneWhenItIsThere", "TriggerPinsRun.ARecordedStepReadsNothing",
-         "TriggerPinsSeedless.AnalogTriggersSwitchedOff", "TriggerPinsRun.SeedlessKeepsLAndRWhenItsAnalogTriggersAreOff",
+         "TriggerPinsSeedless.WhetherTheAnalogTriggersAreOn", "TriggerPinsSeedless.ACommentIsNoEntry",
+         "TriggerPinsRun.SeedlessWaitsWhenItsSettingCannotBeRead",
+         "TriggerPinsRun.OverridesOnACardThatIsOutAreWaitedFor", "TriggerPinsRun.EachDolphinFolderHasItsOwnStep",
+         "TriggerPinsRun.DolphinWaitsForThePadsNewName", "TriggerPinsRun.SeedlessKeepsLAndRWhenItsAnalogTriggersAreOff",
          "TriggerPinsRun.NothingMovesWhileThePadHasItsTriggerKeys",
-         "TriggerPinsRun.ThePadIsAnalogOnlyWithoutBothTriggerKeys")
-HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "test/unit/nano_test_fs.h",
+         "TriggerPinsRun.ThePadIsAnalogOnlyWithoutBothTriggerKeys",
+         "TriggerPinsRun.EveryFileOfEveryEmulatorIsMoved", "TriggerPinsRun.AStepWaitsForEveryPackageOfItsEmulator",
+         "TriggerPinsRun.WhatAnEarlierBuildRecordedIsNotRunAgain")
+HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h",
+           "NanoSharedFiles.h", "platform/seams/PrivatePlaces.h", "test/unit/nano_test_fs.h",
            "test/unit/nano_test_util.h")
 HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoRaConfig.cpp", "NanoTriggerPins.cpp")
 SEEDLESS_CONFIG = "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml"
@@ -98,7 +105,8 @@ class NanoStep(util.TestCase):
         for want in ("folderThroughMoveLinks(dir, isCardEmulatorFolder)", "relocatedFile(\"/storage/emulated/0/PSP/SYSTEM/controls.ini\", moved)",
                      # player 1's slot device, fixed (padmerge56): the old device_name is the Dolphin step's
                      # (dolphinWiiLocked) to migrate, which runs before this one
-                     'p.padName = "Thimsy Player 1";', "nanoowned::kOwnedFile", "p.running = skip;",
+                     # a folder where that rename did not get through waits for it
+                     'p.padName = "Thimsy Player 1";', "p.dolphinRenameId = dolwii::kSlots56Id;", "nanoowned::kOwnedFile", "p.running = skip;",
                      # only on the analog-only pad: another identity or digital_triggers keeps 104/105
                      "p.padAnalogOnly = virtualPadAnalogOnly();",
                      "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
@@ -106,6 +114,19 @@ class NanoStep(util.TestCase):
                      "p.seedlessConfig = \"%s\";" % SEEDLESS_CONFIG,
                      "org.devmiyax.yabasanshioro2/files/yabause/"):
             self.assertIn(want, fn)
+
+    def test_the_files_are_the_ones_the_profiles_write(self):
+        """The settings files the step is given are at the places the hotkey profiles write them (Dolphin's two
+        Config folders, PPSSPP's controls.ini, SeedlessDS's key map): a wrong path is only a file not there yet."""
+        fn = re.search(r"\nvoid triggerPinsLocked\(.*?\n\}\n", shipped("NanoHotkeys.cpp"), re.S).group(0)
+        for name, file, folder, count in (("dolphin", "/GCPadNew.ini", True, 2), ("ppsspp", "/controls.ini", False, 1),
+                                          ("seedlessds", "/keymap.xml", False, 1)):
+            with open(os.path.join(util.MODS, "hotkeys", name + ".json"), encoding="utf-8") as f:
+                rules = json.load(f)["provision"]
+            paths = {r["file"].replace("${sdcard}", "/storage/emulated/0") for r in rules if r["file"].endswith(file)}
+            self.assertEqual(len(paths), count, name)
+            for path in sorted(paths):
+                self.assertIn('"%s"' % (path[:-len(file)] if folder else path), fn)
 
     def test_dolphin_config_is_not_synced_back(self):
         """Dolphin's pad settings (Config/GCPadNew.ini, edited where Move Emulator Files' links point)

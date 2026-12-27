@@ -21,6 +21,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include <sys/resource.h>
+#include <unistd.h>
 
 #include <cutils/properties.h>
 #include <utils/Log.h>
@@ -48,7 +49,15 @@ sp<NanoMenu> nanoBootSequence(void (*platformSteps)()) {
     // needed at all (headless EGL + DRM direct).  On restart (boot_completed=1),
     // readyToRun() creates SurfaceComposerClient which waits internally.
 
-    nano->run("GammaOSNano", PRIORITY_DISPLAY);
+    // Without its thread there is no menu, and main() would wait for ever with the screen held: end the
+    // process, as NanoMenu::readyToRun does for a start that fails. Android's home then counts as stopped,
+    // which lets the panel go and is what Back held for 10 s looks for before it starts Nano again;
+    // thimsy-session starts Linux's again after its back-off.
+    const status_t started = nano->run("GammaOSNano", PRIORITY_DISPLAY);
+    if (started != NO_ERROR) {
+        ALOGE("GammaOS Nano: the menu thread did not start (%d); exiting", (int)started);
+        _exit(1);
+    }
 
     return nano;
 }

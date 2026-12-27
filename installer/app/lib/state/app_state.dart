@@ -192,7 +192,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Called with the locale MaterialApp actually resolved. Passes it to the
+  /// Called with the locale the window is shown in. Passes it to the
   /// engine as `--lang` and re-fetches engine text in the new language.
   void useEffectiveLocale(Locale l) {
     final code = languageForLocale(l).code;
@@ -244,7 +244,7 @@ class AppState extends ChangeNotifier {
 
   List<DeviceInfo> get visibleDevices => [
     for (final d in catalog?.devices ?? const <DeviceInfo>[])
-      if (!worksHereOnly || d.worksOn(host)) d,
+      if (!worksHereOnly || (d.supported && d.worksOn(host))) d,
   ];
 
   /// Build and export only (this computer can't flash the device).
@@ -303,6 +303,10 @@ class AppState extends ChangeNotifier {
       imageSource == ImageSource.download || importFiles.isNotEmpty;
   bool deleteDownloads = false;
   SpaceInfo? space;
+
+  /// Bumped by each [checkSpace], and when the device, profile or workspace
+  /// changes: only the latest check writes the three below.
+  int _spaceGen = 0;
   bool spaceChecking = false;
   Object? spaceError;
   Timer? _spaceDebounce;
@@ -313,16 +317,40 @@ class AppState extends ChangeNotifier {
   final RunState buildRun = RunState();
   EngineRun? _buildHandle;
 
-  /// The device and profile the current [buildRun] was started for.
+  /// The device and profile the current [buildRun] was started for, and
+  /// the package files it was given.
   String? _builtDevice, _builtProfile;
+  List<String> _builtImports = const [];
+
+  /// The answer the last [startBuild] was given, for [recheckSpace].
+  PackageChoice _package = PackageChoice.ask;
+
+  /// The engine's question, when the last build ended with it: the server
+  /// has a newer package than the one downloaded earlier. Answered with
+  /// [startBuild].
+  ErrorEvent? get newerPackage {
+    final e = buildRun.error;
+    final asked = !buildRun.running && e?.code == 'newer_package';
+    return asked ? e : null;
+  }
+
+  /// The question was about another workspace's package, or about
+  /// downloading one when files are used now.
+  void _dropNewerPackage() {
+    if (newerPackage != null) buildRun.reset();
+  }
 
   /// Bumped whenever the device or profile changes, so work started for
   /// the old selection (a space check before a build) doesn't carry on.
   int _selection = 0;
 
-  /// The build finished and is for the device and profile chosen now.
+  /// The build finished and is for the device, profile and package chosen
+  /// now.
   bool get buildCurrent =>
-      buildRun.ok && _builtDevice == deviceId && _builtProfile == profileId;
+      buildRun.ok &&
+      _builtDevice == deviceId &&
+      _builtProfile == profileId &&
+      listEquals(_builtImports, imports);
   String? get job => buildCurrent ? buildRun.result?.str('job') : null;
   String? get image => buildCurrent ? buildRun.result?.str('image') : null;
 
@@ -376,6 +404,11 @@ class AppState extends ChangeNotifier {
   final RunState flashRun = RunState();
   EngineRun? _flashHandle;
 
+  /// Replacing another maker's USB driver (`other_driver`), which the user
+  /// agreed to on the install screen. Forgotten when an install starts.
+  final RunState driverRun = RunState();
+  EngineRun? _driverHandle;
+
   /// Set by [install]; cleared when the build, journey or mode changes.
   FlashConfirmation? _confirmed;
 
@@ -398,15 +431,18 @@ class AppState extends ChangeNotifier {
   /// preparation still needed itself, and reports any problem).
   bool get imagePreparing => preparingCurrent && prepareRun.running;
 
-  /// A build, unlock or install is running (or waiting to start): the
-  /// selection and the step rail are locked until it ends.
+  /// A build, unlock or install is running (or waiting to start), or space
+  /// is being freed: the selection and the step rail are locked until it
+  /// ends.
   bool get busy =>
       buildRun.running ||
       flashRun.running ||
+      driverRun.running ||
       unlockRun.running ||
       cardRun.running ||
       storageRun.running ||
-      preseedBusy;
+      preseedBusy ||
+      cleanBusy;
 
   /// Set by [shutdown]: the app is closing, nothing new starts.
   bool _shutDown = false;
@@ -419,10 +455,11 @@ class AppState extends ChangeNotifier {
           _writingStages.contains(flashRun.stage)) ||
       (cardRun.running && !cardRunDry);
 
-  /// Stages where the device is connected and being installed. Before them
+  /// Stages of the engine's `flash` (docs/engine-protocol.md) where the
+  /// device is connected and being installed. Before them
   /// (checks, preparing, waiting for the device) nothing has been written,
   /// so stopping needs no confirmation.
-  static const _writingStages = {'flash', 'backup', 'reboot'};
+  static const _writingStages = {'flash', 'verify', 'reboot'};
 
   // ------------------------------------------------------------ linux card
   /// The preseed profile chosen for a Linux device: one of its
@@ -431,6 +468,7 @@ class AppState extends ChangeNotifier {
 
   /// Boot-card inputs. [cardConfirmSize] is the exact drive size in
   /// bytes the user typed/confirmed; the engine refuses any other size.
+  /// [cardImage] is built for one device, so another device clears it.
   String cardImage = '';
   String cardDrive = '';
   String cardConfirmSize = '';
@@ -455,6 +493,11 @@ class AppState extends ChangeNotifier {
   /// drive, not only its path and size.
   String? _checkedCardSerial;
 
+  /// The disk's sequence number (`drive_seq`) that check reported, repeated
+  /// the same way (`--confirm-seq`): a USB reader has one serial, or none,
+  /// for every card, and only this tells that the card was changed.
+  String? _checkedCardSeq;
+
   /// The image hash (`image_sha256`) that check reported: the engine
   /// always hashes the image it checked, pinned or not, so this is
   /// set by every passed check. The write repeats it
@@ -462,8 +505,20 @@ class AppState extends ChangeNotifier {
   /// refused before anything is erased.
   String? _checkedImageSha;
 
+  /// Digits in groups, as GNOME Disks shows a drive's size and people paste
+  /// it: `31,914,983,424`, with a point, space or apostrophe in other
+  /// languages, and in twos in India.
+  static final _groupedDigits = RegExp(
+    r"^\d{1,3}(?:[.,'’\s]\d{2,3})*[.,'’\s]\d{3}$",
+  );
+
+  /// [cardConfirmSize] as a number; null when it isn't one. A size read
+  /// wrongly erases nothing: the engine compares it with the drive's.
   int? get cardConfirmBytes {
-    final text = cardConfirmSize.trim();
+    var text = cardConfirmSize.trim();
+    if (_groupedDigits.hasMatch(text)) {
+      text = text.replaceAll(RegExp(r'\D'), '');
+    }
     if (!RegExp(r'^\d+$').hasMatch(text)) return null;
     final v = int.tryParse(text);
     return (v != null && v > 0) ? v : null;
@@ -521,6 +576,21 @@ class AppState extends ChangeNotifier {
 
   bool get canPrepareStorage => storagePreviewed && !busy;
 
+  /// How many files the last real Prepare could not copy: the card is not
+  /// complete, though the job ran to its end.
+  int get storageNotCopied {
+    if (storageRunDry) return 0;
+    final failed = storageRun.result?.data['failed'];
+    return failed is List ? failed.length : 0;
+  }
+
+  /// Whether the last install backed up a partition that was blank on the
+  /// device: an older backup may be the only one that holds anything.
+  bool get backupBlank {
+    final blank = flashRun.result?.data['blank_backups'];
+    return blank is List && blank.isNotEmpty;
+  }
+
   /// Whether the preview reported a root identity. When it did not,
   /// preparing binds only to "still no identity", so a different card
   /// mounted at the same path would not be refused; the screen warns
@@ -533,6 +603,10 @@ class AppState extends ChangeNotifier {
   bool preseedForce = false;
   bool preseedBusy = false;
   Future<void>? _preseedFuture;
+
+  /// How long closing the app waits for a preseed (one small file) before it
+  /// gives up on a card that no longer answers.
+  static const preseedCloseWait = Duration(seconds: 10);
   ResultEvent? preseedResult;
   ErrorEvent? preseedError;
   String? preseedLogPath;
@@ -556,6 +630,11 @@ class AppState extends ChangeNotifier {
     'image': false,
   };
   bool cleanBusy = false;
+
+  /// The workspace is being listed: until then [cleanItems] is an older
+  /// list, or none, and nothing is removed by it.
+  bool cleanLoading = false;
+  int _cleanGen = 0;
 
   /// Bytes the last clean freed; null until one worked.
   int? freedBytes;
@@ -601,9 +680,15 @@ class AppState extends ChangeNotifier {
     catalogError = null;
     notifyListeners();
     try {
-      catalog = await engine.catalog();
+      String language;
+      do {
+        language = engine.language;
+        catalog = await engine.catalog();
+        // Another language was chosen meanwhile: this list is in the old one.
+      } while (engine.language != language && !_shutDown);
     } catch (e) {
-      catalogError = e;
+      // A failed reload (for another language) keeps the list on screen.
+      if (catalog == null) catalogError = e;
     }
     notifyListeners();
   }
@@ -629,6 +714,7 @@ class AppState extends ChangeNotifier {
     driverBusy = false;
     _driverGen++;
     linuxProfileId = device?.linuxProfiles.firstOrNull;
+    cardImage = '';
     final done = _resetFrom(WizardStep.linuxCard);
     notifyListeners();
     await done;
@@ -697,9 +783,13 @@ class AppState extends ChangeNotifier {
       error = e;
     }
     if (gen != _plansGen || deviceId != d) return;
-    plans
-      ..clear()
-      ..addAll(loaded);
+    // A failed reload keeps this device's plans: steps past Profile need
+    // the chosen one.
+    if (error == null || plans.isEmpty) {
+      plans
+        ..clear()
+        ..addAll(loaded);
+    }
     planError = error;
     if (error == null) {
       profileId ??= cat.profiles
@@ -733,8 +823,14 @@ class AppState extends ChangeNotifier {
   }
 
   void setWorkspace(String v) {
+    if (v.trim() != workspace.trim()) {
+      cleanItems = null;
+      cleanLoading = false;
+      _cleanGen++;
+      _dropNewerPackage();
+    }
     workspace = v;
-    space = null;
+    _dropSpace();
     notifyListeners();
     _spaceDebounce?.cancel();
     if (v.trim().isEmpty) return;
@@ -750,35 +846,40 @@ class AppState extends ChangeNotifier {
     if (workspace.trim().isNotEmpty) checkSpace();
   }
 
+  /// Forgets the last space check, and ignores one still running.
+  void _dropSpace() {
+    _spaceGen++;
+    space = null;
+    spaceChecking = false;
+    spaceError = null;
+  }
+
   /// Runs `space` for the current workspace. Returns null on failure.
   Future<SpaceInfo?> checkSpace() async {
     final d = deviceId, p = profileId, w = workspace.trim();
     if (d == null || p == null || w.isEmpty) return null;
+    final gen = ++_spaceGen;
     spaceChecking = true;
     spaceError = null;
     notifyListeners();
     try {
-      final picked = imports;
       final info = await engine.space(
         device: d,
         profile: p,
         workspace: w,
-        imports: picked,
+        imports: imports,
         deleteDownloads: deleteDownloads,
       );
-      if (workspace.trim() == w &&
-          deviceId == d &&
-          profileId == p &&
-          identical(imports, picked)) {
-        space = info;
-      }
+      if (gen == _spaceGen) space = info;
       return info;
     } catch (e) {
-      spaceError = e;
+      if (gen == _spaceGen) spaceError = e;
       return null;
     } finally {
-      spaceChecking = false;
-      notifyListeners();
+      if (gen == _spaceGen) {
+        spaceChecking = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -791,9 +892,10 @@ class AppState extends ChangeNotifier {
   /// flash) when there's room now; otherwise the problem comes back.
   Future<void> recheckSpace() async {
     final problem = spaceProblem;
+    if (problem == null) return;
     spaceProblem = null;
     notifyListeners();
-    if (problem?.kind == SpaceProblemKind.flash) {
+    if (problem.kind == SpaceProblemKind.flash) {
       // Only the install the user confirmed, in its mode (dry or real).
       if (canRunAgain) {
         _startConfirmed();
@@ -801,7 +903,7 @@ class AppState extends ChangeNotifier {
         goTo(WizardStep.review);
       }
     } else {
-      await startBuild();
+      await startBuild(package: _package);
     }
   }
 
@@ -810,12 +912,15 @@ class AppState extends ChangeNotifier {
   void useDownload() {
     if (imageSource == ImageSource.download) return;
     imageSource = ImageSource.download;
-    notifyListeners();
-    _recheckSpaceSoon();
+    _importsChanged();
   }
 
-  /// The picked files changed what the build downloads: check again.
-  void _recheckSpaceSoon() {
+  /// The picked files changed what the build downloads: check again. A
+  /// finished build from another package is not the one to install.
+  void _importsChanged() {
+    if (buildRun.ok && !buildCurrent) _invalidateFlash(WizardStep.build);
+    _dropNewerPackage();
+    notifyListeners();
     if (workspace.trim().isEmpty || deviceId == null || profileId == null) {
       return;
     }
@@ -829,20 +934,29 @@ class AppState extends ChangeNotifier {
     if (files.isEmpty) return;
     importFiles = List.unmodifiable([...files]..sort());
     imageSource = ImageSource.files;
-    notifyListeners();
-    _recheckSpaceSoon();
+    _importsChanged();
   }
 
-  /// Checks free space first; never starts the build without room.
-  Future<void> startBuild() async {
+  /// Checks free space first; never starts the build without room. [package]
+  /// is the answer to [newerPackage], for this build only.
+  Future<void> startBuild({PackageChoice package = PackageChoice.ask}) async {
     if (busy || _shutDown || deviceId == null || profileId == null) return;
     if (workspace.trim().isEmpty || !imageSourceReady) return;
+    _package = package;
     final d = deviceId!, p = profileId!, sel = _selection;
+    final w = workspace.trim(), files = imports, delete = deleteDownloads;
     _spaceDebounce?.cancel();
     final info = await checkSpace();
     // The device or profile changed (or a build started) while checking.
     if (sel != _selection || deviceId != d || profileId != p || busy) return;
     if (_shutDown) return;
+    // The folder or the package changed: the answer is for the old choice,
+    // and what is shown now was not asked to be built.
+    if (workspace.trim() != w ||
+        !listEquals(imports, files) ||
+        deleteDownloads != delete) {
+      return;
+    }
     if (info == null) return;
     if (!info.ok) {
       spaceProblem = SpaceProblem(
@@ -863,13 +977,15 @@ class AppState extends ChangeNotifier {
     buildRun.running = true;
     _builtDevice = d;
     _builtProfile = p;
+    _builtImports = files;
     notifyListeners();
     final run = engine.build(
       device: d,
       profile: p,
-      workspace: workspace.trim(),
-      imports: imports,
-      deleteDownloads: deleteDownloads,
+      workspace: w,
+      imports: files,
+      deleteDownloads: delete,
+      package: package,
     );
     _buildHandle = run;
     _follow(
@@ -884,10 +1000,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// Starts [prepareRun] for the current build, unless this computer only
-  /// builds (export only, or it can't install this device).
+  /// builds (export only, or it can't install this device), or something
+  /// else already uses the workspace (an install does its own preparing).
   void _startPrepare() {
     final j = job;
-    if (j == null || _shutDown || exportOnly || onAndroid) return;
+    if (j == null || busy || _shutDown || exportOnly || onAndroid) return;
     if (!(device?.worksOn(host) ?? false)) return;
     if (prepareRun.running && _preparedJob == j) return;
     prepareRun.reset();
@@ -984,7 +1101,8 @@ class AppState extends ChangeNotifier {
         const ErrorEvent(code: 'detect_stopped', message: '', local: true),
       ),
     );
-    if (checksDriver && deviceId != null) checkDriver();
+    // An install still waiting for its password keeps its own answer.
+    if (checksDriver && deviceId != null && !driverBusy) checkDriver();
   }
 
   /// "Try again" after the watch ended by itself.
@@ -1101,6 +1219,7 @@ class AppState extends ChangeNotifier {
     final c = _confirmed;
     if (busy || _shutDown || c == null || c.job != job) return;
     if (!c.dry && imagePreparing) return;
+    driverRun.reset();
     flashRun.reset();
     flashRun.running = true;
     flashRunDry = c.dry;
@@ -1127,16 +1246,39 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The user's yes to replacing another maker's USB driver, after an
+  /// install that stopped for it.
+  void replaceDriver() {
+    final d = deviceId;
+    if (busy || _shutDown || d == null) return;
+    if (flashRun.error?.code != 'other_driver') return;
+    driverRun.reset();
+    driverRun.running = true;
+    notifyListeners();
+    final run = engine.replaceDriver(device: d);
+    _driverHandle = run;
+    _follow(
+      run,
+      driverRun,
+      onDone: () {
+        if (identical(_driverHandle, run)) _driverHandle = null;
+      },
+    );
+  }
+
   /// The build, journey or mode changed: the confirmed install and its
   /// result no longer apply, and Review must be passed again.
   void _invalidateFlash([WizardStep back = WizardStep.review]) {
     _confirmed = null;
     if (!flashRun.running) flashRun.reset();
+    if (!driverRun.running) driverRun.reset();
     if (furthest.index > back.index) furthest = back;
   }
 
-  /// Stop on the install screen: stops the install.
+  /// Stop on the install screen: stops the install, or replacing the
+  /// driver.
   Future<void> cancelFlash() async {
+    await _driverHandle?.cancel();
     await _flashHandle?.cancel();
   }
 
@@ -1163,11 +1305,17 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  void _cardInputsChanged() {
+  /// The check and the erase tick are spent: writing needs both again.
+  void _dropCardApproval() {
     _checkedCardKey = null;
     _checkedCardSerial = null;
+    _checkedCardSeq = null;
     _checkedImageSha = null;
     cardEraseConfirmed = false;
+  }
+
+  void _cardInputsChanged() {
+    _dropCardApproval();
     if (!cardRun.running) cardRun.reset();
     _linuxJobInvalidated();
   }
@@ -1218,9 +1366,11 @@ class AppState extends ChangeNotifier {
       return;
     }
     final key = _cardKey;
-    // The write repeats the checked drive's serial (empty when the
-    // check reported none); the check itself binds to nothing.
+    // The write repeats the checked drive's serial and sequence number
+    // (empty when the check reported none); the check itself binds to
+    // nothing.
     final confirmSerial = dryRun ? null : (_checkedCardSerial ?? '');
+    final confirmSeq = dryRun ? null : (_checkedCardSeq ?? '');
     // The write is bound to the image the check hashed. A check that
     // reported no hash approves nothing (below), so this is only a
     // guard: never start a write that would omit --expect-sha256 and
@@ -1232,10 +1382,7 @@ class AppState extends ChangeNotifier {
     // Every run spends the approval: a failed/cancelled re-check or a
     // finished write leaves nothing writable until a fresh check passes
     // and the erase is ticked again.
-    _checkedCardKey = null;
-    _checkedCardSerial = null;
-    _checkedImageSha = null;
-    cardEraseConfirmed = false;
+    _dropCardApproval();
     cardRun.reset();
     _linuxJobInvalidated();
     cardRun.running = true;
@@ -1248,6 +1395,7 @@ class AppState extends ChangeNotifier {
       confirmSize: size,
       dryRun: dryRun,
       confirmSerial: confirmSerial,
+      confirmSeq: confirmSeq,
       expectSha256: expectSha256,
     );
     _cardHandle = run;
@@ -1275,6 +1423,7 @@ class AppState extends ChangeNotifier {
           } else {
             _checkedCardKey = key;
             _checkedCardSerial = cardRun.result?.str('drive_serial');
+            _checkedCardSeq = cardRun.result?.str('drive_seq');
             _checkedImageSha = sha;
           }
         }
@@ -1336,6 +1485,9 @@ class AppState extends ChangeNotifier {
     // again needs a fresh preview of what is there now.
     _previewedStorageKey = null;
     _previewedStorageRootId = null;
+    // It may be the same card, which now gets the user's files: an erase
+    // ticked before that did not mean them.
+    if (!dryRun) _dropCardApproval();
     String? orNull(String v) => v.trim().isEmpty ? null : v.trim();
     storageRun.reset();
     _linuxJobInvalidated();
@@ -1434,43 +1586,60 @@ class AppState extends ChangeNotifier {
 
   /// The app is closing: stops the install, build and unlock (waiting for
   /// each engine to be told) and the device watch, and starts nothing new.
-  /// Safe to call more than once.
+  /// A preseed is given [preseedCloseWait] to finish. Safe to call more than
+  /// once.
   Future<void> shutdown() async {
     _shutDown = true;
     _spaceDebounce?.cancel();
     final handles = [
       _flashHandle,
+      _driverHandle,
       _buildHandle,
       _unlockHandle,
       _cardHandle,
       _storageHandle,
     ];
+    final preseed = _preseedFuture?.timeout(preseedCloseWait, onTimeout: () {});
     await Future.wait([
       for (final h in handles)
         if (h != null) h.cancel(),
       stopDetect(),
       _cancelPrepare(),
-      ?_preseedFuture,
+      ?preseed,
     ]);
   }
 
   /// Lists what can be removed (`clean --dry-run`). Clears the last
-  /// clean's result unless [keepResult].
-  Future<void> loadCleanItems({bool keepResult = false}) async {
-    if (workspace.trim().isEmpty) return;
+  /// clean's result unless [keepResult]. True when [cleanItems] is what the
+  /// workspace holds now. Says nothing to the listeners before it is read:
+  /// a window calls this while it is built.
+  Future<bool> loadCleanItems({bool keepResult = false}) async {
+    final w = workspace.trim();
+    if (w.isEmpty) return false;
     if (!keepResult) {
       freedBytes = null;
       cleanError = null;
       cleanRun.reset();
     }
+    final gen = ++_cleanGen;
+    cleanLoading = true;
+    var items = const <CleanItem>[];
+    ErrorEvent? error;
     try {
-      final r = await engine.clean(workspace: workspace.trim(), dryRun: true);
-      cleanItems = CleanItem.listFrom(r);
+      final r = await engine.clean(workspace: w, dryRun: true);
+      items = CleanItem.listFrom(r);
     } on EngineException catch (e) {
-      cleanItems = const [];
-      cleanError ??= e.event;
+      error = e.event;
+    } finally {
+      if (gen == _cleanGen) cleanLoading = false;
     }
+    // Another folder was chosen meanwhile, or a newer list asked for: this
+    // one is old.
+    if (gen != _cleanGen) return false;
+    cleanItems = items;
+    cleanError ??= error;
     notifyListeners();
+    return error == null;
   }
 
   void setCleanChoice(String kind, bool v) {
@@ -1482,8 +1651,14 @@ class AppState extends ChangeNotifier {
   /// Removes exactly [paths] (items from the dry run, `clean --path`), then
   /// lists again. True when the engine removed them; otherwise
   /// [cleanError] says why and [freedBytes] is null.
+  ///
+  /// Without its image a build can't be installed any more (the engine
+  /// removes its `job.json` too), so then it has to be built again.
+  ///
+  /// [cleanBusy] lasts until the new list is read: before that the old one
+  /// still offers what is gone.
   Future<bool> cleanPaths(List<String> paths) async {
-    if (cleanBusy || workspace.trim().isEmpty || paths.isEmpty) return false;
+    if (busy || workspace.trim().isEmpty || paths.isEmpty) return false;
     cleanBusy = true;
     cleanError = null;
     freedBytes = null;
@@ -1492,22 +1667,57 @@ class AppState extends ChangeNotifier {
     // Cleaning needs the workspace: a preparation still running stops (the
     // install does any preparation still needed itself).
     if (prepareRun.running) await _cancelPrepare();
+    final build = buildRun.result;
+    final built = build?.str('job');
+    // The finished build's image, when it is among them.
+    final images = [
+      if (built != null)
+        for (final i in cleanItems ?? const <CleanItem>[])
+          if (i.kind == 'image' &&
+              i.path.startsWith(built) &&
+              paths.contains(i.path))
+            i.path,
+    ];
+    void dropBuild() {
+      buildRun.reset();
+      _builtDevice = _builtProfile = null;
+    }
+
     var ok = false;
     try {
-      final r = await engine.clean(workspace: workspace.trim(), paths: paths);
-      final freed = r.data['freed'];
-      freedBytes = freed is num ? freed.toInt() : 0;
-      ok = true;
-    } on EngineException catch (e) {
-      cleanError = e.event;
-      cleanRun
-        ..error = e.event
-        ..logPath = e.logPath;
+      try {
+        final r = await engine.clean(workspace: workspace.trim(), paths: paths);
+        final freed = r.data['freed'];
+        freedBytes = freed is num ? freed.toInt() : 0;
+        ok = true;
+        if (images.isNotEmpty) dropBuild();
+      } on EngineException catch (e) {
+        cleanError = e.event;
+        cleanRun
+          ..error = e.event
+          ..logPath = e.logPath;
+      }
+      // What was said about the drive's free space is old now, also after an
+      // error (the rest was removed). Other steps leave it to Build to ask.
+      if (step == WizardStep.build) {
+        checkSpace();
+      } else {
+        _dropSpace();
+      }
+      final listed = await loadCleanItems(keepResult: true);
+      // An item that couldn't be removed doesn't stop the others, so after an
+      // error the image can be gone all the same.
+      if (!ok &&
+          listed &&
+          images.isNotEmpty &&
+          identical(buildRun.result, build) &&
+          !cleanItems!.any((i) => images.contains(i.path))) {
+        dropBuild();
+      }
     } finally {
       cleanBusy = false;
       notifyListeners();
     }
-    await loadCleanItems(keepResult: true);
     return ok;
   }
 
@@ -1741,7 +1951,7 @@ class AppState extends ChangeNotifier {
     if (s.index <= WizardStep.build.index) {
       buildRun.reset();
       _builtDevice = _builtProfile = null;
-      space = null;
+      _dropSpace();
     }
     backedUp = false;
     unlockConfirmed = false;
@@ -1750,10 +1960,7 @@ class AppState extends ChangeNotifier {
       storageRun.reset();
       _previewedStorageKey = null;
       _previewedStorageRootId = null;
-      _checkedCardKey = null;
-      _checkedCardSerial = null;
-      _checkedImageSha = null;
-      cardEraseConfirmed = false;
+      _dropCardApproval();
       preseedResult = null;
       preseedError = null;
       preseedLogPath = null;
@@ -1761,16 +1968,18 @@ class AppState extends ChangeNotifier {
     }
     unlockRun.reset();
     flashRun.reset();
+    driverRun.reset();
     _confirmed = null;
     firstBootChecks.clear();
     final handles = [
       _buildHandle,
       _flashHandle,
+      _driverHandle,
       _unlockHandle,
       _cardHandle,
       _storageHandle,
     ];
-    _buildHandle = _flashHandle = _unlockHandle = null;
+    _buildHandle = _flashHandle = _unlockHandle = _driverHandle = null;
     _cardHandle = _storageHandle = null;
     await Future.wait([
       for (final h in handles)

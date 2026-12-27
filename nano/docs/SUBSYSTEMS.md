@@ -1,6 +1,6 @@
 # Subsystems
 
-The ~120 source files group into 15 subsystems. Each file has a single clear role.
+The source files group into 15 subsystems. Each file has a single clear role.
 Deep-dive docs for individual subsystems live under `docs/` and are linked as they land.
 
 ## Core menu + rendering infrastructure
@@ -19,6 +19,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 - `NanoMenuXmb.cpp` — XMB nav bindings + the `XmbSystem` model (systems/ROMs persistence).
 - `NanoDisplayTarget.cpp` / `.h`, `NanoDisplayTargetSf.h` — the display Nano draws on:
   one screen at a time, display 0 (see ARCHITECTURE.md).
+- `NanoScreenCal.cpp` / `.h`, `NanoBaseparam.h` — the RG DS's Screen Calibration, and its records in
+  Rockchip's baseparameter partition.
 - `NanoScummvmList.cpp` / `.h` — the one system not scanned from ROM folders: while ScummVM's
   player is the ScummVM app, its games are ScummVM's own game list (see ARCHITECTURE.md).
 - `NanoMenuShaders.cpp` / `.h` — GLES2 program sources + compilation.
@@ -31,8 +33,9 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 - `NanoMenuPS3Layout.cpp` — the adaptive `LAYOUT_*` model (virtual space -> any panel).
 - `NanoMenuPS3Bg.cpp` / `.h` — per-month gradient + cloth wave (cached FBO, tonemap).
 - `NanoMenuPS3Particles.cpp` / `.h`, `NanoMenuPS3ParticleCloud.h` — glitter particle field.
-- `NanoMenuPS3Icons.cpp`, `NanoMenuSbIcons.h` — glass icon relight (normal map, fresnel).
-- `NanoMenuPS3IconGrid.cpp` — responsive icon/cover grid, lazy atlases.
+- `NanoMenuPS3Icons.cpp` — glass icon relight (normal map, fresnel).
+- `NanoMenuSbIcons.h` — the DSi status bar's five pictures, embedded.
+- `NanoMenuPS3IconGrid.cpp` — the icon picker of a game system, its pictures decoded as they are shown; `NanoIconGrid.h` its cells, rows and highlight.
 - `NanoMenuPS3Globe.cpp` / `.h` — 3D Earth for the timezone screen.
 - `NanoMenuPS3Menu.cpp` — the XMB home render, the shared model builders, the nav verbs,
   the settings-binding table, the per-item Options menu. The largest file; the model heart.
@@ -54,8 +57,11 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Media library + playback
 
 - `NanoMenuMusic.cpp`, `NanoMenuMedia.cpp` — music library + generic async media scanner.
+- `NanoMediaKeys.h` — what a Bluetooth remote is told of the player, and how its buttons are taken (used by `NanoMenuMedia.cpp` and `NanoMenuInput.cpp`).
+- `NanoM3u.h`, `NanoM3uFile.h` — a music playlist that is the player's `.m3u` file, read and changed.
 - `NanoMenuMusicCanyon.cpp` / `.h`, `NanoMenuMusicGlobe.cpp` / `.h`,
   `NanoMenuMusicGlobeScenes.h` — music visualizers.
+- `NanoCanyonGround.h` — how wide Canyon's ground is and how it moves while landscapes fade.
 - `NanoMenuAudioBands.cpp` / `.h` — FFT band tap for visualizers.
 - `NanoMenuPhotos.cpp` — photo library + full-screen viewer.
 - `NanoMenuVideo.cpp` — video library UI + playback screen.
@@ -65,12 +71,13 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Audio + video engines
 
 - `NanoAudio.cpp` / `.h` — standalone audio decode (AMediaCodec worker + AAudio, FFT).
+- `NanoAudioCore.h` — its plain parts: sample ring, position clock, callback gate, menu sound voices, WAV (host-tested).
 - `NanoVideo.cpp` / `.h` — hardware video decode (AMediaCodec -> GLConsumer surface).
 
 ## Demuxers + codecs
 
-- `NanoTsDemux.cpp` / `.h`, `NanoTsDescramble.cpp` / `.h` — MPEG-TS demux + CA masking.
-- `NanoAviDemux.cpp` / `.h` — RIFF/AVI container parser.
+- `NanoTsRead.h`, `NanoTsDemux.cpp` / `.h`, `NanoTsDescramble.cpp` / `.h` — MPEG-TS demux + CA masking.
+- `NanoAviFile.cpp` / `.h` — RIFF/AVI container parser (host-tested); `NanoAviDemux.cpp` / `.h` — plays from it.
 - `NanoHls.cpp` / `.h`, `NanoIcyDemux.cpp` / `.h` — HLS fetch + raw stream demux.
 - `NanoDvbSub.cpp` / `.h`, `NanoCea608.cpp` / `.h` — subtitle/caption decoders.
 - `NanoAc3.cpp` / `.h` (over vendored `liba52`), `NanoAacDec.cpp` / `.h` — audio codecs.
@@ -85,6 +92,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Game runners
 
 - `LibretroRunner.cpp` / `.h`, `libretro.h` — libretro core driver.
+- `NanoPreviewRules.h` — what Quick Resume's preview may load, and when it may write over the player's state and battery save (`LibretroRunner`).
 
 ## Content scraper
 
@@ -95,8 +103,9 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Network, shares, OTA
 
 - `NanoMenuNet.cpp` — Wi-Fi/BT status + icons.
+- `NanoWizText.h` — where the texts of the Wi-Fi and Bluetooth setup pages go: wrapping, row heights, scrolling (its painters are in `NanoMenuPS3Menu.cpp`).
 - `NanoMenuShares.cpp` — network shares editor (delegates to gammaos-sharefs).
-- `NanoMenuOta.cpp`, `NanoOtaCheck.cpp` / `.h` — OTA check + update UI.
+- `NanoMenuOta.cpp`, `NanoOtaRules.h`, `NanoOtaCheck.cpp` / `.h` — OTA check + update UI.
 
 ## Settings
 
@@ -106,7 +115,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 
 ## File management + setup
 
-- `NanoMenuFileExplorer.cpp` — generic file browser.
+- `NanoMenuFileExplorer.cpp`, `NanoFileExplorerRules.h` — the File Explorer, and its rules for what is never deleted and where a paste goes (host-tested).
 - `NanoMenuSetupWizard.cpp` — first-boot wizard.
 
 ## Strings + i18n
@@ -117,6 +126,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Hardware audio
 
 - `NanoBootChime.cpp` / `.h` — direct-ALSA early menu audio (before boot completes).
+- `NanoEarlyAudio.h` — when that audio may have the sound card (on the ES-DE home only until the audio service is up, never in the overlay) and how loud it is.
+- `NanoMenuSounds.h` — when the DSi home's Menu Music opens and closes, and when an ES-DE theme's sound is loaded.
 - `NanoBtStable.cpp` / `.h` — A2DP stability monitor.
 - `NanoBacklight.h`, `NanoSliderHud.h` — backlight + slider HUD helpers.
 

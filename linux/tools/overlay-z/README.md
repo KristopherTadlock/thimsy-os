@@ -3,12 +3,12 @@
 Small programs for the device checks of `docs/linux/overlay.md` section 12 (Z0 to Z12, S2, S5 to
 S8), which section 12.1 lists check by check with each invocation. They run on dev images only:
 `linux/package/thimsy-devtools` builds them, and only `configs/fragments/features/devtools.fragment`
-(`# tiers: dev`) selects it. MIT, C11, no Nano code. *Written, uncompiled (TOOLS-OVZ, 2026-12-08,
-OA-36).*
+(`# tiers: dev`) selects it. MIT, C11, no Nano code. *`tests/run.sh cxx` compiles them
+where their libraries' development files are, as on GitHub; not yet run on a device.*
 
 | Program | What |
 |---|---|
-| `ovz-game` | The KMS test game: legacy flips or atomic commits, vsync on or off, CPU or GLES drawing; counts flip events, missed vblanks, EBUSY and foreign events. `--inject-menu MS` adds the menu plane the way the plane hook will (Z2, Z8): in the game's flips, and alone after 2 silent frame periods while `--freeze-for` holds the game; `--input` and `--flash` time key presses to the flip (S2, S6); `--save` and `--baseline` compare two runs |
+| `ovz-game` | The KMS test game: legacy flips or atomic commits, vsync on or off, CPU or GLES drawing; counts flip events, missed vblanks, EBUSY and foreign events. `--inject-menu MS` adds the menu plane the way the plane hook will (Z2, Z8): in the game's flips, and alone after 2 silent frame periods while `--freeze-for` holds the game (`--secs` does not count the freeze); `--input` and `--flash` time key presses to the flip (S2, S6); `--save` and `--baseline` compare two runs (exit 1 unless PASS) |
 | `ovz-plane` | `dump`: planes, connectors and CRTCs (Z0). `commit`: one atomic two-plane commit, premultiplied or straight alpha, linear, AFBC or a dumb buffer drawn by EGL on the render node, watched in the kernel log (Z1) |
 | `ovz-sdl` | An SDL2 test card through `SDL_Renderer` or raw GLES (Z3, Z5, Z7) |
 | `ovz-sample` | BusyBox sh samplers: GPU engine time, devfreq and current (Z6); memory (S7); mapped libraries (Z4, Z7); the launch path (S5); ALSA streams (Z11, S8); kernel log patterns (Z5, Z9, Z12) |
@@ -32,8 +32,6 @@ Every program prints the check it serves and its pass rule first.
 nice -n 19 make -C linux/tools/overlay-z -j1 check   # the core's tests (no libdrm, GL or SDL)
 make -C linux/tools/overlay-z                         # the programs (libdrm, gbm, EGL, GLES 2, SDL2)
 ```
-
-Builds are paused (OA-36): nothing here has been compiled yet.
 
 ## Running a check
 

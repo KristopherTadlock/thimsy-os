@@ -109,6 +109,21 @@ TEST_F(FirmwareAppsKbTest, TheAppIconsAreInTheHelpersOwnFiles) {
                  "/data/media/0/Android/data/org.thimsy.androidgames/files/icons");
 }
 
+// Only Android's own "none" refuses a launch: an app that resolves, no answer and an error do not.
+TEST_F(FirmwareAppsKbTest, OnlyADefiniteNoMeansNothingToOpen) {
+    const std::string ask = "timeout -s KILL 2 cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                            "-c android.intent.category.LAUNCHER 'com.a.game' 2>/dev/null";
+    shell::setRules({{ask, true, 0, "No activity found\n"}}, 0);
+    EXPECT_TRUE(nanoseam::apps::nothingToOpen("com.a.game"));
+    EXPECT_TRUE(ran(ask, "popen")) << log();
+    shell::setRules({{ask, true, 0, "priority=0 preferredOrder=0 match=0x108000\ncom.a.game/.Main\n"}}, 0);
+    EXPECT_FALSE(nanoseam::apps::nothingToOpen("com.a.game"));
+    shell::setRules({{ask, true, 137, ""}}, 0);   // killed after 2 s
+    EXPECT_FALSE(nanoseam::apps::nothingToOpen("com.a.game"));
+    shell::setRules({{ask, true, 20, "cmd: Can't find service: package\n"}}, 0);
+    EXPECT_FALSE(nanoseam::apps::nothingToOpen("com.a.game"));
+}
+
 TEST_F(FirmwareAppsKbTest, AllFilesAccessIsAppops) {
     nanoseam::apps::allowAllFilesAccess("com.flycast.emulator");
     EXPECT_TRUE(ran("appops set --uid 'com.flycast.emulator' MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1")) << log();
@@ -180,6 +195,12 @@ TEST_F(FirmwareAppsKbTest, DefaultIdReadsTheSecureSetting) {
 TEST_F(FirmwareAppsKbTest, ResetIsImeReset) {
     nanoseam::keyboards::reset();
     EXPECT_TRUE(ran("ime reset 2>/dev/null")) << log();
+}
+
+// PR 160 N8: input_method not up yet (first boot) is not a chosen keyboard: the caller tries again.
+TEST_F(FirmwareAppsKbTest, SelectWithoutTheServiceFails) {
+    shell::setRules({{"ime enable 'com.a/.Ime'", false, 0, "cmd: Can't find service: input_method\n"}}, 0);
+    EXPECT_FALSE(nanoseam::keyboards::select("com.a/.Ime"));
 }
 
 }  // namespace

@@ -24,9 +24,8 @@
 //   -> {"response":[{"datetime":<utc seconds>,"filename":"...","id":"...",
 //                    "romtype":"unofficial","size":<bytes>,"url":"...","version":"1.3.2"}]}
 //
-// Dependency-light by design: fetches with a fork+exec of the on-device curl and
-// hand-rolls a tiny JSON scan (no libcurl / no JSON library), mirroring how nano
-// already shells out to curl elsewhere.
+// Fetches with a fork+exec of the on-device curl, as nano does elsewhere (HTTPS only). What is
+// taken from the server's answer is NanoOtaRules.h's (newestBuild).
 
 #pragma once
 
@@ -100,6 +99,8 @@ struct OtaUnpackStatus {
     OtaUnpackResult result = OtaUnpackResult::Failed;
     uint64_t needBytes = 0;   // NoSpace: what the unpacked package needs
     uint64_t freeBytes = 0;   // NoSpace: what /data has
+    std::string error;        // Invalid: the sentence to show (in English), when the platform knows more
+                              // than that the package could not be read
 };
 
 // Unpack zip into kOtaPackageDir, replacing what is there. progress gets 0..100; cancelled is
@@ -111,7 +112,7 @@ OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<boo
 void otaRemovePackage();
 
 // Startup: delete a package a failed or abandoned update left behind, unless the flasher is
-// running (it may still be reading it).
+// running or was asked for since the device started (it may still be reading it).
 void otaDropStalePackage();
 
 }  // namespace nano

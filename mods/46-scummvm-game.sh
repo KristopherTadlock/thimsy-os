@@ -123,8 +123,7 @@ if setup_has "$SYSTEM" "$work/setup-steps.sh"; then
 fi
 
 zip="$cache/bass-cd-1.2.zip"
-[[ -f "$zip" ]] || { curl -fsSL --retry 3 -o "$zip.partial" "$URL" && mv "$zip.partial" "$zip"; } || { echo "download failed: $URL" >&2; exit 1; }
-echo "$SHA256  $zip" | sha256sum -c --quiet || { rm -f "$zip"; echo "checksum mismatch: $zip (deleted from the cache)" >&2; exit 1; }
+fetch_checked "$URL" "$SHA256" "$zip"
 
 mkdir -p "$work/tree/$app/files/$GAME_DIR"
 # The license asks for the readme to stay with the game, so it ships unchanged.

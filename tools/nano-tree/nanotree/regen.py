@@ -75,6 +75,15 @@ def keep_committed_binaries(generated: bytes, committed_blocks: List[bytes]) -> 
     return gen.to_bytes() if changed else generated
 
 
+def files_with_markers(block: bytes) -> List[str]:
+    """The files whose lines BLOCK adds hold git's conflict markers. A line of `=======` alone is
+    ordinary text, so only the outer two count."""
+    marks = (b"\n+<<<<<<< ", b"\n+>>>>>>> ")
+    if not any(m in block for m in marks):
+        return []
+    return [s.path for s in Patch.parse(block).sections if any(m in s.data for m in marks)]
+
+
 def build_block(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, committed_block: bytes,
                 nano: Optional[Entries] = None, extra_blocks: Optional[List[bytes]] = None) -> bytes:
     if not cache.has_commit(cfg.base):
@@ -93,6 +102,10 @@ def build_block(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, committ
         generated = diff_block(cfg, cache, index)
     finally:
         cache.cleanup()
+    marked = files_with_markers(generated)
+    if marked:
+        raise NanoTreeError("conflict markers left in %s: settle the conflict and `git add` the file first"
+                            % ", ".join("nano/" + p[len(cfg.prefix):] for p in marked[:5]))
     return keep_committed_binaries(generated, [committed_block] + list(extra_blocks or []))
 
 
@@ -136,11 +149,31 @@ def regen(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, check: bool =
           force: bool = False, log=print, warn=_stderr, framework_of: Optional[str] = None) -> int:
     """FRAMEWORK_OF: a revision whose patch's sections outside the Nano block replace the series', in
     path order: how a merge from nano-144 whose import-patch stopped on conflicts takes that side's
-    framework changes (import-patch does it itself when it does not stop)."""
-    data = read_patch(layout)
-    patch = Patch.parse(data)
-    before, block, after = patch.split_block(cfg.prefix)
+    framework changes (import-patch does it itself when it does not stop). In a running merge of two
+    fork commits both sides' sections are merged (importer.framework_of_running_merge)."""
+    from .importer import framework_of_running_merge
     extra: List[bytes] = []
+    merged = None
+    try:
+        data = read_patch(layout)
+        before, block, after = Patch.parse(data).split_block(cfg.prefix)
+    except NanoTreeError as e:
+        # A merge that stopped can leave a manifest and parts that do not belong together.
+        head = patch_at_rev(fork, "HEAD") if force and not check and fork.rev_parse("MERGE_HEAD") else None
+        if head is None:
+            raise
+        if framework_of is None:
+            merged = framework_of_running_merge(layout, cfg, fork, None, warn)
+            if merged is None:
+                raise NanoTreeError("%s; `regen --force --framework-of HEAD` or `--framework-of MERGE_HEAD` "
+                                    "writes the series anew with that side's framework sections" % e)
+        data = head
+        before, block, after = Patch.parse(data).split_block(cfg.prefix)
+    else:
+        if not check and framework_of is None:
+            merged = framework_of_running_merge(layout, cfg, fork, data, warn)
+    if merged is not None:
+        before, after, extra = merged
     if framework_of is not None:
         incoming = patch_at_rev(fork, framework_of)
         if incoming is None:

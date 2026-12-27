@@ -31,6 +31,11 @@
 // local to decodeHeif. Both read their size, alpha and transforms (ispe, clap, irot, imir, auxC)
 // from the file's meta box here, without a library, then decode with one thread on the caller's
 // thread (Nano's image loader): nothing here runs per frame, and nothing runs while a game does.
+//
+// BMP is read here, with no library: 1, 4, 8, 16, 24 and 32 bits a pixel, uncompressed.
+//
+// The files are the user's: a damaged or prepared one is refused, and nothing it declares makes this
+// take more than the limits below. No exception leaves the C functions.
 
 #include <android/imagedecoder.h>
 
@@ -44,8 +49,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <map>
 #include <memory>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -105,6 +112,11 @@ extern "C" {
 static constexpr int32_t kDataSpaceSrgb = (1 << 16) | (2 << 22) | (1 << 27);
 // The largest image decoded, in pixels (256 MiB of RGBA).
 static constexpr int64_t kMaxPixels = int64_t(1) << 26;
+// The largest JPEG or HEIF opened: a phone's 108 or 200 megapixel photo. It is sampled down as it is read,
+// and what comes out is held to kMaxPixels.
+static constexpr int64_t kMaxSampledPixels = int64_t(1) << 28;
+// The largest file read by AImageDecoder_createFromFd (NanoImageCap.h's limit).
+static constexpr size_t kMaxFileBytes = size_t(128) << 20;
 
 struct AImageDecoderHeaderInfo {
     int32_t width = 0;
@@ -159,11 +171,9 @@ HeaderResult readPng(const uint8_t* d, size_t n, Header* h) {
     return HeaderResult::Ok;
 }
 
-// The EXIF orientation in an APP1 segment's payload, or 0.
-int exifOrientation(const uint8_t* p, size_t n) {
-    if (n < 6 + 8 || memcmp(p, "Exif\0\0", 6) != 0) return 0;
-    const uint8_t* t = p + 6;
-    const size_t tn = n - 6;
+// The orientation in EXIF data (a TIFF header and its first directory), or 0.
+int tiffOrientation(const uint8_t* t, size_t tn) {
+    if (tn < 8) return 0;
     bool le;
     if (t[0] == 'I' && t[1] == 'I') {
         le = true;
@@ -187,6 +197,12 @@ int exifOrientation(const uint8_t* p, size_t n) {
         }
     }
     return 0;
+}
+
+// The EXIF orientation in an APP1 segment's payload, or 0.
+int exifOrientation(const uint8_t* p, size_t n) {
+    if (n < 6 || memcmp(p, "Exif\0\0", 6) != 0) return 0;
+    return tiffOrientation(p + 6, n - 6);
 }
 
 HeaderResult readJpeg(const uint8_t* d, size_t n, Header* h) {
@@ -225,54 +241,92 @@ HeaderResult readJpeg(const uint8_t* d, size_t n, Header* h) {
     }
 }
 
-HeaderResult readGif(const uint8_t* d, size_t n, Header* h) {
-    if (n < 13) return HeaderResult::Incomplete;
+// What giflib may hold of one GIF: it keeps every frame's pixels (a byte each) and every extension.
+// Four times the frames a theme's animation keeps (NanoThemeEngine.cpp).
+constexpr int64_t kMaxGifBytes = int64_t(64) << 20;
+
+struct GifScan {
+    bool alpha = false;
+    std::vector<size_t> ends;  // where each whole frame ends in the data, up to kMaxGifBytes of them
+};
+
+// Walks a GIF's blocks for its frames and transparency; stops quietly at damaged or cut data.
+GifScan scanGif(const uint8_t* d, size_t n) {
+    GifScan out;
+    if (n < 13) return out;
     const int w = le16(d + 6), ht = le16(d + 8);
-    if (w <= 0 || ht <= 0) return HeaderResult::Invalid;
-    h->width = w;
-    h->height = ht;
     size_t pos = 13;
     if (d[10] & 0x80) pos += size_t(3) << ((d[10] & 7) + 1);  // global colour table
-    int frames = 0;
-    bool alpha = false;
-    // Walks the blocks for the frame count and transparency; stops quietly at truncated data.
-    auto skipSubBlocks = [&](size_t p) -> size_t {
+    int64_t held = 0;
+    // Past the sub-blocks at p, or n + 1 when the data ends first.
+    auto skipSubBlocks = [&](size_t p, bool kept) -> size_t {
         while (p < n) {
             const size_t len = d[p];
             p += 1 + len;
             if (len == 0) return p;
+            if (kept) held += int64_t(len) + 64;  // each is an allocation of giflib's
         }
         return n + 1;
     };
-    while (pos < n) {
+    while (pos < n && held <= kMaxGifBytes) {
         const uint8_t b = d[pos];
         if (b == 0x3B) break;  // trailer
         if (b == 0x21) {       // extension
             if (pos + 2 > n) break;
             const uint8_t label = d[pos + 1];
             if (label == 0xF9 && pos + 4 <= n && d[pos + 2] >= 4 && pos + 7 <= n) {
-                if (d[pos + 3] & 1) alpha = true;  // graphic control: transparent colour
+                if (d[pos + 3] & 1) out.alpha = true;  // graphic control: transparent colour
             }
-            pos = skipSubBlocks(pos + 2);
+            pos = skipSubBlocks(pos + 2, true);
         } else if (b == 0x2C) {  // image descriptor
             if (pos + 10 > n) break;
             const int fx = le16(d + pos + 1), fy = le16(d + pos + 3);
             const int fw = le16(d + pos + 5), fh = le16(d + pos + 7);
-            if (fx > 0 || fy > 0 || fx + fw < w || fy + fh < ht) alpha = true;  // leaves canvas bare
+            held += int64_t(fw) * int64_t(fh) + 1024;  // and the frame's own colours
+            if (held > kMaxGifBytes) break;
+            if (fx > 0 || fy > 0 || fx + fw < w || fy + fh < ht) out.alpha = true;  // leaves canvas bare
             const uint8_t flags = d[pos + 9];
             pos += 10;
             if (flags & 0x80) pos += size_t(3) << ((flags & 7) + 1);  // local colour table
             pos += 1;                                                 // LZW minimum code size
             if (pos > n) break;
-            pos = skipSubBlocks(pos);
-            frames++;
+            pos = skipSubBlocks(pos, false);
+            if (pos > n) break;  // cut inside this frame
+            out.ends.push_back(pos);
         } else {
             break;  // garbage: stop counting
         }
     }
-    h->hasAlpha = alpha;
-    h->animated = frames > 1;
+    return out;
+}
+
+HeaderResult readGif(const uint8_t* d, size_t n, Header* h) {
+    if (n < 13) return HeaderResult::Incomplete;
+    const int w = le16(d + 6), ht = le16(d + 8);
+    if (w <= 0 || ht <= 0) return HeaderResult::Invalid;
+    h->width = w;
+    h->height = ht;
+    const GifScan scan = scanGif(d, n);
+    h->hasAlpha = scan.alpha;
+    h->animated = scan.ends.size() > 1;
     return HeaderResult::Ok;
+}
+
+// The orientation in an extended WebP's EXIF chunk, which comes after the picture, or 1.
+int webpOrientation(const uint8_t* d, size_t n) {
+    size_t pos = 12;
+    while (pos + 8 <= n) {
+        const size_t len = le32(d + pos + 4);
+        const uint8_t* p = d + pos + 8;
+        if (len > n - pos - 8) break;
+        if (memcmp(d + pos, "EXIF", 4) == 0) {
+            int o = tiffOrientation(p, len);
+            if (o == 0) o = exifOrientation(p, len);  // some writers keep a JPEG's "Exif" before it
+            return o == 0 ? 1 : o;
+        }
+        pos += 8 + len + (len & 1);
+    }
+    return 1;
 }
 
 HeaderResult readWebp(const uint8_t* d, size_t n, Header* h) {
@@ -299,10 +353,150 @@ HeaderResult readWebp(const uint8_t* d, size_t n, Header* h) {
         h->animated = (p[0] & 0x02) != 0;
         h->width = int(le24(p + 4)) + 1;
         h->height = int(le24(p + 7)) + 1;
+        // A photo made from a phone's JPEG keeps its orientation. An animation is shown as stored.
+        if ((p[0] & 0x08) != 0 && !h->animated) h->orientation = webpOrientation(d, n);
+        if (h->orientation >= 5) std::swap(h->width, h->height);
     } else {
         return HeaderResult::Invalid;
     }
     return h->width > 0 && h->height > 0 ? HeaderResult::Ok : HeaderResult::Invalid;
+}
+
+// ---- BMP ----
+
+struct BmpInfo {
+    int width = 0;
+    int height = 0;
+    bool topDown = false;    // else the last row comes first
+    unsigned bpp = 0;
+    size_t pixelsAt = 0;
+    size_t rowBytes = 0;     // with the padding to 4 bytes
+    size_t rowUsed = 0;      // without it
+    size_t paletteAt = 0;    // blue, green, red (and a spare byte), for 8 bits a pixel and below
+    size_t paletteEntry = 0;
+    size_t paletteCount = 0;
+    uint32_t masks[3] = {0, 0, 0};  // red, green and blue, for 16 and 32 bits a pixel
+};
+
+HeaderResult parseBmp(const uint8_t* d, size_t n, BmpInfo* b) {
+    // The file header (14): "BM", size, reserved, the pixels' offset. Then a header of its own size.
+    if (n < 14 + 12) return HeaderResult::Incomplete;
+    b->pixelsAt = le32(d + 10);
+    const uint32_t head = le32(d + 14);
+    int64_t w, h;
+    uint32_t compression = 0, colours = 0;
+    if (head == 12) {  // OS/2's first
+        w = le16(d + 18);
+        h = le16(d + 20);
+        b->bpp = le16(d + 24);
+    } else {
+        if (head < 40 || head > 124) return HeaderResult::Unsupported;
+        if (n < 14 + 40) return HeaderResult::Incomplete;
+        w = int32_t(le32(d + 18));
+        h = int32_t(le32(d + 22));
+        b->bpp = le16(d + 28);
+        compression = le32(d + 30);
+        colours = le32(d + 46);
+    }
+    b->topDown = h < 0;
+    if (h < 0) h = -h;
+    if (!sizeOk(w, h)) return HeaderResult::Invalid;
+    b->width = int(w);
+    b->height = int(h);
+    switch (b->bpp) {
+        case 1:
+        case 4:
+        case 8:
+            if (compression != 0) return HeaderResult::Unsupported;  // run lengths
+            b->paletteAt = 14 + size_t(head);
+            b->paletteEntry = head == 12 ? 3 : 4;
+            b->paletteCount = size_t(1) << b->bpp;
+            if (colours > 0 && colours < b->paletteCount) b->paletteCount = colours;
+            break;
+        case 24:
+            if (compression != 0) return HeaderResult::Unsupported;
+            break;
+        case 16:
+        case 32:
+            if (compression == 3 || compression == 6) {  // the masks, at the same place in or after the header
+                if (n < 14 + 40 + 12) return HeaderResult::Incomplete;
+                for (int i = 0; i < 3; i++) b->masks[i] = le32(d + 14 + 40 + i * 4);
+            } else if (compression != 0) {
+                return HeaderResult::Unsupported;
+            } else if (b->bpp == 16) {
+                b->masks[0] = 0x7C00;
+                b->masks[1] = 0x03E0;
+                b->masks[2] = 0x001F;
+            } else {
+                b->masks[0] = 0x00FF0000;
+                b->masks[1] = 0x0000FF00;
+                b->masks[2] = 0x000000FF;
+            }
+            break;
+        default:
+            return HeaderResult::Unsupported;
+    }
+    const uint64_t bits = uint64_t(w) * b->bpp;
+    b->rowUsed = size_t((bits + 7) / 8);
+    b->rowBytes = size_t((bits + 31) / 32 * 4);
+    return HeaderResult::Ok;
+}
+
+HeaderResult readBmp(const uint8_t* d, size_t n, Header* h) {
+    BmpInfo b;
+    const HeaderResult r = parseBmp(d, n, &b);
+    if (r != HeaderResult::Ok) return r;
+    h->width = b.width;
+    h->height = b.height;
+    return HeaderResult::Ok;
+}
+
+// The bits of v under the mask as 0 to 255.
+uint8_t bmpChannel(uint32_t v, uint32_t mask) {
+    if (mask == 0) return 0;
+    const int shift = __builtin_ctz(mask);
+    const uint32_t top = mask >> shift;
+    const uint32_t x = (v & mask) >> shift;
+    return uint8_t(top == 255 ? x : (uint64_t(x) * 255 + top / 2) / top);
+}
+
+// Opaque, as most writers leave the fourth byte at 0. The caller has checked the size against kMaxPixels.
+int decodeBmp(const uint8_t* d, size_t n, std::vector<uint8_t>* out, int* w, int* h) {
+    BmpInfo b;
+    if (parseBmp(d, n, &b) != HeaderResult::Ok) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
+    // Every row is in the data (the last one's padding may be missing).
+    const uint64_t need = uint64_t(b.rowBytes) * uint64_t(b.height - 1) + b.rowUsed;
+    if (b.pixelsAt > n || need > n - b.pixelsAt) return ANDROID_IMAGE_DECODER_INCOMPLETE;
+    uint8_t palette[256][3] = {};  // a colour the file does not have is black
+    for (size_t i = 0; i < b.paletteCount; i++) {
+        const size_t at = b.paletteAt + i * b.paletteEntry;
+        if (at + 3 > n) break;
+        for (int c = 0; c < 3; c++) palette[i][c] = d[at + size_t(2 - c)];
+    }
+    out->resize(size_t(b.width) * size_t(b.height) * 4);
+    uint8_t* px = out->data();
+    for (int y = 0; y < b.height; y++) {
+        const uint8_t* row = d + b.pixelsAt + size_t(b.topDown ? y : b.height - 1 - y) * b.rowBytes;
+        for (int x = 0; x < b.width; x++, px += 4) {
+            if (b.bpp <= 8) {
+                const size_t bit = size_t(x) * b.bpp;
+                const unsigned index = (row[bit / 8] >> (8 - b.bpp - bit % 8)) & ((1u << b.bpp) - 1);
+                memcpy(px, palette[index], 3);
+            } else if (b.bpp == 24) {
+                const uint8_t* p = row + size_t(x) * 3;
+                px[0] = p[2];
+                px[1] = p[1];
+                px[2] = p[0];
+            } else {
+                const uint32_t v = b.bpp == 16 ? le16(row + size_t(x) * 2) : le32(row + size_t(x) * 4);
+                for (int c = 0; c < 3; c++) px[c] = bmpChannel(v, b.masks[c]);
+            }
+            px[3] = 255;
+        }
+    }
+    *w = b.width;
+    *h = b.height;
+    return ANDROID_IMAGE_DECODER_SUCCESS;
 }
 
 // ---- HEIF and AVIF: the ISO BMFF boxes (ISO/IEC 14496-12) and the meta box (ISO/IEC 23008-12) ----
@@ -435,7 +629,7 @@ bool parseIinf(const Box& b, IsoMeta* m) {
     const uint8_t version = c.u8();
     c.skip(3);
     const uint32_t count = version == 0 ? c.u16() : c.u32();
-    if (!c.ok || count > kMaxIsoEntries) return false;
+    if (!c.ok || count > kMaxIsoEntries - m->items.size()) return false;  // a file may repeat the box
     size_t pos = c.pos;
     Box e;
     for (uint32_t i = 0; i < count; i++) {
@@ -492,6 +686,9 @@ bool parseIpma(const Box& b, IsoMeta* m) {
         const uint32_t id = c.id(version >= 1);
         const uint8_t n = c.u8();
         std::vector<uint16_t>& list = m->assoc[id];
+        // One item's properties fit in one entry (n is a byte): boxes that repeat an item may not add up
+        // to more, or reading them once for each reference would take minutes.
+        if (list.size() + n > 255 || m->assoc.size() > kMaxIsoEntries) return false;
         for (uint8_t k = 0; k < n; k++) {
             const uint16_t index = (flags & 1) ? uint16_t(c.u16() & 0x7fff) : uint16_t(c.u8() & 0x7f);
             if (index != 0) list.push_back(index);
@@ -645,11 +842,12 @@ HeaderResult readIsobmff(const uint8_t* d, size_t n, Header* h) {
     for (;;) {
         const BoxRead r = nextBox(d, n, &pos, &b);
         if (r == BoxRead::End) break;
-        if (r == BoxRead::Bad) return HeaderResult::Invalid;
-        if (r == BoxRead::Truncated) {
-            // Data cut short after the meta box is the decoder's to report (INCOMPLETE).
+        if (r != BoxRead::Ok) {
+            // The meta box says all there is to say about a still. Data cut short after it is the
+            // decoder's to report (INCOMPLETE), and what follows the boxes (phones append data of their
+            // own to a photo) is no reason to refuse the picture.
             if (haveMeta) break;
-            return HeaderResult::Incomplete;
+            return r == BoxRead::Bad ? HeaderResult::Invalid : HeaderResult::Incomplete;
         }
         if (b.type == fourcc('f', 't', 'y', 'p')) {
             for (size_t p = 0; p + 4 <= b.size; p += 4) {
@@ -808,23 +1006,34 @@ Format sniff(const uint8_t* d, size_t n) {
     if (n >= 12 && memcmp(d, "RIFF", 4) == 0 && memcmp(d + 8, "WEBP", 4) == 0) return Format::Webp;
     if (n >= 2 && d[0] == 'B' && d[1] == 'M') return Format::Bmp;
     if (n >= 12 && memcmp(d + 4, "ftyp", 4) == 0) {
-        const uint8_t* brand = d + 8;
-        if (memcmp(brand, "avif", 4) == 0 || memcmp(brand, "avis", 4) == 0) return Format::Avif;
-        // mif1 and msf1 are shared by HEIF and AVIF: the compatible brands tell them apart.
+        auto isHeif = [](const uint8_t* brand) {
+            static const char* const kHeif[] = {"heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"};
+            for (const char* b : kHeif) {
+                if (memcmp(brand, b, 4) == 0) return true;
+            }
+            return false;
+        };
+        auto isAvif = [](const uint8_t* brand) {
+            return memcmp(brand, "avif", 4) == 0 || memcmp(brand, "avis", 4) == 0;
+        };
+        if (isAvif(d + 8)) return Format::Avif;
+        // mif1 and msf1 are shared by HEIF and AVIF: the compatible brands tell them apart. And they
+        // alone may say that the file is a picture: a writer is free to put a brand of its own first.
+        bool heif = isHeif(d + 8);
         const size_t boxEnd = std::min<size_t>(n, be32(d));
         for (size_t p = 16; p + 4 <= boxEnd; p += 4) {
-            if (memcmp(d + p, "avif", 4) == 0 || memcmp(d + p, "avis", 4) == 0) return Format::Avif;
+            if (isAvif(d + p)) return Format::Avif;
+            heif = heif || isHeif(d + p);
         }
-        static const char* const kHeif[] = {"heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"};
-        for (const char* b : kHeif) {
-            if (memcmp(brand, b, 4) == 0) return Format::Heif;
-        }
+        if (heif) return Format::Heif;
     }
     return Format::Unknown;
 }
 
 bool libraryAvailable(Format f) {
     switch (f) {
+        case Format::Bmp:
+            return true;  // read here
 #if defined(NANOCOMPAT_HAVE_PNG)
         case Format::Png:
             return true;
@@ -871,6 +1080,9 @@ HeaderResult readHeader(const uint8_t* data, size_t size, Header* out) {
         case Format::Webp:
             r = readWebp(data, size, &h);
             break;
+        case Format::Bmp:
+            r = readBmp(data, size, &h);
+            break;
         case Format::Heif:
         case Format::Avif:
             r = readIsobmff(data, size, &h);
@@ -899,11 +1111,9 @@ void resample(const uint8_t* src, int sw, int sh, size_t sstride, uint8_t* dst, 
               bool hasAlpha, bool unpremulOut) {
     const std::vector<Contribution> cx = contributions(sw, dw);
     const std::vector<Contribution> cy = contributions(sh, dh);
-    // Horizontal pass into premultiplied floats, sh rows of dw pixels.
-    std::vector<float> tmp(size_t(sh) * size_t(dw) * 4);
-    for (int y = 0; y < sh; y++) {
-        const uint8_t* row = src + size_t(y) * sstride;
-        float* out = &tmp[size_t(y) * size_t(dw) * 4];
+    const size_t floats = size_t(dw) * 4;
+    // A source row filtered across, into premultiplied floats, dw pixels.
+    const auto filterRow = [&](const uint8_t* row, float* out) {
         for (int x = 0; x < dw; x++, out += 4) {
             const Contribution& c = cx[size_t(x)];
             float r = 0, g = 0, b = 0, a = 0;
@@ -921,21 +1131,31 @@ void resample(const uint8_t* src, int sw, int sh, size_t sstride, uint8_t* dst, 
             out[2] = b;
             out[3] = a;
         }
-    }
-    // Vertical pass, back to bytes.
+    };
+    // Only two filtered rows are held (all of a large photo's would be hundreds of megabytes): the rows
+    // are asked for in order, and an output row shares at most its last two with the one before.
+    std::vector<float> rows[2];
+    int held[2] = {-1, -1};
+    for (std::vector<float>& r : rows) r.resize(floats);
+    std::vector<float> sum(floats);
     for (int y = 0; y < dh; y++) {
         const Contribution& c = cy[size_t(y)];
-        uint8_t* out = dst + size_t(y) * dstride;
-        for (int x = 0; x < dw; x++, out += 4) {
-            float r = 0, g = 0, b = 0, a = 0;
-            for (size_t k = 0; k < c.weights.size(); k++) {
-                const float* p = &tmp[(size_t(c.first + int(k)) * size_t(dw) + size_t(x)) * 4];
-                const float wt = c.weights[k];
-                r += wt * p[0];
-                g += wt * p[1];
-                b += wt * p[2];
-                a += wt * p[3];
+        std::fill(sum.begin(), sum.end(), 0.f);
+        for (size_t k = 0; k < c.weights.size(); k++) {
+            const int from = c.first + int(k), slot = from & 1;
+            if (held[slot] != from) {
+                filterRow(src + size_t(from) * sstride, rows[slot].data());
+                held[slot] = from;
             }
+            const float* p = rows[slot].data();
+            const float wt = c.weights[k];
+            for (size_t i = 0; i < floats; i++) sum[i] += wt * p[i];
+        }
+        // Back to bytes.
+        uint8_t* out = dst + size_t(y) * dstride;
+        const float* s = sum.data();
+        for (int x = 0; x < dw; x++, out += 4, s += 4) {
+            const float r = s[0], g = s[1], b = s[2], a = s[3];
             const uint8_t ab = hasAlpha ? clampByte(a) : 255;
             if (hasAlpha && unpremulOut) {
                 if (ab == 0) {
@@ -979,6 +1199,13 @@ void applyOrientation(const uint8_t* src, int* w, int* h, int orientation, uint8
     }
     *w = dw;
     *h = dh;
+}
+
+int decodeShrink(int w, int h, int wantW, int wantH) {
+    for (int d = 8; d >= 2; d /= 2) {
+        if (w / d >= std::max(1, wantW) && h / d >= std::max(1, wantH)) return d;
+    }
+    return 1;
 }
 
 int heifOrientation(int angle, int mirrorAxis, bool mirrorFirst) {
@@ -1036,12 +1263,18 @@ struct GifSource {
     const uint8_t* data;
     size_t size;
     size_t pos;
+    bool ended;
 };
 
 int gifRead(GifFileType* gif, GifByteType* buf, int len) {
     GifSource* s = static_cast<GifSource*>(gif->UserData);
     if (len <= 0) return 0;
     const size_t k = std::min(size_t(len), s->size - s->pos);
+    if (k == 0 && !s->ended) {  // the trailer, after the last frame kept
+        s->ended = true;
+        buf[0] = 0x3B;
+        return 1;
+    }
     memcpy(buf, s->data + s->pos, k);
     s->pos += k;
     return int(k);
@@ -1057,20 +1290,26 @@ class GifAnimation : public Animation {
     }
 
     bool open(const uint8_t* data, size_t size, int w, int h) {
-        mSource = GifSource{data, size, 0};
+        // giflib unpacks every frame at once: it is given the whole frames the scan kept, no more.
+        const nanocompat::img::GifScan scan = nanocompat::img::scanGif(data, size);
+        if (scan.ends.empty()) return false;
+        mSource = GifSource{data, scan.ends.back(), 0, false};
         int err = 0;
         mGif = DGifOpen(&mSource, gifRead, &err);
         if (!mGif) return false;
         if (DGifSlurp(mGif) != GIF_OK) {
-            // A truncated file: keep the frames before the broken one.
-            mFrames = mGif->ImageCount - 1;
+            // Keep the frames before the broken one: those whose data was read to its end (some giflib
+            // versions count the broken one in ImageCount, some do not).
+            mFrames = 0;
+            for (const size_t end : scan.ends) {
+                if (end < mSource.pos && mFrames < mGif->ImageCount) mFrames++;
+            }
         } else {
             mFrames = mGif->ImageCount;
         }
         if (mFrames < 1) return false;
         mW = w;
         mH = h;
-        mCanvas.assign(size_t(w) * size_t(h) * 4, 0);
         mRepeat = 0;
         for (int i = 0; i < mFrames && mRepeat == 0; i++) {
             const SavedImage& si = mGif->SavedImages[i];
@@ -1093,6 +1332,7 @@ class GifAnimation : public Animation {
 
     const uint8_t* frame(int index) override {
         if (index < 0 || index >= mFrames) return nullptr;
+        if (mCanvas.empty()) mCanvas.assign(size_t(mW) * size_t(mH) * 4, 0);  // not for a size check alone
         if (index < mRendered) {
             std::fill(mCanvas.begin(), mCanvas.end(), 0);
             mRendered = -1;
@@ -1174,7 +1414,7 @@ class GifAnimation : public Animation {
         }
     }
 
-    GifSource mSource{nullptr, 0, 0};
+    GifSource mSource{nullptr, 0, 0, false};
     GifFileType* mGif = nullptr;
     int mFrames = 0;
     int32_t mRepeat = 0;
@@ -1192,7 +1432,7 @@ class WebpAnimation : public Animation {
         if (mDec) WebPAnimDecoderDelete(mDec);
     }
 
-    bool open(const uint8_t* data, size_t size) {
+    bool open(const uint8_t* data, size_t size, int w, int h) {
         WebPAnimDecoderOptions opts;
         if (!WebPAnimDecoderOptionsInit(&opts)) return false;
         opts.color_mode = MODE_RGBA;
@@ -1203,7 +1443,8 @@ class WebpAnimation : public Animation {
         mDec = WebPAnimDecoderNew(&wd, &opts);
         if (!mDec) return false;
         if (!WebPAnimDecoderGetInfo(mDec, &mInfo)) return false;
-        return mInfo.frame_count > 0;
+        // The canvas is copied out at the header's size.
+        return mInfo.frame_count > 0 && int64_t(mInfo.canvas_width) == w && int64_t(mInfo.canvas_height) == h;
     }
 
     int frameCount() const override { return int(mInfo.frame_count); }
@@ -1254,10 +1495,10 @@ class WebpAnimation : public Animation {
 };
 #endif  // NANOCOMPAT_HAVE_WEBP_DEMUX
 
-#if defined(NANOCOMPAT_HAVE_AVIF) || defined(NANOCOMPAT_HAVE_HEIF)
+#if defined(NANOCOMPAT_HAVE_AVIF) || defined(NANOCOMPAT_HAVE_HEIF) || defined(NANOCOMPAT_HAVE_WEBP)
 // HEIF and AVIF stills come out of their decoders as stored: the clean aperture (when the decoder
 // did not apply it already: then the picture is still the stored size) and the orientation the
-// header read from the meta box are applied here, in MIAF's order.
+// header read from the meta box are applied here, in MIAF's order. A WebP has only an orientation.
 void cropAndOrient(const Header& hd, std::vector<uint8_t>* px, int* w, int* h) {
     if (hd.cropWidth > 0 && *w == hd.storedWidth && *h == hd.storedHeight) {
         std::vector<uint8_t> cut(size_t(hd.cropWidth) * size_t(hd.cropHeight) * 4);
@@ -1590,8 +1831,9 @@ class HeifItemDecoder {
         sws_freeContext(mSws);
     }
 
-    // The item's picture as tight RGBA8 in *out.
-    int decode(const AVCodecParameters* par, const AVPacket* pkt, std::vector<uint8_t>* out, int* w, int* h) {
+    // The item's picture as tight RGBA8 in *out, its sides divided by shrink (1, 2, 4 or 8).
+    int decode(const AVCodecParameters* par, const AVPacket* pkt, int shrink, std::vector<uint8_t>* out, int* w,
+               int* h) {
         if (!par || !pkt) return ANDROID_IMAGE_DECODER_INCOMPLETE;
         if (!mFrame && !(mFrame = av_frame_alloc())) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
         if (mCtx && sameStream(par)) {
@@ -1605,6 +1847,7 @@ class HeifItemDecoder {
             if (!mCtx) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
             if (avcodec_parameters_to_context(mCtx, par) < 0) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
             mCtx->thread_count = 1;  // the caller's thread only
+            mCtx->max_pixels = kMaxPixels;
             if (avcodec_open2(mCtx, codec, nullptr) < 0) {
                 avcodec_free_context(&mCtx);
                 return ANDROID_IMAGE_DECODER_ERROR;
@@ -1616,7 +1859,7 @@ class HeifItemDecoder {
         (void)drained;
         av_frame_unref(mFrame);
         if (avcodec_receive_frame(mCtx, mFrame) < 0) return ANDROID_IMAGE_DECODER_ERROR;
-        return toRgba(out, w, h);
+        return toRgba(shrink, out, w, h);
     }
 
  private:
@@ -1628,21 +1871,25 @@ class HeifItemDecoder {
                (par->extradata_size == 0 || memcmp(par->extradata, mPar->extradata, size_t(par->extradata_size)) == 0);
     }
 
-    int toRgba(std::vector<uint8_t>* out, int* w, int* h) {
+    int toRgba(int shrink, std::vector<uint8_t>* out, int* w, int* h) {
         const int fw = mFrame->width, fh = mFrame->height;
         if (!nanocompat::img::sizeOk(fw, fh) || int64_t(fw) * int64_t(fh) > kMaxPixels) {
             return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
         }
+        const int dw = std::max(1, fw / shrink), dh = std::max(1, fh / shrink);
         // HEIF's unspecified matrix is BT.601 (as for JPEG); the output is full-range sRGB-coded RGB.
         const int space = mFrame->colorspace == AVCOL_SPC_BT709        ? SWS_CS_ITU709
                           : mFrame->colorspace == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020
                                                                         : SWS_CS_ITU601;
         const int range = mFrame->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
         if (!mSws || fw != mSwsW || fh != mSwsH || mFrame->format != mSwsFormat || space != mSwsSpace ||
-            range != mSwsRange) {
+            range != mSwsRange || shrink != mSwsShrink) {
             sws_freeContext(mSws);
-            mSws = sws_getContext(fw, fh, static_cast<AVPixelFormat>(mFrame->format), fw, fh, AV_PIX_FMT_RGBA,
-                                  SWS_BICUBIC | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, nullptr, nullptr, nullptr);
+            // Shrunk, a pixel's brightness is the mean of a square of its own, so neighbouring tiles still
+            // meet without a seam.
+            const int scaler = shrink > 1 ? int(SWS_AREA) : int(SWS_BICUBIC);
+            mSws = sws_getContext(fw, fh, static_cast<AVPixelFormat>(mFrame->format), dw, dh, AV_PIX_FMT_RGBA,
+                                  scaler | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, nullptr, nullptr, nullptr);
             if (!mSws) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
             sws_setColorspaceDetails(mSws, sws_getCoefficients(space), range, sws_getCoefficients(SWS_CS_DEFAULT), 1,
                                      0, 1 << 16, 1 << 16);
@@ -1651,15 +1898,16 @@ class HeifItemDecoder {
             mSwsFormat = mFrame->format;
             mSwsSpace = space;
             mSwsRange = range;
+            mSwsShrink = shrink;
         }
-        out->resize(size_t(fw) * size_t(fh) * 4);
+        out->resize(size_t(dw) * size_t(dh) * 4);
         uint8_t* dst[4] = {out->data(), nullptr, nullptr, nullptr};
-        const int dstStride[4] = {fw * 4, 0, 0, 0};
-        if (sws_scale(mSws, mFrame->data, mFrame->linesize, 0, fh, dst, dstStride) != fh) {
+        const int dstStride[4] = {dw * 4, 0, 0, 0};
+        if (sws_scale(mSws, mFrame->data, mFrame->linesize, 0, fh, dst, dstStride) != dh) {
             return ANDROID_IMAGE_DECODER_ERROR;
         }
-        *w = fw;
-        *h = fh;
+        *w = dw;
+        *h = dh;
         return ANDROID_IMAGE_DECODER_SUCCESS;
     }
 
@@ -1667,7 +1915,7 @@ class HeifItemDecoder {
     const AVCodecParameters* mPar = nullptr;
     AVFrame* mFrame = nullptr;
     struct SwsContext* mSws = nullptr;
-    int mSwsW = 0, mSwsH = 0, mSwsFormat = -1, mSwsSpace = -1, mSwsRange = -1;
+    int mSwsW = 0, mSwsH = 0, mSwsFormat = -1, mSwsSpace = -1, mSwsRange = -1, mSwsShrink = 0;
 };
 
 // Copies tile (tw x th RGBA) onto the canvas at (x, y), clipped to it.
@@ -1685,7 +1933,10 @@ void blitTile(const std::vector<uint8_t>& tile, int tw, int th, std::vector<uint
 // A HEIF or HEIC still, stored orientation, at its stored size (the grid's output size, its ispe),
 // opaque (the alpha item is not decoded, as Android's HEIF decoder gives opaque images). OA-83 and
 // OQ-HEIF chose FFmpeg; libheif with libde265 would replace this function only.
-int decodeHeif(const uint8_t* data, size_t size, const Header& hd, std::vector<uint8_t>* out, int* w, int* h) {
+// The sides are divided by 2, 4 or 8 while the result stays at least wantW x wantH (in stored
+// orientation), tile by tile: a phone's 48 megapixel photo is 200 MB whole, and as much again to turn it.
+int decodeHeif(const uint8_t* data, size_t size, const Header& hd, int wantW, int wantH, std::vector<uint8_t>* out,
+               int* w, int* h) {
     HeifInput in;
     int rc = in.open(data, size);
     if (rc != ANDROID_IMAGE_DECODER_SUCCESS) return rc;
@@ -1705,30 +1956,42 @@ int decodeHeif(const uint8_t* data, size_t size, const Header& hd, std::vector<u
     rc = packets.read(fmt, want);
     if (rc != ANDROID_IMAGE_DECODER_SUCCESS) return rc;
     HeifItemDecoder decoder;
+    // A clean aperture is cut out in whole pixels of the full picture.
+    int shrink = hd.cropWidth > 0 ? 1 : nanocompat::img::decodeShrink(hd.storedWidth, hd.storedHeight, wantW, wantH);
     if (primary.single) {
-        rc = decoder.decode(primary.single->codecpar, packets.at(primary.single->index), out, w, h);
+        rc = decoder.decode(primary.single->codecpar, packets.at(primary.single->index), shrink, out, w, h);
     } else {
         const AVStreamGroupTileGrid* grid = primary.grid->params.tile_grid;
         if (!grid || grid->nb_tiles == 0 || !nanocompat::img::sizeOk(grid->coded_width, grid->coded_height) ||
-            int64_t(grid->coded_width) * int64_t(grid->coded_height) > kMaxPixels) {
+            int64_t(grid->coded_width) * int64_t(grid->coded_height) > kMaxSampledPixels) {
             return ANDROID_IMAGE_DECODER_INVALID_INPUT;
         }
-        const int cw = grid->coded_width, ch = grid->coded_height;
+        // Every tile must begin on a whole pixel of the shrunk picture.
+        for (unsigned i = 0; i < grid->nb_tiles; i++) {
+            while (grid->offsets[i].horizontal % shrink != 0 || grid->offsets[i].vertical % shrink != 0) shrink /= 2;
+        }
+        const int cw = std::max(1, grid->coded_width / shrink), ch = std::max(1, grid->coded_height / shrink);
+        if (int64_t(cw) * int64_t(ch) > kMaxPixels) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
         std::vector<uint8_t> canvas(size_t(cw) * size_t(ch) * 4);
         for (size_t i = 0; i < canvas.size(); i += 4) memcpy(&canvas[i], grid->background, 4);
         std::vector<uint8_t> tile;
+        int64_t decoded = 0;
         for (unsigned i = 0; i < grid->nb_tiles; i++) {
             const unsigned idx = grid->offsets[i].idx;
             if (idx >= primary.grid->nb_streams) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
             const AVStream* st = primary.grid->streams[idx];
             int tw = 0, th = 0;
-            rc = decoder.decode(st->codecpar, packets.at(st->index), &tile, &tw, &th);
+            rc = decoder.decode(st->codecpar, packets.at(st->index), shrink, &tile, &tw, &th);
             if (rc != ANDROID_IMAGE_DECODER_SUCCESS) return rc;
-            blitTile(tile, tw, th, &canvas, cw, ch, grid->offsets[i].horizontal, grid->offsets[i].vertical);
+            // The tiles make one picture: a prepared file may lay whole pictures on each other for hours.
+            decoded += int64_t(tw) * int64_t(th) * shrink * shrink;
+            if (decoded > 4 * kMaxPixels) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
+            blitTile(tile, tw, th, &canvas, cw, ch, grid->offsets[i].horizontal / shrink,
+                     grid->offsets[i].vertical / shrink);
         }
         // The reconstructed image is cut on the right and bottom to the grid's output size.
-        const int ow = hd.storedWidth > 0 ? std::min(cw, hd.storedWidth) : cw;
-        const int oh = hd.storedHeight > 0 ? std::min(ch, hd.storedHeight) : ch;
+        const int ow = hd.storedWidth > 0 ? std::min(cw, std::max(1, hd.storedWidth / shrink)) : cw;
+        const int oh = hd.storedHeight > 0 ? std::min(ch, std::max(1, hd.storedHeight / shrink)) : ch;
         if (ow == cw && oh == ch) {
             out->swap(canvas);
         } else {
@@ -1749,6 +2012,18 @@ int decodeHeif(const uint8_t* data, size_t size, const Header& hd, std::vector<u
 }
 #endif  // NANOCOMPAT_HAVE_HEIF
 
+#if defined(NANOCOMPAT_HAVE_PNG) || defined(NANOCOMPAT_HAVE_JPEG)
+// Makes room without throwing: the library's state must still be freed when there is none.
+bool makeRoom(std::vector<uint8_t>* out, size_t n) {
+    try {
+        out->resize(n);
+    } catch (const std::exception&) {
+        return false;
+    }
+    return true;
+}
+#endif
+
 #if defined(NANOCOMPAT_HAVE_PNG)
 int decodePng(const uint8_t* data, size_t size, std::vector<uint8_t>* out, int* w, int* h) {
     png_image image;
@@ -1756,11 +2031,13 @@ int decodePng(const uint8_t* data, size_t size, std::vector<uint8_t>* out, int* 
     image.version = PNG_IMAGE_VERSION;
     if (!png_image_begin_read_from_memory(&image, data, size)) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
     image.format = PNG_FORMAT_RGBA;
-    if (int64_t(image.width) * int64_t(image.height) > kMaxPixels) {
+    // Else libpng takes 16 bits a channel with no gamma in the file for linear light, and the picture
+    // comes out far too bright. Android takes it for sRGB, as every 8-bit one.
+    image.flags |= PNG_IMAGE_FLAG_16BIT_sRGB;
+    if (int64_t(image.width) * int64_t(image.height) > kMaxPixels || !makeRoom(out, PNG_IMAGE_SIZE(image))) {
         png_image_free(&image);
         return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
     }
-    out->resize(PNG_IMAGE_SIZE(image));
     if (!png_image_finish_read(&image, nullptr, out->data(), 0, nullptr)) {
         png_image_free(&image);
         return ANDROID_IMAGE_DECODER_INCOMPLETE;
@@ -1783,20 +2060,40 @@ void jpegErrorExit(j_common_ptr cinfo) {
 
 void jpegQuiet(j_common_ptr) {}
 
+// A progressive JPEG has around ten scans. Each goes over the whole picture, however few bytes it has
+// in the file, so a prepared file could keep the decoder busy for hours.
+constexpr int kMaxJpegScans = 100;
+
+void jpegProgress(j_common_ptr cinfo) {
+    if (cinfo->is_decompressor && reinterpret_cast<j_decompress_ptr>(cinfo)->input_scan_number > kMaxJpegScans) {
+        cinfo->err->error_exit(cinfo);
+    }
+}
+
+// What libjpeg may hold itself: all of a progressive picture's coefficients.
+constexpr long kMaxJpegMemory = 256L << 20;
+
 // Decodes to tight RGBA in stored orientation, sampled down by 1/2, 1/4 or 1/8 while the result
 // stays at least wantW x wantH (in stored orientation). Only plain locals here: setjmp.
 int decodeJpegStored(const uint8_t* data, size_t size, int wantW, int wantH, std::vector<uint8_t>* out, int* w,
                      int* h) {
     jpeg_decompress_struct cinfo;
+    memset(&cinfo, 0, sizeof cinfo);
+    jpeg_progress_mgr progress;
+    memset(&progress, 0, sizeof progress);
+    progress.progress_monitor = jpegProgress;
     JpegError jerr;
     cinfo.err = jpeg_std_error(&jerr.pub);
     jerr.pub.error_exit = jpegErrorExit;
     jerr.pub.output_message = jpegQuiet;
-    jpeg_create_decompress(&cinfo);
+    // Before the first libjpeg call: creating the decoder may fail too.
     if (setjmp(jerr.jump)) {
         jpeg_destroy_decompress(&cinfo);
         return ANDROID_IMAGE_DECODER_INCOMPLETE;
     }
+    jpeg_create_decompress(&cinfo);
+    cinfo.mem->max_memory_to_use = kMaxJpegMemory;
+    cinfo.progress = &progress;
     jpeg_mem_src(&cinfo, const_cast<unsigned char*>(data), static_cast<unsigned long>(size));
     if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
         jpeg_destroy_decompress(&cinfo);
@@ -1814,14 +2111,19 @@ int decodeJpegStored(const uint8_t* data, size_t size, int wantW, int wantH, std
     }
     cinfo.scale_num = 1;
     cinfo.scale_denom = denom;
-    jpeg_start_decompress(&cinfo);
-    const unsigned ow = cinfo.output_width, oh = cinfo.output_height;
-    const int comps = cinfo.output_components;
-    if (int64_t(ow) * int64_t(oh) > kMaxPixels || (comps != 3 && comps != 4)) {
+    // The size first: starting a progressive picture reads all of it.
+    jpeg_calc_output_dimensions(&cinfo);
+    if (int64_t(cinfo.output_width) * int64_t(cinfo.output_height) > kMaxPixels) {
         jpeg_destroy_decompress(&cinfo);
         return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
     }
-    out->resize(size_t(ow) * size_t(oh) * 4);
+    jpeg_start_decompress(&cinfo);
+    const unsigned ow = cinfo.output_width, oh = cinfo.output_height;
+    const int comps = cinfo.output_components;
+    if ((comps != 3 && comps != 4) || !makeRoom(out, size_t(ow) * size_t(oh) * 4)) {
+        jpeg_destroy_decompress(&cinfo);
+        return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+    }
     JSAMPARRAY row = (*cinfo.mem->alloc_sarray)(reinterpret_cast<j_common_ptr>(&cinfo), JPOOL_IMAGE,
                                                 ow * unsigned(comps), 1);
     while (cinfo.output_scanline < oh) {
@@ -1877,12 +2179,11 @@ struct AImageDecoder {
 namespace {
 
 // Decodes a still image to tight straight-alpha RGBA, at its full size or a size the library could
-// reach cheaply on the way to the target (JPEG sampling, WebP scaling). *w and *h are what it made.
+// reach cheaply on the way to the target (JPEG and HEIF sampling, WebP scaling). *w and *h are what it made.
 int decodeStill(const AImageDecoder* d, std::vector<uint8_t>* out, int* w, int* h) {
-    (void)out;  // unused when this build has no image library
-    (void)w;
-    (void)h;
     switch (d->header.format) {
+        case Format::Bmp:
+            return nanocompat::img::decodeBmp(d->data, d->size, out, w, h);
 #if defined(NANOCOMPAT_HAVE_PNG)
         case Format::Png:
             return decodePng(d->data, d->size, out, w, h);
@@ -1914,13 +2215,16 @@ int decodeStill(const AImageDecoder* d, std::vector<uint8_t>* out, int* w, int* 
             if (WebPGetFeatures(d->data, d->size, &config.input) != VP8_STATUS_OK) {
                 return ANDROID_IMAGE_DECODER_INVALID_INPUT;
             }
+            // The target is the picture as shown; libwebp makes it as stored.
+            const bool swap = d->header.orientation >= 5;
+            const int wantW = swap ? d->targetH : d->targetW, wantH = swap ? d->targetW : d->targetH;
             int ow = config.input.width, oh = config.input.height;
-            if (d->targetW != ow || d->targetH != oh) {
+            if (wantW != ow || wantH != oh) {
                 config.options.use_scaling = 1;
-                config.options.scaled_width = d->targetW;
-                config.options.scaled_height = d->targetH;
-                ow = d->targetW;
-                oh = d->targetH;
+                config.options.scaled_width = wantW;
+                config.options.scaled_height = wantH;
+                ow = wantW;
+                oh = wantH;
             }
             if (int64_t(ow) * int64_t(oh) > kMaxPixels) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
             out->resize(size_t(ow) * size_t(oh) * 4);
@@ -1937,6 +2241,7 @@ int decodeStill(const AImageDecoder* d, std::vector<uint8_t>* out, int* w, int* 
             }
             *w = ow;
             *h = oh;
+            cropAndOrient(d->header, out, w, h);
             return ANDROID_IMAGE_DECODER_SUCCESS;
         }
 #endif
@@ -1959,8 +2264,11 @@ int decodeStill(const AImageDecoder* d, std::vector<uint8_t>* out, int* w, int* 
             return decodeAvif(d->data, d->size, d->header, out, w, h);
 #endif
 #if defined(NANOCOMPAT_HAVE_HEIF)
-        case Format::Heif:
-            return decodeHeif(d->data, d->size, d->header, out, w, h);
+        case Format::Heif: {
+            const bool swap = d->header.orientation >= 5;
+            return decodeHeif(d->data, d->size, d->header, swap ? d->targetH : d->targetW,
+                              swap ? d->targetW : d->targetH, out, w, h);
+        }
 #endif
         default:
             return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
@@ -1979,7 +2287,7 @@ std::unique_ptr<Animation> openAnimation(const AImageDecoder* d) {
 #if defined(NANOCOMPAT_HAVE_WEBP_DEMUX)
         case Format::Webp: {
             auto a = std::make_unique<WebpAnimation>();
-            if (!a->open(d->data, d->size)) return nullptr;
+            if (!a->open(d->data, d->size, d->header.width, d->header.height)) return nullptr;
             return a;
         }
 #endif
@@ -2028,7 +2336,7 @@ extern "C" const char* AImageDecoder_resultToString(int result) {
     }
 }
 
-extern "C" int AImageDecoder_createFromBuffer(const void* buffer, size_t length, AImageDecoder** outDecoder) {
+extern "C" int AImageDecoder_createFromBuffer(const void* buffer, size_t length, AImageDecoder** outDecoder) try {
     if (outDecoder == nullptr) return ANDROID_IMAGE_DECODER_BAD_PARAMETER;
     *outDecoder = nullptr;
     if (buffer == nullptr || length == 0) return ANDROID_IMAGE_DECODER_BAD_PARAMETER;
@@ -2053,8 +2361,11 @@ extern "C" int AImageDecoder_createFromBuffer(const void* buffer, size_t length,
             return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
     }
     if (!nanocompat::img::libraryAvailable(h.format)) return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
-    if (int64_t(h.width) * int64_t(h.height) > kMaxPixels) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
-    if (int64_t(h.storedWidth) * int64_t(h.storedHeight) > kMaxPixels) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
+    const bool sampled = h.format == Format::Jpeg || h.format == Format::Heif;
+    const int64_t most = sampled ? kMaxSampledPixels : kMaxPixels;
+    if (int64_t(h.width) * int64_t(h.height) > most || int64_t(h.storedWidth) * int64_t(h.storedHeight) > most) {
+        return ANDROID_IMAGE_DECODER_INVALID_INPUT;
+    }
     std::unique_ptr<AImageDecoder> d(new AImageDecoder());
     d->data = data;
     d->size = length;
@@ -2062,7 +2373,7 @@ extern "C" int AImageDecoder_createFromBuffer(const void* buffer, size_t length,
     if (h.animated) {
         d->anim = openAnimation(d.get());
         if (!d->anim) {
-            // No animation support for it here (WebP without libwebpdemux): its first frame only.
+            // No animation support for it here (WebP without libwebpdemux): the caller falls back.
             if (h.format == Format::Webp) {
                 return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
             }
@@ -2080,18 +2391,22 @@ extern "C" int AImageDecoder_createFromBuffer(const void* buffer, size_t length,
     d->targetH = d->header.height;
     *outDecoder = d.release();
     return ANDROID_IMAGE_DECODER_SUCCESS;
+} catch (const std::exception&) {  // no memory
+    return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
 }
 
-extern "C" int AImageDecoder_createFromFd(int fd, AImageDecoder** outDecoder) {
+extern "C" int AImageDecoder_createFromFd(int fd, AImageDecoder** outDecoder) try {
     if (outDecoder == nullptr) return ANDROID_IMAGE_DECODER_BAD_PARAMETER;
     *outDecoder = nullptr;
     if (fd < 0) return ANDROID_IMAGE_DECODER_BAD_PARAMETER;
-    std::vector<uint8_t> bytes;
+    // A plain file only (Android's needs one it can seek in): a pipe or a device may never end.
     struct stat st;
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
-        const off_t here = lseek(fd, 0, SEEK_CUR);
-        if (here >= 0 && here < st.st_size) bytes.reserve(size_t(st.st_size - here));
-    }
+    if (fstat(fd, &st) != 0) return ANDROID_IMAGE_DECODER_BAD_PARAMETER;
+    const off_t here = S_ISREG(st.st_mode) ? lseek(fd, 0, SEEK_CUR) : off_t(-1);
+    if (here < 0) return ANDROID_IMAGE_DECODER_SEEK_ERROR;
+    const uint64_t left = st.st_size > here ? uint64_t(st.st_size - here) : 0;
+    if (left > kMaxFileBytes) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+    std::vector<uint8_t> bytes;
     uint8_t buf[65536];
     for (;;) {
         const ssize_t n = read(fd, buf, sizeof buf);
@@ -2100,7 +2415,14 @@ extern "C" int AImageDecoder_createFromFd(int fd, AImageDecoder** outDecoder) {
             return ANDROID_IMAGE_DECODER_SEEK_ERROR;
         }
         if (n == 0) break;
-        if (bytes.size() + size_t(n) > (size_t(1) << 30)) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        if (bytes.size() + size_t(n) > kMaxFileBytes) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        if (bytes.empty()) {
+            // No picture, whatever its name says: the rest is not read.
+            if (n >= 16 && nanocompat::img::sniff(buf, size_t(n)) == Format::Unknown) {
+                return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
+            }
+            bytes.reserve(size_t(left));
+        }
         bytes.insert(bytes.end(), buf, buf + n);
     }
     if (bytes.empty()) return ANDROID_IMAGE_DECODER_INCOMPLETE;
@@ -2111,6 +2433,8 @@ extern "C" int AImageDecoder_createFromFd(int fd, AImageDecoder** outDecoder) {
     d->owned.swap(bytes);  // the vector's heap buffer moves with it; d->data stays valid
     *outDecoder = d;
     return rc;
+} catch (const std::exception&) {  // no memory
+    return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
 }
 
 extern "C" void AImageDecoder_delete(AImageDecoder* decoder) { delete decoder; }
@@ -2205,7 +2529,7 @@ extern "C" size_t AImageDecoder_getMinimumStride(AImageDecoder* decoder) {
     return decoder ? size_t(decoder->outW()) * 4 : 0;
 }
 
-extern "C" int AImageDecoder_decodeImage(AImageDecoder* decoder, void* pixels, size_t stride, size_t size) {
+extern "C" int AImageDecoder_decodeImage(AImageDecoder* decoder, void* pixels, size_t stride, size_t size) try {
     if (decoder == nullptr || pixels == nullptr) return ANDROID_IMAGE_DECODER_BAD_PARAMETER;
     const size_t minStride = size_t(decoder->outW()) * 4;
     const int outH = decoder->outH();
@@ -2240,6 +2564,8 @@ extern "C" int AImageDecoder_decodeImage(AImageDecoder* decoder, void* pixels, s
                               size_t(decoder->targetW) * 4, decoder->header.hasAlpha, decoder->unpremul);
     copyOut(decoder, scaled.data(), decoder->targetW, dst, stride, false);
     return ANDROID_IMAGE_DECODER_SUCCESS;
+} catch (const std::exception&) {  // no memory
+    return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
 }
 
 extern "C" bool AImageDecoder_isAnimated(AImageDecoder* decoder) {
@@ -2251,7 +2577,7 @@ extern "C" int32_t AImageDecoder_getRepeatCount(AImageDecoder* decoder) {
     return decoder->anim ? decoder->anim->repeatCount() : 0;
 }
 
-extern "C" int AImageDecoder_advanceFrame(AImageDecoder* decoder) {
+extern "C" int AImageDecoder_advanceFrame(AImageDecoder* decoder) try {
     if (decoder == nullptr || !decoder->anim) return ANDROID_IMAGE_DECODER_BAD_PARAMETER;
     if (decoder->finished) return ANDROID_IMAGE_DECODER_FINISHED;
     // Render the current frame first if it was skipped: later frames are composited on it.
@@ -2262,6 +2588,8 @@ extern "C" int AImageDecoder_advanceFrame(AImageDecoder* decoder) {
     }
     decoder->frameIndex++;
     return ANDROID_IMAGE_DECODER_SUCCESS;
+} catch (const std::exception&) {  // no memory
+    return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
 }
 
 extern "C" int AImageDecoder_rewind(AImageDecoder* decoder) {
@@ -2271,7 +2599,9 @@ extern "C" int AImageDecoder_rewind(AImageDecoder* decoder) {
     return ANDROID_IMAGE_DECODER_SUCCESS;
 }
 
-extern "C" AImageDecoderFrameInfo* AImageDecoderFrameInfo_create(void) { return new AImageDecoderFrameInfo(); }
+extern "C" AImageDecoderFrameInfo* AImageDecoderFrameInfo_create(void) {
+    return new (std::nothrow) AImageDecoderFrameInfo();
+}
 
 extern "C" void AImageDecoderFrameInfo_delete(AImageDecoderFrameInfo* info) { delete info; }
 

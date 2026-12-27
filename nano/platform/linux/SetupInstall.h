@@ -21,10 +21,10 @@
 // but a give-up.
 //   ready(): rcD has begun the deferred work (deferred-start, or already deferred-done), or no
 //     init of Thimsy's will (no breadcrumbs folder). The wizard's shared 120 s cap bounds this.
-//   done(): after start(), the boot's first drive scan has happened (BootMarks.h's
+//   result(): Done when, after start(), the boot's first drive scan has happened (BootMarks.h's
 //     firstScanDoneIn: the session's deferred-done key; rcD's breadcrumb alone does not count), the
-//     signal the drive list waits for, so the microSD step that follows sees the card. Bounded by
-//     kDeferredGiveUpSec after deferred-start, or after start() when rcD never began.
+//     signal the drive list waits for, so the microSD step that follows sees the card. GaveUp from
+//     kDeferredGiveUpSec after deferred-start, or after start() when rcD never began, until then.
 // The class takes its folder, clock and session key as options so tests drive them; the seam's
 // free functions use one with the image's.
 #pragma once
@@ -34,6 +34,8 @@
 #include <string>
 
 #include <thimsy/boot_marks.h>
+
+#include "platform/seams/SetupInstall.h"
 
 namespace nanolinux {
 
@@ -56,12 +58,12 @@ class SetupInstall {
     // rcD has begun the deferred work, or no init of Thimsy's writes the breadcrumbs.
     bool ready() const;
     // Nothing to start (D60firstboot does the work as root, wizard or no wizard): notes the
-    // time, from which done() gives up when rcD never begins.
+    // time, from which result() gives up when rcD never begins.
     void start();
     // Forgets an earlier start(), so a second installing step waits again.
     void reset() { started_.store(false); }
-    // start() ran and the deferred work has ended (see above), or it is given up on.
-    bool done() const;
+    // Whether the deferred work has ended since start(), or is given up on (see above).
+    nanoseam::setupinstall::Result result() const;
     // D60firstboot's user-facing step lines, beside the breadcrumbs.
     std::string logPath() const { return opt_.bootDir + "/setup.log"; }
 

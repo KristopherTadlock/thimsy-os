@@ -146,3 +146,20 @@ TEST_F(OskFiles, WhoMayReadTheAnswer) {
     ASSERT_TRUE(nanoosk::writeText(dir_, "osk_out", "typed"));
     EXPECT_EQ(modeOf(dir_ + "/osk_out"), 0640u);
 }
+
+TEST_F(OskFiles, AFieldsTextIsTakenOnce) {
+    put(dir_ + "/osk_text", "a password");
+    std::string got;
+    ASSERT_TRUE(nanoosk::takeText(dir_, "osk_text", &got));
+    EXPECT_EQ(got, "a password");
+    struct stat st;
+    EXPECT_NE(lstat((dir_ + "/osk_text").c_str(), &st), 0);
+    EXPECT_FALSE(nanoosk::takeText(dir_, "osk_text", &got));
+    EXPECT_EQ(errno, ENOENT);
+    EXPECT_EQ(got, "");
+    // One that is refused goes as well, and the reason stays readable.
+    put(dir_ + "/osk_text", std::string(nanoosk::kMaxTextBytes + 1, 'a'));
+    EXPECT_FALSE(nanoosk::takeText(dir_, "osk_text", &got));
+    EXPECT_EQ(errno, EFBIG);
+    EXPECT_NE(lstat((dir_ + "/osk_text").c_str(), &st), 0);
+}

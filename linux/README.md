@@ -7,10 +7,11 @@ family. It follows FlipBase's layout and build (FlipBase arrives here by a
 subtree merge, decision D19) and takes each family's kernel patches and device
 facts from ROCKNIX (plan section 3).
 
-Status: **skeleton**. The tree, its options, the defconfigs and the build's
-entry point exist; the package recipes, init scripts, board files and card
-assembly are written by the later steps of `docs/linux/IMPLEMENTATION.md`
-section G. Nothing here has been built yet.
+Status: **built, started in QEMU, not yet on a device**. The options, defconfigs, package recipes,
+init scripts, board files, card assembly and the build's entry point
+(`build.sh`) are here, and CI runs their host tests (`tests/run.sh`). The first
+image started in QEMU on 2026-12-25; none has run on a device yet. `TODO.md` at
+the repository root lists what is open.
 
 ## Layout
 
@@ -68,6 +69,12 @@ A later fragment may change a value an earlier one set only on a line preceded
 by `# override: <why>`; any other change is an error. Upstream option names are
 checked against a Buildroot tree with `--check --buildroot DIR`.
 
+A kernel fragment may turn on only what the family's imported kernel config
+(`gpl/generated/<family>/linux/config`) names, set or not: Kconfig drops any other
+line without an error. An option that config leaves out because its menu or
+dependency is off takes that one's line too, and `# needs: CONFIG_<that one>`
+right above its own.
+
 ## Building
 
 ```
@@ -97,6 +104,20 @@ lock for the rest of the run. Then it writes `git archive` tarballs of
 `libthimsy/` and `nano/` at `HEAD` (and the exported Nano assets), which the
 recipes build from so that `make legal-info` saves them, and runs Buildroot
 2026.08.2 in a `debian:trixie-slim` container. Output: `work/linux/images/<target>/`.
+
+A second run without `--clean` continues in the same output tree. Buildroot does
+not build a package again when only its patches, its recipe or our files in it
+changed, so `tools/tree_changes.py` names those, and `build.sh` first cleans them
+and everything that depends on them, and any package of ours that is switched off.
+A changed Buildroot option is only named in a warning, in every run until
+`--clean`: `<package>-dirclean` as a make target is not enough, as the packages
+that depend on it keep their copy of its files. An output tree is refused without
+`--clean` when it has no record of what it was built from (`thimsy-tree.json`;
+every tree built before `build.sh` wrote one) or was built with another Buildroot
+version. Only a finished `all` leaves `thimsy-build.stamp`; without the tier's, no
+card is made.
+The container is called `thimsy-linux-build`: `docker stop thimsy-linux-build`
+ends a build whose terminal is gone.
 
 `make defconfig`'s warnings are shown, and `tools/defconfig.py --verify-config`
 stops the build when Buildroot dropped a value the defconfig sets (a symbol it

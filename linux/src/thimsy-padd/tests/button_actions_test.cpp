@@ -295,6 +295,23 @@ TEST(ButtonActionsTest, APressKeepsItsCodeWhenTheSettingsChangeUnderIt) {
     EXPECT_TRUE(due.empty());
 }
 
+TEST(ButtonActionsTest, APressKeepsItsRuleWhenTheRulesAreReadAgain) {
+    // Every settings change reads the rules again, a game's start among them: a button held then still
+    // fires what it was pressed for, even where the new rules have nothing for it.
+    ButtonActions b;
+    b.setRules({{BTN_TL, rule(BTN_TL, "key=115", "key=114", 300)}});
+    keys(b, kPad, {down(BTN_TL)}, 0);
+    b.setRules({});
+    EXPECT_EQ(b.nextDeadlineNs(), 300 * kMs);
+    Run r = keys(b, kPad, {up(BTN_TL)}, 100);
+    ASSERT_EQ(r.fired.size(), 1u);
+    EXPECT_EQ(r.fired[0].second.spec, "key=115");
+    EXPECT_TRUE(r.rest.empty());
+    r = keys(b, kPad, {down(BTN_TL)}, 200);  // the next press goes by the new rules
+    EXPECT_TRUE(r.fired.empty());
+    EXPECT_EQ(r.rest.size(), 1u);
+}
+
 TEST(ButtonActionsTest, AKeyActionMayTapEveryKeyTheEditorOffers) {
     // The editor's Keys & Media list (NanoPadActions.h's kActionKeys) and the router's keys; the
     // overlay's key requests keep to the router's (CU-W40-D5-7).

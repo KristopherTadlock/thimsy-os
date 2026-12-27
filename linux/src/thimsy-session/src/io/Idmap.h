@@ -70,7 +70,8 @@ class MountSys {
     // mkdir -p.
     virtual int makeDir(const std::string& dir) = 0;
     virtual int ownerOf(const std::string& path, unsigned* uid, unsigned* gid) = 0;
-    // statvfs(path): *readOnly is ST_RDONLY (the mount's own read-only flag or its superblock's).
+    // The mount at path: *readOnly is statvfs's ST_RDONLY (the mount's own read-only flag or its
+    // superblock's), or that ext4 stopped writing after an error (superblockTakesNoWrites).
     virtual int isReadOnly(const std::string& path, bool* readOnly) = 0;
     virtual int chown(const std::string& path, unsigned uid, unsigned gid) = 0;
     // A child process that has unshared its user namespace (CLONE_NEWUSER) and waits for
@@ -94,7 +95,8 @@ class MountSys {
 
 std::unique_ptr<MountSys> makeRealMountSys();
 
-// The session's private staging point (step 0), under its own root-only run folder.
+// The session's private staging point (step 0), in a run folder only root can write. Others may look
+// into the folder; what is staged there reaches neither Nano's namespace nor a launch's.
 constexpr const char* kPrivateStageDir = "/run/thimsy/session/stage";
 
 // Step 0: makes stageRoot a private mount (a bind of itself, after detaching whatever an earlier

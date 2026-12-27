@@ -92,6 +92,8 @@ constexpr Condition marker(const char* name) { return Condition{Source::Marker, 
 constexpr Condition deviceFlag(const char* name) { return Condition{Source::DeviceFlag, name, false}; }
 constexpr Condition deviceCount(const char* name) { return Condition{Source::DeviceCount, name, false}; }
 constexpr Condition runtimeKey(const char* key) { return Condition{Source::RuntimeKey, key, false}; }
+constexpr Condition runtimeKeyNotOff(const char* key) { return Condition{Source::RuntimeKeyNotOff, key, false}; }
+constexpr Condition anyRadio(const char* wifiKey) { return Condition{Source::AnyRadio, wifiKey, false}; }
 constexpr Condition hookAction(const char* action) { return Condition{Source::HookAction, action, false}; }
 constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
 constexpr Condition memAbove(long kb) { return Condition{Source::MemAbove, "", false, kb}; }
@@ -108,13 +110,13 @@ constexpr Rule kRules[] = {
     {Cap::FactoryReset, marker("factory-reset"), kNone, "SESSION-SYS: the FactoryReset module and S00base's wipe"},
     // The Reset Options row runs Android's cmd wifi and bluetooth_manager; Linux's radios are
     // SystemActions', behind SEAM-SYS's Radios seam.
-    {Cap::ResetRadios, define("NANO_FEATURE_RESET_RADIOS", kFeatureResetRadios), kNone, "SEAM-SYS: the Radios seam"},
+    {Cap::ResetRadios, define("NANO_FEATURE_RESET_RADIOS", kFeatureResetRadios), anyRadio("sys.thimsy.net.wifi"), "SEAM-SYS: the Radios seam, where the device has a radio"},
     {Cap::RebootRecovery, never(), kNone, "no recovery system (updates are A/B: UPDATER)"},
     {Cap::RebootSafeMode, marker("safe-mode"), kNone, "SESSION-SYS: the one-boot safe mode"},
     {Cap::RebootAndroid, never(), kNone, "no Android home"},
     {Cap::OtaUpdate, marker("ota-update"), kNone, "UPDATER: thimsy-update (OA-16)"},
     {Cap::Mtp, runtimeKey("sys.thimsy.usb.supported"), kNone, "MTP-A: the session's USB gadget"},
-    {Cap::TypecRole, runtimeKey("sys.thimsy.usb.typec"), kNone, "TYPEC: a Type-C port whose role the session sets"},
+    {Cap::TypecRole, runtimeKey("sys.thimsy.usb.typec"), kNone, "TYPEC: no writer until a device has a Type-C controller (CU-PARITY-14-4)"},
     {Cap::MediaPlayback, define("NANO_FEATURE_MEDIA", kFeatureMedia), kNone, "MEDIA-CORE: NANO_WITH_MEDIA (OA-24)"},
     {Cap::CpuProfiles, hookAction("perf-max"), kNone, "SESSION-SYS: the family hook's perf-<mode> actions"},
     {Cap::Dnd, never(), kNone, "no notification service"},
@@ -138,32 +140,34 @@ constexpr Rule kRules[] = {
     {Cap::LedFollow, deviceFlag("leds"), marker("led-follow"), "RGB-FOLLOW: Follow Screen's sampler (thimsy-nano installs the marker)"},
     {Cap::Accelerometer, deviceFlag("accelerometer"), runtimeKey("sys.thimsy.accel.present"), "IIO-ACCEL: device.json's sensors.accel, and the session's Accel module has its sensor"},
     {Cap::SlideSwitch, deviceFlag("slide"), marker("pad-actions"), "PADD-ACTIONS: device.json's slide block, padd acts on it"},
-    {Cap::DisplayColour, runtimeKey("sys.thimsy.display.colour"), kNone, "DISPLAY-2: the CRTC has the colour properties"},
+    {Cap::DisplayColour, runtimeKey("sys.thimsy.display.colour"), kNone, "DISPLAY-2: the CRTC has a CTM"},
+    {Cap::DisplayGains, runtimeKey("sys.thimsy.display.gains"), kNone, "DISPLAY-2: the CRTC has a CTM, or a gamma table device.json lets Nano use (panels.gamma_table)"},
+    {Cap::DcDimming, runtimeKey("sys.thimsy.display.dcdimming"), kNone, "DISPLAY-2: as DisplayGains, while Nano shows on the built-in panel"},
     {Cap::MonitorModes, marker("monitor-modes"), kNone, "MONITOR-MODES: thimsy-nano installs the marker; no row reads it, the rows follow Cap::ExternalDisplay and the held mode"},
-    {Cap::MirrorMode, runtimeKey("sys.thimsy.display.mirror"), kNone, "MIRROR: a mirror path on this device"},
+    {Cap::MirrorMode, runtimeKey("sys.thimsy.display.mirror"), kNone, "MIRROR: not built, nothing writes the key (OQ-MIRROR)"},
     {Cap::NetworkShares, marker("network-shares"), kNone, "SHARES: SMB and NFS mounts"},
     {Cap::NetworkSharesFuse, marker("network-shares-fuse"), kNone, "WEBDAV: thimsy-sharefs"},
     {Cap::Syncthing, marker("syncthing"), kNone, "SYNCTHING"},
     {Cap::Swap, marker("swap"), kNone, "SESSION-SYS: D15swap"},
     {Cap::SpeakerEq, marker("speaker-eq"), kNone, "EQ: the ALSA plugin"},
-    {Cap::AirplaneMode, define("NANO_FEATURE_AIRPLANE", kFeatureAirplane), kNone, "SEAM-SYS: persist.thimsy.airplane"},
+    {Cap::AirplaneMode, define("NANO_FEATURE_AIRPLANE", kFeatureAirplane), anyRadio("sys.thimsy.net.wifi"), "SEAM-SYS: persist.thimsy.airplane, where the device has a radio to turn off"},
     {Cap::WebBrowser, marker("web-browser"), kNone, "BROWSER"},
     {Cap::BrowserTabs, marker("web-browser"), memAbove(android::lowmem::kLowMemKb), "BROWSER"},
-    {Cap::ScreenMap, marker("screen-map"), kNone, "SCREENMAP"},
+    {Cap::ScreenMap, marker("screen-map"), kNone, "SCREENMAP: not built, not installed (FEATURE-GAPS C-6)"},
     {Cap::MouseMode, marker("mouse-mode"), kNone, "PADD-MOUSE"},
-    {Cap::CpuQuickMenu, marker("cpu-quick-menu"), kNone, "RESCUE"},
+    {Cap::CpuQuickMenu, marker("cpu-quick-menu"), kNone, "RESCUE: not installed, no row reads it; the CPU Quick Menu row is a preference thimsy-rescue reads"},
     {Cap::ChargingSounds, marker("charging-sounds"), kNone, "SESSION-POWER: the common overlay ships charging.wav and the marker (parity-12)"},
     {Cap::LockSounds, marker("lock-sounds"), kNone, "SESSION-POWER: not installed, Android's Nano mode plays no lock sounds (parity-12)"},
     {Cap::MultiVolume, marker("multi-volume"), kNone, "AUDIO-BT: a volume per output"},
     {Cap::Bfi, marker("bfi"), kNone, "BFI: the plane hook's black frames"},
     {Cap::RefreshLock, marker("refresh-lock"), kNone, "PLANE-DISPLAY's marker; Nano's mode pick is DISPLAY-2's (CU-DISPLAY-2-9)"},
     {Cap::UsbDebugging, marker("usb-debugging"), runtimeKey("sys.thimsy.usb.supported"), "DEBUG: SSH over the gadget's NCM link; hidden where the port is not a USB device (parity-14)"},
-    {Cap::UsbRoleSwitch, runtimeKey("sys.thimsy.usb.role_switch"), kNone, "MTP-B: the controller's role switch"},
+    {Cap::UsbRoleSwitch, runtimeKey("sys.thimsy.usb.role_switch"), kNone, "MTP-B: no writer until a device's port can switch (CU-PARITY-14-4)"},
     {Cap::TouchViz, deviceFlag("touch"), marker("touch-viz"), "TOUCH-VIZ: thimsy-nano installs the marker, where device.json's touch.present is true (parity-13)"},
     {Cap::ExternalDisplay, runtimeKey("sys.thimsy.display.external"), kNone, "DISP-OUT: Nano on the external output"},
     {Cap::StayAwake, marker("stay-awake"), kNone, "IDLE: thimsy-nano installs the marker; Nano's idle timer acts (parity-13)"},
-    {Cap::ScreenSaver, marker("screen-saver"), kNone, "IDLE, after the Cube check (OQ-IDLE)"},
-    {Cap::PadTransforms, marker("pad-transforms"), kNone, "PADD-XFORM"},
+    {Cap::ScreenSaver, marker("screen-saver"), kNone, "IDLE: not built, not installed until the Cube check (OQ-IDLE)"},
+    {Cap::PadTransforms, marker("pad-transforms"), kNone, "PADD-XFORM: not installed, no row reads it; the rows follow padd's settings (xform.inc)"},
     {Cap::PadActions, marker("pad-actions"), kNone, "PADD-ACTIONS"},
     {Cap::DualScreen, runtimeKey("sys.thimsy.display.dual"), kNone, "DUAL-1: the session's DualScreen module (leases work, an output, Nano on two screens)"},
     {Cap::QuickResume, marker("quick-resume"), kNone, "QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7)"},
@@ -180,7 +184,9 @@ constexpr Rule kRules[] = {
     {Cap::SecondScreenApps, never(), kNone, "DUAL-2b: an app moves when the session re-targets its lease, after OQ-LEASES' device check (CU-DUAL-15)"},
     {Cap::ControlCenter, deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split"), "DUAL-PANEL-b3: the session splits the two panels at a game's launch, the overlay draws on the bottom one's lease (CU-DUAL-PANEL-5, -7)"},
     {Cap::AppOrientation, marker("app-orientation"), kNone, "ORIENT: per-app output rotation (plan item 20)"},
-    {Cap::WirelessDebugging, marker("usb-debugging"), runtimeKey("sys.thimsy.net.wifi"), "DEBUG: SSH over Wi-Fi, where a Wi-Fi interface exists (parity-14)"},
+    {Cap::WirelessDebugging, marker("usb-debugging"), runtimeKeyNotOff("sys.thimsy.net.wifi"), "DEBUG: SSH over Wi-Fi, where the device has Wi-Fi (parity-14)"},
+    {Cap::Wifi, runtimeKeyNotOff("sys.thimsy.net.wifi"), kNone, "the session's Wlan module: 0 once it is sure there is no Wi-Fi, built in or on USB"},
+    {Cap::Bluetooth, deviceFlag("bluetooth"), kNone, "the device's description (device.json), as the Bluetooth switch"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
 static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");
@@ -224,7 +230,7 @@ std::string family() {
     return f;
 }
 
-// A condition that does not change while Nano runs (every source but RuntimeKey).
+// A condition that does not change while Nano runs (every source followsKey is false for).
 bool evalFixed(const Condition& c) {
     switch (c.source) {
     case Source::None:
@@ -260,6 +266,8 @@ bool evalFixed(const Condition& c) {
         return android::lowmem::memTotalKb(text) > c.threshold;
     }
     case Source::RuntimeKey:
+    case Source::RuntimeKeyNotOff:
+    case Source::AnyRadio:
         return false;   // never fixed: kept by an observer
     }
     return false;
@@ -268,12 +276,14 @@ bool evalFixed(const Condition& c) {
 class LinuxCapabilities : public nanoplat::Capabilities {
  public:
     LinuxCapabilities() {
+        const bool bluetooth = truthy(getProp("ro.thimsy.device.bluetooth"));
         for (size_t i = 0; i < kRuleCount; ++i) {
             const Condition* conds[2] = {&kRules[i].first, &kRules[i].second};
             for (int k = 0; k < 2; ++k) {
                 const Condition& c = *conds[k];
                 std::atomic<int8_t>* slot = &state_[i][k];
-                if (c.source != Source::RuntimeKey) {
+                const Source source = c.source;
+                if (!followsKey(source)) {
                     slot->store(evalFixed(c) ? 1 : 0, std::memory_order_relaxed);
                     continue;
                 }
@@ -283,11 +293,11 @@ class LinuxCapabilities : public nanoplat::Capabilities {
                 // overwritten by the older value the read returned.
                 slot->store(-1, std::memory_order_relaxed);
                 observers_.push_back(nanocompat::addPropertyObserver(
-                    c.name, [slot](std::string_view, std::string_view value) {
-                        slot->store(truthy(value) ? 1 : 0, std::memory_order_relaxed);
+                    c.name, [slot, source, bluetooth](std::string_view, std::string_view value) {
+                        slot->store(keyAnswer(source, value, bluetooth) ? 1 : 0, std::memory_order_relaxed);
                     }));
                 int8_t unknown = -1;
-                slot->compare_exchange_strong(unknown, truthy(getProp(c.name)) ? 1 : 0,
+                slot->compare_exchange_strong(unknown, keyAnswer(source, getProp(c.name), bluetooth) ? 1 : 0,
                                               std::memory_order_relaxed);
             }
         }
@@ -325,6 +335,18 @@ size_t ruleCount() {
     return kRuleCount;
 }
 
+bool followsKey(Source source) {
+    return source == Source::RuntimeKey || source == Source::RuntimeKeyNotOff || source == Source::AnyRadio;
+}
+
+bool keyAnswer(Source source, std::string_view value, bool bluetooth) {
+    const bool off = value == "0" || value == "false";
+    if (source == Source::RuntimeKey) return truthy(value);
+    if (source == Source::RuntimeKeyNotOff) return !off;
+    if (source == Source::AnyRadio) return bluetooth || !off;
+    return false;
+}
+
 const char* sourceName(Source source) {
     switch (source) {
     case Source::None: return "none";
@@ -335,6 +357,8 @@ const char* sourceName(Source source) {
     case Source::DeviceFlag: return "device flag";
     case Source::DeviceCount: return "device count";
     case Source::RuntimeKey: return "runtime key";
+    case Source::RuntimeKeyNotOff: return "runtime key not 0";
+    case Source::AnyRadio: return "any radio";
     case Source::HookAction: return "hook action";
     case Source::Shaders: return "shaders shipped";
     case Source::MemAbove: return "memory above the low-memory cutoff";

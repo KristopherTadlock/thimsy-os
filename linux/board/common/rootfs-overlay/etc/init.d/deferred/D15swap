@@ -191,8 +191,6 @@ number() {
 		*) break ;;
 		esac
 	done
-	# More than a million MB is no size: off.
-	[ "${#NUMBER_OUT}" -le 7 ] || NUMBER_OUT=0
 }
 
 storage_type() {
@@ -208,6 +206,9 @@ start() {
 	thimsy_persist persist.gammaos.swap.size_mb 0
 	number "$PERSIST_OUT"
 	want=$NUMBER_OUT
+	# Ten million MB or more is no size: off. Not in number: df's KiB have as
+	# many digits on a partition of 10 GB.
+	[ "${#want}" -le 7 ] || want=0
 	if [ ! -r "$R/proc/swaps" ]; then
 		if [ "$want" -gt 0 ]; then
 			thimsy_warn $TAG "the kernel has no swap: Virtual Memory stays off"

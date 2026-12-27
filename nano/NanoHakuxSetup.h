@@ -17,9 +17,9 @@
 // hakuX's games folders kept to the Xbox folders of Game Settings. hakuX has no storage permission:
 // it reads only folders given to it as if picked in Android's folder picker (NanoNetBridge
 // uri_grant), named in its settings, and shows its first-start screen while it has none. Thimsy's
-// folders are each ROMs/<folder> of a ROM root the Xbox system scans, on internal storage or a card
-// (only those can be given); folders the user added in hakuX stay, after them. No Android UI code,
-// so host tests can use it (NanoMenuHakux.cpp runs it on the device).
+// folders are the ones the Xbox system scans, on internal storage or a card, wherever the user has them
+// (but the few system_server never gives); folders the user added in hakuX stay, after them. No Android
+// UI code, so host tests can use it (NanoMenuHakux.cpp runs it on the device).
 #pragma once
 
 #include <functional>
@@ -37,26 +37,28 @@ inline constexpr const char* kPrefs = "/data/data/com.rfandango.haku_x/shared_pr
 // The folders Thimsy last wrote, one URI a line: the ones it may take out again.
 inline constexpr const char* kThimsyKey = "thimsy_folders";
 
-// A folder hakuX can be given: ROMs/<folder> on "primary" or on a card (its volume uuid).
+// A folder hakuX can be given, on "primary" or on a card (its volume uuid; not an NTFS drive's, whose
+// folders Android's side of the bridge refuses).
 struct Folder {
     std::string volume;
-    std::string rel;   // "ROMs/<[A-Za-z0-9_-]+>"
+    std::string rel;   // below the volume's root: "ROMs/xbox", "Games/Xbox", "xbox"
     bool operator==(const Folder& o) const { return volume == o.volume && rel == o.rel; }
 };
 
 // A ROM folder path as the scanner lists it (/data/media/0, /sdcard, /storage/emulated/0,
-// /storage/<uuid> or /mnt/media_rw/<uuid>, then ROMs in any case and one folder). False for any other.
+// /storage/<uuid> or /mnt/media_rw/<uuid>, then the folder, ROMs at its start in any case). False for any
+// other place, a volume's root, and in the folders system_server never gives (Android, DCIM, Documents, ...).
 bool folderOf(const std::string& path, Folder* out);
 // As Uri.toString() writes DocumentsContract.buildTreeDocumentUri's: the string hakuX compares with
-// its persisted grants. uriFolder reads one back (false: not one of Thimsy's kind).
+// its persisted grants. uriFolder reads one back (false: not as folderOf and folderUri spell it).
 std::string folderUri(const Folder& f);
 bool uriFolder(const std::string& uri, Folder* out);
 
 struct Settings {
     // The scan candidates (NanoMenu::buildScanCandidates) of every enabled system hakuX plays, in order.
     std::vector<std::string> candidates;
-    // One of those systems scans the default folders: a card's ROMs/<alias> is listed with internal
-    // storage's whenever the card is in.
+    // One of those systems scans the default folders: a card's ROMs/<alias> and <alias> are listed with
+    // internal storage's whenever the card is in.
     bool defaultScan = false;
     // Folders made when missing: internal storage's ROMs/<system folder>, where setup makes the
     // system folders. Only while they are candidates too.
@@ -84,8 +86,25 @@ struct Plan {
 };
 // gamesFolders = Thimsy's folders, then the user's (every other one hakuX lists); gamesFolderUri the
 // first; kThimsyKey Thimsy's, less any the user had picked in hakuX before Thimsy named it (those are
-// never revoked); setup_complete true while Thimsy has one. No write when all is so already.
+// never revoked, and are kept in the user's spelling, in another case too) and any inside a folder the
+// user picked (hakuX lists its games from there); setup_complete true while Thimsy has one to give. No
+// write when all is so already.
 Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsy);
+
+// The last finished run, so a repeat of it is not made: key is all the folders follow, prefs hakuX's
+// settings. hakuX's data cleared in Android's settings takes what the run wrote and the grants, and hakuX,
+// once started, makes its settings anew without them: that is what is looked at, not whether they are there.
+class LastRun {
+public:
+    // Nothing to do for key. When false the last run is forgotten: the one that follows may not finish, and
+    // then the next look must not find an older one that fits.
+    bool covers(const std::string& key, const std::string& prefs);
+    void finished(const std::string& key, const std::string& prefs);   // the settings as the run left them
+
+private:
+    bool mDone = false;
+    std::string mKey, mMark;
+};
 
 // pkg has a process ("<pkg>" or "<pkg>:<name>"), read from procRoot's <pid>/cmdline.
 bool packageRunning(const std::string& pkg, const std::string& procRoot = "/proc");
@@ -106,7 +125,7 @@ struct Env {
 enum class Outcome {
     kDone,          // hakuX's settings name these folders (now, or already)
     kNotInstalled,
-    kWait,          // hakuX is running, or its settings are being written: later
+    kWait,          // hakuX is running or ran meanwhile, or its settings are being written: later
     kFailed,        // a folder, a grant or the write failed: later
 };
 Outcome sync(const Env& env, const Settings& settings);

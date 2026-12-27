@@ -12,12 +12,19 @@
 //   - on a GPT disk, only the types Android's vold mounts: Microsoft basic data and Linux
 //     filesystem data. So Linux reserved (the games entry D60firstboot is still making), Linux
 //     home (a "data" partition, on any card), root and the rest are never mounted;
+//   - on an MBR disk, not the types of a PC's own partitions: EFI system (a Ventoy or Rufus stick has
+//     one beside its real partition), Windows recovery, swap, and members of an LVM or RAID set, whose
+//     other disks a write here would leave behind;
 //   - on the boot disk (from /run/thimsy/bootdisk, as S00base resolved it), only the partition
 //     named "games" typed basic data; when its type can't be read, not even that;
 //   - a partition named "info" of at most 2 MiB is never a drive, whether or not the table was
 //     read: a never-booted Thimsy card's README stub (OA-33, W8-SMALL-10), basic data until its
 //     first boot retypes it. A larger partition that happens to be named info is not a stub;
-//   - when the table can't be read, partitions named uboot, boot, root or data are not drives.
+//   - when the disk's table can't be read, or has the partition somewhere else, with another length or
+//     not at all, no partition of it. The kernel is started with `gpt`: on a card that was a GPT card
+//     once and then got another system's MBR image, it finds the old GPT at the card's end and shows
+//     the old partitions, which lie across the new ones. Mounting or repairing one would destroy what
+//     is there now.
 // A drive's id is its filesystem serial: FAT and exFAT "XXXX-XXXX" (upper case, as vold and blkid
 // print it), ext4 its UUID (lower case, dashed). An all-zero serial is no id (plan 7.3). Drives
 // with the same id are clones of one card and count as that card (OA-64 A54, replacing decision
@@ -26,9 +33,10 @@
 // included) keeps its place, then one being checked, else the earliest to arrive. At start the drives
 // arrive in slot order (D10cards and coldplug() walk /sys/class/block by name: mmcblk1, mmcblk2,
 // then sda...), so there the lower slot wins (decided by the coordinator, for owner audit). When
-// the one used goes, the next is used in its place.
-// A drive is checked first (vfat: fsck.fat -a when a dirty flag is set; exFAT: fsck.exfat -p
-// always, the plan's choice until Phase 0 times it; ext4: e2fsck -p), then mounted at
+// the one used goes, or its check or mount fails, the next is used in its place. An ejected one
+// keeps its place until it is taken out.
+// A drive that was not cleanly unmounted is checked first (OA-13; vfat: fsck.fat -a, exFAT:
+// fsck.exfat -p, each when a dirty flag is set; ext4: e2fsck -p, which looks itself), then mounted at
 // /storage/<id>. Removing a mounted drive detaches its mount; "eject" unmounts it fully.
 //
 // ext2/3/4 drives that are not read-only are mounted for Nano (OA-29, io/Idmap.h): as they are
@@ -71,7 +79,10 @@ struct BlockDev {
     int partn = 0;               // the partition table entry, 1-based
     std::string partName;        // GPT name (PARTNAME)
     std::string table;           // "gpt", "mbr" or "" when unread
+    bool tableUnread = false;    // "" because the card could not be read, not because of what is on it
     std::string partType;        // GPT: type GUID upper case; MBR: two hex digits
+    uint64_t startSector = 0;    // where the kernel has the partition, in 512-byte sectors; 0 when unknown
+    bool whereListed = true;     // the table read has this partition, there and as long (io/Blkid.h)
     bool emmc = false;           // the disk's device/type is MMC
     bool diskHasPartitions = false;
     uint64_t sizeBytes = 0;
@@ -100,6 +111,9 @@ enum class Disposition { Ignore, Drive };
 struct Classification {
     Disposition disposition = Disposition::Ignore;
     std::string reason;  // why it is ignored
+    // Ignored because the card's own table does not have it, or is none: what the kernel shows is left
+    // from an earlier use of the card. Never on the boot disk, nor while that is not known.
+    bool wrongTable = false;
 };
 
 Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyConfig& cfg);
@@ -123,6 +137,12 @@ bool mountsForNano(const std::string& fsType, bool readOnly);
 enum class VolState { Checking, Mounted, Ejected, CheckFailed, MountFailed, Unsupported, NoId, Duplicate };
 const char* toString(VolState s);
 
+// What onFsckDone takes when there is no exit status.
+constexpr int kCheckKilled = -1;     // ended by a signal, or not started
+constexpr int kDriveStillHeld = -2;  // not started: an earlier mount or check still has the device
+// A drive's error then, and when its mount is refused for the same reason.
+extern const char kStillHeldText[];
+
 // How Nano may use a mounted ext2/3/4 drive (OA-29). None: another filesystem, or not mounted.
 enum class Ownership {
     None,
@@ -134,6 +154,10 @@ enum class Ownership {
     FsError,        // the superblock is read-only by itself (ext4 found errors): read-only for Nano
 };
 const char* toString(Ownership o);
+// Whether these superblock options (mountinfo's last field) are of a filesystem that takes no writes:
+// "ro", or "emergency_ro", which is all that ext4 shows from Linux 6.15 on when it stops writing after an
+// error (errors=remount-ro): the superblock then still says "rw", in statvfs too.
+bool superblockTakesNoWrites(const std::string& superOptions);
 // The ownership of an ext4 mount a respawned session finds in /proc/self/mountinfo, from its type,
 // its own options and its superblock's: a read-only superblock -> FsError (a drive mounted for Nano
 // never has one on purpose); "idmapped" -> Idmapped; "ro" (that mount only) -> NeedsDecision; else
@@ -153,7 +177,8 @@ struct MountInfo {
 };
 // The lines of /proc/self/mountinfo, in order; a malformed line is skipped.
 std::vector<MountInfo> parseMountInfo(const std::string& text);
-// Whether the topmost mount at mountPoint has a read-only superblock (false if nothing is there).
+// Whether the topmost mount at mountPoint has a superblock that takes no writes (superblockTakesNoWrites;
+// false if nothing is there).
 bool superblockReadOnlyAt(const std::vector<MountInfo>& mounts, const std::string& mountPoint);
 
 // The drives the user chose to keep read-only, as the session saves them (W8-IDMAP-15): one id per
@@ -199,7 +224,7 @@ class VolumeManager {
     // A device appeared or changed ("add", "change"), already probed.
     std::vector<VolAction> onDevice(const BlockDev& dev, const BootDisk& boot);
     std::vector<VolAction> onRemoved(const std::string& dev);
-    // exitCode: the check's exit status, or -1 when it was killed by a signal.
+    // exitCode: the check's exit status, kCheckKilled or kDriveStillHeld.
     std::vector<VolAction> onFsckDone(int job, int exitCode);
     // own: how the mount came out, for a Mount with forNano (else None).
     std::vector<VolAction> onMountDone(const std::string& dev, bool ok, const std::string& err,
@@ -225,11 +250,23 @@ class VolumeManager {
     // says (read from its mount options).
     void adoptMounted(const std::string& dev, const std::string& id, Ownership own = Ownership::None);
 
+    // The disks that show nothing because of their partition table: at least one partition is ignored for
+    // it (Classification::wrongTable) and no partition is listed. One that is listed, in any state, has a
+    // reason of its own (a failed check, an unknown filesystem), which this would hide. By name.
+    std::vector<std::string> wrongTableDisks() const;
+
     // True once since the last call if what toJson() returns has changed.
     bool takeChanged();
     json::Value toJson() const;
+    // What volumes.json holds: toJson() as text any JSON reader takes, whatever bytes a label has (an
+    // ext4 label is cut at 16 bytes, which can be the middle of a letter).
+    std::string toText() const;
     const std::map<std::string, Volume>& volumes() const { return vols_; }
+    // The drive with this id; of clones the one used, never one that waits or failed beside it.
     const Volume* byId(const std::string& id) const;
+    // The order a respawned session looks at the block devices in: those it found mounted
+    // (adoptMounted) first, so that no clone of one is checked or mounted before it is known.
+    std::vector<std::string> coldplugOrder(std::vector<std::string> names) const;
     const PolicyConfig& config() const { return cfg_; }
 
  private:
@@ -256,6 +293,8 @@ class VolumeManager {
         Ownership ownership = Ownership::None;
     };
     std::map<std::string, Adopted> adopted_;  // by dev
+    std::map<std::string, std::string> wrongTable_;   // partitions ignored for the table: dev -> disk
+    std::vector<std::string> shownWrongTable_;        // wrongTableDisks() at the last takeChanged()
     std::set<std::string> keptReadOnly_;      // ids the user declined to let Thimsy take
     int nextJob_ = 1;
     uint64_t nextSeq_ = 1;

@@ -19,9 +19,8 @@
 // stepParticles, buildParticleData, particle_cloud.js): a 1400-point eye-space
 // glitter cloud projected with the firmware VP matrix, with a spinning-normal
 // specular twinkle, depth-of-field, wave-coupling and bright metallic edge
-// reflections. Drawn as additive round point-sprite glints into the ps3bg work
-// FBO over the wave (so the composite tonemap + DRM rotation apply uniformly,
-// which keeps the field aligned across every aspect ratio / orientation).
+// reflections. Drawn as additive round point-sprite glints on the panel, over the
+// composited wave and through the same frame rect and rotation.
 
 #ifndef GAMMAOS_NANO_PS3_PARTICLES_H
 #define GAMMAOS_NANO_PS3_PARTICLES_H
@@ -30,10 +29,13 @@ namespace android {
 namespace ps3part {
 
 // Compile the point-sprite program and seed the particle field. Cheap to call
-// repeatedly until ready. Returns true once usable.
+// repeatedly until ready: what failed is tried again after 2 s, then ever later up
+// to a minute (waverules::Retry). Returns true once usable.
 bool init();
 
-// Advance the field by dt seconds (fixed 1/60 s substeps, frame-rate safe).
+// A new frame: advance the field by dt seconds, in fixed steps of 1/60 s and at most
+// two of them, so it keeps its speed down to 30 fps and slows below. It stands still
+// while no screen draws it.
 void update(float dt);
 
 // Draw the glitter additively to the PANEL after the composite (so the faint
@@ -48,13 +50,10 @@ void render(float scaleX, float scaleY, float yFlip, float frameH,
             const float frameNdc[4], const float rotMat[4]);
 
 // Music "XMB Waves" visualizer morph: the doubled particle density (a second pool
-// the same size as the menu field, spawned lazily and kept warm). blend 0..1 fades
+// the same size as the menu field, spawned lazily, freed at 0). blend 0..1 fades
 // the extra pool's brightness in/out so it appears/vanishes with the wallpaper
 // morph (index.html activeParticlePool + buildParticleData _mvExtra). 0 = menu only.
 void setMusicVisBlend(float blend);
-
-// Free GL objects.
-void shutdown();
 
 } // namespace ps3part
 } // namespace android

@@ -15,7 +15,7 @@
  */
 
 // Inert stub (layer 2, see nanostubs/stub.h) of the NDK's <android/binder_manager.h>: there is no
-// service manager, so AServiceManager_checkService finds nothing (null) and the light and health
+// service manager, so AServiceManager_checkService finds nothing (null) and the light
 // HAL clients fall back to their next source.
 #pragma once
 

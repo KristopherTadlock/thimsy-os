@@ -12,7 +12,7 @@
 
 #include "io/bundle_internal.h"
 
-const char* const ts_store_sys_keys[] = {"sys.thimsy.shader.bundle", "sys.gammaos.nano.launch_app",
+const char* const ts_store_sys_keys[] = {"sys.thimsy.shader.bundle", "sys.thimsy.game.package",
                                          "sys.gammaos.nano.app_launched", NULL};
 
 /* persist.props is small (a few KiB); 1 MiB is far above any real one. */
@@ -43,6 +43,8 @@ int ts_store_load(ts_store* st, const char* persist_file, const char* run_dir) {
         if (v) {
             ts_store_set(st, ts_store_sys_keys[i], v);
             free(v);
+        } else if (errno == EMFILE || errno == ENFILE || errno == ENOMEM) {
+            ok = 0; /* it may be there: not the same as a key that is not set */
         }
     }
     return ok;

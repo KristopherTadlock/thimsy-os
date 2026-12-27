@@ -207,7 +207,6 @@ std::unique_ptr<EvdevSource> EvdevSource::open(const NodeEntry& entry, const Pat
     if (fd < 0 && (errno == EACCES || errno == EPERM || errno == EROFS)) {
         fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     }
-    bool viaPrivate = false;
     if (fd < 0 && errno == ENOENT && entry.major != 0) {
         // Unlinked by an earlier padd: make our own node for the same device, open, remove.
         if (!thimsy::makeDirs(paths.privateDir, 0700)) {
@@ -225,14 +224,12 @@ std::unique_ptr<EvdevSource> EvdevSource::open(const NodeEntry& entry, const Pat
         unlink(tmp.c_str());
         if (fd < 0) path = tmp;   // the error names the node that did not open
         errno = saved;
-        viaPrivate = true;
     }
     if (fd < 0) {
         if (err) *err = path + ": " + strerror(errno);
         return nullptr;
     }
     std::unique_ptr<EvdevSource> s(new EvdevSource(fd, path));
-    s->hidden_ = viaPrivate;
     if (!queryNode(fd, &s->info_, &s->caps_)) {
         if (err) *err = path + ": not an evdev node";
         return nullptr;
@@ -245,7 +242,6 @@ std::unique_ptr<EvdevSource> EvdevSource::adopt(int fd, const std::string& path,
     std::unique_ptr<EvdevSource> s(new EvdevSource(fd, path));
     s->info_ = info;
     s->caps_ = caps;
-    s->hidden_ = true;  // nothing to unlink
     return s;
 }
 
@@ -309,11 +305,7 @@ bool isKeyboardNode(const NodeClassInput& n) {
     return true;
 }
 
-bool EvdevSource::hide() {
-    if (hidden_) return true;
-    if (unlink(path_.c_str()) == 0 || errno == ENOENT) hidden_ = true;
-    return hidden_;
-}
+bool EvdevSource::hide() { return unlink(path_.c_str()) == 0 || errno == ENOENT; }
 
 EvdevSource::Read EvdevSource::readEvents(int source, std::vector<SourceEvent>* out) {
     struct input_event buf[64];

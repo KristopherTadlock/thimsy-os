@@ -15,7 +15,9 @@ on the device. For every ELF file under --tree this reads its dynamic section an
   defines (DT_VERDEF of --libc, default <target>/lib/libc.so.6): a tarball built against a newer glibc
   than the image's;
 - another library in the tree or the target defines symbol versions, but not the one needed (the dynamic
-  linker's "version `X' not found"). A library that defines none is accepted, as the linker does.
+  linker's "version `X' not found"), as with a tarball built with a newer GCC than the image's, whose C++
+  library then lacks a GLIBCXX_x.y or CXXABI_x.y version. A library that defines none is accepted, as the
+  linker does.
 The instruction set (the armv8-a baseline every Thimsy tier runs, RK3566 included) cannot be read off an
 ELF's headers; the recipe states it as a requirement of the tarball.
 
@@ -36,6 +38,7 @@ DT_VERDEF, DT_VERDEFNUM = 0x6FFFFFFC, 0x6FFFFFFD
 DT_VERNEED, DT_VERNEEDNUM = 0x6FFFFFFE, 0x6FFFFFFF
 VER_FLG_WEAK = 2
 LIB_DIRS = ("lib", "usr/lib", "lib64", "usr/lib64")
+CXX_PREFIXES = ("GLIBCXX_", "CXXABI_")
 
 
 class Elf:
@@ -56,7 +59,8 @@ def _read(path: str) -> Optional[bytes]:
 
 
 def parse(path: str) -> Optional[Elf]:
-    """The dynamic facts of an ELF file; None for anything that is not one (or has no dynamic section)."""
+    """The dynamic facts of an ELF file; None for anything that is not one (or has no dynamic section).
+    ValueError for one that is cut short."""
     data = _read(path)
     if data is None or len(data) < 52 or data[:4] != b"\x7fELF" or data[4] not in (1, 2) or data[5] not in (1, 2):
         return None
@@ -140,14 +144,14 @@ def parse(path: str) -> Optional[Elf]:
                 at += nxt
         return out
     except struct.error:
-        return None
+        raise ValueError("%s is cut short" % path)
 
 
-def glibc_version(name: str) -> Optional[Tuple[int, ...]]:
+def glibc_version(name: str, prefix: str = "GLIBC_") -> Optional[Tuple[int, ...]]:
     """(2, 34) for "GLIBC_2.34"; None for any other version name (GLIBC_PRIVATE, GCC_3.0)."""
-    if not name.startswith("GLIBC_"):
+    if not name.startswith(prefix):
         return None
-    parts = name[len("GLIBC_"):].split(".")
+    parts = name[len(prefix):].split(".")
     if not parts or not all(p.isdigit() for p in parts):
         return None
     return tuple(int(p) for p in parts)
@@ -160,6 +164,17 @@ def newest_glibc(libc: str) -> Optional[Tuple[int, ...]]:
         return None
     found = [v for v in (glibc_version(n) for n in elf.version_defs) if v is not None]
     return max(found) if found else None
+
+
+def newer_cxx(ver: str, defined: List[List[str]]) -> Optional[str]:
+    """The newest GLIBCXX_ or CXXABI_ version in DEFINED (each library's own list) when VER is a newer one
+    of the same kind; None for any other version."""
+    for prefix in CXX_PREFIXES:
+        need = glibc_version(ver, prefix)
+        have = [v for names in defined for v in (glibc_version(n, prefix) for n in names) if v is not None]
+        if need is not None and have and need > max(have):
+            return prefix + ".".join(str(x) for x in max(have))
+    return None
 
 
 def _inside(path: str, top: str) -> bool:
@@ -217,7 +232,13 @@ def check(tree: str, target: str, libc: Optional[str] = None) -> Tuple[List[str]
                         problems.append("%s needs %s (from %s), newer than the target's C library (GLIBC_%s)"
                                         % (rel, ver, lib, ".".join(str(x) for x in newest)))
                 elif ver != "GLIBC_PRIVATE" and versions(lib) and all(d and ver not in d for d in versions(lib)):
-                    problems.append("%s needs version %s of %s, which defines other versions only" % (rel, ver, lib))
+                    too_new = newer_cxx(ver, versions(lib))
+                    if too_new:
+                        problems.append("%s needs %s (from %s), newer than the image's C++ library (%s)"
+                                        % (rel, ver, lib, too_new))
+                    else:
+                        problems.append("%s needs version %s of %s, which defines other versions only"
+                                        % (rel, ver, lib))
     return problems, checked
 
 

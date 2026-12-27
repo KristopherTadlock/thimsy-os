@@ -6,8 +6,8 @@ Runs PromptCheck (tests/fixtures/nano_prompt) against ThimsyPromptCodec, ThimsyP
 NanoProcessGuard as the Thimsy patch creates them: who may answer, the fresh-press rule,
 timeouts and lost Nanos all end in deny. Builds Nano's side (NanoPrompt.cpp) with g++ to check that
 each side reads what the other writes, and that every language's pop-up text fits at 640x480, 720x720,
-1280x720, 1920x1080 and 480x640 with the longest values. Text checks on the patch cover the hooks,
-the SELinux types and Android mode (no change there).
+1280x720, 1920x1080 and 480x640 with the longest values, in the fonts test_text_fit.py finds. Text
+checks on the patch cover the hooks, the SELinux types and Android mode (no change there).
 """
 import json
 import os
@@ -56,7 +56,11 @@ SCHEDULE = ("Turn on the Battery Saver schedule?", "It turns on by itself when t
 BRIGHT = ("Brightness", "Done", "Left and Right change it")
 NOTICES = ("Screen capture isn't available in Nano mode", "Not available in Nano mode",
            "The microphone or camera is blocked. Unblock it in Android mode.",
-           "An app can't read the system log in Nano mode", "Battery low: %d%% left")
+           "An app can't read the system log in Nano mode", "Battery low: %d%% left",
+           "Internal storage failed. Changes made now are lost at restart.",
+           "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.",
+           "The app did not start", "The game did not start",
+           "All 16 players are taken. This controller waits for a free player.")
 NEW_KEYS = USBPERM + SAVER + SCHEDULE + BRIGHT + NOTICES
 # Keys Nano had before (their translations are checked where they were added).
 OLD_KEYS = ("App", "Cancel", "Done", "Brightness")
@@ -180,45 +184,26 @@ def build_driver(case, gxx):
     return exe, work
 
 
-class Fit(util.TestCase):
+class Fit(textfit.TextCase):
     """Every language's pop-up fits without cutting Nano's own text (NanoPrompt's layout: smaller text
     first, untrusted values cut with "..."), with a 32-character SSID of the widest letter."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
-        paths = [os.path.join(util.AOSP, rel) for rel in textfit.FONTS]
-        cls.chain = [textfit.Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
-
-    def setUp(self):
-        super().setUp()
-        if self.chain is None:
-            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
-
-    def texts(self, key):
-        found = textfit.translations(self.sections, key)
-        return [("en", key)] + sorted((lang, text) for lang, text in found.items() if text)
-
     def test_every_language_translates_them(self):
-        langs = [p for p in self.sections if p.startswith(textfit.REL_I18N) and p.endswith(".json")]
-        self.assertEqual(len(langs), 21)
-        for key in WIFI + USBT + COMMON + tuple(k for k in NEW_KEYS if k not in OLD_KEYS):
-            found = textfit.translations(self.sections, key)
-            self.assertEqual(len(found), 21, key)
-            for lang, text in found.items():
-                self.assertTrue(text and text.strip(), f"{lang}: {key!r}")
-                self.assertEqual(text.count("%d"), key.count("%d"), (lang, key))
-                self.assertEqual(text.count("%"), key.count("%"), (lang, key))
+        for key in WIFI + USBT + COMMON + NEW_KEYS:
+            self.assertTranslated(key, same_ok=key in OLD_KEYS)
 
     def test_the_prompt_uses_them(self):
-        added = textfit.literals(monaudio.added(self.sections[f"{NANO}/NanoMenuPrompt.cpp"]))
-        for key in WIFI + USBT + COMMON + NEW_KEYS:
-            self.assertIn(key, added)
+        """These are all the texts NanoMenuPrompt.cpp shows: a new one is measured below too."""
+        added = monaudio.added(self.sections[f"{NANO}/NanoMenuPrompt.cpp"])
+        calls = re.findall(r'\btrDyn\(((?:"(?:[^"\\\n]|\\.)*"|[^")])*)\)', added)
+        shown = {text for call in calls for text in textfit.literals(call)}
+        self.assertEqual(shown - {"app"}, set(WIFI + USBT + COMMON + NEW_KEYS))   # "app": launch_failed's arg
 
     def test_it_fits(self):
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
+        chain = self.chain
         exe, work = build_driver(self, gxx)
         try:
             langs = {}
@@ -231,7 +216,7 @@ class Fit(util.TestCase):
             label = "W" * 64   # the longest app label and device name system_server sends
             pkg = "org.example." + "w" * 60
             for lang, tr in sorted(langs.items()):
-                g = lambda k: tr.get(k, k)
+                g = lambda k: tr[k]
                 foot = g("%d s left").replace("%d", "60")
                 for w, h in SCREENS:
                     for acc in (0, 1):
@@ -265,7 +250,7 @@ class Fit(util.TestCase):
             cps = sorted({ord(c) for _n, rows, _w, _h in cases for _t, v in rows for c in v} | {ord("?"), ord(".")})
             lines = []
             for cp in cps:
-                face = next((f for f in self.chain if cp in f.cmap), None)
+                face = next((f for f in chain if cp in f.cmap), None)
                 if face is None:
                     continue
                 lines.append(f"{cp} {face.advance(cp)} {face.upem}")
@@ -409,6 +394,8 @@ class Patch(util.TestCase):
         self.assertIn('cancelNanoAsks(null, uid, "app gone");', usb)
         self.assertIn('if (cancelNow) prompt.cancel(id, "gone while asking");', usb)
         self.assertIn('args.put("app_pkg", appPkg);', usb)
+        # Nano shows the audio row for exactly this "1" (NanoPrompt.cpp): another spelling would lose it.
+        self.assertIn('args.put("audio_warning", audioWarning ? "1" : "0");', usb)
         # D13: a device plugged in opens no app and grants no default in Nano mode.
         # The first thing resolveActivity does: before the default app's grant and launch and the dialogs.
         group = self.post(USBGROUP)
@@ -507,7 +494,8 @@ class Patch(util.TestCase):
         # Nor under the CPU Quick Menu, which takes the raise and the controller.
         self.assertIn('if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return "CPU Quick Menu";', prompt)
         self.assertNotIn('if (quickMenuOpen()) return "Quick Menu";', prompt)
-        self.assertIn('promptReply(nanoprompt::replyState(d.req.id, d.seq, "busy", 0));', prompt)
+        self.assertIn('promptBusy(d.req.id, d.seq);', prompt)
+        self.assertIn('promptReply(nanoprompt::replyState(id, seq, "busy", 0));', prompt)
         render = prompt[prompt.index("void NanoMenu::renderBanner()"):prompt.index("nanoprompt::Rect NanoMenu::drawBanner()")]
         self.assertIn("if (!mBanner.up || quickMenuShowing()) return;", render)
         # The brightness bar by touch.

@@ -31,5 +31,11 @@
       ${PATCH_DIRS_PRJ} \
       ${PROJECT_DIR}/${PROJECT}/patches/${PKG_NAME}/${PKG_VERSION}/*.patch \
       ${PROJECT_DIR}/${PROJECT}/devices/${DEVICE}/patches/${PKG_NAME}/*.patch; do
-      : # apply
+      if [ -f "${i}" ]; then
+        if grep -qE '^GIT binary patch$|^rename from|^rename to' ${i}; then
+          git apply --directory="${PKG_BUILD}" -p1 --verbose --whitespace=nowarn --unsafe-paths <${i} >&${VERBOSE_OUT}
+        else
+          patch -d "${PKG_BUILD}" -p1 < <(sed -e "s#@TARGET_CPU@#${TARGET_CPU}#g" -e "s#@DEVICE@#${DEVICE}#g" "${i}") >&"${VERBOSE_OUT}"
+        fi
+      fi
     done

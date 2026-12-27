@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "core/osk.h"
@@ -104,6 +105,12 @@ static void clean_store(void) {
     for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) remove_in(s_osk, keys[i]);
     remove_in(s_osk, TP_OSK_IN_FILE);
     remove_in(s_osk, TP_OSK_OUT_FILE);
+    remove_in(s_osk, TP_OSK_LIVE_FILE);
+}
+
+/* None of the bridge's three texts is left: each may be a password. */
+static int no_texts(void) {
+    return !exists(s_osk, TP_OSK_IN_FILE) && !exists(s_osk, TP_OSK_OUT_FILE) && !exists(s_osk, TP_OSK_LIVE_FILE);
 }
 
 /* ---- The core ---------------------------------------------------------------------------------- */
@@ -218,7 +225,7 @@ static void test_commit(void) {
     CHECK(mode_of(s_osk, TP_OSK_KEY_REQ) == 0660, "a run key's mode %o", (unsigned)mode_of(s_osk, TP_OSK_KEY_REQ));
     CHECK(no_temps(s_osk), "no temporary files left");
 
-    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked again: the same request");
+    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 0, "a second request waits for the first to end");
     CHECK(read_text(s_osk, TP_OSK_KEY_REQ, id, sizeof(id)) && strcmp(id, v) == 0, "same id");
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "waiting");
 
@@ -231,7 +238,7 @@ static void test_commit(void) {
     write_text(s_osk, TP_OSK_KEY_DONE, v);
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_COMMIT, "committed");
     CHECK(strcmp(text, "h\xc3\xa9llo world") == 0, "text %s", text);
-    CHECK(!exists(s_osk, TP_OSK_OUT_FILE), "the out file is removed");
+    CHECK(no_texts(), "the texts are removed");
     CHECK(!exists(s_osk, TP_OSK_KEY_DONE), "osk_done is cleared");
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_NONE, "down");
 
@@ -253,8 +260,8 @@ static void test_prefill(void) {
     CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "https://example.com/\xc3\xa9") == 1, "asked");
     CHECK(read_text(s_osk, TP_OSK_IN_FILE, v, sizeof(v)) && strcmp(v, "https://example.com/\xc3\xa9") == 0,
           "prefill %s", v);
-    /* Asked again while up: the same request, its text unchanged. */
-    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "other") == 1, "asked again");
+    /* Asked again while out: refused, and the request's text is unchanged. */
+    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "other") == 0, "not asked again");
     CHECK(read_text(s_osk, TP_OSK_IN_FILE, v, sizeof(v)) && strcmp(v, "https://example.com/\xc3\xa9") == 0,
           "unchanged %s", v);
     nano_take(id, sizeof(id));
@@ -378,6 +385,85 @@ static void test_unwritable_folder(void) {
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 0, "no folder: not asked");
     CHECK(thimsy_plane_osk_poll(NULL, 0) == THIMSY_PLANE_OSK_NONE, "nothing up");
     setenv("THIMSY_OSK_DIR", s_osk, 1);
+    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "a failed request does not stop the next");
+    thimsy_plane_osk_close();
+}
+
+/* The browser's address prompt is up when a page puts the focus in its password field: the field is
+ * told no, so it neither polls the prompt's request nor closes it, and the prompt gets its answer. */
+static void test_one_asker_at_a_time(void) {
+    char v[128], id[64], text[64];
+    clean_store();
+    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "https://example.com/") == 1, "the prompt asked");
+    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_PASSWORD) == 0, "not while it is asked");
+    nano_take(id, sizeof(id));
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "up");
+    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_PASSWORD) == 0, "nor while it is up");
+    CHECK(read_text(s_osk, TP_OSK_KEY_TYPE, v, sizeof(v)) && strcmp(v, "text") == 0, "osk_type %s", v);
+    CHECK(!exists(s_osk, TP_OSK_KEY_REQ) && !exists(s_osk, TP_OSK_KEY_ABORT), "Nano is asked nothing new");
+    write_text(s_osk, TP_OSK_OUT_FILE, "example.org");
+    snprintf(v, sizeof(v), "ok:%s", id);
+    write_text(s_osk, TP_OSK_KEY_DONE, v);
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_COMMIT && strcmp(text, "example.org") == 0,
+          "the prompt's answer: %s", text);
+    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_PASSWORD) == 1, "the field may ask now");
+    CHECK(read_text(s_osk, TP_OSK_KEY_TYPE, v, sizeof(v)) && strcmp(v, "password") == 0, "osk_type %s", v);
+    thimsy_plane_osk_close();
+}
+
+/* A game that was killed with the keyboard up leaves its answer, its label and its texts: the next
+ * request is not answered by them, and no text outlives its request, however that ends. */
+static void test_leftovers(void) {
+    char v[128], id[64], text[64];
+    clean_store();
+    write_text(s_osk, TP_OSK_KEY_DONE, "ok:ime-1");
+    write_text(s_osk, TP_OSK_KEY_ABORT, "ime-1");
+    write_text(s_osk, TP_OSK_KEY_HINT, "Old label");
+    write_text(s_osk, TP_OSK_OUT_FILE, "old password");
+    write_text(s_osk, TP_OSK_LIVE_FILE, "old passw");
+    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "new") == 1, "asked");
+    CHECK(!exists(s_osk, TP_OSK_OUT_FILE) && !exists(s_osk, TP_OSK_LIVE_FILE), "the old texts are gone");
+    CHECK(!exists(s_osk, TP_OSK_KEY_HINT), "the old label is gone");
+    CHECK(read_text(s_osk, TP_OSK_IN_FILE, v, sizeof(v)) && strcmp(v, "new") == 0, "prefill %s", v);
+    nano_take(id, sizeof(id));
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN && text[0] == '\0',
+          "the old answer is not this request's");
+
+    /* Cancelled. */
+    snprintf(v, sizeof(v), "cancel:%s", id);
+    write_text(s_osk, TP_OSK_KEY_DONE, v);
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL && no_texts(),
+          "cancelled: no text left");
+    /* Withdrawn. */
+    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "field") == 1, "asked");
+    thimsy_plane_osk_close();
+    CHECK(no_texts(), "withdrawn: no text left");
+    /* Never taken. */
+    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "field") == 1, "asked");
+    s_now += 3000;
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL && no_texts(), "given up: no text left");
+    /* The overlay killed in the middle of typing. */
+    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "field") == 1, "asked");
+    nano_take(id, sizeof(id));
+    write_text(s_osk, TP_OSK_LIVE_FILE, "field and mo");
+    tp_osk_overlay_lost();
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL && no_texts(),
+          "overlay gone: no text left");
+}
+
+/* The game quits with the keyboard up: the library's destructor withdraws the request. */
+static void test_exit_with_it_up(void) {
+    char v[128];
+    int st = -1;
+    pid_t pid;
+    clean_store();
+    fflush(NULL);
+    pid = fork();
+    if (pid == 0) exit(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "field") == 1 ? 0 : 1);
+    CHECK(pid > 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0, "the game asked and quit");
+    CHECK(!exists(s_osk, TP_OSK_KEY_REQ), "osk_req cleared");
+    CHECK(read_text(s_osk, TP_OSK_KEY_ABORT, v, sizeof(v)) && strncmp(v, "ime-", 4) == 0, "osk_abort %s", v);
+    CHECK(no_texts(), "no text left");
 }
 
 /* The property store is not the game's to write (ROOT-ORDERS-4): nothing of the bridge lands there. */
@@ -408,6 +494,9 @@ int main(void) {
     test_give_up();
     test_overlay_lost();
     test_unwritable_folder();
+    test_one_asker_at_a_time();
+    test_leftovers();
+    test_exit_with_it_up();
     test_the_store_is_left_alone();
 
     CHECK(mode_of(base, "osk") == 0700, "the bridge's folder is the game's own: %o", (unsigned)mode_of(base, "osk"));

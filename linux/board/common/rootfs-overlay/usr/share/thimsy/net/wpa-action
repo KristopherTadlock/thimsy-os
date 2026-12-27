@@ -23,8 +23,10 @@
 #     only when it differs (Nano's Http seam reads it at each fetch).
 # While a wired network is in use its name servers and no proxy stand, and
 # this network's are kept for when the cable goes (net.sh).
-# The settings applied are kept in /run/thimsy/net/active. APPLY does the
-# same unless they are already what is applied. DISCONNECTED keeps the
+# The settings applied are kept in /run/thimsy/net/active, with a last line
+# pending=1 until the address, the route, the name servers and the proxy are
+# set: a run that failed or was cut off does not count as applied. APPLY does
+# the same unless they are already what is applied. DISCONNECTED keeps the
 # address until the next connection. One run at a time (a lock). Nothing
 # here runs unless a connection or the wizard asks.
 #
@@ -49,8 +51,16 @@ is_num() {
 
 is_ipv4() {
 	case $1 in
-	'' | *[!0-9.]* | .* | *. | *..*) return 1 ;;
+	'' | *[!0-9.]* | .* | *. | *..* | *.*.*.*.*) return 1 ;;
+	*.*.*.*) ;;
+	*) return 1 ;;
 	esac
+	_r=$1.
+	while [ -n "$_r" ]; do
+		_o=${_r%%.*}
+		_r=${_r#*.}
+		[ "${#_o}" -le 3 ] && [ "$_o" -le 255 ] || return 1
+	done
 	return 0
 }
 
@@ -123,14 +133,23 @@ apply_mtu() {
 apply_static() {
 	stop_dhcp "$DHCP_PID"
 	"$IP" -4 addr flush dev "$IFACE" 2>/dev/null || :
-	net_address "$IFACE" "$C_ADDRESS" "$C_PREFIX" "$C_GATEWAY" ||
+	net_address "$IFACE" "$C_ADDRESS" "$C_PREFIX" "$C_GATEWAY" || {
+		FAILED=1
 		thimsy_warn $TAG "address $C_ADDRESS/$C_PREFIX not set on $IFACE"
+	}
+	# net.sh has said so, except for what is no router at all.
+	if [ -n "$C_GATEWAY" ] && [ "$DEFAULT_OUT" = 0 ]; then
+		FAILED=1
+	fi
 	{
 		printf '# %s: static on %s\n' "$TAG" "$IFACE"
 		for _n in $C_DNS1 $C_DNS2; do
 			printf 'nameserver %s\n' "$_n"
 		done
-	} > "$NET_RUN/resolv.wifi"
+	} > "$NET_RUN/resolv.wifi" || {
+		FAILED=1
+		thimsy_log $TAG "name servers not kept"
+	}
 }
 
 IFACE=${1:-}
@@ -161,7 +180,10 @@ CONNECTED | APPLY)
 		thimsy_log $TAG "APPLY $IFACE: already applied"
 		exit 0
 	fi
+	# Before udhcpc starts: its script reads dns1, dns2 and mtu here.
+	printf 'pending=1\n' >> "$NET_RUN/active.new"
 	mv -f "$NET_RUN/active.new" "$NET_RUN/active"
+	FAILED=
 	apply_mtu
 	if [ "$C_IP" = static ]; then
 		apply_static
@@ -169,7 +191,13 @@ CONNECTED | APPLY)
 		stop_dhcp "$DHCP_PID"
 		start_dhcp
 	fi
-	net_publish
+	net_publish || FAILED=1
+	if [ -n "$FAILED" ]; then
+		thimsy_log $TAG "$EVENT $IFACE: not all applied"
+		exit 1
+	fi
+	conf_lines > "$NET_RUN/active.new"
+	mv -f "$NET_RUN/active.new" "$NET_RUN/active"
 	thimsy_log $TAG "$EVENT $IFACE: $C_IP${C_MTU:+, MTU $C_MTU}${C_PROXY:+, a proxy}"
 	;;
 DISCONNECTED)

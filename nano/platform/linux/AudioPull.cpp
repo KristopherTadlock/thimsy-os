@@ -64,6 +64,7 @@ class PullStream : public nanoplat::AudioStream {
         std::lock_guard<std::mutex> lk(mMutex);
         if (mDisconnected) return false;
         mRunning = true;
+        mStarts++;
         mCv.notify_all();
         return true;
     }
@@ -93,6 +94,7 @@ class PullStream : public nanoplat::AudioStream {
     std::mutex mMutex;
     std::condition_variable mCv;
     bool mRunning = false;       // started and not paused or stopped by Fill
+    unsigned mStarts = 0;        // start() calls, so that one made while Fill says stop still counts
     bool mInFill = false;        // the thread is inside Fill
     bool mDisconnected = false;  // a write failed: the device is gone
     bool mQuit = false;          // the destructor asks the thread to end
@@ -115,6 +117,7 @@ void PullStream::run() {
             continue;
         }
         mInFill = true;
+        const unsigned starts = mStarts;
         lk.unlock();
         std::fill(buf.begin(), buf.end(), 0);
         const int result = mFill ? mFill(buf.data(), period) : nanoplat::Audio::kFillStop;
@@ -122,7 +125,7 @@ void PullStream::run() {
         mInFill = false;
         mCv.notify_all();
         if (result == nanoplat::Audio::kFillStop) {  // these frames are not played (as AAudio's STOP)
-            mRunning = false;
+            if (starts == mStarts) mRunning = false;
             continue;
         }
         if (!mRunning || mQuit) continue;  // paused while filling: the period is dropped

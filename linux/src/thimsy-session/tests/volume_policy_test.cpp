@@ -33,11 +33,13 @@ BlockDev part(const std::string& disk, int n, const std::string& name, const std
     return d;
 }
 
+// An exFAT drive here was not cleanly unmounted, so it is checked before its mount
+// (ACleanExfatDriveIsMountedWithoutACheck has a clean one).
 BlockDev withFs(BlockDev d, const std::string& fs, const std::string& serial, bool dirty = false) {
     d.fs.type = fs;
     d.fs.serial = serial;
     d.fs.label = "THIMSY";
-    d.fs.dirty = dirty;
+    d.fs.dirty = dirty || fs == "exfat";
     return d;
 }
 
@@ -68,12 +70,33 @@ const VolAction* find(const std::vector<VolAction>& a, VolActKind k) {
 
 VolState stateOf(const VolumeManager& m, const std::string& dev) {
     auto it = m.volumes().find(dev);
-    return it == m.volumes().end() ? VolState::Unsupported : it->second.state;
+    if (it == m.volumes().end()) {
+        ADD_FAILURE() << dev << " is not listed";
+        return VolState::Unsupported;
+    }
+    return it->second.state;
+}
+
+// A USB drive's partition: its name sorts after every card's.
+BlockDev usbPart(const std::string& name, const std::string& fs, const std::string& serial) {
+    BlockDev d = withFs(part(name.substr(0, 3), 1, "", kTypeBasicData), fs, serial);
+    d.name = name;
+    d.kind = "usb";
+    return d;
 }
 
 }  // namespace
 
 // --- classify ------------------------------------------------------------------------------------
+
+TEST(Classify, ThePartitionTypesAreTheOnesOnRealCards) {
+    // As the UEFI and Discoverable Partitions specifications have them, and D60firstboot, genimage.cfg
+    // and every PC write them. The other tests use the names, so a slip in one would not show there.
+    EXPECT_STREQ(kTypeBasicData, "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7");
+    EXPECT_STREQ(kTypeLinuxData, "0FC63DAF-8483-4772-8E79-3D69D8477DE4");
+    EXPECT_STREQ(kTypeLinuxReserved, "8DA63339-0007-60C0-C436-083AC8230908");
+    EXPECT_STREQ(kTypeLinuxHome, "933AC7E1-2EB4-4F13-B844-0E14E2AEF915");
+}
 
 TEST(Classify, TheBootDisksGamesPartitionIsADriveOnceItIsBasicData) {
     EXPECT_TRUE(isDrive(part("mmcblk1", 5, "games", kTypeBasicData)));
@@ -128,20 +151,11 @@ TEST(Classify, ASecondNeverBootedCardsInfoStubIsNotADriveWhenItsTableIsUnread) {
     info.sizeBytes = 1024 * 1024;
     EXPECT_FALSE(isDrive(info));
     EXPECT_NE(classify(info, bootCard(), PolicyConfig()).reason.find("info stub"), std::string::npos);
-    // Another name on a disk with an unread table is still a drive.
-    BlockDev other = info;
-    other.partName = "infos";
-    EXPECT_TRUE(isDrive(other));
 }
 
 TEST(Classify, ALargeUserPartitionNamedInfoIsStillADrive) {
     // Someone's own 8 GiB partition that happens to be named info: not a Thimsy stub.
-    BlockDev read = withFs(part("mmcblk2", 1, "info", kTypeBasicData), "exfat", "5678-9ABC");
-    EXPECT_TRUE(isDrive(read));
-    BlockDev unread = read;
-    unread.table = "";
-    unread.partType = "";
-    EXPECT_TRUE(isDrive(unread));
+    EXPECT_TRUE(isDrive(withFs(part("mmcblk2", 1, "info", kTypeBasicData), "exfat", "5678-9ABC")));
 }
 
 TEST(Classify, TheEmmcIsNeverADrive) {
@@ -184,8 +198,68 @@ TEST(Classify, WholeDisksAndOddDevices) {
     EXPECT_FALSE(isDrive(ext));
     ext.sizeBytes = 8 * kGiB;
     EXPECT_FALSE(isDrive(ext));
+    for (const char* type : {"0f", "85", "ee"}) {
+        ext.partType = type;
+        EXPECT_FALSE(isDrive(ext)) << type;
+    }
     ext.partType = "0c";
     EXPECT_TRUE(isDrive(ext));
+    ext.sizeBytes = 1024 * 1024 - 512;  // under 1 MiB, whatever its type
+    EXPECT_FALSE(isDrive(ext));
+    ext.sizeBytes = 1024 * 1024;
+    EXPECT_TRUE(isDrive(ext));
+}
+
+TEST(Classify, VirtualDevicesAndPartitionsOfAnUnreadTableAreNotDrives) {
+    BlockDev dev;
+    dev.sizeBytes = kGiB;
+    for (const char* name : {"loop0", "ram0", "zram0", "dm-0", "md0", "nbd0", "mtdblock0", "sr0", "fd0"}) {
+        dev.name = dev.disk = name;
+        EXPECT_FALSE(isDrive(dev)) << name;
+    }
+    // A card or a PC's disk whose table can't be read: nothing tells its system partitions from the rest.
+    for (const char* name : {"uboot", "data", "games", "EFI system partition", ""}) {
+        BlockDev unread = part("mmcblk2", 1, name, "");
+        unread.table = "";
+        EXPECT_FALSE(isDrive(unread)) << name;
+    }
+}
+
+TEST(Classify, APartitionLeftFromAnOlderTableIsNotADrive) {
+    // A Thimsy card written over with another system's MBR image: the kernel still finds the old GPT at
+    // the card's end and shows the old games partition, across the new system's storage.
+    BlockDev old = withFs(part("mmcblk2", 6, "games", kTypeBasicData), "exfat", "9602-C755");
+    old.table = "mbr";
+    old.partType = "";
+    old.whereListed = false;
+    EXPECT_FALSE(isDrive(old));
+    VolumeManager m;
+    EXPECT_TRUE(m.onDevice(old, bootCard()).empty());   // neither checked nor mounted
+    EXPECT_TRUE(m.volumes().empty());
+    // The old first partition can carry the new first one's type.
+    old.partn = 1;
+    old.partType = "0c";
+    EXPECT_FALSE(isDrive(old));
+    old.whereListed = true;
+    EXPECT_TRUE(isDrive(old));
+}
+
+TEST(Classify, APcsOwnPartitionsOnAnMbrDiskAreNotDrives) {
+    // A Ventoy stick: its games on the first partition (07), its boot files on the second (ef, FAT).
+    BlockDev usb = usbPart("sda1", "exfat", "4E21-0000");
+    usb.table = "mbr";
+    usb.partType = "07";
+    EXPECT_TRUE(isDrive(usb));
+    for (const char* type : {"00", "ef", "12", "27", "82", "8e", "fd"}) {
+        usb.partType = type;
+        EXPECT_FALSE(isDrive(usb)) << type;
+    }
+    for (const char* type : {"01", "04", "06", "07", "0b", "0c", "0e", "83"}) {
+        usb.partType = type;
+        EXPECT_TRUE(isDrive(usb)) << type;
+    }
+    usb.partType = "";   // a logical partition: the table read has the four primary ones only
+    EXPECT_TRUE(isDrive(usb));
 }
 
 TEST(Classify, VolumeIds) {
@@ -226,11 +300,57 @@ TEST(Classify, MountOptionsAndChecks) {
     EXPECT_TRUE(fsckNeeded(f, false));
     EXPECT_FALSE(fsckNeeded(f, true));
     f.type = "exfat";
+    EXPECT_TRUE(fsckNeeded(f, false));
+    EXPECT_FALSE(fsckNeeded(f, true));
     f.dirty = false;
-    EXPECT_TRUE(fsckNeeded(f, false));  // always, until Phase 0 times it (plan 7.3)
+    EXPECT_FALSE(fsckNeeded(f, false));  // OA-13: a clean card mounts with no check
+    f.type = "ext4";
+    EXPECT_TRUE(fsckNeeded(f, false));   // e2fsck looks at the state itself
+    EXPECT_FALSE(fsckNeeded(f, true));
 }
 
 // --- the manager ---------------------------------------------------------------------------------
+
+// What the exit status of a check means: 1 is "errors corrected" for all three programs; e2fsck
+// adds 2, "and restart" (which matters for a root filesystem only). Anything else is not mounted.
+TEST(VolumeManager, AMendedDriveIsMountedAndADamagedOneIsNot) {
+    struct Case {
+        const char* fs;
+        const char* serial;
+        int exitCode;
+        bool mounts;
+    };
+    const char* const kUuid = "0b1c2d3e-0000-4000-8000-00000000abcd";
+    const Case cases[] = {
+        {"vfat", "1234-ABCD", 0, true},   {"vfat", "1234-ABCD", 1, true},   {"vfat", "1234-ABCD", 2, false},
+        {"exfat", "1234-ABCD", 0, true},  {"exfat", "1234-ABCD", 1, true},  {"exfat", "1234-ABCD", 2, false},
+        {"exfat", "1234-ABCD", 4, false}, {"ext4", kUuid, 0, true},         {"ext4", kUuid, 1, true},
+        {"ext4", kUuid, 2, true},         {"ext4", kUuid, 3, true},         {"ext4", kUuid, 4, false},
+        {"ext4", kUuid, 8, false},        {"ext4", kUuid, -1, false},
+    };
+    for (const Case& c : cases) {
+        VolumeManager m;
+        std::vector<VolAction> a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), c.fs, c.serial, true),
+                                              bootCard());
+        ASSERT_EQ(count(a, VolActKind::Fsck), 1) << c.fs;
+        m.takeChanged();
+        a = m.onFsckDone(a[0].job, c.exitCode);
+        EXPECT_EQ(count(a, VolActKind::Mount), c.mounts ? 1 : 0) << c.fs << " exit " << c.exitCode;
+        EXPECT_EQ(stateOf(m, "mmcblk2p1"), c.mounts ? VolState::Checking : VolState::CheckFailed)
+            << c.fs << " exit " << c.exitCode;
+        EXPECT_EQ(m.takeChanged(), !c.mounts) << c.fs << " exit " << c.exitCode;  // a failure is published
+    }
+}
+
+TEST(VolumeManager, ACleanExfatDriveIsMountedWithoutACheck) {
+    VolumeManager m;
+    BlockDev d = withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "9602-C755");
+    d.fs.dirty = false;
+    const std::vector<VolAction> a = m.onDevice(d, bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].kind, VolActKind::Mount);
+    EXPECT_EQ(a[0].mountPoint, "/storage/9602-C755");
+}
 
 TEST(VolumeManager, AnExfatDriveIsCheckedThenMounted) {
     VolumeManager m;
@@ -260,6 +380,55 @@ TEST(VolumeManager, AnExfatDriveIsCheckedThenMounted) {
     EXPECT_TRUE(v["boot_disk"].asBool());
     EXPECT_EQ(v["label"].asString(), "THIMSY");
     EXPECT_EQ(v["partition"].asInt(), 5);
+    // The rest of what linux/docs/session.md promises a reader.
+    EXPECT_EQ(j["version"].asInt(), 1);
+    EXPECT_EQ(v["disk"].asString(), "mmcblk1");
+    EXPECT_EQ(v["fs"].asString(), "exfat");
+    EXPECT_EQ(v["kind"].asString(), "sd");
+    EXPECT_FALSE(v["read_only"].asBool());
+    EXPECT_EQ(v["size_bytes"].asInt(), static_cast<int64_t>(8 * kGiB));
+}
+
+TEST(VolumeManager, AUsbStickThatTurnsItselfReadOnlyIsListedSo) {
+    // Worn-out flash does that while it is in; the kernel says "change". Nano must not offer it for
+    // moving games onto.
+    VolumeManager m;
+    BlockDev usb = usbPart("sda1", "vfat", "1234-ABCD");
+    m.onDevice(usb, bootCard());
+    m.onMountDone("sda1", true, "");
+    m.takeChanged();
+    usb.readOnly = true;
+    EXPECT_TRUE(m.onDevice(usb, bootCard()).empty());
+    EXPECT_TRUE(m.takeChanged());
+    EXPECT_TRUE(m.toJson()["volumes"][size_t{0}]["read_only"].asBool());
+    // Said once; and a mount is not made writable by the device saying otherwise later.
+    usb.readOnly = false;
+    EXPECT_TRUE(m.onDevice(usb, bootCard()).empty());
+    EXPECT_FALSE(m.takeChanged());
+    EXPECT_TRUE(m.byId("1234-ABCD")->readOnly);
+}
+
+TEST(VolumeManager, ACardPulledFromItsReaderIsDetachedAndItsCloneUsed) {
+    // A card with no partition table in a USB reader: the reader's disk stays, "changed" to no size.
+    VolumeManager m;
+    BlockDev reader = withFs(BlockDev(), "vfat", "1234-ABCD");
+    reader.name = reader.disk = "sda";
+    reader.kind = "usb";
+    reader.sizeBytes = 8 * kGiB;
+    m.onDevice(reader, bootCard());
+    m.onMountDone("sda", true, "");
+    EXPECT_TRUE(m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "1234-ABCD"), bootCard()).empty());
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Duplicate);
+    reader.sizeBytes = 0;
+    reader.fs = FsInfo();
+    std::vector<VolAction> a = m.onDevice(reader, bootCard());
+    ASSERT_EQ(a.size(), 2u);
+    EXPECT_EQ(a[0].kind, VolActKind::Unmount);  // first: both use /storage/1234-ABCD
+    EXPECT_EQ(a[0].dev, "sda");
+    EXPECT_TRUE(a[0].lazy);
+    EXPECT_EQ(a[1].kind, VolActKind::Mount);
+    EXPECT_EQ(a[1].dev, "mmcblk2p1");
+    EXPECT_EQ(m.volumes().count("sda"), 0u);
 }
 
 TEST(VolumeManager, ACleanFatCardMountsWithoutACheckAndADirtyOneIsChecked) {
@@ -376,9 +545,104 @@ TEST(VolumeManager, AtStartTheLowerSlotIsUsed) {
     EXPECT_EQ(stateOf(m, "sda1"), VolState::Duplicate);
 }
 
+TEST(VolumeManager, TheDriveOfAnIdIsTheCloneInUse) {
+    // A USB clone mounted first, then its twin in slot 2, whose name sorts before it. Eject asks
+    // about the drive by its id: the one that is mounted is meant, not the one that waits.
+    VolumeManager m;
+    m.onDevice(usbPart("sda1", "vfat", "1234-ABCD"), bootCard());
+    m.onMountDone("sda1", true, "");
+    EXPECT_TRUE(m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "1234-ABCD"), bootCard()).empty());
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Duplicate);
+    EXPECT_EQ(m.byId("1234-ABCD")->dev, "sda1");
+    std::vector<VolAction> a;
+    std::string err;
+    ASSERT_TRUE(m.eject("1234-ABCD", &a, &err)) << err;
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].dev, "sda1");
+    // Ejected, it keeps its place: its twin does not come up under the id just let go.
+    EXPECT_TRUE(m.onUnmountDone("sda1", true, "").empty());
+    EXPECT_EQ(m.byId("1234-ABCD")->state, VolState::Ejected);
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Duplicate);
+    // Taken out: now the twin is used.
+    a = m.onRemoved("sda1");
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].kind, VolActKind::Mount);
+    EXPECT_EQ(a[0].dev, "mmcblk2p1");
+}
+
+TEST(VolumeManager, ACloneIsUsedWhenTheFirstOnesCheckFails) {
+    // The card in slot 2 is damaged; the copy of it in a USB reader is not.
+    VolumeManager m;
+    std::vector<VolAction> a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "9602-C755"),
+                                          bootCard());
+    ASSERT_EQ(count(a, VolActKind::Fsck), 1);
+    const int job = a[0].job;
+    EXPECT_TRUE(m.onDevice(usbPart("sda1", "exfat", "9602-C755"), bootCard()).empty());
+    a = m.onFsckDone(job, 4);
+    ASSERT_EQ(a.size(), 1u);
+    ASSERT_EQ(a[0].kind, VolActKind::Fsck);
+    EXPECT_EQ(a[0].dev, "sda1");
+    a = m.onFsckDone(a[0].job, 0);
+    ASSERT_EQ(count(a, VolActKind::Mount), 1);
+    m.onMountDone("sda1", true, "");
+    EXPECT_EQ(m.byId("9602-C755")->dev, "sda1");
+    // The damaged one still says what is wrong with it, and going away it changes nothing.
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::CheckFailed);
+    EXPECT_NE(m.volumes().at("mmcblk2p1").error.find("exit 4"), std::string::npos);
+    EXPECT_TRUE(m.onRemoved("mmcblk2p1").empty());
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Mounted);
+}
+
+TEST(VolumeManager, ACloneIsUsedWhenTheFirstOneCannotBeMounted) {
+    VolumeManager m;
+    m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "1234-ABCD"), bootCard());
+    EXPECT_TRUE(m.onDevice(usbPart("sda1", "vfat", "1234-ABCD"), bootCard()).empty());
+    std::vector<VolAction> a = m.onMountDone("mmcblk2p1", false, "Invalid argument");
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].kind, VolActKind::Mount);
+    EXPECT_EQ(a[0].dev, "sda1");
+    // Neither can be mounted: both say so, and neither is tried again and again.
+    EXPECT_TRUE(m.onMountDone("sda1", false, "Invalid argument").empty());
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::MountFailed);
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::MountFailed);
+    // A copy put in beside a card that failed earlier is used at once.
+    VolumeManager later;
+    later.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "1234-ABCD"), bootCard());
+    later.onMountDone("mmcblk2p1", false, "Invalid argument");
+    a = later.onDevice(usbPart("sda1", "vfat", "1234-ABCD"), bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].kind, VolActKind::Mount);
+    EXPECT_EQ(stateOf(later, "mmcblk2p1"), VolState::MountFailed);
+}
+
+TEST(VolumeManager, OfTwoWaitingClonesTheEarlierOneIsNext) {
+    VolumeManager m;
+    m.onDevice(usbPart("sda1", "vfat", "1234-ABCD"), bootCard());
+    m.onMountDone("sda1", true, "");
+    m.onDevice(usbPart("sdb1", "vfat", "1234-ABCD"), bootCard());
+    m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "1234-ABCD"), bootCard());  // sorts first
+    std::vector<VolAction> a = m.onRemoved("sda1");
+    ASSERT_EQ(count(a, VolActKind::Mount), 1);
+    EXPECT_EQ(find(a, VolActKind::Mount)->dev, "sdb1");
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Duplicate);
+}
+
+TEST(VolumeManager, ARespawnedSessionLooksAtWhatItFoundMountedFirst) {
+    // Two clean FAT clones, the USB one mounted. In name order the card in slot 2 would come first
+    // and, with no check to wait for, be mounted over the USB drive at the same folder.
+    VolumeManager m;
+    m.adoptMounted("sda1", "1234-ABCD");
+    const std::vector<std::string> order = m.coldplugOrder({"mmcblk1", "mmcblk2", "mmcblk2p1", "sda", "sda1"});
+    EXPECT_EQ(order, std::vector<std::string>({"sda1", "mmcblk1", "mmcblk2", "mmcblk2p1", "sda"}));
+    EXPECT_TRUE(m.onDevice(usbPart("sda1", "vfat", "1234-ABCD"), bootCard()).empty());
+    EXPECT_TRUE(m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "1234-ABCD"), bootCard()).empty());
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Mounted);
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Duplicate);
+}
+
 TEST(VolumeManager, ARespawnedSessionKeepsTheCloneItFoundMounted) {
-    // The USB clone was attached first and is mounted; a respawned session's coldplug meets the
-    // slot-2 clone first, in name order. The mount it adopted wins: the other's check is stopped.
+    // The USB clone was attached first and is mounted, but the kernel's "add" for the slot-2 clone
+    // comes before it. The mount the session adopted wins: the other's check is stopped.
     VolumeManager m;
     m.adoptMounted("sda1", "9602-C755");
     std::vector<VolAction> a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "9602-C755"),
@@ -447,6 +711,11 @@ TEST(VolumeManager, AFailedCheckIsShownAndNotMounted) {
     EXPECT_TRUE(m.onFsckDone(a[0].job, 4).empty());
     EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::CheckFailed);
     EXPECT_EQ(m.toJson()["volumes"][size_t{0}]["state"].asString(), "check_failed");
+    // The same drive announced again is not checked again; taken out and put in, it is.
+    EXPECT_TRUE(m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "AAAA-0001"), bootCard()).empty());
+    m.onRemoved("mmcblk2p1");
+    a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "AAAA-0001"), bootCard());
+    EXPECT_EQ(count(a, VolActKind::Fsck), 1);
 }
 
 TEST(VolumeManager, NoFilesystemOrNoSerial) {
@@ -500,10 +769,17 @@ BlockDev extDrive(bool readOnly = false) {
 VolAction checkedExt(VolumeManager* m, bool readOnly = false) {
     std::vector<VolAction> a = m->onDevice(extDrive(readOnly), bootCard());
     if (!readOnly) {
-        if (a.size() != 1 || a[0].kind != VolActKind::Fsck) return VolAction(VolActKind::Fsck);
+        if (a.size() != 1 || a[0].kind != VolActKind::Fsck) {
+            ADD_FAILURE() << "no check was started";
+            return VolAction(VolActKind::Fsck);
+        }
         a = m->onFsckDone(a[0].job, 0);
     }
-    return a.size() == 1 ? a[0] : VolAction(VolActKind::Fsck);
+    if (a.size() != 1 || a[0].kind != VolActKind::Mount) {
+        ADD_FAILURE() << "the drive was not to be mounted";
+        return VolAction(VolActKind::Fsck);
+    }
+    return a[0];
 }
 
 const json::Value& firstVolume(const json::Value& j) { return j["volumes"][size_t{0}]; }
@@ -632,6 +908,16 @@ TEST(VolumeManager, AFailedTakeOwnershipKeepsTheReadOnlyMountOrLosesIt) {
     EXPECT_EQ(m.byId(kExtId)->ownership, Ownership::None);
     // Its mount is gone, so pulling the card unmounts nothing.
     EXPECT_TRUE(m.onRemoved("mmcblk2p1").empty());
+
+    // With a clone waiting, that one is used.
+    VolumeManager two;
+    checkedExt(&two);
+    two.onMountDone("mmcblk2p1", true, "", Ownership::NeedsDecision);
+    EXPECT_TRUE(two.onDevice(usbPart("sda1", "ext4", kExtId), bootCard()).empty());
+    std::vector<VolAction> a = two.onTakeOwnershipDone("mmcblk2p1", false, false, "moving the mount: I/O error");
+    ASSERT_EQ(count(a, VolActKind::Fsck), 1);
+    EXPECT_EQ(a[0].dev, "sda1");
+    EXPECT_EQ(stateOf(two, "mmcblk2p1"), VolState::MountFailed);
 }
 
 TEST(VolumeManager, ARespawnedSessionKeepsAnAdoptedMountsOwnership) {
@@ -644,6 +930,9 @@ TEST(VolumeManager, ARespawnedSessionKeepsAnAdoptedMountsOwnership) {
     // The superblock went read-only by itself: a filesystem error, whatever the mount says.
     EXPECT_EQ(ownershipOfMount("ext4", "ro,nosuid,nodev", "ro,errors=remount-ro"), Ownership::FsError);
     EXPECT_EQ(ownershipOfMount("ext4", "rw,nosuid,nodev,idmapped", "ro"), Ownership::FsError);
+    // From Linux 6.15 on ext4 leaves the superblock "rw" then and adds a word of its own.
+    EXPECT_EQ(ownershipOfMount("ext4", "rw,nosuid,nodev,idmapped", "rw,errors=remount-ro,emergency_ro"),
+              Ownership::FsError);
 
     VolumeManager m;
     m.adoptMounted("mmcblk2p1", kExtId, Ownership::NeedsDecision);
@@ -695,6 +984,8 @@ TEST(MountInfo, LinesAndSuperblockOptions) {
     // The topmost mount at a point decides.
     m.push_back(m[1]);
     m.back().superOptions = "ro";
+    EXPECT_TRUE(superblockReadOnlyAt(m, "/storage/0b1c2d3e-0000-4000-8000-00000000abcd"));
+    m.back().superOptions = "rw,errors=remount-ro,emergency_ro";
     EXPECT_TRUE(superblockReadOnlyAt(m, "/storage/0b1c2d3e-0000-4000-8000-00000000abcd"));
     EXPECT_TRUE(parseMountInfo("").empty());
 
@@ -793,4 +1084,176 @@ TEST(VolumeManager, AFilesystemGoneReadOnlyIsAnErrorNotADecision) {
     EXPECT_EQ(stateOf(t, "mmcblk2p1"), VolState::Mounted);
     EXPECT_EQ(t.byId(kExtId)->ownership, Ownership::FsError);
     EXPECT_NE(t.byId(kExtId)->error.find("read-only after an error"), std::string::npos);
+}
+
+// --- devices still held, and labels --------------------------------------------------------------
+
+TEST(VolumeManager, ADriveAnEarlierMountStillHoldsIsNotMounted) {
+    // A USB card reader keeps its device when the card is changed. The game still has a file of the card
+    // before open, so that card's mount lives on: no check, no mount, and a copy elsewhere is used.
+    VolumeManager m;
+    std::vector<VolAction> a = m.onDevice(usbPart("sda1", "exfat", "9602-C755"), bootCard());
+    ASSERT_EQ(count(a, VolActKind::Fsck), 1);
+    const int job = a[0].job;
+    m.takeChanged();
+    EXPECT_TRUE(m.onFsckDone(job, kDriveStillHeld).empty());
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::CheckFailed);
+    EXPECT_EQ(m.volumes().at("sda1").error, kStillHeldText);
+    EXPECT_TRUE(m.takeChanged());
+    a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "9602-C755"), bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].kind, VolActKind::Mount);
+    EXPECT_EQ(a[0].dev, "mmcblk2p1");
+    // Taken out and put in again, with the game closed: checked as ever.
+    m.onRemoved("mmcblk2p1");
+    m.onRemoved("sda1");
+    a = m.onDevice(usbPart("sda1", "exfat", "9602-C755"), bootCard());
+    EXPECT_EQ(count(a, VolActKind::Fsck), 1);
+}
+
+TEST(VolumeManager, ALabelCutInTheMiddleOfALetterHidesNoDrive) {
+    // An ext4 label has 16 bytes: five of these letters and the first byte of a sixth. A reader refuses
+    // a JSON file with that byte in it, and Nano would then have no drive at all.
+    VolumeManager m;
+    m.onDevice(withFs(part("mmcblk1", 5, "games", kTypeBasicData), "vfat", "1234-ABCD"), bootCard());
+    BlockDev ext = usbPart("sda1", "ext4", "0b1c2d3e-0000-4000-8000-00000000abcd");
+    const std::string letters = "\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0\xE3\x83\xBC\xE3\x83\xA0";
+    ext.fs.label = letters + "\xE3";
+    m.onDevice(ext, bootCard());
+    json::Value root;
+    std::string err;
+    ASSERT_TRUE(json::parse(m.toText(), &root, &err)) << err;
+    ASSERT_EQ(root["volumes"].size(), 2u);
+    EXPECT_EQ(root["volumes"][size_t{0}]["id"].asString(), "1234-ABCD");
+    EXPECT_EQ(root["volumes"][size_t{1}]["label"].asString(), letters + "\xEF\xBF\xBD");
+}
+
+// --- The disks that show nothing because of their partition table (volumes.json's wrong_table) ---
+
+namespace {
+
+using Disks = std::vector<std::string>;
+
+// A partition the kernel shows from an older table: not where the card's own has it.
+BlockDev leftOver(const std::string& disk, int n) {
+    BlockDev d = withFs(part(disk, n, "games", ""), "exfat", "9602-C755");
+    d.table = "mbr";
+    d.whereListed = false;
+    return d;
+}
+
+}  // namespace
+
+TEST(WrongTable, ACardWithOnlyLeftOverPartitionsIsNamedOnce) {
+    VolumeManager m;
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+    EXPECT_EQ(m.toJson().find("wrong_table"), nullptr);   // a reader sees no difference on any other card
+    m.onDevice(leftOver("mmcblk2", 1), bootCard());
+    EXPECT_TRUE(m.takeChanged());
+    m.onDevice(leftOver("mmcblk2", 6), bootCard());
+    EXPECT_FALSE(m.takeChanged());                 // its second partition says nothing new
+    m.onDevice(leftOver("mmcblk2", 1), bootCard());
+    EXPECT_FALSE(m.takeChanged());                 // nor does another scan
+    EXPECT_EQ(m.wrongTableDisks(), Disks{"mmcblk2"});
+    const json::Value j = m.toJson();
+    ASSERT_EQ(j["wrong_table"].size(), 1u);
+    EXPECT_EQ(j["wrong_table"][size_t{0}].asString(), "mmcblk2");
+    EXPECT_EQ(j["volumes"].size(), 0u);
+}
+
+TEST(WrongTable, ATableThatIsNoneOrBrokenCountsToo) {
+    VolumeManager m;
+    BlockDev d = part("mmcblk2", 1, "games", "");
+    d.table = "";
+    m.onDevice(d, bootCard());
+    EXPECT_EQ(m.wrongTableDisks(), Disks{"mmcblk2"});
+}
+
+TEST(WrongTable, ACardThatCouldNotBeReadDoesNot) {
+    VolumeManager m;
+    BlockDev d = part("mmcblk2", 1, "games", "");
+    d.table = "";
+    d.tableUnread = true;
+    EXPECT_FALSE(isDrive(d));
+    m.onDevice(d, bootCard());
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+}
+
+TEST(WrongTable, NotWithAPartitionThatIsListedInAnyState) {
+    // Whichever comes first.
+    for (const bool driveFirst : {true, false}) {
+        VolumeManager m;
+        const BlockDev drive = withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "1234-ABCD");
+        if (driveFirst) m.onDevice(drive, bootCard());
+        m.onDevice(leftOver("mmcblk2", 6), bootCard());
+        if (!driveFirst) m.onDevice(drive, bootCard());
+        EXPECT_TRUE(m.wrongTableDisks().empty()) << driveFirst;
+    }
+    // One that is still being checked, and then failed: its own reason is the one to know.
+    VolumeManager m;
+    const std::vector<VolAction> a =
+        m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "1234-ABCD"), bootCard());
+    ASSERT_EQ(count(a, VolActKind::Fsck), 1);
+    m.onDevice(leftOver("mmcblk2", 6), bootCard());
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+    m.onFsckDone(a[0].job, kDriveStillHeld);
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::CheckFailed);
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+    // One with a filesystem Thimsy does not know.
+    VolumeManager n;
+    n.onDevice(part("mmcblk2", 1, "", kTypeBasicData), bootCard());
+    EXPECT_EQ(stateOf(n, "mmcblk2p1"), VolState::Unsupported);
+    n.onDevice(leftOver("mmcblk2", 6), bootCard());
+    EXPECT_TRUE(n.wrongTableDisks().empty());
+}
+
+TEST(WrongTable, AnotherDisksDriveDoesNotHideIt) {
+    VolumeManager m;
+    m.onDevice(withFs(part("mmcblk1", 5, "games", kTypeBasicData), "vfat", "9602-C755"), bootCard());
+    m.onDevice(leftOver("mmcblk2", 6), bootCard());
+    BlockDev usb = usbPart("sda1", "exfat", "4E21-0000");
+    usb.table = "mbr";
+    usb.whereListed = false;
+    m.onDevice(usb, bootCard());
+    EXPECT_EQ(m.wrongTableDisks(), (Disks{"mmcblk2", "sda"}));
+}
+
+TEST(WrongTable, NeverTheSystemsOwnDisks) {
+    VolumeManager m;
+    m.onDevice(leftOver("mmcblk1", 6), bootCard());   // the boot card
+    BlockDev emmc = leftOver("mmcblk0", 6);
+    emmc.emmc = true;
+    m.onDevice(emmc, bootCard());
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+    m.onDevice(leftOver("mmcblk2", 6), BootDisk());   // which one is the boot card is not known
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+}
+
+TEST(WrongTable, NotForPartitionsThatAreNeverDrives) {
+    // Another system's card, all of it where its table has it: nothing is wrong with the table.
+    VolumeManager m;
+    for (const char* type : {"00", "ef", "12", "27", "82", "8e", "fd"}) {
+        BlockDev d = part("mmcblk2", 1, "", type);
+        d.table = "mbr";
+        ASSERT_FALSE(isDrive(d)) << type;
+        m.onDevice(d, bootCard());
+        EXPECT_TRUE(m.wrongTableDisks().empty()) << type;
+    }
+    m.onDevice(part("mmcblk2", 2, "uboot", kTypeLinuxReserved), bootCard());
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+}
+
+TEST(WrongTable, ACardTakenOutIsForgottenAndNamedAgainWhenItIsBack) {
+    VolumeManager m;
+    m.onDevice(leftOver("mmcblk2", 1), bootCard());
+    m.onDevice(leftOver("mmcblk2", 6), bootCard());
+    m.takeChanged();
+    m.onRemoved("mmcblk2p1");
+    EXPECT_FALSE(m.takeChanged());
+    m.onRemoved("mmcblk2p6");
+    EXPECT_TRUE(m.takeChanged());
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+    m.onDevice(leftOver("mmcblk2", 6), bootCard());
+    EXPECT_TRUE(m.takeChanged());
+    EXPECT_EQ(m.wrongTableDisks(), Disks{"mmcblk2"});
 }

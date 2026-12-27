@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (C) 2026 The Thimsy OS Project
 //
-// Reading a RetroArch preset (.slangp or .glslp): RetroArch's config syntax, the #reference chain,
+// Reading a RetroArch preset (.slangp or .glslp): RetroArch's config syntax, the #reference files,
 // the $...$ wildcards, the per-pass keys and the textures (docs/linux/slang-global-shaders.md 2,
 // 2.1, 3.3). It follows RetroArch 1.22.2's video_shader_parse.c: the passes, their options and the
-// texture list come from the root preset (the end of the #reference chain, the only file that may
-// set shaders); parameter values, texture paths and options, and Thimsy's own thimsy_target and
-// thimsy_builtin keys come from the chain merged in post-order, so the file the user picked wins.
+// texture list come from the root preset (the end of the chain of first #reference lines, the only
+// file that may set shaders); parameter values, texture paths and options, and Thimsy's own
+// thimsy_target and thimsy_builtin keys come from all referenced files merged in post-order, so a
+// file wins over those it references, a later #reference over an earlier one, and the file the user
+// picked over all. A #reference after a file's first brings only such values: it may name any file
+// (often a .params), and one that is not there is left out with a warning.
 #ifndef THIMSY_SHADERC_PRESET_H
 #define THIMSY_SHADERC_PRESET_H
 
@@ -64,10 +67,10 @@ struct Preset {
     SourceKind kind = SourceKind::Slang;
     std::string path;      // the file the user picked, canonical
     std::string dir;       // its folder: messages' paths are relative to it (4.11)
-    std::string rootPath;  // the end of the #reference chain
+    std::string rootPath;  // the end of the chain of first #reference lines
     std::vector<PresetPass> passes;
     std::vector<PresetLut> luts;
-    // Every key of the chain, later files over earlier ones (the root first, the picked file last).
+    // Every key of the files read, later ones over earlier ones (the root first, the picked file last).
     std::map<std::string, ConfValue> merged;
     gs_target_choice keyTarget = GS_TARGET_PRESET;  // thimsy_target, GS_TARGET_PRESET when unset
     std::string keyTargetWhere;                     // "<file>:<line>"
@@ -79,11 +82,14 @@ struct Preset {
 Preset readPreset(Reader& reader, const std::string& path, const WildcardEnv& env, Diagnostics& diag);
 
 // RetroArch's config syntax, one file: "key = value" lines, a value in quotes or up to the first
-// space, '#' comment lines, and the #reference line. Exposed for the tests.
+// space, '#' comment lines, and the #reference lines. Exposed for the tests.
+struct ConfReference {
+    std::string path;  // as written
+    int line = 0;
+};
 struct ConfFile {
     std::map<std::string, ConfValue> keys;
-    std::string reference;  // as written, "" when none
-    int referenceLine = 0;
+    std::vector<ConfReference> references;  // in the file's order
 };
 ConfFile parseConf(const std::string& text, const std::string& file, const std::string& shown, Diagnostics& diag);
 

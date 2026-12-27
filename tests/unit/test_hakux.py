@@ -17,6 +17,8 @@ from tests import util
 
 HAKUX = os.path.join(util.ROOT, "tools", "hakux")
 PATCHES = os.path.join(HAKUX, "patches")
+BASH = util.find_bash()
+needs_bash = unittest.skipUnless(BASH, "needs bash (on Windows, Git's)")
 
 
 def load(name):
@@ -110,7 +112,7 @@ class HakuxPins(util.TestCase):
     def test_toolchain(self):
         """The build-tools build.sh signs the test-key copy with are the ones the image installs."""
         dockerfile = util.slurp(os.path.join(HAKUX, "Dockerfile"), text=True)
-        tools = re.search(r'^  bt="\$ANDROID_HOME/build-tools/([^"]+)"$', build_sh(), re.M).group(1)
+        tools = re.search(r'^bt="\$ANDROID_HOME/build-tools/([^"]+)"$', build_sh(), re.M).group(1)
         self.assertIn(f'"build-tools;{tools}"', dockerfile)
 
 
@@ -340,9 +342,10 @@ class HakuxManifest(util.TestCase):
 
 
 class HakuxScripts(util.TestCase):
+    @needs_bash
     def test_build_script(self):
         path = os.path.join(HAKUX, "build.sh")
-        self.assertOk(util.run(["bash", "-n", path]))
+        self.assertOk(util.run([BASH, "-n", path]))
         text = build_sh()
         self.assertIn("\nset -euo pipefail\n", text)
         # The copied key.properties (with the key's passwords) goes even when the build fails.
@@ -357,7 +360,90 @@ class HakuxScripts(util.TestCase):
         for pattern in ("key.properties", "*.jks", "*.keystore"):
             self.assertIn(pattern, ignored)
 
+    @needs_bash
+    def test_key_is_checked_before_the_build(self):
+        """A key inside tools/hakux, which the source tarball packs, and a file that is not there are refused
+        before anything is fetched or built."""
+        text = build_sh()
+        start = text.index('if [[ -n "${KEY_PROPERTIES:-}" ]]; then\n')
+        self.assertLess(start, text.index('echo "== sources"'))
+        step = text[start:text.index("\nfi\n", start) + 4]
+        self.write("co/tools/hakux/key.properties", "x\n")
+        self.write("co/keys/key.properties", "x\n")
+        for key, message in (("keys/key.properties", None),
+                             ("tools/hakux/key.properties", "keep the key outside tools/hakux"),
+                             ("keys/key.propertis", "no file keys/key.propertis")):
+            with self.subTest(key=key):
+                proc = util.run([BASH, "-c", 'set -euo pipefail\nHERE="$(realpath tools/hakux)"\n' + step + "echo passed"],
+                                cwd=self.path("co"), env={"KEY_PROPERTIES": key})
+                if message:
+                    self.assertFails(proc, message)
+                else:
+                    self.assertOk(proc)
+                self.assertEqual(proc.stdout, "" if message else "passed\n")
 
+
+# Stands in for Gradle: hakuX's release is signed when it has a key.properties, else unsigned.
+GRADLEW = """#!/usr/bin/env bash
+apks=app/build/outputs/apk/release
+mkdir -p "$apks"
+if [[ -f key.properties ]]; then echo apk > "$apks/app-release.apk"; else echo apk > "$apks/app-release-unsigned.apk"; fi
+"""
+# "verify" answers as apksigner does for one signing scheme; signing copies the APK.
+APKSIGNER = r"""#!/usr/bin/env bash
+if [[ "$1" == verify ]]; then
+  printf 'V2 Signer: certificate DN: CN=t\nV2 Signer: certificate SHA-256 digest: %s\n' "$SIGNED_WITH"
+  exit
+fi
+while [[ $# -gt 0 && "$1" != --out ]]; do shift; done
+cp "$3" "$2"
+"""
+
+
+@needs_bash
+class HakuxAppStep(util.TestCase):
+    """build.sh from "== app" to the APKs it leaves in out/hakux, with stand-ins for Gradle and the build tools."""
+
+    def cert(self):
+        return re.search(r"^HAKUX_CERT=([0-9a-f]{64})$", build_sh(), re.M).group(1)
+
+    def run_step(self, signed_with="", key=""):
+        text = build_sh()
+        step = text[text.index('echo "== app"\n'):text.index('echo "== manifest"\n')]
+        for folder in ("work", "out"):
+            util.rmtree(self.path(folder))
+        self.write("out/hakuX-old.apk", "old")
+        self.write("work/hakuX/android/gradlew", GRADLEW, 0o755)
+        self.write("work/testkey.jks", "x")
+        self.write("sdk/build-tools/36.1.0/zipalign", '#!/usr/bin/env bash\ncp "$4" "$5"\n', 0o755)
+        self.write("sdk/build-tools/36.1.0/apksigner", APKSIGNER, 0o755)
+        # python3 by its path: on Windows the bare name opens the Store.
+        proc = util.run([BASH, "-c", 'set -euo pipefail\npython3() { "$PYTHON" "$@"; }\n' + step], cwd=self.tmp, env={
+            "SRC": self.path("work/hakuX"), "WORK": self.path("work"), "OUT": self.path("out"), "HERE": HAKUX,
+            "ANDROID_HOME": self.path("sdk"), "PYTHON": sys.executable, "PYTHONDONTWRITEBYTECODE": "1", "name": "hx",
+            "KEY_PROPERTIES": key, "HAKUX_CERT": self.cert(), "SIGNED_WITH": signed_with})
+        self.assertFalse(os.path.exists(self.path("work/hakuX/android/key.properties")))
+        return proc, sorted(os.listdir(self.path("out")))
+
+    def test_without_a_key(self):
+        proc, out = self.run_step()
+        self.assertOk(proc)
+        self.assertEqual(out, ["hx-testkey.apk", "hx-unsigned.apk"])
+
+    def test_only_thimsys_key_signs_the_shipped_apk(self):
+        """An APK signed with another app's key would get the shipped name. Android refuses it over an installed
+        hakuX, and uninstalling hakuX deletes the player's saves; nothing later looks at the signer."""
+        self.assertIn(f"`{self.cert()}`", util.slurp(os.path.join(util.ROOT, "README.md"), text=True))
+        self.write("keys/key.properties", "storeFile=h.jks\nstorePassword=t\nkeyAlias=t\nkeyPassword=t\n")
+        proc, out = self.run_step(self.cert(), "keys/key.properties")
+        self.assertOk(proc)
+        self.assertEqual(out, ["hx.apk"])
+        proc, out = self.run_step("ab" * 32, "keys/key.properties")
+        self.assertFails(proc, "KEY_PROPERTIES names the wrong key", "digest: " + "ab" * 32)
+        self.assertEqual(out, [])
+
+
+@needs_bash
 @unittest.skipUnless(shutil.which("git") and shutil.which("xz") and shutil.which("tar"), "needs git, tar and xz")
 class HakuxSourceTarball(util.TestCase):
     """build.sh's source tarball step, run on a fixture: what git tracks in tools/hakux and the patched
@@ -387,8 +473,8 @@ class HakuxSourceTarball(util.TestCase):
         self.write("co/work/hakux/deps/volk/volk.c", "int x;\n")
         os.makedirs(out)
         step = "set -euo pipefail\n" + self.tarball_step()
-        proc = util.run(["bash", "-c", step], cwd=root, env={"ROOT": root, "WORK": work, "OUT": out, "name": "hx",
-                                                              "FEX_COMMIT": "f" * 40, "SOURCE_DIR": ""})
+        proc = util.run([BASH, "-c", step], cwd=root, env={"ROOT": root, "WORK": work, "OUT": out, "name": "hx",
+                                                            "FEX_COMMIT": "f" * 40, "SOURCE_DIR": ""})
         self.assertOk(proc)
         listing = util.run(["tar", "-tJf", f"{out}/hx-source.tar.xz"]).stdout.split()
         files = sorted(n for n in listing if not n.endswith("/"))
@@ -397,7 +483,3 @@ class HakuxSourceTarball(util.TestCase):
         commit = util.run(["tar", "-xJOf", f"{out}/hx-source.tar.xz", "hx-source/FEX_COMMIT"]).stdout
         self.assertEqual(commit, "FEX_COMMIT=" + "f" * 40 + "\n")
         self.assertFalse(os.path.exists(f"{work}/source-tools"))
-
-    def test_refuses_a_key_in_tools_hakux(self):
-        text = build_sh()
-        self.assertIn('"$HERE"/*) echo "KEY_PROPERTIES: keep the key outside tools/hakux', text)

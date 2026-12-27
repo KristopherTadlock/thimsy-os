@@ -47,7 +47,8 @@ namespace {
 
 // padd's TapRecord (linux/src/thimsy-padd/src/io/Control.h): 8 bytes on the wire, host order.
 constexpr size_t kRecordSize = 8;
-// The largest batch read at once: a whole pad's worth of changes and its SYN_REPORT fit many times.
+// The largest batch read at once. padd's largest are every button and axis of Thimsy Gamepad (under 50
+// records, padd's Merger::emitTo) and the keys held on one keyboard let go together (HeldKeys::letGo).
 constexpr size_t kMaxPacket = 512 * kRecordSize;
 
 std::string prop(const char* key) {
@@ -291,7 +292,7 @@ bool LinuxInputPolicy::requestGameAction(const char* actionName) {
         if (!request(tap_, req.c_str())) {
             const int e = errno;
             // The action could not be asked: the lease is taken again, so the pad stays where the
-            // menu's own state says (menuFeedPoll's silenceGamePad(false) gives it back after a hide).
+            // menu's own state says (the caller's silenceGamePad(false) gives it back).
             const bool again = request(tap_, kTapLeaseOn);
             ALOGW("game action %s: %s: %s; the lease %s", action, options_.tapPath.c_str(), strerror(e),
                   again ? "taken again" : "lost, the connection closed");

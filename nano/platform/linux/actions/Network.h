@@ -20,13 +20,16 @@
 // /run/wpa_supplicant. No socket means wpa_supplicant is not running: the radio is off.
 // - The state: STATUS (wpa_state, ssid, id, ip_address, address), SIGNAL_POLL's RSSI for the bars.
 // - The lists: LIST_NETWORKS (and GET_NETWORK <id> key_mgmt for each saved network's security),
-//   SCAN_RESULTS; their SSIDs are wpa_supplicant's printf-escaped text (decodeWpaText). SCAN asks
-//   for a fresh scan.
+//   SCAN_RESULTS, and BSS RANGE=<id>- when that reply is full (4096 bytes, about 60 access points);
+//   their SSIDs are wpa_supplicant's printf-escaped text (decodeWpaText). SCAN asks for a fresh scan.
 // - Connecting a saved network: SELECT_NETWORK <id>, waiting for STATUS to show it COMPLETED, then
-//   ENABLE_NETWORK all (SELECT_NETWORK disables the others).
+//   ENABLE_NETWORK all (SELECT_NETWORK disables the others) and SAVE_CONFIG. The wait ends early when
+//   the network is forgotten (GET_NETWORK <id> fails).
 // - Joining: the saved network with that SSID, else ADD_NETWORK; SET_NETWORK ssid (as hex), key_mgmt
 //   and the key (psk, sae_password or wep_key0, quoted); SELECT_NETWORK; the wait (and one retry
 //   when the key was not refused); ENABLE_NETWORK all and SAVE_CONFIG. A key is never logged.
+//   A network the last scan does not name, or known to hide its name, gets scan_ssid 1: it answers only
+//   a scan that asks for it.
 // - A wrong password: the network is [TEMP-DISABLED] in LIST_NETWORKS (wpa_supplicant's response to
 //   an authentication failure; it does not say which).
 // - The addresses: STATUS's ip_address and address (else /sys/class/net/<if>/address); the default
@@ -63,8 +66,9 @@
 // the mode (sys.thimsy.bt.pair_cmd: "ask" for "--ask", "pin" with the PIN, "auto" for none), the
 // agent pairs it on its own bus connection and takes each question to the wizard
 // (sys.gammaos.bt.pair_request/pair_reply, as gammaos-net does on Android), and Nano waits for its
-// result (sys.thimsy.bt.pair_result), then trusts and connects as before. An agent that does not
-// take the command within 3 s, or no agent, leaves the old pairing without questions (logged).
+// result (sys.thimsy.bt.pair_result), then trusts and connects as before. When an agent does not
+// take the command within 3 s, or none runs, "--ask" and a PIN fail (logged) and nothing is paired;
+// only "" pairs without it.
 // Accepting an inbound request (btConfirmInbound) is the agent's sys.thimsy.bt.inbound_reply; the
 // discoverable window and the refusal are the BtPairing seam's (btSetDiscoverable and
 // btConfirmInbound below). setBtRadio is the whole Bluetooth switch
@@ -116,7 +120,8 @@ struct Options {
     std::function<actions::RunResult(const std::vector<std::string>& argv, int timeoutMs)> run;
     // The waits between looks at a connection in progress; empty: usleep.
     std::function<void(int ms)> sleep;
-    // CLOCK_MONOTONIC milliseconds, for the Bluetooth back-off; empty: clock_gettime.
+    // CLOCK_MONOTONIC milliseconds, for the Bluetooth back-off, the probe's cache and the limits of
+    // the waits for a connection; empty: clock_gettime.
     std::function<long long()> nowMs;
     // D35bluetooth's system bus: no socket, no bluetoothd to ask.
     std::string busSocket = "/run/dbus/system_bus_socket";
@@ -178,11 +183,13 @@ bool settingsText(const nanoseam::wificonfig::IpConfig& ip, std::string* text, s
 // a netmask.
 int prefixOfNetmask(const std::string& mask);
 
-// The WifiConfig seam's Linux side: saves the settings for `ssid`, joins it as joinWifi does (force),
-// and runs the action script when it is connected. Blocks for the join's waits (about 25 s at most),
-// then the action script (30 s at most): call it from a worker thread.
-bool joinWithConfig(const std::string& ssid, int security, const std::string& key,
-                    const nanoseam::wificonfig::IpConfig& ip, Options options = Options());
+// The WifiConfig seam's Linux side, on the platform's own Network (what create() returned), so the
+// join holds its lock and wifiNetState reports the cause of a failure: saves the settings for `ssid`,
+// joins it as joinWifi does (force), and runs the action script when it is connected. Blocks for the
+// join's waits (about 25 s at most), then the action script (30 s at most): call it from a worker
+// thread. false for another Network.
+bool joinWithConfig(nanoplat::Network& net, const std::string& ssid, int security, const std::string& key,
+                    const nanoseam::wificonfig::IpConfig& ip);
 
 // One probe now, on the caller's thread (wifiLink runs it on its own): true when the answer passed.
 bool probeInternet(const Options& options);

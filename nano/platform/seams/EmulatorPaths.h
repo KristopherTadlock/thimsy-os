@@ -22,7 +22,8 @@
 // firmware's (platform/host/EmulatorPaths.cpp).
 //
 // Every function may be called from any thread. None blocks for long: the Linux answers read the
-// definitions once per process (at the first call) and a property, never per frame.
+// definitions once per process (at the first call) and a property, never per frame. dsLayoutPlaces alone is
+// for a launch only: the firmware's may ask the package manager for a new APK's version, for 3 s at most.
 #pragma once
 
 #include <string>
@@ -49,7 +50,7 @@ bool scummvmListsGames(const std::string& package);
 // LIBRARY-FORMAT.md 4.19).
 std::string scummvmIniPath(const std::string& package);
 // The emulator is gone from this device, so its game list is emptied: the firmware's app data
-// folder is missing; on Linux the definition is missing or not installed.
+// folder is missing, with user 0 unlocked; on Linux the definition is missing or not installed.
 bool scummvmGone(const std::string& package);
 
 // ---- SeedlessDS's files (parity-17, DECISIONS.md CU-SEEDLESS-LINUX) ----

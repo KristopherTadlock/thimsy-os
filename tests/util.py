@@ -5,6 +5,7 @@ THIMSY_TEST_MODE (set by tests/run.sh) picks the tests that run: "quick" (the de
 and "all".
 """
 
+import atexit
 import hashlib
 import importlib.util
 import os
@@ -26,6 +27,10 @@ AOSP = os.path.expanduser(os.environ.get("AOSP", "~/gammaos-src"))
 AOSP_HOST_BIN = os.path.join(AOSP, "out/host/linux-x86/bin")
 # The real build cache: tests that need its downloads copy what they use and never write to it.
 TEST_CACHE = os.environ.get("THIMSY_TEST_CACHE")
+
+
+# {file: [tests that skipped without it]}, for vendor_file()'s line at the end of the run.
+_ABSENT = {}
 
 
 def slow(obj):
@@ -72,14 +77,47 @@ class TestCase(unittest.TestCase):
 
 
 def rmtree(path):
-    """rm -rf, including folders a test left without write permission."""
+    """rm -rf, including folders a test left without permissions. Only PATH and what is under it get
+    their mode changed, never the folder PATH is in (/tmp)."""
+    top = os.path.abspath(path)
+
     def fix(func, p, _exc):
-        os.chmod(os.path.dirname(p), 0o755)
+        parent = os.path.dirname(os.path.abspath(p))
+        if parent == top or parent.startswith(top + os.sep):
+            os.chmod(parent, 0o755)
+        if not os.path.lexists(p):   # gone with a folder removed below
+            return
         if os.path.isdir(p) and not os.path.islink(p):
             os.chmod(p, 0o755)
-        func(p)
+            # An unreadable folder: shutil could not list it, so its contents are still there.
+            shutil.rmtree(p, onerror=fix if func is not os.rmdir else None)
+        else:
+            if os.name == "nt":   # Windows deletes no read-only file, and git's objects are read-only
+                os.chmod(p, 0o600)
+            func(p)
     if os.path.lexists(path):
         shutil.rmtree(path, onerror=fix)
+
+
+def vendor_file(test, path):
+    """PATH, a vendor module or image under out/. They are not in git, so a fresh clone and CI lack them:
+    TEST is then skipped, and the run's last line names each missing file, so that a green run does not
+    pass for a check of the real modules. With THIMSY_NEED_VENDOR_MODULES=1 TEST fails instead."""
+    if os.path.isfile(path):
+        return path
+    rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+    if os.environ.get("THIMSY_NEED_VENDOR_MODULES") == "1":
+        test.fail("THIMSY_NEED_VENDOR_MODULES=1, but there is no %s" % rel)
+    if not _ABSENT:
+        atexit.register(_say_absent)
+    _ABSENT.setdefault(rel, []).append(test.id())
+    test.skipTest("no %s" % rel)
+
+
+def _say_absent():
+    print("%sNOT CHECKED against the real vendor files, which are not in git: %d tests skipped (%s)" % (
+        "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else "", sum(map(len, _ABSENT.values())),
+        ", ".join("%s: %d" % (rel, len(tests)) for rel, tests in sorted(_ABSENT.items()))), file=sys.stderr)
 
 
 def load_script(name):
@@ -184,6 +222,17 @@ def run(cmd, env=None, cwd=None, input=None, timeout=120, path_prepend=()):
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
+def find_bash():
+    """bash by its path, or None. On Windows only Git's own: the bare name, and the first bash on PATH outside
+    Git Bash (System32's), start WSL. bin/bash.exe puts Git's grep, cp and the rest on PATH itself."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    for path in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def run_script(name, *args, **kw):
     """Runs scripts/NAME.py with ARGS the way build.sh does (python3 -I)."""
     return run([sys.executable, "-I", os.path.join(SCRIPTS, name + ".py"), *map(str, args)], **kw)
@@ -227,7 +276,8 @@ def _javac_major(javac):
 def java_tools():
     """(javac, java) for Java 11 or later: the PATH's, JAVA_HOME's, or the AOSP tree's prebuilt
     JDK (AOSP, or /aosp/gammaos in the thimsy-aosp distro), so a Java check runs where no JDK is
-    installed; an older JDK is passed over; (None, None) when none has both."""
+    installed; an older JDK is passed over; (None, None) when none has both. With THIMSY_NEED_JAVA=1
+    (GitHub) that fails instead: a skip would leave every Java check unrun and the run green."""
     dirs = []
     if shutil.which("javac") and shutil.which("java"):
         dirs.append(os.path.dirname(shutil.which("javac")))
@@ -240,6 +290,9 @@ def java_tools():
         javac, java = os.path.join(d, "javac"), os.path.join(d, "java")
         if os.path.isfile(javac) and os.path.isfile(java) and _javac_major(javac) >= 11:
             return javac, java
+    if os.environ.get("THIMSY_NEED_JAVA") == "1":
+        raise AssertionError("THIMSY_NEED_JAVA=1, but no JDK 11 or later on PATH, in JAVA_HOME or in "
+                             "the AOSP tree's prebuilts")
     return None, None
 
 
@@ -254,6 +307,17 @@ def have_userns():
         except OSError:
             _userns = False
     return _userns
+
+
+def need_userns(testcase, *tools):
+    """Skips TESTCASE without user namespaces or one of TOOLS. With THIMSY_NEED_USERNS=1 (GitHub's quick
+    tests) it fails instead: there a skip would leave the mods and the first-boot hooks unchecked."""
+    missing = [t for t in tools if not which(t)]
+    why = "no user namespaces (unshare -Ur)" if not have_userns() else "no " + ", ".join(missing) if missing else ""
+    if why and os.environ.get("THIMSY_NEED_USERNS") == "1":
+        testcase.fail("THIMSY_NEED_USERNS=1, but " + why)
+    if why:
+        testcase.skipTest(why)
 
 
 def shim_dir(parent, *names, extra=None):

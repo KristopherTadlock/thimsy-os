@@ -12,7 +12,11 @@
  *   - the key names a card that cannot be opened: the stream stays on card 1;
  *   - the key moves to card 2: the next frames reach card 2;
  *   - with follow false the stream stays on its first card;
- *   - unset key: the conf's card.
+ *   - unset key: the conf's card;
+ *   - a card that can be opened only after the key named it: the stream moves there with no new
+ *     change of the key;
+ *   - a card a sleep suspended while the program waited to write (tests/sleeper_pcm.c, beside the
+ *     plugin: THIMSY_SLEEPER_PLUGIN): the write goes on.
  */
 #define _GNU_SOURCE
 
@@ -134,7 +138,8 @@ static snd_pcm_t* open_route(const char* name) {
     return pcm;
 }
 
-static void write_conf(const char* plugin) {
+/* The configuration, with cards 0 to last. alsa-lib reads it again at the next open. */
+static void write_conf(const char* plugin, const char* sleeper, int last) {
     char text[8192], props[512];
     int n, c;
     path_of(props, sizeof(props), "props");
@@ -143,9 +148,13 @@ static void write_conf(const char* plugin) {
                  "pcm.null { type null }\n"
                  "pcm.route { type thimsy_route card 0 run_dir \"%s\" slave_prefix \"thimsy_test_card\" }\n"
                  "pcm.fixed { type thimsy_route card 0 run_dir \"%s\" slave_prefix \"thimsy_test_card\" follow false }\n"
-                 "pcm.fallback { type thimsy_route card 3 run_dir \"%s\" slave_prefix \"thimsy_test_card\" }\n",
-                 plugin, props, props, props);
-    for (c = 0; c <= 3; c++) {
+                 "pcm.fallback { type thimsy_route card 3 run_dir \"%s\" slave_prefix \"thimsy_test_card\" }\n"
+                 "pcm_type.thimsy_test_sleeper { lib \"%s\" }\n"
+                 "pcm.thimsy_test_sleeper0 { type thimsy_test_sleeper }\n"
+                 "pcm.slept { type thimsy_route card 0 run_dir \"%s\" slave_prefix \"thimsy_test_sleeper\" "
+                 "follow false }\n",
+                 plugin, props, props, props, sleeper, props);
+    for (c = 0; c <= last; c++) {
         n += snprintf(text + n, sizeof(text) - (size_t)n,
                       "pcm.thimsy_test_card%d { type file slave.pcm \"null\" file \"%s/card%d.raw\" format raw }\n", c,
                       s_dir, c);
@@ -155,6 +164,7 @@ static void write_conf(const char* plugin) {
 
 int main(void) {
     const char* plugin = getenv("THIMSY_ROUTE_PLUGIN");
+    const char* sleeper = getenv("THIMSY_SLEEPER_PLUGIN");
     const char* tmpdir = getenv("TMPDIR");
     char conf[512], props[512];
     const int16_t A[] = {0x1111, 0}, B[] = {0x2222, 0}, C[] = {0x3333, 0}, D[] = {0x4444, 0}, BC[] = {0x2222, 0x3333, 0};
@@ -162,8 +172,8 @@ int main(void) {
     int only;
     long f0, f1, f2;
 
-    if (!plugin || !*plugin) {
-        fprintf(stderr, "THIMSY_ROUTE_PLUGIN is not set (run through make check)\n");
+    if (!plugin || !*plugin || !sleeper || !*sleeper) {
+        fprintf(stderr, "THIMSY_ROUTE_PLUGIN or THIMSY_SLEEPER_PLUGIN is not set (run through make check)\n");
         return 2;
     }
     snprintf(s_dir, sizeof(s_dir), "%s/thimsy-route-test-XXXXXX", tmpdir && *tmpdir ? tmpdir : "/tmp");
@@ -173,7 +183,7 @@ int main(void) {
     }
     path_of(props, sizeof(props), "props");
     mkdir(props, 0755);
-    write_conf(plugin);
+    write_conf(plugin, sleeper, 3);
     path_of(conf, sizeof(conf), "asound.conf");
     setenv("ALSA_CONFIG_PATH", conf, 1);
     unsetenv("THIMSY_RUN_DIR");
@@ -228,6 +238,35 @@ int main(void) {
         snd_pcm_close(pcm);
     }
     CHECK(frames_in(3, C, &only) > 0 && only, "the conf's card while the key is unset");
+
+    /* The key names card 4 before it can be opened (not in the configuration yet). */
+    set_key("1");
+    pcm = open_route("route");
+    if (pcm) {
+        CHECK(write_chunk(pcm, 0x2222) == 0, "late: write B");
+        set_key("4");
+        sleep_ms(150);
+        CHECK(write_chunk(pcm, 0x2222) == 0, "late: write B while card 4 cannot be opened");
+        write_conf(plugin, sleeper, 4);
+        sleep_ms(1200); /* past TR_RETRY_MS */
+        CHECK(write_chunk(pcm, 0x4444) == 0, "late: write D");
+        snd_pcm_close(pcm);
+    }
+    f1 = frames_in(1, B, &only);
+    CHECK(f1 > 0 && only, "late: card 1 has B only (%ld frames, only=%d)", f1, only);
+    CHECK(frames_in(4, D, &only) > 0 && only, "late: card 4 once it opens, the key unchanged");
+
+    /* A sleep while the program waits to write: no error reaches it (-EIO ends a game's sound). */
+    set_key("0");
+    pcm = open_route("slept");
+    if (pcm) {
+        int i;
+        for (i = 0; i < 4; i++) {
+            const int err = write_chunk(pcm, 0x1111);
+            CHECK(err == 0, "slept: write %d: %s", i, snd_strerror(err));
+        }
+        snd_pcm_close(pcm);
+    }
 
     printf("%d tests, %d failed\n", s_tests, s_failed);
     if (!s_failed) {

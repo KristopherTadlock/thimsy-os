@@ -10,7 +10,7 @@
 # `start --prepare` only prepares.
 here="$(dirname "$(readlink -f "$0")")"
 . "$here/portmaster-prepare" || exit 1
-prepare || exit 1
+prepare PortMaster.sh control.txt || exit 1
 [ "$1" = "--prepare" ] && exit 0
 export HM_TOOLS_DIR="$PM_PORTS"
 export HM_PORTS_DIR="$PM_PORTS"

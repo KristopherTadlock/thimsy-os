@@ -77,7 +77,10 @@ bool FirmwareAudioStream::open(const nanoplat::AudioFormat& format) {
     const int rate = format.rate;
     const int channels = format.channels;
     AAudioStreamBuilder* b = nullptr;
-    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK || !b) return false;
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK || !b) {
+        ALOGW("%s: no stream builder", format.name);
+        return false;
+    }
     AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
     AAudioStreamBuilder_setChannelCount(b, channels);

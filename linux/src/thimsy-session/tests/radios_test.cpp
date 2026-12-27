@@ -43,6 +43,8 @@ TEST(RadioVerbs, Parse) {
     EXPECT_EQ(j.kind, Job::Kind::WifiOn);
     ASSERT_TRUE(radios::parse("wifi:", "off", &j, &err));
     EXPECT_EQ(j.kind, Job::Kind::WifiOff);
+    ASSERT_TRUE(radios::parse("wifi:", "follow", &j, &err));
+    EXPECT_EQ(j.kind, Job::Kind::WifiFollow);
     ASSERT_TRUE(radios::parse("wifi:", "apply:wlan0:6869", &j, &err));
     EXPECT_EQ(j.kind, Job::Kind::WifiApply);
     EXPECT_EQ(j.iface, "wlan0");
@@ -68,6 +70,10 @@ TEST(RadioVerbs, Parse) {
 TEST(RadioVerbs, ArgvAndResults) {
     Job on{Job::Kind::WifiOn, "", ""};
     EXPECT_EQ(radios::argvFor(on, "/r"), (std::vector<std::string>{"/bin/sh", "/r/etc/init.d/deferred/D30net", "start"}));
+    Job follow{Job::Kind::WifiFollow, "", ""};
+    EXPECT_EQ(radios::argvFor(follow, ""),
+              (std::vector<std::string>{"/bin/sh", "/etc/init.d/deferred/D30net", "follow"}));
+    EXPECT_EQ(radios::describe(follow), "wifi:follow");
     Job apply{Job::Kind::WifiApply, "wlan0", "6869"};
     EXPECT_EQ(radios::argvFor(apply, ""),
               (std::vector<std::string>{"/bin/sh", "/usr/share/thimsy/net/wpa-action", "wlan0", "APPLY", "6869"}));

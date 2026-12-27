@@ -41,6 +41,10 @@ class ShippedProfiles(unittest.TestCase):
     def setUp(self):
         self.profiles = hp.build(str(BASE), str(OVERLAY))
 
+    @staticmethod
+    def definitions():
+        return [json.loads(f.read_text(encoding="utf-8")) for f in sorted(DEFS.glob("*.json"))]
+
     def test_every_linux_definition_has_a_profile(self):
         served = {d: n for n, p in self.profiles.items() for d in p.get("definitions", [])}
         fallback = [n for n, p in self.profiles.items() if "*" in p.get("packages", [])]
@@ -56,13 +60,31 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual(sorted(self.profiles),
                          sorted(p.name for p in OVERLAY.glob("*.json")))
 
-    def test_no_android_provision_ships(self):
+    def test_every_rule_writes_a_file_its_emulator_reads(self):
+        # A rule for Android's file, or another emulator's, never reaches the player.
+        homes = {d["id"]: d.get("config", {}).get("home") for d in self.definitions()}
         for name, p in self.profiles.items():
             for rule in p.get("provision", []):
-                with self.subTest(profile=name, file=rule.get("file")):
-                    # Joey64's one root is outside /storage/.config (CU-JOEY64-LINUX-2).
-                    root = "/storage/.local/share/joey64/" if name == "joey64.json" else "/storage/.config/"
-                    self.assertTrue(rule.get("file", "").startswith(root), rule.get("file"))
+                with self.subTest(profile=name, file=rule["file"]):
+                    self.assertTrue(hp._clean(rule["file"]))
+                    self.assertTrue(any(rule["file"].startswith(homes[d] + "/") for d in p["definitions"] if homes[d]))
+
+    def test_every_launch_finds_its_emulators_rules(self):
+        # Nano picks the rules by package, padd the profile by definition. Nano's name for a Linux
+        # emulator is its definition's first package, else "emu:<id>" (Launcher.cpp definitionId): one
+        # the profile does not list gets no rules at its launch, and has them written while it runs.
+        # RetroArch's cores start through retroarch.json (planFor), whose package the profile lists.
+        definitions = {d["id"]: d for d in self.definitions()}
+        for name, p in self.profiles.items():
+            if not p.get("provision"):
+                continue
+            for d in p["definitions"]:
+                definition = definitions[d]
+                if definition["kind"] == "retroarch" and d != "retroarch":
+                    continue
+                with self.subTest(profile=name, definition=d):
+                    launched = (definition.get("packages") or ["emu:" + d])[0]
+                    self.assertIn(launched, p["packages"])
 
     def test_no_shared_provision_state_leaks(self):
         # SYNC54 slices 3-4: the shared rules' Android state must not reach Linux through an
@@ -356,6 +378,54 @@ class ShippedProfiles(unittest.TestCase):
             for action, a in p["actions"].items():
                 with self.subTest(profile=name, action=action):
                     self.assertIn("driver", a)
+
+    def test_padd_knows_every_action_key_driver_and_command(self):
+        """padd's own tables (HotkeyRouter.cpp): an action with a name it lacks sends nothing, and only
+        its log says so."""
+        src = (LINUX / "src/thimsy-padd/src/core/HotkeyRouter.cpp").read_text(encoding="utf-8")
+
+        def table(name):
+            body = re.search(r"constexpr KeyName %s\[\] = \{(.*?)\n\};" % name, src, re.S).group(1)
+            return set(re.findall(r'\{"(\w+)", KEY_\w+\}', body))
+
+        keys, mods = table("kKeyNames"), table("kModNames")
+        drivers = set(re.findall(r'\{HotkeyAction::Driver::\w+, "(\w+)"\}', src))
+        self.assertIn("exit", drivers)
+        actions = {"save_state", "load_state", "fast_forward", "rewind", "quit", "disc_next", "menu"}
+        for name, p in self.profiles.items():
+            self.assertLessEqual(set(p["actions"]), actions, name)
+            for action, shared in p["actions"].items():
+                with self.subTest(profile=name, action=action):
+                    a = shared.get("linux", shared)
+                    self.assertIn(a["driver"], drivers)
+                    self.assertIn(a.get("then", "none"), ("exit", "force_stop", "none"))
+                    if a["driver"] == "key_sequence":
+                        self.assertTrue(a["keys"])
+                        self.assertLessEqual(set(a["keys"]), keys)
+                    elif a["driver"] in ("key", "key_toggle", "key_hold"):
+                        self.assertIn(a["key"], keys)
+                    elif a["driver"] == "retroarch_cmd":
+                        self.assertRegex(a["command"], r"\A[A-Z][A-Z0-9_]*( [ -~]+)?\Z")   # as the stage takes one
+                    self.assertLessEqual(set(a.get("mods", [])), mods)
+
+    def test_retroarch_and_ppsspp_bind_the_keys_they_are_sent(self):
+        """The keys are the shared profile's, the binds are the Linux file's own copy: changed in one
+        alone, the hotkey does nothing (Flycast, Mupen64Plus and Joey64: Standalones)."""
+        p = self.profiles["retroarch.json"]
+        binds, = [r["values"] for r in p["provision"] if r.get("mode") == "add"]
+        a = p["actions"]
+        eject, following, close = a["disc_next"]["keys"]
+        self.assertEqual(eject, close)
+        for bind, key in (("input_save_state", a["save_state"]["key"]), ("input_load_state", a["load_state"]["key"]),
+                          ("input_toggle_fast_forward", a["fast_forward"]["key"]), ("input_rewind", a["rewind"]["key"]),
+                          ("input_disk_eject_toggle", eject), ("input_disk_next", following)):
+            self.assertEqual(binds[bind], key.replace("_", "").lower(), bind)
+        p = self.profiles["ppsspp.json"]
+        binds, = [r["values"] for r in p["provision"] if r["section"] == "ControlMapping"]
+        for bind, action in (("Save State", "save_state"), ("Load State", "load_state"),
+                             ("Fast-forward", "fast_forward"), ("Rewind", "rewind")):
+            code = 130 + int(p["actions"][action]["key"][1:])   # PPSSPP counts keys as Android does: F1 is 131
+            self.assertEqual(binds[bind].split(",")[0], "1-%d" % code, bind)
 
     def test_seedlessds_keeps_the_shared_rules_in_its_config_home(self):
         # parity-17 (CU-SEEDLESS-LINUX): the Linux frontend reads SeedlessDS 1.0.1's files, so the

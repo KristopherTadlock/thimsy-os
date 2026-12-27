@@ -16,9 +16,12 @@
 
 // The host's GameMenu (platform/seams/GameMenu.h): the request is recorded (FakeSys.h's record, a
 // {"ev":"sys","call":"game-menu menu"} event), so a headless scenario can assert the Quick Menu's
-// "<Emulator> Menu" row asked for it once.
+// "<Emulator> Menu" row asked for it once. With sys.thimsy.host.game_menu_raise 1 the function button is
+// pressed at that moment, the Quick Menu just closed: the overlay is asked for as padd asks for it.
 
 #include "platform/seams/GameMenu.h"
+
+#include <cutils/properties.h>
 
 #include "FakeSys.h"
 
@@ -28,6 +31,10 @@ bool gameMenuActionPresent() { return true; }
 
 bool runGameMenuAction() {
     nanohost::recordSys("game-menu menu");
+    if (property_get_bool("sys.thimsy.host.game_menu_raise", false)) {
+        property_set("sys.gammaos.nano.qs_summon", "1");
+        property_set("sys.gammaos.nano.show_overlay", "1");
+    }
     return true;
 }
 

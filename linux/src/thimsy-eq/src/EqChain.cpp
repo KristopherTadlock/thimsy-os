@@ -18,6 +18,7 @@
 
 #include "EqChain.h"
 
+#include <locale.h>
 #include <math.h>
 
 #include <algorithm>
@@ -40,6 +41,28 @@
 
 namespace thimsyeq {
 
+namespace {
+
+// The calling thread in the "C" locale while this lives. The chain runs inside the game, which may
+// have taken the System Language's locale: with its decimal comma the header's atof() reads "0.85"
+// as 0, where Android's always reads a point. uselocale() changes this thread only, not the game.
+class CLocale {
+ public:
+    CLocale() : old_(uselocale(c())) {}
+    ~CLocale() { uselocale(old_); }
+    CLocale(const CLocale&) = delete;
+    CLocale& operator=(const CLocale&) = delete;
+
+ private:
+    static locale_t c() {
+        static const locale_t loc = newlocale(LC_ALL_MASK, "C", (locale_t)0);
+        return loc;   // 0, were it ever refused, leaves the thread's locale as it is
+    }
+    const locale_t old_;
+};
+
+}  // namespace
+
 struct EqChain::Stages {
     gammaeq::SpeakerPEQ peq;
     gammaeq::StereoWidenerHB wide;
@@ -54,6 +77,7 @@ EqChain::~EqChain() = default;
 
 void EqChain::load(const Snapshot& snap, unsigned rate) {
     PropScope scope(snap);
+    const CLocale numbers;
     gammaeq::loadSpeakerPEQFromProps(s_->peq);
     gammaeq::wideLoad(s_->wide);
     gammaeq::crystLoad(s_->cryst);

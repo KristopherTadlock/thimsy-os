@@ -23,17 +23,16 @@
 
 #include <string>
 
-#include "SysSeams.h"
+#include "NanoPlatform.h"
 #include "actions/Network.h"
 
 namespace nanoseam {
 namespace wificonfig {
 
 bool joinWifiWithConfig(const std::string& ssid, int security, const std::string& key, const IpConfig& ip) {
-    // wpa-action APPLY is root's: the session runs it (wifi:apply, OA-27, W40-D14b).
-    nanolinux::net::Options o;
-    o.ask = nanolinux::sysseams::asker();
-    return nanolinux::net::joinWithConfig(ssid, security, key, ip, o);
+    // The platform's own Network (LinuxPlatform.cpp): its join lock, and the events of this join for
+    // wifiNetState. It asks the session for wpa-action APPLY, which is root's (OA-27, W40-D14b).
+    return nanolinux::net::joinWithConfig(*nanoplat::get().net, ssid, security, key, ip);
 }
 
 }  // namespace wificonfig

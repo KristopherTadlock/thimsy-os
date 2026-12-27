@@ -302,6 +302,24 @@ int drmCrtcSlot(uint32_t crtcId) {
     return -1;
 }
 
+// What a page flip with an event is tagged with (its user_data): the top bit and a number that moves
+// on when the wait for its event is given up. An event that comes after that is then known for what it
+// is, and does not pass for the next flip's, which would put every later wait one flip behind.
+static constexpr uint64_t kFlipTagBit = 1ULL << 63;
+static uint64_t sFlipTag = kFlipTagBit;
+
+static bool drmFlipEventGivenUp(const struct drm_event* ev) {
+    if (ev->length < sizeof(struct drm_event_vblank)) return false;
+    const uint64_t tag = ((const struct drm_event_vblank*)ev)->user_data;
+    return (tag & kFlipTagBit) != 0 && tag != sFlipTag;
+}
+
+static void drmGiveUpPendingFlips() {
+    sPendingFlipEvents = 0;
+    for (int i = 0; i < sCrtcTrackCount; i++) sCrtcPending[i] = 0;
+    sFlipTag++;
+}
+
 // Helper: when vsync is disabled, cap iter rate at 60 fps via usleep on a
 // monotonic deadline. Same call site as the vsync gate so the loop runs at
 // the same effective rate -- only the pacing source changes.
@@ -376,6 +394,8 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
     return true;
 }
 
+static int drmCrtcIndex(int fd, uint32_t crtcId);   // below, with the page flips
+
 // Atomic ALLOW_MODESET fallback for drivers whose legacy SETCRTC returns
 // EINVAL (Qualcomm SDE with cont_splash). Shared by the boot splash
 // (drmTryAddDisplay) and the wake-time recommit (drmResumeRecommit) so the
@@ -390,34 +410,63 @@ static int drmAtomicModesetFallback(int fd, uint32_t crtcId, uint32_t connId,
     cap.capability = DRM_CLIENT_CAP_ATOMIC; cap.value = 1;
     ioctl(fd, DRM_IOCTL_SET_CLIENT_CAP, &cap);
 
-    struct drm_mode_get_plane_res pr = {};
-    ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr);
-    uint32_t planeIds[8] = {};
-    struct drm_mode_get_plane_res pr2 = {};
-    pr2.count_planes = pr.count_planes < 8 ? pr.count_planes : 8;
-    pr2.plane_id_ptr = (uint64_t)(uintptr_t)planeIds;
-    ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr2);
-    uint32_t planeId = pr2.count_planes > 0 ? planeIds[0] : 0;
-
-    auto findProp = [&](uint32_t objId, uint32_t objType, const char* name) -> uint32_t {
+    // The kernel writes the object's own count back, however much room it was given: read only what
+    // was asked for (a Qualcomm plane has more than 64 properties).
+    auto findProp = [&](uint32_t objId, uint32_t objType, const char* name, uint64_t* value = nullptr) -> uint32_t {
         struct drm_mode_obj_get_properties p = {};
         p.obj_id = objId; p.obj_type = objType;
-        ioctl(fd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &p);
-        uint32_t pids[64]; uint64_t pvals[64];
+        if (ioctl(fd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &p) != 0 || p.count_props == 0) return 0;
+        std::vector<uint32_t> pids(p.count_props);
+        std::vector<uint64_t> pvals(p.count_props);
         struct drm_mode_obj_get_properties p2x = {};
         p2x.obj_id = objId; p2x.obj_type = objType;
-        p2x.count_props = p.count_props < 64 ? p.count_props : 64;
-        p2x.props_ptr = (uint64_t)(uintptr_t)pids;
-        p2x.prop_values_ptr = (uint64_t)(uintptr_t)pvals;
-        ioctl(fd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &p2x);
-        for (uint32_t i = 0; i < p2x.count_props; i++) {
+        p2x.count_props = p.count_props;
+        p2x.props_ptr = (uint64_t)(uintptr_t)pids.data();
+        p2x.prop_values_ptr = (uint64_t)(uintptr_t)pvals.data();
+        if (ioctl(fd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &p2x) != 0) return 0;
+        const uint32_t count = std::min(p.count_props, p2x.count_props);
+        for (uint32_t i = 0; i < count; i++) {
             struct drm_mode_get_property gp = {};
             gp.prop_id = pids[i];
-            ioctl(fd, DRM_IOCTL_MODE_GETPROPERTY, &gp);
-            if (strcmp(gp.name, name) == 0) return pids[i];
+            if (ioctl(fd, DRM_IOCTL_MODE_GETPROPERTY, &gp) != 0) continue;
+            if (strcmp(gp.name, name) == 0) {
+                if (value) *value = pvals[i];
+                return pids[i];
+            }
         }
         return 0;
     };
+
+    // The plane: the first primary one that can show on this CRTC and is not another CRTC's; the
+    // card's first plane when none says so.
+    uint32_t planeId = 0;
+    {
+        uint32_t crtcBit = 0;
+        const int crtcIdx = drmCrtcIndex(fd, crtcId);
+        if (crtcIdx >= 0 && crtcIdx < 32) crtcBit = 1u << crtcIdx;
+        struct drm_mode_get_plane_res pr = {};
+        ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr);
+        std::vector<uint32_t> planeIds(pr.count_planes);
+        struct drm_mode_get_plane_res pr2 = {};
+        pr2.count_planes = pr.count_planes;
+        pr2.plane_id_ptr = (uint64_t)(uintptr_t)planeIds.data();
+        if (pr.count_planes > 0 && ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr2) == 0) {
+            planeIds.resize(std::min(pr.count_planes, pr2.count_planes));
+            if (!planeIds.empty()) planeId = planeIds[0];
+            for (uint32_t id : planeIds) {
+                struct drm_mode_get_plane gp = {};
+                gp.plane_id = id;
+                if (ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &gp) != 0 || !(gp.possible_crtcs & crtcBit) ||
+                    (gp.crtc_id != 0 && gp.crtc_id != crtcId))
+                    continue;
+                uint64_t type = 0;
+                if (findProp(id, DRM_MODE_OBJECT_PLANE, "type", &type) != 0 && type == 1 /* primary */) {
+                    planeId = id;
+                    break;
+                }
+            }
+        }
+    }
 
     struct drm_mode_create_blob blob = {};
     blob.data = (uint64_t)(uintptr_t)&mode;
@@ -457,7 +506,16 @@ static int drmAtomicModesetFallback(int fd, uint32_t crtcId, uint32_t connId,
     atomic.props_ptr = (uint64_t)(uintptr_t)aprops;
     atomic.prop_values_ptr = (uint64_t)(uintptr_t)values;
 
-    return ioctl(fd, DRM_IOCTL_MODE_ATOMIC, &atomic);
+    const int rc = ioctl(fd, DRM_IOCTL_MODE_ATOMIC, &atomic);
+    const int err = errno;
+    // The CRTC holds its own reference to the mode: this process's goes now, not with the fd.
+    if (blob.blob_id != 0) {
+        struct drm_mode_destroy_blob gone = {};
+        gone.blob_id = blob.blob_id;
+        ioctl(fd, DRM_IOCTL_MODE_DESTROYPROPBLOB, &gone);
+    }
+    errno = err;   // the callers report it
+    return rc;
 }
 
 // Whether a connector is DisplayPort or HDMI, and the encoder driving it. Asks for one mode so the
@@ -954,10 +1012,16 @@ bool drmOnPlatformOutput() {
 void drmRescanDisplays() {
     if (sDrmFd < 0) return;
     if (sDrmRescanDeadlineNs == 0) return;
-    if (systemTime(SYSTEM_TIME_MONOTONIC) > sDrmRescanDeadlineNs) {
+    const int64_t nowNs = systemTime(SYSTEM_TIME_MONOTONIC);
+    if (nowNs > sDrmRescanDeadlineNs) {
         sDrmRescanDeadlineNs = 0; // disable further scans
         return;
     }
+    // Ten times a second, not every frame: a panel that lists a mode but refuses it costs two
+    // buffers and two modeset attempts a try.
+    static int64_t sNextTryNs = 0;
+    if (nowNs < sNextTryNs) return;
+    sNextTryNs = nowNs + 100000000LL;
 
     struct drm_mode_card_res res = {};
     if (ioctl(sDrmFd, DRM_IOCTL_MODE_GETRESOURCES, &res) != 0 || res.count_crtcs == 0) {
@@ -1106,6 +1170,12 @@ void drmEarlySplash(int existingFd) {
         uint32_t connId = (c < numConns) ? connectors[c] : 0;
         if (drmTryAddDisplay(fd, crtcs[c], connId, "splash")) addedCount++;
     }
+    // Nothing on the first two: a card with more (RK3588) may have its panel on a later one. Only
+    // where a platform names the output; the firmware goes on through SurfaceFlinger instead.
+    for (uint32_t c = 2; sDrmPlatformOutput && addedCount == 0 && c < numCrtcs; c++) {
+        attempted++;
+        if (drmTryAddDisplay(fd, crtcs[c], c < numConns ? connectors[c] : 0, "splash")) addedCount++;
+    }
     sDrmActive = !sDrmDisplays.empty();
     if (!sDrmActive && sDrmFd >= 0) {
         // No displays added - release DRM master so HWC can use it.
@@ -1137,8 +1207,9 @@ void drmEarlySplash(int existingFd) {
         char primaryProp[PROPERTY_VALUE_MAX] = {};
         property_get("persist.gammaos.nano.primary_display", primaryProp, "0");
         int wantIdx = atoi(primaryProp);
-        // The platform names the main panel by its video port (DUAL-PANEL): the display on that CRTC.
-        if (sDrmPanelMainPortHook && sDrmOutputConnector == 0) {
+        // The platform names the main panel by its video port (DUAL-PANEL): the display on that CRTC,
+        // also when the panels are lit in place of an output that could not be.
+        if (sDrmPanelMainPortHook && !outputLit) {
             const int port = sDrmPanelMainPortHook();
             wantIdx = 0;
             for (size_t i = 0; port >= 0 && i < sDrmDisplays.size(); i++)
@@ -1187,6 +1258,30 @@ void drmEarlySplash(int existingFd) {
 // ---------------------------------------------------------------------------
 // AHB zero-copy setup
 // ---------------------------------------------------------------------------
+
+// Takes a target's DRM framebuffer and imported GEM handle away; it is then shown by copying.
+static void drmDropScanoutFb(AhbRenderTarget& t) {
+    if (t.drmFbId != 0 && sDrmFd >= 0) ioctl(sDrmFd, DRM_IOCTL_MODE_RMFB, &t.drmFbId);
+    t.drmFbId = 0;
+    if (t.drmGemHandle != 0 && sDrmFd >= 0) {
+        struct drm_gem_close gc = {};
+        gc.handle = t.drmGemHandle;
+        ioctl(sDrmFd, DRM_IOCTL_GEM_CLOSE, &gc);
+    }
+    t.drmGemHandle = 0;
+}
+
+// Frees everything one render target holds and clears it.
+static void drmReleaseTarget(EGLDisplay eglDpy, AhbRenderTarget& t) {
+    if (t.scanFbo) t.glFbo = t.scanFbo;   // glFbo was the shared scratch, freed by its owner
+    if (t.glFbo) glDeleteFramebuffers(1, &t.glFbo);
+    if (t.glTexture) glDeleteTextures(1, &t.glTexture);
+    if (t.eglImage != EGL_NO_IMAGE_KHR && eglDpy != EGL_NO_DISPLAY && sEglDestroyImageKHR)
+        sEglDestroyImageKHR(eglDpy, t.eglImage);
+    drmDropScanoutFb(t);
+    if (t.ahb) AHardwareBuffer_release(t.ahb);
+    t = {};
+}
 
 // Set up fast GPU->DRM rendering via AHardwareBuffer.
 // GPU renders into an AHB-backed FBO, then we lock the AHB for CPU read
@@ -1299,21 +1394,7 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
             // in the pre-AHB path (readback via glReadPixels) because
             // the ring has to be "all or nothing" -- a partially-allocated
             // ring would corrupt any attempt to advance renderIdx.
-            for (int j = 0; j < i; j++) {
-                if (sAhbRingPrimary[j].glFbo) {
-                    glDeleteFramebuffers(1, &sAhbRingPrimary[j].glFbo);
-                }
-                if (sAhbRingPrimary[j].glTexture) {
-                    glDeleteTextures(1, &sAhbRingPrimary[j].glTexture);
-                }
-                if (sAhbRingPrimary[j].eglImage != EGL_NO_IMAGE_KHR) {
-                    sEglDestroyImageKHR(eglDpy, sAhbRingPrimary[j].eglImage);
-                }
-                if (sAhbRingPrimary[j].ahb) {
-                    AHardwareBuffer_release(sAhbRingPrimary[j].ahb);
-                }
-                sAhbRingPrimary[j] = {};
-            }
+            for (int j = 0; j < i; j++) drmReleaseTarget(eglDpy, sAhbRingPrimary[j]);
             return;
         }
     }
@@ -1344,25 +1425,24 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
                     // the primary AHB (same as single-display fallback).
                     ALOGW("NanoMenu DRM: secondary AHB slot %d alloc failed, "
                           "rolling back to mirror", i);
-                    for (int j = 0; j < i; j++) {
-                        if (sAhbRingSecondary[j].glFbo) {
-                            glDeleteFramebuffers(1, &sAhbRingSecondary[j].glFbo);
-                        }
-                        if (sAhbRingSecondary[j].glTexture) {
-                            glDeleteTextures(1, &sAhbRingSecondary[j].glTexture);
-                        }
-                        if (sAhbRingSecondary[j].eglImage != EGL_NO_IMAGE_KHR) {
-                            sEglDestroyImageKHR(eglDpy, sAhbRingSecondary[j].eglImage);
-                        }
-                        if (sAhbRingSecondary[j].ahb) {
-                            AHardwareBuffer_release(sAhbRingSecondary[j].ahb);
-                        }
-                        sAhbRingSecondary[j] = {};
-                    }
+                    for (int j = 0; j < i; j++) drmReleaseTarget(eglDpy, sAhbRingSecondary[j]);
                     break;
                 }
             }
         }
+    }
+
+    // Direct scanout needs the Y-flip below and the copy path must not have it, so it is all or
+    // nothing: with one target the card refused, every frame is copied. (Linux's back end gives
+    // every target a framebuffer or fails.)
+    bool allScanout = true;
+    for (int i = 0; i < AHB_RING_DEPTH; i++) {
+        if (sAhbRingPrimary[i].drmFbId == 0 || (sAhbRingSecondary[i].ahb && sAhbRingSecondary[i].drmFbId == 0))
+            allScanout = false;
+    }
+    for (int i = 0; i < AHB_RING_DEPTH && !allScanout; i++) {
+        drmDropScanoutFb(sAhbRingPrimary[i]);
+        drmDropScanoutFb(sAhbRingSecondary[i]);
     }
 
     // GammaOS: DRM PRIME path requires Y-flip in the vertex shader.
@@ -1650,9 +1730,39 @@ static int drmCrtcIndex(int fd, uint32_t crtcId) {
     res2.count_crtcs = res.count_crtcs < 16 ? res.count_crtcs : 16;
     res2.crtc_id_ptr = (uint64_t)(uintptr_t)crtcs;
     if (ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res2) != 0) return -1;
-    for (uint32_t i = 0; i < res2.count_crtcs; i++)
+    for (uint32_t i = 0; i < 16 && i < res2.count_crtcs; i++)
         if (crtcs[i] == crtcId) return (int)i;
     return -1;
+}
+
+void drmWaitPrimaryVblank() {
+    if (sDrmFd < 0 || sDrmPrimaryIdx < 0 || (size_t)sDrmPrimaryIdx >= sDrmDisplays.size()) return;
+    // The kernel counts CRTCs, not Nano's displays: on the RK3566 handhelds the only panel is on the
+    // second CRTC, and a wait on the first (HDMI, off) returns at once with an error.
+    static uint32_t sCrtc = 0;
+    static int sPipe = -1;
+    const uint32_t crtc = sDrmDisplays[sDrmPrimaryIdx].crtcId;
+    if (crtc != sCrtc || sPipe < 0) {
+        sPipe = drmCrtcIndex(sDrmFd, crtc);
+        sCrtc = crtc;
+    }
+    if (sPipe < 0) { drmPaceWithoutVsync(); return; }
+    const int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL;
+    union drm_wait_vblank vbl = {};
+    vbl.request.type = (drm_vblank_seq_type)(
+            _DRM_VBLANK_RELATIVE | (((uint32_t)sPipe << _DRM_VBLANK_HIGH_CRTC_SHIFT) & _DRM_VBLANK_HIGH_CRTC_MASK));
+    vbl.request.sequence = 1;
+    const int rc = ioctl(sDrmFd, DRM_IOCTL_WAIT_VBLANK, &vbl);
+    const int err = rc != 0 ? errno : 0;
+    const int64_t took = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL - t0;
+    if (took > 100000 || err == EOPNOTSUPP || err == ENOTTY) {
+        sDrmVblankBroken = true;
+        ALOGW("NanoMenu: DRM_IOCTL_WAIT_VBLANK on CRTC %d took %lld us (errno %d) -- "
+              "switching to page-flip-event pacing", sPipe, (long long)took, err);
+    } else if (err != 0 && err != EINTR) {
+        // The display is off for now (EINVAL): keep the loop at 60 a second until it is back.
+        drmPaceWithoutVsync();
+    }
 }
 
 void drmFlipRingSlot(int idx, bool skipNonPrimary) {
@@ -1804,9 +1914,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
                                             fenceUsed ? primaryFenceFd : -1,
                                             nullptr, &primaryPtr);
         if (lockErr != 0 || !primaryPtr) {
-            if (fenceUsed && primaryFenceFd >= 0) {
-                close(primaryFenceFd); // ownership not transferred on failure
-            }
+            // The fence fd is closed already: the lock owns it, on failure too.
             if (verbose) ALOGW("NanoMenu DRM: primary AHB lock failed %d (slot=%d)",
                                lockErr, idx);
             return;
@@ -1971,6 +2079,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
                 (sDrmVblankBroken || sDrmDisplays.size() > 1) &&
                 (sVsyncEnabled != 0);
         flip.flags = wantEvent ? DRM_MODE_PAGE_FLIP_EVENT : 0;
+        if (wantEvent) flip.user_data = sFlipTag;
         // Pre-check: if this CRTC still has a pending flip from a prior
         // iteration, don't submit another one. The kernel would EBUSY us
         // anyway, and submitting too early is what caused the tearing
@@ -2055,7 +2164,17 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
             crtc.count_connectors = 1;
             crtc.mode = d.mode;
             crtc.mode_valid = 1;
-            ioctl(sDrmFd, DRM_IOCTL_MODE_SETCRTC, &crtc);
+            if (ioctl(sDrmFd, DRM_IOCTL_MODE_SETCRTC, &crtc) != 0) {
+                // Neither the flip nor the mode set was taken: the screen stays as it was, or black.
+                const int err = errno;
+                static int64_t sRefusedLogMs = 0;
+                const int64_t atMs = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
+                if (atMs - sRefusedLogMs >= 1000) {
+                    sRefusedLogMs = atMs;
+                    ALOGW("NanoMenu DRM: display=%zu fb %u refused by the flip and by SETCRTC: %s",
+                          i, targetFbId, strerror(err));
+                }
+            }
         }
         // Track activeBuffer only when we used a dumb buffer; PRIME path
         // doesn't have alternating buffers (the AHB IS the framebuffer).
@@ -2122,8 +2241,7 @@ void drmFlipAll() {
 //
 // Uses poll() with a 100 ms timeout per event so a dropped/missing event
 // (driver bug) doesn't wedge the render thread forever. If an event is
-// lost we log once and bail; sPendingFlipEvents will drift and the next
-// iteration's EBUSY drops will naturally re-sync.
+// lost we log once and give the pending flips up (drmGiveUpPendingFlips).
 bool drmAnyCrtcPending() {
     for (int i = 0; i < sCrtcTrackCount; i++) {
         if (sCrtcPending[i] > 0) return true;
@@ -2156,8 +2274,7 @@ void drmDrainPageFlipEvents() {
         if (pr < 0) {
             if (errno == EINTR) continue;
             // fd broken -- abandon the drain so we don't spin
-            sPendingFlipEvents = 0;
-            for (int i = 0; i < sCrtcTrackCount; i++) sCrtcPending[i] = 0;
+            drmGiveUpPendingFlips();
             return;
         }
         if (pr == 0) {
@@ -2171,15 +2288,13 @@ void drmDrainPageFlipEvents() {
                       sPendingFlipEvents);
             }
             // Reset so we don't accumulate stale debt.
-            sPendingFlipEvents = 0;
-            for (int i = 0; i < sCrtcTrackCount; i++) sCrtcPending[i] = 0;
+            drmGiveUpPendingFlips();
             return;
         }
         ssize_t n = read(sDrmFd, buf, sizeof(buf));
         if (n <= 0) {
             if (n < 0 && errno == EINTR) continue;
-            sPendingFlipEvents = 0;
-            for (int i = 0; i < sCrtcTrackCount; i++) sCrtcPending[i] = 0;
+            drmGiveUpPendingFlips();
             return;
         }
         // Walk the event records. Each one starts with a drm_event header
@@ -2191,7 +2306,7 @@ void drmDrainPageFlipEvents() {
             struct drm_event* ev = (struct drm_event*)p;
             if (ev->length == 0 || p + ev->length > end) break;
             if (ev->type == DRM_EVENT_FLIP_COMPLETE &&
-                sPendingFlipEvents > 0) {
+                sPendingFlipEvents > 0 && !drmFlipEventGivenUp(ev)) {
                 sPendingFlipEvents--;
                 // Decrement per-CRTC pending count for this specific
                 // CRTC so the next iteration's submit for the same CRTC
@@ -2399,32 +2514,9 @@ void drmStop() {
     // slot 0 so they tear down with the ring. The EGLDisplay is retrieved
     // once and reused for every slot's eglDestroyImageKHR.
     EGLDisplay eglDpy = eglGetCurrentDisplay();
-    auto releaseSlot = [&](AhbRenderTarget& t) {
-        if (t.scanFbo) { t.glFbo = t.scanFbo; t.scanFbo = 0; }   // the shared scratch was freed above
-        if (t.glFbo) { glDeleteFramebuffers(1, &t.glFbo); t.glFbo = 0; }
-        if (t.glTexture) { glDeleteTextures(1, &t.glTexture); t.glTexture = 0; }
-        if (t.eglImage != EGL_NO_IMAGE_KHR && eglDpy != EGL_NO_DISPLAY &&
-            sEglDestroyImageKHR) {
-            sEglDestroyImageKHR(eglDpy, t.eglImage);
-        }
-        t.eglImage = EGL_NO_IMAGE_KHR;
-        // Release DRM PRIME fb + GEM handle if we imported one.
-        if (t.drmFbId != 0 && sDrmFd >= 0) {
-            ioctl(sDrmFd, DRM_IOCTL_MODE_RMFB, &t.drmFbId);
-            t.drmFbId = 0;
-        }
-        if (t.drmGemHandle != 0 && sDrmFd >= 0) {
-            struct drm_gem_close gc = {};
-            gc.handle = t.drmGemHandle;
-            ioctl(sDrmFd, DRM_IOCTL_GEM_CLOSE, &gc);
-            t.drmGemHandle = 0;
-        }
-        if (t.ahb) { AHardwareBuffer_release(t.ahb); t.ahb = nullptr; }
-        t.w = 0; t.h = 0;
-    };
     for (int i = 0; i < AHB_RING_DEPTH; i++) {
-        releaseSlot(sAhbRingPrimary[i]);
-        releaseSlot(sAhbRingSecondary[i]);
+        drmReleaseTarget(eglDpy, sAhbRingPrimary[i]);
+        drmReleaseTarget(eglDpy, sAhbRingSecondary[i]);
         // Release any lingering EGL fence for this slot. These normally
         // get destroyed when drmFlipRingSlot consumes them, but a
         // pending fence can outlive the loop if QR was interrupted
@@ -2598,8 +2690,7 @@ void drmResumeRecommit() {
         char buf[4096];
         if (read(sDrmFd, buf, sizeof(buf)) <= 0) break;
     }
-    sPendingFlipEvents = 0;
-    for (int i = 0; i < sCrtcTrackCount; i++) sCrtcPending[i] = 0;
+    drmGiveUpPendingFlips();
     sRingRenderIdx = 0;
     sRingPresentIdx = 0;
     sRingPrimedCount = 0;

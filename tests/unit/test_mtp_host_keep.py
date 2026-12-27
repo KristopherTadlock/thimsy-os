@@ -8,8 +8,9 @@ longer.
 
 Runs MtpHostKeepCheck on the host, compiled from the files the Thimsy patch creates;
 runs the code the patch adds to UsbDeviceManager's UsbHandler against small stand-ins for Context
-and the rest (bind and unbind order, a failed bind, a binding that died, a user switch); and checks
-where the hook sits, the bind flags, and that no wakelock comes with it.
+and the rest (bind and unbind order, a failed or refused bind, MtpService's process ending, a binding
+that died, a user switch); and checks where the hook sits, the bind flags, and that no wakelock
+comes with it.
 """
 import os
 import re
@@ -139,6 +140,7 @@ public final class MtpHostHarness {
         ServiceConnection lastConn;
         Handler lastHandler;
         boolean answer = true;
+        boolean refuse;
 
         @Override
         public boolean bindServiceAsUser(Intent service, ServiceConnection conn, int flags,
@@ -147,6 +149,9 @@ public final class MtpHostHarness {
                     + Integer.toHexString(flags) + " user=" + user.getIdentifier());
             lastConn = conn;
             lastHandler = handler;
+            if (refuse) {
+                throw new SecurityException("Not allowed to bind to service");
+            }
             if (answer) {
                 live.add(conn);
             }
@@ -267,6 +272,22 @@ public final class MtpHostHarness {
         take(c);
         logs();
 
+        // Photo Transfer alone, from the plug-in on.
+        h.update(true, true, ptp);
+        check("PTP only", bind0, take(c));
+        // MtpService's process ends (a crash, or memory running out while the Cube sleeps) and Android
+        // starts it again for the binding: that is kept, or the new process would be frozen later on.
+        c.lastConn.onServiceConnected(null, null);
+        c.lastConn.onServiceDisconnected(null);
+        c.lastConn.onServiceConnected(null, null);
+        c.lastConn.onNullBinding(null);
+        h.update(true, true, ptp);
+        check("process ended and came back", "", take(c));
+        check("still bound after it", 1, c.live.size());
+        h.update(false, false, ptp);
+        check("unplugged after it", "unbind last", take(c));
+        logs();
+
         // The binding died (package replaced): dropped, and bound again while MTP is up.
         h.update(true, true, mtp);
         ServiceConnection first = c.lastConn;
@@ -306,6 +327,24 @@ public final class MtpHostHarness {
         h.update(true, true, mtp);
         check("works again", bind0, take(c));
         check("bound", 1, c.live.size());
+        h.update(false, false, mtp);
+        take(c);
+        logs();
+
+        // Android refuses the bind with an exception, which would restart the system if it got out:
+        // treated as a failed bind.
+        c.refuse = true;
+        h.update(true, true, mtp);
+        check("refused bind", bind0 + "; unbind last", take(c));
+        check("refused log", "W MTP host bind refused; "
+                + "W MTP host bind failed (com.android.mtp/.MtpService, user 0)", logs());
+        h.update(true, true, mtp);
+        check("no retry after a refusal", "", take(c));
+        c.refuse = false;
+        h.update(false, false, mtp);
+        h.update(true, true, mtp);
+        check("bound after a refusal", bind0, take(c));
+        check("one binding", 1, c.live.size());
 
         if (sFailures > 0) {
             System.out.println("MtpHostHarness: " + sFailures + " failed");

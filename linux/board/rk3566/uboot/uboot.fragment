@@ -43,6 +43,10 @@ CONFIG_FIT=y
 CONFIG_ZSTD=y
 # CONFIG_ZSTD_LIB_MINIFY is not set
 
+# The most a kernel may unpack to for bootm: FlipBase's 64 MiB (U-Boot's own default for arm64 is
+# 128), and what tools/fit.py checks each kernel against (FAMILIES, "bootm_len").
+CONFIG_SYS_BOOTM_LEN=0x4000000
+
 # Charging while off (boot.cmd; gpl/board/rk3566/uboot/patches/0900): mainline's
 # rgxx3 defconfig sets this, and the PMIC then switches the device off at once
 # on a charger's power-on, so no charge screen could show.

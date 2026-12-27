@@ -1,0 +1,4 @@
+{"path":"<workspace>/logs/<time>-build-testdev-heavy.log","type":"log_file"}
+{"stage":"plan","title":"Checking the plan","type":"stage"}
+{"code":"newer_package","hint":"Thimsy was released again after you downloaded it. Download the newer package (5.00 MB), or use the one you already have.","message":"the server has a newer Thimsy-test-testdev-heavy.tar (5.00 MB) than the one downloaded earlier; build with --package newest or --package cached","type":"error"}
+{"ok":false,"type":"result"}

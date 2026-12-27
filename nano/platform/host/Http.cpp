@@ -121,6 +121,7 @@ Response get(const Request& req, std::string* body, int64_t maxBytes, const Canc
     Response r;
     if (prepare(req, &q, &r)) {
         r = nanolinux::httpcurl::get(q, transport(), body, maxBytes, cancel);
+        if (r.finalUrl == q.url) r.finalUrl = req.url;   // no redirect: the caller's name for it
     } else if (body) {
         body->clear();
     }

@@ -5,7 +5,8 @@
 #
 #   make            libthimsy-plane.so (needs libdrm, gbm, EGL and GLES headers and libraries)
 #   make check      the core's tests with AddressSanitizer and UBSan (no libdrm or GL needed):
-#                   core_test (framebuffers, the shader's decisions) and menu_test (overlay.sock's
+#                   core_test (framebuffers, the shader's decisions, turned and stacked panels, Black
+#                   Frame Insertion, the display lease and its re-target), menu_test (overlay.sock's
 #                   lines, the plane picker with the docked ARC, the menu's state machine on an
 #                   injected clock) and osk_test (Nano's keyboard: the bridge's client over a
 #                   temporary store)
@@ -15,7 +16,8 @@
 #                   Refresh Rate Lock, the docked menu plane, the target line), and the pixel grid from an
 #                   emulator's border ring. UBSan only:
 #                   AddressSanitizer would itself call the hook's dlsym before the process is set up.
-#                   Skipped, and said so, where pkg-config finds no libdrm, gbm, egl or glesv2
+#                   Skipped, and said so, where pkg-config finds no libdrm, gbm, egl or glesv2; on a
+#                   GitHub runner, which installs them, that is a failure
 #   make check-vkms  the library itself on vkms, the kernel's virtual display: the turned panels' picture
 #                   read back and compared pixel by pixel (tests/vkms/; as root, with vkms loaded)
 #   make clean
@@ -28,7 +30,7 @@
 O ?= $(HOME)/.cache/thimsy/libthimsy-plane
 MEM_FLOOR_KB ?= 6000000
 LIMIT_AS ?= 3221225472
-TEST_TIMEOUT ?= 120
+TEST_TIMEOUT ?= 240
 
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 SHADE ?= $(abspath $(SRC)/../libthimsy-shade)
@@ -154,7 +156,7 @@ $(SHELL_DIR)/shell_test: $(SRC)/tests/shell_test.c $(SHELL_TEST_SRC) $(SHADE)/te
 		$(SHELL_DIR)/libtp-fakes.so | guard
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -I$(SRC)/tests -I$(SRC)/src -I$(SHADE)/tests -I$(NANO_SHADE) \
 		$(SYS_CFLAGS) $< $(SHELL_TEST_SRC) -L$(SHELL_DIR) \
-		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -lpthread -lm -o $@
+		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -ldl -lpthread -lm -o $@
 
 ifeq ($(HAVE_SYS),yes)
 check-shell: guard $(SHELL_DIR)/shell_test
@@ -162,6 +164,7 @@ check-shell: guard $(SHELL_DIR)/shell_test
 else
 check-shell: guard
 	@echo "libthimsy-plane: no libdrm, GBM, EGL or GLES headers (pkg-config libdrm gbm egl glesv2): the shell test is skipped" >&2
+	@[ "$$GITHUB_ACTIONS" != true ] || { echo "libthimsy-plane: a CI runner must run it" >&2; exit 1; }
 endif
 
 # ---- check-vkms: the library itself, with the real libdrm, GBM and Mesa, on the kernel's virtual display

@@ -70,8 +70,8 @@ void glt_probe_init(glt_probe* p) {
     snprintf(p->result, sizeof(p->result), "probing...");
 }
 
-glt_probe_verdict glt_probe_draw(glt_probe* p, double ms, int written, int total, unsigned reset, char* log,
-                                 size_t log_len) {
+glt_probe_verdict glt_probe_draw(glt_probe* p, double ms, int written, int total, unsigned reset, unsigned error,
+                                 char* log, size_t log_len) {
     int n = p->n;
     double expected = p->ms_per_step > 0 ? p->ms_per_step * n : -1;
     int quick = expected > 50 && ms < expected * GLT_PROBE_CUT_RATIO;
@@ -81,6 +81,13 @@ glt_probe_verdict glt_probe_draw(glt_probe* p, double ms, int written, int total
              written, total, reset,
              quick && written == total && !reset ? "; quicker than predicted but complete (the GPU clock may have risen)"
                                                  : "");
+    if (written < total && error && !reset) {
+        p->done = 1;
+        snprintf(p->result, sizeof(p->result),
+                 "no answer: the draw of N=%d ended in GL error 0x%x after %.0f ms, with %d of %d pixels read back", n,
+                 error, ms, written, total);
+        return GLT_PROBE_NO_ANSWER;
+    }
     if (written < total || reset) {
         char rs[32] = "", pr[32];
         if (reset) snprintf(rs, sizeof(rs), ", reset status 0x%x", reset);

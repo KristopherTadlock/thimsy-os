@@ -18,15 +18,17 @@
 // Nano makes (compat/src/ndk_media_ffmpeg.cpp, compat/src/imagereader_linux.cpp) and the Linux
 // NanoAc3 (media/NanoAc3Ffmpeg.cpp), on small fixtures this test writes with the host FFmpeg's
 // encoders into a scratch folder: H.264 in MP4, AAC in M4A, FLAC, MP3, Opus in Ogg, and AC-3 (stereo
-// and 5.1). A case whose encoder or muxer the host FFmpeg lacks is skipped. Hardware decoding is
-// off (persist.thimsy.video.hwdec=off): hwdecode_test covers the policy, a device the rest.
+// and 5.1). A case whose encoder or muxer the host FFmpeg lacks is skipped, or fails with
+// THIMSY_NEED_FFMPEG=1 (as on GitHub; HE-AAC's stays a skip). Hardware decoding is off
+// (persist.thimsy.video.hwdec=off): hwdecode_test covers the policy, a device the rest.
 //
-// Built by mk.d/media.mk only when pkg-config finds FFmpeg 7 or later (libavcodec 61) on the host,
-// with NANO_MEDIA_FFMPEG defined. Written, not compiled yet (decision OA-36).
+// Built by mk.d/media.mk only when pkg-config finds FFmpeg 6.1 or later (libavcodec 60.31) on the
+// host, with NANO_MEDIA_FFMPEG defined.
 
 #include <fcntl.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -41,6 +43,7 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/frame.h>
+#include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
 }
 
@@ -57,6 +60,7 @@ extern "C" {
 #include "media/Ac3Frame.h"
 #include "media/HwDecode.h"
 #include "media/MediaCsd.h"
+#include "media/MediaSink.h"
 
 namespace {
 
@@ -75,6 +79,8 @@ bool encodeAndWrite(AVCodecContext* enc, AVFormatContext* oc, AVStream* st, AVFr
             ok = false;
             break;
         }
+        // One frame. An MP4's edit list ends before a last sample without a length: the demuxer drops it.
+        if (enc->codec_type == AVMEDIA_TYPE_VIDEO && pkt->duration <= 0) pkt->duration = 1;
         av_packet_rescale_ts(pkt, enc->time_base, st->time_base);
         pkt->stream_index = st->index;
         if (av_interleaved_write_frame(oc, pkt) < 0) ok = false;
@@ -96,7 +102,8 @@ struct Muxer {
         }
     }
 
-    // The output file and one stream encoded with the first of the encoders this FFmpeg has.
+    // The output file and one stream encoded with the first of the encoders this FFmpeg has. Without an
+    // encoder or a muxer, `oc` stays null.
     bool open(const std::string& path, const std::vector<const char*>& encoders, const char* title) {
         const AVCodec* codec = nullptr;
         for (const char* e : encoders) {
@@ -139,11 +146,19 @@ enum AVSampleFormat sampleFormatFor(const char* name) {
     return AV_SAMPLE_FMT_FLTP;   // aac, ac3, libmp3lame, opus
 }
 
-// One second of a 440 Hz tone, written with the first encoder available (in profile when one is
-// given); false when there is none.
-bool writeTone(const std::string& path, const std::vector<const char*>& encoders, int rate, int channels,
-               const char* title = nullptr, int profile = AV_PROFILE_UNKNOWN) {
-    Muxer m;
+// What writeTone and writeVideo return. A missing encoder or muxer is a reason to skip
+// (compat_test::cannotEncode); any other failure fails the test.
+bool made(const Muxer& m, bool ok, const std::string& path) {
+    if (!m.oc) {
+        compat_test::cannotEncode(path);
+        return false;
+    }
+    if (!ok) ADD_FAILURE() << "cannot make " << path;
+    return ok;
+}
+
+bool encodeTone(Muxer& m, const std::string& path, const std::vector<const char*>& encoders, int rate, int channels,
+                const char* title, int profile) {
     if (!m.open(path, encoders, title)) return false;
     if (profile != AV_PROFILE_UNKNOWN) m.enc->profile = profile;
     m.enc->sample_fmt = sampleFormatFor(m.enc->codec->name);
@@ -185,9 +200,16 @@ bool writeTone(const std::string& path, const std::vector<const char*>& encoders
     return ok && m.finish();
 }
 
-// frames frames of a moving 64x48 gradient in H.264 (MP4), key frames every 5.
-bool writeVideo(const std::string& path, int frames) {
+// One second of a 440 Hz tone, written with the first encoder available (in profile when one is
+// given); false when there is none.
+bool writeTone(const std::string& path, const std::vector<const char*>& encoders, int rate, int channels,
+               const char* title = nullptr, int profile = AV_PROFILE_UNKNOWN) {
     Muxer m;
+    const bool ok = encodeTone(m, path, encoders, rate, channels, title, profile);
+    return made(m, ok, path);
+}
+
+bool encodeVideo(Muxer& m, const std::string& path, int frames) {
     if (!m.open(path, {"libx264", "libopenh264"}, nullptr)) return false;
     m.enc->width = 64;
     m.enc->height = 48;
@@ -196,6 +218,8 @@ bool writeVideo(const std::string& path, int frames) {
     m.enc->framerate = AVRational{25, 1};
     m.enc->gop_size = 5;
     m.enc->max_b_frames = 0;
+    // libx264: key frames at every fifth only, none at a scene change (libopenh264 has no such option).
+    av_opt_set(m.enc->priv_data, "x264-params", "scenecut=0", 0);
     if (!m.start()) return false;
     AVFrame* f = av_frame_alloc();
     f->format = AV_PIX_FMT_YUV420P;
@@ -217,6 +241,14 @@ bool writeVideo(const std::string& path, int frames) {
     }
     av_frame_free(&f);
     return ok && m.finish();
+}
+
+// frames frames of a moving 64x48 gradient in H.264 (MP4), a key frame at every fifth; false when
+// there is no encoder.
+bool writeVideo(const std::string& path, int frames) {
+    Muxer m;
+    const bool ok = encodeVideo(m, path, frames);
+    return made(m, ok, path);
 }
 
 std::vector<uint8_t> readAll(const std::string& path) {
@@ -398,7 +430,8 @@ TEST_F(MediaTest, AacInAdts) {
 TEST_F(MediaTest, HeAacInAdts) {
     // HE-AAC in ADTS: the config names the 22.05 kHz core and leaves SBR implicit, so the decoder
     // gives 44.1 kHz (with the output rate taken as the core rate it would give 88.2 kHz).
-    // Needs libfdk_aac, which FFmpeg builds rarely have.
+    // Needs libfdk_aac, which FFmpeg builds rarely have (GitHub's has not), so this one may always skip.
+    if (!avcodec_find_encoder_by_name("libfdk_aac")) GTEST_SKIP();
     const std::string path = dir_ / "he.aac";
     if (!writeTone(path, {"libfdk_aac"}, 44100, 2, nullptr, AV_PROFILE_AAC_HE)) GTEST_SKIP();
     checkTone(path, "audio/mp4a-latm", 44100, 2);
@@ -478,6 +511,35 @@ TEST_F(MediaTest, NanoAc3DecodesWholeFrames) {
     EXPECT_FALSE(ac3.ready());
 }
 
+TEST_F(MediaTest, NanoAc3TakesATvStreamInPieces) {
+    // NanoTsDemux gives decode() what has arrived and keeps what it left for the next call. Frames cut
+    // anywhere sound as they do whole, in AC-3 and in E-AC-3 (DVB has both).
+    for (const char* name : {"ac3", "eac3"}) {
+        const std::string path = dir_ / (std::string("tv.") + name);
+        if (!writeTone(path, {name}, 48000, 6)) GTEST_SKIP();
+        const std::vector<uint8_t> data = readAll(path);
+        android::NanoAc3 whole, live;
+        ASSERT_TRUE(whole.init());
+        ASSERT_TRUE(live.init());
+        std::vector<int16_t> atOnce, inPieces;
+        int rate = 0;
+        EXPECT_EQ(whole.decode(data.data(), (int)data.size(), atOnce, rate), (int)data.size());
+        rate = 0;
+        std::vector<uint8_t> rest;
+        for (size_t at = 0; at < data.size(); at += 1000) {
+            const size_t end = std::min(at + 1000, data.size());
+            rest.insert(rest.end(), data.data() + at, data.data() + end);
+            const int used = live.decode(rest.data(), (int)rest.size(), inPieces, rate);
+            rest.erase(rest.begin(), rest.begin() + used);
+        }
+        EXPECT_TRUE(rest.empty()) << name;
+        EXPECT_EQ(rate, 48000) << name;
+        ASSERT_GE((double)inPieces.size() / 2, 48000 * kSeconds * 0.9) << name;
+        EXPECT_GT(*std::max_element(inPieces.begin(), inPieces.end()), 3000) << name;   // the tone, not silence
+        EXPECT_TRUE(inPieces == atOnce) << name;
+    }
+}
+
 TEST_F(MediaTest, NanoAc3KeepsEac3GroupsWhole) {
     // An E-AC-3 independent frame and the dependent substreams after it (7.1) are one group: a
     // buffer that cuts the group short decodes nothing and is left whole for the next call.
@@ -550,11 +612,9 @@ TEST_F(MediaTest, H264SamplesAreAnnexB) {
     EXPECT_EQ(buf[1], 0);
     EXPECT_TRUE(buf[2] == 1 || (buf[2] == 0 && buf[3] == 1));   // a start code, as Android's extractor gives
     EXPECT_EQ(AMediaExtractor_getSampleTime(ex), 0);
-    // A seek lands on a key frame at or before the target.
+    // A seek lands on the last key frame at or before the target: picture 5, at 200 ms.
     EXPECT_EQ(AMediaExtractor_seekTo(ex, 300000, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC), AMEDIA_OK);
-    const int64_t landed = AMediaExtractor_getSampleTime(ex);
-    EXPECT_GE(landed, 0);
-    EXPECT_LE(landed, 300000);
+    EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 200000, 1000);
     AMediaExtractor_delete(ex);
 }
 
@@ -711,4 +771,206 @@ TEST_F(MediaTest, UnknownTypesAndNames) {
     EXPECT_EQ(AMediaExtractor_getTrackCount(ex), 0u);
     EXPECT_EQ(AMediaExtractor_getSampleTime(ex), -1);
     AMediaExtractor_delete(ex);
+}
+
+namespace {
+
+// A tenth of a second of silence as a WAV file whose header says what it is told to.
+bool writeWav(const std::string& path, uint32_t formatTag, uint32_t rate, uint32_t channels) {
+    std::vector<uint8_t> v;
+    auto text = [&](const char* s) { v.insert(v.end(), s, s + 4); };
+    auto le = [&](uint32_t x, int count) {
+        for (int i = 0; i < count; i++) v.push_back((uint8_t)(x >> (8 * i)));
+    };
+    const uint32_t dataBytes = 4096;
+    text("RIFF");
+    le(36 + dataBytes, 4);
+    text("WAVE");
+    text("fmt ");
+    le(16, 4);
+    le(formatTag, 2);
+    le(channels, 2);
+    le(rate, 4);
+    le(rate * channels * 2, 4);
+    le(channels * 2, 2);
+    le(16, 2);
+    text("data");
+    le(dataBytes, 4);
+    v.resize(v.size() + dataBytes, 0);
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = fwrite(v.data(), 1, v.size(), f) == v.size();
+    return fclose(f) == 0 && ok;
+}
+
+size_t trackCount(const std::string& path) {
+    AMediaExtractor* ex = openExtractor(path);
+    if (!ex) return 0;
+    const size_t n = AMediaExtractor_getTrackCount(ex);
+    AMediaExtractor_delete(ex);
+    return n;
+}
+
+}  // namespace
+
+// NanoAudio plays a track with no decoder as plain samples, so audio Nano cannot decode is not
+// listed (Microsoft ADPCM here; DTS and ALAC on the device), and a damaged header is not either.
+TEST_F(MediaTest, AudioThatCannotPlayIsNoTrack) {
+    const std::string path = dir_ / "a.wav";
+    ASSERT_TRUE(writeWav(path, 1, 8000, 1));
+    EXPECT_EQ(trackCount(path), 1u);
+    ASSERT_TRUE(writeWav(path, 2, 8000, 1));
+    EXPECT_EQ(trackCount(path), 0u);
+    ASSERT_TRUE(writeWav(path, 1, 1000000000, 1));
+    EXPECT_EQ(trackCount(path), 0u);
+    ASSERT_TRUE(writeWav(path, 1, 48000, 200));
+    EXPECT_EQ(trackCount(path), 0u);
+}
+
+// A half-copied file: one without its index is refused, and one cut in the middle of a frame plays up
+// to the cut and ends. An empty one is refused.
+TEST_F(MediaTest, CutOffFilesEndOrAreRefused) {
+    const auto cut = [](const std::string& path, double part) {
+        struct stat st;
+        return stat(path.c_str(), &st) == 0 && truncate(path.c_str(), (off_t)((double)st.st_size * part)) == 0;
+    };
+    const std::string song = dir_ / "song.mp3";
+    if (!writeTone(song, {"libmp3lame"}, 44100, 2)) GTEST_SKIP();
+    ASSERT_TRUE(cut(song, 0.5));
+    std::string mime;
+    const Decoded d = decodeAudio(song, &mime);
+    EXPECT_EQ(mime, "audio/mpeg");
+    EXPECT_TRUE(d.eos);
+    EXPECT_GT(d.samples, 44100 * 3 / 10);
+    EXPECT_LT(d.samples, 44100 * 7 / 10);
+    ASSERT_TRUE(cut(song, 0));
+    EXPECT_TRUE(openExtractor(song) == nullptr);
+    // MP4 keeps its index at the end of the file.
+    const std::string clip = dir_ / "cut.mp4";
+    if (!writeVideo(clip, 50)) GTEST_SKIP();
+    ASSERT_TRUE(cut(clip, 0.3));
+    EXPECT_TRUE(openExtractor(clip) == nullptr);
+}
+
+// Closing a video stops the codec from another thread while the worker still fills the input buffer
+// it took: the buffer's memory lives until the codec is deleted (ASan tells).
+TEST_F(MediaTest, StopLeavesTheInputBuffersMemory) {
+    const std::string path = dir_ / "b.wav";
+    ASSERT_TRUE(writeWav(path, 1, 8000, 1));
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    std::string mime;
+    const int t = findTrack(ex, "audio/", &mime);
+    ASSERT_GE(t, 0);
+    AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, (size_t)t);
+    AMediaCodec* c = AMediaCodec_createDecoderByType(mime.c_str());
+    ASSERT_TRUE(c != nullptr);
+    ASSERT_EQ(AMediaCodec_configure(c, f, nullptr, nullptr, 0), AMEDIA_OK);
+    ASSERT_EQ(AMediaCodec_start(c), AMEDIA_OK);
+    const ssize_t ib = AMediaCodec_dequeueInputBuffer(c, 2000);
+    ASSERT_GE(ib, 0);
+    size_t cap = 0;
+    uint8_t* in = AMediaCodec_getInputBuffer(c, (size_t)ib, &cap);
+    ASSERT_TRUE(in != nullptr);
+    // A range that is not in the buffer is refused, however large the numbers.
+    EXPECT_NE(AMediaCodec_queueInputBuffer(c, (size_t)ib, 0, cap + 1, 0, 0), AMEDIA_OK);
+    EXPECT_NE(AMediaCodec_queueInputBuffer(c, (size_t)ib, 16, (size_t)-8, 0, 0), AMEDIA_OK);
+    EXPECT_EQ(AMediaCodec_stop(c), AMEDIA_OK);
+    memset(in, 1, cap);
+    EXPECT_NE(AMediaCodec_queueInputBuffer(c, (size_t)ib, 0, cap, 0, 0), AMEDIA_OK);   // stopped
+    AMediaCodec_delete(c);
+    AMediaFormat_delete(f);
+    AMediaExtractor_delete(ex);
+}
+
+// A camera's Motion JPEG is full range 4:2:2, which the copy path has no shader for: its conversion writes
+// limited range, and the frame must say so, or black is drawn as grey. Other pictures keep their range.
+TEST_F(MediaTest, AConvertedPictureSaysWhichRangeItHas) {
+    struct Case {
+        enum AVPixelFormat format;
+        enum AVColorRange range;
+        int white, converted;
+    };
+    const Case cases[] = {{AV_PIX_FMT_YUVJ422P, AVCOL_RANGE_JPEG, 255, 235},
+                          {AV_PIX_FMT_YUV422P, AVCOL_RANGE_MPEG, 235, 235}};
+    for (const Case& c : cases) {
+        AVFrame* in = av_frame_alloc();
+        ASSERT_TRUE(in != nullptr);
+        in->format = c.format;
+        in->width = 64;
+        in->height = 48;
+        in->color_range = c.range;
+        ASSERT_GE(av_frame_get_buffer(in, 0), 0);
+        memset(in->data[0], c.white, (size_t)in->linesize[0] * 48);
+        memset(in->data[1], 128, (size_t)in->linesize[1] * 48);
+        memset(in->data[2], 128, (size_t)in->linesize[2] * 48);
+        const enum AVPixelFormat i420 = AV_PIX_FMT_YUV420P;
+        nanolinux::media::SwsCache sws;
+        AVFrame* out = nanolinux::media::memoryFrame(in, &i420, 1, i420, &sws);
+        av_frame_free(&in);
+        ASSERT_TRUE(out != nullptr);
+        EXPECT_EQ(out->format, (int)AV_PIX_FMT_YUV420P);
+        EXPECT_NEAR((double)out->data[0][0], (double)c.converted, 1.0);
+        EXPECT_EQ((int)out->color_range, (int)AVCOL_RANGE_MPEG);
+        av_frame_free(&out);
+    }
+}
+
+// Black-and-white video (HEVC 4:0:0, a grey camera's Motion JPEG): swscale takes every grey picture as full
+// range, so a limited one came out paler, and a full one was still called full.
+TEST_F(MediaTest, AConvertedGreyPictureKeepsItsContrast) {
+    struct Case {
+        enum AVColorRange range;
+        int grey, converted;
+    };
+    const Case cases[] = {{AVCOL_RANGE_MPEG, 16, 16},
+                          {AVCOL_RANGE_MPEG, 235, 235},
+                          {AVCOL_RANGE_JPEG, 0, 16},
+                          {AVCOL_RANGE_JPEG, 255, 235}};
+    nanolinux::media::SwsCache sws;   // one for all: the range alone changes between them
+    for (const Case& c : cases) {
+        AVFrame* in = av_frame_alloc();
+        ASSERT_TRUE(in != nullptr);
+        in->format = AV_PIX_FMT_GRAY8;
+        in->width = 64;
+        in->height = 48;
+        in->color_range = c.range;
+        ASSERT_GE(av_frame_get_buffer(in, 0), 0);
+        memset(in->data[0], c.grey, (size_t)in->linesize[0] * 48);
+        const enum AVPixelFormat i420 = AV_PIX_FMT_YUV420P;
+        AVFrame* out = nanolinux::media::memoryFrame(in, &i420, 1, i420, &sws);
+        av_frame_free(&in);
+        ASSERT_TRUE(out != nullptr);
+        EXPECT_NEAR((double)out->data[0][0], (double)c.converted, 1.0);
+        EXPECT_NEAR((double)out->data[1][0], 128.0, 1.0);
+        EXPECT_EQ((int)out->color_range, (int)AVCOL_RANGE_MPEG);
+        av_frame_free(&out);
+    }
+}
+
+// A screen recording stored as RGB: its conversion writes limited range with BT.601's matrix, and the frame
+// must say both, or black is drawn as grey and a 720-line picture in BT.709's colours.
+TEST_F(MediaTest, AConvertedRgbPictureSaysItsRangeAndColours) {
+    AVFrame* in = av_frame_alloc();
+    ASSERT_TRUE(in != nullptr);
+    in->format = AV_PIX_FMT_GBRP;
+    in->width = 64;
+    in->height = 48;
+    in->color_range = AVCOL_RANGE_JPEG;
+    in->colorspace = AVCOL_SPC_RGB;
+    ASSERT_GE(av_frame_get_buffer(in, 0), 0);
+    memset(in->data[0], 0, (size_t)in->linesize[0] * 48);
+    memset(in->data[1], 0, (size_t)in->linesize[1] * 48);
+    memset(in->data[2], 255, (size_t)in->linesize[2] * 48);   // red
+    const enum AVPixelFormat i420 = AV_PIX_FMT_YUV420P;
+    nanolinux::media::SwsCache sws;
+    AVFrame* out = nanolinux::media::memoryFrame(in, &i420, 1, i420, &sws);
+    av_frame_free(&in);
+    ASSERT_TRUE(out != nullptr);
+    EXPECT_NEAR((double)out->data[0][0], 81.0, 1.0);   // BT.601's red; BT.709's is 63, 102, 240
+    EXPECT_NEAR((double)out->data[1][0], 90.0, 1.0);
+    EXPECT_NEAR((double)out->data[2][0], 240.0, 1.0);
+    EXPECT_EQ((int)out->color_range, (int)AVCOL_RANGE_MPEG);
+    EXPECT_EQ((int)out->colorspace, (int)AVCOL_SPC_SMPTE170M);
+    av_frame_free(&out);
 }

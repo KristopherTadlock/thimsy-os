@@ -17,3 +17,7 @@ THIMSY_PADD_SETTING(kMouseScrollSpeedKey)
 // Settings row writes it), but padd hears it change.
 THIMSY_PADD_KEY(kMouseActiveKey, "sys.gammaos.gamepad.mouse_active")
 THIMSY_PADD_WATCH(kMouseActiveKey)
+// What the player was last told of Mouse Mode: "on" or "off", written by padd as it changes, "" since padd
+// started. thimsy-session's Launch module shows Nano's banner for it, gammapad's toast. A key of its own, not
+// a session request: an unnumbered request replaces what waits there, which can be Nano's launch.
+THIMSY_PADD_KEY(kMouseSaidKey, "sys.thimsy.padd.mouse_mode")

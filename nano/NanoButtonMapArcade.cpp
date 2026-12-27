@@ -370,7 +370,7 @@ ArcadeLayout layoutFor(const ArcadeGame& game, const ArcadeHeader& header, const
         out.joy.push_back(e.empty() ? std::string("-") : e);
         if (e == "-" || e.empty()) continue;
         if (game.buttonsKnown && k > game.buttons) continue;
-        if (!out.button.count(e)) out.button[e] = k;
+        if (!out.button.emplace(e, k).second) out.more.emplace_back(e, k);
     }
     for (const std::string& e : game.extras) {
         const size_t eq = e.find('=');
@@ -529,11 +529,62 @@ int numberAfter(const std::string& s, const char* prefix) {
     return v;
 }
 
+// The text without its <!-- comments -->, which MAME's XML reader skips; one that never closes ends it.
+std::string withoutComments(const std::string& text) {
+    std::string out;
+    size_t pos = 0;
+    while (true) {
+        const size_t open = text.find("<!--", pos);
+        out.append(text, pos, open == std::string::npos ? std::string::npos : open - pos);
+        if (open == std::string::npos) return out;
+        const size_t close = text.find("-->", open + 4);
+        if (close == std::string::npos) return out;
+        pos = close + 3;
+    }
+}
+
+// The joystick buttons in a sequence that press it on their own, each once: of each "OR" alternative its
+// one input. An alternative of two inputs is pressed by both held together, so by neither alone; one
+// after "NOT" must be up and is no part of the press.
+std::vector<int> sequenceButtons(const std::string& seq) {
+    std::vector<int> out;
+    int inputs = 0, button = 0;   // this alternative's inputs so far, and the last one's button (0: another input)
+    bool isNot = false;           // the next input is a "NOT" one
+    auto endAlternative = [&]() {
+        if (inputs == 1 && button && std::find(out.begin(), out.end(), button) == out.end()) out.push_back(button);
+        inputs = button = 0;
+        isNot = false;
+    };
+    size_t i = 0;
+    while (i < seq.size()) {
+        while (i < seq.size() && isspace((unsigned char)seq[i])) i++;
+        size_t e = i;
+        while (e < seq.size() && !isspace((unsigned char)seq[e])) e++;
+        const std::string token = seq.substr(i, e - i);
+        i = e;
+        if (token.empty()) break;   // the spaces after the last one
+        if (token == "OR") {
+            endAlternative();
+        } else if (token == "NOT") {
+            isNot = true;
+        } else if (isNot) {
+            isNot = false;
+        } else {
+            inputs++;
+            button = numberAfter(token, "JOYCODE_1_BUTTON");
+        }
+    }
+    endAlternative();
+    return out;
+}
+
 }  // namespace
 
-bool parseMameCfg(const std::string& text, const std::string& system, MameCfgButtons* out) {
+bool parseMameCfg(const std::string& cfgText, const std::string& system, MameCfgButtons* out) {
     out->clear();
-    if (text.size() > kMaxMameCfg || system.empty() || text.find("<mameconfig") == std::string::npos) return false;
+    if (cfgText.size() > kMaxMameCfg || system.empty()) return false;
+    const std::string text = withoutComments(cfgText);
+    if (text.find("<mameconfig") == std::string::npos) return false;
     // The <system name="..."> element: its start tag, then its end.
     const std::string open = "<system name=\"" + system + "\"";
     size_t at = text.find(open);
@@ -573,17 +624,7 @@ bool parseMameCfg(const std::string& text, const std::string& system, MameCfgBut
             const size_t sclose = body.find("</newseq>", se);
             if (sclose == std::string::npos) return false;
             if (tagAttr(stag, "type") == "standard") {
-                const std::string seq = body.substr(se + 1, sclose - se - 1);
-                int j = 0;
-                size_t i = 0;
-                while (i < seq.size() && !j) {
-                    while (i < seq.size() && isspace((unsigned char)seq[i])) i++;
-                    size_t e = i;
-                    while (e < seq.size() && !isspace((unsigned char)seq[e])) e++;
-                    j = numberAfter(seq.substr(i, e - i), "JOYCODE_1_BUTTON");
-                    i = e;
-                }
-                got[k] = j;
+                got[k] = sequenceButtons(body.substr(se + 1, sclose - se - 1));
                 break;
             }
             s = sclose + 9;
@@ -594,23 +635,30 @@ bool parseMameCfg(const std::string& text, const std::string& system, MameCfgBut
 }
 
 bool applyMameCfg(const MameCfgButtons& cfg, ArcadeLayout* layout, int buttons) {
-    bool changed = false;
+    // Every game button with its RetroPad button, in the game buttons' order.
+    std::vector<std::pair<int, std::string>> was;
+    for (const auto& b : layout->button) was.emplace_back(b.second, b.first);
+    for (const auto& b : layout->more) was.emplace_back(b.second, b.first);
+    std::sort(was.begin(), was.end());
+    std::vector<std::pair<int, std::string>> now = was;
     for (const auto& kj : cfg) {
-        const int k = kj.first, j = kj.second;
-        if (buttons >= 0 && k > buttons) continue;   // not a button this game has (default.cfg is every game's)
-        std::string pad;
-        if (j >= 1 && (size_t)j <= layout->joy.size() && layout->joy[(size_t)j - 1] != "-") pad = layout->joy[(size_t)j - 1];
-        auto cur = std::find_if(layout->button.begin(), layout->button.end(),
-                                [&](const std::pair<const std::string, int>& b) { return b.second == k; });
-        if (cur != layout->button.end() && cur->first == pad) continue;   // as it was
-        // Only a button the game has (the layout already holds it, or MAME's default pad for it).
-        const bool known = cur != layout->button.end() || (k >= 1 && (size_t)k <= layout->joy.size());
-        if (!known) continue;
-        if (cur != layout->button.end()) layout->button.erase(cur);
-        if (!pad.empty()) layout->button[pad] = k;
-        changed = true;
+        const int k = kj.first;
+        // Not a button this game has (default.cfg is every game's), or, its count not known, past the layout's.
+        if (k > (buttons >= 0 ? buttons : (int)layout->joy.size())) continue;
+        now.erase(std::remove_if(now.begin(), now.end(),
+                                 [k](const std::pair<int, std::string>& b) { return b.first == k; }),
+                  now.end());
+        for (const int j : kj.second)
+            if (j >= 1 && (size_t)j <= layout->joy.size() && layout->joy[(size_t)j - 1] != "-")
+                now.emplace_back(k, layout->joy[(size_t)j - 1]);
     }
-    return changed;
+    std::sort(now.begin(), now.end());
+    if (now == was) return false;
+    layout->button.clear();
+    layout->more.clear();
+    for (const auto& b : now)   // as layoutFor: a pad button's first game button, then its further ones
+        if (!layout->button.emplace(b.second, b.first).second) layout->more.emplace_back(b.second, b.first);
+    return true;
 }
 
 // ---- build 44: names per RetroPad button ----

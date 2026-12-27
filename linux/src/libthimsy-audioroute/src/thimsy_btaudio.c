@@ -24,16 +24,22 @@
  *     an A2DP control means a sink is connected (btaudio_core.h, tb_is_a2dp_element). It is told of
  *     each change through the control device's events, and counts again then; nothing is read
  *     while nothing changes. A control device without events is counted every TB_RECHECK_MS.
- *   - Once a sink is connected it opens the loopback's capture side and the sink's PCM, and sets
+ *   - Once a sink is connected it opens the sink's PCM and the loopback's capture side, and sets
  *     sys.thimsy.audio.a2dp to "1" once both are open. thimsy-session's AudioCard module then gives
  *     every stream the loopback card (core/AudioRoute.h); when the key goes, the card it had.
+ *   - Another sink connected meanwhile takes the sound, as on Android: the sink's PCM is opened
+ *     again, on the one connected last, and the key is written again, so the session sets the volume
+ *     of that one. When one of two goes, the other has the sound, and the key is written again too.
  *   - It copies each period of the capture side to the sink. While the dmix plays nothing (every
  *     sample 0) for TB_IDLE_CLOSE_MS it closes the sink, so bluealsa can suspend the link as
  *     Android's A2DP stream suspends; the first sound opens it again (the first period or two of
  *     that sound are lost while it opens). One frame per period at most is dropped or repeated to
  *     keep the two clocks together (tb_drift).
- *   - When the sink goes (its controls removed, or its PCM fails), the key is removed and the
- *     capture side closed, so no period is read while no sink is connected.
+ *   - When the sink goes (its controls removed), the key is removed and the capture side closed, so
+ *     no period is read while no sink is connected.
+ *   - When the sink will not open, fails, or takes nothing while its controls stay, it is tried again
+ *     on a timer, and after TB_LOST_MS the key is removed too, so the wired card plays until the sink
+ *     works again (btaudio_core.h, tb_link).
  *   - SIGTERM (D35bluetooth stop) or SIGINT: the key is removed, everything closed, exit 0.
  *
  * Cost: nothing while no sink is connected (it sleeps in poll() on the control device). While one
@@ -49,6 +55,7 @@
 #include <alsa/asoundlib.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
@@ -65,10 +72,18 @@
 #define TB_MAX_FDS 16
 
 static volatile sig_atomic_t g_stop = 0;
+/* Written by the handler and polled with the devices: a signal that comes just before poll(), or on a
+ * thread of a plugin's, still ends the wait. */
+static int g_stop_pipe[2] = {-1, -1};
 
 static void tb_on_signal(int sig) {
+    const int e = errno;
+    ssize_t n;
     (void)sig;
     g_stop = 1;
+    n = write(g_stop_pipe[1], "", 1);
+    (void)n;
+    errno = e;
 }
 
 typedef struct {
@@ -82,9 +97,10 @@ typedef struct {
     long long ctl_retry_at;   /* when to open the control device again */
     long long recheck_at;     /* a control device without events: when to count again */
 
-    int connected;            /* bluez-alsa shows an A2DP control */
-    int published;            /* the key says "1" */
-    long long open_retry_at;  /* a capture side or sink that would not open */
+    tb_sinks sinks;           /* the sinks bluez-alsa showed last */
+    tb_link link;             /* where the sound goes */
+    int published;            /* what the key says: 1, 0 (removed), -1 to be written again */
+    long long key_retry_at;   /* the key's file could not be written */
 
     snd_pcm_t* cap;
     snd_pcm_uframes_t cap_period;
@@ -114,19 +130,32 @@ static void tb_log(const char* fmt, ...) {
 
 /* ---- The key ------------------------------------------------------------------------------- */
 
-static void tb_publish(tb_state* s, int on) {
-    int err;
-    if (s->published == on) return;
-    err = tb_write_key(s->run_dir, s->key, on ? "1" : "");
-    if (err < 0) {
-        tb_log("cannot write %s/%s: %s", s->run_dir, s->key, strerror(-err));
-        return;
+static void tb_close_capture(tb_state* s);
+
+/* Makes the key say what tb_link_route says; a write that fails is tried again after TB_RETRY_MS. The
+ * capture side is not read for a sink that does not open once the sound is on the wired card. */
+static void tb_update_key(tb_state* s, long long now) {
+    const int on = tb_link_route(&s->link, now);
+    if (s->published != on && now >= s->key_retry_at) {
+        const int err = tb_write_key(s->run_dir, s->key, on ? "1" : "");
+        if (err < 0) {
+            tb_log("cannot write %s/%s: %s", s->run_dir, s->key, strerror(-err));
+            s->key_retry_at = now + TB_RETRY_MS;
+        } else {
+            if (on || s->published > 0) tb_log("%s=%s", s->key, on ? "1" : "(removed)");
+            s->published = on;
+        }
     }
-    s->published = on;
-    tb_log("%s=%s", s->key, on ? "1" : "(removed)");
+    if (!on && !s->link.up) tb_close_capture(s);
 }
 
 /* ---- The PCMs ------------------------------------------------------------------------------ */
+
+/* A sink in trouble is tried again for as long as it is connected: the first failure is said, the
+ * rest are not (the log is in memory). */
+static void tb_trouble(const tb_state* s, const char* what, const char* name, int err) {
+    if (s->link.failing_since < 0) tb_log("%s %s: %s", what, name, snd_strerror(err));
+}
 
 static void tb_close_sink(tb_state* s, const char* why) {
     if (!s->sink) return;
@@ -134,7 +163,7 @@ static void tb_close_sink(tb_state* s, const char* why) {
     snd_pcm_close(s->sink);
     s->sink = NULL;
     s->sink_buffer = 0;
-    tb_log("sink closed (%s)", why);
+    if (s->link.failing_since < 0) tb_log("sink closed (%s)", why);
 }
 
 static void tb_close_capture(tb_state* s) {
@@ -149,7 +178,7 @@ static int tb_open_capture(tb_state* s) {
     int err = snd_pcm_open(&s->cap, s->capture_name, SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK);
     if (err < 0) {
         s->cap = NULL;
-        tb_log("capture %s: %s", s->capture_name, snd_strerror(err));
+        tb_trouble(s, "capture side", s->capture_name, err);
         return err;
     }
     err = snd_pcm_set_params(s->cap, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, TB_CHANNELS, TB_RATE, 0,
@@ -167,7 +196,7 @@ static int tb_open_capture(tb_state* s) {
     }
     if (err >= 0) err = snd_pcm_start(s->cap);
     if (err < 0) {
-        tb_log("capture %s: set-up: %s", s->capture_name, snd_strerror(err));
+        tb_trouble(s, "capture side's set-up", s->capture_name, err);
         tb_close_capture(s);
         return err;
     }
@@ -181,56 +210,57 @@ static int tb_open_sink(tb_state* s) {
     int err = snd_pcm_open(&s->sink, s->sink_name, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
     if (err < 0) {
         s->sink = NULL;
-        tb_log("sink %s: %s", s->sink_name, snd_strerror(err));
+        tb_trouble(s, "sink", s->sink_name, err);
         return err;
     }
     err = snd_pcm_set_params(s->sink, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, TB_CHANNELS, TB_RATE,
                              1 /* plug resamples to the codec's rate */, TB_SINK_LATENCY_US);
     if (err >= 0) err = snd_pcm_get_params(s->sink, &buffer, &period);
     if (err < 0) {
-        tb_log("sink %s: set-up: %s", s->sink_name, snd_strerror(err));
+        tb_trouble(s, "sink's set-up", s->sink_name, err);
         snd_pcm_close(s->sink);
         s->sink = NULL;
         return err;
     }
     s->sink_buffer = buffer;
-    tb_log("sink %s open (buffer %lu frames)", s->sink_name, (unsigned long)buffer);
+    if (s->link.failing_since < 0) tb_log("sink %s open (buffer %lu frames)", s->sink_name, (unsigned long)buffer);
     return 0;
 }
 
-/* A sink is connected: the capture side and the sink, then the key. Both must open; a failure is
- * tried again after TB_RETRY_MS. */
-static void tb_start_forwarding(tb_state* s, long long now) {
-    if (!s->cap && tb_open_capture(s) < 0) {
-        s->open_retry_at = now + TB_RETRY_MS;
+/* Opens what is not open: the sink, then the capture side, so nothing piles up in it while the sink
+ * opens. Both must open. */
+static void tb_open_pcms(tb_state* s) {
+    if ((!s->sink && tb_open_sink(s) < 0) || (!s->cap && tb_open_capture(s) < 0)) {
+        tb_close_sink(s, "no capture side");
+        tb_link_failed(&s->link, tb_now_ms());
         return;
     }
-    if (!s->published && !s->sink && tb_open_sink(s) < 0) {
-        s->open_retry_at = now + TB_RETRY_MS;
-        return;
-    }
-    tb_publish(s, 1);
+    s->silent_since = 0;
+    tb_link_opened(&s->link, tb_now_ms());
 }
 
+/* The key first, so the streams leave the loopback card before it is no longer read. */
 static void tb_stop_forwarding(tb_state* s, const char* why) {
-    tb_publish(s, 0);
+    tb_link_gone(&s->link);
+    tb_update_key(s, tb_now_ms());
     tb_close_sink(s, why);
     tb_close_capture(s);
 }
 
-/* Writes frames to the sink; waits at most TB_SINK_WAIT_TRIES times TB_SINK_WAIT_MS for room.
- * 0, or a negative error after which the sink is closed. */
+/* Writes frames to the sink; waits at most TB_SINK_WAIT_TRIES times TB_SINK_WAIT_MS for room, then
+ * drops the rest. 0; 1 when the sink took nothing at all; or a negative error. */
 static int tb_write_sink(tb_state* s, const int16_t* frames, snd_pcm_uframes_t count) {
-    int waits = 0, recovers = 0;
+    int waits = 0, recovers = 0, taken = 0;
     while (count > 0) {
         snd_pcm_sframes_t n = snd_pcm_writei(s->sink, frames, count);
         if (n > 0) {
             frames += (size_t)n * TB_CHANNELS;
             count -= (snd_pcm_uframes_t)n;
+            taken = 1;
             continue;
         }
         if (n == 0 || n == -EAGAIN) {
-            if (++waits > TB_SINK_WAIT_TRIES) return 0;   /* the link stalls: this period is dropped */
+            if (g_stop || ++waits > TB_SINK_WAIT_TRIES) return taken ? 0 : 1;
             snd_pcm_wait(s->sink, TB_SINK_WAIT_MS);
             continue;
         }
@@ -250,26 +280,28 @@ static void tb_forward(tb_state* s, long long now) {
     n = snd_pcm_readi(s->cap, s->buf, s->cap_period);
     if (n == -EAGAIN || n == 0) return;
     if (n < 0) {
+        /* Recovered, a capture side is only prepared: without the start it is never read again. */
         if (snd_pcm_recover(s->cap, (int)n, 1) < 0 || snd_pcm_start(s->cap) < 0) {
-            tb_log("capture %s: %s; opening it again", s->capture_name, snd_strerror((int)n));
+            tb_trouble(s, "capture side", s->capture_name, (int)n);
             tb_close_capture(s);
-            s->open_retry_at = now;
+            tb_close_sink(s, "the capture side failed");
+            tb_link_failed(&s->link, tb_now_ms());
         }
         return;
     }
+    if (!s->link.up) return;   /* the sink is tried again on the timer; what plays meanwhile is lost */
     count = (snd_pcm_uframes_t)n;
 
     if (tb_is_silent(s->buf, (size_t)count * TB_CHANNELS)) {
         if (s->silent_since == 0) s->silent_since = now;
-        if (s->sink && now - s->silent_since >= TB_IDLE_CLOSE_MS) tb_close_sink(s, "nothing plays");
+        /* Not while the sound is on the wired card: this silence is what shows the sink works again. */
+        if (s->sink && s->link.routed && now - s->silent_since >= TB_IDLE_CLOSE_MS) tb_close_sink(s, "nothing plays");
         if (!s->sink) return;
     } else {
         s->silent_since = 0;
-        if (!s->sink) {
-            if (now < s->open_retry_at || tb_open_sink(s) < 0) {
-                if (now >= s->open_retry_at) s->open_retry_at = now + TB_RETRY_MS;
-                return;   /* this sound is lost; the sink is tried again */
-            }
+        if (!s->sink && tb_open_sink(s) < 0) {
+            tb_link_failed(&s->link, tb_now_ms());
+            return;
         }
     }
 
@@ -290,19 +322,22 @@ static void tb_forward(tb_state* s, long long now) {
 
     err = tb_write_sink(s, s->buf, count);
     if (err < 0) {
-        tb_log("sink %s: %s", s->sink_name, snd_strerror(err));
+        tb_trouble(s, "sink", s->sink_name, err);
         tb_close_sink(s, "write failed");
-        s->open_retry_at = now + TB_RETRY_MS;
+        tb_link_failed(&s->link, tb_now_ms());
+    } else if (err > 0 && !g_stop) {
+        if (s->link.failing_since < 0) tb_log("sink %s takes no sound", s->sink_name);
+        tb_link_stalled(&s->link, tb_now_ms());
     }
 }
 
 /* ---- bluez-alsa's control device ---------------------------------------------------------- */
 
-/* The A2DP controls bluez-alsa shows now, or a negative error. */
-static int tb_count_a2dp(snd_ctl_t* ctl) {
+/* The sinks bluez-alsa shows now, into seen (empty before). 0, or a negative error. */
+static int tb_list_sinks(snd_ctl_t* ctl, tb_sinks* seen) {
     snd_ctl_elem_list_t* list;
     unsigned int count, used, i;
-    int err, found = 0;
+    int err;
     snd_ctl_elem_list_alloca(&list);
     if ((err = snd_ctl_elem_list(ctl, list)) < 0) return err;
     count = snd_ctl_elem_list_get_count(list);
@@ -314,10 +349,10 @@ static int tb_count_a2dp(snd_ctl_t* ctl) {
     }
     used = snd_ctl_elem_list_get_used(list);
     for (i = 0; i < used; i++) {
-        if (tb_is_a2dp_element(snd_ctl_elem_list_get_name(list, i))) found++;
+        tb_sinks_add(seen, snd_ctl_elem_list_get_name(list, i), snd_ctl_elem_list_get_index(list, i));
     }
     snd_ctl_elem_list_free_space(list);
-    return found;
+    return 0;
 }
 
 static void tb_close_ctl(tb_state* s, long long now) {
@@ -341,23 +376,36 @@ static void tb_open_ctl(tb_state* s, long long now) {
     tb_log("control %s open", s->ctl_name);
 }
 
-/* Counts again and starts or stops forwarding. */
+/* Counts again, and starts or stops forwarding, or takes the sound to a sink just connected. When a
+ * sink goes and another stays, nothing is opened here: the write to it fails, and tb_link opens again. */
 static void tb_recount(tb_state* s, long long now) {
-    int n = s->ctl ? tb_count_a2dp(s->ctl) : 0;
-    if (n < 0) {
-        tb_log("control %s: %s; opening it again", s->ctl_name, snd_strerror(n));
+    tb_sinks seen;
+    int err;
+    memset(&seen, 0, sizeof(seen));
+    err = s->ctl ? tb_list_sinks(s->ctl, &seen) : 0;
+    if (err < 0) {
+        tb_log("control %s: %s; opening it again", s->ctl_name, snd_strerror(err));
         tb_close_ctl(s, now);
-        n = 0;
+        seen.count = 0;
     }
-    if (n > 0 && !s->connected) {
-        s->connected = 1;
-        tb_log("an A2DP sink is connected");
-        s->open_retry_at = now;
-    } else if (n == 0 && s->connected) {
-        s->connected = 0;
-        tb_log("no A2DP sink is connected");
-        tb_stop_forwarding(s, "the sink went");
+    if (seen.count == 0) {
+        if (s->link.connected) {
+            tb_log("no A2DP sink is connected");
+            tb_stop_forwarding(s, "the sink went");
+        }
+    } else if (tb_sinks_changed(&s->sinks, &seen)) {
+        const int fresh = tb_sinks_fresh(&s->sinks, &seen);
+        tb_log("an A2DP sink %s (%d now)", fresh ? "is connected" : "went", seen.count);
+        /* Written again, the key tells the session to set the volume of the one that plays now: the new
+         * one, or the one that has the sound back at the level it had before. */
+        if (s->published > 0) s->published = -1;
+        /* Closed because nothing plays: the next sound opens the one connected last. */
+        if (fresh && (!s->link.up || s->sink)) {
+            tb_close_sink(s, "another sink is connected");
+            tb_link_connected(&s->link, now);
+        }
     }
+    s->sinks = seen;
 }
 
 /* Reads every event waiting; 1 when there was one, -1 when the device failed. */
@@ -372,18 +420,26 @@ static int tb_drain_ctl(tb_state* s) {
 
 /* ---- The loop ------------------------------------------------------------------------------ */
 
+static void tb_sooner(long long* due, long long at) {
+    if (*due < 0 || at < *due) *due = at;
+}
+
 static int tb_timeout(const tb_state* s, long long now, int ctl_has_fds) {
     long long due = -1;
-    if (!s->ctl) due = s->ctl_retry_at;
-    else if (!ctl_has_fds) due = s->recheck_at;
-    if (s->connected && (!s->cap || !s->published) && (due < 0 || s->open_retry_at < due)) due = s->open_retry_at;
+    if (!s->ctl) tb_sooner(&due, s->ctl_retry_at);
+    else if (!ctl_has_fds) tb_sooner(&due, s->recheck_at);
+    if (s->link.connected && !s->link.up) tb_sooner(&due, s->link.retry_at);
+    if (s->published != s->link.routed) tb_sooner(&due, s->key_retry_at);
     if (due < 0) return -1;
     if (due <= now) return 0;
     return due - now > INT_MAX ? INT_MAX : (int)(due - now);
 }
 
 static int tb_run(tb_state* s) {
-    struct pollfd fds[TB_MAX_FDS];
+    struct pollfd all[1 + TB_MAX_FDS];
+    struct pollfd* const fds = all + 1;   /* the devices', after the stop pipe */
+    all[0].fd = g_stop_pipe[0];
+    all[0].events = POLLIN;
     while (!g_stop) {
         long long now = tb_now_ms();
         int nctl = 0, ncap = 0, ready;
@@ -393,7 +449,9 @@ static int tb_run(tb_state* s) {
             tb_open_ctl(s, now);
             if (s->ctl) tb_recount(s, now);
         }
-        if (s->connected && (!s->cap || !s->published) && now >= s->open_retry_at) tb_start_forwarding(s, now);
+        if (tb_link_open_due(&s->link, now)) tb_open_pcms(s);
+        now = tb_now_ms();   /* an open can take a while */
+        tb_update_key(s, now);
 
         if (s->ctl) {
             nctl = snd_ctl_poll_descriptors(s->ctl, fds, TB_MAX_FDS / 2);
@@ -403,7 +461,8 @@ static int tb_run(tb_state* s) {
             ncap = snd_pcm_poll_descriptors(s->cap, fds + nctl, (unsigned int)(TB_MAX_FDS - nctl));
             if (ncap < 0) ncap = 0;
         }
-        ready = poll(fds, (nfds_t)(nctl + ncap), tb_timeout(s, now, nctl > 0));
+        all[0].revents = 0;
+        ready = poll(all, (nfds_t)(1 + nctl + ncap), tb_timeout(s, now, nctl > 0));
         if (g_stop) break;
         if (ready < 0 && errno != EINTR) {
             tb_log("poll: %s", strerror(errno));
@@ -431,13 +490,7 @@ static int tb_run(tb_state* s) {
             revents = 0;
             if (snd_pcm_poll_descriptors_revents(s->cap, fds + nctl, (unsigned int)ncap, &revents) >= 0 &&
                 (revents & (POLLIN | POLLERR))) {
-                if (s->published) {
-                    tb_forward(s, now);
-                } else {
-                    /* Not routed here yet: keep the capture side drained. */
-                    snd_pcm_sframes_t n = snd_pcm_readi(s->cap, s->buf, s->cap_period);
-                    if (n < 0 && n != -EAGAIN) snd_pcm_recover(s->cap, (int)n, 1);
-                }
+                tb_forward(s, now);
             }
         }
     }
@@ -479,6 +532,7 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    if (pipe2(g_stop_pipe, O_CLOEXEC | O_NONBLOCK) < 0) tb_log("pipe: %s", strerror(errno));
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = tb_on_signal;
     sigemptyset(&sa.sa_mask);
@@ -487,10 +541,13 @@ int main(int argc, char** argv) {
     sigaction(SIGINT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
-    /* A key a killed forwarder left says nothing about this one. */
-    tb_write_key(s.run_dir, s.key, "");
+    /* A key a killed forwarder left says nothing about this one: -1 removes it. */
+    tb_link_init(&s.link);
+    s.published = -1;
+    tb_update_key(&s, tb_now_ms());
     tb_log("started (capture %s, sink %s, control %s)", s.capture_name, s.sink_name, s.ctl_name);
     rc = tb_run(&s);
+    s.key_retry_at = 0;   /* the last chance: no waiting for a retry */
     tb_stop_forwarding(&s, "stopping");
     if (s.ctl) snd_ctl_close(s.ctl);
     free(s.buf);

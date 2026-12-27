@@ -72,7 +72,10 @@ std::string decodeName(const std::string& n) {
 void copyTree(const std::string& from, const std::string& to) {
     mkdir(to.c_str(), 0755);
     DIR* d = opendir(from.c_str());
-    if (!d) return;
+    if (!d) {
+        ADD_FAILURE() << "no fixture folder " << from;   // else an empty root, which reads as "defaults"
+        return;
+    }
     while (dirent* e = readdir(d)) {
         const std::string n = e->d_name;
         if (n == "." || n == "..") continue;
@@ -84,6 +87,8 @@ void copyTree(const std::string& from, const std::string& to) {
         } else if (S_ISREG(st.st_mode)) {
             std::ifstream in(src, std::ios::binary);
             std::ofstream(dst, std::ios::binary) << in.rdbuf();
+            struct stat got;
+            if (stat(dst.c_str(), &got) != 0 || got.st_size != st.st_size) ADD_FAILURE() << "cannot copy " << src;
         }
     }
     closedir(d);
@@ -111,7 +116,10 @@ std::string realDir(const nanotest::TempDir& t) {
 void writeFile(const std::string& path, const std::string& text) {
     for (size_t i = 1; i < path.size(); i++)
         if (path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
-    std::ofstream(path, std::ios::binary) << text;
+    std::ofstream f(path, std::ios::binary);
+    f << text;
+    f.close();
+    if (!f) ADD_FAILURE() << "cannot write " << path;
 }
 
 PadModel cube(bool gammapad = false, bool swap = false) {
@@ -1056,6 +1064,8 @@ TEST(ButtonMapDolphin, WiiMetroidPrime3Gestures) {
     EXPECT_EQ("Right stick", m["Pointer"]);
     EXPECT_EQ(label(pad, {Phys::South, Phys::R2}), m["btn-a"]);
     EXPECT_EQ(0u, m.count("dpad"));   // the D-pad is the gestures'
+    EXPECT_EQ(label(pad, {Phys::East}), m["dpad-down"]);   // but for the missile, the game's D-pad Down
+    EXPECT_EQ("R1", m["btn-b"]);
 }
 
 TEST(ButtonMapDolphin, WiiGesturesGrip) {
@@ -1297,8 +1307,8 @@ TEST(ButtonMapDolphin, EveryShippedProfileParses) {
     int n = 0;
     for (const char* stem : {"nunchuk", "sideways", "classic", "nsmb_wii", "mario_galaxy", "twilight_princess",
                              "skyward_sword", "metroid_prime_3", "metroid_other_m", "gestures", "nunchuk_plus",
-                             "sluggers", "party", "racer", "nunchuk_tilt", "classic_no_pointer", "prime_trilogy",
-                             "excite_truck", "prostreet", "co_star"}) {
+                             "sluggers", "super_paper_mario", "party", "racer", "nunchuk_tilt", "classic_no_pointer",
+                             "prime_trilogy", "excite_truck", "prostreet", "co_star"}) {
         const std::string text = wiiProfile(stem);
         ASSERT_FALSE(text.empty()) << stem;
         std::istringstream in(text);
@@ -1964,6 +1974,8 @@ TEST(ButtonMapYabaSanshiro2, ByPositionThroughGammapad) {
         SCOPED_TRACE(swap ? "swap" : "no swap");
         const PadModel pad = cube(true, swap);
         const MapResult r = build(env("yaba2/owner", gammapadDev()), yabaGame(), pad, cat());
+        const auto keys = rows(r, pad);
+        for (const char* id : {"btn-a", "btn-b", "btn-x", "btn-y", "btn-z"}) EXPECT_EQ(1u, keys.count(id)) << id;
         for (const auto& row : r.rows) {
             if (row.consoleId == "btn-a") EXPECT_EQ((std::vector<Phys>{swap ? Phys::East : Phys::South}), row.phys);
             if (row.consoleId == "btn-b") EXPECT_EQ((std::vector<Phys>{swap ? Phys::South : Phys::East}), row.phys);
@@ -2037,7 +2049,8 @@ TEST(ButtonMapYabaSanshiro2, NoFileRg405vSwapsFaces) {
 // axis flag (keys to the app), and the note.
 TEST(ButtonMapYabaSanshiro2, BrokenJsonAndMissingKeyGiveLoadDefault) {
     for (const std::string& text : {std::string("{\"BUTTON_UP\":"), yabaKeymap({{"MENU", ""}}),
-                                    yabaKeymap({{"BUTTON_A", "true"}}), std::string()}) {
+                                    yabaKeymap({{"BUTTON_A", "true"}}), yabaKeymap({{"BUTTON_A", "\"nan\""}}),
+                                    std::string()}) {
         SCOPED_TRACE(text);
         nanotest::TempDir t("bmapyaba");
         const ReadResult rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
@@ -3249,6 +3262,7 @@ TEST(ButtonMapArcade, MameCfgOverTheLayout) {
     EXPECT_EQ("Y", rows(r, pad)["btn-b"]);
     r = mame({{kArcCfg + "/MAME/MAME.opt", on}, {kMameCfgDir + "samsho2.cfg", mameCfg("samsho2", {{1, 3}})}}, "samsho2");
     EXPECT_EQ("B", rows(r, pad)["btn-a"]);   // layout B: joystick button 3 is B
+    EXPECT_EQ("B", rows(r, pad)["btn-c"]);   // which still presses the game's button 3 as well
     // default.cfg when the game has none.
     r = mame({{kMameCfgDir + "default.cfg", mameCfg("default", {{1, 2}, {2, 1}})}}, "sf2");
     EXPECT_EQ("A", rows(r, pad)["btn-1"]);
@@ -3292,6 +3306,7 @@ TEST(ButtonMapArcade, MameDefaultCfgButtonTheGameLacks) {
     r = build(arcadeEnv(t2, {{kMameCfgDir + "default.cfg", mameCfg("default", {{3, 1}, {2, 1}})}}), g1942, pad, cat());
     m = rows(r, pad);
     EXPECT_EQ("B", m["btn-2"]);
+    EXPECT_EQ("B", m["btn-1"]);   // MAME presses both
     ASSERT_FALSE(r.notes.empty());
     EXPECT_EQ("MAME input settings: default.cfg", r.notes[0]);
 }
@@ -4968,7 +4983,7 @@ TEST(ButtonMapLinux, Mupen64plusNoProfileIsKeyboard) {
     e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
     const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
     EXPECT_EQ(Source::kNotMapped, rr.source);
-    EXPECT_EQ("Mupen64Plus uses the keyboard for this controller", rr.notMappedWhere);
+    EXPECT_EQ("", rr.notMappedWhere);   // shown as "Map it in %s", and Mupen64Plus has no such place
 }
 
 // input-sdl's name rule: OS prefix, every word present in any order and case, best score wins.
@@ -4989,4 +5004,202 @@ TEST(ButtonMapLinux, Mupen64plusNameMatchRule) {
     EXPECT_TRUE(hasNoteIn(rr.notes, "Profile: Linux:gamepad THIMSY"));
     const PadModel pad = thimsyPad();
     EXPECT_EQ("Bottom", rows(build(e, game("mupen64plus-fz", "n64"), pad, cat()), pad)["btn-a"]);
+}
+
+// ---- bounds on what a file may add up to (the map is built on the menu's thread) ----
+
+// A line of thousands of binds, chords or parts, or a JSON file of a million values, gives a row a
+// person can read, and quickly.
+TEST(ButtonMapRead, ManyBindsStayBounded) {
+    nanotest::TempDir t("bmapmany");
+    const std::string r = realDir(t);
+    ReaderEnv e;
+    e.root = r;
+    e.dev = cubeDev();
+    // PPSSPP: 3,000 chords and 3,000 keys on Cross, a chord of 100 parts on Circle.
+    std::string cross = "10-96", circle = "10-96";
+    for (int i = 0; i < 3000; i++) cross += ",10-" + std::to_string(1 + i) + ",10-96:10-" + std::to_string(1 + i);
+    for (int i = 0; i < 100; i++) circle += ":10-97";
+    writeFile(r + "/data/media/0/PSP/SYSTEM/controls.ini", "[ControlMapping]\nCross = " + cross + "\nCircle = " + circle + "\n");
+    writeFile(r + "/data/media/0/PSP/SYSTEM/ppsspp.ini", "[General]\n");
+    ReadResult rr = readPpsspp(e, game("ppsspp", "psp"));
+    EXPECT_EQ(Source::kConfig, rr.source);
+    const EmuBind* b = bind(rr, "btn-cross");
+    ASSERT_NE(nullptr, b);
+    ASSERT_FALSE(b->in.empty());
+    EXPECT_EQ(Input::key(96), b->in[0]);
+    EXPECT_EQ(64u, b->in.size());
+    EXPECT_EQ(16u, b->chords.size());
+    b = bind(rr, "btn-circle");
+    ASSERT_NE(nullptr, b);
+    EXPECT_TRUE(b->in.empty() && b->chords.empty());
+    // WatermelonDS: too many values is a file it cannot use, said so.
+    std::string many = "{\"inputMapper\": [], \"x\": [0";
+    for (int i = 0; i < 200000; i++) many += ",0";
+    writeFile(r + "/data/data/me.magnum.melondualds/files/controller_config.json", many + "]}");
+    rr = readWatermelonDs(e, game("watermelonds", "nds"));
+    EXPECT_EQ(Source::kDefaults, rr.source);
+    EXPECT_TRUE(hasNoteIn(rr.notes, "Settings file not readable by WatermelonDS, defaults shown"));
+}
+
+// Mupen64Plus: parts that never close end the value; a value of thousands of parts gives one row.
+TEST(ButtonMapLinux, Mupen64plusLongValues) {
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    std::string open = "button(0)", keys;
+    for (int i = 0; i < 20000; i++) open += "key(";
+    for (int i = 0; i < 5000; i++) keys += "key(k" + std::to_string(i) + ")";
+    writeFile(r + "/storage/.config/mupen64plus/mupen64plus.cfg",
+              "[Input-SDL-Control1]\nmode = 0\nA Button = \"" + open + "\"\nB Button = \"" + keys + "\"\n");
+    const ReadResult rr = readM64PlusFz(linuxEnvAt(r), game("mupen64plus-fz", "n64"));
+    const EmuBind* a = bind(rr, "btn-a");
+    const EmuBind* b = bind(rr, "btn-b");
+    ASSERT_TRUE(a && b);
+    EXPECT_EQ((std::vector<Input>{Input::evKey(0x130)}), a->in);
+    EXPECT_EQ(64u, b->in.size());
+}
+
+// Dolphin: an alternative that cannot be shown puts the whole expression there, once, and leaves what
+// another key of the same button gave.
+TEST(ButtonMapDolphin, GuardAloneAmongAlternatives) {
+    EmuBind b;
+    dolphinExpression("`Button L1`", &b);
+    dolphinExpression("`Button A` | !`Button R1`", &b);
+    EXPECT_EQ("advanced", b.note);
+    ASSERT_EQ(2u, b.in.size());
+    EXPECT_EQ(Input::key(102), b.in[0]);
+    EXPECT_EQ(Input::other("`Button A` | !`Button R1`"), b.in[1]);
+}
+
+// The GameCube pad's view in a Wii game says when its binds are another pad's, as the main map does.
+TEST(ButtonMapDolphin, GameCubeViewOfAnotherPad) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    ReaderEnv e = wiiEnv(t, asWiimote1(wiiProfile("nunchuk")));
+    ASSERT_NE("Some Other Pad", e.dev.name);
+    writeFile(e.root + kWiiCfg + "/GCPadNew.ini", "[GCPad1]\nDevice = Android/3/Some Other Pad\nButtons/A = `Button A`\n");
+    writeFile(e.root + "/data/media/0/ROMs/wii/kart.iso", discImage("RMCE01", 0, true));
+    writeFile(e.root + kWiiGs + "/RMCE01.ini", "[Core]\nSIDevice0 = 6\n");
+    const MapResult r = build(e, game("dolphin", "wii", "", "/storage/emulated/0/ROMs/wii/kart.iso"), pad, cat());
+    ASSERT_EQ(1u, r.views.size());
+    EXPECT_TRUE(hasNoteIn(r.views[0].headerNotes, "Bound to Some Other Pad"));
+    bool found = false;
+    for (const auto& row : r.views[0].rows)
+        if (row.consoleId == "btn-a") { found = true; EXPECT_EQ("Some Other Pad", rowKeys(row, pad)); }
+    EXPECT_TRUE(found);
+}
+
+// RetroArch's one options file for every core (global_core_options): beside retroarch.cfg, or where
+// core_options_path says.
+TEST(ButtonMapArcade, GlobalCoreOptionsFile) {
+    const PadModel pad = cube();
+    const Context sf2 = game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip");
+    const std::string raDir = "/data/media/0/Android/data/com.retroarch.aarch64/files";
+    const std::string on = "mame_buttons_profiles = \"enabled\"\n";
+    for (const bool named : {false, true}) {
+        nanotest::TempDir t("bmaparc");
+        const ReaderEnv e = arcadeEnv(t, {{named ? "/data/media/0/opts/all.cfg" : raDir + "/retroarch-core-options.cfg", on}});
+        const std::string cfg = e.root + raDir + "/retroarch.cfg";
+        // The shipped config's own core_options lines, replaced.
+        std::string text;
+        std::stringstream lines(slurp(cfg));
+        for (std::string l; std::getline(lines, l);)
+            if (l.find("core_options") == std::string::npos) text += l + "\n";
+        text += "global_core_options = \"true\"\n";
+        if (named) text += "core_options_path = \"/storage/emulated/0/opts/all.cfg\"\n";
+        writeFile(cfg, text);
+        EXPECT_EQ("Y", rows(build(e, sf2, pad, cat()), pad)["btn-1"]) << named;
+    }
+}
+
+// A retroarch.cfg copied from Android names its driver; Linux's launches set udev whatever it says.
+TEST(ButtonMapLinux, PlatformsJoypadDriverWins) {
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    copyTree(nanotest::fixture("buttonmap/linux/retroarch"), r);
+    std::string cfg = slurp(r + kLinuxRaCfg);
+    const std::string udev = "input_joypad_driver = \"udev\"";
+    ASSERT_NE(std::string::npos, cfg.find(udev));
+    cfg.replace(cfg.find(udev), udev.size(), "input_joypad_driver = \"android\"");
+    writeFile(r + kLinuxRaCfg, cfg);
+    const PadModel pad = thimsyPad();
+    const MapResult res = build(linuxEnvAt(r), game("retroarch", "snes", "snes9x"), pad, cat());
+    EXPECT_TRUE(hasNoteIn(res.notes, "Pad profile: Thimsy Gamepad.cfg"));
+    EXPECT_EQ("Bottom", rows(res, pad)["btn-b"]);
+}
+
+// NAOMI 2 and NAOMI GD-ROM are arcade boards to Flycast too.
+TEST(ButtonMapLinux, FlycastArcadeSystems) {
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    writeFile(r + "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad_arcade.cfg",
+              "[emulator]\nversion = 4\n[digital]\nbind0 = 1:btn_a\n");
+    for (const char* sys : {"naomi", "naomi2", "naomigd", "atomiswave"})
+        EXPECT_EQ(Source::kConfig, readFlycast(linuxEnvAt(r), game("flycast", sys)).source) << sys;
+}
+
+// A direction with a chord of its own keeps the four rows apart: one "D-pad" row would show Up's chord
+// for all of them.
+TEST(ButtonMapPpsspp, ADirectionsOwnChordKeepsTheRows) {
+    nanotest::TempDir t("bmapdirchord");
+    ReaderEnv e;
+    e.root = realDir(t);
+    writeFile(e.root + "/data/media/0/PSP/SYSTEM/ppsspp.ini", "[General]\n");
+    writeFile(e.root + "/data/media/0/PSP/SYSTEM/controls.ini",
+              "[ControlMapping]\nUp = 10-19,10-102:10-96\nDown = 10-20\nLeft = 10-21\nRight = 10-22\n");
+    const PadModel pad = cube();
+    auto m = rows(build(e, game("ppsspp", "psp"), pad, cat()), pad);
+    EXPECT_EQ(0u, m.count("dpad"));
+    EXPECT_EQ("D-pad Up / L1 + B", m["dpad-up"]);
+    EXPECT_EQ("D-pad Down", m["dpad-down"]);
+}
+
+// A control on the missing motion sensor or on two buttons held together: the buttons work, so they show.
+TEST(ButtonMapDolphin, MotionOrAChordShowsTheChord) {
+    nanotest::TempDir t("bmapwiichord");
+    std::string s = slurp(nanotest::fixture("dolphinwii/owner/WiimoteNew.ini"));
+    s.insert(s.find("Extension = Nunchuk"),
+             "Buttons/2 = `Android/0/Device Sensors:Gyro Pitch Up` | (`Button L1` & `Button A`)\n");
+    const PadModel pad = cube(true);
+    const MapResult r = build(wiiEnv(t, s), game("dolphin", "wii"), pad, cat());
+    const Row* two = rowNamed(r, "btn-2");
+    ASSERT_NE(nullptr, two);
+    EXPECT_FALSE(two->dim);
+    EXPECT_EQ("B + L1", rowKeys(*two, pad));   // the first input written reads last (dolphinExpression)
+}
+
+// Games where FinalBurn Neo gives one pad button two things to do (fbneo.tsv's lines): each has its row
+// with that button. The second used to be missing: Forgotten Worlds showed no way to turn.
+TEST(ButtonMapArcade, APadButtonThatDoesTwoThingsHasTwoRows) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    ReaderEnv e = arcadeEnv(t, {});
+    e.arcadeDir = realDir(t) + "/arcade";
+    writeFile(e.arcadeDir + "/fbneo.tsv",
+              "#core\tfbneo\n"
+              "#layout\tp113\tb,a,x,a,l=BCD,r=CD,l2=ABC,r2=AB\n"
+              "#layout\tp87\tr,b,a,b,a\n"
+              "#layout\tp97\ty,x,l,l=Rotate Left,r=Rotate Right\n"
+              "forgottn\t-\ttwinstick\t2\t8\t5\tc:p87;m:p87;6:p87\t"
+              "Attack|No Attack|Rotate (digital)|Turn - (digital)|Turn + (digital)\n"
+              "gondo\t-\ttwinstick\t2\t8\t3\tc:p97;m:p97;6:p97\t||Fire 3 (Rotate)\n"
+              "irrmaze\t-\tneogeo\t1\t\t4\tc:p113;m:p113;6:p113\n");
+    const std::string roms = "/storage/emulated/0/ROMs/arcade/";
+    auto m = rows(build(e, game("retroarch", "arcade", "fbneo", roms + "forgottn.zip"), pad, cat()), pad);
+    EXPECT_EQ("R1", m["btn-1"]);
+    EXPECT_EQ("B", m["btn-2"]);
+    EXPECT_EQ("A", m["Rotate (digital)"]);
+    EXPECT_EQ("B", m["Turn - (digital)"]);
+    EXPECT_EQ("A", m["Turn + (digital)"]);
+    // A macro on a game button's pad button.
+    m = rows(build(e, game("retroarch", "arcade", "fbneo", roms + "gondo.zip"), pad, cat()), pad);
+    EXPECT_EQ("L1", m["Rotate Left"]);
+    EXPECT_EQ("L1", m["Fire 3 (Rotate)"]);
+    EXPECT_EQ("R1", m["Rotate Right"]);
+    // Two of the Neo Geo's buttons, each on the drawing.
+    m = rows(build(e, game("retroarch", "arcade", "fbneo", roms + "irrmaze.zip"), pad, cat()), pad);
+    EXPECT_EQ("B", m["btn-a"]);
+    EXPECT_EQ("A", m["btn-b"]);
+    EXPECT_EQ("X", m["btn-c"]);
+    EXPECT_EQ("A", m["btn-d"]);
 }

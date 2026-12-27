@@ -92,7 +92,8 @@ TEST(ShadercTarget, ShaderTargetFileIsStrict) {
     EXPECT_TRUE(gs_shader_target_parse("composition pragma\r\n", 20, &r));
     EXPECT_EQ(GS_TARGET_COMPOSITION, r.target);
     EXPECT_EQ(GS_ORIGIN_PRAGMA, r.origin);
-    const char* bad[] = {"", "surface", "surface  default", "Surface default", "surface menu", "surface defaults", "composition\tpreset"};
+    const char* bad[] = {"", "surface", "surface  default", "Surface default", "surface menu", "surface defaults", "composition\tpreset",
+                         "composition default"};
     for (const char* b : bad) EXPECT_FALSE(gs_shader_target_parse(b, strlen(b), &r)) << b;
 }
 

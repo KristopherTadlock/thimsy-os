@@ -1,0 +1,3 @@
+# The lists Android's network bridge writes, read (NanoNetLists.h).
+[test-unit]
+test/unit/NanoNetLists_test.cpp

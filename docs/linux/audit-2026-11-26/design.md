@@ -500,19 +500,19 @@ Owner decisions needed:
 - Accept the I24 hook-table mechanism for drastic_nano_shared_srcs files.
 
 Key files:
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoPlatform.h
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/ShellGate.cpp (timeout skipper :341-346)
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/ControlKeys.cpp (rows :50-74, refuse :231/:263)
-- C:/Users/krist/code/thimsy-os-linux/nano/compat/src/properties.cpp (trySet :233, announce :242)
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/linker-wraps.txt
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/display/EglWraps.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/actions/Run.cpp (:103-105)
-- C:/Users/krist/code/thimsy-os-linux/nano/Android.bp (:740-763 drastic_nano_shared_srcs)
-- C:/Users/krist/code/thimsy-os-linux/tools/nano-tree/tests/test_shell_sites.py (:33, :78)
-- C:/Users/krist/code/thimsy-os-linux/tools/nano-tree/tests/test_nano_ratchets.py
-- C:/Users/krist/code/thimsy-os-linux/docs/linux/IMPLEMENTATION.md (:53-55, :171, :263, :428, :445, :1013-1014, :1041-1055)
-- C:/Users/krist/code/thimsy-os-linux/docs/linux/DECISIONS.md (:284, :902, :1057)
-- Scratch inventories from the earlier reports, in C:\Users\krist\AppData\Local\Temp\claude\a05db0c91d486b22\216a381f-418c-48c8-9542-04375b17814b\scratchpad\:
+- nano/NanoPlatform.h
+- nano/platform/linux/ShellGate.cpp (timeout skipper :341-346)
+- nano/platform/linux/ControlKeys.cpp (rows :50-74, refuse :231/:263)
+- nano/compat/src/properties.cpp (trySet :233, announce :242)
+- nano/platform/linux/linker-wraps.txt
+- nano/platform/linux/display/EglWraps.cpp
+- nano/platform/linux/actions/Run.cpp (:103-105)
+- nano/Android.bp (:740-763 drastic_nano_shared_srcs)
+- tools/nano-tree/tests/test_shell_sites.py (:33, :78)
+- tools/nano-tree/tests/test_nano_ratchets.py
+- docs/linux/IMPLEMENTATION.md (:53-55, :171, :263, :428, :445, :1013-1014, :1041-1055)
+- docs/linux/DECISIONS.md (:284, :902, :1057)
+- Scratch inventories from the earlier reports, in scratchpad\ (the audit's own working folder, not in the repository):
   - occ.json and cls.json (property keys and their classes)
   - all.txt and paths.py (path literals and the scanner)
   - count.py, count2.py and count3.py (the arch report's counting scripts)

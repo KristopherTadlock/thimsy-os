@@ -40,5 +40,7 @@ void reset() { nanohost::recordSys("keyboard reset"); }
 
 std::string defaultId() { return std::string(); }
 
+bool hasClipboard() { return false; }
+
 }  // namespace keyboards
 }  // namespace nanoseam

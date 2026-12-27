@@ -12,7 +12,8 @@
 # Unlike it, a Wi-Fi network's manual DNS servers (dns1, dns2 in wpa-action's
 # /run/thimsy/net/active) are written instead of the lease's, and the lease's
 # MTU is set when the network names none, as Android takes it
-# (docs/linux/DECISIONS.md CU-NET-WIFI-3).
+# (docs/linux/DECISIONS.md CU-NET-WIFI-3): only 1280 to 1500. Some routers
+# offer 576, which makes every transfer slow.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 . "$R/usr/share/thimsy/net/net.sh"
 
@@ -50,13 +51,17 @@ bound | renew)
 	if [ "$1" = bound ]; then
 		"$IP" -4 addr flush dev "$interface" 2>/dev/null || :
 	fi
-	if [ -z "$A_MTU" ] && [ -n "${mtu:-}" ]; then
+	case ${mtu:-} in
+	'' | *[!0-9]*) mtu=0 ;;
+	esac
+	[ "$mtu" -ge 1280 ] && [ "$mtu" -le 1500 ] || mtu=
+	if [ -z "$A_MTU" ] && [ -n "$mtu" ]; then
 		"$IP" link set dev "$interface" mtu "$mtu" 2>/dev/null || :
 	fi
 	# An earlier network's MTU does not stay. Only here, with the final value:
 	# an adapter that resets its link for a new MTU is asked for once, and
 	# not again by the start that its reset gives (thimsy-session's Wired).
-	if net_wired "$interface" && [ -z "${mtu:-}" ]; then
+	if net_wired "$interface" && [ -z "$mtu" ]; then
 		"$IP" link set dev "$interface" mtu 1500 2>/dev/null || :
 	fi
 	_r=${router:-}

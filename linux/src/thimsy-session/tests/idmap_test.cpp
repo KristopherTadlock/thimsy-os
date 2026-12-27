@@ -297,6 +297,12 @@ TEST(Idmap, ASuperblockGoneReadOnlyIsAFilesystemErrorNotADecision) {
     EXPECT_FALSE(sys.called("userns"));
     EXPECT_EQ(sys.mounted, std::set<std::string>({kDir}));
 
+    FakeSys nanos;  // the same on a drive whose top folder is nano's: still an error, not "owned"
+    nanos.ownerUid = kNanoId;
+    nanos.readOnly = true;
+    ASSERT_TRUE(mountIt(nanos, &res, &err)) << err;
+    EXPECT_EQ(res.access, NanoAccess::FsError);
+
     FakeSys asked;  // read-only because the options asked for it: no error, the usual steps
     asked.readOnly = true;
     ASSERT_TRUE(mountExtForNano(asked, kStage, "/dev/sda1", kDir, "ext4", std::string("ro,") + kOptions, &res, &err))
@@ -432,6 +438,17 @@ TEST(Idmap, TakingTheTopFolderChownsOnlyItAndRemountsWritable) {
 }
 
 TEST(Idmap, TakingTheTopFolderFails) {
+    {
+        FakeSys sys;  // the drive was pulled while the question was on the screen
+        sys.mounted.insert(kDir);
+        sys.failures.push_back({"mount /dev/sda1", ENXIO});
+        bool still = false;
+        std::string err;
+        EXPECT_FALSE(takeExtOwnership(sys, kStage, "/dev/sda1", kDir, "ext4", kOptions, &still, &err));
+        EXPECT_TRUE(still);  // so the removal still detaches it
+        EXPECT_EQ(sys.mounted, std::set<std::string>({kDir}));
+        EXPECT_FALSE(sys.called("chown"));
+    }
     {
         FakeSys sys;
         sys.mounted.insert(kDir);

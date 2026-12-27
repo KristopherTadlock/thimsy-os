@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://thimsy.invalid/linux/schema/names.schema.json",
   "title": "Thimsy ES-DE/nano/names.json",
-  "description": "Title overrides, version 1, as Android writes them (saveRomNameOverrides, NanoMenuScraper.cpp). Keys are absolute ROM paths bound to the volume id. Every shipped build prunes an item whose rom path fails stat, so until the Android compatibility floor (interop Q12) Linux never writes this file and keeps titles in the gamelist's <name> (LIBRARY-FORMAT.md 4.11). Android rebuilds it from structs: no field only one platform knows may live here. Only the draft-07 keywords devicejson.py validates are used.",
+  "description": "Title overrides, version 1, as Android writes them (saveRomNameOverrides, NanoMenuScraper.cpp). Keys are absolute ROM paths bound to the volume id. Linux writes it as Android does (OA-64 A30, LIBRARY-FORMAT.md 4.11). Every shipped build prunes an item whose rom path fails stat. Android rebuilds it from structs: no field only one platform knows may live here. Only the draft-07 keywords devicejson.py validates are used.",
   "type": "object",
   "required": ["items"],
   "properties": {

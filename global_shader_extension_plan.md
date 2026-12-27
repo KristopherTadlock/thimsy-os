@@ -45,8 +45,7 @@ the submitted buffer.
 
 ## 3. Current implementation and insertion points
 
-Android source checkout:
-`/home/michaeltadlock/gammaos-src`.
+Android source checkout: the GammaOS tree, `gammaos-src`.
 
 The following locations were inspected while preparing this plan. Line numbers
 are navigation hints for the current checkout and can move.

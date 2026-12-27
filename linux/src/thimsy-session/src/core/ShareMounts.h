@@ -15,8 +15,8 @@
 // platform/linux/ShareSecrets.cpp writes it).
 //
 // SMB goes to the kernel's cifs client (SMB 3, then 2.1 when the server refuses 3), NFS to its nfs
-// client (version 3, as Android's libnfs, then 4.1). Both mount at /mnt/shares/<name>, owned by nano
-// (SMB: uid and gid 1000; NFS: the server's owners), nosuid and nodev, read-only when the slot says
+// client (version 3, as Android's libnfs, then 4.1). Both mount at /mnt/shares/<name>, SMB files owned
+// by nano and group library (NFS: the server's owners), nosuid and nodev, read-only when the slot says
 // so. WebDAV and FTP go to thimsy-sharefs (WEBDAV, OA-83 OQ-WEBDAV; DECISIONS.md CU-WEBDAV), a FUSE
 // client on libcurl that runs as nano: the session opens /dev/fuse, starts the client with it, and
 // mounts "fuse.thimsy-sharefs" at /mnt/shares/<name> once the client has reached the server
@@ -66,8 +66,8 @@ struct Config {
     int slot = 0;
     std::string name;
     Kind kind = Kind::Unknown;
-    std::string host;
-    int port = 0;              // 0: the protocol's default
+    std::string host;          // without a port or an IPv6 address's brackets, where readConfig could tell
+    int port = 0;              // 0: the protocol's default. NFS uses none: the server's portmapper says
     std::string path;          // SMB: the share name (and folders below it); NFS: the export
     std::string user;          // "" signs in as guest
     std::string password;      // decoded
@@ -125,6 +125,9 @@ struct MountCall {
 // getaddrinfo gave it). Empty when configProblem(c) is not "".
 std::vector<MountCall> mountCalls(const Config& c, const std::string& address);
 
+// The TCP port an SMB or NFS server answers on: the slot's, else the protocol's own (445, 2049).
+int servicePort(const Config& c);
+
 // The data with the password's value replaced by "<redacted>", for logs and fake hardware.
 std::string redactData(const std::string& data);
 
@@ -158,8 +161,6 @@ FuseClient fuseClient(const Config& c);
 std::string fuseMountData(int fd);
 // Whether the client's status text so far holds its "probed" line.
 bool clientProbed(const std::string& statusText);
-// The mount points under /mnt/shares in mountinfo text that thimsy-sharefs serves (kFuseFsType).
-std::vector<std::string> fuseSharesInMountInfo(const std::string& mountinfo);
 
 // What a failed call's errno means for this kind of share (a guess per errno, checked on a unit:
 // TODO.md "Phase 0, network shares").
@@ -186,6 +187,8 @@ constexpr Ms kSettleMs = 500;
 // Whether mountinfo text (/proc/self/mountinfo) has a mount at mountPoint. The kernel writes a
 // space, tab, newline and backslash in a path as three octal digits; they are decoded.
 bool mountInfoHas(const std::string& mountinfo, const std::string& mountPoint);
+// How many mounts it has there, one over the other.
+int mountCount(const std::string& mountinfo, const std::string& mountPoint);
 // The mount points one level under /mnt/shares in mountinfo text, decoded, in its order.
 std::vector<std::string> sharesInMountInfo(const std::string& mountinfo);
 
@@ -216,21 +219,28 @@ struct ShareStep {
 // One plan for the four slots. The module feeds it what happens (a slot's keys changed, a mount
 // attempt ended, the network came or went, the device sleeps or wakes) and does the steps due() hands
 // back; a mount attempt then runs in a child until mountDone(). Unmounts are lazy (MNT_DETACH), so
-// they never wait on a server that has gone.
+// the session never waits on a server that has gone (ShareIo::unmount).
 //
 // Rules:
 //   - a slot is mounted while it is enabled, present, without a config problem, the network is up
 //     and the device awake; else it is unmounted;
 //   - an attempt that fails sets the slot's error and is tried again after retryDelay; a config
 //     change, the network coming back or a wake tries again at once (the count starts again);
-//   - a config problem is reported as Failed and not retried until the config changes;
+//   - an attempt that succeeds after its slot's keys changed mounted the share as it was before
+//     (another server, another folder): down, and tried again with the new keys after kSettleMs;
+//   - a config problem is reported as Failed and not retried until the config changes (a mounted
+//     share edited into one is taken down);
+//   - two switched-on slots with one name would be one folder: the slot that is mounted there (or
+//     whose attempt runs) keeps it, else the lower one. The other is Failed until the folder is free;
 //   - the network going away unmounts every share and reports Unreachable for each enabled slot;
 //   - a sleep unmounts every share (the error stays as it was); the wake tries them again;
-//   - a mount whose config changed while it was up (other than enabled) stays as it is, as on
-//     Android, where the daemon reads the keys when it starts. A rename (the folder is the name)
-//     and a Read Only change (a flag of the mount) are the exceptions: down, and up again after
-//     kSettleMs. Nano switches a share off for a rename and off and on for Read Only, but the
-//     session can read the off and on as one unchanged "enabled";
+//   - a mount whose config changed while it was up is another share: down at once, and up again with
+//     the new keys once they have rested kSettleMs, so never with half of an edit. TLS and Allow
+//     Self-Signed count for WebDAV and FTP only (the kernel's clients take neither). Nano writes an
+//     edit between enabled 0 and 1, but the session can read the off and on as one unchanged
+//     "enabled"; what the mount was made with is compared instead;
+//   - an attempt whose slot's keys changed is ended (takeOutdatedAttempt), and the next one starts
+//     only when it is gone, so an old server's mount never lands on the new one's folder;
 //   - a slot switched off, removed or renamed has its error cleared;
 //   - a WebDAV or FTP mount whose client ended (lost) is taken down and tried again after
 //     retryDelay, with the client's reason as the error.
@@ -240,10 +250,8 @@ class Planner {
 
     // The slot's keys as they are now (also the first reading at start).
     void update(const Config& c, Ms now);
-    // A share found mounted at start (a session started again): kept if its slot wants it there,
-    // else unmounted by the next due().
-    void adopt(int slot, const std::string& mountPoint);
-    // A mount point under /mnt/shares that no slot owns (found at start): unmounted by due().
+    // A mount found under /mnt/shares at start (a session before made it): unmounted by due(), before
+    // any slot is mounted.
     void stray(const std::string& mountPoint);
 
     // Whether the device has a network (a route other than the loopback's).
@@ -255,6 +263,10 @@ class Planner {
     // The end of the attempt a Mount step started. ok: mounted at the step's mount point; else
     // error says why (an attempt ended by a sleep or the network's loss is not counted).
     void mountDone(int slot, bool ok, Error error, Ms now);
+    // True once when the slot is switched on and its running attempt started with other keys than it
+    // has now: the caller ends that attempt (ShareIo::cancel) and still reports its end to mountDone,
+    // which starts over with the new keys, whatever the attempt came to.
+    bool takeOutdatedAttempt(int slot);
     // The client serving the slot's mount at mountPoint ended on its own (thimsy-sharefs crashed or
     // was killed): its dead mount is taken down, error is shown and the slot is tried again after
     // retryDelay, as a failed attempt; a client that keeps ending backs off further each time, even
@@ -274,6 +286,9 @@ class Planner {
     Error error(int slot) const;
     bool mounted(int slot) const;
     bool busy(int slot) const;
+    // Whether another slot has this slot's folder: a mount, an attempt, or a lower switched-on slot
+    // with the same name (Rules, above).
+    bool nameTaken(int slot) const;
     // Whether any slot is switched on (the module watches the network only then).
     bool anyEnabled() const;
 
@@ -282,11 +297,10 @@ class Planner {
         Config config;
         bool mounted = false;
         std::string mountedAt;     // while mounted
-        std::string mountedSig;    // the config's signature when it was mounted
         Config mountedConfig;      // the config it was mounted with
         bool busy = false;         // an attempt runs
         std::string attemptAt;     // its mount point
-        std::string attemptSig;    // the config's signature when it started
+        std::string attemptSig;    // the config's signature when it started; "" once outdated
         Config attemptConfig;      // the config it started with
         bool problem = false;      // configProblem was not ""
         int failures = 0;
@@ -297,9 +311,9 @@ class Planner {
     Slot& slot(int n) { return slots_[n - 1]; }
     const Slot& slot(int n) const { return slots_[n - 1]; }
     bool wanted(const Slot& s) const;
-    // Whether a share mounted at mountedAt with config mounted must be mounted again for now: a new
-    // name (a new folder) or a new Read Only (a flag of the mount).
-    static bool remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now);
+    // Whether a share mounted with config mounted must be mounted again for now: any field a mount of
+    // its kind depends on differs.
+    static bool remountNeeded(const Config& mounted, const Config& now);
     void unmountSlot(Slot& s);
 
     Slot slots_[kMaxShares];

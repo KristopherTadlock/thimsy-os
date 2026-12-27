@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "NanoLaunch.h"   // shellQuote
 #include "NanoPlatform.h"
 #include "platform/seams/BtPairing.h"
 
@@ -40,7 +41,7 @@ bool confirmInbound(const std::string& mac, int variant, bool accept) {
         nanoplat::get().net->btConfirmInbound(mac, variant);
         return true;
     }
-    return system(("gammaos-net bt confirm " + mac + " reject 2>/dev/null").c_str()) == 0;
+    return system(("gammaos-net bt confirm " + nanolaunch::shellQuote(mac) + " reject 2>/dev/null").c_str()) == 0;
 }
 
 bool pairWithPin(const std::string& mac, const std::string& pin) {

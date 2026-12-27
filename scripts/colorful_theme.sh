@@ -16,8 +16,8 @@
 #
 # Usage: colorful_theme.sh fetch CACHE_DIR
 #          downloads the theme and the fonts into CACHE_DIR (kept between runs:
-#          a file already there is only checked) and checks each against its
-#          pinned sha256
+#          a file already there is only checked, and downloaded again when it is
+#          another) and checks each against its pinned sha256
 #        colorful_theme.sh build CACHE_DIR OUT [PICTURES_DIR]
 #          makes the theme folder OUT, which must not exist, from what fetch
 #          put in CACHE_DIR, with the console pictures of PICTURES_DIR (default
@@ -58,8 +58,14 @@ BARLOW_FILES=(
 )
 COLORFUL_PICTURES="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/mods/console-pictures"
 
+# fetch_checked of modlib.sh, for a script the Linux build runs alone: a cached file with another
+# checksum (an older version's under the same name, or damaged) is downloaded again.
 colorful_theme_download() {
-  [[ -f "$3" ]] || { curl -fsSL --retry 3 -o "$3.partial" "$1" && mv "$3.partial" "$3"; } || { echo "download failed: $1" >&2; exit 1; }
+  if [[ -f "$3" ]] && ! echo "$2  $3" | sha256sum -c --status; then
+    echo "$3 is not the file this build uses; downloading it again" >&2
+    rm -f "$3"
+  fi
+  [[ -f "$3" ]] || { curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o "$3.partial" "$1" && mv "$3.partial" "$3"; } || { echo "download failed: $1" >&2; exit 1; }
   echo "$2  $3" | sha256sum -c --quiet || { rm -f "$3"; echo "checksum mismatch: $3 (deleted from the cache)" >&2; exit 1; }
 }
 

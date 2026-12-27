@@ -1,4 +1,4 @@
-FACT-CHECK OF THE NANO PLATFORM-SEAM AUDIT (thimsy-os-linux, branch linux, HEAD 0e09194). Read only. I edited, built and ran nothing. My counting script and its output are in C:\Users\krist\AppData\Local\Temp\claude\a05db0c91d486b22\216a381f-418c-48c8-9542-04375b17814b\scratchpad\ (fc.py, fc_linux.json, fc_top.json, fc_linux_sites.json).
+FACT-CHECK OF THE NANO PLATFORM-SEAM AUDIT (thimsy-os-linux, branch linux, HEAD 0e09194). Read only. I edited, built and ran nothing. My counting script and its output are in scratchpad\ (the audit's own working folder, not in the repository) (fc.py, fc_linux.json, fc_top.json, fc_linux_sites.json).
 
 Bottom line: the design's main conclusion holds. The Linux build runs Android-shaped code through emulation layers, by design. But several claims it leans on are wrong or overstated:
 - The OTA claims are wrong: the OTA checker is not in the Linux binary.
@@ -189,16 +189,16 @@ Correction that changes the Linux numbers:
 - NDK media, SurfaceFlinger and other API reference counts (grep-approximate in the reports)
 
 Key files:
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoMenu.cpp (:493-560 boot decision, :4039-4040)
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoMenuMtp.cpp (:277-363)
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoTypec.cpp (:35-38, :120-125)
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/ShellGate.cpp (:65-95, :326-415, :541-605)
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/ControlKeys.cpp (:50-74, :156-168, :218-238)
-- C:/Users/krist/code/thimsy-os-linux/nano/compat/src/properties.cpp (:226-244)
-- C:/Users/krist/code/thimsy-os-linux/nano/cmake/features.cmake
-- C:/Users/krist/code/thimsy-os-linux/linux/package/thimsy-nano/thimsy-nano.mk (:54)
-- C:/Users/krist/code/thimsy-os-linux/linux/board/rk3566/common/rootfs-overlay/usr/share/thimsy/family/rk3566/hook (:35-40)
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoMenuPS3Menu.cpp (:12836-12876, :18454)
-- C:/Users/krist/code/thimsy-os-linux/libthimsy/tools/thimsy-prop.cpp (:228, :238)
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/Launcher.cpp (:128)
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/actions/Run.cpp (:105)
+- nano/NanoMenu.cpp (:493-560 boot decision, :4039-4040)
+- nano/NanoMenuMtp.cpp (:277-363)
+- nano/NanoTypec.cpp (:35-38, :120-125)
+- nano/platform/linux/ShellGate.cpp (:65-95, :326-415, :541-605)
+- nano/platform/linux/ControlKeys.cpp (:50-74, :156-168, :218-238)
+- nano/compat/src/properties.cpp (:226-244)
+- nano/cmake/features.cmake
+- linux/package/thimsy-nano/thimsy-nano.mk (:54)
+- linux/board/rk3566/common/rootfs-overlay/usr/share/thimsy/family/rk3566/hook (:35-40)
+- nano/NanoMenuPS3Menu.cpp (:12836-12876, :18454)
+- libthimsy/tools/thimsy-prop.cpp (:228, :238)
+- nano/platform/linux/Launcher.cpp (:128)
+- nano/platform/linux/actions/Run.cpp (:105)

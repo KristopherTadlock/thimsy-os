@@ -136,3 +136,36 @@ class LpTool(util.TestCase):
             m["extents"][0][1] = 1
             lptool.write_metadata(f, m)
         self.assertFails(self.tool("extract", self.super, "system_a", self.path("o")), "non-linear extents")
+
+    def test_grow_the_rg_cubes_own_layout(self):
+        """The metadata of the RG Cube's super as GammaOS Next 1.2 has it: a 10.2 header of 256 bytes,
+        three slots, _b partitions without extents. Grown, it is what a Thimsy build for the RG Cube
+        holds; the installer's lp.rs is held to the same sha256 (its tests/lp.rs)."""
+        parts = [(b"system_a", 0, 1, 1), (b"system_b", 1, 0, 2), (b"system_ext_a", 1, 0, 1),
+                 (b"system_ext_b", 1, 0, 2), (b"vendor_a", 1, 1, 1), (b"vendor_b", 2, 0, 2),
+                 (b"product_a", 2, 0, 1), (b"product_b", 2, 0, 2), (b"odm_a", 2, 1, 1),
+                 (b"odm_b", 3, 0, 2), (b"vendor_dlkm_a", 3, 1, 1), (b"vendor_dlkm_b", 4, 0, 2)]
+        exts = [(8203128, 2048), (1920000, 8206336), (478488, 10127360), (15936, 10606592)]
+        tables = b"".join([
+            *(lp.PARTITION.pack(name, 1, first, count, group) for name, first, count, group in parts),
+            *(lp.EXTENT.pack(sectors, 0, at, 0) for sectors, at in exts),
+            lp.GROUP.pack(b"default", 0, 0),
+            *(lp.GROUP.pack(name, 0, 5867831296) for name in (b"group_unisoc_a", b"group_unisoc_b")),
+            lp.DEVICE.pack(2048, MiB, 0, 5872025600, b"super", 0)])
+        header = bytearray(256)
+        struct.pack_into("<IHHI", header, 0, 0x414C5030, 10, 2, 256)
+        struct.pack_into("<I32s", header, 44, len(tables), hashlib.sha256(tables).digest())
+        struct.pack_into("<12I", header, 80, 0, 12, 52, 624, 4, 24, 720, 3, 48, 864, 1, 64)
+        struct.pack_into("<I", header, 128, 1)  # virtual A/B
+        header[12:44] = hashlib.sha256(header).digest()
+        geometry = bytearray(4096)
+        struct.pack_into("<I", geometry, 0, 0x616C4467)
+        struct.pack_into("<III", geometry, 40, 65536, 3, 4096)
+        slot = (bytes(header) + tables).ljust(65536, b"\0")
+        # The partitions' own data is not needed: grow only writes metadata.
+        cube = self.write("cube.img", bytes(4096) + geometry + bytes(4096) + slot * 6)
+        out = self.assertOk(self.tool("grow", cube, "system_a", "max")).stdout
+        self.assertIn("grew system_a by 430964736 bytes at offset 5438963712", out)
+        slots = lp.metadata_slots(cube, slots=3, max_size=65536)
+        self.assertEqual({hashlib.sha256(s).hexdigest() for s in slots},
+                         {"2b8640320ce2ccbd9cdfc9541f0b2e318ce9d8de0758477d4dfc01b8dd9a17d8"})

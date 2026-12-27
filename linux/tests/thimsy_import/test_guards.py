@@ -51,7 +51,7 @@ class GuardTest(unittest.TestCase):
         self.assertIn("wrote 0, removed 0", out)
 
     def test_firmware_block_and_unpack_order_are_guarded(self):
-        edit(self.src, MK, "rtw88/rtw8821c_fw.bin ${PKG_BUILD}", "rtw88/rtw8821c_fw_v2.bin ${PKG_BUILD}")
+        edit(self.src, MK, "rtw88/rtw8821c_fw.bin ${PKG_BUILD}", "rtl_bt/rtl8723ds_fw.bin ${PKG_BUILD}")
         code, _o, err = c.run(self.out, "H700", self.src)
         self.assertEqual(code, 3)
         self.assertIn(":pre_make_target:elif#1", err)
@@ -59,6 +59,55 @@ class GuardTest(unittest.TestCase):
         code, _o, err = c.run(self.out, "RK3566", self.src)
         self.assertEqual(code, 3)
         self.assertIn("scripts/unpack:patch-order", err)
+
+    def test_how_the_patches_are_applied_is_guarded(self):
+        edit(self.src, "scripts/unpack", 'patch -d "${PKG_BUILD}" -p1 <', 'patch -d "${PKG_BUILD}" -p1 -F3 <')
+        code, _o, err = c.run(self.out, "RK3566", self.src)
+        self.assertEqual(code, 3)
+        self.assertIn("changed: scripts/unpack:patch-order", err)
+
+    def test_a_new_block_for_the_family_stops_however_it_is_written(self):
+        # ROCKNIX's packages use each of these forms.
+        for new, name in (
+                ('  if [[ "${DEVICE}" =~ RK3326|RK3566|RK3576 ]]; then\n    x\n  fi\n', "pre_make_target:if#1"),
+                ('  if [[ "${DEVICE}" == RK* ]]; then\n    x\n  fi\n', "pre_make_target:if#1"),
+                ('  if [ ${DEVICE} != "RK3326" ]; then\n    x\n  fi\n', "pre_make_target:if#1"),
+                ('  if [ ! "${DEVICE}" = "RK3326" ]; then\n    x\n  fi\n', "pre_make_target:if#1"),
+                ('  if [ "${DEVICE}" = "H700" ]; then\n    x\n  else\n    y\n  fi\n', "pre_make_target:else#1"),
+                ('  case ${DEVICE} in\n    RK3399|RK3566)\n      x\n      ;;\n  esac\n', "pre_make_target:case#1"),
+                ('  [[ "${DEVICE}" == RK* ]] && x\n', "device-lines"),
+                ("  if grep -q '^CONFIG_CFG80211=[ym]' .config; then\n    x\n  fi\n", None)):
+            with self.subTest(new=new):
+                p = self.src / MK
+                was = p.read_bytes()
+                try:
+                    edit(self.src, MK, "pre_make_target() {\n", "pre_make_target() {\n" + new)
+                    if name is None:
+                        mk = c.cli.linuxmk.LinuxMk(p.read_text(encoding="utf-8"), MK)
+                        self.assertIn("[ym]", "".join(b.text for b in mk.cfg80211_blocks()))
+                        continue
+                    code, _o, err = c.run(self.out, "RK3566", self.src)
+                    self.assertEqual(code, 3, err)
+                    self.assertIn("added: %s:%s" % (MK, name), err)
+                finally:
+                    p.write_bytes(was)
+
+    def test_a_new_one_line_quirk_for_the_family_stops(self):
+        rel = "projects/ROCKNIX/packages/hardware/quirks/package.mk"
+        edit(self.src, rel, "  enable_service led-poweroff.service\n", "  enable_service led-poweroff.service\n"
+             '  [ "${DEVICE}" = "RK3566" ] && enable_service x.service\n')
+        code, _o, err = c.run(self.out, "RK3566", self.src)
+        self.assertEqual(code, 3, err)
+        self.assertIn("added: %s:device-lines" % rel, err)
+        code, _o, err = c.run(self.out, "H700", self.src)
+        self.assertEqual(code, 0, err)
+
+    def test_a_new_block_for_other_families_does_not_stop(self):
+        edit(self.src, MK, "pre_make_target() {\n",
+             'pre_make_target() {\n  if [[ "${DEVICE}" == SM* ]]; then\n    x\n  fi\n'
+             '  case ${DEVICE} in\n    S922X)\n      x\n      ;;\n  esac\n')
+        code, _o, err = c.run(self.out, "RK3566", self.src)
+        self.assertEqual(code, 0, err)
 
     def test_comment_only_change_does_not_stop(self):
         edit(self.src, MK, "    # Note that the patch dir 7.2", "    # NB: the patch dir 7.2")

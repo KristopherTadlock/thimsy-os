@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import unittest
 
@@ -55,6 +56,81 @@ class LinuxMkTest(unittest.TestCase):
         with self.assertRaises(ImportError_):
             self.mk.version("S922X")
 
+    def edited(self, old, new):
+        self.assertIn(old, MK)
+        return linuxmk.LinuxMk(MK.replace(old, new, 1), "package.mk")
+
+    def test_a_kernel_source_set_outside_the_case_stops(self):
+        # Once the branch has it bash takes the later line; the import would keep the branch's.
+        for line in ('PKG_VERSION="7.3.6"\n', 'PKG_URL="https://example.org/${PKG_VERSION}.tar.xz"\n',
+                     '[ "${DEVICE}" = "RK3566" ] && PKG_SHA256="00"\n'):
+            with self.subTest(line=line), self.assertRaisesRegex(ImportError_, "outside the case"):
+                self.edited("esac\n\nPKG_KERNEL_CFG_FILE", "esac\n" + line + "\nPKG_KERNEL_CFG_FILE").version("RK3566")
+
+    def test_patch_dirs_under_a_condition_stop(self):
+        for block in ('if [ "${TARGET_ARCH}" = "arm" ]; then\n  PKG_PATCH_DIRS+=" arm"\nfi\n',
+                      'if [ "${TARGET_ARCH}" = "arm" ]; then\nPKG_PATCH_DIRS+=" arm"\nfi\n',
+                      'case ${TARGET_ARCH} in\n  arm)\n    PKG_PATCH_DIRS+=" arm"\n    ;;\nesac\n'):
+            with self.subTest(block=block), self.assertRaisesRegex(ImportError_, "under a condition"):
+                self.edited("case ${DEVICE} in\n", block + "case ${DEVICE} in\n").patch_dirs("RK3566", "")
+
+    def test_a_value_of_more_than_one_word_stops(self):
+        old = '    PKG_PATCH_DIRS+=" 7.3"\n'
+        self.assertEqual(self.edited(old, old[:-1] + "  # note\n").patch_dirs("RK3566", "")[-1], "7.3")
+        for new in ('+=" 7.3 "${DEVICE}"-x"', '+=" 7.3"$(x)', "+=' ${DEVICE}'", '+=" \\${DEVICE}"', '+=" 7.3 \\'):
+            with self.subTest(new=new), self.assertRaisesRegex(ImportError_, "value not understood"):
+                self.edited(old, "    PKG_PATCH_DIRS" + new + "\n").patch_dirs("RK3566", "")
+        with self.assertRaisesRegex(ImportError_, "needs the shell"):
+            self.edited('PKG_VERSION="7.3.5"', 'PKG_VERSION="${KERNEL_VERSION}"').version("RK3566")
+
+    def test_shapes_bash_reads_another_way_stop(self):
+        env = {"DEVICE": "RK3566", "V": "a1b2"}
+        for cond in ('[[ "${DEVICE}" == ${OTHER} ]]', '[[ "${DEVICE}" == "RK"* ]]', '[[ "${DEVICE}" == "${OTHER}" ]]',
+                     '[[ "${DEVICE}" =~ ^[[:alnum:]]+$ ]]', '[[ "${DEVICE}" =~ \\d ]]', '[[ "${DEVICE}" =~ *66 ]]',
+                     '[[ "${DEVICE}" == @(RK3566|H700) ]]', '[ "${DEVICE}" =~ RK3566 ]'):
+            with self.subTest(cond=cond), self.assertRaises(ImportError_):
+                linuxmk.eval_test(cond, env)
+        with self.assertRaises(ImportError_):
+            linuxmk.expand("${V//[0-9]/}", env)
+        self.assertEqual(linuxmk.expand("${V/a/\\1}", env), "\\11b2")
+
+    def test_a_test_that_is_turned_round(self):
+        for line, rk3566, h700 in (
+                ('if [ ! "${DEVICE}" = "H700" ]; then', True, False),
+                ('if [ ! "${DEVICE}" != "H700" ]; then', False, True),
+                ('if [ "${ARCH}" = "arm" -a ! "${DEVICE}" = "H700" ]; then', True, False),
+                ('if [[ ! "${DEVICE}" =~ RK3326|H700 ]]; then', True, False),
+                ('if ! [[ "${DEVICE}" == RK* ]]; then', False, True),
+                ('if ! [ "${ARCH}" = "arm" ] && [ "${DEVICE}" = "H700" ]; then', False, True)):
+            with self.subTest(line=line):
+                self.assertEqual((linuxmk.device_test(line, "RK3566"), linuxmk.device_test(line, "H700")),
+                                 (rk3566, h700))
+
+    def test_which_branches_of_a_chain_are_the_familys(self):
+        def names(text, family):
+            mk = linuxmk.LinuxMk("f() {\n%s}\n" % text, "p", require_case=False)
+            return [b.name.split(":")[-1] for b in mk.device_blocks(family)]
+        chain = '  if [ "${DEVICE}" = "H700" ]; then\n    a\n  elif [ "${X}" = "1" ]; then\n    b\n  else\n    c\n  fi\n'
+        self.assertEqual(names(chain, "H700"), ["if#1"])
+        self.assertEqual(names(chain, "RK3566"), ["elif#1", "else#2"])
+        # An else of another question is nobody's, also inside a branch for one device.
+        plain = '  if [ "${X}" = "1" ]; then\n    a\n  else\n    b\n  fi\n'
+        self.assertEqual(names(plain, "RK3566"), [])
+        self.assertEqual(names('  if [ "${DEVICE}" = "H700" ]; then\n%s  fi\n' % plain, "RK3566"), [])
+        # One line for every device but one is left out.
+        self.assertEqual(names('  [ ! "${DEVICE}" = "H700" ] && a\n', "RK3566"), [])
+        self.assertEqual(names('  [ ! "${DEVICE}" != "RK3566" ] && a\n', "RK3566"), ["device-lines"])
+
+    def test_the_other_way_to_install_dtbs_is_named_as_its_own(self):
+        does = {h["block"]: h["does"] for h in self.mk.handport("S922X")}
+        self.assertEqual(does, {"package.mk:makeinstall_target:else#1": "family-specific shell block"})
+
+    def test_two_firmware_blocks_stop(self):
+        mk = self.edited("pre_make_target() {\n", 'pre_make_target() {\n  if [ "${DEVICE}" = "H700" ]; then\n'
+                         "    config CONFIG_EXTRA_FIRMWARE x\n  fi\n")
+        with self.assertRaisesRegex(ImportError_, "two blocks"):
+            mk.extra_firmware_block("H700")
+
     def test_extra_firmware_block(self):
         self.assertIsNone(self.mk.extra_firmware_block("RK3566"))
         self.assertIn('"H700"', self.mk.extra_firmware_block("H700").lines[0])
@@ -87,6 +163,17 @@ class QuirksTest(unittest.TestCase):
         self.assertIn("projects/ROCKNIX/packages/hardware/quirks/devices/Anbernic RG ARC-S/020-gpios", qf.sources)
 
 
+    def test_a_text_link_out_of_the_tree_is_refused(self):
+        with c.TempDir() as tmp:
+            tree = tmp / "tree"
+            shutil.copytree(str(c.FIXTURE), str(tree))
+            (tmp / "host.txt").write_text("host file\n", encoding="utf-8")
+            (tree / "planted").write_text("../host.txt", encoding="utf-8")
+            t = rocknix.RocknixTree(str(tree), "next", c.COMMIT)
+            with self.assertRaises(ImportError_):
+                t.read_text(t.path("planted"))
+
+
 class SchemaTest(unittest.TestCase):
     BOARDS = ["board/rk3566/devices/anbernic-rg-arc-d.json", "board/rk3566/devices/anbernic-rg-arc-s.json",
               "board/qemu-aarch64-virt/devices/qemu-virt.json"]
@@ -110,6 +197,11 @@ class SchemaTest(unittest.TestCase):
             bad = json.loads(json.dumps(doc))
             bad[field] = value
             self.assertTrue(devicejson.check(bad), "%s=%r accepted" % (field, value))
+
+    def test_a_pattern_ends_at_the_end_of_the_text(self):
+        schema = {"type": "string", "pattern": "^[a-z]+$"}
+        self.assertEqual(devicejson.validate("abc", schema), [])
+        self.assertTrue(devicejson.validate("abc\n", schema))
 
     def test_qemu_enter_is_south(self):
         doc = json.loads((c.LINUX / self.BOARDS[2]).read_text(encoding="utf-8"))

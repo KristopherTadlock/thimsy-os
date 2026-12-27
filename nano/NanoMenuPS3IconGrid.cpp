@@ -13,6 +13,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoIconGrid.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
@@ -31,23 +32,6 @@
 #include <utils/Log.h>
 
 namespace android {
-
-// Grid geometry (responsive: columns scale with panel width, capped 3..6).
-static const int kGridThumbMax = 28;   // LRU cap on decoded thumbnails
-
-static int gridCols(int w) { int c = w / 190; if (c < 3) c = 3; if (c > 6) c = 6; return c; }
-// Rows derive from the actual CELL height (cells are square, sized from the
-// width / column count), not a fixed pitch: the header (~110px scaled) and the
-// name+hints footer (~96px scaled) are reserved, and whatever cell rows truly
-// fit go in between. Keeps the grid from overflowing tall cells on wide panels.
-static int gridRows(int w, int h) {
-    int cols = gridCols(w);
-    float cell = (w - w * 0.12f) / cols;
-    float ts = fmaxf(1.0f, (float)h / 768.0f);
-    int r = (int)(((float)h - 110.0f * ts - 96.0f * ts) / cell);
-    if (r < 2) r = 2; if (r > 5) r = 5;
-    return r;
-}
 
 // Enumerate the bundled icon set once (dev override dir first, then the shipped
 // dir). Names are stored without the .png suffix and sorted case-insensitively.
@@ -81,6 +65,8 @@ void NanoMenu::loadIconGridNames() {
 }
 
 void NanoMenu::applyIconGridFilter() {
+    const int was = mIconGridCursor >= 0 && mIconGridCursor < (int)mIconGridFiltered.size()
+                        ? mIconGridFiltered[mIconGridCursor] : -1;
     mIconGridFiltered.clear();
     if (mIconGridFilter.empty()) {
         mIconGridFiltered.reserve(mIconGridNames.size());
@@ -92,10 +78,8 @@ void NanoMenu::applyIconGridFilter() {
                 mIconGridFiltered.push_back(i);
         }
     }
-    if (mIconGridCursor >= (int)mIconGridFiltered.size())
-        mIconGridCursor = (int)mIconGridFiltered.size() - 1;
-    if (mIconGridCursor < 0) mIconGridCursor = 0;
-    mIconGridTop = 0;
+    mIconGridCursor = icongrid::placeOf(mIconGridFiltered, was);
+    mIconGridTop = 0;   // renderIconGridPicker goes down to the highlighted icon
 }
 
 // Downscale an RGBA buffer to dst x dst with a simple area average.
@@ -144,7 +128,7 @@ GLuint NanoMenu::iconGridThumb(int nameIdx) {
     mIconGridThumb[nameIdx] = nmap;
     mIconGridLru.insert(mIconGridLru.begin(), nameIdx);
     // Evict beyond the cap.
-    while ((int)mIconGridLru.size() > kGridThumbMax) {
+    while ((int)mIconGridLru.size() > icongrid::kMaxCells) {
         int victim = mIconGridLru.back();
         mIconGridLru.pop_back();
         auto vit = mIconGridThumb.find(victim);
@@ -167,6 +151,7 @@ void NanoMenu::openIconGridPicker() {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
     loadIconGridNames();
     mIconGridFilter.clear();
+    mIconGridFiltered.clear();   // the last picker's: applyIconGridFilter would keep its highlight
     mIconGridCursor = 0;
     mIconGridTop = 0;
     mIconGridAnim = 0.0f;   // fade in on open
@@ -203,7 +188,7 @@ void NanoMenu::gsOpenIconFilePicker() {
 }
 
 // Commit a user-chosen image as this system's icon. The source can live on an SD card or a share
-// that may be unmounted later, so the file is copied into nano's own storage
+// that may be unmounted later, so the picture, reduced to an icon's size, is put in nano's own storage
 // (/data/system/nano_user_icons/<id>.png, or <id>_2.png and so on when another system's icon is that
 // file: nanosys::iconFileFor) and referenced by a stable "file:" path. gsRemoveSystem unlinks it
 // unless another system's icon is that file, so a deleted custom system cleans up its imported icon
@@ -213,8 +198,9 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
     XmbSystem& s = mXmbSystems[mGsEditIdx];
 
     // Validate the file is a real PNG/JPEG by its magic bytes before committing, so a mis-named or
-    // empty file never becomes a broken icon. The decode itself (any dimension/colour) is left to
-    // resolveSystemIcon, which falls back to the generic cartridge if it ever fails.
+    // empty file never becomes a broken icon, and then by decoding it: a damaged or far too large one
+    // is said to be so here, not shown as the generic cartridge later.
+    std::vector<uint8_t> px; int w = 0, h = 0;
     {
         unsigned char sig[8] = {0};
         FILE* f = fopen(path.c_str(), "rb");
@@ -224,7 +210,7 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
                              sig[3] == 'G' && sig[4] == 0x0D && sig[5] == 0x0A && sig[6] == 0x1A &&
                              sig[7] == 0x0A);
         const bool isJpeg = (got >= 3 && sig[0] == 0xFF && sig[1] == 0xD8 && sig[2] == 0xFF);
-        if (!isPng && !isJpeg) {
+        if ((!isPng && !isJpeg) || !decodeUserIcon(path, &px, &w, &h)) {
             feInfoDialog(trDyn("Import Icon"),
                          trDyn("That file is not a readable PNG or JPG image."));
             return;
@@ -235,33 +221,15 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
     // <id>.png, unless another system's icon is that file (OA-56: this device's own system with this
     // id, held behind the card's entry or shown under a view id, keeps its own): then a free name.
     std::string dst = nanosys::iconFileFor("/data/system/nano_user_icons", s.id, otherIconRefs(mGsEditIdx));
-    // Copy the raw bytes verbatim (preserve the user's exact file; the decode above was only a check).
-    bool ok = false;
-    FILE* in = fopen(path.c_str(), "rb");
-    if (in) {
-        FILE* out = fopen(dst.c_str(), "wb");
-        if (out) {
-            char buf[1 << 16]; size_t n; ok = true;
-            while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
-                if (fwrite(buf, 1, n, out) != n) { ok = false; break; }
-            if (ferror(in)) ok = false;
-            fclose(out);
-        }
-        fclose(in);
-    }
-    if (!ok) {
-        unlink(dst.c_str());
+    // As a PNG of an icon's size: a photo's full size would be decoded again at every start.
+    if (!writeUserIcon(dst, px, w, h)) {
         feInfoDialog(trDyn("Import Icon"), trDyn("Could not copy the image into storage."));
         return;
     }
-    chmod(dst.c_str(), 0644);
 
-    // Drop any cached texture for the old ref (or a prior import at this same path) so the new
-    // image is decoded fresh, then point the system at it.
-    std::string ref = "file:" + dst;
-    auto cached = mPs3IconRefCache.find(ref);
-    if (cached != mPs3IconRefCache.end()) mPs3IconRefCache.erase(cached);
-    s.iconRef = ref;
+    // A picture imported before at this same path is forgotten, so that the new one is decoded.
+    iconRefsRecheck();
+    s.iconRef = "file:" + dst;
     s.iconR = s.iconG = s.iconB = 1.0f;   // a full-colour import is shown untinted by default
     ALOGI("icongrid: imported custom icon %s for system %s", dst.c_str(), s.id.c_str());
     saveSystemsConfig();
@@ -277,20 +245,14 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
 
 void NanoMenu::iconGridNav(int dx, int dy) {
     if (mIconGridFiltered.empty()) return;
-    int cols = gridCols(mWidth);
+    int cols = icongrid::layoutFor(mWidth, mHeight).cols;
     int n = (int)mIconGridFiltered.size();
     int cur = mIconGridCursor;
     if (dx != 0) { cur += dx; }
     if (dy != 0) { cur += dy * cols; }
     if (cur < 0) cur = 0;
     if (cur >= n) cur = n - 1;
-    mIconGridCursor = cur;
-    // Keep the cursor row visible.
-    int rows = gridRows(mWidth, mHeight);
-    int curRow = mIconGridCursor / cols;
-    if (curRow < mIconGridTop) mIconGridTop = curRow;
-    if (curRow >= mIconGridTop + rows) mIconGridTop = curRow - rows + 1;
-    if (mIconGridTop < 0) mIconGridTop = 0;
+    mIconGridCursor = cur;   // renderIconGridPicker keeps its row visible
 }
 
 void NanoMenu::iconGridSelect() {
@@ -321,16 +283,19 @@ void NanoMenu::renderIconGridPicker() {
     // Dark scrim over the menu (fades in).
     drawQuad(0, 0, (float)W, (float)H, 0.04f, 0.05f, 0.06f, 0.92f * a);
 
-    int cols = gridCols(W), rows = gridRows(W, H);
+    const icongrid::Layout grid = icongrid::layoutFor(W, H);
+    const int cols = grid.cols, rows = grid.rows;
+    // Here, for every way the highlight or the grid changes: opening on the system's own icon, a filter,
+    // the pad, a drag, another screen.
+    mIconGridTop = icongrid::topRow(mIconGridCursor, grid, mIconGridTop);
     // Text scale: the grid previously used raw font scales (8px names at the
     // 16px FONT_CHAR_H), far too small to read on device. Scale with the panel
     // height so larger screens grow proportionally.
-    float ts = fmaxf(1.0f, (float)H / 768.0f);
+    float ts = icongrid::textScale(H);
     float margin = W * 0.06f;
-    float top = 110.0f * ts + slide;
+    float top = icongrid::kHeader * ts + slide;
     float footerH = 60.0f * ts;
-    float gridW = W - margin * 2.0f;
-    float cell = gridW / cols;
+    const float cell = grid.cell;
     float iconSz = cell * 0.66f;
 
     // Title + filter line.
@@ -363,7 +328,7 @@ void NanoMenu::renderIconGridPicker() {
     for (int idx = first; idx < last && idx < n; idx++) {
         int gi = idx - first;
         int cx = gi % cols, cy = gi / cols;
-        float x = margin + cx * cell;
+        float x = grid.left + cx * cell;
         float y = top + cy * cell;
         bool sel = (idx == mIconGridCursor);
         if (touch)
@@ -383,19 +348,24 @@ void NanoMenu::renderIconGridPicker() {
             drawGlassIcon(nmap, ix, iy, iconSz, iconSz, 1.0f, 1.0f, 1.0f, a);
     }
 
+    // A text wider than the screen (a large Font Size on a small one) is drawn smaller.
+    auto fitScale = [&](const char* s, float scale) {
+        const float tw = measureText(s, scale), room = W * 0.96f;
+        return tw > room ? scale * room / tw : scale;
+    };
     // Selected name + footer hints. Filenames are sanitized (underscores for
     // spaces); prettify back to spaces for display.
     if (mIconGridCursor >= 0 && mIconGridCursor < n) {
         std::string nm = mIconGridNames[mIconGridFiltered[mIconGridCursor]];
         for (char& c : nm) if (c == '_') c = ' ';
-        float ns = 1.2f * ts;
+        float ns = fitScale(nm.c_str(), 1.2f * ts);
         float tw = measureText(nm.c_str(), ns);
         drawText(nm.c_str(), (W - tw) * 0.5f, (float)H - footerH - 26.0f * ts, ns,
                  1.0f, 1.0f, 1.0f, a);
     }
     const std::string hintText = trDyn("Enter: Select    Y: Filter    X: Import PNG    Back: Cancel");
     const char* hints = hintText.c_str();
-    float hs = 0.9f * ts;
+    float hs = fitScale(hints, 0.9f * ts);
     float hw = measureText(hints, hs);
     drawText(hints, (W - hw) * 0.5f, (float)H - 30.0f * ts, hs, 0.7f, 0.78f, 0.88f, a);
     if (touch) touchHintText(hintText, (W - hw) * 0.5f, (float)H - 30.0f * ts, hs, {BTN_SOUTH, BTN_WEST, BTN_NORTH, BTN_EAST});

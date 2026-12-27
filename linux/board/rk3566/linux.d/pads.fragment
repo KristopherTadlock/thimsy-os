@@ -44,4 +44,5 @@ CONFIG_HID_SONY=y
 CONFIG_SONY_FF=y
 # Switch Pro, Joy-Cons and the NSO pads (hid-nintendo).
 CONFIG_HID_NINTENDO=y
+# needs: CONFIG_HID_NINTENDO
 CONFIG_NINTENDO_FF=y

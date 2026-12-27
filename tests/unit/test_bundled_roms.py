@@ -52,6 +52,8 @@ class Parse(util.TestCase):
             # A misspelt base would otherwise drop the line on both bases.
             ("local  x.scummvm  license=GPL  base=1.4.4", "base= must be nano or 1.2"),
             ("folder  n64  base=Nano", "base= must be nano or 1.2"),
+            # So would base= itself misspelt, which ships the line on both.
+            ("local  x.scummvm  license=GPL  bas=nano", "unknown field bas"),
         ]:
             p = self.write("list.txt", line + "\n")
             self.assertIn(message, exits(self, br.parse, p))
@@ -84,6 +86,60 @@ class Fetch(util.TestCase):
         self.assertEqual(os.listdir(self.cache), [])
         self.write("dl/game.bin", b"the real rom")
         self.assertEqual(br.fetch("gb/x.gb", fields, self.cache), b"the real rom")
+
+    def test_a_page_in_place_of_an_archive_is_not_kept(self):
+        """A server that answers with a web page: the page stayed in the cache, and every later build ended
+        in the same tarfile.ReadError until someone deleted it by hand."""
+        self.write("dl.zip", b"<html>Too many requests</html>")
+        fields = {"url": self.url("dl.zip"), "sha256": sha(b"zipped rom"), "member": "game.nes"}
+        self.assertIn("nes/g.nes: can't read game.nes", exits(self, br.fetch, "nes/g.nes", fields, self.cache))
+        self.assertEqual(os.listdir(self.cache), [])
+        with zipfile.ZipFile(self.path("dl.zip"), "w") as z:
+            z.writestr("game.nes", b"zipped rom")
+        self.assertEqual(br.fetch("nes/g.nes", fields, self.cache), b"zipped rom")
+
+    def fetch_quietly(self, func, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            return func(*args, self.cache), out.getvalue()
+
+    def test_a_new_file_at_the_same_address(self):
+        """The list follows an author who replaced the file: the download an earlier build kept is
+        fetched again, not reported as a wrong checksum."""
+        self.write("dl/game.bin", b"version 1")
+        url = self.url("dl/game.bin")
+        br.fetch("gb/x.gb", {"url": url, "sha256": sha(b"version 1")}, self.cache)
+        self.write("dl/game.bin", b"version 2")
+        data, out = self.fetch_quietly(br.fetch, "gb/x.gb", {"url": url, "sha256": sha(b"version 2")})
+        self.assertEqual(data, b"version 2")
+        self.assertIn("downloading it again", out)
+        # A checksum neither file has: one more download, then the refusal.
+        self.assertIn("(download deleted from the cache)",
+                      exits(self, br.fetch, "gb/x.gb", {"url": url, "sha256": "0" * 64}, self.cache))
+
+    def test_a_new_archive_at_the_same_address(self):
+        """The same with archives, where the old one has no such member (zip and tar) or another checksum (tree)."""
+        def pack(kind, name, data):
+            if kind == "tar":
+                with tarfile.open(self.path("dl.pack"), "w:gz") as t:
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    t.addfile(info, io.BytesIO(data))
+            else:
+                with zipfile.ZipFile(self.path("dl.pack"), "w") as z:
+                    z.writestr(name, data)
+        for kind in ("zip", "tar"):
+            with self.subTest(kind=kind):
+                for n in ("1", "2"):
+                    pack(kind, f"game-{n}.nes", f"{kind} {n}".encode())
+                    fields = {"url": self.url("dl.pack"), "sha256": sha(f"{kind} {n}".encode()),
+                              "member": f"game-{n}.nes"}
+                    data, _ = self.fetch_quietly(br.fetch, "nes/g.nes", fields)
+                    self.assertEqual(data, f"{kind} {n}".encode())
+        for n in ("1", "2"):
+            pack("zip", f"carts/{n}.p8", n.encode())
+            fields = {"url": self.url("dl.pack"), "sha256": util.sha256_file(self.path("dl.pack")), "member": "carts"}
+            files, _ = self.fetch_quietly(br.fetch_tree, "pico8/", fields)
+            self.assertEqual(files, {f"pico8/{n}.p8": n.encode()})
 
     def test_member_of_archives(self):
         with zipfile.ZipFile(self.path("dl.zip"), "w") as z:
@@ -120,6 +176,14 @@ class Fetch(util.TestCase):
         fields = {"url": self.url("t.zip"), "sha256": "0" * 64, "member": "repo/carts"}
         self.assertIn("archive sha256 doesn't match", exits(self, br.fetch_tree, "pico8/", fields, self.cache))
         self.assertEqual(os.listdir(self.cache), [])
+
+
+class Names(util.TestCase):
+    def test_names_a_games_card_holds(self):
+        br.check_names(["ROMs/gb/Lala (gnrom) & Co. [v1.0].gb", "ROMs/gb/Pok\u00e9.gb", "ROMs/nes/Lala.gb"])
+        for name in ("ROMs/gb/What?.gb", "ROMs/gb/Zone: 2.gb", "ROMs/gb/tab\t.gb", "ROMs/gb/G/../../x", "ROMs//x"):
+            self.assertIn("a games card can't hold this name", exits(self, br.check_names, [name]), name)
+        self.assertIn("one file on a games card", exits(self, br.check_names, ["ROMs/gb/a.gb", "ROMs/gb/A.gb"]))
 
 
 class Media(util.TestCase):
@@ -225,6 +289,22 @@ class Main(util.TestCase):
             f.writestr("game-1.0/game.dsk", b"DSK")
             f.writestr("game-1.0/readme.txt", b"readme")
         return z
+
+    def test_a_name_a_games_card_cannot_hold(self):
+        """From inside a tree's archive, where the list doesn't show it. exFAT refuses the copy on the first
+        boot, and Nano's box art index is then left out for every game."""
+        self.write("licenses/scummvm/G/LICENSE.txt", "tree license")
+        good = open(self.list).read()
+        for name in ("game-1.0/What now?.txt", "game-1.0/../../evil.txt"):
+            with self.subTest(name=name):
+                z = self.path("dl/game.zip")
+                with zipfile.ZipFile(z, "w") as f:
+                    f.writestr(name, b"x")
+                self.write("list.txt", good + f"tree  scummvm/G/  url=file://{z}  sha256={util.sha256_file(z)}"
+                           "  member=game-1.0  license=Freeware\n")
+                proc, out = self.build()
+                self.assertFails(proc, "a games card can't hold this name")
+                self.assertFalse(os.path.exists(out))
 
     def test_base_lines(self):
         """base=nano lines ship only on the 1.4.4 base, base=1.2 lines only on 1.2."""

@@ -19,7 +19,13 @@
 //     shows no title, artist or album (never the last track's). The number counts from 1 again in
 //     every Nano process, and Nano exits at each game launch, so the bridge forgets the one it read
 //     whenever the player has nothing loaded: the first track after a game may carry a number seen
-//     before, and its file is read all the same.
+//     before, and its file is read all the same (after kTitleWaitMs, if the number never moves).
+//   - the file is written by a thread of Nano's own, so .state, .kind, .pos and .dur of a new track
+//     come first and its .meta some milliseconds later, longer on a busy card. The remote is told a
+//     track's title and length together: BlueZ tells it "track changed" for each Metadata, and a
+//     remote that is still asking about the first one is not told of the second, so the old title with
+//     the new length could stay for the whole song. A length that comes alone waits for the title, at
+//     most kTitleWaitMs (it may be a length found late, or the next track may have the same tags).
 //
 // BlueZ's AVRCP target talks to a registered MPRIS player (org.bluez.Media1.RegisterPlayer): it
 // calls the player's Play, Pause, Stop, Next and Previous for the remote's buttons and shows the
@@ -106,24 +112,18 @@ int64_t secondsUs(const std::string& value);
 // link, except a link that only root (or the reader) can have made and can change, such as /data
 // (CU-REVIEW-47): nano's /data/system replaced by a link does not take root's read elsewhere.
 std::string readMetaFile(const std::string& path);
-// BlueZ's ObjectManager said interfaces left the object at path (InterfacesRemoved). True when the
-// player registered on the controller `adapter` went with them: the controller itself
-// (org.bluez.Adapter1) or its media interface (org.bluez.Media1) left that object. bluetoothd stays
-// (no NameOwnerChanged), so the player has to be registered again once a controller is there.
-bool removalDropsPlayer(const std::string& adapter, const std::string& path,
-                        const std::vector<std::string>& interfaces);
-
-// BlueZ's ObjectManager said interfaces came to the object at path (InterfacesAdded). True when the
-// player can be registered now: the media interface (org.bluez.Media1) came to the controller the
-// agent uses (`adapter`), or to any object when it knows no controller yet ("": the interface is
-// only ever a controller's). This, not a timer, is what brings the registration when a controller
-// appears after the agent started or comes back after it went.
-bool additionOffersPlayer(const std::string& adapter, const std::string& path,
-                          const std::vector<std::string>& interfaces);
+// The interfaces of an object BlueZ has, or those that came to one (ObjectManager's InterfacesAdded).
+// True when the player is to be registered there: it has the media interface (org.bluez.Media1),
+// which only a controller has. Every controller that has it gets the player, as BlueZ keeps players
+// for each apart: headphones on a USB stick see only the stick's. The signal, not a timer, is what
+// brings the registration when a controller appears after the agent started or comes back after it
+// went (BlueZ dropped the player with it).
+bool offersPlayer(const std::vector<std::string>& interfaces);
 
 class MediaBridge {
  public:
     static constexpr int64_t kSeekToleranceMs = 2000;
+    static constexpr Ms kTitleWaitMs = 1000;
 
     MediaBridge(Keys& keys, MediaBus& bus, std::function<std::string(const std::string&)> readFile,
                 std::function<Ms()> now, std::function<void(const std::string&)> log);
@@ -134,6 +134,9 @@ class MediaBridge {
     bool method(const std::string& name);
     // Nano's keys may have changed: reads them, and tells the bus what changed.
     void keysChanged();
+    // When tick() has something to do (a length whose title has not come); -1 for never.
+    Ms nextDeadline() const { return titleDue_; }
+    void tick();
     // The player as last told to the bus (its position as last sent).
     const PlayerState& state() const { return state_; }
     // The same with the position as it is now: counted on from the last one sent while playing, as
@@ -147,7 +150,9 @@ class MediaBridge {
     std::function<Ms()> now_;
     std::function<void(const std::string&)> log_;
     PlayerState state_;
-    std::string metaGen_;         // the .meta generation last read; none while nothing is loaded
+    std::string metaGen_;         // .meta as last read, or as it stands while nothing is loaded
+    bool metaRead_ = false;       // metaGen_'s file was read for what is loaded now
+    Ms titleDue_ = -1;            // when the wait for a new track's generation ends; -1: none
     Ms positionAt_ = 0;           // when state_.positionUs was sent
 };
 

@@ -115,7 +115,8 @@ int BatteryWarner::update(int level, bool plugged) {
 }
 
 bool batteryEmpty(const SupplyState& s, int shutdownMv) {
-    if (!s.batteryFound || s.externalPower) return false;
+    if (!s.batteryFound) return false;
+    if (s.externalPower && s.status != "Discharging") return false;
     if (s.percent == 0) return true;
     return shutdownMv > 0 && s.voltageUv >= 0 && s.voltageUv < static_cast<long long>(shutdownMv) * 1000;
 }
@@ -211,6 +212,10 @@ class BatteryModule : public Module {
             case kTimerConfirm: {
                 if (state_ != State::Confirming) break;
                 const SupplyState s = readSupplies(ctx.sysfs());
+                if (stopForPower(ctx, s)) {
+                    evaluate(ctx);
+                    break;
+                }
                 if (!batteryEmpty(s, rules_.shutdownMv)) {
                     state_ = State::None;
                     ctx.log("the battery is not empty after all (" + describe(s) + ")");
@@ -226,9 +231,8 @@ class BatteryModule : public Module {
             case kTimerShutdown: {
                 if (state_ != State::ShuttingDown) break;
                 const SupplyState s = readSupplies(ctx.sysfs());
-                if (s.externalPower) {
-                    state_ = State::None;
-                    ctx.log("outside power came: no power-off");
+                if (stopForPower(ctx, s)) {
+                    evaluate(ctx);
                     break;
                 }
                 state_ = State::Done;
@@ -250,6 +254,20 @@ class BatteryModule : public Module {
         return d;
     }
 
+    // Outside power that came since the last read, or that charges the battery now, stops an empty
+    // shutdown under way; true when it did. A charger that was there all along and is too weak does not.
+    bool stopForPower(Context& ctx, const SupplyState& s) {
+        const bool came = s.externalPower && !onPower_;
+        onPower_ = s.externalPower;
+        if (!s.externalPower || (!came && batteryEmpty(s, rules_.shutdownMv))) return false;
+        if (state_ != State::Confirming && state_ != State::ShuttingDown) return false;
+        ctx.cancelTimer(kTimerConfirm);
+        ctx.cancelTimer(kTimerShutdown);
+        state_ = State::None;
+        ctx.log("outside power came: no power-off");
+        return true;
+    }
+
     void evaluate(Context& ctx) {
         const SupplyState s = readSupplies(ctx.sysfs());
         if (!s.batteryFound) return;   // mains only, or no battery driver: nothing to warn about
@@ -258,15 +276,7 @@ class BatteryModule : public Module {
             ctx.log("battery at " + std::to_string(s.percent) + "%: the " + std::to_string(t) + " % warning");
             writeNanoNotice(ctx, "battery_low", std::to_string(s.percent));
         }
-        if (s.externalPower) {
-            if (state_ == State::Confirming || state_ == State::ShuttingDown) {
-                ctx.cancelTimer(kTimerConfirm);
-                ctx.cancelTimer(kTimerShutdown);
-                state_ = State::None;
-                ctx.log("outside power came: no power-off");
-            }
-            return;
-        }
+        stopForPower(ctx, s);
         if (state_ == State::None && batteryEmpty(s, rules_.shutdownMv)) {
             state_ = State::Confirming;
             ctx.log("the battery reads empty (" + describe(s) + "): reading it again in " +
@@ -278,6 +288,7 @@ class BatteryModule : public Module {
     BatteryRules rules_;
     BatteryWarner warner_;
     State state_ = State::None;
+    bool onPower_ = false;   // outside power at the last read
 };
 
 }  // namespace

@@ -1,0 +1,3 @@
+# How large a 7z solid block may be, by the free memory (NanoArchiveMem.h).
+[test-unit]
+test/unit/NanoArchiveMem_test.cpp

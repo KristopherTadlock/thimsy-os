@@ -31,6 +31,9 @@ struct Target {
     struct stat dirSt = {};
     struct stat readSt = {};     // the file as read, to see whether the emulator wrote it meanwhile
     bool haveRead = false;
+    // writeLines also waits until the new file's name is on the disk: a "once" setting's record is there
+    // already, and a power cut in between would leave the setting recorded and never made.
+    bool syncFolder = false;
     Target() = default;
     Target(const Target&) = delete;
     Target& operator=(const Target&) = delete;
@@ -50,7 +53,8 @@ bool openTarget(const std::string& path, Target* t);
 bool readTarget(Target& t, std::string* out);
 // Replaces the file through a temporary one in the same open folder. The new file belongs to the
 // folder's owner, with the old file's permission bits (rw only; 0660 for a new file). `fresh`: a
-// new file; otherwise nothing is written if the emulator changed the file since it was read.
+// new file; otherwise nothing is written if the emulator changed the file since it was read. false, with
+// the old file as it was, also when a full or failing disk kept the new one from its owner or label.
 bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh = false);
 // The text's lines, without their line ends.
 std::vector<std::string> toLines(const std::string& text);

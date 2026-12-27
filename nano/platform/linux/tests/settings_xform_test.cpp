@@ -26,8 +26,10 @@
 #include <string>
 
 #include <cutils/properties.h>
+#include <linux/input.h>
 
 #include "compat_test_util.h"
+#include "platform/seams/PadAxes.h"
 
 using compat_test::ScratchDir;
 using nanoplat::SettingSource;
@@ -108,6 +110,14 @@ TEST_F(XformSettingsTest, CalibratingIsWatchedNotASetting) {
     EXPECT_FALSE(settings->supports(SettingSource::kProp, key));
     EXPECT_FALSE(settings->write(SettingSource::kProp, key, "1"));
     EXPECT_EQ(prop(key), "<unset>");
+}
+
+// The wizard saves the right stick under the codes the PadAxes seam names: the keys padd reads.
+TEST_F(XformSettingsTest, TheWizardSavesTheRightStickWherePaddReadsIt) {
+    ASSERT_TRUE(nanoseam::padaxes::rightStickOnRxRy());
+    const std::string prefix = "persist.gammaos.gamepad.cal_axis";
+    EXPECT_TRUE(nanolinux::settings::isPaddSetting(prefix + std::to_string(ABS_RX)));
+    EXPECT_TRUE(nanolinux::settings::isPaddSetting(prefix + std::to_string(ABS_RY)));
 }
 
 }  // namespace

@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Thimsy OS contributors
  *
- * libthimsy-plane's core tests (make check): the framebuffer table and the shader's decisions, on
- * an injected clock. No libdrm, EGL or GL. The fake-KMS shell tests (shader off is byte-identical
- * pass-through; a substituted flip keeps flags and user_data; a refused one re-issues the game's
- * call) come with phase O2's fake KMS (overlay.md 12, global-shaders.md 12).
+ * libthimsy-plane's core tests (make check): the framebuffer table, the shader's decisions, turned and
+ * stacked panels, Black Frame Insertion, the display lease and its re-target, on an injected clock. No
+ * libdrm, EGL or GL: the hook itself runs against a fake KMS in shell_test.c.
  */
 #define _GNU_SOURCE /* O_CLOEXEC and O_PATH, for the lease test */
 #include <errno.h>
 #include <fcntl.h>
+#include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -142,6 +142,12 @@ static void test_reshade_and_free(void) {
     st.last_reshade_ns = 1040 * ms;
     CHECK(!tp_shade_should_reshade(&st, 1060 * ms, 3, 1), "the menu's cap limits re-shades");
     CHECK(tp_shade_should_reshade(&st, 1100 * ms, 3, 1), "after the cap");
+    st.settings_shown = 3; /* the re-shade that asked for the new shader drew with the one before */
+    CHECK(!tp_shade_should_reshade(&st, 1100 * ms, 3, 1), "while it compiles there is nothing new to show");
+    tp_shade_note_compiled(&st, 3);
+    CHECK(tp_shade_should_reshade(&st, 1100 * ms, 3, 1), "compiled while the game is paused: re-shade with it");
+    CHECK(!tp_shade_should_reshade(&st, 1010 * ms, 3, 1), "compiled while the game flips: its next flip takes it");
+    st.settings_shown = 1;
     CHECK(tp_shade_should_reshade(&st, 1100 * ms, 3, 0), "off with a hook buffer on screen: the game's frame goes back");
     st.ring_on_screen = 0;
     CHECK(!tp_shade_should_reshade(&st, 1100 * ms, 3, 0), "off with the game's own frame on screen: no modeset");
@@ -740,11 +746,19 @@ static void test_bfi(void) {
     CHECK(tp_bfi_vblank(&b, 10 * p5996, &frame) == TP_BFI_SHOW_CONTENT && frame == f3 && f3 != f2,
           "menu close resumes with the first flip");
 
+    /* A mode set: nothing, not even black, until the next flip, which shows at once. */
+    tp_bfi_shown(&b, frame, 10 * p5996);
+    tp_bfi_flip(&b, 10 * p5996 + 1000, NULL, NULL);
+    tp_bfi_restart(&b);
+    CHECK(tp_bfi_vblank(&b, 11 * p5996, &frame) == TP_BFI_SHOW_NOTHING && b.pending_id == 0, "restart: nothing held");
+    f1 = tp_bfi_flip(&b, 11 * p5996 + 1000, NULL, NULL);
+    CHECK(tp_bfi_vblank(&b, 12 * p5996, &frame) == TP_BFI_SHOW_CONTENT && frame == f1, "restart: the next flip shows");
+
     /* Turned off: nothing; on again: the cadence starts afresh. */
     tp_bfi_set_enabled(&b, 0);
-    CHECK(tp_bfi_vblank(&b, 11 * p5996, &frame) == TP_BFI_SHOW_NOTHING && b.pending_id == 0, "off: nothing held");
+    CHECK(tp_bfi_vblank(&b, 13 * p5996, &frame) == TP_BFI_SHOW_NOTHING && b.pending_id == 0, "off: nothing held");
     tp_bfi_set_enabled(&b, 1);
-    CHECK(b.shown_id == 0 && tp_bfi_vblank(&b, 12 * p5996, &frame) == TP_BFI_SHOW_NOTHING, "on again: a fresh start");
+    CHECK(b.shown_id == 0 && tp_bfi_vblank(&b, 14 * p5996, &frame) == TP_BFI_SHOW_NOTHING, "on again: a fresh start");
 
     /* Misses: three within one second turn BFI off for the launch; spread out they do not. */
     CHECK(!tp_bfi_note_miss(&b, 50000000LL) && !tp_bfi_note_miss(&b, 60000000LL), "two misses keep bfi");
@@ -754,6 +768,25 @@ static void test_bfi(void) {
     tp_bfi_flip(&b, 1400000000LL, NULL, NULL);
     CHECK(tp_bfi_vblank(&b, 1410000000LL, &frame) == TP_BFI_SHOW_NOTHING && b.pending_id == 0,
           "disabled shows nothing and holds nothing");
+}
+
+/* The Black Floor is read inside the game, which may have taken the System Language's decimal comma. */
+static void test_bfi_comma_locale(void) {
+    static const char* const kNames[] = {"de_DE.UTF-8", "fr_FR.UTF-8", "es_ES.UTF-8", "it_IT.UTF-8"};
+    const char* loc = NULL;
+    size_t i;
+    for (i = 0; i < sizeof(kNames) / sizeof(kNames[0]) && loc == NULL; i++)
+        if (setlocale(LC_NUMERIC, kNames[i]) != NULL && strcmp(localeconv()->decimal_point, ",") == 0) loc = kNames[i];
+    if (loc != NULL) {
+        const tp_bfi_settings s = tp_bfi_parse("true", "ctm", "0.25");
+        CHECK(s.black_floor == 0.25, "%s: a Black Floor of 0.25 gave %g", loc, s.black_floor);
+    } else {
+        /* scripts/ci_host_libraries.sh makes German for GitHub's runners: there the case must run. */
+        const char* ci = getenv("GITHUB_ACTIONS");
+        CHECK(ci == NULL || strcmp(ci, "true") != 0, "no locale with a decimal comma on a CI runner");
+        printf("core_test: no locale with a decimal comma is installed; the Black Floor's locale case was not run\n");
+    }
+    setlocale(LC_NUMERIC, "C");
 }
 
 /* Keep Running's re-target (parity item 19): the id maps, the errors a revoked lease's call fails
@@ -793,10 +826,48 @@ static void test_retarget(void) {
     CHECK(tp_retarget_lost(EACCES) && tp_retarget_lost(ENOENT) && tp_retarget_lost(EINVAL) && tp_retarget_lost(EPERM),
           "a revoked lease's errors");
     CHECK(!tp_retarget_lost(EBUSY) && !tp_retarget_lost(EINTR) && !tp_retarget_lost(0), "other errors are not");
-    CHECK(tp_retarget_answer_ok("lease", 5) && tp_retarget_answer_ok("lease\n", 6), "the lease");
-    CHECK(!tp_retarget_answer_ok("error no lease", 14) && !tp_retarget_answer_ok("leases", 6) &&
-              !tp_retarget_answer_ok(NULL, 0) && !tp_retarget_answer_ok("", 0),
-          "anything else");
+    {
+        int turn = 5;
+        CHECK(tp_retarget_answer_ok("lease", 5, &turn) && turn == -1 && tp_retarget_answer_ok("lease\n", 6, &turn),
+              "the lease");
+        CHECK(!tp_retarget_answer_ok("error no lease", 14, &turn) && !tp_retarget_answer_ok("leases", 6, &turn) &&
+                  !tp_retarget_answer_ok(NULL, 0, &turn) && !tp_retarget_answer_ok("", 0, &turn),
+              "anything else");
+        CHECK(tp_retarget_answer_ok("lease 0", 7, &turn) && turn == 0, "of a TV (%d)", turn);
+        CHECK(tp_retarget_answer_ok("lease 270\n", 10, &turn) && turn == 270, "of a turned screen (%d)", turn);
+        CHECK(!tp_retarget_answer_ok("lease 45", 8, &turn) && !tp_retarget_answer_ok("lease ", 6, &turn) && turn == -1,
+              "no rotation of a screen");
+    }
+    {
+        /* Which screen the new lease is of. */
+        const uint32_t conn = 71, crtc = 68, both[2] = {70, 71}, vps[2] = {85, 68};
+        CHECK(tp_retarget_same_screen(71, 68, &conn, 1, &crtc, 1), "the game's own");
+        CHECK(tp_retarget_same_screen(71, 68, both, 2, vps, 2), "among two");
+        CHECK(tp_retarget_same_screen(0, 0, &conn, 1, &crtc, 1), "not known: the game's own");
+        CHECK(!tp_retarget_same_screen(70, 68, &conn, 1, &crtc, 1), "another connector");
+        CHECK(!tp_retarget_same_screen(71, 85, &conn, 1, &crtc, 1), "the same through another CRTC");
+        CHECK(!tp_retarget_same_screen(71, 68, &conn, 0, &crtc, 0), "an empty lease");
+    }
+    {
+        int base, delta;
+        /* Clockwise. A program that turned itself for a 270 panel, on a TV: its picture turned back. */
+        tp_retarget_turn(270, 270, 0, 0, &base, &delta);
+        CHECK(base == 0 && delta == 90, "from a turned panel to a TV (%d, %d)", base, delta);
+        /* From a TV to that panel. */
+        tp_retarget_turn(0, 0, 0, 270, &base, &delta);
+        CHECK(base == 0 && delta == 270, "from a TV to a turned panel (%d, %d)", base, delta);
+        /* Launched at 270, turned live by itself to 0 since: upright already on a TV, and back on the panel
+         * at its launch rotation the copy makes the whole turn. */
+        tp_retarget_turn(270, 0, 0, 0, &base, &delta);
+        CHECK(base == 270 && delta == 0, "after a live turn of its own (%d, %d)", base, delta);
+        tp_retarget_turn(270, 0, 0, 270, &base, &delta);
+        CHECK(base == 270 && delta == 270, "and home again (%d, %d)", base, delta);
+        /* Its plane turned the picture: that turn stays behind with the plane. */
+        tp_retarget_turn(270, 270, 270, 0, &base, &delta);
+        CHECK(base == 270 && delta == 0, "a plane that turned (%d, %d)", base, delta);
+        tp_retarget_turn(180, 180, 0, 180, &base, &delta);
+        CHECK(base == 0 && delta == 0, "nothing changed (%d, %d)", base, delta);
+    }
 }
 
 int main(void) {
@@ -812,6 +883,7 @@ int main(void) {
     test_turn_plane();
     test_stack();
     test_bfi();
+    test_bfi_comma_locale();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

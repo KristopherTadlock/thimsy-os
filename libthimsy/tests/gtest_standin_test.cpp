@@ -113,7 +113,7 @@ TEST(StandIn, NoFatalFailurePassesThrough) {
 }
 
 TEST(StandIn, ReportsFailuresLikeGoogleTest) {
-    if (selfcheck().empty()) GTEST_SKIP() << "THIMSY_GTEST_SELFCHECK is not set";
+    ASSERT_FALSE(selfcheck().empty()) << "THIMSY_GTEST_SELFCHECK is not set";
     const auto r = thimsy_test::runTool({selfcheck()});
     EXPECT_EQ(r.code(), 1);
     // What tests/unit/test_nano_units.py asserts of the old stand-in.
@@ -148,7 +148,7 @@ TEST(StandIn, ReportsFailuresLikeGoogleTest) {
 }
 
 TEST(StandIn, Filters) {
-    if (selfcheck().empty()) GTEST_SKIP() << "THIMSY_GTEST_SELFCHECK is not set";
+    ASSERT_FALSE(selfcheck().empty()) << "THIMSY_GTEST_SELFCHECK is not set";
     auto r = thimsy_test::runTool({selfcheck(), "--gtest_filter=A.Passes"});
     EXPECT_EQ(r.code(), 0);
     EXPECT_EQ(lastLine(r.out), "1 tests, 0 failed\n");

@@ -18,17 +18,6 @@ SYSTEM="$1"
 MODS="$(cd "$(dirname "$0")" && pwd)"
 source "$MODS/../scripts/modlib.sh"
 
-dir="$SYSTEM/product/usr/keylayout"
-idc="$SYSTEM/product/usr/idc"
-for d in "$SYSTEM/product/usr" "$dir" "$idc"; do
-  if [[ ! -d "$d" ]]; then
-    sudo install -d -m 755 -o root -g root "$d"
-    sudo setfattr -n security.selinux -v u:object_r:system_file:s0 "$d"
-  fi
-done
-install_system_file "$MODS/keylayout/Vendor_484b_Product_1101.kl" "$dir/Vendor_484b_Product_1101.kl"
-install_system_file "$MODS/idc/Vendor_484b_Product_1101.idc" "$idc/Vendor_484b_Product_1101.idc"
-
 # PPSSPP's controls, set for the buttons' print, move to their positions: Cross
 # on the bottom button, Circle on the right one, Square on the left and Triangle
 # on the top. (10-update-emulators.sh does the same for RetroArch's binds.) The
@@ -106,5 +95,17 @@ then
 elif (($? != 3)); then
   exit 1
 fi
+
+# After PPSSPP's controls: binds that are not the expected ones stop the build with the image as it was.
+dir="$SYSTEM/product/usr/keylayout"
+idc="$SYSTEM/product/usr/idc"
+for d in "$SYSTEM/product/usr" "$dir" "$idc"; do
+  if [[ ! -d "$d" ]]; then
+    sudo install -d -m 755 -o root -g root "$d"
+    sudo setfattr -n security.selinux -v u:object_r:system_file:s0 "$d"
+  fi
+done
+install_system_file "$MODS/keylayout/Vendor_484b_Product_1101.kl" "$dir/Vendor_484b_Product_1101.kl"
+install_system_file "$MODS/idc/Vendor_484b_Product_1101.idc" "$idc/Vendor_484b_Product_1101.idc"
 
 echo "the built-in controller reports its face buttons by position; PPSSPP's controls follow"

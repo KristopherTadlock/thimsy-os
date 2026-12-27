@@ -34,6 +34,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAppFiles.h"
+#include "NanoAtomicFile.h"
 #include "NanoBiosUtil.h"
 #include "NanoButtonLabels.h"
 #include "NanoDsLayoutApply.h"
@@ -106,7 +107,6 @@ static void sdListFiles(const std::string& dir, const std::string& rel, std::vec
     }
     closedir(d);
 }
-static const char* const kBiosManifestPath = "/data/system/nano_bios/installed.json";   // NanoBiosInstall.cpp
 static const char* const kEmuSdProp = "persist.gammaos.nano.emu_sd";   // emulator files kept on the card: "1"
 static const char* const kEmuSdCardProp = "persist.gammaos.nano.emu_sd_card";   // the card adopted last (its id)
 static const char* const kEmuSdSkipProp = "sys.gammaos.nano.emu_sd_skip";   // a card left alone this boot (Not Now)
@@ -125,6 +125,8 @@ static const char* const kEmuMoveLock = "/data/system/nano_emu_move.lock";
 static const char* const kEsdeSdProp = "persist.gammaos.nano.esde_sd";
 // The card whose ES-DE move esdeSdTick tried since it came in (tried again when it comes back).
 static const char* const kEsdeSdTriedProp = "sys.gammaos.nano.esde_sd_tried";
+// Held by a move of ES-DE, or while a card's ES-DE folder is taken into use: one Nano process at a time.
+static const char* const kEsdeSdLock = "/data/system/nano_esde_sd.lock";
 static const char* const kEsdePkg = "org.es_de.frontend";
 static const char* const kPpssppPkg = "org.ppsspp.ppsspp";
 static const char* const kPpssppMemstickFile = appdef::kPpssppMemstickFile;
@@ -184,6 +186,19 @@ static void sdMkdirs(const std::string& dir) {
             ::mkdir(dir.substr(0, i).c_str(), 0775);
 }
 
+// No folder between base (itself not looked at) and path is a link: what is there is a folder, what is
+// not there yet is fine. Root follows no link an app or another device left in one of these folders (a
+// card of FAT or exFAT has none; ext4 and f2fs can).
+static bool sdNoLinkUnder(const std::string& base, const std::string& path) {
+    if (path.compare(0, base.size() + 1, base + "/") != 0) return false;
+    for (size_t p = path.find('/', base.size() + 1); p != std::string::npos; p = path.find('/', p + 1)) {
+        struct stat st;
+        if (lstat(path.substr(0, p).c_str(), &st) != 0) return errno == ENOENT;
+        if (!S_ISDIR(st.st_mode)) return false;
+    }
+    return true;
+}
+
 static void sdRemoveTree(const std::string& path) {
     struct stat st;
     if (lstat(path.c_str(), &st) != 0) return;
@@ -220,7 +235,7 @@ bool sdReadFile(const std::string& path, std::string* out) {
     const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return false;
     struct stat st;
-    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size < 64 * 1024 * 1024;
+    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 0 && st.st_size < 64 * 1024 * 1024;
     if (ok) {
         out->resize(st.st_size);
         size_t got = 0;
@@ -230,7 +245,8 @@ bool sdReadFile(const std::string& path, std::string* out) {
             if (n <= 0) break;
             got += (size_t)n;
         }
-        ok = got == out->size();
+        struct stat now;   // one written to meanwhile is not read whole
+        ok = got == out->size() && fstat(fd, &now) == 0 && now.st_size == st.st_size;
     }
     close(fd);
     return ok;
@@ -255,9 +271,10 @@ static bool sdLoadXmlTwice(tinyxml2::XMLDocument& doc, const std::string& path) 
     return false;
 }
 
-static bool sdWriteFile(const std::string& path, const std::string& text) {
+// The file whole or not at all (NanoSharedFiles.h: a card is a folder others write), its folders made.
+static bool sdWriteFile(const std::string& path, const std::string& text, atomicfile::Sync sync = atomicfile::Sync::None) {
     sdMkdirs(path.substr(0, path.find_last_of('/')));
-    return nanoshared::replaceFile(path, text, 0664, false, ".nanotmp");
+    return nanoshared::replaceFile(path, text, 0664, sync != atomicfile::Sync::None, sync == atomicfile::Sync::Folder);
 }
 
 // An app has a process (its package name, or a :name process of it).
@@ -388,6 +405,21 @@ bool sdCreateAppFile(const std::string& path, const std::string& text) {
 // file itself was being written when the app stopped). Read as nanobios::appFileRead does.
 bool sdReadPrefs(const std::string& path, std::string* out) { return nanobios::appPrefsRead(path, out); }
 
+// The same to change one setting in: an app that has none yet starts from nothing, one whose file is there
+// but cannot be read is left alone (else that one setting would replace all of its others).
+static bool sdPrefsToEdit(const std::string& path, std::string* out) {
+    if (sdReadPrefs(path, out)) return true;
+    out->clear();
+    for (const std::string& p : {path, path + ".bak"}) {
+        struct stat st;
+        if (lstat(p.c_str(), &st) == 0 || errno != ENOENT) {
+            ALOGW("sdmove: %s cannot be read; its settings are left as they are", p.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+
 static std::string sdShown(const std::string& path) {   // a path as the user knows it
     const std::string emu = "/storage/emulated/0";
     if (path.compare(0, emu.size(), emu) == 0) return trDyn("Internal storage") + path.substr(emu.size());
@@ -430,17 +462,21 @@ static bool sdHasFiles(const std::string& path, const std::vector<std::string>& 
 }
 
 // The bytes of the regular files under path as a move copies them: not the folders skipDirs names
-// (relative paths), nor files with an extension of skipExts. Counting stops once past cap.
+// (relative paths), nor files with an extension of skipExts, or of skipTopExts in path itself. Counting
+// stops once past cap.
 static uint64_t sdTreeBytes(const std::string& path, const std::vector<std::string>& skipDirs,
-                            const std::vector<std::string>& skipExts, uint64_t cap,
+                            const std::vector<std::string>& skipExts, const std::vector<std::string>& skipTopExts, uint64_t cap,
                             const std::string& rel = std::string(), int depth = 0) {
     struct stat st;
     if ((depth == 0 ? stat(path.c_str(), &st) : lstat(path.c_str(), &st)) != 0) return 0;
     if (S_ISREG(st.st_mode)) {
         const size_t dot = path.find_last_of('.'), sl = path.find_last_of('/');
-        if (dot != std::string::npos && (sl == std::string::npos || dot > sl + 1))
+        if (dot != std::string::npos && (sl == std::string::npos || dot > sl + 1)) {
             for (const auto& x : skipExts)
                 if (strcasecmp(path.c_str() + dot + 1, x.c_str()) == 0) return 0;
+            for (const auto& x : skipTopExts)
+                if (depth == 1 && strcasecmp(path.c_str() + dot + 1, x.c_str()) == 0) return 0;
+        }
         return (uint64_t)st.st_size;
     }
     if (!S_ISDIR(st.st_mode) || depth > 16) return 0;
@@ -453,7 +489,8 @@ static uint64_t sdTreeBytes(const std::string& path, const std::vector<std::stri
         if (!e) break;
         const std::string n = e->d_name;
         if (n == "." || n == "..") continue;
-        total += sdTreeBytes(path + "/" + n, skipDirs, skipExts, cap - total, rel.empty() ? n : rel + "/" + n, depth + 1);
+        total += sdTreeBytes(path + "/" + n, skipDirs, skipExts, skipTopExts, cap - total, rel.empty() ? n : rel + "/" + n,
+                             depth + 1);
     }
     closedir(d);
     return total;
@@ -582,6 +619,20 @@ void NanoMenu::esdeMoveStart() {
         sdMoveNotice(trDyn("A file operation is running. Try again when it finishes."));
         return;
     }
+    // One Nano process at a time (the home, the overlay): the staging folders below are the same for both.
+    // esdeSdTick has the lock already when it starts this; a move that starts keeps it (sdMoveFinish).
+    struct EsdeLock {
+        int fd;
+        ~EsdeLock() { if (fd >= 0) close(fd); }
+    } esdeLock{-1};
+    if (mEsdeSdLockFd < 0) {
+        esdeLock.fd = open(kEsdeSdLock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (esdeLock.fd < 0 || flock(esdeLock.fd, LOCK_EX | LOCK_NB) != 0) {
+            sdMoveNotice(trDyn("Another copy or scrape is running"));
+            return;
+        }
+    }
+    if (esdeStoreMode()) { sdMoveNotice(trDyn("ES-DE is already on the microSD card.")); return; }   // the other one did it
     nanoseam::apps::forceStop("org.es_de.frontend");   // not writing its gamelists while they move
     const std::string card = sd + "/ES-DE";
     const std::string backup = std::string(kBackupRoot) + "/ES-DE";
@@ -591,9 +642,16 @@ void NanoMenu::esdeMoveStart() {
     sdMkdirs(kEsdeStage);
     std::vector<std::string> merged;   // under the internal ES-DE folder: their data is in the staged files
     mSdMoveUnmapped.clear();
+    // A file the card has. A copy that an earlier try of this move left when it was cut short is none: it
+    // may be torn, or older than what is here, so it is made again from this device's own.
+    const auto cutCopy = nanofilejob::cutCopies(sdMoveMark(sd, true));
+    auto onCard = [&](const std::string& rel) {
+        return access((card + "/" + rel).c_str(), F_OK) == 0 && !cutCopy(card + "/" + rel);
+    };
     // ES-DE's ROM folder once the card is the store: games are filed under its folders' names as they
     // will be then (esdeRootFolder), a folder ES-DE has no system for (md) under its own.
-    std::string romDir = esdeSettingsGetIn(card + "/settings/es_settings.xml", "ROMDirectory");
+    std::string romDir;
+    if (onCard("settings/es_settings.xml")) romDir = esdeSettingsGetIn(card + "/settings/es_settings.xml", "ROMDirectory");
     if (romDir.empty()) romDir = esdeSettingsGetIn(internal + "/settings/es_settings.xml", "ROMDirectory");
     if (romDir.empty() || access(romDir.c_str(), F_OK) != 0) {
         romDir = sd + "/ROMs";
@@ -607,7 +665,6 @@ void NanoMenu::esdeMoveStart() {
     mEsdeRootsCache.clear();
     // A file the card has already is merged with it, entry by entry (the card's entries win), and
     // replaces it (kEsdeStageMerged); another goes beside what is there (kEsdeStage).
-    auto onCard = [&](const std::string& rel) { return access((card + "/" + rel).c_str(), F_OK) == 0; };
     auto stage = [&](const std::string& rel, const std::string& text) {
         return sdWriteFile(std::string(onCard(rel) ? kEsdeStageMerged : kEsdeStage) + "/" + rel, text);
     };
@@ -690,7 +747,7 @@ void NanoMenu::esdeMoveStart() {
     for (const auto& file : games) {
         const std::string from = internal + "/" + file.first, there = card + "/" + file.first;
         const bool exists = access(from.c_str(), F_OK) == 0;
-        bool cardHas = access(there.c_str(), F_OK) == 0;
+        bool cardHas = onCard(file.first);
         tinyxml2::XMLDocument doc, other;
         if (cardHas && !sdLoadXmlTwice(doc, there)) {   // not read, so not shown to be damaged: kept
             fail("An ES-DE gamelist could not be read. Nothing was moved.");
@@ -843,12 +900,13 @@ void NanoMenu::esdeMoveStart() {
             }
         };
         std::string old;
-        if (sdReadFileTwice(card + "/" + rel, &old)) {
+        if (onCard(rel)) {
+            if (!sdReadFileTwice(card + "/" + rel, &old)) {   // not read (any lines are a list): kept as it is, nothing moved
+                ALOGW("sdmove: %s on the card cannot be opened or read", rel.c_str());
+                fail("Nano's game data could not be prepared. Nothing was moved.");
+                return;
+            }
             addLines(old);
-        } else if (onCard(rel)) {   // not read (any lines are a list): kept as it is, nothing moved
-            ALOGW("sdmove: %s on the card cannot be opened or read", rel.c_str());
-            fail("Nano's game data could not be prepared. Nothing was moved.");
-            return;
         }
         if (sdReadFile(internal + "/" + rel, &old)) {
             merged.push_back(rel);
@@ -925,7 +983,12 @@ void NanoMenu::esdeMoveStart() {
             while (m.size() > 1 && m.back() == '/') m.pop_back();
             if (m.size() < 2 || m[0] != '/' || sdCanon(m) == ci + "/downloaded_media") continue;
             if (m.compare(0, card.size() + 1, card + "/") == 0 || m == card) continue;
-            if (sdTooBroad(m, false)) {   // it would go along; its setting would not
+            const std::string cm = sdCanon(m);
+            // Another app's folder (Android/data/<app>, on internal storage or this card: its files would be
+            // moved) is refused as a too broad one is: the setting's word does not make them ES-DE's.
+            const std::string shared = ci.substr(0, ci.find_last_of('/'));
+            const bool othersFolder = (sdUnder(cm, shared) || sdUnder(cm, sdCanon(sd))) && sdSourceRoot(m, kEsdePkg).empty();
+            if (othersFolder || sdTooBroad(m, false)) {   // it would go along; its setting would not
                 char msg[600];
                 snprintf(msg, sizeof(msg), trDyn("The media folder %s holds more than ES-DE media, so nothing was moved. "
                                                  "Choose a folder of its own for the media first."), sdShown(m).c_str());
@@ -936,7 +999,6 @@ void NanoMenu::esdeMoveStart() {
                 mPs3DlgKeepOpen = true;   // opened from the confirm dialog's accept
                 return;
             }
-            const std::string cm = sdCanon(m);
             bool dup = false;
             for (size_t k = 0; k < mediaDirs.size() && !dup; k++) {
                 const std::string ck = sdCanon(mediaDirs[k]);
@@ -967,7 +1029,7 @@ void NanoMenu::esdeMoveStart() {
         auto move = [&](std::string& path, const char* sub, const char* ext, int bit) {
             if (path.empty()) return;
             if (path.compare(0, internal.size() + 1, internal + "/") == 0) { path = card + path.substr(internal.size()); return; }
-            if (path.compare(0, cache.size(), cache) != 0) return;
+            if (path.compare(0, cache.size(), cache) != 0 || path.find("/../") != std::string::npos) return;
             std::string relDst = "/downloaded_media/" + sys + "/" + sub + "/" + names[0] + ext;
             bool have = false;
             for (const auto& r : artRoots) {
@@ -980,6 +1042,7 @@ void NanoMenu::esdeMoveStart() {
             if (have) kv.second.artKept |= bit;   // ES-DE's picture: Nano's own copy clashes and goes to the backup
             if (artDst.insert(relDst).second) {
                 FileCopyPair p{path, card + relDst};
+                p.srcRoot = sdCanon(mScrapeCacheDir);
                 p.move = true;
                 p.backup = backup + relDst;
                 pairs.push_back(p);
@@ -992,15 +1055,23 @@ void NanoMenu::esdeMoveStart() {
     // Nano's own files: one the card has already gets the entries it lacks (by game).
     // A damaged card copy does not stop the move: it is set aside, never written over. One that
     // cannot be read at all (not shown to be damaged) stops it, and is kept as it is.
-    auto stageItems = [&](const std::string& rel, const std::string& text, const char* key) {
+    auto stageItems = [&](const std::string& rel, const std::string& text, const char* key,
+                          std::string (*keyOf)(const njson::Value&) = nullptr) {
         if (!onCard(rel)) return stage(rel, text);
         std::string cardText, merged;
         if (!sdReadFileTwice(card + "/" + rel, &cardText)) {
             ALOGW("sdmove: %s on the card cannot be opened or read; it is kept, nothing moved", rel.c_str());
             return false;
         }
-        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged);
-        if (m == sdadopt::Merge::Merged) return stage(rel, merged);
+        // What the player typed (labels, names) and the card's own gives way to goes to Nano Backup: the
+        // internal copy is removed after the move. A scrape index fills again.
+        bool gaveWay = false;
+        const bool typed = rel != "nano/index.json";
+        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged, typed ? &gaveWay : nullptr, keyOf);
+        if (m == sdadopt::Merge::Merged) {
+            if (gaveWay && !sdWriteFile(backup + "/" + rel + ".internal", text, atomicfile::Sync::Folder)) return false;
+            return stage(rel, merged);
+        }
         if (m == sdadopt::Merge::CardDamaged) {
             // Damaged: read whole, but empty, cut short or not JSON (a write the card lost when the
             // device went off). It holds nothing Nano can use: set aside beside it, Nano's copy in
@@ -1017,7 +1088,7 @@ void NanoMenu::esdeMoveStart() {
             ALOGW("sdmove: Nano's %s cannot be read back; the card's is kept as it is", rel.c_str());
         }
         // Nano's copy, kept in Nano Backup (the internal one goes with the move).
-        return sdWriteFile(backup + "/" + rel + ".internal", text);
+        return sdWriteFile(backup + "/" + rel + ".internal", text, atomicfile::Sync::Folder);
     };
     bool staged = stageItems("nano/index.json", scrapeIndexText(index), "rom");
     {
@@ -1041,7 +1112,7 @@ void NanoMenu::esdeMoveStart() {
         // lose the guard that keeps this Thimsy from writing it (wiibmap53 review).
         if (sdReadFile(bmap::labels::kInternalPath, &labels) && sdadopt::itemsReadable(labels) &&
             bmap::labels::fileMovable(labels))
-            staged = stageItems(bmap::labels::kEsdeRel, labels, "game") && staged;
+            staged = stageItems(bmap::labels::kEsdeRel, labels, "game", bmap::labels::itemKey) && staged;
         else if (access(bmap::labels::kInternalPath, F_OK) == 0)
             ALOGW("sdmove: %s does not read or is a newer Thimsy's; left where it is", bmap::labels::kInternalPath);
     }
@@ -1066,6 +1137,7 @@ void NanoMenu::esdeMoveStart() {
         // One on internal storage moves; one elsewhere (another card, a USB drive, a share) is copied.
         FileCopyPair p{m, card + "/downloaded_media"};
         const std::string cm = sdCanon(m), cardVol = sdCanon(sd);
+        p.srcRoot = sdSourceRoot(m, kEsdePkg);   // "" (not checked) for one that is only copied
         p.move = sdUnder(cm, "/data/media/0") || sdUnder(cm, cardVol);
         p.backup = backup + "/downloaded_media";
         all.push_back(p);
@@ -1087,6 +1159,7 @@ void NanoMenu::esdeMoveStart() {
         FileCopyPair p{kEsdeStageMerged, card};
         p.move = true;
         p.overwrite = true;
+        p.flush = true;   // whole on the card before it takes the place of the only one
         all.push_back(p);
     }
     {
@@ -1104,8 +1177,10 @@ void NanoMenu::esdeMoveStart() {
         sdRemoveTree(kEsdeStage);
         sdRemoveTree(kEsdeStageMerged);
         sdRemoveTree(kEsdeCardOrig);
+        return;
     }
-    else if (mSdMoveAuto) mScrapeProgActive = false;   // setup draws the progress itself
+    if (esdeLock.fd >= 0) std::swap(mEsdeSdLockFd, esdeLock.fd);   // until the move ends
+    if (mSdMoveAuto) mScrapeProgActive = false;   // setup draws the progress itself
 }
 
 // Setup, Keep ES-DE on the microSD card: the move runs only when the internal ES-DE folder has
@@ -1142,14 +1217,19 @@ void NanoMenu::esdeSdWant(const std::string& card) {
     property_set(kEsdeSdProp, card.empty() ? "-" : card.substr(card.find_last_of('/') + 1).c_str());
 }
 
+// The card's ES-DE folder holds what a move from this device left there when it was cut short: it may be
+// half of it, or torn, and is not used as it is while the whole one is on internal storage.
+static bool esdeCardCut(const std::string& card) { return nanofilejob::cutShort(sdMoveMark(card, true)); }
+
 // Setup, Keep ES-DE on the microSD card, once its move is done or did not start: a card with an
 // ES-DE folder is used even when the move did not go through (a file it could not read, no room),
-// with what setup put on internal storage left there. Else esdeSdTick tries again at the home.
+// with what setup put on internal storage left there. Else (none there, or half of an earlier move of
+// this device: esdeCardCut) esdeSdTick tries again at the home.
 void NanoMenu::esdeSetupAfterMove() {
     if (!mSetupSdEsde) return;
     const std::string sd = sdCardRoot();
     if (sd.empty()) return;
-    if (sdadopt::afterSetupMove(esdeStoreMode(), sdIsDir(sd + "/ES-DE")) == sdadopt::Act::UseAsIs) {
+    if (sdadopt::afterSetupMove(esdeStoreMode(), sdIsDir(sd + "/ES-DE"), esdeCardCut(sd)) == sdadopt::Act::UseAsIs) {
         ALOGW("sdmove: setup: ES-DE was not moved; the card's ES-DE folder is used as it is");
         esdeUseCard(sd + "/ES-DE");
     }
@@ -1187,7 +1267,12 @@ bool NanoMenu::esdeSdTick() {
         if (!s.want.empty() && s.cardId == s.want) s.internalHasFiles = sdHasFiles(kEsdeInternal, {});
     }
     if (tried[0] && !s.storeMode && s.cardId != tried) property_set(kEsdeSdTriedProp, "");   // that card went
-    const sdadopt::Act act = sdadopt::esdeDecide(s);
+    sdadopt::Act act = sdadopt::esdeDecide(s);
+    if (act == sdadopt::Act::UseAsIs) {   // looked at only then
+        s.cardCut = esdeCardCut(sd);
+        if (s.cardCut) s.internalHasFiles = sdHasFiles(kEsdeInternal, {});
+        act = sdadopt::esdeDecide(s);
+    }
     switch (act) {
     case sdadopt::Act::None:
         return false;
@@ -1201,13 +1286,14 @@ bool NanoMenu::esdeSdTick() {
     // One Nano process does it (both look); not over a dialog, a scrape or another copy.
     bool scraping;
     { std::lock_guard<std::mutex> lk(mScrapeMutex); scraping = mScrapeRunning; }
-    if (mPs3DlgActive || scraping || !mScrapeMoveDst.empty() || mFileJobKind != 0 || !mBgScrapeRun.empty()
+    // Nor under an open Button Map: a label typed while the move runs would go to the file it removes.
+    if (mPs3DlgActive || bmapActive() || scraping || !mScrapeMoveDst.empty() || mFileJobKind != 0 || !mBgScrapeRun.empty()
         || !nanoscraper::newestWaitingRun().empty()) {
         mEsdeSdCheckMs = 0;
         return false;
     }
     if (mEsdeSdLockFd < 0) {
-        const int fd = open("/data/system/nano_esde_sd.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        const int fd = open(kEsdeSdLock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
         if (fd < 0) return false;
         if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return false; }
         mEsdeSdLockFd = fd;
@@ -1232,13 +1318,13 @@ bool NanoMenu::esdeSdTick() {
 }
 
 // The home's move (esdeSdTick) did not start or failed: the card's ES-DE folder as it is while that
-// card is in, with what is on internal storage left there (as setup does), else tried again when the
-// card comes back. Cancelled: nothing changes, and it is never tried again (Move ES-DE to microSD in
-// the menu still does it).
+// card is in, with what is on internal storage left there (as setup does), else (also when that folder is
+// half of an earlier move, esdeCardCut) tried again when the card comes back. Cancelled: nothing
+// changes, and it is never tried again (Move ES-DE to microSD in the menu still does it).
 void NanoMenu::esdeHomeMoveEnd(bool cancelled) {
     const std::string sd = mSdMoveRoot;
     const bool in = !sd.empty() && sdCardRoot() == sd;
-    switch (sdadopt::afterHomeMove(cancelled, in, in && sdIsDir(sd + "/ES-DE"))) {
+    switch (sdadopt::afterHomeMove(cancelled, in, in && sdIsDir(sd + "/ES-DE"), in && esdeCardCut(sd))) {
     case sdadopt::Act::UseAsIs:
         ALOGW("sdmove: ES-DE was not moved to %s; the card's ES-DE folder is used as it is", sd.c_str());
         esdeUseCard(sd + "/ES-DE");
@@ -1317,6 +1403,11 @@ static bool sdUriCommand(const char* verb, const char* pkg, const std::string& v
     // one answer property.
     static std::mutex mu;
     std::lock_guard<std::mutex> lock(mu);
+    // And one at a time across the two Nano processes: an answer names only the package, so the other's
+    // would be taken for this one's. Let go when this returns (the wait below has an end).
+    struct CommandLock { int fd; ~CommandLock() { if (fd >= 0) close(fd); } } commandLock{
+        open("/data/system/nano_uri_grant.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600)};
+    if (commandLock.fd >= 0) flock(commandLock.fd, LOCK_EX);
     // "<13-digit sequence>|uri_revoke|" goes ahead of it. Longer (a card with a 36-character volume
     // id, as on the Cube): in a file of its own, named by a token unique to this process and time.
     struct ArgFile { std::string path; ~ArgFile() { if (!path.empty()) unlink(path.c_str()); } } argFile;
@@ -1537,6 +1628,15 @@ static bool hakuxSwap(const std::string& linkTarget, const std::vector<std::stri
     if (lstat(kHakuxNative, &ls) != 0 || !S_ISLNK(ls.st_mode) || lstat(kHakuxFiles, &ps) != 0 || linkTarget.empty()
         || stat(kHakuxNative, &st) != 0 || !S_ISDIR(st.st_mode))
         return false;
+    // Only the link Nano's move made: one hakuX (or the user) pointed elsewhere is not split by root.
+    static const char kCardNative[] = "/emulator_config/hakux/native";   // right under the card's own folder
+    const std::string linkAs = emusync::storageForm(linkTarget);
+    const size_t tail = sizeof kCardNative - 1;
+    if (emusync::cardVolume(linkTarget).empty() || linkAs.size() < tail || linkAs.compare(linkAs.size() - tail, tail, kCardNative) != 0
+        || std::count(linkAs.begin(), linkAs.end(), '/') != 5) {
+        ALOGW("sdmove: hakuX's folder links to %s, not to the card's folder; left as it is", linkTarget.c_str());
+        return false;
+    }
     for (const auto& n : names) {
         if (!sdTreeSame(linkTarget + "/" + n, hakuxCopyName(n))) {
             ALOGW("sdmove: hakuX's %s: the copy on internal storage is not the card's; the link stays", n.c_str());
@@ -1717,7 +1817,11 @@ static emusync::Spot sdAzaharSpot(const std::string& dir) {
 static bool sdCopyReady(const std::string& from, const std::string& dest) {
     const std::string copy = dest + kBackCopy;
     struct stat st;
-    if (lstat(copy.c_str(), &st) != 0) return true;
+    if (lstat(copy.c_str(), &st) != 0) {
+        if (errno == ENOENT && (sdSpot(dest) == emusync::Spot::Holds || !sdHasFiles(from, {}))) return true;
+        ALOGW("sdmove: %s has files but there is no copy of it on internal storage; the emulator stays on the card", from.c_str());
+        return false;
+    }
     if (!sdTreeSame(from, copy)) {
         ALOGW("sdmove: the copy of %s on internal storage is not the card's; the emulator stays on the card", from.c_str());
         return false;
@@ -1734,8 +1838,8 @@ static bool sdCopyReady(const std::string& from, const std::string& dest) {
 static bool sdPutCopyInPlace(const std::string& from, const std::string& dest, uid_t uid, gid_t gid, bool verified = false) {
     const std::string copy = dest + kBackCopy;
     struct stat st;
-    if (lstat(copy.c_str(), &st) != 0) return true;
     if (!verified && !sdCopyReady(from, dest)) return false;
+    if (lstat(copy.c_str(), &st) != 0) return true;
     if (lstat(dest.c_str(), &st) == 0 && rmdir(dest.c_str()) != 0) {
         ALOGW("sdmove: %s is not empty; the copy of the card's folder is not put there", dest.c_str());
         return false;
@@ -1788,7 +1892,7 @@ static bool sdAzaharSetDir(const std::string& folder) {
     if (folder.compare(0, prefix.size(), prefix) != 0) return false;
     const std::string rel = folder.substr(prefix.size());
     std::string prefs;
-    sdReadPrefs(kAzaharPrefs, &prefs);
+    if (!sdPrefsToEdit(kAzaharPrefs, &prefs)) return false;
     sdPrefsRemove(&prefs, "LIME3DS_DIRECTORY");   // a different one asks to update the folder
     ALOGI("sdmove: Azahar is on internal storage (%s); anything on the card is not deleted", folder.c_str());
     return sdPrefsSet(&prefs, "CITRA_DIRECTORY", azaharTreeUri("primary", rel)) && sdWriteAppFile(kAzaharPrefs, prefs);
@@ -1971,6 +2075,7 @@ void NanoMenu::emuMoveStart() {
                 FileCopyPair p{rawStoragePath(from), to};
                 p.backup = backup + "/armsx2"; p.group = kGroupArmsx2;
                 p.skipExts = sdGameExts("armsx2");
+                p.skipTopExts = sdTopGameExts("armsx2");   // its folder may be the PS2 games' own
                 if (twin) {
                     // Merged into the card's copy, the newest file of each winning, the one it replaces kept
                     // in Nano Backup; ARMSX2 is pointed at the card's copy and nothing here is deleted.
@@ -2194,6 +2299,13 @@ void NanoMenu::emuMoveStart() {
     // the card too, after the folder itself, so the newer files win and its clashes go to the backup.
     auto addLinked = [&](const std::string& from, const std::string& to, const std::string& bak, int group) {
         struct stat ls;
+        // Never through a link the app put above it: the folder moved would be another one.
+        const std::string appFiles = group == kGroupDolphin ? kDolphinUserDir : kHakuxFiles;
+        const std::string appRoot = appFiles.substr(0, appFiles.find_last_of('/'));
+        if (!sdNoLinkUnder(appRoot, from)) {
+            ALOGW("sdmove: %s is reached through a link; left as it is", from.c_str());
+            return false;
+        }
         bool any = false;
         const bool there = lstat(from.c_str(), &ls) == 0;
         if (!there || S_ISDIR(ls.st_mode)) {   // a folder, or none yet (the link makes it); a link: moved before
@@ -2379,7 +2491,7 @@ void NanoMenu::emuMoveStart() {
             const bool there = lstat(p.src.c_str(), &ls) == 0;
             // A bring-back into the -from-microsd folder (the emulator's own folder holds files) is
             // never done without a word: it is offered like a big one, and the menu's move says so.
-            const uint64_t b = sdAskFirst.count(p.group) ? cap + 1 : sdTreeBytes(p.src, p.skipDirs, p.skipExts, cap);
+            const uint64_t b = sdAskFirst.count(p.group) ? cap + 1 : sdTreeBytes(p.src, p.skipDirs, p.skipExts, p.skipTopExts, cap);
             ALOGI("sdmove: after a game: group %d: %s is %s, %s%llu bytes", p.group, p.src.c_str(),
                   !there ? "not there" : S_ISLNK(ls.st_mode) ? "a link" : S_ISDIR(ls.st_mode) ? "a folder" : "a file",
                   b > cap ? "over " : "", (unsigned long long)std::min(b, cap));
@@ -2405,7 +2517,7 @@ void NanoMenu::emuMoveStart() {
                     const int k = sdReturnGroup(g, p.relocate) ? 1 : 0;
                     if (names[k].find(groupName(g)) == std::string::npos)
                         names[k] += (names[k].empty() ? "" : ", ") + std::string(groupName(g));
-                    bytes[k] += sdTreeBytes(p.src, p.skipDirs, p.skipExts, UINT64_MAX / 2);
+                    bytes[k] += sdTreeBytes(p.src, p.skipDirs, p.skipExts, p.skipTopExts, UINT64_MAX / 2);
                 }
             }
             property_set(kEmuSdOfferedProp, offeredList.c_str());
@@ -2528,6 +2640,10 @@ static bool emuSyncStopAsked() {
     const long long at = atoll(v);
     return at > 0 && (long long)uptimeMillis() - at < 5000;
 }
+// Asked again once the last ask has expired (a file that takes longer to copy): call it until the sync ends.
+void NanoMenu::emuSyncAskStop() {
+    if (!emuSyncStopAsked()) property_set(kEmuSyncStopProp, std::to_string(uptimeMillis()).c_str());
+}
 static std::mutex sEmuSyncMutex;   // the home and a worker thread: one sync at a time
 
 bool NanoMenu::emuSdMode() {
@@ -2546,7 +2662,7 @@ bool NanoMenu::emuSdMode() {
 static int64_t sdSyncStamp(const std::string& path) {
     struct stat st;
     if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return -1;
-    return ((int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec) * 31 + (int64_t)st.st_size;
+    return emusync::fileStamp(st.st_mtim.tv_sec, st.st_mtim.tv_nsec, st.st_size);
 }
 
 // The files under dir (relative), not below its top-level skip folders, never through a link.
@@ -2606,11 +2722,7 @@ static bool sdAppPathSafe(const std::string& appRoot, const std::string& path) {
 // sdWriteFile, on the disk before it takes the old one's place (a card pulled out soon after keeps
 // the old file or the new one, never part of it).
 static bool sdWriteFileSync(const std::string& path, const std::string& text) {
-    sdMkdirs(path.substr(0, path.find_last_of('/')));
-    if (!nanoshared::replaceFile(path, text, 0664, true, ".nanotmp")) return false;
-    const int dfd = open(path.substr(0, path.find_last_of('/')).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dfd >= 0) { fsync(dfd); close(dfd); }
-    return true;
+    return sdWriteFile(path, text, atomicfile::Sync::Folder);
 }
 
 // A safety copy of a card file beside it (WatermelonDS's layouts): <path>.bak, or a dated name when an
@@ -2744,11 +2856,27 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
     property_get(kEmuSdAppWinsProp, appWinsCard, "");
     appWins = appWins || cardId == appWinsCard;
     bool skipped = false;   // a file left for next time
-    auto cardThere = [&]() { struct stat cs; return stat(card.c_str(), &cs) == 0 && S_ISDIR(cs.st_mode); };
+    // The card itself, not the empty folder it was mounted on (another file system).
+    struct stat cardSt;
+    if (stat(card.c_str(), &cardSt) != 0 || !S_ISDIR(cardSt.st_mode)) return 0;
+    auto cardThere = [&]() {
+        struct stat cs;
+        return stat(card.c_str(), &cs) == 0 && S_ISDIR(cs.st_mode) && cs.st_dev == cardSt.st_dev;
+    };
     std::string text;
     sdReadFile(kEmuSyncBase, &text);
     emusync::Base base = emusync::baseLoad(text);
-    const emusync::Base before = base;
+    emusync::Base before = base;   // as the file has it
+    auto saveBase = [&]() {
+        if (base == before) return;
+        const std::string tmp = std::string(kEmuSyncBase) + ".tmp";
+        if (!sdWriteFileSync(tmp, emusync::baseSave(base))) return;
+        chmod(tmp.c_str(), 0600);
+        if (rename(tmp.c_str(), kEmuSyncBase) != 0) return;
+        before = base;
+        const int dfd = open("/data/system", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dfd >= 0) { fsync(dfd); close(dfd); }
+    };
     auto run = [](const std::vector<std::string>& a, std::string* o, int t) { return runArgv(a, o, t); };
     std::set<std::string> stopped;
     std::map<std::string, bool> remade;   // app folder -> made again since this card's last sync
@@ -2774,6 +2902,14 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
             folderIds[appRoot] = (int64_t)rst.st_ino;
         }
         const std::string app = emusync::appPath(it), cardDir = emusync::cardPath(card, it);
+        if (!sdNoLinkUnder(card, cardDir + "/x")) {   // a link, or a file in the way
+            struct stat ls;
+            if (lstat(cardDir.c_str(), &ls) != 0 || !S_ISREG(ls.st_mode) || !sdNoLinkUnder(card, cardDir)) {
+                skipped = true;
+                held.insert(appRoot);
+                continue;
+            }
+        }
         struct stat ast, cst;
         const bool appIsFile = lstat(app.c_str(), &ast) == 0 && S_ISREG(ast.st_mode);
         const bool cardIsFile = lstat(cardDir.c_str(), &cst) == 0 && S_ISREG(cst.st_mode);
@@ -2814,15 +2950,27 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 ALOGI("emusync: %s %s named what %s has not unpacked: dropped, it unpacks it at its next start",
                       it.emu, rel.c_str(), it.pkg);
         }
-        struct File { std::string rel, a, c, key; int64_t sa, sc; };
+        struct File { std::string rel, a, c, key; int64_t sa, sc; bool noCardDir; };
+        auto missing = [](const std::string& p) {   // not there for sure, rather than unreadable
+            struct stat ms;
+            return lstat(p.c_str(), &ms) != 0 && errno == ENOENT;
+        };
         std::vector<File> files;
         size_t baseApp = 0, baseCard = 0, nowApp = 0, nowCard = 0;
+        std::string dirChecked;   // the folder on the card looked at last (rels are in order)
+        bool dirOk = true, dirGone = false;
         for (const auto& r : rels) {
             File f{r, r.empty() ? app : app + "/" + r, r.empty() ? cardDir : cardDir + "/" + r,
-                   emusync::baseKey(cardId, it.emu, r.empty() ? it.rel : std::string(it.rel) + "/" + r), 0, 0};
+                   emusync::baseKey(cardId, it.emu, r.empty() ? it.rel : std::string(it.rel) + "/" + r), 0, 0, false};
+            const std::string cdir = f.c.substr(0, f.c.find_last_of('/'));
+            if (cdir != dirChecked) { dirChecked = cdir; dirOk = sdNoLinkUnder(card, f.c); dirGone = missing(cdir); }
+            f.noCardDir = dirGone;
+            if (!dirOk) { skipped = true; held.insert(appRoot); continue; }   // a synced folder is a link now
             f.sa = sdSyncStamp(f.a);
             f.sc = sdSyncStamp(f.c);
-            // SharedPreferences sets the old file aside as .bak while it writes: neither there nor gone.
+            // SharedPreferences sets the old file aside as .bak while it writes: neither there nor gone. Any other
+            // file too: Vita3K's config.yml renamed by the player is not taken for lost and brought back from the
+            // card, so Vita3K makes a new one, and that goes to the card.
             if (f.sa < 0 && access((f.a + ".bak").c_str(), F_OK) == 0) { skipped = true; held.insert(appRoot); continue; }
             auto b = base.find(f.key);
             if (b != base.end()) { baseApp += b->second.app >= 0; baseCard += b->second.card >= 0; }
@@ -2833,22 +2981,43 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
         // All of one side's files gone at once is not the user deleting them: an app installed
         // again or cleared, a folder deleted on the card or a card that can't be read. The other
         // side's are what is left, taken as on a card never synced.
-        const bool reset = remade[appRoot] || (baseApp > 0 && nowApp == 0) || (baseCard > 0 && nowCard == 0);
+        const bool emptied = (baseApp > 0 && nowApp == 0) || (baseCard > 0 && nowCard == 0);
+        const bool reset = remade[appRoot] || emptied;
+        // Their records are blanked first, and at once: a sync that ends half way (a game started, no power, the card
+        // full) would leave a side with some files back, and by the old records the others would be ones
+        // deleted there. So too a folder inside it that is gone from the card: a file kept and sent back makes
+        // the folder again. Only for what is gone for sure: a card pulled out or unreadable is as recorded.
+        // Blank, not erased (recordCounts): of the profiles RetroArch got from the card in one go, only their
+        // key still says they are the player's (unpackedTogether leaves them out above).
+        std::vector<std::string> forget;
+        for (const auto& f : files) {
+            const auto b = base.find(f.key);
+            if ((emptied || f.noCardDir) && b != base.end() && b->second != emusync::State{} &&
+                (f.sa >= 0 || missing(f.a)) && (f.sc >= 0 || missing(f.c)))
+                forget.push_back(f.key);
+        }
+        if (!forget.empty() && cardThere()) {
+            for (const auto& k : forget) base[k] = emusync::State{};
+            saveBase();
+        }
         for (const auto& f : files) {
             if (!launching && emuSyncStopAsked()) {   // every sync running stops (the request expires)
                 stopEarly = true;
                 break;
             }
             auto b = base.find(f.key);
-            bool haveBase = b != base.end() && !reset;
+            bool haveBase = b != base.end() && !reset && emusync::recordCounts(b->second, f.sc);
+            const std::string rel = f.rel.empty() ? it.rel : std::string(it.rel) + "/" + f.rel;
             std::string cardText;
             bool cardRead = false;
             // A card copy whose time alone moved (its contents as synced: a FAT card's times are local) is unchanged.
             if (haveBase && f.sc >= 0 && f.sc != b->second.card && b->second.hash != 0) {
                 cardRead = sdReadFile(f.c, &cardText);
-                if (cardRead && emusync::hash(cardText) == b->second.hash) b->second.card = f.sc;
+                if (cardRead) {
+                    emusync::cardContents(&b->second, f.sc, cardText);   // a record of an earlier build
+                    emusync::cardContents(&b->second, f.sc, emusync::dropLocalKeys(it.pkg, rel, cardText));
+                }
             }
-            const std::string rel = f.rel.empty() ? it.rel : std::string(it.rel) + "/" + f.rel;
             const std::string ownerKey = emusync::baseKey(std::string(), it.emu, rel);
             auto owner = base.find(ownerKey);
             // The app's copy came from another card's sync, unchanged since: not this device's change,
@@ -2856,6 +3025,16 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
             const bool fromOtherCard =
                 owner != base.end() && owner->second.hash != cardTag && f.sa >= 0 && owner->second.app == f.sa;
             if (fromOtherCard) haveBase = false;
+            // Deleted on the card: an app's copy whose time alone moved, or a local key in it, is unchanged,
+            // and is deleted too. One with other contents is kept (decide).
+            const bool goneThere = haveBase && f.sc < 0 && b->second.card >= 0;
+            if (goneThere && f.sa >= 0 && f.sa != b->second.app && b->second.hash != 0) {
+                std::string ta;
+                if (nanobios::appFileRead(f.a, &ta)) {
+                    emusync::appContents(&b->second, f.sa, ta);   // a record of an earlier build
+                    emusync::appContents(&b->second, f.sa, emusync::dropLocalKeys(it.pkg, rel, ta));
+                }
+            }
             emusync::Act act = emusync::decide(haveBase, haveBase ? b->second.app : -1, haveBase ? b->second.card : -1,
                                                f.sa, f.sc, appWins);
             if (!haveBase && f.sa >= 0 && f.sc >= 0 && (act == emusync::Act::ToApp || act == emusync::Act::ToCard)) {
@@ -2870,19 +3049,42 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
             // WatermelonDS's layouts: a card copy that is not a JSON list (empty, cut short, broken on a
             // PC) would leave it with none. Its own list goes to the card instead, the card's kept as .bak.
             bool cardBroken = false;
-            if (it.byId && act == emusync::Act::ToApp && f.sa >= 0) {
+            if (it.byId && act == emusync::Act::ToApp) {
                 std::string ta;
                 if (!cardRead) cardRead = sdReadFile(f.c, &cardText);
-                if (cardRead && sdSyncStamp(f.c) == f.sc && nanobios::appFileRead(f.a, &ta) &&
-                    emusync::cardListBroken(it, cardText, ta)) {
+                const bool broken = cardRead && sdSyncStamp(f.c) == f.sc && !emusync::isJsonList(cardText);
+                if (broken && (f.sa < 0 || !nanobios::appFileRead(f.a, &ta) || !emusync::cardListBroken(it, cardText, ta))) {
+                    // WatermelonDS has no list of its own yet (installed again, cleared): the card's stays as
+                    // it is and out of the app. Counted as never synced, it becomes the .bak once there is one.
+                    ALOGW("emusync: %s %s on the card is not a JSON list: left there, not copied", it.emu, it.rel);
+                    base.erase(f.key);
+                    continue;
+                }
+                if (broken) {
                     ALOGW("emusync: %s %s on the card is not a JSON list: the app's copy goes there, the card's kept as .bak",
                           it.emu, it.rel);
                     act = emusync::Act::ToCard;
                     cardBroken = true;
                 }
             }
-            // SharedPreferences sets the old file aside as .bak while it writes: not read meanwhile.
-            if (act == emusync::Act::ToCard && access((f.a + ".bak").c_str(), F_OK) == 0) {
+            // An empty, cut or broken settings file (the card pulled out while a PC wrote it, a slip in an edit)
+            // would reset the emulator: it stays on the card, out of the app, and its record says so
+            // (cardRefused): deleted there later, the app's copy goes to the card instead of being deleted too,
+            // and the good file put back does not undo what the emulator changed since. The app folder is not
+            // held for it: held, one made again would take every other file from the card at each sync, over
+            // what was changed in the emulator since, for as long as this file is broken.
+            if (act == emusync::Act::ToApp) {
+                if (!cardRead) cardRead = sdReadFile(f.c, &cardText);
+                if (cardRead && sdSyncStamp(f.c) == f.sc && emusync::settingsBroken(rel, cardText)) {
+                    ALOGW("emusync: %s %s on the card is empty or broken: left there, not copied", it.emu, rel.c_str());
+                    emusync::cardRefused(&base, f.key, haveBase);
+                    skipped = true;
+                    continue;
+                }
+            }
+            // SharedPreferences sets the old file aside as .bak while it writes: not read meanwhile. A player's
+            // own copy beside another file (Vita3K's config.yml.bak) stays there for good, and holds nothing up.
+            if (act == emusync::Act::ToCard && nanobios::prefsBackupThere(f.a)) {
                 skipped = true;
                 held.insert(appRoot);
                 continue;
@@ -2891,10 +3093,16 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
             // A game started meanwhile, or the card went (the file itself gone, not unreadable):
             // nothing goes into the apps.
             if (intoApp && !launching && property_get_bool("sys.gammaos.nano.app_launched", false)) { held.insert(appRoot); continue; }
-            if (act == emusync::Act::DeleteApp) {
+            // Taken as deleted there (deleted here too, or sent back) only when it is gone for sure.
+            if (act == emusync::Act::DeleteApp || (act == emusync::Act::ToCard && goneThere)) {
                 struct stat cs;
-                const bool gone = lstat(f.c.c_str(), &cs) != 0 && errno == ENOENT;
-                if (!gone || !cardThere() || lstat(f.c.substr(0, f.c.find_last_of('/')).c_str(), &cs) != 0) { held.insert(appRoot); continue; }
+                if (!missing(f.c) || !cardThere() || lstat(f.c.substr(0, f.c.find_last_of('/')).c_str(), &cs) != 0) { held.insert(appRoot); continue; }
+            }
+            // The card pulled out meanwhile: nothing is written where it was, or taken as deleted there.
+            if ((act == emusync::Act::ToCard || act == emusync::Act::DeleteCard) && !cardThere()) {
+                skipped = true;
+                held.insert(appRoot);
+                continue;
             }
             if (intoApp && !stopped.count(it.pkg)) {
                 if (sdPkgRunning(it.pkg)) {
@@ -2910,10 +3118,8 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 case emusync::Act::None: break;
                 case emusync::Act::ToApp: {
                     if (!cardRead) cardRead = sdReadFile(f.c, &cardText);
-                    // Read as it was (not mid-write), and no empty settings file (one written as the card
-                    // was pulled out would reset the emulator).
-                    const bool emptyXml = cardText.empty() && f.c.size() > 4 && f.c.compare(f.c.size() - 4, 4, ".xml") == 0;
-                    if (!cardRead || sdSyncStamp(f.c) != f.sc || emptyXml) { ok = false; break; }
+                    // Read as it was (not mid-write), and no settings file the emulator could not read.
+                    if (!cardRead || sdSyncStamp(f.c) != f.sc || emusync::settingsBroken(rel, cardText)) { ok = false; break; }
                     // What the app unpacked is its own: a card copy's word for it never comes in, and the
                     // app's own word stays while what it stands for is there (else Dolphin would unpack
                     // Sys again after every sync).
@@ -2978,14 +3184,18 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                     // A card copy WatermelonDS could not read: kept beside the one that goes over it.
                     if (cardBroken && !sdKeepCopy(f.c, cardText)) { ok = false; break; }
                     // Read as it was: a file the emulator writes in place is sent once it has written it.
-                    ok = nanobios::appFileRead(f.a, &cardText) && sdSyncStamp(f.a) == f.sa && sdWriteFileSync(f.c, cardText);
+                    ok = nanobios::appFileRead(f.a, &cardText) && sdSyncStamp(f.a) == f.sa
+                         && sdSyncStamp(f.c) == f.sc && sdWriteFileSync(f.c, cardText) && cardThere();
                     cardRead = ok;
                     break;
                 case emusync::Act::DeleteApp:
-                    ok = sdAppPathSafe(appRoot, f.a) && (unlink(f.a.c_str()) == 0 || errno == ENOENT);
-                    if (ok) unlink((f.a + ".bak").c_str());   // else SharedPreferences brings it back
+                    // Not one made again since it was looked at.
+                    ok = sdAppPathSafe(appRoot, f.a) && sdSyncStamp(f.a) == f.sa && (unlink(f.a.c_str()) == 0 || errno == ENOENT);
+                    if (ok && nanobios::prefsBackupThere(f.a)) unlink((f.a + ".bak").c_str());   // else it comes back
                     break;
-                case emusync::Act::DeleteCard: ok = unlink(f.c.c_str()) == 0 || errno == ENOENT; break;
+                case emusync::Act::DeleteCard:
+                    ok = sdSyncStamp(f.c) == f.sc && (unlink(f.c.c_str()) == 0 || errno == ENOENT) && cardThere();
+                    break;
             }
             if (!ok) {
                 ALOGW("emusync: %s: %s could not be brought in step", it.emu, rel.c_str());
@@ -3006,14 +3216,17 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 if (nc >= 0) {
                     b = base.find(f.key);
                     if (!cardRead && b != base.end() && b->second.card == nc && b->second.hash) st.hash = b->second.hash;
-                    else if (cardRead || sdReadFile(f.c, &cardText)) st.hash = emusync::hash(cardText);
+                    else if (cardRead || sdReadFile(f.c, &cardText)) st.hash = emusync::hash(emusync::dropLocalKeys(it.pkg, rel, cardText));
                 }
                 base[f.key] = st;
             }
             if (act == emusync::Act::ToApp) base[ownerKey] = {na, -1, cardTag};
             if (act != emusync::Act::None)
                 ALOGI("emusync: %s %s %s", it.emu, rel.c_str(),
-                      act == emusync::Act::ToApp ? "from the card" : act == emusync::Act::ToCard ? "to the card" : "deleted");
+                      act == emusync::Act::ToApp ? "from the card"
+                      : act != emusync::Act::ToCard ? "deleted"
+                      : goneThere ? "deleted on the card, but changed in the emulator since: kept, back to the card"
+                                  : "to the card");
         }
     }
     // An app folder made again counts as this card's once all came into it; until then its files
@@ -3047,16 +3260,7 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
         if (notGiven.empty()) unlink(kEmuSyncGrants);
         else if (sdWriteFileSync(kEmuSyncGrants, notGiven)) chmod(kEmuSyncGrants, 0600);
     }
-    if (base != before) {
-        const std::string tmp = std::string(kEmuSyncBase) + ".tmp";
-        if (sdWriteFileSync(tmp, emusync::baseSave(base))) {
-            chmod(tmp.c_str(), 0600);
-            if (rename(tmp.c_str(), kEmuSyncBase) == 0) {
-                const int dfd = open("/data/system", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-                if (dfd >= 0) { fsync(dfd); close(dfd); }
-            }
-        }
-    }
+    saveBase();
     return restoredFiles;
 }
 
@@ -3198,9 +3402,11 @@ static void emuRepointAbsent(const std::string& card, const std::function<bool(c
     for (const auto& f : files) {
         std::string t;
         if (!nanobios::appFileRead(f.first, &t)) continue;
+        if (sdRepointFor(f.second, t, id) == t) continue;
+        sdStopIfRunning(f.second);
+        if (!nanobios::appFileRead(f.first, &t)) continue;   // as the app left it when it stopped
         const std::string n = sdRepointFor(f.second, t, id);
         if (n == t) continue;
-        sdStopIfRunning(f.second);
         auto run = [](const std::vector<std::string>& a, std::string* o, int t) { return runArgv(a, o, t); };
         if (!nanobios::appFileWrite(f.first, n, run)) { ALOGW("emusync: %s could not be pointed at the card", f.first.c_str()); continue; }
         sdGrantsFrom(f.second.c_str(), n, id, grants);
@@ -3233,7 +3439,8 @@ static void emuRepointAbsent(const std::string& card, const std::function<bool(c
         }
         closedir(d);
     };
-    walk(card + "/emulator_config", 0);
+    struct stat cst;
+    if (lstat((card + "/emulator_config").c_str(), &cst) == 0 && S_ISDIR(cst.st_mode)) walk(card + "/emulator_config", 0);
     // The links to a card that is not in name this one (and its own mount when it and the app allow it).
     // hakuX's old whole-folder link only to a folder that holds a hard disk (sdHakuxDiskThere).
     emuCardLinks(id, [&](const std::string& t, const std::string& pkg, bool whole) {
@@ -3437,9 +3644,16 @@ static bool emuSdForeign(const std::string& card, const std::string& cardId) {
         || !sdHasFiles(card + "/emulator_config", {}))
         return false;
     std::string text;
-    if (!sdReadFile(kEmuSyncBase, &text)) {
-        // Never synced here: a reinstall (its emulators' settings still empty) takes the card's; a
-        // device that has been used asks.
+    sdReadFile(kEmuSyncBase, &text);
+    bool other = false;
+    for (const auto& kv : emusync::baseLoad(text)) {
+        const std::string id = kv.first.substr(0, kv.first.find('\x1f'));
+        if (id == cardId) return false;
+        other = other || !id.empty();
+    }
+    if (!other) {
+        // Never synced here (or its record is lost): a reinstall (its emulators' settings still empty)
+        // takes the card's; a device that has been used asks.
         for (const auto& it : emusync::items()) {
             if (it.many) continue;   // RetroArch's profiles: mostly what it unpacked itself
             std::set<std::string> rels;
@@ -3449,13 +3663,7 @@ static bool emuSdForeign(const std::string& card, const std::string& cardId) {
         }
         return false;
     }
-    bool other = false;
-    for (const auto& kv : emusync::baseLoad(text)) {
-        const std::string id = kv.first.substr(0, kv.first.find('\x1f'));
-        if (id == cardId) return false;
-        other = other || !id.empty();
-    }
-    return other;
+    return true;
 }
 
 void NanoMenu::emuSdForeignDialog() {
@@ -3651,9 +3859,11 @@ static std::string sdEmuDir(const std::map<std::string, std::string>& dirs, cons
 }
 
 // Flycast's emu.cfg names folders by full path once one is chosen in its settings: the ones in what moved.
-static void sdFlycastCfgFollow(const std::map<std::string, std::string>& dirs) {
+// false: one of its files could not be changed.
+static bool sdFlycastCfgFollow(const std::map<std::string, std::string>& dirs) {
     const std::string from = sdEmuDir(dirs, "flycast-from"), to = sdEmuDir(dirs, "flycast");
-    if (from.empty() || to.empty()) return;
+    if (from.empty() || to.empty()) return true;
+    bool ok = true;
     std::vector<std::pair<std::string, std::string>> map;
     if (!sdEmuDir(dirs, "flycast-own").empty()) map.push_back({from, to});
     else for (const char* part : {"/data", "/mappings", "/textures"}) map.push_back({from + part, to + part});
@@ -3664,17 +3874,20 @@ static void sdFlycastCfgFollow(const std::map<std::string, std::string>& dirs) {
             *t = n;
             return true;
         });
-        if (err && err != ENOENT) ALOGW("sdmove: Flycast's %s: %s", f + 1, strerror(err));
+        if (err && err != ENOENT) { ALOGW("sdmove: Flycast's %s: %s", f + 1, strerror(err)); ok = false; }
     }
+    return ok;
 }
 
 // ARMSX2's settings name a folder by full path only when one was chosen; the BIOS stays in its app
 // folder (ARMSX2 sets that path itself when it starts).
 // From ARMSX2's own folder on the card ("armsx2-twin") its resources came along, so they follow too, and
 // armsx2-settings.json (which may name folders by full path) follows with the inis.
-static void sdArmsx2IniFollow(const std::map<std::string, std::string>& dirs) {
+// false: one of its files could not be changed.
+static bool sdArmsx2IniFollow(const std::map<std::string, std::string>& dirs) {
     const std::string from = sdEmuDir(dirs, "armsx2-from"), to = sdEmuDir(dirs, "armsx2");
-    if (from.empty() || to.empty()) return;
+    if (from.empty() || to.empty()) return true;
+    bool ok = true;
     const bool twin = !sdEmuDir(dirs, "armsx2-twin").empty();
     const std::string bios = std::string(appdef::kArmsx2DefDir) + "/bios";
     for (const char* ini : kArmsx2IniFiles) {
@@ -3684,16 +3897,87 @@ static void sdArmsx2IniFollow(const std::map<std::string, std::string>& dirs) {
             *t = n;
             return true;
         });
-        if (err && err != ENOENT) ALOGW("sdmove: ARMSX2's %s: %s", ini + 1, strerror(err));
+        if (err && err != ENOENT) { ALOGW("sdmove: ARMSX2's %s: %s", ini + 1, strerror(err)); ok = false; }
     }
-    if (!twin) return;
+    if (!twin) return ok;
     const int err = nanora::raEditFile(to + "/armsx2-settings.json", [&](std::string* t) {
         const std::string n = armsx2RewriteJson(*t, from, to);
         if (n == *t) return false;
         *t = n;
         return true;
     });
-    if (err && err != ENOENT) ALOGW("sdmove: ARMSX2's armsx2-settings.json: %s", strerror(err));
+    if (err && err != ENOENT) { ALOGW("sdmove: ARMSX2's armsx2-settings.json: %s", strerror(err)); ok = false; }
+    return ok;
+}
+
+// This device's part of its moves' markers' names (nanofilejob::Mark): random, made once and kept, so a
+// card that comes from another device (or from this one before a reset) is known by it. "" when it can
+// not be kept.
+static std::string sdMoveDeviceId() {
+    const std::string path = std::string(kEmuMoveLock) + ".id";   // beside the moves' lock, on internal storage
+    auto valid = [](const std::string& s) { return s.size() == 16 && s.find_first_not_of("0123456789abcdef") == std::string::npos; };
+    std::string id;
+    int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0) {
+        char buf[17];
+        const ssize_t n = read(fd, buf, sizeof(buf));
+        close(fd);
+        if (n > 0) id.assign(buf, (size_t)n);
+        if (valid(id)) return id;
+    }
+    unsigned char raw[8];
+    fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    const bool got = fd >= 0 && read(fd, raw, sizeof(raw)) == (ssize_t)sizeof(raw);
+    if (fd >= 0) close(fd);
+    id.clear();
+    for (size_t i = 0; got && i < sizeof(raw); i++) {
+        char hex[3];
+        snprintf(hex, sizeof(hex), "%02x", raw[i]);
+        id += hex;
+    }
+    // Kept before a marker names it: a marker of a lost id would be another device's.
+    if (got && atomicfile::writeFile(path, id, 0600, atomicfile::Sync::Folder)) return id;
+    ALOGW("sdmove: no device id could be kept: %s", strerror(errno));
+    return std::string();
+}
+
+// One each: the other Nano may run the other move meanwhile.
+nanofilejob::Mark sdMoveMark(const std::string& card, bool esde) {
+    return {card, esde ? ".thimsy-move-es-de" : ".thimsy-move-emulators", sdMoveDeviceId()};
+}
+
+// The files on the card that fileJobRelocate changes, by the names it changes them under.
+bool NanoMenu::fileJobRewrites(int group, const std::string& dst) const {
+    if (mFileJobKind != 4 && mFileJobKind != 5) return false;
+    auto oneOf = [&](const char* key, const auto& files) {
+        const std::string dir = sdEmuDir(mSdMoveEmuDirs, key);
+        return !dir.empty() && std::any_of(std::begin(files), std::end(files), [&](const char* f) { return dst == dir + f; });
+    };
+    if (group == kGroupFlycast) return oneOf("flycast", kFlycastCfgFiles);
+    if (group == kGroupArmsx2)
+        return oneOf("armsx2", kArmsx2IniFiles) || dst == sdEmuDir(mSdMoveEmuDirs, "armsx2") + "/armsx2-settings.json";
+    return group == kGroupRetroArch && !mFileJobTo.empty()
+           && (dst == mFileJobTo + "/retroarch.cfg" || sdUnder(dst, nanora::raPart(mFileJobTo, "config"))
+               || sdUnder(dst, nanora::raPart(mFileJobTo, "playlists")));
+}
+
+// Worker thread, a Move ES-DE that was cancelled or failed: the card's files that the merged copies replaced
+// are put back, each on the card for good before the only other copy goes (a slow card takes its time over
+// that). (Most were never replaced.) step: after each one.
+void esdeCardOrigBack(const std::string& card, const std::function<void()>& step) {
+    std::vector<std::string> files;
+    sdListFiles(kEsdeCardOrig, std::string(), &files);
+    bool restored = true;
+    for (const auto& f : files) {
+        std::string text, there;
+        const std::string to = card + "/" + f;
+        restored = sdReadFile(std::string(kEsdeCardOrig) + "/" + f, &text)
+                   && ((sdReadFile(to, &there) && there == text) || sdWriteFile(to, text, atomicfile::Sync::Folder))
+                   && restored;
+        step();
+    }
+    if (restored) sdRemoveTree(kEsdeCardOrig);
+    else ALOGW("sdmove: some of the card's ES-DE files could not be put back; they are in %s", kEsdeCardOrig);
 }
 
 // Worker thread, after a clean copy: points a group's emulator at its folder on the card.
@@ -3707,8 +3991,8 @@ bool NanoMenu::fileJobRelocate(int group) {
     }
     if (mFileJobKind == 5) {   // Overwrite on SD Card: the restored settings files name the internal folders
         if (group == kGroupRetroArch) return retroarchFolderRewrite();
-        if (group == kGroupFlycast) sdFlycastCfgFollow(mSdMoveEmuDirs);
-        if (group == kGroupArmsx2) sdArmsx2IniFollow(mSdMoveEmuDirs);
+        if (group == kGroupFlycast) return sdFlycastCfgFollow(mSdMoveEmuDirs);
+        if (group == kGroupArmsx2) return sdArmsx2IniFollow(mSdMoveEmuDirs);
         return true;
     }
     if (mFileJobKind != 4) return true;
@@ -3736,11 +4020,11 @@ bool NanoMenu::fileJobRelocate(int group) {
             if (it == mSdMoveEmuDirs.end()) return true;
             sdStopIfRunning("com.flycast.emulator");
             sdMkdirs(it->second);
+            // Its files on the card first: Flycast is not pointed at settings that still name the old folders.
             std::string prefs;
-            sdReadPrefs(kFlycastPrefs, &prefs);
+            if (!sdFlycastCfgFollow(mSdMoveEmuDirs) || !sdPrefsToEdit(kFlycastPrefs, &prefs)) return false;
             if (!sdPrefsSet(&prefs, "home_directory", it->second + "/") || !sdWriteAppFile(kFlycastPrefs, prefs)) return false;
             nanoseam::apps::allowAllFilesAccess("com.flycast.emulator");
-            sdFlycastCfgFollow(mSdMoveEmuDirs);
             return true;
         }
         // M64Plus FZ reaches the card through GammaOS's MediaProvider, which lets every app use any
@@ -3751,7 +4035,7 @@ bool NanoMenu::fileJobRelocate(int group) {
             sdStopIfRunning("org.mupen64plusae.v3.fzurita");
             sdMkdirs(it->second + "/GameData");
             std::string prefs;
-            sdReadPrefs(kMupenPrefs, &prefs);
+            if (!sdPrefsToEdit(kMupenPrefs, &prefs)) return false;
             return sdPrefsSet(&prefs, "gameDataStorageType", "external")
                    && sdPrefsSet(&prefs, "gameDataStoragePath", sdFileUri(it->second))
                    && sdWriteAppFile(kMupenPrefs, prefs);
@@ -3761,10 +4045,10 @@ bool NanoMenu::fileJobRelocate(int group) {
             if (it == mSdMoveEmuDirs.end()) return true;
             sdStopIfRunning("com.armsx2");
             sdMkdirs(it->second);
+            // Its files on the card first, as Flycast's.
             std::string prefs;
-            sdReadPrefs(kArmsx2Prefs, &prefs);
+            if (!sdArmsx2IniFollow(mSdMoveEmuDirs) || !sdPrefsToEdit(kArmsx2Prefs, &prefs)) return false;
             if (!sdPrefsSet(&prefs, "systemDir", it->second) || !sdWriteAppFile(kArmsx2Prefs, prefs)) return false;
-            sdArmsx2IniFollow(mSdMoveEmuDirs);
             if (!sdEmuDir(mSdMoveEmuDirs, "armsx2-twin").empty())
                 ALOGI("sdmove: ARMSX2 now uses %s; its old folder %s on the card was kept (delete it when sure)",
                       it->second.c_str(), sdEmuDir(mSdMoveEmuDirs, "armsx2-from").c_str());
@@ -3841,7 +4125,7 @@ bool NanoMenu::fileJobRelocate(int group) {
             const std::string volume = mSdMoveRoot.substr(mSdMoveRoot.find_last_of('/') + 1);
             if (!sdUriGrant(kSeedlessPkg, volume, "emulator_config/seedlessds")) return false;
             std::string prefs;
-            sdReadPrefs(kSeedlessPrefs, &prefs);
+            if (!sdPrefsToEdit(kSeedlessPrefs, &prefs)) return false;
             return sdPrefsSetInt(&prefs, "_SaveLocation", kSeedlessSaveFolder)
                    && sdPrefsSet(&prefs, "_SaveFolder", azaharTreeUri(volume, "emulator_config/seedlessds"))
                    && sdWriteAppFile(kSeedlessPrefs, prefs);
@@ -3957,12 +4241,14 @@ static bool sdCardCopyThere(const nanofilejob::Conflict& c) {
 void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
     struct AdoptEnd {   // a card adopted (emuSdTick): back to asking once this move is done
         NanoMenu* m;
+        bool esde;
         ~AdoptEnd() {
+            if (esde && m->mEsdeSdLockFd >= 0) { close(m->mEsdeSdLockFd); m->mEsdeSdLockFd = -1; }
             if (m->mSdMoveAdopt) { m->mSdMoveAdopt = false; m->mSdMoveAuto = false; }
             m->mSdMoveQuietJob = false;
         }
-    } adoptEnd{this};
-    if (kind == 4 && mEmuMoveLockFd >= 0) { close(mEmuMoveLockFd); mEmuMoveLockFd = -1; }   // syncs may run again
+    } adoptEnd{this, kind == 3};
+    if ((kind == 4 || kind == 5) && mEmuMoveLockFd >= 0) { close(mEmuMoveLockFd); mEmuMoveLockFd = -1; }   // syncs may run again
     if (kind == 4) mEmuMovingPkgs.clear();   // nothing waits for it now
     const bool esdeRetry = kind == 3 && mEsdeSdRetry;   // started by esdeSdTick
     if (kind == 3) mEsdeSdRetry = false;
@@ -3998,34 +4284,34 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
                                             : trDyn("The microSD card's copies were replaced."));
         return;
     }
-    bool incomplete;
-    { std::lock_guard<std::mutex> lk(mScrapeMutex); incomplete = mFileJobIncomplete; }
+    bool incomplete, earlierCut;
+    size_t keptCut;
+    {
+        std::lock_guard<std::mutex> lk(mScrapeMutex);
+        incomplete = mFileJobIncomplete;
+        earlierCut = mFileJobEarlierCut;
+        keptCut = mFileJobKeptCut;
+    }
     if (kind == 3 && !(committed && incomplete)) {   // else what did not reach the card stays there
         sdRemoveTree(kEsdeStage);
         sdRemoveTree(kEsdeStageMerged);
     }
-    if (kind == 3) {   // the card's files the merged copies replaced: back, unless the move went through
-        if (cancelled || !committed) {
-            std::vector<std::string> files;
-            sdListFiles(kEsdeCardOrig, std::string(), &files);
-            bool restored = true;
-            for (const auto& f : files) {
-                std::string text;
-                restored = sdReadFile(std::string(kEsdeCardOrig) + "/" + f, &text) && sdWriteFile(mSdMoveCard + "/" + f, text)
-                           && restored;
-            }
-            if (restored) sdRemoveTree(kEsdeCardOrig);
-            else ALOGW("sdmove: some of the card's ES-DE files could not be put back; they are in %s", kEsdeCardOrig);
-        } else {
-            sdRemoveTree(kEsdeCardOrig);
-        }
-    }
+    // The card's files that the merged copies replaced (a move that did not go through put them back: esdeCardOrigBack).
+    if (kind == 3 && committed) sdRemoveTree(kEsdeCardOrig);
     // Move Emulator Files: which emulators were left as they were, and why (each one that could move did).
-    const std::vector<std::string> summary =
+    std::vector<std::string> summary =
         kind == 4 && !cancelled ? emuMoveSummary(mFileJobProblems, mSdMoveLeftOnCard, true, !sdEmuDir(mSdMoveEmuDirs, "hakux-back").empty())
                                 : std::vector<std::string>();
     if (!mSdMoveQuiet && !mSdMoveQuietJob)   // (the look after a game logs them as its notices)
         for (const auto& l : summary) ALOGI("sdmove: %s", l.c_str());
+    // Files kept because an earlier move to this card was cut short, whichever of the two is used now.
+    auto cutText = [&](size_t n) {
+        char msg[600];
+        snprintf(msg, sizeof(msg), trDyn("An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s."),
+                 n, sdShown(mFileJobBackupRoot).c_str());
+        return std::string(msg);
+    };
+    std::string cutSaid = keptCut > 0 ? cutText(keptCut) : std::string();
     // Setup: a line each on its page; the look after a game: the log; the menu: a dialog. A card
     // adopted: a banner, one short line (the menu's move names them again).
     auto showSummary = [&](const std::string& head) {
@@ -4038,6 +4324,10 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
         } else {
             feInfoDialog("Move Emulator Files to microSD", (head.empty() ? std::string() : head + "\n") + sdJoinLines(summary, "\n"));
         }
+    };
+    // Where the summary is one line, or only in the log: a save the player misses may be there.
+    auto cutBanner = [&]() {
+        if (!cutSaid.empty() && (mSdMoveAdopt || mSdMoveQuietJob)) photoShowBanner(cutSaid);
     };
     if (cancelled || !committed) {   // the card got back what it had; nothing else changed
         // Why first (setup: e.g. no room on the card), then which emulators were left and why.
@@ -4054,8 +4344,10 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
             esdeHomeMoveEnd(cancelled);
             return;
         }
+        if (!cutSaid.empty()) summary.push_back(cutSaid);
         if (!summary.empty()) {
             showSummary(why);
+            cutBanner();
             return;
         }
         sdMoveNotice(why);
@@ -4118,7 +4410,7 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
             }
         }
         // BIOS files installed before land where the emulators now look (only if any were installed).
-        if (access(kBiosManifestPath, F_OK) == 0) biosReinstallFromManifest();
+        biosReinstallFromManifest();
     }
     std::string problem;   // the move went through, but not all of it
     if (failed > 0) {
@@ -4142,13 +4434,21 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
     } else if (!mFileJobConflicts.empty() && mSdMoveAuto) {
         // Setup: the card's copies stay and the internal ones go, without asking; one only goes
         // when the card's copy is there. A clash between two files of this move (sameJob) keeps its
-        // backup: that is the only copy of a different file. The next move waits for this.
+        // backup: that is the only copy of a different file. So do all of them on a card that an earlier
+        // move, from this device or another, left part way: the card's file may be torn. The next move
+        // waits for this.
         std::vector<FileConflict> conflicts;
         conflicts.swap(mFileJobConflicts);
         std::vector<FileConflict> drop;
-        size_t kept = 0;
-        for (auto& c : conflicts) { if (c.sameJob) kept++; else drop.push_back(std::move(c)); }
-        ALOGI("sdmove: setup: %zu clashes with the card deleted, %zu within the move kept", drop.size(), kept);
+        size_t kept = 0, keptForCut = 0;
+        for (auto& c : conflicts) {
+            if (c.sameJob) kept++;
+            else if (earlierCut) keptForCut++;
+            else drop.push_back(std::move(c));
+        }
+        ALOGI("sdmove: setup: %zu clashes with the card deleted; kept: %zu within the move, %zu as an earlier move was cut short",
+              drop.size(), kept, keptForCut);
+        if (keptForCut > 0) cutSaid = cutText(keptCut + keptForCut);   // said below
         if (kept > 0) {
             char msg[600];
             snprintf(msg, sizeof(msg), trDyn("%zu files with the same name as another moved file were kept in %s."),
@@ -4177,6 +4477,7 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
                       : std::vector<std::string>();
         std::string say = left.empty() ? problem : sdJoinLines(left, " ") + (problem.empty() ? "" : " " + problem);
         if (!switched.empty()) say = sdJoinLines(switched, " ") + (say.empty() ? "" : " " + say);
+        if (!cutSaid.empty()) say = cutSaid + (say.empty() ? "" : " " + say);
         sdMoveConflictDialog(kind, say);
         return;
     }
@@ -4188,11 +4489,13 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
             photoShowBanner(trDyn("Thimsy now uses the ES-DE folder on the microSD card."));
         return;
     }
+    if (kind == 4 && !cutSaid.empty()) summary.push_back(cutSaid);
     if (!summary.empty()) {
         showSummary(trDyn("Emulator settings moved to the microSD card"));
         sdMoveNotice(problem);
     } else if (mSdMoveAuto) {
         sdMoveNotice(kind == 3 ? trDyn("ES-DE moved to the microSD card") : trDyn("Emulator settings moved to the microSD card"));
+        sdMoveNotice(cutSaid);
         sdMoveNotice(problem);
     } else if (!problem.empty()) {
         photoShowBanner(problem.c_str());
@@ -4205,6 +4508,7 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
     // already). Not over a line that says something was left out.
     if (problem.empty() && mFileJobProblems.empty() && !(mSdMoveAuto && !mSdMoveAdopt))
         sdMoveNotice(sdJoinLines(switched, " "));
+    cutBanner();
 }
 
 // The clashes of a move (mFileJobConflicts): where their internal copies are, and what to do with them.
@@ -4296,7 +4600,18 @@ void NanoMenu::sdMoveConflictChoice(int sel) {
         // the choice is asked again then, as esdeMoveStart refuses a move.
         const bool drained = !mSdMoveOverwriteEsde || esdeGamelistDrain(kEsdeDrainMs);
         if (!drained) photoShowBanner(trDyn("A file operation is running. Try again when it finishes."));
-        if (!drained || !fileCopyStart(5, "Overwrite on SD Card", std::move(pairs))) {   // the choice again
+        // No settings sync or other move of emulator files meanwhile, as during the move itself.
+        bool locked = true;
+        const bool lockHere = drained && mSdMoveConflictKind == 4 && mEmuMoveLockFd < 0;
+        if (lockHere) {
+            mEmuMoveLockFd = open(kEmuMoveLock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+            for (int i = 0; mEmuMoveLockFd >= 0 && !(locked = flock(mEmuMoveLockFd, LOCK_EX | LOCK_NB) == 0) && i < 10; i++)
+                usleep(50000);
+            locked = locked && mEmuMoveLockFd >= 0;
+            if (!locked) photoShowBanner(trDyn("A file operation is running. Try again when it finishes."));
+        }
+        if (!drained || !locked || !fileCopyStart(5, "Overwrite on SD Card", std::move(pairs))) {   // the choice again
+            if (lockHere && mEmuMoveLockFd >= 0) { close(mEmuMoveLockFd); mEmuMoveLockFd = -1; }
             mFileJobStopPkgs.clear();
             mFileJobConflicts.swap(conflicts);
             sdMoveConflictDialog(mSdMoveConflictKind, std::string());

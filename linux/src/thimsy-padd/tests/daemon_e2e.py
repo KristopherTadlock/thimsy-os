@@ -18,6 +18,8 @@ import os
 import select
 import shutil
 import signal
+import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -31,7 +33,10 @@ PLAYERS = [os.path.join(REPO, "mods", "gammapad", "players.txt"),
            os.path.join(REPO, "linux", "package", "thimsy-padd", "players-linux.txt")]
 
 EV_SYN, EV_KEY, EV_ABS, EV_FF = 0, 1, 3, 0x15
+SYN_DROPPED = 3
 BTN_SOUTH, BTN_EAST, BTN_START, BTN_BACK = 0x130, 0x131, 0x13b, 0x116
+KEY_A, KEY_B, KEY_C = 30, 48, 46
+TAP_PAD_RECORD = 0xf6    # thimsy/padd_protocol.h's kTapPadRecord; player 0 is a keyboard
 EVENT = struct.Struct("llHHi")
 failed = []
 
@@ -83,22 +88,30 @@ REPORT = bytes.fromhex(
     "050109391500250746003b016514750495018142" "750495018103"    # the hat, 0 to 7
     "0501093009310932093515002" "6ff004600006500" "750895048102"  # X, Y, Z, Rz, 0 to 255
     "c0")
+# The same as a Joystick: the kernel numbers its buttons from 0x120 (BTN_TRIGGER), so it has no gamepad button.
+JOYSTICK = REPORT[:3] + b"\x04" + REPORT[4:]
+# A USB keyboard's boot report: a bit for each modifier, an unused byte, six keys held.
+KEYBOARD = bytes.fromhex(
+    "05010906a101"          # Generic Desktop, Keyboard, Collection
+    "050719e029e71500250175019508" "8102" "950175088103"    # the modifiers, and the unused byte
+    "9506750815002565050719002965" "8100"    # the keys
+    "c0")
 
 
 class Pad:
     """A controller through uhid, with its own address."""
     count = 0
 
-    def __init__(self, number, bus=3):
+    def __init__(self, number, bus=3, report=REPORT, name=None):
         self.number = number
-        self.name = "Test Pad %d" % number
+        self.name = name or "Test Pad %d" % number
         self.uniq = "02:00:00:00:00:%02x" % number
         self.fd = os.open("/dev/uhid", os.O_RDWR | os.O_NONBLOCK)
         self.buttons = 0
         self.stick = 128
         os.write(self.fd, struct.pack("<I128s64s64sHHIIII4096s", 11, self.name.encode(),
-                                      ("usb-test-%d/input0" % number).encode(), self.uniq.encode(), len(REPORT), bus,
-                                      0x2dc8, 0x6006, 0x0111, 0, REPORT))
+                                      ("usb-test-%d/input0" % number).encode(), self.uniq.encode(), len(report), bus,
+                                      0x2dc8, 0x6006, 0x0111, 0, report))
 
     def send(self):
         data = struct.pack("<HB4B", self.buttons, 0x0f, self.stick, 128, 128, 128)
@@ -111,6 +124,16 @@ class Pad:
 
     def close(self):
         os.close(self.fd)
+
+
+class Keyboard(Pad):
+    def __init__(self, number):
+        super().__init__(number, report=KEYBOARD, name="Test Keyboard")
+
+    def hold(self, *usages):
+        """The keys down now, as HID numbers them (4 is A, 5 is B, 6 is C)."""
+        data = bytes(2) + bytes(usages).ljust(6, b"\0")
+        os.write(self.fd, struct.pack("<IH4096s", 12, len(data), data))
 
 
 def nodes():
@@ -208,6 +231,70 @@ class Padd:
         return len(os.listdir("/proc/%d/fd" % self.proc.pid))
 
 
+def tapped(menu):
+    """The keys in the tap's next packet: [(player, code, value)]."""
+    if not select.select([menu], [], [], 0.1)[0]:
+        return []
+    player, got = None, []
+    for kind, code, value in struct.iter_unpack("<HHi", menu.recv(4096)):
+        if kind == TAP_PAD_RECORD:
+            player = code
+        elif kind == EV_KEY:
+            got.append((player, code, value))
+    return got
+
+
+def keyboard(padd, made):
+    """A keyboard over a game, in the menu over it, and after. A key held as the menu opens must be let go
+    before the grab: after it the kernel gives the release to padd alone, and the game holds the key on."""
+    board = Keyboard(50)
+    made.append(board)
+    node = "/dev/input/%s" % until(lambda: nodes().get(board.name))
+    until(lambda: os.path.exists(node))
+    game = Reader(os.path.basename(node))
+    made.append(game)
+
+    def reads(code, value):
+        return until(lambda: (EV_KEY, code, value) in game.read(0.1, 99), 3)
+
+    board.hold(4)
+    check("a keyboard's key is the game's", reads(KEY_A, 1))
+    menu = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    made.append(menu)
+    menu.connect(padd.work + "/tap.sock")
+    menu.send(b"intercept on")
+    check("held as the menu opens, it is let go for the game", reads(KEY_A, 0))
+    until(lambda: padd.get("sys.thimsy.padd.intercept") == "1")
+    board.hold(4, 5)
+    check("a key typed in the menu is the menu's", until(lambda: (0, KEY_B, 1) in tapped(menu), 3))
+    got = game.read(0.3, 99)
+    check("and not the game's", got == [], got)
+    menu.send(b"intercept off")
+    until(lambda: padd.get("sys.thimsy.padd.intercept") == "0")
+    got = game.read(0.4, 99)  # longer than the kernel waits before it repeats a key
+    board.hold()
+    got += game.read(0.3, 99)
+    check("still held as the menu closes, it sends the game nothing", got == [], got)
+    board.hold(6)
+    check("the next key is the game's again", reads(KEY_C, 1))
+    board.hold()
+
+    # The menu stands still while keys come: its connection holds a few hundred packets, the rest is lost, and
+    # it is told so as it reads again, though no key follows.
+    menu.send(b"intercept on")
+    until(lambda: padd.get("sys.thimsy.padd.intercept") == "1")
+    for _ in range(600):
+        board.hold(5)
+        board.hold()
+        time.sleep(0.001)
+    last = []
+    while select.select([menu], [], [], 0.5)[0]:
+        last = [(kind, code) for kind, code, _ in struct.iter_unpack("<HHi", menu.recv(4096))]
+    check("a menu that missed keys is told so", (EV_SYN, SYN_DROPPED) in last, last)
+    menu.send(b"intercept off")
+    until(lambda: padd.get("sys.thimsy.padd.intercept") == "0")
+
+
 def run(padd, made):
     handheld = Keys("gpio-keys-control", "gpio-keys/input0",
                     [0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x138, 0x139, 0x13a, 0x13b])
@@ -224,16 +311,27 @@ def run(padd, made):
           until(lambda: padd.slots().get(first.uniq, (0, 0))[1] == 1, 8), padd.slots())
     event = nodes()["Test Pad 1"]
     check("a controller's own node is hidden", not os.path.exists("/dev/input/" + event), event)
+    # A scan can see a device in sysfs just before the kernel makes its node: padd has it open by then.
+    for name in ("Test Pad 1", "gpio-keys-control"):
+        late = nodes()[name]
+        with open("/sys/class/input/%s/dev" % late, encoding="utf-8") as f:
+            number = os.makedev(*(int(n) for n in f.read().split(":")))
+        os.mknod("/dev/input/" + late, stat.S_IFCHR | 0o600, number)
+        check("%s: a node that turns up late is hidden too" % name,
+              until(lambda: not os.path.exists("/dev/input/" + late)), late)
 
     one = Reader(nodes()["Thimsy Gamepad"])
     made.append(one)
     first.key(BTN_SOUTH, 1)
     check("its press is player 1's", (EV_KEY, BTN_SOUTH, 1) in one.read(), "")
     handheld.key(BTN_EAST, 1)  # the ARC's B: the bottom button, held by both now
+    time.sleep(0.1)  # two devices' events of one moment have no order: padd may read the release first
     first.key(BTN_SOUTH, 0)
-    check("a button held by both is let go by the last", one.read(0.3) == [], "")
+    got = one.read(0.3)
+    check("a button held by both is let go by the last", got == [], got)
     handheld.key(BTN_EAST, 0)
-    check("and then once", one.read(0.3, 9) == [(EV_KEY, BTN_SOUTH, 0)], "")
+    got = one.read(0.3, 9)
+    check("and then once", got == [(EV_KEY, BTN_SOUTH, 0)], got)
 
     # Sixteen more: players 2 to 16, and one that waits.
     pads = [first]
@@ -363,6 +461,22 @@ def run(padd, made):
     check("on the home an empty player's device goes", until(lambda: "Thimsy Player 16" not in nodes(), 8))
     check("and its line in the session's list", until(lambda: gone not in padd.devices()), padd.devices())
     check("the others stay", "Thimsy Player 15" in nodes())
+
+    # Devices to Capture: a joystick padd leaves to games, taken while it is named there.
+    old = Pad(40, report=JOYSTICK)
+    made.append(old)
+    node = "/dev/input/%s" % until(lambda: nodes().get(old.name))
+    time.sleep(0.5)
+    check("a joystick with no gamepad button is left to games", old.uniq not in padd.slots() and os.path.exists(node), node)
+    padd.set("persist.gammaos.gamepad.devices", old.name)
+    check("named in Devices to Capture, it is taken",
+          until(lambda: old.uniq in padd.slots() and not os.path.exists(node)), padd.slots())
+    padd.set("persist.gammaos.gamepad.devices", "")
+    check("named no more, it is let go and its node is back",
+          until(lambda: old.uniq not in padd.slots() and os.path.exists(node)), padd.slots())
+    time.sleep(1.5)  # past the wait after which padd looks at the node again
+    check("and it stays a game's", old.uniq not in padd.slots() and os.path.exists(node), padd.slots())
+    keyboard(padd, made)
     check("padd is still there", padd.proc.poll() is None)
 
 

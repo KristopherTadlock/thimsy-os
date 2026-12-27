@@ -197,6 +197,50 @@ TEST(Supervisor, NothingStartsAfterShutdown) {
     EXPECT_EQ(s.nextDeadline(), kNever);
 }
 
+// A game asked to quit twice is killed quitKillMs after the first request, not the last.
+TEST(Supervisor, AskingAGameToQuitAgainDoesNotPutItsKillOff) {
+    Supervisor s = started(true);
+    s.quitGame(1000, 4242);
+    EXPECT_EQ(count(s.quitGame(3500, 4242), SupKind::SignalGroup), 2);
+    std::vector<SupAction> a = s.onTick(4000);
+    ASSERT_EQ(count(a, SupKind::SignalGroup), 1);
+    EXPECT_EQ(a[0].pid, 4242);
+    EXPECT_EQ(a[0].sig, SIGKILL);
+    EXPECT_EQ(count(s.onTick(7000), SupKind::SignalGroup), 0);
+}
+
+// A Nano that hangs in its SIGTERM is killed, so the restart it was asked for still comes.
+TEST(Supervisor, ANanoThatIgnoresTheRestartIsKilled) {
+    Supervisor s = started(true);
+    const int nano = s.nanoPid();
+    ASSERT_EQ(count(s.restartNano(5000), SupKind::SignalGroup), 1);
+    s.restartNano(8000);   // asked again: the time of the first request counts
+    EXPECT_EQ(count(s.onTick(9999), SupKind::SignalGroup), 0);
+    std::vector<SupAction> a = s.onTick(10000);
+    ASSERT_EQ(count(a, SupKind::SignalGroup), 1);
+    EXPECT_EQ(a[0].pid, nano);
+    EXPECT_EQ(a[0].sig, SIGKILL);
+    s.nanoExited(10010, 0);
+    EXPECT_EQ(count(s.onTick(10010), SupKind::SpawnNano), 1);
+    s.nanoStarted(10010, 777);
+    EXPECT_EQ(count(s.onTick(20000), SupKind::SignalGroup), 0);   // the new one is left alone
+}
+
+// Nano asked for a launch, then a restart was asked for (eMMC nodes that appeared late): the launch
+// starts, and the Nano after it needs no second restart.
+TEST(Supervisor, ARestartDoesNotDropThePendingLaunch) {
+    Supervisor s = started(true);
+    s.firstFrame(2000);
+    EXPECT_TRUE(s.launchRequested(20000).empty());
+    EXPECT_EQ(count(s.restartNano(20010), SupKind::SignalGroup), 1);
+    EXPECT_EQ(count(s.nanoExited(20100, 0), SupKind::BeginLaunch), 1);
+    EXPECT_EQ(count(s.onTick(30000), SupKind::SpawnNano), 0);
+    EXPECT_EQ(count(s.launchEnded(60000), SupKind::SpawnNano), 1);
+    s.nanoStarted(60000, 300);
+    s.nanoExited(100000, 0, true);   // no restart is left over: a launch cycle as any
+    EXPECT_EQ(s.nanoBackoff(), 0);
+}
+
 TEST(Supervisor, RestartNanoStopsItAndStartsItAtOnce) {
     Supervisor s = started();
     std::vector<SupAction> a = s.restartNano(5000);
@@ -403,4 +447,73 @@ TEST(Supervisor, ALaunchEndedBeforeTheStartStartsOneNano) {
     s.nanoStarted(0, 100);
     a = s.start(10, false, true);
     EXPECT_EQ(count(a, SupKind::SpawnNano), 0);
+}
+
+// A Nano that cannot run (a missing library) crashes again and again: SSH and the drives come 30 s
+// after its first start, not after its last.
+TEST(Supervisor, ANanoThatKeepsCrashingStillGetsTheDeferredServices) {
+    Supervisor s = started();
+    Ms t = 0;
+    for (Ms next : {1500, 4000, 8500, 17000}) {
+        EXPECT_TRUE(s.nanoExited(t + 500, 0).empty());
+        EXPECT_EQ(s.nextDeadline(), next);
+        EXPECT_EQ(count(s.onTick(next), SupKind::SpawnNano), 1);
+        s.nanoStarted(next, 200);
+        t = next;
+    }
+    EXPECT_TRUE(s.nanoExited(17500, 0).empty());  // the next start is at 33500
+    EXPECT_EQ(s.nextDeadline(), 30000);
+    EXPECT_TRUE(s.onTick(29999).empty());
+    std::vector<SupAction> a = s.onTick(30000);
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].kind, SupKind::RunDeferred);
+    EXPECT_EQ(s.nextDeadline(), 33500);
+    a = s.onTick(33500);
+    ASSERT_EQ(a.size(), 1u);  // and never a second time
+    EXPECT_EQ(a[0].kind, SupKind::SpawnNano);
+}
+
+// The session sleeps until nextDeadline(), up to a minute: a timer missing from it leaves a hung
+// game or Nano, or the controls, waiting that long.
+TEST(Supervisor, TheNextDeadlineIsTheEarliestOfEveryTimer) {
+    Supervisor s = started(true);
+    EXPECT_EQ(s.nextDeadline(), kNever);
+    s.quitGame(1000, 4242);
+    EXPECT_EQ(s.nextDeadline(), 4000);
+    s.paddExited(1500);
+    EXPECT_EQ(s.nextDeadline(), 2500);
+    s.restartNano(1600);
+    EXPECT_EQ(s.nextDeadline(), 2500);
+    EXPECT_EQ(count(s.onTick(2500), SupKind::SpawnPadd), 1);
+    s.paddStarted(2500, 50);
+    EXPECT_EQ(s.nextDeadline(), 4000);
+    std::vector<SupAction> a = s.onTick(4000);
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].pid, 4242);
+    EXPECT_EQ(a[0].sig, SIGKILL);
+    EXPECT_EQ(s.nextDeadline(), 6600);
+    a = s.onTick(6600);
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].pid, 100);
+    EXPECT_EQ(a[0].sig, SIGKILL);
+    EXPECT_EQ(s.nextDeadline(), kNever);
+}
+
+// Power off over a game: the session closes the game after shutdown(), so a game that ignores that
+// is still killed in time, and no Nano starts when the launch ends.
+TEST(Supervisor, APowerOffOverAGameStillEndsItAndStartsNoNano) {
+    Supervisor s = started(true);
+    s.firstFrame(1000);
+    EXPECT_TRUE(s.launchRequested(20000).empty());
+    EXPECT_EQ(count(s.nanoExited(20100, 0, true), SupKind::BeginLaunch), 1);
+    s.shutdown();
+    EXPECT_EQ(count(s.quitGame(21000, 4242), SupKind::SignalGroup), 2);
+    EXPECT_TRUE(s.launchEnded(22000).empty());
+    EXPECT_EQ(s.nextDeadline(), 24000);
+    std::vector<SupAction> a = s.onTick(24000);
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].pid, 4242);
+    EXPECT_EQ(a[0].sig, SIGKILL);
+    EXPECT_EQ(s.nextDeadline(), kNever);
+    EXPECT_TRUE(s.onTick(100000).empty());
 }

@@ -6,7 +6,7 @@
 use crate::catalog::Catalog;
 use crate::events::{Event, MemorySink, Reporter};
 use crate::host::Host;
-use crate::job::{self, BuildOptions};
+use crate::job::{self, BuildOptions, PackageChoice};
 use crate::lp::Super;
 use crate::pac::{self, Pac};
 use crate::testutil::*;
@@ -35,6 +35,8 @@ pub struct Fixture {
     pub catalog: Catalog,
     pub system: Vec<u8>,
     pub vendor_new: Vec<u8>,
+    /// super's `vendor_a`, which no step touches.
+    pub vendor_part: Vec<u8>,
     pub odm_new: Vec<u8>,
     pub src_pac: Vec<u8>,
     pub expected_sha: String,
@@ -85,6 +87,8 @@ pub fn fixture(reference: Option<&str>) -> Fixture {
     );
     let odm_old = pattern(MIB as usize, 20);
     sup[(4 * MIB) as usize..(5 * MIB) as usize].copy_from_slice(&odm_old);
+    let vendor_part = vec![0x5A; MIB as usize];
+    sup[(5 * MIB) as usize..(6 * MIB) as usize].copy_from_slice(&vendor_part);
     let vendor_old = pattern(64 * 1024, 30);
     let entries = vec![
         E("FDL", "fdl1.bin", pattern(2048, 1)),
@@ -117,7 +121,7 @@ pub fn fixture(reference: Option<&str>) -> Fixture {
             ),
         ),
     ];
-    let src_pac = build_pac(&entries, "Stock_1.0", "TESTDEV");
+    let src_pac = build_pac(&entries, "Stock_1.0", "STOCK");
     let src_sha = sha256_hex(&src_pac);
     let parts = build_7z(d, "fw", "firmware.pac", &src_pac, "pw123", 3);
 
@@ -200,6 +204,7 @@ flash:
   fdl: [FDL, FDL2]
   update: [Super, VENDORBOOT, VENDORBOOT_B]
   update_check: [BOOT]
+  read_back: [VENDORBOOT, BOOT]
   writes_full: [vendor_boot_a, vendor_boot_b, boot_a, super]
   writes_update: [vendor_boot_a, vendor_boot_b, super]
   erase_full: [userdata, metadata]
@@ -228,6 +233,7 @@ guides:
         catalog,
         system,
         vendor_new,
+        vendor_part,
         odm_new,
         src_pac,
         expected_sha: reference.map(str::to_string).unwrap_or_default(),
@@ -250,6 +256,7 @@ pub(super) fn opts(ws: &Path, delete_downloads: bool) -> BuildOptions {
         overrides: vec![],
         host: Host::Linux,
         delete_downloads,
+        package: PackageChoice::Ask,
     }
 }
 
@@ -288,12 +295,32 @@ fn builds_the_expected_image_and_records_the_job() {
         fx.vendor_new
     );
     assert_eq!(p.version(), "Thimsy_heavy");
+    assert_eq!(p.alias(), "TESTDEV");
+    // What no step names stays as the official firmware has it.
+    let src_path = fx.dir.path().join("src.pac");
+    std::fs::write(&src_path, &fx.src_pac).unwrap();
+    let src = Pac::open(&src_path).unwrap();
+    assert_eq!(p.entries, src.entries, "the table changed");
+    for e in &src.entries {
+        if e.size > 0 && !["VENDORBOOT", "VENDORBOOT_B", "Super"].contains(&e.id.as_str()) {
+            assert!(
+                p.read_entry(e).unwrap() == src.read_entry(e).unwrap(),
+                "{} ({}) changed",
+                e.id,
+                e.file
+            );
+        }
+    }
     let e = p.find("Super").unwrap();
     let mut f = std::fs::File::open(&rec.image).unwrap();
     let mut s = Super::new(&mut f, e.offset, e.size);
     let sys = s.read_partition("system_a").unwrap();
+    // 3 MiB, and the 5 MiB the group's 10 MiB had left; zeros past the image.
+    assert_eq!(sys.len() as u64, 8 * MIB);
     assert_eq!(&sys[..fx.system.len()], &fx.system[..]);
+    assert!(sys[fx.system.len()..].iter().all(|&b| b == 0));
     assert_eq!(s.read_partition("odm_a").unwrap(), fx.odm_new);
+    assert_eq!(s.read_partition("vendor_a").unwrap(), fx.vendor_part);
     let data = std::fs::read(&rec.image).unwrap();
     let (c1, c2) = pac::stored_crcs(&rec.image).unwrap();
     assert_eq!(c1, pac::crc16_arc(0, &data[..2120]));
@@ -407,7 +434,15 @@ fn unpacked_official_firmware_in_an_import_folder_skips_the_download() {
     o.imports = vec![imp];
     let (rep, _) = quiet();
     let err = job::build(&fx.catalog, &o, &rep).unwrap_err();
-    assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch, "{err:#}");
+    // The file is named, with what to do about it: every try finds it again.
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::HashMismatch, "{err:#}");
+    let bad_file = o.imports[0].join("firmware.pac");
+    assert!(
+        err.to_string().contains(&bad_file.display().to_string()),
+        "{err}"
+    );
+    assert!(hint.unwrap().contains("Delete it and download again"));
 }
 
 #[test]
@@ -459,12 +494,17 @@ fn the_package_is_downloaded_picked_or_found_in_a_folder() {
         )
         .unwrap();
     }
-    let mut o = opts(&d.join("ws3"), false);
+    let mut o = opts(&d.join("ws3"), true);
     o.imports = vec![parts_dir.clone()];
     let (rep, _) = quiet();
     assert_eq!(
         job::build(&fx.catalog, &o, &rep).unwrap().sha256,
         fx.expected_sha
+    );
+    assert_eq!(
+        std::fs::read_dir(&parts_dir).unwrap().count(),
+        3,
+        "the user's own files stay"
     );
     assert!(
         !d.join("ws3/cache").join(PACKAGE).exists(),
@@ -487,6 +527,50 @@ fn the_package_is_downloaded_picked_or_found_in_a_folder() {
         !d.join("ws4/cache/fw.7z.001").exists(),
         "nothing downloaded"
     );
+
+    // Published in parts: each is downloaded, and the package only counts
+    // as here once all of them are.
+    let mut cat = fx.catalog.clone();
+    let part = |i: usize| parts_dir.join(format!("Thimsy-9.9-testdev-heavy.tar.{i:03}"));
+    let pkg = cat.devices[0].packages.get_mut("heavy").unwrap();
+    pkg.urls.clear();
+    pkg.parts = (1..=3)
+        .map(|i| crate::catalog::PackagePart {
+            file: format!("{PACKAGE}.{i:03}"),
+            urls: vec![file_url(&part(i))],
+        })
+        .collect();
+    let pkg = pkg.clone();
+    let ws = d.join("ws5");
+    let cache = crate::fetch::Cache::new(ws.join("cache"), vec![]).unwrap();
+    let got = cache.download_package(&pkg, &rep).unwrap();
+    assert_eq!(got.len(), 3);
+    // What the user picked comes before a folder, that before the cache.
+    let mine = d.join("mine.tar");
+    std::fs::write(&mine, &bytes).unwrap();
+    let folder = [parts_dir.clone()];
+    let dev = &cat.devices[0];
+    let at = |imports: &[PathBuf], folders: &[PathBuf]| {
+        job::locate_package(dev, "heavy", imports, folders, Some(&cache.dir)).unwrap()
+    };
+    assert_eq!(
+        at(&[parts_dir.clone(), mine.clone()], &folder),
+        job::PackageAt::Picked(vec![mine.clone()])
+    );
+    assert_eq!(
+        at(&[], &folder),
+        job::PackageAt::Folder((1..=3).map(part).collect())
+    );
+    assert_eq!(at(&[], &[]), job::PackageAt::Cached(got.clone()));
+    std::fs::remove_file(cache.dir.join(format!("{PACKAGE}.002.ok"))).unwrap();
+    assert_eq!(at(&[], &[]), job::PackageAt::Download);
+    // The build fetches the unfinished one only (the others can't be had
+    // again), joins them in order and then deletes every one.
+    std::fs::remove_file(part(1)).unwrap();
+    std::fs::remove_file(part(3)).unwrap();
+    let rec = job::build(&cat, &opts(&ws, true), &rep).unwrap();
+    assert_eq!(rec.sha256, fx.expected_sha);
+    assert!(got.iter().all(|p| !p.exists()), "{got:?}");
 }
 
 #[test]
@@ -500,6 +584,177 @@ fn tampered_inputs_are_rejected() {
     let (rep, _) = quiet();
     let err = job::build(&fx.catalog, &opts(&fx.dir.path().join("ws"), false), &rep).unwrap_err();
     assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch, "{err:#}");
+}
+
+/// A cached part damaged after its check must not fail every later build:
+/// the failed one drops its mark, and the next replaces the file.
+#[test]
+fn a_download_damaged_after_its_check_is_replaced() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let first = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    // Same size, and still marked as checked. (The archive's signature.)
+    let part = ws.join("cache").join("fw.7z.001");
+    let mut b = std::fs::read(&part).unwrap();
+    b[0] ^= 0xFF;
+    std::fs::write(&part, &b).unwrap();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap_err();
+    // The build that failed leaves the finished one, ready to install.
+    let kept = job::load_job(&job::job_dir(&ws, "testdev", "heavy")).unwrap();
+    assert_eq!((&kept.image, &kept.sha256), (&first.image, &first.sha256));
+    assert_eq!(
+        crate::util::sha256_file(&kept.image, |_, _| {}).unwrap(),
+        fx.expected_sha
+    );
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    assert_eq!(rec.sha256, fx.expected_sha);
+}
+
+/// A workspace moved to another folder or drive keeps its finished build.
+#[test]
+fn a_finished_build_moves_with_its_workspace() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let moved = fx.dir.path().join("moved");
+    std::fs::rename(&ws, &moved).unwrap();
+    let dir = job::job_dir(&moved, "testdev", "heavy");
+    let rec = job::load_job(&dir).unwrap();
+    assert_eq!(rec.image, dir.join("out").join("testdev-thimsy-heavy.pac"));
+    let r = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+    assert!(r.files > 0);
+}
+
+/// What to do about a finished image that isn't the one that was built.
+const BUILD_AGAIN: &str = "Build again; report it if it persists.";
+
+/// A finished image cut short (its workspace copied to a drive that was full)
+/// or gone is told as that, not as a fault inside the firmware.
+#[test]
+fn an_image_cut_short_after_the_build_is_told_as_changed() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let bytes = std::fs::read(&rec.image).unwrap();
+    // Within its last partition, its entry table and its header.
+    for left in [bytes.len() - 100, 3000, 100, 0] {
+        std::fs::write(&rec.image, &bytes[..left]).unwrap();
+        let err = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
+        let (code, hint) = crate::error::code_of(&err);
+        assert_eq!(code, Code::HashMismatch, "{left}: {err:#}");
+        // Nothing to delete first: the jobs folder holds the backups of the
+        // device's calibration data.
+        assert_eq!(hint.as_deref(), Some(BUILD_AGAIN), "{left}: {err:#}");
+        let want = format!("changed since it was built ({left} bytes; expected");
+        assert!(err.to_string().contains(&want), "{err:#}");
+    }
+    std::fs::remove_file(&rec.image).unwrap();
+    let err = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
+    assert!(err.to_string().contains("is missing"), "{err:#}");
+    // The whole file again: ready to install.
+    std::fs::write(&rec.image, &bytes).unwrap();
+    flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+
+    // Partition checksums that aren't this image's: the same advice.
+    let job_json = dir.join("job.json");
+    let mut other: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&job_json).unwrap()).unwrap();
+    other["entries"][0]["sha256"] = "00".into();
+    std::fs::write(&job_json, serde_json::to_vec(&other).unwrap()).unwrap();
+    let err = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::HashMismatch, "{err:#}");
+    assert_eq!(hint.as_deref(), Some(BUILD_AGAIN), "{err:#}");
+}
+
+/// Building again is all a changed image needs, and the backups of the
+/// device's calibration data beside it stay.
+#[test]
+fn building_again_replaces_a_short_image_and_keeps_the_backups() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let backup = dir.join("backup").join("run-1").join("prodnv.img");
+    std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    std::fs::write(&backup, b"calibration").unwrap();
+    std::fs::write(&rec.image, b"short").unwrap();
+    flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
+
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    assert_eq!(
+        crate::util::sha256_file(&rec.image, |_, _| {}).unwrap(),
+        fx.expected_sha
+    );
+    flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+    assert_eq!(std::fs::read(&backup).unwrap(), b"calibration");
+}
+
+/// `dev source` needs no download when the firmware is there already.
+#[test]
+fn a_prepared_source_is_used_without_downloading() {
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let out = ws.join("source").join("firmware.pac");
+    std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+    std::fs::write(&out, &fx.src_pac).unwrap();
+    for i in 1..=3 {
+        std::fs::remove_file(fx.dir.path().join(format!("fw.7z.{i:03}"))).unwrap();
+    }
+    let (rep, _) = quiet();
+    let got = job::prepare_source(&fx.catalog, "testdev", &ws, &[], &rep).unwrap();
+    assert_eq!(got, out);
+}
+
+/// What can still fail once the new image is whole (here its record can't
+/// be written) leaves the last build as it was, ready to install.
+#[test]
+fn a_build_that_fails_while_finishing_leaves_the_last_one() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let (rep, _) = quiet();
+    let last = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    // Told apart from the image the next build makes.
+    std::fs::write(&last.image, b"the last build").unwrap();
+    let record = std::fs::read(dir.join("job.json")).unwrap();
+    let in_the_way = dir.join("job.json.new");
+    std::fs::create_dir_all(in_the_way.join("x")).unwrap();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap_err();
+    assert_eq!(std::fs::read(&last.image).unwrap(), b"the last build");
+    assert_eq!(std::fs::read(dir.join("job.json")).unwrap(), record);
+    // With that out of the way, the next build finishes and replaces it.
+    std::fs::remove_dir_all(&in_the_way).unwrap();
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    assert_eq!(
+        crate::util::sha256_file(&rec.image, |_, _| {}).unwrap(),
+        fx.expected_sha
+    );
+    assert!(!in_the_way.exists());
+}
+
+/// "Delete the downloads" means after a finished build: one that fails keeps
+/// them, so the next try needs no network.
+#[test]
+fn a_failed_build_keeps_the_downloads_it_was_told_to_delete() {
+    // Its package names a result the steps don't give: it fails at the end.
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let err = job::build(&fx.catalog, &opts(&ws, true), &rep).unwrap_err();
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::HashMismatch, "{err:#}");
+    assert_eq!(hint.as_deref(), Some(BUILD_AGAIN), "{err:#}");
+    for f in ["fw.7z.001", "fw.7z.002", "fw.7z.003", PACKAGE] {
+        for f in [f.to_string(), format!("{f}.ok")] {
+            assert!(ws.join("cache").join(&f).exists(), "{f} was deleted");
+        }
+    }
 }
 
 #[test]
@@ -605,13 +860,12 @@ fn flash_plan_backs_up_nv_and_never_writes_protected_partitions() {
         ["prodnv"]
     );
     assert_eq!(full.erases, ["userdata", "metadata"]);
-    assert_eq!(
-        full.fdl,
-        vec![
-            ("FDL".to_string(), 0x5500),
-            ("FDL2".to_string(), 0x9efffe00)
-        ]
-    );
+    let fdl: Vec<(&str, usize, u64)> = full
+        .fdl
+        .iter()
+        .map(|f| (f.id.as_str(), f.index, f.address))
+        .collect();
+    assert_eq!(fdl, [("FDL", 0, 0x5500), ("FDL2", 1, 0x9efffe00)]);
     let upd = flash::spd_plan(d, &p, flash::Mode::Update).unwrap();
     assert!(upd.erases.is_empty());
     assert_eq!(upd.writes.len(), 3);
@@ -753,6 +1007,7 @@ fn every_partition_touched_must_be_checkable_on_the_device() {
         f.writes_full = vec!["splloader".into(), "boot_a".into()];
         f.erase_full.clear();
         f.never_write.clear();
+        f.read_back.clear();
         f.unchecked_partitions = unchecked.iter().map(|s| s.to_string()).collect();
     };
     let p = mk("normal", &[("boot_a", 1), ("userdata", pac::REST_OF_DISK)]);
@@ -818,6 +1073,31 @@ fn an_unpacked_firmware_isnt_downloaded_again() {
     assert!(sink.0.lock().unwrap().iter().any(
         |e| matches!(e, Event::Log { message, .. } if message == "Firmware already unpacked")
     ));
+}
+
+/// What an earlier run left unpacked is another firmware (a newer catalog
+/// names a new one) or damaged: unpacked again, not built from.
+#[test]
+fn an_unpacked_firmware_that_isnt_the_catalogs_is_unpacked_again() {
+    let fx = good_fixture();
+    let mut damaged = fx.src_pac.clone();
+    let mid = damaged.len() / 2;
+    damaged[mid] ^= 0xFF;
+    let cut_short = fx.src_pac[..mid].to_vec();
+    for (i, left) in [damaged, cut_short].into_iter().enumerate() {
+        let ws = fx.dir.path().join(format!("ws{i}"));
+        let dir = job::job_dir(&ws, "testdev", "heavy");
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+        std::fs::write(dir.join("work").join("firmware.pac"), &left).unwrap();
+        std::fs::write(
+            dir.join("state.json"),
+            r#"{"extracted":true,"assembling":false}"#,
+        )
+        .unwrap();
+        let (rep, _) = quiet();
+        let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+        assert_eq!(rec.sha256, fx.expected_sha);
+    }
 }
 
 #[test]
@@ -888,12 +1168,18 @@ fn flash_checks_the_image_the_device_and_the_backups() {
         .unwrap()
         .to_string_lossy()
         .starts_with("run-"));
-    // The backup is the whole partition.
+    // The backup is the whole partition: what the fixture's ProdNV holds,
+    // zeros past it.
+    let mut prodnv = pattern(8192, 3);
+    prodnv.resize(MIB as usize, 0);
+    assert!(std::fs::read(first_run.join("prodnv.img")).unwrap() == prodnv);
+    // Its checksum is kept with it.
     assert_eq!(
-        std::fs::metadata(first_run.join("prodnv.img"))
-            .unwrap()
-            .len(),
-        MIB
+        std::fs::read_to_string(first_run.join("SHA256SUMS")).unwrap(),
+        format!(
+            "{}  prodnv.img\n",
+            sha256_hex(&std::fs::read(first_run.join("prodnv.img")).unwrap())
+        )
     );
     let runs = |dir: &Path| -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -991,7 +1277,8 @@ fn flash_checks_the_image_the_device_and_the_backups() {
     // reading 4 KB at a time (the device restarted in download mode). It
     // stays short: each run's file is kept, marked incomplete.
     // The device is still in download mode's loader after the first run:
-    // the second waits until it's gone and back.
+    // the second waits until it's gone and back. (The first two looks at
+    // USB, before the run and before its first answer, count the devices.)
     let cube = (0x1782u16, 0x4d00u16, None::<String>);
     let restarts = || {
         crate::detect::test::SCANS.with(|s| {
@@ -1280,7 +1567,7 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
         "{err:#}"
     );
     assert!(err.to_string().contains("boot_a"), "{err}");
-    assert!(!format!("{err:#}").contains("still recoverable"), "{err:#}");
+    assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(!written(&text), "{text}");
 
@@ -1292,7 +1579,7 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     let (code, hint) = crate::error::code_of(&err);
     assert_eq!(code, Code::DeviceNotFound, "{err:#}");
     assert!(hint.unwrap().contains("Repeat the download-mode steps"));
-    assert!(!format!("{err:#}").contains("still recoverable"), "{err:#}");
+    assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
     // On Linux, with the device connected but not openable: USB access.
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![(0x1782, 0x4d00, None)]));
     let (rep, _) = quiet();
@@ -1301,11 +1588,35 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     assert_eq!(code, Code::DeviceNotFound, "{err:#}");
     assert!(hint.unwrap().contains("USB connection"), "{err:#}");
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
-    // A write that breaks off after the first confirmed one: "recoverable".
+    // Two devices in download mode: refused before spd_dump even starts.
+    let cube = (0x1782u16, 0x4d00u16, None::<String>);
+    let two = vec![cube.clone(), cube.clone()];
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(two));
+    fake_env(&[]);
+    let (rep, _) = quiet();
+    let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
+    let more_than_one = Code::MoreThanOneDevice;
+    assert_eq!(crate::error::code_of(&err).0, more_than_one, "{err:#}");
+    assert!(!log.exists(), "spd_dump never ran");
+    // The second one joins while the first is waited for: refused before
+    // the first write.
+    crate::detect::test::SCANS.with(|s| s.borrow_mut().push_back(vec![cube]));
+    let (rep, _) = quiet();
+    let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, more_than_one, "{err:#}");
+    assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("read_part prodnv"), "{text}");
+    assert!(!written(&text), "{text}");
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
+    // A write that breaks off after the first confirmed one: says so.
     fake_env(&[("FAKE_SPD_SHORT_WRITE", "vendor_boot_b")]);
     let (rep, _) = quiet();
     let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
-    assert!(format!("{err:#}").contains("still recoverable"), "{err:#}");
+    assert!(
+        format!("{err:#}").contains("stopped partway: the device may not start"),
+        "{err:#}"
+    );
 
     // An unpacked partition changed after unpacking (same size, the stamp
     // still says this image): unpacked again before it's written.
@@ -1322,12 +1633,32 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
         text.contains(&format!("sha256 super {}", entry_sha("Super"))),
         "{text}"
     );
+    // Each partition gets its own entry's image.
+    for (partition, id) in [
+        ("vendor_boot_a", "VENDORBOOT"),
+        ("vendor_boot_b", "VENDORBOOT_B"),
+        ("boot_a", "BOOT"),
+    ] {
+        let want = format!("sha256 {partition} {}", entry_sha(id));
+        assert!(text.contains(&want), "{want}:\n{text}");
+    }
     assert!(sink.0.lock().unwrap().iter().any(|e| matches!(e,
         Event::Log { level, message } if level == "warn" && message.contains("super.img doesn't match"))));
     // job.json records every data entry's checksum.
     let rec = job::load_job(&job_dir).unwrap();
     let sup_entry = rec.entries.iter().find(|e| e.id == "Super").unwrap();
     assert_eq!(sup_entry.sha256, entry_sha("Super"));
+
+    // An unpacked partition changed after its check, while the device was
+    // awaited: refused before the first write.
+    fake_env(&[("FAKE_SPD_SWAP", "super.img")]);
+    let (rep, _) = quiet();
+    let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch, "{err:#}");
+    assert!(err.to_string().contains("super.img changed"), "{err:#}");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("read_part prodnv"), "{text}");
+    assert!(!written(&text), "{text}");
 
     // Another run holds the workspace: flash, build and clean are refused.
     let lock = job::lock_workspace(&ws).unwrap();
@@ -1352,6 +1683,269 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     flash::flash(&fx.catalog, &dry, &rep).unwrap();
     drop(lock);
     job::clean(&fx.catalog, &ws, &["scratch"], &[]).unwrap();
+    tools::test::ENV.with(|e| e.borrow_mut().clear());
+    tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = None);
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = None);
+}
+
+/// The computer is held awake while spd_dump runs and at no other time,
+/// however the run ends.
+#[cfg(unix)]
+#[test]
+fn the_computer_stays_awake_only_while_spd_dump_runs() {
+    use crate::awake::test::{asked, held, Span, REFUSES};
+    use crate::events::Sink;
+    use crate::tools;
+
+    /// Passes events on; the app is gone once the device has answered.
+    struct AppGoes(Arc<dyn Sink>);
+    impl Sink for AppGoes {
+        fn emit(&self, event: &Event) {
+            self.0.emit(event);
+            if matches!(event, Event::Stage { stage, .. } if stage == "flash") {
+                tools::test::PARENT_GONE.with(|g| g.set(true));
+            }
+        }
+    }
+
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let before = asked();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    assert_eq!(asked(), before, "a build may be interrupted");
+    let job_dir = job::job_dir(&ws, "testdev", "heavy");
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fake-tools");
+    tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = Some(fake));
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
+    let log = fx.dir.path().join("spd.log");
+    // One install: how it ended, and how often the computer was asked.
+    let install = |rep: &Reporter, fault: &[(&str, &str)], dry_run: bool| {
+        let mut env = vec![("FAKE_SPD_LOG".to_string(), log.display().to_string())];
+        env.extend(fault.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        tools::test::ENV.with(|e| *e.borrow_mut() = env);
+        let o = flash::FlashOptions {
+            job: job_dir.clone(),
+            mode: flash::Mode::Full,
+            dry_run,
+            host: Host::Linux,
+        };
+        let before = asked();
+        let r = flash::flash(&fx.catalog, &o, rep);
+        assert!(!held(), "still held: {fault:?}");
+        (r, asked() - before)
+    };
+
+    // Done: while spd_dump installs and reads back, not while the image is
+    // checked or the player reads how to connect the device, nor once
+    // spd_dump has ended and the app says that the device restarts.
+    let (rep, span) = Span::reporter();
+    let (r, times) = install(&rep, &[], false);
+    r.unwrap();
+    assert_eq!(times, 1);
+    for name in ["Checking the image", "enter_download_mode", "reboot"] {
+        assert_eq!(span.at(name), Some(false), "{name}");
+    }
+    for name in ["flash", "Wrote super", "verify"] {
+        assert_eq!(span.at(name), Some(true), "{name}");
+    }
+
+    // The device never shows up.
+    let (rep, _) = Span::reporter();
+    let (r, times) = install(&rep, &[("FAKE_SPD_NO_DEVICE", "1")], false);
+    let code = crate::error::code_of(&r.unwrap_err()).0;
+    assert_eq!((code, times), (Code::DeviceNotFound, 1));
+
+    // It breaks off in the middle of a write.
+    let (rep, span) = Span::reporter();
+    let (r, times) = install(&rep, &[("FAKE_SPD_SHORT_WRITE", "vendor_boot_b")], false);
+    let err = format!("{:#}", r.unwrap_err());
+    assert!(err.contains("stopped partway"), "{err}");
+    assert_eq!((span.at("flash"), times), (Some(true), 1));
+
+    // Stopped: the app went away before the first write.
+    let (rep, span) = Span::reporter();
+    let rep = rep.wrapped(|sink| Arc::new(AppGoes(sink)));
+    let (r, times) = install(&rep, &[], false);
+    tools::test::PARENT_GONE.with(|g| g.set(false));
+    let code = crate::error::code_of(&r.unwrap_err()).0;
+    assert_eq!((code, times), (Code::Cancelled, 1));
+    assert_eq!(span.at("flash"), Some(true));
+
+    // A dry run writes nothing.
+    let (rep, _) = Span::reporter();
+    let (r, times) = install(&rep, &[], true);
+    r.unwrap();
+    assert_eq!(times, 0);
+
+    // A computer that can't be asked is no reason not to install.
+    REFUSES.with(|r| r.set(true));
+    let (rep, span) = Span::reporter();
+    let (r, times) = install(&rep, &[], false);
+    assert_eq!(r.unwrap().restarted, Some(true));
+    assert_eq!((span.at("flash"), times), (Some(false), 1));
+    REFUSES.with(|r| r.set(false));
+
+    tools::test::ENV.with(|e| e.borrow_mut().clear());
+    tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = None);
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = None);
+}
+
+/// What was written is read back before the device restarts: right, wrong
+/// once, wrong twice, and when it can't be read or the restart fails.
+#[cfg(unix)]
+#[test]
+fn boot_partitions_are_read_back_before_the_restart() {
+    use crate::tools;
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let job_dir = job::job_dir(&ws, "testdev", "heavy");
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fake-tools");
+    tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = Some(fake));
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
+    let log = fx.dir.path().join("spd.log");
+    // One install: how it ended, spd_dump's log and the engine's events.
+    let install = |mode, fault: &[(&str, &str)]| {
+        let _ = std::fs::remove_file(&log);
+        let mut env = vec![("FAKE_SPD_LOG".to_string(), log.display().to_string())];
+        env.extend(fault.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        tools::test::ENV.with(|e| *e.borrow_mut() = env);
+        let o = flash::FlashOptions {
+            job: job_dir.clone(),
+            mode,
+            dry_run: false,
+            host: Host::Linux,
+        };
+        let (rep, sink) = quiet();
+        let r = flash::flash(&fx.catalog, &o, &rep);
+        // Nothing read to be compared stays with the backups.
+        for run in std::fs::read_dir(job_dir.join("backup")).unwrap() {
+            for f in std::fs::read_dir(run.unwrap().path()).unwrap() {
+                let name = f.unwrap().file_name().into_string().unwrap();
+                assert!(!name.starts_with("check-"), "{name} was kept");
+            }
+        }
+        let events = std::mem::take(&mut *sink.0.lock().unwrap());
+        (r, std::fs::read_to_string(&log).unwrap(), events)
+    };
+    let count = |text: &str, line: &str| text.lines().filter(|l| l.starts_with(line)).count();
+    let stages = |events: &[Event]| -> Vec<String> {
+        let mut names = Vec::new();
+        for e in events {
+            if let Event::Stage { stage, .. } = e {
+                names.push(stage.clone());
+            }
+        }
+        names
+    };
+
+    // Right: read once each, after every write and erase, then restarted.
+    let (r, text, events) = install(flash::Mode::Full, &[]);
+    let r = r.unwrap();
+    assert_eq!((r.restarted, r.verified), (Some(true), Some(true)));
+    assert!(r.blank_backups.is_empty());
+    let after = text.split_once("erase_part metadata\n").expect(&text).1;
+    let mut lines = after.lines().map(|l| l.split(" ../").next().unwrap());
+    // The sizes are those of the images, in the order they're written.
+    for want in ["ask", "read_part vendor_boot_a", "read_part boot_a 0x2000"] {
+        let line = lines.next().unwrap();
+        assert!(line.starts_with(want), "{want}: {text}");
+    }
+    assert_eq!(lines.collect::<Vec<_>>(), ["ask", "reset"], "{text}");
+    let last = stages(&events).split_off(4);
+    assert_eq!(last, ["flash", "verify", "reboot"]);
+    assert!(events.iter().any(|e| matches!(e,
+        Event::Progress { stage, label, done, total }
+            if stage == "verify" && label == "Checking boot_a" && done == total)));
+    // An update reads back only what it wrote.
+    let (r, text, _) = install(flash::Mode::Update, &[]);
+    assert_eq!(r.unwrap().verified, Some(true));
+    let after = text.split_once("ask\n").expect(&text).1;
+    assert_eq!(count(after, "read_part vendor_boot_a"), 1, "{text}");
+    assert_eq!(count(after, "read_part"), 1, "{text}");
+
+    // Written wrong once: only that partition is written again, read back,
+    // and then the device restarts.
+    let (r, text, _) = install(flash::Mode::Full, &[("FAKE_SPD_BAD_WRITE", "boot_a")]);
+    let r = r.unwrap();
+    assert_eq!((r.restarted, r.verified), (Some(true), Some(true)));
+    assert_eq!(count(&text, "write_part boot_a"), 2, "{text}");
+    assert_eq!(count(&text, "read_part boot_a"), 2, "{text}");
+    assert_eq!(count(&text, "write_part vendor_boot_a"), 1, "{text}");
+    assert_eq!(count(&text, "read_part vendor_boot_a"), 1, "{text}");
+    assert_eq!(count(&text, "erase_part"), 2, "{text}");
+    assert_eq!(count(&text, "ask"), 4, "{text}");
+    assert!(text.ends_with("ask\nreset\n"), "{text}");
+
+    // Wrong again: said by name, and the device isn't restarted.
+    let (r, text, events) = install(flash::Mode::Full, &[("FAKE_SPD_BAD_WRITE", "boot_a:9")]);
+    let err = r.unwrap_err();
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::InstallNotVerified, "{err:#}");
+    assert!(err.to_string().contains("boot_a doesn't read back"));
+    assert!(!format!("{err:#}").contains("partway"), "{err:#}");
+    assert!(hint.unwrap().contains("don't unplug or restart it yet"));
+    let shown = crate::error::shown_hint(&err).unwrap();
+    assert!(shown.starts_with("boot_a didn't read back"), "{shown}");
+    assert_eq!(count(&text, "write_part boot_a"), 2, "{text}");
+    assert!(!text.contains("reset"), "{text}");
+    assert!(!stages(&events).contains(&"reboot".to_string()));
+
+    // The second write breaks off: that is an install stopped partway.
+    let broken = [
+        ("FAKE_SPD_BAD_WRITE", "boot_a:9"),
+        ("FAKE_SPD_SHORT_WRITE_AGAIN", "boot_a"),
+    ];
+    let (r, text, _) = install(flash::Mode::Full, &broken);
+    let err = format!("{:#}", r.unwrap_err());
+    assert!(err.contains("stopped partway"), "{err}");
+    assert!(!text.contains("reset"), "{text}");
+
+    // One that can't be read isn't called wrong: the install goes on.
+    let (r, text, events) = install(
+        flash::Mode::Full,
+        &[("FAKE_SPD_READ_BACK_SHORT", "vendor_boot_a")],
+    );
+    let r = r.unwrap();
+    assert_eq!((r.restarted, r.verified), (Some(true), Some(false)));
+    assert_eq!(count(&text, "read_part boot_a"), 1, "{text}");
+    assert_eq!(count(&text, "write_part vendor_boot_a"), 1, "{text}");
+    assert!(text.ends_with("ask\nreset\n"), "{text}");
+    assert!(events.iter().any(|e| matches!(e,
+        Event::Log { level, message } if level == "warn" && message.contains("couldn't read vendor_boot_a back"))));
+
+    // The connection breaks while it's read back, or the device doesn't
+    // take the restart: installed all the same, and restarted by hand.
+    for (fault, value, verified) in [
+        ("FAKE_SPD_READ_BACK_DIES", "vendor_boot_a", false),
+        ("FAKE_SPD_NO_RESET", "1", true),
+    ] {
+        let (r, text, events) = install(flash::Mode::Full, &[(fault, value)]);
+        let r = r.unwrap();
+        assert_eq!(r.restarted, Some(false), "{fault}");
+        assert_eq!(r.verified, Some(verified), "{fault}");
+        assert_eq!(count(&text, "erase_part"), 2, "{text}");
+        assert!(!stages(&events).contains(&"reboot".to_string()));
+        assert!(r.backup.unwrap().join("prodnv.img").exists());
+    }
+
+    // Calibration data that is blank on the device: installed, and its
+    // backup is named as one that holds nothing.
+    let (r, _, _) = install(flash::Mode::Full, &[("FAKE_SPD_BLANK", "prodnv")]);
+    assert_eq!(r.unwrap().blank_backups, ["prodnv"]);
+
+    // A dry run says nothing about either.
+    let dry = flash::FlashOptions {
+        job: job_dir.clone(),
+        mode: flash::Mode::Full,
+        dry_run: true,
+        host: Host::Linux,
+    };
+    let r = flash::flash(&fx.catalog, &dry, &rep).unwrap();
+    assert_eq!((r.restarted, r.verified), (None, None));
+    assert!(r.commands[0].ends_with("erase_part metadata ask reset"));
     tools::test::ENV.with(|e| e.borrow_mut().clear());
     tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = None);
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = None);
@@ -1413,21 +2007,24 @@ fn clean_removes_only_what_the_engine_made() {
     ] {
         assert!(!listed(&p), "{} listed", p.display());
     }
-    // Clean by path: only listed items, and only ones clean knows.
-    let err = job::clean(&fx.catalog, &ws, &[], &[cache.join("my-notes.txt")]).unwrap_err();
+    // Clean by path: only listed items, and only ones clean knows. One it
+    // doesn't know: none is removed.
+    let paths = [pkg.clone(), cache.join("my-notes.txt")];
+    let err = job::clean(&fx.catalog, &ws, &[], &paths).unwrap_err();
     assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
+    assert!(pkg.exists());
     let freed = job::clean(&fx.catalog, &ws, &[], std::slice::from_ref(&pkg)).unwrap();
     assert!(freed > 0);
     assert!(!pkg.exists() && !cache.join(format!("{PACKAGE}.ok")).exists());
     assert!(cache.join("fw.7z.001").exists(), "only the listed path");
-    // Everything clean may remove, at once.
-    job::clean(
-        &fx.catalog,
-        &ws,
-        &["downloads", "scratch", "image", "backup"],
-        &[],
-    )
-    .unwrap();
+    // Everything clean may remove, at once; a backup only when it's asked for.
+    let backup = job::job_dir(&ws, "testdev", "heavy").join("backup/run-1/prodnv.img");
+    std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    std::fs::write(&backup, b"nv").unwrap();
+    job::clean(&fx.catalog, &ws, &["downloads", "scratch", "image"], &[]).unwrap();
+    assert!(backup.exists());
+    assert_eq!(job::clean(&fx.catalog, &ws, &["backup"], &[]).unwrap(), 2);
+    assert!(!backup.exists());
     for keep in [
         cache.join("my-notes.txt"),
         cache.join("holiday.partial"),
@@ -1439,6 +2036,83 @@ fn clean_removes_only_what_the_engine_made() {
     assert!(!cache.join(format!("{PACKAGE}.partial")).exists());
     assert!(!cache.join("fw.7z.002.import").exists());
     assert!(!cache.join("fw.7z.001").exists());
+}
+
+/// A backup an early engine left in the scratch folder, chosen together with
+/// that folder: deleted, not moved out of the way and reported as deleted.
+#[test]
+fn clean_deletes_a_chosen_backup_with_the_scratch_folder_around_it() {
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let legacy = dir.join("flash/backup");
+    let fill = || {
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("prodnv.img"), [7u8; 100]).unwrap();
+        std::fs::write(dir.join("flash/super.img"), [7u8; 1000]).unwrap();
+    };
+    fill();
+    let clean = |kinds: &[&str], paths: &[PathBuf]| {
+        let freed = job::clean(&fx.catalog, &ws, kinds, paths).unwrap();
+        let there = |sub: &str| dir.join(sub).exists();
+        (freed, there("flash"), there("backup"))
+    };
+    assert_eq!(clean(&["scratch", "backup"], &[]), (1100, false, false));
+    fill();
+    let both = [dir.join("flash"), legacy.clone()];
+    assert_eq!(clean(&[], &both), (1100, false, false));
+    // The scratch folder alone: the backup is kept.
+    fill();
+    assert_eq!(clean(&[], &both[..1]), (1000, false, true));
+}
+
+/// Only what the engine names there is a backup.
+#[test]
+fn clean_leaves_the_users_own_files_in_the_backup_folder() {
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let backup = job::job_dir(&ws, "testdev", "heavy").join("backup");
+    for dir in ["run-20261112-171443", "my old console"] {
+        std::fs::create_dir_all(backup.join(dir)).unwrap();
+        std::fs::write(backup.join(dir).join("prodnv.img"), b"nv").unwrap();
+    }
+    // As the first engines kept them.
+    std::fs::write(backup.join("prodnv.img"), b"nv").unwrap();
+    std::fs::write(backup.join("notes.txt"), b"mine").unwrap();
+    assert_eq!(job::clean(&fx.catalog, &ws, &["backup"], &[]).unwrap(), 4);
+    let mut left: Vec<_> = std::fs::read_dir(&backup)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["my old console", "notes.txt"]);
+}
+
+/// An item that can't be removed is named, and the others still go.
+#[cfg(unix)]
+#[test]
+fn clean_names_what_it_couldnt_remove() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let (work, out) = (dir.join("work"), dir.join("out"));
+    for d in [&work, &out] {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("x.pac"), [0u8; 100]).unwrap();
+    }
+    let mode = |m| std::fs::set_permissions(&work, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    // Root may write there all the same: nothing to see then.
+    if std::fs::write(work.join("probe"), b"").is_ok() {
+        return;
+    }
+    let err = job::clean(&fx.catalog, &ws, &["scratch", "image"], &[]).unwrap_err();
+    mode(0o755);
+    let msg = err.to_string();
+    assert!(msg.contains(&work.display().to_string()), "{msg}");
+    assert!(msg.contains("100 B of the rest was removed"), "{msg}");
+    assert!(work.join("x.pac").exists() && !out.exists());
 }
 
 #[test]
@@ -1526,7 +2200,81 @@ fn space_counts_picked_files_and_refuses_fat32_and_unknown_drives() {
         Code::NotEnoughSpace,
         "{err:#}"
     );
+    assert_eq!(
+        std::fs::read_dir(ws.join("cache")).unwrap().count(),
+        0,
+        "nothing downloaded"
+    );
     crate::disk::test::PROBE.with(|p| *p.borrow_mut() = None);
+}
+
+/// What a job's folder already holds isn't asked for again: the image a new
+/// build replaces, and what a stopped run left.
+#[test]
+fn space_counts_what_the_job_already_has() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let sp = crate::resolve::space(fx.catalog.device("testdev").unwrap(), "heavy");
+    let check = || job::check_space(&fx.catalog, "testdev", "heavy", &ws, &[], false).unwrap();
+    let (rep, _) = quiet();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    // Everything is downloaded. The new image is made beside the last one,
+    // then takes its place.
+    let sc = check();
+    assert_eq!(sc.build_need, sp.image + sp.image / 20);
+    assert_eq!(sc.flash_need, sp.flash_extra);
+    // So do the partitions unpacked from the last image, but not a backup
+    // an earlier engine left among them.
+    let backup = dir.join("flash/backup");
+    std::fs::create_dir_all(&backup).unwrap();
+    std::fs::write(dir.join("flash/super.img"), vec![0u8; 5000]).unwrap();
+    std::fs::write(backup.join("prodnv.img"), vec![0u8; 700]).unwrap();
+    assert_eq!(check().flash_need, sp.flash_extra - 5000);
+    std::fs::remove_dir_all(dir.join("flash")).unwrap();
+    // A run stopped while building, and one while unpacking.
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("firmware.pac"), vec![0u8; 3000]).unwrap();
+    std::fs::write(work.join("firmware.partial"), vec![0u8; 1000]).unwrap();
+    let sc = check();
+    assert_eq!(sc.build_need, sp.image + sp.image / 20 - 4200);
+    assert_eq!(sc.flash_need, sp.flash_extra - 4000);
+    // The build does remove them.
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    assert_eq!(rec.sha256, fx.expected_sha);
+    assert!(!work.exists());
+}
+
+#[test]
+fn space_counts_unfinished_downloads_and_no_file_twice() {
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let cache = ws.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let d = fx.catalog.device("testdev").unwrap();
+    let sp = crate::resolve::space(d, "heavy");
+    let check = |imports: &[PathBuf]| {
+        job::check_space(&fx.catalog, "testdev", "heavy", &ws, imports, false).unwrap()
+    };
+    std::fs::write(cache.join(format!("{PACKAGE}.partial")), [0u8; 1000]).unwrap();
+    std::fs::write(cache.join("fw.7z.002.partial"), [0u8; 500]).unwrap();
+    let sc = check(&[]);
+    assert_eq!(sc.cached, 1500);
+    assert_eq!(sc.build_need, sp.need(1500, 0, false).0);
+    // The firmware both downloaded and, unpacked, among the picked files:
+    // the package that's still missing must fit all the same.
+    std::fs::remove_file(cache.join(format!("{PACKAGE}.partial"))).unwrap();
+    for i in 1..=3 {
+        let part = format!("fw.7z.{i:03}");
+        std::fs::copy(fx.dir.path().join(&part), cache.join(&part)).unwrap();
+    }
+    let pac = fx.dir.path().join("my firmware.pac");
+    std::fs::write(&pac, &fx.src_pac).unwrap();
+    let sc = check(&[pac]);
+    let package = std::fs::metadata(&fx.package).unwrap().len();
+    assert_eq!(sc.downloads - sc.cached - sc.imported, package);
+    assert_eq!(sc.build_need, sp.need(sp.downloads - package, 0, false).0);
 }
 
 #[test]
@@ -1632,6 +2380,21 @@ fn picked_package_parts_are_used_in_order_found_next_to_each_other_and_missing_o
         )) && msg.contains("; pack.tar.003 may be missing or still downloading"),
         "{msg}"
     );
+    // The same in a folder of downloads.
+    let folder = d.join("downloads");
+    std::fs::create_dir(&folder).unwrap();
+    for (i, p) in numbered[..2].iter().enumerate() {
+        std::fs::copy(p, folder.join(format!("{PACKAGE}.{:03}", i + 1))).unwrap();
+    }
+    let mut o = opts(&d.join("ws3"), false);
+    o.imports = vec![folder];
+    let err = job::build(&fx.catalog, &o, &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::BadPackage, "{err:#}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains(&format!("; {PACKAGE}.003 may be missing or still")),
+        "{msg}"
+    );
     // Both chosen: cut short, as they say.
     let mut o = opts(&d.join("ws3"), false);
     o.imports = vec![numbered[0].clone(), numbered[1].clone()];
@@ -1648,4 +2411,118 @@ fn picked_package_parts_are_used_in_order_found_next_to_each_other_and_missing_o
         .join("ws3/cache")
         .join(format!("{PACKAGE}.partial"))
         .exists());
+}
+
+/// Another package under the same name on the server: `min_installer` and a
+/// release of its own, and another size.
+fn publish_newer(fx: &Fixture, min_installer: &str) -> String {
+    let release = format!("Thimsy Newer {}", "x".repeat(2000));
+    let mut m = fx.manifest.clone();
+    m["release"] = release.clone().into();
+    m["min_installer"] = min_installer.into();
+    write_package(fx.dir.path(), &m, &fx.package, &[]);
+    release
+}
+
+/// The server has a newer package than the one an earlier build downloaded:
+/// the build stops for the answer, and does what it says.
+#[test]
+fn a_newer_package_is_used_only_after_a_yes() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let build = |package| {
+        let o = BuildOptions {
+            package,
+            ..opts(&ws, false)
+        };
+        job::build(&fx.catalog, &o, &rep)
+    };
+    let release = |r: anyhow::Result<job::JobRecord>| r.unwrap().release.unwrap();
+    build(PackageChoice::Ask).unwrap();
+    let cached = ws.join("cache").join(PACKAGE);
+    let old = std::fs::read(&cached).unwrap();
+    // The server still has the same one: nothing to ask.
+    assert_eq!(release(build(PackageChoice::Ask)), "Thimsy Test");
+
+    let newer = publish_newer(&fx, crate::package::MIN_INSTALLER);
+    let size = std::fs::metadata(&fx.package).unwrap().len();
+    let err = build(PackageChoice::Ask).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::NewerPackage, "{err:#}");
+    // The question says how much there is to download.
+    let hint = crate::error::shown_hint(&err).unwrap();
+    assert!(hint.contains(&crate::util::human_bytes(size)), "{hint}");
+    // Nothing was touched: the last build can still be installed.
+    assert_eq!(std::fs::read(&cached).unwrap(), old);
+    let last = job::load_job(&job::job_dir(&ws, "testdev", "heavy")).unwrap();
+    assert_eq!(last.release.as_deref(), Some("Thimsy Test"));
+
+    assert_eq!(release(build(PackageChoice::Cached)), "Thimsy Test");
+    // The server can't be reached: the one that is here, without a word.
+    let away = fx.dir.path().join("away.tar");
+    std::fs::rename(&fx.package, &away).unwrap();
+    assert_eq!(release(build(PackageChoice::Ask)), "Thimsy Test");
+    // The newer one was asked for, and the connection is gone since: said,
+    // and the older one isn't used in its place, nor lost.
+    let err = build(PackageChoice::Newest).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::DownloadFailed);
+    assert_eq!(std::fs::read(&cached).unwrap(), old);
+    std::fs::rename(&away, &fx.package).unwrap();
+
+    assert_eq!(release(build(PackageChoice::Newest)), newer);
+    assert_ne!(std::fs::read(&cached).unwrap(), old);
+    assert_eq!(release(build(PackageChoice::Ask)), newer);
+}
+
+/// The newer package can't be used by this installer: the one that is here
+/// stays, and can still be chosen.
+#[test]
+fn a_newer_package_for_a_newer_installer_does_not_replace_the_cached_one() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let mut o = opts(&ws, false);
+    job::build(&fx.catalog, &o, &rep).unwrap();
+    publish_newer(&fx, "99.0.0");
+    o.package = PackageChoice::Newest;
+    let err = job::build(&fx.catalog, &o, &rep).unwrap_err();
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::BadPackage, "{err:#}");
+    assert!(hint.unwrap().contains("newer Thimsy Installer"));
+    // Kept for that installer, not downloaded for nothing.
+    let kept = ws.join("cache").join(format!("{PACKAGE}.partial"));
+    let newer = std::fs::read(&fx.package).unwrap();
+    assert!(std::fs::read(kept).unwrap() == newer);
+    o.package = PackageChoice::Cached;
+    let rec = job::build(&fx.catalog, &o, &rep).unwrap();
+    assert_eq!(rec.release.as_deref(), Some("Thimsy Test"));
+}
+
+/// The older package stays until the newer one is here, so both must fit;
+/// what is there already of the newer one isn't asked for again.
+#[test]
+fn a_newer_package_needs_room_beside_the_cached_one() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let mut o = opts(&ws, false);
+    job::build(&fx.catalog, &o, &rep).unwrap();
+    publish_newer(&fx, crate::package::MIN_INSTALLER);
+    let size = std::fs::metadata(&fx.package).unwrap().len();
+    let sc = job::check_space(&fx.catalog, "testdev", "heavy", &ws, &[], false).unwrap();
+    // Room for the build, but not for that package.
+    let room = crate::disk::Probe {
+        free: sc.need + 10_000,
+        fat32: false,
+    };
+    crate::disk::test::PROBE.with(|p| *p.borrow_mut() = Some(Ok(room)));
+    o.package = PackageChoice::Newest;
+    let err = job::build(&fx.catalog, &o, &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::NotEnoughSpace);
+    assert!(ws.join("cache").join(PACKAGE).exists());
+    // All but the end of it was downloaded before.
+    let begun = vec![0u8; size as usize - 1000];
+    std::fs::write(ws.join("cache").join(format!("{PACKAGE}.partial")), begun).unwrap();
+    job::build(&fx.catalog, &o, &rep).unwrap();
+    crate::disk::test::PROBE.with(|p| *p.borrow_mut() = None);
 }

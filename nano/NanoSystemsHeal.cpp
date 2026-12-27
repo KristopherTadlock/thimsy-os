@@ -35,8 +35,8 @@
 namespace android {
 namespace nanosys {
 
-std::vector<std::string> romFolderAliases(const std::string& romDir) {
-    static const char* const kGroups[] = {
+// The groups of folder names that are one system each (romFolderAliases), in lowercase.
+static const char* const kGroups[] = {
         "nes,famicom",
         // Add-ons and enhanced games with catalog platforms of their own (each its own group, never
         // merged into the console's): Satellaview, Sufami Turbo, Super Game Boy, 64DD, Sega CD 32X.
@@ -101,7 +101,9 @@ std::vector<std::string> romFolderAliases(const std::string& romDir) {
         "fm7,fm77av", "fmtowns,fmtownsmarty,fmtmarty", "gamate", "gamecom", "gmaster,gamemaster", "oric,orica",
         "pv1000", "samcoupe", "supracan,superacan", "ti99,ti994a,ti99_4a", "trs-80,trs80", "vsmile",
         "studio2", "advision,adventurevision", "apf,apfm1000", "microvision,microvsn",
-    };
+};
+
+std::vector<std::string> romFolderAliases(const std::string& romDir) {
     auto low = [](const std::string& in) {
         std::string o; for (char c : in) o += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c); return o;
     };
@@ -124,6 +126,18 @@ std::vector<std::string> romFolderAliases(const std::string& romDir) {
     return out;
 }
 
+bool isSystemFolder(const std::string& folder) {
+    std::string name;
+    for (char c : folder) name += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
+    if (name.empty() || name.find(',') != std::string::npos) return false;
+    for (const char* g : kGroups)
+        for (const char* p = strstr(g, name.c_str()); p; p = strstr(p + 1, name.c_str())) {
+            const char after = p[name.size()];
+            if ((p == g || p[-1] == ',') && (after == '\0' || after == ',')) return true;
+        }
+    return false;
+}
+
 int platformForFolder(const std::string& folder, const std::vector<std::string>& platformIds) {
     std::vector<std::string> names;
     for (const auto& a : romFolderAliases(folder)) {
@@ -139,6 +153,18 @@ int platformForFolder(const std::string& folder, const std::vector<std::string>&
     return -1;
 }
 
+int autoAddPlatform(const std::string& folder, const std::vector<std::string>& platformIds) {
+    const int known = platformForFolder(folder, platformIds);
+    if (known >= 0) return known;
+    static const std::pair<const char*, const char*> kNames[] = {
+        {"ps", "psx"}, {"fc", "nes"}, {"amiga600", "amiga"}, {"amiga1200", "amiga"},
+        {"mark3", "mastersystem"}, {"cps", "arcade"},
+    };
+    for (const auto& n : kNames)
+        if (strcasecmp(folder.c_str(), n.first) == 0) return platformForFolder(n.second, platformIds);
+    return -1;
+}
+
 const std::vector<std::string>& splitOffFolders() {
     static const std::vector<std::string> kFolders = {
         "satellaview", "bsx", "sufami", "sufamiturbo", "sgb", "supergameboy", "n64dd", "64dd",
@@ -149,53 +175,84 @@ const std::vector<std::string>& splitOffFolders() {
     return kFolders;
 }
 
-bool folderHasRom(const std::string& path, const std::string& acceptExts) {
+bool folderHasRom(const std::string& path, const std::string& ownExts, const std::string& moreExts) {
     auto low = [](std::string v) {
         for (auto& c : v) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
         return v;
     };
-    std::vector<std::string> exts;
-    { std::string t;
-      for (char c : acceptExts) {
-          if (c == ',') { if (!t.empty()) exts.push_back(low(t)); t.clear(); }
-          else t += c;
-      }
-      if (!t.empty()) exts.push_back(low(t)); }
-    exts.push_back(".zip"); exts.push_back(".7z"); exts.push_back(".chd");
-    auto fileMatches = [&](const char* nm) {
+    auto split = [&low](const std::string& list) {
+        std::vector<std::string> out;
+        std::string t;
+        for (char c : list) {
+            if (c == ',') { if (!t.empty()) out.push_back(low(t)); t.clear(); }
+            else t += c;
+        }
+        if (!t.empty()) out.push_back(low(t));
+        return out;
+    };
+    const std::vector<std::string> own = split(ownExts);
+    const std::vector<std::string> any = split(mergeExts(mergeExts(ownExts, moreExts), ".zip,.7z,.chd"));
+    auto fileMatches = [&low](const char* nm, const std::vector<std::string>& exts) {
         const char* dot = strrchr(nm, '.');
         if (!dot) return false;
         const std::string e = low(dot);
         for (const auto& x : exts) if (x == e) return true;
         return false;
     };
-    std::vector<std::string> subdirs;
-    DIR* d = opendir(path.c_str());
-    if (!d) return false;
-    int examined = 0;
-    for (struct dirent* de; (de = readdir(d)) != nullptr && examined < 4000;) {
-        if (de->d_name[0] == '.') continue;
-        examined++;
-        const std::string full = path + "/" + de->d_name;
-        struct stat st;
-        if (stat(full.c_str(), &st) != 0) continue;
-        if (S_ISREG(st.st_mode)) { if (fileMatches(de->d_name)) { closedir(d); return true; } }
-        else if (S_ISDIR(st.st_mode) && subdirs.size() < 12) subdirs.push_back(full);
-    }
-    closedir(d);
-    // One level deep (per-game-folder layouts, e.g. some disc systems), bounded.
-    for (const auto& sd : subdirs) {
-        DIR* sdd = opendir(sd.c_str());
-        if (!sdd) continue;
-        int n2 = 0;
-        for (struct dirent* se; (se = readdir(sdd)) != nullptr && n2 < 400;) {
-            if (se->d_name[0] == '.') continue;
-            n2++;
-            if (fileMatches(se->d_name)) { closedir(sdd); return true; }
+    // Folder by folder, a level at a time and in name order, so the answer is not the file system's order.
+    // What counts is what the ROM scan lists (scanSystemDir): no hidden name, no link, no folder named like a game.
+    int folders = 200, entries = 8800;
+    std::vector<std::string> level = {path};
+    for (int depth = 0; depth <= 2 && !level.empty(); depth++) {
+        std::vector<std::string> next;
+        for (const auto& dir : level) {
+            if (folders-- <= 0 || entries <= 0) return false;
+            DIR* d = opendir(dir.c_str());
+            if (!d) continue;
+            int here = depth == 0 ? 4000 : 400;   // a folder of pictures leaves some for the others
+            for (struct dirent* de; here > 0 && entries > 0 && (de = readdir(d)) != nullptr;) {
+                if (de->d_name[0] == '.') continue;
+                here--;
+                entries--;
+                const std::string full = dir + "/" + de->d_name;
+                bool isDir = de->d_type == DT_DIR, isFile = de->d_type == DT_REG;
+                struct stat st;
+                if (de->d_type == DT_UNKNOWN && lstat(full.c_str(), &st) == 0) {
+                    isDir = S_ISDIR(st.st_mode);
+                    isFile = S_ISREG(st.st_mode);
+                }
+                if (isDir) next.push_back(full);
+                else if (isFile && fileMatches(de->d_name, depth < 2 ? any : own)) { closedir(d); return true; }
+            }
+            closedir(d);
         }
-        closedir(sdd);
+        std::sort(next.begin(), next.end());
+        level.swap(next);
     }
     return false;
+}
+
+std::string mergeExts(const std::string& a, const std::string& b) {
+    std::string out = a;
+    for (size_t pos = 0; pos < b.size();) {
+        const size_t end = std::min(b.find(',', pos), b.size());
+        const std::string ext = b.substr(pos, end - pos);
+        if (!ext.empty() && ("," + out + ",").find("," + ext + ",") == std::string::npos)
+            out += (out.empty() ? "" : ",") + ext;
+        pos = end + 1;
+    }
+    return out;
+}
+
+std::string autoAddExts(const std::string& platformExts) {
+    static const char* const kCommon =
+        ".nes,.fds,.unf,.unif,.sfc,.smc,.fig,.swc,.bs,.gb,.gbc,.gba,.agb,.n64,.z64,.v64,.ndd,.nds,.dsi,"
+        ".md,.gen,.smd,.bin,.sms,.sg,.gg,.pce,.sgx,.cue,.ccd,.chd,.iso,.cdi,.gdi,.mdf,.mds,.img,.pbp,"
+        ".cso,.m3u,.a26,.a78,.lnx,.ws,.wsc,.ngp,.ngc,.npc,.col,.int,.vec,.d64,.t64,.prg,.crt,.adf,.dsk,"
+        ".rom,.p8,.32x,.gcm,.ciso,.rvz,.wbfs,.cas,.tap,.j64,.jag,.vb,.min,.sv,.gam,.pc2,.xiso,"
+        // MAME4droid's computers and handhelds
+        ".2mg,.uef,.csw,.ccc,.atm,.tgc,.rpk,.mgt,.sad,.d77,.d88,.t77,.ddp,.st2,.cmd,.dmk,.ssd,.dsd,.hfe,.td0,.imd,.ipf";
+    return mergeExts(kCommon, platformExts);
 }
 
 // A folder name vold gives a volume: its file system's UUID (FAT and exFAT 1234-ABCD, NTFS sixteen hex
@@ -347,6 +404,17 @@ bool sameSystem(const SysCore& a, const SysCore& b) {
     return false;
 }
 
+int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path) {
+    const std::string want = lowerAscii(trimSlashes(path)), name = lowerAscii(baseName(path));
+    if (name.empty()) return -1;
+    for (size_t i = 0; i < systems.size(); i++)
+        for (const auto& f : systems[i].folders)
+            if (lowerAscii(trimSlashes(f)) == want) return (int)i;
+    for (size_t i = 0; i < systems.size(); i++)
+        if (lowerAscii(systems[i].id) == name || lowerAscii(baseName(systems[i].romDir)) == name) return (int)i;
+    return -1;
+}
+
 std::vector<SplitAdd> splitFolderAdds(const std::vector<SysCore>& systems, const std::vector<FoundFolder>& found,
                                       const std::vector<std::string>& platformIds) {
     std::vector<SplitAdd> out;
@@ -406,6 +474,51 @@ std::string playerLabel(const std::string& name) {
     static const char kRa[] = "RetroArch 64 - ";   // also spelt "Retroarch 64 - " in the catalog
     if (strncasecmp(name.c_str(), kRa, sizeof(kRa) - 1) == 0) return name.substr(sizeof(kRa) - 1) + " (RetroArch)";
     return name;
+}
+
+// The names between open and the ')' after it, split at '|'; one with a backslash is no plain name.
+static std::vector<std::string> regexNames(const std::string& rx, const std::string& open) {
+    std::vector<std::string> out;
+    const size_t a = rx.find(open);
+    const size_t end = a == std::string::npos ? a : rx.find(')', a);
+    if (end == std::string::npos) return out;
+    for (size_t pos = a + open.size(); pos < end;) {
+        const size_t bar = std::min(rx.find('|', pos), end);
+        const std::string name = rx.substr(pos, bar - pos);
+        if (!name.empty() && name.find('\\') == std::string::npos) out.push_back(name);
+        pos = bar + 1;
+    }
+    return out;
+}
+
+std::string catalogExts(const std::string& playerRegex, const std::string& platformRegex) {
+    const std::vector<std::string> left = regexNames(platformRegex, "(?<!");
+    std::string all, out;
+    for (const std::string& ext : regexNames(playerRegex, "(?:")) {
+        all += (all.empty() ? "." : ",.") + ext;
+        if (std::find(left.begin(), left.end(), ext) == left.end()) out += (out.empty() ? "." : ",.") + ext;
+    }
+    return out.empty() ? all : out;
+}
+
+bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b) {
+    return a.libretro == b.libretro && (a.libretro ? a.coreSo == b.coreSo : a.packageName == b.packageName);
+}
+
+const SeededLaunch& recentLaunch(const SeededLaunch& recorded, const SeededLaunch* system, const SeededLaunch* own) {
+    if (own) return *own;
+    if (system && !(system->launchPkg.empty() && system->coreSo.empty())) return *system;
+    return recorded;
+}
+
+int activeRow(const std::vector<SeededLaunch>& rows, const SeededLaunch& own) {
+    int first = -1;
+    for (size_t i = 0; i < rows.size(); i++) {
+        if (!sameEmulator(rows[i], own)) continue;
+        if (own.libretro || rows[i].launchIntent == own.launchIntent) return (int)i;
+        if (first < 0) first = (int)i;
+    }
+    return first;
 }
 
 std::vector<size_t> playerChoices(const std::vector<Player>& players, const std::function<bool(const Player&)>& runs,

@@ -135,6 +135,7 @@ class FakeServices : public Services {
     bool nanoRunning() const override { return true; }
     void dozeReasonsChanged() override {}
     Env gameEnvironment(const GameInfo&) override { return Env(); }
+    bool screenKeptOff() const override { return keptDark; }
 
     const std::string& root() const { return root_; }
     std::string read(const std::string& abs) const { return slurp(root_ + abs); }
@@ -147,6 +148,7 @@ class FakeServices : public Services {
     }
 
     Ms clock = 50000;
+    bool keptDark = false;   // a wake PlugWake kept dark: the backlight is still off
     std::vector<std::string> logs;
     std::vector<std::string> requests;
     std::vector<std::string> answers;
@@ -430,6 +432,9 @@ TEST(LedEffectsTest, FadesAndTheFlash) {
     EXPECT_EQ(f.at(1150)[0], rgb(100, 50, 25));
     EXPECT_FALSE(f.active(1300));
     EXPECT_EQ(f.at(1300)[0], b[0]);
+    EXPECT_TRUE(f.started());   // over, not stopped: at() is still what the LEDs should show
+    f.stop();
+    EXPECT_FALSE(f.started());
     f.start(b, b, 2000, 300);   // nothing to fade
     EXPECT_FALSE(f.active(2000));
     f.start(a, b, 3000, 0);     // fade off
@@ -629,6 +634,34 @@ TEST_F(LedsModuleTest, FollowScreenShowsTheSamplersColour) {
     EXPECT_EQ(services->read("/sys/class/leds/r/multi_intensity"), "0 0 255");
 }
 
+// Samples that come faster than the fade's tick, each a new colour (a video, a scrolling game): the
+// LEDs show each one when the next arrives, and the last one after the tick.
+TEST_F(LedsModuleTest, FollowScreenKeepsUpAtAHighSamplingFps) {
+    preset = {{leds::kKeyFollowFps, "60"}};   // 16 ms apart, the tick is 40 ms
+    start(kMulticolorDevice);
+    for (int i = 1; i <= 10; ++i) {
+        setRun(leds::kKeyFollow, leds::toHex(rgb(i * 20, 0, 0)));
+        advance(16);
+    }
+    EXPECT_EQ(services->read("/sys/class/leds/l/multi_intensity"), "0 180 0");
+    advance(leds::kTickMs);
+    EXPECT_EQ(services->read("/sys/class/leds/l/multi_intensity"), "0 200 0");
+    EXPECT_EQ(host->nextDeadline(), kNever);
+}
+
+TEST_F(LedsModuleTest, FollowScreenKeepsUpAtALowFadeFps) {
+    preset = {{leds::kKeyFollowFps, "20"}, {leds::kKeyFadeFps, "10"}};   // 50 ms apart, the tick is 100 ms
+    start(kMulticolorDevice);
+    for (int i = 1; i <= 10; ++i) {
+        setRun(leds::kKeyFollow, leds::toHex(rgb(i * 20, 0, 0)));
+        advance(50);
+    }
+    EXPECT_EQ(services->read("/sys/class/leds/l/multi_intensity"), "0 180 0");
+    advance(100);
+    EXPECT_EQ(services->read("/sys/class/leds/l/multi_intensity"), "0 200 0");
+    EXPECT_EQ(host->nextDeadline(), kNever);
+}
+
 TEST_F(LedsModuleTest, StartSelectFlash) {
     preset = {{leds::kKeyEffect, "none"}, {leds::kKeyScale, "0"}, {leds::kKeyPrimaryCustom, "#FF0000"},
               {leds::kKeyFade, "0"}};
@@ -673,6 +706,53 @@ TEST_F(LedsModuleTest, SleepStepsDarkenAndRelight) {
     services->write("/sys/class/leds/l/multi_intensity", "0 0 0\n");
     host->runSleepStep(on);
     EXPECT_EQ(services->read("/sys/class/leds/l/multi_intensity"), "0 255 0");
+    EXPECT_EQ(services->read("/sys/class/leds/l/brightness"), "255");
+}
+
+// A charger pulled or put back wakes the device with the screen off, and it sleeps again (PlugWake,
+// Services::keepScreenOff): the LEDs stay dark until a wake lights the screen.
+TEST_F(LedsModuleTest, AWakeKeptDarkLeavesTheLedsDark) {
+    preset = {{leds::kKeyEffect, "none"}, {leds::kKeyScale, "0"}, {leds::kKeyPrimaryCustom, "#FF0000"},
+              {leds::kKeyFade, "0"}};
+    start(kMulticolorDevice);
+    const int off = stepHook("leds-off");
+    const int on = stepHook("leds-on");
+    ASSERT_GE(off, 0);
+    ASSERT_GE(on, 0);
+    EXPECT_EQ(services->read("/sys/class/leds/l/brightness"), "255");
+    // Asleep, a dark wake, asleep again, then a wake with the screen on.
+    host->runSleepStep(off);
+    services->keptDark = true;
+    host->runSleepStep(on);
+    EXPECT_EQ(services->read("/sys/class/leds/l/brightness"), "0");
+    EXPECT_EQ(services->read("/sys/class/leds/rgb:kbd_backlight/brightness"), "0");
+    host->runSleepStep(off);
+    services->keptDark = false;
+    host->runSleepStep(on);
+    EXPECT_EQ(services->read("/sys/class/leds/l/brightness"), "255");
+    // A sleep that began as a doze: the module last saw "sleeping", so it hears the dark wake's
+    // "awake". Then a doze (the 10 s look at the charger), ended by the power key: no sleep step.
+    setRun(leds::kKeyPowerState, "sleeping");
+    host->runSleepStep(off);
+    services->keptDark = true;
+    host->runSleepStep(on);
+    setRun(leds::kKeyPowerState, "awake");
+    EXPECT_EQ(services->read("/sys/class/leds/l/brightness"), "0");
+    setRun(leds::kKeyPowerState, "sleeping");
+    services->keptDark = false;
+    setRun(leds::kKeyPowerState, "awake");
+    EXPECT_EQ(services->read("/sys/class/leds/l/brightness"), "255");
+    EXPECT_EQ(services->read("/sys/class/leds/rgb:kbd_backlight/brightness"), "1");
+}
+
+// The session started again (after a crash) while the screen is off: the run keys are still there.
+TEST_F(LedsModuleTest, StartedWithTheScreenOffStaysDark) {
+    preset = {{leds::kKeyEffect, "none"}, {leds::kKeyScale, "0"}, {leds::kKeyPrimaryCustom, "#FF0000"},
+              {leds::kKeyFade, "0"}, {leds::kKeyPowerState, "sleeping"}};
+    start(kMulticolorDevice);
+    EXPECT_EQ(services->read("/sys/class/leds/l/brightness"), "0");
+    EXPECT_EQ(services->read("/sys/class/leds/rgb:kbd_backlight/brightness"), "0");
+    setRun(leds::kKeyPowerState, "awake");
     EXPECT_EQ(services->read("/sys/class/leds/l/brightness"), "255");
 }
 

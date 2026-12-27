@@ -250,3 +250,14 @@ TEST(WifiResult, WirelessDebuggingNeedsANetworkToTurnOn) {
     EXPECT_TRUE(adbWifiToggleAllowed(false, false));   // off is always allowed
     EXPECT_TRUE(adbWifiToggleAllowed(false, true));
 }
+
+TEST(WifiResult, AStartNeverTurnsOnARadioThePlayerTurnedOff) {
+    EXPECT_FALSE(nanowifi::mayStartRadio("0\n", "0\n"));   // turned off
+    EXPECT_TRUE(nanowifi::mayStartRadio("0\n", "1\n"));
+    EXPECT_TRUE(nanowifi::mayStartRadio("null\n", "1\n"));   // Airplane Mode never used
+    EXPECT_TRUE(nanowifi::mayStartRadio("0\n", "3\n"));    // was off for Airplane Mode only, which is over
+    EXPECT_FALSE(nanowifi::mayStartRadio("1\n", "1\n"));   // Airplane Mode
+    EXPECT_FALSE(nanowifi::mayStartRadio("", "1\n"));      // could not be read: left alone
+    EXPECT_FALSE(nanowifi::mayStartRadio("0\n", ""));
+    EXPECT_FALSE(nanowifi::mayStartRadio("0\n", "null\n"));
+}

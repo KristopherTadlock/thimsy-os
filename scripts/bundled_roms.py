@@ -29,7 +29,9 @@ next to the list) are added with ES-DE game lists holding its details, in /sdcar
 "nano" as well, Nano's own box art index (/data/system/nano_scrape/index.json)
 lists them too, for its other themes.
 
-Downloaded files are cached in CACHE_DIR by sha256.
+Downloaded files are cached in CACHE_DIR by sha256, and each download by its
+address. A cached download that is not what the list asks for is fetched again
+once: the file at an address may have been replaced since the last build.
 """
 
 import contextlib
@@ -39,11 +41,13 @@ import io
 import json
 import lzma
 import os
+import posixpath
 import re
 import subprocess
 import sys
 import tarfile
 import zipfile
+import zlib
 from xml.sax.saxutils import escape
 
 ROMS = "sdcard/ROMs/"
@@ -55,6 +59,9 @@ DEVICE_ESDE = "/data/media/0/ES-DE/"
 MEDIA_DIRS = {"cover": "covers", "screenshot": "screenshots", "titlescreen": "titlescreens", "marquee": "marquees"}
 MEDIA_FIELDS = ("title", "developer", "publisher", "released", "genre", "players", "desc")
 PACK_FILES = re.compile(r"(^|/)(systeminfo\.txt|systems\.txt|\.nomedia)$")
+FIELDS = {"license", "url", "sha256", "member", "base"}
+# What reading a damaged archive raises, or a web page saved in an archive's place.
+ARCHIVE_ERRORS = (EOFError, KeyError, OSError, tarfile.TarError, zipfile.BadZipFile, zlib.error, lzma.LZMAError)
 
 
 def parse(path):
@@ -68,6 +75,9 @@ def parse(path):
             fields = dict(pair.split("=", 1) for pair in pairs)
         except ValueError:
             sys.exit(f"{path}:{number}: can't parse: {line}")
+        if not fields.keys() <= FIELDS:
+            # A misspelt base= would otherwise ship the line on both bases.
+            sys.exit(f"{path}:{number}: unknown field {', '.join(sorted(fields.keys() - FIELDS))}: {line}")
         if fields.get("base", "nano") not in ("nano", "1.2"):
             sys.exit(f"{path}:{number}: base= must be nano or 1.2: {line}")
         if kind == "folder":
@@ -87,37 +97,71 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+class BadDownload(Exception):
+    """A download that is not what the list asks for."""
+
+
 def download(url, cache):
     path = os.path.join(cache, "download-" + sha256(url.encode()))
     if not os.path.exists(path):
-        subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", path + ".partial", url],
-                       check=True)
+        # A server that stops sending is given up after a minute, not waited for all night.
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "--connect-timeout", "30", "--speed-limit", "1000",
+                        "--speed-time", "60", "-o", path + ".partial", url], check=True)
         os.replace(path + ".partial", path)
     return path
+
+
+def checked_download(target, url, cache, read):
+    """READ(path of URL's download), which raises BadDownload for a wrong one. An earlier build's
+    download may be an older file from the same address, so that one is fetched again before giving up."""
+    cached = os.path.exists(os.path.join(cache, "download-" + sha256(url.encode())))
+    while True:
+        path = download(url, cache)
+        try:
+            return read(path)
+        except BadDownload as e:
+            # Otherwise the bad download would be reused, and fail, on every later build.
+            os.remove(path)
+            if not cached:
+                sys.exit(f"{target}: {e} (download deleted from the cache)")
+        print(f"{target}: the cached download is not the file the list asks for; downloading it again", flush=True)
+        cached = False
+
+
+def read_member(path, member):
+    """The data of MEMBER in the archive at PATH, or the whole file without one."""
+    if member is None:
+        with open(path, "rb") as f:
+            return f.read()
+    try:
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as archive:
+                return archive.read(member)
+        with tarfile.open(path) as archive:
+            for info in archive.getmembers():
+                if not info.isdir() and (info.name == member or info.name.endswith("/" + member)):
+                    return archive.extractfile(info).read()
+    except ARCHIVE_ERRORS as e:
+        raise BadDownload(f"can't read {member} from the download: {e}") from e
+    raise BadDownload(f"no {member} in the download")
 
 
 def fetch(target, fields, cache):
     want = fields["sha256"]
     cached = os.path.join(cache, want)
     if os.path.exists(cached):
-        data = open(cached, "rb").read()
+        with open(cached, "rb") as f:
+            data = f.read()
         if sha256(data) == want:
             return data
-    download_path = download(fields["url"], cache)
-    raw = open(download_path, "rb").read()
-    member = fields.get("member")
-    if member is None:
-        data = raw
-    elif zipfile.is_zipfile(download_path):
-        data = zipfile.ZipFile(download_path).read(member)
-    else:
-        with tarfile.open(download_path) as archive:
-            name = next(n for n in archive.getnames() if n == member or n.endswith("/" + member))
-            data = archive.extractfile(name).read()
-    if sha256(data) != want:
-        # Otherwise the bad download would be reused, and fail, on every later build.
-        os.remove(download_path)
-        sys.exit(f"{target}: sha256 is {sha256(data)}, expected {want} (download deleted from the cache)")
+
+    def read(path):
+        data = read_member(path, fields.get("member"))
+        if sha256(data) != want:
+            raise BadDownload(f"sha256 is {sha256(data)}, expected {want}")
+        return data
+
+    data = checked_download(target, fields["url"], cache, read)
     with open(cached, "wb") as f:
         f.write(data)
     return data
@@ -125,20 +169,36 @@ def fetch(target, fields, cache):
 
 def fetch_tree(target, fields, cache):
     """Returns {path: data} for the files under member= in the archive."""
-    path = download(fields["url"], cache)
-    if sha256(open(path, "rb").read()) != fields["sha256"]:
-        os.remove(path)
-        sys.exit(f"{target}: archive sha256 doesn't match (download deleted from the cache)")
+    def read(path):
+        with open(path, "rb") as f:
+            if sha256(f.read()) != fields["sha256"]:
+                raise BadDownload("archive sha256 doesn't match")
+        return path
+
     prefix = fields["member"].rstrip("/") + "/"
-    archive = zipfile.ZipFile(path)
-    files = {
-        target.rstrip("/") + "/" + name[len(prefix):]: archive.read(name)
-        for name in archive.namelist()
-        if name.startswith(prefix) and not name.endswith("/")
-    }
+    with zipfile.ZipFile(checked_download(target, fields["url"], cache, read)) as archive:
+        files = {
+            target.rstrip("/") + "/" + name[len(prefix):]: archive.read(name)
+            for name in archive.namelist()
+            if name.startswith(prefix) and not name.endswith("/")
+        }
     if not files:
         sys.exit(f"{target}: nothing under {prefix} in the archive")
     return files
+
+
+def check_names(names):
+    """Stops at a name that a games card can't hold. The games go onto exFAT (Linux's first boot copies
+    them there, and leaves out Nano's box art index when one fails), where some characters are refused
+    and two names that differ only in case are one file. A name from a tree's archive must also stay
+    inside the tree's folder."""
+    seen = {}
+    for name in names:
+        if re.search(r'[\x00-\x1f"*:<>?\\|]', name) or {"", ".", ".."} & set(name.split("/")):
+            sys.exit(f"{name!r}: a games card can't hold this name")
+        other = seen.setdefault(name.casefold(), name)
+        if other != name:
+            sys.exit(f"{name} and {other}: one file on a games card")
 
 
 def parse_media(path, games):
@@ -231,8 +291,8 @@ def media_files(media, cache, art_dir, nano, esde=ESDE, device_roms=DEVICE_ROMS,
 
 
 def license_for(target, licenses, folder=False):
-    candidates = [target + ".license.txt"] + [os.path.join(target, "LICENSE.txt")] * folder
-    for candidate in candidates + [os.path.join(os.path.dirname(target), "LICENSE.txt")]:
+    candidates = [target + ".license.txt"] + [posixpath.join(target, "LICENSE.txt")] * folder
+    for candidate in candidates + [posixpath.join(posixpath.dirname(target), "LICENSE.txt")]:
         path = os.path.join(licenses, candidate)
         if os.path.exists(path):
             return candidate, open(path, "rb").read()
@@ -298,6 +358,8 @@ def main():
         media = {game: info for game, info in media.items() if game not in left_out}
         extra = media_files(media, cache, art_dir, nano, esde,
                             device_root + "ROMs/", device_root + "ES-DE/")
+
+    check_names([roms + name.rstrip("/") for name in [*files, *folders]] + list(extra))
 
     kept, removed = set(), []
     if out_tar.endswith(".xz"):

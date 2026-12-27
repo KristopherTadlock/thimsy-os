@@ -243,6 +243,7 @@ class FakeServices : public Services {
     bool nanoRunning() const override { return nano; }
     void dozeReasonsChanged() override {}
     Env gameEnvironment(const GameInfo&) override { return Env(); }
+    std::string holdNanoForLaunch() override { return ""; }
 
     bool logged(const std::string& part) const {
         for (const std::string& l : logs) {
@@ -267,6 +268,19 @@ class FakeServices : public Services {
     std::string family_ = "rk3566";
 };
 
+// Holds Nano for a launch and says which screen its game is for, as the Launch module does.
+class Launcher : public Module {
+ public:
+    const char* name() const override { return "Launch"; }
+    bool start(Context& ctx) override {
+        ctx_ = &ctx;
+        return true;
+    }
+    void onLaunchReady(Context& ctx) override { ctx.launchScreen(output); }
+    Context* ctx_ = nullptr;
+    std::string output;
+};
+
 const char kArcDevice[] =
     "{\"outputs\": {\"external\": [{\"connector\": \"HDMI-A-1\", \"kind\": \"hdmi\"}]}}";
 
@@ -284,6 +298,8 @@ class DisplayRouteModuleTest : public testing::Test {
     void start() {
         std::vector<std::unique_ptr<Module>> mods;
         mods.push_back(makeDisplayRouteModule());
+        launcher = new Launcher;
+        mods.push_back(std::unique_ptr<Module>(launcher));
         host.reset(new ModuleHost(std::move(mods)));
         host->start(services);
     }
@@ -320,7 +336,28 @@ class DisplayRouteModuleTest : public testing::Test {
         set("sys.thimsy.display.shown", where);
     }
 
+    // A launch whose launch.json names this screen ("": the built-in one): Nano has gone, and the game
+    // has no pid yet.
+    void launch(const std::string& output) {
+        services.nano = false;
+        launcher->output = output;
+        launcher->ctx_->holdNanoForLaunch();
+        host->launchReady();
+    }
+    void gamePid(int pid) {
+        services.game = pid;
+        set("sys.thimsy.game.pid", pid > 0 ? std::to_string(pid) : std::string());
+    }
+    // The launch ends and the session builds the next Nano's environment.
+    void launchEnds() {
+        launcher->ctx_->launchEnded();
+        Env env;
+        host->nanoEnvironment(env);
+        services.nano = true;
+    }
+
     FakeServices services;
+    Launcher* launcher = nullptr;   // owned by the host
     std::unique_ptr<ModuleHost> host;
 };
 
@@ -552,6 +589,115 @@ TEST_F(DisplayRouteModuleTest, NoPollUnlessAsked) {
     EXPECT_EQ(host->nextDeadline(), services.clock + kDisplaySettleMs);
     advance(kDisplaySettleMs);
     EXPECT_EQ(host->nextDeadline(), kNever);
+}
+
+// A TV plugged in as a game starts, the settle time over before the game has a pid: the game is on the
+// built-in screen, so its sound must not go to the TV.
+TEST_F(DisplayRouteModuleTest, ATvPluggedInAsAGameStartsWaitsForItsEnd) {
+    start();
+    hdmi(true);
+    hotplug();
+    launch("");
+    advance(kDisplaySettleMs);
+    EXPECT_EQ(key("sys.thimsy.display.hdmi"), "1");
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "0");
+    EXPECT_EQ(key("sys.thimsy.display.output"), "panel");
+    gamePid(4321);
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "0");
+    gamePid(0);
+    launchEnds();
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "1");
+    EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
+}
+
+// The same, and the game does not start: the home that comes back is on the TV.
+TEST_F(DisplayRouteModuleTest, ALaunchThatFailsLetsTheRouteGo) {
+    start();
+    launch("");
+    hdmi(true);
+    hotplug();
+    advance(kDisplaySettleMs);
+    EXPECT_EQ(key("sys.thimsy.display.output"), "panel");
+    launchEnds();
+    EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "1");
+}
+
+// A kept app on the built-in screen, a TV plugged in, then a game started from the Quick Menu: its
+// launch.json was written before the app parked, so it names the built-in screen. The app's pid goes
+// first, which publishes the TV.
+TEST_F(DisplayRouteModuleTest, ASwitchedGameKeepsTheScreenItWasAskedFor) {
+    start();
+    launch("");
+    gamePid(4321);
+    hdmi(true);
+    hotplug();
+    advance(kDisplaySettleMs);
+    EXPECT_EQ(key("sys.thimsy.display.output"), "panel");
+    gamePid(0);   // parked
+    EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
+    launcher->ctx_->launchFollows();
+    launcher->ctx_->launchScreen("");
+    EXPECT_EQ(key("sys.thimsy.display.output"), "panel");
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "0");
+    gamePid(4322);
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "0");
+    gamePid(0);
+    launchEnds();
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "1");
+}
+
+// The TV goes as its game starts: the route stays the game's, and .hdmi with .docked tells the stage.
+TEST_F(DisplayRouteModuleTest, ATvUnpluggedAsItsGameStartsKeepsTheRoute) {
+    hdmi(true);
+    start();
+    launch("HDMI-A-1");
+    hdmi(false);
+    hotplug();
+    advance(kDisplaySettleMs);
+    EXPECT_EQ(key("sys.thimsy.display.hdmi"), "0");
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "1");
+    EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
+}
+
+// Docked with the built-in screen lit for a dock notice: a launch from there changes nothing.
+TEST_F(DisplayRouteModuleTest, ALaunchFromADockNoticeStaysDocked) {
+    hdmi(true);
+    start();
+    set("sys.thimsy.display.panel_notice", "1");
+    launch("DSI-1");
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "1");
+    EXPECT_EQ(key("sys.thimsy.display.output"), "panel");
+}
+
+// Dual Screen leases the game its main screen itself, after launch.json: a Main Screen trial that the
+// launch ends moves the game, and the route with it.
+TEST_F(DisplayRouteModuleTest, ALaunchInDualScreenFollowsTheMainScreen) {
+    hdmi(true);
+    services.store().set("persist.gammaos.display.mode", "dual");
+    services.store().set("sys.gammaos.display.main_now", "panel");
+    start();
+    launch("");
+    set("sys.gammaos.display.main_now", "monitor");
+    EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "0");
+}
+
+// The session was started again during a game on the TV, which was unplugged meanwhile: the route it
+// found stays the game's until it ends.
+TEST_F(DisplayRouteModuleTest, ASessionStartedAgainDuringAGameKeepsItsRoute) {
+    services.store().set("sys.thimsy.display.output", "HDMI-A-1");
+    services.store().set("sys.thimsy.display.docked", "1");
+    services.store().set("sys.thimsy.game.pid", "4321");
+    services.game = 4321;
+    services.nano = false;
+    start();
+    EXPECT_EQ(key("sys.thimsy.display.hdmi"), "0");
+    EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "1");
+    gamePid(0);
+    EXPECT_EQ(key("sys.thimsy.display.output"), "panel");
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "0");
 }
 
 }  // namespace

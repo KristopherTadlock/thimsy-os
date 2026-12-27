@@ -1,0 +1,3 @@
+# The zip that would end the program in libziparchive, header-only (NanoZipCheck.h).
+[test-unit]
+test/unit/NanoZipCheck_test.cpp

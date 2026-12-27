@@ -10,24 +10,24 @@
 // pass key entry or display, or Just Works), as Android's stack does.
 //
 // BlueZ may start after the agent, or restart: the agent watches org.bluez's owner
-// (NameOwnerChanged) and registers again whenever it appears, finding the first controller
-// (Adapter1) through ObjectManager.GetManagedObjects.
+// (NameOwnerChanged) and registers again whenever it appears. It keeps no controller of its own: a
+// device is looked for on all of them (ObjectManager.GetManagedObjects), as bluetoothctl, which Nano
+// scans with, does not always take the first one when a USB stick is beside the built-in one.
 //
 // It is also the media player BlueZ's AVRCP target talks to (core/MediaBridge.h; CU-BT-MEDIA-1): an
-// org.mpris.MediaPlayer2.Player object at kPlayerPath, registered with the controller's
-// org.bluez.Media1.RegisterPlayer after the agent, again whenever bluetoothd comes back, and when a
-// controller's media interface appears while it stays (ObjectManager's InterfacesAdded;
-// MediaBridge.h's additionOffersPlayer): a controller attached after the agent started, or one that
-// went (InterfacesRemoved; removalDropsPlayer) and took the player with it. While BlueZ says no
-// controller is there nothing is asked on a timer; a registration that failed for another reason (or
-// a BlueZ that did not answer) is tried again after kRetryMs. A controller without Media1 (no A2DP)
-// is told once in the log and not asked again until the interface appears; a controller gone before
-// the call ("unknown object") is not that.
+// org.mpris.MediaPlayer2.Player object at kPlayerPath, registered with the org.bluez.Media1 of every
+// controller that has one (MediaBridge.h's offersPlayer) after the agent, again whenever bluetoothd
+// comes back, and when a controller's media interface appears while it stays (ObjectManager's
+// InterfacesAdded): a controller attached after the agent started, or one that went, with which
+// BlueZ dropped the player. While BlueZ says no controller is there nothing is asked on a timer; a
+// registration that failed (or a BlueZ that did not answer) is tried again after nextRetryMs.
 //
-// Single-threaded: every call happens on the main loop's thread. The short calls that wait for
-// BlueZ (Properties.GetAll, GetManagedObjects, the registration) wait at most kCallTimeoutMs; the
-// long ones (Pair, Connect, Powered) are asynchronous, and their answers reach the Agent from
-// dispatch(), never from inside the Bus call that started them.
+// Single-threaded: every call happens on the main loop's thread. What the agent asks once for a
+// user's step or a wake (a device's properties, the list of devices) waits for BlueZ, at most
+// kCallTimeoutMs; everything else (the registrations, Pair, Connect, Trusted, Powered) is
+// asynchronous, and the answers reach the Agent from afterPoll(), never from inside the Bus call that
+// started them. Nothing is unregistered at the end: BlueZ drops an agent and its players when their
+// connection closes (src/agent.c, profiles/audio/media.c, 5.79), so a SIGTERM waits for nobody.
 #pragma once
 
 #include <poll.h>
@@ -46,7 +46,6 @@ struct DBusConnection;
 struct DBusMessage;
 struct DBusWatch;
 struct DBusTimeout;
-struct DBusPendingCall;
 
 namespace thimsy {
 namespace btagent {
@@ -57,7 +56,11 @@ class DbusBus : public Bus, public MediaBus {
     static constexpr const char* kCapability = "KeyboardDisplay";
     static constexpr const char* kPlayerPath = "/org/thimsy/btagent/player";
     static constexpr int kCallTimeoutMs = 1000;
-    static constexpr Ms kRetryMs = 2000;   // a failed registration is tried again after this
+    static constexpr int kRegisterTimeoutMs = 5000;   // a registration's answer (nothing waits for it)
+
+    // A call's answer: the reply or BlueZ's error message (null when the call could not be sent), and
+    // the error's name ("" for a success).
+    using Done = std::function<void(DBusMessage* reply, const std::string& error)>;
 
     // Connects to the system bus (DBUS_SYSTEM_BUS_ADDRESS, else libdbus's default socket). nullptr
     // with *err when it can't.
@@ -74,8 +77,6 @@ class DbusBus : public Bus, public MediaBus {
     // Exports the agent object, watches org.bluez's owner and registers if BlueZ is there. False
     // when the object or the match could not be set up.
     bool start();
-    // UnregisterAgent, best effort (on SIGTERM).
-    void stop();
 
     // The main loop: the fds to poll (appended to fds; the first index is returned), how long
     // poll() may wait for the connection's timeouts (-1: no limit; 0 while answers or queued
@@ -94,8 +95,7 @@ class DbusBus : public Bus, public MediaBus {
     void replyOk(uint64_t call) override;
     void reject(uint64_t call, const std::string& why, bool canceled) override;
     DeviceInfo device(const std::string& path) override;
-    std::string devicePath(const std::string& mac) override;
-    std::vector<std::string> pairedDevices() override;
+    bool listDevices(std::vector<DeviceInfo>* out) override;
     void pair(const std::string& path, int timeoutMs) override;
     void cancelPairing(const std::string& path) override;
     void setTrusted(const std::string& path) override;
@@ -114,37 +114,40 @@ class DbusBus : public Bus, public MediaBus {
     bool addTimeout(DBusTimeout* t);
     void removeTimeout(DBusTimeout* t);
     void toggleTimeout(DBusTimeout* t);
-    enum class Call { Pair, Connect, Power };
-    void onCallDone(Call what, const std::string& path, DBusPendingCall* pc);
 
  private:
     DbusBus(DBusConnection* conn, std::function<Ms()> now, std::function<void(const std::string&)> log);
     void log(const std::string& msg);
     void registerAgent();
-    void registerPlayer();
-    // The first controller into adapter_. *answered: BlueZ answered (false: the call failed or timed
-    // out, which says nothing about the controllers).
-    bool findAdapter(bool* answered = nullptr);
+    void requestDefault();
+    void registerPlayer();                                       // with every controller
+    void registerPlayerOn(const std::string& controller);
+    void registration(DBusMessage* m, Done done);
+    void tryAgain(Ms* at, Ms* wait);
+    bool fromBluez(DBusMessage* msg) const;
     uint64_t hold(DBusMessage* msg);
     DBusMessage* take(uint64_t call);
     void sendReply(DBusMessage* reply);
-    void asyncCall(DBusMessage* m, int timeoutMs, Call what, const std::string& path);
-    void setProperty(const std::string& path, const char* iface, const char* name, bool value,
-                     int replyTimeoutMs, Call what);
+    // Sends m (freed here; null: no memory for it) and waits for the reply. nullptr on any failure.
+    DBusMessage* ask(DBusMessage* m);
+    // Sends m (as ask) without waiting. `done` is called exactly once and never from inside this call.
+    void request(DBusMessage* m, int timeoutMs, Done done);
+    Done tellAgent(std::function<void(Agent&, const std::string& error)> fn);
     void later(std::function<void()> fn);
+    void dispatchSome();
 
     DBusConnection* conn_;
     std::function<Ms()> now_;
     std::function<void(const std::string&)> log_;
     Agent* agent_ = nullptr;
     MediaBridge* media_ = nullptr;
-    bool playerRegistered_ = false;
-    bool playerUnsupported_ = false;             // the controller has no Media1: not asked again
     bool watching_ = false;                      // ObjectManager's signals are watched (start())
-    Ms playerRetryAt_ = -1;
-    std::string adapter_;                        // "/org/bluez/hci0"; "" until found
-    bool registered_ = false;
+    std::string owner_;                          // bluetoothd's own name on the bus; "" until it answered
+    unsigned epoch_ = 0;                         // counts the times org.bluez changed hands
     Ms retryAt_ = -1;                            // the next registration try after a failed one
+    Ms retryWait_ = 0;                           // the wait before it (nextRetryMs)
+    Ms playerRetryAt_ = -1;                      // the player's, likewise
+    Ms playerRetryWait_ = 0;
     uint64_t nextCall_ = 1;
     std::map<uint64_t, DBusMessage*> calls_;     // agent requests waiting for an answer
     std::vector<DBusWatch*> watches_;

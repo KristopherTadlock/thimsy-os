@@ -22,6 +22,7 @@
 
 #include "InputPolicy.h"
 
+#include <stdint.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -29,6 +30,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "compat_test_util.h"
 #include "platform/seams/GameMenu.h"
@@ -37,6 +39,13 @@
 using namespace nanolinux::input;
 
 namespace {
+
+// padd's TapRecord (linux/src/thimsy-padd/src/io/Control.h).
+struct Record {
+    uint16_t type, code;
+    int32_t value;
+};
+static_assert(sizeof(Record) == 8, "padd's TapRecord is 8 bytes");
 
 // padd's side of the tap: one client at a time, its request packets read one by one.
 class Tap {
@@ -75,6 +84,11 @@ class Tap {
         if (n == 0) return "<eof>";
         if (n < 0) return "";
         return std::string(buf, static_cast<size_t>(n));
+    }
+    // A Quick Menu summon, as padd's TapServer::sendSummon packs it.
+    bool summon() {
+        const Record batch[] = {{kTapPadRecord, 1, 0}, {kTapSummonRecord, 1, 1}, {EV_SYN, SYN_REPORT, 0}};
+        return ::send(client_, batch, sizeof batch, MSG_NOSIGNAL) == static_cast<ssize_t>(sizeof batch);
     }
     void dropClient() {
         if (client_ >= 0) close(client_);
@@ -127,7 +141,7 @@ TEST_F(GameMenuTest, TheLeaseGoesBackThenTheActionOnTheSameConnection) {
     EXPECT_FALSE(p->silenced());
     EXPECT_EQ(p->tapFd(), -1);
 
-    // The menu's own give-back that follows the hide (menuFeedPoll) sends nothing more.
+    // The menu's own give-back that follows (NanoMenu::emuMenuOpenFromQuickMenu) sends nothing more.
     p->silenceGamePad(false);
     EXPECT_FALSE(p->silenced());
 }
@@ -150,6 +164,53 @@ TEST_F(GameMenuTest, TheStandbyConnectionIsKeptAfterTheAction) {
     EXPECT_FALSE(p->silenced());
     EXPECT_EQ(p->tapFd(), standbyFd);
     nanoseam::menuFeedStandby(false);
+}
+
+// The function button pressed while the Quick Menu closes for the row: padd's summon waits on the
+// connection as the action is asked, and the overlay is raised again at once. The menu must have the pad.
+TEST_F(GameMenuTest, AMenuRaisedAgainAtOnceTakesThePadAgain) {
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    nanoseam::menuFeedStandby(true);
+    ASSERT_TRUE(tap.accept());
+    p->silenceGamePad(true);
+    EXPECT_EQ(tap.recv(), kTapLeaseOn);
+    ASSERT_TRUE(tap.summon());
+
+    EXPECT_TRUE(nanoseam::runGameMenuAction());
+    p->silenceGamePad(false);
+    EXPECT_EQ(tap.recv(), kTapLeaseOff);
+    EXPECT_EQ(tap.recv(), kActionMenu);
+
+    p->silenceGamePad(true);  // the raise
+    EXPECT_EQ(tap.recv(), kTapLeaseOn);
+    std::vector<struct input_event> evs;
+    for (int pass = 0; pass < 3; ++pass) {
+        EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);  // the old summon is dropped, not answered
+        EXPECT_TRUE(p->silenced());
+        EXPECT_EQ(tap.recv(), "");  // and the lease is not given back for it
+    }
+    nanoseam::menuFeedStandby(false);
+}
+
+// The row chosen by touch while padd restarts: the menu wanted the pad and never got it. The action goes
+// to the padd that is back, and once the menu has let go nothing takes the pad from the game later.
+TEST_F(GameMenuTest, AnActionAfterALeaseThatWasNeverTakenLeavesThePadToTheGame) {
+    std::unique_ptr<LinuxInputPolicy> p = make();  // nothing listens at tapPath
+    p->silenceGamePad(true);
+    EXPECT_FALSE(p->silenced());
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    EXPECT_TRUE(nanoseam::runGameMenuAction());
+    p->silenceGamePad(false);
+    ASSERT_TRUE(tap.accept());
+    EXPECT_EQ(tap.recv(), kActionMenu);
+    EXPECT_EQ(tap.recv(), "<eof>");
+    std::vector<struct input_event> evs;
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_FALSE(p->silenced());
+    EXPECT_FALSE(tap.accept());  // no new connection, so no lease
 }
 
 TEST_F(GameMenuTest, NotSilencedTheActionGoesOnTheStandbyConnection) {

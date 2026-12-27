@@ -28,8 +28,9 @@
 //                                                     (THIMSY_STAGE_SOCK and THIMSY_OVERLAY_SOCK
 //                                                     set; OVERLAY-NANO, revises G9-17), else exit 0:
 //                                                     runOverlayInstance() below. Its guards
-//                                                     (skip_nano, app_launched) are Android's: the
-//                                                     stage starts it only for a running game
+//                                                     (skip_nano, app_launched, the flasher that has
+//                                                     the screen) are Android's: the stage starts it
+//                                                     only for a running game
 //   overlay_home stray-instance guard                 left out: no overlay, so no stray
 //   early DRM master grab on /dev/dri/card0           left out: no HWComposer to beat; readyToRun's
 //                                                     drmEarlySplash opens and takes the card itself
@@ -80,11 +81,13 @@
 #include "GamePause.h"
 #include "Emulators.h"   // publishAppsListed (W40-D10)
 #include "Launcher.h"
+#include "MonitorModes.h"   // cleanExit
 #include "NanoBootSequence.h"
 #include "NanoDsLayoutApply.h"   // setParkedProvision's two steps
 #include "NanoHotkeys.h"
 #include "NanoMenu.h"
 #include "NanoPlatform.h"
+#include "display/Display.h"   // setHookLinked
 #include "display/DisplayOverlayPlane.h"
 #include "display/OverlayRgbFollow.h"
 #include "platform/seams/RgbFollow.h"
@@ -140,6 +143,11 @@ bool prepareOverlay() {
     follow.rampHere = nanoseam::rgbfollow::rampHere();
     o.follow = std::make_shared<nanolinux::overlayfollow::GameFollow>(std::move(follow));
     if (!nanolinux::overlayplane::enableOverlayProcess(o, nanolinux::overlayplane::createEglGpu)) return false;
+    // DC Dimming Emulation over the game raises the backlight only while a hook dims the picture.
+    nanolinux::display::setHookLinked([] {
+        nanolinux::overlayplane::PlaneLayer* plane = nanolinux::overlayplane::processPlane();
+        return plane != nullptr && plane->connected();
+    });
     logRealtimeLimit();
     return true;
 }
@@ -221,9 +229,13 @@ int main(int argc, char** argv) {
 
     ALOGI("Thimsy Nano starting (Linux)");
     sp<NanoMenu> nano = nanoBootSequence(nullptr);
-    // run()'s status is not returned (main.cpp ignores it too): when the thread did not start
-    // (logged by run()), join() returns at once and main exits as after a normal end.
+    // The thread runs: nanoBootSequence() ends the process (status 1, a crash to the session) when it
+    // could not be started.
     nano->join();
+    // The menu ended by itself: the monitor's mode did not take Nano down. endProcess() below runs no
+    // atexit handler, so without this every launch would read as a crash to the next Nano, and one made
+    // while a mode was still settling (20 s) would lose the mode the player kept.
+    nanolinux::monitormodes::output().cleanExit();
     // A launch ends the menu thread (Nano's launch sites still exit); the launcher has queued the
     // game. A parked copy of its app that makes way is closed first, which can take many seconds, so
     // the menu is still there for the threads it leaves behind (settleParked(); the watchdog leaves a

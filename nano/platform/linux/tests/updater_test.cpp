@@ -24,6 +24,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <utime.h>
 
 #include <map>
 #include <string>
@@ -120,6 +122,30 @@ TEST_F(UpdaterLinuxTest, PrepareWritesTheConfirmsManifest) {
     EXPECT_EQ(f, preparedSource(pkg));
 }
 
+// Nothing is copied on Linux, so the file confirmed must still be the one at that path at Install.
+TEST_F(UpdaterLinuxTest, AFileReplacedAfterTheConfirmIsNoticed) {
+    const std::string pkg = dir_ / "pkg";
+    const std::string f = file("u.update.tar", archive("manifest", kManifest));
+    struct utimbuf t = {};
+    t.actime = t.modtime = 1700000000;
+    ASSERT_EQ(0, utime(f.c_str(), &t));
+    ASSERT_EQ(nano::OtaUnpackResult::Ok, prepare(f, pkg, "anbernic-rg-arc-d", "rk3566"));
+    EXPECT_FALSE(sourceChanged(pkg));
+    // Another version for this device, of the same size.
+    std::string other = kManifest;
+    other.replace(other.find("version=0.2.0"), 13, "version=0.1.0");
+    file("u.update.tar", archive("manifest", other));
+    EXPECT_TRUE(sourceChanged(pkg));
+    // The same time, another size.
+    file("u.update.tar", archive("manifest", kManifest) + std::string(512, '\0'));
+    ASSERT_EQ(0, utime(f.c_str(), &t));
+    EXPECT_TRUE(sourceChanged(pkg));
+    // Gone: the session's own "nofile" says so.
+    unlink(f.c_str());
+    EXPECT_FALSE(sourceChanged(pkg));
+    EXPECT_EQ("The update file has changed. Choose it again.", reasonText("changed"));
+}
+
 TEST_F(UpdaterLinuxTest, PrepareRefusesOtherDevicesAndOtherFiles) {
     const std::string pkg = dir_ / "pkg";
     const std::string f = file("u.update.tar", archive("manifest", kManifest));
@@ -212,4 +238,67 @@ TEST_F(UpdaterLinuxTest, TheResultAfterTheRestartIsShownOnce) {
     EXPECT_EQ("0.2.0", v);
     property_set(kResultKey, "");
     EXPECT_EQ(UpdateResult::None, nanoseam::updateResult(&v));
+}
+
+// The refusals a person can act on are said when the file is chosen, in thimsy-update's words: a whole file
+// for the other model is not "incomplete or invalid", and copying it again would not help.
+TEST_F(UpdaterLinuxTest, AFileForAnotherDeviceOrANewerSystemIsNamedAsSuch) {
+    const std::string pkg = dir_ / "pkg";
+    const std::string f = file("u.update.tar", archive("manifest", kManifest));
+    std::string why = "x";
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid, prepare(f, pkg, "anbernic-rg-arc-s", "rk3566", &why));
+    EXPECT_EQ("device", why);
+    std::string signedOne = kManifest;
+    signedOne.replace(signedOne.find("signature=none"), 14, "signature=ed25519");
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+              prepare(file("s.update.tar", archive("manifest", signedOne)), pkg, "anbernic-rg-arc-d", "rk3566", &why));
+    EXPECT_EQ("signature", why);
+    std::string two = kManifest;
+    two.replace(two.find("format=1"), 8, "format=2");
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+              prepare(file("f.update.tar", archive("manifest", two)), pkg, "anbernic-rg-arc-d", "rk3566", &why));
+    EXPECT_EQ("signature", why);
+    // Not an update file at all: Nano's own sentence.
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+              prepare(file("z.update.tar", std::string(2048, 'z')), pkg, "anbernic-rg-arc-d", "rk3566", &why));
+    EXPECT_EQ("", why);
+    EXPECT_EQ(nano::OtaUnpackResult::Ok, prepare(f, pkg, "anbernic-rg-arc-d", "rk3566", &why));
+    EXPECT_EQ("", why);
+    // Through the seam (no ro.thimsy.device.id in the scratch store: no file is for this unit).
+    const nano::OtaUnpackStatus st = nanoseam::updatePrepare(f, nullptr, nullptr);
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid, st.result);
+    EXPECT_EQ("This update file is for another device.", st.error);
+}
+
+// Nano ended while an update was written, came back, and another file was confirmed: the running one's
+// progress and "ready" are not this one's.
+TEST_F(UpdaterLinuxTest, ASecondFileIsRefusedWhileAnotherIsWritten) {
+    const std::string a = "/storage/1234-ABCD/a.update.tar", b = "/storage/1234-ABCD/b.update.tar";
+    const std::string longPath = "/storage/emulated/0/Download/" + std::string(80, 'x') + ".update.tar";
+    for (const char* s : {"checking", "writing", "verifying"}) {
+        EXPECT_TRUE(otherBeingWritten(s, a, b)) << s;
+        EXPECT_FALSE(otherBeingWritten(s, a, a)) << s;
+        EXPECT_TRUE(otherBeingWritten(s, "", longPath)) << "a path no key holds cannot be compared";
+    }
+    for (const char* s : {"", "queued", "ready", "failed:io"}) EXPECT_FALSE(otherBeingWritten(s, a, b)) << s;
+
+    property_set(kPackageKey, a.c_str());
+    property_set(kStateKey, "writing");
+    property_set(kProgressKey, "40");
+    nanoseam::updateStage("", b.c_str());
+    EXPECT_EQ(a, get(kPackageKey)) << "the running update keeps its keys";
+    EXPECT_EQ("writing", get(kStateKey));
+    EXPECT_EQ("", get(kPrestageKey)) << "the session is not asked";
+    int pct = -1;
+    std::string err;
+    EXPECT_EQ(nanoseam::UpdateStageState::Failed, nanoseam::updateStageState(&pct, &err));
+    EXPECT_EQ("Restart the system before installing an update.", err);
+    // The first file again: its progress is shown.
+    nanoseam::updateStage("", a.c_str());
+    EXPECT_EQ("queued", get(kStateKey));
+    EXPECT_EQ("1", get(kPrestageKey));
+    property_set(kStateKey, "writing");
+    property_set(kProgressKey, "41");
+    EXPECT_EQ(nanoseam::UpdateStageState::Running, nanoseam::updateStageState(&pct, &err));
+    EXPECT_EQ(41, pct);
 }

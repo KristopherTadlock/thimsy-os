@@ -79,6 +79,7 @@ void main() {
             'support': {
               'install': {'macos': 'untested'},
             },
+            'buildable': false,
           },
         ],
         'profiles': [
@@ -95,6 +96,8 @@ void main() {
       final x = cat.devices.last;
       expect(x.installableOn('macos'), isTrue);
       expect(x.worksOn('macos'), isFalse);
+      expect(rg.supported, isTrue);
+      expect(x.supported, isFalse);
       expect(x.needsWindowsMessage, DeviceInfo.defaultHostMessage);
       expect(cat.profiles.single.available, isTrue);
     });
@@ -134,6 +137,31 @@ void main() {
       expect(plan.guides.unlockRoute, 'automated');
       expect(plan.guides.unlock.single.link, 'https://x');
       expect(plan.guides.firstBoot, isEmpty);
+    });
+
+    test('space: files the user picked are not downloads to delete', () {
+      SpaceInfo space(int imported) => SpaceInfo.fromJson({
+        'type': 'space',
+        'ok': true,
+        'need': 20,
+        'free': 50,
+        'downloads': 10,
+        'imported': imported,
+      });
+      expect(space(0).deletableDownloads, 10);
+      expect(space(4).deletableDownloads, 6);
+      expect(space(10).deletableDownloads, 0);
+    });
+
+    // The job's name keeps the current image out of "Free up space": a
+    // workspace may itself be in a folder called "jobs".
+    test('clean: an image\'s job is the folder after the last "jobs"', () {
+      String? job(String path) => CleanItem('image', path, 1).jobName;
+      const cube = 'anbernic-rg-cube-heavy';
+      expect(job('/home/me/Thimsy/jobs/$cube/out'), cube);
+      expect(job('/home/me/jobs/thimsy/jobs/$cube/out'), cube);
+      expect(job('D:\\jobs\\Thimsy\\jobs\\$cube\\out'), cube);
+      expect(job('D:/Thimsy\\jobs\\$cube\\out'), cube);
     });
   });
 }

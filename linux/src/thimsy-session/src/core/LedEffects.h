@@ -19,7 +19,7 @@
 //   persist.gammaos.rgb.split               "1": the left and right zones are apart
 //   persist.gammaos.rgb.color_split         "1" (with split): Left Colour and Right Colour
 //   persist.gammaos.primary.rgb_hex_custom  LED Colour (Solid Colour and the effects' colour);
-//   persist.gammaos.primary.rgb_hex         its mirror, read when the first is unset
+//   persist.gammaos.primary.rgb_hex         its mirror, read when the first is unset or no colour
 //   persist.gammaos.rgb.left_hex_custom, right_hex_custom
 //   persist.gammaos.rgb.fade.enable, fade.fps   colour changes fade (unset: on, 60)
 //   persist.gammaos.rgb.fps                 the Follow Screen sample rate (unset 6): one sample
@@ -27,7 +27,9 @@
 //   persist.gammaos.startselectled          "1": Start + Select flashes the LEDs
 // Follow Screen shows the colour the sampler publishes (sys.thimsy.leds.follow, RGB-FOLLOW): already
 // boosted and dimmed by the sampler, as Android's sampler publishes it (NanoMenuRgbFollow.cpp
-// applies the brightness before it writes primary.rgb_hex), so it is shown as it comes.
+// applies the brightness before it writes primary.rgb_hex), so it is shown as it comes. Its rule is
+// not applyBrightness's: with scale_with_brightness on it applies the screen's level and leaves
+// led_brightness out, with it off led_brightness alone (nano/GammaRgbProcess.h, on both builds).
 #pragma once
 
 #include <cstdint>
@@ -222,6 +224,8 @@ class Fade {
     void start(const Frame& from, const Frame& to, Ms now, Ms length);
     void stop() { active_ = false; }
     bool active(Ms now) const { return active_ && now < start_ + length_; }
+    // A fade was started and not stopped; it may be over. at() then says where the LEDs should be.
+    bool started() const { return active_; }
     // The frame at now (the target once it is over).
     Frame at(Ms now) const;
     const Frame& target() const { return to_; }

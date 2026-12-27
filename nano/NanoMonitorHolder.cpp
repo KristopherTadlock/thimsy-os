@@ -62,12 +62,18 @@ const Mode* Holder::storedLocked() {
     return it == sessionModes_.end() ? nullptr : &it->second;
 }
 
-// gammaosChoiceLocked (LocalDisplayAdapter.gammaosChoice with gammaosMonitorAutoNativeLocked)
+// gammaosChoiceLocked (LocalDisplayAdapter.gammaosChoice with gammaosMonitorAutoNativeLocked), and Auto
+// takes a 1366 x 768 panel's own mode (roundedNativeMode).
 Choice Holder::choiceLocked(const Mode* trial, const Mode* stored) {
     const bool noNative = !monitor_.key.empty() && store_.noNative.count(monitor_.key) > 0;
-    return monpolicy::monitorMode(monitor_.modes, monitor_.atConnect, trial, stored, platform_->dual(),
-                                  platform_->uhd(), noNative ? 0 : monitor_.nativeWidth,
-                                  noNative ? 0 : monitor_.nativeHeight);
+    const int width = noNative ? 0 : monitor_.nativeWidth, height = noNative ? 0 : monitor_.nativeHeight;
+    const bool dual = platform_->dual(), uhd = platform_->uhd();
+    Choice c = monpolicy::monitorMode(monitor_.modes, monitor_.atConnect, trial, stored, dual, uhd, width, height);
+    if (c.why == monpolicy::kWhyAuto) {
+        const int own = monpolicy::roundedNativeMode(monitor_.modes, dual, uhd, width, height);
+        if (own >= 0) c.index = own;
+    }
+    return c;
 }
 
 // gammaosHeldMode
@@ -112,8 +118,9 @@ void Holder::publishLocked() {
     platform_->publish(value);
 }
 
-// gammaosSaveMonitorModesLocked
-void Holder::saveLocked() { platform_->writeStore(store_.format()); }
+// gammaosSaveMonitorModesLocked. False: not written. Nano reads the store again after every game, so a
+// verb that changes a stored mode must not say it did then.
+bool Holder::saveLocked() { return platform_->writeStore(store_.format()); }
 
 // gammaosMonitorConnectedLocked, after the listener's removal of the monitor before.
 void Holder::connected(const Monitor& monitor) {
@@ -292,7 +299,9 @@ std::string Holder::listLocked() {
     if (const Mode* m = heldModeLocked(choiceLocked(nullptr, nullptr))) f.autoMode = *m;
     int nw = 0, nh = 0;
     if (monpolicy::nativeSize(monitor_.nativeWidth, monitor_.nativeHeight, &nw, &nh)) {
-        f.nativeWidth = nw;
+        const bool rounded = monpolicy::roundedNativeMode(monitor_.modes, platform_->dual(), platform_->uhd(),
+                                                          monitor_.nativeWidth, monitor_.nativeHeight) >= 0;
+        f.nativeWidth = rounded ? monitor_.nativeWidth : nw;
         f.nativeHeight = nh;
     }
     f.nativeAuto = !(!monitor_.key.empty() && store_.noNative.count(monitor_.key) > 0);
@@ -350,9 +359,14 @@ std::string Holder::keepLocked() {
     const Mode kept = trial_.mode;
     const std::string key = monitor_.key;
     if (!key.empty()) {
+        const monpolicy::Store before = store_;
         store_.modes[key] = kept;
         store_.applying.erase(key);
-        saveLocked();
+        if (!saveLocked()) {
+            store_ = before;
+            endTrialLocked("it could not be saved");
+            return "error: " + monpolicy::text(kept) + " could not be saved; back at " + prop_;
+        }
     } else {
         sessionModes_[monitor_.uniqueId] = kept;
     }
@@ -376,9 +390,13 @@ std::string Holder::autoLocked() {
     endTrialLocked("auto");
     if (!connected_) return "error: no monitor";
     if (!monitor_.key.empty()) {
+        const monpolicy::Store before = store_;
         const bool hadMode = store_.modes.erase(monitor_.key) > 0;
         const bool hadMarker = store_.applying.erase(monitor_.key) > 0;
-        if (hadMode || hadMarker) saveLocked();
+        if ((hadMode || hadMarker) && !saveLocked() && hadMode) {
+            store_ = before;
+            return "error: the change could not be saved; still at " + prop_;
+        }
     }
     sessionModes_.erase(monitor_.uniqueId);
     applyChoiceLocked();
@@ -389,10 +407,16 @@ std::string Holder::autoLocked() {
 // gammaosForgetMonitorModes
 std::string Holder::forgetLocked() {
     endTrialLocked("forget");
+    const monpolicy::Store before = store_;
     const size_t n = store_.modes.size();
     store_.modes.clear();
     store_.applying.clear();
-    saveLocked();
+    // None in memory is not enough: after a crash on a full card start() dropped a mode that the file still
+    // holds, and the next Nano reads the file.
+    if (!saveLocked() && (n > 0 || !monpolicy::Store::parse(platform_->readStore()).modes.empty())) {
+        store_ = before;
+        return "error: the change could not be saved";
+    }
     sessionModes_.clear();
     if (connected_) {
         applyChoiceLocked();

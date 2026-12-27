@@ -11,9 +11,11 @@
 # (25-boot-img.sh) and cards/<id>/rootfs.erofs (10-erofs.sh), each checked
 # against its entry's size, with the device id and family thimsy-update
 # compares with ro.thimsy.device.id and ro.thimsy.family. The version is
-# card_release's (the GPT GUIDs' release), the release name THIMSY_RELEASE
-# and the commit THIMSY_GIT_SHA's first 7 digits, as ro.thimsy.release and
-# ro.thimsy.commit say on the unit. Runs after 30-genimage.sh, which links
+# card_release's (the GPT GUIDs' release). The release name and the commit are
+# ro.thimsy.release and ro.thimsy.commit of the root in the file (its
+# build.props, which 10-erofs.sh keeps in cards/<id>/): the root is the tier's,
+# built by a run of its own, so this run's THIMSY_RELEASE and commit may not be
+# what the unit will show. Runs after 30-genimage.sh, which links
 # u-boot.itb into cards/<id>/. Deterministic: the archive's times are
 # SOURCE_DATE_EPOCH (card_epoch).
 set -eu
@@ -26,8 +28,6 @@ card_device_list
 mk=$EXT/src/thimsy-update/tools/mkupdate.py
 [ -f "$mk" ] || card_die "no $mk"
 version=$(card_release)
-release=${THIMSY_RELEASE:-}
-commit=$(printf '%s' "${THIMSY_GIT_SHA:-}" | cut -c1-7)
 max_uboot=$(card_part_bytes "$CARD_CFG" uboot)
 max_boot=$(card_part_bytes "$CARD_CFG" boot)
 max_root=$(card_part_bytes "$CARD_CFG" root)
@@ -36,6 +36,12 @@ for v in "$max_uboot" "$max_boot" "$max_root"; do
 	'' | *[!0-9]*) card_die "$CARD_CFG: the uboot, boot and root entries need explicit sizes" ;;
 	esac
 done
+
+# root_prop NAME: ro.thimsy.NAME of the device's root, or nothing.
+root_prop() {
+	[ -f "$in/build.props" ] || return 0
+	sed -n "s/^ro\.thimsy\.$1=//p" "$in/build.props" | tail -n 1
+}
 
 for id in $DEVICES; do
 	in=$CARDS/$id
@@ -49,7 +55,7 @@ for id in $DEVICES; do
 	rm -f "$out"
 	card_say "$id: update file $(basename "$out")"
 	SOURCE_DATE_EPOCH=$(card_epoch) $PY "$mk" --device "$id" --family "$FAMILY" \
-		--version "$version" --release "$release" --commit "$commit" \
+		--version "$version" --release "$(root_prop release)" --commit "$(root_prop commit)" \
 		--uboot "$uboot" --max-uboot "$max_uboot" \
 		--boot "$in/boot.img" --max-boot "$max_boot" \
 		--root "$in/rootfs.erofs" --max-root "$max_root" -o "$out" ||

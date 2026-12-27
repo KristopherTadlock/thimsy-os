@@ -105,6 +105,8 @@ set sys.thimsy.padd.pads="2:2"
 10000 set sys.thimsy.padd.fn="1"
 20000 chord emergency player 1
 20000 set sys.thimsy.padd.intercept="0"
+20000 set sys.gammaos.nano.qs_summon="0"
+20000 set sys.gammaos.nano.show_overlay="0"
 20000 stage overlay-reset
 20100 set sys.thimsy.padd.fn="0"
 20200 intercept off

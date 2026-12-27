@@ -34,11 +34,13 @@
  * read every TR_POLL_MS. Nothing happens per audio period beyond a coarse clock read. When the
  * key names another card, the next write opens that card's slave, sets it up as the stream is set
  * up, and drops and closes the old one (what it still held, at most one buffer, is not played). If
- * the new card cannot be opened the stream stays where it is. A slave that fails (an HDMI card
- * gone) is replaced by the key's card, else by the conf's card.
+ * the new card cannot be opened the stream stays where it is and the card is tried again a few
+ * times (TR_RETRY_MS): the key may name an HDMI card before its monitor has a picture. A slave that
+ * fails (a card gone) is replaced by the key's card, else by the conf's card.
  *
- * Underruns of the slave are recovered here (prepared again), not reported: the application sees
- * no xrun from a card change. Pause falls back to dropping when the slave cannot pause.
+ * Underruns and suspends of the slave are recovered here (prepared again), not reported: the
+ * application sees no xrun from a card change, and a poll that finds the slave suspended by a sleep
+ * says "write" (tr_poll_events). Pause falls back to dropping when the slave cannot pause.
  *
  * Known limits (DECISIONS.md CU-AUDIO-ROUTE): an application that keeps the poll descriptors it
  * read before a change polls the old slave's until it asks again (alsa-lib's snd_pcm_wait asks each
@@ -93,6 +95,7 @@ typedef struct {
     char key_path[PATH_MAX];
     int inotify_fd;  /* -1: no watch, poll the file */
     long long next_check_ms;
+    tr_retry retry;  /* a card that could not be opened */
 
     /* what the application set */
     int configured;                /* hw_params done */
@@ -202,14 +205,17 @@ static int tr_slave_setup(tr_route* r, snd_pcm_t* slave, snd_pcm_uframes_t want_
 }
 
 /* Moves the stream to card: opens and sets up the new slave first, so a card that cannot be
- * opened leaves the stream where it is. */
+ * opened leaves the stream where it is. A card's failures in a row are logged once. */
 static int tr_switch(tr_route* r, int card) {
+    const int logged = r->retry.failures > 0 && r->retry.card == card;
     snd_pcm_t* next = NULL;
     snd_pcm_t* old = r->slave;
     snd_pcm_uframes_t buffer = 0, period = 0;
     int err = tr_open_slave(r, card, &next);
     if (err < 0) {
-        SNDERR("thimsy_route: card %d: %s; staying on card %d", card, snd_strerror(err), r->slave_card);
+        if (!logged) {
+            SNDERR("thimsy_route: card %d: %s; staying on card %d", card, snd_strerror(err), r->slave_card);
+        }
         return err;
     }
     if (r->configured) {
@@ -221,7 +227,10 @@ static int tr_switch(tr_route* r, int card) {
             err = tr_slave_sw(r, next);
         }
         if (err < 0) {
-            SNDERR("thimsy_route: card %d: set-up: %s; staying on card %d", card, snd_strerror(err), r->slave_card);
+            if (!logged) {
+                SNDERR("thimsy_route: card %d: set-up: %s; staying on card %d", card, snd_strerror(err),
+                       r->slave_card);
+            }
             r->slave_buffer = keep_buffer;
             r->slave_period = keep_period;
             snd_pcm_close(next);
@@ -231,6 +240,7 @@ static int tr_switch(tr_route* r, int card) {
     r->slave = next;
     r->slave_card = card;
     r->slave_running = 0;
+    r->retry.failures = 0;
     if (old) {
         snd_pcm_drop(old);
         snd_pcm_close(old);
@@ -239,23 +249,27 @@ static int tr_switch(tr_route* r, int card) {
 }
 
 /* Called while the application writes, and at prepare (force): moves to the key's card when it
- * names another one. */
+ * names another one, or when a card that could not be opened is due again. */
 static void tr_follow(tr_route* r, int force) {
     long long now;
     int want;
     if (!r->follow) return;
     now = tr_now_ms();
-    if (!force) {
-        if (r->inotify_fd >= 0) {
-            if (!tr_due(now, &r->next_check_ms, TR_CHECK_MS) || !tr_watch_changed(r)) return;
-        } else if (!tr_due(now, &r->next_check_ms, TR_POLL_MS)) {
+    if (!force && !tr_due(now, &r->next_check_ms, r->inotify_fd >= 0 ? TR_CHECK_MS : TR_POLL_MS)) return;
+    if (r->inotify_fd >= 0) {
+        /* Drained first: the read below sees the latest value. */
+        if (tr_watch_changed(r)) {
+            r->retry.failures = 0;  /* the session chose again: a fresh start */
+        } else if (!force && !tr_retry_due(&r->retry, now)) {
             return;
         }
-    } else if (r->inotify_fd >= 0) {
-        tr_watch_changed(r);  /* drained: the read below sees the latest value */
     }
     want = tr_wanted(r);
-    if (want != r->slave_card) tr_switch(r, want);
+    if (want == r->slave_card) {
+        r->retry.failures = 0;
+    } else if ((force || tr_retry_may(&r->retry, want, now)) && tr_switch(r, want) < 0) {
+        tr_retry_failed(&r->retry, want, now);
+    }
 }
 
 /* Starts the slave if the stream runs and the slave holds frames but is not started. */
@@ -459,7 +473,13 @@ static int tr_poll_descriptors(snd_pcm_ioplug_t* io, struct pollfd* pfd, unsigne
 
 static int tr_poll_revents(snd_pcm_ioplug_t* io, struct pollfd* pfd, unsigned int nfds, unsigned short* revents) {
     tr_route* r = io->private_data;
-    return snd_pcm_poll_descriptors_revents(r->slave, pfd, nfds, revents);
+    const int playing = io->state == SND_PCM_STATE_RUNNING || io->state == SND_PCM_STATE_PREPARED;
+    int err;
+    *revents = 0;
+    err = snd_pcm_poll_descriptors_revents(r->slave, pfd, nfds, revents);
+    if (err < 0 && !playing) return err;
+    *revents = (unsigned short)tr_poll_events(playing, err, *revents);
+    return 0;
 }
 
 static int tr_delay(snd_pcm_ioplug_t* io, snd_pcm_sframes_t* delayp) {
@@ -666,6 +686,7 @@ SND_PCM_PLUGIN_DEFINE_FUNC(thimsy_route) {
     err = tr_open_slave(r, card, &r->slave);
     if (err < 0 && card != r->default_card) {
         SNDERR("thimsy_route: card %d: %s; using card %d", card, snd_strerror(err), r->default_card);
+        tr_retry_failed(&r->retry, card, tr_now_ms());
         card = r->default_card;
         err = tr_open_slave(r, card, &r->slave);
     }

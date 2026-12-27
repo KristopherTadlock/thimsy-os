@@ -28,8 +28,9 @@
 //           ShellGate.cpp (kAllow: exact shapes that are Linux-meaningful, with Linux-meaningful
 //           arguments, each naming its call site and "TODO(OA-4 step 4): remove"), with no
 //           redirection but to /dev/null or 2>&1, and only ; && || or newlines between them; or
-//   route   every simple command in it is setprop, getprop, reboot or "svc power reboot|shutdown",
-//           which only touch Thimsy's own property store (sys.powerctl is read by thimsy-session).
+//   route   every simple command in it is setprop, getprop, reboot or "svc power reboot|shutdown" with
+//           the arguments the Android tool takes and nothing in them that sh would expand. They only
+//           touch Thimsy's own property store (sys.powerctl is read by thimsy-session).
 //           Logged once per shape as "routed (OA-4 step 5)": migration step 5's Session interface
 //           replaces them.
 // Everything else is refused: Android tools (am, cmd, settings, pm, ...), Android paths (/system/bin/X,
@@ -38,7 +39,8 @@
 // sees what a missing program gives: exit status 127 from system() and pclose(), no output from popen(),
 // and exec*() failing with ENOENT (each of Nano's fork-and-exec sites then calls _exit(127) itself).
 // Every refusal is counted (refusalCount(), also from forked children: the counter lives in a shared
-// mapping) and logged once per distinct command shape (refusedShapes()). Only Nano's own process logs:
+// mapping) and logged once per distinct command shape (refusedShapes()): the shape only, since the
+// rest of a command may hold a password. Only Nano's own process logs:
 // a forked child (whose stderr may be /dev/null) records its refused shape, and Nano logs it through
 // ALOG on its next system(), popen(), pclose(), refusalCount() or refusedShapes() call.
 //
@@ -68,6 +70,7 @@ struct Command {
     Verdict verdict = Verdict::Refuse;
     std::string route;                // for Route: "setprop", "getprop", "powerctl"
     const char* allow = nullptr;      // for Pass: the allow-list entry's call site
+    std::string op;                   // the operator before it: ";", "&&", "||" or "\n"; "" for the first
 };
 
 struct Decision {
@@ -80,8 +83,9 @@ struct Decision {
 // The decision for a system() or popen() command. Pure.
 Decision classifyCommand(std::string_view shellCommand);
 
-// The shape of a command whose words are WORDS (the command word first): the word and, when the next
-// word looks like a subcommand (lower-case letters, digits, '-' and '_'), that word too.
+// The shape of a command whose words are WORDS (the command word first): the word and, for the Android
+// tools that have subcommands (am, cmd, settings, ...), the next word too when it looks like one
+// (lower-case letters, digits, '-' and '_'). Any other program's words are its arguments: never shown.
 std::string shapeOf(const std::vector<std::string>& words);
 
 // The decision for an exec. No allocation, no lock: safe between fork and exec.

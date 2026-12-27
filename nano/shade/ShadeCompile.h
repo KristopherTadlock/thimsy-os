@@ -11,15 +11,23 @@
 //
 //   the moments    a preset picked, a custom type enabled, boot with one already set (each looks the
 //                  bundle up, and reuses it or compiles), and an Apply To change (republishes the same
-//                  key with the new effective target, and compiles nothing, 9.7)
+//                  key with the new effective target, and compiles nothing, 9.7). A preset that was
+//                  not there (its card or drive not in yet) is looked up as at boot once it is
 //   the lookup     <cache>/index/<sb_path_name(preset)> names the key; the bundle is reused when its
 //                  manifest is there and every deps line still matches the file's size, mtime and
-//                  ctime. A file whose mtime is within kCoarseNs of the deps file's own mtime is
-//                  unproven (FAT keeps mtime to 2 s, as git's index treats racy entries): compiled
-//                  again, and a rerun whose hash matches only rewrites deps. A bundle another
+//                  ctime, or still finds nothing where the compile found nothing (a file of values
+//                  the preset names, an optional include). A file whose mtime is within kCoarseNs
+//                  of the deps file's own mtime is unproven (FAT keeps mtime to 2 s, as git's
+//                  index treats racy entries): compiled again, and a rerun whose hash matches only
+//                  rewrites deps. One dated later than that (copied from a PC whose clock is
+//                  ahead, or a device that starts with its clock behind) is proven: an edit would
+//                  give it the time of the edit. A bundle another
 //                  compiler made (its manifest's compiler line is not the installed one's,
 //                  ShadeConfig::compiler: a system update changed shaderc, glslang or SPIRV-Cross)
 //                  is compiled again too: the key holds the compiler, so the rerun makes a new one.
+//                  So is a bundle with a file missing or cut short (a card that lost data): its
+//                  file list says what a compile wrote (ShadeBundle.h's sb_files_ok), and without
+//                  this check the runner would refuse the same bundle at every start.
 //   one at a time  a moment while a compile runs is kept, and acted on when it ends; a result for a
 //                  preset that is no longer the one on is not published.
 //   the result     ok: the bundle's key with the effective target; a failure: no bundle. The
@@ -59,6 +67,8 @@ constexpr const char kBundleKey[] = "sys.thimsy.shader.bundle";
 constexpr const char kCompileKey[] = "sys.thimsy.shader.compile";
 constexpr const char kTargetNowKey[] = "sys.gammaos.shader.custom.target_now";
 constexpr const char kErrorFile[] = ".shader_error";
+// The longest value a property holds (PROPERTY_VALUE_MAX less its NUL).
+constexpr size_t kPropertyBytes = 91;
 
 // ---- The limits (4.10) -------------------------------------------------------------------------
 
@@ -170,7 +180,7 @@ enum class Need { Reuse, Compile, NoPreset };
 
 struct Lookup {
     Need need = Need::NoPreset;
-    std::string key;  // with Reuse
+    std::string key;  // with Reuse, else ""
     std::string why;  // with Compile, for the log: "no index", "changed: <path>", ...
 };
 
@@ -232,6 +242,26 @@ inline std::string manifestCompiler(const std::string& manifest) {
     return std::string();
 }
 
+// The first of a bundle's files that is not what its file list says, the list itself when that is
+// missing or cut short, or "" for a whole bundle. One stat a file.
+inline std::string damagedFile(ShadeIo& io, const std::string& dir) {
+    struct Check {
+        ShadeIo* io;
+        const std::string* dir;
+        std::string bad;
+    } check = {&io, &dir, SB_FILES_NAME};
+    std::string text;
+    if (!io.readFile(joinPath_(dir, SB_FILES_NAME), &text)) return check.bad;
+    const sb_file_check has = [](void* ctx, const char* name, long long size) -> int {
+        Check* c = static_cast<Check*>(ctx);
+        FileStat st;
+        if (c->io->statFile(joinPath_(*c->dir, name), &st) && st.size == size) return 1;
+        c->bad = name;
+        return 0;
+    };
+    return sb_files_ok(text.data(), text.size(), has, &check) ? std::string() : check.bad;
+}
+
 // Whether the cached bundle for presetCanonical can be used as it is (4.9). compiler: the installed
 // compiler's line (ShadeConfig::compiler); "" leaves the bundle's own unchecked. The index names the
 // key the compiler that wrote it worked out, and only a rerun works out another, so without this
@@ -264,6 +294,11 @@ inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string
             return l;
         }
     }
+    const std::string damaged = damagedFile(io, dir);
+    if (!damaged.empty()) {
+        l.why = "damaged: " + damaged;
+        return l;
+    }
     FileStat depsSt;
     std::string deps;
     if (!io.statFile(joinPath_(dir, "deps"), &depsSt) || !io.readFile(joinPath_(dir, "deps"), &deps)) {
@@ -276,7 +311,13 @@ inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string
     while (sb_dep_next(deps.data(), deps.size(), &pos, &d, &bad)) {
         lines++;
         FileStat now;
-        if (!io.statFile(d.path, &now)) {
+        const bool there = io.statFile(d.path, &now);
+        if (sb_dep_absent(&d)) {
+            if (!there) continue;
+            l.why = std::string("appeared: ") + d.path;
+            return l;
+        }
+        if (!there) {
             l.why = std::string("gone: ") + d.path;
             return l;
         }
@@ -284,7 +325,7 @@ inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string
             l.why = std::string("changed: ") + d.path;
             return l;
         }
-        if (d.mtime_ns + kCoarseNs > depsSt.mtimeNs) {
+        if (d.mtime_ns > depsSt.mtimeNs - kCoarseNs && d.mtime_ns < depsSt.mtimeNs + kCoarseNs) {
             l.why = std::string("unproven: ") + d.path;
             return l;
         }
@@ -665,16 +706,18 @@ inline void nameValues(ShadeIo& io, const std::string& userDir, const std::strin
 
 // .shader_params and whose they are: the values first, so a stop between the two leaves the old
 // name on new values, which the migration then refuses, rather than the new name on the old
-// preset's values.
-inline void writeValues(ShadeIo& io, const std::string& userDir, const std::string& canonical,
+// preset's values. false when the values cannot be written (a full card): then nothing is named.
+inline bool writeValues(ShadeIo& io, const std::string& userDir, const std::string& canonical,
                         const std::string& values) {
-    writeUserFile(io, userDir, GS_PARAM_VALUES_FILE, values);
+    if (!writeUserFile(io, userDir, GS_PARAM_VALUES_FILE, values)) return false;
     nameValues(io, userDir, canonical);
+    return true;
 }
 
 // .shader_params from the preset's override file: its saved values, or none (the preset's own
 // stand) when it has no file, when the file is bad, or when the preset is gone. It needs no
-// parameter list and migrates nothing.
+// parameter list and migrates nothing. When they cannot be written, another preset's values are
+// removed rather than drawn with this one.
 inline void loadSavedValues(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
     std::string text, values;
     if (!canonical.empty() && io.readFile(overridePath(userDir, canonical), &text)) {
@@ -682,7 +725,18 @@ inline void loadSavedValues(ShadeIo& io, const std::string& userDir, const std::
         const int n = gs_override_values_text(text.data(), text.size(), canonical.c_str(), &values[0], values.size());
         values.resize(n > 0 ? static_cast<size_t>(n) : 0);
     }
-    writeValues(io, userDir, canonical, values);
+    if (!writeValues(io, userDir, canonical, values) && valuesOwner(io, userDir, canonical) != ValuesOwner::Mine)
+        io.removeFile(joinPath_(userDir, GS_PARAM_VALUES_FILE));
+}
+
+// A file of .params', made with its folders when they are not there yet.
+inline bool writeParamsFile_(ShadeIo& io, const std::string& userDir, const std::string& path, const std::string& text) {
+    const std::string dir = joinPath_(userDir, GS_OVERRIDE_DIR);
+    io.makeDir(dir);
+    if (io.writeFile(path, text)) return true;
+    io.makeDir(userDir);   // no GammaShader folder yet
+    io.makeDir(dir);
+    return io.writeFile(path, text);
 }
 
 // The preset's override file, whole; "" (nothing differs from the preset's own) removes it.
@@ -693,12 +747,47 @@ inline bool writeOverrides(ShadeIo& io, const std::string& userDir, const std::s
         io.removeFile(path);
         return true;
     }
-    const std::string dir = joinPath_(userDir, GS_OVERRIDE_DIR);
-    io.makeDir(dir);
-    if (io.writeFile(path, text)) return true;
-    io.makeDir(userDir);   // no GammaShader folder yet
-    io.makeDir(dir);
-    return io.writeFile(path, text);
+    return writeParamsFile_(io, userDir, path, text);
+}
+
+// ---- The preset the setting names (gs_preset_value_is_file) ------------------------------------
+
+inline std::string presetPathFile_(const std::string& userDir, const std::string& path) {
+    char name[SB_KEY_HEX + 1];
+    sb_path_name(path.c_str(), name);
+    return joinPath_(joinPath_(userDir, GS_OVERRIDE_DIR), name) + GS_PRESET_PATH_EXT;
+}
+
+// The path of the preset that a value of kPresetKey stands for: the value itself, or the line of the
+// file it names. "" when that file is gone or is not the one that was written (its name is its
+// line's), which every reader treats as a preset that is gone.
+inline std::string presetPathOf(ShadeIo& io, const std::string& value) {
+    if (!gs_preset_value_is_file(value.c_str())) return value;
+    std::string text;
+    if (!io.readFile(value, &text) || text.size() < 2 || text.back() != '\n') return std::string();
+    text.pop_back();
+    char name[SB_KEY_HEX + 1];
+    sb_path_name(text.c_str(), name);
+    const size_t at = value.size() - (sizeof(GS_PRESET_PATH_EXT) - 1) - SB_KEY_HEX;
+    if (text[0] != '/' || value.compare(at, SB_KEY_HEX, name) != 0) return std::string();
+    return text;
+}
+
+// The value of kPresetKey for the preset at path. One that fits is stored as it is; for a longer one
+// the file is written first, so the setting never names a file that is not there. The file is kept
+// when another preset is picked: it is a line, and a saved setting may name it. false: it cannot be
+// stored (a full card, a path no line can hold), and the setting is to be left as it is.
+inline bool presetValueFor(ShadeIo& io, const std::string& userDir, const std::string& path, std::string* value) {
+    if (path.size() <= kPropertyBytes) {
+        *value = path;
+        return true;
+    }
+    if (path[0] != '/' || path.find('\n') != std::string::npos) return false;
+    const std::string file = presetPathFile_(userDir, path);
+    if (file.size() > kPropertyBytes) return false;
+    if (presetPathOf(io, file) != path && !writeParamsFile_(io, userDir, file, path + "\n")) return false;
+    *value = file;
+    return true;
 }
 
 // The one-time migration (9.6), and what a preset being picked away from keeps: with no override
@@ -788,6 +877,7 @@ class ShadeLauncher {
     void moment(Moment m, bool customOn) {
         if (m == Moment::TypeDisabled || !customOn) {
             pending_ = false;
+            gone_ = false;
             if (!running_) clearPublished();
             return;
         }
@@ -847,6 +937,18 @@ class ShadeLauncher {
         io_.setProperty(kCompileKey, text);
     }
 
+    // A preset picked while another one's compile runs waits for its end, and shaderc writes the
+    // list and target of the one it compiles as soon as it has parsed it, which can be after the
+    // pick removed them: removed again, for as long as the new preset waits.
+    void keepListClear() {
+        if (running_ && pending_ && currentPreset() != job_.preset) forgetPresetFiles();
+    }
+
+    // The last look found no file at the preset's path, and there is one now: the card or games
+    // drive it is on was put in, or mounted, after Nano started. Costs one realpath a call, and only
+    // while a preset is gone.
+    bool presetBack() { return gone_ && !currentPreset().empty(); }
+
     bool running() const { return running_; }
     const CompileJob& job() const { return job_; }
     // The browser's roots changed (a RetroArch Folder moved): the next compile's list.
@@ -855,16 +957,25 @@ class ShadeLauncher {
     const std::string& lastWhy() const { return lastWhy_; }
 
  private:
-    std::string currentPreset() { return io_.canonical(io_.getProperty(kPresetKey)); }
+    std::string currentPreset() { return io_.canonical(presetPathOf(io_, io_.getProperty(kPresetKey))); }
     bool customOn_() {
         return gs_type_is_custom(gs_current_type(io_.getProperty("persist.gammaos.shader.enable").c_str(),
                                                  io_.getProperty("persist.gammaos.shader.type").c_str())) != 0;
     }
     std::string userFile(const char* name) const { return joinPath_(cfg_.userDir, name); }
 
+    // A file of GammaShader's that speaks for the preset that is on. When it cannot be written (a
+    // full card), what an earlier preset left there is removed rather than taken for this one's.
+    void writeOwn(const char* name, const std::string& text) {
+        const std::string path = userFile(name);
+        std::string there;
+        if (io_.writeFile(path, text) || (io_.readFile(path, &there) && there == text)) return;
+        io_.removeFile(path);
+    }
+
     void writeError(const std::string& text) {
         if (text.empty()) io_.removeFile(userFile(kErrorFile));
-        else io_.writeFile(userFile(kErrorFile), text);
+        else writeOwn(kErrorFile, text);
     }
 
     void clearPublished() {
@@ -881,10 +992,12 @@ class ShadeLauncher {
 
     void start() {
         const std::string raw = io_.getProperty(kPresetKey);
-        const std::string preset = io_.canonical(raw);
+        const std::string path = presetPathOf(io_, raw);
+        const std::string preset = io_.canonical(path);
+        gone_ = preset.empty() && !raw.empty();
         if (preset.empty()) {
             clearPublished();
-            writeError(raw.empty() ? std::string() : "the preset is gone: " + raw + "\n");
+            writeError(raw.empty() ? std::string() : "the preset is gone: " + (path.empty() ? raw : path) + "\n");
             if (!raw.empty()) io_.setProperty(kCompileKey, "parse_fail");
             return;
         }
@@ -894,6 +1007,14 @@ class ShadeLauncher {
             reuse(l.key, preset);
             return;
         }
+        // A bundle that is on and is damaged, or evicted (by a compile an earlier Nano process
+        // left running), is taken off: the compile may publish the same key, and a runner that
+        // gave up on it looks again only when the value changes.
+        gs_target_choice onTarget;
+        char onKey[SB_KEY_HEX + 1];
+        if (sb_published_parse(io_.getProperty(kBundleKey).c_str(), &onTarget, onKey) &&
+            !damagedFile(io_, joinPath_(cfg_.cacheDir, onKey)).empty())
+            io_.setProperty(kBundleKey, "");
         job_ = CompileJob();
         job_.binary = cfg_.binary;
         job_.preset = preset;
@@ -929,14 +1050,14 @@ class ShadeLauncher {
     void reuse(const std::string& key, const std::string& preset) {
         const std::string dir = joinPath_(cfg_.cacheDir, key);
         std::string meta;
-        if (io_.readFile(joinPath_(dir, "param_meta"), &meta)) io_.writeFile(userFile(GS_PARAM_META_FILE), meta);
+        if (io_.readFile(joinPath_(dir, "param_meta"), &meta)) writeOwn(GS_PARAM_META_FILE, meta);
         else io_.removeFile(userFile(GS_PARAM_META_FILE));  // never another preset's list
         std::string manifest;
         gs_target_resolved own;
         if (io_.readFile(joinPath_(dir, "manifest"), &manifest) && manifestTarget(manifest, &own)) {
             char line[64];
             gs_shader_target_format(own, line, sizeof(line));
-            io_.writeFile(userFile(GS_TARGET_FILE), line);
+            writeOwn(GS_TARGET_FILE, line);
         } else {
             io_.removeFile(userFile(GS_TARGET_FILE));
         }
@@ -971,13 +1092,14 @@ class ShadeLauncher {
     }
 
     // Apply To: the published key again, with the new effective target. Nothing when none is
-    // published (a compile that ends publishes with the target as it is then).
+    // published (a compile that ends publishes with the target as it is then). A bundle that is no
+    // longer there to publish is looked up again, so the choice is not lost without a word.
     void republish() {
         gs_target_choice t;
         char key[SB_KEY_HEX + 1];
         const std::string cur = io_.getProperty(kBundleKey);
         if (!sb_published_parse(cur.c_str(), &t, key)) return;
-        publishKey(key);
+        if (!publishKey(key) && !running_) start();
     }
 
     ShadeIo& io_;
@@ -985,6 +1107,7 @@ class ShadeLauncher {
     CompileJob job_;
     bool running_ = false;
     bool pending_ = false;
+    bool gone_ = false;  // the preset that is on was not there at the last look
     std::string lastWhy_;
 };
 
@@ -1090,14 +1213,13 @@ class ShadeDriver {
  public:
     ShadeDriver(ShadeIo& io, ShadeConfig cfg) : io_(io), userDir_(cfg.userDir), launcher_(io, std::move(cfg)) {}
 
-    // Collects an ended compile, then acts on what changed since the last reading. true when what
-    // Nano shows (shown()) changed.
+    // Acts on what changed since the last reading, then on a compile that ended. In that order a
+    // preset picked in the tick that collects an end is looked up once: the other way round its
+    // compile started from the end, and the pick then had it compiled again when it failed. true
+    // when what Nano shows (shown()) changed.
     bool tick() {
         CompileEnd end;
-        if (launcher_.running() && io_.pollEnd(&end)) {
-            launcher_.ended(end);
-            ends_++;
-        }
+        const bool ended = launcher_.running() && io_.pollEnd(&end);
         const ShadeKeys now = readKeys(io_);
         const bool on = keysCustomOn(now);
         Moment m;
@@ -1108,7 +1230,16 @@ class ShadeDriver {
             act = true;
         }
         picked_ = false;
+        if (!act && on && launcher_.presetBack()) {
+            m = Moment::Boot;
+            act = true;
+        }
         if (act) launcher_.moment(m, on);
+        if (ended) {
+            launcher_.ended(end);
+            ends_++;
+        }
+        launcher_.keepListClear();
         last_ = now;
         have_ = true;
         ShadeShown s;

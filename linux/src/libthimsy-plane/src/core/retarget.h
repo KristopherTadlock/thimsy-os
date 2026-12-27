@@ -18,6 +18,9 @@
 /* thimsy-stage's socket and its request (linux/src/thimsy-stage/README.md, stage.sock). */
 #define TP_STAGE_SOCK_ENV "THIMSY_STAGE_SOCK"
 #define TP_RETARGET_REQUEST "lease"
+/* What the hook tells it after a lease it named the screen of: the game's picture is there, or cannot be. */
+#define TP_RETARGET_SHOWN "lease shown"
+#define TP_RETARGET_REFUSED "lease refused"
 /* How long the game's thread waits for the stage's answer, once. */
 #define TP_RETARGET_WAIT_MS 2000
 /* A failed re-target is not tried again sooner (a game that keeps failing its flips). */
@@ -55,7 +58,22 @@ uint32_t tp_idmap_give(tp_idmap* m, uint32_t real, uint32_t* next_own);
  * (EACCES, ENOENT, EINVAL, EPERM); 0 for every other (EBUSY: a flip still pending, EINTR, ...). */
 int tp_retarget_lost(int err);
 
-/* 1 when the stage's answer is the lease (`lease`, an optional newline); 0 for `error ...` or anything. */
-int tp_retarget_answer_ok(const char* text, long len);
+/* 1 when the stage's answer is the lease (`lease`, an optional newline); 0 for `error ...` or anything.
+ * After a resume on a screen the session named, that screen's rotation follows (`lease 90`, in the
+ * session's convention, THIMSY_PANEL_ROTATION's): *rotation, -1 without one. */
+int tp_retarget_answer_ok(const char* text, long len, int* rotation);
+
+/* 1 when a lease of these connectors and CRTCs holds the game's own (a 0 is not known, and does not
+ * count): the game goes on as it was. 0: it is of another screen (the TV went or came while the game
+ * was parked), and the game's mode, CRTC and frames do not fit it. */
+int tp_retarget_same_screen(uint32_t conn, uint32_t crtc, const uint32_t* conns, int conn_count, const uint32_t* crtcs,
+                            int crtc_count);
+
+/* The hook's copy's turn for a game that came back on a screen of rotation now: *delta beyond the launch's
+ * own turn (turn_deg), of which *base is what a later live turn of the overlay's (counted from the launch)
+ * leaves out. All clockwise, 0 to 270: launch, the launch's rotation; panel, the one the picture in the
+ * game's frames is turned for now (its SDL may have turned it since); plane, the turn the game's plane made
+ * and this screen's does not (0 on the game's own screen). */
+void tp_retarget_turn(int launch, int panel, int plane, int now, int* base, int* delta);
 
 #endif /* THIMSY_PLANE_CORE_RETARGET_H */

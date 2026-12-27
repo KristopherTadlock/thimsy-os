@@ -138,7 +138,8 @@ bool isSecretKey(std::string_view key) {
     for (char& c : lower) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
-    static const char* const kWords[] = {"pw", "pass", "token", "secret", "ssdev", "psk", "apikey", "credential"};
+    static const char* const kWords[] = {"pw",     "pass",    "token",      "secret",   "ssdev",    "psk",
+                                         "apikey", "tgdbkey", "credential", "iptv.url", "radio.url"};
     for (const char* w : kWords) {
         if (lower.find(w) != std::string::npos) return true;
     }
@@ -200,6 +201,40 @@ struct ConfigStore::Impl {
     mutable std::map<std::string, uint32_t, std::less<>> serials;
     mutable Stamp persistStamp;
 
+    // One set() under way, from before it writes until its own look at the key. The watcher often sees
+    // the new file first (a persist.* set still has a folder fsync to wait for): the cache takes the
+    // value then, but the change is left to the set, which tells the observers of it once, on its own
+    // thread. Told by the watcher as well, one set would act twice, or an older value of the key could
+    // reach an observer after a newer one.
+    struct OwnSet {
+        OwnSet(Impl* i, std::string_view k, std::string_view v) : impl(i), key(k), value(v) {
+            std::unique_lock<std::shared_mutex> lock(impl->mu);
+            impl->ownSets.push_back(this);
+        }
+        ~OwnSet() { finish(nullptr); }
+        OwnSet(const OwnSet&) = delete;
+        OwnSet& operator=(const OwnSet&) = delete;
+
+        // The set is over; its change, if it made one, goes in front of what was found after it. Call
+        // without mu held.
+        void finish(std::vector<Change>* changes) {
+            if (impl == nullptr) return;
+            {
+                std::unique_lock<std::shared_mutex> lock(impl->mu);
+                auto& v = impl->ownSets;
+                v.erase(std::remove(v.begin(), v.end(), this), v.end());
+            }
+            impl = nullptr;
+            if (seen && changes) changes->insert(changes->begin(), Change(std::string(key), std::string(value)));
+        }
+
+        Impl* impl;
+        const std::string_view key;
+        const std::string_view value;
+        bool seen = false;  // the cache took the value; under mu until finish()
+    };
+    mutable std::vector<OwnSet*> ownSets;  // under mu
+
     mutable std::mutex waitMu;
     mutable std::condition_variable waitCv;
 
@@ -237,6 +272,12 @@ struct ConfigStore::Impl {
             cache[key] = value;
         }
         ++serials[key];
+        for (OwnSet* own : ownSets) {
+            if (own->key == key && own->value == value) {
+                own->seen = true;
+                return;
+            }
+        }
         if (changes) changes->emplace_back(key, value);
     }
 
@@ -352,7 +393,7 @@ struct ConfigStore::Impl {
 
     // One read-modify-write of the persist file, under persistWriteMu and the flock: edit(&map)
     // changes the file's current content and returns false when there is nothing to write (then
-    // the file is left as it is).
+    // the file is left as it is, and only the cache is brought up to date with it).
     template <class Edit>
     SetResult updatePersist(Edit edit, std::vector<Change>* changes) {
         std::lock_guard<std::mutex> plock(persistWriteMu);
@@ -376,6 +417,12 @@ struct ConfigStore::Impl {
             return SetResult::IoError;
         }
         if (!edit(&m)) {
+            {
+                // The file may be newer than the cache: another process stored this very value, and
+                // the watcher has not told of it yet. get() must give it once this set returned.
+                std::unique_lock<std::shared_mutex> lock(mu);
+                refreshPersistLocked(changes);
+            }
             ::close(lfd);  // releases the flock
             return SetResult::Ok;
         }
@@ -393,13 +440,18 @@ struct ConfigStore::Impl {
         return ok ? SetResult::Ok : SetResult::IoError;
     }
 
+    // A value the file already holds is not written again. Nano clears its Quick Resume keys at every
+    // launch and exit, on the menu's thread, mostly when they are clear already; each write is the
+    // whole file anew, with two fsyncs on the card.
     SetResult writePersist(std::string_view key, std::string_view value, std::vector<Change>* changes) {
         return updatePersist(
             [&](Map* m) {
+                const auto it = m->find(key);
                 if (value.empty()) {
-                    auto it = m->find(key);
-                    if (it != m->end()) m->erase(it);
+                    if (it == m->end()) return false;
+                    m->erase(it);
                 } else {
+                    if (it != m->end() && it->second == value) return false;
                     (*m)[std::string(key)] = std::string(value);
                 }
                 return true;
@@ -518,6 +570,7 @@ ConfigStore::SetResult ConfigStore::trySet(std::string_view key, std::string_vie
     const bool ro = isRo(key);
     if (!ro && value.size() > kMaxValueLength) return SetResult::ValueTooLong;
     std::vector<Change> changes;
+    Impl::OwnSet own(impl_.get(), key, value);
     if (ro) {
         if (impl_->sealed()) return SetResult::ReadOnly;
         const std::string path = impl_->runPath(key);
@@ -528,7 +581,7 @@ ConfigStore::SetResult ConfigStore::trySet(std::string_view key, std::string_vie
         opts.durable = false;
         if (!writeFileAtomic(path, value, opts)) return SetResult::IoError;
         std::unique_lock<std::shared_mutex> lock(impl_->mu);
-        impl_->applyLocked(std::string(key), std::string(value), &changes);
+        impl_->refreshKeyLocked(key, &changes);
     } else if (isPersist(key)) {
         const SetResult r = impl_->writePersist(key, value, &changes);
         if (r != SetResult::Ok) return r;
@@ -542,9 +595,13 @@ ConfigStore::SetResult ConfigStore::trySet(std::string_view key, std::string_vie
             opts.durable = false;  // tmpfs on a device
             if (!writeFileAtomic(path, value, opts)) return SetResult::IoError;
         }
+        // What the file holds now, not the value written: another thread or process may have written
+        // the key since, and its value must not be put back by this one's (the watcher may have seen
+        // both writes already, so nothing would correct the cache).
         std::unique_lock<std::shared_mutex> lock(impl_->mu);
-        impl_->applyLocked(std::string(key), std::string(value), &changes);
+        impl_->refreshKeyLocked(key, &changes);
     }
+    own.finish(&changes);
     impl_->publish(changes);
     return SetResult::Ok;
 }

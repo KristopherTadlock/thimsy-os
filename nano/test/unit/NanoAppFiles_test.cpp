@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -158,6 +159,29 @@ TEST(SdTooBroad, StorageRootsAndStandardFolders) {
   EXPECT_FALSE(sdTooBroad("/storage/emulated/0/RetroArch", false));
 }
 
+// ES-DE's media folder is typed by hand, and internal storage takes "android/data" for Android/data: moved
+// to the card, every app's files would go with it.
+TEST(SdTooBroad, FolderNamesInAnyCase) {
+  EXPECT_TRUE(sdTooBroad("/storage/emulated/0/android/data", false));
+  EXPECT_TRUE(sdTooBroad("/storage/emulated/0/ANDROID/Obb/", false));
+  EXPECT_TRUE(sdTooBroad("/storage/1234-ABCD/android/media", false));
+  EXPECT_TRUE(sdTooBroad("/storage/emulated/0/nano backup", false));
+  EXPECT_TRUE(sdTooBroad("/storage/emulated/0/es-de", false));
+  EXPECT_FALSE(sdTooBroad("/storage/emulated/0/es-de", true));
+  EXPECT_FALSE(sdTooBroad("/storage/emulated/0/es-de/downloaded_media", false));
+  EXPECT_FALSE(sdTooBroad("/storage/emulated/0/Covers/android/art", false));
+}
+
+TEST(SdSourceRoot, InternalAppFoldersInAnyCase) {
+  const char* pkg = "com.armsx2";
+  EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/android/data", pkg));
+  EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/android/data/org.ppsspp.ppsspp/files", pkg));
+  EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/ANDROID/obb/com.armsx2", pkg));
+  EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/Android/data/com.armsx2", pkg));   // its folder itself
+  EXPECT_EQ("/data/media/0/android/data/com.armsx2", sdSourceRoot("/storage/emulated/0/android/data/com.armsx2/files", pkg));
+  EXPECT_EQ("/data/media/0", sdSourceRoot("/storage/emulated/0/Android Games/x", pkg));
+}
+
 TEST(SdCanon, MapsAppSpellings) {
   EXPECT_EQ("/data/media/0/x", sdCanon("/storage/emulated/0/x"));
   EXPECT_EQ("/data/media/0/x", sdCanon("/sdcard/x/"));
@@ -175,6 +199,12 @@ TEST(Parsers, Flycast) {
             flycastHomeFrom("<map><string name=\"home_directory\">/storage/emulated/0/Flycast/</string></map>"));
   EXPECT_EQ("", flycastHomeFrom("<map><string name=\"home_directory\">content://x</string></map>"));
   EXPECT_EQ("", flycastHomeFrom("<map><string name=\"home_directory\"></string></map>"));
+  // Android writes the & of a folder's name as &amp;: taken as it stands, the home is a folder that is not
+  // there, so the move to the card leaves Flycast out and a BIOS goes where Flycast does not look.
+  EXPECT_EQ("/storage/emulated/0/Games & Saves",
+            flycastHomeFrom("<map><string name=\"home_directory\">/storage/emulated/0/Games &amp; Saves/</string></map>"));
+  // Cut short: not known, and not the rest of the file.
+  EXPECT_EQ("", flycastHomeFrom("<map><string name=\"home_directory\">/storage/emulated/0/Fly"));
 }
 
 TEST(Parsers, Mupen) {
@@ -586,4 +616,54 @@ TEST(AzaharMove, GameExtensions) {
   EXPECT_FALSE(has("azahar", "zip"));    // Azahar's gpu_drivers holds drivers as .zip
   EXPECT_FALSE(has("ppsspp", "pbp"));    // PSP/GAME's homebrew moves
   EXPECT_TRUE(sdGameExts("vita3k").empty());
+}
+
+// ARMSX2's data folder may be the PS2 games' own (ROMs/ps2). Every kind of file Nano lists there as a game stays;
+// a kind the image's list gains and the move does not know would go to the card and out of the game list.
+TEST(Armsx2Move, EveryKindOfPs2GameStays) {
+  const auto anywhere = sdGameExts("armsx2"), top = sdTopGameExts("armsx2");
+  const auto in = [](const std::vector<std::string>& v, const std::string& x) { return std::find(v.begin(), v.end(), x) != v.end(); };
+  // A PS2 memory card may be named .bin, and one kept as a folder holds files of any name: only at the top.
+  for (const char* x : {"bin", "img"}) EXPECT_TRUE(in(top, x) && !in(anywhere, x)) << x;
+  EXPECT_TRUE(in(top, "cue"));   // goes with its .bin
+  EXPECT_FALSE(in(anywhere, "ps2") || in(top, "ps2"));   // memory cards
+  EXPECT_TRUE(sdTopGameExts("ppsspp").empty());
+  const char* const kList = "mods/nano-systems.txt";
+  const std::string repo = nanotest::buildRepo(kList);
+  if (repo.empty()) GTEST_SKIP() << "the build repo's mods/nano-systems.txt is not reachable (THIMSY_DIR)";
+  std::ifstream list(repo + "/" + kList);
+  std::string line, exts;
+  while (std::getline(list, line)) {
+    const size_t at = line.find(" exts=");
+    if (line.compare(0, 4, "ps2 ") == 0 && at != std::string::npos) exts = line.substr(at + 6);
+  }
+  while (!exts.empty() && (exts.back() == '\r' || exts.back() == ' ')) exts.pop_back();
+  ASSERT_FALSE(exts.empty());
+  for (size_t a = 0; a < exts.size();) {   // ".iso,.chd,..."
+    const size_t b = std::min(exts.find(',', a), exts.size());
+    ASSERT_LT(a + 1, b);
+    const std::string x = exts.substr(a + 1, b - a - 1);
+    EXPECT_TRUE(in(anywhere, x) || in(top, x)) << x;
+    a = b + 1;
+  }
+}
+
+TEST(ShareFolder, IsToldByItsSpelling) {
+  const std::vector<std::string> shares = {"nas", "My Music"};
+  EXPECT_TRUE(sdOnShare("/mnt/shares/nas/ROMs", shares));
+  EXPECT_TRUE(sdOnShare("/storage/nas", shares));
+  EXPECT_TRUE(sdOnShare("/storage/My Music/ROMs", shares));
+  EXPECT_FALSE(sdOnShare("/storage/nas2/ROMs", shares));   // another volume whose name starts the same
+  EXPECT_FALSE(sdOnShare("/storage/emulated/0/nas", shares));
+  EXPECT_FALSE(sdOnShare("/mnt/media_rw/1234-5678/ROMs", shares));
+  EXPECT_TRUE(sdOnShare("/mnt/shares/gone/ROMs", {}));   // not mounted: still a share's path
+}
+
+TEST(ShareFolder, HasOneSpellingWithoutALook) {
+  const std::vector<std::string> shares = {"nas"};
+  EXPECT_EQ("/mnt/shares/nas/media", sdLexical("/storage/nas/media/", shares));
+  EXPECT_EQ("/mnt/shares/nas/media", sdLexical("/mnt/shares/nas/media", shares));
+  EXPECT_EQ("/mnt/shares/nas", sdLexical("/storage/nas", shares));
+  EXPECT_EQ("/mnt/media_rw/nas2/media", sdLexical("/storage/nas2/media", shares));
+  EXPECT_EQ("/data/media/0/ES-DE", sdLexical("/storage/emulated/0/ES-DE", shares));
 }

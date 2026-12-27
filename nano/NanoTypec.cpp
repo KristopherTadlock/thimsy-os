@@ -29,9 +29,10 @@
 // current drops out and comes back, each time a new plug-in.
 //
 // A dock is left alone: what powers the Cube and negotiated, or made the Cube the USB host, has
-// settled the roles its hub and DisplayPort need. Only the port's port_type (and, for the swap below,
-// its power_role) is ever written, never the USB controller's own mode in debugfs: reading or writing
-// that file while the controller is suspended panics the kernel.
+// settled the roles its hub and DisplayPort need. A data role that cannot be read may be a dock's, so
+// nothing is tried until it reads: a try cuts what is on the dock, a drive being written too. Only the
+// port's port_type (and, for the swap below, its power_role) is ever written, never the USB controller's
+// own mode in debugfs: reading or writing that file while the controller is suspended panics the kernel.
 //
 // Android's USB HAL also writes dual role to a port with no partner, on every Type-C uevent; it runs
 // as system and port_type is root's, so today it cannot (its "Cannot open file to switch back to
@@ -160,10 +161,13 @@ Step step(const View& v, const std::string& state, int64_t nowMs, int64_t unplug
         // Unplugged after the try has settled (not the try's own detach and re-attach): the next
         // plug-in is tried.
         const int64_t t = since(state, 6);
+        if (t < 0 || nowMs < t) {   // before any sum with it: a garbled time can be as large as int64_t goes
+            s.state.clear();
+            return s;
+        }
         const int64_t settled = t + kSettleMs;
         const int64_t from = unpluggedSinceMs > settled ? unpluggedSinceMs : settled;
         if (!v.plugged && unpluggedSinceMs > 0 && nowMs - from >= kUnplugMs) s.state.clear();
-        if (t < 0 || nowMs < t) s.state.clear();
         return s;
     }
     if (!state.empty()) s.state.clear();   // garbled: start over
@@ -185,7 +189,7 @@ Step step(const View& v, const std::string& state, int64_t nowMs, int64_t unplug
         return s;
     }
     if (v.dpCapable && !v.hold && !v.batteryLow && !v.asleep && v.partner && v.partnerForMs >= kHostWaitMs &&
-        v.powerRole == "sink" && v.pd == "no" && v.portType == "dual") {
+        v.powerRole == "sink" && v.dataRole == "device" && v.pd == "no" && v.portType == "dual") {
         s.state = "flip:" + std::to_string(nowMs);
         s.write = "source";
         s.log = "taking power from a partner that did not negotiate; offering power instead";

@@ -14,7 +14,11 @@ usage: wii_layouts.py --write [NANO_DIR]   writes mods/dolphin-wii/profiles/*.in
                                            the pad's Android name (default "Thimsy Player 1", player 1's slot
                                            device; players 2-4 are always "Thimsy Player N").
                                            --wiimote: a copy of the device's WiimoteNew.ini, written
-                                           back with Wii Remote 1 filled as Nano's step fills it
+                                           back with Wii Remote 1 filled as Nano's step fills it; one
+                                           that binds something is refused before anything is written.
+                                           Android only (no Linux image has Dolphin). Copying the files
+                                           over replaces those of the same name, the player's too:
+                                           Nano's own step, which looks first, is the usual way
 
 The profiles are Dolphin Wii Remote profiles ([Profile], keys as WiimoteNew.ini spells them). The
 three bases are written out whole; each game variant is a base with lines changed, removed and
@@ -34,13 +38,14 @@ Mario Galaxy's Co-Star: that profile's name; each of them takes its " P2" to " P
 Wii control does in the game for Nano's Button Map: control a key or group the game's profile binds
 (as the .ini spells it: "Buttons/A", "Shake", "Nunchuk/Stick", "Swing/Forward"), action 1-3 English
 words of at most 24 characters, basis "reason", "known" or "estimate" (Nano leaves estimates out
-until they are checked on the Cube). --check also lints them (action_problems). Apache 2.0, as the
-repository.
+until they are checked on the Cube). --check also lints them (action_problems) and the profiles
+(profile_problems). Apache 2.0, as the repository.
 """
 
 import hashlib
 import json
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -157,6 +162,8 @@ def variant(base, remove=(), change=(), add=()):
     """base with the keys in remove dropped, those in change given a new value in place, and add's
     lines after the rest (before Rumble/Motor, which stays last)."""
     change = dict(change)
+    unknown = set(remove) - {k for k, _ in base}   # a misspelled one would stay bound, unseen
+    assert not unknown, "removed keys the base lacks: %s" % sorted(unknown)
     out = [(k, change.pop(k, v)) for k, v in base if k not in remove]
     assert not change, "changed keys the base lacks: %s" % sorted(change)
     rumble = [kv for kv in out if kv[0] == "Rumble/Motor"]
@@ -213,12 +220,15 @@ PROFILES = {
         ("Tilt/Left", "`Axis 11-` & toggle(`Button B`) & !`Button R1`"),
         ("Tilt/Right", "`Axis 11+` & toggle(`Button B`) & !`Button R1`")]),
         "Skyward Sword (experimental): right stick swings, R1 aims, right face button tilts"),
+    # The D-pad's Down is the game's missile (held: the seeker's targets), so it gets the right face
+    # button and the jump stays on R1; the game leaves the other three directions alone (NOT_BOUND).
     "Thimsy Metroid Prime 3": ("metroid_prime_3", variant(NUNCHUK, remove=DPAD + NSHAKE, change=[
         ("Buttons/A", "`Button A` | `Axis 18+`"),
-        ("Buttons/B", "`Button B` | `Button R1`"),
+        ("Buttons/B", "`Button R1`"),
         ("IR/Relative Input", "False"),
         ("IR/Auto-Hide", "False"),
         ("IR/Dead Zone", "10")] + three(SHAKE, "`Button R3`"), add=[
+        ("D-Pad/Down", "`Button B`"),
         ("Swing/Forward", "`Axis 16-` & !`Axis 17+`"),
         ("Swing/Backward", "`Axis 16+`"),
         ("Tilt/Left", "`Axis 15-`"),
@@ -226,7 +236,7 @@ PROFILES = {
         ("Tilt/Angle", "90"),
         ("Nunchuk/Swing/Forward", "`Axis 16-` & `Axis 17+`"),
         ("Nunchuk/Swing/Backward", "`Button L3`")]),
-        "Metroid Prime 3: the right stick aims and springs back, gestures on the D-pad"),
+        "Metroid Prime 3: the right stick aims and springs back, missiles on the right face button, gestures on the D-pad"),
     "Thimsy Metroid Other M": ("metroid_other_m", variant(SIDEWAYS, remove=SHAKE, change=[
         ("Buttons/1", "`Button A` | `Button X`"),
         ("Buttons/2", "`Button B`"),
@@ -239,6 +249,13 @@ PROFILES = {
         ("Hotkeys/Upright Hold", "`Button Y`"),
         ("IR/Hide", "!`Axis 17+`")]),
         "Metroid: Other M: hold L2 for first person"),
+    # Sideways, but the game also has the remote pointed at the screen (Tippi, needed to go on), which
+    # a remote held sideways never is: R2 held points it, and the pointer is hidden otherwise, as the
+    # game stops for Tippi for as long as it sees one.
+    "Thimsy Super Paper Mario": ("super_paper_mario", variant(SIDEWAYS, change=three(SHAKE, "`Button R1`"), add=[
+        ("Hotkeys/Sideways Hold", "`Axis 18+`"),
+        ("IR/Hide", "!`Axis 18+`")]),
+        "Super Paper Mario: sideways, hold R2 to point with the right stick"),
     "Thimsy Gestures": ("gestures", variant(NUNCHUK, remove=["IR/Recenter"], change=[
         ("Buttons/B", "`Axis 18+`"),
         ("IR/Up", "`Axis 14-` & `Button L1`"),
@@ -358,8 +375,9 @@ PROFILES["Thimsy ProStreet"] = ("prostreet", variant(RACER, change=[
     ("Swing/Up", "`Axis 14-` & " + DRAG),
     ("Swing/Down", "`Axis 14+` & " + DRAG)]),
     "Need for Speed ProStreet: as Thimsy Racer; L3 for drag races: gas on R2, the right stick shifts")
-PROFILES["Thimsy Prime Trilogy"] = ("prime_trilogy", variant(PROFILES["Thimsy Metroid Prime 3"][1], change=[
-    ("Buttons/B", "`Button B`")], add=[("D-Pad/Down", "`Button R1`")]),
+# The jump and the missile the other way round than in Thimsy Metroid Prime 3.
+PROFILES["Thimsy Prime Trilogy"] = ("prime_trilogy", variant(PROFILES["Thimsy Metroid Prime 3"][1], remove=["D-Pad/Down"],
+    change=[("Buttons/B", "`Button B`")], add=[("D-Pad/Down", "`Button R1`")]),
     "Metroid Prime Trilogy: as Metroid Prime 3, missiles on R1")
 
 
@@ -498,10 +516,72 @@ def action_problems(games):
             seen.add(c)
             if c not in keys and not any(k.startswith(c + "/") for k in keys):
                 problems.append(where + ": not bound by " + prof)
+            # A remote held sideways points away from the screen: a game that is pointed at needs a hold.
+            if c == "IR" and ("Options/Sideways Wiimote", "True") in PROFILES[prof][1] and "Hotkeys/Sideways Hold" not in keys:
+                problems.append(where + ": never on the screen, %s holds the remote sideways" % prof)
             if not text or len(text) > 24 or len(text.split()) > 3 or text != " ".join(text.split()):
                 problems.append(where + ": action must be 1-3 words, at most 24 characters")
             if basis not in BASES:
                 problems.append(where + ": basis must be one of " + ", ".join(BASES))
+    return problems
+
+
+# The buttons and directions of each controller. A profile binds all of its controller's, or a game
+# asks for one the player does not have. NOT_BOUND: those a game does not use.
+WIIMOTE_CONTROLS = ["Buttons/" + b for b in ("A", "B", "1", "2", "-", "+", "Home")] + DPAD
+CONTROLS = {
+    "None": WIIMOTE_CONTROLS,
+    "Nunchuk": WIIMOTE_CONTROLS + ["Nunchuk/Buttons/C", "Nunchuk/Buttons/Z"]
+               + ["Nunchuk/Stick/" + d for d in ("Up", "Down", "Left", "Right")],
+    "Classic": ["Classic/Buttons/" + b for b in ("A", "B", "X", "Y", "ZL", "ZR", "-", "+", "Home")]
+               + ["Classic/Triggers/" + t for t in ("L", "R")]
+               + ["Classic/%s/%s" % (g, d) for g in ("Left Stick", "Right Stick", "D-Pad")
+                  for d in ("Up", "Down", "Left", "Right")],
+}
+NOT_BOUND = {n: ("D-Pad/Up", "D-Pad/Left", "D-Pad/Right") for n in ("Thimsy Metroid Prime 3", "Thimsy Prime Trilogy")}
+SWITCHES = ("Options/Sideways Wiimote", "IR/Relative Input", "IR/Auto-Hide")   # True or False
+TURNABLE = "Options/Sideways Wiimote"   # or a button that turns the remote (Thimsy Party's L3)
+NUMBERS = ("IR/Dead Zone", "Tilt/Angle")
+# The way each direction points on the pad: the stick and hat axes across (0, 11, 15) and along (1,
+# 14, 16), minus being left and up. The triggers (17, 18) point nowhere.
+ACROSS, ALONG = ("0", "11", "15"), ("1", "14", "16")
+DIRECTIONS = {"Up": (ALONG, "-"), "Down": (ALONG, "+"), "Forward": (ALONG, "-"), "Backward": (ALONG, "+"),
+              "Left": (ACROSS, "-"), "Right": (ACROSS, "+")}
+
+
+def profile_problems(profiles):
+    """What a player would find dead or the wrong way round in the profiles ({name: lines}): a value
+    of the wrong kind (Dolphin reads "Buttons/A = True" as no button), binds on an extension that is
+    not plugged in, a control of the controller with no bind, a direction on the wrong axis."""
+    problems = []
+    for name, lines in profiles.items():
+        keys = dict(lines)
+        ext = keys.get("Extension")
+        if ext not in CONTROLS:
+            problems.append("%s: Extension = %s" % (name, ext))
+            continue
+        for k in CONTROLS[ext]:
+            if not keys.get(k) and k not in NOT_BOUND.get(name, ()):
+                problems.append("%s: %s is not bound" % (name, k))
+        for k, v in lines:
+            where = "%s: %s = %s" % (name, k, v)
+            if k in ("Device", "Extension", "Rumble/Motor"):
+                continue
+            if k in SWITCHES or k in NUMBERS:
+                if k == TURNABLE and "`" in v:
+                    continue
+                if not (v in ("True", "False") if k in SWITCHES else re.fullmatch(r"\d+", v)):
+                    problems.append(where + ": not a value of this setting")
+                continue
+            # +1 hides the pointer for good (Thimsy Classic No Pointer).
+            if "`" not in v and v not in ("Select", "Start") and (k, v) != ("IR/Hide", "+1"):
+                problems.append(where + ": names no button")
+            if k.split("/")[0] in ("Nunchuk", "Classic") and k.split("/")[0] != ext:
+                problems.append(where + ": the extension is " + ext)
+            axes, sign = DIRECTIONS.get(k.split("/")[-1], (None, None))
+            for axis, s in re.findall(r"`Axis (\d+)([-+])`", v) if axes else ():
+                if axis not in ("17", "18") and (axis not in axes or s != sign):
+                    problems.append(where + ": points another way")
     return problems
 
 
@@ -539,26 +619,32 @@ def fill_wiimote1(text, pad="Thimsy Player 1"):
     """WiimoteNew.ini with Wii Remote 1 given the Thimsy Nunchuk layout, as NanoDolphinWii.cpp
     fillWiimote1 does: only when it binds nothing; the pad's name and rumble lines kept, the
     extension made the Nunchuk in its place, the orientation options dropped; the motion-sensor
-    lines dropped where they are Dolphin's default text. None when it binds something."""
+    lines dropped where they are Dolphin's default text. None when it binds something, or when a file
+    edited by hand has the section twice. A byte order mark and letter case are read past, as Dolphin
+    and Nano do: a bind behind them is the player's too."""
+    text = text.removeprefix("\ufeff")
     eol = "\r\n" if "\r\n" in text.split("\n", 1)[0] + "\n" else "\n"
     lines = [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
     if lines and lines[-1] == "":
         lines.pop()
-    head = next((i for i, l in enumerate(lines) if l.strip() == "[Wiimote1]"), None)
-    if head is None:
+    heads = [i for i, l in enumerate(lines) if re.match(r"\s*\[wiimote1\]", l, re.I)]
+    if len(heads) > 1:
+        return None
+    if not heads:
         lines.append("[Wiimote1]")
-        head = len(lines) - 1
+    head = heads[0] if heads else len(lines) - 1
     end = next((i for i in range(head + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
     kept, has = [], set()
     for l in lines[head + 1:end]:
         k, eq, v = l.partition("=")
         k, v = k.strip(), v.strip()
         if eq and k and not k.startswith(("#", ";")):
-            if k.startswith(BIND_PREFIXES) and v:
+            bind = k.lower().startswith(tuple(p.lower() for p in BIND_PREFIXES))
+            if bind and v:
                 return None
             if k in IMU_DEFAULT and v == "`Android/0/Device Sensors:%s`" % IMU_DEFAULT[k]:
                 continue
-            if k.startswith(BIND_PREFIXES) and not v:
+            if bind:
                 continue
             if k in ("Options/Sideways Wiimote", "Options/Upright Wiimote"):
                 continue
@@ -583,6 +669,11 @@ def apply_files(out_dir, card, pad="Thimsy Player 1", wiimote=None):
     games = load_games()
     base = "/storage/%s/emulator_config/dolphin" % card
     lines = []
+    if wiimote:   # first: a refusal leaves out_dir as it was
+        with open(wiimote, encoding="utf-8", newline="") as f:
+            filled = fill_wiimote1(f.read(), pad)
+        if filled is None:
+            sys.exit("%s: Wii Remote 1 binds something already, or is there twice; nothing written" % wiimote)
     os.makedirs(os.path.join(out_dir, "Profiles", "Wiimote"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "GameSettings"), exist_ok=True)
     for name in PROFILES:
@@ -601,10 +692,6 @@ def apply_files(out_dir, card, pad="Thimsy Player 1", wiimote=None):
             f.write(game_text(g))
         lines.append("%s\t%s/GameSettings/%s.ini" % (local.replace(os.sep, "/"), base, g["id3"]))
     if wiimote:
-        with open(wiimote, encoding="utf-8", newline="") as f:
-            filled = fill_wiimote1(f.read(), pad)
-        if filled is None:
-            sys.exit("%s: Wii Remote 1 binds something already; left as it is" % wiimote)
         with open(os.path.join(out_dir, "WiimoteNew.ini"), "w", encoding="utf-8", newline="") as f:
             f.write(filled)
         lines.append("WiimoteNew.ini\t%s/Config/WiimoteNew.ini" % base)
@@ -626,9 +713,9 @@ def main(argv):
     want = wanted(argv[2] if len(argv) == 3 else None)
     stale = check(want)
     if argv[1] == "--check":
-        problems = action_problems(load_games())
+        problems = profile_problems({n: p[1] for n, p in PROFILES.items()}) + action_problems(load_games())
         if problems:
-            print("wii_layouts: actions: " + "; ".join(problems))
+            print("wii_layouts: " + "; ".join(problems))
             return 1
         if stale:
             print("wii_layouts: out of date: " + ", ".join(stale))

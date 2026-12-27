@@ -50,7 +50,7 @@ TEST(SleepPlan, EverythingInOrder) {
         "hook sleep-post",
         "backlight restore",
         "signal group 1234 CONT",
-        "script D30net start",
+        "script D30net follow",
         "set sys.thimsy.power.state=awake",
     };
     EXPECT_EQ(lines(p.wake), wake);

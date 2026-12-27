@@ -16,11 +16,12 @@
 
 // The Linux platform's nanoplat::Power (docs/linux/IMPLEMENTATION.md B.6, G7-power):
 //
-// - readBattery: /sys/class/power_supply. The first supply (by name) of type "Battery" that is
-//   present and gives a charge: `capacity`, else charge_now/charge_full, else energy_now/energy_full,
-//   clamped to 0-100. Charging when its `status` is "Charging" or "Full"; with no status, when a
-//   supply of another type (Mains, USB, ...) is online. Nothing found: the values stay as they were,
-//   as the firmware's do when no health source answers.
+// - readBattery: /sys/class/power_supply. The first supply (by name) of type "Battery" that is not
+//   a controller's own (scope "Device"), is present and gives a charge: `capacity`, else
+//   charge_now/charge_full, else energy_now/energy_full, clamped to 0-100. Charging when its
+//   `status` is "Charging" or "Full"; with no status, or at 100 % whatever the status, when a supply
+//   of another type (Mains, USB, ...) is online. Nothing found: the values stay as they were, as the
+//   firmware's do when no health source answers.
 // - setBrightnessViaHal: false. Linux has no lights HAL; NanoBacklight.h, which Nano calls first,
 //   already drove every /sys/class/backlight node.
 // - mirrorBrightness: nothing. The level's record is persist.gammaos.nano.brightness, which
@@ -36,8 +37,11 @@
 //   supplies by type, not the firmware's fixed usb, ac and battery nodes. A supply of type "Mains"
 //   that is online is a wall charger. One of type "USB" (or an old kernel's "USB_*" types) that is
 //   online is a computer's port when its usb_type picks SDP, CDP or ACA, or picks nothing (a cable
-//   that may be a computer: a charger such as RK817's that types no cable reads so), and a wall
-//   charger when it picks DCP, a Type-C or PD charger, or Apple's.
+//   that may be a computer), and a wall charger when it picks DCP, a Type-C or PD charger, or
+//   Apple's. RK817's driver (the RK3566 handhelds) cannot tell and always picks DCP, so a computer's
+//   port reads as a wall charger there. Nothing on Linux acts on it: the session looks for
+//   the computer at the USB controller or extcon, and Nano's USB-C watch needs a Type-C port, which
+//   those kernels have none of.
 //   The capacity is readBattery's. Outside power: the battery's status is "Charging", "Full" or "Not
 //   charging", or any supply that is not a battery is online.
 // - setScreenHold, setOwnTimeout: nothing (W37-screen). They tell Android's PowerManagerService

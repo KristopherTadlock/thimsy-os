@@ -14,10 +14,12 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 LINUX = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(LINUX / "tools"))
@@ -26,6 +28,7 @@ sys.path.insert(0, str(LINUX / "tools" / "thimsy-import"))
 import defconfig  # noqa: E402
 import fw_install  # noqa: E402
 import lint_packages as lp  # noqa: E402
+import tree_changes  # noqa: E402
 from thimsy_import import fwinstall  # noqa: E402
 
 GEN = LINUX / "generated" / "rk3566"
@@ -143,6 +146,27 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertEqual((s.dest / "rtw88" / "rtw8821c_fw.bin").read_bytes(), b"new")
             self.assertTrue((s.dest / "rtl_bt" / "rtl8821cs_config.bin").is_symlink())
+
+    def test_installs_the_rk3566_document(self):
+        # The committed list, each source file holding its own path: every listed file is there,
+        # with the bytes of the source the document gives it (a link's, those of its target).
+        doc = json.loads((GEN / "firmware.json").read_text(encoding="utf-8"))
+        names = {d["path"]: d["name"] for d in doc["downloads"] if d["kind"] != "linux-firmware"}
+        entries = [e for e in doc["entries"] if e["source"]["kind"] != "upstream"]
+        with Scratch() as s:
+            for e in entries:
+                src = e["source"]
+                f = s.tree / src["path"] if src["kind"] == "linux-firmware" else s.dl / names[src["path"]]
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(src["path"].encode("utf-8"))
+            source = {e["path"]: e["source"]["path"] for e in entries}
+            want = {e["path"]: source.get(e.get("link_to"), source[e["path"]]) for e in entries}
+            code, err = s.run(doc, doc["linux_firmware"]["tag"])
+            self.assertEqual(code, 0, err)
+            got = {p.relative_to(s.dest).as_posix(): p.read_bytes().decode("utf-8")
+                   for p in s.dest.rglob("*") if p.is_file()}
+            self.assertEqual({p: (got.get(p), want.get(p)) for p in sorted(set(got) | set(want))
+                              if got.get(p) != want.get(p)}, {}, "path: (installed, listed)")
 
 
 class RefusalTest(unittest.TestCase):
@@ -301,6 +325,27 @@ class CommittedTest(unittest.TestCase):
             m = re.match(r"^([A-Za-z0-9_]+)\s*=", line)
             if m:
                 self.assertTrue(m.group(1).startswith("THIMSY_FIRMWARE_"), line)
+
+    def test_a_change_of_the_list_or_the_install_builds_it_again(self):
+        # Buildroot keeps an installed package while its version stays (ROCKNIX's tag and commit):
+        # build.sh cleans those whose inputs tree_changes.py finds changed. Its inputs are the
+        # list and every file of ours the install runs.
+        modules = [m for t in (fw_install, fwinstall) for m in [t] + list(vars(t).values()) if isinstance(m, ModuleType)]
+        files = {Path(m.__file__).resolve() for m in modules if getattr(m, "__file__", None)}
+        inputs = {f.relative_to(LINUX) for f in files if LINUX in f.parents}
+        self.assertIn(Path("tools/thimsy-import/thimsy_import/fwinstall.py"), inputs)
+        inputs |= {Path("generated/rk3566/firmware.json"), Path("generated/rk3566/firmware.mk")}
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in inputs | {Path("package/thimsy-firmware/thimsy-firmware.mk")}:
+                (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(str(LINUX / rel), str(Path(tmp) / rel))
+            for rel in sorted(inputs):
+                with self.subTest(path=rel.as_posix()):
+                    old = tree_changes.state(Path(tmp), {}, None)
+                    with open(str(Path(tmp) / rel), "ab") as f:
+                        f.write(b"\n")
+                    self.assertEqual(tree_changes.changed(old, tree_changes.state(Path(tmp), {}, None)),
+                                     ["thimsy-firmware"])
 
     def test_the_kernel_waits_for_the_firmware(self):
         # linux.mk takes the extension files of BR2_EXTERNAL trees before its own evaluation, so

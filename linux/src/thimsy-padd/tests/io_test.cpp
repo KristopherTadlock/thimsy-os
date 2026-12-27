@@ -3,14 +3,15 @@
 //
 // The I/O layer as far as it runs without a device: sysfs listing, event reading from a socket,
 // the uinput setup sequence and force-feedback handshake through a recording ioctl, the control
-// key through a real config store, and the tap socket. Grabbing, hiding and real uinput need root
-// on a device (Phase 0 (c)).
+// key through a real config store, and the tap socket. Grabbing, hiding, letting go of held keys and
+// real uinput need a kernel's own devices and root: daemon_e2e.py runs the daemon on those, in CI.
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/uinput.h>
 #include <poll.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -188,7 +189,21 @@ TEST(Io, ReadEventsFromAStream) {
     EXPECT_TRUE(out.empty());
     close(sv[1]);
     EXPECT_EQ(s->readEvents(2, &out), EvdevSource::Read::Gone);
-    EXPECT_TRUE(s->hide());  // adopted: nothing to unlink
+}
+
+TEST(Io, HidingTakesTheNodeAwayWheneverItIsThere) {
+    std::string d = scratch();
+    ASSERT_FALSE(d.empty());
+    const std::string node = d + "/event7";
+    int sv[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv), 0);
+    std::unique_ptr<EvdevSource> s = EvdevSource::adopt(sv[0], node, NodeInfo{}, SourceCaps{});
+    EXPECT_TRUE(s->hide());  // opened through a node of padd's own: not there yet
+    writeFile(node, "made by the kernel a moment later");
+    EXPECT_TRUE(s->hide());
+    EXPECT_NE(access(node.c_str(), F_OK), 0);
+    close(sv[1]);
+    removeTree(d);
 }
 
 namespace {
@@ -502,7 +517,7 @@ TEST(Io, TheUsbInterfaceOfANode) {
     EXPECT_EQ(usbInterfaceOf(d, "event9"), -1);
 }
 
-TEST(Io, ControlFollowsSwapAndTheStage) {
+TEST(Io, ControlWakesForTheSettingsItFollows) {
     std::string d = scratch();
     thimsy::ConfigStore::Roots roots;
     roots.persistFile = d + "/persist.props";
@@ -510,8 +525,6 @@ TEST(Io, ControlFollowsSwapAndTheStage) {
     std::string err;
     std::unique_ptr<Control> c = Control::create(roots, nullptr, &err);
     ASSERT_NE(c, nullptr) << err;
-    EXPECT_FALSE(c->swap());
-    EXPECT_FALSE(c->gameRunning());
     std::unique_ptr<thimsy::ConfigStore> other = thimsy::ConfigStore::open(roots, &err);
     ASSERT_NE(other, nullptr) << err;
     pollfd p = {c->fd(), POLLIN, 0};
@@ -521,8 +534,8 @@ TEST(Io, ControlFollowsSwapAndTheStage) {
         ASSERT_EQ(poll(&p, 1, 5000), 1);  // each wakes the loop
         c->drain();
     }
-    EXPECT_TRUE(c->swap());
-    EXPECT_TRUE(c->gameRunning());
+    EXPECT_EQ(c->get(kSwapKey), "1");
+    EXPECT_EQ(c->get("sys.thimsy.stage.pid"), "1234");
     EXPECT_EQ(c->get("persist.gammaos.hotkeys.save"), "1234");
     EXPECT_TRUE(c->set("sys.thimsy.padd.player.2", "event9 045e:028e pad"));
     EXPECT_EQ(other->get("sys.thimsy.padd.player.2"), "event9 045e:028e pad");
@@ -542,7 +555,7 @@ TEST(Io, ControlSeesAnotherWritersIntercept) {
     std::string err;
     std::unique_ptr<Control> c = Control::create(roots, nullptr, &err);
     ASSERT_NE(c, nullptr) << err;
-    EXPECT_FALSE(c->intercept());
+    EXPECT_EQ(c->get(kInterceptKey), "");
     c->setReady(true);
     std::unique_ptr<thimsy::ConfigStore> other = thimsy::ConfigStore::open(roots, &err);
     ASSERT_NE(other, nullptr) << err;
@@ -551,12 +564,12 @@ TEST(Io, ControlSeesAnotherWritersIntercept) {
     pollfd p = {c->fd(), POLLIN, 0};
     ASSERT_EQ(poll(&p, 1, 5000), 1);  // the watcher thread woke the loop
     c->drain();
-    EXPECT_TRUE(c->intercept());
+    EXPECT_EQ(c->get(kInterceptKey), "1");
     EXPECT_EQ(poll(&p, 1, 0), 0);  // drained
     ASSERT_TRUE(other->set(kInterceptKey, "0"));
     ASSERT_EQ(poll(&p, 1, 5000), 1);
     c->drain();
-    EXPECT_FALSE(c->intercept());
+    EXPECT_EQ(c->get(kInterceptKey), "0");
     c->setReady(false);
     EXPECT_EQ(other->get(kReadyKey), "");
     c.reset();
@@ -709,6 +722,181 @@ TEST(Io, TapTellsOfAClientASendFoundGone) {
     EXPECT_EQ(t->clients(), 0u);
     EXPECT_EQ(t->takeGone(), added);  // once, for its lease
     EXPECT_TRUE(t->takeGone().empty());
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, ASlowTapClientMissesPacketsAndKeepsItsConnection) {
+    // The parked overlay reads seldom while another menu has the pad. Taken for gone, it would lose its
+    // lease and its summons; and neither it nor a client that went may cost the others a packet.
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int slow = connectSeqpacket(path), went = connectSeqpacket(path), menu = connectSeqpacket(path);
+    ASSERT_GE(slow, 0);
+    ASSERT_GE(went, 0);
+    ASSERT_GE(menu, 0);
+    const std::vector<int> added = t->acceptClients();
+    ASSERT_EQ(added.size(), 3u);
+    close(went);
+    const int sent = 4000;  // far more than a socket holds
+    int got = 0;
+    TapRecord r[8];
+    for (int i = 0; i < sent; ++i) {
+        t->send({{Dev::Tap, EV_ABS, ABS_X, i}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}});
+        if (recv(menu, r, sizeof r, MSG_DONTWAIT) == 24 && r[1].value == i) ++got;
+    }
+    EXPECT_EQ(got, sent);
+    EXPECT_EQ(t->takeGone(), std::vector<int>{added[1]});
+    EXPECT_EQ(t->clients(), 2u);
+    int kept = 0;
+    while (recv(slow, r, sizeof r, MSG_DONTWAIT) == 24) ++kept;
+    EXPECT_GT(kept, 0);
+    EXPECT_LT(kept, sent);  // its socket was full
+    t->sendSummon(1, 1, 7);
+    EXPECT_EQ(recv(slow, r, sizeof r, MSG_DONTWAIT), 24);  // read again, it is served again:
+    EXPECT_EQ(r[1].type, EV_SYN);                          // first that it missed packets,
+    EXPECT_EQ(r[1].code, SYN_DROPPED);
+    EXPECT_EQ(recv(slow, r, sizeof r, MSG_DONTWAIT), 24);  // then the summon
+    EXPECT_EQ(r[1].type, kTapSummonRecord);
+    EXPECT_EQ(recv(menu, r, sizeof r, MSG_DONTWAIT), 24);  // the one that missed nothing is told nothing
+    EXPECT_EQ(r[1].type, kTapSummonRecord);
+    close(slow);
+    close(menu);
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, ATapClientThatMissedTheLastReleaseIsToldOnceThereIsRoom) {
+    // The menu stands still for a moment while a stick moves, and what its connection cannot hold is
+    // lost. With the stick's return to rest among that, and nothing after it, the menu went on scrolling.
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int c = connectSeqpacket(path);
+    ASSERT_GE(c, 0);
+    const std::vector<int> added = t->acceptClients();
+    ASSERT_EQ(added.size(), 1u);
+    EXPECT_TRUE(t->tellMissed(added[0]));  // missed nothing
+    TapRecord r[8];
+    EXPECT_LT(recv(c, r, sizeof r, MSG_DONTWAIT), 0);  // and hears nothing
+    for (int i = 1; i <= 4000; ++i) t->send({{Dev::Tap, EV_ABS, ABS_Y, i}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}});
+    t->send({{Dev::Tap, EV_ABS, ABS_Y, 0}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}});
+    EXPECT_EQ(t->takeBehind(), added);  // the daemon waits for room, once
+    EXPECT_TRUE(t->takeBehind().empty());
+    EXPECT_FALSE(t->tellMissed(added[0]));  // none yet
+    int32_t last = -1;
+    while (recv(c, r, sizeof r, MSG_DONTWAIT) == 24) last = r[1].value;
+    EXPECT_GT(last, 0);  // the stick's return is not among what came
+    EXPECT_TRUE(t->tellMissed(added[0]));
+    ASSERT_EQ(recv(c, r, sizeof r, MSG_DONTWAIT), 24);
+    EXPECT_EQ(r[0].type, kTapPadRecord);
+    EXPECT_EQ(r[0].code, kTapKeyboardPlayer);
+    EXPECT_EQ(r[1].type, EV_SYN);
+    EXPECT_EQ(r[1].code, SYN_DROPPED);
+    EXPECT_EQ(r[2].type, EV_SYN);
+    EXPECT_EQ(r[2].code, SYN_REPORT);
+    EXPECT_TRUE(t->tellMissed(added[0]));  // told once
+    EXPECT_LT(recv(c, r, sizeof r, MSG_DONTWAIT), 0);
+    close(c);
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, TheTapServesOnlySoManyClients) {
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    std::vector<int> mine, theirs;
+    for (size_t i = 0; i < TapServer::kMaxClients; ++i) {
+        mine.push_back(connectSeqpacket(path));
+        ASSERT_GE(mine.back(), 0);
+        std::vector<int> added = t->acceptClients();  // one by one: the backlog is short
+        ASSERT_EQ(added.size(), 1u);
+        theirs.push_back(added[0]);
+    }
+    // One more is closed as it comes, and those served stay.
+    int more = connectSeqpacket(path);
+    ASSERT_GE(more, 0);
+    EXPECT_TRUE(t->acceptClients().empty());
+    EXPECT_EQ(t->clients(), TapServer::kMaxClients);
+    char c;
+    EXPECT_EQ(recv(more, &c, 1, MSG_DONTWAIT), 0);
+    close(more);
+    // A place given back is taken again.
+    t->dropClient(theirs[0]);
+    more = connectSeqpacket(path);
+    ASSERT_GE(more, 0);
+    EXPECT_EQ(t->acceptClients().size(), 1u);
+    close(more);
+    for (int fd : mine) close(fd);
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, TheTapTurnsAClientAwayWithNoDescriptorLeft) {
+    // The listening socket must not stay readable: the loop would spin on it.
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int c = connectSeqpacket(path);
+    ASSERT_GE(c, 0);
+    struct rlimit was;
+    ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &was), 0);
+    struct rlimit few = was;
+    few.rlim_cur = 64;
+    ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &few), 0);
+    std::vector<int> fill;
+    for (int fd = dup(c); fd >= 0; fd = dup(c)) fill.push_back(fd);
+    const size_t accepted = t->acceptClients().size();
+    struct pollfd p;
+    p.fd = t->listenFd();
+    p.events = POLLIN;
+    p.revents = 0;
+    const int readable = poll(&p, 1, 0);
+    for (int fd : fill) close(fd);
+    ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &was), 0);
+    EXPECT_EQ(accepted, 0u);
+    EXPECT_EQ(readable, 0);
+    char b;
+    EXPECT_EQ(recv(c, &b, 1, MSG_DONTWAIT), 0);  // turned away, not left waiting
+    close(c);
+    // Descriptors again: the next client is served.
+    c = connectSeqpacket(path);
+    ASSERT_GE(c, 0);
+    EXPECT_EQ(t->acceptClients().size(), 1u);
+    close(c);
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, TheTapReadsAFloodInParts) {
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int c = connectSeqpacket(path);
+    ASSERT_GE(c, 0);
+    std::vector<int> added = t->acceptClients();
+    ASSERT_EQ(added.size(), 1u);
+    const size_t part = static_cast<size_t>(TapServer::kPerCall);
+    for (size_t i = 0; i < part + 6; ++i) ASSERT_EQ(send(c, "x", 1, MSG_DONTWAIT), 1);
+    std::vector<std::string> got;
+    EXPECT_TRUE(t->readRequests(added[0], &got));
+    EXPECT_EQ(got.size(), part);
+    got.clear();
+    EXPECT_TRUE(t->readRequests(added[0], &got));
+    EXPECT_EQ(got.size(), 6u);
+    close(c);
     t.reset();
     removeTree(d);
 }

@@ -18,7 +18,7 @@ public class Launch extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         File game = gameFile();
-        String pkg = game == null ? null : Games.packageOf(game);
+        String pkg = game == null ? null : GameFiles.packageOf(game);
         if (pkg != null && !pkg.isEmpty()) {
             Games.launch(this, pkg);
         } else {

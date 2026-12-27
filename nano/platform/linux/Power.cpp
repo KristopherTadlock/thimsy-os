@@ -138,14 +138,14 @@ class LinuxPower : public nanoplat::Power {
 
     // No lights HAL. The level is published for the display's DC Dimming Emulation (DISPLAY-2,
     // S-25h; display::kBacklightKey): "<level>/<max>", max being the range NanoMenu scales the level
-    // to (backlightRangeMax). Written only when it changes, so a held key costs one write per step.
+    // to (backlightRangeMax). Written each time, the same level included: NanoBacklight.h has just set
+    // the backlight to it, and the display must hold it at the floor again (this process's observers hear
+    // of every write).
     bool setBrightnessViaHal(int level) override {
         if (rangeMax_ <= 0) rangeMax_ = backlightRangeMax(options_.root);
         const int lv = level < 0 ? 0 : level;
         const std::string value = std::to_string(lv) + "/" + std::to_string(rangeMax_);
-        char now[PROPERTY_VALUE_MAX] = {};
-        property_get(display::kBacklightKey, now, "");
-        if (value != now) property_set(display::kBacklightKey, value.c_str());
+        property_set(display::kBacklightKey, value.c_str());
         return false;
     }
 
@@ -233,6 +233,11 @@ BatteryReading readBattery(const std::string& root) {
             continue;
         }
         if (r.found) continue;
+        // A controller's or keyboard's own battery says scope Device: not the console's, as the session's
+        // Battery module and thimsy-charge read it. A DualSense's "ps-controller-battery-..." comes by name
+        // before a Snapdragon's "qcom-battmgr-bat".
+        std::string scope;
+        if (readAttr(base + "/scope", &scope) && scope == "Device") continue;
         long long present = 1;
         if (readLong(base + "/present", &present) && present == 0) continue;
         int pct = -1;
@@ -245,6 +250,11 @@ BatteryReading readBattery(const std::string& root) {
         if (hasStatus) r.charging = status == "Charging" || status == "Full";
     }
     if (r.found && !hasStatus) r.charging = externalOnline;
+    // At 100 % on a charger the battery is full, whatever the status says: RK817's driver (the RK3566
+    // handhelds) says "Discharging" whenever the battery's current reads under 0, and once the charge has
+    // ended that current is near 0, either side of it. Under 100 % its word stands: on a weak
+    // charger the battery does go down.
+    if (r.found && externalOnline && r.percent >= 100) r.charging = true;
     return r;
 }
 

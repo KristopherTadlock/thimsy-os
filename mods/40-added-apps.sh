@@ -31,11 +31,7 @@ while IFS= read -r line; do
     exit 1
   fi
   cached="$CACHE/${f[sha256]}"
-  if [[ ! -f "$cached" ]]; then
-    curl -fsSL --retry 3 -o "$cached.partial" "${f[url]}"
-    mv "$cached.partial" "$cached"
-  fi
-  echo "${f[sha256]}  $cached" | sha256sum -c --quiet || { rm -f "$cached"; echo "checksum mismatch: $cached (deleted from the cache)" >&2; exit 1; }
+  fetch_checked "${f[url]}" "${f[sha256]}" "$cached"
 
   install_system_file "$cached" "$ETC/$file"
 

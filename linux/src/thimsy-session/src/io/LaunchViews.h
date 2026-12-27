@@ -44,6 +44,10 @@ class ViewSys {
     // walked like openFolder's. Something else under its name (a link, a file) is removed first. A
     // folder that is there is left as it is.
     virtual int makeFolder(const std::string& path, unsigned uid, unsigned gid, mode_t mode) = 0;
+    // The folder at path (walked like openFolder's) and what is in it become uid:gid's: a link itself,
+    // never what it names; nothing on another file system, and no file that has a second name, which may
+    // be anywhere. The folder comes last, so one that was cut short is still not theirs and is done again.
+    virtual int giveFolder(const std::string& path, unsigned uid, unsigned gid) = 0;
     // A detached copy of the mount at the folder, without the mounts below it.
     virtual int cloneTree(int folderFd, int* treeFd) = 0;
     // The copy's settings, in one call: a private mount, these MS_NOSUID, MS_NODEV, MS_NOEXEC and

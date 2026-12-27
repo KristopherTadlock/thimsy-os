@@ -271,4 +271,21 @@ TEST(PullAudio, StreamsRunSideBySide) {
     EXPECT_TRUE(eventually([&] { return a.writes.load() >= 3 && b.writes.load() >= 3; }));
 }
 
+// A menu sound asked for at the very moment the idle stream stops itself.
+TEST(PullAudio, AStartDuringTheFillThatStopsKeepsTheStreamRunning) {
+    SinkLog log;
+    nanolinux::PullAudio audio = makeTestAudio(&log, 8);
+    std::atomic<int> calls{0};
+    std::atomic<nanoplat::AudioStream*> stream{nullptr};
+    std::unique_ptr<nanoplat::AudioStream> s = audio.open(format(48000, 2), [&](int16_t*, int) {
+        if (calls++ > 0) return nanoplat::Audio::kFillContinue;
+        stream.load()->start();
+        return nanoplat::Audio::kFillStop;
+    }, nullptr);
+    ASSERT_TRUE(s != nullptr);
+    stream = s.get();
+    EXPECT_TRUE(s->start());
+    EXPECT_TRUE(eventually([&] { return calls.load() >= 3; }));
+}
+
 }  // namespace

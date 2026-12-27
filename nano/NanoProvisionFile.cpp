@@ -146,6 +146,9 @@ static bool wantValue(const std::string& mode, const std::string& sep, bool pres
 // new file; otherwise nothing is written if the emulator changed the file since it was read.
 bool copyFolderLabel(int dirFd, int fd);   // below, with the stickClicks helpers
 
+// A full or failing disk, not a file system or a user that has no say over owners and labels.
+static bool diskFailed(int err) { return err == ENOSPC || err == EDQUOT || err == EIO; }
+
 bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh) {
     const bool haveBefore = !fresh && t.haveRead;
     if (!fresh && !haveBefore) return false;
@@ -158,17 +161,29 @@ bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh) {
     if (fd < 0) return false;
     FILE* o = fdopen(fd, "w");
     if (!o) { close(fd); unlinkat(t.dfd, tmp.c_str(), 0); return false; }
-    for (const auto& l : lines) fprintf(o, "%s\n", l.c_str());
-    bool ok = fflush(o) == 0 && !ferror(o) && fsync(fileno(o)) == 0;
+    for (const auto& l : lines) {
+        fwrite(l.data(), 1, l.size(), o);   // by its length: a damaged file's line can hold a NUL byte
+        fputc('\n', o);
+    }
+    bool ok = fflush(o) == 0 && !ferror(o);
+    // Owner, mode and label, then the sync, which covers them. Shared storage, a FAT card and Nano as its own
+    // user (Linux) may refuse them, and the app reads the file all the same; when the disk failed, the file
+    // could be one the app cannot open, so the old one stays.
     struct stat mine;
     if (fstat(fileno(o), &mine) == 0) {
         if ((mine.st_uid != t.dirSt.st_uid || mine.st_gid != t.dirSt.st_gid)
-            && fchown(fileno(o), t.dirSt.st_uid, t.dirSt.st_gid) != 0)
-            ALOGW("provision: chown %s failed", t.path.c_str());
+            && fchown(fileno(o), t.dirSt.st_uid, t.dirSt.st_gid) != 0) {
+            if (diskFailed(errno)) ok = false;
+            ALOGW("provision: chown %s failed: %s", t.path.c_str(), strerror(errno));
+        }
         const mode_t mode = haveBefore ? (t.readSt.st_mode & 0666) : 0660;
         if ((mine.st_mode & 07777) != mode) fchmod(fileno(o), mode);
     }
-    if (!copyFolderLabel(t.dfd, fileno(o))) ALOGW("provision: label %s failed: %s", t.path.c_str(), strerror(errno));
+    if (!copyFolderLabel(t.dfd, fileno(o))) {
+        if (diskFailed(errno)) ok = false;
+        ALOGW("provision: label %s failed: %s", t.path.c_str(), strerror(errno));
+    }
+    ok = ok && fsync(fileno(o)) == 0;
     ok = fclose(o) == 0 && ok;
     struct stat now;
     if (ok && haveBefore && (fstatat(t.dfd, t.name.c_str(), &now, AT_SYMLINK_NOFOLLOW) != 0
@@ -182,6 +197,13 @@ bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh) {
     if (!ok || renameat(t.dfd, tmp.c_str(), t.dfd, t.name.c_str()) != 0) {
         unlinkat(t.dfd, tmp.c_str(), 0);
         return false;
+    }
+    if (t.syncFolder) {
+        const int d = openat(t.dfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);   // t.dfd is O_PATH
+        if (d >= 0) {
+            fsync(d);
+            close(d);
+        }
     }
     ALOGI("provision: wrote %s", t.path.c_str());
     return true;
@@ -566,7 +588,13 @@ bool validRule(const njson::Value& rule) {
     }
     if (const njson::Value* r = rule.find("requires")) {
         if (!r->isObject() || !knownPathVars(r->getString("file"))) return false;
+        // Never met: the rule would wait for good and nothing would say so.
+        if (r->getString("file").empty() || (trim(r->getString("line")).empty() && r->getString("contains").empty()))
+            return false;
     }
+    // The type is the entry's tag: with one Android does not know, the app loses every setting in the file.
+    if (format == "xml_prefs" && !oneOf(rule.getString("type", "string"), {"string", "int", "long", "boolean", "set"}))
+        return false;
     return true;
 }
 
@@ -784,6 +812,39 @@ static bool applyFlycast(Target& t, const njson::Value& rule) {
     return !changed || writeLines(t, lines);
 }
 
+enum class XmlFind { kNone, kFound, kBroken };
+
+// The entry with `nameAttr` in a SharedPreferences file: its lines, first to last (a text can hold line ends),
+// and its value as the file has it. kBroken: it does not end, or is not written as Android writes one.
+static XmlFind findXmlEntry(const std::vector<std::string>& lines, const std::string& nameAttr, size_t* first,
+                            size_t* last, std::string* value) {
+    value->clear();
+    for (size_t i = 0; i < lines.size(); i++) {
+        const std::string& l = lines[i];
+        const size_t name = l.find(nameAttr);
+        if (name == std::string::npos) continue;
+        const size_t lt = l.rfind('<', name), gt = l.find('>', name);
+        if (lt == std::string::npos || gt == std::string::npos) return XmlFind::kBroken;
+        *first = *last = i;
+        const size_t v = l.find("value=\"", lt);
+        const bool attr = v != std::string::npos && v < gt;
+        if (attr) *value = l.substr(v + 7, l.find('"', v + 7) - v - 7);
+        if (l[gt - 1] == '/') return XmlFind::kFound;
+        const std::string close = "</" + l.substr(lt + 1, l.find_first_of(" \t", lt) - lt - 1) + ">";
+        std::string text = l.substr(gt + 1);
+        size_t end = text.find(close);
+        while (end == std::string::npos) {
+            if (++*last >= lines.size()) return XmlFind::kBroken;
+            const size_t from = text.size();
+            text += "\n" + lines[*last];
+            end = text.find(close, from);
+        }
+        if (!attr) *value = text.substr(0, end);
+        return XmlFind::kFound;
+    }
+    return XmlFind::kNone;
+}
+
 // Android SharedPreferences XML: <int name="k" value="v" /> entries ("type": int, long, boolean)
 // or <string name="k">v</string>.
 static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& st) {
@@ -798,26 +859,24 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
     const njson::Value* unique = rule.find("unique");
     if (!values || !values->isObject()) return false;
     std::vector<std::string> lines = toLines(text);
+    for (auto& l : lines)
+        if (trim(l) == "<map />" || trim(l) == "<map/>") {   // how Android writes a file with no settings
+            l = "<map>";
+            lines.push_back("</map>");
+            break;
+        }
     bool changed = false;
     for (const auto& kv : values->obj) {
         const std::string want = xmlEscape(valueText(kv.second));
         const std::string nameAttr = "name=\"" + xmlEscape(kv.first) + "\"";
-        bool present = false;
-        size_t at = 0;
+        size_t at = 0, last = 0;
         std::string cur;
-        for (size_t i = 0; i < lines.size(); i++) {
-            if (lines[i].find(nameAttr) == std::string::npos) continue;
-            present = true; at = i;
-            size_t v = lines[i].find("value=\"");
-            if (v != std::string::npos) {
-                v += 7;
-                cur = lines[i].substr(v, lines[i].find('"', v) - v);
-            } else {
-                size_t a = lines[i].find('>'), b = lines[i].find("</");
-                if (a != std::string::npos && b != std::string::npos && b > a) cur = lines[i].substr(a + 1, b - a - 1);
-            }
-            break;
+        const XmlFind found = findXmlEntry(lines, nameAttr, &at, &last, &cur);
+        if (found == XmlFind::kBroken) {
+            ALOGW("provision: %s: %s is not written as Android writes it; left alone", t.path.c_str(), kv.first.c_str());
+            return false;
         }
+        const bool present = found == XmlFind::kFound;
         // An int keycode of 0 (KEYCODE_UNKNOWN) is unbound. A string set is only ever added.
         if (present && type == "int" && cur == "0") cur.clear();
         std::string v;
@@ -843,6 +902,7 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
             : "    <" + type + " " + nameAttr + " value=\"" + v + "\" />";
         if (present) {
             lines[at] = line;
+            lines.erase(lines.begin() + at + 1, lines.begin() + last + 1);
         } else {
             size_t end = lines.size();
             for (size_t i = 0; i < lines.size(); i++) if (lines[i].find("</map>") != std::string::npos) { end = i; break; }
@@ -1204,9 +1264,14 @@ static bool applyMelonds(Target& t, const njson::Value& rule, const RuleState& s
 
 
 bool isAppDataRoot(const std::string& dir) {
-    std::string d = dir;
-    while (d.size() > 1 && d.back() == '/') d.pop_back();
-    if (d.empty() || d == "/" || d == "/data" || d == "/data/data" || d == "/data/user" || d == "/data/user_de") return true;
+    std::string d;   // as openTarget walks it: no empty or "." parts
+    for (size_t from = 0; from < dir.size();) {
+        const size_t to = std::min(dir.find('/', from), dir.size());
+        const std::string part = dir.substr(from, to - from);
+        if (!part.empty() && part != ".") d += "/" + part;
+        from = to + 1;
+    }
+    if (d.empty() || d == "/data" || d == "/data/data" || d == "/data/user" || d == "/data/user_de") return true;
     for (const char* top : {"/data/user/", "/data/user_de/"}) {
         const size_t n = strlen(top);
         if (d.compare(0, n, top) == 0 && d.size() > n && d.find_first_not_of("0123456789", n) == std::string::npos)
@@ -1300,6 +1365,15 @@ bool provisionFile(const std::string& path, const njson::Value& rule, const Rule
         if (slash == std::string::npos || !makeFolders(path.substr(0, slash), levels) || !openTarget(path, &t))
             return false;
     }
+    t.syncFolder = onceRule;
+    struct stat stt;
+    const std::string format = rule.getString("format", "ini");
+    // An app stopped while it saved its preferences leaves "<file>.bak", which Android puts back over the file at
+    // the app's next start: a setting written now would be lost, and a "once" one recorded for good. Next run.
+    if (format == "xml_prefs" && fstatat(t.dfd, (t.name + ".bak").c_str(), &stt, AT_SYMLINK_NOFOLLOW) == 0) {
+        ALOGI("provision: %s was being saved when its app stopped; left for next time", path.c_str());
+        return false;
+    }
     // A missing file is the emulator's to create, unless the rule brings a starting file (the emulator's
     // folder exists, so it has been set up). "onceFile" (owner54-6: RetroArch's global shader presets): the
     // starting file is made once, recorded as "@file" under "<file>#once", also when the file was there
@@ -1315,7 +1389,6 @@ bool provisionFile(const std::string& path, const njson::Value& rule, const Rule
         all.insert("@file");
         if (!onceRecord(st, path, all)) return false;
     }
-    struct stat stt;
     bool madeNow = false;
     if (fstatat(t.dfd, t.name.c_str(), &stt, AT_SYMLINK_NOFOLLOW) != 0) {
         const std::string tmpl = rule.getString("template");
@@ -1331,7 +1404,6 @@ bool provisionFile(const std::string& path, const njson::Value& rule, const Rule
         madeNow = true;
     }
     if (onceFile) return true;
-    const std::string format = rule.getString("format", "ini");
     if (format == "ini" || format == "retroarch_cfg") return applyLines(t, rule, st);
     if (format == "ini_section") {
         // A file made from the template a moment ago that the section could not be written to (the

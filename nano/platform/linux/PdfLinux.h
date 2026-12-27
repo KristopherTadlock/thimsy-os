@@ -30,7 +30,7 @@
 //   "quit", or the socket closed: the helper exits.
 //
 // A line is ASCII and ends with '\n'. A reply that is late, malformed or of the wrong size ends the
-// helper: the document is then dead, and each later page is a page that can't be shown.
+// helper and fails that page; the next page starts another.
 #pragma once
 
 #include <string>

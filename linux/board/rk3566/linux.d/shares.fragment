@@ -28,8 +28,8 @@ CONFIG_CRYPTO_MD5=y
 CONFIG_CRYPTO_SHA256=y
 CONFIG_CRYPTO_SHA512=y
 # The Cortex-A55's crypto extensions for AES and GHASH (speed only; not
-# critical).
-CONFIG_CRYPTO_AES_ARM64_CE=y
+# critical). Plain AES has no option of its own here: the kernel's AES library
+# uses them (CRYPTO_LIB_AES_ARCH).
 CONFIG_CRYPTO_AES_ARM64_CE_CCM=y
 CONFIG_CRYPTO_GHASH_ARM64_CE=y
 
@@ -38,4 +38,5 @@ CONFIG_CRYPTO_GHASH_ARM64_CE=y
 CONFIG_NFS_FS=y
 CONFIG_NFS_V3=y
 CONFIG_NFS_V4=y
+# needs: CONFIG_NFS_V4
 CONFIG_NFS_V4_1=y

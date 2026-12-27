@@ -86,7 +86,7 @@ RKBIN = [(0x40000, b"\x11" * 3000), (0xFDCC1000, b"\x22" * 700), (0xFDCCE000, b"
 TEE = b"\x44" * 1500
 
 
-def make_fit(mode, atf=RKBIN, with_tee=False, signed=False, loadables=None):
+def make_fit(mode, atf=RKBIN, with_tee=False, signed="", loadables=None):
     """A Rockchip-style U-Boot FIT: uboot, atf-1..N, [tee], fdt-1 (binman's order)."""
     imgs = [("uboot", "u-boot", "U-Boot", 0x00A00000, UBOOT)]
     for i, (load, data) in enumerate(atf, 1):
@@ -114,7 +114,7 @@ def make_fit(mode, atf=RKBIN, with_tee=False, signed=False, loadables=None):
                 props += [("entry", be32(0x40000))]
         children = [sha256_node(data)] if name != "fdt-1" else [crc_node(data)]
         if signed and name == "uboot":
-            children.append(("signature-1", [("algo", cstr("sha256,rsa2048"))], []))
+            children.append((signed, [("algo", cstr("sha256,rsa2048"))], []))
         nodes.append([name, props, children])
         datas.append(data)
     if loadables is None:
@@ -280,6 +280,20 @@ class SwapTest(unittest.TestCase):
                 self.swap_configs(default, [("a", "uboot", None), ("b", "uboot", None)]),
                 {"a": ("uboot", ["atf-1", "atf-2"]), "b": ("uboot", None)}, default)
 
+    def test_the_firmware_is_the_bl31_that_starts_wherever_it_is_listed(self):
+        # The loader enters the firmware image: another segment in its place does not start.
+        # As the card's FIT: the image it starts from is not the first one listed.
+        self.assertEqual(self.swap_configs("a", [("a", "atf-2", ["uboot", "atf-1", "atf-3"])]),
+                         {"a": ("atf-1", ["uboot", "atf-2"])})
+        # As the unit's: what its configuration starts from comes first.
+        root, _size, rsv = bl31_fit.parse_fdt(
+            make_fit("embedded", atf=[(0xFDCD0000, b"\xb2" * 64), (0x40000, b"\xb1" * 400)]))
+        cfg = root.child("configurations").child("config-1")
+        cfg.set("firmware", cstr("atf-2"))
+        cfg.set("loadables", cstr("uboot") + cstr("atf-1"))
+        segs = bl31_fit.fit_segments(bl31_fit.build_fdt(root, rsv))
+        self.assertEqual([s.load for s in segs], [0x40000, 0xFDCD0000])
+
     def test_more_segments_than_before(self):
         segs = [bl31_fit.Segment(0x40000 + i * 0x10000, 0x40000, bytes([i]) * 100) for i in range(5)]
         out = bl31_fit.swap(make_fit("position"), segs)
@@ -312,7 +326,8 @@ class SwapTest(unittest.TestCase):
                 self.assertEqual(bl31_fit.main(["show", new]), 0)
             with open(new, "rb") as f:
                 got = bl31_fit.fit_segments(f.read())
-            self.assertEqual([(s.load, s.data) for s in got], [(s.load, s.data) for s in segs])
+            want = [(0x40000, 0x40000, b"\xb1" * 4000), (0xFDCD0000, 0x40000, b"\xb2" * 64)]
+            self.assertEqual([(s.load, s.entry, s.data) for s in got], want)
             # A changed segment file is refused.
             with open(os.path.join(ext, "atf-2.bin"), "ab") as f:
                 f.write(b"x")
@@ -417,9 +432,35 @@ class SwapTest(unittest.TestCase):
             self.assertEqual(elf_meta2["source_kind"], "elf")
             self.assertIs(elf_meta2["source_hashes_verified"], False)
 
+    def test_a_source_with_a_spare_bl31_is_refused(self):
+        # Two boards' BL31 in one FIT: only the default configuration's is this unit's.
+        fit = make_fit("position", loadables=["uboot", "atf-2"])  # atf-3 is there, not loaded
+        with self.assertRaises(bl31_fit.InputError) as cm:
+            bl31_fit.fit_segments(fit)
+        self.assertIn("does not load BL31 image atf-3", str(cm.exception))
+
+    def test_a_bl31_that_could_not_start_is_refused(self):
+        # A FIT's hashes do not cover load and entry, so a bad read can change them unseen.
+        seg = bl31_fit.Segment
+        end = 0x00A00000 + len(UBOOT)
+        for want, segs in (
+                ("empty", [seg(0x40000, 0x40000, b"a" * 16), seg(0x50000, 0x40000, b"")]),
+                ("entry point", [seg(0x40000, 0x40010, b"a" * 16)]),  # one past the last byte
+                ("overlap", [seg(0x40000, 0x40000, b"a" * 17), seg(0x40010, 0x40000, b"b")]),
+                ("over the image 'uboot'", [seg(0x00A00000 - 15, 0x00A00000 - 15, b"a" * 16)]),
+                ("over the image 'uboot'", [seg(end - 1, end - 1, b"a")])):
+            with self.assertRaises(bl31_fit.InputError) as cm:
+                bl31_fit.swap(make_fit("position"), segs)
+            self.assertIn(want, str(cm.exception))
+        # Side by side is fine, with each other and with U-Boot.
+        bl31_fit.swap(make_fit("position"), [
+            seg(0x00A00000 - 16, 0x00A00000 - 1, b"a" * 16), seg(end, end, b"b" * 16),
+            seg(end + 16, end, b"c")])
+
     def test_signed_fit_refused(self):
-        with self.assertRaises(bl31_fit.InputError):
-            bl31_fit.swap(make_fit("offset", signed=True), [bl31_fit.Segment(0x40000, 0x40000, b"x")])
+        for name in ("signature", "signature-1", "signature@1"):
+            with self.assertRaises(bl31_fit.InputError):
+                bl31_fit.swap(make_fit("offset", signed=name), [bl31_fit.Segment(0x40000, 0x40000, b"x")])
 
     def test_trust_image_refused_with_reason(self):
         with tempfile.TemporaryDirectory() as d:

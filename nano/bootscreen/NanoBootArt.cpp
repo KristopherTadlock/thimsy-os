@@ -140,6 +140,8 @@ Glyphs shape(Font& font, const std::string& text, float px) {
         FT_Set_Transform(face, nullptr, nullptr);
         if (!drawn) continue;
         const FT_GlyphSlot s = face->glyph;
+        // One byte a pixel, or nothing: a font of bitmaps has rows of another size.
+        if (s->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || s->bitmap.pitch < (int)s->bitmap.width) continue;
         Glyphs::G g;
         g.x = (int)(pen >> 6) + s->bitmap_left;
         g.y = -s->bitmap_top;

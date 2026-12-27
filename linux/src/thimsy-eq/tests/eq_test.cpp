@@ -20,11 +20,13 @@
 // watch with a fake watcher.
 
 #include <dirent.h>
+#include <locale.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <map>
@@ -357,6 +359,55 @@ TEST(Chain, ReloadingTheSameKeysKeepsTheFilters) {
     EXPECT_TRUE(a == b);
 }
 
+// Sets LC_NUMERIC to an installed locale with a decimal comma, and puts "C" back at the end.
+struct CommaLocale {
+    CommaLocale() {
+        for (const char* n : {"de_DE.UTF-8", "fr_FR.UTF-8", "es_ES.UTF-8", "it_IT.UTF-8"}) {
+            if (setlocale(LC_NUMERIC, n) != nullptr && strcmp(localeconv()->decimal_point, ",") == 0) {
+                name = n;
+                return;
+            }
+        }
+        setlocale(LC_NUMERIC, "C");
+    }
+    ~CommaLocale() { setlocale(LC_NUMERIC, "C"); }
+    const char* name = nullptr;
+};
+
+TEST(Chain, AGameWithADecimalCommaHearsTheSameSound) {
+    // The menu writes a point in every language; a game that has taken German would read 0.80 as 0.
+    const std::vector<std::map<std::string, std::string>> settings = {
+        {{"persist.sys.spk.peq", "1"}, {"persist.sys.spk.peq.b0", "0.80"}},
+        {{"persist.sys.spk.lbp", "1"}, {"persist.sys.spk.lbp.thr", "0.60"}},
+        {{"persist.sys.spk.mp", "1"}, {"persist.sys.spk.mp.thr", "0.50"}},
+        {{"persist.sys.spk.wide", "1"}, {"persist.sys.spk.wide.mix", "0.35"}, {"persist.sys.spk.wide.pre", "0.90"}},
+        {{"persist.sys.spk.cryst", "1"}, {"persist.sys.spk.cryst.amount", "2.5"}, {"persist.sys.spk.cryst.mix", "0.95"}},
+    };
+    Golden g;
+    std::string err;
+    ASSERT_TRUE(loadGolden(&g, &err)) << err;
+    std::vector<std::vector<int16_t>> want;
+    for (const auto& kv : settings) {
+        EqChain chain;
+        chain.load(snapOf(kv), 48000);
+        want.push_back(runChunked(&chain, g.in));
+    }
+    const CommaLocale comma;
+    if (comma.name == nullptr) {
+        // scripts/ci_host_libraries.sh makes German for GitHub's runners: there the case must run.
+        const char* ci = getenv("GITHUB_ACTIONS");
+        ASSERT_TRUE(ci == nullptr || strcmp(ci, "true") != 0) << "no locale with a decimal comma on a CI runner";
+        GTEST_SKIP() << "no locale with a decimal comma is installed";
+    }
+    ASSERT_EQ(atof("0.80"), 0.0) << comma.name;   // what the stages' loaders would read
+    for (size_t i = 0; i < settings.size(); i++) {
+        EqChain chain;
+        chain.load(snapOf(settings[i]), 48000);
+        EXPECT_TRUE(want[i] == runChunked(&chain, g.in)) << comma.name << ", " << settings[i].begin()->first;
+    }
+    EXPECT_EQ(atof("0.80"), 0.0) << "the game's own locale was changed";
+}
+
 TEST(Chain, NothingOnIsInactive) {
     EqChain chain;
     chain.load(snapOf({}), 48000);
@@ -378,6 +429,85 @@ TEST(Chain, ClampsAtFullScale) {
     EXPECT_EQ(x[1], -32768);
     EXPECT_EQ(x[2], 200);   // 6 dB is 1.9953: 199.53 rounds to 200
     EXPECT_EQ(x[3], -200);
+}
+
+TEST(Chain, ParametricBand0AtZeroIsSilent) {
+    // The menu's PEQ1 Band 0 goes down to 0, and its help text says there may be no sound. At 1 the
+    // sound is the input again.
+    std::map<std::string, std::string> kv = {{"persist.sys.spk.peq", "1"}, {"persist.sys.spk.peq.b0", "0"}};
+    const std::vector<int16_t> in = {12000, -9000, -32768, 32767, 1, -1, 250, 31000};
+    const std::vector<int16_t> silence(in.size(), 0);
+    EqChain chain;
+    chain.load(snapOf(kv), 48000);
+    std::vector<int16_t> x = in;
+    chain.process(x.data(), x.size() / 2);
+    EXPECT_TRUE(x == silence);
+    kv["persist.sys.spk.peq.b0"] = "1";
+    chain.load(snapOf(kv), 48000);
+    x = in;
+    chain.process(x.data(), x.size() / 2);
+    EXPECT_TRUE(x == in);
+}
+
+TEST(Chain, AParametricBandChangedWhileSoundPlaysLeavesTheFilterAfterOneFrame) {
+    // Band 1 at 0.5 holds half of the last frame for the next one. Set back to 0, that half is still
+    // heard once (the state is kept, so there is no gap), and then the sound is the input.
+    std::map<std::string, std::string> kv = {{"persist.sys.spk.peq", "1"}, {"persist.sys.spk.peq.b1", "0.5"}};
+    const std::vector<int16_t> in = {12000, -9000, -32768, 32767, 1, -1, 250, 31000};
+    EqChain chain;
+    chain.load(snapOf(kv), 48000);
+    std::vector<int16_t> x = in;
+    chain.process(x.data(), x.size() / 2);
+    kv["persist.sys.spk.peq.b1"] = "0";
+    chain.load(snapOf(kv), 48000);
+    x = in;
+    chain.process(x.data(), x.size() / 2);
+    std::vector<int16_t> want = in;
+    want[0] = 12125;   // 12000 + 250 / 2
+    want[1] = 6500;    // -9000 + 31000 / 2
+    EXPECT_TRUE(x == want);
+}
+
+// The loudest sample of x.
+static int peakOf(const std::vector<int16_t>& x) {
+    int peak = 0;
+    for (const int16_t v : x) peak = std::max(peak, abs(static_cast<int>(v)));
+    return peak;
+}
+
+TEST(Chain, AThresholdAtZeroLeavesAlmostNoSound) {
+    // Bass Threshold and Mid Threshold go down to 0, and their help texts say there may be almost no
+    // sound: only a low-pass at about 40 Hz is left. The Mid Protector does it to what both channels
+    // share and leaves the rest alone. Raised again, the sound is the input again.
+    std::vector<int16_t> same, opposite;   // a 1 kHz square wave, alike in both channels, and not
+    for (int i = 0; i < 960; i++) {
+        const int16_t v = i % 48 < 24 ? 10000 : -10000;
+        same.push_back(v);
+        same.push_back(v);
+        opposite.push_back(v);
+        opposite.push_back(static_cast<int16_t>(-v));
+    }
+    for (const char* stage : {"persist.sys.spk.lbp", "persist.sys.spk.mp"}) {
+        const std::string thr = std::string(stage) + ".thr";
+        EqChain chain, other;
+        chain.load(snapOf({{stage, "1"}, {thr, "0"}}), 48000);
+        std::vector<int16_t> x = same;
+        chain.process(x.data(), x.size() / 2);
+        EXPECT_LT(peakOf(x), 2000) << stage;
+        chain.load(snapOf({{stage, "1"}, {thr, "0.85"}}), 48000);
+        x = same;
+        chain.process(x.data(), x.size() / 2);
+        EXPECT_TRUE(x == same) << stage;
+
+        other.load(snapOf({{stage, "1"}, {thr, "0"}}), 48000);
+        x = opposite;
+        other.process(x.data(), x.size() / 2);
+        if (thr == "persist.sys.spk.mp.thr") {
+            EXPECT_TRUE(x == opposite);
+        } else {
+            EXPECT_LT(peakOf(x), 2000);
+        }
+    }
 }
 
 // ---- The store watch ----------------------------------------------------------------------------

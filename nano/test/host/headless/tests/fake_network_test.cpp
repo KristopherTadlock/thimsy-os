@@ -165,7 +165,7 @@ TEST(FakeNetwork, JoinsPairsAndRecords) {
     ASSERT_TRUE(openEvents(""));
 }
 
-TEST(FakeNetwork, RadioOffAndAutoEnable) {
+TEST(FakeNetwork, RadioOffStaysOff) {
     FakeNetConfig c = parsed();
     c.wifiOn = false;
     std::unique_ptr<Network> n = createFakeNetwork(c);
@@ -178,8 +178,17 @@ TEST(FakeNetwork, RadioOffAndAutoEnable) {
     EXPECT_FALSE(n->wifiListRadio().on);
     EXPECT_TRUE(n->wifiLists().scanned.empty());
     EXPECT_EQ(n->wifiAddresses(false).ip, "");
-    n->autoEnableWifi();   // saved networks: the radio comes on, as the firmware's poll does
-    EXPECT_TRUE(n->wifiRadioEnabled());
-    n->autoEnableWifi();
-    EXPECT_TRUE(networkRecord() == (std::vector<std::string>{"wifi auto-enable"}));
+    n->autoEnableWifi();   // turned off by the player: it stays off, though networks are saved
+    EXPECT_FALSE(n->wifiRadioEnabled());
+    EXPECT_TRUE(networkRecord().empty());
+}
+
+// Change Password on the connected network with a wrong key: neither platform goes on saying Connected.
+TEST(FakeNetwork, AWrongNewKeyEndsTheConnection) {
+    std::unique_ptr<Network> n = createFakeNetwork(parsed());
+    n->joinWifi("Cafe", 3, "espresso", false);
+    EXPECT_EQ(n->checkWifiJoin("Cafe"), Network::JoinCheck::Connected);
+    n->joinWifi("Cafe", 3, "latte", true);
+    EXPECT_EQ(n->checkWifiJoin("Cafe"), Network::JoinCheck::WrongPassword);
+    EXPECT_EQ(n->wifiListRadio().connectedSsid, "");
 }

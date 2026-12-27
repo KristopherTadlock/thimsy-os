@@ -152,7 +152,13 @@ int main(int argc, char** argv) {
             return exitCodeFor(Error::Failed);
         }
     }
-    if (geteuid() == 0) say("running as root: thimsy-session starts it as nano");
+    if (geteuid() == 0 && !o.probeOnly) {
+        // It parses what a server sends: never as root (CU-WEBDAV-2). A person at a root shell may
+        // still probe.
+        say("refusing to run as root: thimsy-session starts it as nano");
+        wipe(&o.password);
+        return exitCodeFor(Error::Failed);
+    }
 
     const Endpoint ep = endpointFor(o);
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {

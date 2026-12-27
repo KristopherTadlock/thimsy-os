@@ -290,6 +290,7 @@ fn samples_catalog_resolve_space_detect_drivers() {
         Command::Drivers {
             device: "anbernic-rg-cube".into(),
             install: true,
+            replace: false,
         },
     );
     crate::drivers::test::ELEVATED_EXIT.with(|c| c.set(None));
@@ -321,6 +322,7 @@ fn samples_build_flash_and_errors() {
         import: vec![],
         set: vec![],
         delete_downloads: false,
+        package: job::PackageChoice::Ask,
     };
     let (code, l) = run(&g, build());
     assert_eq!(code, 0, "{l:#?}");
@@ -372,6 +374,13 @@ fn samples_build_flash_and_errors() {
     let (code, l) = run(&g, flash("update", false));
     assert_eq!(code, 1);
     sample("error-full-install-needed.jsonl", &normalise(l, &paths));
+
+    // The server has a newer package than the one downloaded.
+    let server = std::fs::File::options().write(true).open(&fx.package);
+    server.unwrap().set_len(5_000_000).unwrap();
+    let (code, l) = run(&g, build());
+    assert_eq!(code, 1);
+    sample("error-newer-package.jsonl", &normalise(l, &paths));
 
     // Another run holds the workspace.
     let lock = job::lock_workspace(&ws).unwrap();
@@ -461,6 +470,7 @@ fn samples_linux_card() {
             dry_run: true,
             expect_sha256: None,
             confirm_serial: None,
+            confirm_seq: None,
         },
     );
     assert_eq!(code, 1, "{l:#?}");

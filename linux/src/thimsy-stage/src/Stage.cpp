@@ -44,8 +44,14 @@ namespace stage {
 namespace {
 
 constexpr size_t kMaxConnections = 16;
-constexpr size_t kMaxLaunchConnections = 4;   // of those, the game's own (its hook's `lease`)
+constexpr size_t kMaxLaunchConnections = 4;   // of those, the game's own (its hook's `lease`, `lease shown`...)
 constexpr size_t kMaxLine = 4096;
+// Reads, packets or connections one event takes at most. epoll tells what is left again, after the other
+// descriptors and onTick had their turn: a game that never stops writing or asking cannot keep the close
+// ladder, SIGTERM or the overlay waiting. More than a full pipe or a full listen queue holds.
+constexpr int kMaxPerWake = 32;
+// game.log is in RAM (/run): at this size it becomes game.log.1, in place of the one before.
+constexpr off_t kGameLogHalf = 1024 * 1024;
 
 Ms monotonicMs() {
     struct timespec ts;
@@ -87,11 +93,16 @@ class Stage {
     void onListen();
     void onConn(int fd, uint32_t events);
     void onSignal();
+    void drainSock();
     void onPidfd();
     void onCgroup();
     void onRaOut();
     void onGameErr();
     void onUevent();
+    // The unplug watch's uevent socket, open only while the launch is on an external output, and the
+    // output's state now, told to the core.
+    void watchOutput();
+    void reportOutput();
     void checkCgroup();
     void onNext();
     void resetGamePipes();
@@ -99,6 +110,7 @@ class Stage {
     // Keep Running (parity item 19): stage.sock given up while the launch is parked, served again at
     // its unpark (another launch's stage binds the same path meanwhile).
     void serveSock(bool on);
+    void openGameLog();
     void gameLog(const char* data, size_t len);
     void handleRaLine(const std::string& line);
     void takeContentless();
@@ -121,10 +133,11 @@ class Stage {
     int errFd_ = -1;     // the game's stderr (and stdout, for games that are not RetroArch)
     int ueventFd_ = -1;
     int gameLogFd_ = -1;
+    off_t gameLogSize_ = 0;
     int leaseFd_ = -1;   // DUAL-1: the second screen's lease, for every overlay this launch starts
     int gameLeaseFd_ = -1;   // Keep Running: the game's lease since its last unpark, for its hook's `lease`
     int parkConn_ = -1;      // the stage.sock connection waiting for `park`'s answer
-    std::set<int> launchConns_;   // stage.sock connections of the game or app: `lease` only
+    std::set<int> launchConns_;   // stage.sock connections of the game or app: `lease` and its reports
     Ms deniedAt_ = -1000;
     ino_t sockIno_ = 0;      // the socket file this stage bound (unlinked only while it is still ours)
     bool ownSocketFile_ = false;
@@ -286,38 +299,9 @@ bool Stage::setUp() {
     }
 
     makeDirs(opts_.logDir);
-    // Never through a link, and never waiting on a FIFO planted in nano's log folder: only a
-    // regular file is kept (O_NONBLOCK cleared again for the writes that follow).
-    gameLogFd_ = open((opts_.logDir + "/game.log").c_str(),
-                      O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
-    if (gameLogFd_ >= 0) {
-        struct stat st;
-        if (fstat(gameLogFd_, &st) != 0 || !S_ISREG(st.st_mode)) {
-            ::close(gameLogFd_);
-            gameLogFd_ = -1;
-        } else {
-            const int flags = fcntl(gameLogFd_, F_GETFL);
-            if (flags >= 0) fcntl(gameLogFd_, F_SETFL, flags & ~O_NONBLOCK);
-        }
-    }
+    openGameLog();
 
-    // The unplug watch, only for a launch on an external output.
-    const bool external = isExternalConnector(launch_.output);
-    if (external && opts_.uevents) {
-        statusPath_ = connectorStatusPath(opts_.sysfsRoot, launch_.output);
-        ueventFd_ = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
-        struct sockaddr_nl sa;
-        memset(&sa, 0, sizeof sa);
-        sa.nl_family = AF_NETLINK;
-        sa.nl_groups = 1;   // the kernel's uevents
-        if (ueventFd_ >= 0 && bind(ueventFd_, reinterpret_cast<struct sockaddr*>(&sa), sizeof sa) == 0) {
-            addFd(ueventFd_, FdKind::Uevent);
-        } else {
-            log("drm uevents not watched (" + std::string(strerror(errno)) + "): no unplug ladder");
-            if (ueventFd_ >= 0) ::close(ueventFd_);
-            ueventFd_ = -1;
-        }
-    }
+    watchOutput();
 
     StageSetup setup;
     setup.launch = launch_;
@@ -335,11 +319,40 @@ bool Stage::setUp() {
     return true;
 }
 
+void Stage::watchOutput() {
+    if (!isExternalConnector(launch_.output) || !opts_.uevents) {
+        statusPath_.clear();
+        if (ueventFd_ < 0) return;
+        delFd(ueventFd_);
+        ::close(ueventFd_);
+        ueventFd_ = -1;
+        return;
+    }
+    statusPath_ = connectorStatusPath(opts_.sysfsRoot, launch_.output);
+    if (ueventFd_ >= 0) return;
+    ueventFd_ = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+    struct sockaddr_nl sa;
+    memset(&sa, 0, sizeof sa);
+    sa.nl_family = AF_NETLINK;
+    sa.nl_groups = 1;   // the kernel's uevents
+    if (ueventFd_ >= 0 && bind(ueventFd_, reinterpret_cast<struct sockaddr*>(&sa), sizeof sa) == 0) {
+        addFd(ueventFd_, FdKind::Uevent);
+    } else {
+        log("drm uevents not watched (" + std::string(strerror(errno)) + "): no unplug ladder");
+        if (ueventFd_ >= 0) ::close(ueventFd_);
+        ueventFd_ = -1;
+    }
+}
+
+void Stage::reportOutput() {
+    if (ueventFd_ >= 0) execute(core_->outputChanged(monotonicMs(), connectorConnected(statusPath_)));
+}
+
 int Stage::run() {
     if (!setUp()) return 2;
     const Ms t0 = monotonicMs();
     execute(core_->start(t0));
-    if (ueventFd_ >= 0) execute(core_->outputChanged(t0, connectorConnected(statusPath_)));
+    reportOutput();
     while (!exit_) {
         const Ms now = monotonicMs();
         execute(core_->onTick(now));
@@ -366,7 +379,10 @@ int Stage::run() {
                 case FdKind::Channel: onChannel(); break;
                 case FdKind::Listen: onListen(); break;
                 case FdKind::Conn: onConn(fd, evs[i].events); break;
-                case FdKind::Signal: onSignal(); break;
+                case FdKind::Signal:
+                    onSignal();
+                    i = n;   // it may have closed a descriptor of this round: epoll tells the rest again
+                    break;
                 case FdKind::Pidfd: onPidfd(); break;
                 case FdKind::Cgroup: onCgroup(); break;
                 case FdKind::RaOut: onRaOut(); break;
@@ -515,6 +531,7 @@ void Stage::serveSock(bool on) {
         listenFd_ = -1;
         struct stat st;
         if (lstat(sockPath_.c_str(), &st) == 0 && st.st_ino == sockIno_) unlink(sockPath_.c_str());
+        sockIno_ = 0;   // the number may come back with the next stage's socket, which is not ours to unlink
         log("parked: stage.sock is left to the next launch's stage");
         return;
     }
@@ -562,12 +579,10 @@ void Stage::onNext() {
     launch_ = info;
     opts_.output = info.output;
     opts_.rotation = info.rotation;
-    statusPath_.clear();
-    if (isExternalConnector(info.output)) statusPath_ = connectorStatusPath(opts_.sysfsRoot, info.output);
+    watchOutput();
     resetGamePipes();
     execute(core_->nextGame(monotonicMs(), info, bootMs()));
-    if (ueventFd_ >= 0 && isExternalConnector(info.output))
-        execute(core_->outputChanged(monotonicMs(), connectorConnected(statusPath_)));
+    reportOutput();
 }
 
 void Stage::spawnGame(std::deque<Act>* more) {
@@ -712,11 +727,18 @@ void Stage::onChannel() {
                         used = 1;
                     }
                     core_->setHasLease(gameLeaseFd_ >= 0);
+                    if (core_->parked() && !m.verb.arg.empty()) {
+                        launch_.output = m.verb.arg == "-" ? std::string() : m.verb.arg;
+                        opts_.output = launch_.output;
+                        watchOutput();
+                    }
                 }
                 if (m.verb.kind == VerbKind::Next) {
                     onNext();
                 } else {
                     execute(core_->verb(now, m.verb, true).acts);
+                    // The screen may have gone since the session leased it, or while the game was parked.
+                    if (m.verb.kind == VerbKind::Unpark && !exit_) reportOutput();
                 }
                 break;
             case ChanKind::Invalid:
@@ -729,7 +751,7 @@ void Stage::onChannel() {
 }
 
 void Stage::onListen() {
-    for (;;) {
+    for (int i = 0; i < kMaxPerWake; ++i) {
         int fd = acceptConnection(listenFd_);
         if (fd < 0) return;
         uid_t uid = 0;
@@ -763,7 +785,8 @@ void Stage::closeConn(int fd) {
 }
 
 void Stage::onConn(int fd, uint32_t events) {
-    for (;;) {
+    for (int i = 0;; ++i) {
+        if (i == kMaxPerWake) return;   // not closed below: a client that went may have left more verbs
         std::string text;
         ssize_t n = recvPacket(fd, &text, nullptr);
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
@@ -798,6 +821,22 @@ void Stage::onConn(int fd, uint32_t events) {
     if (events & (EPOLLHUP | EPOLLRDHUP | EPOLLERR)) closeConn(fd);
 }
 
+// A child's exit and the last verbs it sent wait side by side, and epoll gives them in no set order. The
+// verbs come first: taken after the exit, a dead rescue's `pause rescue` would hold the game with no menu
+// to resume it, and its `rescue-active 1` would keep the overlay from starting again.
+void Stage::drainSock() {
+    if (listenFd_ >= 0) onListen();
+    std::vector<int> conns;
+    for (auto& kv : fds_) {
+        if (kv.second == FdKind::Conn) conns.push_back(kv.first);
+    }
+    for (int fd : conns) {
+        if (exit_) return;
+        auto it = fds_.find(fd);
+        if (it != fds_.end() && it->second == FdKind::Conn) onConn(fd, 0);
+    }
+}
+
 void Stage::onSignal() {
     struct signalfd_siginfo si;
     while (read(sigfd_, &si, sizeof si) == static_cast<ssize_t>(sizeof si)) {
@@ -807,6 +846,8 @@ void Stage::onSignal() {
                 int st = 0;
                 pid_t p = waitpid(-1, &st, WNOHANG);
                 if (p <= 0) break;
+                if (p == overlayPid_ || p == rescuePid_) drainSock();
+                if (exit_) return;
                 if (p == overlayPid_) {
                     log("overlay " + std::to_string(p) + " exited (" +
                         (WIFSIGNALED(st) ? "signal " + std::to_string(WTERMSIG(st))
@@ -846,16 +887,47 @@ void Stage::checkCgroup() {
     if (exit_ || !cgroup_ || !cgroup_->present()) return;
     bool populated = true, frozen = false;
     if (!cgroup_->events(&populated, &frozen)) return;
+    if (populated) execute(core_->cgroupPopulated(monotonicMs()));
     if (frozen) execute(core_->cgroupFrozen(monotonicMs(), true));   // a park's wait
     if (exit_ || populated) return;
     if (raOut_ >= 0) onRaOut();
     execute(core_->cgroupEmptied(monotonicMs()));
 }
 
+void Stage::openGameLog() {
+    // Never through a link, and never waiting on a FIFO planted in nano's log folder: only a
+    // regular file is kept (O_NONBLOCK cleared again for the writes that follow).
+    gameLogFd_ = open((opts_.logDir + "/game.log").c_str(),
+                      O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
+    struct stat st = {};
+    if (gameLogFd_ >= 0 && (fstat(gameLogFd_, &st) != 0 || !S_ISREG(st.st_mode))) {
+        ::close(gameLogFd_);
+        gameLogFd_ = -1;
+    }
+    if (gameLogFd_ < 0) {
+        log("no game.log in " + opts_.logDir + ": the game's output is not kept");
+        return;
+    }
+    gameLogSize_ = st.st_size;
+    const int flags = fcntl(gameLogFd_, F_GETFL);
+    if (flags >= 0) fcntl(gameLogFd_, F_SETFL, flags & ~O_NONBLOCK);
+}
+
 void Stage::gameLog(const char* data, size_t len) {
     if (gameLogFd_ < 0 || len == 0) return;
-    ssize_t n = write(gameLogFd_, data, len);
-    (void)n;
+    if (gameLogSize_ >= kGameLogHalf) {
+        const std::string path = opts_.logDir + "/game.log";
+        rename(path.c_str(), (path + ".1").c_str());
+        ::close(gameLogFd_);
+        openGameLog();
+        if (gameLogFd_ < 0) return;
+        if (gameLogSize_ >= kGameLogHalf) {   // not renamed: cut instead
+            if (ftruncate(gameLogFd_, 0) != 0) log("game.log not cut: " + std::string(strerror(errno)));
+            gameLogSize_ = 0;
+        }
+    }
+    const ssize_t n = write(gameLogFd_, data, len);
+    if (n > 0) gameLogSize_ += n;
 }
 
 void Stage::handleRaLine(const std::string& line) {
@@ -888,7 +960,7 @@ void Stage::takeContentless() {
 
 void Stage::onRaOut() {
     char buf[4096];
-    for (;;) {
+    for (int i = 0; i < kMaxPerWake; ++i) {
         ssize_t n = read(raOut_, buf, sizeof buf);
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
         if (n <= 0) {
@@ -920,7 +992,7 @@ void Stage::onRaOut() {
 
 void Stage::onGameErr() {
     char buf[4096];
-    for (;;) {
+    for (int i = 0; i < kMaxPerWake; ++i) {
         ssize_t n = read(errFd_, buf, sizeof buf);
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
         if (n <= 0) {
@@ -938,13 +1010,16 @@ void Stage::onUevent() {
     bool drm = false;
     for (;;) {
         ssize_t n = recv(ueventFd_, buf, sizeof buf, MSG_DONTWAIT);
+        if (n < 0 && errno == ENOBUFS) {   // events were lost, the unplug's perhaps: the output is read
+            drm = true;
+            continue;
+        }
         if (n <= 0) break;
         Uevent ev;
         if (parseUevent(buf, static_cast<size_t>(n), &ev) && ev.subsystem == "drm") drm = true;
     }
     if (!drm) return;
-    if (statusPath_.empty()) statusPath_ = connectorStatusPath(opts_.sysfsRoot, launch_.output);
-    execute(core_->outputChanged(monotonicMs(), connectorConnected(statusPath_)));
+    reportOutput();
 }
 
 }  // namespace

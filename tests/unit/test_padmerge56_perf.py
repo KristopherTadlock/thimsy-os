@@ -157,7 +157,8 @@ class PerEventCost(util.TestCase):
             exe = os.path.join(work, "bench")
             srcs = [os.path.join(work, "InputTransformer.cpp"), os.path.join(work, "KeyLayoutParser.cpp"), main]
             # -O2 as the daemon is built; PadSlots.h's namespace is android::padslots.
-            self.assertOk(util.run([gxx, "-std=c++17", "-O2", "-Wall", "-Wno-unused-parameter", "-I", gp.STUBS,
+            self.assertOk(util.run([gxx, "-std=c++17", "-include", "cstdint", "-O2", "-Wall",
+                                    "-Wno-unused-parameter", "-I", gp.STUBS,
                                     "-I", work] + srcs + ["-o", exe], timeout=300))
             # The best of three runs: one slow run (another process on the machine) is not the code.
             best = {}

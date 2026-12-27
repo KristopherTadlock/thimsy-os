@@ -3,7 +3,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -192,12 +194,28 @@ TEST(CpuRaster, LongTextWraps) {
     ASSERT_EQ(lines.size(), 2u);
     EXPECT_EQ(lines[1].substr(lines[1].size() - 3), "...");
     EXPECT_LE(bt.measure(lines[1], px), 10 * 8);
-    // A single word wider than the line gets a line of its own.
-    lines = wrap(bt, "a Supercalifragilistic b", 8 * 8, px, 0);
-    ASSERT_EQ(lines.size(), 3u);
-    EXPECT_EQ(lines[1], "Supercalifragilistic");
+    // A single word wider than the line goes on over the next lines: nothing is cut off at the edge.
+    EXPECT_EQ(wrap(bt, "a Supercalifragilistic b", 8 * 8, px, 0),
+              (std::vector<std::string>{"a", "Supercal", "ifragili", "stic b"}));
+    // A line break in the text is a space.
+    EXPECT_EQ(wrap(bt, "a\nb", 8 * 8, px, 0), std::vector<std::string>{"a b"});
     // Empty text: no lines.
     EXPECT_TRUE(wrap(bt, "", 100, px, 2).empty());
+}
+
+// Japanese, Chinese and Thai have no spaces between words: broken only at spaces, the Power Off
+// dialog's one long line ran past its box, and "will be lost" with it.
+TEST(CpuRaster, TextWithoutSpacesWraps) {
+    BitmapText bt;
+    const int px = 16;   // 8 pixels a character
+    EXPECT_EQ(wrap(bt, "システムの電源をオフにします。保存していない内容は失われます。", 21 * 8, px, 3),
+              (std::vector<std::string>{"システムの電源をオフにします。保存していな", "い内容は失われます。"}));
+    // No line starts with the closing full stop.
+    EXPECT_EQ(wrap(bt, "系统将关闭电源。所有未保存的内容都将丢失。", 20 * 8, px, 3),
+              (std::vector<std::string>{"系统将关闭电源。所有未保存的内容都将丢", "失。"}));
+    // Thai breaks at its spaces first, and never between a letter and its mark.
+    EXPECT_EQ(wrap(bt, "ระบบจะปิดเครื่อง สิ่งที่คุณยังไม่ได้บันทึกจะหายไป", 16 * 8, px, 3),
+              (std::vector<std::string>{"ระบบจะปิดเครื่อง", "สิ่งที่คุณยังไม่", "ได้บันทึกจะหายไป"}));
 }
 
 TEST(CpuRaster, FillsAndFramesStayInsideTheirRectangle) {
@@ -274,6 +292,7 @@ TEST(CpuRaster, TheSelectedRowStandsOut) {
     // Every row shows text (white pixels).
     for (int i = 0; i < 4; i++) EXPECT_TRUE(anyPixel(c, l.rows[i], th.text)) << "row " << i;
     EXPECT_TRUE(anyPixel(c, l.title, th.text));
+    EXPECT_TRUE(anyPixel(c, l.header[0], th.dimText));   // why the menu is up
 }
 
 TEST(CpuRaster, AMoveRepaintsOnlyTwoRows) {
@@ -324,6 +343,11 @@ TEST(CpuRaster, TheDialogPaintsInsideItsBoxWithTheChoiceHighlighted) {
     EXPECT_TRUE(paintDialog(c, d, dt, 0) == d.box);
     EXPECT_TRUE(anyPixel(c, d.no, th.selected));
     EXPECT_FALSE(anyPixel(c, d.yes, th.selected));
+    // What is asked, what it does and both answers can be read.
+    EXPECT_TRUE(anyPixel(c, d.title, th.text));
+    for (const Rect& r : d.body) EXPECT_TRUE(anyPixel(c, r, th.dimText));
+    EXPECT_TRUE(anyPixel(c, d.no, th.text));
+    EXPECT_TRUE(anyPixel(c, d.yes, th.text));
     for (int y = 0; y < 720; y++)
         for (int x = 0; x < 960; x++) {
             const size_t i = (size_t)y * 960 + x;
@@ -368,16 +392,128 @@ TEST(CpuRaster, AFull1080pFrameIsFast) {
     Canvas c = b.canvas(0);
     const Layout l = layoutMenu(1920, 1080, 2, 4);
     const MenuTexts t = texts(bt, l, 2, 4);
-    const auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < 5; i++) paintMenu(c, l, t, i % 4, -1);
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-    EXPECT_LT(ms / 5, 50);
+    // The fastest of a few frames: a busy host slows some of them, a slow path all.
+    const auto fastest = [](Canvas& cv, const Layout& lay, const MenuTexts& tx) {
+        long long best = 1000000;
+        for (int i = 0; i < 5; i++) {
+            const auto t0 = std::chrono::steady_clock::now();
+            paintMenu(cv, lay, tx, i % 4, -1);
+            const auto took = std::chrono::steady_clock::now() - t0;
+            best = std::min<long long>(best, std::chrono::duration_cast<std::chrono::milliseconds>(took).count());
+        }
+        return best;
+    };
+    EXPECT_LT(fastest(c, l, t), 50);
     // A rotated panel (per-pixel mapping for text) is still well within a frame budget.
     Buffer r(1080, 1920);
     Canvas cr = r.canvas(90);
     const Layout lr = layoutMenu(cr.lw(), cr.lh(), 2, 4);
-    const auto t1 = std::chrono::steady_clock::now();
-    paintMenu(cr, lr, texts(bt, lr, 2, 4), 0, -1);
-    const auto msr = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t1).count();
-    EXPECT_LT(msr, 100);
+    EXPECT_LT(fastest(cr, lr, texts(bt, lr, 2, 4)), 100);
+}
+
+TEST(CpuRaster, TheFallbackFontsAccentsAndControls) {
+    // Every Latin-1 letter and sign has ink; the no-break space is empty.
+    for (uint32_t cp = 0xA0; cp <= 0xFF; cp++) {
+        const uint8_t* g = android::nanofont::glyph(cp);
+        int ink = 0;
+        for (int i = 0; i < 128; i++) ink += g[i] ? 1 : 0;
+        EXPECT_EQ(ink > 0, cp != 0xA0) << "U+" << cp;
+    }
+    // Controls and everything outside the table are '?'.
+    const uint8_t* q = android::nanofont::glyph('?');
+    for (uint32_t cp : {0u, 0x1Fu, 0x7Fu, 0x85u, 0x9Fu, 0x100u, 0xFFFFFFFFu})
+        EXPECT_TRUE(android::nanofont::glyph(cp) == q) << "U+" << cp;
+}
+
+TEST(CpuRaster, Utf8RefusesOtherSpellings) {
+    // Two and three bytes for an ASCII character, a surrogate, past U+10FFFF: no character of theirs.
+    for (const char* bad : {"\xC0\xAF", "\xE0\x81\xA1", "\xED\xA0\x80", "\xF4\x90\x80\x80"})
+        for (char32_t c : decodeUtf8(bad)) EXPECT_EQ((uint32_t)c, 0xFFFDu);
+    // The first and last of each length are kept.
+    EXPECT_TRUE(decodeUtf8("\xC2\x80\xDF\xBF") == (std::u32string{0x80, 0x7FF}));
+    EXPECT_TRUE(decodeUtf8("\xE0\xA0\x80\xEF\xBF\xBF") == (std::u32string{0x800, 0xFFFF}));
+    EXPECT_TRUE(decodeUtf8("\xF0\x90\x80\x80\xF4\x8F\xBF\xBF") == (std::u32string{0x10000, 0x10FFFF}));
+}
+
+TEST(CpuRaster, AVeryLongNameStaysSmall) {
+    BitmapText bt;
+    const std::string name(100000, 'a');
+    const AlphaImage img = bt.render(name, 64);
+    EXPECT_EQ(img.w, 65536);
+    EXPECT_EQ(img.h, 64);
+    EXPECT_EQ(bt.measure(name, 64), 100000 * 8 * 4);
+    EXPECT_EQ(bt.render("A", 1 << 20).h, 512);
+    const std::vector<std::string> lines = wrap(bt, name, 40 * 8, 16, 3);
+    ASSERT_EQ(lines.size(), 3u);
+    EXPECT_EQ(lines[0], std::string(40, 'a'));
+    EXPECT_EQ(lines[2], std::string(37, 'a') + "...");
+}
+
+// What the panel is sent, read from the buffer itself and not back through the canvas.
+
+TEST(CpuRaster, APixelIsRedGreenBlueInMemory) {
+    // Android's RGBX_8888 and the plane's XBGR8888 (libthimsy-plane's TP_RESCUE_FORMAT).
+    const Pixel p = rgb(0x11, 0x22, 0x33);
+    const unsigned char want[4] = {0x11, 0x22, 0x33, 0xFF};
+    EXPECT_EQ(std::memcmp(&p, want, 4), 0);
+}
+
+TEST(CpuRaster, EachTurnPutsThePictureTheRightWayUp) {
+    // A 480x640 panel. The ARC-D's is mounted for 90: the picture's top left is the panel's top right, as
+    // libthimsy-plane's tests/fixtures/panel_rotation.txt has it.
+    const int W = 480, H = 640;
+    const struct { int rot, topLeft, topRight; } cases[] = {
+        {0, 0, W - 1},
+        {90, W - 1, W * H - 1},
+        {180, W * H - 1, W * (H - 1)},
+        {270, W * (H - 1), 0},
+    };
+    AlphaImage dot;
+    dot.w = dot.h = 1;
+    dot.a = {255};
+    const Pixel left = rgb(255, 0, 0), right = rgb(0, 255, 0);
+    for (const auto& k : cases) {
+        SCOPED_TRACE(k.rot);
+        Buffer filled(W, H), drawn(W, H);
+        Canvas f = filled.canvas(k.rot), t = drawn.canvas(k.rot);
+        const Rect all{0, 0, f.lw(), f.lh()};
+        fill(f, Rect{0, 0, 1, 1}, left);
+        fill(f, Rect{f.lw() - 1, 0, 1, 1}, right);
+        blit(t, dot, 0, 0, left, all);   // text takes another way to the buffer than the boxes
+        blit(t, dot, t.lw() - 1, 0, right, all);
+        for (const Buffer* b : {&filled, &drawn}) {
+            EXPECT_EQ(b->px[(size_t)k.topLeft], left);
+            EXPECT_EQ(b->px[(size_t)k.topRight], right);
+        }
+    }
+}
+
+TEST(CpuRaster, ABufferWithPaddedRowsHoldsTheSamePicture) {
+    // A display's rows can be longer than the picture (the stride): 720 pixels in rows of 768.
+    BitmapText bt;
+    const int W = 720, H = 480, S = 768;
+    const Pixel untouched = 0x12345678;
+    for (int rot : kRots) {
+        SCOPED_TRACE(rot);
+        Buffer tight(W, H), padded(S, H);
+        std::fill(padded.px.begin(), padded.px.end(), untouched);
+        Canvas a = tight.canvas(rot);
+        Canvas b{padded.px.data(), W, H, S, rot};
+        const Layout l = layoutMenu(a.lw(), a.lh(), 1, 4);
+        const DialogLayout d = layoutDialog(l, 1);
+        DialogTexts dt;
+        dt.title = bt.render("Restart?", l.textH);
+        dt.body = {bt.render("Unsaved is lost.", l.textH)};
+        dt.no = bt.render("No", l.textH);
+        dt.yes = bt.render("Yes", l.textH);
+        for (Canvas* c : {&a, &b}) {
+            paintMenu(*c, l, texts(bt, l, 1, 4), 0, -1);
+            paintDialog(*c, d, dt, 0);
+        }
+        int wrong = 0;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < S; x++)
+                if (padded.px[(size_t)y * S + x] != (x < W ? tight.px[(size_t)y * W + x] : untouched)) wrong++;
+        EXPECT_EQ(wrong, 0);
+    }
 }

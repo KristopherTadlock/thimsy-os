@@ -27,7 +27,7 @@
 // display.
 //
 // - plan(): the connector's CRTC (the first it can use that is not lit), its mode (a monitor's
-//   pickOutputMode, the Auto rule the home's own output uses; a panel's preferred mode) and its turn
+//   pickOutputMode, up to 1920x1080, else its own; a panel's preferred mode) and its turn
 //   (a monitor is never turned; a panel by the rotation contract, its own DRM panel orientation
 //   first, as Display.h's chooseRotation for the main panel).
 // - Nano's home draws each frame with one matrix (sDrmRotMat: the main screen's turn and the y-flip a
@@ -37,8 +37,9 @@
 //   itself (direct).
 // - FlipChain: the three buffers. The first frame is a modeset (SETCRTC); later ones are flips with no
 //   event (the home reads its own flips' events from the same descriptor, drmDrainPageFlipEvents). A
-//   flip refused with EBUSY means the last one is still queued: the frame waits and goes out with the
-//   next present, so the home never waits on the second screen.
+//   flip refused with EBUSY means the last one is still queued: the frame waits, and the next present's
+//   frame takes its place, so the home never waits on the second screen. When no present follows (the
+//   Control Center's black frame as it leaves, a closed menu's last one), settle() sends it.
 #pragma once
 
 #include <stdint.h>
@@ -83,8 +84,8 @@ void canvasSize(int logicalW, int logicalH, const Mat& draw, int* w, int* h);
 // panel's (DSI, eDP, LVDS, DPI, SPI).
 bool isMonitor(const std::string& connector);
 
-// The mode a second screen gets: a monitor's by pickOutputMode (Display.h), a panel's preferred one
-// (else its first). -1 when the list is empty or no monitor mode fits.
+// The mode a second screen gets: a monitor's by pickOutputMode (Display.h); a panel's, and that of a
+// monitor with none up to 1920x1080, the preferred one (else the first). -1 when the list is empty.
 int pickMode(const std::vector<thimsy::kms::Mode>& modes, bool monitor);
 
 // Where and how the second screen is lit.
@@ -106,6 +107,7 @@ int panelTurn(const std::string& rotationSource, const std::string& panelOrienta
 
 // Reads the card on fd and plans the connector: false with *why when it is not on the card, not
 // connected, has no CRTC left or no mode. The turn is the caller's (panelTurn) and left 0.
+// A monitor's modes are read from it now (an EDID read), as it may have come since the splash.
 // lease: fd is a lease of the second screen's objects (the overlay's), so every CRTC it lists is the
 // caller's own, lit or not: an overlay the stage started again finds the CRTC still lit by the one
 // before it (the stage holds the lease open), and lights it again. On the whole card (the home) a
@@ -156,10 +158,34 @@ int parseLeaseFd(const char* text);
 // when the list cannot be read, and with *err the first RMFB refused (the rest are still tried).
 int removeFileFbs(int fd, const thimsy::kms::IoctlFn& io, std::string* err);
 
+// The framebuffer Nano's main frames were drawing into when a pass on the second screen began, bound
+// again once that pass is out. The overlay's main frames go into its plane layer's canvas, which stays
+// bound from one frame to the next: with 0 left in its place, the first menu frame back on the main
+// screen after the second screen went away was drawn nowhere, and an older one shown.
+class MainTarget {
+ public:
+    // A pass begins with `bound` bound; `own`: one of the second screen's own (bound twice for one pass).
+    void left(uint32_t bound, bool own) {
+        if (!own) fbo_ = bound;
+    }
+    // The pass is out: what to bind again, 0 when none was noted.
+    uint32_t back() {
+        const uint32_t fbo = fbo_;
+        fbo_ = 0;
+        return fbo;
+    }
+
+ private:
+    uint32_t fbo_ = 0;
+};
+
 // The three buffers of a lit second screen (above).
 class FlipChain {
  public:
     static constexpr int kSlots = 3;
+    // How long a refused frame waits for a newer one before settle() sends it: longer than any gap
+    // between the frames of a menu in motion, whose next frame a flip sent before it would only delay.
+    static constexpr int64_t kSettleMs = 100;
 
     FlipChain(int fd, thimsy::kms::IoctlFn io, const Plan& plan, const uint32_t (&fbIds)[kSlots]);
 
@@ -169,6 +195,10 @@ class FlipChain {
     // Shows target()'s frame: the modeset for the first, else a flip (EBUSY: it waits for the next
     // present). false with *err when the modeset or a flip is refused for another reason.
     bool present(std::string* err);
+    // Once a loop turn, outside a pass: sends the frame that waits once kSettleMs went by with no
+    // present since it was first seen here. Nothing is asked of the kernel otherwise. false with *err
+    // as present()'s.
+    bool settle(int64_t nowMs, std::string* err);
     // The CRTC turned off (the frame on it is never shown again).
     void off();
     bool lit() const { return lit_; }
@@ -184,7 +214,8 @@ class FlipChain {
     bool lit_ = false;
     int shown_ = -1;    // on the screen
     int queued_ = -1;   // flipped, not yet known to be on the screen
-    int waiting_ = -1;  // drawn, its flip refused (EBUSY): goes out at the next present
+    int waiting_ = -1;  // drawn, its flip refused (EBUSY): goes out at the next present or settle
+    int64_t waitSeenMs_ = -1;   // when settle() first saw it wait; -1: not yet
 };
 
 }  // namespace secondscreen

@@ -43,17 +43,15 @@ if ! is_nano_base "$SYSTEM"; then
   exit 0
 fi
 mkdir -p "$cache"
-if [[ ! -f "$DRIVER" ]]; then
+if ! has_sha256 "$SHA256" "$DRIVER"; then
   zip="$cache/Mesa-PanVK-26.3.1-thimsy8.zip"
-  [[ -f "$zip" ]] || { curl -fsSL --retry 3 -o "$zip.partial" "$ZIP_URL" && mv "$zip.partial" "$zip"; } ||
-    { echo "download failed: $ZIP_URL" >&2; exit 1; }
-  echo "$ZIP_SHA256  $zip" | sha256sum -c --quiet ||
-    { rm -f "$zip"; echo "checksum mismatch: $zip (deleted from the cache)" >&2; exit 1; }
-  unzip -p "$zip" libvulkan_panfrost.so >"$DRIVER.partial" && mv "$DRIVER.partial" "$DRIVER"
+  fetch_checked "$ZIP_URL" "$ZIP_SHA256" "$zip"
+  unzip -p "$zip" libvulkan_panfrost.so >"$DRIVER.partial"
+  has_sha256 "$SHA256" "$DRIVER.partial" ||
+    { rm -f "$DRIVER.partial"; echo "checksum mismatch: libvulkan_panfrost.so in $zip" >&2; exit 1; }
+  mv "$DRIVER.partial" "$DRIVER"
   rm -f "$zip"
 fi
-echo "$SHA256  $DRIVER" | sha256sum -c --quiet ||
-  { rm -f "$DRIVER"; echo "checksum mismatch: $DRIVER (deleted from the cache)" >&2; exit 1; }
 
 bash "$(dirname "$0")/../scripts/build_panvk_driver.sh" "$cache/PanVKDriver.apk" "$cache/panvk-driver.keystore" "$DRIVER"
 app_dir="$SYSTEM/app/PanVKDriver"

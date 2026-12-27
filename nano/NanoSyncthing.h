@@ -7,8 +7,8 @@
 
 // NanoSyncthing - a client for the Syncthing daemon's REST API, for the nano menu.
 //
-// The daemon (external/gammaos-syncthing) listens on 127.0.0.1:8384 and authenticates with the
-// API key it writes into its config.xml. This file is the whole of nano's knowledge of that API:
+// The daemon (external/gammaos-syncthing) listens on 127.0.0.1:8384, or the port the player chose, and
+// authenticates with the API key it writes into its config.xml. This file is the whole of nano's knowledge of that API:
 // a loopback HTTP/1.1 client (no library dependency, no TLS: loopback only), a typed view of the
 // parts of the config and status the menu shows, and the mutations the menu offers. Nothing here
 // touches the UI or the nav stack; NanoMenuSyncthing.cpp builds the screens on top of it and
@@ -21,8 +21,10 @@
 #pragma once
 
 #include "NanoJson.h"
+#include "NanoSyncthingRules.h"
 
 #include <stdint.h>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -36,12 +38,14 @@ struct HttpResult {
     int status = 0;          // HTTP status, 0 when the request never reached the daemon
     std::string body;
     std::string error;       // transport-level failure (connect / timeout / short read), else empty
+    bool timedOut = false;   // sent, but not answered in time
+    bool refused = false;    // nothing was sent: no one listens on the port
     bool ok() const { return status >= 200 && status < 300; }
 };
 
-// One request to the loopback API. `path` is the request target ("/rest/system/status?x=1"),
-// `body` is sent as application/json when non-empty. Blocks up to timeoutMs. Never throws.
-HttpResult httpRequest(const char* method, const std::string& path, const std::string& apiKey,
+// One request to the API on 127.0.0.1:`port`. `path` is the request target ("/rest/system/status?x=1"),
+// `body` is sent as application/json when non-empty. The whole answer has timeoutMs to arrive. Never throws.
+HttpResult httpRequest(int port, const char* method, const std::string& path, const std::string& apiKey,
                        const std::string& body, int timeoutMs);
 
 // ---- model (the subset of the config and status the menu shows) --------------------
@@ -58,8 +62,7 @@ struct FolderCfg {
     bool ignorePerms = true;           // Android storage has no meaningful permission bits
     std::string versioningType;        // "" | trashcan | simple | staggered | external
     std::string versioningParam;       // trashcan cleanoutDays / simple keep / staggered maxAge
-    int  minDiskFreePct = 1;
-    njson::Value raw;                  // the daemon's full object, so an edit round-trips the rest
+    njson::Value raw;                  // the daemon's full object: what the menu has no row for
 };
 
 struct FolderStatus {
@@ -80,7 +83,6 @@ struct DeviceCfg {
     bool introducer = false;
     bool autoAcceptFolders = false;
     std::string compression;           // metadata | always | never
-    njson::Value raw;
 };
 
 struct DeviceConn {
@@ -90,7 +92,7 @@ struct DeviceConn {
     std::string type;                  // tcp-client | tcp-server | quic-* | relay-*
     std::string clientVersion;
     int64_t inBytesTotal = 0, outBytesTotal = 0;
-    double  completion = 100.0;        // % of shared data this device has (from /rest/db/completion)
+    double  completion = -1.0;         // % of shared data this device has (from /rest/db/completion); -1 unknown
     std::string lastSeen;              // RFC3339 (from /rest/stats/device)
 };
 
@@ -107,9 +109,8 @@ struct Options {
     int  maxSendKbps = 0, maxRecvKbps = 0;
     bool limitBandwidthInLan = false;
     int  maxFolderConcurrency = 0;
-    int  minHomeDiskFreePct = 1;
+    std::string minHomeDiskFree = "1%";   // freeSpaceText
     bool urAccepted = false;           // anonymous usage reporting
-    bool crashReportingEnabled = false;
 };
 
 struct GuiCfg {
@@ -120,7 +121,7 @@ struct GuiCfg {
 };
 
 // Everything one refresh of the menu needs, fetched together so a screen never mixes data from
-// two points in time. `seq` increments per successful fetch; the UI rebuilds on change.
+// two points in time.
 struct Snapshot {
     bool apiOk = false;                // the daemon answered
     std::string error;                 // why not, when !apiOk
@@ -135,29 +136,38 @@ struct Snapshot {
     std::vector<PendingFolder> pendingFolders;
     Options options;
     GuiCfg gui;
+    bool defaultsRead = false;                          // the config names a path for new folders:
+    std::string newFolderPath;                          // where a folder accepted by itself goes ("~": the home)
     std::vector<std::string> discoveryErrors;           // "server: error" lines from /rest/system/discovery
     std::vector<std::string> listeners;                 // "addr: ok|error" from connectionServiceStatus
-    uint32_t seq = 0;
+    bool logRead = false;                               // the tail of the log, read while its screen is open
+    std::vector<std::string> log;
+    std::string logError;
 };
 
 // ---- client -------------------------------------------------------------------
 
 class Client {
 public:
-    // Reads the API key from the daemon's config.xml (SyncthingPaths.h's configXml). False when the
-    // daemon has never run (no config yet) or the file is unreadable.
-    bool loadApiKey();
-    bool hasApiKey() const { return !mApiKey.empty(); }
+    // The error while the web interface's own settings keep this client out (GuiAccess::reachable).
+    static const char kWebGuiElsewhere[];
 
     // One full refresh. Returns false and fills out.error when the daemon did not answer at all;
     // partial failures of secondary calls (stats, pending) leave those parts empty but succeed.
-    bool fetchSnapshot(Snapshot& out, int timeoutMs = 4000);
+    // Stops between two calls, returning false, when wanted (if given) says no.
+    bool fetchSnapshot(Snapshot& out, const std::function<bool()>& wanted = nullptr);
 
-    // Folder mutations. Add and edit share one call (PUT is an upsert); a new folder must carry
-    // id, label, path and type. Errors come back as a short message for a dialog.
-    bool putFolder(const FolderCfg& f, std::string& err);
+    // Folder mutations. addFolder and addDevice refuse an ID the daemon has already (kFolderExists,
+    // kDeviceExists): sending one would replace its path, its devices and all its settings. An
+    // edit sends only what changed (PATCH), so what another client changed meanwhile stays, and one
+    // of an object that was removed fails instead of bringing it back. Errors come back as a short
+    // message for a dialog.
+    static const char kFolderExists[];
+    static const char kDeviceExists[];
+    bool addFolder(const FolderCfg& f, std::string& err);
+    bool patchFolder(const std::string& id, const njson::Value& change, std::string& err);
+    bool shareFolder(const std::string& id, const std::string& deviceId, bool on, std::string& err);
     bool removeFolder(const std::string& id, std::string& err);
-    bool setFolderPaused(const std::string& id, bool paused, std::string& err);
     bool rescanFolder(const std::string& id, std::string& err);
     bool overrideFolder(const std::string& id, std::string& err);   // send-only: push local state
     bool revertFolder(const std::string& id, std::string& err);     // receive-only: drop local changes
@@ -165,35 +175,35 @@ public:
     bool setIgnores(const std::string& id, const std::vector<std::string>& lines, std::string& err);
 
     // Device mutations.
-    bool putDevice(const DeviceCfg& d, std::string& err);
+    bool addDevice(const DeviceCfg& d, std::string& err);
+    bool patchDevice(const std::string& id, const njson::Value& change, std::string& err);
     bool removeDevice(const std::string& id, std::string& err);
-    bool setDevicePaused(const std::string& id, bool paused, std::string& err);
 
     // Pending requests from other devices.
     bool dismissPendingDevice(const std::string& id, std::string& err);
     bool dismissPendingFolder(const std::string& folderId, const std::string& deviceId, std::string& err);
 
-    // Daemon options and GUI.
-    bool setOptions(const Options& o, const std::string& myID, std::string& err);
-    bool setGui(const GuiCfg& g, const std::string& newPassword, std::string& err);
+    // Daemon options and GUI: only the members of `change` are changed.
+    bool patchOptions(const njson::Value& change, std::string& err);
+    bool patchGui(const njson::Value& change, std::string& err);
+    bool patchFolderDefaults(const njson::Value& change, std::string& err);   // what a new folder starts with
     bool restart(std::string& err);
-    bool shutdown(std::string& err);
 
     // Tail of the daemon log (most recent last), for the Logs screen.
     bool fetchLog(std::vector<std::string>& lines, int maxLines, std::string& err);
 
-    // The folder ID Syncthing would generate for a new folder (matches the web GUI's style).
-    static std::string newFolderId();
-    // Validates the 56-character device ID format the user typed (with or without dashes).
-    static bool normaliseDeviceId(const std::string& in, std::string& out);
-
 private:
+    // Reads the API key and the port from the daemon's config.xml (SyncthingPaths.h's configXml). False
+    // when the daemon has never run (no config yet) or the file is unreadable.
+    bool loadAccess();
+    HttpResult ask(const char* method, const std::string& path, const std::string& body, int timeoutMs);
     HttpResult call(const char* method, const std::string& path, const std::string& body = std::string(),
                     int timeoutMs = 4000);
     bool getJson(const std::string& path, njson::Value& out, std::string& err, int timeoutMs = 4000);
     bool sendJson(const char* method, const std::string& path, const njson::Value& v, std::string& err);
     bool post(const std::string& path, std::string& err);
-    std::string mApiKey;
+    bool stored(const char* list, const char* idKey, const std::string& id, njson::Value& out, std::string& err);
+    GuiAccess mAccess;
 };
 
 // Human formatting shared by every screen (bytes -> "1.2 GB", RFC3339 -> "3 min ago").

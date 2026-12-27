@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-// 1:1 transcription of the web app DATA[] tree (/work/ps3/xmb-app/index.html
-// lines 1133+). Every category, item, submenu, icon index, description and
-// value is copied verbatim. The Users / PlayStation Network / Friends
-// categories are intentionally excluded (per the port spec). The Game category
-// keeps these firmware items; the nano emulator consoles + Recently Played +
-// Applications are appended at runtime in buildPs3Cats (the only nano addition).
+// The home menu's own rows, on Android and Linux: every category, row and submenu that does not come
+// from a scan. It began as a copy of the PS3's menu; the PS3 rows this system has no use for are
+// compiled out (NANO_XMB_HIDE_LEGACY). buildPs3Cats adds the consoles, Recently Played, the
+// applications and the media libraries. What a row shows and does is in NanoMenuPS3Menu.cpp: the
+// setting bound to it (kPs3Bindings, whose value replaces the one written here), its own branch in
+// ps3XmbSelect, or its page in openPs3Dialog. tests/unit/test_menu_rows.py checks that each has one.
 //
 // icon = xmb_icon index NNN; -1 = special (PlayStation Store, no nano asset).
 // action: 0 none, 1 dialog, 2 landing.
@@ -31,7 +31,6 @@
 
 namespace android {
 
-#define PS3D  Ps3DataItem
 #define PS3CH(arr)  (arr), (int)(sizeof(arr)/sizeof((arr)[0]))
 
 // Set to 1 to hide PS3-firmware / legacy XMB items that are not relevant on this
@@ -344,7 +343,7 @@ static const Ps3DataItem kDevOptionsCh[] = {
 };
 static const Ps3DataItem kGamepadCh[] = {
   {"Controller Enable",22,"Enable the Thimsy gamepad input layer.","Off",1,nullptr,0},
-  {"Merge Controllers",22,"On: the built-in controls and one external controller play together as player 1, and other controllers are players 2 and up. Off: the built-in controls are player 1 alone and every external controller is its own player. Applies in every display mode.","On",1,nullptr,0},
+  {"Merge Controllers",22,"On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.","On",1,nullptr,0},
   {"Hide Source Device",22,"Hide the original controller device from apps.","On",1,nullptr,0},
   {"ABXY Swap",22,"Swap the A/B and X/Y face buttons.","Off",1,nullptr,0},
   {"Invert Left Stick",22,"Invert the left analog stick axes.","Off",1,nullptr,0},
@@ -362,7 +361,7 @@ static const Ps3DataItem kGamepadCh[] = {
 // Mirrors the TvSettings "Slide behaviour" screen so the same config is in the XMB too.
 static const Ps3DataItem kSlideCh[] = {
   {"Slide Enable",70,"React to the configured slide button.","On",0,nullptr,0},
-  {"Slide Device",5,"Choose the input device that reports the slide (drills into a picker).","gpio-keys",0,nullptr,0},
+  {"Slide Device",5,"Choose the input device that reports the slide (drills into a picker).","Any device",0,nullptr,0},
   {"Slide Button Code",5,"Choose the slide event from the ones that device supports (drills into a picker).","88",0,nullptr,0},
   {"Slide Event Type",70,"evdev event type of the slide trigger (Key or Switch).","Key (EV_KEY)",0,nullptr,0},
   {"Slide Active Value",70,"Which event value means 'engaged' (High for most, Low for an inverted switch).","High (1)",0,nullptr,0},
@@ -413,6 +412,7 @@ static const Ps3DataItem kToolboxCh[] = {
   {"RGB LED",22,"Enable RGB LED lighting effects.","Off",1,nullptr,0},
   {"Launch Guard",22,"Guard against unintended application launches.","Off",1,nullptr,0},
   {"Widevine L3 Compatibility Mode",22,"Request L3 DRM licenses so streaming apps that reject uncertified devices can play. Video quality may be limited.","On",1,nullptr,0},
+  {"Control Centre",22,"Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.","Off",1,nullptr,0},
   {"Control Centre Double Tap",22,"Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.","Off",1,nullptr,0},
   {"Control Centre Timeout",22,"Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.","30 seconds",1,nullptr,0},
 };
@@ -444,46 +444,46 @@ static const Ps3DataItem kGammaRgbCh[] = {
 // FastMixer re-reads immediately (see ps3BumpEqSeqs in NanoMenuPS3Menu.cpp).
 static const Ps3DataItem kEqCrystCh[] = {
   {"Crystalizer",22,"Enhance audio clarity and dynamics.","Off",1,nullptr,0},
-  {"Cryst Amount",22,"Strength of the crystalizer enhancement.","0.5",1,nullptr,0},
-  {"Cryst Mix",22,"Blend between the original and the crystalized audio.","1.0",1,nullptr,0},
-  {"Cryst Frequency",22,"Centre frequency of the crystalizer band.","11500",1,nullptr,0},
+  {"Cryst Amount",22,"Strength of the crystalizer enhancement.","4.0",1,nullptr,0},
+  {"Cryst Mix",22,"Blend between the original and the crystalized audio.","0.95",1,nullptr,0},
+  {"Cryst Frequency",22,"Centre frequency of the crystalizer band.","9000",1,nullptr,0},
   {"Cryst Limit",22,"Output limiter ceiling for the crystalizer.","0.30",1,nullptr,0},
-  {"Cryst Pre-gain",22,"Gain applied before the crystalizer.","0",1,nullptr,0},
+  {"Cryst Pre-gain",22,"Gain applied before the crystalizer.","-8",1,nullptr,0},
   {"Cryst Post-gain",22,"Gain applied after the crystalizer.","0",1,nullptr,0},
 };
 static const Ps3DataItem kEqLbpCh[] = {
   {"Bass Limiter",22,"Limit excessive bass to protect the speakers.","Off",1,nullptr,0},
-  {"Bass Threshold",22,"Level at which the bass limiter engages.","0.69",1,nullptr,0},
+  {"Bass Threshold",22,"Level at which the bass limiter engages. At 0 there may be almost no sound.","0.85",1,nullptr,0},
   {"Bass Attack",22,"How quickly the bass limiter responds (ms).","4",1,nullptr,0},
-  {"Bass Release",22,"How quickly the bass limiter recovers (ms).","110",1,nullptr,0},
-  {"Bass Frequency",22,"Crossover frequency for the bass limiter (Hz).","160",1,nullptr,0},
+  {"Bass Release",22,"How quickly the bass limiter recovers (ms).","60",1,nullptr,0},
+  {"Bass Frequency",22,"Crossover frequency for the bass limiter (Hz).","120",1,nullptr,0},
 };
 static const Ps3DataItem kEqMpCh[] = {
   {"Mid Protector",22,"Protect the midrange from distortion.","Off",1,nullptr,0},
-  {"Mid High-Pass",22,"High-pass corner for the midrange protector (Hz).","220",1,nullptr,0},
-  {"Mid Low-Pass",22,"Low-pass corner for the midrange protector (Hz).","5800",1,nullptr,0},
-  {"Mid Threshold",22,"Level at which the midrange protector engages.","0.92",1,nullptr,0},
-  {"Mid Attack",22,"How quickly the midrange protector responds (ms).","2",1,nullptr,0},
-  {"Mid Release",22,"How quickly the midrange protector recovers (ms).","120",1,nullptr,0},
+  {"Mid High-Pass",22,"High-pass corner for the midrange protector (Hz).","200",1,nullptr,0},
+  {"Mid Low-Pass",22,"Low-pass corner for the midrange protector (Hz).","6000",1,nullptr,0},
+  {"Mid Threshold",22,"Level at which the midrange protector engages. At 0 there may be almost no sound.","0.90",1,nullptr,0},
+  {"Mid Attack",22,"How quickly the midrange protector responds (ms).","3",1,nullptr,0},
+  {"Mid Release",22,"How quickly the midrange protector recovers (ms).","80",1,nullptr,0},
 };
 static const Ps3DataItem kEqWideCh[] = {
   {"Stereo Widener",22,"Widen the stereo image.","Off",1,nullptr,0},
   {"Widener Amount",22,"Strength of the stereo widening.","1.0",1,nullptr,0},
   {"Widener Mix",22,"Blend between the original and the widened audio.","0.35",1,nullptr,0},
-  {"Widener Pre-gain",22,"Gain applied before the widener.","0",1,nullptr,0},
-  {"Widener Limit",22,"Output limiter ceiling for the widener.","0.5",1,nullptr,0},
-  {"Widener High-Pass",22,"High-pass corner for the widener (Hz).","500",1,nullptr,0},
+  {"Widener Pre-gain",22,"Gain applied before the widener.","1.00",1,nullptr,0},
+  {"Widener Limit",22,"Output limiter ceiling for the widener.","1.00",1,nullptr,0},
+  {"Widener High-Pass",22,"High-pass corner for the widener (Hz).","2500",1,nullptr,0},
   {"Widener Centre",22,"Centre frequency for the widener (Hz).","2000",1,nullptr,0},
 };
 static const Ps3DataItem kEqPeq1Ch[] = {
   {"Parametric EQ 1",22,"Enable the first parametric EQ band.","Off",1,nullptr,0},
-  {"PEQ1 Band 0",22,"First parametric EQ b0 coefficient.","1.0",1,nullptr,0},
+  {"PEQ1 Band 0",22,"First parametric EQ b0 coefficient. At 0 there may be no sound.","1.0",1,nullptr,0},
   {"PEQ1 Band 1",22,"First parametric EQ b1 coefficient.","0",1,nullptr,0},
   {"PEQ1 Band 2",22,"First parametric EQ b2 coefficient.","0",1,nullptr,0},
 };
 static const Ps3DataItem kEqPeq2Ch[] = {
   {"Parametric EQ 2",22,"Enable the second parametric EQ band.","Off",1,nullptr,0},
-  {"PEQ2 Band 0",22,"Second parametric EQ b0 coefficient.","1.0",1,nullptr,0},
+  {"PEQ2 Band 0",22,"Second parametric EQ b0 coefficient. At 0 there may be no sound.","1.0",1,nullptr,0},
   {"PEQ2 Band 1",22,"Second parametric EQ b1 coefficient.","0",1,nullptr,0},
   {"PEQ2 Band 2",22,"Second parametric EQ b2 coefficient.","0",1,nullptr,0},
 };
@@ -549,7 +549,7 @@ static const Ps3DataItem kSettingsItems[] = {
 
 // ---- Photo --------------------------------------------------------------
 static const Ps3DataItem kPhotoItems[] = {
-  {"Search for Media Servers",35,"Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.",nullptr,0,nullptr,0},
+  {"Media Folders",35,"Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.",nullptr,0,nullptr,0},
 #if !NANO_XMB_HIDE_LEGACY
   {"Photo Gallery",64,"",nullptr,0,nullptr,0},   // no subtitle: the cinfo hover overlay provides the description (1:1 with the web, whose Photo Gallery item has no description)
 #endif
@@ -559,14 +559,14 @@ static const Ps3DataItem kPhotoItems[] = {
 // ---- Music --------------------------------------------------------------
 static const Ps3DataItem kMusicItems[] = {
   {"Internet Radio",3,"Browse and listen to free live Internet radio stations from a community station list. Streams play over the Internet and are not hosted or verified by Thimsy.",nullptr,0,nullptr,0},
-  {"Search for Media Servers",35,"Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.",nullptr,0,nullptr,0},
+  {"Media Folders",35,"Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.",nullptr,0,nullptr,0},
   {"Playlists",37,nullptr,nullptr,0,nullptr,0},
 };
 
 // ---- Video --------------------------------------------------------------
 static const Ps3DataItem kVideoItems[] = {
   {"IPTV",4,"Browse and watch free live IPTV channels from the community Free-TV/IPTV project. Channels are streamed over the Internet and are not hosted or verified by Thimsy.",nullptr,0,nullptr,0},
-  {"Search for Media Servers",35,"Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.",nullptr,0,nullptr,0},
+  {"Media Folders",35,"Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.",nullptr,0,nullptr,0},
 #if !NANO_XMB_HIDE_LEGACY
   {"Video Editor & Uploader",67,"You can edit a video that you like, upload it to a video sharing website, and then invite your friends to view the video.",nullptr,0,nullptr,0},
 #endif
@@ -623,7 +623,6 @@ static const Ps3DataCat kPs3DataCats[] = {
 static const int kPs3DataCatCount = (int)(sizeof(kPs3DataCats)/sizeof(kPs3DataCats[0]));
 
 #undef PS3CH
-#undef PS3D
 
 } // namespace android
 

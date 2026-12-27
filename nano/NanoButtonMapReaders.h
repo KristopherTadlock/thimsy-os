@@ -124,6 +124,9 @@ std::string cfgValue(const std::string& text, const std::string& key, bool* foun
 std::string iniValue(const std::string& text, const std::string& section, const std::string& key,
                      bool* found = nullptr);
 bool iniHasSection(const std::string& text, const std::string& section);
+// Device paths as root reads them: shared storage and a card at their raw folders (NanoMenu's
+// rawStoragePath), /data/user/0 as /data/data. Any other /storage path gives "" (nothing read).
+std::string rawPath(const std::string& p);
 // A PSP disc's id ("ULUS10041") from an ISO's UMD_DATA.BIN or a PBP's PARAM.SFO; "" otherwise.
 std::string pspDiscId(const ReaderEnv& env, const std::string& devicePath);
 // A Dolphin game: its id and revision from the disc header (ISO, GCM, RVZ/WIA's copy of it, WBFS,

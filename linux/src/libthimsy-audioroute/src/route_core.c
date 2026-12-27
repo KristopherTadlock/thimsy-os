@@ -4,6 +4,7 @@
 #include "route_core.h"
 
 #include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 
 int tr_card_parse(const char* text, size_t len) {
@@ -53,4 +54,24 @@ int tr_due(long long now_ms, long long* next_ms, long long interval_ms) {
     if (now_ms < *next_ms) return 0;
     *next_ms = now_ms + interval_ms;
     return 1;
+}
+
+void tr_retry_failed(tr_retry* t, int card, long long now_ms) {
+    if (t->card != card) t->failures = 0;
+    t->card = card;
+    if (t->failures <= TR_RETRY_MAX) t->failures++;
+    t->next_ms = t->failures > TR_RETRY_MAX ? -1 : now_ms + ((long long)TR_RETRY_MS << (t->failures - 1));
+}
+
+int tr_retry_due(const tr_retry* t, long long now_ms) {
+    return t->failures > 0 && t->next_ms >= 0 && now_ms >= t->next_ms;
+}
+
+int tr_retry_may(const tr_retry* t, int card, long long now_ms) {
+    return t->failures == 0 || t->card != card || tr_retry_due(t, now_ms);
+}
+
+unsigned int tr_poll_events(int playing, int err, unsigned int revents) {
+    if (playing && (err < 0 || (revents & (POLLERR | POLLHUP | POLLNVAL)))) return POLLOUT;
+    return revents;
 }

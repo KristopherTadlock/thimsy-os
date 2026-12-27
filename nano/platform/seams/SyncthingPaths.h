@@ -60,6 +60,40 @@ std::string defaultFolderRoot();
 // it to the product model, once.
 std::string factoryDeviceName();
 
+// Whether a path has a ".." part. Such a folder is refused on every platform before the rules below:
+// they look at a path's beginning, and ".." would lead out of the place they allowed.
+inline bool climbs(const std::string& path) {
+    for (size_t at = 0; at <= path.size();) {
+        size_t end = path.find('/', at);
+        if (end == std::string::npos) end = path.size();
+        if (end - at == 2 && path.compare(at, 2, "..") == 0) return true;
+        at = end + 1;
+    }
+    return false;
+}
+
+// The folder name for a label another device offered (its folder's id when the label has nothing
+// usable): one path part that FAT and exFAT take too, never hidden, "." or "..".
+inline std::string folderNameFor(const std::string& label, const std::string& id) {
+    for (const std::string* from : {&label, &id}) {
+        std::string name;
+        for (char c : *from) {
+            const unsigned char u = (unsigned char)c;
+            const bool bad = u < 0x20 || u == 0x7f || std::string("/\\:*?\"<>|").find(c) != std::string::npos;
+            name += bad ? '_' : c;
+        }
+        name.erase(0, name.find_first_not_of(" ."));   // all of it when there is nothing else
+        if (name.size() > 120) {
+            size_t cut = 120;
+            while (cut > 0 && ((unsigned char)name[cut] & 0xC0) == 0x80) cut--;   // a whole UTF-8 character
+            name.resize(cut);
+        }
+        while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
+        if (!name.empty()) return name;
+    }
+    return "folder";
+}
+
 // The path the daemon is given for a folder the user picked or typed: the raw storage path on the
 // firmware, the path as it is on Linux (with the links resolved: /sdcard, /storage/self/primary,
 // /data/media/<u>, /mnt/user/<u>/emulated/<u> and /mnt/media_rw/<id> to /storage/...). Repeated

@@ -19,11 +19,13 @@
 // modes, and a trial as Nano's worker and render thread run it (the worker waits; the render thread
 // splashes again).
 
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -32,6 +34,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -46,12 +49,37 @@ namespace mm = nanolinux::monitormodes;
 
 namespace {
 
+// The files and folders synced while a test listens (StoredMeansOnTheDisk), in order, and whether the
+// target was in place by then.
+struct Synced {
+    std::string target;
+    std::vector<std::pair<std::string, bool>> paths;
+};
+Synced* gSynced = nullptr;
+
+}  // namespace
+
+// In place of libc's for this program: the same call, noted.
+extern "C" int fsync(int fd) {
+    if (gSynced != nullptr) {
+        char path[PATH_MAX];
+        const ssize_t n = readlink(("/proc/self/fd/" + std::to_string(fd)).c_str(), path, sizeof(path));
+        struct stat sb;
+        gSynced->paths.emplace_back(std::string(path, n > 0 ? (size_t)n : 0),
+                                    stat(gSynced->target.c_str(), &sb) == 0);
+    }
+    return (int)syscall(SYS_fsync, fd);
+}
+
+namespace {
+
 class FakeEnv : public Env {
  public:
     std::atomic<int64_t> now{50000};
     std::mutex mu;
     std::map<std::string, std::string> files;
     std::map<std::string, std::string> props;
+    std::string refused;   // a path that cannot be written (a full card)
 
     int64_t nowMs() override { return now.load(); }
     bool readFile(const std::string& path, std::string* out) override {
@@ -63,6 +91,7 @@ class FakeEnv : public Env {
     }
     bool writeFile(const std::string& path, const std::string& text) override {
         std::lock_guard<std::mutex> lk(mu);
+        if (path == refused) return false;
         files[path] = text;
         return true;
     }
@@ -116,14 +145,15 @@ std::vector<DrmMode> modes() {
 }
 
 // The base block of an EDID: maker SKG, product 0x1234, model year 2024, name "THIMSY TEST", its
-// preferred mode the 2560x1440 above.
-std::string edid() {
+// preferred mode the 2560x1440 above. Another productLow is another model; not valid: a wrong checksum,
+// which gives no key.
+std::string edid(uint8_t productLow = 0x34, bool valid = true) {
     uint8_t e[128] = {0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00};
     const char* pnp = "SKG";
     const uint16_t id = (uint16_t)(((pnp[0] - '@') << 10) | ((pnp[1] - '@') << 5) | (pnp[2] - '@'));
     e[8] = (uint8_t)(id >> 8);
     e[9] = (uint8_t)(id & 0xff);
-    e[10] = 0x34;
+    e[10] = productLow;
     e[11] = 0x12;
     e[16] = 0xff;          // model year
     e[17] = 2024 - 1990;
@@ -136,6 +166,7 @@ std::string edid() {
     uint8_t sum = 0;
     for (int i = 0; i < 127; i++) sum = (uint8_t)(sum + e[i]);
     e[127] = (uint8_t)(0x100 - sum);
+    if (!valid) e[127] ^= 1;
     return std::string((const char*)e, sizeof(e));
 }
 
@@ -211,6 +242,23 @@ TEST(MonitorModes, AutoTakesTheNativeSizeAndMarksIt) {
     EXPECT_FALSE(o.busy());
     o.cleanExit();
     EXPECT_FALSE(env.has(mm::kRunningFile));
+}
+
+// A 768p TV, whose EDID's own timing is 1366x768 (85.5 MHz, 1792 x 798), and which takes 1080p too.
+TEST(MonitorModes, AutoTakesA768pPanelsOwnSize) {
+    const uint8_t dtd[18] = {0x66, 0x21, 0x56, 0xaa, 0x51, 0x00, 0x1e, 0x30};
+    std::string e = edid();
+    e.replace(54, sizeof(dtd), (const char*)dtd, sizeof(dtd));
+    unsigned sum = 0;
+    for (size_t i = 0; i < 127; i++) sum += (uint8_t)e[i];
+    e[127] = (char)(uint8_t)(0x100 - (sum & 0xff));
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = e;
+    Output o(&env);
+    EXPECT_EQ(1, o.pick("HDMI-A-1", {drm(1920, 1080, 60, 148500, 2200, 1125),
+                                     drm(1366, 768, 60, 85500, 1792, 798, true),
+                                     drm(1280, 720, 60, 74250, 1650, 750)}));
+    EXPECT_EQ("1366x768@59.79;auto", env.prop(mm::kMonitorModeProp));
 }
 
 TEST(MonitorModes, TrialSplashesAgainAndKeepStores) {
@@ -291,6 +339,93 @@ TEST(MonitorModes, ACrashDropsTheModeItWasApplying) {
     EXPECT_NE(std::string::npos, env.file(mm::kStoreFile).find("nonative "));
 }
 
+// A game started within the 20 s its mode is watched for: Nano ends by its exit path, so the kept mode
+// stays the player's. (ACrashDropsTheModeItWasApplying is the same without the exit path.)
+TEST(MonitorModes, AGameStartedAtOnceKeepsTheStoredMode) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    {
+        Output o(&env);
+        o.pick("HDMI-A-1", modes());
+        o.lit(true);
+        int picked = -1;
+        tryWithResplash(o, "1280 720 60", &picked);
+        cmd(o, "keep");
+        o.cleanExit();
+    }
+    {
+        Output o(&env);   // Nano back from the game; the next one starts 5 s later
+        EXPECT_EQ(5, o.pick("HDMI-A-1", modes()));
+        o.lit(true);
+        env.now += 5000;
+        o.tick();
+        EXPECT_NE(std::string::npos, env.file(mm::kStoreFile).find("applying "));
+        o.cleanExit();
+    }
+    Output after(&env);
+    EXPECT_EQ(5, after.pick("HDMI-A-1", modes()));
+    EXPECT_EQ("1280x720@60;user", env.prop(mm::kMonitorModeProp));
+    EXPECT_EQ(std::string::npos, env.file(mm::kStoreFile).find("nonative "));
+}
+
+// A full card: Nano reads the store again after every game, so a mode that is not on it is not kept. The
+// trial ends at once, and the player is told.
+TEST(MonitorModes, AModeThatCannotBeStoredGoesBack) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    env.refused = mm::kStoreFile;
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ(5, picked);
+    bool ok = true;
+    EXPECT_EQ("Error: 1280x720@60 could not be saved; back at 2560x1440@59.95;auto\n", cmd(o, "keep", &ok));
+    EXPECT_FALSE(ok);
+    EXPECT_TRUE(o.tick());
+    EXPECT_EQ(0, o.pick("HDMI-A-1", modes()));
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+}
+
+// Another monitor on the same connector, with a list of its own: its own mode, not the first one's. The
+// first one back finds its stored mode by size and rate, wherever the list has it now.
+TEST(MonitorModes, ASwappedMonitorGetsItsOwnMode) {
+    const std::vector<DrmMode> tv = {drm(1920, 1080, 60, 148500, 2200, 1125, true),
+                                     drm(1280, 720, 60, 74250, 1650, 750)};
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ("kept 1280x720@60\n", cmd(o, "keep"));
+    env.files[mm::edidPath("HDMI-A-1")] = edid(0x35);
+    EXPECT_EQ(0, o.pick("HDMI-A-1", tv));
+    o.lit(true);
+    EXPECT_EQ("1920x1080@60;auto", env.prop(mm::kMonitorModeProp));
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    EXPECT_EQ(1, o.pick("HDMI-A-1", tv));
+    EXPECT_EQ("1280x720@60;user", env.prop(mm::kMonitorModeProp));
+}
+
+// A monitor whose EDID is damaged has no key: its mode is kept until it is unplugged, and is not given to
+// the next such monitor on the connector.
+TEST(MonitorModes, ADamagedEdidIsStillThatMonitorsOwn) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid(0x34, false);
+    Output o(&env);
+    EXPECT_EQ(1, o.pick("HDMI-A-1", modes()));   // Auto, with no native size to go by
+    o.lit(true);
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ("kept 1280x720@60 until unplugged\n", cmd(o, "keep"));
+    EXPECT_EQ(5, o.pick("HDMI-A-1", modes()));
+    env.files[mm::edidPath("HDMI-A-1")] = edid(0x35, false);
+    EXPECT_EQ(1, o.pick("HDMI-A-1", modes()));
+}
+
 TEST(MonitorModes, KeylessMonitorKeepsItsModeUntilNanoStartsOnThePanels) {
     FakeEnv env;   // no EDID
     {
@@ -368,6 +503,128 @@ TEST(MonitorModes, BeforeAnySplash) {
     EXPECT_FALSE(o.busy());
     o.cleanExit();
     EXPECT_TRUE(env.files.empty());
+}
+
+// The way back from a kept mode that shows no picture, as Forget Monitor Resolutions says it: unplug the
+// monitor, choose Forget, plug it in again. The device was restarted without the monitor (or a game was
+// played on the panel) in between, so this Nano has held no monitor yet.
+TEST(MonitorModes, ForgetWorksInANanoThatStartedOnThePanels) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    {
+        Output o(&env);
+        o.pick("HDMI-A-1", modes());
+        o.lit(true);
+        int picked = -1;
+        tryWithResplash(o, "1280 720 60", &picked);
+        EXPECT_EQ("kept 1280x720@60\n", cmd(o, "keep"));
+        o.cleanExit();
+    }
+    ASSERT_TRUE(env.has(mm::kStoreFile));
+    Output panel(&env);
+    panel.panels();
+    bool ok = false;
+    EXPECT_EQ("forgot 1 monitor\n", cmd(panel, "forget", &ok));
+    EXPECT_TRUE(ok);
+    EXPECT_FALSE(env.has(mm::kStoreFile));
+    EXPECT_FALSE(env.has(mm::kRunningFile));
+    EXPECT_FALSE(panel.busy());
+    // Plugged in again: Auto.
+    EXPECT_EQ(0, panel.pick("HDMI-A-1", modes()));
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+    panel.cleanExit();
+}
+
+// And in the Nano that held the monitor until it was unplugged.
+TEST(MonitorModes, ForgetWorksAfterALiveUnplug) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    env.files[mm::statusPath("HDMI-A-1")] = "connected\n";
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ("kept 1280x720@60\n", cmd(o, "keep"));
+    env.writeFile(mm::statusPath("HDMI-A-1"), "disconnected\n");
+    o.panels();
+    bool ok = false;
+    EXPECT_EQ("forgot 1 monitor\n", cmd(o, "forget", &ok));
+    EXPECT_TRUE(ok);
+    env.writeFile(mm::statusPath("HDMI-A-1"), "connected\n");
+    EXPECT_EQ(0, o.pick("HDMI-A-1", modes()));
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+    o.cleanExit();
+}
+
+// The same after a Nano that died while its mode was settling: Auto still learns to skip the native size.
+TEST(MonitorModes, ForgetOnThePanelsSettlesACrashFirst) {
+    const std::string key(16, 'a');
+    FakeEnv env;
+    env.files[mm::kStoreFile] = "mode " + key + " 1280x720@60\napplying " + key + "\n";
+    env.files[mm::kRunningFile] = "1\n";
+    Output panel(&env);
+    panel.panels();
+    bool ok = false;
+    EXPECT_EQ("forgot 0 monitors\n", cmd(panel, "forget", &ok));   // the crash had dropped its mode
+    EXPECT_TRUE(ok);
+    EXPECT_EQ("nonative " + key + "\n", env.file(mm::kStoreFile));
+}
+
+// In the overlay over an app on the monitor: the kept modes go, a mode kept until unplugged too, and what
+// the monitor runs at stays published, as it does not change before the home is back.
+TEST(MonitorModes, ForgetInTheOverlayLeavesThePublishedMode) {
+    FakeEnv env;
+    env.files[mm::kStoreFile] = "mode " + std::string(16, 'a') + " 1280x720@60\n";
+    env.files[mm::kSessionFile] = "HDMI-A-1:none 1280x720@60\n";
+    env.props[mm::kMonitorModeProp] = "1280x720@60;user";
+    Output overlay(&env);
+    bool ok = false;
+    EXPECT_EQ("forgot 1 monitor\n", cmd(overlay, "forget", &ok));
+    EXPECT_TRUE(ok);
+    EXPECT_FALSE(env.has(mm::kStoreFile));
+    EXPECT_FALSE(env.has(mm::kSessionFile));
+    EXPECT_EQ("1280x720@60;user", env.prop(mm::kMonitorModeProp));
+}
+
+// A full card: the store keeps its modes, and the player is told.
+TEST(MonitorModes, ForgetOnThePanelsThatCannotBeWritten) {
+    const std::string a(16, 'a'), b(16, 'b');
+    const std::string store = "mode " + a + " 1280x720@60\nnonative " + b + "\n";
+    FakeEnv env;
+    env.files[mm::kStoreFile] = store;
+    env.refused = mm::kStoreFile;
+    Output panel(&env);
+    panel.panels();
+    bool ok = true;
+    EXPECT_EQ("Error: the change could not be saved\n", cmd(panel, "forget", &ok));
+    EXPECT_FALSE(ok);
+    EXPECT_EQ(store, env.file(mm::kStoreFile));
+}
+
+// A full card after a crash in the mode's first seconds: the settle drops the mode in memory only, so the
+// file still holds it and the player is told, not "forgotten". A mode kept until unplugged stays too.
+TEST(MonitorModes, ForgetOnThePanelsAfterACrashThatCannotBeWritten) {
+    const std::string key(16, 'a');
+    const std::string store = "mode " + key + " 1280x720@60\napplying " + key + "\n";
+    const std::string session = "HDMI-A-1:none 1280x720@60\n";
+    FakeEnv env;
+    env.files[mm::kStoreFile] = store;
+    env.files[mm::kSessionFile] = session;
+    env.files[mm::kRunningFile] = "1\n";
+    env.refused = mm::kStoreFile;
+    Output overlay(&env);
+    bool ok = true;
+    EXPECT_EQ("Error: the change could not be saved\n", cmd(overlay, "forget", &ok));
+    EXPECT_FALSE(ok);
+    EXPECT_EQ(store, env.file(mm::kStoreFile));
+    EXPECT_EQ(session, env.file(mm::kSessionFile));
+    // Room again: it goes through.
+    env.refused.clear();
+    EXPECT_EQ("forgot 0 monitors\n", cmd(overlay, "forget", &ok));
+    EXPECT_TRUE(ok);
+    EXPECT_EQ("nonative " + key + "\n", env.file(mm::kStoreFile));
+    EXPECT_FALSE(env.has(mm::kSessionFile));
 }
 
 // thimsy-session ends Nano with SIGTERM (its stop, and every power-off): an orderly end, so the
@@ -570,11 +827,67 @@ TEST(MonitorModes, MainScreenAsksTheSession) {
     reply.error = "game";
     EXPECT_FALSE(mm::mainCommand("try panel game org.ppsspp.ppsspp", ask, &out));
     EXPECT_STREQ(nanoscreen::mainRefusalMessage(out), "Close the game to change the main screen");
+    EXPECT_TRUE(nanoscreen::displayCallAnswered(false, out));    // refused: nothing to take back
     reply.error = "trial";
     EXPECT_FALSE(mm::mainCommand("try panel", ask, &out));
     EXPECT_STREQ(nanoscreen::mainRefusalMessage(out), "Wait a moment, then try again");
     reply.state = SessionReply::State::Unanswered;
     EXPECT_FALSE(mm::mainCommand("try panel", ask, &out));
     EXPECT_STREQ(nanoscreen::mainRefusalMessage(out), "Wait a moment, then try again");
+    EXPECT_FALSE(nanoscreen::displayCallAnswered(false, out));   // the session may still make the swap: Nano reverts it
     EXPECT_FALSE(mm::mainCommand("try panel", nullptr, &out));
+}
+
+// A mode that hangs the device as it is set: the player holds the power button, and the next start must
+// find the applying mark, or the same mode hangs it again. So a write is on the disk when it returns: the
+// file is synced, renamed, and then its folder is synced, which puts the rename there.
+TEST(MonitorModes, StoredMeansOnTheDisk) {
+    char made[] = "/tmp/monitormodes-sync-XXXXXX";
+    ASSERT_NE(nullptr, mkdtemp(made));
+    char real[PATH_MAX];
+    ASSERT_NE(nullptr, realpath(made, real));
+    const std::string dir = real;
+    Synced synced;
+    synced.target = dir + "/monitor-modes";
+    gSynced = &synced;
+    const bool ok = Env::real()->writeFile(synced.target, "applying k\n");
+    gSynced = nullptr;
+    EXPECT_TRUE(ok);
+    ASSERT_EQ(2u, synced.paths.size());
+    EXPECT_NE(dir, synced.paths[0].first);   // the temporary file, before the rename
+    EXPECT_FALSE(synced.paths[0].second);
+    EXPECT_EQ(dir, synced.paths[1].first);
+    EXPECT_TRUE(synced.paths[1].second);
+    std::string text;
+    EXPECT_TRUE(Env::real()->readFile(synced.target, &text));
+    EXPECT_EQ("applying k\n", text);
+    unlink(synced.target.c_str());
+    rmdir(dir.c_str());
+}
+
+// Dual Screen with the built-in screen as the main one, the monitor still plugged in: Forget Monitor
+// Resolutions there does not blank the screens for a mode Nano is not showing. Back on the monitor, the
+// pick has it.
+TEST(MonitorModes, ForgetOnThePanelsBesideAMonitorDoesNotSplashAgain) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    env.files[mm::statusPath("HDMI-A-1")] = "connected\n";
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ("kept 1280x720@60\n", cmd(o, "keep"));
+    EXPECT_FALSE(o.tick());
+    o.panels();
+    EXPECT_EQ("forgot 1 monitor\n", cmd(o, "forget"));
+    EXPECT_FALSE(o.tick());
+    EXPECT_EQ(0, o.pick("HDMI-A-1", modes()));
+    o.lit(true);
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+    // A monitor that is named and did not light is still tried again.
+    o.lit(false);
+    EXPECT_EQ("auto 2560x1440@59.95;auto\n", cmd(o, "auto"));
+    EXPECT_TRUE(o.tick());
+    o.cleanExit();
 }

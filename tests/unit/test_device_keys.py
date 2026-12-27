@@ -18,12 +18,18 @@ TABLE = os.path.join(util.MODS, "device-keys.json")
 POLICY_REL = "frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java"
 NANO_FIXTURES_REL = "frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/"
 ORG_JSON = os.path.join(util.AOSP, "libcore/json/src/main/java/org/json")
-PADS = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/pads.json")
+PADS = os.path.join(util.ROOT, "nano/ps3xmb/buttonmap/pads.json")
+KL_02FD_REL = "frameworks/base/data/keyboards/Vendor_045e_Product_02fd.kl"
 CASES = os.path.join(util.TESTS, "fixtures/device_keys/cases.json")
 CHECK = os.path.join(util.TESTS, "fixtures/device_keys/DeviceKeysCheck.java")
 TRIGGER_CASES = os.path.join(util.TESTS, "fixtures/device_keys/trigger_keys.json")
 FN_HOLD_CASES = os.path.join(util.TESTS, "fixtures/device_keys/fn_hold.json")
 PWM_REL = "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java"
+# What an entry, one of its keys and its match may name (HOTKEYS.md, How a device's buttons are found): the
+# readers drop a name they don't know without a word, so a slip would lose the device its buttons.
+ENTRY_FIELDS = {"id", "name", "soc", "match", "function", "back", "fallback", "stick_clicks", "built_in_pad", "verified"}
+KEY_FIELDS = {"label", "prompt", "linux", "android", "gamepad_only"}
+MATCH_PROP = r"^ro\.(gammaos\.device|board\.platform|product\.(vendor|odm|odm_dlkm)\.(model|manufacturer))$"
 FIELDS = ("id", "function_linux", "function_android", "gamepad_only", "back_linux", "shared_back")
 
 # The annotations libcore's org.json carries, so it compiles on its own.
@@ -46,11 +52,20 @@ STUBS = {
 
 def load_table():
     with open(TABLE) as f:
-        return json.load(f)
+        return json.load(f, object_pairs_hook=no_duplicates)
+
+
+def no_duplicates(pairs):
+    """A JSON object, refused when a key is in it twice: the readers would not agree on which one counts."""
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise AssertionError(f"a key twice in one object: {keys}")
+    return dict(pairs)
 
 
 def check_key(tc, key, where):
     tc.assertIsInstance(key, dict, where)
+    tc.assertLessEqual(set(key), KEY_FIELDS, where)
     tc.assertTrue(key.get("label"), where)
     tc.assertIsInstance(key.get("linux"), int, where)
     tc.assertTrue(0 <= key["linux"] <= 0x2FF, where)
@@ -89,6 +104,7 @@ class Table(util.TestCase):
             where = entry.get("id")
             self.assertRegex(where or "", r"^[a-z0-9-]+$")
             self.assertNotIn(where, ids)
+            self.assertLessEqual(set(entry), ENTRY_FIELDS, where)
             ids.add(where)
             self.assertTrue(entry.get("name"), where)
             self.assertTrue(entry.get("verified"), where)   # where the keys come from
@@ -98,11 +114,14 @@ class Table(util.TestCase):
             for alt in match:
                 self.assertTrue(alt, where)
                 for prop, want in alt.items():
-                    self.assertRegex(prop, r"^ro\.[a-z0-9_.]+$", where)
+                    self.assertRegex(prop, MATCH_PROP, where)
+                    self.assertTrue(want, where)
                     for w in want if isinstance(want, list) else [want]:
                         self.assertIsInstance(w, str, where)
-                        self.assertNotIn(w.rstrip("*"), ("", "*"), where)
-                        self.assertNotIn("*", w[:-1], where)   # only a trailing prefix star
+                        self.assertTrue(w, where)
+                        # Nano and PhoneWindowManager read a trailing star as a prefix, but gammapad takes it as
+                        # it is written (PadSlots.h selectBuiltInProfile): the built-in pad would not be player 1.
+                        self.assertNotIn("*", w, where)
             for field in ("function", "back"):
                 for key in entry.get(field, []):
                     check_key(self, key, f"{where} {field}")
@@ -137,13 +156,36 @@ class Table(util.TestCase):
             self.assertRegex(kl, r"(?m)^" + r"\s+".join(map(re.escape, line.split())) + r"\s*$")
 
 
+    def test_every_device_has_a_prompt_case(self):
+        """The fixture pins each table entry's prompt name, and agrees with the table's own reading."""
+        doc = load_table()
+        with open(CASES) as f:
+            cases = json.load(f)["cases"]
+        by_id = {e["id"]: e for e in doc["devices"]}
+        for case in cases:
+            self.assertIn("function_prompt", case, case["name"])
+            self.assertIn(case["id"], {*by_id, "default"}, case["name"])
+            entry = by_id.get(case["id"], doc["default"])
+            self.assertEqual(case["function_prompt"], prompt_of(doc, entry), case["name"])
+        self.assertEqual(set(by_id) - {c["id"] for c in cases}, set())
+
+    def test_home_function_devices(self):
+        """Every device whose function button is Android's HOME is one the table says so for."""
+        with open(CASES) as f:
+            cases = json.load(f)["cases"]
+        for case in cases:
+            self.assertIn("home_function", case, case["name"])
+            self.assertEqual(case["home_function"], "HOME" in case["function_android"], case["name"])
+        cube = next(c for c in cases if c["id"] == "anbernic-rgcube")
+        self.assertFalse(cube["home_function"])
+
+
 class KeyLayouts(util.TestCase):
     def test_gammapad_02fd_layout_maps_the_function_button(self):
         """A GammaPad virtual pad presenting as 045e:02fd must still deliver F10 (the Anbernic button)."""
-        kl = os.path.join(util.AOSP, "frameworks/base/data/keyboards/Vendor_045e_Product_02fd.kl")
-        if not os.path.isfile(kl):
-            self.skipTest(f"no {kl}")
-        self.assertRegex(util.slurp(kl, text=True), r"(?m)^key\s+68\s+F10\s*$")
+        kl = arrangement.section_post(util.thimsy_patch(text=True), KL_02FD_REL)
+        self.assertIsNotNone(kl, KL_02FD_REL)
+        self.assertRegex(kl, r"(?m)^key\s+68\s+F10\s*$")
 
     def test_button_map_pad_matches_the_rg_cube_layout(self):
         """The button map's built-in pad (pads.json) gives each code the keycode the Cube's layout does.
@@ -151,8 +193,6 @@ class KeyLayouts(util.TestCase):
         Nano finds the Button Map Button through pads.json, PhoneWindowManager through
         the key layout; if they disagree the chord is on another button over a game than in the menus.
         """
-        if not os.path.isfile(PADS):
-            self.skipTest(f"no {PADS}")
         with open(PADS) as f:
             pad = json.load(f)["pads"][0]
         self.assertEqual((pad["vendor"], pad["product"]), ("484b", "1101"))
@@ -379,28 +419,6 @@ class JavaResolver(util.TestCase):
 
     def test_the_table(self):
         self.check_cases(CASES)
-
-    def test_every_device_has_a_prompt_case(self):
-        """The fixture pins each table entry's prompt name, and agrees with the table's own reading."""
-        doc = load_table()
-        with open(CASES) as f:
-            cases = json.load(f)["cases"]
-        by_id = {e["id"]: e for e in doc["devices"]}
-        for case in cases:
-            self.assertIn("function_prompt", case, case["name"])
-            entry = by_id.get(case["id"], doc["default"])
-            self.assertEqual(case["function_prompt"], prompt_of(doc, entry), case["name"])
-        self.assertEqual(set(by_id) - {c["id"] for c in cases}, set())
-
-    def test_home_function_devices(self):
-        """Every device whose function button is Android's HOME is one the table says so for."""
-        with open(CASES) as f:
-            cases = json.load(f)["cases"]
-        for case in cases:
-            self.assertIn("home_function", case, case["name"])
-            self.assertEqual(case["home_function"], "HOME" in case["function_android"], case["name"])
-        cube = next(c for c in cases if c["id"] == "anbernic-rgcube")
-        self.assertFalse(cube["home_function"])
 
     def test_no_table_is_the_rg_cube(self):
         p = self.write("cases.json", json.dumps({"table": None, "cases": [{"props": {}}]}))
