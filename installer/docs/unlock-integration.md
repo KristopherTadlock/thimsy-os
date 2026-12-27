@@ -290,7 +290,10 @@ Still open:
 - **Windows driver behaviour** on a machine with both infs (removal,
   re-enumeration, UAC-decline and reboot-required paths) and a clean-VM
   packaged-artifact run: fixture-tested logic, not yet run on Windows.
-- **Siblings** (RG556, RG406H/V, RG476H, RG Slide): guided until each
-  is validated; **Linux/macOS** unlock: guided (Windows-only v1).
+- **Native tool**: superseded component — Thimsy's own C tool
+  (`docs/native-unlock-tool.md`) replaces the package's exe/Channel9
+  for all six T820 devices on Linux/macOS/Windows in code, catalog
+  `validated: false` for every device and hosts still Windows-only
+  until per-device/per-host locked-unit validation.
 - **Relock / restore-stock**: not offered; the boot warning is
   permanent while unlocked.

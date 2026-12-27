@@ -28,7 +28,21 @@ static int usb_wait_open(void *vctx, int wait_seconds, char *describe,
     for (;;) {
         libusb_device **list;
         ssize_t n = libusb_get_device_list(c->usb, &list), i;
-        int found = 0;
+        int found = 0, matches = 0;
+        for (i = 0; i < n; i++) {
+            struct libusb_device_descriptor d;
+            if (!libusb_get_device_descriptor(list[i], &d) &&
+                d.idVendor == T820_USB_VID && d.idProduct == T820_USB_PID)
+                matches++;
+        }
+        if (matches > 1) {
+            libusb_free_device_list(list, 1);
+            if (log)
+                log(log_ctx,
+                    "error: capture: more than one download-mode device; "
+                    "unplug the others");
+            return -1;
+        }
         for (i = 0; i < n && !found; i++) {
             struct libusb_device_descriptor desc;
             if (libusb_get_device_descriptor(list[i], &desc))

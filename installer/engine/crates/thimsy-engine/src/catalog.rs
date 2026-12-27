@@ -592,9 +592,7 @@ impl Catalog {
                     // Candidate T820 siblings have no flash route yet;
                     // unlock support must not invent one. A flash
                     // route, when present, must be spd.
-                    if method == "spd-t820"
-                        && flash_method.is_some()
-                        && flash_method != Some("spd")
+                    if method == "spd-t820" && flash_method.is_some() && flash_method != Some("spd")
                     {
                         bail!(
                             "device {}: an spd-t820 unlock needs flash method spd, not {flash_method:?}",

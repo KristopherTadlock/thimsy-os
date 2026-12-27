@@ -901,7 +901,9 @@ mod tests {
         o.identity = None;
         let r = unlock(&cat, &o, &rep()).unwrap();
         assert_eq!(r.outcome, "dry_run");
-        assert!(r.commands[0].starts_with("thimsy-unlock-t820.exe --device anbernic-rg-cube --wait 300 exec_addr 0x65012f48"));
+        assert!(r.commands[0].starts_with(
+            "thimsy-unlock-t820.exe --device anbernic-rg-cube --wait 300 exec_addr 0x65012f48"
+        ));
         assert!(r.commands[0].ends_with("fdl sml_a.bin 0xbcfffe00 exec"));
         set_driver(None);
         set_devices(None);

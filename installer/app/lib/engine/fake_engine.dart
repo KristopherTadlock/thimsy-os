@@ -375,7 +375,14 @@ class FakeEngine extends Engine {
     final automatedUnlock = device == 'retroid-pocket-4-pro';
     // Like the real catalog: the RG Cube unlocks over SPD on Windows
     // (external tool, unpinned), guided everywhere else.
-    final spdUnlock = device == 'anbernic-rg-cube';
+    final spdUnlock = const {
+      'anbernic-rg-cube',
+      'anbernic-rg-slide',
+      'anbernic-rg406h',
+      'anbernic-rg406v',
+      'anbernic-rg476h',
+      'anbernic-rg556',
+    }.contains(device);
     return Plan.fromJson({
       'type': 'plan',
       'device': device,

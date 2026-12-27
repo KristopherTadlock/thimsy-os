@@ -207,7 +207,10 @@ fn unlock_routes() {
         &rep,
     )
     .unwrap_err();
-    assert_eq!(crate::error::code_of(&err).0, crate::Code::UnlockLockUnknown);
+    assert_eq!(
+        crate::error::code_of(&err).0,
+        crate::Code::UnlockLockUnknown
+    );
     // Route none needs nothing.
     crate::unlock::unlock(
         &c,
