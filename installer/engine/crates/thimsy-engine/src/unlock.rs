@@ -1033,6 +1033,7 @@ mod tests {
         set_devices(None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn spd_unlock_identity_abort_says_nothing_erased() {
         // The tool connected, then its pre-stub identity check refused

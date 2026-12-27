@@ -517,7 +517,7 @@ jobs:
                   "engine/thimsy-installer.exe", "engine/tools/spd_dump.exe",
                   "engine/tools/Channel9.dll", "engine/tools/unisoc-driver/sprdvcom.inf",
                   "engine/tools/unisoc-driver/sprdvcom.cat", "engine/tools/unisoc-driver/amd64/sprdvcom.sys",
-                  "engine/tools/unlock-t820/spd_dump.exe", "engine/tools/unlock-t820/Channel9.dll",
+                  "engine/tools/unlock-t820/thimsy-unlock-t820.exe",
                   "engine/tools/unlock-t820/custom_exec_no_verify_65012f48.bin",
                   "engine/tools/unlock-t820/fdl1-boot.bin", "engine/tools/unlock-t820/fdl2-cboot.bin",
                   "engine/tools/unlock-t820/trustos_a.bin", "engine/tools/unlock-t820/teecfg_a.bin",
