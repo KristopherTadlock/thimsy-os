@@ -30,15 +30,7 @@ MIN_CHECKS = 429
 
 def new_file(patch, rel):
     """The text of the file PATCH creates at REL, or None when it doesn't create one there."""
-    lines = None
-    for line in patch.split("\n"):
-        if line.startswith("diff --git "):
-            if lines is not None:
-                break
-            if line == f"diff --git a/{rel} b/{rel}":
-                lines = []
-        elif lines is not None:
-            lines.append(line)
+    lines = section_lines(patch, rel)
     if not lines or lines[0] != "new file mode 100644":
         return None
     at = next(i for i, line in enumerate(lines) if line.startswith("@@ "))
@@ -49,13 +41,8 @@ def new_file(patch, rel):
 def post_blob(patch, rel):
     """The (abbreviated) git blob id PATCH's section for REL leaves, from its index line; None when
     the patch has no section for REL, or the section has no index line."""
-    inside = False
-    for line in patch.split("\n"):
-        if line.startswith("diff --git "):
-            if inside:
-                return None
-            inside = line == f"diff --git a/{rel} b/{rel}"
-        elif inside and line.startswith("index "):
+    for line in section_lines(patch, rel) or ():
+        if line.startswith("index "):
             return line.split()[1].split("..")[1]
     return None
 
@@ -85,6 +72,13 @@ def section(patch, rel):
         return None
     end = patch.find("\ndiff --git ", at)
     return patch[at:] if end < 0 else patch[at:end + 1]
+
+
+def section_lines(patch, rel):
+    """The lines of REL's section of PATCH below its `diff --git` line, or None. The patch is 32 MB: found
+    by its head, not by reading every line."""
+    text = section(patch, rel)
+    return None if text is None else text.removesuffix("\n").split("\n")[1:]
 
 
 _FROM_BASE = {}
@@ -274,17 +268,16 @@ class ScreenArrangement(util.TestCase):
 def section_post(patch, rel):
     """REL's section of PATCH as it reads after the patch: its + and context lines without their
     first column, hunk by hunk (a hunk starts a new line), or None when PATCH has no section for REL."""
-    lines, inside, found = [], False, False
-    for line in patch.split("\n"):
-        if line.startswith("diff --git "):
-            if inside:
-                break
-            inside = found = line == f"diff --git a/{rel} b/{rel}"
-        elif inside and not line.startswith(("+++", "---")) and line[:1] in ("+", " "):
+    within = section_lines(patch, rel)
+    if within is None:
+        return None
+    lines = []
+    for line in within:
+        if not line.startswith(("+++", "---")) and line[:1] in ("+", " "):
             lines.append(line[1:])
-        elif inside and line.startswith("@@ "):
+        elif line.startswith("@@ "):
             lines.append("")
-    return "\n".join(lines) + "\n" if found else None
+    return "\n".join(lines) + "\n"
 
 
 def block(text, start, end):

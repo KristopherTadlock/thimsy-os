@@ -3,9 +3,10 @@
   python3 [options] tests/parallel.py JOBS START TOP [unittest options, such as -v or -k NAME]
 
 The same tests as `python3 [options] -m unittest discover -s START -t TOP [unittest options]`: each
-test*.py runs whole, in a process of its own with the interpreter's options passed on, so its tests keep
-their order and share nothing with another file's. It also counts what one discover over the whole folder
-finds, and fails when the files together ran another number of tests: none can be lost here unseen.
+test*.py runs in a process of its own with the interpreter's options passed on, so its tests keep their
+order and share nothing with another file's. The few files that would hold a run up run in several (SPLIT).
+It also counts what one discover over the whole folder finds, and fails when the processes together ran
+another number of tests: none can be lost here unseen.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -21,9 +23,19 @@ import unittest
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
 SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*?skipped=(\d+)", re.M)
 
-# The files that take longest, first, so that none is left running alone at the end. Only an order: a file
-# missing here, or a name here without a file, changes nothing else.
-FIRST = ()
+# The files that take longest, run first so that none is left alone at the end, and in how many processes: of
+# n, the first has the tests 1, n + 1, 2n + 1 ... of the file. Only the time depends on this list: a file missing
+# here, or a name here without a file, changes nothing else.
+SPLIT = {
+    "test_nano_units.py": 8,         # builds and runs some 80 of Nano's test programs
+    "test_nano_host.py": 1,          # make check-unit-0
+    "test_nano_rescue.py": 4,        # 23 programs
+    "test_nano_tree.py": 4,
+    "test_gammapad.py": 3,
+    "test_thimsy_pixel_grid.py": 2,
+    "test_dolphin_replace.py": 2,
+    "test_build_guard.py": 3,
+}
 
 
 def files(start: str) -> list[str]:
@@ -32,7 +44,7 @@ def files(start: str) -> list[str]:
         # As discover: a folder below the start is searched when it is a package.
         dirs[:] = sorted(d for d in dirs if os.path.isfile(os.path.join(folder, d, "__init__.py")))
         found += [os.path.join(folder, n) for n in sorted(names) if n.startswith("test") and n.endswith(".py")]
-    rank = {name: i for i, name in enumerate(FIRST)}
+    rank = {name: i for i, name in enumerate(SPLIT)}
     return sorted(found, key=lambda p: rank.get(os.path.basename(p), len(rank)))
 
 
@@ -58,6 +70,20 @@ def patterns(options: list[str]) -> list[str] | None:
     return [n if "*" in n else "*%s*" % n for n in names] or None
 
 
+class PartLoader(unittest.TestLoader):
+    """Finds every nth test from the PARTth on."""
+
+    def __init__(self, part: int, of: int) -> None:
+        super().__init__()
+        self.part, self.of = part, of
+
+    def discover(self, *args, **kwargs):
+        def tests(suite):
+            for t in suite:
+                yield from tests(t) if isinstance(t, unittest.TestSuite) else (t,)
+        return self.suiteClass(list(tests(super().discover(*args, **kwargs)))[self.part::self.of])
+
+
 def count(start: str, top: str, options: list[str]) -> int:
     loader = unittest.TestLoader()
     loader.testNamePatterns = patterns(options)
@@ -65,15 +91,19 @@ def count(start: str, top: str, options: list[str]) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if argv[0] == "--part":   # one process of a SPLIT file's: --part PART OF [unittest discover's options]
+        unittest.main(module=None, argv=["python3 -m unittest", "discover", *argv[3:]],
+                      testLoader=PartLoader(int(argv[1]), int(argv[2])))
     jobs, start, top, options = int(argv[0]), argv[1], argv[2], argv[3:]
     python, lock, began = interpreter(), threading.Lock(), time.monotonic()
     ran = skipped = 0
     bad: list[str] = []
 
-    def run(path: str) -> None:
+    def run(path: str, part: int, of: int) -> None:
         nonlocal ran, skipped
         t0 = time.monotonic()
-        proc = subprocess.run([*python, "-m", "unittest", "discover", "-s", os.path.dirname(path), "-t", top,
+        how = ["-m", "unittest", "discover"] if of == 1 else [os.path.abspath(__file__), "--part", str(part), str(of)]
+        proc = subprocess.run([*python, *how, "-s", os.path.dirname(path), "-t", top,
                                "-p", os.path.basename(path), *options],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         out = proc.stdout.decode("utf-8", "replace")
@@ -82,16 +112,23 @@ def main(argv: list[str]) -> int:
         # From Python 3.12 a file with nothing to run (a -k that names none of its tests) ends with 5.
         ok = bool(n) and (proc.returncode == 0 or (proc.returncode == 5 and n[-1] == "0"))
         with lock:
-            print("== %s (%.1f s)" % (os.path.relpath(path, top).replace(os.sep, "/"), time.monotonic() - t0))
+            print("== %s%s (%.1f s)" % (os.path.relpath(path, top).replace(os.sep, "/"),
+                                        "" if of == 1 else ", part %d of %d" % (part + 1, of), time.monotonic() - t0))
             print(out.rstrip("\n"), flush=True)
             ran += int(n[-1]) if n else 0
             skipped += int(s[-1]) if s else 0
             if not ok:
                 bad.append(os.path.basename(path))
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        for done in [pool.submit(run, path) for path in files(start)]:
-            done.result()
+    # The files' processes share the C++ objects they build (tests/unit/test_nano_units.py): one process
+    # running every file makes each of them once.
+    with tempfile.TemporaryDirectory(prefix="thimsy-test-objects-") as objects:
+        os.environ["THIMSY_TEST_OBJECTS"] = objects
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            work = [(path, part, of) for path in files(start) for of in [SPLIT.get(os.path.basename(path), 1)]
+                    for part in range(of)]
+            for done in [pool.submit(run, *w) for w in work]:
+                done.result()
     print("-" * 70)
     print("%s: ran %d tests in %.0f s, %d at once (skipped=%d)" % (start, ran, time.monotonic() - began, jobs, skipped))
     want = count(start, top, options)
