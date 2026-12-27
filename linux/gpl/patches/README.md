@@ -16,7 +16,9 @@ without OpenMP's library (CU-FIRST-IMAGE-2). The PicoDrive core's (its own MAME-
 Thimsy's SDL series (zlib, SDL-PATCH: docs/linux/DECISIONS.md CU-SDL-PATCH) are
 in `sdl2/<version>/` and `sdl3/<version>/`. Thimsy's own recipes
 (`package/thimsy-sdl2`, `package/thimsy-sdl3`) apply them; being in version
-folders, Buildroot's own `sdl2` and `sdl3` packages never read them.
+folders, Buildroot's own `sdl2` and `sdl3` packages never read them. `bluez5_utils/5.86/` holds
+one BlueZ fix (LGPL-2.1+): `bluetoothctl` prints its answer when it is run
+with a command, which is how Nano asks it.
 
 Mesa's patches are not here: Buildroot's own, for the version
 `linux/buildroot-overrides.mk` sets, are in `package/mesa3d/<version>/`

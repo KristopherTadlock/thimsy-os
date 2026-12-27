@@ -135,7 +135,11 @@ class SchemaTest(unittest.TestCase):
         self.assertTrue(devicejson.check(bad))
 
     def test_generated_matches_hand_written_pad_facts(self):
-        """The importer's ARC facts agree with the hand-written board file where both speak."""
+        """The importer's ARC facts agree with the hand-written board file where both speak.
+
+        A and B differ on purpose: ROCKNIX, which the importer reads, swaps them, and an RG ARC-D showed them
+        crossed that way (CU-ARCD-2). The board file passes both codes through."""
+        crossed = {"BTN_SOUTH": "BTN_EAST", "BTN_EAST": "BTN_SOUTH"}
         with c.TempDir() as tmp:
             self.assertEqual(c.run(tmp, "RK3566")[0], 0)
             gen = json.loads((tmp / "generated/rk3566/devices/anbernic-rg-arc-d.json").read_text(encoding="utf-8"))
@@ -144,7 +148,11 @@ class SchemaTest(unittest.TestCase):
         gmap = {(b["source"], b["code"]): b["to"] for b in gen["pad"]["buttons"] if b["source"] == "gpio-keys-control"}
         for b in hand["pad"]["buttons"]:
             if b["source"] == "gpio-keys-control":
-                self.assertEqual(gmap[(b["source"], b["code"])], b["to"], b["code"])
+                got = gmap[(b["source"], b["code"])]
+                if b["code"] in crossed:
+                    self.assertEqual((b["to"], got), (b["code"], crossed[b["code"]]), b["code"])
+                else:
+                    self.assertEqual(got, b["to"], b["code"])
         self.assertEqual(gen["pad"]["face_buttons"], hand["pad"]["face_buttons"])
         self.assertEqual(gen["vibrator"], hand["vibrator"])
 
