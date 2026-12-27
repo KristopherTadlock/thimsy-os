@@ -1938,6 +1938,7 @@
   "NanoNdsBanner.cpp": {
    "includes": [
     "lib:zlib:zlib.h",
+    "nano:NanoAtomicFile.h",
     "nano:NanoNdsBanner.h",
     "shim:compat/include/log/log.h"
    ]
@@ -4153,6 +4154,7 @@
   },
   "platform/linux/Power.cpp": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:platform/linux/ControlKeys.h",
     "nano:platform/linux/Power.h",
     "nano:platform/linux/SessionKeyWatch.h",

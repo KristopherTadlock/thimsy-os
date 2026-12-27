@@ -30,7 +30,7 @@ sys.path.insert(0, TOOL_DIR)
 
 from nanotree import ratchets  # noqa: E402
 from nanotree.config import Upstream  # noqa: E402
-from nanotree.ratchets import (first_program, linux_ratchet_hits, linux_shared_sources,  # noqa: E402
+from nanotree.ratchets import (any_program, first_program, linux_ratchet_hits, linux_shared_sources,  # noqa: E402
                                platform_conditionals, shared_sources)
 
 NANO = os.path.join(ROOT, "nano")
@@ -40,7 +40,7 @@ RATCHETS = ("spawners", "android_tool_literals", "android_includes", "android_pa
             "android_named_members")
 WHAT = {
     "spawners": "program starts (system, popen, fork, exec*, posix_spawn)",
-    "android_tool_literals": "string literals that start with an Android tool (am, cmd, settings, ...)",
+    "android_tool_literals": "string literals that run an Android tool (am, cmd, settings, ...)",
     "android_includes": "Android-only #includes beyond the portability allow-list",
     "android_paths": "Android path literals (by root)",
     "device_literals": "device and SoC names in string literals",
@@ -117,10 +117,12 @@ class LinuxRatchets(unittest.TestCase):
 
     def test_scope_is_linux_compiled_shared_code(self):
         files = set(self.files)
-        for f in ("NanoMenu.cpp", "NanoMenuDrm.cpp", "NanoScraper.cpp", "NanoMenu.h", "NanoPlatform.h"):
+        for f in ("NanoMenu.cpp", "NanoMenuDrm.cpp", "NanoScraper.cpp", "NanoMenu.h", "NanoPlatform.h",
+                  # Switches every Linux image has on, and a subfolder's header Nano includes.
+                  "NanoArchive.cpp", "NanoMenuPdf.cpp", "shade/ShadeCompile.h"):
             self.assertIn(f, files)
         # Android-only, compiled out on Linux, or a platform's own implementation.
-        for f in ("main.cpp", "NanoOtaCheck.cpp", "NanoArchive.cpp", "NanoBtStable.cpp"):
+        for f in ("main.cpp", "NanoOtaCheck.cpp", "NanoAc3.cpp", "NanoBtStable.cpp"):
             self.assertNotIn(f, files)
         self.assertFalse([f for f in files if f.startswith(("platform/", "compat/", "test/"))])
 
@@ -172,6 +174,34 @@ class Counters(unittest.TestCase):
         self.assertEqual(first_program("/system/bin/curl -s"), "")
         self.assertEqual(first_program("amount"), "")
         self.assertEqual(first_program(""), "")
+
+    def test_a_tool_later_in_a_shell_line(self):
+        for line, tool in (('ACT=$(cmd package resolve-activity --brief ', "cmd"),
+                           ('case \\"$ACT\\" in */*) am start -n \\"$ACT\\" 2>/dev/null;; esac', "am"),
+                           ("D=$(dumpsys activity activities 2>/dev/null); ", "dumpsys"),
+                           ("am start x", "am")):
+            self.assertEqual(any_program(line), tool, line)
+        for line in ("Songs (settings)", "rm -f x; sync", "Save & input", "echo am start"):
+            self.assertEqual(any_program(line), "", line)
+
+    def test_a_path_with_a_blank(self):
+        self.put("A.cpp", 'const char* a = "/storage/emulated/0/Nano Backup"; const char* b = "/data or not";\n')
+        self.assertEqual(ratchets.android_paths(self.tmp, ["A.cpp"]), [("A.cpp", 1, "/storage")])
+
+    def test_what_linux_switches_on_and_subfolder_headers(self):
+        nano = os.path.join(self.tmp, "nano")
+        self.put("nano/build/sources.txt", "[core]\nA.cpp\nOn.cpp\nOff.cpp\nDefault.cpp\n[drm]\n[scrape]\n")
+        for x in ("On", "Off", "Default"):
+            self.put("nano/cmake/features.d/%s.cmake" % x, "set(NANO_FEATURE_FILES_%s %s.cpp)\n" % (x.upper(), x))
+            self.put("nano/%s.cpp" % x, "")
+        self.put("linux/package/thimsy-nano/thimsy-nano.mk", "\t-DNANO_WITH_ON=OFF \\\n\t-DNANO_WITH_OFF=OFF \\\n"
+                                                             "# a fragment adds -DNANO_WITH_OFF=ON\n")
+        self.put("linux/package/thimsy-nano/deps.d/on.mk", "THIMSY_NANO_CONF_OPTS += -DNANO_WITH_ON=ON\n")
+        self.put("nano/A.cpp", '#include "sub/One.h"\n#include "platform/seams/S.h"\n#include <sub/Other.h>\n')
+        self.put("nano/sub/One.h", '#include "Two.h"\n#include "One.h"\n')
+        for f in ("sub/Two.h", "sub/Other.h", "sub/Unused.h", "platform/seams/S.h"):
+            self.put("nano/" + f, "")
+        self.assertEqual(linux_shared_sources(nano), ["A.cpp", "On.cpp", "sub/One.h", "sub/Two.h"])
 
     def test_counts_over_a_tree(self):
         self.put("build/sources.txt", "[core]\nA.cpp\nOff.cpp\n[drm]\nD.cpp\n[firmware]\nmain.cpp\n"

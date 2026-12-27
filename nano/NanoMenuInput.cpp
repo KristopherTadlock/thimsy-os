@@ -1729,8 +1729,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
         bool reinjected = false;
         char ss[PROP_VALUE_MAX];
         for (;;) {
-            // Never set: no framework here to wait for (Linux), and the panel is already back.
-            property_get("sys.screen.state", ss, "on");
+            property_get("sys.screen.state", ss, "off");
             if (strcmp(ss, "on") == 0) {
                 ALOGI("NanoMenu: framework awake (screen on) after %lldms",
                       (long long)(android::uptimeMillis() - waitStart));

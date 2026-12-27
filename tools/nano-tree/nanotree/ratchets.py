@@ -1,6 +1,7 @@
 """Inventories of nano/'s shared source files for the ratchet tests (IMPLEMENTATION.md H.4)."""
 from __future__ import annotations
 
+import functools
 import os
 import re
 from typing import Dict, Iterator, List, Set, Tuple
@@ -35,31 +36,48 @@ def shared_sources(nano_dir: str, cfg: Upstream) -> List[str]:
     return out
 
 
-def feature_files(nano_dir: str) -> List[str]:
-    """The files behind Nano's CMake feature switches (nano/cmake/features.cmake and, since
-    CU-REG-NANO, one file per switch in nano/cmake/features.d/). The Linux build turns every switch
-    off (linux/package/thimsy-nano/thimsy-nano.mk), so they are not compiled there."""
+def linux_switches(nano_dir: str) -> Set[str]:
+    """The feature switches (X of NANO_WITH_X) the Linux package turns on: thimsy-nano.mk sets them off
+    and a deps.d/*.mk beside it turns one on for every image; the last -D of a name counts, as in CMake."""
+    pkg = os.path.join(os.path.dirname(os.path.abspath(nano_dir)), "linux", "package", "thimsy-nano")
+    deps = os.path.join(pkg, "deps.d")
+    paths = [os.path.join(pkg, "thimsy-nano.mk")]
+    if os.path.isdir(deps):
+        paths += [os.path.join(deps, n) for n in sorted(os.listdir(deps)) if n.endswith(".mk")]
+    state: Dict[str, str] = {}
+    for path in paths:
+        if os.path.isfile(path):
+            text = re.sub(r"(?m)^\s*#.*$", "", _read(path))
+            state.update(re.findall(r"-DNANO_WITH_(\w+)=(ON|OFF)\b", text))
+    return {name for name, value in state.items() if value == "ON"}
+
+
+def feature_files(nano_dir: str) -> Dict[str, List[str]]:
+    """{switch: the files behind it} for Nano's CMake feature switches (nano/cmake/features.cmake and,
+    since CU-REG-NANO, one file per switch in nano/cmake/features.d/)."""
     cmake = os.path.join(nano_dir, "cmake")
     paths = [os.path.join(cmake, "features.cmake")]
     frag_dir = os.path.join(cmake, "features.d")
     if os.path.isdir(frag_dir):
         paths += [os.path.join(frag_dir, n) for n in sorted(os.listdir(frag_dir)) if n.endswith(".cmake")]
-    out: List[str] = []
+    out: Dict[str, List[str]] = {}
     for path in paths:
         if not os.path.isfile(path):
             continue
-        for m in re.finditer(r"set\(NANO_FEATURE_FILES_\w+\s+([^)]*)\)", _read(path)):
-            out.extend(x.strip('"') for x in m.group(1).split() if x.strip('"'))
+        for m in re.finditer(r"set\(NANO_FEATURE_FILES_(\w+)\s+([^)]*)\)", _read(path)):
+            out.setdefault(m.group(1), []).extend(x.strip('"') for x in m.group(2).split() if x.strip('"'))
     return out
 
 
 def linux_shared_sources(nano_dir: str) -> List[str]:
     """The shared files the Linux build compiles: nano/build/sources.txt's [core], [drm], [scrape] and
-    [rescue] (less the feature-switch files, all off on Linux), then every top-level nano/*.h and *.inc. Never
-    platform/** (each platform's own implementation) or compat/ (the shim layer)."""
+    [rescue] (less the files of the feature switches Linux leaves off), then every top-level nano/*.h and
+    *.inc, then the headers in subfolders (shade/, bootscreen/) that any of these include. Never
+    platform/** (each platform's own implementation), compat/ (the shim layer) or test/."""
     from .sources import SourceList
     sl = SourceList.load(os.path.join(nano_dir, "build", "sources.txt"))
-    skip = set(feature_files(nano_dir))
+    on = linux_switches(nano_dir)
+    skip = {f for switch, names in feature_files(nano_dir).items() if switch not in on for f in names}
     out: List[str] = []
     seen: Set[str] = set()
     for section in ("core", "drm", "scrape", "rescue"):
@@ -72,12 +90,26 @@ def linux_shared_sources(nano_dir: str) -> List[str]:
         if n.endswith((".h", ".inc")) and os.path.isfile(os.path.join(nano_dir, n)) and n not in seen:
             seen.add(n)
             out.append(n)
+    for rel in out:   # grows as it goes: a header's own includes count too
+        for name in _QUOTED_INCLUDE.findall(_read(os.path.join(nano_dir, *rel.split("/")))):
+            for base in (os.path.dirname(rel), ""):   # beside the file first, as the compiler looks
+                f = os.path.normpath(os.path.join(base, name)).replace(os.sep, "/")
+                if os.path.isfile(os.path.join(nano_dir, *f.split("/"))):
+                    if f not in seen and not f.startswith(("../", PLATFORM_DIR, "compat/", "test/")):
+                        seen.add(f)
+                        out.append(f)
+                    break
     return out
 
 
+_QUOTED_INCLUDE = re.compile(r'(?m)^[ \t]*#[ \t]*include[ \t]*"([^"\r\n]+)"')
+
+
+@functools.lru_cache(maxsize=None)   # the counters each read every file; lexing is nearly all their time
 def lex(text: str) -> Tuple[str, List[Tuple[int, str]]]:
     """Split C or C++ TEXT into its code (comments and literals blanked, newlines kept) and its
-    string literals as (line, contents) pairs. Raw strings R"x(...)x" are handled."""
+    string literals as (line, contents) pairs. Raw strings R"x(...)x" are handled.
+    The answer is kept and shared: callers do not change the list."""
     code: List[str] = []
     strings: List[Tuple[int, str]] = []
     pos = 0
@@ -197,7 +229,8 @@ _INCLUDE_LINE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"\r\n]+)[>"]')
 ANDROID_PATH_FAMILIES = ("acct", "apex", "bootstrap-apex", "cache", "config", "data", "data_mirror",
                          "debug_ramdisk", "efs", "linkerconfig", "metadata", "mnt", "odm", "oem", "persist",
                          "postinstall", "product", "sdcard", "storage", "system", "system_ext", "vendor")
-_PATH_LITERAL = re.compile(r"/[A-Za-z][A-Za-z0-9_.@%+:-]*(?:/[A-Za-z0-9_.@%+:*{}-]*)*\Z")
+# A blank may stand in any component but the first ("/storage/emulated/0/Nano Backup").
+_PATH_LITERAL = re.compile(r"/[A-Za-z][A-Za-z0-9_.@%+:-]*(?:/[A-Za-z0-9_.@%+:*{} -]*)*\Z")
 
 # Device and SoC knowledge in string literals (it belongs in each platform's device profile).
 DEVICE_LITERALS = (
@@ -270,13 +303,22 @@ def first_program(literal: str) -> str:
     return ""
 
 
+# Where another command starts inside a shell line: ACT=$(cmd ...), "case ... */*) am start", a; b, a | b.
+_COMMAND_BREAK = re.compile(r"\$\(|[;|&)`]")
+
+
+def any_program(literal: str) -> str:
+    """The first Android tool a command-like LITERAL runs, at its start or as a later command, or ""."""
+    return first_program(literal) or next(filter(None, map(first_program, _COMMAND_BREAK.split(literal))), "")
+
+
 def android_tool_literals(nano_dir: str, files: List[str]) -> List[Hit]:
-    """(file, line, tool) for each string literal whose first program is an Android tool."""
+    """(file, line, tool) for each string literal that runs an Android tool (one hit for each literal)."""
     out = []
     for rel in files:
         _c, strings, _t = _lines(nano_dir, rel)
         for line, s in strings:
-            tool = first_program(s)
+            tool = any_program(s)
             if tool:
                 out.append((rel, line, tool))
     return out

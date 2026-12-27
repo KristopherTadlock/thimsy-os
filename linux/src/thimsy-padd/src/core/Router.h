@@ -609,7 +609,8 @@ class Router {
     // The hotkey router (overlay.md 5.2) and what it gave in the call in progress.
     HotkeyRouter hot_;
     std::vector<HotkeyOut> hotOut_;
-    bool asleep_ = false;  // sys.thimsy.power.state is "sleeping"
+    // sys.thimsy.power.state is "sleeping" and no wake has let the game run yet (kGameWokenKey).
+    bool asleep_ = false;
     // The game pid the hotkey profiles were last read for under this launch ("" before its game has a
     // pid): a switch (parity item 4) starts a new game under the same stage, read once when its pid appears.
     std::string profilesGame_;

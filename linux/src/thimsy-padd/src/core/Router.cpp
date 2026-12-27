@@ -1340,7 +1340,7 @@ void Router::followGame() {
     }
     hot_.setGame(definition, launch, now_, &hotOut_);
     hot_.setStage(!stagePid.empty());
-    asleep_ = host_->get(pp::kPowerStateKey) == "sleeping";
+    asleep_ = host_->get(pp::kPowerStateKey) == "sleeping" && host_->get(pp::kGameWokenKey) != "1";
     hot_.setHeld(intercept_, asleep_, now_, &hotOut_);
     // Dock wake: under a game, and at the home unless Nano's own sleep loop reads the buttons
     // itself (core/DockWake.h).

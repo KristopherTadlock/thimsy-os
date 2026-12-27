@@ -1767,12 +1767,16 @@ class SleepWithoutASuspend(SessionCase):
             self.assertIn("hook perf-powersave", self.commands())
             self.assertNotIn("hook sleep-pre", self.commands())
             self.assertIn("D30net stop", self.commands())
+            self.assertEqual(self.prop("sys.thimsy.game.woken"), "0")
             self.tap()   # at once: no wait for the press that began it
             self.awake()
             self.assertIn("hook sleep-post", self.commands())
-            self.assertIn("D30net start", self.commands())
-            wait_for(lambda: self.commands().rindex("hook perf-stock") > self.commands().rindex("hook perf-powersave"),
-                     what="the user's clocks again")
+            self.assertIn("D30net follow", self.commands())
+
+            def last(line: str) -> int:
+                return self.r.read("/commands.log").rfind(line)
+            wait_for(lambda: last("hook perf-stock") > last("hook perf-powersave"), what="the user's clocks again")
+            self.assertEqual(self.prop("sys.thimsy.game.woken"), "1")
             with open("/proc/%d/stat" % game.pid) as f:
                 self.assertNotEqual(f.read().split(") ")[1][0], "T")
             self.set_prop("sys.thimsy.game.pid", "")

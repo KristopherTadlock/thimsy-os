@@ -236,10 +236,23 @@ TEST(RouterAsleep, PressesOverAFrozenGameGoNowhere) {
     EXPECT_EQ(a.host.requests(pp::kDockWakeVerb), 0);
     a.key(BTN_EAST, 0, 30);
     EXPECT_GT(a.host.padEventCalls, 0);   // its release arrives: nothing stays held
-    a.set(pp::kPowerStateKey, "awake", 40);
+    // The wake shows the game and lets it run, and starts Wi-Fi before it says "awake": a press counts.
+    a.set(pp::kGameWokenKey, "1", 40);
     a.host.padEventCalls = 0;
     a.key(BTN_SOUTH, 1, 50);
     EXPECT_GT(a.host.padEventCalls, 0);
+    a.key(BTN_SOUTH, 0, 60);
+    a.set(pp::kPowerStateKey, "awake", 70);
+    a.host.padEventCalls = 0;
+    a.key(BTN_SOUTH, 1, 80);
+    EXPECT_GT(a.host.padEventCalls, 0);
+    a.key(BTN_SOUTH, 0, 90);
+    // The next sleep, as the session writes it: the last wake counts for nothing.
+    a.set(pp::kGameWokenKey, "0", 100);
+    a.set(pp::kPowerStateKey, "sleeping", 100);
+    a.host.padEventCalls = 0;
+    a.key(BTN_SOUTH, 1, 110);
+    EXPECT_EQ(a.host.padEventCalls, 0);
 }
 
 // Nano died in its own sleep loop: the session puts screenoff back to "0" when Nano is gone
