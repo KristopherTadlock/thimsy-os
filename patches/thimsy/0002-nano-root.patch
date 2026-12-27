@@ -21694,6 +21694,80 @@ index 00000000000..50ec89f3bde
 +std::string flycastHomeAt(const std::string& root, std::string* prefs);
 +
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppIcons.h b/frameworks/base/cmds/gammaos-nano/NanoAppIcons.h
+new file mode 100644
+index 00000000000..5c6cbd64b77
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoAppIcons.h
+@@ -0,0 +1,68 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The apps' icons (Applications, Pinned Apps, the Control Center's grid, Launch Target): which file an
++// app's icon is, and when a picture that did not load is looked for again. NanoMenu::appIconTex loads
++// and caches the textures. Pure; host-tested (NanoAppIcons_test).
++#pragma once
++
++#include <stdint.h>
++
++#include <map>
++#include <string>
++
++namespace android {
++namespace nanoappicons {
++
++// Where Android's system server keeps each package's launcher icon.
++inline std::string packageIconFile(const std::string& package) {
++    return "/data/system/nano_app_icons/" + package + ".png";
++}
++
++// The icon files a platform's own Applications list names (Emulators::applications: Linux's emulator
++// definitions), by package. `listed` false: the platform has no list of its own, and every package's
++// icon is packageIconFile's (Android).
++struct Source {
++    bool listed = false;
++    std::map<std::string, std::string> files;
++
++    // The file to load for `package`; "" when it has none (nothing to look for: a placeholder).
++    std::string file(const std::string& package) const {
++        if (!listed) return packageIconFile(package);
++        auto it = files.find(package);
++        return it == files.end() ? std::string() : it->second;
++    }
++};
++
++// Icons that did not load, so a view drawn every frame does not open the same missing file every frame:
++// it looks again after kRetryMs (Android writes its icons a while after the first start).
++class Misses {
++ public:
++    static constexpr int64_t kRetryMs = 2000;
++
++    bool due(const std::string& package, int64_t nowMs) const {
++        auto it = at_.find(package);
++        return it == at_.end() || nowMs - it->second >= kRetryMs || nowMs < it->second;
++    }
++    void missed(const std::string& package, int64_t nowMs) { at_[package] = nowMs; }
++    void clear() { at_.clear(); }
++
++ private:
++    std::map<std::string, int64_t> at_;
++};
++
++}  // namespace nanoappicons
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.cpp
 new file mode 100644
 index 00000000000..65f2d8bd20d
@@ -27227,10 +27301,10 @@ index 00000000000..76026e35fef
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
 new file mode 100644
-index 00000000000..05805d0e492
+index 00000000000..c85ec4ee3f4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
-@@ -0,0 +1,1283 @@
+@@ -0,0 +1,1286 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -28210,14 +28284,17 @@ index 00000000000..05805d0e492
 +    if (n == 0) return;
 +    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
 +    const float y = S * 909.0f + offY;
++    FooterHint foot[2];
 +    int i = 0;
 +    for (const SetupFooterHint& h : hints) {
 +        if (i == n) break;
-+        const float x = S * ps3::XCF(ps3::VW * kSlots[n - 1][i]) + offX;
-+        const TouchRect r = ps3DlgHintG(x, h.glyph, h.label, y, S, alpha);
-+        if (touch) touchButtonZone(h.glyph == 0 ? BTN_SOUTH : h.glyph == 1 ? BTN_EAST : BTN_START, r);
++        foot[i] = {S * ps3::XCF(ps3::VW * kSlots[n - 1][i]) + offX, h.glyph, h.label, {}};
 +        i++;
 +    }
++    ps3DlgHintRow(foot, n, S * ps3::XCF(ps3::VW * 0.5f) + offX, y, S, alpha);
++    if (touch)
++        for (i = 0; i < n; i++)
++            touchButtonZone(foot[i].glyph == 0 ? BTN_SOUTH : foot[i].glyph == 1 ? BTN_EAST : BTN_START, foot[i].r);
 +}
 +
 +void NanoMenu::renderSetupBios() {
@@ -34985,10 +35062,10 @@ index e7eb3c14744..05ffbc7b30e 100644
  void nanoDirectShutdown   ();             // stop everything, close the PCM, let the worker exit
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
 new file mode 100644
-index 00000000000..a321cda29ea
+index 00000000000..29f445fc110
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,185 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35015,6 +35092,7 @@ index 00000000000..a321cda29ea
 +#include "NanoMenu.h"
 +#include "NanoI18n.h"
 +#include "NanoOsk.h"
++#include "NanoPlatform.h"
 +#include "bootscreen/NanoBootArt.h"
 +
 +#include <cutils/properties.h>
@@ -35041,7 +35119,7 @@ index 00000000000..a321cda29ea
 +
 +// Cold boot only: not a restart after an app (boot completed), and only in the home process.
 +void NanoMenu::bootScreenArm() {
-+    if (mOverlayMode) return;
++    if (mOverlayMode || nanoplat::get().display->drawsBootScreen()) return;
 +    char bc[PROPERTY_VALUE_MAX] = {};
 +    property_get("sys.boot_completed", bc, "0");
 +    if (strcmp(bc, "1") == 0) return;
@@ -38181,10 +38259,10 @@ index 00000000000..38d383e521d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..1fea2f198c9
+index 00000000000..2fae1fe5ce3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,711 @@
+@@ -0,0 +1,713 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -38700,6 +38778,8 @@ index 00000000000..1fea2f198c9
 +    bool sdlPads = false;
 +    std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
 +    std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
++    // The handheld has no stick, so ScummVM's D-pad moves its pointer too (gpl/patches/scummvm 0001).
++    bool scummvmDpadPointer = false;
 +    std::string yabasanshiro2Keymap;  // YabaSanshiro 2's keymap_v2.json (its Linux frontend, SDL
 +                                      // button names); "": the Android app's keymap and codes
 +    std::string flycastHome;      // Flycast's config folder (emu.cfg, mappings/); "": the Android app's
@@ -42082,10 +42162,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..506742134eb
+index 00000000000..35fd8172537
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4474 @@
+@@ -0,0 +1,4494 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43497,9 +43577,9 @@ index 00000000000..506742134eb
 +    {"Previous Slot", "Previous state slot"}, {"Reset", "Reset"}, {"Exit App", "Quit PPSSPP"}};
 +
 +// PPSSPP's SDL build (Linux) stores the game controller's buttons as NKCODE_BUTTON_n and its axes as
-+// Android's axis ids (SDL/SDLJoystick.cpp getKeycodeForButton and the axis switch, as remembered for
-+// the version linux/package/ppsspp builds: a Phase 0 check, TODO.md "BMAP"): a = BUTTON_2, b =
-+// BUTTON_3, x = BUTTON_4, y = BUTTON_1, the shoulders BUTTON_5 and 6, back BUTTON_9, start BUTTON_10,
++// Android's axis ids (SDL/SDLJoystick.cpp getKeycodeForButton and getAxisForGamepadAxis, read in the
++// version linux/package/ppsspp builds, 30ac244e): a = BUTTON_2, b = BUTTON_3, x = BUTTON_4, y =
++// BUTTON_1, the right shoulder BUTTON_5 and the left one BUTTON_6, back BUTTON_9, start BUTTON_10,
 +// guide BACK, the stick clicks THUMBL and THUMBR; rightx is AXIS_Z, righty AXIS_RZ. Each becomes what
 +// Thimsy Gamepad sends for that element (sdlInputs); a code no element gives is nothing.
 +std::vector<Input> ppssppSdlIn(const Input& in) {
@@ -43509,8 +43589,8 @@ index 00000000000..506742134eb
 +            case 189: return sdlInputs(Sdl::A);
 +            case 190: return sdlInputs(Sdl::B);
 +            case 191: return sdlInputs(Sdl::X);
-+            case 192: return sdlInputs(Sdl::LShoulder);
-+            case 193: return sdlInputs(Sdl::RShoulder);
++            case 192: return sdlInputs(Sdl::RShoulder);
++            case 193: return sdlInputs(Sdl::LShoulder);
 +            case 196: return sdlInputs(Sdl::Back);
 +            case 197: return sdlInputs(Sdl::Start);
 +            case akey::kBack: return sdlInputs(Sdl::Guide);
@@ -43591,8 +43671,9 @@ index 00000000000..506742134eb
 +        res.source = Source::kDefaults;
 +        auto key = [&](const char* id, std::vector<Input> in) { bindFor(&res.binds, id)->in = std::move(in); };
 +        if (env.paths.sdlPads) {
-+            // PPSSPP's non-Android pad defaults (KeyMap.cpp defaultPadMap, as remembered: the same
-+            // Phase 0 check as ppssppSdlIn): the buttons by position, the left stick, Guide the menu.
++            // PPSSPP's non-Android pad defaults (KeyMapDefaults.cpp defaultPadMap, with L and R as
++            // gpl/patches/ppsspp 0001 sets them): the buttons by position, the left stick, the left
++            // trigger the menu; Guide is PPSSPP's Back, which opens it too.
 +            key("btn-cross", sdlInputs(Sdl::A));
 +            key("btn-circle", sdlInputs(Sdl::B));
 +            key("btn-square", sdlInputs(Sdl::X));
@@ -43609,6 +43690,7 @@ index 00000000000..506742134eb
 +            key("stick-l:down", {sdlStick(false, true, 1)});
 +            key("stick-l:left", {sdlStick(false, false, -1)});
 +            key("stick-l:right", {sdlStick(false, false, 1)});
++            res.hotkeys.push_back({"Pause menu", sdlInputs(Sdl::LTrigger)});
 +            res.hotkeys.push_back({"Pause menu", sdlInputs(Sdl::Guide)});
 +            return res;
 +        }
@@ -45827,8 +45909,25 @@ index 00000000000..506742134eb
 +    }
 +    EmuBind* mouse = bindFor(&res.binds, "", "Move the pointer");
 +    if (sdl) {
-+        for (Input in : {sdlStick(false, false, -1), sdlStick(false, false, 1), sdlStick(false, true, -1), sdlStick(false, true, 1)})
-+            addIn(&mouse->in, in);
++        // The stick, and the d-pad on a handheld without one, unless the user set a direction's own.
++        static const struct { const char* key; Sdl dpad; bool vertical; int dir; } kMouse[] = {
++            {"keymap_global_VMOUSELEFT", Sdl::DLeft, false, -1}, {"keymap_global_VMOUSERIGHT", Sdl::DRight, false, 1},
++            {"keymap_global_VMOUSEUP", Sdl::DUp, true, -1}, {"keymap_global_VMOUSEDOWN", Sdl::DDown, true, 1}};
++        for (const auto& m : kMouse) {
++            if (km != ini.end()) {
++                auto it = km->second.find(m.key);
++                if (it != km->second.end()) {
++                    for (const auto& id : split(it->second, ' ')) {
++                        const std::string hwId = trim(id);
++                        if (hwId.compare(0, 15, "JOY_LEFT_STICK_") == 0) addIn(&mouse->in, sdlStick(false, m.vertical, m.dir));
++                        else addAll(&mouse->in, hwSdl(hwId));
++                    }
++                    continue;
++                }
++            }
++            if (env.paths.scummvmDpadPointer) addAll(&mouse->in, sdlInputs(m.dpad));
++            addIn(&mouse->in, sdlStick(false, m.vertical, m.dir));
++        }
 +    } else {
 +        for (Input in : {Input::axis(aaxis::kX, -1), Input::axis(aaxis::kX, 1), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kY, 1)})
 +            addIn(&mouse->in, in);
@@ -45917,8 +46016,9 @@ index 00000000000..506742134eb
 +        if (code > 0 && taken.insert(code).second) addAll(&b->in, seedlessKeyIn(env.paths, code));
 +    }
 +    // The functions (fast forward, quick save ...) are no rows here; a code one has is still taken.
++    // The tenth is the Linux program's touch pointer.
 +    std::set<int> functions;
-+    for (int i = 1; i <= 9; i++) functions.insert(p.getInt(pre + "s_" + std::to_string(i), -1));
++    for (int i = 1; i <= 10; i++) functions.insert(p.getInt(pre + "s_" + std::to_string(i), -1));
 +    // Fixed in code: the stick and the hat drive the D-pad; L2/R2 press L/R with _AnalogTriggers.
 +    static const struct { int i; int axis; int dir; } kFixed[] = {
 +        {0, aaxis::kY, -1}, {1, aaxis::kY, 1}, {2, aaxis::kX, -1}, {3, aaxis::kX, 1},
@@ -47179,7 +47279,7 @@ index 00000000000..35546df00b7
 +}  // namespace nanoconfirm
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-index 4e5b500403f..03b903fb1d3 100644
+index 4e5b500403f..5d3077e68da 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 @@ -8,14 +8,27 @@
@@ -47695,6 +47795,21 @@ index 4e5b500403f..03b903fb1d3 100644
  void NanoMenu::ccEnsureStaticCache() {
      CcStaticSig sig = ccStaticSignature();
      if (mCcStaticValid && mCcStaticFbo && mCcStaticTex && mCcStaticSig == sig) return;
+@@ -860,10 +886,10 @@ void NanoMenu::ccEnsureAppList() {
+     }
+ }
+ 
+-// Page 1: the app-launcher grid. Real APK icons come from /data/system/nano_app_icons/<pkg>.png (written by
+-// SystemServer), loaded once per package into the shared mPs3AppIcons cache. Drawn immediate (not in the static
+-// cache) - it is icons + labels, cheap at 20fps, and only visible on page 1 / during a slide. mCcPassXoff (set
+-// by the caller) slides the whole page horizontally for the page transition.
++// Page 1: the app-launcher grid. Real app icons (appIconTex: Android's from SystemServer's folder, Linux's
++// from the emulator definitions), loaded once per package into the shared mPs3AppIcons cache. Drawn
++// immediate (not in the static cache) - it is icons + labels, cheap at 20fps, and only visible on page 1 /
++// during a slide. mCcPassXoff (set by the caller) slides the whole page horizontally for the page transition.
+ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+     const float DW = 640.0f, DH = 480.0f;
+     const float u  = fminf((float)mWidth / DW, (float)mHeight / DH);
 @@ -881,9 +907,7 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
@@ -47706,7 +47821,27 @@ index 4e5b500403f..03b903fb1d3 100644
  
      ccEnsureAppList();
      const int   cols = 5, visRows = 4;
-@@ -963,9 +987,7 @@ void NanoMenu::renderCcSettings() {
+@@ -898,13 +922,14 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+         drawRoundedRect(X(cellX + 8), Y(cellY + 2), S(cellW - 16), S(rowH - 12), S(12.0f), 0.075f, 0.082f, 0.11f, 0.9f);
+         // real APK icon (lazy-loaded + cached)
+         const std::string& pkg = mAppEntries[i].packageName;
+-        GLuint tex = 0;
+-        auto it = mPs3AppIcons.find(pkg);
+-        if (it != mPs3AppIcons.end()) tex = it->second;
+-        else { std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
+-               tex = loadColorIconTexAbs(path.c_str()); if (tex) mPs3AppIcons[pkg] = tex; }
++        const GLuint tex = appIconTex(pkg, /*everyFrame=*/true);
+         if (tex) drawIconTex(tex, X(icx - iconSz * 0.5f), Y(cellY + 8), S(iconSz), S(iconSz), 1.0f, 1.0f, 1.0f, 1.0f);
+         else     drawRoundedRect(X(icx - iconSz * 0.5f), Y(cellY + 8), S(iconSz), S(iconSz), S(12.0f), 0.2f, 0.22f, 0.28f, 1.0f);
++        // An app the platform's list names no icon for never gets one (Android's may still be on its way):
++        // the Applications list's own glyph on the tile.
++        if (!tex && mAppIconSource.listed)
++            drawIconTex(mIconTextures[16], X(icx - iconSz * 0.35f), Y(cellY + 8 + iconSz * 0.15f), S(iconSz * 0.7f), S(iconSz * 0.7f),
++                        0.82f, 0.85f, 0.92f, 1.0f);
+         // label (centred, truncated with an ellipsis to the cell width)
+         std::string lbl = mAppEntries[i].label;
+         float sc = TS(11.0f), maxw = S(cellW - 18);
+@@ -963,9 +988,7 @@ void NanoMenu::renderCcSettings() {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard and app grid)
@@ -47717,7 +47852,7 @@ index 4e5b500403f..03b903fb1d3 100644
  
      const bool dtw = property_get_bool("persist.gammaos.nano.cc.doubletapwake", false);
      const int  tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
-@@ -976,14 +998,14 @@ void NanoMenu::renderCcSettings() {
+@@ -976,14 +999,14 @@ void NanoMenu::renderCcSettings() {
  
          const char* label; const char* desc; std::string valTxt; bool on;
          if (i == 0) {
@@ -47739,7 +47874,7 @@ index 4e5b500403f..03b903fb1d3 100644
              on = (tms > 0);
          }
  
-@@ -1001,7 +1023,7 @@ void NanoMenu::renderCcSettings() {
+@@ -1001,7 +1024,7 @@ void NanoMenu::renderCcSettings() {
      }
  
      // footer hint
@@ -47748,7 +47883,7 @@ index 4e5b500403f..03b903fb1d3 100644
        drawText(h, X(320) - measureText(h, sc) * 0.5f, Y(DH - 34.0f), sc, 0.44f, 0.49f, 0.60f, 1.0f); }
  }
  
-@@ -1026,6 +1048,14 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
+@@ -1026,6 +1049,14 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
      }
  }
  
@@ -47763,7 +47898,7 @@ index 4e5b500403f..03b903fb1d3 100644
  // Launch a chosen app on the BOTTOM panel (its own display), hiding the CC so the app owns the screen.
  // A dual-stack app instead takes the full-screen both-panels path (Stage 3). Launching another bottom app
  // closes the current one first. All the shell work runs off the render thread.
-@@ -1043,8 +1073,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1043,8 +1074,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
          property_set("sys.gammaos.dualstack.enabled", "true");  // ensure dual-stack is on (default already is)
          char topApp[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", topApp, "");
@@ -47778,7 +47913,7 @@ index 4e5b500403f..03b903fb1d3 100644
          property_set("sys.gammaos.nano.app_launched", "1");
          ccSetFocusDisplay(-1);
          mCcPage = 0;
-@@ -1054,10 +1088,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1054,10 +1089,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
              // its startHome handling while killing=1, so force-stopping the old app cannot make it raise
              // the home in the gap before the dual-stack app registers. Cleared once it is foreground.
              property_set("sys.gammaos.nano.killing", "1");
@@ -47790,7 +47925,7 @@ index 4e5b500403f..03b903fb1d3 100644
              for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
              property_set("sys.gammaos.nano.killing", "0");
          }).detach();
-@@ -1086,13 +1117,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1086,13 +1118,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      {
          char curTop[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", curTop, "");
@@ -47810,7 +47945,7 @@ index 4e5b500403f..03b903fb1d3 100644
              property_set("sys.gammaos.nano.app_launched", "1");
              property_set("sys.gammaos.nano.cc.bottomapp", "");
              property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the new top app + the CC's bottom digitizer
-@@ -1106,13 +1140,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1106,13 +1141,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
                  // dual-stack app cannot make the framework raise home in the gap before the new app
                  // registers. Cleared once the new app is the resolved foreground.
                  property_set("sys.gammaos.nano.killing", "1");
@@ -47825,7 +47960,7 @@ index 4e5b500403f..03b903fb1d3 100644
                  for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
                  property_set("sys.gammaos.nano.killing", "0");
              }).detach();
-@@ -1136,14 +1164,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1136,14 +1165,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      (void)ccPollTopTapDown();   // flush the top digitizer's backlog so a stale touch does not bounce focus up
      mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
  
@@ -47842,7 +47977,7 @@ index 4e5b500403f..03b903fb1d3 100644
  }
  
  // Detached ~1s poll: is the launched bottom app still present (a visible task OR the resumed activity on
-@@ -1173,17 +1195,11 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1173,17 +1196,11 @@ void NanoMenu::ccPollBottomAppExit() {
      uint32_t gen = mCcBottomGen.load(std::memory_order_acquire);
      NanoMenu* self = this;
      std::thread([self, pkg, gen]{
@@ -47862,7 +47997,7 @@ index 4e5b500403f..03b903fb1d3 100644
                  self->mCcBottomGoneStreak.store(0, std::memory_order_release);   // present -> reset debounce
              } else {
                  int s = self->mCcBottomGoneStreak.fetch_add(1, std::memory_order_acq_rel) + 1;
-@@ -1207,7 +1223,7 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1207,7 +1224,7 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
      }
      if (stopApp) {
          std::string bp = mCcBottomApp;
@@ -47871,7 +48006,7 @@ index 4e5b500403f..03b903fb1d3 100644
      }
      mCcBottomApp.clear();
      mCcBottomGen.fetch_add(1, std::memory_order_acq_rel);   // any in-flight poll for this instance is now stale
-@@ -1218,7 +1234,6 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1218,7 +1235,6 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
      // A finger may have been down/queued while the app owned the panel; flush any residual evdev events
      // and start the returning CC from a clean touch state so no stale edge fires a tile/slider back.
      ccDrainBottomTouch();
@@ -47879,7 +48014,7 @@ index 4e5b500403f..03b903fb1d3 100644
  }
  
  // Read and DISCARD everything pending on the bottom digitizer while a bottom app owns the panel. The
-@@ -1226,30 +1241,42 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1226,30 +1242,42 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
  // fd has its own kernel buffer) would accumulate for the whole session and replay through ccTouchFrame
  // on CC return, firing a spurious tap/slider from a long-stale position. Non-blocking; drains to empty.
  bool NanoMenu::ccDrainBottomTouch() {
@@ -47932,7 +48067,7 @@ index 4e5b500403f..03b903fb1d3 100644
      if (tfd < 0) return false;
      bool down = false;
      struct input_event ev;
-@@ -1257,10 +1284,12 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1257,10 +1285,12 @@ bool NanoMenu::ccPollTopTapDown() {
          if ((ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) ||
              (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID && ev.value >= 0)) down = true;
      }
@@ -47946,7 +48081,7 @@ index 4e5b500403f..03b903fb1d3 100644
  // and report whether KEY_ALL_APPLICATIONS was pressed this poll. The park loop toggles mCcForceVisible on a
  // down-edge to summon/dismiss the Control Center over any running app (a dual-stack app or a grid-launched
  // bottom app). nano holds its own un-grabbed fd, so this peek does not steal the key from the framework -
-@@ -1268,14 +1297,25 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1268,14 +1298,25 @@ bool NanoMenu::ccPollTopTapDown() {
  // drains the fd to empty each call so a session-long backlog cannot replay a stale press.
  bool NanoMenu::ccPollAllAppsKey() {
      char dev[PROPERTY_VALUE_MAX] = {};
@@ -47973,7 +48108,7 @@ index 4e5b500403f..03b903fb1d3 100644
          if (ev.type == EV_KEY && ev.code == kAllApps && ev.value == 1) pressed = true;
      }
      return pressed;
-@@ -1368,14 +1408,11 @@ void shellCmd(const char* cmd) {
+@@ -1368,14 +1409,11 @@ void shellCmd(const char* cmd) {
  }
  } // namespace
  
@@ -47991,7 +48126,7 @@ index 4e5b500403f..03b903fb1d3 100644
      if (bfd < 0) return;
      // The digitizer's raw range differs per device (RG DS 640x480, RG DS Plus 1024x768):
      // read it from the device once instead of assuming the RG DS range.
-@@ -1387,20 +1424,38 @@ void NanoMenu::ccPollTouch() {
+@@ -1387,20 +1425,38 @@ void NanoMenu::ccPollTouch() {
          if (!oky) oky = ioctl(bfd, EVIOCGABS(ABS_Y), &ay) == 0 && ay.maximum > ay.minimum;
          mCcRawMaxX = okx ? (float)ax.maximum : 640.0f;
          mCcRawMaxY = oky ? (float)ay.maximum : 480.0f;
@@ -48032,7 +48167,7 @@ index 4e5b500403f..03b903fb1d3 100644
          }
      }
  }
-@@ -1449,31 +1504,35 @@ void NanoMenu::ccTouchFrame() {
+@@ -1449,31 +1505,35 @@ void NanoMenu::ccTouchFrame() {
          } else {
              sWokeThisTouch = false;
              // sliders live on the dashboard (page 0) only; on the app page a press starts a swipe/tap.
@@ -48073,7 +48208,7 @@ index 4e5b500403f..03b903fb1d3 100644
              }
              else if (mCcPage == 2) ccOnSettingsTap(mCcDownX, mCcDownY);
          }
-@@ -1489,30 +1548,29 @@ void NanoMenu::ccTouchFrame() {
+@@ -1489,30 +1549,29 @@ void NanoMenu::ccTouchFrame() {
          // backlight node ccApplySlider writes is VOLATILE: on wake the display framework re-applies the
          // stored brightness and clobbers it. In unified mode both panels follow system screen_brightness
          // (verified 1:1 on this panel); in split mode the top panel (slot d1) is driven+persisted through
@@ -48113,7 +48248,7 @@ index 4e5b500403f..03b903fb1d3 100644
          }
          mCcHeldSlider = -1;
          sWokeThisTouch = false;
-@@ -1525,6 +1583,7 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1525,6 +1584,7 @@ void NanoMenu::ccOnTap(float px, float py) {
      for (int i = 0; i < 8; i++) {
          float x, y; ccTileXY(i, x, y);
          if (px >= x && px <= x + CC_TW && py >= y && py <= y + CC_TH) {
@@ -48121,7 +48256,7 @@ index 4e5b500403f..03b903fb1d3 100644
              switch (CC_TILE[i].act) {
                  case A_SLEEP: {
                      if (!mCcSleeping && mCcSleepDir >= 0) {
-@@ -1550,7 +1609,8 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1550,7 +1610,8 @@ void NanoMenu::ccOnTap(float px, float py) {
                      break;
                  }
                  case A_SHADER: {
@@ -48131,7 +48266,7 @@ index 4e5b500403f..03b903fb1d3 100644
                      property_set("persist.gammaos.shader.enable", on ? "0" : "1");
                      break;
                  }
-@@ -1580,21 +1640,32 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1580,21 +1641,32 @@ void NanoMenu::ccOnTap(float px, float py) {
                          mCcActiveSeeded = false;     // re-seed the idle timer so the returning CC does not auto-sleep
                      } else {
                          // Capture the CONTENT panel (the launched app on the other screen), NOT the
@@ -48176,7 +48311,7 @@ index 4e5b500403f..03b903fb1d3 100644
              }
              return;
          }
-@@ -1618,28 +1689,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
+@@ -1618,28 +1690,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
      return -1;
  }
  
@@ -48213,7 +48348,7 @@ index 4e5b500403f..03b903fb1d3 100644
      mCcMapLastBot = bot; mCcMapLastTop = top; mCcMapLastSetMs = nowMs();
  }
  
-@@ -1724,10 +1791,14 @@ void NanoMenu::ccUpdateSleep() {
+@@ -1724,10 +1792,14 @@ void NanoMenu::ccUpdateSleep() {
  // bottom panel is free for the dashboard during app play in either theme.
  bool NanoMenu::controlCenterActive() {
      if (!mControlCenterEnabled) return false;
@@ -49098,10 +49233,10 @@ index 00000000000..c97c97b5df2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
 new file mode 100644
-index 00000000000..5f4ffdaeedc
+index 00000000000..f5b33ca2c93
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,103 @@
 +// The device's function button (the Anbernic button on the RG Cube) and Back button, from the
 +// per-device table /system/etc/gammaos/device_keys.json (HOTKEYS.md, Devices). Nano
 +// read the keys as evdev codes; PhoneWindowManager reads the same table through ThimsyDeviceKeys.java,
@@ -49147,17 +49282,27 @@ index 00000000000..5f4ffdaeedc
 +    std::vector<int> modifierCodes() const;
 +    // A function key whose hold is the way Home (functionIsHome): Android's HOME (an "android": "HOME"
 +    // entry), which can't be handed to an app, or any function key where the device has no Back button.
-+    // It stays the system's whatever Toolbox says: a tap opens the Quick Menu and a 3 s hold goes Home.
++    // It stays the system's whatever Toolbox says: a tap opens the Quick Menu and the hold goes Home.
 +    bool isHomeFunction(int linuxCode) const;
 +    bool hasHomeFunction() const;   // Toolbox can't give this device's function button back to apps
++    // How long that hold is: 3 s, or 2 s with no Back button.
++    long functionHoldMs() const { return devkeys::functionHoldMs(!back.empty()); }
 +    // The button's name in hotkey prompts ("%s + R1"): the first function key's prompt or label, or
 +    // Back's where Back doubles as the function button, since the chords are made with it there.
 +    std::string functionPrompt() const;
 +};
 +
 +// Back's release (backRelease, BackRelease, kSharedBackTapMs, kSharedBackMenuMs), the function
-+// button's tap and hold (functionRelease, functionHold, kFunctionHoldMs) and whether the button is the
++// button's tap and hold (functionRelease, functionHold, functionHoldMs) and whether the button is the
 +// system's (functionToSystem) are in NanoDeviceKeysRules.h, which thimsy-padd shares on Linux.
++
++// A text that names the function button's 3 s hold, in any language (each names it with the digit, once;
++// i18n_check holds them to that), with the seconds this device holds it for.
++inline std::string withHoldSeconds(std::string text, long holdMs) {
++    const size_t at = text.find('3');
++    if (at != std::string::npos) text.replace(at, 1, std::to_string(holdMs / 1000));
++    return text;
++}
 +
 +// Kiosk Mode takes Start's ES-DE menu away, which leaves the Quick Menu, raised by the function
 +// button, as the way to every setting. So it holds only while the button opens the Quick Menu
@@ -49197,10 +49342,10 @@ index 00000000000..5f4ffdaeedc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
 new file mode 100644
-index 00000000000..9a2fec290ab
+index 00000000000..2f14600ae40
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,72 @@
 +// The function button's tap and hold (HOTKEYS.md, Devices): what a press of it does when let go, and
 +// what holding it on its own does; Back's release; whether the button is the system's. Header only and plain C++, with none of NanoDeviceKeys.cpp's table
 +// reading, so Nano, the host tests and Linux's thimsy-padd (its hotkey layer,
@@ -49214,7 +49359,7 @@ index 00000000000..9a2fec290ab
 +namespace devkeys {
 +
 +// The hold on its own that quits (or goes Home where the key is Android's HOME); a press let go
-+// sooner opens the Quick Menu.
++// sooner opens the Quick Menu. functionHoldMs, below, is this device's.
 +constexpr long kFunctionHoldMs = 3000;
 +// The recovery hold: the function button (or Back) held this long always gives the pad back.
 +constexpr long kRecoveryHoldMs = 10000;
@@ -49224,18 +49369,25 @@ index 00000000000..9a2fec290ab
 +// device declares, never its name. It is the `home` of the rules below.
 +inline bool functionIsHome(bool androidHome, bool hasBack) { return androidHome || !hasBack; }
 +
++// How long the function button is held on its own on this device: 2 s with no Back button, where it is
++// the one way Home (the owner, 2026-12-26, after the RG ARC-D's second run); 3 s with one, as Back's
++// own hold. Every Android device has a Back button, so ThimsyDeviceKeys.java knows only the 3 s.
++constexpr long kLoneFunctionHoldMs = 2000;
++inline long functionHoldMs(bool hasBack) { return hasBack ? kFunctionHoldMs : kLoneFunctionHoldMs; }
++
 +// What the function button does when let go after heldMs (used: another key went down while it
-+// was held), over an app or a native game. A press shorter than the 3 s hold opens the Quick Menu,
-+// and with Universal Hotkeys off, where a non-HOME key has no hold, anything short of the 10 s
-+// recovery hold does. ThimsyDeviceKeys.functionRelease is the same.
++// was held), over an app or a native game. A press shorter than the hold (holdMs: functionHoldMs)
++// opens the Quick Menu, and with Universal Hotkeys off, where a non-HOME key has no hold, anything
++// short of the 10 s recovery hold does. ThimsyDeviceKeys.functionRelease is the same, at 3 s.
 +enum class FunctionRelease { Nothing, QuickMenu };
-+inline FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs) {
++inline FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs,
++                                       long holdMs = kFunctionHoldMs) {
 +    if (used || heldMs < 0) return FunctionRelease::Nothing;
-+    const long limit = home || hotkeys ? kFunctionHoldMs : kRecoveryHoldMs;
++    const long limit = home || hotkeys ? holdMs : kRecoveryHoldMs;
 +    return heldMs < limit ? FunctionRelease::QuickMenu : FunctionRelease::Nothing;
 +}
 +
-+// What the function button held on its own for kFunctionHoldMs does: Home where that is the way Home
++// What the function button held on its own for functionHoldMs does: Home where that is the way Home
 +// (functionIsHome), Universal Hotkeys or not, so Home is always reachable; else the hold to quit, with hotkeys on.
 +// ThimsyDeviceKeys.functionHold is the same.
 +enum class FunctionHold { Nothing, Quit, Home };
@@ -55507,10 +55659,10 @@ index 00000000000..3406fa6c45e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..38515b5ebef
+index 00000000000..0581b785b03
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
-@@ -0,0 +1,923 @@
+@@ -0,0 +1,944 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55734,12 +55886,13 @@ index 00000000000..38515b5ebef
 +    return true;
 +}
 +
-+// A rotation's config part (W40-D2e): with mode config, the ini file (a path template, "{config}"
++// A rotation's settings (W40-D2e): with mode config, the ini file (a path template, "{config}"
 +// when not given) and the settings for each of the four launch rotations, every one given:
 +// {"0": {"<section>": {"<key>": "<value>"}}, "90": ..., "180": ..., "270": ...}. Sections and keys
 +// are plain names, values strings with no control character; at most kMaxRotationSettings settings
 +// a rotation. Only an image definition writes into a settings file (a user definition would steer
-+// Nano's writes); any other mode takes neither key.
++// Nano's writes). Mode sdl may have them too (CU-APPS-TURN-5: a program with a turn of its own that
++// must stay off while Thimsy's SDL turns it); any other mode takes neither key.
 +constexpr size_t kMaxRotationSettings = 16;
 +
 +bool iniName(const std::string& s) {
@@ -55750,16 +55903,16 @@ index 00000000000..38515b5ebef
 +}
 +
 +bool parseRotationConfig(const njson::Value& r, Origin origin, Rotation* out, std::string* why) {
-+    const bool config = out->mode == "config";
-+    if (!config) {
-+        if (r.find("file") || r.find("values")) {
-+            *why = "rotation's file and values go with mode config only";
++    const bool named = r.find("file") || r.find("values");
++    if (out->mode != "config" && !(out->mode == "sdl" && named)) {
++        if (named) {
++            *why = "rotation's file and values go with mode config or sdl only";
 +            return false;
 +        }
 +        return true;
 +    }
 +    if (origin == Origin::User) {
-+        *why = "rotation mode config is for the image's definitions only";
++        *why = "rotation settings are for the image's definitions only";
 +        return false;
 +    }
 +    if (!readString(r, "file", &out->file, why)) return false;
@@ -55770,7 +55923,7 @@ index 00000000000..38515b5ebef
 +    }
 +    const njson::Value* values = r.find("values");
 +    if (!values || !values->isObject()) {
-+        *why = "rotation mode config needs its values";
++        *why = "rotation mode " + out->mode + " needs its values";
 +        return false;
 +    }
 +    for (const auto& rot : values->obj) {
@@ -55801,7 +55954,7 @@ index 00000000000..38515b5ebef
 +        }
 +    }
 +    if (out->values.size() != 4) {
-+        *why = "rotation mode config needs the values for 0, 90, 180 and 270";
++        *why = "rotation needs the values for 0, 90, 180 and 270";
 +        return false;
 +    }
 +    return true;
@@ -56066,6 +56219,24 @@ index 00000000000..38515b5ebef
 +    return true;
 +}
 +
++// The picture Applications shows (CU-APP-ICONS): a PNG in the image, or for a user's definition in its
++// own folder too. One that breaks the rule refuses a definition of the image's; a user's keeps working
++// without its picture.
++bool parseIcon(const njson::Value& v, Origin origin, const std::string& defId, const std::string& userDir,
++               Definition* out, std::string* why) {
++    const std::string own = origin == Origin::User && !userDir.empty() ? userDir + "/" + defId + "/" : std::string();
++    if (v.isString() && validPath(v.str, false) && endsWith(v.str, ".png") &&
++        (startsWith(v.str, "/usr/") || (!own.empty() && startsWith(v.str, own)))) {
++        out->icon = v.str;
++        return true;
++    }
++    *why = "icon is not the path of a .png file under /usr/" + (own.empty() ? std::string() : " or " + own);
++    if (origin == Origin::Image) return false;
++    out->notes.push_back(*why + ", left out");
++    why->clear();
++    return true;
++}
++
 +}  // namespace
 +
 +bool knownPlaceholder(const std::string& name) {
@@ -56116,6 +56287,8 @@ index 00000000000..38515b5ebef
 +        out->browser = b->b;
 +        if (out->browser && out->kind != Kind::App) return fail("only a definition of kind app is a browser");
 +    }
++    if (const njson::Value* icon = root.find("icon"))
++        if (!parseIcon(*icon, origin, out->id, userDir, out, &why)) return fail(why);
 +
 +    if (!readStrings(root, "packages", &out->packages, &why, 16)) return fail(why);
 +    for (const std::string& p : out->packages)
@@ -56436,10 +56609,10 @@ index 00000000000..38515b5ebef
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..49309178991
+index 00000000000..185c2939f88
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,234 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -56514,10 +56687,11 @@ index 00000000000..49309178991
 +    // How a portrait panel is turned for this game: "none" (the emulator turns it itself or needs
 +    // nothing), "sdl" (Thimsy's SDL rotation contract), "hook" (the plane hook's final pass),
 +    // "config" (the emulator's own rotation setting, written before each launch: `file`, `values`;
-+    // W40-D2e, image definitions only).
++    // W40-D2e, image definitions only). "sdl" may have `file` and `values` too: a program that could
++    // turn itself as well, whose own setting is written as off (CU-APPS-TURN-5).
 +    std::string mode = "none";
-+    std::string file;   // config: the ini file the values go in, a template ("{config}" when not given)
-+    // config: the settings for each launch rotation (0, 90, 180, 270: counter-clockwise degrees, as
++    std::string file;   // the ini file the values go in, a template ("{config}" when not given)
++    // The settings for each launch rotation (0, 90, 180, 270: counter-clockwise degrees, as
 +    // RetroArch's video_rotation and launch.json's rotation), every one given.
 +    std::map<int, std::vector<RotationSetting>> values;
 +};
@@ -56587,6 +56761,8 @@ index 00000000000..49309178991
 +    Devices devices;
 +    bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser
 +                           // and its argv may hold {url} as a whole item (CU-BROWSER)
++    std::string icon;      // its picture for Applications, an absolute path to a PNG; "" for none
++                           // (CU-APP-ICONS): the image's under /usr, a user's there or in its own folder
 +    std::vector<LinuxLaunch> launch;
 +    std::vector<std::string> notes;  // what a user definition named that this build does not know, left out
 +};

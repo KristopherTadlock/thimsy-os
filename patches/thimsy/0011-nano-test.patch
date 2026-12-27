@@ -12617,10 +12617,10 @@ index 00000000000..aedec086653
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..f14effcdcbb
+index 00000000000..59352e9ff75
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,1542 @@
+@@ -0,0 +1,1556 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -12630,6 +12630,7 @@ index 00000000000..f14effcdcbb
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <limits.h>
++#include <link.h>
 +#include <signal.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -12738,6 +12739,19 @@ index 00000000000..f14effcdcbb
 +};
 +
 +}  // namespace
++
++// The copy buffers were thread_local arrays: 384 KB in every thread of Nano's, and no thread with a
++// small stack could start (the home's page lock ran before the menu on the RG ARC-D). What each thread
++// is given for this program's thread_local variables stays small.
++TEST(FileJobThreads, NoCopyBufferInEveryThread) {
++  size_t block = 0;
++  dl_iterate_phdr([](dl_phdr_info* info, size_t, void* out) {
++    for (int i = 0; i < info->dlpi_phnum; i++)
++      if (info->dlpi_phdr[i].p_type == PT_TLS) *static_cast<size_t*>(out) = info->dlpi_phdr[i].p_memsz;
++    return 1;   // the first is the program itself
++  }, &block);
++  EXPECT_LT(block, 16u * 1024);
++}
 +
 +// ---- never overwrites ----
 +
@@ -18131,7 +18145,7 @@ index 00000000000..14a4eeba0fd
 +deadzone_mode = scaled_radial
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ppsspp/storage/~2econfig/ppsspp/PSP/SYSTEM/controls.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ppsspp/storage/~2econfig/ppsspp/PSP/SYSTEM/controls.ini
 new file mode 100644
-index 00000000000..4e3316f309e
+index 00000000000..618931a460b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ppsspp/storage/~2econfig/ppsspp/PSP/SYSTEM/controls.ini
 @@ -0,0 +1,21 @@
@@ -18146,8 +18160,8 @@ index 00000000000..4e3316f309e
 +Triangle = 10-188
 +Start = 10-197
 +Select = 10-196
-+L = 10-192
-+R = 10-193
++L = 10-193
++R = 10-192
 +An.Up = 10-4003
 +An.Down = 10-4002
 +An.Left = 10-4001
@@ -18155,7 +18169,7 @@ index 00000000000..4e3316f309e
 +Pause = 10-4
 +Fast-forward = 10-4034
 +Save State = 1-131
-+Load State = 10-196:10-192
++Load State = 10-196:10-193
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/run/thimsy/input/autoconfig/udev/Thimsy~20Gamepad.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/run/thimsy/input/autoconfig/udev/Thimsy~20Gamepad.cfg
 new file mode 100644
 index 00000000000..8b51540d4c1
@@ -20037,7 +20051,7 @@ index 00000000000..4e401487212
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
-index 00000000000..a67df58276c
+index 00000000000..6a270f9e6bf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 @@ -0,0 +1,219 @@
@@ -20132,10 +20146,10 @@ index 00000000000..a67df58276c
 +    {"home": true, "hotkeys": false, "want": "home"}
 +  ],
 +  "function_is_home": [
-+    {"name": "Android's HOME key, a Back button too", "android_home": true, "back": true, "want": true},
-+    {"name": "Android's HOME key alone", "android_home": true, "back": false, "want": true},
-+    {"name": "a function button and a Back button: Back's hold goes home", "android_home": false, "back": true, "want": false},
-+    {"name": "a single function button (RG ARC-D, RG ARC-S)", "android_home": false, "back": false, "want": true}
++    {"name": "Android's HOME key, a Back button too", "android_home": true, "back": true, "want": true, "hold_ms": 3000},
++    {"name": "Android's HOME key alone", "android_home": true, "back": false, "want": true, "hold_ms": 2000},
++    {"name": "a function button and a Back button: Back's hold goes home", "android_home": false, "back": true, "want": false, "hold_ms": 3000},
++    {"name": "a single function button (RG ARC-D, RG ARC-S)", "android_home": false, "back": false, "want": true, "hold_ms": 2000}
 +  ],
 +  "button_map": [
 +    {"name": "bottom on the built-in pad, gammapad off", "setting": "FACE_SOUTH", "vendor": "484b", "product": "1101", "gammapad": false, "swap": false, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 96},
@@ -33424,10 +33438,10 @@ index 00000000000..967834ff16e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/i18n_check.py b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 new file mode 100644
-index 00000000000..e1b0f837e4e
+index 00000000000..1cf72dfe472
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
-@@ -0,0 +1,642 @@
+@@ -0,0 +1,663 @@
 +#!/usr/bin/env python3
 +"""Consistency check for Nano's translation files (ps3xmb/i18n/*.json).
 +
@@ -34005,6 +34019,27 @@ index 00000000000..e1b0f837e4e
 +            if not (conv == ['%s'] or (conv and all(c == '%1$s' for c in conv))):
 +                probs.append('%r (%s): %s' % (k, where, conv))
 +        self.assertFalse(probs, report(probs, 'fnText keys without one %s (or %1$s throughout)'))
++
++    def test_hold_texts_name_the_seconds_once(self):
++        """fnText(key, holdMs) names the function button's hold: the digit 3, once, in English and in every
++        translation, since devkeys::withHoldSeconds puts this device's seconds in its place."""
++        nano = find_source_dir(NANO_ARG)
++        if not nano:
++            self.skipTest('Nano sources not reachable')
++        keys, probs = set(), []
++        for f in source_files(nano):
++            src = stripped_source(nano, f)
++            for m in re.finditer(r'\bfnText\s*\(\s*(?=")', src):
++                arg = first_arg(src, src.index('(', m.start()))
++                rest = src[src.index('(', m.start()) + 1 + len(arg):]
++                if rest.startswith(','):
++                    keys.update(literal_groups(arg))
++        self.assertTrue(keys, 'no fnText(key, holdMs) found')
++        for k in sorted(keys):
++            for lang, text in [('en', k)] + [(lang, self.t.tables[lang].get(k) or '3') for lang in self.t.langs]:
++                if text.count('3') != 1:
++                    probs.append('%s: %r' % (lang, text))
++        self.assertFalse(probs, report(probs, 'texts that do not name the 3 s hold once, with the digit'))
 +
 +    def test_combo_placeholders(self):
 +        """comboName names the hotkey combo (one %s, or %1$s throughout); comboText the function button
@@ -37561,6 +37596,59 @@ index 00000000000..767cc61e3d1
 +  EXPECT_FALSE(has("azahar", "zip"));    // Azahar's gpu_drivers holds drivers as .zip
 +  EXPECT_FALSE(has("ppsspp", "pbp"));    // PSP/GAME's homebrew moves
 +  EXPECT_TRUE(sdGameExts("vita3k").empty());
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppIcons_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppIcons_test.cpp
+new file mode 100644
+index 00000000000..cbd4e7317f8
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppIcons_test.cpp
+@@ -0,0 +1,47 @@
++// NanoAppIcons: which file an app's icon is, and when a missing one is looked for again.
++
++#include <gtest/gtest.h>
++
++#include "NanoAppIcons.h"
++
++using namespace android::nanoappicons;
++
++// Android has no list of its own: the system server's file for every package, as before.
++TEST(NanoAppIcons, AndroidsIconIsTheSystemServersFile) {
++    Source s;
++    EXPECT_EQ(s.file("org.ppsspp.ppsspp"), "/data/system/nano_app_icons/org.ppsspp.ppsspp.png");
++}
++
++// A platform's list names each icon; an app it names none for has no file to look for.
++TEST(NanoAppIcons, AListedAppsIconIsTheListsFile) {
++    Source s;
++    s.listed = true;
++    s.files["org.ppsspp.ppsspp"] = "/usr/share/thimsy/app-icons/ppsspp.png";
++    s.files["emu:exampleds"] = "";
++    EXPECT_EQ(s.file("org.ppsspp.ppsspp"), "/usr/share/thimsy/app-icons/ppsspp.png");
++    EXPECT_EQ(s.file("emu:exampleds"), "");
++    EXPECT_EQ(s.file("not.listed"), "");
++}
++
++// Drawn at 60 frames a second, a missing icon is opened once in kRetryMs, not every frame.
++TEST(NanoAppIcons, AMissingIconIsNotLookedForEveryFrame) {
++    Misses m;
++    int opens = 0;
++    for (int64_t t = 0; t < 10000; t += 16) {
++        if (!m.due("a", t)) continue;
++        opens++;
++        m.missed("a", t);
++    }
++    EXPECT_EQ(opens, 5);
++    EXPECT_TRUE(m.due("b", 0));   // each app for itself
++}
++
++// A changed app list looks again at once, and a clock that went back does not hold an icon off.
++TEST(NanoAppIcons, AChangedListLooksAgainAtOnce) {
++    Misses m;
++    m.missed("a", 5000);
++    EXPECT_FALSE(m.due("a", 5001));
++    EXPECT_TRUE(m.due("a", 100));
++    m.clear();
++    EXPECT_TRUE(m.due("a", 5001));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppLaunch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppLaunch_test.cpp
 new file mode 100644
@@ -42052,10 +42140,10 @@ index 00000000000..dfc674d5e04
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..9b6b6ae697c
+index 00000000000..d168e54e052
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4992 @@
+@@ -0,0 +1,5028 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -45720,7 +45808,12 @@ index 00000000000..9b6b6ae697c
 +    auto m = rows(r, pad);
 +    EXPECT_EQ("Bottom", m["btn-cross"]);
 +    EXPECT_EQ("Top", m["btn-triangle"]);
-+    EXPECT_EQ("Home", hotkeys(r)["Pause menu"]);
++    // The shoulders as gpl/patches/ppsspp 0001 has them, by the codes SDL's build sends (192 is R1).
++    EXPECT_EQ("L1", m["btn-l"]);
++    EXPECT_EQ("R1", m["btn-r"]);
++    std::set<std::string> menu;
++    for (const auto& h : r.hotkeys) if (h.action == "Pause menu") menu.insert(h.keys);
++    EXPECT_EQ((std::set<std::string>{"L2", "Home"}), menu);
 +}
 +
 +// ScummVM's SDL backend: the same JOY_* names by SDL's positions; the Android backend's keymap is
@@ -45739,6 +45832,30 @@ index 00000000000..9b6b6ae697c
 +    EXPECT_EQ("\xE2\x80\x94", m["Virtual keyboard"]);
 +    EXPECT_EQ("Left stick", m["Move the pointer"]);
 +    EXPECT_EQ(0u, m.count("Slow mouse"));
++}
++
++// On a handheld without a stick the D-pad moves ScummVM's pointer (gpl/patches/scummvm 0001), a
++// connected controller's stick too; a direction the user bound shows the user's.
++TEST(ButtonMapLinux, ScummvmPointerWithoutAStick) {
++    const PadModel pad = thimsyPad();
++    {
++        ReaderEnv e = linuxEnv("scummvm");
++        e.paths.scummvmDpadPointer = true;
++        auto m = rows(build(e, game("scummvm", "scummvm"), pad, cat()), pad);
++        EXPECT_NE(std::string::npos, m["Move the pointer"].find("D-pad")) << m["Move the pointer"];
++        EXPECT_NE(std::string::npos, m["Move the pointer"].find("Left stick")) << m["Move the pointer"];
++    }
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    writeFile(r + "/storage/.config/scummvm/scummvm.ini",
++              "[keymapper]\nkeymap_global_VMOUSEUP=JOY_Y\nkeymap_global_VMOUSEDOWN=JOY_A\n"
++              "keymap_global_VMOUSELEFT=JOY_X\nkeymap_global_VMOUSERIGHT=JOY_B\n");
++    ReaderEnv e = linuxEnvAt(r);
++    e.paths.scummvmDpadPointer = true;
++    auto m = rows(build(e, game("scummvm", "scummvm"), pad, cat()), pad);
++    EXPECT_EQ(std::string::npos, m["Move the pointer"].find("D-pad")) << m["Move the pointer"];
++    EXPECT_EQ(std::string::npos, m["Move the pointer"].find("stick")) << m["Move the pointer"];
++    EXPECT_NE(std::string::npos, m["Move the pointer"].find("Top")) << m["Move the pointer"];
 +}
 +
 +// SeedlessDS's Linux frontend (parity-17, CU-SEEDLESS-LINUX-3): keymap.xml holds Android key codes on
@@ -45901,6 +46018,13 @@ index 00000000000..9b6b6ae697c
 +    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
 +    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
 +    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, OneBoundToTheTouchPointerIsNotR) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("s_10", 105), kAnalogOn);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);   // the app has no touch pointer
 +}
 +
 +TEST(ButtonMapSeedlessTriggers, BoundToLAndRTheyAreShownOnce) {
@@ -50271,10 +50395,10 @@ index 00000000000..367b6a91f9c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
 new file mode 100644
-index 00000000000..63be1273e99
+index 00000000000..66049dc8491
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,297 @@
 +#include <gtest/gtest.h>
 +
 +#include <map>
@@ -50441,6 +50565,7 @@ index 00000000000..63be1273e99
 +    for (const auto& c : cases->arr) {
 +        EXPECT_EQ(devkeys::functionIsHome(c.getBool("android_home"), c.getBool("back")), c.getBool("want"))
 +                << c.getString("name");
++        EXPECT_EQ(devkeys::functionHoldMs(c.getBool("back")), c.getInt("hold_ms")) << c.getString("name");
 +    }
 +    const devkeys::Map one = devkeys::resolve(
 +            R"({"default": {"function": [{"label": "F", "linux": 316, "android": "BUTTON_MODE"}], "back": []}})",
@@ -50448,6 +50573,32 @@ index 00000000000..63be1273e99
 +    EXPECT_TRUE(one.hasHomeFunction());
 +    EXPECT_TRUE(one.isHomeFunction(316));
 +    EXPECT_FALSE(one.isHomeFunction(158));
++    EXPECT_EQ(one.functionHoldMs(), 2000);
++}
++
++// The owner, after the RG ARC-D's second run: 2 s is enough there. Back's own hold, and the hold of a
++// function button beside a Back button, stay 3 s, and the recovery hold 10 s.
++TEST(DeviceKeys, TheLoneFunctionButtonsHoldIsTwoSeconds) {
++    using R = devkeys::FunctionRelease;
++    const long lone = devkeys::functionHoldMs(false);
++    for (const bool hotkeys : {false, true}) {
++        EXPECT_EQ(devkeys::functionRelease(true, hotkeys, false, 1999, lone), R::QuickMenu);
++        EXPECT_EQ(devkeys::functionRelease(true, hotkeys, false, 2000, lone), R::Nothing);
++        EXPECT_EQ(devkeys::functionRelease(true, hotkeys, true, 100, lone), R::Nothing);
++    }
++    EXPECT_EQ(devkeys::functionHoldMs(true), devkeys::kFunctionHoldMs);
++    EXPECT_EQ(devkeys::kFunctionHoldMs, 3000);
++    EXPECT_EQ(devkeys::kSharedBackMenuMs, 3000);
++    EXPECT_EQ(devkeys::kRecoveryHoldMs, 10000);
++    EXPECT_EQ(devkeys::builtin().functionHoldMs(), 3000);   // the RG Cube's
++}
++
++// The menu's texts name the hold; a device that holds it for less says so, in every language.
++TEST(DeviceKeys, TheTextsNameThisDevicesHold) {
++    EXPECT_EQ(devkeys::withHoldSeconds("holding it for 3 seconds", 2000), "holding it for 2 seconds");
++    EXPECT_EQ(devkeys::withHoldSeconds("%1$s 3\xe7\xa7\x92", 2000), "%1$s 2\xe7\xa7\x92");
++    EXPECT_EQ(devkeys::withHoldSeconds("holding it for 3 seconds", 3000), "holding it for 3 seconds");
++    EXPECT_EQ(devkeys::withHoldSeconds("no hold here", 2000), "no hold here");
 +}
 +
 +// Linux has no table: thimsy-prop's word on device.json's pad.
@@ -50458,6 +50609,7 @@ index 00000000000..63be1273e99
 +    EXPECT_TRUE(arc.isHomeFunction(316));
 +    EXPECT_TRUE(arc.isFunction(68));   // a keyboard's F10
 +    EXPECT_FALSE(arc.isBack(158));
++    EXPECT_EQ(arc.functionHoldMs(), 2000);
 +    EXPECT_EQ(arc.modifierCodes(), (std::vector<int>{316, 68}));
 +    const devkeys::Map withBack = devkeys::fromDeviceProps(props({{"ro.thimsy.device.function_label", "M"}}));
 +    EXPECT_EQ(withBack.functionPrompt(), "M");
@@ -55882,10 +56034,10 @@ index 00000000000..1a2e78010b5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
-index 00000000000..2c7bdc1c867
+index 00000000000..d6b0bbf781a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-@@ -0,0 +1,501 @@
+@@ -0,0 +1,546 @@
 +// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
 +// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
 +// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
@@ -56119,6 +56271,34 @@ index 00000000000..2c7bdc1c867
 +    EXPECT_EQ("(accepted)", refusal(withEntryKey("env", R"({"LD_PRELOAD": "/tmp/x.so"})"), defs::Origin::Image));
 +}
 +
++// The picture Applications shows (CU-APP-ICONS).
++TEST(NanoEmuDefs, AnIconIsAPngOfTheImagesOrTheUsersOwn) {
++    const auto with = [](const std::string& icon) {
++        return R"({"schema": 1, "id": "tool", "name": "Tool", "kind": "app", )" + icon +
++               R"("launch": {"linux": [{"id": "tool", "argv": ["/usr/bin/tool"]}]}})";
++    };
++    defs::Definition d;
++    std::string error;
++    ASSERT_TRUE(defs::parse(with(R"("icon": "/usr/share/thimsy/app-icons/tool.png", )"), defs::Origin::Image, &d,
++                            &error)) << error;
++    EXPECT_EQ("/usr/share/thimsy/app-icons/tool.png", d.icon);
++    ASSERT_TRUE(defs::parse(with(""), defs::Origin::Image, &d, &error)) << error;
++    EXPECT_EQ("", d.icon);
++    // The image's is checked at the build; a bad one there is a mistake to hear of.
++    for (const char* bad : {R"("icon": "tool.png", )", R"("icon": "/usr/share/tool.svg", )", R"("icon": 3, )",
++                            R"("icon": "/data/tool.png", )", R"("icon": "/usr/../data/tool.png", )"})
++        EXPECT_NE("(accepted)", refusal(with(bad))) << bad;
++    // A user's may be in its own folder; one that breaks the rule is left out, and the app stays.
++    const std::string own = "/storage/.config/thimsy/emulators/tool/icon.png";
++    ASSERT_TRUE(defs::parse(with(R"("icon": ")" + own + R"(", )"), defs::Origin::User, &d, &error)) << error;
++    EXPECT_EQ(own, d.icon);
++    EXPECT_TRUE(d.notes.empty());
++    ASSERT_TRUE(defs::parse(with(R"("icon": "/storage/.config/thimsy/emulators/other/icon.png", )"),
++                            defs::Origin::User, &d, &error)) << error;
++    EXPECT_EQ("", d.icon);
++    EXPECT_EQ(1u, d.notes.size());
++}
++
 +TEST(NanoEmuDefs, LoadsTheImagesThenTheUsers) {
 +    nanotest::TempDir dir("emudefs");
 +    ASSERT_FALSE(dir.path().empty());
@@ -56330,6 +56510,17 @@ index 00000000000..2c7bdc1c867
 +    EXPECT_EQ("{home}/x.ini", d.launch[0].rotation.file);
 +}
 +
++// CU-APPS-TURN-5: SDL turns the window, and the program's own turn is written as off.
++TEST(NanoEmuDefs, ReadsAnSdlRotationWithSettings) {
++    defs::Definition d;
++    std::string error;
++    ASSERT_TRUE(defs::parse(withEntryKey("rotation", std::string(R"({"mode": "sdl", "values": )") + kFourRotations + "}"),
++                            defs::Origin::Image, &d, &error)) << error;
++    EXPECT_EQ("sdl", d.launch[0].rotation.mode);
++    EXPECT_EQ("{config}", d.launch[0].rotation.file);
++    EXPECT_EQ(4u, d.launch[0].rotation.values.size());
++}
++
 +TEST(NanoEmuDefs, RefusesAConfigRotationThatBreaksTheRules) {
 +    // Every rotation given; only the four.
 +    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0"}}, "90": {"s": {"k": "1"}}})")));
@@ -56349,7 +56540,13 @@ index 00000000000..2c7bdc1c867
 +    // The file: an absolute path or a placeholder's.
 +    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "relative.ini")));
 +    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "{nope}/x.ini")));
-+    // Another mode takes neither key; a user definition never writes a settings file.
++    // Modes none and hook take neither key, sdl only a whole set; a user definition never writes a file.
++    for (const char* mode : {"none", "hook"})
++        EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", std::string(R"({"mode": ")") + mode
++                                                     + R"(", "values": )" + kFourRotations + "}"))) << mode;
++    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "file": "/x.ini"})")));
++    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", std::string(R"({"mode": "sdl", "values": )")
++                                                 + kFourRotations + "}"), defs::Origin::User));
 +    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "values": {}})")));
 +    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations), defs::Origin::User));
 +    EXPECT_EQ("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl"})"), defs::Origin::User));
@@ -59598,6 +59795,512 @@ index 00000000000..71fbfa838a5
 +  EXPECT_TRUE(granted.empty());
 +  EXPECT_EQ("psk=hunter2\n", get(root + "/data/system/secret.conf"));
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHelpRow_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHelpRow_test.cpp
+new file mode 100644
+index 00000000000..e67d51cff28
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHelpRow_test.cpp
+@@ -0,0 +1,500 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Rows of button prompts. The minui-menu cases have the theme's own numbers (its aspect-ratio-*.xml,
++// medium font) and the widths the RG ARC-D drew at 640x480 (list.41 and home.41, 2026-12-26).
++#include <gtest/gtest.h>
++
++#include <map>
++#include <random>
++
++#include "NanoHelpRow.h"
++
++using namespace android::nanohelprow;
++
++namespace {
++
++// Label widths in the theme's bold font at 15.6 px, by what the prompts say in English.
++const std::map<std::string, float> kEnglish = {
++    {"options", 61}, {"menu", 42}, {"select", 46}, {"view media", 83}, {"Favorites", 72}, {"search", 55},
++    {"system", 57}, {"back", 38}, {"random", 62}, {"choose", 57}, {"change value", 104}, {"close menu", 90}};
++// Greek, one of the longest: 8.3 px a letter, as the English ones have.
++const std::map<std::string, float> kGreek = {
++    {"options", 66}, {"menu", 42}, {"select", 58}, {"view media", 141}, {"Favorites", 75}, {"search", 83},
++    {"back", 33}};
++
++Prompts listPrompts() {   // NanoMenu::esdeViewPrompts, a game list on a textlist
++    return {{"left/right", "system"}, {"a", "select"}, {"b", "back"}, {"x", "view media"}, {"back", "options"},
++            {"thumbstickclick", "random"}, {"y", "Favorites"}, {"start", "menu"}};
++}
++Prompts systemPrompts() { return {{"up/down", "choose"}, {"a", "select"}, {"back", "search"}, {"start", "menu"}}; }
++const Prompts kListOwn = {{"x", "view media"}, {"y", "Favorites"}};
++const Prompts kSystemOwn = {{"back", "search"}};
++
++std::string ids(const Prompts& row) {
++    std::string s;
++    for (const Prompt& p : row) s += (s.empty() ? "" : " ") + p.first;
++    return s;
++}
++
++struct Theme { float W, H, posL, posR, y, originY, entry, icon, padL, padR, padV; };
++const Theme k43 = {640, 480, 0.065625f, 0.9265625f, 0.90416667f, 0.5f, 0.021875f, 0.0125f, 0.015625f, 0.0234375f, 0.01666667f};
++const Theme k11 = {720, 720, 0.06666667f, 0.92291667f, 0.89583333f, 0.5f, 0.02083333f, 0.0125f, 0.02083333f, 0.03125f, 0.01666667f};
++const Theme kUpright = {480, 640, 0.09722222f, 0.89583333f, 0.94166667f, 1.0f, 0.02777778f, 0.01041667f, 0.02777778f, 0.03472222f, 0.01666667f};
++const Theme k169 = {1920, 1080, 0.04923798f, 0.94490035f, 0.90416667f, 0.5f, 0.01641266f, 0.007034f, 0.01172333f, 0.01758499f, 0.01666667f};
++
++struct Screen {
++    Theme t;
++    std::vector<Prompts> prompts;
++    std::vector<Row> rows;
++    std::vector<Box> boxes;
++
++    // fontSize: the theme's helpsystemFontSize (medium 0.05); the label is 0.65 of it.
++    void lay(const std::map<std::string, float>& words, float fontSize = 0.05f) {
++        const float unit = std::min(t.W, t.H), text = fontSize * 0.65f * unit, k = text / 15.6f;
++        rows.assign(prompts.size(), Row());
++        for (size_t i = 0; i < rows.size(); i++) {
++            Row& r = rows[i];
++            r.anchor = (i == 0 ? t.posL : t.posR) * t.W;
++            r.origin = i == 0 ? 0.0f : 1.0f;
++            r.height = 21.0f * k;
++            r.top = t.y * t.H - t.originY * r.height;
++            r.plate = true;
++            r.padL = t.padL * t.W; r.padR = t.padR * t.W; r.padT = r.padB = t.padV * t.H;
++            r.entrySp = t.entry * t.W; r.iconSp = t.icon * t.W;
++            r.minScale = minScale(text, unit);
++            const std::vector<int> w = worth(prompts[i]);
++            for (size_t j = 0; j < prompts[i].size(); j++)
++                r.items.push_back({20.0f * k, words.at(prompts[i][j].second) * k, w[j]});
++        }
++        fit(rows, boxes, t.W, t.W * 0.01f, [&](int i, int j, float s) { return rows[i].items[j].label * s; });
++    }
++    std::string shown(size_t i) const {
++        Prompts p;
++        for (int k : rows[i].shown) p.push_back(prompts[i][k]);
++        return ids(p);
++    }
++};
++
++float plateL(const Row& r) { return r.x - r.padL; }
++float plateR(const Row& r) { return r.x + r.width + r.padR; }
++
++// No prompt past an edge, no pill over the other one.
++void expectClean(const Screen& s) {
++    for (const Row& r : s.rows) {
++        if (r.shown.empty()) continue;
++        EXPECT_GE(r.x, -0.51f);
++        EXPECT_LE(r.x + r.width, s.t.W + 0.51f);
++    }
++    if (s.rows.size() == 2 && !s.rows[0].shown.empty() && !s.rows[1].shown.empty()) {
++        EXPECT_LE(plateR(s.rows[0]), plateL(s.rows[1]) - s.t.W * 0.01f + 1.01f);
++    }
++}
++
++void expectAsThemed(const Screen& s) {   // full size, every prompt, at the theme's anchor
++    for (size_t i = 0; i < s.rows.size(); i++) {
++        EXPECT_EQ(s.rows[i].scale, 1.0f);
++        EXPECT_EQ(s.rows[i].entryGap, s.rows[i].entrySp);
++        EXPECT_EQ(s.rows[i].iconGap, s.rows[i].iconSp);
++        EXPECT_EQ(s.rows[i].shown.size(), s.rows[i].items.size());
++        EXPECT_EQ(s.rows[i].x, s.rows[i].anchor - s.rows[i].origin * s.rows[i].width);
++    }
++}
++
++Screen minuiList(const Theme& t, const char* leftEntries = "back,start") {
++    Screen s{t, {themePrompts(leftEntries, listPrompts()), themePrompts("a", listPrompts())}, {}, {}};
++    addOwn(s.prompts, {true, true}, kListOwn);
++    return s;
++}
++Screen minuiSystem(const Theme& t) {
++    Screen s{t, {themePrompts("start,x", systemPrompts()), themePrompts("a", systemPrompts())}, {}, {}};
++    addOwn(s.prompts, {true, true}, kSystemOwn);
++    return s;
++}
++
++}  // namespace
++
++// The owner's picture: "Y V" at the end of the left pill, the right one drawn over the rest.
++TEST(NanoHelpRow, GameListOnTheArcDShowsEachPromptOnce) {
++    Screen s = minuiList(k43);
++    EXPECT_EQ(ids(s.prompts[0]), "back start");
++    EXPECT_EQ(ids(s.prompts[1]), "a x y");
++    s.lay(kEnglish);
++    expectClean(s);
++    expectAsThemed(s);
++    EXPECT_NEAR(plateL(s.rows[0]), 32.0f, 0.6f);     // where list.41 has the left pill, the right one's end
++    EXPECT_NEAR(plateR(s.rows[0]), 230.0f, 1.5f);
++    EXPECT_NEAR(plateL(s.rows[1]), 268.0f, 3.0f);    // and its start
++    EXPECT_NEAR(plateR(s.rows[1]), 608.0f, 0.6f);
++}
++
++// The same theme's system view had SEARCH in both pills.
++TEST(NanoHelpRow, SystemViewOnTheArcDHasOneSearch) {
++    Screen s = minuiSystem(k43);
++    EXPECT_EQ(ids(s.prompts[0]), "start");
++    EXPECT_EQ(ids(s.prompts[1]), "a back");
++    s.lay(kEnglish);
++    expectClean(s);
++    expectAsThemed(s);
++}
++
++// What was drawn before (both pills with View Media and Favorites) does run into each other: the check
++// the two cases above rest on sees it, and fitting alone ends it too.
++TEST(NanoHelpRow, TheOldRowsAreSeenToOverlap) {
++    Screen s = minuiList(k43);
++    s.prompts[0].push_back({"x", "view media"});
++    s.prompts[0].push_back({"y", "Favorites"});
++    s.lay(kEnglish);
++    expectClean(s);
++    EXPECT_LT(s.rows[0].scale, 1.0f);
++}
++
++TEST(NanoHelpRow, TheOtherScreens) {
++    for (const Theme& t : {k11, k169}) {
++        Screen s = minuiList(t), y = minuiSystem(t);
++        s.lay(kEnglish); y.lay(kEnglish);
++        expectClean(s); expectClean(y);
++        expectAsThemed(y);
++        // On the Cube this theme's two pills are 80 px too wide for the screen: smaller, every prompt kept.
++        if (t.W == 720) {
++            EXPECT_NEAR(s.rows[0].scale, 0.85f, 0.001f);
++            EXPECT_EQ(s.shown(0) + " " + s.shown(1), "back start a x y");
++        } else {
++            expectAsThemed(s);
++        }
++    }
++    Theme uhd = k169; uhd.W = 3840; uhd.H = 2160;
++    Screen s = minuiList(uhd, "back,start,b");   // 16:9 lists Back too
++    EXPECT_EQ(ids(s.prompts[0]), "back start b");
++    s.lay(kEnglish);
++    expectClean(s);
++    expectAsThemed(s);
++}
++
++// 480x640: both pills need 116 px more than there is. Smaller, then the least worth goes, never Select.
++TEST(NanoHelpRow, UprightLeavesOutWholePrompts) {
++    Screen s = minuiList(kUpright);
++    s.lay(kEnglish);
++    expectClean(s);
++    EXPECT_EQ(s.shown(0), "back start");
++    EXPECT_EQ(s.shown(1), "a y");
++    EXPECT_GE(s.rows[0].scale, 0.8f);
++    EXPECT_EQ(s.rows[0].scale, s.rows[1].scale);
++    Screen y = minuiSystem(kUpright);
++    y.lay(kEnglish);
++    expectClean(y);
++    EXPECT_EQ(y.shown(1), "a back");
++}
++
++TEST(NanoHelpRow, LongTranslationsAndLargeFontsStayWhole) {
++    for (const Theme& t : {k43, k11, kUpright, k169})
++        for (float font : {0.0333333f, 0.0416667f, 0.05f, 0.0583333f, 0.0666667f}) {   // the theme's five
++            for (const auto* words : {&kEnglish, &kGreek}) {
++                Screen s = minuiList(t), y = minuiSystem(t);
++                s.lay(*words, font); y.lay(*words, font);
++                expectClean(s); expectClean(y);
++                EXPECT_NE(s.shown(1).find("a"), std::string::npos);
++                EXPECT_FALSE(y.rows[0].shown.empty());
++                // Never smaller than Nano's own help bars, unless the theme's text already is.
++                const float unit = std::min(t.W, t.H), text = font * 0.65f * unit;
++                EXPECT_GE(s.rows[0].scale * text, std::min(text, unit * 0.026f) * 0.999f);
++            }
++        }
++}
++
++TEST(NanoHelpRow, GreekOnTheArcDDropsViewMediaFirst) {
++    Screen s = minuiList(k43);
++    s.lay(kGreek);
++    expectClean(s);
++    EXPECT_EQ(s.shown(0), "back start");
++    EXPECT_NE(s.shown(1).find("a"), std::string::npos);
++    EXPECT_NE(s.shown(1).find("y"), std::string::npos);
++}
++
++// Themes with one element: the row as it was, Nano's prompts at its end in their order.
++TEST(NanoHelpRow, OneElementStaysAsItWas) {
++    std::vector<Prompts> rows = {themePrompts("back,a", listPrompts())};   // colorful-simplified, 1:1
++    addOwn(rows, {true}, kListOwn);
++    EXPECT_EQ(ids(rows[0]), "back a x y");
++    rows = {themePrompts("", listPrompts())};   // no entries: every one
++    addOwn(rows, {true}, kListOwn);
++    EXPECT_EQ(ids(rows[0]), "back start a b left/right thumbstickclick x y");
++    rows = {themePrompts("start a LEFT/RIGHT, up/down", systemPrompts())};
++    addOwn(rows, {true}, kSystemOwn);
++    EXPECT_EQ(ids(rows[0]), "start a up/down back");
++}
++
++// colorful-simplified on the Cube, medium font: 0.0462963 of 720, text 24.3 px, icons 29 px.
++TEST(NanoHelpRow, TheCubesOwnRowDoesNotMove) {
++    Row r;
++    r.anchor = 0.0462963f * 720; r.top = 652; r.height = 30; r.plate = true;
++    r.padL = r.padR = 11.33f; r.padT = r.padB = 10;
++    r.entrySp = 20; r.iconSp = 0.00416f * 720; r.minScale = minScale(24.3f, 720);
++    for (float w : {95.0f, 72.0f, 129.0f, 112.0f}) r.items.push_back({29, w, 1});
++    std::vector<Row> rows = {r};
++    fit(rows, {}, 720, 7.2f, [](int, int, float) { ADD_FAILURE() << "measured again"; return 0.0f; });
++    EXPECT_EQ(rows[0].scale, 1.0f);
++    EXPECT_EQ(rows[0].entryGap, 20.0f);
++    EXPECT_EQ(rows[0].x, r.anchor);
++    float total = 0.0f;   // as esdeDrawHelp summed it
++    for (const auto& it : r.items) total += (it.icon + r.iconSp) + it.label;
++    total += r.entrySp * 3.0f;
++    EXPECT_EQ(rows[0].width, total);
++    // German is 40 px past the edge there: tighter, not cut.
++    rows[0] = r;
++    const float de[] = {108, 122, 189, 122};
++    for (int i = 0; i < 4; i++) rows[0].items[i].label = de[i];
++    fit(rows, {}, 720, 7.2f, [&](int, int i, float s) { return de[i] * s; });
++    EXPECT_EQ(rows[0].shown.size(), 4u);
++    EXPECT_LE(rows[0].x + rows[0].width + rows[0].padR, 720.5f);
++}
++
++TEST(NanoHelpRow, OwnPromptsGoWhereSelectIs) {
++    std::vector<Prompts> rows = {{{"a", "select"}}, {{"start", "menu"}}};
++    addOwn(rows, {true, true}, kListOwn);
++    EXPECT_EQ(ids(rows[0]), "a x y");
++    EXPECT_EQ(ids(rows[1]), "start");
++    rows = {{{"start", "menu"}}, {{"b", "back"}}};   // no Select: the last one
++    addOwn(rows, {true, true}, kListOwn);
++    EXPECT_EQ(ids(rows[1]), "b x y");
++    rows = {{{"y", "Favorites"}, {"start", "menu"}}, {{"a", "select"}}};   // one the theme shows stays there
++    addOwn(rows, {true, true}, kListOwn);
++    EXPECT_EQ(ids(rows[0]), "y start");
++    EXPECT_EQ(ids(rows[1]), "a x");
++}
++
++TEST(NanoHelpRow, ThemesOwnDoublesAndHiddenElements) {
++    std::vector<Prompts> rows = {themePrompts("all", listPrompts()), themePrompts("a,start", listPrompts())};
++    addOwn(rows, {true, true}, kListOwn);
++    EXPECT_TRUE(rows[1].empty());
++    // The second element is invisible: the first is the only one, as if the theme had no other.
++    rows = {themePrompts("back,start", listPrompts()), themePrompts("a", listPrompts())};
++    addOwn(rows, {true, false}, kListOwn);
++    EXPECT_EQ(ids(rows[0]), "back start x y");
++    EXPECT_EQ(ids(rows[1]), "a");
++    rows = {{{"a", "select"}}};
++    addOwn(rows, {false}, kListOwn);
++    EXPECT_EQ(ids(rows[0]), "a");
++}
++
++// The options menu's prompts at the place of the last element (minui: right-aligned).
++TEST(NanoHelpRow, TheOptionsMenusBarFits) {
++    const Prompts menu = {{"left/right", "change value"}, {"a", "select"}, {"up/down", "choose"},
++                          {"b", "close menu"}, {"start", "close menu"}};
++    EXPECT_EQ(worth(menu)[4], 0);   // the second CLOSE MENU goes before B's
++    for (const Theme& t : {k43, kUpright, k11}) {
++        Screen s{t, {{}, menu}, {}, {}};
++        s.lay(kEnglish);
++        expectClean(s);
++        EXPECT_GE(plateL(s.rows[1]), -0.5f);
++        if (t.W == 480) { EXPECT_EQ(s.shown(1).find("start"), std::string::npos); }
++        EXPECT_NE(s.shown(1).find("a"), std::string::npos);
++        EXPECT_NE(s.shown(1).find("b"), std::string::npos);
++    }
++}
++
++TEST(NanoHelpRow, AClockOnTheLineIsNotDrawnOver) {
++    auto row = [] {
++        Row r;
++        r.anchor = 8; r.top = 456; r.height = 17; r.entrySp = 5; r.iconSp = 3; r.minScale = 0.8f;
++        for (int w = 1; w <= 5; w++) r.items.push_back({17, 80, w});
++        return std::vector<Row>{r};
++    };
++    auto label = [](int, int, float s) { return 80 * s; };
++    std::vector<Row> rows = row();
++    fit(rows, {{560, 455, 70, 16}}, 640, 6.4f, label);   // clear of it
++    EXPECT_EQ(rows[0].scale, 1.0f);
++    rows = row();
++    fit(rows, {{400, 455, 70, 16}}, 640, 6.4f, label);
++    EXPECT_LE(rows[0].x + rows[0].width + 6.4f, 400.01f);
++    EXPECT_EQ(rows[0].shown.back(), 4);
++    rows = row();
++    fit(rows, {{400, 20, 70, 16}}, 640, 6.4f, label);    // at the top of the screen
++    EXPECT_EQ(rows[0].scale, 1.0f);
++    rows = row();
++    fit(rows, {{10, 455, 70, 16}}, 640, 6.4f, label);    // the theme put the row on it: nothing would help
++    EXPECT_EQ(rows[0].shown.size(), 5u);
++    EXPECT_EQ(rows[0].scale, 1.0f);
++}
++
++// Near a clock but not on it: right as the theme has it, so not a pixel moves. The pill counts, not only
++// the text in it.
++TEST(NanoHelpRow, ARowBesideAClockStaysWhereItIs) {
++    Row r;
++    r.anchor = 40; r.top = 440; r.height = 20; r.entrySp = 14; r.iconSp = 4; r.minScale = 0.8f;
++    r.items = {{20, 100, 17}, {20, 100, 16}, {20, 100, 12}};   // 40..440
++    auto label = [](int, int, float s) { return 100 * s; };
++    std::vector<Row> rows = {r};
++    fit(rows, {{442, 440, 60, 20}}, 640, 6.4f, label);
++    EXPECT_EQ(rows[0].scale, 1.0f);
++    EXPECT_EQ(rows[0].entryGap, 14.0f);
++    EXPECT_EQ(rows[0].x, 40.0f);
++    r.plate = true; r.padL = r.padR = 12;
++    rows = {r};
++    fit(rows, {{442, 440, 60, 20}}, 640, 6.4f, label);
++    EXPECT_EQ(rows[0].shown.size(), 3u);
++    EXPECT_LE(rows[0].x + rows[0].width + 12.0f + 6.4f, 442.01f);
++}
++
++// ES-DWEE at 640x480: its "help" (the glow) and "help1" (the text) are one row, a pixel apart.
++TEST(NanoHelpRow, AGlowBehindTheRowIsTheSameRow) {
++    Row r;
++    r.origin = 0.5f; r.height = 17; r.top = 459.5f; r.minScale = 1;
++    Row glow = r;
++    r.anchor = 320; glow.anchor = 320.64f; glow.top = 459.98f;
++    const Prompts all = themePrompts("", listPrompts());
++    EXPECT_EQ(echoes({glow, r}, {all, all}, {true, true}, 4.8f), (std::vector<int>{-1, 0}));
++    EXPECT_EQ(echoes({glow, r, r}, {all, all, all}, {true, true, true}, 4.8f), (std::vector<int>{-1, 0, 0}));
++    EXPECT_EQ(echoes({glow, r}, {all, all}, {false, true}, 4.8f), (std::vector<int>{-1, -1}));
++    EXPECT_EQ(echoes({glow, r}, {all, themePrompts("a", all)}, {true, true}, 4.8f), (std::vector<int>{-1, -1}));
++    glow.top = 430;   // another line
++    EXPECT_EQ(echoes({glow, r}, {all, all}, {true, true}, 4.8f), (std::vector<int>{-1, -1}));
++    glow.top = r.top; glow.anchor = 40;
++    EXPECT_EQ(echoes({glow, r}, {all, all}, {true, true}, 4.8f), (std::vector<int>{-1, -1}));
++}
++
++// Two rows one above the other whose pills meet are not side by side: neither gives way.
++TEST(NanoHelpRow, RowsOneAboveTheOtherAreLeftAlone) {
++    Row a, b;
++    a.anchor = b.anchor = 40; a.height = b.height = 20; a.top = 400; b.top = 430;
++    a.plate = b.plate = true;
++    a.padL = b.padL = a.padR = b.padR = 10; a.padT = b.padT = a.padB = b.padB = 8;
++    a.items = b.items = {{20, 100, 17}, {20, 100, 12}};
++    auto label = [](int, int, float s) { return 100 * s; };
++    std::vector<Row> rows = {a, b};
++    fit(rows, {}, 640, 6.4f, label);
++    for (const Row& r : rows) {
++        EXPECT_EQ(r.scale, 1.0f);
++        EXPECT_EQ(r.shown.size(), 2u);
++    }
++    // A third row on the lower one's line, the upper row's pill over both: still only neighbours count.
++    Row c = b;
++    c.anchor = 600; c.origin = 1;
++    rows = {a, b, c};
++    fit(rows, {}, 640, 6.4f, label);
++    for (const Row& r : rows) EXPECT_EQ(r.shown.size(), 2u);
++}
++
++// The short prompt goes first (worth least) but the long one makes the room: the short one comes back.
++TEST(NanoHelpRow, NoPromptIsLeftOutWithoutNeed) {
++    Row r;
++    r.anchor = 0; r.top = 440; r.height = 20; r.minScale = 1;
++    r.items = {{20, 80, 17}, {20, 30, 1}, {20, 200, 2}};
++    std::vector<Row> rows = {r};
++    fit(rows, {}, 200, 2, [&](int, int i, float s) { return r.items[i].label * s; });
++    EXPECT_EQ(rows[0].shown, (std::vector<int>{0, 1}));
++    EXPECT_EQ(rows[0].scale, 1.0f);
++}
++
++TEST(NanoHelpRow, ABandAcrossTheScreenAndABleedingPlateAreTheThemes) {
++    Row r;
++    r.anchor = 320; r.origin = 0.5f; r.top = 440; r.height = 20; r.plate = true; r.padL = r.padR = 320;
++    r.items = {{20, 100, 1}, {20, 100, 1}};
++    std::vector<Row> rows = {r};
++    fit(rows, {}, 640, 6.4f, [](int, int, float) { return 0.0f; });
++    EXPECT_EQ(rows[0].scale, 1.0f);
++    r.anchor = 636; r.origin = 1.0f; r.padL = r.padR = 12;   // right edge 8 px past the screen, on purpose
++    rows = {r};
++    fit(rows, {}, 640, 6.4f, [](int, int, float) { return 0.0f; });
++    EXPECT_EQ(rows[0].scale, 1.0f);
++    EXPECT_EQ(rows[0].shown.size(), 2u);
++}
++
++TEST(NanoHelpRow, ALonePromptShrinksRatherThanGoes) {
++    Row r;
++    r.anchor = 10; r.top = 440; r.height = 20; r.minScale = 0.8f; r.items = {{20, 300, 17}};
++    std::vector<Row> rows = {r};
++    fit(rows, {}, 240, 2.4f, [](int, int, float s) { return 300 * s; });
++    ASSERT_EQ(rows[0].shown.size(), 1u);
++    EXPECT_LE(rows[0].x + rows[0].width, 240.5f);
++}
++
++// Any two rows, any widths: what is shown never overlaps nor leaves the screen.
++TEST(NanoHelpRow, NothingOverlapsWhateverTheWidths) {
++    std::mt19937 rng(41);
++    auto pick = [&](float lo, float hi) { return lo + (hi - lo) * (float)(rng() % 1000) / 1000.0f; };
++    for (int n = 0; n < 3000; n++) {
++        Screen s{n % 2 ? k43 : kUpright, {}, {}, {}};
++        std::vector<Row> rows(2);
++        for (int i = 0; i < 2; i++) {
++            Row& r = rows[i];
++            r.anchor = (i ? s.t.posR : s.t.posL) * s.t.W; r.origin = (float)i;
++            r.top = 420; r.height = 21; r.plate = true; r.padL = 10; r.padR = 15;
++            r.entrySp = pick(0, 20); r.iconSp = pick(0, 10); r.minScale = pick(0.7f, 1);
++            for (int k = (int)(rng() % 7); k > 0; k--) r.items.push_back({20, pick(20, 160), (int)(rng() % 18)});
++        }
++        fit(rows, {}, s.t.W, s.t.W * 0.01f, [&](int i, int j, float k) { return rows[i].items[j].label * k; });
++        s.rows = rows;
++        expectClean(s);
++        for (const Row& r : rows)
++            for (size_t k = 1; k < r.shown.size(); k++) EXPECT_LT(r.shown[k - 1], r.shown[k]);
++    }
++}
++
++// One element on the Cube, anywhere, any widths, with or without a clock beside it: a row that is whole
++// today is drawn at the same place to the bit.
++TEST(NanoHelpRow, ARowThatFitsNeverMoves) {
++    std::mt19937 rng(720);
++    auto pick = [&](float lo, float hi) { return lo + (hi - lo) * (float)(rng() % 1000) / 1000.0f; };
++    int fitting = 0;
++    for (int n = 0; n < 20000; n++) {
++        Row r;
++        r.anchor = pick(0, 720); r.origin = (float)(rng() % 3) * 0.5f;
++        r.top = 650; r.height = pick(15, 35); r.entrySp = pick(0, 30); r.iconSp = pick(0, 10);
++        r.minScale = pick(0.7f, 1); r.plate = rng() % 2; r.padL = pick(0, 30); r.padR = pick(0, 30);
++        float total = 0.0f;   // as esdeDrawHelp summed it before
++        for (int k = 1 + (int)(rng() % 6); k > 0; k--) {
++            r.items.push_back({rng() % 6 ? pick(10, 35) : 0.0f, pick(10, 140), (int)(rng() % 18)});
++            total += (r.items.back().icon > 0.0f ? r.items.back().icon + r.iconSp : 0.0f) + r.items.back().label;
++        }
++        if (r.items.size() > 1) total += r.entrySp * (float)(r.items.size() - 1);
++        const Box clock = {pick(0, 700), 650, pick(20, 150), 20};
++        const float x = r.anchor - r.origin * total;
++        const float lo = x - (r.plate ? r.padL : 0.0f), hi = x + total + (r.plate ? r.padR : 0.0f);
++        if (lo < 0 || hi > 720 || (clock.x < hi && lo < clock.x + clock.w)) continue;
++        fitting++;
++        std::vector<Row> rows = {r};
++        fit(rows, {clock}, 720, 7.2f, [](int, int, float) { return 0.0f; });
++        ASSERT_EQ(rows[0].x, x);
++        ASSERT_EQ(rows[0].width, total);
++        ASSERT_EQ(rows[0].scale, 1.0f);
++        ASSERT_EQ(rows[0].entryGap, r.entrySp);
++        ASSERT_EQ(rows[0].iconGap, r.iconSp);
++        ASSERT_EQ(rows[0].shown.size(), r.items.size());
++    }
++    EXPECT_GT(fitting, 1000);
++}
++
++// The XMB dialogs' footers: slots 0.34 / 0.5 / 0.66, 77 px apart at 480x640.
++TEST(NanoHelpRow, FooterSlotsMoveApartOnlyWhenTheyMust) {
++    std::vector<float> c = {163, 240, 317};
++    EXPECT_EQ(fitSlots(c, {62, 66, 68}, 4, 10, 470), 1.0f);
++    EXPECT_EQ(c[0], 163.0f);
++    EXPECT_EQ(c[2], 317.0f);
++    c = {163, 240, 317};
++    const std::vector<float> de = {81, 104, 74};   // Eingabe, Abbrechen, Suchen: 15 px over each other
++    EXPECT_EQ(fitSlots(c, de, 4, 10, 470), 1.0f);
++    for (int i = 1; i < 3; i++) EXPECT_GE(c[i] - de[i] / 2, c[i - 1] + de[i - 1] / 2 + 4);
++    EXPECT_GE(c[0] - de[0] / 2, 10.0f);
++    EXPECT_LE(c[2] + de[2] / 2, 470.0f);
++    c = {163, 240, 317};
++    const float k = fitSlots(c, {200, 200, 200}, 4, 10, 470);
++    EXPECT_LT(k, 1.0f);
++    EXPECT_GE(c[1] - 100 * k, c[0] + 100 * k);
++    EXPECT_LE(c[2] + 100 * k, 470.01f);
++    c = {240};
++    EXPECT_EQ(fitSlots(c, {100}, 4, 10, 470), 1.0f);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
 new file mode 100644
 index 00000000000..fd7aa5264ca
@@ -60410,382 +61113,4 @@ index 00000000000..f45c6c86d8c
 +    o.set("a") = Value::makeNumber(2);
 +    o.set("b") = Value::makeString("x");
 +    EXPECT_EQ(serialize(o, false), "{\"b\":\"x\",\"a\":2}");
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
-new file mode 100644
-index 00000000000..1f008cd916a
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
-@@ -0,0 +1,129 @@
-+// NanoKeepRule: Keep Running in Background's package list, what is never kept, and what a launch means for
-+// the parked apps, read by Nano, thimsy-padd and thimsy-session (CU-GROUP-PARITY-B-1, CU-BATCH-NEXT1-1).
-+#include <gtest/gtest.h>
-+
-+#include <map>
-+
-+#include "NanoKeepRule.h"
-+#include "NanoLaunchGuard.h"
-+
-+using namespace android::keeprule;
-+
-+namespace {
-+
-+struct Store {
-+    std::map<std::string, std::string> keys;
-+    std::string operator()(const std::string& k) const {
-+        auto it = keys.find(k);
-+        return it == keys.end() ? std::string() : it->second;
-+    }
-+};
-+
-+using List = std::vector<std::string>;
-+const std::string kBase = kBackgroundPkgsKey;
-+
-+}  // namespace
-+
-+TEST(NanoKeepRule, TheListsKeyIsTheOneAppOptionsWrite) {
-+    EXPECT_EQ(kBase, "persist.gammaos.nano.background_pkgs");
-+}
-+
-+TEST(NanoKeepRule, AnEmptyStoreIsAnEmptyList) {
-+    const Store s;
-+    EXPECT_TRUE(listRead(s, kBase).empty());
-+    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp.ppsspp"));
-+}
-+
-+TEST(NanoKeepRule, SpacesAndEmptyItemsAreLeftOut) {
-+    Store s;
-+    s.keys[kBase] = " org.ppsspp.ppsspp ,,\tcom.flycast.emulator\t, ,";
-+    EXPECT_EQ(listRead(s, kBase), (List{"org.ppsspp.ppsspp", "com.flycast.emulator"}));
-+}
-+
-+TEST(NanoKeepRule, ContinuationsAreReadUntilAGap) {
-+    Store s;
-+    s.keys[kBase] = "a.a";
-+    s.keys[kBase + "_1"] = "b.b,c.c";
-+    s.keys[kBase + "_2"] = "d.d";
-+    s.keys[kBase + "_4"] = "after.the.gap";
-+    EXPECT_EQ(listRead(s, kBase), (List{"a.a", "b.b", "c.c", "d.d"}));
-+    EXPECT_TRUE(listHas(s, kBase, "d.d"));
-+    EXPECT_FALSE(listHas(s, kBase, "after.the.gap"));
-+}
-+
-+// An empty base does not end the list: the one answer for Nano's rows, padd's Back hold and the
-+// session's park, which had two.
-+TEST(NanoKeepRule, AnEmptyBaseStillReadsItsContinuations) {
-+    Store s;
-+    s.keys[kBase + "_1"] = "org.ppsspp.ppsspp";
-+    EXPECT_EQ(listRead(s, kBase), (List{"org.ppsspp.ppsspp"}));
-+}
-+
-+TEST(NanoKeepRule, OnlyAWholeNameIsOnTheList) {
-+    Store s;
-+    s.keys[kBase] = "org.ppsspp.ppsspp";
-+    EXPECT_TRUE(listHas(s, kBase, "org.ppsspp.ppsspp"));
-+    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp"));
-+    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp.ppsspp2"));
-+    EXPECT_FALSE(listHas(s, kBase, ""));
-+}
-+
-+TEST(NanoKeepRule, AStoreThatAnswersEveryKeyEnds) {
-+    const auto always = [](const std::string&) { return std::string("x"); };
-+    EXPECT_EQ(listRead(always, kBase).size(), static_cast<size_t>(kMaxParts + 1));
-+}
-+
-+TEST(NanoKeepRule, RetroArchIsNeverKeptInAnyCase) {
-+    for (const char* pkg : {"com.retroarch.aarch64", "com.retroarch", "org.RetroArch.dev"}) {
-+        EXPECT_TRUE(neverKept(pkg)) << pkg;
-+        // The launch guard's ESC apps are the same ones: Nano's way home and its launches ask that name.
-+        EXPECT_TRUE(nanolaunchguard::isEscApp(pkg)) << pkg;
-+    }
-+    for (const char* pkg : {"org.ppsspp.ppsspp", "emu:portmaster-gui", "com.flycast.emulator",
-+                            "com.example.dsplayer", ""}) {
-+        EXPECT_FALSE(neverKept(pkg)) << pkg;
-+        EXPECT_FALSE(nanolaunchguard::isEscApp(pkg)) << pkg;
-+    }
-+}
-+
-+namespace {
-+
-+struct Parked {
-+    int n;
-+    std::string package;
-+    std::string rom;
-+    bool closing;
-+};
-+
-+std::string choice(const std::vector<Parked>& parked, const char* pkg, const char* rom, const char* url = "") {
-+    const ParkedChoice c = parkedChoice(parked, pkg, rom, url);
-+    return std::string(c.use == ParkedUse::Launch ? "launch" : c.use == ParkedUse::Resume ? "resume " : "replace ") +
-+           (c.n > 0 ? std::to_string(c.n) : "");
-+}
-+
-+}  // namespace
-+
-+TEST(NanoKeepRule, TheSameContentComesBackAndOtherContentMakesWay) {
-+    const std::vector<Parked> parked = {{3, "a.b", "/x", false}, {5, "emu:cog", "", false}, {6, "a.b", "/y", false}};
-+    EXPECT_EQ(choice(parked, "a.b", "/y"), "resume 6");
-+    EXPECT_EQ(choice(parked, "a.b", ""), "resume 6");      // Applications: whatever it holds
-+    EXPECT_EQ(choice(parked, "a.b", "/x"), "replace 6");   // the newest counts
-+    EXPECT_EQ(choice(parked, "emu:cog", ""), "resume 5");
-+    EXPECT_EQ(choice(parked, "emu:cog", "", "https://example.org/"), "replace 5");
-+    EXPECT_EQ(choice(parked, "c.d", "/x"), "launch");
-+    EXPECT_EQ(choice(parked, "", ""), "launch");
-+}
-+
-+// A copy whose ladder runs neither comes back nor is closed again, whoever had it closed; its end is waited
-+// for, and an older or newer copy that stays is still the answer.
-+TEST(NanoKeepRule, ACopyThatClosesIsWaitedForAndNeverChosen) {
-+    const std::vector<Parked> closing = {{3, "a.b", "/x", true}, {4, "c.d", "/x", false}};
-+    EXPECT_EQ(choice(closing, "a.b", "/x"), "launch");
-+    EXPECT_EQ(choice(closing, "a.b", "/y"), "launch");
-+    EXPECT_TRUE(parkedCloses(closing, "a.b"));
-+    EXPECT_FALSE(parkedCloses(closing, "c.d"));
-+    EXPECT_FALSE(parkedCloses(closing, "e.f"));
-+    EXPECT_FALSE(parkedCloses(closing, ""));
-+    EXPECT_EQ(choice({{3, "a.b", "/x", true}, {4, "a.b", "/x", false}}, "a.b", "/x"), "resume 4");
-+    EXPECT_EQ(choice({{3, "a.b", "/x", false}, {4, "a.b", "/x", true}}, "a.b", "/x"), "resume 3");
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
-new file mode 100644
-index 00000000000..24d1e4060bf
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
-@@ -0,0 +1,86 @@
-+/*
-+ * Copyright (C) 2026 GammaOS
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// nanolaunch::volumePrefixLength and diskSpelling (item dolfix): a game's content URI spells its
-+// folders as the volume lists them. Apart from NanoLaunch_test, which needs the launch templates
-+// and NanoJson, so the repo's host tests can run these without an AOSP tree.
-+
-+#include "NanoLaunch.h"
-+#include "nano_test_fs.h"
-+
-+#include <sys/stat.h>
-+
-+#include <cstring>
-+#include <fstream>
-+#include <string>
-+
-+#include <gtest/gtest.h>
-+
-+using namespace nanolaunch;
-+
-+TEST(NanoLaunchUri, VolumePrefixLength) {
-+    EXPECT_EQ(volumePrefixLength("/data/media/0/ROMs/gc/G.rvz"), strlen("/data/media/0/"));
-+    EXPECT_EQ(volumePrefixLength("/sdcard/ROMs/gc/G.rvz"), strlen("/sdcard/"));
-+    EXPECT_EQ(volumePrefixLength("/storage/emulated/0/ROMs/gc/G.rvz"), strlen("/storage/emulated/0/"));
-+    EXPECT_EQ(volumePrefixLength("/storage/1A2B-3C4D/Roms/G.rvz"), strlen("/storage/1A2B-3C4D/"));
-+    const std::string cube = "00000000-0000-0000-0000-000000000001";
-+    EXPECT_EQ(volumePrefixLength("/mnt/media_rw/" + cube + "/Roms/GameCube/G.rvz"),
-+              strlen("/mnt/media_rw/") + cube.size() + 1);
-+    for (const char* none : {"/storage/emulated/ROMs/G.rvz", "/storage/self/primary/ROMs/G.rvz", "/storage/",
-+                             "/storage//ROMs/G.rvz", "/storage/1A2B-3C4D", "/mnt/smb/x/G.rvz", "G.rvz", ""}) {
-+        EXPECT_EQ(volumePrefixLength(none), 0u) << none;
-+        EXPECT_EQ(diskSpelling(none), none) << none;
-+    }
-+}
-+
-+// The owner's card in test 44: the GameCube scan folder spelled "ROMs/gamecube", the card's own
-+// folders "Roms/GameCube". The game's URI must spell them as the card does.
-+TEST(NanoLaunchUri, DiskSpellingFollowsTheFolders) {
-+    nanotest::TempDir tmp{"diskspelling"};
-+    const std::string root = tmp.path() + "/";
-+    ASSERT_EQ(0, mkdir((tmp / "Roms").c_str(), 0755));
-+    ASSERT_EQ(0, mkdir((tmp / "Roms/GameCube").c_str(), 0755));
-+    ASSERT_EQ(0, mkdir((tmp / "Roms/GameCube/Twin Snakes").c_str(), 0755));
-+    { std::ofstream o(tmp / "Roms/GameCube/F-Zero GX (USA).rvz"); }
-+    EXPECT_EQ(diskSpelling(root + "ROMs/gamecube/F-Zero GX (USA).rvz", root.size()),
-+              root + "Roms/GameCube/F-Zero GX (USA).rvz");
-+    EXPECT_EQ(diskSpelling(root + "roms/GAMECUBE/twin snakes/Disc 1.rvz", root.size()),
-+              root + "Roms/GameCube/Twin Snakes/Disc 1.rvz");
-+    // Spelled right already: unchanged. The file name stays as given.
-+    EXPECT_EQ(diskSpelling(root + "Roms/GameCube/f-zero gx (usa).rvz", root.size()),
-+              root + "Roms/GameCube/f-zero gx (usa).rvz");
-+    // From the first folder that is not there, the rest as given.
-+    EXPECT_EQ(diskSpelling(root + "ROMS/Wii/sub/G.rvz", root.size()), root + "Roms/Wii/sub/G.rvz");
-+    EXPECT_EQ(diskSpelling(root + "Other/gamecube/G.rvz", root.size()), root + "Other/gamecube/G.rvz");
-+    // "." and ".." are kept, and so is everything after them.
-+    EXPECT_EQ(diskSpelling(root + "roms/../roms/G.rvz", root.size()), root + "Roms/../roms/G.rvz");
-+    // Nothing before `keep` is touched, and a `keep` that does not end a folder changes nothing.
-+    EXPECT_EQ(diskSpelling(root + "ROMs/gamecube/G.rvz", root.size() - 1), root + "ROMs/gamecube/G.rvz");
-+    EXPECT_EQ(diskSpelling(root + "ROMs/G.rvz", 0), root + "ROMs/G.rvz");
-+    EXPECT_EQ(diskSpelling("ROMs/G.rvz", 100), "ROMs/G.rvz");
-+}
-+
-+// On a volume that tells case apart (a host's, an ext4 drive), the exact name wins over a
-+// look-alike listed before it.
-+TEST(NanoLaunchUri, DiskSpellingPrefersTheExactName) {
-+    nanotest::TempDir tmp{"diskexact"};
-+    const std::string root = tmp.path() + "/";
-+    for (const char* d : {"ROMs", "roms", "Roms", "ROMs/gc", "roms/GC"})
-+        ASSERT_EQ(0, mkdir((tmp / d).c_str(), 0755)) << d;
-+    EXPECT_EQ(diskSpelling(root + "ROMs/gc/G.rvz", root.size()), root + "ROMs/gc/G.rvz");
-+    EXPECT_EQ(diskSpelling(root + "roms/GC/G.rvz", root.size()), root + "roms/GC/G.rvz");
-+    EXPECT_EQ(diskSpelling(root + "Roms/G.rvz", root.size()), root + "Roms/G.rvz");
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp
-new file mode 100644
-index 00000000000..ccb13b2d661
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp
-@@ -0,0 +1,145 @@
-+#include <gtest/gtest.h>
-+
-+#include "NanoLaunchGuard.h"
-+
-+using namespace nanolaunchguard;
-+
-+namespace {
-+const char* kRa = "com.retroarch.aarch64";
-+const char* kPpsspp = "org.ppsspp.ppsspp";
-+const char* kBrave = "com.brave.browser";
-+
-+Input make(const std::string& target, const std::string& oldPkg, Drew drew = Drew::Unknown) {
-+    Input in;
-+    in.target = target;
-+    in.old.pkg = oldPkg;
-+    in.old.escApp = isEscApp(oldPkg);
-+    in.old.drew = drew;
-+    return in;
-+}
-+}  // namespace
-+
-+TEST(LaunchGuard, NothingRunningNothingToDo) {
-+    EXPECT_EQ(decide(make(kRa, "")).step, Step::Nothing);
-+    Input in = make(kRa, kRa);
-+    in.old.running = false;   // a stale record: no process
-+    EXPECT_EQ(decide(in).step, Step::Nothing);
-+}
-+
-+TEST(LaunchGuard, TheSameLiveSessionIsResumedNotKilled) {
-+    Input in = make(kRa, kRa, Drew::Yes);
-+    in.sameSession = true;
-+    EXPECT_EQ(decide(in).step, Step::Resume);
-+    in.old.drew = Drew::Unknown;   // started outside Nano: still resumed
-+    EXPECT_EQ(decide(in).step, Step::Resume);
-+}
-+
-+TEST(LaunchGuard, ADifferentGameOfTheRunningEmulatorSavesFirst) {
-+    // Another ROM with RetroArch: the same package, not the same session.
-+    Decision d = decide(make(kRa, kRa, Drew::Yes));
-+    EXPECT_EQ(d.step, Step::EscThenForceStop);
-+    EXPECT_EQ(d.escWaitMs, kEscWaitMs);
-+    // Another emulator replaces it: it saves too.
-+    EXPECT_EQ(decide(make(kPpsspp, kRa, Drew::Yes)).step, Step::EscThenForceStop);
-+    // Any other app has no ESC save to wait for, a DS player the user installed included.
-+    EXPECT_FALSE(isEscApp("org.example.ds"));
-+    EXPECT_EQ(decide(make(kRa, "org.example.ds", Drew::Unknown)).step, Step::ForceStopNow);
-+}
-+
-+TEST(LaunchGuard, AnInstanceThatNeverDrewAWindowIsStoppedAtOnce) {
-+    // The owner's hang: RetroArch's record with no window, the next game queued behind it.
-+    Decision d = decide(make(kRa, kRa, Drew::No));
-+    EXPECT_EQ(d.step, Step::ForceStopNow);
-+    EXPECT_EQ(d.escWaitMs, 0);
-+    EXPECT_EQ(decide(make(kPpsspp, kRa, Drew::No)).step, Step::ForceStopNow);
-+    EXPECT_EQ(decide(make(kBrave, kPpsspp, Drew::No)).step, Step::ForceStopNow);
-+    // It is not resumed even when it is the same session.
-+    Input in = make(kRa, kRa, Drew::No);
-+    in.sameSession = true;
-+    EXPECT_EQ(decide(in).step, Step::ForceStopNow);
-+}
-+
-+TEST(LaunchGuard, KeepRunningAppsDoNotBlockAnotherLaunch) {
-+    Input in = make(kPpsspp, kBrave);
-+    in.old.keepAlive = true;
-+    EXPECT_EQ(decide(in).step, Step::LeaveRunning);
-+    // Even one that hangs: left alone for another package ...
-+    in.old.drew = Drew::No;
-+    EXPECT_EQ(decide(in).step, Step::LeaveRunning);
-+    // ... but it cannot be started over its own dead instance.
-+    Input same = make(kBrave, kBrave, Drew::No);
-+    same.old.keepAlive = true;
-+    EXPECT_EQ(decide(same).step, Step::ForceStopNow);
-+    // Its warm start (the same package, responsive) is not a kill.
-+    Input warm = make(kBrave, kBrave);
-+    warm.old.keepAlive = true;
-+    EXPECT_EQ(decide(warm).step, Step::Nothing);
-+}
-+
-+TEST(LaunchGuard, AStandaloneAppIsStoppedUnlessKept) {
-+    EXPECT_EQ(decide(make(kRa, kPpsspp)).step, Step::ForceStopNow);
-+    EXPECT_EQ(decide(make(kRa, kPpsspp, Drew::Yes)).step, Step::ForceStopNow);
-+    EXPECT_EQ(decide(make(kBrave, kPpsspp, Drew::Unknown)).escWaitMs, 0);
-+}
-+
-+TEST(LaunchGuard, TheDualScreenPanelAppIsNeverEscClosedAndKeepsItsRule) {
-+    Input in = make(kRa, kBrave);
-+    in.old.onPanel = true;
-+    EXPECT_EQ(decide(in).step, Step::ForceStopNow);
-+    in.old.keepAlive = true;
-+    EXPECT_EQ(decide(in).step, Step::LeaveRunning);
-+    // Only a RetroArch-like package on the panel is still not asked to save with ESC.
-+    Input odd = make(kPpsspp, kRa, Drew::Yes);
-+    odd.old.onPanel = true;
-+    EXPECT_EQ(decide(odd).step, Step::ForceStopNow);
-+}
-+
-+TEST(LaunchGuard, WhatTheOldAppDrew) {
-+    // Nano launched RetroArch at 1000 ms.
-+    EXPECT_EQ(drewFrom(kRa, kRa, kRa, 1000, 3000), Drew::Yes);
-+    EXPECT_EQ(drewFrom(kRa, kRa, "", 1000, 5000), Drew::Unknown);            // 4 s: still starting
-+    EXPECT_EQ(drewFrom(kRa, kRa, "", 1000, 1000 + kNeverDrewMs), Drew::No);   // 20 s: stuck
-+    EXPECT_EQ(drewFrom(kRa, kRa, kBrave, 1000, 40000), Drew::No);             // another app's window is not its
-+    EXPECT_EQ(drewFrom(kRa, kBrave, "", 1000, 40000), Drew::Unknown);         // not the app Nano launched
-+    EXPECT_EQ(drewFrom(kRa, kRa, "", 0, 40000), Drew::Unknown);               // no start time: unknown
-+    EXPECT_EQ(drewFrom("", kRa, "", 1000, 40000), Drew::Unknown);
-+}
-+
-+TEST(LaunchGuard, TheLaunchedAppIsUsedOnlyWhereTheOverlayHasNoRecord) {
-+    // Another package that Nano launched and lost track of (the Back hold clears the overlay's record).
-+    EXPECT_TRUE(useLaunchedApp(kPpsspp, true, kRa, "", true, Drew::Unknown));
-+    // Not when nothing was launched, or no app is started (a move between screens).
-+    EXPECT_FALSE(useLaunchedApp(kPpsspp, false, kRa, "", true, Drew::Unknown));
-+    EXPECT_FALSE(useLaunchedApp(kPpsspp, true, kRa, "", false, Drew::Unknown));
-+    EXPECT_FALSE(useLaunchedApp("", true, kRa, "", true, Drew::Unknown));
-+    // Never the second screen's app.
-+    EXPECT_FALSE(useLaunchedApp(kBrave, true, kRa, kBrave, true, Drew::Unknown));
-+    // The same package: a game that was left saving or never drew, not a kept app's warm start.
-+    EXPECT_TRUE(useLaunchedApp(kRa, true, kRa, "", true, Drew::Unknown));
-+    EXPECT_TRUE(useLaunchedApp(kBrave, true, kBrave, "", true, Drew::No));
-+    EXPECT_FALSE(useLaunchedApp(kBrave, true, kBrave, "", true, Drew::Unknown));
-+    EXPECT_FALSE(useLaunchedApp(kBrave, true, kBrave, "", true, Drew::Yes));
-+}
-+
-+TEST(LaunchGuard, AStuckLaunchIsGivenUpAfterTwelveSeconds) {
-+    EXPECT_FALSE(startFailed(true, false, false, kStartWatchMs));        // not past it yet
-+    EXPECT_TRUE(startFailed(true, false, false, kStartWatchMs + 1));
-+    EXPECT_FALSE(startFailed(true, true, false, 60000));                 // it drew
-+    EXPECT_FALSE(startFailed(false, false, false, 60000));               // a warm start is not watched
-+    EXPECT_FALSE(startFailed(true, false, true, 60000));                 // the old app is still closing
-+}
-+
-+TEST(LaunchGuard, TheOverlayDropsOnlyOnAnAppThatDrew) {
-+    EXPECT_TRUE(launchReady(true, true, true));
-+    EXPECT_FALSE(launchReady(true, false, true));    // the hung record is the resumed activity too
-+    EXPECT_TRUE(launchReady(false, false, true));    // a warm start: the foreground app is enough
-+    EXPECT_FALSE(launchReady(false, true, false));
-+}
-+
-+TEST(LaunchGuard, AFailedLaunchIsCalledAGameOrAnApp) {
-+    EXPECT_TRUE(launchIsGame(kRa, "/roms/snes/a.sfc"));
-+    EXPECT_TRUE(launchIsGame(kRa, ""));                 // RetroArch with no record of the ROM
-+    EXPECT_TRUE(launchIsGame(kPpsspp, "/roms/psp/a.iso"));
-+    EXPECT_FALSE(launchIsGame(kPpsspp, ""));            // PPSSPP on its own menu
-+    EXPECT_FALSE(launchIsGame(kBrave, ""));
 +}
