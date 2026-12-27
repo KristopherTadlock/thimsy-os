@@ -553,6 +553,24 @@ bool parseBios(const njson::Value& v, Origin origin, std::vector<BiosTarget>* ou
     return true;
 }
 
+// The picture Applications shows (CU-APP-ICONS): a PNG in the image, or for a user's definition in its
+// own folder too. One that breaks the rule refuses a definition of the image's; a user's keeps working
+// without its picture.
+bool parseIcon(const njson::Value& v, Origin origin, const std::string& defId, const std::string& userDir,
+               Definition* out, std::string* why) {
+    const std::string own = origin == Origin::User && !userDir.empty() ? userDir + "/" + defId + "/" : std::string();
+    if (v.isString() && validPath(v.str, false) && endsWith(v.str, ".png") &&
+        (startsWith(v.str, "/usr/") || (!own.empty() && startsWith(v.str, own)))) {
+        out->icon = v.str;
+        return true;
+    }
+    *why = "icon is not the path of a .png file under /usr/" + (own.empty() ? std::string() : " or " + own);
+    if (origin == Origin::Image) return false;
+    out->notes.push_back(*why + ", left out");
+    why->clear();
+    return true;
+}
+
 }  // namespace
 
 bool knownPlaceholder(const std::string& name) {
@@ -603,6 +621,8 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
         out->browser = b->b;
         if (out->browser && out->kind != Kind::App) return fail("only a definition of kind app is a browser");
     }
+    if (const njson::Value* icon = root.find("icon"))
+        if (!parseIcon(*icon, origin, out->id, userDir, out, &why)) return fail(why);
 
     if (!readStrings(root, "packages", &out->packages, &why, 16)) return fail(why);
     for (const std::string& p : out->packages)

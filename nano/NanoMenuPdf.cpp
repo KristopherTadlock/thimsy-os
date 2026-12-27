@@ -354,14 +354,15 @@ void NanoMenu::renderPdf() {
     if (mPdfShownH > boxH + 0.5f) prompts.push_back({"up/down", "scroll"});
     if (count > 0) prompts.push_back({"a", "zoom"});
     prompts.push_back({"b", "back"});
-    esdeDrawPlainHelp(prompts, 1.0f);
+    float pageX = 0.0f;   // where the page number starts, at the right of the help bar
     if (count > 0) {
         char pos[48];
         snprintf(pos, sizeof(pos), trDyn("PAGE %d/%d"), mPdfPage + 1, count);
         const float fsc = (unit * 0.026f) / (float)FONT_CHAR_H;
-        drawText(pos, W - unit * 0.02f - measureText(pos, fsc), H - (H - boxH) * 0.5f - unit * 0.013f,
-                 fsc, 0.6f, 0.6f, 0.6f, 1.0f);
+        pageX = W - unit * 0.02f - measureText(pos, fsc);
+        drawText(pos, pageX, H - (H - boxH) * 0.5f - unit * 0.013f, fsc, 0.6f, 0.6f, 0.6f, 1.0f);
     }
+    esdeDrawPlainHelp(prompts, 1.0f, pageX);
 }
 
 int NanoMenu::pdfPageCount() const {

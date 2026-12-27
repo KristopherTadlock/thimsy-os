@@ -83,6 +83,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
@@ -7829,6 +7830,7 @@ void NanoMenu::render() {
     }
 
     // Footer (footY already computed above for scroll calculations)
+    footScale *= rowfit::shrinkLine(mWidth, measureText(mFooter.c_str(), footScale));
     float footW = measureText(mFooter.c_str(), footScale);
     float footX = (mWidth - footW) / 2.0f;
     drawText(mFooter.c_str(), footX, footY, footScale, 0.4f, 0.4f, 0.5f, 1.0f);

@@ -3,6 +3,7 @@
   "id": "flycast",
   "name": "Flycast",
   "kind": "standalone",
+  "icon": "/usr/share/thimsy/app-icons/flycast.png",
   "packages": [
     "com.flycast.emulator"
   ],

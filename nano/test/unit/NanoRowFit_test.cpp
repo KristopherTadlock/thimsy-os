@@ -23,6 +23,7 @@
 using android::rowfit::fit;
 using android::rowfit::Scales;
 using android::rowfit::shrink;
+using android::rowfit::shrinkLine;
 
 namespace {
 constexpr float kRoom = 627.9f, kGap = 25.7f;   // Minima: x 57.9 to 685.7, 12 units between the texts
@@ -60,6 +61,13 @@ TEST(NanoRowFit, ShortNameLeavesItsRoomToTheDetail) {
     const Scales s = fit(kRoom, kGap, 236.0f, 421.0f);   // "Pro Controller", the Portuguese type
     EXPECT_NEAR(s.name, 1.0f, 0.0001f);
     EXPECT_NEAR(s.detail, (kRoom - kGap - 236.0f) / 421.0f, 0.001f);
+}
+
+TEST(NanoRowFit, AFooterChangesOnlyWhenItIsCut) {
+    EXPECT_EQ(shrinkLine(720.0f, 500.0f), 1.0f);
+    EXPECT_EQ(shrinkLine(720.0f, 710.0f), 1.0f);     // near the edges, but whole: as it was
+    EXPECT_NEAR(shrinkLine(480.0f, 600.0f) * 600.0f, 460.8f, 0.01f);
+    EXPECT_EQ(shrinkLine(0.0f, 100.0f), 1.0f);
 }
 
 TEST(NanoRowFit, NoRoomOrNoTextChangesNothing) {

@@ -21,6 +21,7 @@
 #include "NanoMenuSettingsTree.h"
 #include "NanoMenuShaders.h"
 #include "NanoI18n.h"
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoSettingRows.h"   // a toggle's on value (CU-W40-C8-1)
 
 namespace android {
@@ -245,6 +246,7 @@ void NanoMenu::renderSettingsTree() {
     }
 
     std::string footer = themeButtonText(trDyn("Cross: Select | Circle: Back | L/R: Adjust"));
+    footScale *= rowfit::shrinkLine(mWidth, measureText(footer.c_str(), footScale));
     float fw = measureText(footer.c_str(), footScale);
     const float footY = mHeight - FONT_CHAR_H * footScale - 10.0f * sf;
     drawText(footer.c_str(), (mWidth - fw) / 2.0f, footY,

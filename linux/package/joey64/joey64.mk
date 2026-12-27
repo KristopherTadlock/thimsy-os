@@ -23,13 +23,15 @@ JOEY64_SITE = https://github.com/KristopherTadlock/Joey64/releases/download/v$(J
 # Temurin build the fork's jlink trims (gradle/libs.versions.toml's temurin-aarch64 at the tag, which
 # SOURCE.txt names; the fork's release attaches no JDK source). An extra download comes from JOEY64_SITE
 # unless it is a whole URL, and legal-info saves each beside the actual source (pkg-generic.mk). Both move
-# with the pin.
+# with the pin. The fork's own source is named there too: it is downloaded with the rest, not only for
+# legal-info, because Joey64's icon is in it and not in the release tarball (JOEY64_INSTALL_APP_ICON).
 JOEY64_CORE_VERSION = 959868eb5ff73ad9c86ec83a48eded1aa454a0f4
 JOEY64_JDK_VERSION = 21.0.13.1
 JOEY64_JDK_BUILD = 2
 JOEY64_EXTRA_DOWNLOADS = \
 	joey64-core-$(JOEY64_CORE_VERSION)-source.tar.gz \
-	https://github.com/adoptium/temurin21-binaries/releases/download/jdk-$(JOEY64_JDK_VERSION)%2B$(JOEY64_JDK_BUILD)/OpenJDK21U-jdk-sources_$(JOEY64_JDK_VERSION)_$(JOEY64_JDK_BUILD).tar.gz
+	https://github.com/adoptium/temurin21-binaries/releases/download/jdk-$(JOEY64_JDK_VERSION)%2B$(JOEY64_JDK_BUILD)/OpenJDK21U-jdk-sources_$(JOEY64_JDK_VERSION)_$(JOEY64_JDK_BUILD).tar.gz \
+	$(JOEY64_ACTUAL_SOURCE_SITE)/$(JOEY64_ACTUAL_SOURCE_TARBALL)
 JOEY64_ACTUAL_SOURCE_TARBALL = joey64-$(JOEY64_VERSION)-source.tar.gz
 JOEY64_ACTUAL_SOURCE_SITE = $(call github,KristopherTadlock,Joey64,v$(JOEY64_VERSION))
 JOEY64_LICENSE = GPL-3.0+ (Joey64), GPL-3.0 (the RMG voice word list), GPL-2.0+ (mupen64plus core, RSP HLE), \
@@ -126,5 +128,16 @@ define JOEY64_INSTALL_TARGET_CMDS
 	$(HOST_DIR)/bin/python3 $(BR2_EXTERNAL_THIMSY_PATH)/tools/elf_deps.py \
 		--tree $(TARGET_DIR)/usr/lib/joey64 --target $(TARGET_DIR)
 endef
+
+# Joey64's own icon for Nano's Applications list (mods/emulators/joey64.json's icon; CU-APP-ICONS), from the
+# fork's source at the same tag. It is unpacked in thimsy-seed, which stays out of /usr/lib/joey64.
+define JOEY64_INSTALL_APP_ICON
+	$(TAR) -xzOf $(JOEY64_DL_DIR)/$(JOEY64_ACTUAL_SOURCE_TARBALL) \
+		Joey64-$(JOEY64_VERSION)/branding/joey64/out/joey64-icon-512.png > $(@D)/thimsy-seed/icon.png
+	$(HOST_DIR)/bin/python3 -B -I $(BR2_EXTERNAL_THIMSY_PATH)/tools/app_icon.py \
+		$(@D)/thimsy-seed/icon.png \
+		$(TARGET_DIR)/usr/share/thimsy/app-icons/joey64.png
+endef
+JOEY64_POST_INSTALL_TARGET_HOOKS += JOEY64_INSTALL_APP_ICON
 
 $(eval $(generic-package))

@@ -735,7 +735,16 @@ void NanoMenu::renderEsdeMenu() {
             if (i >= (int)mAppEntries.size()) continue;
             const char* lbl = mAppEntries[i].label.c_str();
             float lc = rowShade(cur);
-            drawText(lbl, menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc, lc, lc, lc, a);
+            float lblX = menuX + padX;
+            if (mAppIconSource.listed) {               // a platform's own list names its icons (Linux; CU-APP-ICONS)
+                const float isz = rowH * 0.78f, iy = ry + (rowH - isz) * 0.5f;
+                if (const GLuint tex = appIconTex(mAppEntries[i].packageName, /*everyFrame=*/true))
+                    drawIconTex(tex, lblX, iy, isz, isz, 1.0f, 1.0f, 1.0f, a);
+                else
+                    drawIconTex(mIconTextures[16], lblX, iy, isz, isz, lc, lc, lc, a);
+                lblX += isz + rowH * 0.3f;
+            }
+            drawText(lbl, lblX, ry + (rowH - glyphH) * 0.5f, rowSc, lc, lc, lc, a);
         } else {                                       // option picker row
             const char* lbl = mEsdeMenuPickOpts[i].second.c_str();
             float lc = rowShade(cur);
@@ -797,13 +806,12 @@ void NanoMenu::renderEsdeMenu() {
     }
 
     // The menu's help bar is drawn like every ES-DE help bar - button-icon glyphs + labels at the
-    // screen bottom, in the theme's helpsystem style - by esdeDrawHelp (which swaps in the menu's
-    // prompts, see esdeMenuBuildHelpPrompts, whenever the menu is open), so nothing is drawn inside
+    // screen bottom, in the theme's helpsystem style - by esdeDrawMenuHelp (with the menu's own
+    // prompts, see esdeMenuBuildHelpPrompts), so nothing is drawn inside
     // the panel here (ES-DE shows no separate in-panel legend). The home element pass only cached
     // the view-matched helpsystem element (it draws before the dim/blur above); redraw it here, on
     // top of the panel, so the menu legend is not covered - matching ES-DE's top-GUI HelpComponent.
-    if (mEsdeHelpElem)
-        esdeDrawHelp(mEsdeHelpElem, mEsdeHelpGamelist, mEsdeHelpPrimary, /*menuOverlayPass=*/true);
+    esdeDrawMenuHelp();
 }
 
 // The disc picker of a multi-disc game in the ES-DE menu's own look (the same panel, title bar, selector
@@ -900,7 +908,7 @@ void NanoMenu::renderEsdeDiscList() {
 
 // Build the ES-DE menu help prompts (icon id, label) for the currently-focused row, in the exact
 // left-to-right ORDER ES-DE's HelpComponent renders them (it draws getHelpPrompts in vector order,
-// with no priority sort - unlike the view/home bar, which esdeDrawHelp reorders to match the
+// with no priority sort - unlike the view/home bar, which nanohelprow::themePrompts reorders to match the
 // theme's per-system help; the menu uses the default HelpComponent). The selector rows are inline
 // OptionListComponents, so their bar mirrors ES-DE's UI Settings menu exactly:
 // ComponentList::getHelpPrompts = [focused component's prompts] + "up/down choose", then the
@@ -1208,7 +1216,6 @@ void NanoMenu::renderEsdeViewer() {
     prompts.push_back({"left/right", "browse"});
     esdeViewerMediaHelp(prompts);
     prompts.push_back({"b", "close"});
-    esdeDrawPlainHelp(prompts, 1.0f);
     // Which image this is, at the right of the help bar.
     char pos[96];
     snprintf(pos, sizeof(pos), "%s  %d/%d", trDyn(mEsdeViewerTypes[i].c_str()), i + 1, (int)mEsdeViewerFiles.size());
@@ -1216,29 +1223,54 @@ void NanoMenu::renderEsdeViewer() {
     const float fsc = (unit * 0.026f) / (float)FONT_CHAR_H;
     const float lw = measureText(label.c_str(), fsc);
     drawText(label.c_str(), W - unit * 0.02f - lw, H - barH * 0.5f - unit * 0.013f, fsc, 0.6f, 0.6f, 0.6f, 1.0f);
+    esdeDrawPlainHelp(prompts, 1.0f, W - unit * 0.02f - lw);
 }
 
 // ES-DE's help bar in its default style (bottom left, built-in button icons), for screens that
-// have no theme help element of their own to follow.
-void NanoMenu::esdeDrawPlainHelp(const std::vector<std::pair<std::string, std::string>>& prompts, float a) {
+// have no theme help element of their own to follow. rightEdge: where something else on the bar's line
+// starts (0: nothing does); a prompt that does not fit before it is left out whole (NanoHelpRow.h).
+void NanoMenu::esdeDrawPlainHelp(const std::vector<std::pair<std::string, std::string>>& prompts, float a,
+                                 float rightEdge) {
     const float W = (float)mWidth, H = (float)mHeight, unit = std::min(W, H);
     const float iconH = unit * 0.035f, textH = unit * 0.026f;
     const float sc = textH / (float)FONT_CHAR_H;
     const float y = H - unit * 0.035f - iconH * 0.5f;
-    float x = W * 0.012f;
-    for (const auto& p : prompts) {
+    std::vector<nanohelprow::Row> rows(1);
+    nanohelprow::Row& row = rows[0];
+    row.anchor = W * 0.012f;
+    row.top = y; row.height = iconH;
+    row.entrySp = W * 0.0125f; row.iconSp = W * 0.00416f;
+    row.minScale = nanohelprow::minScale(textH, unit);
+    std::vector<EsdeSvg> icons;
+    std::vector<std::string> labels;
+    const std::vector<int> worth = nanohelprow::worth(prompts);
+    for (size_t i = 0; i < prompts.size(); i++) {
+        const std::string path = esdeHelpIconPath(prompts[i].first);
+        icons.push_back(path.empty() ? EsdeSvg{} : esdeArtTex(path, (int)iconH, (int)iconH));
+        labels.push_back(nanoUtf8Upper(trDyn(prompts[i].second.c_str())));
+        nanohelprow::Row::Item it;
+        it.icon = icons[i].tex ? (float)icons[i].w : 0.0f;
+        it.label = measureText(labels[i].c_str(), sc);
+        it.worth = worth[i];
+        row.items.push_back(it);
+    }
+    std::vector<nanohelprow::Box> beside;
+    if (rightEdge > 0.0f) beside.push_back({rightEdge, y, W - rightEdge, iconH});
+    nanohelprow::fit(rows, beside, rightEdge > 0.0f ? rightEdge : W, row.entrySp, [&](int, int item, float scale) {
+        return measureText(labels[item].c_str(), sc * scale);
+    });
+    float x = row.x;
+    const float k = row.scale;
+    for (int i : row.shown) {
+        const std::pair<std::string, std::string>& p = prompts[i];
         const float x0 = x;
-        std::string path = esdeHelpIconPath(p.first);
-        if (!path.empty()) {
-            EsdeSvg ic = esdeArtTex(path, (int)iconH, (int)iconH);
-            if (ic.tex) {
-                drawIconTex(ic.tex, x, y + (iconH - ic.h) * 0.5f, (float)ic.w, (float)ic.h, 0.6f, 0.6f, 0.6f, a);
-                x += ic.w + W * 0.00416f;
-            }
+        if (icons[i].tex) {
+            drawIconTex(icons[i].tex, x, y + (iconH - icons[i].h * k) * 0.5f, icons[i].w * k, icons[i].h * k,
+                        0.6f, 0.6f, 0.6f, a);
+            x += icons[i].w * k + row.iconGap;
         }
-        const std::string label = nanoUtf8Upper(trDyn(p.second.c_str()));
-        drawText(label.c_str(), x, y + (iconH - textH) * 0.5f, sc, 0.6f, 0.6f, 0.6f, a);
-        const float lw = measureText(label.c_str(), sc);
+        drawText(labels[i].c_str(), x, y + (iconH - textH * k) * 0.5f, sc * k, 0.6f, 0.6f, 0.6f, a);
+        const float lw = k == 1.0f ? row.items[i].label : measureText(labels[i].c_str(), sc * k);
         // Tapping a prompt does what its button does; a two-way prompt is split, a half per way.
         const TouchRect r{x0, y, x + lw - x0, iconH};
         const TouchRect lo{r.x, r.y, r.w * 0.5f, r.h}, hi{r.x + r.w * 0.5f, r.y, r.w * 0.5f, r.h};
@@ -1251,7 +1283,7 @@ void NanoMenu::esdeDrawPlainHelp(const std::vector<std::pair<std::string, std::s
         else if (p.first == "down")    nav(r, NavDir::Down);
         else if (p.first == "lr")      { touchButtonZone(BTN_TL, lo); touchButtonZone(BTN_TR, hi); }
         else                           touchHelpPrompt(p.first, r);
-        x += lw + W * 0.0125f;
+        x += lw + row.entryGap;
     }
 }
 

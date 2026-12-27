@@ -1,0 +1,3 @@
+# The apps' icons (CU-APP-ICONS): the unit test of NanoAppIcons.h, a header with no production file.
+[test-unit]
+test/unit/NanoAppIcons_test.cpp

@@ -3,6 +3,7 @@
   "id": "joey64",
   "name": "Joey64",
   "kind": "standalone",
+  "icon": "/usr/share/thimsy/app-icons/joey64.png",
   "packages": ["com.joeysretro.joey64"],
   "systems": ["n64", "n64dd"],
   "extensions": [".z64", ".n64", ".v64", ".ndd", ".d64", ".zip", ".7z"],

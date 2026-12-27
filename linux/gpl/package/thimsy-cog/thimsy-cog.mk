@@ -17,7 +17,7 @@ THIMSY_COG_SOURCE = cog-$(THIMSY_COG_VERSION).tar.xz
 THIMSY_COG_INSTALL_STAGING = YES
 THIMSY_COG_LICENSE = MIT
 THIMSY_COG_LICENSE_FILES = COPYING
-THIMSY_COG_DEPENDENCIES = thimsy-wpewebkit wpebackend-fdo libdrm libinput \
+THIMSY_COG_DEPENDENCIES = host-python3 thimsy-wpewebkit wpebackend-fdo libdrm libinput \
 	libgbm libegl libudev freetype harfbuzz
 THIMSY_COG_CONF_OPTS = \
 	-Ddocumentation=false \
@@ -37,5 +37,14 @@ define THIMSY_COG_INSTALL_START_AND_MARKER
 		$(TARGET_DIR)/usr/share/thimsy/features/web-browser
 endef
 THIMSY_COG_POST_INSTALL_TARGET_HOOKS += THIMSY_COG_INSTALL_START_AND_MARKER
+
+# Cog's own picture for Nano's Applications list (mods/emulators/cog.json's
+# icon; CU-APP-ICONS).
+define THIMSY_COG_INSTALL_APP_ICON
+	$(HOST_DIR)/bin/python3 -B -I $(BR2_EXTERNAL_THIMSY_PATH)/tools/app_icon.py \
+		$(@D)/data/cog.png \
+		$(TARGET_DIR)/usr/share/thimsy/app-icons/cog.png
+endef
+THIMSY_COG_POST_INSTALL_TARGET_HOOKS += THIMSY_COG_INSTALL_APP_ICON
 
 $(eval $(meson-package))

@@ -886,10 +886,10 @@ void NanoMenu::ccEnsureAppList() {
     }
 }
 
-// Page 1: the app-launcher grid. Real APK icons come from /data/system/nano_app_icons/<pkg>.png (written by
-// SystemServer), loaded once per package into the shared mPs3AppIcons cache. Drawn immediate (not in the static
-// cache) - it is icons + labels, cheap at 20fps, and only visible on page 1 / during a slide. mCcPassXoff (set
-// by the caller) slides the whole page horizontally for the page transition.
+// Page 1: the app-launcher grid. Real app icons (appIconTex: Android's from SystemServer's folder, Linux's
+// from the emulator definitions), loaded once per package into the shared mPs3AppIcons cache. Drawn
+// immediate (not in the static cache) - it is icons + labels, cheap at 20fps, and only visible on page 1 /
+// during a slide. mCcPassXoff (set by the caller) slides the whole page horizontally for the page transition.
 void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
     const float DW = 640.0f, DH = 480.0f;
     const float u  = fminf((float)mWidth / DW, (float)mHeight / DH);
@@ -922,13 +922,14 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
         drawRoundedRect(X(cellX + 8), Y(cellY + 2), S(cellW - 16), S(rowH - 12), S(12.0f), 0.075f, 0.082f, 0.11f, 0.9f);
         // real APK icon (lazy-loaded + cached)
         const std::string& pkg = mAppEntries[i].packageName;
-        GLuint tex = 0;
-        auto it = mPs3AppIcons.find(pkg);
-        if (it != mPs3AppIcons.end()) tex = it->second;
-        else { std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
-               tex = loadColorIconTexAbs(path.c_str()); if (tex) mPs3AppIcons[pkg] = tex; }
+        const GLuint tex = appIconTex(pkg, /*everyFrame=*/true);
         if (tex) drawIconTex(tex, X(icx - iconSz * 0.5f), Y(cellY + 8), S(iconSz), S(iconSz), 1.0f, 1.0f, 1.0f, 1.0f);
         else     drawRoundedRect(X(icx - iconSz * 0.5f), Y(cellY + 8), S(iconSz), S(iconSz), S(12.0f), 0.2f, 0.22f, 0.28f, 1.0f);
+        // An app the platform's list names no icon for never gets one (Android's may still be on its way):
+        // the Applications list's own glyph on the tile.
+        if (!tex && mAppIconSource.listed)
+            drawIconTex(mIconTextures[16], X(icx - iconSz * 0.35f), Y(cellY + 8 + iconSz * 0.15f), S(iconSz * 0.7f), S(iconSz * 0.7f),
+                        0.82f, 0.85f, 0.92f, 1.0f);
         // label (centred, truncated with an ellipsis to the cell width)
         std::string lbl = mAppEntries[i].label;
         float sc = TS(11.0f), maxw = S(cellW - 18);

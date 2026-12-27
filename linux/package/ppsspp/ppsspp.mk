@@ -26,7 +26,7 @@ PPSSPP_LICENSE_FILES = LICENSE.TXT
 # headers here, the library opened at run time. fontconfig finds the fonts for
 # what its own two lack (Japanese, Chinese, Korean, Thai, Hebrew, emoji), and
 # FriBidi orders text that mixes both directions (CU-IMAGE-APPS-3).
-PPSSPP_DEPENDENCIES = host-pkgconf thimsy-sdl3 thimsy-sdl3-ttf libegl libgles zlib libpng libcurl \
+PPSSPP_DEPENDENCIES = host-pkgconf host-python3 thimsy-sdl3 thimsy-sdl3-ttf libegl libgles zlib libpng libcurl \
 	fontconfig libfribidi
 # GLES, no Vulkan on Mali (decision D11), the bundled FFmpeg, no X11 or
 # Wayland, its own parts linked in (Buildroot turns BUILD_SHARED_LIBS on).
@@ -100,5 +100,14 @@ define PPSSPP_CHECK_SHARP_BILINEAR
 		echo "ppsspp: assets/shaders/defaultshaders.ini has no [UpscaleSharpBilinear] (CU-SYNC56-7)"; exit 1; }
 endef
 PPSSPP_POST_INSTALL_TARGET_HOOKS += PPSSPP_CHECK_SHARP_BILINEAR
+
+# PPSSPP's own icon for Nano's Applications list (mods/emulators/ppsspp.json's
+# icon; CU-APP-ICONS).
+define PPSSPP_INSTALL_APP_ICON
+	$(HOST_DIR)/bin/python3 -B -I $(BR2_EXTERNAL_THIMSY_PATH)/tools/app_icon.py \
+		$(@D)/icons/hicolor/256x256/apps/ppsspp.png \
+		$(TARGET_DIR)/usr/share/thimsy/app-icons/ppsspp.png
+endef
+PPSSPP_POST_INSTALL_TARGET_HOOKS += PPSSPP_INSTALL_APP_ICON
 
 $(eval $(cmake-package))

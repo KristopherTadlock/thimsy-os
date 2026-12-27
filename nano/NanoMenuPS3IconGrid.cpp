@@ -16,6 +16,7 @@
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoSystemsHeal.h"   // iconFileFor (OA-56)
 
 #include <dirent.h>
@@ -396,6 +397,7 @@ void NanoMenu::renderIconGridPicker() {
     const std::string hintText = trDyn("Enter: Select    Y: Filter    X: Import PNG    Back: Cancel");
     const char* hints = hintText.c_str();
     float hs = 0.9f * ts;
+    hs *= rowfit::shrinkLine(W, measureText(hints, hs));
     float hw = measureText(hints, hs);
     drawText(hints, (W - hw) * 0.5f, (float)H - 30.0f * ts, hs, 0.7f, 0.78f, 0.88f, a);
     if (touch) touchHintText(hintText, (W - hw) * 0.5f, (float)H - 30.0f * ts, hs, {BTN_SOUTH, BTN_WEST, BTN_NORTH, BTN_EAST});

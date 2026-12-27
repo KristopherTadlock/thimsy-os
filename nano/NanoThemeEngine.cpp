@@ -2786,8 +2786,9 @@ void NanoMenu::renderEsde() {
 
     // Clear the deferred menu-help cache each frame; esdeDrawHelp re-sets it if a helpsystem
     // matching the current view exists, so a theme without one leaves renderEsdeMenu no stale
-    // bar to redraw.
+    // bar to redraw. The view's help rows are laid out again with its first helpsystem element.
     mEsdeHelpElem = nullptr;
+    mEsdeHelpBars.clear();
 
     // Theme art decodes on worker threads (see esdeArtTex); the render thread only uploads finished
     // pictures, at most 6 per frame, so a heavy theme's first frames stay short.
@@ -5433,7 +5434,7 @@ void NanoMenu::renderEsde() {
             }
 
         } else if (t == "helpsystem") {
-            esdeDrawHelp(e, gamelist, chosenPrimary);
+            esdeDrawHelp(e, gamelist, chosenPrimary, view);
 
         } else if (t == "systemstatus") {
             esdeDrawSystemStatus(e);
@@ -5684,44 +5685,23 @@ std::string NanoMenu::esdeHelpIconPath(const std::string& prompt) {
     return esdeAssetPath("help", it->second);
 }
 
-// The bottom helpsystem bar. Builds the view's prompt set, dedups by icon and sorts by ES-DE's
-// fixed priority (Window::setHelpPrompts), then lays out icon+label entries centered on the
-// element's pos/origin with a rounded background plate, matching HelpComponent 1:1.
-void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
-                           const nanoesde::Element* primary, bool menuOverlayPass) {
-    // Render only the helpsystem whose name matches the active view (help-system-view vs
-    // help-gamelist-view; the shared "system,gamelist" view carries both into each view).
-    const std::string& nm = e->name;
-    bool forGamelist = nm.find("gamelist") != std::string::npos;
-    bool forSystem = nm.find("system") != std::string::npos;
-    if (gamelist && forSystem && !forGamelist) return;
-    if (!gamelist && forGamelist && !forSystem) return;
+// Whether a helpsystem element belongs to this view: by its name (help-system-view, help-gamelist-view;
+// a "system,gamelist" view carries both into each).
+static bool esdeHelpInView(const nanoesde::Element* e, bool gamelist) {
+    const bool forGamelist = e->name.find("gamelist") != std::string::npos;
+    const bool forSystem = e->name.find("system") != std::string::npos;
+    return gamelist ? (forGamelist || !forSystem) : (forSystem || !forGamelist);
+}
 
-    // When the options menu is open its help bar belongs to the top GUI and must draw OVER the
-    // dimmed/blurred background (ES-DE's HelpComponent). This home element pass runs before
-    // renderEsdeMenu lays that background down, so defer: cache the view-matched helpsystem
-    // element here and let renderEsdeMenu redraw it on top (menuOverlayPass=true).
-    const bool esdeMenuHelp = (mEsdeMenuActive || mEsdeMenuClosing);
-    if (esdeMenuHelp && !menuOverlayPass) {
-        mEsdeHelpElem = e; mEsdeHelpGamelist = gamelist; mEsdeHelpPrimary = primary;
-        return;
-    }
-
-    // The view's full ES-DE prompt set (id,label), matching SystemView/GamelistView::
-    // getHelpPrompts + ViewController's global start=menu, under the reference device settings
-    // (QuickSystemSelect=leftrightshoulders -> "lr"/system, FavoritesAddButton on -> y/Favorites,
-    // RandomEntryButton=games -> gamelist thumbstickclick/random, ScreensaverControls off). A
-    // theme's <entries> list then selects which of these actually show (ABN trims the gamelist
-    // bar to back,start,a = OPTIONS MENU SELECT); "all"/absent keeps every prompt.
-    std::vector<std::pair<std::string, std::string>> prompts;
+// The view's full ES-DE prompt set (icon id, label), matching SystemView/GamelistView::
+// getHelpPrompts + ViewController's global start=menu, under the reference device settings
+// (QuickSystemSelect=leftrightshoulders -> "lr"/system, FavoritesAddButton on -> y/Favorites,
+// RandomEntryButton=games -> gamelist thumbstickclick/random, ScreensaverControls off). A
+// theme's <entries> list then selects which of these actually show (ABN trims the gamelist
+// bar to back,start,a = OPTIONS MENU SELECT); "all"/absent keeps every prompt.
+void NanoMenu::esdeViewPrompts(bool gamelist, const nanoesde::Element* primary, nanohelprow::Prompts& prompts) {
     const bool kiosk = kioskMode();   // Start opens Applications; Select does nothing in a game list
-    // When the ES-DE options menu is open its help bar replaces the view's, exactly as ES-DE's
-    // HelpComponent shows the top GUI's prompts. Build the menu prompts (per focused row) and render
-    // them through this same glyph + helpsystem-style path so the menu legend matches the control.
-    // (esdeMenuHelp was resolved above for the defer-to-overlay decision.)
-    if (esdeMenuHelp) {
-        esdeMenuBuildHelpPrompts(prompts);
-    } else if (gamelist) {
+    if (gamelist) {
         // QuickSystemSelect (leftrightshoulders): the left/right dpad drives quick system-select
         // only when the gamelist primary does not itself consume left/right - a vertical carousel
         // or textlist - in which case the "left/right" dpad icon shows; a horizontal carousel or a
@@ -5761,154 +5741,226 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
         prompts.push_back({"back", "search"});
         prompts.push_back({"start", kiosk ? "applications" : "menu"});
     }
+}
 
-    // Apply the helpsystem's <entries> allow-list (icon ids, whitespace or comma separated). The
-    // token "all" (or an empty/absent value) disables filtering. Matches HelpComponent::updateGrid.
-    // The menu's own prompts are never theme-filtered (they belong to the menu GUI, not the view).
-    if (!esdeMenuHelp) {
-        std::string en = e->getS("entries", std::string());
-        std::vector<std::string> toks;
-        std::string cur;
-        for (size_t i = 0; i <= en.size(); i++) {
-            char ch = i < en.size() ? en[i] : ',';
-            if (ch == ',' || isspace((unsigned char)ch)) { if (!cur.empty()) { toks.push_back(cur); cur.clear(); } }
-            else cur.push_back((char)tolower((unsigned char)ch));
+// The rows of prompts of these helpsystem elements (one view's, or the options menu's one): what each
+// shows and how it looks, then the places and sizes that fit them all (NanoHelpRow.h). view: whose clock
+// and status icons a row must not run into; null for the options menu, which covers them.
+void NanoMenu::esdeHelpLayout(const std::vector<const nanoesde::Element*>& elems, bool gamelist,
+                              const nanoesde::Element* primary, const nanoesde::View* view, bool menu) {
+    const float W = (float)mWidth, H = (float)mHeight;
+    const float fontDim = std::min(W, H);   // font scales by the shorter dim (ES-DE)
+    mEsdeHelpBars.assign(elems.size(), EsdeHelpBar());
+    mEsdeHelpRows.assign(elems.size(), nanohelprow::Row());
+
+    std::vector<nanohelprow::Prompts> prompts(elems.size());
+    std::vector<bool> seen(elems.size(), false);
+    nanohelprow::Prompts all;
+    if (!menu) esdeViewPrompts(gamelist, primary, all);
+    for (size_t i = 0; i < elems.size(); i++) {
+        const nanoesde::Element* e = elems[i];
+        EsdeHelpBar& b = mEsdeHelpBars[i];
+        nanohelprow::Row& r = mEsdeHelpRows[i];
+        b.e = e;
+        const float fs = e->getF("fontSize", 0.035f);
+        const float ers = std::min(3.0f, std::max(0.2f, e->getF("entryRelativeScale", 1.0f)));
+        // ES-DE loads the help font at fontSize*entryRelativeScale (the label is entryRelativeScale
+        // times the entry/icon height), so with ABN's 0.7 the prompt text is 30% smaller than the
+        // icons. nano previously drew the label at the full fontSize, making the bar oversized.
+        b.glyphH = fs * ers * fontDim;
+        b.sc = b.glyphH / (float)FONT_CHAR_H;
+        b.face = esdeFontFace(e->getPath("fontPath"));   // help labels in the theme font
+        // ES-DE sizes each help icon to mLetterHeight = the help font's letter (cap) height * 1.25
+        // (HelpComponent.cpp:187/643,665), NOT the raw font pixel size, so the icon tracks the cap height
+        // of the actual help typeface rather than its full em. Measure the 'S' cap height of the help face
+        // at the unscaled help font size and match it; fall back to the em box if the glyph is unavailable.
+        b.iconBox = fs * fontDim;                        // icon/entry height at the unscaled size
+        {
+            int hpx = (int)lroundf(fs * fontDim); if (hpx < 6) hpx = 6;
+            const GlyphInfo* capS = ensureGlyph('S', hpx, b.face);
+            if (capS && capS->bmpH > 0) b.iconBox = (float)capS->bmpH * 1.25f;
         }
-        bool allowAll = toks.empty();
-        for (auto& t : toks) if (t == "all") allowAll = true;
-        if (!allowAll) {
-            std::vector<std::pair<std::string, std::string>> f;
-            for (auto& p : prompts) {
-                bool ok = false;
-                for (auto& t : toks) if (t == p.first) { ok = true; break; }
-                if (ok) f.push_back(p);
+        if (!e->getColor("iconColor", b.iconC)) { b.iconC[0] = b.iconC[1] = b.iconC[2] = 0.47f; b.iconC[3] = 1; }
+        if (!e->getColor("textColor", b.textC)) { b.textC[0] = b.textC[1] = b.textC[2] = 0.47f; b.textC[3] = 1; }
+        const float op = e->getF("opacity", 1.0f); b.iconC[3] *= op; b.textC[3] *= op;
+
+        r.entrySp = e->getF("entrySpacing", 0.00833f) * W;
+        r.iconSp = e->getF("iconTextSpacing", 0.00416f) * W;
+        // ES-DE's default help position (HelpComponent.cpp:23-27) is the bottom-LEFT corner,
+        // (0.012, 0.9515) landscape / (0.012, 0.975) portrait, origin (0,0) - a left-aligned bar. nano
+        // defaulted pos.x to 0.5, centring/right-shifting the bar for every theme that omits the help
+        // <pos> (carbon and most others), so their gamelist help ran off the right edge instead of
+        // sitting left-aligned like the control. Match the upstream default; a theme that sets its own
+        // pos/origin (ABN anchors bottom-right) still overrides it.
+        r.anchor = e->getPair("pos", 0, 0.012f) * W;
+        r.origin = e->getPair("origin", 0, 0.0f);
+        r.height = b.iconBox > b.glyphH ? b.iconBox : b.glyphH;
+        b.posY = e->getPair("pos", 1, (H > W) ? 0.975f : 0.9515f) * H;
+        b.originY = e->getPair("origin", 1, 0.0f);
+        r.top = b.posY - b.originY * r.height;
+        r.minScale = nanohelprow::minScale(b.glyphH, fontDim);
+        float bg[4];
+        r.plate = e->getColor("backgroundColor", bg) && bg[3] * op > 0.0f;
+        auto padOf = [&](const char* key, int k, float dim) {   // as esdeDrawPlate
+            return std::min(1.0f, std::max(0.0f, e->getPair(key, k, 0.0f))) * dim;
+        };
+        r.padL = padOf("backgroundHorizontalPadding", 0, W);
+        r.padR = padOf("backgroundHorizontalPadding", 1, W);
+        r.padT = padOf("backgroundVerticalPadding", 0, H);
+        r.padB = padOf("backgroundVerticalPadding", 1, H);
+        // A theme hides its help by making it transparent or putting it past an edge.
+        seen[i] = (b.iconC[3] > 0.0f || b.textC[3] > 0.0f) && r.top < H && r.top + r.height > 0.0f
+                  && !(r.anchor >= W && r.origin <= 0.0f) && !(r.anchor <= 0.0f && r.origin >= 1.0f);
+        // The menu's own prompts are never theme-filtered (they belong to the menu GUI, not the view), and
+        // keep the ES-DE order esdeMenuBuildHelpPrompts emits: ES-DE's DEFAULT HelpComponent renders
+        // getHelpPrompts strictly in vector order.
+        if (menu) esdeMenuBuildHelpPrompts(prompts[i]);
+        else prompts[i] = nanohelprow::themePrompts(e->getS("entries", std::string()), all);
+    }
+    // A row drawn twice for a glow or a shadow is one row (nanohelprow::echoes).
+    const std::vector<int> echo = nanohelprow::echoes(mEsdeHelpRows, prompts, seen, fontDim * 0.01f);
+    for (size_t i = 0; i < elems.size(); i++) if (echo[i] >= 0) seen[i] = false;
+    // Nano's own buttons always show, whatever the theme's entries lists: X and Y in a game list, and
+    // Select (search) in the system view. In one element only, where the theme has more than one.
+    if (!menu)
+        nanohelprow::addOwn(prompts, seen, gamelist
+            ? nanohelprow::Prompts{{"x", "view media"}, {"y", "Favorites"}}
+            : nanohelprow::Prompts{{"back", "search"}});
+
+    for (size_t i = 0; i < elems.size(); i++) {
+        if (!seen[i]) continue;
+        const nanoesde::Element* e = elems[i];
+        EsdeHelpBar& b = mEsdeHelpBars[i];
+        nanohelprow::Row& r = mEsdeHelpRows[i];
+        const std::string lc = e->getS("letterCase", std::string("uppercase"));
+        const std::vector<int> worth = nanohelprow::worth(prompts[i]);
+        b.entries.reserve(prompts[i].size());
+        for (size_t k = 0; k < prompts[i].size(); k++) {
+            const nanohelprow::Prompt& p = prompts[i][k];
+            EsdeHelpBar::Entry en;
+            en.id = p.first;
+            // A theme's <customButtonIcon> overrides the built-in glyph for this button (Analogue OS
+            // Menu replaces the whole set with its own icons); fall back to the built-in otherwise.
+            std::string path;
+            std::string ckey = esdeHelpCustomKey(en.id);
+            if (!ckey.empty()) path = e->getPath(("customButtonIcon:" + ckey).c_str());
+            if (path.empty()) path = esdeHelpIconPath(en.id);
+            if (!path.empty()) {
+                EsdeSvg a = esdeArtTex(path, (int)b.iconBox, (int)b.iconBox);
+                en.tex = a.tex; en.iw = (float)a.w; en.ih = (float)a.h;
             }
-            prompts.swap(f);
+            en.label = trDyn(p.second.c_str());
+            esdeLetterCase(en.label, lc);
+            nanohelprow::Row::Item it;
+            it.icon = en.tex ? en.iw : 0.0f;
+            it.label = measureText(en.label.c_str(), b.sc, b.face);
+            it.worth = worth[k];
+            r.items.push_back(it);
+            b.entries.push_back(en);
         }
     }
 
-    static const char* kPri[] = {"thumbstickclick", "lr", "ltrt", "up/down/left/right", "up/down",
-                                 "up", "down", "left/right", "rt", "lt", "r", "l", "y", "x", "b",
-                                 "a", "start", "back"};
-    auto rank = [&](const std::string& id) {
-        for (int i = 0; i < (int)(sizeof(kPri) / sizeof(kPri[0])); i++)
-            if (id == kPri[i]) return i;
-        return -1;
-    };
-    {  // dedup by icon (first wins), then (view bar only) sort by descending priority
-        std::vector<std::pair<std::string, std::string>> dd;
-        for (auto& p : prompts) {
-            bool seen = false;
-            for (auto& q : dd) if (q.first == p.first) { seen = true; break; }
-            if (!seen) dd.push_back(p);
-        }
-        // The view/home bar reproduces the theme's per-system help ordering with this fixed
-        // button-priority sort (verified against the control). The options menu instead uses ES-DE's
-        // DEFAULT HelpComponent, which renders getHelpPrompts strictly in vector order, so leave the
-        // menu prompts in the ES-DE order esdeMenuBuildHelpPrompts already emits and skip the sort.
-        if (!esdeMenuHelp) {
-            std::stable_sort(dd.begin(), dd.end(), [&](const std::pair<std::string, std::string>& a,
-                                                       const std::pair<std::string, std::string>& b) {
-                return rank(a.first) > rank(b.first);
-            });
-        }
-        prompts.swap(dd);
+    // The clock and the status icons, when they stand on a row's line (hardly any theme): only then is
+    // their width worked out.
+    std::vector<nanohelprow::Box> boxes;
+    if (view) for (const nanoesde::Element* e : view->drawOrder) {
+        const bool clock = e->type == "clock";
+        if ((!clock && e->type != "systemstatus") || !e->getB("visible", true)) continue;
+        const std::string& scope = e->getS("scope", std::string());
+        if (scope == "none" || scope == "menu" || e->getF("opacity", 1.0f) <= 0.0f) continue;
+        const float h = clock ? e->getF("fontSize", 0.033f) * fontDim
+                              : std::min(0.5f, std::max(0.01f, e->getF("height", 0.035f))) * fontDim
+                                    * std::max(1.0f, e->getF("textRelativeScale", 0.9f));
+        const float y = e->getPair("pos", 1, clock ? 0.0f : 0.016f) * H - e->getPair("origin", 1, 0.0f) * h;
+        const bool onLine = std::any_of(mEsdeHelpRows.begin(), mEsdeHelpRows.end(), [&](const nanohelprow::Row& r) {
+            return !r.items.empty() && y < r.top + r.height && r.top < y + h;
+        });
+        if (!onLine || (clock && !property_get_bool("persist.gammaos.nano.esde.clock", true))) continue;
+        TouchRect at{0.0f, 0.0f, 0.0f, 0.0f};
+        if (clock) esdeDrawClock(e, &at); else esdeDrawSystemStatus(e, &at);
+        if (at.w <= 0.0f) continue;
+        float bg[4], pad[2] = {0.0f, 0.0f};   // its plate would cover a prompt too (a band across the screen aside)
+        if (e->getColor("backgroundColor", bg) && bg[3] > 0.0f)
+            for (int k = 0; k < 2; k++)
+                if (const float p = e->getPair("backgroundHorizontalPadding", k, 0.0f); p > 0.0f && p <= 0.05f) pad[k] = p * W;
+        boxes.push_back({at.x - pad[0], at.y, at.w + pad[0] + pad[1], at.h});
     }
-    // Nano's own buttons always show, after the theme's prompts whatever its entries list: X and
-    // Y in a game list, and Select (search) to the right of Menu in the system view.
-    if (!esdeMenuHelp) {
-        const std::vector<std::pair<std::string, std::string>> extra = gamelist
-            ? std::vector<std::pair<std::string, std::string>>{{"x", "view media"}, {"y", "Favorites"}}
-            : std::vector<std::pair<std::string, std::string>>{{"back", "search"}};
-        for (const auto& x : extra) {
-            prompts.erase(std::remove_if(prompts.begin(), prompts.end(),
-                                         [&](const std::pair<std::string, std::string>& p) { return p.first == x.first; }),
-                          prompts.end());
-            prompts.push_back(x);
-        }
+    nanohelprow::fit(mEsdeHelpRows, boxes, W, W * 0.01f, [this](int row, int item, float scale) {
+        const EsdeHelpBar& b = mEsdeHelpBars[row];
+        return measureText(b.entries[item].label.c_str(), b.sc * scale, b.face);
+    });
+    for (size_t i = 0; i < elems.size(); i++) {
+        if (echo[i] < 0) continue;
+        nanohelprow::Row& r = mEsdeHelpRows[i];
+        const float dx = r.anchor - mEsdeHelpRows[echo[i]].anchor;
+        const bool plate = r.plate;
+        r = mEsdeHelpRows[echo[i]];
+        r.x += dx; r.plate = plate;
+        mEsdeHelpBars[i].entries = mEsdeHelpBars[echo[i]].entries;
+        mEsdeHelpBars[i].echo = true;
     }
-    if (prompts.empty()) return;
+}
 
-    float fs = e->getF("fontSize", 0.035f);
-    float ers = std::min(3.0f, std::max(0.2f, e->getF("entryRelativeScale", 1.0f)));
-    float fontDim = (float)std::min(mWidth, mHeight);   // font scales by the shorter dim (ES-DE)
-    // ES-DE loads the help font at fontSize*entryRelativeScale (the label is entryRelativeScale
-    // times the entry/icon height), so with ABN's 0.7 the prompt text is 30% smaller than the
-    // icons. nano previously drew the label at the full fontSize, making the bar oversized.
-    float glyphH = fs * ers * fontDim;
-    float sc = glyphH / (float)FONT_CHAR_H;
-    int face = e ? esdeFontFace(e->getPath("fontPath")) : -1;   // help labels in the theme font
-    // ES-DE sizes each help icon to mLetterHeight = the help font's letter (cap) height * 1.25
-    // (HelpComponent.cpp:187/643,665), NOT the raw font pixel size, so the icon tracks the cap height
-    // of the actual help typeface rather than its full em. Measure the 'S' cap height of the help face
-    // at the unscaled help font size and match it; fall back to the em box if the glyph is unavailable.
-    float iconBox = fs * fontDim;                        // icon/entry height at the unscaled size
-    {
-        int hpx = (int)lroundf(fs * fontDim); if (hpx < 6) hpx = 6;
-        const GlyphInfo* capS = ensureGlyph('S', hpx, face);
-        if (capS && capS->bmpH > 0) iconBox = (float)capS->bmpH * 1.25f;
-    }
-    float entrySp = e->getF("entrySpacing", 0.00833f) * mWidth;
-    float iconTextSp = e->getF("iconTextSpacing", 0.00416f) * mWidth;
-    std::string lc = e->getS("letterCase", std::string("uppercase"));
-
-    float iconC[4]; if (!e->getColor("iconColor", iconC)) { iconC[0]=iconC[1]=iconC[2]=0.47f; iconC[3]=1; }
-    float textC[4]; if (!e->getColor("textColor", textC)) { textC[0]=textC[1]=textC[2]=0.47f; textC[3]=1; }
-    float op = e->getF("opacity", 1.0f); iconC[3] *= op; textC[3] *= op;
-
-    struct Ent { GLuint tex; float iw, ih; std::string label; float lw; };
-    std::vector<Ent> ents; ents.reserve(prompts.size());
-    float total = 0.0f;
-    for (auto& p : prompts) {
-        Ent en{}; en.tex = 0; en.iw = en.ih = 0;
-        // A theme's <customButtonIcon> overrides the built-in glyph for this button (Analogue OS
-        // Menu replaces the whole set with its own icons); fall back to the built-in otherwise.
-        std::string path;
-        const std::string& id = p.first;
-        std::string ckey = esdeHelpCustomKey(id);
-        if (!ckey.empty()) path = e->getPath(("customButtonIcon:" + ckey).c_str());
-        if (path.empty()) path = esdeHelpIconPath(id);
-        if (!path.empty()) {
-            EsdeSvg a = esdeArtTex(path, (int)iconBox, (int)iconBox);
-            en.tex = a.tex; en.iw = (float)a.w; en.ih = (float)a.h;
-        }
-        en.label = trDyn(p.second.c_str());
-        esdeLetterCase(en.label, lc);
-        en.lw = measureText(en.label.c_str(), sc, face);
-        total += (en.tex ? en.iw + iconTextSp : 0.0f) + en.lw;
-        ents.push_back(en);
-    }
-    if (ents.size() > 1) total += entrySp * (float)(ents.size() - 1);
-    float rowH = iconBox > glyphH ? iconBox : glyphH;
-
-    // ES-DE's default help position (HelpComponent.cpp:23-27) is the bottom-LEFT corner,
-    // (0.012, 0.9515) landscape / (0.012, 0.975) portrait, origin (0,0) - a left-aligned bar. nano
-    // defaulted pos.x to 0.5, centring/right-shifting the bar for every theme that omits the help
-    // <pos> (carbon and most others), so their gamelist help ran off the right edge instead of
-    // sitting left-aligned like the control. Match the upstream default; a theme that sets its own
-    // pos/origin (ABN anchors bottom-right) still overrides it.
-    float defHelpY = (mHeight > mWidth) ? 0.975f : 0.9515f;
-    float ox = e->getPair("origin", 0, 0.0f), oy = e->getPair("origin", 1, 0.0f);
-    float x0 = e->getPair("pos", 0, 0.012f) * mWidth - ox * total;
-    float yTop = e->getPair("pos", 1, defHelpY) * mHeight - oy * rowH;
-
-    esdeDrawPlate(e, x0, yTop, total, rowH);
-
-    float cx = x0;
-    for (size_t i = 0; i < ents.size(); i++) {
-        const auto& en = ents[i];
+// One element's row, as esdeHelpLayout placed it: icon + label entries on the element's pos/origin with a
+// rounded background plate, matching HelpComponent 1:1. zones: each prompt can be tapped where it stands.
+void NanoMenu::esdeDrawHelpBar(size_t i, bool zones) {
+    const EsdeHelpBar& b = mEsdeHelpBars[i];
+    const nanohelprow::Row& r = mEsdeHelpRows[i];
+    if (r.shown.empty()) return;
+    const float k = r.scale;
+    const float rowH = r.height * k, glyphH = b.glyphH * k;
+    const float yTop = b.posY - b.originY * rowH;
+    esdeDrawPlate(b.e, r.x, yTop, r.width, rowH);
+    float cx = r.x;
+    for (int idx : r.shown) {
+        const EsdeHelpBar::Entry& en = b.entries[idx];
         const float ex = cx;
         if (en.tex) {
-            drawIconTex(en.tex, cx, yTop + (rowH - en.ih) * 0.5f, en.iw, en.ih,
-                        iconC[0], iconC[1], iconC[2], iconC[3]);
-            cx += en.iw + iconTextSp;
+            drawIconTex(en.tex, cx, yTop + (rowH - en.ih * k) * 0.5f, en.iw * k, en.ih * k,
+                        b.iconC[0], b.iconC[1], b.iconC[2], b.iconC[3]);
+            cx += en.iw * k + r.iconGap;
         }
-        drawText(en.label.c_str(), cx, yTop + (rowH - glyphH) * 0.5f, sc,
-                 textC[0], textC[1], textC[2], textC[3], face);
-        cx += en.lw;
-        if (!mEsdeXsActive && (mEsdeMenuActive == menuOverlayPass)) touchHelpPrompt(prompts[i].first, {ex, yTop, cx - ex, rowH});
-        cx += entrySp;
+        drawText(en.label.c_str(), cx, yTop + (rowH - glyphH) * 0.5f, b.sc * k,
+                 b.textC[0], b.textC[1], b.textC[2], b.textC[3], b.face);
+        cx += k == 1.0f ? r.items[idx].label : measureText(en.label.c_str(), b.sc * k, b.face);
+        if (zones && !b.echo) touchHelpPrompt(en.id, {ex, yTop, cx - ex, rowH});
+        cx += r.entryGap;
     }
+}
+
+// A helpsystem element of the view being drawn. The first one lays out the whole view's.
+void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist, const nanoesde::Element* primary,
+                            const nanoesde::View* view) {
+    if (!esdeHelpInView(e, gamelist)) return;
+    // When the options menu is open its help bar belongs to the top GUI and must draw OVER the
+    // dimmed/blurred background (ES-DE's HelpComponent). This home element pass runs before
+    // renderEsdeMenu lays that background down, so defer: cache the view-matched helpsystem
+    // element here and let renderEsdeMenu draw the menu's prompts in its style (esdeDrawMenuHelp).
+    if (mEsdeMenuActive || mEsdeMenuClosing) {
+        if (mEsdeHelpElem && e->getF("opacity", 1.0f) <= 0.0f) return;   // not the one the theme hides
+        mEsdeHelpElem = e; mEsdeHelpGamelist = gamelist; mEsdeHelpPrimary = primary;
+        return;
+    }
+    if (mEsdeHelpBars.empty()) {
+        std::vector<const nanoesde::Element*> elems;
+        for (const nanoesde::Element* o : view->drawOrder) {
+            if (o->type != "helpsystem" || !o->getB("visible", true) || !esdeHelpInView(o, gamelist)) continue;
+            const std::string& scope = o->getS("scope", std::string());
+            if (scope != "none" && scope != "menu") elems.push_back(o);
+        }
+        esdeHelpLayout(elems, gamelist, primary, view, /*menu=*/false);
+    }
+    for (size_t i = 0; i < mEsdeHelpBars.size(); i++)
+        if (mEsdeHelpBars[i].e == e) esdeDrawHelpBar(i, /*zones=*/!mEsdeXsActive);
+}
+
+// The options menu's help bar, over its backdrop: the prompts of the focused row, in the style and at the
+// place of the view's helpsystem element.
+void NanoMenu::esdeDrawMenuHelp() {
+    if (!mEsdeHelpElem) return;
+    esdeHelpLayout({mEsdeHelpElem}, mEsdeHelpGamelist, mEsdeHelpPrimary, nullptr, /*menu=*/true);
+    esdeDrawHelpBar(0, /*zones=*/!mEsdeXsActive && mEsdeMenuActive);
+    mEsdeHelpBars.clear();
 }
 
 // The status cluster (wifi + battery), right-anchored per the element's pos/origin. Uses the
@@ -5916,7 +5968,7 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
 // with the battery percent as text and a rounded background plate.
 // A <clock>: the time in the element's strftime format (DateTimeComponent), one line seated on
 // its pos by its origin, on the theme's plate.
-void NanoMenu::esdeDrawClock(const nanoesde::Element* e) {
+void NanoMenu::esdeDrawClock(const nanoesde::Element* e, TouchRect* measure) {
     std::string fmt = e->getS("format", std::string());
     if (fmt.empty()) fmt = "%H:%M";
     for (const char* sec : {"%S", "%T", "%r", "%X", "%c", "%s"})
@@ -5940,12 +5992,13 @@ void NanoMenu::esdeDrawClock(const nanoesde::Element* e) {
     float x = e->getPair("pos", 0, 0.0f) * mWidth - ox * w;
     if (w <= 1.0f && ox != 0.0f) x -= ox * tw;
     const float y = e->getPair("pos", 1, 0.0f) * mHeight - oy * th;
-    esdeDrawPlate(e, x, y, tw, th);
     const std::string& align = e->getS("horizontalAlignment", std::string());
     const float dw = measureText(s.c_str(), sc, face);
     float tx = x;
     if (align == "center") tx = x + (w - dw) * 0.5f;
     else if (align == "right") tx = x + (w - dw);
+    if (measure) { *measure = {tx, y, dw, th}; return; }
+    esdeDrawPlate(e, x, y, tw, th);
     drawText(s.c_str(), tx, y, sc, c[0], c[1], c[2], c[3], face);
 }
 
@@ -5990,7 +6043,7 @@ void NanoMenu::esdeDrawStatusBar() {
     mTextOutlineMode = prevOutline;
 }
 
-void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
+void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e, TouchRect* measure) {
     // ES-DE's SystemStatusComponent default textRelativeScale is 0.9 (applyTheme), not 1.0.
     float rel = e->getF("textRelativeScale", 0.9f);
     float statusDim = (float)std::min(mWidth, mHeight);   // text + icons scale by the shorter dim
@@ -6082,6 +6135,7 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
     float ox = e->getPair("origin", 0, 1.0f), oy = e->getPair("origin", 1, 0.0f);
     float x0 = e->getPair("pos", 0, 0.982f) * mWidth - ox * total;
     float yTop = e->getPair("pos", 1, 0.016f) * mHeight - oy * rowH;
+    if (measure) { *measure = {x0, yTop, total, rowH}; return; }
 
     esdeDrawPlate(e, x0, yTop, total, rowH);
 

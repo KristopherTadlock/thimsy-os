@@ -170,8 +170,8 @@ class DefinitionsTest : public ::testing::Test {
         mkdirs(root + "/usr/share/exampleds");
         mkdirs(root + "/usr/share/thimsy/portmaster");   // W40-D10's start and run-port
     }
-    void define(const std::string& folder, const std::string& name, const char* text) {
-        writeText(root + folder + "/" + name + ".json", text);
+    void define(const std::string& folder, const std::string& name, const std::string& text) {
+        writeText(root + folder + "/" + name + ".json", text.c_str());
     }
     void install(const std::string& program) {
         mkdirs(root + program.substr(0, program.rfind('/')));
@@ -266,6 +266,41 @@ TEST_F(DefinitionsTest, ApplicationsListsTheAppDefinitionsThatRunHere) {
     for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
     // By name, case ignored; a definition that stands for a package by it, else by "emu:<id>".
     EXPECT_EQ(got, (std::vector<std::string>{"org.example.tool=a Tool", "emu:portmaster-gui=PortMaster"}));
+}
+
+// CU-APP-ICONS: a listed app has its definition's icon while the file is there; without one it is still
+// listed, with "" (Nano's placeholder).
+TEST_F(DefinitionsTest, ApplicationsNamesEachAppsIcon) {
+    const auto app = [](const std::string& id, const std::string& icon) {
+        return R"({"schema": 1, "id": ")" + id + R"(", "name": ")" + id + R"(", "kind": "app", )" + icon +
+               R"("launch": {"linux": [{"id": "x", "argv": ["/usr/bin/tool"]}]}})";
+    };
+    define(emudefs::kImageDir, "a", app("a", R"("icon": "/usr/share/thimsy/app-icons/a.png", )"));
+    define(emudefs::kImageDir, "b", app("b", R"("icon": "/usr/share/thimsy/app-icons/b.png", )"));   // not installed
+    define(nanolinux::kUserDefinitionsDir, "c", app("c", ""));
+    install("/usr/bin/tool");
+    install("/usr/share/thimsy/app-icons/a.png");
+    std::optional<std::vector<nanoplat::ListedApp>> apps = make({"rk3566", 1024})->applications();
+    ASSERT_TRUE(apps.has_value());
+    ASSERT_EQ(apps->size(), 3u);
+    const std::string end = "/usr/share/thimsy/app-icons/a.png";
+    ASSERT_GE((*apps)[0].icon.size(), end.size());
+    EXPECT_EQ((*apps)[0].icon.substr((*apps)[0].icon.size() - end.size()), end);
+    EXPECT_EQ(access((*apps)[0].icon.c_str(), R_OK), 0);
+    EXPECT_EQ((*apps)[1].icon, "");
+    EXPECT_EQ((*apps)[2].icon, "");
+    // The user's own picture, in their definition's folder; one from elsewhere leaves the app without one,
+    // while an image definition with such a mistake is refused.
+    const std::string user = nanolinux::kUserDefinitionsDir;
+    define(nanolinux::kUserDefinitionsDir, "c", app("c", R"("icon": ")" + user + R"(/c/icon.png", )"));
+    define(nanolinux::kUserDefinitionsDir, "d", app("d", R"("icon": ")" + user + R"(/c/icon.png", )"));
+    define(emudefs::kImageDir, "e", app("e", R"("icon": "/data/e.png", )"));
+    install(user + "/c/icon.png");
+    apps = make({"rk3566", 1024})->applications();
+    ASSERT_TRUE(apps.has_value());
+    std::vector<std::string> got;
+    for (const nanoplat::ListedApp& a : *apps) got.push_back(a.label + (a.icon.empty() ? "" : "=icon"));
+    EXPECT_EQ(got, (std::vector<std::string>{"a=icon", "b", "c=icon", "d"}));
 }
 
 // Parity item 19 (Q6): a standalone with an "app" launch entry (one that starts it with no content) is

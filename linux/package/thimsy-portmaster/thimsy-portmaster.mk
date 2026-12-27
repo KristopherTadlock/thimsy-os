@@ -113,4 +113,13 @@ define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 	done
 endef
 
+# PortMaster's own app icon for Nano's Applications list
+# (mods/emulators/portmaster-gui.json's icon; CU-APP-ICONS).
+define THIMSY_PORTMASTER_INSTALL_APP_ICON
+	$(HOST_DIR)/bin/python3 -B -I $(BR2_EXTERNAL_THIMSY_PATH)/tools/app_icon.py \
+		$(@D)/PortMaster/trimui/icon.png \
+		$(TARGET_DIR)/usr/share/thimsy/app-icons/portmaster-gui.png
+endef
+THIMSY_PORTMASTER_POST_INSTALL_TARGET_HOOKS += THIMSY_PORTMASTER_INSTALL_APP_ICON
+
 $(eval $(generic-package))

@@ -2501,7 +2501,9 @@ class Joey64Package(unittest.TestCase):
             "joey64-core-$(JOEY64_CORE_VERSION)-source.tar.gz",
             "https://github.com/adoptium/temurin21-binaries/releases/download/"
             "jdk-$(JOEY64_JDK_VERSION)%2B$(JOEY64_JDK_BUILD)/"
-            "OpenJDK21U-jdk-sources_$(JOEY64_JDK_VERSION)_$(JOEY64_JDK_BUILD).tar.gz"])
+            "OpenJDK21U-jdk-sources_$(JOEY64_JDK_VERSION)_$(JOEY64_JDK_BUILD).tar.gz",
+            # The fork's own source: its icon is not in the release tarball (CU-APP-ICONS).
+            "$(JOEY64_ACTUAL_SOURCE_SITE)/$(JOEY64_ACTUAL_SOURCE_TARBALL)"])
         self.assertNotIn("'", mk.split("JOEY64_LICENSE = ", 1)[1].split("\n#", 1)[0])   # legal-info echoes it in quotes
         cfg = (LINUX / "package/joey64/Config.in").read_text(encoding="utf-8")
         for dep in ("BR2_aarch64", "BR2_TOOLCHAIN_USES_GLIBC", "BR2_INSTALL_LIBSTDCPP", "BR2_PACKAGE_THIMSY_SDL2"):

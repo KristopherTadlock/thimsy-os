@@ -3,6 +3,7 @@
   "id": "cog",
   "name": "Cog",
   "kind": "app",
+  "icon": "/usr/share/thimsy/app-icons/cog.png",
   "browser": true,
   "launch": {
     "linux": [
