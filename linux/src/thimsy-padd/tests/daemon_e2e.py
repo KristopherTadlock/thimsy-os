@@ -31,7 +31,7 @@ PLAYERS = [os.path.join(REPO, "mods", "gammapad", "players.txt"),
            os.path.join(REPO, "linux", "package", "thimsy-padd", "players-linux.txt")]
 
 EV_SYN, EV_KEY, EV_ABS, EV_FF = 0, 1, 3, 0x15
-BTN_SOUTH, BTN_EAST, BTN_START, BTN_BACK = 0x130, 0x131, 0x13b, 0x116
+BTN_SOUTH, BTN_START, BTN_BACK = 0x130, 0x13b, 0x116
 EVENT = struct.Struct("llHHi")
 failed = []
 
@@ -229,10 +229,10 @@ def run(padd, made):
     made.append(one)
     first.key(BTN_SOUTH, 1)
     check("its press is player 1's", (EV_KEY, BTN_SOUTH, 1) in one.read(), "")
-    handheld.key(BTN_EAST, 1)  # the ARC's B: the bottom button, held by both now
+    handheld.key(BTN_SOUTH, 1)  # the ARC's B, the bottom button (CU-ARCD-2): held by both now
     first.key(BTN_SOUTH, 0)
     check("a button held by both is let go by the last", one.read(0.3) == [], "")
-    handheld.key(BTN_EAST, 0)
+    handheld.key(BTN_SOUTH, 0)
     check("and then once", one.read(0.3, 9) == [(EV_KEY, BTN_SOUTH, 0)], "")
 
     # Sixteen more: players 2 to 16, and one that waits.
