@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "Инструмент разблокировки включён",
   "unlockBundledBody": "Инструмент разблокировки включён в этот установщик и проверяется по ожидаемой версии — ничего скачивать или выбирать не нужно. Он работает через драйвер прошивки.",
   "unlockConsentDriverFix": "Если для режима загрузки установлен несовместимый драйвер WinUSB, удалить его и установить драйвер Unisoc (Windows запросит права администратора)",

@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "Το εργαλείο ξεκλειδώματος περιλαμβάνεται",
   "unlockBundledBody": "Το εργαλείο ξεκλειδώματος περιλαμβάνεται σε αυτό το πρόγραμμα εγκατάστασης και ελέγχεται έναντι της αναμενόμενης έκδοσης — τίποτα για λήψη ή επιλογή. Εκτελείται μέσω του προγράμματος οδήγησης εγγραφής.",
   "unlockConsentDriverFix": "Εάν είναι εγκατεστημένο ασύμβατο πρόγραμμα οδήγησης WinUSB για τη λειτουργία λήψης, αφαίρεσέ το και εγκατάστησε το πρόγραμμα οδήγησης της Unisoc (τα Windows θα ζητήσουν άδεια διαχειριστή)",

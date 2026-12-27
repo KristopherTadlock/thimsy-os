@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "Strumento di sblocco incluso",
   "unlockBundledBody": "Lo strumento di sblocco è incluso in questo programma di installazione e verificato rispetto alla versione prevista: niente da scaricare o scegliere. Funziona con il driver di flashing.",
   "unlockConsentDriverFix": "Se per la modalità download è installato un driver WinUSB incompatibile, rimuovilo e installa il driver Unisoc (Windows chiederà l'autorizzazione di amministratore)",

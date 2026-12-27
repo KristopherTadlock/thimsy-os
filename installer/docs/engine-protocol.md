@@ -174,7 +174,7 @@ One line:
  "guides":{
    "backup":[{"title":"…","body":"…","link":null}],
    "unlock":{"route":"automated|guided|none","method":"fastboot|spd-t820|null",
-             "hosts":["windows"],"automated_here":true,"component_pinned":true,
+             "hosts":["windows"],"automated_here":true,"component_pinned":true,"validated":false,
              "steps":[{"title":"…","body":"…","link":null}]},
    "download_mode":[{"title":"…","body":"…","link":null}],
    "first_boot":[{"title":"…","body":"…","link":null}]}}

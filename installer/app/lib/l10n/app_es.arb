@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "Herramienta de desbloqueo incluida",
   "unlockBundledBody": "La herramienta de desbloqueo está incluida en este instalador y se comprueba con la versión esperada: nada que descargar ni elegir. Funciona con el controlador de flasheo.",
   "unlockConsentDriverFix": "Si hay un controlador WinUSB incompatible instalado para el modo de descarga, elimínalo e instala el controlador de Unisoc (Windows pedirá permiso de administrador)",

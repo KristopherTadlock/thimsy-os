@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "Outil de déverrouillage inclus",
   "unlockBundledBody": "L'outil de déverrouillage est inclus dans cet installateur et vérifié par rapport à la version attendue — rien à télécharger ni à choisir. Il fonctionne avec le pilote de flash.",
   "unlockConsentDriverFix": "Si un pilote WinUSB incompatible est installé pour le mode téléchargement, le supprimer et installer le pilote Unisoc (Windows demandera l'autorisation d'administrateur)",

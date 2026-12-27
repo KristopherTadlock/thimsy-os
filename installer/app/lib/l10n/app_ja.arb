@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "アンロックツール同梱",
   "unlockBundledBody": "アンロックツールはこのインストーラーに含まれており、想定バージョンと照合されます。ダウンロードや選択は不要です。フラッシュ用ドライバーで動作します。",
   "unlockConsentDriverFix": "ダウンロードモード用に互換性のない WinUSB ドライバーがインストールされている場合は、それを削除して Unisoc のドライバーをインストールする（Windows が管理者権限を求めます）",

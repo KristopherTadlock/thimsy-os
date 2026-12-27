@@ -318,6 +318,11 @@ pub struct Unlock {
     /// `steps`. Required (non-empty) when automated.
     #[serde(default)]
     pub hosts: Vec<Host>,
+    /// A locked unit of this device was unlocked end-to-end with the
+    /// automated route. False ships labeled unvalidated, never as a
+    /// silent promise (docs/native-unlock-tool.md).
+    #[serde(default)]
+    pub validated: bool,
     /// Seconds the unlock tool waits for the device to appear in
     /// download mode (spd-t820; the BootROM window is brief, so the tool
     /// is started first and the user plugs in after).
@@ -584,7 +589,13 @@ impl Catalog {
                         );
                     }
                     let flash_method = d.flash.as_ref().map(|f| f.method.as_str());
-                    if method == "spd-t820" && flash_method != Some("spd") {
+                    // Candidate T820 siblings have no flash route yet;
+                    // unlock support must not invent one. A flash
+                    // route, when present, must be spd.
+                    if method == "spd-t820"
+                        && flash_method.is_some()
+                        && flash_method != Some("spd")
+                    {
                         bail!(
                             "device {}: an spd-t820 unlock needs flash method spd, not {flash_method:?}",
                             d.id

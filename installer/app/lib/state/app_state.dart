@@ -332,6 +332,7 @@ class AppState extends ChangeNotifier {
 
   /// 'fastboot', 'spd-t820' or null (guided/none).
   String? get unlockMethod => plan?.guides.unlockMethod;
+  bool get unlockValidated => plan?.guides.unlockValidated ?? false;
 
   /// The automated unlock runs on this computer; otherwise the guided
   /// steps are this host's route even for an automated device.

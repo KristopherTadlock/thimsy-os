@@ -56,6 +56,8 @@ pub struct UnlockOut {
     /// asks the user for the folder holding the tool; the engine
     /// refuses clearly without one.
     pub component_pinned: bool,
+    /// Locked-unit validated for this device; false = label unvalidated.
+    pub validated: bool,
     pub steps: Vec<Step>,
 }
 
@@ -442,6 +444,7 @@ pub fn resolve(
                     .component
                     .as_ref()
                     .is_some_and(|c| c.pinned()),
+                validated: d.guides.unlock.validated,
                 steps: trs(&d.guides.unlock.steps, &d.name),
             },
             download_mode: trs(&d.guides.download_mode, &d.name),

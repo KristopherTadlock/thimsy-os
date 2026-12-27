@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "Narzędzie odblokowania w zestawie",
   "unlockBundledBody": "Narzędzie odblokowania jest dołączone do tego instalatora i sprawdzane względem oczekiwanej wersji — nic do pobrania ani wyboru. Działa przez sterownik flashowania.",
   "unlockConsentDriverFix": "Jeśli dla trybu pobierania zainstalowany jest niezgodny sterownik WinUSB, usuń go i zainstaluj sterownik Unisoc (Windows poprosi o uprawnienia administratora)",

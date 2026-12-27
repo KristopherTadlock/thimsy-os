@@ -47,6 +47,14 @@ class UnlockScreen extends StatelessWidget {
             title: l.unlockBundledTitle,
             body: l.unlockBundledBody,
           ),
+          if (!s.unlockValidated) ...[
+            const SizedBox(height: 12),
+            Notice(
+              icon: Icons.science_outlined,
+              title: l.unlockUnvalidatedTitle,
+              body: l.unlockUnvalidatedBody(deviceName),
+            ),
+          ],
           if (driverConflict) ...[
             const SizedBox(height: 12),
             Notice(

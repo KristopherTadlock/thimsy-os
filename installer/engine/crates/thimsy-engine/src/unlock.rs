@@ -1,29 +1,25 @@
 //! Bootloader unlock: the vendor-standard fastboot route, and the Unisoc
-//! T820 route (`spd-t820`) that prompts the user through the unlock over
-//! the same sprdvcom USB driver flashing uses. See
-//! docs/unlock-integration.md for the design and the external-component
-//! contract this implements.
+//! T820 route (`spd-t820`) that prompts the user through the unlock.
+//! See docs/unlock-integration.md for the integration design and
+//! docs/native-unlock-tool.md for the tool.
 //!
-//! The T820 unlock tool itself is the published UnlockBootloader
-//! package (its `spd_dump.exe`, `Channel9.dll` and payload files),
-//! bundled with the installer: its files are committed under
-//! `installer/tools/unlock-t820/`, pinned per file by sha256 in the
-//! catalog, and shipped in the Windows artifact's
-//! `engine/tools/unlock-t820/` (provenance in that folder's README).
-//! The contract below is that package as inspected on the owner's
-//! machine on 2026-12-26 — its `UnlockBootloader.bat` runs one
-//! `spd_dump` sequence and nothing else:
+//! The T820 unlock tool is Thimsy's own native C tool
+//! (`installer/tools/unlock-t820-native/`, built in CI per host:
+//! Windows serial over sprdvcom, Linux/macOS libusb bulk), shipped in
+//! `engine/tools/unlock-t820/` beside the payload files (committed,
+//! pinned per file by sha256 in the catalog once extracted). It runs
+//! the one T820 sequence for all six T820 devices:
 //!
-//! - started with the catalog's args (the bat's `--wait N exec_addr ...
-//!   fdl ... exec` sequence, with a longer wait) *before* the device is
-//!   plugged in, so it catches the first BootROM appearance (pre-arm +
-//!   fresh-plug), in the package folder so the payloads and
-//!   `Channel9.dll` (the serial transport, hence sprdvcom) are beside it;
+//! - started with the catalog's args (`--device <id> --wait N
+//!   exec_addr ... fdl ... exec`) *before* the device is plugged in,
+//!   so it catches the first BootROM appearance (pre-arm +
+//!   fresh-plug), in the component folder so the payloads are beside
+//!   it;
 //! - has **no confirmation prompt**: once it connects it runs the whole
 //!   sequence. So every check that can refuse — consent bound to the
 //!   device, exactly one download-mode device, driver conflict,
-//!   companion files — happens before launch, and a libusb/WinUSB
-//!   connection line can only be reported and stopped after the fact,
+//!   companion files — happens before launch, and a WinUSB connection
+//!   line on Windows can only be reported and stopped after the fact,
 //!   never promised as caught before anything happened;
 //! - prints no lock-flag signal the engine can rely on, so a clean exit
 //!   is `unlocked_unverified`: the user confirms the on-screen flag
@@ -267,7 +263,7 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
                     d.name
                 ),
             )
-            .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
+            .hint("Follow the guided unlock steps shown in the installer.")
             .into());
         }
     };
@@ -604,6 +600,11 @@ fn spd_unlock(
             rep.info("Connected through Unisoc's USB driver, the same driver as flashing");
             return Ok(());
         }
+        if l.starts_with("connected through libusb") && opts.host != Host::Windows {
+            // Linux/macOS: libusb bulk is the native tool's transport.
+            started.set(true);
+            return Ok(());
+        }
         if l.starts_with("connected through libusb") || l.contains("connected through WinUSB") {
             // Stopped as soon as the line is seen, but the tool has no
             // confirmation step, so this can't promise nothing ran.
@@ -768,7 +769,6 @@ mod tests {
         std::fs::create_dir_all(&comp).unwrap();
         std::fs::create_dir_all(dir.join("ws")).unwrap();
         for name in [
-            "Channel9.dll",
             "custom_exec_no_verify_65012f48.bin",
             "fdl1-boot.bin",
             "fdl2-cboot.bin",
@@ -778,11 +778,11 @@ mod tests {
         ] {
             std::fs::write(comp.join(name), b"payload").unwrap();
         }
-        let exe = comp.join("spd_dump.exe");
+        let exe = comp.join("thimsy-unlock-t820.exe");
         std::fs::write(
             &exe,
             format!(
-                "#!/bin/sh\necho \"args: $@\"\necho \"connected through Unisoc's driver (COM5, Channel9.dll)\"\n{body}\n"
+                "#!/bin/sh\necho \"args: $@\"\necho \"connected through Unisoc's driver (COM5)\"\n{body}\n"
             ),
         )
         .unwrap();
@@ -821,7 +821,7 @@ mod tests {
         assert!(r.verified);
         assert_eq!(
             r.commands,
-            ["spd_dump.exe --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]
+            ["thimsy-unlock-t820.exe --device anbernic-rg-cube --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]
         );
         set_driver(None);
         set_devices(None);
@@ -901,7 +901,7 @@ mod tests {
         o.identity = None;
         let r = unlock(&cat, &o, &rep()).unwrap();
         assert_eq!(r.outcome, "dry_run");
-        assert!(r.commands[0].starts_with("spd_dump.exe --wait 300 exec_addr 0x65012f48"));
+        assert!(r.commands[0].starts_with("thimsy-unlock-t820.exe --device anbernic-rg-cube --wait 300 exec_addr 0x65012f48"));
         assert!(r.commands[0].ends_with("fdl sml_a.bin 0xbcfffe00 exec"));
         set_driver(None);
         set_devices(None);
@@ -919,7 +919,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fake_component(dir.path(), "exit 1");
         std::fs::write(
-            dir.path().join("component/spd_dump.exe"),
+            dir.path().join("component/thimsy-unlock-t820.exe"),
             "#!/bin/sh\necho 'usb_send failed' >&2\nexit 1\n",
         )
         .unwrap();
@@ -979,7 +979,7 @@ mod tests {
         // confirmation step the wording can't promise nothing ran.
         set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
         std::fs::write(
-            dir.path().join("component/spd_dump.exe"),
+            dir.path().join("component/thimsy-unlock-t820.exe"),
             "#!/bin/sh\necho 'connected through libusb'\nsleep 5\n",
         )
         .unwrap();

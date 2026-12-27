@@ -188,9 +188,15 @@ fn unlock_routes_are_validated() {
         spd,
         "fastboot unlock can't be used",
     );
-    bad(
+    // Candidate T820 siblings: automated unlock without a flash route
+    // yet is allowed; a non-spd flash route is not.
+    ok(
         &format!("{{ route: automated, method: spd-t820, hosts: [windows], {comp} }}"),
         "",
+    );
+    bad(
+        &format!("{{ route: automated, method: spd-t820, hosts: [windows], {comp} }}"),
+        "flash: { method: fastboot, writes_full: [super] }\n",
         "needs flash method spd",
     );
     // Guided/none carry no executable parts.
@@ -290,16 +296,16 @@ fn unlock_routes_are_validated() {
         spd,
         "must be a plain name, listed once",
     );
-    // The bundled Cube is the one spd-t820 device; its siblings stay guided.
+    // All six T820 devices share the native tool and payload set;
+    // none is validated yet.
     let c = Catalog::bundled().unwrap();
     let cube = c.device("anbernic-rg-cube").unwrap();
     assert_eq!(cube.guides.unlock.method.as_deref(), Some("spd-t820"));
     let comp = cube.guides.unlock.component.as_ref().unwrap();
-    assert_eq!(comp.file, "spd_dump");
+    assert_eq!(comp.file, "thimsy-unlock-t820");
     assert_eq!(
         comp.requires,
         [
-            "Channel9.dll",
             "custom_exec_no_verify_65012f48.bin",
             "fdl1-boot.bin",
             "fdl2-cboot.bin",
@@ -312,11 +318,22 @@ fn unlock_routes_are_validated() {
     assert_eq!(comp.args.last().map(String::as_str), Some("exec"));
     assert!(cube.guides.unlock.automated_on(Host::Windows));
     assert!(!cube.guides.unlock.automated_on(Host::Linux));
-    for sibling in ["anbernic-rg556", "anbernic-rg406h", "anbernic-rg-slide"] {
+    for dev in [
+        "anbernic-rg-cube",
+        "anbernic-rg-slide",
+        "anbernic-rg406h",
+        "anbernic-rg406v",
+        "anbernic-rg476h",
+        "anbernic-rg556",
+    ] {
+        let u = &c.device(dev).unwrap().guides.unlock;
+        assert_eq!(u.route, "automated", "{dev}");
+        assert_eq!(u.method.as_deref(), Some("spd-t820"), "{dev}");
+        assert!(!u.validated, "{dev} not validated yet");
         assert_eq!(
-            c.device(sibling).unwrap().guides.unlock.route,
-            "guided",
-            "{sibling} stays guided until validated"
+            u.component.as_ref().unwrap().file,
+            "thimsy-unlock-t820",
+            "{dev}"
         );
     }
 }

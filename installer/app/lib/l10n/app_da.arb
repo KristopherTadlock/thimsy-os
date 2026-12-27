@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "Oplåsningsværktøjet er inkluderet",
   "unlockBundledBody": "Oplåsningsværktøjet er inkluderet i dette installationsprogram og kontrolleres mod den forventede version — intet at downloade eller vælge. Det kører med flash-driveren.",
   "unlockConsentDriverFix": "Hvis en inkompatibel WinUSB-driver er installeret til downloadtilstand, så fjern den og installer Unisocs driver (Windows beder om administratoradgang)",

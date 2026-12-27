@@ -16,7 +16,30 @@ notes:
   - "Planned: same flashing route as the RG Cube. Not buildable yet."
 guides:
   unlock:
-    route: guided
+    # Automated via the native T820 tool (same sequence/payloads
+    # for all six T820 devices; docs/native-unlock-tool.md).
+    # validated: false until a locked-unit run on this device.
+    route: automated
+    method: spd-t820
+    hosts: [windows]
+    validated: false
+    wait_seconds: 300
+    component:
+      # Thimsy's native T820 unlock tool (installer/tools/
+      # unlock-t820-native/, design docs/native-unlock-tool.md): one
+      # sequence for all six T820 devices, payloads pinned per file
+      # once extracted. No Channel9.dll: Windows serial is our code.
+      file: thimsy-unlock-t820
+      args: ["--device", "{device}", "--wait", "{wait_seconds}",
+             "exec_addr", "0x65012f48",
+             "fdl", "fdl1-boot.bin", "0x65000800",
+             "fdl", "fdl2-cboot.bin", "0xb4fffe00",
+             "fdl", "trustos_a.bin", "0xbd05fe00",
+             "fdl", "teecfg_a.bin", "0xbd03fe00",
+             "fdl", "sml_a.bin", "0xbcfffe00", "exec"]
+      requires: ["custom_exec_no_verify_65012f48.bin",
+                 "fdl1-boot.bin", "fdl2-cboot.bin",
+                 "trustos_a.bin", "teecfg_a.bin", "sml_a.bin"]
     steps:
       - title: "Unlock with GammaOS's own steps"
         body: "The {device} is unlocked once, on a Windows PC: the UnlockBootloader tool from GammaOS Next's installation guide (Unisoc T820, Steps 1 and 2) only runs on Windows. Install the Unisoc USB driver from the guide's UnisocTools first. Then turn the {device} off and unplug it, start UnlockBootloader.bat and, within 30 seconds, hold the Back button and, still holding it, connect the USB cable. Let go when text appears on the screen. Unlocking erases the {device}. The installer doesn't run that tool itself. Follow the guide, then come back and continue."

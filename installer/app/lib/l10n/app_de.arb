@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "Entsperr-Tool enthalten",
   "unlockBundledBody": "Das Entsperr-Tool ist in diesem Installer enthalten und wird gegen die erwartete Version geprüft — nichts herunterzuladen oder auszuwählen. Es läuft über den Flash-Treiber.",
   "unlockConsentDriverFix": "Falls ein inkompatibler WinUSB-Treiber für den Download-Modus installiert ist, ihn entfernen und Unisocs Treiber installieren (Windows fragt nach Administratorrechten)",

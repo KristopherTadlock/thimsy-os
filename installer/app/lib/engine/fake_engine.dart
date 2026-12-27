@@ -456,6 +456,7 @@ class FakeEngine extends Engine {
               : <String>[],
           'automated_here': spdUnlock ? host == 'windows' : automatedUnlock,
           'component_pinned': true,
+          'validated': false,
           'steps': [
             {
               'title': 'Follow the upstream unlock steps',

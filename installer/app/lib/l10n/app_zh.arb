@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "已包含解锁工具",
   "unlockBundledBody": "解锁工具已包含在此安装程序中，并会与预期版本核对——无需下载或选择。它通过刷机驱动运行。",
   "unlockConsentDriverFix": "如果为下载模式安装了不兼容的 WinUSB 驱动，请将其移除并安装 Unisoc 驱动（Windows 会请求管理员权限）",

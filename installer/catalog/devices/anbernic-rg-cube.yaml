@@ -95,23 +95,22 @@ guides:
     route: automated
     method: spd-t820
     hosts: [windows]
+    validated: false
     wait_seconds: 300
     component:
-      # The published UnlockBootloader package's spd_dump and the exact
-      # sequence its UnlockBootloader.bat runs (inspected 2026-12-26),
-      # except the wait: the bat's 60 s assumes the user is already
-      # holding the device; the installer prompts first, so it waits
-      # the catalog's 300 s. The payloads and Channel9.dll (the serial
-      # transport beside the exe, so it uses sprdvcom like flashing)
-      # must be in the same folder.
-      file: spd_dump
-      args: ["--wait", "{wait_seconds}", "exec_addr", "0x65012f48",
+      # Thimsy's native T820 unlock tool (installer/tools/
+      # unlock-t820-native/, design docs/native-unlock-tool.md): one
+      # sequence for all six T820 devices, payloads pinned per file
+      # once extracted. No Channel9.dll: Windows serial is our code.
+      file: thimsy-unlock-t820
+      args: ["--device", "{device}", "--wait", "{wait_seconds}",
+             "exec_addr", "0x65012f48",
              "fdl", "fdl1-boot.bin", "0x65000800",
              "fdl", "fdl2-cboot.bin", "0xb4fffe00",
              "fdl", "trustos_a.bin", "0xbd05fe00",
              "fdl", "teecfg_a.bin", "0xbd03fe00",
              "fdl", "sml_a.bin", "0xbcfffe00", "exec"]
-      requires: ["Channel9.dll", "custom_exec_no_verify_65012f48.bin",
+      requires: ["custom_exec_no_verify_65012f48.bin",
                  "fdl1-boot.bin", "fdl2-cboot.bin",
                  "trustos_a.bin", "teecfg_a.bin", "sml_a.bin"]
       # Per-file pins for the bundled copy in

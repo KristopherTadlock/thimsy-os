@@ -224,6 +224,15 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "Kilit açma aracı dahil",
   "unlockBundledBody": "Kilit açma aracı bu yükleyiciye dahildir ve beklenen sürümle karşılaştırılır — indirilecek veya seçilecek bir şey yok. Flash sürücüsü üzerinden çalışır.",
   "unlockConsentDriverFix": "İndirme modu için uyumsuz bir WinUSB sürücüsü yüklüyse kaldırın ve Unisoc sürücüsünü yükleyin (Windows yönetici izni isteyecek)",
