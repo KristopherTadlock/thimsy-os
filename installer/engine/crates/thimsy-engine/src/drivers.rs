@@ -233,7 +233,7 @@ fn inf_flat_covers(flat: &str, vid: u16, pid: u16) -> bool {
 /// driver `spd_dump` can use. Readable without admin rights; a package's
 /// original name doesn't matter, so earlier installs (Unisoc's own
 /// installer, Zadig) count too.
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn store_covers(ids: &[(u16, u16)]) -> Vec<bool> {
     let mut covered = vec![false; ids.len()];
     for_each_published(|t| {
@@ -247,7 +247,7 @@ fn store_covers(ids: &[(u16, u16)]) -> Vec<bool> {
 
 /// Calls `f` with the text of each published third-party package
 /// (`<Windows>\INF\oem*.inf`).
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn for_each_published(mut f: impl FnMut(&str)) {
     for (_, text) in published_packages() {
         f(&text);
@@ -258,7 +258,7 @@ fn for_each_published(mut f: impl FnMut(&str)) {
 /// what `pnputil /delete-driver` takes) and its .inf text. Includes
 /// packages for devices that aren't present now — a stale WinUSB
 /// package still wins the next enumeration.
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub fn published_packages() -> Vec<(String, String)> {
     let mut out = Vec::new();
     let Ok(files) = std::fs::read_dir(windows_dir().join("INF")) else {
@@ -276,15 +276,16 @@ pub fn published_packages() -> Vec<(String, String)> {
     out
 }
 
-/// Test builds: the fixture package list a test set, else packages
-/// matching the pretend driver state.
-#[cfg(not(windows))]
+/// Test builds (and non-Windows builds): the fixture package list a
+/// test set, else packages matching the pretend driver state. Tests
+/// never read the real driver store, on Windows either.
+#[cfg(any(not(windows), test))]
 pub fn published_packages() -> Vec<(String, String)> {
     test_packages()
 }
 
 /// The Windows folder, from the system (not the environment).
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub(crate) fn windows_dir() -> PathBuf {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
@@ -298,12 +299,12 @@ pub(crate) fn windows_dir() -> PathBuf {
 }
 
 /// Whether every one of `ids` has a driver `spd_dump` can use.
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn covered_all(ids: &[(u16, u16)]) -> bool {
     store_covers(ids).iter().all(|&c| c)
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 fn covered_all(_ids: &[(u16, u16)]) -> bool {
     test_driver()
 }
@@ -402,13 +403,15 @@ pub fn classify_spd_infs<'a>(
 /// this computer. Reads the Windows driver store (no admin needed);
 /// other hosts have no sprdvcom/WinUSB choice to make.
 pub fn spd_driver_state(d: &Device) -> SpdDriver {
-    #[cfg(windows)]
+    // Tests pretend a driver state on every platform, Windows included:
+    // the runner's real driver store is not the fixture.
+    #[cfg(all(windows, not(test)))]
     {
         let mut texts = Vec::new();
         for_each_published(|t| texts.push(t.to_string()));
         classify_spd_infs(texts.iter().map(String::as_str), &usb_ids(d))
     }
-    #[cfg(not(windows))]
+    #[cfg(any(not(windows), test))]
     {
         let _ = d;
         test_spd_driver()
@@ -709,7 +712,7 @@ pub fn fix_for(d: &Device, host: Host, consent: bool, rep: &Reporter) -> Result<
     platform_fix(d, consent, rep)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn platform_fix(d: &Device, consent: bool, rep: &Reporter) -> Result<()> {
     fix_drivers(
         d,
@@ -721,7 +724,7 @@ fn platform_fix(d: &Device, consent: bool, rep: &Reporter) -> Result<()> {
     )
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 fn platform_fix(d: &Device, consent: bool, rep: &Reporter) -> Result<()> {
     test_fix(d, consent, rep)
 }
@@ -1029,7 +1032,7 @@ fn install(d: &Device, rep: &Reporter) -> Result<()> {
     platform_install(d, rep)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn platform_install(d: &Device, rep: &Reporter) -> Result<()> {
     let ids = usb_ids(d);
     let before = store_covers(&ids);
@@ -1056,7 +1059,7 @@ fn platform_install(d: &Device, rep: &Reporter) -> Result<()> {
     )
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 fn platform_install(_d: &Device, _rep: &Reporter) -> Result<()> {
     Err(EngineError::new(
         Code::UnsupportedHost,
@@ -1083,7 +1086,7 @@ pub(crate) fn powershell_path() -> Result<PathBuf> {
 /// Runs `script` in a hidden, elevated Windows PowerShell (one UAC prompt)
 /// and waits for it: its exit code, or [`DECLINED`] when the prompt was
 /// declined. The elevated process inherits none of the engine's handles.
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn run_elevated(script: &str) -> Result<Option<i32>> {
     Ok(match Process::launch(script)? {
         None => Some(DECLINED),
@@ -1095,10 +1098,10 @@ fn run_elevated(script: &str) -> Result<Option<i32>> {
 }
 
 /// An elevated Windows PowerShell (the driver install).
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 struct Process(windows_sys::Win32::Foundation::HANDLE);
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 impl Process {
     /// Runs `script` in a hidden, elevated Windows PowerShell (one UAC
     /// prompt) without waiting for it; `None` when the prompt was
@@ -1293,14 +1296,14 @@ fn test_install(d: &Device, rep: &Reporter) -> Option<Result<()>> {
     ))
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 fn test_driver() -> bool {
     test::DRIVER.with(|w| w.get())
 }
 
 /// Fixture published packages for non-Windows builds: what a test set,
 /// else packages matching the pretend driver state.
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 fn test_packages() -> Vec<(String, String)> {
     #[cfg(test)]
     if let Some(pkgs) = test::SPD_PACKAGES.with(|w| w.borrow().clone()) {
@@ -1318,7 +1321,7 @@ fn test_packages() -> Vec<(String, String)> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 #[allow(clippy::needless_return)]
 fn test_fix(d: &Device, consent: bool, rep: &Reporter) -> Result<()> {
     #[cfg(test)]
@@ -1381,7 +1384,7 @@ fn test_fix(d: &Device, consent: bool, rep: &Reporter) -> Result<()> {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 fn test_spd_driver() -> SpdDriver {
     test::SPD_DRIVER
         .with(|w| w.get())
@@ -1506,7 +1509,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn unlock_driver_step_needs_consent_to_fix_conflict_and_winusb() {
         let cat = crate::catalog::Catalog::bundled().unwrap();
@@ -1590,7 +1592,6 @@ pub(crate) mod tests {
         assert!(!script.contains("oem10"));
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn driver_fix_runs_only_with_consent_and_verifies() {
         let cat = crate::catalog::Catalog::bundled().unwrap();

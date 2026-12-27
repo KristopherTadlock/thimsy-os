@@ -794,16 +794,16 @@ mod tests {
     }
 
     fn set_driver(state: Option<drivers::SpdDriver>) {
-        #[cfg(not(windows))]
         drivers::test::SPD_DRIVER.with(|w| w.set(state));
-        #[cfg(windows)]
-        let _ = state;
     }
 
     fn set_devices(devices: Option<Vec<detect::UsbDevice>>) {
         detect::test::DEVICES.with(|d| *d.borrow_mut() = devices);
     }
 
+    // The fake component is a shell script: execution tests are unix-only,
+    // as in tests/tools.rs. Gate/refusal tests below run everywhere.
+    #[cfg(unix)]
     #[test]
     fn spd_unlock_prompts_and_verifies_the_lock_flag() {
         let cat = Catalog::bundled().unwrap();
@@ -907,6 +907,7 @@ mod tests {
         set_devices(None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn spd_unlock_failure_wording_depends_on_the_stage() {
         let cat = Catalog::bundled().unwrap();
@@ -975,9 +976,20 @@ mod tests {
         o.identity = Some("CUBE123".into());
         let e = unlock(&cat, &o, &rep()).unwrap_err();
         assert_eq!(crate::error::code_of(&e).0, Code::WrongDevice);
+        set_driver(None);
+        set_devices(None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spd_unlock_winusb_connection_line_stops_the_tool() {
         // A WinUSB connection line stops the tool, but with no
         // confirmation step the wording can't promise nothing ran.
+        let cat = Catalog::bundled().unwrap();
+        set_driver(Some(drivers::SpdDriver::Sprdvcom));
         set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(dir.path(), "echo should-not-run");
         std::fs::write(
             dir.path().join("component/spd_dump.exe"),
             "#!/bin/sh\necho 'connected through libusb'\nsleep 5\n",
