@@ -27,6 +27,11 @@ extern const struct t820_payload t820_payloads[T820_FDL_COUNT];
 
 struct unlock_plan {
     char device[64]; /* catalog id; one of the six T820 devices */
+    /* Explicit mistaken-selection gate: must repeat `device` exactly.
+     * Download mode cannot identify the chip (see protocol.c), so the
+     * caller must name the selected model twice; a mismatch or a
+     * missing confirmation refuses before any device I/O. */
+    char confirm_device[64];
     int wait_seconds;
     uint32_t exec_addr;
     struct {
@@ -48,6 +53,9 @@ enum unlock_stage {
     UNLOCK_ERR_PAYLOAD = 7,
     UNLOCK_ERR_EXEC = 8,
     UNLOCK_ERR_FILE = 9,
+    /* Connected hardware failed the pre-stub identity checks
+     * (BootROM version reply); nothing was sent beyond the sync. */
+    UNLOCK_ERR_IDENTITY = 10,
 };
 
 typedef void (*unlock_log_fn)(void *ctx, const char *line);

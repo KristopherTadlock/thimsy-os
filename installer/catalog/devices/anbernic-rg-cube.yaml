@@ -103,7 +103,7 @@ guides:
       # sequence for all six T820 devices, payloads pinned per file
       # once extracted. No Channel9.dll: Windows serial is our code.
       file: thimsy-unlock-t820
-      args: ["--device", "{device}", "--wait", "{wait_seconds}",
+      args: ["--device", "{device}", "--confirm-device", "{device}", "--wait", "{wait_seconds}",
              "exec_addr", "0x65012f48",
              "fdl", "fdl1-boot.bin", "0x65000800",
              "fdl", "fdl2-cboot.bin", "0xb4fffe00",

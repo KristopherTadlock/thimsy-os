@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "Kontrollera skärmen",
   "unlockVerifyBody": "Upplåsningsverktyget är klart, men installationsprogrammet kunde inte se upplåsningssignalen själv. Enheten startar om — om den visar laddningsskärmen slår du på den; när den ber om att radera använder du volymknapparna för att välja radering och Power för att bekräfta. Fortsätt bara om skärmen sedan visar INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Radering inte bekräftad",

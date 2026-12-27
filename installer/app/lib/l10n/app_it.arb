@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "Controlla lo schermo",
   "unlockVerifyBody": "Lo strumento di sblocco ha finito, ma il programma non ha potuto vedere il segnale di sblocco da solo. Il dispositivo si riavvierà — se mostra la schermata di ricarica, accendilo; quando chiede di cancellare, usa i pulsanti del volume per scegliere la cancellazione e Power per confermare. Continua solo se lo schermo mostra poi INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Cancellazione non confermata",

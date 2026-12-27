@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "檢查螢幕",
   "unlockVerifyBody": "解鎖工具已完成，但安裝程式未能自行看到解鎖訊號。裝置將重新啟動——如果顯示充電畫面，請開機；當它詢問是否清除時，使用音量按鈕選擇清除，並按 Power 確認。僅當螢幕隨後顯示 INFO: LOCK FLAG IS: UNLOCK!!! 時才繼續。",
   "errTitleUnlockConsentMissing": "未確認抹除",

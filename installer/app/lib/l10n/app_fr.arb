@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "Vérifiez l'écran",
   "unlockVerifyBody": "L'outil de déverrouillage a terminé, mais l'installateur n'a pas pu voir le signal de déverrouillage lui-même. L'appareil va redémarrer — s'il affiche l'écran de charge, allumez-le ; lorsqu'il demande l'effacement, utilisez les boutons de volume pour choisir l'effacement et Power pour confirmer. Continuez seulement si l'écran affiche ensuite INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Effacement non confirmé",

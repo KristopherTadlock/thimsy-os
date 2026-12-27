@@ -343,6 +343,13 @@ class AppState extends ChangeNotifier {
   /// screen for this device. The engine refuses without it.
   bool unlockConsentErase = false;
 
+  /// The mistaken-selection confirmation for an spd-t820 unlock: the
+  /// user confirms the device they will plug in is the selected model.
+  /// Download mode can't tell Unisoc models/chips apart, so this
+  /// named-model check is a real gate, not decoration; the engine and
+  /// tool re-check the selection independently.
+  bool unlockConsentModel = false;
+
   /// Consent to remove an incompatible WinUSB driver package for
   /// download mode and install Unisoc's driver, ticked on the unlock
   /// screen. The engine refuses a driver conflict without it and
@@ -619,6 +626,7 @@ class AppState extends ChangeNotifier {
       flashMode = defaultMode;
       unlockConfirmed = false;
       unlockConsentErase = false;
+      unlockConsentModel = false;
       // The unlock step may now be needed, and the confirmed install no
       // longer matches: go through the steps after the journey again.
       _invalidateFlash(WizardStep.journey);
@@ -829,6 +837,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setUnlockConsentModel(bool v) {
+    unlockConsentModel = v;
+    notifyListeners();
+  }
+
   void setUnlockConsentDriverFix(bool v) {
     unlockConsentDriverFix = v;
     notifyListeners();
@@ -843,7 +856,7 @@ class AppState extends ChangeNotifier {
     final run = engine.unlock(
       device: deviceId!,
       workspace: spd ? workspace.trim() : null,
-      consentErase: spd && unlockConsentErase,
+      consentErase: spd && unlockConsentErase && unlockConsentModel,
       identity: spd ? unlockIdentity : null,
       // The first-time journey is the user saying the device still runs
       // its original firmware (locked); anything else is unknown and
@@ -1346,6 +1359,7 @@ class AppState extends ChangeNotifier {
     backedUp = false;
     unlockConfirmed = false;
     unlockConsentErase = false;
+    unlockConsentModel = false;
     unlockRun.reset();
     flashRun.reset();
     _confirmed = null;

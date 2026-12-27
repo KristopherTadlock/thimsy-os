@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "画面を確認",
   "unlockVerifyBody": "ロック解除ツールは終了しましたが、インストーラーは解除信号を自ら確認できませんでした。デバイスは再起動します。充電画面が表示されたら電源を入れてください。消去を求められたら、音量ボタンで消去を選び、Power で確定してください。その後、画面に INFO: LOCK FLAG IS: UNLOCK!!! と表示される場合のみ続行してください。",
   "errTitleUnlockConsentMissing": "消去が確認されていません",

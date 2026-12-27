@@ -18,3 +18,13 @@ Unix needs libusb-1.0 development files; Windows needs only the SDK
 (`custom_exec_no_verify_65012f48.bin`, `fdl1-boot.bin`, …); it contains
 no payload bytes. `--dry-run` validates the plan and payload presence
 without touching a device.
+
+Mistaken-selection safety: `--device` must be one of the six T820
+catalog ids and `--confirm-device` must repeat it exactly, or the tool
+refuses before device I/O. Exactly one download-mode device may be
+present. Before the exec stub, the BootROM version reply must be
+exactly `"SPRD3"` or the tool aborts (exit 10) having sent nothing but
+the sync byte. That string is generic across Unisoc chips, so it
+cannot prove the plugged device is a T820 — the confirmed selection
+carries that risk, and the tool logs the limit rather than proceeding
+silently. See `installer/docs/native-unlock-tool.md` section 1.

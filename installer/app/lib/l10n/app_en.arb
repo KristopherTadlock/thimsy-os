@@ -432,6 +432,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "Check the screen",
   "unlockVerifyBody": "The unlock tool finished, but the installer couldn't see the unlocked signal itself. The device will reboot — if it shows the charging screen, turn it on; when it asks to wipe, use the volume buttons to choose wipe and Power to confirm. Continue only if the screen then shows INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Erase not confirmed",

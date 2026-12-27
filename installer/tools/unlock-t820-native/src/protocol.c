@@ -88,6 +88,16 @@ int unlock_plan_validate(const struct unlock_plan *plan, char *err,
                  plan->device);
         return -1;
     }
+    if (strcmp(plan->confirm_device, plan->device)) {
+        snprintf(err, err_len,
+                 "--confirm-device must repeat the selected device %s "
+                 "exactly (got %s); download mode cannot tell Unisoc "
+                 "models apart, so the selection is confirmed by name",
+                 plan->device,
+                 plan->confirm_device[0] ? plan->confirm_device
+                                          : "(missing)");
+        return -1;
+    }
     if (plan->exec_addr != T820_EXEC_ADDR) {
         snprintf(err, err_len,
                  "exec_addr 0x%08x is not the T820 address 0x%08x",
@@ -175,9 +185,11 @@ static int send_packet(struct session *s, uint16_t cmd, const uint8_t *data,
 }
 
 /* Receive one reply packet. Returns reply code, 0 on timeout, -1 on
- * transport/checksum error. Reply data (if any) is discarded beyond
- * validating the frame; the unlock sequence needs only the code. */
-static int recv_reply(struct session *s, int timeout_ms) {
+ * transport/checksum error. When data/data_len are given, the reply
+ * payload (after the 4-byte header) is copied out NUL-terminated,
+ * truncated to data_len-1; the identity check needs the VER string. */
+static int recv_reply_data(struct session *s, int timeout_ms, char *data,
+                           size_t data_len) {
     for (;;) {
         /* Look for a complete frame in the buffer: 7e ... 7e. */
         size_t i, start = (size_t)-1;
@@ -219,6 +231,17 @@ static int recv_reply(struct session *s, int timeout_ms) {
                         if (want != got)
                             return -1;
                     }
+                    if (data && data_len) {
+                        /* Payload is buf[4..o-2]; declared length is
+                         * buf[2..3], clamped to what arrived. */
+                        size_t plen = (size_t)((buf[2] << 8) | buf[3]);
+                        size_t avail = o - 6, n;
+                        if (plen > avail)
+                            plen = avail;
+                        n = plen < data_len - 1 ? plen : data_len - 1;
+                        memcpy(data, buf + 4, n);
+                        data[n] = '\0';
+                    }
                     return (buf[0] << 8) | buf[1];
                 } else {
                     start = i; /* empty frame / repeated flag */
@@ -239,6 +262,10 @@ static int recv_reply(struct session *s, int timeout_ms) {
     }
 }
 
+static int recv_reply(struct session *s, int timeout_ms) {
+    return recv_reply_data(s, timeout_ms, NULL, 0);
+}
+
 static int cmd_expect(struct session *s, uint16_t cmd, const uint8_t *data,
                       size_t len, int expect) {
     int rep;
@@ -248,20 +275,30 @@ static int cmd_expect(struct session *s, uint16_t cmd, const uint8_t *data,
     return rep == expect ? 0 : -1;
 }
 
-static int handshake(struct session *s, int tries) {
+/* Sync byte, expect VER; copies the VER payload (e.g. "SPRD3") to
+ * ver when given. Retries cover FDL1 coming up. */
+static int handshake(struct session *s, int tries, char *ver,
+                     size_t ver_len) {
     int i;
     for (i = 0; i < tries; i++) {
         uint8_t sync = 0x7e;
         int rep;
         if (s->t->write(s->t->ctx, &sync, 1, IO_TIMEOUT_MS))
             return -1;
-        rep = recv_reply(s, 1000);
+        rep = recv_reply_data(s, 1000, ver, ver_len);
         if (rep == REP_VER)
             return 0;
         if (rep < 0)
             return -1;
     }
     return -1;
+}
+
+/* Make a device-supplied string safe to log: printable ASCII only. */
+static void sanitize(char *str) {
+    for (; *str; str++)
+        if (*str < 0x20 || *str > 0x7e)
+            *str = '?';
 }
 
 static uint8_t *read_file(const char *path, size_t *len_out) {
@@ -346,10 +383,52 @@ enum unlock_stage unlock_run(struct transport *t,
     slog(&s, describe);
 
     slog(&s, "stage: handshake");
-    if (handshake(&s, 10)) {
-        slog(&s, "error: handshake: BootROM did not answer with its version");
-        t->close(t->ctx);
-        return UNLOCK_ERR_HANDSHAKE;
+    {
+        char ver[128] = "";
+        if (handshake(&s, 10, ver, sizeof(ver))) {
+            slog(&s,
+                 "error: handshake: BootROM did not answer with its version");
+            t->close(t->ctx);
+            return UNLOCK_ERR_HANDSHAKE;
+        }
+        /* Pre-stub identity check, and its honest limit. The BootROM
+         * VER payload is the generic string "SPRD3" on every Unisoc
+         * chip family checked in public logs (ums9620/T820, ums9230,
+         * ums9117, sc9863a): it proves a Unisoc BootROM answered, not
+         * which chip it is, and the USB id 1782:4d00 is likewise
+         * shared. No pre-stub chip identifier is known to exist (a
+         * CHIP ID only appears once custom FDL1 code runs, which is
+         * after the stub). So: anything but exactly "SPRD3" aborts
+         * here, before the stub — "SPRD4:AutoD" is the uboot
+         * autodloader, not the BootROM, and an empty/other reply is
+         * not a device this sequence may touch. A matching "SPRD3"
+         * still cannot distinguish a T820 from an incompatible Unisoc
+         * device plugged in by mistake; that residual risk is carried
+         * by the confirmed selection (--confirm-device, the app's
+         * model checkbox), stated in the log line below rather than
+         * silently proceeded past. */
+        sanitize(ver);
+        snprintf(line, sizeof(line),
+                 "stage: identity bootrom_ver=\"%s\" selected=%s", ver,
+                 plan->device);
+        slog(&s, line);
+        if (strcmp(ver, "SPRD3")) {
+            snprintf(line, sizeof(line),
+                     "error: identity: connected device answered \"%s\", "
+                     "not the Unisoc BootROM version \"SPRD3\"; refusing "
+                     "to send the unlock stub to unidentified hardware; "
+                     "nothing was erased",
+                     ver[0] ? ver : "(empty)");
+            slog(&s, line);
+            t->close(t->ctx);
+            return UNLOCK_ERR_IDENTITY;
+        }
+        snprintf(line, sizeof(line),
+                 "stage: identity-warning: download mode cannot tell a "
+                 "T820 from other Unisoc chips; proceeding only because "
+                 "%s was explicitly confirmed as the connected device",
+                 plan->device);
+        slog(&s, line);
     }
 
     /* Exec stub: load at the exec address and run it. The stub rewrites
@@ -398,10 +477,16 @@ enum unlock_stage unlock_run(struct transport *t,
     }
     s.crc16 = 0;
     s.rx_len = 0;
-    if (handshake(&s, 10)) {
-        slog(&s, "error: fdl1: FDL1 did not answer with its version");
-        t->close(t->ctx);
-        return UNLOCK_ERR_FDL1;
+    {
+        char ver[128] = "";
+        if (handshake(&s, 10, ver, sizeof(ver))) {
+            slog(&s, "error: fdl1: FDL1 did not answer with its version");
+            t->close(t->ctx);
+            return UNLOCK_ERR_FDL1;
+        }
+        sanitize(ver);
+        snprintf(line, sizeof(line), "stage: fdl1-ver \"%s\"", ver);
+        slog(&s, line);
     }
 
     slog(&s, "stage: payload");

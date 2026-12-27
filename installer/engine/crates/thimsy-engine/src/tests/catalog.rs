@@ -139,7 +139,7 @@ fn unlock_routes_are_validated() {
     let dev = |guides: &str, extra: &str| {
         format!(
             "{}{extra}",
-            DEV.replace(
+            DEV.replace("id: d", "id: anbernic-rg-cube").replace(
                 "guides: { unlock: { route: none } }",
                 &format!("guides: {{ unlock: {guides} }}")
             )
@@ -161,7 +161,7 @@ fn unlock_routes_are_validated() {
         "",
     );
     let spd = "flash: { method: spd, writes_full: [super] }\n";
-    let comp = "component: { file: spd_dump, args: ['--wait', '{wait_seconds}', 'exec'], requires: [Channel9.dll, fdl1-boot.bin] }";
+    let comp = "component: { file: thimsy-unlock-t820, args: ['--device', '{device}', '--confirm-device', '{device}', '--wait', '{wait_seconds}', 'exec'], requires: [fdl1-boot.bin] }";
     ok(
         &format!(
             "{{ route: automated, method: spd-t820, hosts: [windows], wait_seconds: 300, {comp} }}"
@@ -228,15 +228,14 @@ fn unlock_routes_are_validated() {
     let h = "a".repeat(64);
     let pinned = |files: &str| {
         format!(
-            "{{ route: automated, method: spd-t820, hosts: [windows], component: {{ file: spd_dump, args: ['exec_addr', '0x65012f48', 'fdl', 'fdl1-boot.bin', '0x65000800', 'exec'], requires: [Channel9.dll, fdl1-boot.bin], files: [{files}] }} }}"
+            "{{ route: automated, method: spd-t820, hosts: [windows], component: {{ file: thimsy-unlock-t820, args: ['--device', '{{device}}', '--confirm-device', '{{device}}', 'exec_addr', '0x65012f48', 'fdl', 'fdl1-boot.bin', '0x65000800', 'exec'], requires: [fdl1-boot.bin], files: [{files}] }} }}"
         )
     };
     let pin = |name: &str| format!("{{ name: {name}, sha256: {h} }}");
     ok(
         &pinned(
             &[
-                pin("spd_dump.exe"),
-                pin("Channel9.dll"),
+                pin("thimsy-unlock-t820.exe"),
                 pin("fdl1-boot.bin"),
                 pin("custom_exec_no_verify_65012f48.bin"),
             ]
@@ -245,15 +244,14 @@ fn unlock_routes_are_validated() {
         spd,
     );
     bad(
-        &pinned(&[pin("spd_dump.exe"), pin("Channel9.dll")].join(", ")),
+        &pinned(&[pin("thimsy-unlock-t820.exe")].join(", ")),
         spd,
         "doesn't pin",
     );
     bad(
         &pinned(
             &[
-                pin("spd_dump.exe"),
-                pin("Channel9.dll"),
+                pin("thimsy-unlock-t820.exe"),
                 pin("fdl1-boot.bin"),
                 pin("fdl1-boot.bin"),
                 pin("custom_exec_no_verify_65012f48.bin"),
@@ -277,24 +275,53 @@ fn unlock_routes_are_validated() {
     // validated like the rest: args required, requires plain, once each,
     // and not the executable itself (case-insensitively, for Windows).
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820 } }",
         spd,
         "needs args",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: [exec], requires: [../sml_a.bin] } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820, args: [exec], requires: [../sml_a.bin] } }",
         spd,
         "must be a plain name, listed once",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: [exec], requires: [sml_a.bin, SML_A.BIN] } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820, args: [exec], requires: [sml_a.bin, SML_A.BIN] } }",
         spd,
         "must be a plain name, listed once",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: [exec], requires: [SPD_DUMP] } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820, args: [exec], requires: [THIMSY-UNLOCK-T820] } }",
         spd,
         "must be a plain name, listed once",
+    );
+    // Mistaken-selection guards: spd-t820 on a non-T820 device, a
+    // different component executable, or args that don't pass the
+    // selected+confirmed model all refuse the catalog.
+    {
+        let guides = format!("{{ route: automated, method: spd-t820, hosts: [windows], {comp} }}");
+        let text = DEV.replace(
+            "guides: { unlock: { route: none } }",
+            &format!("guides: {{ unlock: {guides} }}"),
+        );
+        let err = Catalog::from_files(files(&[("devices/d.yaml", &text)]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("only for the six T820 devices"), "{err}");
+    }
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: ['--device', '{device}', '--confirm-device', '{device}', 'exec'] } }",
+        spd,
+        "must be thimsy-unlock-t820",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820, args: ['--device', '{device}', 'exec'] } }",
+        spd,
+        "--confirm-device",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820, args: ['--device', 'anbernic-rg556', '--confirm-device', 'anbernic-rg556', 'exec'] } }",
+        spd,
+        "--confirm-device",
     );
     // All six T820 devices share the native tool and payload set;
     // none is validated yet.
@@ -335,6 +362,24 @@ fn unlock_routes_are_validated() {
             "thimsy-unlock-t820",
             "{dev}"
         );
+        let args = &u.component.as_ref().unwrap().args;
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--confirm-device" && w[1] == "{device}"),
+            "{dev} args confirm the selected model: {args:?}"
+        );
+    }
+    // And no other catalog device can reach the T820 tool.
+    for d in &c.devices {
+        if !crate::catalog::T820_UNLOCK_DEVICE_IDS.contains(&d.id.as_str()) {
+            assert_ne!(
+                d.guides.unlock.method.as_deref(),
+                Some("spd-t820"),
+                "{} must not use the T820 unlock",
+                d.id
+            );
+            assert!(d.guides.unlock.component.is_none(), "{}", d.id);
+        }
     }
 }
 

@@ -240,6 +240,22 @@ pub struct Step {
     pub link: Option<String>,
 }
 
+/// The only devices the `spd-t820` unlock may ever run for: the six
+/// Anbernic Unisoc T820 (ums9620) models sharing the native tool's one
+/// sequence. Catalog validation refuses `spd-t820` on any other
+/// device, and the unlock path re-checks this list before launching
+/// anything, so a catalog edit alone can't aim the T820 tool at an
+/// incompatible device selected by mistake. The tool itself carries
+/// the same list and refuses other `--device` ids.
+pub const T820_UNLOCK_DEVICE_IDS: [&str; 6] = [
+    "anbernic-rg-cube",
+    "anbernic-rg-slide",
+    "anbernic-rg406h",
+    "anbernic-rg406v",
+    "anbernic-rg476h",
+    "anbernic-rg556",
+];
+
 /// One file of the unlock component, pinned by sha256.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -599,6 +615,13 @@ impl Catalog {
                             d.id
                         );
                     }
+                    if method == "spd-t820" && !T820_UNLOCK_DEVICE_IDS.contains(&d.id.as_str()) {
+                        bail!(
+                            "device {}: an spd-t820 unlock is only for the six T820 devices ({}); this device isn't one",
+                            d.id,
+                            T820_UNLOCK_DEVICE_IDS.join(", ")
+                        );
+                    }
                     if method == "fastboot" && flash_method == Some("spd") {
                         bail!(
                             "device {}: a fastboot unlock can't be used on a device that flashes with spd",
@@ -745,6 +768,30 @@ impl Catalog {
                                 d.id
                             );
                         }
+                    }
+                    // The component is Thimsy's native tool, invoked
+                    // for the selected device and confirmed by name:
+                    // --device {device} --confirm-device {device}. A
+                    // catalog that names another executable, omits the
+                    // selection, or hardcodes a different model is
+                    // refused, so the tool can only ever be aimed at
+                    // the device the user selected.
+                    if c.file != "thimsy-unlock-t820" {
+                        bail!(
+                            "device {}: the spd-t820 unlock component must be thimsy-unlock-t820, not {:?}",
+                            d.id, c.file
+                        );
+                    }
+                    let has_pair = |flag: &str| {
+                        c.args
+                            .windows(2)
+                            .any(|w| w[0] == flag && w[1] == "{device}")
+                    };
+                    if !has_pair("--device") || !has_pair("--confirm-device") {
+                        bail!(
+                            "device {}: the unlock component args must pass --device {{device}} and --confirm-device {{device}} (the selected, confirmed model)",
+                            d.id
+                        );
                     }
                 }
                 (Some(m), None) if m == "spd-t820" => {

@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "בדוק את המסך",
   "unlockVerifyBody": "כלי פתיחת הנעילה סיים, אבל המתקין לא יכול היה לראות את אות הפתיחה בעצמו. המכשיר יופעל מחדש — אם הוא מציג את מסך הטעינה, הפעל אותו; כשהוא מבקש למחוק, השתמש בלחצני עוצמת הקול כדי לבחור מחיקה וב־Power כדי לאשר. המשך רק אם המסך מציג לאחר מכן INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "המחיקה לא אושרה",

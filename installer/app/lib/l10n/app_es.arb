@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "Revisa la pantalla",
   "unlockVerifyBody": "La herramienta de desbloqueo terminó, pero el instalador no pudo ver la señal de desbloqueo por sí mismo. El dispositivo se reiniciará — si muestra la pantalla de carga, enciéndelo; cuando pida borrar, usa los botones de volumen para elegir el borrado y Power para confirmar. Continúa solo si la pantalla muestra entonces INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Borrado no confirmado",

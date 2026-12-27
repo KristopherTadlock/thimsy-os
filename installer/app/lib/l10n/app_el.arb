@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "Έλεγξε την οθόνη",
   "unlockVerifyBody": "Το εργαλείο ξεκλειδώματος τελείωσε, αλλά το πρόγραμμα εγκατάστασης δεν μπόρεσε να δει μόνο του το σήμα ξεκλειδώματος. Η συσκευή θα επανεκκινήσει — αν δείχνει την οθόνη φόρτισης, άνοιξέ την· όταν ζητήσει διαγραφή, χρησιμοποίησε τα κουμπιά έντασης για να επιλέξεις διαγραφή και το Power για επιβεβαίωση. Συνέχισε μόνο αν η οθόνη δείξει στη συνέχεια INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Η διαγραφή δεν επιβεβαιώθηκε",

@@ -35,14 +35,17 @@ static int contains_ci(const char *hay, const char *needle) {
     return 0;
 }
 
-/* One scan: find a sprdvcom COM port for 1782:4d00. Returns 1 and
- * fills port_name, 0 not present, -1 present only on another driver. */
+/* One scan: find the sprdvcom COM port for 1782:4d00. Returns 1 and
+ * fills port_name, 0 not present, -1 present only on another driver,
+ * 2 more than one download-mode device (they share the USB id and
+ * can't be told apart, so unlocking must refuse rather than open the
+ * first). */
 static int scan_once(char *port_name, size_t port_len) {
     HDEVINFO set = SetupDiGetClassDevsA(&GUID_DEVCLASS_PORTS, NULL, NULL,
                                         DIGCF_PRESENT);
     SP_DEVINFO_DATA info;
     DWORD idx;
-    int other_driver = 0;
+    int other_driver = 0, matches = 0;
     if (set == INVALID_HANDLE_VALUE)
         return 0;
     info.cbSize = sizeof(info);
@@ -63,21 +66,23 @@ static int scan_once(char *port_name, size_t port_len) {
             other_driver = 1;
             continue;
         }
-        key = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL, 0,
-                                   DIREG_DEV, KEY_READ);
-        if (key != INVALID_HANDLE_VALUE) {
-            DWORD len = (DWORD)port_len;
-            if (RegQueryValueExA(key, "PortName", NULL, NULL,
-                                 (LPBYTE)port_name, &len) == ERROR_SUCCESS &&
-                port_name[0]) {
+        matches++;
+        if (matches == 1) {
+            key = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL, 0,
+                                       DIREG_DEV, KEY_READ);
+            if (key != INVALID_HANDLE_VALUE) {
+                DWORD len = (DWORD)port_len;
+                RegQueryValueExA(key, "PortName", NULL, NULL,
+                                 (LPBYTE)port_name, &len);
                 RegCloseKey(key);
-                SetupDiDestroyDeviceInfoList(set);
-                return 1;
             }
-            RegCloseKey(key);
         }
     }
     SetupDiDestroyDeviceInfoList(set);
+    if (matches > 1)
+        return 2;
+    if (matches == 1 && port_name[0])
+        return 1;
     return other_driver ? -1 : 0;
 }
 
@@ -89,6 +94,13 @@ static int win_wait_open(void *vctx, int wait_seconds, char *describe,
     for (;;) {
         char port[64] = "", path[80];
         int scan = scan_once(port, sizeof(port));
+        if (scan == 2) {
+            if (log)
+                log(log_ctx,
+                    "error: capture: more than one download-mode device; "
+                    "unplug the others");
+            return -1;
+        }
         if (scan == 1) {
             DCB dcb;
             COMMTIMEOUTS timeouts;

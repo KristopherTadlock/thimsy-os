@@ -357,13 +357,25 @@ void main() {
     // Run stays disabled until the erase consent.
     expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNull);
     await tap(tester, key('unlock-consent-erase'));
+    // Erase consent alone isn't enough: the selected model must be
+    // confirmed as the device being plugged in (download mode can't
+    // tell Unisoc models apart).
+    expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNull);
+    expect(
+      find.textContaining("can't tell Unisoc models apart"),
+      findsOneWidget,
+    );
+    await tap(tester, key('unlock-consent-model'));
     expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNotNull);
     await tap(tester, key('run-unlock'));
     expect(engine.calls, contains('unlock anbernic-rg-cube'));
     // The real tool prints no lock-flag signal: the reboot/wipe/check
     // steps show, and proceeding waits for the user's confirmation.
     expect(find.textContaining('charging screen'), findsOneWidget);
-    expect(find.textContaining('volume buttons to choose wipe'), findsOneWidget);
+    expect(
+      find.textContaining('volume buttons to choose wipe'),
+      findsOneWidget,
+    );
     expect(s.canProceed(WizardStep.unlock), isFalse);
     await tap(tester, key('unlock-confirm'));
     expect(s.canProceed(WizardStep.unlock), isTrue);
@@ -385,6 +397,7 @@ void main() {
     await next(tester);
     expect(find.text('USB driver conflict'), findsOneWidget);
     await tap(tester, key('unlock-consent-erase'));
+    await tap(tester, key('unlock-consent-model'));
     // Erase consent alone isn't enough while the conflict stands.
     expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNull);
     await tap(tester, key('unlock-consent-driver-fix'));

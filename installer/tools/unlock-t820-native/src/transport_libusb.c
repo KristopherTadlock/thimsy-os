@@ -112,7 +112,33 @@ static int usb_wait_open(void *vctx, int wait_seconds, char *describe,
              * before the handshake (as flashing sends it). */
             libusb_control_transfer(c->dev, 0x21, 34, 0x601, 0, NULL, 0,
                                     1000);
-            snprintf(describe, describe_len, "connected through libusb");
+            /* Readable identifiers for the log (evidence, not a gate:
+             * no model-distinguishing descriptor is known, and the
+             * serial is left out because run logs are shared). */
+            {
+                struct libusb_device_descriptor desc;
+                char mfr[64] = "", prod[64] = "";
+                if (!libusb_get_device_descriptor(
+                        libusb_get_device(c->dev), &desc)) {
+                    if (desc.iManufacturer)
+                        libusb_get_string_descriptor_ascii(
+                            c->dev, desc.iManufacturer,
+                            (unsigned char *)mfr, sizeof(mfr));
+                    if (desc.iProduct)
+                        libusb_get_string_descriptor_ascii(
+                            c->dev, desc.iProduct,
+                            (unsigned char *)prod, sizeof(prod));
+                    snprintf(describe, describe_len,
+                             "connected through libusb (usb %04x:%04x "
+                             "bcdDevice %04x manufacturer \"%s\" "
+                             "product \"%s\")",
+                             desc.idVendor, desc.idProduct, desc.bcdDevice,
+                             mfr, prod);
+                } else {
+                    snprintf(describe, describe_len,
+                             "connected through libusb");
+                }
+            }
             return 0;
         }
         if (waited >= wait_seconds)

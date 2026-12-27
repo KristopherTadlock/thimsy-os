@@ -41,6 +41,9 @@ int main(int argc, char **argv) {
             plan.wait_seconds = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--device") && i + 1 < argc) {
             snprintf(plan.device, sizeof(plan.device), "%s", argv[++i]);
+        } else if (!strcmp(argv[i], "--confirm-device") && i + 1 < argc) {
+            snprintf(plan.confirm_device, sizeof(plan.confirm_device),
+                     "%s", argv[++i]);
         } else if (!strcmp(argv[i], "exec_addr") && i + 1 < argc) {
             if (parse_u32(argv[++i], &plan.exec_addr))
                 goto usage;
@@ -63,6 +66,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "error: usage: %s\n", err);
         return UNLOCK_ERR_USAGE;
     }
+    printf("warning: this unlocks a Unisoc T820 device only, and "
+           "download mode cannot tell Unisoc models apart. Proceed "
+           "only if the device you plug in is the selected %s; "
+           "unlocking a different Unisoc device by mistake could "
+           "damage it.\n",
+           plan.device);
     printf("stage: plan device=%s wait=%d exec_addr=0x%08x\n", plan.device,
            plan.wait_seconds, plan.exec_addr);
     for (i = 0; i < plan.nfdl; i++)
@@ -95,6 +104,7 @@ int main(int argc, char **argv) {
 usage:
     fprintf(stderr,
             "usage: thimsy-unlock-t820 [--dry-run] --device <catalog-id> "
-            "--wait N exec_addr 0x65012f48 fdl <file> <addr> ... exec\n");
+            "--confirm-device <same catalog-id> --wait N "
+            "exec_addr 0x65012f48 fdl <file> <addr> ... exec\n");
     return UNLOCK_ERR_USAGE;
 }

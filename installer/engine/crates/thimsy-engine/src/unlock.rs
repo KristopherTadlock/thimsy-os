@@ -26,7 +26,7 @@
 //!   (after the reboot and wipe prompt) before installing. Exit code
 //!   alone is never taken as success.
 
-use crate::catalog::{Catalog, Device, UnlockComponent};
+use crate::catalog::{Catalog, Device, UnlockComponent, T820_UNLOCK_DEVICE_IDS};
 use crate::detect;
 use crate::drivers;
 use crate::error::{Code, EngineError};
@@ -373,16 +373,20 @@ fn check_seen(d: &Device, identity: &str, seen: &[detect::Seen]) -> Result<()> {
         .hint("Disconnect every other device in download mode, then try again.")
         .into());
     }
-    if let Some(serial) = seen.first().and_then(|s| s.serial.as_deref()) {
-        if identity != serial && identity != d.name && identity != d.id {
-            return Err(EngineError::new(
-                Code::WrongDevice,
-                // No serials in the message: run logs are shared.
-                "the connected device's serial isn't the one the unlock was confirmed for; nothing was erased".to_string(),
-            )
-            .hint("Connect the device the unlock was confirmed for, then try again.")
-            .into());
-        }
+    // The consent must name this device: its name/id as shown to the
+    // user, or the serial of the one connected download-mode device.
+    // Any other identity (a stale confirmation for another unit, a
+    // mistyped CLI value) refuses even before plug-in, because once
+    // the tool is waiting it acts on whatever appears.
+    let serial = seen.first().and_then(|s| s.serial.as_deref());
+    if identity != d.name && identity != d.id && Some(identity) != serial {
+        return Err(EngineError::new(
+            Code::WrongDevice,
+            // No serials in the message: run logs are shared.
+            "the unlock was confirmed for a different device than the one selected; nothing was erased".to_string(),
+        )
+        .hint("Confirm the unlock for the selected device, then try again.")
+        .into());
     }
     Ok(())
 }
@@ -395,6 +399,22 @@ fn spd_unlock(
 ) -> Result<UnlockResult> {
     let u = &d.guides.unlock;
     rep.stage("unlock_check", "Checking the unlock");
+    // Mistaken-selection guard, independent of the catalog: the T820
+    // tool runs only for the six T820 devices, whatever the catalog
+    // says. Catalog validation already refuses spd-t820 elsewhere;
+    // this is the second lock on the same door.
+    if !T820_UNLOCK_DEVICE_IDS.contains(&d.id.as_str()) {
+        return Err(EngineError::new(
+            Code::WrongDevice,
+            format!(
+                "the {} isn't one of the six Unisoc T820 devices the automated unlock supports ({}); nothing was run",
+                d.name,
+                T820_UNLOCK_DEVICE_IDS.join(", ")
+            ),
+        )
+        .hint("Select the device you actually have, then start again. Unlocking a different Unisoc device with the T820 tool could damage it.")
+        .into());
+    }
     if !u.automated_on(opts.host) {
         return Err(guided(format!(
             "{}'s automated unlock runs on {} only; on {} it is unlocked with upstream's own steps",
@@ -571,17 +591,17 @@ fn spd_unlock(
         "unlock_prearm",
         "Turn it off, then plug it in when ready",
         &crate::i18n::tr(
-            "Unlocking erases the {device} and it will show an unlocked warning at every start-up. Back up anything you want to keep first, and charge it to at least 50%. Turn the {device} completely off and unplug it. The installer is already waiting: hold the Home/Back button and, still holding it, connect the USB cable to this computer. You can let go once the unlock is running, and don't unplug it until it finishes.",
+            "Unlocking erases the {device} and it will show an unlocked warning at every start-up. Back up anything you want to keep first, and charge it to at least 50%. Only plug in the {device} you selected: download mode can't tell Unisoc models apart, and unlocking a different device by mistake could damage it. Turn the {device} completely off and unplug it. The installer is already waiting: hold the Home/Back button and, still holding it, connect the USB cable to this computer. You can let go once the unlock is running, and don't unplug it until it finishes.",
         )
         .replace("{device}", &d.name),
         None,
     );
     rep.stage("unlock", "Unlocking");
 
-    // The real tool asks nothing: once it connects it runs the whole
-    // sequence, so `started` (connection or payload evidence in its
-    // output) is the staging line for failure wording, and every
-    // refusal that can happen before launch already has.
+    // The tool asks nothing once connected, but its pre-stub identity
+    // gate can still refuse, so `started` (stub stage or payload
+    // evidence in its output, not mere connection) is the staging
+    // line for failure wording.
     let started = Cell::new(false);
     let lock_flag = Cell::new(false);
     let already = Cell::new(false);
@@ -596,12 +616,21 @@ fn spd_unlock(
             already.set(true);
         }
         if l.starts_with("connected through Unisoc's driver") {
-            started.set(true);
+            // Connected is not started: the tool's identity check runs
+            // next and can still refuse before the stub, so failure
+            // wording stays "nothing was erased" until the stub stage.
             rep.info("Connected through Unisoc's USB driver, the same driver as flashing");
             return Ok(());
         }
         if l.starts_with("connected through libusb") && opts.host != Host::Windows {
             // Linux/macOS: libusb bulk is the native tool's transport.
+            return Ok(());
+        }
+        if l.starts_with("stage: identity") {
+            rep.info(l.to_string());
+            return Ok(());
+        }
+        if l == "stage: stub" {
             started.set(true);
             return Ok(());
         }
@@ -821,7 +850,7 @@ mod tests {
         assert!(r.verified);
         assert_eq!(
             r.commands,
-            ["thimsy-unlock-t820.exe --device anbernic-rg-cube --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]
+            ["thimsy-unlock-t820.exe --device anbernic-rg-cube --confirm-device anbernic-rg-cube --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]
         );
         set_driver(None);
         set_devices(None);
@@ -902,7 +931,7 @@ mod tests {
         let r = unlock(&cat, &o, &rep()).unwrap();
         assert_eq!(r.outcome, "dry_run");
         assert!(r.commands[0].starts_with(
-            "thimsy-unlock-t820.exe --device anbernic-rg-cube --wait 300 exec_addr 0x65012f48"
+            "thimsy-unlock-t820.exe --device anbernic-rg-cube --confirm-device anbernic-rg-cube --wait 300 exec_addr 0x65012f48"
         ));
         assert!(r.commands[0].ends_with("fdl sml_a.bin 0xbcfffe00 exec"));
         set_driver(None);
@@ -988,6 +1017,77 @@ mod tests {
         let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
         assert_eq!(crate::error::code_of(&e).0, Code::UnlockDriverConflict);
         assert!(e.to_string().contains("may already be erased"), "{e}");
+        set_driver(None);
+        set_devices(None);
+    }
+
+    #[test]
+    fn spd_unlock_identity_abort_says_nothing_erased() {
+        // The tool connected, then its pre-stub identity check refused
+        // (exit 10): connected is not started, so the wording must not
+        // claim the device may be erased.
+        let cat = Catalog::bundled().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(dir.path(), "exit 10");
+        std::fs::write(
+            dir.path().join("component/thimsy-unlock-t820.exe"),
+            "#!/bin/sh\necho \"connected through Unisoc's driver (COM5)\"\necho 'stage: identity bootrom_ver=\"SPRD4:AutoD\" selected=anbernic-rg-cube'\necho 'error: identity: refusing' >&2\nexit 10\n",
+        )
+        .unwrap();
+        set_driver(Some(drivers::SpdDriver::Sprdvcom));
+        set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
+        let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::UnlockFailed);
+        assert!(e.to_string().contains("nothing was erased"), "{e}");
+        assert!(!e.to_string().contains("may already be erased"), "{e}");
+        set_driver(None);
+        set_devices(None);
+    }
+
+    #[test]
+    fn non_t820_devices_cannot_reach_the_t820_tool() {
+        // Every catalog device outside the six: unlock() is guided,
+        // not-needed, or fastboot — never spd-t820 — even with full
+        // consent and a component folder offered.
+        let cat = Catalog::bundled().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(dir.path(), "echo should-not-run");
+        set_driver(Some(drivers::SpdDriver::Sprdvcom));
+        set_devices(Some(vec![]));
+        for d in &cat.devices {
+            if T820_UNLOCK_DEVICE_IDS.contains(&d.id.as_str()) {
+                continue;
+            }
+            assert_ne!(
+                d.guides.unlock.method.as_deref(),
+                Some("spd-t820"),
+                "{}",
+                d.id
+            );
+            if d.guides.unlock.method.as_deref() == Some("fastboot") {
+                continue; // would run fastboot; method assertion above is the guard
+            }
+            let mut o = opts(dir.path());
+            o.device = d.id.clone();
+            o.identity = Some(d.name.clone());
+            match unlock(&cat, &o, &rep()) {
+                Ok(r) => {
+                    assert_eq!(r.outcome, "not_needed", "{}", d.id);
+                    assert!(r.commands.is_empty(), "{}", d.id);
+                }
+                Err(e) => assert_eq!(
+                    crate::error::code_of(&e).0,
+                    Code::UnlockGuided,
+                    "{}: {e}",
+                    d.id
+                ),
+            }
+        }
+        // Consent naming a different device refuses before the tool.
+        let mut o = opts(dir.path());
+        o.identity = Some("Anbernic RG556".into());
+        let e = unlock(&cat, &o, &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::WrongDevice);
         set_driver(None);
         set_devices(None);
     }

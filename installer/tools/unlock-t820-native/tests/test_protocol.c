@@ -6,7 +6,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 static int failures;
 #define CHECK(cond, msg)                                                       \
@@ -27,6 +32,8 @@ struct mock {
     int execs;
     int fail_stub;     /* reply 0x84 to the stub load */
     int fail_capture;  /* never appear */
+    const char *bootrom_ver; /* VER payload; NULL means "SPRD3" */
+    int start_datas;   /* START_DATA frames seen (stub/payload loads) */
     int final_reply;   /* reply code for the final exec */
     char log[8192];
 };
@@ -35,6 +42,20 @@ static void mock_reply(struct mock *m, uint16_t code) {
     uint8_t packet[4] = {(uint8_t)(code >> 8), (uint8_t)code, 0, 0};
     size_t n = unlock_frame_encode(packet, 4, m->crc16, m->rx + m->rx_len,
                                    sizeof(m->rx) - m->rx_len);
+    m->rx_len += n;
+}
+
+static void mock_reply_ver(struct mock *m, const char *ver) {
+    uint8_t packet[160];
+    size_t vlen = strlen(ver) + 1; /* NUL-terminated, as on the wire */
+    size_t n;
+    packet[0] = 0;
+    packet[1] = 0x81;
+    packet[2] = (uint8_t)(vlen >> 8);
+    packet[3] = (uint8_t)vlen;
+    memcpy(packet + 4, ver, vlen);
+    n = unlock_frame_encode(packet, 4 + vlen, m->crc16, m->rx + m->rx_len,
+                            sizeof(m->rx) - m->rx_len);
     m->rx_len += n;
 }
 
@@ -55,7 +76,10 @@ static int mock_write(void *vctx, const uint8_t *buf, size_t len,
     struct mock *m = vctx;
     (void)timeout_ms;
     if (len == 1 && buf[0] == 0x7e) { /* sync -> VER */
-        mock_reply(m, 0x81);
+        if (m->crc16) /* BootROM stage */
+            mock_reply_ver(m, m->bootrom_ver ? m->bootrom_ver : "SPRD3");
+        else /* FDL1 stage */
+            mock_reply_ver(m, "Spreadtrum Boot Block version 1.1");
         return 0;
     }
     /* Decode one frame. */
@@ -73,6 +97,8 @@ static int mock_write(void *vctx, const uint8_t *buf, size_t len,
         if (o < 6)
             return -1;
         cmd = (uint16_t)((pkt[0] << 8) | pkt[1]);
+        if (cmd == 0x01)
+            m->start_datas++;
         if (cmd == 0x01 && o >= 12) /* START_DATA addr */
             m->last_start_addr = ((uint32_t)pkt[4] << 24) |
                                  ((uint32_t)pkt[5] << 16) |
@@ -140,6 +166,8 @@ static struct unlock_plan good_plan(const char *device) {
     int i;
     memset(&plan, 0, sizeof(plan));
     snprintf(plan.device, sizeof(plan.device), "%s", device);
+    snprintf(plan.confirm_device, sizeof(plan.confirm_device), "%s",
+             device);
     plan.wait_seconds = 300;
     plan.exec_addr = T820_EXEC_ADDR;
     plan.nfdl = T820_FDL_COUNT;
@@ -160,6 +188,7 @@ static enum unlock_stage run_mock(struct mock *m, const char *device) {
     m->rx_len = 0;
     m->crc16 = 1;
     m->execs = 0;
+    m->start_datas = 0;
     m->last_start_addr = 0;
     return unlock_run(&t, &plan, collect_log, m);
 }
@@ -169,7 +198,11 @@ int main(void) {
         "anbernic-rg-cube", "anbernic-rg-slide", "anbernic-rg406h",
         "anbernic-rg406v",  "anbernic-rg476h",   "anbernic-rg556",
     };
+#ifdef _WIN32
+    char dir[MAX_PATH];
+#else
     char dir[] = "/tmp/unlock-t820-test-XXXXXX";
+#endif
     struct mock m;
     size_t i;
     char err[256];
@@ -182,10 +215,19 @@ int main(void) {
               0xff7f,
           "fdl checksum vector");
 
+#ifdef _WIN32
+    if (!GetTempPathA(sizeof(dir), dir) ||
+        !GetTempFileNameA(dir, "ult", 0, dir) || !DeleteFileA(dir) ||
+        !CreateDirectoryA(dir, NULL) || _chdir(dir)) {
+        printf("FAIL: temp dir\n");
+        return 1;
+    }
+#else
     if (!mkdtemp(dir) || chdir(dir)) {
         printf("FAIL: temp dir\n");
         return 1;
     }
+#endif
     make_payloads();
 
     /* Full sequence per device. */
@@ -219,6 +261,36 @@ int main(void) {
     m.final_reply = 0x84;
     CHECK(run_mock(&m, devices[0]) == UNLOCK_ERR_EXEC, "exec stage");
 
+    /* Identity gate: a BootROM VER that isn't exactly "SPRD3" aborts
+     * before the stub — no START_DATA (stub/payload load) and no exec
+     * may be sent to unidentified hardware. "SPRD4:AutoD" is the
+     * uboot autodloader, not the BootROM. */
+    {
+        static const char *bad_vers[] = {"SPRD4:AutoD", "", "SPRD2",
+                                         "SPRD3x", "Spreadtrum"};
+        size_t v;
+        for (v = 0; v < sizeof(bad_vers) / sizeof(bad_vers[0]); v++) {
+            memset(&m, 0, sizeof(m));
+            m.final_reply = 0x80;
+            m.bootrom_ver = bad_vers[v];
+            CHECK(run_mock(&m, devices[0]) == UNLOCK_ERR_IDENTITY,
+                  "identity stage on VER mismatch");
+            CHECK(m.start_datas == 0, "no stub sent on identity mismatch");
+            CHECK(m.execs == 0, "no exec sent on identity mismatch");
+            CHECK(strstr(m.log, "error: identity:") != NULL,
+                  "identity error logged");
+        }
+    }
+    /* The honest limit is logged on the good path too: SPRD3 cannot
+     * distinguish a T820 from other Unisoc chips. */
+    memset(&m, 0, sizeof(m));
+    m.final_reply = 0x80;
+    CHECK(run_mock(&m, devices[0]) == UNLOCK_OK, "SPRD3 proceeds");
+    CHECK(strstr(m.log, "identity-warning") != NULL,
+          "identity limit logged");
+    CHECK(strstr(m.log, "bootrom_ver=\"SPRD3\"") != NULL,
+          "bootrom ver logged");
+
     /* Plan validation refusals (identity + T820 parameters). */
     plan = good_plan("anbernic-rg405m"); /* T618, not supported */
     CHECK(unlock_plan_validate(&plan, err, sizeof(err)) != 0,
@@ -231,6 +303,15 @@ int main(void) {
     plan.fdl[2].addr = 0x1000;
     CHECK(unlock_plan_validate(&plan, err, sizeof(err)) != 0,
           "wrong load address refused");
+    plan = good_plan(devices[0]);
+    plan.confirm_device[0] = '\0';
+    CHECK(unlock_plan_validate(&plan, err, sizeof(err)) != 0,
+          "missing --confirm-device refused");
+    plan = good_plan(devices[0]);
+    snprintf(plan.confirm_device, sizeof(plan.confirm_device), "%s",
+             "anbernic-rg556");
+    CHECK(unlock_plan_validate(&plan, err, sizeof(err)) != 0,
+          "mismatched --confirm-device refused");
     plan = good_plan(devices[0]);
     plan.exec = 0;
     CHECK(unlock_plan_validate(&plan, err, sizeof(err)) != 0,

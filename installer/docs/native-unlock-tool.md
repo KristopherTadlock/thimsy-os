@@ -33,14 +33,62 @@ guides, already per device) and the firmware installed afterwards
 (not this tool). Payload provenance is therefore single-source (the
 published package) for all six, still pending extraction/pinning.
 
-Identity: in download mode all six enumerate identically
-(`1782:4d00`, no model-distinguishing descriptor known), so neither
-tool nor engine can detect that the plugged device is a different
-model than selected. The tool takes `--device <catalog-id>`, refuses
-ids outside the six, and logs the selected device; identity-bound
-consent in the engine names the selected device, and exactly-one-
-device checks remain. Model mismatch is a user-selection risk the
-consent copy carries, stated here rather than papered over.
+Identity and mistaken selection (owner requirement 2026-12-26: the
+tool is used only when one of the six is selected, and an incompatible
+device selected/plugged in by mistake must not be unlock-attempted).
+What the hardware can and cannot prove before the exec stub, from
+public BSL documentation and public device logs:
+
+- USB: every Unisoc chip family checked enumerates in download mode
+  as `1782:4d00`; no model/chip-distinguishing descriptor is known
+  (the tool logs manufacturer/product/bcdDevice on libusb hosts as
+  evidence, not as a gate).
+- BootROM handshake: the `VER` reply payload is the generic string
+  `"SPRD3"` — logged identically for ums9620 (T820), ums9230
+  (T606/T615), ums9117 and sc9863a-family devices. It proves a Unisoc
+  BootROM answered; it does **not** identify the chip. `"SPRD4:AutoD"`
+  is the uboot autodloader, not the BootROM. A chip ID only appears
+  once custom FDL1 code runs, which is after the stub — too late to
+  gate it. **There is no known pre-stub hardware check that
+  distinguishes a T820 from an incompatible Unisoc device.** Anyone
+  claiming otherwise needs a device-proven identifier first.
+
+So the defense is layered, strongest first:
+
+1. Selection: `spd-t820` exists only on the six catalog devices;
+   catalog validation refuses it on any other device, refuses a
+   component other than `thimsy-unlock-t820`, and requires the args
+   to pass `--device {device} --confirm-device {device}` (the
+   selected model, never hardcoded). The engine re-checks the
+   six-device allowlist before launching, whatever the catalog says,
+   and the consent identity must name the selected device (name/id,
+   or the connected unit's serial).
+2. App: besides erase consent, a separate checkbox naming the
+   selected model — "the device I will plug in is my {device}
+   (Unisoc T820); download mode can't tell Unisoc models apart" —
+   gates the run button (English in all locales, translation
+   pending, as with the unvalidated label). The engine's pre-arm
+   prompt repeats the warning naming the model.
+3. Tool CLI: `--device` outside the six refuses; `--confirm-device`
+   must repeat the selected id exactly or it refuses before device
+   I/O; a warning naming the model prints before capture.
+4. Capture: exactly one `1782:4d00` device (libusb and Windows
+   serial both refuse on more than one).
+5. Pre-stub identity gate: the BootROM `VER` payload must be exactly
+   `"SPRD3"`; anything else (autodloader, empty, other) aborts with
+   the staged `identity` error (exit 10) before any stub/payload
+   bytes are sent. On a match the tool logs `identity-warning`
+   stating the limit plainly — it proceeds only on the explicitly
+   confirmed selection, never silently on unverifiable identity.
+
+Residual risk, stated plainly: a user who selects a T820 model,
+ticks both consents, and plugs in a different Unisoc device (e.g. a
+T618 RG405M) will still reach the stub, because the hardware gives
+no pre-stub way to tell. The gates above make that a deliberate,
+named-model confirmation rather than a silent mistake; they do not
+eliminate it. Device-proven identity (a descriptor/VER variant that
+actually distinguishes ums9620, if one exists) remains owed from the
+locked-Cube validation run.
 
 Validated labeling: catalog `unlock.validated` (default false) is
 true only after a locked-unit end-to-end run for that device. All six
@@ -64,8 +112,9 @@ it to. It is deliberately not a generic Unisoc flasher:
   missing `exec`). Sibling T820 devices share the chipset sequence; no
   other chipset is supported and none is abstracted for.
 - No partition read/write/erase verbs, no reset verb, no interactive
-  prompt. The engine's pre-launch gates remain the safety story; the
-  tool still asks nothing once connected, exactly like the component it
+  prompt. The engine's pre-launch gates plus the tool's own
+  selection/identity gates (section 1) are the safety story; the tool
+  still asks nothing once connected, exactly like the component it
   replaces.
 
 ## 2. Protocol sequence
@@ -86,7 +135,9 @@ Sequence (the catalog args, unchanged):
 1. **Capture.** Wait up to `--wait N` seconds for the download-mode
    device to appear (pre-armed before plug-in; the BootROM window is
    brief). Exactly the transport seam differs per host (section 3).
-2. **Handshake.** Sync byte, expect `VER` (BootROM stage, CRC16).
+2. **Handshake + identity gate.** Sync byte, expect `VER` with
+   payload exactly `"SPRD3"` (BootROM stage, CRC16); anything else
+   aborts staged `identity` before the stub (section 1).
 3. **Exec stub.** Load `custom_exec_no_verify_65012f48.bin` at
    `0x65012f48` (`START_DATA`/`MIDST_DATA`/`END_DATA`) and `EXEC_DATA`.
    This is the CVE-2022-38694 step: the stub overwrites the BootROM's
@@ -145,7 +196,8 @@ Same invocation the catalog already produces, so engine wiring is
 minimal:
 
 ```
-thimsy-unlock-t820 --wait 300 exec_addr 0x65012f48 \
+thimsy-unlock-t820 --device anbernic-rg-cube \
+  --confirm-device anbernic-rg-cube --wait 300 exec_addr 0x65012f48 \
   fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 \
   fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 \
   fdl sml_a.bin 0xbcfffe00 exec
@@ -165,7 +217,8 @@ already parses, plus explicit stage lines:
 - `stage: <name>` / `error: <stage>: <detail>` — failure staging so the
   engine can tell nothing-erased from may-be-erased.
 - Exit 0 only after the final exec reply; distinct non-zero codes per
-  stage (usage, capture timeout, handshake, stub, fdl1, payload, exec).
+  stage (usage, capture timeout, handshake, identity, stub, fdl1,
+  payload, exec).
 
 ## 5. Source basis, licensing, provenance
 
@@ -203,7 +256,10 @@ signing as today.
   `Channel9.dll` (our serial code replaces it); payload requires and
   pin schema unchanged (hashes still pending extraction — none
   fabricated here).
-- Engine: libusb connection line is a conflict only on Windows.
+- Engine: libusb connection line is a conflict only on Windows;
+  connected is not "started" for failure wording until the stub stage,
+  so an identity abort reports nothing erased. Six-device allowlist
+  re-checked in the unlock path and in catalog validation.
 - Nothing else: consent, identity, lock-state, driver fix, prompts,
   unverified completion all stay as the bundled slice built them.
 

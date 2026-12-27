@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "ตรวจสอบหน้าจอ",
   "unlockVerifyBody": "เครื่องมือปลดล็อกทำงานเสร็จแล้ว แต่ตัวติดตั้งไม่เห็นสัญญาณปลดล็อกเอง อุปกรณ์จะรีบูต — หากแสดงหน้าจอการชาร์จ ให้เปิดเครื่อง เมื่อเครื่องถามว่าจะล้างข้อมูลหรือไม่ ให้ใช้ปุ่มปรับระดับเสียงเพื่อเลือกล้างข้อมูล และใช้ Power เพื่อยืนยัน ดำเนินการต่อเฉพาะเมื่อหลังจากนั้นหน้าจอแสดง INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "ยังไม่ได้ยืนยันการลบ",

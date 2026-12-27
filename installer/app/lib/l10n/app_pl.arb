@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "Sprawdź ekran",
   "unlockVerifyBody": "Narzędzie odblokowania zakończyło pracę, ale instalator nie mógł sam zobaczyć sygnału odblokowania. Urządzenie uruchomi się ponownie — jeśli pokazuje ekran ładowania, włącz je; gdy poprosi o wymazanie, użyj przycisków głośności, aby wybrać wymazanie, i Power, aby potwierdzić. Kontynuuj tylko, jeśli ekran pokaże potem INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Kasowanie niepotwierdzone",

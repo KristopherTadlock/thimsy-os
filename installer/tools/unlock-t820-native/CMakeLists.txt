@@ -26,3 +26,22 @@ enable_testing()
 add_executable(test_protocol tests/test_protocol.c)
 target_link_libraries(test_protocol PRIVATE unlock-core)
 add_test(NAME protocol COMMAND test_protocol)
+
+# CLI refusal tests: mistaken selection must fail before device I/O.
+set(UNLOCK_ARGS --wait 1 exec_addr 0x65012f48
+    fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00
+    fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00
+    fdl sml_a.bin 0xbcfffe00 exec)
+add_test(NAME cli_non_t820_device_refused
+  COMMAND thimsy-unlock-t820 --device anbernic-rg405m
+          --confirm-device anbernic-rg405m ${UNLOCK_ARGS})
+add_test(NAME cli_missing_confirm_refused
+  COMMAND thimsy-unlock-t820 --device anbernic-rg-cube ${UNLOCK_ARGS})
+add_test(NAME cli_mismatched_confirm_refused
+  COMMAND thimsy-unlock-t820 --device anbernic-rg-cube
+          --confirm-device anbernic-rg556 ${UNLOCK_ARGS})
+add_test(NAME cli_no_device_refused
+  COMMAND thimsy-unlock-t820 ${UNLOCK_ARGS})
+set_tests_properties(cli_non_t820_device_refused cli_missing_confirm_refused
+                     cli_mismatched_confirm_refused cli_no_device_refused
+                     PROPERTIES WILL_FAIL TRUE)

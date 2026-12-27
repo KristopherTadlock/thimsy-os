@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "Kontrollér skærmen",
   "unlockVerifyBody": "Oplåsningsværktøjet er færdigt, men installationsprogrammet kunne ikke selv se oplåsningssignalet. Enheden genstarter — hvis den viser opladningsskærmen, skal du tænde den; når den beder om at slette, skal du bruge lydstyrkeknapperne til at vælge sletning og Power til at bekræfte. Fortsæt kun, hvis skærmen derefter viser INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Sletning ikke bekræftet",

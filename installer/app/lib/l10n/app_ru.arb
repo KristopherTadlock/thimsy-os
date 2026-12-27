@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "Проверьте экран",
   "unlockVerifyBody": "Инструмент разблокировки завершил работу, но установщик не смог сам увидеть сигнал разблокировки. Устройство перезагрузится — если оно показывает экран зарядки, включите его; когда оно попросит стереть данные, кнопками громкости выберите вариант стирания, а кнопкой Power подтвердите. Продолжайте, только если затем на экране INFO: LOCK FLAG IS: UNLOCK!!!",
   "errTitleUnlockConsentMissing": "Стирание не подтверждено",

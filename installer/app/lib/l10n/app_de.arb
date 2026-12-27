@@ -246,6 +246,14 @@
       }
     }
   },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockVerifyTitle": "Prüfe den Bildschirm",
   "unlockVerifyBody": "Das Entsperr-Tool ist fertig, aber der Installer konnte das Entsperr-Signal nicht selbst sehen. Das Gerät startet neu — wenn es den Ladebildschirm zeigt, schalte es ein; wenn es zum Löschen auffordert, wähle mit den Lautstärketasten Löschen und bestätige mit Power. Fahre nur fort, wenn der Bildschirm danach INFO: LOCK FLAG IS: UNLOCK!!! zeigt.",
   "errTitleUnlockConsentMissing": "Löschen nicht bestätigt",
