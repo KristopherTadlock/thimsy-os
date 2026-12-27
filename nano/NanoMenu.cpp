@@ -4574,6 +4574,34 @@ bool NanoMenu::threadLoop() {
     // bootanim.exit "die quietly" path at the start of threadLoop also
     // exits cleanly without disturbing DRM state.
     if (mExitRequested && !mOverlayMode) promptHandoff();   // the overlay shows pop-ups next
+    // A platform without SurfaceFlinger (Linux) has no loading screen after this: the program takes the card
+    // from Nano, and shows nothing until its own first frame (Joey64 needs many seconds). So the last picture
+    // says what happens, and stays until then. Only when a launch was made; Nano also exits for others.
+    if (mExitRequested && !mOverlayMode && sDrmActive && sDrmZeroCopy && sDrmPlatformLeavePictureHook &&
+        property_get_bool("sys.gammaos.nano.app_launched", false)) {
+        const GLuint progs[] = {mShaderProgram, mTextProgram};
+        const GLint  locs[]  = {mLocRotation, mTextLocRotation};
+        for (int i = 0; i < 2; i++) {
+            glUseProgram(progs[i]);
+            glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat);
+        }
+        const int slot = sRingRenderIdx;   // the ring's free one: drmFrameEnd would flip slot 0
+        drmFrameBegin();
+        nanoTargetViewport(mWidth, mHeight);
+        glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        const float scale = 3.0f * fmaxf(0.5f, fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f));
+        const char* msg = trDyn("Starting...");
+        drawText(msg, (mWidth - measureText(msg, scale)) / 2.0f, (mHeight - FONT_CHAR_H * scale) / 2.0f, scale,
+                 0.6f, 0.6f, 0.7f, 1.0f);
+        glDisable(GL_BLEND);
+        drmResolveTurnedTargets(slot);
+        glFinish();
+        drmFlipRingSlot(slot);
+        if (!sDrmPlatformLeavePictureHook()) ALOGW("NanoMenu: the screen goes dark until the program draws");
+    }
     if (mExitRequested && sDrmActive) {
         // Launching an app parks the home: hand the single HW video decoder back from the video
         // wallpaper so the app (or a later video clip) can use it, and stop burning power decoding a

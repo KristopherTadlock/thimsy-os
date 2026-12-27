@@ -870,6 +870,26 @@ Built and tested in the cloud on `step/w40-d5b-padd-actions`; not run on a devic
 - **Shared with Nano:** the row, its options and the start-up move off the other hotkeys' buttons (`NanoMenuButtonMap.cpp`), and the button map's legend row, were already shared; `cases.json`'s `chords` section gains the Disc Swap cases and a `disc` setting.
 - **Tests:** `chords_test` (by position through the swap, Off, Universal Hotkeys off, through the combo, the store key) and `shared_cases_test` (the new `cases.json` cases); `settings_test` now pins the key as supported.
 
+### 11.13 The DS's touch screen without a touch screen (SeedlessDS)
+
+SeedlessDS's Linux program draws a pointer on the DS's touch screen, so a DS game's menus work with a pad alone, D-pad included. The code is in the program's repository (`linux/src/input.c`, `linux/play/pen.cpp`, `linux/ui/README.md` "The touch pointer").
+
+| What | On any pad | On the RG ARC-D |
+| --- | --- | --- |
+| Turn it on or off, in the menu | Quick Menu → SeedlessDS Menu → **Touch pointer**, the second entry | F, then the same |
+| Turn it on or off, at once | R3 (the right stick pressed), alone; let go of it to toggle | **C** |
+| Move it | The D-pad: one press is one dot, held it gets faster. Also the right stick | The D-pad |
+| Touch, hold, drag | The bottom face button (`BTN_SOUTH`), held for a drag | **B**, the lower button. SeedlessDS's own screens call it A, as on Android |
+| Put it on another button | SeedlessDS Menu → Settings → Controller → Map gamepad buttons → Touch pointer | The same |
+
+- **What the game keeps:** the left stick and every other button. While the pointer is on, the D-pad and the bottom face button are not the game's. With it off nothing is taken.
+- **R3 only counts alone.** With L3, Select or the function button held it is part of a hotkey and does nothing here, so the L3 + R3 Hotkey Combo is safe.
+- **Layouts:** the pointer cannot leave the touch screen, in every layout, swapped and turned. When only the DS's top screen is shown, the touch screen takes its place for as long as the pointer is there; the setting stays.
+- **A real touch screen** works beside it, and a finger goes first.
+- **It is off when a game starts,** and stays as it is through the program's menus until the game is closed.
+- **Mouse Mode** (the Control Center's Mouse tile, or Select + R1 held 2 s) moves the same pointer and presses it with its left button, in the game and in SeedlessDS's own menus. That is the way on Android, where SeedlessDS has no pointer of its own.
+- **SeedlessDS's menus** need the D-pad and two buttons. Without the Dual Screen plane's keyboard a text is typed on a keyboard in the dialog: the D-pad and the bottom button type, the left button deletes, the top one is Shift, Start is OK.
+
 ## 12. Sources
 
 - **Android, the build-43 tree** (`thimsy-os-43fix`, `7dd7349`):

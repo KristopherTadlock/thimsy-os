@@ -18,6 +18,7 @@ bool validMode(const std::string& mode) { return mode == "stock" || mode == "max
 std::string actionFor(const State& s) {
     if (s.fixed) return "fixedperf-on";
     if (s.saver) return "perf-powersave";
+    if (s.starting && (s.mode == "stock" || !validMode(s.mode))) return "perf-max";
     return "perf-" + (validMode(s.mode) ? s.mode : std::string("stock"));
 }
 
@@ -61,7 +62,8 @@ namespace {
 
 using perf::State;
 
-constexpr int kStartOverTimer = 1;
+constexpr int kStartOverTimer = 1;     // the boot: Nano's menu never showed
+constexpr int kProgramStartTimer = 2;  // a launched program whose first frame nobody reported
 constexpr const char* kToolsLog = "/run/thimsy/log/session-tools.log";
 
 class PerfModule : public Module {
@@ -74,6 +76,8 @@ class PerfModule : public Module {
             .watch(perf::kSaverKey)
             .watch(perf::kMenuShownKey)
             .watch(perf::kFirstFrameKey)
+            .watch(perf::kGamePidKey)
+            .watch(perf::kGameDrawnKey)
             // Just after the hook's sleep-post: the clocks the user chose come back with the screen.
             .sleepStep(SleepPhase::PostWake, sleeprank::kWakeFamilyHook + 10, "reapply");
     }
@@ -149,6 +153,14 @@ class PerfModule : public Module {
             if (starting_ && !ctx.timerSet(kStartOverTimer)) ctx.setTimerIn(kStartOverTimer, perf::kStartOverMs);
             return;
         }
+        if (key == perf::kGamePidKey) {
+            setStarting(ctx, !value.empty() && ctx.store().get(perf::kGameDrawnKey).empty());
+            return;
+        }
+        if (key == perf::kGameDrawnKey) {
+            if (!value.empty()) setStarting(ctx, false);
+            return;
+        }
         if (key != perf::kSaverKey) return;
         const bool on = value == "1";
         if (on == state_.saver) return;
@@ -177,6 +189,10 @@ class PerfModule : public Module {
     }
 
     void onTimer(Context& ctx, int id) override {
+        if (id == kProgramStartTimer) {
+            setStarting(ctx, false);
+            return;
+        }
         if (id != kStartOverTimer || !starting_) return;
         ctx.log("no menu " + std::to_string(perf::kStartOverMs / 1000) + " s after Nano started: the full clock ends");
         apply(ctx);
@@ -187,6 +203,20 @@ class PerfModule : public Module {
     }
 
  private:
+    // A program starts, or it has drawn, ended or taken too long. The hook runs only when that changes
+    // the action: not in max, powersave, Battery Saver or the fixed mode.
+    void setStarting(Context& ctx, bool on) {
+        if (on && actions_.count("perf-max") == 0) return;
+        if (on) ctx.setTimerIn(kProgramStartTimer, perf::kStartBoostMs);
+        if (on == state_.starting) return;
+        if (!on) ctx.cancelTimer(kProgramStartTimer);
+        const std::string before = perf::actionFor(state_);
+        state_.starting = on;
+        if (perf::actionFor(state_) == before) return;
+        publish(ctx);
+        apply(ctx);
+    }
+
     // Battery Saver off, as Android's PowerManagerService does while powered. The key's change comes
     // back through the watch and finds the state already off.
     void refuseSaver(Context& ctx, const std::string& why) {

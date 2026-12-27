@@ -649,6 +649,11 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
 3. Once Nano has gone (its card is closed, so master is free), the session makes
    `/sys/fs/cgroup/thimsy/launch-<n>/` with `stage/` and `game/` below it (cgroup v2, mounted by the
    session when init has not; `<n>` counts up from 1) and writes `sys.thimsy.game.definition`.
+   From Nano's first frame until the launch is over the session has the card open too, without being
+   its master: Nano's last picture is "Starting...", left on the screen when Nano goes
+   (`DRM_IOCTL_MODE_CLOSEFB`), and the kernel would put its console there as the card's last file
+   closed. The program's first mode set or flip replaces it. A switch from one game to the next, and
+   the other panel of Dual Screen, are dark until the next frame, as before (CU-ARCD-JOEY64-3).
 4. With `thimsy-stage` installed (the marker `/usr/share/thimsy/features/stage` and the program
    `/usr/bin/thimsy-stage`), it starts `thimsy-stage --display <kms|wayland> --def <id>
    [--output <connector>] --rotation <deg> --cgroup <launch-<n>/game> --launch
@@ -677,6 +682,16 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    still there after 10 s is logged to the kernel log with their pids; the session keeps waiting
    (every second), since Nano cannot show the home while the game holds the card, and the long power
    hold (OA-17) is the way out (`overlay.md` 8, "Game is unkillable").
+
+**A program that ends by itself (CU-ARCD-APPS-PM-2, `core/LaunchEnd.h`).** Not one the user, the stage
+or a power-off closed. When it ended within 10 s, with an error or a signal at any time, or without a
+frame, the session's log gets "`<definition>` ended by itself after N ms (exit X)" and the last 20
+lines it wrote to `game.log`. When it never drew, or ended with an error within 30 s (the time Nano gives
+a start, `nano/NanoLaunchGuard.h`), the home also shows the `launch_failed` Nano notice: "The game did
+not start", or "The app did not start" for a launch of kind `app`. "Never drew" is the stage's exit status
+**5**: no first frame from the overlay within 30 s, or later while the overlay still waits for one
+(`first_frame_timeout_s`); not once the overlay gave up on the hook, nor without an overlay. A program that drew
+and ended well at once was closed in its own menu: the log only.
 
 **A switch (parity item 4).** From the Quick Menu over a game, the overlay asks the stage
 `close keep` (its save ladder, keeping the overlay); when the game is gone the stage enters
@@ -815,7 +830,7 @@ monitor as the main screen (DECISIONS.md CU-REVIEW-35); never `ALSA_CARD`):
 | `kind` | `retroarch`, `standalone`, `port` or `app`. The definition's own kind wins; one of them must give it. |
 | `argv` | The program and its arguments, run as given (never through a shell). Required, non-empty strings. |
 | `env` | Variables for the game, `NAME: value` (shell names; no newline in a value). Optional. |
-| `output`, `rotation` | The connector and the panel rotation (0, 90, 180, 270) for the stage's arguments. Optional (default connector, 0). Nano names `output`, with rotation 0, while docked, or in Dual Screen with the monitor as the main screen (CU-REVIEW-35): the stage watches a named output for an unplug. |
+| `output`, `rotation` | The connector and the panel rotation (0, 90, 180, 270) for the stage's arguments: the degrees counter-clockwise a program turns its picture, RetroArch's `video_rotation` times 90 and the game's `THIMSY_PANEL_ROTATION`, so 270 where device.json's `panel.rotation` (clockwise) is 90 (CU-APPS-TURN-1). Optional (default connector, 0). Nano names `output`, with rotation 0, while docked, or in Dual Screen with the monitor as the main screen (CU-REVIEW-35): the stage watches a named output for an unplug. |
 | `hook` | `linked` (the hook is in Thimsy's SDL and RetroArch), `preload` or `none`. Default: `linked` for `retroarch`, else `preload`. Nano writes it when the definition entry names a hook and leaves it out otherwise, so this default applies to a definition that names none (DECISIONS.md CU-LAUNCH-NANO-4, CU-W40-D15-3). |
 | `display` | `kms` (default) or `wayland` (O7's Stage). |
 | `sdl` | `system` (default) or `preload` (Thimsy's SDL2 replaces a port's bundled copy). |
@@ -1292,7 +1307,10 @@ started again after the menu showed applies the action at its start. After each
 wake a step at rank 220 (just after the hook's `sleep-post`) runs it again, as Android's
 `nanoRestorePerfClock` does. A charger is a `power_supply` (not a battery) whose `online` reads `1`;
 the module re-reads them at each `power_supply` uevent. Quick Menu > Device > Performance Mode shows
-when the hook's `# thimsy-hook-actions:` line lists `perf-max` (`Cap::CpuProfiles`).
+when the hook's `# thimsy-hook-actions:` line lists `perf-max` (`Cap::CpuProfiles`). While a
+launched program starts (`sys.thimsy.game.pid` set, `sys.thimsy.game.drawn` not yet, 30 s at most)
+the mode `stock` runs `perf-max`, where the hook has it; `powersave`, Battery Saver and the fixed
+mode are left as they are (CU-ARCD-JOEY64-4).
 
 **Clock.** Under `--fake-hw` the clocks are files: `run/fake-hw/clock` (epoch ms) and
 `run/fake-hw/rtc` (`YYYY-MM-DD HH:MM:SS`, UTC), so the E2E never touches the host's clock. While NTP

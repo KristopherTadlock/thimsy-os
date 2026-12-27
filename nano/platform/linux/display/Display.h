@@ -287,6 +287,12 @@ std::string connectorName(uint32_t type, uint32_t typeId);
 uint32_t findConnector(int drmFd, const std::string& name, IoctlFn ioctlFn);
 // The name of connector `id` on `drmFd`, read the same way; "" when there is none or the call fails.
 std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn);
+// Leaves what crtcId shows on the screen for when `drmFd` closes: the framebuffer is no longer the
+// file's (DRM_IOCTL_MODE_CLOSEFB, Linux 6.8), so the close does not take it off, and the next program's
+// first mode set or flip replaces it. False when the CRTC shows nothing or the kernel has no CLOSEFB; the
+// screen then goes dark at the close, as before. The kernel also puts its console there once no file of the card is
+// open, so the session holds one through a launch (thimsy-session's Launch module).
+bool leavePicture(int drmFd, uint32_t crtcId, IoctlFn ioctlFn);
 
 // The main panel of a two-panel device, for the session (DUAL-PANEL-b, CU-DUAL-PANEL-5): the
 // connector Nano lit its menu on when it lit two or more panels and no output, else "". The session's

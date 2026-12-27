@@ -323,6 +323,73 @@ TEST_F(PerfTest, NoFamilyHookAtAll) {
     EXPECT_TRUE(rig.svc.spawned.empty());
 }
 
+TEST_F(PerfTest, AStartingProgramGetsTheFullClocksUntilItsFirstFrame) {
+    start();
+    rig.setKey(perf::kGamePidKey, "4711");
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+    EXPECT_EQ(key(perf::kModeKey), "stock");   // the user's mode is not touched
+    finishAll();
+    rig.setKey(perf::kGameDrawnKey, "joey64");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    finishAll();
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-max", "perf-stock"}));
+    rig.advance(perf::kStartBoostMs);          // the timer went with it
+    // The next program of a switch: the stage clears the frame, the session names the new process.
+    rig.setKey(perf::kGameDrawnKey, "");
+    rig.setKey(perf::kGamePidKey, "");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    rig.setKey(perf::kGamePidKey, "4712");
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+}
+
+// Quick Resume: the game starts before the menu ever shows, while the boot's clocks still hold.
+TEST_F(PerfTest, AProgramBeforeTheMenuEndsTheBootsHold) {
+    start();
+    rig.setKey(perf::kFirstFrameKey, "0");
+    rig.setKey(perf::kGamePidKey, "4711");
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+    finishAll();
+    rig.setKey(perf::kMenuShownKey, "1");      // Nano hands over
+    rig.setKey(perf::kGameDrawnKey, "retroarch");
+    finishAll();
+    rig.advance(perf::kStartOverMs + perf::kStartBoostMs);   // neither timer is left
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-max", "perf-stock"}));
+}
+
+TEST_F(PerfTest, AStartWithoutAFrameGivesTheClocksBack) {
+    start();
+    rig.setKey(perf::kGamePidKey, "4711");
+    rig.setKey(perf::kGamePidKey, "");         // it ended
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    rig.setKey(perf::kGamePidKey, "4712");
+    rig.advance(perf::kStartBoostMs - 1);
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+    rig.advance(1);                            // or nobody reports its frame
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+}
+
+TEST_F(PerfTest, AStartLeavesEveryOtherModeAlone) {
+    start();
+    EXPECT_EQ(rig.ask("perf:powersave"), "ok");
+    rig.setKey(perf::kGamePidKey, "4711");
+    EXPECT_EQ(key(perf::kActionKey), "perf-powersave");
+    EXPECT_EQ(rig.ask("perf:stock"), "ok");    // Nano's own request may come after the process
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+    rig.setKey(perf::kSaverKey, "1");
+    EXPECT_EQ(key(perf::kActionKey), "perf-powersave");
+    rig.setKey(perf::kSaverKey, "0");
+    EXPECT_EQ(rig.ask("perf:fixed-on"), "ok");
+    EXPECT_EQ(key(perf::kActionKey), "fixedperf-on");
+}
+
+TEST_F(PerfTest, AFamilyWithoutPerfMaxStartsProgramsAsBefore) {
+    ASSERT_TRUE(rig.svc.write(kHook, "#!/bin/sh\n# thimsy-hook-actions: perf-stock\n"));
+    start();
+    rig.setKey(perf::kGamePidKey, "4711");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+}
+
 TEST_F(PerfTest, AHookThatCannotStartDoesNotStall) {
     start();
     rig.svc.failSpawn = true;

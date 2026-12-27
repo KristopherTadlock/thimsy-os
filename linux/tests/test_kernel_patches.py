@@ -46,6 +46,8 @@ class SeriesTest(unittest.TestCase):
         self.assertEqual(rel, want)
         self.assertEqual(board, ["0046-mmc-core-shorten-tuning-data-timeout.patch",
                                  "0102-soc-rockchip-pm-config.patch",
+                                 "0103-drm-rockchip-vop2-turn-planes-counter-clockwise.patch",
+                                 "0104-arm64-dts-rockchip-rg-arc-d-touch-in-the-picture.patch",
                                  "0106-drm-fbdev-client-commit-at-bind.patch",
                                  "0900-arm64-dts-rockchip-rg-arc-bl31-suspend.patch"])
 

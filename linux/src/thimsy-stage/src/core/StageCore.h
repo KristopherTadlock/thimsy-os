@@ -13,7 +13,8 @@
 //   the game      Starting until the session answers `spawned`, then Running. Its main process
 //                 ending kills what is left of its cgroup (Ladder.h); the cgroup emptying ends the
 //                 launch: the overlay gets SIGTERM, then SIGKILL after overlayStopMs, and the stage
-//                 exits 0 (1 when the spawn failed, 3 when the game would not die).
+//                 exits 0 (1 when the spawn failed, 3 when the game would not die, 5 when it ended by
+//                 itself as it started, without a frame: neverDrew, CU-ARCD-APPS-PM-2).
 //   closing       `close` runs the ladder, `close now` kills at once (Ladder.h), or asks first and waits
 //                 while the program works where launch.json says close_clean (CU-CLOSE58-1). A close
 //                 that comes before `spawned` waits for it. Both drop the overlay's reasons first,
@@ -103,6 +104,7 @@ constexpr int kExitDone = 0;
 constexpr int kExitSpawnFailed = 1;
 constexpr int kExitUnkillable = 3;
 constexpr int kExitSwitchFailed = 4;  // a switch after the old game closed did not start the new one
+constexpr int kExitNeverDrew = 5;     // the game ended by itself, soon after its start, without one frame
 
 struct StageConfig {
     LadderConfig ladder;
@@ -114,6 +116,10 @@ struct StageConfig {
     Ms cardFreeMs = 20000;  // the longest wait for `card-free` (softpipe under TCG is slow to start);
                             // the session waits longer (modules/Launch.h, kSpawnWaitSoftwareMs)
     Ms betweenMs = 20000;  // Between: how long a switch may take before the launch ends (status 4)
+    // A game that ends by itself within this time without a frame did not start (status 5), or later while
+    // the overlay still waits for that frame: the time after which Nano gives up a start that still runs
+    // (nano/NanoLaunchGuard.h, kStartWatchMs).
+    Ms startWatchMs = 30000;
 };
 
 struct StageSetup {
@@ -239,6 +245,9 @@ class StageCore {
     Ms gameHeldUntil_ = kNever;     // the game waits for `card-free`, until then
     int gamePid_ = 0;
     bool mainExited_ = false;
+    Ms gameSince_ = kNever;         // this game's `spawned`
+    // The game ended by itself (nobody asked) without a frame, soon after its start.
+    bool neverDrew(Ms now) const;
     bool killPending_ = false;      // the stage killed the overlay to restart it
     bool rescueActive_ = false;     // thimsy-rescue said its menu is up
     bool rescueSvcRunning_ = false; // kKeyRescueSvc reads "running"

@@ -238,7 +238,7 @@ struct GameFacts {
     // (the session leases it the main screen, core/DualScreen.h), so it is launched as a docked one is.
     bool dualMonitor = false;
     std::string output;          // that connector ("HDMI-A-1") while docked or dualMonitor, else ""
-    int panelRotation = 0;       // device.json's panel.rotation (ro.thimsy.device.panel.rotation)
+    int panelRotation = 0;       // device.json's panel.rotation (ro.thimsy.device.panel.rotation), clockwise
     std::vector<std::string> players;   // sys.thimsy.padd.player.1 to .kPlayers, "" where unset
     // Dual-Stack Display's packages (persist.gammaos.dualstack.pkgs, NanoPkgList.h): a game whose
     // package is here spans both panels of a two-panel device (DUAL-PANEL-c, CU-DUAL-PANEL-8).
@@ -329,7 +329,8 @@ struct LaunchPlan {
     int firstFrameTimeoutS = 20;
     std::string exitKey;
     std::string rotationMode = "none";
-    // A config rotation (W40-D2e): the emulator's settings file (filled) and the settings for each
+    // A config rotation (W40-D2e), or an sdl one with settings (CU-APPS-TURN-5): the emulator's
+    // settings file (filled) and the settings for each
     // launch rotation, written before the game starts (applyRotationSettings).
     std::string rotationFile;
     std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
@@ -469,9 +470,10 @@ std::string parkedCloseVerb(int n);
 // in facts.dualStack and the game is not docked (the session leases it both panels; CU-DUAL-PANEL-8),
 // else left out.
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables);
-// launch.json's rotation: 0 on a monitor (onMonitor, never turned), else the panel's rotation plus
-// the orient token's turn (parity item 20; "auto" takes facts.accelTurn, read at the launch, not
-// followed after it), normalized to 0, 90, 180 or 270.
+// launch.json's rotation, which the session passes on as THIMSY_PANEL_ROTATION: 0 on a monitor
+// (onMonitor, never turned), else the panel's rotation plus the orient token's turn (parity item 20;
+// "auto" takes facts.accelTurn, read at the launch, not followed after it) as programs are given it,
+// counter-clockwise from the picture to the panel (PanelTurn.h): 0, 90, 180 or 270.
 int launchRotation(const GameFacts& facts);
 // The token for a launch of `package` (launch.json's package): an app launch (kind "app") resolves
 // rule 3, a ROM launch rule 4 (its emulator package's entry, else Nano's setting), Force
@@ -481,8 +483,8 @@ std::string orientTokenFor(const std::string& package, bool appLaunch);
 
 // A config rotation's settings (W40-D2e, DECISIONS.md CU-W40-D2-7): the plan's values for
 // `rotation` (launchRotation's degrees) as provision rules, one ini set rule a section in the
-// definition's order (nanoprovision::iniSetRule). None for any other mode or a rotation the
-// definition does not name.
+// definition's order (nanoprovision::iniSetRule). None for a definition with no settings or a
+// rotation it does not name.
 std::vector<android::njson::Value> rotationRules(const LaunchPlan& plan, int rotation);
 // Writes them into the plan's settings file before the game starts, with the provisioning lock at
 // lockPath held: the file's folder is made when missing (the emulator's first start), the file too,

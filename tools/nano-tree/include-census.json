@@ -3656,6 +3656,7 @@
     "nano:NanoJson.h",
     "nano:NanoOrientToken.h",
     "nano:platform/linux/GamePause.h",
+    "nano:platform/linux/PanelTurn.h",
     "nano:platform/linux/display/AccelKey.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -3748,6 +3749,7 @@
     "nano:platform/linux/Emulators.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
+    "nano:platform/linux/PanelTurn.h",
     "nano:platform/linux/ShellGate.h",
     "nano:platform/linux/SysSeams.h",
     "nano:platform/linux/display/Display.h",
@@ -4951,6 +4953,13 @@
     "missing:compat_test_util.h",
     "nano:platform/seams/Panels.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/panelturn_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:PanelTurn.h",
+    "nano:NanoTouchMount.h"
    ]
   },
   "platform/linux/tests/pdf_test.cpp": {

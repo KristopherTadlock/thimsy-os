@@ -148,6 +148,17 @@ void paintSplash(int fd, uint32_t connId, const android::DrmBuffer& buffer, uint
                         surfaceOf(buffer, w, h));
 }
 
+// sDrmPlatformLeavePictureHook: "Starting..." stays up while the program Nano starts gets to its first
+// frame. The descriptor is duplicated because drmStop() closes sDrmFd, which would be the card's last
+// until thimsy-session has its own; the copy goes with the process, as the launch is handed over.
+bool leavePictureHook() {
+    android::drmDrainPageFlipEvents();
+    const int idx = android::sDrmPrimaryIdx;
+    if (idx < 0 || idx >= (int)android::sDrmDisplays.size()) return false;
+    if (!leavePicture(android::sDrmFd, android::sDrmDisplays[(size_t)idx].crtcId, sysIoctl)) return false;
+    return fcntl(android::sDrmFd, F_DUPFD_CLOEXEC, 3) >= 0;
+}
+
 class DrmKms : public Kms {
  public:
     DrmKms() {
@@ -161,6 +172,7 @@ class DrmKms : public Kms {
         // take-back (Display.h's publishPanelMainNow).
         android::sDrmDisplaysChangedHook = publishPanelMainNow;
         android::sDrmPlatformSplashPaint = paintSplash;
+        android::sDrmPlatformLeavePictureHook = leavePictureHook;
     }
 
     void earlySplash(int fd) override {

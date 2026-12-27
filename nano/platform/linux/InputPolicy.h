@@ -107,6 +107,9 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     void silenceGamePad(bool on) override;
     // device.json's touch block through thimsy-prop's device keys (nanotouch::mountFromDevice).
     nanotouch::DigitizerMount digitizerMount() override;
+    // One line in the log for this Nano's first touch, none after it.
+    bool wantsTouchPress() const override { return !touchLogged_; }
+    void touchPressed(int rawX, int rawY, float x, float y) override;
 
     // Whether silenceGamePad(true) took effect (then, or at a later read's try) and
     // silenceGamePad(false) has not been called since.
@@ -164,6 +167,7 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     void closeTapLocked();
 
     const Options options_;
+    bool touchLogged_ = false;  // the render thread's
     mutable std::mutex mu_;
     bool silenced_ = false;  // guarded by mu_
     bool wanted_ = false;    // guarded by mu_; silenceGamePad's last word, taken or not

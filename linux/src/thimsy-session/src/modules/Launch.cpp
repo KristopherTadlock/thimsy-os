@@ -21,6 +21,7 @@
 #include "NanoAutoState.h"
 #include "NanoKeepRule.h"
 #include "NanoLowMem.h"
+#include "core/LaunchEnd.h"
 #include "core/LaunchViews.h"
 #include "core/NanoJail.h"
 #include "core/Requests.h"
@@ -643,6 +644,13 @@ std::string howEnded(int st) {
     return "exit " + std::to_string(WIFEXITED(st) ? WEXITSTATUS(st) : 0);
 }
 
+// Whether this child has ended and only waits to be reaped.
+bool hasEnded(pid_t pid) {
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    return pid > 0 && waitid(P_PID, static_cast<id_t>(pid), &si, WEXITED | WNOHANG | WNOWAIT) == 0 && si.si_pid == pid;
+}
+
 class LaunchModule : public Module {
  public:
     explicit LaunchModule(LaunchIo io) : io_(std::move(io)) {}
@@ -653,6 +661,7 @@ class LaunchModule : public Module {
         d.verb("launch");
         d.verb("next");
         d.verb(padd::kBrowserCursorVerb);
+        d.watch(kKeyNanoOnCard);
         d.sleepStep(SleepPhase::PreSuspend, kFreezeRank, "freeze");
         d.sleepStep(SleepPhase::PostWake, kThawRank, "thaw");
     }
@@ -663,6 +672,7 @@ class LaunchModule : public Module {
     void onTimer(Context& ctx, int id) override;
     void onFdReady(Context& ctx, int fd, int id) override;
     void onLaunchReady(Context& ctx) override;
+    void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override;
     Ms closeGame(Context& ctx, bool now) override;
     bool stillClosing(Context& ctx) override;
     void gameEnvironment(Context& ctx, const GameInfo& game, Env& env) override;
@@ -704,6 +714,10 @@ class LaunchModule : public Module {
         bool nextPending = false;
         bool nextAnswered = true;
         bool switchFailed = false;  // stage status 4: home with launch_failed notice
+        // How its program ended, and where that one's output begins in game.log (core/LaunchEnd.h).
+        ProgramEnd end;
+        Ms gameSince = 0;
+        off_t gameLogAt = 0;
         bool chained = false;       // started by startThen, its request long answered: a failure is a notice
         bool filesReady = false;    // the modules have been asked for its files
         // Keep Running (parity item 19).
@@ -769,7 +783,11 @@ class LaunchModule : public Module {
     void resumeLaunch(Context& ctx);
     // The launch could not start: answered, Nano comes back.
     void failStart(Context& ctx, const std::string& why);
-    void launchFailedNotice(Context& ctx);
+    // The launch is over and Nano comes back (Context::launchEnded): the card is let go first.
+    void nanoBack(Context& ctx);
+    void launchFailedNotice(Context& ctx, bool app);
+    // Why a program that ended at once or with an error did, in this log.
+    void logEnd(Context& ctx, const Active& a);
     bool startStage(Context& ctx, std::string* err);
     // Forks the game with the stdio given (-1: the default). Returns its pid, or -1 with *err.
     pid_t spawnGame(Context& ctx, int inFd, int outFd, int errFd, std::string* err);
@@ -842,6 +860,7 @@ class LaunchModule : public Module {
     bool portRuns_ = false;    // what updatePorts last told the session
     std::vector<int> stuck_;   // launches that ended with a process still in the cgroup
     int card_ = -1;                // the card while this module is its master (a kept launch's lease is out)
+    int held_ = -1;                // the card, open but never its master, while Nano's "Starting..." may be on it
     int psiFd_ = -1;               // the PSI trigger on /proc/pressure/memory; -1 without one
     Ms lastEvict_ = -kEvictGapMs;
 };
@@ -866,7 +885,26 @@ bool LaunchModule::start(Context& ctx) {
     readFile(ctx.path(kMeminfo), &meminfo);
     const bool keeps = keepRunningHere(ctx.sysfs().exists(kKeepRunningMarker), meminfo);
     ctx.store().set(kKeyKeepRunning, keeps ? "1" : "0");
+    onKeyChanged(ctx, kKeyNanoOnCard, ctx.store().get(kKeyNanoOnCard));   // a Nano this session found running
     return true;
+}
+
+// Nano has the card. The session opens it too, until the next launch is over. Nano leaves its last
+// picture ("Starting...") on the screen when it goes for a launch, and the kernel takes that off and
+// puts its console there as the card's last file closes (drm_lastclose); Joey64 is then seconds from
+// its first frame. This file is not the master and must not become it, or no program could light the
+// screen: with Nano there it is not, and it is dropped in case Nano has just gone.
+void LaunchModule::onKeyChanged(Context& ctx, const std::string& key, const std::string& value) {
+    if (key != kKeyNanoOnCard || value != "1" || held_ >= 0 || !io_.open || !io_.ioctl) return;
+    held_ = io_.open(ctx.path(kms::kLeaseCardPath));
+    if (held_ < 0) return;   // no card here
+    std::string notMaster;
+    kms::dropMaster(held_, io_.ioctl, &notMaster);
+}
+
+void LaunchModule::nanoBack(Context& ctx) {
+    closeFd(&held_);
+    ctx.launchEnded();
 }
 
 // A launch an earlier session of this boot left (it died, or was stopped while a game ran): its
@@ -914,6 +952,7 @@ void LaunchModule::cleanLeftovers(Context& ctx) {
 
 void LaunchModule::stop(Context& ctx) {
     then_ = Then();
+    closeFd(&held_);
     // Parked launches end with the session too (a respawned session finds and kills leftovers anyway), one
     // that was about to come back among them.
     if (phase_ == Phase::WaitingForNano && a_.resume) parked_.push_back(a_);
@@ -1347,14 +1386,24 @@ std::string LaunchModule::closeForLaunch(Context& ctx, int n) {
     return "ok";
 }
 
-// The home that starts next says "The app did not start" or "The game did not start"; nothing named
-// (Nano went before it could): the game.
-void LaunchModule::launchFailedNotice(Context& ctx) {
-    writeNanoNotice(ctx, "launch_failed", ctx.store().get(kKeyLaunchNextKind) == "app" ? "app" : "");
+// The home that starts next says "The app did not start" or "The game did not start".
+void LaunchModule::launchFailedNotice(Context& ctx, bool app) {
+    writeNanoNotice(ctx, "launch_failed", app ? "app" : "");
+}
+
+// The program's last words are in game.log between everything else that ran (CU-ARCD-APPS-PM-2).
+void LaunchModule::logEnd(Context& ctx, const Active& a) {
+    if (!logsReason(a.end)) return;
+    ctx.log(a.spec.definition + " ended by itself after " + std::to_string(a.end.ran) + " ms (" +
+            howEnded(a.end.status) + ")" + (a.end.neverDrew ? ", without a frame" : "") + ", its last lines:");
+    for (const std::string& line : lastLines(logSince(ctx.path(kGameLog), a.gameLogAt, kEndLogBytes))) {
+        ctx.log("  | " + line);
+    }
 }
 
 void LaunchModule::failStart(Context& ctx, const std::string& why) {
-    if (a_.chained) launchFailedNotice(ctx);
+    // Nothing named (Nano went before it could): the game.
+    if (a_.chained) launchFailedNotice(ctx, ctx.store().get(kKeyLaunchNextKind) == "app");
     if (!ctx.store().get(kKeyLaunchNextKind).empty()) ctx.store().set(kKeyLaunchNextKind, "");
     ctx.kmsg("launch of " + a_.spec.definition + " failed: " + why);
     answer(ctx, "error:" + why);
@@ -1369,12 +1418,12 @@ void LaunchModule::failStart(Context& ctx, const std::string& why) {
     phase_ = Phase::Idle;
     a_ = Active();
     updatePorts(ctx);
-    ctx.launchEnded();   // Nano comes back
+    nanoBack(ctx);
 }
 
 void LaunchModule::onLaunchReady(Context& ctx) {
     if (phase_ != Phase::WaitingForNano) {
-        ctx.launchEnded();   // nothing to start: Nano must not stay held
+        nanoBack(ctx);   // nothing to start: Nano must not stay held
         return;
     }
     ctx.cancelTimer(kTimerNanoExit);
@@ -1555,6 +1604,7 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     // game.log is in Nano's own folder, where the game (as nano) may have removed it: made again as
     // the folder owner's first, so root's open in the child never makes a file of its own there.
     s.logMustExist = ctx.giveNanoLog("game.log");
+    a_.gameLogAt = logSize(s.logFile);
     s.newSession = true;   // its own session and process group: the session's quit-game reaches it
     ChildSetup cs;
     if (a_.gameFd >= 0) {
@@ -1602,6 +1652,8 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     }
     a_.gamePid = pid;
     a_.gameSpawned = true;
+    a_.end = ProgramEnd();
+    a_.gameSince = ctx.now();
     ctx.store().set(kKeyGamePid, std::to_string(pid));
     ctx.kmsg("launch " + std::to_string(a_.n) + ": game " + std::to_string(pid) + " (" + a_.spec.argv[0] + ")" +
              (cs.dropUser ? std::string(" as ") + cs.userName : std::string()) +
@@ -1703,7 +1755,11 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
             if (phase_ == Phase::StartingNext) phase_ = Phase::Between;
             refuseNext(ctx, m.why.empty() ? "next failed" : m.why);
             return;
-        case ChanKind::Signal: signalGame(ctx, a_, m.signal); return;
+        case ChanKind::Signal:
+            // Not when it had ended already: the stage's kill of what is left of the game.
+            if (m.signal != SIGCONT && !hasEnded(a_.gamePid)) a_.end.asked = true;
+            signalGame(ctx, a_, m.signal);
+            return;
         case ChanKind::Closed:
             a_.stateSaved = m.saved;
             ctx.log("the stage closed the game: " + m.why + (m.saved ? ", its state saved" : ""));
@@ -1924,6 +1980,7 @@ void LaunchModule::stageExited(Context& ctx, pid_t pid, int st) {
     // channel's readiness and the stage's SIGCHLD come from one epoll_wait in no set order.
     drainChannel(ctx);
     if (WIFEXITED(st) && WEXITSTATUS(st) == 4) a_.switchFailed = true;
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 5) a_.end.neverDrew = true;
     answerNext(ctx, "error:the stage ended");
     a_.nextPending = false;
     closeChannel(ctx);
@@ -1956,6 +2013,12 @@ void LaunchModule::gameExited(Context& ctx, pid_t pid, int st) {
         return;
     }
     a_.gamePid = 0;
+    a_.end.ended = true;
+    a_.end.status = st;
+    a_.end.ran = ctx.now() - a_.gameSince;
+    // The session ended the launch, unless that was the stage's word that this program had ended.
+    if (phase_ == Phase::Ending && !a_.end.neverDrew) a_.end.asked = true;
+    if (ctx.store().get(kKeyGameClosing) == "1") a_.end.asked = true;
     if (ctx.store().get(kKeyGamePid) == std::to_string(pid)) ctx.store().set(kKeyGamePid, "");
     ctx.log("the game " + std::to_string(pid) + " ended (" + howEnded(st) + ")");
     // Before the stage knows: what it shows between two games, and the next game, light the panel by a
@@ -2001,7 +2064,7 @@ Ms LaunchModule::closeGame(Context& ctx, bool now) {
         ctx.cancelTimer(kTimerReplace);
         phase_ = Phase::Idle;
         a_ = Active();
-        ctx.launchEnded();
+        nanoBack(ctx);
     }
     for (size_t i = 0; i < parked_.size(); ++i) {
         waitFor(parked_[i].spec);
@@ -2016,6 +2079,7 @@ Ms LaunchModule::closeGame(Context& ctx, bool now) {
     if (phase_ != Phase::Starting && phase_ != Phase::Running && phase_ != Phase::Between &&
         phase_ != Phase::StartingNext)
         return wait;
+    a_.end.asked = true;
     if (!a_.withStage || a_.stagePid <= 0 || a_.channel < 0) return wait;
     const char* verb = now ? kCloseNowVerb : savesAtPowerOff(ctx) ? kCloseSaveVerb : kCloseVerb;
     if (!sendPacket(a_.channel, verb)) {
@@ -2109,7 +2173,10 @@ void LaunchModule::finishLaunch(Context& ctx) {
     then_ = Then();
     if (!then.on) recordQuickResume(ctx);   // a switch's next game keeps the prime its launch set
     ctx.kmsg("launch " + std::to_string(a_.n) + " ended");
-    const bool notice = a_.switchFailed;
+    logEnd(ctx, a_);
+    // A failed switch started nothing: what it was for is Nano's word (nothing named: a game).
+    const bool notice = a_.switchFailed || didNotStart(a_.end);
+    const bool app = a_.switchFailed ? ctx.store().get(kKeyLaunchNextKind) == "app" : a_.spec.kind == "app";
     phase_ = Phase::Idle;
     a_ = Active();
     updatePorts(ctx);
@@ -2117,9 +2184,9 @@ void LaunchModule::finishLaunch(Context& ctx) {
         startThen(ctx, then);
         return;
     }
-    if (notice) launchFailedNotice(ctx);
+    if (notice) launchFailedNotice(ctx, app);
     if (!ctx.store().get(kKeyLaunchNextKind).empty()) ctx.store().set(kKeyLaunchNextKind, "");
-    ctx.launchEnded();   // Nano comes back
+    nanoBack(ctx);
 }
 
 // Quick Resume (parity-07; CU-AUTOSAVE-OFF-2): whether this launch's game is saved at a power off.
@@ -2338,7 +2405,7 @@ void LaunchModule::park(Context& ctx) {
         startThen(ctx, then);
         return;
     }
-    ctx.launchEnded();   // Nano comes back
+    nanoBack(ctx);
 }
 
 // Each of the game's processes at oom_score_adj 900 while it is parked (Android's lowest cached-app

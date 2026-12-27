@@ -3829,8 +3829,9 @@ ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
         if (code > 0 && taken.insert(code).second) addAll(&b->in, seedlessKeyIn(env.paths, code));
     }
     // The functions (fast forward, quick save ...) are no rows here; a code one has is still taken.
+    // The tenth is the Linux program's touch pointer.
     std::set<int> functions;
-    for (int i = 1; i <= 9; i++) functions.insert(p.getInt(pre + "s_" + std::to_string(i), -1));
+    for (int i = 1; i <= 10; i++) functions.insert(p.getInt(pre + "s_" + std::to_string(i), -1));
     // Fixed in code: the stick and the hat drive the D-pad; L2/R2 press L/R with _AnalogTriggers.
     static const struct { int i; int axis; int dir; } kFixed[] = {
         {0, aaxis::kY, -1}, {1, aaxis::kY, 1}, {2, aaxis::kX, -1}, {3, aaxis::kX, 1},

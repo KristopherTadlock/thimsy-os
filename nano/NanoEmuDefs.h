@@ -72,10 +72,11 @@ struct Rotation {
     // How a portrait panel is turned for this game: "none" (the emulator turns it itself or needs
     // nothing), "sdl" (Thimsy's SDL rotation contract), "hook" (the plane hook's final pass),
     // "config" (the emulator's own rotation setting, written before each launch: `file`, `values`;
-    // W40-D2e, image definitions only).
+    // W40-D2e, image definitions only). "sdl" may have `file` and `values` too: a program that could
+    // turn itself as well, whose own setting is written as off (CU-APPS-TURN-5).
     std::string mode = "none";
-    std::string file;   // config: the ini file the values go in, a template ("{config}" when not given)
-    // config: the settings for each launch rotation (0, 90, 180, 270: counter-clockwise degrees, as
+    std::string file;   // the ini file the values go in, a template ("{config}" when not given)
+    // The settings for each launch rotation (0, 90, 180, 270: counter-clockwise degrees, as
     // RetroArch's video_rotation and launch.json's rotation), every one given.
     std::map<int, std::vector<RotationSetting>> values;
 };

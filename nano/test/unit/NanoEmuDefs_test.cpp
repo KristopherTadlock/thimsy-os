@@ -470,6 +470,17 @@ TEST(NanoEmuDefs, ReadsAConfigRotation) {
     EXPECT_EQ("{home}/x.ini", d.launch[0].rotation.file);
 }
 
+// CU-APPS-TURN-5: SDL turns the window, and the program's own turn is written as off.
+TEST(NanoEmuDefs, ReadsAnSdlRotationWithSettings) {
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(withEntryKey("rotation", std::string(R"({"mode": "sdl", "values": )") + kFourRotations + "}"),
+                            defs::Origin::Image, &d, &error)) << error;
+    EXPECT_EQ("sdl", d.launch[0].rotation.mode);
+    EXPECT_EQ("{config}", d.launch[0].rotation.file);
+    EXPECT_EQ(4u, d.launch[0].rotation.values.size());
+}
+
 TEST(NanoEmuDefs, RefusesAConfigRotationThatBreaksTheRules) {
     // Every rotation given; only the four.
     EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0"}}, "90": {"s": {"k": "1"}}})")));
@@ -489,7 +500,13 @@ TEST(NanoEmuDefs, RefusesAConfigRotationThatBreaksTheRules) {
     // The file: an absolute path or a placeholder's.
     EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "relative.ini")));
     EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "{nope}/x.ini")));
-    // Another mode takes neither key; a user definition never writes a settings file.
+    // Modes none and hook take neither key, sdl only a whole set; a user definition never writes a file.
+    for (const char* mode : {"none", "hook"})
+        EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", std::string(R"({"mode": ")") + mode
+                                                     + R"(", "values": )" + kFourRotations + "}"))) << mode;
+    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "file": "/x.ini"})")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", std::string(R"({"mode": "sdl", "values": )")
+                                                 + kFourRotations + "}"), defs::Origin::User));
     EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "values": {}})")));
     EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations), defs::Origin::User));
     EXPECT_EQ("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl"})"), defs::Origin::User));

@@ -125,6 +125,41 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-PORTS-IMAGE on the ARC-D: force the device off while the image grows, then start PortMaster: it is repaired and every port is there.
 - [ ] CU-PORTS-IMAGE: copy a new PortMaster.img over the mounted one over USB: how does the file transfer write it?
 
+- [ ] CU-APPS-TURN: the device checks on the ARC-D (TEST-PLAN Z3, Z5, D2e, C10 and the browser), above all RetroArch on a display plane with kernel patch 0103.
+- [ ] CU-APPS-TURN-3: a program launched with Screen Orientation on Portrait still gets touches in the landscape picture's axes (as wrong as before). Needs a turn in the hook or in padd.
+- [ ] CU-APPS-TURN-3: the owner's "touch isn't working" is explained for programs, not for Nano's home. Read the line "touch: the first one" in Nano's log and the touchscreen's count in state.txt after a run in which the home was touched.
+- [ ] CU-APPS-TURN-4: other keyboard layouts for a USB keyboard in the browser (US only now).
+- [ ] CU-APPS-TURN-4: WebKit's UI process may still log one warning about the accessibility bus; look at game.log.
+- [ ] Offer patch 0103 upstream once it is confirmed (owner's decision; nothing was sent).
+- [ ] Host tests: panelturn_test and others hang under AddressSanitizer on this WSL unless run with `setarch x86_64 -R`; the makefile could do that itself.
+- [ ] CU-APPS-TURN-5: ScummVM's frame rate on the ARC-D, on SDL's plane or copy path; a ScummVM game with its own rotation_mode in its section still overrides the 0.
+- [ ] R1. In Joey64's fork: apply the four patches from G:/thimsy-linux-logs/joey64-fixes, let its CI pass, release v0.2.18-linux2 (the owner publishes the draft), then move the pin here. Until then Joey64's touch on the ARC-D is a quarter turn off with kernel patch 0104 (CU-ARCD-JOEY64-2).
+- [ ] 22. RG ARC-D: Joey64's library, a GLideN64 game and a parallel-RDP game are upright; docked, upright on the monitor. After R1, a tap in each of the four corners hits what is there.
+- [ ] 23. Start Joey64, PPSSPP and PortMaster from the home: "Starting..." is up until each one's first frame, with no console and no black gap; after each, Nano comes back. Repeat on a monitor.
+- [ ] 24. Time Joey64's start before and after CU-ARCD-JOEY64-4 and R1: first start with a new ROM folder, a second start, and library to game.
+- [ ] 25. After R1: how long the first quit takes on the ARC-D while it writes the class archive (limit 12 s), and the archives' size in /storage/.local/share/joey64/cache.
+- [ ] 26. With the library open: which threads use the CPU (the --warm helper, the scan, Skia or the JIT), before and after R1.
+- [ ] 27. A switch from one running game to the next still shows a dark screen; decide whether it needs "Starting..." too.
+- [ ] CU-ARCD-APPS-PM-1: on the RG ARC-D, open PortMaster (first and second start, with and without Wi-Fi), install one port, play it and quit it. Not yet run on a device.
+- [ ] CU-ARCD-APPS-PM-2: on a device, check that a program that fails at its start gives "The app did not start" or "The game did not start", and that session.log has its last lines.
+- [ ] PortMaster, minor: `funcs.txt` unpacks NotoSans.tar.xz with a plain `tar -xf`, which gave "tar: invalid tar magic" in the PC test with Ubuntu's BusyBox. PortMaster's program unpacks the file itself, so nothing is missing. If a port is found that needs it, consider `CONFIG_FEATURE_SEAMLESS_XZ` and tar's autodetection in the BusyBox fragment.
+- [ ] PortMaster, minor: individual ports may call other commands the image lacks (`stat`, `timeout`, `find -delete`). PortMaster itself does not use them; check when a port fails, its last lines are now in the log.
+- [ ] At the next PortMaster release: check that read-timeout.py still applies, or drop it if upstream's fetch() catches a read timeout.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Start the DS game (Blimp Chicken DS). The intro text appears, then the title. It must not stay white.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Press C and let go. An arrow appears on the DS's lower screen, with a hint for 5 seconds. Press C again: it goes.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: With the arrow on, tap the D-pad: small steps. Hold it: it gets faster and stops at the edges. B touches. The intro is skipped by a touch.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Start "Fly Survival", move the arrow to the cooler, hold B, move with the D-pad, let go.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Turn the arrow off: the D-pad and B belong to the game again.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Press F, choose SeedlessDS Menu, then Touch pointer. It turns on and the game goes on.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: In that menu walk through Settings, Controller, Map gamepad buttons, save and load state with the D-pad and two buttons only.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Open a text field (for example the name of a key profile) and type with the D-pad.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Hold Select + R1 for 2 seconds (Mouse Mode). The D-pad moves the arrow, B touches, in the game and in SeedlessDS's menus. Hold again to turn it off.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Choose a layout with one screen, turn the pointer on: the touch screen shows. Turn it off: the chosen screen is back.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Close the game, start it again: the pointer is off. For a game that saves, check that the .dsv file beside the game has today's time.
+- [ ] SeedlessDS on Android: the same core fix (CU-SEEDLESS-FIFO-1), then the DS homebrew there.
+- [ ] SeedlessDS: run its test programs once through CMake on a fast machine, and the whole-program scripts (Xvfb, xdotool).
+- [ ] SeedlessDS: C pressed while F is held may count as C alone and turn the pointer on. Not checked.
+
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 
 Checks on the corrected card:

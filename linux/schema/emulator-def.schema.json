@@ -151,7 +151,7 @@
           "additionalProperties": false,
           "properties": {
             "mode": {"enum": ["none", "sdl", "hook", "config"]},
-            "file": {"type": "string", "pattern": "^(/|\\{(home|config)\\})[^\\u0000-\\u001f]*$", "description": "With mode config: the ini file the values go in ({config} when absent)."},
+            "file": {"type": "string", "pattern": "^(/|\\{(home|config)\\})[^\\u0000-\\u001f]*$", "description": "With mode config or sdl: the ini file the values go in ({config} when absent)."},
             "values": {
               "type": "object",
               "additionalProperties": false,
@@ -162,7 +162,7 @@
                 "180": {"$ref": "#/definitions/rotation_settings"},
                 "270": {"$ref": "#/definitions/rotation_settings"}
               },
-              "description": "With mode config: the settings written before each launch for its rotation (0 docked or on a landscape panel, else the panel's: counter-clockwise degrees, as video_rotation and launch.json's rotation). Set whatever they were (the panel's turn is not the user's); the file and its folder are made when missing. Image definitions only (W40-D2e)."
+              "description": "With mode config, or with sdl for a program that could turn itself too (its own setting is then written as off, CU-APPS-TURN-5): the settings written before each launch for its rotation (0 docked or on a landscape panel, else the panel's: counter-clockwise degrees, as video_rotation and launch.json's rotation). Set whatever they were (the panel's turn is not the user's); the file and its folder are made when missing. Image definitions only (W40-D2e)."
             }
           },
           "description": "How a portrait panel is turned for this game: none (Thimsy turns nothing; also every retroarch-kind definition, because RetroArch asks for its own turn by the video_rotation Nano writes at each launch, and the Linux launcher reads any other mode there as none), sdl (Thimsy's SDL turns the window; on a turned panel a port's launch also gets THIMSY_TURN_COPY=auto, so a program whose own SDL turns nothing is turned by the plane hook), hook (the plane hook turns each frame with one copy: a port whose own SDL cannot be replaced; launch.json's rotation_mode hook makes the session set THIMSY_TURN_COPY=1), or config (the emulator's own rotation setting; Thimsy's SDL is then told not to turn it)."

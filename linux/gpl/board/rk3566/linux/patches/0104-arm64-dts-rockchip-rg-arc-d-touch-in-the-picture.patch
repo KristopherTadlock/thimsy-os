@@ -1,0 +1,35 @@
+SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+Thimsy-Provenance: written for Thimsy (step CU-APPS-TURN, 2026-12-26); the property is mainline's, which ROCKNIX's 0025-arc-swap-touch-axes.patch replaces for its compositor
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] arm64: dts: rockchip: RG ARC-D: report touches in the picture's axes
+
+The touch chip counts 0 to 639 along the panel's long side from the left
+of the picture and 0 to 479 along its short side from the bottom of it.
+Mainline inverts y, which gives the picture the user sees. ROCKNIX swaps
+the axes instead, which gives the panel's own portrait frame, for sway to
+turn with the output. Thimsy runs programs straight on KMS, where the picture
+is turned by the program, the hook or a plane, and SDL, RetroArch and Cog
+hand a touch on as it comes: on this panel it landed a quarter turn away.
+A program that turns the touch with its picture must not do so here
+(CU-APPS-TURN-5).
+
+Go back to mainline's. Nano is told by device.json's touch block that the
+axes are the picture's (docs/linux/DECISIONS.md CU-APPS-TURN-3).
+
+---
+ .../boot/dts/rockchip/rk3566-anbernic-rg-arc-d.dts | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg-arc-d.dts b/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg-arc-d.dts
+--- a/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg-arc-d.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg-arc-d.dts
+@@ -33,7 +33,8 @@
+ 		pinctrl-0 = <&touch_int>;
+ 		pinctrl-names = "default";
+ 		reset-gpios = <&gpio4 RK_PA6 GPIO_ACTIVE_HIGH>;
+-        touchscreen-swapped-x-y;
++		/* the picture's own axes: Thimsy has no compositor to turn a touch */
++		touchscreen-inverted-y;
+ 		touchscreen-size-x = <640>;
+ 		touchscreen-size-y = <480>;
+ 	};

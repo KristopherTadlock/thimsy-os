@@ -128,6 +128,7 @@ copy_logs() {
 		done
 		ls -l "$R/sys/class/drm" "$R/dev/dri"
 		cat "$R/sys/kernel/debug/devices_deferred"
+		cat "$R/proc/interrupts"	# does the touchscreen's count rise at a touch
 		ps
 	} > "$OUT/state.new" 2>/dev/null
 	mv "$OUT/state.new" "$OUT/state.txt"

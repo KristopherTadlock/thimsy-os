@@ -239,6 +239,10 @@ extern void (*sDrmPlatformFrameHook)();
 // at the start of drmStop(), while sDrmFd and the EGL context are still Nano's, so the platform turns off
 // and frees what it lit on the card itself (Linux: Dual Screen's second screen) before the card goes.
 extern void (*sDrmPlatformStopHook)();
+// The platform keeps the picture Nano last showed on the screen after drmStop() and Nano's exit, until the
+// program it hands the card to draws (never set by the firmware, where SurfaceFlinger has the next picture).
+// Called on the render thread when a launch ends the menu, with the last flip queued and sDrmFd still Nano's.
+inline bool (*sDrmPlatformLeavePictureHook)() = nullptr;
 // The platform's two built-in panels (DUAL-PANEL, CU-DUAL-PANEL-1; never set by the firmware, which
 // reads Android's properties). sDrmPanelMainPortHook: the video port (the CRTC's index on the card)
 // of the panel that takes the menus, in place of persist.gammaos.nano.primary_display (-1: none

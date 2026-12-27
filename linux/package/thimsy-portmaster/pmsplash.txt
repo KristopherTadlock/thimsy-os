@@ -1,0 +1,12 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+#
+# Thimsy's stand-in for PortMaster's utils/pmsplash.txt, which PortMaster.sh
+# sources before it starts its program (CU-ARCD-APPS-PM-3). Upstream's starts a
+# LOVE program that shows a splash. With no display server that program is the
+# screen's DRM master, and PortMaster's own program opens the screen before it
+# asks the splash to stop: SDL then finds no usable video device and PortMaster
+# ends at once. Nano's own picture stays up while PortMaster starts, so nothing
+# is lost. portmaster-prepare puts this file in the control folder at every
+# start, over the one a copy or a self-update brings.
+:

@@ -26,7 +26,7 @@
         180,
         270
       ],
-      "description": "Clockwise rotation that turns the native mode into the landscape image the user sees. Not 0 on a panel mounted sideways: the OS then turns every program's picture (docs/linux/DECISIONS.md CU-TURN)."
+      "description": "How far clockwise the landscape image the user sees is turned to stand in the native mode's frame (the device tree's rotation): 90 puts the image's top left corner at the native frame's top right. launch.json's rotation and THIMSY_PANEL_ROTATION count the same turn counter-clockwise, 270 there (CU-APPS-TURN-1). Not 0 on a panel mounted sideways: the OS then turns every program's picture (docs/linux/DECISIONS.md CU-TURN)."
     },
     "rotation_source": {
       "enum": [

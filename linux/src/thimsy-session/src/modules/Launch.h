@@ -113,6 +113,8 @@ constexpr const char* kSdlLib32 = "/usr/lib32/libSDL2-2.0.so.0";
 constexpr const char* kStageLog = "/run/thimsy/log/stage.log";
 constexpr const char* kGameLog = "/run/thimsy/log/nano/game.log";
 
+// "1" while Nano's home draws on the card (nano/NanoMenuDrm.cpp, drmEarlySplash and drmStop).
+constexpr const char* kKeyNanoOnCard = "sys.gammaos.nano.drm_active";
 constexpr const char* kKeyStagePid = "sys.thimsy.stage.pid";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // The running definition's id, for padd's per-emulator action sets (PADD-ACTIONS) and the overlay.

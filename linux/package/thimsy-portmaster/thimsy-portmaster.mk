@@ -59,6 +59,10 @@ define THIMSY_PORTMASTER_EXTRACT_CMDS
 		echo "thimsy-portmaster: no PortMaster/PortMaster.sh in $(THIMSY_PORTMASTER_SOURCE)"; exit 1; }
 endef
 
+# Counted up when the image's copy of the same release changes: .thimsy-pin has
+# it, so a control folder with the old copy gets the new one.
+THIMSY_PORTMASTER_CHANGES = -thimsy1
+
 # What the image leaves out of the zip (see above); the find names are globs.
 THIMSY_PORTMASTER_LEAVE_OUT = \
 	gptokeyb gptokeyb.* gptokeyb2 gptokeyb2.* libinterpose.* 7zzs.* \
@@ -74,6 +78,9 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 #                                            sources it as mod_${CFW_NAME}.txt
 #                                            (CFW_NAME is Thimsy from
 #                                            /etc/os-release; research 3.3)
+# /usr/share/thimsy/portmaster/pmsplash.txt  the splash's stand-in, which shows
+#                                            nothing: portmaster-prepare puts it
+#                                            in utils/ at every start
 # /roms/ports -> /storage/ports             ES-DE's and PortMaster's folder
 # /usr/lib/libtheoradec.so.1 -> .so.2       the name the LÖVE runtime was linked
 #                                            against. libtheora 1.2.0 raised the
@@ -82,6 +89,7 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 #                                            functions, structures and symbol
 #                                            version (libtheoradec_1.0) are 1.1.1's
 #
+# read-timeout.py changes one line of the release's Python (its docstring).
 # The last step stops the build when a binary of the release (the LÖVE runtime,
 # sdl2imgshow and the rest) needs a library, or a symbol version of one, that
 # neither the release nor the image has.
@@ -89,17 +97,21 @@ define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 	rm -rf $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster
 	mkdir -p $(TARGET_DIR)/usr/share/thimsy/portmaster
 	cp -a $(@D)/PortMaster $(TARGET_DIR)/usr/share/thimsy/portmaster/
+	$(HOST_DIR)/bin/python3 $(THIMSY_PORTMASTER_PKGDIR)/read-timeout.py \
+		$(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster/pylibs.zip
 	for n in $(THIMSY_PORTMASTER_LEAVE_OUT); do \
 		find $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster -depth -name "$$n" \
 			-exec rm -rf {} + || exit 1; \
 	done
-	echo "$(THIMSY_PORTMASTER_VERSION)" > $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster/.thimsy-pin
+	echo "$(THIMSY_PORTMASTER_VERSION)$(THIMSY_PORTMASTER_CHANGES)" > $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster/.thimsy-pin
 	for f in portmaster-prepare start run-port gamelist-merge.py; do \
 		$(INSTALL) -D -m 0755 $(THIMSY_PORTMASTER_PKGDIR)/$$f \
 			$(TARGET_DIR)/usr/share/thimsy/portmaster/$$f || exit 1; \
 	done
-	$(INSTALL) -D -m 0644 $(THIMSY_PORTMASTER_PKGDIR)/mod_Thimsy.txt \
-		$(TARGET_DIR)/usr/share/thimsy/portmaster/mod_Thimsy.txt
+	for f in mod_Thimsy.txt pmsplash.txt; do \
+		$(INSTALL) -D -m 0644 $(THIMSY_PORTMASTER_PKGDIR)/$$f \
+			$(TARGET_DIR)/usr/share/thimsy/portmaster/$$f || exit 1; \
+	done
 	mkdir -p $(TARGET_DIR)/roms
 	ln -sfn /storage/ports $(TARGET_DIR)/roms/ports
 	test -e $(TARGET_DIR)/usr/lib/libtheoradec.so.2 || { \

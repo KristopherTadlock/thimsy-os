@@ -4190,6 +4190,12 @@ void NanoMenu::pollInput() {
                 // state for this report is in mTouchDown).
                 touchPanelsMirror();
                 touchVizFeed(fd);   // Show Touches / Pointer Location: the report (parity-13)
+                if (mTouchDown && !mTouchWasDown && !mTouchFromPointer) {
+                    nanoplat::InputPolicy* const policy = nanoplat::get().input.get();
+                    float atX = 0.0f, atY = 0.0f;
+                    if (policy->wantsTouchPress() && touchMapRaw(mTouchRawX, mTouchRawY, atX, atY))
+                        policy->touchPressed(mTouchRawX, mTouchRawY, atX, atY);
+                }
                 if (mTouchDown && !mTouchWasDown) mNdsDragMode = 0;
                 if (mPromptUp) promptTouchFrame();   // a Nano pop-up takes the touch
                 else if (dockNoticeShowing()) dockNoticeTouchFrame();   // so does a dock notice: a tap closes it

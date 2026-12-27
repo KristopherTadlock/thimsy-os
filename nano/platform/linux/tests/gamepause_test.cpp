@@ -650,13 +650,13 @@ TEST_F(GamePauseTest, TurnLiveDispatchesByLaunchKind) {
     };
     // RetroArch: THIMSY_ROTATION through the stage (portrait on a 90 panel is rotation 0), and the
     // same rotation to the hook, whose shader follows RetroArch's picture.
-    writeLaunch(R"({"rotation":90,"rotation_mode":"none","sdl_program":"0","close":"retroarch"})");
+    writeLaunch(R"({"rotation":270,"rotation_mode":"none","sdl_program":"0","close":"retroarch"})");
     EXPECT_TRUE(p->turnLive("portrait"));
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage ra THIMSY_ROTATION 0"}));
     EXPECT_EQ(lines, (std::vector<std::string>{"rotation 0"}));
     lines.clear();
     // Thimsy's SDL: the new launch rotation on overlay.sock.
-    writeLaunch(R"({"rotation":90,"rotation_mode":"sdl","sdl_program":"1","close":"sigterm"})");
+    writeLaunch(R"({"rotation":270,"rotation_mode":"sdl","sdl_program":"1","close":"sigterm"})");
     EXPECT_TRUE(p->turnLive("rev_portrait"));
     EXPECT_EQ(lines, (std::vector<std::string>{"rotation 180"}));
     // Auto takes the accelerometer's turn now (IIO-ACCEL's key), Landscape with none published.
@@ -665,11 +665,11 @@ TEST_F(GamePauseTest, TurnLiveDispatchesByLaunchKind) {
     EXPECT_EQ(lines.back(), "rotation 180");
     property_set("sys.thimsy.accel.turn", "");
     EXPECT_TRUE(p->turnLive("auto"));
-    EXPECT_EQ(lines.back(), "rotation 90");
+    EXPECT_EQ(lines.back(), "rotation 270");
     // A config program: the hook's fitted copy, by the delta from its launch turn.
-    writeLaunch(R"({"rotation":90,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
+    writeLaunch(R"({"rotation":270,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
     EXPECT_TRUE(p->turnLive("portrait"));
-    EXPECT_EQ(lines.back(), "turn 270");
+    EXPECT_EQ(lines.back(), "turn 90");
     EXPECT_TRUE(p->turnLive("landscape"));  // back to the launch orientation: the copy off
     EXPECT_EQ(lines.back(), "turn 0");
     // A monitor is never turned.
@@ -677,7 +677,7 @@ TEST_F(GamePauseTest, TurnLiveDispatchesByLaunchKind) {
     EXPECT_FALSE(p->turnLive("portrait"));
     // No hook connection (the overlay layer took its sender away): nothing is sent, the next
     // launch turns it.
-    writeLaunch(R"({"rotation":90,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
+    writeLaunch(R"({"rotation":270,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
     p->setVerbSender(nullptr);
     const size_t before = lines.size();
     EXPECT_FALSE(p->turnLive("portrait"));
