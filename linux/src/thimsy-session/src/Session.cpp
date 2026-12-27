@@ -159,6 +159,8 @@ constexpr const char* kKeyShowOverlay = "sys.gammaos.nano.show_overlay";
 // "1" while the device sleeps without a suspend (holdScreenOff), "0" once it wakes: Nano runs on
 // meanwhile, and stops taking input and drawing on it (nano's Power::heldDark).
 constexpr const char* kKeyPowerHeld = "sys.thimsy.power.held";
+// "1" while a sleep has the game stopped (execStep); padd's kGameStoppedKey.
+constexpr const char* kKeyGameStopped = "sys.thimsy.game.stopped";
 // Nano's brightness record (1-255), which its own brightness bar reads and writes.
 constexpr const char* kKeyNanoBrightness = "persist.gammaos.nano.brightness";
 // The index and range Nano's volume bar reads (Y-2b), as PhoneWindowManager publishes them.
@@ -2099,7 +2101,12 @@ void Session::runPowerWatch(Ms now) {
 void Session::execStep(const Step& s) {
     switch (s.kind) {
         case StepKind::SetProp: store_->set(s.target, s.value); break;
-        case StepKind::SignalGroup: kill(-s.pgid, s.signal); break;
+        case StepKind::SignalGroup:
+            // padd drops a press over a game that is stopped, not one over a game that runs again.
+            if (s.signal == SIGCONT) store_->set(kKeyGameStopped, "0");
+            kill(-s.pgid, s.signal);
+            if (s.signal == SIGSTOP) store_->set(kKeyGameStopped, "1");
+            break;
         case StepKind::Script: {
             SpawnSpec sp;
             sp.argv = {P("/etc/init.d/deferred/" + s.target), s.value};
