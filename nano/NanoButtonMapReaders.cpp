@@ -1522,7 +1522,8 @@ ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
             key("stick-l:down", {sdlStick(false, true, 1)});
             key("stick-l:left", {sdlStick(false, false, -1)});
             key("stick-l:right", {sdlStick(false, false, 1)});
-            res.hotkeys.push_back({"Pause menu", sdlInputs(Sdl::LTrigger)});
+            // Its axis and its key are alternatives, not a chord: one row each.
+            for (const Input& in : sdlInputs(Sdl::LTrigger)) res.hotkeys.push_back({"Pause menu", {in}});
             res.hotkeys.push_back({"Pause menu", sdlInputs(Sdl::Guide)});
             return res;
         }

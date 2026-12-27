@@ -192,7 +192,8 @@ class LinuxServices(util.TestCase):
         s = read("linux", "src", "thimsy-session", "src", "modules", "Launch.cpp")
         self.assertIn('d.verb("next");', s)
         # The notice says which of the two did not start, by the kind the Launcher wrote (NanoLaunchGuard.h).
-        self.assertIn('writeNanoNotice(ctx, "launch_failed", ctx.store().get(kKeyLaunchNextKind) == "app" ? "app" : "")', s)
+        self.assertIn('if (a_.chained) launchFailedNotice(ctx, ctx.store().get(kKeyLaunchNextKind) == "app");', s)
+        self.assertIn('writeNanoNotice(ctx, "launch_failed", app ? "app" : "");', s)
 
     def test_padd_reads_the_profiles_once_per_game(self):
         s = read("linux", "src", "thimsy-padd", "src", "core", "Router.cpp")

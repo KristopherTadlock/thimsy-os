@@ -42197,10 +42197,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..35fd8172537
+index 00000000000..e345a23c317
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4494 @@
+@@ -0,0 +1,4495 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43725,7 +43725,8 @@ index 00000000000..35fd8172537
 +            key("stick-l:down", {sdlStick(false, true, 1)});
 +            key("stick-l:left", {sdlStick(false, false, -1)});
 +            key("stick-l:right", {sdlStick(false, false, 1)});
-+            res.hotkeys.push_back({"Pause menu", sdlInputs(Sdl::LTrigger)});
++            // Its axis and its key are alternatives, not a chord: one row each.
++            for (const Input& in : sdlInputs(Sdl::LTrigger)) res.hotkeys.push_back({"Pause menu", {in}});
 +            res.hotkeys.push_back({"Pause menu", sdlInputs(Sdl::Guide)});
 +            return res;
 +        }

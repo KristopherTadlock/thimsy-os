@@ -42140,10 +42140,10 @@ index 00000000000..dfc674d5e04
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..d168e54e052
+index 00000000000..db57dbb6588
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,5028 @@
+@@ -0,0 +1,5026 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -45811,9 +45811,7 @@ index 00000000000..d168e54e052
 +    // The shoulders as gpl/patches/ppsspp 0001 has them, by the codes SDL's build sends (192 is R1).
 +    EXPECT_EQ("L1", m["btn-l"]);
 +    EXPECT_EQ("R1", m["btn-r"]);
-+    std::set<std::string> menu;
-+    for (const auto& h : r.hotkeys) if (h.action == "Pause menu") menu.insert(h.keys);
-+    EXPECT_EQ((std::set<std::string>{"L2", "Home"}), menu);
++    EXPECT_EQ("L2 / Home", hotkeys(r)["Pause menu"]);
 +}
 +
 +// ScummVM's SDL backend: the same JOY_* names by SDL's positions; the Android backend's keymap is
