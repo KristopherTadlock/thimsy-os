@@ -113,23 +113,22 @@ $(O)/bench/eq_bench: $(SRC)/tests/bench.cpp $(REL_CORE) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) -O2 -g $(FP) $(DEFS) $(INC) $^ -pthread -o $@
 
+# Programs check runs, built and not run: tests/run.sh cxx builds them with several compilers at once
+# (THIMSY_CXX_JOBS), then has check build what is missing here and run the tests one after another.
+check-programs: guard $(O)/test/eq_test
+ifeq ($(HAVE_ALSA),yes)
+check-programs: $(O)/test/extplug_test $(O)/asan/$(PLUGIN)
+endif
+
 PY_CHECKS = $(PYTHON) -B $(SRC)/tests/test_golden.py && $(PYTHON) -B $(SRC)/tests/test_eq_conf.py
 
-# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
-# (THIMSY_CXX_JOBS), then has check run the tests one after another.
-CHECK_PROGRAMS := $(O)/test/eq_test
 ifeq ($(HAVE_ALSA),yes)
-CHECK_PROGRAMS += $(O)/test/extplug_test $(O)/asan/$(PLUGIN)
-endif
-check-programs: guard $(CHECK_PROGRAMS)
-
-ifeq ($(HAVE_ALSA),yes)
-check: guard $(CHECK_PROGRAMS)
+check: guard $(O)/test/eq_test $(O)/test/extplug_test $(O)/asan/$(PLUGIN)
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/eq_test
 	$(TEST_ENV) THIMSY_EQ_PLUGIN=$(O)/asan/$(PLUGIN) $(TEST_RUN) $(O)/test/extplug_test
 	$(PY_CHECKS)
 else
-check: guard $(CHECK_PROGRAMS)
+check: guard $(O)/test/eq_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/eq_test
 	$(PY_CHECKS)
 	@echo "thimsy-eq: no alsa-lib headers (pkg-config alsa): the extplug test is skipped" >&2
