@@ -253,11 +253,12 @@ TEST(NanoEmuDefs, AnIconIsAPngOfTheImagesOrTheUsersOwn) {
         EXPECT_NE("(accepted)", refusal(with(bad))) << bad;
     // A user's may be in its own folder; one that breaks the rule is left out, and the app stays.
     const std::string own = "/storage/.config/thimsy/emulators/tool/icon.png";
-    ASSERT_TRUE(defs::parse(with(R"("icon": ")" + own + R"(", )"), defs::Origin::User, &d, &error)) << error;
+    ASSERT_TRUE(defs::parse(with(R"("icon": ")" + own + R"(", )"), defs::Origin::User, &d, &error,
+                            kUserDir)) << error;
     EXPECT_EQ(own, d.icon);
     EXPECT_TRUE(d.notes.empty());
     ASSERT_TRUE(defs::parse(with(R"("icon": "/storage/.config/thimsy/emulators/other/icon.png", )"),
-                            defs::Origin::User, &d, &error)) << error;
+                            defs::Origin::User, &d, &error, kUserDir)) << error;
     EXPECT_EQ("", d.icon);
     EXPECT_EQ(1u, d.notes.size());
 }
