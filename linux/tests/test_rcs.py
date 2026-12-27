@@ -2835,6 +2835,12 @@ class TestSshStatic(unittest.TestCase):
         self.assertEqual(sorted(check_rcs.HELPERS),
                          sorted(["board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL) + net]
                                 + ["board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]))
+        # The programs run by hand need no init library, and are checked as scripts all the same.
+        self.assertEqual(check_rcs.TOOLS, ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"])
+        roles = check_rcs.scripts(LINUX)
+        self.assertEqual(roles["tool"], [LINUX / check_rcs.TOOLS[0]])
+        self.assertIn(LINUX / check_rcs.TOOLS[0], check_rcs.executables(LINUX, roles))
+        self.assertIn(LINUX / check_rcs.TOOLS[0], check_rcs.all_scripts(LINUX, roles))
         self.assertIn("tcpsvd", check_rcs.FORBIDDEN_SYNC)
         self.assertIn("TCPSVD", check_rcs.FORBIDDEN_SYNC_VARS)
 

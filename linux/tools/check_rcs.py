@@ -19,7 +19,7 @@ post-build and post-image runners, their parts and what the parts source:
   * the S and D scripts are exactly those of E.5, in that order, and
     inittab holds its four entries and nothing else;
   * no overlay holds a script this file does not know (a new helper goes into
-    HELPERS), or a second init library, init.conf or inittab;
+    HELPERS, a program run by hand into TOOLS), or a second init library, init.conf or inittab;
   * the synchronous part (rcS, S*, the library, the family hooks) starts no
     service, waits, scans or disk tool from FORBIDDEN_SYNC: plan 9.3 keeps
     rcS near 0.1 s. A line may allow one name with "# rcs-allow: NAME";
@@ -54,9 +54,10 @@ HELPERS = [OVERLAY + "/usr/libexec/thimsy/ssh-gate", OVERLAY + "/usr/sbin/thimsy
            OVERLAY + "/usr/share/thimsy/net/wpa-action", OVERLAY + "/usr/share/thimsy/net/udhcpc.script",
            OVERLAY + "/usr/share/thimsy/net/wired-action",
            # Development images only. rcS starts it, but it works in the background: rcS does not wait.
-           "board/common/rootfs-overlay-dev/etc/init.d/S00devlog",
-           # Development images only; run by hand.
-           "board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"]
+           "board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]
+# Programs a person runs by hand, on development images only. They stand alone, without the init library:
+# each may be copied to an older card.
+TOOLS = ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"]
 
 # E.5's order, refined in docs/init.md (D05family added; S04board and D62fwcheck,
 # docs/linux/DEVICE-CATALOG.md 6.2 and 7).
@@ -144,10 +145,11 @@ def family_hooks(linux: Path) -> List[Path]:
 
 
 def scripts(linux: Path) -> Dict[str, List[Path]]:
-    """The scripts by role: sync, deferred, shutdown, helper, sourced, build."""
+    """The scripts by role: sync, deferred, shutdown, helper, tool, sourced, build."""
     initd = linux / INITD
     roles: Dict[str, List[Path]] = {
-        "sync": [], "deferred": [], "shutdown": [], "helper": [], "sourced": [], "build": []}
+        "sync": [], "deferred": [], "shutdown": [], "helper": [], "tool": [], "sourced": [],
+        "build": []}
     if (initd / "rcS").exists():
         roles["sync"].append(initd / "rcS")
     roles["sync"] += sorted(p for p in initd.glob("S*") if p.is_file())
@@ -157,6 +159,7 @@ def scripts(linux: Path) -> Dict[str, List[Path]]:
     if (initd / "rcK").exists():
         roles["shutdown"].append(initd / "rcK")
     roles["helper"] += [linux / h for h in HELPERS if (linux / h).exists()]
+    roles["tool"] += [linux / h for h in TOOLS if (linux / h).exists()]
     for rel in (LIB, CONF, NET_LIB):
         if (linux / rel).exists():
             roles["sourced"].append(linux / rel)
@@ -179,7 +182,7 @@ def scripts(linux: Path) -> Dict[str, List[Path]]:
 def executables(linux: Path, roles: Dict[str, List[Path]]) -> List[Path]:
     """Scripts that are run, not only sourced."""
     out = []
-    for role in ("sync", "deferred", "shutdown", "helper", "build"):
+    for role in ("sync", "deferred", "shutdown", "helper", "tool", "build"):
         out += roles[role]
     out += family_hooks(linux)
     return out
@@ -396,7 +399,8 @@ def check_strays(linux: Path, rep: Report, known: Sequence[Path]) -> None:
         with open(p, "rb") as f:
             script = f.read(2) == b"#!"
         if script or (p.parent.name == "init.d" and p.parent.parent.name == "etc"):
-            rep.problem(f"{rel(linux, p)}: a script check_rcs.py does not know (a helper goes into HELPERS)")
+            rep.problem(f"{rel(linux, p)}: a script check_rcs.py does not know (a helper goes into HELPERS, "
+                        "a program run by hand into TOOLS)")
             continue
         # The library and init.conf have no "#!": they are sourced.
         common = OVERLAY + re.sub(r"^.*?/rootfs-overlay[^/]*", "", rel(linux, p))
