@@ -85,7 +85,6 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] RG ARC-D: no kernel text at the start or between Nano and a game; a card built with `THIMSY_PANEL_CONSOLE=1` shows it and the serial login still works; a forced panic leaves its record in `.bootlog/<n>/crash`.
 - [ ] How often "tuning execution failed" appears in ten starts (once in arcd-run1's two starts); patch 0046 only shortens each failed step.
 - [ ] Release images keep no record of a crash (only test cards reserve the memory for it).
-- [ ] `thimsy_import`'s `test_generated_matches_hand_written_pad_facts` fails since the ARC-D's A and B were corrected (887e3c16c): the importer still gives ROCKNIX's swap.
 - [ ] A cold start shows the logo, upright, until the menu, with no black gap or jump when Nano takes over. Note the time of the first picture (`/run/thimsy/log/splash.log`, and a film).
 - [ ] The status line changes: Starting up, Starting system services, Getting the menu ready, Loading your theme.
 - [ ] Compare `linux/tools/boot_times.py` with and without `thimsy-splash`: rcS and the menu must not come later.
