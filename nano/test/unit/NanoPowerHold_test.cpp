@@ -61,6 +61,20 @@ TEST(PowerHoldHome, NoMenuDropsTheHold) {
     EXPECT_FALSE(homePowerMenu(true, false, false, false));
 }
 
+// The RG ARC-D with an ES-DE theme (2026-12-27): Power held over a game showed the game list.
+TEST(PowerHoldRaise, OverAnAppThePowerHoldOpensTheQuickMenu) {
+    EXPECT_TRUE(raiseOpensQuickMenu(0, true, false));
+    EXPECT_TRUE(raiseOpensQuickMenu(1, false, false));   // the function button, as before
+}
+
+TEST(PowerHoldRaise, NothingElseWithoutACodeOpensIt) {
+    EXPECT_FALSE(raiseOpensQuickMenu(0, false, false));  // the keyboard, a pop-up, the PSP clock
+    EXPECT_FALSE(raiseOpensQuickMenu(2, false, false));  // Applications
+    EXPECT_FALSE(raiseOpensQuickMenu(3, false, false));  // the button map
+    EXPECT_FALSE(raiseOpensQuickMenu(0, true, true));    // raised as the home
+    EXPECT_FALSE(raiseOpensQuickMenu(1, false, true));
+}
+
 // Quick Menu > Power over a running RetroArch game.
 TEST(ShutdownExit, NoGameNothingToDo) {
     const ShutdownExit e = shutdownExit(false, false, true, true);

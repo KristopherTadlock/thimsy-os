@@ -1807,7 +1807,9 @@ void NanoMenu::overlayPrepareXmb(int summon) {
     }
     if (mOverlayWallpaper) esdeReturnHome();   // raised as the launcher after an app exited
     if (mOverlayWallpaper) returnPlaceReadProp();   // review50: a search launch's place (XMB, Minima), taken here
-    if (summon == 1 && !mOverlayWallpaper && !quickMenuOpen()) toggleQuickMenu();
+    if (powerhold::raiseOpensQuickMenu(summon, mRaiseKind == overlaypause::RaiseKind::PowerHold, mOverlayWallpaper) &&
+        !quickMenuOpen())
+        toggleQuickMenu();
     if (!mOverlayWallpaper) mAppsReturn = QsReturn();   // the menu was reset above
     if (summon == 2 && !mOverlayWallpaper) {
         openApplicationsView();

@@ -48,6 +48,14 @@ inline OverlayAct overlayAction(bool taken, bool shutdown, bool shown, bool wall
     return OverlayAct::Hide;
 }
 
+// Whether a raise over an app opens the Quick Menu itself. summon: qs_summon's code (1: the function
+// button). powerRaise: raised by a power hold (overlaypause::RaiseKind::PowerHold), which has no code.
+// The XMB only needs its first category selected for that; in an ES-DE theme, Minima or the DSi theme
+// the Quick Menu is a level of its own, and a power hold over a game showed the game list instead.
+inline bool raiseOpensQuickMenu(int summon, bool powerRaise, bool wallpaper) {
+    return !wallpaper && (summon == 1 || (summon == 0 && powerRaise));
+}
+
 // Whether the home opens Quick Menu > Power on a taken hold. overlayMode: this Nano is the overlay
 // (overlayAction answers there, and pollInput does not take the hold, so the overlay's poll gets it).
 inline bool homePowerMenu(bool taken, bool overlayMode, bool promptUp, bool menuOn) {
