@@ -3680,7 +3680,7 @@ TEST(ButtonMapLinux, PpssppSdlDefaults) {
     // The shoulders as gpl/patches/ppsspp 0001 has them, by the codes SDL's build sends (192 is R1).
     EXPECT_EQ("L1", m["btn-l"]);
     EXPECT_EQ("R1", m["btn-r"]);
-    EXPECT_EQ("L2 / Home", hotkeys(r)["Pause menu"]);   // one row for the action; the trigger is no chord
+    EXPECT_EQ("L2 / Home", hotkeys(r)["Pause menu"]);
 }
 
 // ScummVM's SDL backend: the same JOY_* names by SDL's positions; the Android backend's keymap is
