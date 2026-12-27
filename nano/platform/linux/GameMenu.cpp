@@ -35,7 +35,7 @@ bool gameMenuActionPresent() { return true; }
 // thimsy-padd keeps Mouse Mode off over the browser and with Controller Bindings off (Router::updateMouse).
 bool mouseModeRowOffered() {
     return property_get_int32(thimsy::padd::kGameBrowserKey, 0) == 0 &&
-           property_get_int32("sys.gammaos.bindings.enabled", 1) != 0;
+           property_get_int32(thimsy::padd::kBindingsKey, 1) != 0;
 }
 
 bool runGameMenuAction() {

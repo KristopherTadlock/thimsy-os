@@ -3496,6 +3496,7 @@
   },
   "platform/linux/Capabilities.cpp": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoLowMem.h",
     "nano:platform/linux/Capabilities.h",
     "shim:compat/include/cutils/properties.h",
