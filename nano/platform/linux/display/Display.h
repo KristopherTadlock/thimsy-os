@@ -111,8 +111,10 @@ class Kms {
     virtual void setRotationDeg(int deg) = 0;    // sDrmRotationDeg
     virtual void setHomeTurnDeg(int deg) = 0;    // sDrmHomeTurnDeg: the Screen Orientation row's (W40-D4b)
     // The panel's flip keys (sDrmFlipH/sDrmFlipV): read them (drmReadFlipProps) when the picture is
-    // on the panel, clear them on a monitor. The overlay's startScanout, which splashes nothing.
-    virtual void readPanelFlips(bool onPanel) = 0;
+    // on the panel, clear them on a monitor; and add the y-flip a panel installed turned by installDeg
+    // needs (turnedPanelFlipsV). After each splash and take-back, once the rotation is known, and at the
+    // overlay's startScanout, which splashes nothing.
+    virtual void readPanelFlips(bool onPanel, int installDeg) = 0;
     virtual std::string panelOrientation() = 0;  // the primary connector's, readPanelOrientation()
     virtual void waitForFlips() = 0;             // drmDrainPageFlipEvents
     virtual void rememberInstallMatrix() = 0;    // drmRememberInstallMatrix
@@ -236,6 +238,13 @@ constexpr const char kMainKeptKey[] = "persist.gammaos.display.main";
 // trial it names the monitor the game will be leased.
 constexpr const char kSecondKey[] = "sys.thimsy.display.second";
 constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // Nano: what it shows on
+// Whether the panel's frame needs a y-flip on top of its install turn: at 90, 180 and 270. At 0 the
+// shared matrix has it (canvasturn::installMatrix), elsewhere it has the turn alone (CU-ARCD-1).
+inline bool turnedPanelFlipsV(int installDeg) {
+    const int d = ((installDeg % 360) + 360) % 360;
+    return d == 90 || d == 180 || d == 270;
+}
+
 // Nano: the turn in degrees its picture takes on what it shows on, the panel's rotation (0 on an
 // output). The overlay process draws the Quick Menu turned by it into the hook's buffers, which are
 // at the game's mode, the panel's own (OverlayLayer.cpp, ORIENT, W40-D4a).

@@ -76,6 +76,7 @@ bool sDrmGlRotation = false;
 bool sDrmYFlipForPrime = false;
 bool sDrmFlipH = false;
 bool sDrmFlipV = false;
+bool sDrmSampleByMatrix = false;
 bool sDrmVblankBroken = false;
 int sDrmSecondaryRotDeg = 0;
 int sDrmVp1DisplayIdx = -1;

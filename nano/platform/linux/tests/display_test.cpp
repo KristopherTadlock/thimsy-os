@@ -49,7 +49,9 @@ using namespace nanolinux::display;
 namespace {
 
 // Records every call as one word; "rot=<deg>" for setRotationDeg, "turn=<deg>" for a setHomeTurnDeg
-// that turns (0, the default, is not a word).
+// that turns (0, the default, is not a word). The panel's flips read after a splash or a take-back are
+// not a word either: `flips` has the last, "<on the panel> <install turn>", and only an overlay's, which
+// splashes nothing, is one.
 struct Recorder {
     std::vector<std::string> calls;
     bool active = true;
@@ -58,6 +60,8 @@ struct Recorder {
     int takeBackTimeout = -1;
     std::string orientation;
     int homeTurn = -1;  // the last setHomeTurnDeg; -1: none
+    std::string flips;  // the last readPanelFlips
+    bool splashed = false;
     std::string output;       // the last useOutput
     std::string panelMain;    // what the splash or the take-back lit: the main panel of two, else ""
     bool outputLights = true;  // a named output lights at the splash and the take-back
@@ -79,6 +83,8 @@ class FakeKms : public Kms {
     void earlySplash(int fd) override {
         r_->calls.push_back("splash(" + std::to_string(fd) + ")");
         r_->active = r_->splashFindsDisplay;
+        r_->splashed = true;
+        r_->flips.clear();   // the splash reads the keys afresh
     }
     void useOutput(const std::string& connector) override {
         if (!connector.empty()) r_->calls.push_back("use(" + connector + ")");
@@ -95,8 +101,9 @@ class FakeKms : public Kms {
         r_->homeTurn = deg;
         if (deg != 0) r_->calls.push_back("turn=" + std::to_string(deg));
     }
-    void readPanelFlips(bool onPanel) override {
-        r_->calls.push_back(std::string("panelFlips=") + (onPanel ? "1" : "0"));
+    void readPanelFlips(bool onPanel, int installDeg) override {
+        r_->flips = std::string(onPanel ? "panel " : "monitor ") + std::to_string(installDeg);
+        if (!r_->splashed) r_->calls.push_back(std::string("panelFlips=") + (onPanel ? "1" : "0"));
     }
     std::string panelOrientation() override {
         r_->calls.push_back("orientation");
@@ -112,6 +119,8 @@ class FakeKms : public Kms {
     bool takeBack(int timeoutMs) override {
         r_->calls.push_back("takeBack");
         r_->takeBackTimeout = timeoutMs;
+        r_->splashed = true;
+        r_->flips.clear();   // its own splash read them
         if (r_->takeBackOk) r_->active = true;
         return r_->takeBackOk;
     }
@@ -235,6 +244,37 @@ TEST_F(DisplayTest, RotationFromThePanelOrientationFirst) {
     rec.orientation = "Right Side Up";
     make()->startScanout(-1, false, nullptr);
     EXPECT_EQ(rec.joined(), "splash(-1) orientation rot=90");
+}
+
+// The RG ARC-D's first start (CU-ARCD-1): every picture of Nano's was mirrored on its panel, which is
+// mounted turned, because the scanout's y-flip was left out there. The flips are read for the install
+// turn after the splash, again after a take-back, and by the overlay over a game; never on a monitor.
+TEST_F(DisplayTest, ATurnedPanelTakesTheScanoutFlip) {
+    EXPECT_FALSE(nanolinux::display::turnedPanelFlipsV(0));    // the shared matrix has it at 0
+    EXPECT_TRUE(nanolinux::display::turnedPanelFlipsV(90));
+    EXPECT_TRUE(nanolinux::display::turnedPanelFlipsV(180));
+    EXPECT_TRUE(nanolinux::display::turnedPanelFlipsV(270));
+    EXPECT_FALSE(nanolinux::display::turnedPanelFlipsV(360));
+    rec.orientation = "Right Side Up";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.flips, "panel 90");
+    ASSERT_TRUE(d->releaseForChild());
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.flips, "panel 90");
+}
+
+TEST_F(DisplayTest, TheOverlayTakesTheTurnedPanelsFlip) {
+    property_set("sys.thimsy.display.shown", "panel");
+    property_set("sys.thimsy.display.rotation", "90");   // as the home left it
+    make()->startScanout(-1, true, nullptr);
+    EXPECT_EQ(rec.flips, "panel 90");
+    property_set("sys.thimsy.display.shown", "HDMI-A-1");
+    property_set("sys.thimsy.display.rotation", "0");
+    make()->startScanout(-1, true, nullptr);
+    EXPECT_EQ(rec.flips, "monitor 0");
+    property_set("sys.thimsy.display.shown", "");
+    property_set("sys.thimsy.display.rotation", "");
 }
 
 TEST_F(DisplayTest, RotationFromDeviceJsonWithoutTheProperty) {

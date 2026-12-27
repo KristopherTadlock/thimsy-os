@@ -68,6 +68,7 @@ bool sDrmGlRotation = false;
 bool sDrmYFlipForPrime = false;
 bool sDrmFlipH = false;
 bool sDrmFlipV = false;
+bool sDrmSampleByMatrix = false;
 bool sDrmVblankBroken = false;
 int sPendingFlipEvents = 0;
 int sDrmSecondaryRotDeg = 0;       // mount rotation of the VOP port 1 panel (persist.gsf.rot.1 / persist.gsf.sec_rot)

@@ -223,7 +223,7 @@ class LinuxDisplay : public nanoplat::Display {
         if (overlayMode) {
             if (earlyDrmFd >= 0) ::close(earlyDrmFd);
             const std::string shown = trimmed(prop(kShownKey));
-            kms_->readPanelFlips(shown.empty() || shown == kPanelOutput);
+            kms_->readPanelFlips(shown.empty() || shown == kPanelOutput, atoi(prop(kRotationKey).c_str()));
             ALOGI("startScanout: the overlay process leaves the card to the game");
             overlay_ = true;
             return -1;
@@ -428,6 +428,8 @@ class LinuxDisplay : public nanoplat::Display {
         } else if (rotation_ >= 0) {
             kms_->setRotationDeg(rotation_);
         }
+        // The flips for that install: read again, since the splash has just read them without it.
+        kms_->readPanelFlips(!onOutput_, installDeg());
         // The Screen Orientation row's turn of the home (Display.h): the panel's only. Auto
         // takes the Accel module's turn (IIO-ACCEL); until it publishes one, Landscape.
         const std::string row = prop(kHomeOrientationKey);
@@ -446,14 +448,19 @@ class LinuxDisplay : public nanoplat::Display {
         }
     }
 
+    // The turn of what is lit: applyRotation's (or drmEarlySplash's own from the SurfaceFlinger
+    // property), and none on a monitor.
+    int installDeg() const {
+        if (onOutput_) return 0;
+        const int deg = rotation_ >= 0 ? rotation_ : rotationFromSfOrientation(prop(kSfOrientationKey));
+        return deg < 0 ? 0 : deg;
+    }
+
     // What Nano shows (Display.h): the session compares it with what it named; arranged is the key
     // dockArrangeWaiting reads (nanodisplay::arrangedAsAsked).
     void publish() {
         setProp(kShownKey, onOutput_ ? output_ : std::string(kPanelOutput));
-        // The turn applyRotation gave (drmEarlySplash's own from the SurfaceFlinger property).
-        int deg = 0;
-        if (!onOutput_) deg = rotation_ >= 0 ? rotation_ : rotationFromSfOrientation(prop(kSfOrientationKey));
-        setProp(kRotationKey, std::to_string(deg < 0 ? 0 : deg));
+        setProp(kRotationKey, std::to_string(installDeg()));
         setProp(kHomeTurnKey, std::to_string(homeTurn_));
         std::string arranged;
         if (onOutput_) {

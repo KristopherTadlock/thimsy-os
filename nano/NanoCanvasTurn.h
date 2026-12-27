@@ -176,6 +176,17 @@ inline bool effectHalfTurnForCanvas(int panelDeg, int homeTurnDeg, bool flipH, b
     return effectHalfTurn(reversed ? -home : home);
 }
 
+// The full-screen effects' whole fragment-space sampling, read from the matrix the picture is drawn with
+// (a signed permutation of the axes): the shader samples (x, y), or (y, 1 - x) with the swap, and then
+// mirrors each axis. It gives every logical point the same colour whatever the panel's install, the
+// Screen Orientation turn and the flips are, where the tables above leave a turned install as nano-144
+// has it. A platform that sets sDrmSampleByMatrix uses this one (Linux, CU-ARCD-1).
+struct EffectSampling { bool swap, xFlip, yFlip; };
+inline EffectSampling effectSamplingFor(const float m[4]) {
+    if (m[0] == 0.0f && m[3] == 0.0f) return EffectSampling{true, m[1] < 0.0f, m[2] > 0.0f};
+    return EffectSampling{false, m[0] < 0.0f, m[3] < 0.0f};
+}
+
 // The home's Screen Orientation row (persist.gammaos.nano.orientation; ORIENT W40-D4b, D-6a) as the
 // turn added to the panel's own: the turns Android's WindowManager gives a display whose natural
 // orientation is landscape (DisplayRotation: landscape 0, seascape 180, portrait 270, upside-down

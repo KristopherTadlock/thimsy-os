@@ -208,13 +208,19 @@ class DrmKms : public Kms {
 
     void setRotationDeg(int deg) override { android::sDrmRotationDeg = deg; }
     void setHomeTurnDeg(int deg) override { android::sDrmHomeTurnDeg = deg; }
-    void readPanelFlips(bool onPanel) override {
+    void readPanelFlips(bool onPanel, int installDeg) override {
         // As drmEarlySplash: the flips correct the panel, never a monitor.
         if (onPanel) {
             android::drmReadFlipProps();
         } else {
             android::sDrmFlipH = android::sDrmFlipV = false;
         }
+        // The frame is scanned out as it was drawn, its first row at the top, so it takes a y-flip at
+        // every install. The shared matrix puts one in at 0 degrees only (canvasturn::installMatrix) and
+        // a turned panel showed everything mirrored (the RG ARC-D's first start, CU-ARCD-1): here the
+        // turned panel's is added to the flips, which every user of the matrix composes.
+        if (onPanel && turnedPanelFlipsV(installDeg)) android::sDrmFlipV = !android::sDrmFlipV;
+        android::sDrmSampleByMatrix = true;
     }
 
     std::string panelOrientation() override {

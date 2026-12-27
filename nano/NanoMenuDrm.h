@@ -154,6 +154,9 @@ extern bool sDrmYFlipForPrime;
 // instead of the panel (the flips correct the panel, never a monitor).
 extern bool sDrmFlipH;
 extern bool sDrmFlipV;
+// The full-screen effects sample by the matrix the picture is drawn with (canvasturn::effectSamplingFor)
+// instead of nano-144's per-turn table. Set by a platform that wants it (Linux's Display); false on Android.
+extern bool sDrmSampleByMatrix;
 extern bool sDrmVblankBroken;
 extern int sDrmSecondaryRotDeg;      // physical mount rotation of the VOP port 1 panel (persist.gsf.rot.1 / persist.gsf.sec_rot)
 extern int sDrmVp1DisplayIdx;
