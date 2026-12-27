@@ -54,7 +54,7 @@ env:
 jobs:
   # The image's text width tests measure with its own Roboto and Noto fonts, fetched here.
   python:
-    name: Quick tests
+    name: Quick and Linux tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -88,9 +88,13 @@ jobs:
           THIMSY_TEST_PART: rest   # all but the files that read Nano's unit programs (the nano job)
         run: tests/run.sh quick
 
+      - name: Linux tests
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: tests/run.sh linux
+
   # tests/run.sh cxx in three parts, a job each; every suite is in one of them (tests/run.sh, part).
   nano:
-    name: Nano's suites, player slot, Nano tree and Linux tests
+    name: Nano's suites, player slot and Nano tree tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -155,10 +159,6 @@ jobs:
           THIMSY_NEED_HISTORY: 1   # the check of the android-surface lines fails, not skips, without the commits
           THIMSY_NANO_HOST: 0      # not check-unit-0 again: the step above ran its programs, in check-unit (CI-TIME-6)
         run: tests/run.sh nano
-
-      - name: Linux tests
-        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
-        run: tests/run.sh linux
 
   services:
     name: The Linux image's programs
