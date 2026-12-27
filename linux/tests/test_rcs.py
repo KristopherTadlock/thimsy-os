@@ -3308,6 +3308,16 @@ class RcKMountsTest(WorldCase):
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
                          [["/storage/1234-ABCD"], [seed], ["/storage"]])
 
+    def test_the_ports_image_goes_before_its_drive(self) -> None:
+        # CU-PORTS-IMAGE: mounted, and a new one that thimsy-session was filling when it was killed.
+        fill = "/run/thimsy-ports/image"
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\ntmpfs /run tmpfs rw 0 0\n"
+                     "/dev/mmcblk1p4 /storage ext4 rw 0 0\n/dev/mmcblk1p5 /storage/1234-ABCD exfat rw 0 0\n"
+                     "/dev/loop0 /storage/ports ext4 rw 0 0\n/dev/loop1 %s ext4 rw 0 0\n" % fill)
+        self.w.run("etc/init.d/rcK")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
+                         [[fill], ["/storage/ports"], ["/storage/1234-ABCD"], ["/storage"]])
+
 
 @needs_sh
 class DevLogTest(WorldCase):

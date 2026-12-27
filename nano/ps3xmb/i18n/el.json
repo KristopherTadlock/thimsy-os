@@ -3694,6 +3694,8 @@
  "The game list changed. Select the game again.": "Η λίστα παιχνιδιών άλλαξε. Επιλέξτε ξανά το παιχνίδι.",
  "The game did not start": "Το παιχνίδι δεν ξεκίνησε",
  "The app did not start": "Η εφαρμογή δεν ξεκίνησε",
+ "PortMaster needs at least 1 GB of free space on the card": "Το PortMaster χρειάζεται τουλάχιστον 1 GB ελεύθερου χώρου στην κάρτα",
+ "PortMaster's files on the card could not be repaired": "Δεν ήταν δυνατή η επιδιόρθωση των αρχείων του PortMaster στην κάρτα",
  "It was stopped. You can try again.": "Διακόπηκε. Μπορείτε να δοκιμάσετε ξανά.",
  "Incompatible (this device)": "Μη συμβατό (αυτή η συσκευή)",
  "Native pixels not available on this GPU": "Τα εγγενή pixel δεν είναι διαθέσιμα σε αυτή τη GPU",

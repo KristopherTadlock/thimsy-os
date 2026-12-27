@@ -3694,6 +3694,8 @@
  "The game list changed. Select the game again.": "Die Spieleliste hat sich geändert. Wählen Sie das Spiel erneut aus.",
  "The game did not start": "Das Spiel wurde nicht gestartet",
  "The app did not start": "Die App wurde nicht gestartet",
+ "PortMaster needs at least 1 GB of free space on the card": "PortMaster benötigt mindestens 1 GB freien Speicherplatz auf der Karte",
+ "PortMaster's files on the card could not be repaired": "Die Dateien von PortMaster auf der Karte konnten nicht repariert werden",
  "It was stopped. You can try again.": "Sie wurde beendet. Sie können es erneut versuchen.",
  "Incompatible (this device)": "Inkompatibel (dieses Gerät)",
  "Native pixels not available on this GPU": "Native Pixel auf dieser GPU nicht verfügbar",

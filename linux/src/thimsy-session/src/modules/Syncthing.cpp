@@ -24,6 +24,7 @@
 
 #include "io/Idmap.h"
 #include "io/LaunchViews.h"
+#include "io/Loop.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
 #include "io/RunPaths.h"
@@ -92,14 +93,18 @@ UserCreds daemonCreds() {
 
 const char* const kProgramFolders[5] = {"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/libexec"};
 
-std::vector<std::string> driveNames(const std::vector<LaunchDrive>& drives) {
+std::vector<std::string> driveNames(const std::vector<MountInfo>& mounts, const LaunchViewPlan& plan) {
     std::vector<std::string> names;
-    for (const LaunchDrive& d : drives) names.push_back(d.path + " " + d.device);
+    for (const LaunchDrive& d : launchDrives(mounts, plan)) names.push_back(d.path + " " + d.device);
+    for (const LaunchView& v : plan.views) {
+        for (const MountInfo& m : mounts) {
+            if (m.mountPoint == v.path) names.push_back(v.path + " " + m.source);
+        }
+    }
     return names;
 }
 
-bool newDrive(const std::vector<LaunchDrive>& now, std::vector<std::string>* known) {
-    const std::vector<std::string> names = driveNames(now);
+bool newDrive(const std::vector<std::string>& names, std::vector<std::string>* known) {
     auto has = [](const std::vector<std::string>& in, const std::string& name) {
         return std::find(in.begin(), in.end(), name) != in.end();
     };
@@ -139,61 +144,12 @@ bool makeDirs(const std::string& path, mode_t mode) {
 
 std::string fdPath(int fd) { return "/proc/self/fd/" + std::to_string(fd); }
 
-// The image's name into a loop device's lo_file_name (for losetup -l), cut to fit, NUL-ended.
-void setLoopName(__u8* dst, const std::string& name) {
-    const size_t cap = static_cast<size_t>(LO_NAME_SIZE) - 1;
-    const size_t n = name.size() < cap ? name.size() : cap;
-    memcpy(dst, name.data(), n);
-    dst[n] = 0;
-}
-
 // The pack's EROFS image on a free loop device (read-only, freed when the mount goes), mounted
 // read-only at target.
 bool loopMount(const std::string& image, const std::string& target, std::string* err) {
-    const int backing = open(image.c_str(), O_RDONLY | O_CLOEXEC);
-    if (backing < 0) return fail(err, "open " + image);
-    const int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
-    if (ctl < 0) {
-        close(backing);
-        return fail(err, "open /dev/loop-control");
-    }
     std::string dev;
-    int loop = -1;
-    // Another process may take the free device between the two calls: try a few times.
-    for (int attempt = 0; attempt < 4 && loop < 0; attempt++) {
-        const int n = ioctl(ctl, LOOP_CTL_GET_FREE);
-        if (n < 0) break;
-        dev = "/dev/loop" + std::to_string(n);
-        const int fd = open(dev.c_str(), O_RDWR | O_CLOEXEC);
-        if (fd < 0) continue;
-        struct loop_config cfg;
-        memset(&cfg, 0, sizeof cfg);
-        cfg.fd = static_cast<__u32>(backing);
-        cfg.info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
-        setLoopName(cfg.info.lo_file_name, image);
-        if (ioctl(fd, LOOP_CONFIGURE, &cfg) == 0) {
-            loop = fd;
-            break;
-        }
-        if (errno == EINVAL || errno == ENOTTY) {
-            // A kernel before 5.8: the two older calls.
-            if (ioctl(fd, LOOP_SET_FD, backing) == 0) {
-                struct loop_info64 info;
-                memset(&info, 0, sizeof info);
-                info.lo_flags = LO_FLAGS_AUTOCLEAR;   // read-only already: the backing fd is
-                setLoopName(info.lo_file_name, image);
-                if (ioctl(fd, LOOP_SET_STATUS64, &info) == 0) {
-                    loop = fd;
-                    break;
-                }
-                ioctl(fd, LOOP_CLR_FD, 0);
-            }
-        }
-        close(fd);   // EBUSY: taken meanwhile; try the next free one
-    }
-    close(ctl);
-    close(backing);   // the loop device holds the file now
-    if (loop < 0) return fail(err, "no loop device for " + image);
+    const int loop = attachLoop(image, true, &dev, err);
+    if (loop < 0) return false;
     unsigned long flags = MS_RDONLY;
     flags |= MS_NODEV;
     flags |= MS_NOSUID;
@@ -445,7 +401,7 @@ class SystemSyncthingIo : public SyncthingIo {
     bool newDrive() override {
         std::vector<MountInfo> mounts;
         return !fake_ && readMounts(&mounts) &&
-               syncthing::newDrive(launchDrives(mounts, planSyncthingViews()), &drives_);
+               syncthing::newDrive(driveNames(mounts, planSyncthingViews()), &drives_);
     }
 
     void trimLog() override {
@@ -479,7 +435,7 @@ class SystemSyncthingIo : public SyncthingIo {
             viewNs_.reset(new ViewNamespaces(*mountSys_));
         }
         const LaunchViewPlan plan = planSyncthingViews();
-        drives_ = driveNames(launchDrives(mounts, plan));
+        drives_ = driveNames(mounts, plan);
         ViewContext vc{realViewSys(), *mountSys_, *viewNs_, mounts, ctx_.path(kPrivateStageDir),
                        [this](const std::string& line) { ctx_.log(line); }};
         return prepareLaunchViews(vc, plan, err);
@@ -505,7 +461,7 @@ using namespace syncthing;
 SyncthingModule::SyncthingModule(std::unique_ptr<SyncthingIo> io) : io_(std::move(io)) {}
 
 void SyncthingModule::declare(Declarations& d) {
-    d.watch(kEnabledKey).watch(kRestartKey).watch(kDrivesKey);
+    d.watch(kEnabledKey).watch(kRestartKey).watch(kDrivesKey).watch(kPortsKey);
 }
 
 bool SyncthingModule::start(Context& ctx) {
@@ -558,7 +514,7 @@ void SyncthingModule::onKeyChanged(Context& ctx, const std::string& key, const s
         evaluate(ctx);
         return;
     }
-    if (key == kDrivesKey) {
+    if (key == kDrivesKey || key == kPortsKey) {
         // A daemon that is not running gets its views when it starts.
         if (pid_ > 0 && !stopping_ && io_->newDrive()) ctx.setTimerIn(kDriveTimer, kDriveRestartMs);
         return;

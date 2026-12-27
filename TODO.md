@@ -104,6 +104,27 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] With patch 0106 look for a dark or flickering panel in all 10 cold starts and after a sleep (the kernel switches unused clocks off meanwhile).
 - [ ] CU-ARCD-15: Power held over a game opens the Quick Menu, on the ARC-D and on a Cube with an ES-DE theme.
 
+- [ ] CU-PORTS-IMAGE: run ports_image_test as root on a Linux host with a loop device (PortsImageReal.MountedAndUsed is skipped without), and once on an exFAT partition.
+- [ ] Restore Default Settings says PortMaster's ports are erased; with the image file they stay. Correct the text in 21 languages, or keep the stronger warning (owner).
+- [ ] A game can write into PortMaster.img on exFAT. Find a way to hide `Thimsy/` from launches that does not keep the card in use after "Safely remove".
+- [ ] H700: its kernel fragment needs CONFIG_BLK_DEV_LOOP=y when that board is added.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Boot time to Nano's first frame: the same as before.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Start PortMaster: the start picture stays, then PortMaster opens. Time it. /run/thimsy/log/ports.log says the image was made and the ports moved.
+- [ ] CU-PORTS-IMAGE on the ARC-D: `mount | grep /storage/ports`: ext4 on /dev/loop*, with nosuid, nodev, and no noexec. `df` on /storage: the 60 MB and the pictures are gone from the data partition.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Install a small port and a large one, start both. Note the write speed: no long stall at the first writes.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Reboot: the ports are listed within half a minute, and one starts at once after boot.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Sleep and wake at the home, in PortMaster and in a port. Then power off and boot: ports.log shows no repair.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Hold the power button (forced off) while a port runs, then boot: the image is checked and mounted, the port starts.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Image on a second card: "Safely remove" at the home works; with a port running it is refused. Pull the card without it: Nano stays up, the ports leave the list.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Nearly fill the image, start PortMaster again: it grows (ports.log, df).
+- [ ] CU-PORTS-IMAGE on the ARC-D: A card with under 700 MB free and a full data partition: the home says PortMaster needs at least 1 GB.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Cut the image short on a PC: the home says the files could not be repaired, and the file is still there.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Restore Default Settings: the image and its ports are still there.
+- [ ] CU-PORTS-IMAGE on the ARC-D: after PortMaster's first start `ls -a /storage` shows no .ports-moved- folder and the old ports are listed.
+- [ ] CU-PORTS-IMAGE on the ARC-D: with a port parked, start PortMaster: ports.log says it moves in at another start, and the port's saves are still there afterwards.
+- [ ] CU-PORTS-IMAGE on the ARC-D: force the device off while the image grows, then start PortMaster: it is repaired and every port is there.
+- [ ] CU-PORTS-IMAGE: copy a new PortMaster.img over the mounted one over USB: how does the file transfer write it?
+
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 
 Checks on the corrected card:

@@ -203,6 +203,14 @@ void Context::launchFollows() {
     host_->giveBackLaunch();
 }
 
+bool Context::launchFilesReady(const GameInfo& game) { return host_->launchFilesReady(game); }
+
+void Context::prepareLaunchFiles(const GameInfo& game) {
+    if (host_->launchOwner_ == index_) host_->prepareLaunchFiles(game);
+}
+
+void Context::launchFilesDone(const std::string& err) { host_->launchFilesDone(err); }
+
 LaunchFds Context::launchFds(const GameInfo& game) {
     if (host_->launchOwner_ != index_) return {};
     return host_->launchFds(game);
@@ -513,6 +521,35 @@ void ModuleHost::launchReady() {
             endLaunch();
         }
     }
+}
+
+bool ModuleHost::launchFilesReady(const GameInfo& game) {
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        bool ready = true;
+        call(i, "launch files", [&] { ready = entries_[i].module->launchFilesReady(*entries_[i].ctx, game); });
+        if (!ready) return false;
+    }
+    return true;
+}
+
+void ModuleHost::prepareLaunchFiles(const GameInfo& game) {
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        bool ready = true;
+        call(i, "launch files", [&] { ready = entries_[i].module->launchFilesReady(*entries_[i].ctx, game); });
+        if (ready) continue;
+        // One that threw answers nothing: the launch goes on with the files as they are.
+        if (call(i, "preparing launch files",
+                 [&] { entries_[i].module->prepareLaunchFiles(*entries_[i].ctx, game); })) {
+            return;
+        }
+    }
+    launchFilesDone("");
+}
+
+void ModuleHost::launchFilesDone(const std::string& err) {
+    const size_t i = launchOwner_;
+    if (i == kNoOwner || i >= entries_.size()) return;   // the launch was called off meanwhile
+    call(i, "launch files done", [&] { entries_[i].module->onLaunchFiles(*entries_[i].ctx, err); });
 }
 
 LaunchFds ModuleHost::launchFds(const GameInfo& game) {

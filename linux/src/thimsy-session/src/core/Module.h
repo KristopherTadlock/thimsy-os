@@ -297,6 +297,13 @@ class Context {
     // The launch has ended (or parked) and this module starts another at once: what the modules gave it
     // goes back (Module::onLaunchEnded), but Nano stays held. Then launchFds for the next one.
     void launchFollows();
+    // The files a launch needs (Module::launchFilesReady, below), for the module that holds Nano:
+    // whether every module has them ready; the ones that do not get them ready, and onLaunchFiles comes
+    // once that is done, maybe before prepareLaunchFiles returns.
+    bool launchFilesReady(const GameInfo& game);
+    void prepareLaunchFiles(const GameInfo& game);
+    // From the module that was asked: done, or why the launch cannot start.
+    void launchFilesDone(const std::string& err);
     // For the module that holds Nano, once onLaunchReady came: what the modules give this launch's
     // children (Module::launchFds), in module order.
     LaunchFds launchFds(const GameInfo& game);
@@ -352,6 +359,15 @@ class Module {
     virtual void onFdReady(Context&, int /*fd*/, int /*id*/) {}
     // Nano, which it held for a launch (Context::holdNanoForLaunch), has gone: the card is free.
     virtual void onLaunchReady(Context&) {}
+    // Whether the files this launch needs are there (the ports' image is mounted). False: the launch
+    // waits, Nano's "Starting..." picture stays, and prepareLaunchFiles follows, which ends with
+    // Context::launchFilesDone. Quick, and changes nothing: it is asked for a launch that may not come.
+    // One module at a time is asked to prepare.
+    virtual bool launchFilesReady(Context&, const GameInfo&) { return true; }
+    virtual void prepareLaunchFiles(Context& ctx, const GameInfo&) { ctx.launchFilesDone(""); }
+    // For the module that holds Nano: the files are ready, or why they cannot be (the module that says so
+    // has told the user already).
+    virtual void onLaunchFiles(Context&, const std::string& /*err*/) {}
     // Descriptors for the launch's children (LaunchFd), asked for by the module that holds Nano once
     // the card is free and before it starts any child. The module keeps them open until
     // onLaunchEnded. At most one per child kind across the modules: a second is not passed on.
@@ -438,6 +454,11 @@ class ModuleHost {
     void fdReady(int fd);
     // Supervisor's BeginLaunch: the holding module's onLaunchReady.
     void launchReady();
+    // Module::launchFilesReady on every running module, and prepareLaunchFiles on the first that says no
+    // (launchFilesDone with nothing left to do when none does).
+    bool launchFilesReady(const GameInfo& game);
+    void prepareLaunchFiles(const GameInfo& game);
+    void launchFilesDone(const std::string& err);
     // Module::launchFds on each running module, in order.
     LaunchFds launchFds(const GameInfo& game);
     // Module::closeGame on each running module in turn, until one takes it: its wait, or 0.

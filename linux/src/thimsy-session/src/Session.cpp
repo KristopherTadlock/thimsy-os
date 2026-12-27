@@ -36,6 +36,7 @@
 #include "core/Module.h"
 #include "core/NanoJail.h"
 #include "core/NodePolicy.h"
+#include "core/PortsImage.h"
 #include "core/PowerWatch.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
@@ -1048,6 +1049,7 @@ void Session::adoptMounts() {
         if (m.mountPoint.compare(0, 9, "/storage/") != 0 || m.source.compare(0, 5, "/dev/") != 0) continue;
         std::string id = m.mountPoint.substr(9);
         if (id.empty() || id.find('/') != std::string::npos) continue;
+        if (m.mountPoint == portsimage::kPortsDir) continue;   // the ports' image: the PortsImage module's
         vols_.adoptMounted(baseName(m.source), id, ownershipOfMount(m.fsType, m.mountOptions, m.superOptions));
         log("found " + m.source + " mounted at " + m.mountPoint);
     }

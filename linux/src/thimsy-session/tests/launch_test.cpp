@@ -976,6 +976,109 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_EQ(services.ended, 2);
 }
 
+// A module that gets a launch's files ready first (the ports' image, modules/PortsImage.h).
+struct FilesModule : Module {
+    struct State {
+        Context* ctx = nullptr;
+        bool ready = false;
+        std::string asked;   // the definitions it prepared, each with a space
+        int ended = 0;
+    };
+    explicit FilesModule(State* s) : s_(s) {}
+    const char* name() const override { return "Files"; }
+    bool start(Context& ctx) override {
+        s_->ctx = &ctx;
+        return true;
+    }
+    bool launchFilesReady(Context&, const GameInfo& g) override { return s_->ready || g.definition != "ppsspp"; }
+    void prepareLaunchFiles(Context&, const GameInfo& g) override { s_->asked += g.definition + " "; }
+    void onLaunchEnded(Context&) override { ++s_->ended; }
+    State* s_;
+};
+const char kFilesGame[] = R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL", "/r/a.iso"]})";
+
+TEST_F(LaunchTest, ALaunchWaitsForItsFiles) {
+    FilesModule::State files;
+    startHost(std::unique_ptr<Module>(new FilesModule(&files)));
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    EXPECT_EQ(send("1:launch"), "");
+    EXPECT_EQ(files.asked, "");   // not while Nano still draws
+    host->launchReady();
+    EXPECT_EQ(files.asked, "ppsspp ");
+    EXPECT_TRUE(services.spawned.empty());
+    EXPECT_TRUE(services.answers.empty());
+    EXPECT_EQ(send("2:launch"), "error:a launch is already starting or running");
+    files.ctx->launchFilesDone("");
+    ASSERT_EQ(services.spawned.size(), 1u);
+    EXPECT_EQ(services.answers.back(), "1:ok");
+    files.ctx->launchFilesDone("late");   // nobody waits
+    EXPECT_EQ(services.ended, 0);
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+    // A launch that needs none starts as ever.
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    services.nanoUp = false;
+    EXPECT_EQ(send("3:launch"), "");
+    EXPECT_EQ(services.answers.back(), "3:ok");
+    EXPECT_EQ(files.asked, "ppsspp ");
+    services.endChild(services.spawnedPids.back(), SIGTERM);
+}
+
+TEST_F(LaunchTest, WithoutItsFilesTheHomeComesBack) {
+    FilesModule::State files;
+    startHost(std::unique_ptr<Module>(new FilesModule(&files)));
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    files.ctx->launchFilesDone("no room");
+    EXPECT_TRUE(services.spawned.empty());
+    ASSERT_EQ(services.answers.size(), 1u);
+    EXPECT_NE(services.answers[0].find("1:error:no room"), std::string::npos) << services.answers[0];
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_EQ(send("2:launch"), "");   // and the next one is taken
+}
+
+TEST_F(LaunchTest, APowerOffDropsALaunchThatWaitsForItsFiles) {
+    FilesModule::State files;
+    startHost(std::unique_ptr<Module>(new FilesModule(&files)));
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(host->closeGame(false), 0);
+    EXPECT_EQ(services.answers.back(), "1:error:the session closes everything");
+    files.ctx->launchFilesDone("");
+    EXPECT_TRUE(services.spawned.empty());
+}
+
+// The stage waits a short time for its next game; one whose files take long gets a launch of its own.
+TEST_F(LaunchTest, ANextGameThatNeedsItsFilesStartsInALaunchOfItsOwn) {
+    FilesModule::State files;
+    installStage();
+    startHost(std::unique_ptr<Module>(new FilesModule(&files)));
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    const int chan = sessionEnd();
+    ASSERT_TRUE(stageSend("hello 1"));
+    ASSERT_TRUE(stageSend("spawn"));
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 2u);
+    stageRecv();
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    ASSERT_TRUE(stageSend("between"));
+    host->fdReady(chan);
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    services.endChild(services.spawnedPids[0], SIGTERM);   // the stage
+    EXPECT_EQ(files.asked, "ppsspp ");
+    const size_t spawned = services.spawned.size();
+    files.ctx->launchFilesDone("");
+    EXPECT_EQ(services.spawned.size(), spawned + 1);
+    EXPECT_EQ(services.ended, 0);   // no home between the two
+    EXPECT_TRUE(isDir(cg("/launch-2")));
+}
+
 TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     installStage();
     startHost();

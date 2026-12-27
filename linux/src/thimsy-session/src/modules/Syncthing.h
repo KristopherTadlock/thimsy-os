@@ -86,6 +86,8 @@ constexpr const char kLogFile[] = "/run/thimsy/log/syncthing.log";
 
 // The session's: it moves when a drive comes or goes (core/UsbGadget.h has it too).
 constexpr const char kDrivesKey[] = "sys.thimsy.volumes.serial";
+// The PortsImage module's: it moves when the ports' image is mounted or goes.
+constexpr const char kPortsKey[] = "sys.thimsy.ports.image";
 
 // The daemon's user: its own ids and group library (network shares, a drive with no view).
 UserCreds daemonCreds();
@@ -94,10 +96,12 @@ UserCreds daemonCreds();
 // here: the daemon's own program uses them.
 extern const char* const kProgramFolders[5];
 
-// The drives a running daemon was started with, against the ones mounted now. Forgets the ones that
-// went, so the same drive put in again counts as new. True when one is there that it has no view of.
-bool newDrive(const std::vector<LaunchDrive>& now, std::vector<std::string>* known);
-std::vector<std::string> driveNames(const std::vector<LaunchDrive>& drives);
+// What is mounted in the daemon's sight: the drives, and a file system on a folder the plan has a view of
+// (the ports' image), each with its device.
+std::vector<std::string> driveNames(const std::vector<MountInfo>& mounts, const LaunchViewPlan& plan);
+// The ones a running daemon was started with, against the ones mounted now. Forgets the ones that went,
+// so the same drive put in again counts as new. True when one is there that it has no view of.
+bool newDrive(const std::vector<std::string>& now, std::vector<std::string>* known);
 
 // The daemon's scheduling: below Nano and a game.
 constexpr int kNice = 10;

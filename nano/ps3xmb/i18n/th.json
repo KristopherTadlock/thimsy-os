@@ -3694,6 +3694,8 @@
  "The game list changed. Select the game again.": "รายการเกมเปลี่ยนไป เลือกเกมอีกครั้ง",
  "The game did not start": "เกมไม่เริ่มทำงาน",
  "The app did not start": "แอปไม่เริ่มทำงาน",
+ "PortMaster needs at least 1 GB of free space on the card": "PortMaster ต้องการพื้นที่ว่างในการ์ดอย่างน้อย 1 GB",
+ "PortMaster's files on the card could not be repaired": "ไม่สามารถซ่อมแซมไฟล์ของ PortMaster ในการ์ดได้",
  "It was stopped. You can try again.": "หยุดการทำงานแล้ว คุณลองใหม่ได้",
  "Incompatible (this device)": "เข้ากันไม่ได้ (อุปกรณ์นี้)",
  "Native pixels not available on this GPU": "ไม่สามารถใช้พิกเซลดั้งเดิมบน GPU นี้",

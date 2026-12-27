@@ -12,8 +12,9 @@
 //   copies over their folders in the child's own mount namespace, covers what a launch must not see,
 //   and gives it its own /tmp.
 //
-// The copies are private mounts: what the child mounts on them stays in its namespace. The drives stay
-// at their own mount points, so an eject in the session's namespace still reaches the launch.
+// The copies are private mounts: what the child mounts on them stays in its namespace. The drives, and
+// the ports' image, stay at their own mount points, so an eject in the session's namespace still reaches
+// the launch.
 //
 // A drive that cannot be mapped keeps the mount it has (FAT is open to group library, an ext drive is
 // readable), and the launch goes on. Anything else that fails refuses the launch: it never runs with
@@ -97,6 +98,9 @@ class PreparedViews {
     struct Tree {
         std::string path;
         int fd = -1;        // -1: hidden, an empty folder goes there
+        // A file system of its own is mounted there (the ports' image): the view takes its place, as a
+        // drive's does.
+        bool mounted = false;
     };
     explicit PreparedViews(ViewSys& sys) : sys(sys) {}
     ~PreparedViews();
