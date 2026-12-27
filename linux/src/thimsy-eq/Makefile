@@ -60,7 +60,7 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check bench clean guard
+.PHONY: check-programs all check bench clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -112,6 +112,13 @@ $(O)/test/extplug_test: $(SRC)/tests/extplug_test.cpp $(ASAN_CORE) | guard
 $(O)/bench/eq_bench: $(SRC)/tests/bench.cpp $(REL_CORE) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) -O2 -g $(FP) $(DEFS) $(INC) $^ -pthread -o $@
+
+# Programs check runs, built and not run: tests/run.sh cxx builds them with several compilers at once
+# (THIMSY_CXX_JOBS), then has check build what is missing here and run the tests one after another.
+check-programs: guard $(O)/test/eq_test
+ifeq ($(HAVE_ALSA),yes)
+check-programs: $(O)/test/extplug_test $(O)/asan/$(PLUGIN)
+endif
 
 PY_CHECKS = $(PYTHON) -B $(SRC)/tests/test_golden.py && $(PYTHON) -B $(SRC)/tests/test_eq_conf.py
 

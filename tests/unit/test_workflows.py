@@ -72,6 +72,24 @@ class Workflows(unittest.TestCase):
         condition = re.search(r"(?m)^    if: \$\{\{ (.*) \}\}$", app).group(1)
         self.assertEqual(condition, "!cancelled() && !contains(needs.*.result, 'failure')")
 
+    def test_check_unit_0_is_left_out_only_where_the_whole_unit_set_ran(self):
+        """THIMSY_NANO_HOST=0 leaves check-unit-0 out of the Nano tree tests: only in the job that ran
+        Nano's C++ suites before them, whose check-unit has all of check-unit-0's programs."""
+        jobs = jobs_of(text_of(os.path.join(WORKFLOWS, "host-tests.yml")))
+        found = 0
+        for name, job in jobs.items():
+            whole = False
+            for step in steps_of(job):
+                if re.search(r"(?m)^          THIMSY_NANO_HOST: 0\b", step):
+                    found += 1
+                    with self.subTest(job=name):
+                        self.assertTrue(whole)
+                whole |= bool(re.search(r"(?m)^          THIMSY_CXX_PART: nano$", step)
+                              and re.search(r"(?m)^        run: tests/run\.sh cxx$", step))
+        self.assertEqual(found, 1)
+        makefile = text_of(os.path.join(util.ROOT, "nano", "test", "host", "Makefile"))
+        self.assertIn("\nUNIT0_SELECTED := $(filter $(UNIT0_PROGRAMS),$(UNIT_SELECTED))\n", makefile)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -60,11 +60,15 @@ TEST_ENV = THIMSY_SHADE_BUILTIN=$(abspath $(NANO)/../linux/src/thimsy-shaders/bu
 	THIMSY_SHADERC_CORPUS_LIST=$(TESTS)/corpus/expected.tsv \
 	ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: check check-bundle check-front check-tool check-corpus tool fuzz clean guard
+.PHONY: check-programs check check-bundle check-front check-tool check-corpus tool fuzz clean guard
 .SUFFIXES:
 .SECONDARY:
 
 check: check-bundle check-front
+
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: guard $(O)/bin/shade_bundle_tests $(O)/bin/shaderc_front_tests
 
 guard:
 	@avail=$$(awk '/^MemAvailable:/ {print $$2}' /proc/meminfo 2>/dev/null); \

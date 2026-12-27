@@ -126,7 +126,7 @@ PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
 # volumes_test reads thimsy-session's own volumes.json files from data/; emulators_test finds the repository from it.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'
 
-.PHONY: check check-platform-linux platform-linux-clean
+.PHONY: check-programs check check-platform-linux platform-linux-clean
 
 $(PLAT_O)/obj/%.o: $(PLAT_DIR)/%.cpp | compat-guard
 	@mkdir -p $(@D)
@@ -147,6 +147,10 @@ $(PLAT_O)/test/$(1): $(PLAT_O)/test-obj/$(1).o $(PLAT_SRCS_$(1):%.cpp=$(PLAT_O)/
 	$$(COMPAT_CC_RUN) $$(CXX) $$(COMPAT_ASAN_FLAGS) $$(PLAT_WRAP_LDFLAGS) $$(filter %.o,$$^) $$(NANOCOMPAT_ASAN_LIBS) $$(PLAT_LDLIBS_$(1)) -o $$@
 endef
 $(foreach t,$(PLAT_TESTS),$(eval $(call PLAT_TEST_RULE,$(t))))
+
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: compat-guard $(PLAT_TEST_BINS)
 
 # Runs every test program; fails if one fails, or runs another number of tests than its source has
 # (a GTEST_FILTER in the environment, or tests that no longer register themselves).

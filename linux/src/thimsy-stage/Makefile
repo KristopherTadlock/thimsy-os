@@ -55,7 +55,7 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check unit e2e clean guard
+.PHONY: check-programs all check unit e2e clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -116,6 +116,10 @@ unit: guard $(TEST_BINS)
 e2e: guard $(O)/asan/thimsy-stage
 	$(TEST_ENV) THIMSY_STAGE_BIN=$(O)/asan/thimsy-stage $(TEST_RUN) \
 		$(PYTHON) -B $(SRC)/tests/e2e/test_e2e.py
+
+# Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
+# (THIMSY_CXX_JOBS), then has check run the tests one after another.
+check-programs: guard all $(TEST_BINS) $(O)/asan/thimsy-stage
 
 check: guard all unit e2e
 

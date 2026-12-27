@@ -70,6 +70,10 @@ case "$root" in
           root=$copy ;;
 esac
 cd "$root/nano/test/host"
+# As tests/run.sh cxx: with THIMSY_CXX_JOBS the programs first, several compilers at once and no test run.
+if [ "${THIMSY_CXX_JOBS:-1}" -gt 1 ]; then
+  nice -n 19 make -k -j"$THIMSY_CXX_JOBS" "$target-programs" O="$out" $data >/dev/null 2>&1 || true
+fi
 exec nice -n 19 make -j1 "$target" O="$out" $data
 """
 

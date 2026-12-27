@@ -50,7 +50,7 @@ NANOSTUBS_REL_LIB := $(STUBS_O)/rel/libnanostubs.a
 STUBS_HEADERS := $(sort $(patsubst $(STUBS_DIR)/include/%,%,$(shell find $(STUBS_DIR)/include -name '*.h' 2>/dev/null)))
 STUBS_PYTHON ?= $(shell command -v python3 2>/dev/null)
 
-.PHONY: check-stubs stubs-headers stubs-clean
+.PHONY: check-stubs-programs check-stubs stubs-headers stubs-clean
 
 ifeq ($(STUBS_STANDALONE),1)
 check: check-stubs
@@ -91,6 +91,9 @@ $(STUBS_O)/test/stubs_test: $(STUBS_DIR)/test/stubs_test.cpp $(NANOSTUBS_ASAN_LI
 	$(COMPAT_CC_RUN) $(CXX) $(COMPAT_STD) $(STUBS_TEST_WARN) $(COMPAT_ASAN_FLAGS) $(STUBS_CPPFLAGS) \
 		-I$(COMPAT_LIBTHIMSY_DIR)/testing -I$(COMPAT_LIBTHIMSY_DIR)/include -MMD -MP \
 		$< $(NANOSTUBS_ASAN_LIB) $(NANOCOMPAT_ASAN_LIBS) -o $@
+
+# What check-stubs runs, built and not run (tests/run.sh cxx, THIMSY_CXX_JOBS).
+check-stubs-programs: compat-guard $(STUBS_O)/test/stubs_test $(NANOSTUBS_REL_LIB)
 
 check-stubs: compat-guard stubs-headers $(STUBS_O)/test/stubs_test $(NANOSTUBS_REL_LIB)
 	@echo "== stubs_test"; \
