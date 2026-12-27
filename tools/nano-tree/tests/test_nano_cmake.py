@@ -62,7 +62,7 @@ DESIGN = os.path.join(ROOT, "docs", "linux", "IMPLEMENTATION.md")
 LINUX_WRAPS = os.path.join(NANO, "platform", "linux", "linker-wraps.txt")
 LIBTHIMSY = os.path.join(ROOT, "libthimsy")
 PACKAGES = os.path.join(ROOT, "linux", "package")
-HOST_TESTS_YML = os.path.join(ROOT, ".github", "workflows", "host-tests.yml")
+CMAKE_SH = os.path.join(ROOT, "tests", "cmake.sh")
 
 
 def _read(path: str) -> str:
@@ -1186,20 +1186,20 @@ class Recipes(Base):
                 self.assertEqual(passed["THIMSY_BUILD_TESTS"], "OFF", pkg)
 
     def test_github_configures_nano_as_the_image_does(self):
-        yml = _read(HOST_TESTS_YML).replace("\\\n", " ")
+        script = _read(CMAKE_SH).replace("\\\n", " ")
         runs = {}
-        for args in re.findall(r"^ *cmake -S nano (.*)$", yml, re.M):
+        for args in re.findall(r"^ *cmake -S nano (.*)$", script, re.M):
             words = args.split()
             opts = dash_d([w for w in words if w.startswith("-DNANO_")])
             runs[words[words.index("-B") + 1]] = opts
-        self.assertEqual(runs["build/image/nano"], self.IMAGE)
-        # The program GitHub builds: Ubuntu has no libziparchive, and the unit tests come with it.
-        built = {k: v for k, v in runs["build/nano"].items() if v in ("ON", "OFF", "linux")}
+        self.assertEqual(runs["work/cmake/image/nano"], self.IMAGE)
+        # The program and the unit tests GitHub builds: Ubuntu has no libziparchive.
         defaults = dict(self.options)
         for cmds in self.fragment_cmds.values():
             defaults.update(cmake_options(cmds))
-        self.assertEqual({k for k, v in self.IMAGE.items() if built.get(k, defaults[k]) != v},
-                         {"NANO_WITH_ARCHIVE", "NANO_BUILD_TESTS"})
+        for build, but in (("nano", {"NANO_WITH_ARCHIVE"}), ("nano-units", {"NANO_WITH_ARCHIVE", "NANO_BUILD_TESTS"})):
+            built = {k: v for k, v in runs["work/cmake/" + build].items() if v in ("ON", "OFF", "linux")}
+            self.assertEqual({k for k, v in self.IMAGE.items() if built.get(k, defaults[k]) != v}, but, build)
 
     def needs(self, pkg: str) -> Set[str]:
         """The names of PACKAGE a project's CMake files look for in the image's build."""

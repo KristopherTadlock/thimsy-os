@@ -679,6 +679,11 @@ if(NANO_BUILD_TESTS)
                 "-DNANO_DATA=${NANO_DATA}" "-DASSET_DIRS=${_asset_dirs}" -P "${NANO_DIR}/cmake/unit_data.cmake")
     set_tests_properties(nano_unit_data PROPERTIES FIXTURES_SETUP nano_unit_data)
 
+    # The multitap table the image ships, which two programs hold Nano's code to (not in a build of nano/ alone).
+    set(_multitap "")
+    if(EXISTS "${NANO_DIR}/../mods/retroarch-multitap/games.json")
+        set(_multitap "THIMSY_MULTITAP_TABLE=${NANO_DIR}/../mods/retroarch-multitap/games.json;")
+    endif()
     set(_unit_targets "")
     foreach(_p IN LISTS NANO_UNIT_PROGRAMS)
         set(_missing "")
@@ -722,7 +727,7 @@ if(NANO_BUILD_TESTS)
                  WORKING_DIRECTORY "${NANO_UNIT_DIR}/run")
         set_tests_properties(${_p} PROPERTIES
             FIXTURES_REQUIRED nano_unit_data
-            ENVIRONMENT "NANO_TEST_FIXTURES=${NANO_UNIT_DIR}/data/test/fixtures;NANO_DAIJISHOU_DIR=${NANO_UNIT_DIR}/data/ps3xmb/daijishou;TMPDIR=${NANO_UNIT_DIR}/tmp;THIMSY_DIR=${NANO_DIR}/..;ASAN_OPTIONS=detect_leaks=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
+            ENVIRONMENT "NANO_TEST_FIXTURES=${NANO_UNIT_DIR}/data/test/fixtures;NANO_DAIJISHOU_DIR=${NANO_UNIT_DIR}/data/ps3xmb/daijishou;TMPDIR=${NANO_UNIT_DIR}/tmp;THIMSY_DIR=${NANO_DIR}/..;${_multitap}ASAN_OPTIONS=detect_leaks=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
         if(NANO_UNIT_ASSETS_${_p} AND NOT NANO_DATA)
             # Needs the base's asset folders (nano_tree.py compose; set NANO_DATA).
             set_tests_properties(${_p} PROPERTIES DISABLED TRUE)

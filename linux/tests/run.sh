@@ -11,10 +11,10 @@
 set -eu
 LINUX="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$LINUX"
-if [ "${THIMSY_TEST_JOBS:-1}" -gt 1 ]; then
-  # Several files at once (tests/run.sh says when).
+if [ "${THIMSY_TEST_JOBS:-1}" -gt 1 ] || [ "${THIMSY_IMAGE:-both}" != both ]; then
+  # Several files at once, or one image's (tests/run.sh says when).
   # shellcheck disable=SC2086 # THIMSY_PYTHON may carry arguments
-  exec ${THIMSY_PYTHON:-python3} -B -I ../tests/parallel.py "$THIMSY_TEST_JOBS" tests . "$@"
+  exec ${THIMSY_PYTHON:-python3} -B -I ../tests/parallel.py "${THIMSY_TEST_JOBS:-1}" tests . "$@"
 fi
 # shellcheck disable=SC2086 # THIMSY_PYTHON may carry arguments
 exec ${THIMSY_PYTHON:-python3} -B -I -m unittest discover -s tests -t . "$@"

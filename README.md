@@ -2771,7 +2771,19 @@ tests/run.sh slow     # the slow ones (a PAC past 4 GiB, the mods that need the 
                       # the heavy padmerge56 builds and parses, the per-event benchmark)
 tests/run.sh all      # run this once before publishing a build that changes player slots
 THIMSY_TEST_CACHE=work/cache tests/run.sh slow   # adds the mods that need downloads, from a copy of the cache
+
+tests/run.sh image-android   # every test the Android image needs, none that is only the Linux image's
+tests/run.sh image-linux     # every test the Linux image needs, none that is only the Android image's
+tests/run.sh image-both      # every test, each once: a release of both
 ```
+
+The last three are the whole of an image's tests, minutes to an hour: on Linux or in WSL, with the
+libraries of `scripts/ci_host_libraries.sh`. `THIMSY_TEST_JOBS=4 THIMSY_CXX_JOBS=4` runs four at a time where no
+Android build shares the machine. They run everything even when a part fails, and name what failed last. A test
+is both images' unless `tests/images.txt` gives it to one: name a new test there only when the code it tests is
+in one image alone. GitHub runs `image-both` on each pull request into `linux-next` and each push to it, in
+jobs side by side; Actions, Host tests, Run workflow runs one image's (`gh workflow run host-tests.yml --ref
+<branch> -f image=android`). `scripts/build.sh` still runs quick alone first, and `linux/build.sh` none.
 
 The tests use only Python's standard library (`python3 -I -m unittest discover
 -s tests -t .` runs the quick ones). `tests/unit` covers the scripts in

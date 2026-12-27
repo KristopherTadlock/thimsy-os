@@ -25,6 +25,7 @@ import hashlib
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 
 from tests import util
@@ -291,6 +292,28 @@ def ran_whole(case, proc, source):
     return proc
 
 
+# What a program may be given here and still be the one tests/run.sh cxx ran: the multitap table is the same one
+# there (nano/test/host/Makefile, UNIT_ENV), and TMPDIR only says where its scratch files go.
+SAME_IN_CXX = {"THIMSY_MULTITAP_TABLE", "TMPDIR"}
+
+
+def ran_in_cxx(test):
+    """What Nano's unit program of TEST (its path) printed in tests/run.sh cxx, whose check-unit has just built it
+    from the same nano/ files with the memory checks on, when THIMSY_NANO_UNIT_LOGS names its logs (tests/run.sh
+    image-*, GitHub). None where it did not run there, or skipped a test that runs here (one not in MAY_SKIP):
+    then it is built here, as ever. TEST: test/unit/<program>.cpp."""
+    logs = os.environ.get("THIMSY_NANO_UNIT_LOGS")
+    if not logs or not test.startswith("test/unit/") or not os.path.isdir(NANO_FILES):
+        return None
+    path = os.path.join(logs, os.path.basename(test).removesuffix(".cpp") + ".log")
+    if not os.path.isfile(path):
+        return None
+    out = util.slurp(path, text=True)
+    if set(re.findall(r"^\[  SKIPPED \] (\w+\.\w+)$", out, re.M)) - set(MAY_SKIP):
+        return None
+    return subprocess.CompletedProcess([path], 0, out, "")
+
+
 def object_key(rel, texts, command):
     """What the object of REL is made from: COMMAND, its text and those of the files it includes, of TEXTS."""
     seen, todo = set(), [rel]
@@ -321,6 +344,10 @@ def object_path(key):
 class HostTests(util.TestCase):
     def build_and_run(self, name):
         if name in _RUNS:
+            return _RUNS[name]
+        proc = ran_in_cxx(PROGRAMS[name][-1])
+        if proc:
+            _RUNS[name] = ran_whole(self, proc, nano_sources([PROGRAMS[name][-1]])[0])
             return _RUNS[name]
         gxx = shutil.which("g++")
         if not gxx:
@@ -371,7 +398,19 @@ class HostTests(util.TestCase):
         the test reading them as its fixtures (NANO_TEST_FIXTURES), with BROWSER_MODE beside them.
         ENV_EXTRA: more environment variables for the test. DEPRECATED: sources that call OpenSSL functions OpenSSL 3 deprecates (BoringSSL keeps
         them), built with that warning off. INCLUDES: more stand-in folders, searched before
-        FILEJOB_STUBS. FLAGS: more compiler flags per helper (its path)."""
+        FILEJOB_STUBS. FLAGS: more compiler flags per helper (its path). A program with an environment or
+        stand-ins of its own is always built here: it runs otherwise than in tests/run.sh cxx."""
+        key = (name, test, tuple(sorted((env_extra or {}).items())))
+        if key in _RUNS:
+            return _RUNS[key]
+        _RUNS[key] = HostTests.run_sources(self, name, headers, helpers, test, libs, data, deprecated, env_extra,
+                                           includes, flags)
+        return _RUNS[key]
+
+    def run_sources(self, name, headers, helpers, test, libs, data, deprecated, env_extra, includes, flags):
+        proc = None if includes or set(env_extra or {}) - SAME_IN_CXX else ran_in_cxx(test)
+        if proc:
+            return ran_whole(self, proc, nano_sources([test])[0])
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")

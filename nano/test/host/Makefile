@@ -134,8 +134,13 @@ compat-guard: host-guard
 # writes "if (a) x; if (b) y;" on one line (found by G4's syntax check against the stubs).
 GCC_SUPPRESS := -Wno-class-memaccess -Wno-stringop-truncation -Wno-format-truncation -Wno-dangling-else \
 	-Wno-misleading-indentation
-UNIT_STD := -std=gnu++17
+# Without GNU's extensions, and Nano's own files with -Wextra, as tests/unit/test_nano_units.py builds them:
+# where it reads these programs' results (THIMSY_NANO_UNIT_LOGS), nothing it would refuse gets by.
+UNIT_STD := -std=c++17
 UNIT_WARN := -Wall -Werror $(GCC_SUPPRESS)
+# Android builds NanoDeviceKeys.cpp without -Wextra, and its key tables name only the fields they set.
+UNIT_WEXTRA_NanoDeviceKeys := -Wno-missing-field-initializers
+unit_wextra = $(if $(filter test/%,$(1)),,-Wextra $(UNIT_WEXTRA_$(1)))
 UNIT_FLAGS := $(COMPAT_ASAN_FLAGS)
 # compat/include first (NANOCOMPAT_CPPFLAGS), then nano/ and Android.bp's local_include_dirs, then the
 # tests' helpers: the order tools/nano-tree/include_census.py resolves includes in.
@@ -169,7 +174,7 @@ unit_objs = $(UNIT_O)/obj/test/unit/$(1).o $(patsubst %.cpp,$(UNIT_O)/obj/%.o,$(
 
 $(UNIT_O)/obj/%.o: $(NANO)/%.cpp | host-guard compat-guard
 	@mkdir -p $(@D)
-	$(COMPAT_CC_RUN) $(CXX) $(UNIT_STD) $(UNIT_WARN) $(UNIT_FLAGS) $(UNIT_CPPFLAGS) -MMD -MP -c $< -o $@
+	$(COMPAT_CC_RUN) $(CXX) $(UNIT_STD) $(UNIT_WARN) $(call unit_wextra,$*) $(UNIT_FLAGS) $(UNIT_CPPFLAGS) -MMD -MP -c $< -o $@
 
 define UNIT_RULE
 $(call unit_bin,$(1)): $(call unit_objs,$(1)) $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) | host-guard compat-guard
@@ -202,12 +207,14 @@ endef
 $(foreach p,$(FASTMATH_PROGRAMS),$(eval $(call FASTMATH_RULE,$(p))))
 
 # Runs the programs $(1) under the name $(2); prints each one's output and a total; fails if any
-# program fails, or if there is none to run (a misspelt PROGRAMS=). Totals come from the stand-in's
+# program fails, or if there is none to run (a misspelt PROGRAMS=). $(UNIT_O)/log has this run's logs alone
+# (tests/run.sh's THIMSY_NANO_UNIT_LOGS reads them). Totals come from the stand-in's
 # "N tests, M failed" line, or GoogleTest's own lines.
 UNIT_DATA := $(UNIT_O)/data
 # THIMSY_DIR: the repository, whose mods/ lists some tests hold Nano's catalogues to (skipped without it).
 UNIT_ENV = NANO_TEST_FIXTURES=$(UNIT_DATA)/test/fixtures NANO_DAIJISHOU_DIR=$(UNIT_DATA)/ps3xmb/daijishou \
-	TMPDIR=$(UNIT_O)/tmp THIMSY_DIR=$(REPO) $(COMPAT_TEST_ENV)
+	TMPDIR=$(UNIT_O)/tmp THIMSY_DIR=$(REPO) $(COMPAT_TEST_ENV) \
+	$(addprefix THIMSY_MULTITAP_TABLE=,$(wildcard $(REPO)/mods/retroarch-multitap/games.json))
 ASSET_DIRS := ps3xmb nano_esde_themes nano_esde_assets
 # Real directories, so a test's "fixtures/../../ps3xmb" stays in the data tree. nano/'s files are
 # copied (android::base::ReadFileToString refuses a symbolic link, as on Android); the base's asset
@@ -222,7 +229,7 @@ endef
 define UNIT_RUN
 $(if $(strip $(1)),,echo "nano $(2): nothing to run$(if $(PROGRAMS), (PROGRAMS=$(PROGRAMS)))" >&2; exit 1;) \
 	$(UNIT_DATA_SETUP); \
-	mkdir -p $(UNIT_O)/log $(UNIT_O)/tmp $(UNIT_O)/run; total=0; failed=0; skipped=0; bad=""; \
+	rm -rf $(UNIT_O)/log; mkdir -p $(UNIT_O)/log $(UNIT_O)/tmp $(UNIT_O)/run; total=0; failed=0; skipped=0; bad=""; \
 	for t in $(1); do \
 		echo "== $$t"; \
 		log=$(UNIT_O)/log/$$t.log; \

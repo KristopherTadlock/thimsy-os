@@ -1,0 +1,119 @@
+# Which image a test is for, read by tests/parallel.py and tests/run.sh (THIMSY_IMAGE, image-android,
+# image-linux, image-both; README, "Tests").
+#
+# A test is SHARED unless a line here says otherwise: Android and Linux are built from the same Nano, the same
+# mods/ lists and the same scripts/ where they can be, and then the same test holds for both. A line is for a
+# test whose code only one image has: android is left out of image-linux, linux is left out of image-android.
+# When in doubt, add no line: the test then runs for both.
+#
+# <android|linux|shared>  <a test file | a folder of them, with its last / | suite:<name in tests/run.sh> |
+# program:<Nano unit program>>  # the code it tests
+# A file's own line comes before its folder's. tests/unit/test_images.py checks the list.
+
+# --- Android alone: the framework and the native services the patch changes --------------------------------
+android  tests/unit/test_apk_installer_only.py            # the package installer's intent filters
+android  tests/unit/test_audioflinger_frozen.py           # AudioFlinger
+android  tests/unit/test_boot_monitor.py                  # AudioDeviceBroker
+android  tests/unit/test_gamepad_trigger_targets.py       # the Settings gamepad pages
+android  tests/unit/test_gammapad.py                      # gammapad (thimsy-padd has its own suite)
+android  tests/unit/test_hotkey_controller.py             # PhoneWindowManager
+android  tests/unit/test_ime_owner.py                     # InputMethodManagerService
+android  tests/unit/test_input_mode.py                    # the framework's input mode
+android  tests/unit/test_mtp_ep0.py                       # Android's MTP server
+android  tests/unit/test_mtp_host_keep.py                 # ActivityManager's freezer
+android  tests/unit/test_padmerge56_fix_gammapad.py       # gammapad
+android  tests/unit/test_padmerge56_fix_gammapad4.py      # gammapad
+android  tests/unit/test_padmerge56_fix_inputflinger.py   # EventHub and its SELinux rules
+android  tests/unit/test_padmerge56_fix_r5_native.py      # gammapad
+android  tests/unit/test_padmerge56_fix_r6_java.py        # PhoneWindowManager
+android  tests/unit/test_padmerge56_fix_r6_native.py      # gammapad
+android  tests/unit/test_padmerge56_perf.py               # gammapad's InputTransformer
+android  tests/unit/test_surfaceflinger_bypass.py         # SurfaceFlinger
+android  tests/unit/test_surfaceflinger_monitor.py        # SurfaceFlinger
+android  tests/unit/test_surfaceflinger_vsync.py          # SurfaceFlinger
+android  tests/unit/test_surfaceflinger_yuv420.py         # SurfaceFlinger
+android  tests/unit/test_tree_check.py                    # ExternalStorageProvider
+android  tests/unit/test_trigger_policy_keys.py           # the input policy's trigger keys
+
+# --- Android alone: the .pac build, its vendor partitions and its first boot -------------------------------
+android  tests/e2e/test_as_owner.py                       # the .pac build's container
+android  tests/e2e/test_cache_mods.py                     # mods/*.sh on the system image
+android  tests/e2e/test_offline_mods.py                   # mods/*.sh on the system image
+android  tests/e2e/test_nano_patch.py                     # the patch series on GammaOS's base
+android  tests/e2e/test_packing.py                        # super and .pac
+android  tests/e2e/test_setup_sandbox.py                  # setup.sh
+android  tests/unit/test_brave_first_run.py               # mods/brave-first-run.hook
+android  tests/unit/test_build_sh.py                      # scripts/build.sh
+android  tests/unit/test_check_charger_binary.py          # Android's charger
+android  tests/unit/test_check_charger_rc.py              # init.rc
+android  tests/unit/test_dolphin.py                       # Dolphin's Android app
+android  tests/unit/test_dolphin_replace.py               # mods/dolphin-replace.hook
+android  tests/unit/test_docker_setup.py                  # compose.yaml, .devcontainer
+android  tests/unit/test_ext4_tools.py                    # the system image
+android  tests/unit/test_gpu_lock_test.py                 # tools/gpu-lock-test, the Android app
+android  tests/unit/test_hakux.py                         # hakuX's Android app
+android  tests/unit/test_lptool.py                        # super
+android  tests/unit/test_mame_opt.py                      # RetroArch's payload on Android
+android  tests/unit/test_nano_patch_consistent.py         # the patch series against nano/
+android  tests/unit/test_pactool.py                       # .pac
+android  tests/unit/test_patch_vendor.py                  # vendor
+android  tests/unit/test_ra_bundle_version.py             # RetroArch's APK
+android  tests/unit/test_small_scripts.py                 # apps_list.py, apk_home.py, tar_roots.py
+android  tests/unit/test_sprd_cm.py                       # the RG Cube's charger driver
+android  tests/unit/test_sprd_drm_dpgone.py               # the RG Cube's display driver
+android  tests/unit/test_sprd_drm_edid1440.py             # the RG Cube's display driver
+android  tests/unit/test_sprd_drm_refresh.py              # the RG Cube's display driver
+android  tests/unit/test_sprd_drm_shipped.py              # the RG Cube's display driver
+android  tests/unit/test_sprd_hwc.py                      # the RG Cube's composer
+android  tests/unit/test_sync_patch.py                    # scripts/aosp/sync_patch.py
+android  tests/unit/test_vendor_patches.py                # the RG Cube's vendor partitions
+android  tools/nano-tree/tests/test_android_surface.py    # what Soong builds from nano/
+android  tools/nano-tree/tests/test_nano_files.py         # the patch's Nano block
+android  tools/nano-tree/tests/test_nano_tree.py          # the tool that makes the patch
+android  tools/nano-tree/tests/test_surface_rules.py      # what Soong builds from nano/
+android  program:NanoAppRefresh_test                      # packages the image refreshes at boot
+
+# --- Linux alone -------------------------------------------------------------------------------------------
+linux    linux/tests/                                     # the Buildroot image, its tools and packages
+shared   linux/tests/test_boot_sound.py                   # scripts/boot_sound.sh, both images' sound
+shared   linux/tests/test_build_guard.py                  # what keeps two builds off one machine
+shared   linux/tests/test_card_contract.py                # LIBRARY-FORMAT.md, the card both images read
+shared   linux/tests/test_theme.py                        # scripts/colorful_theme.sh, both images' theme
+linux    tests/unit/test_ota_notices.py                   # Linux's update notices
+linux    tests/unit/test_yabasanshiro2_linux.py           # YabaSanshiro 2's Linux frontend
+linux    tools/nano-tree/tests/test_controls_linux.py     # thimsy-padd and Nano
+linux    tools/nano-tree/tests/test_exit_path_linux.py    # Nano on Linux after a launch
+linux    tools/nano-tree/tests/test_linux_ratchets.py     # what of Nano reaches the Linux platform
+linux    tools/nano-tree/tests/test_main_linux.py         # nano/platform/linux/main_linux.cpp
+linux    tools/nano-tree/tests/test_nano_cmake.py         # nano/CMakeLists.txt, which builds the Linux image's
+linux    tools/nano-tree/tests/test_path_roots.py         # Android's paths on the Linux image
+linux    tools/nano-tree/tests/test_shaderc_static.py     # thimsy-shaderc
+linux    tools/nano-tree/tests/test_shell_sites.py        # the Linux platform's shell gate
+linux    program:NanoAutoState_test                       # the Linux launcher's save states
+linux    program:NanoDisplayColour_test                   # the Linux display
+linux    program:NanoProxyKey_test                        # the Linux session's proxy
+linux    suite:libthimsy                                  # Linux's properties and settings
+linux    suite:nano-compat                                # Android's calls on Linux
+linux    suite:nano-stubs                                 # Android's calls on Linux
+linux    suite:nano-platform-linux                        # nano/platform/linux
+linux    suite:thimsy-shaderc
+linux    suite:thimsy-padd
+linux    suite:libthimsy-audioroute
+linux    suite:thimsy-session
+linux    suite:thimsy-eq
+linux    suite:thimsy-btagent
+linux    suite:thimsy-btagent-program
+linux    suite:thimsy-pdf-render
+linux    suite:thimsy-charge
+linux    suite:thimsy-update
+linux    suite:thimsy-sharefs
+linux    suite:thimsy-stage
+linux    suite:libthimsy-shade
+linux    suite:libthimsy-plane
+linux    suite:libthimsy-plane-shell
+linux    suite:overlay-z
+linux    suite:overlay-z-programs
+linux    suite:gpu-lock-test                              # linux/tools/gpu-lock-test
+linux    suite:gpu-lock-test-program
+linux    suite:shade-gl                                   # libthimsy-shade on Mesa
+linux    suite:cmake                                      # the image's CMake projects, Nano's unit tests optimised

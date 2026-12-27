@@ -22,6 +22,7 @@ import tempfile
 from tests import util
 from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
+from tests.unit import test_nano_units as units
 
 GTEST = os.path.join(util.TESTS, "fixtures", "nano_gtest")
 NANO = "frameworks/base/cmds/gammaos-nano"
@@ -74,6 +75,10 @@ class ScreenTimeout(util.TestCase):
     def build_and_run(self, files, test_rel):
         """FILES ({path in the work dir: text}) built with g++ as Soong builds the modules
         (-Wall -Werror, -Wextra on top), the test being TEST_REL, and run."""
+        proc = units.ran_in_cxx(test_rel)   # Nano's own, where tests/run.sh cxx has just run it
+        if proc:
+            self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
+            return proc
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
