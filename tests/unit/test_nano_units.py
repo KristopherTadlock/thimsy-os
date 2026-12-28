@@ -3767,6 +3767,10 @@ class OverlayGateWiring(util.TestCase):
         """Its table and its label editor alike (the sizes themselves: NanoButtonMapLayout_test)."""
         body = self.body(self.side(f"{NANO}/NanoMenuButtonMap.cpp"), "static void bmapPrepareScene(NanoBmapUi* ui) {")
         self.assertLess(body.index("s.fontScale = ps3::gFontScale"), body.index("if (ui->editing)"))
+        # Over a game the map can be the overlay's first picture, laid out before render() has read the setting.
+        over = self.body(self.side(f"{NANO}/NanoMenuButtonMap.cpp"),
+                         "void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {")
+        self.assertLess(over.index("refreshUserFontScale();"), over.index("bmapLayout(ui, mWidth, mHeight)"))
 
     def test_anbernic_start_asks_the_gate_over_a_game_only(self):
         inp = self.side(f"{NANO}/NanoMenuInput.cpp")

@@ -539,6 +539,9 @@ static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPla
 // rowDev: the pad that pressed the Quick Menu's Button Map row (bmapOpenFromQuickMenu); nullptr for the
 // chord over the game, whose pad PhoneWindowManager names in sys.gammaos.nano.bmap_dev.
 void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
+    // Font Size, which render() reads for every other text: a raise for the map alone lays it out before the
+    // overlay's first frame, and the parked overlay draws none.
+    refreshUserFontScale();
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
