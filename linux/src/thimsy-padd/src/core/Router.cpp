@@ -1342,6 +1342,9 @@ void Router::followGame() {
         if (!host_->hotkeyProfiles(host_->get(pp::kSafeModeKey) == "1", &profiles)) profiles = HotkeyProfiles();
         hot_.setProfiles(std::move(profiles));
     }
+    if (!launch.empty() && launch == hot_.launch() && !followedGame_.empty() && gamePid != followedGame_)
+        hot_.gameChanged(&hotOut_);
+    followedGame_ = gamePid;
     hot_.setGame(definition, launch, now_, &hotOut_);
     chords_.setOwnMenu(hot_.opensMenu(), hot_.menuButton());
     hot_.setStage(!stagePid.empty());

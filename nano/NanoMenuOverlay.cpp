@@ -1460,6 +1460,8 @@ void NanoMenu::overlayShow() {
     const int summon = property_get_int32("sys.gammaos.nano.qs_summon", 0);
     if (summon) property_set("sys.gammaos.nano.qs_summon", "0");
     if (mOverlayShown) return;
+    overlayReadGoHome();   // it can have come since this poll read it
+    mRaiseGoingHome = mGoHomePending;
     const int64_t raiseStartMs = uptimeMillis();
     mAnbernicArmed = mAnbernicHeld = false;   // read again from the devices below, after the drain
     pairHeldReset();
@@ -1635,11 +1637,7 @@ void NanoMenu::overlayShow() {
         property_set("sys.gammaos.nano.drop_input", treat.dropInput ? "1" : "0");
         // Raised to go home (Linux, where thimsy-padd has already asked the stage to close the game): no
         // hold, or the game could not save before the stage ends it. Android's raise holds as before.
-        bool goingHome = false;
-        if (!nanoseam::launchwatch::runningPackage().empty()) {
-            overlayReadGoHome();   // it can have come since this poll read it
-            goingHome = mGoHomePending;
-        }
+        const bool goingHome = mRaiseGoingHome && !nanoseam::launchwatch::runningPackage().empty();
         if (treat.freeze && !goingHome &&
             overlaypause::raiseHolds(property_get_bool(overlaypause::kSettingKey, overlaypause::kSettingDefault),
                                      mOverlayWallpaper, kind, mRaiseFocus.kind))
@@ -1821,7 +1819,8 @@ void NanoMenu::overlayPrepareXmb(int summon) {
     }
     if (mOverlayWallpaper) esdeReturnHome();   // raised as the launcher after an app exited
     if (mOverlayWallpaper) returnPlaceReadProp();   // review50: a search launch's place (XMB, Minima), taken here
-    if (powerhold::raiseOpensQuickMenu(summon, mRaiseKind == overlaypause::RaiseKind::PowerHold, mOverlayWallpaper) &&
+    if (powerhold::raiseOpensQuickMenu(summon, mRaiseKind == overlaypause::RaiseKind::PowerHold, mOverlayWallpaper,
+                                       mRaiseGoingHome) &&
         !quickMenuOpen())
         toggleQuickMenu();
     if (!mOverlayWallpaper) mAppsReturn = QsReturn();   // the menu was reset above
@@ -4024,6 +4023,8 @@ void NanoMenu::overlayPoll() {
     bool want = (v[0] == '1' && v[1] == '\0');
     if (want && !mOverlayShown) {
         overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
+        // Raised to go home: answered before the first frame, which showed the Quick Menu for a moment.
+        if (mOverlayShown && mGoHomePending) overlayGoHomeStep();
     } else if (want && mMenuFeedFd >= 0 && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
         // Shown with the game's pad silenced: the summon came on the menu feed too, where pollInput
         // reads it as the function button's chord (menuSummon, CU-W40-D3-2). Only the request is dropped.

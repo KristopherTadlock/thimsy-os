@@ -14,13 +14,15 @@ import java.lang.reflect.Method;
  * prints what it injected. Reads a script on stdin, {"steps": [{"at": ms, "run": {driver spec},
  * "action": name} | {"at": ms, "reset": true} | {"at": ms, "front": bool, "launch": id, "pkg":
  * name} (the host from then on: the app in front, the launch running, the foreground package), ...],
- * "until": ms}, and prints {"events": [{"at", "key", "down", "meta", "repeat"}, ...]}.
+ * "until": ms}, and prints {"events": [{"at", "key", "down", "meta", "repeat"}, ...], "exits": [ms the
+ * app was closed at, ...]}.
  */
 public final class HotkeyControllerCheck {
     static final class FakeHost implements ThimsyHotkeyController.Host {
         boolean front = true;
         String launch = "1";
         String pkg = "com.example.emu";
+        final JSONArray exits = new JSONArray();
 
         @Override
         public String foregroundPackage() {
@@ -29,6 +31,7 @@ public final class HotkeyControllerCheck {
 
         @Override
         public void exitApp() {
+            exits.put(SystemClock.uptimeMillis());
         }
 
         @Override
@@ -86,6 +89,7 @@ public final class HotkeyControllerCheck {
         }
         JSONObject out = new JSONObject();
         out.put("events", events);
+        out.put("exits", host.exits);
         out.put("holding", c.isHolding());
         out.put("now", SystemClock.uptimeMillis());
         System.out.println(out.toString());

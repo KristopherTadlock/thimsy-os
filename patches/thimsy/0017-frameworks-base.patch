@@ -17755,7 +17755,7 @@ new file mode 100644
 index 00000000000..c5e5d401d9d
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
-@@ -0,0 +1,555 @@
+@@ -0,0 +1,560 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -18013,7 +18013,9 @@ index 00000000000..c5e5d401d9d
 +                Slog.w(TAG, "unknown driver " + driver);
 +                return;
 +        }
-+        // A graceful quit that did not close the app within timeout_ms falls back to "then".
++        // A graceful quit that did not close the app within timeout_ms falls back to "then". Only for
++        // the launch it was asked for: the same emulator started again with another game meanwhile was
++        // closed by it (CU-ARCD-17).
 +        final String then = spec.optString("then", "");
 +        if (!then.isEmpty() && pkg != null) {
 +            final JSONObject next = new JSONObject();
@@ -18021,8 +18023,11 @@ index 00000000000..c5e5d401d9d
 +                next.put("driver", then);
 +            } catch (Exception ignore) {
 +            }
++            final String launch = mHost.launchId();
 +            mHandler.postDelayed(() -> {
-+                if (pkg.equals(mHost.foregroundPackage())) run(next, action, pkg);
++                if (pkg.equals(mHost.foregroundPackage()) && Objects.equals(launch, mHost.launchId())) {
++                    run(next, action, pkg);
++                }
 +            }, spec.optInt("timeout_ms", 3000));
 +        }
 +    }

@@ -131,6 +131,14 @@ class KeyDrivers(util.TestCase):
         self.assertEqual(out["events"], [ev(0, CTRL, True, META_CTRL), ev(0, Q, True, META_CTRL),
                                          ev(HOLD, Q, False, META_CTRL), ev(HOLD, CTRL, False)])
 
+    def test_a_quits_fallback_is_for_its_own_launch(self):
+        """Joey64 hung, the player went home and started another of its games: the first one's fallback
+        closed it (CU-ARCD-17)."""
+        quit_ = {"at": 0, "run": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}, "action": "quit"}
+        self.assertEqual(self.drive([quit_], 20000)["exits"], [10000])
+        self.assertEqual(self.drive([quit_, {"at": 6000, "launch": "2"}], 20000)["exits"], [])
+        self.assertEqual(self.drive([quit_, {"at": 6000, "pkg": "com.example.other"}], 20000)["exits"], [])
+
     def test_toggle_tap_is_held_too(self):
         out = self.drive([{"at": 0, "run": {"driver": "key_toggle", "key": "SPACE"}, "action": "fast_forward"}], 1000)
         self.assertEqual(out["events"], [ev(0, SPACE, True), ev(HOLD, SPACE, False)])

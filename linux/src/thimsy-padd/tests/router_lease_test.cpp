@@ -1127,6 +1127,57 @@ TEST(RouterLease, ASwitchReadsTheProfilesOncePerGame) {
     EXPECT_EQ(a.host.profileLoads, 3);
 }
 
+// The RG ARC-D, 2026-12-28: Joey64 hung, the player went home, and the quit's "then exit" (10 s) closed the
+// game picked from the home 3.5 s after it started: a switch keeps the stage, and so the launch.
+TEST(RouterLease, AQuitsFallbackNeverClosesTheNextGameOfASwitch) {
+    for (const bool sameDefinition : {true, false}) {
+        SCOPED_TRACE(sameDefinition);
+        Arc a({{pp::kOverlayPathKey, "a"}});
+        a.router->tapConnected(7, 0);
+        HotkeyProfile p;
+        std::string err;
+        ASSERT_TRUE(parseHotkeyProfile(R"({"id": "joey64", "actions": {
+            "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}}})", &p, &err)) << err;
+        a.host.profiles.add(p);
+        a.host.haveProfiles = true;
+        a.host.store[pp::kGameDefinitionKey] = "joey64";
+        a.set(pp::kStagePidKey, "100", 5);
+        a.set(pp::kGamePidKey, "200", 10);
+        a.fn(1, 1000);
+        a.router->tick(3000 * kMs);   // held 2 s: the way home, the quit in it
+        a.fn(0, 3100);
+        ASSERT_EQ(a.host.store[pp::kGoHomeKey], "1");
+        ASSERT_FALSE(a.host.called("stage close"));
+        a.set(pp::kGamePidKey, "", 7000);       // the switch: the old game has ended
+        if (!sameDefinition) a.host.store[pp::kGameDefinitionKey] = "ppsspp";
+        a.set(pp::kGamePidKey, "201", 7100);    // the one the player picked
+        a.router->tick(20000 * kMs);
+        EXPECT_FALSE(a.host.called("stage close"));
+    }
+}
+
+TEST(RouterLease, AQuitsFallbackStillClosesTheGameItWasAskedFor) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.router->tapConnected(7, 0);
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(R"({"id": "joey64", "actions": {
+        "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}}})", &p, &err)) << err;
+    a.host.profiles.add(p);
+    a.host.haveProfiles = true;
+    a.host.store[pp::kGameDefinitionKey] = "joey64";
+    a.set(pp::kStagePidKey, "100", 5);
+    a.fn(1, 1000);
+    a.router->tick(3000 * kMs);
+    a.fn(0, 3100);
+    a.set(pp::kGamePidKey, "200", 3200);   // the launch's first pid ends nothing
+    a.set(pp::kSwapKey, "1", 3300);
+    a.router->tick(12900 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+    a.router->tick(13100 * kMs);
+    EXPECT_TRUE(a.host.called("stage close"));
+}
+
 // ---- a device that goes with its buttons held ----
 
 // One of the built-in pad's devices failing (a driver reload) is the player letting go of nothing: no Quick

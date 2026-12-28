@@ -614,6 +614,9 @@ class Router {
     // The game pid the hotkey profiles were last read for under this launch ("" before its game has a
     // pid): a switch (parity item 4) starts a new game under the same stage, read once when its pid appears.
     std::string profilesGame_;
+    // The game pid followed last under this launch: once it goes or another comes, what was asked for that
+    // game is dropped (HotkeyRouter::gameChanged).
+    std::string followedGame_;
     // Keep Running: the launches that went away while the image keeps apps (maybe parked), newest
     // last, at most kGoneLaunchesKept; one that comes back was resumed.
     static constexpr size_t kGoneLaunchesKept = 16;
