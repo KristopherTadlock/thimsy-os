@@ -1,3 +1,486 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.cpp
+index 16b7b371a8b..2702c61a613 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.cpp
+@@ -25,6 +25,7 @@
+ #include <GLES2/gl2.h>
+ 
+ #include "NanoMenu.h"
++#include "NanoCanvasTurn.h"
+ #include "NanoMenuDrm.h"
+ #include "NanoMenuShaders.h"
+ 
+@@ -104,6 +105,12 @@ const char FX_FRAGMENT_SHADER[] = R"(
+         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+     }
+     float hash1(float n) { return fract(sin(n) * 43758.5453); }
++    // smoothstep(hi, lo, x) by its own formula: 1 at lo and below, 0 at hi and above. GLSL ES leaves
++    // smoothstep itself undefined when its first edge is not the lower one.
++    float fallstep(float hi, float lo, float x) {
++        float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);
++        return t * (t * (3.0 - 2.0 * t));
++    }
+     float noise(vec2 p) {
+         vec2 i = floor(p); vec2 f = fract(p);
+         f = f * f * (3.0 - 2.0 * f);
+@@ -144,7 +151,7 @@ const char FX_FRAGMENT_SHADER[] = R"(
+             vec2 cell = vec2(floor(uv.x * 30.0), floor(uv.y * 50.0));
+             float colSpeed = hash1(cell.x * 73.0) * 3.0 + 1.0;
+             float drop = fract(-t * colSpeed + hash1(cell.x * 37.0));
+-            float bright = smoothstep(0.0, 0.15, drop) * smoothstep(0.6, 0.0, drop);
++            float bright = smoothstep(0.0, 0.15, drop) * fallstep(0.6, 0.0, drop);
+             bright *= step(0.6, hash1(cell.x * 17.0));
+             col = vec3(0.0, bright, bright * 0.3);
+             a = bright * 0.4;
+@@ -173,14 +180,14 @@ const char FX_FRAGMENT_SHADER[] = R"(
+             a = smoothstep(0.0, 0.06, fire) * 0.3;
+         } else if (uEffect == 17) { // Aurora
+             float wave = sin(uv.x * 8.0 + t) * 0.05 + sin(uv.x * 3.0 - t * 0.7) * 0.08;
+-            float band = smoothstep(0.15, 0.0, abs(uv.y - 0.8 - wave));
+-            float band2 = smoothstep(0.12, 0.0, abs(uv.y - 0.7 - wave * 1.3));
++            float band = fallstep(0.15, 0.0, abs(uv.y - 0.8 - wave));
++            float band2 = fallstep(0.12, 0.0, abs(uv.y - 0.7 - wave * 1.3));
+             col = vec3(0.1, 0.8, 0.4) * band + vec3(0.3, 0.2, 0.9) * band2;
+             a = (band + band2) * 0.25;
+         } else if (uEffect == 18) { // Ripple
+             float d = length(uv - 0.5);
+             float ring = sin(d * 40.0 - t * 4.0) * 0.5 + 0.5;
+-            ring *= smoothstep(0.5, 0.1, d);
++            ring *= fallstep(0.5, 0.1, d);
+             col = vec3(0.1, 0.3, ring);
+             a = ring * 0.2;
+         } else if (uEffect == 19) { // Checkerboard
+@@ -196,7 +203,7 @@ const char FX_FRAGMENT_SHADER[] = R"(
+             float angle = atan(c.y, c.x);
+             float dist = length(c);
+             float spiral = sin(angle * 5.0 + dist * 20.0 - t * 3.0) * 0.5 + 0.5;
+-            spiral *= smoothstep(0.5, 0.05, dist);
++            spiral *= fallstep(0.5, 0.05, dist);
+             col = vec3(spiral * 0.2, spiral * 0.1, spiral * 0.4);
+             a = spiral * 0.2;
+         }
+@@ -223,6 +230,12 @@ const char XMB_FRAGMENT_SHADER[] = R"(
+         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+     }
+ 
++    // As in FX_FRAGMENT_SHADER: smoothstep with its edges the other way round.
++    float fallstep(float hi, float lo, float x) {
++        float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);
++        return t * (t * (3.0 - 2.0 * t));
++    }
++
+     vec3 hsv2rgb(float h, float s, float v) {
+         vec3 p = abs(fract(vec3(h) + vec3(0.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0);
+         return v * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), s);
+@@ -248,13 +261,13 @@ const char XMB_FRAGMENT_SHADER[] = R"(
+ 
+         float ribbon = 0.0;
+         float cy1 = 0.44 + 0.08 * s1 + 0.03 * s2;
+-        ribbon += smoothstep(0.07, 0.0, abs(uv.y - cy1)) * 0.35;
++        ribbon += fallstep(0.07, 0.0, abs(uv.y - cy1)) * 0.35;
+ 
+         float cy2 = 0.47 + 0.06 * s3 + 0.025 * s2;
+-        ribbon += smoothstep(0.05, 0.0, abs(uv.y - cy2)) * 0.25;
++        ribbon += fallstep(0.05, 0.0, abs(uv.y - cy2)) * 0.25;
+ 
+         float cy3 = 0.41 + 0.09 * s1 + 0.04 * s4;
+-        ribbon += smoothstep(0.06, 0.0, abs(uv.y - cy3)) * 0.20;
++        ribbon += fallstep(0.06, 0.0, abs(uv.y - cy3)) * 0.20;
+ 
+         ribbon = clamp(ribbon, 0.0, 1.0);
+ 
+@@ -293,9 +306,21 @@ const char TEXT_VERTEX_SHADER[] = R"(
+         vColor = aColor;
+     }
+ )";
++// NO_DERIVATIVES (initShaders defines it when the program does not build as it is): plain bilinear,
++// for a GPU without GL_OES_standard_derivatives.
+ const char TEXT_FRAGMENT_SHADER[] = R"(
++#ifndef NO_DERIVATIVES
+     #extension GL_OES_standard_derivatives : enable
++#endif
++    // highp where the GPU has it: the glyph atlas is 2048 texels tall on every device (and as
++    // wide on those with the memory for it), and mediump (fp16 on Mali) can't hold a texel
++    // centre past texel 1024, so a glyph packed there was sampled on a texel edge and
++    // GL_LINEAR blurred it by half a pixel.
++#ifdef GL_FRAGMENT_PRECISION_HIGH
++    precision highp float;
++#else
+     precision mediump float;
++#endif
+     varying vec2 vTexCoord;
+     varying vec4 vColor;
+     uniform sampler2D uTexture;
+@@ -303,6 +328,7 @@ const char TEXT_FRAGMENT_SHADER[] = R"(
+     uniform vec2  uSharpUp;  // >0: sharp-bilinear upscale; xy = source size in TEXELS
+     void main() {
+         vec2 uv = vTexCoord;
++#ifndef NO_DERIVATIVES
+         if (uSharpUp.x > 0.0) {
+             // Sharp-bilinear: keep GL_LINEAR (no aliasing) but pre-warp UV toward
+             // texel centres by the on-screen magnification, so a half-res icon
+@@ -314,8 +340,10 @@ const char TEXT_FRAGMENT_SHADER[] = R"(
+             vec2 f  = clamp((tf - 0.5) / max(w, vec2(1e-4)) + 0.5, 0.0, 1.0);
+             uv = (floor(tc) + f) * ts;         // keep the whole texel, sharpen the fraction
+         }
++#endif
+         vec4 texel = texture2D(uTexture, uv);
+         float a = texel.a;
++#ifndef NO_DERIVATIVES
+         if (uSharp > 0.001) {
+             // The atlas stores antialiased coverage in alpha; trilinear sampling
+             // keeps it clean but soft. Re-sharpen the 0.5 coverage contour to a
+@@ -325,6 +353,7 @@ const char TEXT_FRAGMENT_SHADER[] = R"(
+             float sw = max(fwidth(a) * uSharp, 1.0 / 256.0);
+             a = smoothstep(0.5 - sw, 0.5 + sw, a);
+         }
++#endif
+         gl_FragColor = vec4(texel.rgb, a) * vColor;
+     }
+ )";
+@@ -383,32 +412,42 @@ const char ESDE_IMAGE_FRAGMENT_SHADER[] = R"(
+ // Shader compile + link helpers
+ // ---------------------------------------------------------------------------
+ 
+-GLuint compileShader(GLenum type, const char* source) {
+-    GLuint shader = glCreateShader(type);
++static GLuint compileShader(const char* name, GLenum type, const char* source) {
++    const GLuint shader = glCreateShader(type);
++    if (shader == 0) return 0;
+     glShaderSource(shader, 1, &source, nullptr);
+     glCompileShader(shader);
+     GLint ok = 0;
+     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+-    if (!ok) {
+-        char buf[512];
+-        glGetShaderInfoLog(shader, sizeof(buf), nullptr, buf);
+-        ALOGE("Shader compile error: %s", buf);
+-    }
+-    return shader;
++    if (ok) return shader;
++    char buf[512] = "";
++    glGetShaderInfoLog(shader, sizeof(buf), nullptr, buf);
++    ALOGE("NanoMenu: the %s %s shader does not compile: %s", name,
++          type == GL_VERTEX_SHADER ? "vertex" : "fragment", buf);
++    glDeleteShader(shader);
++    return 0;
+ }
+ 
+-GLuint linkProgram(GLuint vs, GLuint fs) {
+-    GLuint prog = glCreateProgram();
+-    glAttachShader(prog, vs);
+-    glAttachShader(prog, fs);
+-    glLinkProgram(prog);
+-    GLint ok = 0;
+-    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+-    if (!ok) {
+-        char buf[512];
+-        glGetProgramInfoLog(prog, sizeof(buf), nullptr, buf);
+-        ALOGE("Program link error: %s", buf);
++GLuint buildProgram(const char* name, const char* vertexSource, const char* fragmentSource) {
++    const GLuint vs = compileShader(name, GL_VERTEX_SHADER, vertexSource);
++    const GLuint fs = compileShader(name, GL_FRAGMENT_SHADER, fragmentSource);
++    GLuint prog = (vs != 0 && fs != 0) ? glCreateProgram() : 0;
++    if (prog != 0) {
++        glAttachShader(prog, vs);
++        glAttachShader(prog, fs);
++        glLinkProgram(prog);
++        GLint ok = 0;
++        glGetProgramiv(prog, GL_LINK_STATUS, &ok);
++        if (!ok) {
++            char buf[512] = "";
++            glGetProgramInfoLog(prog, sizeof(buf), nullptr, buf);
++            ALOGE("NanoMenu: the %s program does not link: %s", name, buf);
++            glDeleteProgram(prog);
++            prog = 0;
++        }
+     }
++    glDeleteShader(vs);   // 0 is ignored
++    glDeleteShader(fs);
+     return prog;
+ }
+ 
+@@ -618,17 +657,16 @@ const char GAUSS_FRAGMENT_SHADER[] = R"(
+ // ---------------------------------------------------------------------------
+ 
+ void NanoMenu::initShaders() {
+-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, VERTEX_SHADER);
+-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, FRAGMENT_SHADER);
+-        mShaderProgram = linkProgram(vs, fs);
++    {   mShaderProgram = buildProgram("solid", VERTEX_SHADER, FRAGMENT_SHADER);
+         mLocPosition = glGetAttribLocation(mShaderProgram, "aPosition");
+         mLocColor = glGetUniformLocation(mShaderProgram, "uColor");
+         mLocRotation = glGetUniformLocation(mShaderProgram, "uRotation");
+-        glDeleteShader(vs); glDeleteShader(fs);
+     }
+-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, TEXT_VERTEX_SHADER);
+-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, TEXT_FRAGMENT_SHADER);
+-        mTextProgram = linkProgram(vs, fs);
++    {   mTextProgram = buildProgram("text", TEXT_VERTEX_SHADER, TEXT_FRAGMENT_SHADER);
++        if (mTextProgram == 0) {   // it draws every glyph and icon: softer edges, not a menu without text
++            const std::string plain = std::string("#define NO_DERIVATIVES\n") + TEXT_FRAGMENT_SHADER;
++            mTextProgram = buildProgram("plain text", TEXT_VERTEX_SHADER, plain.c_str());
++        }
+         mTextLocPosition = glGetAttribLocation(mTextProgram, "aPosition");
+         mTextLocTexCoord = glGetAttribLocation(mTextProgram, "aTexCoord");
+         mTextLocColor    = glGetAttribLocation(mTextProgram, "aColor");
+@@ -636,21 +674,12 @@ void NanoMenu::initShaders() {
+         mTextLocRotation = glGetUniformLocation(mTextProgram, "uRotation");
+         mTextLocSharp    = glGetUniformLocation(mTextProgram, "uSharp");
+         mTextLocSharpUp  = glGetUniformLocation(mTextProgram, "uSharpUp");
+-        glDeleteShader(vs); glDeleteShader(fs);
+     }
+     // ES-DE cover FX program: the text vertex shader + the brightness/saturation fragment shader.
+     // Kept separate so the shared text/icon path is untouched (no per-fragment cost on the XMB /
+     // DSi / Minima homes). If it fails to link mEsdeFxProgram stays 0 and drawIconTexFx degrades
+     // to a plain drawIconTex (full brightness/saturation, i.e. the pre-existing behaviour).
+-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, ESDE_IMAGE_VERTEX_SHADER);
+-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, ESDE_IMAGE_FRAGMENT_SHADER);
+-        mEsdeFxProgram = linkProgram(vs, fs);
+-        // linkProgram returns the (possibly failed) program object and only logs on error, so
+-        // verify the link explicitly - a broken FX program must become 0 so drawIconTexFx falls
+-        // back to the plain drawIconTex path instead of drawing garbage/black covers.
+-        GLint linked = 0;
+-        glGetProgramiv(mEsdeFxProgram, GL_LINK_STATUS, &linked);
+-        if (!linked) { glDeleteProgram(mEsdeFxProgram); mEsdeFxProgram = 0; }
++    {   mEsdeFxProgram = buildProgram("ES-DE image", ESDE_IMAGE_VERTEX_SHADER, ESDE_IMAGE_FRAGMENT_SHADER);
+         if (mEsdeFxProgram) {
+             mEsdeFxLocPosition = glGetAttribLocation(mEsdeFxProgram, "aPosition");
+             mEsdeFxLocTexCoord = glGetAttribLocation(mEsdeFxProgram, "aTexCoord");
+@@ -663,12 +692,9 @@ void NanoMenu::initShaders() {
+             mEsdeFxLocHalf     = glGetUniformLocation(mEsdeFxProgram, "uHalf");
+             mEsdeFxLocRadius   = glGetUniformLocation(mEsdeFxProgram, "uRadius");
+         }
+-        glDeleteShader(vs); glDeleteShader(fs);
+     }
+     // Rounded-rect shader (OSK keys).
+-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, ROUND_VERTEX_SHADER);
+-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, ROUND_FRAGMENT_SHADER);
+-        mRoundProgram = linkProgram(vs, fs);
++    {   mRoundProgram = buildProgram("rounded rect", ROUND_VERTEX_SHADER, ROUND_FRAGMENT_SHADER);
+         mRoundLocPosition = glGetAttribLocation(mRoundProgram, "aPosition");
+         mRoundLocLocal    = glGetAttribLocation(mRoundProgram, "aLocal");
+         mRoundLocRotation = glGetUniformLocation(mRoundProgram, "uRotation");
+@@ -676,12 +702,9 @@ void NanoMenu::initShaders() {
+         mRoundLocRadius   = glGetUniformLocation(mRoundProgram, "uRadius");
+         mRoundLocInset    = glGetUniformLocation(mRoundProgram, "uInset");
+         mRoundLocColor    = glGetUniformLocation(mRoundProgram, "uColor");
+-        glDeleteShader(vs); glDeleteShader(fs);
+     }
+     // Frosted-glass shader (OSK panel) + its framebuffer-snapshot texture.
+-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, GLASS_VERTEX_SHADER);
+-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, GLASS_FRAGMENT_SHADER);
+-        mGlassProgram = linkProgram(vs, fs);
++    {   mGlassProgram = buildProgram("glass", GLASS_VERTEX_SHADER, GLASS_FRAGMENT_SHADER);
+         mGlassLocPosition   = glGetAttribLocation(mGlassProgram, "aPosition");
+         mGlassLocLocal      = glGetAttribLocation(mGlassProgram, "aLocal");
+         mGlassLocTexCoord   = glGetAttribLocation(mGlassProgram, "aTexCoord");
+@@ -693,7 +716,6 @@ void NanoMenu::initShaders() {
+         mGlassLocTint       = glGetUniformLocation(mGlassProgram, "uTint");
+         mGlassLocAlpha      = glGetUniformLocation(mGlassProgram, "uAlpha");
+         mGlassLocTonemap    = glGetUniformLocation(mGlassProgram, "uTonemap");
+-        glDeleteShader(vs); glDeleteShader(fs);
+         glGenTextures(1, &mGlassTex);
+         glBindTexture(GL_TEXTURE_2D, mGlassTex);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+@@ -705,78 +727,45 @@ void NanoMenu::initShaders() {
+     // Dual-Kawase downsample program (feeds the frosted-glass panel pass). The
+     // FBO textures themselves are allocated lazily in blurGlassChain() once the
+     // capture size is known.
+-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, DOWNSAMPLE_VERTEX_SHADER);
+-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, DOWNSAMPLE_FRAGMENT_SHADER);
+-        mGlassDownProgram = linkProgram(vs, fs);
++    {   mGlassDownProgram = buildProgram("downsample", DOWNSAMPLE_VERTEX_SHADER, DOWNSAMPLE_FRAGMENT_SHADER);
+         mGlassDownLocPosition  = glGetAttribLocation(mGlassDownProgram, "aPosition");
+         mGlassDownLocTexCoord  = glGetAttribLocation(mGlassDownProgram, "aTexCoord");
+         mGlassDownLocTexture   = glGetUniformLocation(mGlassDownProgram, "uTex");
+         mGlassDownLocHalfpixel = glGetUniformLocation(mGlassDownProgram, "uHalfpixel");
+         mGlassDownLocOffset    = glGetUniformLocation(mGlassDownProgram, "uOffset");
+-        glDeleteShader(vs); glDeleteShader(fs);
+-    }
+-    // Separable Gaussian program (H + V passes on the 1/8 downsample). Sits
+-    // ABOVE the sDrasticQrFastPath guard, like mGlassDownProgram, because the
+-    // OSK panel can appear over the drastic QR path too. If this ever fails to
+-    // compile (program == 0), blurGlassChain falls back to the box pyramid.
+-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, GAUSS_VERTEX_SHADER);
+-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, GAUSS_FRAGMENT_SHADER);
+-        mGlassGaussProgram = linkProgram(vs, fs);
++    }
++    // Separable Gaussian program (H + V passes on the 1/8 downsample). If this
++    // ever fails to compile (program == 0), blurGlassChain falls back to the box pyramid.
++    {   mGlassGaussProgram = buildProgram("Gaussian", GAUSS_VERTEX_SHADER, GAUSS_FRAGMENT_SHADER);
+         mGlassGaussLocPosition = glGetAttribLocation(mGlassGaussProgram, "aPosition");
+         mGlassGaussLocTexCoord = glGetAttribLocation(mGlassGaussProgram, "aTexCoord");
+         mGlassGaussLocTexture  = glGetUniformLocation(mGlassGaussProgram, "uTex");
+         mGlassGaussLocDir      = glGetUniformLocation(mGlassGaussProgram, "uDir");
+-        glDeleteShader(vs); glDeleteShader(fs);
+-    }
+-    // GammaOS: Drastic QR fast-path skips the particle/fx/XMB shaders
+-    // entirely. They are expensive (~500-700ms cumulative on a Mali
+-    // G52) and only used by NanoMenu's normal render() path, which
+-    // the drastic QR loop bypasses. Set all unused locations to -1
+-    // so uploadRotationMatrices / renderEffect etc. can detect and
+-    // skip them if ever reached accidentally.
+-    if (!sDrasticQrFastPath) {
+-        {   GLuint vs = compileShader(GL_VERTEX_SHADER, PARTICLE_VERTEX_SHADER);
+-            GLuint fs = compileShader(GL_FRAGMENT_SHADER, PARTICLE_FRAGMENT_SHADER);
+-            mParticleProgram = linkProgram(vs, fs);
+-            mParticleLocPosition = glGetAttribLocation(mParticleProgram, "aPosition");
+-            mParticleLocColor    = glGetAttribLocation(mParticleProgram, "aColor");
+-            mParticleLocRotation = glGetUniformLocation(mParticleProgram, "uRotation");
+-            glDeleteShader(vs); glDeleteShader(fs);
+-        }
+-        {   GLuint vs = compileShader(GL_VERTEX_SHADER, FX_VERTEX_SHADER);
+-            GLuint fs = compileShader(GL_FRAGMENT_SHADER, FX_FRAGMENT_SHADER);
+-            mFxProgram = linkProgram(vs, fs);
+-            mFxLocPosition   = glGetAttribLocation(mFxProgram, "aPosition");
+-            mFxLocTime       = glGetUniformLocation(mFxProgram, "uTime");
+-            mFxLocResolution = glGetUniformLocation(mFxProgram, "uResolution");
+-            mFxLocEffect     = glGetUniformLocation(mFxProgram, "uEffect");
+-            mFxLocRotation   = glGetUniformLocation(mFxProgram, "uRotation");
+-            mFxLocCoordSwap  = glGetUniformLocation(mFxProgram, "uCoordSwap");
+-            mFxLocYFlip      = glGetUniformLocation(mFxProgram, "uYFlip");
+-            mFxLocXFlip      = glGetUniformLocation(mFxProgram, "uXFlip");
+-            glDeleteShader(vs); glDeleteShader(fs);
+-        }
+-        {   GLuint vs = compileShader(GL_VERTEX_SHADER, FX_VERTEX_SHADER);
+-            GLuint fs = compileShader(GL_FRAGMENT_SHADER, XMB_FRAGMENT_SHADER);
+-            mXmbProgram = linkProgram(vs, fs);
+-            mXmbLocPosition   = glGetAttribLocation(mXmbProgram, "aPosition");
+-            mXmbLocTime       = glGetUniformLocation(mXmbProgram, "uTime");
+-            mXmbLocResolution = glGetUniformLocation(mXmbProgram, "uResolution");
+-            mXmbLocRotation   = glGetUniformLocation(mXmbProgram, "uRotation");
+-            mXmbLocCoordSwap  = glGetUniformLocation(mXmbProgram, "uCoordSwap");
+-            mXmbLocYFlip      = glGetUniformLocation(mXmbProgram, "uYFlip");
+-            mXmbLocXFlip      = glGetUniformLocation(mXmbProgram, "uXFlip");
+-            glDeleteShader(vs); glDeleteShader(fs);
+-        }
+-    } else {
+-        mParticleProgram = 0; mFxProgram = 0; mXmbProgram = 0;
+-        mParticleLocPosition = mParticleLocColor = mParticleLocRotation = -1;
+-        mFxLocPosition = mFxLocTime = mFxLocResolution = -1;
+-        mFxLocEffect = mFxLocRotation = mFxLocCoordSwap = mFxLocYFlip = -1;
+-        mFxLocXFlip = -1;
+-        mXmbLocPosition = mXmbLocTime = mXmbLocResolution = -1;
+-        mXmbLocRotation = mXmbLocCoordSwap = mXmbLocYFlip = -1;
+-        mXmbLocXFlip = -1;
++    }
++    // Particle/fx/XMB shaders for NanoMenu's render() path.
++    {   mParticleProgram = buildProgram("particle", PARTICLE_VERTEX_SHADER, PARTICLE_FRAGMENT_SHADER);
++        mParticleLocPosition = glGetAttribLocation(mParticleProgram, "aPosition");
++        mParticleLocColor    = glGetAttribLocation(mParticleProgram, "aColor");
++        mParticleLocRotation = glGetUniformLocation(mParticleProgram, "uRotation");
++    }
++    {   mFxProgram = buildProgram("effects", FX_VERTEX_SHADER, FX_FRAGMENT_SHADER);
++        mFxLocPosition   = glGetAttribLocation(mFxProgram, "aPosition");
++        mFxLocTime       = glGetUniformLocation(mFxProgram, "uTime");
++        mFxLocResolution = glGetUniformLocation(mFxProgram, "uResolution");
++        mFxLocEffect     = glGetUniformLocation(mFxProgram, "uEffect");
++        mFxLocRotation   = glGetUniformLocation(mFxProgram, "uRotation");
++        mFxLocCoordSwap  = glGetUniformLocation(mFxProgram, "uCoordSwap");
++        mFxLocYFlip      = glGetUniformLocation(mFxProgram, "uYFlip");
++        mFxLocXFlip      = glGetUniformLocation(mFxProgram, "uXFlip");
++    }
++    {   mXmbProgram = buildProgram("XMB", FX_VERTEX_SHADER, XMB_FRAGMENT_SHADER);
++        mXmbLocPosition   = glGetAttribLocation(mXmbProgram, "aPosition");
++        mXmbLocTime       = glGetUniformLocation(mXmbProgram, "uTime");
++        mXmbLocResolution = glGetUniformLocation(mXmbProgram, "uResolution");
++        mXmbLocRotation   = glGetUniformLocation(mXmbProgram, "uRotation");
++        mXmbLocCoordSwap  = glGetUniformLocation(mXmbProgram, "uCoordSwap");
++        mXmbLocYFlip      = glGetUniformLocation(mXmbProgram, "uYFlip");
++        mXmbLocXFlip      = glGetUniformLocation(mXmbProgram, "uXFlip");
+     }
+ 
+     // GammaOS: Compute the GL rotation matrix for DRM direct rendering.
+@@ -785,25 +774,11 @@ void NanoMenu::initShaders() {
+     // per-pixel rotation from the blit loop (25ms → <5ms copy).
+     if (sDrmActive && sDrmRotationDeg != 0) {
+         sDrmGlRotation = true;
+-        // Column-major mat2 for glUniformMatrix2fv
+         // Column-major mat2 for glUniformMatrix2fv.
+         // Derived from: logical_ndc → 270°/90° CW rotation → panel_ndc
+         // where panel_ndc accounts for both the rotation AND the GL y-up
+-        // convention in the panel-native viewport.
+-        switch (sDrmRotationDeg) {
+-        case 90:  // 90° CW: panel_ndc = (y_ndc, -x_ndc)
+-            sDrmRotMat[0] =  0.0f; sDrmRotMat[1] = -1.0f;
+-            sDrmRotMat[2] =  1.0f; sDrmRotMat[3] =  0.0f;
+-            break;
+-        case 180: // 180°: panel_ndc = (-x_ndc, -y_ndc)
+-            sDrmRotMat[0] = -1.0f; sDrmRotMat[1] =  0.0f;
+-            sDrmRotMat[2] =  0.0f; sDrmRotMat[3] = -1.0f;
+-            break;
+-        case 270: // 270° CW: panel_ndc = (-y_ndc, x_ndc)
+-            sDrmRotMat[0] =  0.0f; sDrmRotMat[1] =  1.0f;
+-            sDrmRotMat[2] = -1.0f; sDrmRotMat[3] =  0.0f;
+-            break;
+-        }
++        // convention in the panel-native viewport. 90° CW: panel_ndc = (y_ndc, -x_ndc).
++        canvasturn::rotationMatrix(sDrmRotationDeg, sDrmRotMat);
+         ALOGI("NanoMenu: GL rotation %d° active for DRM", sDrmRotationDeg);
+     }
+ 
+@@ -817,27 +792,26 @@ void NanoMenu::initShaders() {
+     // the installed orientation is 0°. Fragment-space wallpaper FX receive
+     // the flip state via uXFlip / uYFlip (see renderEffect).
+     if (sDrmActive && (sDrmFlipH || sDrmFlipV)) {
+-        if (sDrmFlipH) {
+-            sDrmRotMat[0] = -sDrmRotMat[0];
+-            sDrmRotMat[2] = -sDrmRotMat[2];
+-        }
+-        if (sDrmFlipV) {
+-            sDrmRotMat[1] = -sDrmRotMat[1];
+-            sDrmRotMat[3] = -sDrmRotMat[3];
+-        }
++        canvasturn::applyPanelFlips(sDrmRotMat, sDrmFlipH, sDrmFlipV);
+         sDrmGlRotation = true;
+         ALOGI("NanoMenu: DRM user flip applied (h=%d v=%d) rotMat=[%g %g %g %g]",
+               sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0,
+               sDrmRotMat[0], sDrmRotMat[1], sDrmRotMat[2], sDrmRotMat[3]);
+     }
+ 
+-    initFonts();
+-    // GammaOS: Drastic QR fast-path skips icon texture init -- icons
+-    // are only used by the XMB/menu render() path which isn't reached
+-    // during drastic QR. Saves ~100-200ms + ~8 MB of GL memory.
+-    if (!sDrasticQrFastPath) {
+-        initIconTextures();
++    // The Screen Orientation row's turn of the home (ORIENT W40-D4b, where the platform applies it):
++    // the logical picture is turned first and then mapped to the panel by the matrix above, so the
++    // panel's own correction (install, PRIME Y-flip, user flips) stays as each device has it.
++    if (sDrmActive && sDrmHomeTurnDeg != 0) {
++        canvasturn::turnedFirst(sDrmRotMat, sDrmHomeTurnDeg, sDrmRotMat);
++        sDrmGlRotation = true;
++        ALOGI("NanoMenu: home turned %d° by Screen Orientation rotMat=[%g %g %g %g]", sDrmHomeTurnDeg,
++              sDrmRotMat[0], sDrmRotMat[1], sDrmRotMat[2], sDrmRotMat[3]);
+     }
++
++    initFonts();
++    initIconTextures();
++    mStartupPreload.reset();   // its faces and icons are taken; frees the decoded pixels
+ }
+ 
+ } // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.h b/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.h
+index 6728cd74ba4..921277d5bcb 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.h
+@@ -38,11 +38,12 @@ extern const char ESDE_IMAGE_VERTEX_SHADER[];     // ES-DE cover FX vertex (carr
+ extern const char ESDE_IMAGE_FRAGMENT_SHADER[];   // ES-DE cover FX: brightness + saturation + cornerRadius
+ 
+ // ---------------------------------------------------------------------------
+-// Shader compile + link helpers
++// Shader compile + link helper
+ // ---------------------------------------------------------------------------
+ 
+-GLuint compileShader(GLenum type, const char* source);
+-GLuint linkProgram(GLuint vs, GLuint fs);
++// The linked program, or 0 (the reason is logged under `name`) when a shader does not compile or the
++// two do not link: a caller with another way to draw takes it on 0.
++GLuint buildProgram(const char* name, const char* vertexSource, const char* fragmentSource);
+ 
+ // ---------------------------------------------------------------------------
+ // Effect tables (shared across NanoMenu.cpp input handlers and NanoMenu ctor)
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp
 index fb0bb6c4794..5c50f999d3e 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp
@@ -22883,10 +23366,10 @@ index 00000000000..54797899065
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
 new file mode 100644
-index 00000000000..59f26f5e6cb
+index 00000000000..9faac676591
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,314 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22912,7 +23395,8 @@ index 00000000000..59f26f5e6cb
 + *   combo_map               "B1+B2=EMIT,..."             both held: EMIT instead of the two
 + *   axis_btn                "AXIS:BTN:ON:OFF[:h|b],..."  the button down at ON percent of the axis's
 + *                                                        travel, up below OFF; h hides the axis from
-+ *                                                        games, b keeps it ("2:312:80:60:h")
++ *                                                        games, b (the default) keeps it
++ *                                                        ("9:311:80:60:h")
 + *   btn_axis                "BTN:AXIS[:VALUE[:KEEP]],..." the button held sets the axis to VALUE
 + *                                                        (32767 by default, full travel); KEEP 1 also
 + *                                                        keeps the button ("312:10,313:9")
@@ -22948,6 +23432,17 @@ index 00000000000..59f26f5e6cb
 +        i = e + 1;
 +    }
 +    return out;
++}
++
++// value with entry added at its end in place of the entries replaces(e) is true for: the rest stays as
++// written, spaces and entries no parser reads included.
++template <class Replaces>
++std::string replaceEntry(const std::string& value, const std::string& entry, Replaces&& replaces) {
++    std::string out;
++    for (const std::string& e : splitList(value)) {
++        if (!replaces(e)) out += e + ",";
++    }
++    return out + entry;
 +}
 +
 +// A whole number (decimal, or 0x hex; leading spaces allowed), as strtol with base 0 reads it; false
@@ -23040,6 +23535,19 @@ index 00000000000..59f26f5e6cb
 +    return out;
 +}
 +
++// combo_map with entry ("b1+b2=emit") added. It takes the place of the entries for the same two buttons,
++// in either order: of two combos for a pair, only the first ever fires (NanoPadTransform.h's step 7).
++inline std::string addCombo(const std::string& value, const std::string& entry) {
++    const std::vector<Combo> added = parseCombos(entry);
++    return replaceEntry(value, entry, [&added](const std::string& e) {
++        const std::vector<Combo> old = parseCombos(e);
++        if (old.empty() || added.empty()) return false;
++        const Combo& a = added.front();
++        const Combo& o = old.front();
++        return (o.first == a.first && o.second == a.second) || (o.first == a.second && o.second == a.first);
++    });
++}
++
 +// ---- blacklist_pass ----
 +
 +// "code,code,...": codes above 0; anything else is skipped.
@@ -23068,10 +23576,10 @@ index 00000000000..59f26f5e6cb
 +    int button = 0;
 +    // Percent of the axis's travel from rest: the button goes down at on and up below off. A negative
 +    // on measures the travel towards the axis's minimum (a stick pushed left or up); off is then read
-+    // as a distance the same way. Guess: gammapad's README shows only positive values (triggers).
++    // as a distance the same way. gammapad's processAxisButton does the same.
 +    int on = 50;
 +    int off = 40;
-+    bool keepAxis = false;  // b: games still get the axis; h (the default): it rests for games
++    bool keepAxis = true;  // b (the default): games still get the axis; h: it rests for games
 +    bool operator==(const AxisButton& o) const {
 +        return axis == o.axis && button == o.button && on == o.on && off == o.off && keepAxis == o.keepAxis;
 +    }
@@ -23079,7 +23587,7 @@ index 00000000000..59f26f5e6cb
 +
 +// "axis:btn:on:off[:h|b]". The thresholds default to 50 and 40 when left out (guess: Nano's editor
 +// always writes them); on is clamped to -100..100 and off to 0..|on| in on's direction. The mode
-+// defaults to h, the README example's (guess for a value written without it).
++// defaults to b, as gammapad reads a value written without it (its README, Axis-to-Button Triggers).
 +inline std::vector<AxisButton> parseAxisButtons(const std::string& s) {
 +    std::vector<AxisButton> out;
 +    for (const std::string& e : splitList(s)) {
@@ -23099,8 +23607,8 @@ index 00000000000..59f26f5e6cb
 +        if (offMag > mag) offMag = mag;
 +        r.off = static_cast<int>(offMag);
 +        if (f.size() == 5) {
-+            if (f[4] == "b") r.keepAxis = true;
-+            else if (f[4] != "h") continue;
++            if (f[4] == "h") r.keepAxis = false;
++            else if (f[4] != "b") continue;
 +        }
 +        out.push_back(r);
 +    }
@@ -23115,6 +23623,20 @@ index 00000000000..59f26f5e6cb
 +               std::to_string(r.off) + ":" + (r.keepAxis ? "b" : "h");
 +    }
 +    return out;
++}
++
++// axis_btn with entry ("axis:btn:on:off[:h|b]") added. It takes the place of the entries for the same
++// axis, direction (on's sign) and button: with both kept, the lower on would press the button and one h
++// would hide the axis, whatever the new entry says (NanoPadTransform.h's step 6).
++inline std::string addAxisButton(const std::string& value, const std::string& entry) {
++    const std::vector<AxisButton> added = parseAxisButtons(entry);
++    return replaceEntry(value, entry, [&added](const std::string& e) {
++        const std::vector<AxisButton> old = parseAxisButtons(e);
++        if (old.empty() || added.empty()) return false;
++        const AxisButton& a = added.front();
++        const AxisButton& o = old.front();
++        return o.axis == a.axis && o.button == a.button && (o.on < 0) == (a.on < 0);
++    });
 +}
 +
 +// ---- btn_axis ----
@@ -23489,7 +24011,7 @@ index 00000000000..bfb9f95c101
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h b/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h
 new file mode 100644
-index 00000000000..cde26c43ff4
+index 00000000000..0b7501be2b3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h
 @@ -0,0 +1,666 @@
@@ -23526,7 +24048,7 @@ index 00000000000..cde26c43ff4
 + *   5. Button to Trigger Axis (btn_axis): the button held sets the axis to the rule's value, and is
 + *      kept from games unless the rule keeps it.
 + *   6. Axis to Button (axis_btn): the axis past on percent presses the button until it falls below
-+ *      off percent; h (the default) rests the axis for games, b keeps it. One rule with h rests it
++ *      off percent; h rests the axis for games, b (the default) keeps it. One rule with h rests it
 + *      for every rule.
 + *   7. Button Combo Map (combo_map): two buttons pressed within padremap::kComboWindowMs of each
 + *      other give the combo's button instead of the two, while both are held. The first button
@@ -60536,210 +61058,3 @@ index b7a0e41b738..b6d18a9c4b4 100644
              continue;
          }
          pos += got;
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoTsDemux.h b/frameworks/base/cmds/gammaos-nano/NanoTsDemux.h
-index 10a0d896d33..5219e831f5e 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoTsDemux.h
-+++ b/frameworks/base/cmds/gammaos-nano/NanoTsDemux.h
-@@ -7,8 +7,8 @@
- // track, discards the in-band captions, and (through our binder-bridged descramble
- // data source) re-parses the whole container on every open/seek - slow and heavy.
- //
--// NanoTsDemux reads the file ONCE with its own buffered fd reader, parses PAT/PMT
--// once (enumerating every audio PID + the video PID + the PCR PID), and on a single
-+// NanoTsDemux reads the file ONCE with its own buffered fd reader, parses PAT/PMT at the open and
-+// follows them (every audio PID + the video PID + the PCR PID), and on a single
- // worker thread routes, from ONE read pointer: the video PID's PES to NanoVideo (fed
- // mode -> HW MPEG-2 codec), the SELECTED audio PID's PES through liba52 (NanoAc3) into
- // a NanoAudioPlayer fed ring, and (when enabled) the video user_data to a CEA-608
-@@ -18,6 +18,9 @@
- // scrambling bits entirely (the payload is clear), so no descramble shim, no binder,
- // and no system MPEG2TSExtractor (whose AC-3 parser crashes on these captures).
- //
-+// How the stream is read (packets, tables, times, gaps, places in the file) is in NanoTsRead.h, which the
-+// host tests build; here are the threads, the decoders and the two sinks.
-+//
- // Lazy + self-contained: nothing is allocated until open(); stop()/close() join the
- // worker and free everything.
- #ifndef GAMMAOS_NANO_TS_DEMUX_H
-@@ -36,6 +39,7 @@
- #include "NanoAc3.h"
- #include "NanoAacDec.h"
- #include "NanoCea608.h"
-+#include "NanoTsRead.h"
- 
- class NanoVideo;   // defined at global scope (NanoVideo.h is outside any namespace)
- 
-@@ -56,10 +60,13 @@ public:
-     NanoTsDemux() = default;
-     ~NanoTsDemux();
- 
--    // Parse PAT/PMT (one bounded head read) + estimate duration/bitrate from PCR
--    // (head + tail). Fills audioTracks()/videoPid()/duration(). Returns false if the
--    // file is not an MPEG-TS with a parseable program.
-+    // Parse PAT/PMT (one bounded head read) + a first estimate of the duration from the head's PCR.
-+    // Fills audioTracks()/videoPid()/duration(). Returns false if the file is not an MPEG-TS with a
-+    // parseable program.
-     bool open(const std::string& path);
-+    // Read the clock at some places of the file, for the right duration() and for seeks (up to 16 reads
-+    // of 56 KB). For a file that will be played here, after open() and before start().
-+    void measure();
-     // Live variant: parse PAT/PMT from an HLS byte stream (NanoHls) instead of a file. The
-     // HLS segments are MPEG-TS, so the same single-read-pointer demux feeds both the picture
-     // and the audio - this is what locks live A/V together (vs the old two-connection path).
-@@ -68,6 +75,8 @@ public:
-     // adopted (this object stops + deletes it in close()). Returns false if the stream is not
-     // a parseable muxed MPEG-TS program (so the caller can fall back to the two-connection path).
-     bool openFromHls(NanoHls* hls);
-+    // Any thread: an openFromHls() that waits for a slow or dead channel gives up.
-+    void cancelOpen() { mCancelOpen.store(true); }
-     void close();
- 
-     const std::vector<AudioTrack>& audioTracks() const { return mAudio; }
-@@ -106,18 +115,18 @@ public:
-     // with no second arm. Set after preroll so the un-mute always follows it (race-free).
-     bool liveAudioReady() const { return mLiveAudioReady.load(); }
- 
--    // The audio-clock origin (seconds, normalized to the video PTS base): (first audio PES PTS -
--    // mPtsBaseUs)/1e6, valid once both the first audio PES and the video base are seen. The host arms
-+    // The audio-clock origin (seconds from the first picture): the first decoded audio PES's time. The host arms
-     // the audio clock to THIS, not the video's first frame PTS - on a broadcast capture the first
-     // audio PES and first video frame can carry PTS that differ by seconds, so anchoring the audio
-     // clock to the video origin leaves the audio content offset by that gap (the 2s lip-sync bug).
--    // Re-derived after each seek (mAudioFirstPtsUs resets) so the post-seek origin is correct too.
-+    // Re-derived after each seek; false from seek() on until sound of the new place was decoded.
-     bool audioOriginSec(double& outSec) const;
- 
--    // Seek near targetSec (byte estimate from the PCR bitrate), repositioning the single
-+    // Seek near targetSec (the place is found by the PCR), repositioning the single
-     // read pointer and flushing BOTH sinks so video + audio resume together (in sync) at
-     // the new position.
-     void seek(double targetSec);
-+    bool sought() const { return mVidFeedGen.load() != 0; }   // since start()
- 
-     // CEA-608 captions: enable extraction from the video PES user_data and decode the
-     // given line-21 channel (0=CC1..3=CC4). Disabled by default (zero cost when off).
-@@ -129,26 +138,31 @@ public:
- 
- private:
-     // ---- demux internals ----
--    struct PidPes {                 // per-PID PES reassembly state
--        std::vector<uint8_t> buf;   // accumulated PES bytes since the last PUSI
--        bool started = false;
-+    struct AudInfo {                // what comes with a piece of audio ES
-+        int type = 0;               // 0x81 AC-3, 0x0f AAC
-+        bool timed = false;
-+        int64_t t = 0;              // mClock's time, when timed
-+        bool fresh = false;         // the first of another track
-+        bool broken = false;        // packets are missing before it
-     };
-     void workerFunc(double startSec);
--    void handlePacket(const uint8_t* p);   // route one 188-byte packet
-+    void handlePacket(const uint8_t* raw); // route one 188-byte packet
-+    void routeAudio(int track);
-+    void programChanged();                 // the PMT names other PIDs than before
-     void flushAudioPes();                  // decode whatever audio PES is pending
--    void emitAudioPes(const uint8_t* pes, size_t len, int64_t ptsUs);
--    void decodeAudioES(const uint8_t* es, size_t esLen);   // AC-3/AAC -> PCM -> fed ring (worker or aud thread)
-+    void emitAudioPes(bool cut);           // mAudioPes is complete
-+    void decodeAudioES(const uint8_t* es, size_t esLen, const AudInfo& info);   // AC-3/AAC -> PCM -> fed ring (worker or aud thread)
-+    bool placeSound(int64_t t);            // same thread: silence for what is missing, false for what was heard
-+    size_t feedSound(const int16_t* pcm, size_t n);
-+    bool pictureNeedsMore();
-     void audDecoderFunc();                 // live: decode mLiveAudQ off the demux thread
-     void flushVideoPes();                  // feed whatever video PES is pending
--    void emitVideoPes(const uint8_t* pes, size_t len);
-+    void emitVideoPes();                   // mVideoPes is complete
-     void vidFeederFunc();                  // live: drain mLiveVidQ into the video sink off the demux thread
-     void scanVideoUserData(const uint8_t* es, size_t len, double ptsSec);
-     void ccReorderFlush(size_t keep);        // feed buffered cc_data to the decoder in PTS (display) order
--    off64_t estimateByteForTime(double sec) const;
--    // Accurate seek: bisect the file by the real PCR (recorded .ts only) so a far seek lands within
--    // ~0.5s of the target instead of undershooting via the flat VBR bitrate estimate. Falls back to
--    // estimateByteForTime when there is no usable PCR or it does not converge. Worker-thread only.
--    off64_t pcrSeekByte(double targetSec);
-+    off64_t seekByte(double targetSec);      // recorded .ts; worker only
-+    int64_t pcrFrom(off64_t from, std::vector<uint8_t>& buf, off64_t& at);
-     // Read len bytes at byte offset `pos` from the active source (file fd or, for live, the
-     // HLS byte stream). Returns bytes read, 0/-1 on EOF/teardown. The live read blocks until
-     // bytes arrive at the live edge (NanoHls::readAt), so the worker paces to the stream.
-@@ -171,25 +185,32 @@ private:
-     int mAlign = 0;                  // byte offset of the first 0x47 sync
- 
-     // program model (from PMT)
--    int mPmtPid = -1;
-     int mPcrPid = -1;
-     int mVideoPid = -1;
-     int mVideoStreamType = 0;                // PMT stream_type of the video ES (0x02 MPEG-2, etc)
-     int mVideoW = 0, mVideoH = 0;            // SPS-derived dimensions (H.264); 0 = hint/unknown
-     std::vector<uint8_t> mVidSps, mVidPps;   // H.264 csd (annexB, with start codes) from the head
--    int64_t mPtsBaseUs = -1;                 // first video PTS (us); subtracted so position starts at 0
--    int64_t mAudioFirstPtsUs = -1;           // first audio PES PTS (us) since open/seek; the audio-clock origin
--    std::vector<AudioTrack> mAudio;
-+    std::vector<AudioTrack> mAudio;          // as at the open: the player's list
-     double mDurationSec = 0.0;
--    double mFirstPcr = -1.0;
--    double mBytesPerSec = 0.0;
-+    nanots::TsMap mMap;                      // where each time is in the file; empty for live
-+    std::atomic<bool> mCancelOpen{false};
-+
-+    // What plays now. Set by open() and start(), then the worker's alone.
-+    nanots::TsTables mTables;
-+    std::vector<nanots::TsStream> mTracks;   // mAudio's tracks, at the PIDs they have now
-+    nanots::TsClock mClock;
-+    int mTrack = -1;                         // index in mTracks
-+    int mAudPid = -1, mAudType = 0;
-+    int mVidPid = -1;
-+    bool mFreshTrack = false;                // the next piece of sound is the first of another track
-+    bool mAudioCut = false;                  // packets are missing before the next piece of sound
- 
-     // worker
-     std::thread mWorker;
-     std::atomic<bool> mStop{false};
--    std::atomic<int> mSelPid{-1};            // currently routed audio PID
--    std::atomic<int> mPendSelPid{-1};        // requested switch (-1 = none)
-+    std::atomic<int> mPendTrack{-1};         // requested audio track (-1 = none)
-     std::atomic<double> mPendSeek{-1.0};     // requested seek sec (-1 = none)
-+    std::atomic<bool> mSeeking{false};       // the worker has taken it and is not there yet
-     NanoAudioPlayer* mSink = nullptr;
-     NanoVideo* mVideoSink = nullptr;         // picture sink (fed mode); null = audio-only
- 
-@@ -207,6 +228,7 @@ private:
-     // feeder drops pre-seek AUs already in flight (the worker also clears the queue on seek).
-     struct LiveAu { std::vector<uint8_t> es; int64_t ptsUs; uint32_t gen; bool eos = false; };
-     std::deque<LiveAu> mLiveVidQ;
-+    size_t mLiveVidBytes = 0;                // guarded by mLiveVidMx, as the queue
-     std::mutex mLiveVidMx;
-     std::condition_variable mLiveVidCv;
-     std::thread mVidFeeder;
-@@ -215,23 +237,27 @@ private:
-     // video pushes) starved it (the worker spends its time on video), so the worker routes audio ES
-     // into this queue and a dedicated thread decodes it - the same way the file path runs audio on
-     // its own decode thread. Keeps the audio decoder fed continuously regardless of the video pace.
--    std::deque<std::vector<uint8_t>> mLiveAudQ;
-+    struct LiveSound { std::vector<uint8_t> es; AudInfo info; };
-+    std::deque<LiveSound> mLiveAudQ;
-+    size_t mLiveAudBytes = 0;                // guarded by mLiveAudMx, as the queue
-     std::mutex mLiveAudMx;
-     std::condition_variable mLiveAudCv;
-     std::thread mAudDecoder;
-+    // The decoding thread's (the worker for a file, mAudDecoder for live): the decoders, their buffers, mSound.
-     NanoAc3 mAc3;
-     NanoAacDec mAac;                         // AAC decoder (live .ts AAC PID); idle for AC-3 streams
--    PidPes mAudioPes;
-+    nanots::TsSoundLine mSound;              // AC-3 only
-+    std::atomic<int64_t> mAudioOrigin{-1};   // ticks: the first sound's time since the open or a seek
-+    nanots::TsPes mAudioPes;
-     std::vector<uint8_t> mAc3Buf;            // AC-3 ES accumulator across PES
-     std::vector<uint8_t> mAacBuf;            // AAC (ADTS) ES accumulator across PES
-     bool mAudioFedOpen = false;              // worker-only: the fed ring has been opened (eager or lazy)
-     std::atomic<bool> mLiveAudioReady{false};// set after the fed ring is open+prerolled+playing (arm gate)
--    int mStreamRate = 48000;
- 
-     // CEA-608
-     std::atomic<bool> mCcEnable{false};
-     std::atomic<int> mCcChannel{0};
--    PidPes mVideoPes;                        // video PES reassembly (picture + caption probe)
-+    nanots::TsPes mVideoPes;                        // video PES reassembly (picture + caption probe)
-     bool mVideoStartedFeed = false;          // worker-only: a sequence header has been fed (clean codec start)
-     std::mutex mCueMx;
-     std::vector<Cue> mCues;                  // shared snapshot (guarded by mCueMx); worker writes, UI reads
