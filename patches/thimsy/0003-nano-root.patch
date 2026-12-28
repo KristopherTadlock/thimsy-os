@@ -1,3 +1,207 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp
+new file mode 100644
+index 00000000000..35d5caf9770
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp
+@@ -0,0 +1,198 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoDisplayTarget.h"
++
++#include <cerrno>
++#include <cstdlib>
++#include <cstring>
++
++namespace android {
++namespace nanodisplay {
++
++Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMode) {
++    Choice c;
++    if (displays.empty()) return c;
++    int display0 = -1, atPort = -1, firstLive = -1;
++    for (size_t i = 0; i < displays.size(); i++) {
++        const Display& d = displays[i];
++        if (d.ghost) {   // a monitor that is gone: never the target, never a second screen
++            c.ghost = true;
++            continue;
++        }
++        if (firstLive < 0) firstLive = (int)i;
++        // A panel showing layer stack 0 is display 0, even beside a monitor mirroring it.
++        if (d.hasLayerStack && d.layerStack == 0 &&
++            (display0 < 0 || (d.internal && !displays[display0].internal)))
++            display0 = (int)i;
++        if (atPort < 0 && primaryPort > 0 && d.port == primaryPort && d.internal) atPort = (int)i;
++    }
++    // The gone monitor was display 0 and SurfaceFlinger has not yet heard of it: the panel that shows
++    // something (not blanked) is what the owner sees, so Nano draws there, on its layer stack.
++    if (display0 < 0 && c.ghost) {
++        for (size_t i = 0; i < displays.size(); i++) {
++            const Display& d = displays[i];
++            if (d.ghost || !d.internal || !d.hasLayerStack || d.layerStack == kBlankLayerStack) continue;
++            if (display0 < 0 || (int)i == atPort) display0 = (int)i;
++        }
++    }
++    c.shown = display0 >= 0;
++    if (display0 >= 0 && !displays[display0].internal) {
++        c.target = display0;
++        c.monitor = true;
++        if (!dualMode) return c;
++        // Only once DisplayManager has switched the panel on beside the monitor: until then it is
++        // blanked (docked), and the mode property alone says nothing about the screens. The screens
++        // also blank one after the other around sleep: blankSecond lets dual screen stay on then.
++        for (size_t i = 0; i < displays.size(); i++) {
++            const Display& d = displays[i];
++            if (d.internal && !d.ghost && (atPort < 0 || (int)i == atPort)) {
++                if (d.hasLayerStack && d.layerStack != kBlankLayerStack) c.second = (int)i;
++                else c.blankSecond = (int)i;
++                break;
++            }
++        }
++        return c;
++    }
++    if (firstLive < 0) {   // only gone monitors are listed: nothing to draw on
++        c.target = 0;
++        return c;
++    }
++    c.target = atPort >= 0 ? atPort : (display0 >= 0 ? display0 : firstLive);
++    c.monitor = !displays[c.target].internal;
++    if (c.monitor) return c;
++    if (dualMode) {
++        for (size_t i = 0; i < displays.size(); i++) {
++            const Display& d = displays[i];
++            if (!d.internal && !d.ghost && d.hasLayerStack && d.layerStack != 0 && d.layerStack != kBlankLayerStack) {
++                c.secondMonitor = (int)i;
++                break;
++            }
++        }
++    }
++    for (size_t i = 0; i < displays.size(); i++)
++        if ((int)i != c.target && displays[i].internal) { c.second = (int)i; break; }
++    return c;
++}
++
++SecondScreen secondScreen(const Choice& c, bool panelIsMain) {
++    SecondScreen s;
++    if (c.monitor) {
++        s.index = c.second;
++    } else if (panelIsMain && c.second < 0 && c.secondMonitor >= 0) {
++        s.index = c.secondMonitor;
++        s.monitor = true;
++    }
++    return s;
++}
++
++LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bool placed, uint32_t placedStack,
++                       bool uiOnPanel) {
++    LayerPlace p;
++    const bool onScreen = placed && placedStack != kBlankLayerStack;
++    if (c.target < 0 || c.target >= (int)displays.size()) {
++        p.keep = onScreen;
++        return p;
++    }
++    // Dual screen with the monitor as the main screen: the panel beside it, while Nano's UI is there
++    // and the panel shows (choose() gives it as the second only then).
++    if (uiOnPanel && c.monitor && c.second >= 0 && c.second < (int)displays.size()) {
++        const Display& s = displays[c.second];
++        if (s.hasLayerStack && s.layerStack != kBlankLayerStack) {
++            p.display = c.second;
++            p.layerStack = s.layerStack;
++            return p;
++        }
++    }
++    // The built-in screen as the main screen: the monitor beside it takes Nano's UI over a game.
++    if (uiOnPanel && !c.monitor && c.second < 0 && c.secondMonitor >= 0 && c.secondMonitor < (int)displays.size()) {
++        const Display& s = displays[c.secondMonitor];
++        if (s.hasLayerStack && s.layerStack != kBlankLayerStack) {
++            p.display = c.secondMonitor;
++            p.layerStack = s.layerStack;
++            return p;
++        }
++    }
++    const Display& t = displays[c.target];
++    if (t.hasLayerStack && t.layerStack != kBlankLayerStack) {
++        p.display = c.target;
++        p.layerStack = t.layerStack;
++        return p;
++    }
++    if (onScreen) {
++        p.keep = true;
++        return p;
++    }
++    p.display = c.target;
++    p.layerStack = 0;
++    return p;
++}
++
++bool followStack(uint32_t applied, uint32_t shown) {
++    return shown != applied && shown != kBlankLayerStack;
++}
++
++bool secondSurfaceStale(int createdW, int createdH, int shownW, int shownH, int seenW, int seenH) {
++    if (createdW <= 0 || createdH <= 0 || shownW <= 0 || shownH <= 0) return false;
++    if (shownW == createdW && shownH == createdH) return false;
++    return shownW == seenW && shownH == seenH;
++}
++
++bool isMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels) {
++    return external && connectorConnected && (hasProductInfo || !twoPanels);
++}
++
++bool isGhostMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels) {
++    return external && !isMonitor(external, connectorConnected, hasProductInfo, twoPanels) &&
++           (!twoPanels || hasProductInfo);
++}
++
++bool ghostNamed(const char* prop, uint64_t id) {
++    if (prop == nullptr || prop[0] < '0' || prop[0] > '9') return false;
++    char* end = nullptr;
++    errno = 0;
++    const unsigned long long v = strtoull(prop, &end, 10);
++    return errno == 0 && end != nullptr && *end == '\0' && v == id;
++}
++
++bool uiOnPanel(const UiState& s) {
++    if (!s.touchOnly) return false;   // the pad never drives a UI on the second screen
++    if (s.overGame) return true;
++    if (s.media) return false;
++    return s.menu || s.settingsOpen;
++}
++
++TouchRoute touchRoute(bool targetMonitor, bool uiOnPanel, bool panelZonesLive, bool secondIsMonitor) {
++    if (!targetMonitor && secondIsMonitor && uiOnPanel) return TouchRoute::kIgnore;   // the UI is on the monitor
++    if (!targetMonitor || uiOnPanel) return TouchRoute::kPrimary;   // the screen the UI is on
++    return panelZonesLive ? TouchRoute::kPanel : TouchRoute::kIgnore;
++}
++
++bool panelForNotice(bool noticeUp, bool homeInFront, bool dockedMode, bool panelsOff, bool asked) {
++    return noticeUp && homeInFront && dockedMode && (panelsOff || asked);
++}
++
++bool arrangedAsAsked(const char* mode, bool panelAsked, const char* arranged) {
++    if (arranged == nullptr || arranged[0] == '\0') return true;   // no monitor
++    const char* want = "docked";
++    if (mode != nullptr && strcmp(mode, "dual") == 0) want = "dual";
++    else if (mode != nullptr && strcmp(mode, "mirror") == 0) want = "mirror";
++    else if (panelAsked) want = "mirror";
++    return strcmp(arranged, want) == 0;
++}
++
++}  // namespace nanodisplay
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h
 new file mode 100644
 index 00000000000..c7609388cf1
@@ -10475,7 +10679,7 @@ index 00000000000..c58286dce07
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 new file mode 100644
-index 00000000000..d4e31a7cf77
+index 00000000000..0912b13151d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 @@ -0,0 +1,2231 @@
@@ -12565,7 +12769,7 @@ index 00000000000..d4e31a7cf77
 +            const std::string base = r.substr(sl + 1);
 +            if (esdesys::esdeKnownSystem(base) || esdesys::esdeKnownSystem(esdeLower(base))) continue;
 +            const XmbSystem& sys = mXmbSystems[s];
-+            if (!esdesys::esdeKnownSystem(esdesys::esdePlatformSystemName(sys.romDir, sys.shortname))) continue;
++            if (!esdesys::esdeKnownSystem(esdesys::esdePlayedSystemName(sys.romDir, sys.shortname))) continue;
 +            bool dup = false;
 +            for (const auto& w : want) dup = dup || esdeLower(w.first) == esdeLower(base);
 +            if (!dup) want.push_back({base, s});
@@ -12594,7 +12798,7 @@ index 00000000000..d4e31a7cf77
 +    for (const auto& w : want) {
 +        if (have.count(esdeLower(w.first))) continue;
 +        const XmbSystem& sys = mXmbSystems[w.second];
-+        const std::string esde = esdesys::esdePlatformSystemName(sys.romDir, sys.shortname);
++        const std::string esde = esdesys::esdePlayedSystemName(sys.romDir, sys.shortname);
 +        std::string ext, platform, theme;
 +        if (!esdesys::esdeSystemDef(esde, &ext, &platform, &theme)) continue;
 +        tinyxml2::XMLElement* e = doc.NewElement("system");
@@ -12712,10 +12916,10 @@ index 00000000000..d4e31a7cf77
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp
 new file mode 100644
-index 00000000000..684420cdd98
+index 00000000000..746069de060
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,254 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12747,7 +12951,8 @@ index 00000000000..684420cdd98
 +#include "NanoEsdeEmulators.inc"
 +
 +bool esdeKnownSystem(const std::string& n) {
-+    for (const auto& kv : kEsdeSystemFullNames) if (n == kv.first) return true;
++    // The first letter first: themes ask for each system they draw, at every frame.
++    for (const auto& kv : kEsdeSystemFullNames) if (n[0] == kv.first[0] && n == kv.first) return true;
 +    return false;
 +}
 +
@@ -12835,6 +13040,15 @@ index 00000000000..684420cdd98
 +    return mapCatalogId(canon, kCatalog, sizeof(kCatalog) / sizeof(kCatalog[0]));
 +}
 +
++std::string esdePlayedSystemName(const std::string& romDir, const std::string& shortname) {
++    const std::string own = esdePlatformSystemName(romDir, shortname);
++    if (own.empty() || esdeKnownSystem(own)) return own;
++    const std::string first = secondSystemOf(romDir);
++    if (first.empty()) return own;
++    const std::string played = esdePlatformSystemName(first, std::string());
++    return esdeKnownSystem(played) ? played : own;
++}
++
 +std::string esdeThemeSystemName(const std::string& romDir, const std::string& shortname) {
 +    const std::string sys = esdePlatformSystemName(romDir, shortname);
 +    // Themes name the Bally Astrocade's art astrocade, not after ES-DE's system.
@@ -12849,6 +13063,23 @@ index 00000000000..684420cdd98
 +        {"c128", "c64"}, {"segacd32x", "sega32x"},
 +    };
 +    return mapCatalogId(sys, kGamesFor, sizeof(kGamesFor) / sizeof(kGamesFor[0]));
++}
++
++std::string esdeArtSystemName(const std::string& romDir, const std::string& shortname) {
++    const std::string first = secondSystemOf(romDir);
++    if (first.empty() || esdeKnownSystem(romDir) || esdeKnownSystem(lower(romDir)))
++        return esdeThemeSystemName(romDir, shortname);
++    const std::string art = esdeThemeSystemName(first, std::string());
++    if (esdeKnownSystem(art) || art == "astrocade") return art;
++    // Catalog platforms ES-DE has no system for: a theme's art for them has the platform's id.
++    static const char* const kOwnArt[] = {
++        "advision", "apf", "atom", "cannonball", "cavestory", "chip8", "ebook", "elektor", "flashback",
++        "idtech", "microvision", "moonlight", "namcops2", "pet", "pico", "quake2", "studio2", "varcade",
++        "vc4000", "videos", "xcloud",
++    };
++    for (const char* id : kOwnArt)
++        if (art == id) return art;
++    return esdeThemeSystemName(romDir, shortname);   // "new_system_2": no platform's name
 +}
 +
 +std::vector<EsdeCommand> esdeSystemCommands(const std::string& esdeName) {
@@ -12945,10 +13176,10 @@ index 00000000000..684420cdd98
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.h b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.h
 new file mode 100644
-index 00000000000..92fd62954e7
+index 00000000000..4482f50b93a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.h
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,141 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12983,6 +13214,16 @@ index 00000000000..92fd62954e7
 +// The ES-DE full name of an ES-DE system name, "" when unknown.
 +std::string esdeSystemFullName(const std::string& esdeName);
 +
++// The first system's name in the name nano_makeUniqueSystem gives a second system of a platform that is
++// listed already ("psx_2", up to "psx_9": "psx"); "" for any other name. The number alone says little: ask
++// for it only when the whole name is no system. "ps_2" is a PlayStation 2 folder; Nano calls none that.
++inline std::string secondSystemOf(const std::string& name) {
++    const size_t n = name.size();
++    if (n < 3 || name[n - 2] != '_' || name[n - 1] < '2' || name[n - 1] > '9') return std::string();
++    const std::string first = name.substr(0, n - 2);
++    return first == "ps" || first == "PS" ? std::string() : first;
++}
++
 +// The ES-DE system name of a ROM folder (or, without one, a short name): the name when ES-DE knows
 +// it, else its lowercase, else the ES-DE system a MinUI-style folder name means (PS, MD, GG), else
 +// the name as it is. Names the gamelists/ and downloaded_media/ folders.
@@ -12993,6 +13234,11 @@ index 00000000000..92fd62954e7
 +// platform id as its folder ("coleco", "3ds", "tgcd").
 +std::string esdePlatformSystemName(const std::string& romDir, const std::string& shortname);
 +
++// The ES-DE system whose games and commands a Nano system has: esdePlatformSystemName, or for a second
++// system of a platform ("psx_2") the first's. Never for its folders under gamelists/ and
++// downloaded_media/, nor to tell two systems apart (nanosys::sameSystem).
++std::string esdePlayedSystemName(const std::string& romDir, const std::string& shortname);
++
 +// The emulator catalog's platform id (ps3xmb uniqueId) for a system name the catalog calls
 +// otherwise: "wonderswan" -> "ws", "mastersystem" and "sms" -> "master", "pcengine" -> "tg16", ...
 +// Case is ignored; "" when the name has no such alias (it may still be a platform id itself).
@@ -13002,9 +13248,14 @@ index 00000000000..92fd62954e7
 +// plays the catalog platform uid: the same name, case aside, or its emuCatalogAlias.
 +bool emuCatalogPlatformOf(const std::string& name, const std::string& uid);
 +
-+// The system a theme draws a Nano system as (${system.theme}): esdePlatformSystemName, or, for a
-+// catalog platform of games for another console (WiiWare, MSU-MD), that console's.
++// A Nano system's own name in the theme engine: esdePlatformSystemName, or, for a catalog platform of
++// games for another console (WiiWare, MSU-MD), that console's. A second system of a platform keeps its
++// own ("psx_2"): its games' media is looked up under it, and it shows its own name.
 +std::string esdeThemeSystemName(const std::string& romDir, const std::string& shortname);
++
++// The system a theme draws a Nano system as (${system.theme}): esdeThemeSystemName, or for a second
++// system of a platform the first's, so "psx_2" has PlayStation's logo and art.
++std::string esdeArtSystemName(const std::string& romDir, const std::string& shortname);
 +
 +// One of ES-DE's commands for a system (es_systems.xml <command>).
 +struct EsdeCommand {

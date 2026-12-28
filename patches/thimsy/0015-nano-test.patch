@@ -1,3 +1,160 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEqUpdate_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEqUpdate_test.cpp
+new file mode 100644
+index 00000000000..b21ba06b905
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEqUpdate_test.cpp
+@@ -0,0 +1,151 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <gtest/gtest.h>
++
++#include <map>
++#include <string>
++
++#include "NanoEqUpdate.h"
++
++using android::nanoeq::fastMixerSettings;
++using android::nanoeq::OldEq;
++using android::nanoeq::preampAfterUpdate;
++
++namespace {
++
++constexpr int kLeft = 99;   // Preamp stays as it is
++
++int preampOf(const OldEq& o) {
++    int db = kLeft;
++    return preampAfterUpdate(o, &db) ? db : kLeft;
++}
++
++using Props = std::map<std::string, std::string>;
++
++// What the update writes over these settings of the fast mixer's chain.
++Props written(const Props& props) {
++    Props out;
++    for (const auto& setting : fastMixerSettings([&props](const char* key) {
++             const auto it = props.find(key);
++             return it == props.end() ? std::string() : it->second;
++         })) {
++        out[setting.first] = setting.second;
++    }
++    return out;
++}
++
++}  // namespace
++
++TEST(NanoEqUpdate, NothingSetLeavesPreampAlone) {
++    OldEq o;
++    EXPECT_EQ(preampOf(o), kLeft);
++    // Band values with their switch off were not heard, nor was the second EQ without the first.
++    o.filter.b0 = 0.3;
++    o.filter2.b0 = 0.3;
++    o.peq2 = true;
++    o.bassThr = o.midThr = 0.05;
++    EXPECT_EQ(preampOf(o), kLeft);
++}
++
++TEST(NanoEqUpdate, AParametricEqThatLoweredTheSoundLowersPreamp) {
++    OldEq o;
++    o.peq = true;
++    o.filter.b0 = 0.3;   // -10.5 dB
++    EXPECT_EQ(preampOf(o), -10);
++    o.preampDb = -5.0;
++    EXPECT_EQ(preampOf(o), -15);
++    o.preampDb = 0.0;
++    o.filter.b0 = 0.5;
++    o.peq2 = true;
++    o.filter2.b0 = 0.5;
++    EXPECT_EQ(preampOf(o), -12);
++    o.filter.b0 = 0.0;   // silence: as low as the slider goes
++    EXPECT_EQ(preampOf(o), -24);
++}
++
++TEST(NanoEqUpdate, ALimiterThatHeldTheWholeSoundLowersPreamp) {
++    OldEq o;
++    o.bass = true;
++    EXPECT_EQ(preampOf(o), kLeft);   // its default, 0.85: 1.4 dB
++    o.bassThr = 0.3;
++    EXPECT_EQ(preampOf(o), -10);
++    o.mid = true;
++    o.midThr = 0.2;
++    EXPECT_EQ(preampOf(o), -14);
++    o.bassThr = 0.05;
++    EXPECT_EQ(preampOf(o), -24);
++    o.bassThr = 0.0;
++    EXPECT_EQ(preampOf(o), -24);
++    // A Preamp that is below the threshold already.
++    o.bassThr = 0.3;
++    o.mid = false;
++    o.preampDb = -12.0;
++    EXPECT_EQ(preampOf(o), kLeft);
++}
++
++TEST(NanoEqUpdate, PreampNeverGoesUp) {
++    OldEq o;
++    o.peq = true;
++    o.filter.b0 = 3.0;   // louder before: that boost is gone
++    EXPECT_EQ(preampOf(o), kLeft);
++    o.filter.b0 = 0.8;   // 1.9 dB: hardly heard
++    EXPECT_EQ(preampOf(o), kLeft);
++    o.filter = {1.0, 0.0, 0.0, -2.0, 1.0};   // no usable filter
++    EXPECT_EQ(preampOf(o), kLeft);
++}
++
++// Android's fast mixer: its limiters left the rest of the sound at its level, its Parametric EQs did not.
++TEST(NanoEqUpdate, TheFastMixersLimitersLeavePreampAlone) {
++    OldEq o;
++    o.limitersHeldAll = false;
++    o.bass = o.mid = true;
++    o.bassThr = 0.3;
++    o.midThr = 0.2;
++    EXPECT_EQ(preampOf(o), kLeft);
++    o.peq = true;
++    o.filter.b0 = 0.5;
++    EXPECT_EQ(preampOf(o), -6);
++}
++
++TEST(NanoEqUpdate, TheFastMixerPlayedNoWidenerPreGainOrLimit) {
++    EXPECT_EQ(written({}), Props());
++    EXPECT_EQ(written({{"persist.sys.spk.wide", "1"}, {"persist.sys.spk.wide.mix", "0.60"}}), Props());
++    for (const char* db : {"0", "-3", "2", "6"}) {
++        EXPECT_EQ(written({{"persist.sys.spk.wide.pre", db}}), (Props{{"persist.sys.spk.wide.pre", "1.00"}})) << db;
++    }
++    EXPECT_EQ(written({{"persist.sys.spk.wide.limit", "0.30"}}), (Props{{"persist.sys.spk.wide.limit", "1.00"}}));
++}
++
++TEST(NanoEqUpdate, TheFastMixersMidThresholdEndedAtAHalf) {
++    EXPECT_EQ(written({{"persist.sys.spk.mp.thr", "0.20"}}), (Props{{"persist.sys.spk.mp.thr", "0.50"}}));
++    EXPECT_EQ(written({{"persist.sys.spk.mp.thr", "0.50"}}), Props());
++    EXPECT_EQ(written({{"persist.sys.spk.mp.thr", "0.92"}}), Props());
++}
++
++TEST(NanoEqUpdate, AnUntouchedCrystalizerKeepsTheFastMixersValues) {
++    EXPECT_EQ(written({{"persist.sys.spk.cryst", "0"}}), Props());
++    const Props all = {{"persist.sys.spk.cryst.amount", "0.5"},
++                       {"persist.sys.spk.cryst.mix", "1.00"},
++                       {"persist.sys.spk.cryst.hz", "3500"},
++                       {"persist.sys.spk.cryst.pregain_db", "-6"},
++                       {"persist.sys.spk.cryst.postgain_db", "-6"}};
++    EXPECT_EQ(written({{"persist.sys.spk.cryst", "1"}}), all);
++    // A slider the player moved stays.
++    Props rest = all;
++    rest.erase("persist.sys.spk.cryst.amount");
++    EXPECT_EQ(written({{"persist.sys.spk.cryst", "1"}, {"persist.sys.spk.cryst.amount", "2.4"}}), rest);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
 new file mode 100644
 index 00000000000..43948e79732
@@ -417,10 +574,10 @@ index 00000000000..ce89dc13ff5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
 new file mode 100644
-index 00000000000..d9fa11d6cea
+index 00000000000..1fee9254d4a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,301 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -607,6 +764,54 @@ index 00000000000..d9fa11d6cea
 +    EXPECT_EQ("astrocde", esdePlatformSystemName("astrocade", ""));
 +    EXPECT_EQ("Bally Astrocade", esdeSystemFullName(esdeThemeSystemName("astrocade", "")));
 +    EXPECT_EQ("Bally Astrocade", esdeSystemFullName("astrocde"));
++}
++
++// Add System names a second system of a platform "<first>_<number>" (nano_makeUniqueSystem).
++TEST(EsdeSystemName, OnlyNanosNumberMakesASecondSystem) {
++    EXPECT_EQ("psx", secondSystemOf("psx_2"));
++    EXPECT_EQ("psx", secondSystemOf("psx_9"));
++    EXPECT_EQ("naomi2", secondSystemOf("naomi2_2"));
++    EXPECT_EQ("new_system", secondSystemOf("new_system_2"));
++    for (const char* own : {"", "_2", "psx", "ps2", "naomi2", "psx_1", "psx_02", "pc_88", "trs_80", "ps_2", "PS_2"})
++        EXPECT_EQ("", secondSystemOf(own)) << own;
++}
++
++// A second PlayStation has PlayStation's art, commands and definition; its own name and the folders of its
++// gamelist and media stay its own, so what a player has under them is still found.
++TEST(EsdeSystemName, ASecondSystemPlaysAsTheFirst) {
++    EXPECT_EQ("psx", esdeArtSystemName("psx_2", "Sony PlayS"));
++    EXPECT_EQ("psx", esdePlayedSystemName("psx_2", "Sony PlayS"));
++    EXPECT_EQ("n3ds", esdeArtSystemName("3ds_2", ""));       // by the catalog's id
++    EXPECT_EQ("n3ds", esdePlayedSystemName("3ds_2", ""));
++    EXPECT_EQ("wonderswan", esdeArtSystemName("ws_3", ""));   // by a folder's short name
++    EXPECT_EQ("wii", esdeArtSystemName("wiiware_2", ""));
++    EXPECT_EQ("wiiware_2", esdePlayedSystemName("wiiware_2", ""));   // no ES-DE system, as wiiware
++    EXPECT_EQ("astrocade", esdeArtSystemName("astrocade_2", ""));
++    EXPECT_EQ("astrocde", esdePlayedSystemName("astrocade_2", ""));
++
++    EXPECT_EQ("psx_2", esdeCanonSystemName("psx_2", "Sony PlayS"));
++    EXPECT_EQ("psx_2", esdePlatformSystemName("psx_2", "Sony PlayS"));
++    EXPECT_EQ("psx_2", esdeThemeSystemName("psx_2", "Sony PlayS"));
++    EXPECT_EQ("", esdeSystemFullName(esdeThemeSystemName("psx_2", "Sony PlayS")));   // so Nano's name shows
++}
++
++// Any other system is what it was.
++TEST(EsdeSystemName, OtherSystemsKeepTheirOwnNames) {
++    for (const char* own : {"psx", "PS", "naomi2", "ps_2", "pc_88", "my_games", "new_system_2", "Hacks_2"}) {
++        EXPECT_EQ(esdeThemeSystemName(own, ""), esdeArtSystemName(own, "")) << own;
++        EXPECT_EQ(esdePlatformSystemName(own, ""), esdePlayedSystemName(own, "")) << own;
++    }
++    EXPECT_EQ("megadrive", esdeArtSystemName("", "MD"));
++    EXPECT_EQ("", esdeArtSystemName("", ""));
++}
++
++TEST(EsdeSystemName, ASecondSystemOfEveryCatalogPlatformHasItsArt) {
++    const std::vector<std::string> uids = catalogPlatforms();
++    ASSERT_GT(uids.size(), 100u) << dataDir();
++    for (const auto& uid : uids) {
++        EXPECT_EQ(esdeThemeSystemName(uid, ""), esdeArtSystemName(uid, "")) << uid;
++        EXPECT_EQ(esdeThemeSystemName(uid, ""), esdeArtSystemName(uid + "_2", "")) << uid;
++    }
 +}
 +
 +TEST(EsdeSystemName, EmulatorKeys) {
@@ -25608,10 +25813,10 @@ index 00000000000..04533fb2df9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
-index 00000000000..0fdf8e80940
+index 00000000000..3beeee6eed3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
-@@ -0,0 +1,2211 @@
+@@ -0,0 +1,2214 @@
 +// Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed): the folder spellings, which
 +// folders each emulator gets (plan), what each settings file becomes (the merges: user entries kept,
 +// nothing added twice, a file that is not what it should be left alone) and the whole sync on an
@@ -26794,6 +26999,9 @@ index 00000000000..0fdf8e80940
 +    // Its table names n64 only: a 64DD folder is its only when it is that system's player.
 +    EXPECT_EQ((std::vector<std::string>{kM64Pkg}), seedersFor({"n64dd"}, kM64Pkg, false));
 +    EXPECT_TRUE(seedersFor({"n64dd"}, "com.joeysretro.joey64", false) == std::vector<std::string>{"com.joeysretro.joey64"});
++    // A second N64 system: its own id and folder, and the first's name (seedersOf in NanoMenuRomSeed.cpp).
++    EXPECT_EQ((std::vector<std::string>{kRetroarchPkg, "com.joeysretro.joey64", kM64Pkg}),
++              seedersFor({"n64_2", "n64_2", "n64"}, kRetroarchPkg, true));
 +    // PSP played by a core: RetroArch first, PPSSPP too.
 +    EXPECT_EQ((std::vector<std::string>{kRetroarchPkg, kPpssppPkg}), seedersFor({"psp"}, kRetroarchPkg, true));
 +    // GameCube by Nano's id or ES-DE's name, any case; the player is not listed twice.
@@ -28085,10 +28293,10 @@ index 00000000000..a60e241c3ad
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapeMatch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapeMatch_test.cpp
 new file mode 100644
-index 00000000000..38b774cd4f0
+index 00000000000..ca66afa6c97
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapeMatch_test.cpp
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,191 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -28256,6 +28464,24 @@ index 00000000000..38b774cd4f0
 +    ASSERT_NE(nullptr, r);
 +    EXPECT_EQ(18, r->tgdb);
 +    EXPECT_EQ(nullptr, platformRow(kRows, {"", "x"}));
++}
++
++// A second system of a platform is scraped as that platform: "msx_2" is an MSX, not the MSX2.
++TEST(ScrapeMatch, ASecondSystemIsItsPlatform) {
++    static const PlatformRow kRows[] = {{"psx", 57, 10}, {"msx", 113, 4929}, {"msx2", 116, 4929}, {"ps2", 58, 11}};
++    const PlatformRow* r = systemRow(kRows, "psx_2", "Sony PlayS", "Sony PlayStation");
++    ASSERT_NE(nullptr, r);
++    EXPECT_EQ(57, r->ss);
++    r = systemRow(kRows, "msx_2", "MSX", "MSX");
++    ASSERT_NE(nullptr, r);
++    EXPECT_EQ(113, r->ss);
++    r = systemRow(kRows, "msx2", "MSX2", "MSX2");
++    ASSERT_NE(nullptr, r);
++    EXPECT_EQ(116, r->ss);
++    r = systemRow(kRows, "PS_2", "", "");   // a folder's own name
++    ASSERT_NE(nullptr, r);
++    EXPECT_EQ(58, r->ss);
++    EXPECT_EQ(nullptr, systemRow(kRows, "new_system_2", "New System", "New System 2"));
 +}
 +
 +TEST(ScrapeMatch, ATypedPlatformIdIsAWholeNumber) {
@@ -33312,10 +33538,10 @@ index 00000000000..80d336f988c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp
 new file mode 100644
-index 00000000000..978b7416b02
+index 00000000000..197f53e3968
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,311 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -33390,6 +33616,24 @@ index 00000000000..978b7416b02
 +    EXPECT_EQ(8384, guiPort("127.0.0.1:0"));
 +    EXPECT_EQ(8384, guiPort("127.0.0.1:70000"));
 +    EXPECT_EQ(8384, guiPort("127.0.0.1:123456"));
++}
++
++// The rows of /proc/net/fib_trie for `ips`, each with a network above it as the kernel writes it.
++static std::string fibTrieWith(const std::vector<std::string>& ips) {
++    std::string t = "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n        /0 universe UNICAST\n";
++    for (const std::string& ip : ips)
++        t += "     |-- " + ip + "\n        /32 host LOCAL\n     |-- 192.168.1.255\n        /32 link BROADCAST\n";
++    return t;
++}
++
++// The Web Interface row told the player to open the USB cable's address "from a browser on your network".
++TEST(NanoSyncthingRules, TheWebInterfaceIsShownAtTheNetworksAddress) {
++    EXPECT_EQ("192.168.1.5", deviceIp(fibTrieWith({"10.73.0.1", "127.0.0.1", "192.168.1.5"})));
++    EXPECT_EQ("10.0.0.7", deviceIp(fibTrieWith({"10.0.0.7", "10.73.0.1", "127.0.0.1"})));
++    EXPECT_EQ("10.73.0.1", deviceIp(fibTrieWith({"10.73.0.1", "127.0.0.1"})));   // the computer on the cable can open it
++    EXPECT_EQ("10.73.0.12", deviceIp(fibTrieWith({"10.73.0.12", "127.0.0.1", "192.168.1.5"})));
++    EXPECT_EQ("", deviceIp(fibTrieWith({"127.0.0.1"})));
++    EXPECT_EQ("", deviceIp(""));
 +}
 +
 +// The daemon's config.xml: the devices come before the web interface, each with an <address>.
@@ -33861,10 +34105,10 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..8cdd2578d16
+index 00000000000..e3225fa0e45
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,1741 @@
+@@ -0,0 +1,1765 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34142,6 +34386,14 @@ index 00000000000..8cdd2578d16
 +    systems.push_back(catalogMade("coleco_2", "COL", "ColecoVision"));
 +    const auto ids = missingIds(systems, moreBundled());
 +    EXPECT_EQ(std::count(ids.begin(), ids.end(), "colecovision"), 0);
++}
++
++// A second PlayStation the player added (its own folder, its own games) is not the first: a heal never takes
++// one for the other.
++TEST(NanoSystemsHeal, ASecondSystemOfAPlatformIsItsOwn) {
++    const SysCore second = catalogMade("psx_2", "Sony PlayS", "PSX Hacks");
++    EXPECT_FALSE(sameSystem(second, core("psx", "pcsx_rearmed_libretro_android.so")));
++    EXPECT_FALSE(sameSystem(second, catalogMade("psx_3", "Sony PlayS", "PSX Translations")));
 +}
 +
 +// A handheld card's short folder name: only ES-DE's names say that FC is the NES.
@@ -35238,6 +35490,22 @@ index 00000000000..8cdd2578d16
 +    EXPECT_TRUE(findImageDefault(defaults, "saturn", "saturn") == defaults.end());
 +    const std::map<std::string, ImageDefault> none;
 +    EXPECT_TRUE(findImageDefault(none, "gba", "gba") == none.end());
++}
++
++TEST(FindImageDefault, ASecondSystemHasItsPlatforms) {
++    std::map<std::string, ImageDefault> defaults = {
++        {"psx", {"pcsx_rearmed_libretro_android.so", "", ""}}, {"wonderswan", {"mednafen_wswan_libretro_android.so", "", ""}}};
++    auto it = findImageDefault(defaults, "psx_2", "psx_2");
++    ASSERT_TRUE(it != defaults.end());
++    EXPECT_EQ(it->first, "psx");
++    it = findImageDefault(defaults, "ws_2", "ws_2");
++    ASSERT_TRUE(it != defaults.end());
++    EXPECT_EQ(it->first, "wonderswan");
++    EXPECT_TRUE(findImageDefault(defaults, "new_system_2", "new_system_2") == defaults.end());
++    defaults["psx_2"] = {"swanstation_libretro_android.so", "", ""};   // one of its own comes first
++    it = findImageDefault(defaults, "psx_2", "psx_2");
++    ASSERT_TRUE(it != defaults.end());
++    EXPECT_EQ(it->first, "psx_2");
 +}
 +
 +TEST(FindImageDefault, AnEmulatorCatalogsNameForTheSystem) {

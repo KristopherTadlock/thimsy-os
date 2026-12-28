@@ -15269,7 +15269,7 @@ index 166225b4864..e5bd284dccd 100644
  } // namespace android
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
-index d1b72700c49..3df1486324a 100644
+index d1b72700c49..47c147c1778 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
 @@ -6,7 +6,7 @@
@@ -15370,7 +15370,7 @@ index d1b72700c49..3df1486324a 100644
      std::sort(mEmuCatalog.begin(), mEmuCatalog.end(),
                [](const EmuCatEntry& a, const EmuCatEntry& b) {
                    int c = strcasecmp(a.platform.c_str(), b.platform.c_str());
-@@ -156,43 +151,239 @@ void NanoMenu::loadEmuCatalog() {
+@@ -156,43 +151,240 @@ void NanoMenu::loadEmuCatalog() {
      ALOGI("emucatalog: loaded %zu players from %s", mEmuCatalog.size(), base.c_str());
  }
  
@@ -15381,13 +15381,14 @@ index d1b72700c49..3df1486324a 100644
 -      it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22);
 -      it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it); }
 +// The catalog platform (uniqueId) a system plays: its ROM folder, or the folder's catalog name where
-+// they differ, else its short name; "" when the catalog has no such platform.
++// they differ, else the first system's for a second one of a platform ("psx_2"), else its short name;
++// "" when the catalog has no such platform.
 +std::string NanoMenu::emuPlatformFor(const XmbSystem& sys) {
 +    auto known = [this](const std::string& uid) {
 +        for (const auto& e : mEmuCatalog) if (!strcasecmp(e.platformId.c_str(), uid.c_str())) return true;
 +        return false;
 +    };
-+    for (const std::string& raw : {sys.romDir, sys.shortname}) {
++    for (const std::string& raw : {sys.romDir, esdesys::secondSystemOf(sys.romDir), sys.shortname}) {
 +        std::string low = raw;
 +        for (auto& c : low) c = (char)tolower((unsigned char)c);
 +        if (low.empty()) continue;
@@ -15628,7 +15629,7 @@ index d1b72700c49..3df1486324a 100644
      mPs3Stack.push_back(lvl);
  
      // Animate the editor collapsing into the breadcrumb + the picker sliding in
-@@ -211,26 +402,39 @@ void NanoMenu::gsOpenEmulatorPicker() {
+@@ -211,26 +403,39 @@ void NanoMenu::gsOpenEmulatorPicker() {
  // bundled /system/etc/nano_xmb/icons_retroarch set). The catalog platform
  // display names ("Sony PlayStation 2") do NOT match the LibretroDB icon
  // naming ("Sony - PlayStation 2"), so new systems created from the catalog
@@ -15671,7 +15672,7 @@ index d1b72700c49..3df1486324a 100644
      { "channelf", "Fairchild_-_Channel_F" },   // Fairchild Channel F
      { "chip8", "CHIP-8" },   // CHIP-8
      { "coleco", "Coleco_-_ColecoVision" },   // ColecoVision
-@@ -238,6 +442,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -238,6 +443,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "cps1", "Capcom_-_CP_System_I" },   // CP System I
      { "cps2", "Capcom_-_CP_System_II" },   // CP System II
      { "cps3", "Capcom_-_CP_System_III" },   // CP System III
@@ -15679,7 +15680,7 @@ index d1b72700c49..3df1486324a 100644
      { "doom", "DOOM" },   // DOOM Game Engine
      { "dos", "DOS" },   // DOS
      { "dreamcast", "Sega_-_Dreamcast" },   // Dreamcast
-@@ -246,7 +451,11 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -246,7 +452,11 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "fbneo", "FBNeo_-_Arcade_Games" },   // Arcade (FinalBurn Neo)
      { "fds", "Nintendo_-_Family_Computer_Disk_System" },   // Famicom Disk System
      { "flashback", "Flashback" },   // Flashback Game Engine
@@ -15691,7 +15692,7 @@ index d1b72700c49..3df1486324a 100644
      { "gamegear", "Sega_-_Game_Gear" },   // Sega Game Gear
      { "gb", "Nintendo_-_Game_Boy" },   // Nintendo - Game Boy
      { "gba", "Nintendo_-_Game_Boy_Advance" },   // Nintendo - Game Boy Advance
-@@ -254,22 +463,31 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -254,22 +464,31 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "gc", "Nintendo_-_GameCube" },   // Nintendo - GameCube
      { "genesis", "Sega_-_Mega_Drive_-_Genesis" },   // Sega Genesis
      { "genesismsu", "Sega_-_Mega_Drive_-_Genesis" },   // Sega Genesis - MSU
@@ -15724,7 +15725,7 @@ index d1b72700c49..3df1486324a 100644
      { "nds", "Nintendo_-_Nintendo_DS" },   // Nintendo DS
      { "ndsi", "Nintendo_-_Nintendo_DSi" },   // Nintendo DSi
      { "neogeo", "SNK_-_Neo_Geo" },   // Neo Geo
-@@ -279,6 +497,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -279,6 +498,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "ngp", "SNK_-_Neo_Geo_Pocket" },   // NeoGeo Pocket
      { "ngpc", "SNK_-_Neo_Geo_Pocket_Color" },   // NeoGeo Pocket Color
      { "odyssey2", "Magnavox_-_Odyssey2" },   // Magnavox Odyssey 2
@@ -15732,7 +15733,7 @@ index d1b72700c49..3df1486324a 100644
      { "palm", "Mobile_-_Palm_OS" },   // Palm OS
      { "pc88", "NEC_-_PC-8001_-_PC-8801" },   // NEC PC-88
      { "pc98", "NEC_-_PC-98" },   // NEC PC-98
-@@ -292,36 +511,52 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -292,36 +512,52 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "psp", "Sony_-_PlayStation_Portable" },   // PlayStation Portable
      { "pspminis", "Sony_-_PlayStation_Portable_PSN" },   // PlayStation Portable Minis
      { "psx", "Sony_-_PlayStation" },   // Sony PlayStation
@@ -15785,7 +15786,7 @@ index d1b72700c49..3df1486324a 100644
      { "ws", "Bandai_-_WonderSwan" },   // WonderSwan
      { "wsc", "Bandai_-_WonderSwan_Color" },   // WonderSwan Color
      { "x1", "Sharp_-_X1" },   // Sharp X1
-@@ -383,19 +618,20 @@ void NanoMenu::applyEmuEntryToSystem(XmbSystem& s, const EmuCatEntry& e) {
+@@ -383,19 +619,20 @@ void NanoMenu::applyEmuEntryToSystem(XmbSystem& s, const EmuCatEntry& e) {
          s.coreSo.clear(); s.packageName = package; s.launchPkg = package;
          s.launchIntent = e.amArgs;   // tokens ({file.uri} etc.) preserved for launchXmbGame
      }
@@ -15808,7 +15809,7 @@ index d1b72700c49..3df1486324a 100644
          // Platform icon from the curated uniqueId map (the Daijishou display names do not match the
          // LibretroDB icon names); unmapped platforms fall back to a sanitized-name guess, then to the
          // generic cartridge inside resolveSystemIcon. Shared with the bulk auto-add path.
-@@ -406,15 +642,17 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -406,15 +643,17 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
          idx = mGsEditIdx;
      }
      XmbSystem& s = mXmbSystems[idx];
@@ -15829,7 +15830,7 @@ index d1b72700c49..3df1486324a 100644
      saveSystemsConfig();
  
      if (adding) {
-@@ -429,4 +667,394 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -429,4 +668,394 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
      buildPs3Cats();
  }
  
@@ -16220,7 +16221,7 @@ index d1b72700c49..3df1486324a 100644
 +// has no system for, the one Nano's system is (its custom system has that one's commands).
 +std::string NanoMenu::esdeCommandSystem(const std::string& folder, int sysIdx) {
 +    if (esdesys::esdeKnownSystem(folder) || sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return folder;
-+    return esdesys::esdePlatformSystemName(mXmbSystems[sysIdx].romDir, mXmbSystems[sysIdx].shortname);
++    return esdesys::esdePlayedSystemName(mXmbSystems[sysIdx].romDir, mXmbSystems[sysIdx].shortname);
 +}
 +
  } // namespace android
@@ -41636,10 +41637,10 @@ index 3402de01208..cbfa939b3e4 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
 new file mode 100644
-index 00000000000..cd008c626b1
+index 00000000000..bbf7684003b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
-@@ -0,0 +1,798 @@
+@@ -0,0 +1,800 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41753,10 +41754,12 @@ index 00000000000..cd008c626b1
 +
 +// romseed53-1 (owner 2026-12-16): the emulators a system's folders go to: its player, and every other
 +// installed emulator with a writer that can play it (nanoromseed::seedersFor; RetroArch when ES-DE has a core
-+// for the system). Not per frame: at the follower's triggers, a few stat() calls per system.
++// for the system). A second system of a platform ("n64_2") is played by the first's. Not per frame: at the
++// follower's triggers, a few stat() calls per system.
 +std::vector<std::string> seedersOf(const NanoMenu::XmbSystem& s) {
 +    const std::string player = playerOf(s);
-+    const std::string esde = esdesys::esdeCanonSystemName(s.romDir, s.shortname);
++    const std::string first = esdesys::secondSystemOf(s.romDir);
++    const std::string esde = esdesys::esdeCanonSystemName(first.empty() ? s.romDir : first, s.shortname);
 +    bool raCan = false;
 +    if (player != nanoromseed::kRetroarchPkg)
 +        for (const auto& c : esdesys::esdeSystemCommands(esde))
@@ -52510,7 +52513,7 @@ index 6728cd74ba4..921277d5bcb 100644
  // ---------------------------------------------------------------------------
  // Effect tables (shared across NanoMenu.cpp input handlers and NanoMenu ctor)
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp
-index fb0bb6c4794..61f2525fedb 100644
+index fb0bb6c4794..5c50f999d3e 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp
 @@ -7,43 +7,113 @@
@@ -52894,12 +52897,18 @@ index fb0bb6c4794..61f2525fedb 100644
      mPs3DlgBody = "This disconnects the share and forgets its sign-in details. Nothing on the "
                    "server is deleted.";
      mPs3DlgOptions.push_back("Cancel");  mPs3DlgSwatch.push_back(-1);
-@@ -384,16 +472,52 @@ void NanoMenu::nsOpenRemoveConfirm() {
+@@ -384,16 +472,58 @@ void NanoMenu::nsOpenRemoveConfirm() {
  void NanoMenu::nsRemoveShare() {
      if (mNsEditSlot < 1) return;
      ALOGI("shares: removing slot %d", mNsEditSlot);
 -    gammaos::sharefs::deleteShare(mNsEditSlot);
-+    nanoshare::deleteShare(mNsEditSlot);
++    if (!nanoshare::deleteShare(mNsEditSlot)) {
++        // Still there, so the editor stays, with what is left of it (it may be switched off by now).
++        feInfoDialog(trDyn("Cannot Save"), trDyn("The share settings could not be saved."));
++        mPs3DlgKeepOpen = true;   // the confirm dialog that called this is closing: the message stays up
++        nsRefreshStackLevels();
++        return;
++    }
      mNsEditSlot = 0; mNsEditIsNew = false;
      // Leave the editor, then refresh the list underneath it.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == NS_EDITOR) mPs3Stack.pop_back();
@@ -52949,7 +52958,7 @@ index fb0bb6c4794..61f2525fedb 100644
  
      switch (field) {
          case NSF_ENABLED:  nsToggleEnabled(); return;
-@@ -406,25 +530,22 @@ void NanoMenu::nsEditField(int field) {
+@@ -406,25 +536,22 @@ void NanoMenu::nsEditField(int field) {
              if (field == NSF_TLS)             c.useTls = !c.useTls;
              else if (field == NSF_SELFSIGNED) c.allowSelfSigned = !c.allowSelfSigned;
              else                              c.readOnly = !c.readOnly;
@@ -52983,7 +52992,7 @@ index fb0bb6c4794..61f2525fedb 100644
              }
              mPs3DlgOrigSel = mPs3DlgSel;
              mPs3DlgIconTex = 0; mPs3DlgIconNmap = nmapForIcon(22);
-@@ -450,8 +571,8 @@ void NanoMenu::nsEditField(int field) {
+@@ -450,8 +577,8 @@ void NanoMenu::nsEditField(int field) {
          case NSF_PORT: {
              char b[24]; if (cur.port > 0) snprintf(b, sizeof(b), "%d", cur.port); else b[0] = '\0';
              prefill = b;
@@ -52994,7 +53003,7 @@ index fb0bb6c4794..61f2525fedb 100644
              prompt = p;
              break;
          }
-@@ -483,43 +604,44 @@ void NanoMenu::nsEditField(int field) {
+@@ -483,43 +610,44 @@ void NanoMenu::nsEditField(int field) {
  
      const int slot = mNsEditSlot;
      openOskForPassword(prompt, [this, slot, field](const std::string& val) {

@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..a74e4a57691 100644
+index 0f747c9a45c..238931ff8f0 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -536,7 +536,7 @@ index 0f747c9a45c..a74e4a57691 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,20 +733,441 @@ prebuilt_etc {
+@@ -558,20 +733,442 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -608,8 +608,8 @@ index 0f747c9a45c..a74e4a57691 100644
 +        "NanoTouch.cpp",
 +        "NanoBidi.cpp",
 +        "NanoUtf8Case.cpp",
-         "NanoJson.cpp",
-         "NanoI18n.cpp",
++        "NanoJson.cpp",
++        "NanoI18n.cpp",
 +        "NanoNdsBanner.cpp",
 +        "NanoBiosCatalog.cpp",
 +        "NanoEsdeTheme.cpp",
@@ -639,6 +639,7 @@ index 0f747c9a45c..a74e4a57691 100644
 +        "NanoMaliSx2Upgrade.cpp",
 +        "NanoAppRefresh.cpp",
 +        "NanoAviFile.cpp",
++        "NanoCea608.cpp",
 +        "NanoDvbSub.cpp",
 +        "NanoRomSeed.cpp",
 +        "NanoM64Library.cpp",
@@ -696,7 +697,7 @@ index 0f747c9a45c..a74e4a57691 100644
 +    srcs: [
 +        "test/unit/NanoFastMath_test.cpp",
 +        "test/unit/NanoJson_test.cpp",
-+        "NanoJson.cpp",
+         "NanoJson.cpp",
 +        "NanoMonitorPolicy.cpp",
 +    ],
 +    cflags: [
@@ -737,7 +738,7 @@ index 0f747c9a45c..a74e4a57691 100644
 +        "NanoAppFiles.cpp",
 +        "NanoBiosUtil.cpp",
 +        "NanoBiosCatalog.cpp",
-+        "NanoI18n.cpp",
+         "NanoI18n.cpp",
 +        "NanoJson.cpp",
 +    ],
 +    local_include_dirs: ["test/unit"],
@@ -42395,10 +42396,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..f44efecba26
+index 00000000000..989361fc042
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2299 @@
+@@ -0,0 +1,2310 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42432,6 +42433,7 @@ index 00000000000..f44efecba26
 +
 +#include "NanoButtonLabels.h"
 +#include "NanoButtonMapReaders.h"
++#include "NanoEsdeSystemName.h"
 +#include "NanoHotkeyCombo.h"
 +#include "NanoJson.h"
 +#include "NanoPackageMatch.h"
@@ -43173,6 +43175,13 @@ index 00000000000..f44efecba26
 +    return std::string();
 +}
 +
++// The system the map draws for one Nano names: a second system of a platform ("psx_2") is drawn, and read
++// by the readers, as the first. Its labels keep its own name (Context.keySystem).
++std::string drawnSystem(const Catalog& cat, const std::string& systemId) {
++    const std::string first = android::esdesys::secondSystemOf(systemId);
++    return first.empty() || !knownSystem(cat, systemId).empty() || knownSystem(cat, first).empty() ? systemId : first;
++}
++
 +}  // namespace
 +
 +std::string knownSystem(const Catalog& cat, const std::string& systemId) {
@@ -43207,6 +43216,7 @@ index 00000000000..f44efecba26
 +    c.browserTabs = in.browserTabs;
 +    c.browserNoBookmarks = in.browserNoBookmarks;
 +    if (!triggerOpens(in.trigger, in.where)) return c;
++    const std::string focusSystem = drawnSystem(cat, in.systemId), launchSystem = drawnSystem(cat, in.launchSystem);
 +    if (in.where == Where::kNanoMenus) {
 +        if (in.focus == ContextInputs::kFocusAppRow) {
 +            if (isBrowserPackage(in.browserPkgs, in.appPkg, in.defaultBrowserPkgs)) {
@@ -43242,9 +43252,9 @@ index 00000000000..f44efecba26
 +        }
 +        // An app with no profile (an emulator catalogue player Thimsy doesn't ship) still plays a
 +        // console the catalogue draws.
-+        if (c.emulator.empty() && (c.package.empty() || knownSystem(cat, in.systemId).empty())) return Context();
++        if (c.emulator.empty() && (c.package.empty() || knownSystem(cat, focusSystem).empty())) return Context();
 +        c.kind = Context::kGame;
-+        c.systemId = in.systemId;
++        c.systemId = focusSystem;
 +        if (c.systemId.empty() && !c.core.empty())
 +            if (const CoreMap* cm = cat.core(c.core); cm && !cm->systems.empty()) c.systemId = cm->systems[0];
 +        if (c.systemId.empty()) c.systemId = defaultSystemFor(c.emulator);
@@ -43278,9 +43288,10 @@ index 00000000000..f44efecba26
 +    c.package = in.fgPkg;
 +    if (c.emulator.empty()) {
 +        // Any other app gets nothing, unless it is the one Nano launched for a console it draws.
-+        if (in.fgPkg != in.launchApp || in.launchSystem == "androidgames" || knownSystem(cat, in.launchSystem).empty())
++        if (in.fgPkg != in.launchApp || in.launchSystem == "androidgames" || knownSystem(cat, launchSystem).empty())
 +            return Context();
-+        c.systemId = in.launchSystem;
++        c.systemId = launchSystem;
++        c.keySystem = in.launchSystem;
 +        c.romPath = in.launchGame;
 +        return c;
 +    }
@@ -43289,8 +43300,8 @@ index 00000000000..f44efecba26
 +        c.core = coreFromSo(hist ? in.historyCore : in.launchCore);
 +        c.romPath = hist ? in.historyPath : in.launchRom;
 +        const CoreMap* cm = c.core.empty() ? nullptr : cat.core(c.core);
-+        if (!hist && !in.launchSystem.empty() && (!cm || !coreSystem(*cm, in.launchSystem).empty()))
-+            c.systemId = in.launchSystem;
++        if (!hist && !launchSystem.empty() && (!cm || !coreSystem(*cm, launchSystem).empty()))
++            c.systemId = launchSystem;
 +        else if (cm && !cm->systems.empty())
 +            c.systemId = cm->systems[0];
 +        // The labels' key (wiibmap53): the game Nano launched keeps its list's folder, whether or not
@@ -43318,7 +43329,8 @@ index 00000000000..f44efecba26
 +        c.gameUnknown = true;
 +        return c;
 +    }
-+    c.systemId = in.launchSystem.empty() ? defaultSystemFor(c.emulator) : in.launchSystem;
++    c.systemId = launchSystem.empty() ? defaultSystemFor(c.emulator) : launchSystem;
++    c.keySystem = in.launchSystem;
 +    c.romPath = in.launchGame;
 +    c.gameUnknown = in.launchSystem.empty() && in.launchGame.empty();
 +    return c;
@@ -44700,7 +44712,7 @@ index 00000000000..f44efecba26
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..5a0ce4fd682
+index 00000000000..06000144dd4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 @@ -0,0 +1,735 @@
@@ -45074,7 +45086,7 @@ index 00000000000..5a0ce4fd682
 +struct Context {
 +    enum Kind : uint8_t { kNone, kGame, kBrowser };
 +    Kind kind = kNone;
-+    std::string systemId;     // "" when unknown
++    std::string systemId;     // "" when unknown; a second system of a platform ("psx_2") is the first
 +    std::string emulator;     // hotkey profile id: "retroarch", "ppsspp", "dolphin" ..., "" for an
 +                              // app with none (its console's drawing, no reader)
 +    std::string package;
@@ -54060,6 +54072,123 @@ index 00000000000..6f4f2acf01b
 +};
 +
 +}  // namespace canyonground
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoCea608.cpp b/frameworks/base/cmds/gammaos-nano/NanoCea608.cpp
+index 5b4f6ed1738..a76f3cc713d 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoCea608.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoCea608.cpp
+@@ -21,6 +21,10 @@ const int kPacRow[16] = { 11, -1, 1, 2, 3, 4, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10
+ 
+ // Odd-parity table for the low nibble (cc.c p4): used to validate the channel bytes.
+ const int kP4[16] = { 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0 };
++
++// How long a caption stays when nothing changes it. Its erase may have been lost, and it must not stay
++// for good; but a caption held over a long scene must not go while the programme still shows it.
++const double kMaxHoldSec = 16.0;
+ }  // namespace
+ 
+ void NanoCea608::utf8(char out[4], uint8_t c) {
+@@ -87,7 +91,7 @@ int NanoCea608::writingScreen() const {
+ void NanoCea608::cursor(int dx) {
+     mCursorCol += dx;
+     if (mCursorCol < 0) mCursorCol = 0;
+-    else if (mCursorCol > kCols - 1) mCursorCol = kCols - 1;
++    else if (mCursorCol > kCols) mCursorCol = kCols;   // kCols: the row is full
+ }
+ 
+ void NanoCea608::clearRow(int scr, int row) {
+@@ -108,7 +112,8 @@ void NanoCea608::eraseScreen(bool displayed) {
+ void NanoCea608::write(uint8_t c) {
+     if (mMode == MODE_TEXT) return;
+     Screen& s = mScreen[writingScreen()];
+-    s.ch[mCursorRow][mCursorCol] = c;
++    // In a full row each further character replaces the last one.
++    s.ch[mCursorRow][mCursorCol < kCols ? mCursorCol : kCols - 1] = c;
+     s.rowUsed[mCursorRow] = true;
+     cursor(1);
+ }
+@@ -143,15 +148,18 @@ void NanoCea608::rollUp() {
+     clearRow(scr, mCursorRow);
+ }
+ 
+-void NanoCea608::parseChannel(const uint8_t d[2]) {
+-    // Reject pairs that fail odd parity (corrupt / not a real control code).
++bool NanoCea608::parseChannel(const uint8_t d[2]) {
++    const int d1 = d[0] & 0x7f;
++    // A pair that fails odd parity is damaged. Only that pair is lost: the letters after it still belong
++    // to the same channel, and a damaged control code comes a second time.
+     if (kP4[d[0] & 0xf] == kP4[d[0] >> 4] || kP4[d[1] & 0xf] == kP4[d[1] >> 4]) {
+-        mChannel = -1;
+-        return;
++        // The start of an XDS packet (field 2) comes once: its text must not get into the caption.
++        if (mField == 1 && d1 < 0x10) mChannel = 3;
++        return false;
+     }
+-    const int d1 = d[0] & 0x7f;
+     if (d1 >= 0x10 && d1 <= 0x1f) mChannel = 1 + ((d1 & 0x08) != 0);
+     else if (d1 < 0x10) mChannel = 3;
++    return true;
+ }
+ 
+ void NanoCea608::parseTextAttribute(uint8_t /*d2*/) {
+@@ -251,13 +259,17 @@ int NanoCea608::parsePair(const uint8_t d[2]) {
+     const uint8_t d1 = d[0] & 0x7f;
+     const uint8_t d2 = d[1] & 0x7f;
+     if (d1 == 0 && d2 == 0) return S_DEFAULT;   // padding
+-    parseChannel(d);
+-    if (mChannel != mChannelSel) return S_DEFAULT;
++    if (!parseChannel(d) || mChannel != mChannelSel) return S_DEFAULT;
+     int st = S_DEFAULT;
+     if (d1 >= 0x10) {
+-        if (d1 >= 0x20 || d1 != mLastD1 || d2 != mLastD2)   // control codes are sent twice; dedupe
++        if (d1 < 0x20 && d1 == mLastD1 && d2 == mLastD2) {
++            // Control codes are sent twice: this is the second copy. The next equal pair is a new code
++            // (two music notes, three backspaces).
++            mLastD1 = mLastD2 = 0;
++        } else {
+             st = parseData(d1, d2);
+-        mLastD1 = d1; mLastD2 = d2;
++            mLastD1 = d1; mLastD2 = d2;
++        }
+     }
+     // d1 0x01-0x0f = XDS, ignored.
+     return st;
+@@ -281,7 +293,7 @@ void NanoCea608::emit(double ptsSec) {
+     if (text == mLastText) return;
+     if (!mCues.empty() && mCues.back().endSec > ptsSec) mCues.back().endSec = ptsSec;  // close prev
+     if (!text.empty()) {
+-        Cue c; c.startSec = ptsSec; c.endSec = ptsSec + 10.0; c.text = text;   // 10s ephemeral cap
++        Cue c; c.startSec = ptsSec; c.endSec = ptsSec + kMaxHoldSec; c.text = text;
+         mCues.push_back(std::move(c));
+         mHasCaptions = true;
+         // Bound the history: only the cues around the current position are rendered (live decode),
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoCea608.h b/frameworks/base/cmds/gammaos-nano/NanoCea608.h
+index d2480d68610..1f377b0b0af 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoCea608.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoCea608.h
+@@ -61,7 +61,7 @@ private:
+     void write(uint8_t c);
+     void backspace();
+     void rollUp();
+-    void parseChannel(const uint8_t d[2]);
++    bool parseChannel(const uint8_t d[2]);  // false = damaged pair (parity): skip it
+     bool parsePac(uint8_t d1, uint8_t d2);
+     void parseTextAttribute(uint8_t d2);
+     void parseSingle(uint8_t dx);
+@@ -83,11 +83,11 @@ private:
+     // state
+     Screen mScreen[2];
+     int mDisplayed = 0;      // displayed screen index
+-    int mCursorRow = 0, mCursorCol = 0;
++    int mCursorRow = 0, mCursorCol = 0;     // column 0..kCols; kCols = the row is full
+     Mode mMode = MODE_POPUP;
+     int mRowRollup = 0;
+-    int mChannel = 0;        // current decoded channel (from control codes); -1 = reject
+-    uint8_t mLastD1 = 0, mLastD2 = 0;  // last command pair (dedupe)
++    int mChannel = 0;        // current decoded channel (from control codes); 3 = XDS
++    uint8_t mLastD1 = 0, mLastD2 = 0;  // last pair, to drop a control code's second copy; 0 = none
+ 
+     bool mSawData = false;
+     bool mHasCaptions = false;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCloseLabel.h b/frameworks/base/cmds/gammaos-nano/NanoCloseLabel.h
 new file mode 100644
 index 00000000000..a95d1aa7453
@@ -58178,208 +58307,4 @@ index 00000000000..794fd059606
 +}
 +
 +}  // namespace nanocolour
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp
-new file mode 100644
-index 00000000000..35d5caf9770
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp
-@@ -0,0 +1,198 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+#include "NanoDisplayTarget.h"
-+
-+#include <cerrno>
-+#include <cstdlib>
-+#include <cstring>
-+
-+namespace android {
-+namespace nanodisplay {
-+
-+Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMode) {
-+    Choice c;
-+    if (displays.empty()) return c;
-+    int display0 = -1, atPort = -1, firstLive = -1;
-+    for (size_t i = 0; i < displays.size(); i++) {
-+        const Display& d = displays[i];
-+        if (d.ghost) {   // a monitor that is gone: never the target, never a second screen
-+            c.ghost = true;
-+            continue;
-+        }
-+        if (firstLive < 0) firstLive = (int)i;
-+        // A panel showing layer stack 0 is display 0, even beside a monitor mirroring it.
-+        if (d.hasLayerStack && d.layerStack == 0 &&
-+            (display0 < 0 || (d.internal && !displays[display0].internal)))
-+            display0 = (int)i;
-+        if (atPort < 0 && primaryPort > 0 && d.port == primaryPort && d.internal) atPort = (int)i;
-+    }
-+    // The gone monitor was display 0 and SurfaceFlinger has not yet heard of it: the panel that shows
-+    // something (not blanked) is what the owner sees, so Nano draws there, on its layer stack.
-+    if (display0 < 0 && c.ghost) {
-+        for (size_t i = 0; i < displays.size(); i++) {
-+            const Display& d = displays[i];
-+            if (d.ghost || !d.internal || !d.hasLayerStack || d.layerStack == kBlankLayerStack) continue;
-+            if (display0 < 0 || (int)i == atPort) display0 = (int)i;
-+        }
-+    }
-+    c.shown = display0 >= 0;
-+    if (display0 >= 0 && !displays[display0].internal) {
-+        c.target = display0;
-+        c.monitor = true;
-+        if (!dualMode) return c;
-+        // Only once DisplayManager has switched the panel on beside the monitor: until then it is
-+        // blanked (docked), and the mode property alone says nothing about the screens. The screens
-+        // also blank one after the other around sleep: blankSecond lets dual screen stay on then.
-+        for (size_t i = 0; i < displays.size(); i++) {
-+            const Display& d = displays[i];
-+            if (d.internal && !d.ghost && (atPort < 0 || (int)i == atPort)) {
-+                if (d.hasLayerStack && d.layerStack != kBlankLayerStack) c.second = (int)i;
-+                else c.blankSecond = (int)i;
-+                break;
-+            }
-+        }
-+        return c;
-+    }
-+    if (firstLive < 0) {   // only gone monitors are listed: nothing to draw on
-+        c.target = 0;
-+        return c;
-+    }
-+    c.target = atPort >= 0 ? atPort : (display0 >= 0 ? display0 : firstLive);
-+    c.monitor = !displays[c.target].internal;
-+    if (c.monitor) return c;
-+    if (dualMode) {
-+        for (size_t i = 0; i < displays.size(); i++) {
-+            const Display& d = displays[i];
-+            if (!d.internal && !d.ghost && d.hasLayerStack && d.layerStack != 0 && d.layerStack != kBlankLayerStack) {
-+                c.secondMonitor = (int)i;
-+                break;
-+            }
-+        }
-+    }
-+    for (size_t i = 0; i < displays.size(); i++)
-+        if ((int)i != c.target && displays[i].internal) { c.second = (int)i; break; }
-+    return c;
-+}
-+
-+SecondScreen secondScreen(const Choice& c, bool panelIsMain) {
-+    SecondScreen s;
-+    if (c.monitor) {
-+        s.index = c.second;
-+    } else if (panelIsMain && c.second < 0 && c.secondMonitor >= 0) {
-+        s.index = c.secondMonitor;
-+        s.monitor = true;
-+    }
-+    return s;
-+}
-+
-+LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bool placed, uint32_t placedStack,
-+                       bool uiOnPanel) {
-+    LayerPlace p;
-+    const bool onScreen = placed && placedStack != kBlankLayerStack;
-+    if (c.target < 0 || c.target >= (int)displays.size()) {
-+        p.keep = onScreen;
-+        return p;
-+    }
-+    // Dual screen with the monitor as the main screen: the panel beside it, while Nano's UI is there
-+    // and the panel shows (choose() gives it as the second only then).
-+    if (uiOnPanel && c.monitor && c.second >= 0 && c.second < (int)displays.size()) {
-+        const Display& s = displays[c.second];
-+        if (s.hasLayerStack && s.layerStack != kBlankLayerStack) {
-+            p.display = c.second;
-+            p.layerStack = s.layerStack;
-+            return p;
-+        }
-+    }
-+    // The built-in screen as the main screen: the monitor beside it takes Nano's UI over a game.
-+    if (uiOnPanel && !c.monitor && c.second < 0 && c.secondMonitor >= 0 && c.secondMonitor < (int)displays.size()) {
-+        const Display& s = displays[c.secondMonitor];
-+        if (s.hasLayerStack && s.layerStack != kBlankLayerStack) {
-+            p.display = c.secondMonitor;
-+            p.layerStack = s.layerStack;
-+            return p;
-+        }
-+    }
-+    const Display& t = displays[c.target];
-+    if (t.hasLayerStack && t.layerStack != kBlankLayerStack) {
-+        p.display = c.target;
-+        p.layerStack = t.layerStack;
-+        return p;
-+    }
-+    if (onScreen) {
-+        p.keep = true;
-+        return p;
-+    }
-+    p.display = c.target;
-+    p.layerStack = 0;
-+    return p;
-+}
-+
-+bool followStack(uint32_t applied, uint32_t shown) {
-+    return shown != applied && shown != kBlankLayerStack;
-+}
-+
-+bool secondSurfaceStale(int createdW, int createdH, int shownW, int shownH, int seenW, int seenH) {
-+    if (createdW <= 0 || createdH <= 0 || shownW <= 0 || shownH <= 0) return false;
-+    if (shownW == createdW && shownH == createdH) return false;
-+    return shownW == seenW && shownH == seenH;
-+}
-+
-+bool isMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels) {
-+    return external && connectorConnected && (hasProductInfo || !twoPanels);
-+}
-+
-+bool isGhostMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels) {
-+    return external && !isMonitor(external, connectorConnected, hasProductInfo, twoPanels) &&
-+           (!twoPanels || hasProductInfo);
-+}
-+
-+bool ghostNamed(const char* prop, uint64_t id) {
-+    if (prop == nullptr || prop[0] < '0' || prop[0] > '9') return false;
-+    char* end = nullptr;
-+    errno = 0;
-+    const unsigned long long v = strtoull(prop, &end, 10);
-+    return errno == 0 && end != nullptr && *end == '\0' && v == id;
-+}
-+
-+bool uiOnPanel(const UiState& s) {
-+    if (!s.touchOnly) return false;   // the pad never drives a UI on the second screen
-+    if (s.overGame) return true;
-+    if (s.media) return false;
-+    return s.menu || s.settingsOpen;
-+}
-+
-+TouchRoute touchRoute(bool targetMonitor, bool uiOnPanel, bool panelZonesLive, bool secondIsMonitor) {
-+    if (!targetMonitor && secondIsMonitor && uiOnPanel) return TouchRoute::kIgnore;   // the UI is on the monitor
-+    if (!targetMonitor || uiOnPanel) return TouchRoute::kPrimary;   // the screen the UI is on
-+    return panelZonesLive ? TouchRoute::kPanel : TouchRoute::kIgnore;
-+}
-+
-+bool panelForNotice(bool noticeUp, bool homeInFront, bool dockedMode, bool panelsOff, bool asked) {
-+    return noticeUp && homeInFront && dockedMode && (panelsOff || asked);
-+}
-+
-+bool arrangedAsAsked(const char* mode, bool panelAsked, const char* arranged) {
-+    if (arranged == nullptr || arranged[0] == '\0') return true;   // no monitor
-+    const char* want = "docked";
-+    if (mode != nullptr && strcmp(mode, "dual") == 0) want = "dual";
-+    else if (mode != nullptr && strcmp(mode, "mirror") == 0) want = "mirror";
-+    else if (panelAsked) want = "mirror";
-+    return strcmp(arranged, want) == 0;
-+}
-+
-+}  // namespace nanodisplay
 +}  // namespace android
