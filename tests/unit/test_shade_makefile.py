@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: MIT
-# Copyright (c) 2026 Thimsy OS contributors
+# Copyright (C) 2026 The Thimsy OS Project
+# SPDX-License-Identifier: Apache-2.0
 """linux/src/libthimsy-shade/Makefile builds again what an edit or another GRID_BASE_REV changes. The real make, with a
 compiler that only writes down what it was asked for."""
 import os
