@@ -34,6 +34,8 @@ bool readNumber(const Sysfs& sysfs, const std::string& abs, int64_t* out) {
     return sysfs.readLine(abs, &t) && parseInt64(trimmed(t), out);
 }
 
+bool saysCharging(const SupplyState& s) { return s.status == "Charging" || s.status == "Full"; }
+
 int clampPercent(int64_t v) { return static_cast<int>(std::max<int64_t>(0, std::min<int64_t>(100, v))); }
 
 // A JSON string literal for text the session made (keys and numbers), escaped all the same.
@@ -59,6 +61,7 @@ std::string jsonString(const std::string& s) {
 
 SupplyState readSupplies(const Sysfs& sysfs) {
     SupplyState s;
+    bool chargerTold = false;
     for (const std::string& name : sysfs.list(kSupplyDir)) {
         const std::string dir = std::string(kSupplyDir) + "/" + name;
         std::string type, scope;
@@ -89,10 +92,15 @@ SupplyState readSupplies(const Sysfs& sysfs) {
         } else if (!type.empty()) {
             s.chargers.push_back(name);
             // online is 1, or 2 for a USB PD source on some drivers.
-            if (readNumber(sysfs, dir + "/online", &v) && v != 0) s.externalPower = true;
+            if (readNumber(sysfs, dir + "/online", &v)) {
+                chargerTold = true;
+                if (v != 0) s.externalPower = true;
+            }
         }
     }
-    if (s.status == "Charging" || s.status == "Full") s.externalPower = true;
+    // The battery's word only where no charger gives one: RK817's driver tells of a pulled charger
+    // first and reads the battery's new status after it, and no second event follows.
+    if (!chargerTold && saysCharging(s)) s.externalPower = true;
     return s;
 }
 
@@ -211,7 +219,7 @@ class BatteryModule : public Module {
                 break;
             case kTimerConfirm: {
                 if (state_ != State::Confirming) break;
-                const SupplyState s = readSupplies(ctx.sysfs());
+                const SupplyState s = readCarefully(ctx);
                 if (stopForPower(ctx, s)) {
                     evaluate(ctx);
                     break;
@@ -230,7 +238,7 @@ class BatteryModule : public Module {
             }
             case kTimerShutdown: {
                 if (state_ != State::ShuttingDown) break;
-                const SupplyState s = readSupplies(ctx.sysfs());
+                const SupplyState s = readCarefully(ctx);
                 if (stopForPower(ctx, s)) {
                     evaluate(ctx);
                     break;
@@ -246,6 +254,14 @@ class BatteryModule : public Module {
 
  private:
     enum class State { None, Confirming, ShuttingDown, Done };
+
+    // No warning and no power-off while the battery itself says that it charges, whatever the charger
+    // says: after an unplug that status is seconds old at most, and the 60 s read finds it gone.
+    static SupplyState readCarefully(Context& ctx) {
+        SupplyState s = readSupplies(ctx.sysfs());
+        if (saysCharging(s)) s.externalPower = true;
+        return s;
+    }
 
     static std::string describe(const SupplyState& s) {
         std::string d = s.battery + " " + (s.percent >= 0 ? std::to_string(s.percent) + "%" : std::string("?%"));
@@ -269,7 +285,7 @@ class BatteryModule : public Module {
     }
 
     void evaluate(Context& ctx) {
-        const SupplyState s = readSupplies(ctx.sysfs());
+        const SupplyState s = readCarefully(ctx);
         if (!s.batteryFound) return;   // mains only, or no battery driver: nothing to warn about
         const int t = warner_.update(s.percent, s.externalPower);
         if (t > 0) {

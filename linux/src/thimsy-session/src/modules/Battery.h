@@ -43,7 +43,8 @@ struct SupplyState {
     int percent = -1;           // capacity (else charge_now / charge_full), 0-100; -1 unknown
     std::string status;         // the battery's status: "Charging", "Discharging", "Full", ...
     long long voltageUv = -1;   // voltage_now in microvolts; -1 unknown
-    bool externalPower = false; // a supply that is not a battery is online, or the battery charges
+    // A supply that is not a battery is online; where none of them says, the battery charges or is full.
+    bool externalPower = false;
     std::vector<std::string> chargers;   // the supplies that are not batteries, by name
 };
 
