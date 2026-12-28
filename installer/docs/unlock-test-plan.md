@@ -17,7 +17,7 @@ unacceptable.**
 - Every step before the irreversible point (exec stub sent) must be
   abortable back to a working stock device by simply stopping.
 - Every failure mode after the irreversible point must have a
-  **demonstrated** recovery path (maker stock reflash, download-mode
+  **demonstrated** recovery path (stock-image reflash, download-mode
   re-entry, factory reset) — demonstrated meaning the recovery tooling
   and firmware are in hand and, where possible, rehearsed — or that
   step is gated **no-go** until one exists.
@@ -25,14 +25,16 @@ unacceptable.**
   T820 rejects unsigned/foreign firmware (`unlock-integration.md`
   §2), so the GammaOS Next 1.2 PAC is **not** a recovery image for a
   locked unit: **never flash GammaOS (or Thimsy) to a locked unit.**
-  Locked-unit recovery is the maker's signed stock firmware for the
-  exact model only (§1.3). The GammaOS PAC is post-unlock recovery
-  only, it is not factory firmware, and the catalog PAC is RG
+  Locked-unit recovery is a signed stock image for the exact model
+  only (§1.3) — the candidate's signing and locked-unit acceptance
+  are unconfirmed and must be settled before the run. The GammaOS
+  PAC is post-unlock recovery only; it is not factory firmware, and the catalog PAC is RG
   Cube-only — it recovers no other T820 model.
 - **Exactly one device, and Cube only.** This plan validates one RG
   Cube with exactly one download-mode device attached. It does not
-  cover the other five T820 models: each needs its own maker's
-  signed stock image (locked recovery) and its own GammaOS PAC
+  cover the other five T820 models: each needs its own signed
+  stock image (locked recovery, signing/acceptance settled) and
+  its own GammaOS PAC
   (post-unlock) before an equivalent run.
 - Nothing in this plan alters firmware or runs the unlocker until
   section 2's gate is passed in full, with the operator's explicit
@@ -75,6 +77,9 @@ folder (§6):
   `adb shell getprop | grep -i -E 'lock|verity|vbmeta|verified'`.
 - Battery/storage: `adb shell dumpsys battery` (require ≥80% for the
   run, catalog guide floor is 50%), `adb shell df /data`.
+- Stock firmware version (Settings → About / build display):
+  record it explicitly — §1.3 compares it against the stock 1.10
+  recovery image for rollback risk.
 - Photograph Settings → About screen (model, build, serial) as
   human-readable identity evidence.
 
@@ -97,35 +102,55 @@ force alternative entry combos hunting for it.
   wants kept off internal storage (microSD untouched by unlock).
   Note plainly: no-root ADB cannot image userdata/partitions; there
   is no full-device backup. Recovery relies on reflash, not restore.
-- **Locked-unit recovery: the maker's signed stock firmware for the
-  exact model (RG Cube), downloaded and hash-verified on disk before
-  the run.** This is the only firmware a still-locked unit will
+- **Locked-unit recovery: a signed stock RG Cube image, on disk
+  before the run.** A signed stock image is what a locked unit can
   accept, so it is the recovery image for every failure before the
-  unlock completes (§4). Record its source, version/build (matching
-  the §1.1 baseline), path and SHA-256. If Anbernic does not publish
-  a signed stock image for the Cube, that is a **no-go** unless
-  Michael explicitly accepts the risk in writing in this plan (open
-  question, §7) — the GammaOS PAC does not substitute.
+  unlock completes (§4), and for any later state whose lock status
+  is unknown (treat unknown as locked). The candidate is the stock
+  1.10 image hosted by GammaOS's developer,
+  `ums9620_2h10_rg_cube_1.10.zip` (linked from the GammaOS Next
+  wiki Stock Firmware section and
+  TheGammaSqueeze/Bootloader_Unlock_Anbernic_T820; flashed with the
+  SPD factory tool). **Unconfirmed, and to be settled before the
+  run: that its partitions carry Anbernic's signatures, and that a
+  locked unit actually accepts it.** No published checksum exists,
+  so record the SHA-256 of the copy used, its source and path.
+  Record the unit's current firmware version first (§1.1): a Cube
+  on newer firmware (Anbernic ships up to 1.16) may refuse or fail
+  to boot the older 1.10 image (inferred rollback risk). If the
+  signatures/acceptance/version checks cannot be settled, that is
+  a **no-go** unless Michael explicitly accepts the risk in
+  writing in this plan (open question, §7) — the GammaOS PAC does
+  not substitute.
 - **Post-unlock recovery only: GammaOS Next 1.2 RG Cube PAC**
   (catalog pins: container sha256 `ca23e632…`, parts pinned per
   file), hash-verified on disk. GammaOS Next 1.2 is custom firmware,
   not factory firmware; it is usable only once the unit is unlocked,
   and only on an RG Cube. **Never flash it to a locked unit.**
 - Recovery tooling proven present: installer's own `spd_dump`
-  flashing path (bundled), plus Gamma's `UnlockBootloader` package /
+  flashing path (bundled), the SPD factory tool (for the stock
+  1.10 image), plus Gamma's `UnlockBootloader` package /
   UnisocTools kept aside as the known-good manual fallback (the
   published route), and the catalog guided steps.
-- Recovery rehearsal, if any, only on an already-unlocked unit
-  (GammaOS PAC) or with the maker stock image — never GammaOS on
+- Recovery rehearsal: **do not test-flash the 1.10 image onto the
+  console intended to be kept** — an unverified older image on a
+  locked unit running newer firmware could be refused or fail to
+  boot and brick the very console it is meant to protect. Settle
+  it read-only instead (unit firmware version vs 1.10; partition
+  signatures in the image). An actual recovery-flash rehearsal
+  belongs on a spare unit whose loss is acceptable, or on an
+  already-unlocked unit with the GammaOS PAC — never GammaOS on
   the locked test unit as a "rehearsal".
-- Record: maker stock image path + hash, GammaOS PAC path + hash,
+- Record: stock 1.10 image path + SHA-256 + signature/version
+  check outcome, GammaOS PAC path + hash,
   fallback package path, installer artifact version/hash being
   tested.
 
-Gate: no hash-verified maker signed stock image on disk (and no
-recorded explicit risk decision) = **no-go**. This is the
-"demonstrated recovery path" requirement made concrete; a GammaOS
-PAC alone does not satisfy it.
+Gate: no stock 1.10 image on disk with SHA-256 recorded and its
+Anbernic signatures, locked-unit acceptance and rollback risk
+settled (and no recorded explicit risk decision) = **no-go**.
+This is the "demonstrated recovery path" requirement made
+concrete; a GammaOS PAC alone does not satisfy it.
 
 ### 1.4 Host and installer dry verification (no device in download mode)
 
@@ -207,11 +232,15 @@ the run. Record the gate's inputs and verdict.
 
 1. ☐ Identity: ADB model/build/serial recorded, stock RG Cube,
    lock indicators recorded, battery ≥80%.
-2. ☐ Recovery: maker's signed stock RG Cube firmware on disk,
-   hash-verified (locked-unit recovery; §1.3), **and** GammaOS 1.2
-   PAC on disk, hash-verified (post-unlock only, never on a locked
-   unit); Gamma manual unlock package aside; installer `spd_dump`
-   flashing present. No maker stock image = no-go unless Michael's
+2. ☐ Recovery matched to lock state: the stock 1.10 image hosted
+   by GammaOS's developer (`ums9620_2h10_rg_cube_1.10.zip`) on
+   disk for a locked/unknown unit, SHA-256 recorded, its Anbernic
+   signatures checked, and the unit's firmware version compared
+   against 1.10 for rollback risk (§1.3); the GammaOS 1.2 PAC on
+   disk, hash-verified, only for use after the unlock is
+   confirmed; Gamma manual unlock package aside; installer
+   `spd_dump` flashing and the SPD factory tool present. Unsettled
+   signing/acceptance/version checks = no-go unless Michael's
    explicit risk decision is recorded in §7.
 3. ☐ Artifact: installer build identified (version/hash), payload
    pins verified in log, tool `--dry-run` ok, refusal drills pass.
@@ -225,8 +254,8 @@ the run. Record the gate's inputs and verdict.
    only: the recovery images in box 2 are RG Cube images and recover
    no other model.
 7. ☐ Operator confirmation point A: "This is my RG Cube (serial …),
-   wipe accepted, maker stock recovery image and post-unlock PAC
-   verified, proceed to unlock run."
+   wipe accepted, stock recovery image checks settled and
+   post-unlock PAC verified, proceed to unlock run."
 8. ☐ Logging ready (§3): screen recording or second camera, evidence
    folder open, timestamps synced.
 
@@ -278,8 +307,9 @@ mode, or wipe screen — identified, not assumed).
 
 **Which recovery image, by lock state (hard rule):** until the
 unlock has completed (lock flag seen), the unit is treated as
-locked, and the only reflash recovery is the maker's signed stock
-firmware for the exact model (§1.3) — **never GammaOS/Thimsy on a
+locked (lock state is indeterminate after a stub failure), and the
+only reflash recovery is the stock 1.10 image (§1.3) — **never
+GammaOS/Thimsy on a
 locked unit**; a locked T820 rejects foreign firmware. The GammaOS
 Next 1.2 PAC (custom, not factory, RG Cube-only) is recovery only
 for rows where the unit is known unlocked. For every
@@ -287,9 +317,10 @@ pre-completion row the expected recovery is simpler: everything the
 sequence sent before the final exec lives in RAM (BootROM/FDL state
 is volatile, no persistent storage is written by the stub/FDL loads
 themselves), so power-cycle and verify stock boot. If stock does
-not boot, stop: the fallback is the maker signed stock image via
-download mode — that path is inferred from the locked unit
-accepting signed firmware, **not device-proven**; label it as such
+not boot, stop: the fallback is the stock 1.10 image via download
+mode / SPD factory tool — that path rests on the image's
+unconfirmed Anbernic signatures and locked-unit acceptance (§1.3),
+**not device-proven**; label it as such
 in the evidence and do not improvise a GammaOS flash instead.
 
 | Stage / exit | Device state | Recoverable? | Recovery |
@@ -297,14 +328,14 @@ in the evidence and do not improvise a GammaOS flash instead.
 | Capture timeout (3) | Stock, untouched (never entered download mode, or window missed) | Yes, trivially | Check cable/port/driver binding; redo §1.5 probe; retry run. Nothing sent. |
 | Handshake failure (4) | In download mode, only sync byte sent | Yes | Long-press Power to exit, boot stock, verify ADB. Investigate driver binding (WinUSB flapping) before retry. |
 | Identity abort (10), VER ≠ `"SPRD3"` | Download mode, nothing beyond sync sent | Yes | Exit, boot stock. If VER was `"SPRD4:AutoD"`, device was in uboot autodloader, not BootROM — entry timing/button wrong; rehearse entry. Any other VER: stop, record bytes, reassess — do not retry hoping. |
-| Stub failure (5) — **first irreversible-adjacent stage** | Stub load/exec attempted; signature-check patch may or may not be resident in BootROM RAM. No persistent storage written by the stub itself. | Expected yes: BootROM state is volatile | Power-cycle fully (long Power, wait, boot stock). Verify stock boot + ADB identity + lock indicators unchanged. If stock boots: state is clean; the inferred stub wire shape is the prime suspect — **stop, do not retry variants ad hoc**; analyze log vs design §2 assumption first. If stock does not boot: stop; maker signed stock image via download mode (inferred, not device-proven). No GammaOS — unit is still locked. |
-| Stub ACK-or-silence ambiguity (within 5/6) | Unknown whether stub executed; FDL1 load is the test | Yes, same as stub failure | Treat any FDL1 rejection as stub-not-resident. Power-cycle, verify stock. Record exact reply bytes/timeouts — this is the evidence that proves/falsifies the wire-shape assumption. No blind retry. If stock does not boot: stop; maker signed stock image via download mode (inferred, not device-proven), no GammaOS. |
-| FDL1 failure (6) | Unsigned FDL1 rejected or FDL1 hung; RAM-only state | Yes | Power-cycle, verify stock boot. Same stop-and-analyze rule as stub failure. If stock does not boot: stop; maker signed stock image via download mode (inferred, not device-proven), no GammaOS. |
-| Payload load failure (7) (fdl2/trustos/teecfg/sml) | FDL1 running, loading to RAM addresses; no flash writes yet in this sequence | Yes | Power-cycle, verify stock. Check payload hashes again; a corrupt payload must be ruled out before any retry. If stock does not boot: stop; maker signed stock image via download mode (inferred, not device-proven), no GammaOS. |
-| Final exec failure (8) | Trust chain loaded in RAM, exec reply missing/not ACK/0x96; lock state unknown until observed | Probably; device may reboot into wipe flow anyway or hang | Wait 2 min watching screen. If wipe/unlock screen appears, treat as success path (§3.6) and verify — only then is the unit unlocked and GammaOS PAC recovery in scope. If hung: power-cycle; check lock flag on boot; verify stock or unlocked state explicitly before any next step. If it neither boots stock nor shows unlocked: stop; maker signed stock image via download mode (inferred, not device-proven), no GammaOS until unlocked is proven. Do not re-run unlocker until state is known. |
-| Mid-sequence USB drop (any stage) | Depends on stage: pre-stub = untouched; stub/FDL/payload = RAM state; final exec = unknown | Yes pre-exec; verify after exec | Note exact stage from log. Pre-completion: power-cycle, verify stock boot, fix cable/port; if stock does not boot, stop — maker signed stock image via download mode (inferred, not device-proven), no GammaOS. Post-exec: as exec failure. Cable/port replaced before any retry; two drops = stop, hardware problem. |
-| Stuck in download mode (screen dark, `1782:4d00` persists) | BootROM/FDL waiting; unlock not completed, treat as locked | Yes | Long Power (10–20 s) to force off; unplug; boot stock. If it re-enters download mode spontaneously, check Back button not stuck/held. If stock still won't boot: stop; maker signed stock image via download mode (inferred, not device-proven) — not a GammaOS PAC reflash, the unit is still locked. |
-| Bootloop after unlock (lock flag proven) | Unlocked, Android won't boot | Yes, via reflash | Enter download mode (Back+plug), reflash GammaOS PAC via installer `spd_dump` path or Gamma tooling — post-unlock only, RG Cube PAC for this Cube only. This is why §1.3 keeps both images. If download mode unreachable: stop, escalate — that is the brick-adjacent case the safety bar exists to prevent; record everything. |
+| Stub failure (5) — **first irreversible-adjacent stage** | Stub load/exec attempted; signature-check patch may or may not be resident in BootROM RAM. No persistent storage written by the stub itself. | Expected yes: BootROM state is volatile | Power-cycle fully (long Power, wait, boot stock). Verify stock boot + ADB identity + lock indicators unchanged. If stock boots: state is clean; the inferred stub wire shape is the prime suspect — **stop, do not retry variants ad hoc**; analyze log vs design §2 assumption first. If stock does not boot: stop; stock 1.10 image via download mode / SPD factory tool (§1.3, inferred, not device-proven). No GammaOS — unit is still locked. |
+| Stub ACK-or-silence ambiguity (within 5/6) | Unknown whether stub executed; FDL1 load is the test | Yes, same as stub failure | Treat any FDL1 rejection as stub-not-resident. Power-cycle, verify stock. Record exact reply bytes/timeouts — this is the evidence that proves/falsifies the wire-shape assumption. No blind retry. If stock does not boot: stop; stock 1.10 image via download mode / SPD factory tool (§1.3, inferred, not device-proven), no GammaOS. |
+| FDL1 failure (6) | Unsigned FDL1 rejected or FDL1 hung; RAM-only state | Yes | Power-cycle, verify stock boot. Same stop-and-analyze rule as stub failure. If stock does not boot: stop; stock 1.10 image via download mode / SPD factory tool (§1.3, inferred, not device-proven), no GammaOS. |
+| Payload load failure (7) (fdl2/trustos/teecfg/sml) | FDL1 running, loading to RAM addresses; no flash writes yet in this sequence | Yes | Power-cycle, verify stock. Check payload hashes again; a corrupt payload must be ruled out before any retry. If stock does not boot: stop; stock 1.10 image via download mode / SPD factory tool (§1.3, inferred, not device-proven), no GammaOS. |
+| Final exec failure (8) | Trust chain loaded in RAM, exec reply missing/not ACK/0x96; lock state unknown until observed | Probably; device may reboot into wipe flow anyway or hang | Wait 2 min watching screen. If wipe/unlock screen appears, treat as success path (§3.6) and verify — only then is the unit unlocked and GammaOS PAC recovery in scope. If hung: power-cycle; check lock flag on boot; verify stock or unlocked state explicitly before any next step. If it neither boots stock nor shows unlocked: stop; stock 1.10 image via download mode / SPD factory tool (§1.3, inferred, not device-proven), no GammaOS until unlocked is proven. Do not re-run unlocker until state is known. |
+| Mid-sequence USB drop (any stage) | Depends on stage: pre-stub = untouched; stub/FDL/payload = RAM state; final exec = unknown | Yes pre-exec; verify after exec | Note exact stage from log. Pre-completion: power-cycle, verify stock boot, fix cable/port; if stock does not boot, stop — stock 1.10 image via download mode / SPD factory tool (§1.3, inferred, not device-proven), no GammaOS. Post-exec: as exec failure. Cable/port replaced before any retry; two drops = stop, hardware problem. |
+| Stuck in download mode (screen dark, `1782:4d00` persists) | BootROM/FDL waiting; unlock not completed, treat as locked | Yes | Long Power (10–20 s) to force off; unplug; boot stock. If it re-enters download mode spontaneously, check Back button not stuck/held. If stock still won't boot: stop; stock 1.10 image via download mode / SPD factory tool (§1.3, inferred, not device-proven) — not a GammaOS PAC reflash, the unit is still locked. |
+| Bootloop after unlock | Unlocked (lock flag seen) — or lock state uncertain / only partial | Yes, via reflash | Enter download mode (Back+plug). **If the unlock was confirmed** (`INFO: LOCK FLAG IS: UNLOCK!!!` seen): reflash the GammaOS PAC via installer `spd_dump` path — post-unlock only, RG Cube PAC for this Cube only. **If lock state is uncertain or the unlock may be partial:** treat the unit as locked and reflash the stock 1.10 image (§1.3) instead — the GammaOS PAC bricks a locked unit. This is why §1.3 keeps both images. If download mode unreachable: stop, escalate — that is the brick-adjacent case the safety bar exists to prevent; record everything. |
 | Unlock succeeded, wipe prompt unexpected / no wipe prompt | Unlocked; data state unknown | Yes | Follow on-screen prompt if present (volume/power). If no prompt and it boots to setup: wipe already happened. If it boots to old data: record — lock flag is the success criterion, then factory-reset from Settings/recovery before firmware install. |
 | Driver fix removed wrong/shared package | Host-side only; device untouched | Yes (host) | Shared packages must be refused by design — if one was removed, that's a defect: stop, reinstall affected driver from Windows Update/vendor, file the finding, no unlock attempt that day. Unisoc package removed but sprdvcom install failed: reinstall bundled driver manually, re-verify binding, redo §1.5 probe. |
 | Installer/app crash mid-run | Tool child process may or may not still run | Depends on stage | Check Task Manager for `thimsy-unlock-t820.exe`; do not kill it mid-sequence unless hung >5 min — let it finish/fail and read its log. Then classify by stage table above (pre-completion = locked-unit rules, no GammaOS). Engine runlog + tool log are the record. |
@@ -314,9 +345,11 @@ in the evidence and do not improvise a GammaOS flash instead.
 boot fails after a pre-completion failure; download mode unreachable
 after unlock; second USB drop; driver fix touches a shared package;
 any reply bytes not in the design's expected set. Recovery from
-there is the maker signed stock image (locked) or GammaOS PAC
-(proven unlocked only), or analysis — never a hopeful re-run, and
-never GammaOS on a unit not proven unlocked.
+there is a reflash whose image depends on lock state — the stock
+1.10 image (§1.3) for a locked or unknown-lock unit, the GammaOS
+PAC only for a confirmed-unlocked one — or analysis; never a
+hopeful re-run. If lock state is unknown, treat the unit as
+locked, and never flash GammaOS on a unit not proven unlocked.
 
 ## 5. Post-unlock verification (separate gated step)
 
@@ -336,8 +369,9 @@ never GammaOS on a unit not proven unlocked.
 Evidence folder per run, retained with the PR:
 
 - §1.1/1.2 ADB+fastboot baseline dumps, About photo, serial.
-- Maker signed stock image + GammaOS PAC hash verification output
-  (locked vs post-unlock recovery, §1.3), with sources.
+- Stock 1.10 image SHA-256 + signature/version check outcome and
+  GammaOS PAC hash verification output (locked vs post-unlock
+  recovery, §1.3), with sources.
 - Driver binding before/after; driver-fix dry-run + actual log.
 - Probe rehearsal logs (≥2) with `VER` payload and descriptors.
 - Full run: installer runlog, tool stdout with stage lines + exit
@@ -383,10 +417,18 @@ Open questions for the operator:
   validation later, or connect-only evidence for those? (Probe
   rehearsal itself is not host-gated, §1.5; a locked-unit run per
   host/device is the open part, and each sibling model needs its
-  own maker stock image + GammaOS PAC, §1.3.)
-- **Maker signed stock RG Cube firmware: is a signed stock image
-  for the exact model actually obtainable, and is it on disk
-  hash-verified?** If not, the run is no-go (§1.3/§2 box 2) unless
-  Michael explicitly records here that he accepts proceeding
-  without locked-unit reflash recovery, knowing the GammaOS PAC
-  cannot recover a still-locked unit. Decision: _open_.
+  own signed stock image + GammaOS PAC, §1.3.)
+- **Stock RG Cube recovery image: candidate settled?** The
+  candidate is the GammaOS-developer-hosted stock 1.10 image
+  (`ums9620_2h10_rg_cube_1.10.zip`, §1.3), but its Anbernic
+  signatures, locked-unit acceptance and rollback risk against
+  the unit's current firmware (up to 1.16) are unconfirmed, and
+  no published checksum exists. Before the run: download it,
+  record its SHA-256, check partition signatures read-only, and
+  compare the unit's firmware version against 1.10 — do **not**
+  test-flash it onto the console intended to be kept. If those
+  checks cannot be settled, the run is no-go (§1.3/§2 box 2)
+  unless Michael explicitly records here that he accepts
+  proceeding without proven locked-unit reflash recovery, knowing
+  the GammaOS PAC cannot recover a still-locked unit and an
+  unverified 1.10 flash could itself brick it. Decision: _open_.
